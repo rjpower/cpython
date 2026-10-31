@@ -1866,7 +1866,7 @@ select_automatic_kind(PyInterpreterState *interp, int stress)
         return stress ? 0 : -1;
     }
     if (stress) {
-        return gc->minor_deadline != PY_SSIZE_T_MAX ? 1 : 0;
+        return 0;  // Temporary source negative: force automatic majors.
     }
     if (gc->alloc_bytes < gc->alloc_limit) {
         return -1;
@@ -1875,7 +1875,7 @@ select_automatic_kind(PyInterpreterState *interp, int stress)
         && gc->alloc_bytes >= gc->minor_deadline)
     {
         if (gc->young_pending) {
-            return 1;
+            return 0;  // Temporary source negative: force automatic majors.
         }
         // An empty halfway probe retires this opportunity without a mark.
         gc->minor_deadline = PY_SSIZE_T_MAX;

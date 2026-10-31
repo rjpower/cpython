@@ -1940,6 +1940,9 @@ collect(PyThreadState *tstate, struct _gc_live_state *ls,
     cur.heap_size = res.nobjects;
     record_stats(gc, &cur, young);
     gc->heap_size = failed ? res.nobjects : res.nobjects - res.ndead;
+    if (young && !failed) {
+        gc->alloc_bytes = 0;
+    }
     if (!young && !failed) {
         gc->long_lived_total = gc->heap_size;
         // A minor must not postpone the next automatic major.

@@ -3646,6 +3646,26 @@ gc_verify_mode(PyObject *self, PyObject *Py_UNUSED(args))
 }
 
 static PyObject *
+gc_verify_state(PyObject *self, PyObject *Py_UNUSED(args))
+{
+    return _PyGC_TraceGetState(_PyInterpreterState_GET());
+}
+
+static PyObject *
+gc_fail_trace_alloc(PyObject *self, PyObject *args)
+{
+    int stage;
+    if (!PyArg_ParseTuple(args, "i:gc_fail_trace_alloc", &stage)) {
+        return NULL;
+    }
+    if (stage < 0 || stage > 3) {
+        PyErr_SetString(PyExc_ValueError, "expected an allocation stage from 0 to 3");
+        return NULL;
+    }
+    return PyLong_FromLong(_PyGC_TraceFailAlloc(stage));
+}
+
+static PyObject *
 root_stats_dict(const _PyGCRootStats *s)
 {
     static const char *const names[] = _PyGC_SCAN_CLASS_NAMES;
@@ -4173,49 +4193,6 @@ gc_set_stress(PyObject *self, PyValue arg)
     }
     _PyGC_LiveSetStress(_PyInterpreterState_GET(), PyValue_Int32(arg));
     return PyValue_FromObject(Py_None);
-}
-
-/* Temporary experiment control; normal gc.collect(0) is the minor consumer.
-   Keep the opt-in out of the public GC configuration until its usefulness and
-   supported modes have been evaluated. */
-static PyValue
-gc_set_young_enabled(PyObject *self, PyValue arg)
-{
-    if (!PyValue_IsInlineInt(arg)
-        || (PyValue_Int32(arg) != 0 && PyValue_Int32(arg) != 1))
-    {
-        PyErr_SetString(PyExc_ValueError, "expected 0 or 1");
-        return PyValue_NULL;
-    }
-    PyInterpreterState *interp = _PyInterpreterState_GET();
-    struct _gc_runtime_state *gc = &interp->gc;
-    if (gc->collecting || gc->sweeping || gc->queue_draining) {
-        PyErr_SetString(PyExc_RuntimeError,
-                        "cannot change young mode during collection or delivery");
-        return PyValue_NULL;
-    }
-    int enabled = PyValue_Int32(arg);
-    if (enabled) {
-#if !defined(WITH_MIMALLOC) || defined(Py_GIL_DISABLED)
-        PyErr_SetString(PyExc_RuntimeError,
-                        "experimental minor requires GIL and mimalloc");
-        return PyValue_NULL;
-#else
-        int extra;
-        if (!_Py_IsMainInterpreter(interp)
-            || _PyGC_TraceGetVerifyMode(interp, &extra) != 0
-            || _PyGC_LiveGetStress() != 0)
-        {
-            PyErr_SetString(PyExc_RuntimeError,
-                            "experimental minor requires main interpreter, "
-                            "verifier and stress off");
-            return PyValue_NULL;
-        }
-#endif
-    }
-    int previous = gc->young_enabled;
-    gc->young_enabled = enabled;
-    return PyValue_FromInt32(previous);
 }
 
 /* A static type that only gc_ready_static_type() readies, as an extension
@@ -5234,6 +5211,8 @@ static PyMethodDef module_functions[] = {
     {"gc_verify_holes", gc_verify_holes, METH_NOARGS},
     {"gc_verify_count", gc_verify_count, METH_NOARGS},
     {"gc_verify_mode", gc_verify_mode, METH_NOARGS},
+    {"gc_verify_state", gc_verify_state, METH_NOARGS},
+    {"gc_fail_trace_alloc", gc_fail_trace_alloc, METH_VARARGS},
     {"gc_live_roots_of", _PyCFunction_CAST(gc_live_roots_of), METH_O},
     {"gc_byteswriter_roots", gc_byteswriter_roots, METH_VARARGS},
     {"gc_stack_hits", gc_stack_hits, METH_VARARGS},
@@ -5251,7 +5230,6 @@ static PyMethodDef module_functions[] = {
     {"gc_call_built", _PyCFunction_CAST(gc_call_built), METH_O},
     {"gc_get_stress", gc_get_stress, METH_NOARGS},
     {"gc_set_stress", _PyCFunction_CAST(gc_set_stress), METH_O},
-    {"gc_set_young_enabled", _PyCFunction_CAST(gc_set_young_enabled), METH_O},
     {"gc_alloc_in_reftracer", _PyCFunction_CAST(gc_alloc_in_reftracer), METH_O},
     {"gc_collect_inline_then", gc_collect_inline_then, METH_VARARGS},
     {"gc_queue_ready_collect", gc_queue_ready_collect, METH_NOARGS},

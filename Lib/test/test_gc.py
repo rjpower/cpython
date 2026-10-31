@@ -1187,7 +1187,7 @@ class GCTogglingTests(unittest.TestCase):
         detector = GC_Detector()
         junk = []
         i = 0
-        # There is one generation, so just trigger a GC manually.
+        # This instance family starts old, so request its full collection.
         gc.collect()
         while not detector.gc_happened:
             i += 1
@@ -4171,31 +4171,30 @@ def _queue_child(code, **env):
     return out.decode()
 
 
+requires_precise_gc_fixture = unittest.skipUnless(
+    _testinternalcapi is not None
+    and "gc_verify_missed_root" in dir(_testinternalcapi),
+    "requires the precise stack fixture (x86-64 ELF, glibc 2.35)")
+
+
 @unittest.skipUnless(_testinternalcapi, "requires _testinternalcapi")
-@unittest.skipIf(Py_GIL_DISABLED, "experimental young collector requires GIL")
-class MinimalNurseryTests(unittest.TestCase):
+@unittest.skipIf(Py_GIL_DISABLED, "nursery requires GIL")
+class NurseryTests(unittest.TestCase):
     def setUp(self):
         if not support.with_mimalloc():
-            self.skipTest("experimental young collector requires mimalloc")
-        if (_testinternalcapi.gc_verify_mode() != (0, 0)
-                or _testinternalcapi.gc_get_stress() != 0):
-            self.skipTest("experimental minor requires verifier and stress off")
+            self.skipTest("nursery requires mimalloc")
 
-    def run_code(self, code):
-        # Explicit mode assertions in _assert_debug_output apply to this child.
+    def run_code(self, code, **env):
         prelude = """
 import gc, types, weakref
 import _testinternalcapi as capi
 gc.disable()
 gc.collect()
-previous = capi.gc_set_young_enabled(1)
-assert previous == 0
 """
-        _assert_debug_output(prelude + "\ntry:\n"
-                             + textwrap.indent(textwrap.dedent(code), "    ")
-                             + "\nfinally:\n"
-                             + "    capi.gc_set_young_enabled(previous)\n"
-                             + "    gc.collect()\n")
+        return _queue_child(prelude + "\ntry:\n"
+                            + textwrap.indent(textwrap.dedent(code), "    ")
+                            + "\nfinally:\n"
+                            + "    gc.collect()\n", **env)
 
     def test_data_and_survivor_promotion(self):
         self.run_code("""
@@ -4212,10 +4211,8 @@ assert previous == 0
             gc.collect(0)
             assert cell.cell_contents[0].cell_contents == 67890
             assert cell.cell_contents[1] == "replacement"
-            fresh = types.CellType("major promotion while disabled")
-            capi.gc_set_young_enabled(0)
+            fresh = types.CellType("major promotion with automatic GC disabled")
             gc.collect()
-            capi.gc_set_young_enabled(1)
             assert not any(item is fresh for item in gc.get_objects(0))
         """)
 
@@ -4262,24 +4259,383 @@ assert previous == 0
             assert cells[-1].cell_contents == 1999
         """)
 
-    def test_callback_generation_and_reentrant_mode_change(self):
+    def test_callback_generation_and_reentrant_collection(self):
         self.run_code("""
             events = []
             def callback(phase, info):
-                try:
-                    capi.gc_set_young_enabled(0)
-                except RuntimeError:
-                    rejected = True
-                else:
-                    rejected = False
-                events.append((phase, info['generation'], rejected, gc.collect(0)))
+                debt = gc.get_count()[0]
+                nested = gc.collect(0)
+                assert gc.get_count()[0] >= debt, 'nested minor reset debt'
+                events.append((phase, info['generation'], nested))
             gc.callbacks.append(callback)
             try:
                 gc.collect(0)
             finally:
                 gc.callbacks.remove(callback)
-            assert events == [('start', 0, True, 0), ('stop', 0, True, 0)], events
+            assert events == [('start', 0, 0), ('stop', 0, 0)], events
         """)
+
+    def test_inspection_preserves_age_and_collection_counts(self):
+        self.run_code("""
+            assert 'gc_set_young_enabled' not in dir(capi)
+            cell = types.CellType('inspection payload')
+            before = [entry['collections'] for entry in gc.get_stats()]
+            assert any(item is cell for item in gc.get_objects())
+            assert any(item is cell for item in gc.get_objects(0))
+            assert not any(item is cell for item in gc.get_objects(2))
+            assert gc.get_objects(1) == []
+            assert [entry['collections'] for entry in gc.get_stats()] == before
+            for generation in (1, 2):
+                fresh = types.CellType(generation)
+                gc.collect(generation)
+                assert not any(item is fresh for item in gc.get_objects(0))
+                assert fresh.cell_contents == generation
+        """)
+
+    def test_minor_verifier_modes(self):
+        modes = ['', 'retain', 'retain:pymem', 'retain:structs',
+                 'retain:pymem,structs']
+        if support.Py_DEBUG:
+            modes += ['kill', 'kill:pymem', 'kill:structs',
+                      'kill:pymem,structs']
+        for mode in modes:
+            with self.subTest(mode=mode):
+                self.run_code("""
+                    cell = types.CellType(('kept', 12345))
+                    starts = []
+                    def callback(phase, info):
+                        if phase == 'start':
+                            starts.append(info['generation'])
+                    gc.callbacks.append(callback)
+                    try:
+                        gc.collect(0)
+                    finally:
+                        gc.callbacks.remove(callback)
+                    assert starts == [0], starts
+                    assert cell.cell_contents == ('kept', 12345)
+                    assert not any(item is cell for item in gc.get_objects(0))
+                    def discard():
+                        cell = types.CellType()
+                        cell.cell_contents = (cell,)
+                    discard()
+                    assert gc.collect(0) > 0, 'no actual young deaths'
+                """, PYTHON_GCVERIFY=mode, PYTHON_GCSTRESS='')
+
+    def test_minor_during_allocation_stress(self):
+        for every, count in ((1, 30), (1000, 2200)):
+            with self.subTest(every=every):
+                self.run_code(f"every = {every}\ncount = {count}\n" + """
+capi.gc_set_stress(every)
+try:
+    assert capi.gc_get_stress() == every
+    before = gc.get_stats()[2]['collections']
+    gc.enable()
+    cells = [types.CellType(i) for i in range(count)]
+    gc.disable()
+    assert gc.get_stats()[2]['collections'] > before, 'no stress major ran'
+    minors = gc.get_stats()[0]['collections']
+    gc.collect(0)
+    assert gc.get_stats()[0]['collections'] == minors + 1
+    assert cells[-1].cell_contents == count - 1
+finally:
+    gc.disable()
+    capi.gc_set_stress(0)
+""", PYTHON_GCSTRESS='')
+
+    def test_failed_major_preparation_preserves_debt(self):
+        for stage in (1, 2, 3):
+            with self.subTest(stage=stage):
+                self.run_code(f"stage = {stage}\n" + """
+calls = []
+class Finalized:
+    __slots__ = ()
+    def __del__(self):
+        calls.append('finalized')
+def make():
+    Finalized()
+gc.collect()
+gc.set_threshold(1 << 20)
+survivor = types.CellType('promoted by successful mark')
+block = bytearray(2 << 20)
+make()
+garbage = [bytes(1000) for _ in range(100)]
+del garbage
+debt = gc.get_count()[0]
+before = capi.gc_verify_state()
+capi.gc_fail_work_alloc(stage)
+assert gc.collect() == 0, 'preparation OOM swept objects'
+assert capi.gc_fail_work_alloc(0) == 0, 'preparation fault did not fire'
+assert gc.get_count()[0] >= debt, 'failed major reset allocation debt'
+after = capi.gc_verify_state()
+assert after['allocated_bytes'] >= before['allocated_bytes']
+assert after['allocation_limit'] > before['allocation_limit'], 'no preparation OOM backoff'
+assert after['allocation_limit'] - after['allocated_bytes'] > (1 << 19)
+assert calls == [], 'failed preparation ran a finalizer'
+assert not any(item is survivor for item in gc.get_objects(0))
+assert survivor.cell_contents == 'promoted by successful mark'
+assert len(block) == 2 << 20
+gc.collect()
+assert calls == ['finalized']
+gc.collect()
+assert calls == ['finalized'], 'finalizer ran twice'
+""", PYTHON_GCSTRESS='')
+
+    def test_failed_mark_preserves_debt_and_backs_off_probe(self):
+        for generation in (0, 2):
+            for stage in (1, 2, 3):
+                with self.subTest(generation=generation, stage=stage):
+                    self.run_code(
+                        f"generation = {generation}\nstage = {stage}\n" + """
+gc.set_threshold(1 << 20)
+block = bytearray(2 << 20)
+before = capi.gc_verify_state()
+capi.gc_fail_trace_alloc(stage)
+assert gc.collect(generation) == 0
+assert capi.gc_fail_trace_alloc(0) == 0, 'mark fault did not fire'
+after = capi.gc_verify_state()
+assert after['allocated_bytes'] >= before['allocated_bytes']
+assert after['allocation_limit'] > before['allocation_limit'], 'no OOM backoff'
+assert after['allocation_limit'] - after['allocated_bytes'] > (1 << 19)
+assert after['sequence'] == before['sequence'] + 1
+assert len(block) == 2 << 20
+""", PYTHON_GCVERIFY='retain', PYTHON_GCSTRESS='')
+
+    def test_repeated_minors_do_not_starve_automatic_major(self):
+        self.run_code("""
+            class Owner:
+                pass
+            gc.set_threshold(1 << 20)
+            owner = Owner()
+            owner.cycle = owner
+            owner.cell = types.CellType(12345)
+            reference = weakref.ref(owner)
+            del owner
+            debt = gc.get_count()[0]
+            majors = gc.get_stats()[2]['collections']
+            for _ in range(4):
+                cells = [types.CellType(i) for i in range(100)]
+                gc.collect(0)
+                assert gc.get_count()[0] >= debt
+                assert reference().cell.cell_contents == 12345
+            gc.enable()
+            garbage = [bytes(1000) for _ in range(4000)]
+            gc.disable()
+            assert gc.get_stats()[2]['collections'] > majors
+            assert reference() is None, 'manual minors starved the automatic major'
+            assert cells[-1].cell_contents == 99
+        """, PYTHON_GCSTRESS='')
+
+    @requires_precise_gc_fixture
+    def test_retained_provenance_across_minors(self):
+        for inventory_failure in (False, True):
+            with self.subTest(inventory_failure=inventory_failure):
+                self.run_code(f"inventory_failure = {inventory_failure!r}\n" + """
+keep = []
+def collect_minor():
+    return gc.collect(0)
+if inventory_failure:
+    capi.gc_fail_trace_alloc(2)
+capi.gc_verify_missed_root('store', types.CellType, collect_minor, keep)
+assert capi.gc_fail_trace_alloc(0) == 0
+address = id(keep[0])
+def record():
+    return next(item for item in capi.gc_verify_state()['records']
+                if item[0] == address)
+original = record()
+assert original[1] == int(inventory_failure), original
+keep[0].cell_contents = types.CellType(12345)
+for _ in range(3):
+    gc.collect(0)
+    assert capi.gc_root_stats()['last']['verify_candidates'] == 0
+    assert record()[2] == original[2], 'minor lost original provenance'
+    assert keep[0].cell_contents.cell_contents == 12345
+gc.collect()
+assert capi.gc_root_stats()['last']['verify_candidates'] > 0
+assert not any(item[0] == address for item in capi.gc_verify_state()['records'])
+""", PYTHON_GCVERIFY='retain', PYTHON_GCSTRESS='')
+
+    @requires_precise_gc_fixture
+    def test_private_tuple_resize_retires_diagnostic_record(self):
+        self.run_code("""
+            keep = []
+            capi.gc_verify_missed_root('store', types.CellType,
+                                       lambda: gc.collect(0), keep)
+            unrelated = next(record for record in capi.gc_verify_state()['records']
+                             if record[0] == id(keep[0]))
+            calls = 0
+            snapshots = []
+            def collect():
+                global calls
+                calls += 1
+                if calls == 4:
+                    def discard():
+                        for _ in range(128):
+                            cell = types.CellType()
+                            cell.cell_contents = (cell,)
+                    discard()
+                collected = gc.collect(0)
+                state = capi.gc_verify_state()
+                records = state['records']
+                assert state['diagnostic_q_nonempty'] == bool(records)
+                assert next(record for record in records
+                            if record[0] == unrelated[0]) == unrelated
+                assert records == sorted(records)
+                snapshots.append(records)
+                if calls == 4:
+                    assert collected > 0, 'stale ledger blocked the next minor'
+                return collected
+            old, new, value = capi.gc_verify_missed_root(
+                'private_tuple_resize', None, collect, [])
+            assert calls == 4 and old != new
+            original = next(record for record in snapshots[0] if record[0] == old)
+            assert original in snapshots[1], 'in-place resize lost provenance'
+            assert original in snapshots[2], 'failed resize lost provenance'
+            assert not any(record[0] == old for record in snapshots[3])
+            assert len(value) == 8192 and all(item is None for item in value)
+            gc.collect()
+            state = capi.gc_verify_state()
+            assert not state['records'] and not state['diagnostic_q_nonempty']
+        """, PYTHON_GCVERIFY='retain', PYTHON_GCSTRESS='')
+
+    @requires_precise_gc_fixture
+    def test_free_retires_last_diagnostic_record(self):
+        self.run_code("""
+            snapshots = []
+            def collect():
+                if not snapshots:
+                    gc.collect(0)
+                snapshots.append(capi.gc_verify_state())
+            old = capi.gc_verify_missed_root('private_tuple_free', None, collect, [])
+            assert len(snapshots) == 2
+            assert [record[0] for record in snapshots[0]['records']] == [old]
+            assert snapshots[0]['diagnostic_q_nonempty'] == 1
+            assert snapshots[1]['records'] == []
+            assert snapshots[1]['diagnostic_q_nonempty'] == 0
+            assert snapshots[1]['sequence'] == snapshots[0]['sequence']
+        """, PYTHON_GCVERIFY='retain', PYTHON_GCSTRESS='')
+
+    @requires_precise_gc_fixture
+    def test_private_tuple_resize_address_reuse_witness(self):
+        self.run_code("""
+            snapshots = []
+            def collect():
+                gc.collect(0)
+                snapshots.append(capi.gc_verify_state()['records'])
+            old, new, value, reused, attempts = capi.gc_verify_missed_root(
+                'private_tuple_resize_reuse', None, collect, [])
+            assert old != new
+            original = next(record for record in snapshots[0] if record[0] == old)
+            assert original in snapshots[1] and original in snapshots[2]
+            assert reused == old, ('bounded address-reuse witness missing', attempts)
+            assert not any(record[0] == old for record in snapshots[3]), (
+                'replacement inherited retired allocation provenance', snapshots[3])
+            assert len(value) == 8192
+        """, PYTHON_GCVERIFY='retain', PYTHON_GCSTRESS='')
+
+    @requires_precise_gc_fixture
+    def test_ledger_oom_preserves_records_and_age(self):
+        self.run_code("""
+            keep = []
+            def collect_minor():
+                return gc.collect(0)
+            for _ in range(2):
+                capi.gc_verify_missed_root('store', types.CellType,
+                                           collect_minor, keep)
+            state = capi.gc_verify_state()
+            fresh = types.CellType('must remain young on ledger OOM')
+            capi.gc_fail_trace_alloc(1)
+            assert gc.collect(0) == 0
+            assert capi.gc_fail_trace_alloc(0) == 0
+            after = capi.gc_verify_state()
+            assert after['sequence'] == state['sequence'] + 1
+            assert after['records'] == state['records'], 'partial ledger commit'
+            assert any(item is fresh for item in gc.get_objects(0))
+            assert fresh.cell_contents == 'must remain young on ledger OOM'
+            gc.collect(0)
+            assert not any(item is fresh for item in gc.get_objects(0))
+        """, PYTHON_GCVERIFY='retain', PYTHON_GCSTRESS='')
+
+    @requires_precise_gc_fixture
+    def test_dead_young_record_retires_without_rooting(self):
+        self.run_code("""
+            def collect_minor():
+                capi.gc_fail_trace_alloc(2)
+                return gc.collect(0)
+            address = capi.gc_verify_missed_root(
+                'quarantine', types.CellType, collect_minor, [])
+            assert capi.gc_fail_trace_alloc(0) == 0
+            assert any(item[0] == address and item[1] == 1
+                       for item in capi.gc_verify_state()['records'])
+            assert gc.collect(0) > 0
+            assert not any(item[0] == address
+                           for item in capi.gc_verify_state()['records'])
+            assert capi.gc_root_stats()['last']['verify_candidates'] == 0
+        """, PYTHON_GCVERIFY='retain', PYTHON_GCSTRESS='')
+
+    @requires_precise_gc_fixture
+    def test_ledger_merge_preserves_sorted_unique_origins(self):
+        self.run_code("""
+            calls = 0
+            def collect_minor():
+                global calls
+                calls += 1
+                if calls == 1:
+                    capi.gc_fail_trace_alloc(2)
+                return gc.collect(0)
+            before = capi.gc_verify_state()['sequence']
+            address = capi.gc_verify_missed_root(
+                'late_quarantine', types.CellType, collect_minor, [])
+            state = capi.gc_verify_state()
+            assert calls == 2 and state['sequence'] == before + 2
+            records = state['records']
+            addresses = [item[0] for item in records]
+            assert addresses == sorted(set(addresses)), records
+            matching = [item for item in records if item[0] == address]
+            assert len(matching) == 1 and matching[0][2] == before + 1
+            assert capi.gc_root_stats()['last']['verify_candidates'] == 0
+        """, PYTHON_GCVERIFY='retain', PYTHON_GCSTRESS='')
+
+    @unittest.skipUnless(support.Py_DEBUG, 'KILL requires a debug build')
+    @requires_precise_gc_fixture
+    def test_kill_detects_young_missing_root(self):
+        code = textwrap.dedent("""
+            import gc, types, _testinternalcapi as capi
+            assert capi.gc_get_stress() == 0
+            gc.disable()
+            gc.collect()
+            capi.gc_verify_missed_root('slot_call', types.CellType,
+                                       lambda: gc.collect(0), [])
+        """)
+        rc, out, err = assert_python_failure(
+            '-X', 'faulthandler', '-c', _gc_mode_checked(code, 'kill'),
+            PYTHON_GCVERIFY='kill', PYTHON_GCSTRESS='')
+        self.assertEqual(out, b'')
+        if support.check_sanitizer(address=True):
+            self.assertIn(b'AddressSanitizer: use-after-poison', err)
+        else:
+            self.assertIn(b'gc verify kill: Py_TYPE of the cell at ', err)
+
+    @unittest.skipUnless(support.Py_DEBUG, 'KILL requires a debug build')
+    @requires_precise_gc_fixture
+    def test_quarantine_expires_after_sixteen_mixed_attempts(self):
+        self.run_code("""
+            address = capi.gc_verify_missed_root(
+                'quarantine', types.CellType, lambda: gc.collect(0), [])
+            state = capi.gc_verify_state()
+            tagged = [item for item in state['quarantine'] if item[2] == address]
+            assert len(tagged) == 1, (address, state)
+            origin = tagged[0][1]
+            assert state['sequence'] == origin
+            for offset in range(1, 17):
+                if offset % 3 == 1:
+                    capi.gc_fail_trace_alloc(3)
+                gc.collect(offset % 2 * 2)
+                assert capi.gc_fail_trace_alloc(0) == 0
+                state = capi.gc_verify_state()
+                assert state['sequence'] == origin + offset, state
+                present = any(item[2] == address for item in state['quarantine'])
+                assert present == (offset < 16), (offset, state)
+        """, PYTHON_GCVERIFY='kill', PYTHON_GCSTRESS='')
 
 
 @unittest.skipIf(_testinternalcapi is None, "requires _testinternalcapi")

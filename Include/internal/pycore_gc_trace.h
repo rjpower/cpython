@@ -57,6 +57,11 @@ PyAPI_FUNC(Py_ssize_t) _PyGC_TraceCount(PyInterpreterState *interp);
  * 1 pymem and 2 structs.  Read collector state, not its environment. */
 PyAPI_FUNC(int) _PyGC_TraceGetVerifyMode(PyInterpreterState *interp, int *extra);
 
+/* Read-only live-checker evidence and one-shot allocation fault injection.
+ * Stages: 0 disarm, 1 ledger, 2 dead inventory, 3 protected heap entry. */
+PyAPI_FUNC(PyObject *) _PyGC_TraceGetState(PyInterpreterState *interp);
+PyAPI_FUNC(int) _PyGC_TraceFailAlloc(int stage);
+
 /* Remember a static (not heap allocated) type passed to PyType_Ready() so
  * that the mark can traverse it as a root. */
 extern void _PyGC_TraceRegisterStaticType(PyInterpreterState *interp,
@@ -195,6 +200,12 @@ _PyGC_StackAddress(void)
 
 extern uint64_t **_PyGC_object_map;
 extern uint64_t *_PyGC_ObjectMapChunk(uintptr_t addr);
+
+/* Retire only the diagnostic record, by address, when object storage ends.
+ * The caller has the attached interpreter's GIL and has checked its q hint.
+ * A successful moving realloc may already have freed the address; never
+ * read the object's header here. */
+extern void _PyGC_TraceForgetObject(PyInterpreterState *interp, uintptr_t addr);
 
 static inline uint64_t *
 _PyGC_ObjectMapWord(uintptr_t addr, uint64_t *chunk)
@@ -350,7 +361,7 @@ extern struct _PyGCWalkCache *_PyGC_LiveWalkCache(PyInterpreterState *interp);
  * It is per thread: interpreters with their own GIL sweep at once. */
 extern _Py_thread_local PyThreadState *_PyGC_quarantine_tstate;
 /* Quarantine the mimalloc block at ptr: fill it with PYMEM_DEADBYTE, poison
- * it under ASan, and free it 16 collections later. */
+ * it under ASan, and free it 16 protected live-check attempts later. */
 extern void _PyGC_Quarantine(void *ptr);
 #endif
 

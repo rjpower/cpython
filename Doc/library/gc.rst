@@ -26,8 +26,13 @@ gc.garbage for inspection.
    deallocator would call that may run code: the destroy events of dict,
    type, function and code watchers, a module's ``m_free`` and a capsule's
    destructor; such an object is freed at a later collection, without
-   them.  There is one generation, and the counts and
-   thresholds below are in bytes.  The collector scans C stacks
+   them. Exact cells and nonempty base tuples start in a stable-address young
+   generation and surviving young objects promote in place. Other allocation
+   families start old. Counts and thresholds below are in bytes. Automatic
+   collections remain full collections; ``collect(0)`` requests a minor that
+   conservatively retains all old objects and their outgoing references.
+   Disabling automatic collection does not disable age admission or explicit
+   minors. The collector scans C stacks
    conservatively, so a collection may leave an unreachable object alive
    until a later one.  :func:`freeze` and :func:`unfreeze` do nothing.
 
@@ -70,6 +75,16 @@ The :mod:`!gc` module provides the following functions:
    .. versionchanged:: 3.14.5
       ``generation=1`` performs collection of the middle generation.
 
+   .. impl-detail::
+
+      Under ``--with-gc``, generation zero runs a real minor collection.
+      Generations one and two, and the default call, run a full major.
+      A minor can leave unreachable old objects alive until a major.
+      Minors support the same retain/KILL verifier and allocation-stress
+      modes as majors. The supported minor context requires the main
+      interpreter, the GIL and mimalloc; unsupported contexts raise
+      :exc:`RuntimeError` rather than silently performing a major.
+
 
 .. function:: set_debug(flags)
 
@@ -105,6 +120,13 @@ The :mod:`!gc` module provides the following functions:
       Generation 1 is reintroduced to maintain GC behavior from 3.13.
 
    .. audit-event:: gc.get_objects generation gc.get_objects
+
+   .. impl-detail::
+
+      Under ``--with-gc``, generation zero lists tracked young objects and
+      generation two lists tracked old objects; generation one is empty.
+      The default lists both ages. Inspection does not force a collection
+      or promote the objects being inspected.
 
 .. function:: get_stats()
 
@@ -171,9 +193,10 @@ The :mod:`!gc` module provides the following functions:
    .. impl-detail::
 
       Under ``--with-gc`` a collection starts when the bytes allocated since
-      the last one reach *threshold0* or the bytes that collection found
+      the last successful major reach *threshold0* or the bytes that major found
       reachable, whichever is larger.  *threshold0* is 32 MiB by default;
-      *threshold1* and *threshold2* are ignored.
+      *threshold1* and *threshold2* are ignored. Minors preserve major
+      allocation debt; a failed major also preserves it.
 
 
 .. function:: get_count()
@@ -184,7 +207,7 @@ The :mod:`!gc` module provides the following functions:
    .. impl-detail::
 
       Under ``--with-gc`` *count0* is the bytes allocated since the last
-      collection, and the other counts are zero.
+      successful major collection, and the other counts are zero.
 
 
 .. function:: get_threshold()

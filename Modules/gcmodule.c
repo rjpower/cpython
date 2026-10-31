@@ -375,7 +375,8 @@ gc_get_stats_impl(PyObject *module)
                             );
         if (dict == NULL)
             goto error;
-        // Every collection is of the whole heap, counted as generation 2.
+        // Aggregate tracing byte/pause totals stay in generation 2's
+        // dictionary.
         if (i == NUM_GENERATIONS - 1) {
             Py_ssize_t bytes_freed, live_bytes;
             double pause_max;

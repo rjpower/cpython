@@ -397,9 +397,19 @@ gc_walk_detach_holding(PyObject *self, PyValue arg)
      "release"    a list whose item array has a page of its own, collected
                   past the quarantine's horizon with the frame still holding
                   the array's address, so that the release that frees the
-                  page and B's lookup of that word meet in one collection.
+                  page and B's lookup of that word meet in one collection;
+     "private_tuple_resize" a unique unpublished tuple retained by B, then
+                  explicitly rooted and moved before another minor;
+     "private_tuple_resize_reuse" also probes actual old-address reuse;
+     "private_tuple_free" frees the unique tuple before the next observation.
    In a debug build kill gives the dead object the trap type, so each use
    by its type aborts with the object's record. */
+static void *
+resize_fail(void *ctx, void *ptr, size_t size)
+{
+    return NULL;
+}
+
 static Py_NO_INLINE __attribute__((optimize("no-optimize-sibling-calls")))
 PyObject *
 missed_root(const char *kind, PyObject *make, PyObject *collect,
@@ -416,6 +426,15 @@ missed_root(const char *kind, PyObject *make, PyObject *collect,
     }
     PyObject *result = NULL;
     PyObject *obj = NULL;
+    int reuse = strcmp(kind, "private_tuple_resize_reuse") == 0;
+    int private_free = strcmp(kind, "private_tuple_free") == 0;
+    int private_resize = private_free || reuse
+        || strcmp(kind, "private_tuple_resize") == 0;
+    PyThreadState *tstate = _PyThreadState_GET();
+    _PyValueRoot resized_root;
+    int resized_rooted = 0;
+    _PyValueRoot replacements_root;
+    int replacements_rooted = 0;
     PyValue *items = NULL;
     PyObject *wr = NULL;
     int field = strcmp(kind, "field") == 0;
@@ -433,6 +452,13 @@ missed_root(const char *kind, PyObject *make, PyObject *collect,
             goto done;
         }
         items = ((PyListObject *)obj)->ob_item;
+    }
+    else if (private_resize) {
+        obj = PyTuple_New(1);
+        if (obj == NULL) {
+            goto done;
+        }
+        PyTuple_SET_ITEM(obj, 0, Py_None);
     }
     else if (field || interior) {
         obj = PyList_New(0);
@@ -458,7 +484,106 @@ missed_root(const char *kind, PyObject *make, PyObject *collect,
     if (r == NULL) {
         goto done;
     }
-    if (strcmp(kind, "late") == 0) {
+    if (private_resize) {
+        uintptr_t previous = (uintptr_t)obj;
+        if (private_free) {
+            /* This initialized unique tuple owns only None. */
+            PyObject_GC_UnTrack(obj);
+            PyObject_GC_Del(obj);
+            obj = NULL;
+            r = PyObject_CallNoArgs(collect);
+            if (r != NULL) {
+                result = PyLong_FromUnsignedLongLong(previous);
+            }
+            goto done;
+        }
+        _PyThreadState_PushValueRoot(tstate, &resized_root);
+        resized_rooted = 1;
+        resized_root.object = obj;
+        size_t size = _PyObject_VAR_SIZE(&PyTuple_Type, 1);
+        void *same = PyObject_Realloc(obj, size);
+        if (same != obj) {
+            if (same != NULL) {
+                obj = same;
+                resized_root.object = obj;
+            }
+            PyErr_SetString(PyExc_AssertionError,
+                            "same-size tuple realloc did not preserve address");
+            goto done;
+        }
+        r = PyObject_CallNoArgs(collect);
+        if (r == NULL) {
+            goto done;
+        }
+        /* Exercise actual allocator failure without adding an enormous byte
+           debt.  Restore the allocator before any callback or Python work. */
+        PyMemAllocatorEx saved, failing;
+        PyMem_GetAllocator(PYMEM_DOMAIN_OBJ, &saved);
+        failing = saved;
+        failing.realloc = resize_fail;
+        PyMem_SetAllocator(PYMEM_DOMAIN_OBJ, &failing);
+        void *failed = PyObject_Realloc(obj, size);
+        PyMem_SetAllocator(PYMEM_DOMAIN_OBJ, &saved);
+        if (failed != NULL) {
+            PyErr_SetString(PyExc_AssertionError,
+                            "injected tuple realloc did not fail");
+            goto done;
+        }
+        r = PyObject_CallNoArgs(collect);
+        if (r == NULL) {
+            goto done;
+        }
+        if (_PyTuple_Resize(&obj, 8192) < 0) {
+            resized_root.object = NULL;
+            goto done;
+        }
+        resized_root.object = obj;
+        if ((uintptr_t)obj == previous) {
+            PyErr_SetString(PyExc_AssertionError,
+                            "private tuple growth did not move storage");
+            goto done;
+        }
+        for (Py_ssize_t i = 1; i < 8192; i++) {
+            PyTuple_SET_ITEM(obj, i, Py_None);
+        }
+        uintptr_t reused = 0;
+        Py_ssize_t attempts = 0;
+        if (reuse) {
+            _PyThreadState_PushValueRoot(tstate, &replacements_root);
+            replacements_rooted = 1;
+            PyObject *replacements = PyList_New(0);
+            replacements_root.object = replacements;
+            if (replacements == NULL) {
+                goto done;
+            }
+            /* Finite evidence probe, not an allocator reuse guarantee. */
+            for (; attempts < 8192 && !reused; attempts++) {
+                PyObject *replacement = PyTuple_New(1);
+                if (replacement == NULL) {
+                    goto done;
+                }
+                PyTuple_SET_ITEM(replacement, 0, Py_None);
+                if (PyList_Append(replacements, replacement) < 0) {
+                    goto done;
+                }
+                if ((uintptr_t)replacement == previous) {
+                    reused = previous;
+                }
+            }
+        }
+        r = PyObject_CallNoArgs(collect);
+        if (r == NULL) {
+            goto done;
+        }
+        result = reuse
+            ? Py_BuildValue("(KKOKn)", (unsigned long long)previous,
+                            (unsigned long long)(uintptr_t)obj, obj,
+                            (unsigned long long)reused, attempts)
+            : Py_BuildValue("(KKO)", (unsigned long long)previous,
+                            (unsigned long long)(uintptr_t)obj, obj);
+        goto done;
+    }
+    if (strcmp(kind, "late") == 0 || strcmp(kind, "late_quarantine") == 0) {
         r = PyObject_CallNoArgs(collect);
         if (r == NULL) {
             goto done;
@@ -471,7 +596,11 @@ missed_root(const char *kind, PyObject *make, PyObject *collect,
             goto done;
         }
     }
-    if (field) {
+    if (strcmp(kind, "quarantine") == 0 || strcmp(kind, "late_quarantine") == 0) {
+        // Evidence of collection, without dereferencing a killed object.
+        result = PyLong_FromVoidPtr(obj);
+    }
+    else if (field) {
         result = PyLong_FromSsize_t(Py_SIZE(obj));
     }
     else if (strcmp(kind, "slot_call") == 0 || strcmp(kind, "late") == 0) {
@@ -500,6 +629,12 @@ missed_root(const char *kind, PyObject *make, PyObject *collect,
         result = PyLong_FromVoidPtr(Py_TYPE(obj));
     }
 done:
+    if (replacements_rooted) {
+        _PyThreadState_PopValueRoot(tstate, &replacements_root);
+    }
+    if (resized_rooted) {
+        _PyThreadState_PopValueRoot(tstate, &resized_root);
+    }
     _PyGC_UnregisterCodeRange(d.func_start);
     return result;
 }

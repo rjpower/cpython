@@ -641,7 +641,7 @@ given type object has a specified feature.
                                                without being traversed */
 #  define _Py_GC_DEL_CALLED_FLAG (1 << 14)  /* tp_del called since the mark
                                                last reached the object */
-#  define _Py_GC_YOUNG_FLAG      (1 << 15)  /* experimental stable young cohort */
+#  define _Py_GC_YOUNG_FLAG      (1 << 15)  /* stable-address young cohort */
 /* What Py_REFCNT() returns: nothing is counted. */
 #  define _Py_GC_REFCNT          ((uint32_t)1 << 30)
 

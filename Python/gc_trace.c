@@ -480,6 +480,7 @@ typedef struct {
        them after A, and lists each object it marks in newq. */
     int verify;
     int verify_ex;
+    int minor;
     int phase_b;
     int frame_core;       // the walk is in a core opaque frame
     uintptr_t frame_pc;   // and the frame's pc, sp and cfa
@@ -498,6 +499,27 @@ typedef struct {
     size_t newq_cap;
     addrset killed;       // kill: the objects that B listed, which die
 } trace_t;
+
+/* One-shot, non-policy fault controls for ledger, inventory and entry OOM. */
+static int fail_trace_alloc_stage;
+
+int
+_PyGC_TraceFailAlloc(int stage)
+{
+    int previous = fail_trace_alloc_stage;
+    fail_trace_alloc_stage = stage;
+    return previous;
+}
+
+static int
+trace_fail_alloc(int stage)
+{
+    if (fail_trace_alloc_stage != stage) {
+        return 0;
+    }
+    fail_trace_alloc_stage = 0;
+    return 1;
+}
 
 static int mark_visit(PyObject *op, void *arg);
 static int live_visit(PyObject *op, void *arg);
@@ -2254,6 +2276,9 @@ live_walk_block(const mi_heap_t *heap, const mi_heap_area_t *area,
         return true;
     }
     _PyGCMarkResult *res = w->res;
+    if (trace_fail_alloc(2)) {
+        w->failed = 1;
+    }
     res->nobjects++;
     uint16_t flags = op->ob_flags;
     if (flags & _Py_GC_MARKED_FLAG) {
@@ -2608,6 +2633,9 @@ verify_defer_range(trace_t *t, uintptr_t start, uintptr_t end, int kind)
 static void
 verify_list(trace_t *t, PyObject *op)
 {
+    if (t->minor && !(op->ob_flags & _Py_GC_YOUNG_FLAG)) {
+        return;
+    }
     if (t->nnewq == t->newq_cap) {
         size_t cap = t->newq_cap ? 2 * t->newq_cap : 256;
         void *q = realloc(t->newq, cap * sizeof(*t->newq));
@@ -3061,6 +3089,59 @@ done:
     rangelist_fini(&pending);
 }
 
+/* Keep original provenance without treating the ledger as roots.  Minors
+   carry old records and marked young records; majors retain only B's list.
+   The caller installs this sorted union only after every allocation succeeds. */
+static verify_entry *
+verify_merge_records(trace_t *t, size_t *nresult)
+{
+    struct _gc_trace_state *ts = t->ts;
+    size_t nnew = t->verify == VERIFY_KILL ? 0 : t->nnewq;
+    size_t limit = (size_t)PY_SSIZE_T_MAX / sizeof(verify_entry);
+    if (nnew > limit || ts->nq > limit - nnew || trace_fail_alloc(1)) {
+        t->oom = 1;
+        return NULL;
+    }
+    verify_entry *result = malloc((ts->nq + nnew) * sizeof(*result) + 1);
+    if (result == NULL) {
+        t->oom = 1;
+        return NULL;
+    }
+    size_t i = 0, j = 0, n = 0;
+    while (i < ts->nq || j < nnew) {
+        if (i < ts->nq && (j == nnew
+                || (uintptr_t)ts->q[i].op <= (uintptr_t)t->newq[j].op))
+        {
+            verify_entry entry = ts->q[i++];
+            if (live_lookup(t, (uintptr_t)entry.op, 0) != entry.op) {
+                t->oom = 1;
+                free(result);
+                return NULL;
+            }
+            uint16_t flags = entry.op->ob_flags;
+            if (t->minor && !(flags & (_Py_GC_YOUNG_FLAG | _Py_GC_MARKED_FLAG))) {
+                t->oom = 1;  // the old boundary failed to protect a ledger object
+                free(result);
+                return NULL;
+            }
+            int keep = t->minor && (!(flags & _Py_GC_YOUNG_FLAG)
+                                   || (flags & _Py_GC_MARKED_FLAG));
+            if (j < nnew && entry.op == t->newq[j].op) {
+                j++;
+                keep = 1;
+            }
+            if (keep) {
+                result[n++] = entry;
+            }
+        }
+        else {
+            result[n++] = t->newq[j++];
+        }
+    }
+    *nresult = n;
+    return result;
+}
+
 /* After A: report the listed objects that A reached, mark B from what A
    left out, and list what B marked, keeping for each object the words
    that reached it (verify_other_words()). */
@@ -3068,25 +3149,23 @@ static void
 verify_mark_b(trace_t *t, PyThreadState *tstate)
 {
     struct _gc_trace_state *ts = t->ts;
-    int64_t now = ++ts->live_collections;
+    int64_t now = ts->live_collections;
     _PyGCRootStats *stats = t->stats;
-    free(ts->killed);
-    ts->killed = NULL;
-    ts->nkilled = 0;
-    size_t kept = 0;
     for (size_t i = 0; i < ts->nq; i++) {
         verify_entry *e = &ts->q[i];
-        if (e->op->ob_flags & _Py_GC_MARKED_FLAG) {
+        if (live_lookup(t, (uintptr_t)e->op, 0) != e->op) {
+            t->oom = 1;
+            return;
+        }
+        /* Either age can be marked by the artificial old closure.  In
+           particular, inventory OOM can leave a retained candidate young. */
+        if (!t->minor && (e->op->ob_flags & _Py_GC_MARKED_FLAG)) {
             verify_report(e, now);
             if (stats != NULL) {
                 stats->verify_candidates++;
             }
         }
-        else {
-            ts->q[kept++] = *e;
-        }
     }
-    ts->nq = kept;
 
     t->phase_b = 1;
     for (size_t i = 0; i < t->ndeferred && !t->oom; i++) {
@@ -3127,54 +3206,82 @@ verify_mark_b(trace_t *t, PyThreadState *tstate)
     if (t->oom) {
         return;
     }
+    size_t nq;
+    verify_entry *q = verify_merge_records(t, &nq);
+    if (q == NULL) {
+        return;
+    }
+    verify_killed *killed = NULL;
+    size_t nkilled = 0;
     if (t->verify == VERIFY_KILL) {
         /* What B alone marked dies, as it would with A for the roots; the
            walk tells the sweep which, so that its frees are quarantined. */
         if (addrset_init(&t->killed, t->nnewq * 2 + 16) < 0) {
             t->oom = 1;
+            free(q);
             return;
         }
         for (size_t i = 0; i < t->nnewq; i++) {
             PyObject *op = t->newq[i].op;
-            op->ob_flags &= ~(_Py_GC_MARKED_FLAG | _Py_GC_SHALLOW_FLAG);
             if (addrset_add(&t->killed, (uintptr_t)op) < 0) {
                 t->oom = 1;
+                free(q);
                 return;
             }
         }
         // The records, for the trap's report when a killed object is used
         // (the quarantine copies each when it takes the object's block).
         // Without memory for them, the trap reports no record.
-        ts->killed = malloc(t->nnewq * sizeof(verify_killed) + 1);
-        if (ts->killed != NULL) {
+        killed = malloc(t->nnewq * sizeof(verify_killed) + 1);
+        if (killed != NULL) {
             for (size_t i = 0; i < t->nnewq; i++) {
-                verify_killed *k = &ts->killed[i];
+                verify_killed *k = &killed[i];
                 k->op = t->newq[i].op;
                 k->recs = t->newq[i].recs;
                 PyOS_snprintf(k->type, sizeof(k->type), "%s",
                               Py_TYPE(k->op)->tp_name);
             }
-            ts->nkilled = t->nnewq;
+            nkilled = t->nnewq;
         }
+        for (size_t i = 0; i < t->nnewq; i++) {
+            t->newq[i].op->ob_flags &= ~(_Py_GC_MARKED_FLAG | _Py_GC_SHALLOW_FLAG);
+        }
+    }
+    free(ts->killed);
+    ts->killed = killed;
+    ts->nkilled = nkilled;
+    free(ts->q);
+    ts->q = q;
+    ts->nq = nq;
+    t->interp->gc.diagnostic_q_nonempty = nq != 0;
+}
+
+/* The object map's caller holds the GIL.  Only the address is inspected:
+   a moving realloc can have freed the old block before returning. */
+void
+_PyGC_TraceForgetObject(PyInterpreterState *interp, uintptr_t addr)
+{
+    struct _gc_trace_state *ts = interp->gc.trace;
+    assert(interp->gc.diagnostic_q_nonempty == (ts != NULL && ts->nq != 0));
+    if (ts == NULL || ts->nq == 0) {
         return;
     }
-    /* The list is what B marked now, with the older record of an object
-       that an earlier collection listed.  What neither marked dies, and
-       drops out. */
-    size_t j = 0;
-    for (size_t i = 0; i < t->nnewq; i++) {
-        while (j < ts->nq && ts->q[j].op < t->newq[i].op) {
-            j++;
+    size_t lo = 0, hi = ts->nq;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        if ((uintptr_t)ts->q[mid].op < addr) {
+            lo = mid + 1;
         }
-        if (j < ts->nq && ts->q[j].op == t->newq[i].op) {
-            t->newq[i].recs = ts->q[j].recs;
+        else {
+            hi = mid;
         }
     }
-    free(ts->q);
-    ts->q = t->newq;
-    ts->nq = t->nnewq;
-    t->newq = NULL;
-    t->nnewq = t->newq_cap = 0;
+    if (lo < ts->nq && (uintptr_t)ts->q[lo].op == addr) {
+        memmove(&ts->q[lo], &ts->q[lo + 1],
+                (ts->nq - lo - 1) * sizeof(*ts->q));
+        ts->nq--;
+        interp->gc.diagnostic_q_nonempty = ts->nq != 0;
+    }
 }
 
 /* Exercise post-B enrichment with explicit seed order and real allocated
@@ -3440,21 +3547,30 @@ _PyGC_TraceLiveMark(PyThreadState *tstate, _PyGCMarkResult *res, int young)
         .walk_cache = _PyGC_LiveWalkCache(tstate->interp),
         .verify = verify,
         .verify_ex = verify_ex,
+        .minor = young,
     };
     int rc = -1;
     if (addrset_init(&t.mem_scanned, 256) < 0) {
         goto done;
     }
     HEAD_LOCK(&_PyRuntime);
+    if (verify) {
+        /* Attempts that reach the protected heap phase share one sequence,
+           including OOM.  Reentrant entries never reach this point. */
+        ts->live_collections++;
+    }
 #ifdef Py_DEBUG
     /* Before the page lists are built: a release can free a whole page,
        and B's lookups would read it through a stale range.  The blocks of
        the collection QUARANTINE_COLLECTIONS before this one go. */
     if (verify == VERIFY_KILL) {
-        quarantine_release(ts, ts->live_collections + 1
-                               - QUARANTINE_COLLECTIONS);
+        quarantine_release(ts, ts->live_collections - QUARANTINE_COLLECTIONS);
     }
 #endif
+    if (trace_fail_alloc(3)) {
+        HEAD_UNLOCK(&_PyRuntime);
+        goto done;
+    }
     if (live_domain(&t, tstate->interp) < 0) {
         HEAD_UNLOCK(&_PyRuntime);
         goto done;
@@ -3510,12 +3626,18 @@ _PyGC_TraceLiveMark(PyThreadState *tstate, _PyGCMarkResult *res, int young)
         live_clear_weak_caches(&t);
         /* No callbacks, allocation or traversal in this commit.  Failed
            marking leaves age unchanged, as well as reclaiming nothing. */
-        if (tstate->interp->gc.young_pending) {
+        int pending = 0;
+        for (int d = 0; d < t.ndomain; d++) {
+            pending |= t.domain[d]->gc.young_pending;
+        }
+        if (pending) {
             struct live_walk promote = {.t = &t, .promote = 1};
             int promoted = live_walk_heaps(&t, &promote);
             assert(promoted == 0);
             (void)promoted;
-            tstate->interp->gc.young_pending = promote.young_left;
+            for (int d = 0; d < t.ndomain; d++) {
+                t.domain[d]->gc.young_pending = promote.young_left;
+            }
         }
     }
     HEAD_UNLOCK(&_PyRuntime);
@@ -4382,6 +4504,62 @@ _PyGC_TraceGetVerifyMode(PyInterpreterState *interp, int *extra)
     return ts == NULL ? VERIFY_OFF : ts->live_verify;
 }
 
+/* Read-only test evidence.  Addresses and origins are integers, never roots.
+   Block automatic collection while building the result from borrowed arrays. */
+PyObject *
+_PyGC_TraceGetState(PyInterpreterState *interp)
+{
+    struct _gc_trace_state *ts = interp->gc.trace;
+    assert(interp->gc.diagnostic_q_nonempty == (ts != NULL && ts->nq != 0));
+    PyThreadState *tstate = _PyThreadState_GET();
+    Py_ssize_t debt = interp->gc.alloc_bytes;
+    Py_ssize_t limit = interp->gc.alloc_limit;
+    interp->gc.collecting++;
+    PyObject *records = PyList_New(0);
+    PyObject *quarantine = PyList_New(0);
+    PyObject *result = NULL;
+    if (records == NULL || quarantine == NULL) {
+        goto done;
+    }
+    for (size_t i = 0; ts != NULL && i < ts->nq; i++) {
+        verify_entry *entry = &ts->q[i];
+        int valid = _PyGC_TraceLiveLookup(tstate, (uintptr_t)entry->op, 0)
+            == (uintptr_t)entry->op;
+        PyObject *record = Py_BuildValue("(KiL)",
+            (unsigned long long)(uintptr_t)entry->op,
+            valid ? (entry->op->ob_flags & _Py_GC_YOUNG_FLAG) != 0 : -1,
+            (long long)entry->recs.rec[0].collection);
+        if (record == NULL || PyList_Append(records, record) < 0) {
+            Py_XDECREF(record);
+            goto done;
+        }
+        Py_DECREF(record);
+    }
+    for (size_t i = 0; ts != NULL && i < ts->nquarantine; i++) {
+        PyObject *record = Py_BuildValue("(KLK)",
+            (unsigned long long)(uintptr_t)ts->quarantine[i].block,
+            (long long)ts->quarantine[i].collection,
+            (unsigned long long)(ts->quarantine[i].has_rec
+                                ? (uintptr_t)ts->quarantine[i].rec.op : 0));
+        if (record == NULL || PyList_Append(quarantine, record) < 0) {
+            Py_XDECREF(record);
+            goto done;
+        }
+        Py_DECREF(record);
+    }
+    result = Py_BuildValue("{sL,sO,sO,sn,sn,si}",
+        "sequence", (long long)(ts == NULL ? 0 : ts->live_collections),
+        "records", records, "quarantine", quarantine,
+        "allocated_bytes", debt, "allocation_limit", limit,
+        "diagnostic_q_nonempty", interp->gc.diagnostic_q_nonempty);
+done:
+    Py_XDECREF(records);
+    Py_XDECREF(quarantine);
+    interp->gc.alloc_limit = limit;
+    interp->gc.collecting--;
+    return result;
+}
+
 PyObject *
 _PyGC_TraceGetHoles(PyInterpreterState *interp)
 {
@@ -4580,6 +4758,7 @@ void
 _PyGC_TraceFini(PyInterpreterState *interp)
 {
     struct _gc_trace_state *ts = interp->gc.trace;
+    interp->gc.diagnostic_q_nonempty = 0;
     if (ts == NULL) {
         return;
     }
@@ -4670,6 +4849,11 @@ PyGC_RemoveRoot(PyObject **ref)
 
 #else  /* !WITH_MIMALLOC */
 
+void
+_PyGC_TraceForgetObject(PyInterpreterState *interp, uintptr_t addr)
+{
+}
+
 int
 PyGC_AddRoot(PyObject **ref)
 {
@@ -4722,6 +4906,19 @@ int
 _PyGC_TraceGetVerifyMode(PyInterpreterState *interp, int *extra)
 {
     *extra = 0;
+    return 0;
+}
+
+PyObject *
+_PyGC_TraceGetState(PyInterpreterState *interp)
+{
+    PyErr_SetString(PyExc_NotImplementedError, "requires mimalloc");
+    return NULL;
+}
+
+int
+_PyGC_TraceFailAlloc(int stage)
+{
     return 0;
 }
 

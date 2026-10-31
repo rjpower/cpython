@@ -1661,6 +1661,16 @@ PyObject_Realloc(void *ptr, size_t new_size)
         if (p == NULL) {
             return NULL;
         }
+        if (p != ptr || new_size < offset + sizeof(PyObject)) {
+            /* The allocator may already have freed ptr.  No Python callback,
+               allocation or GIL release intervenes before this address-only
+               retirement and the map update.  In-place/failing realloc keeps
+               the original diagnostic provenance. */
+            PyThreadState *tstate = _PyThreadState_GET();
+            if (tstate != NULL && tstate->interp->gc.diagnostic_q_nonempty) {
+                _PyGC_TraceForgetObject(tstate->interp, (uintptr_t)op);
+            }
+        }
         _PyGC_ObjectMapClear(op);
         if (new_size >= offset + sizeof(PyObject)) {
             _PyGC_ObjectMapSet((PyObject *)(p + offset));
@@ -1691,6 +1701,9 @@ PyObject_Free(void *ptr)
         if (op->ob_flags & _Py_HAS_WEAKREFS_FLAG) {
             _PyWeakref_DropList(op);
         }
+        if (tstate != NULL && tstate->interp->gc.diagnostic_q_nonempty) {
+            _PyGC_TraceForgetObject(tstate->interp, (uintptr_t)op);
+        }
         _PyGC_ObjectMapClear(op);
     }
     _PyObject.free(_PyObject.ctx, ptr);
@@ -1703,6 +1716,10 @@ _PyGC_FreeDeadBlock(PyObject *op, void *block)
     OBJECT_STAT_INC(frees);
     if (op->ob_flags & _Py_HAS_WEAKREFS_FLAG) {
         _PyWeakref_DropList(op);
+    }
+    PyThreadState *tstate = _PyThreadState_GET();
+    if (tstate != NULL && tstate->interp->gc.diagnostic_q_nonempty) {
+        _PyGC_TraceForgetObject(tstate->interp, (uintptr_t)op);
     }
     _PyGC_ObjectMapClear(op);
     _PyObject.free(_PyObject.ctx, block);

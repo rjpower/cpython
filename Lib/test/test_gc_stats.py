@@ -26,9 +26,9 @@ GC_STATS_FIELDS = (
     "uncollectable", "candidates", "heap_size", "duration")
 
 
-# The generations whose stats a collection advances.  The tracing collector
-# has one generation and records every collection as the oldest.
-COLLECTED_GENERATIONS = (2,)
+# The scripts below explicitly request real minors and majors.  Generation
+# one is reserved and has no collections of its own in the tracing collector.
+COLLECTED_GENERATIONS = (0, 2)
 
 
 def get_interpreter_identifiers(gc_stats) -> tuple[int,...]:
@@ -247,7 +247,7 @@ class TestGCStats(unittest.TestCase):
         return True
 
     def _collect_gc_stats(self, script: str, all_interpreters: bool,
-                          generations=(2,)):
+                          generations=COLLECTED_GENERATIONS):
         with (test_subprocess(script, wait_for_working=True) as subproc):
             monitor = _remote_debugging.GCMonitor(subproc.process.pid, debug=True)
             before_stats = monitor.get_gc_stats(all_interpreters=all_interpreters)

@@ -84,10 +84,8 @@ static inline void
 _PyGC_YoungAllocated(PyObject *op)
 {
     PyThreadState *tstate = _PyThreadState_GET();
-    if (tstate != NULL && tstate->interp->gc.young_enabled) {
-        op->ob_flags |= _Py_GC_YOUNG_FLAG;
-        tstate->interp->gc.young_pending = 1;
-    }
+    op->ob_flags |= _Py_GC_YOUNG_FLAG;
+    tstate->interp->gc.young_pending = 1;
 }
 
 

@@ -204,9 +204,8 @@ struct _gc_runtime_state {
     struct gc_stats *generation_stats;
     /* true if we are currently running the collector */
     int collecting;
-    /* Experimental exact cell/tuple age domain; disabled by default. */
-    int young_enabled;
-    int young_pending;  /* age bits may remain after disabling the experiment */
+    /* Admitted allocations may retain young age until a successful trace. */
+    int young_pending;
     // The frame that started the current collection. It might be NULL even when
     // collecting (if no Python frame is running):
     _PyInterpreterFrame *frame;
@@ -234,6 +233,8 @@ struct _gc_runtime_state {
        registered static types and last results. */
     int trace_mode;
     struct _gc_trace_state *trace;
+    /* Avoid a diagnostic ledger lookup on ordinary object invalidation. */
+    int diagnostic_q_nonempty;
     struct _PyGCRoot *trace_roots;
 
     /* The live tracing collector (Python/gc_live.c).  PyObject_Malloc() and

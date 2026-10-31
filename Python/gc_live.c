@@ -1612,7 +1612,7 @@ debug_cycle(debug_output *out, const char *msg, PyObject *op)
     debug_write(out, "gc: %s <%s %p>\n", msg, Py_TYPE(op)->tp_name, (void *)op);
 }
 
-/* Preserve the existing public statistics protocol: experimental minors
+/* Preserve the existing public statistics protocol: minors
    use generation0's ring; ordinary full collections use generation2. */
 static void
 record_stats(GCState *gc, const struct gc_generation_stats *cur, int young)
@@ -1813,6 +1813,20 @@ _PyGC_LiveWaitUnpinned(PyInterpreterState *interp)
    limit stays at 0, so that each allocation reaches the count. */
 static int stress_every = 0;
 
+/* An accepted collection can run out of scratch memory too.  Preserve debt
+   and a future normal trigger, but do not retry a due probe at every allocation. */
+static void
+retry_after_oom(GCState *gc)
+{
+    if (stress_every > 0) {
+        gc->alloc_limit = 0;
+        return;
+    }
+    Py_ssize_t retry = gc->alloc_bytes > PY_SSIZE_T_MAX - RETRY_BYTES
+        ? PY_SSIZE_T_MAX : gc->alloc_bytes + RETRY_BYTES;
+    gc->alloc_limit = Py_MAX(gc->alloc_limit, retry);
+}
+
 /* Not inlined: its frame is below the collector's entry, so the walk never
    scans it, and it stays opaque (OUTLINED_OPAQUE in gc_inline_audit.py).
    Inlined, its body would be part of collect_pass()'s precise frame, which
@@ -1844,6 +1858,7 @@ collect(PyThreadState *tstate, struct _gc_live_state *ls,
     int garbage_rooted = 0;
     Py_ssize_t ncollected = 0, bytes_freed = 0;
     if (_PyGC_TraceLiveMark(tstate, &res, young) < 0) {
+        retry_after_oom(gc);
         unpin_domain(&res);
         goto done;  // out of memory: nothing is freed
     }
@@ -1907,6 +1922,7 @@ collect(PyThreadState *tstate, struct _gc_live_state *ls,
         // Out of memory: keep everything.  What was queued runs.
         undo_dead(&res);
         garbage.n = 0;
+        retry_after_oom(gc);
     }
     free(first);
     (void)PyTime_PerfCounterRaw(&t1);
@@ -1924,7 +1940,7 @@ collect(PyThreadState *tstate, struct _gc_live_state *ls,
     cur.heap_size = res.nobjects;
     record_stats(gc, &cur, young);
     gc->heap_size = failed ? res.nobjects : res.nobjects - res.ndead;
-    if (!young) {
+    if (!young && !failed) {
         gc->long_lived_total = gc->heap_size;
         // A minor must not postpone the next automatic major.
         gc->alloc_bytes = 0;
@@ -2181,8 +2197,8 @@ PyStatus
 _PyGC_Init(PyInterpreterState *interp)
 {
     GCState *gcstate = &interp->gc;
-    gcstate->young_enabled = 0;
     gcstate->young_pending = 0;
+    gcstate->diagnostic_q_nonempty = 0;
     // The main interpreter's state is static: after Py_FinalizeEx(), its
     // queue is closed and empty.
     assert(gcstate->queue_head == NULL);
@@ -2463,20 +2479,16 @@ _PyGC_GetReferrers(PyInterpreterState *interp, PyObject *objs)
     return result;
 }
 
-/* Normally generation2 and None list every object.  The opt-in experiment
-   additionally exposes its young cohort through generation0. */
+/* Inspection preserves age: unlike snapshot(), this does not collect. */
 PyObject *
 _PyGC_GetObjects(PyInterpreterState *interp, int generation)
 {
-    int ages = interp->gc.young_enabled;
-    if (generation == 1 || (generation == 0 && !ages)) {
+    if (generation == 1) {
         return PyList_New(0);
     }
-    PyThreadState *tstate = _PyThreadState_GET();
     GCState *gc = &interp->gc;
     Py_ssize_t n;
-    PyObject **all = ages ? _PyGC_TraceLiveHeapObjects(interp, &n)
-                         : snapshot(tstate, &n);
+    PyObject **all = _PyGC_TraceLiveHeapObjects(interp, &n);
     if (all == NULL) {
         return PyErr_NoMemory();
     }
@@ -2487,7 +2499,7 @@ _PyGC_GetObjects(PyInterpreterState *interp, int generation)
             continue;
         }
         int is_young = (all[i]->ob_flags & _Py_GC_YOUNG_FLAG) != 0;
-        if (ages && generation >= 0
+        if (generation >= 0
             && (generation == 0 ? !is_young : is_young))
         {
             continue;
@@ -2576,16 +2588,22 @@ PyGC_Collect(void)
 Py_GC_PRECISE Py_ssize_t
 _PyGC_Collect(PyThreadState *tstate, int generation, _PyGC_Reason reason)
 {
-    int young = generation == 0 && tstate->interp->gc.young_enabled;
+    int young = generation == 0;
     if (young) {
-        int extra;
-        if (_PyGC_TraceGetVerifyMode(tstate->interp, &extra) != 0
-            || stress_every != 0)
+#if !defined(WITH_MIMALLOC) || defined(Py_GIL_DISABLED)
+        PyErr_SetString(PyExc_RuntimeError,
+                        "minor collection requires GIL and mimalloc");
+        return -1;
+#else
+        if (!_Py_IsMainInterpreter(tstate->interp)
+            || !_PyMem_MimallocEnabled())
         {
             PyErr_SetString(PyExc_RuntimeError,
-                            "experimental minor requires verifier and stress off");
+                            "minor collection requires main interpreter "
+                            "and mimalloc");
             return -1;
         }
+#endif
     }
     return collect_from_entry(tstate, reason, young);
 }

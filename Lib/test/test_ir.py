@@ -656,15 +656,24 @@ class SmallRhsTest(unittest.TestCase):
             self.assertEqual(_testinternalcapi.ir_small_rhs_cfg("single", value)[:4],
                              (0, 2, 2, 2))
 
-    def test_shared_or_canonical_producer_stays(self):
+    def test_shared_inputs_and_exit_block_inlining(self):
         def shared(x):
             return x + (y := 1), y
         def canonical(x, flag):
             return x + (1 if flag else 0)
         def dynamic(x, y):
             return x + y
-        for f in (shared, canonical, dynamic):
+        for f in (shared, dynamic):
             self.assertFalse(any(i.inline_rhs is not None for i in dis.get_instructions(f)))
+        # Flowgraph inlines the short exit into the true branch. Its fresh
+        # producer is eligible; the false branch still enters the old join.
+        words = list(dis.get_instructions(canonical))
+        self.assertEqual([(i.handler, i.inline_rhs) for i in words
+                          if i.inline_rhs is not None],
+                         [("BINARY_OP_ADD_SMALL_RHS", 1)])
+        self.assertTrue(any(i.handler == "LOAD_SMALL_INT_INLINE" and i.arg == 0
+                            for i in words))
+        self.assertTrue(any(i.handler == "BINARY_OP_ADD" for i in words))
         self.assertEqual(shared(7), (8, 1))
         self.assertEqual(canonical(7, True), 8)
         self.assertEqual(canonical(7, False), 7)

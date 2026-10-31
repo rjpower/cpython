@@ -444,10 +444,11 @@ extern PyObject **_PyGC_TraceLiveHeapObjects(PyInterpreterState *interp,
 extern int _PyGC_LiveVisitRoots(PyInterpreterState *interp, visitproc visit,
                                 void *arg);
 
-/* Called by an object allocation when alloc_bytes passes alloc_limit.  It
- * collects, then runs the finalizers and weak reference callbacks it queued,
- * unless a collection cannot run here; the allocation follows. */
+/* Called by an object allocation when alloc_bytes passes alloc_limit.
+ * It schedules a cadence probe at the eval breaker; stress or a further
+ * allocation burst can collect inline, leaving Python queue work deferred. */
 extern void _PyGC_LiveOnThreshold(PyThreadState *tstate);
+extern void _PyGC_LiveSetThreshold(PyInterpreterState *interp, int threshold);
 
 /* Collect now, from C code that may hold objects only in C locals, leaving
  * the finalizers and weak reference callbacks to the eval breaker: 1 if a

@@ -1,11 +1,11 @@
 /* The live tracing collector (note 06, step 5a).
 
    Nothing is reference counted and this collector owns the
-   memory of every object.  When the bytes allocated since the last
-   collection pass a threshold (the trigger), an object allocation schedules
-   a collection, which runs where the eval loop next checks its breaker; one
-   that passes a second threshold without reaching it collects at once
-   (_PyGC_LiveOnThreshold()).  A collection runs with the GIL held:
+   memory of every object.  Allocation debt schedules one halfway nursery
+   probe and then a major at the full budget.  An object allocation schedules
+   the eval breaker; a burst that allocates a further threshold without
+   reaching it collects inline (_PyGC_LiveOnThreshold()).  A collection runs
+   with the GIL held:
 
    1. The mark (Python/gc_trace.c) marks everything reachable from the
       precise and conservative roots, then walks the heaps: each unmarked
@@ -1813,17 +1813,91 @@ _PyGC_LiveWaitUnpinned(PyInterpreterState *interp)
    limit stays at 0, so that each allocation reaches the count. */
 static int stress_every = 0;
 
+static Py_ssize_t
+saturating_add(Py_ssize_t debt, Py_ssize_t budget)
+{
+    return debt > PY_SSIZE_T_MAX - budget ? PY_SSIZE_T_MAX : debt + budget;
+}
+
+static int
+minor_capable(PyInterpreterState *interp)
+{
+#if defined(WITH_MIMALLOC) && !defined(Py_GIL_DISABLED)
+    return _Py_IsMainInterpreter(interp) && _PyMem_MimallocEnabled();
+#else
+    return 0;
+#endif
+}
+
+static void
+rearm_probe(GCState *gc)
+{
+    gc->alloc_limit = gc->alloc_threshold == 0 ? PY_SSIZE_T_MAX
+        : stress_every > 0 ? 0
+        : Py_MIN(gc->major_deadline, gc->minor_deadline);
+}
+
+void
+_PyGC_LiveSetThreshold(PyInterpreterState *interp, int threshold)
+{
+    GCState *gc = &interp->gc;
+    gc->alloc_threshold = threshold > 0 ? threshold : 0;
+    gc->major_deadline = threshold > 0
+        ? saturating_add(gc->alloc_bytes, threshold) : PY_SSIZE_T_MAX;
+    gc->minor_deadline = threshold > 0 && minor_capable(interp)
+        ? saturating_add(gc->alloc_bytes, threshold / 2 + threshold % 2)
+        : PY_SSIZE_T_MAX;
+    rearm_probe(gc);
+}
+
+/* Called only at an eligible automatic probe, after the collecting guard.
+   Selecting a kind does not consume the opportunity: collect() commits it. */
+static int
+select_automatic_kind(PyInterpreterState *interp, int stress)
+{
+    GCState *gc = &interp->gc;
+    assert(!gc->collecting && !gc->sweeping);
+    if (gc->alloc_bytes >= gc->major_deadline) {
+        return 0;
+    }
+    if (!minor_capable(interp)) {
+        gc->minor_deadline = PY_SSIZE_T_MAX;
+        rearm_probe(gc);
+        return stress ? 0 : -1;
+    }
+    if (stress) {
+        return gc->minor_deadline != PY_SSIZE_T_MAX ? 1 : 0;
+    }
+    if (gc->alloc_bytes < gc->alloc_limit) {
+        return -1;
+    }
+    if (gc->minor_deadline != PY_SSIZE_T_MAX
+        && gc->alloc_bytes >= gc->minor_deadline)
+    {
+        if (gc->young_pending) {
+            return 1;
+        }
+        // An empty halfway probe retires this opportunity without a mark.
+        gc->minor_deadline = PY_SSIZE_T_MAX;
+    }
+    rearm_probe(gc);
+    return -1;
+}
+
 /* An accepted collection can run out of scratch memory too.  Preserve debt
    and a future normal trigger, but do not retry a due probe at every allocation. */
 static void
 retry_after_oom(GCState *gc)
 {
+    if (gc->alloc_threshold == 0) {
+        gc->alloc_limit = PY_SSIZE_T_MAX;
+        return;
+    }
     if (stress_every > 0) {
         gc->alloc_limit = 0;
         return;
     }
-    Py_ssize_t retry = gc->alloc_bytes > PY_SSIZE_T_MAX - RETRY_BYTES
-        ? PY_SSIZE_T_MAX : gc->alloc_bytes + RETRY_BYTES;
+    Py_ssize_t retry = saturating_add(gc->alloc_bytes, RETRY_BYTES);
     gc->alloc_limit = Py_MAX(gc->alloc_limit, retry);
 }
 
@@ -1940,15 +2014,21 @@ collect(PyThreadState *tstate, struct _gc_live_state *ls,
     cur.heap_size = res.nobjects;
     record_stats(gc, &cur, young);
     gc->heap_size = failed ? res.nobjects : res.nobjects - res.ndead;
-    if (!young && !failed) {
-        gc->long_lived_total = gc->heap_size;
-        // A minor must not postpone the next automatic major.
-        gc->alloc_bytes = 0;
-        gc->alloc_limit = gc->alloc_threshold > 0
-            ? Py_MAX(gc->alloc_threshold, res.live_bytes) : PY_SSIZE_T_MAX;
-        if (stress_every > 0) {
-            gc->alloc_limit = 0;
+    if (!failed) {
+        if (young) {
+            // Even a zero-death minor has used this epoch's opportunity.
+            gc->minor_deadline = PY_SSIZE_T_MAX;
         }
+        else {
+            gc->long_lived_total = gc->heap_size;
+            gc->alloc_bytes = 0;
+            gc->major_deadline = gc->alloc_threshold > 0
+                ? Py_MAX(gc->alloc_threshold, res.live_bytes) : PY_SSIZE_T_MAX;
+            Py_ssize_t budget = gc->major_deadline;
+            gc->minor_deadline = gc->alloc_threshold > 0 && minor_capable(interp)
+                ? budget / 2 + budget % 2 : PY_SSIZE_T_MAX;
+        }
+        rearm_probe(gc);
     }
     free(res.dead);
 
@@ -2090,7 +2170,7 @@ can_collect(PyThreadState *tstate)
         }
     }
     if (!ok) {
-        gc->alloc_limit = gc->alloc_bytes + RETRY_BYTES;
+        retry_after_oom(gc);
     }
     return ok;
 }
@@ -2106,7 +2186,7 @@ _PyGC_LiveSetStress(PyInterpreterState *interp, int every)
 {
     GCState *gc = &interp->gc;
     stress_every = every;
-    gc->alloc_limit = every > 0 ? 0 : gc->alloc_bytes + gc->alloc_threshold;
+    rearm_probe(gc);
 }
 
 Py_GC_PRECISE void
@@ -2119,29 +2199,58 @@ _PyGC_InjectCollect(PyThreadState *tstate)
     }
 }
 
+/* This frame is above collect_from_entry(), so it must remain precise
+   whether the compiler outlines it or folds it into either precise caller. */
+Py_GC_PRECISE static int
+collect_inline(PyThreadState *tstate, struct _gc_live_state *ls, int young)
+{
+    ls->no_python = 1;
+    (void)collect_from_entry(tstate, _Py_GC_REASON_HEAP, young);
+    ls->no_python = 0;
+    if (tstate->interp->gc.queue_head != NULL) {
+        _Py_ScheduleGC(tstate);
+    }
+    return 1;
+}
+
 Py_GC_PRECISE void
 _PyGC_LiveOnThreshold(PyThreadState *tstate)
 {
     GCState *gc = &tstate->interp->gc;
-    if (stress_every > 0) {
-        _PyThreadStateImpl *ts = (_PyThreadStateImpl *)tstate;
-        if (++ts->gc_trace.stress_count >= stress_every) {
-            ts->gc_trace.stress_count = 0;
-            (void)_PyGC_LiveCollectHere(tstate);
-        }
-        gc->alloc_limit = 0;
+    if (gc->alloc_threshold == 0) {
         return;
     }
-    /* Finalizers, weak reference callbacks and gc.callbacks run Python code,
-       which is safe only where the eval loop checks its breaker: the
-       collection waits for that, as the cycle collector's does.  Code that
-       allocates a further threshold without reaching the eval loop collects
-       here, and leaves the Python code to the breaker. */
-    if (gc->alloc_bytes - gc->alloc_limit < gc->alloc_threshold) {
+    int stress = stress_every > 0;
+    if (stress) {
+        _PyThreadStateImpl *ts = (_PyThreadStateImpl *)tstate;
+        if (++ts->gc_trace.stress_count < stress_every) {
+            return;
+        }
+        ts->gc_trace.stress_count = 0;
+    }
+    else if (gc->alloc_bytes < gc->alloc_limit) {
+        return;
+    }
+    // Preserve stress allocation counting even inside a collection, but
+    // never consume an opportunity while the getter builds its result.
+    if (gc->collecting || gc->sweeping || !can_collect(tstate)) {
+        return;
+    }
+    struct _gc_live_state *ls = get_live(tstate->interp);
+    if (ls == NULL) {
+        return;
+    }
+    int young = select_automatic_kind(tstate->interp, stress);
+    if (young < 0) {
+        return;
+    }
+    /* Leave Python callbacks to the breaker.  A C burst that allocates a
+       further full threshold without reaching it collects inline instead. */
+    if (!stress && gc->alloc_bytes - gc->alloc_limit < gc->alloc_threshold) {
         _Py_ScheduleGC(tstate);
         return;
     }
-    (void)_PyGC_LiveCollectHere(tstate);
+    (void)collect_inline(tstate, ls, young);
 }
 
 Py_GC_PRECISE int
@@ -2154,13 +2263,8 @@ _PyGC_LiveCollectHere(PyThreadState *tstate)
     if (ls == NULL) {
         return 0;  // closed, or no memory: as in collect_from_entry()
     }
-    ls->no_python = 1;
-    (void)collect_from_entry(tstate, _Py_GC_REASON_HEAP, 0);
-    ls->no_python = 0;
-    if (tstate->interp->gc.queue_head != NULL) {
-        _Py_ScheduleGC(tstate);
-    }
-    return 1;
+    // Emergency/injected C entries always request a full collection.
+    return collect_inline(tstate, ls, 0);
 }
 
 
@@ -2222,7 +2326,7 @@ _PyGC_Init(PyInterpreterState *interp)
     if (gcstate->callbacks == NULL) {
         return _PyStatus_NO_MEMORY();
     }
-    gcstate->alloc_limit = gcstate->alloc_bytes + gcstate->alloc_threshold;
+    _PyGC_LiveSetThreshold(interp, (int)gcstate->alloc_threshold);
     if (_Py_IsMainInterpreter(interp) && interp->config.use_environment) {
         const char *env = getenv("PYTHON_GCSTRESS");
         if (env != NULL && *env != '\0') {
@@ -2235,9 +2339,7 @@ _PyGC_Init(PyInterpreterState *interp)
             stress_every = (int)n;
         }
     }
-    if (stress_every > 0) {
-        gcstate->alloc_limit = 0;
-    }
+    rearm_probe(gcstate);
     return _PyStatus_OK();
 }
 
@@ -2360,6 +2462,8 @@ _PyGC_Fini(PyInterpreterState *interp)
     GCState *gcstate = &interp->gc;
     live_close(interp);
     gcstate->alloc_limit = PY_SSIZE_T_MAX;
+    gcstate->major_deadline = PY_SSIZE_T_MAX;
+    gcstate->minor_deadline = PY_SSIZE_T_MAX;
     gcstate->garbage = NULL;
     gcstate->callbacks = NULL;
     PyMem_RawFree(gcstate->generation_stats);
@@ -2556,6 +2660,9 @@ PyGC_Enable(void)
     GCState *gcstate = get_gc_state();
     int old_state = gcstate->enabled;
     gcstate->enabled = 1;
+    if (!old_state) {
+        rearm_probe(gcstate);
+    }
     return old_state;
 }
 
@@ -2749,8 +2856,14 @@ _Py_RunGC(PyThreadState *tstate)
     // Collect if one is due and may run; drain in any case, since a queue
     // can have work without a collection here: one that an allocation ran
     // left it, or another interpreter's collection put it there.
-    if (gc->alloc_bytes >= gc->alloc_limit && can_collect(tstate)) {
-        (void)collect_from_entry(tstate, _Py_GC_REASON_HEAP, 0);
+    if (stress_every == 0 && gc->alloc_bytes >= gc->alloc_limit
+        && !gc->collecting && !gc->sweeping && can_collect(tstate)
+        && get_live(tstate->interp) != NULL)
+    {
+        int young = select_automatic_kind(tstate->interp, 0);
+        if (young >= 0) {
+            (void)collect_from_entry(tstate, _Py_GC_REASON_HEAP, young);
+        }
     }
     (void)run_queue(tstate);
 }

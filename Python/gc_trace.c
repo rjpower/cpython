@@ -4553,6 +4553,9 @@ _PyGC_TraceGetState(PyInterpreterState *interp)
     PyThreadState *tstate = _PyThreadState_GET();
     Py_ssize_t debt = interp->gc.alloc_bytes;
     Py_ssize_t limit = interp->gc.alloc_limit;
+    Py_ssize_t major = interp->gc.major_deadline;
+    Py_ssize_t minor = interp->gc.minor_deadline;
+    int pending = interp->gc.young_pending;
     interp->gc.collecting++;
     PyObject *records = PyList_New(0);
     PyObject *quarantine = PyList_New(0);
@@ -4586,10 +4589,12 @@ _PyGC_TraceGetState(PyInterpreterState *interp)
         }
         Py_DECREF(record);
     }
-    result = Py_BuildValue("{sL,sO,sO,sn,sn,si}",
+    result = Py_BuildValue("{sL,sO,sO,sn,sn,sn,sn,si,si}",
         "sequence", (long long)(ts == NULL ? 0 : ts->live_collections),
         "records", records, "quarantine", quarantine,
         "allocated_bytes", debt, "allocation_limit", limit,
+        "major_deadline", major, "minor_deadline", minor,
+        "young_pending", pending,
         "diagnostic_q_nonempty", interp->gc.diagnostic_q_nonempty);
 done:
     Py_XDECREF(records);

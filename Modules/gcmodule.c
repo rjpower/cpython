@@ -161,12 +161,8 @@ gc_set_threshold_impl(PyObject *module, int threshold0, int group_right_1,
 {
     GCState *gcstate = get_gc_state();
 
-    /* The tracing collector collects when the bytes allocated since the last
-       collection pass max(threshold0, the bytes live after it).  The other
-       thresholds are kept but unused. */
-    gcstate->alloc_threshold = threshold0 > 0 ? threshold0 : 0;
-    gcstate->alloc_limit = threshold0 > 0
-        ? gcstate->alloc_bytes + threshold0 : PY_SSIZE_T_MAX;
+    /* The other thresholds remain stored but do not schedule collections. */
+    _PyGC_LiveSetThreshold(_PyInterpreterState_GET(), threshold0);
     if (group_right_1) {
         gcstate->generations[1].threshold = threshold1;
     }

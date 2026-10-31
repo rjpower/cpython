@@ -157,8 +157,9 @@ The :mod:`!gc` module provides the following functions:
 
    .. impl-detail::
 
-      Under ``--with-gc`` the statistics are in the dictionary for
-      generation ``2``, which also has ``bytes_freed``, the bytes that
+      Under ``--with-gc`` minor statistics are in generation ``0`` and major
+      statistics are in generation ``2``. Generation ``2`` also has
+      ``bytes_freed``, the bytes that
       collections freed, ``live_bytes``, the bytes the last collection found
       reachable, and ``max_pause``, the longest collection in seconds.
 
@@ -192,11 +193,18 @@ The :mod:`!gc` module provides the following functions:
 
    .. impl-detail::
 
-      Under ``--with-gc`` a collection starts when the bytes allocated since
-      the last successful major reach *threshold0* or the bytes that major found
-      reachable, whichever is larger.  *threshold0* is 32 MiB by default;
-      *threshold1* and *threshold2* are ignored. Minors preserve major
-      allocation debt; a failed major also preserves it.
+      Under ``--with-gc`` the automatic major budget is *threshold0* or the
+      bytes the last successful major found reachable, whichever is larger.
+      At halfway through that budget, one minor may run if young objects have
+      been admitted. A successful explicit minor also consumes that opportunity.
+      A major takes priority if an allocation burst has already reached its
+      budget. Minors and failed collections preserve major allocation debt;
+      scratch-memory failures defer the next automatic probe without moving
+      the major deadline. Setting *threshold0* establishes a new budget relative
+      to current debt; zero suppresses automatic collection, while admission
+      and explicit minors continue. Disabling and re-enabling GC preserves the
+      current deadlines. *threshold0* is 32 MiB by default; *threshold1* and
+      *threshold2* are ignored.
 
 
 .. function:: get_count()

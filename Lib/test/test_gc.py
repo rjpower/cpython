@@ -4328,10 +4328,14 @@ gc.collect()
 capi.gc_set_stress(every)
 try:
     assert capi.gc_get_stress() == every
+    gc.set_threshold(1 << 30)
+    gc.collect()
     before = gc.get_stats()[2]['collections']
+    minors = gc.get_stats()[0]['collections']
     gc.enable()
     cells = [types.CellType(i) for i in range(count)]
     gc.disable()
+    assert gc.get_stats()[0]['collections'] > minors, 'no stress minor ran'
     assert gc.get_stats()[2]['collections'] > before, 'no stress major ran'
     minors = gc.get_stats()[0]['collections']
     gc.collect(0)
@@ -4341,6 +4345,343 @@ finally:
     gc.disable()
     capi.gc_set_stress(0)
 """, PYTHON_GCSTRESS='')
+
+    def test_automatic_minor_then_major_at_fixed_budget(self):
+        modes = ['', 'retain:pymem,structs']
+        if support.Py_DEBUG:
+            modes.append('kill:pymem,structs')
+        for mode in modes:
+            with self.subTest(mode=mode):
+                self.run_code("""
+                    class Owner:
+                        pass
+                    gc.set_threshold(1 << 20)
+                    gc.collect()
+                    owner = Owner()
+                    owner.cycle = owner
+                    owner.cell = types.CellType('old owner payload')
+                    reference = weakref.ref(owner)
+                    del owner
+                    payload = types.CellType('live payload')
+                    state = capi.gc_verify_state()
+                    limit = state['major_deadline']
+                    assert (1 << 18) <= limit <= (16 << 20), state
+                    starts = []
+                    stops = []
+                    def callback(phase, info):
+                        if phase == 'start':
+                            starts.append(info['generation'])
+                        else:
+                            stops.append(capi.gc_verify_state())
+                            if info['generation'] == 2:
+                                gc.disable()
+                    def discard():
+                        for _ in range(100):
+                            cell = types.CellType()
+                            cell.cell_contents = (cell,)
+                    minors = gc.get_stats()[0]['collected']
+                    chunk = 16 << 10
+                    batches = (2 * limit + chunk - 1) // chunk + 8
+                    gc.callbacks.append(callback)
+                    gc.enable()
+                    try:
+                        for step in range(batches):
+                            block = bytearray(chunk)
+                            discard()
+                            if 2 in starts:
+                                break
+                    finally:
+                        gc.disable()
+                        gc.callbacks.remove(callback)
+                    assert starts[:2] == [0, 2], ('automatic kinds', starts)
+                    assert stops[0]['major_deadline'] == limit, stops[0]
+                    assert stops[0]['minor_deadline'] == __import__('sys').maxsize
+                    assert gc.get_stats()[0]['collected'] > minors, 'no young deaths'
+                    assert reference() is None, 'automatic major retained old owner'
+                    assert payload.cell_contents == 'live payload'
+                    assert len(block) == chunk
+                """, PYTHON_GCVERIFY=mode, PYTHON_GCSTRESS='')
+
+    def test_manual_minor_consumes_only_successful_opportunity(self):
+        self.run_code("""
+            import sys
+            gc.set_threshold(1 << 20)
+            gc.collect()
+            before = capi.gc_verify_state()
+            assert before['minor_deadline'] < before['major_deadline']
+            # No nursery garbage is introduced between this major and minor.
+            assert gc.collect(0) == 0, 'zero-death opportunity prerequisite'
+            after = capi.gc_verify_state()
+            assert after['minor_deadline'] == sys.maxsize
+            assert after['major_deadline'] == before['major_deadline']
+            assert after['allocated_bytes'] >= before['allocated_bytes']
+            cell = types.CellType('repeated manual payload')
+            gc.collect(0)
+            repeated = capi.gc_verify_state()
+            assert repeated['minor_deadline'] == sys.maxsize
+            assert repeated['major_deadline'] == before['major_deadline']
+            assert repeated['allocated_bytes'] >= after['allocated_bytes']
+            assert cell.cell_contents == 'repeated manual payload'
+            gc.collect()
+            reopened = capi.gc_verify_state()
+            assert reopened['minor_deadline'] < reopened['major_deadline']
+        """, PYTHON_GCSTRESS='')
+
+    def test_empty_nursery_probe_retires_without_collection(self):
+        self.run_code("""
+            import sys
+            gc.set_threshold(1 << 20)
+            gc.collect()
+            counts = [item['collections'] for item in gc.get_stats()]
+            before = capi.gc_verify_state()
+            assert before['records'] == [] and not before['young_pending'], before
+            target = before['minor_deadline']
+            limit = before['major_deadline']
+            chunk = 4096
+            batches = (target - before['allocated_bytes']) // chunk + 8
+            assert 0 < batches < 4096, before
+            gc.enable()
+            try:
+                # bytearray and integer loop state are outside the nursery.
+                step = 0
+                while step < batches:
+                    block = bytearray(chunk)
+                    step += 1
+            finally:
+                gc.disable()
+            after = capi.gc_verify_state()
+            assert after['minor_deadline'] == sys.maxsize, after
+            assert after['major_deadline'] == limit
+            assert after['allocated_bytes'] < limit, after
+            assert [item['collections'] for item in gc.get_stats()] == counts
+            assert len(block) == chunk
+            # The next major must still reclaim an old cycle within its budget.
+            class Owner:
+                pass
+            owner = Owner()
+            owner.self = owner
+            reference = weakref.ref(owner)
+            del owner
+            payload = types.CellType('admission does not reopen opportunity')
+            assert capi.gc_verify_state()['minor_deadline'] == sys.maxsize
+            majors = gc.get_stats()[2]['collections']
+            gc.enable()
+            try:
+                for step in range((2 * limit) // chunk + 8):
+                    block = bytearray(chunk)
+                    if gc.get_stats()[2]['collections'] > majors:
+                        break
+            finally:
+                gc.disable()
+            assert gc.get_stats()[2]['collections'] > majors
+            assert reference() is None
+            assert gc.get_stats()[0]['collections'] == counts[0]
+            assert payload.cell_contents == 'admission does not reopen opportunity'
+        """, PYTHON_GCVERIFY='', PYTHON_GCSTRESS='')
+
+    def test_due_major_overrides_halfway_opportunity(self):
+        for every in (0, 1):
+            with self.subTest(every=every):
+                self.run_code(f"every = {every}\n" + """
+gc.set_threshold(1 << 20)
+gc.collect()
+class Owner:
+    pass
+owner = Owner()
+owner.self = owner
+reference = weakref.ref(owner)
+del owner
+payload = types.CellType('due major payload')
+before = capi.gc_verify_state()
+block = bytearray(before['major_deadline'])
+due = capi.gc_verify_state()
+assert due['allocated_bytes'] >= due['major_deadline'], due
+starts = []
+def callback(phase, info):
+    if phase == 'start':
+        starts.append(info['generation'])
+    else:
+        gc.disable()
+minors = gc.get_stats()[0]['collections']
+majors = gc.get_stats()[2]['collections']
+gc.callbacks.append(callback)
+capi.gc_set_stress(every)
+gc.enable()
+try:
+    trigger = types.CellType('trigger')
+    # This due burst can collect inline in either mode.
+    # Disable before any allocating stats inspection could
+    # create a second stress opportunity in the new epoch.
+    gc.disable()
+finally:
+    gc.disable()
+    capi.gc_set_stress(0)
+    gc.callbacks.remove(callback)
+assert gc.get_stats()[2]['collections'] > majors
+assert gc.get_stats()[0]['collections'] == minors
+assert all(generation == 2 for generation in starts), starts
+assert reference() is None
+assert payload.cell_contents == 'due major payload'
+assert trigger.cell_contents == 'trigger' and block
+""", PYTHON_GCSTRESS='')
+
+    def test_threshold_disable_reenable_preserves_epoch(self):
+        self.run_code("""
+            import sys
+            gc.set_threshold(1 << 20)
+            gc.collect()
+            gc.set_threshold(2 << 20, 17, 19)
+            configured = capi.gc_verify_state()
+            assert gc.get_threshold() == (2 << 20, 17, 19)
+            assert configured['major_deadline'] - configured['allocated_bytes'] > (1 << 20)
+            assert configured['minor_deadline'] < configured['major_deadline']
+            gc.enable()
+            gc.disable()
+            cycled = capi.gc_verify_state()
+            assert cycled['major_deadline'] == configured['major_deadline']
+            assert cycled['minor_deadline'] == configured['minor_deadline']
+            capi.gc_set_stress(1000)
+            assert capi.gc_verify_state()['allocation_limit'] == 0
+            capi.gc_set_stress(0)
+            restored = capi.gc_verify_state()
+            assert restored['allocation_limit'] == configured['minor_deadline']
+            gc.set_threshold(0)
+            capi.gc_set_stress(1)
+            zero = capi.gc_verify_state()
+            assert zero['major_deadline'] == zero['minor_deadline'] == sys.maxsize
+            assert zero['allocation_limit'] == sys.maxsize
+            gc.enable()
+            counts = [item['collections'] for item in gc.get_stats()]
+            cell = types.CellType('threshold zero still admits')
+            assert any(item is cell for item in gc.get_objects(0))
+            assert [item['collections'] for item in gc.get_stats()] == counts
+            gc.collect(0)
+            assert not any(item is cell for item in gc.get_objects(0))
+            assert capi.gc_verify_state()['allocation_limit'] == sys.maxsize
+            assert cell.cell_contents == 'threshold zero still admits'
+            capi.gc_set_stress(0)
+            gc.set_threshold(1 << 20)
+            gc.enable()
+            capi.gc_fail_trace_alloc(2)
+            gc.collect(0)
+            assert capi.gc_fail_trace_alloc(0) == 0
+            failed = capi.gc_verify_state()
+            gc.enable()  # Already enabled: preserve the finite OOM probe.
+            assert capi.gc_verify_state()['allocation_limit'] == failed['allocation_limit']
+            gc.disable()
+        """, PYTHON_GCSTRESS='')
+
+    def test_cadence_oom_preserves_opportunity(self):
+        for generation in (0, 2):
+            for stage in (1, 2, 3):
+                with self.subTest(generation=generation, stage=stage):
+                    self.run_code(
+                        f"generation = {generation}\nstage = {stage}\n" + """
+gc.set_threshold(1 << 20)
+gc.collect()
+if generation == 2:
+    # Move the probe to M so a just-due major reaches
+    # the breaker, where the arming callback can run.
+    gc.collect(0)
+calls = []
+class Finalized:
+    __slots__ = ()
+    def __del__(self):
+        calls.append('finalized')
+def discard():
+    if generation == 2:
+        Finalized()
+    for _ in range(100):
+        cell = types.CellType()
+        cell.cell_contents = (cell,)
+discard()
+survivor = types.CellType('OOM survivor')
+garbage = [bytes(1000) for _ in range(100)]
+del garbage
+state = capi.gc_verify_state()
+target = (state['minor_deadline'] if generation == 0
+          else state['major_deadline'])
+block = bytearray(max(1, target - state['allocated_bytes'] + 4096))
+observations = []
+def callback(phase, info):
+    assert info['generation'] == generation, info
+    if phase == 'start':
+        observations.append(capi.gc_verify_state())
+        if generation == 0:
+            capi.gc_fail_trace_alloc(stage)
+        else:
+            capi.gc_fail_work_alloc(stage)
+    else:
+        observations.append(capi.gc_verify_state())
+        gc.disable()
+gc.callbacks.append(callback)
+gc.enable()
+try:
+    for _ in range(20):
+        trigger = types.CellType('trigger')
+        if observations:
+            break
+finally:
+    gc.disable()
+    gc.callbacks.remove(callback)
+assert len(observations) == 2, observations
+before, after = observations
+remaining = (capi.gc_fail_trace_alloc(0) if generation == 0
+             else capi.gc_fail_work_alloc(0))
+assert remaining == 0, 'cadence fault did not fire'
+assert after['allocated_bytes'] >= before['allocated_bytes']
+assert after['major_deadline'] == before['major_deadline']
+assert after['minor_deadline'] == before['minor_deadline'], 'failed attempt consumed minor opportunity'
+assert after['allocation_limit'] - after['allocated_bytes'] > (1 << 19), 'no finite cadence retry backoff'
+assert calls == []
+# A real retry of the nominated kind commits the opportunity.
+gc.collect(generation)
+committed = capi.gc_verify_state()
+if generation == 0:
+    assert committed['minor_deadline'] == __import__('sys').maxsize
+else:
+    assert calls == ['finalized']
+    assert committed['minor_deadline'] < committed['major_deadline']
+assert survivor.cell_contents == 'OOM survivor'
+assert block
+""", PYTHON_GCVERIFY='retain', PYTHON_GCSTRESS='')
+
+    def test_configuration_inside_collection_callbacks(self):
+        self.run_code("""
+            import sys
+            gc.set_threshold(1 << 20)
+            payload = types.CellType('callback payload')
+            snapshots = []
+            def callback(phase, info):
+                if phase == 'start':
+                    gc.set_threshold(4 << 20)
+                    before = capi.gc_verify_state()
+                    assert gc.collect(0) == 0
+                    nested = capi.gc_verify_state()
+                    assert nested['major_deadline'] == before['major_deadline']
+                    assert nested['minor_deadline'] == before['minor_deadline']
+                    gc.disable()
+                    snapshots.append(before)
+                else:
+                    committed = capi.gc_verify_state()
+                    assert committed['minor_deadline'] == sys.maxsize
+                    assert committed['major_deadline'] == snapshots[0]['major_deadline']
+                    gc.set_threshold(8 << 20)
+                    capi.gc_set_stress(1000)
+                    snapshots.append(capi.gc_verify_state())
+            gc.callbacks.append(callback)
+            try:
+                gc.collect(0)
+            finally:
+                gc.callbacks.remove(callback)
+                capi.gc_set_stress(0)
+            final = capi.gc_verify_state()
+            assert not gc.isenabled()
+            assert final['major_deadline'] == snapshots[1]['major_deadline']
+            assert final['minor_deadline'] == snapshots[1]['minor_deadline']
+            assert final['allocation_limit'] == final['minor_deadline']
+            assert payload.cell_contents == 'callback payload'
+        """, PYTHON_GCSTRESS='')
 
     def test_failed_major_preparation_preserves_debt(self):
         for stage in (1, 2, 3):
@@ -4412,7 +4753,7 @@ assert len(block) == 2 << 20
             reference = weakref.ref(owner)
             del owner
             state = capi.gc_verify_state()
-            limit = state['allocation_limit']
+            limit = state['major_deadline']
             remaining = limit - state['allocated_bytes']
             assert (1 << 18) <= remaining <= limit <= (16 << 20), state
             chunk = min(32 << 10, remaining // 16)

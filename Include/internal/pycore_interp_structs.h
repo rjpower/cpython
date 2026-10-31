@@ -239,10 +239,13 @@ struct _gc_runtime_state {
 
     /* The live tracing collector (Python/gc_live.c).  PyObject_Malloc() and
        PyMem_Malloc() add to alloc_bytes; an object allocation collects when
-       it passes alloc_limit.  alloc_limit is alloc_threshold after a
-       collection, and further while a collection cannot run. */
+       it passes alloc_limit, the next scheduling or retry probe.  The major
+       deadline preserves the full budget; the minor deadline is one halfway
+       opportunity, or PY_SSIZE_T_MAX once consumed. */
     Py_ssize_t alloc_bytes;
     Py_ssize_t alloc_limit;
+    Py_ssize_t major_deadline;
+    Py_ssize_t minor_deadline;
     Py_ssize_t alloc_threshold;
     /* Set while the sweep calls tp_dealloc: PyObject_Free() leaves the
        blocks of dead objects for the sweep to free afterwards. */
@@ -290,6 +293,8 @@ struct _gc_runtime_state {
     }, \
     .heap_size = 0, \
     .alloc_limit = PY_SSIZE_T_MAX, \
+    .major_deadline = PY_SSIZE_T_MAX, \
+    .minor_deadline = PY_SSIZE_T_MAX, \
     .alloc_threshold = 32 * 1024 * 1024,
 
 #include "pycore_gil.h"           // struct _gil_runtime_state

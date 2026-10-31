@@ -1931,6 +1931,10 @@ collect(PyThreadState *tstate, struct _gc_live_state *ls,
     _PyGCRoot garbage_root;
     int garbage_rooted = 0;
     Py_ssize_t ncollected = 0, bytes_freed = 0;
+    if (young) {
+        // Temporary source negative: an attempt wrongly consumes H.
+        gc->minor_deadline = PY_SSIZE_T_MAX;
+    }
     if (_PyGC_TraceLiveMark(tstate, &res, young) < 0) {
         retry_after_oom(gc);
         unpin_domain(&res);

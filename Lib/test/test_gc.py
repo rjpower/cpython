@@ -4508,10 +4508,10 @@ gc.callbacks.append(callback)
 capi.gc_set_stress(every)
 gc.enable()
 try:
-    trigger = types.CellType('trigger')
-    # This due burst can collect inline in either mode.
-    # Disable before any allocating stats inspection could
-    # create a second stress opportunity in the new epoch.
+    trigger = []
+    # An empty list makes one allocation opportunity. A cell constructor
+    # also allocates its argument tuple, allowing a second stress collection.
+    # Disable before allocating observations can create another opportunity.
     gc.disable()
 finally:
     gc.disable()
@@ -4522,7 +4522,7 @@ assert gc.get_stats()[0]['collections'] == minors
 assert all(generation == 2 for generation in starts), starts
 assert reference() is None
 assert payload.cell_contents == 'due major payload'
-assert trigger.cell_contents == 'trigger' and block
+assert trigger == [] and block
 """, PYTHON_GCSTRESS='')
 
     def test_threshold_disable_reenable_preserves_epoch(self):

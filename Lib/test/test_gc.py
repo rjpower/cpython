@@ -4405,24 +4405,40 @@ assert len(block) == 2 << 20
             class Owner:
                 pass
             gc.set_threshold(1 << 20)
+            gc.collect()
             owner = Owner()
             owner.cycle = owner
             owner.cell = types.CellType(12345)
             reference = weakref.ref(owner)
             del owner
-            debt = gc.get_count()[0]
+            state = capi.gc_verify_state()
+            limit = state['allocation_limit']
+            remaining = limit - state['allocated_bytes']
+            assert (1 << 18) <= remaining <= limit <= (16 << 20), state
+            chunk = min(32 << 10, remaining // 16)
+            batches = (2 * limit + chunk - 1) // chunk + 8
+            assert 1 <= batches <= 2048, (limit, chunk, batches)
             majors = gc.get_stats()[2]['collections']
-            for _ in range(4):
-                cells = [types.CellType(i) for i in range(100)]
-                gc.collect(0)
-                assert gc.get_count()[0] >= debt
-                assert reference().cell.cell_contents == 12345
             gc.enable()
-            garbage = [bytes(1000) for _ in range(4000)]
-            gc.disable()
-            assert gc.get_stats()[2]['collections'] > majors
-            assert reference() is None, 'manual minors starved the automatic major'
-            assert cells[-1].cell_contents == 99
+            try:
+                for step in range(batches):
+                    debt = gc.get_count()[0]
+                    block = bytearray(chunk)
+                    cells = [types.CellType(step) for _ in range(8)]
+                    if gc.get_stats()[2]['collections'] > majors:
+                        break
+                    delta = gc.get_count()[0] - debt
+                    assert 0 < delta < limit // 4, (delta, limit, step)
+                    gc.collect(0)
+                    assert cells[-1].cell_contents == step
+                    if gc.get_stats()[2]['collections'] > majors:
+                        break
+            finally:
+                gc.disable()
+            assert gc.get_stats()[2]['collections'] > majors, (
+                'manual minors starved the automatic major', limit, chunk, batches)
+            assert reference() is None, 'automatic major retained the old cycle'
+            assert len(block) == chunk and cells[-1].cell_contents == step
         """, PYTHON_GCSTRESS='')
 
     @requires_precise_gc_fixture

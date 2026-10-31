@@ -2605,7 +2605,7 @@ _PyGC_Collect(PyThreadState *tstate, int generation, _PyGC_Reason reason)
         }
 #endif
     }
-    return collect_from_entry(tstate, reason, young);
+    return collect_from_entry(tstate, reason, 0);
 }
 
 Py_GC_PRECISE void

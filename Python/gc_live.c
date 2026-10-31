@@ -2018,6 +2018,8 @@ collect(PyThreadState *tstate, struct _gc_live_state *ls,
         if (young) {
             // Even a zero-death minor has used this epoch's opportunity.
             gc->minor_deadline = PY_SSIZE_T_MAX;
+            // Temporary source negative: successful minors postpone majors.
+            gc->major_deadline = saturating_add(gc->major_deadline, RETRY_BYTES);
         }
         else {
             gc->long_lived_total = gc->heap_size;

@@ -603,8 +603,8 @@ _PyValue_Truth(PyValue ref)
  * that its entry, at index F, records. */
 #define IR_DEOPT_BINARY_OP(F) \
     do { \
-        opcode = _PyIR_BINARY_OP_FIRST + \
-            (int)((_PyFbHeader *)IR_FB(F))->arg; \
+        opcode = _PyIR_GenericBinaryOp(_PyIR_RealHandler(frame, this_instr), \
+            (int)((_PyFbHeader *)IR_FB(F))->arg); \
         next_instr = this_instr; \
         DISPATCH_GOTO(); \
     } while (0)

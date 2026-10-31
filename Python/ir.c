@@ -86,8 +86,7 @@ read_field(_PyIRWord word, int loc)
 static inline int
 is_binary_op_handler(int handler)
 {
-    return handler >= _PyIR_BINARY_OP_FIRST
-           && handler <= _PyIR_BINARY_OP_FIRST + NB_OPARG_LAST;
+    return _PyIR_HasProperty(handler, _PyIR_H_BINARY_OP);
 }
 
 int
@@ -107,10 +106,11 @@ _PyCode_InstrFoldedInputs(PyCodeObject *co, int i)
     assert(i >= 0 && i < Py_SIZE(co));
     _PyIRWord word = _PyCode_WORDS(co)[i];
     const _PyIRFormat *fmt = _PyIR_FormatOf(IR_HANDLER(word));
+    int materialized = (fmt->flags & _PyIR_SMALL_RHS) != 0;
     if (fmt->borrow_mask == 0) {
-        return 0;
+        return materialized;
     }
-    int n = 0;
+    int n = materialized;
     for (int r = 0; r < 4; r++) {
         int k = fmt->roles[r] - _PyIR_ROLE_IN0;
         if (k >= 0 && (fmt->borrow_mask & (1 << k))
@@ -164,7 +164,7 @@ _PyCode_InstrOparg(PyCodeObject *co, int i)
             return 0;
         case _PyIR_LOC_FBARG: {
             if (is_binary_op_handler(handler)) {
-                return handler - _PyIR_BINARY_OP_FIRST;
+                return _PyIR_BinaryOpArg[handler];
             }
             int fb = (int)read_field(word, fmt->fb);
             // Sites that share entry 0 have a NOFB handler instead

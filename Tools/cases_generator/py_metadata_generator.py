@@ -30,16 +30,23 @@ def get_specialized(analysis: Analysis) -> set[str]:
     return specialized
 
 
-def generate_specializations(analysis: Analysis, out: CWriter) -> None:
-    out.emit("_specializations = frozendict(\n")
+def specialization_families(analysis: Analysis, domain: HandlerDomain) -> dict[str, list[str]]:
+    """Physical specialized handlers, including each body's operand forms."""
+    families = {}
     for family in analysis.families.values():
-        out.emit(f'{family.name}=(\n')
-        seen = set()
-        for member in family.members:
-            if member.name in seen:
-                continue
-            seen.add(member.name)
-            out.emit(f'    "{member.name}",\n')
+        members = list(dict.fromkeys(member.name for member in family.members))
+        members += [name for name, source in domain.sources.items()
+                    if name != source and source in members]
+        families[family.name] = members
+    return families
+
+
+def generate_specializations(analysis: Analysis, domain: HandlerDomain, out: CWriter) -> None:
+    out.emit("_specializations = frozendict(\n")
+    for family, members in specialization_families(analysis, domain).items():
+        out.emit(f'{family}=(\n')
+        for member in members:
+            out.emit(f'    "{member}",\n')
         out.emit("),\n")
     out.emit(")\n\n")
 
@@ -49,16 +56,17 @@ def generate_specialized_opmap(analysis: Analysis, domain: HandlerDomain,
     out.emit("_specialized_opmap = frozendict(\n")
     names = []
     seen = set()
-    for family in analysis.families.values():
-        for member in family.members:
-            if member.name == family.name:
+    for family, members in specialization_families(analysis, domain).items():
+        for member in members:
+            if member == family:
                 continue
-            if member.name in seen:
+            if member in seen:
                 continue
-            seen.add(member.name)
-            names.append(member.name)
+            seen.add(member)
+            names.append(member)
+    ids = {**domain.opmap, **domain.handlers}
     for name in sorted(names):
-        out.emit(f"{name}={domain.opmap[name]},\n")
+        out.emit(f"{name}={ids[name]},\n")
     out.emit(")\n\n")
 
 
@@ -109,7 +117,7 @@ def generate_py_metadata(
     domain.require_analysis(analysis)
     write_header(__file__, filenames, outfile, "#")
     out = CWriter(outfile, 0, False)
-    generate_specializations(analysis, out)
+    generate_specializations(analysis, domain, out)
     generate_specialized_opmap(analysis, domain, out)
     generate_opmap(analysis, domain, out)
     generate_ir_opmap(analysis, domain, out)

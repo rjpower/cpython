@@ -1746,6 +1746,8 @@ def _stringify_instruction(instr):
         base += f", srcs={instr.srcs!r}"
     if instr.fb is not None:
         base += f", fb={instr.fb!r}"
+    if instr.inline_rhs is not None:
+        base += f", inline_rhs={instr.inline_rhs!r}"
     if instr.cache_info:
         base += f", cache_info={instr.cache_info!r}"
     return base + "),"

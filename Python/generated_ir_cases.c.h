@@ -131,6 +131,55 @@
             DISPATCH();
         }
 
+        TARGET(BINARY_OP_ADD_FLOAT_SMALL_RHS) {
+            #if _Py_TAIL_CALL_INTERP
+            int opcode = BINARY_OP_ADD_FLOAT_SMALL_RHS;
+            (void)(opcode);
+            _PyInterpreterFrame *frame = tstate->current_frame;
+            #endif
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(BINARY_OP_ADD_FLOAT_SMALL_RHS);
+            PyValue left;
+            PyValue right;
+            PyValue res;
+            PyValue l;
+            PyValue r;
+            PyValue value;
+            // _BINARY_OP_ADD_FLOAT
+            {
+                right = PyValue_FromInt32((int32_t)IR_FIELD_C(this_instr));
+                left = IR_SLOT(IR_FIELD_B(this_instr));
+                double a, b;
+                if (!_PyValue_FloatOperandValues(left, right, &a, &b)) {
+                    UPDATE_MISS_STATS(BINARY_OP);
+                    IR_DEOPT_BINARY_OP(IR_FIELD_D(this_instr));
+                }
+                STAT_INC(BINARY_OP, hit);
+                res = PyValue_FromDouble(a + b);
+                if (PyValue_IsNull(res)) {
+                    JUMP_TO_LABEL(error);
+                }
+                l = left;
+                r = right;
+            }
+            // _POP_TOP
+            {
+                value = r;
+                (void)value;
+            }
+            // _POP_TOP
+            {
+                value = l;
+                (void)value;
+            }
+            IR_CONSUME_INPUT(IR_FIELD_B(this_instr));
+            IR_STORE_DST(IR_FIELD_A(this_instr), res);
+            DISPATCH();
+        }
+
         TARGET(BINARY_OP_ADD_INT) {
             #if _Py_TAIL_CALL_INTERP
             int opcode = BINARY_OP_ADD_INT;
@@ -194,6 +243,140 @@
                 (void)value;
             }
             IR_CONSUME_INPUT(IR_FIELD_C(this_instr));
+            IR_CONSUME_INPUT(IR_FIELD_B(this_instr));
+            IR_STORE_DST(IR_FIELD_A(this_instr), res);
+            DISPATCH();
+        }
+
+        TARGET(BINARY_OP_ADD_INT_SMALL_RHS) {
+            #if _Py_TAIL_CALL_INTERP
+            int opcode = BINARY_OP_ADD_INT_SMALL_RHS;
+            (void)(opcode);
+            _PyInterpreterFrame *frame = tstate->current_frame;
+            #endif
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(BINARY_OP_ADD_INT_SMALL_RHS);
+            PyValue value;
+            PyValue left;
+            PyValue right;
+            PyValue res;
+            PyValue l;
+            PyValue r;
+            // _GUARD_TOS_INT
+            {
+                value = PyValue_FromInt32((int32_t)IR_FIELD_C(this_instr));
+                if (!_PyValue_IsCompactInt(value)) {
+                    UPDATE_MISS_STATS(BINARY_OP);
+                    IR_DEOPT_BINARY_OP(IR_FIELD_D(this_instr));
+                }
+            }
+            // _GUARD_NOS_INT
+            {
+                left = IR_SLOT(IR_FIELD_B(this_instr));
+                if (!_PyValue_IsCompactInt(left)) {
+                    UPDATE_MISS_STATS(BINARY_OP);
+                    IR_DEOPT_BINARY_OP(IR_FIELD_D(this_instr));
+                }
+            }
+            // _BINARY_OP_ADD_INT
+            {
+                right = value;
+                int32_t a = _PyValue_CompactInt(left);
+                int32_t b = _PyValue_CompactInt(right);
+                int32_t sum;
+                STAT_INC(BINARY_OP, hit);
+                if (__builtin_add_overflow(a, b, &sum)) {
+                    res = _PyValue_BoxInt64((int64_t)a + b);
+                }
+                else {
+                    res = PyValue_FromInt32(sum);
+                }
+                if (PyValue_IsNull(res)) {
+                    JUMP_TO_LABEL(error);
+                }
+                l = left;
+                r = right;
+            }
+            // _POP_TOP
+            {
+                value = r;
+                (void)value;
+            }
+            // _POP_TOP
+            {
+                value = l;
+                (void)value;
+            }
+            IR_CONSUME_INPUT(IR_FIELD_B(this_instr));
+            IR_STORE_DST(IR_FIELD_A(this_instr), res);
+            DISPATCH();
+        }
+
+        TARGET(BINARY_OP_ADD_SMALL_RHS) {
+            #if _Py_TAIL_CALL_INTERP
+            int opcode = BINARY_OP_ADD_SMALL_RHS;
+            (void)(opcode);
+            _PyInterpreterFrame *frame = tstate->current_frame;
+            #endif
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(BINARY_OP_ADD_SMALL_RHS);
+            _PyFb_BINARY_OP *fb = (_PyFb_BINARY_OP *)IR_FB(IR_FIELD_D(this_instr));
+            int oparg = NB_ADD;
+            (void)oparg;
+            PyValue lhs;
+            PyValue rhs;
+            PyValue res;
+            PyValue l;
+            PyValue r;
+            PyValue value;
+            // _SPECIALIZE_BINARY_OP
+            {
+                rhs = PyValue_FromInt32((int32_t)IR_FIELD_C(this_instr));
+                lhs = IR_SLOT(IR_FIELD_B(this_instr));
+                #if ENABLE_SPECIALIZATION
+                _PyFbHeader *feedback = ((_PyFbHeader *)fb);
+                if (ADAPTIVE_COUNTER_TRIGGERS(feedback)) {
+                    next_instr = this_instr;
+                    _Py_Specialize_BinaryOp(lhs, rhs, next_instr, oparg, LOCALS_ARRAY);
+                    DISPATCH_SAME_OPARG();
+                }
+                OPCODE_DEFERRED_INC(BINARY_OP);
+                ADVANCE_ADAPTIVE_COUNTER(feedback);
+                #endif  /* ENABLE_SPECIALIZATION */
+                assert(NB_ADD <= oparg);
+                assert(oparg <= NB_OPARG_LAST);
+            }
+            // _BINARY_OP
+            {
+                assert(NB_ADD <= oparg && oparg <= NB_OPARG_LAST);
+                if (oparg == NB_SUBSCR) {
+                    res = PyObject_GetItemValue(lhs, rhs);
+                }
+                else {
+                    res = _PyNumber_BinaryOpValue(lhs, rhs, oparg);
+                }
+                if (PyValue_IsNull(res)) {
+                    JUMP_TO_LABEL(error);
+                }
+                l = lhs;
+                r = rhs;
+            }
+            // _POP_TOP
+            {
+                value = r;
+                (void)value;
+            }
+            // _POP_TOP
+            {
+                value = l;
+                (void)value;
+            }
             IR_CONSUME_INPUT(IR_FIELD_B(this_instr));
             IR_STORE_DST(IR_FIELD_A(this_instr), res);
             DISPATCH();
@@ -463,6 +646,64 @@
             DISPATCH();
         }
 
+        TARGET(BINARY_OP_EXTEND_SMALL_RHS) {
+            #if _Py_TAIL_CALL_INTERP
+            int opcode = BINARY_OP_EXTEND_SMALL_RHS;
+            (void)(opcode);
+            _PyInterpreterFrame *frame = tstate->current_frame;
+            #endif
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(BINARY_OP_EXTEND_SMALL_RHS);
+            _PyFb_BINARY_OP *fb = (_PyFb_BINARY_OP *)IR_FB(IR_FIELD_D(this_instr));
+            PyValue left;
+            PyValue right;
+            PyValue res;
+            PyValue l;
+            PyValue r;
+            PyValue value;
+            // _BINARY_OP_EXTEND
+            {
+                right = PyValue_FromInt32((int32_t)IR_FIELD_C(this_instr));
+                left = IR_SLOT(IR_FIELD_B(this_instr));
+                PyObject *descr = (PyObject *)fb->descr;
+                assert(INLINE_CACHE_ENTRIES_BINARY_OP == 5);
+                _PyBinaryOpSpecializationDescr *d = (_PyBinaryOpSpecializationDescr*)descr;
+                assert(d != NULL);
+                int match = (d->guard != NULL)
+                ? d->guard(left, right)
+            : (PyValue_Type(left) == d->lhs_type && PyValue_Type(right) == d->rhs_type);
+                if (!match) {
+                    UPDATE_MISS_STATS(BINARY_OP);
+                    IR_DEOPT_BINARY_OP(IR_FIELD_D(this_instr));
+                }
+                STAT_INC(BINARY_OP, hit);
+                PyObject *res_o = d->action(left, right);
+                if (res_o == NULL) {
+                    JUMP_TO_LABEL(error);
+                }
+                assert(d->result_type == NULL || Py_TYPE(res_o) == d->result_type);
+                res = PyValue_FromObject(res_o);
+                l = left;
+                r = right;
+            }
+            // _POP_TOP
+            {
+                value = r;
+                (void)value;
+            }
+            // _POP_TOP
+            {
+                value = l;
+                (void)value;
+            }
+            IR_CONSUME_INPUT(IR_FIELD_B(this_instr));
+            IR_STORE_DST(IR_FIELD_A(this_instr), res);
+            DISPATCH();
+        }
+
         TARGET(BINARY_OP_FLOOR_DIVIDE) {
             #if _Py_TAIL_CALL_INTERP
             int opcode = BINARY_OP_FLOOR_DIVIDE;
@@ -669,6 +910,73 @@
                 (void)value;
             }
             IR_CONSUME_INPUT(IR_FIELD_C(this_instr));
+            IR_CONSUME_INPUT(IR_FIELD_B(this_instr));
+            IR_STORE_DST(IR_FIELD_A(this_instr), res);
+            DISPATCH();
+        }
+
+        TARGET(BINARY_OP_INPLACE_ADD_SMALL_RHS) {
+            #if _Py_TAIL_CALL_INTERP
+            int opcode = BINARY_OP_INPLACE_ADD_SMALL_RHS;
+            (void)(opcode);
+            _PyInterpreterFrame *frame = tstate->current_frame;
+            #endif
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(BINARY_OP_INPLACE_ADD_SMALL_RHS);
+            _PyFb_BINARY_OP *fb = (_PyFb_BINARY_OP *)IR_FB(IR_FIELD_D(this_instr));
+            int oparg = NB_INPLACE_ADD;
+            (void)oparg;
+            PyValue lhs;
+            PyValue rhs;
+            PyValue res;
+            PyValue l;
+            PyValue r;
+            PyValue value;
+            // _SPECIALIZE_BINARY_OP
+            {
+                rhs = PyValue_FromInt32((int32_t)IR_FIELD_C(this_instr));
+                lhs = IR_SLOT(IR_FIELD_B(this_instr));
+                #if ENABLE_SPECIALIZATION
+                _PyFbHeader *feedback = ((_PyFbHeader *)fb);
+                if (ADAPTIVE_COUNTER_TRIGGERS(feedback)) {
+                    next_instr = this_instr;
+                    _Py_Specialize_BinaryOp(lhs, rhs, next_instr, oparg, LOCALS_ARRAY);
+                    DISPATCH_SAME_OPARG();
+                }
+                OPCODE_DEFERRED_INC(BINARY_OP);
+                ADVANCE_ADAPTIVE_COUNTER(feedback);
+                #endif  /* ENABLE_SPECIALIZATION */
+                assert(NB_ADD <= oparg);
+                assert(oparg <= NB_OPARG_LAST);
+            }
+            // _BINARY_OP
+            {
+                assert(NB_ADD <= oparg && oparg <= NB_OPARG_LAST);
+                if (oparg == NB_SUBSCR) {
+                    res = PyObject_GetItemValue(lhs, rhs);
+                }
+                else {
+                    res = _PyNumber_BinaryOpValue(lhs, rhs, oparg);
+                }
+                if (PyValue_IsNull(res)) {
+                    JUMP_TO_LABEL(error);
+                }
+                l = lhs;
+                r = rhs;
+            }
+            // _POP_TOP
+            {
+                value = r;
+                (void)value;
+            }
+            // _POP_TOP
+            {
+                value = l;
+                (void)value;
+            }
             IR_CONSUME_INPUT(IR_FIELD_B(this_instr));
             IR_STORE_DST(IR_FIELD_A(this_instr), res);
             DISPATCH();
@@ -1088,6 +1396,73 @@
             DISPATCH();
         }
 
+        TARGET(BINARY_OP_INPLACE_MULTIPLY_SMALL_RHS) {
+            #if _Py_TAIL_CALL_INTERP
+            int opcode = BINARY_OP_INPLACE_MULTIPLY_SMALL_RHS;
+            (void)(opcode);
+            _PyInterpreterFrame *frame = tstate->current_frame;
+            #endif
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(BINARY_OP_INPLACE_MULTIPLY_SMALL_RHS);
+            _PyFb_BINARY_OP *fb = (_PyFb_BINARY_OP *)IR_FB(IR_FIELD_D(this_instr));
+            int oparg = NB_INPLACE_MULTIPLY;
+            (void)oparg;
+            PyValue lhs;
+            PyValue rhs;
+            PyValue res;
+            PyValue l;
+            PyValue r;
+            PyValue value;
+            // _SPECIALIZE_BINARY_OP
+            {
+                rhs = PyValue_FromInt32((int32_t)IR_FIELD_C(this_instr));
+                lhs = IR_SLOT(IR_FIELD_B(this_instr));
+                #if ENABLE_SPECIALIZATION
+                _PyFbHeader *feedback = ((_PyFbHeader *)fb);
+                if (ADAPTIVE_COUNTER_TRIGGERS(feedback)) {
+                    next_instr = this_instr;
+                    _Py_Specialize_BinaryOp(lhs, rhs, next_instr, oparg, LOCALS_ARRAY);
+                    DISPATCH_SAME_OPARG();
+                }
+                OPCODE_DEFERRED_INC(BINARY_OP);
+                ADVANCE_ADAPTIVE_COUNTER(feedback);
+                #endif  /* ENABLE_SPECIALIZATION */
+                assert(NB_ADD <= oparg);
+                assert(oparg <= NB_OPARG_LAST);
+            }
+            // _BINARY_OP
+            {
+                assert(NB_ADD <= oparg && oparg <= NB_OPARG_LAST);
+                if (oparg == NB_SUBSCR) {
+                    res = PyObject_GetItemValue(lhs, rhs);
+                }
+                else {
+                    res = _PyNumber_BinaryOpValue(lhs, rhs, oparg);
+                }
+                if (PyValue_IsNull(res)) {
+                    JUMP_TO_LABEL(error);
+                }
+                l = lhs;
+                r = rhs;
+            }
+            // _POP_TOP
+            {
+                value = r;
+                (void)value;
+            }
+            // _POP_TOP
+            {
+                value = l;
+                (void)value;
+            }
+            IR_CONSUME_INPUT(IR_FIELD_B(this_instr));
+            IR_STORE_DST(IR_FIELD_A(this_instr), res);
+            DISPATCH();
+        }
+
         TARGET(BINARY_OP_INPLACE_OR) {
             #if _Py_TAIL_CALL_INTERP
             int opcode = BINARY_OP_INPLACE_OR;
@@ -1423,6 +1798,73 @@
                 (void)value;
             }
             IR_CONSUME_INPUT(IR_FIELD_C(this_instr));
+            IR_CONSUME_INPUT(IR_FIELD_B(this_instr));
+            IR_STORE_DST(IR_FIELD_A(this_instr), res);
+            DISPATCH();
+        }
+
+        TARGET(BINARY_OP_INPLACE_SUBTRACT_SMALL_RHS) {
+            #if _Py_TAIL_CALL_INTERP
+            int opcode = BINARY_OP_INPLACE_SUBTRACT_SMALL_RHS;
+            (void)(opcode);
+            _PyInterpreterFrame *frame = tstate->current_frame;
+            #endif
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(BINARY_OP_INPLACE_SUBTRACT_SMALL_RHS);
+            _PyFb_BINARY_OP *fb = (_PyFb_BINARY_OP *)IR_FB(IR_FIELD_D(this_instr));
+            int oparg = NB_INPLACE_SUBTRACT;
+            (void)oparg;
+            PyValue lhs;
+            PyValue rhs;
+            PyValue res;
+            PyValue l;
+            PyValue r;
+            PyValue value;
+            // _SPECIALIZE_BINARY_OP
+            {
+                rhs = PyValue_FromInt32((int32_t)IR_FIELD_C(this_instr));
+                lhs = IR_SLOT(IR_FIELD_B(this_instr));
+                #if ENABLE_SPECIALIZATION
+                _PyFbHeader *feedback = ((_PyFbHeader *)fb);
+                if (ADAPTIVE_COUNTER_TRIGGERS(feedback)) {
+                    next_instr = this_instr;
+                    _Py_Specialize_BinaryOp(lhs, rhs, next_instr, oparg, LOCALS_ARRAY);
+                    DISPATCH_SAME_OPARG();
+                }
+                OPCODE_DEFERRED_INC(BINARY_OP);
+                ADVANCE_ADAPTIVE_COUNTER(feedback);
+                #endif  /* ENABLE_SPECIALIZATION */
+                assert(NB_ADD <= oparg);
+                assert(oparg <= NB_OPARG_LAST);
+            }
+            // _BINARY_OP
+            {
+                assert(NB_ADD <= oparg && oparg <= NB_OPARG_LAST);
+                if (oparg == NB_SUBSCR) {
+                    res = PyObject_GetItemValue(lhs, rhs);
+                }
+                else {
+                    res = _PyNumber_BinaryOpValue(lhs, rhs, oparg);
+                }
+                if (PyValue_IsNull(res)) {
+                    JUMP_TO_LABEL(error);
+                }
+                l = lhs;
+                r = rhs;
+            }
+            // _POP_TOP
+            {
+                value = r;
+                (void)value;
+            }
+            // _POP_TOP
+            {
+                value = l;
+                (void)value;
+            }
             IR_CONSUME_INPUT(IR_FIELD_B(this_instr));
             IR_STORE_DST(IR_FIELD_A(this_instr), res);
             DISPATCH();
@@ -1895,6 +2337,55 @@
             DISPATCH();
         }
 
+        TARGET(BINARY_OP_MULTIPLY_FLOAT_SMALL_RHS) {
+            #if _Py_TAIL_CALL_INTERP
+            int opcode = BINARY_OP_MULTIPLY_FLOAT_SMALL_RHS;
+            (void)(opcode);
+            _PyInterpreterFrame *frame = tstate->current_frame;
+            #endif
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(BINARY_OP_MULTIPLY_FLOAT_SMALL_RHS);
+            PyValue left;
+            PyValue right;
+            PyValue res;
+            PyValue l;
+            PyValue r;
+            PyValue value;
+            // _BINARY_OP_MULTIPLY_FLOAT
+            {
+                right = PyValue_FromInt32((int32_t)IR_FIELD_C(this_instr));
+                left = IR_SLOT(IR_FIELD_B(this_instr));
+                double a, b;
+                if (!_PyValue_FloatOperandValues(left, right, &a, &b)) {
+                    UPDATE_MISS_STATS(BINARY_OP);
+                    IR_DEOPT_BINARY_OP(IR_FIELD_D(this_instr));
+                }
+                STAT_INC(BINARY_OP, hit);
+                res = PyValue_FromDouble(a * b);
+                if (PyValue_IsNull(res)) {
+                    JUMP_TO_LABEL(error);
+                }
+                l = left;
+                r = right;
+            }
+            // _POP_TOP
+            {
+                value = r;
+                (void)value;
+            }
+            // _POP_TOP
+            {
+                value = l;
+                (void)value;
+            }
+            IR_CONSUME_INPUT(IR_FIELD_B(this_instr));
+            IR_STORE_DST(IR_FIELD_A(this_instr), res);
+            DISPATCH();
+        }
+
         TARGET(BINARY_OP_MULTIPLY_INT) {
             #if _Py_TAIL_CALL_INTERP
             int opcode = BINARY_OP_MULTIPLY_INT;
@@ -1958,6 +2449,140 @@
                 (void)value;
             }
             IR_CONSUME_INPUT(IR_FIELD_C(this_instr));
+            IR_CONSUME_INPUT(IR_FIELD_B(this_instr));
+            IR_STORE_DST(IR_FIELD_A(this_instr), res);
+            DISPATCH();
+        }
+
+        TARGET(BINARY_OP_MULTIPLY_INT_SMALL_RHS) {
+            #if _Py_TAIL_CALL_INTERP
+            int opcode = BINARY_OP_MULTIPLY_INT_SMALL_RHS;
+            (void)(opcode);
+            _PyInterpreterFrame *frame = tstate->current_frame;
+            #endif
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(BINARY_OP_MULTIPLY_INT_SMALL_RHS);
+            PyValue value;
+            PyValue left;
+            PyValue right;
+            PyValue res;
+            PyValue l;
+            PyValue r;
+            // _GUARD_TOS_INT
+            {
+                value = PyValue_FromInt32((int32_t)IR_FIELD_C(this_instr));
+                if (!_PyValue_IsCompactInt(value)) {
+                    UPDATE_MISS_STATS(BINARY_OP);
+                    IR_DEOPT_BINARY_OP(IR_FIELD_D(this_instr));
+                }
+            }
+            // _GUARD_NOS_INT
+            {
+                left = IR_SLOT(IR_FIELD_B(this_instr));
+                if (!_PyValue_IsCompactInt(left)) {
+                    UPDATE_MISS_STATS(BINARY_OP);
+                    IR_DEOPT_BINARY_OP(IR_FIELD_D(this_instr));
+                }
+            }
+            // _BINARY_OP_MULTIPLY_INT
+            {
+                right = value;
+                int32_t a = _PyValue_CompactInt(left);
+                int32_t b = _PyValue_CompactInt(right);
+                int32_t product;
+                STAT_INC(BINARY_OP, hit);
+                if (__builtin_mul_overflow(a, b, &product)) {
+                    res = _PyValue_BoxInt64((int64_t)a * b);
+                }
+                else {
+                    res = PyValue_FromInt32(product);
+                }
+                if (PyValue_IsNull(res)) {
+                    JUMP_TO_LABEL(error);
+                }
+                l = left;
+                r = right;
+            }
+            // _POP_TOP
+            {
+                value = r;
+                (void)value;
+            }
+            // _POP_TOP
+            {
+                value = l;
+                (void)value;
+            }
+            IR_CONSUME_INPUT(IR_FIELD_B(this_instr));
+            IR_STORE_DST(IR_FIELD_A(this_instr), res);
+            DISPATCH();
+        }
+
+        TARGET(BINARY_OP_MULTIPLY_SMALL_RHS) {
+            #if _Py_TAIL_CALL_INTERP
+            int opcode = BINARY_OP_MULTIPLY_SMALL_RHS;
+            (void)(opcode);
+            _PyInterpreterFrame *frame = tstate->current_frame;
+            #endif
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(BINARY_OP_MULTIPLY_SMALL_RHS);
+            _PyFb_BINARY_OP *fb = (_PyFb_BINARY_OP *)IR_FB(IR_FIELD_D(this_instr));
+            int oparg = NB_MULTIPLY;
+            (void)oparg;
+            PyValue lhs;
+            PyValue rhs;
+            PyValue res;
+            PyValue l;
+            PyValue r;
+            PyValue value;
+            // _SPECIALIZE_BINARY_OP
+            {
+                rhs = PyValue_FromInt32((int32_t)IR_FIELD_C(this_instr));
+                lhs = IR_SLOT(IR_FIELD_B(this_instr));
+                #if ENABLE_SPECIALIZATION
+                _PyFbHeader *feedback = ((_PyFbHeader *)fb);
+                if (ADAPTIVE_COUNTER_TRIGGERS(feedback)) {
+                    next_instr = this_instr;
+                    _Py_Specialize_BinaryOp(lhs, rhs, next_instr, oparg, LOCALS_ARRAY);
+                    DISPATCH_SAME_OPARG();
+                }
+                OPCODE_DEFERRED_INC(BINARY_OP);
+                ADVANCE_ADAPTIVE_COUNTER(feedback);
+                #endif  /* ENABLE_SPECIALIZATION */
+                assert(NB_ADD <= oparg);
+                assert(oparg <= NB_OPARG_LAST);
+            }
+            // _BINARY_OP
+            {
+                assert(NB_ADD <= oparg && oparg <= NB_OPARG_LAST);
+                if (oparg == NB_SUBSCR) {
+                    res = PyObject_GetItemValue(lhs, rhs);
+                }
+                else {
+                    res = _PyNumber_BinaryOpValue(lhs, rhs, oparg);
+                }
+                if (PyValue_IsNull(res)) {
+                    JUMP_TO_LABEL(error);
+                }
+                l = lhs;
+                r = rhs;
+            }
+            // _POP_TOP
+            {
+                value = r;
+                (void)value;
+            }
+            // _POP_TOP
+            {
+                value = l;
+                (void)value;
+            }
             IR_CONSUME_INPUT(IR_FIELD_B(this_instr));
             IR_STORE_DST(IR_FIELD_A(this_instr), res);
             DISPATCH();
@@ -3163,6 +3788,55 @@
             DISPATCH();
         }
 
+        TARGET(BINARY_OP_SUBTRACT_FLOAT_SMALL_RHS) {
+            #if _Py_TAIL_CALL_INTERP
+            int opcode = BINARY_OP_SUBTRACT_FLOAT_SMALL_RHS;
+            (void)(opcode);
+            _PyInterpreterFrame *frame = tstate->current_frame;
+            #endif
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(BINARY_OP_SUBTRACT_FLOAT_SMALL_RHS);
+            PyValue left;
+            PyValue right;
+            PyValue res;
+            PyValue l;
+            PyValue r;
+            PyValue value;
+            // _BINARY_OP_SUBTRACT_FLOAT
+            {
+                right = PyValue_FromInt32((int32_t)IR_FIELD_C(this_instr));
+                left = IR_SLOT(IR_FIELD_B(this_instr));
+                double a, b;
+                if (!_PyValue_FloatOperandValues(left, right, &a, &b)) {
+                    UPDATE_MISS_STATS(BINARY_OP);
+                    IR_DEOPT_BINARY_OP(IR_FIELD_D(this_instr));
+                }
+                STAT_INC(BINARY_OP, hit);
+                res = PyValue_FromDouble(a - b);
+                if (PyValue_IsNull(res)) {
+                    JUMP_TO_LABEL(error);
+                }
+                l = left;
+                r = right;
+            }
+            // _POP_TOP
+            {
+                value = r;
+                (void)value;
+            }
+            // _POP_TOP
+            {
+                value = l;
+                (void)value;
+            }
+            IR_CONSUME_INPUT(IR_FIELD_B(this_instr));
+            IR_STORE_DST(IR_FIELD_A(this_instr), res);
+            DISPATCH();
+        }
+
         TARGET(BINARY_OP_SUBTRACT_INT) {
             #if _Py_TAIL_CALL_INTERP
             int opcode = BINARY_OP_SUBTRACT_INT;
@@ -3226,6 +3900,140 @@
                 (void)value;
             }
             IR_CONSUME_INPUT(IR_FIELD_C(this_instr));
+            IR_CONSUME_INPUT(IR_FIELD_B(this_instr));
+            IR_STORE_DST(IR_FIELD_A(this_instr), res);
+            DISPATCH();
+        }
+
+        TARGET(BINARY_OP_SUBTRACT_INT_SMALL_RHS) {
+            #if _Py_TAIL_CALL_INTERP
+            int opcode = BINARY_OP_SUBTRACT_INT_SMALL_RHS;
+            (void)(opcode);
+            _PyInterpreterFrame *frame = tstate->current_frame;
+            #endif
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(BINARY_OP_SUBTRACT_INT_SMALL_RHS);
+            PyValue value;
+            PyValue left;
+            PyValue right;
+            PyValue res;
+            PyValue l;
+            PyValue r;
+            // _GUARD_TOS_INT
+            {
+                value = PyValue_FromInt32((int32_t)IR_FIELD_C(this_instr));
+                if (!_PyValue_IsCompactInt(value)) {
+                    UPDATE_MISS_STATS(BINARY_OP);
+                    IR_DEOPT_BINARY_OP(IR_FIELD_D(this_instr));
+                }
+            }
+            // _GUARD_NOS_INT
+            {
+                left = IR_SLOT(IR_FIELD_B(this_instr));
+                if (!_PyValue_IsCompactInt(left)) {
+                    UPDATE_MISS_STATS(BINARY_OP);
+                    IR_DEOPT_BINARY_OP(IR_FIELD_D(this_instr));
+                }
+            }
+            // _BINARY_OP_SUBTRACT_INT
+            {
+                right = value;
+                int32_t a = _PyValue_CompactInt(left);
+                int32_t b = _PyValue_CompactInt(right);
+                int32_t difference;
+                STAT_INC(BINARY_OP, hit);
+                if (__builtin_sub_overflow(a, b, &difference)) {
+                    res = _PyValue_BoxInt64((int64_t)a - b);
+                }
+                else {
+                    res = PyValue_FromInt32(difference);
+                }
+                if (PyValue_IsNull(res)) {
+                    JUMP_TO_LABEL(error);
+                }
+                l = left;
+                r = right;
+            }
+            // _POP_TOP
+            {
+                value = r;
+                (void)value;
+            }
+            // _POP_TOP
+            {
+                value = l;
+                (void)value;
+            }
+            IR_CONSUME_INPUT(IR_FIELD_B(this_instr));
+            IR_STORE_DST(IR_FIELD_A(this_instr), res);
+            DISPATCH();
+        }
+
+        TARGET(BINARY_OP_SUBTRACT_SMALL_RHS) {
+            #if _Py_TAIL_CALL_INTERP
+            int opcode = BINARY_OP_SUBTRACT_SMALL_RHS;
+            (void)(opcode);
+            _PyInterpreterFrame *frame = tstate->current_frame;
+            #endif
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(BINARY_OP_SUBTRACT_SMALL_RHS);
+            _PyFb_BINARY_OP *fb = (_PyFb_BINARY_OP *)IR_FB(IR_FIELD_D(this_instr));
+            int oparg = NB_SUBTRACT;
+            (void)oparg;
+            PyValue lhs;
+            PyValue rhs;
+            PyValue res;
+            PyValue l;
+            PyValue r;
+            PyValue value;
+            // _SPECIALIZE_BINARY_OP
+            {
+                rhs = PyValue_FromInt32((int32_t)IR_FIELD_C(this_instr));
+                lhs = IR_SLOT(IR_FIELD_B(this_instr));
+                #if ENABLE_SPECIALIZATION
+                _PyFbHeader *feedback = ((_PyFbHeader *)fb);
+                if (ADAPTIVE_COUNTER_TRIGGERS(feedback)) {
+                    next_instr = this_instr;
+                    _Py_Specialize_BinaryOp(lhs, rhs, next_instr, oparg, LOCALS_ARRAY);
+                    DISPATCH_SAME_OPARG();
+                }
+                OPCODE_DEFERRED_INC(BINARY_OP);
+                ADVANCE_ADAPTIVE_COUNTER(feedback);
+                #endif  /* ENABLE_SPECIALIZATION */
+                assert(NB_ADD <= oparg);
+                assert(oparg <= NB_OPARG_LAST);
+            }
+            // _BINARY_OP
+            {
+                assert(NB_ADD <= oparg && oparg <= NB_OPARG_LAST);
+                if (oparg == NB_SUBSCR) {
+                    res = PyObject_GetItemValue(lhs, rhs);
+                }
+                else {
+                    res = _PyNumber_BinaryOpValue(lhs, rhs, oparg);
+                }
+                if (PyValue_IsNull(res)) {
+                    JUMP_TO_LABEL(error);
+                }
+                l = lhs;
+                r = rhs;
+            }
+            // _POP_TOP
+            {
+                value = r;
+                (void)value;
+            }
+            // _POP_TOP
+            {
+                value = l;
+                (void)value;
+            }
             IR_CONSUME_INPUT(IR_FIELD_B(this_instr));
             IR_STORE_DST(IR_FIELD_A(this_instr), res);
             DISPATCH();

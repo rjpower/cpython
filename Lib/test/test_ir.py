@@ -4,6 +4,7 @@ assembler (Python/assemble.c) emits."""
 import dis
 import gc
 import io
+import operator
 import sys
 import types
 import unittest
@@ -606,6 +607,271 @@ def relaxed_compile(source):
     finally:
         _testinternalcapi.set_ir_max_forward(old)
     return namespace
+
+
+class SmallRhsTest(unittest.TestCase):
+    """The constant belongs to the consumer word, including at observer entry."""
+
+    def small_op(self, f):
+        return next(i for i in dis.get_instructions(f)
+                    if i.handler.endswith("_SMALL_RHS"))
+
+    def test_admitted_operations_and_boundaries(self):
+        for symbol, name, oracle in (("+", "ADD", operator.add),
+                                     ("-", "SUBTRACT", operator.sub),
+                                     ("*", "MULTIPLY", operator.mul)):
+            for value in (0, 255):
+                for inplace in (False, True):
+                    with self.subTest(symbol=symbol, value=value, inplace=inplace):
+                        source = (f"def f(x):\n    x {symbol}= {value}\n    return x\n"
+                                  if inplace else f"def f(x):\n    return x {symbol} {value}\n")
+                        f = make_function(source)
+                        op = self.small_op(f)
+                        prefix = "INPLACE_" if inplace else ""
+                        self.assertEqual(op.handler, f"BINARY_OP_{prefix}{name}_SMALL_RHS")
+                        self.assertEqual(op.inline_rhs, value)
+                        self.assertEqual(len(op.srcs), 1)
+                        self.assertEqual(f(7), oracle(7, value))
+                        self.assertNotIn("LOAD_SMALL_INT_INLINE", handlers(f))
+        for value in (-1, 256, -256, False, True, 1.0):
+            with self.subTest(value=value):
+                f = make_function(f"def f(x):\n    return x + {value}\n")
+                self.assertFalse(any(i.inline_rhs is not None for i in dis.get_instructions(f)))
+                self.assertEqual(f(7), operator.add(7, value))
+
+    def test_actual_pass_use_and_region_controls(self):
+        # These raw fixtures run the C pass, including an implicit use that
+        # cannot be selected reliably by a Python source spelling.
+        for kind in ("single", "alias", "retained_implicit"):
+            for value in (0, 255):
+                with self.subTest(kind=kind, value=value):
+                    self.assertEqual(_testinternalcapi.ir_small_rhs_cfg(kind, value),
+                                     (1, 1, 1, 1, value, 0, 1))
+        for kind in ("multiple", "implicit", "canonical", "line", "exception",
+                     "region", "both_inputs", "stored_constant"):
+            with self.subTest(kind=kind):
+                folded, nread, npop, depth, *_ = _testinternalcapi.ir_small_rhs_cfg(kind, 1)
+                self.assertEqual((folded, nread, npop, depth), (0, 2, 2, 2))
+        for value in (-1, 256):
+            self.assertEqual(_testinternalcapi.ir_small_rhs_cfg("single", value)[:4],
+                             (0, 2, 2, 2))
+
+    def test_shared_or_canonical_producer_stays(self):
+        def shared(x):
+            return x + (y := 1), y
+        def canonical(x, flag):
+            return x + (1 if flag else 0)
+        def dynamic(x, y):
+            return x + y
+        for f in (shared, canonical, dynamic):
+            self.assertFalse(any(i.inline_rhs is not None for i in dis.get_instructions(f)))
+        self.assertEqual(shared(7), (8, 1))
+        self.assertEqual(canonical(7, True), 8)
+        self.assertEqual(canonical(7, False), 7)
+        self.assertEqual(dynamic(7, 1), 8)
+
+    def test_bool_subclass_reflected_and_inplace_fallback(self):
+        class SubInt(int):
+            # Force the exact-int RHS's reflected operation on this subclass.
+            def __add__(self, other):
+                return NotImplemented
+            def __sub__(self, other):
+                return NotImplemented
+            def __mul__(self, other):
+                return NotImplemented
+        class Custom:
+            def __add__(self, other):
+                return "add", other
+            def __sub__(self, other):
+                return "sub", other
+            def __mul__(self, other):
+                return "mul", other
+            def __radd__(self, other):
+                return "radd", other
+            def __rsub__(self, other):
+                return "rsub", other
+            def __rmul__(self, other):
+                return "rmul", other
+            def __iadd__(self, other):
+                return NotImplemented
+            def __isub__(self, other):
+                return NotImplemented
+            def __imul__(self, other):
+                return NotImplemented
+        for symbol, ordinary, inplace in (("+", operator.add, operator.iadd),
+                                          ("-", operator.sub, operator.isub),
+                                          ("*", operator.mul, operator.imul)):
+            immediate = make_function(f"def f(x):\n    return x {symbol} 1\n")
+            mutate = make_function(f"def f(x):\n    x {symbol}= 1\n    return x\n")
+            reflected = make_function(f"def f(x):\n    return 1 {symbol} x\n")
+            self.small_op(immediate)
+            self.small_op(mutate)
+            self.assertFalse(any(i.inline_rhs is not None
+                                 for i in dis.get_instructions(reflected)))
+            for value in (False, True, SubInt(7), Custom()):
+                for f, oracle in ((immediate, ordinary), (mutate, inplace)):
+                    with self.subTest(symbol=symbol, value=type(value), f=f):
+                        expected = oracle(value, 1)
+                        actual = f(value)
+                        self.assertEqual(actual, expected)
+                        self.assertIs(type(actual), type(expected))
+                expected = ordinary(1, value)
+                actual = reflected(value)
+                self.assertEqual(actual, expected)
+                self.assertIs(type(actual), type(expected))
+
+    @unittest.skipUnless(SPECIALIZES, "the IR is not specialised")
+    def test_existing_specializations_and_miss(self):
+        for symbol, name, oracle in (("+", "ADD", operator.add),
+                                     ("-", "SUBTRACT", operator.sub),
+                                     ("*", "MULTIPLY", operator.mul)):
+            for value, kind in ((7, "INT"), (7.5, "FLOAT")):
+                with self.subTest(symbol=symbol, kind=kind):
+                    f = make_function(f"def f(x):\n    return x {symbol} 1\n")
+                    for _ in range(_testinternalcapi.SPECIALIZATION_THRESHOLD + 2):
+                        self.assertEqual(f(value), oracle(value, 1))
+                    self.assertIn(f"BINARY_OP_{name}_{kind}_SMALL_RHS", handlers(f))
+                    with self.assertRaises(TypeError):
+                        f(object())
+                    self.assertEqual(f(value), oracle(value, 1))
+        f = make_function("def f(x):\n    return x * 3\n")
+        for _ in range(_testinternalcapi.SPECIALIZATION_THRESHOLD + 2):
+            self.assertEqual(f("ab"), "ababab")
+        self.assertIn("BINARY_OP_EXTEND_SMALL_RHS", handlers(f))
+        self.assertEqual(f(4), 12)
+
+    def test_overflow_and_destination_alias_failure(self):
+        def increment(x):
+            try:
+                x += 255
+            except ArithmeticError:
+                pass
+            return x
+        for x in (2**31 - 1, -(2**31), 2**60, 1.5):
+            self.assertEqual(increment(x), operator.add(x, 255))
+        seen = []
+        class Fails:
+            def __iadd__(self, rhs):
+                seen.append(rhs)
+                gc.collect()
+                raise ArithmeticError("retains destination")
+        obj = Fails()
+        self.assertIs(increment(obj), obj)
+        self.assertEqual(seen, [255])
+
+    @unittest.skipUnless(SPECIALIZES, "the IR is not specialised")
+    def test_incompatible_specialization_restores_same_operand_form(self):
+        def f(x, probe, offset):
+            # Ask the real specializer for an incompatible Unicode body;
+            # installation must reject it and retain the immediate form.
+            probe(offset, "a", "b")
+            return x + 1
+        op = self.small_op(f)
+        self.assertEqual(f(7, _testinternalcapi.specialize_current_instruction, op.offset), 8)
+        self.assertEqual(get_ir(f.__code__, True)[op.offset][0],
+                         "BINARY_OP_ADD_SMALL_RHS")
+
+    @support.nomemtest
+    def test_overflow_oom_retains_alias_and_input(self):
+        _testcapi = import_helper.import_module("_testcapi")
+        def add(x):
+            return x + 1
+        def alias(x):
+            try:
+                x += 1
+            except MemoryError:
+                pass
+            return x
+        maximum = 2**31 - 1
+        for _ in range(_testinternalcapi.SPECIALIZATION_THRESHOLD + 2):
+            self.assertEqual(add(maximum), operator.add(maximum, 1))
+            self.assertEqual(alias(maximum), operator.add(maximum, 1))
+        # This existing C helper arms the hooks only after preparing the call
+        # and always disarms them before returning. The small-result control
+        # distinguishes call setup from the overflow allocation.
+        nomem = _testcapi.call_with_nomemory
+        self.assertEqual(nomem(0, 1, add, 7), 8)
+        with self.assertRaises(MemoryError):
+            nomem(0, 1, add, maximum)
+        self.assertEqual(nomem(0, 1, alias, maximum), maximum)
+        self.assertEqual(add(7), 8)
+
+    def test_code_word_bounds_and_shared_entry(self):
+        def f(x):
+            return x + 1
+        op = self.small_op(f)
+        original = f.__code__
+        _, a, b, c, d = get_ir(original)[op.offset]
+        def code_with(handler, rhs, fb):
+            word = encode_words((dis._all_opmap[handler], a, b, rhs, fb))
+            return original.replace(co_code=(original.co_code[:8 * op.offset] + word
+                                     + original.co_code[8 * (op.offset + 1):]))
+        for rhs in (0, 255):
+            f.__code__ = code_with(op.handler, rhs, 0)
+            for _ in range(_testinternalcapi.SPECIALIZATION_THRESHOLD + 2):
+                self.assertEqual(f(7), 7 + rhs)
+            self.assertIn(op.handler, handlers(f))
+            decoded = self.small_op(f)
+            self.assertEqual((decoded.inline_rhs, decoded.fb), (rhs, 0))
+        for rhs in (256, IR_FIELD_MAX):
+            with self.assertRaisesRegex(ValueError, "small RHS"):
+                code_with(op.handler, rhs, d)
+        with self.assertRaisesRegex(ValueError, "pristine"):
+            code_with("BINARY_OP_ADD_INT_SMALL_RHS", 1, d)
+        f.__code__ = original
+        self.assertEqual(f(7), 8)
+
+    def test_monitoring_restores_word_operand(self):
+        def f(x):
+            return x + 1
+        op = self.small_op(f)
+        original = f.__code__.co_code
+        for _ in range(_testinternalcapi.SPECIALIZATION_THRESHOLD + 2):
+            self.assertEqual(f(7), 8)
+        mon = sys.monitoring
+        tool = mon.DEBUGGER_ID
+        mon.use_tool_id(tool, "small RHS")
+        events = []
+        try:
+            for event in (mon.events.LINE, mon.events.INSTRUCTION):
+                mon.register_callback(tool, event,
+                    lambda code, offset: events.append(offset) if code is f.__code__ else None)
+            mon.set_local_events(tool, f.__code__, mon.events.LINE | mon.events.INSTRUCTION)
+            self.assertEqual(f(7), 8)
+            with self.assertRaises(TypeError):
+                f(object())
+            self.assertIn(op.offset, events)
+            self.assertEqual(self.small_op(f).inline_rhs, 1)
+        finally:
+            mon.set_local_events(tool, f.__code__, 0)
+            for event in (mon.events.LINE, mon.events.INSTRUCTION):
+                mon.register_callback(tool, event, None)
+            mon.free_tool_id(tool)
+        self.assertEqual(f(7), 8)
+        self.assertEqual(f.__code__.co_code, original)
+        self.assertTrue(get_ir(f.__code__, True)[op.offset][0].endswith("_SMALL_RHS"))
+
+    def test_lineno_reentry_materializes_constant(self):
+        def f(x):
+            y = x + 1
+            z = x + 2
+            return y, z
+        jumped = False
+        def tracer(frame, event, arg):
+            nonlocal jumped
+            if (frame.f_code is f.__code__ and event == "line" and not jumped
+                    and frame.f_lineno == f.__code__.co_firstlineno + 2):
+                jumped = True
+                frame.f_locals["x"] = 100
+                gc.collect()
+                frame.f_lineno = f.__code__.co_firstlineno + 1
+            return tracer
+        sys.settrace(tracer)
+        try:
+            self.assertEqual(f(7), (101, 102))
+        finally:
+            sys.settrace(None)
+        self.assertTrue(jumped)
 
 
 class RelaxationTest(unittest.TestCase):

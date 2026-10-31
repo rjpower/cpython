@@ -40,6 +40,7 @@
 #include "pycore_pystate.h"       // _PyThreadState_GET()
 #include "pycore_runtime.h"       // _PyRuntime
 #include "pycore_runtime_structs.h" // _PY_NSMALLPOSINTS
+#include "pycore_regcfg.h"        // _PyRegPass_SmallRhs()
 #include "pycore_shape.h"         // _PyShape_Index()
 #include "pycore_unicodeobject.h" // _PyUnicode_TransformDecimalAndSpaceToASCII()
 #include "pycore_value.h"         // _PyThreadState_PushValueSpan()
@@ -5192,6 +5193,86 @@ specialize_current_instruction(PyObject *self, PyObject *args)
     Py_RETURN_NONE;
 }
 
+/* Raw CFG fixtures exercise the actual pass's conservative boundaries,
+ * including implicit uses that ordinary Python syntax cannot select directly.
+ * This does not simulate the pass or bypass the compiler in execution tests. */
+static PyObject *
+ir_small_rhs_cfg(PyObject *self, PyObject *args)
+{
+    const char *kind;
+    int value;
+    if (!PyArg_ParseTuple(args, "si:ir_small_rhs_cfg", &kind, &value)) {
+        return NULL;
+    }
+    _PyRegCfg cfg = {.nlocalsplus = 1, .nops = 3, .nblocks = 1};
+    int v = _PyReg_FRESH0(&cfg);
+    cfg.nvregs = v + 3;
+    int operands[] = {v, 0, v, v + 1, v + 2, v};
+    _PyRegOp ops[] = {
+        {.opcode = LOAD_SMALL_INT, .oparg = value, .out = 0, .nout = 1,
+         .depth = 1, .dst = -1, .except = -1, .loc = {.lineno = 1}},
+        {.opcode = BINARY_OP, .oparg = NB_ADD, .in = 1, .nread = 2,
+         .npop = 2, .out = 4, .nout = 1, .depth = 2, .dst = -1,
+         .except = -1, .loc = {.lineno = 1}},
+        {.opcode = _PyReg_DEAD, .in = 5, .dst = -1},
+    };
+    _PyRegBlock blocks[] = {
+        {.start = 0, .end = 3, .reachable = 1},
+        {.start = 1, .end = 3, .reachable = 1},
+    };
+    cfg.ops = ops;
+    cfg.operands = operands;
+    cfg.blocks = blocks;
+    if (strcmp(kind, "single") == 0) {
+        // The baseline has a fresh, single-use RHS.
+    }
+    else if (strcmp(kind, "alias") == 0) {
+        ops[1].dst = operands[4] = 0;
+    }
+    else if (strcmp(kind, "retained_implicit") == 0) {
+        ops[1].nimplicit = 1;
+    }
+    else if (strcmp(kind, "multiple") == 0) {
+        ops[2].opcode = POP_TOP;
+        ops[2].nread = ops[2].npop = 1;
+    }
+    else if (strcmp(kind, "implicit") == 0) {
+        ops[2].opcode = RAISE_VARARGS;
+        ops[2].nimplicit = 1;
+    }
+    else if (strcmp(kind, "canonical") == 0) {
+        operands[0] = operands[2] = _PyReg_CANON(&cfg, 1);
+    }
+    else if (strcmp(kind, "line") == 0) {
+        ops[1].loc.lineno = 2;
+    }
+    else if (strcmp(kind, "exception") == 0) {
+        ops[1].except = 0;
+    }
+    else if (strcmp(kind, "region") == 0) {
+        blocks[0].end = 1;
+        cfg.nblocks = 2;
+    }
+    else if (strcmp(kind, "both_inputs") == 0) {
+        operands[1] = v;
+    }
+    else if (strcmp(kind, "stored_constant") == 0) {
+        ops[0].dst = 0;
+    }
+    else {
+        PyErr_SetString(PyExc_ValueError, "unknown small RHS CFG fixture");
+        return NULL;
+    }
+    if (_PyRegPass_SmallRhs(&cfg) < 0) {
+        return NULL;
+    }
+    int implicit_ok = ops[1].nimplicit == 0
+        || _PyReg_IN(&cfg, &ops[1])[ops[1].nread] == v + 1;
+    return Py_BuildValue("(iiiiiii)", ops[0].opcode == _PyReg_DEAD,
+                         ops[1].nread, ops[1].npop, ops[1].depth,
+                         ops[1].small_rhs, operands[1], implicit_ok);
+}
+
 /* Exercise the actual scalar boundaries before their uint16_t casts. */
 static PyObject *
 ir_scalar_boundary(PyObject *self, PyObject *args)
@@ -5214,6 +5295,7 @@ ir_scalar_boundary(PyObject *self, PyObject *args)
 }
 
 static PyMethodDef module_functions[] = {
+    {"ir_small_rhs_cfg", ir_small_rhs_cfg, METH_VARARGS},
     {"ir_scalar_boundary", ir_scalar_boundary, METH_VARARGS},
     {"specialize_current_instruction", specialize_current_instruction, METH_VARARGS},
     {"get_configs", get_configs, METH_NOARGS},

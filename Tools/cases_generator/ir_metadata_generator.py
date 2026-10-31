@@ -5,7 +5,7 @@ Include/internal/pycore_ir_metadata.h, which pycore_ir.h includes:
 
 - the handler indices of the IR-only instructions (annotation `ir_only`),
   which follow the 256 opcodes in name order, then those of the BINARY_OP
-  operations and of the NOFB forms (the count is in opcode_ids.h);
+  operations, NOFB forms and small-RHS projections (count in opcode_ids.h);
 - metadata, dispatch, pristine and installation-state properties;
 - _PyIR_Formats, the format of every handler, indexed by handler, as
   ir_generator.compute_formats() computes it for the handlers it generates;
@@ -46,6 +46,8 @@ def format_initializer(fmt: IRFormat, nofb: str) -> str:
         flags.append("_PyIR_JUMPS")
     if fmt.forward:
         flags.append("_PyIR_FORWARD")
+    if fmt.small_rhs:
+        flags.append("_PyIR_SMALL_RHS")
     if fmt.transparent:
         flags.append("_PyIR_TRANSPARENT")
     if fmt.store_dst:
@@ -121,6 +123,33 @@ def generate_ir_metadata(
                 out.emit(f"static_assert({name} == _PyIR_BINARY_OP_FIRST + NB_{op}, "
                          f'"{name}");\n')
             out.emit("\n")
+
+        # All consumers project through this same relation. A zero projection
+        # means the requested semantic body has no immediate-operand form.
+        for table, values in (
+            ("_PyIR_HandlerSource", domain.sources),
+            ("_PyIR_SmallRhsHandler", {source: name
+                for name, source in domain.sources.items() if name != source}),
+        ):
+            out.emit(f"PyAPI_DATA(const uint16_t) {table}[IR_NUM_HANDLERS];\n")
+            out.emit("#ifdef NEED_IR_METADATA\n")
+            out.emit(f"const uint16_t {table}[IR_NUM_HANDLERS] = {{\n")
+            for name in sorted(values, key=lambda name: indices[name]):
+                out.emit(f"[{name}] = {values[name]},\n")
+            out.emit("};\n#endif\n\n")
+        out.emit("PyAPI_DATA(const uint8_t) _PyIR_BinaryOpArg[IR_NUM_HANDLERS];\n")
+        out.emit("#ifdef NEED_IR_METADATA\n")
+        out.emit("const uint8_t _PyIR_BinaryOpArg[IR_NUM_HANDLERS] = {\n")
+        for name, op in domain.operations.items():
+            out.emit(f"[{name}] = {op},\n")
+        out.emit("};\n#endif\n\n")
+        out.emit("PyAPI_DATA(const uint16_t) _PyIR_BinaryOpGeneric[2][NB_OPARG_LAST + 1];\n")
+        out.emit("#ifdef NEED_IR_METADATA\n")
+        out.emit("const uint16_t _PyIR_BinaryOpGeneric[2][NB_OPARG_LAST + 1] = {\n")
+        for name, op in domain.operations.items():
+            form = int(domain.sources[name] != name)
+            out.emit(f"[{form}][{op}] = {name},\n")
+        out.emit("};\n#endif\n\n")
 
         out.emit(f"PyAPI_DATA(const _PyIRFormat) _PyIR_Formats[{n}];\n")
         out.emit("#ifdef NEED_IR_METADATA\n")

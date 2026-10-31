@@ -257,7 +257,8 @@ current_frame(void)
 static inline int
 instr_opcode(_PyInstr *instr)
 {
-    int handler = IR_HANDLER(FT_ATOMIC_LOAD_UINT64_RELAXED(*instr));
+    int handler = _PyIR_RealHandler(current_frame(), instr);
+    handler = _PyIR_HandlerSource[handler];
     if (!_PyIR_HasProperty(handler, _PyIR_H_SPECIALIZED)) {
         return _PyIR_BaseOpcode(handler);
     }
@@ -530,7 +531,23 @@ static inline void
 specialize(_PyInstr *instr, int specialized_opcode)
 {
     assert(!PyErr_Occurred());
-    if (!set_opcode(instr, specialized_opcode)) {
+    _PyInterpreterFrame *frame = current_frame();
+    int projected = _PyIR_ProjectHandler(_PyIR_RealHandler(frame, instr),
+                                         specialized_opcode);
+    if (projected == 0) {
+        // The semantic specializer can discover a body outside the admitted
+        // operand family. Keep this site's generic form and back off.
+        _PyFbHeader *h = instr_fb(instr);
+        assert(h != NULL && !is_shared_entry(h));
+        int generic = _PyCode_InstrHandler(_PyFrame_GetCode(frame),
+                                           _PyFrame_InstrOffset(frame, instr));
+        if (!set_opcode(instr, generic)) {
+            Py_FatalError("invalid operand-source fallback handler");
+        }
+        set_counter(h, adaptive_counter_backoff(load_counter(h)));
+        return;
+    }
+    if (!set_opcode(instr, projected)) {
         Py_FatalError("invalid specialization handler");
     }
     STAT_INC(_PyOpcode_Deopt[specialized_opcode], success);

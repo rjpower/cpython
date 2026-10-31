@@ -1,3 +1,4 @@
+import ast
 import contextlib
 from dataclasses import replace
 import io
@@ -1380,6 +1381,174 @@ class TestHandlerDomain(unittest.TestCase):
             inst(NOP, (--)) { }
             inst(POP, (value --)) { DEAD(value); }
         """))
+
+    def test_small_rhs_operand_source_domain(self):
+        analysis = analyzer.analyze_files([ir_generator.DEFAULT_INPUT])
+        domain = ir_generator.build_handler_domain(analysis)
+        projected = {name: source for name, source in domain.sources.items()
+                     if name != source}
+        self.assertEqual(len(projected), 13)
+        self.assertEqual(projected, ir_generator.small_rhs_sources(analysis))
+        generic = 0
+        for name, source in projected.items():
+            with self.subTest(handler=name):
+                self.assertEqual(domain.bases[name], "BINARY_OP")
+                self.assertEqual(domain.required_state[name], domain.required_state[source])
+                self.assertEqual(domain.sources[source], source)
+                if source in domain.operations:
+                    generic += 1
+                    self.assertEqual(domain.operations[name], domain.operations[source])
+                    self.assertTrue(domain.kinds[name] & ir_generator.HandlerKind.ADAPTIVE)
+                    self.assertTrue(domain.kinds[name] & ir_generator.HandlerKind.PRISTINE)
+                else:
+                    self.assertTrue(domain.kinds[name] & ir_generator.HandlerKind.SPECIALIZED)
+                    self.assertFalse(domain.kinds[name] & ir_generator.HandlerKind.PRISTINE)
+        self.assertEqual(generic, 6)
+        with self.assertRaisesRegex(ValueError, "operand-source"):
+            replace(domain, sources={})
+        with self.assertRaisesRegex(ValueError, "operand-source"):
+            replace(domain, sources=dict(domain.sources,
+                BINARY_OP_ADD_SMALL_RHS="BINARY_OP_MULTIPLY"))
+        with self.assertRaisesRegex(ValueError, "operand-source"):
+            replace(domain, sources=dict(domain.sources,
+                BINARY_OP_ADD_INT_SMALL_RHS="BINARY_OP_ADD_INT_SMALL_RHS"))
+        with self.assertRaisesRegex(ValueError, "operation metadata"):
+            replace(domain, operations=dict(domain.operations,
+                BINARY_OP_ADD_SMALL_RHS=domain.operations["BINARY_OP_MULTIPLY"]))
+
+    def test_small_rhs_physical_and_logical_formats(self):
+        analysis = analyzer.analyze_files([ir_generator.DEFAULT_INPUT])
+        formats = ir_generator.compute_formats(analysis)
+        for name, source in ir_generator.small_rhs_sources(analysis).items():
+            with self.subTest(handler=name):
+                fmt = formats[name]
+                ordinary = formats[source]
+                self.assertEqual(fmt.roles, [ir_generator.ROLE_DST,
+                    ir_generator.ROLE_IN0 + " + 0", ir_generator.ROLE_SMALL_RHS,
+                    ir_generator.ROLE_FB])
+                self.assertEqual((fmt.n_inputs, fmt.dst_offset), (1, -1))
+                self.assertEqual((ordinary.n_inputs, ordinary.dst_offset), (2, -2))
+                self.assertEqual(fmt.borrow_mask, ordinary.borrow_mask & 1)
+                self.assertEqual((fmt.imm, fmt.fb, fmt.store_dst, fmt.runs_code),
+                                 (ordinary.imm, ordinary.fb, ordinary.store_dst,
+                                  ordinary.runs_code))
+                inst = ir_generator.handler_instructions(
+                    analysis, ir_generator.build_handler_domain(analysis))[name]
+                layout = ir_generator.slot_layout(inst, fmt, ir_generator.STORE_RESULT)
+                self.assertEqual(layout.in_fields, {-2: "B"})
+                self.assertEqual(layout.dst_offset, -2)
+                self.assertTrue(layout.small_rhs)
+                self.assertIn("_PyIR_SMALL_RHS", ir_metadata_generator.format_initializer(fmt, "0"))
+                self.assertNotIn("_PyIR_SMALL_RHS",
+                                 ir_metadata_generator.format_initializer(ordinary, "0"))
+
+    def test_small_rhs_reuses_every_existing_body(self):
+        analysis = analyzer.analyze_files([ir_generator.DEFAULT_INPUT])
+        domain = ir_generator.build_handler_domain(analysis)
+        out = io.StringIO()
+        ir_generator.generate_ir_cases(
+            analysis, domain, ir_generator.compute_formats(analysis), out, False)
+        text = out.getvalue()
+        def body(name):
+            start = text.index(f"TARGET({name}) {{")
+            end = text.find("TARGET(", start + 1)
+            return text[start:end if end >= 0 else len(text)].strip()
+        for name, source in ir_generator.small_rhs_sources(analysis).items():
+            with self.subTest(handler=name):
+                expected = body(source).replace(
+                    "IR_SLOT(IR_FIELD_C(this_instr))",
+                    "PyValue_FromInt32((int32_t)IR_FIELD_C(this_instr))")
+                expected = expected.replace(
+                    "            IR_CONSUME_INPUT(IR_FIELD_C(this_instr));\n", "")
+                self.assertEqual(body(name).replace(name, source), expected)
+
+    def test_small_rhs_projection_and_generic_metadata(self):
+        analysis = analyzer.analyze_files([ir_generator.DEFAULT_INPUT])
+        domain = ir_generator.build_handler_domain(analysis)
+        out = io.StringIO()
+        ir_metadata_generator.generate_ir_metadata([], analysis, domain, out)
+        text = out.getvalue()
+        for name, source in ir_generator.small_rhs_sources(analysis).items():
+            with self.subTest(handler=name):
+                self.assertIn(f"[{name}] = {source},", text)
+                self.assertIn(f"[{source}] = {name},", text)
+                if name in domain.operations:
+                    self.assertIn(f"[1][{domain.operations[name]}] = {name},", text)
+        self.assertNotIn("[BINARY_OP_ADD_UNICODE] = BINARY_OP_ADD_UNICODE_SMALL_RHS", text)
+
+    def test_small_rhs_dis_decoder_uses_value_not_slot(self):
+        # Exercise the real pure-Python decoder with the generated formats.
+        # This runs on a host Python without importing the target _opcode.
+        import re
+        analysis = analyzer.analyze_files([ir_generator.DEFAULT_INPUT])
+        domain = ir_generator.build_handler_domain(analysis)
+        formats = ir_generator.compute_formats(analysis)
+        with open(os.path.join(test_tools.basepath, "Include/internal/pycore_ir.h")) as f:
+            header = f.read()
+        constants = {}
+        for prefix in ("ROLE", "LOC"):
+            text = re.search(r"enum \{\s*_PyIR_" + prefix + r"_NONE,(.*?)\};",
+                             header, re.S).group(0)
+            text = re.sub(r"//[^\n]*", "", text)
+            names = re.findall(r"_PyIR_" + prefix + r"_[A-Z0-9_]+", text)
+            constants.update((name, value) for value, name in enumerate(names))
+        ids = {**domain.opmap, **domain.handlers}
+        data = {"_" + name.removeprefix("_PyIR_"): value
+                for name, value in constants.items()}
+        data.update({"_ir_formats": [None] * domain.count,
+                     "_handler_operations": [None] * domain.count,
+                     "hasarg": [domain.opmap["BINARY_OP"]]})
+        for name, handler in domain.handlers.items():
+            fmt = formats[name]
+            data["_ir_formats"][handler] = (0,
+                tuple(eval(role, constants) for role in fmt.roles),
+                constants[fmt.imm], constants[fmt.fb], ids[domain.bases[name]])
+            data["_handler_operations"][handler] = domain.operations.get(name)
+        with open(os.path.join(test_tools.basepath, "Lib/dis.py")) as f:
+            tree = ast.parse(f.read())
+        tree.body = [node for node in tree.body if isinstance(node, ast.FunctionDef)
+                     and node.name in {"_decode_word", "_field", "_feedback_arg"}]
+        exec(compile(tree, "Lib/dis.py", "exec"), data)
+        for name, source in ir_generator.small_rhs_sources(analysis).items():
+            if name not in domain.operations:
+                continue
+            for value in (0, 255):
+                with self.subTest(handler=name, value=value):
+                    self.assertEqual(data["_decode_word"](ids[name], (4, 2, value, 0)),
+                                     (domain.operations[name], 4, (2,), 0, value))
+                    self.assertEqual(data["_decode_word"](ids[source], (4, 2, 3, 0)),
+                                     (domain.operations[source], 4, (2, 3), 0, None))
+
+    def test_small_rhs_python_specialization_readers(self):
+        from types import SimpleNamespace
+        analysis = analyzer.analyze_files([ir_generator.DEFAULT_INPUT])
+        domain = ir_generator.build_handler_domain(analysis)
+        out = io.StringIO()
+        py_metadata_generator.generate_py_metadata([], analysis, domain, out)
+        data = {"frozendict": dict}
+        exec(out.getvalue(), data)
+        ids = {**domain.opmap, **domain.handlers}
+        opnames = [f"<{i}>" for i in range(domain.count)]
+        for name, handler in ids.items():
+            opnames[handler] = name
+        metadata = SimpleNamespace(opname=opnames, opmap=data["opmap"],
+            _specialized_opmap=data["_specialized_opmap"],
+            _specializations=data["_specializations"])
+        with open(os.path.join(test_tools.basepath,
+                               "Lib/profiling/sampling/opcode_utils.py")) as f:
+            tree = ast.parse(f.read())
+        tree.body = [node for node in tree.body if not isinstance(node, ast.Import)]
+        reader = {"opcode": metadata}
+        exec(compile(tree, "opcode_utils.py", "exec"), reader)
+        for name, source in ir_generator.small_rhs_sources(analysis).items():
+            with self.subTest(handler=name):
+                specialized = bool(domain.kinds[name] & ir_generator.HandlerKind.SPECIALIZED)
+                self.assertEqual(name in metadata._specialized_opmap, specialized)
+                self.assertEqual(name in metadata._specializations["BINARY_OP"], specialized)
+                info = reader["get_opcode_info"](ids[name])
+                self.assertEqual(info["is_specialized"], specialized)
+                if specialized:
+                    self.assertEqual(info["base_opname"], "BINARY_OP")
 
     def test_adaptive_own_feedback(self):
         analysis = analyzer.analyze_files([ir_generator.DEFAULT_INPUT])

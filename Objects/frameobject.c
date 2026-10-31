@@ -1484,8 +1484,8 @@ mark_stacks(PyCodeObject *code_obj, int len)
                 i = next_i;
                 continue;
             }
-            // The loads folded into the word push their values only as it
-            // runs, so the stack before it holds none of them.
+            // Folded local loads and word-immediate inputs materialize only
+            // as this word runs; none is on the stack before it.
             for (int k = _PyCode_InstrFoldedInputs(code_obj, i); k > 0; k--) {
                 next_stack = push_value(next_stack, Object);
             }

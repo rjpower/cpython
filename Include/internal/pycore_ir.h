@@ -37,6 +37,8 @@ extern "C" {
  *     |      | or name index in CD; for a jump the absolute word index of   |
  *     |      | its target in CD, and for FOR_ITER and SEND the distance in  |
  *     |      | words from the next word to the exit in D                    |
+ *     | small RHS | an exact inline integer 0..255, materialized by the   |
+ *     |           | consumer rather than held in a frame slot              |
  *
  * Slots are numbered as in localsplus, so locals, cells, free variables and
  * temporaries share one numbering; the temporaries take the slots from
@@ -92,6 +94,7 @@ enum {
     _PyIR_ROLE_BASE,
     _PyIR_ROLE_FB,
     _PyIR_ROLE_IMM,
+    _PyIR_ROLE_SMALL_RHS,   // exact inline integer 0..255, not a frame slot
     _PyIR_ROLE_IN0,
 };
 
@@ -111,6 +114,7 @@ enum {
 #define _PyIR_WINDOW        2   // window style
 #define _PyIR_JUMPS         4   // the oparg is the absolute target in words
 #define _PyIR_FORWARD       8   // the oparg is a forward distance in words
+#define _PyIR_SMALL_RHS     16  // one logical input materialized from C
 #define _PyIR_TRANSPARENT   32  // runs another handler on the same fields
 #define _PyIR_STORE_DST     64  // dst may name a local: a folded STORE_FAST
 #define _PyIR_RUNS_CODE     128 // a member may run Python code, which may
@@ -221,9 +225,9 @@ PyAPI_FUNC(int) _PyCode_InstrOparg(PyCodeObject *co, int i);
 /* The feedback index of the instruction at index i, or -1 if it has none. */
 PyAPI_FUNC(int) _PyCode_InstrFbIndex(PyCodeObject *co, int i);
 
-/* The number of inputs of the instruction at index i that its fields read
- * from locals: the loads folded into it, which have no words and push
- * nothing that the frame sees before the instruction runs. */
+/* The number of logical inputs materialized while instruction i runs:
+ * borrowed local loads and the exact small RHS encoded in the word. These
+ * have no producer words or physical stack entries before the instruction. */
 PyAPI_FUNC(int) _PyCode_InstrFoldedInputs(PyCodeObject *co, int i);
 /* The local that the dst field of word i names, into which a STORE_FAST of
  * its result is folded, or -1. */
@@ -296,6 +300,34 @@ _PyIR_FormatOf(int handler)
 {
     assert(handler >= 0 && handler < IR_NUM_HANDLERS);
     return &_PyIR_Formats[handler];
+}
+
+static inline int
+_PyIR_HasSmallRhs(int handler)
+{
+    return (_PyIR_FormatOf(handler)->flags & _PyIR_SMALL_RHS) != 0;
+}
+
+/* Project an existing semantic body onto the operand source of the word.
+ * Returning zero rejects an unsupported specialization without rewriting it. */
+static inline int
+_PyIR_ProjectHandler(int word_handler, int requested)
+{
+    assert(_PyIR_HasProperty(requested, _PyIR_H_DISPATCH));
+    int source = _PyIR_HandlerSource[requested];
+    if (_PyIR_HasSmallRhs(word_handler)) {
+        return _PyIR_SmallRhsHandler[source];
+    }
+    return source;
+}
+
+static inline int
+_PyIR_GenericBinaryOp(int handler, int operation)
+{
+    assert(operation >= 0 && operation <= NB_OPARG_LAST);
+    int generic = _PyIR_BinaryOpGeneric[_PyIR_HasSmallRhs(handler)][operation];
+    assert(generic != 0);
+    return generic;
 }
 
 /* The feedback entry at index I of a vector whose entry 0 is at ENTRIES */

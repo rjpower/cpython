@@ -337,6 +337,7 @@ Known values:
                         STORE_ATTR_SHAPE_POLY, LOAD_ATTR_METHOD_LAZY_DICT)
     Python 3.16a1 3729 (copy propagation: a pending load dies at an op that
                         may run Python code)
+    Python 3.16a1 3730 (binary arithmetic with a small RHS in the consumer word)
 
     Python 3.17 will start with 3750
 
@@ -346,7 +347,7 @@ Known values:
 
 */
 
-#define PYC_MAGIC_NUMBER 3729
+#define PYC_MAGIC_NUMBER 3730
 /* This is equivalent to converting PYC_MAGIC_NUMBER to 2 bytes
    (little-endian) and then appending b'\r\n'. */
 #define PYC_MAGIC_NUMBER_TOKEN \

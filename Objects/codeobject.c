@@ -696,6 +696,11 @@ check_words(PyObject *code, PyObject *fbinit, PyObject *consts, Py_ssize_t nslot
         for (int k = 0; k < 4; k++) {
             int role = fmt->roles[k];
             uint32_t value = (uint32_t)(word >> (16 + 12 * k)) & IR_FIELD_MAX;
+            if (role == _PyIR_ROLE_SMALL_RHS && value > 255) {
+                PyErr_Format(PyExc_ValueError,
+                             "code: word %zd has invalid small RHS %u", i, value);
+                goto error;
+            }
             if ((role == _PyIR_ROLE_DST || role == _PyIR_ROLE_BASE
                  || role >= _PyIR_ROLE_IN0) && value >= (uint32_t)nslots)
             {
@@ -707,8 +712,7 @@ check_words(PyObject *code, PyObject *fbinit, PyObject *consts, Py_ssize_t nslot
             if (role == _PyIR_ROLE_FB
                 && (value >= (uint32_t)nfb
                     || (value == 0 && fmt->imm == _PyIR_LOC_FBARG
-                        && !(handler >= _PyIR_BINARY_OP_FIRST
-                             && handler <= _PyIR_BINARY_OP_FIRST + NB_OPARG_LAST))))
+                        && !_PyIR_HasProperty(handler, _PyIR_H_BINARY_OP))))
             {
                 PyErr_Format(PyExc_ValueError,
                              "code: word %zd has no feedback entry %u", i,
@@ -3111,4 +3115,3 @@ void
 _PyCode_Fini(PyInterpreterState *interp)
 {
 }
-

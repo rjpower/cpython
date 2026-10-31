@@ -45,6 +45,10 @@ extern "C" {
  * through and is the same register.  A window-style op reads its inputs
  * from consecutive slots from its base and writes output j to base + j;
  * compaction keeps the slots consecutive, and the verifier checks them.
+ * A _PyReg_SMALL_RHS op omits the materialized RHS from in[], nread, npop
+ * and depth. Its output registers and net physical stack effect stay the
+ * same. _PyRegCfg_OpFormat() describes the physical form; the opcode still
+ * describes the original logical instruction and its DSL body.
  */
 
 /* The opcode of a deleted op */
@@ -54,6 +58,7 @@ extern "C" {
 #define _PyReg_LOAD_FOLDED      1   // a load that its consumer reads in place
 #define _PyReg_STORE_FOLDED     2   // a store that its producer does
 #define _PyReg_JUMP_OUTPUT      4   // outputs only where it jumps
+#define _PyReg_SMALL_RHS        8   // exact 0..255 RHS lives in the word
 
 typedef struct _PyRegOp {
     int opcode;             // the stack instruction, or _PyReg_DEAD
@@ -71,6 +76,7 @@ typedef struct _PyRegOp {
     int flags;
     int reader;             // a folded load: the op that reads the local,
     int reader_k;           // and its input index
+    int small_rhs;          // meaningful only with _PyReg_SMALL_RHS
     _Py_SourceLocation loc;
     int base;               // the slot of a window, set by compaction
     /* Set by the assembler */
@@ -158,6 +164,7 @@ void _PyRegCfg_OpSlots(const _PyRegCfg *cfg, const _PyRegOp *op,
  * which its family shares. */
 struct _PyIRFormat;
 const struct _PyIRFormat *_PyRegCfg_FormatOf(int opcode);
+const struct _PyIRFormat *_PyRegCfg_OpFormat(const _PyRegOp *op);
 
 /* Internal to Python/regcfg.c and Python/regcfg_passes.c */
 
@@ -182,6 +189,7 @@ int _PyRegPass_CopyProp(_PyRegCfg *cfg);
 int _PyRegPass_StoreElim(_PyRegCfg *cfg);
 int _PyRegPass_PopTop(_PyRegCfg *cfg);
 int _PyRegPass_TruthFold(_PyRegCfg *cfg);
+PyAPI_FUNC(int) _PyRegPass_SmallRhs(_PyRegCfg *cfg);
 
 /* Reserve n operands in the pool, which may move it; *index is the first. */
 int _PyRegCfg_AddOperands(_PyRegCfg *cfg, int n, int *index);

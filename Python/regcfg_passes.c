@@ -112,7 +112,7 @@ swap_rename_region(_PyRegCfg *cfg, int start, int end)
         if (!ok || reader == NULL) {
             continue;
         }
-        const _PyIRFormat *fmt = _PyRegCfg_FormatOf(reader->opcode);
+        const _PyIRFormat *fmt = _PyRegCfg_OpFormat(reader);
         if (fmt->flags & _PyIR_WINDOW) {
             continue;
         }
@@ -191,7 +191,7 @@ typedef struct {
 static int
 borrow_field(const _PyRegCfg *cfg, const _PyRegOp *op, int k)
 {
-    const _PyIRFormat *fmt = _PyRegCfg_FormatOf(op->opcode);
+    const _PyIRFormat *fmt = _PyRegCfg_OpFormat(op);
     if ((fmt->flags & _PyIR_WINDOW) || fmt->borrow_mask == 0) {
         return -1;
     }
@@ -257,7 +257,7 @@ _PyRegPass_CopyProp(_PyRegCfg *cfg)
             }
             int *in = _PyReg_IN(cfg, op);
             int written = written_local(op);
-            int runs_code = (_PyRegCfg_FormatOf(op->opcode)->flags
+            int runs_code = (_PyRegCfg_OpFormat(op)->flags
                              & _PyIR_RUNS_CODE) != 0;
             int n = 0;
             for (int p = 0; p < npend; p++) {
@@ -388,7 +388,7 @@ _PyRegPass_StoreElim(_PyRegCfg *cfg)
             {
                 continue;
             }
-            const _PyIRFormat *fmt = _PyRegCfg_FormatOf(p->opcode);
+            const _PyIRFormat *fmt = _PyRegCfg_OpFormat(p);
             if (!(fmt->flags & _PyIR_STORE_DST) || fmt->dst == _PyIR_NO_DST) {
                 continue;
             }
@@ -646,4 +646,91 @@ int
 _PyRegPass_TruthFold(_PyRegCfg *cfg)
 {
     return for_each_region_backward(cfg, truth_fold_region);
+}
+
+/* Encode an exact small RHS in its consumer, never as a promise about a
+ * mutable slot. The physical stack omits the producer; the generated body
+ * and folded-input metadata retain its logical operand. Run this last so
+ * earlier passes continue to see the original stack instruction shapes. */
+static void
+small_rhs_block(_PyRegCfg *cfg, int start, int end, const uint8_t *uses)
+{
+    for (int i = start; i < end; i++) {
+        _PyRegOp *load = &cfg->ops[i];
+        if (load->opcode != LOAD_SMALL_INT || load->oparg < 0
+            || load->oparg > 255 || load->nout != 1 || load->dst >= 0)
+        {
+            continue;
+        }
+        int v = _PyReg_OUT(cfg, load)[0];
+        _PyRegOp *op = live_neighbour(cfg, start, end, i, 1);
+        if (!is_fresh(cfg, v) || op == NULL || op->opcode != BINARY_OP
+            || op->oparg < 0 || op->oparg > NB_OPARG_LAST
+            || _PyIR_BinaryOpGeneric[1][op->oparg] == 0
+            || op->loc.lineno != load->loc.lineno || op->except != load->except
+            || op->nread != 2 || op->npop != 2 || op->depth != load->depth + 1
+            || _PyReg_IN(cfg, op)[1] != v)
+        {
+            continue;
+        }
+        // One defining output and one consuming input, no pass-through,
+        // second reader or implicit use anywhere in the CFG.
+        if (uses[v - _PyReg_FRESH0(cfg)] != 2) {
+            continue;
+        }
+        // Preserve implicit exception roots after the physical LHS input.
+        int *in = _PyReg_IN(cfg, op);
+        for (int k = 0; k < op->nimplicit; k++) {
+            in[1 + k] = in[2 + k];
+        }
+        op->small_rhs = load->oparg;
+        op->flags |= _PyReg_SMALL_RHS;
+        op->nread--;
+        op->npop--;
+        op->depth--;
+        load->opcode = _PyReg_DEAD;
+    }
+}
+
+int
+_PyRegPass_SmallRhs(_PyRegCfg *cfg)
+{
+    int first = _PyReg_FRESH0(cfg);
+    int n = cfg->nvregs - first;
+    assert(n >= 0);
+    uint8_t *uses = PyMem_Calloc(Py_MAX(n, 1), sizeof(uint8_t));
+    if (uses == NULL) {
+        PyErr_NoMemory();
+        return ERROR;
+    }
+    // Count once, saturating after two. Repeatedly scanning a large region
+    // for every candidate would make an unrolled recurrence quadratic.
+    for (int i = 0; i < cfg->nops; i++) {
+        const _PyRegOp *op = &cfg->ops[i];
+        if (op->opcode == _PyReg_DEAD) {
+            continue;
+        }
+        const int *in = _PyReg_IN(cfg, op);
+        const int *out = _PyReg_OUT(cfg, op);
+        for (int k = 0; k < op->nread + op->nimplicit + op->nout; k++) {
+            int v = k < op->nread + op->nimplicit ? in[k]
+                : out[k - op->nread - op->nimplicit];
+            if (v >= first) {
+                assert(v < cfg->nvregs);
+                if (uses[v - first] < 3) {
+                    uses[v - first]++;
+                }
+            }
+        }
+    }
+    for (int b = 0; b < cfg->nblocks; b++) {
+        const _PyRegBlock *block = &cfg->blocks[b];
+        if (block->reachable) {
+            // Keep the first admission within one basic block as well as
+            // one region, source line and exception scope.
+            small_rhs_block(cfg, block->start, block->end, uses);
+        }
+    }
+    PyMem_Free(uses);
+    return SUCCESS;
 }

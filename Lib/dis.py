@@ -85,6 +85,7 @@ _FIELD_MAX = 0xFFF
 _ROLE_DST = _opcode.IR_ROLE_DST
 _ROLE_BASE = _opcode.IR_ROLE_BASE
 _ROLE_FB = _opcode.IR_ROLE_FB
+_ROLE_SMALL_RHS = _opcode.IR_ROLE_SMALL_RHS
 _ROLE_IN0 = _opcode.IR_ROLE_IN0
 _LOC_NONE = _opcode.IR_LOC_NONE
 _LOC_A = _opcode.IR_LOC_A
@@ -318,8 +319,9 @@ _Instruction = collections.namedtuple(
         'dst',
         'srcs',
         'fb',
+        'inline_rhs',
     ],
-    defaults=[None, None, None, None, None, (), None]
+    defaults=[None, None, None, None, None, (), None, None]
 )
 
 _Instruction.opname.__doc__ = "Human readable name for operation"
@@ -340,6 +342,7 @@ _Instruction.handler.__doc__ = "Name of the handler of the instruction's word"
 _Instruction.dst.__doc__ = "Frame slot that the instruction writes (if any), otherwise None"
 _Instruction.srcs.__doc__ = "Frame slots that the instruction reads, or for a window the first slot of the window"
 _Instruction.fb.__doc__ = "Index of the instruction's feedback entry (if any), otherwise None"
+_Instruction.inline_rhs.__doc__ = "Small integer RHS encoded in the word, otherwise None"
 
 _ExceptionTableEntryBase = collections.namedtuple("_ExceptionTableEntryBase",
     "start end target slot lasti")
@@ -376,7 +379,7 @@ def _feedback_arg(fbinit, fb):
     return int.from_bytes(fbinit[4 * fb:4 * fb + 4], sys.byteorder) & 0xFFFFFF
 
 def _decode_word(handler, fields, fbinit=None):
-    """The oparg, dst, srcs and feedback index of a word, which has the
+    """The oparg, dst, srcs, feedback index and inline RHS of a word, which has the
     format of handler.  The oparg is that of the stack instruction except
     that a jump names its target, and FOR_ITER and SEND their exit as a
     distance from the next word; it is None if it is in a feedback table
@@ -385,6 +388,7 @@ def _decode_word(handler, fields, fbinit=None):
     dst = None
     srcs = []
     fb = None
+    inline_rhs = None
     for k, role in enumerate(roles):
         if role == _ROLE_DST:
             dst = fields[k]
@@ -392,6 +396,8 @@ def _decode_word(handler, fields, fbinit=None):
             srcs.append(fields[k])
         elif role == _ROLE_FB:
             fb = fields[k]
+        elif role == _ROLE_SMALL_RHS:
+            inline_rhs = fields[k]
     if base not in hasarg:
         arg = None
     elif imm == _LOC_NONE:
@@ -403,7 +409,7 @@ def _decode_word(handler, fields, fbinit=None):
             arg = _feedback_arg(fbinit, fb)
     else:
         arg = _field(fields, imm)
-    return arg, dst, tuple(srcs), fb
+    return arg, dst, tuple(srcs), fb, inline_rhs
 
 def _unpack_words(code):
     """Generate (offset, handler, fields) for the words of code"""
@@ -414,10 +420,10 @@ def _unpack_words(code):
         yield offset, word & 0xFFFF, fields
 
 def _unpack_opargs(code, fbinit=None):
-    """Generate (offset, handler, arg, dst, srcs, fb) for the words of code"""
+    """Generate (offset, handler, arg, dst, srcs, fb, inline_rhs) for each word"""
     for offset, handler, fields in _unpack_words(code):
         if _ir_formats[handler] is None:
-            yield offset, handler, None, None, (), None
+            yield offset, handler, None, None, (), None, None
         else:
             yield (offset, handler, *_decode_word(handler, fields, fbinit))
 
@@ -443,19 +449,20 @@ class Instruction(_Instruction):
          dst - frame slot that the instruction writes (if any), otherwise None
          srcs - frame slots that the instruction reads
          fb - index of the instruction's feedback entry (if any), otherwise None
+         inline_rhs - small integer RHS encoded in the word, otherwise None
     """
 
     @staticmethod
     def make(
         opname, arg, argval, argrepr, offset, start_offset, starts_line,
         line_number, label=None, positions=None, cache_info=None,
-        handler=None, dst=None, srcs=(), fb=None
+        handler=None, dst=None, srcs=(), fb=None, inline_rhs=None
     ):
         if handler is None:
             handler = opname
         return Instruction(opname, _all_opmap[opname], arg, argval, argrepr, offset,
                            start_offset, starts_line, line_number, label, positions, cache_info,
-                           handler, dst, srcs, fb)
+                           handler, dst, srcs, fb, inline_rhs)
 
     @property
     def oparg(self):
@@ -616,6 +623,8 @@ class Formatter:
         if instr.dst is not None or instr.srcs:
             dst = "" if instr.dst is None else f"r{instr.dst} "
             srcs = ", ".join(f"r{slot}" for slot in instr.srcs)
+            if instr.inline_rhs is not None:
+                srcs += f", {instr.inline_rhs}"
             fields.append(f" {dst}<- {srcs}".rstrip())
         print(' '.join(fields).rstrip(), file=self.file)
 
@@ -874,7 +883,7 @@ def _get_instructions_bytes(code, linestarts=None, line_offset=0, co_positions=N
     starts_line = False
     local_line_number = None
     line_number = None
-    for offset, handler, arg, dst, srcs, fb in _unpack_opargs(original_code, fbinit):
+    for offset, handler, arg, dst, srcs, fb, inline_rhs in _unpack_opargs(original_code, fbinit):
         if linestarts is not None:
             starts_line = offset in linestarts
             if starts_line:
@@ -908,7 +917,7 @@ def _get_instructions_bytes(code, linestarts=None, line_offset=0, co_positions=N
         yield Instruction(_all_opname[op], op, arg, argval, argrepr,
                           offset, offset, starts_line, line_number,
                           label, positions, cache_info,
-                          _all_opname[runs], dst, srcs, fb)
+                          _all_opname[runs], dst, srcs, fb, inline_rhs)
 
 
 def disassemble(co, lasti=-1, *, file=None, show_caches=False, adaptive=False,

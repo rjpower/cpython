@@ -156,6 +156,19 @@ _PyRegCfg_FormatOf(int opcode)
     return _PyIR_FormatOf(opcode);
 }
 
+const _PyIRFormat *
+_PyRegCfg_OpFormat(const _PyRegOp *op)
+{
+    if (op->flags & _PyReg_SMALL_RHS) {
+        assert(op->opcode == BINARY_OP);
+        assert(op->oparg >= 0 && op->oparg <= NB_OPARG_LAST);
+        int handler = _PyIR_BinaryOpGeneric[1][op->oparg];
+        assert(handler != 0);
+        return _PyIR_FormatOf(handler);
+    }
+    return _PyRegCfg_FormatOf(op->opcode);
+}
+
 /* Whether op jumps to its target.  END_ASYNC_FOR names the SEND of its
  * loop, for sys.monitoring, but does not go there. */
 static inline int
@@ -734,7 +747,7 @@ void
 _PyRegCfg_OpSlots(const _PyRegCfg *cfg, const _PyRegOp *op,
                   _PyRegSlots *slots)
 {
-    const _PyIRFormat *fmt = _PyRegCfg_FormatOf(op->opcode);
+    const _PyIRFormat *fmt = _PyRegCfg_OpFormat(op);
     const int *in = _PyReg_IN(cfg, op);
     const int *out = _PyReg_OUT(cfg, op);
     int nl = cfg->nlocalsplus;
@@ -848,7 +861,7 @@ static int
 compact_op(_PyRegCfg *cfg, occupancy *o, _PyRegOp *op)
 {
     int nl = cfg->nlocalsplus;
-    const _PyIRFormat *fmt = _PyRegCfg_FormatOf(op->opcode);
+    const _PyIRFormat *fmt = _PyRegCfg_OpFormat(op);
     int *in = _PyReg_IN(cfg, op);
     int *out = _PyReg_OUT(cfg, op);
     int nin = op->nread + op->nimplicit;
@@ -1084,7 +1097,7 @@ _PyRegCfg_Compact(_PyRegCfg *cfg)
         if (op->opcode == _PyReg_DEAD) {
             continue;
         }
-        const _PyIRFormat *fmt = _PyRegCfg_FormatOf(op->opcode);
+        const _PyIRFormat *fmt = _PyRegCfg_OpFormat(op);
         _PyRegSlots slots;
         _PyRegCfg_OpSlots(cfg, op, &slots);
         int high = -1;
@@ -1174,7 +1187,7 @@ _PyRegCfg_Verify(_PyRegCfg *cfg, const char *after, int physical)
             if (op->opcode == _PyReg_DEAD) {
                 continue;
             }
-            const _PyIRFormat *fmt = _PyRegCfg_FormatOf(op->opcode);
+            const _PyIRFormat *fmt = _PyRegCfg_OpFormat(op);
             int *in = _PyReg_IN(cfg, op);
             int *out = _PyReg_OUT(cfg, op);
             // A value that nothing reads is not an error: a loop without an
@@ -1366,6 +1379,9 @@ dump(const _PyRegCfg *cfg, const char *after)
                 }
                 dump_reg(cfg, in[k]);
             }
+            if (op->flags & _PyReg_SMALL_RHS) {
+                fprintf(stderr, " rhs=%d", op->small_rhs);
+            }
             if (op->target >= 0) {
                 fprintf(stderr, " -> B%d", op->target);
             }
@@ -1411,6 +1427,7 @@ static const struct {
     {"store elimination", _PyRegPass_StoreElim},
     {"pop top", _PyRegPass_PopTop},
     {"truth folding", _PyRegPass_TruthFold},
+    {"small RHS materialization", _PyRegPass_SmallRhs},
 };
 
 static int

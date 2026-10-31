@@ -46,11 +46,14 @@ Invariants:
   handlers (annotation `ir_only`) follow the pseudo-instructions, then the
   handlers of the
   BINARY_OP operations in the order of their NB_ constants, then the NOFB
-  forms in name order.
+  forms in name order, then the admitted small-RHS projections.
 - Members of a family share the format of the family, and INSTRUMENTED_X that
   of X, so specialisation and instrumentation rewrite only the handler field.
   INSTRUMENTED_LINE and INSTRUMENTED_INSTRUCTION take no format: they run
   another handler on the same word.
+- A small-RHS projection materializes logical input 1 from field C rather
+  than reading a frame slot. Its source relation projects generic fallback,
+  installation and readers together; the existing DSL body is unchanged.
 - The temporary at depth d lives in slot nlocalsplus + d, where the stack
   interpreter keeps it, and handlers keep stack_pointer. A register field
   equals that canonical slot unless it names a local whose LOAD_FAST_BORROW
@@ -152,6 +155,7 @@ IR_INSTRUCTION_MACROS = {
 ROLE_NONE, ROLE_IN0, ROLE_DST, ROLE_BASE, ROLE_FB, ROLE_IMM = (
     "_PyIR_ROLE_NONE", "_PyIR_ROLE_IN0", "_PyIR_ROLE_DST",
     "_PyIR_ROLE_BASE", "_PyIR_ROLE_FB", "_PyIR_ROLE_IMM")
+ROLE_SMALL_RHS = "_PyIR_ROLE_SMALL_RHS"
 LOC_NONE, LOC_A, LOC_B, LOC_C, LOC_D, LOC_CD, LOC_FBARG = (
     "_PyIR_LOC_NONE", "_PyIR_LOC_A", "_PyIR_LOC_B", "_PyIR_LOC_C",
     "_PyIR_LOC_D", "_PyIR_LOC_CD", "_PyIR_LOC_FBARG")
@@ -167,6 +171,23 @@ WIDE_OPARGS = ("UNPACK_EX",)
 
 # The operations of BINARY_OP, by their NB_ constants in Include/opcode.h.
 BINARY_OP_FAMILY = "BINARY_OP"
+SMALL_RHS_SUFFIX = "_SMALL_RHS"
+# These are existing DSL bodies, not a second arithmetic/effect definition.
+SMALL_RHS_OPERATIONS = ("ADD", "SUBTRACT", "MULTIPLY",
+                        "INPLACE_ADD", "INPLACE_SUBTRACT", "INPLACE_MULTIPLY")
+SMALL_RHS_SPECIALIZATIONS = tuple(
+    f"BINARY_OP_{op}_{kind}"
+    for kind in ("INT", "FLOAT") for op in ("ADD", "SUBTRACT", "MULTIPLY")
+) + ("BINARY_OP_EXTEND",)
+
+
+def small_rhs_sources(analysis: Analysis) -> dict[str, str]:
+    if BINARY_OP_FAMILY not in analysis.instructions:
+        return {}
+    sources = [f"BINARY_OP_{op}" for op in SMALL_RHS_OPERATIONS]
+    sources += [name for name in SMALL_RHS_SPECIALIZATIONS
+                if name in analysis.instructions]
+    return {name + SMALL_RHS_SUFFIX: name for name in sources}
 
 
 def binary_ops() -> list[str]:
@@ -212,6 +233,7 @@ class IRFormat:
                                     # stores_to_dst()
     runs_code: bool = False         # a member may run Python code, see
                                     # runs_code()
+    small_rhs: bool = False         # logical RHS is materialized from C
 
     def field_of(self, role: str) -> str | None:
         for name, r in zip(FIELDS, self.roles):
@@ -526,6 +548,7 @@ class HandlerDomain:
     kinds: Mapping[str, HandlerKind]
     required_state: Mapping[str, HandlerState]
     operations: Mapping[str, int]
+    sources: Mapping[str, str]      # existing body, before operand projection
     instrumented: Mapping[str, str]
     deinstrumented: Mapping[str, str]
     have_arg: int
@@ -536,7 +559,7 @@ class HandlerDomain:
     def __post_init__(self) -> None:
         check_handler_count(self.count)
         for field in ("opmap", "handlers", "bases", "kinds", "required_state",
-                      "operations", "instrumented", "deinstrumented"):
+                      "operations", "sources", "instrumented", "deinstrumented"):
             object.__setattr__(self, field,
                                MappingProxyType(dict(getattr(self, field))))
         ids = dict(self.opmap)
@@ -556,10 +579,24 @@ class HandlerDomain:
         if set(self.operations) != expected_operations:
             raise ValueError("incomplete handler operation metadata")
         operation_count = len(binary_ops())
-        if (len(set(self.operations.values())) != len(self.operations)
-                or any(not 0 <= op < operation_count
-                       for op in self.operations.values())):
+        if any(not 0 <= op < operation_count for op in self.operations.values()):
             raise ValueError("invalid handler operation metadata")
+        if set(self.sources) != set(ids):
+            raise ValueError("incomplete handler operand-source metadata")
+        projections = small_rhs_sources(self.analysis)
+        if (not projections.keys() <= ids.keys()
+                or any(source not in ids or self.sources[source] != source
+                       or source != projections.get(name, name)
+                       for name, source in self.sources.items())):
+            raise ValueError("invalid handler operand-source metadata")
+        if len({(self.sources[name], name in projections)
+                for name in self.operations}) != len(self.operations):
+            raise ValueError("duplicate operation operand form")
+        operation_by_source = {name: op for op, name in
+                               enumerate(binary_op_handlers(self.analysis))}
+        if any(operation_by_source.get(self.sources[name]) != op
+               for name, op in self.operations.items()):
+            raise ValueError("inconsistent handler operation metadata")
         for base, monitored in self.instrumented.items():
             if (base not in ids or monitored not in ids
                     or not self.kinds[monitored] & HandlerKind.INSTRUMENTED
@@ -680,9 +717,10 @@ def build_handler_domain(analysis: Analysis) -> HandlerDomain:
     handlers = {name: opmap[name] for name in analysis.instructions
                 if name != BINARY_OP_FAMILY}
     binary = binary_op_handlers(analysis)
+    small_rhs = small_rhs_sources(analysis)
     nofb = nofb_bases(analysis)
     derived = (sorted(analysis.ir_only) + binary
-               + [name + NOFB_SUFFIX for name in nofb])
+               + [name + NOFB_SUFFIX for name in nofb] + list(small_rhs))
     for handler, name in enumerate(derived, first):
         if name in opmap or name in handlers:
             raise ValueError(f"duplicate handler name: {name}")
@@ -710,6 +748,10 @@ def build_handler_domain(analysis: Analysis) -> HandlerDomain:
         variant = name + NOFB_SUFFIX
         bases[variant] = bases[name]
         kinds[variant] = kinds[name] | HandlerKind.NOFB
+    sources = {name: small_rhs.get(name, name) for name in ids}
+    for name, source in small_rhs.items():
+        bases[name] = bases[source]
+        kinds[name] = kinds[source] | HandlerKind.IR_ONLY
     required_state = {name: HandlerState(0) for name in ids}
     insts = all_instructions(analysis)
     for name in ids:
@@ -717,7 +759,7 @@ def build_handler_domain(analysis: Analysis) -> HandlerDomain:
             kinds[name] |= HandlerKind.METADATA
         if name in handlers:
             kinds[name] |= HandlerKind.DISPATCH
-        inst = insts.get(name)
+        inst = insts.get(sources[name])
         annotations = {annotation for part in inst.parts if isinstance(part, Uop)
                        for annotation in part.annotations} if inst else set()
         if kinds[name] & HandlerKind.INSTRUMENTED:
@@ -734,8 +776,9 @@ def build_handler_domain(analysis: Analysis) -> HandlerDomain:
     deinstrumented: dict[str, str] = {}
     formats = compute_formats(analysis)
     for name in handlers:
-        inst = insts.get(name)
-        if name in binary:
+        source = sources[name]
+        inst = insts.get(source)
+        if source in binary:
             inst = insts[BINARY_OP_FAMILY]
         if (inst is not None
                 and not kinds[name] & (HandlerKind.SPECIALIZED
@@ -760,8 +803,10 @@ def build_handler_domain(analysis: Analysis) -> HandlerDomain:
         instrumented[name] = name
         deinstrumented[name] = base
     operations = {name: op for op, name in enumerate(binary)}
+    operations.update((name, operations[source]) for name, source in small_rhs.items()
+                      if source in operations)
     return HandlerDomain(analysis, opmap, handlers, bases, kinds, required_state,
-                         operations, instrumented, deinstrumented,
+                         operations, sources, instrumented, deinstrumented,
                          have_arg, min_instrumented, first, first + len(derived))
 
 
@@ -775,6 +820,8 @@ def handler_instructions(analysis: Analysis,
         result[name] = insts[BINARY_OP_FAMILY]
     for name in nofb_bases(analysis):
         result[name + NOFB_SUFFIX] = insts[name]
+    for name, source in small_rhs_sources(analysis).items():
+        result[name] = result[source]
     return result
 
 
@@ -1097,6 +1144,17 @@ def compute_formats(analysis: Analysis) -> dict[str, IRFormat]:
     formats = base_formats(analysis)
     for name in nofb_bases(analysis):
         formats[name + NOFB_SUFFIX] = nofb_format(formats[name])
+    for name, source in small_rhs_sources(analysis).items():
+        fmt = formats[source]
+        assert (not fmt.window and fmt.n_inputs == 2 and fmt.dst_offset == -2
+                and fmt.field_of(ROLE_DST) == "A" and fmt.input_field(0) == "B"
+                and fmt.input_field(1) == "C" and fmt.fb == LOC_D)
+        roles = [ROLE_SMALL_RHS if role == f"{ROLE_IN0} + 1" else role
+                 for role in fmt.roles]
+        formats[name] = replace(fmt, roles=roles, inputs=fmt.inputs[:1],
+                                n_inputs=1, borrow_mask=fmt.borrow_mask & 1,
+                                dst_offset=fmt.dst_offset + 1,
+                                small_rhs=True)
     return formats
 
 
@@ -1160,6 +1218,7 @@ class SlotLayout:
     dst_offset: int | None = None   # register: position of dst; window:
                                     # its offset from base
     store_dst: bool = False         # dst may name a local
+    small_rhs: bool = False
 
     @staticmethod
     def empty() -> "SlotLayout":
@@ -1196,6 +1255,8 @@ class IRStack(Stack):
         self.owner: dict[int, str] = {}
         if not self.layout.window:
             self.owner = {p: "in" for p in self.layout.in_fields}
+            if self.layout.small_rhs:
+                self.owner[-1] = "immediate"
         # Set for the flush at the end of the handler, where a dst that
         # names a local is written; and after the frame changed, when no
         # position may be written.
@@ -1243,6 +1304,8 @@ class IRStack(Stack):
         if lay.window:
             return self.window_slot(memory_offset)
         p = memory_offset.as_int()
+        if lay.small_rhs and p == -1 and self.owner.get(p) == "immediate":
+            return "PyValue_FromInt32((int32_t)IR_FIELD_C(this_instr))"
         if p is not None and self.home_of(p) == "in":
             return f"IR_SLOT({self.input_field(p)})"
         return self.out_slot(memory_offset)
@@ -1443,6 +1506,8 @@ class IRStack(Stack):
                 continue
             if "in" in (mine, theirs):
                 raise StackError(f"position {p} is an input on one path only")
+            if "immediate" in (mine, theirs):
+                raise StackError(f"materialized input {p} changes on one path only")
             self.owner[p] = other.owner[p] = "out"
 
     # The frame's slots are always current, so an escaping call needs no
@@ -1786,23 +1851,26 @@ def slot_layout(inst: Instruction, fmt: IRFormat, mode: str | None) -> SlotLayou
     if fmt.window:
         return SlotLayout(True, get_stack_effect(inst).base_offset, {},
                           frozenset())
-    in_fields = {k - fmt.n_inputs: fmt.input_field(k)
+    logical_inputs = fmt.n_inputs + int(fmt.small_rhs)
+    in_fields = {k - logical_inputs: fmt.input_field(k)
                  for k in range(fmt.n_inputs)}
-    borrowable = frozenset(k - fmt.n_inputs for k in range(fmt.n_inputs)
+    borrowable = frozenset(k - logical_inputs for k in range(fmt.n_inputs)
                            if fmt.borrow_mask & (1 << k))
     return SlotLayout(False, PointerOffset.zero(), in_fields, borrowable,
-                      dst=fmt.field_of(ROLE_DST), dst_offset=fmt.dst_offset,
-                      store_dst=mode == STORE_RESULT)
+                      dst=fmt.field_of(ROLE_DST),
+                      dst_offset=(fmt.dst_offset - int(fmt.small_rhs)
+                                  if fmt.dst_offset is not None else None),
+                      store_dst=mode == STORE_RESULT, small_rhs=fmt.small_rhs)
 
 
-def generate_handler(name: str, inst: Instruction, fmt: IRFormat,
+def generate_handler(name: str, source: str, inst: Instruction, fmt: IRFormat,
                      emitter: IREmitter, out: CWriter) -> None:
     """The handler name, which runs inst: inst itself, or for a handler of a
     BINARY_OP operation, BINARY_OP with that operation."""
     operation = None
     nofb = name == inst.name + NOFB_SUFFIX
-    if name != inst.name and not nofb:
-        operation = "NB_" + name.removeprefix(BINARY_OP_FAMILY + "_")
+    if source != inst.name and not nofb:
+        operation = "NB_" + source.removeprefix(BINARY_OP_FAMILY + "_")
     is_target = inst.is_target and name == inst.name
     out.emit("\n")
     out.emit(f"TARGET({name}) {{\n")
@@ -1892,7 +1960,7 @@ def generate_ir_cases(analysis: Analysis, domain: HandlerDomain, formats: dict[s
     out.emit("\n")
     for name, inst in sorted(handler_instructions(analysis, domain).items()):
         emitter.handler_format = formats[name]
-        generate_handler(name, inst, formats[name], emitter, out)
+        generate_handler(name, domain.sources[name], inst, formats[name], emitter, out)
         emitter.handler_format = None
 
 

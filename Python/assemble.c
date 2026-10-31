@@ -633,7 +633,10 @@ choose_handler(_PyRegOp *op, PyObject *consts)
         if (oparg > NB_OPARG_LAST) {
             return too_large("BINARY_OP operation", oparg);
         }
-        return _PyIR_BINARY_OP_FIRST + oparg;
+        int form = (op->flags & _PyReg_SMALL_RHS) != 0;
+        int handler = _PyIR_BinaryOpGeneric[form][oparg];
+        assert(handler != 0);
+        return handler;
     }
     if (opcode == LOAD_SMALL_INT) {
         return LOAD_SMALL_INT_INLINE;
@@ -788,6 +791,7 @@ encode(_PyRegCfg *cfg, _PyRegOp *op, int reachable, _PyIRWord *word)
         [_PyIR_ROLE_BASE] = slots.base,
         [_PyIR_ROLE_FB] = op->fb > 0 ? op->fb : 0,
         [_PyIR_ROLE_IMM] = oparg,
+        [_PyIR_ROLE_SMALL_RHS] = op->small_rhs,
         [_PyIR_ROLE_IN0] = slots.in[0],
         [_PyIR_ROLE_IN0 + 1] = slots.in[1],
         [_PyIR_ROLE_IN0 + 2] = slots.in[2],

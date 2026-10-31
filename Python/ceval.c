@@ -1273,7 +1273,9 @@ _PyEval_EvalFrameDefault(PyThreadState *tstate, _PyInterpreterFrame *frame, int 
     /* Local "register" variables.
      * These are cached values from the frame and code object.  */
     _PyInstr *next_instr;
+#if _Py_TAIL_CALL_INTERP
     PyValue *slots;
+#endif
     entry.stack[0] = PyValue_NULL;
 #if defined(Py_DEBUG)
     /* Set these to invalid but identifiable values for debugging. */
@@ -1311,8 +1313,8 @@ _PyEval_EvalFrameDefault(PyThreadState *tstate, _PyInterpreterFrame *frame, int 
         _Py_Instrument(_PyFrame_GetCode(frame), tstate->interp);
         next_instr = frame->instr_ptr;
         monitor_throw(tstate, frame, next_instr);
-        slots = _PyFrame_Slots(frame);
 #if _Py_TAIL_CALL_INTERP
+        slots = _PyFrame_Slots(frame);
 #   if Py_STATS
         return _TAIL_CALL_error(slots, tstate, next_instr, TAIL_CALL_NO_OPERANDS, lastopcode);
 #   else

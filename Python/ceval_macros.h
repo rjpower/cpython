@@ -487,8 +487,8 @@ gen_try_set_executing(PyGenObject *gen)
 /* Operands of the register IR handlers (Tools/cases_generator/ir_generator.py).
  * F is a field, IR_FIELD_A(this_instr) and so on. */
 
-/* The slot that a slot field names, an lvalue.  `slots` is the frame's
- * slots, _PyFrame_Slots(frame), which the handlers keep in a register. */
+/* The slot that a slot field names, an lvalue. `slots` is the handler's
+ * current view of _PyFrame_Slots(frame), refreshed at frame switches. */
 #define IR_SLOT(F) (slots[(F)])
 
 /* Whether field F names a local, a cell or a free variable rather than a

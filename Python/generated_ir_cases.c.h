@@ -24,6 +24,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_ADD);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_BINARY_OP *fb = (_PyFb_BINARY_OP *)IR_FB(IR_FIELD_D(this_instr));
             int oparg = NB_ADD;
             (void)oparg;
@@ -92,6 +96,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_ADD_FLOAT);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             PyValue left;
             PyValue right;
             PyValue res;
@@ -142,6 +150,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_ADD_INT);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             PyValue value;
             PyValue left;
             PyValue right;
@@ -210,6 +222,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_ADD_UNICODE);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             PyValue value;
             PyValue nos;
             PyValue left;
@@ -287,6 +303,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_AND);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_BINARY_OP *fb = (_PyFb_BINARY_OP *)IR_FB(IR_FIELD_D(this_instr));
             int oparg = NB_AND;
             (void)oparg;
@@ -355,6 +375,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_AND_INT);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             PyValue value;
             PyValue left;
             PyValue right;
@@ -415,6 +439,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_EXTEND);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_BINARY_OP *fb = (_PyFb_BINARY_OP *)IR_FB(IR_FIELD_D(this_instr));
             PyValue left;
             PyValue right;
@@ -474,6 +502,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_FLOOR_DIVIDE);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_BINARY_OP *fb = (_PyFb_BINARY_OP *)IR_FB(IR_FIELD_D(this_instr));
             int oparg = NB_FLOOR_DIVIDE;
             (void)oparg;
@@ -542,6 +574,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_FLOOR_DIVIDE_INT);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             PyValue value;
             PyValue left;
             PyValue right;
@@ -617,6 +653,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_INPLACE_ADD);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_BINARY_OP *fb = (_PyFb_BINARY_OP *)IR_FB(IR_FIELD_D(this_instr));
             int oparg = NB_INPLACE_ADD;
             (void)oparg;
@@ -685,6 +725,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_INPLACE_ADD_UNICODE);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             PyValue value;
             PyValue nos;
             PyValue left;
@@ -759,6 +803,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_INPLACE_AND);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_BINARY_OP *fb = (_PyFb_BINARY_OP *)IR_FB(IR_FIELD_D(this_instr));
             int oparg = NB_INPLACE_AND;
             (void)oparg;
@@ -827,6 +875,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_INPLACE_FLOOR_DIVIDE);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_BINARY_OP *fb = (_PyFb_BINARY_OP *)IR_FB(IR_FIELD_D(this_instr));
             int oparg = NB_INPLACE_FLOOR_DIVIDE;
             (void)oparg;
@@ -895,6 +947,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_INPLACE_LSHIFT);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_BINARY_OP *fb = (_PyFb_BINARY_OP *)IR_FB(IR_FIELD_D(this_instr));
             int oparg = NB_INPLACE_LSHIFT;
             (void)oparg;
@@ -963,6 +1019,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_INPLACE_MATRIX_MULTIPLY);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_BINARY_OP *fb = (_PyFb_BINARY_OP *)IR_FB(IR_FIELD_D(this_instr));
             int oparg = NB_INPLACE_MATRIX_MULTIPLY;
             (void)oparg;
@@ -1031,6 +1091,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_INPLACE_MULTIPLY);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_BINARY_OP *fb = (_PyFb_BINARY_OP *)IR_FB(IR_FIELD_D(this_instr));
             int oparg = NB_INPLACE_MULTIPLY;
             (void)oparg;
@@ -1099,6 +1163,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_INPLACE_OR);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_BINARY_OP *fb = (_PyFb_BINARY_OP *)IR_FB(IR_FIELD_D(this_instr));
             int oparg = NB_INPLACE_OR;
             (void)oparg;
@@ -1167,6 +1235,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_INPLACE_POWER);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_BINARY_OP *fb = (_PyFb_BINARY_OP *)IR_FB(IR_FIELD_D(this_instr));
             int oparg = NB_INPLACE_POWER;
             (void)oparg;
@@ -1235,6 +1307,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_INPLACE_REMAINDER);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_BINARY_OP *fb = (_PyFb_BINARY_OP *)IR_FB(IR_FIELD_D(this_instr));
             int oparg = NB_INPLACE_REMAINDER;
             (void)oparg;
@@ -1303,6 +1379,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_INPLACE_RSHIFT);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_BINARY_OP *fb = (_PyFb_BINARY_OP *)IR_FB(IR_FIELD_D(this_instr));
             int oparg = NB_INPLACE_RSHIFT;
             (void)oparg;
@@ -1371,6 +1451,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_INPLACE_SUBTRACT);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_BINARY_OP *fb = (_PyFb_BINARY_OP *)IR_FB(IR_FIELD_D(this_instr));
             int oparg = NB_INPLACE_SUBTRACT;
             (void)oparg;
@@ -1439,6 +1523,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_INPLACE_TRUE_DIVIDE);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_BINARY_OP *fb = (_PyFb_BINARY_OP *)IR_FB(IR_FIELD_D(this_instr));
             int oparg = NB_INPLACE_TRUE_DIVIDE;
             (void)oparg;
@@ -1507,6 +1595,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_INPLACE_XOR);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_BINARY_OP *fb = (_PyFb_BINARY_OP *)IR_FB(IR_FIELD_D(this_instr));
             int oparg = NB_INPLACE_XOR;
             (void)oparg;
@@ -1575,6 +1667,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_LSHIFT);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_BINARY_OP *fb = (_PyFb_BINARY_OP *)IR_FB(IR_FIELD_D(this_instr));
             int oparg = NB_LSHIFT;
             (void)oparg;
@@ -1643,6 +1739,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_LSHIFT_INT);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             PyValue value;
             PyValue left;
             PyValue right;
@@ -1720,6 +1820,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_MATRIX_MULTIPLY);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_BINARY_OP *fb = (_PyFb_BINARY_OP *)IR_FB(IR_FIELD_D(this_instr));
             int oparg = NB_MATRIX_MULTIPLY;
             (void)oparg;
@@ -1788,6 +1892,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_MULTIPLY);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_BINARY_OP *fb = (_PyFb_BINARY_OP *)IR_FB(IR_FIELD_D(this_instr));
             int oparg = NB_MULTIPLY;
             (void)oparg;
@@ -1856,6 +1964,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_MULTIPLY_FLOAT);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             PyValue left;
             PyValue right;
             PyValue res;
@@ -1906,6 +2018,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_MULTIPLY_INT);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             PyValue value;
             PyValue left;
             PyValue right;
@@ -1974,6 +2090,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_OR);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_BINARY_OP *fb = (_PyFb_BINARY_OP *)IR_FB(IR_FIELD_D(this_instr));
             int oparg = NB_OR;
             (void)oparg;
@@ -2042,6 +2162,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_OR_INT);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             PyValue value;
             PyValue left;
             PyValue right;
@@ -2102,6 +2226,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_POWER);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_BINARY_OP *fb = (_PyFb_BINARY_OP *)IR_FB(IR_FIELD_D(this_instr));
             int oparg = NB_POWER;
             (void)oparg;
@@ -2170,6 +2298,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_REMAINDER);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_BINARY_OP *fb = (_PyFb_BINARY_OP *)IR_FB(IR_FIELD_D(this_instr));
             int oparg = NB_REMAINDER;
             (void)oparg;
@@ -2238,6 +2370,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_REMAINDER_INT);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             PyValue value;
             PyValue left;
             PyValue right;
@@ -2311,6 +2447,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_RSHIFT);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_BINARY_OP *fb = (_PyFb_BINARY_OP *)IR_FB(IR_FIELD_D(this_instr));
             int oparg = NB_RSHIFT;
             (void)oparg;
@@ -2379,6 +2519,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_RSHIFT_INT);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             PyValue value;
             PyValue left;
             PyValue right;
@@ -2445,6 +2589,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_SUBSCR);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_BINARY_OP *fb = (_PyFb_BINARY_OP *)IR_FB(IR_FIELD_D(this_instr));
             int oparg = NB_SUBSCR;
             (void)oparg;
@@ -2513,6 +2661,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_SUBSCR_DICT);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             PyValue nos;
             PyValue dict_st;
             PyValue sub_st;
@@ -2578,6 +2730,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_SUBSCR_GETITEM);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             PyValue container;
             PyValue getitem;
             PyValue sub;
@@ -2657,6 +2813,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_SUBSCR_LIST_INT);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             PyValue value;
             PyValue nos;
             PyValue list_st;
@@ -2732,6 +2892,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_SUBSCR_LIST_SLICE);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             PyValue tos;
             PyValue nos;
             PyValue list_st;
@@ -2810,6 +2974,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_SUBSCR_STR_INT);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             PyValue value;
             PyValue nos;
             PyValue str_st;
@@ -2892,6 +3060,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_SUBSCR_TUPLE_INT);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             PyValue value;
             PyValue nos;
             PyValue tuple_st;
@@ -2975,6 +3147,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_SUBSCR_USTR_INT);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             PyValue value;
             PyValue nos;
             PyValue str_st;
@@ -3056,6 +3232,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_SUBTRACT);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_BINARY_OP *fb = (_PyFb_BINARY_OP *)IR_FB(IR_FIELD_D(this_instr));
             int oparg = NB_SUBTRACT;
             (void)oparg;
@@ -3124,6 +3304,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_SUBTRACT_FLOAT);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             PyValue left;
             PyValue right;
             PyValue res;
@@ -3174,6 +3358,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_SUBTRACT_INT);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             PyValue value;
             PyValue left;
             PyValue right;
@@ -3242,6 +3430,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_TRUEDIV_FLOAT);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             PyValue left;
             PyValue right;
             PyValue res;
@@ -3296,6 +3488,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_TRUE_DIVIDE);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_BINARY_OP *fb = (_PyFb_BINARY_OP *)IR_FB(IR_FIELD_D(this_instr));
             int oparg = NB_TRUE_DIVIDE;
             (void)oparg;
@@ -3364,6 +3560,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_XOR);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_BINARY_OP *fb = (_PyFb_BINARY_OP *)IR_FB(IR_FIELD_D(this_instr));
             int oparg = NB_XOR;
             (void)oparg;
@@ -3432,6 +3632,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_XOR_INT);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             PyValue value;
             PyValue left;
             PyValue right;
@@ -3492,6 +3696,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_SLICE);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             PyValue container;
             PyValue start;
             PyValue stop;
@@ -3534,6 +3742,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BUILD_INTERPOLATION);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_C(this_instr);
             (void)oparg;
             PyValue *window = &IR_SLOT(IR_FIELD_B(this_instr));
@@ -3623,6 +3835,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BUILD_LIST);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_C(this_instr);
             (void)oparg;
             PyValue *window = &IR_SLOT(IR_FIELD_B(this_instr));
@@ -3652,6 +3868,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BUILD_MAP);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_C(this_instr);
             (void)oparg;
             PyValue *window = &IR_SLOT(IR_FIELD_B(this_instr));
@@ -3682,6 +3902,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BUILD_SET);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_C(this_instr);
             (void)oparg;
             PyValue *window = &IR_SLOT(IR_FIELD_B(this_instr));
@@ -3726,6 +3950,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BUILD_SLICE);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_C(this_instr);
             (void)oparg;
             PyValue *window = &IR_SLOT(IR_FIELD_B(this_instr));
@@ -3757,6 +3985,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BUILD_STRING);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_C(this_instr);
             (void)oparg;
             PyValue *window = &IR_SLOT(IR_FIELD_B(this_instr));
@@ -3787,6 +4019,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BUILD_TEMPLATE);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             PyValue strings;
             PyValue interpolations;
             PyValue template;
@@ -3863,6 +4099,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BUILD_TUPLE);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_C(this_instr);
             (void)oparg;
             PyValue *window = &IR_SLOT(IR_FIELD_B(this_instr));
@@ -3892,6 +4132,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(CACHE);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             assert(0 && "Executing a cache.");
             Py_FatalError("Executing a cache.");
             DISPATCH();
@@ -3909,6 +4153,10 @@
             IR_PREDICTED(CALL);
             _PyIRWord* const this_instr = next_instr - 1;
             (void)this_instr;
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_CALL *fb = (_PyFb_CALL *)IR_FB(IR_FIELD_D(this_instr));
             int oparg = (int)IR_FIELD_C(this_instr);
             (void)oparg;
@@ -4054,6 +4302,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(CALL_ALLOC_AND_ENTER_INIT);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_CALL *fb = (_PyFb_CALL *)IR_FB(IR_FIELD_D(this_instr));
             int oparg = (int)IR_FIELD_C(this_instr);
             (void)oparg;
@@ -4188,6 +4440,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(CALL_BOUND_METHOD_EXACT_ARGS);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_CALL *fb = (_PyFb_CALL *)IR_FB(IR_FIELD_D(this_instr));
             int oparg = (int)IR_FIELD_C(this_instr);
             (void)oparg;
@@ -4347,6 +4603,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(CALL_BOUND_METHOD_GENERAL);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_CALL *fb = (_PyFb_CALL *)IR_FB(IR_FIELD_D(this_instr));
             int oparg = (int)IR_FIELD_C(this_instr);
             (void)oparg;
@@ -4492,6 +4752,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(CALL_BUILTIN_CLASS);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_C(this_instr);
             (void)oparg;
             PyValue *window = &IR_SLOT(IR_FIELD_B(this_instr));
@@ -4576,6 +4840,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(CALL_BUILTIN_FAST);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_C(this_instr);
             (void)oparg;
             PyValue *window = &IR_SLOT(IR_FIELD_B(this_instr));
@@ -4661,6 +4929,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(CALL_BUILTIN_FAST_WITH_KEYWORDS);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_C(this_instr);
             (void)oparg;
             PyValue *window = &IR_SLOT(IR_FIELD_B(this_instr));
@@ -4742,6 +5014,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(CALL_BUILTIN_O);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_C(this_instr);
             (void)oparg;
             PyValue *window = &IR_SLOT(IR_FIELD_B(this_instr));
@@ -4847,6 +5123,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(CALL_EX_NON_PY_GENERAL);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             PyValue *window = &IR_SLOT(IR_FIELD_B(this_instr));
             (void)window;
             PyValue func_st;
@@ -5010,6 +5290,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(CALL_EX_PY);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             PyValue *window = &IR_SLOT(IR_FIELD_B(this_instr));
             (void)window;
             PyValue callargs;
@@ -5195,6 +5479,10 @@
             IR_PREDICTED(CALL_FUNCTION_EX);
             _PyIRWord* const this_instr = next_instr - 1;
             (void)this_instr;
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_CALL_FUNCTION_EX *fb = (_PyFb_CALL_FUNCTION_EX *)IR_FB(IR_FIELD_C(this_instr));
             PyValue *window = &IR_SLOT(IR_FIELD_B(this_instr));
             (void)window;
@@ -5597,6 +5885,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(CALL_INTRINSIC_1);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_C(this_instr);
             (void)oparg;
             PyValue value;
@@ -5633,6 +5925,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(CALL_INTRINSIC_2);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_D(this_instr);
             (void)oparg;
             PyValue value2_st;
@@ -5728,6 +6024,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(CALL_ISINSTANCE);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             PyValue *window = &IR_SLOT(IR_FIELD_B(this_instr));
             (void)window;
             PyValue null;
@@ -5800,6 +6100,10 @@
             IR_PREDICTED(CALL_KW);
             _PyIRWord* const this_instr = next_instr - 1;
             (void)this_instr;
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_CALL_KW *fb = (_PyFb_CALL_KW *)IR_FB(IR_FIELD_D(this_instr));
             int oparg = (int)IR_FIELD_C(this_instr);
             (void)oparg;
@@ -5977,6 +6281,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(CALL_KW_BOUND_METHOD);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_CALL_KW *fb = (_PyFb_CALL_KW *)IR_FB(IR_FIELD_D(this_instr));
             int oparg = (int)IR_FIELD_C(this_instr);
             (void)oparg;
@@ -6145,6 +6453,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(CALL_KW_NON_PY);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_C(this_instr);
             (void)oparg;
             PyValue *window = &IR_SLOT(IR_FIELD_B(this_instr));
@@ -6223,6 +6535,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(CALL_KW_PY);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_CALL_KW *fb = (_PyFb_CALL_KW *)IR_FB(IR_FIELD_D(this_instr));
             int oparg = (int)IR_FIELD_C(this_instr);
             (void)oparg;
@@ -6349,6 +6665,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(CALL_LEN);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             PyValue *window = &IR_SLOT(IR_FIELD_B(this_instr));
             (void)window;
             PyValue null;
@@ -6455,6 +6775,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(CALL_LIST_APPEND);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_C(this_instr);
             (void)oparg;
             PyValue *window = &IR_SLOT(IR_FIELD_B(this_instr));
@@ -6558,6 +6882,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(CALL_METHOD_DESCRIPTOR_FAST);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_C(this_instr);
             (void)oparg;
             PyValue *window = &IR_SLOT(IR_FIELD_B(this_instr));
@@ -6663,6 +6991,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(CALL_METHOD_DESCRIPTOR_FAST_WITH_KEYWORDS);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_C(this_instr);
             (void)oparg;
             PyValue *window = &IR_SLOT(IR_FIELD_B(this_instr));
@@ -6769,6 +7101,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(CALL_METHOD_DESCRIPTOR_NOARGS);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_C(this_instr);
             (void)oparg;
             PyValue *window = &IR_SLOT(IR_FIELD_B(this_instr));
@@ -6889,6 +7225,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(CALL_METHOD_DESCRIPTOR_O);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_C(this_instr);
             (void)oparg;
             PyValue *window = &IR_SLOT(IR_FIELD_B(this_instr));
@@ -7016,6 +7356,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(CALL_NON_PY_GENERAL);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_C(this_instr);
             (void)oparg;
             PyValue *window = &IR_SLOT(IR_FIELD_B(this_instr));
@@ -7092,6 +7436,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(CALL_PY_EXACT_ARGS);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_CALL *fb = (_PyFb_CALL *)IR_FB(IR_FIELD_D(this_instr));
             int oparg = (int)IR_FIELD_C(this_instr);
             (void)oparg;
@@ -7220,6 +7568,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(CALL_PY_GENERAL);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_CALL *fb = (_PyFb_CALL *)IR_FB(IR_FIELD_D(this_instr));
             int oparg = (int)IR_FIELD_C(this_instr);
             (void)oparg;
@@ -7322,6 +7674,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(CALL_STR_1);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_C(this_instr);
             (void)oparg;
             PyValue *window = &IR_SLOT(IR_FIELD_B(this_instr));
@@ -7400,6 +7756,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(CALL_TUPLE_1);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_C(this_instr);
             (void)oparg;
             PyValue *window = &IR_SLOT(IR_FIELD_B(this_instr));
@@ -7498,6 +7858,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(CALL_TYPE_1);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_C(this_instr);
             (void)oparg;
             PyValue *window = &IR_SLOT(IR_FIELD_B(this_instr));
@@ -7563,6 +7927,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(CHECK_EG_MATCH);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             assert(!IR_IS_LOCAL(IR_FIELD_A(this_instr)));
             PyValue exc_value_st;
             PyValue match_type_st;
@@ -7689,6 +8057,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(CHECK_EXC_MATCH);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             PyValue left;
             PyValue right;
             PyValue b;
@@ -7778,6 +8150,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(CLEANUP_THROW);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             PyValue *window = &IR_SLOT(IR_FIELD_B(this_instr));
             (void)window;
             assert(!IR_IS_LOCAL(IR_FIELD_A(this_instr)));
@@ -7862,6 +8238,10 @@
             IR_PREDICTED(COMPARE_OP);
             _PyIRWord* const this_instr = next_instr - 1;
             (void)this_instr;
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_COMPARE_OP *fb = (_PyFb_COMPARE_OP *)IR_FB(IR_FIELD_D(this_instr));
             int oparg = IR_FB_ARG(fb, IR_FIELD_D(this_instr));
             (void)oparg;
@@ -7922,6 +8302,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(COMPARE_OP_FLOAT);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_COMPARE_OP *fb = (_PyFb_COMPARE_OP *)IR_FB(IR_FIELD_D(this_instr));
             int oparg = (int)((_PyFbHeader *)fb)->arg;
             (void)oparg;
@@ -7987,6 +8371,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(COMPARE_OP_INT);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_COMPARE_OP *fb = (_PyFb_COMPARE_OP *)IR_FB(IR_FIELD_D(this_instr));
             int oparg = (int)((_PyFbHeader *)fb)->arg;
             (void)oparg;
@@ -8052,6 +8440,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(COMPARE_OP_NOFB);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_COMPARE_OP *fb = (_PyFb_COMPARE_OP *)IR_FB(0);
             int oparg = (int)IR_FIELD_D(this_instr);
             (void)oparg;
@@ -8112,6 +8504,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(COMPARE_OP_STR);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_COMPARE_OP *fb = (_PyFb_COMPARE_OP *)IR_FB(IR_FIELD_D(this_instr));
             int oparg = (int)((_PyFbHeader *)fb)->arg;
             (void)oparg;
@@ -8196,6 +8592,10 @@
             IR_PREDICTED(CONTAINS_OP);
             _PyIRWord* const this_instr = next_instr - 1;
             (void)this_instr;
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_CONTAINS_OP *fb = (_PyFb_CONTAINS_OP *)IR_FB(IR_FIELD_D(this_instr));
             int oparg = IR_FB_ARG(fb, IR_FIELD_D(this_instr));
             (void)oparg;
@@ -8257,6 +8657,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(CONTAINS_OP_DICT);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_CONTAINS_OP *fb = (_PyFb_CONTAINS_OP *)IR_FB(IR_FIELD_D(this_instr));
             int oparg = (int)((_PyFbHeader *)fb)->arg;
             (void)oparg;
@@ -8324,6 +8728,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(CONTAINS_OP_NOFB);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_CONTAINS_OP *fb = (_PyFb_CONTAINS_OP *)IR_FB(0);
             int oparg = (int)IR_FIELD_D(this_instr);
             (void)oparg;
@@ -8385,6 +8793,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(CONTAINS_OP_SET);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_CONTAINS_OP *fb = (_PyFb_CONTAINS_OP *)IR_FB(IR_FIELD_D(this_instr));
             int oparg = (int)((_PyFbHeader *)fb)->arg;
             (void)oparg;
@@ -8452,6 +8864,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(CONVERT_VALUE);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_C(this_instr);
             (void)oparg;
             PyValue value;
@@ -8481,6 +8897,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(COPY);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_B(this_instr);
             (void)oparg;
             PyValue *window = &IR_SLOT(IR_FIELD_A(this_instr));
@@ -8504,6 +8924,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(COPY_FREE_VARS);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_A(this_instr);
             (void)oparg;
             PyCodeObject *co = _PyFrame_GetCode(frame);
@@ -8529,6 +8953,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(DELETE_DEREF);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_A(this_instr);
             (void)oparg;
             PyObject *cell = PyValue_ObjectBorrow(GETLOCAL(oparg));
@@ -8551,6 +8979,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(DELETE_FAST);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_A(this_instr);
             (void)oparg;
             PyValue v = GETLOCAL(oparg);
@@ -8576,6 +9008,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(DELETE_SUBSCR);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             PyValue container;
             PyValue sub;
             sub = IR_SLOT(IR_FIELD_B(this_instr));
@@ -8602,6 +9038,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(DICT_MERGE);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_B(this_instr);
             (void)oparg;
             PyValue *window = &IR_SLOT(IR_FIELD_A(this_instr));
@@ -8708,6 +9148,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(DICT_UPDATE);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_B(this_instr);
             (void)oparg;
             PyValue *window = &IR_SLOT(IR_FIELD_A(this_instr));
@@ -8812,6 +9256,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(END_ASYNC_FOR);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_CD(this_instr);
             (void)oparg;
             PyValue *window = &IR_SLOT(IR_FIELD_A(this_instr));
@@ -8882,6 +9330,10 @@
             (void)this_instr;
             next_instr += 1;
             INSTRUCTION_STATS(END_FOR);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             PyValue value;
             value = IR_SLOT(IR_FIELD_C(this_instr));
             (void)value;
@@ -8900,6 +9352,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(END_SEND);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             PyValue receiver;
             PyValue index_or_null;
             PyValue value;
@@ -8928,6 +9384,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(EXIT_INIT_CHECK);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             PyValue should_be_none;
             should_be_none = IR_SLOT(IR_FIELD_A(this_instr));
             PyObject *should_be_none_object;
@@ -8970,6 +9430,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(EXTENDED_ARG);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_A(this_instr);
             (void)oparg;
             opcode = EXTENDED_ARG;
@@ -8991,6 +9455,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(FORMAT_SIMPLE);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             PyValue value;
             PyValue res;
             value = IR_SLOT(IR_FIELD_B(this_instr));
@@ -9020,6 +9488,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(FORMAT_WITH_SPEC);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             PyValue value;
             PyValue fmt_spec;
             PyValue res;
@@ -9050,6 +9522,10 @@
             IR_PREDICTED(FOR_ITER);
             _PyIRWord* const this_instr = next_instr - 1;
             (void)this_instr;
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_FOR_ITER *fb = (_PyFb_FOR_ITER *)IR_FB(IR_FIELD_C(this_instr));
             int oparg = (int)IR_FIELD_D(this_instr);
             (void)oparg;
@@ -9104,6 +9580,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(FOR_ITER_GEN);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             PyValue *window = &IR_SLOT(IR_FIELD_B(this_instr));
             (void)window;
             PyValue iter;
@@ -9170,6 +9650,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(FOR_ITER_LIST);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_D(this_instr);
             (void)oparg;
             PyValue *window = &IR_SLOT(IR_FIELD_B(this_instr));
@@ -9226,6 +9710,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(FOR_ITER_RANGE);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_D(this_instr);
             (void)oparg;
             PyValue *window = &IR_SLOT(IR_FIELD_B(this_instr));
@@ -9287,6 +9775,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(FOR_ITER_TUPLE);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_D(this_instr);
             (void)oparg;
             PyValue *window = &IR_SLOT(IR_FIELD_B(this_instr));
@@ -9346,6 +9838,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(FOR_ITER_VIRTUAL);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_D(this_instr);
             (void)oparg;
             PyValue *window = &IR_SLOT(IR_FIELD_B(this_instr));
@@ -9397,6 +9893,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(GET_AITER);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             PyValue obj;
             PyValue iter;
             obj = IR_SLOT(IR_FIELD_B(this_instr));
@@ -9480,6 +9980,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(GET_ANEXT);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             PyValue aiter;
             PyValue awaitable;
             aiter = IR_SLOT(IR_FIELD_B(this_instr));
@@ -9522,6 +10026,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(GET_AWAITABLE);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_C(this_instr);
             (void)oparg;
             PyValue iterable;
@@ -9569,6 +10077,10 @@
             IR_PREDICTED(GET_ITER);
             _PyIRWord* const this_instr = next_instr - 1;
             (void)this_instr;
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_GET_ITER *fb = (_PyFb_GET_ITER *)IR_FB(IR_FIELD_C(this_instr));
             int oparg = (int)IR_FIELD_D(this_instr);
             (void)oparg;
@@ -9615,6 +10127,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(GET_ITER_SELF);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             PyValue iterable;
             PyValue res;
             // _GUARD_ITERATOR
@@ -9652,6 +10168,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(GET_ITER_VIRTUAL);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             PyValue iterable;
             PyValue zero;
             // _GUARD_ITER_VIRTUAL
@@ -9689,6 +10209,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(GET_LEN);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             PyValue obj;
             PyValue len;
             obj = IR_SLOT(IR_FIELD_B(this_instr));
@@ -9742,6 +10266,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(IMPORT_FROM);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_CD(this_instr);
             (void)oparg;
             PyValue from;
@@ -9802,6 +10330,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(IMPORT_NAME);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_CD(this_instr);
             (void)oparg;
             PyValue *window = &IR_SLOT(IR_FIELD_B(this_instr));
@@ -9908,6 +10440,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(INSTRUMENTED_CALL);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_C(this_instr);
             (void)oparg;
             PyValue *window = &IR_SLOT(IR_FIELD_B(this_instr));
@@ -10136,6 +10672,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(INSTRUMENTED_CALL_FUNCTION_EX);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             PyValue *window = &IR_SLOT(IR_FIELD_B(this_instr));
             (void)window;
             opcode = INSTRUMENTED_CALL_FUNCTION_EX;
@@ -10522,6 +11062,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(INSTRUMENTED_CALL_KW);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_C(this_instr);
             (void)oparg;
             PyValue *window = &IR_SLOT(IR_FIELD_B(this_instr));
@@ -10773,6 +11317,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(INSTRUMENTED_END_ASYNC_FOR);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_CD(this_instr);
             (void)oparg;
             PyValue *window = &IR_SLOT(IR_FIELD_A(this_instr));
@@ -10851,6 +11399,10 @@
             (void)this_instr;
             next_instr += 1;
             INSTRUCTION_STATS(INSTRUMENTED_END_FOR);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             PyValue receiver;
             PyValue value;
             value = IR_SLOT(IR_FIELD_C(this_instr));
@@ -10895,6 +11447,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(INSTRUMENTED_END_SEND);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             PyValue receiver;
             PyValue index_or_null;
             PyValue value;
@@ -10974,6 +11530,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(INSTRUMENTED_FOR_ITER);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_D(this_instr);
             (void)oparg;
             PyValue *window = &IR_SLOT(IR_FIELD_B(this_instr));
@@ -11012,6 +11572,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(INSTRUMENTED_INSTRUCTION);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             opcode = INSTRUMENTED_INSTRUCTION;
             int next_opcode = _Py_call_instrumentation_instruction(
                 tstate, frame, this_instr);
@@ -11040,6 +11604,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(INSTRUMENTED_JUMP_BACKWARD);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_CD(this_instr);
             (void)oparg;
             // _CHECK_PERIODIC
@@ -11067,6 +11635,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(INSTRUMENTED_JUMP_FORWARD);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_CD(this_instr);
             (void)oparg;
             INSTRUMENTED_JUMP(this_instr, JUMP_TARGET(oparg), PY_MONITORING_EVENT_JUMP);
@@ -11084,6 +11656,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(INSTRUMENTED_JUMP_IF_FALSE_OR_POP);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_CD(this_instr);
             (void)oparg;
             PyValue cond;
@@ -11116,6 +11692,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(INSTRUMENTED_JUMP_IF_TRUE_OR_POP);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_CD(this_instr);
             (void)oparg;
             PyValue cond;
@@ -11149,6 +11729,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(INSTRUMENTED_LINE);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             opcode = INSTRUMENTED_LINE;
             int original_opcode = 0;
             if (tstate->tracing) {
@@ -11189,6 +11773,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(INSTRUMENTED_LOAD_SUPER_ATTR);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_LOAD_SUPER_ATTR *fb = (_PyFb_LOAD_SUPER_ATTR *)IR_FB(IR_FIELD_C(this_instr));
             int oparg = IR_FB_ARG(fb, IR_FIELD_C(this_instr));
             (void)oparg;
@@ -11449,6 +12037,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(INSTRUMENTED_LOAD_SUPER_ATTR_NOFB);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_CD(this_instr);
             (void)oparg;
             PyValue *window = &IR_SLOT(IR_FIELD_B(this_instr));
@@ -11709,6 +12301,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(INSTRUMENTED_NOT_TAKEN);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             (void)this_instr;
             INSTRUMENTED_JUMP(prev_instr, next_instr, PY_MONITORING_EVENT_BRANCH_LEFT);
             DISPATCH();
@@ -11726,6 +12322,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(INSTRUMENTED_POP_ITER);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             PyValue iter;
             PyValue index_or_null;
             index_or_null = IR_SLOT(IR_FIELD_B(this_instr));
@@ -11749,6 +12349,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(INSTRUMENTED_POP_JUMP_IF_FALSE);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_POP_JUMP_IF_FALSE *fb = (_PyFb_POP_JUMP_IF_FALSE *)IR_FB(IR_FIELD_B(this_instr));
             int oparg = (int)IR_FIELD_CD(this_instr);
             (void)oparg;
@@ -11799,6 +12403,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(INSTRUMENTED_POP_JUMP_IF_NONE);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_POP_JUMP_IF_NONE *fb = (_PyFb_POP_JUMP_IF_NONE *)IR_FB(IR_FIELD_B(this_instr));
             int oparg = (int)IR_FIELD_CD(this_instr);
             (void)oparg;
@@ -11826,6 +12434,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(INSTRUMENTED_POP_JUMP_IF_NOT_NONE);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_POP_JUMP_IF_NOT_NONE *fb = (_PyFb_POP_JUMP_IF_NOT_NONE *)IR_FB(IR_FIELD_B(this_instr));
             int oparg = (int)IR_FIELD_CD(this_instr);
             (void)oparg;
@@ -11853,6 +12465,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(INSTRUMENTED_POP_JUMP_IF_TRUE);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_POP_JUMP_IF_TRUE *fb = (_PyFb_POP_JUMP_IF_TRUE *)IR_FB(IR_FIELD_B(this_instr));
             int oparg = (int)IR_FIELD_CD(this_instr);
             (void)oparg;
@@ -11903,6 +12519,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(INSTRUMENTED_RESUME);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_A(this_instr);
             (void)oparg;
             // _MAYBE_INSTRUMENT
@@ -11958,6 +12578,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(INSTRUMENTED_RETURN_VALUE);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             PyValue val;
             PyValue retval;
             PyValue res;
@@ -12034,6 +12658,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(INSTRUMENTED_YIELD_VALUE);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_C(this_instr);
             (void)oparg;
             PyValue *window = &IR_SLOT(IR_FIELD_B(this_instr));
@@ -12130,6 +12758,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(INTERPRETER_EXIT);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             PyValue retval;
             retval = IR_SLOT(IR_FIELD_A(this_instr));
             assert(frame->owner == FRAME_OWNED_BY_INTERPRETER);
@@ -12154,6 +12786,10 @@
             (void)this_instr;
             next_instr += 1;
             INSTRUCTION_STATS(IR_JUMP);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_CD(this_instr);
             (void)oparg;
             JUMPTO(oparg);
@@ -12171,6 +12807,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(IS_OP);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_D(this_instr);
             (void)oparg;
             PyValue left;
@@ -12215,6 +12855,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(JUMP_BACKWARD);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_CD(this_instr);
             (void)oparg;
             // _CHECK_PERIODIC
@@ -12243,6 +12887,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(JUMP_BACKWARD_NO_INTERRUPT);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_CD(this_instr);
             (void)oparg;
             assert(JUMP_TARGET(oparg) < next_instr);
@@ -12261,6 +12909,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(JUMP_FORWARD);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_CD(this_instr);
             (void)oparg;
             JUMPTO(oparg);
@@ -12278,6 +12930,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(JUMP_IF_FALSE_OR_POP);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_CD(this_instr);
             (void)oparg;
             PyValue cond;
@@ -12311,6 +12967,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(JUMP_IF_TRUE_OR_POP);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_CD(this_instr);
             (void)oparg;
             PyValue cond;
@@ -12344,6 +13004,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LIST_APPEND);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_B(this_instr);
             (void)oparg;
             PyValue *window = &IR_SLOT(IR_FIELD_A(this_instr));
@@ -12373,6 +13037,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LIST_EXTEND);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_B(this_instr);
             (void)oparg;
             PyValue *window = &IR_SLOT(IR_FIELD_A(this_instr));
@@ -12451,6 +13119,10 @@
             IR_PREDICTED(LOAD_ATTR);
             _PyIRWord* const this_instr = next_instr - 1;
             (void)this_instr;
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_LOAD_ATTR *fb = (_PyFb_LOAD_ATTR *)IR_FB(IR_FIELD_C(this_instr));
             int oparg = IR_FB_ARG(fb, IR_FIELD_C(this_instr));
             (void)oparg;
@@ -12507,6 +13179,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_ATTR_CLASS);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_LOAD_ATTR *fb = (_PyFb_LOAD_ATTR *)IR_FB(IR_FIELD_C(this_instr));
             int oparg = (int)((_PyFbHeader *)fb)->arg;
             (void)oparg;
@@ -12565,6 +13241,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_ATTR_CLASS_WITH_METACLASS_CHECK);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_LOAD_ATTR *fb = (_PyFb_LOAD_ATTR *)IR_FB(IR_FIELD_C(this_instr));
             int oparg = (int)((_PyFbHeader *)fb)->arg;
             (void)oparg;
@@ -12634,6 +13314,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_ATTR_GETATTRIBUTE_OVERRIDDEN);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_LOAD_ATTR *fb = (_PyFb_LOAD_ATTR *)IR_FB(IR_FIELD_C(this_instr));
             int oparg = (int)((_PyFbHeader *)fb)->arg;
             (void)oparg;
@@ -12725,6 +13409,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_ATTR_METHOD_LAZY_DICT);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_LOAD_ATTR *fb = (_PyFb_LOAD_ATTR *)IR_FB(IR_FIELD_C(this_instr));
             int oparg = (int)((_PyFbHeader *)fb)->arg;
             (void)oparg;
@@ -12796,6 +13484,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_ATTR_METHOD_SHAPE);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_LOAD_ATTR *fb = (_PyFb_LOAD_ATTR *)IR_FB(IR_FIELD_C(this_instr));
             int oparg = (int)((_PyFbHeader *)fb)->arg;
             (void)oparg;
@@ -12857,6 +13549,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_ATTR_MODULE);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_LOAD_ATTR *fb = (_PyFb_LOAD_ATTR *)IR_FB(IR_FIELD_C(this_instr));
             int oparg = (int)((_PyFbHeader *)fb)->arg;
             (void)oparg;
@@ -12925,6 +13621,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_ATTR_NOFB);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_LOAD_ATTR *fb = (_PyFb_LOAD_ATTR *)IR_FB(0);
             int oparg = (int)IR_FIELD_CD(this_instr);
             (void)oparg;
@@ -12981,6 +13681,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_ATTR_NONDESCRIPTOR_SHAPE);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_LOAD_ATTR *fb = (_PyFb_LOAD_ATTR *)IR_FB(IR_FIELD_C(this_instr));
             int oparg = (int)((_PyFbHeader *)fb)->arg;
             (void)oparg;
@@ -13037,6 +13741,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_ATTR_PROPERTY);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_LOAD_ATTR *fb = (_PyFb_LOAD_ATTR *)IR_FB(IR_FIELD_C(this_instr));
             int oparg = (int)((_PyFbHeader *)fb)->arg;
             (void)oparg;
@@ -13129,6 +13837,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_ATTR_SHAPE);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_LOAD_ATTR *fb = (_PyFb_LOAD_ATTR *)IR_FB(IR_FIELD_C(this_instr));
             int oparg = (int)((_PyFbHeader *)fb)->arg;
             (void)oparg;
@@ -13201,6 +13913,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_ATTR_SHAPE_POLY);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_LOAD_ATTR *fb = (_PyFb_LOAD_ATTR *)IR_FB(IR_FIELD_C(this_instr));
             int oparg = (int)((_PyFbHeader *)fb)->arg;
             (void)oparg;
@@ -13254,6 +13970,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_ATTR_SLOT);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_LOAD_ATTR *fb = (_PyFb_LOAD_ATTR *)IR_FB(IR_FIELD_C(this_instr));
             int oparg = (int)((_PyFbHeader *)fb)->arg;
             (void)oparg;
@@ -13320,6 +14040,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_ATTR_WITH_HINT);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_LOAD_ATTR *fb = (_PyFb_LOAD_ATTR *)IR_FB(IR_FIELD_C(this_instr));
             int oparg = (int)((_PyFbHeader *)fb)->arg;
             (void)oparg;
@@ -13434,6 +14158,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_BUILD_CLASS);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             PyValue bc;
             int err;
             PyObject *bc_o = _PyMapping_GetOptionalItem2(BUILTINS(), &_Py_ID(__build_class__), &err);
@@ -13461,6 +14189,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_COMMON_CONSTANT);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_B(this_instr);
             (void)oparg;
             PyValue value;
@@ -13482,6 +14214,10 @@
             IR_PREDICTED(LOAD_CONST);
             _PyIRWord* const this_instr = next_instr - 1;
             (void)this_instr;
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_CD(this_instr);
             (void)oparg;
             PyValue value;
@@ -13501,6 +14237,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_CONST_INLINE_FLOAT);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_CD(this_instr);
             (void)oparg;
             PyValue value;
@@ -13521,6 +14261,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_CONST_INLINE_INT);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_CD(this_instr);
             (void)oparg;
             PyValue value;
@@ -13541,6 +14285,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_DEREF);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_B(this_instr);
             (void)oparg;
             PyValue value;
@@ -13566,6 +14314,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_FAST);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_B(this_instr);
             (void)oparg;
             PyValue value;
@@ -13586,6 +14338,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_FAST_AND_CLEAR);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_B(this_instr);
             (void)oparg;
             PyValue value;
@@ -13606,6 +14362,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_FAST_BORROW);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_B(this_instr);
             (void)oparg;
             PyValue value;
@@ -13626,6 +14386,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_FAST_BORROW_LOAD_FAST_BORROW);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_B(this_instr);
             (void)oparg;
             assert(!IR_IS_LOCAL(IR_FIELD_A(this_instr)));
@@ -13651,6 +14415,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_FAST_CHECK);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_B(this_instr);
             (void)oparg;
             PyValue value;
@@ -13678,6 +14446,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_FAST_LOAD_FAST);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_B(this_instr);
             (void)oparg;
             assert(!IR_IS_LOCAL(IR_FIELD_A(this_instr)));
@@ -13703,6 +14475,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_FROM_DICT_OR_DEREF);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_C(this_instr);
             (void)oparg;
             PyValue class_dict_st;
@@ -13755,6 +14531,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_FROM_DICT_OR_GLOBALS);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_CD(this_instr);
             (void)oparg;
             PyValue mod_or_class_dict;
@@ -13802,6 +14582,10 @@
             IR_PREDICTED(LOAD_GLOBAL);
             _PyIRWord* const this_instr = next_instr - 1;
             (void)this_instr;
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_LOAD_GLOBAL *fb = (_PyFb_LOAD_GLOBAL *)IR_FB(IR_FIELD_B(this_instr));
             int oparg = IR_FB_ARG(fb, IR_FIELD_B(this_instr));
             (void)oparg;
@@ -13851,6 +14635,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_GLOBAL_BUILTIN);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_LOAD_GLOBAL *fb = (_PyFb_LOAD_GLOBAL *)IR_FB(IR_FIELD_B(this_instr));
             int oparg = (int)((_PyFbHeader *)fb)->arg;
             (void)oparg;
@@ -13921,6 +14709,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_GLOBAL_MODULE);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_LOAD_GLOBAL *fb = (_PyFb_LOAD_GLOBAL *)IR_FB(IR_FIELD_B(this_instr));
             int oparg = (int)((_PyFbHeader *)fb)->arg;
             (void)oparg;
@@ -13975,6 +14767,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_GLOBAL_NOFB);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_LOAD_GLOBAL *fb = (_PyFb_LOAD_GLOBAL *)IR_FB(0);
             int oparg = (int)IR_FIELD_CD(this_instr);
             (void)oparg;
@@ -14024,6 +14820,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_LOCALS);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             PyValue locals;
             PyObject *l = LOCALS();
             if (l == NULL) {
@@ -14047,6 +14847,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_NAME);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_CD(this_instr);
             (void)oparg;
             PyValue v;
@@ -14071,6 +14875,10 @@
             IR_PREDICTED(LOAD_SMALL_INT);
             _PyIRWord* const this_instr = next_instr - 1;
             (void)this_instr;
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_B(this_instr);
             (void)oparg;
             PyValue value;
@@ -14092,6 +14900,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_SMALL_INT_INLINE);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_B(this_instr);
             (void)oparg;
             PyValue value;
@@ -14115,6 +14927,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_SPECIAL);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_B(this_instr);
             (void)oparg;
             PyValue *window = &IR_SLOT(IR_FIELD_A(this_instr));
@@ -14167,6 +14983,10 @@
             IR_PREDICTED(LOAD_SUPER_ATTR);
             _PyIRWord* const this_instr = next_instr - 1;
             (void)this_instr;
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_LOAD_SUPER_ATTR *fb = (_PyFb_LOAD_SUPER_ATTR *)IR_FB(IR_FIELD_C(this_instr));
             int oparg = IR_FB_ARG(fb, IR_FIELD_C(this_instr));
             (void)oparg;
@@ -14441,6 +15261,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_SUPER_ATTR_ATTR);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_LOAD_SUPER_ATTR *fb = (_PyFb_LOAD_SUPER_ATTR *)IR_FB(IR_FIELD_C(this_instr));
             int oparg = (int)((_PyFbHeader *)fb)->arg;
             (void)oparg;
@@ -14573,6 +15397,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_SUPER_ATTR_METHOD);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_LOAD_SUPER_ATTR *fb = (_PyFb_LOAD_SUPER_ATTR *)IR_FB(IR_FIELD_C(this_instr));
             int oparg = (int)((_PyFbHeader *)fb)->arg;
             (void)oparg;
@@ -14673,6 +15501,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_SUPER_ATTR_NOFB);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_LOAD_SUPER_ATTR *fb = (_PyFb_LOAD_SUPER_ATTR *)IR_FB(0);
             int oparg = (int)IR_FIELD_CD(this_instr);
             (void)oparg;
@@ -14947,6 +15779,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(MAKE_CELL);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_A(this_instr);
             (void)oparg;
             PyValue initial = GETLOCAL(oparg);
@@ -14970,6 +15806,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(MAKE_FUNCTION);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             PyValue codeobj_st;
             PyValue func;
             PyValue co;
@@ -15010,6 +15850,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(MAP_ADD);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_B(this_instr);
             (void)oparg;
             PyValue *window = &IR_SLOT(IR_FIELD_A(this_instr));
@@ -15045,6 +15889,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(MATCH_CLASS);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_C(this_instr);
             (void)oparg;
             PyValue *window = &IR_SLOT(IR_FIELD_B(this_instr));
@@ -15192,6 +16040,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(MATCH_KEYS);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             PyValue subject;
             PyValue keys;
             PyValue values_or_none;
@@ -15263,6 +16115,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(MATCH_MAPPING);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             PyValue subject;
             PyValue res;
             subject = IR_SLOT(IR_FIELD_B(this_instr));
@@ -15283,6 +16139,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(MATCH_SEQUENCE);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             PyValue subject;
             PyValue res;
             subject = IR_SLOT(IR_FIELD_B(this_instr));
@@ -15303,6 +16163,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(NOP);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             DISPATCH();
         }
 
@@ -15317,6 +16181,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(NOT_TAKEN);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             DISPATCH();
         }
 
@@ -15331,6 +16199,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(POP_EXCEPT);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             PyValue exc_value;
             exc_value = IR_SLOT(IR_FIELD_A(this_instr));
             PyObject *exc_value_object;
@@ -15363,6 +16235,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(POP_ITER);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             PyValue iter;
             PyValue index_or_null;
             index_or_null = IR_SLOT(IR_FIELD_B(this_instr));
@@ -15386,6 +16262,10 @@
             IR_PREDICTED(POP_JUMP_IF_FALSE);
             _PyIRWord* const this_instr = next_instr - 1;
             (void)this_instr;
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_POP_JUMP_IF_FALSE *fb = (_PyFb_POP_JUMP_IF_FALSE *)IR_FB(IR_FIELD_B(this_instr));
             int oparg = (int)IR_FIELD_CD(this_instr);
             (void)oparg;
@@ -15452,6 +16332,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(POP_JUMP_IF_FALSE_ALWAYS_TRUE);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_POP_JUMP_IF_FALSE *fb = (_PyFb_POP_JUMP_IF_FALSE *)IR_FB(IR_FIELD_B(this_instr));
             int oparg = (int)IR_FIELD_CD(this_instr);
             (void)oparg;
@@ -15516,6 +16400,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(POP_JUMP_IF_FALSE_BOOL);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_POP_JUMP_IF_FALSE *fb = (_PyFb_POP_JUMP_IF_FALSE *)IR_FB(IR_FIELD_B(this_instr));
             int oparg = (int)IR_FIELD_CD(this_instr);
             (void)oparg;
@@ -15559,6 +16447,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(POP_JUMP_IF_FALSE_INT);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_POP_JUMP_IF_FALSE *fb = (_PyFb_POP_JUMP_IF_FALSE *)IR_FB(IR_FIELD_B(this_instr));
             int oparg = (int)IR_FIELD_CD(this_instr);
             (void)oparg;
@@ -15621,6 +16513,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(POP_JUMP_IF_FALSE_LIST);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_POP_JUMP_IF_FALSE *fb = (_PyFb_POP_JUMP_IF_FALSE *)IR_FB(IR_FIELD_B(this_instr));
             int oparg = (int)IR_FIELD_CD(this_instr);
             (void)oparg;
@@ -15686,6 +16582,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(POP_JUMP_IF_FALSE_NONE);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_POP_JUMP_IF_FALSE *fb = (_PyFb_POP_JUMP_IF_FALSE *)IR_FB(IR_FIELD_B(this_instr));
             int oparg = (int)IR_FIELD_CD(this_instr);
             (void)oparg;
@@ -15731,6 +16631,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(POP_JUMP_IF_FALSE_STR);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_POP_JUMP_IF_FALSE *fb = (_PyFb_POP_JUMP_IF_FALSE *)IR_FB(IR_FIELD_B(this_instr));
             int oparg = (int)IR_FIELD_CD(this_instr);
             (void)oparg;
@@ -15793,6 +16697,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(POP_JUMP_IF_NONE);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_POP_JUMP_IF_NONE *fb = (_PyFb_POP_JUMP_IF_NONE *)IR_FB(IR_FIELD_B(this_instr));
             int oparg = (int)IR_FIELD_CD(this_instr);
             (void)oparg;
@@ -15837,6 +16745,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(POP_JUMP_IF_NOT_NONE);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_POP_JUMP_IF_NOT_NONE *fb = (_PyFb_POP_JUMP_IF_NOT_NONE *)IR_FB(IR_FIELD_B(this_instr));
             int oparg = (int)IR_FIELD_CD(this_instr);
             (void)oparg;
@@ -15882,6 +16794,10 @@
             IR_PREDICTED(POP_JUMP_IF_TRUE);
             _PyIRWord* const this_instr = next_instr - 1;
             (void)this_instr;
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_POP_JUMP_IF_TRUE *fb = (_PyFb_POP_JUMP_IF_TRUE *)IR_FB(IR_FIELD_B(this_instr));
             int oparg = (int)IR_FIELD_CD(this_instr);
             (void)oparg;
@@ -15948,6 +16864,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(POP_JUMP_IF_TRUE_ALWAYS_TRUE);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_POP_JUMP_IF_TRUE *fb = (_PyFb_POP_JUMP_IF_TRUE *)IR_FB(IR_FIELD_B(this_instr));
             int oparg = (int)IR_FIELD_CD(this_instr);
             (void)oparg;
@@ -16012,6 +16932,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(POP_JUMP_IF_TRUE_BOOL);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_POP_JUMP_IF_TRUE *fb = (_PyFb_POP_JUMP_IF_TRUE *)IR_FB(IR_FIELD_B(this_instr));
             int oparg = (int)IR_FIELD_CD(this_instr);
             (void)oparg;
@@ -16055,6 +16979,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(POP_JUMP_IF_TRUE_INT);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_POP_JUMP_IF_TRUE *fb = (_PyFb_POP_JUMP_IF_TRUE *)IR_FB(IR_FIELD_B(this_instr));
             int oparg = (int)IR_FIELD_CD(this_instr);
             (void)oparg;
@@ -16117,6 +17045,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(POP_JUMP_IF_TRUE_LIST);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_POP_JUMP_IF_TRUE *fb = (_PyFb_POP_JUMP_IF_TRUE *)IR_FB(IR_FIELD_B(this_instr));
             int oparg = (int)IR_FIELD_CD(this_instr);
             (void)oparg;
@@ -16182,6 +17114,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(POP_JUMP_IF_TRUE_NONE);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_POP_JUMP_IF_TRUE *fb = (_PyFb_POP_JUMP_IF_TRUE *)IR_FB(IR_FIELD_B(this_instr));
             int oparg = (int)IR_FIELD_CD(this_instr);
             (void)oparg;
@@ -16227,6 +17163,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(POP_JUMP_IF_TRUE_STR);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_POP_JUMP_IF_TRUE *fb = (_PyFb_POP_JUMP_IF_TRUE *)IR_FB(IR_FIELD_B(this_instr));
             int oparg = (int)IR_FIELD_CD(this_instr);
             (void)oparg;
@@ -16289,6 +17229,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(POP_TOP);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             PyValue value;
             value = IR_SLOT(IR_FIELD_A(this_instr));
             (void)value;
@@ -16307,6 +17251,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(PUSH_EXC_INFO);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             PyValue *window = &IR_SLOT(IR_FIELD_B(this_instr));
             (void)window;
             assert(!IR_IS_LOCAL(IR_FIELD_A(this_instr)));
@@ -16351,6 +17299,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(PUSH_NULL);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             PyValue res;
             res = PyValue_NULL;
             IR_STORE_DST(IR_FIELD_A(this_instr), res);
@@ -16368,6 +17320,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(RAISE_VARARGS);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_B(this_instr);
             (void)oparg;
             PyValue *window = &IR_SLOT(IR_FIELD_A(this_instr));
@@ -16410,6 +17366,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(RERAISE);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_B(this_instr);
             (void)oparg;
             PyValue *window = &IR_SLOT(IR_FIELD_A(this_instr));
@@ -16466,6 +17426,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(RESERVED);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             assert(0 && "Executing RESERVED instruction.");
             Py_FatalError("Executing RESERVED instruction.");
             DISPATCH();
@@ -16482,6 +17446,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(RESUME);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_A(this_instr);
             (void)oparg;
             // _MAYBE_INSTRUMENT
@@ -16524,6 +17492,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(RETURN_GENERATOR);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             PyValue *window = &IR_SLOT(IR_FIELD_B(this_instr));
             (void)window;
             PyValue res;
@@ -16565,6 +17537,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(RETURN_VALUE);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             PyValue retval;
             PyValue res;
             retval = IR_SLOT(IR_FIELD_A(this_instr));
@@ -16609,6 +17585,10 @@
             IR_PREDICTED(SEND);
             _PyIRWord* const this_instr = next_instr - 1;
             (void)this_instr;
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_SEND *fb = (_PyFb_SEND *)IR_FB(IR_FIELD_C(this_instr));
             int oparg = (int)IR_FIELD_D(this_instr);
             (void)oparg;
@@ -16753,6 +17733,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(SEND_ASYNC_GEN);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_D(this_instr);
             (void)oparg;
             PyValue *window = &IR_SLOT(IR_FIELD_B(this_instr));
@@ -16833,6 +17817,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(SEND_GEN);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             PyValue *window = &IR_SLOT(IR_FIELD_B(this_instr));
             (void)window;
             PyValue receiver;
@@ -16912,6 +17900,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(SEND_VIRTUAL);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_D(this_instr);
             (void)oparg;
             PyValue *window = &IR_SLOT(IR_FIELD_B(this_instr));
@@ -16995,6 +17987,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(SETUP_ANNOTATIONS);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             if (LOCALS() == NULL) {
                 _PyErr_Format(tstate, PyExc_SystemError,
                               "no locals found when setting up annotations");
@@ -17034,6 +18030,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(SET_ADD);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_B(this_instr);
             (void)oparg;
             PyValue *window = &IR_SLOT(IR_FIELD_A(this_instr));
@@ -17063,6 +18063,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(SET_FUNCTION_ATTRIBUTE);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_D(this_instr);
             (void)oparg;
             PyValue attr_st;
@@ -17098,6 +18102,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(SET_UPDATE);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_B(this_instr);
             (void)oparg;
             PyValue *window = &IR_SLOT(IR_FIELD_A(this_instr));
@@ -17158,6 +18166,10 @@
             IR_PREDICTED(STORE_ATTR);
             _PyIRWord* const this_instr = next_instr - 1;
             (void)this_instr;
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_STORE_ATTR *fb = (_PyFb_STORE_ATTR *)IR_FB(IR_FIELD_C(this_instr));
             int oparg = IR_FB_ARG(fb, IR_FIELD_C(this_instr));
             (void)oparg;
@@ -17207,6 +18219,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(STORE_ATTR_NOFB);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_STORE_ATTR *fb = (_PyFb_STORE_ATTR *)IR_FB(0);
             int oparg = (int)IR_FIELD_CD(this_instr);
             (void)oparg;
@@ -17256,6 +18272,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(STORE_ATTR_SHAPE);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_STORE_ATTR *fb = (_PyFb_STORE_ATTR *)IR_FB(IR_FIELD_C(this_instr));
             PyValue owner;
             PyValue value;
@@ -17328,6 +18348,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(STORE_ATTR_SHAPE_POLY);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_STORE_ATTR *fb = (_PyFb_STORE_ATTR *)IR_FB(IR_FIELD_C(this_instr));
             PyValue value;
             PyValue owner;
@@ -17389,6 +18413,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(STORE_ATTR_SHAPE_TRANSITION);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_STORE_ATTR *fb = (_PyFb_STORE_ATTR *)IR_FB(IR_FIELD_C(this_instr));
             PyValue owner;
             PyValue value;
@@ -17463,6 +18491,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(STORE_ATTR_SLOT);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_STORE_ATTR *fb = (_PyFb_STORE_ATTR *)IR_FB(IR_FIELD_C(this_instr));
             PyValue owner;
             PyValue value;
@@ -17520,6 +18552,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(STORE_ATTR_WITH_HINT);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_STORE_ATTR *fb = (_PyFb_STORE_ATTR *)IR_FB(IR_FIELD_C(this_instr));
             int oparg = (int)((_PyFbHeader *)fb)->arg;
             (void)oparg;
@@ -17631,6 +18667,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(STORE_DEREF);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_B(this_instr);
             (void)oparg;
             PyValue v;
@@ -17652,6 +18692,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(STORE_FAST);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_B(this_instr);
             (void)oparg;
             PyValue value;
@@ -17683,6 +18727,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(STORE_FAST_LOAD_FAST);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_C(this_instr);
             (void)oparg;
             PyValue value1;
@@ -17708,6 +18756,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(STORE_FAST_STORE_FAST);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_C(this_instr);
             (void)oparg;
             PyValue value2;
@@ -17734,6 +18786,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(STORE_GLOBAL);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_CD(this_instr);
             (void)oparg;
             PyValue v;
@@ -17771,6 +18827,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(STORE_NAME);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_CD(this_instr);
             (void)oparg;
             PyValue v;
@@ -17801,6 +18861,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(STORE_SLICE);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             PyValue v;
             PyValue container;
             PyValue start;
@@ -17845,6 +18909,10 @@
             IR_PREDICTED(STORE_SUBSCR);
             _PyIRWord* const this_instr = next_instr - 1;
             (void)this_instr;
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_STORE_SUBSCR *fb = (_PyFb_STORE_SUBSCR *)IR_FB(IR_FIELD_D(this_instr));
             PyValue container;
             PyValue sub;
@@ -17892,6 +18960,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(STORE_SUBSCR_DICT);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             PyValue nos;
             PyValue value;
             PyValue dict_st;
@@ -17956,6 +19028,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(STORE_SUBSCR_LIST_INT);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             PyValue value;
             PyValue nos;
             PyValue list_st;
@@ -18044,6 +19120,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(SWAP);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_B(this_instr);
             (void)oparg;
             PyValue *window = &IR_SLOT(IR_FIELD_A(this_instr));
@@ -18072,6 +19152,10 @@
             IR_PREDICTED(TO_BOOL);
             _PyIRWord* const this_instr = next_instr - 1;
             (void)this_instr;
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_TO_BOOL *fb = (_PyFb_TO_BOOL *)IR_FB(IR_FIELD_C(this_instr));
             PyValue value;
             PyValue res;
@@ -18123,6 +19207,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(TO_BOOL_ALWAYS_TRUE);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_TO_BOOL *fb = (_PyFb_TO_BOOL *)IR_FB(IR_FIELD_C(this_instr));
             PyValue owner;
             PyValue value;
@@ -18172,6 +19260,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(TO_BOOL_BOOL);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             PyValue value;
             value = IR_SLOT(IR_FIELD_B(this_instr));
             if (!_PyValue_IsTrue(value) && !_PyValue_IsFalse(value)) {
@@ -18194,6 +19286,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(TO_BOOL_INT);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             PyValue value;
             PyValue res;
             PyValue v;
@@ -18240,6 +19336,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(TO_BOOL_LIST);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             PyValue tos;
             PyValue value;
             PyValue res;
@@ -18289,6 +19389,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(TO_BOOL_NONE);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             PyValue value;
             PyValue res;
             value = IR_SLOT(IR_FIELD_B(this_instr));
@@ -18315,6 +19419,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(TO_BOOL_STR);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             PyValue value;
             PyValue res;
             PyValue v;
@@ -18361,6 +19469,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(UNARY_INVERT);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             PyValue value;
             PyValue res;
             PyValue v;
@@ -18394,6 +19506,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(UNARY_NEGATIVE);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             PyValue value;
             PyValue res;
             PyValue v;
@@ -18444,6 +19560,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(UNARY_NOT);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             PyValue value;
             PyValue res;
             value = IR_SLOT(IR_FIELD_B(this_instr));
@@ -18469,6 +19589,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(UNPACK_EX);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_CD(this_instr);
             (void)oparg;
             PyValue *window = &IR_SLOT(IR_FIELD_A(this_instr));
@@ -18518,6 +19642,10 @@
             IR_PREDICTED(UNPACK_SEQUENCE);
             _PyIRWord* const this_instr = next_instr - 1;
             (void)this_instr;
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_UNPACK_SEQUENCE *fb = (_PyFb_UNPACK_SEQUENCE *)IR_FB(IR_FIELD_C(this_instr));
             int oparg = (int)IR_FIELD_B(this_instr);
             (void)oparg;
@@ -18585,6 +19713,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(UNPACK_SEQUENCE_LIST);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_B(this_instr);
             (void)oparg;
             PyValue *window = &IR_SLOT(IR_FIELD_A(this_instr));
@@ -18648,6 +19780,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(UNPACK_SEQUENCE_TUPLE);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_B(this_instr);
             (void)oparg;
             PyValue *window = &IR_SLOT(IR_FIELD_A(this_instr));
@@ -18702,6 +19838,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(UNPACK_SEQUENCE_TWO_TUPLE);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_B(this_instr);
             (void)oparg;
             PyValue *window = &IR_SLOT(IR_FIELD_A(this_instr));
@@ -18756,6 +19896,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(WITH_EXCEPT_START);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             PyValue *window = &IR_SLOT(IR_FIELD_B(this_instr));
             (void)window;
             PyValue exit_func;
@@ -18871,6 +20015,10 @@
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(YIELD_VALUE);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_C(this_instr);
             (void)oparg;
             PyValue *window = &IR_SLOT(IR_FIELD_B(this_instr));
@@ -18944,6 +20092,10 @@ JUMP_TO_LABEL(error);
         LABEL(error)
         {
             TAIL_CALL_LOAD_FRAME();
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             {
                 #ifdef NDEBUG
                 if (!_PyErr_Occurred(tstate)) {
@@ -18968,6 +20120,10 @@ JUMP_TO_LABEL(error);
         LABEL(exception_unwind)
         {
             TAIL_CALL_LOAD_FRAME();
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             {
                 int offset = _PyFrame_InstrOffset(frame, next_instr - 1);
                 int exc_slot, handler, lasti;
@@ -19008,6 +20164,10 @@ JUMP_TO_LABEL(error);
         LABEL(exit_unwind)
         {
             TAIL_CALL_LOAD_FRAME();
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             {
                 assert(_PyErr_Occurred(tstate));
                 DTRACE_FUNCTION_RETURN();
@@ -19017,6 +20177,10 @@ JUMP_TO_LABEL(error);
         LABEL(exit_unwind_notrace)
         {
             TAIL_CALL_LOAD_FRAME();
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             {
                 assert(_PyErr_Occurred(tstate));
                 _Py_LeaveRecursiveCallPy(tstate);
@@ -19038,6 +20202,10 @@ JUMP_TO_LABEL(error);
         LABEL(start_frame)
         {
             TAIL_CALL_LOAD_FRAME();
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             {
                 int too_deep = _Py_EnterRecursivePy(tstate);
                 if (too_deep) {

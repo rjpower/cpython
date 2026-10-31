@@ -1795,6 +1795,16 @@ def slot_layout(inst: Instruction, fmt: IRFormat, mode: str | None) -> SlotLayou
                       store_dst=mode == STORE_RESULT)
 
 
+def declare_local_slots(out: CWriter) -> None:
+    # Non-tail dispatch derives its slot view on entry, instead of carrying
+    # it between handlers. Frame switches still reload the mutable alias.
+    # Tail handlers receive the existing slots parameter.
+    out.emit("#if !_Py_TAIL_CALL_INTERP\n")
+    out.emit("PyValue *slots = _PyFrame_Slots(frame);\n")
+    out.emit("(void)slots;\n")
+    out.emit("#endif\n")
+
+
 def generate_handler(name: str, inst: Instruction, fmt: IRFormat,
                      emitter: IREmitter, out: CWriter) -> None:
     """The handler name, which runs inst: inst itself, or for a handler of a
@@ -1824,6 +1834,7 @@ def generate_handler(name: str, inst: Instruction, fmt: IRFormat,
         out.emit(f"IR_PREDICTED({name});\n")
         out.emit(f"_PyIRWord* const this_instr = next_instr - 1;\n")
         out.emit("(void)this_instr;\n")
+    declare_local_slots(out)
     use_fb = fmt.fb != LOC_NONE and (
         uses_feedback(inst) or reads_fb_arg(inst, fmt, operation))
     if use_fb:
@@ -1902,6 +1913,7 @@ def generate_ir_labels(analysis: Analysis, emitter: Emitter) -> None:
         emitter.emit(f"LABEL({name})\n")
         emitter.emit("{\n")
         emitter.emit("TAIL_CALL_LOAD_FRAME();\n")
+        declare_local_slots(emitter.out)
         storage = Storage(IRStack(), [], [], 0, False)
         if label.spilled:
             storage.spilled = 1

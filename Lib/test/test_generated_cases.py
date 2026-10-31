@@ -442,6 +442,56 @@ class TestIRCases(unittest.TestCase):
                     if inst.is_target and name == inst.name:
                         self.assertLess(body.index(counter), body.index(f"IR_PREDICTED({name});"))
 
+    def test_local_slots_initialized_after_entry_joins(self):
+        # A specialized miss can enter a generic handler at PREDICTED,
+        # bypassing the normal prologue. Every entry must derive its own
+        # alias before any window or body slot access.
+        analysis = analyzer.analyze_files([ir_generator.DEFAULT_INPUT])
+        domain = ir_generator.build_handler_domain(analysis)
+        out = io.StringIO()
+        ir_generator.generate_ir_cases(
+            analysis, domain, ir_generator.compute_formats(analysis), out, False)
+        declaration = "PyValue *slots = _PyFrame_Slots(frame);"
+        for name, inst in ir_generator.handler_instructions(analysis, domain).items():
+            with self.subTest(handler=name):
+                body = self.handler(out.getvalue(), name)
+                self.assertEqual(body.count(declaration), 1)
+                before, after = body.split(declaration)
+                self.assertNotIn("IR_SLOT(", before)
+                self.assertNotIn("GETLOCAL(", before)
+                self.assertNotIn("LOCALS_ARRAY", before)
+                self.assertTrue(before.rstrip().endswith("#if !_Py_TAIL_CALL_INTERP"))
+                after_lines = [line.strip() for line in after.splitlines()]
+                self.assertEqual(after_lines[1:3], ["(void)slots;", "#endif"])
+                join = (f"IR_PREDICTED({name});" if inst.is_target and name == inst.name
+                        else f"INSTRUCTION_STATS({name});")
+                self.assertIn(join, before)
+
+    def test_local_slots_initialized_at_common_labels(self):
+        # Throw, unknown-opcode, inlined entry and unwind self-jumps do not
+        # arrive through an ordinary handler entry.
+        analysis = analyzer.analyze_files([ir_generator.DEFAULT_INPUT])
+        out = io.StringIO()
+        emitter = ir_generator.IREmitter(
+            CWriter(out, 2, False), analysis, ir_generator.compute_formats(analysis))
+        ir_generator.generate_ir_labels(analysis, emitter)
+        generated = out.getvalue().splitlines()
+        for name in analysis.labels:
+            with self.subTest(label=name):
+                start = next(i for i, line in enumerate(generated)
+                             if line.strip() == f"LABEL({name})")
+                end = next((i for i in range(start + 1, len(generated))
+                            if generated[i].lstrip().startswith("LABEL(")), len(generated))
+                body = generated[start:end]
+                expected = ("TAIL_CALL_LOAD_FRAME();\n"
+                            "#if !_Py_TAIL_CALL_INTERP\n"
+                            "PyValue *slots = _PyFrame_Slots(frame);\n"
+                            "(void)slots;\n"
+                            "#endif")
+                lines = "\n".join(line.strip() for line in body)
+                self.assertIn(expected, lines)
+                self.assertEqual(sum("PyValue *slots =" in line for line in body), 1)
+
     def test_register_style(self):
         # Inputs that are only used as objects are read through their
         # fields.  They stay in their slots until the handler leaves, so the
@@ -470,6 +520,10 @@ class TestIRCases(unittest.TestCase):
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(OP);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             PyValue left;
             PyValue right;
             PyValue res;
@@ -698,6 +752,10 @@ class TestIRCases(unittest.TestCase):
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(OP);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             int oparg = (int)IR_FIELD_C(this_instr);
             (void)oparg;
             PyValue *window = &IR_SLOT(IR_FIELD_B(this_instr));
@@ -851,6 +909,10 @@ class TestIRCases(unittest.TestCase):
             IR_PREDICTED(OP);
             _PyIRWord* const this_instr = next_instr - 1;
             (void)this_instr;
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_OP *fb = (_PyFb_OP *)IR_FB(IR_FIELD_C(this_instr));
             int oparg = IR_FB_ARG(fb, IR_FIELD_C(this_instr));
             (void)oparg;
@@ -896,6 +958,10 @@ class TestIRCases(unittest.TestCase):
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(OP_NOFB);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_OP *fb = (_PyFb_OP *)IR_FB(0);
             int oparg = (int)IR_FIELD_CD(this_instr);
             (void)oparg;
@@ -941,6 +1007,10 @@ class TestIRCases(unittest.TestCase):
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(OP_SPECIALIZED);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_OP *fb = (_PyFb_OP *)IR_FB(IR_FIELD_C(this_instr));
             int oparg = (int)((_PyFbHeader *)fb)->arg;
             (void)oparg;
@@ -1000,6 +1070,10 @@ class TestIRCases(unittest.TestCase):
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(OP);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_OP *fb = (_PyFb_OP *)IR_FB(IR_FIELD_D(this_instr));
             int oparg = IR_FB_ARG(fb, IR_FIELD_D(this_instr));
             (void)oparg;
@@ -1030,6 +1104,10 @@ class TestIRCases(unittest.TestCase):
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(OP_NOFB);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             _PyFb_OP *fb = (_PyFb_OP *)IR_FB(0);
             int oparg = (int)IR_FIELD_D(this_instr);
             (void)oparg;
@@ -1108,6 +1186,10 @@ class TestIRCases(unittest.TestCase):
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(IR_PASS);
+            #if !_Py_TAIL_CALL_INTERP
+            PyValue *slots = _PyFrame_Slots(frame);
+            (void)slots;
+            #endif
             PRE_DISPATCH_GOTO();
             DISPATCH_GOTO();
         }

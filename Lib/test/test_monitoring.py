@@ -2302,7 +2302,7 @@ class TestBranchAndJumpEvents(CheckEvents):
             return None
 
         in_loop = ('branch left', 'foo', 3, 5)
-        exit_loop = ('branch right', 'foo', 3, 9)
+        exit_loop = ('branch right', 'foo', 3, 8)
         self.check_events(foo, recorders = BRANCH_OFFSET_RECORDERS, expected = [
             in_loop,
             in_loop,

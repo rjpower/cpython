@@ -371,6 +371,9 @@ extern void _PyGC_Quarantine(void *ptr);
 PyAPI_FUNC(PyObject *) _PyGC_TestHoldInCoreMem(PyObject *callable,
                                                int give_back);
 
+/* Isolated diagnostic last-record retirement; no live GC state changes. */
+PyAPI_FUNC(PyObject *) _PyGC_TestForgetLastRecord(void);
+
 /* Deterministic post-B carrier attribution fixture; no real marks change. */
 PyAPI_FUNC(PyObject *) _PyGC_TestCarrierOrigins(int shape, int reverse);
 

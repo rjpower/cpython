@@ -214,3 +214,64 @@ runtime policy toggle.
 Stop on the first unexpected feedback failure, retain its exact source/image/log
 and state a bounded correction before another native run. No broad suite,
 performance conclusion, automatic-cadence decision or landing is claimed here.
+
+## First debug feedback and bounded retirement-oracle correction
+
+2026-10-31, 21:42 UTC. The first native feedback stopped on its first row:
+18 of the 20 focused OFF-parent methods passed and two retirement methods
+failed. The remaining mode/extras/stress/statistics rows did not run. Preserve
+`build/nursery-adoption-feedback-v2/runs/focus-off.log` and the sealed
+`build/debug` image; no adoption or complete-feedback acceptance follows.
+
+The separately reviewed two-case expected-failure observation is retained in
+`build/nursery-adoption-diagnostic-v1/` (result SHA256
+`ade9e44e45f664174641ef8b98b0d4b20deee7215999a3d54d9aac80659ecada`).
+Both actual initial target B records were present. In the free case the original
+address 2199062537424, origin collection 11, disappeared immediately without a
+new collection; unrelated address 2199070414016, origin 3, remained unchanged.
+In the resize case original address 2199062536976, origin 12, survived valid
+same-address and failed realloc, then disappeared after growth to address
+2199081779216. The known unrelated origin 11 and ambient origin 3 remained.
+The observation reached the later whole-ledger-empty assertion instead of the
+original address-only assertion. Its extra exception-hook prefix can perturb
+allocation layout: the original resize failure is preserved and was not
+reproduced or relabeled a pass. The original dedicated actual-address-reuse
+control passed in the first row. Neither observation justifies a runtime hook
+or volatile-frame change.
+
+The coordinator authorized this source-only correction from 21:39 to the fixed
+21:49 UTC checkpoint, after independent design acceptance
+`retirement-oracle-design-20261031.md` SHA256
+`6799cdd3f471ecc3fb0b97e2c0b4210cd46670ce23a5f8e1bcb4af6ac1862a36`.
+The real free fixture now requires the target record and exact preservation of
+all other observed records, with hint equal to ledger nonemptiness and no
+collection-sequence advance. The resize fixture rejects the original
+address/origin pair, preserves all previously observed unrelated records across
+the move, and retains actual reclamation, payload, valid-in-place and actual
+allocator-NULL checks. A later new-origin diagnostic at a recycled address is
+not the original allocation. Its final major checks retirement of the known
+original diagnostics without assuming the entire ambient ledger is empty.
+
+Last-record coverage is separate: `_PyGC_TestForgetLastRecord()` allocates raw,
+unregistered scratch interpreter storage, links only a local one-entry trace
+ledger, and calls the same unchanged `_PyGC_TraceForgetObject()`. It returns
+observed absent-address count/hint/full-record byte equality, actual matched
+removal count/hint, and empty-repeat count/hint. The Python oracle requires
+`((1, 1, 1), (0, 0), (0, 0))`. Scratch storage is freed before allocating the
+result. This checks metadata invariants only; it does not claim B reachability,
+free/realloc behavior, or a real interpreter lifecycle. No real ledger, roots,
+ages, allocator protocol, collection or retirement hook changes.
+
+Host syntax checks parse both GC modules and all 20 child templates; the exact
+20 method IDs are unchanged. The precise C root checker exits 0 for both changed
+C files. The live retirement hook body remains byte-identical to b34931a,
+SHA256 `02d9341c448b03b847c124b23e83fc4d662488092d62c3d760f74d237386d658`.
+The host receipt is
+`build/adoption-source-feedback/retirement-correction-host.json`; no target or
+compiler was executed for this correction. The existing parent/child schedule
+remains 20 baseline methods/37 children, nine inherited KILL methods/12 children
+and one retain/extras stress method/two children: 51 proposed focused children.
+A fresh separately owned debug build is mandatory for the new C helper; the old
+sealed image cannot provide it. Remaining native feedback stays held for exact
+source/helper review and coordinator activation. The original GC deadline
+`2026-10-31T22:07:46.664152+00:00` is unchanged.

@@ -3284,6 +3284,45 @@ _PyGC_TraceForgetObject(PyInterpreterState *interp, uintptr_t addr)
     }
 }
 
+/* Exercise only diagnostic metadata, including the last-entry hint transition.
+   This layout is never registered as an interpreter or exposed to collection. */
+PyObject *
+_PyGC_TestForgetLastRecord(void)
+{
+    PyInterpreterState *scratch = calloc(1, sizeof(*scratch));
+    if (scratch == NULL) {
+        return PyErr_NoMemory();
+    }
+    struct _gc_trace_state state = {0};
+    verify_entry entry = {
+        .op = Py_None,
+        .recs = {.n = 2, .more = 3,
+                 .rec = {{17, 19, VERIFY_FROM_PRECISE, 23},
+                         {29, 31, VERIFY_FROM_CORE_MEM, 23}}},
+    };
+    unsigned char original[sizeof(entry)];
+    memcpy(original, &entry, sizeof(entry));
+    state.q = &entry;
+    state.nq = 1;
+    scratch->gc.trace = &state;
+    scratch->gc.diagnostic_q_nonempty = 1;
+
+    _PyGC_TraceForgetObject(scratch, (uintptr_t)Py_True);
+    Py_ssize_t absent_nq = (Py_ssize_t)state.nq;
+    int absent_hint = scratch->gc.diagnostic_q_nonempty;
+    int unchanged = memcmp(original, &entry, sizeof(entry)) == 0;
+    _PyGC_TraceForgetObject(scratch, (uintptr_t)Py_None);
+    Py_ssize_t removed_nq = (Py_ssize_t)state.nq;
+    int removed_hint = scratch->gc.diagnostic_q_nonempty;
+    _PyGC_TraceForgetObject(scratch, (uintptr_t)Py_None);
+    Py_ssize_t empty_nq = (Py_ssize_t)state.nq;
+    int empty_hint = scratch->gc.diagnostic_q_nonempty;
+    free(scratch);
+    return Py_BuildValue("((nii)(ni)(ni))",
+                         absent_nq, absent_hint, unchanged,
+                         removed_nq, removed_hint, empty_nq, empty_hint);
+}
+
 /* Exercise post-B enrichment with explicit seed order and real allocated
    carriers, independent of compiler frame layout. The synthetic newq holds
    target alone; ignored stands for an A object. No real marks change. */
@@ -4848,6 +4887,13 @@ PyGC_RemoveRoot(PyObject **ref)
 }
 
 #else  /* !WITH_MIMALLOC */
+
+PyObject *
+_PyGC_TestForgetLastRecord(void)
+{
+    PyErr_SetString(PyExc_NotImplementedError, "requires mimalloc");
+    return NULL;
+}
 
 void
 _PyGC_TraceForgetObject(PyInterpreterState *interp, uintptr_t addr)

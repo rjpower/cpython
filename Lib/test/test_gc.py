@@ -4490,11 +4490,20 @@ assert not any(item[0] == address for item in capi.gc_verify_state()['records'])
             original = next(record for record in snapshots[0] if record[0] == old)
             assert original in snapshots[1], 'in-place resize lost provenance'
             assert original in snapshots[2], 'failed resize lost provenance'
-            assert not any(record[0] == old for record in snapshots[3])
+            assert not any(record[0] == old and record[2] == original[2]
+                           for record in snapshots[3]), snapshots
+            for record in snapshots[2]:
+                if record[0] != old:
+                    assert record in snapshots[3], ('unrelated origin lost', snapshots)
             assert len(value) == 8192 and all(item is None for item in value)
             gc.collect()
             state = capi.gc_verify_state()
-            assert not state['records'] and not state['diagnostic_q_nonempty']
+            records = state['records']
+            assert state['diagnostic_q_nonempty'] == bool(records)
+            assert not any(record[0] == old and record[2] == original[2]
+                           for record in records), records
+            assert not any(record[0] == unrelated[0] and record[2] == unrelated[2]
+                           for record in records), records
         """, PYTHON_GCVERIFY='retain', PYTHON_GCSTRESS='')
 
     @requires_precise_gc_fixture
@@ -4507,11 +4516,20 @@ assert not any(item[0] == address for item in capi.gc_verify_state()['records'])
                 snapshots.append(capi.gc_verify_state())
             old = capi.gc_verify_missed_root('private_tuple_free', None, collect, [])
             assert len(snapshots) == 2
-            assert [record[0] for record in snapshots[0]['records']] == [old]
-            assert snapshots[0]['diagnostic_q_nonempty'] == 1
-            assert snapshots[1]['records'] == []
-            assert snapshots[1]['diagnostic_q_nonempty'] == 0
-            assert snapshots[1]['sequence'] == snapshots[0]['sequence']
+            before, after = snapshots
+            original = next(record for record in before['records']
+                            if record[0] == old)
+            assert original not in after['records'], snapshots
+            assert after['records'] == [record for record in before['records']
+                                        if record[0] != old], snapshots
+            assert before['diagnostic_q_nonempty'] == bool(before['records'])
+            assert after['diagnostic_q_nonempty'] == bool(after['records'])
+            assert after['sequence'] == before['sequence']
+            # Metadata-only last-entry control, separate from actual B/free above.
+            absent, removed, empty = capi.gc_verify_forget_last_record()
+            assert absent == (1, 1, 1), absent  # full original record unchanged
+            assert removed == (0, 0), removed
+            assert empty == (0, 0), empty
         """, PYTHON_GCVERIFY='retain', PYTHON_GCSTRESS='')
 
     @requires_precise_gc_fixture

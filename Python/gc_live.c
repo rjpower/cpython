@@ -1819,7 +1819,7 @@ saturating_add(Py_ssize_t debt, Py_ssize_t budget)
     return debt > PY_SSIZE_T_MAX - budget ? PY_SSIZE_T_MAX : debt + budget;
 }
 
-static int
+Py_GC_PRECISE static int
 minor_capable(PyInterpreterState *interp)
 {
 #if defined(WITH_MIMALLOC) && !defined(Py_GIL_DISABLED)
@@ -1852,7 +1852,7 @@ _PyGC_LiveSetThreshold(PyInterpreterState *interp, int threshold)
 
 /* Called only at an eligible automatic probe, after the collecting guard.
    Selecting a kind does not consume the opportunity: collect() commits it. */
-static int
+Py_GC_PRECISE static int
 select_automatic_kind(PyInterpreterState *interp, int stress)
 {
     GCState *gc = &interp->gc;

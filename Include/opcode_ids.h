@@ -137,6 +137,7 @@ extern "C" {
 #define UNPACK_SEQUENCE_LIST                   124
 #define UNPACK_SEQUENCE_TUPLE                  125
 #define UNPACK_SEQUENCE_TWO_TUPLE              126
+#define BINARY_OP_NATIVE                       127
 #define RESUME                                 128
 #define BINARY_OP_ADD_FLOAT                    129
 #define BINARY_OP_ADD_INT                      130

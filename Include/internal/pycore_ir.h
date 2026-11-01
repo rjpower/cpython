@@ -194,47 +194,9 @@ typedef struct {
 extern _PyIRStaticExec _PyIR_InitCleanup;
 #define _PyIR_InitCleanupExec (_PyIR_InitCleanup.exec)
 
-/* Inline values use the same 64-bit/GIL condition in pycore_stackref.h.
- * This header can be included before that header defines its feature macro. */
-static inline int
-_PyJitPrefix_MayEnter(const _PyCodeExec *exec, const _PyIRWord *next_instr)
-{
-#if defined(__linux__) && defined(__x86_64__) && SIZEOF_VOID_P == 8 \
-    && !defined(Py_GIL_DISABLED) && !defined(Py_STATS)
-    if (exec == NULL || exec == &_PyIR_InitCleanupExec) {
-        return 0;
-    }
-    int state = exec->prefix_state & ~_PY_JIT_PREFIX_SUCCESS_SEEN;
-    return (state == _PY_JIT_PREFIX_UNSEEN || state == _PY_JIT_PREFIX_ELIGIBLE ||
-            state == _PY_JIT_PREFIX_ACTIVE) && next_instr == exec->words + 1;
-#else
-    (void)exec;
-    (void)next_instr;
-    return 0;
-#endif
-}
-
-/* Generated handlers include this header without pycore_jit_prefix.h. */
-extern void _PyJitPrefix_NoteDecline(_PyCodeExec *exec);
-
-static inline void
-_PyJitPrefix_FilteredEntry(_PyCodeExec *exec)
-{
-#if defined(Py_DEBUG) && defined(__linux__) && defined(__x86_64__) \
-    && SIZEOF_VOID_P == 8 && !defined(Py_GIL_DISABLED) && !defined(Py_STATS)
-    if (exec != NULL && exec != &_PyIR_InitCleanupExec) {
-        _PyJitPrefix_NoteDecline(exec);
-    }
-#else
-    (void)exec;
-#endif
-}
-
 /* The executing copy of co, allocated if this is its first call, or NULL
  * with an exception set. */
 PyAPI_FUNC(_PyCodeExec *) _PyCode_GetExec(PyCodeObject *co);
-PyAPI_FUNC(int) _PyJitPrefix_TestAdmission(PyCodeObject *co,
-    int *state, int *may_enter);
 
 /* Free the executing copy of a code object that is being freed. */
 extern void _PyCode_ClearExec(PyCodeObject *co);
@@ -243,6 +205,8 @@ extern void _PyCode_ClearExec(PyCodeObject *co);
 extern size_t _PyCode_ExecSizeOf(PyCodeObject *co);
 
 struct _PyInterpreterFrame;
+extern void _PyJitPrefix_Consider(PyThreadState *tstate, struct _PyInterpreterFrame *frame,
+    _PyIRWord *instr);
 PyAPI_FUNC(_PyIRWord *) _PyJitPrefix_TryEntry(PyThreadState *tstate,
     struct _PyInterpreterFrame *frame, _PyIRWord *next_instr);
 

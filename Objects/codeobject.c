@@ -477,6 +477,18 @@ _PyCode_Validate(struct _PyCodeConstructor *con)
         PyErr_SetString(PyExc_ValueError, "code: co_code is malformed");
         return -1;
     }
+    /* Exec-only quickening must not enter through marshal's private code
+       constructor, which does not call the public field checker below. */
+    for (Py_ssize_t i = 0; i < PyBytes_GET_SIZE(con->code);
+         i += sizeof(_PyIRWord))
+    {
+        _PyIRWord word;
+        memcpy(&word, PyBytes_AS_STRING(con->code) + i, sizeof(word));
+        if (IR_HANDLER(word) == BINARY_OP_NATIVE) {
+            PyErr_SetString(PyExc_ValueError, "code: exec-only native block");
+            return -1;
+        }
+    }
     if (con->fbinit != NULL
         && (!PyBytes_Check(con->fbinit)
             || PyBytes_GET_SIZE(con->fbinit) % sizeof(uint32_t) != 0
@@ -810,7 +822,7 @@ check_words(PyObject *code, PyObject *fbinit, PyObject *consts, int nslots)
         _PyIRWord word;
         memcpy(&word, bytes + i * sizeof(_PyIRWord), sizeof(word));
         int handler = IR_HANDLER(word);
-        if (handler >= IR_NUM_HANDLERS
+        if (handler == BINARY_OP_NATIVE || handler >= IR_NUM_HANDLERS
             || !(_PyIR_Formats[handler].flags & _PyIR_VALID))
         {
             PyErr_Format(PyExc_ValueError,

@@ -1196,6 +1196,10 @@ def assign_opcodes(
     # This is an historical oddity.
     instmap["BINARY_OP_INPLACE_ADD_UNICODE"] = 3
 
+    # Exec-only arithmetic block heads occupy the last unused byte ID. Keep
+    # every persisted opcode and IR handler identity unchanged.
+    instmap["BINARY_OP_NATIVE"] = 127
+
     instmap["INSTRUMENTED_LINE"] = 255
 
     instrumented = [name for name in instructions if name.startswith("INSTRUMENTED")]

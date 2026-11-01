@@ -984,5 +984,28 @@ class TestIRCases(unittest.TestCase):
         self.assertIn('static_assert(BINARY_OP_ADD == _PyIR_BINARY_OP_FIRST + '
                       'NB_ADD, "BINARY_OP_ADD");', lines)
 
+        # Adding an exec-only family head fills the reserved hole without
+        # moving any existing handler or changing any family operand role.
+        extended = input.replace("{ BINARY_OP_ADD_INT }",
+                                 "{ BINARY_OP_ADD_INT, BINARY_OP_NATIVE }")
+        extended += "\nmacro(BINARY_OP_NATIVE) = unused/1 + _BINARY_OP;\n"
+        extra = self.analyze(extended)
+        extra_ids = ir_generator.handler_ids(extra)
+        self.assertEqual(extra_ids["BINARY_OP_NATIVE"], 127)
+        for name, value in ids.items():
+            self.assertEqual(extra_ids[name], value, name)
+        extra_formats = ir_generator.compute_formats(extra)
+        self.assertIs(extra_formats["BINARY_OP_NATIVE"], extra_formats["BINARY_OP"])
+        for name, value in formats.items():
+            self.assertEqual(extra_formats[name], value, name)
+        generated = self.ir_output(extended)
+        native = generated[generated.index("TARGET(BINARY_OP_NATIVE)"):]
+        native = native[:native.index("\n        TARGET(")]
+        self.assertLess(native.index("frame->instr_ptr = next_instr;"),
+                        native.index("_PyJitPrefix_TryEntry("))
+        self.assertLess(native.index("_PyJitPrefix_TryEntry("),
+                        native.index("rhs = "))
+        self.assertEqual(native.count("res = SPAM(lhs, rhs, oparg);"), 1)
+
 if __name__ == "__main__":
     unittest.main()

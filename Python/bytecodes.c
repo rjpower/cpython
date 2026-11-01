@@ -632,6 +632,7 @@ dummy_func(
         }
 
         family(BINARY_OP, INLINE_CACHE_ENTRIES_BINARY_OP) = {
+            BINARY_OP_NATIVE,
             BINARY_OP_MULTIPLY_INT,
             BINARY_OP_ADD_INT,
             BINARY_OP_SUBTRACT_INT,
@@ -4398,16 +4399,6 @@ dummy_func(
             IR_SKIP_RESUME();
             DTRACE_FUNCTION_ENTRY();
             LLTRACE_RESUME_FRAME();
-            _PyCodeExec *prefix_exec = _PyFrame_GetCode(frame)->_co_exec;
-            if (_PyJitPrefix_MayEnter(prefix_exec, next_instr)) {
-                _PyIRWord *prefix_next = _PyJitPrefix_TryEntry(tstate, frame, next_instr);
-                if (prefix_next != NULL) {
-                    next_instr = prefix_next;
-                }
-            }
-            else {
-                _PyJitPrefix_FilteredEntry(prefix_exec);
-            }
         }
 
         macro(CALL_BOUND_METHOD_EXACT_ARGS) =
@@ -5652,6 +5643,8 @@ dummy_func(
 
         macro(BINARY_OP) = unused/1 + _SPECIALIZE_BINARY_OP + unused/4 + _BINARY_OP + POP_TOP + POP_TOP;
 
+        macro(BINARY_OP_NATIVE) = unused/5 + _BINARY_OP + POP_TOP + POP_TOP;
+
         pure inst(SWAP, (bottom, unused[oparg-2], top --
                     bottom, unused[oparg-2], top)) {
             _PyStackRef temp = bottom;
@@ -5961,16 +5954,6 @@ dummy_func(
 #if _Py_TAIL_CALL_INTERP
             int opcode;
 #endif
-            _PyCodeExec *prefix_exec = _PyFrame_GetCode(frame)->_co_exec;
-            if (_PyJitPrefix_MayEnter(prefix_exec, next_instr)) {
-                _PyIRWord *prefix_next = _PyJitPrefix_TryEntry(tstate, frame, next_instr);
-                if (prefix_next != NULL) {
-                    next_instr = prefix_next;
-                }
-            }
-            else {
-                _PyJitPrefix_FilteredEntry(prefix_exec);
-            }
             DISPATCH();
         }
 

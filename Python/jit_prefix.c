@@ -379,7 +379,6 @@ typedef struct {
     _PyJitPrefixPlan *plan;
     PrefixHome homes[_PY_JIT_PREFIX_MAX_VALUES];
     uint8_t kinds[_PY_JIT_PREFIX_MAX_VALUES];
-    uint64_t float_bits[_PY_JIT_PREFIX_MAX_VALUES];
     int nhomes;
 } PrefixBuilder;
 
@@ -510,7 +509,7 @@ literal_two(const _PyJitPrefixPlan *p, int value)
 }
 
 static int
-decode_prefix(PyCodeObject *co, _PyJitPrefixPlan *p)
+decode_block(PyCodeObject *co, int start, _PyJitPrefixPlan *p)
 {
     if (co->co_framesize < FRAME_SPECIALS_SIZE) {
         return 0;
@@ -519,18 +518,28 @@ decode_prefix(PyCodeObject *co, _PyJitPrefixPlan *p)
     if (Py_SIZE(co) < 5 || nslots < co->co_nlocalsplus
         || nslots > IR_MAX_SLOTS || co->co_nlocalsplus < 0
         || PyBytes_GET_SIZE(co->co_exceptiontable) != 0
-        || _PyCode_InstrHandler(co, 0) != RESUME)
+        || start <= 0 || start >= Py_SIZE(co)
+        || _PyCode_InstrHandler(co, start) != BINARY_OP_ADD
+        || (co->co_flags & (CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR |
+                            CO_ITERABLE_COROUTINE)))
+    {
+        return 0;
+    }
+    int head_fb = _PyCode_InstrFbIndex(co, start);
+    if (head_fb <= 0 || head_fb >= co->co_nfeedback ||
+        _PyIR_FBINIT_KIND(_PyCode_FBINIT(co)[head_fb]) != FB_BINARY ||
+        _PyIR_FBINIT_ARG(_PyCode_FBINIT(co)[head_fb]) != NB_ADD)
     {
         return 0;
     }
     *p = (_PyJitPrefixPlan){
-        .version = _PY_JIT_PREFIX_PLAN_VERSION, .first_word = 1,
+        .version = _PY_JIT_PREFIX_PLAN_VERSION, .first_word = (uint32_t)start,
         .nslots = (uint16_t)nslots,
         .nlocalsplus = (uint16_t)co->co_nlocalsplus, .nvalues = 2,
     };
     PrefixBuilder b = {.plan = p};
-    int end = 1;
-    for (; end < Py_SIZE(co) && end <= _PY_JIT_PREFIX_MAX_WORDS; end++) {
+    int end = start;
+    for (; end < Py_SIZE(co) && end - start < _PY_JIT_PREFIX_MAX_WORDS; end++) {
         _PyIRWord word = _PyCode_WORDS(co)[end];
         int handler = IR_HANDLER(word);
         if (handler < 0 || handler >= IR_NUM_HANDLERS) {
@@ -543,7 +552,6 @@ decode_prefix(PyCodeObject *co, _PyJitPrefixPlan *p)
             case BINARY_OP_MULTIPLY: kind = _PY_JIT_PREFIX_MULTIPLY; break;
             case BINARY_OP_FLOOR_DIVIDE: kind = _PY_JIT_PREFIX_FLOOR_TWO; break;
             case LOAD_CONST_INLINE_INT:
-            case LOAD_CONST_INLINE_FLOAT:
             case LOAD_SMALL_INT_INLINE:
                 kind = _PY_JIT_PREFIX_CONST_INT;
                 break;
@@ -602,23 +610,11 @@ decode_prefix(PyCodeObject *co, _PyJitPrefixPlan *p)
                     return 0;
                 }
                 PyObject *constant = PyTuple_GET_ITEM(co->co_consts, oparg);
-                if (handler == LOAD_CONST_INLINE_INT) {
-                    if (!_PyLong_CheckExactAndCompact(constant)) {
-                        return 0;
-                    }
-                    value = append_op(&b, kind, 0, 0,
-                                     (int32_t)_PyLong_CompactValue((PyLongObject *)constant));
+                if (!_PyLong_CheckExactAndCompact(constant)) {
+                    return 0;
                 }
-                else {
-                    if (!PyFloat_CheckExact(constant) || isnan(PyFloat_AS_DOUBLE(constant))) {
-                        return 0;
-                    }
-                    value = new_value(&b, _PY_JIT_PREFIX_FLOAT64);
-                    if (value >= 0) {
-                        double number = PyFloat_AS_DOUBLE(constant);
-                        memcpy(&b.float_bits[value], &number, sizeof(number));
-                    }
-                }
+                value = append_op(&b, kind, 0, 0,
+                                 (int32_t)_PyLong_CompactValue((PyLongObject *)constant));
             }
         }
         else {
@@ -648,6 +644,14 @@ finish:
     if (end >= Py_SIZE(co) || p->arithmetic_ops < 3 || p->ninputs == 0) {
         return 0;
     }
+    /* No entry may land in a skipped interior, including a distant branch.
+       The boundary instruction itself remains ordinary and observable. */
+    for (int i = 0; i < Py_SIZE(co); i++) {
+        int target = _PyCode_InstrTarget(co, i);
+        if (target > start && target < end) {
+            return 0;
+        }
+    }
     p->continuation_word = (uint32_t)end;
     for (int i = 0; i < b.nhomes; i++) {
         if (b.homes[i].home < p->nlocalsplus || b.homes[i].value < 0) {
@@ -659,12 +663,27 @@ finish:
         int value = b.homes[i].value;
         p->outputs[p->noutputs++] = (_PyJitPrefixOutput){
             .home = b.homes[i].home, .kind = b.kinds[value],
-            .value = (uint8_t)value, .literal_bits = b.float_bits[value],
+            .value = (uint8_t)value,
         };
     }
     return p->noutputs != 0;
 }
 
+static int
+find_block(PyCodeObject *co, _PyJitPrefixPlan *candidate)
+{
+    for (int start = 1; start < Py_SIZE(co); start++) {
+        if (_PyCode_InstrHandler(co, start) == BINARY_OP_ADD &&
+            decode_block(co, start, candidate))
+        {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* Structural discovery is pure: introspection never installs a site or
+ * advances its eligibility counter. Pick the same lowest site on every call. */
 int
 _PyJitPrefix_Probe(PyCodeObject *co, _PyCodeExec *exec,
                    _PyJitPrefixPlan *candidate, const _PyJitPrefixPlan **view)
@@ -677,29 +696,86 @@ _PyJitPrefix_Probe(PyCodeObject *co, _PyCodeExec *exec,
     (void)candidate;
     return 0;
 #else
-    if (exec == NULL || exec == &_PyIR_InitCleanupExec || co->_co_exec != exec) {
-        return 0;
-    }
-    int state = prefix_state(exec);
-    if (state != _PY_JIT_PREFIX_UNSEEN && state != _PY_JIT_PREFIX_ELIGIBLE && state != _PY_JIT_PREFIX_ACTIVE)
+    if (exec == NULL || exec == &_PyIR_InitCleanupExec || co->_co_exec != exec ||
+        !_PyInterpreterState_GET()->opt_config.tagged_values_enabled)
     {
         return 0;
     }
-    if (!_PyInterpreterState_GET()->opt_config.tagged_values_enabled) {
+    int state = prefix_state(exec);
+    if (state != _PY_JIT_PREFIX_UNSEEN && state != _PY_JIT_PREFIX_ELIGIBLE &&
+        state != _PY_JIT_PREFIX_ACTIVE)
+    {
         return 0;
     }
-    if (state == _PY_JIT_PREFIX_ACTIVE) {
+    if (exec->prefix_plan != NULL) {
         *view = exec->prefix_plan;
         return 1;
     }
-    if (!decode_prefix(co, candidate)) {
-        set_prefix_state(exec, _PY_JIT_PREFIX_REJECTED);
-        return 0;
+    if (find_block(co, candidate)) {
+        *view = candidate;
+        return 1;
     }
-    set_prefix_state(exec, _PY_JIT_PREFIX_ELIGIBLE);
-    *view = candidate;
-    return 1;
+    return 0;
 #endif
+}
+
+/* Called only by the existing cold binary specializer, after all temporary
+ * boxes have been released. No unrelated frame or specialized ADD pays it. */
+void
+_PyJitPrefix_Consider(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                       _PyIRWord *instr)
+{
+    PyCodeObject *co = _PyFrame_GetCode(frame);
+    _PyCodeExec *exec = co->_co_exec;
+    if (exec == NULL || frame->ir_words != exec->words ||
+        tstate->current_frame != frame)
+    {
+        return;
+    }
+    _PyJitPrefixPlan candidate;
+    const _PyJitPrefixPlan *view;
+    if (!_PyJitPrefix_Probe(co, exec, &candidate, &view)) {
+#if defined(__linux__) && defined(__x86_64__) && \
+    defined(Py_STACKREF_INLINE_VALUES) && !defined(Py_GIL_DISABLED) && \
+    !defined(Py_STATS)
+        /* A policy/observer refusal is not a structural negative. Only this
+           cold owner path may cache a failed immutable-code search. */
+        if (prefix_state(exec) == _PY_JIT_PREFIX_UNSEEN &&
+            !find_block(co, &candidate))
+        {
+            set_prefix_state(exec, _PY_JIT_PREFIX_REJECTED);
+        }
+#endif
+        return;
+    }
+    if (instr != exec->words + view->first_word) {
+        return;
+    }
+    _PyIRWord pristine = _PyCode_WORDS(co)[view->first_word];
+    int fbindex = _PyCode_InstrFbIndex(co, (int)view->first_word);
+    _PyFbHeader *feedback = _PyIR_FbEntry(exec->entries, (uint32_t)fbindex);
+    if (frame->instr_ptr != instr ||
+        _PyIR_BaseOpcode(IR_HANDLER(*instr)) != BINARY_OP ||
+        (*instr >> 16) != (pristine >> 16) ||
+        feedback->kind != FB_BINARY || feedback->arg != NB_ADD)
+    {
+        return;
+    }
+    if (exec->prefix_plan == NULL) {
+        PrefixOwner *owner = malloc(sizeof(*owner));
+        if (owner == NULL) {
+            set_prefix_state(exec, _PY_JIT_PREFIX_RESOURCE_DISABLED);
+            return;
+        }
+        *owner = (PrefixOwner){.plan = *view};
+        exec->prefix_plan = &owner->plan;
+        set_prefix_state(exec, _PY_JIT_PREFIX_ELIGIBLE);
+    }
+    if (prefix_state(exec) == _PY_JIT_PREFIX_ELIGIBLE ||
+        prefix_state(exec) == _PY_JIT_PREFIX_ACTIVE)
+    {
+        _PyIR_SetHandler(instr, BINARY_OP_NATIVE);
+    }
 }
 
 int
@@ -707,7 +783,7 @@ _PyJitPrefix_NoteEligible(PyCodeObject *co, _PyCodeExec *exec,
                           const _PyJitPrefixPlan *view, const _PyJitPrefixPlan **active)
 {
     *active = NULL;
-    if (exec == NULL || co->_co_exec != exec) {
+    if (exec == NULL || co->_co_exec != exec || view != exec->prefix_plan) {
         return 0;
     }
     if (prefix_state(exec) == _PY_JIT_PREFIX_ACTIVE) {
@@ -731,6 +807,9 @@ _PyJitPrefix_NoteEligible(PyCodeObject *co, _PyCodeExec *exec,
     _PyJitPrefixPlan *owned = _PyJitPrefix_CompilePlan(view, fault);
     if (owned == NULL) {
         if (prefix_state(exec) == _PY_JIT_PREFIX_BUILDING) {
+            _PyIR_SetHandler(exec->words + view->first_word, BINARY_OP_ADD);
+            _PyJitPrefix_FreePlan(exec->prefix_plan);
+            exec->prefix_plan = NULL;
             set_prefix_state(exec, _PY_JIT_PREFIX_RESOURCE_DISABLED);
         }
         return 0;
@@ -739,6 +818,7 @@ _PyJitPrefix_NoteEligible(PyCodeObject *co, _PyCodeExec *exec,
         _PyJitPrefix_FreePlan(owned);
         return 0;
     }
+    _PyJitPrefix_FreePlan(exec->prefix_plan);
     exec->prefix_plan = owned;
     set_prefix_state(exec, _PY_JIT_PREFIX_ACTIVE);
     *active = owned;
@@ -767,6 +847,12 @@ void
 _PyJitPrefix_Disable(_PyCodeExec *exec)
 {
     if (exec != NULL && exec != &_PyIR_InitCleanupExec) {
+        if (exec->prefix_plan != NULL) {
+            _PyIRWord *head = exec->words + exec->prefix_plan->first_word;
+            if (IR_HANDLER(*head) == BINARY_OP_NATIVE) {
+                _PyIR_SetHandler(head, BINARY_OP_ADD);
+            }
+        }
         set_prefix_state(exec, _PY_JIT_PREFIX_OBSERVER_DISABLED);
     }
 }
@@ -774,6 +860,7 @@ _PyJitPrefix_Disable(_PyCodeExec *exec)
 void
 _PyJitPrefix_Clear(_PyCodeExec *exec)
 {
+    _PyJitPrefix_Disable(exec);
     _PyJitPrefixPlan *owned = exec->prefix_plan;
     exec->prefix_plan = NULL;
     exec->prefix_state = _PY_JIT_PREFIX_RESOURCE_DISABLED;
@@ -835,7 +922,8 @@ int
 _PyJitPrefix_FailNextAllocation(_PyCodeExec *exec, int fault_stage)
 {
     if (exec == NULL || exec == &_PyIR_InitCleanupExec
-        || prefix_state(exec) != _PY_JIT_PREFIX_ELIGIBLE || exec->prefix_fail_alloc
+        || (prefix_state(exec) != _PY_JIT_PREFIX_ELIGIBLE &&
+            prefix_state(exec) != _PY_JIT_PREFIX_UNSEEN) || exec->prefix_fail_alloc
         || exec->prefix_eligible >= _PY_JIT_PREFIX_THRESHOLD
         || fault_stage < _PY_JIT_PREFIX_FAULT_OWNER
         || fault_stage > _PY_JIT_PREFIX_FAULT_CAPACITY)
@@ -844,48 +932,4 @@ _PyJitPrefix_FailNextAllocation(_PyCodeExec *exec, int fault_stage)
     }
     exec->prefix_fail_alloc = (uint8_t)fault_stage;
     return 1;
-}
-
-/* Cold fixture: verify the pure hook filter without changing a live owner,
- * then read the initialized seed before Probe can classify unseen code. */
-int
-_PyJitPrefix_TestAdmission(PyCodeObject *code, int *state, int *may_enter)
-{
-    _PyIRWord words[3] = {0};
-    _PyCodeExec local = {.words = words, .nwords = 3};
-    const int admitted[] = {1, 1, 0, 1, 0, 0, 0};
-    int supported = 0;
-#if defined(__linux__) && defined(__x86_64__) && SIZEOF_VOID_P == 8 \
-    && !defined(Py_GIL_DISABLED) && !defined(Py_STATS)
-    supported = 1;
-#endif
-    for (int low_state = 0; low_state < 128; low_state++) {
-        for (int seen = 0; seen <= 128; seen += 128) {
-            local.prefix_state = (uint8_t)(low_state | seen);
-            int expected = (supported && low_state < (int)Py_ARRAY_LENGTH(admitted)
-                            && admitted[low_state]);
-            if (_PyJitPrefix_MayEnter(&local, words + 1) != expected ||
-                _PyJitPrefix_MayEnter(&local, words) ||
-                _PyJitPrefix_MayEnter(&local, words + 2))
-            {
-                PyErr_SetString(PyExc_AssertionError, "prefix admission truth table");
-                return -1;
-            }
-        }
-    }
-    if (_PyJitPrefix_MayEnter(NULL, words + 1) ||
-        _PyJitPrefix_MayEnter(&_PyIR_InitCleanupExec, _PyIR_InitCleanup.words + 1))
-    {
-        PyErr_SetString(PyExc_AssertionError, "prefix admission sentinel");
-        return -1;
-    }
-    _PyCodeExec *exec = _PyCode_GetExec(code);
-    if (exec == NULL) {
-        return -1;
-    }
-    *state = exec->prefix_state & ~_PY_JIT_PREFIX_SUCCESS_SEEN;
-    /* Even an unexecuted, empty code object may have an executing copy. */
-    const _PyIRWord *entry = exec->nwords ? exec->words + 1 : exec->words;
-    *may_enter = _PyJitPrefix_MayEnter(exec, entry);
-    return 0;
 }

@@ -6,6 +6,7 @@ import gc
 import inspect
 import io
 import json
+import marshal
 import operator
 import os
 import platform
@@ -1347,12 +1348,12 @@ class JitPrefixTest(unittest.TestCase):
         self.assertEqual(state["eligible_entries"], 64)
         return state
 
-    def check_decline(self, result, continuation=1):
+    def check_decline(self, result, continuation=2):
         self.assertEqual(result["entered"], 0)
         for key in ("slots_unchanged", "locals_unchanged", "owners_unchanged",
                     "exception_unchanged"):
             self.assertEqual(result[key], 1, key)
-        self.assertEqual(result["ip"], 0)
+        self.assertEqual(result["ip"], 2)
         self.assertEqual(result["continuation"], continuation)
 
     @staticmethod
@@ -1370,10 +1371,11 @@ class JitPrefixTest(unittest.TestCase):
         f = self.fresh()
         state = self.info(f)
         self.assertTrue(state["plan_eligible"])
-        self.assertEqual(state["first_word"], 1)
+        self.assertEqual(state["first_word"], 2)
         self.assertEqual(state["continuation_word"], 12)
         self.assertEqual(state["inputs"], [0, 1])
         self.assertEqual(state["arithmetic_ops"], 7)
+        self.assertEqual([out[0] for out in state["outputs"]], [3])
         # The repeated add is shared, but literal transport is still explicit.
         arithmetic = [op for op in state["ops"] if op[0] != 1]
         self.assertEqual(len(arithmetic), 6)
@@ -1383,7 +1385,7 @@ class JitPrefixTest(unittest.TestCase):
                 ok, values = _testinternalcapi.jit_prefix_run(f.__code__, i, j)
                 self.assertEqual(ok, 1)
                 homes = dict(zip((out[0] for out in state["outputs"]), values))
-                self.assertEqual(homes[2], 1.0)
+                self.assertNotIn(2, homes)
                 self.assertEqual(homes[3], ((i+j)*(i+j+1)//2)+i+1)
         # Direct scalar evaluation must not masquerade as automatic entry.
         self.assertFalse(self.info(f)["success_seen"])
@@ -1423,6 +1425,9 @@ class JitPrefixTest(unittest.TestCase):
         left, right = int("1000"), int("1001")
         before = sys.getrefcount(left), sys.getrefcount(right)
         state = self.activate(f)
+        adaptive = get_ir(f.__code__, True)
+        self.assertEqual(adaptive[2][0], "BINARY_OP_NATIVE")
+        self.assertEqual(sum(word[0] == "BINARY_OP_NATIVE" for word in adaptive), 1)
         for _ in range(20):
             self.assertEqual(f(left, right), self.oracle(left, right))
         self.assertEqual((sys.getrefcount(left), sys.getrefcount(right)), before)
@@ -1449,11 +1454,17 @@ class JitPrefixTest(unittest.TestCase):
         f = self.fresh(self.source.replace("def f", "def renamed"), "renamed")
         self.activate(f)
         one = self.fresh(
-            "def f(x, unused):\n return 1.0 / (((x+1)*(x+2)//2)+x+1)\n")
+            "def f(x, unused):\n return 1.0 / (((x+x)*(x+x+1)//2)+x+1)\n")
         self.assertEqual(self.info(one)["inputs"], [0])
         for x in range(100):
-            self.assertEqual(one(x, object()), 1.0 / (((x+1)*(x+2)//2)+x+1))
+            self.assertEqual(one(x, object()), 1.0 / (((x+x)*(x+x+1)//2)+x+1))
         self.assertTrue(self.info(one)["success_seen"])
+        # Selection uses relative bounds, not the first sixteen code words.
+        late = self.fresh("def f(i,j):\n" + " abs(i)\n" * 20 +
+                          " return 1.0/(((i+j)*(i+j+1)//2)+i+1)\n")
+        self.assertGreater(self.info(late)["first_word"], 16)
+        self.activate(late)
+        self.assertEqual(handlers(late).count("BINARY_OP_NATIVE"), 1)
 
     def test_noncompact_and_dunder_fallback(self):
         f = self.fresh()
@@ -1526,14 +1537,14 @@ class JitPrefixTest(unittest.TestCase):
             negative.__code__, -1, 0), (0, None))
         self.assertEqual(negative(-1, 0), -1.0)
         subtract = self.fresh(
-            "def f(i, j):\n return 1.0 / (((i-j)*(i-j+1)//2)+i+1)\n")
+            "def f(i, j):\n return 1.0 / (((i+j)*(i+j-1)//2)+i+1)\n")
         self.assertTrue(self.info(subtract)["plan_eligible"])
         self.assertEqual(_testinternalcapi.jit_prefix_run(
-            subtract.__code__, 10, 2), (1, (1.0, 47)))
+            subtract.__code__, 10, 2), (1, (77,)))
         self.assertEqual(_testinternalcapi.jit_prefix_run(
-            subtract.__code__, -2**31, 1), (0, None))
-        self.assertEqual(subtract(-2**31, 1),
-                         1.0 / (((-2**31-1)*(-2**31)//2)-2**31+1))
+            subtract.__code__, -2**31, 0), (0, None))
+        self.assertEqual(subtract(-2**31, 0),
+                         1.0 / (((-2**31)*(-2**31-1)//2)-2**31+1))
         try:
             f(-1, 0)
         except ZeroDivisionError as error:
@@ -1551,7 +1562,7 @@ class JitPrefixTest(unittest.TestCase):
         result = _testinternalcapi.jit_prefix_try(f.__code__, 3, 4, None, 1)
         self.assertEqual(result["entered"], 1)
         self.assertEqual(result["continuation"], 12)
-        self.assertEqual(result["ip"], 0)
+        self.assertEqual(result["ip"], 2)
         self.assertEqual(result["slots"][:6], (3, 4, 1.0, 32, None, None))
         self.assertTrue(result["locals_unchanged"])
         self.assertTrue(result["owners_unchanged"])
@@ -1571,7 +1582,7 @@ class JitPrefixTest(unittest.TestCase):
         for flag in (1, 2, 4, 8):
             with self.subTest(flag=flag):
                 self.check_decline(_testinternalcapi.jit_prefix_try(
-                    f.__code__, 3, 4, None, 1, flag), 0 if flag == 4 else 1)
+                    f.__code__, 3, 4, None, 1, flag), 1 if flag == 4 else 2)
         # Heap-owned compact integers are read without transferring owners.
         result = _testinternalcapi.jit_prefix_try(
             f.__code__, int("1000"), int("1001"))
@@ -1626,6 +1637,8 @@ class JitPrefixTest(unittest.TestCase):
                 sys.monitoring.set_local_events(tool, f.__code__, 0)
                 sys.monitoring.free_tool_id(tool)
             self.assertEqual(events, list(range(1, len(f.__code__.co_code)//8)))
+            # Restore before the RX owner can ever be retired.
+            self.assertNotIn("BINARY_OP_NATIVE", handlers(f))
             # Retained monitoring storage intentionally keeps this code out.
             self.assertFalse(self.info(f)["active"])
             self.assertTrue(self.info(f)["success_seen"])
@@ -1647,64 +1660,76 @@ class JitPrefixTest(unittest.TestCase):
         self.assertIn("f", seen)
         self.assertEqual(self.info(f)["eligible_entries"], 0)
         gen = self.fresh(self.source.replace("return", "yield"))
-        self.assertEqual(_testinternalcapi.jit_prefix_admission(gen.__code__),
-                         {"state": 4, "may_enter": 0})
         self.assertFalse(self.info(gen)["plan_eligible"])
         self.assertEqual(list(gen(3, 4)), [self.oracle(3, 4)])
 
     def test_malformed_words_and_metadata(self):
         f = self.fresh()
-        self.assertEqual(_testinternalcapi.jit_prefix_admission(f.__code__),
-                         {"state": 0, "may_enter": 1})
         original = [(dis._all_opmap[handler], *fields)
                     for handler, *fields in get_ir(f.__code__)]
         self.assertTrue(self.info(f)["plan_eligible"])
-        self.assertEqual(_testinternalcapi.jit_prefix_admission(f.__code__),
-                         {"state": 1, "may_enter": 1})
+        # Read-only inspection cannot patch a site or count as automatic entry.
+        self.assertNotIn("BINARY_OP_NATIVE", [word[0] for word in get_ir(f.__code__, True)])
+        self.assertEqual(self.info(f)["eligible_entries"], 0)
         # The normal code constructor owns physical-slot/feedback validation.
         for replacement in ((65535, 0, 0, 0, 0),
+                            (127, *original[2][1:]),
                             (original[2][0], 4095, *original[2][2:]),
                             (*original[2][:4], 4095)):
             mutated = original[:]
             mutated[2] = replacement
             with self.assertRaises(ValueError):
                 f.__code__.replace(co_code=encode_words(*mutated))
+        # Marshal constructs code through shared validation, independently
+        # of the public .replace() field checker.
+        native_words = original[:]
+        native_words[2] = (127, *native_words[2][1:])
+        encoded = marshal.dumps(f.__code__)
+        self.assertEqual(encoded.count(f.__code__.co_code), 1)
+        forged = encoded.replace(f.__code__.co_code, encode_words(*native_words))
+        with self.assertRaises(ValueError):
+            marshal.loads(forged)
         # Ordinary binary operations may use shared feedback entry zero,
         # but this tier needs a private, validated semantic operand entry.
         zero_feedback = original[:]
         zero_feedback[2] = (*original[2][:4], 0)
         code = f.__code__.replace(co_code=encode_words(*zero_feedback))
         self.assertFalse(_testinternalcapi.jit_prefix_info(code)["plan_eligible"])
-        self.assertEqual(_testinternalcapi.jit_prefix_admission(code),
-                         {"state": 4, "may_enter": 0})
+        # A private entry must agree with the ADD head's semantic kind/arg.
+        fbindex = original[2][4]
+        entry = int.from_bytes(f.__code__.co_fbinit[4*fbindex:4*fbindex+4],
+                               sys.byteorder)
+        for bad in ((entry & 0xFFFFFF) | (1 << 24),
+                    (entry & 0xFF000000) | 1):
+            fbinit = bytearray(f.__code__.co_fbinit)
+            fbinit[4*fbindex:4*fbindex+4] = bad.to_bytes(4, sys.byteorder)
+            malformed = f.__code__.replace(co_fbinit=bytes(fbinit))
+            self.assertFalse(_testinternalcapi.jit_prefix_info(malformed)["plan_eligible"])
         guarded = self.fresh(
             "def f(i,j):\n try:\n  return 1.0/(((i+j)*(i+j+1)//2)+i+1)\n"
             " except ArithmeticError:\n  return None\n")
-        self.assertEqual(_testinternalcapi.jit_prefix_admission(guarded.__code__),
-                         {"state": 4, "may_enter": 0})
         self.assertFalse(self.info(guarded)["plan_eligible"])
         short = self.fresh("def f(i,j):\n return i\n")
         self.assertLess(len(short.__code__.co_code)//8, 5)
-        self.assertEqual(_testinternalcapi.jit_prefix_admission(short.__code__),
-                         {"state": 4, "may_enter": 0})
         empty = f.__code__.replace(co_code=b"", co_fbinit=b"")
-        self.assertEqual(_testinternalcapi.jit_prefix_admission(empty),
-                         {"state": 4, "may_enter": 0})
+        self.assertFalse(_testinternalcapi.jit_prefix_info(empty)["plan_eligible"])
         coro = self.fresh("async def f(i,j):\n return i+j\n")
         asyncgen = self.fresh("async def f(i,j):\n yield i+j\n")
         for excluded in (coro, asyncgen):
-            self.assertEqual(_testinternalcapi.jit_prefix_admission(excluded.__code__),
-                             {"state": 4, "may_enter": 0})
+            self.assertFalse(_testinternalcapi.jit_prefix_info(excluded.__code__)["plan_eligible"])
         for flag in (inspect.CO_GENERATOR, inspect.CO_COROUTINE,
                      inspect.CO_ASYNC_GENERATOR, inspect.CO_ITERABLE_COROUTINE):
             # Flag-only code is not executed: these immutable flags exclude
             # entry even if its word prefix otherwise has a scalar plan.
             flagged = f.__code__.replace(co_flags=f.__code__.co_flags | flag)
-            self.assertEqual(_testinternalcapi.jit_prefix_admission(flagged),
-                             {"state": 4, "may_enter": 0})
+            self.assertFalse(_testinternalcapi.jit_prefix_info(flagged)["plan_eligible"])
         local_store = self.fresh(
             "def f(i,j):\n i=i+j\n return 1.0/(((i+j)*(i+j+1)//2)+i+1)\n")
-        self.assertFalse(self.info(local_store)["plan_eligible"])
+        # A later independent block can be selected, but it cannot overwrite
+        # an owned local inside the native transaction.
+        state = self.info(local_store)
+        if state["plan_eligible"]:
+            self.assertGreater(state["first_word"], 1)
         self.assertEqual(f.__code__.co_code, encode_words(*original))
         if support.has_subprocess_support:
             # Runtime policy also applies when the interpreter was compiled

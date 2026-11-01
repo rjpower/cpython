@@ -1570,20 +1570,6 @@ get_feedback(PyObject *self, PyObject *args)
  * per word a tuple (handler, a, b, c, d) of the name of its handler and its
  * fields.  The executing copy of code that has never run is co_code's. */
 static PyObject *
-jit_prefix_admission(PyObject *self, PyObject *arg)
-{
-    if (!PyCode_Check(arg)) {
-        PyErr_SetString(PyExc_TypeError, "expected a code object");
-        return NULL;
-    }
-    int state, may_enter;
-    if (_PyJitPrefix_TestAdmission((PyCodeObject *)arg, &state, &may_enter) < 0) {
-        return NULL;
-    }
-    return Py_BuildValue("{s:i,s:i}", "state", state, "may_enter", may_enter);
-}
-
-static PyObject *
 jit_prefix_info(PyObject *self, PyObject *arg)
 {
     if (!PyCode_Check(arg)) {
@@ -1793,7 +1779,7 @@ jit_prefix_pressure(PyObject *self, PyObject *args)
     };
     _PyJitPrefixPlan plan = {
         .version = _PY_JIT_PREFIX_PLAN_VERSION,
-        .first_word = 1, .continuation_word = 17,
+        .first_word = 2, .continuation_word = 18,
         .nslots = 4, .nlocalsplus = 2,
         .ninputs = 2, .nwritable = 2, .noutputs = 2,
         .nops = 16, .nvalues = 18, .arithmetic_ops = 16,
@@ -1878,9 +1864,30 @@ jit_prefix_try(PyObject *self, PyObject *args)
             frame->base[i] = PyStackRef_FromPyObjectNew(arguments[i]);
         }
     }
+    _PyJitPrefixPlan candidate;
+    const _PyJitPrefixPlan *view;
+    int has_plan = _PyJitPrefix_Probe(code, exec, &candidate, &view);
+    int first = has_plan ? (int)view->first_word : 2;
+    if (exec->nwords <= (uint32_t)first) {
+        PyMem_Free(before);
+        Py_DECREF(object);
+        PyErr_SetString(PyExc_ValueError, "fixture needs an interior head");
+        return NULL;
+    }
+    /* Reproduce the existing literal's home, not a synthetic operand stack.
+       The direct transaction fixture uses the same head2 shape as its code. */
+    if (first == 2 && code->co_nlocalsplus == 2 && nslots > 2 &&
+        _PyCode_InstrHandler(code, 1) == LOAD_CONST_INLINE_FLOAT)
+    {
+        int index = _PyCode_InstrOparg(code, 1);
+        PyObject *literal = PyTuple_GET_ITEM(code->co_consts, index);
+        frame->base[2] = PyStackRef_FromDoubleNotNaN(PyFloat_AS_DOUBLE(literal));
+    }
     if (flags & 8) { PyStackRef_CLEAR(frame->base[0]); }
-    if (occupied != Py_None && code->co_nlocalsplus < nslots) {
-        frame->base[code->co_nlocalsplus] = PyStackRef_FromPyObjectNew(occupied);
+    int occupied_home = has_plan ? view->writable_homes[0] : code->co_nlocalsplus;
+    if (occupied != Py_None && occupied_home < nslots) {
+        PyStackRef_CLEAR(frame->base[occupied_home]);
+        frame->base[occupied_home] = PyStackRef_FromPyObjectNew(occupied);
     }
     memcpy(before, frame->base, nslots * sizeof(*before));
     Py_ssize_t left_refs = Py_REFCNT(left), right_refs = Py_REFCNT(right);
@@ -1896,8 +1903,8 @@ jit_prefix_try(PyObject *self, PyObject *args)
     uintptr_t test_bit = (uintptr_t)1 << (_PY_EVAL_EVENTS_BITS - 1);
     uintptr_t old_breaker = _Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker);
     if (flags & 2) { _Py_set_eval_breaker_bit(tstate, test_bit); }
-    frame->instr_ptr = exec->words;
-    _PyIRWord *next = exec->words + ((flags & 4) ? 0 : 1);
+    frame->instr_ptr = exec->words + first;
+    _PyIRWord *next = exec->words + ((flags & 4) ? first - 1 : first);
     _PyInterpreterFrame *previous = tstate->current_frame;
     frame->previous = previous;
     tstate->current_frame = frame;
@@ -3952,7 +3959,6 @@ gc_verify_with_pymem_array(PyObject *self, PyObject *factory)
 }
 
 static PyMethodDef module_functions[] = {
-    {"jit_prefix_admission", jit_prefix_admission, METH_O},
     {"jit_prefix_info", jit_prefix_info, METH_O},
     {"jit_prefix_run", jit_prefix_run, METH_VARARGS},
     {"jit_prefix_try", jit_prefix_try, METH_VARARGS},

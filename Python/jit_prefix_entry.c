@@ -34,14 +34,16 @@ _PyJitPrefix_HasMonitoring(PyCodeObject *code)
     !defined(Py_STATS)
 
 static int
-initial_frame(PyThreadState *tstate, _PyInterpreterFrame *frame,
+block_frame(PyThreadState *tstate, _PyInterpreterFrame *frame,
               PyCodeObject *code, _PyCodeExec *exec, _PyIRWord *next_instr)
 {
-    if (exec == NULL || exec == &_PyIR_InitCleanupExec || exec->nwords < 2 ||
+    if (exec == NULL || exec == &_PyIR_InitCleanupExec ||
         code->_co_exec != exec || frame->ir_words != exec->words ||
-        next_instr != exec->words + 1 || frame->instr_ptr != exec->words ||
+        exec->prefix_plan == NULL ||
+        next_instr != exec->words + exec->prefix_plan->first_word ||
+        frame->instr_ptr != next_instr ||
         tstate->current_frame != frame || frame->base == NULL ||
-        IR_HANDLER(exec->words[0]) != RESUME)
+        IR_HANDLER(*next_instr) != BINARY_OP_NATIVE)
     {
         return 0;
     }
@@ -131,7 +133,7 @@ _PyJitPrefix_TryEntry(PyThreadState *tstate, _PyInterpreterFrame *frame,
     !defined(Py_STATS)
     PyCodeObject *code = _PyFrame_GetCode(frame);
     _PyCodeExec *exec = code->_co_exec;
-    if (!initial_frame(tstate, frame, code, exec, next_instr)) {
+    if (!block_frame(tstate, frame, code, exec, next_instr)) {
         return decline(exec);
     }
     _PyJitPrefixPlan candidate;
@@ -151,7 +153,7 @@ _PyJitPrefix_TryEntry(PyThreadState *tstate, _PyInterpreterFrame *frame,
     }
     /* Keep cold activation and execution separated by the same admission
        boundary, including a fresh read of all scalar inputs. */
-    if (!initial_frame(tstate, frame, code, exec, next_instr) ||
+    if (!block_frame(tstate, frame, code, exec, next_instr) ||
         !observers_allow_entry(tstate, frame, code) ||
         !read_inputs(frame, active, inputs))
     {

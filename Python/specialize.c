@@ -2684,6 +2684,11 @@ _Py_Specialize_BinaryOp(_PyStackRef lhs_st, _PyStackRef rhs_st, _PyInstr *instr,
     }
     Py_XDECREF(lhs);
     Py_XDECREF(rhs);
+    PyThreadState *tstate = _PyThreadState_GET();
+    _PyInterpreterFrame *frame = tstate->current_frame;
+    if (frame != NULL && frame->instr_ptr == instr) {
+        _PyJitPrefix_Consider(tstate, frame, instr);
+    }
 }
 
 

@@ -19,6 +19,7 @@ _specializations = frozendict(
             "TO_BOOL_STR",
     ),
     BINARY_OP=(
+            "BINARY_OP_NATIVE",
             "BINARY_OP_MULTIPLY_INT",
             "BINARY_OP_ADD_INT",
             "BINARY_OP_SUBTRACT_INT",
@@ -169,6 +170,7 @@ _specialized_opmap = frozendict(
     BINARY_OP_LSHIFT_INT=135,
     BINARY_OP_MULTIPLY_FLOAT=136,
     BINARY_OP_MULTIPLY_INT=137,
+    BINARY_OP_NATIVE=127,
     BINARY_OP_OR_INT=138,
     BINARY_OP_REMAINDER_INT=139,
     BINARY_OP_RSHIFT_INT=140,

@@ -1569,6 +1569,14 @@ def generate_handler(name: str, inst: Instruction, fmt: IRFormat,
         out.emit(f"IR_PREDICTED({name});\n")
         out.emit(f"_PyIRWord* const this_instr = next_instr - 1;\n")
         out.emit("(void)this_instr;\n")
+    if name == "BINARY_OP_NATIVE":
+        # Run before boxing or consuming any operand. Decline falls through
+        # the ordinary generated binary operation exactly once.
+        out.emit("_PyIRWord *block_next = _PyJitPrefix_TryEntry(tstate, frame, this_instr);\n")
+        out.emit("if (block_next != NULL) {\n")
+        out.emit("next_instr = block_next;\n")
+        out.emit("DISPATCH();\n")
+        out.emit("}\n")
     use_fb = fmt.fb != LOC_NONE and (
         uses_feedback(inst) or reads_fb_arg(inst, fmt, operation))
     if use_fb:

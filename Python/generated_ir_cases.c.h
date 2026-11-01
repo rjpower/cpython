@@ -2540,6 +2540,89 @@
             DISPATCH();
         }
 
+        TARGET(BINARY_OP_NATIVE) {
+            #if _Py_TAIL_CALL_INTERP
+            int opcode = BINARY_OP_NATIVE;
+            (void)(opcode);
+            _PyInterpreterFrame *frame = tstate->current_frame;
+            #endif
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(BINARY_OP_NATIVE);
+            _PyIRWord *block_next = _PyJitPrefix_TryEntry(tstate, frame, this_instr);
+            if (block_next != NULL) {
+                next_instr = block_next;
+                DISPATCH();
+            }
+            _PyFb_BINARY_OP *fb = (_PyFb_BINARY_OP *)IR_FB(IR_FIELD_D(this_instr));
+            int oparg = (int)((_PyFbHeader *)fb)->arg;
+            (void)oparg;
+            _PyStackRef lhs;
+            _PyStackRef rhs;
+            _PyStackRef res;
+            _PyStackRef l;
+            _PyStackRef r;
+            _PyStackRef value;
+            // _BINARY_OP
+            {
+                rhs = IR_SLOT(IR_FIELD_C(this_instr));
+                lhs = IR_SLOT(IR_FIELD_B(this_instr));
+                if (Py_UNLIKELY(PyStackRef_IsInline(lhs))) {
+                    lhs = PyStackRef_Box(lhs);
+                    if (PyStackRef_IsInline(lhs)) {
+                        JUMP_TO_LABEL(error);
+                    }
+                    BOX_STAT_INC(BINARY_OP_NATIVE);
+                    IR_KEEP_BOX(lhs, IR_FIELD_B(this_instr));
+                }
+                else {
+                    lhs = IR_BORROW_KNOWN(lhs, IR_FIELD_B(this_instr));
+                }
+                if (Py_UNLIKELY(PyStackRef_IsInline(rhs))) {
+                    rhs = PyStackRef_Box(rhs);
+                    if (PyStackRef_IsInline(rhs)) {
+                        IR_DROP_BORROW(lhs, IR_FIELD_B(this_instr));
+                        JUMP_TO_LABEL(error);
+                    }
+                    BOX_STAT_INC(BINARY_OP_NATIVE);
+                    IR_KEEP_BOX(rhs, IR_FIELD_C(this_instr));
+                }
+                else {
+                    rhs = IR_BORROW_KNOWN(rhs, IR_FIELD_C(this_instr));
+                }
+                PyObject *lhs_o = PyStackRef_AsPyObjectBorrow(lhs);
+                PyObject *rhs_o = PyStackRef_AsPyObjectBorrow(rhs);
+                assert(_PyEval_BinaryOps[oparg]);
+                PyObject *res_o = _PyEval_BinaryOps[oparg](lhs_o, rhs_o);
+                if (res_o == NULL) {
+                    IR_DROP_BORROW(lhs, IR_FIELD_B(this_instr));
+                    IR_DROP_BORROW(rhs, IR_FIELD_C(this_instr));
+                    JUMP_TO_LABEL(error);
+                }
+                res = PyStackRef_FromPyObjectSteal(res_o);
+                l = lhs;
+                r = rhs;
+                IR_CONSUME_INPUT(IR_FIELD_B(this_instr));
+                IR_CONSUME_INPUT(IR_FIELD_C(this_instr));
+            }
+            // _POP_TOP
+            {
+                value = r;
+                IR_STORE_TEMP_DST(IR_FIELD_A(this_instr), res);
+                _PyStackRef_XCLOSE_POINTER(value);
+            }
+            // _POP_TOP
+            {
+                value = l;
+                IR_STORE_TEMP_DST(IR_FIELD_A(this_instr), res);
+                _PyStackRef_XCLOSE_POINTER(value);
+            }
+            IR_STORE_DST(IR_FIELD_A(this_instr), res);
+            DISPATCH();
+        }
+
         TARGET(BINARY_OP_OR) {
             #if _Py_TAIL_CALL_INTERP
             int opcode = BINARY_OP_OR;
@@ -3405,16 +3488,6 @@
                 IR_SKIP_RESUME();
                 DTRACE_FUNCTION_ENTRY();
                 LLTRACE_RESUME_FRAME();
-                _PyCodeExec *prefix_exec = _PyFrame_GetCode(frame)->_co_exec;
-                if (_PyJitPrefix_MayEnter(prefix_exec, next_instr)) {
-                    _PyIRWord *prefix_next = _PyJitPrefix_TryEntry(tstate, frame, next_instr);
-                    if (prefix_next != NULL) {
-                        next_instr = prefix_next;
-                    }
-                }
-                else {
-                    _PyJitPrefix_FilteredEntry(prefix_exec);
-                }
             }
             DISPATCH();
         }
@@ -5066,16 +5139,6 @@
                 IR_SKIP_RESUME();
                 DTRACE_FUNCTION_ENTRY();
                 LLTRACE_RESUME_FRAME();
-                _PyCodeExec *prefix_exec = _PyFrame_GetCode(frame)->_co_exec;
-                if (_PyJitPrefix_MayEnter(prefix_exec, next_instr)) {
-                    _PyIRWord *prefix_next = _PyJitPrefix_TryEntry(tstate, frame, next_instr);
-                    if (prefix_next != NULL) {
-                        next_instr = prefix_next;
-                    }
-                }
-                else {
-                    _PyJitPrefix_FilteredEntry(prefix_exec);
-                }
             }
             DISPATCH();
         }
@@ -5232,16 +5295,6 @@
                 IR_SKIP_RESUME();
                 DTRACE_FUNCTION_ENTRY();
                 LLTRACE_RESUME_FRAME();
-                _PyCodeExec *prefix_exec = _PyFrame_GetCode(frame)->_co_exec;
-                if (_PyJitPrefix_MayEnter(prefix_exec, next_instr)) {
-                    _PyIRWord *prefix_next = _PyJitPrefix_TryEntry(tstate, frame, next_instr);
-                    if (prefix_next != NULL) {
-                        next_instr = prefix_next;
-                    }
-                }
-                else {
-                    _PyJitPrefix_FilteredEntry(prefix_exec);
-                }
             }
             DISPATCH();
         }
@@ -5370,16 +5423,6 @@
                 IR_SKIP_RESUME();
                 DTRACE_FUNCTION_ENTRY();
                 LLTRACE_RESUME_FRAME();
-                _PyCodeExec *prefix_exec = _PyFrame_GetCode(frame)->_co_exec;
-                if (_PyJitPrefix_MayEnter(prefix_exec, next_instr)) {
-                    _PyIRWord *prefix_next = _PyJitPrefix_TryEntry(tstate, frame, next_instr);
-                    if (prefix_next != NULL) {
-                        next_instr = prefix_next;
-                    }
-                }
-                else {
-                    _PyJitPrefix_FilteredEntry(prefix_exec);
-                }
             }
             DISPATCH();
         }
@@ -5988,16 +6031,6 @@
                 IR_SKIP_RESUME();
                 DTRACE_FUNCTION_ENTRY();
                 LLTRACE_RESUME_FRAME();
-                _PyCodeExec *prefix_exec = _PyFrame_GetCode(frame)->_co_exec;
-                if (_PyJitPrefix_MayEnter(prefix_exec, next_instr)) {
-                    _PyIRWord *prefix_next = _PyJitPrefix_TryEntry(tstate, frame, next_instr);
-                    if (prefix_next != NULL) {
-                        next_instr = prefix_next;
-                    }
-                }
-                else {
-                    _PyJitPrefix_FilteredEntry(prefix_exec);
-                }
             }
             DISPATCH();
         }
@@ -6641,16 +6674,6 @@
                 IR_SKIP_RESUME();
                 DTRACE_FUNCTION_ENTRY();
                 LLTRACE_RESUME_FRAME();
-                _PyCodeExec *prefix_exec = _PyFrame_GetCode(frame)->_co_exec;
-                if (_PyJitPrefix_MayEnter(prefix_exec, next_instr)) {
-                    _PyIRWord *prefix_next = _PyJitPrefix_TryEntry(tstate, frame, next_instr);
-                    if (prefix_next != NULL) {
-                        next_instr = prefix_next;
-                    }
-                }
-                else {
-                    _PyJitPrefix_FilteredEntry(prefix_exec);
-                }
             }
             DISPATCH();
         }
@@ -6845,16 +6868,6 @@
                 IR_SKIP_RESUME();
                 DTRACE_FUNCTION_ENTRY();
                 LLTRACE_RESUME_FRAME();
-                _PyCodeExec *prefix_exec = _PyFrame_GetCode(frame)->_co_exec;
-                if (_PyJitPrefix_MayEnter(prefix_exec, next_instr)) {
-                    _PyIRWord *prefix_next = _PyJitPrefix_TryEntry(tstate, frame, next_instr);
-                    if (prefix_next != NULL) {
-                        next_instr = prefix_next;
-                    }
-                }
-                else {
-                    _PyJitPrefix_FilteredEntry(prefix_exec);
-                }
             }
             DISPATCH();
         }
@@ -7737,16 +7750,6 @@
                 IR_SKIP_RESUME();
                 DTRACE_FUNCTION_ENTRY();
                 LLTRACE_RESUME_FRAME();
-                _PyCodeExec *prefix_exec = _PyFrame_GetCode(frame)->_co_exec;
-                if (_PyJitPrefix_MayEnter(prefix_exec, next_instr)) {
-                    _PyIRWord *prefix_next = _PyJitPrefix_TryEntry(tstate, frame, next_instr);
-                    if (prefix_next != NULL) {
-                        next_instr = prefix_next;
-                    }
-                }
-                else {
-                    _PyJitPrefix_FilteredEntry(prefix_exec);
-                }
             }
             DISPATCH();
         }
@@ -7849,16 +7852,6 @@
                 IR_SKIP_RESUME();
                 DTRACE_FUNCTION_ENTRY();
                 LLTRACE_RESUME_FRAME();
-                _PyCodeExec *prefix_exec = _PyFrame_GetCode(frame)->_co_exec;
-                if (_PyJitPrefix_MayEnter(prefix_exec, next_instr)) {
-                    _PyIRWord *prefix_next = _PyJitPrefix_TryEntry(tstate, frame, next_instr);
-                    if (prefix_next != NULL) {
-                        next_instr = prefix_next;
-                    }
-                }
-                else {
-                    _PyJitPrefix_FilteredEntry(prefix_exec);
-                }
             }
             DISPATCH();
         }
@@ -9754,16 +9747,6 @@
                 IR_SKIP_RESUME();
                 DTRACE_FUNCTION_ENTRY();
                 LLTRACE_RESUME_FRAME();
-                _PyCodeExec *prefix_exec = _PyFrame_GetCode(frame)->_co_exec;
-                if (_PyJitPrefix_MayEnter(prefix_exec, next_instr)) {
-                    _PyIRWord *prefix_next = _PyJitPrefix_TryEntry(tstate, frame, next_instr);
-                    if (prefix_next != NULL) {
-                        next_instr = prefix_next;
-                    }
-                }
-                else {
-                    _PyJitPrefix_FilteredEntry(prefix_exec);
-                }
             }
             DISPATCH();
         }
@@ -12608,16 +12591,6 @@
                 IR_SKIP_RESUME();
                 DTRACE_FUNCTION_ENTRY();
                 LLTRACE_RESUME_FRAME();
-                _PyCodeExec *prefix_exec = _PyFrame_GetCode(frame)->_co_exec;
-                if (_PyJitPrefix_MayEnter(prefix_exec, next_instr)) {
-                    _PyIRWord *prefix_next = _PyJitPrefix_TryEntry(tstate, frame, next_instr);
-                    if (prefix_next != NULL) {
-                        next_instr = prefix_next;
-                    }
-                }
-                else {
-                    _PyJitPrefix_FilteredEntry(prefix_exec);
-                }
             }
             DISPATCH();
         }
@@ -13265,16 +13238,6 @@
                 IR_SKIP_RESUME();
                 DTRACE_FUNCTION_ENTRY();
                 LLTRACE_RESUME_FRAME();
-                _PyCodeExec *prefix_exec = _PyFrame_GetCode(frame)->_co_exec;
-                if (_PyJitPrefix_MayEnter(prefix_exec, next_instr)) {
-                    _PyIRWord *prefix_next = _PyJitPrefix_TryEntry(tstate, frame, next_instr);
-                    if (prefix_next != NULL) {
-                        next_instr = prefix_next;
-                    }
-                }
-                else {
-                    _PyJitPrefix_FilteredEntry(prefix_exec);
-                }
             }
             DISPATCH();
         }
@@ -16712,16 +16675,6 @@
                 IR_SKIP_RESUME();
                 DTRACE_FUNCTION_ENTRY();
                 LLTRACE_RESUME_FRAME();
-                _PyCodeExec *prefix_exec = _PyFrame_GetCode(frame)->_co_exec;
-                if (_PyJitPrefix_MayEnter(prefix_exec, next_instr)) {
-                    _PyIRWord *prefix_next = _PyJitPrefix_TryEntry(tstate, frame, next_instr);
-                    if (prefix_next != NULL) {
-                        next_instr = prefix_next;
-                    }
-                }
-                else {
-                    _PyJitPrefix_FilteredEntry(prefix_exec);
-                }
             }
             DISPATCH();
         }
@@ -19137,16 +19090,6 @@ JUMP_TO_LABEL(error);
                 #if _Py_TAIL_CALL_INTERP
                 int opcode;
                 #endif
-                _PyCodeExec *prefix_exec = _PyFrame_GetCode(frame)->_co_exec;
-                if (_PyJitPrefix_MayEnter(prefix_exec, next_instr)) {
-                    _PyIRWord *prefix_next = _PyJitPrefix_TryEntry(tstate, frame, next_instr);
-                    if (prefix_next != NULL) {
-                        next_instr = prefix_next;
-                    }
-                }
-                else {
-                    _PyJitPrefix_FilteredEntry(prefix_exec);
-                }
                 DISPATCH();
             }}
 

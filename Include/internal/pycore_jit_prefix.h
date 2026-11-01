@@ -16,7 +16,7 @@ extern "C" {
 #define _PY_JIT_PREFIX_MAX_INPUTS 2
 #define _PY_JIT_PREFIX_MAX_OUTPUTS 2
 #define _PY_JIT_PREFIX_THRESHOLD 64
-#define _PY_JIT_PREFIX_PLAN_VERSION 1
+#define _PY_JIT_PREFIX_PLAN_VERSION 2
 
 enum {
     _PY_JIT_PREFIX_INT32 = 1,
@@ -94,13 +94,14 @@ PyAPI_FUNC(void) _PyJitPrefix_FreePlan(_PyJitPrefixPlan *plan);
 PyAPI_FUNC(int) _PyJitPrefix_GetNativeInfo(const _PyJitPrefixPlan *plan,
     _PyJitPrefixNativeInfo *info);
 
-/* No allocation or Python error manipulation. A view points to candidate or
+/* Pure lowest-site discovery; never patches, owns or increments a site.
+ * No allocation or Python error manipulation. A view points to candidate or
  * exec-owned immutable storage; never retain the caller's candidate. */
 PyAPI_FUNC(int) _PyJitPrefix_Probe(PyCodeObject *co, _PyCodeExec *exec,
     _PyJitPrefixPlan *candidate, const _PyJitPrefixPlan **view);
 
-/* Call only after all live-entry guards pass. Count eligible calls, and copy
- * the plan into owned storage at the threshold. No Python exception is set. */
+/* Call only at the owned selected head after all live-entry guards pass.
+ * Count eligible calls and compile the candidate at the threshold. */
 PyAPI_FUNC(int) _PyJitPrefix_NoteEligible(PyCodeObject *co, _PyCodeExec *exec,
     const _PyJitPrefixPlan *view, const _PyJitPrefixPlan **active);
 
@@ -124,7 +125,8 @@ PyAPI_FUNC(void) _PyJitPrefix_GetStats(const _PyCodeExec *exec,
     int *active, int *success_seen, int *counters_available);
 
 struct _PyInterpreterFrame;
-/* NULL declines without changing the caller's PC. A continuation is returned
+/* Entry is the selected interior head, with original homes and instr_ptr.
+ * NULL declines without changing the caller's PC. A continuation is returned
  * only after the frame-home transaction has committed successfully. */
 PyAPI_FUNC(_PyIRWord *) _PyJitPrefix_TryEntry(PyThreadState *tstate,
     struct _PyInterpreterFrame *frame, _PyIRWord *next_instr);

@@ -1,4 +1,4 @@
-/* Bounded scalar plans for the first, transactional prefix contract stage. */
+/* Bounded transactional prefixes with scalar-only native owners. */
 #include "Python.h"
 
 #include "pycore_code.h"
@@ -7,6 +7,356 @@
 #include "pycore_jit_prefix.h"
 #include "pycore_long.h"
 #include "pycore_pystate.h"
+#include "jit_x86.h"
+
+#if defined(__linux__) && defined(__x86_64__)
+#  include <sys/mman.h>
+#  include <unistd.h>
+#endif
+
+typedef int (*PrefixEntry)(const int32_t *, int32_t *);
+
+typedef struct {
+    /* First-member conversion keeps public Plan views scalar-only. */
+    _PyJitPrefixPlan plan;
+    void *mapping;
+    size_t mapping_size;
+    size_t code_size;
+    PrefixEntry entry;
+    unsigned int spills;
+} PrefixOwner;
+
+typedef struct {
+    jit_buf *code;
+    const _PyJitPrefixPlan *plan;
+    int locations[_PY_JIT_PREFIX_MAX_VALUES];
+    int values[6];
+    int last[_PY_JIT_PREFIX_MAX_VALUES];
+    uint32_t spilled;
+    int position;
+    unsigned int spills;
+} PrefixEmitter;
+
+static const jit_reg prefix_registers[6] = {
+    X86_RCX, X86_RDX, X86_R8, X86_R9, X86_R10, X86_R11,
+};
+
+/* Validate every index before emitter tables or initialized values are read. */
+static int
+validate_plan(const _PyJitPrefixPlan *p)
+{
+    if (p == NULL || p->version != _PY_JIT_PREFIX_PLAN_VERSION
+        || p->ninputs == 0 || p->ninputs > 2 || p->nvalues < 2
+        || p->nvalues > _PY_JIT_PREFIX_MAX_VALUES || p->nops == 0
+        || p->nops > _PY_JIT_PREFIX_MAX_WORDS || p->noutputs == 0
+        || p->noutputs > 2 || p->nwritable > _PY_JIT_PREFIX_MAX_WORDS
+        || p->arithmetic_ops < 3 || p->arithmetic_ops > _PY_JIT_PREFIX_MAX_WORDS
+        || p->first_word >= p->continuation_word
+        || p->continuation_word - p->first_word > _PY_JIT_PREFIX_MAX_WORDS
+        || p->nlocalsplus > p->nslots)
+    {
+        return 0;
+    }
+    uint32_t initialized = (1U << p->ninputs) - 1;
+    uint32_t constants = 0;
+    int32_t literals[_PY_JIT_PREFIX_MAX_VALUES] = {0};
+    for (int i = 0; i < p->ninputs; i++) {
+        if (p->input_homes[i] >= p->nlocalsplus) { return 0; }
+        for (int j = 0; j < i; j++) {
+            if (p->input_homes[i] == p->input_homes[j]) { return 0; }
+        }
+    }
+    for (int i = 0; i < p->nwritable; i++) {
+        if (p->writable_homes[i] < p->nlocalsplus || p->writable_homes[i] >= p->nslots) {
+            return 0;
+        }
+        for (int j = 0; j < i; j++) {
+            if (p->writable_homes[i] == p->writable_homes[j]) { return 0; }
+        }
+    }
+    for (int i = 0; i < p->nops; i++) {
+        const _PyJitPrefixOp *op = &p->ops[i];
+        if (op->dst < 2 || op->dst >= p->nvalues || initialized & (1U << op->dst)) {
+            return 0;
+        }
+        if (op->kind == _PY_JIT_PREFIX_CONST_INT) {
+            literals[op->dst] = op->immediate;
+            constants |= 1U << op->dst;
+        }
+        else {
+            if (op->lhs >= p->nvalues || op->rhs >= p->nvalues
+                || !(initialized & (1U << op->lhs)) || !(initialized & (1U << op->rhs)))
+            {
+                return 0;
+            }
+            switch (op->kind) {
+                case _PY_JIT_PREFIX_ADD:
+                case _PY_JIT_PREFIX_SUBTRACT:
+                case _PY_JIT_PREFIX_MULTIPLY:
+                    break;
+                case _PY_JIT_PREFIX_FLOOR_TWO:
+                    if (!(constants & (1U << op->rhs)) || literals[op->rhs] != 2) {
+                        return 0;
+                    }
+                    break;
+                default:
+                    return 0;
+            }
+        }
+        initialized |= 1U << op->dst;
+    }
+    for (int i = 0; i < p->noutputs; i++) {
+        const _PyJitPrefixOutput *out = &p->outputs[i];
+        if (out->home < p->nlocalsplus || out->home >= p->nslots
+            || out->value >= p->nvalues
+            || (out->kind != _PY_JIT_PREFIX_INT32 && out->kind != _PY_JIT_PREFIX_FLOAT64))
+        {
+            return 0;
+        }
+        if (out->kind == _PY_JIT_PREFIX_INT32 && !(initialized & (1U << out->value))) {
+            return 0;
+        }
+        int writable = 0;
+        for (int j = 0; j < p->nwritable; j++) {
+            writable |= out->home == p->writable_homes[j];
+        }
+        if (!writable) { return 0; }
+        for (int j = 0; j < i; j++) {
+            if (out->home == p->outputs[j].home) { return 0; }
+        }
+        if (out->kind == _PY_JIT_PREFIX_FLOAT64
+            && (out->literal_bits & UINT64_C(0x7ff0000000000000)) == UINT64_C(0x7ff0000000000000)
+            && (out->literal_bits & UINT64_C(0x000fffffffffffff)) != 0)
+        {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int
+take_register(PrefixEmitter *e, unsigned int pinned)
+{
+    int choice = -1;
+    for (int i = 0; i < 6; i++) {
+        if (pinned & (1U << i)) { continue; }
+        if (e->values[i] < 0) { choice = i; break; }
+        if (choice < 0 || e->last[e->values[i]] > e->last[e->values[choice]]) {
+            choice = i;
+        }
+    }
+    if (choice < 0) { e->code->failed = 1; return 0; }
+    int value = e->values[choice];
+    if (value >= 0) {
+        if (e->last[value] >= e->position) {
+            jit_store32(e->code, X86_RSI, value * 4, prefix_registers[choice]);
+            e->spilled |= 1U << value;
+            e->spills++;
+        }
+        e->locations[value] = -1;
+    }
+    e->values[choice] = -1;
+    return choice;
+}
+
+static int
+value_register(PrefixEmitter *e, int value, unsigned int pinned)
+{
+    if (e->locations[value] >= 0) { return e->locations[value]; }
+    int reg = take_register(e, pinned);
+    if (e->spilled & (1U << value)) {
+        jit_load32(e->code, prefix_registers[reg], X86_RSI, value * 4);
+    }
+    else if (value < e->plan->ninputs) {
+        jit_load32(e->code, prefix_registers[reg], X86_RDI, value * 4);
+    }
+    else {
+        e->code->failed = 1;
+    }
+    e->locations[value] = reg;
+    e->values[reg] = value;
+    return reg;
+}
+
+static int
+emit_prefix(const _PyJitPrefixPlan *p, jit_buf *b, unsigned int *spills)
+{
+    PrefixEmitter e = {.code = b, .plan = p};
+    for (int i = 0; i < _PY_JIT_PREFIX_MAX_VALUES; i++) {
+        e.locations[i] = e.last[i] = -1;
+    }
+    for (int i = 0; i < 6; i++) { e.values[i] = -1; }
+    for (int i = 0; i < p->nops; i++) {
+        const _PyJitPrefixOp *op = &p->ops[i];
+        if (op->kind != _PY_JIT_PREFIX_CONST_INT) {
+            e.last[op->lhs] = i;
+            e.last[op->rhs] = i;
+        }
+    }
+    for (int i = 0; i < p->noutputs; i++) {
+        if (p->outputs[i].kind == _PY_JIT_PREFIX_INT32) {
+            e.last[p->outputs[i].value] = p->nops;
+        }
+    }
+    /* ENDBR64 is harmless without CET and admits an indirect CET call. */
+    jit_byte(b, 0xF3); jit_byte(b, 0x0F); jit_byte(b, 0x1E); jit_byte(b, 0xFA);
+    int decline = jit_new_label(b);
+    for (int i = 0; i < p->nops; i++) {
+        const _PyJitPrefixOp *op = &p->ops[i];
+        e.position = i;
+        int dst;
+        if (op->kind == _PY_JIT_PREFIX_CONST_INT) {
+            dst = take_register(&e, 0);
+            jit_mov_imm32(b, prefix_registers[dst], (uint32_t)op->immediate);
+        }
+        else {
+            int lhs = value_register(&e, op->lhs, 0);
+            int rhs = -1;
+            unsigned int pinned = 1U << lhs;
+            if (op->kind != _PY_JIT_PREFIX_FLOOR_TWO) {
+                rhs = value_register(&e, op->rhs, pinned);
+                pinned |= 1U << rhs;
+            }
+            if (e.last[op->lhs] == i) { dst = lhs; }
+            else if ((op->kind == _PY_JIT_PREFIX_ADD || op->kind == _PY_JIT_PREFIX_MULTIPLY)
+                     && e.last[op->rhs] == i)
+            {
+                dst = rhs;
+            }
+            else {
+                dst = take_register(&e, pinned);
+            }
+            if (op->kind == _PY_JIT_PREFIX_FLOOR_TWO) {
+                jit_test32(b, prefix_registers[lhs], prefix_registers[lhs]);
+                jit_jcc(b, X86_S, decline);
+                if (dst != lhs) { jit_mov32(b, prefix_registers[dst], prefix_registers[lhs]); }
+                jit_shr32_imm(b, prefix_registers[dst], 1);
+            }
+            else {
+                int other = rhs;
+                if (dst == rhs && dst != lhs) { other = lhs; }
+                else if (dst != lhs) { jit_mov32(b, prefix_registers[dst], prefix_registers[lhs]); }
+                if (op->kind == _PY_JIT_PREFIX_ADD) {
+                    jit_add32(b, prefix_registers[dst], prefix_registers[other]);
+                }
+                else if (op->kind == _PY_JIT_PREFIX_SUBTRACT) {
+                    jit_sub32(b, prefix_registers[dst], prefix_registers[other]);
+                }
+                else {
+                    jit_imul32(b, prefix_registers[dst], prefix_registers[other]);
+                }
+                jit_jcc(b, X86_O, decline);
+            }
+            int old = e.values[dst];
+            if (old >= 0) { e.locations[old] = -1; }
+        }
+        e.values[dst] = op->dst;
+        e.locations[op->dst] = dst;
+        for (int r = 0; r < 6; r++) {
+            int value = e.values[r];
+            if (value >= 0 && e.last[value] <= i) {
+                e.locations[value] = -1;
+                e.values[r] = -1;
+            }
+        }
+    }
+    e.position = p->nops;
+    for (int i = 0; i < p->noutputs; i++) {
+        if (p->outputs[i].kind == _PY_JIT_PREFIX_INT32) {
+            int reg = value_register(&e, p->outputs[i].value, 0);
+            jit_store32(b, X86_RSI, (_PY_JIT_PREFIX_MAX_VALUES + i) * 4,
+                        prefix_registers[reg]);
+        }
+    }
+    jit_mov_imm32(b, X86_RAX, 1);
+    jit_ret(b);
+    jit_bind(b, decline);
+    jit_mov_imm32(b, X86_RAX, 0);
+    jit_ret(b);
+    *spills = e.spills;
+    return jit_resolve(b);
+}
+
+_PyJitPrefixPlan *
+_PyJitPrefix_CompilePlan(const _PyJitPrefixPlan *plan, int fault_stage)
+{
+#if defined(__linux__) && defined(__x86_64__)
+    if (!validate_plan(plan) || fault_stage < 0 || fault_stage > _PY_JIT_PREFIX_FAULT_CAPACITY
+        || fault_stage == _PY_JIT_PREFIX_FAULT_OWNER)
+    {
+        return NULL;
+    }
+    PrefixOwner *owner = malloc(sizeof(*owner));
+    if (owner == NULL) { return NULL; }
+    *owner = (PrefixOwner){.plan = *plan};
+    uint8_t bytes[4096];
+    int labels[4];
+    jit_fixup fixups[32];
+    jit_buf code = {.code = bytes, .capacity = sizeof(bytes),
+                    .labels = labels, .labels_capacity = Py_ARRAY_LENGTH(labels),
+                    .fixups = fixups, .fixups_capacity = Py_ARRAY_LENGTH(fixups)};
+    if (fault_stage == _PY_JIT_PREFIX_FAULT_CAPACITY) { code.capacity = 1; }
+    if (emit_prefix(plan, &code, &owner->spills) < 0) { goto fail; }
+    long page = sysconf(_SC_PAGESIZE);
+    if (page <= 0 || (size_t)code.size > SIZE_MAX - ((size_t)page - 1)) { goto fail; }
+    owner->mapping_size = ((size_t)code.size + (size_t)page - 1) / (size_t)page * (size_t)page;
+    if (fault_stage == _PY_JIT_PREFIX_FAULT_MAP) { goto fail; }
+    void *mapping = mmap(NULL, owner->mapping_size, PROT_READ | PROT_WRITE,
+                         MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (mapping == MAP_FAILED) { goto fail; }
+    /* NULL denotes no owned mapping and is not a callable entry address. */
+    if (mapping == NULL) {
+        int result = munmap(mapping, owner->mapping_size);
+        assert(result == 0);
+        (void)result;
+        goto fail;
+    }
+    owner->mapping = mapping;
+    memcpy(mapping, bytes, code.size);
+    if (fault_stage == _PY_JIT_PREFIX_FAULT_PROTECT
+        || mprotect(mapping, owner->mapping_size, PROT_READ | PROT_EXEC) < 0)
+    {
+        goto fail;
+    }
+    owner->code_size = code.size;
+    owner->entry = (PrefixEntry)mapping;
+    return &owner->plan;
+fail:
+    _PyJitPrefix_FreePlan(&owner->plan);
+    return NULL;
+#else
+    (void)plan;
+    (void)fault_stage;
+    return NULL;
+#endif
+}
+
+void
+_PyJitPrefix_FreePlan(_PyJitPrefixPlan *plan)
+{
+    if (plan == NULL) { return; }
+    PrefixOwner *owner = (PrefixOwner *)plan;
+#if defined(__linux__) && defined(__x86_64__)
+    if (owner->mapping != NULL) {
+        int result = munmap(owner->mapping, owner->mapping_size);
+        assert(result == 0);
+        (void)result;
+    }
+#endif
+    free(owner);
+}
+
+int
+_PyJitPrefix_GetNativeInfo(const _PyJitPrefixPlan *plan, _PyJitPrefixNativeInfo *info)
+{
+    if (plan == NULL) { return 0; }
+    const PrefixOwner *owner = (const PrefixOwner *)plan;
+    if (owner->entry == NULL) { return 0; }
+    *info = (_PyJitPrefixNativeInfo){.address = (uintptr_t)owner->mapping,
+        .mapping_size = owner->mapping_size, .code_size = owner->code_size,
+        .owner_size = sizeof(*owner), .spills = owner->spills};
+    return 1;
+}
 
 enum {
     PREFIX_UNSEEN,
@@ -385,17 +735,12 @@ _PyJitPrefix_NoteEligible(PyCodeObject *co, _PyCodeExec *exec,
     if (exec->prefix_eligible < _PY_JIT_PREFIX_THRESHOLD) {
         return 0;
     }
-    /* Scalar-only storage deliberately bypasses replaceable Python allocator
-     * hooks. malloc failure does not create or clear a Python exception.
-     * Keep BUILDING and the publication check as the cold-owner boundary. */
+    /* Cold scalar-only ownership bypasses replaceable Python allocator hooks.
+     * CompilePlan preserves Python errors and publishes only an RX leaf. */
     set_prefix_state(exec, PREFIX_BUILDING);
-    _PyJitPrefixPlan *owned = NULL;
-    if (exec->prefix_fail_alloc) {
-        exec->prefix_fail_alloc = 0;
-    }
-    else {
-        owned = malloc(sizeof(*owned));
-    }
+    int fault = exec->prefix_fail_alloc;
+    exec->prefix_fail_alloc = 0;
+    _PyJitPrefixPlan *owned = _PyJitPrefix_CompilePlan(view, fault);
     if (owned == NULL) {
         if (prefix_state(exec) == PREFIX_BUILDING) {
             set_prefix_state(exec, PREFIX_RESOURCE_DISABLED);
@@ -403,10 +748,9 @@ _PyJitPrefix_NoteEligible(PyCodeObject *co, _PyCodeExec *exec,
         return 0;
     }
     if (co->_co_exec != exec || prefix_state(exec) != PREFIX_BUILDING) {
-        free(owned);
+        _PyJitPrefix_FreePlan(owned);
         return 0;
     }
-    *owned = *view;
     exec->prefix_plan = owned;
     set_prefix_state(exec, PREFIX_ACTIVE);
     *active = owned;
@@ -415,67 +759,16 @@ _PyJitPrefix_NoteEligible(PyCodeObject *co, _PyCodeExec *exec,
 
 int
 _PyJitPrefix_Run(const _PyJitPrefixPlan *p, const int32_t inputs[2],
-                 int32_t scratch[_PY_JIT_PREFIX_MAX_VALUES], _PyJitPrefixResult *out)
+                 int32_t scratch[_PY_JIT_PREFIX_SCRATCH_VALUES], _PyJitPrefixResult *out)
 {
-    if (p == NULL || p->version != _PY_JIT_PREFIX_PLAN_VERSION
-        || p->ninputs == 0 || p->ninputs > 2 || p->nvalues < 2
-        || p->nvalues > _PY_JIT_PREFIX_MAX_VALUES || p->nops > _PY_JIT_PREFIX_MAX_WORDS
-        || p->noutputs == 0 || p->noutputs > 2)
-    {
-        return 0;
-    }
-    uint32_t initialized = 0;
-    for (int i = 0; i < p->ninputs; i++) {
-        scratch[i] = inputs[i];
-        initialized |= 1U << i;
-    }
-    for (int i = 0; i < p->nops; i++) {
-        const _PyJitPrefixOp *op = &p->ops[i];
-        if (op->dst < 2 || op->dst >= p->nvalues || initialized & (1U << op->dst)) {
-            return 0;
-        }
-        int32_t result;
-        if (op->kind == _PY_JIT_PREFIX_CONST_INT) {
-            result = op->immediate;
-        }
-        else {
-            if (op->lhs >= p->nvalues || op->rhs >= p->nvalues
-                || !(initialized & (1U << op->lhs)) || !(initialized & (1U << op->rhs)))
-            {
-                return 0;
-            }
-            int32_t lhs = scratch[op->lhs], rhs = scratch[op->rhs];
-            switch (op->kind) {
-                case _PY_JIT_PREFIX_ADD:
-                    if (__builtin_add_overflow(lhs, rhs, &result)) { return 0; }
-                    break;
-                case _PY_JIT_PREFIX_SUBTRACT:
-                    if (__builtin_sub_overflow(lhs, rhs, &result)) { return 0; }
-                    break;
-                case _PY_JIT_PREFIX_MULTIPLY:
-                    if (__builtin_mul_overflow(lhs, rhs, &result)) { return 0; }
-                    break;
-                case _PY_JIT_PREFIX_FLOOR_TWO:
-                    if (lhs < 0 || rhs != 2) { return 0; }
-                    result = (int32_t)((uint32_t)lhs >> 1);
-                    break;
-                default:
-                    return 0;
-            }
-        }
-        scratch[op->dst] = result;
-        initialized |= 1U << op->dst;
-    }
+    if (p == NULL) { return 0; }
+    const PrefixOwner *owner = (const PrefixOwner *)p;
+    if (owner->entry == NULL || !owner->entry(inputs, scratch)) { return 0; }
     _PyJitPrefixResult result = {0};
     for (int i = 0; i < p->noutputs; i++) {
         const _PyJitPrefixOutput *output = &p->outputs[i];
-        if (output->value >= p->nvalues) { return 0; }
         if (output->kind == _PY_JIT_PREFIX_INT32) {
-            if (!(initialized & (1U << output->value))) { return 0; }
-            result.integers[i] = scratch[output->value];
-        }
-        else if (output->kind != _PY_JIT_PREFIX_FLOAT64) {
-            return 0;
+            result.integers[i] = scratch[_PY_JIT_PREFIX_MAX_VALUES + i];
         }
     }
     *out = result;
@@ -497,13 +790,15 @@ _PyJitPrefix_Clear(_PyCodeExec *exec)
     exec->prefix_plan = NULL;
     exec->prefix_state = PREFIX_RESOURCE_DISABLED;
     exec->prefix_fail_alloc = 0;
-    free(owned);
+    _PyJitPrefix_FreePlan(owned);
 }
 
 size_t
 _PyJitPrefix_SizeOf(const _PyCodeExec *exec)
 {
-    return exec->prefix_plan == NULL ? 0 : sizeof(_PyJitPrefixPlan);
+    if (exec->prefix_plan == NULL) { return 0; }
+    const PrefixOwner *owner = (const PrefixOwner *)exec->prefix_plan;
+    return sizeof(*owner) + owner->mapping_size;
 }
 
 void
@@ -549,14 +844,16 @@ _PyJitPrefix_GetStats(const _PyCodeExec *exec, uint64_t *successes, uint64_t *de
 }
 
 int
-_PyJitPrefix_FailNextAllocation(_PyCodeExec *exec)
+_PyJitPrefix_FailNextAllocation(_PyCodeExec *exec, int fault_stage)
 {
     if (exec == NULL || exec == &_PyIR_InitCleanupExec
         || prefix_state(exec) != PREFIX_ELIGIBLE || exec->prefix_fail_alloc
-        || exec->prefix_eligible >= _PY_JIT_PREFIX_THRESHOLD)
+        || exec->prefix_eligible >= _PY_JIT_PREFIX_THRESHOLD
+        || fault_stage < _PY_JIT_PREFIX_FAULT_OWNER
+        || fault_stage > _PY_JIT_PREFIX_FAULT_CAPACITY)
     {
         return 0;
     }
-    exec->prefix_fail_alloc = 1;
+    exec->prefix_fail_alloc = (uint8_t)fault_stage;
     return 1;
 }

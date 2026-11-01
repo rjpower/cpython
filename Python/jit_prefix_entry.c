@@ -157,7 +157,7 @@ _PyJitPrefix_TryEntry(PyThreadState *tstate, _PyInterpreterFrame *frame,
     {
         return decline(exec);
     }
-    int32_t scratch[_PY_JIT_PREFIX_MAX_VALUES];
+    int32_t scratch[_PY_JIT_PREFIX_SCRATCH_VALUES];
     _PyJitPrefixResult result;
     if (!_PyJitPrefix_Run(active, inputs, scratch, &result)) {
         return decline(exec);

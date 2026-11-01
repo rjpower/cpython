@@ -1,8 +1,6 @@
-/* A small x86-64 assembler, written for tier 0, which step 1 of
- * boil/design/06-architecture-v2.md removed.  Nothing includes it now; the
- * JIT of step 8 will.
+/* A small x86-64 assembler used by the bounded native prefix compiler.
  *
- * It encodes the few instructions that tier 0 emitted into a growable buffer:
+ * It encodes instructions into bounded caller-owned buffers:
  * moves, lea, integer arithmetic, shifts and compares, scalar double
  * arithmetic, conditional moves, conditional and indirect jumps, calls and
  * stack operations, with 8- and 32-bit displacements, 32-bit immediates and
@@ -17,6 +15,7 @@
 
 #include <stdint.h>
 #include <string.h>
+#include <limits.h>
 
 typedef enum {
     X86_RAX, X86_RCX, X86_RDX, X86_RBX, X86_RSP, X86_RBP, X86_RSI, X86_RDI,
@@ -46,40 +45,13 @@ typedef struct {
     jit_fixup *fixups;
     int nfixups;
     int fixups_capacity;
-    int failed;     // out of memory; the buffer is unusable
+    int failed;     // capacity or encoding failure; the buffer is unusable
 } jit_buf;
-
-static inline int
-jit_grow(void **array, int *capacity, int need, size_t item)
-{
-    if (need <= *capacity) {
-        return 0;
-    }
-    int capacity2 = *capacity ? *capacity : 64;
-    while (capacity2 < need) {
-        capacity2 *= 2;
-    }
-    void *array2 = PyMem_Realloc(*array, (size_t)capacity2 * item);
-    if (array2 == NULL) {
-        return -1;
-    }
-    *array = array2;
-    *capacity = capacity2;
-    return 0;
-}
-
-static inline void
-jit_free(jit_buf *b)
-{
-    PyMem_Free(b->code);
-    PyMem_Free(b->labels);
-    PyMem_Free(b->fixups);
-}
 
 static inline void
 jit_byte(jit_buf *b, int byte)
 {
-    if (jit_grow((void **)&b->code, &b->capacity, b->size + 1, 1) < 0) {
+    if (b->failed || b->size < 0 || b->size >= b->capacity) {
         b->failed = 1;
         return;
     }
@@ -104,7 +76,8 @@ jit_u64(jit_buf *b, uint64_t v)
 static inline void
 jit_align(jit_buf *b, int alignment)
 {
-    while (b->size % alignment) {
+    if (alignment <= 0) { b->failed = 1; return; }
+    while (!b->failed && b->size % alignment) {
         jit_byte(b, 0xCC);
     }
 }
@@ -114,11 +87,10 @@ jit_align(jit_buf *b, int alignment)
 static inline int
 jit_new_label(jit_buf *b)
 {
-    if (jit_grow((void **)&b->labels, &b->labels_capacity, b->nlabels + 1,
-                 sizeof(int)) < 0)
+    if (b->failed || b->nlabels < 0 || b->nlabels >= b->labels_capacity)
     {
         b->failed = 1;
-        return 0;
+        return -1;
     }
     b->labels[b->nlabels] = -1;
     return b->nlabels++;
@@ -127,6 +99,9 @@ jit_new_label(jit_buf *b)
 static inline void
 jit_bind(jit_buf *b, int label)
 {
+    if (label < 0 || label >= b->nlabels || b->labels[label] != -1) {
+        b->failed = 1;
+    }
     if (!b->failed) {
         b->labels[label] = b->size;
     }
@@ -137,8 +112,8 @@ jit_bind(jit_buf *b, int label)
 static inline void
 jit_rel32(jit_buf *b, int label)
 {
-    if (jit_grow((void **)&b->fixups, &b->fixups_capacity, b->nfixups + 1,
-                 sizeof(jit_fixup)) < 0)
+    if (b->failed || label < 0 || label >= b->nlabels || b->nfixups < 0
+        || b->nfixups >= b->fixups_capacity)
     {
         b->failed = 1;
         return;
@@ -156,11 +131,16 @@ jit_resolve(jit_buf *b)
     }
     for (int i = 0; i < b->nfixups; i++) {
         jit_fixup f = b->fixups[i];
-        int target = b->labels[f.label];
-        if (target < 0) {
+        if (f.label < 0 || f.label >= b->nlabels || f.at < 0 || f.at > b->size - 4) {
             return -1;
         }
-        int32_t disp = target - (f.at + 4);
+        int target = b->labels[f.label];
+        if (target < 0 || target > b->size) {
+            return -1;
+        }
+        int64_t wide = (int64_t)target - ((int64_t)f.at + 4);
+        if (wide < INT32_MIN || wide > INT32_MAX) { return -1; }
+        int32_t disp = (int32_t)wide;
         memcpy(b->code + f.at, &disp, sizeof(disp));
     }
     return 0;
@@ -238,6 +218,7 @@ jit_op_rip(jit_buf *b, int w, int opcode, int reg, int label)
 static inline void jit_load(jit_buf *b, jit_reg dst, jit_reg base, int32_t disp) { jit_op_mem(b, 1, 0x8B, dst, base, disp); }
 static inline void jit_store(jit_buf *b, jit_reg base, int32_t disp, jit_reg src) { jit_op_mem(b, 1, 0x89, src, base, disp); }
 static inline void jit_load32(jit_buf *b, jit_reg dst, jit_reg base, int32_t disp) { jit_op_mem(b, 0, 0x8B, dst, base, disp); }
+static inline void jit_store32(jit_buf *b, jit_reg base, int32_t disp, jit_reg src) { jit_op_mem(b, 0, 0x89, src, base, disp); }
 static inline void jit_load16(jit_buf *b, jit_reg dst, jit_reg base, int32_t disp) { jit_op_mem(b, 0, 0x0FB7, dst, base, disp); }
 static inline void jit_lea(jit_buf *b, jit_reg dst, jit_reg base, int32_t disp) { jit_op_mem(b, 1, 0x8D, dst, base, disp); }
 static inline void jit_cmp_mem(jit_buf *b, jit_reg reg, jit_reg base, int32_t disp) { jit_op_mem(b, 1, 0x3B, reg, base, disp); }
@@ -254,6 +235,8 @@ static inline void jit_and(jit_buf *b, jit_reg dst, jit_reg src) { jit_op_reg(b,
 static inline void jit_cmp(jit_buf *b, jit_reg a, jit_reg c) { jit_op_reg(b, 1, 0x39, c, a); }
 static inline void jit_cmp32(jit_buf *b, jit_reg a, jit_reg c) { jit_op_reg(b, 0, 0x39, c, a); }
 static inline void jit_test(jit_buf *b, jit_reg a, jit_reg c) { jit_op_reg(b, 1, 0x85, c, a); }
+static inline void jit_test32(jit_buf *b, jit_reg a, jit_reg c) { jit_op_reg(b, 0, 0x85, c, a); }
+static inline void jit_ret(jit_buf *b) { jit_byte(b, 0xC3); }
 static inline void jit_load_rip(jit_buf *b, jit_reg dst, int label) { jit_op_rip(b, 1, 0x8B, dst, label); }
 static inline void jit_cmp_rip(jit_buf *b, jit_reg reg, int label) { jit_op_rip(b, 1, 0x3B, reg, label); }
 static inline void jit_lea_rip(jit_buf *b, jit_reg dst, int label) { jit_op_rip(b, 1, 0x8D, dst, label); }
@@ -382,6 +365,15 @@ jit_shift_imm(jit_buf *b, int ext, jit_reg dst, int imm)
 
 static inline void jit_shl_imm(jit_buf *b, jit_reg dst, int imm) { jit_shift_imm(b, 4, dst, imm); }
 static inline void jit_shr_imm(jit_buf *b, jit_reg dst, int imm) { jit_shift_imm(b, 5, dst, imm); }
+
+static inline void
+jit_shr32_imm(jit_buf *b, jit_reg dst, int imm)
+{
+    jit_rex(b, 0, 0, 0, dst);
+    jit_byte(b, 0xC1);
+    jit_byte(b, 0xE8 | (dst & 7));
+    jit_byte(b, imm);
+}
 
 /* movsxd dst, dword [base + index * 1] */
 static inline void

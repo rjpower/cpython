@@ -4,7 +4,9 @@ assembler (Python/assemble.c) emits."""
 import dis
 import gc
 import io
+import json
 import operator
+import os
 import platform
 import sys
 import sysconfig
@@ -1352,6 +1354,17 @@ class JitPrefixTest(unittest.TestCase):
         self.assertEqual(result["ip"], 0)
         self.assertEqual(result["continuation"], continuation)
 
+    @staticmethod
+    def mapping(address):
+        with open("/proc/self/maps", encoding="ascii") as maps:
+            for line in maps:
+                extent, permissions, *_ = line.split()
+                start, end = (int(x, 16) for x in extent.split("-"))
+                if start <= address < end:
+                    return {"start": start, "end": end,
+                            "permissions": permissions, "raw": line.rstrip()}
+        return None
+
     def test_plan_and_scalar_oracle(self):
         f = self.fresh()
         state = self.info(f)
@@ -1374,6 +1387,34 @@ class JitPrefixTest(unittest.TestCase):
         # Direct scalar evaluation must not masquerade as automatic entry.
         self.assertFalse(self.info(f)["success_seen"])
         self.assertEqual(self.info(f)["eligible_entries"], 0)
+        # This deliberately has more live values than the six allocatable
+        # registers. The fixture uses the same compiler and native runner.
+        pairs = ((0, 1), (0, 1), (0, 1), (0, 0), (1, 1), (0, 2),
+                 (2, 3), (4, 5), (6, 7), (8, 9), (10, 11), (0, 12),
+                 (1, 13), (2, 14), (3, 15), (4, 16))
+        for i in range(-7, 8):
+            for j in range(-5, 6):
+                values = [i, j]
+                for k, (left, right) in enumerate(pairs):
+                    operation = (operator.sub if k == 1 else
+                                 operator.mul if k == 2 else operator.add)
+                    values.append(operation(values[left], values[right]))
+                result = _testinternalcapi.jit_prefix_pressure(i, j)
+                self.assertTrue(result["compiled"])
+                self.assertTrue(result["success"])
+                self.assertTrue(result["scratch_bounds"])
+                self.assertTrue(result["inputs_unchanged"])
+                self.assertEqual(result["values"], (values[17], values[5]))
+                self.assertGreater(result["native"]["spills"], 0)
+        self.assertEqual(_testinternalcapi.jit_prefix_pressure(
+            2**31-1, 1)["values"], None)
+        for malformed in (1, 2, 3):
+            self.assertFalse(_testinternalcapi.jit_prefix_pressure(
+                3, 2, 0, malformed)["compiled"])
+        pressure = result["native"].copy()
+        pressure["code"] = pressure["code"].hex()
+        pressure["mapping_lifetime"] = "freed before fixture returned"
+        print("JIT_PREFIX_PRESSURE_WITNESS " + json.dumps(pressure, sort_keys=True))
 
     def test_automatic_entry_and_argument_identity(self):
         f = self.fresh()
@@ -1388,6 +1429,20 @@ class JitPrefixTest(unittest.TestCase):
             self.assertGreater(state["successes"], 0)
         else:
             self.assertEqual(state["successes"], 0)
+        native = _testinternalcapi.jit_prefix_native_info(f.__code__)
+        self.assertEqual(native["code_size"], len(native["code"]))
+        self.assertGreater(native["code_size"], 0)
+        self.assertGreaterEqual(native["mapping_size"], native["code_size"])
+        mapping = self.mapping(native["address"])
+        self.assertIsNotNone(mapping)
+        self.assertIn("x", mapping["permissions"])
+        self.assertNotIn("w", mapping["permissions"])
+        self.assertLessEqual(native["address"] + native["mapping_size"], mapping["end"])
+        witness = native.copy()
+        witness["code"] = witness["code"].hex()
+        witness.update(pid=os.getpid(), mapping=mapping,
+                       success_seen=self.info(f)["success_seen"])
+        print("JIT_PREFIX_NATIVE_WITNESS " + json.dumps(witness, sort_keys=True))
 
     def test_renamed_and_one_input_prefix(self):
         f = self.fresh(self.source.replace("def f", "def renamed"), "renamed")
@@ -1633,21 +1688,32 @@ class JitPrefixTest(unittest.TestCase):
             assert_python_ok("-c", script, PYTHON_TAGGED_VALUES="0")
 
     def test_lifetime_and_cold_allocation_failure(self):
-        f = self.fresh()
-        self.assertTrue(_testinternalcapi.jit_prefix_fail_next_allocation(f.__code__))
-        for i in range(100):
-            self.assertEqual(f(i, 2), self.oracle(i, 2))
-        state = self.info(f)
-        self.assertFalse(state["active"])
-        self.assertFalse(state["success_seen"])
-        self.assertEqual(state["eligible_entries"], 64)
-        self.assertFalse(_testinternalcapi.jit_prefix_fail_next_allocation(f.__code__))
+        for stage in (1, 2, 3, 4):
+            f = self.fresh()
+            self.assertTrue(_testinternalcapi.jit_prefix_fail_next_allocation(
+                f.__code__, stage))
+            for i in range(100):
+                self.assertEqual(f(i, 2), self.oracle(i, 2))
+            state = self.info(f)
+            self.assertFalse(state["active"])
+            self.assertFalse(state["success_seen"])
+            self.assertEqual(state["eligible_entries"], 64)
+            self.assertIsNone(_testinternalcapi.jit_prefix_native_info(f.__code__))
+            self.assertFalse(_testinternalcapi.jit_prefix_fail_next_allocation(f.__code__))
+            self.assertFalse(_testinternalcapi.jit_prefix_pressure(3, 2, stage)["compiled"])
         healthy = self.fresh()
+        self.info(healthy)  # Include the executing copy before measuring ownership.
+        before = sys.getsizeof(healthy.__code__)
         self.activate(healthy)
+        native = _testinternalcapi.jit_prefix_native_info(healthy.__code__)
+        self.assertEqual(sys.getsizeof(healthy.__code__) - before,
+                         native["owner_size"] + native["mapping_size"])
+        self.assertIsNotNone(self.mapping(native["address"]))
         code_ref = weakref.ref(healthy.__code__)
         del healthy
         gc.collect()
         self.assertIsNone(code_ref())
+        self.assertIsNone(self.mapping(native["address"]))
 
 
 if __name__ == "__main__":

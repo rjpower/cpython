@@ -12,6 +12,7 @@ extern "C" {
 
 #define _PY_JIT_PREFIX_MAX_WORDS 16
 #define _PY_JIT_PREFIX_MAX_VALUES (2 + _PY_JIT_PREFIX_MAX_WORDS)
+#define _PY_JIT_PREFIX_SCRATCH_VALUES (_PY_JIT_PREFIX_MAX_VALUES + 2)
 #define _PY_JIT_PREFIX_MAX_INPUTS 2
 #define _PY_JIT_PREFIX_MAX_OUTPUTS 2
 #define _PY_JIT_PREFIX_THRESHOLD 64
@@ -69,6 +70,30 @@ typedef struct {
     int32_t integers[_PY_JIT_PREFIX_MAX_OUTPUTS];
 } _PyJitPrefixResult;
 
+enum {
+    _PY_JIT_PREFIX_FAULT_NONE,
+    _PY_JIT_PREFIX_FAULT_OWNER,
+    _PY_JIT_PREFIX_FAULT_MAP,
+    _PY_JIT_PREFIX_FAULT_PROTECT,
+    _PY_JIT_PREFIX_FAULT_CAPACITY,
+};
+
+typedef struct {
+    uintptr_t address;
+    size_t mapping_size;
+    size_t code_size;
+    size_t owner_size;
+    unsigned int spills;
+} _PyJitPrefixNativeInfo;
+
+/* Cold scalar-only owner construction; NULL does not set a Python error.
+ * Run and GetNativeInfo require an owned Plan, never a Probe stack candidate. */
+PyAPI_FUNC(_PyJitPrefixPlan *) _PyJitPrefix_CompilePlan(
+    const _PyJitPrefixPlan *plan, int fault_stage);
+PyAPI_FUNC(void) _PyJitPrefix_FreePlan(_PyJitPrefixPlan *plan);
+PyAPI_FUNC(int) _PyJitPrefix_GetNativeInfo(const _PyJitPrefixPlan *plan,
+    _PyJitPrefixNativeInfo *info);
+
 /* No allocation or Python error manipulation. A view points to candidate or
  * exec-owned immutable storage; never retain the caller's candidate. */
 PyAPI_FUNC(int) _PyJitPrefix_Probe(PyCodeObject *co, _PyCodeExec *exec,
@@ -79,12 +104,12 @@ PyAPI_FUNC(int) _PyJitPrefix_Probe(PyCodeObject *co, _PyCodeExec *exec,
 PyAPI_FUNC(int) _PyJitPrefix_NoteEligible(PyCodeObject *co, _PyCodeExec *exec,
     const _PyJitPrefixPlan *view, const _PyJitPrefixPlan **active);
 
-/* Scalar contract stage: no Python/frame pointers, calls, allocation, owner
+/* The native leaf has no Python/frame pointers, calls, allocation, owner
  * operations or error manipulation. Scratch may change on decline; outputs
  * are usable only when the return value is 1. */
 PyAPI_FUNC(int) _PyJitPrefix_Run(const _PyJitPrefixPlan *plan,
     const int32_t inputs[_PY_JIT_PREFIX_MAX_INPUTS],
-    int32_t scratch[_PY_JIT_PREFIX_MAX_VALUES], _PyJitPrefixResult *result);
+    int32_t scratch[_PY_JIT_PREFIX_SCRATCH_VALUES], _PyJitPrefixResult *result);
 
 extern void _PyJitPrefix_Disable(_PyCodeExec *exec);
 extern int _PyJitPrefix_HasMonitoring(PyCodeObject *code);
@@ -93,7 +118,7 @@ extern size_t _PyJitPrefix_SizeOf(const _PyCodeExec *exec);
 extern void _PyJitPrefix_NoteSuccess(_PyCodeExec *exec);
 extern void _PyJitPrefix_NoteDecline(_PyCodeExec *exec);
 /* Internal one-shot fault for the cold allocation branch, never entry policy. */
-PyAPI_FUNC(int) _PyJitPrefix_FailNextAllocation(_PyCodeExec *exec);
+PyAPI_FUNC(int) _PyJitPrefix_FailNextAllocation(_PyCodeExec *exec, int fault_stage);
 PyAPI_FUNC(void) _PyJitPrefix_GetStats(const _PyCodeExec *exec,
     uint64_t *successes, uint64_t *declines, unsigned int *eligible,
     int *active, int *success_seen, int *counters_available);

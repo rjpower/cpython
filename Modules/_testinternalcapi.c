@@ -1659,10 +1659,15 @@ jit_prefix_run(PyObject *self, PyObject *args)
     }
     _PyJitPrefixPlan plan = *view;
     int32_t inputs[2] = {left, right};
-    int32_t scratch[_PY_JIT_PREFIX_MAX_VALUES];
-    for (int i = 0; i < _PY_JIT_PREFIX_MAX_VALUES; i++) { scratch[i] = 0x12345678; }
+    int32_t scratch[_PY_JIT_PREFIX_SCRATCH_VALUES];
+    for (int i = 0; i < _PY_JIT_PREFIX_SCRATCH_VALUES; i++) { scratch[i] = 0x12345678; }
+    _PyJitPrefixPlan *owned = _PyJitPrefix_CompilePlan(&plan, 0);
+    if (owned == NULL) {
+        return Py_BuildValue("(iO)", 0, Py_None);
+    }
     _PyJitPrefixResult result;
-    int success = _PyJitPrefix_Run(&plan, inputs, scratch, &result);
+    int success = _PyJitPrefix_Run(owned, inputs, scratch, &result);
+    _PyJitPrefix_FreePlan(owned);
     if (!success) {
         /* Partially written scratch is permitted, but no failed result is read. */
         return Py_BuildValue("(iO)", 0, Py_None);
@@ -1686,7 +1691,47 @@ jit_prefix_run(PyObject *self, PyObject *args)
 }
 
 static PyObject *
-jit_prefix_fail_next_allocation(PyObject *self, PyObject *arg)
+jit_prefix_fail_next_allocation(PyObject *self, PyObject *args)
+{
+    PyCodeObject *code;
+    int stage = 1;
+    if (!PyArg_ParseTuple(args, "O!|i", &PyCode_Type, &code, &stage)) {
+        return NULL;
+    }
+    if (stage < 0 || stage > 4) {
+        PyErr_SetString(PyExc_ValueError, "unknown cold allocation fault stage");
+        return NULL;
+    }
+    _PyCodeExec *exec = _PyCode_GetExec(code);
+    if (exec == NULL) { return NULL; }
+    _PyJitPrefixPlan candidate;
+    const _PyJitPrefixPlan *view;
+    if (!_PyJitPrefix_Probe(code, exec, &candidate, &view)) {
+        Py_RETURN_FALSE;
+    }
+    return PyBool_FromLong(_PyJitPrefix_FailNextAllocation(exec, stage));
+}
+
+static PyObject *
+jit_prefix_native_details(const _PyJitPrefixPlan *owned)
+{
+    _PyJitPrefixNativeInfo info;
+    if (owned == NULL || !_PyJitPrefix_GetNativeInfo(owned, &info)) {
+        Py_RETURN_NONE;
+    }
+    PyObject *bytes = PyBytes_FromStringAndSize((const char *)info.address,
+                                               info.code_size);
+    if (bytes == NULL) { return NULL; }
+    return Py_BuildValue("{s:K,s:n,s:n,s:n,s:I,s:N}",
+        "address", (unsigned long long)info.address,
+        "mapping_size", (Py_ssize_t)info.mapping_size,
+        "code_size", (Py_ssize_t)info.code_size,
+        "owner_size", (Py_ssize_t)info.owner_size,
+        "spills", info.spills, "code", bytes);
+}
+
+static PyObject *
+jit_prefix_native_info(PyObject *self, PyObject *arg)
 {
     if (!PyCode_Check(arg)) {
         PyErr_SetString(PyExc_TypeError, "expected a code object");
@@ -1695,12 +1740,88 @@ jit_prefix_fail_next_allocation(PyObject *self, PyObject *arg)
     PyCodeObject *code = (PyCodeObject *)arg;
     _PyCodeExec *exec = _PyCode_GetExec(code);
     if (exec == NULL) { return NULL; }
-    _PyJitPrefixPlan candidate;
-    const _PyJitPrefixPlan *view;
-    if (!_PyJitPrefix_Probe(code, exec, &candidate, &view)) {
-        Py_RETURN_FALSE;
+    /* The code argument owns exec and its mapping through this cold read.
+       Observer invalidation disables execution but retains that ownership. */
+    return jit_prefix_native_details(exec->prefix_plan);
+}
+
+static PyObject *
+jit_prefix_pressure(PyObject *self, PyObject *args)
+{
+    int left, right, fault = 0, malformed = 0;
+    if (!PyArg_ParseTuple(args, "ii|ii", &left, &right, &fault, &malformed)) {
+        return NULL;
     }
-    return PyBool_FromLong(_PyJitPrefix_FailNextAllocation(exec));
+    if (fault < 0 || fault > 4 || malformed < 0 || malformed > 3) {
+        PyErr_SetString(PyExc_ValueError, "unknown native fixture fault");
+        return NULL;
+    }
+    /* Two scalar inputs stay live alongside several independently derived
+       values. This exercises the production allocator's six-register limit,
+       without depending on incidental physical homes from Python lowering. */
+    static const uint8_t operands[16][3] = {
+        {_PY_JIT_PREFIX_ADD, 0, 1},
+        {_PY_JIT_PREFIX_SUBTRACT, 0, 1},
+        {_PY_JIT_PREFIX_MULTIPLY, 0, 1},
+        {_PY_JIT_PREFIX_ADD, 0, 0},
+        {_PY_JIT_PREFIX_ADD, 1, 1},
+        {_PY_JIT_PREFIX_ADD, 0, 2},
+        {_PY_JIT_PREFIX_ADD, 2, 3},
+        {_PY_JIT_PREFIX_ADD, 4, 5},
+        {_PY_JIT_PREFIX_ADD, 6, 7},
+        {_PY_JIT_PREFIX_ADD, 8, 9},
+        {_PY_JIT_PREFIX_ADD, 10, 11},
+        {_PY_JIT_PREFIX_ADD, 0, 12},
+        {_PY_JIT_PREFIX_ADD, 1, 13},
+        {_PY_JIT_PREFIX_ADD, 2, 14},
+        {_PY_JIT_PREFIX_ADD, 3, 15},
+        {_PY_JIT_PREFIX_ADD, 4, 16},
+    };
+    _PyJitPrefixPlan plan = {
+        .version = _PY_JIT_PREFIX_PLAN_VERSION,
+        .first_word = 1, .continuation_word = 17,
+        .nslots = 4, .nlocalsplus = 2,
+        .ninputs = 2, .nwritable = 2, .noutputs = 2,
+        .nops = 16, .nvalues = 18, .arithmetic_ops = 16,
+        .input_homes = {0, 1}, .writable_homes = {2, 3},
+        .outputs = {{.home = 2, .kind = _PY_JIT_PREFIX_INT32, .value = 17},
+                    {.home = 3, .kind = _PY_JIT_PREFIX_INT32, .value = 5}},
+    };
+    for (int i = 0; i < 16; i++) {
+        plan.ops[i] = (_PyJitPrefixOp){.kind = operands[i][0],
+            .dst = (uint8_t)(i + 2), .lhs = operands[i][1], .rhs = operands[i][2]};
+    }
+    if (malformed == 1) { plan.version = 0; }
+    if (malformed == 2) { plan.ops[15].lhs = _PY_JIT_PREFIX_MAX_VALUES; }
+    if (malformed == 3) { plan.nops = _PY_JIT_PREFIX_MAX_WORDS + 1; }
+    _PyJitPrefixPlan *owned = _PyJitPrefix_CompilePlan(&plan, fault);
+    if (owned == NULL) {
+        return Py_BuildValue("{s:i,s:i,s:O,s:O}",
+            "compiled", 0, "success", 0, "values", Py_None, "native", Py_None);
+    }
+    int32_t inputs[2] = {left, right};
+    struct {
+        uint64_t before;
+        int32_t values[_PY_JIT_PREFIX_SCRATCH_VALUES];
+        uint64_t after;
+    } scratch = {.before = UINT64_C(0x456789abcdef0123),
+                 .after = UINT64_C(0x76543210fedcba98)};
+    _PyJitPrefixResult result;
+    int success = _PyJitPrefix_Run(owned, inputs, scratch.values, &result);
+    int bounds = scratch.before == UINT64_C(0x456789abcdef0123) &&
+                 scratch.after == UINT64_C(0x76543210fedcba98);
+    int inputs_unchanged = inputs[0] == left && inputs[1] == right;
+    PyObject *details = jit_prefix_native_details(owned);
+    _PyJitPrefix_FreePlan(owned);
+    if (details == NULL) { return NULL; }
+    PyObject *values = success ?
+        Py_BuildValue("(ii)", result.integers[0], result.integers[1]) : Py_NewRef(Py_None);
+    if (values == NULL) { Py_DECREF(details); return NULL; }
+    /* The address in details is a historical capture, freed before return. */
+    return Py_BuildValue("{s:i,s:i,s:i,s:i,s:N,s:N}",
+        "compiled", 1, "success", success,
+        "scratch_bounds", bounds, "inputs_unchanged", inputs_unchanged,
+        "values", values, "native", details);
 }
 
 /* Run the actual entry on an existing, fully initialized public frame. The
@@ -3816,7 +3937,9 @@ static PyMethodDef module_functions[] = {
     {"jit_prefix_info", jit_prefix_info, METH_O},
     {"jit_prefix_run", jit_prefix_run, METH_VARARGS},
     {"jit_prefix_try", jit_prefix_try, METH_VARARGS},
-    {"jit_prefix_fail_next_allocation", jit_prefix_fail_next_allocation, METH_O},
+    {"jit_prefix_fail_next_allocation", jit_prefix_fail_next_allocation, METH_VARARGS},
+    {"jit_prefix_native_info", jit_prefix_native_info, METH_O},
+    {"jit_prefix_pressure", jit_prefix_pressure, METH_VARARGS},
     {"get_configs", get_configs, METH_NOARGS},
     {"gc_verify", gc_verify, METH_NOARGS},
     {"gc_verify_holes", gc_verify_holes, METH_NOARGS},

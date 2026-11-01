@@ -3405,6 +3405,7 @@
                 IR_SKIP_RESUME();
                 DTRACE_FUNCTION_ENTRY();
                 LLTRACE_RESUME_FRAME();
+                _PyJitPrefix_TryEntry(tstate, frame, &next_instr);
             }
             DISPATCH();
         }
@@ -5056,6 +5057,7 @@
                 IR_SKIP_RESUME();
                 DTRACE_FUNCTION_ENTRY();
                 LLTRACE_RESUME_FRAME();
+                _PyJitPrefix_TryEntry(tstate, frame, &next_instr);
             }
             DISPATCH();
         }
@@ -5212,6 +5214,7 @@
                 IR_SKIP_RESUME();
                 DTRACE_FUNCTION_ENTRY();
                 LLTRACE_RESUME_FRAME();
+                _PyJitPrefix_TryEntry(tstate, frame, &next_instr);
             }
             DISPATCH();
         }
@@ -5340,6 +5343,7 @@
                 IR_SKIP_RESUME();
                 DTRACE_FUNCTION_ENTRY();
                 LLTRACE_RESUME_FRAME();
+                _PyJitPrefix_TryEntry(tstate, frame, &next_instr);
             }
             DISPATCH();
         }
@@ -5948,6 +5952,7 @@
                 IR_SKIP_RESUME();
                 DTRACE_FUNCTION_ENTRY();
                 LLTRACE_RESUME_FRAME();
+                _PyJitPrefix_TryEntry(tstate, frame, &next_instr);
             }
             DISPATCH();
         }
@@ -6591,6 +6596,7 @@
                 IR_SKIP_RESUME();
                 DTRACE_FUNCTION_ENTRY();
                 LLTRACE_RESUME_FRAME();
+                _PyJitPrefix_TryEntry(tstate, frame, &next_instr);
             }
             DISPATCH();
         }
@@ -6785,6 +6791,7 @@
                 IR_SKIP_RESUME();
                 DTRACE_FUNCTION_ENTRY();
                 LLTRACE_RESUME_FRAME();
+                _PyJitPrefix_TryEntry(tstate, frame, &next_instr);
             }
             DISPATCH();
         }
@@ -7667,6 +7674,7 @@
                 IR_SKIP_RESUME();
                 DTRACE_FUNCTION_ENTRY();
                 LLTRACE_RESUME_FRAME();
+                _PyJitPrefix_TryEntry(tstate, frame, &next_instr);
             }
             DISPATCH();
         }
@@ -7769,6 +7777,7 @@
                 IR_SKIP_RESUME();
                 DTRACE_FUNCTION_ENTRY();
                 LLTRACE_RESUME_FRAME();
+                _PyJitPrefix_TryEntry(tstate, frame, &next_instr);
             }
             DISPATCH();
         }
@@ -9664,6 +9673,7 @@
                 IR_SKIP_RESUME();
                 DTRACE_FUNCTION_ENTRY();
                 LLTRACE_RESUME_FRAME();
+                _PyJitPrefix_TryEntry(tstate, frame, &next_instr);
             }
             DISPATCH();
         }
@@ -12508,6 +12518,7 @@
                 IR_SKIP_RESUME();
                 DTRACE_FUNCTION_ENTRY();
                 LLTRACE_RESUME_FRAME();
+                _PyJitPrefix_TryEntry(tstate, frame, &next_instr);
             }
             DISPATCH();
         }
@@ -13155,6 +13166,7 @@
                 IR_SKIP_RESUME();
                 DTRACE_FUNCTION_ENTRY();
                 LLTRACE_RESUME_FRAME();
+                _PyJitPrefix_TryEntry(tstate, frame, &next_instr);
             }
             DISPATCH();
         }
@@ -16592,6 +16604,7 @@
                 IR_SKIP_RESUME();
                 DTRACE_FUNCTION_ENTRY();
                 LLTRACE_RESUME_FRAME();
+                _PyJitPrefix_TryEntry(tstate, frame, &next_instr);
             }
             DISPATCH();
         }
@@ -19007,6 +19020,7 @@ JUMP_TO_LABEL(error);
                 #if _Py_TAIL_CALL_INTERP
                 int opcode;
                 #endif
+                _PyJitPrefix_TryEntry(tstate, frame, &next_instr);
                 DISPATCH();
             }}
 

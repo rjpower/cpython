@@ -6,6 +6,7 @@
 #include "pycore_critical_section.h" // _Py_CRITICAL_SECTION_ASSERT_OBJECT_LOCKED()
 #include "pycore_frame.h"         // PyFrameObject
 #include "pycore_interpframe.h"   // _PyFrame_GetBytecode()
+#include "pycore_jit_prefix.h"
 #include "pycore_long.h"          // _PyLong_GetZero()
 #include "pycore_modsupport.h"    // _PyModule_CreateInitialized()
 #include "pycore_namespace.h"     // _PyNamespace_New()
@@ -1865,6 +1866,13 @@ force_instrument_lock_held(PyCodeObject *code, PyInterpreterState *interp)
     }
     if (_PyCode_GetExec(code) == NULL) {
         return -1;
+    }
+    int prefix_observed = _PyJitPrefix_HasMonitoring(code);
+    for (int i = 0; i < _PY_MONITORING_UNGROUPED_EVENTS; i++) {
+        prefix_observed |= interp->monitors.tools[i] != 0;
+    }
+    if (prefix_observed) {
+        _PyJitPrefix_Disable(code->_co_exec);
     }
     if (update_instrumentation_data(code, interp)) {
         return -1;

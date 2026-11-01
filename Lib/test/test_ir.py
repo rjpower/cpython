@@ -2,13 +2,19 @@
 assembler (Python/assemble.c) emits."""
 
 import dis
+import gc
 import io
+import operator
+import platform
 import sys
+import sysconfig
 import types
 import unittest
+import weakref
 from test import support
 from test.support import import_helper
 from test.support.bytecode_helper import encode_words
+from test.support.script_helper import assert_python_ok
 
 _testinternalcapi = import_helper.import_module("_testinternalcapi")
 get_ir = _testinternalcapi.get_ir
@@ -1304,6 +1310,340 @@ class RegCfgTest(unittest.TestCase):
             return err
         self.assertEqual(f([0, 2]), 0.5)
         self.assertIsInstance(f([0]), ZeroDivisionError)
+
+
+@unittest.skipUnless(
+    sys.platform == "linux" and platform.machine() == "x86_64"
+    and not support.Py_GIL_DISABLED and not sysconfig.get_config_var("Py_STATS")
+    and vars(_testinternalcapi).get("TAGGED_VALUES", False),
+    "the scalar prefix requires Linux x86-64, GIL, inline values and no stats")
+class JitPrefixTest(unittest.TestCase):
+    # Compile afresh: the execution copy and its entry count belong to code,
+    # rather than to each function made from a shared nested code object.
+    source = "def f(i, j):\n return 1.0 / (((i+j)*(i+j+1)//2)+i+1)\n"
+
+    def fresh(self, source=None, name="f"):
+        return make_function(self.source if source is None else source, name)
+
+    def info(self, f):
+        return _testinternalcapi.jit_prefix_info(f.__code__)
+
+    @staticmethod
+    def oracle(i, j):
+        a = operator.add(i, j)
+        b = operator.add(operator.add(i, j), 1)
+        c = operator.floordiv(operator.mul(a, b), 2)
+        return operator.truediv(1.0, operator.add(operator.add(c, i), 1))
+
+    def activate(self, f):
+        for i in range(80):
+            self.assertEqual(f(i, 2), self.oracle(i, 2))
+        state = self.info(f)
+        self.assertTrue(state["active"])
+        self.assertTrue(state["success_seen"])
+        self.assertEqual(state["eligible_entries"], 64)
+        return state
+
+    def check_decline(self, result, continuation=1):
+        self.assertEqual(result["entered"], 0)
+        for key in ("slots_unchanged", "locals_unchanged", "owners_unchanged",
+                    "exception_unchanged"):
+            self.assertEqual(result[key], 1, key)
+        self.assertEqual(result["ip"], 0)
+        self.assertEqual(result["continuation"], continuation)
+
+    def test_plan_and_scalar_oracle(self):
+        f = self.fresh()
+        state = self.info(f)
+        self.assertTrue(state["plan_eligible"])
+        self.assertEqual(state["first_word"], 1)
+        self.assertEqual(state["continuation_word"], 12)
+        self.assertEqual(state["inputs"], [0, 1])
+        self.assertEqual(state["arithmetic_ops"], 7)
+        # The repeated add is shared, but literal transport is still explicit.
+        arithmetic = [op for op in state["ops"] if op[0] != 1]
+        self.assertEqual(len(arithmetic), 6)
+        self.assertEqual(sum(op[0] == 2 for op in arithmetic), 4)
+        for i in range(130):
+            for j in range(130):
+                ok, values = _testinternalcapi.jit_prefix_run(f.__code__, i, j)
+                self.assertEqual(ok, 1)
+                homes = dict(zip((out[0] for out in state["outputs"]), values))
+                self.assertEqual(homes[2], 1.0)
+                self.assertEqual(homes[3], ((i+j)*(i+j+1)//2)+i+1)
+        # Direct scalar evaluation must not masquerade as automatic entry.
+        self.assertFalse(self.info(f)["success_seen"])
+        self.assertEqual(self.info(f)["eligible_entries"], 0)
+
+    def test_automatic_entry_and_argument_identity(self):
+        f = self.fresh()
+        self.assertFalse(self.info(f)["success_seen"])
+        left, right = int("1000"), int("1001")
+        before = sys.getrefcount(left), sys.getrefcount(right)
+        state = self.activate(f)
+        for _ in range(20):
+            self.assertEqual(f(left, right), self.oracle(left, right))
+        self.assertEqual((sys.getrefcount(left), sys.getrefcount(right)), before)
+        if state["counters_available"]:
+            self.assertGreater(state["successes"], 0)
+        else:
+            self.assertEqual(state["successes"], 0)
+
+    def test_renamed_and_one_input_prefix(self):
+        f = self.fresh(self.source.replace("def f", "def renamed"), "renamed")
+        self.activate(f)
+        one = self.fresh(
+            "def f(x, unused):\n return 1.0 / (((x+1)*(x+2)//2)+x+1)\n")
+        self.assertEqual(self.info(one)["inputs"], [0])
+        for x in range(100):
+            self.assertEqual(one(x, object()), 1.0 / (((x+1)*(x+2)//2)+x+1))
+        self.assertTrue(self.info(one)["success_seen"])
+
+    def test_noncompact_and_dunder_fallback(self):
+        f = self.fresh()
+        self.activate(f)
+        for left, right in ((2**40, 7), (1.5, 2), (True, 2)):
+            with self.subTest(left=left):
+                self.assertEqual(f(left, right), self.oracle(left, right))
+        events = []
+
+        class Number:
+            def __add__(self, other):
+                events.append(("add", other))
+                return 3
+
+            def __radd__(self, other):
+                events.append(("radd", other))
+                return other + 1
+
+        value = Number()
+        expected = self.oracle(value, 2)
+        expected_events = events[:]
+        events.clear()
+        self.assertEqual(f(value, 2), expected)
+        self.assertEqual(events, expected_events)
+        class IntSubclass(int):
+            def __add__(self, other):
+                events.append(("subclass-add", other))
+                return int(self) + other
+
+            def __radd__(self, other):
+                events.append(("subclass-radd", other))
+                return other + int(self)
+
+        events.clear()
+        value = IntSubclass(3)
+        expected = self.oracle(value, 2)
+        expected_events = events[:]
+        self.assertTrue(expected_events)
+        events.clear()
+        self.assertEqual(f(value, 2), expected)
+        self.assertEqual(events, expected_events)
+        marker = RuntimeError("arithmetic callback")
+
+        class Raising:
+            def __add__(self, other):
+                raise marker
+
+        with self.assertRaises(RuntimeError) as caught:
+            f(Raising(), 2)
+        self.assertIs(caught.exception, marker)
+
+    def test_overflow_and_zero_division_continuation(self):
+        f = self.fresh()
+        self.activate(f)
+        # These fail at distinct checked operations, without exposing scratch.
+        maximum = 2**31 - 1
+        for left, right in ((maximum, 1), (46341, 0), (-2**31, -1),
+                            (maximum, 0), (maximum, 1-maximum),
+                            (maximum, -maximum)):
+            with self.subTest(left=left, right=right):
+                self.assertEqual(_testinternalcapi.jit_prefix_run(
+                    f.__code__, left, right), (0, None))
+                self.assertEqual(f(left, right), self.oracle(left, right))
+                self.check_decline(_testinternalcapi.jit_prefix_try(
+                    f.__code__, left, right, None, 1))
+        negative = self.fresh(
+            "def f(i, j):\n return 1.0 / (((i+j)*(i+j+2)//2)+i+1)\n")
+        self.assertTrue(self.info(negative)["plan_eligible"])
+        self.assertEqual(_testinternalcapi.jit_prefix_run(
+            negative.__code__, -1, 0), (0, None))
+        self.assertEqual(negative(-1, 0), -1.0)
+        subtract = self.fresh(
+            "def f(i, j):\n return 1.0 / (((i-j)*(i-j+1)//2)+i+1)\n")
+        self.assertTrue(self.info(subtract)["plan_eligible"])
+        self.assertEqual(_testinternalcapi.jit_prefix_run(
+            subtract.__code__, 10, 2), (1, (1.0, 47)))
+        self.assertEqual(_testinternalcapi.jit_prefix_run(
+            subtract.__code__, -2**31, 1), (0, None))
+        self.assertEqual(subtract(-2**31, 1),
+                         1.0 / (((-2**31-1)*(-2**31)//2)-2**31+1))
+        with self.assertRaises(ZeroDivisionError) as caught:
+            f(-1, 0)
+        tb = caught.exception.__traceback__
+        while tb.tb_next is not None:
+            tb = tb.tb_next
+        self.assertIs(tb.tb_frame.f_code, f.__code__)
+        self.assertEqual(tb.tb_lasti, 12)
+
+    def test_direct_entry_transaction_and_owned_temp(self):
+        f = self.fresh()
+        self.activate(f)
+        result = _testinternalcapi.jit_prefix_try(f.__code__, 3, 4, None, 1)
+        self.assertEqual(result["entered"], 1)
+        self.assertEqual(result["continuation"], 12)
+        self.assertEqual(result["ip"], 0)
+        self.assertEqual(result["slots"][:6], (3, 4, 1.0, 32, None, None))
+        self.assertTrue(result["locals_unchanged"])
+        self.assertTrue(result["owners_unchanged"])
+        keeper = object()
+        before = sys.getrefcount(keeper)
+        self.check_decline(_testinternalcapi.jit_prefix_try(
+            f.__code__, 3, 4, keeper, 1))
+        self.assertEqual(sys.getrefcount(keeper), before)
+
+    def test_direct_entry_null_pending_breaker(self):
+        f = self.fresh()
+        self.activate(f)
+        for flag in (1, 2, 4, 8):
+            with self.subTest(flag=flag):
+                self.check_decline(_testinternalcapi.jit_prefix_try(
+                    f.__code__, 3, 4, None, 1, flag), 0 if flag == 4 else 1)
+        # Heap-owned compact integers are read without transferring owners.
+        result = _testinternalcapi.jit_prefix_try(
+            f.__code__, int("1000"), int("1001"))
+        self.assertEqual(result["entered"], 1)
+        self.assertTrue(result["owners_unchanged"])
+
+    def test_trace_and_profile(self):
+        for warm in (False, True):
+            f = self.fresh()
+            if warm:
+                self.activate(f)
+            result, events = trace(f, 3, 4, opcodes=True)
+            self.assertEqual(result, self.oracle(3, 4))
+            self.assertIn("call", [event[0] for event in events])
+            self.assertIn("opcode", [event[0] for event in events])
+            self.assertIn("return", [event[0] for event in events])
+            profile_events = []
+
+            def profile(frame, event, arg):
+                if frame.f_code is f.__code__:
+                    profile_events.append(event)
+
+            sys.setprofile(profile)
+            try:
+                self.assertEqual(f(3, 4), self.oracle(3, 4))
+            finally:
+                sys.setprofile(None)
+            self.assertEqual(profile_events, ["call", "return"])
+            if not warm:
+                self.assertEqual(self.info(f)["eligible_entries"], 0)
+
+    def test_local_and_global_monitoring(self):
+        tool = sys.monitoring.DEBUGGER_ID
+        E = sys.monitoring.events
+        for local in (True, False):
+            f = self.fresh()
+            self.activate(f)
+            events = []
+            sys.monitoring.use_tool_id(tool, "test_jit_prefix")
+            try:
+                def callback(code, offset):
+                    if code is f.__code__:
+                        events.append(offset)
+                sys.monitoring.register_callback(tool, E.INSTRUCTION, callback)
+                if local:
+                    sys.monitoring.set_local_events(tool, f.__code__, E.INSTRUCTION)
+                else:
+                    sys.monitoring.set_events(tool, E.INSTRUCTION)
+                self.assertEqual(f(3, 4), self.oracle(3, 4))
+            finally:
+                sys.monitoring.set_events(tool, 0)
+                sys.monitoring.set_local_events(tool, f.__code__, 0)
+                sys.monitoring.free_tool_id(tool)
+            self.assertEqual(events, list(range(1, len(f.__code__.co_code)//8)))
+            # Retained monitoring storage intentionally keeps this code out.
+            self.assertFalse(self.info(f)["active"])
+            self.assertTrue(self.info(f)["success_seen"])
+            self.assertEqual(f(3, 4), self.oracle(3, 4))
+            # A later code object synchronizes the nonzero global epoch but
+            # has no observer payload; it must still be able to enter.
+            fresh = self.fresh()
+            self.activate(fresh)
+
+    def test_existing_eval_frame_and_generator_exclusion(self):
+        f = self.fresh()
+        seen = []
+        _testinternalcapi.set_eval_frame_record(seen)
+        try:
+            for i in range(70):
+                self.assertEqual(f(i, 2), self.oracle(i, 2))
+        finally:
+            _testinternalcapi.set_eval_frame_default()
+        self.assertIn("f", seen)
+        self.assertEqual(self.info(f)["eligible_entries"], 0)
+        gen = self.fresh(self.source.replace("return", "yield"))
+        self.assertFalse(self.info(gen)["plan_eligible"])
+        self.assertEqual(list(gen(3, 4)), [self.oracle(3, 4)])
+
+    def test_malformed_words_and_metadata(self):
+        f = self.fresh()
+        original = get_ir(f.__code__)
+        self.assertTrue(self.info(f)["plan_eligible"])
+        # The normal code constructor owns physical-slot/feedback validation.
+        for replacement in ((65535, 0, 0, 0, 0),
+                            (original[2][0], 4095, *original[2][2:]),
+                            (*original[2][:4], 4095)):
+            mutated = original[:]
+            mutated[2] = replacement
+            with self.assertRaises(ValueError):
+                f.__code__.replace(co_code=encode_words(*mutated))
+        # Ordinary binary operations may use shared feedback entry zero,
+        # but this tier needs a private, validated semantic operand entry.
+        zero_feedback = original[:]
+        zero_feedback[2] = (*original[2][:4], 0)
+        code = f.__code__.replace(co_code=encode_words(*zero_feedback))
+        self.assertFalse(_testinternalcapi.jit_prefix_info(code)["plan_eligible"])
+        guarded = self.fresh(
+            "def f(i,j):\n try:\n  return 1.0/(((i+j)*(i+j+1)//2)+i+1)\n"
+            " except ArithmeticError:\n  return None\n")
+        self.assertFalse(self.info(guarded)["plan_eligible"])
+        local_store = self.fresh(
+            "def f(i,j):\n i=i+j\n return 1.0/(((i+j)*(i+j+1)//2)+i+1)\n")
+        self.assertFalse(self.info(local_store)["plan_eligible"])
+        self.assertEqual(f.__code__.co_code, encode_words(*original))
+        if support.has_subprocess_support:
+            # Runtime policy also applies when the interpreter was compiled
+            # with inline-value support. This is a fresh process, not a mode
+            # mutation of the running test interpreter.
+            script = (
+                "import _testinternalcapi as capi\n"
+                + self.source
+                + "assert capi.TAGGED_VALUES is False\n"
+                "for i in range(80): f(i, 2)\n"
+                "s = capi.jit_prefix_info(f.__code__)\n"
+                "assert not s['plan_eligible'] and not s['success_seen']\n"
+                "assert s['eligible_entries'] == 0\n"
+            )
+            assert_python_ok("-c", script, PYTHON_TAGGED_VALUES="0")
+
+    def test_lifetime_and_cold_allocation_failure(self):
+        f = self.fresh()
+        self.assertTrue(_testinternalcapi.jit_prefix_fail_next_allocation(f.__code__))
+        for i in range(100):
+            self.assertEqual(f(i, 2), self.oracle(i, 2))
+        state = self.info(f)
+        self.assertFalse(state["active"])
+        self.assertFalse(state["success_seen"])
+        self.assertEqual(state["eligible_entries"], 64)
+        self.assertFalse(_testinternalcapi.jit_prefix_fail_next_allocation(f.__code__))
+        healthy = self.fresh()
+        self.activate(healthy)
+        code_ref = weakref.ref(healthy.__code__)
+        del healthy
+        gc.collect()
+        self.assertIsNone(code_ref())
 
 
 if __name__ == "__main__":

@@ -29,7 +29,9 @@
 #include "pycore_initconfig.h"    // _Py_GetConfigsAsDict()
 #include "pycore_instruction_sequence.h"  // _PyInstructionSequence_New()
 #include "pycore_interpframe.h"   // _PyFrame_GetFunction()
+#include "pycore_jit_prefix.h"
 #include "pycore_lock.h"          // PyEvent_WaitTimed()
+#include "pycore_long.h"
 #include "pycore_object.h"        // _PyObject_IsFreed()
 #include "pycore_opcode_metadata.h" // _PyOpcode_OpName
 #include "pycore_pathconfig.h"    // _PyPathConfig_ClearGlobal()
@@ -38,6 +40,7 @@
 #include "pycore_pystate.h"       // _PyThreadState_GET()
 #include "pycore_runtime_structs.h" // _PY_NSMALLPOSINTS
 #include "pycore_unicodeobject.h" // _PyUnicode_TransformDecimalAndSpaceToASCII()
+#include "frameobject.h"
 
 #include "clinic/_testinternalcapi.c.h"
 
@@ -1566,6 +1569,235 @@ get_feedback(PyObject *self, PyObject *args)
  * its executing copy, which specialisation and instrumentation rewrite:
  * per word a tuple (handler, a, b, c, d) of the name of its handler and its
  * fields.  The executing copy of code that has never run is co_code's. */
+static PyObject *
+jit_prefix_info(PyObject *self, PyObject *arg)
+{
+    if (!PyCode_Check(arg)) {
+        PyErr_SetString(PyExc_TypeError, "expected a code object");
+        return NULL;
+    }
+    PyCodeObject *code = (PyCodeObject *)arg;
+    _PyCodeExec *exec = _PyCode_GetExec(code);
+    if (exec == NULL) {
+        return NULL;
+    }
+    _PyJitPrefixPlan candidate, snapshot = {0};
+    const _PyJitPrefixPlan *view;
+    int eligible = _PyJitPrefix_Probe(code, exec, &candidate, &view);
+    if (eligible) {
+        /* Python allocation below must never leave a borrowed plan pointer
+           live across an observer's possible invalidation. */
+        snapshot = *view;
+    }
+    uint64_t successes, declines;
+    unsigned int count;
+    int active, seen, available;
+    _PyJitPrefix_GetStats(exec, &successes, &declines, &count,
+                          &active, &seen, &available);
+    PyObject *inputs = PyList_New(snapshot.ninputs);
+    PyObject *writable = PyList_New(snapshot.nwritable);
+    PyObject *outputs = PyList_New(snapshot.noutputs);
+    PyObject *ops = PyList_New(snapshot.nops);
+    if (inputs == NULL || writable == NULL || outputs == NULL || ops == NULL) {
+        goto error;
+    }
+    for (int i = 0; i < snapshot.ninputs; i++) {
+        PyObject *item = PyLong_FromLong(snapshot.input_homes[i]);
+        if (item == NULL) { goto error; }
+        PyList_SET_ITEM(inputs, i, item);
+    }
+    for (int i = 0; i < snapshot.nwritable; i++) {
+        PyObject *item = PyLong_FromLong(snapshot.writable_homes[i]);
+        if (item == NULL) { goto error; }
+        PyList_SET_ITEM(writable, i, item);
+    }
+    for (int i = 0; i < snapshot.noutputs; i++) {
+        const _PyJitPrefixOutput *out = &snapshot.outputs[i];
+        PyObject *item = Py_BuildValue("(iiiK)", out->home, out->kind,
+                                       out->value, (unsigned long long)out->literal_bits);
+        if (item == NULL) { goto error; }
+        PyList_SET_ITEM(outputs, i, item);
+    }
+    for (int i = 0; i < snapshot.nops; i++) {
+        const _PyJitPrefixOp *op = &snapshot.ops[i];
+        PyObject *item = Py_BuildValue("(iiiii)", op->kind, op->dst, op->lhs,
+                                       op->rhs, op->immediate);
+        if (item == NULL) { goto error; }
+        PyList_SET_ITEM(ops, i, item);
+    }
+    return Py_BuildValue("{s:i,s:I,s:i,s:i,s:i,s:K,s:K,s:i,s:i,s:i,s:i,s:N,s:N,s:N,s:N}",
+        "plan_eligible", eligible, "eligible_entries", count, "active", active,
+        "success_seen", seen, "counters_available", available,
+        "successes", (unsigned long long)successes,
+        "declines", (unsigned long long)declines,
+        "first_word", snapshot.first_word, "continuation_word", snapshot.continuation_word,
+        "arithmetic_ops", snapshot.arithmetic_ops, "nvalues", snapshot.nvalues,
+        "inputs", inputs, "writable", writable, "outputs", outputs, "ops", ops);
+error:
+    Py_XDECREF(inputs);
+    Py_XDECREF(writable);
+    Py_XDECREF(outputs);
+    Py_XDECREF(ops);
+    return NULL;
+}
+
+static PyObject *
+jit_prefix_run(PyObject *self, PyObject *args)
+{
+    PyCodeObject *code;
+    int left, right;
+    if (!PyArg_ParseTuple(args, "O!ii", &PyCode_Type, &code, &left, &right)) {
+        return NULL;
+    }
+    _PyCodeExec *exec = _PyCode_GetExec(code);
+    if (exec == NULL) { return NULL; }
+    _PyJitPrefixPlan candidate;
+    const _PyJitPrefixPlan *view;
+    if (!_PyJitPrefix_Probe(code, exec, &candidate, &view)) {
+        PyErr_SetString(PyExc_ValueError, "code has no scalar prefix plan");
+        return NULL;
+    }
+    _PyJitPrefixPlan plan = *view;
+    int32_t inputs[2] = {left, right};
+    int32_t scratch[_PY_JIT_PREFIX_MAX_VALUES];
+    for (int i = 0; i < _PY_JIT_PREFIX_MAX_VALUES; i++) { scratch[i] = 0x12345678; }
+    _PyJitPrefixResult result;
+    int success = _PyJitPrefix_Run(&plan, inputs, scratch, &result);
+    if (!success) {
+        /* Partially written scratch is permitted, but no failed result is read. */
+        return Py_BuildValue("(iO)", 0, Py_None);
+    }
+    PyObject *values = PyTuple_New(plan.noutputs);
+    if (values == NULL) { return NULL; }
+    for (int i = 0; i < plan.noutputs; i++) {
+        PyObject *value;
+        if (plan.outputs[i].kind == _PY_JIT_PREFIX_INT32) {
+            value = PyLong_FromLong(result.integers[i]);
+        }
+        else {
+            double literal;
+            memcpy(&literal, &plan.outputs[i].literal_bits, sizeof(literal));
+            value = PyFloat_FromDouble(literal);
+        }
+        if (value == NULL) { Py_DECREF(values); return NULL; }
+        PyTuple_SET_ITEM(values, i, value);
+    }
+    return Py_BuildValue("(iN)", 1, values);
+}
+
+static PyObject *
+jit_prefix_fail_next_allocation(PyObject *self, PyObject *arg)
+{
+    if (!PyCode_Check(arg)) {
+        PyErr_SetString(PyExc_TypeError, "expected a code object");
+        return NULL;
+    }
+    PyCodeObject *code = (PyCodeObject *)arg;
+    _PyCodeExec *exec = _PyCode_GetExec(code);
+    if (exec == NULL) { return NULL; }
+    _PyJitPrefixPlan candidate;
+    const _PyJitPrefixPlan *view;
+    if (!_PyJitPrefix_Probe(code, exec, &candidate, &view)) {
+        Py_RETURN_FALSE;
+    }
+    return PyBool_FromLong(_PyJitPrefix_FailNextAllocation(exec));
+}
+
+/* Run the actual entry on an existing, fully initialized public frame. The
+   frame owns every local/temporary; snapshots are non-owning bits only. */
+static PyObject *
+jit_prefix_try(PyObject *self, PyObject *args)
+{
+    PyCodeObject *code;
+    PyObject *left, *right, *occupied = Py_None;
+    int inline_inputs = 0, flags = 0;
+    if (!PyArg_ParseTuple(args, "O!OO|Oii", &PyCode_Type, &code,
+                          &left, &right, &occupied, &inline_inputs, &flags)) {
+        return NULL;
+    }
+    if (code->co_nlocalsplus < 2 || code->co_framesize < FRAME_SPECIALS_SIZE ||
+        _PyFrame_NumSlotsForCodeObject(code) > IR_FIELD_MAX + 1)
+    {
+        PyErr_SetString(PyExc_ValueError, "fixture needs two locals and bounded slots");
+        return NULL;
+    }
+    PyThreadState *tstate = _PyThreadState_GET();
+    PyObject *globals = PyDict_New();
+    if (globals == NULL) { return NULL; }
+    PyFrameObject *object = PyFrame_New(tstate, code, globals, NULL);
+    Py_DECREF(globals);
+    if (object == NULL) { return NULL; }
+    _PyInterpreterFrame *frame = object->f_frame;
+    _PyCodeExec *exec = code->_co_exec;
+    int nslots = _PyFrame_NumSlotsForCodeObject(code);
+    _PyStackRef *before = PyMem_Malloc(nslots * sizeof(*before));
+    if (before == NULL) { Py_DECREF(object); return PyErr_NoMemory(); }
+    PyObject *arguments[2] = {left, right};
+    for (int i = 0; i < 2; i++) {
+        if (inline_inputs && PyLong_CheckExact(arguments[i]) &&
+            _PyLong_IsCompact((PyLongObject *)arguments[i]))
+        {
+            frame->base[i] = PyStackRef_FromInt32((int32_t)_PyLong_CompactValue((PyLongObject *)arguments[i]));
+        }
+        else {
+            frame->base[i] = PyStackRef_FromPyObjectNew(arguments[i]);
+        }
+    }
+    if (flags & 8) { PyStackRef_CLEAR(frame->base[0]); }
+    if (occupied != Py_None && code->co_nlocalsplus < nslots) {
+        frame->base[code->co_nlocalsplus] = PyStackRef_FromPyObjectNew(occupied);
+    }
+    memcpy(before, frame->base, nslots * sizeof(*before));
+    Py_ssize_t left_refs = Py_REFCNT(left), right_refs = Py_REFCNT(right);
+    PyObject *marker = NULL;
+    if (flags & 1) {
+        marker = PyObject_CallNoArgs(PyExc_RuntimeError);
+        if (marker == NULL) { PyMem_Free(before); Py_DECREF(object); return NULL; }
+        PyErr_SetRaisedException(Py_NewRef(marker));
+    }
+    PyObject *pending = tstate->current_exception;
+    /* The last low event bit is reserved in this source. This fixture sets
+       no real pending call/signal that it could accidentally consume. */
+    uintptr_t test_bit = (uintptr_t)1 << (_PY_EVAL_EVENTS_BITS - 1);
+    uintptr_t old_breaker = _Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker);
+    if (flags & 2) { _Py_set_eval_breaker_bit(tstate, test_bit); }
+    frame->instr_ptr = exec->words;
+    _PyIRWord *next = exec->words + ((flags & 4) ? 0 : 1);
+    _PyInterpreterFrame *previous = tstate->current_frame;
+    frame->previous = previous;
+    tstate->current_frame = frame;
+    int entered = _PyJitPrefix_TryEntry(tstate, frame, &next);
+    tstate->current_frame = previous;
+    frame->previous = NULL;
+    if ((flags & 2) && !(old_breaker & test_bit)) { _Py_unset_eval_breaker_bit(tstate, test_bit); }
+    int same_error = tstate->current_exception == pending;
+    if (marker != NULL) {
+        PyObject *raised = PyErr_GetRaisedException();
+        Py_XDECREF(raised);
+        Py_DECREF(marker);
+    }
+    int unchanged = memcmp(before, frame->base, nslots * sizeof(*before)) == 0;
+    int same_locals = memcmp(before, frame->base, code->co_nlocalsplus * sizeof(*before)) == 0;
+    int same_owners = Py_REFCNT(left) == left_refs && Py_REFCNT(right) == right_refs;
+    PyMem_Free(before);
+    if (PyErr_Occurred()) { Py_DECREF(object); return NULL; }
+    PyObject *slots = PyTuple_New(nslots);
+    if (slots == NULL) { Py_DECREF(object); return NULL; }
+    for (int i = 0; i < nslots; i++) {
+        PyObject *value = PyStackRef_IsNull(frame->base[i]) ? Py_NewRef(Py_None) :
+            PyStackRef_AsPyObjectNewBoxed(frame->base[i]);
+        if (value == NULL) { Py_DECREF(slots); Py_DECREF(object); return NULL; }
+        PyTuple_SET_ITEM(slots, i, value);
+    }
+    PyObject *result = Py_BuildValue("{s:i,s:i,s:i,s:i,s:i,s:i,s:i,s:N}",
+        "entered", entered, "continuation", (int)(next - exec->words),
+        "ip", (int)(frame->instr_ptr - exec->words), "slots_unchanged", unchanged,
+        "locals_unchanged", same_locals, "owners_unchanged", same_owners,
+        "exception_unchanged", same_error, "slots", slots);
+    Py_DECREF(object);
+    return result;
+}
+
 static PyObject *
 get_ir(PyObject *self, PyObject *args)
 {
@@ -3581,6 +3813,10 @@ gc_verify_with_pymem_array(PyObject *self, PyObject *factory)
 }
 
 static PyMethodDef module_functions[] = {
+    {"jit_prefix_info", jit_prefix_info, METH_O},
+    {"jit_prefix_run", jit_prefix_run, METH_VARARGS},
+    {"jit_prefix_try", jit_prefix_try, METH_VARARGS},
+    {"jit_prefix_fail_next_allocation", jit_prefix_fail_next_allocation, METH_O},
     {"get_configs", get_configs, METH_NOARGS},
     {"gc_verify", gc_verify, METH_NOARGS},
     {"gc_verify_holes", gc_verify_holes, METH_NOARGS},

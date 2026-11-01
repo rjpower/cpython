@@ -487,6 +487,8 @@ PYTHON_OBJS=	\
 		Python/instruction_sequence.o \
 		Python/intrinsics.o \
 		Python/ir.o \
+		Python/jit_prefix.o \
+		Python/jit_prefix_entry.o \
 		Python/jit_publish.o \
 		Python/legacy_tracing.o \
 		Python/lock.o \

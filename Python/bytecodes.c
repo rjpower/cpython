@@ -20,6 +20,7 @@
 #include "pycore_instruments.h"
 #include "pycore_interpolation.h" // _PyInterpolation_Build()
 #include "pycore_intrinsics.h"
+#include "pycore_jit_prefix.h"
 #include "pycore_lazyimportobject.h"  // PyLazyImport_CheckExact()
 #include "pycore_long.h"          // _PyLong_ExactDealloc(), _PyLong_GetZero()
 #include "pycore_moduleobject.h"  // PyModuleObject
@@ -4397,6 +4398,7 @@ dummy_func(
             IR_SKIP_RESUME();
             DTRACE_FUNCTION_ENTRY();
             LLTRACE_RESUME_FRAME();
+            _PyJitPrefix_TryEntry(tstate, frame, &next_instr);
         }
 
         macro(CALL_BOUND_METHOD_EXACT_ARGS) =
@@ -5950,6 +5952,7 @@ dummy_func(
 #if _Py_TAIL_CALL_INTERP
             int opcode;
 #endif
+            _PyJitPrefix_TryEntry(tstate, frame, &next_instr);
             DISPATCH();
         }
 

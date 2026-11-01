@@ -149,6 +149,8 @@ typedef struct _PyIRFormat {
  * ir_feedback, which handlers index with their jump targets and feedback
  * indices.  The free-threaded build shares one copy between threads and does
  * not specialise it. */
+struct _PyJitPrefixPlan;
+
 typedef struct _PyCodeExec {
     _PyIRWord *words;
     char *entries;          // feedback entry 0, or NULL if no instruction
@@ -156,6 +158,14 @@ typedef struct _PyCodeExec {
     uint32_t nwords;
     uint32_t nlocalsplus;   // of the code, which IR_IS_LOCAL() reads
     _PyFbBlock *feedback;   // the header before entries, or NULL
+    struct _PyJitPrefixPlan *prefix_plan;
+    uint16_t prefix_eligible;
+    uint8_t prefix_state;
+    uint8_t prefix_fail_alloc;
+#ifdef Py_DEBUG
+    uint64_t prefix_successes;
+    uint64_t prefix_declines;
+#endif
 } _PyCodeExec;
 
 /* The feedback table of a code object, which follows its words: per entry,
@@ -182,6 +192,10 @@ extern void _PyCode_ClearExec(PyCodeObject *co);
 
 /* The bytes that co's executing copy uses, for sys.getsizeof(). */
 extern size_t _PyCode_ExecSizeOf(PyCodeObject *co);
+
+struct _PyInterpreterFrame;
+PyAPI_FUNC(int) _PyJitPrefix_TryEntry(PyThreadState *tstate,
+    struct _PyInterpreterFrame *frame, _PyIRWord **next_instr);
 
 /* The farthest exit of FOR_ITER and SEND that the assembler does not relax,
  * IR_MAX_FORWARD.  Tests lower it to relax every loop compiled after. */

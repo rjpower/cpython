@@ -168,6 +168,16 @@ WIDE_OPARGS = ("UNPACK_EX",)
 # The operations of BINARY_OP, by their NB_ constants in Include/opcode.h.
 BINARY_OP_FAMILY = "BINARY_OP"
 
+# Forms preserve the original two words and semantic base.  Appending them
+# after the existing derived handlers keeps every existing handler ID stable.
+REGION_FORMS = {"COMPARE_OP_BRANCH": "COMPARE_OP",
+                "COMPARE_OP_BRANCH_INT": "COMPARE_OP_INT"}
+
+
+def region_forms(analysis: Analysis) -> dict[str, str]:
+    return (REGION_FORMS if all(name in analysis.instructions for name in
+            ("COMPARE_OP", "COMPARE_OP_INT", "POP_JUMP_IF_FALSE_BOOL")) else {})
+
 
 def binary_ops() -> list[str]:
     "The NB_ operations, in the order of their values"
@@ -681,8 +691,9 @@ def build_handler_domain(analysis: Analysis) -> HandlerDomain:
                 if name != BINARY_OP_FAMILY}
     binary = binary_op_handlers(analysis)
     nofb = nofb_bases(analysis)
+    regions = region_forms(analysis)
     derived = (sorted(analysis.ir_only) + binary
-               + [name + NOFB_SUFFIX for name in nofb])
+               + [name + NOFB_SUFFIX for name in nofb] + list(regions))
     for handler, name in enumerate(derived, first):
         if name in opmap or name in handlers:
             raise ValueError(f"duplicate handler name: {name}")
@@ -760,6 +771,10 @@ def build_handler_domain(analysis: Analysis) -> HandlerDomain:
         instrumented[name] = name
         deinstrumented[name] = base
     operations = {name: op for op, name in enumerate(binary)}
+    for name, original in regions.items():
+        bases[name] = "COMPARE_OP"
+        kinds[name] = kinds[original] | HandlerKind.IR_ONLY
+        required_state[name] = required_state[original]
     return HandlerDomain(analysis, opmap, handlers, bases, kinds, required_state,
                          operations, instrumented, deinstrumented,
                          have_arg, min_instrumented, first, first + len(derived))
@@ -775,6 +790,8 @@ def handler_instructions(analysis: Analysis,
         result[name] = insts[BINARY_OP_FAMILY]
     for name in nofb_bases(analysis):
         result[name + NOFB_SUFFIX] = insts[name]
+    for name, original in region_forms(analysis).items():
+        result[name] = insts[original]
     return result
 
 
@@ -1097,6 +1114,8 @@ def compute_formats(analysis: Analysis) -> dict[str, IRFormat]:
     formats = base_formats(analysis)
     for name in nofb_bases(analysis):
         formats[name + NOFB_SUFFIX] = nofb_format(formats[name])
+    for name in region_forms(analysis):
+        formats[name] = formats["COMPARE_OP"]
     return formats
 
 
@@ -1482,6 +1501,7 @@ class IREmitter(Emitter):
     def __init__(self, out: CWriter, analysis: Analysis,
                  formats: dict[str, IRFormat]):
         super().__init__(out, analysis.labels)
+        self.analysis = analysis
         self.formats = formats
         self._replacers["INSTRUCTION_SIZE"] = self.ir_instruction_size
         self._replacers["DISPATCH_SAME_OPARG"] = self.dispatch_same_oparg
@@ -1801,7 +1821,7 @@ def generate_handler(name: str, inst: Instruction, fmt: IRFormat,
     BINARY_OP operation, BINARY_OP with that operation."""
     operation = None
     nofb = name == inst.name + NOFB_SUFFIX
-    if name != inst.name and not nofb:
+    if name != inst.name and not nofb and name not in REGION_FORMS:
         operation = "NB_" + name.removeprefix(BINARY_OP_FAMILY + "_")
     is_target = inst.is_target and name == inst.name
     out.emit("\n")
@@ -1857,6 +1877,8 @@ def generate_handler(name: str, inst: Instruction, fmt: IRFormat,
         out.emit("}\n")
     elif mode == STORE_NEVER:
         out.emit(f"assert(!IR_IS_LOCAL({FIELD_VARS[fmt.field_of(ROLE_DST)]}));\n")
+    if name == "COMPARE_OP_BRANCH_INT":
+        generate_compare_region(inst, fmt, emitter, out)
     declare_variables(inst, out)
     stack: Stack = IRStack(slot_layout(inst, fmt, mode))
     assert isinstance(stack, IRStack)
@@ -1883,6 +1905,75 @@ def generate_handler(name: str, inst: Instruction, fmt: IRFormat,
     out.start_line()
     out.emit("}")
     out.emit("\n")
+
+
+def write_region_step(inst: Instruction, emitter: IREmitter, stack: Stack) -> Stack:
+    """A logical operation with no intervening home flush or service point.
+
+    Reuse ordinary uops and ownership handling. Unknown/collecting effects
+    cannot carry an internal value across this compiler/generator boundary.
+    The caller must restore the original word's feedback/IP before each step
+    and use the final logical layout to materialize every admitted exit.
+    """
+    properties = inst.properties
+    if (properties.collecting_calls or properties.escapes
+            or properties.switches_frame or properties.eval_breaker
+            or properties.error_with_pop or properties.error_without_pop
+            or properties.sync_sp):
+        raise ValueError(f"region cannot carry a value across effects of {inst.name}")
+    for part in inst.parts:
+        reachable, stack = write_uop(part, emitter, stack, inst, True)
+        if not reachable:
+            raise ValueError(f"region step {inst.name} has no internal exit")
+    return stack
+
+
+def generate_compare_region(inst: Instruction, fmt: IRFormat,
+                            emitter: IREmitter, out: CWriter) -> None:
+    """Compose existing logical operations without their intermediate flush.
+
+    The original head layout owns all input homes until the final exit. The
+    second operation consumes the C boolean; its ordinary word stays intact.
+    All rejection occurs before loading/consuming the admitted inputs.
+    """
+    branch = emitter.analysis.instructions["POP_JUMP_IF_FALSE_BOOL"]
+    code = "_PyFrame_GetCode(frame)"
+    out.emit(f"if (next_instr < _PyFrame_Exec(frame)->words + Py_SIZE({code})\n")
+    out.emit("    && IR_HANDLER(*next_instr) == POP_JUMP_IF_FALSE_BOOL\n")
+    out.emit("    && IR_A(*next_instr) == IR_FIELD_A(this_instr)\n")
+    out.emit("    && !IR_IS_LOCAL(IR_FIELD_A(this_instr))\n")
+    out.emit("    && tstate->c_tracefunc == NULL && tstate->c_profilefunc == NULL\n")
+    out.emit(f"    && {code}->_co_monitoring == NULL && frame->frame_obj == NULL\n")
+    out.emit("#ifdef Py_DEBUG\n")
+    out.emit("    && frame->lltrace < 5\n")
+    out.emit("#endif\n")
+    out.emit("    && _Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker) ==\n")
+    out.emit(f"       {code}->_co_instrumentation_version) {{\n")
+    declare_variables(inst, out)
+    # Branch locals use distinct names except value, which the head declares.
+    out.emit("PyValue cond;\n")
+    stack: Stack = IRStack(slot_layout(inst, fmt, STORE_RESULT))
+    stack = write_region_step(inst, emitter, stack)
+    out.emit("_PyIRWord *const branch_instr = next_instr;\n")
+    out.emit("frame->instr_ptr = next_instr;\n")
+    out.emit("next_instr += 1;\n")
+    out.emit("{\n")
+    out.emit("_PyFb_POP_JUMP_IF_FALSE *fb = (_PyFb_POP_JUMP_IF_FALSE *)IR_FB(IR_B(*branch_instr));\n")
+    out.emit("int oparg = (int)IR_CD(*branch_instr);\n")
+    # The admitted integer comparison produces exactly an immortal bool.
+    # Repeating a guard here would invent a mid-region deopt edge whose
+    # ordinary branch expects a materialized home (and its own ir_word).
+    # Keep the original bool-hit bookkeeping and logical branch operation.
+    out.emit("STAT_INC(TO_BOOL, hit);\n")
+    logical_branch = replace(branch, parts=[part for part in branch.parts
+        if not isinstance(part, Uop) or part.name != "_GUARD_TOS_BOOL"])
+    stack = write_region_step(logical_branch, emitter, stack)
+    assert isinstance(stack, IRStack)
+    stack.final = True
+    stack.flush(out)
+    out.emit("DISPATCH();\n")
+    out.emit("}\n")
+    out.emit("}\n")
 
 
 def generate_ir_cases(analysis: Analysis, domain: HandlerDomain, formats: dict[str, IRFormat],

@@ -50,6 +50,8 @@ extern "C" {
 #define LOAD_GLOBAL_NOFB                               299
 #define LOAD_SUPER_ATTR_NOFB                           300
 #define STORE_ATTR_NOFB                                301
+#define COMPARE_OP_BRANCH                              302
+#define COMPARE_OP_BRANCH_INT                          303
 
 #define _PyIR_H_SPECIALIZED 1
 #define _PyIR_H_INSTRUMENTED 2
@@ -367,6 +369,8 @@ const uint16_t _PyIR_HandlerFlags[IR_NUM_HANDLERS] = {
     [299] = _PyIR_H_NOFB | _PyIR_H_METADATA | _PyIR_H_DISPATCH | _PyIR_H_PRISTINE, /* LOAD_GLOBAL_NOFB */
     [300] = _PyIR_H_NOFB | _PyIR_H_METADATA | _PyIR_H_DISPATCH | _PyIR_H_PRISTINE, /* LOAD_SUPER_ATTR_NOFB */
     [301] = _PyIR_H_NOFB | _PyIR_H_METADATA | _PyIR_H_DISPATCH | _PyIR_H_PRISTINE, /* STORE_ATTR_NOFB */
+    [302] = _PyIR_H_IR_ONLY | _PyIR_H_METADATA | _PyIR_H_DISPATCH | _PyIR_H_PRISTINE | _PyIR_H_ADAPTIVE, /* COMPARE_OP_BRANCH */
+    [303] = _PyIR_H_SPECIALIZED | _PyIR_H_IR_ONLY | _PyIR_H_METADATA | _PyIR_H_DISPATCH, /* COMPARE_OP_BRANCH_INT */
 };
 #endif
 
@@ -672,6 +676,8 @@ const uint8_t _PyIR_RequiredState[IR_NUM_HANDLERS] = {
     [299] = 0, /* LOAD_GLOBAL_NOFB */
     [300] = 0, /* LOAD_SUPER_ATTR_NOFB */
     [301] = 0, /* STORE_ATTR_NOFB */
+    [302] = 0, /* COMPARE_OP_BRANCH */
+    [303] = _PyIR_STATE_SPECIALIZATION, /* COMPARE_OP_BRANCH_INT */
 };
 #endif
 
@@ -782,9 +788,9 @@ static_assert(BINARY_OP_INPLACE_TRUE_DIVIDE == _PyIR_BINARY_OP_FIRST + NB_INPLAC
 static_assert(BINARY_OP_INPLACE_XOR == _PyIR_BINARY_OP_FIRST + NB_INPLACE_XOR, "BINARY_OP_INPLACE_XOR");
 static_assert(BINARY_OP_SUBSCR == _PyIR_BINARY_OP_FIRST + NB_SUBSCR, "BINARY_OP_SUBSCR");
 
-PyAPI_DATA(const _PyIRFormat) _PyIR_Formats[302];
+PyAPI_DATA(const _PyIRFormat) _PyIR_Formats[304];
 #ifdef NEED_IR_METADATA
-const _PyIRFormat _PyIR_Formats[302] = {
+const _PyIRFormat _PyIR_Formats[304] = {
     [CACHE] = { .flags = _PyIR_VALID, .roles = { _PyIR_ROLE_NONE, _PyIR_ROLE_NONE, _PyIR_ROLE_NONE, _PyIR_ROLE_NONE }, .imm = _PyIR_LOC_NONE, .fb = _PyIR_LOC_NONE, .ninputs = 0, .dst = _PyIR_NO_DST, .borrow_mask = 0x0, .nofb = 0 },
     [BINARY_SLICE] = { .flags = _PyIR_VALID | _PyIR_STORE_DST | _PyIR_RUNS_CODE, .roles = { _PyIR_ROLE_DST, _PyIR_ROLE_IN0 + 0, _PyIR_ROLE_IN0 + 1, _PyIR_ROLE_IN0 + 2 }, .imm = _PyIR_LOC_NONE, .fb = _PyIR_LOC_NONE, .ninputs = 3, .dst = -3, .borrow_mask = 0x7, .nofb = 0 },
     [BUILD_TEMPLATE] = { .flags = _PyIR_VALID | _PyIR_STORE_DST | _PyIR_RUNS_CODE, .roles = { _PyIR_ROLE_DST, _PyIR_ROLE_IN0 + 0, _PyIR_ROLE_IN0 + 1, _PyIR_ROLE_NONE }, .imm = _PyIR_LOC_NONE, .fb = _PyIR_LOC_NONE, .ninputs = 2, .dst = -2, .borrow_mask = 0x3, .nofb = 0 },
@@ -1073,6 +1079,8 @@ const _PyIRFormat _PyIR_Formats[302] = {
     [LOAD_GLOBAL_NOFB] = { .flags = _PyIR_VALID | _PyIR_RUNS_CODE, .roles = { _PyIR_ROLE_DST, _PyIR_ROLE_NONE, _PyIR_ROLE_IMM, _PyIR_ROLE_IMM }, .imm = _PyIR_LOC_CD, .fb = _PyIR_LOC_NONE, .ninputs = 0, .dst = 0, .borrow_mask = 0x0, .nofb = 0 },
     [LOAD_SUPER_ATTR_NOFB] = { .flags = _PyIR_VALID | _PyIR_WINDOW | _PyIR_STORE_DST | _PyIR_RUNS_CODE, .roles = { _PyIR_ROLE_DST, _PyIR_ROLE_BASE, _PyIR_ROLE_IMM, _PyIR_ROLE_IMM }, .imm = _PyIR_LOC_CD, .fb = _PyIR_LOC_NONE, .ninputs = 0, .dst = 0, .borrow_mask = 0x0, .nofb = 0 },
     [STORE_ATTR_NOFB] = { .flags = _PyIR_VALID | _PyIR_RUNS_CODE, .roles = { _PyIR_ROLE_IN0 + 1, _PyIR_ROLE_IN0 + 0, _PyIR_ROLE_IMM, _PyIR_ROLE_IMM }, .imm = _PyIR_LOC_CD, .fb = _PyIR_LOC_NONE, .ninputs = 2, .dst = _PyIR_NO_DST, .borrow_mask = 0x3, .nofb = 0 },
+    [COMPARE_OP_BRANCH] = { .flags = _PyIR_VALID | _PyIR_STORE_DST | _PyIR_RUNS_CODE, .roles = { _PyIR_ROLE_DST, _PyIR_ROLE_IN0 + 0, _PyIR_ROLE_IN0 + 1, _PyIR_ROLE_FB }, .imm = _PyIR_LOC_FBARG, .fb = _PyIR_LOC_D, .ninputs = 2, .dst = -2, .borrow_mask = 0x3, .nofb = 0 },
+    [COMPARE_OP_BRANCH_INT] = { .flags = _PyIR_VALID | _PyIR_STORE_DST | _PyIR_RUNS_CODE, .roles = { _PyIR_ROLE_DST, _PyIR_ROLE_IN0 + 0, _PyIR_ROLE_IN0 + 1, _PyIR_ROLE_FB }, .imm = _PyIR_LOC_FBARG, .fb = _PyIR_LOC_D, .ninputs = 2, .dst = -2, .borrow_mask = 0x3, .nofb = 0 },
 };
 #endif
 

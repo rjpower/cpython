@@ -2617,7 +2617,7 @@ _Py_Specialize_CompareOp(PyValue lhs_st, PyValue rhs_st, _PyInstr *instr,
 {
     PyTypeObject *lhs_type = PyValue_Type(lhs_st);
     PyTypeObject *rhs_type = PyValue_Type(rhs_st);
-    uint8_t specialized_op;
+    uint16_t specialized_op;
 
     assert(ENABLE_SPECIALIZATION);
     assert(_PyOpcode_Caches[COMPARE_OP] == INLINE_CACHE_ENTRIES_COMPARE_OP);
@@ -2634,7 +2634,11 @@ _Py_Specialize_CompareOp(PyValue lhs_st, PyValue rhs_st, _PyInstr *instr,
     }
     if (lhs_type == &PyLong_Type) {
         if (_PyValue_IsCompactInt(lhs_st) && _PyValue_IsCompactInt(rhs_st)) {
-            specialized_op = COMPARE_OP_INT;
+            _PyInterpreterFrame *frame = current_frame();
+            int pristine = _PyCode_InstrHandler(_PyFrame_GetCode(frame),
+                               _PyFrame_InstrOffset(frame, instr));
+            specialized_op = pristine == COMPARE_OP_BRANCH
+                ? COMPARE_OP_BRANCH_INT : COMPARE_OP_INT;
             goto success;
         }
         else {

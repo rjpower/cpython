@@ -91,6 +91,7 @@ _specializations = frozendict(
             "COMPARE_OP_FLOAT",
             "COMPARE_OP_INT",
             "COMPARE_OP_STR",
+            "COMPARE_OP_BRANCH_INT",
     ),
     CONTAINS_OP=(
             "CONTAINS_OP_SET",
@@ -462,6 +463,8 @@ _ir_opmap = frozendict(
     LOAD_GLOBAL_NOFB=299,
     LOAD_SUPER_ATTR_NOFB=300,
     STORE_ATTR_NOFB=301,
+    COMPARE_OP_BRANCH=302,
+    COMPARE_OP_BRANCH_INT=303,
 )
 
 _HANDLER_SPECIALIZED = 1
@@ -777,6 +780,8 @@ _handler_flags = (
         464,
         464,
         464,
+        968,
+        201,
 )
 
 _handler_bases = (
@@ -1082,6 +1087,8 @@ _handler_bases = (
         90,
         94,
         108,
+        54,
+        54,
 )
 
 _handler_operations = (
@@ -1380,6 +1387,8 @@ _handler_operations = (
         24,
         25,
         26,
+        None,
+        None,
         None,
         None,
         None,

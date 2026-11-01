@@ -86,6 +86,187 @@ class HandlerScalarBoundaryTest(unittest.TestCase):
         self.assertEqual(after >> 16, before >> 16)
 
 
+class RegionTest(unittest.TestCase):
+    def test_production_planner_and_physical_admission(self):
+        for mode in ('valid', 'equal_inputs', 'reuse_input'):
+            with self.subTest(mode=mode):
+                self.assertEqual(_testinternalcapi.region_plan_fixture(mode), (1, 1))
+        for mode in ('extra_read', 'implicit_read', 'live_out', 'exception_live',
+                     'local_result', 'canonical', 'line', 'context', 'backward', 'window'):
+            with self.subTest(mode=mode):
+                self.assertEqual(_testinternalcapi.region_plan_fixture(mode), (0, 0))
+        self.assertEqual(_testinternalcapi.region_plan_fixture('bad_physical'), (1, 0))
+        self.assertEqual(_testinternalcapi.region_plan_fixture('bad_physical_high'), (1, 0))
+
+    def function(self, relation='<='):
+        return make_function(f'def f(a, b):\n    if a {relation} b:\n        return 11\n    return 22\n')
+
+    def test_original_words_and_all_relations(self):
+        for relation in ('<', '<=', '==', '!=', '>', '>='):
+            f = self.function(relation)
+            original = get_ir(f.__code__)
+            self.assertIn('COMPARE_OP_BRANCH', [w[0] for w in original])
+            head = next(i for i, w in enumerate(original) if w[0] == 'COMPARE_OP_BRANCH')
+            self.assertEqual(original[head+1][0], 'POP_JUMP_IF_FALSE')
+            self.assertEqual(original[head][1], original[head+1][1])
+            self.assertGreaterEqual(original[head][1], nlocalsplus(f))
+            for a,b in ((0,1), (1,0), (1,1), (-2**31,2**31-1), (True,False),
+                        (2**80,1), (1.5,float('nan'))):
+                expected = 11 if eval(f'a {relation} b') else 22
+                for _ in range(_testinternalcapi.SPECIALIZATION_THRESHOLD + 1):
+                    self.assertEqual(f(a,b), expected)
+            self.assertEqual(get_ir(f.__code__), original)
+
+    @unittest.skipUnless(SPECIALIZES, 'the IR is not specialised')
+    def test_warm_fallback_and_observer_restoration(self):
+        f = self.function()
+        for _ in range(_testinternalcapi.SPECIALIZATION_THRESHOLD + 2):
+            self.assertEqual(f(1,2),11)
+        self.assertIn('COMPARE_OP_BRANCH_INT', handlers(f))
+        original = f.__code__.co_code
+        result, events = trace(f, 2, 1, opcodes=True)
+        self.assertEqual(result,22)
+        self.assertTrue(any(event=='opcode' for event,_,_ in events))
+        self.assertEqual(f.__code__.co_code,original)
+        # Monitoring storage may conservatively leave ordinary execution active.
+        self.assertEqual(f(1.5,2.5),11)
+        self.assertEqual(f(2**80,1),22)
+        self.assertEqual(f(1,2),11)
+
+    def test_generic_truth_callback_and_error_order(self):
+        f = self.function();events=[]
+        class Result:
+            def __bool__(self):
+                events.append('bool')
+                raise RuntimeError('truth')
+        class Left:
+            def __le__(self,other):
+                events.append('compare')
+                return Result()
+        for _ in range(3):
+            with self.assertRaisesRegex(RuntimeError,'truth'):f(Left(),Left())
+        self.assertEqual(events,['compare','bool']*3)
+        self.assertEqual(f(1,2),11)
+
+    def test_line_callback_writes_actual_local(self):
+        f=self.function()
+        for _ in range(_testinternalcapi.SPECIALIZATION_THRESHOLD+2):f(1,2)
+        seen=[]
+        def tracer(frame,event,arg):
+            if frame.f_code is f.__code__ and event=='line':
+                seen.append(frame.f_lasti)
+                frame.f_locals['a']=9
+            return tracer
+        sys.settrace(tracer)
+        try:self.assertEqual(f(1,2),22)
+        finally:sys.settrace(None)
+        self.assertTrue(seen)
+        self.assertEqual(f(1,2),11)
+
+    def test_temporary_operands_preserve_other_local(self):
+        f=make_function('def f(a,b,marker):\n    if a+b <= a-b:\n        return marker,11\n    return marker,22\n')
+        marker=object()
+        self.assertIn('COMPARE_OP_BRANCH',[w[0] for w in get_ir(f.__code__)])
+        for _ in range(_testinternalcapi.SPECIALIZATION_THRESHOLD+2):
+            self.assertEqual(f(4,1,marker),(marker,22))
+            self.assertEqual(f(4,-1,marker),(marker,11))
+
+    def test_reflected_and_subclass_fallback(self):
+        f=self.function();events=[]
+        for _ in range(_testinternalcapi.SPECIALIZATION_THRESHOLD+2):f(1,2)
+        class SubInt(int):
+            def __le__(self,other):
+                events.append('subclass')
+                return False
+        class Right:
+            def __ge__(self,other):
+                events.append('reflected')
+                return True
+        self.assertEqual(f(SubInt(1),2),22)
+        self.assertEqual(f(object(),Right()),11)
+        self.assertEqual(events,['subclass','reflected'])
+
+    def test_shared_feedback_stays_ordinary(self):
+        source='def f(a,b):\n'+('    x=a+b\n'*(IR_FIELD_MAX+2))
+        source+='    if a<=b:\n        return 11\n    return 22\n'
+        f=make_function(source)
+        self.assertIn('COMPARE_OP_NOFB',[w[0] for w in get_ir(f.__code__)])
+        self.assertNotIn('COMPARE_OP_BRANCH',[w[0] for w in get_ir(f.__code__)])
+        self.assertEqual(f(1,2),11)
+        self.assertEqual(f(2,1),22)
+
+    @unittest.skipUnless(SPECIALIZES, 'the IR is not specialised')
+    def test_region_branch_history(self):
+        f=self.function()
+        for _ in range(_testinternalcapi.SPECIALIZATION_THRESHOLD+2):f(1,2)
+        head=next(i for i,w in enumerate(get_ir(f.__code__)) if w[0]=='COMPARE_OP_BRANCH')
+        self.assertEqual(handlers(f)[head:head+2],['COMPARE_OP_BRANCH_INT','POP_JUMP_IF_FALSE_BOOL'])
+        def history():
+            instruction=list(dis.get_instructions(f,adaptive=True))[head+1]
+            raw=next(data for name,size,data in instruction.cache_info if name=='arg')
+            return int.from_bytes(raw,sys.byteorder)&0xffff
+        self.assertEqual(f(2,1),22)
+        self.assertEqual(history()&1,1)
+        self.assertEqual(f(1,2),11)
+        self.assertEqual(history()&1,0)
+
+    @unittest.skipUnless(SPECIALIZES, 'the IR is not specialised')
+    def test_monitoring_words_and_form_restoration(self):
+        f=self.function()
+        original=f.__code__.co_code
+        h=next(i for i,w in enumerate(get_ir(f.__code__)) if w[0]=='COMPARE_OP_BRANCH')
+        for _ in range(_testinternalcapi.SPECIALIZATION_THRESHOLD+2):f(1,2)
+        self.assertIn('COMPARE_OP_BRANCH_INT',handlers(f))
+        tool=5;events=[]
+        sys.monitoring.use_tool_id(tool,'test_ir_region')
+        def instruction(code,offset):
+            if code is f.__code__:events.append(offset)
+        try:
+            sys.monitoring.register_callback(tool,sys.monitoring.events.INSTRUCTION,instruction)
+            sys.monitoring.set_local_events(tool,f.__code__,sys.monitoring.events.INSTRUCTION)
+            self.assertEqual(f(1,2),11)
+            self.assertIn(h,events)
+            self.assertIn(h+1,events)
+        finally:
+            sys.monitoring.set_local_events(tool,f.__code__,0)
+            sys.monitoring.register_callback(tool,sys.monitoring.events.INSTRUCTION,None)
+            sys.monitoring.free_tool_id(tool)
+        for _ in range(_testinternalcapi.SPECIALIZATION_THRESHOLD+2):self.assertEqual(f(1,2),11)
+        self.assertEqual(f.__code__.co_code,original)
+        self.assertIn('COMPARE_OP_BRANCH_INT',handlers(f))
+        # Retained monitoring storage conservatively disables fusion, while
+        # pristine restoration and ordinary warmup preserve the region form.
+
+    def test_malformed_pairs(self):
+        f=self.function();code=f.__code__;words=get_ir(code)
+        h=next(i for i,w in enumerate(words) if w[0]=='COMPARE_OP_BRANCH')
+        for branch in (('POP_JUMP_IF_FALSE',0,*words[h+1][2:]),
+                       ('POP_JUMP_IF_FALSE',words[h+1][1],0,*words[h+1][3:]),
+                       ('POP_JUMP_IF_FALSE',*words[h+1][1:3],h,0),
+                       ('NOP',0,0,0,0)):
+            with self.subTest(branch=branch),self.assertRaises(ValueError):
+                code.replace(co_code=code.co_code[:8*(h+1)]+encode_words(branch)+code.co_code[8*(h+2):])
+        with self.assertRaisesRegex(ValueError,'comparison region'):
+            code.replace(co_code=code.co_code[:8*(h+1)])
+        with self.assertRaisesRegex(ValueError,'pristine'):
+            code.replace(co_code=code.co_code[:8*h]+encode_words(('COMPARE_OP_BRANCH_INT',*words[h][1:]))+code.co_code[8*(h+1):])
+
+    def test_direct_branch_entry_with_materialized_value(self):
+        f=make_function("def f(a,b,flag):\n    pass\n    pass\n    if a<=b:\n        return 11\n    return 22\n")
+        code=f.__code__;words=get_ir(code)
+        head=next(i for i,w in enumerate(words) if w[0]=='COMPARE_OP_BRANCH')
+        nops=[i for i,w in enumerate(words[:head]) if w[0]=='NOP']
+        self.assertGreaterEqual(len(nops),2)
+        replacement=list(words)
+        replacement[nops[0]]=('LOAD_FAST_BORROW',words[head][1],2,0,0)
+        replacement[nops[1]]=('IR_JUMP',0,0,head+1,0)
+        direct=types.FunctionType(code.replace(co_code=encode_words(*replacement)),f.__globals__)
+        class Bomb:
+            def __le__(self,other):raise AssertionError('head must be bypassed')
+        self.assertEqual(direct(Bomb(),Bomb(),True),11)
+        self.assertEqual(direct(Bomb(),Bomb(),False),22)
+
+
 class AssemblerTest(unittest.TestCase):
 
     def check_offsets(self, func):
@@ -280,7 +461,9 @@ class AssemblerTest(unittest.TestCase):
                 expected = xs.count(y) + 10 * (len(xs) - xs.count(y))
                 self.assertEqual(f(xs, y), expected)
                 ir = handlers(f)
-                self.assertEqual(ir.count(handler), 3)
+                family = (('COMPARE_OP_INT', 'COMPARE_OP_BRANCH_INT')
+                          if handler == 'COMPARE_OP_INT' else (handler,))
+                self.assertEqual(sum(ir.count(name) for name in family), 3)
                 # The jumps test the bool that the compare makes
                 self.assertIn("POP_JUMP_IF_FALSE_BOOL", ir)
                 self.assertIn("POP_JUMP_IF_TRUE_BOOL", ir)
@@ -300,7 +483,8 @@ class AssemblerTest(unittest.TestCase):
 
         xs = [1, 2, 3] * _testinternalcapi.SPECIALIZATION_THRESHOLD
         self.assertEqual(f(xs), len(xs) // 3)
-        self.assertIn("COMPARE_OP_INT", handlers(f))
+        self.assertTrue(any(name in handlers(f) for name in
+                            ('COMPARE_OP_INT', 'COMPARE_OP_BRANCH_INT')))
         jump = [instr for instr in dis.get_instructions(f)
                 if instr.opname.startswith("POP_JUMP_IF_")][0]
         if_true = jump.opname == "POP_JUMP_IF_TRUE"
@@ -325,7 +509,8 @@ class AssemblerTest(unittest.TestCase):
             sys.monitoring.set_local_events(tool, f.__code__, 0)
             sys.monitoring.free_tool_id(tool)
         self.assertEqual(events, expected)
-        self.assertIn("COMPARE_OP_INT", ir)
+        self.assertTrue(any(name in ir for name in
+                            ('COMPARE_OP_INT', 'COMPARE_OP_BRANCH_INT')))
         self.assertEqual(f(xs), len(xs) // 3)
 
     def test_f_lasti(self):

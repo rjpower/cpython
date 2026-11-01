@@ -63,6 +63,7 @@ _PyRegCfg_Free(_PyRegCfg *cfg)
     PyMem_Free(cfg->operands);
     PyMem_Free(cfg->blocks);
     PyMem_Free(cfg->slot);
+    PyMem_Free(cfg->regions);
     PyMem_Free(cfg);
 }
 
@@ -1398,6 +1399,119 @@ dump_wanted(void)
 #endif
 
 
+/* Bounded value/effect regions. Planning runs after all rewrites, while the
+ * names still distinguish fresh values from canonical block/handler homes.
+ * Generic operations retain their effects. Only the guarded runtime recipe
+ * may carry the internal value without materializing it. */
+int
+_PyRegCfg_PlanRegions(_PyRegCfg *cfg)
+{
+    int fresh = _PyReg_FRESH0(cfg);
+    int nfresh = cfg->nvregs - fresh;
+    int candidate = 0;
+    for (int i = 0; i < cfg->nops; i++) {
+        candidate |= cfg->ops[i].opcode == COMPARE_OP && (cfg->ops[i].oparg & 16);
+    }
+    if (nfresh == 0 || !candidate) {
+        return SUCCESS;
+    }
+    uint8_t *reads = PyMem_Calloc(nfresh, sizeof(uint8_t));
+    if (reads == NULL) {
+        PyErr_NoMemory();
+        return ERROR;
+    }
+    _PyRegLiveness lv = {0};
+    if (_PyRegCfg_Liveness(cfg, &lv) < 0) {
+        PyMem_Free(reads);
+        return ERROR;
+    }
+    for (int i = 0; i < cfg->nops; i++) {
+        _PyRegOp *op = &cfg->ops[i];
+        if (op->opcode == _PyReg_DEAD) {
+            continue;
+        }
+        int *in = _PyReg_IN(cfg, op);
+        for (int k = 0; k < op->nread + op->nimplicit; k++) {
+            if (in[k] >= fresh && reads[in[k] - fresh] < 2) {
+                reads[in[k] - fresh]++;
+            }
+        }
+    }
+    int err = SUCCESS;
+    for (int b = 0; b < cfg->nblocks; b++) {
+        _PyRegBlock *block = &cfg->blocks[b];
+        if (!block->reachable || block->is_handler) {
+            continue;
+        }
+        for (int i = block->start; i < block->end; i++) {
+            _PyRegOp *head = &cfg->ops[i];
+            if (head->opcode != COMPARE_OP || !(head->oparg & 16)
+                || head->nread != 2 || head->npop != 2 || head->nout != 1
+                || head->dst >= 0 || head->flags & _PyReg_STORE_FOLDED) {
+                continue;
+            }
+            int j = i + 1;
+            while (j < block->end && cfg->ops[j].opcode == _PyReg_DEAD) {
+                j++;
+            }
+            if (j == block->end) {
+                continue;
+            }
+            _PyRegOp *tail = &cfg->ops[j];
+            int value = _PyReg_OUT(cfg, head)[0];
+            if (tail->opcode != POP_JUMP_IF_FALSE || tail->nread != 1
+                || tail->npop != 1 || tail->nout != 0 || tail->target <= b
+                || tail->except != head->except || value < fresh
+                || _PyReg_IN(cfg, tail)[0] != value || reads[value - fresh] != 1
+                || BIT_GET(lv.live_out[b], temp_bit(cfg, value))
+                || head->loc.lineno < 0
+                || head->loc.lineno != tail->loc.lineno
+                || head->loc.end_lineno != tail->loc.end_lineno
+                || head->loc.col_offset != tail->loc.col_offset
+                || head->loc.end_col_offset != tail->loc.end_col_offset) {
+                continue;
+            }
+            /* Include the handler live-in contribution, not just explicit
+             * operands: a raising boundary must never owe this value. */
+            if (head->except >= 0
+                && BIT_GET(lv.live_in[head->except], temp_bit(cfg, value))) {
+                continue;
+            }
+            if (grow((void **)&cfg->regions, &cfg->aregions,
+                     cfg->nregions + 1, sizeof(_PyRegRegionPlan)) < 0) {
+                err = ERROR;
+                goto done;
+            }
+            cfg->regions[cfg->nregions++] = (_PyRegRegionPlan){i, j, value, 0};
+        }
+    }
+done:
+    _PyRegCfg_FreeLiveness(&lv);
+    PyMem_Free(reads);
+    return err;
+}
+
+int
+_PyRegCfg_RegionReady(const _PyRegCfg *cfg, const _PyRegRegionPlan *plan)
+{
+    if (plan->head < 0 || plan->tail <= plan->head || plan->tail >= cfg->nops
+        || plan->value < _PyReg_FRESH0(cfg) || plan->value >= cfg->nvregs) {
+        return 0;
+    }
+    const _PyRegOp *head = &cfg->ops[plan->head];
+    const _PyRegOp *tail = &cfg->ops[plan->tail];
+    _PyRegSlots a, b;
+    _PyRegCfg_OpSlots(cfg, head, &a);
+    _PyRegCfg_OpSlots(cfg, tail, &b);
+    return head->opcode == COMPARE_OP && tail->opcode == POP_JUMP_IF_FALSE
+        && a.dst >= cfg->nlocalsplus && a.dst == b.in[0]
+        && a.dst < cfg->nlocalsplus + cfg->ntemps
+        && a.dst == _PyRegCfg_Slot(cfg, plan->value)
+        && a.in[0] >= 0 && a.in[1] >= 0
+        && a.in[0] < cfg->nlocalsplus + cfg->ntemps
+        && a.in[1] < cfg->nlocalsplus + cfg->ntemps;
+}
+
 /* The driver */
 
 typedef int (*pass_fn)(_PyRegCfg *);
@@ -1434,9 +1548,13 @@ _PyRegCfg_Build(_PyRegCfg *cfg)
 {
     RETURN_IF_ERROR(convert(cfg));
     RETURN_IF_ERROR(run_passes(cfg));
+    RETURN_IF_ERROR(_PyRegCfg_PlanRegions(cfg));
     int err = _PyRegCfg_Compact(cfg);
     DUMP(cfg, "compaction");
     RETURN_IF_ERROR(err);
+    for (int i = 0; i < cfg->nregions; i++) {
+        cfg->regions[i].physical = _PyRegCfg_RegionReady(cfg, &cfg->regions[i]);
+    }
 #ifdef Py_DEBUG
     RETURN_IF_ERROR(_PyRegCfg_Verify(cfg, "compaction", 1));
 #endif

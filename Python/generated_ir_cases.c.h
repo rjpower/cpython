@@ -7911,6 +7911,213 @@
             DISPATCH();
         }
 
+        TARGET(COMPARE_OP_BRANCH) {
+            #if _Py_TAIL_CALL_INTERP
+            int opcode = COMPARE_OP_BRANCH;
+            (void)(opcode);
+            _PyInterpreterFrame *frame = tstate->current_frame;
+            #endif
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(COMPARE_OP_BRANCH);
+            _PyFb_COMPARE_OP *fb = (_PyFb_COMPARE_OP *)IR_FB(IR_FIELD_D(this_instr));
+            int oparg = IR_FB_ARG(fb, IR_FIELD_D(this_instr));
+            (void)oparg;
+            PyValue left;
+            PyValue right;
+            PyValue res;
+            // _SPECIALIZE_COMPARE_OP
+            {
+                right = IR_SLOT(IR_FIELD_C(this_instr));
+                left = IR_SLOT(IR_FIELD_B(this_instr));
+                #if ENABLE_SPECIALIZATION
+                _PyFbHeader *feedback = ((_PyFbHeader *)fb);
+                if (ADAPTIVE_COUNTER_TRIGGERS(feedback)) {
+                    next_instr = this_instr;
+                    _Py_Specialize_CompareOp(left, right, next_instr, oparg);
+                    DISPATCH_SAME_OPARG();
+                }
+                OPCODE_DEFERRED_INC(COMPARE_OP);
+                ADVANCE_ADAPTIVE_COUNTER(feedback);
+                #endif  /* ENABLE_SPECIALIZATION */
+            }
+            // _COMPARE_OP
+            {
+                assert((oparg >> 5) <= Py_GE);
+                PyValue cmp = PyObject_RichCompareValue(left, right, oparg >> 5);
+                if (PyValue_IsNull(cmp)) {
+                    IR_CONSUME_INPUT(IR_FIELD_B(this_instr));
+                    IR_CONSUME_INPUT(IR_FIELD_C(this_instr));
+                    JUMP_TO_LABEL(error);
+                }
+                if (oparg & 16) {
+                    int res_bool = PyObject_IsTrueValue(cmp);
+                    if (res_bool < 0) {
+                        IR_CONSUME_INPUT(IR_FIELD_B(this_instr));
+                        IR_CONSUME_INPUT(IR_FIELD_C(this_instr));
+                        JUMP_TO_LABEL(error);
+                    }
+                    res = res_bool ? _PyValue_True : _PyValue_False;
+                }
+                else {
+                    res = cmp;
+                }
+            }
+            IR_CONSUME_INPUT(IR_FIELD_C(this_instr));
+            IR_CONSUME_INPUT(IR_FIELD_B(this_instr));
+            IR_STORE_DST(IR_FIELD_A(this_instr), res);
+            DISPATCH();
+        }
+
+        TARGET(COMPARE_OP_BRANCH_INT) {
+            #if _Py_TAIL_CALL_INTERP
+            int opcode = COMPARE_OP_BRANCH_INT;
+            (void)(opcode);
+            _PyInterpreterFrame *frame = tstate->current_frame;
+            #endif
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(COMPARE_OP_BRANCH_INT);
+            _PyFb_COMPARE_OP *fb = (_PyFb_COMPARE_OP *)IR_FB(IR_FIELD_D(this_instr));
+            int oparg = (int)((_PyFbHeader *)fb)->arg;
+            (void)oparg;
+            if (next_instr < _PyFrame_Exec(frame)->words + Py_SIZE(_PyFrame_GetCode(frame))
+                    && IR_HANDLER(*next_instr) == POP_JUMP_IF_FALSE_BOOL
+                    && IR_A(*next_instr) == IR_FIELD_A(this_instr)
+                    && !IR_IS_LOCAL(IR_FIELD_A(this_instr))
+                    && tstate->c_tracefunc == NULL && tstate->c_profilefunc == NULL
+                    && _PyFrame_GetCode(frame)->_co_monitoring == NULL && frame->frame_obj == NULL
+                #ifdef Py_DEBUG
+                    && frame->lltrace < 5
+                #endif
+                    && _Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker) ==
+                   _PyFrame_GetCode(frame)->_co_instrumentation_version) {
+                PyValue value;
+                PyValue left;
+                PyValue right;
+                PyValue res;
+                PyValue l;
+                PyValue r;
+                PyValue cond;
+                // _GUARD_TOS_INT
+                {
+                    value = IR_SLOT(IR_FIELD_C(this_instr));
+                    if (!_PyValue_IsCompactInt(value)) {
+                        UPDATE_MISS_STATS(COMPARE_OP);
+                        assert(_PyOpcode_Deopt[opcode] == (COMPARE_OP));
+                        JUMP_TO_PREDICTED(COMPARE_OP);
+                    }
+                }
+                // _GUARD_NOS_INT
+                {
+                    left = IR_SLOT(IR_FIELD_B(this_instr));
+                    if (!_PyValue_IsCompactInt(left)) {
+                        UPDATE_MISS_STATS(COMPARE_OP);
+                        assert(_PyOpcode_Deopt[opcode] == (COMPARE_OP));
+                        JUMP_TO_PREDICTED(COMPARE_OP);
+                    }
+                }
+                // _COMPARE_OP_INT
+                {
+                    right = value;
+                    STAT_INC(COMPARE_OP, hit);
+                    int32_t ileft = _PyValue_CompactInt(left);
+                    int32_t iright = _PyValue_CompactInt(right);
+                    int sign_ish = COMPARISON_BIT(ileft, iright);
+                    l = left;
+                    r = right;
+                    res =  (sign_ish & oparg) ? _PyValue_True : _PyValue_False;
+                }
+                // _POP_TOP
+                {
+                    value = r;
+                    (void)value;
+                }
+                // _POP_TOP
+                {
+                    value = l;
+                    (void)value;
+                }
+                _PyIRWord *const branch_instr = next_instr;
+                frame->instr_ptr = next_instr;
+                next_instr += 1;
+                {
+                    _PyFb_POP_JUMP_IF_FALSE *fb = (_PyFb_POP_JUMP_IF_FALSE *)IR_FB(IR_B(*branch_instr));
+                    int oparg = (int)IR_CD(*branch_instr);
+                    STAT_INC(TO_BOOL, hit);
+                    // _POP_JUMP_IF_FALSE
+                    {
+                        cond = res;
+                        assert(_PyValue_IsTrue(cond) || _PyValue_IsFalse(cond));
+                        int flag = _PyValue_IsFalse(cond);
+                        RECORD_BRANCH_TAKEN(((_PyFbHeader *)fb)->history, flag);
+                        if (flag) {
+                            JUMPTO(oparg);
+                        }
+                        else {
+                            JUMPBY(IR_HANDLER(*next_instr) == NOT_TAKEN);
+                        }
+                    }
+                    IR_CONSUME_INPUT(IR_FIELD_B(this_instr));
+                    IR_CONSUME_INPUT(IR_FIELD_C(this_instr));
+                    DISPATCH();
+                }
+            }
+            PyValue value;
+            PyValue left;
+            PyValue right;
+            PyValue res;
+            PyValue l;
+            PyValue r;
+            // _GUARD_TOS_INT
+            {
+                value = IR_SLOT(IR_FIELD_C(this_instr));
+                if (!_PyValue_IsCompactInt(value)) {
+                    UPDATE_MISS_STATS(COMPARE_OP);
+                    assert(_PyOpcode_Deopt[opcode] == (COMPARE_OP));
+                    JUMP_TO_PREDICTED(COMPARE_OP);
+                }
+            }
+            // _GUARD_NOS_INT
+            {
+                left = IR_SLOT(IR_FIELD_B(this_instr));
+                if (!_PyValue_IsCompactInt(left)) {
+                    UPDATE_MISS_STATS(COMPARE_OP);
+                    assert(_PyOpcode_Deopt[opcode] == (COMPARE_OP));
+                    JUMP_TO_PREDICTED(COMPARE_OP);
+                }
+            }
+            // _COMPARE_OP_INT
+            {
+                right = value;
+                STAT_INC(COMPARE_OP, hit);
+                int32_t ileft = _PyValue_CompactInt(left);
+                int32_t iright = _PyValue_CompactInt(right);
+                int sign_ish = COMPARISON_BIT(ileft, iright);
+                l = left;
+                r = right;
+                res =  (sign_ish & oparg) ? _PyValue_True : _PyValue_False;
+            }
+            // _POP_TOP
+            {
+                value = r;
+                (void)value;
+            }
+            // _POP_TOP
+            {
+                value = l;
+                (void)value;
+            }
+            IR_CONSUME_INPUT(IR_FIELD_C(this_instr));
+            IR_CONSUME_INPUT(IR_FIELD_B(this_instr));
+            IR_STORE_DST(IR_FIELD_A(this_instr), res);
+            DISPATCH();
+        }
+
         TARGET(COMPARE_OP_FLOAT) {
             #if _Py_TAIL_CALL_INTERP
             int opcode = COMPARE_OP_FLOAT;

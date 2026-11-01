@@ -15,7 +15,7 @@ from generators_common import (
     write_header,
 )
 from cwriter import CWriter
-from ir_generator import HandlerDomain, HandlerKind, build_handler_domain
+from ir_generator import HandlerDomain, HandlerKind, build_handler_domain, region_forms
 from typing import TextIO
 
 
@@ -40,6 +40,8 @@ def generate_specializations(analysis: Analysis, out: CWriter) -> None:
                 continue
             seen.add(member.name)
             out.emit(f'    "{member.name}",\n')
+        if family.name == "COMPARE_OP" and region_forms(analysis):
+            out.emit('    "COMPARE_OP_BRANCH_INT",\n')
         out.emit("),\n")
     out.emit(")\n\n")
 

@@ -93,6 +93,15 @@ typedef struct _PyRegBlock {
     unsigned falls_through : 1; // control goes on to the next block
 } _PyRegBlock;
 
+/* Compiler-only materialization boundary. Original ops and their homes stay
+ * intact; only a verified fast recipe may keep value between these ops. */
+typedef struct {
+    int head;
+    int tail;
+    int value;
+    int physical;
+} _PyRegRegionPlan;
+
 typedef struct _PyRegCfg {
     int nlocalsplus;
     int nvregs;             // registers allocated, fresh included
@@ -109,6 +118,9 @@ typedef struct _PyRegCfg {
                             // or -1, after compaction
     int ntemps;             // temporary slots the frame needs
     int maxdepth;           // the deepest stack of the stack instructions
+    _PyRegRegionPlan *regions;
+    int nregions;
+    int aregions;
 } _PyRegCfg;
 
 /* Canonical temporaries are numbered by stack position below the frame
@@ -123,8 +135,8 @@ typedef struct _PyRegCfg {
 
 /* Building: blocks in layout order, each with its stack instructions,
  * whose targets and handlers are block indices. */
-_PyRegCfg *_PyRegCfg_New(int nlocalsplus, int maxdepth);
-void _PyRegCfg_Free(_PyRegCfg *cfg);
+PyAPI_FUNC(_PyRegCfg *) _PyRegCfg_New(int nlocalsplus, int maxdepth);
+PyAPI_FUNC(void) _PyRegCfg_Free(_PyRegCfg *cfg);
 int _PyRegCfg_AddBlock(_PyRegCfg *cfg, int handler_depth, int preserve_lasti,
                        int depth_hint);
 int _PyRegCfg_AddInstr(_PyRegCfg *cfg, int opcode, int oparg,
@@ -174,6 +186,8 @@ typedef struct {
 int _PyRegCfg_Liveness(_PyRegCfg *cfg, _PyRegLiveness *lv);
 void _PyRegCfg_FreeLiveness(_PyRegLiveness *lv);
 int _PyRegCfg_Compact(_PyRegCfg *cfg);
+PyAPI_FUNC(int) _PyRegCfg_PlanRegions(_PyRegCfg *cfg);
+PyAPI_FUNC(int) _PyRegCfg_RegionReady(const _PyRegCfg *cfg, const _PyRegRegionPlan *plan);
 int _PyRegCfg_Verify(_PyRegCfg *cfg, const char *after, int physical);
 
 /* The passes, in the order the driver runs them */

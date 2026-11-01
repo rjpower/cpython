@@ -427,6 +427,51 @@ class TestIRCases(unittest.TestCase):
                 self.assertIn(f"opcode = {inst.name};", lines)
                 self.assertNotIn(f"opcode = {name};", lines)
 
+    def test_region_metadata_and_unmaterialized_edge(self):
+        analysis = analyzer.analyze_files([ir_generator.DEFAULT_INPUT])
+        domain = ir_generator.build_handler_domain(analysis)
+        formats = ir_generator.compute_formats(analysis)
+        out = io.StringIO()
+        ir_generator.generate_ir_cases(analysis, domain, formats, out, False)
+        self.assertEqual(domain.handlers['COMPARE_OP_BRANCH'], domain.count - 2)
+        self.assertEqual(domain.handlers['COMPARE_OP_BRANCH_INT'], domain.count - 1)
+        for name in ir_generator.REGION_FORMS:
+            self.assertGreater(domain.handlers[name], 255)
+            self.assertEqual(domain.bases[name], 'COMPARE_OP')
+            self.assertEqual(formats[name], formats['COMPARE_OP'])
+        self.assertTrue(domain.kinds['COMPARE_OP_BRANCH'] & ir_generator.HandlerKind.PRISTINE)
+        self.assertTrue(domain.kinds['COMPARE_OP_BRANCH'] & ir_generator.HandlerKind.ADAPTIVE)
+        self.assertFalse(domain.kinds['COMPARE_OP_BRANCH_INT'] & ir_generator.HandlerKind.PRISTINE)
+        body = self.handler(out.getvalue(), 'COMPARE_OP_BRANCH_INT')
+        start = body.index('if (next_instr <')
+        end = body.rindex('            PyValue value;')
+        fast = body[start:end]
+        self.assertIn('cond = res;', fast)
+        self.assertNotIn('IR_STORE', fast)
+        self.assertNotIn('IR_SLOT(IR_FIELD_A(this_instr))', fast)
+        self.assertIn('IR_CONSUME_INPUT(IR_FIELD_B(this_instr))', fast)
+        self.assertIn('IR_CONSUME_INPUT(IR_FIELD_C(this_instr))', fast)
+        self.assertEqual(body[:end].count('frame->instr_ptr = next_instr;'), 2)
+        self.assertEqual(fast.count('DISPATCH();'), 1)
+        self.assertNotIn('INSTRUCTION_STATS(POP_JUMP', fast)
+        self.assertNotIn('JUMP_TO_PREDICTED(POP_JUMP', fast)
+        self.assertIn('STAT_INC(TO_BOOL, hit);', fast)
+        self.assertIn('frame->lltrace < 5', fast)
+        self.assertIn('RECORD_BRANCH_TAKEN', fast)
+        self.assertIn('NOT_TAKEN', fast)
+        ordinary = self.handler(out.getvalue(), 'COMPARE_OP_INT')
+        self.assertEqual(body[end:].strip(), ordinary[ordinary.index('            PyValue value;'):].strip())
+
+    def test_region_rejects_collecting_recipe(self):
+        analysis = analyzer.analyze_files([ir_generator.DEFAULT_INPUT])
+        formats = ir_generator.compute_formats(analysis)
+        out = CWriter(io.StringIO(), 2, False)
+        emitter = ir_generator.IREmitter(out, analysis, formats)
+        # The actual generic rich-compare body can collect and reenter.
+        with self.assertRaisesRegex(ValueError, 'across effects'):
+            ir_generator.generate_compare_region(analysis.instructions['COMPARE_OP'],
+                formats['COMPARE_OP'], emitter, out)
+
     def test_counted_handler_entry_names(self):
         analysis = analyzer.analyze_files([ir_generator.DEFAULT_INPUT])
         domain = ir_generator.build_handler_domain(analysis)

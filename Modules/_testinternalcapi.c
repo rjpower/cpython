@@ -39,6 +39,7 @@
 #include "pycore_pylifecycle.h"   // _PyInterpreterConfig_InitFromDict()
 #include "pycore_pystate.h"       // _PyThreadState_GET()
 #include "pycore_runtime.h"       // _PyRuntime
+#include "pycore_regcfg.h"        // actual region planner/physical admission
 #include "pycore_runtime_structs.h" // _PY_NSMALLPOSINTS
 #include "pycore_shape.h"         // _PyShape_Index()
 #include "pycore_unicodeobject.h" // _PyUnicode_TransformDecimalAndSpaceToASCII()
@@ -1591,6 +1592,116 @@ get_feedback(PyObject *self, PyObject *args)
  * its executing copy, which specialisation and instrumentation rewrite:
  * per word a tuple (handler, a, b, c, d) of the name of its handler and its
  * fields.  The executing copy of code that has never run is co_code's. */
+/* A post-rewrite CFG fixture calls the production planner, including its
+ * exception-aware liveness. No alternate planner is implemented here. */
+static PyObject *
+region_plan_fixture(PyObject *self, PyObject *args)
+{
+    const char *mode;
+    if (!PyArg_ParseTuple(args, "s:region_plan_fixture", &mode)) {
+        return NULL;
+    }
+    _PyRegCfg *cfg = _PyRegCfg_New(2, 2);
+    if (cfg == NULL) {
+        return NULL;
+    }
+    cfg->nops = 3;
+    cfg->nblocks = 2;
+    cfg->noperands = 5;
+    cfg->nvregs++;
+    cfg->ntemps = 1;
+    cfg->ops = PyMem_Calloc(3, sizeof(_PyRegOp));
+    cfg->blocks = PyMem_Calloc(2, sizeof(_PyRegBlock));
+    cfg->operands = PyMem_Calloc(5, sizeof(int));
+    cfg->slot = PyMem_Calloc(IR_MAX_SLOTS + 1, sizeof(int));
+    if (cfg->ops == NULL || cfg->blocks == NULL || cfg->operands == NULL
+        || cfg->slot == NULL) {
+        PyErr_NoMemory();
+        _PyRegCfg_Free(cfg);
+        return NULL;
+    }
+    int value = _PyReg_FRESH0(cfg);
+    cfg->operands[0] = 0;
+    cfg->operands[1] = 1;
+    cfg->operands[2] = cfg->operands[3] = cfg->operands[4] = value;
+    cfg->slot[IR_MAX_SLOTS] = 2;
+    _Py_SourceLocation loc = {1, 1, 0, 5};
+    cfg->ops[0] = (_PyRegOp){.opcode=COMPARE_OP, .oparg=58,
+        .nread=2, .npop=2, .nout=1, .in=0, .out=2, .dst=-1,
+        .target=-1, .except=-1, .depth=2, .loc=loc};
+    cfg->ops[1] = (_PyRegOp){.opcode=POP_JUMP_IF_FALSE,
+        .nread=1, .npop=1, .in=3, .dst=-1, .target=1,
+        .except=-1, .depth=1, .loc=loc};
+    cfg->ops[2] = (_PyRegOp){.opcode=NOP, .dst=-1, .target=-1, .except=-1};
+    cfg->blocks[0] = (_PyRegBlock){.start=0, .end=2, .startdepth=0,
+        .reachable=1, .falls_through=1};
+    cfg->blocks[1] = (_PyRegBlock){.start=2, .end=3, .startdepth=0,
+        .reachable=1, .is_target=1};
+    if (strcmp(mode, "extra_read") == 0) {
+        cfg->ops[2].opcode = POP_TOP;
+        cfg->ops[2].in = 4;
+        cfg->ops[2].nread = cfg->ops[2].npop = 1;
+        cfg->ops[2].depth = cfg->blocks[1].startdepth = 1;
+    }
+    else if (strcmp(mode, "implicit_read") == 0) {
+        cfg->ops[1].nimplicit = 1;
+    }
+    else if (strcmp(mode, "live_out") == 0 || strcmp(mode, "exception_live") == 0) {
+        cfg->ops[2].in = 4;
+        cfg->ops[2].nimplicit = 1;
+        if (strcmp(mode, "exception_live") == 0) {
+            cfg->ops[0].except = cfg->ops[1].except = 1;
+            cfg->blocks[1].is_handler = 1;
+        }
+    }
+    else if (strcmp(mode, "local_result") == 0) {
+        cfg->ops[0].dst = 0;
+        cfg->ops[0].flags |= _PyReg_STORE_FOLDED;
+    }
+    else if (strcmp(mode, "canonical") == 0) {
+        cfg->operands[2] = cfg->operands[3] = 2;
+    }
+    else if (strcmp(mode, "line") == 0) {
+        cfg->ops[1].loc.lineno++;
+    }
+    else if (strcmp(mode, "context") == 0) {
+        cfg->ops[1].except = 1;
+    }
+    else if (strcmp(mode, "backward") == 0) {
+        cfg->ops[1].target = 0;
+    }
+    else if (strcmp(mode, "window") == 0) {
+        cfg->ops[1].opcode = CALL;
+    }
+    else if (strcmp(mode, "equal_inputs") == 0) {
+        cfg->operands[1] = 0;
+    }
+    else if (strcmp(mode, "reuse_input") == 0) {
+        cfg->operands[1] = 2;
+        cfg->slot[0] = 2;
+    }
+    else if (strcmp(mode, "valid") != 0 && strcmp(mode, "bad_physical") != 0
+             && strcmp(mode, "bad_physical_high") != 0) {
+        _PyRegCfg_Free(cfg);
+        PyErr_SetString(PyExc_ValueError, "unknown region planner fixture");
+        return NULL;
+    }
+    if (_PyRegCfg_PlanRegions(cfg) < 0) {
+        _PyRegCfg_Free(cfg);
+        return NULL;
+    }
+    if (strcmp(mode, "bad_physical") == 0) {
+        cfg->slot[IR_MAX_SLOTS] = 0;
+    }
+    else if (strcmp(mode, "bad_physical_high") == 0) {
+        cfg->slot[IR_MAX_SLOTS] = cfg->nlocalsplus + cfg->ntemps;
+    }
+    int planned = cfg->nregions;
+    int physical = planned ? _PyRegCfg_RegionReady(cfg, &cfg->regions[0]) : 0;
+    _PyRegCfg_Free(cfg);
+    return Py_BuildValue("(ii)", planned, physical);
+}
+
 static PyObject *
 get_ir(PyObject *self, PyObject *args)
 {
@@ -5306,6 +5417,7 @@ static PyMethodDef module_functions[] = {
     {"get_co_localskinds", _PyCFunction_CAST(get_co_localskinds), METH_O, NULL},
     {"get_feedback", get_feedback, METH_VARARGS, NULL},
     {"get_ir", get_ir, METH_VARARGS, NULL},
+    {"region_plan_fixture", region_plan_fixture, METH_VARARGS, NULL},
     {"code_safe_addr2line", code_safe_addr2line, METH_VARARGS, NULL},
     {"monitoring_storage_roundtrip", monitoring_storage_roundtrip, METH_VARARGS, NULL},
     {"monitoring_deinstrument", monitoring_deinstrument, METH_VARARGS, NULL},

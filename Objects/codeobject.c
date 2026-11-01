@@ -3,6 +3,7 @@
 
 #include "pycore_code.h"          // _PyCodeConstructor
 #include "pycore_function.h"      // _PyFunction_ClearCodeByVersion()
+#include "pycore_feedback.h"      // FB_BINARY, FB_BRANCH
 #include "pycore_hashtable.h"     // _Py_hashtable_t
 #include "pycore_initconfig.h"    // _PyStatus_OK()
 #include "pycore_interp.h"        // PyInterpreterState.co_extra_freefuncs
@@ -593,14 +594,15 @@ error:
     return -1;
 }
 
-static PyObject *check_words(PyObject *, PyObject *, PyObject *, Py_ssize_t);
+static PyObject *check_words(PyObject *, PyObject *, PyObject *, Py_ssize_t, Py_ssize_t);
 
 /* Structural validation precedes this shared pristine-word check. */
 PyCodeObject *
 _PyCode_New(struct _PyCodeConstructor *con)
 {
     PyObject *checked = check_words(con->code, con->fbinit, con->consts,
-        PyTuple_GET_SIZE(con->localsplusnames) + (Py_ssize_t)con->stacksize);
+        PyTuple_GET_SIZE(con->localsplusnames) + (Py_ssize_t)con->stacksize,
+        PyTuple_GET_SIZE(con->localsplusnames));
     if (checked == NULL) {
         return NULL;
     }
@@ -668,7 +670,8 @@ inline_const_fits(_PyIRWord word, PyObject *consts)
  * constant handlers that no longer fit their constant run LOAD_CONST, as
  * after code.replace(co_consts=...). */
 static PyObject *
-check_words(PyObject *code, PyObject *fbinit, PyObject *consts, Py_ssize_t nslots)
+check_words(PyObject *code, PyObject *fbinit, PyObject *consts, Py_ssize_t nslots,
+            Py_ssize_t nlocalsplus)
 {
     PyObject *result = Py_NewRef(code);
     const char *bytes = PyBytes_AS_STRING(code);
@@ -713,6 +716,33 @@ check_words(PyObject *code, PyObject *fbinit, PyObject *consts, Py_ssize_t nslot
                 PyErr_Format(PyExc_ValueError,
                              "code: word %zd has no feedback entry %u", i,
                              value);
+                goto error;
+            }
+        }
+        if (handler == COMPARE_OP_BRANCH) {
+            _PyIRWord branch;
+            if (i + 2 >= nwords) {
+                PyErr_SetString(PyExc_ValueError, "code: truncated comparison region");
+                goto error;
+            }
+            memcpy(&branch, bytes + (i + 1) * sizeof(branch), sizeof(branch));
+            if (IR_HANDLER(branch) != POP_JUMP_IF_FALSE
+                || IR_A(word) < nlocalsplus || IR_A(word) != IR_A(branch)
+                || IR_D(word) == 0 || IR_B(branch) == 0
+                || IR_B(branch) >= nfb || IR_CD(branch) <= i + 1
+                || IR_CD(branch) >= nwords) {
+                PyErr_SetString(PyExc_ValueError, "code: invalid comparison region");
+                goto error;
+            }
+            uint32_t init;
+            memcpy(&init, PyBytes_AS_STRING(fbinit) + IR_D(word) * sizeof(init), sizeof(init));
+            uint32_t branch_init;
+            memcpy(&branch_init, PyBytes_AS_STRING(fbinit) + IR_B(branch) * sizeof(init), sizeof(init));
+            if (_PyIR_FBINIT_KIND(init) != FB_BINARY
+                || _PyIR_FBINIT_KIND(branch_init) != FB_BRANCH
+                || !(_PyIR_FBINIT_ARG(init) & 16)
+                || (_PyIR_FBINIT_ARG(init) >> 5) > Py_GE) {
+                PyErr_SetString(PyExc_ValueError, "code: comparison region requires boolean result");
                 goto error;
             }
         }
@@ -3111,4 +3141,3 @@ void
 _PyCode_Fini(PyInterpreterState *interp)
 {
 }
-

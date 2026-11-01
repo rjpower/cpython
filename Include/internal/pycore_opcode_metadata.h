@@ -1975,6 +1975,8 @@ const char *_PyOpcode_OpName[IR_NUM_HANDLERS] = {
     [299] = "LOAD_GLOBAL_NOFB",
     [300] = "LOAD_SUPER_ATTR_NOFB",
     [301] = "STORE_ATTR_NOFB",
+    [302] = "COMPARE_OP_BRANCH",
+    [303] = "COMPARE_OP_BRANCH_INT",
 };
 #endif
 
@@ -2356,6 +2358,8 @@ const uint16_t _PyOpcode_Deopt[IR_NUM_HANDLERS] = {
     [299] = 90, /* LOAD_GLOBAL_NOFB */
     [300] = 94, /* LOAD_SUPER_ATTR_NOFB */
     [301] = 108, /* STORE_ATTR_NOFB */
+    [302] = 54, /* COMPARE_OP_BRANCH */
+    [303] = 54, /* COMPARE_OP_BRANCH_INT */
 };
 
 #endif // NEED_OPCODE_METADATA

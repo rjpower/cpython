@@ -847,6 +847,20 @@ assemble_words(struct assembler *a, _PyRegCfg *cfg, PyObject *consts,
     assert(nlocalsplus + stacksize <= IR_MAX_SLOTS);
     RETURN_IF_ERROR(assign_handlers(a, cfg, consts));
     RETURN_IF_ERROR(layout(a, cfg));
+    for (int i = 0; i < cfg->nregions; i++) {
+        _PyRegRegionPlan *plan = &cfg->regions[i];
+        _PyRegOp *head = &cfg->ops[plan->head];
+        _PyRegOp *tail = &cfg->ops[plan->tail];
+        /* This release check is separate from the debug CFG verifier.
+         * Shared feedback zero and relaxed/multiword exits stay ordinary. */
+        if (plan->physical && _PyRegCfg_RegionReady(cfg, plan)
+            && head->handler == COMPARE_OP && tail->handler == POP_JUMP_IF_FALSE
+            && head->fb > 0 && tail->fb > 0
+            && head->nwords == 1 && tail->nwords == 1
+            && tail->word == head->word + 1 && jump_target(cfg, tail) > tail->word) {
+            head->handler = COMPARE_OP_BRANCH;
+        }
+    }
 
     a->a_bytecode = PyBytes_FromStringAndSize(NULL,
                                               a->a_nwords * sizeof(_PyIRWord));

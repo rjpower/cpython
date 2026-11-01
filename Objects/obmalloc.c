@@ -4,6 +4,7 @@
 #include "pycore_interp.h"        // _PyInterpreterState_HasFeature
 #include "pycore_mmap.h"          // _PyAnnotateMemoryMap()
 #include "pycore_object.h"        // _PyDebugAllocatorStats() definition
+#include "pycore_object_alloc.h"  // cold typed public-allocation witness
 #include "pycore_obmalloc.h"
 #include "pycore_obmalloc_init.h"
 #include "pycore_pyerrors.h"      // _Py_FatalErrorFormat()
@@ -3929,6 +3930,166 @@ pymalloc_print_stats(FILE *out)
 #endif
 
 }
+
+#endif /* WITH_PYMALLOC */
+
+/* These cold witnesses keep the public debug wrapper and custom allocator
+   forwarding in the path. They never publish their raw reservations. */
+typedef struct {
+    PyMemAllocatorEx saved;
+    volatile uintptr_t encoded_target;
+    size_t target_frees;
+    int counting;
+} span_test_allocator;
+
+static void *
+span_test_malloc(void *ctx, size_t size)
+{
+    span_test_allocator *w = ctx;
+    return w->saved.malloc(w->saved.ctx, size);
+}
+
+static void *
+span_test_calloc(void *ctx, size_t n, size_t size)
+{
+    span_test_allocator *w = ctx;
+    return w->saved.calloc(w->saved.ctx, n, size);
+}
+
+static void *
+span_test_realloc(void *ctx, void *ptr, size_t size)
+{
+    span_test_allocator *w = ctx;
+    return w->saved.realloc(w->saved.ctx, ptr, size);
+}
+
+static void
+span_test_free(void *ctx, void *ptr)
+{
+    span_test_allocator *w = ctx;
+    if (w->counting
+        && ((uintptr_t)ptr ^ _PyGC_SPAN_TEST_ADDRESS_MASK) == w->encoded_target)
+    {
+        w->target_frees++;
+    }
+    w->saved.free(w->saved.ctx, ptr);
+}
+
+static PyMemAllocatorEx
+span_test_wrapper(span_test_allocator *w)
+{
+    return (PyMemAllocatorEx){w, span_test_malloc, span_test_calloc,
+                             span_test_realloc, span_test_free};
+}
+
+PyObject *
+_PyGC_SpanTestCallWithAllocator(PyObject *callback, int counting,
+                              uintptr_t encoded_target, size_t *target_frees)
+{
+    if (!_PyGC_SpanKnownAllocator()) {
+        PyErr_SetString(PyExc_RuntimeError, "requires default or debug allocator");
+        return NULL;
+    }
+    span_test_allocator witness = {
+        .encoded_target = encoded_target,
+        .counting = counting,
+    };
+    PyMem_GetAllocator(PYMEM_DOMAIN_OBJ, &witness.saved);
+    PyMemAllocatorEx wrapper = span_test_wrapper(&witness);
+    PyMem_SetAllocator(PYMEM_DOMAIN_OBJ, &wrapper);
+    PyObject *result = PyObject_CallNoArgs(callback);
+    PyMem_SetAllocator(PYMEM_DOMAIN_OBJ, &witness.saved);
+    *target_frees = witness.target_frees;
+    return result;
+}
+
+int
+_PyGC_SpanTestPublicFree(void)
+{
+#ifdef WITH_MIMALLOC
+    _PyThreadStateImpl *ts = (_PyThreadStateImpl *)_PyThreadState_GET();
+    if (ts == NULL || ts->mimalloc.current_object_heap == NULL
+        || !_PyGC_SpanKnownAllocator())
+    {
+        return -1;
+    }
+    struct _mimalloc_thread_state *m = &ts->mimalloc;
+    mi_heap_t *previous_heap = m->current_object_heap;
+    int previous_route = m->coroutine_span_route;
+    void *slots[3] = {NULL, NULL, NULL};
+    int result = -2;
+    int installed = 0;
+    span_test_allocator witness = {.counting = 1};
+    PyMem_GetAllocator(PYMEM_DOMAIN_OBJ, &witness.saved);
+    size_t offset = _PyMem_DebugEnabled() ? 2 * SST : 0;
+    size_t size = sizeof(PyObject);
+    size_t raw_size = size + (offset != 0 ? PYMEM_DEBUG_EXTRA_BYTES : 0);
+    _PyGCSpanInfo info;
+    for (int i = 0; i < 3; i++) {
+        slots[i] = _PyObject_MallocWithType(&PyCoro_Type, size);
+        m->current_object_heap = previous_heap;
+        m->coroutine_span_route = previous_route;
+        if (slots[i] == NULL) {
+            result = 0;
+            goto done;
+        }
+        if (_PyGC_SpanLookup((uintptr_t)slots[i], &info) != 1
+            || info.object != slots[i] || info.size != raw_size
+            || (char *)slots[i] - (char *)info.raw != (ptrdiff_t)offset
+            || _PyGC_IsHeapObject(info.object))
+        {
+            goto done;
+        }
+    }
+    int target = -1, keeper = -1;
+    for (int i = 0; i < 3; i++) {
+        for (int j = i + 1; j < 3; j++) {
+            if (_PyGC_SpanTestSameBacking(slots[i], slots[j])) {
+                target = i;
+                keeper = j;
+            }
+        }
+    }
+    if (target < 0) {
+        result = -3;  // Missing same-descriptor witness is a failure.
+        goto done;
+    }
+    uintptr_t client = (uintptr_t)slots[target];
+    (void)_PyGC_SpanLookup(client, &info);
+    uintptr_t raw = (uintptr_t)info.raw;
+    witness.encoded_target = client ^ _PyGC_SPAN_TEST_ADDRESS_MASK;
+    PyMemAllocatorEx wrapper = span_test_wrapper(&witness);
+    PyMem_SetAllocator(PYMEM_DOMAIN_OBJ, &wrapper);
+    installed = 1;
+    PyObject_Free(slots[target]);
+    slots[target] = NULL;
+    /* No allocation/reuse between retirement and the address-only oracle. */
+    if (witness.target_frees != 1
+        || _PyGC_SpanLookup(client, &info) != -1
+        || _PyGC_SpanLookup(raw, &info) != -1
+        || _PyGC_SpanLookup((uintptr_t)slots[keeper], &info) != 1
+        || info.object != slots[keeper])
+    {
+        result = -4;
+        goto done;
+    }
+    result = 1;
+done:
+    if (installed) {
+        PyMem_SetAllocator(PYMEM_DOMAIN_OBJ, &witness.saved);
+    }
+    m->current_object_heap = previous_heap;
+    m->coroutine_span_route = previous_route;
+    for (int i = 0; i < 3; i++) {
+        PyObject_Free(slots[i]);
+    }
+    return result;
+#else
+    return 0;
+#endif
+}
+
+#ifdef WITH_PYMALLOC
 
 /* Print summary info to "out" about the state of pymalloc's structures.
  * In Py_DEBUG mode, also perform some expensive internal consistency

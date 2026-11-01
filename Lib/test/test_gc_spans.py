@@ -8,7 +8,7 @@ import unittest
 import weakref
 
 from test import support
-from test.support import import_helper
+from test.support import import_helper, threading_helper
 from test.support.script_helper import assert_python_failure, assert_python_ok
 
 capi = import_helper.import_module('_testinternalcapi')
@@ -198,16 +198,39 @@ class CoroutineSpanTests(unittest.TestCase):
         self.assertEqual(stopped.exception.value, tuple(range(10, 610)))
 
     def test_custom_wrapper_declines_and_forwards_old_free(self):
-        old = sample()
-        self.assertTrue(capi.gc_span_owned(old))
-        reference = weakref.ref(old)
-        holder = [old]
-        del old
+        ready = threading.Event()
+        release = threading.Event()
+        handoff = []
+        errors = []
+
+        def producer():
+            try:
+                old = sample()
+                try:
+                    self.assertTrue(capi.gc_span_owned(old))
+                    # Main receives no referent or unencoded payload address.
+                    handoff.append((weakref.ref(old),
+                                    id(old) ^ 0x9e3779b97f4a7c15))
+                    ready.set()
+                    if not release.wait(support.SHORT_TIMEOUT):
+                        raise AssertionError('wrapper did not release producer')
+                finally:
+                    old.close()
+            except BaseException:
+                import traceback
+                errors.append(traceback.format_exc())
+            finally:
+                ready.set()
+
+        thread = threading.Thread(target=producer)
+        thread.start()
 
         def callback():
-            old = holder.pop()
-            old.close()
-            del old
+            release.set()
+            threading_helper.join_thread(thread)
+            self.assertEqual(errors, [])
+            # The producer's actual C stack has ended. The main opaque
+            # allocator frame has only an encoded key and a weak reference.
             support.gc_collect()
             self.assertIsNone(reference())
             new = sample()
@@ -215,9 +238,23 @@ class CoroutineSpanTests(unittest.TestCase):
             self.assertEqual(capi.gc_live_lookup(id(new), False), id(new))
             return new
 
-        coro = capi.gc_span_with_allocator(callback)
-        self.addCleanup(coro.close)
-        self.assertFalse(capi.gc_span_owned(coro))
+        try:
+            self.assertTrue(ready.wait(support.SHORT_TIMEOUT), 'producer not ready')
+            self.assertEqual(errors, [])
+            self.assertEqual(len(handoff), 1)
+            reference, encoded = handoff.pop()
+            coro, target_frees = capi.gc_span_with_counting_allocator(callback, encoded)
+            self.addCleanup(coro.close)
+            self.assertEqual(target_frees, 1, 'published sweep did not forward old free')
+            self.assertFalse(capi.gc_span_owned(coro))
+            self.coro()
+        finally:
+            release.set()
+            threading_helper.join_thread(thread)
+        self.assertEqual(errors, [])
+
+    def test_public_unpublished_free_under_wrapper(self):
+        capi.gc_span_public_free_test()
         self.coro()
 
     def test_wrapper_restores_after_exception(self):

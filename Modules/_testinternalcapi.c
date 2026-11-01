@@ -3667,6 +3667,21 @@ gc_span_realloc_test(PyObject *self, PyObject *Py_UNUSED(args))
 }
 
 static PyObject *
+gc_span_public_free_test(PyObject *self, PyObject *Py_UNUSED(args))
+{
+    int result = _PyGC_SpanTestPublicFree();
+    if (result == 0) {
+        return PyErr_NoMemory();
+    }
+    if (result != 1) {
+        PyErr_Format(PyExc_AssertionError,
+                     "span public-free witness failed: %d", result);
+        return NULL;
+    }
+    Py_RETURN_NONE;
+}
+
+static PyObject *
 gc_span_raw_route(PyObject *self, PyObject *Py_UNUSED(args))
 {
     void *raw = PyObject_Malloc(256);
@@ -3796,34 +3811,6 @@ gc_span_coro_from_function(PyObject *self, PyObject *args)
     return result;
 }
 
-static void *
-span_wrapper_malloc(void *ctx, size_t size)
-{
-    PyMemAllocatorEx *saved = ctx;
-    return saved->malloc(saved->ctx, size);
-}
-
-static void *
-span_wrapper_calloc(void *ctx, size_t n, size_t size)
-{
-    PyMemAllocatorEx *saved = ctx;
-    return saved->calloc(saved->ctx, n, size);
-}
-
-static void *
-span_wrapper_realloc(void *ctx, void *ptr, size_t size)
-{
-    PyMemAllocatorEx *saved = ctx;
-    return saved->realloc(saved->ctx, ptr, size);
-}
-
-static void
-span_wrapper_free(void *ctx, void *ptr)
-{
-    PyMemAllocatorEx *saved = ctx;
-    saved->free(saved->ctx, ptr);
-}
-
 static PyObject *
 gc_span_with_allocator(PyObject *self, PyObject *args)
 {
@@ -3831,18 +3818,38 @@ gc_span_with_allocator(PyObject *self, PyObject *args)
     if (!PyArg_ParseTuple(args, "O", &callback)) {
         return NULL;
     }
-    if (!_PyGC_SpanKnownAllocator()) {
-        PyErr_SetString(PyExc_RuntimeError, "requires default or debug allocator");
+    size_t ignored;
+    return _PyGC_SpanTestCallWithAllocator(callback, 0, 0, &ignored);
+}
+
+static PyObject *
+gc_span_with_counting_allocator(PyObject *self, PyObject *args)
+{
+    PyObject *callback;
+    unsigned long long encoded;
+    if (!PyArg_ParseTuple(args, "OK", &callback, &encoded)) {
         return NULL;
     }
-    PyMemAllocatorEx saved;
-    PyMem_GetAllocator(PYMEM_DOMAIN_OBJ, &saved);
-    PyMemAllocatorEx wrapper = {&saved, span_wrapper_malloc, span_wrapper_calloc,
-                                span_wrapper_realloc, span_wrapper_free};
-    PyMem_SetAllocator(PYMEM_DOMAIN_OBJ, &wrapper);
-    PyObject *result = PyObject_CallNoArgs(callback);
-    PyMem_SetAllocator(PYMEM_DOMAIN_OBJ, &saved);
-    return result;
+    if (encoded > UINTPTR_MAX) {
+        PyErr_SetString(PyExc_OverflowError, "encoded address exceeds uintptr_t");
+        return NULL;
+    }
+    PyThreadState *ts = _PyThreadState_GET();
+    _PyValueRoot root;
+    _PyThreadState_PushValueRoot(ts, &root);
+    root.object = callback;
+    size_t target_frees;
+    PyObject *result = _PyGC_SpanTestCallWithAllocator(
+        callback, 1, (uintptr_t)encoded, &target_frees);
+    root.object = result;
+    if (result == NULL) {
+        _PyThreadState_PopValueRoot(ts, &root);
+        return NULL;
+    }
+    PyObject *pair = Py_BuildValue("(On)", result, (Py_ssize_t)target_frees);
+    Py_DECREF(result);
+    _PyThreadState_PopValueRoot(ts, &root);
+    return pair;
 }
 
 static PyObject *
@@ -5488,6 +5495,7 @@ static PyMethodDef module_functions[] = {
     {"gc_span_owned", _PyCFunction_CAST(gc_span_owned), METH_O},
     {"gc_span_storage_test", gc_span_storage_test, METH_NOARGS},
     {"gc_span_realloc_test", gc_span_realloc_test, METH_NOARGS},
+    {"gc_span_public_free_test", gc_span_public_free_test, METH_NOARGS},
     {"gc_span_raw_route", gc_span_raw_route, METH_NOARGS},
     {"gc_span_collect_with_route", gc_span_collect_with_route, METH_NOARGS},
     {"gc_span_set_fault", _PyCFunction_CAST(gc_span_set_fault), METH_O},
@@ -5498,6 +5506,7 @@ static PyMethodDef module_functions[] = {
     {"gc_span_invalid_test", gc_span_invalid_test, METH_VARARGS},
     {"gc_span_coro_from_function", gc_span_coro_from_function, METH_VARARGS},
     {"gc_span_with_allocator", gc_span_with_allocator, METH_VARARGS},
+    {"gc_span_with_counting_allocator", gc_span_with_counting_allocator, METH_VARARGS},
     {"gc_collect_with_signal", _PyCFunction_CAST(gc_collect_with_signal), METH_O},
     {"gc_frames_off_chain", gc_frames_off_chain, METH_VARARGS},
     {"gc_hold_in_core_mem", gc_hold_in_core_mem, METH_VARARGS},

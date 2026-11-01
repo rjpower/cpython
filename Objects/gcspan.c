@@ -223,6 +223,21 @@ _PyGC_SpanRawSize(void *ptr)
     return info.size;
 }
 
+int
+_PyGC_SpanTestSameBacking(void *left, void *right)
+{
+    _PyGCSpanInfo a, b;
+    if (_PyGC_SpanLookup((uintptr_t)left, &a) != 1
+        || _PyGC_SpanLookup((uintptr_t)right, &b) != 1
+        || a.object != left || b.object != right || left == right)
+    {
+        return 0;
+    }
+    gc_span *s = span_find((uintptr_t)left);
+    gc_span *t = span_find((uintptr_t)right);
+    return s == t && s->offset == t->offset && a.size == b.size;
+}
+
 static int
 span_index_reserve(void)
 {
@@ -804,6 +819,7 @@ int _PyGC_SpanFault(PyInterpreterState *i, int p) { return 0; }
 void _PyGC_SpanClearMarks(PyInterpreterState *i) { }
 int _PyGC_SpanTestStorage(void) { return 0; }
 int _PyGC_SpanTestRealloc(void) { return 0; }
+int _PyGC_SpanTestSameBacking(void *a, void *b) { return 0; }
 int _PyGC_SpanTestCollectWithRoute(void) { return 0; }
 int _PyGC_SpanTestPartialFailure(void) { return 0; }
 int _PyGC_SpanTestQuarantine(int f, uintptr_t *p) { return 0; }

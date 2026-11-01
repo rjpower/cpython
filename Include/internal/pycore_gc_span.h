@@ -38,6 +38,12 @@ extern int _PyGC_SpanFault(PyInterpreterState *, int);
 extern void _PyGC_SpanClearMarks(PyInterpreterState *);
 PyAPI_FUNC(int) _PyGC_SpanTestStorage(void);
 PyAPI_FUNC(int) _PyGC_SpanTestRealloc(void);
+/* Cold public-allocator witnesses; encoded keys are not payload roots. */
+#define _PyGC_SPAN_TEST_ADDRESS_MASK ((uintptr_t)0x9e3779b97f4a7c15ULL)
+extern int _PyGC_SpanTestSameBacking(void *, void *);
+PyAPI_FUNC(int) _PyGC_SpanTestPublicFree(void);
+PyAPI_FUNC(PyObject *) _PyGC_SpanTestCallWithAllocator(
+    PyObject *, int, uintptr_t, size_t *);
 PyAPI_FUNC(int) _PyGC_SpanTestCollectWithRoute(void);
 PyAPI_FUNC(int) _PyGC_SpanTestPartialFailure(void);
 PyAPI_FUNC(int) _PyGC_SpanTestQuarantine(int, uintptr_t *);

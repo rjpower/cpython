@@ -109,7 +109,7 @@ read_inputs(_PyInterpreterFrame *frame, const _PyJitPrefixPlan *plan,
     return 1;
 }
 
-static int
+static _PyIRWord *
 decline(_PyCodeExec *exec)
 {
 #ifdef Py_DEBUG
@@ -117,21 +117,21 @@ decline(_PyCodeExec *exec)
         _PyJitPrefix_NoteDecline(exec);
     }
 #endif
-    return 0;
+    return NULL;
 }
 
 #endif
 
-int
+_PyIRWord *
 _PyJitPrefix_TryEntry(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                      _PyIRWord **next_instr)
+                      _PyIRWord *next_instr)
 {
 #if defined(__linux__) && defined(__x86_64__) && \
     defined(Py_STACKREF_INLINE_VALUES) && !defined(Py_GIL_DISABLED) && \
     !defined(Py_STATS)
     PyCodeObject *code = _PyFrame_GetCode(frame);
     _PyCodeExec *exec = code->_co_exec;
-    if (!initial_frame(tstate, frame, code, exec, *next_instr)) {
+    if (!initial_frame(tstate, frame, code, exec, next_instr)) {
         return decline(exec);
     }
     _PyJitPrefixPlan candidate;
@@ -151,7 +151,7 @@ _PyJitPrefix_TryEntry(PyThreadState *tstate, _PyInterpreterFrame *frame,
     }
     /* Keep cold activation and execution separated by the same admission
        boundary, including a fresh read of all scalar inputs. */
-    if (!initial_frame(tstate, frame, code, exec, *next_instr) ||
+    if (!initial_frame(tstate, frame, code, exec, next_instr) ||
         !observers_allow_entry(tstate, frame, code) ||
         !read_inputs(frame, active, inputs))
     {
@@ -178,13 +178,12 @@ _PyJitPrefix_TryEntry(PyThreadState *tstate, _PyInterpreterFrame *frame,
         }
         frame->base[output->home] = value;
     }
-    *next_instr = exec->words + active->continuation_word;
     _PyJitPrefix_NoteSuccess(exec);
-    return 1;
+    return exec->words + active->continuation_word;
 #else
     (void)tstate;
     (void)frame;
     (void)next_instr;
-    return 0;
+    return NULL;
 #endif
 }

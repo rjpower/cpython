@@ -194,8 +194,8 @@ extern void _PyCode_ClearExec(PyCodeObject *co);
 extern size_t _PyCode_ExecSizeOf(PyCodeObject *co);
 
 struct _PyInterpreterFrame;
-PyAPI_FUNC(int) _PyJitPrefix_TryEntry(PyThreadState *tstate,
-    struct _PyInterpreterFrame *frame, _PyIRWord **next_instr);
+PyAPI_FUNC(_PyIRWord *) _PyJitPrefix_TryEntry(PyThreadState *tstate,
+    struct _PyInterpreterFrame *frame, _PyIRWord *next_instr);
 
 /* The farthest exit of FOR_ITER and SEND that the assembler does not relax,
  * IR_MAX_FORWARD.  Tests lower it to relax every loop compiled after. */

@@ -124,8 +124,10 @@ PyAPI_FUNC(void) _PyJitPrefix_GetStats(const _PyCodeExec *exec,
     int *active, int *success_seen, int *counters_available);
 
 struct _PyInterpreterFrame;
-PyAPI_FUNC(int) _PyJitPrefix_TryEntry(PyThreadState *tstate,
-    struct _PyInterpreterFrame *frame, _PyIRWord **next_instr);
+/* NULL declines without changing the caller's PC. A continuation is returned
+ * only after the frame-home transaction has committed successfully. */
+PyAPI_FUNC(_PyIRWord *) _PyJitPrefix_TryEntry(PyThreadState *tstate,
+    struct _PyInterpreterFrame *frame, _PyIRWord *next_instr);
 
 #ifdef __cplusplus
 }

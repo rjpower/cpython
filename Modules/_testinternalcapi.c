@@ -1887,7 +1887,11 @@ jit_prefix_try(PyObject *self, PyObject *args)
     _PyInterpreterFrame *previous = tstate->current_frame;
     frame->previous = previous;
     tstate->current_frame = frame;
-    int entered = _PyJitPrefix_TryEntry(tstate, frame, &next);
+    _PyIRWord *prefix_next = _PyJitPrefix_TryEntry(tstate, frame, next);
+    int entered = prefix_next != NULL;
+    if (entered) {
+        next = prefix_next;
+    }
     tstate->current_frame = previous;
     frame->previous = NULL;
     if ((flags & 2) && !(old_breaker & test_bit)) { _Py_unset_eval_breaker_bit(tstate, test_bit); }

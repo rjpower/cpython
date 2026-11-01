@@ -1559,6 +1559,10 @@ class JitPrefixTest(unittest.TestCase):
         self.check_decline(_testinternalcapi.jit_prefix_try(
             f.__code__, 3, 4, keeper, 1))
         self.assertEqual(sys.getrefcount(keeper), before)
+        rejected = self.fresh("def f(i, j):\n return i+j\n")
+        self.assertFalse(self.info(rejected)["plan_eligible"])
+        self.check_decline(_testinternalcapi.jit_prefix_try(
+            rejected.__code__, 3, 4, None, 1))
 
     def test_direct_entry_null_pending_breaker(self):
         f = self.fresh()

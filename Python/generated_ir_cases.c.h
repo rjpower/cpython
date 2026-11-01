@@ -3405,7 +3405,10 @@
                 IR_SKIP_RESUME();
                 DTRACE_FUNCTION_ENTRY();
                 LLTRACE_RESUME_FRAME();
-                _PyJitPrefix_TryEntry(tstate, frame, &next_instr);
+                _PyIRWord *prefix_next = _PyJitPrefix_TryEntry(tstate, frame, next_instr);
+                if (prefix_next != NULL) {
+                    next_instr = prefix_next;
+                }
             }
             DISPATCH();
         }
@@ -5057,7 +5060,10 @@
                 IR_SKIP_RESUME();
                 DTRACE_FUNCTION_ENTRY();
                 LLTRACE_RESUME_FRAME();
-                _PyJitPrefix_TryEntry(tstate, frame, &next_instr);
+                _PyIRWord *prefix_next = _PyJitPrefix_TryEntry(tstate, frame, next_instr);
+                if (prefix_next != NULL) {
+                    next_instr = prefix_next;
+                }
             }
             DISPATCH();
         }
@@ -5214,7 +5220,10 @@
                 IR_SKIP_RESUME();
                 DTRACE_FUNCTION_ENTRY();
                 LLTRACE_RESUME_FRAME();
-                _PyJitPrefix_TryEntry(tstate, frame, &next_instr);
+                _PyIRWord *prefix_next = _PyJitPrefix_TryEntry(tstate, frame, next_instr);
+                if (prefix_next != NULL) {
+                    next_instr = prefix_next;
+                }
             }
             DISPATCH();
         }
@@ -5343,7 +5352,10 @@
                 IR_SKIP_RESUME();
                 DTRACE_FUNCTION_ENTRY();
                 LLTRACE_RESUME_FRAME();
-                _PyJitPrefix_TryEntry(tstate, frame, &next_instr);
+                _PyIRWord *prefix_next = _PyJitPrefix_TryEntry(tstate, frame, next_instr);
+                if (prefix_next != NULL) {
+                    next_instr = prefix_next;
+                }
             }
             DISPATCH();
         }
@@ -5952,7 +5964,10 @@
                 IR_SKIP_RESUME();
                 DTRACE_FUNCTION_ENTRY();
                 LLTRACE_RESUME_FRAME();
-                _PyJitPrefix_TryEntry(tstate, frame, &next_instr);
+                _PyIRWord *prefix_next = _PyJitPrefix_TryEntry(tstate, frame, next_instr);
+                if (prefix_next != NULL) {
+                    next_instr = prefix_next;
+                }
             }
             DISPATCH();
         }
@@ -6596,7 +6611,10 @@
                 IR_SKIP_RESUME();
                 DTRACE_FUNCTION_ENTRY();
                 LLTRACE_RESUME_FRAME();
-                _PyJitPrefix_TryEntry(tstate, frame, &next_instr);
+                _PyIRWord *prefix_next = _PyJitPrefix_TryEntry(tstate, frame, next_instr);
+                if (prefix_next != NULL) {
+                    next_instr = prefix_next;
+                }
             }
             DISPATCH();
         }
@@ -6791,7 +6809,10 @@
                 IR_SKIP_RESUME();
                 DTRACE_FUNCTION_ENTRY();
                 LLTRACE_RESUME_FRAME();
-                _PyJitPrefix_TryEntry(tstate, frame, &next_instr);
+                _PyIRWord *prefix_next = _PyJitPrefix_TryEntry(tstate, frame, next_instr);
+                if (prefix_next != NULL) {
+                    next_instr = prefix_next;
+                }
             }
             DISPATCH();
         }
@@ -7674,7 +7695,10 @@
                 IR_SKIP_RESUME();
                 DTRACE_FUNCTION_ENTRY();
                 LLTRACE_RESUME_FRAME();
-                _PyJitPrefix_TryEntry(tstate, frame, &next_instr);
+                _PyIRWord *prefix_next = _PyJitPrefix_TryEntry(tstate, frame, next_instr);
+                if (prefix_next != NULL) {
+                    next_instr = prefix_next;
+                }
             }
             DISPATCH();
         }
@@ -7777,7 +7801,10 @@
                 IR_SKIP_RESUME();
                 DTRACE_FUNCTION_ENTRY();
                 LLTRACE_RESUME_FRAME();
-                _PyJitPrefix_TryEntry(tstate, frame, &next_instr);
+                _PyIRWord *prefix_next = _PyJitPrefix_TryEntry(tstate, frame, next_instr);
+                if (prefix_next != NULL) {
+                    next_instr = prefix_next;
+                }
             }
             DISPATCH();
         }
@@ -9673,7 +9700,10 @@
                 IR_SKIP_RESUME();
                 DTRACE_FUNCTION_ENTRY();
                 LLTRACE_RESUME_FRAME();
-                _PyJitPrefix_TryEntry(tstate, frame, &next_instr);
+                _PyIRWord *prefix_next = _PyJitPrefix_TryEntry(tstate, frame, next_instr);
+                if (prefix_next != NULL) {
+                    next_instr = prefix_next;
+                }
             }
             DISPATCH();
         }
@@ -12518,7 +12548,10 @@
                 IR_SKIP_RESUME();
                 DTRACE_FUNCTION_ENTRY();
                 LLTRACE_RESUME_FRAME();
-                _PyJitPrefix_TryEntry(tstate, frame, &next_instr);
+                _PyIRWord *prefix_next = _PyJitPrefix_TryEntry(tstate, frame, next_instr);
+                if (prefix_next != NULL) {
+                    next_instr = prefix_next;
+                }
             }
             DISPATCH();
         }
@@ -13166,7 +13199,10 @@
                 IR_SKIP_RESUME();
                 DTRACE_FUNCTION_ENTRY();
                 LLTRACE_RESUME_FRAME();
-                _PyJitPrefix_TryEntry(tstate, frame, &next_instr);
+                _PyIRWord *prefix_next = _PyJitPrefix_TryEntry(tstate, frame, next_instr);
+                if (prefix_next != NULL) {
+                    next_instr = prefix_next;
+                }
             }
             DISPATCH();
         }
@@ -16604,7 +16640,10 @@
                 IR_SKIP_RESUME();
                 DTRACE_FUNCTION_ENTRY();
                 LLTRACE_RESUME_FRAME();
-                _PyJitPrefix_TryEntry(tstate, frame, &next_instr);
+                _PyIRWord *prefix_next = _PyJitPrefix_TryEntry(tstate, frame, next_instr);
+                if (prefix_next != NULL) {
+                    next_instr = prefix_next;
+                }
             }
             DISPATCH();
         }
@@ -19020,7 +19059,10 @@ JUMP_TO_LABEL(error);
                 #if _Py_TAIL_CALL_INTERP
                 int opcode;
                 #endif
-                _PyJitPrefix_TryEntry(tstate, frame, &next_instr);
+                _PyIRWord *prefix_next = _PyJitPrefix_TryEntry(tstate, frame, next_instr);
+                if (prefix_next != NULL) {
+                    next_instr = prefix_next;
+                }
                 DISPATCH();
             }}
 

@@ -2435,7 +2435,7 @@ live_map_area(const mi_heap_t *heap, const mi_heap_area_t *area, size_t offset,
 }
 
 
-Py_GC_PRECISE static bool
+static bool
 live_walk_page(const mi_heap_t *heap, const mi_heap_area_t *area,
                void *block, size_t block_size, void *arg)
 {

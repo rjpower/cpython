@@ -2139,6 +2139,23 @@ struct live_walk {
     int type_watchers;
 };
 
+#ifdef Py_DEBUG
+/* A scoped cold test context, never a collection policy or an object root. */
+typedef struct {
+    Py_ssize_t marked, shallow, dead;
+} inventory_flags;
+
+typedef struct {
+    struct live_walk *owner;
+    int armed, triggered, before_valid, rejected, discarded;
+    Py_ssize_t cleared, cleared_shallow, prefix;
+    inventory_flags initial, before, after, rollback;
+} inventory_failure;
+
+static inventory_failure *inventory_failure_active;
+Py_GC_PRECISE static int live_inventory_flags(trace_t *, inventory_flags *);
+#endif
+
 /* Would op's dealloc, under reference counting, make a call that may run
    code or allocate: a dealloc watcher's DESTROY event, a code object's
    co_extra free functions, a module's m_free, a capsule's destructor, or
@@ -2315,17 +2332,158 @@ live_walk_block(const mi_heap_t *heap, const mi_heap_area_t *area,
     return true;
 }
 
+/* Enumerate initialized starts, not allocator blocks. The area callback has
+   already selected a pinned domain's object page and collected pending frees.
+   No header is read until the map bit and canonical block position agree. */
+Py_GC_PRECISE static bool
+live_map_area(const mi_heap_t *heap, const mi_heap_area_t *area, size_t offset,
+              mi_block_visit_fun *visit, void *arg)
+{
+    if (area->used == 0) {
+        return true;
+    }
+    uintptr_t start = (uintptr_t)area->blocks;
+    size_t stride = area->full_block_size;
+    if ((start & 7) || (stride & 7) || (offset & 7)
+        || stride == 0 || area->committed == 0
+        || area->committed % stride != 0
+        || area->used > area->committed / stride
+        || area->block_size > stride
+        || area->committed > UINTPTR_MAX - start
+        || offset > area->block_size
+        || area->block_size - offset < sizeof(PyObject))
+    {
+        return false;
+    }
+    uintptr_t end = start + area->committed;
+    if (area->committed == stride) {
+        /* Huge allocations can span many map chunks but hold one object. */
+        PyObject *op = (PyObject *)(start + offset);
+        return !_PyGC_IsHeapObject(op)
+            || visit(heap, area, (void *)start, area->block_size, arg);
+    }
+    for (uintptr_t word = start & ~(uintptr_t)511; word < end;) {
+        uint64_t *chunk = _PyGC_ObjectMapChunkOf(word);
+        if (chunk == NULL) {
+            uintptr_t next = (word >> _PyGC_MAP_CHUNK_SHIFT) + 1;
+            if (next > (UINTPTR_MAX >> _PyGC_MAP_CHUNK_SHIFT)) {
+                break;
+            }
+            word = next << _PyGC_MAP_CHUNK_SHIFT;
+            continue;
+        }
+        uint64_t bits = *_PyGC_ObjectMapWord(word, chunk);
+        if (word < start) {
+            bits &= UINT64_MAX << ((start - word) / 8);
+        }
+        if (end - word < 512) {
+            unsigned nbits = (unsigned)((end - word) / 8);
+            bits &= (UINT64_C(1) << nbits) - 1;
+        }
+        while (bits != 0) {
+            size_t low = (size_t)bits;
+            unsigned bit = (sizeof(size_t) == 8 || low != 0)
+                ? (unsigned)mi_ctz(low)
+                : 32 + (unsigned)mi_ctz((size_t)(bits >> 32));
+            uintptr_t addr = word + bit * 8;
+            bits &= bits - 1;
+            if (addr < start + offset) {
+                continue;
+            }
+            uintptr_t block = addr - offset;
+            if ((block - start) % stride != 0) {
+                continue;
+            }
+            if (!visit(heap, area, (void *)block, area->block_size, arg)) {
+                return false;
+            }
+        }
+        if (word > UINTPTR_MAX - 512) {
+            break;
+        }
+        word += 512;
+    }
+    return true;
+}
+
+#ifdef Py_DEBUG
+Py_GC_PRECISE static bool
+live_fault_block(const mi_heap_t *heap, const mi_heap_area_t *area,
+                 void *block, size_t size, void *arg)
+{
+    struct live_walk *w = arg;
+    inventory_failure *f = inventory_failure_active;
+    assert(f != NULL && f->owner == w && f->armed);
+    PyObject *op = (PyObject *)((char *)block + w->offset);
+    uint16_t flags = op->ob_flags;
+    Py_ssize_t count = w->res->nobjects;
+    if (!live_walk_block(heap, area, block, size, w)) {
+        return false;
+    }
+    if ((flags & _Py_GC_MARKED_FLAG) && !(op->ob_flags & _Py_GC_MARKED_FLAG)
+        && w->res->nobjects > count)
+    {
+        if (f->cleared == PY_SSIZE_T_MAX) {
+            return false;
+        }
+        f->cleared++;
+        if ((flags & _Py_GC_SHALLOW_FLAG)
+            && !(op->ob_flags & _Py_GC_SHALLOW_FLAG))
+        {
+            if (f->cleared_shallow == PY_SSIZE_T_MAX) {
+                return false;
+            }
+            f->cleared_shallow++;
+        }
+    }
+    return true;
+}
+#endif
+
+Py_GC_PRECISE static bool
+live_walk_page(const mi_heap_t *heap, const mi_heap_area_t *area,
+               void *block, size_t block_size, void *arg)
+{
+    struct live_walk *w = arg;
+    assert(block == NULL);
+#ifdef Py_DEBUG
+    inventory_failure *f = inventory_failure_active;
+    if (f != NULL && f->armed && w->res != NULL && !w->failed
+        && !w->t->oom && !w->pages && !w->seed_old && !w->promote
+        && f->owner == w)
+    {
+        /* This wrapper observes the unchanged classifier, not invented flags. */
+        if (!live_map_area(heap, area, w->offset, live_fault_block, w)) {
+            return false;
+        }
+        if (f->cleared > 0 && w->res->ndead > 0
+            && f->initial.marked > f->cleared
+            && f->initial.shallow > f->cleared_shallow)
+        {
+            f->prefix = w->res->ndead;
+            f->armed = 0;
+            f->triggered = 1;
+            w->failed = 1;
+            return false;
+        }
+        return true;
+    }
+#endif
+    return live_map_area(heap, area, w->offset, live_walk_block, w);
+}
+
 /* Visit the blocks of the object heaps or, for the page table, the pages of
    the mem heaps, of every thread state of the domain and of its exited
    threads.  The object pages need no table: live_page_of() finds them
    through the segment map.  The caller holds the head lock. */
-static int
-live_walk_heaps(trace_t *t, struct live_walk *w)
+Py_GC_PRECISE static int
+live_visit_heaps(trace_t *t, struct live_walk *w, bool blocks,
+                 mi_block_visit_fun *visit, void *arg)
 {
     static const int tags[] = {
         _Py_MIMALLOC_HEAP_OBJECT, _Py_MIMALLOC_HEAP_GC,
     };
-    bool all = !w->pages;
+    bool objects = !w->pages;
     int ok = 1;
     for (int d = 0; ok && d < t->ndomain; d++) {
         PyInterpreterState *interp = t->domain[d];
@@ -2335,10 +2493,10 @@ live_walk_heaps(trace_t *t, struct live_walk *w)
             if (m->current_object_heap == NULL) {
                 continue;  // not bound yet
             }
-            for (size_t i = 0; ok && all && i < Py_ARRAY_LENGTH(tags); i++) {
+            for (size_t i = 0; ok && objects && i < Py_ARRAY_LENGTH(tags); i++) {
                 w->offset = t->debug_offset;
-                ok = mi_heap_visit_blocks(&m->heaps[tags[i]], all,
-                                          live_walk_block, w);
+                ok = mi_heap_visit_blocks(&m->heaps[tags[i]], blocks,
+                                          visit, arg);
             }
             if (ok && w->pages) {
                 w->offset = 0;
@@ -2350,10 +2508,10 @@ live_walk_heaps(trace_t *t, struct live_walk *w)
             }
         }
         mi_subproc_t *subproc = interp->mimalloc.subproc;
-        for (size_t i = 0; ok && all && i < Py_ARRAY_LENGTH(tags); i++) {
+        for (size_t i = 0; ok && objects && i < Py_ARRAY_LENGTH(tags); i++) {
             w->offset = t->debug_offset;
-            ok = mi_abandoned_visit_blocks(subproc, tags[i], all,
-                                           live_walk_block, w);
+            ok = mi_abandoned_visit_blocks(subproc, tags[i], blocks,
+                                           visit, arg);
         }
         if (ok && w->pages) {
             w->offset = 0;
@@ -2365,6 +2523,101 @@ live_walk_heaps(trace_t *t, struct live_walk *w)
         return -1;
     }
     return 0;
+}
+
+#ifdef Py_DEBUG
+typedef struct {
+    struct live_walk *walk;
+    inventory_flags flags;
+} inventory_flag_capture;
+
+Py_GC_PRECISE static bool
+live_flag_block(const mi_heap_t *heap, const mi_heap_area_t *area,
+                void *block, size_t size, void *arg)
+{
+    inventory_flag_capture *c = arg;
+    if (block == NULL) {
+        return true;
+    }
+    size_t offset = c->walk->offset;
+    if (offset > size || size - offset < sizeof(PyObject)) {
+        return false;
+    }
+    PyObject *op = (PyObject *)((char *)block + offset);
+    if (!_PyGC_IsHeapObject(op)) {
+        return true;
+    }
+    uint16_t flags = op->ob_flags;
+    if (c->flags.marked == PY_SSIZE_T_MAX
+        || c->flags.shallow == PY_SSIZE_T_MAX
+        || c->flags.dead == PY_SSIZE_T_MAX)
+    {
+        return false;
+    }
+    c->flags.marked += !!(flags & _Py_GC_MARKED_FLAG);
+    c->flags.shallow += !!(flags & _Py_GC_SHALLOW_FLAG);
+    c->flags.dead += !!(flags & _Py_GC_DEAD_FLAG);
+    return true;
+}
+
+Py_GC_PRECISE static int
+live_inventory_flags(trace_t *t, inventory_flags *out)
+{
+    struct live_walk walk = {.t = t};
+    inventory_flag_capture capture = {.walk = &walk};
+    if (live_visit_heaps(t, &walk, true, live_flag_block, &capture) < 0) {
+        return -1;
+    }
+    *out = capture.flags;
+    return 0;
+}
+#endif
+
+Py_GC_PRECISE static int
+live_walk_heaps(trace_t *t, struct live_walk *w)
+{
+#ifdef Py_DEBUG
+    inventory_failure *f = inventory_failure_active;
+    if (f != NULL && f->armed && f->owner == NULL && w->res != NULL
+        && !w->failed && !t->oom && !w->pages && !w->seed_old && !w->promote)
+    {
+        f->owner = w;
+        if (live_inventory_flags(t, &f->initial) < 0) {
+            w->failed = 1;
+        }
+    }
+#endif
+    int rc = live_visit_heaps(t, w, false, live_walk_page, w);
+    if (rc < 0 && w->res != NULL) {
+#ifdef Py_DEBUG
+        if (f != NULL && f->triggered && f->owner == w) {
+            /* The original allocator visitor has fully unwound. Never recurse
+               into abandoned-segment visitation from its page callback. */
+            if (live_inventory_flags(t, &f->before) == 0
+                && f->initial.dead == 0
+                && f->initial.marked > f->cleared
+                && f->initial.shallow > f->cleared_shallow
+                && f->before.marked == f->initial.marked - f->cleared
+                && f->before.shallow == f->initial.shallow - f->cleared_shallow
+                && f->before.dead == f->prefix)
+            {
+                f->before_valid = 1;
+            }
+        }
+#endif
+        /* A rejected page cannot leave marks outside the visited prefix.
+           This is failure cleanup, not an alternate collection engine. */
+        _PyGCMarkResult ignored = {0};
+        struct live_walk clear = {.t = t, .res = &ignored,
+                                  .failed = 1, .minor = w->minor};
+        (void)live_visit_heaps(t, &clear, true, live_walk_block, &clear);
+#ifdef Py_DEBUG
+        if (f != NULL && f->triggered && f->owner == w) {
+            (void)live_inventory_flags(t, &f->after);
+        }
+#endif
+    }
+    return rc;
 }
 
 static int
@@ -3529,6 +3782,16 @@ _PyGC_TraceLiveMark(PyThreadState *tstate, _PyGCMarkResult *res, int young)
         res->dead = NULL;
         res->ndead = 0;
         res->kinds = 0;
+#ifdef Py_DEBUG
+        inventory_failure *f = inventory_failure_active;
+        if (f != NULL && f->triggered && f->owner == &w) {
+            f->rejected = 1;
+            f->discarded = res->dead == NULL && res->ndead == 0 && res->kinds == 0;
+            HEAD_LOCK(&_PyRuntime);
+            (void)live_inventory_flags(&t, &f->rollback);
+            HEAD_UNLOCK(&_PyRuntime);
+        }
+#endif
         goto done;
     }
     rc = 0;
@@ -3712,6 +3975,321 @@ _PyGC_TraceLiveHeapObjects(PyInterpreterState *interp, Py_ssize_t *n)
     }
     *n = (Py_ssize_t)w.nobjs;
     return w.objs;
+}
+
+
+Py_GC_PRECISE PyObject *
+_PyGC_TestObjectMapFailedPrefix(void)
+{
+#ifdef Py_DEBUG
+    PyThreadState *tstate = _PyThreadState_GET();
+    if (inventory_failure_active != NULL || tstate->interp->gc.enabled
+        || tstate->interp->gc.young_enabled
+        || tstate->interp->gc.collecting || tstate->interp->gc.sweeping)
+    {
+        PyErr_SetString(PyExc_RuntimeError,
+                        "requires automatic/young GC disabled and no active collection");
+        return NULL;
+    }
+    inventory_failure failure = {
+        .armed = 1,
+        .initial = {-1, -1, -1},
+        .before = {-1, -1, -1}, .after = {-1, -1, -1},
+        .rollback = {-1, -1, -1},
+    };
+    inventory_failure_active = &failure;
+    (void)_PyGC_Collect(tstate, NUM_GENERATIONS - 1, _Py_GC_REASON_MANUAL);
+    inventory_failure_active = NULL;
+    if (PyErr_Occurred()) {
+        return NULL;
+    }
+    /* Snapshot primitive evidence before packaging can allocate. The dict and
+       every newly boxed integer stay precisely rooted until insertion. */
+    static const char *names[] = {
+        "armed", "triggered", "before_valid", "rejected", "discarded",
+        "cleared", "prefix",
+        "cleared_shallow", "initial_marked", "initial_shallow", "initial_dead",
+        "before_marked", "before_shallow", "before_dead",
+        "after_marked", "after_shallow", "after_dead",
+        "rollback_marked", "rollback_shallow", "rollback_dead",
+    };
+    Py_ssize_t values[] = {
+        failure.armed, failure.triggered, failure.before_valid,
+        failure.rejected, failure.discarded,
+        failure.cleared, failure.prefix,
+        failure.cleared_shallow, failure.initial.marked,
+        failure.initial.shallow, failure.initial.dead,
+        failure.before.marked, failure.before.shallow, failure.before.dead,
+        failure.after.marked, failure.after.shallow, failure.after.dead,
+        failure.rollback.marked, failure.rollback.shallow, failure.rollback.dead,
+    };
+    static_assert(Py_ARRAY_LENGTH(names) == Py_ARRAY_LENGTH(values));
+    PyValue roots[Py_ARRAY_LENGTH(values) + 1];
+    _PyValueRoot span;
+    _PyThreadState_PushValueSpan(tstate, &span, roots);
+    PyObject *result = PyDict_New();
+    if (result == NULL) {
+        goto done;
+    }
+    _PyValueSpan_AppendObject(&span, result);
+    for (size_t i = 0; i < Py_ARRAY_LENGTH(values); i++) {
+        PyObject *value = PyLong_FromSsize_t(values[i]);
+        if (value == NULL) {
+            result = NULL;
+            goto done;
+        }
+        _PyValueSpan_AppendObject(&span, value);
+        if (PyDict_SetItemString(result, names[i], value) < 0) {
+            result = NULL;
+            goto done;
+        }
+    }
+done:
+    _PyThreadState_PopValueRoot(tstate, &span);
+    return result;
+#else
+    PyErr_SetString(PyExc_NotImplementedError, "requires debug mimalloc");
+    return NULL;
+#endif
+}
+
+/* Test-only independent address inventory. Neither callback reads an object
+   header: a corrupt start must be rejected before any classifier sees it. */
+typedef struct {
+    uintptr_t address;
+    size_t size;
+    int tag;
+} inventory_record;
+
+typedef struct {
+    struct live_walk *walk;
+    inventory_record *items;
+    size_t n, capacity;
+    uintptr_t known;
+    int fault;
+    size_t pages, singleton_pages, blocks;
+    int known_singleton, known_abandoned;
+    size_t known_chunks;
+} inventory_capture;
+
+static bool
+inventory_block(const mi_heap_t *heap, const mi_heap_area_t *area,
+                void *block, size_t size, void *arg)
+{
+    inventory_capture *c = arg;
+    if (block == NULL) {
+        return true;
+    }
+    uintptr_t address = (uintptr_t)block + c->walk->offset;
+    if (!_PyGC_IsHeapObject((PyObject *)address)) {
+        return true;
+    }
+    c->blocks++;
+    if (c->fault == 1 && (address >> 9) == (c->known >> 9)) {
+        return true;  // model an omitted populated map word
+    }
+    if (c->items != NULL) {
+        if (c->n == c->capacity) {
+            return false;
+        }
+        c->items[c->n] = (inventory_record){address, size, area->heap_tag};
+    }
+    c->n++;
+    return true;
+}
+
+static bool
+inventory_page(const mi_heap_t *heap, const mi_heap_area_t *area,
+               void *block, size_t size, void *arg)
+{
+    inventory_capture *c = arg;
+    assert(block == NULL);
+    c->pages++;
+    c->singleton_pages += area->committed == area->full_block_size;
+    if (c->known >= (uintptr_t)area->blocks
+        && c->known - (uintptr_t)area->blocks < area->committed)
+    {
+        c->known_singleton = area->committed == area->full_block_size;
+        c->known_abandoned = heap == NULL;
+        c->known_chunks = (((uintptr_t)area->blocks + area->committed - 1)
+                          >> _PyGC_MAP_CHUNK_SHIFT)
+                         - ((uintptr_t)area->blocks >> _PyGC_MAP_CHUNK_SHIFT) + 1;
+    }
+    mi_heap_area_t clipped = *area;
+    if (c->fault == 2 && c->known >= (uintptr_t)area->blocks
+        && c->known - (uintptr_t)area->blocks < area->committed)
+    {
+        /* A wrong committed boundary omits the known object's block. */
+        clipped.committed = c->known - c->walk->offset
+                            - (uintptr_t)area->blocks;
+        if (clipped.committed == 0) {
+            return true;
+        }
+        clipped.used = 1;
+    }
+    return live_map_area(heap, &clipped, c->walk->offset, inventory_block, c);
+}
+
+static int
+inventory_cmp(const void *a, const void *b)
+{
+    const inventory_record *x = a, *y = b;
+    if (x->address != y->address) {
+        return x->address < y->address ? -1 : 1;
+    }
+    if (x->size != y->size) {
+        return x->size < y->size ? -1 : 1;
+    }
+    return (x->tag > y->tag) - (x->tag < y->tag);
+}
+
+/* libc qsort may allocate temporary storage. Keep the freed-slot witness
+   allocation-free, including its address-only comparison. */
+static void
+inventory_sift(inventory_record *items, size_t root, size_t n)
+{
+    while (root < n / 2) {
+        size_t child = root * 2 + 1;
+        if (child + 1 < n && inventory_cmp(&items[child], &items[child + 1]) < 0) {
+            child++;
+        }
+        if (inventory_cmp(&items[root], &items[child]) >= 0) {
+            break;
+        }
+        inventory_record item = items[root];
+        items[root] = items[child];
+        items[child] = item;
+        root = child;
+    }
+}
+
+static void
+inventory_sort(inventory_record *items, size_t n)
+{
+    for (size_t start = n / 2; start > 0; start--) {
+        inventory_sift(items, start - 1, n);
+    }
+    for (size_t end = n; end > 1; end--) {
+        inventory_record item = items[0];
+        items[0] = items[end - 1];
+        items[end - 1] = item;
+        inventory_sift(items, 0, end - 1);
+    }
+}
+
+PyObject *
+_PyGC_TestObjectMapInventory(PyObject *known, int fault)
+{
+    /* These unpublished tuples have unique ownership and immortal contents.
+       A live same-class keeper must keep the freed slot's page discoverable. */
+    PyObject *target = PyTuple_New(1);
+    if (target == NULL) {
+        return NULL;
+    }
+    PyTuple_SET_ITEM(target, 0, Py_None);
+    PyObject *keeper = PyTuple_New(1);
+    if (keeper == NULL) {
+        Py_DECREF(target);
+        return NULL;
+    }
+    PyTuple_SET_ITEM(keeper, 0, Py_None);
+    void *raw = PyObject_Malloc(sizeof(PyTupleObject));
+    if (raw == NULL) {
+        Py_DECREF(target);
+        Py_DECREF(keeper);
+        return PyErr_NoMemory();
+    }
+    trace_t t = {
+        .interp = _PyInterpreterState_GET(), .live = 1,
+        .debug_offset = _PyMem_DebugEnabled() ? 2 * sizeof(size_t) : 0,
+    };
+    struct live_walk w = {.t = &t};
+    inventory_capture reference = {.walk = &w};
+    inventory_capture candidate = {.walk = &w, .known = (uintptr_t)known,
+                                    .fault = fault};
+    int rc = -1, published = 0, freed = 0, raw_clear = 0, same_page = 0;
+    size_t known_count = 0, freed_count = 0;
+    uintptr_t old = (uintptr_t)target;
+    HEAD_LOCK(&_PyRuntime);
+    if (live_domain(&t, t.interp) < 0
+        || live_lookup(&t, (uintptr_t)known, 0) != known)
+    {
+        goto unlock;
+    }
+    published = _PyGC_IsHeapObject(target);
+    raw_clear = !_PyGC_IsHeapObject(raw);
+    same_page = _mi_ptr_page(target) == _mi_ptr_page(keeper);
+    if (!published || !raw_clear || !same_page) {
+        goto unlock;
+    }
+    if (live_visit_heaps(&t, &w, true, inventory_block, &reference) < 0
+        || reference.n > SIZE_MAX / sizeof(inventory_record))
+    {
+        goto unlock;
+    }
+    candidate.capacity = reference.capacity = reference.n;
+    reference.items = malloc(reference.capacity * sizeof(inventory_record));
+    candidate.items = malloc(candidate.capacity * sizeof(inventory_record));
+    if (reference.items == NULL || candidate.items == NULL) {
+        goto unlock;
+    }
+    reference.n = 0;
+    reference.blocks = 0;
+    uint64_t *old_word = _PyGC_ObjectMapWord(old, _PyGC_ObjectMapChunkOf(old));
+    uint64_t old_bit = _PyGC_ObjectMapBit(old);
+    PyObject_GC_UnTrack(target);
+    PyObject_GC_Del(target);
+    target = NULL;
+    freed = !_PyGC_IsHeapObject((PyObject *)old);
+    /* From this free through bit restoration: no Python allocation, callback,
+       collection, header read or fallible buffer reservation. */
+    if (fault == 3) {
+        *old_word |= old_bit;
+    }
+    int ref_rc = live_visit_heaps(&t, &w, true, inventory_block, &reference);
+    int map_rc = live_visit_heaps(&t, &w, false, inventory_page, &candidate);
+    if (fault == 3) {
+        *old_word &= ~old_bit;
+    }
+    if (ref_rc < 0 || map_rc < 0 || !freed) {
+        goto unlock;
+    }
+    for (size_t i = 0; i < reference.n; i++) {
+        known_count += reference.items[i].address == (uintptr_t)known;
+        freed_count += reference.items[i].address == old;
+    }
+    inventory_sort(reference.items, reference.n);
+    inventory_sort(candidate.items, candidate.n);
+    rc = reference.n == candidate.n;
+    for (size_t i = 0; rc && i < reference.n; i++) {
+        rc = inventory_cmp(&reference.items[i], &candidate.items[i]) == 0;
+    }
+unlock:
+    HEAD_UNLOCK(&_PyRuntime);
+    free(reference.items);
+    free(candidate.items);
+    PyObject_Free(raw);
+    if (target != NULL) {
+        PyObject_GC_UnTrack(target);
+        PyObject_GC_Del(target);
+    }
+    PyObject_GC_UnTrack(keeper);
+    PyObject_GC_Del(keeper);
+    if (rc < 0) {
+        PyErr_SetString(PyExc_RuntimeError, "inventory fixture could not be prepared");
+        return NULL;
+    }
+    return Py_BuildValue("{s:i,s:n,s:n,s:n,s:n,s:i,s:i,s:i,s:n,s:n,s:i,s:i,s:n,s:i}",
+        "matches", rc, "reference", (Py_ssize_t)reference.n,
+        "candidate", (Py_ssize_t)candidate.n,
+        "known", (Py_ssize_t)known_count, "freed_in_reference", (Py_ssize_t)freed_count,
+        "published", published, "free_cleared", freed, "raw_clear", raw_clear,
+        "pages", (Py_ssize_t)candidate.pages,
+        "singleton_pages", (Py_ssize_t)candidate.singleton_pages,
+        "known_singleton", candidate.known_singleton,
+        "known_abandoned", candidate.known_abandoned,
+        "known_chunks", (Py_ssize_t)candidate.known_chunks,
+        "same_page_keeper", same_page);
 }
 
 
@@ -4669,6 +5247,20 @@ PyGC_RemoveRoot(PyObject **ref)
 }
 
 #else  /* !WITH_MIMALLOC */
+
+PyObject *
+_PyGC_TestObjectMapInventory(PyObject *known, int fault)
+{
+    PyErr_SetString(PyExc_NotImplementedError, "requires mimalloc");
+    return NULL;
+}
+
+PyObject *
+_PyGC_TestObjectMapFailedPrefix(void)
+{
+    PyErr_SetString(PyExc_NotImplementedError, "requires debug mimalloc");
+    return NULL;
+}
 
 int
 PyGC_AddRoot(PyObject **ref)

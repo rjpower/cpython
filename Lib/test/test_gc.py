@@ -4172,6 +4172,117 @@ def _queue_child(code, **env):
 
 
 @unittest.skipUnless(_testinternalcapi, "requires _testinternalcapi")
+@unittest.skipIf(Py_GIL_DISABLED, "requires GIL collector")
+class ObjectMapInventoryTests(unittest.TestCase):
+    def run_code(self, code):
+        prelude = """
+import gc, types, weakref
+import _testinternalcapi as capi
+gc.disable()
+assert capi.gc_verify_mode() == (0, 0)
+assert capi.gc_get_stress() == 0
+assert capi.gc_set_young_enabled(0) == 0
+gc.collect()
+"""
+        return _queue_child(prelude + textwrap.dedent(code),
+                            PYTHON_GCVERIFY="", PYTHON_GCSTRESS="0")
+
+    @unittest.skipUnless(support.Py_DEBUG, "requires debug inventory failure hook")
+    def test_object_map_inventory_clears_real_failed_prefix(self):
+        self.run_code("""
+            payload = types.CellType((['kept'], 'payload'))
+            before = gc.get_stats()[-1]['collected']
+            state = capi.gc_object_map_failed_prefix()
+            assert not gc.isenabled()
+            assert state['armed'] == 0 and state['triggered'] == 1, state
+            assert state['before_valid'] == 1, state
+            assert state['cleared'] > 0 and state['prefix'] > 0, state
+            assert state['before_marked'] > 0, state
+            assert state['before_shallow'] > 0, state
+            assert state['initial_dead'] == 0, state
+            assert state['before_marked'] == state['initial_marked'] - state['cleared'], state
+            assert state['before_shallow'] == state['initial_shallow'] - state['cleared_shallow'], state
+            assert state['before_dead'] == state['prefix'], state
+            assert state['after_marked'] == state['after_shallow'] == 0, state
+            assert state['after_dead'] == state['prefix'], state
+            assert state['rollback_marked'] == 0, state
+            assert state['rollback_shallow'] == 0, state
+            assert state['rollback_dead'] == 0, state
+            assert state['rejected'] == state['discarded'] == 1, state
+            assert gc.get_stats()[-1]['collected'] == before
+            assert payload.cell_contents == (['kept'], 'payload')
+            collections = gc.get_stats()[-1]['collections']
+            reclaimed = gc.collect()
+            assert reclaimed > 0, reclaimed
+            assert gc.get_stats()[-1]['collections'] > collections
+            assert payload.cell_contents == (['kept'], 'payload')
+            assert not gc.isenabled()
+            assert capi.gc_object_map_inventory(payload)['matches'] == 1
+            print(state, flush=True)
+        """)
+
+    def test_object_map_inventory_matches_allocator(self):
+        self.run_code("""
+            # Mix initialized headers, partial/full pages and both object tags.
+            held = [types.CellType(i) for i in range(2048)]
+            held += [(i,) for i in range(2048)]
+            held += [bytes(1000 + i) for i in range(16)]
+            for generation in (2,):
+                gc.collect(generation)
+                state = capi.gc_object_map_inventory(held[0])
+                assert state['matches'] == 1, state
+                assert state['reference'] == state['candidate'] > 0, state
+                assert state['known'] == 1 and state['pages'] > 0, state
+                assert state['published'] == state['free_cleared'] == 1, state
+                assert state['raw_clear'] == 1, state
+                assert state['same_page_keeper'] == 1, state
+                assert state['freed_in_reference'] == 0, state
+        """)
+
+    def test_object_map_inventory_rejects_missing_and_stale_starts(self):
+        for fault in (1, 2, 3):
+            with self.subTest(fault=fault):
+                self.run_code(f"fault = {fault}\n" + """
+known = types.CellType('kept')
+state = capi.gc_object_map_inventory(known, fault)
+assert state['matches'] == 0, state
+assert state['known'] == 1, state
+assert state['published'] == state['free_cleared'] == state['raw_clear'] == 1, state
+assert state['freed_in_reference'] == 0, state
+assert state['same_page_keeper'] == 1, state
+assert capi.gc_object_map_inventory(known)['matches'] == 1
+assert known.cell_contents == 'kept'
+""")
+
+    def test_object_map_inventory_huge_singleton(self):
+        self.run_code("""
+            # This initialized object spans a 32 MiB map-chunk boundary.
+            huge = bytes(40 << 20)
+            state = capi.gc_object_map_inventory(huge)
+            assert state['matches'] == 1 and state['known'] == 1, state
+            assert state['known_singleton'] == 1, state
+            assert state['known_chunks'] >= 2, state
+            assert len(huge) == 40 << 20
+            assert huge[0] == huge[-1] == 0
+        """)
+
+    def test_object_map_inventory_abandoned_thread(self):
+        self.run_code("""
+            import threading
+            held = []
+            def allocate():
+                held.append(bytes(4097))
+            thread = threading.Thread(target=allocate)
+            thread.start()
+            thread.join()
+            state = capi.gc_object_map_inventory(held[0])
+            assert state['matches'] == 1 and state['known'] == 1, state
+            assert state['known_abandoned'] == 1, state
+            assert len(held[0]) == 4097
+        """)
+
+
+@unittest.skipUnless(_testinternalcapi, "requires _testinternalcapi")
 @unittest.skipIf(Py_GIL_DISABLED, "experimental young collector requires GIL")
 class MinimalNurseryTests(unittest.TestCase):
     def setUp(self):

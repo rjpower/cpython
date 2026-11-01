@@ -424,6 +424,10 @@ PyAPI_FUNC(uintptr_t) _PyGC_TraceSegmentOf(uintptr_t addr);
 extern PyObject **_PyGC_TraceLiveHeapObjects(PyInterpreterState *interp,
                                              Py_ssize_t *n);
 
+/* Cold address-only comparison and actual failed-production-prefix witness. */
+PyAPI_FUNC(PyObject *) _PyGC_TestObjectMapInventory(PyObject *known, int fault);
+PyAPI_FUNC(PyObject *) _PyGC_TestObjectMapFailedPrefix(void);
+
 /* The roots the live collector itself holds for interp: the immortal heap
  * objects that refer to others, and the queue of finalizers and weak
  * reference callbacks. */

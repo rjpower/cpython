@@ -3635,6 +3635,69 @@ gc_verify_count(PyObject *self, PyObject *Py_UNUSED(args))
     return PyLong_FromSsize_t(_PyGC_TraceCount(_PyInterpreterState_GET()));
 }
 
+static PyObject *
+gc_object_map_inventory(PyObject *self, PyObject *args)
+{
+    PyObject *known;
+    int fault = 0;
+    if (!PyArg_ParseTuple(args, "O|i:gc_object_map_inventory", &known, &fault)) {
+        return NULL;
+    }
+    if (fault < 0 || fault > 3) {
+        PyErr_SetString(PyExc_ValueError, "expected an inventory fault from 0 to 3");
+        return NULL;
+    }
+    return _PyGC_TestObjectMapInventory(known, fault);
+}
+
+static PyObject *
+gc_object_map_failed_prefix(PyObject *self, PyObject *Py_UNUSED(args))
+{
+#ifdef Py_DEBUG
+    if (PyGC_IsEnabled()) {
+        PyErr_SetString(PyExc_RuntimeError, "requires disabled automatic GC");
+        return NULL;
+    }
+    /* This deliberately opaque extension frame supplies real conservative
+       SHALLOW roots. Unrooted interleaved lists supply real death records. */
+    PyThreadState *tstate = _PyThreadState_GET();
+    PyValue roots[1];
+    _PyValueRoot span;
+    _PyThreadState_PushValueSpan(tstate, &span, roots);
+    PyObject *volatile held[4096] = {0};
+    PyObject *result = NULL;
+    for (size_t i = 0; i < Py_ARRAY_LENGTH(held); i++) {
+        PyObject *unrooted = PyList_New(0);
+        if (unrooted == NULL) {
+            goto done;
+        }
+        unrooted = NULL;
+        held[i] = PyList_New(0);
+        if (held[i] == NULL) {
+            goto done;
+        }
+        PyObject_GC_UnTrack(held[i]);
+    }
+    result = _PyGC_TestObjectMapFailedPrefix();
+    if (result != NULL) {
+        _PyValueSpan_AppendObject(&span, result);
+    }
+done:
+    for (size_t i = 0; i < Py_ARRAY_LENGTH(held); i++) {
+        if (held[i] != NULL) {
+            /* Restore normal readiness even after a fixture/collector error. */
+            PyObject_GC_Track(held[i]);
+            held[i] = NULL;
+        }
+    }
+    _PyThreadState_PopValueRoot(tstate, &span);
+    return result;
+#else
+    PyErr_SetString(PyExc_NotImplementedError, "requires debug mimalloc");
+    return NULL;
+#endif
+}
+
 /* The current interpreter's active live verifier: (mode, extra bits).
    Mode is 0 off, 1 retain, 2 kill; extra bits are 1 pymem and 2 structs. */
 static PyObject *
@@ -5233,6 +5296,8 @@ static PyMethodDef module_functions[] = {
     {"gc_verify", gc_verify, METH_NOARGS},
     {"gc_verify_holes", gc_verify_holes, METH_NOARGS},
     {"gc_verify_count", gc_verify_count, METH_NOARGS},
+    {"gc_object_map_inventory", gc_object_map_inventory, METH_VARARGS},
+    {"gc_object_map_failed_prefix", gc_object_map_failed_prefix, METH_NOARGS},
     {"gc_verify_mode", gc_verify_mode, METH_NOARGS},
     {"gc_live_roots_of", _PyCFunction_CAST(gc_live_roots_of), METH_O},
     {"gc_byteswriter_roots", gc_byteswriter_roots, METH_VARARGS},

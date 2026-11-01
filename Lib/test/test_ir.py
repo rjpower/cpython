@@ -1478,13 +1478,16 @@ class JitPrefixTest(unittest.TestCase):
             subtract.__code__, -2**31, 1), (0, None))
         self.assertEqual(subtract(-2**31, 1),
                          1.0 / (((-2**31-1)*(-2**31)//2)-2**31+1))
-        with self.assertRaises(ZeroDivisionError) as caught:
+        try:
             f(-1, 0)
-        tb = caught.exception.__traceback__
-        while tb.tb_next is not None:
-            tb = tb.tb_next
-        self.assertIs(tb.tb_frame.f_code, f.__code__)
-        self.assertEqual(tb.tb_lasti, 12)
+        except ZeroDivisionError as error:
+            tb = error.__traceback__
+            while tb.tb_next is not None:
+                tb = tb.tb_next
+            self.assertIs(tb.tb_frame.f_code, f.__code__)
+            self.assertEqual(tb.tb_lasti, 12)
+        else:
+            self.fail("the ordinary continuation must raise ZeroDivisionError")
 
     def test_direct_entry_transaction_and_owned_temp(self):
         f = self.fresh()
@@ -1589,7 +1592,8 @@ class JitPrefixTest(unittest.TestCase):
 
     def test_malformed_words_and_metadata(self):
         f = self.fresh()
-        original = get_ir(f.__code__)
+        original = [(dis._all_opmap[handler], *fields)
+                    for handler, *fields in get_ir(f.__code__)]
         self.assertTrue(self.info(f)["plan_eligible"])
         # The normal code constructor owns physical-slot/feedback validation.
         for replacement in ((65535, 0, 0, 0, 0),

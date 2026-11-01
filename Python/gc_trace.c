@@ -2287,6 +2287,29 @@ live_walk_block(const mi_heap_t *heap, const mi_heap_area_t *area,
             }
         }
         op->ob_flags = flags & ~clear;
+#ifdef Py_DEBUG
+        /* The existing opaque allocator callback observes its own actual
+           transition; no new precise-to-opaque call boundary is introduced. */
+        inventory_failure *f = inventory_failure_active;
+        if (f != NULL && f->owner == w && f->armed
+            && !(op->ob_flags & _Py_GC_MARKED_FLAG))
+        {
+            if (f->cleared == PY_SSIZE_T_MAX) {
+                w->failed = 1;
+                return false;
+            }
+            f->cleared++;
+            if ((flags & _Py_GC_SHALLOW_FLAG)
+                && !(op->ob_flags & _Py_GC_SHALLOW_FLAG))
+            {
+                if (f->cleared_shallow == PY_SSIZE_T_MAX) {
+                    w->failed = 1;
+                    return false;
+                }
+                f->cleared_shallow++;
+            }
+        }
+#endif
         res->live_bytes += block_size;
         return true;
     }
@@ -2381,10 +2404,15 @@ live_map_area(const mi_heap_t *heap, const mi_heap_area_t *area, size_t offset,
             bits &= (UINT64_C(1) << nbits) - 1;
         }
         while (bits != 0) {
+#if defined(__GNUC__)
+            /* The mask is nonzero and uint64_t, independent of size_t width. */
+            unsigned bit = (unsigned)__builtin_ctzll(bits);
+#else
             size_t low = (size_t)bits;
             unsigned bit = (sizeof(size_t) == 8 || low != 0)
                 ? (unsigned)mi_ctz(low)
                 : 32 + (unsigned)mi_ctz((size_t)(bits >> 32));
+#endif
             uintptr_t addr = word + bit * 8;
             bits &= bits - 1;
             if (addr < start + offset) {
@@ -2406,39 +2434,6 @@ live_map_area(const mi_heap_t *heap, const mi_heap_area_t *area, size_t offset,
     return true;
 }
 
-#ifdef Py_DEBUG
-Py_GC_PRECISE static bool
-live_fault_block(const mi_heap_t *heap, const mi_heap_area_t *area,
-                 void *block, size_t size, void *arg)
-{
-    struct live_walk *w = arg;
-    inventory_failure *f = inventory_failure_active;
-    assert(f != NULL && f->owner == w && f->armed);
-    PyObject *op = (PyObject *)((char *)block + w->offset);
-    uint16_t flags = op->ob_flags;
-    Py_ssize_t count = w->res->nobjects;
-    if (!live_walk_block(heap, area, block, size, w)) {
-        return false;
-    }
-    if ((flags & _Py_GC_MARKED_FLAG) && !(op->ob_flags & _Py_GC_MARKED_FLAG)
-        && w->res->nobjects > count)
-    {
-        if (f->cleared == PY_SSIZE_T_MAX) {
-            return false;
-        }
-        f->cleared++;
-        if ((flags & _Py_GC_SHALLOW_FLAG)
-            && !(op->ob_flags & _Py_GC_SHALLOW_FLAG))
-        {
-            if (f->cleared_shallow == PY_SSIZE_T_MAX) {
-                return false;
-            }
-            f->cleared_shallow++;
-        }
-    }
-    return true;
-}
-#endif
 
 Py_GC_PRECISE static bool
 live_walk_page(const mi_heap_t *heap, const mi_heap_area_t *area,
@@ -2452,8 +2447,7 @@ live_walk_page(const mi_heap_t *heap, const mi_heap_area_t *area,
         && !w->t->oom && !w->pages && !w->seed_old && !w->promote
         && f->owner == w)
     {
-        /* This wrapper observes the unchanged classifier, not invented flags. */
-        if (!live_map_area(heap, area, w->offset, live_fault_block, w)) {
+        if (!live_map_area(heap, area, w->offset, live_walk_block, w)) {
             return false;
         }
         if (f->cleared > 0 && w->res->ndead > 0

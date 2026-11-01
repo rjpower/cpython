@@ -3689,10 +3689,15 @@ gc_span_collect_with_route(PyObject *self, PyObject *Py_UNUSED(args))
     int previous = m->coroutine_span_route;
     m->current_object_heap = &m->heaps[_Py_MIMALLOC_HEAP_GC];
     m->coroutine_span_route = 1;
-    PyGC_Collect();
+    /* Like gc.collect(), run while the fixture disables automatic GC. */
+    Py_ssize_t collected = _PyGC_Collect(
+        _PyThreadState_GET(), NUM_GENERATIONS - 1, _Py_GC_REASON_MANUAL);
     int restored = m->coroutine_span_route == 1;
     m->coroutine_span_route = previous;
     m->current_object_heap = heap;
+    if (collected == -1 && PyErr_Occurred()) {
+        return NULL;
+    }
     if (!restored) {
         PyErr_SetString(PyExc_AssertionError, "typed route was not restored");
         return NULL;

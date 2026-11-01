@@ -114,3 +114,30 @@ failed logs, case selection and cleanup receipts remain untouched. The actual
 v1 manifest selected all 20 new cases plus six existing root/lifecycle controls;
 the release recipe used the default GCC O3 policy, not an explicit CFLAGS
 override. Host source checks do not prove the corrected native behavior.
+
+## Disabled-automatic-GC witness correction
+
+The fresh v2 debug build passed. Its selected run passed backend realloc and
+the supported C-call constructor, then failed because the route-reset callback
+list was empty. Release rows never ran. The fixture deliberately disables
+automatic GC in `setUp`, while its new C helper used `PyGC_Collect`, whose
+implementation returns immediately when automatic GC is disabled. The new
+constructor-prefix fault helper contained the same mistake; the failed run
+had not reached that case. Original v2 products and receipts remain frozen.
+
+Both witness helpers now use the same forced manual full-major entry as
+`gc.collect`: `_PyGC_Collect(tstate, NUM_GENERATIONS - 1,
+_Py_GC_REASON_MANUAL)`. They retain the disabled automatic-GC state. The route
+helper restores the heap and scoped route before propagating an error; the
+prefix helper resets its fault and frees its raw reservation on that exit.
+Both follow the existing clinic convention of treating -1 with an exception
+as an error, rather than returning NULL for an exception-free count.
+
+The two selected tests now assert that automatic GC stays disabled before
+and after the helpers. Nonempty actual callback observation, false callback
+allocation routes, positive real MARKED/SHALLOW counts and zero post-failure
+flags remain required. No method, child string or selection is removed.
+The source audit found only these two gated calls among the new span helpers.
+Production marking, allocation, scheduling and collection policy are unchanged;
+the gcspan.c change is confined to its cold debug witness. Native behavior
+requires new source review, fresh images and a separately activated batch.

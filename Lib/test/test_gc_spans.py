@@ -154,7 +154,9 @@ class CoroutineSpanTests(unittest.TestCase):
     @unittest.skipUnless(DEBUG, 'actual constructor-prefix fault is debug-only')
     def test_failed_mark_clears_real_constructor_prefix(self):
         live = self.coro(Payload())
+        self.assertFalse(gc.isenabled())
         capi.gc_span_partial_failure()
+        self.assertFalse(gc.isenabled())
         receipt = capi.gc_span_failure()
         self.assertEqual(receipt[0], 5)
         self.assertGreater(receipt[1], 0)
@@ -239,6 +241,7 @@ class CoroutineSpanTests(unittest.TestCase):
             self.assertFalse(capi.gc_span_owned(object))
 
     def test_collection_callback_cannot_inherit_typed_route(self):
+        self.assertFalse(gc.isenabled())
         observed = []
 
         def callback(phase, info):
@@ -253,6 +256,7 @@ class CoroutineSpanTests(unittest.TestCase):
             capi.gc_span_collect_with_route()
         finally:
             gc.callbacks.remove(callback)
+        self.assertFalse(gc.isenabled())
         self.assertTrue(observed)
         self.assertEqual(observed, [False] * len(observed))
 

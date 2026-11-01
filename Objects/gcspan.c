@@ -667,10 +667,16 @@ _PyGC_SpanTestPartialFailure(void)
     }
     PyInterpreterState *interp = _PyInterpreterState_GET();
     (void)_PyGC_SpanSetFault(interp, 5);
-    PyGC_Collect();
+    /* The constructor fixture disables automatic GC; this is a manual pass. */
+    Py_ssize_t collected = _PyGC_Collect(
+        _PyThreadState_GET(), NUM_GENERATIONS - 1, _Py_GC_REASON_MANUAL);
     uint64_t out[7];
     _PyGC_SpanFailure(interp, out);
     (void)_PyGC_SpanSetFault(interp, 0);
+    if (collected == -1 && PyErr_Occurred()) {
+        PyObject_GC_Del(partial);
+        return -1;
+    }
     int ok = out[0] == 5 && out[1] > 0 && out[2] > 0
         && out[4] == 0 && out[5] == 0 && out[6] == 0
         && !(partial->ob_flags & (_Py_GC_MARKED_FLAG | _Py_GC_SHALLOW_FLAG

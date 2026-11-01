@@ -649,6 +649,32 @@ done:
     return result;
 }
 
+int
+_PyGC_SpanTestCollectWithRoute(void)
+{
+    _PyThreadStateImpl *ts = (_PyThreadStateImpl *)_PyThreadState_GET();
+    struct _mimalloc_thread_state *m = &ts->mimalloc;
+    mi_heap_t *heap = m->current_object_heap;
+    int previous = m->coroutine_span_route;
+    m->current_object_heap = &m->heaps[_Py_MIMALLOC_HEAP_GC];
+    m->coroutine_span_route = 1;
+    /* Keep the hidden collector entry in the core, across the test-module
+       boundary, while automatic collection remains disabled. */
+    Py_ssize_t collected = _PyGC_Collect(
+        _PyThreadState_GET(), NUM_GENERATIONS - 1, _Py_GC_REASON_MANUAL);
+    int restored = m->coroutine_span_route == 1;
+    m->coroutine_span_route = previous;
+    m->current_object_heap = heap;
+    if (collected == -1 && PyErr_Occurred()) {
+        return -1;
+    }
+    if (!restored) {
+        PyErr_SetString(PyExc_AssertionError, "typed route was not restored");
+        return -1;
+    }
+    return 0;
+}
+
 Py_NO_INLINE int
 _PyGC_SpanTestPartialFailure(void)
 {
@@ -778,6 +804,7 @@ int _PyGC_SpanFault(PyInterpreterState *i, int p) { return 0; }
 void _PyGC_SpanClearMarks(PyInterpreterState *i) { }
 int _PyGC_SpanTestStorage(void) { return 0; }
 int _PyGC_SpanTestRealloc(void) { return 0; }
+int _PyGC_SpanTestCollectWithRoute(void) { return 0; }
 int _PyGC_SpanTestPartialFailure(void) { return 0; }
 int _PyGC_SpanTestQuarantine(int f, uintptr_t *p) { return 0; }
 int _PyGC_SpanAddressState(uintptr_t p) { return 0; }

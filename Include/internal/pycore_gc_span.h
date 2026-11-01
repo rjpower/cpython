@@ -38,6 +38,7 @@ extern int _PyGC_SpanFault(PyInterpreterState *, int);
 extern void _PyGC_SpanClearMarks(PyInterpreterState *);
 PyAPI_FUNC(int) _PyGC_SpanTestStorage(void);
 PyAPI_FUNC(int) _PyGC_SpanTestRealloc(void);
+PyAPI_FUNC(int) _PyGC_SpanTestCollectWithRoute(void);
 PyAPI_FUNC(int) _PyGC_SpanTestPartialFailure(void);
 PyAPI_FUNC(int) _PyGC_SpanTestQuarantine(int, uintptr_t *);
 PyAPI_FUNC(int) _PyGC_SpanAddressState(uintptr_t);

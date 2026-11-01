@@ -194,6 +194,7 @@ struct gc_stats {
 };
 
 struct _gc_runtime_state {
+    struct gc_span_state *coroutine_spans;
     /* Is automatic collection enabled? */
     int enabled;
     int debug;

@@ -74,6 +74,8 @@ struct _mimalloc_interp_state {
 
 struct _mimalloc_thread_state {
     mi_heap_t *current_object_heap;
+    /* Scoped by typed allocation; never a fake mimalloc heap pointer. */
+    int coroutine_span_route;
     mi_heap_t heaps[_Py_MIMALLOC_HEAP_COUNT];
     mi_tld_t tld;
     int initialized;

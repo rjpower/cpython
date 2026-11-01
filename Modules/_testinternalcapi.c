@@ -10,6 +10,7 @@
 #undef NDEBUG
 
 #include "Python.h"
+#include "frameobject.h"
 #include <string.h>
 #include "pycore_bitutils.h"      // _Py_bswap32()
 #include "pycore_bytesobject.h"   // _PyBytes_Find()
@@ -23,6 +24,7 @@
 #include "pycore_function.h"      // _PyFunction_GET_BUILTINS
 #include "pycore_gc.h"            // _PyObject_GC_IS_TRACKED()
 #include "pycore_gc_trace.h"      // _PyGC_TraceVerify()
+#include "pycore_gc_span.h"       // stable coroutine storage witnesses
 #include "pycore_hashtable.h"     // _Py_hashtable_new()
 #include "pycore_import.h"        // _PyImport_ClearExtension()
 #include "pycore_initconfig.h"    // _Py_GetConfigsAsDict()
@@ -3604,6 +3606,259 @@ static PyTypeObject SelfInterruptingContextManager_Type = {
 /* The tracing verifier (Python/gc_trace.c) */
 
 static PyObject *
+gc_span_stats(PyObject *self, PyObject *Py_UNUSED(args))
+{
+    static const char *const names[_PyGC_SPAN_STATS_COUNT] = {
+        "allocations", "raw_requested", "retirements", "backing_allocations",
+        "spans", "backing_bytes", "metadata_bytes", "free_slots",
+        "occupied_slots", "occupied_raw_bytes", "initialized_slots", "index_bytes",
+        "initialized_raw_bytes", "quarantined_slots", "quarantined_raw_bytes",
+        "unpublished_slots", "unpublished_raw_bytes", "min_stride", "max_stride",
+        "occupied_stride_bytes", "backing_slack", "marked_slots", "dead_slots",
+        "retired_raw_bytes", "legacy_class_bytes", "shallow_slots",
+    };
+    uint64_t snapshot[_PyGC_SPAN_STATS_COUNT];
+    _PyGC_SpanStats(_PyInterpreterState_GET(), snapshot);
+    PyObject *dict = PyDict_New();
+    if (dict == NULL) {
+        return NULL;
+    }
+    for (int i = 0; i < _PyGC_SPAN_STATS_COUNT; i++) {
+        PyObject *value = PyLong_FromUnsignedLongLong(snapshot[i]);
+        if (value == NULL || PyDict_SetItemString(dict, names[i], value) < 0) {
+            return NULL;
+        }
+    }
+    return dict;
+}
+
+static PyValue
+gc_span_owned(PyObject *self, PyValue arg)
+{
+    PyObject *object = PyValue_Object(arg);
+    if (object == NULL) {
+        return PyValue_NULL;
+    }
+    _PyGCSpanInfo info;
+    int found = _PyGC_SpanLookup((uintptr_t)object, &info);
+    return PyValue_FromResult(PyBool_FromLong(found == 1 && info.object == object));
+}
+
+static PyObject *
+gc_span_storage_test(PyObject *self, PyObject *Py_UNUSED(args))
+{
+    int result = _PyGC_SpanTestStorage();
+    if (result != 1) {
+        PyErr_Format(PyExc_AssertionError, "span storage witness failed: %d", result);
+        return NULL;
+    }
+    Py_RETURN_NONE;
+}
+
+static PyObject *
+gc_span_realloc_test(PyObject *self, PyObject *Py_UNUSED(args))
+{
+    int result = _PyGC_SpanTestRealloc();
+    if (result != 1) {
+        PyErr_Format(PyExc_AssertionError, "span realloc witness failed: %d", result);
+        return NULL;
+    }
+    Py_RETURN_NONE;
+}
+
+static PyObject *
+gc_span_raw_route(PyObject *self, PyObject *Py_UNUSED(args))
+{
+    void *raw = PyObject_Malloc(256);
+    if (raw == NULL) {
+        return PyErr_NoMemory();
+    }
+    _PyGCSpanInfo info;
+    int owned = _PyGC_SpanLookup((uintptr_t)raw, &info) == 1;
+    PyObject_Free(raw);
+    return PyBool_FromLong(owned);
+}
+
+static PyObject *
+gc_span_collect_with_route(PyObject *self, PyObject *Py_UNUSED(args))
+{
+#ifdef WITH_MIMALLOC
+    _PyThreadStateImpl *ts = (_PyThreadStateImpl *)_PyThreadState_GET();
+    struct _mimalloc_thread_state *m = &ts->mimalloc;
+    mi_heap_t *heap = m->current_object_heap;
+    int previous = m->coroutine_span_route;
+    m->current_object_heap = &m->heaps[_Py_MIMALLOC_HEAP_GC];
+    m->coroutine_span_route = 1;
+    PyGC_Collect();
+    int restored = m->coroutine_span_route == 1;
+    m->coroutine_span_route = previous;
+    m->current_object_heap = heap;
+    if (!restored) {
+        PyErr_SetString(PyExc_AssertionError, "typed route was not restored");
+        return NULL;
+    }
+#endif
+    Py_RETURN_NONE;
+}
+
+static PyValue
+gc_span_set_fault(PyObject *self, PyValue arg)
+{
+    if (!PyValue_IsInlineInt(arg) || PyValue_Int32(arg) < 0
+        || PyValue_Int32(arg) > 7
+        || _PyGC_SpanSetFault(_PyInterpreterState_GET(), PyValue_Int32(arg)) < 0)
+    {
+        PyErr_SetString(PyExc_ValueError, "debug spans and a fault point 0..7 required");
+        return PyValue_NULL;
+    }
+    return PyValue_FromObject(Py_None);
+}
+
+static PyObject *
+gc_span_failure(PyObject *self, PyObject *Py_UNUSED(args))
+{
+    uint64_t out[7];
+    _PyGC_SpanFailure(_PyInterpreterState_GET(), out);
+    return Py_BuildValue("(KKKKKKK)",
+                         (unsigned long long)out[0], (unsigned long long)out[1],
+                         (unsigned long long)out[2], (unsigned long long)out[3],
+                         (unsigned long long)out[4], (unsigned long long)out[5],
+                         (unsigned long long)out[6]);
+}
+
+static PyObject *
+gc_span_partial_failure(PyObject *self, PyObject *Py_UNUSED(args))
+{
+    int result = _PyGC_SpanTestPartialFailure();
+    if (result != 1) {
+        if (!PyErr_Occurred()) {
+            PyErr_Format(PyExc_AssertionError,
+                         "span constructor-prefix failure witness: %d", result);
+        }
+        return NULL;
+    }
+    Py_RETURN_NONE;
+}
+
+static PyValue
+gc_span_quarantine_test(PyObject *self, PyValue arg)
+{
+    if (!PyValue_IsInlineInt(arg)
+        || (PyValue_Int32(arg) != 0 && PyValue_Int32(arg) != 1))
+    {
+        PyErr_SetString(PyExc_ValueError, "expected 0 or 1");
+        return PyValue_NULL;
+    }
+    uintptr_t address = 0;
+    int result = _PyGC_SpanTestQuarantine(PyValue_Int32(arg), &address);
+    if (result != 1) {
+        PyErr_Format(PyExc_AssertionError, "span quarantine witness: %d", result);
+        return PyValue_NULL;
+    }
+    return PyValue_FromResult(PyLong_FromVoidPtr((void *)address));
+}
+
+static PyValue
+gc_span_address_state(PyObject *self, PyValue arg)
+{
+    PyObject *integer = PyValue_Object(arg);
+    if (integer == NULL) {
+        return PyValue_NULL;
+    }
+    void *address = PyLong_AsVoidPtr(integer);
+    if (address == NULL && PyErr_Occurred()) {
+        return PyValue_NULL;
+    }
+    return PyValue_FromResult(PyLong_FromLong(
+        _PyGC_SpanAddressState((uintptr_t)address)));
+}
+
+static PyObject *
+gc_span_invalid_test(PyObject *self, PyObject *args)
+{
+    PyObject *object;
+    int guard;
+    if (!PyArg_ParseTuple(args, "Op", &object, &guard)) {
+        return NULL;
+    }
+    int result = _PyGC_SpanTestInvalid(object, guard);
+    PyErr_Format(PyExc_AssertionError, "invalid storage witness returned: %d", result);
+    return NULL;
+}
+
+static PyObject *
+gc_span_coro_from_code(PyObject *self, PyObject *args)
+{
+    PyCodeObject *code;
+    PyObject *globals;
+    if (!PyArg_ParseTuple(args, "O!O!", &PyCode_Type, &code,
+                          &PyDict_Type, &globals))
+    {
+        return NULL;
+    }
+    PyThreadState *ts = _PyThreadState_GET();
+    PyFrameObject *frame = PyFrame_New(ts, code, globals, NULL);
+    if (frame == NULL) {
+        return NULL;
+    }
+    _PyValueRoot root;
+    _PyThreadState_PushValueRoot(ts, &root);
+    root.object = (PyObject *)frame;
+    PyObject *result = PyCoro_New(frame, NULL, NULL);
+    _PyThreadState_PopValueRoot(ts, &root);
+    return result;
+}
+
+static void *
+span_wrapper_malloc(void *ctx, size_t size)
+{
+    PyMemAllocatorEx *saved = ctx;
+    return saved->malloc(saved->ctx, size);
+}
+
+static void *
+span_wrapper_calloc(void *ctx, size_t n, size_t size)
+{
+    PyMemAllocatorEx *saved = ctx;
+    return saved->calloc(saved->ctx, n, size);
+}
+
+static void *
+span_wrapper_realloc(void *ctx, void *ptr, size_t size)
+{
+    PyMemAllocatorEx *saved = ctx;
+    return saved->realloc(saved->ctx, ptr, size);
+}
+
+static void
+span_wrapper_free(void *ctx, void *ptr)
+{
+    PyMemAllocatorEx *saved = ctx;
+    saved->free(saved->ctx, ptr);
+}
+
+static PyObject *
+gc_span_with_allocator(PyObject *self, PyObject *args)
+{
+    PyObject *callback;
+    if (!PyArg_ParseTuple(args, "O", &callback)) {
+        return NULL;
+    }
+    if (!_PyGC_SpanKnownAllocator()) {
+        PyErr_SetString(PyExc_RuntimeError, "requires default or debug allocator");
+        return NULL;
+    }
+    PyMemAllocatorEx saved;
+    PyMem_GetAllocator(PYMEM_DOMAIN_OBJ, &saved);
+    PyMemAllocatorEx wrapper = {&saved, span_wrapper_malloc, span_wrapper_calloc,
+                                span_wrapper_realloc, span_wrapper_free};
+    PyMem_SetAllocator(PYMEM_DOMAIN_OBJ, &wrapper);
+    PyObject *result = PyObject_CallNoArgs(callback);
+    PyMem_SetAllocator(PYMEM_DOMAIN_OBJ, &saved);
+    return result;
+}
+
+static PyObject *
 verify_and_get_holes(void)
 {
     PyThreadState *tstate = _PyThreadState_GET();
@@ -5242,6 +5497,20 @@ static PyMethodDef module_functions[] = {
     {"gc_walk_here", gc_walk_here, METH_NOARGS},
     {"gc_walk_precise_regs", gc_walk_precise_regs, METH_NOARGS},
     {"gc_root_stats", gc_root_stats, METH_NOARGS},
+    {"gc_span_stats", gc_span_stats, METH_NOARGS},
+    {"gc_span_owned", _PyCFunction_CAST(gc_span_owned), METH_O},
+    {"gc_span_storage_test", gc_span_storage_test, METH_NOARGS},
+    {"gc_span_realloc_test", gc_span_realloc_test, METH_NOARGS},
+    {"gc_span_raw_route", gc_span_raw_route, METH_NOARGS},
+    {"gc_span_collect_with_route", gc_span_collect_with_route, METH_NOARGS},
+    {"gc_span_set_fault", _PyCFunction_CAST(gc_span_set_fault), METH_O},
+    {"gc_span_failure", gc_span_failure, METH_NOARGS},
+    {"gc_span_partial_failure", gc_span_partial_failure, METH_NOARGS},
+    {"gc_span_quarantine_test", _PyCFunction_CAST(gc_span_quarantine_test), METH_O},
+    {"gc_span_address_state", _PyCFunction_CAST(gc_span_address_state), METH_O},
+    {"gc_span_invalid_test", gc_span_invalid_test, METH_VARARGS},
+    {"gc_span_coro_from_code", gc_span_coro_from_code, METH_VARARGS},
+    {"gc_span_with_allocator", gc_span_with_allocator, METH_VARARGS},
     {"gc_collect_with_signal", _PyCFunction_CAST(gc_collect_with_signal), METH_O},
     {"gc_frames_off_chain", gc_frames_off_chain, METH_VARARGS},
     {"gc_hold_in_core_mem", gc_hold_in_core_mem, METH_VARARGS},

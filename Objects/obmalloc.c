@@ -11,6 +11,7 @@
 #include "pycore_pystate.h"       // _PyInterpreterState_GET
 #include "pycore_stats.h"         // OBJECT_STAT_INC_COND()
 #include "pycore_gc_trace.h"      // _PyGC_LiveOnThreshold()
+#include "pycore_gc_span.h"       // coroutine storage ownership
 #include "pycore_gc_walk.h"       // Py_GC_PRECISE
 #include "pycore_weakref.h"       // _PyWeakref_DropList()
 
@@ -46,6 +47,9 @@ static void set_up_debug_hooks_domain_unlocked(PyMemAllocatorDomain domain);
 static void set_up_debug_hooks_unlocked(void);
 static void get_allocator_unlocked(PyMemAllocatorDomain, PyMemAllocatorEx *);
 static void set_allocator_unlocked(PyMemAllocatorDomain, PyMemAllocatorEx *);
+#ifdef WITH_MIMALLOC
+static int span_admission_offset(size_t *offset);
+#endif
 
 
 /***************************************/
@@ -176,7 +180,11 @@ quarantine_realloc(mi_heap_t *heap, void *ptr, size_t size)
 {
     void *p = mi_heap_malloc(heap, size);
     if (p != NULL) {
-        memcpy(p, ptr, Py_MIN(mi_usable_size(ptr), size));
+        size_t old_size = _PyGC_SpanRawSize(ptr);
+        if (old_size == 0) {
+            old_size = mi_usable_size(ptr);
+        }
+        memcpy(p, ptr, Py_MIN(old_size, size));
         _PyGC_Quarantine(ptr);
     }
     return p;
@@ -248,6 +256,17 @@ _PyObject_MiHeap(void)
 void *
 _PyObject_MiMalloc(void *ctx, size_t nbytes)
 {
+    _PyThreadStateImpl *ts = (_PyThreadStateImpl *)_PyThreadState_GET();
+    if (ts != NULL && ts->mimalloc.coroutine_span_route) {
+        size_t offset;
+        ts->mimalloc.coroutine_span_route = 0;
+        if (span_admission_offset(&offset)) {
+            void *span = _PyGC_SpanAlloc(nbytes, offset);
+            if (span != NULL) {
+                return span;
+            }
+        }
+    }
     mi_heap_t *heap = _PyObject_MiHeap();
     return mi_heap_malloc(heap, nbytes);
 }
@@ -263,6 +282,33 @@ _PyObject_MiCalloc(void *ctx, size_t nelem, size_t elsize)
 void *
 _PyObject_MiRealloc(void *ctx, void *ptr, size_t nbytes)
 {
+    size_t old_size = _PyGC_SpanRawSize(ptr);
+    if (old_size != 0) {
+        /* No collection in the backend. The public realloc transfers the
+           publication bit after this copy; failure leaves the old slot owned. */
+        void *p;
+#ifdef Py_DEBUG
+        _PyGCSpanInfo info;
+        (void)_PyGC_SpanLookup((uintptr_t)ptr, &info);
+        p = _PyGC_SpanFault(info.interp, 7) ? NULL
+            : mi_heap_malloc(_PyObject_MiHeap(), nbytes);
+#else
+        p = mi_heap_malloc(_PyObject_MiHeap(), nbytes);
+#endif
+        if (p != NULL) {
+            memcpy(p, ptr, Py_MIN(old_size, nbytes));
+#ifdef Py_DEBUG
+            if (quarantining(ptr)) {
+                _PyGC_Quarantine(ptr);
+            }
+            else
+#endif
+            {
+                (void)_PyGC_SpanFree(ptr);
+            }
+        }
+        return p;
+    }
 #ifdef Py_DEBUG
     if (quarantining(ptr)) {
         return quarantine_realloc(_PyObject_MiHeap(), ptr, nbytes);
@@ -280,7 +326,49 @@ _PyObject_MiFree(void *ctx, void *ptr)
         return;
     }
 #endif
+    if (_PyGC_SpanFree(ptr)) {
+        return;
+    }
     mi_free(ptr);
+}
+
+int
+_PyGC_SpanTestRealloc(void)
+{
+    unsigned char *raw = _PyGC_SpanAlloc(256, 0);
+    if (raw == NULL) {
+        return 0;
+    }
+    for (size_t i = 0; i < 256; i++) {
+        raw[i] = (unsigned char)i;
+    }
+#ifdef Py_DEBUG
+    (void)_PyGC_SpanSetFault(_PyInterpreterState_GET(), 7);
+    void *failed = _PyObject_MiRealloc(NULL, raw, 512);
+    _PyGCSpanInfo info;
+    uint64_t failure[7];
+    _PyGC_SpanFailure(_PyInterpreterState_GET(), failure);
+    if (failed != NULL || failure[0] != 7
+        || _PyGC_SpanLookup((uintptr_t)raw, &info) != 1)
+    {
+        _PyObject_MiFree(NULL, failed != NULL ? failed : raw);
+        return -1;
+    }
+#endif
+    unsigned char *moved = _PyObject_MiRealloc(NULL, raw, 512);
+    if (moved == NULL) {
+        _PyObject_MiFree(NULL, raw);
+        return 0;
+    }
+    int ok = 1;
+    for (size_t i = 0; i < 256; i++) {
+        ok &= moved[i] == (unsigned char)i;
+    }
+    _PyGCSpanInfo after;
+    ok &= _PyGC_SpanLookup((uintptr_t)raw, &after) != 1;
+    ok &= _PyGC_SpanLookup((uintptr_t)moved, &after) == 0;
+    _PyObject_MiFree(NULL, moved);
+    return ok ? 1 : -2;
 }
 
 void *
@@ -943,6 +1031,33 @@ _PyMem_DebugEnabled(void)
     return _PyRuntime.allocators.is_debug_enabled;
 }
 
+#ifdef WITH_MIMALLOC
+static int
+span_admission_offset(size_t *offset)
+{
+    PyMemAllocatorEx normal = MIMALLOC_OBJALLOC;
+    if (pymemallocator_eq(&_PyObject, &normal)) {
+        *offset = 0;
+        return 1;
+    }
+    PyMemAllocatorEx debug = PYDBGOBJ_ALLOC;
+    if (pymemallocator_eq(&_PyObject, &debug)
+        && pymemallocator_eq(&_PyMem_Debug.obj.alloc, &normal))
+    {
+        *offset = 2 * sizeof(size_t);
+        return 1;
+    }
+    return 0;
+}
+
+int
+_PyGC_SpanKnownAllocator(void)
+{
+    size_t offset;
+    return span_admission_offset(&offset);
+}
+#endif
+
 #ifdef WITH_PYMALLOC
 static int
 _PyMem_PymallocEnabled(void)
@@ -980,6 +1095,14 @@ void
 _PyObject_CheckObjectHeap(PyObject *op, PyTypeObject *tp)
 {
 #ifdef WITH_MIMALLOC
+    _PyGCSpanInfo info;
+    int span = _PyGC_SpanLookup((uintptr_t)op, &info);
+    if (span != 0) {
+        if (span == 1 && info.object == op && tp == &PyCoro_Type) {
+            return;
+        }
+        Py_FatalError("invalid object initialization in coroutine span");
+    }
     if (!_PyMem_MimallocEnabled()) {
         return;  // no collector: every object comes from the C library
     }
@@ -1293,6 +1416,14 @@ _PyGC_ObjectMapChunk(uintptr_t addr)
 static inline PyObject *
 gc_block_object(void *ptr)
 {
+    _PyGCSpanInfo info;
+    int span = _PyGC_SpanLookup((uintptr_t)ptr, &info);
+    if (span != 0) {
+        if (span < 0 || info.object != ptr) {
+            return NULL;
+        }
+        return _PyGC_IsHeapObject(info.object) ? info.object : NULL;
+    }
     mi_page_t *page = _mi_ptr_page(ptr);
     if (page->heap_tag != _Py_MIMALLOC_HEAP_OBJECT &&
         page->heap_tag != _Py_MIMALLOC_HEAP_GC) {
@@ -1791,7 +1922,9 @@ get_mimalloc_allocated_blocks(PyInterpreterState *interp)
         mi_abandoned_visit_blocks(subproc, tag, false, &count_blocks,
                                   &allocated_blocks);
     }
-
+    uint64_t spans[_PyGC_SPAN_STATS_COUNT];
+    _PyGC_SpanStats(interp, spans);
+    allocated_blocks += (size_t)(spans[8] - spans[4]);
     return allocated_blocks;
 }
 #endif

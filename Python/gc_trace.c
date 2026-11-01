@@ -56,6 +56,7 @@
 
 #include "Python.h"
 #include "pycore_gc_trace.h"
+#include "pycore_gc_span.h"
 #include "pycore_initconfig.h"    // _PyStatus_ERR()
 #include "pycore_pystate.h"       // _PyInterpreterState_GET()
 #include "pycore_shape.h"         // _PyShape_InitRoot()
@@ -551,6 +552,22 @@ walk_block(const mi_heap_t *heap, const mi_heap_area_t *area,
     return true;
 }
 
+static int
+walk_span(void *raw, size_t size, size_t offset,
+          size_t Py_UNUSED(accounted), void *arg)
+{
+    struct walk_args *a = arg;
+    if (rangelist_add(&a->t->pages, (uintptr_t)raw,
+                      (uintptr_t)raw + size, size, offset) < 0)
+    {
+        a->t->oom = 1;
+        return 0;
+    }
+    a->offset = offset;
+    a->objects = &a->t->objects;
+    return walk_block(NULL, NULL, raw, size, a);
+}
+
 
 /* Visit the object heaps of every thread state and of the exited threads,
    and the mem heaps' pages.  The other threads cannot allocate: they do not
@@ -597,6 +614,9 @@ walk_heaps(trace_t *t)
         a.objects = NULL;
         ok = mi_abandoned_visit_blocks(subproc, _Py_MIMALLOC_HEAP_MEM, false,
                                        walk_block, &a);
+    }
+    if (ok) {
+        ok = _PyGC_SpanVisit(interp, walk_span, &a) == 0;
     }
     HEAD_UNLOCK(&_PyRuntime);
     if (!ok || t->oom) {
@@ -1489,7 +1509,18 @@ check_value_span(const _PyValueRoot *r)
 {
     assert(r->n >= 0);
     assert(r->n == 0 || r->base != NULL);
-    if (r->n == 0 || !mi_is_in_heap_region(r->base)) {
+    if (r->n == 0) {
+        return;
+    }
+    _PyGCSpanInfo info;
+    int span = _PyGC_SpanLookup((uintptr_t)r->base, &info);
+    if (span != 0) {
+        assert(span == 1);
+        assert((uintptr_t)(r->base + r->n)
+               <= (uintptr_t)info.raw + info.size);
+        return;
+    }
+    if (!mi_is_in_heap_region(r->base)) {
         return;
     }
     mi_page_t *page = _mi_ptr_page(r->base);
@@ -1833,6 +1864,21 @@ live_block_of(const mi_page_t *page, uintptr_t addr)
 static inline PyObject *
 live_lookup(const trace_t *t, uintptr_t addr, int interior)
 {
+    _PyGCSpanInfo info;
+    int span = _PyGC_SpanLookup(addr, &info);
+    if (span != 0) {
+        if (span < 0 || (!interior && (uintptr_t)info.object != addr)) {
+            return NULL;
+        }
+        int domain = 0;
+        while (domain < t->ndomain && t->domain[domain] != info.interp) {
+            domain++;
+        }
+        if (domain == t->ndomain || !_PyGC_IsHeapObject(info.object)) {
+            return NULL;
+        }
+        return info.object;
+    }
     mi_page_t *page = live_page_of(t, addr);
     if (page == NULL) {
         return NULL;
@@ -1940,9 +1986,16 @@ live_mark(trace_t *t, PyObject *op, int conservative)
         /* Its fields cannot be trusted as objects, but its words can be
            scanned: a set or dict being filled holds its members in a table
            it owns. */
-        mi_page_t *page = live_page_of(t, (uintptr_t)op);
-        uintptr_t block = live_block_of(page, (uintptr_t)op);
-        queue_range(t, block, block + page->block_size, _PyGC_SCAN_SHALLOW);
+        _PyGCSpanInfo info;
+        if (_PyGC_SpanLookup((uintptr_t)op, &info) == 1) {
+            queue_range(t, (uintptr_t)info.raw,
+                        (uintptr_t)info.raw + info.size, _PyGC_SCAN_SHALLOW);
+        }
+        else {
+            mi_page_t *page = live_page_of(t, (uintptr_t)op);
+            uintptr_t block = live_block_of(page, (uintptr_t)op);
+            queue_range(t, block, block + page->block_size, _PyGC_SCAN_SHALLOW);
+        }
         return;
     }
     op->ob_flags = flags | _Py_GC_MARKED_FLAG;
@@ -1963,6 +2016,14 @@ static void
 live_check_dangling(trace_t *t, uintptr_t addr)
 {
     if ((addr & (sizeof(void *) - 1)) != 0) {
+        return;
+    }
+    _PyGCSpanInfo info;
+    int span = _PyGC_SpanLookup(addr, &info);
+    if (span != 0) {
+        if (span < 0 || !_PyGC_IsHeapObject(info.object)) {
+            Py_FatalError("a precise reference names unpublished coroutine storage");
+        }
         return;
     }
     mi_page_t *page = live_page_of(t, addr);
@@ -2315,6 +2376,24 @@ live_walk_block(const mi_heap_t *heap, const mi_heap_area_t *area,
     return true;
 }
 
+static int
+live_walk_span(void *raw, size_t Py_UNUSED(size), size_t offset,
+               size_t accounted, void *arg)
+{
+    struct live_walk *w = arg;
+    w->offset = offset;
+#ifdef Py_DEBUG
+    PyObject *op = (PyObject *)((char *)raw + offset);
+    if (w->res != NULL && !w->failed && _PyGC_IsHeapObject(op)
+        && _PyGC_SpanFault(w->t->interp, 5))
+    {
+        w->failed = 1;
+        w->t->oom = 1;
+    }
+#endif
+    return live_walk_block(NULL, NULL, raw, accounted, w);
+}
+
 /* Visit the blocks of the object heaps or, for the page table, the pages of
    the mem heaps, of every thread state of the domain and of its exited
    threads.  The object pages need no table: live_page_of() finds them
@@ -2359,6 +2438,9 @@ live_walk_heaps(trace_t *t, struct live_walk *w)
             w->offset = 0;
             ok = mi_abandoned_visit_blocks(subproc, _Py_MIMALLOC_HEAP_MEM,
                                            false, live_walk_block, w);
+        }
+        if (ok && !w->pages) {
+            ok = _PyGC_SpanVisit(interp, live_walk_span, w) == 0;
         }
     }
     if (!ok || t->oom || w->failed) {
@@ -2753,18 +2835,31 @@ void
 _PyGC_Quarantine(void *ptr)
 {
     struct _gc_trace_state *ts = _PyGC_quarantine_tstate->interp->gc.trace;
-    size_t size = mi_usable_size(ptr);
+    size_t size = _PyGC_SpanRawSize(ptr);
+    if (size == 0) {
+        size = mi_usable_size(ptr);
+    }
     const verify_killed *rec = killed_record(ts, ptr, size);
-    if (ts->nquarantine == ts->quarantine_cap) {
+    _PyGCSpanInfo span_info;
+    int fail = _PyGC_SpanLookup((uintptr_t)ptr, &span_info) == 1
+        && _PyGC_SpanFault(span_info.interp, 6);
+    if (ts->nquarantine == ts->quarantine_cap || fail) {
         size_t cap = ts->quarantine_cap ? 2 * ts->quarantine_cap : 256;
-        void *q = realloc(ts->quarantine, cap * sizeof(*ts->quarantine));
+        void *q = fail ? NULL
+            : realloc(ts->quarantine, cap * sizeof(*ts->quarantine));
         if (q == NULL) {
-            mi_free(ptr);  // freed at once, as without the quarantine
+            if (!_PyGC_SpanFree(ptr)) {
+                mi_free(ptr);  // freed at once, as without the quarantine
+            }
             return;
         }
         ts->quarantine = q;
         ts->quarantine_cap = cap;
     }
+    _PyGC_SpanQuarantined(ptr);
+#ifdef _Py_ADDRESS_SANITIZER
+    ASAN_UNPOISON_MEMORY_REGION(ptr, size);
+#endif
     memset(ptr, PYMEM_DEADBYTE, size);
     if (rec != NULL) {
         // An object's block: its header names the trap type, whose slots
@@ -2891,10 +2986,15 @@ quarantine_release(struct _gc_trace_state *ts, int64_t upto)
     for (size_t i = 0; i < ts->nquarantine; i++) {
         void *block = ts->quarantine[i].block;
         if (ts->quarantine[i].collection <= upto) {
+            size_t span_size = _PyGC_SpanRawSize(block);
 #ifdef _Py_ADDRESS_SANITIZER
-            ASAN_UNPOISON_MEMORY_REGION(block, mi_usable_size(block));
+            ASAN_UNPOISON_MEMORY_REGION(block, span_size ? span_size
+                                                        : mi_usable_size(block));
 #endif
-            mi_free(block);
+            if (!_PyGC_SpanFree(block)) {
+                mi_free(block);
+            }
+            (void)span_size;
         }
         else {
             ts->quarantine[kept++] = ts->quarantine[i];
@@ -3533,6 +3633,11 @@ _PyGC_TraceLiveMark(PyThreadState *tstate, _PyGCMarkResult *res, int young)
     }
     rc = 0;
 done:
+    if (rc < 0) {
+        for (int d = 0; d < t.ndomain; d++) {
+            _PyGC_SpanClearMarks(t.domain[d]);
+        }
+    }
     live_fini(&t);
     return rc;
 }
@@ -3614,6 +3719,20 @@ _PyGC_TraceSegmentOf(uintptr_t addr)
 void
 _PyGC_TraceSegmentProbes(PyObject *op, uintptr_t probes[4])
 {
+    _PyGCSpanInfo span;
+    int found = _PyGC_SpanLookup((uintptr_t)op, &span);
+    if (found != 0) {
+        if (found < 0 || span.object != op) {
+            Py_FatalError("invalid coroutine span object probe");
+        }
+        /* A slot is not a mimalloc block. Probe its own nonobject padding,
+           without interpreting the backing allocation as object geometry. */
+        probes[0] = (uintptr_t)span.raw - _PyGC_SPAN_REDZONE;
+        probes[1] = (uintptr_t)span.raw - 1;
+        probes[2] = (uintptr_t)span.raw + span.size;
+        probes[3] = (uintptr_t)span.raw + span.size + 1;
+        return;
+    }
     mi_segment_t *seg = _mi_ptr_segment(op);
     size_t info = seg->segment_info_slices;
     probes[0] = (uintptr_t)seg;

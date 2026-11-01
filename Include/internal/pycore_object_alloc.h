@@ -43,11 +43,14 @@ _PyObject_MallocWithType(PyTypeObject *tp, size_t size)
         return PyObject_Malloc(size);
     }
     struct _mimalloc_thread_state *m = &tstate->mimalloc;
+    int previous_span_route = m->coroutine_span_route;
+    m->coroutine_span_route = tp == &PyCoro_Type;
     m->current_object_heap = _PyObject_GetAllocationHeap(tstate, tp);
 #endif
     void *mem = PyObject_Malloc(size);
 #ifdef WITH_MIMALLOC
     m->current_object_heap = &m->heaps[_Py_MIMALLOC_HEAP_OBJECT];
+    m->coroutine_span_route = previous_span_route;
 #endif
     return mem;
 }
@@ -61,11 +64,14 @@ _PyObject_ReallocWithType(PyTypeObject *tp, void *ptr, size_t size)
         return PyObject_Realloc(ptr, size);
     }
     struct _mimalloc_thread_state *m = &tstate->mimalloc;
+    int previous_span_route = m->coroutine_span_route;
+    m->coroutine_span_route = tp == &PyCoro_Type;
     m->current_object_heap = _PyObject_GetAllocationHeap(tstate, tp);
 #endif
     void *mem = PyObject_Realloc(ptr, size);
 #ifdef WITH_MIMALLOC
     m->current_object_heap = &m->heaps[_Py_MIMALLOC_HEAP_OBJECT];
+    m->coroutine_span_route = previous_span_route;
 #endif
     return mem;
 }

@@ -42,6 +42,7 @@
    debug output need the collecting interpreter's queue open. */
 
 #include "Python.h"
+#include "pycore_gc_span.h"
 #include "pycore_capsule.h"       // _PyCapsule_Destroy()
 #include "pycore_ceval.h"         // _Py_set_eval_breaker_bit()
 #include "pycore_code.h"          // _PyCode_Destroy()
@@ -1988,6 +1989,8 @@ collect_pass(PyThreadState *tstate, struct _gc_live_state *ls,
     _PyThreadStateImpl *ts = (_PyThreadStateImpl *)tstate;
     struct _mimalloc_thread_state *m = &ts->mimalloc;
     mi_heap_t *heap = m->current_object_heap;
+    int span_route = m->coroutine_span_route;
+    m->coroutine_span_route = 0;
     if (heap != NULL) {
         m->current_object_heap = &m->heaps[_Py_MIMALLOC_HEAP_OBJECT];
     }
@@ -2001,6 +2004,7 @@ collect_pass(PyThreadState *tstate, struct _gc_live_state *ls,
     if (heap != NULL) {
         m->current_object_heap = heap;
     }
+    m->coroutine_span_route = span_route;
     return n;
 }
 
@@ -2349,6 +2353,7 @@ _PyGC_Fini(PyInterpreterState *interp)
     PyMem_RawFree(gcstate->generation_stats);
     gcstate->generation_stats = NULL;
     _PyGC_TraceFini(interp);
+    _PyGC_SpanClose(interp);
     struct _gc_live_state *ls = gcstate->live;
     if (ls != NULL) {
         dump_root_stats(interp, ls);

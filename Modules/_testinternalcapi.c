@@ -1570,6 +1570,20 @@ get_feedback(PyObject *self, PyObject *args)
  * per word a tuple (handler, a, b, c, d) of the name of its handler and its
  * fields.  The executing copy of code that has never run is co_code's. */
 static PyObject *
+jit_prefix_admission(PyObject *self, PyObject *arg)
+{
+    if (!PyCode_Check(arg)) {
+        PyErr_SetString(PyExc_TypeError, "expected a code object");
+        return NULL;
+    }
+    int state, may_enter;
+    if (_PyJitPrefix_TestAdmission((PyCodeObject *)arg, &state, &may_enter) < 0) {
+        return NULL;
+    }
+    return Py_BuildValue("{s:i,s:i}", "state", state, "may_enter", may_enter);
+}
+
+static PyObject *
 jit_prefix_info(PyObject *self, PyObject *arg)
 {
     if (!PyCode_Check(arg)) {
@@ -3938,6 +3952,7 @@ gc_verify_with_pymem_array(PyObject *self, PyObject *factory)
 }
 
 static PyMethodDef module_functions[] = {
+    {"jit_prefix_admission", jit_prefix_admission, METH_O},
     {"jit_prefix_info", jit_prefix_info, METH_O},
     {"jit_prefix_run", jit_prefix_run, METH_VARARGS},
     {"jit_prefix_try", jit_prefix_try, METH_VARARGS},

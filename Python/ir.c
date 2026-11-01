@@ -46,6 +46,7 @@ _PyIRStaticExec _PyIR_InitCleanup = {
         .words = _PyIR_InitCleanup.words,
         .nwords = 3,
         .nlocalsplus = 0,
+        .prefix_state = _PY_JIT_PREFIX_REJECTED,
     },
     .words = {
         IR_WORD(NOP, 0, 0, 0, 0),
@@ -299,6 +300,12 @@ make_exec(PyCodeObject *co)
         .words = words,
         .nwords = (uint32_t)nwords,
         .nlocalsplus = (uint32_t)co->co_nlocalsplus,
+        /* These code properties exclude entry regardless of runtime inputs.
+         * Seed before the no-feedback return as well as normal publication. */
+        .prefix_state = (nwords < 5 || PyBytes_GET_SIZE(co->co_exceptiontable) != 0 ||
+            (co->co_flags & (CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR |
+                             CO_ITERABLE_COROUTINE)))
+            ? _PY_JIT_PREFIX_REJECTED : _PY_JIT_PREFIX_UNSEEN,
     };
     memcpy(words, _PyCode_WORDS(co), words_size);
     if (inline_values_off()) {

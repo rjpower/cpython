@@ -3,6 +3,7 @@ assembler (Python/assemble.c) emits."""
 
 import dis
 import gc
+import inspect
 import io
 import json
 import operator
@@ -1646,14 +1647,20 @@ class JitPrefixTest(unittest.TestCase):
         self.assertIn("f", seen)
         self.assertEqual(self.info(f)["eligible_entries"], 0)
         gen = self.fresh(self.source.replace("return", "yield"))
+        self.assertEqual(_testinternalcapi.jit_prefix_admission(gen.__code__),
+                         {"state": 4, "may_enter": 0})
         self.assertFalse(self.info(gen)["plan_eligible"])
         self.assertEqual(list(gen(3, 4)), [self.oracle(3, 4)])
 
     def test_malformed_words_and_metadata(self):
         f = self.fresh()
+        self.assertEqual(_testinternalcapi.jit_prefix_admission(f.__code__),
+                         {"state": 0, "may_enter": 1})
         original = [(dis._all_opmap[handler], *fields)
                     for handler, *fields in get_ir(f.__code__)]
         self.assertTrue(self.info(f)["plan_eligible"])
+        self.assertEqual(_testinternalcapi.jit_prefix_admission(f.__code__),
+                         {"state": 1, "may_enter": 1})
         # The normal code constructor owns physical-slot/feedback validation.
         for replacement in ((65535, 0, 0, 0, 0),
                             (original[2][0], 4095, *original[2][2:]),
@@ -1668,10 +1675,33 @@ class JitPrefixTest(unittest.TestCase):
         zero_feedback[2] = (*original[2][:4], 0)
         code = f.__code__.replace(co_code=encode_words(*zero_feedback))
         self.assertFalse(_testinternalcapi.jit_prefix_info(code)["plan_eligible"])
+        self.assertEqual(_testinternalcapi.jit_prefix_admission(code),
+                         {"state": 4, "may_enter": 0})
         guarded = self.fresh(
             "def f(i,j):\n try:\n  return 1.0/(((i+j)*(i+j+1)//2)+i+1)\n"
             " except ArithmeticError:\n  return None\n")
+        self.assertEqual(_testinternalcapi.jit_prefix_admission(guarded.__code__),
+                         {"state": 4, "may_enter": 0})
         self.assertFalse(self.info(guarded)["plan_eligible"])
+        short = self.fresh("def f(i,j):\n return i\n")
+        self.assertLess(len(short.__code__.co_code)//8, 5)
+        self.assertEqual(_testinternalcapi.jit_prefix_admission(short.__code__),
+                         {"state": 4, "may_enter": 0})
+        empty = f.__code__.replace(co_code=b"", co_fbinit=b"")
+        self.assertEqual(_testinternalcapi.jit_prefix_admission(empty),
+                         {"state": 4, "may_enter": 0})
+        coro = self.fresh("async def f(i,j):\n return i+j\n")
+        asyncgen = self.fresh("async def f(i,j):\n yield i+j\n")
+        for excluded in (coro, asyncgen):
+            self.assertEqual(_testinternalcapi.jit_prefix_admission(excluded.__code__),
+                             {"state": 4, "may_enter": 0})
+        for flag in (inspect.CO_GENERATOR, inspect.CO_COROUTINE,
+                     inspect.CO_ASYNC_GENERATOR, inspect.CO_ITERABLE_COROUTINE):
+            # Flag-only code is not executed: these immutable flags exclude
+            # entry even if its word prefix otherwise has a scalar plan.
+            flagged = f.__code__.replace(co_flags=f.__code__.co_flags | flag)
+            self.assertEqual(_testinternalcapi.jit_prefix_admission(flagged),
+                             {"state": 4, "may_enter": 0})
         local_store = self.fresh(
             "def f(i,j):\n i=i+j\n return 1.0/(((i+j)*(i+j+1)//2)+i+1)\n")
         self.assertFalse(self.info(local_store)["plan_eligible"])

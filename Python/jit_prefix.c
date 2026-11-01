@@ -358,28 +358,16 @@ _PyJitPrefix_GetNativeInfo(const _PyJitPrefixPlan *plan, _PyJitPrefixNativeInfo 
     return 1;
 }
 
-enum {
-    PREFIX_UNSEEN,
-    PREFIX_ELIGIBLE,
-    PREFIX_BUILDING,
-    PREFIX_ACTIVE,
-    PREFIX_REJECTED,
-    PREFIX_RESOURCE_DISABLED,
-    PREFIX_OBSERVER_DISABLED,
-};
-
-#define PREFIX_SUCCESS_SEEN 128
-
 static inline int
 prefix_state(const _PyCodeExec *exec)
 {
-    return exec->prefix_state & ~PREFIX_SUCCESS_SEEN;
+    return exec->prefix_state & ~_PY_JIT_PREFIX_SUCCESS_SEEN;
 }
 
 static inline void
 set_prefix_state(_PyCodeExec *exec, int state)
 {
-    exec->prefix_state = (uint8_t)(state | (exec->prefix_state & PREFIX_SUCCESS_SEEN));
+    exec->prefix_state = (uint8_t)(state | (exec->prefix_state & _PY_JIT_PREFIX_SUCCESS_SEEN));
 }
 
 typedef struct {
@@ -693,22 +681,22 @@ _PyJitPrefix_Probe(PyCodeObject *co, _PyCodeExec *exec,
         return 0;
     }
     int state = prefix_state(exec);
-    if (state != PREFIX_UNSEEN && state != PREFIX_ELIGIBLE && state != PREFIX_ACTIVE)
+    if (state != _PY_JIT_PREFIX_UNSEEN && state != _PY_JIT_PREFIX_ELIGIBLE && state != _PY_JIT_PREFIX_ACTIVE)
     {
         return 0;
     }
     if (!_PyInterpreterState_GET()->opt_config.tagged_values_enabled) {
         return 0;
     }
-    if (state == PREFIX_ACTIVE) {
+    if (state == _PY_JIT_PREFIX_ACTIVE) {
         *view = exec->prefix_plan;
         return 1;
     }
     if (!decode_prefix(co, candidate)) {
-        set_prefix_state(exec, PREFIX_REJECTED);
+        set_prefix_state(exec, _PY_JIT_PREFIX_REJECTED);
         return 0;
     }
-    set_prefix_state(exec, PREFIX_ELIGIBLE);
+    set_prefix_state(exec, _PY_JIT_PREFIX_ELIGIBLE);
     *view = candidate;
     return 1;
 #endif
@@ -722,11 +710,11 @@ _PyJitPrefix_NoteEligible(PyCodeObject *co, _PyCodeExec *exec,
     if (exec == NULL || co->_co_exec != exec) {
         return 0;
     }
-    if (prefix_state(exec) == PREFIX_ACTIVE) {
+    if (prefix_state(exec) == _PY_JIT_PREFIX_ACTIVE) {
         *active = exec->prefix_plan;
         return 1;
     }
-    if (prefix_state(exec) != PREFIX_ELIGIBLE) {
+    if (prefix_state(exec) != _PY_JIT_PREFIX_ELIGIBLE) {
         return 0;
     }
     if (exec->prefix_eligible < _PY_JIT_PREFIX_THRESHOLD) {
@@ -737,22 +725,22 @@ _PyJitPrefix_NoteEligible(PyCodeObject *co, _PyCodeExec *exec,
     }
     /* Cold scalar-only ownership bypasses replaceable Python allocator hooks.
      * CompilePlan preserves Python errors and publishes only an RX leaf. */
-    set_prefix_state(exec, PREFIX_BUILDING);
+    set_prefix_state(exec, _PY_JIT_PREFIX_BUILDING);
     int fault = exec->prefix_fail_alloc;
     exec->prefix_fail_alloc = 0;
     _PyJitPrefixPlan *owned = _PyJitPrefix_CompilePlan(view, fault);
     if (owned == NULL) {
-        if (prefix_state(exec) == PREFIX_BUILDING) {
-            set_prefix_state(exec, PREFIX_RESOURCE_DISABLED);
+        if (prefix_state(exec) == _PY_JIT_PREFIX_BUILDING) {
+            set_prefix_state(exec, _PY_JIT_PREFIX_RESOURCE_DISABLED);
         }
         return 0;
     }
-    if (co->_co_exec != exec || prefix_state(exec) != PREFIX_BUILDING) {
+    if (co->_co_exec != exec || prefix_state(exec) != _PY_JIT_PREFIX_BUILDING) {
         _PyJitPrefix_FreePlan(owned);
         return 0;
     }
     exec->prefix_plan = owned;
-    set_prefix_state(exec, PREFIX_ACTIVE);
+    set_prefix_state(exec, _PY_JIT_PREFIX_ACTIVE);
     *active = owned;
     return 1;
 }
@@ -779,7 +767,7 @@ void
 _PyJitPrefix_Disable(_PyCodeExec *exec)
 {
     if (exec != NULL && exec != &_PyIR_InitCleanupExec) {
-        set_prefix_state(exec, PREFIX_OBSERVER_DISABLED);
+        set_prefix_state(exec, _PY_JIT_PREFIX_OBSERVER_DISABLED);
     }
 }
 
@@ -788,7 +776,7 @@ _PyJitPrefix_Clear(_PyCodeExec *exec)
 {
     _PyJitPrefixPlan *owned = exec->prefix_plan;
     exec->prefix_plan = NULL;
-    exec->prefix_state = PREFIX_RESOURCE_DISABLED;
+    exec->prefix_state = _PY_JIT_PREFIX_RESOURCE_DISABLED;
     exec->prefix_fail_alloc = 0;
     _PyJitPrefix_FreePlan(owned);
 }
@@ -804,8 +792,8 @@ _PyJitPrefix_SizeOf(const _PyCodeExec *exec)
 void
 _PyJitPrefix_NoteSuccess(_PyCodeExec *exec)
 {
-    if (!(exec->prefix_state & PREFIX_SUCCESS_SEEN)) {
-        exec->prefix_state |= PREFIX_SUCCESS_SEEN;
+    if (!(exec->prefix_state & _PY_JIT_PREFIX_SUCCESS_SEEN)) {
+        exec->prefix_state |= _PY_JIT_PREFIX_SUCCESS_SEEN;
     }
 #ifdef Py_DEBUG
     if (exec->prefix_successes != UINT64_MAX) {
@@ -831,8 +819,8 @@ _PyJitPrefix_GetStats(const _PyCodeExec *exec, uint64_t *successes, uint64_t *de
                       unsigned int *eligible, int *active, int *seen, int *available)
 {
     *eligible = exec->prefix_eligible;
-    *active = prefix_state(exec) == PREFIX_ACTIVE;
-    *seen = (exec->prefix_state & PREFIX_SUCCESS_SEEN) != 0;
+    *active = prefix_state(exec) == _PY_JIT_PREFIX_ACTIVE;
+    *seen = (exec->prefix_state & _PY_JIT_PREFIX_SUCCESS_SEEN) != 0;
 #ifdef Py_DEBUG
     *successes = exec->prefix_successes;
     *declines = exec->prefix_declines;
@@ -847,7 +835,7 @@ int
 _PyJitPrefix_FailNextAllocation(_PyCodeExec *exec, int fault_stage)
 {
     if (exec == NULL || exec == &_PyIR_InitCleanupExec
-        || prefix_state(exec) != PREFIX_ELIGIBLE || exec->prefix_fail_alloc
+        || prefix_state(exec) != _PY_JIT_PREFIX_ELIGIBLE || exec->prefix_fail_alloc
         || exec->prefix_eligible >= _PY_JIT_PREFIX_THRESHOLD
         || fault_stage < _PY_JIT_PREFIX_FAULT_OWNER
         || fault_stage > _PY_JIT_PREFIX_FAULT_CAPACITY)
@@ -856,4 +844,48 @@ _PyJitPrefix_FailNextAllocation(_PyCodeExec *exec, int fault_stage)
     }
     exec->prefix_fail_alloc = (uint8_t)fault_stage;
     return 1;
+}
+
+/* Cold fixture: verify the pure hook filter without changing a live owner,
+ * then read the initialized seed before Probe can classify unseen code. */
+int
+_PyJitPrefix_TestAdmission(PyCodeObject *code, int *state, int *may_enter)
+{
+    _PyIRWord words[3] = {0};
+    _PyCodeExec local = {.words = words, .nwords = 3};
+    const int admitted[] = {1, 1, 0, 1, 0, 0, 0};
+    int supported = 0;
+#if defined(__linux__) && defined(__x86_64__) && SIZEOF_VOID_P == 8 \
+    && !defined(Py_GIL_DISABLED) && !defined(Py_STATS)
+    supported = 1;
+#endif
+    for (int low_state = 0; low_state < 128; low_state++) {
+        for (int seen = 0; seen <= 128; seen += 128) {
+            local.prefix_state = (uint8_t)(low_state | seen);
+            int expected = (supported && low_state < (int)Py_ARRAY_LENGTH(admitted)
+                            && admitted[low_state]);
+            if (_PyJitPrefix_MayEnter(&local, words + 1) != expected ||
+                _PyJitPrefix_MayEnter(&local, words) ||
+                _PyJitPrefix_MayEnter(&local, words + 2))
+            {
+                PyErr_SetString(PyExc_AssertionError, "prefix admission truth table");
+                return -1;
+            }
+        }
+    }
+    if (_PyJitPrefix_MayEnter(NULL, words + 1) ||
+        _PyJitPrefix_MayEnter(&_PyIR_InitCleanupExec, _PyIR_InitCleanup.words + 1))
+    {
+        PyErr_SetString(PyExc_AssertionError, "prefix admission sentinel");
+        return -1;
+    }
+    _PyCodeExec *exec = _PyCode_GetExec(code);
+    if (exec == NULL) {
+        return -1;
+    }
+    *state = exec->prefix_state & ~_PY_JIT_PREFIX_SUCCESS_SEEN;
+    /* Even an unexecuted, empty code object may have an executing copy. */
+    const _PyIRWord *entry = exec->nwords ? exec->words + 1 : exec->words;
+    *may_enter = _PyJitPrefix_MayEnter(exec, entry);
+    return 0;
 }

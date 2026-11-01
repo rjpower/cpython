@@ -100,19 +100,33 @@ class CoroutineSpanTests(unittest.TestCase):
         gc.collect()
         self.assertTrue(capi.gc_span_owned(coro))
 
-    def test_c_api_constructor(self):
-        async def noarg():
-            await Pause()
-            return 42
+    def test_c_api_call_constructor(self):
+        payload = Payload()
+        reference = weakref.ref(payload)
 
-        coro = capi.gc_span_coro_from_code(noarg.__code__, globals())
+        async def noarg(value=payload):
+            await Pause()
+            return value
+
+        coro = capi.gc_span_coro_from_function(noarg)
         self.addCleanup(coro.close)
         self.assertTrue(capi.gc_span_owned(coro))
+        del payload, noarg
+        support.gc_collect()
+        self.assertIsNotNone(reference())
         self.assertEqual(coro.send(None), 'pause')
         gc.collect()
         with self.assertRaises(StopIteration) as stopped:
             coro.send(None)
-        self.assertEqual(stopped.exception.value, 42)
+        self.assertIs(stopped.exception.value, reference())
+
+        async def required(value):
+            return value
+
+        with self.assertRaises(TypeError):
+            capi.gc_span_coro_from_function(required)
+        with self.assertRaises(TypeError):
+            capi.gc_span_coro_from_function(lambda: None)
 
     def test_interior_lookup_and_population(self):
         coro = self.coro()

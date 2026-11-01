@@ -80,3 +80,37 @@ concrete attribution question. The user's 15:14:44 UTC GC decision deadline is
 binding; the old adoption deadline is not extended. Main shutdown/fork and full
 stress coverage remain required later; the present source review cannot credit
 their native behavior. No performance result exists for this candidate.
+
+## First native failure and supported C-call correction
+
+The original source `7f982b3ecb6` and its four-row feedback remain frozen.
+Its fresh debug build passed, then the selected module aborted in
+`test_c_api_constructor`; release rows never ran. The failure was the legacy
+`gen_new_with_qualname` assertion `frame->frame_obj == f`. A newly constructed
+`PyFrame_New` frame has a NULL back pointer, which `_PyFrame_Copy` copies.
+The same contradictory path exists in pinned upstream `321925c92c9`.
+
+The pinned [coroutine C API documentation](../../../Doc/c-api/coro.rst)
+and [generator documentation](../../../Doc/c-api/gen.rst) explicitly say
+these frame-taking constructors have not been used since 3.10 and cannot be
+given a proper frame. They were deprecated in 3.16 for removal in 3.18.
+This storage slice does not repair that unsupported legacy transfer protocol,
+change its assertions or claim native coverage of `PyCoro_New`.
+
+The successor removes the invalid new helper. Its replacement,
+`gc_span_coro_from_function`, calls the supplied native async function through
+the supported `PyObject_CallNoArgs` API, with an explicit root and ordinary
+error propagation. This preserves real defaults rather than synthesizing a
+function from a code object. The renamed `test_c_api_call_constructor` keeps
+admission, suspension, identity-preserving completion and default-payload
+lifetime checks, and adds missing-argument and non-async rejection checks.
+All other methods, child strings and production span code remain unchanged.
+This establishes one supported construction path entered from C; it does not
+establish two independent usable constructor protocols.
+
+Successor native feedback requires fresh debug and release build directories,
+new source/helper bindings and a new finite root activation. Original products,
+failed logs, case selection and cleanup receipts remain untouched. The actual
+v1 manifest selected all 20 new cases plus six existing root/lifecycle controls;
+the release recipe used the default GCC O3 policy, not an explicit CFLAGS
+override. Host source checks do not prove the corrected native behavior.

@@ -3787,24 +3787,24 @@ gc_span_invalid_test(PyObject *self, PyObject *args)
 }
 
 static PyObject *
-gc_span_coro_from_code(PyObject *self, PyObject *args)
+gc_span_coro_from_function(PyObject *self, PyObject *args)
 {
-    PyCodeObject *code;
-    PyObject *globals;
-    if (!PyArg_ParseTuple(args, "O!O!", &PyCode_Type, &code,
-                          &PyDict_Type, &globals))
+    PyObject *function;
+    if (!PyArg_ParseTuple(args, "O!:gc_span_coro_from_function",
+                          &PyFunction_Type, &function))
     {
         return NULL;
     }
-    PyThreadState *ts = _PyThreadState_GET();
-    PyFrameObject *frame = PyFrame_New(ts, code, globals, NULL);
-    if (frame == NULL) {
+    if (!(((PyCodeObject *)PyFunction_GET_CODE(function))->co_flags
+          & CO_COROUTINE)) {
+        PyErr_SetString(PyExc_TypeError, "expected an async function");
         return NULL;
     }
+    PyThreadState *ts = _PyThreadState_GET();
     _PyValueRoot root;
     _PyThreadState_PushValueRoot(ts, &root);
-    root.object = (PyObject *)frame;
-    PyObject *result = PyCoro_New(frame, NULL, NULL);
+    root.object = function;
+    PyObject *result = PyObject_CallNoArgs(function);
     _PyThreadState_PopValueRoot(ts, &root);
     return result;
 }
@@ -5509,7 +5509,7 @@ static PyMethodDef module_functions[] = {
     {"gc_span_quarantine_test", _PyCFunction_CAST(gc_span_quarantine_test), METH_O},
     {"gc_span_address_state", _PyCFunction_CAST(gc_span_address_state), METH_O},
     {"gc_span_invalid_test", gc_span_invalid_test, METH_VARARGS},
-    {"gc_span_coro_from_code", gc_span_coro_from_code, METH_VARARGS},
+    {"gc_span_coro_from_function", gc_span_coro_from_function, METH_VARARGS},
     {"gc_span_with_allocator", gc_span_with_allocator, METH_VARARGS},
     {"gc_collect_with_signal", _PyCFunction_CAST(gc_collect_with_signal), METH_O},
     {"gc_frames_off_chain", gc_frames_off_chain, METH_VARARGS},

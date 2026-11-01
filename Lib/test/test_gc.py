@@ -4196,6 +4196,66 @@ gc.collect()
                             + "\nfinally:\n"
                             + "    gc.collect()\n", **env)
 
+    def test_object_map_inventory_matches_allocator(self):
+        self.run_code("""
+            # Mix initialized headers, partial/full pages and both object tags.
+            held = [types.CellType(i) for i in range(2048)]
+            held += [(i,) for i in range(2048)]
+            held += [bytes(1000 + i) for i in range(16)]
+            for generation in (0, 2):
+                gc.collect(generation)
+                state = capi.gc_object_map_inventory(held[0])
+                assert state['matches'] == 1, state
+                assert state['reference'] == state['candidate'] > 0, state
+                assert state['known'] == 1 and state['pages'] > 0, state
+                assert state['published'] == state['free_cleared'] == 1, state
+                assert state['raw_clear'] == 1, state
+                assert state['same_page_keeper'] == 1, state
+                assert state['freed_in_reference'] == 0, state
+        """)
+
+    def test_object_map_inventory_rejects_missing_and_stale_starts(self):
+        for fault in (1, 2, 3):
+            with self.subTest(fault=fault):
+                self.run_code(f"fault = {fault}\n" + """
+known = types.CellType('kept')
+state = capi.gc_object_map_inventory(known, fault)
+assert state['matches'] == 0, state
+assert state['known'] == 1, state
+assert state['published'] == state['free_cleared'] == state['raw_clear'] == 1, state
+assert state['freed_in_reference'] == 0, state
+assert state['same_page_keeper'] == 1, state
+assert capi.gc_object_map_inventory(known)['matches'] == 1
+assert known.cell_contents == 'kept'
+""")
+
+    def test_object_map_inventory_huge_singleton(self):
+        self.run_code("""
+            # This initialized object spans a 32 MiB map-chunk boundary.
+            huge = bytes(40 << 20)
+            state = capi.gc_object_map_inventory(huge)
+            assert state['matches'] == 1 and state['known'] == 1, state
+            assert state['known_singleton'] == 1, state
+            assert state['known_chunks'] >= 2, state
+            assert len(huge) == 40 << 20
+            assert huge[0] == huge[-1] == 0
+        """)
+
+    def test_object_map_inventory_abandoned_thread(self):
+        self.run_code("""
+            import threading
+            held = []
+            def allocate():
+                held.append(bytes(4097))
+            thread = threading.Thread(target=allocate)
+            thread.start()
+            thread.join()
+            state = capi.gc_object_map_inventory(held[0])
+            assert state['matches'] == 1 and state['known'] == 1, state
+            assert state['known_abandoned'] == 1, state
+            assert len(held[0]) == 4097
+        """)
+
     def test_data_and_survivor_promotion(self):
         self.run_code("""
             cell = types.CellType((12345, "payload"))

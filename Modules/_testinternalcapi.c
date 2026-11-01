@@ -3658,6 +3658,21 @@ gc_verify_forget_last_record(PyObject *self, PyObject *Py_UNUSED(args))
 }
 
 static PyObject *
+gc_object_map_inventory(PyObject *self, PyObject *args)
+{
+    PyObject *known;
+    int fault = 0;
+    if (!PyArg_ParseTuple(args, "O|i:gc_object_map_inventory", &known, &fault)) {
+        return NULL;
+    }
+    if (fault < 0 || fault > 3) {
+        PyErr_SetString(PyExc_ValueError, "expected an inventory fault from 0 to 3");
+        return NULL;
+    }
+    return _PyGC_TestObjectMapInventory(known, fault);
+}
+
+static PyObject *
 gc_fail_trace_alloc(PyObject *self, PyObject *args)
 {
     int stage;
@@ -5219,6 +5234,7 @@ static PyMethodDef module_functions[] = {
     {"gc_verify_mode", gc_verify_mode, METH_NOARGS},
     {"gc_verify_state", gc_verify_state, METH_NOARGS},
     {"gc_verify_forget_last_record", gc_verify_forget_last_record, METH_NOARGS},
+    {"gc_object_map_inventory", gc_object_map_inventory, METH_VARARGS},
     {"gc_fail_trace_alloc", gc_fail_trace_alloc, METH_VARARGS},
     {"gc_live_roots_of", _PyCFunction_CAST(gc_live_roots_of), METH_O},
     {"gc_byteswriter_roots", gc_byteswriter_roots, METH_VARARGS},

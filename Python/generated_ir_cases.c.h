@@ -12041,7 +12041,7 @@
                 _PyInterpreterFrame *dying = frame;
                 int generator_return = dying->owner == FRAME_OWNED_BY_GENERATOR;
                 frame = tstate->current_frame = dying->previous;
-                _PyEval_FrameClearAndPop(tstate, dying);
+                _PyEval_FrameClearAndPopCompleted(tstate, dying);
                 slots = _PyFrame_Slots(frame);
                 assert(_PyValue_IsHome(temp));
                 if (generator_return) {
@@ -16674,7 +16674,7 @@
                 _PyInterpreterFrame *dying = frame;
                 int generator_return = dying->owner == FRAME_OWNED_BY_GENERATOR;
                 frame = tstate->current_frame = dying->previous;
-                _PyEval_FrameClearAndPop(tstate, dying);
+                _PyEval_FrameClearAndPopCompleted(tstate, dying);
                 slots = _PyFrame_Slots(frame);
                 assert(_PyValue_IsHome(temp));
                 if (generator_return) {

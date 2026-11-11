@@ -2951,7 +2951,7 @@ clear_thread_frame(PyThreadState *tstate, _PyInterpreterFrame * frame)
 }
 
 static void
-clear_gen_frame(PyThreadState *tstate, _PyInterpreterFrame * frame)
+clear_gen_frame(PyThreadState *tstate, _PyInterpreterFrame * frame, bool completed)
 {
     assert(frame->owner == FRAME_OWNED_BY_GENERATOR);
     PyGenObject *gen = _PyGen_GetGeneratorFromFrame(frame);
@@ -2962,7 +2962,12 @@ clear_gen_frame(PyThreadState *tstate, _PyInterpreterFrame * frame)
     frame->previous = NULL;
     Py_BEGIN_CRITICAL_SECTION(gen);
     assert(frame->frame_obj == NULL || frame->frame_obj->f_frame == frame);
-    _PyFrame_ClearExceptCode(frame);
+    if (completed) {
+        _PyFrame_ClearCompletedExceptCode(frame);
+    }
+    else {
+        _PyFrame_ClearExceptCode(frame);
+    }
     Py_END_CRITICAL_SECTION();
     _PyErr_ClearExcState(&gen->gi_exc_state);
     // gh-143939: There must not be any escaping calls between setting
@@ -3099,8 +3104,9 @@ _PyEval_CompleteGeneratorReturn(PyThreadState *tstate,
                               exit, value, _PY_IR_FOR_ITER, true);
 }
 
-void
-_PyEval_FrameClearAndPop(PyThreadState *tstate, _PyInterpreterFrame * frame)
+static void
+frame_clear_and_pop(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                    bool completed)
 {
     // By this point, tstate->current_frame is already set to the parent frame.
     _PyThreadState_UpdateLastProfiledFrame(tstate, frame, tstate->current_frame);
@@ -3109,8 +3115,21 @@ _PyEval_FrameClearAndPop(PyThreadState *tstate, _PyInterpreterFrame * frame)
         clear_thread_frame(tstate, frame);
     }
     else {
-        clear_gen_frame(tstate, frame);
+        clear_gen_frame(tstate, frame, completed);
     }
+}
+
+void
+_PyEval_FrameClearAndPop(PyThreadState *tstate, _PyInterpreterFrame *frame)
+{
+    frame_clear_and_pop(tstate, frame, false);
+}
+
+void
+_PyEval_FrameClearAndPopCompleted(PyThreadState *tstate, _PyInterpreterFrame *frame)
+{
+    _PyFrame_AssertTemporariesClear(frame);
+    frame_clear_and_pop(tstate, frame, true);
 }
 
 /* code is independently pinned through preparation and binding. Consumes

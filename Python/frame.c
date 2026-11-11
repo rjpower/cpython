@@ -200,8 +200,8 @@ _PyFrame_ClearLocals(_PyInterpreterFrame *frame)
     clear_slots(frame, _PyFrame_NumSlots(frame));
 }
 
-void
-_PyFrame_ClearExceptCode(_PyInterpreterFrame *frame)
+static void
+frame_clear_except_code(_PyInterpreterFrame *frame, bool completed)
 {
     /* It is the responsibility of the owning generator/coroutine
      * to have cleared the enclosing generator, if any. */
@@ -221,9 +221,9 @@ _PyFrame_ClearExceptCode(_PyInterpreterFrame *frame)
         }
         Py_DECREF(f);
     }
-    if (frame->owner == FRAME_OWNED_BY_THREAD) {
-        // A frame on the frame stack ends with its temporaries NULL: a
-        // return leaves them so, and so does the unwinding of an exception.
+    if (completed || frame->owner == FRAME_OWNED_BY_THREAD) {
+        // Normal return proves scratch empty for every owner; thread-owned
+        // frames also retain this guarantee on exception unwind.
         _PyFrame_AssertTemporariesClear(frame);
         clear_slots(frame, _PyFrame_GetCode(frame)->co_nlocalsplus);
     }
@@ -231,6 +231,19 @@ _PyFrame_ClearExceptCode(_PyInterpreterFrame *frame)
         _PyFrame_ClearLocals(frame);
     }
     PyValue_CLEAR(frame->f_funcobj);
+}
+
+void
+_PyFrame_ClearExceptCode(_PyInterpreterFrame *frame)
+{
+    frame_clear_except_code(frame, false);
+}
+
+void
+_PyFrame_ClearCompletedExceptCode(_PyInterpreterFrame *frame)
+{
+    _PyFrame_AssertTemporariesClear(frame);
+    frame_clear_except_code(frame, true);
 }
 
 /* Unstable API functions */

@@ -438,6 +438,10 @@ PyAPI_FUNC(void) _PyValue_CheckFrame(_PyInterpreterFrame *frame);
  PyAPI_FUNC(void)
 _PyFrame_ClearExceptCode(_PyInterpreterFrame * frame);
 
+// Requires a normal-completion proof that all scratch homes are empty.
+PyAPI_FUNC(void)
+_PyFrame_ClearCompletedExceptCode(_PyInterpreterFrame *frame);
+
 int
 _PyFrame_Traverse(_PyInterpreterFrame *frame, visitproc visit, void *arg);
 

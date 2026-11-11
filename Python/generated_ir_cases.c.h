@@ -9750,9 +9750,9 @@
                 next = PyValue_XDUP(PyList_GET_VALUE(list_o, PyValue_UntagIndex(null_or_index)));
                 null_or_index = PyValue_IncrementTaggedIndexNoOverflow(null_or_index);
             }
-            IR_PUBLISH_TEMP(window[1], null_or_index);
-            IR_PUBLISH_TEMP(window[2], next);
-            IR_MOVE_TO_DST_OR_DISCARD(IR_A(ir_word), window[2]);
+            IR_PUBLISH_CANONICAL_TEMP(window[1], null_or_index);
+            assert(IR_IS_LOCAL(IR_A(ir_word)) || IR_A(ir_word) == IR_NO_DST || &IR_SLOT(IR_A(ir_word)) == &window[2]);
+            IR_STORE_CANONICAL_DST(IR_A(ir_word), next);
             if (!PyValue_IsNull(ir_displaced) &&
                 finish_displaced_local(tstate, frame, next_instr, NULL, ir_displaced) < 0) {
                 next_instr = frame->instr_ptr + 1;
@@ -9897,9 +9897,9 @@
                 next = PyValue_XDUP(PyTuple_GET_VALUE(tuple_o, i));
                 null_or_index = PyValue_IncrementTaggedIndexNoOverflow(null_or_index);
             }
-            IR_PUBLISH_TEMP(window[1], null_or_index);
-            IR_PUBLISH_TEMP(window[2], next);
-            IR_MOVE_TO_DST_OR_DISCARD(IR_A(ir_word), window[2]);
+            IR_PUBLISH_CANONICAL_TEMP(window[1], null_or_index);
+            assert(IR_IS_LOCAL(IR_A(ir_word)) || IR_A(ir_word) == IR_NO_DST || &IR_SLOT(IR_A(ir_word)) == &window[2]);
+            IR_STORE_CANONICAL_DST(IR_A(ir_word), next);
             if (!PyValue_IsNull(ir_displaced) &&
                 finish_displaced_local(tstate, frame, next_instr, NULL, ir_displaced) < 0) {
                 next_instr = frame->instr_ptr + 1;

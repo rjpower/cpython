@@ -984,6 +984,17 @@ _PyObject_InlineValues(PyObject *obj)
     return (PyDictValues *)((char *)obj + tp->tp_basicsize);
 }
 
+/* The caller must first match the exact nonzero type version that nominated
+ * this displacement. No callback may intervene before using the address. */
+static inline PyDictValues *
+_PyObject_InlineValuesAtOffset(PyObject *obj, uint32_t values_offset)
+{
+    assert(values_offset > 0);
+    assert(values_offset == Py_TYPE(obj)->tp_basicsize);
+    assert(Py_TYPE(obj)->tp_flags & Py_TPFLAGS_INLINE_VALUES);
+    return (PyDictValues *)((char *)obj + values_offset);
+}
+
 extern PyObject ** _PyObject_ComputedDictPointer(PyObject *);
 extern int _PyObject_IsInstanceDictEmpty(PyObject *);
 

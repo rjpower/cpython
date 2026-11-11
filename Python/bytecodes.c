@@ -2653,11 +2653,12 @@ dummy_func(
             }
         }
 
-        op(_CHECK_MANAGED_OBJECT_HAS_VALUES, (owner -- owner)) {
+        op(_CHECK_MANAGED_OBJECT_HAS_VALUES, (values_offset/0, owner -- owner)) {
             PyObject *owner_o = PyValue_AsKnownObjectBorrow(owner);
             assert(Py_TYPE(owner_o)->tp_dictoffset < 0);
             assert(Py_TYPE(owner_o)->tp_flags & Py_TPFLAGS_INLINE_VALUES);
-            EXIT_IF(!FT_ATOMIC_LOAD_UINT8(_PyObject_InlineValues(owner_o)->valid));
+            EXIT_IF(!FT_ATOMIC_LOAD_UINT8(
+                _PyObject_InlineValuesAtOffset(owner_o, values_offset)->valid));
         }
 
         op(_LOAD_ATTR_INSTANCE_VALUE, (offset/1, owner -- attr)) {
@@ -2685,8 +2686,14 @@ dummy_func(
          * win.  The shape fields take no inline cache units.  Shapes exist
          * only in builds with the GIL, so the stores take no object lock and
          * need not check for a dict: an instance with a dict has no shape. */
-        op(_GUARD_SHAPE, (shape/0, owner -- owner)) {
-            EXIT_IF(_PyObject_Shape(PyValue_AsKnownObjectBorrow(owner)) != shape);
+        op(_GUARD_SHAPE, (values_offset/0, shape/0, owner -- owner)) {
+#ifdef Py_SHAPES
+            PyDictValues *values = _PyObject_InlineValuesAtOffset(
+                PyValue_AsKnownObjectBorrow(owner), values_offset);
+            EXIT_IF(values->shape != shape);
+#else
+            EXIT_IF(_Py_SHAPE_NONE != shape);
+#endif
         }
 
         op(_LOAD_ATTR_SHAPE, (offset/1, owner -- attr)) {
@@ -2905,19 +2912,20 @@ dummy_func(
             _SAVE_RETURN_SLOT +
             _PUSH_FRAME;
 
-        op(_GUARD_DORV_NO_DICT, (owner -- owner)) {
+        op(_GUARD_DORV_NO_DICT, (values_offset/0, owner -- owner)) {
             PyObject *owner_o = PyValue_AsKnownObjectBorrow(owner);
 
             assert(Py_TYPE(owner_o)->tp_dictoffset < 0);
             assert(Py_TYPE(owner_o)->tp_flags & Py_TPFLAGS_INLINE_VALUES);
             if (_PyObject_GetManagedDict(owner_o) ||
-                    !FT_ATOMIC_LOAD_UINT8(_PyObject_InlineValues(owner_o)->valid)) {
+                    !FT_ATOMIC_LOAD_UINT8(
+                        _PyObject_InlineValuesAtOffset(owner_o, values_offset)->valid)) {
                 UNLOCK_OBJECT(owner_o);
                 EXIT_IF(true);
             }
         }
 
-        inline_ok op(_STORE_ATTR_INSTANCE_VALUE, (offset/1, value, owner --)) {
+        inline_ok op(_STORE_ATTR_INSTANCE_VALUE, (values_offset/0, offset/1, value, owner --)) {
             PyObject *owner_o = PyValue_AsKnownObjectBorrow(owner);
 
             assert(_PyObject_GetManagedDict(owner_o) == NULL);
@@ -2928,7 +2936,7 @@ dummy_func(
              * transition is missing goes to STORE_ATTR, which creates it, so
              * that the instance keeps a shape. */
             if (PyValue_IsNull(old_value)) {
-                PyDictValues *values = _PyObject_InlineValues(owner_o);
+                PyDictValues *values = _PyObject_InlineValuesAtOffset(owner_o, values_offset);
                 if (_PyShape_TransitionMissing(Py_TYPE(owner_o), values->shape,
                                                value_ptr - values->values)) {
                     UNLOCK_OBJECT(owner_o);
@@ -2939,7 +2947,7 @@ dummy_func(
             STAT_INC(STORE_ATTR, hit);
             *value_ptr = TAKE(value);
             if (PyValue_IsNull(old_value)) {
-                PyDictValues *values = _PyObject_InlineValues(owner_o);
+                PyDictValues *values = _PyObject_InlineValuesAtOffset(owner_o, values_offset);
                 Py_ssize_t index = value_ptr - values->values;
                 _PyDictValues_AddToInsertionOrder(values, index);
 #ifdef Py_SHAPES
@@ -2982,12 +2990,12 @@ dummy_func(
             _GUARD_SHAPE +
             _STORE_ATTR_SHAPE;
 
-        inline_ok op(_STORE_ATTR_SHAPE_ADD, (shape_to/0, offset/1, value, owner --)) {
+        inline_ok op(_STORE_ATTR_SHAPE_ADD, (values_offset/0, shape_to/0, offset/1, value, owner --)) {
             PyObject *owner_o = PyValue_AsKnownObjectBorrow(owner);
             PyValue *value_ptr = (PyValue *)((char *)owner_o + offset);
             assert(PyValue_IsNull(*value_ptr));
             *value_ptr = TAKE(value);
-            PyDictValues *values = _PyObject_InlineValues(owner_o);
+            PyDictValues *values = _PyObject_InlineValuesAtOffset(owner_o, values_offset);
             _PyDictValues_AddToInsertionOrder(values, value_ptr - values->values);
             _PyDictValues_SetShape(values, (uint8_t)shape_to);
             STAT_INC(STORE_ATTR, hit);

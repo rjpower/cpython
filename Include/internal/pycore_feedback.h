@@ -127,7 +127,7 @@ typedef struct {
         uint32_t hint;
         uint32_t dictoffset;
     };
-    uint32_t _pad;
+    uint32_t values_offset;         // inline values; guarded by type_version
     union {                         // non-owning; valid while the versions match
         PyObject *descr;
         PyObject *fget;
@@ -192,7 +192,11 @@ static_assert(sizeof(_PyFbCall) == sizeof(_PyFbHeader) + 16,
 typedef struct {
     union {
         const void *descr;
-        uint32_t shape_to;
+        // Inline-values handlers retain scalar layout/transition witnesses.
+        struct {
+            uint32_t shape_to;
+            uint32_t values_offset;
+        };
     };
     _PyValueGuarded class_value;
 } _PyFbPayload;

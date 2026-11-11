@@ -2529,6 +2529,119 @@ class TestSpecializer(TestBase):
 
 
 @cpython_only
+class TestInlineValuesLayout(TestBase):
+    @requires_specialization
+    def test_receiver_layout_and_mutation(self):
+        def load(obj):
+            return obj.x
+
+        def store(obj, value):
+            obj.x = value
+
+        def method(obj):
+            return obj.method()
+
+        def class_value(obj):
+            return obj.marker
+
+        classes = [type(f"Layout{n}", (), {
+            "__slots__": tuple(f"slot{i}" for i in range(n)) + ("__dict__",),
+            "marker": n,
+            "method": lambda self: self.marker,
+        }) for n in (0, 1, 9)]
+        self.assertEqual(len({cls.__basicsize__ for cls in classes}), 3)
+        for cls in classes:
+            with self.subTest(cls=cls):
+                obj = cls()
+                obj.x = 1
+                self.assertTrue(_testinternalcapi.has_inline_values(obj))
+                for _ in range(_testinternalcapi.SPECIALIZATION_COOLDOWN):
+                    store(obj, 2)
+                    self.assertEqual(load(obj), 2)
+                    self.assertEqual(method(obj), cls.marker)
+                    self.assertEqual(class_value(obj), cls.marker)
+                self.assert_specialized(load, LOAD_ATTR_INSTANCE)
+                self.assert_specialized(store, STORE_ATTR_INSTANCE)
+                self.assert_specialized(method, "LOAD_ATTR_METHOD_WITH_VALUES")
+                self.assert_specialized(class_value, "LOAD_ATTR_NONDESCRIPTOR_WITH_VALUES")
+
+                cls.marker = -1
+                cls.method = lambda self: -2
+                self.assertEqual(class_value(obj), -1)
+                self.assertEqual(method(obj), -2)
+                obj.method = lambda: -3
+                self.assertEqual(method(obj), -3)
+                obj.__dict__ = {"x": 4, "marker": 5}
+                self.assertEqual(load(obj), 4)
+                self.assertEqual(class_value(obj), 5)
+                store(obj, 6)
+                self.assertEqual(load(obj), 6)
+                cls.x = property(lambda self: 7)
+                self.assertEqual(load(obj), 7)
+
+    @requires_specialization
+    def test_class_and_base_reassignment(self):
+        class Left:
+            def method(self):
+                return "left"
+
+        class Right:
+            def method(self):
+                return "right"
+
+        class Child(Left):
+            pass
+
+        def method(obj):
+            return obj.method()
+
+        def load(obj):
+            return obj.x
+
+        obj = Left()
+        obj.x = 42
+        for _ in range(_testinternalcapi.SPECIALIZATION_THRESHOLD):
+            self.assertEqual(method(obj), "left")
+            self.assertEqual(load(obj), 42)
+        self.assert_specialized(method, "LOAD_ATTR_METHOD_WITH_VALUES")
+        self.assert_specialized(load, LOAD_ATTR_INSTANCE)
+        obj.__class__ = Right
+        self.assertEqual(method(obj), "right")
+        self.assertEqual(load(obj), 42)
+
+        child = Child()
+        for _ in range(_testinternalcapi.SPECIALIZATION_COOLDOWN):
+            self.assertEqual(method(child), "left")
+        self.assert_specialized(method, "LOAD_ATTR_METHOD_WITH_VALUES")
+        Child.__bases__ = (Right,)
+        self.assertEqual(method(child), "right")
+
+    @unittest.skipUnless(Py_SHAPES, "requires shapes")
+    @requires_specialization
+    def test_shape_add_with_different_layouts(self):
+        def store(obj, value):
+            obj.x = value
+
+        def load(obj):
+            return obj.x
+
+        for n in (0, 8):
+            cls = type(f"Layout{n}", (), {
+                "__slots__": tuple(f"slot{i}" for i in range(n)) + ("__dict__",),
+            })
+            for value in range(_testinternalcapi.SPECIALIZATION_COOLDOWN):
+                obj = cls()
+                store(obj, value)
+                self.assertEqual(load(obj), value)
+            self.assert_specialized(store, "STORE_ATTR_SHAPE_ADD")
+            self.assert_specialized(load, "LOAD_ATTR_SHAPE")
+            del obj.x
+            store(obj, -1)
+            self.assertEqual(load(obj), -1)
+            self.assertEqual(list(obj.__dict__), ["x"])
+
+
+@cpython_only
 class TestFeedback(TestBase):
     """The typed feedback entries of Include/internal/pycore_feedback.h."""
 

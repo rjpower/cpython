@@ -669,6 +669,7 @@ OBJECT_READERS = {
     "PyTuple_GET_VALUE", "PyUnicode_1BYTE_DATA", "PyUnicode_GET_LENGTH",
     "PyUnicode_IS_COMPACT_ASCII", "PyUnicode_READ_CHAR", "_PyList_ITEMS",
     "_PyLong_IsZero", "_PyObject_GetManagedDict", "_PyObject_InlineValues",
+    "_PyObject_InlineValuesAtOffset",
     "_PyObject_Shape",
     # They take the index of a value slot, an address inside the object
     # less the start of its values
@@ -4350,7 +4351,8 @@ def canonical_output_sources(inst: Instruction, fmt: IRFormat) -> frozenset[str]
     readonly_calls = {
         "assert", "STAT_INC", "EXIT_IF", "Py_TYPE", "PyValue_AsKnownObjectBorrow",
         "PyValue_IsObject", "_PyValueGuarded_Load", "_PyType_HasFeature",
-        "_PyObject_InlineValues", "FT_ATOMIC_LOAD_UINT_RELAXED",
+        "_PyObject_InlineValues", "_PyObject_InlineValuesAtOffset",
+        "FT_ATOMIC_LOAD_UINT_RELAXED",
         "FT_ATOMIC_LOAD_UINT8", "FT_ATOMIC_LOAD_PTR_ACQUIRE",
     }
     roots = {"PyValue_DUP", "TAKE", marker}

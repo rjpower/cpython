@@ -678,6 +678,7 @@ NON_ESCAPING_FUNCTIONS = (
     "_PyObject_GC_TRACK",
     "_PyObject_GetManagedDict",
     "_PyObject_InlineValues",
+    "_PyObject_InlineValuesAtOffset",
     "_PyObject_IsUniquelyReferenced",
     "_PyObject_Shape",
     "_PyObject_ManagedDictPointer",

@@ -397,6 +397,20 @@ fb_row_of(_PyFbHeader *h, int opcode)
             row.type_version = ((_PyFbAttr *)h)->type_version;
             row.aux = ((_PyFbAttr *)h)->dict_version;
             row.index = ((_PyFbAttr *)h)->index;
+            switch (opcode) {
+                case LOAD_ATTR_INSTANCE_VALUE:
+                case LOAD_ATTR_SHAPE:
+                case LOAD_ATTR_SHAPE_LOCAL_TEMP:
+                case STORE_ATTR_INSTANCE_VALUE:
+                case STORE_ATTR_SHAPE:
+                case STORE_ATTR_SHAPE_ADD:
+                case LOAD_ATTR_METHOD_WITH_VALUES:
+                case LOAD_ATTR_NONDESCRIPTOR_WITH_VALUES:
+                    row.payload.values_offset = ((_PyFbAttr *)h)->values_offset;
+                    break;
+                default:
+                    break;
+            }
             /* A historical observation copies metadata, never a live borrow.
              * The recorded handler identifies the active payload member. */
             switch (opcode) {
@@ -968,6 +982,18 @@ specialize_shape_access(PyObject *owner, _PyInstr *instr, _PyFbAttr *fb,
 #endif
 
 static int
+cache_inline_values_offset(_PyFbAttr *fb, PyTypeObject *type, int base_op)
+{
+    Py_ssize_t offset = type->tp_basicsize;
+    if (offset <= 0 || (uint64_t)offset > UINT32_MAX) {
+        SPECIALIZATION_FAIL(base_op, SPEC_FAIL_OUT_OF_RANGE);
+        return 0;
+    }
+    fb->values_offset = (uint32_t)offset;
+    return 1;
+}
+
+static int
 specialize_dict_access_inline(
     PyObject *owner, _PyInstr *instr, PyTypeObject *type,
     PyObject *name, unsigned int tp_version,
@@ -988,8 +1014,16 @@ specialize_dict_access_inline(
     // they may be invalidated concurrently. The instruction rechecks them.
     assert(_PyObject_GetManagedDict(owner) != NULL ||
            _PyObject_InlineValues(owner)->valid);
-    char *value_addr = (char *)&_PyObject_InlineValues(owner)->values[index];
-    fb->offset = (uint32_t)(value_addr - (char *)owner);
+    if (!cache_inline_values_offset(fb, type, base_op)) {
+        return 0;
+    }
+    uint64_t offset = (uint64_t)fb->values_offset +
+        offsetof(PyDictValues, values) + (uint64_t)index * sizeof(PyValue);
+    if (offset > UINT32_MAX) {
+        SPECIALIZATION_FAIL(base_op, SPEC_FAIL_OUT_OF_RANGE);
+        return 0;
+    }
+    fb->offset = (uint32_t)offset;
     fb->type_version = tp_version;
 #ifdef Py_SHAPES
     int shape_op = specialize_shape_access(owner, instr, fb, type, tp_version,
@@ -1703,6 +1737,9 @@ specialize_attr_loadclassattr(PyObject *owner, _PyInstr *instr,
     int opcode;
     unsigned long tp_flags = PyType_GetFlags(owner_cls);
     if (tp_flags & Py_TPFLAGS_INLINE_VALUES) {
+        if (!cache_inline_values_offset(fb, owner_cls, LOAD_ATTR)) {
+            return 0;
+        }
         #ifndef Py_GIL_DISABLED
         assert(_PyDictKeys_StringLookup(
                    ((PyHeapTypeObject *)owner_cls)->ht_cached_keys, name) < 0);

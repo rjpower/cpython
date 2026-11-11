@@ -13021,10 +13021,12 @@
             }
             // _CHECK_MANAGED_OBJECT_HAS_VALUES
             {
+                uint32_t values_offset = fb->values_offset;
                 PyObject *owner_o = PyValue_AsKnownObjectBorrow(owner);
                 assert(Py_TYPE(owner_o)->tp_dictoffset < 0);
                 assert(Py_TYPE(owner_o)->tp_flags & Py_TPFLAGS_INLINE_VALUES);
-                if (!FT_ATOMIC_LOAD_UINT8(_PyObject_InlineValues(owner_o)->valid)) {
+                if (!FT_ATOMIC_LOAD_UINT8(
+                        _PyObject_InlineValuesAtOffset(owner_o, values_offset)->valid)) {
                     UPDATE_MISS_STATS(LOAD_ATTR);
                     assert(_PyOpcode_Deopt[opcode] == (LOAD_ATTR));
                     JUMP_TO_PREDICTED(LOAD_ATTR);
@@ -13252,10 +13254,12 @@
             }
             // _CHECK_MANAGED_OBJECT_HAS_VALUES
             {
+                uint32_t values_offset = fb->values_offset;
                 PyObject *owner_o = PyValue_AsKnownObjectBorrow(owner);
                 assert(Py_TYPE(owner_o)->tp_dictoffset < 0);
                 assert(Py_TYPE(owner_o)->tp_flags & Py_TPFLAGS_INLINE_VALUES);
-                if (!FT_ATOMIC_LOAD_UINT8(_PyObject_InlineValues(owner_o)->valid)) {
+                if (!FT_ATOMIC_LOAD_UINT8(
+                        _PyObject_InlineValuesAtOffset(owner_o, values_offset)->valid)) {
                     UPDATE_MISS_STATS(LOAD_ATTR);
                     assert(_PyOpcode_Deopt[opcode] == (LOAD_ATTR));
                     JUMP_TO_PREDICTED(LOAD_ATTR);
@@ -13489,10 +13493,12 @@
             }
             // _CHECK_MANAGED_OBJECT_HAS_VALUES
             {
+                uint32_t values_offset = fb->values_offset;
                 PyObject *owner_o = PyValue_AsKnownObjectBorrow(owner);
                 assert(Py_TYPE(owner_o)->tp_dictoffset < 0);
                 assert(Py_TYPE(owner_o)->tp_flags & Py_TPFLAGS_INLINE_VALUES);
-                if (!FT_ATOMIC_LOAD_UINT8(_PyObject_InlineValues(owner_o)->valid)) {
+                if (!FT_ATOMIC_LOAD_UINT8(
+                        _PyObject_InlineValuesAtOffset(owner_o, values_offset)->valid)) {
                     UPDATE_MISS_STATS(LOAD_ATTR);
                     assert(_PyOpcode_Deopt[opcode] == (LOAD_ATTR));
                     JUMP_TO_PREDICTED(LOAD_ATTR);
@@ -13668,12 +13674,23 @@
             }
             // _GUARD_SHAPE
             {
+                uint32_t values_offset = fb->values_offset;
                 uint32_t shape = fb->shape;
-                if (_PyObject_Shape(PyValue_AsKnownObjectBorrow(owner)) != shape) {
+                #ifdef Py_SHAPES
+                PyDictValues *values = _PyObject_InlineValuesAtOffset(
+                    PyValue_AsKnownObjectBorrow(owner), values_offset);
+                if (values->shape != shape) {
                     UPDATE_MISS_STATS(LOAD_ATTR);
                     assert(_PyOpcode_Deopt[opcode] == (LOAD_ATTR));
                     JUMP_TO_PREDICTED(LOAD_ATTR);
                 }
+                #else
+                if (_Py_SHAPE_NONE != shape) {
+                    UPDATE_MISS_STATS(LOAD_ATTR);
+                    assert(_PyOpcode_Deopt[opcode] == (LOAD_ATTR));
+                    JUMP_TO_PREDICTED(LOAD_ATTR);
+                }
+                #endif
             }
             // _LOAD_ATTR_SHAPE
             {
@@ -13758,12 +13775,23 @@
             }
             // _GUARD_SHAPE
             {
+                uint32_t values_offset = fb->values_offset;
                 uint32_t shape = fb->shape;
-                if (_PyObject_Shape(PyValue_AsKnownObjectBorrow(owner)) != shape) {
+                #ifdef Py_SHAPES
+                PyDictValues *values = _PyObject_InlineValuesAtOffset(
+                    PyValue_AsKnownObjectBorrow(owner), values_offset);
+                if (values->shape != shape) {
                     UPDATE_MISS_STATS(LOAD_ATTR);
                     assert(_PyOpcode_Deopt[opcode] == (LOAD_ATTR));
                     JUMP_TO_PREDICTED(LOAD_ATTR);
                 }
+                #else
+                if (_Py_SHAPE_NONE != shape) {
+                    UPDATE_MISS_STATS(LOAD_ATTR);
+                    assert(_PyOpcode_Deopt[opcode] == (LOAD_ATTR));
+                    JUMP_TO_PREDICTED(LOAD_ATTR);
+                }
+                #endif
             }
             // _LOAD_ATTR_SHAPE
             {
@@ -17341,11 +17369,13 @@
             }
             // _GUARD_DORV_NO_DICT
             {
+                uint32_t values_offset = fb->values_offset;
                 PyObject *owner_o = PyValue_AsKnownObjectBorrow(owner);
                 assert(Py_TYPE(owner_o)->tp_dictoffset < 0);
                 assert(Py_TYPE(owner_o)->tp_flags & Py_TPFLAGS_INLINE_VALUES);
                 if (_PyObject_GetManagedDict(owner_o) ||
-                    !FT_ATOMIC_LOAD_UINT8(_PyObject_InlineValues(owner_o)->valid)) {
+                    !FT_ATOMIC_LOAD_UINT8(
+                        _PyObject_InlineValuesAtOffset(owner_o, values_offset)->valid)) {
                     UNLOCK_OBJECT(owner_o);
                     if (true) {
                         UPDATE_MISS_STATS(STORE_ATTR);
@@ -17357,6 +17387,7 @@
             // _STORE_ATTR_INSTANCE_VALUE
             {
                 value = IR_VIEW(IR_B(ir_word));
+                uint32_t values_offset = fb->values_offset;
                 uint32_t offset = fb->offset;
                 PyObject *owner_o = PyValue_AsKnownObjectBorrow(owner);
                 assert(_PyObject_GetManagedDict(owner_o) == NULL);
@@ -17365,7 +17396,7 @@
                 #ifdef Py_SHAPES
 
                 if (PyValue_IsNull(old_value)) {
-                    PyDictValues *values = _PyObject_InlineValues(owner_o);
+                    PyDictValues *values = _PyObject_InlineValuesAtOffset(owner_o, values_offset);
                     if (_PyShape_TransitionMissing(Py_TYPE(owner_o), values->shape,
                             value_ptr - values->values)) {
                         UNLOCK_OBJECT(owner_o);
@@ -17381,7 +17412,7 @@
                 ir_own_B = IR_CONSUME_INPUT(IR_B(ir_word), value);
                 *value_ptr = IR_TAKE(value, ir_own_B);
                 if (PyValue_IsNull(old_value)) {
-                    PyDictValues *values = _PyObject_InlineValues(owner_o);
+                    PyDictValues *values = _PyObject_InlineValuesAtOffset(owner_o, values_offset);
                     Py_ssize_t index = value_ptr - values->values;
                     _PyDictValues_AddToInsertionOrder(values, index);
                     #ifdef Py_SHAPES
@@ -17449,12 +17480,23 @@
             }
             // _GUARD_SHAPE
             {
+                uint32_t values_offset = fb->values_offset;
                 uint32_t shape = fb->shape;
-                if (_PyObject_Shape(PyValue_AsKnownObjectBorrow(owner)) != shape) {
+                #ifdef Py_SHAPES
+                PyDictValues *values = _PyObject_InlineValuesAtOffset(
+                    PyValue_AsKnownObjectBorrow(owner), values_offset);
+                if (values->shape != shape) {
                     UPDATE_MISS_STATS(STORE_ATTR);
                     assert(_PyOpcode_Deopt[opcode] == (STORE_ATTR));
                     JUMP_TO_PREDICTED(STORE_ATTR);
                 }
+                #else
+                if (_Py_SHAPE_NONE != shape) {
+                    UPDATE_MISS_STATS(STORE_ATTR);
+                    assert(_PyOpcode_Deopt[opcode] == (STORE_ATTR));
+                    JUMP_TO_PREDICTED(STORE_ATTR);
+                }
+                #endif
             }
             // _STORE_ATTR_SHAPE
             {
@@ -17526,16 +17568,28 @@
             }
             // _GUARD_SHAPE
             {
+                uint32_t values_offset = fb->values_offset;
                 uint32_t shape = fb->shape;
-                if (_PyObject_Shape(PyValue_AsKnownObjectBorrow(owner)) != shape) {
+                #ifdef Py_SHAPES
+                PyDictValues *values = _PyObject_InlineValuesAtOffset(
+                    PyValue_AsKnownObjectBorrow(owner), values_offset);
+                if (values->shape != shape) {
                     UPDATE_MISS_STATS(STORE_ATTR);
                     assert(_PyOpcode_Deopt[opcode] == (STORE_ATTR));
                     JUMP_TO_PREDICTED(STORE_ATTR);
                 }
+                #else
+                if (_Py_SHAPE_NONE != shape) {
+                    UPDATE_MISS_STATS(STORE_ATTR);
+                    assert(_PyOpcode_Deopt[opcode] == (STORE_ATTR));
+                    JUMP_TO_PREDICTED(STORE_ATTR);
+                }
+                #endif
             }
             // _STORE_ATTR_SHAPE_ADD
             {
                 value = IR_VIEW(IR_B(ir_word));
+                uint32_t values_offset = fb->values_offset;
                 uint32_t shape_to = fb->shape_to;
                 uint32_t offset = fb->offset;
                 PyObject *owner_o = PyValue_AsKnownObjectBorrow(owner);
@@ -17543,7 +17597,7 @@
                 assert(PyValue_IsNull(*value_ptr));
                 ir_own_B = IR_CONSUME_INPUT(IR_B(ir_word), value);
                 *value_ptr = IR_TAKE(value, ir_own_B);
-                PyDictValues *values = _PyObject_InlineValues(owner_o);
+                PyDictValues *values = _PyObject_InlineValuesAtOffset(owner_o, values_offset);
                 _PyDictValues_AddToInsertionOrder(values, value_ptr - values->values);
                 _PyDictValues_SetShape(values, (uint8_t)shape_to);
                 STAT_INC(STORE_ATTR, hit);

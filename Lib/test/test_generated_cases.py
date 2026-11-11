@@ -1043,7 +1043,7 @@ class TestIRCases(unittest.TestCase):
         for name in ("RETURN_VALUE", "INSTRUMENTED_RETURN_VALUE"):
             with self.subTest(name=name):
                 handler = self.handler(output.getvalue(), name)
-                retired = handler.index("_PyEval_FrameClearAndPop(tstate, dying);")
+                retired = handler.index("_PyEval_FrameClearAndPopCompleted(tstate, dying);")
                 completed = handler.index("_PyEval_CompleteGeneratorReturn(")
                 published = handler.index("_PyFrame_SetReturnValue(frame, temp)")
                 self.assertLess(retired, completed)

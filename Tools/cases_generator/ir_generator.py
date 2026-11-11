@@ -2321,7 +2321,19 @@ class IRStack(Stack):
         lay = self.layout
         if lay.window:
             self.own_inplace(out, var)
-            out.emit(f"IR_PUBLISH_TEMP({self.window_slot(memory_offset)}, {var.name});\n")
+            if (self.final and lay.store_dst and self.observer_deferred is None
+                    and var.name == lay.canonical_result
+                    and (memory_offset - lay.base).as_int() == lay.dst_offset):
+                dst = FIELD_VARS[lay.dst]
+                out.emit(f"assert(IR_IS_LOCAL({dst}) || {dst} == IR_NO_DST || "
+                         f"&IR_SLOT({dst}) == &{self.window_slot(memory_offset)});\n")
+                expression = f"IR_STORE_CANONICAL_DST({dst}, {var.name})"
+                self.dst_stores.append(expression)
+                out.emit(f"{expression};\n")
+                return True
+            macro = ("IR_PUBLISH_CANONICAL_TEMP"
+                     if var.name in lay.canonical_outputs else "IR_PUBLISH_TEMP")
+            out.emit(f"{macro}({self.window_slot(memory_offset)}, {var.name});\n")
             return True
         if p is not None and var.ir_input == p and self.owner.get(p) == "in":
             # The input itself, back in its slot, changed: a NULL before the
@@ -4243,7 +4255,7 @@ def emit_final_outputs(inst, fmt, mode, stack: IRStack, out: CWriter) -> None:
     """The physical final publication shared by ordinary and observed paths."""
     stack.final = True
     stack.flush(out)
-    if mode == STORE_RESULT and fmt.window:
+    if mode == STORE_RESULT and fmt.window and not stack.dst_stores:
         dst = FIELD_VARS[fmt.field_of(ROLE_DST)]
         if stack.observer_deferred is not None:
             expression = (f"IR_MOVE_OBSERVED_DST({dst}, window[{fmt.dst_offset}], "
@@ -4457,6 +4469,103 @@ def canonical_body_tokens(part: Uop) -> list[str]:
         return []
     return [token.text for token in tokens
             if token.kind != "COMMENT"]
+
+
+def canonical_iteration_outputs(inst: Instruction, fmt: IRFormat) -> frozenset[str]:
+    """Prove canonical container items and structural cursors through a step.
+
+    The complete source chain establishes the exact container, successful index
+    and absence of intervening callbacks. Changed chains keep normal publication.
+    """
+    if (not fmt.window or not fmt.store_dst or fmt.dst_offset != 2
+            or fmt.field_of(ROLE_DST) != "A" or fmt.field_of(ROLE_BASE) != "B"
+            or fmt.n_inputs != 0 or fmt.borrow_mask or not fmt.forward
+            or fmt.imm != LOC_D or fmt.fb != LOC_C
+            or fmt.fb_layout != "_PyFbUnary" or fmt.unpacks):
+        return frozenset()
+    if (len(inst.parts) != 4 or not isinstance(inst.parts[0], Skip)
+            or inst.parts[0].size != 1
+            or any(not isinstance(part, Uop) for part in inst.parts[1:])):
+        return frozenset()
+    parts = inst.parts[1:]
+    inputs, outputs = external_io(inst)
+    if (tuple(item.name for item in inputs) != ("iter", "null_or_index")
+            or tuple(entry.item.name for entry in outputs)
+                != ("iter", "null_or_index", "next")
+            or tuple(entry.external for entry in outputs) != (0, 1, -1)
+            or outputs[-1].aliased):
+        return frozenset()
+    for i, part in enumerate(parts):
+        if (tuple(item.name for item in part.stack.inputs) != ("iter", "null_or_index")
+                or tuple(item.name for item in part.stack.outputs)
+                    != (("iter", "null_or_index", "next") if i == 2
+                        else ("iter", "null_or_index"))
+                or part.caches or part.aliased_outputs
+                or any(item.is_array() for item in
+                       (*part.stack.inputs, *part.stack.outputs))):
+            return frozenset()
+    list_bodies = (
+        """{
+            assert(PyValue_IsObject(iter));
+            PyObject *iter_o = PyValue_AsKnownObjectBorrow(iter);
+            EXIT_IF(Py_TYPE(iter_o) != &PyList_Type);
+            assert(PyValue_IsTaggedIndex(null_or_index));
+#ifdef Py_GIL_DISABLED
+            EXIT_IF(!_Py_IsOwnedByCurrentThread(iter_o) && !_PyObject_GC_IS_SHARED(iter_o));
+#endif
+        }""",
+        """{
+#ifdef Py_GIL_DISABLED
+#else
+            PyObject *list_o = PyValue_AsKnownObjectBorrow(iter);
+            assert(Py_TYPE(list_o) == &PyList_Type);
+            STAT_INC(FOR_ITER, hit);
+            if ((size_t)PyValue_UntagIndex(null_or_index) >= (size_t)PyList_GET_SIZE(list_o)) {
+                null_or_index = PyValue_TagIndex(-1);
+                PyValue completed = PyValue_None;
+                IR_COMPLETE_STEP(_PY_IR_FOR_ITER, completed, oparg);
+            }
+#endif
+        }""",
+        """{
+            PyObject *list_o = PyValue_AsKnownObjectBorrow(iter);
+            assert(PyList_CheckExact(list_o));
+            next = PyValue_XDUP(PyList_GET_VALUE(list_o, PyValue_UntagIndex(null_or_index)));
+            null_or_index = PyValue_IncrementTaggedIndexNoOverflow(null_or_index);
+        }""",
+    )
+    tuple_bodies = (
+        """{
+            assert(PyValue_IsObject(iter));
+            PyObject *iter_o = PyValue_AsKnownObjectBorrow(iter);
+            EXIT_IF(Py_TYPE(iter_o) != &PyTuple_Type);
+            assert(PyValue_IsTaggedIndex(null_or_index));
+        }""",
+        """{
+            PyObject *tuple_o = PyValue_AsKnownObjectBorrow(iter);
+            (void)tuple_o;
+            assert(Py_TYPE(tuple_o) == &PyTuple_Type);
+            STAT_INC(FOR_ITER, hit);
+            if ((size_t)PyValue_UntagIndex(null_or_index) >= (size_t)PyTuple_GET_SIZE(tuple_o)) {
+                null_or_index = PyValue_TagIndex(-1);
+                PyValue completed = PyValue_None;
+                IR_COMPLETE_STEP(_PY_IR_FOR_ITER, completed, oparg);
+            }
+        }""",
+        """{
+            PyObject *tuple_o = PyValue_AsKnownObjectBorrow(iter);
+            assert(Py_TYPE(tuple_o) == &PyTuple_Type);
+            uintptr_t i = PyValue_UntagIndex(null_or_index);
+            assert((size_t)i < (size_t)PyTuple_GET_SIZE(tuple_o));
+            next = PyValue_XDUP(PyTuple_GET_VALUE(tuple_o, i));
+            null_or_index = PyValue_IncrementTaggedIndexNoOverflow(null_or_index);
+        }""",
+    )
+    actual = [canonical_body_tokens(part) for part in parts]
+    for bodies in (list_bodies, tuple_bodies):
+        if actual == [[token.text for token in tokenize(body)] for body in bodies]:
+            return frozenset({"null_or_index", "next"})
+    return frozenset()
 
 
 def canonical_list_child_source(parts: list[Uop]) -> CanonicalResult | None:
@@ -4953,6 +5062,11 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
     layout = replace(layout, canonical_frame_transfer=canonical_frame_transfer_input(inst),
                      canonical_result=canonical.result if canonical else None,
                      canonical_outputs=canonical_output_sources(inst, fmt))
+    iteration_outputs = canonical_iteration_outputs(inst, fmt)
+    if iteration_outputs:
+        layout = replace(layout, dst=fmt.field_of(ROLE_DST), dst_offset=fmt.dst_offset,
+                         store_dst=mode == STORE_RESULT, canonical_result="next",
+                         canonical_outputs=iteration_outputs)
     if emitter.execution_variant is not None:
         layout = replace(layout, local_fields=emitter.execution_variant.local_fields,
                          temp_fields=emitter.execution_variant.temp_fields)

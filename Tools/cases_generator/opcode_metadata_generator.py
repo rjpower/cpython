@@ -304,21 +304,23 @@ def generate_expansion_table(analysis: Analysis, out: CWriter) -> None:
                     # Skip specializations
                     if "specializing" in part.annotations:
                         continue
+                    # Typed-feedback-only fields have no inline operand.
+                    caches = [cache for cache in part.caches if cache.size]
                     # Add the primary expansion.
                     fmt = "OPARG_SIMPLE"
                     if part.name == "_SAVE_RETURN_SLOT":
                         fmt = "OPARG_SAVE_RETURN_SLOT"
-                    elif part.caches:
-                        fmt = str(part.caches[0].size)
+                    elif caches:
+                        fmt = str(caches[0].size)
                     if "replaced" in part.annotations:
                         fmt = "OPARG_REPLACED"
                     expansions.append((part.name, fmt, offset))
-                    if len(part.caches) > 1:
+                    if len(caches) > 1:
                         # Add expansion for the second operand
                         internal_offset = 0
-                        for cache in part.caches[:-1]:
+                        for cache in caches[:-1]:
                             internal_offset += cache.size
-                        expansions.append((part.name, f"OPERAND1_{part.caches[-1].size}", offset+internal_offset))
+                        expansions.append((part.name, f"OPERAND1_{caches[-1].size}", offset+internal_offset))
                 offset += part.size
         expansions_table[inst.name] = expansions
     max_uops = max(len(ex) for ex in expansions_table.values())

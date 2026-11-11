@@ -39,6 +39,7 @@ with test_tools.imports_under_tool("cases_generator"):
     import ir_generator
     import ir_metadata_generator
     import ir_numbers
+    import opcode_metadata_generator
     import lexer
     import parser
     from stack import Local, Stack
@@ -293,6 +294,25 @@ class TestIRCases(unittest.TestCase):
         start = output.index(f"TARGET({name}) {{")
         end = output.find("TARGET(", start + 1)
         return output[start:end if end >= 0 else len(output)]
+
+    def test_expansion_ignores_feedback_only_fields(self):
+        source = """
+        op(_ZERO, (values_offset/0, shape/0, --)) { }
+        op(_MIXED, (values_offset/0, offset/1, --)) { }
+        op(_TWO, (first/2, values_offset/0, second/4, --)) { }
+        macro(ZERO) = unused/1 + _ZERO;
+        macro(MIXED) = unused/1 + _MIXED;
+        macro(TWO) = unused/1 + _TWO;
+        """
+        analysis = self.analyze(source)
+        out = io.StringIO()
+        opcode_metadata_generator.generate_expansion_table(
+            analysis, CWriter(out, 0, False))
+        output = out.getvalue()
+        self.assertIn("[ZERO] = { .nuops = 1, .uops = { { _ZERO, OPARG_SIMPLE, 1 } } }", output)
+        self.assertIn("[MIXED] = { .nuops = 1, .uops = { { _MIXED, 1, 1 } } }", output)
+        self.assertIn("[TWO] = { .nuops = 2, .uops = { { _TWO, 2, 1 }, { _TWO, OPERAND1_4, 3 } } }", output)
+        self.assertNotIn("OPERAND1_0", output)
 
     def test_dict_first_probe_contract(self):
         source = (Path(__file__).resolve().parents[2] /

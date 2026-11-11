@@ -668,9 +668,8 @@ OBJECT_READERS = {
     "PyList_GET_SIZE", "PyList_GET_VALUE", "PyTuple_GET_SIZE",
     "PyTuple_GET_VALUE", "PyUnicode_1BYTE_DATA", "PyUnicode_GET_LENGTH",
     "PyUnicode_IS_COMPACT_ASCII", "PyUnicode_READ_CHAR", "_PyList_ITEMS",
-    "_PyLong_IsZero", "_PyObject_GetManagedDict", "_PyObject_InlineValues",
+    "_PyLong_IsZero", "_PyObject_GetManagedDict",
     "_PyObject_InlineValuesAtOffset",
-    "_PyObject_Shape",
     # They take the index of a value slot, an address inside the object
     # less the start of its values
     "_PyShape_TransitionMissing", "_PyDictValues_AddToInsertionOrder",

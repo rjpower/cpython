@@ -297,14 +297,18 @@ class TestIRCases(unittest.TestCase):
 
     def test_expansion_ignores_feedback_only_fields(self):
         source = """
-        op(_ZERO, (values_offset/0, shape/0, --)) { }
-        op(_MIXED, (values_offset/0, offset/1, --)) { }
-        op(_TWO, (first/2, values_offset/0, second/4, --)) { }
+        op(_ZERO, (values_offset/0, shape/0 --)) { }
+        op(_MIXED, (values_offset/0, offset/1 --)) { }
+        op(_TWO, (first/2, values_offset/0, second/4 --)) { }
+        op(_THREE, (first/1, second/2, third/4 --)) { }
         macro(ZERO) = unused/1 + _ZERO;
         macro(MIXED) = unused/1 + _MIXED;
         macro(TWO) = unused/1 + _TWO;
+        macro(THREE) = unused/1 + _THREE;
         """
         analysis = self.analyze(source)
+        self.assertTrue(analysis.uops["_TWO"].is_viable())
+        self.assertFalse(analysis.uops["_THREE"].is_viable())
         out = io.StringIO()
         opcode_metadata_generator.generate_expansion_table(
             analysis, CWriter(out, 0, False))
@@ -313,6 +317,7 @@ class TestIRCases(unittest.TestCase):
         self.assertIn("[MIXED] = { .nuops = 1, .uops = { { _MIXED, 1, 1 } } }", output)
         self.assertIn("[TWO] = { .nuops = 2, .uops = { { _TWO, 2, 1 }, { _TWO, OPERAND1_4, 3 } } }", output)
         self.assertNotIn("OPERAND1_0", output)
+        self.assertNotIn("[THREE]", output)
 
     def test_dict_first_probe_contract(self):
         source = (Path(__file__).resolve().parents[2] /

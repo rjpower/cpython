@@ -3514,6 +3514,26 @@ class TestIRCases(unittest.TestCase):
                         formats[name], emitter, writer, record)
                     self.assertIn("PyValue_IsNull(store_value)", output.getvalue())
 
+    def test_canonical_temp_assertion_checks_presence_before_value(self):
+        source = Path(__file__).resolve().parents[2] / "Python/bytecodes.c"
+        analysis = analyzer.analyze_files([str(source)])
+        formats = ir_generator.compute_formats(analysis)
+        name = "LOAD_ATTR_SHAPE_LOCAL_TEMP"
+        base = ir_generator.EXECUTION_VARIANTS[name].base
+        for record in (False, True):
+            with self.subTest(record=record):
+                output = io.StringIO()
+                writer = CWriter(output, 0, False)
+                emitter = ir_generator.IREmitter(writer, analysis, formats)
+                emitter.handler_format = formats[base]
+                ir_generator.generate_handler(name, analysis.instructions[base],
+                    formats[base], emitter, writer, record)
+                body = output.getvalue()
+                slot = "IR_SLOT(IR_A(ir_word))"
+                self.assertIn(f"assert(!_PyFrame_HomeIsPresent(frame, &{slot}) || "
+                              f"PyValue_Is({slot}, attr));", body)
+                self.assertNotIn(f"assert(PyValue_IsNull({slot})", body)
+
     def test_specialized_iteration_deopts_null_before_required_cursor(self):
         source = Path(__file__).resolve().parents[2] / "Python/bytecodes.c"
         analysis = analyzer.analyze_files([str(source)])

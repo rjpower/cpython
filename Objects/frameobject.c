@@ -1360,7 +1360,8 @@ register_resume_successors(PyCodeObject *code, int i, int next[2])
 }
 
 typedef struct {
-    int from, to, next, reverse_next, floor;
+    int from, to, next, reverse_next;
+    int32_t transfer;
     /* -1 is a pre-operation error; 0/1 is a committed normal outcome. */
     int phase;
 } RegisterResumeEdge;
@@ -1371,7 +1372,8 @@ typedef struct {
     unsigned char *safe;
     uint64_t *required;
     uint64_t *null_states, *value_required, *null_required;
-    _PyIRExceptionEntry *handlers;
+    int32_t *handlers;
+    const _PyIRCodePlan *plan;
     int *context, *origins, *parents;
     int *save_tops, *save_parents, *save_columns;
     unsigned char *save_acyclic;
@@ -1585,8 +1587,11 @@ register_resume_handlers(PyCodeObject *code, RegisterResumeAnalysis *analysis)
     _PyIRSemanticMap semantic = _PyIRSemantic_Stored(code->co_exceptiontable);
     const unsigned char *cursor = semantic.exceptions;
     const unsigned char *end = cursor + semantic.exceptions_size;
-    if (!_PyIR_ExceptionTableValid(cursor, end, analysis->n, analysis->nl,
-                                   analysis->nl + analysis->nt))
+    _PyCodeExec *exec = FT_ATOMIC_LOAD_PTR_ACQUIRE(code->_co_exec);
+    analysis->plan = exec != NULL ? exec->semantic_plan : NULL;
+    if ((semantic.ntransfers != 0 &&
+         (analysis->plan == NULL || analysis->plan->ntransfers != semantic.ntransfers)) ||
+        !_PyIR_ExceptionTableValid(cursor, end, analysis->n, semantic.ntransfers))
     {
         PyErr_SetString(PyExc_ValueError, "jump requires a canonical exception table");
         return -1;
@@ -1598,7 +1603,7 @@ register_resume_handlers(PyCodeObject *code, RegisterResumeAnalysis *analysis)
         return -1;
     }
     for (int i = 0; i < analysis->n; i++) {
-        analysis->handlers[i].target = -1;
+        analysis->handlers[i] = -1;
     }
     while (cursor < end) {
         _PyIRExceptionEntry entry;
@@ -1606,19 +1611,43 @@ register_resume_handlers(PyCodeObject *code, RegisterResumeAnalysis *analysis)
             Py_FatalError("validated debugger exception table changed");
         }
         for (int i = entry.start; i < entry.end; i++) {
-            analysis->handlers[i] = entry;
+            analysis->handlers[i] = entry.transfer;
         }
     }
     return 0;
 }
 
+static const _PyIRExceptionTransfer *
+register_resume_transfer(RegisterResumeAnalysis *analysis, int32_t transfer)
+{
+    if (transfer < 0) {
+        return NULL;
+    }
+    assert(analysis->plan != NULL && (uint32_t)transfer < analysis->plan->ntransfers);
+    return _PyIR_PlanTransfers(analysis->plan) + transfer;
+}
+
+static bool
+register_transfer_retains(RegisterResumeAnalysis *analysis,
+                          const _PyIRExceptionTransfer *transfer, int home)
+{
+    _PyIRHomeView retained = {
+        .nbindings = (uint16_t)analysis->nl,
+        .scratch_limit = (uint16_t)analysis->nt,
+        .retained = _PyIR_PlanRanges(analysis->plan) + transfer->first_range,
+        .nretained = transfer->nranges,
+        .flags = _PyIR_HOME_VIEW_RETAINED_PARTITION,
+    };
+    return _PyFrame_HomeIsRetained(&retained, home);
+}
+
 static void
 register_resume_add_edge(RegisterResumeAnalysis *analysis, int from, int to,
-                         int floor, int phase)
+                         int32_t transfer, int phase)
 {
     int index = analysis->nedges++;
     analysis->edges[index] = (RegisterResumeEdge){from, to,
-        analysis->edge_heads[from], analysis->reverse_heads[to], floor, phase};
+        analysis->edge_heads[from], analysis->reverse_heads[to], transfer, phase};
     analysis->edge_heads[from] = analysis->reverse_heads[to] = index;
 }
 
@@ -1663,10 +1692,10 @@ register_resume_graph(PyCodeObject *code, RegisterResumeAnalysis *analysis)
                 register_resume_add_edge(analysis, i, next[k], -1, k);
             }
         }
-        _PyIRExceptionEntry handler = analysis->handlers[i];
-        if (handler.target >= 0) {
-            register_resume_add_edge(analysis, i, handler.target,
-                                     handler.slot - handler.lasti, -1);
+        int32_t transfer = analysis->handlers[i];
+        const _PyIRExceptionTransfer *handler = register_resume_transfer(analysis, transfer);
+        if (handler != NULL) {
+            register_resume_add_edge(analysis, i, (int)handler->target, transfer, -1);
         }
     }
     for (uint32_t j = 0; j < source.nrecords; j++) {
@@ -1674,29 +1703,33 @@ register_resume_graph(PyCodeObject *code, RegisterResumeAnalysis *analysis)
         _PyIRSemantic_Event(&source, j, event);
         analysis->source_next[j] = analysis->source_heads[event->from];
         analysis->source_heads[event->from] = (int)j;
-        if (event->handler >= 0) {
-            register_resume_add_edge(analysis, event->from, event->handler,
-                                     event->exc_slot - event->lasti, event->edge);
+        const _PyIRExceptionTransfer *handler = register_resume_transfer(analysis, event->transfer);
+        if (handler != NULL) {
+            register_resume_add_edge(analysis, event->from, (int)handler->target,
+                                     event->transfer, event->edge);
         }
     }
     return 0;
 }
 
-/* Exception and lasti are supplied by unwind. Only preserved-prefix inputs
+/* Exception and lasti are supplied by unwind. Only retained inputs
  * are requirements on the failing instruction's pre-success state. */
 static void
 register_resume_error_needs(RegisterResumeAnalysis *analysis, const uint64_t *live,
                              uint64_t *work,
-                             int target, int slot, int lasti)
+                             int32_t id)
 {
-    if (target < 0) {
+    const _PyIRExceptionTransfer *transfer = register_resume_transfer(analysis, id);
+    if (transfer == NULL) {
         return;
     }
-    int prefix = slot - lasti - analysis->nl;
-    const uint64_t *needed = live + (size_t)target * analysis->stride;
-    for (int j = 0; j < prefix; j++) {
-        if (needed[j / 64] & ((uint64_t)1 << (j % 64))) {
-            work[j / 64] |= (uint64_t)1 << (j % 64);
+    const uint64_t *needed = live + (size_t)transfer->target * analysis->stride;
+    const _PyIRPhaseRange *ranges = _PyIR_PlanRanges(analysis->plan) + transfer->first_range;
+    for (uint32_t i = 0; i < transfer->nranges; i++) {
+        for (int j = ranges[i].begin; j < ranges[i].end; j++) {
+            if (needed[j / 64] & ((uint64_t)1 << (j % 64))) {
+                work[j / 64] |= (uint64_t)1 << (j % 64);
+            }
         }
     }
 }
@@ -1773,7 +1806,7 @@ register_resume_null_states(PyCodeObject *code, RegisterResumeAnalysis *analysis
             memset(work, 0, stride * sizeof(uint64_t));
             /* Forget facts on all errors, including source errors. This does
              * not presume partial-error or inline callback publication. */
-            if (edge.floor < 0 && edge.phase >= 0) {
+            if (edge.transfer < 0 && edge.phase >= 0) {
                 for (int j = 0; j < nt; j++) {
                     _PyIRPhysicalTransfer transfer = _PyIR_NormalPhysicalTransfer(
                         word, arg, edge.phase, nl + j, nl, nl + nt);
@@ -1935,20 +1968,23 @@ register_resume_liveness(_PyInterpreterFrame *frame, bool allow_null,
         /* EH payload writes are real writers too. A home untouched by normal
          * words may still hold an exception or lasti on a protected path. */
         for (int i = 0; i < n; i++) {
-            _PyIRExceptionEntry handler = analysis->handlers[i];
-            if (handler.target >= 0) {
-                null_home[handler.slot - nl] = 0;
-                if (handler.lasti) {
-                    null_home[handler.slot - nl - 1] = 0;
+            const _PyIRExceptionTransfer *handler =
+                register_resume_transfer(analysis, analysis->handlers[i]);
+            if (handler != NULL) {
+                null_home[handler->exception - nl] = 0;
+                if (handler->lasti != IR_NO_DST) {
+                    null_home[handler->lasti - nl] = 0;
                 }
             }
         }
         for (uint32_t r = 0; r < analysis->nsource; r++) {
             _PyIRRecoveryEvent event = analysis->source_events[r];
-            if (event.handler >= 0) {
-                null_home[event.exc_slot - nl] = 0;
-                if (event.lasti) {
-                    null_home[event.exc_slot - nl - 1] = 0;
+            const _PyIRExceptionTransfer *handler =
+                register_resume_transfer(analysis, event.transfer);
+            if (handler != NULL) {
+                null_home[handler->exception - nl] = 0;
+                if (handler->lasti != IR_NO_DST) {
+                    null_home[handler->lasti - nl] = 0;
                 }
             }
         }
@@ -1988,8 +2024,8 @@ register_resume_liveness(_PyInterpreterFrame *frame, bool allow_null,
                         {
                             _PyIRRecoveryEvent event = analysis->source_events[r];
                             if (event.edge == k) {
-                                register_resume_error_needs(analysis, lane_live, edge, event.handler,
-                                                            event.exc_slot, event.lasti);
+                                register_resume_error_needs(analysis, lane_live, edge,
+                                                            event.transfer);
                             }
                         }
                         if (lane != REGISTER_REQUIRE_ALL) {
@@ -2030,9 +2066,7 @@ register_resume_liveness(_PyInterpreterFrame *frame, bool allow_null,
                 /* Ordinary exceptions happen before success definitions. Joining
                  * these last prevents a fresh destination from erasing old input
                  * requirements needed by the handler. */
-                _PyIRExceptionEntry handler = analysis->handlers[i];
-                register_resume_error_needs(analysis, lane_live, work, handler.target,
-                                            handler.slot, handler.lasti);
+                register_resume_error_needs(analysis, lane_live, work, analysis->handlers[i]);
                 /* Transparent observation can hide the runtime reader. Use its
                  * recovered handler, never a family-wide NULL capability. */
                 _PyInstr *instr = _PyFrame_InstrAt(frame, i);
@@ -2417,10 +2451,14 @@ register_stopped_state_bind(PyFrameObject *self, RegisterResumeAnalysis *analysi
 
 static void
 register_context_unwind(RegisterResumeAnalysis *analysis, int *origins,
-                         int slot, int lasti)
+                         int32_t id)
 {
-    for (int j = Py_MAX(slot - lasti - analysis->nl, 0); j < analysis->nt; j++) {
-        origins[j] = 0;
+    const _PyIRExceptionTransfer *transfer = register_resume_transfer(analysis, id);
+    assert(transfer != NULL);
+    for (int j = 0; j < analysis->nt; j++) {
+        if (!register_transfer_retains(analysis, transfer, analysis->nl + j)) {
+            origins[j] = 0;
+        }
     }
 }
 
@@ -2500,12 +2538,13 @@ register_resume_contexts(PyCodeObject *code, RegisterResumeAnalysis *analysis)
             }
             const int *saved_before = analysis->save_tops + (size_t)i * analysis->nsave_columns;
             const int *before = analysis->origins + (size_t)i * nt;
-            _PyIRExceptionEntry handler = analysis->handlers[i];
-            if (handler.target >= 0) {
+            int32_t transfer = analysis->handlers[i];
+            const _PyIRExceptionTransfer *handler = register_resume_transfer(analysis, transfer);
+            if (handler != NULL) {
                 memcpy(error, before, (size_t)nt * sizeof(int));
                 register_context_forget_reads(code, i, analysis, error);
-                register_context_unwind(analysis, error, handler.slot, handler.lasti);
-                changed |= register_context_join(analysis, handler.target, context,
+                register_context_unwind(analysis, error, transfer);
+                changed |= register_context_join(analysis, (int)handler->target, context,
                                                   saved_before, error);
             }
             int next[2];
@@ -2524,10 +2563,11 @@ register_resume_contexts(PyCodeObject *code, RegisterResumeAnalysis *analysis)
                      r = analysis->source_next[r])
                 {
                     _PyIRRecoveryEvent event = analysis->source_events[r];
-                    if (event.edge == k && event.handler >= 0) {
+                    if (event.edge == k && event.transfer >= 0) {
+                        handler = register_resume_transfer(analysis, event.transfer);
                         memcpy(error, work, (size_t)nt * sizeof(int));
-                        register_context_unwind(analysis, error, event.exc_slot, event.lasti);
-                        changed |= register_context_join(analysis, event.handler, after,
+                        register_context_unwind(analysis, error, event.transfer);
+                        changed |= register_context_join(analysis, (int)handler->target, after,
                                                       saved_work, error);
                     }
                 }
@@ -2942,17 +2982,18 @@ register_caught_slice(PyCodeObject *code, RegisterResumeAnalysis *analysis,
                 continue;
             }
             if (forward && (analysis->edges[e].phase < 0 ||
-                            analysis->edges[e].floor >= 0))
+                            analysis->edges[e].transfer >= 0))
             {
                 goto done;  /* Forward survival is proved only on normal edges. */
             }
             if (j <= i) {
                 goto done;  /* repeated producer/iteration is not the same owner */
             }
-            int floor = analysis->edges[e].floor;
+            const _PyIRExceptionTransfer *transfer =
+                register_resume_transfer(analysis, analysis->edges[e].transfer);
             for (int h = 0; h < analysis->nt; h++) {
-                if (register_plan_has(plan, h) && floor >= 0 &&
-                    analysis->nl + h >= floor)
+                if (register_plan_has(plan, h) && transfer != NULL &&
+                    !register_transfer_retains(analysis, transfer, analysis->nl + h))
                 {
                     goto done;
                 }
@@ -3679,7 +3720,7 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
              recipe >= 0 && j < source.nrecords; j++) {
             _PyIRObservationEvent event;
             _PyIRObservation_Event(&source, j, &event);
-            if (event.line == new_lineno && event.handler < 0) {
+            if (event.line == new_lineno && event.transfer < 0) {
                 recipe = register_resume_plan(self->f_frame, current, event.to,
                                               &analysis, !pending_call,
                                               source_phase,

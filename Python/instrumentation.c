@@ -1572,9 +1572,7 @@ source_line_event(PyThreadState *tstate, _PyInterpreterFrame *frame,
     return 0;
 error:
     if (!observer_redirected(frame, before)) {
-        _PyExceptionHandler handler = {
-            event.handler >= 0, event.exc_slot, event.handler, event.lasti};
-        _PyEval_RecordSourceError(tstate, frame, handler);
+        _PyEval_RecordSourceError(tstate, frame, event.transfer);
         if (frame->frame_obj) {
             frame->frame_obj->f_source_event_error = (int)index;
             frame->frame_obj->f_lineno = event.line;
@@ -2242,7 +2240,9 @@ initialize_lines(_PyCoLineInstrumentationData *line_data, PyCodeObject *code, in
         if (_PyIR_ExceptionNext(&scan, end, &entry) < 0) {
             Py_FatalError("invalid admitted instrumentation exception table");
         }
-        int handler = entry.target;
+        _PyIRExceptionTransfer transfer;
+        _PyIRSemantic_Transfer(&semantic, (uint32_t)entry.transfer, &transfer);
+        int handler = (int)transfer.target;
         int original_opcode = base_opcode(code, handler);
         /* Skip if not the start of a line.
          * END_ASYNC_FOR is a bit special as it marks the end of

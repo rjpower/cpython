@@ -26,7 +26,9 @@ class HomeReadTests(unittest.TestCase):
 
         for values, handler in (([1, 2, 3], "FOR_ITER_LIST"),
                                 ((1, 2, 3), "FOR_ITER_TUPLE")):
-            for code in routes(collect.__code__):
+            # Each kind starts with cold feedback; the original code must
+            # not retain the preceding kind's specialized word/backoff.
+            for code in routes(collect.__code__.replace()):
                 function = types.FunctionType(code, {})
                 for _ in range(2 * _testinternalcapi.SPECIALIZATION_THRESHOLD):
                     self.assertEqual(function(values), [1, 2, 3])

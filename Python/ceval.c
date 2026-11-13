@@ -2219,6 +2219,9 @@ error_scope_clear(_PyInterpreterFrame *frame, _PyTransitionRoots *scope,
         end = Py_MIN(scope->remaining, end);
         while (end > begin) {
             int home = --end;
+            if (_PyFrame_HomeIsRetained(view, home)) {
+                continue;
+            }
             scope->remaining = home;
             PyValue owner = _PyFrame_TakeHome(frame, &frame->base[home]);
             PyValue_XCLOSE(owner);
@@ -2268,14 +2271,14 @@ _PyEval_ProcessError(PyThreadState *tstate, _PyInterpreterFrame *frame,
         _PyThreadState_PushTransitionRoots(tstate, &scope);
         frame->phase_state = _PyIR_PHASE_ERROR_SCOPE;
 
-        /* Retain a source callback's immutable recovery triple across bridge
+        /* Retain a source callback's immutable transfer ID across bridge
          * cleanup. Its visible source location survives until traceback and
          * raise monitoring, just as on the original error path. */
         _PyEvalActivation *activation = ((_PyThreadStateImpl *)tstate)->eval_activation;
         int has_source = activation != NULL && activation->source_error_frame == frame;
-        _PyExceptionHandler source = {0};
+        int32_t source = -1;
         if (has_source) {
-            source = activation->source_error_handler;
+            source = activation->source_error_transfer;
         }
         if (value_temps != NULL && value_temps->count != 0) {
             int had_error = _PyErr_Occurred(tstate) != NULL;
@@ -2314,29 +2317,39 @@ _PyEval_ProcessError(PyThreadState *tstate, _PyInterpreterFrame *frame,
         }
         int exiting = ingress == _PyIR_ERROR_INGRESS_EXIT ||
                       ingress == _PyIR_ERROR_INGRESS_EXIT_NOTRACE;
-        _PyExceptionHandler found = {0};
+        int32_t transfer = -1;
         if (!exiting) {
-            found = get_frame_exception_handler(
+            transfer = get_frame_exception_transfer(
                 frame, (int)_PyFrame_InstrOffset(frame, origin));
             if (has_source) {
-                found = source;
+                transfer = source;
             }
         }
-        if (found.handled) {
-            int first = found.exc_slot - found.lasti;
-            error_scope_clear(frame, &scope, first);
-            if (found.lasti) {
-                _PyFrame_WriteHome(frame, &frame->base[first],
+        const _PyIRExceptionTransfer *found =
+            _PyIR_GetExceptionTransfer(code, transfer);
+        if (transfer >= 0 && found == NULL) {
+            Py_FatalError("missing admitted exception transfer");
+        }
+        if (found != NULL) {
+            const _PyIRCodePlan *plan = code->_co_exec->semantic_plan;
+            view.retained = _PyIR_PlanRanges(plan) + found->first_range;
+            view.nretained = found->nranges;
+            view.release_limit = view.scratch_limit;
+            view.flags = _PyIR_HOME_VIEW_RETAINED_PARTITION;
+            error_scope_clear(frame, &scope, code->co_nlocalsplus);
+            if (found->lasti != IR_NO_DST) {
+                _PyFrame_WriteHome(frame, &frame->base[found->lasti],
                     PyValue_TagIndex(_PyInterpreterFrame_LASTI(frame)));
             }
             PyObject *exc = _PyErr_GetRaisedException(tstate);
-            _PyFrame_WriteHome(frame, &frame->base[found.exc_slot],
+            _PyFrame_WriteHome(frame, &frame->base[found->exception],
                               PyValue_FromObjectSteal(exc));
-            _PyInstr *next = _PyFrame_InstrAt(frame, found.handler);
-            /* The new exception/lasti roles are not in the post-error row.
-             * Handler-entry transformation remains initialized control until
-             * its own selected transport is certified. */
-            scope.remaining = found.exc_slot + 1;
+            _PyInstr *next = _PyFrame_InstrAt(frame, found->target);
+            /* The release partition is finished. New protocol homes are not
+             * part of its old base selection; publish the actual fresh shape
+             * before the handled callback or a failure can observe it. The
+             * static transformed shape remains explicit initialized control. */
+            scope.remaining = _PyFrame_NumSlots(frame);
             _PyFrame_GetNullControlHomeView(frame, scope.remaining, &view);
             scope.home_authority = _PyIR_HOME_NULL_CONTROL_READABLE;
             frame->phase_state = _PyIR_PHASE_ERROR_SCOPE;
@@ -2410,11 +2423,11 @@ enter_handlers(py_tail_call_funcptr handler, TAIL_CALL_PARAMS)
 
 void
 _PyEval_RecordSourceError(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                          _PyExceptionHandler handler)
+                          int32_t transfer)
 {
     _PyEvalActivation *activation = ((_PyThreadStateImpl *)tstate)->eval_activation;
     assert(activation != NULL);
-    activation->source_error_handler = handler;
+    activation->source_error_transfer = transfer;
     activation->source_error_frame = frame;
 }
 
@@ -2425,7 +2438,7 @@ _PyEval_InvalidateSourceErrors(PyThreadState *tstate, _PyInterpreterFrame *frame
     for (; activation != NULL; activation = activation->previous) {
         if (activation->source_error_frame == frame) {
             activation->source_error_frame = NULL;
-            activation->source_error_handler = (_PyExceptionHandler){0};
+            activation->source_error_transfer = -1;
         }
     }
 }
@@ -2549,7 +2562,7 @@ _PyEval_EvalFrameLoop(PyThreadState *tstate, _PyInterpreterFrame *frame, int thr
     _PyEvalActivation activation;
     activation.previous = tstate_impl->eval_activation;
     activation.source_error_frame = NULL;
-    activation.source_error_handler = (_PyExceptionHandler){0};
+    activation.source_error_transfer = -1;
     activation.observer_context = NULL;
     tstate_impl->eval_activation = &activation;
 #if _Py_STACK_GROWS_DOWN

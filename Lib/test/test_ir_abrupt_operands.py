@@ -24,7 +24,7 @@ class AbruptOperandTests(unittest.TestCase):
                  ("CALL_NO_SELF", 0, 0, 0, 0), ("RETURN_VALUE", 0),
                  ("POP_TOP", 6), ("POP_TOP", 4), ("POP_TOP", 5),
                  ("IR_JUMP", 0, 0, 6)]
-        table = exception_entry(3, 1, 8, 6 << 1)
+        table = exception_entry(3, 1, 8, 6, retained=((0, 6),))
         code = make_code(words, slots=7).replace(co_exceptiontable=table)
         return code, words
 
@@ -59,7 +59,7 @@ class AbruptOperandTests(unittest.TestCase):
         # POP_TOP has no ordinary error route. Its PRE observer edge keeps
         # the same prior absence; an inert extension does not poison it.
         extended = code.replace(
-            co_exceptiontable=exception_entry(3, 2, 8, 6 << 1))
+            co_exceptiontable=exception_entry(3, 2, 8, 6, retained=((0, 6),)))
         for admitted in routes(extended):
             _testinternalcapi.get_ir(admitted, True)
 

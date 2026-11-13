@@ -321,7 +321,7 @@ static void monitor_throw(PyThreadState *tstate,
                  _PyInterpreterFrame *frame,
                  _PyInstr *instr);
 
-static _PyExceptionHandler get_exception_handler(PyCodeObject *, int);
+static int32_t get_exception_transfer(PyCodeObject *, int);
 
 #ifdef HAVE_ERRNO_H
 #include <errno.h>
@@ -344,7 +344,7 @@ typedef struct _PyEvalActivation {
     /* A nested C entry must not consume its parent's pending source error.
      * This storage also covers failure to allocate an observer frame object. */
     _PyInterpreterFrame *source_error_frame;
-    _PyExceptionHandler source_error_handler;
+    int32_t source_error_transfer;
     const _PyIRObserverSpec *observer_context;
 } _PyEvalActivation;
 
@@ -495,10 +495,9 @@ skip_to_next_entry(unsigned char *p, unsigned char *end) {
 
 #define MAX_LINEAR_SEARCH 40
 
-static Py_NO_INLINE _PyExceptionHandler
-get_exception_handler(PyCodeObject *code, int index)
+static Py_NO_INLINE int32_t
+get_exception_transfer(PyCodeObject *code, int index)
 {
-    _PyExceptionHandler none = {0, 0, 0, 0};
     _PyIRSemanticMap semantic = _PyIRSemantic_Stored(code->co_exceptiontable);
     unsigned char *start = (unsigned char *)semantic.exceptions;
     unsigned char *end = start + semantic.exceptions_size;
@@ -511,7 +510,7 @@ get_exception_handler(PyCodeObject *code, int index)
         int offset;
         parse_varint(start, &offset);
         if (offset > index) {
-            return none;
+            return -1;
         }
         do {
             unsigned char * mid = start + ((end-start)>>1);
@@ -535,20 +534,17 @@ get_exception_handler(PyCodeObject *code, int index)
         }
         scan = parse_varint(scan, &size);
         if (start_offset + size > index) {
-            int handler, slot_and_lasti;
-            scan = parse_varint(scan, &handler);
-            parse_varint(scan, &slot_and_lasti);
-            _PyExceptionHandler found = {1, slot_and_lasti >> 1, handler,
-                                         slot_and_lasti & 1};
-            return found;
+            int transfer;
+            parse_varint(scan, &transfer);
+            return transfer;
         }
         scan = skip_to_next_entry(scan, end);
     }
-    return none;
+    return -1;
 }
 
-static _PyExceptionHandler
-get_frame_exception_handler(_PyInterpreterFrame *frame, int offset)
+static int32_t
+get_frame_exception_transfer(_PyInterpreterFrame *frame, int offset)
 {
     _PyThreadStateImpl *tstate = (_PyThreadStateImpl *)_PyThreadState_GET();
     _PyEvalActivation *activation = tstate->eval_activation;
@@ -557,17 +553,17 @@ get_frame_exception_handler(_PyInterpreterFrame *frame, int offset)
         object->f_line_next = -1;
     }
     if (activation != NULL && activation->source_error_frame == frame) {
-        _PyExceptionHandler handler = activation->source_error_handler;
+        int32_t transfer = activation->source_error_transfer;
         activation->source_error_frame = NULL;
-        activation->source_error_handler = (_PyExceptionHandler){0};
+        activation->source_error_transfer = -1;
         if (object != NULL) {
             object->f_source_event_error = -1;
             object->f_source_event = -1;
             object->f_lineno = 0;
         }
-        return handler;
+        return transfer;
     }
-    return get_exception_handler(_PyFrame_GetCode(frame), offset);
+    return get_exception_transfer(_PyFrame_GetCode(frame), offset);
 }
 
 /* Logic for the raise statement (too complicated for inlining).

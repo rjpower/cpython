@@ -473,13 +473,16 @@ _PyFb_HasEntry(int opcode)
  * ir_feedback, which handlers index with their jump targets and feedback
  * indices.  The free-threaded build shares one copy between threads and does
  * not specialise it. */
-/* One immutable semantic plan owns normal-return certificates and reached
- * callback shapes. Sparse sites precede sorted (site, class, phase) rows and interned
- * scratch ranges. Bindings retain dynamic NULL authority in every shape. */
+/* One immutable semantic plan owns normal-return certificates, reached
+ * callback shapes and exception transfers. Sparse sites precede sorted
+ * (site, class, phase) rows, shared interned scratch ranges and aligned
+ * transfer descriptors. Retained membership does not confer readability;
+ * bindings retain dynamic NULL authority in every shape. */
 typedef struct {
     uint32_t nsites;
     uint32_t nphases;
     uint32_t nranges;
+    uint32_t ntransfers;
     uint32_t flags;
     uint32_t sites[];
 } _PyIRCodePlan;
@@ -514,6 +517,15 @@ typedef struct {
     uint8_t flags, reserved;
 } _PyIRPhaseRange;
 
+/* Both protected words and source recovery select one immutable transfer.
+ * Retention is identity geometry, not permission to read an unproved home. */
+typedef struct {
+    uint32_t target, first_range, nranges;
+    uint16_t exception, lasti;  // IR_NO_DST means no lasti home
+} _PyIRExceptionTransfer;
+static_assert(sizeof(_PyIRExceptionTransfer) == 16,
+              "exception transfer descriptors keep their cold size");
+
 static inline const _PyIRPhaseSite *
 _PyIR_PlanPhases(const _PyIRCodePlan *plan)
 {
@@ -526,12 +538,27 @@ _PyIR_PlanRanges(const _PyIRCodePlan *plan)
     return (const _PyIRPhaseRange *)(_PyIR_PlanPhases(plan) + plan->nphases);
 }
 
+static inline const _PyIRExceptionTransfer *
+_PyIR_PlanTransfers(const _PyIRCodePlan *plan)
+{
+    const char *end = (const char *)(_PyIR_PlanRanges(plan) + plan->nranges);
+    uintptr_t aligned = ((uintptr_t)end + _Alignof(_PyIRExceptionTransfer) - 1) &
+                        ~(uintptr_t)(_Alignof(_PyIRExceptionTransfer) - 1);
+    return (const _PyIRExceptionTransfer *)aligned;
+}
+
 static inline size_t
 _PyIR_PlanSize(const _PyIRCodePlan *plan)
 {
-    return sizeof(*plan) + (size_t)plan->nsites * sizeof(uint32_t) +
+    size_t size = sizeof(*plan) + (size_t)plan->nsites * sizeof(uint32_t) +
         (size_t)plan->nphases * sizeof(_PyIRPhaseSite) +
         (size_t)plan->nranges * sizeof(_PyIRPhaseRange);
+    if (plan->ntransfers) {
+        size = (size + _Alignof(_PyIRExceptionTransfer) - 1) &
+               ~(size_t)(_Alignof(_PyIRExceptionTransfer) - 1);
+        size += (size_t)plan->ntransfers * sizeof(_PyIRExceptionTransfer);
+    }
+    return size;
 }
 
 enum {
@@ -606,6 +633,11 @@ PyAPI_FUNC(_PyCodeExec *) _PyCode_GetExec(PyCodeObject *co);
  * allocation failure returns -1 with an exception. */
 int _PyCode_BuildSemanticPlan(PyCodeObject *co, const _PyIRCodePlan **plan);
 
+/* Borrowed from the code's prepared execution plan. The caller pins code
+ * and exec lifetime. No allocation, refresh, callback or home read occurs. */
+PyAPI_FUNC(const _PyIRExceptionTransfer *) _PyIR_GetExceptionTransfer(
+    PyCodeObject *code, int32_t transfer);
+
 /* No allocation or callback. Query once before retirement cursor changes;
  * this development comparison never changes NULL authority. */
 struct _PyInterpreterFrame;
@@ -621,11 +653,22 @@ PyAPI_FUNC(uint8_t) _PyIR_ShadowFramePhase(struct _PyInterpreterFrame *frame);
  * cell readability without join normalization/validity at the authority switch.
  * Bindings retain dynamic NULL authority. Borrow ranges only while independently
  * pinning code; this active view does not survive callbacks or transitions. */
+#define _PyIR_HOME_VIEW_RETAINED_PARTITION 1u
+
 typedef struct {
     uint16_t nbindings, scratch_limit;
     uint32_t nranges;
     const _PyIRPhaseRange *ranges;
+    /* During exceptional release, keep remains visible above the cursor.
+     * Both the retained ranges and release limit are scratch-relative. */
+    const _PyIRPhaseRange *retained;
+    uint32_t nretained;
+    uint16_t release_limit;
+    uint16_t flags;
 } _PyIRHomeView;
+#if SIZEOF_VOID_P == 8
+static_assert(sizeof(_PyIRHomeView) == 32, "home views keep their cold size");
+#endif
 
 /* Returns NONE before reading homes if the active publication is not covered.
  * Candidate authority permits the NULL-shadow comparison only. MUST_READABLE

@@ -343,7 +343,7 @@ _Instruction.srcs.__doc__ = "Frame slots that the instruction reads, or for a wi
 _Instruction.fb.__doc__ = "Index of the instruction's feedback entry (if any), otherwise None"
 
 _ExceptionTableEntryBase = collections.namedtuple("_ExceptionTableEntryBase",
-    "start end target slot lasti")
+    "start end target exception lasti retained")
 
 class _ExceptionTableEntry(_ExceptionTableEntryBase):
     pass
@@ -651,11 +651,14 @@ class Formatter:
         if exception_entries:
             print("ExceptionTable:", file=file)
             for entry in exception_entries:
-                lasti = " lasti" if entry.lasti else ""
+                lasti = "" if entry.lasti == _FIELD_MAX else f" lasti=r{entry.lasti}"
+                retained = ", ".join(f"s{begin}:s{end}"
+                                     for begin, end in entry.retained)
                 start = entry.start_label
                 end = entry.end_label
                 target = entry.target_label
-                print(f"  L{start} to L{end} -> L{target} [r{entry.slot}]{lasti}", file=file)
+                print(f"  L{start} to L{end} -> L{target} "
+                      f"[r{entry.exception}]{lasti} keep=[{retained}]", file=file)
 
 
 class ArgResolver:
@@ -830,8 +833,9 @@ def _get_name_info(name_index, get_name, **extrainfo):
         return UNKNOWN, ''
 
 def _parse_exception_table(code):
-    return [_ExceptionTableEntry(*entry)
-            for entry in _opcode.get_exception_entries(code)]
+    transfers = _opcode.get_exception_transfers(code)
+    return [_ExceptionTableEntry(start, end, *transfers[transfer])
+            for start, end, transfer in _opcode.get_exception_entries(code)]
 
 
 def _feedback_info(fb, fbinit, feedback):
@@ -983,10 +987,10 @@ def _disassemble_recursive(co, *, file=None, depth=None, show_caches=False, adap
 def _make_labels_map(original_code, exception_entries=(), fbinit=None):
     jump_targets = set(_findlabels(original_code, fbinit))
     labels = set(jump_targets)
-    for start, end, target, _, _ in exception_entries:
-        labels.add(start)
-        labels.add(end)
-        labels.add(target)
+    for entry in exception_entries:
+        labels.add(entry.start)
+        labels.add(entry.end)
+        labels.add(entry.target)
     labels = sorted(labels)
     labels_map = {offset: i+1 for (i, offset) in enumerate(sorted(labels))}
     for e in exception_entries:

@@ -129,7 +129,7 @@ typedef struct {
 typedef struct {
     int32_t from, to, edge;
     int32_t line, end_line, column, end_column;
-    int32_t handler, exc_slot, lasti;
+    int32_t transfer;
 } _PyIRObservationEvent;
 
 static inline _PyIRObservationMap
@@ -154,7 +154,7 @@ _PyIRObservation_Event(const _PyIRObservationMap *map, uint32_t index,
     *event = (_PyIRObservationEvent){
         recovery.from, recovery.to, recovery.edge,
         position.line, position.end_line, position.column, position.end_column,
-        recovery.handler, recovery.exc_slot, recovery.lasti,
+        recovery.transfer,
     };
 }
 

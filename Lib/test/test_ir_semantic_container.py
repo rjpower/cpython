@@ -159,14 +159,14 @@ class SemanticContainerTests(unittest.TestCase):
     def test_malformed_recovery_is_rejected_even_without_positions(self):
         code = self.template()
         semantic = code.co_exceptiontable
-        exceptions, recovery = semantic_parts(semantic)
+        exceptions, recovery, transfers, ranges = semantic_parts(semantic)
         self.assertTrue(recovery)
         malformed = [b"IRSC", exceptions, semantic[:-1], semantic + b"\0",
                      b"IRSC" + struct.pack("<III", 1, 0, 0),
-                     semantic[:4] + struct.pack("<I", 2) + semantic[8:]]
+                     semantic[:4] + struct.pack("<I", 3) + semantic[8:]]
         changed = bytearray(semantic)
-        struct.pack_into("<i", changed, 16 + len(exceptions) + 12,
-                         len(code.co_code) // 8)
+        struct.pack_into("<i", changed, 24 + len(exceptions) + 12,
+                         len(transfers))
         malformed.append(bytes(changed))
         for positions in (code.co_linetable, b""):
             for bad in malformed:

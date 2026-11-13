@@ -299,11 +299,185 @@ _PyFrame_ClearTemporaries(_PyInterpreterFrame *f, int first)
     }
 }
 
+static inline bool
+_PyFrame_HomeViewIsValid(const _PyIRHomeView *view)
+{
+    return !(view->flags & ~_PyIR_HOME_VIEW_RETAINED_PARTITION) &&
+        (!(view->flags & _PyIR_HOME_VIEW_RETAINED_PARTITION) ||
+         (view->release_limit <= view->scratch_limit &&
+          (view->nretained == 0 || view->retained != NULL)));
+}
+
+/* Clipping a release cursor must not hide retained homes above it. */
+static inline void
+_PyFrame_ClipHomeView(_PyIRHomeView *view, int remaining)
+{
+    int limit = Py_MAX(remaining - view->nbindings, 0);
+    if (view->flags & _PyIR_HOME_VIEW_RETAINED_PARTITION) {
+        view->release_limit = (uint16_t)Py_MIN(view->release_limit, limit);
+    }
+    else {
+        view->scratch_limit = (uint16_t)Py_MIN(view->scratch_limit, limit);
+    }
+}
+
+/* Immutable ranges are ordered and disjoint. Find the first range whose
+ * end exceeds floor, or the count if none does. */
+static inline uint32_t
+_PyFrame_HomeRangeAfter(const _PyIRPhaseRange *ranges, uint32_t count, int floor)
+{
+    uint32_t low = 0, high = count;
+    while (low < high) {
+        uint32_t mid = low + (high - low) / 2;
+        if (ranges[mid].end <= floor) {
+            low = mid + 1;
+        }
+        else {
+            high = mid;
+        }
+    }
+    return low;
+}
+
+/* Return the number of ranges whose begin precedes ceiling. */
+static inline uint32_t
+_PyFrame_HomeRangeBefore(const _PyIRPhaseRange *ranges, uint32_t count,
+                         int ceiling)
+{
+    uint32_t low = 0, high = count;
+    while (low < high) {
+        uint32_t mid = low + (high - low) / 2;
+        if (ranges[mid].begin < ceiling) {
+            low = mid + 1;
+        }
+        else {
+            high = mid;
+        }
+    }
+    return low;
+}
+
+static inline bool
+_PyFrame_HomeIsRetained(const _PyIRHomeView *view, int home)
+{
+    assert(_PyFrame_HomeViewIsValid(view));
+    if (!(view->flags & _PyIR_HOME_VIEW_RETAINED_PARTITION) ||
+        home < view->nbindings)
+    {
+        return false;
+    }
+    int scratch = home - view->nbindings;
+    uint32_t i = _PyFrame_HomeRangeAfter(view->retained, view->nretained, scratch);
+    return i < view->nretained && view->retained[i].begin <= scratch;
+}
+
+/* Partition cursors are physical home offsets plus one.
+ * Retained eligibility is always intersected with the base selection. */
+static inline bool
+_PyFrame_NextPartitionRange(const _PyIRHomeView *view, uint32_t *cursor,
+                            int *begin, int *end)
+{
+    int nl = view->nbindings;
+    if (*cursor == 0) {
+        *cursor = (uint32_t)nl + 1;
+        if (nl != 0) {
+            *begin = 0;
+            *end = nl;
+            return true;
+        }
+    }
+    int floor = (int)*cursor - 1 - nl;
+    while (floor < view->scratch_limit) {
+        int b, e;
+        uint32_t i = _PyFrame_HomeRangeAfter(view->ranges, view->nranges, floor);
+        if (i == view->nranges || view->ranges[i].begin >= view->scratch_limit) {
+            return false;
+        }
+        b = Py_MAX(floor, view->ranges[i].begin);
+        e = Py_MIN(view->scratch_limit, view->ranges[i].end);
+        if (b < view->release_limit) {
+            e = Py_MIN(e, view->release_limit);
+        }
+        else {
+            uint32_t i = _PyFrame_HomeRangeAfter(view->retained, view->nretained, b);
+            if (i == view->nretained) {
+                return false;
+            }
+            if (view->retained[i].begin >= e) {
+                floor = e;
+                continue;
+            }
+            b = Py_MAX(b, view->retained[i].begin);
+            e = Py_MIN(e, view->retained[i].end);
+        }
+        *begin = nl + b;
+        *end = nl + e;
+        *cursor = (uint32_t)*end + 1;
+        return true;
+    }
+    return false;
+}
+
+static inline bool
+_PyFrame_PreviousPartitionRange(const _PyIRHomeView *view, uint32_t *cursor,
+                                int *begin, int *end)
+{
+    int nl = view->nbindings;
+    if (*cursor == UINT32_MAX) {
+        *cursor = (uint32_t)nl + view->scratch_limit + 1;
+    }
+    if (*cursor == 0) {
+        return false;
+    }
+    int ceiling = (int)*cursor - 1 - nl;
+    while (ceiling > 0) {
+        int b, e;
+        uint32_t i = _PyFrame_HomeRangeBefore(view->ranges, view->nranges, ceiling);
+        if (i == 0) {
+            break;
+        }
+        b = view->ranges[i - 1].begin;
+        e = Py_MIN(ceiling, view->ranges[i - 1].end);
+        if (e > view->release_limit) {
+            uint32_t i = _PyFrame_HomeRangeBefore(view->retained, view->nretained, e);
+            if (i != 0 && view->retained[i - 1].end > b &&
+                view->retained[i - 1].end > view->release_limit)
+            {
+                b = Py_MAX(b, view->retained[i - 1].begin);
+                e = Py_MIN(e, view->retained[i - 1].end);
+                *begin = nl + b;
+                *end = nl + e;
+                *cursor = (uint32_t)*begin + 1;
+                return true;
+            }
+            e = Py_MIN(e, view->release_limit);
+        }
+        if (b < e) {
+            *begin = nl + b;
+            *end = nl + e;
+            *cursor = (uint32_t)*begin + 1;
+            return true;
+        }
+        ceiling = b;
+    }
+    *cursor = 0;
+    *begin = 0;
+    *end = nl;
+    return nl != 0;
+}
+
 /* Bindings stay dynamic. Scratch ranges are clipped before touching homes. */
 static inline bool
 _PyFrame_NextHomeRange(const _PyIRHomeView *view, uint32_t *cursor,
                        int *begin, int *end)
 {
+    if (!_PyFrame_HomeViewIsValid(view)) {
+        assert(!"invalid home view encoding");
+        return false;
+    }
+    if (view->flags & _PyIR_HOME_VIEW_RETAINED_PARTITION) {
+        return _PyFrame_NextPartitionRange(view, cursor, begin, end);
+    }
     if (*cursor == 0) {
         *cursor = 1;
         if (view->nbindings != 0) {
@@ -332,6 +506,13 @@ static inline bool
 _PyFrame_PreviousHomeRange(const _PyIRHomeView *view, uint32_t *cursor,
                            int *begin, int *end)
 {
+    if (!_PyFrame_HomeViewIsValid(view)) {
+        assert(!"invalid home view encoding");
+        return false;
+    }
+    if (view->flags & _PyIR_HOME_VIEW_RETAINED_PARTITION) {
+        return _PyFrame_PreviousPartitionRange(view, cursor, begin, end);
+    }
     if (*cursor == UINT32_MAX) {
         assert(view->nranges < UINT32_MAX);
         *cursor = view->nranges + 1;

@@ -47,7 +47,7 @@ class SemanticReaderTests(unittest.TestCase):
 
         original = target.__code__
         locations, _ = position_parts(original.co_linetable)
-        exceptions, records = semantic_parts(original.co_exceptiontable)
+        exceptions, records, transfers, ranges = semantic_parts(original.co_exceptiontable)
         self.assertFalse(exceptions)
         physical = list(original.co_positions())
         backedge = next(row for row in dis.get_instructions(original)
@@ -55,8 +55,8 @@ class SemanticReaderTests(unittest.TestCase):
         self.assertEqual(physical[backedge.offset][0], physical[backedge.jump_target][0])
         # The compiler need not elide a source origin on this real backedge.
         # Add its semantic row explicitly, with no optional position row.
-        records.append((backedge.offset, backedge.jump_target, 1, -1, 0, 0))
-        code = original.replace(co_exceptiontable=semantic_table(records=records),
+        records.append((backedge.offset, backedge.jump_target, 1, -1))
+        code = original.replace(co_exceptiontable=semantic_table(records=records, transfers=transfers, ranges=ranges),
                                 co_linetable=position_table(locations))
         control = code.replace(co_exceptiontable=semantic_table())
 
@@ -93,7 +93,7 @@ class SemanticReaderTests(unittest.TestCase):
             return value
 
         code = parent.__code__
-        exceptions, _ = semantic_parts(code.co_exceptiontable)
+        exceptions, _, transfers, ranges = semantic_parts(code.co_exceptiontable)
         self.assertFalse(exceptions)
         call = next(i for i in dis.get_instructions(code)
                     if i.handler == "CALL_NO_SELF")
@@ -101,7 +101,7 @@ class SemanticReaderTests(unittest.TestCase):
         records = observation_records(code)
         line = code.co_firstlineno + 3
         records.append((call.offset, call.offset + 1, 0,
-                        line, line, -1, -1, -1, 0, 0))
+                        line, line, -1, -1, -1))
         code = code.replace(**observation_tables(locations, records))
         self.assertTrue(code.co_exceptiontable)
         self.assertFalse(semantic_parts(code.co_exceptiontable)[0])
@@ -134,13 +134,14 @@ class SemanticReaderTests(unittest.TestCase):
         site = next(i for i in dis.get_instructions(code) if i.opname == "FOR_ITER")
         entry = next(row for row in _opcode.get_exception_entries(code)
                      if row[0] <= site.offset < row[1])
-        exceptions, _ = semantic_parts(code.co_exceptiontable)
+        exceptions, _, transfers, ranges = semantic_parts(code.co_exceptiontable)
         locations, _ = position_parts(code.co_linetable)
         records = observation_records(code)
         source_line = code.co_firstlineno + 300
         records.append((site.offset, site.jump_target, 1,
                         source_line, source_line, -1, -1, *entry[2:]))
-        supplied = observation_tables(locations, records, exceptions)
+        supplied = observation_tables(locations, records, exceptions,
+                                      transfers=transfers, ranges=ranges)
         code = code.replace(**supplied)
         locations, positions = position_parts(code.co_linetable)
         no_columns = [(line, end, -1, -1) for line, end, _, _ in positions]

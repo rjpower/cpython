@@ -30,8 +30,7 @@ find_error_home_view(PyThreadState *owner, _PyInterpreterFrame *frame,
             return -1;
         }
         *view = *roots->homes;
-        view->scratch_limit = (uint16_t)Py_MIN(view->scratch_limit,
-            Py_MAX(roots->remaining - view->nbindings, 0));
+        _PyFrame_ClipHomeView(view, roots->remaining);
         *authority = roots->home_authority;
         matches++;
     }
@@ -320,8 +319,7 @@ take_ownership(PyFrameObject *f, _PyInterpreterFrame *frame,
         assert(authority == _PyIR_HOME_MUST_READABLE);
         assert(roots->homes != NULL);
         view = *roots->homes;
-        view.scratch_limit = (uint16_t)Py_MIN(view.scratch_limit,
-            Py_MAX(roots->remaining - view.nbindings, 0));
+        _PyFrame_ClipHomeView(&view, roots->remaining);
     }
     _PyFrame_Copy(frame, new_frame, &view, authority);
     // _PyFrame_Copy moves the reference to the executable, but the caller

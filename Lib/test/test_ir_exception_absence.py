@@ -24,7 +24,7 @@ class ExceptionAbsenceTests(unittest.TestCase):
                  ("CALL_NO_SELF", 0, 0, 0, 0), ("RETURN_VALUE", 0),
                  ("POP_TOP", 6), ("POP_TOP", 4), ("POP_TOP", 5),
                  ("IR_JUMP", 0, 0, 6)]
-        table = exception_entry(3, 1, 8, 6 << 1)
+        table = exception_entry(3, 1, 8, 6, retained=((0, 6),))
         # Raw images are constructed but never executed: payloads need not
         # actually be callable or awaitable for the ownership controls.
         code = (lambda: None).__code__.replace(
@@ -70,7 +70,7 @@ class ExceptionAbsenceTests(unittest.TestCase):
         # The protected POP has no emitted exceptional route. Its lack of an
         # abrupt-prefix receipt must not erase the YIELD predecessor's facts.
         extended = code.replace(
-            co_exceptiontable=exception_entry(3, 2, 8, 6 << 1))
+            co_exceptiontable=exception_entry(3, 2, 8, 6, retained=((0, 6),)))
         for admitted in routes(extended):
             _testinternalcapi.get_ir(admitted, True)
 
@@ -84,20 +84,21 @@ class ExceptionAbsenceTests(unittest.TestCase):
         self.assertFalse(_opcode.get_ir_contract()[
             opcode.opmap["UNARY_NOT"]].error_routes & _opcode.IR_ERROR_COMPLETE)
         self.rejected(unknown,
-                      co_exceptiontable=exception_entry(3, 2, 8, 6 << 1))
+                      co_exceptiontable=exception_entry(3, 2, 8, 6, retained=((0, 6),)))
 
     def test_unknown_source_recovery_is_an_independent_predecessor(self):
         code, _ = self.image()
         # Start with the same edge carrying no recovery handler, so the
         # serialized negative can change only fixed-size record fields.
-        record = (3, 4, 0, 1, 1, 0, 1, -1, 0, 0)
+        record = (3, 4, 0, 1, 1, 0, 1, -1)
         locations, _ = position_parts(code.co_linetable)
-        exceptions, _ = semantic_parts(code.co_exceptiontable)
-        code = code.replace(**observation_tables(locations, [record], exceptions))
+        exceptions, _, transfers, ranges = semantic_parts(code.co_exceptiontable)
+        code = code.replace(**observation_tables(locations, [record], exceptions,
+                                  transfers=transfers, ranges=ranges))
         for admitted in routes(code):
             _testinternalcapi.get_ir(admitted, True)
         changed = bytearray(code.co_exceptiontable)
-        struct.pack_into("<iii", changed, len(changed) - 12, 8, 6, 0)
+        struct.pack_into("<i", changed, 24 + len(exceptions) + 12, 0)
         self.rejected(code, co_exceptiontable=bytes(changed))
 
     def test_real_keyword_call_held_across_await_and_throw_recovery(self):

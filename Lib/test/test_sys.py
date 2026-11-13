@@ -1870,7 +1870,12 @@ class SizeofTest(unittest.TestCase):
             INTERPRETER_FRAME = '13Pi2HccP'
         else:
             INTERPRETER_FRAME = '13P2HccP'
-        check(x, size('3P5i2Qcc4P' + INTERPRETER_FRAME + 'P'))
+        HOME_VIEW = '2HIPPI2H'
+        slots = (x.f_code.co_nlocals + len(x.f_code.co_cellvars)
+                 + len(x.f_code.co_freevars) + max(x.f_code.co_stacksize, 1))
+        # Retained exception metadata grows the cold captured view only.
+        check(x, size('3P5i2Qccc4P' + HOME_VIEW)
+              + calcsize(INTERPRETER_FRAME) - self.P + slots * self.P)
         # function
         def func(): pass
         check(func, size('17Pi'))

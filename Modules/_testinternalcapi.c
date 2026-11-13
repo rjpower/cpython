@@ -5105,6 +5105,56 @@ get_frame_selected_object_ids(PyObject *self, PyObject *arg)
 }
 
 static PyObject *
+check_frame_exception_protocol(PyObject *self, PyObject *args)
+{
+    PyObject *arg, *exception;
+    int transfer;
+    Py_ssize_t lasti;
+    if (!PyArg_ParseTuple(args, "OiOn", &arg, &transfer, &exception, &lasti)) {
+        return NULL;
+    }
+    if (!PyFrame_Check(arg)) {
+        PyErr_SetString(PyExc_TypeError, "expected a frame");
+        return NULL;
+    }
+    _PyInterpreterFrame *frame = ((PyFrameObject *)arg)->f_frame;
+    _PyIRHomeView view;
+    _PyIRHomeAuthority authority = _PyFrame_GetHomeView(frame, &view);
+    if (frame->phase_state != _PyIR_PHASE_ERROR_SCOPE ||
+        (authority != _PyIR_HOME_MUST_READABLE &&
+         authority != _PyIR_HOME_NULL_CONTROL_READABLE))
+    {
+        PyErr_SetString(PyExc_ValueError, "expected a selected error scope");
+        return NULL;
+    }
+    const _PyIRExceptionTransfer *recipe =
+        _PyIR_GetExceptionTransfer(_PyFrame_GetCode(frame), transfer);
+    if (recipe == NULL) {
+        PyErr_SetString(PyExc_ValueError, "expected an admitted transfer");
+        return NULL;
+    }
+    int selected_exception = 0, selected_lasti = recipe->lasti == IR_NO_DST;
+    uint32_t cursor = 0;
+    int begin, end;
+    while (_PyFrame_NextHomeRange(&view, &cursor, &begin, &end)) {
+        selected_exception |= begin <= recipe->exception && recipe->exception < end;
+        selected_lasti |= begin <= recipe->lasti && recipe->lasti < end;
+    }
+    int correct = selected_exception && selected_lasti;
+    if (selected_exception) {
+        PyValue value = frame->base[recipe->exception];
+        correct &= PyValue_IsObject(value) &&
+            PyValue_AsKnownObjectBorrow(value) == exception;
+    }
+    if (recipe->lasti != IR_NO_DST && selected_lasti) {
+        PyValue value = frame->base[recipe->lasti];
+        correct &= PyValue_IsTaggedIndex(value) && PyValue_UntagIndex(value) == lasti;
+    }
+    /* No frame, view, or code-owned descriptor access after Python allocation. */
+    return PyBool_FromLong(correct);
+}
+
+static PyObject *
 check_created_home_view_invalidation(PyObject *self, PyObject *arg)
 {
     if (!PyFrame_Check(arg)) {
@@ -5145,8 +5195,9 @@ static PyObject *
 check_frame_copy(PyObject *args, int mode)
 {
     int created = mode == 1;
-    int delegated = mode >= 2;
+    int delegated = mode == 2 || mode == 3;
     int clipped = mode == 3;
+    int partition = mode == 4;
     PyObject *code_object, *payload;
     if (!PyArg_ParseTuple(args, "O!O:check_frame_selected_copy", &PyCode_Type,
                           &code_object, &payload))
@@ -5203,7 +5254,7 @@ check_frame_copy(PyObject *args, int mode)
     _PyInterpreterFrame *src = PyMem_Calloc(1, size);
     /* The selectors derive their owner container from the embedded frame.
      * Private untracked storage never executes or invokes an object destructor. */
-    size_t offset = created ? offsetof(PyGenObject, gi_iframe) : delegated
+    size_t offset = created ? offsetof(PyGenObject, gi_iframe) : (delegated || partition)
         ? offsetof(PyFrameObject, _f_frame_data) : 0;
     void *dst_storage = PyMem_Calloc(1, offset + size);
     _PyInterpreterFrame *dst = dst_storage == NULL ? NULL
@@ -5229,11 +5280,18 @@ check_frame_copy(PyObject *args, int mode)
         .begin = (uint16_t)scratch_home,
         .end = (uint16_t)(scratch_home + 1),
     };
-    const _PyIRHomeView view = {
+    _PyIRHomeView view = {
         .nbindings = (uint16_t)nl,
         .scratch_limit = (uint16_t)(clipped ? 0 : selected.end),
         .nranges = !clipped, .ranges = &selected,
     };
+    if (partition) {
+        view.retained = &selected;
+        view.nretained = 1;
+        view.release_limit = view.scratch_limit;
+        view.flags = _PyIR_HOME_VIEW_RETAINED_PARTITION;
+        _PyFrame_ClipHomeView(&view, nl);
+    }
     if (delegated) {
         src->owner = FRAME_OWNED_BY_GENERATOR;
         src->ir_words = exec->words;
@@ -5255,9 +5313,10 @@ check_frame_copy(PyObject *args, int mode)
           src->base[selected_home].bits == value.bits
         : dst->base[selected_home].bits == value.bits &&
           PyValue_IsNull(src->base[selected_home]);
-    if (delegated) {
-        correct &= src->phase_state == 0 &&
-            dst->phase_state == (clipped ? 0 : _PyIR_PHASE_YIELD_DELEGATED);
+    if (delegated || partition) {
+        correct &= src->phase_state == 0;
+        correct &= dst->phase_state ==
+            (delegated && !clipped ? _PyIR_PHASE_YIELD_DELEGATED : 0);
         PyFrameObject *capture = dst_storage;
         dst->owner = FRAME_OWNED_BY_FRAME_OBJECT;
         capture->f_frame = dst;
@@ -5267,7 +5326,19 @@ check_frame_copy(PyObject *args, int mode)
         _PyIRHomeView selected_view;
         correct &= _PyFrame_GetHomeView(dst, &selected_view) == _PyIR_HOME_MUST_READABLE;
         correct &= selected_view.scratch_limit == view.scratch_limit;
-        correct &= _PyIR_DelegatedReceiverHome(dst) == (clipped ? -1 : selected_home);
+        if (delegated) {
+            correct &= _PyIR_DelegatedReceiverHome(dst) == (clipped ? -1 : selected_home);
+        }
+        else {
+            correct &= selected_view.flags == _PyIR_HOME_VIEW_RETAINED_PARTITION &&
+                selected_view.release_limit == 0;
+            uint32_t cursor = 0;
+            int begin, end, found = 0;
+            while (_PyFrame_NextHomeRange(&selected_view, &cursor, &begin, &end)) {
+                found |= begin <= selected_home && selected_home < end;
+            }
+            correct &= found;
+        }
     }
     for (int i = nl; i < n; i++) {
         if (i != selected_home) {
@@ -5325,6 +5396,73 @@ check_clipped_delegated_frame_copy(PyObject *self, PyObject *args)
 }
 
 static PyObject *
+check_retained_frame_copy(PyObject *self, PyObject *args)
+{
+    return check_frame_copy(args, 4);
+}
+
+static PyObject *
+check_retained_home_ranges(PyObject *self, PyObject *Py_UNUSED(arg))
+{
+    const _PyIRPhaseRange ranges[] = {
+        {.begin = 0, .end = 3}, {.begin = 62, .end = 65},
+        {.begin = 126, .end = 129},
+    };
+    const _PyIRPhaseRange retained[] = {
+        {.begin = 1, .end = 4}, {.begin = 60, .end = 64},
+        {.begin = 127, .end = 129},
+    };
+    _PyIRHomeView view = {
+        .nbindings = 1, .scratch_limit = 129,
+        .ranges = ranges, .nranges = Py_ARRAY_LENGTH(ranges),
+        .retained = retained, .nretained = Py_ARRAY_LENGTH(retained),
+        .flags = _PyIR_HOME_VIEW_RETAINED_PARTITION,
+    };
+    int correct = 1;
+    for (int limit = 0; limit <= 129; limit++) {
+        view.release_limit = limit;
+        unsigned char expected[130] = {1};
+        for (int home = 1; home < 130; home++) {
+            int scratch = home - 1, base = 0, keep = 0;
+            for (size_t i = 0; i < Py_ARRAY_LENGTH(ranges); i++) {
+                base |= ranges[i].begin <= scratch && scratch < ranges[i].end;
+            }
+            for (size_t i = 0; i < Py_ARRAY_LENGTH(retained); i++) {
+                keep |= retained[i].begin <= scratch && scratch < retained[i].end;
+            }
+            expected[home] = base && (keep || scratch < limit);
+            correct &= _PyFrame_HomeIsRetained(&view, home) == keep;
+        }
+        for (int reverse = 0; reverse <= 1; reverse++) {
+            unsigned char seen[130] = {0};
+            uint32_t cursor = reverse ? UINT32_MAX : 0;
+            int begin, end, previous = reverse ? 130 : -1;
+            while (reverse
+                   ? _PyFrame_PreviousHomeRange(&view, &cursor, &begin, &end)
+                   : _PyFrame_NextHomeRange(&view, &cursor, &begin, &end))
+            {
+                if (!(0 <= begin && begin < end && end <= 130)) {
+                    correct = 0;
+                    break;
+                }
+                for (int n = 0; n < end - begin; n++) {
+                    int home = reverse ? end - n - 1 : begin + n;
+                    correct &= reverse ? home < previous : home > previous;
+                    correct &= !seen[home];
+                    seen[home] = 1;
+                    previous = home;
+                }
+            }
+            correct &= memcmp(seen, expected, sizeof(seen)) == 0;
+        }
+        _PyIRHomeView clipped = view;
+        _PyFrame_ClipHomeView(&clipped, 1);
+        correct &= clipped.scratch_limit == 129 && clipped.release_limit == 0;
+    }
+    return PyBool_FromLong(correct);
+}
+
+static PyObject *
 has_empty_created_copy_plan(PyObject *self, PyObject *arg)
 {
     if (!PyCode_Check(arg)) {
@@ -5344,8 +5482,11 @@ static PyMethodDef module_functions[] = {
     {"has_empty_created_copy_plan", has_empty_created_copy_plan, METH_O},
     {"check_created_frame_copy", check_created_frame_copy, METH_VARARGS},
     {"get_frame_home_view", get_frame_home_view, METH_O},
+    {"check_frame_exception_protocol", check_frame_exception_protocol, METH_VARARGS},
     {"get_frame_selected_object_ids", get_frame_selected_object_ids, METH_O},
     {"check_frame_selected_copy", check_frame_selected_copy, METH_VARARGS},
+    {"check_retained_frame_copy", check_retained_frame_copy, METH_VARARGS},
+    {"check_retained_home_ranges", check_retained_home_ranges, METH_NOARGS},
     {"test_frame_arena", test_frame_arena, METH_NOARGS},
     {"get_transition_root_ids", get_transition_root_ids, METH_NOARGS},
     {"get_transition_shadow_status", get_transition_shadow_status, METH_NOARGS},

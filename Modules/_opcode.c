@@ -521,12 +521,12 @@ _opcode.get_exception_entries
     code: object(type="PyCodeObject *", subclass_of="&PyCode_Type")
     /
 
-Return admitted (start, end, target, slot, lasti) exception entries.
+Return admitted (start, end, transfer) exception entries.
 [clinic start generated code]*/
 
 static PyValue
 _opcode_get_exception_entries_impl(PyObject *module, PyCodeObject *code)
-/*[clinic end generated code: output=05d34b778bd6dfb2 input=2edb896bcdc0d4be]*/
+/*[clinic end generated code: output=05d34b778bd6dfb2 input=d96082ed8b527891]*/
 {
     _PyIRSemanticMap semantic = _PyIRSemantic_Stored(code->co_exceptiontable);
     const unsigned char *p = semantic.exceptions;
@@ -540,9 +540,8 @@ _opcode_get_exception_entries_impl(PyObject *module, PyCodeObject *code)
         int valid = _PyIR_ExceptionNext(&p, end, &entry);
         assert(valid == 0);
         (void)valid;
-        PyObject *row = Py_BuildValue("(iiiiO)", entry.start, entry.end,
-                                      entry.target, entry.slot,
-                                      entry.lasti ? Py_True : Py_False);
+        PyObject *row = Py_BuildValue("(iii)", entry.start, entry.end,
+                                      entry.transfer);
         if (row == NULL || PyList_AppendValue(result, PyValue_FromObjectBorrow(row)) < 0) {
             Py_XDECREF(row);
             Py_DECREF(result);
@@ -562,12 +561,12 @@ _opcode.get_recovery_entries
 
 Return semantic recovery rows.
 
-Each row contains (from, to, edge, handler, exception slot, lasti).
+Each row contains (from, to, edge, transfer).
 [clinic start generated code]*/
 
 static PyValue
 _opcode_get_recovery_entries_impl(PyObject *module, PyCodeObject *code)
-/*[clinic end generated code: output=b4d0ef6562b1c562 input=d1c948c4bb399c17]*/
+/*[clinic end generated code: output=b4d0ef6562b1c562 input=e0b3a11e780de60e]*/
 {
     _PyIRSemanticMap semantic = _PyIRSemantic_Stored(code->co_exceptiontable);
     PyObject *result = PyTuple_New(semantic.nrecords);
@@ -577,8 +576,59 @@ _opcode_get_recovery_entries_impl(PyObject *module, PyCodeObject *code)
     for (uint32_t i = 0; i < semantic.nrecords; i++) {
         _PyIRRecoveryEvent event;
         _PyIRSemantic_Event(&semantic, i, &event);
-        PyObject *row = Py_BuildValue("(iiiiii)", event.from, event.to, event.edge,
-                                      event.handler, event.exc_slot, event.lasti);
+        PyObject *row = Py_BuildValue("(iiii)", event.from, event.to, event.edge,
+                                      event.transfer);
+        if (row == NULL) {
+            Py_DECREF(result);
+            return PyValue_NULL;
+        }
+        PyTuple_SET_VALUE(result, i, PyValue_PrepareOwned(row));
+    }
+    return _PyValue_FromObjectResult(result);
+}
+
+/*[clinic input]
+
+_opcode.get_exception_transfers
+
+    code: object(type="PyCodeObject *", subclass_of="&PyCode_Type")
+    /
+
+Return semantic exception transfers.
+
+Each row contains (target, exception, lasti, retained scratch ranges).
+[clinic start generated code]*/
+
+static PyValue
+_opcode_get_exception_transfers_impl(PyObject *module, PyCodeObject *code)
+/*[clinic end generated code: output=89ee86cce923174d input=9c717da3e8480a5d]*/
+{
+    _PyIRSemanticMap semantic = _PyIRSemantic_Stored(code->co_exceptiontable);
+    PyObject *result = PyTuple_New(semantic.ntransfers);
+    if (result == NULL) {
+        return PyValue_NULL;
+    }
+    for (uint32_t i = 0; i < semantic.ntransfers; i++) {
+        _PyIRExceptionTransfer transfer;
+        _PyIRSemantic_Transfer(&semantic, i, &transfer);
+        PyObject *ranges = PyTuple_New(transfer.nranges);
+        if (ranges == NULL) {
+            Py_DECREF(result);
+            return PyValue_NULL;
+        }
+        for (uint32_t r = 0; r < transfer.nranges; r++) {
+            _PyIRPhaseRange range;
+            _PyIRSemantic_Range(&semantic, transfer.first_range + r, &range);
+            PyObject *pair = Py_BuildValue("(ii)", range.begin, range.end);
+            if (pair == NULL) {
+                Py_DECREF(ranges);
+                Py_DECREF(result);
+                return PyValue_NULL;
+            }
+            PyTuple_SET_VALUE(ranges, r, PyValue_PrepareOwned(pair));
+        }
+        PyObject *row = Py_BuildValue("(iiiN)", transfer.target,
+                                      transfer.exception, transfer.lasti, ranges);
         if (row == NULL) {
             Py_DECREF(result);
             return PyValue_NULL;
@@ -606,6 +656,7 @@ opcode_functions[] =  {
     _OPCODE_GET_SPECIAL_METHOD_NAMES_METHODDEF
     _OPCODE_GET_IR_CONTRACT_METHODDEF
     _OPCODE_GET_EXCEPTION_ENTRIES_METHODDEF
+    _OPCODE_GET_EXCEPTION_TRANSFERS_METHODDEF
     _OPCODE_GET_RECOVERY_ENTRIES_METHODDEF
     {NULL, NULL, 0, NULL}
 };

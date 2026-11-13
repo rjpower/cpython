@@ -559,10 +559,26 @@ _PyCode_ClearExec(PyCodeObject *co)
         _PyFb_Clear(exec->feedback);
     }
     if (exec->semantic_plan != NULL &&
-        (exec->semantic_plan->nsites != 0 || exec->semantic_plan->nphases != 0)) {
+        (exec->semantic_plan->nsites != 0 || exec->semantic_plan->nphases != 0 ||
+         exec->semantic_plan->ntransfers != 0)) {
         PyMem_Free((void *)exec->semantic_plan);
     }
     _PyMem_NoScanFree(exec);
+}
+
+const _PyIRExceptionTransfer *
+_PyIR_GetExceptionTransfer(PyCodeObject *code, int32_t transfer)
+{
+    if (transfer < 0) {
+        return NULL;
+    }
+    _PyCodeExec *exec = FT_ATOMIC_LOAD_PTR_ACQUIRE(code->_co_exec);
+    if (exec == NULL || exec->semantic_plan == NULL ||
+        (uint32_t)transfer >= exec->semantic_plan->ntransfers)
+    {
+        return NULL;
+    }
+    return _PyIR_PlanTransfers(exec->semantic_plan) + transfer;
 }
 
 size_t
@@ -574,7 +590,8 @@ _PyCode_ExecSizeOf(PyCodeObject *co)
     }
     size_t res = sizeof(_PyCodeExec) + exec->nwords * sizeof(_PyIRWord);
     if (exec->semantic_plan != NULL &&
-        (exec->semantic_plan->nsites != 0 || exec->semantic_plan->nphases != 0)) {
+        (exec->semantic_plan->nsites != 0 || exec->semantic_plan->nphases != 0 ||
+         exec->semantic_plan->ntransfers != 0)) {
         res += _PyIR_PlanSize(exec->semantic_plan);
     }
     _PyFbBlock *feedback = exec->feedback;

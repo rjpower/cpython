@@ -58,6 +58,10 @@ struct assembler {
     PyBytesWriter *a_except_table_writer; /* writer containing exception table */
     PyObject *a_except_table;  /* bytes containing exception table */
     int a_except_table_off;    /* offset into exception table */
+    PyBytesWriter *a_transfer_writer, *a_retained_writer;
+    PyObject *a_transfer_intern, *a_retained_intern;
+    int *a_transfer_ids;       /* handler block -> interned semantic transfer */
+    uint32_t a_ntransfers, a_nranges;
     /* Location Info */
     int a_lineno;          /* lineno of last emitted instruction */
     PyBytesWriter *a_linetable_writer; /* writer containing location info */
@@ -77,12 +81,27 @@ assemble_init(struct assembler *a, int firstlineno)
     if (a->a_except_table_writer == NULL) {
         goto error;
     }
+    a->a_transfer_writer = PyBytesWriter_Create(0);
+    a->a_retained_writer = PyBytesWriter_Create(0);
+    a->a_transfer_intern = PyDict_New();
+    a->a_retained_intern = PyDict_New();
+    if (a->a_transfer_writer == NULL || a->a_retained_writer == NULL ||
+        a->a_transfer_intern == NULL || a->a_retained_intern == NULL)
+    {
+        goto error;
+    }
     return SUCCESS;
 error:
     PyBytesWriter_Discard(a->a_linetable_writer);
     a->a_linetable_writer = NULL;
     PyBytesWriter_Discard(a->a_except_table_writer);
     a->a_except_table_writer = NULL;
+    PyBytesWriter_Discard(a->a_transfer_writer);
+    a->a_transfer_writer = NULL;
+    PyBytesWriter_Discard(a->a_retained_writer);
+    a->a_retained_writer = NULL;
+    Py_CLEAR(a->a_transfer_intern);
+    Py_CLEAR(a->a_retained_intern);
     return ERROR;
 }
 
@@ -96,6 +115,140 @@ assemble_free(struct assembler *a)
     Py_XDECREF(a->a_constslots);
     Py_XDECREF(a->a_linetable);
     Py_XDECREF(a->a_except_table);
+    PyBytesWriter_Discard(a->a_transfer_writer);
+    PyBytesWriter_Discard(a->a_retained_writer);
+    Py_XDECREF(a->a_transfer_intern);
+    Py_XDECREF(a->a_retained_intern);
+    PyMem_Free(a->a_transfer_ids);
+}
+
+static int
+compare_retained_home(const void *left, const void *right)
+{
+    int a = *(const int *)left, b = *(const int *)right;
+    return (a > b) - (a < b);
+}
+
+/* Intern a handler's resolved identities once. Physical numbering is used
+ * only to sort/coalesce membership; it does not choose which values survive. */
+static int
+assemble_exception_transfer(struct assembler *a, _PyRegCfg *cfg, int h)
+{
+    if (a->a_transfer_ids == NULL) {
+        if ((size_t)cfg->nblocks > SIZE_MAX / sizeof(int)) {
+            PyErr_NoMemory();
+            return ERROR;
+        }
+        a->a_transfer_ids = PyMem_Malloc((size_t)cfg->nblocks * sizeof(int));
+        if (a->a_transfer_ids == NULL) {
+            PyErr_NoMemory();
+            return ERROR;
+        }
+        for (int b = 0; b < cfg->nblocks; b++) {
+            a->a_transfer_ids[b] = -1;
+        }
+    }
+    if (a->a_transfer_ids[h] >= 0) {
+        return a->a_transfer_ids[h];
+    }
+    const _PyRegBlock *handler = cfg->blocks + h;
+    const int *keep = _PyReg_EH_KEEP(cfg, handler);
+    int count = handler->nretained;
+    assert(count >= 0 && count <= IR_MAX_SLOTS);
+    int *homes = PyMem_Malloc((size_t)Py_MAX(count, 1) * sizeof(int));
+    PyObject *encoded = PyBytes_FromStringAndSize(NULL, (Py_ssize_t)count * _PyIR_RETAINED_RECORD);
+    if (homes == NULL || encoded == NULL) {
+        PyMem_Free(homes);
+        Py_XDECREF(encoded);
+        PyErr_NoMemory();
+        return ERROR;
+    }
+    for (int k = 0; k < count; k++) {
+        homes[k] = _PyRegCfg_Slot(cfg, keep[k]) - cfg->nlocalsplus;
+        assert(homes[k] >= 0 && homes[k] < cfg->ntemps);
+    }
+    qsort(homes, (size_t)count, sizeof(*homes), compare_retained_home);
+    uint32_t nranges = 0;
+    for (int k = 0; k < count;) {
+        _PyIRPhaseRange range = {.begin = (uint16_t)homes[k], .end = (uint16_t)(homes[k] + 1)};
+        while (++k < count && homes[k] == range.end) {
+            range.end++;
+        }
+        _PyIRSemantic_EncodeRange((unsigned char *)PyBytes_AS_STRING(encoded) +
+                                 (size_t)nranges++ * _PyIR_RETAINED_RECORD, &range);
+    }
+    PyMem_Free(homes);
+    if (_PyBytes_Resize(&encoded, (Py_ssize_t)nranges * _PyIR_RETAINED_RECORD) < 0) {
+        return ERROR;
+    }
+    PyObject *found = NULL;
+    int status = PyDict_GetItemRef(a->a_retained_intern, encoded, &found);
+    uint32_t first = a->a_nranges;
+    if (status > 0) {
+        first = (uint32_t)PyLong_AsUnsignedLong(found);
+        Py_DECREF(found);
+    }
+    else if (status == 0 && nranges <= UINT32_MAX - first) {
+        PyObject *index = PyLong_FromUnsignedLong(first);
+        if (index == NULL || PyDict_SetItem(a->a_retained_intern, encoded, index) < 0 ||
+            PyBytesWriter_WriteBytes(a->a_retained_writer, PyBytes_AS_STRING(encoded),
+                                     PyBytes_GET_SIZE(encoded)) < 0)
+        {
+            status = -1;
+        }
+        Py_XDECREF(index);
+        a->a_nranges += nranges;
+    }
+    else {
+        if (status == 0) {
+            PyErr_NoMemory();
+        }
+        status = -1;
+    }
+    Py_DECREF(encoded);
+    if (status < 0) {
+        return ERROR;
+    }
+    int lasti = _PyReg_EH_LASTI(cfg, handler);
+    _PyIRExceptionTransfer transfer = {
+        .target = (uint32_t)handler->word, .first_range = first, .nranges = nranges,
+        .exception = (uint16_t)_PyRegCfg_Slot(cfg, _PyReg_EH_EXC(cfg, handler)),
+        .lasti = lasti == -1 ? IR_NO_DST : (uint16_t)_PyRegCfg_Slot(cfg, lasti)};
+    unsigned char bytes[_PyIR_TRANSFER_RECORD];
+    _PyIRSemantic_EncodeTransfer(bytes, &transfer);
+    encoded = PyBytes_FromStringAndSize((const char *)bytes, sizeof(bytes));
+    if (encoded == NULL) {
+        return ERROR;
+    }
+    found = NULL;
+    status = PyDict_GetItemRef(a->a_transfer_intern, encoded, &found);
+    int id = (int)a->a_ntransfers;
+    if (status > 0) {
+        id = (int)PyLong_AsLong(found);
+        Py_DECREF(found);
+    }
+    else if (status == 0 && a->a_ntransfers < INT32_MAX) {
+        PyObject *index = PyLong_FromLong(id);
+        if (index == NULL || PyDict_SetItem(a->a_transfer_intern, encoded, index) < 0 ||
+            PyBytesWriter_WriteBytes(a->a_transfer_writer, bytes, sizeof(bytes)) < 0)
+        {
+            status = -1;
+        }
+        Py_XDECREF(index);
+        a->a_ntransfers++;
+    }
+    else {
+        if (status == 0) {
+            PyErr_NoMemory();
+        }
+        status = -1;
+    }
+    Py_DECREF(encoded);
+    if (status < 0) {
+        return ERROR;
+    }
+    a->a_transfer_ids[h] = id;
+    return id;
 }
 
 static inline void
@@ -110,9 +263,13 @@ static void
 assemble_emit_exception_table_item(struct assembler *a, int value, int msb)
 {
     assert ((msb | 128) == 128);
-    assert(value >= 0 && value < (1 << 30));
+    assert(value >= 0);
+    if (value >= 1 << 30) {
+        write_except_byte(a, (value >> 30) | CONTINUATION_BIT | msb);
+        msb = 0;
+    }
     if (value >= 1 << 24) {
-        write_except_byte(a, (value >> 24) | CONTINUATION_BIT | msb);
+        write_except_byte(a, ((value >> 24)&0x3f) | CONTINUATION_BIT | msb);
         msb = 0;
     }
     if (value >= 1 << 18) {
@@ -131,7 +288,7 @@ assemble_emit_exception_table_item(struct assembler *a, int value, int msb)
 }
 
 /* See InternalDocs/exception_handling.md for details of layout */
-#define MAX_SIZE_OF_ENTRY 20
+#define MAX_SIZE_OF_ENTRY 18
 
 static int
 assemble_emit_exception_table_entry(struct assembler *a, int start, int end,
@@ -143,18 +300,11 @@ assemble_emit_exception_table_entry(struct assembler *a, int start, int end,
     }
     int size = end-start;
     assert(end > start);
-    _PyRegBlock *handler = &cfg->blocks[h];
-    int target = handler->word;
-    /* The handler starts with the exception on top of the stack, at depth
-     * startdepth - 1, and lasti, if it keeps it, below: the entry names
-     * the slot of the exception, whose temporary is canonical. */
-    int exc_slot = cfg->nlocalsplus + handler->startdepth - 1;
-    assert(exc_slot - handler->preserve_lasti >= cfg->nlocalsplus);
-    int slot_lasti = (exc_slot<<1) | handler->preserve_lasti;
+    int transfer = assemble_exception_transfer(a, cfg, h);
+    RETURN_IF_ERROR(transfer);
     assemble_emit_exception_table_item(a, start, (1<<7));
     assemble_emit_exception_table_item(a, size, 0);
-    assemble_emit_exception_table_item(a, target, 0);
-    assemble_emit_exception_table_item(a, slot_lasti, 0);
+    assemble_emit_exception_table_item(a, transfer, 0);
     return SUCCESS;
 }
 
@@ -353,7 +503,7 @@ assemble_location_info(struct assembler *a, _PyRegCfg *cfg, int firstlineno)
 /* Source-only operations occupy no word. Find the actual continuation first,
  * then record only this edge's eliminated source lines and exception state. */
 static int
-assemble_source_edge(PyBytesWriter *writer, PyBytesWriter *positions,
+assemble_source_edge(struct assembler *a, PyBytesWriter *writer, PyBytesWriter *positions,
                      _PyRegCfg *cfg, int from,
                      int edge, int block, int first)
 {
@@ -384,13 +534,11 @@ assemble_source_edge(PyBytesWriter *writer, PyBytesWriter *positions,
         }
         _PyIRRecoveryEvent event = {
             .from = from, .to = to, .edge = edge,
-            .handler = -1, .exc_slot = 0, .lasti = 0,
+            .transfer = -1,
         };
         if (op->except >= 0) {
-            _PyRegBlock *handler = &cfg->blocks[op->except];
-            event.handler = handler->word;
-            event.exc_slot = cfg->nlocalsplus + handler->startdepth - 1;
-            event.lasti = handler->preserve_lasti;
+            event.transfer = assemble_exception_transfer(a, cfg, op->except);
+            RETURN_IF_ERROR(event.transfer);
         }
         unsigned char encoded[_PyIR_RECOVERY_RECORD];
         _PyIRSemantic_EncodeEvent(encoded, &event);
@@ -447,7 +595,7 @@ assemble_source_map(struct assembler *a, _PyRegCfg *cfg)
             const _PyIRFormat *fmt = _PyRegCfg_FormatOf(control->opcode, control->oparg);
             if (control->target >= 0 && !(fmt->flags & _PyIR_NAMES_TARGET)) {
                 int target = control->target;
-                if (assemble_source_edge(writer, positions, cfg, op->word,
+                if (assemble_source_edge(a, writer, positions, cfg, op->word,
                                          _PyIR_EDGE_TAKEN, target,
                                          cfg->blocks[target].start) < 0)
                 {
@@ -455,7 +603,7 @@ assemble_source_map(struct assembler *a, _PyRegCfg *cfg)
                 }
             }
             if (!IS_NO_FALLTHROUGH_OPCODE(control->opcode) &&
-                assemble_source_edge(writer, positions, cfg, op->word,
+                assemble_source_edge(a, writer, positions, cfg, op->word,
                                      _PyIR_EDGE_FALLTHROUGH, b, control_index + 1) < 0)
             {
                 goto error;
@@ -483,16 +631,31 @@ assemble_source_map(struct assembler *a, _PyRegCfg *cfg)
         return ERROR;
     }
     uint32_t count = (uint32_t)(size / _PyIR_RECOVERY_RECORD);
+    PyObject *transfers = PyBytesWriter_Finish(a->a_transfer_writer);
+    a->a_transfer_writer = NULL;
+    PyObject *ranges = PyBytesWriter_Finish(a->a_retained_writer);
+    a->a_retained_writer = NULL;
+    if (transfers == NULL || ranges == NULL) {
+        Py_XDECREF(transfers);
+        Py_XDECREF(ranges);
+        Py_DECREF(records);
+        Py_DECREF(location_records);
+        return ERROR;
+    }
     PyObject *semantic = _PyIRSemantic_Pack(
         (const unsigned char *)PyBytes_AS_STRING(a->a_except_table),
         (uint32_t)PyBytes_GET_SIZE(a->a_except_table),
-        (const unsigned char *)PyBytes_AS_STRING(records), count);
+        (const unsigned char *)PyBytes_AS_STRING(records), count,
+        (const unsigned char *)PyBytes_AS_STRING(transfers), a->a_ntransfers,
+        (const unsigned char *)PyBytes_AS_STRING(ranges), a->a_nranges);
     PyObject *map = semantic == NULL ? NULL : _PyIRPositions_Pack(
         (const unsigned char *)PyBytes_AS_STRING(a->a_linetable),
         (uint32_t)PyBytes_GET_SIZE(a->a_linetable),
         (const unsigned char *)PyBytes_AS_STRING(location_records), count);
     Py_DECREF(records);
     Py_DECREF(location_records);
+    Py_DECREF(transfers);
+    Py_DECREF(ranges);
     if (map == NULL) {
         Py_XDECREF(semantic);
         return ERROR;

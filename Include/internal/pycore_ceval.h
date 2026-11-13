@@ -41,19 +41,12 @@ extern int _PyEval_SetTraceValueAllThreads(PyInterpreterState *interp, _Py_value
 
 extern int _PyEval_SetOpcodeTrace(PyFrameObject *f, bool enable);
 
-/* Semantic exception recovery, independent of source attribution. Four ints
- * are returned in rax:rdx on x86-64 SysV without addressable result storage. */
-typedef struct {
-    int handled;
-    int exc_slot;
-    int handler;
-    int lasti;
-} _PyExceptionHandler;
-
-/* Retain a failed source event's handler recipe across cleanup reentry. */
+/* Retain a failed source event's semantic transfer ID across cleanup reentry.
+ * The frame marker distinguishes an explicit unhandled override (-1) from
+ * no pending override. */
 extern void _PyEval_RecordSourceError(PyThreadState *tstate,
                                     _PyInterpreterFrame *frame,
-                                    _PyExceptionHandler handler);
+                                    int32_t transfer);
 
 // Helper to look up a builtin object
 // Export for 'array' shared extension

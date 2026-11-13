@@ -2779,7 +2779,7 @@ class IRStack(Stack):
                     return True
                 if (var.name == canonical_result
                         or var.name in lay.canonical_outputs):
-                    out.emit(f"assert(PyValue_IsNull({slot}) || "
+                    out.emit(f"assert(!_PyFrame_HomeIsPresent(frame, &{slot}) || "
                              f"PyValue_Is({slot}, {var.name}));\n")
                     out.emit(f"_PyFrame_WriteHome(frame, &{slot}, {var.name});\n")
                     out.emit(f"_PyValue_CheckTemp({slot});\n")

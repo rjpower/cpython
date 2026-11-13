@@ -591,6 +591,8 @@ enum {
     _PyIR_HOME_VIEW_PRESENCE = 1,
 };
 
+#define _PyIR_HOME_VIEW_RETAINED_PARTITION 1u
+
 typedef struct {
     uint16_t nbindings, scratch_limit;
     uint32_t nranges:24, kind:2, first_bit:6;
@@ -598,10 +600,16 @@ typedef struct {
         const _PyIRPhaseRange *ranges;
         const uint64_t *presence;
     };
+    /* During exceptional release, keep remains visible above the cursor.
+     * Both the retained ranges and release limit are scratch-relative. */
+    const _PyIRPhaseRange *retained;
+    uint32_t nretained;
+    uint16_t release_limit;
+    uint16_t flags;
 } _PyIRHomeView;
 
 #if SIZEOF_VOID_P == 8
-static_assert(sizeof(_PyIRHomeView) == 16, "home views keep their cold size");
+static_assert(sizeof(_PyIRHomeView) == 32, "home views keep their cold size");
 #endif
 
 /* Returns NONE before reading homes if the active publication is not covered.

@@ -1874,7 +1874,13 @@ class SizeofTest(unittest.TestCase):
             slots = (code.co_nlocals + len(code.co_cellvars)
                      + len(code.co_freevars) + max(code.co_stacksize, 1))
             return ((slots + 126) // 64) * 8
-        check(x, size('3P5i2Qcc4P' + INTERPRETER_FRAME + 'P')
+        HOME_VIEW = '2HIPPI2H'
+        slots = (x.f_code.co_nlocals + len(x.f_code.co_cellvars)
+                 + len(x.f_code.co_freevars) + max(x.f_code.co_stacksize, 1))
+        # The cold captured view includes the retained exception partition;
+        # the interpreter-frame header and generator header do not grow.
+        check(x, size('3P5i2Qccc4P' + HOME_VIEW)
+              + calcsize(INTERPRETER_FRAME) - self.P + slots * self.P
               + bitmap_tail_size(x.f_code))
         # function
         def func(): pass

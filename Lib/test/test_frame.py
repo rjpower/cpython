@@ -685,6 +685,18 @@ class DelegatedPhaseTest(unittest.TestCase):
 
 
 class CopyHomeViewTest(unittest.TestCase):
+    def test_copy_retains_owner_above_release_cursor(self):
+        internal = import_helper.import_module('_testinternalcapi')
+
+        def body(value):
+            return value, value
+
+        for payload in ([], 42, None):
+            with self.subTest(payload=payload):
+                before = sys.getrefcount(payload)
+                internal.check_retained_frame_copy(body.__code__, payload)
+                self.assertEqual(sys.getrefcount(payload), before)
+
     def test_created_home_view_requires_marker_and_tracks_current_locals(self):
         internal = import_helper.import_module('_testinternalcapi')
 

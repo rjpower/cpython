@@ -23166,7 +23166,7 @@
                 ir_own_B = PyValue_NULL;
                 PyValue receiver = ir_own_B;
                 frame->phase_state = 0;
-                assert(PyValue_IsNull(IR_SLOT(IR_A(ir_word))) || PyValue_Is(IR_SLOT(IR_A(ir_word)), attr));
+                assert(!_PyFrame_HomeIsPresent(frame, &IR_SLOT(IR_A(ir_word))) || PyValue_Is(IR_SLOT(IR_A(ir_word)), attr));
                 _PyFrame_WriteHome(frame, &IR_SLOT(IR_A(ir_word)), attr);
                 _PyValue_CheckTemp(IR_SLOT(IR_A(ir_word)));
                 {

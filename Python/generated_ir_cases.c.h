@@ -17547,12 +17547,20 @@
             (void)oparg;
             PyValue *window = &IR_SLOT(IR_B(ir_word));
             (void)window;
-            PyValue iter;
             PyValue null_or_index;
+            PyValue iter;
             PyValue next;
-            // _ITER_CHECK_LIST
+            // _GUARD_TOS_NOT_NULL
             {
                 null_or_index = _PyFrame_ReadHome(frame, &window[1]);
+                if (PyValue_IsNull(null_or_index)) {
+                    UPDATE_MISS_STATS(FOR_ITER);
+                    assert(_PyOpcode_Deopt[opcode] == (FOR_ITER));
+                    JUMP_TO_PREDICTED(FOR_ITER);
+                }
+            }
+            // _ITER_CHECK_LIST
+            {
                 iter = _PyFrame_ReadHome(frame, &window[0]);
                 if (PyValue_IsNull(iter)) {
                     PyErr_SetString(PyExc_SystemError, "code reads an absent required input");
@@ -17726,12 +17734,20 @@
             (void)oparg;
             PyValue *window = &IR_SLOT(IR_B(ir_word));
             (void)window;
-            PyValue iter;
             PyValue null_or_index;
+            PyValue iter;
             PyValue next;
-            // _ITER_CHECK_TUPLE
+            // _GUARD_TOS_NOT_NULL
             {
                 null_or_index = _PyFrame_ReadHome(frame, &window[1]);
+                if (PyValue_IsNull(null_or_index)) {
+                    UPDATE_MISS_STATS(FOR_ITER);
+                    assert(_PyOpcode_Deopt[opcode] == (FOR_ITER));
+                    JUMP_TO_PREDICTED(FOR_ITER);
+                }
+            }
+            // _ITER_CHECK_TUPLE
+            {
                 iter = _PyFrame_ReadHome(frame, &window[0]);
                 if (PyValue_IsNull(iter)) {
                     PyErr_SetString(PyExc_SystemError, "code reads an absent required input");

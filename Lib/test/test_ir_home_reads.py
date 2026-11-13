@@ -30,8 +30,9 @@ class HomeReadTests(unittest.TestCase):
                 function = types.FunctionType(code, {})
                 for _ in range(2 * _testinternalcapi.SPECIALIZATION_THRESHOLD):
                     self.assertEqual(function(values), [1, 2, 3])
-                self.assertTrue(any(row[0] == handler
-                                    for row in _testinternalcapi.get_ir(code, True)))
+                rows = _testinternalcapi.get_ir(code, True)
+                self.assertTrue(any(row[0] == handler for row in rows),
+                                (handler, rows))
                 with self.subTest(handler=handler):
                     self.assertEqual(function(iter([4, 5])), [4, 5])
                     self.assertEqual(function(Iterable()), [7, 8])
@@ -205,8 +206,9 @@ class HomeReadTests(unittest.TestCase):
     def test_required_array_gap_does_not_publish_a_container(self):
         for name in ("BUILD_TUPLE", "BUILD_LIST"):
             code = make_code([
-                ("LOAD_CONST", 1), (name, 0, 1, 2), ("POP_TOP", 0),
-                ("LOAD_CONST", 0), ("RETURN_VALUE", 0)], slots=3)
+                ("LOAD_CONST", 1), ("LOAD_FAST_AND_CLEAR", 2, 0),
+                (name, 0, 1, 2), ("RETURN_VALUE", 0)],
+                slots=2, locals=("missing",))
             for admitted in routes(code):
                 with self.subTest(name=name, route=admitted), self.assertRaisesRegex(
                         SystemError, "absent required input"):
@@ -224,10 +226,11 @@ class HomeReadTests(unittest.TestCase):
 
     def test_absent_nullable_copy_swap_and_retirement(self):
         code = make_code([
-            ("COPY", 0, 1), ("SWAP", 0, 2),
-            ("POP_TOP", 0), ("POP_TOP", 1),
-            ("LOAD_CONST", 0), ("RETURN_VALUE", 0)], slots=2,
-            consts=(42,))
+            ("LOAD_FAST_AND_CLEAR", 1, 0),
+            ("COPY", 1, 1), ("SWAP", 1, 2),
+            ("POP_TOP", 1), ("POP_TOP", 2),
+            ("LOAD_CONST", 1), ("RETURN_VALUE", 1)], slots=2,
+            locals=("missing",), consts=(42,))
         for admitted in routes(code):
             with self.subTest(route=admitted):
                 self.assertEqual(types.FunctionType(admitted, {})(), 42)

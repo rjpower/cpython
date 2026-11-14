@@ -84,7 +84,7 @@ HELPERS = {
         HomeEffect.UNKNOWN, may_fail=True, callback=True, result_owned=True),
     "IS_PEP523_HOOKED": native_helper((Kind.TSTATE,), Kind.SCALAR),
     "PyValue_DUP": native_helper((Kind.VALUE,), Kind.VALUE),
-    "PyValue_XDUP": native_helper((Kind.VALUE,), Kind.VALUE),
+    "PyValue_XDUP": native_helper((Kind.VALUE,), Kind.VALUE, result_owned=True),
     "TAKE": native_helper((Kind.VALUE,), Kind.VALUE),
     "PyValue_IsNull": native_helper((Kind.VALUE,), Kind.SCALAR),
     "PyValue_IsNone": native_helper((Kind.VALUE,), Kind.SCALAR),

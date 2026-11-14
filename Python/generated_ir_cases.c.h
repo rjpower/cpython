@@ -14831,8 +14831,16 @@
                 null_or_index = PyValue_IncrementTaggedIndexNoOverflow(null_or_index);
             }
             IR_PUBLISH_TEMP(window[1], null_or_index);
-            IR_PUBLISH_TEMP(window[2], next);
-            IR_MOVE_TO_DST_OR_DISCARD(IR_A(ir_word), window[2]);
+            if (IR_IS_LOCAL(IR_A(ir_word))) {
+                _PyFrame_WriteHome(frame, &window[2], PyValue_NULL);
+                IR_STORE_DST(IR_A(ir_word), next);
+            }
+            else {
+                IR_PUBLISH_TEMP(window[2], next);
+            }
+            if (!IR_IS_LOCAL(IR_A(ir_word))) {
+                IR_MOVE_TO_DST_OR_DISCARD(IR_A(ir_word), window[2]);
+            }
             if (!PyValue_IsNull(ir_displaced)) {
                 frame->phase_state = 0;
                 if (finish_displaced_local(tstate, frame, next_instr, NULL, ir_displaced) < 0) {

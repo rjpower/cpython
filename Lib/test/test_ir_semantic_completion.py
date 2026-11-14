@@ -1,8 +1,10 @@
 """Loop/send outcomes own their results and real continuations."""
 
 import dis
+import gc
 import sys
 import unittest
+import weakref
 
 from test.support import import_helper
 
@@ -15,6 +17,52 @@ def opnames(function):
 
 
 class SemanticCompletionTests(unittest.TestCase):
+    def test_list_body_publishes_local_before_displaced_owner_reentry(self):
+        def consume(factory, items):
+            mutable = 0
+            last = factory()
+            for last in items:
+                pass
+            return last, mutable
+
+        for _ in range(ROUNDS):
+            self.assertEqual(consume(lambda: None, [37]), (37, 0))
+        rows = _testinternalcapi.get_ir(consume.__code__, True)
+        self.assertTrue(any(row[0] == "FOR_ITER_LIST" and row[1] < consume.__code__.co_nlocals
+                            for row in rows))
+
+        class Payload:
+            pass
+
+        items = [Payload()]
+        reference = weakref.ref(items[0])
+        events = []
+
+        class Displaced:
+            def __del__(self):
+                frame = sys._getframe(1)
+                while frame is not None and frame.f_code is not consume.__code__:
+                    frame = frame.f_back
+                if frame is None:
+                    events.append("missing consumer")
+                    return
+                published = frame.f_locals["last"] is reference()
+                frame.f_locals["mutable"] = 42
+                items.clear()
+                gc.collect()
+                events.append((published, reference() is not None,
+                               frame.f_locals["mutable"], _testinternalcapi.gc_verify()))
+
+        result, mutable = consume(Displaced, items)
+        self.assertIs(result, reference())
+        self.assertEqual(mutable, 42)
+        self.assertEqual(events, [(True, True, 42, [])])
+        del result
+        gc.collect()
+        self.assertIsNone(reference())
+        marker = object()
+        self.assertEqual(consume(lambda: marker, []), (marker, 0))
+
     def test_monitored_generator_for_completion(self):
         item, returned = object(), object()
 

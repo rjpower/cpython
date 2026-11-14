@@ -2440,14 +2440,6 @@ class FinalOutputBinding:
     source_home_policy: str
 
 
-# A producer declaration, resolved against external IO and the existing BODY
-# outcome. It changes only the final local publication, never address routing.
-FINAL_OUTPUT_BINDINGS = {
-    "_ITER_NEXT_LIST": FinalOutputBinding("BODY", 2, ROLE_DST,
-                                         "FINAL_COMMIT", "VACATE_SOURCE"),
-}
-
-
 @dataclass(frozen=True)
 class FinalOutputSource:
     binding: FinalOutputBinding
@@ -3070,31 +3062,13 @@ class IRStack(Stack):
                     and not var.in_memory() and var.in_local and var.owns_value):
                 self.own_inplace(out, var)
                 dst = FIELD_VARS[source.destination_field]
-                if source.binding.source_home_policy == "NO_SOURCE_HOME":
-                    expression = f"IR_STORE_DST({dst}, {var.name})"
-                    out.emit(f"{expression};\n")
-                    self.dst_stores.append(expression)
-                    var.owns_value = False
-                    self.final_output_receipt = source.binding
-                    return False
-                slot = self.window_slot(memory_offset)
-                out.emit(f"if (IR_IS_LOCAL({dst})) {{\n")
-                # This cell may contain stale non-owning bits. Match the
-                # old move's NULL poststate before any local retirement.
-                out.emit(f"_PyFrame_WriteHome(frame, &{slot}, PyValue_NULL);\n")
-                out.emit(f"IR_STORE_DST({dst}, {var.name});\n")
-                out.emit("}\n")
-                out.emit("else {\n")
-                out.emit(f"IR_PUBLISH_TEMP({slot}, {var.name});\n")
-                out.emit("}\n")
-                self.home_writes += 1
-                self.home_write_receipts += 1
-                # This is a conditional physical receipt, not an unconditional
-                # scalar-graph publication to A on temp/discard paths.
+                assert source.binding.source_home_policy == "NO_SOURCE_HOME"
+                expression = f"IR_STORE_DST({dst}, {var.name})"
+                out.emit(f"{expression};\n")
+                self.dst_stores.append(expression)
                 var.owns_value = False
                 self.final_output_receipt = source.binding
-                # B+2 does not hold this value on every runtime arm. Do not
-                # give save_variables() a false memory-offset receipt.
+                # The result is in A, not the frontend's window position.
                 return False
             role = self.call_input_role(memory_offset)
             if role is not None:
@@ -4075,20 +4049,19 @@ class IREmitter(Emitter):
         if assignment is None or not assignment[2]:
             return None
         tkn = assignment[2][0]
-        if (tkn.text not in {"PyValue_XDUP", "PyValue_FromObjectSteal"}
+        if (tkn.text != "PyValue_FromObjectSteal"
                 or len(assignment[2]) < 2 or assignment[2][1].kind != "LPAREN"
                 or HELPERS[tkn.text].result_owned is not True):
             return None
         args, end = instruction_macro_args(tkn, TokenIterator(assignment[2][1:]))
         if len(args) != 1 or end is not assignment[2][-1]:
             return None
-        if tkn.text == "PyValue_FromObjectSteal":
-            source = self.final_output_source
-            if (source is None or not independent_result_contract(inst)
-                    or source.binding.source_home_policy != "NO_SOURCE_HOME"
-                    or [token.text for token in args[0]] != [self.steal_success_native]):
-                return None
-            self.steal_success_native = None
+        source = self.final_output_source
+        if (source is None or not independent_result_contract(inst)
+                or source.binding.source_home_policy != "NO_SOURCE_HOME"
+                or [token.text for token in args[0]] != [self.steal_success_native]):
+            return None
+        self.steal_success_native = None
         # Reuse the parsed direct RHS identity. A declaration, second source
         # reference or opaque preprocessor directive can replace the callee.
         parts = [part for part in inst.parts if isinstance(part, Uop)]
@@ -6653,30 +6626,7 @@ def final_output_source(inst: Instruction, fmt: IRFormat) -> FinalOutputSource |
         binding = FinalOutputBinding("FALLTHROUGH", 0, ROLE_DST,
                                      "FINAL_COMMIT", "NO_SOURCE_HOME")
         return FinalOutputSource(binding, inst.parts[0], result, fmt.field_of(ROLE_DST))
-    parts = [part for part in inst.parts if isinstance(part, Uop)]
-    declared = [(part, FINAL_OUTPUT_BINDINGS[part.name]) for part in parts
-                if part.name in FINAL_OUTPUT_BINDINGS]
-    if not declared or inst.name.startswith("INSTRUMENTED_"):
-        return None
-    if len(declared) != 1:
-        raise analysis_error("conflicting final output bindings", inst.where)
-    producer, binding = declared[0]
-    inputs, outputs = external_io(inst)
-    if (binding.edge != "BODY" or binding.output_index != 2
-            or binding.destination_role != ROLE_DST or binding.phase != "FINAL_COMMIT"
-            or binding.source_home_policy != "VACATE_SOURCE"
-            or not fmt.window or not fmt.store_dst or fmt.dst_offset != 2
-            or fmt.field_of(ROLE_DST) != "A" or fmt.field_of(ROLE_BASE) != "B"
-            or len(inputs) != 2 or len(outputs) != 3
-            or any(item.is_array() for item in inputs)
-            or any(entry.item.is_array() for entry in outputs)
-            or [entry.external for entry in outputs[:2]] != [0, 1]
-            or outputs[2].external >= 0 or outputs[2].aliased
-            or parts[-1] is not producer
-            or handler_output_kind(inst, fmt) != "_PyIR_OUTPUT_OUTCOME"):
-        raise analysis_error("final output binding disagrees with its BODY outcome", inst.where)
-    return FinalOutputSource(binding, producer, outputs[binding.output_index].item.name,
-                             fmt.field_of(ROLE_DST))
+    return None
 
 
 def emit_final_outputs(inst, fmt, mode, stack: IRStack, out: CWriter,
@@ -6711,16 +6661,6 @@ def emit_final_outputs(inst, fmt, mode, stack: IRStack, out: CWriter,
         else:
             macro = "IR_MOVE_TO_DST_OR_DISCARD" if fmt.discards else "IR_MOVE_TO_DST"
             expression = f"{macro}({dst}, window[{fmt.dst_offset}])"
-        if stack.final_output_receipt is not None:
-            # Each runtime arm publishes one destination. The direct arm
-            # has already vacated its unused result window before retirement.
-            stack.dst_stores.append(f"final local publication or {expression}")
-            assert stack.final_output_candidate is not None
-            stack.final_output_candidate.kill()
-            out.emit(f"if (!IR_IS_LOCAL({dst})) {{\n")
-            out.emit(f"{expression};\n")
-            out.emit("}\n")
-            return fmt.dst_offset
         stack.dst_stores.append(expression)
         out.emit(f"{expression};\n")
         return fmt.dst_offset
@@ -7495,9 +7435,7 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
     out.start_line()
     if reachable:
         assert isinstance(stack, IRStack)
-        binding = (emitter.final_output_source if fmt.independent_result or OwnershipEvent(
-            "_PyIR_OWNER_NORMAL_COMPLETION", src=2, dst=1) in emitter.normal_completions
-            else None)
+        binding = emitter.final_output_source
         emitter.normal_result_offsets.add(emit_final_outputs(inst, fmt, mode, stack, out, binding))
         if stack.final_output_receipt is not None:
             emitter.final_output_receipts.add(stack.final_output_receipt)

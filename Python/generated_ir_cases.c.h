@@ -4653,9 +4653,8 @@
                 PROCESS_ERROR_AT(RAISE, 0, this_instr);
             }
             list = PyValue_FromObjectSteal(list_o);
-            IR_CLEAR_SLOTS(&window[1], -1 + oparg);
-            IR_PUBLISH_TEMP(window[0], list);
-            IR_MOVE_TO_DST_OR_DISCARD(IR_A(ir_word), window[0]);
+            IR_CLEAR_SLOTS(window, oparg);
+            IR_STORE_DST(IR_A(ir_word), list);
             if (!PyValue_IsNull(ir_displaced)) {
                 frame->phase_state = 0;
                 if (finish_displaced_local(tstate, frame, next_instr, NULL, ir_displaced) < 0) {
@@ -4978,9 +4977,8 @@
                 PROCESS_ERROR_AT(RAISE, 0, this_instr);
             }
             tup = PyValue_FromObjectSteal(tup_o);
-            IR_CLEAR_SLOTS(&window[1], -1 + oparg);
-            IR_PUBLISH_TEMP(window[0], tup);
-            IR_MOVE_TO_DST_OR_DISCARD(IR_A(ir_word), window[0]);
+            IR_CLEAR_SLOTS(window, oparg);
+            IR_STORE_DST(IR_A(ir_word), tup);
             if (!PyValue_IsNull(ir_displaced)) {
                 frame->phase_state = 0;
                 if (finish_displaced_local(tstate, frame, next_instr, NULL, ir_displaced) < 0) {

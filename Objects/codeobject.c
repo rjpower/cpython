@@ -2683,7 +2683,10 @@ semantic_leaf_step(const semantic_image *image, semantic_worklist *work,
             uint64_t mask = UINT64_C(1) << (bit % 64);
             _PyIRPhysicalTransfer physical = _PyIR_NormalPhysicalTransfer(
                 word, arg, 0, nl + bit, nl, nl + image->scratch);
-            if (physical.kind != _PyIR_PHYSICAL_PRESERVE) {
+            if (physical.kind == _PyIR_PHYSICAL_SET_NULL) {
+                state[SEM_NULL * work->nwords + bit / 64] |= mask;
+            }
+            else if (physical.kind != _PyIR_PHYSICAL_PRESERVE) {
                 state[SEM_NULL * work->nwords + bit / 64] &= ~mask;
             }
             int absence = _PyIR_NormalCallAbsence(

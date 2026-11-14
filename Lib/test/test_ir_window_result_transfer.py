@@ -82,6 +82,37 @@ class WindowResultTransferTests(unittest.TestCase):
             self.assertEqual(first, [])
             self.assertIsNot(first, other)
 
+    def test_builder_recipient_reuses_a_physically_drained_call_argument(self):
+        for builder in ("BUILD_LIST", "BUILD_TUPLE"):
+            words = [("LOAD_CONST", 0), ("LOAD_CONST", 2),
+                     ("CALL_NO_SELF", 4095, 0, 1, 0),
+                     ("IR_JUMP", 0, 0, 4), (builder, 2, 5, 0, 0),
+                     ("RETURN_VALUE", 2)]
+            # Admission reasons about ownership independently of callability.
+            # S2 is an actual argument drained by CALL, not its unused tail.
+            code = make_code(words, slots=5)
+            for admitted in routes(code):
+                self.assertEqual(admitted.co_code, code.co_code)
+            bad = words.copy()
+            bad[3] = ("LOAD_CONST", 2)
+            self.assert_rejected(code, bad, "unproved result recipient")
+            bad = words.copy()
+            bad[4] = (builder, 4, 5, 0, 0)
+            bad[5] = ("RETURN_VALUE", 4)
+            self.assert_rejected(code, bad, "unproved result recipient")
+
+        def prepare(fn, value):
+            fn(value)
+            first, second = [], []
+            return first, second
+
+        for admitted in routes(prepare.__code__):
+            function = types.FunctionType(admitted, globals())
+            for _ in range(20):
+                first, second = function(lambda value: None, object())
+                self.assertEqual((first, second), ([], []))
+                self.assertIsNot(first, second)
+
     def test_builder_results_are_independent_of_the_input_span(self):
         for builder, expected in (("BUILD_LIST", list), ("BUILD_TUPLE", tuple)):
             for count in (0, 2):

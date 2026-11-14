@@ -199,7 +199,7 @@ _PyIR_ObservedHomes(_PyIRWord word, int edge, int nl, int limit,
         return 0;
     }
     if (base >= 0) {
-        if (base < nl || base > limit - Py_MAX(reads, writes)) {
+        if (base < nl || base > limit - _PyIR_WindowExtent(fmt, arg)) {
             return 0;
         }
         for (int k = 0; k < reads; k++) {
@@ -648,7 +648,7 @@ _PyIR_NormalPhysicalTransfer(_PyIRWord word, int arg, int edge, int home,
     int through = _PyIR_Extent(fmt->through, arg);
     if (reads < 0 || writes < 0 || through < 0 || through > reads ||
         writes < through ||
-        (base >= 0 && (base < nl || base > limit - Py_MAX(reads, writes))))
+        (base >= 0 && (base < nl || base > limit - _PyIR_WindowExtent(fmt, arg))))
     {
         return unknown;
     }
@@ -824,8 +824,10 @@ _PyIR_NormalPhysicalTransfer(_PyIRWord word, int arg, int edge, int home,
             window_reads -= fmt->ninputs;
         }
     }
+    int window_extent = _PyIR_HasIndependentWindowResult(fmt)
+        ? window_reads : Py_MAX(window_reads, writes);
     if (base >= 0 && home >= base + through &&
-        home - base < Py_MAX(window_reads, writes))
+        home - base < window_extent)
     {
         return unknown;
     }
@@ -861,6 +863,22 @@ _PyIR_NormalCallAbsence(_PyIRWord word, int arg, int home, int nl, int limit)
         return _PyIR_ABSENCE_UNKNOWN;
     }
     int opcode = _PyIR_BaseOpcode(IR_HANDLER(word));
+    if (_PyIR_HasIndependentWindowResult(fmt)) {
+        int base = (int)IR_B(word), dst = (int)IR_A(word);
+        int count = _PyIR_Extent(fmt->reads, arg);
+        if (fmt->owner_events != 1 ||
+            _PyIR_OwnerPrograms[fmt->owner_program].kind !=
+                _PyIR_OWNER_NORMAL_CLEAR_INPUTS ||
+            count < 0 || base < nl || base > limit - count)
+        {
+            return _PyIR_ABSENCE_UNKNOWN;
+        }
+        if (home == dst) {
+            return _PyIR_ABSENCE_SET_VALUE;
+        }
+        return home >= base && home - base < count
+            ? _PyIR_ABSENCE_SET_EMPTY : _PyIR_ABSENCE_PRESERVE;
+    }
     int extra = opcode == CALL ? 2 : opcode == CALL_KW ? 3 :
         opcode == CALL_FUNCTION_EX ? 4 : -1;
     int base = (int)IR_B(word), dst = (int)IR_A(word);

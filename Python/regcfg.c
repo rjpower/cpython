@@ -834,7 +834,10 @@ _PyRegCfg_OpSlots(const _PyRegCfg *cfg, const _PyRegOp *op,
             return;
         }
         slots->dst = (op->flags & _PyReg_DISCARD) ? IR_NO_DST
-                   : op->dst >= 0 ? op->dst : slots->base + fmt->dst;
+                   : op->dst >= 0 ? op->dst
+                   : _PyIR_HasIndependentWindowResult(fmt)
+                     ? _PyRegCfg_Slot(cfg, out[fmt->dst])
+                     : slots->base + fmt->dst;
         return;
     }
     slots->base = top - op->npop;
@@ -967,6 +970,7 @@ compact_op(_PyRegCfg *cfg, occupancy *o, _PyRegOp *op)
     int *out = _PyReg_OUT(cfg, op);
     int nin = op->nread + op->nimplicit;
     int window = (fmt->flags & _PyIR_WINDOW) != 0;
+    int independent = _PyIR_HasIndependentWindowResult(fmt);
     // A window without inputs starts at the stack top, above the values a
     // raise leaves for the unwinder
     int top_before = o->top;
@@ -1005,7 +1009,7 @@ compact_op(_PyRegCfg *cfg, occupancy *o, _PyRegOp *op)
             base = nl + top_before;
         }
         op->base = base;
-        for (int j = 0; j < op->nout; j++) {
+        for (int j = 0; !independent && j < op->nout; j++) {
             // A result that a store elimination sent to a local passes
             // through the window
             if (out[j] >= nl) {
@@ -1013,10 +1017,11 @@ compact_op(_PyRegCfg *cfg, occupancy *o, _PyRegOp *op)
             }
         }
     }
-    else {
-        int through = fmt->dst == _PyIR_NO_DST ? op->nout
+    if (!window || independent) {
+        int through = independent ? 0 : fmt->dst == _PyIR_NO_DST ? op->nout
                                                : op->npop + fmt->dst;
-        if (through < op->nout && out[through] >= nl) {
+        if (through < op->nout && out[through] >= nl &&
+            !(independent && (op->flags & _PyReg_DISCARD))) {
             int dst;
             int v0 = out[through];
             if (_PyReg_IS_CANON(cfg, v0)) {
@@ -1067,6 +1072,10 @@ compact_op(_PyRegCfg *cfg, occupancy *o, _PyRegOp *op)
         }
     }
     for (int j = 0; j < op->nout; j++) {
+        if (independent && j == stored &&
+            (op->dst >= 0 || (op->flags & _PyReg_DISCARD))) {
+            continue;
+        }
         int v = out[j];
         if (v < nl) {
             continue;
@@ -1211,9 +1220,15 @@ _PyRegCfg_Compact(_PyRegCfg *cfg)
                 high = Py_MAX(high, slots.dst);
             }
             else if (role == _PyIR_ROLE_BASE) {
-                // A window's handler reads and writes from its base up
-                int n = Py_MAX(op->nread, op->nout);
-                high = Py_MAX(high, slots.base + Py_MAX(n, 1) - 1);
+                // A separate result does not reserve a cell at an empty
+                // input span. Legacy windows still name a real base home.
+                int n = _PyIR_WindowExtent(fmt, op->oparg);
+                if (!_PyIR_HasIndependentWindowResult(fmt)) {
+                    n = Py_MAX(Py_MAX(op->nread, op->nout), 1);
+                }
+                if (n > 0) {
+                    high = Py_MAX(high, slots.base + n - 1);
+                }
             }
             else if (role >= _PyIR_ROLE_IN0) {
                 high = Py_MAX(high, slots.in[role - _PyIR_ROLE_IN0]);
@@ -1365,6 +1380,9 @@ _PyRegCfg_Verify(_PyRegCfg *cfg, const char *after, int physical)
                     }
                 }
                 for (int j = 0; physical && j < op->nout; j++) {
+                    if (_PyIR_HasIndependentWindowResult(fmt)) {
+                        continue;
+                    }
                     int base = op->nread > 0 ? _PyRegCfg_Slot(cfg, in[0])
                                              : op->base;
                     if (out[j] >= nl && _PyRegCfg_Slot(cfg, out[j]) != base + j) {

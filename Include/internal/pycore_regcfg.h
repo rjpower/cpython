@@ -43,8 +43,9 @@ extern "C" {
  * unwinder.  out[] are the registers it pushes, bottom first.  For a
  * register-style op an output below the position of dst passes its input
  * through and is the same register.  A window-style op reads its inputs
- * from consecutive slots from its base and writes output j to base + j;
- * compaction keeps the slots consecutive, and the verifier checks them.
+ * from consecutive slots from its base. Legacy window outputs use base+j;
+ * REGISTER_DST outputs have their own allocated recipient. Compaction and
+ * verification preserve the input span independently of that result.
  */
 
 /* The opcode of a deleted op */

@@ -373,8 +373,9 @@ typedef struct _PyIRFormat {
     uint8_t imm;            // _PyIR_LOC_*
     uint8_t fb;             // _PyIR_LOC_*
     uint8_t ninputs;        // register style
-    int8_t dst;             // slot of dst less the depth before, or for
-                            // window style less base; or _PyIR_NO_DST
+    int8_t dst;             // frontend result offset: less the input depth,
+                            // or for windows less base; or _PyIR_NO_DST.
+                            // output_kind specifies its physical home.
     uint8_t borrow_mask;    // bit k: input k may name a borrowed local
     uint8_t fb_kind;        // _PyFbKind of the entry, where fb is a field
     uint8_t fb_size;        // the bytes of that entry's type, or 0
@@ -392,7 +393,7 @@ typedef struct _PyIRFormat {
     uint8_t call_input_holes; // canonical virtual-NULL window inputs
     uint8_t error_routes;   // _PyIR_ERROR_*; conditional native error routes
     _PyIRExtent reads;      // the stack inputs, from the deepest
-    _PyIRExtent writes;     // the stack outputs, from the same slot
+    _PyIRExtent writes;     // logical outputs; output_kind maps their homes
     _PyIRExtent through;    // the deepest inputs that the handler leaves
                             // in their slots with their values: it never
                             // assigns, reassigns or takes the address of
@@ -407,6 +408,23 @@ typedef struct _PyIRFormat {
                             // word (itself for a twin), or 0
     uint32_t events;        // bit e: semantic handler or twin can fire event e
 } _PyIRFormat;
+
+/* A window describes contiguous inputs independently of a register result.
+ * Legacy window outputs still contribute to the physical window extent. */
+static inline int
+_PyIR_WindowExtent(const _PyIRFormat *fmt, int arg)
+{
+    int reads = _PyIR_Extent(fmt->reads, arg);
+    return fmt->output_kind == _PyIR_OUTPUT_REGISTER_DST
+        ? reads : Py_MAX(reads, _PyIR_Extent(fmt->writes, arg));
+}
+
+static inline int
+_PyIR_HasIndependentWindowResult(const _PyIRFormat *fmt)
+{
+    return (fmt->flags & _PyIR_WINDOW) &&
+        fmt->output_kind == _PyIR_OUTPUT_REGISTER_DST;
+}
 
 #define _PyIR_CALL_HOLE_SELF (1u << 1)
 #define _PyIR_CALL_HOLE_KWARGS (1u << 3)

@@ -3767,7 +3767,7 @@ class TestIRCases(unittest.TestCase):
             self.assertNotIn("_PyValueTemps value_owners", output)
             call = output.index(f"{helper}(values, oparg)")
             vacate = output.index("IR_CLEAR_SLOTS", call)
-            publish = output.index("IR_PUBLISH_TEMP", vacate)
+            publish = output.index("IR_STORE_DST", vacate)
             self.assertLess(call, vacate)
             self.assertLess(vacate, publish)
             self.assertNotIn("finish_", output[call:publish])
@@ -3976,7 +3976,7 @@ class TestIRCases(unittest.TestCase):
                 self.assertEqual(contracts[name].ownership_events, (
                     ir_generator.OwnershipEvent("_PyIR_OWNER_CALL_DRAIN"),))
         self.assertEqual(contracts["BUILD_TUPLE"].ownership_events, (
-            ir_generator.OwnershipEvent("_PyIR_OWNER_NORMAL_CLEAR_INPUTS", flags=1),))
+            ir_generator.OwnershipEvent("_PyIR_OWNER_NORMAL_CLEAR_INPUTS"),))
         body = analysis.instructions["BUILD_TUPLE"].parts[0].body
         changed = self.analyze("\ninst(OP, (--)) { opaque(frame); }\n")
         body.body.insert(0, changed.instructions["OP"].parts[0].body.body[0])

@@ -354,7 +354,7 @@ class IRFormat:
     roles: list[str]                # roles of fields A, B, C and D
     inputs: list[str]               # register style: input names, bottom first
     n_inputs: int                   # register style: scalar inputs
-    dst_offset: int | None          # slot of dst, from the stack pointer
+    dst_offset: int | None          # frontend result position, from the stack pointer
                                     # before, or for window style from base
     borrow_mask: int                # bit k: input k may name a borrowed local
     imm: str                        # where the oparg lives (LOC_*)
@@ -378,6 +378,7 @@ class IRFormat:
     fb_layout: str | None = None    # the entry type, see FEEDBACK_LAYOUTS
     fb_kind: str | None = None      # its _PyFbKind
     metadata_inputs: frozenset[int] = frozenset()
+    independent_result: bool = False  # contiguous inputs, separate scalar result
 
     def field_of(self, role: str) -> str | None:
         for name, r in zip(FIELDS, self.roles):
@@ -1702,6 +1703,7 @@ def compute_format(group: str, members: list[Instruction]) -> IRFormat:
         names_target=jumps and names_target_only(head),
         fb_layout=fb_layout, fb_kind=fb_kind,
         metadata_inputs=metadata_inputs,
+        independent_result=window and all(independent_result_contract(m) for m in members),
     )
 
 
@@ -2430,6 +2432,31 @@ class OwnershipEvent:
 
 
 @dataclass(frozen=True)
+class FinalOutputBinding:
+    edge: str
+    output_index: int
+    destination_role: str
+    phase: str
+    source_home_policy: str
+
+
+# A producer declaration, resolved against external IO and the existing BODY
+# outcome. It changes only the final local publication, never address routing.
+FINAL_OUTPUT_BINDINGS = {
+    "_ITER_NEXT_LIST": FinalOutputBinding("BODY", 2, ROLE_DST,
+                                         "FINAL_COMMIT", "VACATE_SOURCE"),
+}
+
+
+@dataclass(frozen=True)
+class FinalOutputSource:
+    binding: FinalOutputBinding
+    producer: Uop
+    result: str
+    destination_field: str
+
+
+@dataclass(frozen=True)
 class ErrorCheckpoint:
     id: int
     flags: int
@@ -2672,6 +2699,10 @@ class IRStack(Stack):
         self.element_guards: dict[tuple[str, int], str] = {}
         # A lexical C index, its actual value/anchor identities and scope.
         self.element_indices: dict[str, tuple[int, int, str, int]] = {}
+        self.final_output_candidate: Local | None = None
+        self.final_output_blocked = False
+        self.final_output_source: FinalOutputSource | None = None
+        self.final_output_receipt: FinalOutputBinding | None = None
 
     def copy(self) -> "IRStack":
         other = super().copy()
@@ -2702,6 +2733,9 @@ class IRStack(Stack):
         other.shape_read_complete = self.shape_read_complete
         other.element_guards = dict(self.element_guards)
         other.element_indices = dict(self.element_indices)
+        other.final_output_blocked = (self.final_output_blocked or
+                                      self.final_output_candidate is not None)
+        other.final_output_candidate = None
         return other
 
     def home_action(self, kind: str, field: int = 0,
@@ -2825,6 +2859,9 @@ class IRStack(Stack):
     def code_ran(self, *, current_identity=False) -> None:
         "Code that can rebind a local may have run: each view may dangle"
         self.shape_read_binding = None
+        if self.final_output_candidate is not None:
+            self.final_output_blocked = True
+            self.final_output_candidate.owns_value = False
         self.home_action("_PyIR_OWNER_STORAGE_CALLBACK", flags=2 if current_identity else 0)
         self.element_guards.clear()
         self.element_indices.clear()
@@ -2887,6 +2924,8 @@ class IRStack(Stack):
         return None
 
     def address(self, memory_offset: PointerOffset) -> str:
+        if self.final_output_candidate is not None:
+            self.final_output_blocked = True
         lay = self.layout
         p = memory_offset.as_int()
         if p is not None and self.home_of(p) == "in":
@@ -3004,6 +3043,8 @@ class IRStack(Stack):
         """Write var, which the stack holds at memory_offset; whether the
         frame then holds it there"""
         self.home_writes += 1
+        if not self.final and self.final_output_candidate is not None:
+            self.final_output_blocked = True
         if self.canonical_native(var):
             canonical_result = var.name
         out.start_line()
@@ -3022,11 +3063,46 @@ class IRStack(Stack):
         lay = self.layout
         if lay.window:
             self.home_node = None
+            source = self.final_output_source
+            if (source is not None and var is self.final_output_candidate
+                    and self.final and not self.final_output_blocked
+                    and not self.reloaded and self.observer_deferred is None
+                    and not var.in_memory() and var.in_local and var.owns_value):
+                self.own_inplace(out, var)
+                dst = FIELD_VARS[source.destination_field]
+                if source.binding.source_home_policy == "NO_SOURCE_HOME":
+                    expression = f"IR_STORE_DST({dst}, {var.name})"
+                    out.emit(f"{expression};\n")
+                    self.dst_stores.append(expression)
+                    var.owns_value = False
+                    self.final_output_receipt = source.binding
+                    return False
+                slot = self.window_slot(memory_offset)
+                out.emit(f"if (IR_IS_LOCAL({dst})) {{\n")
+                # This cell may contain stale non-owning bits. Match the
+                # old move's NULL poststate before any local retirement.
+                out.emit(f"_PyFrame_WriteHome(frame, &{slot}, PyValue_NULL);\n")
+                out.emit(f"IR_STORE_DST({dst}, {var.name});\n")
+                out.emit("}\n")
+                out.emit("else {\n")
+                out.emit(f"IR_PUBLISH_TEMP({slot}, {var.name});\n")
+                out.emit("}\n")
+                self.home_writes += 1
+                self.home_write_receipts += 1
+                # This is a conditional physical receipt, not an unconditional
+                # scalar-graph publication to A on temp/discard paths.
+                var.owns_value = False
+                self.final_output_receipt = source.binding
+                # B+2 does not hold this value on every runtime arm. Do not
+                # give save_variables() a false memory-offset receipt.
+                return False
             role = self.call_input_role(memory_offset)
             if role is not None:
                 out.emit(f"if (call_state & {role}) {{\n")
             self.own_inplace(out, var)
             out.emit(f"IR_PUBLISH_TEMP({self.window_slot(memory_offset)}, {var.name});\n")
+            if var is self.final_output_candidate:
+                var.owns_value = False
             if role is not None:
                 out.emit("}\n")
             return True
@@ -3251,6 +3327,8 @@ class IRStack(Stack):
 
     def merge(self, other: Stack, out: CWriter) -> None:
         assert isinstance(other, IRStack)
+        self.final_output_blocked = other.final_output_blocked = (
+            self.final_output_blocked or other.final_output_blocked)
         if self.shape_read_binding != other.shape_read_binding:
             self.shape_read_binding = other.shape_read_binding = None
         self.shape_read_complete = other.shape_read_complete = (
@@ -3369,6 +3447,10 @@ class IREmitter(Emitter):
                  formats: dict[str, IRFormat]):
         super().__init__(out, analysis.labels)
         self.formats = formats
+        self.final_output_source: FinalOutputSource | None = None
+        self.final_output_receipts: set[FinalOutputBinding] = set()
+        self.native_owned_result = None
+        self.steal_success_native: str | None = None
         # Global labels use the same emitter without entering emit_handler.
         # They have no certifying source contract or per-handler receipts.
         self.null_outputs: frozenset[str] | None = None
@@ -3537,6 +3619,7 @@ class IREmitter(Emitter):
                 raise analysis_error("steal-success helper needs an unboxed terminal handoff", tkn)
             helper = IR_HELPER_CALLEES[tkn.text]
             expression = f"{helper}({local.name}, oparg)"
+            self.steal_success_native = _statement_text(uop.body.body[0])[2]
         elif tkn.text == "IR_LOOKUP_SPECIAL":
             expression = (f"_PyObject_LookupSpecialMethod(frame, {args[0][0].text}, "
                           f"&{local.name}[0], &{local.name}[1])")
@@ -3983,6 +4066,40 @@ class IREmitter(Emitter):
             self.emit(f"PyValue_XDUP({prefix}_GET_VALUE(PyValue_AsKnownObjectBorrow({container}), {index}))")
             self.element_result = HELPERS[tkn.text]
         return True
+
+    def owned_native_result(self, stmt, uop, inst):
+        """A reached ordinary call supplies ownership, not home authority."""
+        if inst is None or stmt not in uop.body.body:
+            return None
+        assignment = value_assignment(stmt.contents)
+        if assignment is None or not assignment[2]:
+            return None
+        tkn = assignment[2][0]
+        if (tkn.text not in {"PyValue_XDUP", "PyValue_FromObjectSteal"}
+                or len(assignment[2]) < 2 or assignment[2][1].kind != "LPAREN"
+                or HELPERS[tkn.text].result_owned is not True):
+            return None
+        args, end = instruction_macro_args(tkn, TokenIterator(assignment[2][1:]))
+        if len(args) != 1 or end is not assignment[2][-1]:
+            return None
+        if tkn.text == "PyValue_FromObjectSteal":
+            source = self.final_output_source
+            if (source is None or not independent_result_contract(inst)
+                    or source.binding.source_home_policy != "NO_SOURCE_HOME"
+                    or [token.text for token in args[0]] != [self.steal_success_native]):
+                return None
+            self.steal_success_native = None
+        # Reuse the parsed direct RHS identity. A declaration, second source
+        # reference or opaque preprocessor directive can replace the callee.
+        parts = [part for part in inst.parts if isinstance(part, Uop)]
+        if (any(item.name == tkn.text for part in parts for item in
+                (*part.stack.inputs, *part.stack.outputs, *part.caches))
+                or any((token.text == tkn.text and token is not tkn)
+                       or token.kind == "CMACRO_OTHER"
+                       or token.kind.startswith("CMACRO") and tkn.text in token.text
+                       for part in parts for token in part.body.tokens())):
+            return None
+        return HELPERS[tkn.text]
 
     def canonical_outputs(self, tkn, tkn_iter, uop, storage, inst):
         # canonical_output_sources validates the complete declaration before
@@ -4756,6 +4873,8 @@ class IREmitter(Emitter):
         return out
 
     def emit_IfStmt(self, stmt, uop, storage, inst):
+        if storage.stack.final_output_candidate is not None:
+            storage.stack.final_output_blocked = True
         storage.stack.shape_read_binding = None
         storage.stack.element_guards.clear()
         storage.stack.element_indices.clear()
@@ -4796,6 +4915,8 @@ class IREmitter(Emitter):
         return storage
 
     def emit_WhileStmt(self, stmt, uop, storage, inst):
+        if storage.stack.final_output_candidate is not None:
+            storage.stack.final_output_blocked = True
         storage.stack.shape_read_binding = None
         storage.stack.element_guards.clear()
         storage.stack.element_indices.clear()
@@ -4809,6 +4930,8 @@ class IREmitter(Emitter):
         return super().emit_WhileStmt(stmt, uop, storage, inst)
 
     def emit_ForStmt(self, stmt, uop, storage, inst):
+        if storage.stack.final_output_candidate is not None:
+            storage.stack.final_output_blocked = True
         storage.stack.shape_read_binding = None
         storage.stack.element_guards.clear()
         storage.stack.element_indices.clear()
@@ -4839,6 +4962,8 @@ class IREmitter(Emitter):
             self.native_scopes.pop()
 
     def emit_MacroIfStmt(self, stmt, uop, storage, inst):
+        if storage.stack.final_output_candidate is not None:
+            storage.stack.final_output_blocked = True
         storage.stack.shape_read_binding = None
         storage.stack.element_guards.clear()
         storage.stack.element_indices.clear()
@@ -4995,6 +5120,7 @@ class IREmitter(Emitter):
         previous = self.cannot_escape
         self.statement = stmt
         self.element_result = None
+        self.native_owned_result = None
         self.owning_take_output = None
         # Capture RHS facts before TAKE/DEAD or an escaping release kills
         # its source. Apply them to the surviving identities after emission.
@@ -5061,13 +5187,33 @@ class IREmitter(Emitter):
             self.killed_inplace = None
         stack = storage.stack
         assert isinstance(stack, IRStack)
+        if reachable and self.final_output_source is not None:
+            self.native_owned_result = self.owned_native_result(stmt, uop, inst)
         if self.element_result is not None and assignment is not None:
             nonnull_changes[assignment[0]] = self.element_result.result_nonnull
         guarded = error_nonnull_value(stmt.contents)
         intrinsic = any(token.text in ELEMENT_INTRINSICS for token in stmt.contents)
-        addressed = {token.text for _, token in addressed_locals(
-            inst.name if inst is not None else "", stmt.contents,
-            {var.name: var.is_array() for var in self.current_value_locals(storage)})}
+        addressable = {var.name: var.is_array()
+                       for var in self.current_value_locals(storage)}
+        if self.final_output_source is not None:
+            addressable[self.final_output_source.result] = False
+        addressed = set()
+        for _, token in addressed_locals(
+                inst.name if inst is not None else "", stmt.contents, addressable):
+            if token.kind == "AND":
+                index = stmt.contents.index(token) + 1
+                while stmt.contents[index].kind == "LPAREN":
+                    index += 1
+                token = stmt.contents[index]
+            addressed.add(token.text)
+        if (addressed and (stack.final_output_candidate is not None or
+                self.final_output_source is not None and
+                self.final_output_source.result in addressed)):
+            stack.final_output_blocked = True
+        if (stack.final_output_candidate is not None
+                and any(token.text == stack.final_output_candidate.name
+                        for token in stmt.contents)):
+            stack.final_output_blocked = True
         for var in self.current_value_locals(storage):
             if var.name in nonnull_changes:
                 var.nonnull = nonnull_changes[var.name] and var.in_local
@@ -5098,6 +5244,16 @@ class IREmitter(Emitter):
                         and owning_receipt.result_owned is True)
         if guarded is not None and reachable:
             self.refine_current_value(storage, guarded, True)
+        source = self.final_output_source
+        if (source is not None and uop is source.producer and assignment is not None
+                and assignment[0] == source.result and reachable):
+            var = next((var for var in self.current_value_locals(storage)
+                        if var.name == source.result), None)
+            if (var is not None and any(var is output for output in storage.outputs)
+                    and var.in_local and var.ir_inplace is None):
+                var.owns_value = (self.native_owned_result is not None and
+                                  self.native_owned_result.result_owned is True)
+                stack.final_output_candidate = var if var.owns_value else None
         if self.observer_source is not None:
             self.observer_call_receipt(stmt)
             if _statement_text(stmt) == ["DISPATCH_GOTO", "(", ")", ";"]:
@@ -6021,6 +6177,12 @@ def steal_success_home_contract(part: Uop) -> bool:
                 [outputs[0].name, "=", "PyValue_FromObjectSteal", "(", result, ")", ";"])
 
 
+def independent_result_contract(inst: Instruction) -> bool:
+    """A terminal successful steal has no physical result in its input span."""
+    return (len(inst.parts) == 1 and isinstance(inst.parts[0], Uop)
+            and steal_success_home_contract(inst.parts[0]))
+
+
 def home_operation_contract(part: Uop) -> dict[int, tuple[str, int | str]]:
     """Check declared array capabilities without granting a raw pointer."""
     markers = [t for t in part.body.tokens() if t.text in IR_HELPER_EFFECTS]
@@ -6482,10 +6644,65 @@ def normal_vacate_capability(inst: Instruction, fmt: IRFormat) -> bool:
                     for part in inst.parts if isinstance(part, Uop)))
 
 
-def emit_final_outputs(inst, fmt, mode, stack: IRStack, out: CWriter) -> int | None:
+def final_output_source(inst: Instruction, fmt: IRFormat) -> FinalOutputSource | None:
+    """Resolve a declaration without changing an address or a semantic outcome."""
+    if fmt.independent_result:
+        if not independent_result_contract(inst):
+            raise analysis_error("independent result lost its successful steal contract", inst.where)
+        result = inst.parts[0].stack.outputs[0].name
+        binding = FinalOutputBinding("FALLTHROUGH", 0, ROLE_DST,
+                                     "FINAL_COMMIT", "NO_SOURCE_HOME")
+        return FinalOutputSource(binding, inst.parts[0], result, fmt.field_of(ROLE_DST))
+    parts = [part for part in inst.parts if isinstance(part, Uop)]
+    declared = [(part, FINAL_OUTPUT_BINDINGS[part.name]) for part in parts
+                if part.name in FINAL_OUTPUT_BINDINGS]
+    if not declared or inst.name.startswith("INSTRUMENTED_"):
+        return None
+    if len(declared) != 1:
+        raise analysis_error("conflicting final output bindings", inst.where)
+    producer, binding = declared[0]
+    inputs, outputs = external_io(inst)
+    if (binding.edge != "BODY" or binding.output_index != 2
+            or binding.destination_role != ROLE_DST or binding.phase != "FINAL_COMMIT"
+            or binding.source_home_policy != "VACATE_SOURCE"
+            or not fmt.window or not fmt.store_dst or fmt.dst_offset != 2
+            or fmt.field_of(ROLE_DST) != "A" or fmt.field_of(ROLE_BASE) != "B"
+            or len(inputs) != 2 or len(outputs) != 3
+            or any(item.is_array() for item in inputs)
+            or any(entry.item.is_array() for entry in outputs)
+            or [entry.external for entry in outputs[:2]] != [0, 1]
+            or outputs[2].external >= 0 or outputs[2].aliased
+            or parts[-1] is not producer
+            or handler_output_kind(inst, fmt) != "_PyIR_OUTPUT_OUTCOME"):
+        raise analysis_error("final output binding disagrees with its BODY outcome", inst.where)
+    return FinalOutputSource(binding, producer, outputs[binding.output_index].item.name,
+                             fmt.field_of(ROLE_DST))
+
+
+def emit_final_outputs(inst, fmt, mode, stack: IRStack, out: CWriter,
+                       binding: FinalOutputSource | None = None) -> int | None:
     """The physical final publication shared by ordinary and observed paths."""
     stack.final = True
+    stack.final_output_source = binding
+    if fmt.independent_result:
+        candidate = stack.final_output_candidate
+        if (binding is None or binding.binding.source_home_policy != "NO_SOURCE_HOME"
+                or candidate is None or stack.final_output_blocked or stack.reloaded
+                or stack.observer_deferred is not None or candidate.in_memory()
+                or not candidate.in_local or not candidate.owns_value):
+            raise analysis_error("independent result lacks its final owner receipt", inst.where)
+        # The helper already owns these values. Detach the entire input span
+        # before publishing A, which may alias any consumed input. In particular
+        # an empty span never forms the legacy window[1] tail-clear pointer.
+        out.emit("IR_CLEAR_SLOTS(window, oparg);\n")
+        stack.home_node = None
+        stack.physical_sp = stack.logical_sp
     stack.flush(out)
+    if fmt.independent_result:
+        if stack.final_output_receipt != binding.binding:
+            raise analysis_error("independent result was not published", inst.where)
+        candidate.kill()
+        return None
     if mode == STORE_RESULT and fmt.window:
         dst = FIELD_VARS[fmt.field_of(ROLE_DST)]
         if stack.observer_deferred is not None:
@@ -6494,6 +6711,16 @@ def emit_final_outputs(inst, fmt, mode, stack: IRStack, out: CWriter) -> int | N
         else:
             macro = "IR_MOVE_TO_DST_OR_DISCARD" if fmt.discards else "IR_MOVE_TO_DST"
             expression = f"{macro}({dst}, window[{fmt.dst_offset}])"
+        if stack.final_output_receipt is not None:
+            # Each runtime arm publishes one destination. The direct arm
+            # has already vacated its unused result window before retirement.
+            stack.dst_stores.append(f"final local publication or {expression}")
+            assert stack.final_output_candidate is not None
+            stack.final_output_candidate.kill()
+            out.emit(f"if (!IR_IS_LOCAL({dst})) {{\n")
+            out.emit(f"{expression};\n")
+            out.emit("}\n")
+            return fmt.dst_offset
         stack.dst_stores.append(expression)
         out.emit(f"{expression};\n")
         return fmt.dst_offset
@@ -7057,6 +7284,9 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
     emitter.error_source = analyze_error_effects(inst, HANDLER_LOCALS)
     emitter.owning_output_source = (owning_output_source(inst)
                                   if owned_alias_result(inst, external_io(inst)[1]) else None)
+    emitter.final_output_source = final_output_source(inst, fmt)
+    emitter.final_output_receipts = set()
+    emitter.steal_success_native = None
     if emitter.error_source is None and emitter.send_source_parts is not None:
         emitter.error_source = checked_native_step_effects(emitter.send_source_parts)
     source = emitter.error_source
@@ -7265,7 +7495,12 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
     out.start_line()
     if reachable:
         assert isinstance(stack, IRStack)
-        emitter.normal_result_offsets.add(emit_final_outputs(inst, fmt, mode, stack, out))
+        binding = (emitter.final_output_source if fmt.independent_result or OwnershipEvent(
+            "_PyIR_OWNER_NORMAL_COMPLETION", src=2, dst=1) in emitter.normal_completions
+            else None)
+        emitter.normal_result_offsets.add(emit_final_outputs(inst, fmt, mode, stack, out, binding))
+        if stack.final_output_receipt is not None:
+            emitter.final_output_receipts.add(stack.final_output_receipt)
         emitter.normal_null_receipts.append(
             {edge: stack.null_stores.get(edge, False) for edge in stack.null_paths})
         if emitter.send_source_parts is not None:
@@ -7633,7 +7868,8 @@ def boxing_handlers(analysis: Analysis, formats: dict[str, IRFormat],
                     error_routes: dict[str, tuple[str, ...]] | None = None,
                     observer_entries: dict[str, bool] | None = None,
                     checkpoints: dict[str, tuple[ErrorCheckpoint, ...]] | None = None,
-                    normal_storage: dict[str, ErrorCheckpoint | None] | None = None
+                    normal_storage: dict[str, ErrorCheckpoint | None] | None = None,
+                    final_bindings: dict[str, FinalOutputBinding] | None = None
                     ) -> set[str]:
     "The handlers whose generated code may box into the value record"
     import io
@@ -7682,6 +7918,8 @@ def boxing_handlers(analysis: Analysis, formats: dict[str, IRFormat],
         if normal_storage is not None:
             normal_storage[name] = (emitter.error_checkpoint_sites.get(0)
                 if emitted_error_routes(emitter, formats[name], boxes) else None)
+        if final_bindings is not None and len(emitter.final_output_receipts) == 1:
+            final_bindings[name] = next(iter(emitter.final_output_receipts))
         if boxes:
             if any(isinstance(p, Uop) and any(
                     t.text == "IR_TRY_DICT_FIRST_PROBE" for t in p.body.tokens())
@@ -7833,6 +8071,7 @@ class HandlerContract:
     observer_entry: bool
     error_checkpoints: tuple[ErrorCheckpoint, ...]
     normal_storage: ErrorCheckpoint | None = None
+    final_output_binding: FinalOutputBinding | None = None
 
 
 def statement_shape(node):
@@ -8174,11 +8413,12 @@ def normal_transfer_kind(inst: Instruction, fmt: IRFormat) -> str:
 def handler_output_kind(inst: Instruction, fmt: IRFormat) -> str:
     """Physical output locations, using the emitter's store mode.
 
-    Window flush always writes the frontend slots. STORE_RESULT then moves
-    only the first result to dst; a variable trailing output stays in place.
-    Frame-return forms use the same explicit recipient without that flush.
+    Legacy window flush writes frontend slots and STORE_RESULT moves its
+    scalar result to dst. A checked independent result uses dst directly;
+    the window describes only its input span. Frame-return forms use their
+    explicit recipient without that flush.
     """
-    if not fmt.window:
+    if not fmt.window or fmt.independent_result:
         return "_PyIR_OUTPUT_REGISTER_DST"
     if set(uop_tokens(inst)) & {"IR_COMPLETE_STEP", "IR_ENTER_GENERATOR"}:
         return "_PyIR_OUTPUT_OUTCOME"
@@ -8719,8 +8959,10 @@ def handler_contracts(analysis: Analysis,
     observer_entries = {}
     checkpoints = {}
     normal_storage = {}
+    final_bindings = {}
     boxing = boxing_handlers(analysis, formats, programs, abrupt, operand_abrupt,
-                             error_routes, observer_entries, checkpoints, normal_storage)
+                             error_routes, observer_entries, checkpoints, normal_storage,
+                             final_bindings)
     for group in {fmt.group for fmt in formats.values()}:
         members = [name for name in handler_instructions(analysis)
                    if formats[name].group == group]
@@ -8776,6 +9018,7 @@ def handler_contracts(analysis: Analysis,
             observer_entry=observer_entries.get(name, False),
             error_checkpoints=checkpoints.get(name, ()),
             normal_storage=normal_storage.get(name),
+            final_output_binding=final_bindings.get(name),
         )
     return result
 

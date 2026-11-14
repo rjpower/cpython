@@ -802,7 +802,8 @@ kwargs_word_access(_PyIRWord word, int slot)
         if (base >= 0 && base <= slot) {
             int oparg = fmt->imm == _PyIR_LOC_FBARG ? IR_MAX_SLOTS
                                                  : _PyIR_FieldOparg(word);
-            int writes = _PyIR_Extent(fmt->writes, oparg);
+            int writes = _PyIR_HasIndependentWindowResult(fmt)
+                ? 0 : _PyIR_Extent(fmt->writes, oparg);
             if (slot < base + writes) {
                 return -1;
             }
@@ -1903,8 +1904,12 @@ check_words(struct _PyCodeConstructor *con)
             {
                 continue;
             }
-            if ((role == _PyIR_ROLE_DST || role == _PyIR_ROLE_BASE
-                 || role >= _PyIR_ROLE_IN0) && value >= (uint32_t)nslots)
+            if (((role == _PyIR_ROLE_DST || role >= _PyIR_ROLE_IN0) &&
+                 value >= (uint32_t)nslots) ||
+                (role == _PyIR_ROLE_BASE &&
+                 (value > (uint32_t)nslots ||
+                  (value == (uint32_t)nslots &&
+                   !_PyIR_HasIndependentWindowResult(fmt)))))
             {
                 PyErr_Format(PyExc_ValueError,
                              "code: word %zd names slot %u of %d", i, value,
@@ -1945,7 +1950,7 @@ check_words(struct _PyCodeConstructor *con)
         if (reads < 0 || writes < 0 || through < 0 || through > reads ||
             through > writes ||
             (base >= 0 && (base < nl ||
-                          base > nslots - Py_MAX(reads, writes))))
+                          base > nslots - _PyIR_WindowExtent(fmt, arg))))
         {
             PyErr_Format(PyExc_ValueError,
                          "code: word %zd has an invalid register window", i);
@@ -2913,6 +2918,24 @@ semantic_step_core(const semantic_image *image, semantic_worklist *work,
 {
     _PyIRWord word = image->words[pc];
     const _PyIRFormat *fmt = _PyIR_FormatOf(IR_HANDLER(word));
+    if (inspect && _PyIR_HasIndependentWindowResult(fmt)) {
+        int dst = (int)IR_A(word);
+        int base = (int)IR_B(word);
+        int arg = admitted_word_arg(word, image->fbinit, image->nfb);
+        int count = _PyIR_Extent(fmt->reads, arg);
+        if (dst >= image->nl && dst != IR_NO_DST &&
+            (dst < base || dst >= base + count))
+        {
+            unsigned int facts = semantic_home_facts(work, state, dst, image->nl);
+            unsigned int empty = (1u << SEM_NULL) | (1u << SEM_NO_HOME);
+            if ((facts & empty) != empty || (facts & (1u << SEM_MAY_OWNER))) {
+                PyErr_Format(PyExc_ValueError,
+                             "code: word %d has an unproved result recipient %d",
+                             pc, dst);
+                return -1;
+            }
+        }
+    }
     if (inspect && fmt->call_input_holes) {
         int base = (int)IR_B(word);
         int arg = admitted_word_arg(word, image->fbinit, image->nfb);

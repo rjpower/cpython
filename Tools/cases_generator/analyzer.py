@@ -525,7 +525,8 @@ def tier_variable(node: parser.CodeDef) -> int | None:
 # These register-IR markers own their publication/reload protocol. Analysis
 # must still expose their real callout/control-flow properties to consumers;
 # ordinary uppercase macros keep their existing non-call interpretation.
-CALL_INVOKE_MARKERS = frozenset(("IR_INVOKE_CALL", "IR_INVOKE_GUARDED_PYTHON_CALL"))
+CALL_INVOKE_MARKERS = frozenset(("IR_INVOKE_CALL", "IR_INVOKE_GUARDED_PYTHON_CALL",
+                                 "IR_CREATE_GENERATOR_EXACT"))
 
 IR_MARKER_EFFECTS = {
     "IR_BINARY_READER": frozenset(("escapes", "error", "sync", "pc")),
@@ -1449,6 +1450,11 @@ def analyze_forest(
     # do not see them, though their members keep inst.family.
     for name in [n for n in families if n in ir_only]:
         del families[name]
+    # An IR-only specialization retains its semantic family without taking a
+    # bytecode number or entering the bytecode family's opcode tables.
+    for family in families.values():
+        family.members[:] = [member for member in family.members
+                             if member.name not in ir_only]
     for uop in uops.values():
         uop.instruction_size = get_instruction_size_for_uop(instructions, uop)
     # Special case BINARY_OP_INPLACE_ADD_UNICODE

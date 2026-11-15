@@ -258,20 +258,30 @@ _PyFrame_PublishReturnSlot(_PyInterpreterFrame *f, PyValue v)
 
 void _PyFrame_CompleteRedirect(_PyInterpreterFrame *frame);
 
+/* source remains an external owner through redirect cleanup. Taking it here
+ * removes that owner before publication can retire a displaced binding. */
 static inline int
-_PyFrame_SetReturnValue(_PyInterpreterFrame *f, PyValue v)
+_PyFrame_SetReturnValueFrom(_PyInterpreterFrame *f, PyValue *source)
 {
     f->phase_state = 0;
     int redirected = f->pending_redirect;
     if (redirected) {
         _PyFrame_CompleteRedirect(f);
     }
+    PyValue v = *source;
+    *source = PyValue_NULL;
     if (f->return_slot == IR_NO_DST) {
         PyValue_XCLOSE(v);
         return redirected;
     }
     _PyFrame_PublishReturnSlot(f, v);
     return redirected;
+}
+
+static inline int
+_PyFrame_SetReturnValue(_PyInterpreterFrame *f, PyValue v)
+{
+    return _PyFrame_SetReturnValueFrom(f, &v);
 }
 
 /* Materialize a compiler-proven virtual empty kwargs binding before a read
@@ -473,9 +483,10 @@ _PyFrame_FillConstSlots(_PyInterpreterFrame *frame, PyCodeObject *code)
     }
 }
 
-/* Consumes func and locals. The caller supplies initialized value storage. */
+/* Consumes func, locals and the independently owned code snapshot. The caller
+ * supplies initialized value storage; this initialization cannot call Python. */
 static inline Py_ALWAYS_INLINE void
-_PyFrame_Initialize(
+_PyFrame_InitializeOwnedCode(
     PyThreadState *tstate, _PyInterpreterFrame *frame, PyValue func,
     PyObject *locals, PyCodeObject *code, PyValue *base,
     _PyInterpreterFrame *previous)
@@ -484,7 +495,7 @@ _PyFrame_Initialize(
     frame->base = base;
     PyFunctionObject *func_obj = _PyValue_FunctionOwnerSteal(func);
     frame->f_funcobj = func_obj;
-    frame->f_executable = (PyCodeObject *)Py_NewRef(code);
+    frame->f_executable = code;
     frame->f_builtins = func_obj->func_builtins;
     frame->f_globals = func_obj->func_globals;
     frame->f_locals = locals;
@@ -508,6 +519,17 @@ _PyFrame_Initialize(
     if (code->co_nconstslots) {
         _PyFrame_FillConstSlots(frame, code);
     }
+}
+
+/* Consumes func and locals; code remains borrowed. */
+static inline Py_ALWAYS_INLINE void
+_PyFrame_Initialize(
+    PyThreadState *tstate, _PyInterpreterFrame *frame, PyValue func,
+    PyObject *locals, PyCodeObject *code, PyValue *base,
+    _PyInterpreterFrame *previous)
+{
+    _PyFrame_InitializeOwnedCode(tstate, frame, func, locals,
+        (PyCodeObject *)Py_NewRef(code), base, previous);
 }
 
 /* Gets the pointer to the locals array

@@ -69,7 +69,9 @@ def shadow_of(name: str, analysis: Analysis) -> str:
     for fused, compare in FUSED_SHADOWS.items():
         if name.startswith(fused) or name.startswith("INSTRUMENTED_" + fused):
             return compare
-    return canonical_handler(name)
+    canonical = canonical_handler(name)
+    inst = analysis.ir_only.get(canonical)
+    return inst.family.name if inst is not None and inst.family else canonical
 
 
 def handler_facts(analysis: Analysis, formats: dict[str, IRFormat]
@@ -286,9 +288,9 @@ def generate_ir_metadata(
                          f'"{name}");\n')
             out.emit("\n")
 
-        out.emit("PyAPI_DATA(const uint16_t) _PyIR_CallRoleHandlers[2][256];\n")
+        out.emit("PyAPI_DATA(const uint16_t) _PyIR_CallRoleHandlers[2][IR_NUM_HANDLERS];\n")
         out.emit("#ifdef NEED_IR_METADATA\n")
-        out.emit("const uint16_t _PyIR_CallRoleHandlers[2][256] = {\n")
+        out.emit("const uint16_t _PyIR_CallRoleHandlers[2][IR_NUM_HANDLERS] = {\n")
         for row, holes in enumerate((2, 10)):
             out.emit(f"[{row}] = {{\n")
             for name, (base, _, mask) in sorted(call_role_variants(analysis).items()):

@@ -421,13 +421,15 @@ class DeferredAwaitTests(unittest.TestCase):
     def test_promotion_failure_is_caught_at_send_and_runs_finally(self):
         from test.support import import_helper
         testcapi = import_helper.import_module("_testcapi")
-        state = {"armed": False, "finally": 0}
+        state = {"armed": False, "finally": 0, "caught": 0}
         token = object()
 
         class Pause:
             def __await__(self):
                 if state["armed"]:
-                    testcapi.set_nomemory(0, 0)
+                    # Fail the promotion allocation, allowing exception and
+                    # iterator-close cleanup to allocate normally afterward.
+                    testcapi.set_nomemory(0, 1)
                 try:
                     yield token
                 finally:
@@ -437,7 +439,8 @@ class DeferredAwaitTests(unittest.TestCase):
                        "        if state['armed']:\n            await Pause()\n"
                        "        return payload\n"
                        "    except MemoryError:\n"
-                       "        testcapi.remove_mem_hooks()\n        return payload\n"
+                       "        testcapi.remove_mem_hooks()\n"
+                       "        state['caught'] += 1\n        return payload\n"
                        "    finally:\n        state['finally'] += 1\n"
                        "async def parent(payload):\n    return await leaf(payload)\n",
                        state=state, Pause=Pause, testcapi=testcapi)
@@ -451,6 +454,7 @@ class DeferredAwaitTests(unittest.TestCase):
             testcapi.remove_mem_hooks()
             state["armed"] = False
         self.assertEqual(state["finally"], before + 1)
+        self.assertEqual(state["caught"], 1)
         self.assertIs(finish(ns["parent"](marker)), marker)
         self.assertEqual(check_gc(), [])
 
@@ -534,7 +538,7 @@ class DeferredAwaitTests(unittest.TestCase):
     def test_retirement_finalizer_enables_completion_observation(self):
         monitoring = sys.monitoring
         tool = 5
-        state = {"armed": False}
+        state = {"armed": False, "armed_deletes": 0}
         observed = []
 
         def observer(code, offset, exception):
@@ -545,6 +549,7 @@ class DeferredAwaitTests(unittest.TestCase):
         class LastLocal:
             def __del__(self):
                 if state["armed"]:
+                    state["armed_deletes"] += 1
                     monitoring.set_local_events(
                         tool, parent.__code__, monitoring.events.STOP_ITERATION)
 
@@ -572,8 +577,10 @@ class DeferredAwaitTests(unittest.TestCase):
             for _ in range(100):
                 finish()
             self.assertEqual(observed, [])
+            self.assertIn(ACTIVE, handlers(parent))
             state["armed"] = True
             finish()
+            self.assertEqual(state["armed_deletes"], 1)
             self.assertEqual(observed, [42])
         finally:
             state["armed"] = False

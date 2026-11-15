@@ -1203,6 +1203,7 @@ _remote_debugging_RemoteUnwinder_pause_threads_impl(RemoteUnwinderObject *self)
     }
 
     self->threads_stopped = 1;
+    _Py_RemoteDebug_ClearCache(&self->handle);
     return PyValue_True;
 #else
     PyErr_SetString(PyExc_NotImplementedError,

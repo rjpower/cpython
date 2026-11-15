@@ -4511,6 +4511,240 @@ recurse({depth})
 class TestMetadataDegradation(RemoteInspectionTestBase):
     """Tests for graceful degradation of oversized code-object metadata."""
 
+    @requires_gil_enabled("retained delegation is GIL-only")
+    @unittest.skipUnless(sys.maxsize > 2**32, "64-bit delegation layout")
+    def test_nonblocking_generator_membership_refusal(self):
+        # The callback catches the refusal and restores membership before the
+        # generator can resume. Address 1 must never be dereferenced as a record.
+        assert_python_ok("-c", textwrap.dedent("""
+            import ctypes
+            import gc
+            import os
+            import _testinternalcapi
+            from _remote_debugging import RemoteUnwinder
+
+            gc.disable()
+            layout = _testinternalcapi.remote_debug_layout()
+            gen_offsets = tuple((ctypes.c_uint64 * 5).from_address(
+                layout['descriptor'] + layout['generator_section']))
+
+            def inspect_member():
+                slot = ctypes.c_void_p.from_address(
+                    id(generator) + gen_offsets[4])
+                assert slot.value is None
+                for cached in (False, True):
+                    unwinder = RemoteUnwinder(os.getpid(), cache_frames=cached)
+                    assert unwinder.get_stack_trace()
+                    slot.value = 1
+                    try:
+                        for _ in range(2):
+                            try:
+                                unwinder.get_stack_trace()
+                            except RuntimeError:
+                                pass
+                            else:
+                                raise AssertionError(('accepted poison membership', cached))
+                    finally:
+                        slot.value = None
+                    assert unwinder.get_stack_trace()
+
+            def member():
+                inspect_member()
+                yield 1
+
+            generator = member()
+            assert next(generator) == 1
+            generator.close()
+        """))
+
+    @requires_gil_enabled("retained delegation is GIL-only")
+    @unittest.skipUnless(sys.maxsize > 2**32, "64-bit delegation layout")
+    @unittest.skipUnless(
+        sys.platform in ("linux", "darwin", "win32"), "requires thread pause support"
+    )
+    def test_stopped_generator_delegation_validation(self):
+        # Use real generator code and an immutable loop certificate. These are
+        # stopped-reader fixtures, not evaluator-created retained prefixes.
+        script = """
+            import asyncio
+            import ctypes
+            import gc
+            import struct
+            import types
+            import _testinternalcapi
+
+            gc.disable()
+
+            @types.coroutine
+            def leaf():
+                yield from asyncio.Future().__await__()
+
+            @types.coroutine
+            def root_delegate():
+                yield from leaf_generator
+
+            async def blocked():
+                await root_generator
+
+            async def main():
+                global leaf_generator, root_generator
+                leaf_generator = leaf()
+                root_generator = root_delegate()
+                # Frame aliases prevent the runtime from admitting a real
+                # record before the fixture installs its own stopped image.
+                frame_pins = (root_generator.gi_frame, leaf_generator.gi_frame)
+                code_pins = (root_delegate.__code__, leaf.__code__)
+                task = asyncio.create_task(blocked(), name='retained-reader-target')
+                await asyncio.sleep(0)
+                layout = _testinternalcapi.remote_debug_layout()
+
+                def section(key, count):
+                    return tuple((ctypes.c_uint64 * count).from_address(
+                        layout['descriptor'] + layout[key]))
+
+                gen_offsets = section('generator_section', 5)
+                rec = section('delegation_section', 14)
+                link = section('delegation_link_section', 3)
+                row = section('delegation_loop_section', 11)
+                plan = section('code_plan_section', 5)
+                const = section('delegation_constants_section', 7)
+                exe = section('code_exec_section', 5)
+                memberships = [ctypes.c_void_p.from_address(id(g) + gen_offsets[4])
+                               for g in (root_generator, leaf_generator)]
+                assert all(p.value is None for p in memberships)
+                leaf_previous = ctypes.c_void_p.from_address(
+                    id(leaf_generator) + layout['generator_frame'] + layout['frame_previous'])
+                previous_saved = leaf_previous.value
+                assert previous_saved is None
+                exec_addr = ctypes.c_void_p.from_address(
+                    id(code_pins[0]) + layout['code_exec']).value
+                plan_addr = ctypes.c_void_p.from_address(exec_addr + exe[3]).value
+                assert plan_addr
+                counts = [ctypes.c_uint32.from_address(plan_addr + offset).value
+                          for offset in plan[1:]]
+                nsites, nphases, nranges, nloops = counts
+                assert nloops == 1, counts
+                row_addr = (plan_addr + plan[0] + nsites * 4
+                            + nphases * const[5] + nranges * const[6] + 3) & ~3
+                row_saved = ctypes.string_at(row_addr, row[0])
+                copied_row = ctypes.create_string_buffer(row_saved)
+                links = ctypes.create_string_buffer(link[0] * const[0])
+                record = ctypes.create_string_buffer(rec[0])
+
+                def write(address, offset, fmt, value):
+                    payload = struct.pack(fmt, value)
+                    ctypes.memmove(address + offset, payload, len(payload))
+
+                def clear_fixture():
+                    for pointer in memberships:
+                        pointer.value = None
+                    leaf_previous.value = previous_saved
+                    ctypes.memmove(row_addr, row_saved, len(row_saved))
+
+                cases = {
+                    b'o': (rec[8], '=Q', 3),
+                    b'e': (rec[12], '=B', const[2]),
+                    b'f': (rec[13], '=B', 1),
+                    b'z': (rec[9], '=H', 0),
+                    b'd': (rec[9], '=H', const[0] + 1),
+                    b'c': (rec[10], '=H', 3),
+                    b'b': (rec[11], '=H', 1),
+                    b'r': (rec[1], '=Q', id(root_generator) + 8),
+                    b'l': (rec[2], '=Q', id(leaf_generator) + 8),
+                    b'p': (rec[3], '=Q', 0),
+                    b'x': (rec[4], '=Q', 1),
+                }
+                try:
+                    while True:
+                        command = sock.recv(1)
+                        clear_fixture()
+                        if not command or command == b'q':
+                            break
+                        ctypes.memset(record, 0, rec[0])
+                        ctypes.memset(links, 0, len(links))
+                        record_addr = ctypes.addressof(record)
+                        links_addr = ctypes.addressof(links)
+                        one_member = command == b's'
+                        write(record_addr, rec[1], '=Q', id(leaf_generator if one_member else root_generator))
+                        write(record_addr, rec[2], '=Q', id(leaf_generator))
+                        write(record_addr, rec[3], '=Q', links_addr)
+                        write(record_addr, rec[8], '=Q', 2)
+                        write(record_addr, rec[9], '=H', 1 if one_member else 2)
+                        write(record_addr, rec[10], '=H', 4)
+                        write(record_addr, rec[12], '=B', const[1])
+                        write(links_addr, link[1], '=Q', id(leaf_generator if one_member else root_generator))
+                        if not one_member:
+                            write(links_addr, link[2], '=Q', row_addr)
+                            write(links_addr + link[0], link[1], '=Q', id(leaf_generator))
+                            leaf_previous.value = id(root_generator) + layout['generator_frame']
+                        if command in cases:
+                            offset, fmt, value = cases[command]
+                            write(record_addr, offset, fmt, value)
+                        elif command == b'a':
+                            write(links_addr, link[2], '=Q', row_addr + row[0])
+                        elif command == b'u':
+                            write(links_addr, link[2], '=Q', ctypes.addressof(copied_row))
+                        elif command == b'h':
+                            write(row_addr, row[7], '=H', layout['no_dst'])
+                        elif command == b'i':
+                            write(row_addr, row[1], '=I', 2**32 - 1)
+                        elif command == b'w':
+                            write(row_addr, row[10], '=H', 0)
+                        elif command == b'j':
+                            write(row_addr, row[5], '=I', nranges + 1)
+                        elif command == b'm':
+                            write(links_addr + link[0], link[1], '=Q', id(root_generator))
+                        elif command == b't':
+                            write(links_addr + link[0], link[2], '=Q', row_addr)
+                        if not one_member:
+                            memberships[0].value = record_addr
+                        if command != b'n':
+                            memberships[1].value = record_addr
+                        sock.sendall(b'R')
+                finally:
+                    clear_fixture()
+                assert frame_pins and code_pins and copied_row
+                sock.sendall(b'D')
+
+            asyncio.run(main())
+        """
+        with self._target_process(script) as (process, sock, make_unwinder):
+            try:
+                for case in (b'v', b's', b'o', b'e', b'f', b'z', b'd', b'c', b'b', b'r', b'l', b'p', b'x',
+                             b'a', b'u', b'h', b'i', b'w', b'j', b'm', b't', b'n'):
+                    with self.subTest(case=case):
+                        sock.sendall(case)
+                        _wait_for_signal(sock, b'R')
+                        unwinder = make_unwinder()
+                        with self.assertRaises(RuntimeError):
+                            unwinder.get_all_awaited_by()
+                        unwinder.pause_threads()
+                        try:
+                            if case in (b'v', b's'):
+                                trace = unwinder.get_all_awaited_by()
+                                targets = [target for info in trace for target in info.awaited_by
+                                           if target.task_name == 'retained-reader-target']
+                                self.assertEqual(len(targets), 1)
+                                self.assertTrue(any(
+                                    frame.funcname == 'root_delegate'
+                                    for coro in targets[0].coroutine_stack
+                                    for frame in coro.call_stack
+                                ))
+                                self.assertTrue(any(
+                                    frame.funcname == 'leaf'
+                                    for coro in targets[0].coroutine_stack
+                                    for frame in coro.call_stack
+                                ))
+                            else:
+                                with self.assertRaises(RuntimeError):
+                                    unwinder.get_all_awaited_by()
+                        finally:
+                            unwinder.resume_threads()
+            finally:
+                sock.sendall(b'q')
+                _wait_for_signal(sock, b'D')
+                self.assertEqual(process.wait(timeout=SHORT_TIMEOUT), 0)
+
     def test_long_qualname_truncated_not_dropped(self):
         """A qualname longer than 1024 chars is truncated instead of
         failing the whole sample."""
@@ -4571,8 +4805,17 @@ class TestMetadataDegradation(RemoteInspectionTestBase):
             for field in range(4):
                 reject(chunk + field * 8, struct.pack('=Q', (1 << 64) - 1))
             executing = layout['code_exec_section']
-            for field in range(3):
+            for field in range(5):
                 reject(executing + field * 8, struct.pack('=Q', (1 << 64) - 1))
+            reject(layout['generator_section'] + 4 * 8,
+                   struct.pack('=Q', (1 << 64) - 1))
+            for section, count in (
+                ('delegation_section', 14), ('delegation_link_section', 3),
+                ('delegation_loop_section', 11), ('code_plan_section', 5),
+                ('delegation_constants_section', 7),
+            ):
+                for field in range(count):
+                    reject(layout[section] + field * 8, struct.pack('=Q', (1 << 64) - 1))
             assert RemoteUnwinder(os.getpid()).get_stack_trace()
         """))
 

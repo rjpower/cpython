@@ -9,10 +9,12 @@ extern "C" {
 #endif
 
 #include <stddef.h>                // offsetof
+#include "pycore_genobject.h"      // _PyGenDelegation
 
 #define _Py_Debug_Cookie "pyjitdbg"
-#define _Py_Debug_OffsetsSchema 1
-/* Format 1: register IR and the current tagged PyValue representation. */
+#define _Py_Debug_OffsetsSchema 2
+/* Schema 2 adds retained-generator authority. Format 1 describes register IR
+ * and the current tagged PyValue representation. */
 #define _Py_Debug_OffsetsABI (UINT64_C(1) << 32 | \
     (uint64_t)SIZEOF_VOID_P << 16 | (uint64_t)sizeof(PyValue) << 8 | \
     (uint64_t)PY_BIG_ENDIAN)
@@ -182,6 +184,8 @@ typedef struct _Py_DebugOffsets {
         uint64_t size;
         uint64_t words;
         uint64_t nwords;
+        uint64_t semantic_plan;
+        uint64_t nlocalsplus;
     } code_exec;
 
     // PyObject offset;
@@ -279,7 +283,59 @@ typedef struct _Py_DebugOffsets {
         uint64_t gi_name;
         uint64_t gi_iframe;
         uint64_t gi_frame_state;
+        uint64_t gi_delegation;
     } gen_object;
+
+    struct {
+        uint64_t size;
+        uint64_t root;
+        uint64_t leaf;
+        uint64_t links;
+        uint64_t external_frame;
+        uint64_t external_exc;
+        uint64_t instrumentation_version;
+        uint64_t evaluator_version;
+        uint64_t sequence;
+        uint64_t count;
+        uint64_t capacity;
+        uint64_t recursion_debt;
+        uint64_t state;
+        uint64_t flags;
+    } gen_delegation;
+    struct {
+        uint64_t size;
+        uint64_t generator;
+        uint64_t loop;
+    } delegation_link;
+    struct {
+        uint64_t size;
+        uint64_t send;
+        uint64_t yield;
+        uint64_t resume;
+        uint64_t backedge;
+        uint64_t first;
+        uint64_t count;
+        uint64_t receiver;
+        uint64_t transfer;
+        uint64_t resume_input;
+        uint64_t flags;
+    } delegation_loop;
+    struct {
+        uint64_t size;
+        uint64_t nsites;
+        uint64_t nphases;
+        uint64_t nranges;
+        uint64_t nloops;
+    } code_plan;
+    struct {
+        uint64_t max_members;
+        uint64_t suspended;
+        uint64_t entering;
+        uint64_t running;
+        uint64_t null_control;
+        uint64_t phase_size;
+        uint64_t range_size;
+    } delegation_constants;
 
     struct _llist_node {
         uint64_t next;
@@ -435,6 +491,8 @@ _PyDebugOffsets_Validate(const _Py_DebugOffsets *offsets)
         .size = sizeof(_PyCodeExec), \
         .words = offsetof(_PyCodeExec, words), \
         .nwords = offsetof(_PyCodeExec, nwords), \
+        .semantic_plan = offsetof(_PyCodeExec, semantic_plan), \
+        .nlocalsplus = offsetof(_PyCodeExec, nlocalsplus), \
     }, \
     .pyobject = { \
         .size = sizeof(PyObject), \
@@ -506,6 +564,57 @@ _PyDebugOffsets_Validate(const _Py_DebugOffsets *offsets)
         .gi_name = offsetof(PyGenObject, gi_name), \
         .gi_iframe = offsetof(PyGenObject, gi_iframe), \
         .gi_frame_state = offsetof(PyGenObject, gi_frame_state), \
+        .gi_delegation = offsetof(PyGenObject, gi_delegation), \
+    }, \
+    .gen_delegation = { \
+        .size = sizeof(_PyGenDelegation), \
+        .root = offsetof(_PyGenDelegation, root), \
+        .leaf = offsetof(_PyGenDelegation, leaf), \
+        .links = offsetof(_PyGenDelegation, links), \
+        .external_frame = offsetof(_PyGenDelegation, external_frame), \
+        .external_exc = offsetof(_PyGenDelegation, external_exc), \
+        .instrumentation_version = offsetof(_PyGenDelegation, instrumentation_version), \
+        .evaluator_version = offsetof(_PyGenDelegation, evaluator_version), \
+        .sequence = offsetof(_PyGenDelegation, sequence), \
+        .count = offsetof(_PyGenDelegation, count), \
+        .capacity = offsetof(_PyGenDelegation, capacity), \
+        .recursion_debt = offsetof(_PyGenDelegation, recursion_debt), \
+        .state = offsetof(_PyGenDelegation, state), \
+        .flags = offsetof(_PyGenDelegation, flags), \
+    }, \
+    .delegation_link = { \
+        .size = sizeof(_PyGenDelegationLink), \
+        .generator = offsetof(_PyGenDelegationLink, generator), \
+        .loop = offsetof(_PyGenDelegationLink, loop), \
+    }, \
+    .delegation_loop = { \
+        .size = sizeof(_PyIRDelegationLoop), \
+        .send = offsetof(_PyIRDelegationLoop, send), \
+        .yield = offsetof(_PyIRDelegationLoop, yield), \
+        .resume = offsetof(_PyIRDelegationLoop, resume), \
+        .backedge = offsetof(_PyIRDelegationLoop, backedge), \
+        .first = offsetof(_PyIRDelegationLoop, first), \
+        .count = offsetof(_PyIRDelegationLoop, count), \
+        .receiver = offsetof(_PyIRDelegationLoop, receiver), \
+        .transfer = offsetof(_PyIRDelegationLoop, transfer), \
+        .resume_input = offsetof(_PyIRDelegationLoop, resume_input), \
+        .flags = offsetof(_PyIRDelegationLoop, flags), \
+    }, \
+    .code_plan = { \
+        .size = sizeof(_PyIRCodePlan), \
+        .nsites = offsetof(_PyIRCodePlan, nsites), \
+        .nphases = offsetof(_PyIRCodePlan, nphases), \
+        .nranges = offsetof(_PyIRCodePlan, nranges), \
+        .nloops = offsetof(_PyIRCodePlan, nloops), \
+    }, \
+    .delegation_constants = { \
+        .max_members = _Py_GEN_DELEGATION_MAX_MEMBERS, \
+        .suspended = _Py_GEN_DELEGATION_SUSPENDED, \
+        .entering = _Py_GEN_DELEGATION_ENTERING, \
+        .running = _Py_GEN_DELEGATION_RUNNING, \
+        .null_control = _PyIR_DELEGATION_NULL_CONTROL, \
+        .phase_size = sizeof(_PyIRPhaseSite), \
+        .range_size = sizeof(_PyIRPhaseRange), \
     }, \
     .llist_node = { \
         .next = offsetof(struct llist_node, next), \

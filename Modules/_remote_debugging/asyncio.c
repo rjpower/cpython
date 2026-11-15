@@ -259,8 +259,8 @@ parse_task_name(
  * ============================================================================ */
 
 // gh-159620
-/* Return in *coro_addr the coroutine or async generator to walk for the
-   awaitable at addr, or 0 if it is neither (for example, a future). */
+/* Return in *coro_addr the coroutine, generator-based coroutine or async
+   generator to walk for the awaitable at addr, or 0 for other awaitables. */
 static int
 get_coro_like_address(
     RemoteUnwinderObject *unwinder,
@@ -297,7 +297,7 @@ get_coro_like_address(
         return -1;
     }
 
-    if (strcmp(name, "coroutine") == 0) {
+    if (strcmp(name, "coroutine") == 0 || strcmp(name, "generator") == 0) {
         *coro_addr = addr;
     }
     else if (strcmp(name, "async_generator_asend") == 0
@@ -319,15 +319,10 @@ get_awaited_coro_address(
 ) {
     *next_coro = 0;
 
-    // Read the entire interpreter frame at once
     char iframe[SIZEOF_INTERP_FRAME];
-    int err = _Py_RemoteDebug_PagedReadRemoteMemory(
-        &unwinder->handle,
-        gi_iframe_addr,
-        SIZEOF_INTERP_FRAME,
-        iframe);
+    int8_t frame_state;
+    int err = read_frame_snapshot(unwinder, gi_iframe_addr, iframe, &frame_state);
     if (err < 0) {
-        set_exception_cause(unwinder, PyExc_RuntimeError, "Failed to read interpreter frame in yield_from handler");
         return -1;
     }
 
@@ -469,6 +464,12 @@ get_awaited_coro_address(
         *next_coro = CLEAR_PTR_TAG(slot.bits);
     }
 
+    if (!unwinder->threads_stopped &&
+        read_frame_snapshot(unwinder, gi_iframe_addr, iframe, &frame_state) < 0)
+    {
+        return -1;
+    }
+
     return 0;
 }
 
@@ -496,19 +497,16 @@ parse_coro_chain(
             return 0;
         }
 
-        // Read the entire generator object at once
-        char gen_object[SIZEOF_GEN_OBJ];
-        int err = _Py_RemoteDebug_PagedReadRemoteMemory(
-            &unwinder->handle,
-            coro_address,
-            SIZEOF_GEN_OBJ,
-            gen_object);
-        if (err < 0) {
-            set_exception_cause(unwinder, PyExc_RuntimeError, "Failed to read generator object in coro chain");
+        if (coro_address > UINTPTR_MAX - unwinder->debug_offsets.gen_object.gi_iframe) {
+            PyErr_SetString(PyExc_RuntimeError, "Invalid generator frame address");
             return -1;
         }
-
-        int8_t frame_state = GET_MEMBER(int8_t, gen_object, unwinder->debug_offsets.gen_object.gi_frame_state);
+        uintptr_t gi_iframe_addr = coro_address + unwinder->debug_offsets.gen_object.gi_iframe;
+        char iframe[SIZEOF_INTERP_FRAME];
+        int8_t frame_state;
+        if (read_frame_snapshot(unwinder, gi_iframe_addr, iframe, &frame_state) < 0) {
+            return -1;
+        }
         if (frame_state == FRAME_CLEARED) {
             return 0;
         }
@@ -517,7 +515,6 @@ parse_coro_chain(
 
         // Parse the previous frame using the gi_iframe from local copy
         uintptr_t prev_frame;
-        uintptr_t gi_iframe_addr = coro_address + (uintptr_t)unwinder->debug_offsets.gen_object.gi_iframe;
         uintptr_t address_of_code_object = 0;
         if (parse_frame_object(unwinder, &name, gi_iframe_addr, &address_of_code_object, &prev_frame) < 0) {
             set_exception_cause(unwinder, PyExc_RuntimeError, "Failed to parse frame object in coro chain");

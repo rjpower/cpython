@@ -17792,11 +17792,8 @@
                 _PyInterpreterFrame *dying = frame;
                 int generator_return = _PyFrame_IsGeneratorReturn(dying);
                 frame = tstate->current_frame = dying->previous;
-                frame->phase_state = 0;
-                frame->phase_state = 0;
                 temp = _PyEval_FrameClearAndPopGeneralWithResult(tstate, dying, temp);
                 slots = _PyFrame_Slots(frame);
-                frame->phase_state = 0;
                 assert(_PyValue_IsHome(temp));
                 if (generator_return) {
                     _PyIRStepResult ir_step_result = _PyEval_CompleteGeneratorReturn(tstate, frame, temp);
@@ -17857,11 +17854,8 @@
                 _PyInterpreterFrame *dying = frame;
                 int generator_return = _PyFrame_IsGeneratorReturn(dying);
                 frame = tstate->current_frame = dying->previous;
-                frame->phase_state = 0;
-                frame->phase_state = 0;
                 temp = _PyEval_FrameClearAndPopWithResult(tstate, dying, temp);
                 slots = _PyFrame_Slots(frame);
-                frame->phase_state = 0;
                 assert(_PyValue_IsHome(temp));
                 if (generator_return) {
                     _PyIRStepResult ir_step_result = _PyEval_CompleteGeneratorReturn(tstate, frame, temp);
@@ -18035,8 +18029,6 @@
                 if (frame->f_executable != NULL) {
                     Py_ssize_t i = _PyFrame_InstrOffset(frame, frame->instr_ptr);
                     assert(i >= 0 && i <= INT_MAX);
-                    frame->phase_state = 0;
-                    frame->phase_state = 0;
                     int opcode = _PyIR_BaseOpcode(
                         _PyCode_InstrHandler(_PyFrame_GetCode(frame), (int)i));
                     assert(opcode == SEND || opcode == FOR_ITER);
@@ -23076,11 +23068,8 @@
                 _PyInterpreterFrame *dying = frame;
                 int generator_return = _PyFrame_IsGeneratorReturn(dying);
                 frame = tstate->current_frame = dying->previous;
-                frame->phase_state = 0;
-                frame->phase_state = 0;
                 temp = _PyEval_FrameClearAndPopGeneralWithResult(tstate, dying, temp);
                 slots = _PyFrame_Slots(frame);
-                frame->phase_state = 0;
                 assert(_PyValue_IsHome(temp));
                 if (generator_return) {
                     _PyIRStepResult ir_step_result = _PyEval_CompleteGeneratorReturn(tstate, frame, temp);
@@ -23128,11 +23117,8 @@
                 _PyInterpreterFrame *dying = frame;
                 int generator_return = _PyFrame_IsGeneratorReturn(dying);
                 frame = tstate->current_frame = dying->previous;
-                frame->phase_state = 0;
-                frame->phase_state = 0;
                 temp = _PyEval_FrameClearAndPopWithResult(tstate, dying, temp);
                 slots = _PyFrame_Slots(frame);
-                frame->phase_state = 0;
                 assert(_PyValue_IsHome(temp));
                 if (generator_return) {
                     _PyIRStepResult ir_step_result = _PyEval_CompleteGeneratorReturn(tstate, frame, temp);
@@ -25791,8 +25777,6 @@
                 if (frame->f_executable != NULL) {
                     Py_ssize_t i = _PyFrame_InstrOffset(frame, frame->instr_ptr);
                     assert(i >= 0 && i <= INT_MAX);
-                    frame->phase_state = 0;
-                    frame->phase_state = 0;
                     int opcode = _PyIR_BaseOpcode(
                         _PyCode_InstrHandler(_PyFrame_GetCode(frame), (int)i));
                     assert(opcode == SEND || opcode == FOR_ITER);

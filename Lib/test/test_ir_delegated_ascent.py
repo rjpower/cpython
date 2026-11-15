@@ -263,7 +263,8 @@ class DelegatedAscentTests(unittest.TestCase):
                             (name, dst, receiver, unused, receiver)):
             with self.subTest(replacement=replacement):
                 with self.assertRaisesRegex(ValueError, "delegated suspension operands"):
-                    code.replace(co_code=replace_word(code, site, replacement))
+                    code.replace(co_code=replace_word(code, site, replacement),
+                                 co_exceptiontable=code.co_exceptiontable)
 
 
 if __name__ == "__main__":

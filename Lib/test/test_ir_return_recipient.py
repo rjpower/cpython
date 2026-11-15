@@ -61,9 +61,9 @@ class ReturnRecipientTests(unittest.TestCase):
                         self.assertEqual(next(generator), "outgoing")
                         word = next(row for row in _testinternalcapi.get_ir(admitted)
                                     if row[0] == "YIELD_VALUE")
-                        encoded = recipient(generator)
-                        self.assertEqual(encoded & ~mask, action & ~mask)
-                        self.assertEqual(encoded & mask, word[1])
+                        saved_recipient = recipient(generator)
+                        self.assertEqual(saved_recipient & ~mask, action & ~mask)
+                        self.assertEqual(saved_recipient & mask, word[1])
                         incoming = object()
                         with self.assertRaises(StopIteration) as stopped:
                             generator.send(incoming)

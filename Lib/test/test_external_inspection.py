@@ -4732,7 +4732,10 @@ class TestMetadataDegradation(RemoteInspectionTestBase):
                 assert frame_pins and code_pins and copied_row
                 sock.sendall(b'D')
 
-            asyncio.run(main())
+            try:
+                asyncio.run(main())
+            finally:
+                sock.close()
         """
         for backedge in ("JUMP_BACKWARD_NO_INTERRUPT", "IR_JUMP", "JUMP_FORWARD"):
             cases = (b'v', b'k')

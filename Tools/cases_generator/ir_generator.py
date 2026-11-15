@@ -170,10 +170,15 @@ class ExecutionVariant:
     local_fields: tuple[str, ...] = ()
     temp_fields: tuple[str, ...] = ()
     shape_cases: bool = False
+    family_required: bool = True
+    execution_only: bool = False
 
 
 # Execution-only refinements: canonical words keep their ordinary handlers.
 EXECUTION_VARIANTS = {
+    "LOAD_COMMON_CONSTANT_TEMP": ExecutionVariant(
+        "LOAD_COMMON_CONSTANT", temp_fields=("A",),
+        family_required=False, execution_only=True),
     "LOAD_ATTR_SHAPE_LOCAL_TEMP": ExecutionVariant(
         "LOAD_ATTR_SHAPE", local_fields=("B",), temp_fields=("A",)),
     "LOAD_ATTR_SHAPE_POLY": ExecutionVariant("LOAD_ATTR_SHAPE", shape_cases=True),
@@ -234,7 +239,8 @@ def execution_variants(analysis: Analysis) -> dict[str, ExecutionVariant]:
     # Synthetic inputs may reuse a specialization name without its family.
     return {name: variant for name, variant in EXECUTION_VARIANTS.items()
             if variant.base in analysis.instructions
-            and analysis.instructions[variant.base].family is not None}
+            and (not variant.family_required
+                 or analysis.instructions[variant.base].family is not None)}
 
 
 def canonical_handler(name: str) -> str:
@@ -2407,6 +2413,7 @@ class SlotLayout:
                                     # its offset from base
     local_fields: tuple[str, ...] = ()
     temp_fields: tuple[str, ...] = ()
+    checked_temp_result: bool = False  # executing-copy choice requires a reached owner
     store_dst: bool = False         # dst may name a local
     canonical_frame_transfer: bool = False  # proven unchanged canonical slot input
     canonical_result: str | None = None  # checked canonical owner
@@ -3070,6 +3077,11 @@ class IRStack(Stack):
                 # use may treat this as an unconditional native owner.
                 var.owns_value = False
             if lay.dst in lay.temp_fields:
+                if lay.checked_temp_result and (
+                        not self.canonical_native(var)
+                        or var.ir_value not in self.native_owners):
+                    raise StackError(
+                        f"'{var.name}' lacks its current canonical owning-result receipt")
                 if self.final and self.published_temporary_result:
                     return True
                 if (var.name == canonical_result
@@ -7246,7 +7258,8 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
                      call_kind=emitter.call_kind if call_window else None)
     if emitter.execution_variant is not None:
         layout = replace(layout, local_fields=emitter.execution_variant.local_fields,
-                         temp_fields=emitter.execution_variant.temp_fields)
+                         temp_fields=emitter.execution_variant.temp_fields,
+                         checked_temp_result=emitter.execution_variant.execution_only)
     stack: Stack = IRStack(layout, roles)
     insert_braces = len([p for p in inst.parts if isinstance(p, Uop)]) > 1
     reachable = True
@@ -8701,7 +8714,9 @@ def handler_effects(name: str, inst: Instruction, fmt: IRFormat,
             ("_PyIR_BOXES", boxes),
             ("_PyIR_NATIVE_ONLY", native_entry_input_contract(inst)),
             ("_PyIR_LEARNED_ONLY", bool(EXECUTION_VARIANTS.get(name) and
-                                      EXECUTION_VARIANTS[name].shape_cases))):
+                                      EXECUTION_VARIANTS[name].shape_cases)),
+            ("_PyIR_EXECUTION_ONLY", bool(EXECUTION_VARIANTS.get(name) and
+                                        EXECUTION_VARIANTS[name].execution_only))):
         if present:
             effects.append(bit)
     return effects

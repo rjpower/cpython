@@ -477,6 +477,16 @@ make_exec(PyCodeObject *co)
         return NULL;
     }
     memcpy(words, _PyCode_WORDS(co), words_size);
+    /* Refine only the executing copy, after common index, extent and ordinary
+     * scratch-recipient admission. No feedback is needed for this choice. */
+    for (Py_ssize_t i = 0; i < nwords; i++) {
+        _PyIRWord word = words[i];
+        if (IR_HANDLER(word) == LOAD_COMMON_CONSTANT &&
+            IR_A(word) >= co->co_nlocalsplus && IR_A(word) != IR_NO_DST)
+        {
+            _PyIR_SetHandler(&words[i], LOAD_COMMON_CONSTANT_TEMP);
+        }
+    }
     if (fb_size == 0) {
         return exec;
     }

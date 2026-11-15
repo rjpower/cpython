@@ -388,8 +388,7 @@ read_delegation_loop(RemoteUnwinderObject *unwinder, uintptr_t loop_addr,
         IR_HANDLER(words[1]) != YIELD_DELEGATED ||
         IR_A(words[1]) != loop->transfer || IR_B(words[1]) != loop->transfer ||
         IR_D(words[1]) != loop->receiver || IR_HANDLER(words[2]) != RESUME ||
-        IR_HANDLER(words[3]) != JUMP_BACKWARD_NO_INTERRUPT ||
-        IR_CD(words[3]) != loop->send)
+        !_PyIR_IsPreservingAbsoluteJumpTo(words[3], loop->send))
     {
         return delegation_error();
     }

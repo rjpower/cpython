@@ -827,6 +827,22 @@ _PyIR_FormatOf(int handler)
     return &_PyIR_Formats[handler];
 }
 
+/* Admission and stopped readers must agree on effect-free absolute backedges. */
+static inline bool
+_PyIR_IsPreservingAbsoluteJumpTo(_PyIRWord word, uint32_t target)
+{
+    int handler = IR_HANDLER(word);
+    if (handler >= IR_NUM_HANDLERS) {
+        return false;
+    }
+    const _PyIRFormat *format = _PyIR_FormatOf(handler);
+    return format->transfer_kind == _PyIR_TRANSFER_PRESERVE &&
+        (format->flags & (_PyIR_JUMPS | _PyIR_JUMP_ALWAYS)) ==
+            (_PyIR_JUMPS | _PyIR_JUMP_ALWAYS) &&
+        !(format->flags & (_PyIR_FORWARD | _PyIR_NAMES_TARGET)) &&
+        IR_CD(word) == target;
+}
+
 /* The feedback entry at unit I of a vector whose entry 0 is at ENTRIES */
 static inline _PyFbHeader *
 _PyIR_FbEntry(char *entries, uint32_t i)

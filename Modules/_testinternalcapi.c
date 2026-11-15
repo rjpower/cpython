@@ -4796,7 +4796,7 @@ test_frame_arena(PyObject *self, PyObject *Py_UNUSED(ignored))
 static PyObject *
 remote_debug_layout(PyObject *self, PyObject *Py_UNUSED(ignored))
 {
-    return Py_BuildValue("{s:K,s:n,s:n,s:n,s:n,s:n,s:n,s:n,s:n,s:n,s:n,s:n,s:n,s:n,s:n,s:n}",
+    return Py_BuildValue("{s:K,s:n,s:n,s:n,s:n,s:n,s:n,s:n,s:n,s:n,s:n,s:n,s:n,s:n,s:n,s:n,s:n}",
         "descriptor", (unsigned long long)(uintptr_t)&_PyRuntime.debug_offsets,
         "chunk_section", (Py_ssize_t)offsetof(_Py_DebugOffsets, stack_chunk),
         "generator_frame", (Py_ssize_t)offsetof(PyGenObject, gi_iframe),
@@ -4804,6 +4804,7 @@ remote_debug_layout(PyObject *self, PyObject *Py_UNUSED(ignored))
         "no_dst", (Py_ssize_t)IR_NO_DST,
         "phase_state", (Py_ssize_t)offsetof(_PyInterpreterFrame, phase_state),
         "code_exec_section", (Py_ssize_t)offsetof(_Py_DebugOffsets, code_exec),
+        "code_object_section", (Py_ssize_t)offsetof(_Py_DebugOffsets, code_object),
         "phase_delegated", (Py_ssize_t)_PyIR_PHASE_YIELD_DELEGATED,
         "delegation_section", (Py_ssize_t)offsetof(_Py_DebugOffsets, gen_delegation),
         "delegation_link_section", (Py_ssize_t)offsetof(_Py_DebugOffsets, delegation_link),

@@ -199,6 +199,19 @@ class DeferredAwaitSourceTests(unittest.TestCase):
                 self.assertIsNone(gen.terminal_parent_switch(inst))
                 self.assertEqual(gen.await_protocol_handlers(self.analysis, formats), ())
 
+    def test_embedded_yield_cast_does_not_restage_taken_owner(self):
+        for record in (False, True):
+            for name in ("YIELD_VALUE", "INSTRUMENTED_YIELD_VALUE"):
+                with self.subTest(name=name, record=record):
+                    body = self.emit(name, record)
+                    cast = "PyGenObject *gen = _PyGen_FromEmbeddedFrame(frame);"
+                    before_cast = body.split(cast, 1)[0].rsplit(
+                        "frame->instr_ptr++;", 1)[1]
+                    # The fixed-offset cast cannot call out. The taken owner
+                    # stays in C until the real suspension publication.
+                    self.assertEqual(before_cast.strip(), "")
+                    self.assertNotIn("IR_PUBLISH_TEMP(window[0], retval)", body)
+
     def test_modified_yield_body_cannot_gain_continuation_receipt(self):
         gen = self.gen
         inst = self.analysis.instructions["YIELD_VALUE"]

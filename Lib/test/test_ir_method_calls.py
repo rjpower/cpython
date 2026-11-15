@@ -27,12 +27,13 @@ def words(function, adaptive=False):
     return _testinternalcapi.get_ir(function.__code__, adaptive)
 
 
-def shared_code(prefix=()):
+def shared_code(prefix=(), *, body=None, slots=2, consts=(None,)):
+    if body is None:
+        body = [("RESUME", 0), *prefix, ("LOAD_ATTR", 1, 0, 0, 1),
+                ("CALL", 1, 1, 0, 0), ("RETURN_VALUE", 1)]
     return (lambda receiver: receiver).__code__.replace(
-        co_code=encoded([("RESUME", 0), *prefix,
-                         ("LOAD_ATTR", 1, 0, 0, 1),
-                         ("CALL", 1, 1, 0, 0), ("RETURN_VALUE", 1)]),
-        co_stacksize=2, co_names=("method",), co_consts=(None,),
+        co_code=encoded(body),
+        co_stacksize=slots, co_names=("method",), co_consts=consts,
         co_linetable=b"", co_exceptiontable=b"", co_fbinit=struct.pack("<I", 2))
 
 
@@ -105,10 +106,10 @@ class MethodCallTests(unittest.TestCase):
 
         # The first CALL's consumed self cell has logical absence even when
         # its physical NULL fact is not retained by ordinary normal replay.
-        code = shared_code().replace(co_code=encoded([
+        code = shared_code(body=[
             ("RESUME", 0), ("LOAD_ATTR", 1, 0, 0, 1),
             ("CALL", 4095, 1, 0, 0), ("LOAD_ATTR", 1, 0, 0, 1),
-            ("CALL", 1, 1, 0, 0), ("RETURN_VALUE", 1)]))
+            ("CALL", 1, 1, 0, 0), ("RETURN_VALUE", 1)])
         for route in image_routes(code):
             function = types.FunctionType(route, {})
             receiver = Receiver()
@@ -117,17 +118,25 @@ class MethodCallTests(unittest.TestCase):
             self.assertEqual(current[1][0], "LOAD_ATTR_CALL_PENDING")
             self.assertEqual(current[3][0], "LOAD_ATTR_CALL_PENDING")
 
-    def test_live_output_is_rejected_and_unknown_output_not_nominated(self):
+    def test_live_and_unknown_outputs_are_not_nominated(self):
         code = shared_code((("LOAD_CONST", 1), ("POP_TOP", 1)))
         changed = test_ir_admission.replace_word(code, 2, ("IR_JUMP", 0, 0, 3))
-        test_ir_admission.AdmissionTests.assert_rejected(
-            self, code, changed, "overwrites scratch owner")
+        # Ordinary LOAD_ATTR has an incomplete normal summary and admits
+        # this image on selected57 too. Never execute it: the new selector
+        # must decline its known live result home on every public route.
+        payload = marshal.dumps(code)
+        self.assertEqual(payload.count(code.co_code), 1)
+        for route in (test_ir_admission.construct(code, co_code=changed),
+                      code.replace(co_code=changed),
+                      marshal.loads(payload.replace(code.co_code, changed, 1))):
+            _testinternalcapi.get_feedback(route, 4)
+            self.assertEqual(_testinternalcapi.get_ir(route, True)[3][0], "LOAD_ATTR")
         # An opaque iterator result leaves the later method output without
         # positive vacancy; construction remains legal, selection declines.
-        unknown = shared_code().replace(co_code=encoded([
+        unknown = shared_code(body=[
             ("RESUME", 0), ("LOAD_CONST", 1), ("GET_ITER", 1, 1),
             ("LOAD_ATTR", 1, 0, 0, 1), ("CALL", 1, 1, 0, 0),
-            ("RETURN_VALUE", 1)]), co_stacksize=3, co_consts=((),))
+            ("RETURN_VALUE", 1)], slots=3, consts=((),))
         for route in image_routes(unknown):
             _testinternalcapi.get_feedback(route, 4)
             self.assertEqual(_testinternalcapi.get_ir(route, True)[3][0], "LOAD_ATTR")

@@ -402,6 +402,23 @@ class TestIRCases(unittest.TestCase):
             with self.assertRaisesRegex(SyntaxError, "cannot use a value record"):
                 generate(source)
 
+    def test_anchored_method_nomination_uses_method_immediate(self):
+        root = Path(__file__).resolve().parents[2]
+        analysis = self.analyze((root / "Python/bytecodes.c").read_text())
+        fmt = ir_generator.compute_formats(analysis)["LOAD_ATTR"]
+        self.assertEqual(fmt.imm, ir_generator.LOC_D)
+        self.assertEqual(fmt.fb, ir_generator.LOC_C)
+        source = (root / "Python/specialize.c").read_text()
+        body = re.search(r"anchored_self_pair\(_PyInstr \*instr\)\s*\{(.*?)\n\}",
+                         source, re.S).group(1)
+        field = re.search(r"IR_([A-D])\(method\)\s*&\s*1", body).group(1)
+        self.assertEqual(ir_generator.FIELD_LOCS[field], fmt.imm)
+        for feedback in (1, 2):
+            for method_immediate in (0, 1):
+                with self.subTest(feedback=feedback, method=method_immediate):
+                    fields = {"C": feedback, "D": method_immediate}
+                    self.assertEqual(bool(fields[field] & 1), bool(method_immediate))
+
     def test_anchored_method_producer_contract(self):
         source = (Path(__file__).resolve().parents[2] /
                   "Python" / "bytecodes.c").read_text()

@@ -5083,7 +5083,7 @@ class IREmitter(Emitter):
                 # nonfinal close cannot invalidate any caller anchor.
                 var = find_local(escape.kills.text, storage)
                 field = var.ir_inplace if var is not None else None
-                owned = f"!IR_IS_LOCAL({field}) && " if field is not None else ""
+                owned = f"!IR_IS_LOCAL({FIELD_VARS[field]}) && " if field is not None else ""
                 self.emit(f"if ({owned}_PyValue_MayDealloc({escape.kills.text})) {{\n")
                 self.emit("_PyFrame_PromoteAnchoredInputs(tstate);\n")
                 self.emit("}\n")

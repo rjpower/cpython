@@ -90,7 +90,7 @@ class DeferredAwaitSourceTests(unittest.TestCase):
                     self.assertNotIn("frame->phase_state = 0;", after)
                     if "RETURN" in name:
                         self.assertIn("_PyEval_FrameClearAndPop", after)
-                        self.assertIn("_PyEval_CompleteGeneratorReturn", after)
+                        self.assertIn("_PyEval_ReturnResumable", after)
                     else:
                         self.assertLess(after.index("_PyCode_InstrHandler"),
                                         after.index("int ir_await_send_child ="))
@@ -109,6 +109,93 @@ class DeferredAwaitSourceTests(unittest.TestCase):
             index = statements.index(switch)
             statements[index - 1], statements[index] = statements[index], statements[index - 1]
             with mock.patch.object(part.body, "body", statements):
+                self.assertIsNone(gen.terminal_parent_switch(inst))
+                self.assertEqual(gen.await_protocol_handlers(self.analysis, formats), ())
+
+    def test_return_partitions_before_retirement_without_saved_residence(self):
+        for record in (False, True):
+            for name in ("RETURN_VALUE", "RETURN_VALUE_EMPTY",
+                         "INSTRUMENTED_RETURN_VALUE", "INSTRUMENTED_RETURN_VALUE_EMPTY"):
+                with self.subTest(name=name, record=record):
+                    body = self.emit(name, record)
+                    parent = body.index("frame = tstate->current_frame = dying->previous;")
+                    branch = body.index("if (dying->owner == FRAME_OWNED_BY_THREAD)")
+                    retire = body.index("temp = _PyEval_FrameClearAndPop", branch)
+                    resumable = body.index("_PyEval_ReturnResumable(tstate, dying, temp)")
+                    publish = body.index("_PyFrame_SetReturnValue(frame, temp)")
+                    self.assertLess(parent, branch)
+                    self.assertLess(branch, retire)
+                    self.assertLess(retire, resumable)
+                    self.assertLess(resumable, publish)
+                    self.assertEqual(body.count("_PyEval_ReturnResumable("), 1)
+                    self.assertEqual(body.count("_PyFrame_SetReturnValue(frame, temp)"), 1)
+                    self.assertNotIn("generator_return", body)
+                    self.assertNotIn("_PyFrame_IsGeneratorReturn", body)
+                    self.assertNotIn("_PyEval_CompleteGeneratorReturn", body)
+
+    def test_resumable_return_requires_complete_residence_and_retirement_recipe(self):
+        gen = self.gen
+        formats = gen.compute_formats(self.analysis)
+        for name in ("RETURN_VALUE", "RETURN_VALUE_EMPTY",
+                     "INSTRUMENTED_RETURN_VALUE", "INSTRUMENTED_RETURN_VALUE_EMPTY"):
+            inst = gen.handler_instructions(self.analysis)[name]
+            transfer = inst.parts[-1]
+            # Removing either the residence arm or its publication terminal
+            # revokes canonical transport and the private suspension closure.
+            for index in (-3, -1):
+                with self.subTest(name=name, index=index):
+                    changed = list(transfer.body.body)
+                    del changed[index]
+                    with mock.patch.object(transfer.body, "body", changed):
+                        self.assertFalse(gen.canonical_frame_transfer_input(inst))
+                        self.assertIsNone(gen.terminal_parent_switch(inst))
+                        self.assertEqual(gen.await_protocol_handlers(self.analysis, formats), ())
+                        if index == -1:
+                            with self.assertRaisesRegex(SyntaxError, "complete recipe"):
+                                self.emit(name, False)
+
+    def test_embedded_entry_preserves_generic_view_readers(self):
+        root = Path(test_tools.basepath)
+        source = (root / "Objects/genobject.c").read_text()
+        entry = source.split("(gen_send_value_ex)(", 1)[1].split(
+            "PyValue result = _PyEval_EvalFrameValue", 1)[0]
+        self.assertIn("assert(gen->gi_active_frame == NULL)", entry)
+        self.assertIn("_PyGen_EmbeddedFrame(gen)", entry)
+        self.assertIn("_PyGen_EmbeddedExceptionState(gen)", entry)
+        self.assertNotIn("_PyGen_Frame(gen)", entry)
+        self.assertNotIn("_PyGen_ExceptionState(gen)", entry)
+        reader = source.split("gen_yieldfrom_ref(PyGenObject", 1)[1].split(
+            "// Send 'arg'", 1)[0]
+        self.assertIn("prior_state == FRAME_SUSPENDED_YIELD_FROM", reader)
+        self.assertIn("_PyGen_EmbeddedFrame(gen)", reader)
+        header = (root / "Include/internal/pycore_genobject.h").read_text()
+        generic = header.split("_PyGen_Frame(PyGenObject", 1)[1].split(
+            "static inline", 1)[0]
+        self.assertIn("gen->gi_active_frame != NULL ?", generic)
+        for record in (False, True):
+            for name in ("YIELD_VALUE", "INSTRUMENTED_YIELD_VALUE",
+                         "YIELD_DELEGATED", "INSTRUMENTED_YIELD_DELEGATED"):
+                with self.subTest(name=name, record=record):
+                    body = self.emit(name, record)
+                    self.assertIn("_PyGen_FromEmbeddedFrame(frame)", body)
+                    self.assertNotIn("_PyGen_GetGeneratorFromFrame(frame)", body)
+
+    def test_embedded_yield_requires_complete_suspension_recipe(self):
+        gen = self.gen
+        formats = gen.compute_formats(self.analysis)
+        for name in ("YIELD_VALUE", "INSTRUMENTED_YIELD_VALUE"):
+            inst = self.analysis.instructions[name]
+            transfer = inst.parts[-1]
+            cast = next(stmt for stmt in transfer.body.body
+                        if isinstance(stmt, gen.SimpleStmt) and any(
+                            token.text == "_PyGen_FromEmbeddedFrame"
+                            for token in stmt.contents))
+            changed = [replace(token, text="_PyGen_GetGeneratorFromFrame")
+                       if token.text == "_PyGen_FromEmbeddedFrame" else token
+                       for token in cast.contents]
+            with self.subTest(name=name), mock.patch.object(cast, "contents", changed):
+                self.assertFalse(gen.canonical_frame_transfer_input(inst))
+                self.assertFalse(gen.abrupt_suspend_contract(inst, formats[name]))
                 self.assertIsNone(gen.terminal_parent_switch(inst))
                 self.assertEqual(gen.await_protocol_handlers(self.analysis, formats), ())
 

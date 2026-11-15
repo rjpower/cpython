@@ -396,6 +396,10 @@ PyAPI_FUNC(_PyIRStepResult) _PyEval_CompleteSendThrow(
     _PyInstr *, PyValue);
 PyAPI_FUNC(_PyIRStepResult) _PyEval_CompleteGeneratorReturn(
     PyThreadState *, _PyInterpreterFrame *, PyValue);
+/* Parent is current. Consumes one canonical result through non-THREAD
+ * retirement and the parent's actual SEND/FOR/interpreter completion. */
+PyAPI_FUNC(_PyIRStepResult) _PyEval_ReturnResumable(
+    PyThreadState *, _PyInterpreterFrame *, PyValue);
 
 PyAPI_FUNC(PyObject *) _PyEval_GetANext(PyObject *aiter);
 PyAPI_FUNC(void) _PyEval_LoadGlobalValue(PyObject *globals, PyObject *builtins,

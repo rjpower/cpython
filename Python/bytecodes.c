@@ -1473,11 +1473,15 @@ dummy_func(
             _Py_LeaveRecursiveCallPy(tstate);
             // GH-99729: We need to unlink the frame *before* clearing it:
             _PyInterpreterFrame *dying = frame;
-            int generator_return = _PyFrame_IsGeneratorReturn(dying);
             frame = tstate->current_frame = dying->previous;
-            temp = _PyEval_FrameClearAndPopGeneralWithResult(tstate, dying, temp);
+            if (dying->owner == FRAME_OWNED_BY_THREAD) {
+                temp = _PyEval_FrameClearAndPopGeneralWithResult(tstate, dying, temp);
+            }
+            else {
+                IR_RETURN_RESUMABLE(dying, temp);
+            }
             RELOAD_STACK();
-            IR_RETURN_TO_CALLER(temp, generator_return);
+            IR_RETURN_TO_CALLER(temp);
         }
 
         ir_only returns op(_RETURN_VALUE_EMPTY, (retval --)) {
@@ -1489,11 +1493,15 @@ dummy_func(
             _Py_LeaveRecursiveCallPy(tstate);
             // GH-99729: We need to unlink the frame *before* clearing it:
             _PyInterpreterFrame *dying = frame;
-            int generator_return = _PyFrame_IsGeneratorReturn(dying);
             frame = tstate->current_frame = dying->previous;
-            temp = _PyEval_FrameClearAndPopWithResult(tstate, dying, temp);
+            if (dying->owner == FRAME_OWNED_BY_THREAD) {
+                temp = _PyEval_FrameClearAndPopWithResult(tstate, dying, temp);
+            }
+            else {
+                IR_RETURN_RESUMABLE(dying, temp);
+            }
             RELOAD_STACK();
-            IR_RETURN_TO_CALLER(temp, generator_return);
+            IR_RETURN_TO_CALLER(temp);
         }
 
         macro(RETURN_VALUE) =
@@ -1727,7 +1735,7 @@ dummy_func(
             // or throw() call.
             assert(frame->owner != FRAME_OWNED_BY_INTERPRETER);
             frame->instr_ptr++;
-            PyGenObject *gen = _PyGen_GetGeneratorFromFrame(frame);
+            PyGenObject *gen = _PyGen_FromEmbeddedFrame(frame);
             assert(FRAME_SUSPENDED_YIELD_FROM == FRAME_SUSPENDED + 1);
             assert(oparg == 0 || oparg == 1);
             PyValue temp = retval;

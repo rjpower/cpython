@@ -13,6 +13,31 @@ extern "C" {
 
 #include <stddef.h>               // offsetof()
 
+/* CREATED/SUSPENDED claims exclude an executing private frame view. Keep
+ * these direct accesses inside that claim or its acquired execution. */
+static inline _PyInterpreterFrame *
+_PyGen_EmbeddedFrame(PyGenObject *gen)
+{
+    assert(gen->gi_active_frame == NULL);
+    return &gen->gi_iframe;
+}
+
+static inline _PyErr_StackItem *
+_PyGen_EmbeddedExceptionState(PyGenObject *gen)
+{
+    assert(gen->gi_active_frame == NULL);
+    return &gen->gi_exc_state;
+}
+
+/* The caller proves GENERATOR residence; AWAIT has no embedded generator. */
+static inline PyGenObject *
+_PyGen_FromEmbeddedFrame(_PyInterpreterFrame *frame)
+{
+    assert(frame->owner == FRAME_OWNED_BY_GENERATOR);
+    size_t offset_in_gen = offsetof(PyGenObject, gi_iframe);
+    return (PyGenObject *)(((char *)frame) - offset_in_gen);
+}
+
 /* A view pointer is borrowed. Readers spanning a callout must retain the
  * object and reload it; only its owning evaluator controls active retirement. */
 static inline _PyInterpreterFrame *
@@ -38,9 +63,7 @@ PyGenObject *_PyGen_GetGeneratorFromFrame(_PyInterpreterFrame *frame)
         assert(identity != NULL && identity->cr_active_frame == frame);
         return (PyGenObject *)identity;
     }
-    assert(frame->owner == FRAME_OWNED_BY_GENERATOR);
-    size_t offset_in_gen = offsetof(PyGenObject, gi_iframe);
-    return (PyGenObject *)(((char *)frame) - offset_in_gen);
+    return _PyGen_FromEmbeddedFrame(frame);
 }
 
 static inline _PyErr_StackItem *

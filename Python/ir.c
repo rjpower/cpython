@@ -90,12 +90,10 @@ _PyIR_CallRoleHandler(int handler, int opcode)
     assert(handler >= 0 && handler < IR_NUM_HANDLERS);
     assert(opcode >= 0 && opcode < IR_NUM_HANDLERS);
     unsigned int holes = _PyIR_FormatOf(handler)->call_input_holes;
-    if (holes == 0 || opcode >= IR_FIRST_ONLY_HANDLER ||
-        (_PyIR_FormatOf(opcode)->flags & _PyIR_TRANSPARENT))
+    if (holes == 0 || (_PyIR_FormatOf(opcode)->flags & _PyIR_TRANSPARENT))
     {
         return opcode;
     }
-    assert(opcode >= 0 && opcode < 256);
     assert(holes == _PyIR_CALL_HOLE_SELF ||
            holes == (_PyIR_CALL_HOLE_SELF | _PyIR_CALL_HOLE_KWARGS));
     int row = (holes & _PyIR_CALL_HOLE_KWARGS) != 0;

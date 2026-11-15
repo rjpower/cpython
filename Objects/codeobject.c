@@ -3299,8 +3299,8 @@ semantic_normal_edge(const semantic_image *image, semantic_worklist *work,
  * obligation can appear once at a block join.
  * Unsupported families/exception entries have explicit unknown state and
  * cannot authorize the later ownership representation switch. */
-/* Zero-row plans are shared: exec teardown/size accounting frees and charges
- * only plans with actual site/phase rows. Cover every nonempty flag subset. */
+/* Plans carrying only these return/copy flags are shared. A later optional
+ * summary tail always has owned storage, even when the ordinary rows are empty. */
 static const _PyIRCodePlan all_normal_returns = {
     .flags = _PyIR_PLAN_ALL_RETURNS};
 static const _PyIRCodePlan all_created_empty = {
@@ -3935,6 +3935,636 @@ validate_normal_transfers(struct _PyCodeConstructor *con, PyObject **normalized)
     return result;
 }
 
+
+#ifndef Py_GIL_DISABLED
+/* This analysis follows values in the admitted image, not source positions.
+ * Runtime summaries contain only four bounded paths; this larger home map is
+ * temporary preparation storage and never becomes an execution domain. */
+typedef struct {
+    _PyIRSummaryPath path;
+    uint8_t kind;
+} summary_value;
+enum { SUMMARY_EMPTY, SUMMARY_PATH, SUMMARY_GLOBAL, SUMMARY_PREDICATE };
+
+typedef struct {
+    PyCodeObject *code;
+    const semantic_image *image;
+    _PyIRCallSummary result;
+    summary_value lhs, rhs, test;
+    int predicate_site, branch_site;
+    int limit;
+    summary_value *fork_homes;
+    unsigned char *fork_seen;
+    unsigned int reached_reads[2];
+} SummaryCandidate;
+
+static summary_value
+summary_root(uint8_t kind, uint32_t index)
+{
+    return (summary_value){.kind = SUMMARY_PATH,
+        .path = {.root_kind = kind, .root = index}};
+}
+
+static int
+summary_path(SummaryCandidate *build, summary_value value, _PyIRSummaryPath *out)
+{
+    if (value.kind == SUMMARY_GLOBAL &&
+        build->result.class_value.kind == _PyIR_SUMMARY_SITE_NONE)
+    {
+        value.kind = SUMMARY_PATH;
+    }
+    if (value.kind != SUMMARY_PATH) {
+        return 0;
+    }
+    *out = value.path;
+    return 1;
+}
+
+static int
+summary_site(SummaryCandidate *build, int pc, int name, int kind,
+             _PyIRSummarySite *site)
+{
+    _PyIRWord word = build->image->words[pc];
+    const _PyIRFormat *fmt = _PyIR_FormatOf(IR_HANDLER(word));
+    uint32_t fields[] = {IR_A(word), IR_B(word), IR_C(word), IR_D(word)};
+    if (fmt->fb < _PyIR_LOC_A || fmt->fb > _PyIR_LOC_D ||
+        name < 0 || name >= PyTuple_GET_SIZE(build->code->co_names))
+    {
+        return 0;
+    }
+    uint32_t unit = fields[fmt->fb - _PyIR_LOC_A];
+    if (unit == 0 || unit > UINT16_MAX ||
+        !fb_field_is_valid(fmt, IR_HANDLER(word), unit,
+                           build->image->fbinit, build->image->nfb))
+    {
+        return 0;
+    }
+    *site = (_PyIRSummarySite){.word = (uint32_t)pc, .name = (uint32_t)name,
+                             .feedback = (uint16_t)unit, .kind = (uint8_t)kind};
+    return 1;
+}
+
+static int
+summary_projection(SummaryCandidate *build, int pc, int name,
+                   summary_value owner, summary_value *out)
+{
+    _PyIRSummarySite site;
+    if (owner.kind == SUMMARY_GLOBAL) {
+        if (!summary_site(build, pc, name, _PyIR_SUMMARY_SITE_CLASS, &site) ||
+            (build->result.class_value.kind &&
+             build->result.class_value.word != (uint32_t)pc))
+        {
+            return 0;
+        }
+        build->result.class_value = site;
+        *out = summary_root(_PyIR_SUMMARY_ROOT_GLOBAL_CLASS, 0);
+        return 1;
+    }
+    if (owner.kind != SUMMARY_PATH || owner.path.depth == 4 ||
+        !summary_site(build, pc, name, _PyIR_SUMMARY_SITE_ATTRIBUTE, &site))
+    {
+        return 0;
+    }
+    int at;
+    for (at = 0; at < build->result.nreads; at++) {
+        if (build->result.reads[at].word == (uint32_t)pc) {
+            break;
+        }
+    }
+    if (at == 4) {
+        return 0;
+    }
+    if (at == build->result.nreads) {
+        build->result.reads[at] = site;
+        build->result.nreads++;
+    }
+    *out = owner;
+    out->path.steps[out->path.depth++] = (uint8_t)at;
+    return 1;
+}
+
+static int
+summary_comparison(SummaryCandidate *build, int pc, int arg,
+                   summary_value left, summary_value right)
+{
+    static const uint8_t masks[] = {2, 10, 8, 7, 4, 12};
+    int op = arg >> 5;
+    if (build->predicate_site >= 0 || arg < 0 || arg > UINT8_MAX ||
+        op >= (int)Py_ARRAY_LENGTH(masks) || (arg & 15) != masks[op] ||
+        (left.kind != SUMMARY_PATH && left.kind != SUMMARY_GLOBAL) ||
+        (right.kind != SUMMARY_PATH && right.kind != SUMMARY_GLOBAL))
+    {
+        return 0;
+    }
+    build->predicate_site = pc;
+    build->result.compare_kind = _PyIR_SUMMARY_COMPARE_PRIMITIVE;
+    build->result.compare_op = (uint8_t)arg;
+    build->lhs = left;
+    build->rhs = right;
+    return 1;
+}
+
+static int
+summary_test(SummaryCandidate *build, int pc, summary_value value)
+{
+    if (value.kind == SUMMARY_PREDICATE) {
+        return 1;
+    }
+    if (build->predicate_site >= 0 ||
+        (value.kind != SUMMARY_PATH && value.kind != SUMMARY_GLOBAL))
+    {
+        return 0;
+    }
+    build->predicate_site = pc;
+    build->result.compare_kind = _PyIR_SUMMARY_COMPARE_BOOL;
+    build->test = value;
+    return 1;
+}
+
+/* Check the actual generated operand and successful drain mapping. Generic
+ * read semantics are additionally pinned by the summary consumer's source
+ * contract; this owner receipt alone does not make a generic provider pure. */
+static int
+summary_primitive_shape(const _PyIRFormat *fmt, int inputs, int writes)
+{
+    if (fmt->ninputs != inputs || fmt->output_kind != _PyIR_OUTPUT_REGISTER_DST ||
+        _PyIR_Extent(fmt->reads, 0) != inputs ||
+        _PyIR_Extent(fmt->through, 0) != 0 ||
+        _PyIR_Extent(fmt->writes, 0) != writes || fmt->owner_events != 1 ||
+        (_PyIR_OwnerPrograms + fmt->owner_program)->kind !=
+            _PyIR_OWNER_NORMAL_CLEAR_INPUTS)
+    {
+        return 0;
+    }
+    return 1;
+}
+
+static int
+summary_roles(const _PyIRFormat *fmt, int a, int b, int c, int d)
+{
+    return fmt->roles[0] == a && fmt->roles[1] == b &&
+           fmt->roles[2] == c && fmt->roles[3] == d;
+}
+
+static void
+summary_consume(SummaryCandidate *build, summary_value *homes,
+                _PyIRWord word, int arg)
+{
+    for (int h = build->image->nl; h < build->limit; h++) {
+        if (_PyIR_ConsumesNormalInput(word, arg, h)) {
+            homes[h] = (summary_value){0};
+        }
+    }
+}
+
+static int
+summary_store(SummaryCandidate *build, summary_value *homes, int dst,
+              summary_value value)
+{
+    /* Local rebinding is outside this grammar, even if its value is simple. */
+    if (dst < build->image->nl || dst >= build->limit) {
+        return 0;
+    }
+    homes[dst] = value;
+    return 1;
+}
+
+/* At most one semantic conditional forks this walk. Each arm has an
+ * independent visited set, so backward acyclic edges are allowed but loops
+ * and a second conditional are not. Joined code is checked on both arms. */
+static int
+summary_walk(SummaryCandidate *build, int pc, summary_value *homes,
+             unsigned char *seen, int arm, unsigned int reached,
+             summary_value returns[2])
+{
+    const semantic_image *image = build->image;
+    while (pc >= 0 && pc < image->n && !seen[pc]) {
+        seen[pc] = 1;
+        _PyIRWord word = image->words[pc];
+        int handler = IR_HANDLER(word);
+        const _PyIRFormat *fmt = _PyIR_FormatOf(handler);
+        int arg = admitted_word_arg(word, image->fbinit, image->nfb);
+        int dst = (int)IR_A(word);
+        summary_value value = {0};
+        int conditional = 0;
+        if (handler == RESUME) {
+            if (pc != 0 || arg != 0 ||
+                fmt->transfer_kind != _PyIR_TRANSFER_PRESERVE)
+            {
+                return 0;
+            }
+        }
+        else if (handler == LOAD_ATTR) {
+            if ((arg & 1) || !summary_primitive_shape(fmt, 1, 1) ||
+                !summary_roles(fmt, _PyIR_ROLE_DST, _PyIR_ROLE_IN0,
+                               _PyIR_ROLE_FB, _PyIR_ROLE_IMM) ||
+                !summary_projection(build, pc, arg >> 1,
+                                    homes[IR_B(word)], &value))
+            {
+                return 0;
+            }
+            if (value.path.root_kind == _PyIR_SUMMARY_ROOT_GLOBAL_CLASS &&
+                value.path.depth == 0)
+            {
+                reached |= 1u << 5;
+            }
+            else {
+                reached |= 1u << value.path.steps[value.path.depth - 1];
+            }
+            summary_consume(build, homes, word, arg);
+            if (!summary_store(build, homes, dst, value)) {
+                return 0;
+            }
+        }
+        else if (handler == LOAD_GLOBAL) {
+            _PyIRSummarySite site;
+            if ((arg & 1) || !summary_primitive_shape(fmt, 0, 1) ||
+                !summary_roles(fmt, _PyIR_ROLE_DST, _PyIR_ROLE_FB,
+                               _PyIR_ROLE_IMM, _PyIR_ROLE_IMM) ||
+                !summary_site(build, pc, arg >> 1, _PyIR_SUMMARY_SITE_GLOBAL, &site) ||
+                (build->result.global.kind &&
+                 build->result.global.word != (uint32_t)pc))
+            {
+                return 0;
+            }
+            build->result.global = site;
+            reached |= 1u << 4;
+            value = summary_root(_PyIR_SUMMARY_ROOT_GLOBAL_CLASS, 0);
+            value.kind = SUMMARY_GLOBAL;
+            if (!summary_store(build, homes, dst, value)) {
+                return 0;
+            }
+        }
+        else if (handler == COMPARE_OP || handler == COMPARE_OP_JUMP) {
+            int fused = handler == COMPARE_OP_JUMP;
+            int op = arg;
+            if (fused) {
+                int ordinal = _PyIR_FbFind(image->fbinit, image->nfb, IR_C(word));
+                if (ordinal <= 0) {
+                    return 0;
+                }
+                op = (int)_PyIR_FBINIT_ARG(image->fbinit[ordinal]);
+            }
+            if ((!fused && (op < 0 || op > UINT8_MAX)) ||
+                (fused && (op & ~(IR_FUSED_OP_MASK | _PyIR_FUSED_IF_FALSE))) ||
+                !summary_primitive_shape(fmt, 2, !fused) ||
+                !(fused
+                  ? summary_roles(fmt, _PyIR_ROLE_IN0, _PyIR_ROLE_IN0 + 1,
+                                  _PyIR_ROLE_FB, _PyIR_ROLE_IMM)
+                  : summary_roles(fmt, _PyIR_ROLE_DST, _PyIR_ROLE_IN0,
+                                  _PyIR_ROLE_IN0 + 1, _PyIR_ROLE_FB)) ||
+                !summary_comparison(build, pc, op & IR_FUSED_OP_MASK,
+                    homes[fused ? IR_A(word) : IR_B(word)],
+                    homes[fused ? IR_B(word) : IR_C(word)]))
+            {
+                return 0;
+            }
+            value.kind = SUMMARY_PREDICATE;
+            summary_consume(build, homes, word, arg);
+            if (!fused) {
+                if (!summary_store(build, homes, dst, value)) {
+                    return 0;
+                }
+            }
+            else {
+                arg = op; /* Only the branch sense comes from this initializer. */
+                conditional = 1;
+            }
+        }
+        else if (handler == TO_BOOL) {
+            value = homes[IR_B(word)];
+            if (!summary_primitive_shape(fmt, 1, 1) ||
+                !summary_roles(fmt, _PyIR_ROLE_DST, _PyIR_ROLE_IN0,
+                               _PyIR_ROLE_FB, _PyIR_ROLE_NONE) ||
+                !summary_test(build, pc, value))
+            {
+                return 0;
+            }
+            summary_consume(build, homes, word, arg);
+            value = (summary_value){.kind = SUMMARY_PREDICATE};
+            if (!summary_store(build, homes, dst, value)) {
+                return 0;
+            }
+        }
+        else if (handler == POP_JUMP_IF_FALSE || handler == POP_JUMP_IF_TRUE ||
+                 handler == JUMP_IF_FALSE_OR_POP || handler == JUMP_IF_TRUE_OR_POP)
+        {
+            int keep = handler == JUMP_IF_FALSE_OR_POP || handler == JUMP_IF_TRUE_OR_POP;
+            value = homes[keep ? IR_B(word) : IR_A(word)];
+            if (!summary_primitive_shape(fmt, 1, keep) ||
+                !(keep
+                  ? summary_roles(fmt, _PyIR_ROLE_DST, _PyIR_ROLE_IN0,
+                                  _PyIR_ROLE_IMM, _PyIR_ROLE_IMM)
+                  : summary_roles(fmt, _PyIR_ROLE_IN0, _PyIR_ROLE_FB,
+                                  _PyIR_ROLE_IMM, _PyIR_ROLE_IMM)) ||
+                !summary_test(build, pc, value))
+            {
+                return 0;
+            }
+            summary_consume(build, homes, word, arg);
+            conditional = 1;
+        }
+        else if (handler == RETURN_VALUE || handler == RETURN_VALUE_EMPTY) {
+            if (fmt->transfer_kind != _PyIR_TRANSFER_EXIT ||
+                fmt->ninputs != 1 || fmt->roles[0] != _PyIR_ROLE_IN0 ||
+                homes[IR_A(word)].kind == SUMMARY_EMPTY)
+            {
+                return 0;
+            }
+            returns[arm < 0 ? 0 : arm] = homes[IR_A(word)];
+            build->reached_reads[arm < 0 ? 0 : arm] = reached;
+            return 1;
+        }
+        else if ((handler == LOAD_FAST || handler == LOAD_FAST_BORROW ||
+                  handler == LOAD_FAST_CHECK) &&
+                 fmt->transfer_kind == _PyIR_TRANSFER_LOCAL_DUP) {
+            _PyIRSemanticTransfer transfer = _PyIR_NormalSemanticTransfer(word, arg, dst, image->nl);
+            if (transfer.kind != _PyIR_SEMANTIC_DUPLICATE ||
+                transfer.source < 0 || transfer.source >= build->limit ||
+                homes[transfer.source].kind == SUMMARY_EMPTY ||
+                !summary_store(build, homes, dst, homes[transfer.source]))
+            {
+                return 0;
+            }
+        }
+        else if (fmt->transfer_kind == _PyIR_TRANSFER_FRESH &&
+                 (handler == LOAD_CONST || handler == LOAD_CONST_INLINE_INT ||
+                  handler == LOAD_CONST_INLINE_FLOAT))
+        {
+            if (arg < 0 || arg >= PyTuple_GET_SIZE(build->code->co_consts) ||
+                !_PyValue_IsHome(PyTuple_GET_VALUE(build->code->co_consts, arg)) ||
+                PyValue_IsNull(PyTuple_GET_VALUE(build->code->co_consts, arg)) ||
+                !summary_store(build, homes, dst,
+                               summary_root(_PyIR_SUMMARY_ROOT_CONSTANT, (uint32_t)arg)))
+            {
+                return 0;
+            }
+        }
+        else if (handler == COPY && fmt->transfer_kind == _PyIR_TRANSFER_COPY) {
+            int target = dst + arg;
+            _PyIRSemanticTransfer transfer = _PyIR_NormalSemanticTransfer(word, arg, target, image->nl);
+            if (transfer.kind != _PyIR_SEMANTIC_DUPLICATE ||
+                homes[transfer.source].kind == SUMMARY_EMPTY ||
+                !summary_store(build, homes, target, homes[transfer.source]))
+            {
+                return 0;
+            }
+        }
+        else if (handler == SWAP && fmt->transfer_kind == _PyIR_TRANSFER_SWAP) {
+            int target = dst + arg - 1;
+            _PyIRSemanticTransfer transfer = _PyIR_NormalSemanticTransfer(word, arg, dst, image->nl);
+            if (dst < image->nl || target >= build->limit ||
+                transfer.kind != _PyIR_SEMANTIC_MOVE || transfer.source != target)
+            {
+                return 0;
+            }
+            value = homes[dst];
+            homes[dst] = homes[target];
+            homes[target] = value;
+        }
+        else if (handler == POP_TOP && fmt->transfer_kind == _PyIR_TRANSFER_RETIRE) {
+            if (fmt->ninputs != 1 || fmt->roles[0] != _PyIR_ROLE_IN0 ||
+                dst < image->nl)
+            {
+                return 0;
+            }
+            summary_consume(build, homes, word, arg);
+        }
+        else if (fmt->transfer_kind == _PyIR_TRANSFER_PRESERVE &&
+                 (fmt->flags & (_PyIR_JUMPS | _PyIR_FORWARD)) &&
+                 (fmt->flags & _PyIR_JUMP_ALWAYS) &&
+                 !(fmt->flags & _PyIR_NAMES_TARGET) && fmt->effects == 0 &&
+                 fmt->ninputs == 0 && _PyIR_Extent(fmt->writes, arg) == 0)
+        {
+            pc = fmt->flags & _PyIR_FORWARD ? pc + 1 + IR_DS(word) : (int)IR_CD(word);
+            continue;
+        }
+        else {
+            return 0;
+        }
+        if (conditional) {
+            if (arm >= 0 || build->branch_site >= 0) {
+                return 0;
+            }
+            build->branch_site = pc;
+            int target = fmt->flags & _PyIR_FORWARD ? pc + 1 + IR_DS(word) : (int)IR_CD(word);
+            int jump_true = handler == POP_JUMP_IF_TRUE || handler == JUMP_IF_TRUE_OR_POP ||
+                (handler == COMPARE_OP_JUMP && !(arg & _PyIR_FUSED_IF_FALSE));
+            memcpy(build->fork_homes, homes, (size_t)build->limit * sizeof(*homes));
+            memcpy(build->fork_seen, seen, (size_t)image->n);
+            for (int truth = 0; truth < 2; truth++) {
+                summary_value *branch = truth ? build->fork_homes : homes;
+                unsigned char *visited = truth ? build->fork_seen : seen;
+                for (int h = 0; h < build->limit; h++) {
+                    if (branch[h].kind == SUMMARY_PREDICATE) {
+                        branch[h] = summary_root(truth ? _PyIR_SUMMARY_ROOT_TRUE :
+                                                        _PyIR_SUMMARY_ROOT_FALSE, 0);
+                    }
+                }
+                int taken = truth == jump_true;
+                if (handler == JUMP_IF_FALSE_OR_POP || handler == JUMP_IF_TRUE_OR_POP) {
+                    summary_value kept = taken
+                        ? summary_root(truth ? _PyIR_SUMMARY_ROOT_TRUE :
+                                               _PyIR_SUMMARY_ROOT_FALSE, 0)
+                        : (summary_value){0};
+                    if (!summary_store(build, branch, dst, kept)) {
+                        return 0;
+                    }
+                }
+                if (!summary_walk(build, taken ? target : pc + 1,
+                                  branch, visited, truth, reached, returns))
+                {
+                    return 0;
+                }
+            }
+            return 1;
+        }
+        pc++;
+    }
+    return 0;
+}
+
+static int
+_PyIR_BuildCallSummary(PyCodeObject *co, const semantic_image *image,
+                       _PyIRCallSummary *out)
+{
+    if ((co->co_flags & (CO_OPTIMIZED | CO_NEWLOCALS)) != (CO_OPTIMIZED | CO_NEWLOCALS) ||
+        (co->co_flags & (CO_VARARGS | CO_VARKEYWORDS | CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR)) ||
+        co->co_argcount > 3 || co->co_kwonlyargcount || co->co_ncellvars || co->co_nfreevars ||
+        image->n == 0 || IR_HANDLER(image->words[0]) != RESUME ||
+        image->semantic.exceptions_size)
+    {
+        return 0;
+    }
+    /* Only real recovery handlers add an unsupported abrupt ingress. Position
+     * records with no handler do not affect expression authority. */
+    for (uint32_t i = 0; i < image->semantic.nrecords; i++) {
+        _PyIRRecoveryEvent event;
+        _PyIRSemantic_Event(&image->semantic, i, &event);
+        if (event.handler >= 0) {
+            return 0;
+        }
+    }
+    /* Refuse structural nonparticipants before allocating symbolic homes.
+     * The successful walk below still checks every actual operand and edge. */
+    for (int pc = 0; pc < image->n; pc++) {
+        int handler = IR_HANDLER(image->words[pc]);
+        switch (handler) {
+            case RESUME:
+            case LOAD_ATTR:
+            case LOAD_GLOBAL:
+            case COMPARE_OP:
+            case COMPARE_OP_JUMP:
+            case TO_BOOL:
+            case POP_JUMP_IF_FALSE:
+            case POP_JUMP_IF_TRUE:
+            case JUMP_IF_FALSE_OR_POP:
+            case JUMP_IF_TRUE_OR_POP:
+            case RETURN_VALUE:
+            case RETURN_VALUE_EMPTY:
+            case LOAD_FAST:
+            case LOAD_FAST_BORROW:
+            case LOAD_FAST_CHECK:
+            case LOAD_CONST:
+            case LOAD_CONST_INLINE_INT:
+            case LOAD_CONST_INLINE_FLOAT:
+            case COPY:
+            case SWAP:
+            case POP_TOP:
+                break;
+            default: {
+                const _PyIRFormat *fmt = _PyIR_FormatOf(handler);
+                if (fmt->transfer_kind != _PyIR_TRANSFER_PRESERVE ||
+                    !(fmt->flags & (_PyIR_JUMPS | _PyIR_FORWARD)) ||
+                    !(fmt->flags & _PyIR_JUMP_ALWAYS) ||
+                    (fmt->flags & _PyIR_NAMES_TARGET) || fmt->effects != 0)
+                {
+                    return 0;
+                }
+            }
+        }
+    }
+    int limit = image->nl + image->scratch;
+    summary_value *homes = PyMem_Calloc((size_t)limit * 2, sizeof(*homes));
+    unsigned char *seen = PyMem_Calloc((size_t)image->n, 2);
+    if (homes == NULL || seen == NULL) {
+        PyMem_Free(homes);
+        PyMem_Free(seen);
+        PyErr_NoMemory();
+        return -1;
+    }
+    SummaryCandidate build = {.code = co, .image = image, .limit = limit,
+        .predicate_site = -1, .branch_site = -1,
+        .fork_homes = homes + limit, .fork_seen = seen + image->n};
+    int result = 0;
+    for (int i = 0; i < co->co_argcount; i++) {
+        _PyLocals_Kind kind = _PyLocals_GetKind(co->co_localspluskinds, i);
+        if (!(kind & CO_FAST_LOCAL) || (kind & (CO_FAST_CONST | CO_FAST_CELL | CO_FAST_FREE))) {
+            goto done;
+        }
+        homes[i] = summary_root(_PyIR_SUMMARY_ROOT_PARAMETER, (uint32_t)i);
+    }
+    const uint32_t *constants = _PyCode_CONSTSLOTS(co);
+    for (int i = 0; i < co->co_nconstslots; i++) {
+        uint32_t home = constants[2 * i], index = constants[2 * i + 1];
+        if (home >= (uint32_t)image->nl || home < (uint32_t)co->co_argcount ||
+            index >= (uint32_t)PyTuple_GET_SIZE(co->co_consts) ||
+            _PyLocals_GetKind(co->co_localspluskinds, (int)home) != (CO_FAST_CONST | CO_FAST_HIDDEN) ||
+            !_PyValue_IsHome(PyTuple_GET_VALUE(co->co_consts, index)) ||
+            PyValue_IsNull(PyTuple_GET_VALUE(co->co_consts, index)))
+        {
+            goto done;
+        }
+        homes[home] = summary_root(_PyIR_SUMMARY_ROOT_CONSTANT, index);
+    }
+    summary_value returns[2] = {0};
+    if (!summary_walk(&build, 0, homes, seen, -1, 0, returns)) {
+        goto done;
+    }
+    build.result.arity = (uint8_t)co->co_argcount;
+    if (build.branch_site >= 0) {
+        build.result.form = _PyIR_SUMMARY_SELECT;
+        build.result.false_path = 2;
+        build.result.true_path = 3;
+        if (!summary_path(&build, returns[0], &build.result.paths[2]) ||
+            !summary_path(&build, returns[1], &build.result.paths[3]))
+        {
+            goto done;
+        }
+    }
+    else if (returns[0].kind == SUMMARY_PREDICATE) {
+        build.result.form = _PyIR_SUMMARY_PREDICATE;
+    }
+    else {
+        if (build.predicate_site >= 0 ||
+            !summary_path(&build, returns[0], &build.result.paths[0]))
+        {
+            goto done;
+        }
+        build.result.form = _PyIR_SUMMARY_RETURN;
+    }
+    if (build.result.form != _PyIR_SUMMARY_RETURN) {
+        if (build.result.compare_kind == _PyIR_SUMMARY_COMPARE_PRIMITIVE) {
+            build.result.lhs_path = 0;
+            build.result.rhs_path = 1;
+            if (!summary_path(&build, build.lhs, &build.result.paths[0]) ||
+                !summary_path(&build, build.rhs, &build.result.paths[1]))
+            {
+                goto done;
+            }
+        }
+        else {
+            if (!summary_path(&build, build.test, &build.result.paths[0])) {
+                goto done;
+            }
+        }
+    }
+    /* Each exit must retain all reads actually reached on that exit. In
+     * particular, a read before SELECT cannot move into only one result arm:
+     * the other arm would then omit its possible missing-attribute error. */
+    unsigned int path_reads[4] = {0};
+    for (int i = 0; i < 4; i++) {
+        const _PyIRSummaryPath *path = build.result.paths + i;
+        if (path->root_kind == _PyIR_SUMMARY_ROOT_GLOBAL_CLASS) {
+            path_reads[i] |= 1u << 4;
+            if (build.result.class_value.kind) {
+                path_reads[i] |= 1u << 5;
+            }
+        }
+        for (int j = 0; j < path->depth; j++) {
+            path_reads[i] |= 1u << path->steps[j];
+        }
+    }
+    unsigned int predicate_reads = path_reads[0] | path_reads[1];
+    if (build.result.form == _PyIR_SUMMARY_SELECT) {
+        if ((predicate_reads | path_reads[2]) != build.reached_reads[0] ||
+            (predicate_reads | path_reads[3]) != build.reached_reads[1])
+        {
+            goto done;
+        }
+    }
+    else if (predicate_reads != build.reached_reads[0]) {
+        goto done;
+    }
+    *out = build.result;
+    result = 1;
+done:
+    PyMem_Free(seen);
+    PyMem_Free(homes);
+    return result;
+}
+#else
+static int
+_PyIR_BuildCallSummary(PyCodeObject *co, const semantic_image *image,
+                       _PyIRCallSummary *out)
+{
+    (void)co;
+    (void)image;
+    (void)out;
+    return 0;
+}
+#endif
+
 int
 _PyCode_BuildSemanticPlan(PyCodeObject *co, const _PyIRCodePlan **plan)
 {
@@ -3959,7 +4589,42 @@ _PyCode_BuildSemanticPlan(PyCodeObject *co, const _PyIRCodePlan **plan)
         .nfb = co->co_nfeedback,
         .semantic = _PyIRSemantic_Stored(co->co_exceptiontable),
     };
-    return normal_transfer_proof(&image, plan, NULL);
+    int result = normal_transfer_proof(&image, plan, NULL);
+    if (result < 0) {
+        return result;
+    }
+    _PyIRCallSummary summary;
+    result = _PyIR_BuildCallSummary(co, &image, &summary);
+    const _PyIRCodePlan *ordinary = *plan;
+    if (result == 0) {
+        return 0;
+    }
+    size_t base = ordinary == NULL ? sizeof(_PyIRCodePlan) : _PyIR_PlanBaseSize(ordinary);
+    _PyIRCodePlan *combined = NULL;
+    if (result > 0 && base <= SIZE_MAX - 3 - sizeof(summary)) {
+        size_t bytes = ((base + 3) & ~(size_t)3) + sizeof(summary);
+        combined = PyMem_Calloc(1, bytes);
+        if (combined != NULL) {
+            if (ordinary != NULL) {
+                memcpy(combined, ordinary, base);
+            }
+            combined->flags |= _PyIR_PLAN_CALL_SUMMARY;
+            memcpy((void *)_PyIR_PlanSummary(combined), &summary, sizeof(summary));
+        }
+    }
+    /* make_exec frees only its own allocation on builder failure. Never
+     * leave it an owned partial plan, and never free a flag-only singleton. */
+    if (ordinary != NULL && (ordinary->nsites || ordinary->nphases)) {
+        PyMem_Free((void *)ordinary);
+    }
+    *plan = combined;
+    if (combined == NULL) {
+        if (result > 0) {
+            PyErr_NoMemory();
+        }
+        return -1;
+    }
+    return 0;
 }
 
 /* The normalized words and all semantic proofs refer to the same immutable

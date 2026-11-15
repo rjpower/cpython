@@ -31,7 +31,7 @@
 #define FIELD_SIZE(type, member) sizeof(((type *)0)->member)
 
 enum {
-    PY_REMOTE_DEBUG_OFFSETS_TOTAL_SIZE = 1080,
+    PY_REMOTE_DEBUG_OFFSETS_TOTAL_SIZE = 1424,
     PY_REMOTE_ASYNC_DEBUG_OFFSETS_TOTAL_SIZE = 104,
 };
 
@@ -312,6 +312,8 @@ validate_fixed_field(
     APPLY(set_object, table, sizeof(uintptr_t), _Alignof(uintptr_t), buffer_size)
 
 #define PY_REMOTE_DEBUG_CODE_EXEC_FIELDS(APPLY, buffer_size) \
+    APPLY(code_exec, nlocalsplus, sizeof(uint32_t), _Alignof(uint32_t), buffer_size); \
+    APPLY(code_exec, semantic_plan, sizeof(uintptr_t), _Alignof(uintptr_t), buffer_size); \
     APPLY(code_exec, words, sizeof(uintptr_t), _Alignof(uintptr_t), buffer_size); \
     APPLY(code_exec, nwords, sizeof(uint32_t), _Alignof(uint32_t), buffer_size)
 
@@ -330,6 +332,7 @@ validate_fixed_field(
     APPLY(unicode_object, compactunicodeobject_size, sizeof(char), _Alignof(char), buffer_size)
 
 #define PY_REMOTE_DEBUG_GEN_OBJECT_FIELDS(APPLY, buffer_size) \
+    APPLY(gen_object, gi_delegation, sizeof(uintptr_t), _Alignof(uintptr_t), buffer_size); \
     APPLY(gen_object, gi_frame_state, sizeof(int8_t), _Alignof(int8_t), buffer_size); \
     APPLY(gen_object, gi_iframe, FIELD_SIZE(PyGenObject, gi_iframe), _Alignof(_PyInterpreterFrame), buffer_size)
 
@@ -483,6 +486,67 @@ _PyRemoteDebug_ValidateDebugOffsetsLayout(struct _Py_DebugOffsets *debug_offsets
     PY_REMOTE_DEBUG_UNICODE_OBJECT_FIELDS(
         PY_REMOTE_DEBUG_VALIDATE_FIELD,
         SIZEOF_UNICODE_OBJ);
+
+    PY_REMOTE_DEBUG_VALIDATE_READ_SECTION(gen_delegation, sizeof(_PyGenDelegation));
+    if (debug_offsets->gen_delegation.size != sizeof(_PyGenDelegation)) {
+        PyErr_SetString(PyExc_RuntimeError, "Invalid gen_delegation size");
+        return -1;
+    }
+    PY_REMOTE_DEBUG_VALIDATE_FIELD(gen_delegation, root, sizeof(uintptr_t), _Alignof(uintptr_t), sizeof(_PyGenDelegation));
+    PY_REMOTE_DEBUG_VALIDATE_FIELD(gen_delegation, leaf, sizeof(uintptr_t), _Alignof(uintptr_t), sizeof(_PyGenDelegation));
+    PY_REMOTE_DEBUG_VALIDATE_FIELD(gen_delegation, links, sizeof(uintptr_t), _Alignof(uintptr_t), sizeof(_PyGenDelegation));
+    PY_REMOTE_DEBUG_VALIDATE_FIELD(gen_delegation, external_frame, sizeof(uintptr_t), _Alignof(uintptr_t), sizeof(_PyGenDelegation));
+    PY_REMOTE_DEBUG_VALIDATE_FIELD(gen_delegation, external_exc, sizeof(uintptr_t), _Alignof(uintptr_t), sizeof(_PyGenDelegation));
+    PY_REMOTE_DEBUG_VALIDATE_FIELD(gen_delegation, instrumentation_version, sizeof(uint64_t), _Alignof(uint64_t), sizeof(_PyGenDelegation));
+    PY_REMOTE_DEBUG_VALIDATE_FIELD(gen_delegation, evaluator_version, sizeof(uint64_t), _Alignof(uint64_t), sizeof(_PyGenDelegation));
+    PY_REMOTE_DEBUG_VALIDATE_FIELD(gen_delegation, sequence, sizeof(uint64_t), _Alignof(uint64_t), sizeof(_PyGenDelegation));
+    PY_REMOTE_DEBUG_VALIDATE_FIELD(gen_delegation, count, sizeof(uint16_t), _Alignof(uint16_t), sizeof(_PyGenDelegation));
+    PY_REMOTE_DEBUG_VALIDATE_FIELD(gen_delegation, capacity, sizeof(uint16_t), _Alignof(uint16_t), sizeof(_PyGenDelegation));
+    PY_REMOTE_DEBUG_VALIDATE_FIELD(gen_delegation, recursion_debt, sizeof(uint16_t), _Alignof(uint16_t), sizeof(_PyGenDelegation));
+    PY_REMOTE_DEBUG_VALIDATE_FIELD(gen_delegation, state, sizeof(uint8_t), _Alignof(uint8_t), sizeof(_PyGenDelegation));
+    PY_REMOTE_DEBUG_VALIDATE_FIELD(gen_delegation, flags, sizeof(uint8_t), _Alignof(uint8_t), sizeof(_PyGenDelegation));
+    PY_REMOTE_DEBUG_VALIDATE_READ_SECTION(delegation_link, sizeof(_PyGenDelegationLink));
+    if (debug_offsets->delegation_link.size != sizeof(_PyGenDelegationLink)) {
+        PyErr_SetString(PyExc_RuntimeError, "Invalid delegation_link size");
+        return -1;
+    }
+    PY_REMOTE_DEBUG_VALIDATE_FIELD(delegation_link, generator, sizeof(uintptr_t), _Alignof(uintptr_t), sizeof(_PyGenDelegationLink));
+    PY_REMOTE_DEBUG_VALIDATE_FIELD(delegation_link, loop, sizeof(uintptr_t), _Alignof(uintptr_t), sizeof(_PyGenDelegationLink));
+    PY_REMOTE_DEBUG_VALIDATE_READ_SECTION(delegation_loop, sizeof(_PyIRDelegationLoop));
+    if (debug_offsets->delegation_loop.size != sizeof(_PyIRDelegationLoop)) {
+        PyErr_SetString(PyExc_RuntimeError, "Invalid delegation_loop size");
+        return -1;
+    }
+    PY_REMOTE_DEBUG_VALIDATE_FIELD(delegation_loop, send, sizeof(uint32_t), _Alignof(uint32_t), sizeof(_PyIRDelegationLoop));
+    PY_REMOTE_DEBUG_VALIDATE_FIELD(delegation_loop, yield, sizeof(uint32_t), _Alignof(uint32_t), sizeof(_PyIRDelegationLoop));
+    PY_REMOTE_DEBUG_VALIDATE_FIELD(delegation_loop, resume, sizeof(uint32_t), _Alignof(uint32_t), sizeof(_PyIRDelegationLoop));
+    PY_REMOTE_DEBUG_VALIDATE_FIELD(delegation_loop, backedge, sizeof(uint32_t), _Alignof(uint32_t), sizeof(_PyIRDelegationLoop));
+    PY_REMOTE_DEBUG_VALIDATE_FIELD(delegation_loop, first, sizeof(uint32_t), _Alignof(uint32_t), sizeof(_PyIRDelegationLoop));
+    PY_REMOTE_DEBUG_VALIDATE_FIELD(delegation_loop, count, sizeof(uint32_t), _Alignof(uint32_t), sizeof(_PyIRDelegationLoop));
+    PY_REMOTE_DEBUG_VALIDATE_FIELD(delegation_loop, receiver, sizeof(uint16_t), _Alignof(uint16_t), sizeof(_PyIRDelegationLoop));
+    PY_REMOTE_DEBUG_VALIDATE_FIELD(delegation_loop, transfer, sizeof(uint16_t), _Alignof(uint16_t), sizeof(_PyIRDelegationLoop));
+    PY_REMOTE_DEBUG_VALIDATE_FIELD(delegation_loop, resume_input, sizeof(uint16_t), _Alignof(uint16_t), sizeof(_PyIRDelegationLoop));
+    PY_REMOTE_DEBUG_VALIDATE_FIELD(delegation_loop, flags, sizeof(uint16_t), _Alignof(uint16_t), sizeof(_PyIRDelegationLoop));
+    PY_REMOTE_DEBUG_VALIDATE_READ_SECTION(code_plan, sizeof(_PyIRCodePlan));
+    if (debug_offsets->code_plan.size != sizeof(_PyIRCodePlan)) {
+        PyErr_SetString(PyExc_RuntimeError, "Invalid code_plan size");
+        return -1;
+    }
+    PY_REMOTE_DEBUG_VALIDATE_FIELD(code_plan, nsites, sizeof(uint32_t), _Alignof(uint32_t), sizeof(_PyIRCodePlan));
+    PY_REMOTE_DEBUG_VALIDATE_FIELD(code_plan, nphases, sizeof(uint32_t), _Alignof(uint32_t), sizeof(_PyIRCodePlan));
+    PY_REMOTE_DEBUG_VALIDATE_FIELD(code_plan, nranges, sizeof(uint32_t), _Alignof(uint32_t), sizeof(_PyIRCodePlan));
+    PY_REMOTE_DEBUG_VALIDATE_FIELD(code_plan, nloops, sizeof(uint32_t), _Alignof(uint32_t), sizeof(_PyIRCodePlan));
+    if (debug_offsets->delegation_constants.max_members != _Py_GEN_DELEGATION_MAX_MEMBERS ||
+        debug_offsets->delegation_constants.suspended != _Py_GEN_DELEGATION_SUSPENDED ||
+        debug_offsets->delegation_constants.entering != _Py_GEN_DELEGATION_ENTERING ||
+        debug_offsets->delegation_constants.running != _Py_GEN_DELEGATION_RUNNING ||
+        debug_offsets->delegation_constants.null_control != _PyIR_DELEGATION_NULL_CONTROL ||
+        debug_offsets->delegation_constants.phase_size != sizeof(_PyIRPhaseSite) ||
+        debug_offsets->delegation_constants.range_size != sizeof(_PyIRPhaseRange))
+    {
+        PyErr_SetString(PyExc_RuntimeError, "Invalid delegation constants");
+        return -1;
+    }
 
     PY_REMOTE_DEBUG_VALIDATE_SECTION(gen_object);
     PY_REMOTE_DEBUG_GEN_OBJECT_FIELDS(

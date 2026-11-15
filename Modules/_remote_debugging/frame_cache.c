@@ -240,6 +240,21 @@ frame_cache_anchor_matches(
     return live_anchor.frame == anchor.frame && live_anchor.seq == anchor.seq;
 }
 
+int
+require_frame_cache_anchor(RemoteUnwinderObject *unwinder,
+                           uintptr_t thread_state_addr, FrameCacheAnchor anchor)
+{
+    FrameCacheAnchor live_anchor;
+    if (read_last_profiled_anchor(unwinder, thread_state_addr, &live_anchor) < 0) {
+        return -1;
+    }
+    if (live_anchor.frame != anchor.frame || live_anchor.seq != anchor.seq) {
+        PyErr_SetString(PyExc_RuntimeError, "Incomplete sample: changed frame cache anchor");
+        return -1;
+    }
+    return 0;
+}
+
 // Find last_profiled_frame in cache and extend frame_info with cached continuation
 // If frame_addrs is provided (not NULL), also extends it with cached addresses
 int
@@ -299,6 +314,11 @@ frame_cache_lookup_and_extend(
         return 0;
     }
 
+    int memberships_valid = frame_cache_memberships_valid(unwinder, entry);
+    if (memberships_valid <= 0) {
+        return memberships_valid;
+    }
+
     PyObject *slice = PyList_GetSlice(entry->frame_list, cache_start, num_frames);
     if (!slice) {
         return -1;
@@ -309,6 +329,15 @@ frame_cache_lookup_and_extend(
     Py_DECREF(slice);
 
     if (result < 0) {
+        return -1;
+    }
+
+    if (require_frame_cache_anchor(unwinder, thread_state_addr, anchor) < 0 ||
+        frame_cache_memberships_valid(unwinder, entry) != 1)
+    {
+        if (!PyErr_Occurred()) {
+            PyErr_SetString(PyExc_RuntimeError, "Incomplete sample: changed cached generator membership");
+        }
         return -1;
     }
 

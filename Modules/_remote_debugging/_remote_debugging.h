@@ -25,6 +25,7 @@ extern "C" {
 
 #include "Python.h"
 #include "internal/pycore_debug_offsets.h"  // _Py_DebugOffsets
+#include "internal/pycore_genobject.h"      // _PyGenDelegation
 #include "internal/pycore_frame.h"          // FRAME_SUSPENDED_YIELD_FROM
 #include "internal/pycore_interpframe.h"    // FRAME_OWNED_BY_INTERPRETER
 #include "internal/pycore_ir.h"             // _PyIRBlock
@@ -625,6 +626,11 @@ extern FrameCacheEntry *frame_cache_find(RemoteUnwinderObject *unwinder, uint64_
 extern FrameCacheEntry *frame_cache_find_by_tstate(RemoteUnwinderObject *unwinder, uintptr_t tstate_addr);
 extern int clear_last_profiled_frames(RemoteUnwinderObject *unwinder);
 extern int set_last_profiled_frame(RemoteUnwinderObject *unwinder, uintptr_t tstate_addr, uintptr_t frame_addr);
+/* These reads never stop a target. Nonowned records require an existing stop. */
+extern int read_frame_snapshot(RemoteUnwinderObject *, uintptr_t, char *, int8_t *);
+extern int frame_cache_memberships_valid(RemoteUnwinderObject *, const FrameCacheEntry *);
+extern int require_frame_cache_anchor(RemoteUnwinderObject *, uintptr_t, FrameCacheAnchor);
+
 extern void frame_cache_invalidate_stale(RemoteUnwinderObject *unwinder, PyObject *result);
 extern int frame_cache_lookup_and_extend(
     RemoteUnwinderObject *unwinder,

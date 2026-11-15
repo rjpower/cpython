@@ -172,7 +172,433 @@ find_frame_in_chunks(StackChunkList *chunks, uintptr_t remote_ptr)
  * FRAME PARSING FUNCTIONS
  * ============================================================================ */
 
-enum { FRAME_PARSE_INTERPRETER = 2 };
+enum { FRAME_PARSE_INTERPRETER = 2, FRAME_PARSE_NOT_IN_CHUNKS = 3 };
+
+/* Membership is nonowning: an even sequence alone never grants a lifetime. */
+static int
+delegation_error(void)
+{
+    PyErr_SetString(PyExc_RuntimeError,
+                    "Incomplete sample: invalid or transitional generator delegation");
+    return -1;
+}
+
+static int
+read_fresh(RemoteUnwinderObject *unwinder, uintptr_t address,
+           size_t size, void *buffer)
+{
+    if (address == 0 || address >= Py_PTR_LIMIT ||
+        size > Py_PTR_LIMIT - address)
+    {
+        return delegation_error();
+    }
+    return _Py_RemoteDebug_ReadRemoteMemory(&unwinder->handle,
+                                           address, size, buffer);
+}
+
+static int
+read_membership(RemoteUnwinderObject *unwinder, uintptr_t frame_addr,
+                uintptr_t *membership)
+{
+    size_t frame_offset = (size_t)unwinder->debug_offsets.gen_object.gi_iframe;
+    size_t offset = (size_t)unwinder->debug_offsets.gen_object.gi_delegation;
+    if (frame_addr < frame_offset || offset > UINTPTR_MAX - (frame_addr - frame_offset)) {
+        return delegation_error();
+    }
+    return read_fresh(unwinder, frame_addr - frame_offset + offset,
+                      sizeof(*membership), membership);
+}
+
+static int
+read_frame_owner(RemoteUnwinderObject *unwinder, uintptr_t address, char *owner)
+{
+    size_t offset = (size_t)unwinder->debug_offsets.interpreter_frame.owner;
+    if (offset > UINTPTR_MAX - address) {
+        return delegation_error();
+    }
+    return read_fresh(unwinder, address + offset, sizeof(*owner), owner);
+}
+
+/* Returns a cache miss for a stopped retained member. Its effective PC must
+ * be decoded from this stop, rather than reused from an earlier sample. */
+int
+frame_cache_memberships_valid(RemoteUnwinderObject *unwinder,
+                              const FrameCacheEntry *entry)
+{
+    if (PyList_GET_SIZE(entry->frame_list) > entry->num_addrs) {
+        return 0;
+    }
+    for (Py_ssize_t i = 0; i < entry->num_addrs; i++) {
+        uintptr_t address = entry->addrs[i];
+        if (address == 0) {
+            continue;  /* Synthetic marker. */
+        }
+        char owner;
+        if (read_frame_owner(unwinder, address, &owner) < 0) {
+            return -1;
+        }
+        if (owner != FRAME_OWNED_BY_GENERATOR) {
+            continue;
+        }
+        uintptr_t membership;
+        if (read_membership(unwinder, address, &membership) < 0) {
+            return -1;
+        }
+        if (membership != 0) {
+            if (!unwinder->threads_stopped) {
+                return delegation_error();
+            }
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* The strong frame code pin owns both the executing image and its immutable
+ * plan. Validate that relationship before interpreting any row pointer. */
+static int
+read_delegation_code(RemoteUnwinderObject *unwinder, const char *frame,
+                     char *code, char *exec)
+{
+    const _Py_DebugOffsets *d = &unwinder->debug_offsets;
+    uintptr_t code_addr = GET_MEMBER(uintptr_t, frame, d->interpreter_frame.executable);
+    if (code_addr % _Alignof(PyCodeObject) != 0) {
+        return delegation_error();
+    }
+    if (read_fresh(unwinder, code_addr, SIZEOF_CODE_OBJ, code) < 0) {
+        return -1;
+    }
+    uintptr_t exec_addr = GET_MEMBER(uintptr_t, code, d->code_object.exec);
+    if (read_fresh(unwinder, exec_addr, SIZEOF_CODE_EXEC, exec) < 0) {
+        return -1;
+    }
+    Py_ssize_t nwords = GET_MEMBER(Py_ssize_t, code, d->code_object.nwords);
+    uintptr_t words = GET_MEMBER(uintptr_t, exec, d->code_exec.words);
+    int locals = GET_MEMBER(int, code, d->code_object.nlocalsplus);
+    int stack = GET_MEMBER(int, code, d->code_object.stacksize);
+    if (nwords <= 0 || (uint64_t)nwords > UINT32_MAX ||
+        GET_MEMBER(uint32_t, exec, d->code_exec.nwords) != (uint64_t)nwords ||
+        words == 0 || words >= Py_PTR_LIMIT ||
+        (uint64_t)nwords > (Py_PTR_LIMIT - words) / sizeof(_PyIRWord) ||
+        words != GET_MEMBER(uintptr_t, frame, d->interpreter_frame.ir_words) ||
+        locals < 0 || stack < 0 || locals >= IR_NO_DST ||
+        Py_MAX(stack, 1) > IR_NO_DST - locals ||
+        GET_MEMBER(uint32_t, exec, d->code_exec.nlocalsplus) != (uint32_t)locals)
+    {
+        return delegation_error();
+    }
+    return 0;
+}
+
+static int
+add_plan_array(uintptr_t *address, uint32_t count, size_t width)
+{
+    if (width == 0) {
+        return 0;
+    }
+    if (*address >= Py_PTR_LIMIT || count > (Py_PTR_LIMIT - *address) / width) {
+        return delegation_error();
+    }
+    *address += (size_t)count * width;
+    return 0;
+}
+
+static int
+read_delegation_loop(RemoteUnwinderObject *unwinder, uintptr_t loop_addr,
+                     const char *frame, const char *code, const char *exec,
+                     _PyIRDelegationLoop *loop)
+{
+    const _Py_DebugOffsets *d = &unwinder->debug_offsets;
+    uintptr_t plan_addr = GET_MEMBER(uintptr_t, exec, d->code_exec.semantic_plan);
+    if (plan_addr % _Alignof(_PyIRCodePlan) != 0 ||
+        loop_addr % _Alignof(_PyIRDelegationLoop) != 0)
+    {
+        return delegation_error();
+    }
+    char plan[sizeof(_PyIRCodePlan)];
+    if (read_fresh(unwinder, plan_addr, sizeof(plan), plan) < 0) {
+        return -1;
+    }
+    uint32_t nsites = GET_MEMBER(uint32_t, plan, d->code_plan.nsites);
+    uint32_t nphases = GET_MEMBER(uint32_t, plan, d->code_plan.nphases);
+    uint32_t nranges = GET_MEMBER(uint32_t, plan, d->code_plan.nranges);
+    uint32_t nloops = GET_MEMBER(uint32_t, plan, d->code_plan.nloops);
+    uintptr_t rows = plan_addr + sizeof(plan);
+    if (add_plan_array(&rows, nsites, sizeof(uint32_t)) < 0 ||
+        add_plan_array(&rows, nphases, sizeof(_PyIRPhaseSite)) < 0 ||
+        add_plan_array(&rows, nranges, sizeof(_PyIRPhaseRange)) < 0)
+    {
+        return -1;
+    }
+    if (rows > Py_PTR_LIMIT - (sizeof(uint32_t) - 1)) {
+        return delegation_error();
+    }
+    rows = (rows + sizeof(uint32_t) - 1) & ~(uintptr_t)(sizeof(uint32_t) - 1);
+    uintptr_t end = rows;
+    if (add_plan_array(&end, nloops, sizeof(*loop)) < 0 ||
+        loop_addr < rows || loop_addr >= end ||
+        (loop_addr - rows) % sizeof(*loop) != 0)
+    {
+        return delegation_error();
+    }
+    char row[sizeof(*loop)];
+    if (read_fresh(unwinder, loop_addr, sizeof(row), row) < 0) {
+        return -1;
+    }
+#define READ_LOOP(type, field) \
+    loop->field = GET_MEMBER(type, row, d->delegation_loop.field)
+    READ_LOOP(uint32_t, send);
+    READ_LOOP(uint32_t, yield);
+    READ_LOOP(uint32_t, resume);
+    READ_LOOP(uint32_t, backedge);
+    READ_LOOP(uint32_t, first);
+    READ_LOOP(uint32_t, count);
+    READ_LOOP(uint16_t, receiver);
+    READ_LOOP(uint16_t, transfer);
+    READ_LOOP(uint16_t, resume_input);
+    READ_LOOP(uint16_t, flags);
+#undef READ_LOOP
+    uint32_t nwords = GET_MEMBER(uint32_t, exec, d->code_exec.nwords);
+    int locals = GET_MEMBER(int, code, d->code_object.nlocalsplus);
+    int stack = GET_MEMBER(int, code, d->code_object.stacksize);
+    if (loop->send >= nwords || nwords - loop->send <= 3 ||
+        loop->yield != loop->send + 1 || loop->resume != loop->send + 2 ||
+        loop->backedge != loop->send + 3 ||
+        loop->flags != _PyIR_DELEGATION_NULL_CONTROL ||
+        loop->first > nranges || loop->count == 0 || loop->count > nranges - loop->first ||
+        loop->receiver < locals || loop->transfer != (uint32_t)loop->receiver + 2 ||
+        loop->transfer >= locals + Py_MAX(stack, 1) ||
+        loop->resume_input != loop->transfer)
+    {
+        return delegation_error();
+    }
+    uintptr_t code_addr = GET_MEMBER(uintptr_t, frame, d->interpreter_frame.executable);
+    uintptr_t words_addr = code_addr;
+    if (add_plan_array(&words_addr, 1, (size_t)d->code_object.co_words) < 0 ||
+        add_plan_array(&words_addr, loop->send, sizeof(_PyIRWord)) < 0)
+    {
+        return -1;
+    }
+    /* Check pristine words, since specialization may rewrite the running copy. */
+    _PyIRWord words[4];
+    if (read_fresh(unwinder, words_addr, sizeof(words), words) < 0) {
+        return -1;
+    }
+    if (IR_HANDLER(words[0]) != SEND || IR_B(words[0]) != loop->receiver ||
+        IR_HANDLER(words[1]) != YIELD_DELEGATED ||
+        IR_A(words[1]) != loop->transfer || IR_B(words[1]) != loop->transfer ||
+        IR_D(words[1]) != loop->receiver || IR_HANDLER(words[2]) != RESUME ||
+        IR_HANDLER(words[3]) != JUMP_BACKWARD_NO_INTERRUPT ||
+        IR_CD(words[3]) != loop->send)
+    {
+        return delegation_error();
+    }
+    return 0;
+}
+
+/* Only called while all target threads remain stopped. No retry can make an
+ * odd record commit while its writer is stopped. */
+static int
+resolve_delegation(RemoteUnwinderObject *unwinder, uintptr_t record_addr,
+                   uintptr_t frame_addr, char *frame, int8_t *frame_state)
+{
+    const _Py_DebugOffsets *d = &unwinder->debug_offsets;
+    assert(unwinder->threads_stopped);
+    char record[sizeof(_PyGenDelegation)];
+    if (read_fresh(unwinder, record_addr, sizeof(record), record) < 0) {
+        return -1;
+    }
+#define RECORD(type, field) GET_MEMBER(type, record, d->gen_delegation.field)
+    uint64_t sequence = RECORD(uint64_t, sequence);
+    uint16_t count = RECORD(uint16_t, count);
+    uint16_t capacity = RECORD(uint16_t, capacity);
+    uint16_t debt = RECORD(uint16_t, recursion_debt);
+    uint8_t state = RECORD(uint8_t, state);
+    if (d->free_threaded || record_addr % _Alignof(_PyGenDelegation) != 0 ||
+        RECORD(uintptr_t, links) % _Alignof(_PyGenDelegationLink) != 0 ||
+        (sequence & 1) || RECORD(uint8_t, flags) != 0 ||
+        (state != _Py_GEN_DELEGATION_SUSPENDED && state != _Py_GEN_DELEGATION_RUNNING) ||
+        count == 0 || count > _Py_GEN_DELEGATION_MAX_MEMBERS || count > capacity ||
+        (capacity != 4 && capacity != 8 && capacity != 16 && capacity != 32 && capacity != 64) ||
+        debt != (state == _Py_GEN_DELEGATION_RUNNING ? count : 0) ||
+        (state == _Py_GEN_DELEGATION_SUSPENDED &&
+         (RECORD(uintptr_t, external_frame) != 0 || RECORD(uintptr_t, external_exc) != 0)) ||
+        (state == _Py_GEN_DELEGATION_RUNNING &&
+         (RECORD(uintptr_t, external_frame) == 0 || RECORD(uintptr_t, external_exc) == 0 ||
+          RECORD(uintptr_t, external_frame) >= Py_PTR_LIMIT || RECORD(uintptr_t, external_exc) >= Py_PTR_LIMIT)))
+    {
+        return delegation_error();
+    }
+    char links[_Py_GEN_DELEGATION_MAX_MEMBERS * sizeof(_PyGenDelegationLink)];
+    if (read_fresh(unwinder, RECORD(uintptr_t, links),
+                   count * sizeof(_PyGenDelegationLink), links) < 0)
+    {
+        return -1;
+    }
+    uintptr_t previous = RECORD(uintptr_t, external_frame);
+    int found = 0;
+    for (uint16_t i = 0; i < count; i++) {
+        const char *link = links + i * sizeof(_PyGenDelegationLink);
+        uintptr_t gen_addr = GET_MEMBER(uintptr_t, link, d->delegation_link.generator);
+        uintptr_t loop_addr = GET_MEMBER(uintptr_t, link, d->delegation_link.loop);
+        if (gen_addr % _Alignof(PyGenObject) != 0) {
+            return delegation_error();
+        }
+        for (uint16_t j = 0; j < i; j++) {
+            if (GET_MEMBER(uintptr_t, links + j * sizeof(_PyGenDelegationLink),
+                           d->delegation_link.generator) == gen_addr)
+            {
+                return delegation_error();
+            }
+        }
+        char gen[SIZEOF_GEN_OBJ];
+        if (read_fresh(unwinder, gen_addr, sizeof(gen), gen) < 0) {
+            return -1;
+        }
+        if (GET_MEMBER(uintptr_t, gen, d->gen_object.gi_delegation) != record_addr ||
+            (i == 0 && gen_addr != RECORD(uintptr_t, root)) ||
+            (i + 1 == count && (gen_addr != RECORD(uintptr_t, leaf) || loop_addr != 0)))
+        {
+            return delegation_error();
+        }
+        uintptr_t member_addr = gen_addr + d->gen_object.gi_iframe;
+        char *member = gen + d->gen_object.gi_iframe;
+        if (GET_MEMBER(char, member, d->interpreter_frame.owner) != FRAME_OWNED_BY_GENERATOR ||
+            GET_MEMBER(uintptr_t, member, d->interpreter_frame.previous) != previous)
+        {
+            return delegation_error();
+        }
+        previous = member_addr;
+        char code[SIZEOF_CODE_OBJ], exec[SIZEOF_CODE_EXEC];
+        if (read_delegation_code(unwinder, member, code, exec) < 0) {
+            return -1;
+        }
+        int8_t effective_state;
+        if (i + 1 != count) {
+            _PyIRDelegationLoop loop;
+            if (read_delegation_loop(unwinder, loop_addr, member, code, exec, &loop) < 0) {
+                return -1;
+            }
+            uintptr_t homes_addr = member_addr + d->interpreter_frame.owned_slots;
+            if (add_plan_array(&homes_addr, loop.receiver, sizeof(PyValue)) < 0) {
+                return -1;
+            }
+            PyValue homes[3];
+            if (read_fresh(unwinder, homes_addr, sizeof(homes), homes) < 0) {
+                return -1;
+            }
+            uintptr_t next_gen = GET_MEMBER(uintptr_t,
+                links + (i + 1) * sizeof(_PyGenDelegationLink), d->delegation_link.generator);
+            if (!PyValue_IsObject(homes[0]) || homes[0].bits != next_gen ||
+                !PyValue_IsNull(homes[1]) || !PyValue_IsNull(homes[2]))
+            {
+                return delegation_error();
+            }
+            uintptr_t words = GET_MEMBER(uintptr_t, exec, d->code_exec.words);
+            uintptr_t pc = words + sizeof(_PyIRWord) *
+                (state == _Py_GEN_DELEGATION_RUNNING ? loop.send : loop.resume);
+            uint16_t slot = state == _Py_GEN_DELEGATION_RUNNING ? loop.transfer : loop.resume_input;
+            uint16_t phase = state == _Py_GEN_DELEGATION_RUNNING ? _PyIR_PHASE_CHILD_WAIT : _PyIR_PHASE_YIELD_DELEGATED;
+            memcpy(member + d->interpreter_frame.instr_ptr, &pc, sizeof(pc));
+            memcpy(member + d->interpreter_frame.return_slot, &slot, sizeof(slot));
+            memcpy(member + d->interpreter_frame.phase_state, &phase, sizeof(phase));
+            effective_state = state == _Py_GEN_DELEGATION_RUNNING ? FRAME_EXECUTING : FRAME_SUSPENDED_YIELD_FROM;
+        }
+        else {
+            effective_state = GET_MEMBER(int8_t, gen, d->gen_object.gi_frame_state);
+            uintptr_t pc = GET_MEMBER(uintptr_t, member, d->interpreter_frame.instr_ptr);
+            uintptr_t words = GET_MEMBER(uintptr_t, exec, d->code_exec.words);
+            uint32_t nwords = GET_MEMBER(uint32_t, exec, d->code_exec.nwords);
+            uint16_t slot = GET_MEMBER(uint16_t, member, d->interpreter_frame.return_slot);
+            int locals = GET_MEMBER(int, code, d->code_object.nlocalsplus);
+            int stack = GET_MEMBER(int, code, d->code_object.stacksize);
+            if ((state == _Py_GEN_DELEGATION_RUNNING && effective_state != FRAME_EXECUTING) ||
+                (state == _Py_GEN_DELEGATION_SUSPENDED &&
+                 effective_state != FRAME_SUSPENDED && effective_state != FRAME_SUSPENDED_YIELD_FROM) ||
+                (slot != IR_NO_DST && slot >= locals + Py_MAX(stack, 1)) ||
+                pc < words || (pc - words) % sizeof(_PyIRWord) != 0 ||
+                (pc - words) / sizeof(_PyIRWord) >= nwords)
+            {
+                return delegation_error();
+            }
+        }
+        if (member_addr == frame_addr) {
+            memcpy(frame, member, SIZEOF_INTERP_FRAME);
+            *frame_state = effective_state;
+            found = 1;
+        }
+    }
+    uint64_t final_sequence;
+    if (read_fresh(unwinder, record_addr + d->gen_delegation.sequence,
+                   sizeof(final_sequence), &final_sequence) < 0)
+    {
+        return -1;
+    }
+#undef RECORD
+    if (!found || final_sequence != sequence) {
+        return delegation_error();
+    }
+    return 0;
+}
+
+/* Fresh membership surrounds every raw generator frame read, including frames
+ * first discovered in a copied stack chunk or a prefetch. A nonblocking read
+ * makes only the existing racy-sample guarantee, with no record dereference. */
+int
+read_frame_snapshot(RemoteUnwinderObject *unwinder, uintptr_t address,
+                    char *frame, int8_t *frame_state)
+{
+    char owner;
+    uintptr_t before = 0, after = 0;
+    *frame_state = FRAME_EXECUTING;
+    if (read_frame_owner(unwinder, address, &owner) < 0) {
+        return -1;
+    }
+    if (owner == FRAME_OWNED_BY_GENERATOR) {
+        if (read_membership(unwinder, address, &before) < 0) {
+            return -1;
+        }
+        if (before && !unwinder->threads_stopped) {
+            return delegation_error();
+        }
+    }
+    if (read_fresh(unwinder, address, SIZEOF_INTERP_FRAME, frame) < 0) {
+        return -1;
+    }
+    char after_owner;
+    if (read_frame_owner(unwinder, address, &after_owner) < 0) {
+        return -1;
+    }
+    if (owner != after_owner ||
+        GET_MEMBER(char, frame, unwinder->debug_offsets.interpreter_frame.owner) != owner)
+    {
+        return delegation_error();
+    }
+    if (owner != FRAME_OWNED_BY_GENERATOR) {
+        return 0;
+    }
+    if (read_membership(unwinder, address, &after) < 0) {
+        return -1;
+    }
+    if (before != after || (after && !unwinder->threads_stopped)) {
+        return delegation_error();
+    }
+    if (after) {
+        return resolve_delegation(unwinder, after, address, frame, frame_state);
+    }
+    size_t frame_offset = (size_t)unwinder->debug_offsets.gen_object.gi_iframe;
+    size_t state_offset = (size_t)unwinder->debug_offsets.gen_object.gi_frame_state;
+    if (read_fresh(unwinder, address - frame_offset + state_offset,
+                   sizeof(*frame_state), frame_state) < 0 ||
+        read_membership(unwinder, address, &after) < 0)
+    {
+        return -1;
+    }
+    if (after != 0) {
+        return delegation_error();
+    }
+    return 0;
+}
 
 int
 is_frame_valid(
@@ -208,10 +634,25 @@ parse_frame_buffer(
     RemoteUnwinderObject *unwinder,
     PyObject** result,
     const char *frame,
+    uintptr_t remote_address,
     uintptr_t* address_of_code_object,
     uintptr_t* previous_frame
 ) {
     *address_of_code_object = 0;
+    char owner;
+    char resolved[SIZEOF_INTERP_FRAME];
+    if (read_frame_owner(unwinder, remote_address, &owner) < 0) {
+        return -1;
+    }
+    if (owner == FRAME_OWNED_BY_GENERATOR ||
+        GET_MEMBER(char, frame, unwinder->debug_offsets.interpreter_frame.owner) == FRAME_OWNED_BY_GENERATOR)
+    {
+        int8_t state;
+        if (read_frame_snapshot(unwinder, remote_address, resolved, &state) < 0) {
+            return -1;
+        }
+        frame = resolved;
+    }
 
     *previous_frame = GET_MEMBER(uintptr_t, frame, unwinder->debug_offsets.interpreter_frame.previous);
     uintptr_t code_object = GET_MEMBER(uintptr_t, frame, unwinder->debug_offsets.interpreter_frame.executable);
@@ -255,7 +696,7 @@ parse_frame_object(
     STATS_INC(unwinder, memory_reads);
     STATS_ADD(unwinder, memory_bytes_read, SIZEOF_INTERP_FRAME);
 
-    return parse_frame_buffer(unwinder, result, frame, address_of_code_object, previous_frame);
+    return parse_frame_buffer(unwinder, result, frame, address, address_of_code_object, previous_frame);
 }
 
 int
@@ -268,28 +709,11 @@ parse_frame_from_chunks(
 ) {
     void *frame_ptr = find_frame_in_chunks(chunks, address);
     if (!frame_ptr) {
-        PyErr_Format(PyExc_RuntimeError, "Frame at address 0x%lx not found in stack chunks", address);
-        set_exception_cause(unwinder, PyExc_RuntimeError, "Frame not found in stack chunks");
-        return -1;
+        return FRAME_PARSE_NOT_IN_CHUNKS;
     }
-
-    char *frame = (char *)frame_ptr;
-    *previous_frame = GET_MEMBER(uintptr_t, frame, unwinder->debug_offsets.interpreter_frame.previous);
-    uintptr_t code_object = GET_MEMBER(uintptr_t, frame_ptr, unwinder->debug_offsets.interpreter_frame.executable);
-    int frame_valid = is_frame_valid(unwinder, (uintptr_t)frame, code_object);
-    if (frame_valid != 1) {
-        return frame_valid;
-    }
-
-    uintptr_t instruction_pointer = GET_MEMBER(uintptr_t, frame, unwinder->debug_offsets.interpreter_frame.instr_ptr);
-    uintptr_t ir_words = GET_MEMBER(uintptr_t, frame, unwinder->debug_offsets.interpreter_frame.ir_words);
-
-    CodeObjectContext code_ctx = {
-        .code_addr = code_object,
-        .instruction_pointer = instruction_pointer,
-        .ir_words = ir_words,
-    };
-    return parse_code_object(unwinder, result, &code_ctx);
+    uintptr_t code_object;
+    return parse_frame_buffer(unwinder, result, frame_ptr, address,
+                              &code_object, previous_frame);
 }
 
 /* ============================================================================
@@ -328,13 +752,15 @@ process_frame_chain(
             if (parse_result == 0) {
                 goto parsed_frame;
             }
-            PyErr_Clear();
+            if (parse_result < 0) {
+                return -1;
+            }
         }
         {
             uintptr_t address_of_code_object = 0;
             if (ctx->prefetch.frame && ctx->prefetch.frame_addr == frame_addr) {
                 parse_result = parse_frame_buffer(
-                    unwinder, &frame, ctx->prefetch.frame,
+                    unwinder, &frame, ctx->prefetch.frame, frame_addr,
                     &address_of_code_object, &next_frame_addr);
             }
             else {
@@ -415,6 +841,11 @@ parsed_frame:
         }
 
         if (ctx->last_profiled.frame != 0 && frame_addr == ctx->last_profiled.frame) {
+            if (require_frame_cache_anchor(unwinder, ctx->thread_state_addr,
+                                            ctx->last_profiled) < 0)
+            {
+                return -1;
+            }
             ctx->stopped_at_cached_frame = 1;
             break;
         }
@@ -538,13 +969,18 @@ try_full_cache_hit(
         return 0;
     }
 
+    int memberships_valid = frame_cache_memberships_valid(unwinder, entry);
+    if (memberships_valid <= 0) {
+        return memberships_valid;
+    }
+
     PyObject *current_frame = NULL;
     uintptr_t code_object_addr = 0;
     uintptr_t previous_frame = 0;
     int parse_result;
     if (ctx->prefetch.frame && ctx->prefetch.frame_addr == ctx->frame_addr) {
         parse_result = parse_frame_buffer(unwinder, &current_frame,
-                                          ctx->prefetch.frame,
+                                          ctx->prefetch.frame, ctx->frame_addr,
                                           &code_object_addr, &previous_frame);
     }
     else {
@@ -558,6 +994,12 @@ try_full_cache_hit(
                                     ctx->last_profiled)) {
         Py_XDECREF(current_frame);
         return 0;
+    }
+
+    memberships_valid = frame_cache_memberships_valid(unwinder, entry);
+    if (memberships_valid <= 0) {
+        Py_XDECREF(current_frame);
+        return memberships_valid;
     }
 
     if (current_frame != NULL) {
@@ -583,6 +1025,15 @@ try_full_cache_hit(
     }
     STATS_ADD(unwinder, frames_read_from_cache, cached_size > 1 ? cached_size - 1 : 0);
 
+    if (require_frame_cache_anchor(unwinder, ctx->thread_state_addr,
+                                   ctx->last_profiled) < 0 ||
+        frame_cache_memberships_valid(unwinder, entry) != 1)
+    {
+        if (PyErr_Occurred()) {
+            return -1;
+        }
+        return delegation_error();
+    }
     STATS_INC(unwinder, frame_cache_hits);
     return 1;
 }
@@ -595,6 +1046,12 @@ collect_frames_with_cache(
     FrameWalkContext *ctx,
     uint64_t thread_id)
 {
+    if (ctx->last_profiled.frame != 0 &&
+        require_frame_cache_anchor(unwinder, ctx->thread_state_addr,
+                                   ctx->last_profiled) < 0)
+    {
+        return -1;
+    }
     int full_hit = try_full_cache_hit(unwinder, ctx, thread_id);
     if (full_hit != 0) {
         return full_hit < 0 ? -1 : 0;
@@ -630,6 +1087,11 @@ collect_frames_with_cache(
             return -1;
         }
         if (cache_result == 0) {
+            if (require_frame_cache_anchor(unwinder, ctx->thread_state_addr,
+                                            ctx->last_profiled) < 0)
+            {
+                return -1;
+            }
             STATS_INC(unwinder, frame_cache_misses);
 
             // Continue walking from last_profiled_frame, skipping it (already processed)

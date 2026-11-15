@@ -2430,6 +2430,78 @@ class OwnershipEvent:
 
 
 @dataclass(frozen=True)
+class NativeInvokePlan:
+    provider: str
+    output_index: int
+    input_roles: tuple[int, int, int]
+    retirement: tuple[int, int, int]
+
+
+NATIVE_INVOKE_PLANS = {
+    "_CALL_METHOD_DESCRIPTOR_FAST": NativeInvokePlan(
+        "_PyValue_VectorcallTstate", 0, (0, 1, 2), (0, 2, 1)),
+}
+
+
+@dataclass(frozen=True)
+class NativeInvokeSource:
+    plan: NativeInvokePlan
+    producer: Uop
+    names: tuple[str, ...]
+
+
+def native_invoke_source(inst: Instruction, fmt: IRFormat) -> NativeInvokeSource | None:
+    parts = [part for part in inst.parts if isinstance(part, Uop)]
+    declared = [part for part in parts if part.name in NATIVE_INVOKE_PLANS]
+    markers = {"IR_INVOKE_NATIVE_VALUE", "IR_RETIRE_NATIVE_INPUTS"}
+    if not declared:
+        if markers.intersection(uop_tokens(inst)):
+            raise analysis_error("native Invoke has no declared input/result plan", inst.where)
+        return None
+    producer = declared[0]
+    plan = NATIVE_INVOKE_PLANS[producer.name]
+    inputs, outputs = external_io(inst)
+    if (len(declared) != 1 or plan.provider != "_PyValue_VectorcallTstate"
+            or plan.output_index != 0 or plan.input_roles != (0, 1, 2)
+            or plan.retirement != (0, 2, 1) or not fmt.window or not fmt.store_dst
+            or fmt.dst_offset != 0 or fmt.field_of(ROLE_DST) != "A"
+            or fmt.field_of(ROLE_BASE) != "B"
+            or len(inputs) != 3 or any(item.is_array() for item in inputs[:2])
+            or inputs[2].size != "oparg" or len(outputs) != 1
+            or outputs[0].item.is_array() or outputs[0].external >= 0
+            or outputs[0].aliased or len(producer.stack.outputs) != 1
+            or len(producer.stack.inputs) != 3
+            or any(item.peek for item in producer.stack.inputs)
+            or len(parts) < 2 or parts[-2] is not producer
+            or parts[-1].name != "_CHECK_PERIODIC_AT_END"):
+        raise analysis_error("native Invoke disagrees with its result/input roles", inst.where)
+    names = (producer.stack.outputs[0].name,
+             *(inputs[k].name for k in plan.input_roles), "oparg")
+    expected = []
+    for marker in ("IR_INVOKE_NATIVE_VALUE", "IR_RETIRE_NATIVE_INPUTS"):
+        tokens = [marker, "("]
+        for index, name in enumerate(names):
+            if index:
+                tokens.append(",")
+            tokens.append(name)
+        expected.append(tokens + [")", ";"])
+    if (len(producer.body.body) != 2
+            or any(not isinstance(stmt, SimpleStmt) or _statement_text(stmt) != tokens
+                   for stmt, tokens in zip(producer.body.body, expected))):
+        raise analysis_error("native Invoke needs one acquire then one retirement", inst.where)
+    private = {plan.provider, "_PyFrame_TakeHome", "_PyFrame_CloseHomeRange",
+               "IR_PUBLISH_TEMP", "PyValue_CLOSE", "PyValue_XCLOSE"}
+    if (any(item.name in private or item.name.startswith("ir_native_")
+            for part in parts for item in (*part.stack.inputs, *part.stack.outputs, *part.caches))
+            or any(token.text in private or token.text.startswith("ir_native_")
+                   or token.kind == "CMACRO_OTHER"
+                   or token.kind.startswith("CMACRO") and any(name in token.text for name in private)
+                   for part in parts for token in part.body.tokens())):
+        raise analysis_error("native Invoke requires unshadowed native operations", inst.where)
+    return NativeInvokeSource(plan, producer, names)
+
+
+@dataclass(frozen=True)
 class ErrorCheckpoint:
     id: int
     flags: int
@@ -3369,6 +3441,10 @@ class IREmitter(Emitter):
                  formats: dict[str, IRFormat]):
         super().__init__(out, analysis.labels)
         self.formats = formats
+        self.native_invoke_source: NativeInvokeSource | None = None
+        self.native_invoke_current: Local | None = None
+        self.native_invoke_calls = 0
+        self.native_invoke_retirements = 0
         # Global labels use the same emitter without entering emit_handler.
         # They have no certifying source contract or per-handler receipts.
         self.null_outputs: frozenset[str] | None = None
@@ -3432,6 +3508,8 @@ class IREmitter(Emitter):
         self._replacers["IR_MONITOR_CALL"] = self.prepare_call
         self._replacers["IR_INVOKE_CALL"] = self.invoke_call
         self._replacers["IR_INVOKE_GUARDED_PYTHON_CALL"] = self.invoke_call
+        self._replacers["IR_INVOKE_NATIVE_VALUE"] = self.invoke_native_value
+        self._replacers["IR_RETIRE_NATIVE_INPUTS"] = self.retire_native_inputs
         self._replacers["IR_BEGIN_CALL_EFFECTS"] = self.call_effects
         self._replacers["IR_REFRESH_CALL"] = self.refresh_call
         self._replacers["TAKE"] = self.take_view
@@ -4216,6 +4294,98 @@ class IREmitter(Emitter):
         self.macro_args(tkn, tkn_iter, 0)
         self.out.start_line()
         self.emit("call_state |= CALL_EFFECTS;\n")
+        return True
+
+    def native_invoke_locals(self, tkn, tkn_iter, uop, storage):
+        source = self.native_invoke_source
+        names = self.macro_args(tkn, tkn_iter, 5)
+        if (source is None or source.producer is not uop or tuple(names) != source.names
+                or len(storage.inputs) != 3 or len(storage.outputs) != 1
+                or [var.name for var in storage.inputs] != list(source.names[1:4])
+                or storage.outputs[0].name != source.names[0]
+                or not isinstance(storage.stack, IRStack)
+                or not storage.stack.layout.window or storage.stack.reloaded):
+            raise analysis_error("native Invoke lost its actual input/result identities", tkn)
+        result = storage.outputs[0]
+        if any(var.name in storage.stack.native_values
+               for var in [*storage.inputs, result]):
+            raise analysis_error("native Invoke cannot use a shadowed input/result", tkn)
+        return source, result
+
+    def invoke_native_value(self, tkn, tkn_iter, uop, storage, inst):
+        source, result = self.native_invoke_locals(tkn, tkn_iter, uop, storage)
+        if (self.native_invoke_calls or self.native_invoke_current is not None
+                or result.in_local or result.in_memory()):
+            raise analysis_error("native Invoke must acquire one fresh result", tkn)
+        callable, _, args = storage.inputs
+        self.out.start_line()
+        self.emit("{\n")
+        self.emit("int ir_native_total_args = oparg;\n")
+        self.emit(f"PyValue *ir_native_arguments = {args.name};\n")
+        self.emit("if (call_state & CALL_SELF_PRESENT) {\n")
+        self.emit("ir_native_arguments--;\n")
+        self.emit("ir_native_total_args++;\n")
+        self.emit("}\n")
+        self.emit("STAT_INC(CALL, hit);\n")
+        self.emit(f"{result.name} = {source.plan.provider}(tstate, {callable.name}, "
+                  "ir_native_arguments, ir_native_total_args, NULL);\n")
+        self.emit(f"if (PyValue_IsNull({result.name})) {{\n")
+        previous = self.abrupt_operand_origin
+        self.abrupt_operand_origin = id(tkn)
+        try:
+            self.emit(self.goto_error(0, storage) + "\n")
+        finally:
+            self.abrupt_operand_origin = previous
+        self.emit("}\n")
+        self.emit("}\n")
+        # This receipt comes from the emitted owning provider and its actual
+        # NULL exit. It grants no scalar home or canonical-result proof.
+        result.in_local = True
+        result.nonnull = True
+        result.owns_value = True
+        result.ir_value = None
+        self.native_invoke_current = result
+        self.native_invoke_calls += 1
+        storage.stack.home_node = None
+        self.error_uncovered = True
+        return True
+
+    def retire_native_inputs(self, tkn, tkn_iter, uop, storage, inst):
+        source, result = self.native_invoke_locals(tkn, tkn_iter, uop, storage)
+        if (self.native_invoke_current is not result or not result.in_local
+                or not result.owns_value or result.in_memory()
+                or self.native_invoke_retirements):
+            raise analysis_error("native retirement lacks its acquired result", tkn)
+        stack = storage.stack
+        self.out.start_line()
+        self.emit("{\n")
+        # Keep the selected B0 result root for every recipient, including
+        # local/discard error and periodic paths. The old callable is separate.
+        self.emit("PyValue ir_native_callable = _PyFrame_TakeHome(frame, &window[0]);\n")
+        self.emit(f"IR_PUBLISH_TEMP(window[0], {result.name});\n")
+        for role in source.plan.retirement:
+            if role == source.plan.input_roles[0]:
+                self.emit("PyValue_XCLOSE(ir_native_callable);\n")
+            elif role == source.plan.input_roles[2]:
+                self.emit(f"_PyFrame_CloseHomeRange(frame, {storage.inputs[role].name}, oparg);\n")
+            else:
+                self.emit("if (call_state & CALL_SELF_PRESENT) {\n")
+                self.emit("PyValue ir_native_self = _PyFrame_TakeHome(frame, &window[1]);\n")
+                self.emit("PyValue_XCLOSE(ir_native_self);\n")
+                self.emit("}\n")
+        self.emit("}\n")
+        for var in storage.inputs:
+            var.kill()
+        storage.clear_inputs("after native Invoke retirement")
+        result.memory_offset = stack.logical_sp
+        result.owns_value = False
+        # The checked takes, not an assertion about the stack effect, supply
+        # this drain receipt. Full parent reservation survives every close.
+        stack.window_taken = True
+        stack.home_node = None
+        self.native_invoke_current = None
+        self.native_invoke_retirements += 1
+        self.call_normal_drained = True
         return True
 
     def refresh_call(self, tkn, tkn_iter, uop, storage, inst):
@@ -7048,6 +7218,10 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
                  roles: dict[str, set[str]]) -> None:
     "One pass of generate_handler, which records the roles it finds"
     emitter.pending_owner = None
+    emitter.native_invoke_source = native_invoke_source(inst, fmt)
+    emitter.native_invoke_current = None
+    emitter.native_invoke_calls = 0
+    emitter.native_invoke_retirements = 0
     emitter.shape_read_guards = 0
     emitter.shape_read_uses = 0
     emitter.ownership_events = []
@@ -7262,6 +7436,10 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
             (emitter.shape_read_guards != 1 or emitter.shape_read_uses != 1 or
              not stack.shape_read_complete)):
         raise analysis_error("polymorphic shape execution needs one dominating checked read", inst.where)
+    if (emitter.native_invoke_source is not None and
+            (emitter.native_invoke_calls != 1 or emitter.native_invoke_retirements != 1
+             or emitter.native_invoke_current is not None)):
+        raise analysis_error("native Invoke lacks its actual acquire/retire receipts", inst.where)
     out.start_line()
     if reachable:
         assert isinstance(stack, IRStack)

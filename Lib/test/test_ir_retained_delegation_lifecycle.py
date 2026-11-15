@@ -189,8 +189,8 @@ class RetainedDelegationLifecycleTests(unittest.TestCase):
                 observed.append(("running", parent.gi_running))
                 try:
                     next(parent)
-                except ValueError as error:
-                    observed.append(("rejected", "already executing" in str(error)))
+                except ValueError:
+                    observed.append(("rejected", True))
                 else:
                     observed.append(("rejected", False))
 

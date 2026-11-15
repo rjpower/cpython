@@ -5007,7 +5007,7 @@ dummy_func(
             EXIT_IF(PyValue_TYPE(self) != method->d_common.d_type);
         }
 
-        op(_CALL_METHOD_DESCRIPTOR_FAST, (callable, self_or_null, args[oparg] -- result)) {
+        tier1 op(_CALL_METHOD_DESCRIPTOR_FAST, (callable, self_or_null, args[oparg] -- result)) {
             IR_INVOKE_NATIVE_VALUE(result, callable, self_or_null, args, oparg);
             IR_RETIRE_NATIVE_INPUTS(result, callable, self_or_null, args, oparg);
         }

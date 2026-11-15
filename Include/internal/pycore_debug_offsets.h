@@ -9,7 +9,6 @@ extern "C" {
 #endif
 
 #include <stddef.h>                // offsetof
-#include "pycore_genobject.h"      // _PyGenDelegation
 
 #define _Py_Debug_Cookie "pyjitdbg"
 #define _Py_Debug_OffsetsSchema 2

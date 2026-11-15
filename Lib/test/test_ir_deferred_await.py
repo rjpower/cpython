@@ -665,10 +665,13 @@ class DeferredAwaitTests(unittest.TestCase):
                             attempt_send_ancestor_redirect(ns["leaf"].__code__, outcomes)
                         return token
 
-                ns = functions("async def leaf():\n    value = Sent()\n"
-                               "    return await receiver\n"
+                ns = functions("def make_leaf():\n"
+                               "    async def leaf():\n        value = Sent()\n"
+                               "        return await receiver\n"
+                               "    return leaf\n"
                                "async def parent():\n    return await leaf()\n",
                                Sent=Sent, receiver=Awaitable())
+                ns["leaf"] = ns["make_leaf"]()
                 if mode == "input finalizer":
                     code = ns["leaf"].__code__
                     words = _testinternalcapi.get_ir(code)
@@ -680,8 +683,16 @@ class DeferredAwaitTests(unittest.TestCase):
                     # yielded output publication and target installation.
                     value = code.co_varnames.index("value")
                     words[send - 1] = ("LOAD_FAST_AND_CLEAR", words[send - 1][1], value)
-                    ns["leaf"] = types.FunctionType(code.replace(
-                        co_code=encoded(words), co_exceptiontable=code.co_exceptiontable), ns)
+                    changed = code.replace(co_code=encoded(words),
+                                           co_exceptiontable=code.co_exceptiontable)
+                    # MAKE_FUNCTION gives the modified leaf a real version
+                    # so private nomination tests its suspension coverage.
+                    factory = ns["make_leaf"].__code__
+                    constants = tuple(changed if value is code else value
+                                      for value in factory.co_consts)
+                    ns["leaf"] = types.FunctionType(
+                        factory.replace(co_consts=constants), ns)()
+                    self.assertIs(ns["leaf"].__code__, changed)
                 self.warm(ns["parent"])
                 state["armed"] = True
                 coroutine = ns["parent"]()

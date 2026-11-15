@@ -489,8 +489,65 @@ typedef struct {
 
 #define _PyIR_PLAN_ALL_RETURNS 1u
 #define _PyIR_PLAN_ALL_CREATED_EMPTY 2u
+#define _PyIR_PLAN_CALL_SUMMARY 4u
+static_assert((_PyIR_PLAN_CALL_SUMMARY &
+               (_PyIR_PLAN_ALL_RETURNS | _PyIR_PLAN_ALL_CREATED_EMPTY)) == 0,
+              "call summary needs an independent plan flag");
 #define _PyIR_PHASE_RANGE_NULLABLE 1u
 #define _PyIR_PHASE_RANGE_CONTROL 2u
+
+enum {
+    _PyIR_SUMMARY_RETURN = 1,
+    _PyIR_SUMMARY_PREDICATE,
+    _PyIR_SUMMARY_SELECT,
+};
+enum {
+    _PyIR_SUMMARY_ROOT_PARAMETER = 1,
+    _PyIR_SUMMARY_ROOT_CONSTANT,
+    _PyIR_SUMMARY_ROOT_FALSE,
+    _PyIR_SUMMARY_ROOT_TRUE,
+    _PyIR_SUMMARY_ROOT_GLOBAL_CLASS,
+};
+enum {
+    _PyIR_SUMMARY_SITE_NONE,
+    _PyIR_SUMMARY_SITE_ATTRIBUTE,
+    _PyIR_SUMMARY_SITE_GLOBAL,
+    _PyIR_SUMMARY_SITE_CLASS,
+};
+enum {
+    _PyIR_SUMMARY_COMPARE_PRIMITIVE = 1,
+    _PyIR_SUMMARY_COMPARE_BOOL,
+};
+
+/* Immutable coordinates, never cached object pointers or learned guards.
+ * The current function/code and its live feedback supply those guards. */
+typedef struct {
+    uint32_t root;
+    uint8_t root_kind, depth, steps[4];
+    uint16_t reserved;
+} _PyIRSummaryPath;
+
+typedef struct {
+    uint32_t word, name;
+    uint16_t feedback;
+    uint8_t kind, flags;
+    uint32_t reserved;
+} _PyIRSummarySite;
+
+typedef struct {
+    uint8_t form, arity, nreads, compare_op;
+    uint8_t compare_kind, test_path, lhs_path, rhs_path;
+    uint8_t result_path, true_path, false_path, flags;
+    uint32_t reserved;
+    _PyIRSummaryPath paths[4];
+    _PyIRSummarySite reads[4];
+    _PyIRSummarySite global, class_value;
+} _PyIRCallSummary;
+
+static_assert(sizeof(_PyIRCodePlan) == 16, "ordinary plan header must not grow");
+static_assert(sizeof(_PyIRSummaryPath) == 12, "summary path geometry changed");
+static_assert(sizeof(_PyIRSummarySite) == 16, "summary site geometry changed");
+static_assert(sizeof(_PyIRCallSummary) == 160, "summary tail geometry changed");
 
 enum {
     _PyIR_SELECTOR_ACTIVE,
@@ -530,11 +587,34 @@ _PyIR_PlanRanges(const _PyIRCodePlan *plan)
 }
 
 static inline size_t
-_PyIR_PlanSize(const _PyIRCodePlan *plan)
+_PyIR_PlanBaseSize(const _PyIRCodePlan *plan)
 {
     return sizeof(*plan) + (size_t)plan->nsites * sizeof(uint32_t) +
         (size_t)plan->nphases * sizeof(_PyIRPhaseSite) +
         (size_t)plan->nranges * sizeof(_PyIRPhaseRange);
+}
+
+static inline const _PyIRCallSummary *
+_PyIR_PlanSummary(const _PyIRCodePlan *plan)
+{
+    if (plan == NULL || !(plan->flags & _PyIR_PLAN_CALL_SUMMARY)) {
+        return NULL;
+    }
+    size_t base = _PyIR_PlanBaseSize(plan);
+    /* The allocating producer checks both alignment and tail overflow. */
+    assert(base <= SIZE_MAX - 3 - sizeof(_PyIRCallSummary));
+    return (const _PyIRCallSummary *)((const char *)plan + ((base + 3) & ~(size_t)3));
+}
+
+static inline size_t
+_PyIR_PlanSize(const _PyIRCodePlan *plan)
+{
+    size_t base = _PyIR_PlanBaseSize(plan);
+    if (!(plan->flags & _PyIR_PLAN_CALL_SUMMARY)) {
+        return base;
+    }
+    assert(base <= SIZE_MAX - 3 - sizeof(_PyIRCallSummary));
+    return ((base + 3) & ~(size_t)3) + sizeof(_PyIRCallSummary);
 }
 
 enum {

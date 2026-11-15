@@ -21,6 +21,31 @@ def chain(child, depth):
 
 
 class RetainedDelegationTests(unittest.TestCase):
+    def test_pep479_keeps_exception_and_real_delegation_traceback(self):
+        stopped = StopIteration("leaf return error")
+
+        def leaf():
+            yield "ready"
+            raise stopped
+
+        root = chain(leaf(), 8)
+        self.assertEqual(next(root), "ready")
+        try:
+            next(root)
+        except RuntimeError as error:
+            self.assertIs(error.__cause__, stopped)
+            self.assertIs(error.__context__, stopped)
+            names = []
+            traceback = error.__traceback__
+            while traceback is not None:
+                names.append(traceback.tb_frame.f_code.co_name)
+                traceback = traceback.tb_next
+            self.assertEqual(names.count("delegate"), 7)
+            self.assertEqual(stopped.__traceback__.tb_frame.f_code.co_name, "leaf")
+        else:
+            self.fail("StopIteration escaping the leaf was not converted")
+        self.assertIsNone(root.gi_frame)
+
     def test_public_images_share_transparent_loop_proof(self):
         expected = _testinternalcapi.get_ir_delegation_loops(delegate.__code__)
         self.assertEqual(len(expected), 1)

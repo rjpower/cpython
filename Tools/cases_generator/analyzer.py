@@ -694,6 +694,7 @@ NON_ESCAPING_FUNCTIONS = (
     "_PyEval_GeneratorReturnTarget",
     "_PyFunction_SetVersion",
     "_PyGen_GetGeneratorFromFrame",
+    "_PyGen_GetEffectiveState",
     "gen_try_set_executing",
     "_PyInterpreterState_GET",
     "_PyList_AppendTakeRef",

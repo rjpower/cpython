@@ -483,6 +483,8 @@ check_periodics_at_end(PyThreadState *tstate, _PyInterpreterFrame *frame) {
 static inline bool
 gen_try_set_executing(PyGenObject *gen)
 {
+    /* A retained entry is intercepted before this ordinary claim. */
+    _PyGen_MaterializeDelegation(gen, NULL);
 #ifdef Py_GIL_DISABLED
     if (!_PyObject_IsUniquelyReferenced((PyObject *)gen)) {
         int8_t frame_state = _Py_atomic_load_int8_relaxed(&gen->gi_frame_state);
@@ -778,8 +780,7 @@ coro_awaitable_can_transfer(PyValueBorrow value)
     if (!PyCoro_CheckExact(object)) {
         return false;
     }
-    int8_t state = FT_ATOMIC_LOAD_INT8_RELAXED(
-        ((PyCoroObject *)object)->cr_frame_state);
+    int8_t state = _PyGen_GetEffectiveState((PyGenObject *)object);
     return state != FRAME_SUSPENDED_YIELD_FROM &&
            state != FRAME_SUSPENDED_YIELD_FROM_LOCKED;
 }

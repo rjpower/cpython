@@ -456,6 +456,7 @@ def uop_runs_code(uop: Uop) -> bool:
 RELEASE_LIKE = re.compile(r"CLOSE|DECREF|CLEAR|SETREF|RETIRE|Close|Clear|"
                           r"Dealloc|_READER|FINISH_VALUE")
 RELEASES = {
+    "IR_SUMMARY_CLOSE",
     "IR_DEFER_CLOSE",
     "IR_CLOSE_INPUTS",
     "PyValue_CLOSE", "PyValue_XCLOSE", "PyValue_CLEAR", "_PyValue_CloseStack",
@@ -5972,7 +5973,8 @@ def emit_call_summary(name: str, inst: Instruction, fmt: IRFormat,
     "Lower only the complete checked scalar source; no name grants authority."
     nargs, has_self = shape
     holes = call_role_variant(name)[2] if call_role_variant(name) else 0
-    out.emit(f"\nTARGET({name}) {{\n")
+    out.emit("\n")
+    out.emit(f"TARGET({name}) {{\n")
     out.emit("int opcode = CALL;\n")
     if record:
         out.emit("PyObject *value_boxes[2];\n")
@@ -6042,7 +6044,14 @@ def emit_call_summary(name: str, inst: Instruction, fmt: IRFormat,
     out.emit("else {\n")
     out.emit("ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*this_instr);\n")
     out.emit("PyValue retired = PyValue_NULL;\n")
+    out.emit("if (!IR_IS_LOCAL(IR_A(ir_word)) && IR_A(ir_word) != IR_NO_DST && IR_A(ir_word) != call_base) {\n")
+    out.emit("IR_SLOT(IR_A(ir_word)) = window[0];\n")
+    out.emit("window[0] = PyValue_NULL;\n")
+    out.emit("_PyValue_CheckTemp(IR_SLOT(IR_A(ir_word)));\n")
+    out.emit("}\n")
+    out.emit("else {\n")
     out.emit("IR_MOVE_OBSERVED_DST(IR_A(ir_word), window[0], retired);\n")
+    out.emit("}\n")
     close("retired")
     out.emit("if (!(summary_control & SUMMARY_ERROR) && (summary_control & 3) == SUMMARY_PENDING) {\n")
     out.emit("summary_control = summary_finish_redirect(tstate, frame, this_instr, summary_control);\n")
@@ -8350,6 +8359,8 @@ def handler_output_kind(inst: Instruction, fmt: IRFormat) -> str:
     """
     if not fmt.window:
         return "_PyIR_OUTPUT_REGISTER_DST"
+    if call_summary_source_contract(inst, fmt) is not None:
+        return "_PyIR_OUTPUT_WINDOW_DST_FIRST"
     if set(uop_tokens(inst)) & {"IR_COMPLETE_STEP", "IR_ENTER_GENERATOR"}:
         return "_PyIR_OUTPUT_OUTCOME"
     mode = store_mode(inst, external_io(inst)[1]) if fmt.store_dst else None

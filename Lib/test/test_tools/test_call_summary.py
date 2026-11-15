@@ -27,10 +27,10 @@ def analyze_source(source=None):
         return analyzer.analyze_files([str(path)])
 
 
-def emit_summary(analysis, name, record):
+def emit_summary(analysis, name, record, indent=0):
     formats = ir_generator.compute_formats(analysis)
     out = io.StringIO()
-    writer = CWriter(out, 0, False)
+    writer = CWriter(out, indent, False)
     emitter = ir_generator.IREmitter(writer, analysis, formats)
     emitter.handler_format = formats[name]
     ir_generator.generate_handler(name, ir_generator.handler_instructions(analysis)[name],
@@ -39,6 +39,44 @@ def emit_summary(analysis, name, record):
 
 
 class CallSummaryGeneratorTests(unittest.TestCase):
+    def test_complete_handler_contracts_and_metadata(self):
+        analysis = analyze_source()
+        formats = ir_generator.compute_formats(analysis)
+        contracts = ir_generator.handler_contracts(analysis, formats)
+        names = [name for name in contracts if "PY_SUMMARY" in name]
+        self.assertEqual(len(names), 11)
+        for name in names:
+            with self.subTest(name=name):
+                inst = ir_generator.handler_instructions(analysis)[name]
+                self.assertTrue(ir_generator.releases_object(inst))
+                self.assertTrue(ir_generator.runs_code(inst))
+                for effect in ("_PyIR_RUNS_PYTHON", "_PyIR_ESCAPES", "_PyIR_RAISES",
+                               "_PyIR_POLLS", "_PyIR_LEARNED_ONLY"):
+                    self.assertIn(effect, contracts[name].effects)
+                # An effectful miss can still enter an ordinary Python child.
+                self.assertIn("_PyIR_PUSHES_FRAME", contracts[name].effects)
+                self.assertEqual(contracts[name].output_kind, "_PyIR_OUTPUT_WINDOW_DST_FIRST")
+        out = io.StringIO()
+        ir_metadata_generator.generate_ir_metadata([str(SOURCE)], analysis, out)
+        metadata = out.getvalue()
+        self.assertIn("_PyIR_CallRoleHandlers[2][IR_NUM_HANDLERS]", metadata)
+        for name in names:
+            self.assertIn("[" + name + "] = {", metadata)
+
+    def test_summary_handler_keeps_enclosing_indentation(self):
+        code, _, writer = emit_summary(analyze_source(), "CALL_PY_SUMMARY_0", False, 2)
+        self.assertEqual(writer.indents, [0, 4, 8])
+        self.assertIn("\n        TARGET(CALL_PY_SUMMARY_0) {\n", code)
+
+    def test_summary_moves_a_distinct_scratch_recipient_without_reading_it(self):
+        code, _, _ = emit_summary(analyze_source(), "CALL_PY_SUMMARY_1", False)
+        start = code.index("if (!IR_IS_LOCAL(IR_A(ir_word))")
+        end = code.index("else {", start)
+        branch = code[start:end]
+        self.assertIn("IR_SLOT(IR_A(ir_word)) = window[0];", branch)
+        self.assertIn("window[0] = PyValue_NULL;", branch)
+        self.assertNotIn("PyValue_IsNull(IR_SLOT", branch)
+
     def test_existing_method_canonical_outputs_keep_the_shared_guard(self):
         analysis = analyze_source()
         formats = ir_generator.compute_formats(analysis)

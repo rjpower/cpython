@@ -910,8 +910,8 @@ class TestIRCases(unittest.TestCase):
             ("PyValue temp = retval;",
              "retval = PyValue_DUP(retval); PyValue temp = retval;",
              ("RETURN_VALUE", "INSTRUMENTED_RETURN_VALUE")),
-            ("IR_RETURN_TO_CALLER(temp, generator_return);",
-             "temp = PyValue_DUP(temp); IR_RETURN_TO_CALLER(temp, generator_return);",
+            ("IR_RETURN_TO_CALLER(temp);",
+             "temp = PyValue_DUP(temp); IR_RETURN_TO_CALLER(temp);",
              ("RETURN_VALUE", "INSTRUMENTED_RETURN_VALUE")),
             ("PyValue held = TAKE(val);",
              "val = PyValue_None; PyValue held = TAKE(val);",
@@ -1059,7 +1059,8 @@ class TestIRCases(unittest.TestCase):
             for name in ("RETURN_VALUE", "INSTRUMENTED_RETURN_VALUE",
                          "RETURN_VALUE_EMPTY", "INSTRUMENTED_RETURN_VALUE_EMPTY"):
                 handler = emitted(name, record)
-                self.assertIn("_PyEval_CompleteGeneratorReturn(", handler)
+                self.assertIn("_PyEval_ReturnResumable(", handler)
+                self.assertNotIn("_PyEval_CompleteGeneratorReturn(", handler)
                 self.assertNotIn("_PyEval_CompleteForIter(", handler)
                 self.assertNotIn("_PyEval_CompleteSend(", handler)
 
@@ -1357,11 +1358,15 @@ class TestIRCases(unittest.TestCase):
                 handler = self.handler(output.getvalue(), name)
                 helper = ("_PyEval_FrameClearAndPopWithResult" if name.endswith("_EMPTY")
                           else "_PyEval_FrameClearAndPopGeneralWithResult")
+                partition = handler.index("if (dying->owner == FRAME_OWNED_BY_THREAD)")
                 retired = handler.index(f"temp = {helper}(tstate, dying, temp);")
-                completed = handler.index("_PyEval_CompleteGeneratorReturn(")
+                completed = handler.index("_PyEval_ReturnResumable(")
                 published = handler.index("_PyFrame_SetReturnValue(frame, temp)")
+                self.assertLess(partition, retired)
                 self.assertLess(retired, completed)
-                self.assertLess(retired, published)
+                self.assertLess(completed, published)
+                self.assertEqual(handler.count(f"temp = {helper}("), 1)
+                self.assertEqual(handler.count("_PyEval_ReturnResumable("), 1)
                 self.assertNotIn("IR_STORE_RETURN", handler)
         handler = self.handler(output.getvalue(), "CLEANUP_THROW")
         self.assertIn("_PyFrame_InstrAt(frame, oparg)", handler)

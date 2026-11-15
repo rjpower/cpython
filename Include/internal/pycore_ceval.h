@@ -357,10 +357,12 @@ PyAPI_FUNC(void) _PyEval_MonitorRaise(PyThreadState *tstate, _PyInterpreterFrame
 PyAPI_FUNC(bool) _PyEval_NoToolsForUnwind(PyThreadState *tstate, _PyInterpreterFrame *frame);
 /* Consumes v, including on error; initialized arena outputs survive cleanup. */
 PyAPI_FUNC(int) _PyEval_UnpackIterableValue(PyThreadState *tstate, PyObject *v, int argcnt, int argcntafter, PyValue *sp);
-/* The returned owner remains C-owned until ordinary result publication. */
+/* The caller has unlinked a THREAD frame with proved-empty scratch. The
+ * returned owner remains C-owned until ordinary result publication. */
 PyAPI_FUNC(PyValue) _PyEval_FrameClearAndPopWithResult(
     PyThreadState *tstate, _PyInterpreterFrame *frame, PyValue result);
-/* General returns also retire the leaf frame's initialized scratch homes. */
+/* The caller has unlinked a THREAD frame. General returns also retire its
+ * initialized scratch homes. */
 PyAPI_FUNC(PyValue) _PyEval_FrameClearAndPopGeneralWithResult(
     PyThreadState *tstate, _PyInterpreterFrame *frame, PyValue result);
 /* Error/close paths carry no detached result. */

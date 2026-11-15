@@ -3781,8 +3781,15 @@ _PyEval_ReturnResumable(PyThreadState *tstate, _PyInterpreterFrame *dying,
            dying->owner == FRAME_OWNED_BY_AWAIT);
     assert(tstate->current_frame == dying->previous);
     assert(_PyValue_IsHome(result));
-    result = frame_clear_and_pop(tstate, dying, result,
+    _PyThreadState_UpdateLastProfiledFrame(tstate, dying, tstate->current_frame);
+    if (dying->owner == FRAME_OWNED_BY_AWAIT) {
+        result = clear_await_frame(tstate, dying, result,
+                                  _PyIR_RETIRE_NORMAL_RETURN);
+    }
+    else {
+        result = clear_gen_frame(tstate, dying, result,
                                 _PyIR_RETIRE_NORMAL_RETURN);
+    }
     return _PyEval_CompleteGeneratorReturn(tstate, tstate->current_frame, result);
 }
 
@@ -3791,7 +3798,9 @@ _PyEval_FrameClearAndPopWithResult(PyThreadState *tstate,
                                   _PyInterpreterFrame *frame, PyValue result)
 {
     assert(!PyValue_IsNull(result));
-    return frame_clear_and_pop(tstate, frame, result, _PyIR_RETIRE_NORMAL_RETURN);
+    assert(frame->owner == FRAME_OWNED_BY_THREAD);
+    _PyThreadState_UpdateLastProfiledFrame(tstate, frame, tstate->current_frame);
+    return clear_thread_frame(tstate, frame, result, _PyIR_RETIRE_NORMAL_RETURN);
 }
 
 Py_NO_INLINE PyValue
@@ -3800,10 +3809,7 @@ _PyEval_FrameClearAndPopGeneralWithResult(PyThreadState *tstate,
                                          PyValue result)
 {
     assert(!PyValue_IsNull(result));
-    if (frame->owner != FRAME_OWNED_BY_THREAD) {
-        return frame_clear_and_pop(tstate, frame, result,
-                                   _PyIR_RETIRE_NORMAL_RETURN);
-    }
+    assert(frame->owner == FRAME_OWNED_BY_THREAD);
     assert((PyObject **)frame == tstate->datastack_limit);
     assert(frame->frame_obj == NULL || frame->frame_obj->f_frame == frame);
     _PyThreadState_UpdateLastProfiledFrame(tstate, frame, tstate->current_frame);

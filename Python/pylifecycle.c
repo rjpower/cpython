@@ -931,7 +931,13 @@ pycore_init_builtins(PyThreadState *tstate)
     for (int i = 0; i < NUM_COMMON_CONSTANTS; i++) {
         assert(common_objs[i] != NULL);
         _Py_SetImmortal(common_objs[i]);
-        interp->common_consts[i] = PyValue_DUP(PyValue_FromObjectBorrow(common_objs[i]));
+        /* Canonical construction may turn an immortal number into an
+         * inline value. Both forms supply an owner without a heap count. */
+        PyValue value = PyValue_DUP(PyValue_FromObjectBorrow(common_objs[i]));
+        assert(!PyValue_IsNull(value));
+        assert(_PyValue_IsHome(value));
+        assert(!PyValue_RefcountOnObject(value));
+        interp->common_consts[i] = value;
     }
 
     /* The static types' dicts keep these descriptors alive; the cache

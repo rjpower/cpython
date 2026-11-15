@@ -5,11 +5,13 @@
 #include "Python.h"
 #include "pycore_call.h"          // _PyObject_CallNoArgs()
 #include "pycore_ceval.h"         // _PyEval_EvalFrameValue()
+#include "pycore_dict.h"          // DK_IS_UNICODE()
 #include "pycore_frame.h"         // _PyInterpreterFrame
 #include "pycore_freelist.h"      // _Py_FREELIST_FREE()
 #include "pycore_gc.h"            // _PyGC_CLEAR_FINALIZED()
 #include "pycore_genobject.h"     // _PyGen_SetStopIterationValue()
 #include "pycore_interpframe.h"   // _PyFrame_GetCode()
+#include "pycore_instruments.h"   // _PyCoMonitoringData
 #include "pycore_lock.h"          // _Py_yield()
 #include "pycore_modsupport.h"    // _PyArg_CheckPositional()
 #include "pycore_object.h"        // _PyObject_GC_UNTRACK()
@@ -27,6 +29,7 @@
 
 
 #include "opcode_ids.h"           // RESUME, etc
+#include "pydtrace.h"             // PyDTrace_FUNCTION_ENTRY_ENABLED()
 
 // Forward declarations
 static PyObject* gen_close(PyObject *, PyObject *);
@@ -76,6 +79,305 @@ gen_delegation_commit(_PyGenDelegation *record)
 {
     assert(record->sequence & 1);
     _Py_atomic_store_uint64_release(&record->sequence, record->sequence + 1);
+}
+
+static bool
+gen_delegation_tools_clear(PyThreadState *tstate, _PyInterpreterFrame *frame)
+{
+    PyInterpreterState *interp = tstate->interp;
+    if (interp->eval_frame != NULL ||
+        interp->gen_delegation_epoch == _Py_GEN_DELEGATION_EPOCH_DISABLED ||
+        tstate->c_tracefunc != NULL || tstate->c_profilefunc != NULL ||
+        PyDTrace_FUNCTION_ENTRY_ENABLED() || PyDTrace_FUNCTION_RETURN_ENABLED() ||
+        PyDTrace_LINE_ENABLED())
+    {
+        return false;
+    }
+    static const _Py_GlobalMonitors no_global_monitors = {0};
+    if (memcmp(&interp->monitors, &no_global_monitors,
+               sizeof(no_global_monitors)) != 0)
+    {
+        return false;
+    }
+    PyCodeObject *code = frame->f_executable;
+    _PyCoMonitoringData *monitoring = code->_co_monitoring;
+    if (monitoring != NULL) {
+        static const _Py_LocalMonitors no_local_monitors = {0};
+        if (memcmp(&monitoring->local_monitors, &no_local_monitors,
+                   sizeof(no_local_monitors)) != 0 ||
+            memcmp(&monitoring->active_monitors, &no_local_monitors,
+                   sizeof(no_local_monitors)) != 0)
+        {
+            return false;
+        }
+    }
+#ifdef Py_DEBUG
+    /* Exact Unicode-only lookup cannot invoke a general key's equality.
+     * Appended members share these globals, so resume/yield need one lookup. */
+    PyObject *globals = frame->f_globals;
+    if (frame->lltrace || !PyDict_CheckExact(globals) ||
+        !DK_IS_UNICODE(((PyDictObject *)globals)->ma_keys))
+    {
+        return false;
+    }
+    int traced = PyDict_ContainsValue(globals,
+                                     _PyValue_FromObjectKnown(&_Py_ID(__lltrace__)));
+    assert(traced >= 0);
+    const char *env = Py_GETENV("PYTHON_LLTRACE");
+    if (traced != 0 || (env != NULL && *env >= '0')) {
+        return false;
+    }
+#endif
+    return true;
+}
+
+static _PyCodeExec *
+gen_delegation_frame_image(PyGenObject *gen)
+{
+    _PyInterpreterFrame *frame = &gen->gi_iframe;
+    if (Py_TYPE(gen) != &PyGen_Type ||
+        frame->owner != FRAME_OWNED_BY_GENERATOR ||
+        frame->base != frame->owned_slots || frame->frame_obj != NULL ||
+        frame->f_locals != NULL || frame->pending_redirect ||
+        frame->pending_kwargs != IR_NO_DST ||
+        (frame->phase_state & _PyIR_PHASE_CAPTURED))
+    {
+        return NULL;
+    }
+    _PyCodeExec *exec = frame->f_executable->_co_exec;
+    if (exec == NULL || frame->ir_words != exec->words ||
+        frame->instr_ptr < exec->words ||
+        frame->instr_ptr >= exec->words + exec->nwords ||
+        (frame->return_slot != IR_NO_DST &&
+         frame->return_slot >= _PyFrame_NumSlots(frame)))
+    {
+        return NULL;
+    }
+    return exec;
+}
+
+static bool
+gen_delegation_can_resume(PyThreadState *tstate, _PyGenDelegation *record)
+{
+    assert(!(record->sequence & 1));
+    if (record->state != _Py_GEN_DELEGATION_SUSPENDED ||
+        record->instrumentation_version != tstate->interp->ceval.instrumentation_version ||
+        record->evaluator_version != tstate->interp->gen_delegation_epoch ||
+        gen_delegation_frame_image(record->root) == NULL ||
+        gen_delegation_frame_image(record->leaf) == NULL ||
+        !gen_delegation_tools_clear(tstate, &record->root->gi_iframe))
+    {
+        return false;
+    }
+    _PyInterpreterFrame *leaf = &record->leaf->gi_iframe;
+#ifdef Py_DEBUG
+    if (leaf->lltrace) {
+        return false;
+    }
+#endif
+    return IR_HANDLER(*leaf->instr_ptr) == RESUME;
+}
+
+static const _PyIRDelegationLoop *
+gen_delegation_reached_loop(_PyCodeExec *exec, _PyInstr *site)
+{
+    const _PyIRCodePlan *plan = exec->semantic_plan;
+    if (plan == NULL) {
+        return NULL;
+    }
+    uint32_t pc = (uint32_t)(site - exec->words);
+    const _PyIRDelegationLoop *rows = _PyIR_PlanLoops(plan);
+    for (uint32_t i = 0; i < plan->nloops; i++) {
+        if (rows[i].send == pc) {
+            assert(rows[i].flags == _PyIR_DELEGATION_NULL_CONTROL);
+            return &rows[i];
+        }
+    }
+    return NULL;
+}
+
+static void
+gen_delegation_enter_leaf(PyThreadState *tstate, _PyGenDelegation *record,
+                          _PyInterpreterFrame *caller, _PyInstr *continuation,
+                          int base, int recipient, bool is_send)
+{
+    assert(record->state == _Py_GEN_DELEGATION_SUSPENDED);
+    assert(tstate->py_recursion_remaining >= record->count);
+    gen_delegation_begin(record);
+    if (is_send) {
+        assert(PyValue_IsNone(caller->base[base + 2]));
+        caller->base[base + 2] = PyValue_NULL;
+    }
+    caller->return_slot = (uint16_t)(is_send ? base + 2 : recipient);
+    caller->return_pc = continuation;
+    record->external_frame = caller;
+    record->external_exc = tstate->exc_info;
+    record->root->gi_iframe.previous = caller;
+    record->root->gi_exc_state.previous_item = tstate->exc_info;
+    record->state = _Py_GEN_DELEGATION_RUNNING;
+    record->recursion_debt = record->count;
+    tstate->py_recursion_remaining -= record->count;
+    PyGenObject *leaf = record->leaf;
+    leaf->gi_frame_state = FRAME_EXECUTING;
+    tstate->current_frame = &leaf->gi_iframe;
+    tstate->exc_info = &leaf->gi_exc_state;
+    _PyGen_ResetProfileAnchor(tstate);
+    gen_delegation_commit(record);
+    /* A local recipient may retire an owner or honor a debugger redirect.
+     * All real links/debt are committed before that callback boundary. */
+    _PyFrame_SetReturnValue(&leaf->gi_iframe, PyValue_None);
+}
+
+_PyGenDelegationEnterResult
+_PyGen_TryEnterDelegation(PyThreadState *tstate, _PyInterpreterFrame *caller,
+                          PyGenObject *gen, _PyInstr *site,
+                          _PyInstr *continuation, int base, int recipient,
+                          bool is_send, _PyInterpreterFrame **entered)
+{
+    if (Py_TYPE(gen) != &PyGen_Type ||
+        (is_send && !PyValue_IsNone(caller->base[base + 2])))
+    {
+        return _Py_GEN_DELEGATION_DECLINED;
+    }
+    _PyGenDelegation *record = gen->gi_delegation;
+    PyGenObject *parent = caller->owner == FRAME_OWNED_BY_GENERATOR
+        ? _PyGen_GetGeneratorFromFrame(caller) : NULL;
+    if (record != NULL) {
+        /* An already-member child never merges two retained prefixes. */
+        if (parent != NULL && parent->gi_delegation != NULL) {
+            _PyGen_MaterializeDelegation(parent, tstate);
+            _PyGen_MaterializeDelegation(gen, NULL);
+            return _Py_GEN_DELEGATION_DECLINED;
+        }
+        if (gen != record->root || !gen_delegation_can_resume(tstate, record) ||
+            tstate->py_recursion_remaining < record->count)
+        {
+            _PyGen_MaterializeDelegation(gen, NULL);
+            return _Py_GEN_DELEGATION_DECLINED;
+        }
+        gen_delegation_enter_leaf(tstate, record, caller, continuation,
+                                  base, recipient, is_send);
+        *entered = tstate->current_frame;
+        return _Py_GEN_DELEGATION_ENTERED;
+    }
+    if (!is_send || parent == NULL || tstate->current_frame != caller ||
+        tstate->py_recursion_remaining < 1)
+    {
+        return _Py_GEN_DELEGATION_DECLINED;
+    }
+    record = parent->gi_delegation;
+    if (record != NULL &&
+        (record->state != _Py_GEN_DELEGATION_RUNNING || record->leaf != parent ||
+         record->instrumentation_version != tstate->interp->ceval.instrumentation_version ||
+         record->evaluator_version != tstate->interp->gen_delegation_epoch))
+    {
+        _PyGen_MaterializeDelegation(parent, tstate);
+        return _Py_GEN_DELEGATION_DECLINED;
+    }
+    _PyCodeExec *parent_exec = gen_delegation_frame_image(parent);
+    _PyCodeExec *child_exec = gen_delegation_frame_image(gen);
+    if (parent_exec == NULL || child_exec == NULL ||
+        parent->gi_exc_state.exc_value != NULL ||
+        tstate->exc_info != &parent->gi_exc_state ||
+        caller->previous == NULL || parent->gi_exc_state.previous_item == NULL ||
+        gen->gi_iframe.previous != NULL || gen->gi_exc_state.previous_item != NULL ||
+        parent->gi_frame_state != FRAME_EXECUTING ||
+        caller->instr_ptr != site ||
+        (gen->gi_frame_state != FRAME_CREATED &&
+         !FRAME_STATE_SUSPENDED(gen->gi_frame_state)) ||
+        IR_HANDLER(*gen->gi_iframe.instr_ptr) != RESUME ||
+        !gen_delegation_tools_clear(tstate, caller) ||
+        !gen_delegation_tools_clear(tstate, &gen->gi_iframe))
+    {
+        return _Py_GEN_DELEGATION_DECLINED;
+    }
+#ifdef Py_DEBUG
+    if (gen->gi_iframe.f_globals !=
+        (record == NULL ? caller : &record->root->gi_iframe)->f_globals)
+    {
+        return _Py_GEN_DELEGATION_DECLINED;
+    }
+#endif
+    const _PyIRDelegationLoop *loop = gen_delegation_reached_loop(parent_exec, site);
+    if (loop == NULL || loop->receiver != base ||
+        continuation != caller->ir_words + loop->send + 1 ||
+        caller->base[base].bits != (uintptr_t)gen ||
+        !PyValue_IsNull(caller->base[base + 1]) ||
+        !PyValue_IsNone(caller->base[loop->transfer]) ||
+        (record != NULL && record->count == _Py_GEN_DELEGATION_MAX_MEMBERS))
+    {
+        return _Py_GEN_DELEGATION_DECLINED;
+    }
+    bool initial = record == NULL;
+    _PyGenDelegationLink *old_links = NULL;
+    _PyGenDelegationLink *new_links = NULL;
+    uint16_t capacity = initial ? 4 : record->capacity;
+    if (initial) {
+        record = _PyMem_RawMalloc(NULL, sizeof(*record));
+        if (record == NULL) {
+            return _Py_GEN_DELEGATION_DECLINED;
+        }
+    }
+    if (initial || record->count == capacity) {
+        capacity = initial ? 4 : capacity * 2;
+        new_links = _PyMem_RawMalloc(NULL, capacity * sizeof(*new_links));
+        if (new_links == NULL) {
+            if (initial) {
+                _PyMem_RawFree(NULL, record);
+            }
+            return _Py_GEN_DELEGATION_DECLINED;
+        }
+        memset(new_links, 0, capacity * sizeof(*new_links));
+        if (!initial) {
+            old_links = record->links;
+            memcpy(new_links, old_links, record->count * sizeof(*new_links));
+        }
+    }
+    if (initial) {
+        *record = (_PyGenDelegation){
+            .root = parent, .leaf = parent, .links = new_links,
+            .external_frame = caller->previous,
+            .external_exc = parent->gi_exc_state.previous_item,
+            .instrumentation_version = tstate->interp->ceval.instrumentation_version,
+            .evaluator_version = tstate->interp->gen_delegation_epoch,
+            .count = 1, .capacity = capacity, .recursion_debt = 1,
+            .state = _Py_GEN_DELEGATION_RUNNING,
+        };
+        record->links[0].generator = parent;
+    }
+    gen_delegation_begin(record);
+    if (!initial && new_links != NULL) {
+        record->links = new_links;
+        record->capacity = capacity;
+        _Py_atomic_fence_release();
+        _PyMem_RawFree(NULL, old_links);
+    }
+    record->links[record->count - 1].loop = loop;
+    record->links[record->count++] = (_PyGenDelegationLink){.generator = gen};
+    record->leaf = gen;
+    record->recursion_debt++;
+    if (initial) {
+        _Py_atomic_store_ptr_release(&parent->gi_delegation, record);
+    }
+    _Py_atomic_store_ptr_release(&gen->gi_delegation, record);
+    /* New membership must be visible before new ordinary authority changes. */
+    _Py_atomic_fence_release();
+    caller->base[loop->transfer] = PyValue_NULL;
+    caller->return_pc = continuation;
+    caller->return_slot = loop->transfer;
+    caller->phase_state = _PyIR_PHASE_CHILD_WAIT;
+    gen->gi_iframe.previous = caller;
+    gen->gi_frame_state = FRAME_EXECUTING;
+    gen->gi_exc_state.previous_item = tstate->exc_info;
+    tstate->exc_info = &gen->gi_exc_state;
+    tstate->current_frame = &gen->gi_iframe;
+    tstate->py_recursion_remaining--;
+    _PyGen_ResetProfileAnchor(tstate);
+    gen_delegation_commit(record);
+    _PyFrame_SetReturnValue(&gen->gi_iframe, PyValue_None);
+    /* No record, row or saved PC survives publication's possible callback. */
+    *entered = tstate->current_frame;
+    return _Py_GEN_DELEGATION_ENTERED;
 }
 
 int8_t

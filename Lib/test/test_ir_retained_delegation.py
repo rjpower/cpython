@@ -25,6 +25,43 @@ def chain(child, depth):
 
 
 class RetainedDelegationTests(unittest.TestCase):
+    @unittest.skipUnless(support.Py_DEBUG, "debug globals lookup")
+    def test_general_globals_lookup_can_inspect_members(self):
+        members = []
+        observed = []
+
+        class Key:
+            def __hash__(self):
+                return hash("__lltrace__")
+
+            def __eq__(self, other):
+                if other == "__lltrace__":
+                    observed.append([(member.gi_running, member.gi_suspended)
+                                     for member in members])
+                return False
+
+        namespace = {"key": Key()}
+        exec(textwrap.dedent("""
+            def leaf():
+                yield "first"
+                globals()[key] = True
+                yield "second"
+
+            def delegate(child):
+                yield from child
+        """), namespace)
+        members.append(namespace["leaf"]())
+        for _ in range(7):
+            members.append(namespace["delegate"](members[-1]))
+        root = members[-1]
+        try:
+            self.assertEqual(next(root), "first")
+            self.assertEqual(next(root), "second")
+            self.assertTrue(observed)
+            self.assertTrue(all(len(snapshot) == 8 for snapshot in observed))
+        finally:
+            root.close()
+
     @support.requires_subprocess()
     def test_all_thread_opcode_trace_configuration_completes(self):
         source = textwrap.dedent("""

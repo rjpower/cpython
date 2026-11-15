@@ -121,6 +121,20 @@ class CommonConstantTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "overwrites scratch owner"):
             make_code([("LOAD_CONST", 0), ("LOAD_COMMON_CONSTANT", 0, 0),
                        ("RETURN_VALUE", 0)], slots=1)
+        # Retain an admitted image of the same size for the public mutation
+        # routes. The replaced jump supplies no owner in the valid image.
+        code = make_code([("IR_JUMP", 0, 0, 1),
+                          ("LOAD_COMMON_CONSTANT", 0, 0),
+                          ("RETURN_VALUE", 0)], slots=1)
+        invalid = replace_word(code, 0, ("LOAD_CONST", 0))
+        for factory in (construct, lambda co, **changes: co.replace(**changes)):
+            with self.subTest(factory=factory):
+                with self.assertRaisesRegex(ValueError, "overwrites scratch owner"):
+                    factory(code, co_code=invalid)
+        payload = marshal.dumps(code)
+        self.assertEqual(payload.count(code.co_code), 1)
+        with self.assertRaisesRegex(ValueError, "overwrites scratch owner"):
+            marshal.loads(payload.replace(code.co_code, invalid, 1))
 
     def test_monitoring_restores_the_ordinary_semantic_site(self):
         def constant():

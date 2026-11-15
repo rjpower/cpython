@@ -185,6 +185,7 @@ const _PyIROwnershipEvent _PyIR_OwnerPrograms[81] = {
 #define INSTRUMENTED_RETURN_VALUE_EMPTY                364
 #define LOAD_ATTR_SHAPE_POLY                           365
 #define LOAD_ATTR_SHAPE_POLY_LOCAL_TEMP                366
+#define LOAD_COMMON_CONSTANT_TEMP                      367
 
 #define _PyIR_H_SPECIALIZED 1
 #define _PyIR_H_INSTRUMENTED 2
@@ -543,6 +544,7 @@ const uint16_t _PyIR_HandlerFlags[IR_NUM_HANDLERS] = {
     [364] = _PyIR_H_METADATA | _PyIR_H_DISPATCH | _PyIR_H_SAVES_IP | _PyIR_H_INSTRUMENTED | _PyIR_H_IR_ONLY, /* INSTRUMENTED_RETURN_VALUE_EMPTY */
     [365] = _PyIR_H_METADATA | _PyIR_H_DISPATCH | _PyIR_H_SAVES_IP | _PyIR_H_SPECIALIZED | _PyIR_H_IR_ONLY, /* LOAD_ATTR_SHAPE_POLY */
     [366] = _PyIR_H_METADATA | _PyIR_H_DISPATCH | _PyIR_H_SAVES_IP | _PyIR_H_SPECIALIZED | _PyIR_H_IR_ONLY, /* LOAD_ATTR_SHAPE_POLY_LOCAL_TEMP */
+    [367] = _PyIR_H_METADATA | _PyIR_H_DISPATCH | _PyIR_H_SAVES_IP | _PyIR_H_SPECIALIZED | _PyIR_H_IR_ONLY, /* LOAD_COMMON_CONSTANT_TEMP */
 };
 #endif
 
@@ -891,6 +893,7 @@ const uint16_t _PyIR_HandlerBase[IR_NUM_HANDLERS] = {
     [364] = 363, /* INSTRUMENTED_RETURN_VALUE_EMPTY */
     [365] = 78, /* LOAD_ATTR_SHAPE_POLY */
     [366] = 78, /* LOAD_ATTR_SHAPE_POLY_LOCAL_TEMP */
+    [367] = 79, /* LOAD_COMMON_CONSTANT_TEMP */
 };
 #endif
 
@@ -998,9 +1001,9 @@ typedef _PyFbBinary _PyFb_STORE_SUBSCR;
 typedef _PyFbUnary _PyFb_TO_BOOL;
 typedef _PyFbUnary _PyFb_UNPACK_SEQUENCE;
 
-PyAPI_DATA(const _PyIRFormat) _PyIR_Formats[367];
+PyAPI_DATA(const _PyIRFormat) _PyIR_Formats[368];
 #ifdef NEED_IR_METADATA
-const _PyIRFormat _PyIR_Formats[367] = {
+const _PyIRFormat _PyIR_Formats[368] = {
     [CACHE] = { .flags = _PyIR_VALID, .effects = 0, .roles = { _PyIR_ROLE_NONE, _PyIR_ROLE_NONE, _PyIR_ROLE_NONE, _PyIR_ROLE_NONE }, .imm = _PyIR_LOC_NONE, .fb = _PyIR_LOC_NONE, .ninputs = 0, .dst = _PyIR_NO_DST, .borrow_mask = 0x0, .fb_kind = 0, .fb_size = 0, .result_phase = _PyIR_RESULT_PHASE_NONE, .output_kind = _PyIR_OUTPUT_REGISTER_DST, .transfer_kind = _PyIR_TRANSFER_UNKNOWN, .owner_program = 13, .owner_events = 1, .call_input_holes = 0, .error_routes = 0, .observer_outcome = { _PyIR_OBSERVER_NONE, _PyIR_OBSERVER_NONE }, .reads = { 0, _PyIR_EXT_FIXED }, .writes = { 0, _PyIR_EXT_FIXED }, .through = { 0, _PyIR_EXT_FIXED }, .shadow = CACHE, .twin = 0, .events = 0 },
     [BINARY_SLICE] = { .flags = _PyIR_VALID | _PyIR_STORE_DST | _PyIR_RUNS_CODE | _PyIR_DISCARDS, .effects = _PyIR_RAISES | _PyIR_ESCAPES | _PyIR_RUNS_PYTHON | _PyIR_ALLOCATES, .roles = { _PyIR_ROLE_DST, _PyIR_ROLE_IN0 + 0, _PyIR_ROLE_IN0 + 1, _PyIR_ROLE_IN0 + 2 }, .imm = _PyIR_LOC_NONE, .fb = _PyIR_LOC_NONE, .ninputs = 3, .dst = -3, .borrow_mask = 0x7, .fb_kind = 0, .fb_size = 0, .result_phase = _PyIR_RESULT_PHASE_NONE, .output_kind = _PyIR_OUTPUT_REGISTER_DST, .transfer_kind = _PyIR_TRANSFER_UNKNOWN, .owner_program = 13, .owner_events = 1, .call_input_holes = 0, .error_routes = 0, .observer_outcome = { _PyIR_OBSERVER_NONE, _PyIR_OBSERVER_NONE }, .reads = { 3, _PyIR_EXT_FIXED }, .writes = { 1, _PyIR_EXT_FIXED }, .through = { 0, _PyIR_EXT_FIXED }, .shadow = BINARY_SLICE, .twin = 0, .events = 0 },
     [BUILD_TEMPLATE] = { .flags = _PyIR_VALID | _PyIR_STORE_DST | _PyIR_RUNS_CODE | _PyIR_DISCARDS, .effects = _PyIR_RAISES | _PyIR_ESCAPES | _PyIR_RUNS_PYTHON | _PyIR_ALLOCATES | _PyIR_BOXES, .roles = { _PyIR_ROLE_DST, _PyIR_ROLE_IN0 + 0, _PyIR_ROLE_IN0 + 1, _PyIR_ROLE_NONE }, .imm = _PyIR_LOC_NONE, .fb = _PyIR_LOC_NONE, .ninputs = 2, .dst = -2, .borrow_mask = 0x3, .fb_kind = 0, .fb_size = 0, .result_phase = _PyIR_RESULT_PHASE_NONE, .output_kind = _PyIR_OUTPUT_REGISTER_DST, .transfer_kind = _PyIR_TRANSFER_UNKNOWN, .owner_program = 13, .owner_events = 1, .call_input_holes = 0, .error_routes = 0, .observer_outcome = { _PyIR_OBSERVER_NONE, _PyIR_OBSERVER_NONE }, .reads = { 2, _PyIR_EXT_FIXED }, .writes = { 1, _PyIR_EXT_FIXED }, .through = { 0, _PyIR_EXT_FIXED }, .shadow = BUILD_TEMPLATE, .twin = 0, .events = 0 },
@@ -1332,12 +1335,13 @@ const _PyIRFormat _PyIR_Formats[367] = {
     [INSTRUMENTED_RETURN_VALUE_EMPTY] = { .flags = _PyIR_VALID | _PyIR_RUNS_CODE, .effects = _PyIR_RAISES | _PyIR_ESCAPES | _PyIR_RUNS_PYTHON | _PyIR_ALLOCATES, .roles = { _PyIR_ROLE_IN0 + 0, _PyIR_ROLE_NONE, _PyIR_ROLE_NONE, _PyIR_ROLE_NONE }, .imm = _PyIR_LOC_NONE, .fb = _PyIR_LOC_NONE, .ninputs = 1, .dst = _PyIR_NO_DST, .borrow_mask = 0x1, .fb_kind = 0, .fb_size = 0, .result_phase = _PyIR_RESULT_PHASE_NONE, .output_kind = _PyIR_OUTPUT_REGISTER_DST, .transfer_kind = _PyIR_TRANSFER_EXIT, .owner_program = 32, .owner_events = 1, .call_input_holes = 0, .error_routes = 0, .observer_outcome = { _PyIR_OBSERVER_NONE, _PyIR_OBSERVER_NONE }, .reads = { 1, _PyIR_EXT_FIXED }, .writes = { 0, _PyIR_EXT_FIXED }, .through = { 0, _PyIR_EXT_FIXED }, .shadow = INSTRUMENTED_RETURN_VALUE, .twin = INSTRUMENTED_RETURN_VALUE_EMPTY, .events = (1u << PY_MONITORING_EVENT_PY_RETURN) },
     [LOAD_ATTR_SHAPE_POLY] = { .flags = _PyIR_VALID | _PyIR_NO_FOLD | _PyIR_STORE_DST | _PyIR_RUNS_CODE | _PyIR_DISCARDS, .effects = _PyIR_RAISES | _PyIR_RUNS_PYTHON | _PyIR_DEOPTS | _PyIR_ALLOCATES | _PyIR_LEARNED_ONLY, .roles = { _PyIR_ROLE_DST, _PyIR_ROLE_IN0 + 0, _PyIR_ROLE_FB, _PyIR_ROLE_IMM }, .imm = _PyIR_LOC_D, .fb = _PyIR_LOC_C, .ninputs = 1, .dst = -1, .borrow_mask = 0x1, .fb_kind = FB_ATTR, .fb_size = sizeof(_PyFbAttr), .result_phase = _PyIR_RESULT_PHASE_DST_TEMP_CANONICAL_BEFORE_RETIRE, .output_kind = _PyIR_OUTPUT_REGISTER_DST, .transfer_kind = _PyIR_TRANSFER_UNKNOWN, .owner_program = 13, .owner_events = 1, .call_input_holes = 0, .error_routes = 0, .observer_outcome = { _PyIR_OBSERVER_NONE, _PyIR_OBSERVER_NONE }, .reads = { 1, _PyIR_EXT_FIXED }, .writes = { 1, _PyIR_EXT_BIT0 }, .through = { 0, _PyIR_EXT_FIXED }, .shadow = LOAD_ATTR_SHAPE, .twin = 0, .events = 0 },
     [LOAD_ATTR_SHAPE_POLY_LOCAL_TEMP] = { .flags = _PyIR_VALID | _PyIR_NO_FOLD | _PyIR_STORE_DST | _PyIR_RUNS_CODE | _PyIR_DISCARDS, .effects = _PyIR_RAISES | _PyIR_RUNS_PYTHON | _PyIR_DEOPTS | _PyIR_ALLOCATES | _PyIR_LEARNED_ONLY, .roles = { _PyIR_ROLE_DST, _PyIR_ROLE_IN0 + 0, _PyIR_ROLE_FB, _PyIR_ROLE_IMM }, .imm = _PyIR_LOC_D, .fb = _PyIR_LOC_C, .ninputs = 1, .dst = -1, .borrow_mask = 0x1, .fb_kind = FB_ATTR, .fb_size = sizeof(_PyFbAttr), .result_phase = _PyIR_RESULT_PHASE_DST_TEMP_CANONICAL_BEFORE_RETIRE, .output_kind = _PyIR_OUTPUT_REGISTER_DST, .transfer_kind = _PyIR_TRANSFER_UNKNOWN, .owner_program = 13, .owner_events = 1, .call_input_holes = 0, .error_routes = 0, .observer_outcome = { _PyIR_OBSERVER_NONE, _PyIR_OBSERVER_NONE }, .reads = { 1, _PyIR_EXT_FIXED }, .writes = { 1, _PyIR_EXT_BIT0 }, .through = { 0, _PyIR_EXT_FIXED }, .shadow = LOAD_ATTR_SHAPE, .twin = 0, .events = 0 },
+    [LOAD_COMMON_CONSTANT_TEMP] = { .flags = _PyIR_VALID | _PyIR_STORE_DST | _PyIR_DISCARDS | _PyIR_ERROR_PROGRAM, .effects = _PyIR_PURE | _PyIR_EXECUTION_ONLY, .roles = { _PyIR_ROLE_DST, _PyIR_ROLE_IMM, _PyIR_ROLE_NONE, _PyIR_ROLE_NONE }, .imm = _PyIR_LOC_B, .fb = _PyIR_LOC_NONE, .ninputs = 0, .dst = 0, .borrow_mask = 0x0, .fb_kind = 0, .fb_size = 0, .result_phase = _PyIR_RESULT_PHASE_NONE, .output_kind = _PyIR_OUTPUT_REGISTER_DST, .transfer_kind = _PyIR_TRANSFER_UNKNOWN, .owner_program = 35, .owner_events = 1, .call_input_holes = 0, .error_routes = _PyIR_ERROR_COMPLETE | _PyIR_ERROR_LOCAL_DST, .observer_outcome = { _PyIR_OBSERVER_NONE, _PyIR_OBSERVER_NONE }, .reads = { 0, _PyIR_EXT_FIXED }, .writes = { 1, _PyIR_EXT_FIXED }, .through = { 0, _PyIR_EXT_FIXED }, .shadow = LOAD_COMMON_CONSTANT, .twin = 0, .events = 0 },
 };
 #endif
 
-PyAPI_DATA(const char *const) _PyIR_OnlyNames[100];
+PyAPI_DATA(const char *const) _PyIR_OnlyNames[101];
 #ifdef NEED_IR_METADATA
-const char *const _PyIR_OnlyNames[100] = {
+const char *const _PyIR_OnlyNames[101] = {
     [IR_JUMP - IR_FIRST_ONLY_HANDLER] = "IR_JUMP",
     [BINARY_OP_ADD - IR_FIRST_ONLY_HANDLER] = "BINARY_OP_ADD",
     [BINARY_OP_AND - IR_FIRST_ONLY_HANDLER] = "BINARY_OP_AND",
@@ -1419,6 +1423,7 @@ const char *const _PyIR_OnlyNames[100] = {
     [INSTRUMENTED_RETURN_VALUE_EMPTY - IR_FIRST_ONLY_HANDLER] = "INSTRUMENTED_RETURN_VALUE_EMPTY",
     [LOAD_ATTR_SHAPE_POLY - IR_FIRST_ONLY_HANDLER] = "LOAD_ATTR_SHAPE_POLY",
     [LOAD_ATTR_SHAPE_POLY_LOCAL_TEMP - IR_FIRST_ONLY_HANDLER] = "LOAD_ATTR_SHAPE_POLY_LOCAL_TEMP",
+    [LOAD_COMMON_CONSTANT_TEMP - IR_FIRST_ONLY_HANDLER] = "LOAD_COMMON_CONSTANT_TEMP",
 };
 #endif
 

@@ -20105,6 +20105,35 @@
             DISPATCH();
         }
 
+        TARGET(LOAD_COMMON_CONSTANT_TEMP) {
+            int opcode = LOAD_COMMON_CONSTANT;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(LOAD_COMMON_CONSTANT);
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            int oparg = (int)IR_B(ir_word);
+            (void)oparg;
+            PyValue value;
+            value = _PyInterpreter_CommonConstant(tstate->interp, oparg);
+            assert(PyValue_IsNull(IR_SLOT(IR_A(ir_word))) || PyValue_Is(IR_SLOT(IR_A(ir_word)), value));
+            IR_SLOT(IR_A(ir_word)) = value;
+            _PyValue_CheckTemp(IR_SLOT(IR_A(ir_word)));
+            if (!PyValue_IsNull(ir_displaced)) {
+                frame->phase_state = 0;
+                if (finish_displaced_local(tstate, frame, next_instr, NULL, ir_displaced) < 0) {
+                    next_instr = frame->instr_ptr + 1;
+                    PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                }
+            }
+            DISPATCH();
+        }
+
         TARGET(LOAD_CONST) {
             int opcode = LOAD_CONST;
             (void)(opcode);

@@ -91,6 +91,18 @@ word_opcode(_PyIRWord *words, int i)
 static inline void
 set_word_opcode(PyCodeObject *code, _PyIRWord *words, int i, int opcode)
 {
+#ifndef Py_GIL_DISABLED
+    _PyIRWord original = _PyCode_WORDS(code)[i];
+    if (_PyIR_BaseOpcode(IR_HANDLER(original)) == CALL && IR_D(original) != 0) {
+        _PyFbCall *fb = (_PyFbCall *)_PyIR_FbEntry(code->_co_exec->entries, IR_D(original));
+        if (fb->binding_flags == _Py_CALL_BIND_NATIVE_APPEND) {
+            /* Re-enabling specialization must rebuild this arm from the
+             * immutable edge; historical versions are not a certificate. */
+            fb->binding_flags = 0;
+            memset(&fb->binding, 0, sizeof(fb->binding));
+        }
+    }
+#endif
     _PyIR_SetHandler(&words[i], _PyCode_HandlerFor(code, i, opcode));
 }
 

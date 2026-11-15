@@ -323,6 +323,14 @@ set_opcode(_PyInstr *instr, int opcode)
     }
     return 1;
 #else
+    _PyFbHeader *h = instr_fb(instr);
+    if (h != NULL && h->kind == FB_CALL && !is_shared_entry(h)) {
+        _PyFbCall *fb = (_PyFbCall *)h;
+        if (fb->binding_flags == _Py_CALL_BIND_NATIVE_APPEND) {
+            fb->binding_flags = 0;
+            memset(&fb->binding, 0, sizeof(fb->binding));
+        }
+    }
     _PyIR_SetHandler(instr, opcode);
     return 1;
 #endif
@@ -2195,6 +2203,42 @@ generic:
     return 0;
 }
 
+static void
+cache_native_append(_PyInstr *instr)
+{
+    _PyFbCall *fb = (_PyFbCall *)instr_entry(instr);
+    /* History contains versions, never this exclusive binding arm. Only a
+     * new specialization against the immutable common plan can install it. */
+    fb->binding_flags = 0;
+    _PyInterpreterFrame *frame = _PyThreadState_GET()->current_frame;
+    if (frame == NULL || frame->owner != FRAME_OWNED_BY_THREAD ||
+        frame->instr_ptr != instr)
+    {
+        return;
+    }
+    const _PyCodeExec *exec = _PyFrame_GetCode(frame)->_co_exec;
+    if (exec == NULL || exec->semantic_plan == NULL) {
+        return;
+    }
+    const _PyIRCodePlan *plan = exec->semantic_plan;
+    const _PyIRNativeAppendEdge *edges = _PyIR_PlanNative(plan);
+    uint32_t site = (uint32_t)(instr - exec->words);
+    uint32_t low = 0, high = plan->nnative;
+    while (low < high) {
+        uint32_t mid = low + (high - low) / 2;
+        if (edges[mid].call < site) {
+            low = mid + 1;
+        }
+        else {
+            high = mid;
+        }
+    }
+    if (low < plan->nnative && edges[low].call == site) {
+        fb->binding.native_append.list_home = edges[low].list_home;
+        fb->binding_flags = _Py_CALL_BIND_NATIVE_APPEND;
+    }
+}
+
 static int
 specialize_method_descriptor(PyMethodDescrObject *descr, PyValue self_or_null,
                              _PyInstr *instr, int nargs)
@@ -2243,6 +2287,7 @@ specialize_method_descriptor(PyMethodDescrObject *descr, PyValue self_or_null,
                 return 0;
             }
             specialize(instr, CALL_METHOD_DESCRIPTOR_FAST);
+            cache_native_append(instr);
             return 0;
         }
         case METH_FASTCALL: {

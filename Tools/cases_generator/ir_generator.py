@@ -3368,7 +3368,9 @@ class IREmitter(Emitter):
     def __init__(self, out: CWriter, analysis: Analysis,
                  formats: dict[str, IRFormat]):
         super().__init__(out, analysis.labels)
+        self.analysis = analysis
         self.formats = formats
+        self.native_supported = native_append_contract(analysis, formats)
         # Global labels use the same emitter without entering emit_handler.
         # They have no certifying source contract or per-handler receipts.
         self.null_outputs: frozenset[str] | None = None
@@ -3465,6 +3467,7 @@ class IREmitter(Emitter):
         self.call_fallback_used = False
         self.call_fallback = ""
         self.call_has_feedback = False
+        self.native_envelope: str | None = None
         # The handler's call_transaction_run_*() and its constant arguments
         self.call_run = ""
         self.call_argc = ""
@@ -4036,6 +4039,9 @@ class IREmitter(Emitter):
         return True
 
     def reader_error(self):
+        if self.native_envelope:
+            self.emit("return (NativeEdgeResult){frame->instr_ptr + 1, NATIVE_EDGE_ERROR};\n")
+            return
         self.emit("PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);\n")
 
     def release_displaced(self):
@@ -5201,6 +5207,11 @@ class IREmitter(Emitter):
         stack.flush(self.out)
         self.operand_error_flush(stack)
         checkpoint = self.record_error_checkpoint(stack)
+        if self.native_envelope:
+            if checkpoint != 0:
+                raise analysis_error("native envelope requires the complete phase0 error route",
+                                     self.statement.contents[0])
+            return "return (NativeEdgeResult){frame->instr_ptr + 1, NATIVE_EDGE_ERROR};"
         return f"PROCESS_ERROR_AT(RAISE, {checkpoint}, this_instr);"
 
     def record_error_checkpoint(self, stack: IRStack, bridge=None) -> int:
@@ -5467,6 +5478,11 @@ class IREmitter(Emitter):
 
     def emit_jump_to_predicted(self, inst: Instruction | None) -> None:
         assert inst is not None
+        if self.native_envelope:
+            # The checked complete source envelope has guards only before
+            # acquiring the provider result. A miss still owns every input.
+            self.emit("return (NativeEdgeResult){this_instr, NATIVE_EDGE_MISS};\n")
+            return
         fmt = self.format_of(inst)
         target = self.formats.get(inst.family.name) if inst.family is not None else None
         if (self.send_source_parts is not None and self.error_redispatch_origin is not None
@@ -7043,6 +7059,342 @@ def current_operation_preserves_scratch(inst: Instruction, fmt: IRFormat, source
         not inst.properties.switches_frame)
 
 
+NATIVE_VALUE_CALL_BODIES = (
+    """{
+        PyObject *callable_o = PyValue_AsKnownObjectBorrow(callable);
+        PyMethodDescrObject *method = (PyMethodDescrObject *)callable_o;
+        EXIT_IF(!Py_IS_TYPE(method, &PyMethodDescr_Type));
+        int flags = method->d_method->ml_flags & _Py_METH_CALL_FLAGS;
+        EXIT_IF(flags != METH_FASTCALL
+                && (flags & ~(METH_NOARGS | METH_O)) != METH_VALUE);
+        int total_args = oparg;
+        if (call_state & CALL_SELF_PRESENT) { total_args++; }
+        EXIT_IF(total_args == 0);
+        PyValue self = !(call_state & CALL_SELF_PRESENT) ? args[0] : self_or_null;
+        EXIT_IF(PyValue_TYPE(self) != method->d_common.d_type);
+    }""",
+    """{
+        int total_args = oparg;
+        PyValue *arguments = args;
+        if (call_state & CALL_SELF_PRESENT) { arguments--; total_args++; }
+        STAT_INC(CALL, hit);
+        PyValue result = _PyValue_VectorcallTstate(
+            tstate, callable, arguments, total_args, NULL);
+        if (PyValue_IsNull(result)) { ERROR_NO_POP(); }
+        PyValue temp = callable;
+        callable = result;
+        PyValue_CLOSE(temp);
+    }""",
+    "{ IR_CLOSE_INPUTS(args); }",
+    "{ PyValue_XCLOSE(value); }",
+    """{
+        int err = check_periodics_at_end(tstate, frame);
+        ERROR_IF(err != 0);
+    }""",
+)
+NATIVE_APPEND_BODY = """{
+    PyValue item = TAKE(v);
+    int err = _PyList_AppendTakeValue((PyListObject *)PyValue_AsKnownObjectBorrow(list), item);
+    ERROR_IF(err < 0);
+}"""
+
+
+def native_append_contract(analysis: Analysis, formats: dict[str, IRFormat]) -> bool:
+    """Check the whole bounded NORMAL/ABRUPT pair, not its helper names.
+
+    CALL failure keeps its input homes. Success roots one normalized owner
+    in B0 before callable/descending arguments/self retirement and its poll;
+    poll failure still owns B0. APPEND takes B0 and its provider consumes it
+    on both outcomes. The shared Storage lowering implements those exact
+    error branches. This conditional recipe grants no generic CALL facts.
+    """
+    call = analysis.instructions.get("CALL_METHOD_DESCRIPTOR_FAST")
+    append = analysis.instructions.get("LIST_APPEND")
+    if call is None or append is None:
+        return False
+    cf, af = formats[call.name], formats[append.name]
+    if (not cf.window or cf.group != "CALL" or cf.dst_offset != 0 or
+            cf.field_of(ROLE_DST) != "A" or cf.field_of(ROLE_BASE) != "B" or
+            cf.imm != LOC_C or cf.fb != LOC_D or not af.window or
+            af.field_of(ROLE_BASE) != "A" or af.input_field(0) != "B"):
+        return False
+    inputs, outputs = external_io(call)
+    if ([item.name for item in inputs] != ["callable", "self_or_null", "args"] or
+            [entry.item.name for entry in outputs] != ["callable"] or
+            inputs[-1].size != "oparg"):
+        return False
+    for inst, bodies in ((call, NATIVE_VALUE_CALL_BODIES), (append, (NATIVE_APPEND_BODY,))):
+        if any(not isinstance(part, (Uop, Skip)) for part in inst.parts):
+            return False
+        parts = [part for part in inst.parts if isinstance(part, Uop)]
+        if len(parts) != len(bodies) or any(
+                statement_shape(part.body) != statement_shape(Parser(body, "<native envelope>").block())
+                for part, body in zip(parts, bodies)):
+            return False
+    return True
+
+
+# Exact source recipes certify only retained lower owners, never iterator values.
+FOR_PREFIX_PARTS = {
+    'FOR_ITER': ('_SPECIALIZE_FOR_ITER', '_FOR_ITER'),
+    'FOR_ITER_LIST': ('_ITER_CHECK_LIST', '_ITER_JUMP_LIST', '_ITER_NEXT_LIST'),
+    'FOR_ITER_TUPLE': ('_ITER_CHECK_TUPLE', '_ITER_JUMP_TUPLE', '_ITER_NEXT_TUPLE'),
+    'FOR_ITER_RANGE': ('_ITER_CHECK_RANGE', '_ITER_JUMP_RANGE', '_ITER_NEXT_RANGE'),
+    'FOR_ITER_VIRTUAL': ('_GUARD_TOS_NOT_NULL', '_FOR_ITER_VIRTUAL'),
+    'FOR_ITER_GEN': ('_CHECK_PEP_523', '_FOR_ITER_GEN_FRAME', '_PUSH_FRAME'),
+    'INSTRUMENTED_FOR_ITER': ('_INSTRUMENTED_FOR_ITER',),
+}
+FOR_PREFIX_BODIES = {
+    '_SPECIALIZE_FOR_ITER': (((('iter', '', True), ('null_or_index', '', True)), (('iter', '', True), ('null_or_index', '', True))), """{
+#if ENABLE_SPECIALIZATION
+_PyFbHeader *feedback = FB_COUNTER();
+if (ADAPTIVE_COUNTER_TRIGGERS(feedback)) {
+    next_instr = this_instr;
+    _Py_Specialize_ForIter(iter, null_or_index, next_instr, oparg);
+    DISPATCH_SAME_OPARG();
+}
+OPCODE_DEFERRED_INC(FOR_ITER);
+ADVANCE_ADAPTIVE_COUNTER(feedback);
+#endif  /* ENABLE_SPECIALIZATION */
+}"""),
+    '_FOR_ITER': (((('iter', '', True), ('null_or_index', '', True)), (('iter', '', True), ('null_or_index', '', True), ('next', '', False))), """{
+_PyStatusValue step = _PyForIter_VirtualIteratorNext(tstate, frame, iter, &window[1]);
+null_or_index = window[1];
+PyValue item = step.value;
+int found = step.status;
+if (found <= 0) {
+    if (found < 0) {
+        ERROR_NO_POP();
+    }
+    PyValue completed = PyValue_IsNull(item) ? PyValue_None : item;
+    IR_COMPLETE_STEP(_PY_IR_FOR_ITER, completed, oparg);
+}
+next = item;
+}"""),
+    '_ITER_CHECK_LIST': (((('iter', '', True), ('null_or_index', '', True)), (('iter', '', True), ('null_or_index', '', True))), """{
+// GET_ITER always leaves an object, never an inline value.
+            assert(PyValue_IsObject(iter));
+            PyObject *iter_o = PyValue_AsKnownObjectBorrow(iter);
+            EXIT_IF(Py_TYPE(iter_o) != &PyList_Type);
+            assert(PyValue_IsTaggedIndex(null_or_index));
+#ifdef Py_GIL_DISABLED
+            EXIT_IF(!_Py_IsOwnedByCurrentThread(iter_o) && !_PyObject_GC_IS_SHARED(iter_o));
+#endif
+}"""),
+    '_ITER_JUMP_LIST': (((('iter', '', True), ('null_or_index', '', True)), (('iter', '', True), ('null_or_index', '', True))), """{
+#ifdef Py_GIL_DISABLED
+            // For free-threaded Python, the loop exit can happen at any point during
+            // item retrieval, so it doesn't make much sense to check and jump
+            // separately before item retrieval. Any length check we do here can be
+            // invalid by the time we actually try to fetch the item.
+#else
+            PyObject *list_o = PyValue_AsKnownObjectBorrow(iter);
+            assert(Py_TYPE(list_o) == &PyList_Type);
+            STAT_INC(FOR_ITER, hit);
+            if ((size_t)PyValue_UntagIndex(null_or_index) >= (size_t)PyList_GET_SIZE(list_o)) {
+                null_or_index = PyValue_TagIndex(-1);
+                PyValue completed = PyValue_None;
+                IR_COMPLETE_STEP(_PY_IR_FOR_ITER, completed, oparg);
+            }
+#endif
+}"""),
+    '_ITER_NEXT_LIST': (((('iter', '', True), ('null_or_index', '', True)), (('iter', '', True), ('null_or_index', '', True), ('next', '', False))), """{
+PyObject *list_o = PyValue_AsKnownObjectBorrow(iter);
+assert(PyList_CheckExact(list_o));
+next = PyValue_XDUP(PyList_GET_VALUE(list_o, PyValue_UntagIndex(null_or_index)));
+null_or_index = PyValue_IncrementTaggedIndexNoOverflow(null_or_index);
+}"""),
+    '_ITER_CHECK_TUPLE': (((('iter', '', True), ('null_or_index', '', True)), (('iter', '', True), ('null_or_index', '', True))), """{
+assert(PyValue_IsObject(iter));
+PyObject *iter_o = PyValue_AsKnownObjectBorrow(iter);
+EXIT_IF(Py_TYPE(iter_o) != &PyTuple_Type);
+assert(PyValue_IsTaggedIndex(null_or_index));
+}"""),
+    '_ITER_JUMP_TUPLE': (((('iter', '', True), ('null_or_index', '', True)), (('iter', '', True), ('null_or_index', '', True))), """{
+PyObject *tuple_o = PyValue_AsKnownObjectBorrow(iter);
+(void)tuple_o;
+assert(Py_TYPE(tuple_o) == &PyTuple_Type);
+STAT_INC(FOR_ITER, hit);
+if ((size_t)PyValue_UntagIndex(null_or_index) >= (size_t)PyTuple_GET_SIZE(tuple_o)) {
+    null_or_index = PyValue_TagIndex(-1);
+    PyValue completed = PyValue_None;
+    IR_COMPLETE_STEP(_PY_IR_FOR_ITER, completed, oparg);
+}
+}"""),
+    '_ITER_NEXT_TUPLE': (((('iter', '', True), ('null_or_index', '', True)), (('iter', '', True), ('null_or_index', '', True), ('next', '', False))), """{
+PyObject *tuple_o = PyValue_AsKnownObjectBorrow(iter);
+assert(Py_TYPE(tuple_o) == &PyTuple_Type);
+uintptr_t i = PyValue_UntagIndex(null_or_index);
+assert((size_t)i < (size_t)PyTuple_GET_SIZE(tuple_o));
+next = PyValue_XDUP(PyTuple_GET_VALUE(tuple_o, i));
+null_or_index = PyValue_IncrementTaggedIndexNoOverflow(null_or_index);
+}"""),
+    '_ITER_CHECK_RANGE': (((('iter', '', True), ('null_or_index', '', True)), (('iter', '', True), ('null_or_index', '', True))), """{
+assert(PyValue_IsObject(iter));
+            _PyRangeIterObject *r = (_PyRangeIterObject *)PyValue_AsKnownObjectBorrow(iter);
+            EXIT_IF(Py_TYPE(r) != &PyRangeIter_Type);
+#ifdef Py_GIL_DISABLED
+            EXIT_IF(!_PyObject_IsUniquelyReferenced((PyObject *)r));
+#endif
+}"""),
+    '_ITER_JUMP_RANGE': (((('iter', '', True), ('null_or_index', '', True)), (('iter', '', True), ('null_or_index', '', True))), """{
+_PyRangeIterObject *r = (_PyRangeIterObject *)PyValue_AsKnownObjectBorrow(iter);
+            assert(Py_TYPE(r) == &PyRangeIter_Type);
+#ifdef Py_GIL_DISABLED
+            assert(_PyObject_IsUniquelyReferenced((PyObject *)r));
+#endif
+            STAT_INC(FOR_ITER, hit);
+            if (r->len <= 0) {
+                PyValue completed = PyValue_None;
+                IR_COMPLETE_STEP(_PY_IR_FOR_ITER, completed, oparg);
+            }
+}"""),
+    '_ITER_NEXT_RANGE': (((('iter', '', True), ('null_or_index', '', True)), (('iter', '', True), ('null_or_index', '', True), ('next', '', False))), """{
+_PyRangeIterObject *r = (_PyRangeIterObject *)PyValue_AsKnownObjectBorrow(iter);
+            assert(Py_TYPE(r) == &PyRangeIter_Type);
+#ifdef Py_GIL_DISABLED
+            assert(_PyObject_IsUniquelyReferenced((PyObject *)r));
+#endif
+            assert(r->len > 0);
+            long value = r->start;
+            r->start = value + r->step;
+            r->len--;
+            // A range may cross the inline range.
+            next = PyValue_FromInt64(value);
+            ERROR_IF(PyValue_IsNull(next));
+}"""),
+    '_GUARD_TOS_NOT_NULL': (((('null_or_index', '', True),), (('null_or_index', '', True),)), """{
+EXIT_IF(PyValue_IsNull(null_or_index));
+}"""),
+    '_FOR_ITER_VIRTUAL': (((('iter', '', True), ('null_or_index', '', True)), (('iter', '', True), ('null_or_index', '', True), ('next', '', False))), """{
+assert(PyValue_IsObject(iter));
+PyObject *iter_o = PyValue_AsKnownObjectBorrow(iter);
+Py_ssize_t index = PyValue_UntagIndex(null_or_index);
+_PyValueIndexPair next_index = Py_TYPE(iter_o)->_tp_iteritem(iter_o, index);
+index = next_index.index;
+if (PyValue_IsNull(next_index.value)) {
+    if (index < 0) {
+        ERROR_NO_POP();
+    }
+    PyValue completed = PyValue_None;
+    IR_COMPLETE_STEP(_PY_IR_FOR_ITER, completed, oparg);
+}
+null_or_index = PyValue_TagIndex(index);
+next = next_index.value;
+}"""),
+    '_CHECK_PEP_523': (((), ()), """{
+DEOPT_IF(IS_PEP523_HOOKED(tstate));
+}"""),
+    '_FOR_ITER_GEN_FRAME': (((('iter', '', True), ('null', '', True)), (('iter', '', True), ('null', '', True), ('gen_frame', '', False))), """{
+assert(PyValue_IsObject(iter));
+PyGenObject *gen = (PyGenObject *)PyValue_AsKnownObjectBorrow(iter);
+EXIT_IF(Py_TYPE(gen) != &PyGen_Type);
+EXIT_IF(!gen_try_set_executing((PyGenObject *)gen));
+STAT_INC(FOR_ITER, hit);
+IR_ENTER_GENERATOR(gen, _PY_IR_FOR_ITER);
+}"""),
+    '_INSTRUMENTED_FOR_ITER': (((('iter', '', True), ('null_or_index', '', True)), (('iter', '', True), ('null_or_index', '', True), ('next', '', False))), """{
+_PyStatusValue step = _PyForIter_VirtualIteratorNext(tstate, frame, iter, &window[1]);
+null_or_index = window[1];
+PyValue item = step.value;
+int found = step.status;
+if (found <= 0) {
+    if (found < 0) {
+        ERROR_NO_POP();
+    }
+    PyValue completed = PyValue_IsNull(item) ? PyValue_None : item;
+    IR_COMPLETE_STEP(_PY_IR_FOR_ITER, completed, oparg);
+}
+next = item;
+IR_OBSERVE_COMMITTED_BRANCH(this_instr, next_instr, PY_MONITORING_EVENT_BRANCH_LEFT, _PyIR_EDGE_FALLTHROUGH);
+}"""),
+}
+
+
+def retained_for_prefix(analysis: Analysis, formats: dict[str, IRFormat]) -> bool:
+    """Certify the whole current FOR family, independently of observer facts.
+
+    Native bodies touch their iterator/cursor and declared recipient. The
+    checked GEN intrinsic resumes independent object-owned homes. Completion
+    retires only the pair. No member may acquire this shared receipt alone.
+    """
+    family = analysis.families.get("FOR_ITER")
+    members = set(FOR_PREFIX_PARTS) - {"FOR_ITER", "INSTRUMENTED_FOR_ITER"}
+    if family is None or {member.name for member in family.members} != members:
+        return False
+    for name, expected in FOR_PREFIX_PARTS.items():
+        inst = analysis.instructions.get(name)
+        if inst is None or any(not isinstance(part, (Uop, Skip)) for part in inst.parts):
+            return False
+        fmt = formats[name]
+        inputs, outputs = external_io(inst)
+        if (not fmt.window or fmt.field_of(ROLE_DST) != "A" or
+                fmt.field_of(ROLE_BASE) != "B" or fmt.dst_offset != 2 or
+                fmt.fb != LOC_C or fmt.imm != LOC_D or len(inputs) != 2 or
+                len(outputs) != (2 if name == "FOR_ITER_GEN" else 3) or
+                any(item.is_array() for item in inputs) or
+                any(entry.item.is_array() for entry in outputs)):
+            return False
+        parts = [part for part in inst.parts if isinstance(part, Uop)]
+        if tuple(part.name for part in parts) != expected:
+            return False
+        for part in parts:
+            if part.name == "_PUSH_FRAME":
+                continue  # generator_entry_recipe proves this tail unreachable
+            signature, body = FOR_PREFIX_BODIES[part.name]
+            actual = tuple(tuple((item.name, item.size, item.peek) for item in items)
+                           for items in (part.stack.inputs, part.stack.outputs))
+            if actual != signature or statement_shape(part.body) != statement_shape(
+                    Parser(body, "<FOR prefix contract>").block()):
+                return False
+        if name == "FOR_ITER_GEN":
+            entry = generator_entry_recipe(inst)
+            if entry is None or entry.kind != "_PY_IR_FOR_ITER":
+                return False
+        elif name == "INSTRUMENTED_FOR_ITER":
+            paths = observer_terminal_paths(inst, fmt)
+            if list(paths.values()) != [(0, "_PyIR_OBSERVER_FOR_BODY")]:
+                return False
+    return True
+
+
+def retained_list_publication(inst: Instruction, fmt: IRFormat) -> bool:
+    """A successful checked list builder publishes a canonical owned object."""
+    return (inst.name == "BUILD_LIST" and fmt.window and fmt.dst_offset == 0 and
+            fmt.field_of(ROLE_DST) == "A" and fmt.field_of(ROLE_BASE) == "B" and
+            len(inst.parts) == 1 and isinstance(inst.parts[0], Uop) and
+            steal_success_home_contract(inst.parts[0]) and
+            any(token.text == "IR_BUILD_LIST" for token in inst.parts[0].body.tokens()))
+
+
+def generate_native_append(analysis: Analysis, formats: dict[str, IRFormat],
+                           out: CWriter) -> None:
+    """One ordinary-C activation, using the ordinary parsed Storage lowering.
+
+    Only the envelope and exits differ. No generated C is reparsed and no
+    provider, retirement or append body is maintained here.
+    """
+    out.emit("static Py_NO_INLINE NativeEdgeResult\n")
+    out.emit("native_value_append(PyThreadState *tstate, _PyInterpreterFrame *frame, "
+             "_PyInstr *next_instr, uint16_t native_list_home)\n")
+    out.emit("{\n")
+    out.emit("if (!native_append_entry(tstate, frame, next_instr, native_list_home)) {\n")
+    out.emit("return (NativeEdgeResult){next_instr, NATIVE_EDGE_MISS};\n")
+    out.emit("}\n")
+    out.emit("PyValue *slots = _PyFrame_Slots(frame);\n")
+    out.emit("_PyIRWord ir_word = *next_instr;\n")
+    out.emit("unsigned int native_holes = _PyIR_FormatOf(IR_HANDLER(ir_word))->call_input_holes;\n")
+    # This complete external-effect boundary is where composition inserts
+    # _PyFrame_PromoteAnchoredInputs once, while caller/input owners are live.
+    out.emit("/* Complete external-effect boundary; inputs still own their homes. */\n")
+    for mode, name in (("call", "CALL_METHOD_DESCRIPTOR_FAST"), ("append", "LIST_APPEND")):
+        emitter = IREmitter(out, analysis, formats)
+        emitter.native_envelope = mode
+        emitter.handler_format = formats[name]
+        generate_handler(name, analysis.instructions[name], formats[name], emitter, out, False)
+    out.emit("}\n")
+
+
 def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
                  emitter: IREmitter, out: CWriter, record: bool,
                  roles: dict[str, set[str]]) -> None:
@@ -7102,7 +7454,7 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
     emitter.call_fallback = f"call_transaction_fallback_{name}"
     is_target = inst.is_target and name == inst.name
     out.emit("\n")
-    out.emit(f"TARGET({name}) {{\n")
+    out.emit("{\n" if emitter.native_envelope else f"TARGET({name}) {{\n")
     bridge_bound = value_bridge_bound(name, inst)
     out.emit(f"int opcode = {canonical_handler(name)};\n")
     out.emit(f"(void)(opcode);\n")
@@ -7110,6 +7462,21 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
         # No value record: the dispatch macros finish no bridges
         out.emit("_PyValueTemps *const value_temps = NULL;\n")
         out.emit("(void)value_temps;\n")
+    if (not emitter.native_envelope and emitter.native_supported and
+            canonical_handler(name) == "CALL_METHOD_DESCRIPTOR_FAST"):
+        out.emit("_PyFbCall *native_fb = (_PyFbCall *)IR_FB(IR_D(ir_word));\n")
+        out.emit("if (native_fb->binding_flags == _Py_CALL_BIND_NATIVE_APPEND) {\n")
+        out.emit("NativeEdgeResult native_result = native_value_append(tstate, frame, next_instr, "
+                 "native_fb->binding.native_append.list_home);\n")
+        out.emit("if (native_result.disposition != NATIVE_EDGE_MISS) {\n")
+        out.emit("slots = _PyFrame_Slots(frame);\n")
+        out.emit("next_instr = native_result.next;\n")
+        out.emit("if (native_result.disposition == NATIVE_EDGE_ERROR) {\n")
+        out.emit("PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);\n")
+        out.emit("}\n")
+        out.emit("DISPATCH();\n")
+        out.emit("}\n")
+        out.emit("}\n")
     if inst.properties.needs_prev:
         out.emit(f"_PyIRWord* const prev_instr = frame->instr_ptr;\n")
     if not is_target:
@@ -7209,7 +7576,8 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
         out.emit(f"int call_base = {base};\n")
         out.emit(f"int call_destination = {dst};\n")
         role = call_role_variant(name)
-        holes = role[2] if role is not None else 0
+        holes = ("native_holes" if emitter.native_envelope == "call" else
+                 role[2] if role is not None else 0)
         out.emit(f"int call_state = call_transaction_begin(frame, call_base, {count}, "
                  f"call_destination, {kind}, {holes});\n")
         out.emit("(void)call_state;\n")
@@ -7303,7 +7671,19 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
                 not any(stack.read_fields.values())):
             emitter.error_checkpoint_sites[0] = ErrorCheckpoint(
                 0, 0, stack.home_node, tuple(stack.home_graph.nodes[:stack.home_node]))
-        out.emit("DISPATCH();\n")
+        if emitter.native_envelope == "call":
+            out.emit("if (call_transaction_refresh(tstate, frame, this_instr) < 0) {\n")
+            emitter.reader_error()
+            out.emit("}\n")
+            out.emit("slots = _PyFrame_Slots(frame);\n")
+            out.emit("if (!native_append_ready(tstate, frame, this_instr, next_instr, native_list_home)) {\n")
+            out.emit("return (NativeEdgeResult){next_instr, NATIVE_EDGE_DISPATCH};\n")
+            out.emit("}\n")
+            out.emit("ir_word = *next_instr;\n")
+        elif emitter.native_envelope == "append":
+            out.emit("return (NativeEdgeResult){next_instr, NATIVE_EDGE_DISPATCH};\n")
+        else:
+            out.emit("DISPATCH();\n")
         emitter.error_finalized = True
     normal_edges = ({1} if fmt.jump_always else {0, 1}
                     if (fmt.jumps or fmt.forward) and not fmt.names_target else {0})
@@ -7364,6 +7744,8 @@ def generate_ir_cases(analysis: Analysis, formats: dict[str, IRFormat],
     out = CWriter(outfile, 2, lines)
     emitter = IREmitter(out, analysis, formats)
     out.emit("\n")
+    if emitter.native_supported:
+        generate_native_append(analysis, formats, out)
     for name, inst in sorted(handler_instructions(analysis).items()):
         emitter.handler_format = formats[name]
         emitter.allowed_error_checkpoints = frozenset(
@@ -7833,6 +8215,7 @@ class HandlerContract:
     observer_entry: bool
     error_checkpoints: tuple[ErrorCheckpoint, ...]
     normal_storage: ErrorCheckpoint | None = None
+    native_callout: str = "0"
 
 
 def statement_shape(node):
@@ -8750,6 +9133,7 @@ def handler_contracts(analysis: Analysis,
             for name in members:
                 normal_storage[name] = None
     result = {}
+    for_prefix = retained_for_prefix(analysis, formats)
     insts = {**handler_instructions(analysis),
              **{name: analysis.instructions[name] for name in STACK_ONLY
                 if name in analysis.instructions}}
@@ -8768,6 +9152,13 @@ def handler_contracts(analysis: Analysis,
             output_kind=handler_output_kind(inst, fmt),
             observer_outcome=observer_outcomes(inst, fmt),
             transfer_kind=normal_transfer_kind(inst, fmt),
+            native_callout=(
+                "_PyIR_NATIVE_VALUE_CALL" if canonical_handler(name) == "CALL_METHOD_DESCRIPTOR_FAST"
+                and native_append_contract(analysis, formats) else
+                "_PyIR_NATIVE_APPEND" if name == "LIST_APPEND"
+                and native_append_contract(analysis, formats) else
+                "_PyIR_NATIVE_FRESH_LIST" if retained_list_publication(inst, fmt) else
+                "_PyIR_NATIVE_FOR_PREFIX" if name in FOR_PREFIX_PARTS and for_prefix else "0"),
             ownership_events=programs.get(name, ()),
             call_input_holes=(call_role_variant(name)[2] if call_role_variant(name) else 0),
             abrupt_prefix=abrupt.get(name, False),

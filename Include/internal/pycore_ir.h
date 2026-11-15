@@ -390,6 +390,7 @@ typedef struct _PyIRFormat {
     uint32_t owner_program;
     uint16_t owner_events;
     uint8_t call_input_holes; // canonical virtual-NULL window inputs
+    uint8_t native_callout; // bounded native envelope and retained-owner recipes
     uint8_t error_routes;   // _PyIR_ERROR_*; conditional native error routes
     _PyIRExtent reads;      // the stack inputs, from the deepest
     _PyIRExtent writes;     // the stack outputs, from the same slot
@@ -476,16 +477,30 @@ _PyFb_HasEntry(int opcode)
  * ir_feedback, which handlers index with their jump targets and feedback
  * indices.  The free-threaded build shares one copy between threads and does
  * not specialise it. */
-/* One immutable semantic plan owns normal-return certificates and reached
- * callback shapes. Sparse sites precede sorted (site, class, phase) rows and interned
- * scratch ranges. Bindings retain dynamic NULL authority in every shape. */
+/* One immutable semantic plan owns normal-return certificates, sparse native
+ * edges and reached callback shapes. Sites and native edges precede sorted
+ * (site, class, phase) rows and interned scratch ranges. Bindings retain dynamic
+ * NULL authority in every shape. */
 typedef struct {
     uint32_t nsites;
     uint32_t nphases;
     uint32_t nranges;
     uint32_t flags;
+    uint32_t nnative;
     uint32_t sites[];
 } _PyIRCodePlan;
+
+/* Conditional specialized execution, not a normal proof for generic CALL. */
+#define _PyIR_NATIVE_VALUE_CALL 1u
+#define _PyIR_NATIVE_APPEND 2u
+#define _PyIR_NATIVE_FRESH_LIST 4u
+#define _PyIR_NATIVE_FOR_PREFIX 8u
+
+typedef struct {
+    uint32_t call;
+    uint16_t list_home;
+    uint16_t reserved;
+} _PyIRNativeAppendEdge;
 
 #define _PyIR_PLAN_ALL_RETURNS 1u
 #define _PyIR_PLAN_ALL_CREATED_EMPTY 2u
@@ -520,7 +535,8 @@ typedef struct {
 static inline const _PyIRPhaseSite *
 _PyIR_PlanPhases(const _PyIRCodePlan *plan)
 {
-    return (const _PyIRPhaseSite *)(plan->sites + plan->nsites);
+    return (const _PyIRPhaseSite *)((const _PyIRNativeAppendEdge *)
+        (plan->sites + plan->nsites) + plan->nnative);
 }
 
 static inline const _PyIRPhaseRange *
@@ -534,7 +550,14 @@ _PyIR_PlanSize(const _PyIRCodePlan *plan)
 {
     return sizeof(*plan) + (size_t)plan->nsites * sizeof(uint32_t) +
         (size_t)plan->nphases * sizeof(_PyIRPhaseSite) +
-        (size_t)plan->nranges * sizeof(_PyIRPhaseRange);
+        (size_t)plan->nranges * sizeof(_PyIRPhaseRange) +
+        (size_t)plan->nnative * sizeof(_PyIRNativeAppendEdge);
+}
+
+static inline const _PyIRNativeAppendEdge *
+_PyIR_PlanNative(const _PyIRCodePlan *plan)
+{
+    return (const _PyIRNativeAppendEdge *)(plan->sites + plan->nsites);
 }
 
 enum {

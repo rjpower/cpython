@@ -2398,6 +2398,74 @@ _PyEval_ProcessError(PyThreadState *tstate, _PyInterpreterFrame *frame,
 }
 
 /* The handlers, after the helpers that they call, and their table */
+typedef enum {
+    NATIVE_EDGE_MISS,
+    NATIVE_EDGE_DISPATCH,
+    NATIVE_EDGE_ERROR,
+} NativeEdgeDisposition;
+
+typedef struct {
+    _PyInstr *next;
+    NativeEdgeDisposition disposition;
+} NativeEdgeResult;
+
+static int
+native_append_unobserved(PyThreadState *tstate, _PyInterpreterFrame *frame)
+{
+#ifdef Py_GIL_DISABLED
+    return 0;
+#else
+    if (tstate->current_frame != frame || frame->owner != FRAME_OWNED_BY_THREAD ||
+        frame->frame_obj != NULL ||
+        tstate->c_tracefunc != NULL || tstate->c_profilefunc != NULL ||
+        _PyFrame_GetCode(frame)->_co_monitoring != NULL)
+    {
+        return 0;
+    }
+#ifdef Py_DEBUG
+    if (frame->lltrace >= 5) {
+        return 0;
+    }
+#endif
+    return 1;
+#endif
+}
+
+/* Recheck the live successor after provider, all retirement and CALL's poll.
+ * No immutable certificate can pin a list value or an observer epoch. */
+static int
+native_append_ready(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                    _PyInstr *call, _PyInstr *next, uint16_t list_home)
+{
+    if (!native_append_unobserved(tstate, frame) || IR_HANDLER(*next) != LIST_APPEND ||
+        IR_A(*next) != list_home || IR_A(*call) != IR_B(*call) ||
+        IR_B(*next) != IR_B(*call))
+    {
+        return 0;
+    }
+    PyValue list = _PyFrame_Slots(frame)[list_home];
+    return PyValue_IsObject(list) && PyList_CheckExact(PyValue_AsKnownObjectBorrow(list));
+}
+
+static int
+native_append_entry(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                    _PyInstr *call, uint16_t list_home)
+{
+    if (!native_append_ready(tstate, frame, call, call + 1, list_home)) {
+        return 0;
+    }
+    PyValue callable = _PyFrame_Slots(frame)[IR_B(*call)];
+    if (!PyValue_IsObject(callable)) {
+        return 0;
+    }
+    PyObject *object = PyValue_AsKnownObjectBorrow(callable);
+    if (!Py_IS_TYPE(object, &PyMethodDescr_Type)) {
+        return 0;
+    }
+    int flags = ((PyMethodDescrObject *)object)->d_method->ml_flags & _Py_METH_CALL_FLAGS;
+    return (flags & ~(METH_NOARGS | METH_O)) == METH_VALUE;
+}
+
 #include "ir_targets.h"
 #include "generated_ir_cases.c.h"
 

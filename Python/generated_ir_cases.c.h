@@ -17790,20 +17790,23 @@
                 DTRACE_FUNCTION_RETURN();
                 _Py_LeaveRecursiveCallPy(tstate);
                 _PyInterpreterFrame *dying = frame;
-                int generator_return = _PyFrame_IsGeneratorReturn(dying);
                 frame = tstate->current_frame = dying->previous;
-                temp = _PyEval_FrameClearAndPopGeneralWithResult(tstate, dying, temp);
-                slots = _PyFrame_Slots(frame);
-                assert(_PyValue_IsHome(temp));
-                if (generator_return) {
-                    _PyIRStepResult ir_step_result = _PyEval_CompleteGeneratorReturn(tstate, frame, temp);
-                    next_instr = ir_step_result.next;
-                    if (ir_step_result.status < 0) { PROCESS_ERROR_AT(RAISE, 0, next_instr - 1); }
+                if (dying->owner == FRAME_OWNED_BY_THREAD) {
+                    temp = _PyEval_FrameClearAndPopGeneralWithResult(tstate, dying, temp);
                 }
                 else {
-                    next_instr = frame->return_pc;
-                    if (_PyFrame_SetReturnValue(frame, temp)) { next_instr = frame->return_pc; }
+                    assert(_PyValue_IsHome(temp));
+                    _PyIRStepResult ir_step_result = _PyEval_ReturnResumable(tstate, dying, temp);
+                    slots = _PyFrame_Slots(frame);
+                    next_instr = ir_step_result.next;
+                    if (ir_step_result.status < 0) { PROCESS_ERROR_AT(RAISE, 0, next_instr - 1); }
+                    LLTRACE_RESUME_FRAME();
+                    DISPATCH();
                 }
+                slots = _PyFrame_Slots(frame);
+                assert(_PyValue_IsHome(temp));
+                next_instr = frame->return_pc;
+                if (_PyFrame_SetReturnValue(frame, temp)) { next_instr = frame->return_pc; }
                 LLTRACE_RESUME_FRAME();
                 DISPATCH();
             }
@@ -17852,20 +17855,23 @@
                 DTRACE_FUNCTION_RETURN();
                 _Py_LeaveRecursiveCallPy(tstate);
                 _PyInterpreterFrame *dying = frame;
-                int generator_return = _PyFrame_IsGeneratorReturn(dying);
                 frame = tstate->current_frame = dying->previous;
-                temp = _PyEval_FrameClearAndPopWithResult(tstate, dying, temp);
-                slots = _PyFrame_Slots(frame);
-                assert(_PyValue_IsHome(temp));
-                if (generator_return) {
-                    _PyIRStepResult ir_step_result = _PyEval_CompleteGeneratorReturn(tstate, frame, temp);
-                    next_instr = ir_step_result.next;
-                    if (ir_step_result.status < 0) { PROCESS_ERROR_AT(RAISE, 0, next_instr - 1); }
+                if (dying->owner == FRAME_OWNED_BY_THREAD) {
+                    temp = _PyEval_FrameClearAndPopWithResult(tstate, dying, temp);
                 }
                 else {
-                    next_instr = frame->return_pc;
-                    if (_PyFrame_SetReturnValue(frame, temp)) { next_instr = frame->return_pc; }
+                    assert(_PyValue_IsHome(temp));
+                    _PyIRStepResult ir_step_result = _PyEval_ReturnResumable(tstate, dying, temp);
+                    slots = _PyFrame_Slots(frame);
+                    next_instr = ir_step_result.next;
+                    if (ir_step_result.status < 0) { PROCESS_ERROR_AT(RAISE, 0, next_instr - 1); }
+                    LLTRACE_RESUME_FRAME();
+                    DISPATCH();
                 }
+                slots = _PyFrame_Slots(frame);
+                assert(_PyValue_IsHome(temp));
+                next_instr = frame->return_pc;
+                if (_PyFrame_SetReturnValue(frame, temp)) { next_instr = frame->return_pc; }
                 LLTRACE_RESUME_FRAME();
                 DISPATCH();
             }
@@ -17922,7 +17928,7 @@
                 frame->phase_state = 0;
                 assert(frame->owner == FRAME_OWNED_BY_GENERATOR);
                 frame->instr_ptr = next_instr;
-                PyGenObject *ir_yield_gen = _PyGen_GetGeneratorFromFrame(frame);
+                PyGenObject *ir_yield_gen = _PyGen_FromEmbeddedFrame(frame);
                 assert(_PyValue_IsHome(outgoing));
                 DTRACE_FUNCTION_RETURN();
                 tstate->exc_info = ir_yield_gen->gi_exc_state.previous_item;
@@ -18006,7 +18012,7 @@
                 retval = taken;
                 assert(frame->owner != FRAME_OWNED_BY_INTERPRETER);
                 frame->instr_ptr++;
-                PyGenObject *gen = _PyGen_GetGeneratorFromFrame(frame);
+                PyGenObject *gen = _PyGen_FromEmbeddedFrame(frame);
                 assert(FRAME_SUSPENDED_YIELD_FROM == FRAME_SUSPENDED + 1);
                 assert(oparg == 0 || oparg == 1);
                 PyValue temp = retval;
@@ -23066,20 +23072,23 @@
                 DTRACE_FUNCTION_RETURN();
                 _Py_LeaveRecursiveCallPy(tstate);
                 _PyInterpreterFrame *dying = frame;
-                int generator_return = _PyFrame_IsGeneratorReturn(dying);
                 frame = tstate->current_frame = dying->previous;
-                temp = _PyEval_FrameClearAndPopGeneralWithResult(tstate, dying, temp);
-                slots = _PyFrame_Slots(frame);
-                assert(_PyValue_IsHome(temp));
-                if (generator_return) {
-                    _PyIRStepResult ir_step_result = _PyEval_CompleteGeneratorReturn(tstate, frame, temp);
-                    next_instr = ir_step_result.next;
-                    if (ir_step_result.status < 0) { PROCESS_ERROR_AT(RAISE, 0, next_instr - 1); }
+                if (dying->owner == FRAME_OWNED_BY_THREAD) {
+                    temp = _PyEval_FrameClearAndPopGeneralWithResult(tstate, dying, temp);
                 }
                 else {
-                    next_instr = frame->return_pc;
-                    if (_PyFrame_SetReturnValue(frame, temp)) { next_instr = frame->return_pc; }
+                    assert(_PyValue_IsHome(temp));
+                    _PyIRStepResult ir_step_result = _PyEval_ReturnResumable(tstate, dying, temp);
+                    slots = _PyFrame_Slots(frame);
+                    next_instr = ir_step_result.next;
+                    if (ir_step_result.status < 0) { PROCESS_ERROR_AT(RAISE, 0, next_instr - 1); }
+                    LLTRACE_RESUME_FRAME();
+                    DISPATCH();
                 }
+                slots = _PyFrame_Slots(frame);
+                assert(_PyValue_IsHome(temp));
+                next_instr = frame->return_pc;
+                if (_PyFrame_SetReturnValue(frame, temp)) { next_instr = frame->return_pc; }
                 LLTRACE_RESUME_FRAME();
                 DISPATCH();
             }
@@ -23115,20 +23124,23 @@
                 DTRACE_FUNCTION_RETURN();
                 _Py_LeaveRecursiveCallPy(tstate);
                 _PyInterpreterFrame *dying = frame;
-                int generator_return = _PyFrame_IsGeneratorReturn(dying);
                 frame = tstate->current_frame = dying->previous;
-                temp = _PyEval_FrameClearAndPopWithResult(tstate, dying, temp);
-                slots = _PyFrame_Slots(frame);
-                assert(_PyValue_IsHome(temp));
-                if (generator_return) {
-                    _PyIRStepResult ir_step_result = _PyEval_CompleteGeneratorReturn(tstate, frame, temp);
-                    next_instr = ir_step_result.next;
-                    if (ir_step_result.status < 0) { PROCESS_ERROR_AT(RAISE, 0, next_instr - 1); }
+                if (dying->owner == FRAME_OWNED_BY_THREAD) {
+                    temp = _PyEval_FrameClearAndPopWithResult(tstate, dying, temp);
                 }
                 else {
-                    next_instr = frame->return_pc;
-                    if (_PyFrame_SetReturnValue(frame, temp)) { next_instr = frame->return_pc; }
+                    assert(_PyValue_IsHome(temp));
+                    _PyIRStepResult ir_step_result = _PyEval_ReturnResumable(tstate, dying, temp);
+                    slots = _PyFrame_Slots(frame);
+                    next_instr = ir_step_result.next;
+                    if (ir_step_result.status < 0) { PROCESS_ERROR_AT(RAISE, 0, next_instr - 1); }
+                    LLTRACE_RESUME_FRAME();
+                    DISPATCH();
                 }
+                slots = _PyFrame_Slots(frame);
+                assert(_PyValue_IsHome(temp));
+                next_instr = frame->return_pc;
+                if (_PyFrame_SetReturnValue(frame, temp)) { next_instr = frame->return_pc; }
                 LLTRACE_RESUME_FRAME();
                 DISPATCH();
             }
@@ -25694,7 +25706,7 @@
             frame->phase_state = 0;
             assert(frame->owner == FRAME_OWNED_BY_GENERATOR);
             frame->instr_ptr = next_instr;
-            PyGenObject *ir_yield_gen = _PyGen_GetGeneratorFromFrame(frame);
+            PyGenObject *ir_yield_gen = _PyGen_FromEmbeddedFrame(frame);
             assert(_PyValue_IsHome(outgoing));
             DTRACE_FUNCTION_RETURN();
             tstate->exc_info = ir_yield_gen->gi_exc_state.previous_item;
@@ -25754,7 +25766,7 @@
                 retval = taken;
                 assert(frame->owner != FRAME_OWNED_BY_INTERPRETER);
                 frame->instr_ptr++;
-                PyGenObject *gen = _PyGen_GetGeneratorFromFrame(frame);
+                PyGenObject *gen = _PyGen_FromEmbeddedFrame(frame);
                 assert(FRAME_SUSPENDED_YIELD_FROM == FRAME_SUSPENDED + 1);
                 assert(oparg == 0 || oparg == 1);
                 PyValue temp = retval;

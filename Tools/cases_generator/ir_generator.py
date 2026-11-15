@@ -3411,6 +3411,7 @@ class IREmitter(Emitter):
         self.observer_errors = set()
         self.observer_terminals = set()
         self.observer_calls = set()
+        self.deferred_generator_yield = False
         self._replacers["INSTRUCTION_SIZE"] = self.ir_instruction_size
         self._replacers["DISPATCH_SAME_OPARG"] = self.dispatch_same_oparg
         self._replacers["IR_DST"] = self.ir_dst
@@ -5034,6 +5035,15 @@ class IREmitter(Emitter):
                         ) -> tuple[bool, Token | None, Storage]:
         """A statement that kills an input, as DEAD(), a close or a steal,
         gives up its slot"""
+        if (inst is not None and uop is inst.parts[-1]
+                and _statement_text(stmt) == [
+                    "(", "(", "_PyThreadStateImpl", "*", ")", "tstate", ")",
+                    "->", "generator_return_kind", "=", "GENERATOR_YIELD", ";"]
+                and abrupt_suspend_contract(inst, self.format_of(inst))):
+            # The external recipient flush can call Python. Publish this
+            # checked suspension's result after that final callback boundary.
+            self.deferred_generator_yield = True
+            return True, None, storage
         if not any(token.text in {"IR_GUARD_SHAPE_READ", "IR_DUP_SHAPE_READ"}
                    for token in stmt.contents):
             storage.stack.shape_read_binding = None
@@ -7173,6 +7183,7 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
     emitter.normal_observer_edges = set()
     emitter.normal_completions = set()
     emitter.normal_completion_uncovered = False
+    emitter.deferred_generator_yield = False
     emitter.call_normal_drained = False
     emitter.call_kind = ""
     emitter.taken_outputs = set()
@@ -7387,6 +7398,8 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
                 not any(stack.read_fields.values())):
             emitter.error_checkpoint_sites[0] = ErrorCheckpoint(
                 0, 0, stack.home_node, tuple(stack.home_graph.nodes[:stack.home_node]))
+        if emitter.deferred_generator_yield:
+            out.emit("((_PyThreadStateImpl *)tstate)->generator_return_kind = GENERATOR_YIELD;\n")
         out.emit("DISPATCH();\n")
         emitter.error_finalized = True
     normal_edges = ({1} if fmt.jump_always else {0, 1}

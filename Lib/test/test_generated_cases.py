@@ -1270,6 +1270,57 @@ class TestIRCases(unittest.TestCase):
         guard_instruction = ir_generator.replace(instruction, parts=[guard])
         self.assertIsNone(ir_generator.analyze_error_effects(guard_instruction))
 
+    def test_yield_classification_follows_external_recipient_flush(self):
+        source = (Path(__file__).resolve().parents[2] /
+                  "Python" / "bytecodes.c").read_text()
+        Path(self.temp_input_filename).write_text(source)
+        analysis = analyzer.analyze_files([self.temp_input_filename])
+        formats = ir_generator.compute_formats(analysis)
+        classification = ("((_PyThreadStateImpl *)tstate)->generator_return_kind "
+                          "= GENERATOR_YIELD;")
+        for name in ("YIELD_VALUE", "INSTRUMENTED_YIELD_VALUE"):
+            instruction = analysis.instructions[name]
+            self.assertTrue(ir_generator.abrupt_suspend_contract(
+                instruction, formats[name]))
+            for record in (False, True):
+                with self.subTest(name=name, record=record):
+                    output = io.StringIO()
+                    out = CWriter(output, 0, False)
+                    emitter = ir_generator.IREmitter(out, analysis, formats)
+                    ir_generator.generate_handler(name, instruction, formats[name],
+                                                  emitter, out, record)
+                    handler = output.getvalue()
+                    self.assertTrue(emitter.deferred_generator_yield)
+                    self.assertEqual(handler.count(classification),
+                                     2 if name == "YIELD_VALUE" else 1)
+                    if record:
+                        self.assertFalse(ir_generator.boxes_into_record(handler))
+                    else:
+                        self.assertIn("_PyValueTemps *const value_temps = NULL;", handler)
+                    store = handler.rindex("IR_STORE_CANONICAL_RETURN(" if
+                                           name == "YIELD_VALUE" else "IR_STORE_RETURN(")
+                    self.assertLess(store, handler.rindex(classification))
+                    self.assertEqual(handler[handler.rindex(classification):].splitlines()[1].strip(),
+                                     "DISPATCH();")
+        # An unchecked change to the real suspension cannot acquire the
+        # terminal relocation or retained-yield authority from its marker.
+        changed = source.replace("FRAME_SUSPENDED + oparg);",
+                                 "FRAME_SUSPENDED);", 1)
+        self.assertNotEqual(changed, source)
+        Path(self.temp_input_filename).write_text(changed)
+        mutated = analyzer.analyze_files([self.temp_input_filename])
+        mutated_formats = ir_generator.compute_formats(mutated)
+        instruction = mutated.instructions["YIELD_VALUE"]
+        self.assertFalse(ir_generator.abrupt_suspend_contract(
+            instruction, mutated_formats["YIELD_VALUE"]))
+        output = io.StringIO()
+        out = CWriter(output, 0, False)
+        emitter = ir_generator.IREmitter(out, mutated, mutated_formats)
+        ir_generator.generate_handler("YIELD_VALUE", instruction,
+                                      mutated_formats["YIELD_VALUE"], emitter, out, False)
+        self.assertFalse(emitter.deferred_generator_yield)
+        self.assertNotIn("_PyGen_TryYieldDelegation(", output.getvalue())
+
     def test_suspension_effect_requires_a_state_write(self):
         source = (Path(__file__).resolve().parents[2] /
                   "Python" / "bytecodes.c").read_text()

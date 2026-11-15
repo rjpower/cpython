@@ -47,17 +47,19 @@ class RetainedDelegationTests(unittest.TestCase):
         for _ in range(_testinternalcapi.SPECIALIZATION_THRESHOLD + 10):
             self.assertEqual(list(consume(empty(), None)), [])
 
-        root = chain(leaf(), 8)
-        self.assertEqual(next(root), "ready")
-
         class Payload:
             def __del__(self):
                 events.append(next(root))
                 root.close()
 
-        self.assertEqual(list(consume(root, Payload())), ["first"])
-        self.assertEqual(events, ["second", "closed"])
-        self.assertEqual(inspect.getgeneratorstate(root), "GEN_CLOSED")
+        for depth in (1, 8):
+            with self.subTest(depth=depth):
+                events = []
+                root = chain(leaf(), depth)
+                self.assertEqual(next(root), "ready")
+                self.assertEqual(list(consume(root, Payload())), ["first"])
+                self.assertEqual(events, ["second", "closed"])
+                self.assertEqual(inspect.getgeneratorstate(root), "GEN_CLOSED")
 
     @unittest.skipUnless(support.Py_DEBUG, "debug globals lookup")
     def test_general_globals_lookup_can_inspect_members(self):

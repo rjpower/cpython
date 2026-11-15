@@ -26,6 +26,7 @@ from cwriter import CWriter
 from ir_generator import (
     BINARY_OP_FAMILY,
     EXECUTION_VARIANTS,
+    ROLE_PENDING, ROLE_ATTRIBUTES, role_pending, role_pending_for,
     canonical_handler,
     call_role_variant,
     call_role_variants,
@@ -91,26 +92,31 @@ def handler_facts(analysis: Analysis, formats: dict[str, IRFormat]
         call_role = call_role_variant(name)
         if call_role is not None:
             base = call_role[1]
+        if name in ROLE_PENDING:
+            base = ROLE_PENDING[name]
+        elif name in EXECUTION_VARIANTS:
+            ordinary = analysis.instructions[EXECUTION_VARIANTS[name].base]
+            base = ordinary.family.name if ordinary.family else ordinary.name
         bases[name] = base
         parts = ["_PyIR_H_METADATA"]
         if name in dispatch:
             parts.append("_PyIR_H_DISPATCH")
             if inst is not None and not inst.properties.no_save_ip:
                 parts.append("_PyIR_H_SAVES_IP")
-        if inst is not None and inst.family:
+        if inst is not None and inst.family or name in ROLE_PENDING:
             parts.append("_PyIR_H_SPECIALIZED")
         if name.startswith("INSTRUMENTED_"):
             parts.append("_PyIR_H_INSTRUMENTED")
         if name in binary:
             parts.append("_PyIR_H_BINARY_OP")
-        if name in analysis.ir_only or name in EXECUTION_VARIANTS or call_role is not None:
+        if name in analysis.ir_only or name in EXECUTION_VARIANTS or name in ROLE_PENDING or call_role is not None:
             parts.append("_PyIR_H_IR_ONLY")
         if name.endswith("_NOFB"):
             parts.append("_PyIR_H_NOFB")
         if name in analysis.pseudos:
             parts.append("_PyIR_H_PSEUDO")
         if name in dispatch and (inst is None or not inst.family) \
-                and not name.startswith("INSTRUMENTED_"):
+                and not name.startswith("INSTRUMENTED_") and name not in EXECUTION_VARIANTS and name not in ROLE_PENDING:
             parts.append("_PyIR_H_PRISTINE")
             fmt = formats[name]
             if (fmt.fb != "_PyIR_LOC_NONE" and inst is not None
@@ -185,6 +191,38 @@ def format_initializer(fmt: IRFormat, shadow: str,
         f".shadow = {shadow}, "
         f".twin = {contract.twin or 0}, .events = {events_init} }}"
     )
+
+
+def generate_role_selectors(out: CWriter, analysis: Analysis) -> None:
+    """A role certificate is carried by its executing handler, never a new cache."""
+    ids = handler_ids(analysis)
+    pending = role_pending(analysis)
+    out.emit("static inline int _PyIR_RoleNominate(int handler, int consumed) {\n")
+    for name, base in pending.items():
+        condition = "consumed" if name == "LOAD_ATTR_CONSUMED_PENDING" else "!consumed"
+        out.emit(f"if (handler == {base} && {condition}) return {name};\n")
+    out.emit("return 0;\n")
+    out.emit("}\n")
+    out.emit("static inline int _PyIR_RoleOrdinary(int handler) {\n")
+    out.emit("switch (handler) {\n")
+    for name, base in {**pending, **{name: variant.base for name, variant in
+            ROLE_ATTRIBUTES.items() if name in ids}}.items():
+        out.emit(f"case {name}: return {base};\n")
+    out.emit("default: return handler;\n")
+    out.emit("}\n")
+    out.emit("}\n")
+    out.emit("static inline int _PyIR_RoleSelect(int previous, int handler) {\n")
+    for name, base in pending.items():
+        members = {key: variant.base for key, variant in ROLE_ATTRIBUTES.items()
+                   if key in ids and role_pending_for(key) == name}
+        condition = " || ".join(f"previous == {key}" for key in (name, *members))
+        out.emit(f"if ({condition}) {{\n")
+        out.emit(f"if (handler == {base}) return {name};\n")
+        for key, ordinary in members.items():
+            out.emit(f"if (handler == {ordinary}) return {key};\n")
+        out.emit("}\n")
+    out.emit("return _PyIR_RoleOrdinary(handler);\n")
+    out.emit("}\n\n")
 
 
 def generate_ir_metadata(
@@ -296,6 +334,8 @@ def generate_ir_metadata(
                     out.emit(f"[{base}] = {name},\n")
             out.emit("},\n")
         out.emit("};\n#endif\n\n")
+
+        generate_role_selectors(out, analysis)
 
         layouts = sorted({(fmt.group, fmt.fb_layout) for fmt in formats.values()
                           if fmt.fb_layout is not None})

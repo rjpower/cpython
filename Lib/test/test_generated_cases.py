@@ -3426,17 +3426,31 @@ class TestIRCases(unittest.TestCase):
         instructions = ir_generator.all_instructions(analysis)
         extra = self.analyze("\ninst(OP, (--)) { opaque(frame); }\n")
         statement = extra.instructions["OP"].parts[0].body.body[0]
-        for name in ("SEND", "YIELD_DELEGATED", "RESUME", "JUMP_BACKWARD_NO_INTERRUPT"):
+        for name in ("SEND", "RESUME", "JUMP_BACKWARD_NO_INTERRUPT"):
             with self.subTest(name=name):
                 part = next(part for part in reversed(instructions[name].parts)
                             if isinstance(part, analyzer.Uop))
                 original = part.body.body
                 part.body.body = original + [statement]
                 try:
-                    with self.assertRaisesRegex(SyntaxError, "delegated"):
-                        ir_generator.delegated_resume_contract(analysis)
+                    self.assertFalse(ir_generator.delegated_resume_contract(analysis))
+                    self.assertNotIn("RESUME_DELEGATED",
+                                     ir_generator.compute_formats(analysis))
+                    self.assertNotIn("RESUME_DELEGATED",
+                                     ir_generator.execution_variants(analysis))
                 finally:
                     part.body.body = original
+        # The delegated metadata cursor has its own mandatory source contract;
+        # violating that contract still rejects analysis, independently of this
+        # optional execution refinement.
+        part = instructions["YIELD_DELEGATED"].parts[-1]
+        original = part.body.body
+        part.body.body = original + [statement]
+        try:
+            with self.assertRaisesRegex(SyntaxError, "unchanged unread delegated cursor"):
+                ir_generator.compute_formats(analysis)
+        finally:
+            part.body.body = original
 
     def test_delegated_resume_refinement_keeps_semantic_maps_and_fallback(self):
         source = Path(__file__).resolve().parents[2] / "Python" / "bytecodes.c"

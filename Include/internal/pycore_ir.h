@@ -366,6 +366,12 @@ enum {
     _PyIR_OBSERVER_COMPLETION,
 };
 
+/* Source-checked bounded execution and retained-owner capabilities. */
+#define _PyIR_NATIVE_VALUE_CALL 1u
+#define _PyIR_NATIVE_APPEND 2u
+#define _PyIR_NATIVE_FRESH_LIST 4u
+#define _PyIR_NATIVE_FOR_PREFIX 8u
+
 typedef struct _PyIRFormat {
     uint16_t flags;         // _PyIR_VALID, ...: the format
     uint16_t effects;       // _PyIR_RAISES, ...: the handler
@@ -489,12 +495,6 @@ typedef struct {
     uint32_t nnative;
     uint32_t sites[];
 } _PyIRCodePlan;
-
-/* Conditional specialized execution, not a normal proof for generic CALL. */
-#define _PyIR_NATIVE_VALUE_CALL 1u
-#define _PyIR_NATIVE_APPEND 2u
-#define _PyIR_NATIVE_FRESH_LIST 4u
-#define _PyIR_NATIVE_FOR_PREFIX 8u
 
 typedef struct {
     uint32_t call;

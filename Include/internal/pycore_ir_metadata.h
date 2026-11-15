@@ -1008,6 +1008,26 @@ static inline int _PyIR_AwaitSelect(int previous, int handler) {
     return _PyIR_AwaitOrdinary(handler);
 }
 
+/* Both sides must preserve the checked SEND continuation. */
+static inline int _PyIR_AwaitContinuationRewrite(int previous, int handler) {
+    switch (previous) {
+        case SEND:
+        case SEND_ASYNC_GEN:
+        case SEND_GEN:
+        case SEND_VIRTUAL:
+        break;
+        default: return 0;
+    }
+    switch (handler) {
+        case SEND:
+        case SEND_ASYNC_GEN:
+        case SEND_GEN:
+        case SEND_VIRTUAL:
+        return 1;
+        default: return 0;
+    }
+}
+
 /* The feedback entry of each family, which its handlers name */
 typedef _PyFbBinary _PyFb_BINARY_OP;
 typedef _PyFbCall _PyFb_CALL;

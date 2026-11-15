@@ -4,18 +4,16 @@ Reads the instruction definitions from Python/bytecodes.c and writes
 
 - Python/generated_ir_cases.c.h, one handler per instruction, #included in
   ceval.c;
-- Python/ir_targets.h, the prototypes of the handlers and labels and the
-  table of handlers, indexed by handler.
+- Python/ir_targets.h, the function-local target table, indexed by handler.
 
 Design note pyjit/design/register-ir.md describes the IR, and
 Include/internal/pycore_ir.h the word layout. In short, an instruction is one
 64-bit word: a 16-bit handler index and four 12-bit fields A, B, C and D, of
 which C and D also form a 24-bit field CD. A field names a frame slot, the
 feedback entry (its index in the block's feedback vector) or the oparg.
-Each handler and label is a C function, which dispatches to the next by a
-guaranteed tail call (Python/ceval_macros.h).  Handlers read the fields they
-use with IR_A(ir_word) and so on, from ir_word, the word that dispatch loads
-and passes on.
+Each handler and label is a lexical block in run_handlers, reached by a
+computed goto (Python/ceval_macros.h). Handlers read fields with IR_A(ir_word)
+and so on from the word that dispatch loads into the engine's current state.
 
 The format of each instruction follows from its stack effect:
 
@@ -67,7 +65,7 @@ Invariants:
   canonical slot only where code that reads the stack may run.
 - Instruction macros of the DSL (generators_common.STACK_INSTRUCTION_MACROS)
   expand to the IR forms of IR_INSTRUCTION_MACROS.
-- A specialisation deoptimises by a tail call to its family head, which
+- A specialisation deoptimises by a jump to its family head, which
   runs the word again (JUMP_TO_PREDICTED, Python/ceval_macros.h).
 """
 
@@ -8995,11 +8993,12 @@ def generate_ir(filenames: list[str], analysis: Analysis, outfile: TextIO,
     out = CWriter(outfile, 2, lines)
     emitter = IREmitter(out, analysis, formats)
     generate_ir_labels(analysis, emitter)
+    out.emit("TARGET(UNKNOWN_OPCODE) {\n")
+    out.emit("_PyValueTemps *const value_temps = NULL;\n")
+    out.emit("int opcode = IR_HANDLER(*next_instr);\n")
+    out.emit(UNKNOWN_OPCODE_HANDLER)
+    out.emit("}\n")
     outfile.write(f"{LABEL_END_MARKER}\n")
-
-
-def function_proto(name: str, prefix: str = "_TAIL_CALL_") -> str:
-    return f"static PyValue Py_PRESERVE_NONE_CC {prefix}{name}(TAIL_CALL_PARAMS)"
 
 
 def num_handlers(analysis: Analysis) -> int:
@@ -9009,31 +9008,16 @@ def num_handlers(analysis: Analysis) -> int:
 
 def generate_ir_targets(filenames: list[str], analysis: Analysis,
                         outfile: TextIO) -> None:
-    "The prototypes of the handlers and labels, and the dispatch table"
+    "The label-address table inside run_handlers"
     ids = handler_ids(analysis)
     n = num_handlers(analysis)
     write_header(__file__, filenames, outfile)
     out = CWriter(outfile, 0, False)
-    out.emit(f"static py_tail_call_funcptr instruction_funcptr_handler_table[{n}];\n")
-    out.emit("\n")
-    for name in analysis.labels:
-        out.emit(f"{function_proto(name)};\n")
-    out.emit("\n")
-    for name in sorted(ids):
-        out.emit(f"{function_proto(name)};\n")
-    out.emit("\n")
-    out.emit(function_proto("UNKNOWN_OPCODE"))
-    out.emit(" {\n")
-    out.emit("_PyValueTemps *const value_temps = NULL;\n")
-    out.emit("int opcode = IR_HANDLER(*next_instr);\n")
-    out.emit(UNKNOWN_OPCODE_HANDLER)
-    out.emit("}\n")
-    out.emit("\n")
     by_index = {i: name for name, i in ids.items()}
-    out.emit(f"static py_tail_call_funcptr instruction_funcptr_handler_table[{n}] = {{\n")
+    out.emit(f"static void *const instruction_targets[{n}] = {{\n")
     for i in range(n):
         name = by_index.get(i, "UNKNOWN_OPCODE")
-        out.emit(f"[{i}] = _TAIL_CALL_{name},\n")
+        out.emit(f"[{i}] = &&TARGET_{name},\n")
     out.emit("};\n")
 
 

@@ -41,76 +41,28 @@
 #define INSTRUCTION_STATS(op) ((void)0)
 #endif
 
-/* The interpreter is a set of handlers, one C function per handler index
- * and per label, which dispatch to the next by a guaranteed tail call
- * (musttail) through instruction_funcptr_handler_table.  They pass the
- * interpreter's state in registers (pyjit/design/proposals/
- * register-ir-v2-a3.md, section 2):
+/* The handlers and global labels share run_handlers. Dispatch preserves
+ * its state and enters a fresh lexical handler scope:
  *
- *   frame       the executing frame, tstate->current_frame; a handler that
- *               switches frames assigns it before it dispatches;
+ *   frame       the executing frame, tstate->current_frame;
  *   slots       its slots, _PyFrame_Slots(frame);
  *   tstate      the thread state;
  *   next_instr  the word to run next;
- *   ir_word     the word of the instruction, which dispatch loads and from
- *               which the handler decodes its fields, IR_A(ir_word) and so
- *               on (Include/internal/pycore_ir.h);
+ *   ir_word     the word whose fields the current handler decodes;
  *   lastopcode  under Py_STATS, the previous handler, for pair counts.
  *
- * A handler that runs another on the same word, as INSTRUMENTED_LINE does
- * and a specialisation that deoptimises to its family head, passes ir_word
- * on, so the other handler finds the same fields. */
-#ifdef Py_STATS
-#   define TAIL_CALL_PARAMS _PyInterpreterFrame *frame, PyValue *slots, \
-        PyThreadState *tstate, _PyInstr *next_instr, _PyIRWord ir_word, \
-        int lastopcode
-#   define TAIL_CALL_ARGS frame, slots, tstate, next_instr, ir_word, lastopcode
-#   define TAIL_CALL_ARGS_AT(INSTR) \
-        frame, slots, tstate, (INSTR), ir_word, lastopcode
-#else
-#   define TAIL_CALL_PARAMS _PyInterpreterFrame *frame, PyValue *slots, \
-        PyThreadState *tstate, _PyInstr *next_instr, _PyIRWord ir_word
-#   define TAIL_CALL_ARGS frame, slots, tstate, next_instr, ir_word
-#   define TAIL_CALL_ARGS_AT(INSTR) frame, slots, tstate, (INSTR), ir_word
+ * Same-word redispatch preserves ir_word, so the next handler sees the
+ * existing operands even when specialization changed the handler index. */
+#if !HAVE_COMPUTED_GOTOS
+#   error "The interpreter needs computed-goto support."
 #endif
 
-/* The calling convention of the handlers.  Only the attribute differs
- * between the arms, which configure records as PY_TAIL_CALL_CC
- * (preserve_none, no_callee_saved_registers or none).  MSVC comes first,
- * because _Py__has_attribute is 0 there; it is untested.  preserve_none
- * (Clang, and GCC once it ships it) keeps the state in registers that
- * survive C calls; GCC's no_callee_saved_registers keeps it in the argument
- * registers.  The last arm is plain musttail, which configure accepts and
- * the measurement harness refuses. */
-#if defined(_MSC_VER) && !defined(__clang__)
-#   if _MSC_VER < 1950
-#       error "You need at least VS 2026 / PlatformToolset v145 for tail calling."
-#   endif
-#   define Py_MUSTTAIL [[msvc::musttail]]
-#   define Py_PRESERVE_NONE_CC __preserve_none
-#else
-#   if !_Py__has_attribute(musttail)
-#       error "The interpreter needs a C compiler with the musttail attribute."
-#   endif
-#   define Py_MUSTTAIL __attribute__((musttail))
-#   if _Py__has_attribute(preserve_none)
-#       define Py_PRESERVE_NONE_CC __attribute__((preserve_none))
-#   elif _Py__has_attribute(no_callee_saved_registers)
-#       define Py_PRESERVE_NONE_CC __attribute__((no_callee_saved_registers))
-#   else
-#       define Py_PRESERVE_NONE_CC
-#   endif
-#endif
-/* A handler returns the value of the frame that INTERPRETER_EXIT leaves, or
- * PyValue_NULL with an exception set. */
-typedef PyValue (Py_PRESERVE_NONE_CC *py_tail_call_funcptr)(TAIL_CALL_PARAMS);
-
-#define TARGET(op) Py_NO_INLINE PyValue Py_PRESERVE_NONE_CC _TAIL_CALL_##op(TAIL_CALL_PARAMS)
+#define TARGET(op) TARGET_##op:
 #define LABEL(name) TARGET(name)
 
 #define DISPATCH_GOTO() \
     do { \
-        Py_MUSTTAIL return (instruction_funcptr_handler_table[opcode])(TAIL_CALL_ARGS); \
+        goto *instruction_targets[opcode]; \
     } while (0)
 /* Error processing must receive the current handler's native bridge owners.
  * Global labels have no value record, so finish the reached scope here. */
@@ -140,14 +92,15 @@ typedef PyValue (Py_PRESERVE_NONE_CC *py_tail_call_funcptr)(TAIL_CALL_PARAMS);
                 PROCESS_ERROR_AT(RAISE, 0, next_instr - 1); \
             } \
         } \
-        Py_MUSTTAIL return (_TAIL_CALL_##name)(TAIL_CALL_ARGS); \
+        goto TARGET_##name; \
     } while (0)
 /* A specialisation deoptimises to its family head, which runs the word
  * again from its start. */
 #define JUMP_TO_PREDICTED(name) \
     do { \
         assert(value_temps == NULL || value_temps->count == 0); \
-        Py_MUSTTAIL return (_TAIL_CALL_##name)(TAIL_CALL_ARGS_AT(this_instr)); \
+        next_instr = this_instr; \
+        goto TARGET_##name; \
     } while (0)
 
 /* The activation of the evaluation loop that runs the handler
@@ -162,10 +115,8 @@ typedef PyValue (Py_PRESERVE_NONE_CC *py_tail_call_funcptr)(TAIL_CALL_PARAMS);
      (_PyFrame_GetCode(frame)->_co_exec != NULL && \
       (frame)->ir_words == _PyFrame_GetCode(frame)->_co_exec->words))
 
-/* PRE_DISPATCH_GOTO() checks the handlers' state and does lltrace if
- * enabled, in a debug build.  Normally a no-op.  frame is a parameter of
- * the handlers, so the first check fails if a handler switches frames
- * without passing the new one on. */
+/* PRE_DISPATCH_GOTO() checks the current state and does lltrace in a
+ * debug build. A frame switch must update both frame and current_frame. */
 #ifdef Py_DEBUG
 #define PRE_DISPATCH_GOTO() \
     assert(frame == tstate->current_frame); \

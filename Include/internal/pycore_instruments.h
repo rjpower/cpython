@@ -31,6 +31,8 @@ PyObject *_PyMonitoring_RegisterCallback(int tool_id, int event_id, PyObject *ob
 
 int _PyMonitoring_SetEvents(int tool_id, _PyMonitoringEventSet events);
 int _PyMonitoring_SetLocalEvents(PyCodeObject *code, int tool_id, _PyMonitoringEventSet events);
+int _PyMonitoring_SetLocalEventsWithHeadLock(
+    PyCodeObject *code, int tool_id, _PyMonitoringEventSet events);
 int _PyMonitoring_GetLocalEvents(PyCodeObject *code, int tool_id, _PyMonitoringEventSet *events);
 
 

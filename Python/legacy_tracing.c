@@ -147,7 +147,7 @@ sys_profile_call_or_return(
 }
 
 static int
-set_opcode_trace_world_stopped(PyCodeObject *code, bool enable)
+set_opcode_trace_world_stopped(PyCodeObject *code, bool enable, bool head_locked)
 {
     _PyMonitoringEventSet events = 0;
     if (_PyMonitoring_GetLocalEvents(code, PY_MONITORING_SYS_TRACE_ID, &events) < 0) {
@@ -164,6 +164,10 @@ set_opcode_trace_world_stopped(PyCodeObject *code, bool enable)
             return 0;
         }
         events &= (~(1 << PY_MONITORING_EVENT_INSTRUCTION));
+    }
+    if (head_locked) {
+        return _PyMonitoring_SetLocalEventsWithHeadLock(
+            code, PY_MONITORING_SYS_TRACE_ID, events);
     }
     return _PyMonitoring_SetLocalEvents(code, PY_MONITORING_SYS_TRACE_ID, events);
 }
@@ -189,7 +193,7 @@ _PyEval_SetOpcodeTrace(PyFrameObject *frame, bool enable)
 
     PyInterpreterState *interp = _PyInterpreterState_GET();
     _PyEval_StopTheWorld(interp);
-    int res = set_opcode_trace_world_stopped(code, enable);
+    int res = set_opcode_trace_world_stopped(code, enable, false);
     _PyEval_StartTheWorld(interp);
     return res;
 }
@@ -825,7 +829,7 @@ set_monitoring_trace_events(PyInterpreterState *interp)
 
 // Enable opcode tracing for the thread's current frame if needed.
 static int
-maybe_set_opcode_trace(PyThreadState *tstate)
+maybe_set_opcode_trace(PyThreadState *tstate, bool head_locked)
 {
     _PyInterpreterFrame *iframe = tstate->current_frame;
     if (iframe == NULL) {
@@ -835,7 +839,7 @@ maybe_set_opcode_trace(PyThreadState *tstate)
     if (frame == NULL || !frame->f_trace_opcodes) {
         return 0;
     }
-    return set_opcode_trace_world_stopped(_PyFrame_GetCode(iframe), true);
+    return set_opcode_trace_world_stopped(_PyFrame_GetCode(iframe), true, head_locked);
 }
 
 int
@@ -868,7 +872,7 @@ _PyEval_SetTraceValue(PyThreadState *tstate, _Py_valuetracefunc vfunc,
         goto done;
     }
     if (interp->sys_tracing_threads) {
-        err = maybe_set_opcode_trace(tstate);
+        err = maybe_set_opcode_trace(tstate, false);
     }
 done:
     _PyEval_StartTheWorld(interp);
@@ -914,7 +918,7 @@ _PyEval_SetTraceValueAllThreads(PyInterpreterState *interp,
     }
     if (interp->sys_tracing_threads) {
         _Py_FOR_EACH_TSTATE_UNLOCKED(interp, tstate) {
-            int err = maybe_set_opcode_trace(tstate);
+            int err = maybe_set_opcode_trace(tstate, true);
             if (err != 0) {
                 HEAD_UNLOCK(&_PyRuntime);
                 _PyEval_StartTheWorld(interp);

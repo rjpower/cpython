@@ -25674,3 +25674,401 @@
             }}
 
 /* END LABELS */
+
+/* Finite ordinary-C domain; all inter-operation owners are homed. */
+typedef struct { uintptr_t word_index; uintptr_t exit_kind; } CompactExit;
+enum { COMPACT_DISPATCH_CURRENT, COMPACT_APPEND_ERROR };
+static_assert(sizeof(CompactExit) == 2 * sizeof(uintptr_t), "two-word domain exit");
+#if !defined(Py_STATS) && !defined(Py_GIL_DISABLED) && !defined(__EMSCRIPTEN__)
+static inline int compact_empty_poll(PyThreadState *tstate) {
+    return periodics_pending(tstate) != 0;
+}
+static Py_NO_INLINE CompactExit compact_domain_run(PyThreadState *tstate, _PyInterpreterFrame *frame, uintptr_t word_index) {
+    PyValue *slots = _PyFrame_Slots(frame);
+    _PyInstr *next_instr = frame->ir_words + word_index;
+    compact_dispatch:;
+    assert(frame == tstate->current_frame);
+    assert(IR_EXECUTING_COPY_OK(frame));
+    _PyIRWord ir_word = *next_instr;
+    switch (IR_HANDLER(ir_word)) {
+
+        case COMPACT_FOR_LIST_LOCAL: {
+            int opcode = FOR_ITER_LIST;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            int oparg = IR_DS(ir_word);
+            (void)oparg;
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            PyValue iter;
+            PyValue null_or_index;
+            PyValue next;
+            if (_PyValue_MayDealloc(IR_SLOT(IR_A(ir_word)))) {
+                return (CompactExit){(uintptr_t)(this_instr - frame->ir_words), COMPACT_DISPATCH_CURRENT};
+            }
+            // _ITER_CHECK_LIST
+            {
+                null_or_index = window[1];
+                iter = window[0];
+                assert(PyValue_IsObject(iter));
+                PyObject *iter_o = PyValue_AsKnownObjectBorrow(iter);
+                if (Py_TYPE(iter_o) != &PyList_Type) {
+                    return (CompactExit){(uintptr_t)(this_instr - frame->ir_words), COMPACT_DISPATCH_CURRENT};
+                }
+                assert(PyValue_IsTaggedIndex(null_or_index));
+                #ifdef Py_GIL_DISABLED
+                if (!_Py_IsOwnedByCurrentThread(iter_o) && !_PyObject_GC_IS_SHARED(iter_o)) {
+                    return (CompactExit){(uintptr_t)(this_instr - frame->ir_words), COMPACT_DISPATCH_CURRENT};
+                }
+                #endif
+            }
+            // _ITER_JUMP_LIST
+            {
+                #ifdef Py_GIL_DISABLED
+
+                #else
+                PyObject *list_o = PyValue_AsKnownObjectBorrow(iter);
+                assert(Py_TYPE(list_o) == &PyList_Type);
+                STAT_INC(FOR_ITER, hit);
+                if ((size_t)PyValue_UntagIndex(null_or_index) >= (size_t)PyList_GET_SIZE(list_o)) {
+                    null_or_index = PyValue_TagIndex(-1);
+                    PyValue completed = PyValue_None;
+                    frame->phase_state = 0;
+                    return (CompactExit){(uintptr_t)(this_instr - frame->ir_words), COMPACT_DISPATCH_CURRENT};
+                }
+                #endif
+            }
+            // _ITER_NEXT_LIST
+            {
+                PyObject *list_o = PyValue_AsKnownObjectBorrow(iter);
+                assert(PyList_CheckExact(list_o));
+                next = PyValue_XDUP(PyList_GET_VALUE(list_o, PyValue_UntagIndex(null_or_index)));
+                null_or_index = PyValue_IncrementTaggedIndexNoOverflow(null_or_index);
+            }
+            IR_PUBLISH_TEMP(window[1], null_or_index);
+            window[2] = PyValue_NULL;
+            {
+                PyValue ir_old = IR_SLOT(IR_A(ir_word));
+                _PyFrame_ReplaceKnownHome(frame, &IR_SLOT(IR_A(ir_word)), PyValue_Borrow(ir_old), next);
+                _PyValue_CheckHome(IR_SLOT(IR_A(ir_word)));
+                PyValue_XCLOSE(ir_old);
+            }
+            assert(PyValue_IsNull(ir_displaced));
+            goto compact_dispatch;
+        }
+
+        case COMPACT_FOR_LIST_WINDOW: {
+            int opcode = FOR_ITER_LIST;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            int oparg = IR_DS(ir_word);
+            (void)oparg;
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            PyValue iter;
+            PyValue null_or_index;
+            PyValue next;
+            // _ITER_CHECK_LIST
+            {
+                null_or_index = window[1];
+                iter = window[0];
+                assert(PyValue_IsObject(iter));
+                PyObject *iter_o = PyValue_AsKnownObjectBorrow(iter);
+                if (Py_TYPE(iter_o) != &PyList_Type) {
+                    return (CompactExit){(uintptr_t)(this_instr - frame->ir_words), COMPACT_DISPATCH_CURRENT};
+                }
+                assert(PyValue_IsTaggedIndex(null_or_index));
+                #ifdef Py_GIL_DISABLED
+                if (!_Py_IsOwnedByCurrentThread(iter_o) && !_PyObject_GC_IS_SHARED(iter_o)) {
+                    return (CompactExit){(uintptr_t)(this_instr - frame->ir_words), COMPACT_DISPATCH_CURRENT};
+                }
+                #endif
+            }
+            // _ITER_JUMP_LIST
+            {
+                #ifdef Py_GIL_DISABLED
+
+                #else
+                PyObject *list_o = PyValue_AsKnownObjectBorrow(iter);
+                assert(Py_TYPE(list_o) == &PyList_Type);
+                STAT_INC(FOR_ITER, hit);
+                if ((size_t)PyValue_UntagIndex(null_or_index) >= (size_t)PyList_GET_SIZE(list_o)) {
+                    null_or_index = PyValue_TagIndex(-1);
+                    PyValue completed = PyValue_None;
+                    frame->phase_state = 0;
+                    return (CompactExit){(uintptr_t)(this_instr - frame->ir_words), COMPACT_DISPATCH_CURRENT};
+                }
+                #endif
+            }
+            // _ITER_NEXT_LIST
+            {
+                PyObject *list_o = PyValue_AsKnownObjectBorrow(iter);
+                assert(PyList_CheckExact(list_o));
+                next = PyValue_XDUP(PyList_GET_VALUE(list_o, PyValue_UntagIndex(null_or_index)));
+                null_or_index = PyValue_IncrementTaggedIndexNoOverflow(null_or_index);
+            }
+            IR_PUBLISH_TEMP(window[1], null_or_index);
+            IR_PUBLISH_CANONICAL_TEMP(window[2], next);
+            assert(PyValue_IsNull(ir_displaced));
+            goto compact_dispatch;
+        }
+
+        case COMPACT_METHOD_NO_DICT: {
+            int opcode = LOAD_ATTR_METHOD_NO_DICT;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            _PyFb_LOAD_ATTR *fb = (_PyFb_LOAD_ATTR *)IR_FB(IR_C(ir_word));
+            int oparg = (int)IR_D(ir_word);
+            (void)oparg;
+            assert(!IR_IS_LOCAL(IR_A(ir_word)) && IR_A(ir_word) != IR_NO_DST);
+            PyValueBorrow owner;
+            PyValue attr;
+            PyValue self;
+            PyValue ir_own_B = PyValue_NULL;
+            (void)ir_own_B;
+            // _GUARD_TYPE_VERSION
+            {
+                owner = IR_VIEW(IR_B(ir_word));
+                uint32_t type_version = fb->type_version;
+                if (Py_UNLIKELY(!PyValue_IsPointerSpace(owner))) {
+                    return (CompactExit){(uintptr_t)(this_instr - frame->ir_words), COMPACT_DISPATCH_CURRENT};
+                }
+                PyTypeObject *tp = Py_TYPE(PyValue_AsKnownObjectBorrow(owner));
+                assert(type_version != 0);
+                if (FT_ATOMIC_LOAD_UINT_RELAXED(tp->tp_version_tag) != type_version) {
+                    return (CompactExit){(uintptr_t)(this_instr - frame->ir_words), COMPACT_DISPATCH_CURRENT};
+                }
+            }
+            // _LOAD_ATTR_METHOD_NO_DICT
+            {
+                _PyValueGuarded class_value = fb->class_value;
+                assert(oparg & 1);
+                assert(Py_TYPE(PyValue_AsKnownObjectBorrow(owner))->tp_dictoffset == 0);
+                STAT_INC(LOAD_ATTR, hit);
+                assert(PyValue_IsObject(_PyValueGuarded_Load(class_value)));
+                assert(_PyType_HasFeature(
+                                      Py_TYPE(PyValue_AsKnownObjectBorrow(_PyValueGuarded_Load(class_value))),
+                                      Py_TPFLAGS_METHOD_DESCRIPTOR));
+                attr = PyValue_DUP(_PyValueGuarded_Load(class_value));
+                ir_own_B = PyValue_NULL;
+                self = IR_TAKE(owner, ir_own_B);
+            }
+            IR_PUBLISH_CANONICAL_TEMP(IR_SLOT(IR_A(ir_word)), attr);
+            IR_PUBLISH_CANONICAL_TEMP(IR_SLOT(IR_A(ir_word) + 1), self);
+            assert(PyValue_IsNull(ir_displaced));
+            goto compact_dispatch;
+        }
+
+        case COMPACT_METHOD_WITH_VALUES: {
+            int opcode = LOAD_ATTR_METHOD_WITH_VALUES;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            _PyFb_LOAD_ATTR *fb = (_PyFb_LOAD_ATTR *)IR_FB(IR_C(ir_word));
+            int oparg = (int)IR_D(ir_word);
+            (void)oparg;
+            assert(!IR_IS_LOCAL(IR_A(ir_word)) && IR_A(ir_word) != IR_NO_DST);
+            PyValueBorrow owner;
+            PyValue attr;
+            PyValue self;
+            PyValue ir_own_B = PyValue_NULL;
+            (void)ir_own_B;
+            // _GUARD_TYPE_VERSION
+            {
+                owner = IR_VIEW(IR_B(ir_word));
+                uint32_t type_version = fb->type_version;
+                if (Py_UNLIKELY(!PyValue_IsPointerSpace(owner))) {
+                    return (CompactExit){(uintptr_t)(this_instr - frame->ir_words), COMPACT_DISPATCH_CURRENT};
+                }
+                PyTypeObject *tp = Py_TYPE(PyValue_AsKnownObjectBorrow(owner));
+                assert(type_version != 0);
+                if (FT_ATOMIC_LOAD_UINT_RELAXED(tp->tp_version_tag) != type_version) {
+                    return (CompactExit){(uintptr_t)(this_instr - frame->ir_words), COMPACT_DISPATCH_CURRENT};
+                }
+            }
+            // _CHECK_MANAGED_OBJECT_HAS_VALUES
+            {
+                PyObject *owner_o = PyValue_AsKnownObjectBorrow(owner);
+                assert(Py_TYPE(owner_o)->tp_dictoffset < 0);
+                assert(Py_TYPE(owner_o)->tp_flags & Py_TPFLAGS_INLINE_VALUES);
+                if (!FT_ATOMIC_LOAD_UINT8(_PyObject_InlineValues(owner_o)->valid)) {
+                    return (CompactExit){(uintptr_t)(this_instr - frame->ir_words), COMPACT_DISPATCH_CURRENT};
+                }
+            }
+            // _LOAD_ATTR_METHOD_WITH_VALUES
+            {
+                _PyValueGuarded class_value = fb->class_value;
+                assert(oparg & 1);
+                STAT_INC(LOAD_ATTR, hit);
+                assert(PyValue_IsObject(_PyValueGuarded_Load(class_value)));
+                assert(_PyType_HasFeature(
+                                      Py_TYPE(PyValue_AsKnownObjectBorrow(_PyValueGuarded_Load(class_value))),
+                                      Py_TPFLAGS_METHOD_DESCRIPTOR));
+                attr = PyValue_DUP(_PyValueGuarded_Load(class_value));
+                ir_own_B = PyValue_NULL;
+                self = IR_TAKE(owner, ir_own_B);
+            }
+            IR_PUBLISH_CANONICAL_TEMP(IR_SLOT(IR_A(ir_word)), attr);
+            IR_PUBLISH_CANONICAL_TEMP(IR_SLOT(IR_A(ir_word) + 1), self);
+            assert(PyValue_IsNull(ir_displaced));
+            goto compact_dispatch;
+        }
+
+        case COMPACT_ARGUMENT: {
+            int opcode = LOAD_FAST_BORROW;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            int oparg = (int)IR_B(ir_word);
+            (void)oparg;
+            PyValue value;
+            assert(!PyValue_IsNull(GETLOCAL(oparg)));
+            value = PyValue_DUP(GETLOCAL(oparg));
+            IR_PUBLISH_CANONICAL_TEMP(IR_SLOT(IR_A(ir_word)), value);
+            assert(PyValue_IsNull(ir_displaced));
+            goto compact_dispatch;
+        }
+
+        case COMPACT_APPEND: {
+            int opcode = LIST_APPEND;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            int oparg = (int)IR_C(ir_word);
+            (void)oparg;
+            PyValue *window = &IR_SLOT(IR_A(ir_word));
+            (void)window;
+            PyValue list;
+            PyValueBorrow v;
+            PyValue ir_own_B = PyValue_NULL;
+            (void)ir_own_B;
+            v = IR_VIEW(IR_B(ir_word));
+            list = window[0];
+            ir_own_B = IR_CONSUME_INPUT(IR_B(ir_word), v);
+            PyValue item = ir_own_B;
+            frame->phase_state = 0;
+            frame->phase_state = 0;
+            int err = _PyList_AppendTakeValue((PyListObject *)PyValue_AsKnownObjectBorrow(list), item);
+            if (err < 0) {
+                frame->phase_state = 0;
+                return (CompactExit){(uintptr_t)(this_instr - frame->ir_words), COMPACT_APPEND_ERROR};
+            }
+            goto compact_dispatch;
+        }
+
+        case COMPACT_FORWARD: {
+            int opcode = JUMP_FORWARD;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            int oparg = (int)IR_CD(ir_word);
+            (void)oparg;
+            JUMPTO(oparg);
+            goto compact_dispatch;
+        }
+
+        case COMPACT_BACKWARD: {
+            int opcode = JUMP_BACKWARD;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            int oparg = (int)IR_CD(ir_word);
+            (void)oparg;
+            // _CHECK_PERIODIC
+            {
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                int err =compact_empty_poll(tstate);
+                if (err != 0) {
+                    return (CompactExit){(uintptr_t)(this_instr - frame->ir_words), COMPACT_DISPATCH_CURRENT};
+                }
+            }
+            // _JUMP_BACKWARD_NO_INTERRUPT
+            {
+                assert(JUMP_TARGET(oparg) < next_instr);
+                JUMPTO(oparg);
+            }
+            goto compact_dispatch;
+        }
+        default: return (CompactExit){(uintptr_t)(next_instr - frame->ir_words), COMPACT_DISPATCH_CURRENT};
+    }
+}
+#endif
+TARGET(COMPACT_DOMAIN) {
+    _PyValueTemps *const value_temps = NULL;
+    int opcode = _PyIR_CompactOrdinary(IR_HANDLER(ir_word));
+    #if !defined(Py_STATS) && !defined(Py_GIL_DISABLED) && !defined(__EMSCRIPTEN__)
+    PyCodeObject *code = frame->owner == FRAME_OWNED_BY_THREAD ? _PyFrame_GetCode(frame) : NULL;
+    if (frame->owner == FRAME_OWNED_BY_THREAD && frame == tstate->current_frame &&
+            IR_EXECUTING_COPY_OK(frame) &&
+            FT_ATOMIC_LOAD_UINTPTR_ACQUIRE(code->_co_instrumentation_version) ==
+                (_Py_atomic_load_uintptr_relaxed(&tstate->interp->ceval.instrumentation_version) & ~_PY_EVAL_EVENTS_MASK) &&
+            code->_co_monitoring == NULL && !tstate->c_tracefunc && !tstate->c_profilefunc &&
+            !tstate->tracing && !IS_PEP523_HOOKED(tstate) &&
+            !PyDTrace_FUNCTION_ENTRY_ENABLED() && !PyDTrace_FUNCTION_RETURN_ENABLED() &&
+            !PyDTrace_LINE_ENABLED()
+        #ifdef Py_DEBUG
+            && frame->lltrace < 5
+        #endif
+    ) {
+        CompactExit reached = compact_domain_run(tstate, frame, (uintptr_t)(next_instr - frame->ir_words));
+        if (reached.exit_kind == COMPACT_APPEND_ERROR) {
+            _PyInstr *origin = frame->ir_words + reached.word_index;
+            (void)value_operation_refresh(tstate, frame, origin, PyValue_NULL);
+            PROCESS_ERROR_AT(RAISE, 0, origin);
+        }
+        assert(reached.exit_kind == COMPACT_DISPATCH_CURRENT);
+        slots = _PyFrame_Slots(frame);
+        next_instr = frame->ir_words + reached.word_index;
+        ir_word = *next_instr;
+        opcode = _PyIR_CompactOrdinary(IR_HANDLER(ir_word));
+    }
+    #endif
+    PRE_DISPATCH_GOTO();
+    DISPATCH_GOTO();
+}

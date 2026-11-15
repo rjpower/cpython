@@ -197,10 +197,13 @@ class DeferredAwaitTests(unittest.TestCase):
                 finish(error["parent"](exception))
             exception.__traceback__ = None
         self.assertIn(ACTIVE, handlers(error["parent"]))
-        with self.assertRaises(ValueError) as caught:
+        try:
             finish(error["parent"](exception))
-        self.assertIs(caught.exception, exception)
-        traceback = caught.exception.__traceback__
+        except ValueError as caught:
+            self.assertIs(caught, exception)
+            traceback = caught.__traceback__
+        else:
+            self.fail("private child did not raise ValueError")
         frames = []
         while traceback is not None:
             if traceback.tb_frame.f_code is error["leaf"].__code__:
@@ -522,7 +525,7 @@ class DeferredAwaitTests(unittest.TestCase):
             replacement = encoded(bad)
             for route in (construct, lambda co, **kw: co.replace(**kw)):
                 with self.assertRaisesRegex(ValueError, "learned|execution-only"):
-                    route(code, co_code=replacement)
+                    route(code, co_code=replacement, co_exceptiontable=b"")
             payload = marshal.dumps(code)
             self.assertEqual(payload.count(code.co_code), 1)
             with self.assertRaisesRegex(ValueError, "learned|execution-only"):

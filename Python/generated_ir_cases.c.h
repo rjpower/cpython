@@ -5,6 +5,169 @@
 
             /* BEGIN INSTRUCTIONS */
 
+        static Py_NO_INLINE NativeEdgeResult
+        native_value_append(PyThreadState *tstate, _PyInterpreterFrame *frame, _PyInstr *next_instr, uint16_t native_list_home)
+        {
+            if (!native_append_entry(tstate, frame, next_instr, native_list_home)) {
+                return (NativeEdgeResult){next_instr, NATIVE_EDGE_MISS};
+            }
+            PyValue *slots = _PyFrame_Slots(frame);
+            _PyIRWord ir_word = *next_instr;
+            unsigned int native_holes = _PyIR_FormatOf(IR_HANDLER(ir_word))->call_input_holes;
+            /* Complete external-effect boundary; inputs still own their homes. */
+
+            {
+                int opcode = CALL_METHOD_DESCRIPTOR_FAST;
+                (void)(opcode);
+                _PyValueTemps *const value_temps = NULL;
+                (void)value_temps;
+                _PyIRWord* const this_instr = next_instr;
+                (void)this_instr;
+                frame->instr_ptr = next_instr;
+                next_instr += 1;
+                INSTRUCTION_STATS(CALL_METHOD_DESCRIPTOR_FAST);
+                PyValue ir_displaced = PyValue_NULL;
+                (void)ir_displaced;
+                int oparg = (int)IR_C(ir_word);
+                (void)oparg;
+                PyValue *window = &IR_SLOT(IR_B(ir_word));
+                (void)window;
+                int call_base = IR_B(ir_word);
+                int call_destination = IR_A(ir_word);
+                int call_state = call_transaction_begin(frame, call_base, (1) + (1) + (oparg), call_destination, CALL_TRANSACTION_VECTOR, native_holes);
+                (void)call_state;
+                PyValue callable;
+                PyValue self_or_null;
+                PyValue *args;
+                PyValue value;
+                // _GUARD_CALLABLE_METHOD_DESCRIPTOR_FAST
+                {
+                    args = &window[2];
+                    self_or_null = ((call_state & CALL_SELF_PRESENT) ? window[1] : PyValue_NULL);
+                    callable = window[0];
+                    if (Py_UNLIKELY(!PyValue_IsPointerSpaceAt(&window[0]))) {
+                        return (NativeEdgeResult){this_instr, NATIVE_EDGE_MISS};
+                    }
+                    PyObject *callable_o = PyValue_AsKnownObjectBorrow(callable);
+                    PyMethodDescrObject *method = (PyMethodDescrObject *)callable_o;
+                    if (!Py_IS_TYPE(method, &PyMethodDescr_Type)) {
+                        return (NativeEdgeResult){this_instr, NATIVE_EDGE_MISS};
+                    }
+                    int flags = method->d_method->ml_flags & _Py_METH_CALL_FLAGS;
+                    if (flags != METH_FASTCALL
+                        && (flags & ~(METH_NOARGS | METH_O)) != METH_VALUE) {
+                        return (NativeEdgeResult){this_instr, NATIVE_EDGE_MISS};
+                    }
+                    int total_args = oparg;
+                    if (call_state & CALL_SELF_PRESENT) {
+                        total_args++;
+                    }
+                    if (total_args == 0) {
+                        return (NativeEdgeResult){this_instr, NATIVE_EDGE_MISS};
+                    }
+                    PyValue self = !(call_state & CALL_SELF_PRESENT) ? args[0] : self_or_null;
+                    if (PyValue_TYPE(self) != method->d_common.d_type) {
+                        return (NativeEdgeResult){this_instr, NATIVE_EDGE_MISS};
+                    }
+                }
+                // _CALL_METHOD_DESCRIPTOR_FAST
+                {
+                    int total_args = oparg;
+                    PyValue *arguments = args;
+                    if (call_state & CALL_SELF_PRESENT) {
+                        arguments--;
+                        total_args++;
+                    }
+                    STAT_INC(CALL, hit);
+                    frame->phase_state = 0;
+                    frame->phase_state = 0;
+                    PyValue result = _PyValue_VectorcallTstate(
+                        tstate, callable, arguments, total_args, NULL);
+                    if (PyValue_IsNull(result)) {frame->phase_state = 0;
+                        frame->phase_state = 0;
+                        return (NativeEdgeResult){frame->instr_ptr + 1, NATIVE_EDGE_ERROR};
+                    }
+                    PyValue temp = callable;
+                    callable = result;
+                    frame->phase_state = 0;
+                    frame->phase_state = 0;
+                    IR_PUBLISH_TEMP(window[0], callable);
+                    PyValue_CLOSE(temp);
+                }
+                // _POP_TOP_OPARG
+                {
+                    frame->phase_state = 0;
+                    frame->phase_state = 0;
+                    _PyFrame_CloseHomeRange(frame, args, oparg);
+                }
+                // _POP_TOP
+                {
+                    value = self_or_null;
+                    frame->phase_state = 0;
+                    frame->phase_state = 0;
+                    call_clear_owned_slots(window, 1, 1 + oparg, CALL_TRANSACTION_VECTOR, call_state);
+                    PyValue_XCLOSE(value);
+                }
+                // _CHECK_PERIODIC_AT_END
+                {
+                    frame->phase_state = 0;
+                    frame->phase_state = 0;
+                    int err = check_periodics_at_end(tstate, frame);
+                    if (err != 0) {
+                        frame->phase_state = 0;
+                        return (NativeEdgeResult){frame->instr_ptr + 1, NATIVE_EDGE_ERROR};
+                    }
+                }
+                IR_MOVE_TO_DST_OR_DISCARD(IR_A(ir_word), window[0]);
+                if (!PyValue_IsNull(ir_displaced)) {
+                    frame->phase_state = 0;
+                    if (finish_displaced_local(tstate, frame, next_instr, NULL, ir_displaced) < 0) {
+                        next_instr = frame->instr_ptr + 1;
+                        return (NativeEdgeResult){frame->instr_ptr + 1, NATIVE_EDGE_ERROR};
+                    }
+                }
+                if (call_transaction_refresh(tstate, frame, this_instr) < 0) {
+                    return (NativeEdgeResult){frame->instr_ptr + 1, NATIVE_EDGE_ERROR};
+                }
+                slots = _PyFrame_Slots(frame);
+                if (!native_append_ready(tstate, frame, this_instr, next_instr, native_list_home)) {
+                    return (NativeEdgeResult){next_instr, NATIVE_EDGE_DISPATCH};
+                }
+                ir_word = *next_instr;
+            }
+
+            {
+                int opcode = LIST_APPEND;
+                (void)(opcode);
+                _PyValueTemps *const value_temps = NULL;
+                (void)value_temps;
+                _PyIRWord* const this_instr = next_instr;
+                (void)this_instr;
+                frame->instr_ptr = next_instr;
+                next_instr += 1;
+                INSTRUCTION_STATS(LIST_APPEND);
+                int oparg = (int)IR_C(ir_word);
+                (void)oparg;
+                PyValue *window = &IR_SLOT(IR_A(ir_word));
+                (void)window;
+                PyValue list;
+                PyValueBorrow v;
+                PyValue ir_own_B = PyValue_NULL;
+                (void)ir_own_B;
+                v = IR_VIEW(IR_B(ir_word));
+                list = window[0];
+                ir_own_B = IR_CONSUME_INPUT(IR_B(ir_word), v);
+                PyValue item = IR_TAKE(v, ir_own_B);
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                int err = _PyList_AppendTakeValue((PyListObject *)PyValue_AsKnownObjectBorrow(list), item);
+                if (err < 0) {
+                    frame->phase_state = 0;
+                    return (NativeEdgeResult){frame->instr_ptr + 1, NATIVE_EDGE_ERROR};
+                }
+                return (NativeEdgeResult){next_instr, NATIVE_EDGE_DISPATCH};
+            }
+        }
 
         TARGET(BINARY_OP_ADD) {
             int opcode = BINARY_OP_ADD;
@@ -8481,6 +8644,18 @@
             (void)(opcode);
             _PyValueTemps *const value_temps = NULL;
             (void)value_temps;
+            _PyFbCall *native_fb = (_PyFbCall *)IR_FB(IR_D(ir_word));
+            if (native_fb->binding_flags == _Py_CALL_BIND_NATIVE_APPEND) {
+                NativeEdgeResult native_result = native_value_append(tstate, frame, next_instr, native_fb->binding.native_append.list_home);
+                if (native_result.disposition != NATIVE_EDGE_MISS) {
+                    slots = _PyFrame_Slots(frame);
+                    next_instr = native_result.next;
+                    if (native_result.disposition == NATIVE_EDGE_ERROR) {
+                        PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                    }
+                    DISPATCH();
+                }
+            }
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
             frame->instr_ptr = next_instr;
@@ -10680,6 +10855,18 @@
             (void)(opcode);
             _PyValueTemps *const value_temps = NULL;
             (void)value_temps;
+            _PyFbCall *native_fb = (_PyFbCall *)IR_FB(IR_D(ir_word));
+            if (native_fb->binding_flags == _Py_CALL_BIND_NATIVE_APPEND) {
+                NativeEdgeResult native_result = native_value_append(tstate, frame, next_instr, native_fb->binding.native_append.list_home);
+                if (native_result.disposition != NATIVE_EDGE_MISS) {
+                    slots = _PyFrame_Slots(frame);
+                    next_instr = native_result.next;
+                    if (native_result.disposition == NATIVE_EDGE_ERROR) {
+                        PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                    }
+                    DISPATCH();
+                }
+            }
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
             frame->instr_ptr = next_instr;

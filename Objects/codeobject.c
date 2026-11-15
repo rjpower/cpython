@@ -1429,6 +1429,10 @@ validate_code_structure(struct _PyCodeConstructor *con)
             PyErr_SetString(PyExc_ValueError, "code: invalid executable handler");
             return -1;
         }
+        if (_PyIR_FormatOf(handler)->effects & _PyIR_EXECUTION_ONLY) {
+            PyErr_SetString(PyExc_ValueError, "code: execution-only handler");
+            return -1;
+        }
         if (_PyIR_FormatOf(handler)->effects & _PyIR_NATIVE_ONLY) {
             PyErr_SetString(PyExc_ValueError, "code: native-only executable handler");
             return -1;
@@ -2059,6 +2063,7 @@ error:
 
 typedef struct {
     const _PyIRWord *words;
+    int flags;
     int n;
     int nl;
     int scratch;
@@ -3485,7 +3490,8 @@ semantic_has_exceptional_predecessor(const semantic_image *image, int pc)
 
 static int
 normal_transfer_proof(const semantic_image *image,
-                      const _PyIRCodePlan **plan, PyObject **normalized)
+                      const _PyIRCodePlan **plan, PyObject **normalized,
+                      _PyIRWord *executing)
 {
     assert(plan == NULL || normalized == NULL);
     if (normalized != NULL) {
@@ -3788,6 +3794,52 @@ normal_transfer_proof(const semantic_image *image,
         int complete = work.blocks[b].complete;
         work.delegated = work.blocks[b].delegated;
         for (int i = work.blocks[b].start; i < work.blocks[b].end; i++) {
+#if !defined(Py_GIL_DISABLED) && !defined(Py_STATS) && !defined(__EMSCRIPTEN__)
+            /* Only this refinement excludes generator-family code. Other
+             * final-replay consumers retain the executing-copy output. */
+            if (executing != NULL &&
+                !(image->flags & (CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR))) {
+                _PyIRWord word = words[i];
+                int handler = IR_HANDLER(word);
+                int a = (int)IR_A(word), input = (int)IR_B(word);
+                int limit = nl + scratch;
+                int nominate = 0;
+                int local = a < nl;
+                if ((handler == FOR_ITER || handler == FOR_ITER_LIST) &&
+                    input >= nl && input + 2 < limit &&
+                    (local || a == input + 2))
+                {
+                    unsigned int facts = semantic_home_facts(&work, state, input + 2, nl);
+                    nominate = (facts & (1u << SEM_NO_HOME)) && !(facts & (1u << SEM_MAY_OWNER));
+                }
+                else if ((handler == LOAD_ATTR || handler == LOAD_ATTR_METHOD_NO_DICT ||
+                          handler == LOAD_ATTR_METHOD_WITH_VALUES) &&
+                         (IR_D(word) & 1) && input < nl && a >= nl && a + 1 < limit)
+                {
+                    nominate = 1;
+                    for (int dst = a; dst < a + 2; dst++) {
+                        unsigned int facts = semantic_home_facts(&work, state, dst, nl);
+                        nominate &= !!(facts & (1u << SEM_NO_HOME)) && !(facts & (1u << SEM_MAY_OWNER));
+                    }
+                }
+                else if (handler == LOAD_FAST_BORROW && input < nl && a >= nl && a < limit) {
+                    unsigned int facts = semantic_home_facts(&work, state, a, nl);
+                    nominate = (facts & (1u << SEM_NO_HOME)) && !(facts & (1u << SEM_MAY_OWNER));
+                }
+                else if (handler == LIST_APPEND && a >= nl && a < limit &&
+                         input >= nl && input < limit && a != input) {
+                    /* The ordinary scratch TAKE is unchanged, including NULL. */
+                    nominate = 1;
+                }
+                else if (handler == JUMP_FORWARD || handler == JUMP_BACKWARD) {
+                    nominate = 1;
+                }
+                int selected = nominate ? _PyIR_CompactNominate(handler, local) : 0;
+                if (selected) {
+                    _PyIR_SetHandler(&executing[i], selected);
+                }
+            }
+#endif
             if (semantic_error_snapshots(image, &work, state, i, complete) < 0 ||
                 semantic_step(image, &work, state, i, 1, &complete) < 0) {
                 result = -1;
@@ -3919,6 +3971,7 @@ validate_normal_transfers(struct _PyCodeConstructor *con, PyObject **normalized)
 {
     semantic_image image = {
         .words = (const _PyIRWord *)PyBytes_AS_STRING(con->code),
+        .flags = con->flags,
         .n = (int)(PyBytes_GET_SIZE(con->code) / sizeof(_PyIRWord)),
         .nl = (int)PyTuple_GET_SIZE(con->localsplusnames),
         .scratch = Py_MAX(con->stacksize, 1),
@@ -3928,7 +3981,7 @@ validate_normal_transfers(struct _PyCodeConstructor *con, PyObject **normalized)
             (int)(PyBytes_GET_SIZE(con->fbinit) / sizeof(uint32_t)),
         .semantic = _PyIRSemantic_Stored(con->exceptiontable),
     };
-    int result = normal_transfer_proof(&image, NULL, normalized);
+    int result = normal_transfer_proof(&image, NULL, normalized, NULL);
     if (result < 0 && PyErr_ExceptionMatches(PyExc_ValueError)) {
         _PyErr_FormatNote("while admitting %U (%U)", con->qualname, con->filename);
     }
@@ -3936,7 +3989,8 @@ validate_normal_transfers(struct _PyCodeConstructor *con, PyObject **normalized)
 }
 
 int
-_PyCode_BuildSemanticPlan(PyCodeObject *co, const _PyIRCodePlan **plan)
+_PyCode_BuildSemanticPlan(PyCodeObject *co, const _PyIRCodePlan **plan,
+                          _PyIRWord *executing)
 {
     *plan = NULL;
     int nl = co->co_nlocalsplus;
@@ -3952,6 +4006,7 @@ _PyCode_BuildSemanticPlan(PyCodeObject *co, const _PyIRCodePlan **plan)
     }
     semantic_image image = {
         .words = _PyCode_WORDS(co),
+        .flags = co->co_flags,
         .n = (int)Py_SIZE(co),
         .nl = nl,
         .scratch = scratch,
@@ -3959,7 +4014,7 @@ _PyCode_BuildSemanticPlan(PyCodeObject *co, const _PyIRCodePlan **plan)
         .nfb = co->co_nfeedback,
         .semantic = _PyIRSemantic_Stored(co->co_exceptiontable),
     };
-    return normal_transfer_proof(&image, plan, NULL);
+    return normal_transfer_proof(&image, plan, NULL, executing);
 }
 
 /* The normalized words and all semantic proofs refer to the same immutable

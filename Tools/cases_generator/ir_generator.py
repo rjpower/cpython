@@ -170,6 +170,13 @@ class ExecutionVariant:
     local_fields: tuple[str, ...] = ()
     temp_fields: tuple[str, ...] = ()
     shape_cases: bool = False
+    consumed_fields: tuple[str, ...] = ()
+    body_source: str | None = None
+    family_required: bool = True
+    learned_only: bool = False
+    target_alias: bool = False
+    domain_kind: str | None = None
+    pending: bool = False
 
 
 # Execution-only refinements: canonical words keep their ordinary handlers.
@@ -180,6 +187,22 @@ EXECUTION_VARIANTS = {
     "LOAD_ATTR_SHAPE_POLY_LOCAL_TEMP": ExecutionVariant(
         "LOAD_ATTR_SHAPE", local_fields=("B",), temp_fields=("A",), shape_cases=True),
 }
+
+
+COMPACT_VARIANTS = {
+    "COMPACT_FOR_LOCAL_PENDING": ExecutionVariant("FOR_ITER", domain_kind="for_local", pending=True),
+    "COMPACT_FOR_WINDOW_PENDING": ExecutionVariant("FOR_ITER", domain_kind="for_window", pending=True),
+    "COMPACT_FOR_LIST_LOCAL": ExecutionVariant("FOR_ITER_LIST", domain_kind="for_local"),
+    "COMPACT_FOR_LIST_WINDOW": ExecutionVariant("FOR_ITER_LIST", domain_kind="for_window"),
+    "COMPACT_METHOD_PENDING": ExecutionVariant("LOAD_ATTR", domain_kind="method", pending=True),
+    "COMPACT_METHOD_NO_DICT": ExecutionVariant("LOAD_ATTR_METHOD_NO_DICT", local_fields=("B",), temp_fields=("A",), domain_kind="method"),
+    "COMPACT_METHOD_WITH_VALUES": ExecutionVariant("LOAD_ATTR_METHOD_WITH_VALUES", local_fields=("B",), temp_fields=("A",), domain_kind="method"),
+    "COMPACT_ARGUMENT": ExecutionVariant("LOAD_FAST_BORROW", temp_fields=("A",), domain_kind="argument"),
+    "COMPACT_APPEND": ExecutionVariant("LIST_APPEND", consumed_fields=("B",), domain_kind="append"),
+    "COMPACT_FORWARD": ExecutionVariant("JUMP_FORWARD", domain_kind="forward"),
+    "COMPACT_BACKWARD": ExecutionVariant("JUMP_BACKWARD", domain_kind="backward"),
+}
+EXECUTION_VARIANTS.update(COMPACT_VARIANTS)
 
 
 @dataclass(frozen=True)
@@ -231,10 +254,17 @@ def call_role_variants(analysis: Analysis) -> dict[str, tuple[str, str, int]]:
 
 
 def execution_variants(analysis: Analysis) -> dict[str, ExecutionVariant]:
-    # Synthetic inputs may reuse a specialization name without its family.
-    return {name: variant for name, variant in EXECUTION_VARIANTS.items()
-            if variant.base in analysis.instructions
-            and analysis.instructions[variant.base].family is not None}
+    result = {}
+    for name, variant in EXECUTION_VARIANTS.items():
+        inst = analysis.instructions.get(variant.base)
+        if inst is None:
+            continue
+        if variant.domain_kind is None:
+            if inst.family is not None:
+                result[name] = variant
+        elif compact_source_available(analysis, variant):
+            result[name] = variant
+    return result
 
 
 def canonical_handler(name: str) -> str:
@@ -2407,6 +2437,9 @@ class SlotLayout:
                                     # its offset from base
     local_fields: tuple[str, ...] = ()
     temp_fields: tuple[str, ...] = ()
+    consumed_fields: tuple[str, ...] = ()
+    compact: str | None = None
+    local_result: str | None = None
     store_dst: bool = False         # dst may name a local
     canonical_frame_transfer: bool = False  # proven unchanged canonical slot input
     canonical_result: str | None = None  # checked canonical owner
@@ -3022,6 +3055,23 @@ class IRStack(Stack):
         lay = self.layout
         if lay.window:
             self.home_node = None
+            if (self.final and lay.local_result is not None and
+                    (memory_offset - lay.base).as_int() == 2):
+                if (var.name != lay.local_result or not var.owns_value or
+                        var.ir_inplace is not None):
+                    raise StackError("compact FOR lost its acquired result owner")
+                if lay.compact == "for_local":
+                    out.emit(f"{self.window_slot(memory_offset)} = PyValue_NULL;\n")
+                    out.emit("{\n")
+                    out.emit("PyValue ir_old = IR_SLOT(IR_A(ir_word));\n")
+                    out.emit(f"_PyFrame_ReplaceKnownHome(frame, &IR_SLOT(IR_A(ir_word)), PyValue_Borrow(ir_old), {var.name});\n")
+                    out.emit("_PyValue_CheckHome(IR_SLOT(IR_A(ir_word)));\n")
+                    out.emit("PyValue_XCLOSE(ir_old);\n")
+                    out.emit("}\n")
+                else:
+                    out.emit(f"IR_PUBLISH_CANONICAL_TEMP({self.window_slot(memory_offset)}, {var.name});\n")
+                var.kill()
+                return False
             role = self.call_input_role(memory_offset)
             if role is not None:
                 out.emit(f"if (call_state & {role}) {{\n")
@@ -3070,6 +3120,15 @@ class IRStack(Stack):
                 # use may treat this as an unconditional native owner.
                 var.owns_value = False
             if lay.dst in lay.temp_fields:
+                if lay.compact is not None:
+                    if (var.ir_inplace is not None or not var.owns_value or
+                            not (var.name == canonical_result or var.name == lay.canonical_result
+                                 or var.name in lay.canonical_outputs)):
+                        raise StackError("compact fresh output lacks canonical owning receipt")
+                    out.emit(f"IR_PUBLISH_CANONICAL_TEMP({slot}, {var.name});\n")
+                    self.publish_field(lay.dst, var, canonical=True)
+                    var.owns_value = False
+                    return False
                 if self.final and self.published_temporary_result:
                     return True
                 if (var.name == canonical_result
@@ -3109,6 +3168,13 @@ class IRStack(Stack):
             out.emit(f"{macro}({FIELD_VARS[lay.dst]}, {var.name});\n")
             self.publish_field(lay.dst, var, temporary=True,
                 canonical=macro == "IR_STORE_CANONICAL_TEMP_DST")
+            return False
+        if lay.compact == "method":
+            if var.ir_inplace is not None or not var.owns_value or var.name not in lay.canonical_outputs:
+                raise StackError(f"compact pair output {var.name!r} lacks its reached owner: owns={var.owns_value}, view={var.ir_inplace}")
+            out.emit(f"IR_PUBLISH_CANONICAL_TEMP({slot}, {var.name});\n")
+            var.owns_value = False
+            self.home_node = None
             return False
         if previous == "out":
             macro = ("IR_PUBLISH_CANONICAL_TEMP"
@@ -3474,6 +3540,10 @@ class IREmitter(Emitter):
         self.handler_format: IRFormat | None = None
         self.execution_variant: ExecutionVariant | None = None
         self.result_publication: "ResultPublicationContract | None" = None
+        self.compact = False
+        self.local_result_source = None
+        self.canonical_acquisitions = {}
+        self.reached_acquisitions = set()
         # Whether the handler being emitted has a value record, value_temps:
         # only a handler whose contract has BOXES does (boxing_handlers)
         self.has_record = True
@@ -4395,6 +4465,9 @@ class IREmitter(Emitter):
         arg = tkn_iter.peek()
         assert arg is not None
         field = None if tkn.text == "PyValue_DUP" else self.view_field(arg, storage)
+        if (tkn.text == "PyValue_DUP" and self.statement is not None and
+                id(self.statement) in self.canonical_acquisitions):
+            self.reached_acquisitions.add(id(self.statement))
         if field is None:
             self.emit_function_name(tkn, arg, storage)
             self.out.emit(lparen)
@@ -4499,11 +4572,14 @@ class IREmitter(Emitter):
             text = name.text
         elif tkn.text == "TAKE":
             self.ensure_consumed(field, storage)
-            text = f"IR_TAKE({name.text}, {owner_name(field)})"
+            text = (owner_name(field) if field in storage.stack.layout.consumed_fields
+                    else f"IR_TAKE({name.text}, {owner_name(field)})")
             storage.stack.taken(storage.stack.field_position(field))
         else:
             self.ensure_consumed(field, storage)
             text = owner_name(field)
+        if self.statement is not None and id(self.statement) in self.canonical_acquisitions:
+            self.reached_acquisitions.add(id(self.statement))
         self.out.emit_at(text, tkn)
         self.out.last_token = rparen
         if (tkn.text == "TAKE" and self.statement is not None
@@ -4972,7 +5048,10 @@ class IREmitter(Emitter):
         for var in targets:
             if var.name == name:
                 var.ir_value = value
-                if name == stack.layout.owning_result:
+                if (name == stack.layout.owning_result or
+                        stack.layout.compact is not None and
+                        (name in stack.layout.canonical_outputs or
+                         stack.layout.compact == "argument")):
                     var.owns_value = (value is not None and value in stack.native_owners)
                     if transport is None and result is not None:
                         var.owns_value = result.result_owned is True
@@ -5096,6 +5175,16 @@ class IREmitter(Emitter):
                     var.owns_value = (self.owning_take_output == var.name
                         or transport is None and owning_receipt is not None
                         and owning_receipt.result_owned is True)
+        if reachable and id(stmt) in self.reached_acquisitions:
+            target = self.canonical_acquisitions.get(id(stmt))
+            for var in storage.outputs:
+                if var.name == target:
+                    var.owns_value = True
+        if (reachable and self.local_result_source is not None and
+                stmt is self.local_result_source.acquisition):
+            for var in storage.outputs:
+                if var.name == self.local_result_source.result:
+                    var.owns_value = True
         if guarded is not None and reachable:
             self.refine_current_value(storage, guarded, True)
         if self.observer_source is not None:
@@ -6482,10 +6571,165 @@ def normal_vacate_capability(inst: Instruction, fmt: IRFormat) -> bool:
                     for part in inst.parts if isinstance(part, Uop)))
 
 
+@dataclass(frozen=True)
+class LocalBodyResult:
+    result: str
+    acquisition: SimpleStmt
+
+
+def for_local_result_source(inst: Instruction, fmt: IRFormat) -> LocalBodyResult | None:
+    """The actual list body arm acquires one canonical item before commit.
+
+    This bounded recipe preserves the ordinary cursor and completion protocol.
+    It does not certify arbitrary windows or derive a fact from an assertion.
+    """
+    parts = [part for part in inst.parts if isinstance(part, Uop)]
+    inputs, outputs = external_io(inst)
+    if (not fmt.window or fmt.dst_offset != 2 or
+            fmt.field_of(ROLE_DST) != "A" or fmt.field_of(ROLE_BASE) != "B" or
+            len(parts) != 3 or any(not isinstance(part, (Uop, Skip)) for part in inst.parts) or
+            len(inputs) != 2 or len(outputs) != 3 or
+            any(item.is_array() for item in inputs) or
+            any(entry.item.is_array() for entry in outputs) or
+            [entry.external for entry in outputs] != [0, 1, -1]):
+        return None
+    if any(item.name == "ir_old" for part in parts
+           for item in (*part.stack.inputs, *part.stack.outputs, *part.caches)):
+        return None
+    expected = (
+        """{
+            assert(PyValue_IsObject(iter));
+            PyObject *iter_o = PyValue_AsKnownObjectBorrow(iter);
+            EXIT_IF(Py_TYPE(iter_o) != &PyList_Type);
+            assert(PyValue_IsTaggedIndex(null_or_index));
+            #ifdef Py_GIL_DISABLED
+            EXIT_IF(!_Py_IsOwnedByCurrentThread(iter_o) && !_PyObject_GC_IS_SHARED(iter_o));
+            #endif
+        }""",
+        """{
+            #ifdef Py_GIL_DISABLED
+            #else
+            PyObject *list_o = PyValue_AsKnownObjectBorrow(iter);
+            assert(Py_TYPE(list_o) == &PyList_Type);
+            STAT_INC(FOR_ITER, hit);
+            if ((size_t)PyValue_UntagIndex(null_or_index) >= (size_t)PyList_GET_SIZE(list_o)) {
+                null_or_index = PyValue_TagIndex(-1);
+                PyValue completed = PyValue_None;
+                IR_COMPLETE_STEP(_PY_IR_FOR_ITER, completed, oparg);
+            }
+            #endif
+        }""",
+        """{
+            PyObject *list_o = PyValue_AsKnownObjectBorrow(iter);
+            assert(PyList_CheckExact(list_o));
+            next = PyValue_XDUP(PyList_GET_VALUE(list_o, PyValue_UntagIndex(null_or_index)));
+            null_or_index = PyValue_IncrementTaggedIndexNoOverflow(null_or_index);
+        }""",
+    )
+    names = {inputs[0].name: "iter", inputs[1].name: "null_or_index",
+             outputs[2].item.name: "next"}
+    for part, body in zip(parts, expected):
+        # Reparse the current AST too: a stale token stream cannot certify
+        # a mutated producer in a generator extension or source test.
+        current = canonical_body_tokens(part)
+        if not current:
+            return None
+        normalized = [names.get(text, text) for text in current]
+        wanted = [token.text for token in tokenize(body)
+                  if token.kind != "COMMENT"]
+        if normalized != wanted:
+            return None
+    acquisition = next((stmt for stmt in parts[-1].body.body
+                        if isinstance(stmt, SimpleStmt) and
+                        (assignment := value_assignment(stmt.contents)) is not None and
+                        assignment[0] == outputs[2].item.name), None)
+    if acquisition is None:
+        return None
+    return LocalBodyResult(outputs[2].item.name, acquisition)
+
+
+def compact_source_available(analysis: Analysis, variant: ExecutionVariant) -> bool:
+    """Optional finite source recipes; declarations never acquire owners."""
+    kind = variant.domain_kind
+    if variant.pending:
+        names = (("COMPACT_FOR_LIST_LOCAL",) if kind.startswith("for_") else
+                 ("COMPACT_METHOD_NO_DICT", "COMPACT_METHOD_WITH_VALUES"))
+        return all(COMPACT_VARIANTS[name].base in analysis.instructions and
+                   compact_source_available(analysis, COMPACT_VARIANTS[name])
+                   for name in names)
+    inst = analysis.instructions[variant.base]
+    group = inst.family.name if inst.family is not None else inst.name
+    head = analysis.instructions[group]
+    fmt = compute_format(group, [head] if head is inst else [head, inst])
+    if kind.startswith("for_"):
+        return for_local_result_source(inst, fmt) is not None
+    if kind == "method":
+        return bool(canonical_output_sources(inst, fmt))
+    parts = [part for part in inst.parts if isinstance(part, Uop)]
+    if not parts or any(not isinstance(part, (Uop, Skip)) for part in inst.parts):
+        return False
+    expected = {
+        "argument": ("{ assert(!PyValue_IsNull(GETLOCAL(oparg))); value = PyValue_DUP(GETLOCAL(oparg)); }",),
+        "append": ("{ PyValue item = TAKE(v); int err = _PyList_AppendTakeValue((PyListObject *)PyValue_AsKnownObjectBorrow(list), item); ERROR_IF(err < 0); }",),
+        "forward": ("{ JUMPTO(oparg); }",),
+        "backward": ("{ int err = check_periodics(tstate); ERROR_IF(err != 0); }",
+                     "{ assert(JUMP_TARGET(oparg) < next_instr); JUMPTO(oparg); }"),
+    }.get(kind)
+    return expected is not None and len(parts) == len(expected) and all(
+        canonical_body_tokens(part) and statement_shape(part.body) == statement_shape(
+            Parser(body, "<compact source boundary>").block())
+        for part, body in zip(parts, expected))
+
+
+class CompactEmitter(IREmitter):
+    """The same reached body, with ordinary-C edges and no callback service."""
+
+    def __init__(self, out, analysis, formats):
+        super().__init__(out, analysis, formats)
+        self.compact = True
+        self._replacers["check_periodics"] = self.periodic_cut
+
+    def emit_jump_to_predicted(self, inst):
+        self.emit("return (CompactExit){(uintptr_t)(this_instr - frame->ir_words), COMPACT_DISPATCH_CURRENT};\n")
+
+    def complete_step(self, tkn, tkn_iter, uop, storage, inst):
+        kind, value, distance = self.macro_args(tkn, tkn_iter, 3)
+        if kind != "_PY_IR_FOR_ITER" or self.local_result_source is None:
+            raise analysis_error("compact completion lacks its checked FOR recipe", tkn)
+        self.emit_jump_to_predicted(inst)
+        return False
+
+    def periodic_cut(self, tkn, tkn_iter, uop, storage, inst):
+        args, end = self.instruction_macro_args(tkn, tkn_iter)
+        if len(args) != 1 or [t.text for t in args[0]] != ["tstate"]:
+            raise analysis_error("compact poll requires the actual thread input", tkn)
+        self.emit("compact_empty_poll(tstate)")
+        self.out.last_token = end
+        return True
+
+    def goto_error(self, offset, storage):
+        # The only reached error is append's already-consumed provider input.
+        # A nonempty backedge poll leaves before executing the word.
+        kind = self.execution_variant.domain_kind
+        if kind == "backward":
+            return "return (CompactExit){(uintptr_t)(this_instr - frame->ir_words), COMPACT_DISPATCH_CURRENT};"
+        if kind != "append":
+            raise StackError("unexpected error in compact operation")
+        super().goto_error(offset, storage)
+        return "return (CompactExit){(uintptr_t)(this_instr - frame->ir_words), COMPACT_APPEND_ERROR};"
+
+    def release_displaced(self):
+        # Fixed scratch writers do not displace; the FOR-local precheck has
+        # excluded the callback arm before acquisition.
+        self.emit("assert(PyValue_IsNull(ir_displaced));\n")
+
+
 def emit_final_outputs(inst, fmt, mode, stack: IRStack, out: CWriter) -> int | None:
     """The physical final publication shared by ordinary and observed paths."""
     stack.final = True
     stack.flush(out)
+    if stack.layout.compact is not None and stack.layout.compact.startswith("for_"):
+        return fmt.dst_offset
     if mode == STORE_RESULT and fmt.window:
         dst = FIELD_VARS[fmt.field_of(ROLE_DST)]
         if stack.observer_deferred is not None:
@@ -7048,6 +7292,7 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
                  roles: dict[str, set[str]]) -> None:
     "One pass of generate_handler, which records the roles it finds"
     emitter.pending_owner = None
+    emitter.local_result_source = None
     emitter.shape_read_guards = 0
     emitter.shape_read_uses = 0
     emitter.ownership_events = []
@@ -7092,6 +7337,15 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
     emitter.call_normal_drained = False
     emitter.call_kind = ""
     emitter.taken_outputs = set()
+    emitter.reached_acquisitions = set()
+    acquired = (canonical_output_sources(inst, fmt) if emitter.compact and
+                emitter.execution_variant.domain_kind == "method" else
+                frozenset(entry.item.name for entry in external_io(inst)[1])
+                if emitter.compact and emitter.execution_variant.domain_kind == "argument" else ())
+    emitter.canonical_acquisitions = {
+        id(stmt): item for part in inst.parts if isinstance(part, Uop)
+        for item in acquired
+        if (stmt := _sole_top_level_assignment(part, item)) is not None}
     operation = None
     emitter.has_record = record
     if name != inst.name and name not in EXECUTION_VARIANTS and call_role_variant(name) is None:
@@ -7102,7 +7356,7 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
     emitter.call_fallback = f"call_transaction_fallback_{name}"
     is_target = inst.is_target and name == inst.name
     out.emit("\n")
-    out.emit(f"TARGET({name}) {{\n")
+    out.emit(f"case {name}: {{\n" if emitter.compact else f"TARGET({name}) {{\n")
     bridge_bound = value_bridge_bound(name, inst)
     out.emit(f"int opcode = {canonical_handler(name)};\n")
     out.emit(f"(void)(opcode);\n")
@@ -7125,7 +7379,8 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
     if not inst.properties.no_save_ip:
         out.emit(f"frame->instr_ptr = next_instr;\n")
     out.emit(f"next_instr += 1;\n")
-    out.emit(f"INSTRUCTION_STATS({canonical_handler(name)});\n")
+    if not emitter.compact:
+        out.emit(f"INSTRUCTION_STATS({canonical_handler(name)});\n")
     if is_target:
         qualifier = "" if transaction or emitter.result_publication is not None or inst.name == "BINARY_OP" or canonical_handler(name) in ("CALL", "CALL_KW", "STORE_SUBSCR", "LOAD_GLOBAL", "LOAD_ATTR", "STORE_ATTR") else "const "
         out.emit(f"_PyIRWord* {qualifier}this_instr = next_instr - 1;\n")
@@ -7245,11 +7500,26 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
                      owning_result=owned_alias_result(inst, external_io(inst)[1]),
                      call_kind=emitter.call_kind if call_window else None)
     if emitter.execution_variant is not None:
-        layout = replace(layout, local_fields=emitter.execution_variant.local_fields,
-                         temp_fields=emitter.execution_variant.temp_fields)
+        variant = emitter.execution_variant
+        layout = replace(layout, local_fields=variant.local_fields,
+                         temp_fields=variant.temp_fields,
+                         consumed_fields=variant.consumed_fields if emitter.compact else ())
+        if emitter.compact:
+            if variant.domain_kind.startswith("for_"):
+                emitter.local_result_source = for_local_result_source(inst, fmt)
+                if emitter.local_result_source is None:
+                    raise analysis_error("compact FOR lost its source receipt", inst.where)
+                layout = replace(layout, compact=variant.domain_kind,
+                                 local_result=emitter.local_result_source.result)
+            else:
+                layout = replace(layout, compact=variant.domain_kind)
     stack: Stack = IRStack(layout, roles)
     insert_braces = len([p for p in inst.parts if isinstance(p, Uop)]) > 1
     reachable = True
+    if emitter.compact and emitter.execution_variant.domain_kind == "for_local":
+        out.emit("if (_PyValue_MayDealloc(IR_SLOT(IR_A(ir_word)))) {\n")
+        emitter.emit_jump_to_predicted(inst)
+        out.emit("}\n")
     for part in inst.parts:
         try:
             reachable, stack = write_uop(part, emitter, stack, inst, insert_braces)
@@ -7303,7 +7573,7 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
                 not any(stack.read_fields.values())):
             emitter.error_checkpoint_sites[0] = ErrorCheckpoint(
                 0, 0, stack.home_node, tuple(stack.home_graph.nodes[:stack.home_node]))
-        out.emit("DISPATCH();\n")
+        out.emit("goto compact_dispatch;\n" if emitter.compact else "DISPATCH();\n")
         emitter.error_finalized = True
     normal_edges = ({1} if fmt.jump_always else {0, 1}
                     if (fmt.jumps or fmt.forward) and not fmt.names_target else {0})
@@ -7365,6 +7635,8 @@ def generate_ir_cases(analysis: Analysis, formats: dict[str, IRFormat],
     emitter = IREmitter(out, analysis, formats)
     out.emit("\n")
     for name, inst in sorted(handler_instructions(analysis).items()):
+        if name in COMPACT_VARIANTS:
+            continue
         emitter.handler_format = formats[name]
         emitter.allowed_error_checkpoints = frozenset(
             checkpoint.id for checkpoint in (checkpoints or {}).get(name, ()))
@@ -7639,6 +7911,8 @@ def boxing_handlers(analysis: Analysis, formats: dict[str, IRFormat],
     import io
     result = set()
     for name, inst in sorted(handler_instructions(analysis).items()):
+        if name in COMPACT_VARIANTS:
+            continue
         if formats[name].transparent:
             kind = normal_transfer_kind(inst, formats[name])
             if programs is not None and kind != "_PyIR_TRANSFER_UNKNOWN":
@@ -7694,6 +7968,8 @@ def boxing_handlers(analysis: Analysis, formats: dict[str, IRFormat],
         # vacate in one member does not certify an uncovered sibling.
         grouped: dict[str, list[str]] = {}
         for name in handler_instructions(analysis):
+            if name in COMPACT_VARIANTS:
+                continue
             grouped.setdefault(formats[name].group, []).append(name)
         for members in grouped.values():
             yielded = [programs[name] for name in members
@@ -8723,7 +8999,7 @@ def handler_contracts(analysis: Analysis,
                              error_routes, observer_entries, checkpoints, normal_storage)
     for group in {fmt.group for fmt in formats.values()}:
         members = [name for name in handler_instructions(analysis)
-                   if formats[name].group == group]
+                   if formats[name].group == group and name not in COMPACT_VARIANTS]
         # Stack-only formats have no independently emitted family members.
         # They cannot acquire a storage certificate from an empty intersection.
         if not members:
@@ -8754,6 +9030,8 @@ def handler_contracts(analysis: Analysis,
              **{name: analysis.instructions[name] for name in STACK_ONLY
                 if name in analysis.instructions}}
     for name, inst in insts.items():
+        if name in COMPACT_VARIANTS:
+            continue
         fmt = formats[name]
         inputs, outputs = external_io(inst)
         publication = result_publication_contract(inst, fmt)
@@ -8777,6 +9055,10 @@ def handler_contracts(analysis: Analysis,
             error_checkpoints=checkpoints.get(name, ()),
             normal_storage=normal_storage.get(name),
         )
+    for name, variant in execution_variants(analysis).items():
+        if name in COMPACT_VARIANTS:
+            original = result[variant.base]
+            result[name] = replace(original, effects=[*original.effects, "_PyIR_EXECUTION_ONLY"])
     return result
 
 
@@ -8977,6 +9259,75 @@ def check_no_addressable_locals(analysis: Analysis) -> None:
             + "\n  ".join(sorted({text for text, _ in errors})), errors[0][1])
 
 
+
+def generate_compact_domain(analysis: Analysis, formats: dict[str, IRFormat],
+                            outfile: TextIO) -> None:
+    active = {name: variant for name, variant in execution_variants(analysis).items()
+              if name in COMPACT_VARIANTS and not variant.pending}
+    if not active:
+        return
+    out = CWriter(outfile, 0, False)
+    out.emit("\n/* Finite ordinary-C domain; all inter-operation owners are homed. */\n")
+    out.emit("typedef struct { uintptr_t word_index; uintptr_t exit_kind; } CompactExit;\n")
+    out.emit("enum { COMPACT_DISPATCH_CURRENT, COMPACT_APPEND_ERROR };\n")
+    out.emit("static_assert(sizeof(CompactExit) == 2 * sizeof(uintptr_t), \"two-word domain exit\");\n")
+    out.emit("#if !defined(Py_STATS) && !defined(Py_GIL_DISABLED) && !defined(__EMSCRIPTEN__)\n")
+    out.emit("static inline int compact_empty_poll(PyThreadState *tstate) {\n")
+    out.emit("return periodics_pending(tstate) != 0;\n")
+    out.emit("}\n")
+    out.emit("static Py_NO_INLINE CompactExit compact_domain_run(PyThreadState *tstate, _PyInterpreterFrame *frame, uintptr_t word_index) {\n")
+    out.emit("PyValue *slots = _PyFrame_Slots(frame);\n")
+    out.emit("_PyInstr *next_instr = frame->ir_words + word_index;\n")
+    out.emit("compact_dispatch:;\n")
+    out.emit("assert(frame == tstate->current_frame);\n")
+    out.emit("assert(IR_EXECUTING_COPY_OK(frame));\n")
+    out.emit("_PyIRWord ir_word = *next_instr;\n")
+    out.emit("switch (IR_HANDLER(ir_word)) {\n")
+    instructions = handler_instructions(analysis)
+    for name, variant in active.items():
+        emitter = CompactEmitter(out, analysis, formats)
+        emitter.handler_format = formats[name]
+        emitter.allowed_error_checkpoints = None
+        generate_handler(name, instructions[name], formats[name], emitter, out, False)
+    out.emit("default: return (CompactExit){(uintptr_t)(next_instr - frame->ir_words), COMPACT_DISPATCH_CURRENT};\n")
+    out.emit("}\n")
+    out.emit("}\n")
+    out.emit("#endif\n")
+    out.emit("TARGET(COMPACT_DOMAIN) {\n")
+    out.emit("_PyValueTemps *const value_temps = NULL;\n")
+    out.emit("int opcode = _PyIR_CompactOrdinary(IR_HANDLER(ir_word));\n")
+    out.emit("#if !defined(Py_STATS) && !defined(Py_GIL_DISABLED) && !defined(__EMSCRIPTEN__)\n")
+    out.emit("PyCodeObject *code = frame->owner == FRAME_OWNED_BY_THREAD ? _PyFrame_GetCode(frame) : NULL;\n")
+    out.emit("if (frame->owner == FRAME_OWNED_BY_THREAD && frame == tstate->current_frame &&\n")
+    out.emit("    IR_EXECUTING_COPY_OK(frame) &&\n")
+    out.emit("    FT_ATOMIC_LOAD_UINTPTR_ACQUIRE(code->_co_instrumentation_version) ==\n")
+    out.emit("        (_Py_atomic_load_uintptr_relaxed(&tstate->interp->ceval.instrumentation_version) & ~_PY_EVAL_EVENTS_MASK) &&\n")
+    out.emit("    code->_co_monitoring == NULL && !tstate->c_tracefunc && !tstate->c_profilefunc &&\n")
+    out.emit("    !tstate->tracing && !IS_PEP523_HOOKED(tstate) &&\n")
+    out.emit("    !PyDTrace_FUNCTION_ENTRY_ENABLED() && !PyDTrace_FUNCTION_RETURN_ENABLED() &&\n")
+    out.emit("    !PyDTrace_LINE_ENABLED()\n")
+    out.emit("#ifdef Py_DEBUG\n")
+    out.emit("    && frame->lltrace < 5\n")
+    out.emit("#endif\n")
+    out.emit(") {\n")
+    out.emit("CompactExit reached = compact_domain_run(tstate, frame, (uintptr_t)(next_instr - frame->ir_words));\n")
+    out.emit("if (reached.exit_kind == COMPACT_APPEND_ERROR) {\n")
+    out.emit("_PyInstr *origin = frame->ir_words + reached.word_index;\n")
+    out.emit("(void)value_operation_refresh(tstate, frame, origin, PyValue_NULL);\n")
+    out.emit("PROCESS_ERROR_AT(RAISE, 0, origin);\n")
+    out.emit("}\n")
+    out.emit("assert(reached.exit_kind == COMPACT_DISPATCH_CURRENT);\n")
+    out.emit("slots = _PyFrame_Slots(frame);\n")
+    out.emit("next_instr = frame->ir_words + reached.word_index;\n")
+    out.emit("ir_word = *next_instr;\n")
+    out.emit("opcode = _PyIR_CompactOrdinary(IR_HANDLER(ir_word));\n")
+    out.emit("}\n")
+    out.emit("#endif\n")
+    out.emit("PRE_DISPATCH_GOTO();\n")
+    out.emit("DISPATCH_GOTO();\n")
+    out.emit("}\n")
+
+
 def generate_ir(filenames: list[str], analysis: Analysis, outfile: TextIO,
                 lines: bool) -> None:
     formats = compute_formats(analysis)
@@ -8996,6 +9347,7 @@ def generate_ir(filenames: list[str], analysis: Analysis, outfile: TextIO,
     emitter = IREmitter(out, analysis, formats)
     generate_ir_labels(analysis, emitter)
     outfile.write(f"{LABEL_END_MARKER}\n")
+    generate_compact_domain(analysis, formats, outfile)
 
 
 def function_proto(name: str, prefix: str = "_TAIL_CALL_") -> str:
@@ -9020,7 +9372,10 @@ def generate_ir_targets(filenames: list[str], analysis: Analysis,
         out.emit(f"{function_proto(name)};\n")
     out.emit("\n")
     for name in sorted(ids):
-        out.emit(f"{function_proto(name)};\n")
+        if name not in COMPACT_VARIANTS:
+            out.emit(f"{function_proto(name)};\n")
+    if any(name in ids and not variant.pending for name, variant in COMPACT_VARIANTS.items()):
+        out.emit(f"{function_proto('COMPACT_DOMAIN')};\n")
     out.emit("\n")
     out.emit(function_proto("UNKNOWN_OPCODE"))
     out.emit(" {\n")
@@ -9033,6 +9388,11 @@ def generate_ir_targets(filenames: list[str], analysis: Analysis,
     out.emit(f"static py_tail_call_funcptr instruction_funcptr_handler_table[{n}] = {{\n")
     for i in range(n):
         name = by_index.get(i, "UNKNOWN_OPCODE")
+        if name in COMPACT_VARIANTS:
+            variant = COMPACT_VARIANTS[name]
+            name = ("COMPACT_DOMAIN" if not variant.pending and
+                    variant.domain_kind in {"for_local", "for_window", "append"}
+                    else variant.base)
         out.emit(f"[{i}] = _TAIL_CALL_{name},\n")
     out.emit("};\n")
 

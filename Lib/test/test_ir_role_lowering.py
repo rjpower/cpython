@@ -151,11 +151,17 @@ class RoleLoweringTests(unittest.TestCase):
         self.assertNotIn(FOR_PENDING, names(function.__code__))
 
     def test_private_roles_are_rejected_on_public_images(self):
-        code = functions()["last"].__code__
-        original = code.co_code
-        for name in (FOR_PENDING, FOR_LOCAL, APPEND_TEMP):
-            changed = admission.replace_word(code, 0,
-                (opcode._ir_opmap[name], 0, 0, 0, 0))
+        namespace = functions()
+        for name, function, ordinary in ((FOR_PENDING, "last", "FOR_ITER"),
+                                         (FOR_LOCAL, "last", "FOR_ITER"),
+                                         (APPEND_TEMP, "collect", "LIST_APPEND")):
+            code = namespace[function].__code__
+            original = code.co_code
+            index, word = next((index, word) for index, word in
+                               enumerate(_testinternalcapi.get_ir(code))
+                               if word[0] == ordinary)
+            changed = admission.replace_word(code, index,
+                (opcode._ir_opmap[name], *word[1:]))
             for route in (admission.construct, lambda co, **kw: co.replace(**kw)):
                 with self.assertRaisesRegex(ValueError, "execution-only"):
                     route(code, co_code=changed)

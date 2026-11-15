@@ -406,3 +406,98 @@ def validate_nullable_inputs(part: Uop) -> None:
             state[guarded] = frozenset()
 
     walk(part.body, aliases, set())
+
+
+# Summary admission reduces these actual generic semantics. Pin their complete
+# source bodies, not a handler-name roster or a consumed-home certificate.
+# Specialized readers separately share their guards/raw reads with owning ops.
+SUMMARY_PRIMITIVE_BODIES = {'_JUMP_IF_FALSE_OR_POP': '{ PyValue held = TAKE ( cond ) ; int truth = _PyValue_IsTrue ( held '
+                          ') ; if ( truth < 0 ) { PyValue_CLOSE ( held ) ; ERROR_NO_POP ( ) ; '
+                          '} if ( ! truth ) { res = held ; JUMPTO ( oparg ) ; } else { '
+                          'PyValue_CLOSE ( held ) ; res = PyValue_NULL ; } }',
+ '_JUMP_IF_TRUE_OR_POP': '{ PyValue held = TAKE ( cond ) ; int truth = _PyValue_IsTrue ( held '
+                         ') ; if ( truth < 0 ) { PyValue_CLOSE ( held ) ; ERROR_NO_POP ( ) ; } '
+                         'if ( truth ) { res = held ; JUMPTO ( oparg ) ; } else { '
+                         'PyValue_CLOSE ( held ) ; res = PyValue_NULL ; } }',
+ '_LOAD_ATTR': '{ PyObject * name = GETITEM ( FRAME_CO_NAMES , oparg >> 1 ) ; int method = '
+               'oparg & 1 ; PyValue receiver = TAKE ( owner ) ; INPUTS_DEAD ( ) ; SYNC_SP ( ) '
+               '; PyValue pending = PyValue_NULL ; PyValue pending_self = PyValue_NULL ; if ( '
+               'method ) { _PyStatusValue found = _PyValue_GetMethod ( receiver , name ) ; '
+               'pending = found . value ; if ( found . status > 0 ) { pending_self = '
+               'PyValue_DUP ( receiver ) ; } } else { pending = _PyValue_GetAttr ( receiver , '
+               'name ) ; } if ( PyValue_IsNull ( pending ) ) { value_operation_close3 ( '
+               'receiver , PyValue_NULL , PyValue_NULL ) ; IR_ABORT_VALUE_READER ( ) ; } '
+               'IR_COMPLETE_ATTR_READER ( pending , pending_self , receiver , method ) ; attr '
+               '= pending ; }',
+ '_LOAD_GLOBAL': '{ PyObject * name = GETITEM ( FRAME_CO_NAMES , oparg >> 1 ) ; '
+                 'IR_WRITE_OUTPUT ( res , 0 , value_load_global ( GLOBALS ( ) , BUILTINS ( ) , '
+                 'name ) ) ; IR_FINISH_VALUE_OPERATION ( ) ; ERROR_IF ( PyValue_IsNull ( res [ '
+                 '0 ] ) ) ; }',
+ '_COMPARE_OP': '{ assert ( ( oparg >> 5 ) <= Py_GE ) ; PyValue cmp = _PyValue_RichCompare ( '
+                'left , right , oparg >> 5 ) ; DECREF_INPUTS ( ) ; ERROR_IF ( PyValue_IsNull ( '
+                'cmp ) ) ; if ( oparg & 16 ) { int res_bool = _PyValue_IsTrue ( cmp ) ; '
+                'PyValue_CLOSE ( cmp ) ; ERROR_IF ( res_bool < 0 ) ; res = res_bool ? '
+                'PyValue_True : PyValue_False ; } else { res = cmp ; } }',
+ '_TO_BOOL': '{ int err = _PyValue_IsTrue ( value ) ; PyValue_CLOSE ( value ) ; ERROR_IF ( err '
+             '< 0 ) ; res = err ? PyValue_True : PyValue_False ; }',
+ '_JUMP_IF_COND': '{ assert ( PyValue_BoolCheck ( cond ) ) ; int flag = PyValue_IsTrue ( cond '
+                  ') ^ IR_FUSED_IF_FALSE ( ) ; DEAD ( cond ) ; RECORD_BRANCH_TAKEN ( FB_TAKEN '
+                  '( ) , flag ) ; if ( flag ) { JUMPBY ( IR_FUSED_DISTANCE ( ) ) ; } }',
+ '_POP_JUMP_IF_FALSE': '{ assert ( PyValue_BoolCheck ( cond ) ) ; int flag = PyValue_IsFalse ( '
+                       'cond ) ; DEAD ( cond ) ; RECORD_BRANCH_TAKEN ( FB_BRANCH ( ) , flag ) '
+                       '; if ( flag ) { JUMPTO ( oparg ) ; } }',
+ '_POP_JUMP_IF_TRUE': '{ assert ( PyValue_BoolCheck ( cond ) ) ; int flag = PyValue_IsTrue ( '
+                      'cond ) ; DEAD ( cond ) ; RECORD_BRANCH_TAKEN ( FB_BRANCH ( ) , flag ) ; '
+                      'if ( flag ) { JUMPTO ( oparg ) ; } }'}
+
+
+SUMMARY_PRIMITIVE_PARTS = {'LOAD_ATTR': (('skip', 1),
+               ('uop', '_SPECIALIZE_LOAD_ATTR'),
+               ('skip', 8),
+               ('uop', '_LOAD_ATTR')),
+ 'LOAD_GLOBAL': (('skip', 1),
+                 ('uop', '_SPECIALIZE_LOAD_GLOBAL'),
+                 ('skip', 3),
+                 ('uop', '_LOAD_GLOBAL'),
+                 ('uop', '_NULL_SLOT_CONDITIONAL')),
+ 'COMPARE_OP': (('skip', 1), ('uop', '_SPECIALIZE_COMPARE_OP'), ('uop', '_COMPARE_OP')),
+ 'COMPARE_OP_JUMP': (('skip', 1),
+                     ('uop', '_SPECIALIZE_COMPARE_OP'),
+                     ('uop', '_COMPARE_OP'),
+                     ('uop', '_JUMP_IF_COND')),
+ 'TO_BOOL': (('skip', 1), ('uop', '_SPECIALIZE_TO_BOOL'), ('skip', 2), ('uop', '_TO_BOOL')),
+ 'POP_JUMP_IF_FALSE': (('skip', 1),
+                       ('uop', '_SPECIALIZE_POP_JUMP_IF'),
+                       ('skip', 2),
+                       ('uop', '_TO_BOOL'),
+                       ('uop', '_POP_JUMP_IF_FALSE')),
+ 'POP_JUMP_IF_TRUE': (('skip', 1),
+                      ('uop', '_SPECIALIZE_POP_JUMP_IF'),
+                      ('skip', 2),
+                      ('uop', '_TO_BOOL'),
+                      ('uop', '_POP_JUMP_IF_TRUE')),
+ 'JUMP_IF_FALSE_OR_POP': (('uop', '_JUMP_IF_FALSE_OR_POP'),),
+ 'JUMP_IF_TRUE_OR_POP': (('uop', '_JUMP_IF_TRUE_OR_POP'),)}
+
+
+def validate_summary_primitives(analysis):
+    from analyzer import Skip
+    instructions = {**analysis.instructions, **analysis.ir_only}
+    for name, expected in SUMMARY_PRIMITIVE_PARTS.items():
+        inst = instructions.get(name)
+        actual = () if inst is None else tuple(
+            ("uop", part.name) if isinstance(part, Uop) else
+            ("skip", part.size) if isinstance(part, Skip) else ("flush", 0)
+            for part in inst.parts)
+        if actual != expected:
+            raise analysis_error("summary generic primitive composition changed: " + name,
+                                 inst.where if inst is not None else next(iter(instructions.values())).where)
+    parts = {part.name: part for inst in {**analysis.instructions, **analysis.ir_only}.values()
+             for part in inst.parts if isinstance(part, Uop)}
+    for name, expected in SUMMARY_PRIMITIVE_BODIES.items():
+        part = parts.get(name)
+        actual = None if part is None else " ".join(
+            token.text for token in part.body.tokens() if token.kind != "COMMENT")
+        if actual != expected:
+            token = next(iter(part.body.tokens())) if part is not None else next(iter(analysis.instructions.values())).where
+            raise analysis_error("summary generic primitive source changed: " + name, token)

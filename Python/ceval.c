@@ -11,6 +11,9 @@
 #include "pycore_transition_roots.h" // _PyTransitionRoots
 #include "pycore_tuple.h"         // _PyTuple_PackValues()
 #include "pycore_value_call.h"    // _PyValue_VectorcallTstate()
+#include "pycore_typeobject.h"
+#include "pycore_unicodeobject.h"
+#include "pycore_value_slots.h"
 #include "pycore_value_ops.h"     // _PyValue_AsSsize_t()
 
 #ifdef HAVE_PTHREAD_NP_H
@@ -1335,6 +1338,285 @@ instrumentation_is_current(PyThreadState *tstate, PyCodeObject *code)
 #endif
 }
 #endif
+
+/* A summary reads only while the original function and all arguments still
+ * occupy their CALL homes. No borrowed projection survives this function. */
+static inline PyValueBorrow
+call_summary_path(PyFunctionObject *func, _PyCodeExec *exec,
+                  const _PyIRCallSummary *summary, unsigned int index,
+                  PyValue *window, int has_self)
+{
+    if (index >= 4) {
+        return PyValue_Borrow(PyValue_NULL);
+    }
+    const _PyIRSummaryPath *path = &summary->paths[index];
+    PyValueBorrow value;
+    switch (path->root_kind) {
+        case _PyIR_SUMMARY_ROOT_PARAMETER:
+            if (path->root >= summary->arity) {
+                return PyValue_Borrow(PyValue_NULL);
+            }
+            value = PyValue_Borrow(window[path->root + 2 - has_self]);
+            break;
+        case _PyIR_SUMMARY_ROOT_CONSTANT: {
+            PyCodeObject *code = (PyCodeObject *)func->func_code;
+            if (path->root >= (size_t)PyTuple_GET_SIZE(code->co_consts)) {
+                return PyValue_Borrow(PyValue_NULL);
+            }
+            value = PyTuple_GET_VALUE(code->co_consts, path->root);
+            break;
+        }
+        case _PyIR_SUMMARY_ROOT_FALSE:
+            value = PyValue_Borrow(PyValue_False);
+            break;
+        case _PyIR_SUMMARY_ROOT_TRUE:
+            value = PyValue_Borrow(PyValue_True);
+            break;
+        case _PyIR_SUMMARY_ROOT_GLOBAL_CLASS:
+            value = _PyIR_SummaryGlobal(func, exec, &summary->global);
+            if (!PyValue_IsNull(value) && summary->class_value.kind != _PyIR_SUMMARY_SITE_NONE) {
+                value = _PyIR_SummaryClass(exec, &summary->class_value, value);
+            }
+            break;
+        default:
+            return PyValue_Borrow(PyValue_NULL);
+    }
+    /* Four statically bounded dataflow reads, not a descriptor evaluator. */
+#define SUMMARY_READ_STEP(N) \
+    if (path->depth > (N)) { \
+        if (PyValue_IsNull(value) || path->steps[N] >= summary->nreads) { \
+            return PyValue_Borrow(PyValue_NULL); \
+        } \
+        value = _PyIR_SummaryProject(exec, &summary->reads[path->steps[N]], value); \
+    }
+    SUMMARY_READ_STEP(0)
+    SUMMARY_READ_STEP(1)
+    SUMMARY_READ_STEP(2)
+    SUMMARY_READ_STEP(3)
+#undef SUMMARY_READ_STEP
+    return value;
+}
+
+static inline int
+call_summary_predicate(PyFunctionObject *func, _PyCodeExec *exec,
+                       const _PyIRCallSummary *summary, PyValue *window, int has_self)
+{
+    if (summary->compare_kind == _PyIR_SUMMARY_COMPARE_BOOL) {
+        PyValueBorrow value = call_summary_path(func, exec, summary, summary->test_path,
+                                                window, has_self);
+        if (!PyValue_BoolCheck(value)) {
+            return -1;
+        }
+        return PyValue_Is(value, PyValue_True);
+    }
+    PyValueBorrow left = call_summary_path(func, exec, summary, summary->lhs_path, window, has_self);
+    PyValueBorrow right = call_summary_path(func, exec, summary, summary->rhs_path, window, has_self);
+    if (PyValue_IsInlineInt(left) && PyValue_IsInlineInt(right)) {
+        return (COMPARISON_BIT(_PyValue_IntScaled(left), _PyValue_IntScaled(right)) &
+                summary->compare_op) != 0;
+    }
+    int op = summary->compare_op >> 5;
+    if ((op == Py_EQ || op == Py_NE) && PyValue_IsObject(left) && PyValue_IsObject(right)) {
+        PyObject *a = PyValue_AsKnownObjectBorrow(left);
+        PyObject *b = PyValue_AsKnownObjectBorrow(right);
+        PyTypeObject *type = Py_TYPE(a);
+        if (type == Py_TYPE(b) && type->tp_richcompare == _Py_BaseObject_RichCompare &&
+            _PyType_VALUE_SLOT(type, richcompare) == _PyObject_ValueRichCompare)
+        {
+            return (a == b) ^ (op == Py_NE);
+        }
+    }
+    return -1;
+}
+
+static inline int
+call_summary_no_tools(PyThreadState *tstate, PyCodeObject *caller, PyCodeObject *callee)
+{
+    if (IS_PEP523_HOOKED(tstate) || tstate->c_tracefunc || tstate->c_profilefunc ||
+        tstate->tracing || caller->_co_monitoring || callee->_co_monitoring)
+    {
+        return 0;
+    }
+    for (int i = 0; i < _PY_MONITORING_UNGROUPED_EVENTS; i++) {
+        if (tstate->interp->monitors.tools[i]) {
+            return 0;
+        }
+    }
+#ifdef WITH_DTRACE
+    if (PyDTrace_FUNCTION_ENTRY_ENABLED() || PyDTrace_FUNCTION_RETURN_ENABLED()) {
+        return 0;
+    }
+#endif
+    return 1;
+}
+
+#ifdef Py_DEBUG
+static int
+summary_debug_globals_clear(PyObject *globals)
+{
+    if (!PyDict_CheckExact(globals)) { return 0; }
+    PyDictKeysObject *keys = ((PyDictObject *)globals)->ma_keys;
+    if (keys->dk_kind != DICT_KEYS_UNICODE) { return 0; }
+    PyDictUnicodeEntry *entries = DK_UNICODE_ENTRIES(keys);
+    for (Py_ssize_t i = 0; i < keys->dk_nentries; i++) {
+        if (entries[i].me_key != NULL &&
+            _PyUnicode_Equal((PyObject *)entries[i].me_key, &_Py_ID(__lltrace__)))
+        {
+            return 0;
+        }
+    }
+    return 1;
+}
+#endif
+
+static inline PyValue
+call_summary_try(PyThreadState *tstate, _PyInterpreterFrame *frame, _PyFbCall *fb,
+                 PyValue *window, int nargs, int has_self, int call_state)
+{
+#if defined(Py_GIL_DISABLED) || defined(__EMSCRIPTEN__)
+    return PyValue_NULL;
+#else
+    if (fb->h.kind != FB_CALL || (fb->h.state != FB_MONO && fb->h.state != FB_POLY) ||
+        (call_state & CALL_FAILED) ||
+        (call_state & (CALL_EFFECTS | CALL_SELF_PRESENT)) != (has_self ? CALL_SELF_PRESENT : 0) ||
+        !PyValue_IsObject(window[0]) || !PyFunction_Check(PyValue_AsKnownObjectBorrow(window[0])) ||
+        fb->binding_flags != (_Py_CALL_BIND_SUMMARY | (has_self ? _Py_CALL_BIND_SELF : 0)) ||
+        fb->binding.summary.schema != _Py_CALL_SUMMARY_SCHEMA || fb->binding.summary.reserved ||
+        frame->pending_redirect || tstate->py_recursion_remaining <= 1)
+    {
+        return PyValue_NULL;
+    }
+    PyFunctionObject *func = (PyFunctionObject *)PyValue_AsKnownObjectBorrow(window[0]);
+    PyCodeObject *code = (PyCodeObject *)func->func_code;
+    _PyCodeExec *exec = code->_co_exec;
+    const _PyIRCallSummary *summary = exec == NULL ? NULL : _PyIR_PlanSummary(exec->semantic_plan);
+    if (func->vectorcall != _PyFunction_Vectorcall || func->func_version != fb->func_version ||
+        summary == NULL || summary->arity != nargs + has_self ||
+        summary->nreads > 4 || summary->flags || summary->reserved ||
+        fb->binding.summary.form_arity != (summary->form | (summary->arity << 8)) ||
+        code->co_argcount != summary->arity || !_PyThreadState_HasStackSpace(tstate, code->co_framesize) ||
+        exec->nwords == 0 || IR_HANDLER(exec->words[0]) != RESUME ||
+        _Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker) !=
+            FT_ATOMIC_LOAD_UINTPTR_ACQUIRE(code->_co_instrumentation_version) ||
+        !call_summary_no_tools(tstate, _PyFrame_GetCode(frame), code))
+    {
+        return PyValue_NULL;
+    }
+#ifdef Py_DEBUG
+    if (frame->lltrace || Py_GETENV("PYTHON_LLTRACE") != NULL ||
+        !summary_debug_globals_clear(frame->f_globals) ||
+        !summary_debug_globals_clear(func->func_globals))
+    {
+        return PyValue_NULL;
+    }
+#endif
+    PyValueBorrow selected;
+    switch (summary->form) {
+        case _PyIR_SUMMARY_RETURN:
+            selected = call_summary_path(func, exec, summary, summary->result_path, window, has_self);
+            break;
+        case _PyIR_SUMMARY_PREDICATE: {
+            int test = call_summary_predicate(func, exec, summary, window, has_self);
+            if (test < 0) { return PyValue_NULL; }
+            selected = PyValue_Borrow(test ? PyValue_True : PyValue_False);
+            break;
+        }
+        case _PyIR_SUMMARY_SELECT: {
+            int test = call_summary_predicate(func, exec, summary, window, has_self);
+            if (test < 0) { return PyValue_NULL; }
+            selected = call_summary_path(func, exec, summary,
+                test ? summary->true_path : summary->false_path, window, has_self);
+            break;
+        }
+        default:
+            return PyValue_NULL;
+    }
+    if (PyValue_IsNull(selected)) { return PyValue_NULL; }
+    return IR_CANONICAL_HOME_DUP(selected);
+#endif
+}
+
+/* Only summary completion uses these controls. The cold helper closes one
+ * source-declared owner, never a window/range, and never restores the old PC. */
+enum { SUMMARY_NORMAL, SUMMARY_PENDING, SUMMARY_APPLIED };
+#define SUMMARY_ERROR 4
+
+typedef struct {
+    uint64_t generation;
+    int pending;
+} SummaryCallback;
+
+static inline SummaryCallback
+summary_before_callback(_PyInterpreterFrame *frame)
+{
+    return (SummaryCallback){frame->frame_obj ? frame->frame_obj->f_lineno_generation : 0,
+                             frame->pending_redirect};
+}
+
+static int
+summary_after_callback(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                       _PyInstr *site, SummaryCallback before, int control)
+{
+    if (!value_frame_is_current(tstate, frame)) {
+        value_revalidation_error("summary callback changed the active frame");
+        return control | SUMMARY_ERROR;
+    }
+    _PyCodeExec *exec = _PyFrame_Exec(frame);
+    if (frame->instr_ptr < exec->words || frame->instr_ptr >= exec->words + exec->nwords) {
+        value_revalidation_error("summary callback changed executing words");
+        return control | SUMMARY_ERROR;
+    }
+    uint64_t after = frame->frame_obj ? frame->frame_obj->f_lineno_generation : 0;
+    if ((control & 3) == SUMMARY_APPLIED || frame->instr_ptr != site ||
+        (!frame->pending_redirect && (after != before.generation || before.pending)))
+    {
+        return (control & SUMMARY_ERROR) | SUMMARY_APPLIED;
+    }
+    return (control & SUMMARY_ERROR) | (frame->pending_redirect ? SUMMARY_PENDING : SUMMARY_NORMAL);
+}
+
+static Py_NO_INLINE int
+summary_close(PyThreadState *tstate, _PyInterpreterFrame *frame,
+              _PyInstr *site, PyValue owner, int control)
+{
+    SummaryCallback before = summary_before_callback(frame);
+    PyObject *error = PyErr_GetRaisedException();
+    PyValue_XCLOSE(owner);
+    if (error != NULL) { PyErr_SetRaisedException(error); }
+    return summary_after_callback(tstate, frame, site, before, control);
+}
+
+static Py_NO_INLINE int
+summary_periodic(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                 _PyInstr *site, int control)
+{
+    SummaryCallback before = summary_before_callback(frame);
+    int err = check_periodics_at_end(tstate, frame);
+    control = summary_after_callback(tstate, frame, site, before, control);
+    return control | (err < 0 ? SUMMARY_ERROR : 0);
+}
+
+static Py_NO_INLINE int
+summary_pending_result(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                       _PyInstr *site, int base, int control)
+{
+    assert(frame->pending_redirect && frame->return_slot == IR_NO_DST);
+    SummaryCallback before = summary_before_callback(frame);
+    PyValue result = frame->base[base];
+    frame->base[base] = PyValue_NULL;
+    (void)_PyFrame_SetReturnValue(frame, result);
+    return summary_after_callback(tstate, frame, site, before, control);
+}
+
+static Py_NO_INLINE int
+summary_finish_redirect(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                        _PyInstr *site, int control)
+{
+    assert(frame->pending_redirect && frame->return_slot == IR_NO_DST);
+    SummaryCallback before = summary_before_callback(frame);
+    _PyFrame_CompleteRedirect(frame);
+    return summary_after_callback(tstate, frame, site, before, control);
+}
 
 /* After the operation, check that the frame is still its own and restore
  * the frame's instr_ptr to current, the handler's instruction (its

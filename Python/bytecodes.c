@@ -2120,9 +2120,8 @@ dummy_func(
             PyDictKeysObject *keys = FT_ATOMIC_LOAD_PTR_ACQUIRE(dict->ma_keys);
             DEOPT_IF(FT_ATOMIC_LOAD_UINT32_RELAXED(keys->dk_version) != globals_version);
             assert(keys->dk_kind == DICT_KEYS_UNICODE);
-            PyDictUnicodeEntry *entries = DK_UNICODE_ENTRIES(keys);
             DEOPT_IF(index >= (size_t)FT_ATOMIC_LOAD_SSIZE_RELAXED(keys->dk_nentries));
-            PyValueBorrow found = PyValue_Borrow(entries[index].me_value);
+            PyValueBorrow found = _PyIR_ReadGlobalRaw(keys, index);
             DEOPT_IF(PyValue_IsNull(found));
             res = PyValue_XDUP(found);
             STAT_INC(LOAD_GLOBAL, hit);
@@ -2135,9 +2134,8 @@ dummy_func(
             PyDictKeysObject *keys = FT_ATOMIC_LOAD_PTR_ACQUIRE(dict->ma_keys);
             DEOPT_IF(FT_ATOMIC_LOAD_UINT32_RELAXED(keys->dk_version) != builtins_version);
             assert(keys->dk_kind == DICT_KEYS_UNICODE);
-            PyDictUnicodeEntry *entries = DK_UNICODE_ENTRIES(keys);
             DEOPT_IF(index >= (size_t)FT_ATOMIC_LOAD_SSIZE_RELAXED(keys->dk_nentries));
-            PyValueBorrow found = PyValue_Borrow(entries[index].me_value);
+            PyValueBorrow found = _PyIR_ReadGlobalRaw(keys, index);
             DEOPT_IF(PyValue_IsNull(found));
             res = PyValue_XDUP(found);
             STAT_INC(LOAD_GLOBAL, hit);
@@ -2664,7 +2662,7 @@ dummy_func(
         op(_GUARD_TYPE_VERSION, (type_version/2, owner -- owner)) {
             PyTypeObject *tp = Py_TYPE(PyValue_AsKnownObjectBorrow(owner));
             assert(type_version != 0);
-            EXIT_IF(FT_ATOMIC_LOAD_UINT_RELAXED(tp->tp_version_tag) != type_version);
+            EXIT_IF(!_PyIR_TypeVersionMatches(tp, type_version));
         }
 
         op(_GUARD_TYPE_VERSION_LOCKED, (type_version/2, owner -- owner)) {
@@ -2686,8 +2684,7 @@ dummy_func(
 
         op(_LOAD_ATTR_INSTANCE_VALUE, (offset/1, owner -- attr)) {
             PyObject *owner_o = PyValue_AsKnownObjectBorrow(owner);
-            PyValue *value_ptr = (PyValue *)(((char *)owner_o) + offset);
-            PyValueBorrow found = PyValue_Borrow(*value_ptr);
+            PyValueBorrow found = _PyIR_ReadField(owner_o, offset);
             DEOPT_IF(PyValue_IsNull(found));
             attr = PyValue_XDUP(found);
             STAT_INC(LOAD_ATTR, hit);
@@ -2799,8 +2796,7 @@ dummy_func(
         op(_LOAD_ATTR_SLOT, (index/1, owner -- attr)) {
             PyObject *owner_o = PyValue_AsKnownObjectBorrow(owner);
 
-            PyValueBorrow value =
-                PyValue_Borrow(*(PyValue *)((char *)owner_o + index));
+            PyValueBorrow value = _PyIR_ReadField(owner_o, index);
             EXIT_IF(PyValue_IsNull(value));
             _PyValue_RecheckHome(value);
             attr = PyValue_DUP(value);
@@ -4180,6 +4176,13 @@ dummy_func(
         family(CALL, INLINE_CACHE_ENTRIES_CALL) = {
             CALL_BOUND_METHOD_EXACT_ARGS,
             CALL_PY_EXACT_ARGS,
+            CALL_PY_SUMMARY_0,
+            CALL_PY_SUMMARY_1,
+            CALL_PY_SUMMARY_2,
+            CALL_PY_SUMMARY_3,
+            CALL_PY_SUMMARY_SELF_0,
+            CALL_PY_SUMMARY_SELF_1,
+            CALL_PY_SUMMARY_SELF_2,
             CALL_TYPE_1,
             CALL_STR_1,
             CALL_TUPLE_1,
@@ -4416,6 +4419,106 @@ dummy_func(
             _INIT_CALL_PY_EXACT_ARGS +
             _SAVE_RETURN_SLOT +
             _PUSH_FRAME;
+
+        /* The complete parsed source contract accounts for every original
+         * owner before any calling close. No input array crosses a callback. */
+        ir_only inst(CALL_PY_SUMMARY_0, (unused/3, callable, padding -- res)) {
+            EXIT_IF(oparg != 0);
+            IR_TRY_CALL_SUMMARY(res, 0, 0);
+            IR_SUMMARY_HOLE(padding);
+            PyValue func_owner = TAKE(callable);
+            INPUTS_DEAD();
+            IR_SUMMARY_COMMIT(res);
+            IR_SUMMARY_CLOSE(func_owner);
+            IR_SUMMARY_FINISH();
+        }
+
+        ir_only inst(CALL_PY_SUMMARY_1, (unused/3, callable, padding, arg0 -- res)) {
+            EXIT_IF(oparg != 1);
+            IR_TRY_CALL_SUMMARY(res, 1, 0);
+            IR_SUMMARY_HOLE(padding);
+            PyValue func_owner = TAKE(callable);
+            PyValue arg_owner0 = TAKE(arg0);
+            INPUTS_DEAD();
+            IR_SUMMARY_COMMIT(res);
+            IR_SUMMARY_CLOSE(func_owner);
+            IR_SUMMARY_CLOSE(arg_owner0);
+            IR_SUMMARY_FINISH();
+        }
+
+        ir_only inst(CALL_PY_SUMMARY_2, (unused/3, callable, padding, arg0, arg1 -- res)) {
+            EXIT_IF(oparg != 2);
+            IR_TRY_CALL_SUMMARY(res, 2, 0);
+            IR_SUMMARY_HOLE(padding);
+            PyValue func_owner = TAKE(callable);
+            PyValue arg_owner0 = TAKE(arg0);
+            PyValue arg_owner1 = TAKE(arg1);
+            INPUTS_DEAD();
+            IR_SUMMARY_COMMIT(res);
+            IR_SUMMARY_CLOSE(func_owner);
+            IR_SUMMARY_CLOSE(arg_owner1);
+            IR_SUMMARY_CLOSE(arg_owner0);
+            IR_SUMMARY_FINISH();
+        }
+
+        ir_only inst(CALL_PY_SUMMARY_3, (unused/3, callable, padding, arg0, arg1, arg2 -- res)) {
+            EXIT_IF(oparg != 3);
+            IR_TRY_CALL_SUMMARY(res, 3, 0);
+            IR_SUMMARY_HOLE(padding);
+            PyValue func_owner = TAKE(callable);
+            PyValue arg_owner0 = TAKE(arg0);
+            PyValue arg_owner1 = TAKE(arg1);
+            PyValue arg_owner2 = TAKE(arg2);
+            INPUTS_DEAD();
+            IR_SUMMARY_COMMIT(res);
+            IR_SUMMARY_CLOSE(func_owner);
+            IR_SUMMARY_CLOSE(arg_owner2);
+            IR_SUMMARY_CLOSE(arg_owner1);
+            IR_SUMMARY_CLOSE(arg_owner0);
+            IR_SUMMARY_FINISH();
+        }
+
+        ir_only inst(CALL_PY_SUMMARY_SELF_0, (unused/3, callable, self_arg -- res)) {
+            EXIT_IF(oparg != 0);
+            IR_TRY_CALL_SUMMARY(res, 0, 1);
+            PyValue func_owner = TAKE(callable);
+            PyValue self_owner = TAKE(self_arg);
+            INPUTS_DEAD();
+            IR_SUMMARY_COMMIT(res);
+            IR_SUMMARY_CLOSE(func_owner);
+            IR_SUMMARY_CLOSE(self_owner);
+            IR_SUMMARY_FINISH();
+        }
+
+        ir_only inst(CALL_PY_SUMMARY_SELF_1, (unused/3, callable, self_arg, arg0 -- res)) {
+            EXIT_IF(oparg != 1);
+            IR_TRY_CALL_SUMMARY(res, 1, 1);
+            PyValue func_owner = TAKE(callable);
+            PyValue self_owner = TAKE(self_arg);
+            PyValue arg_owner0 = TAKE(arg0);
+            INPUTS_DEAD();
+            IR_SUMMARY_COMMIT(res);
+            IR_SUMMARY_CLOSE(func_owner);
+            IR_SUMMARY_CLOSE(arg_owner0);
+            IR_SUMMARY_CLOSE(self_owner);
+            IR_SUMMARY_FINISH();
+        }
+
+        ir_only inst(CALL_PY_SUMMARY_SELF_2, (unused/3, callable, self_arg, arg0, arg1 -- res)) {
+            EXIT_IF(oparg != 2);
+            IR_TRY_CALL_SUMMARY(res, 2, 1);
+            PyValue func_owner = TAKE(callable);
+            PyValue self_owner = TAKE(self_arg);
+            PyValue arg_owner0 = TAKE(arg0);
+            PyValue arg_owner1 = TAKE(arg1);
+            INPUTS_DEAD();
+            IR_SUMMARY_COMMIT(res);
+            IR_SUMMARY_CLOSE(func_owner);
+            IR_SUMMARY_CLOSE(arg_owner1);
+            IR_SUMMARY_CLOSE(arg_owner0);
+            IR_SUMMARY_CLOSE(self_owner);
+            IR_SUMMARY_FINISH();
+        }
 
         op(_GUARD_NOS_NULL, (null, unused -- null, unused)) {
             EXIT_IF(call_state & CALL_SELF_PRESENT);

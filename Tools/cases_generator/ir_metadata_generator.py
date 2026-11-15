@@ -48,12 +48,17 @@ from ir_generator import (
 )
 from typing import TextIO
 
+from ir_generator import call_summary_source_contract
+
 DEFAULT_OUTPUT = ROOT / "Include/internal/pycore_ir_metadata.h"
 
 
 def shadow_of(name: str, analysis: Analysis) -> str:
     """The instruction that the handler stands for: itself, for the handler
     of a BINARY_OP operation BINARY_OP."""
+    inst = handler_instructions(analysis).get(name)
+    if inst is not None and call_summary_source_contract(inst, None) is not None:
+        return "CALL"
     if name == "RETURN_VALUE_EMPTY":
         return "RETURN_VALUE"
     if name == "INSTRUMENTED_RETURN_VALUE_EMPTY":
@@ -286,9 +291,9 @@ def generate_ir_metadata(
                          f'"{name}");\n')
             out.emit("\n")
 
-        out.emit("PyAPI_DATA(const uint16_t) _PyIR_CallRoleHandlers[2][256];\n")
+        out.emit("PyAPI_DATA(const uint16_t) _PyIR_CallRoleHandlers[2][IR_NUM_HANDLERS];\n")
         out.emit("#ifdef NEED_IR_METADATA\n")
-        out.emit("const uint16_t _PyIR_CallRoleHandlers[2][256] = {\n")
+        out.emit("const uint16_t _PyIR_CallRoleHandlers[2][IR_NUM_HANDLERS] = {\n")
         for row, holes in enumerate((2, 10)):
             out.emit(f"[{row}] = {{\n")
             for name, (base, _, mask) in sorted(call_role_variants(analysis).items()):

@@ -83,6 +83,7 @@ from ir_error_effects import (
 import re
 from dataclasses import dataclass, fields, replace
 
+from ir_read_effects import validate_summary_primitives
 from analyzer import (
     Analysis,
     IR_HELPER_CALLEES,
@@ -216,7 +217,12 @@ def call_role_variants(analysis: Analysis) -> dict[str, tuple[str, str, int]]:
     for head, role in CALL_ROLE_FAMILIES.items():
         if role.base not in analysis.instructions:
             continue
-        for name, inst in analysis.instructions.items():
+        for name, inst in all_instructions(analysis).items():
+            summary = call_summary_source_contract(inst, None)
+            if summary is not None and summary[1] and role.base == "CALL":
+                # The complete checked source requires a present self. A
+                # virtual self hole cannot reach that source form.
+                continue
             if name == role.base:
                 target = head
             elif name == "INSTRUMENTED_" + role.base:
@@ -747,6 +753,7 @@ OBJECT_RELEASES = {"Py_DECREF", "Py_XDECREF", "Py_CLEAR", "Py_SETREF",
 # (OBJECT_READERS_SEEN); that a name only reads is checked by review.
 # Uses inside assert() vanish from release builds and are not checked.
 OBJECT_READERS = {
+    "_PyIR_TypeVersionMatches", "_PyIR_ReadField", "_PyIR_ReadGlobal",
     "IR_GUARD_SHAPE_READ",
     # Statements
     "LOCK_OBJECT", "UNLOCK_OBJECT",
@@ -3368,6 +3375,10 @@ class IREmitter(Emitter):
     def __init__(self, out: CWriter, analysis: Analysis,
                  formats: dict[str, IRFormat]):
         super().__init__(out, analysis.labels)
+        if any(any(t.text == "IR_TRY_CALL_SUMMARY" for part in inst.parts
+                   if isinstance(part, Uop) for t in part.body.tokens())
+               for inst in analysis.ir_only.values()):
+            validate_summary_primitives(analysis)
         self.formats = formats
         # Global labels use the same emitter without entering emit_handler.
         # They have no certifying source contract or per-handler receipts.
@@ -5908,6 +5919,160 @@ def validate_dict_first_probe(inst: Instruction, fmt: IRFormat) -> None:
                              "dictionary reader prefix and scalar format", inst.where)
 
 
+def call_summary_source_contract(inst: Instruction, fmt: IRFormat | None) -> tuple[int, int] | None:
+    "The complete finite source program, including every captured owner."
+    parts = [part for part in inst.parts if isinstance(part, Uop)]
+    markers = {t.text for part in parts for t in part.body.tokens()
+               if t.text.startswith("IR_SUMMARY_") or t.text == "IR_TRY_CALL_SUMMARY"}
+    if not markers:
+        return None
+    expected_markers = {"IR_TRY_CALL_SUMMARY", "IR_SUMMARY_COMMIT",
+                        "IR_SUMMARY_CLOSE", "IR_SUMMARY_FINISH"}
+    if (len(parts) != 1 or not inst.properties.oparg or
+            inst.family is None or inst.family.name != "CALL" or
+            (fmt is not None and not (fmt.window and fmt.group == "CALL" and fmt.store_dst and
+             fmt.field_of(ROLE_BASE) == "B" and fmt.field_of(ROLE_DST) == "A" and
+             fmt.fb == LOC_D and fmt.imm == LOC_C))):
+        raise analysis_error("summary needs its complete CALL source contract", inst.where)
+    part = parts[0]
+    inputs = [item.name for item in part.stack.inputs]
+    has_self = int(len(inputs) > 1 and inputs[1] == "self_arg")
+    nargs = len(inputs) - 2
+    if nargs not in range(4 - has_self):
+        raise analysis_error("summary needs one of seven scalar arity shapes", inst.where)
+    args = [f"arg{i}" for i in range(nargs)]
+    expected_inputs = ["callable", "self_arg" if has_self else "padding"] + args
+    owners = [("func_owner", "callable")]
+    if has_self:
+        owners.append(("self_owner", "self_arg"))
+    owners.extend((f"arg_owner{i}", name) for i, name in enumerate(args))
+    source = [f"EXIT_IF(oparg != {nargs});", f"IR_TRY_CALL_SUMMARY(res, {nargs}, {has_self});"]
+    if not has_self:
+        source.append("IR_SUMMARY_HOLE(padding);")
+        expected_markers.add("IR_SUMMARY_HOLE")
+    source.extend(f"PyValue {owner} = TAKE({value});" for owner, value in owners)
+    source.extend(("INPUTS_DEAD();", "IR_SUMMARY_COMMIT(res);", "IR_SUMMARY_CLOSE(func_owner);"))
+    source.extend(f"IR_SUMMARY_CLOSE(arg_owner{i});" for i in reversed(range(nargs)))
+    if has_self:
+        source.append("IR_SUMMARY_CLOSE(self_owner);")
+    source.append("IR_SUMMARY_FINISH();")
+    expected = [t.text for t in tokenize("{ " + " ".join(source) + " }")]
+    if (inputs != expected_inputs or any(item.size or item.peek for item in part.stack.inputs) or
+            [(item.name, item.size) for item in part.stack.outputs] != [("res", "")] or
+            part.caches or len(inst.parts) != 2 or
+            not isinstance(inst.parts[0], Skip) or inst.parts[0].size != 3 or
+            markers != expected_markers or canonical_body_tokens(part) != expected):
+        raise analysis_error("summary needs its checked capture/close/completion source", inst.where)
+    return nargs, has_self
+
+
+def emit_call_summary(name: str, inst: Instruction, fmt: IRFormat,
+                      emitter: IREmitter, out: CWriter, record: bool,
+                      shape: tuple[int, int]) -> None:
+    "Lower only the complete checked scalar source; no name grants authority."
+    nargs, has_self = shape
+    holes = call_role_variant(name)[2] if call_role_variant(name) else 0
+    out.emit(f"\nTARGET({name}) {{\n")
+    out.emit("int opcode = CALL;\n")
+    if record:
+        out.emit("PyObject *value_boxes[2];\n")
+        out.emit("_PyValueTemps value_owners = {value_boxes, 0, 2};\n")
+        out.emit("_PyValueTemps *value_temps = &value_owners;\n")
+    else:
+        out.emit("_PyValueTemps *const value_temps = NULL;\n")
+    out.emit("_PyIRWord *this_instr = next_instr;\n")
+    out.emit("frame->instr_ptr = this_instr;\n")
+    out.emit("next_instr++;\n")
+    out.emit("int call_base = IR_B(ir_word);\n")
+    out.emit("int call_destination = IR_A(ir_word);\n")
+    out.emit("int oparg = IR_C(ir_word);\n")
+    out.emit("PyValue *window = slots + call_base;\n")
+    out.emit(f"int call_state = call_transaction_begin(frame, call_base, oparg + 2, call_destination, CALL_TRANSACTION_VECTOR, {holes});\n")
+    out.emit("_PyFbCall *fb = (_PyFbCall *)IR_FB(IR_D(ir_word));\n")
+    out.emit(f"if (oparg != {nargs}) {{ goto summary_miss_{name}; }}\n")
+    out.emit(f"PyValue res = call_summary_try(tstate, frame, fb, window, {nargs}, {has_self}, call_state);\n")
+    out.emit(f"if (PyValue_IsNull(res)) {{ goto summary_miss_{name}; }}\n")
+    owners = [("func_owner", 0)]
+    if has_self:
+        owners.append(("self_owner", 1))
+    owners.extend((f"arg_owner{i}", i + 2) for i in range(nargs))
+    for owner, offset in owners:
+        out.emit(f"PyValue {owner} = window[{offset}];\n")
+        out.emit(f"window[{offset}] = PyValue_NULL;\n")
+    out.emit("frame->phase_state = 0;\n")
+    out.emit("IR_PUBLISH_TEMP(window[0], res);\n")
+    out.emit("frame->return_slot = (uint16_t)call_destination;\n")
+    out.emit("frame->return_pc = next_instr;\n")
+    out.emit("int summary_control = SUMMARY_NORMAL;\n")
+    order = ["func_owner"] + [f"arg_owner{i}" for i in reversed(range(nargs))]
+    if has_self:
+        order.append("self_owner")
+    def close(owner):
+        out.emit(f"if (_PyValue_MayDealloc({owner})) {{\n")
+        out.emit(f"summary_control = summary_close(tstate, frame, this_instr, {owner}, summary_control);\n")
+        out.emit("}\n")
+        out.emit("else {\n")
+        out.emit(f"PyValue_XCLOSE({owner});\n")
+        out.emit("}\n")
+    for owner in order:
+        close(owner)
+    def error():
+        out.emit("if (summary_control & SUMMARY_ERROR) {\n")
+        out.emit("if ((summary_control & 3) != SUMMARY_APPLIED) { frame->pending_redirect = 0; }\n")
+        out.emit("PROCESS_ERROR_AT(RAISE, 0, frame->instr_ptr);\n")
+        out.emit("}\n")
+    error()
+    def applied():
+        out.emit("if ((summary_control & 3) == SUMMARY_APPLIED) {\n")
+        out.emit("slots = _PyFrame_Slots(frame);\n")
+        out.emit("next_instr = frame->instr_ptr;\n")
+        out.emit("DISPATCH();\n")
+        out.emit("}\n")
+    applied()
+    out.emit("if (_Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker) & _PY_EVAL_EVENTS_MASK) {\n")
+    out.emit("summary_control = summary_periodic(tstate, frame, this_instr, summary_control);\n")
+    out.emit("}\n")
+    error()
+    applied()
+    out.emit("slots = _PyFrame_Slots(frame);\n")
+    out.emit("window = slots + call_base;\n")
+    out.emit("if ((summary_control & 3) == SUMMARY_PENDING) {\n")
+    out.emit("summary_control = summary_pending_result(tstate, frame, this_instr, call_base, summary_control);\n")
+    out.emit("}\n")
+    out.emit("else {\n")
+    out.emit("ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*this_instr);\n")
+    out.emit("PyValue retired = PyValue_NULL;\n")
+    out.emit("IR_MOVE_OBSERVED_DST(IR_A(ir_word), window[0], retired);\n")
+    close("retired")
+    out.emit("if (!(summary_control & SUMMARY_ERROR) && (summary_control & 3) == SUMMARY_PENDING) {\n")
+    out.emit("summary_control = summary_finish_redirect(tstate, frame, this_instr, summary_control);\n")
+    out.emit("}\n")
+    out.emit("}\n")
+    error()
+    out.emit("slots = _PyFrame_Slots(frame);\n")
+    out.emit("next_instr = (summary_control & 3) == SUMMARY_APPLIED ? frame->instr_ptr : this_instr + 1;\n")
+    out.emit("DISPATCH();\n")
+    out.emit(f"summary_miss_{name}:;\n")
+    out.emit("if (call_state & (CALL_EFFECTS | CALL_FAILED)) {\n")
+    out.emit("_PyCallResult result = call_transaction_run_vector(tstate, frame, call_base, call_destination, oparg, 0 | call_state);\n")
+    out.emit("if (result.status < 0) { PROCESS_ERROR_AT(RAISE, 0, frame->instr_ptr); }\n")
+    out.emit("if (result.child != NULL) { DISPATCH_INLINED(result.child); }\n")
+    out.emit("slots = _PyFrame_Slots(frame);\n")
+    out.emit("DISPATCH();\n")
+    out.emit("}\n")
+    out.emit("UPDATE_MISS_STATS(CALL);\n")
+    fallback = "CALL_NO_SELF" if call_role_variant(name) is not None else "CALL"
+    out.emit(f"JUMP_TO_PREDICTED({fallback});\n")
+    out.emit("}\n")
+    # This receipt follows exact source capture/POP/commit proof and the
+    # emitted complete drain, not the family member's spelling. Redirected
+    # errors deliberately use initialized control, never this normal recipe.
+    emitter.call_normal_drained = True
+    emitter.normal_inputs_cleared = True
+    emitter.ownership_events = [OwnershipEvent("_PyIR_OWNER_CALL_DRAIN")]
+    emitter.error_finalized = True
+
+
 def validate_guarded_python_call(inst: Instruction, fmt: IRFormat) -> None:
     parts = [p for p in inst.parts if isinstance(p, Uop)]
     markers = [(p, t) for p in parts for t in p.body.tokens()
@@ -7092,6 +7257,10 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
     emitter.call_normal_drained = False
     emitter.call_kind = ""
     emitter.taken_outputs = set()
+    summary_shape = call_summary_source_contract(inst, fmt)
+    if summary_shape is not None:
+        emit_call_summary(name, inst, fmt, emitter, out, record, summary_shape)
+        return
     operation = None
     emitter.has_record = record
     if name != inst.name and name not in EXECUTION_VARIANTS and call_role_variant(name) is None:
@@ -8701,7 +8870,8 @@ def handler_effects(name: str, inst: Instruction, fmt: IRFormat,
             ("_PyIR_SPECIALIZES", specializes),
             ("_PyIR_BOXES", boxes),
             ("_PyIR_NATIVE_ONLY", native_entry_input_contract(inst)),
-            ("_PyIR_LEARNED_ONLY", bool(EXECUTION_VARIANTS.get(name) and
+            ("_PyIR_LEARNED_ONLY", bool(call_summary_source_contract(inst, fmt) is not None or
+                                      EXECUTION_VARIANTS.get(name) and
                                       EXECUTION_VARIANTS[name].shape_cases))):
         if present:
             effects.append(bit)

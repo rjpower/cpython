@@ -6,6 +6,7 @@ import unittest
 import weakref
 
 from test import support
+from test.support import threading_helper
 from test.support.script_helper import assert_python_ok
 
 
@@ -321,6 +322,67 @@ class RetainedDelegationLifecycleTests(unittest.TestCase):
             sys.settrace(previous_trace)
             root.close()
         self.assertEqual(seen, ["traced"] * 7)
+
+    @threading_helper.requires_working_threading()
+    def test_profile_change_materializes_parked_owner(self):
+        import threading
+
+        ready = threading.Event()
+        release = threading.Event()
+        values = []
+        returned = []
+        failures = []
+        seen = []
+        result = object()
+
+        def profile(frame, event, value):
+            if (event == "return" and frame.f_code is delegate.__code__
+                    and value == "profiled"):
+                seen.append(value)
+
+        def leaf():
+            yield "warm"
+            ready.set()
+            if not release.wait(support.SHORT_TIMEOUT):
+                raise TimeoutError("parked generator was not released")
+            yield "profiled"
+            return result
+
+        def run_worker():
+            try:
+                root = chain(leaf(), 8)
+                try:
+                    values.append(next(root))
+                    values.append(next(root))
+                    with self.assertRaises(StopIteration) as stopped:
+                        next(root)
+                    returned.append(stopped.exception.value)
+                finally:
+                    root.close()
+            except BaseException as error:
+                failures.append(error)
+
+        previous_thread_profile = threading.getprofile()
+        previous_main_profile = sys.getprofile()
+        worker = threading.Thread(target=run_worker, daemon=True)
+        worker.start()
+        try:
+            self.assertTrue(ready.wait(support.SHORT_TIMEOUT))
+            threading.setprofile_all_threads(profile)
+        finally:
+            release.set()
+            try:
+                worker.join(support.SHORT_TIMEOUT)
+            finally:
+                try:
+                    threading.setprofile_all_threads(previous_thread_profile)
+                finally:
+                    sys.setprofile(previous_main_profile)
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(failures, [])
+        self.assertEqual(values, ["warm", "profiled"])
+        self.assertEqual(returned, [result])
+        self.assertEqual(seen, ["profiled"] * 7)
 
 
 if __name__ == "__main__":

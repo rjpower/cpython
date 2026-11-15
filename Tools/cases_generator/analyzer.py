@@ -528,6 +528,11 @@ def tier_variable(node: parser.CodeDef) -> int | None:
 CALL_INVOKE_MARKERS = frozenset(("IR_INVOKE_CALL", "IR_INVOKE_GUARDED_PYTHON_CALL"))
 
 IR_MARKER_EFFECTS = {
+    "IR_TRY_CALL_SUMMARY": frozenset(),
+    "IR_SUMMARY_HOLE": frozenset(),
+    "IR_SUMMARY_COMMIT": frozenset(("sync",)),
+    "IR_SUMMARY_CLOSE": frozenset(("escapes", "error", "sync", "pc")),
+    "IR_SUMMARY_FINISH": frozenset(("escapes", "error", "sync", "pc", "terminal", "frame", "poll")),
     "IR_BINARY_READER": frozenset(("escapes", "error", "sync", "pc")),
     "IR_OBSERVE_COMMITTED_BRANCH": frozenset(("escapes", "error", "sync", "pc")),
     "IR_COMPLETE_STEP": frozenset(("escapes", "error", "sync", "pc", "terminal")),
@@ -714,6 +719,7 @@ NON_ESCAPING_FUNCTIONS = (
     "_PyObject_InlineValues",
     "_PyObject_IsUniquelyReferenced",
     "_PyObject_Shape",
+    "_PyIR_TypeVersionMatches", "_PyIR_ReadField", "_PyIR_ReadGlobal", "_PyIR_ReadGlobalRaw",
     "_PyObject_ManagedDictPointer",
     "_PyThreadState_HasStackSpace",
     "_PyTuple_FromValueStealOnSuccess",
@@ -1075,7 +1081,7 @@ def compute_properties(op: parser.CodeDef) -> Properties:
         oparg=oparg_used(op),
         jumps=(variable_used(op, "JUMPBY") or variable_used(op, "JUMPTO") or
                (variable_used(op, "IR_COMPLETE_STEP") and oparg_used(op))),
-        eval_breaker="CHECK_PERIODIC" in op.name,
+        eval_breaker="CHECK_PERIODIC" in op.name or "poll" in call_properties,
         needs_this=(variable_used(op, "this_instr")
                     or variable_used(op, "FB_COUNTER")
                     or variable_used(op, "FB_BRANCH")
@@ -1329,7 +1335,8 @@ def assign_opcodes(
     has_arg: list[str] = []
 
     for family in families.values():
-        specialized.update(inst.name for inst in family.members)
+        specialized.update(inst.name for inst in family.members
+                           if inst.name in instructions)
 
     for inst in instructions.values():
         name = inst.name
@@ -1449,6 +1456,10 @@ def analyze_forest(
     # do not see them, though their members keep inst.family.
     for name in [n for n in families if n in ir_only]:
         del families[name]
+    # A mixed family retains its IR-only members' family association, but
+    # legacy opcode metadata/numbering must see only actual opcodes.
+    for family in families.values():
+        family.members[:] = [inst for inst in family.members if inst.name in instructions]
     for uop in uops.values():
         uop.instruction_size = get_instruction_size_for_uop(instructions, uop)
     # Special case BINARY_OP_INPLACE_ADD_UNICODE

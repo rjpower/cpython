@@ -9,6 +9,7 @@
 #include "pycore_descrobject.h"   // _PyMethodWrapper_Type
 #include "pycore_dict.h"          // DICT_KEYS_UNICODE
 #include "pycore_function.h"      // _PyFunction_GetVersionForCurrentState()
+#include "pycore_ir_summary.h"
 #include "pycore_interpframe.h"   // FRAME_SPECIALS_SIZE
 #include "pycore_lazyimportobject.h" // PyLazyImport_CheckExact
 #include "pycore_list.h"          // _PyListIterObject, _PyList_Concat
@@ -661,12 +662,13 @@ instr_is_fused(_PyInstr *instr)
 }
 
 static inline void
-specialize(_PyInstr *instr, uint8_t specialized_opcode)
+specialize(_PyInstr *instr, int specialized_opcode)
 {
     assert(!PyErr_Occurred());
     int handler = instr_is_fused(instr) ? fused_form(specialized_opcode)
                                         : specialized_opcode;
     int previous = IR_HANDLER(FT_ATOMIC_LOAD_UINT64_RELAXED(*instr));
+    int statistics_opcode = _PyIR_BaseOpcode(specialized_opcode);
     handler = _PyIR_CallRoleHandler(previous, handler);
     if (handler == LOAD_ATTR_SHAPE) {
         _PyIRWord word = FT_ATOMIC_LOAD_UINT64_RELAXED(*instr);
@@ -677,12 +679,12 @@ specialize(_PyInstr *instr, uint8_t specialized_opcode)
         }
     }
     if (!set_opcode(instr, handler)) {
-        STAT_INC(_PyOpcode_Deopt[specialized_opcode], failure);
-        SPECIALIZATION_FAIL(_PyOpcode_Deopt[specialized_opcode],
+        STAT_INC(statistics_opcode, failure);
+        SPECIALIZATION_FAIL(statistics_opcode,
                             SPEC_FAIL_OTHER);
         return;
     }
-    STAT_INC(_PyOpcode_Deopt[specialized_opcode], success);
+    STAT_INC(statistics_opcode, success);
     _PyFbHeader *h = instr_fb(instr);
     if (h == NULL) {
         // RESUME specialises without an entry
@@ -2323,6 +2325,27 @@ specialize_py_call(PyFunctionObject *func, _PyInstr *instr, int nargs,
         }
     }
     uint8_t opcode;
+#if !defined(Py_GIL_DISABLED) && !defined(__EMSCRIPTEN__)
+    _PyCodeExec *exec = code->_co_exec;
+    const _PyIRCallSummary *summary = exec == NULL ? NULL : _PyIR_PlanSummary(exec->semantic_plan);
+    if (!bound_method && argcount == nargs && nargs <= 3 &&
+        summary != NULL && summary->arity == nargs && _PyIR_SummaryReady(exec, summary))
+    {
+        int has_self = nargs - instr_oparg(instr);
+        static const uint16_t no_self[] = {CALL_PY_SUMMARY_0, CALL_PY_SUMMARY_1,
+                                          CALL_PY_SUMMARY_2, CALL_PY_SUMMARY_3};
+        static const uint16_t with_self[] = {CALL_PY_SUMMARY_SELF_0, CALL_PY_SUMMARY_SELF_1,
+                                            CALL_PY_SUMMARY_SELF_2};
+        if (has_self == 0 || (has_self == 1 && nargs >= 1)) {
+            fb->binding.summary.schema = _Py_CALL_SUMMARY_SCHEMA;
+            fb->binding.summary.form_arity = (uint16_t)(summary->form | (nargs << 8));
+            fb->binding.summary.reserved = 0;
+            fb->binding_flags = _Py_CALL_BIND_SUMMARY | (has_self ? _Py_CALL_BIND_SELF : 0);
+            specialize(instr, has_self ? with_self[nargs - 1] : no_self[nargs]);
+            return 0;
+        }
+    }
+#endif
     if (argcount == nargs + bound_method) {
         opcode =
             bound_method ? CALL_BOUND_METHOD_EXACT_ARGS : CALL_PY_EXACT_ARGS;

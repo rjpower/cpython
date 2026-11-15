@@ -932,6 +932,54 @@ _PyIR_NormalCallAbsence(_PyIRWord word, int arg, int home, int nl, int limit)
     return _PyIR_ABSENCE_PRESERVE;
 }
 
+/* A separate logical owner contract for already-proved live canonical homes.
+ * It neither initializes a home nor revives a word left by a retired child.
+ * CALL children can overlap only at/above BASE+1; FOR children own independent
+ * generator homes. Their complete transport protocols bound every parent
+ * write to the window and explicit recipient. Physical PRESERVE alone does
+ * not establish this contract. */
+static inline int
+_PyIR_NormalRetainsOwner(_PyIRWord word, int arg, int home, int nl, int limit)
+{
+    const _PyIRFormat *fmt = _PyIR_FormatOf(IR_HANDLER(word));
+    if (home < nl || home >= limit || fmt->owner_events != 1) {
+        return 0;
+    }
+    const _PyIROwnershipEvent *event = _PyIR_OwnerPrograms + fmt->owner_program;
+    int opcode = _PyIR_BaseOpcode(IR_HANDLER(word));
+    int base = (int)IR_B(word), dst = (int)IR_A(word);
+    if (opcode == CALL) {
+        return event->kind == _PyIR_OWNER_CALL_DRAIN && home < base && home != dst &&
+            _PyIR_NormalCallAbsence(word, arg, home, nl, limit) == _PyIR_ABSENCE_PRESERVE;
+    }
+    if (opcode == FOR_ITER) {
+        int reads = _PyIR_Extent(fmt->reads, arg);
+        int writes = _PyIR_Extent(fmt->writes, arg);
+        return fmt->native_callout == _PyIR_NATIVE_FOR_PREFIX &&
+            event->kind == _PyIR_OWNER_NORMAL_COMPLETION && event->src == 2 &&
+            event->dst == 1 && !(event->flags & _PyIR_COMPLETION_HAS_RESULT) &&
+            fmt->roles[0] == _PyIR_ROLE_DST && fmt->roles[1] == _PyIR_ROLE_BASE &&
+            fmt->dst == 2 && reads == 2 && (writes == 2 || writes == 3) &&
+            base >= nl && base <= limit - Py_MAX(reads, writes) &&
+            _PyIR_ObserverOutcome(word, 1) == _PyIR_OBSERVER_COMPLETION &&
+            home < base && home != dst;
+    }
+    if (opcode == LIST_APPEND) {
+        return fmt->native_callout == _PyIR_NATIVE_APPEND &&
+            home != (int)IR_B(word) && home <= (int)IR_A(word);
+    }
+    /* The positive same-frame final-commit program excludes raw arena/frame
+     * writes and frame switching. Combined with its actual physical mapping,
+     * it preserves an incoming owner outside every consumed/defined home.
+     * An arbitrary UNKNOWN row has no such emitted program. */
+    return event->kind == _PyIR_OWNER_NORMAL_CLEAR_INPUTS &&
+        !(event->flags & _PyIR_NORMAL_DISJOINT_CHILD) &&
+        !_PyIR_ConsumesNormalInput(word, arg, home) &&
+        !_PyIR_DefinesHome(word, arg, home) &&
+        _PyIR_NormalPhysicalTransfer(word, arg, 0, home, nl, limit).kind ==
+            _PyIR_PHYSICAL_PRESERVE;
+}
+
 static inline int
 _PyIR_CompletionWindow(int opcode)
 {

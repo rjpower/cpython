@@ -1874,6 +1874,35 @@ get_ir(PyObject *self, PyObject *args)
 }
 
 static PyObject *
+get_ir_native_edges(PyObject *self, PyObject *object)
+{
+    if (!PyCode_Check(object)) {
+        PyErr_SetString(PyExc_TypeError, "expected a code object");
+        return NULL;
+    }
+    _PyCodeExec *exec = _PyCode_GetExec((PyCodeObject *)object);
+    if (exec == NULL) {
+        return NULL;
+    }
+    const _PyIRCodePlan *plan = exec->semantic_plan;
+    uint32_t count = plan == NULL ? 0 : plan->nnative;
+    PyObject *result = PyList_New(count);
+    if (result == NULL) {
+        return NULL;
+    }
+    const _PyIRNativeAppendEdge *edges = plan == NULL ? NULL : _PyIR_PlanNative(plan);
+    for (uint32_t i = 0; i < count; i++) {
+        PyObject *edge = Py_BuildValue("(II)", edges[i].call, edges[i].list_home);
+        if (edge == NULL) {
+            Py_DECREF(result);
+            return NULL;
+        }
+        PyList_SET_ITEM(result, i, edge);
+    }
+    return result;
+}
+
+static PyObject *
 ir_normal_physical_transfer(PyObject *self, PyObject *args)
 {
     int handler, a, b, c, d, arg, edge, home, nl, limit;
@@ -5435,6 +5464,7 @@ static PyMethodDef module_functions[] = {
     {"get_co_localskinds", get_co_localskinds, METH_O, NULL},
     {"get_feedback", get_feedback, METH_VARARGS, NULL},
     {"get_ir", get_ir, METH_VARARGS, NULL},
+    {"get_ir_native_edges", get_ir_native_edges, METH_O, NULL},
     {"ir_normal_physical_transfer", ir_normal_physical_transfer,
      METH_VARARGS, NULL},
     {"set_ir_max_forward", set_ir_max_forward, METH_O, NULL},

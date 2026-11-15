@@ -2134,7 +2134,9 @@ typedef struct {
  * index control value. Canonical NULL is empty; nonowning child header residue
  * need not be NULL. Unknown never grants this must-fact. */
 enum {
-    SEM_NULL, SEM_INITIALIZED, SEM_MAY_OWNER, SEM_NONNULL, SEM_NO_HOME, SEM_FACTS
+    SEM_NULL, SEM_INITIALIZED, SEM_MAY_OWNER, SEM_NONNULL, SEM_NO_HOME,
+    /* Cold must-owner authority, consumed only by native-edge nomination. */
+    SEM_RETAINED_OWNER, SEM_FACTS
 };
 
 /* Logical vacancy can outlive a physical NULL proof. It permits omitting an
@@ -2468,7 +2470,7 @@ semantic_scalar_actions(const semantic_image *image, semantic_worklist *work,
                 if (current_identity && homes[h] >= image->nl) {
                     continue;
                 }
-                node->facts[h] &= ~(1u << SEM_NONNULL);
+                node->facts[h] &= ~((1u << SEM_NONNULL) | (1u << SEM_RETAINED_OWNER));
                 node->stamps[h] = at;
                 node->published[h] = 0;
             }
@@ -2564,6 +2566,10 @@ semantic_scalar_actions(const semantic_image *image, semantic_worklist *work,
                          (value->value_home == h && value->value_stamp == node->stamps[h]));
                 }
                 node->facts[h] = value->value | (1u << SEM_INITIALIZED);
+                if ((node->facts[h] & ((1u << SEM_NONNULL) | (1u << SEM_MAY_OWNER))) ==
+                    ((1u << SEM_NONNULL) | (1u << SEM_MAY_OWNER))) {
+                    node->facts[h] |= 1u << SEM_RETAINED_OWNER;
+                }
                 node->stamps[h] = at;
                 node->published[h] = event->extent;
                 break;
@@ -2676,6 +2682,9 @@ semantic_leaf_step(const semantic_image *image, semantic_worklist *work,
         int arg = admitted_word_arg(word, image->fbinit, image->nfb);
         for (int bit = 0; bit < image->scratch; bit++) {
             uint64_t mask = UINT64_C(1) << (bit % 64);
+            if (!_PyIR_NormalRetainsOwner(word, arg, nl + bit, nl, nl + image->scratch)) {
+                state[SEM_RETAINED_OWNER * work->nwords + bit / 64] &= ~mask;
+            }
             _PyIRPhysicalTransfer physical = _PyIR_NormalPhysicalTransfer(
                 word, arg, 0, nl + bit, nl, nl + image->scratch);
             if (physical.kind != _PyIR_PHYSICAL_PRESERVE) {
@@ -2762,7 +2771,7 @@ semantic_leaf_step(const semantic_image *image, semantic_worklist *work,
                 break;
             case _PyIR_SEMANTIC_FRESH:
                 next[h] = (1u << SEM_INITIALIZED) | (1u << SEM_MAY_OWNER) |
-                          (1u << SEM_NONNULL);
+                          (1u << SEM_NONNULL) | (1u << SEM_RETAINED_OWNER);
                 break;
             case _PyIR_SEMANTIC_NULL:
                 next[h] = (1u << SEM_NULL) | (1u << SEM_INITIALIZED) |
@@ -2772,7 +2781,7 @@ semantic_leaf_step(const semantic_image *image, semantic_worklist *work,
             case _PyIR_SEMANTIC_MOVE:
                 next[h] = semantic_home_facts(work, state, transfer.source, nl);
                 if (transfer.kind == _PyIR_SEMANTIC_DUPLICATE && transfer.source < nl) {
-                    next[h] |= 1u << SEM_NONNULL;
+                    next[h] |= (1u << SEM_NONNULL) | (1u << SEM_RETAINED_OWNER);
                 }
                 break;
             default:
@@ -3017,7 +3026,7 @@ semantic_step_core(const semantic_image *image, semantic_worklist *work,
                 }
                 semantic_set_facts(work, state, home, nl,
                     (1u << SEM_INITIALIZED) | (1u << SEM_MAY_OWNER) |
-                    (1u << SEM_NONNULL));
+                    (1u << SEM_NONNULL) | (1u << SEM_RETAINED_OWNER));
                 break;
             case _PyIR_OWNER_PHASE:
                 if (inspect && semantic_phase(image, work, state, pc,
@@ -3145,6 +3154,8 @@ semantic_step_core(const semantic_image *image, semantic_worklist *work,
                 /* A future activation installs a new send home. It is not
                  * the ordinary successor of the created copy snapshot. */
                 *complete = 0;
+                memset(state + SEM_RETAINED_OWNER * work->nwords, 0,
+                       (size_t)work->nwords * sizeof(uint64_t));
                 /* The next activation supplies the explicit send recipient.
                  * The empty certificate describes the earlier copy only. */
                 home = (int)IR_A(word);
@@ -3161,7 +3172,7 @@ semantic_step_core(const semantic_image *image, semantic_worklist *work,
 }
 
 static int
-semantic_step(const semantic_image *image, semantic_worklist *work,
+semantic_step_raw(const semantic_image *image, semantic_worklist *work,
               uint64_t *state, int pc, int inspect, int *complete)
 {
     _PyIRWord word = image->words[pc];
@@ -3211,6 +3222,8 @@ semantic_step(const semantic_image *image, semantic_worklist *work,
         if (normal.widens_nonnull) {
             memset(state + SEM_NONNULL * work->nwords, 0,
                    (size_t)work->nwords * sizeof(uint64_t));
+            memset(state + SEM_RETAINED_OWNER * work->nwords, 0,
+                   (size_t)work->nwords * sizeof(uint64_t));
         }
         for (int h = 0; h < nhomes; h++) {
             if (homes[h] >= image->nl) {
@@ -3219,7 +3232,30 @@ semantic_step(const semantic_image *image, semantic_worklist *work,
         }
         return 0;
     }
+    if (fmt->transfer_kind == _PyIR_TRANSFER_UNKNOWN && fmt->owner_events != 1) {
+        memset(state + SEM_RETAINED_OWNER * work->nwords, 0,
+               (size_t)work->nwords * sizeof(uint64_t));
+    }
     return semantic_step_core(image, work, state, pc, inspect, complete);
+}
+
+static int
+semantic_step(const semantic_image *image, semantic_worklist *work,
+              uint64_t *state, int pc, int inspect, int *complete)
+{
+    int result = semantic_step_raw(image, work, state, pc, inspect, complete);
+    _PyIRWord word = image->words[pc];
+    const _PyIRFormat *fmt = _PyIR_FormatOf(IR_HANDLER(word));
+    int dst = (int)IR_A(word);
+    if (result == 0 && fmt->native_callout == _PyIR_NATIVE_FRESH_LIST &&
+        dst >= image->nl && dst != IR_NO_DST)
+    {
+        /* Only the checked steal-success builder's canonical publication
+         * seeds this owner fact. It does not grant general phase coverage. */
+        uint64_t mask = UINT64_C(1) << ((dst - image->nl) % 64);
+        state[SEM_RETAINED_OWNER * work->nwords + (dst - image->nl) / 64] |= mask;
+    }
+    return result;
 }
 
 static void
@@ -3300,7 +3336,7 @@ semantic_normal_edge(const semantic_image *image, semantic_worklist *work,
  * Unsupported families/exception entries have explicit unknown state and
  * cannot authorize the later ownership representation switch. */
 /* Zero-row plans are shared: exec teardown/size accounting frees and charges
- * only plans with actual site/phase rows. Cover every nonempty flag subset. */
+ * only plans with actual site/phase/native rows. Cover every nonempty flag subset. */
 static const _PyIRCodePlan all_normal_returns = {
     .flags = _PyIR_PLAN_ALL_RETURNS};
 static const _PyIRCodePlan all_created_empty = {
@@ -3481,6 +3517,42 @@ semantic_has_exceptional_predecessor(const semantic_image *image, int pc)
         }
     }
     return 0;
+}
+
+/* This conditional edge uses complete generated NORMAL and ABRUPT contracts,
+ * independently of generic CALL's deliberately unknown lattice transfer.
+ * No fact here is propagated through a generic CALL. */
+static int
+semantic_native_append(const semantic_image *image, const semantic_worklist *work,
+                       const uint64_t *state, int pc, int block_end)
+{
+    if (pc + 1 >= block_end ||
+        _PyIR_FormatOf(CALL_METHOD_DESCRIPTOR_FAST)->native_callout != _PyIR_NATIVE_VALUE_CALL ||
+        _PyIR_FormatOf(LIST_APPEND)->native_callout != _PyIR_NATIVE_APPEND)
+    {
+        return -1;
+    }
+    _PyIRWord call = image->words[pc], append = image->words[pc + 1];
+    if (_PyIR_BaseOpcode(IR_HANDLER(call)) != CALL ||
+        IR_HANDLER(append) != LIST_APPEND || IR_A(call) != IR_B(call) ||
+        IR_B(append) != IR_A(call) || IR_A(call) < image->nl)
+    {
+        return -1;
+    }
+    int list = IR_A(append), base = IR_B(call), end = base + 2 + IR_C(call);
+    if (list < image->nl || list >= image->nl + image->scratch ||
+        (list >= base && list < end))
+    {
+        return -1;
+    }
+    unsigned int facts = semantic_home_facts(work, state, list, image->nl);
+    if (!(facts & (1u << SEM_RETAINED_OWNER))) {
+        return -1;
+    }
+    /* A real incoming owning scratch home; exact list/non-NULL is guarded
+     * again after callbacks. APPEND cannot have an independent ingress,
+     * since both semantic words lie strictly inside this basic block. */
+    return list;
 }
 
 static int
@@ -3752,6 +3824,7 @@ normal_transfer_proof(const semantic_image *image,
      * sites without retaining a per-word map or another scratch-state array. */
     work.phases = plan != NULL ? &phases : NULL;
     uint32_t nreturns = 0, ncertified = 0, ncreated = 0, ncreated_empty = 0;
+    uint32_t nnative = 0;
     if (plan != NULL) {
         for (int i = 0; i < n; i++) {
             nreturns += _PyIR_FormatOf(IR_HANDLER(words[i]))->transfer_kind ==
@@ -3788,6 +3861,10 @@ normal_transfer_proof(const semantic_image *image,
         int complete = work.blocks[b].complete;
         work.delegated = work.blocks[b].delegated;
         for (int i = work.blocks[b].start; i < work.blocks[b].end; i++) {
+            if (plan != NULL) {
+                nnative += semantic_native_append(image, &work, state, i,
+                                                   work.blocks[b].end) >= 0;
+            }
             if (semantic_error_snapshots(image, &work, state, i, complete) < 0 ||
                 semantic_step(image, &work, state, i, 1, &complete) < 0) {
                 result = -1;
@@ -3833,15 +3910,16 @@ normal_transfer_proof(const semantic_image *image,
     uint32_t flags =
         (ncertified && ncertified == nreturns ? _PyIR_PLAN_ALL_RETURNS : 0) |
         (ncreated && ncreated == ncreated_empty ? _PyIR_PLAN_ALL_CREATED_EMPTY : 0);
-    if (result == 0 && plan != NULL && (ncertified || phases.nsites || flags)) {
+    if (result == 0 && plan != NULL && (ncertified || phases.nsites || flags || nnative)) {
         uint32_t nsites = flags & _PyIR_PLAN_ALL_RETURNS ? 0 : ncertified;
-        if (nsites == 0 && phases.nsites == 0) {
+        if (nsites == 0 && phases.nsites == 0 && nnative == 0) {
             *plan = flag_only_plan(flags);
         }
         else {
             size_t bytes = sizeof(_PyIRCodePlan);
-            uint32_t counts[] = {nsites, phases.nsites, phases.nranges};
-            size_t sizes[] = {sizeof(uint32_t), sizeof(_PyIRPhaseSite), sizeof(_PyIRPhaseRange)};
+            uint32_t counts[] = {nsites, phases.nsites, phases.nranges, nnative};
+            size_t sizes[] = {sizeof(uint32_t), sizeof(_PyIRPhaseSite),
+                              sizeof(_PyIRPhaseRange), sizeof(_PyIRNativeAppendEdge)};
             for (size_t i = 0; i < Py_ARRAY_LENGTH(counts); i++) {
                 if (counts[i] > (SIZE_MAX - bytes) / sizes[i]) {
                     PyErr_NoMemory();
@@ -3859,9 +3937,12 @@ normal_transfer_proof(const semantic_image *image,
                 *sparse = (_PyIRCodePlan){
                     .nsites = nsites, .nphases = phases.nsites,
                     .nranges = phases.nranges,
+                    .nnative = nnative,
                     .flags = flags};
                 uint32_t next = 0;
-                for (int b = 0; b < nblocks && nsites; b++) {
+                uint32_t native_next = 0;
+                _PyIRNativeAppendEdge *native = (void *)_PyIR_PlanNative(sparse);
+                for (int b = 0; b < nblocks && (nsites || nnative); b++) {
                     if (!work.blocks[b].reached) {
                         continue;
                     }
@@ -3872,14 +3953,22 @@ normal_transfer_proof(const semantic_image *image,
                     for (int i = work.blocks[b].start;
                          i < work.blocks[b].end; i++)
                     {
+                        int list = semantic_native_append(image, &work, state, i,
+                                                          work.blocks[b].end);
+                        if (list >= 0) {
+                            assert(native_next < nnative);
+                            native[native_next++] = (_PyIRNativeAppendEdge){
+                                .call = (uint32_t)i, .list_home = (uint16_t)list};
+                        }
                         (void)semantic_step(image, &work, state, i, 0, &complete);
-                        if (semantic_exact_return(image, &work, state, i, complete)) {
+                        if (nsites && semantic_exact_return(image, &work, state, i, complete)) {
                             assert(next < nsites);
                             sparse->sites[next++] = (uint32_t)i;
                         }
                     }
                 }
                 assert(next == nsites);
+                assert(native_next == nnative);
                 if (phases.nsites) {
                     qsort(phases.sites, phases.nsites, sizeof(*phases.sites),
                           semantic_phase_compare);

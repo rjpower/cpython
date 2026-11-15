@@ -414,6 +414,7 @@ static PyStructSequence_Field ir_contract_fields[] = {
     {"events", "bit e: the semantic handler or its twin can fire monitoring event e"},
     {"call_input_holes", "bit k: CALL window input k is virtual NULL and is not read"},
     {"error_routes", "complete exceptional routes, including conditional bridges and local publication"},
+    {"native_callout", "complete conditional native normal and abrupt envelope"},
     {NULL}
 };
 
@@ -463,6 +464,7 @@ ir_contract_row(PyTypeObject *type, int h)
         PyLong_FromUnsignedLong(fmt->events),
         PyLong_FromLong(fmt->call_input_holes),
         PyLong_FromLong(fmt->error_routes),
+        PyLong_FromLong(fmt->native_callout),
     };
     static_assert(Py_ARRAY_LENGTH(items)
                   == Py_ARRAY_LENGTH(ir_contract_fields) - 1,

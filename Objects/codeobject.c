@@ -2109,6 +2109,7 @@ typedef struct {
     unsigned int value;
     uint32_t value_stamp;
     uint8_t value_home, valid, widens_nonnull, value_ready;
+    uint8_t write_conflict;  // one-based coalesced scratch home, or zero
 } semantic_scalar_state;
 
 typedef struct {
@@ -2445,6 +2446,9 @@ semantic_scalar_actions(const semantic_image *image, semantic_worklist *work,
             const semantic_scalar_state *right = nodes + event->extent;
             node->valid &= right->valid;
             node->widens_nonnull |= right->widens_nonnull;
+            if (!node->write_conflict) {
+                node->write_conflict = right->write_conflict;
+            }
             unsigned int may = 1u << SEM_MAY_OWNER;
             for (int h = 0; h < *nhomes; h++) {
                 node->facts[h] = ((node->facts[h] & right->facts[h]) & ~may) |
@@ -2562,10 +2566,18 @@ semantic_scalar_actions(const semantic_image *image, semantic_worklist *work,
                 if (homes[h] < image->nl) {
                     break;
                 }
+                int same_value = (event->flags & _PyIR_STORAGE_PUBLISH_SAME_VALUE) &&
+                    (node->published[h] == event->extent ||
+                     (value->value_home == h && value->value_stamp == node->stamps[h]));
+                /* A proved owner collision must survive the loss of this
+                 * graph's authority. UNKNOWN fallback cannot retire it. */
+                if (node->valid && (node->facts[h] & (1u << SEM_MAY_OWNER)) &&
+                    !same_value)
+                {
+                    node->write_conflict = (uint8_t)(h + 1);
+                }
                 if (!(node->facts[h] & (1u << SEM_NO_HOME))) {
-                    node->valid &= !!(event->flags & _PyIR_STORAGE_PUBLISH_SAME_VALUE) &&
-                        (node->published[h] == event->extent ||
-                         (value->value_home == h && value->value_stamp == node->stamps[h]));
+                    node->valid &= same_value;
                 }
                 node->facts[h] = value->value | (1u << SEM_INITIALIZED);
                 node->stamps[h] = at;
@@ -3207,6 +3219,12 @@ semantic_step(const semantic_image *image, semantic_worklist *work,
             normal = work->error_nodes[event->dst];
             break;
         }
+    }
+    if (inspect && normal.write_conflict) {
+        PyErr_Format(PyExc_ValueError,
+                     "code: word %d overwrites scratch owner %d", pc,
+                     homes[normal.write_conflict - 1]);
+        return -1;
     }
     if (normal.valid) {
         /* This complete emitted graph already checks its reads, native

@@ -8436,6 +8436,10 @@ def handler_output_kind(inst: Instruction, fmt: IRFormat) -> str:
     """
     if not fmt.window:
         return "_PyIR_OUTPUT_REGISTER_DST"
+    if private_await_entry_source(inst, fmt) is not None:
+        # The checked PUSH changes activation; its C child token is not a
+        # result in the caller's window. No normal home fact follows here.
+        return "_PyIR_OUTPUT_OUTCOME"
     if set(uop_tokens(inst)) & {"IR_COMPLETE_STEP", "IR_ENTER_GENERATOR"}:
         return "_PyIR_OUTPUT_OUTCOME"
     mode = store_mode(inst, external_io(inst)[1]) if fmt.store_dst else None

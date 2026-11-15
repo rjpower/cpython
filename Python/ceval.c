@@ -2015,6 +2015,7 @@ call_enter_private_await(PyThreadState *tstate, _PyInterpreterFrame *parent,
     if (child == NULL) {
         /* No owner or continuation changed; ordinary CALL error ingress
          * still sees the complete original input window. */
+        PyErr_NoMemory();
         return (_PyCallResult){-1, NULL};
     }
     PyValue *homes = child->base;

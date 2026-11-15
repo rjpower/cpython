@@ -5977,12 +5977,13 @@ def validate_dict_first_probe(inst: Instruction, fmt: IRFormat) -> None:
                              "dictionary reader prefix and scalar format", inst.where)
 
 
-def validate_anchored_self(inst: Instruction, fmt: IRFormat) -> None:
+def validate_anchored_self(inst: Instruction, fmt: IRFormat) -> bool:
+    """Prove a terminal anchored hit with unchanged owning fallthrough."""
     parts = [p for p in inst.parts if isinstance(p, Uop)]
     markers = [(p, t) for p in parts for t in p.body.tokens()
                if t.text == "IR_TRY_ANCHORED_SELF"]
     if not markers:
-        return
+        return False
     expected = {
         "LOAD_ATTR_METHOD_WITH_VALUES": ["_GUARD_TYPE_VERSION",
             "_CHECK_MANAGED_OBJECT_HAS_VALUES", "_LOAD_ATTR_METHOD_WITH_VALUES"],
@@ -6007,6 +6008,9 @@ def validate_anchored_self(inst: Instruction, fmt: IRFormat) -> None:
             or fmt.window or fmt.n_inputs != 1 or fmt.borrow_mask != 1
             or fmt.input_field(0) != "B" or fmt.field_of(ROLE_DST) != "A"):
         raise analysis_error("IR_TRY_ANCHORED_SELF requires the checked local method producer", inst.where)
+    if canonical_output_sources(inst, fmt) != frozenset({"attr", "self"}):
+        raise analysis_error("IR_TRY_ANCHORED_SELF requires canonical fallthrough outputs", inst.where)
+    return True
 
 
 def validate_guarded_python_call(inst: Instruction, fmt: IRFormat) -> None:
@@ -6556,6 +6560,7 @@ def async_exit_transport(inst: Instruction, fmt: IRFormat) -> bool:
 
 def normal_vacate_capability(inst: Instruction, fmt: IRFormat) -> bool:
     """Conditions shared by actual final commits, never a source-name grant."""
+    conditional_entry = validate_anchored_self(inst, fmt)
     if async_exit_transport(inst, fmt):
         return True
     parts = [part for part in inst.parts if isinstance(part, Uop)]
@@ -6564,7 +6569,7 @@ def normal_vacate_capability(inst: Instruction, fmt: IRFormat) -> bool:
         t.text in STEAL_SUCCESS_HOME_HELPERS for t in part.body.tokens())]
     return (not steals or (len(steals) == 1 and inst.parts == steals
                           and steal_success_home_contract(steals[0]))) and (
-            not inst.properties.switches_frame and not fmt.names_target
+            (not inst.properties.switches_frame or conditional_entry) and not fmt.names_target
             and handler_output_kind(inst, fmt) != "_PyIR_OUTPUT_OUTCOME"
             and not any(item.name in reserved for part in parts for item in
                         (*part.stack.inputs, *part.stack.outputs, *part.caches))

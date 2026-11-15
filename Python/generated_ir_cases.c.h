@@ -37,6 +37,7 @@
                 if (ADAPTIVE_COUNTER_TRIGGERS(feedback)) {
                     next_instr = this_instr;
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     _Py_Specialize_BinaryOp(lhs, rhs, next_instr, oparg, LOCALS_ARRAY);
                     DISPATCH_SAME_OPARG();
@@ -55,6 +56,7 @@
                 ir_own_C = IR_CONSUME_INPUT(IR_C(ir_word), rhs);
                 PyValue ir_binary_right = IR_TAKE(rhs, ir_own_C);
                 frame->phase_state = _PyIR_PHASE_PUBLISHED | _PyIR_PHASE_BINARY_PROVIDER;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 PyValue ir_binary_result = oparg == NB_SUBSCR
                     ? value_subscript(ir_binary_left, ir_binary_right)
                     : _PyValue_BinaryOps[oparg](PyValue_Borrow(ir_binary_left),
@@ -374,6 +376,7 @@
                 if (ADAPTIVE_COUNTER_TRIGGERS(feedback)) {
                     next_instr = this_instr;
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     _Py_Specialize_BinaryOp(lhs, rhs, next_instr, oparg, LOCALS_ARRAY);
                     DISPATCH_SAME_OPARG();
@@ -392,6 +395,7 @@
                 ir_own_C = IR_CONSUME_INPUT(IR_C(ir_word), rhs);
                 PyValue ir_binary_right = IR_TAKE(rhs, ir_own_C);
                 frame->phase_state = _PyIR_PHASE_PUBLISHED | _PyIR_PHASE_BINARY_PROVIDER;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 PyValue ir_binary_result = oparg == NB_SUBSCR
                     ? value_subscript(ir_binary_left, ir_binary_right)
                     : _PyValue_BinaryOps[oparg](PyValue_Borrow(ir_binary_left),
@@ -552,6 +556,7 @@
                 }
                 STAT_INC(BINARY_OP, hit);
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 PyObject *res_o = d->action(left_o, right_o);
                 if (res_o == NULL) {frame->phase_state = 0;
@@ -571,6 +576,9 @@
                 value = r;
                 (void)value;
                 frame->phase_state = 0;
+                if (!IR_IS_LOCAL(IR_C(ir_word)) && _PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 IR_STORE_TEMP_DST(IR_A(ir_word), res);
                 PyValue_XCLOSE(ir_own_C);
@@ -580,6 +588,9 @@
                 value = l;
                 (void)value;
                 frame->phase_state = 0;
+                if (!IR_IS_LOCAL(IR_B(ir_word)) && _PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 IR_STORE_TEMP_DST(IR_A(ir_word), res);
                 PyValue_XCLOSE(ir_own_B);
@@ -626,6 +637,7 @@
                 if (ADAPTIVE_COUNTER_TRIGGERS(feedback)) {
                     next_instr = this_instr;
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     _Py_Specialize_BinaryOp(lhs, rhs, next_instr, oparg, LOCALS_ARRAY);
                     DISPATCH_SAME_OPARG();
@@ -644,6 +656,7 @@
                 ir_own_C = IR_CONSUME_INPUT(IR_C(ir_word), rhs);
                 PyValue ir_binary_right = IR_TAKE(rhs, ir_own_C);
                 frame->phase_state = _PyIR_PHASE_PUBLISHED | _PyIR_PHASE_BINARY_PROVIDER;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 PyValue ir_binary_result = oparg == NB_SUBSCR
                     ? value_subscript(ir_binary_left, ir_binary_right)
                     : _PyValue_BinaryOps[oparg](PyValue_Borrow(ir_binary_left),
@@ -802,6 +815,7 @@
                 if (ADAPTIVE_COUNTER_TRIGGERS(feedback)) {
                     next_instr = this_instr;
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     _Py_Specialize_BinaryOp(lhs, rhs, next_instr, oparg, LOCALS_ARRAY);
                     DISPATCH_SAME_OPARG();
@@ -820,6 +834,7 @@
                 ir_own_C = IR_CONSUME_INPUT(IR_C(ir_word), rhs);
                 PyValue ir_binary_right = IR_TAKE(rhs, ir_own_C);
                 frame->phase_state = _PyIR_PHASE_PUBLISHED | _PyIR_PHASE_BINARY_PROVIDER;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 PyValue ir_binary_result = oparg == NB_SUBSCR
                     ? value_subscript(ir_binary_left, ir_binary_right)
                     : _PyValue_BinaryOps[oparg](PyValue_Borrow(ir_binary_left),
@@ -930,9 +945,11 @@
                 ir_own_C = IR_CONSUME_INPUT(IR_C(ir_word), right);
                 PyObject *right_o = _PyValue_AsPyObjectStealPointer(IR_TAKE(right, ir_own_C));
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 temp = value_unicode_append(temp, right_o);
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 _Py_DECREF_SPECIALIZED(right_o, _PyUnicode_ExactDealloc);
                 *target_local = PyValue_NULL;
@@ -984,6 +1001,7 @@
                 if (ADAPTIVE_COUNTER_TRIGGERS(feedback)) {
                     next_instr = this_instr;
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     _Py_Specialize_BinaryOp(lhs, rhs, next_instr, oparg, LOCALS_ARRAY);
                     DISPATCH_SAME_OPARG();
@@ -1002,6 +1020,7 @@
                 ir_own_C = IR_CONSUME_INPUT(IR_C(ir_word), rhs);
                 PyValue ir_binary_right = IR_TAKE(rhs, ir_own_C);
                 frame->phase_state = _PyIR_PHASE_PUBLISHED | _PyIR_PHASE_BINARY_PROVIDER;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 PyValue ir_binary_result = oparg == NB_SUBSCR
                     ? value_subscript(ir_binary_left, ir_binary_right)
                     : _PyValue_BinaryOps[oparg](PyValue_Borrow(ir_binary_left),
@@ -1072,6 +1091,7 @@
                 if (ADAPTIVE_COUNTER_TRIGGERS(feedback)) {
                     next_instr = this_instr;
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     _Py_Specialize_BinaryOp(lhs, rhs, next_instr, oparg, LOCALS_ARRAY);
                     DISPATCH_SAME_OPARG();
@@ -1090,6 +1110,7 @@
                 ir_own_C = IR_CONSUME_INPUT(IR_C(ir_word), rhs);
                 PyValue ir_binary_right = IR_TAKE(rhs, ir_own_C);
                 frame->phase_state = _PyIR_PHASE_PUBLISHED | _PyIR_PHASE_BINARY_PROVIDER;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 PyValue ir_binary_result = oparg == NB_SUBSCR
                     ? value_subscript(ir_binary_left, ir_binary_right)
                     : _PyValue_BinaryOps[oparg](PyValue_Borrow(ir_binary_left),
@@ -1160,6 +1181,7 @@
                 if (ADAPTIVE_COUNTER_TRIGGERS(feedback)) {
                     next_instr = this_instr;
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     _Py_Specialize_BinaryOp(lhs, rhs, next_instr, oparg, LOCALS_ARRAY);
                     DISPATCH_SAME_OPARG();
@@ -1178,6 +1200,7 @@
                 ir_own_C = IR_CONSUME_INPUT(IR_C(ir_word), rhs);
                 PyValue ir_binary_right = IR_TAKE(rhs, ir_own_C);
                 frame->phase_state = _PyIR_PHASE_PUBLISHED | _PyIR_PHASE_BINARY_PROVIDER;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 PyValue ir_binary_result = oparg == NB_SUBSCR
                     ? value_subscript(ir_binary_left, ir_binary_right)
                     : _PyValue_BinaryOps[oparg](PyValue_Borrow(ir_binary_left),
@@ -1248,6 +1271,7 @@
                 if (ADAPTIVE_COUNTER_TRIGGERS(feedback)) {
                     next_instr = this_instr;
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     _Py_Specialize_BinaryOp(lhs, rhs, next_instr, oparg, LOCALS_ARRAY);
                     DISPATCH_SAME_OPARG();
@@ -1266,6 +1290,7 @@
                 ir_own_C = IR_CONSUME_INPUT(IR_C(ir_word), rhs);
                 PyValue ir_binary_right = IR_TAKE(rhs, ir_own_C);
                 frame->phase_state = _PyIR_PHASE_PUBLISHED | _PyIR_PHASE_BINARY_PROVIDER;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 PyValue ir_binary_result = oparg == NB_SUBSCR
                     ? value_subscript(ir_binary_left, ir_binary_right)
                     : _PyValue_BinaryOps[oparg](PyValue_Borrow(ir_binary_left),
@@ -1336,6 +1361,7 @@
                 if (ADAPTIVE_COUNTER_TRIGGERS(feedback)) {
                     next_instr = this_instr;
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     _Py_Specialize_BinaryOp(lhs, rhs, next_instr, oparg, LOCALS_ARRAY);
                     DISPATCH_SAME_OPARG();
@@ -1354,6 +1380,7 @@
                 ir_own_C = IR_CONSUME_INPUT(IR_C(ir_word), rhs);
                 PyValue ir_binary_right = IR_TAKE(rhs, ir_own_C);
                 frame->phase_state = _PyIR_PHASE_PUBLISHED | _PyIR_PHASE_BINARY_PROVIDER;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 PyValue ir_binary_result = oparg == NB_SUBSCR
                     ? value_subscript(ir_binary_left, ir_binary_right)
                     : _PyValue_BinaryOps[oparg](PyValue_Borrow(ir_binary_left),
@@ -1424,6 +1451,7 @@
                 if (ADAPTIVE_COUNTER_TRIGGERS(feedback)) {
                     next_instr = this_instr;
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     _Py_Specialize_BinaryOp(lhs, rhs, next_instr, oparg, LOCALS_ARRAY);
                     DISPATCH_SAME_OPARG();
@@ -1442,6 +1470,7 @@
                 ir_own_C = IR_CONSUME_INPUT(IR_C(ir_word), rhs);
                 PyValue ir_binary_right = IR_TAKE(rhs, ir_own_C);
                 frame->phase_state = _PyIR_PHASE_PUBLISHED | _PyIR_PHASE_BINARY_PROVIDER;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 PyValue ir_binary_result = oparg == NB_SUBSCR
                     ? value_subscript(ir_binary_left, ir_binary_right)
                     : _PyValue_BinaryOps[oparg](PyValue_Borrow(ir_binary_left),
@@ -1512,6 +1541,7 @@
                 if (ADAPTIVE_COUNTER_TRIGGERS(feedback)) {
                     next_instr = this_instr;
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     _Py_Specialize_BinaryOp(lhs, rhs, next_instr, oparg, LOCALS_ARRAY);
                     DISPATCH_SAME_OPARG();
@@ -1530,6 +1560,7 @@
                 ir_own_C = IR_CONSUME_INPUT(IR_C(ir_word), rhs);
                 PyValue ir_binary_right = IR_TAKE(rhs, ir_own_C);
                 frame->phase_state = _PyIR_PHASE_PUBLISHED | _PyIR_PHASE_BINARY_PROVIDER;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 PyValue ir_binary_result = oparg == NB_SUBSCR
                     ? value_subscript(ir_binary_left, ir_binary_right)
                     : _PyValue_BinaryOps[oparg](PyValue_Borrow(ir_binary_left),
@@ -1600,6 +1631,7 @@
                 if (ADAPTIVE_COUNTER_TRIGGERS(feedback)) {
                     next_instr = this_instr;
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     _Py_Specialize_BinaryOp(lhs, rhs, next_instr, oparg, LOCALS_ARRAY);
                     DISPATCH_SAME_OPARG();
@@ -1618,6 +1650,7 @@
                 ir_own_C = IR_CONSUME_INPUT(IR_C(ir_word), rhs);
                 PyValue ir_binary_right = IR_TAKE(rhs, ir_own_C);
                 frame->phase_state = _PyIR_PHASE_PUBLISHED | _PyIR_PHASE_BINARY_PROVIDER;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 PyValue ir_binary_result = oparg == NB_SUBSCR
                     ? value_subscript(ir_binary_left, ir_binary_right)
                     : _PyValue_BinaryOps[oparg](PyValue_Borrow(ir_binary_left),
@@ -1688,6 +1721,7 @@
                 if (ADAPTIVE_COUNTER_TRIGGERS(feedback)) {
                     next_instr = this_instr;
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     _Py_Specialize_BinaryOp(lhs, rhs, next_instr, oparg, LOCALS_ARRAY);
                     DISPATCH_SAME_OPARG();
@@ -1706,6 +1740,7 @@
                 ir_own_C = IR_CONSUME_INPUT(IR_C(ir_word), rhs);
                 PyValue ir_binary_right = IR_TAKE(rhs, ir_own_C);
                 frame->phase_state = _PyIR_PHASE_PUBLISHED | _PyIR_PHASE_BINARY_PROVIDER;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 PyValue ir_binary_result = oparg == NB_SUBSCR
                     ? value_subscript(ir_binary_left, ir_binary_right)
                     : _PyValue_BinaryOps[oparg](PyValue_Borrow(ir_binary_left),
@@ -1776,6 +1811,7 @@
                 if (ADAPTIVE_COUNTER_TRIGGERS(feedback)) {
                     next_instr = this_instr;
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     _Py_Specialize_BinaryOp(lhs, rhs, next_instr, oparg, LOCALS_ARRAY);
                     DISPATCH_SAME_OPARG();
@@ -1794,6 +1830,7 @@
                 ir_own_C = IR_CONSUME_INPUT(IR_C(ir_word), rhs);
                 PyValue ir_binary_right = IR_TAKE(rhs, ir_own_C);
                 frame->phase_state = _PyIR_PHASE_PUBLISHED | _PyIR_PHASE_BINARY_PROVIDER;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 PyValue ir_binary_result = oparg == NB_SUBSCR
                     ? value_subscript(ir_binary_left, ir_binary_right)
                     : _PyValue_BinaryOps[oparg](PyValue_Borrow(ir_binary_left),
@@ -1864,6 +1901,7 @@
                 if (ADAPTIVE_COUNTER_TRIGGERS(feedback)) {
                     next_instr = this_instr;
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     _Py_Specialize_BinaryOp(lhs, rhs, next_instr, oparg, LOCALS_ARRAY);
                     DISPATCH_SAME_OPARG();
@@ -1882,6 +1920,7 @@
                 ir_own_C = IR_CONSUME_INPUT(IR_C(ir_word), rhs);
                 PyValue ir_binary_right = IR_TAKE(rhs, ir_own_C);
                 frame->phase_state = _PyIR_PHASE_PUBLISHED | _PyIR_PHASE_BINARY_PROVIDER;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 PyValue ir_binary_result = oparg == NB_SUBSCR
                     ? value_subscript(ir_binary_left, ir_binary_right)
                     : _PyValue_BinaryOps[oparg](PyValue_Borrow(ir_binary_left),
@@ -1952,6 +1991,7 @@
                 if (ADAPTIVE_COUNTER_TRIGGERS(feedback)) {
                     next_instr = this_instr;
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     _Py_Specialize_BinaryOp(lhs, rhs, next_instr, oparg, LOCALS_ARRAY);
                     DISPATCH_SAME_OPARG();
@@ -1970,6 +2010,7 @@
                 ir_own_C = IR_CONSUME_INPUT(IR_C(ir_word), rhs);
                 PyValue ir_binary_right = IR_TAKE(rhs, ir_own_C);
                 frame->phase_state = _PyIR_PHASE_PUBLISHED | _PyIR_PHASE_BINARY_PROVIDER;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 PyValue ir_binary_result = oparg == NB_SUBSCR
                     ? value_subscript(ir_binary_left, ir_binary_right)
                     : _PyValue_BinaryOps[oparg](PyValue_Borrow(ir_binary_left),
@@ -2040,6 +2081,7 @@
                 if (ADAPTIVE_COUNTER_TRIGGERS(feedback)) {
                     next_instr = this_instr;
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     _Py_Specialize_BinaryOp(lhs, rhs, next_instr, oparg, LOCALS_ARRAY);
                     DISPATCH_SAME_OPARG();
@@ -2058,6 +2100,7 @@
                 ir_own_C = IR_CONSUME_INPUT(IR_C(ir_word), rhs);
                 PyValue ir_binary_right = IR_TAKE(rhs, ir_own_C);
                 frame->phase_state = _PyIR_PHASE_PUBLISHED | _PyIR_PHASE_BINARY_PROVIDER;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 PyValue ir_binary_result = oparg == NB_SUBSCR
                     ? value_subscript(ir_binary_left, ir_binary_right)
                     : _PyValue_BinaryOps[oparg](PyValue_Borrow(ir_binary_left),
@@ -2221,6 +2264,7 @@
                 if (ADAPTIVE_COUNTER_TRIGGERS(feedback)) {
                     next_instr = this_instr;
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     _Py_Specialize_BinaryOp(lhs, rhs, next_instr, oparg, LOCALS_ARRAY);
                     DISPATCH_SAME_OPARG();
@@ -2239,6 +2283,7 @@
                 ir_own_C = IR_CONSUME_INPUT(IR_C(ir_word), rhs);
                 PyValue ir_binary_right = IR_TAKE(rhs, ir_own_C);
                 frame->phase_state = _PyIR_PHASE_PUBLISHED | _PyIR_PHASE_BINARY_PROVIDER;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 PyValue ir_binary_result = oparg == NB_SUBSCR
                     ? value_subscript(ir_binary_left, ir_binary_right)
                     : _PyValue_BinaryOps[oparg](PyValue_Borrow(ir_binary_left),
@@ -2309,6 +2354,7 @@
                 if (ADAPTIVE_COUNTER_TRIGGERS(feedback)) {
                     next_instr = this_instr;
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     _Py_Specialize_BinaryOp(lhs, rhs, next_instr, oparg, LOCALS_ARRAY);
                     DISPATCH_SAME_OPARG();
@@ -2327,6 +2373,7 @@
                 ir_own_C = IR_CONSUME_INPUT(IR_C(ir_word), rhs);
                 PyValue ir_binary_right = IR_TAKE(rhs, ir_own_C);
                 frame->phase_state = _PyIR_PHASE_PUBLISHED | _PyIR_PHASE_BINARY_PROVIDER;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 PyValue ir_binary_result = oparg == NB_SUBSCR
                     ? value_subscript(ir_binary_left, ir_binary_right)
                     : _PyValue_BinaryOps[oparg](PyValue_Borrow(ir_binary_left),
@@ -2550,6 +2597,7 @@
                 if (ADAPTIVE_COUNTER_TRIGGERS(feedback)) {
                     next_instr = this_instr;
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     _Py_Specialize_BinaryOp(lhs, rhs, next_instr, oparg, LOCALS_ARRAY);
                     DISPATCH_SAME_OPARG();
@@ -2568,6 +2616,7 @@
                 ir_own_C = IR_CONSUME_INPUT(IR_C(ir_word), rhs);
                 PyValue ir_binary_right = IR_TAKE(rhs, ir_own_C);
                 frame->phase_state = _PyIR_PHASE_PUBLISHED | _PyIR_PHASE_BINARY_PROVIDER;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 PyValue ir_binary_result = oparg == NB_SUBSCR
                     ? value_subscript(ir_binary_left, ir_binary_right)
                     : _PyValue_BinaryOps[oparg](PyValue_Borrow(ir_binary_left),
@@ -2716,6 +2765,7 @@
                 if (ADAPTIVE_COUNTER_TRIGGERS(feedback)) {
                     next_instr = this_instr;
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     _Py_Specialize_BinaryOp(lhs, rhs, next_instr, oparg, LOCALS_ARRAY);
                     DISPATCH_SAME_OPARG();
@@ -2734,6 +2784,7 @@
                 ir_own_C = IR_CONSUME_INPUT(IR_C(ir_word), rhs);
                 PyValue ir_binary_right = IR_TAKE(rhs, ir_own_C);
                 frame->phase_state = _PyIR_PHASE_PUBLISHED | _PyIR_PHASE_BINARY_PROVIDER;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 PyValue ir_binary_result = oparg == NB_SUBSCR
                     ? value_subscript(ir_binary_left, ir_binary_right)
                     : _PyValue_BinaryOps[oparg](PyValue_Borrow(ir_binary_left),
@@ -2804,6 +2855,7 @@
                 if (ADAPTIVE_COUNTER_TRIGGERS(feedback)) {
                     next_instr = this_instr;
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     _Py_Specialize_BinaryOp(lhs, rhs, next_instr, oparg, LOCALS_ARRAY);
                     DISPATCH_SAME_OPARG();
@@ -2822,6 +2874,7 @@
                 ir_own_C = IR_CONSUME_INPUT(IR_C(ir_word), rhs);
                 PyValue ir_binary_right = IR_TAKE(rhs, ir_own_C);
                 frame->phase_state = _PyIR_PHASE_PUBLISHED | _PyIR_PHASE_BINARY_PROVIDER;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 PyValue ir_binary_result = oparg == NB_SUBSCR
                     ? value_subscript(ir_binary_left, ir_binary_right)
                     : _PyValue_BinaryOps[oparg](PyValue_Borrow(ir_binary_left),
@@ -2980,6 +3033,7 @@
                 if (ADAPTIVE_COUNTER_TRIGGERS(feedback)) {
                     next_instr = this_instr;
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     _Py_Specialize_BinaryOp(lhs, rhs, next_instr, oparg, LOCALS_ARRAY);
                     DISPATCH_SAME_OPARG();
@@ -2998,6 +3052,7 @@
                 ir_own_C = IR_CONSUME_INPUT(IR_C(ir_word), rhs);
                 PyValue ir_binary_right = IR_TAKE(rhs, ir_own_C);
                 frame->phase_state = _PyIR_PHASE_PUBLISHED | _PyIR_PHASE_BINARY_PROVIDER;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 PyValue ir_binary_result = oparg == NB_SUBSCR
                     ? value_subscript(ir_binary_left, ir_binary_right)
                     : _PyValue_BinaryOps[oparg](PyValue_Borrow(ir_binary_left),
@@ -3152,6 +3207,7 @@
                 if (ADAPTIVE_COUNTER_TRIGGERS(feedback)) {
                     next_instr = this_instr;
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     _Py_Specialize_BinaryOp(lhs, rhs, next_instr, oparg, LOCALS_ARRAY);
                     DISPATCH_SAME_OPARG();
@@ -3170,6 +3226,7 @@
                 ir_own_C = IR_CONSUME_INPUT(IR_C(ir_word), rhs);
                 PyValue ir_binary_right = IR_TAKE(rhs, ir_own_C);
                 frame->phase_state = _PyIR_PHASE_PUBLISHED | _PyIR_PHASE_BINARY_PROVIDER;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 PyValue ir_binary_result = oparg == NB_SUBSCR
                     ? value_subscript(ir_binary_left, ir_binary_right)
                     : _PyValue_BinaryOps[oparg](PyValue_Borrow(ir_binary_left),
@@ -3295,6 +3352,7 @@
                 PyValue held_sub = IR_TAKE(sub_st, ir_own_C);
                 STAT_INC(BINARY_OP, hit);
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 PyValue pending = value_subscript(held_dict, held_sub);
                 if (PyValue_IsNull(pending)) {
@@ -3305,6 +3363,7 @@
                         held_sub = ir_rest.second;
                     }
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     value_operation_close3(held_sub, held_dict, PyValue_NULL);
                     frame->phase_state = 0;
@@ -3504,6 +3563,9 @@
                 value = ls;
                 (void)value;
                 frame->phase_state = 0;
+                if (!IR_IS_LOCAL(IR_B(ir_word)) && _PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 IR_STORE_CANONICAL_TEMP_DST(IR_A(ir_word), res);
                 _PyValue_XCLOSE_POINTER(ir_own_B);
@@ -3580,6 +3642,7 @@
                 assert(PySlice_Check(sub));
                 assert(PyList_CheckExact(list));
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 PyObject *res_o = _PyList_SliceSubscript(list, sub);
                 STAT_INC(BINARY_OP, hit);
@@ -3598,6 +3661,9 @@
                 value = ss;
                 (void)value;
                 frame->phase_state = 0;
+                if (!IR_IS_LOCAL(IR_C(ir_word)) && _PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 IR_STORE_TEMP_DST(IR_A(ir_word), res);
                 _PyValue_XCLOSE_POINTER(ir_own_C);
@@ -3607,6 +3673,9 @@
                 value = ls;
                 (void)value;
                 frame->phase_state = 0;
+                if (!IR_IS_LOCAL(IR_B(ir_word)) && _PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 IR_STORE_TEMP_DST(IR_A(ir_word), res);
                 _PyValue_XCLOSE_POINTER(ir_own_B);
@@ -3796,6 +3865,9 @@
                 value = ts;
                 (void)value;
                 frame->phase_state = 0;
+                if (!IR_IS_LOCAL(IR_B(ir_word)) && _PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 IR_STORE_CANONICAL_TEMP_DST(IR_A(ir_word), res);
                 _PyValue_XCLOSE_POINTER(ir_own_B);
@@ -3941,6 +4013,7 @@
                 if (ADAPTIVE_COUNTER_TRIGGERS(feedback)) {
                     next_instr = this_instr;
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     _Py_Specialize_BinaryOp(lhs, rhs, next_instr, oparg, LOCALS_ARRAY);
                     DISPATCH_SAME_OPARG();
@@ -3959,6 +4032,7 @@
                 ir_own_C = IR_CONSUME_INPUT(IR_C(ir_word), rhs);
                 PyValue ir_binary_right = IR_TAKE(rhs, ir_own_C);
                 frame->phase_state = _PyIR_PHASE_PUBLISHED | _PyIR_PHASE_BINARY_PROVIDER;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 PyValue ir_binary_result = oparg == NB_SUBSCR
                     ? value_subscript(ir_binary_left, ir_binary_right)
                     : _PyValue_BinaryOps[oparg](PyValue_Borrow(ir_binary_left),
@@ -4253,6 +4327,7 @@
                 if (ADAPTIVE_COUNTER_TRIGGERS(feedback)) {
                     next_instr = this_instr;
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     _Py_Specialize_BinaryOp(lhs, rhs, next_instr, oparg, LOCALS_ARRAY);
                     DISPATCH_SAME_OPARG();
@@ -4271,6 +4346,7 @@
                 ir_own_C = IR_CONSUME_INPUT(IR_C(ir_word), rhs);
                 PyValue ir_binary_right = IR_TAKE(rhs, ir_own_C);
                 frame->phase_state = _PyIR_PHASE_PUBLISHED | _PyIR_PHASE_BINARY_PROVIDER;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 PyValue ir_binary_result = oparg == NB_SUBSCR
                     ? value_subscript(ir_binary_left, ir_binary_right)
                     : _PyValue_BinaryOps[oparg](PyValue_Borrow(ir_binary_left),
@@ -4341,6 +4417,7 @@
                 if (ADAPTIVE_COUNTER_TRIGGERS(feedback)) {
                     next_instr = this_instr;
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     _Py_Specialize_BinaryOp(lhs, rhs, next_instr, oparg, LOCALS_ARRAY);
                     DISPATCH_SAME_OPARG();
@@ -4359,6 +4436,7 @@
                 ir_own_C = IR_CONSUME_INPUT(IR_C(ir_word), rhs);
                 PyValue ir_binary_right = IR_TAKE(rhs, ir_own_C);
                 frame->phase_state = _PyIR_PHASE_PUBLISHED | _PyIR_PHASE_BINARY_PROVIDER;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 PyValue ir_binary_result = oparg == NB_SUBSCR
                     ? value_subscript(ir_binary_left, ir_binary_right)
                     : _PyValue_BinaryOps[oparg](PyValue_Borrow(ir_binary_left),
@@ -4510,13 +4588,26 @@
                 start = IR_VIEW(IR_C(ir_word));
                 container = IR_VIEW(IR_B(ir_word));
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 res = _PyEval_BinarySlice(container, start, stop);
                 ir_own_D = IR_CONSUME_INPUT(IR_D(ir_word), stop);
+                if (_PyValue_MayDealloc(ir_own_D)) {
+                    frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 PyValue_XCLOSE(ir_own_D);
                 ir_own_C = IR_CONSUME_INPUT(IR_C(ir_word), start);
+                if (_PyValue_MayDealloc(ir_own_C)) {
+                    frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 PyValue_XCLOSE(ir_own_C);
                 ir_own_B = IR_CONSUME_INPUT(IR_B(ir_word), container);
+                if (_PyValue_MayDealloc(ir_own_B)) {
+                    frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 PyValue_XCLOSE(ir_own_B);
                 if (PyValue_IsNull(res)) {
                     frame->phase_state = 0;
@@ -4594,18 +4685,28 @@
                 format_o = &_Py_STR(empty);
             }
             frame->phase_state = 0;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             frame->phase_state = 0;
             PyObject *interpolation_o = _PyInterpolation_Build(value_o, str_o, conversion, format_o);
             PyValue format_ref = (oparg & 1) ? format[0] : PyValue_NULL;
             frame->phase_state = 0;
+            if (_PyValue_MayDealloc(format_ref)) {
+                _PyFrame_PromoteAnchoredInputs(tstate);
+            }
             frame->phase_state = 0;
             IR_CLEAR_SLOTS(&window[2], (oparg & 1));
             PyValue_XCLOSE(format_ref);
             frame->phase_state = 0;
+            if (_PyValue_MayDealloc(str)) {
+                _PyFrame_PromoteAnchoredInputs(tstate);
+            }
             frame->phase_state = 0;
             window[1] = PyValue_NULL;
             PyValue_CLOSE(str);
             frame->phase_state = 0;
+            if (_PyValue_MayDealloc(value)) {
+                _PyFrame_PromoteAnchoredInputs(tstate);
+            }
             frame->phase_state = 0;
             window[0] = PyValue_NULL;
             PyValue_CLOSE(value);
@@ -4646,6 +4747,7 @@
             PyValue list;
             values = &window[0];
             frame->phase_state = 0;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             frame->phase_state = 0;
             PyObject *list_o = _PyList_FromValueStealOnSuccess(values, oparg);
             if (list_o == NULL) {frame->phase_state = 0;
@@ -4686,6 +4788,7 @@
             PyValue map;
             values = &window[0];
             frame->phase_state = 0;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             frame->phase_state = 0;
             PyObject *map_o = _Py_BuildMap_ValueSteal(frame, values, oparg);
             int failed = map_o == NULL;
@@ -4738,6 +4841,7 @@
             PyValue set;
             values = &window[0];
             frame->phase_state = 0;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             frame->phase_state = 0;
             PyObject *set_o = PySet_New(NULL);
             if (set_o == NULL) {
@@ -4745,6 +4849,10 @@
                 for (int _i = oparg; --_i >= 0;) {
                     tmp = values[_i];
                     values[_i] = PyValue_NULL;
+                    if (_PyValue_MayDealloc(tmp)) {
+                        frame->phase_state = 0;
+                        _PyFrame_PromoteAnchoredInputs(tstate);
+                    }
                     PyValue_CLOSE(tmp);
                 }
                 IR_CLEAR_SLOTS(&window[0], oparg);
@@ -4756,18 +4864,23 @@
                 PyValue value = _PyFrame_TakeHome(frame, &values[i]);
                 if (err == 0) {
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     err = _PySet_AddValueTakeRef((PySetObject *)set_o,
                         value);
                 }
                 else {
                     frame->phase_state = 0;
+                    if (_PyValue_MayDealloc(value)) {
+                        _PyFrame_PromoteAnchoredInputs(tstate);
+                    }
                     frame->phase_state = 0;
                     PyValue_CLOSE(value);
                 }
             }
             if (err) {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 IR_CLEAR_SLOTS(&window[0], oparg);
                 Py_DECREF(set_o);
@@ -4809,6 +4922,7 @@
             args = &window[0];
             _PyValue_RecheckWindow(args, oparg);
             frame->phase_state = 0;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             frame->phase_state = 0;
             PyObject *slice_o = _PySlice_FromValues(
                 args[0], args[1], oparg == 3 ? args[2] : PyValue_NULL);
@@ -4816,6 +4930,10 @@
             for (int _i = oparg; --_i >= 0;) {
                 tmp = args[_i];
                 args[_i] = PyValue_NULL;
+                if (_PyValue_MayDealloc(tmp)) {
+                    frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 PyValue_CLOSE(tmp);
             }
             IR_CLEAR_SLOTS(&window[0], oparg);
@@ -4856,6 +4974,7 @@
             PyValue str;
             pieces = &window[0];
             frame->phase_state = 0;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             frame->phase_state = 0;
             PyObject *str_o = _Py_BuildString_ValueSteal(frame, pieces, oparg);
             if (str_o == NULL) {
@@ -4927,14 +5046,21 @@
             PyObject *strings_o = ir_obj_strings;
             PyObject *interpolations_o = ir_obj_interpolations;
             frame->phase_state = 0;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             frame->phase_state = 0;
             PyObject *template_o = _PyTemplate_Build(strings_o, interpolations_o);
             frame->phase_state = 0;
             ir_own_C = IR_CONSUME_INPUT(IR_C(ir_word), interpolations);
+            if (!IR_IS_LOCAL(IR_C(ir_word)) && _PyValue_MayDealloc(interpolations)) {
+                _PyFrame_PromoteAnchoredInputs(tstate);
+            }
             frame->phase_state = 0;
             PyValue_XCLOSE(ir_own_C);
             frame->phase_state = 0;
             ir_own_B = IR_CONSUME_INPUT(IR_B(ir_word), strings);
+            if (!IR_IS_LOCAL(IR_B(ir_word)) && _PyValue_MayDealloc(strings)) {
+                _PyFrame_PromoteAnchoredInputs(tstate);
+            }
             frame->phase_state = 0;
             PyValue_XCLOSE(ir_own_B);
             if (template_o == NULL) {
@@ -5041,8 +5167,10 @@
                         frame->phase_state = 0;
                         call_state |= CALL_EFFECTS;
                         frame->phase_state = 0;
+                        _PyFrame_PromoteAnchoredInputs(tstate);
                         _Py_Specialize_Call(callable, self_or_null, this_instr, oparg + ((call_state & CALL_SELF_PRESENT) != 0));
                         frame->phase_state = 0;
+                        _PyFrame_PromoteAnchoredInputs(tstate);
                         if (call_transaction_refresh(tstate, frame, this_instr) < 0) {
                             PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
                         }
@@ -5062,6 +5190,7 @@
             // _MAYBE_EXPAND_METHOD
             {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 {
                     call_state = call_transaction_expand_method(tstate, frame, this_instr, call_base, call_state);
                     if (call_state & CALL_FAILED) {
@@ -5079,6 +5208,7 @@
             // _DO_CALL
             {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 assert(frame->instr_ptr == this_instr);
                 {
                     _PyCallResult call_result = call_transaction_run_vector(tstate, frame, call_base, call_destination, oparg, (CALL_PERIODIC) | call_state);
@@ -5093,6 +5223,7 @@
                 }
             }
             call_transaction_fallback_CALL:;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             assert(frame->instr_ptr == this_instr);
             {
                 _PyCallResult call_result = call_transaction_run_vector(tstate, frame, call_base, call_destination, oparg, (CALL_PERIODIC) | call_state);
@@ -5213,10 +5344,14 @@
                 PyValue init_owner = PyValue_DUP(PyValue_FromObjectBorrow(init_func));
                 STAT_INC(CALL, hit);
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 PyObject *self_o = PyType_GenericAlloc(tp, 0);
                 if (self_o == NULL) {
                     frame->phase_state = 0;
+                    if (_PyValue_MayDealloc(init_owner)) {
+                        _PyFrame_PromoteAnchoredInputs(tstate);
+                    }
                     frame->phase_state = 0;
                     PyValue_CLOSE(init_owner);
                     frame->phase_state = 0;
@@ -5228,6 +5363,9 @@
                 PyValue temp = callable;
                 callable = init_owner;
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(temp)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 IR_PUBLISH_TEMP(window[0], callable);
                 if (call_state & CALL_SELF_PRESENT) {
@@ -5241,6 +5379,7 @@
                 self = self_or_null;
                 init = callable;
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 _PyInterpreterFrame *temp = _PyEval_CreateInitFrame(
                     tstate, frame, args-2, oparg,IR_A(ir_word), next_instr);
@@ -5276,6 +5415,7 @@
             }
             DISPATCH();
             call_transaction_fallback_CALL_ALLOC_AND_ENTER_INIT:;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             assert(frame->instr_ptr == this_instr);
             {
                 _PyCallResult call_result = call_transaction_run_vector(tstate, frame, call_base, call_destination, oparg, (0) | call_state);
@@ -5358,6 +5498,9 @@
                 PyValue temp = callable;
                 callable = PyValue_DUP(PyValue_FromObjectBorrow(((PyMethodObject *)callable_o)->im_func));
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(temp)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 IR_PUBLISH_TEMP(window[0], callable);
                 if (call_state & CALL_SELF_PRESENT) {
@@ -5476,6 +5619,7 @@
             }
             DISPATCH();
             call_transaction_fallback_CALL_BOUND_METHOD_EXACT_ARGS:;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             assert(frame->instr_ptr == this_instr);
             {
                 _PyCallResult call_result = call_transaction_run_vector(tstate, frame, call_base, call_destination, oparg, (0) | call_state);
@@ -5564,6 +5708,7 @@
             {
                 self_or_null = ((call_state & CALL_SELF_PRESENT) ? window[1] : PyValue_NULL);
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 {
                     call_state = call_transaction_expand_method(tstate, frame, this_instr, call_base, call_state);
                     if (call_state & CALL_FAILED) {
@@ -5595,6 +5740,7 @@
             // _PY_FRAME_GENERAL
             {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 assert(frame->instr_ptr == this_instr);
                 {
                     _PyCallResult call_result = call_transaction_run_vector(tstate, frame, call_base, call_destination, oparg, (0) | call_state);
@@ -5609,6 +5755,7 @@
                 }
             }
             call_transaction_fallback_CALL_BOUND_METHOD_GENERAL:;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             assert(frame->instr_ptr == this_instr);
             {
                 _PyCallResult call_result = call_transaction_run_vector(tstate, frame, call_base, call_destination, oparg, (0) | call_state);
@@ -5681,6 +5828,7 @@
                 }
                 STAT_INC(CALL, hit);
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 PyValue result = _PyValue_VectorcallTstate(
                     tstate, callable, arguments, total_args, NULL);
@@ -5691,6 +5839,9 @@
                 PyValue temp = callable;
                 callable = result;
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(temp)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 IR_PUBLISH_TEMP(window[0], callable);
                 PyValue_CLOSE(temp);
@@ -5699,6 +5850,7 @@
             {
                 args = &window[2];
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 _PyFrame_CloseHomeRange(frame, args, oparg);
             }
@@ -5706,6 +5858,9 @@
             {
                 value = ((call_state & CALL_SELF_PRESENT) ? window[1] : PyValue_NULL);
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 call_clear_owned_slots(window, 1, 1 + oparg, CALL_TRANSACTION_VECTOR, call_state);
                 PyValue_XCLOSE(value);
@@ -5713,6 +5868,7 @@
             // _CHECK_PERIODIC_AT_END
             {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 int err = check_periodics_at_end(tstate, frame);
                 if (err != 0) {
@@ -5730,6 +5886,7 @@
             }
             DISPATCH();
             call_transaction_fallback_CALL_BUILTIN_CLASS:;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             assert(frame->instr_ptr == this_instr);
             {
                 _PyCallResult call_result = call_transaction_run_vector(tstate, frame, call_base, call_destination, oparg, (CALL_PERIODIC) | call_state);
@@ -5803,6 +5960,7 @@
                 }
                 STAT_INC(CALL, hit);
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 PyValue result = _PyValue_VectorcallTstate(
                     tstate, callable, arguments, total_args, NULL);
@@ -5813,6 +5971,9 @@
                 PyValue temp = callable;
                 callable = result;
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(temp)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 IR_PUBLISH_TEMP(window[0], callable);
                 PyValue_CLOSE(temp);
@@ -5821,6 +5982,7 @@
             {
                 args = &window[2];
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 _PyFrame_CloseHomeRange(frame, args, oparg);
             }
@@ -5828,6 +5990,9 @@
             {
                 value = ((call_state & CALL_SELF_PRESENT) ? window[1] : PyValue_NULL);
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 call_clear_owned_slots(window, 1, 1 + oparg, CALL_TRANSACTION_VECTOR, call_state);
                 PyValue_XCLOSE(value);
@@ -5835,6 +6000,7 @@
             // _CHECK_PERIODIC_AT_END
             {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 int err = check_periodics_at_end(tstate, frame);
                 if (err != 0) {
@@ -5852,6 +6018,7 @@
             }
             DISPATCH();
             call_transaction_fallback_CALL_BUILTIN_FAST:;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             assert(frame->instr_ptr == this_instr);
             {
                 _PyCallResult call_result = call_transaction_run_vector(tstate, frame, call_base, call_destination, oparg, (CALL_PERIODIC) | call_state);
@@ -5925,6 +6092,7 @@
                 }
                 STAT_INC(CALL, hit);
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 PyValue result = _PyValue_VectorcallTstate(
                     tstate, callable, arguments, total_args, NULL);
@@ -5935,6 +6103,9 @@
                 PyValue temp = callable;
                 callable = result;
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(temp)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 IR_PUBLISH_TEMP(window[0], callable);
                 PyValue_CLOSE(temp);
@@ -5943,6 +6114,7 @@
             {
                 args = &window[2];
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 _PyFrame_CloseHomeRange(frame, args, oparg);
             }
@@ -5950,6 +6122,9 @@
             {
                 value = ((call_state & CALL_SELF_PRESENT) ? window[1] : PyValue_NULL);
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 call_clear_owned_slots(window, 1, 1 + oparg, CALL_TRANSACTION_VECTOR, call_state);
                 PyValue_XCLOSE(value);
@@ -5957,6 +6132,7 @@
             // _CHECK_PERIODIC_AT_END
             {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 int err = check_periodics_at_end(tstate, frame);
                 if (err != 0) {
@@ -5974,6 +6150,7 @@
             }
             DISPATCH();
             call_transaction_fallback_CALL_BUILTIN_FAST_WITH_KEYWORDS:;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             assert(frame->instr_ptr == this_instr);
             {
                 _PyCallResult call_result = call_transaction_run_vector(tstate, frame, call_base, call_destination, oparg, (CALL_PERIODIC) | call_state);
@@ -6062,6 +6239,7 @@
                 }
                 STAT_INC(CALL, hit);
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 PyValue result = native_call_builtin_o(
                     tstate, frame, next_instr,IR_B(ir_word), oparg + 2, callable, args,
@@ -6081,6 +6259,7 @@
             // _CHECK_PERIODIC_AT_END
             {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 int err = check_periodics_at_end(tstate, frame);
                 if (err != 0) {
@@ -6098,6 +6277,7 @@
             }
             DISPATCH();
             call_transaction_fallback_CALL_BUILTIN_O:;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             assert(frame->instr_ptr == this_instr);
             {
                 _PyCallResult call_result = call_transaction_run_vector(tstate, frame, call_base, call_destination, oparg, (CALL_PERIODIC) | call_state);
@@ -6157,6 +6337,7 @@
                 callargs = window[2];
                 func = func_st;
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 call_state |= CALL_PREPARED | CALL_EFFECTS;
                 if (call_transaction_prepare_tuple(tstate, frame, this_instr, call_base) < 0) {
                     PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
@@ -6189,6 +6370,7 @@
             // _CALL_FUNCTION_EX_NON_PY_GENERAL
             {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 assert(frame->instr_ptr == this_instr);
                 {
                     _PyCallResult call_result = call_transaction_run_ex(tstate, frame, call_base, call_destination, (CALL_PERIODIC) | call_state);
@@ -6203,6 +6385,7 @@
                 }
             }
             call_transaction_fallback_CALL_EX_NON_PY_GENERAL:;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             assert(frame->instr_ptr == this_instr);
             {
                 _PyCallResult call_result = call_transaction_run_ex(tstate, frame, call_base, call_destination, (CALL_PERIODIC) | call_state);
@@ -6249,8 +6432,10 @@
                     frame->phase_state = 0;
                     call_state |= CALL_EFFECTS;
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     _Py_Specialize_CallFunctionEx(func, this_instr);
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     if (call_transaction_refresh(tstate, frame, this_instr) < 0) {
                         PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
                     }
@@ -6271,6 +6456,7 @@
                 kwargs = ((call_state & CALL_KWARGS_PRESENT) ? window[3] : PyValue_NULL);
                 callargs = window[2];
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 call_state |= CALL_PREPARED | CALL_EFFECTS;
                 if (call_transaction_prepare_tuple(tstate, frame, this_instr, call_base) < 0) {
                     PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
@@ -6287,6 +6473,7 @@
             // _DO_CALL_FUNCTION_EX
             {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 assert(frame->instr_ptr == this_instr);
                 {
                     _PyCallResult call_result = call_transaction_run_ex(tstate, frame, call_base, call_destination, (CALL_PERIODIC) | call_state);
@@ -6301,6 +6488,7 @@
                 }
             }
             call_transaction_fallback_CALL_EX_NO_SELF_KW:;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             assert(frame->instr_ptr == this_instr);
             {
                 _PyCallResult call_result = call_transaction_run_ex(tstate, frame, call_base, call_destination, (CALL_PERIODIC) | call_state);
@@ -6360,6 +6548,7 @@
                 callargs = window[2];
                 func = func_st;
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 call_state |= CALL_PREPARED | CALL_EFFECTS;
                 if (call_transaction_prepare_tuple(tstate, frame, this_instr, call_base) < 0) {
                     PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
@@ -6392,6 +6581,7 @@
             // _CALL_FUNCTION_EX_NON_PY_GENERAL
             {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 assert(frame->instr_ptr == this_instr);
                 {
                     _PyCallResult call_result = call_transaction_run_ex(tstate, frame, call_base, call_destination, (CALL_PERIODIC) | call_state);
@@ -6406,6 +6596,7 @@
                 }
             }
             call_transaction_fallback_CALL_EX_NO_SELF_KW_NON_PY_GENERAL:;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             assert(frame->instr_ptr == this_instr);
             {
                 _PyCallResult call_result = call_transaction_run_ex(tstate, frame, call_base, call_destination, (CALL_PERIODIC) | call_state);
@@ -6480,6 +6671,7 @@
                 callargs = window[2];
                 func = func_st;
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 call_state |= CALL_PREPARED | CALL_EFFECTS;
                 if (call_transaction_prepare_tuple(tstate, frame, this_instr, call_base) < 0) {
                     PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
@@ -6518,6 +6710,7 @@
             // _PY_FRAME_EX
             {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 assert(frame->instr_ptr == this_instr);
                 {
                     _PyCallResult call_result = call_transaction_run_ex(tstate, frame, call_base, call_destination, (0) | call_state);
@@ -6532,6 +6725,7 @@
                 }
             }
             call_transaction_fallback_CALL_EX_NO_SELF_KW_PY:;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             assert(frame->instr_ptr == this_instr);
             {
                 _PyCallResult call_result = call_transaction_run_ex(tstate, frame, call_base, call_destination, (0) | call_state);
@@ -6578,8 +6772,10 @@
                     frame->phase_state = 0;
                     call_state |= CALL_EFFECTS;
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     _Py_Specialize_CallFunctionEx(func, this_instr);
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     if (call_transaction_refresh(tstate, frame, this_instr) < 0) {
                         PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
                     }
@@ -6600,6 +6796,7 @@
                 kwargs = ((call_state & CALL_KWARGS_PRESENT) ? window[3] : PyValue_NULL);
                 callargs = window[2];
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 call_state |= CALL_PREPARED | CALL_EFFECTS;
                 if (call_transaction_prepare_tuple(tstate, frame, this_instr, call_base) < 0) {
                     PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
@@ -6616,6 +6813,7 @@
             // _DO_CALL_FUNCTION_EX
             {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 assert(frame->instr_ptr == this_instr);
                 {
                     _PyCallResult call_result = call_transaction_run_ex(tstate, frame, call_base, call_destination, (CALL_PERIODIC) | call_state);
@@ -6630,6 +6828,7 @@
                 }
             }
             call_transaction_fallback_CALL_EX_NO_SELF_NO_KW:;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             assert(frame->instr_ptr == this_instr);
             {
                 _PyCallResult call_result = call_transaction_run_ex(tstate, frame, call_base, call_destination, (CALL_PERIODIC) | call_state);
@@ -6689,6 +6888,7 @@
                 callargs = window[2];
                 func = func_st;
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 call_state |= CALL_PREPARED | CALL_EFFECTS;
                 if (call_transaction_prepare_tuple(tstate, frame, this_instr, call_base) < 0) {
                     PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
@@ -6721,6 +6921,7 @@
             // _CALL_FUNCTION_EX_NON_PY_GENERAL
             {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 assert(frame->instr_ptr == this_instr);
                 {
                     _PyCallResult call_result = call_transaction_run_ex(tstate, frame, call_base, call_destination, (CALL_PERIODIC) | call_state);
@@ -6735,6 +6936,7 @@
                 }
             }
             call_transaction_fallback_CALL_EX_NO_SELF_NO_KW_NON_PY_GENERAL:;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             assert(frame->instr_ptr == this_instr);
             {
                 _PyCallResult call_result = call_transaction_run_ex(tstate, frame, call_base, call_destination, (CALL_PERIODIC) | call_state);
@@ -6809,6 +7011,7 @@
                 callargs = window[2];
                 func = func_st;
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 call_state |= CALL_PREPARED | CALL_EFFECTS;
                 if (call_transaction_prepare_tuple(tstate, frame, this_instr, call_base) < 0) {
                     PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
@@ -6847,6 +7050,7 @@
             // _PY_FRAME_EX
             {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 assert(frame->instr_ptr == this_instr);
                 {
                     _PyCallResult call_result = call_transaction_run_ex(tstate, frame, call_base, call_destination, (0) | call_state);
@@ -6861,6 +7065,7 @@
                 }
             }
             call_transaction_fallback_CALL_EX_NO_SELF_NO_KW_PY:;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             assert(frame->instr_ptr == this_instr);
             {
                 _PyCallResult call_result = call_transaction_run_ex(tstate, frame, call_base, call_destination, (0) | call_state);
@@ -6935,6 +7140,7 @@
                 callargs = window[2];
                 func = func_st;
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 call_state |= CALL_PREPARED | CALL_EFFECTS;
                 if (call_transaction_prepare_tuple(tstate, frame, this_instr, call_base) < 0) {
                     PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
@@ -6973,6 +7179,7 @@
             // _PY_FRAME_EX
             {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 assert(frame->instr_ptr == this_instr);
                 {
                     _PyCallResult call_result = call_transaction_run_ex(tstate, frame, call_base, call_destination, (0) | call_state);
@@ -6987,6 +7194,7 @@
                 }
             }
             call_transaction_fallback_CALL_EX_PY:;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             assert(frame->instr_ptr == this_instr);
             {
                 _PyCallResult call_result = call_transaction_run_ex(tstate, frame, call_base, call_destination, (0) | call_state);
@@ -7033,8 +7241,10 @@
                     frame->phase_state = 0;
                     call_state |= CALL_EFFECTS;
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     _Py_Specialize_CallFunctionEx(func, this_instr);
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     if (call_transaction_refresh(tstate, frame, this_instr) < 0) {
                         PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
                     }
@@ -7055,6 +7265,7 @@
                 kwargs = ((call_state & CALL_KWARGS_PRESENT) ? window[3] : PyValue_NULL);
                 callargs = window[2];
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 call_state |= CALL_PREPARED | CALL_EFFECTS;
                 if (call_transaction_prepare_tuple(tstate, frame, this_instr, call_base) < 0) {
                     PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
@@ -7071,6 +7282,7 @@
             // _DO_CALL_FUNCTION_EX
             {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 assert(frame->instr_ptr == this_instr);
                 {
                     _PyCallResult call_result = call_transaction_run_ex(tstate, frame, call_base, call_destination, (CALL_PERIODIC) | call_state);
@@ -7085,6 +7297,7 @@
                 }
             }
             call_transaction_fallback_CALL_FUNCTION_EX:;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             assert(frame->instr_ptr == this_instr);
             {
                 _PyCallResult call_result = call_transaction_run_ex(tstate, frame, call_base, call_destination, (CALL_PERIODIC) | call_state);
@@ -7126,6 +7339,7 @@
                 assert(oparg <= MAX_INTRINSIC_1);
                 if (oparg == INTRINSIC_UNARY_POSITIVE) {
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     res = _PyValue_Positive(value);
                     if (PyValue_IsNull(res)) {frame->phase_state = 0;
@@ -7140,6 +7354,7 @@
                         PROCESS_ERROR_AT(RAISE, 0, this_instr);
                     }
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     PyObject *res_o = _PyIntrinsics_UnaryFunctions[oparg].func(tstate, value_o);
                     if (res_o == NULL) {frame->phase_state = 0;
@@ -7156,6 +7371,9 @@
                 value = v;
                 (void)value;
                 frame->phase_state = 0;
+                if (!IR_IS_LOCAL(IR_B(ir_word)) && _PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 IR_STORE_TEMP_DST(IR_A(ir_word), res);
                 PyValue_XCLOSE(ir_own_B);
@@ -7209,10 +7427,12 @@
                 if (oparg == INTRINSIC_GETATTR) {
                     assert(PyValue_IsObject(first));
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     res = _PyValue_GetAttr(second, PyValue_AsKnownObjectBorrow(first));
                     if (PyValue_IsNull(res)) {
                         frame->phase_state = 0;
+                        _PyFrame_PromoteAnchoredInputs(tstate);
                         frame->phase_state = 0;
                         IR_STORE_TEMP_DST(IR_A(ir_word), res);
                         value_operation_close3(first, second, PyValue_NULL);
@@ -7225,24 +7445,34 @@
                     PyObject *target = PyValue_AsKnownObjectBorrow(first);
                     assert(PyTuple_CheckExact(target) && PyTuple_GET_SIZE(target) == 2);
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     PyValue owner = PyTuple_GetValue(target, 0);
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     PyValue attr_name = PyTuple_GetValue(target, 1);
                     assert(PyValue_IsObject(attr_name));
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     int err = _PyValue_SetAttr(owner, PyValue_AsKnownObjectBorrow(attr_name),
                         second);
                     frame->phase_state = 0;
+                    if (_PyValue_MayDealloc(owner)) {
+                        _PyFrame_PromoteAnchoredInputs(tstate);
+                    }
                     frame->phase_state = 0;
                     PyValue_CLOSE(owner);
                     frame->phase_state = 0;
+                    if (_PyValue_MayDealloc(attr_name)) {
+                        _PyFrame_PromoteAnchoredInputs(tstate);
+                    }
                     frame->phase_state = 0;
                     PyValue_CLOSE(attr_name);
                     if (err < 0) {
                         frame->phase_state = 0;
+                        _PyFrame_PromoteAnchoredInputs(tstate);
                         frame->phase_state = 0;
                         value_operation_close3(first, second, PyValue_NULL);
                         frame->phase_state = 0;
@@ -7256,11 +7486,13 @@
                     PyObject *value2 = value1 == NULL ? NULL :
                     _PyValueTemps_Object(value_temps, second);
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     PyObject *res_o = value2 == NULL ? NULL :
                     _PyIntrinsics_BinaryFunctions[oparg].func(tstate, value2, value1);
                     if (res_o == NULL) {
                         frame->phase_state = 0;
+                        _PyFrame_PromoteAnchoredInputs(tstate);
                         frame->phase_state = 0;
                         value_operation_close3(first, second, PyValue_NULL);
                         frame->phase_state = 0;
@@ -7276,6 +7508,9 @@
             {
                 value = vs2;
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 IR_STORE_TEMP_DST(IR_A(ir_word), res);
                 PyValue_XCLOSE(value);
@@ -7284,6 +7519,9 @@
             {
                 value = vs1;
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 IR_STORE_TEMP_DST(IR_A(ir_word), res);
                 PyValue_XCLOSE(value);
@@ -7359,11 +7597,13 @@
                 int retval;
                 if (PyValue_IsInline(instance) || PyValue_IsInline(cls)) {
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     retval = _PyEval_IsInstanceValue(instance, cls);
                 }
                 else {
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     retval = PyObject_IsInstance(PyValue_AsKnownObjectBorrow(instance),
                         PyValue_AsKnownObjectBorrow(cls));
@@ -7374,14 +7614,23 @@
                 }
                 (void)null;
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(cls)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 call_clear_owned_slots(window, 3, 1, CALL_TRANSACTION_VECTOR, call_state);
                 PyValue_CLOSE(cls);
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(instance)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 call_clear_owned_slots(window, 2, 1, CALL_TRANSACTION_VECTOR, call_state);
                 PyValue_CLOSE(instance);
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(callable)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 call_clear_owned_slots(window, 0, 2, CALL_TRANSACTION_VECTOR, call_state);
                 _PyValue_CLOSE_POINTER(callable);
@@ -7399,6 +7648,7 @@
             }
             DISPATCH();
             call_transaction_fallback_CALL_ISINSTANCE:;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             assert(frame->instr_ptr == this_instr);
             {
                 _PyCallResult call_result = call_transaction_run_vector(tstate, frame, call_base, call_destination, 0, (0) | call_state);
@@ -7449,8 +7699,10 @@
                     frame->phase_state = 0;
                     call_state |= CALL_EFFECTS;
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     _Py_Specialize_CallKw(callable, self_or_null, kwnames, this_instr, oparg);
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     if (call_transaction_refresh(tstate, frame, this_instr) < 0) {
                         PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
                     }
@@ -7469,6 +7721,7 @@
             // _MAYBE_EXPAND_METHOD_KW
             {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 {
                     call_state = call_transaction_expand_method(tstate, frame, this_instr, call_base, call_state);
                     if (call_state & CALL_FAILED) {
@@ -7486,6 +7739,7 @@
             // _DO_CALL_KW
             {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 assert(frame->instr_ptr == this_instr);
                 {
                     _PyCallResult call_result = call_transaction_run_keywords(tstate, frame, call_base, call_destination, oparg, (0) | call_state);
@@ -7500,6 +7754,7 @@
                 }
             }
             call_transaction_fallback_CALL_KW:;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             assert(frame->instr_ptr == this_instr);
             {
                 _PyCallResult call_result = call_transaction_run_keywords(tstate, frame, call_base, call_destination, oparg, (0) | call_state);
@@ -7588,6 +7843,7 @@
             {
                 self_or_null = ((call_state & CALL_SELF_PRESENT) ? window[1] : PyValue_NULL);
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 {
                     call_state = call_transaction_expand_method(tstate, frame, this_instr, call_base, call_state);
                     if (call_state & CALL_FAILED) {
@@ -7610,6 +7866,7 @@
             // _PY_FRAME_KW
             {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 assert(frame->instr_ptr == this_instr);
                 {
                     _PyCallResult call_result = call_transaction_run_keywords(tstate, frame, call_base, call_destination, oparg, (0) | call_state);
@@ -7624,6 +7881,7 @@
                 }
             }
             call_transaction_fallback_CALL_KW_BOUND_METHOD:;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             assert(frame->instr_ptr == this_instr);
             {
                 _PyCallResult call_result = call_transaction_run_keywords(tstate, frame, call_base, call_destination, oparg, (0) | call_state);
@@ -7681,6 +7939,7 @@
             // _CALL_KW_NON_PY
             {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 assert(frame->instr_ptr == this_instr);
                 {
                     _PyCallResult call_result = call_transaction_run_keywords(tstate, frame, call_base, call_destination, oparg, (CALL_PERIODIC) | call_state);
@@ -7695,6 +7954,7 @@
                 }
             }
             call_transaction_fallback_CALL_KW_NON_PY:;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             assert(frame->instr_ptr == this_instr);
             {
                 _PyCallResult call_result = call_transaction_run_keywords(tstate, frame, call_base, call_destination, oparg, (CALL_PERIODIC) | call_state);
@@ -7745,8 +8005,10 @@
                     frame->phase_state = 0;
                     call_state |= CALL_EFFECTS;
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     _Py_Specialize_CallKw(callable, self_or_null, kwnames, this_instr, oparg);
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     if (call_transaction_refresh(tstate, frame, this_instr) < 0) {
                         PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
                     }
@@ -7765,6 +8027,7 @@
             // _MAYBE_EXPAND_METHOD_KW
             {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 {
                     call_state = call_transaction_expand_method(tstate, frame, this_instr, call_base, call_state);
                     if (call_state & CALL_FAILED) {
@@ -7782,6 +8045,7 @@
             // _DO_CALL_KW
             {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 assert(frame->instr_ptr == this_instr);
                 {
                     _PyCallResult call_result = call_transaction_run_keywords(tstate, frame, call_base, call_destination, oparg, (0) | call_state);
@@ -7796,6 +8060,7 @@
                 }
             }
             call_transaction_fallback_CALL_KW_NO_SELF:;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             assert(frame->instr_ptr == this_instr);
             {
                 _PyCallResult call_result = call_transaction_run_keywords(tstate, frame, call_base, call_destination, oparg, (0) | call_state);
@@ -7884,6 +8149,7 @@
             {
                 self_or_null = ((call_state & CALL_SELF_PRESENT) ? window[1] : PyValue_NULL);
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 {
                     call_state = call_transaction_expand_method(tstate, frame, this_instr, call_base, call_state);
                     if (call_state & CALL_FAILED) {
@@ -7906,6 +8172,7 @@
             // _PY_FRAME_KW
             {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 assert(frame->instr_ptr == this_instr);
                 {
                     _PyCallResult call_result = call_transaction_run_keywords(tstate, frame, call_base, call_destination, oparg, (0) | call_state);
@@ -7920,6 +8187,7 @@
                 }
             }
             call_transaction_fallback_CALL_KW_NO_SELF_BOUND_METHOD:;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             assert(frame->instr_ptr == this_instr);
             {
                 _PyCallResult call_result = call_transaction_run_keywords(tstate, frame, call_base, call_destination, oparg, (0) | call_state);
@@ -7977,6 +8245,7 @@
             // _CALL_KW_NON_PY
             {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 assert(frame->instr_ptr == this_instr);
                 {
                     _PyCallResult call_result = call_transaction_run_keywords(tstate, frame, call_base, call_destination, oparg, (CALL_PERIODIC) | call_state);
@@ -7991,6 +8260,7 @@
                 }
             }
             call_transaction_fallback_CALL_KW_NO_SELF_NON_PY:;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             assert(frame->instr_ptr == this_instr);
             {
                 _PyCallResult call_result = call_transaction_run_keywords(tstate, frame, call_base, call_destination, oparg, (CALL_PERIODIC) | call_state);
@@ -8075,6 +8345,7 @@
             {
                 frame->phase_state = 0;
                 assert(fb->func_version >= FUNC_VERSION_FIRST_VALID);
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 assert(frame->instr_ptr == this_instr);
                 {
                     _PyCallResult call_result = call_bind_known_python(tstate, frame, call_base, call_destination, oparg, CALL_TRANSACTION_KEYWORDS, fb, call_state);
@@ -8092,6 +8363,7 @@
                 }
             }
             call_transaction_fallback_CALL_KW_NO_SELF_PY:;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             assert(frame->instr_ptr == this_instr);
             {
                 _PyCallResult call_result = call_transaction_run_keywords(tstate, frame, call_base, call_destination, oparg, (0) | call_state);
@@ -8176,6 +8448,7 @@
             {
                 frame->phase_state = 0;
                 assert(fb->func_version >= FUNC_VERSION_FIRST_VALID);
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 assert(frame->instr_ptr == this_instr);
                 {
                     _PyCallResult call_result = call_bind_known_python(tstate, frame, call_base, call_destination, oparg, CALL_TRANSACTION_KEYWORDS, fb, call_state);
@@ -8193,6 +8466,7 @@
                 }
             }
             call_transaction_fallback_CALL_KW_PY:;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             assert(frame->instr_ptr == this_instr);
             {
                 _PyCallResult call_result = call_transaction_run_keywords(tstate, frame, call_base, call_destination, oparg, (0) | call_state);
@@ -8264,6 +8538,7 @@
                 arg = window[2];
                 STAT_INC(CALL, hit);
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 Py_ssize_t len_i = _PyValue_Size(arg);
                 if (len_i < 0) {frame->phase_state = 0;
@@ -8282,6 +8557,9 @@
             {
                 value = c;
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 call_clear_owned_slots(window, 2, 1, CALL_TRANSACTION_VECTOR, call_state);
                 IR_PUBLISH_TEMP(window[0], res);
@@ -8294,6 +8572,9 @@
             {
                 value = a;
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 call_clear_owned_slots(window, 1, 1, CALL_TRANSACTION_VECTOR, call_state);
                 PyValue_XCLOSE(value);
@@ -8308,6 +8589,7 @@
             }
             DISPATCH();
             call_transaction_fallback_CALL_LEN:;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             assert(frame->instr_ptr == this_instr);
             {
                 _PyCallResult call_result = call_transaction_run_vector(tstate, frame, call_base, call_destination, 0, (0) | call_state);
@@ -8410,6 +8692,7 @@
                 STAT_INC(CALL, hit);
                 PyValue item = arg;
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 call_clear_owned_slots(window, 2, 1, CALL_TRANSACTION_VECTOR, call_state);
                 int err = _PyList_AppendTakeValue((PyListObject *)self_o, item);
@@ -8420,10 +8703,18 @@
                     if (call_state & CALL_SELF_PRESENT) {
                         IR_PUBLISH_TEMP(window[1], self);
                     }
+                    if (_PyValue_MayDealloc(tmp)) {
+                        frame->phase_state = 0;
+                        _PyFrame_PromoteAnchoredInputs(tstate);
+                    }
                     _PyValue_CLOSE_POINTER(tmp);
                     tmp = callable;
                     callable = PyValue_NULL;
                     IR_PUBLISH_TEMP(window[0], callable);
+                    if (_PyValue_MayDealloc(tmp)) {
+                        frame->phase_state = 0;
+                        _PyFrame_PromoteAnchoredInputs(tstate);
+                    }
                     _PyValue_CLOSE_POINTER(tmp);
                     call_clear_owned_slots(window, 0, 2, CALL_TRANSACTION_VECTOR, call_state);
                     frame->phase_state = 0;
@@ -8437,6 +8728,9 @@
             {
                 value = s;
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 IR_PUBLISH_TEMP(window[0], none);
                 if (call_state & CALL_SELF_PRESENT) {
@@ -8448,6 +8742,9 @@
             {
                 value = c;
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 call_clear_owned_slots(window, 1, 1, CALL_TRANSACTION_VECTOR, call_state);
                 _PyValue_XCLOSE_POINTER(value);
@@ -8462,6 +8759,7 @@
             }
             DISPATCH();
             call_transaction_fallback_CALL_LIST_APPEND:;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             assert(frame->instr_ptr == this_instr);
             {
                 _PyCallResult call_result = call_transaction_run_vector(tstate, frame, call_base, call_destination, oparg, (0) | call_state);
@@ -8555,6 +8853,7 @@
                 }
                 STAT_INC(CALL, hit);
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 PyValue result = _PyValue_VectorcallTstate(
                     tstate, callable, arguments, total_args, NULL);
@@ -8565,6 +8864,9 @@
                 PyValue temp = callable;
                 callable = result;
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(temp)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 IR_PUBLISH_TEMP(window[0], callable);
                 PyValue_CLOSE(temp);
@@ -8572,6 +8874,7 @@
             // _POP_TOP_OPARG
             {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 _PyFrame_CloseHomeRange(frame, args, oparg);
             }
@@ -8579,6 +8882,9 @@
             {
                 value = self_or_null;
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 call_clear_owned_slots(window, 1, 1 + oparg, CALL_TRANSACTION_VECTOR, call_state);
                 PyValue_XCLOSE(value);
@@ -8586,6 +8892,7 @@
             // _CHECK_PERIODIC_AT_END
             {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 int err = check_periodics_at_end(tstate, frame);
                 if (err != 0) {
@@ -8603,6 +8910,7 @@
             }
             DISPATCH();
             call_transaction_fallback_CALL_METHOD_DESCRIPTOR_FAST:;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             assert(frame->instr_ptr == this_instr);
             {
                 _PyCallResult call_result = call_transaction_run_vector(tstate, frame, call_base, call_destination, oparg, (CALL_PERIODIC) | call_state);
@@ -8695,6 +9003,7 @@
                 }
                 STAT_INC(CALL, hit);
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 PyValue result = _PyValue_VectorcallTstate(
                     tstate, callable, arguments, total_args, NULL);
@@ -8705,6 +9014,9 @@
                 PyValue temp = callable;
                 callable = result;
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(temp)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 IR_PUBLISH_TEMP(window[0], callable);
                 PyValue_CLOSE(temp);
@@ -8712,6 +9024,7 @@
             // _POP_TOP_OPARG
             {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 _PyFrame_CloseHomeRange(frame, args, oparg);
             }
@@ -8719,6 +9032,9 @@
             {
                 value = ((call_state & CALL_SELF_PRESENT) ? window[1] : PyValue_NULL);
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 call_clear_owned_slots(window, 1, 1 + oparg, CALL_TRANSACTION_VECTOR, call_state);
                 PyValue_XCLOSE(value);
@@ -8726,6 +9042,7 @@
             // _CHECK_PERIODIC_AT_END
             {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 int err = check_periodics_at_end(tstate, frame);
                 if (err != 0) {
@@ -8743,6 +9060,7 @@
             }
             DISPATCH();
             call_transaction_fallback_CALL_METHOD_DESCRIPTOR_FAST_WITH_KEYWORDS:;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             assert(frame->instr_ptr == this_instr);
             {
                 _PyCallResult call_result = call_transaction_run_vector(tstate, frame, call_base, call_destination, oparg, (CALL_PERIODIC) | call_state);
@@ -8855,12 +9173,15 @@
                 STAT_INC(CALL, hit);
                 PyCFunction cfunc = method->d_method->ml_meth;
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 _PyBorrowMark borrow_mark = _PyBorrowScope_Enter(tstate);
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 PyObject *res_o = _PyCFunction_TrampolineCall(cfunc, self, NULL);
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 _PyBorrowScope_Exit(tstate, borrow_mark);
                 _Py_LeaveRecursiveCallTstate(tstate);
@@ -8877,6 +9198,9 @@
             {
                 value = s;
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 call_clear_owned_slots(window, 2, oparg, CALL_TRANSACTION_VECTOR, call_state);
                 IR_PUBLISH_TEMP(window[0], res);
@@ -8889,6 +9213,9 @@
             {
                 value = c;
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 call_clear_owned_slots(window, 1, 1, CALL_TRANSACTION_VECTOR, call_state);
                 _PyValue_XCLOSE_POINTER(value);
@@ -8896,6 +9223,7 @@
             // _CHECK_PERIODIC_AT_END
             {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 int err = check_periodics_at_end(tstate, frame);
                 if (err != 0) {
@@ -8913,6 +9241,7 @@
             }
             DISPATCH();
             call_transaction_fallback_CALL_METHOD_DESCRIPTOR_NOARGS:;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             assert(value_temps->count == 0);
             assert(frame->instr_ptr == this_instr);
             {
@@ -9032,12 +9361,15 @@
                     PROCESS_ERROR_AT(RAISE, 0, this_instr);
                 }
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 _PyBorrowMark borrow_mark = _PyBorrowScope_Enter(tstate);
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 PyObject *res_o = _PyCFunction_TrampolineCall(cfunc, self, arg);
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 _PyBorrowScope_Exit(tstate, borrow_mark);
                 _Py_LeaveRecursiveCallTstate(tstate);
@@ -9055,6 +9387,9 @@
             {
                 value = a;
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 call_clear_owned_slots(window, 3, -1 + oparg, CALL_TRANSACTION_VECTOR, call_state);
                 IR_PUBLISH_TEMP(window[0], res);
@@ -9068,6 +9403,9 @@
             {
                 value = s;
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 call_clear_owned_slots(window, 2, 1, CALL_TRANSACTION_VECTOR, call_state);
                 PyValue_XCLOSE(value);
@@ -9076,6 +9414,9 @@
             {
                 value = c;
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 call_clear_owned_slots(window, 1, 1, CALL_TRANSACTION_VECTOR, call_state);
                 _PyValue_XCLOSE_POINTER(value);
@@ -9083,6 +9424,7 @@
             // _CHECK_PERIODIC_AT_END
             {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 int err = check_periodics_at_end(tstate, frame);
                 if (err != 0) {
@@ -9100,6 +9442,7 @@
             }
             DISPATCH();
             call_transaction_fallback_CALL_METHOD_DESCRIPTOR_O:;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             assert(value_temps->count == 0);
             assert(frame->instr_ptr == this_instr);
             {
@@ -9158,6 +9501,7 @@
             // _CALL_NON_PY_GENERAL
             {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 assert(frame->instr_ptr == this_instr);
                 {
                     _PyCallResult call_result = call_transaction_run_vector(tstate, frame, call_base, call_destination, oparg, (CALL_PERIODIC) | call_state);
@@ -9172,6 +9516,7 @@
                 }
             }
             call_transaction_fallback_CALL_NON_PY_GENERAL:;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             assert(frame->instr_ptr == this_instr);
             {
                 _PyCallResult call_result = call_transaction_run_vector(tstate, frame, call_base, call_destination, oparg, (CALL_PERIODIC) | call_state);
@@ -9221,8 +9566,10 @@
                         frame->phase_state = 0;
                         call_state |= CALL_EFFECTS;
                         frame->phase_state = 0;
+                        _PyFrame_PromoteAnchoredInputs(tstate);
                         _Py_Specialize_Call(callable, self_or_null, this_instr, oparg + ((call_state & CALL_SELF_PRESENT) != 0));
                         frame->phase_state = 0;
+                        _PyFrame_PromoteAnchoredInputs(tstate);
                         if (call_transaction_refresh(tstate, frame, this_instr) < 0) {
                             PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
                         }
@@ -9242,6 +9589,7 @@
             // _MAYBE_EXPAND_METHOD
             {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 {
                     call_state = call_transaction_expand_method(tstate, frame, this_instr, call_base, call_state);
                     if (call_state & CALL_FAILED) {
@@ -9259,6 +9607,7 @@
             // _DO_CALL
             {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 assert(frame->instr_ptr == this_instr);
                 {
                     _PyCallResult call_result = call_transaction_run_vector(tstate, frame, call_base, call_destination, oparg, (CALL_PERIODIC) | call_state);
@@ -9273,6 +9622,7 @@
                 }
             }
             call_transaction_fallback_CALL_NO_SELF:;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             assert(frame->instr_ptr == this_instr);
             {
                 _PyCallResult call_result = call_transaction_run_vector(tstate, frame, call_base, call_destination, oparg, (CALL_PERIODIC) | call_state);
@@ -9393,10 +9743,14 @@
                 PyValue init_owner = PyValue_DUP(PyValue_FromObjectBorrow(init_func));
                 STAT_INC(CALL, hit);
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 PyObject *self_o = PyType_GenericAlloc(tp, 0);
                 if (self_o == NULL) {
                     frame->phase_state = 0;
+                    if (_PyValue_MayDealloc(init_owner)) {
+                        _PyFrame_PromoteAnchoredInputs(tstate);
+                    }
                     frame->phase_state = 0;
                     PyValue_CLOSE(init_owner);
                     frame->phase_state = 0;
@@ -9408,6 +9762,9 @@
                 PyValue temp = callable;
                 callable = init_owner;
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(temp)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 IR_PUBLISH_TEMP(window[0], callable);
                 if (call_state & CALL_SELF_PRESENT) {
@@ -9421,6 +9778,7 @@
                 self = self_or_null;
                 init = callable;
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 _PyInterpreterFrame *temp = _PyEval_CreateInitFrame(
                     tstate, frame, args-2, oparg,IR_A(ir_word), next_instr);
@@ -9456,6 +9814,7 @@
             }
             DISPATCH();
             call_transaction_fallback_CALL_NO_SELF_ALLOC_AND_ENTER_INIT:;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             assert(frame->instr_ptr == this_instr);
             {
                 _PyCallResult call_result = call_transaction_run_vector(tstate, frame, call_base, call_destination, oparg, (0) | call_state);
@@ -9538,6 +9897,9 @@
                 PyValue temp = callable;
                 callable = PyValue_DUP(PyValue_FromObjectBorrow(((PyMethodObject *)callable_o)->im_func));
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(temp)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 IR_PUBLISH_TEMP(window[0], callable);
                 if (call_state & CALL_SELF_PRESENT) {
@@ -9656,6 +10018,7 @@
             }
             DISPATCH();
             call_transaction_fallback_CALL_NO_SELF_BOUND_METHOD_EXACT_ARGS:;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             assert(frame->instr_ptr == this_instr);
             {
                 _PyCallResult call_result = call_transaction_run_vector(tstate, frame, call_base, call_destination, oparg, (0) | call_state);
@@ -9744,6 +10107,7 @@
             {
                 self_or_null = ((call_state & CALL_SELF_PRESENT) ? window[1] : PyValue_NULL);
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 {
                     call_state = call_transaction_expand_method(tstate, frame, this_instr, call_base, call_state);
                     if (call_state & CALL_FAILED) {
@@ -9775,6 +10139,7 @@
             // _PY_FRAME_GENERAL
             {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 assert(frame->instr_ptr == this_instr);
                 {
                     _PyCallResult call_result = call_transaction_run_vector(tstate, frame, call_base, call_destination, oparg, (0) | call_state);
@@ -9789,6 +10154,7 @@
                 }
             }
             call_transaction_fallback_CALL_NO_SELF_BOUND_METHOD_GENERAL:;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             assert(frame->instr_ptr == this_instr);
             {
                 _PyCallResult call_result = call_transaction_run_vector(tstate, frame, call_base, call_destination, oparg, (0) | call_state);
@@ -9861,6 +10227,7 @@
                 }
                 STAT_INC(CALL, hit);
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 PyValue result = _PyValue_VectorcallTstate(
                     tstate, callable, arguments, total_args, NULL);
@@ -9871,6 +10238,9 @@
                 PyValue temp = callable;
                 callable = result;
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(temp)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 IR_PUBLISH_TEMP(window[0], callable);
                 PyValue_CLOSE(temp);
@@ -9879,6 +10249,7 @@
             {
                 args = &window[2];
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 _PyFrame_CloseHomeRange(frame, args, oparg);
             }
@@ -9886,6 +10257,9 @@
             {
                 value = ((call_state & CALL_SELF_PRESENT) ? window[1] : PyValue_NULL);
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 call_clear_owned_slots(window, 1, 1 + oparg, CALL_TRANSACTION_VECTOR, call_state);
                 PyValue_XCLOSE(value);
@@ -9893,6 +10267,7 @@
             // _CHECK_PERIODIC_AT_END
             {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 int err = check_periodics_at_end(tstate, frame);
                 if (err != 0) {
@@ -9910,6 +10285,7 @@
             }
             DISPATCH();
             call_transaction_fallback_CALL_NO_SELF_BUILTIN_CLASS:;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             assert(frame->instr_ptr == this_instr);
             {
                 _PyCallResult call_result = call_transaction_run_vector(tstate, frame, call_base, call_destination, oparg, (CALL_PERIODIC) | call_state);
@@ -9983,6 +10359,7 @@
                 }
                 STAT_INC(CALL, hit);
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 PyValue result = _PyValue_VectorcallTstate(
                     tstate, callable, arguments, total_args, NULL);
@@ -9993,6 +10370,9 @@
                 PyValue temp = callable;
                 callable = result;
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(temp)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 IR_PUBLISH_TEMP(window[0], callable);
                 PyValue_CLOSE(temp);
@@ -10001,6 +10381,7 @@
             {
                 args = &window[2];
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 _PyFrame_CloseHomeRange(frame, args, oparg);
             }
@@ -10008,6 +10389,9 @@
             {
                 value = ((call_state & CALL_SELF_PRESENT) ? window[1] : PyValue_NULL);
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 call_clear_owned_slots(window, 1, 1 + oparg, CALL_TRANSACTION_VECTOR, call_state);
                 PyValue_XCLOSE(value);
@@ -10015,6 +10399,7 @@
             // _CHECK_PERIODIC_AT_END
             {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 int err = check_periodics_at_end(tstate, frame);
                 if (err != 0) {
@@ -10032,6 +10417,7 @@
             }
             DISPATCH();
             call_transaction_fallback_CALL_NO_SELF_BUILTIN_FAST:;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             assert(frame->instr_ptr == this_instr);
             {
                 _PyCallResult call_result = call_transaction_run_vector(tstate, frame, call_base, call_destination, oparg, (CALL_PERIODIC) | call_state);
@@ -10105,6 +10491,7 @@
                 }
                 STAT_INC(CALL, hit);
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 PyValue result = _PyValue_VectorcallTstate(
                     tstate, callable, arguments, total_args, NULL);
@@ -10115,6 +10502,9 @@
                 PyValue temp = callable;
                 callable = result;
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(temp)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 IR_PUBLISH_TEMP(window[0], callable);
                 PyValue_CLOSE(temp);
@@ -10123,6 +10513,7 @@
             {
                 args = &window[2];
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 _PyFrame_CloseHomeRange(frame, args, oparg);
             }
@@ -10130,6 +10521,9 @@
             {
                 value = ((call_state & CALL_SELF_PRESENT) ? window[1] : PyValue_NULL);
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 call_clear_owned_slots(window, 1, 1 + oparg, CALL_TRANSACTION_VECTOR, call_state);
                 PyValue_XCLOSE(value);
@@ -10137,6 +10531,7 @@
             // _CHECK_PERIODIC_AT_END
             {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 int err = check_periodics_at_end(tstate, frame);
                 if (err != 0) {
@@ -10154,6 +10549,7 @@
             }
             DISPATCH();
             call_transaction_fallback_CALL_NO_SELF_BUILTIN_FAST_WITH_KEYWORDS:;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             assert(frame->instr_ptr == this_instr);
             {
                 _PyCallResult call_result = call_transaction_run_vector(tstate, frame, call_base, call_destination, oparg, (CALL_PERIODIC) | call_state);
@@ -10242,6 +10638,7 @@
                 }
                 STAT_INC(CALL, hit);
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 PyValue result = native_call_builtin_o(
                     tstate, frame, next_instr,IR_B(ir_word), oparg + 2, callable, args,
@@ -10261,6 +10658,7 @@
             // _CHECK_PERIODIC_AT_END
             {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 int err = check_periodics_at_end(tstate, frame);
                 if (err != 0) {
@@ -10278,6 +10676,7 @@
             }
             DISPATCH();
             call_transaction_fallback_CALL_NO_SELF_BUILTIN_O:;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             assert(frame->instr_ptr == this_instr);
             {
                 _PyCallResult call_result = call_transaction_run_vector(tstate, frame, call_base, call_destination, oparg, (CALL_PERIODIC) | call_state);
@@ -10352,11 +10751,13 @@
                 int retval;
                 if (PyValue_IsInline(instance) || PyValue_IsInline(cls)) {
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     retval = _PyEval_IsInstanceValue(instance, cls);
                 }
                 else {
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     retval = PyObject_IsInstance(PyValue_AsKnownObjectBorrow(instance),
                         PyValue_AsKnownObjectBorrow(cls));
@@ -10367,14 +10768,23 @@
                 }
                 (void)null;
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(cls)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 call_clear_owned_slots(window, 3, 1, CALL_TRANSACTION_VECTOR, call_state);
                 PyValue_CLOSE(cls);
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(instance)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 call_clear_owned_slots(window, 2, 1, CALL_TRANSACTION_VECTOR, call_state);
                 PyValue_CLOSE(instance);
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(callable)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 call_clear_owned_slots(window, 0, 2, CALL_TRANSACTION_VECTOR, call_state);
                 _PyValue_CLOSE_POINTER(callable);
@@ -10392,6 +10802,7 @@
             }
             DISPATCH();
             call_transaction_fallback_CALL_NO_SELF_ISINSTANCE:;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             assert(frame->instr_ptr == this_instr);
             {
                 _PyCallResult call_result = call_transaction_run_vector(tstate, frame, call_base, call_destination, 0, (0) | call_state);
@@ -10463,6 +10874,7 @@
                 arg = window[2];
                 STAT_INC(CALL, hit);
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 Py_ssize_t len_i = _PyValue_Size(arg);
                 if (len_i < 0) {frame->phase_state = 0;
@@ -10481,6 +10893,9 @@
             {
                 value = c;
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 call_clear_owned_slots(window, 2, 1, CALL_TRANSACTION_VECTOR, call_state);
                 IR_PUBLISH_TEMP(window[0], res);
@@ -10493,6 +10908,9 @@
             {
                 value = a;
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 call_clear_owned_slots(window, 1, 1, CALL_TRANSACTION_VECTOR, call_state);
                 PyValue_XCLOSE(value);
@@ -10507,6 +10925,7 @@
             }
             DISPATCH();
             call_transaction_fallback_CALL_NO_SELF_LEN:;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             assert(frame->instr_ptr == this_instr);
             {
                 _PyCallResult call_result = call_transaction_run_vector(tstate, frame, call_base, call_destination, 0, (0) | call_state);
@@ -10609,6 +11028,7 @@
                 STAT_INC(CALL, hit);
                 PyValue item = arg;
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 call_clear_owned_slots(window, 2, 1, CALL_TRANSACTION_VECTOR, call_state);
                 int err = _PyList_AppendTakeValue((PyListObject *)self_o, item);
@@ -10619,10 +11039,18 @@
                     if (call_state & CALL_SELF_PRESENT) {
                         IR_PUBLISH_TEMP(window[1], self);
                     }
+                    if (_PyValue_MayDealloc(tmp)) {
+                        frame->phase_state = 0;
+                        _PyFrame_PromoteAnchoredInputs(tstate);
+                    }
                     _PyValue_CLOSE_POINTER(tmp);
                     tmp = callable;
                     callable = PyValue_NULL;
                     IR_PUBLISH_TEMP(window[0], callable);
+                    if (_PyValue_MayDealloc(tmp)) {
+                        frame->phase_state = 0;
+                        _PyFrame_PromoteAnchoredInputs(tstate);
+                    }
                     _PyValue_CLOSE_POINTER(tmp);
                     call_clear_owned_slots(window, 0, 2, CALL_TRANSACTION_VECTOR, call_state);
                     frame->phase_state = 0;
@@ -10636,6 +11064,9 @@
             {
                 value = s;
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 IR_PUBLISH_TEMP(window[0], none);
                 if (call_state & CALL_SELF_PRESENT) {
@@ -10647,6 +11078,9 @@
             {
                 value = c;
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 call_clear_owned_slots(window, 1, 1, CALL_TRANSACTION_VECTOR, call_state);
                 _PyValue_XCLOSE_POINTER(value);
@@ -10661,6 +11095,7 @@
             }
             DISPATCH();
             call_transaction_fallback_CALL_NO_SELF_LIST_APPEND:;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             assert(frame->instr_ptr == this_instr);
             {
                 _PyCallResult call_result = call_transaction_run_vector(tstate, frame, call_base, call_destination, oparg, (0) | call_state);
@@ -10754,6 +11189,7 @@
                 }
                 STAT_INC(CALL, hit);
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 PyValue result = _PyValue_VectorcallTstate(
                     tstate, callable, arguments, total_args, NULL);
@@ -10764,6 +11200,9 @@
                 PyValue temp = callable;
                 callable = result;
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(temp)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 IR_PUBLISH_TEMP(window[0], callable);
                 PyValue_CLOSE(temp);
@@ -10771,6 +11210,7 @@
             // _POP_TOP_OPARG
             {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 _PyFrame_CloseHomeRange(frame, args, oparg);
             }
@@ -10778,6 +11218,9 @@
             {
                 value = self_or_null;
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 call_clear_owned_slots(window, 1, 1 + oparg, CALL_TRANSACTION_VECTOR, call_state);
                 PyValue_XCLOSE(value);
@@ -10785,6 +11228,7 @@
             // _CHECK_PERIODIC_AT_END
             {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 int err = check_periodics_at_end(tstate, frame);
                 if (err != 0) {
@@ -10802,6 +11246,7 @@
             }
             DISPATCH();
             call_transaction_fallback_CALL_NO_SELF_METHOD_DESCRIPTOR_FAST:;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             assert(frame->instr_ptr == this_instr);
             {
                 _PyCallResult call_result = call_transaction_run_vector(tstate, frame, call_base, call_destination, oparg, (CALL_PERIODIC) | call_state);
@@ -10894,6 +11339,7 @@
                 }
                 STAT_INC(CALL, hit);
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 PyValue result = _PyValue_VectorcallTstate(
                     tstate, callable, arguments, total_args, NULL);
@@ -10904,6 +11350,9 @@
                 PyValue temp = callable;
                 callable = result;
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(temp)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 IR_PUBLISH_TEMP(window[0], callable);
                 PyValue_CLOSE(temp);
@@ -10911,6 +11360,7 @@
             // _POP_TOP_OPARG
             {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 _PyFrame_CloseHomeRange(frame, args, oparg);
             }
@@ -10918,6 +11368,9 @@
             {
                 value = ((call_state & CALL_SELF_PRESENT) ? window[1] : PyValue_NULL);
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 call_clear_owned_slots(window, 1, 1 + oparg, CALL_TRANSACTION_VECTOR, call_state);
                 PyValue_XCLOSE(value);
@@ -10925,6 +11378,7 @@
             // _CHECK_PERIODIC_AT_END
             {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 int err = check_periodics_at_end(tstate, frame);
                 if (err != 0) {
@@ -10942,6 +11396,7 @@
             }
             DISPATCH();
             call_transaction_fallback_CALL_NO_SELF_METHOD_DESCRIPTOR_FAST_WITH_KEYWORDS:;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             assert(frame->instr_ptr == this_instr);
             {
                 _PyCallResult call_result = call_transaction_run_vector(tstate, frame, call_base, call_destination, oparg, (CALL_PERIODIC) | call_state);
@@ -11054,12 +11509,15 @@
                 STAT_INC(CALL, hit);
                 PyCFunction cfunc = method->d_method->ml_meth;
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 _PyBorrowMark borrow_mark = _PyBorrowScope_Enter(tstate);
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 PyObject *res_o = _PyCFunction_TrampolineCall(cfunc, self, NULL);
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 _PyBorrowScope_Exit(tstate, borrow_mark);
                 _Py_LeaveRecursiveCallTstate(tstate);
@@ -11076,6 +11534,9 @@
             {
                 value = s;
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 call_clear_owned_slots(window, 2, oparg, CALL_TRANSACTION_VECTOR, call_state);
                 IR_PUBLISH_TEMP(window[0], res);
@@ -11088,6 +11549,9 @@
             {
                 value = c;
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 call_clear_owned_slots(window, 1, 1, CALL_TRANSACTION_VECTOR, call_state);
                 _PyValue_XCLOSE_POINTER(value);
@@ -11095,6 +11559,7 @@
             // _CHECK_PERIODIC_AT_END
             {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 int err = check_periodics_at_end(tstate, frame);
                 if (err != 0) {
@@ -11112,6 +11577,7 @@
             }
             DISPATCH();
             call_transaction_fallback_CALL_NO_SELF_METHOD_DESCRIPTOR_NOARGS:;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             assert(value_temps->count == 0);
             assert(frame->instr_ptr == this_instr);
             {
@@ -11231,12 +11697,15 @@
                     PROCESS_ERROR_AT(RAISE, 0, this_instr);
                 }
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 _PyBorrowMark borrow_mark = _PyBorrowScope_Enter(tstate);
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 PyObject *res_o = _PyCFunction_TrampolineCall(cfunc, self, arg);
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 _PyBorrowScope_Exit(tstate, borrow_mark);
                 _Py_LeaveRecursiveCallTstate(tstate);
@@ -11254,6 +11723,9 @@
             {
                 value = a;
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 call_clear_owned_slots(window, 3, -1 + oparg, CALL_TRANSACTION_VECTOR, call_state);
                 IR_PUBLISH_TEMP(window[0], res);
@@ -11267,6 +11739,9 @@
             {
                 value = s;
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 call_clear_owned_slots(window, 2, 1, CALL_TRANSACTION_VECTOR, call_state);
                 PyValue_XCLOSE(value);
@@ -11275,6 +11750,9 @@
             {
                 value = c;
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 call_clear_owned_slots(window, 1, 1, CALL_TRANSACTION_VECTOR, call_state);
                 _PyValue_XCLOSE_POINTER(value);
@@ -11282,6 +11760,7 @@
             // _CHECK_PERIODIC_AT_END
             {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 int err = check_periodics_at_end(tstate, frame);
                 if (err != 0) {
@@ -11299,6 +11778,7 @@
             }
             DISPATCH();
             call_transaction_fallback_CALL_NO_SELF_METHOD_DESCRIPTOR_O:;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             assert(value_temps->count == 0);
             assert(frame->instr_ptr == this_instr);
             {
@@ -11357,6 +11837,7 @@
             // _CALL_NON_PY_GENERAL
             {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 assert(frame->instr_ptr == this_instr);
                 {
                     _PyCallResult call_result = call_transaction_run_vector(tstate, frame, call_base, call_destination, oparg, (CALL_PERIODIC) | call_state);
@@ -11371,6 +11852,7 @@
                 }
             }
             call_transaction_fallback_CALL_NO_SELF_NON_PY_GENERAL:;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             assert(frame->instr_ptr == this_instr);
             {
                 _PyCallResult call_result = call_transaction_run_vector(tstate, frame, call_base, call_destination, oparg, (CALL_PERIODIC) | call_state);
@@ -11530,6 +12012,7 @@
             }
             DISPATCH();
             call_transaction_fallback_CALL_NO_SELF_PY_EXACT_ARGS:;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             assert(frame->instr_ptr == this_instr);
             {
                 _PyCallResult call_result = call_transaction_run_vector(tstate, frame, call_base, call_destination, oparg, (0) | call_state);
@@ -11614,6 +12097,7 @@
             {
                 frame->phase_state = 0;
                 assert(fb->func_version >= FUNC_VERSION_FIRST_VALID);
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 assert(frame->instr_ptr == this_instr);
                 {
                     _PyCallResult call_result = call_bind_known_python(tstate, frame, call_base, call_destination, oparg, CALL_TRANSACTION_VECTOR, fb, call_state);
@@ -11631,6 +12115,7 @@
                 }
             }
             call_transaction_fallback_CALL_NO_SELF_PY_GENERAL:;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             assert(frame->instr_ptr == this_instr);
             {
                 _PyCallResult call_result = call_transaction_run_vector(tstate, frame, call_base, call_destination, oparg, (0) | call_state);
@@ -11702,6 +12187,7 @@
                 assert(oparg == 1);
                 STAT_INC(CALL, hit);
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 PyObject *res_o = _PyValue_Str(arg);
                 if (res_o == NULL) {frame->phase_state = 0;
@@ -11715,6 +12201,9 @@
             {
                 value = a;
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 call_clear_owned_slots(window, 1, 2, CALL_TRANSACTION_VECTOR, call_state);
                 IR_PUBLISH_TEMP(window[0], res);
@@ -11723,6 +12212,7 @@
             // _CHECK_PERIODIC_AT_END
             {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 int err = check_periodics_at_end(tstate, frame);
                 if (err != 0) {
@@ -11740,6 +12230,7 @@
             }
             DISPATCH();
             call_transaction_fallback_CALL_NO_SELF_STR_1:;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             assert(frame->instr_ptr == this_instr);
             {
                 _PyCallResult call_result = call_transaction_run_vector(tstate, frame, call_base, call_destination, oparg, (CALL_PERIODIC) | call_state);
@@ -11811,6 +12302,7 @@
                 assert(oparg == 1);
                 STAT_INC(CALL, hit);
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 PyObject *res_o = _PyValue_SequenceTuple(arg);
                 if (res_o == NULL) {frame->phase_state = 0;
@@ -11824,6 +12316,9 @@
             {
                 value = a;
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 call_clear_owned_slots(window, 1, 2, CALL_TRANSACTION_VECTOR, call_state);
                 IR_PUBLISH_TEMP(window[0], res);
@@ -11832,6 +12327,7 @@
             // _CHECK_PERIODIC_AT_END
             {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 int err = check_periodics_at_end(tstate, frame);
                 if (err != 0) {
@@ -11849,6 +12345,7 @@
             }
             DISPATCH();
             call_transaction_fallback_CALL_NO_SELF_TUPLE_1:;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             assert(frame->instr_ptr == this_instr);
             {
                 _PyCallResult call_result = call_transaction_run_vector(tstate, frame, call_base, call_destination, oparg, (CALL_PERIODIC) | call_state);
@@ -11926,6 +12423,9 @@
             {
                 value = a;
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 call_clear_owned_slots(window, 1, 2, CALL_TRANSACTION_VECTOR, call_state);
                 IR_PUBLISH_TEMP(window[0], res);
@@ -11941,6 +12441,7 @@
             }
             DISPATCH();
             call_transaction_fallback_CALL_NO_SELF_TYPE_1:;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             assert(frame->instr_ptr == this_instr);
             {
                 _PyCallResult call_result = call_transaction_run_vector(tstate, frame, call_base, call_destination, oparg, (0) | call_state);
@@ -12100,6 +12601,7 @@
             }
             DISPATCH();
             call_transaction_fallback_CALL_PY_EXACT_ARGS:;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             assert(frame->instr_ptr == this_instr);
             {
                 _PyCallResult call_result = call_transaction_run_vector(tstate, frame, call_base, call_destination, oparg, (0) | call_state);
@@ -12184,6 +12686,7 @@
             {
                 frame->phase_state = 0;
                 assert(fb->func_version >= FUNC_VERSION_FIRST_VALID);
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 assert(frame->instr_ptr == this_instr);
                 {
                     _PyCallResult call_result = call_bind_known_python(tstate, frame, call_base, call_destination, oparg, CALL_TRANSACTION_VECTOR, fb, call_state);
@@ -12201,6 +12704,7 @@
                 }
             }
             call_transaction_fallback_CALL_PY_GENERAL:;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             assert(frame->instr_ptr == this_instr);
             {
                 _PyCallResult call_result = call_transaction_run_vector(tstate, frame, call_base, call_destination, oparg, (0) | call_state);
@@ -12272,6 +12776,7 @@
                 assert(oparg == 1);
                 STAT_INC(CALL, hit);
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 PyObject *res_o = _PyValue_Str(arg);
                 if (res_o == NULL) {frame->phase_state = 0;
@@ -12285,6 +12790,9 @@
             {
                 value = a;
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 call_clear_owned_slots(window, 1, 2, CALL_TRANSACTION_VECTOR, call_state);
                 IR_PUBLISH_TEMP(window[0], res);
@@ -12293,6 +12801,7 @@
             // _CHECK_PERIODIC_AT_END
             {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 int err = check_periodics_at_end(tstate, frame);
                 if (err != 0) {
@@ -12310,6 +12819,7 @@
             }
             DISPATCH();
             call_transaction_fallback_CALL_STR_1:;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             assert(frame->instr_ptr == this_instr);
             {
                 _PyCallResult call_result = call_transaction_run_vector(tstate, frame, call_base, call_destination, oparg, (CALL_PERIODIC) | call_state);
@@ -12381,6 +12891,7 @@
                 assert(oparg == 1);
                 STAT_INC(CALL, hit);
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 PyObject *res_o = _PyValue_SequenceTuple(arg);
                 if (res_o == NULL) {frame->phase_state = 0;
@@ -12394,6 +12905,9 @@
             {
                 value = a;
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 call_clear_owned_slots(window, 1, 2, CALL_TRANSACTION_VECTOR, call_state);
                 IR_PUBLISH_TEMP(window[0], res);
@@ -12402,6 +12916,7 @@
             // _CHECK_PERIODIC_AT_END
             {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 int err = check_periodics_at_end(tstate, frame);
                 if (err != 0) {
@@ -12419,6 +12934,7 @@
             }
             DISPATCH();
             call_transaction_fallback_CALL_TUPLE_1:;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             assert(frame->instr_ptr == this_instr);
             {
                 _PyCallResult call_result = call_transaction_run_vector(tstate, frame, call_base, call_destination, oparg, (CALL_PERIODIC) | call_state);
@@ -12496,6 +13012,9 @@
             {
                 value = a;
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 call_clear_owned_slots(window, 1, 2, CALL_TRANSACTION_VECTOR, call_state);
                 IR_PUBLISH_TEMP(window[0], res);
@@ -12511,6 +13030,7 @@
             }
             DISPATCH();
             call_transaction_fallback_CALL_TYPE_1:;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             assert(frame->instr_ptr == this_instr);
             {
                 _PyCallResult call_result = call_transaction_run_vector(tstate, frame, call_base, call_destination, oparg, (0) | call_state);
@@ -12581,27 +13101,41 @@
             ir_own_C = IR_CONSUME_INPUT(IR_C(ir_word), match_type_st);
             PyValue held_type = IR_TAKE(match_type_st, ir_own_C);
             frame->phase_state = 0;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             frame->phase_state = 0;
             int err = _PyEval_CheckExceptStarTypeValid(tstate, match_type);
             if (err < 0) {
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(held_type)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 PyValue_CLOSE(held_type);
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(held_exc)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 PyValue_CLOSE(held_exc);
                 frame->phase_state = 0;
                 PROCESS_ERROR_AT(RAISE, 0, this_instr);
             }
             frame->phase_state = 0;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             frame->phase_state = 0;
             _PyObjectPair matched = value_exception_group_match(frame, exc_value, match_type);
             PyObject *match_o = matched.match;
             PyObject *rest_o = matched.rest;
             frame->phase_state = 0;
+            if (_PyValue_MayDealloc(held_type)) {
+                _PyFrame_PromoteAnchoredInputs(tstate);
+            }
             frame->phase_state = 0;
             PyValue_CLOSE(held_type);
             frame->phase_state = 0;
+            if (_PyValue_MayDealloc(held_exc)) {
+                _PyFrame_PromoteAnchoredInputs(tstate);
+            }
             frame->phase_state = 0;
             PyValue_CLOSE(held_exc);
             if (match_o == NULL) {
@@ -12610,6 +13144,7 @@
             }
             if (!Py_IsNone(match_o)) {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 PyErr_SetHandledException(match_o);
             }
@@ -12678,10 +13213,14 @@
             PyValue held_right = IR_TAKE(right, ir_own_C);
             assert(PyExceptionInstance_Check(left_o));
             frame->phase_state = 0;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             frame->phase_state = 0;
             int err = _PyEval_CheckExceptTypeValid(tstate, right_o);
             if (err < 0) {
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(held_right)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 PyValue_CLOSE(held_right);
                 frame->phase_state = 0;
@@ -12689,9 +13228,13 @@
                 PROCESS_ERROR_AT(RAISE, 0, this_instr);
             }
             frame->phase_state = 0;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             frame->phase_state = 0;
             int res = PyErr_GivenExceptionMatches(left_o, right_o);
             frame->phase_state = 0;
+            if (_PyValue_MayDealloc(held_right)) {
+                _PyFrame_PromoteAnchoredInputs(tstate);
+            }
             frame->phase_state = 0;
             PyValue_CLOSE(held_right);
             b = res ? PyValue_True : PyValue_False;
@@ -12740,13 +13283,16 @@
             PyObject *exc_value = ir_obj_exc_value_st;
             assert(exc_value && PyExceptionInstance_Check(exc_value));
             frame->phase_state = 0;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             frame->phase_state = 0;
             int matches = PyErr_GivenExceptionMatches(exc_value, PyExc_StopIteration);
             if (!matches) {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 _PyErr_SetRaisedException(tstate, Py_NewRef(exc_value));
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 monitor_reraise(tstate, frame, this_instr);
                 frame->phase_state = 0;
@@ -12754,6 +13300,7 @@
             }
             PyValue completed = PyValue_DUP(((PyStopIterationObject *)exc_value)->value);
             frame->phase_state = 0;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             {
                 _PyIRStepResult ir_step_result = _PyEval_CompleteSendThrow(tstate, frame, this_instr, IR_B(ir_word), IR_A(ir_word), _PyFrame_InstrAt(frame, oparg), completed);
                 next_instr = ir_step_result.next;
@@ -12793,6 +13340,7 @@
                 if (ADAPTIVE_COUNTER_TRIGGERS(feedback)) {
                     next_instr = this_instr;
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     _Py_Specialize_CompareOp(left, right, next_instr, oparg);
                     DISPATCH_SAME_OPARG();
@@ -12805,11 +13353,20 @@
             {
                 assert((oparg >> 5) <= Py_GE);
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 PyValue cmp = _PyValue_RichCompare(left, right, oparg >> 5);
                 ir_own_C = IR_CONSUME_INPUT(IR_C(ir_word), right);
+                if (_PyValue_MayDealloc(ir_own_C)) {
+                    frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 PyValue_XCLOSE(ir_own_C);
                 ir_own_B = IR_CONSUME_INPUT(IR_B(ir_word), left);
+                if (_PyValue_MayDealloc(ir_own_B)) {
+                    frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 PyValue_XCLOSE(ir_own_B);
                 if (PyValue_IsNull(cmp)) {
                     frame->phase_state = 0;
@@ -12817,9 +13374,13 @@
                 }
                 if (oparg & 16) {
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     int res_bool = _PyValue_IsTrue(cmp);
                     frame->phase_state = 0;
+                    if (_PyValue_MayDealloc(cmp)) {
+                        _PyFrame_PromoteAnchoredInputs(tstate);
+                    }
                     frame->phase_state = 0;
                     PyValue_CLOSE(cmp);
                     if (res_bool < 0) {
@@ -13037,6 +13598,7 @@
                 if (ADAPTIVE_COUNTER_TRIGGERS(feedback)) {
                     next_instr = this_instr;
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     _Py_Specialize_CompareOp(left, right, next_instr, oparg);
                     DISPATCH_SAME_OPARG();
@@ -13049,11 +13611,20 @@
             {
                 assert((oparg >> 5) <= Py_GE);
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 PyValue cmp = _PyValue_RichCompare(left, right, oparg >> 5);
                 ir_own_B = IR_CONSUME_INPUT(IR_B(ir_word), right);
+                if (_PyValue_MayDealloc(ir_own_B)) {
+                    frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 PyValue_XCLOSE(ir_own_B);
                 ir_own_A = IR_CONSUME_INPUT(IR_A(ir_word), left);
+                if (_PyValue_MayDealloc(ir_own_A)) {
+                    frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 PyValue_XCLOSE(ir_own_A);
                 if (PyValue_IsNull(cmp)) {
                     frame->phase_state = 0;
@@ -13061,9 +13632,13 @@
                 }
                 if (oparg & 16) {
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     int res_bool = _PyValue_IsTrue(cmp);
                     frame->phase_state = 0;
+                    if (_PyValue_MayDealloc(cmp)) {
+                        _PyFrame_PromoteAnchoredInputs(tstate);
+                    }
                     frame->phase_state = 0;
                     PyValue_CLOSE(cmp);
                     if (res_bool < 0) {
@@ -13484,6 +14059,7 @@
                 if (ADAPTIVE_COUNTER_TRIGGERS(feedback)) {
                     next_instr = this_instr;
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     _Py_Specialize_ContainsOp(left, right, next_instr);
                     DISPATCH_SAME_OPARG();
@@ -13495,6 +14071,7 @@
             // _CONTAINS_OP
             {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 int res = _PyValue_Contains(right, left);
                 if (res < 0) {frame->phase_state = 0;
@@ -13512,6 +14089,9 @@
                 value = r;
                 (void)value;
                 frame->phase_state = 0;
+                if (!IR_IS_LOCAL(IR_C(ir_word)) && _PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 IR_STORE_TEMP_DST(IR_A(ir_word), b);
                 PyValue_XCLOSE(ir_own_C);
@@ -13521,6 +14101,9 @@
                 value = l;
                 (void)value;
                 frame->phase_state = 0;
+                if (!IR_IS_LOCAL(IR_B(ir_word)) && _PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 IR_STORE_TEMP_DST(IR_A(ir_word), b);
                 PyValue_XCLOSE(ir_own_B);
@@ -13586,6 +14169,7 @@
                 assert(PyAnyDict_CheckExact(right_o));
                 STAT_INC(CONTAINS_OP, hit);
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 int res = PyDict_ContainsValue(right_o, left);
                 if (res < 0) {frame->phase_state = 0;
@@ -13603,6 +14187,9 @@
                 value = r;
                 (void)value;
                 frame->phase_state = 0;
+                if (!IR_IS_LOCAL(IR_C(ir_word)) && _PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 IR_STORE_TEMP_DST(IR_A(ir_word), b);
                 _PyValue_XCLOSE_POINTER(ir_own_C);
@@ -13612,6 +14199,9 @@
                 value = l;
                 (void)value;
                 frame->phase_state = 0;
+                if (!IR_IS_LOCAL(IR_B(ir_word)) && _PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 IR_STORE_TEMP_DST(IR_A(ir_word), b);
                 PyValue_XCLOSE(ir_own_B);
@@ -13660,6 +14250,7 @@
                 if (ADAPTIVE_COUNTER_TRIGGERS(feedback)) {
                     next_instr = this_instr;
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     _Py_Specialize_ContainsOp(left, right, next_instr);
                     DISPATCH_SAME_OPARG();
@@ -13671,6 +14262,7 @@
             // _CONTAINS_OP
             {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 int res = _PyValue_Contains(right, left);
                 if (res < 0) {frame->phase_state = 0;
@@ -13688,6 +14280,9 @@
                 value = r;
                 (void)value;
                 frame->phase_state = 0;
+                if (!IR_IS_LOCAL(IR_B(ir_word)) && _PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 PyValue_XCLOSE(ir_own_B);
             }
@@ -13696,6 +14291,9 @@
                 value = l;
                 (void)value;
                 frame->phase_state = 0;
+                if (!IR_IS_LOCAL(IR_A(ir_word)) && _PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 PyValue_XCLOSE(ir_own_A);
             }
@@ -13759,6 +14357,7 @@
                 assert(PyAnyDict_CheckExact(right_o));
                 STAT_INC(CONTAINS_OP, hit);
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 int res = PyDict_ContainsValue(right_o, left);
                 if (res < 0) {frame->phase_state = 0;
@@ -13776,6 +14375,9 @@
                 value = r;
                 (void)value;
                 frame->phase_state = 0;
+                if (!IR_IS_LOCAL(IR_B(ir_word)) && _PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 _PyValue_XCLOSE_POINTER(ir_own_B);
             }
@@ -13784,6 +14386,9 @@
                 value = l;
                 (void)value;
                 frame->phase_state = 0;
+                if (!IR_IS_LOCAL(IR_A(ir_word)) && _PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 PyValue_XCLOSE(ir_own_A);
             }
@@ -13849,11 +14454,13 @@
                 int res;
                 if (PyValue_IsInline(left)) {
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     res = PySet_ContainsValue(right_o, left);
                 }
                 else {
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     res = _PySet_Contains((PySetObject *)right_o,
                                       PyValue_AsKnownObjectBorrow(left));
@@ -13873,6 +14480,9 @@
                 value = r;
                 (void)value;
                 frame->phase_state = 0;
+                if (!IR_IS_LOCAL(IR_B(ir_word)) && _PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 _PyValue_XCLOSE_POINTER(ir_own_B);
             }
@@ -13881,6 +14491,9 @@
                 value = l;
                 (void)value;
                 frame->phase_state = 0;
+                if (!IR_IS_LOCAL(IR_A(ir_word)) && _PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 PyValue_XCLOSE(ir_own_A);
             }
@@ -13949,11 +14562,13 @@
                 int res;
                 if (PyValue_IsInline(left)) {
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     res = PySet_ContainsValue(right_o, left);
                 }
                 else {
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     res = _PySet_Contains((PySetObject *)right_o,
                                       PyValue_AsKnownObjectBorrow(left));
@@ -13973,6 +14588,9 @@
                 value = r;
                 (void)value;
                 frame->phase_state = 0;
+                if (!IR_IS_LOCAL(IR_C(ir_word)) && _PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 IR_STORE_TEMP_DST(IR_A(ir_word), b);
                 _PyValue_XCLOSE_POINTER(ir_own_C);
@@ -13982,6 +14600,9 @@
                 value = l;
                 (void)value;
                 frame->phase_state = 0;
+                if (!IR_IS_LOCAL(IR_B(ir_word)) && _PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 IR_STORE_TEMP_DST(IR_A(ir_word), b);
                 PyValue_XCLOSE(ir_own_B);
@@ -14020,21 +14641,27 @@
             PyObject *result_o;
             if (oparg == FVC_STR) {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 result_o = _PyValue_Str(value);
             }
             else if (oparg == FVC_REPR) {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 result_o = _PyValue_Repr(value);
             }
             else {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 result_o = _PyValue_ASCII(value);
             }
             frame->phase_state = 0;
             ir_own_B = IR_CONSUME_INPUT(IR_B(ir_word), value);
+            if (!IR_IS_LOCAL(IR_B(ir_word)) && _PyValue_MayDealloc(value)) {
+                _PyFrame_PromoteAnchoredInputs(tstate);
+            }
             frame->phase_state = 0;
             PyValue_XCLOSE(ir_own_B);
             if (result_o == NULL) {
@@ -14112,10 +14739,12 @@
             (void)oparg;
             PyObject *cell = PyValue_AsKnownObjectBorrow(GETLOCAL(oparg));
             frame->phase_state = 0;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             frame->phase_state = 0;
             PyValue old = _PyCell_SwapValue((PyCellObject *)cell, PyValue_NULL);
             if (PyValue_IsNull(old)) {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 _PyEval_FormatExcUnbound(tstate, _PyFrame_GetCode(frame), oparg);
                 frame->phase_state = 0;
@@ -14123,6 +14752,9 @@
                 PROCESS_ERROR_AT(RAISE, 0, this_instr);
             }
             frame->phase_state = 0;
+            if (_PyValue_MayDealloc(old)) {
+                _PyFrame_PromoteAnchoredInputs(tstate);
+            }
             frame->phase_state = 0;
             PyValue_CLOSE(old);
             DISPATCH();
@@ -14143,6 +14775,7 @@
             PyValueBorrow v = PyValue_Borrow(GETLOCAL(oparg));
             if (PyValue_IsNull(v)) {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 _PyEval_FormatExcCheckArg(tstate, PyExc_UnboundLocalError,
                     UNBOUNDLOCAL_ERROR_MSG,
@@ -14154,6 +14787,9 @@
             PyValue tmp = GETLOCAL(oparg);
             GETLOCAL(oparg) = PyValue_NULL;
             frame->phase_state = 0;
+            if (_PyValue_MayDealloc(tmp)) {
+                _PyFrame_PromoteAnchoredInputs(tstate);
+            }
             frame->phase_state = 0;
             PyValue_XCLOSE(tmp);
             DISPATCH();
@@ -14178,11 +14814,20 @@
             sub = IR_VIEW(IR_B(ir_word));
             container = IR_VIEW(IR_A(ir_word));
             frame->phase_state = 0;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             frame->phase_state = 0;
             int err = _PyValue_DelItem(container, sub);
             ir_own_B = IR_CONSUME_INPUT(IR_B(ir_word), sub);
+            if (_PyValue_MayDealloc(ir_own_B)) {
+                frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
+            }
             PyValue_XCLOSE(ir_own_B);
             ir_own_A = IR_CONSUME_INPUT(IR_A(ir_word), container);
+            if (_PyValue_MayDealloc(ir_own_A)) {
+                frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
+            }
             PyValue_XCLOSE(ir_own_A);
             if (err) {
                 frame->phase_state = 0;
@@ -14257,13 +14902,16 @@
                 PyObject *dict_o = ir_obj_dict;
                 PyObject *update_o = ir_obj_update;
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 _PyStatusObject merged = value_dict_merge_uniq(dict_o, update_o);
                 if (merged.status < 0) {
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     _PyEval_FormatKwargsError(tstate, callable_o, update_o, merged.object);
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     Py_XDECREF(merged.object);
                     frame->phase_state = 0;
@@ -14276,6 +14924,9 @@
             {
                 value = u;
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 window[4 + (oparg - 1)] = PyValue_NULL;
                 PyValue_XCLOSE(value);
@@ -14334,29 +14985,35 @@
                 PyObject *dict_o = ir_obj_dict;
                 PyObject *update_o = ir_obj_update;
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 int err = PyDict_Update(dict_o, update_o);
                 if (err < 0) {
                     int matches = _PyErr_ExceptionMatches(tstate, PyExc_AttributeError);
                     if (matches) {
                         frame->phase_state = 0;
+                        _PyFrame_PromoteAnchoredInputs(tstate);
                         frame->phase_state = 0;
                         PyObject *exc = _PyErr_GetRaisedException(tstate);
                         frame->phase_state = 0;
+                        _PyFrame_PromoteAnchoredInputs(tstate);
                         frame->phase_state = 0;
                         int has_keys = PyObject_HasAttrWithError(update_o, &_Py_ID(keys));
                         if (has_keys == 0) {
                             frame->phase_state = 0;
+                            _PyFrame_PromoteAnchoredInputs(tstate);
                             frame->phase_state = 0;
                             _PyErr_Format(tstate, PyExc_TypeError,
                                       "'%T' object is not a mapping",
                                       update_o);
                             frame->phase_state = 0;
+                            _PyFrame_PromoteAnchoredInputs(tstate);
                             frame->phase_state = 0;
                             Py_DECREF(exc);
                         }
                         else {
                             frame->phase_state = 0;
+                            _PyFrame_PromoteAnchoredInputs(tstate);
                             frame->phase_state = 0;
                             _PyErr_ChainExceptions1(exc);
                         }
@@ -14370,6 +15027,9 @@
             {
                 value = upd;
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 window[1 + (oparg - 1)] = PyValue_NULL;
                 PyValue_XCLOSE(value);
@@ -14414,16 +15074,25 @@
             PyObject *exc = ir_obj_exc_st;
             assert(exc && PyExceptionInstance_Check(exc));
             frame->phase_state = 0;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             frame->phase_state = 0;
             int matches = PyErr_GivenExceptionMatches(exc, PyExc_StopAsyncIteration);
             if (matches) {
                 PyValue tmp = exc_st;
                 exc_st = PyValue_NULL;
                 IR_PUBLISH_TEMP(window[1], exc_st);
+                if (_PyValue_MayDealloc(tmp)) {
+                    frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 PyValue_CLOSE(tmp);
                 tmp = awaitable_st;
                 awaitable_st = PyValue_NULL;
                 IR_PUBLISH_TEMP(window[0], awaitable_st);
+                if (_PyValue_MayDealloc(tmp)) {
+                    frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 PyValue_CLOSE(tmp);
                 window[0] = PyValue_NULL;
                 window[1] = PyValue_NULL;
@@ -14431,9 +15100,11 @@
             else {
                 Py_INCREF(exc);
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 _PyErr_SetRaisedException(tstate, exc);
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 monitor_reraise(tstate, frame, this_instr);
                 frame->phase_state = 0;
@@ -14457,6 +15128,9 @@
             value = IR_VIEW(IR_C(ir_word));
             frame->phase_state = 0;
             ir_own_C = IR_CONSUME_INPUT(IR_C(ir_word), value);
+            if (!IR_IS_LOCAL(IR_C(ir_word)) && _PyValue_MayDealloc(value)) {
+                _PyFrame_PromoteAnchoredInputs(tstate);
+            }
             frame->phase_state = 0;
             PyValue_XCLOSE(ir_own_C);
             DISPATCH();
@@ -14491,6 +15165,9 @@
             ir_own_C = IR_CONSUME_INPUT(IR_C(ir_word), index_or_null);
             frame->phase_state = 0;
             ir_own_B = IR_CONSUME_INPUT(IR_B(ir_word), receiver);
+            if (!IR_IS_LOCAL(IR_B(ir_word)) && _PyValue_MayDealloc(receiver)) {
+                _PyFrame_PromoteAnchoredInputs(tstate);
+            }
             frame->phase_state = 0;
             IR_STORE_TEMP(IR_SLOT(IR_A(ir_word)), val);
             PyValue_XCLOSE(ir_own_B);
@@ -14513,6 +15190,7 @@
             should_be_none = IR_VIEW(IR_A(ir_word));
             if (!PyValue_IsNone(should_be_none)) {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 PyErr_Format(PyExc_TypeError,
                              "__init__() should return None, not '%.200s'",
@@ -14542,10 +15220,14 @@
             value = IR_VIEW(IR_B(ir_word));
             if (PyValue_IsInline(value)) {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 PyObject *res_o = _PyValue_Str(value);
                 frame->phase_state = 0;
                 ir_own_B = IR_CONSUME_INPUT(IR_B(ir_word), value);
+                if (!IR_IS_LOCAL(IR_B(ir_word)) && _PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 PyValue_XCLOSE(ir_own_B);
                 if (res_o == NULL) {
@@ -14556,10 +15238,14 @@
             }
             else if (!PyUnicode_CheckExact(PyValue_AsKnownObjectBorrow(value))) {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 PyObject *res_o = _PyValue_Format(value, PyValue_NULL);
                 frame->phase_state = 0;
                 ir_own_B = IR_CONSUME_INPUT(IR_B(ir_word), value);
+                if (!IR_IS_LOCAL(IR_B(ir_word)) && _PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 PyValue_XCLOSE(ir_own_B);
                 if (res_o == NULL) {
@@ -14598,11 +15284,20 @@
             fmt_spec = IR_VIEW(IR_C(ir_word));
             value = IR_VIEW(IR_B(ir_word));
             frame->phase_state = 0;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             frame->phase_state = 0;
             PyObject *res_o = _PyValue_Format(value, fmt_spec);
             ir_own_C = IR_CONSUME_INPUT(IR_C(ir_word), fmt_spec);
+            if (_PyValue_MayDealloc(ir_own_C)) {
+                frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
+            }
             PyValue_XCLOSE(ir_own_C);
             ir_own_B = IR_CONSUME_INPUT(IR_B(ir_word), value);
+            if (_PyValue_MayDealloc(ir_own_B)) {
+                frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
+            }
             PyValue_XCLOSE(ir_own_B);
             if (res_o == NULL) {
                 frame->phase_state = 0;
@@ -14649,6 +15344,7 @@
                 if (ADAPTIVE_COUNTER_TRIGGERS(feedback)) {
                     next_instr = this_instr;
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     _Py_Specialize_ForIter(iter, null_or_index, next_instr, oparg);
                     DISPATCH_SAME_OPARG();
@@ -14660,6 +15356,7 @@
             // _FOR_ITER
             {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 _PyStatusValue step = _PyForIter_VirtualIteratorNext(tstate, frame, iter, &window[1]);
                 null_or_index = window[1];
@@ -14673,6 +15370,7 @@
                     }
                     PyValue completed = PyValue_IsNull(item) ? PyValue_None : item;
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     {
                         _PyIRStepResult ir_step_result = _PyEval_CompleteForIter(tstate, frame, this_instr, IR_B(ir_word), next_instr + oparg, completed);
                         next_instr = ir_step_result.next;
@@ -14735,6 +15433,7 @@
                 }
                 STAT_INC(FOR_ITER, hit);
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 {
                     _PyInterpreterFrame *ir_resumed_frame = &gen->gi_iframe;
                     PyValue ir_resume_input = PyValue_None;
@@ -14814,6 +15513,7 @@
                     null_or_index = PyValue_TagIndex(-1);
                     PyValue completed = PyValue_None;
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     {
                         _PyIRStepResult ir_step_result = _PyEval_CompleteForIter(tstate, frame, this_instr, IR_B(ir_word), next_instr + oparg, completed);
                         next_instr = ir_step_result.next;
@@ -14890,6 +15590,7 @@
                 if (r->len <= 0) {
                     PyValue completed = PyValue_None;
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     {
                         _PyIRStepResult ir_step_result = _PyEval_CompleteForIter(tstate, frame, this_instr, IR_B(ir_word), next_instr + oparg, completed);
                         next_instr = ir_step_result.next;
@@ -14969,6 +15670,7 @@
                     null_or_index = PyValue_TagIndex(-1);
                     PyValue completed = PyValue_None;
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     {
                         _PyIRStepResult ir_step_result = _PyEval_CompleteForIter(tstate, frame, this_instr, IR_B(ir_word), next_instr + oparg, completed);
                         next_instr = ir_step_result.next;
@@ -15034,6 +15736,7 @@
                 PyObject *iter_o = PyValue_AsKnownObjectBorrow(iter);
                 Py_ssize_t index = PyValue_UntagIndex(null_or_index);
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 _PyValueIndexPair next_index = Py_TYPE(iter_o)->_tp_iteritem(iter_o, index);
                 index = next_index.index;
@@ -15044,6 +15747,7 @@
                     }
                     PyValue completed = PyValue_None;
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     {
                         _PyIRStepResult ir_step_result = _PyEval_CompleteForIter(tstate, frame, this_instr, IR_B(ir_word), next_instr + oparg, completed);
                         next_instr = ir_step_result.next;
@@ -15107,6 +15811,7 @@
             }
             if (getter == NULL) {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 _PyErr_Format(tstate, PyExc_TypeError,
                               "'async for' requires an object with "
@@ -15114,16 +15819,23 @@
                               type->tp_name);
                 frame->phase_state = 0;
                 ir_own_B = IR_CONSUME_INPUT(IR_B(ir_word), obj);
+                if (!IR_IS_LOCAL(IR_B(ir_word)) && _PyValue_MayDealloc(obj)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 PyValue_XCLOSE(ir_own_B);
                 frame->phase_state = 0;
                 PROCESS_ERROR_AT(RAISE, 0, this_instr);
             }
             frame->phase_state = 0;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             frame->phase_state = 0;
             iter_o = (*getter)(obj_o);
             frame->phase_state = 0;
             ir_own_B = IR_CONSUME_INPUT(IR_B(ir_word), obj);
+            if (!IR_IS_LOCAL(IR_B(ir_word)) && _PyValue_MayDealloc(obj)) {
+                _PyFrame_PromoteAnchoredInputs(tstate);
+            }
             frame->phase_state = 0;
             PyValue_XCLOSE(ir_own_B);
             if (iter_o == NULL) {
@@ -15133,12 +15845,14 @@
             if (Py_TYPE(iter_o)->tp_as_async == NULL ||
                 Py_TYPE(iter_o)->tp_as_async->am_anext == NULL) {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 _PyErr_Format(tstate, PyExc_TypeError,
                               "'async for' received an object from __aiter__ "
                               "that does not implement __anext__: %.100s",
                               Py_TYPE(iter_o)->tp_name);
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 Py_DECREF(iter_o);
                 frame->phase_state = 0;
@@ -15186,6 +15900,7 @@
                 ir_obj_aiter = PyValue_AsKnownObjectBorrow(aiter);
             }
             frame->phase_state = 0;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             frame->phase_state = 0;
             PyObject *awaitable_o = _PyEval_GetANext(ir_obj_aiter);
             if (awaitable_o == NULL) {frame->phase_state = 0;
@@ -15243,10 +15958,14 @@
             }
             else {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 PyObject *iter_o = _PyEval_GetAwaitable(ir_obj_iterable, oparg);
                 frame->phase_state = 0;
                 ir_own_B = IR_CONSUME_INPUT(IR_B(ir_word), iterable);
+                if (!IR_IS_LOCAL(IR_B(ir_word)) && _PyValue_MayDealloc(iterable)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 PyValue_XCLOSE(ir_own_B);
                 if (iter_o == NULL) {
@@ -15290,6 +16009,7 @@
                 if (ADAPTIVE_COUNTER_TRIGGERS(feedback)) {
                     next_instr = this_instr;
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     _Py_Specialize_GetIter(iterable, next_instr);
                     DISPATCH_SAME_OPARG();
@@ -15301,6 +16021,7 @@
             // _GET_ITER
             {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 _PyValuePair got = _PyEval_GetIter(iterable, oparg);
                 _PyFrame_WriteHome(frame, &IR_SLOT(IR_B(ir_word)), PyValue_NULL);
@@ -15404,6 +16125,7 @@
             PyValue len;
             obj = IR_SLOT(IR_B(ir_word));
             frame->phase_state = 0;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             frame->phase_state = 0;
             Py_ssize_t len_i = _PyValue_Size(obj);
             if (len_i < 0) {
@@ -15462,6 +16184,7 @@
                 PyLazyImport_CheckExact(ir_obj_from))
             {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 PyObject *res_o = _PyEval_LazyImportFrom(
                     tstate, frame, ir_obj_from, name);
@@ -15473,6 +16196,7 @@
             }
             else {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 res = _PyEval_ImportFromValue(tstate, PyValue_Borrow(from), name);
                 if (PyValue_IsNull(res)) {
@@ -15529,16 +16253,25 @@
             PyObject *name = GETITEM(FRAME_CO_NAMES, oparg >> 2);
             PyObject *res_o;
             frame->phase_state = 0;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             frame->phase_state = 0;
             int ilevel = value_import_level(level);
             if (ilevel == -1 && _PyErr_Occurred(tstate)) {
                 PyValue tmp = fromlist;
                 fromlist = PyValue_NULL;
                 IR_PUBLISH_TEMP(window[1], fromlist);
+                if (_PyValue_MayDealloc(tmp)) {
+                    frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 PyValue_CLOSE(tmp);
                 tmp = level;
                 level = PyValue_NULL;
                 IR_PUBLISH_TEMP(window[0], level);
+                if (_PyValue_MayDealloc(tmp)) {
+                    frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 PyValue_CLOSE(tmp);
                 window[0] = PyValue_NULL;
                 window[1] = PyValue_NULL;
@@ -15547,6 +16280,7 @@
             }
             if (!(oparg & 0x02)) {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 res_o = _PyEval_LazyImportName(tstate, BUILTINS(), GLOBALS(),
                     LOCALS(), name,
@@ -15555,6 +16289,7 @@
             }
             else {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 res_o = _PyEval_ImportName(tstate, BUILTINS(), GLOBALS(),
                     LOCALS(), name,
@@ -15564,10 +16299,18 @@
             PyValue tmp = fromlist;
             fromlist = PyValue_NULL;
             IR_PUBLISH_TEMP(window[1], fromlist);
+            if (_PyValue_MayDealloc(tmp)) {
+                frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
+            }
             PyValue_CLOSE(tmp);
             tmp = level;
             level = PyValue_NULL;
             IR_PUBLISH_TEMP(window[0], level);
+            if (_PyValue_MayDealloc(tmp)) {
+                frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
+            }
             PyValue_CLOSE(tmp);
             window[0] = PyValue_NULL;
             window[1] = PyValue_NULL;
@@ -15618,6 +16361,7 @@
                 self_or_null = ((call_state & CALL_SELF_PRESENT) ? window[1] : PyValue_NULL);
                 callable = window[0];
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 {
                     call_state = call_transaction_expand_method(tstate, frame, this_instr, call_base, call_state);
                     if (call_state & CALL_FAILED) {
@@ -15637,6 +16381,7 @@
                 maybe_self = self_or_null;
                 func = callable;
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 IR_PUBLISH_TEMP(window[0], func);
                 if (call_state & CALL_SELF_PRESENT) {
                     IR_PUBLISH_TEMP(window[1], maybe_self);
@@ -15656,6 +16401,7 @@
             // _DO_CALL
             {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 assert(frame->instr_ptr == this_instr);
                 {
                     _PyCallResult call_result = call_transaction_run_vector(tstate, frame, call_base, call_destination, oparg, (CALL_INSTRUMENTED | CALL_PERIODIC) | call_state);
@@ -15698,6 +16444,7 @@
                 callargs = window[2];
                 func = window[0];
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 call_state |= CALL_PREPARED | CALL_EFFECTS;
                 if (call_transaction_prepare_tuple(tstate, frame, this_instr, call_base) < 0) {
                     PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
@@ -15713,6 +16460,7 @@
             // _DO_CALL_FUNCTION_EX
             {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 assert(frame->instr_ptr == this_instr);
                 {
                     _PyCallResult call_result = call_transaction_run_ex(tstate, frame, call_base, call_destination, (CALL_INSTRUMENTED | CALL_PERIODIC) | call_state);
@@ -15755,6 +16503,7 @@
                 callargs = window[2];
                 func = window[0];
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 call_state |= CALL_PREPARED | CALL_EFFECTS;
                 if (call_transaction_prepare_tuple(tstate, frame, this_instr, call_base) < 0) {
                     PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
@@ -15770,6 +16519,7 @@
             // _DO_CALL_FUNCTION_EX
             {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 assert(frame->instr_ptr == this_instr);
                 {
                     _PyCallResult call_result = call_transaction_run_ex(tstate, frame, call_base, call_destination, (CALL_INSTRUMENTED | CALL_PERIODIC) | call_state);
@@ -15812,6 +16562,7 @@
                 callargs = window[2];
                 func = window[0];
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 call_state |= CALL_PREPARED | CALL_EFFECTS;
                 if (call_transaction_prepare_tuple(tstate, frame, this_instr, call_base) < 0) {
                     PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
@@ -15827,6 +16578,7 @@
             // _DO_CALL_FUNCTION_EX
             {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 assert(frame->instr_ptr == this_instr);
                 {
                     _PyCallResult call_result = call_transaction_run_ex(tstate, frame, call_base, call_destination, (CALL_INSTRUMENTED | CALL_PERIODIC) | call_state);
@@ -15870,6 +16622,7 @@
                 self_or_null = ((call_state & CALL_SELF_PRESENT) ? window[1] : PyValue_NULL);
                 callable = window[0];
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 {
                     call_state = call_transaction_expand_method(tstate, frame, this_instr, call_base, call_state);
                     if (call_state & CALL_FAILED) {
@@ -15887,6 +16640,7 @@
             {
                 args = &window[2];
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 IR_PUBLISH_TEMP(window[0], callable);
                 if (call_state & CALL_SELF_PRESENT) {
                     IR_PUBLISH_TEMP(window[1], self_or_null);
@@ -15906,6 +16660,7 @@
             // _DO_CALL_KW
             {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 assert(frame->instr_ptr == this_instr);
                 {
                     _PyCallResult call_result = call_transaction_run_keywords(tstate, frame, call_base, call_destination, oparg, (CALL_INSTRUMENTED) | call_state);
@@ -15949,6 +16704,7 @@
                 self_or_null = ((call_state & CALL_SELF_PRESENT) ? window[1] : PyValue_NULL);
                 callable = window[0];
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 {
                     call_state = call_transaction_expand_method(tstate, frame, this_instr, call_base, call_state);
                     if (call_state & CALL_FAILED) {
@@ -15966,6 +16722,7 @@
             {
                 args = &window[2];
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 IR_PUBLISH_TEMP(window[0], callable);
                 if (call_state & CALL_SELF_PRESENT) {
                     IR_PUBLISH_TEMP(window[1], self_or_null);
@@ -15985,6 +16742,7 @@
             // _DO_CALL_KW
             {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 assert(frame->instr_ptr == this_instr);
                 {
                     _PyCallResult call_result = call_transaction_run_keywords(tstate, frame, call_base, call_destination, oparg, (CALL_INSTRUMENTED) | call_state);
@@ -16030,6 +16788,7 @@
                 self_or_null = ((call_state & CALL_SELF_PRESENT) ? window[1] : PyValue_NULL);
                 callable = window[0];
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 {
                     call_state = call_transaction_expand_method(tstate, frame, this_instr, call_base, call_state);
                     if (call_state & CALL_FAILED) {
@@ -16049,6 +16808,7 @@
                 maybe_self = self_or_null;
                 func = callable;
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 IR_PUBLISH_TEMP(window[0], func);
                 if (call_state & CALL_SELF_PRESENT) {
                     IR_PUBLISH_TEMP(window[1], maybe_self);
@@ -16068,6 +16828,7 @@
             // _DO_CALL
             {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 assert(frame->instr_ptr == this_instr);
                 {
                     _PyCallResult call_result = call_transaction_run_vector(tstate, frame, call_base, call_destination, oparg, (CALL_INSTRUMENTED | CALL_PERIODIC) | call_state);
@@ -16110,11 +16871,20 @@
                 left = IR_VIEW(IR_A(ir_word));
                 assert((oparg >> 5) <= Py_GE);
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 PyValue cmp = _PyValue_RichCompare(left, right, oparg >> 5);
                 ir_own_B = IR_CONSUME_INPUT(IR_B(ir_word), right);
+                if (_PyValue_MayDealloc(ir_own_B)) {
+                    frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 PyValue_XCLOSE(ir_own_B);
                 ir_own_A = IR_CONSUME_INPUT(IR_A(ir_word), left);
+                if (_PyValue_MayDealloc(ir_own_A)) {
+                    frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 PyValue_XCLOSE(ir_own_A);
                 if (PyValue_IsNull(cmp)) {
                     frame->phase_state = 0;
@@ -16122,9 +16892,13 @@
                 }
                 if (oparg & 16) {
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     int res_bool = _PyValue_IsTrue(cmp);
                     frame->phase_state = 0;
+                    if (_PyValue_MayDealloc(cmp)) {
+                        _PyFrame_PromoteAnchoredInputs(tstate);
+                    }
                     frame->phase_state = 0;
                     PyValue_CLOSE(cmp);
                     if (res_bool < 0) {
@@ -16145,6 +16919,7 @@
                 RECORD_BRANCH_TAKEN(((_PyFbHeader *)fb)->taken, flag);
                 if (flag) {
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     {
                         PyValue ir_observer_deferred = PyValue_NULL;
                         _PyInstr *ir_observer_next = next_instr + IR_FUSED_DISTANCE ( );
@@ -16168,6 +16943,7 @@
                 }
                 else {
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     {
                         PyValue ir_observer_deferred = PyValue_NULL;
                         _PyInstr *ir_observer_next = next_instr;
@@ -16221,6 +16997,7 @@
                 right = IR_VIEW(IR_B(ir_word));
                 left = IR_VIEW(IR_A(ir_word));
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 int res = _PyValue_Contains(right, left);
                 if (res < 0) {frame->phase_state = 0;
@@ -16238,6 +17015,9 @@
                 value = r;
                 (void)value;
                 frame->phase_state = 0;
+                if (!IR_IS_LOCAL(IR_B(ir_word)) && _PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 PyValue_XCLOSE(ir_own_B);
             }
@@ -16246,6 +17026,9 @@
                 value = l;
                 (void)value;
                 frame->phase_state = 0;
+                if (!IR_IS_LOCAL(IR_A(ir_word)) && _PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 PyValue_XCLOSE(ir_own_A);
             }
@@ -16257,6 +17040,7 @@
                 RECORD_BRANCH_TAKEN(((_PyFbHeader *)fb)->taken, flag);
                 if (flag) {
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     {
                         PyValue ir_observer_deferred = PyValue_NULL;
                         _PyInstr *ir_observer_next = next_instr + IR_FUSED_DISTANCE ( );
@@ -16280,6 +17064,7 @@
                 }
                 else {
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     {
                         PyValue ir_observer_deferred = PyValue_NULL;
                         _PyInstr *ir_observer_next = next_instr;
@@ -16326,6 +17111,7 @@
             // _MONITOR_END_ASYNC_FOR
             {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 assert(_PyIR_BaseOpcode(_PyIR_RealHandler(frame, JUMP_TARGET(oparg))) == SEND);
                 frame->phase_state = 0;
@@ -16351,16 +17137,25 @@
                 PyObject *exc = ir_obj_exc_st;
                 assert(exc && PyExceptionInstance_Check(exc));
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 int matches = PyErr_GivenExceptionMatches(exc, PyExc_StopAsyncIteration);
                 if (matches) {
                     PyValue tmp = exc_st;
                     exc_st = PyValue_NULL;
                     IR_PUBLISH_TEMP(window[1], exc_st);
+                    if (_PyValue_MayDealloc(tmp)) {
+                        frame->phase_state = 0;
+                        _PyFrame_PromoteAnchoredInputs(tstate);
+                    }
                     PyValue_CLOSE(tmp);
                     tmp = awaitable_st;
                     awaitable_st = PyValue_NULL;
                     IR_PUBLISH_TEMP(window[0], awaitable_st);
+                    if (_PyValue_MayDealloc(tmp)) {
+                        frame->phase_state = 0;
+                        _PyFrame_PromoteAnchoredInputs(tstate);
+                    }
                     PyValue_CLOSE(tmp);
                     window[0] = PyValue_NULL;
                     window[1] = PyValue_NULL;
@@ -16368,9 +17163,11 @@
                 else {
                     Py_INCREF(exc);
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     _PyErr_SetRaisedException(tstate, exc);
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     monitor_reraise(tstate, frame, this_instr);
                     frame->phase_state = 0;
@@ -16411,6 +17208,7 @@
             }
             if (PyValue_GenCheck(receiver)) {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 int err = monitor_stop_iteration(tstate, frame, this_instr, ir_obj_value);
                 if (err) {frame->phase_state = 0;
@@ -16420,6 +17218,9 @@
             }
             frame->phase_state = 0;
             ir_own_C = IR_CONSUME_INPUT(IR_C(ir_word), value);
+            if (!IR_IS_LOCAL(IR_C(ir_word)) && _PyValue_MayDealloc(value)) {
+                _PyFrame_PromoteAnchoredInputs(tstate);
+            }
             frame->phase_state = 0;
             PyValue_XCLOSE(ir_own_C);
             DISPATCH();
@@ -16480,10 +17281,14 @@
             PyValue held = IR_TAKE(value, ir_own_D);
             if (PyGen_Check(receiver_o) || PyCoro_CheckExact(receiver_o)) {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 int err = monitor_stop_iteration(tstate, frame, this_instr, value_o);
                 if (err) {
                     frame->phase_state = 0;
+                    if (_PyValue_MayDealloc(held)) {
+                        _PyFrame_PromoteAnchoredInputs(tstate);
+                    }
                     frame->phase_state = 0;
                     PyValue_CLOSE(held);
                     frame->phase_state = 0;
@@ -16493,12 +17298,16 @@
             }
             if (!tstate->tracing) {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 _PyIRWord *dest = _Py_call_instrumentation_jump(
                     this_instr, tstate, PY_MONITORING_EVENT_BRANCH_LEFT, frame,
                     this_instr, next_instr);
                 if (dest == NULL) {
                     frame->phase_state = 0;
+                    if (_PyValue_MayDealloc(held)) {
+                        _PyFrame_PromoteAnchoredInputs(tstate);
+                    }
                     frame->phase_state = 0;
                     PyValue_CLOSE(held);
                     frame->phase_state = 0;
@@ -16512,6 +17321,9 @@
             ir_own_C = IR_CONSUME_INPUT(IR_C(ir_word), index_or_null);
             frame->phase_state = 0;
             ir_own_B = IR_CONSUME_INPUT(IR_B(ir_word), receiver);
+            if (!IR_IS_LOCAL(IR_B(ir_word)) && _PyValue_MayDealloc(receiver)) {
+                _PyFrame_PromoteAnchoredInputs(tstate);
+            }
             frame->phase_state = 0;
             IR_STORE_TEMP(IR_SLOT(IR_A(ir_word)), val);
             PyValue_XCLOSE(ir_own_B);
@@ -16540,6 +17352,7 @@
             null_or_index = window[1];
             iter = window[0];
             frame->phase_state = 0;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             frame->phase_state = 0;
             _PyStatusValue step = _PyForIter_VirtualIteratorNext(tstate, frame, iter, &window[1]);
             null_or_index = window[1];
@@ -16553,6 +17366,7 @@
                 }
                 PyValue completed = PyValue_IsNull(item) ? PyValue_None : item;
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 {
                     _PyIRStepResult ir_step_result = _PyEval_CompleteForIter(tstate, frame, this_instr, IR_B(ir_word), next_instr + oparg, completed);
                     next_instr = ir_step_result.next;
@@ -16562,6 +17376,7 @@
             }
             next = item;
             frame->phase_state = 0;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             {
                 PyValue ir_observer_deferred = PyValue_NULL;
                 IR_PUBLISH_TEMP(window[1], null_or_index);
@@ -16599,6 +17414,7 @@
             INSTRUCTION_STATS(INSTRUMENTED_INSTRUCTION);
             opcode = INSTRUMENTED_INSTRUCTION;
             frame->phase_state = 0;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             frame->phase_state = 0;
             int next_opcode = _Py_call_instrumentation_instruction(
                 tstate, frame, this_instr);
@@ -16655,6 +17471,9 @@
                 value = r;
                 (void)value;
                 frame->phase_state = 0;
+                if (!IR_IS_LOCAL(IR_B(ir_word)) && _PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 PyValue_XCLOSE(ir_own_B);
             }
@@ -16663,6 +17482,9 @@
                 value = l;
                 (void)value;
                 frame->phase_state = 0;
+                if (!IR_IS_LOCAL(IR_A(ir_word)) && _PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 PyValue_XCLOSE(ir_own_A);
             }
@@ -16674,6 +17496,7 @@
                 RECORD_BRANCH_TAKEN(((_PyFbHeader *)fb)->taken, flag);
                 if (flag) {
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     {
                         PyValue ir_observer_deferred = PyValue_NULL;
                         _PyInstr *ir_observer_next = next_instr + IR_FUSED_DISTANCE ( );
@@ -16697,6 +17520,7 @@
                 }
                 else {
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     {
                         PyValue ir_observer_deferred = PyValue_NULL;
                         _PyInstr *ir_observer_next = next_instr;
@@ -16736,6 +17560,7 @@
             // _CHECK_PERIODIC
             {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 int err = check_periodics(tstate);
                 if (err != 0) {
@@ -16746,6 +17571,7 @@
             // _MONITOR_JUMP_BACKWARD
             {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 {
                     PyValue ir_observer_deferred = PyValue_NULL;
                     _PyInstr *ir_observer_next = JUMP_TARGET ( oparg );
@@ -16782,6 +17608,7 @@
             int oparg = (int)IR_CD(ir_word);
             (void)oparg;
             frame->phase_state = 0;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             {
                 PyValue ir_observer_deferred = PyValue_NULL;
                 _PyInstr *ir_observer_next = JUMP_TARGET ( oparg );
@@ -16824,10 +17651,14 @@
             ir_own_B = IR_CONSUME_INPUT(IR_B(ir_word), cond);
             PyValue held = IR_TAKE(cond, ir_own_B);
             frame->phase_state = 0;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             frame->phase_state = 0;
             int truth = _PyValue_IsTrue(held);
             if (truth < 0) {
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(held)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 PyValue_CLOSE(held);
                 frame->phase_state = 0;
@@ -16837,6 +17668,7 @@
             if (!truth) {
                 res = held;
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 {
                     PyValue ir_observer_deferred = PyValue_NULL;
                     IR_STORE_TEMP(IR_SLOT(IR_A(ir_word)), res);
@@ -16863,6 +17695,7 @@
                 held = PyValue_NULL;
                 res = PyValue_NULL;
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 {
                     PyValue ir_observer_deferred = PyValue_NULL;
                     IR_STORE_CANONICAL_TEMP(IR_SLOT(IR_A(ir_word)), res);
@@ -16908,10 +17741,14 @@
             ir_own_B = IR_CONSUME_INPUT(IR_B(ir_word), cond);
             PyValue held = IR_TAKE(cond, ir_own_B);
             frame->phase_state = 0;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             frame->phase_state = 0;
             int truth = _PyValue_IsTrue(held);
             if (truth < 0) {
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(held)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 PyValue_CLOSE(held);
                 frame->phase_state = 0;
@@ -16921,6 +17758,7 @@
             if (truth) {
                 res = held;
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 {
                     PyValue ir_observer_deferred = PyValue_NULL;
                     IR_STORE_TEMP(IR_SLOT(IR_A(ir_word)), res);
@@ -16947,6 +17785,7 @@
                 held = PyValue_NULL;
                 res = PyValue_NULL;
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 {
                     PyValue ir_observer_deferred = PyValue_NULL;
                     IR_STORE_CANONICAL_TEMP(IR_SLOT(IR_A(ir_word)), res);
@@ -16992,6 +17831,7 @@
                 next_instr = this_instr;
             } else {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 original_opcode = _Py_call_instrumentation_line(
                     tstate, frame, this_instr, prev_instr);
@@ -17072,6 +17912,7 @@
                 if (opcode == INSTRUMENTED_LOAD_SUPER_ATTR) {
                     PyObject *arg = oparg & 2 ? class : &_PyInstrumentation_MISSING;
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     int err = _Py_call_instrumentation_2args(
                         tstate, PY_MONITORING_EVENT_CALL,
@@ -17081,14 +17922,26 @@
                         PyValue tmp = self_st;
                         self_st = PyValue_NULL;
                         IR_PUBLISH_TEMP(window[2], self_st);
+                        if (_PyValue_MayDealloc(tmp)) {
+                            frame->phase_state = 0;
+                            _PyFrame_PromoteAnchoredInputs(tstate);
+                        }
                         PyValue_CLOSE(tmp);
                         tmp = class_st;
                         class_st = PyValue_NULL;
                         IR_PUBLISH_TEMP(window[1], class_st);
+                        if (_PyValue_MayDealloc(tmp)) {
+                            frame->phase_state = 0;
+                            _PyFrame_PromoteAnchoredInputs(tstate);
+                        }
                         PyValue_CLOSE(tmp);
                         tmp = global_super_st;
                         global_super_st = PyValue_NULL;
                         IR_PUBLISH_TEMP(window[0], global_super_st);
+                        if (_PyValue_MayDealloc(tmp)) {
+                            frame->phase_state = 0;
+                            _PyFrame_PromoteAnchoredInputs(tstate);
+                        }
                         PyValue_CLOSE(tmp);
                         window[0] = PyValue_NULL;
                         window[1] = PyValue_NULL;
@@ -17098,12 +17951,14 @@
                     }
                 }
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 PyValue super = super_call(global_super, class, self_st, oparg & 2);
                 if (opcode == INSTRUMENTED_LOAD_SUPER_ATTR) {
                     PyObject *arg = oparg & 2 ? class : &_PyInstrumentation_MISSING;
                     if (PyValue_IsNull(super)) {
                         frame->phase_state = 0;
+                        _PyFrame_PromoteAnchoredInputs(tstate);
                         frame->phase_state = 0;
                         _Py_call_instrumentation_exc2(
                             tstate, PY_MONITORING_EVENT_C_RAISE,
@@ -17112,6 +17967,7 @@
                     }
                     else {
                         frame->phase_state = 0;
+                        _PyFrame_PromoteAnchoredInputs(tstate);
                         frame->phase_state = 0;
                         int err = _Py_call_instrumentation_2args(
                             tstate, PY_MONITORING_EVENT_C_RETURN,
@@ -17119,6 +17975,7 @@
                             PyValue_FromObjectBorrow(arg));
                         if (err < 0) {
                             frame->phase_state = 0;
+                            _PyFrame_PromoteAnchoredInputs(tstate);
                             frame->phase_state = 0;
                             PyValue_CLEAR(super);
                         }
@@ -17127,14 +17984,26 @@
                 PyValue tmp = self_st;
                 self_st = PyValue_NULL;
                 IR_PUBLISH_TEMP(window[2], self_st);
+                if (_PyValue_MayDealloc(tmp)) {
+                    frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 PyValue_CLOSE(tmp);
                 tmp = class_st;
                 class_st = PyValue_NULL;
                 IR_PUBLISH_TEMP(window[1], class_st);
+                if (_PyValue_MayDealloc(tmp)) {
+                    frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 PyValue_CLOSE(tmp);
                 tmp = global_super_st;
                 global_super_st = PyValue_NULL;
                 IR_PUBLISH_TEMP(window[0], global_super_st);
+                if (_PyValue_MayDealloc(tmp)) {
+                    frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 PyValue_CLOSE(tmp);
                 window[0] = PyValue_NULL;
                 window[1] = PyValue_NULL;
@@ -17145,9 +18014,13 @@
                 }
                 PyObject *name = GETITEM(FRAME_CO_NAMES, oparg >> 2);
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 attr = _PyValue_GetAttr(super, name);
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(super)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 IR_PUBLISH_TEMP(window[0], attr);
                 PyValue_CLOSE(super);
@@ -17200,6 +18073,7 @@
             PyValue ir_observer_input_0 = held;
             held = PyValue_NULL;
             frame->phase_state = 0;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             {
                 PyValue ir_observer_deferred = PyValue_NULL;
                 _PyInstr *ir_observer_next = next_instr;
@@ -17245,10 +18119,14 @@
             {
                 value = IR_VIEW(IR_A(ir_word));
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 int err = _PyValue_IsTrue(value);
                 frame->phase_state = 0;
                 ir_own_A = IR_CONSUME_INPUT(IR_A(ir_word), value);
+                if (!IR_IS_LOCAL(IR_A(ir_word)) && _PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 PyValue_XCLOSE(ir_own_A);
                 if (err < 0) {
@@ -17265,6 +18143,7 @@
                 RECORD_BRANCH_TAKEN(((_PyFbHeader *)fb)->history, jump);
                 if (jump) {
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     {
                         PyValue ir_observer_deferred = PyValue_NULL;
                         _PyInstr *ir_observer_next = JUMP_TARGET ( oparg );
@@ -17288,6 +18167,7 @@
                 }
                 else {
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     {
                         PyValue ir_observer_deferred = PyValue_NULL;
                         _PyInstr *ir_observer_next = next_instr;
@@ -17334,6 +18214,7 @@
             if (jump) {
                 ir_own_A = IR_CONSUME_INPUT(IR_A(ir_word), value);
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 {
                     PyValue ir_observer_deferred = PyValue_NULL;
                     _PyInstr *ir_observer_next = JUMP_TARGET ( oparg );
@@ -17358,9 +18239,13 @@
             else {
                 frame->phase_state = 0;
                 ir_own_A = IR_CONSUME_INPUT(IR_A(ir_word), value);
+                if (!IR_IS_LOCAL(IR_A(ir_word)) && _PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 PyValue_XCLOSE(ir_own_A);
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 {
                     PyValue ir_observer_deferred = PyValue_NULL;
                     _PyInstr *ir_observer_next = next_instr;
@@ -17406,9 +18291,13 @@
             if (jump) {
                 frame->phase_state = 0;
                 ir_own_A = IR_CONSUME_INPUT(IR_A(ir_word), value);
+                if (!IR_IS_LOCAL(IR_A(ir_word)) && _PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 PyValue_XCLOSE(ir_own_A);
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 {
                     PyValue ir_observer_deferred = PyValue_NULL;
                     _PyInstr *ir_observer_next = JUMP_TARGET ( oparg );
@@ -17433,6 +18322,7 @@
             else {
                 ir_own_A = IR_CONSUME_INPUT(IR_A(ir_word), value);
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 {
                     PyValue ir_observer_deferred = PyValue_NULL;
                     _PyInstr *ir_observer_next = next_instr;
@@ -17478,10 +18368,14 @@
             {
                 value = IR_VIEW(IR_A(ir_word));
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 int err = _PyValue_IsTrue(value);
                 frame->phase_state = 0;
                 ir_own_A = IR_CONSUME_INPUT(IR_A(ir_word), value);
+                if (!IR_IS_LOCAL(IR_A(ir_word)) && _PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 PyValue_XCLOSE(ir_own_A);
                 if (err < 0) {
@@ -17498,6 +18392,7 @@
                 RECORD_BRANCH_TAKEN(((_PyFbHeader *)fb)->history, jump);
                 if (jump) {
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     {
                         PyValue ir_observer_deferred = PyValue_NULL;
                         _PyInstr *ir_observer_next = JUMP_TARGET ( oparg );
@@ -17521,6 +18416,7 @@
                 }
                 else {
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     {
                         PyValue ir_observer_deferred = PyValue_NULL;
                         _PyInstr *ir_observer_next = next_instr;
@@ -17570,6 +18466,7 @@
                     uintptr_t code_version = FT_ATOMIC_LOAD_UINTPTR_ACQUIRE(_PyFrame_GetCode(frame)->_co_instrumentation_version);
                     if (code_version != global_version) {
                         frame->phase_state = 0;
+                        _PyFrame_PromoteAnchoredInputs(tstate);
                         frame->phase_state = 0;
                         int err = _Py_Instrument(_PyFrame_GetCode(frame), tstate->interp);
                         if (err) {frame->phase_state = 0;
@@ -17585,6 +18482,7 @@
             {
                 if ((oparg & RESUME_OPARG_LOCATION_MASK) < RESUME_AFTER_YIELD_FROM) {
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     int err = check_periodics(tstate);
                     if (err != 0) {
@@ -17596,6 +18494,7 @@
             // _MONITOR_RESUME
             {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 int err = _Py_call_instrumentation(
                     tstate, oparg == 0 ? PY_MONITORING_EVENT_PY_START : PY_MONITORING_EVENT_PY_RESUME, frame, this_instr);
@@ -17633,12 +18532,16 @@
                 ir_own_A = IR_CONSUME_INPUT(IR_A(ir_word), val);
                 PyValue held = IR_TAKE(val, ir_own_A);
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 int err = _Py_call_instrumentation_arg(
                     tstate, PY_MONITORING_EVENT_PY_RETURN,
                     frame, this_instr, held);
                 if (err) {
                     frame->phase_state = 0;
+                    if (_PyValue_MayDealloc(held)) {
+                        _PyFrame_PromoteAnchoredInputs(tstate);
+                    }
                     frame->phase_state = 0;
                     PyValue_CLOSE(held);
                     frame->phase_state = 0;
@@ -17651,6 +18554,7 @@
                 retval = taken;
                 assert(frame->owner != FRAME_OWNED_BY_INTERPRETER);
                 PyValue temp = retval;
+                _PyFrame_RetireAnchoredSelf(tstate, frame);
                 frame->phase_state = 0;
                 DTRACE_FUNCTION_RETURN();
                 _Py_LeaveRecursiveCallPy(tstate);
@@ -17698,12 +18602,16 @@
                 ir_own_A = IR_CONSUME_INPUT(IR_A(ir_word), val);
                 PyValue held = IR_TAKE(val, ir_own_A);
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 int err = _Py_call_instrumentation_arg(
                     tstate, PY_MONITORING_EVENT_PY_RETURN,
                     frame, this_instr, held);
                 if (err) {
                     frame->phase_state = 0;
+                    if (_PyValue_MayDealloc(held)) {
+                        _PyFrame_PromoteAnchoredInputs(tstate);
+                    }
                     frame->phase_state = 0;
                     PyValue_CLOSE(held);
                     frame->phase_state = 0;
@@ -17716,6 +18624,7 @@
                 retval = taken;
                 assert(frame->owner != FRAME_OWNED_BY_INTERPRETER);
                 PyValue temp = retval;
+                _PyFrame_RetireAnchoredSelf(tstate, frame);
                 frame->phase_state = 0;
                 DTRACE_FUNCTION_RETURN();
                 _Py_LeaveRecursiveCallPy(tstate);
@@ -17760,6 +18669,7 @@
             {
                 val = IR_SLOT(IR_B(ir_word));
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 int err = _Py_call_instrumentation_arg(
                     tstate, PY_MONITORING_EVENT_PY_YIELD,
@@ -17791,6 +18701,7 @@
                 PyValue outgoing = retval;
                 _PyFrame_WriteHome(frame, &IR_SLOT(IR_B(ir_word)), PyValue_NULL);
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 assert(frame->owner == FRAME_OWNED_BY_GENERATOR);
                 frame->instr_ptr = next_instr;
                 PyGenObject *ir_yield_gen = _PyGen_GetGeneratorFromFrame(frame);
@@ -17838,6 +18749,7 @@
             {
                 val = window[0];
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 int err = _Py_call_instrumentation_arg(
                     tstate, PY_MONITORING_EVENT_PY_YIELD,
@@ -17879,6 +18791,7 @@
                 _PyInterpreterFrame *gen_frame = frame;
                 gen_frame->return_slot = (uint16_t)IR_A(ir_word);
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 _PyThreadState_UpdateLastProfiledFrame(tstate, gen_frame, gen_frame->previous);
                 frame = tstate->current_frame = frame->previous;
@@ -17890,6 +18803,7 @@
                     Py_ssize_t i = _PyFrame_InstrOffset(frame, frame->instr_ptr);
                     assert(i >= 0 && i <= INT_MAX);
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     int opcode = _PyIR_BaseOpcode(
                         _PyCode_InstrHandler(_PyFrame_GetCode(frame), (int)i));
@@ -17985,6 +18899,9 @@
                 value = r;
                 (void)value;
                 frame->phase_state = 0;
+                if (!IR_IS_LOCAL(IR_C(ir_word)) && _PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 IR_STORE_TEMP_DST(IR_A(ir_word), b);
                 PyValue_XCLOSE(ir_own_C);
@@ -17994,6 +18911,9 @@
                 value = l;
                 (void)value;
                 frame->phase_state = 0;
+                if (!IR_IS_LOCAL(IR_B(ir_word)) && _PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 IR_STORE_TEMP_DST(IR_A(ir_word), b);
                 PyValue_XCLOSE(ir_own_B);
@@ -18049,6 +18969,9 @@
                 value = r;
                 (void)value;
                 frame->phase_state = 0;
+                if (!IR_IS_LOCAL(IR_B(ir_word)) && _PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 PyValue_XCLOSE(ir_own_B);
             }
@@ -18057,6 +18980,9 @@
                 value = l;
                 (void)value;
                 frame->phase_state = 0;
+                if (!IR_IS_LOCAL(IR_A(ir_word)) && _PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 PyValue_XCLOSE(ir_own_A);
             }
@@ -18088,6 +19014,7 @@
             // _CHECK_PERIODIC
             {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 int err = check_periodics(tstate);
                 if (err != 0) {
@@ -18156,10 +19083,14 @@
             ir_own_B = IR_CONSUME_INPUT(IR_B(ir_word), cond);
             PyValue held = IR_TAKE(cond, ir_own_B);
             frame->phase_state = 0;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             frame->phase_state = 0;
             int truth = _PyValue_IsTrue(held);
             if (truth < 0) {
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(held)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 PyValue_CLOSE(held);
                 frame->phase_state = 0;
@@ -18172,6 +19103,9 @@
             }
             else {
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(held)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 PyValue_CLOSE(held);
                 res = PyValue_NULL;
@@ -18200,10 +19134,14 @@
             ir_own_B = IR_CONSUME_INPUT(IR_B(ir_word), cond);
             PyValue held = IR_TAKE(cond, ir_own_B);
             frame->phase_state = 0;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             frame->phase_state = 0;
             int truth = _PyValue_IsTrue(held);
             if (truth < 0) {
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(held)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 PyValue_CLOSE(held);
                 frame->phase_state = 0;
@@ -18216,6 +19154,9 @@
             }
             else {
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(held)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 PyValue_CLOSE(held);
                 res = PyValue_NULL;
@@ -18247,6 +19188,7 @@
             ir_own_B = IR_CONSUME_INPUT(IR_B(ir_word), v);
             PyValue item = IR_TAKE(v, ir_own_B);
             frame->phase_state = 0;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             frame->phase_state = 0;
             int err = _PyList_AppendTakeValue((PyListObject *)PyValue_AsKnownObjectBorrow(list), item);
             if (err < 0) {
@@ -18307,6 +19249,7 @@
                 PyObject *list = ir_obj_list_st;
                 PyObject *iterable = ir_obj_iterable_st;
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 PyObject *none_val = _PyList_Extend((PyListObject *)list, iterable);
                 if (none_val == NULL) {
@@ -18315,9 +19258,11 @@
                         (Py_TYPE(iterable)->tp_iter == NULL && !_PyValue_SequenceCheck(PyValue_FromObjectBorrow(iterable))))
                     {
                         frame->phase_state = 0;
+                        _PyFrame_PromoteAnchoredInputs(tstate);
                         frame->phase_state = 0;
                         _PyErr_Clear(tstate);
                         frame->phase_state = 0;
+                        _PyFrame_PromoteAnchoredInputs(tstate);
                         frame->phase_state = 0;
                         _PyErr_Format(tstate, PyExc_TypeError,
                                   "Value after * must be an iterable, not %.200s",
@@ -18333,6 +19278,9 @@
             {
                 value = i;
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 window[1 + (oparg-1)] = PyValue_NULL;
                 PyValue_XCLOSE(value);
@@ -18368,6 +19316,7 @@
                     PyObject *name = GETITEM(FRAME_CO_NAMES, oparg>>1);
                     next_instr = this_instr;
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     _Py_Specialize_LoadAttr(owner, next_instr, name);
                     DISPATCH_SAME_OPARG();
@@ -18386,6 +19335,7 @@
                 PyValue pending_self = PyValue_NULL;
                 if (method) {
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     _PyStatusValue found = _PyValue_GetMethod(receiver, name);
                     pending = found.value;
@@ -18395,11 +19345,13 @@
                 }
                 else {
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     pending = _PyValue_GetAttr(receiver, name);
                 }
                 if (PyValue_IsNull(pending)) {
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     value_operation_close3(receiver, PyValue_NULL, PyValue_NULL);
                     frame->phase_state = 0;
@@ -18928,7 +19880,11 @@
             _PyFb_LOAD_ATTR *fb = (_PyFb_LOAD_ATTR *)IR_FB(IR_C(ir_word));
             int oparg = (int)IR_D(ir_word);
             (void)oparg;
-            assert(!IR_IS_LOCAL(IR_A(ir_word)) && IR_A(ir_word) != IR_NO_DST);
+            if (IR_IS_LOCAL(IR_A(ir_word)) || IR_A(ir_word) == IR_NO_DST) {
+                UPDATE_MISS_STATS(LOAD_ATTR);
+                assert(_PyOpcode_Deopt[opcode] == (LOAD_ATTR));
+                JUMP_TO_PREDICTED(LOAD_ATTR);
+            }
             PyValueBorrow owner;
             PyValue attr;
             PyValue self;
@@ -18971,6 +19927,22 @@
                 assert(_PyType_HasFeature(
                                       Py_TYPE(PyValue_AsKnownObjectBorrow(_PyValueGuarded_Load(class_value))),
                                       Py_TPFLAGS_METHOD_DESCRIPTOR));
+                frame->phase_state = 0;
+                {
+                    _PyInterpreterFrame *ir_anchored_child = call_enter_anchored_self(
+                    tstate, frame, ir_word, next_instr, owner, _PyValueGuarded_Load(class_value));
+                    if (ir_anchored_child != NULL) {
+                        CALL_STAT_INC(inlined_py_calls);
+                        frame = ir_anchored_child;
+                        slots = _PyFrame_Slots(frame);
+                        tstate->py_recursion_remaining--;
+                        next_instr = frame->instr_ptr;
+                        IR_SKIP_RESUME();
+                        DTRACE_FUNCTION_ENTRY();
+                        LLTRACE_RESUME_FRAME();
+                        DISPATCH();
+                    }
+                }
                 attr = PyValue_DUP(_PyValueGuarded_Load(class_value));
                 ir_own_B = IR_CONSUME_INPUT(IR_B(ir_word), owner);
                 self = IR_TAKE(owner, ir_own_B);
@@ -19002,7 +19974,11 @@
             _PyFb_LOAD_ATTR *fb = (_PyFb_LOAD_ATTR *)IR_FB(IR_C(ir_word));
             int oparg = (int)IR_D(ir_word);
             (void)oparg;
-            assert(!IR_IS_LOCAL(IR_A(ir_word)) && IR_A(ir_word) != IR_NO_DST);
+            if (IR_IS_LOCAL(IR_A(ir_word)) || IR_A(ir_word) == IR_NO_DST) {
+                UPDATE_MISS_STATS(LOAD_ATTR);
+                assert(_PyOpcode_Deopt[opcode] == (LOAD_ATTR));
+                JUMP_TO_PREDICTED(LOAD_ATTR);
+            }
             PyValueBorrow owner;
             PyValue attr;
             PyValue self;
@@ -19035,6 +20011,22 @@
                 assert(_PyType_HasFeature(
                                       Py_TYPE(PyValue_AsKnownObjectBorrow(_PyValueGuarded_Load(class_value))),
                                       Py_TPFLAGS_METHOD_DESCRIPTOR));
+                frame->phase_state = 0;
+                {
+                    _PyInterpreterFrame *ir_anchored_child = call_enter_anchored_self(
+                    tstate, frame, ir_word, next_instr, owner, _PyValueGuarded_Load(class_value));
+                    if (ir_anchored_child != NULL) {
+                        CALL_STAT_INC(inlined_py_calls);
+                        frame = ir_anchored_child;
+                        slots = _PyFrame_Slots(frame);
+                        tstate->py_recursion_remaining--;
+                        next_instr = frame->instr_ptr;
+                        IR_SKIP_RESUME();
+                        DTRACE_FUNCTION_ENTRY();
+                        LLTRACE_RESUME_FRAME();
+                        DISPATCH();
+                    }
+                }
                 attr = PyValue_DUP(_PyValueGuarded_Load(class_value));
                 ir_own_B = IR_CONSUME_INPUT(IR_B(ir_word), owner);
                 self = IR_TAKE(owner, ir_own_B);
@@ -19066,7 +20058,11 @@
             _PyFb_LOAD_ATTR *fb = (_PyFb_LOAD_ATTR *)IR_FB(IR_C(ir_word));
             int oparg = (int)IR_D(ir_word);
             (void)oparg;
-            assert(!IR_IS_LOCAL(IR_A(ir_word)) && IR_A(ir_word) != IR_NO_DST);
+            if (IR_IS_LOCAL(IR_A(ir_word)) || IR_A(ir_word) == IR_NO_DST) {
+                UPDATE_MISS_STATS(LOAD_ATTR);
+                assert(_PyOpcode_Deopt[opcode] == (LOAD_ATTR));
+                JUMP_TO_PREDICTED(LOAD_ATTR);
+            }
             PyValueBorrow owner;
             PyValue attr;
             PyValue self;
@@ -19109,6 +20105,22 @@
                 assert(_PyType_HasFeature(
                                       Py_TYPE(PyValue_AsKnownObjectBorrow(_PyValueGuarded_Load(class_value))),
                                       Py_TPFLAGS_METHOD_DESCRIPTOR));
+                frame->phase_state = 0;
+                {
+                    _PyInterpreterFrame *ir_anchored_child = call_enter_anchored_self(
+                    tstate, frame, ir_word, next_instr, owner, _PyValueGuarded_Load(class_value));
+                    if (ir_anchored_child != NULL) {
+                        CALL_STAT_INC(inlined_py_calls);
+                        frame = ir_anchored_child;
+                        slots = _PyFrame_Slots(frame);
+                        tstate->py_recursion_remaining--;
+                        next_instr = frame->instr_ptr;
+                        IR_SKIP_RESUME();
+                        DTRACE_FUNCTION_ENTRY();
+                        LLTRACE_RESUME_FRAME();
+                        DISPATCH();
+                    }
+                }
                 attr = PyValue_DUP(_PyValueGuarded_Load(class_value));
                 ir_own_B = IR_CONSUME_INPUT(IR_B(ir_word), owner);
                 self = IR_TAKE(owner, ir_own_B);
@@ -20050,6 +21062,7 @@
             (void)ir_displaced;
             PyValue bc;
             frame->phase_state = 0;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             frame->phase_state = 0;
             _PyStatusValue found = _PyValue_GetOptionalItem(
                 PyValue_FromObjectBorrow(BUILTINS()),
@@ -20060,6 +21073,7 @@
             }
             if (found.status == 0) {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 _PyErr_SetString(tstate, PyExc_NameError,
                                  "__build_class__ not found");
@@ -20208,6 +21222,7 @@
             value = _PyCell_GetValue(cell);
             if (PyValue_IsNull(value)) {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 IR_STORE_TEMP_DST(IR_A(ir_word), value);
                 _PyEval_FormatExcUnbound(tstate, _PyFrame_GetCode(frame), oparg);
@@ -20328,6 +21343,7 @@
             PyValueBorrow value_s = PyValue_Borrow(GETLOCAL(oparg));
             if (PyValue_IsNull(value_s)) {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 _PyEval_FormatExcCheckArg(tstate, PyExc_UnboundLocalError,
                     UNBOUNDLOCAL_ERROR_MSG,
@@ -20389,10 +21405,14 @@
             assert(oparg >= 0 && oparg < _PyFrame_GetCode(frame)->co_nlocalsplus);
             name = _PyTuple_GET_OBJECT(_PyFrame_GetCode(frame)->co_localsplusnames, oparg);
             frame->phase_state = 0;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             frame->phase_state = 0;
             _PyStatusValue found = value_load_from_dict(tstate, class_dict, name);
             if (found.status < 0) {
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(held_class_dict)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 PyValue_CLOSE(held_class_dict);
                 frame->phase_state = 0;
@@ -20405,9 +21425,13 @@
                 selected = _PyCell_GetValue(cell);
                 if (PyValue_IsNull(selected)) {
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     _PyEval_FormatExcUnbound(tstate, _PyFrame_GetCode(frame), oparg);
                     frame->phase_state = 0;
+                    if (_PyValue_MayDealloc(held_class_dict)) {
+                        _PyFrame_PromoteAnchoredInputs(tstate);
+                    }
                     frame->phase_state = 0;
                     PyValue_CLOSE(held_class_dict);
                     frame->phase_state = 0;
@@ -20419,6 +21443,9 @@
                 selected = found.value;
             }
             frame->phase_state = 0;
+            if (_PyValue_MayDealloc(held_class_dict)) {
+                _PyFrame_PromoteAnchoredInputs(tstate);
+            }
             frame->phase_state = 0;
             PyValue_CLOSE(held_class_dict);
             value = selected;
@@ -20471,9 +21498,13 @@
             ir_own_B = IR_CONSUME_INPUT(IR_B(ir_word), mod_or_class_dict);
             PyValue held_namespace = IR_TAKE(mod_or_class_dict, ir_own_B);
             frame->phase_state = 0;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             frame->phase_state = 0;
             _PyStatusValue found = value_load_from_dict(tstate, namespace, name);
             frame->phase_state = 0;
+            if (_PyValue_MayDealloc(held_namespace)) {
+                _PyFrame_PromoteAnchoredInputs(tstate);
+            }
             frame->phase_state = 0;
             PyValue_CLOSE(held_namespace);
             if (found.status < 0) {
@@ -20482,6 +21513,7 @@
             }
             if (found.status == 0) {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 v = value_load_global(GLOBALS(), BUILTINS(), name);
                 if (PyValue_IsNull(v)) {
@@ -20525,6 +21557,7 @@
                     PyObject *name = GETITEM(FRAME_CO_NAMES, oparg>>1);
                     next_instr = this_instr;
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     _Py_Specialize_LoadGlobal(GLOBALS(), BUILTINS(), next_instr, name);
                     DISPATCH_SAME_OPARG();
@@ -20538,6 +21571,7 @@
                 res = &IR_SLOT(IR_A(ir_word));
                 PyObject *name = GETITEM(FRAME_CO_NAMES, oparg>>1);
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 _PyFrame_WriteHome(frame, &res[0], value_load_global(GLOBALS(), BUILTINS(), name));
                 frame->phase_state = 0;
@@ -20700,6 +21734,7 @@
             PyObject *l = LOCALS();
             if (l == NULL) {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 _PyErr_SetString(tstate, PyExc_SystemError,
                                  "no locals found");
@@ -20735,6 +21770,7 @@
             PyValue v;
             PyObject *name = GETITEM(FRAME_CO_NAMES, oparg);
             frame->phase_state = 0;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             frame->phase_state = 0;
             v = _PyEval_LoadName(tstate, frame, name);
             if (PyValue_IsNull(v)) {
@@ -20842,6 +21878,7 @@
                 method_and_self = &window[0];
                 PyObject *name = _Py_SpecialMethods[oparg].name;
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 int err = _PyObject_LookupSpecialMethod(frame, name, &method_and_self[0], &method_and_self[1]);
                 if (err <= 0) {
@@ -20852,6 +21889,7 @@
                             PROCESS_ERROR_AT(RAISE, 0, this_instr);
                         }
                         frame->phase_state = 0;
+                        _PyFrame_PromoteAnchoredInputs(tstate);
                         frame->phase_state = 0;
                         const char *errfmt = _PyEval_SpecialMethodCanSuggest(owner, oparg)
                         ? _Py_SpecialMethods[oparg].error_suggestion
@@ -20859,6 +21897,7 @@
                         assert(!_PyErr_Occurred(tstate));
                         assert(errfmt != NULL);
                         frame->phase_state = 0;
+                        _PyFrame_PromoteAnchoredInputs(tstate);
                         frame->phase_state = 0;
                         _PyErr_Format(tstate, PyExc_TypeError, errfmt, owner);
                     }frame->phase_state = 0;
@@ -20906,6 +21945,7 @@
                 if (ADAPTIVE_COUNTER_TRIGGERS(feedback)) {
                     next_instr = this_instr;
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     _Py_Specialize_LoadSuperAttr(global_super_st, class_st, next_instr, load_method);
                     DISPATCH_SAME_OPARG();
@@ -20944,6 +21984,7 @@
                 if (opcode == INSTRUMENTED_LOAD_SUPER_ATTR) {
                     PyObject *arg = oparg & 2 ? class : &_PyInstrumentation_MISSING;
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     int err = _Py_call_instrumentation_2args(
                         tstate, PY_MONITORING_EVENT_CALL,
@@ -20953,14 +21994,26 @@
                         PyValue tmp = self_st;
                         self_st = PyValue_NULL;
                         IR_PUBLISH_TEMP(window[2], self_st);
+                        if (_PyValue_MayDealloc(tmp)) {
+                            frame->phase_state = 0;
+                            _PyFrame_PromoteAnchoredInputs(tstate);
+                        }
                         PyValue_CLOSE(tmp);
                         tmp = class_st;
                         class_st = PyValue_NULL;
                         IR_PUBLISH_TEMP(window[1], class_st);
+                        if (_PyValue_MayDealloc(tmp)) {
+                            frame->phase_state = 0;
+                            _PyFrame_PromoteAnchoredInputs(tstate);
+                        }
                         PyValue_CLOSE(tmp);
                         tmp = global_super_st;
                         global_super_st = PyValue_NULL;
                         IR_PUBLISH_TEMP(window[0], global_super_st);
+                        if (_PyValue_MayDealloc(tmp)) {
+                            frame->phase_state = 0;
+                            _PyFrame_PromoteAnchoredInputs(tstate);
+                        }
                         PyValue_CLOSE(tmp);
                         window[0] = PyValue_NULL;
                         window[1] = PyValue_NULL;
@@ -20970,12 +22023,14 @@
                     }
                 }
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 PyValue super = super_call(global_super, class, self_st, oparg & 2);
                 if (opcode == INSTRUMENTED_LOAD_SUPER_ATTR) {
                     PyObject *arg = oparg & 2 ? class : &_PyInstrumentation_MISSING;
                     if (PyValue_IsNull(super)) {
                         frame->phase_state = 0;
+                        _PyFrame_PromoteAnchoredInputs(tstate);
                         frame->phase_state = 0;
                         _Py_call_instrumentation_exc2(
                             tstate, PY_MONITORING_EVENT_C_RAISE,
@@ -20984,6 +22039,7 @@
                     }
                     else {
                         frame->phase_state = 0;
+                        _PyFrame_PromoteAnchoredInputs(tstate);
                         frame->phase_state = 0;
                         int err = _Py_call_instrumentation_2args(
                             tstate, PY_MONITORING_EVENT_C_RETURN,
@@ -20991,6 +22047,7 @@
                             PyValue_FromObjectBorrow(arg));
                         if (err < 0) {
                             frame->phase_state = 0;
+                            _PyFrame_PromoteAnchoredInputs(tstate);
                             frame->phase_state = 0;
                             PyValue_CLEAR(super);
                         }
@@ -20999,14 +22056,26 @@
                 PyValue tmp = self_st;
                 self_st = PyValue_NULL;
                 IR_PUBLISH_TEMP(window[2], self_st);
+                if (_PyValue_MayDealloc(tmp)) {
+                    frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 PyValue_CLOSE(tmp);
                 tmp = class_st;
                 class_st = PyValue_NULL;
                 IR_PUBLISH_TEMP(window[1], class_st);
+                if (_PyValue_MayDealloc(tmp)) {
+                    frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 PyValue_CLOSE(tmp);
                 tmp = global_super_st;
                 global_super_st = PyValue_NULL;
                 IR_PUBLISH_TEMP(window[0], global_super_st);
+                if (_PyValue_MayDealloc(tmp)) {
+                    frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 PyValue_CLOSE(tmp);
                 window[0] = PyValue_NULL;
                 window[1] = PyValue_NULL;
@@ -21017,9 +22086,13 @@
                 }
                 PyObject *name = GETITEM(FRAME_CO_NAMES, oparg >> 2);
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 attr = _PyValue_GetAttr(super, name);
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(super)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 IR_PUBLISH_TEMP(window[0], attr);
                 PyValue_CLOSE(super);
@@ -21090,19 +22163,32 @@
             STAT_INC(LOAD_SUPER_ATTR, hit);
             PyObject *name = GETITEM(FRAME_CO_NAMES, oparg >> 2);
             frame->phase_state = 0;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             frame->phase_state = 0;
             _PyStatusValue found = _PySuper_LookupValue((PyTypeObject *)class, self_st, name, 0);
             PyValue tmp = self_st;
             self_st = PyValue_NULL;
             IR_PUBLISH_TEMP(window[2], self_st);
+            if (_PyValue_MayDealloc(tmp)) {
+                frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
+            }
             PyValue_CLOSE(tmp);
             tmp = class_st;
             class_st = PyValue_NULL;
             IR_PUBLISH_TEMP(window[1], class_st);
+            if (_PyValue_MayDealloc(tmp)) {
+                frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
+            }
             PyValue_CLOSE(tmp);
             tmp = global_super_st;
             global_super_st = PyValue_NULL;
             IR_PUBLISH_TEMP(window[0], global_super_st);
+            if (_PyValue_MayDealloc(tmp)) {
+                frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
+            }
             PyValue_CLOSE(tmp);
             window[0] = PyValue_NULL;
             window[1] = PyValue_NULL;
@@ -21182,6 +22268,7 @@
                 PyObject *name = GETITEM(FRAME_CO_NAMES, oparg >> 2);
                 PyTypeObject *cls = (PyTypeObject *)class;
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 _PyStatusValue found = _PySuper_LookupValue(cls, self_st, name,
                     PyValue_TYPE(self_st)->tp_getattro == PyObject_GenericGetAttr);
@@ -21193,6 +22280,9 @@
                     self_or_null = self_st;
                 } else {
                     frame->phase_state = 0;
+                    if (_PyValue_MayDealloc(self_st)) {
+                        _PyFrame_PromoteAnchoredInputs(tstate);
+                    }
                     frame->phase_state = 0;
                     window[2] = PyValue_NULL;
                     PyValue_CLOSE(self_st);
@@ -21202,10 +22292,18 @@
                 PyValue tmp = global_super_st;
                 global_super_st = self_or_null;
                 IR_PUBLISH_TEMP(window[0], global_super_st);
+                if (_PyValue_MayDealloc(tmp)) {
+                    frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 _PyValue_CLOSE_POINTER(tmp);
                 tmp = class_st;
                 class_st = PyValue_NULL;
                 IR_PUBLISH_TEMP(window[1], class_st);
+                if (_PyValue_MayDealloc(tmp)) {
+                    frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 _PyValue_CLOSE_POINTER(tmp);
                 window[0] = PyValue_NULL;
                 window[1] = PyValue_NULL;
@@ -21236,6 +22334,7 @@
             int oparg = (int)IR_A(ir_word);
             (void)oparg;
             frame->phase_state = 0;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             frame->phase_state = 0;
             PyObject *cell = PyCell_NewValue(GETLOCAL(oparg));
             if (cell == NULL) {frame->phase_state = 0;
@@ -21245,6 +22344,9 @@
             PyValue tmp = GETLOCAL(oparg);
             GETLOCAL(oparg) = PyValue_FromObjectSteal(cell);
             frame->phase_state = 0;
+            if (_PyValue_MayDealloc(tmp)) {
+                _PyFrame_PromoteAnchoredInputs(tstate);
+            }
             frame->phase_state = 0;
             PyValue_XCLOSE(tmp);
             DISPATCH();
@@ -21287,6 +22389,7 @@
                 }
                 PyObject *codeobj = ir_obj_codeobj_st;
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 PyFunctionObject *func_obj = (PyFunctionObject *)
                 PyFunction_New(codeobj, GLOBALS());
@@ -21305,6 +22408,9 @@
                 value = co;
                 (void)value;
                 frame->phase_state = 0;
+                if (!IR_IS_LOCAL(IR_B(ir_word)) && _PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 IR_STORE_TEMP_DST(IR_A(ir_word), func);
                 PyValue_XCLOSE(ir_own_B);
@@ -21351,6 +22457,7 @@
             ir_own_C = IR_CONSUME_INPUT(IR_C(ir_word), value);
             PyValue stored_value = IR_TAKE(value, ir_own_C);
             frame->phase_state = 0;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             frame->phase_state = 0;
             int err = _PyDict_SetValue_Take2(
                 (PyDictObject *)dict, stored_key, stored_value);
@@ -21418,6 +22525,7 @@
                 }
                 assert(PyTuple_CheckExact(ir_obj_names));
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 PyObject *attrs_o = _PyEval_MatchClass(tstate,
                     subject,
@@ -21442,6 +22550,9 @@
             {
                 value = n;
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 IR_PUBLISH_TEMP(window[0], attrs);
                 IR_PUBLISH_TEMP(window[1], s);
@@ -21452,6 +22563,9 @@
             {
                 value = tp;
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 window[2] = PyValue_NULL;
                 PyValue_XCLOSE(value);
@@ -21460,6 +22574,9 @@
             {
                 value = s;
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 window[1] = PyValue_NULL;
                 PyValue_XCLOSE(value);
@@ -21519,6 +22636,7 @@
                 ir_obj_keys = PyValue_AsKnownObjectBorrow(keys);
             }
             frame->phase_state = 0;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             frame->phase_state = 0;
             PyObject *values_or_none_o = _PyEval_MatchKeys(tstate,
                 ir_obj_subject, ir_obj_keys);
@@ -21606,9 +22724,13 @@
             INSTRUCTION_STATS(MATERIALIZE_KWARGS);
             int oparg = (int)IR_A(ir_word);
             (void)oparg;
-            assert(frame->pending_kwargs == IR_NO_DST ||
-                   frame->pending_kwargs == oparg);
             frame->phase_state = 0;
+            _PyFrame_PromoteAnchoredInputs(tstate);
+            frame->phase_state = 0;
+            assert(_PyFrame_EmptyKwargsSlot(frame) == IR_NO_DST ||
+                   _PyFrame_EmptyKwargsSlot(frame) == oparg);
+            frame->phase_state = 0;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             frame->phase_state = 0;
             int err = _PyFrame_MaterializeKwargs(frame);
             if (err < 0) {
@@ -21662,6 +22784,7 @@
             _PyErr_StackItem *exc_info = tstate->exc_info;
             frame->phase_state = 0;
             ir_own_A = IR_CONSUME_INPUT(IR_A(ir_word), exc_value);
+            _PyFrame_PromoteAnchoredInputs(tstate);
             frame->phase_state = 0;
             Py_XSETREF(exc_info->exc_value,
                        PyValue_IsNone(exc_value)
@@ -21691,6 +22814,9 @@
             ir_own_B = IR_CONSUME_INPUT(IR_B(ir_word), index_or_null);
             frame->phase_state = 0;
             ir_own_A = IR_CONSUME_INPUT(IR_A(ir_word), iter);
+            if (!IR_IS_LOCAL(IR_A(ir_word)) && _PyValue_MayDealloc(iter)) {
+                _PyFrame_PromoteAnchoredInputs(tstate);
+            }
             frame->phase_state = 0;
             PyValue_XCLOSE(ir_own_A);
             DISPATCH();
@@ -21722,6 +22848,7 @@
                 if (ADAPTIVE_COUNTER_TRIGGERS(feedback)) {
                     next_instr = this_instr;
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     _Py_Specialize_PopJumpIf(value, next_instr);
                     DISPATCH_SAME_OPARG();
@@ -21733,10 +22860,14 @@
             // _TO_BOOL
             {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 int err = _PyValue_IsTrue(value);
                 frame->phase_state = 0;
                 ir_own_A = IR_CONSUME_INPUT(IR_A(ir_word), value);
+                if (!IR_IS_LOCAL(IR_A(ir_word)) && _PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 PyValue_XCLOSE(ir_own_A);
                 if (err < 0) {
@@ -21808,6 +22939,9 @@
                 value = v;
                 (void)value;
                 frame->phase_state = 0;
+                if (!IR_IS_LOCAL(IR_A(ir_word)) && _PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 _PyValue_XCLOSE_POINTER(ir_own_A);
             }
@@ -21979,6 +23113,9 @@
                 value = v;
                 (void)value;
                 frame->phase_state = 0;
+                if (!IR_IS_LOCAL(IR_A(ir_word)) && _PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 _PyValue_XCLOSE_POINTER(ir_own_A);
             }
@@ -22128,6 +23265,10 @@
                 else {
                     b = PyValue_False;
                     ir_own_A = IR_CONSUME_INPUT(IR_A(ir_word), value);
+                    if (_PyValue_MayDealloc(ir_own_A)) {
+                        frame->phase_state = 0;
+                        _PyFrame_PromoteAnchoredInputs(tstate);
+                    }
                     PyValue_XCLOSE(ir_own_A);
                 }
             }
@@ -22172,6 +23313,10 @@
                 else {
                     b = PyValue_False;
                     ir_own_A = IR_CONSUME_INPUT(IR_A(ir_word), value);
+                    if (_PyValue_MayDealloc(ir_own_A)) {
+                        frame->phase_state = 0;
+                        _PyFrame_PromoteAnchoredInputs(tstate);
+                    }
                     PyValue_XCLOSE(ir_own_A);
                 }
             }
@@ -22214,6 +23359,7 @@
                 if (ADAPTIVE_COUNTER_TRIGGERS(feedback)) {
                     next_instr = this_instr;
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     _Py_Specialize_PopJumpIf(value, next_instr);
                     DISPATCH_SAME_OPARG();
@@ -22225,10 +23371,14 @@
             // _TO_BOOL
             {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 int err = _PyValue_IsTrue(value);
                 frame->phase_state = 0;
                 ir_own_A = IR_CONSUME_INPUT(IR_A(ir_word), value);
+                if (!IR_IS_LOCAL(IR_A(ir_word)) && _PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 PyValue_XCLOSE(ir_own_A);
                 if (err < 0) {
@@ -22300,6 +23450,9 @@
                 value = v;
                 (void)value;
                 frame->phase_state = 0;
+                if (!IR_IS_LOCAL(IR_A(ir_word)) && _PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 _PyValue_XCLOSE_POINTER(ir_own_A);
             }
@@ -22471,6 +23624,9 @@
                 value = v;
                 (void)value;
                 frame->phase_state = 0;
+                if (!IR_IS_LOCAL(IR_A(ir_word)) && _PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 _PyValue_XCLOSE_POINTER(ir_own_A);
             }
@@ -22608,6 +23764,9 @@
             value = IR_VIEW(IR_A(ir_word));
             frame->phase_state = 0;
             ir_own_A = IR_CONSUME_INPUT(IR_A(ir_word), value);
+            if (!IR_IS_LOCAL(IR_A(ir_word)) && _PyValue_MayDealloc(value)) {
+                _PyFrame_PromoteAnchoredInputs(tstate);
+            }
             frame->phase_state = 0;
             PyValue_XCLOSE(ir_own_A);
             DISPATCH();
@@ -22699,24 +23858,32 @@
                 PROCESS_ERROR_AT(RAISE, 0, this_instr);
             }
             frame->phase_state = 0;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             frame->phase_state = 0;
             Py_XINCREF(exc);
             frame->phase_state = 0;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             frame->phase_state = 0;
             Py_XINCREF(cause);
             PyValue tmp;
             for (int _i = oparg; --_i >= 0;) {
                 tmp = args[_i];
                 args[_i] = PyValue_NULL;
+                if (_PyValue_MayDealloc(tmp)) {
+                    frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 PyValue_CLOSE(tmp);
             }
             IR_CLEAR_SLOTS(&window[0], oparg);
             frame->phase_state = 0;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             frame->phase_state = 0;
             int err = do_raise(tstate, exc, cause);
             if (err) {
                 assert(oparg == 0);
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 monitor_reraise(tstate, frame, this_instr);
                 frame->phase_state = 0;
@@ -22765,10 +23932,12 @@
             }
             assert(exc && PyExceptionInstance_Check(exc));
             frame->phase_state = 0;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             frame->phase_state = 0;
             window[oparg] = PyValue_NULL;
             _PyErr_SetRaisedException(tstate, exc);
             frame->phase_state = 0;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             frame->phase_state = 0;
             monitor_reraise(tstate, frame, this_instr);
             frame->phase_state = 0;
@@ -22815,6 +23984,7 @@
                     uintptr_t code_version = FT_ATOMIC_LOAD_UINTPTR_ACQUIRE(_PyFrame_GetCode(frame)->_co_instrumentation_version);
                     if (code_version != global_version) {
                         frame->phase_state = 0;
+                        _PyFrame_PromoteAnchoredInputs(tstate);
                         frame->phase_state = 0;
                         int err = _Py_Instrument(_PyFrame_GetCode(frame), tstate->interp);
                         if (err) {frame->phase_state = 0;
@@ -22830,6 +24000,7 @@
             {
                 if ((oparg & RESUME_OPARG_LOCATION_MASK) < RESUME_AFTER_YIELD_FROM) {
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     int err = check_periodics(tstate);
                     if (err != 0) {
@@ -22856,6 +24027,7 @@
             PyValue res;
             PyFunctionObject *func = _PyFrame_GetFunction(frame);
             frame->phase_state = 0;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             frame->phase_state = 0;
             PyGenObject *gen = (PyGenObject *)_Py_MakeCoro(
                 func, _PyFrame_GetCode(frame));
@@ -22873,9 +24045,11 @@
             _Py_LeaveRecursiveCallPy(tstate);
             _PyInterpreterFrame *prev = frame->previous;
             frame->phase_state = 0;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             frame->phase_state = 0;
             _PyThreadState_UpdateLastProfiledFrame(tstate, frame, prev);
             frame->phase_state = 0;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             frame->phase_state = 0;
             _PyThreadState_PopFrame(tstate, frame);
             frame = tstate->current_frame = prev;
@@ -22913,6 +24087,7 @@
                 retval = taken;
                 assert(frame->owner != FRAME_OWNED_BY_INTERPRETER);
                 PyValue temp = retval;
+                _PyFrame_RetireAnchoredSelf(tstate, frame);
                 frame->phase_state = 0;
                 DTRACE_FUNCTION_RETURN();
                 _Py_LeaveRecursiveCallPy(tstate);
@@ -22965,6 +24140,7 @@
                 retval = taken;
                 assert(frame->owner != FRAME_OWNED_BY_INTERPRETER);
                 PyValue temp = retval;
+                _PyFrame_RetireAnchoredSelf(tstate, frame);
                 frame->phase_state = 0;
                 DTRACE_FUNCTION_RETURN();
                 _Py_LeaveRecursiveCallPy(tstate);
@@ -23021,6 +24197,7 @@
                 if (ADAPTIVE_COUNTER_TRIGGERS(feedback)) {
                     next_instr = this_instr;
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     _Py_Specialize_Send(receiver, next_instr);
                     DISPATCH_SAME_OPARG();
@@ -23053,6 +24230,7 @@
                 {
                     PyGenObject *gen = (PyGenObject *)receiver_o;
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     {
                         _PyInterpreterFrame *ir_resumed_frame = &gen->gi_iframe;
                         PyValue ir_resume_input = PyValue_None;
@@ -23081,6 +24259,7 @@
                 }
                 if (!PyValue_IsNull(null_or_index) && PyValue_IsNone(v)) {
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     _PyStatusValue next = _PyForIter_VirtualIteratorNext(tstate, frame, receiver, &window[1]);
                     null_or_index = window[1];
@@ -23094,6 +24273,7 @@
                         }
                         PyValue completed = PyValue_IsNull(item) ? PyValue_None : item;
                         frame->phase_state = 0;
+                        _PyFrame_PromoteAnchoredInputs(tstate);
                         {
                             _PyIRStepResult ir_step_result = _PyEval_CompleteSend(tstate, frame, this_instr, IR_B(ir_word), IR_A(ir_word), next_instr + oparg, completed);
                             next_instr = ir_step_result.next;
@@ -23105,6 +24285,7 @@
                 }
                 else {
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     _PyStatusValue sent = _PyValue_Send(receiver_o, v);
                     if (sent.status == PYGEN_ERROR) {frame->phase_state = 0;
@@ -23114,6 +24295,7 @@
                     if (sent.status == PYGEN_RETURN) {
                         PyValue completed = sent.value;
                         frame->phase_state = 0;
+                        _PyFrame_PromoteAnchoredInputs(tstate);
                         {
                             _PyIRStepResult ir_step_result = _PyEval_CompleteSend(tstate, frame, this_instr, IR_B(ir_word), IR_A(ir_word), next_instr + oparg, completed);
                             next_instr = ir_step_result.next;
@@ -23122,6 +24304,9 @@
                         }
                     }
                     frame->phase_state = 0;
+                    if (_PyValue_MayDealloc(v)) {
+                        _PyFrame_PromoteAnchoredInputs(tstate);
+                    }
                     frame->phase_state = 0;
                     window[2] = PyValue_NULL;
                     PyValue_CLOSE(v);
@@ -23175,6 +24360,7 @@
                 PyObject *iter_o = PyValue_AsKnownObjectBorrow(iter);
                 assert(PyAsyncGenASend_CheckExact(iter_o));
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 _PyStatusValue sent = _PyValue_Send(iter_o, v);
                 PySendResult what = (PySendResult)sent.status;
@@ -23185,6 +24371,7 @@
                 if (what == PYGEN_RETURN) {
                     PyValue completed = sent.value;
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     {
                         _PyIRStepResult ir_step_result = _PyEval_CompleteSend(tstate, frame, this_instr, IR_B(ir_word), IR_A(ir_word), next_instr + oparg, completed);
                         next_instr = ir_step_result.next;
@@ -23193,6 +24380,9 @@
                     }
                 }
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(v)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 window[2] = PyValue_NULL;
                 PyValue_CLOSE(v);
@@ -23255,6 +24445,7 @@
                 }
                 STAT_INC(SEND, hit);
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 {
                     _PyInterpreterFrame *ir_resumed_frame = &gen->gi_iframe;
                     PyValue ir_resume_input = PyValue_None;
@@ -23343,6 +24534,7 @@
                 PyObject *iter_o = ir_obj_iter;
                 Py_ssize_t index = PyValue_UntagIndex(null_or_index);
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 _PyValueIndexPair next_index = Py_TYPE(iter_o)->_tp_iteritem(iter_o, index);
                 index = next_index.index;
@@ -23353,6 +24545,7 @@
                     }
                     PyValue completed = PyValue_None;
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     {
                         _PyIRStepResult ir_step_result = _PyEval_CompleteSend(tstate, frame, this_instr, IR_B(ir_word), IR_A(ir_word), next_instr + oparg, completed);
                         next_instr = ir_step_result.next;
@@ -23380,6 +24573,7 @@
             INSTRUCTION_STATS(SETUP_ANNOTATIONS);
             if (LOCALS() == NULL) {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 _PyErr_Format(tstate, PyExc_SystemError,
                               "no locals found when setting up annotations");
@@ -23387,6 +24581,7 @@
                 PROCESS_ERROR_AT(RAISE, 0, this_instr);
             }
             frame->phase_state = 0;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             frame->phase_state = 0;
             _PyStatusValue found = _PyValue_GetOptionalItem(
                 PyValue_FromObjectBorrow(LOCALS()),
@@ -23399,6 +24594,7 @@
             if (found.status == 0) {
                 PyObject *ann_dict;
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 ann_dict = PyDict_New();
                 if (ann_dict == NULL) {
@@ -23406,11 +24602,13 @@
                     PROCESS_ERROR_AT(RAISE, 0, this_instr);
                 }
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 err = _PyValue_SetItem(PyValue_FromObjectBorrow(LOCALS()),
                                        PyValue_FromObjectBorrow(&_Py_ID(__annotations__)),
                                        PyValue_FromObjectBorrow(ann_dict));
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 Py_DECREF(ann_dict);
                 if (err) {
@@ -23420,6 +24618,9 @@
             }
             else {
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(found)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 PyValue_CLOSE(found.value);
             }
@@ -23449,6 +24650,7 @@
             ir_own_B = IR_CONSUME_INPUT(IR_B(ir_word), v);
             PyValue item = IR_TAKE(v, ir_own_B);
             frame->phase_state = 0;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             frame->phase_state = 0;
             int err = _PySet_AddValueTakeRef((PySetObject *)PyValue_AsKnownObjectBorrow(set), item);
             if (err) {
@@ -23569,6 +24771,7 @@
                     ir_obj_iterable = PyValue_AsKnownObjectBorrow(iterable);
                 }
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 int err = _PySet_Update(ir_obj_set,
                                     ir_obj_iterable);
@@ -23582,6 +24785,9 @@
             {
                 value = i;
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 window[1 + (oparg-1)] = PyValue_NULL;
                 PyValue_XCLOSE(value);
@@ -23619,6 +24825,7 @@
                         PyObject *name = GETITEM(FRAME_CO_NAMES, oparg);
                         next_instr = this_instr;
                         frame->phase_state = 0;
+                        _PyFrame_PromoteAnchoredInputs(tstate);
                         frame->phase_state = 0;
                         _Py_Specialize_StoreAttr(owner, next_instr, name);
                         DISPATCH_SAME_OPARG();
@@ -23636,9 +24843,11 @@
                 ir_own_A = IR_CONSUME_INPUT(IR_A(ir_word), owner);
                 PyValue receiver = IR_TAKE(owner, ir_own_A);
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 int err = _PyValue_SetAttr(receiver, name, held_value);
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 value_operation_close3(receiver, held_value, PyValue_NULL);
                 frame->phase_state = 0;
@@ -24104,6 +25313,7 @@
                     PyValue receiver = IR_TAKE(owner, ir_own_A);
                     UNLOCK_OBJECT(dict);
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     int err = PyDict_SetValue((PyObject *)dict,
                         PyValue_FromObjectBorrow(name), release_value);
@@ -24115,11 +25325,13 @@
                             receiver = ir_rest.second;
                         }
                         frame->phase_state = 0;
+                        _PyFrame_PromoteAnchoredInputs(tstate);
                         frame->phase_state = 0;
                         value_operation_close3(watched_dict, release_value, receiver);
                     }
                     else {
                         frame->phase_state = 0;
+                        _PyFrame_PromoteAnchoredInputs(tstate);
                         frame->phase_state = 0;
                         value_operation_close3(release_value, watched_dict, receiver);
                     }
@@ -24186,6 +25398,7 @@
             PyValue owned = v;
             _PyFrame_WriteHome(frame, &IR_SLOT(IR_A(ir_word)), PyValue_NULL);
             frame->phase_state = 0;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             frame->phase_state = 0;
             _PyCell_SetValue(cell, owned);
             DISPATCH();
@@ -24218,6 +25431,9 @@
             {
                 value = trash;
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 PyValue_XCLOSE(value);
             }
@@ -24245,11 +25461,13 @@
             if (PyValue_IsNull(v)) {
                 ir_own_A = IR_CONSUME_INPUT(IR_A(ir_word), v);
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 err = PyDict_PopValue(GLOBALS(), PyValue_FromObjectBorrow(name), NULL);
                 if (err == 0) {
                     err = -1;
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     _PyEval_FormatExcCheckArg(tstate, PyExc_NameError,
                         NAME_ERROR_MSG, name);
@@ -24257,10 +25475,14 @@
             }
             else {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 err = PyDict_SetValue(GLOBALS(), PyValue_FromObjectBorrow(name), v);
                 frame->phase_state = 0;
                 ir_own_A = IR_CONSUME_INPUT(IR_A(ir_word), v);
+                if (!IR_IS_LOCAL(IR_A(ir_word)) && _PyValue_MayDealloc(v)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 PyValue_XCLOSE(ir_own_A);
             }
@@ -24290,10 +25512,14 @@
             PyObject *name = GETITEM(FRAME_CO_NAMES, oparg);
             PyObject *ns = LOCALS();
             frame->phase_state = 0;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             frame->phase_state = 0;
             int error = _PyEval_StoreName(tstate, v, name, ns);
             frame->phase_state = 0;
             ir_own_A = IR_CONSUME_INPUT(IR_A(ir_word), v);
+            if (!IR_IS_LOCAL(IR_A(ir_word)) && _PyValue_MayDealloc(v)) {
+                _PyFrame_PromoteAnchoredInputs(tstate);
+            }
             frame->phase_state = 0;
             PyValue_XCLOSE(ir_own_A);
             if (error) {
@@ -24338,15 +25564,32 @@
                 container = IR_VIEW(IR_A(ir_word));
                 v = IR_VIEW(IR_D(ir_word));
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 int err = _PyEval_StoreSlice(v, container, start, stop);
                 ir_own_C = IR_CONSUME_INPUT(IR_C(ir_word), stop);
+                if (_PyValue_MayDealloc(ir_own_C)) {
+                    frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 PyValue_XCLOSE(ir_own_C);
                 ir_own_B = IR_CONSUME_INPUT(IR_B(ir_word), start);
+                if (_PyValue_MayDealloc(ir_own_B)) {
+                    frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 PyValue_XCLOSE(ir_own_B);
                 ir_own_A = IR_CONSUME_INPUT(IR_A(ir_word), container);
+                if (_PyValue_MayDealloc(ir_own_A)) {
+                    frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 PyValue_XCLOSE(ir_own_A);
                 ir_own_D = IR_CONSUME_INPUT(IR_D(ir_word), v);
+                if (_PyValue_MayDealloc(ir_own_D)) {
+                    frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 PyValue_XCLOSE(ir_own_D);
                 if (err) {
                     frame->phase_state = 0;
@@ -24385,6 +25628,7 @@
                 if (ADAPTIVE_COUNTER_TRIGGERS(feedback)) {
                     next_instr = this_instr;
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     _Py_Specialize_StoreSubscr(container, sub, next_instr);
                     DISPATCH_SAME_OPARG();
@@ -24403,9 +25647,11 @@
                 ir_own_B = IR_CONSUME_INPUT(IR_B(ir_word), sub);
                 PyValue held_sub = IR_TAKE(sub, ir_own_B);
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 int err = _PyValue_SetItem(held_container, held_sub, held_value);
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 value_operation_close3(held_sub, held_container, held_value);
                 frame->phase_state = 0;
@@ -24482,9 +25728,11 @@
                 ir_own_A = IR_CONSUME_INPUT(IR_A(ir_word), dict_st);
                 PyValue retained_dict = IR_TAKE(dict_st, ir_own_A);
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 int err = _PyDict_SetValue_Take2((PyDictObject *)dict, key, stored);
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 value_operation_close3(retained_dict, PyValue_NULL, PyValue_NULL);
                 frame->phase_state = 0;
@@ -24589,6 +25837,9 @@
                 ls = list_st;
                 ss = sub_st;
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(old_value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 PyValue_CLOSE(old_value);
             }
@@ -24597,6 +25848,9 @@
                 value = ss;
                 (void)value;
                 frame->phase_state = 0;
+                if (!IR_IS_LOCAL(IR_B(ir_word)) && _PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 PyValue_XCLOSE(ir_own_B);
             }
@@ -24605,6 +25859,9 @@
                 value = ls;
                 (void)value;
                 frame->phase_state = 0;
+                if (!IR_IS_LOCAL(IR_A(ir_word)) && _PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 _PyValue_XCLOSE_POINTER(ir_own_A);
             }
@@ -24658,6 +25915,7 @@
                 if (ADAPTIVE_COUNTER_TRIGGERS(feedback)) {
                     next_instr = this_instr;
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     _Py_Specialize_ToBool(value, next_instr);
                     DISPATCH_SAME_OPARG();
@@ -24669,9 +25927,13 @@
             // _TO_BOOL
             {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 int err = _PyValue_IsTrue(value);
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 _PyFrame_WriteHome(frame, &IR_SLOT(IR_B(ir_word)), PyValue_NULL);
                 PyValue_CLOSE(value);
@@ -24728,6 +25990,9 @@
             {
                 value = v;
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 IR_STORE_CANONICAL_TEMP(IR_SLOT(IR_A(ir_word)), res);
                 _PyValue_XCLOSE_POINTER(value);
@@ -24845,6 +26110,9 @@
             {
                 value = v;
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 IR_STORE_TEMP(IR_SLOT(IR_A(ir_word)), res);
                 _PyValue_XCLOSE_POINTER(value);
@@ -24944,6 +26212,7 @@
             {
                 value = IR_VIEW(IR_B(ir_word));
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 res = _PyValue_Invert(value);
                 if (PyValue_IsNull(res)) {frame->phase_state = 0;
@@ -24958,6 +26227,9 @@
                 value = v;
                 (void)value;
                 frame->phase_state = 0;
+                if (!IR_IS_LOCAL(IR_B(ir_word)) && _PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 IR_STORE_TEMP_DST(IR_A(ir_word), res);
                 PyValue_XCLOSE(ir_own_B);
@@ -25001,6 +26273,7 @@
                 }
                 else {
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     res = _PyValue_Negative(value);
                 }
@@ -25016,6 +26289,9 @@
                 value = v;
                 (void)value;
                 frame->phase_state = 0;
+                if (!IR_IS_LOCAL(IR_B(ir_word)) && _PyValue_MayDealloc(value)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 IR_STORE_TEMP_DST(IR_A(ir_word), res);
                 PyValue_XCLOSE(ir_own_B);
@@ -25049,10 +26325,14 @@
             (void)ir_own_B;
             value = IR_VIEW(IR_B(ir_word));
             frame->phase_state = 0;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             frame->phase_state = 0;
             int truth = _PyValue_IsTrue(value);
             frame->phase_state = 0;
             ir_own_B = IR_CONSUME_INPUT(IR_B(ir_word), value);
+            if (!IR_IS_LOCAL(IR_B(ir_word)) && _PyValue_MayDealloc(value)) {
+                _PyFrame_PromoteAnchoredInputs(tstate);
+            }
             frame->phase_state = 0;
             PyValue_XCLOSE(ir_own_B);
             if (truth < 0) {
@@ -25105,6 +26385,7 @@
             }
             PyObject *seq_o = (PyValue_IsInline(seq) ? Py_NewRef(ir_obj_seq) : PyValue_AsKnownObjectSteal(seq));
             frame->phase_state = 0;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             frame->phase_state = 0;
             window[0] = PyValue_NULL;
             int res = _PyEval_UnpackIterableValue(tstate, seq_o, oparg & 0xFF, oparg >> 8, top);
@@ -25152,6 +26433,7 @@
                 if (ADAPTIVE_COUNTER_TRIGGERS(feedback)) {
                     next_instr = this_instr;
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     _Py_Specialize_UnpackSequence(seq, next_instr, oparg);
                     DISPATCH_SAME_OPARG();
@@ -25177,6 +26459,7 @@
                 }
                 PyObject *seq_o = (PyValue_IsInline(seq) ? Py_NewRef(ir_obj_seq) : PyValue_AsKnownObjectSteal(seq));
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 window[0] = PyValue_NULL;
                 int res = _PyEval_UnpackIterableValue(tstate, seq_o, oparg, -1, top);
@@ -25255,6 +26538,10 @@
                 }
                 UNLOCK_OBJECT(seq_o);
                 IR_CLEAR_SLOTS(&window[oparg], 1 - oparg);
+                if (_PyValue_MayDealloc(seq)) {
+                    frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 _PyValue_CLOSE_POINTER(seq);
             }
             if (IR_IS_LOCAL(IR_D(ir_word))) {
@@ -25318,6 +26605,10 @@
                     _PyFrame_WriteHome(frame, &values[i], PyValue_XDUP(items[oparg - 1 - i]));
                 }
                 IR_CLEAR_SLOTS(&window[oparg], 1 - oparg);
+                if (_PyValue_MayDealloc(seq)) {
+                    frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 _PyValue_CLOSE_POINTER(seq);
             }
             if (IR_IS_LOCAL(IR_D(ir_word))) {
@@ -25380,6 +26671,9 @@
                 val0 = PyValue_XDUP(PyTuple_GET_VALUE(seq_o, 0));
                 val1 = PyValue_XDUP(PyTuple_GET_VALUE(seq_o, 1));
                 frame->phase_state = 0;
+                if (_PyValue_MayDealloc(seq)) {
+                    _PyFrame_PromoteAnchoredInputs(tstate);
+                }
                 frame->phase_state = 0;
                 IR_PUBLISH_TEMP(window[0], val1);
                 IR_PUBLISH_TEMP(window[1], val0);
@@ -25470,11 +26764,13 @@
             assert(PyValue_IsTaggedIndex(lasti));
             (void)lasti;
             frame->phase_state = 0;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             frame->phase_state = 0;
             PyObject *res_o = with_exit_call(exit_func_o,
                 ir_obj_exit_self,
                 !PyValue_IsNull(exit_self), exc, val_o, tb);
             frame->phase_state = 0;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             frame->phase_state = 0;
             Py_XDECREF(original_tb);
             if (res_o == NULL) {
@@ -25511,6 +26807,7 @@
             PyValue outgoing = retval;
             _PyFrame_WriteHome(frame, &IR_SLOT(IR_B(ir_word)), PyValue_NULL);
             frame->phase_state = 0;
+            _PyFrame_PromoteAnchoredInputs(tstate);
             assert(frame->owner == FRAME_OWNED_BY_GENERATOR);
             frame->instr_ptr = next_instr;
             PyGenObject *ir_yield_gen = _PyGen_GetGeneratorFromFrame(frame);
@@ -25575,6 +26872,7 @@
                 _PyInterpreterFrame *gen_frame = frame;
                 gen_frame->return_slot = (uint16_t)IR_A(ir_word);
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 _PyThreadState_UpdateLastProfiledFrame(tstate, gen_frame, gen_frame->previous);
                 frame = tstate->current_frame = frame->previous;
@@ -25586,6 +26884,7 @@
                     Py_ssize_t i = _PyFrame_InstrOffset(frame, frame->instr_ptr);
                     assert(i >= 0 && i <= INT_MAX);
                     frame->phase_state = 0;
+                    _PyFrame_PromoteAnchoredInputs(tstate);
                     frame->phase_state = 0;
                     int opcode = _PyIR_BaseOpcode(
                         _PyCode_InstrHandler(_PyFrame_GetCode(frame), (int)i));
@@ -25649,6 +26948,7 @@
             _PyValueTemps *const value_temps = NULL;
             {
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 int too_deep = _Py_EnterRecursivePy(tstate);
                 if (too_deep) {
@@ -25659,6 +26959,7 @@
                 IR_SKIP_RESUME();
                 #ifdef Py_DEBUG
                 frame->phase_state = 0;
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 int lltrace = maybe_lltrace_resume_frame(frame, GLOBALS());
                 if (lltrace < 0) {

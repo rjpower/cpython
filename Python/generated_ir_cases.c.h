@@ -14843,6 +14843,91 @@
             DISPATCH();
         }
 
+        TARGET(FOR_ITER_LIST_LOCAL) {
+            int opcode = FOR_ITER_LIST;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(FOR_ITER_LIST);
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            int oparg = IR_DS(ir_word);
+            (void)oparg;
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            PyValue iter;
+            PyValue null_or_index;
+            PyValue next;
+            // _ITER_CHECK_LIST
+            {
+                null_or_index = window[1];
+                iter = window[0];
+                assert(PyValue_IsObject(iter));
+                PyObject *iter_o = PyValue_AsKnownObjectBorrow(iter);
+                if (Py_TYPE(iter_o) != &PyList_Type) {
+                    UPDATE_MISS_STATS(FOR_ITER);
+                    assert(_PyOpcode_Deopt[opcode] == (FOR_ITER));
+                    JUMP_TO_PREDICTED(FOR_ITER);
+                }
+                assert(PyValue_IsTaggedIndex(null_or_index));
+                #ifdef Py_GIL_DISABLED
+                if (!_Py_IsOwnedByCurrentThread(iter_o) && !_PyObject_GC_IS_SHARED(iter_o)) {
+                    UPDATE_MISS_STATS(FOR_ITER);
+                    assert(_PyOpcode_Deopt[opcode] == (FOR_ITER));
+                    JUMP_TO_PREDICTED(FOR_ITER);
+                }
+                #endif
+            }
+            // _ITER_JUMP_LIST
+            {
+                #ifdef Py_GIL_DISABLED
+
+                #else
+                PyObject *list_o = PyValue_AsKnownObjectBorrow(iter);
+                assert(Py_TYPE(list_o) == &PyList_Type);
+                STAT_INC(FOR_ITER, hit);
+                if ((size_t)PyValue_UntagIndex(null_or_index) >= (size_t)PyList_GET_SIZE(list_o)) {
+                    null_or_index = PyValue_TagIndex(-1);
+                    PyValue completed = PyValue_None;
+                    frame->phase_state = 0;
+                    {
+                        _PyIRStepResult ir_step_result = _PyEval_CompleteForIter(tstate, frame, this_instr, IR_B(ir_word), next_instr + oparg, completed);
+                        next_instr = ir_step_result.next;
+                        if (ir_step_result.status < 0) { PROCESS_ERROR_AT(RAISE, 0, next_instr - 1); }
+                        DISPATCH();
+                    }
+                }
+                #endif
+            }
+            // _ITER_NEXT_LIST
+            {
+                PyObject *list_o = PyValue_AsKnownObjectBorrow(iter);
+                assert(PyList_CheckExact(list_o));
+                next = PyValue_XDUP(PyList_GET_VALUE(list_o, PyValue_UntagIndex(null_or_index)));
+                null_or_index = PyValue_IncrementTaggedIndexNoOverflow(null_or_index);
+            }
+            IR_PUBLISH_TEMP(window[1], null_or_index);
+            window[2] = PyValue_NULL;
+            {
+                PyValue ir_old = IR_SLOT(IR_A(ir_word));
+                _PyFrame_ReplaceKnownHome(frame, &IR_SLOT(IR_A(ir_word)), PyValue_Borrow(ir_old), next);
+                _PyValue_CheckHome(IR_SLOT(IR_A(ir_word)));
+                IR_RETIRE_LOCAL(ir_old);
+            }
+            if (!PyValue_IsNull(ir_displaced)) {
+                frame->phase_state = 0;
+                if (finish_displaced_local(tstate, frame, next_instr, NULL, ir_displaced) < 0) {
+                    next_instr = frame->instr_ptr + 1;
+                    PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                }
+            }
+            DISPATCH();
+        }
+
         TARGET(FOR_ITER_RANGE) {
             int opcode = FOR_ITER_RANGE;
             (void)(opcode);
@@ -18246,6 +18331,38 @@
             list = window[0];
             ir_own_B = IR_CONSUME_INPUT(IR_B(ir_word), v);
             PyValue item = IR_TAKE(v, ir_own_B);
+            frame->phase_state = 0;
+            frame->phase_state = 0;
+            int err = _PyList_AppendTakeValue((PyListObject *)PyValue_AsKnownObjectBorrow(list), item);
+            if (err < 0) {
+                frame->phase_state = 0;
+                PROCESS_ERROR_AT(RAISE, 0, this_instr);
+            }
+            DISPATCH();
+        }
+
+        TARGET(LIST_APPEND_TEMP) {
+            int opcode = LIST_APPEND;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(LIST_APPEND);
+            int oparg = (int)IR_C(ir_word);
+            (void)oparg;
+            PyValue *window = &IR_SLOT(IR_A(ir_word));
+            (void)window;
+            PyValue list;
+            PyValueBorrow v;
+            PyValue ir_own_B = PyValue_NULL;
+            (void)ir_own_B;
+            v = IR_VIEW(IR_B(ir_word));
+            list = window[0];
+            ir_own_B = _PyFrame_TakeKnownHome(frame, &IR_SLOT(IR_B(ir_word)), PyValue_Borrow(v));
+            PyValue item = ir_own_B;
             frame->phase_state = 0;
             frame->phase_state = 0;
             int err = _PyList_AppendTakeValue((PyListObject *)PyValue_AsKnownObjectBorrow(list), item);

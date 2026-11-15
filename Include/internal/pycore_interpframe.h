@@ -230,30 +230,87 @@ _PyFrame_CloseHomeRange(_PyInterpreterFrame *frame, PyValue *homes, int count)
     }
 }
 
-/* Hand v to f, which a call returns to or a send resumes: it goes to the
- * slot that f named. A temporary destination has no owner; a local's old value,
- * where a call stores its result in a local, is released as STORE_FAST
- * releases it. */
+static_assert(_PyIR_RETURN_HOME_MASK == IR_NO_DST,
+              "continuation recipients use the instruction home width");
+
 static inline void
-_PyFrame_PublishReturnSlot(_PyInterpreterFrame *f, PyValue v)
+_PyFrame_BindDiscardReturnRecipient(_PyInterpreterFrame *frame)
+{
+    frame->return_recipient = _PyIR_RETURN_DISCARD_RECIPIENT;
+}
+
+/* The producer already proved this scratch recipient through its actual
+ * input/continuation geometry. No old word is read by publication. */
+static inline void
+_PyFrame_BindScratchReturnRecipient(_PyInterpreterFrame *frame, int home)
+{
+    assert(frame->owner != FRAME_OWNED_BY_INTERPRETER);
+    assert(home >= _PyFrame_GetCode(frame)->co_nlocalsplus);
+    assert(home < _PyFrame_NumSlots(frame));
+    frame->return_recipient = _PyFrame_EncodeRecipient(_PyIR_RETURN_SCRATCH, home);
+}
+
+static inline void
+_PyFrame_BindReturnRecipient(_PyInterpreterFrame *frame, int home)
+{
+    if (home == IR_NO_DST) {
+        _PyFrame_BindDiscardReturnRecipient(frame);
+        return;
+    }
+    assert(frame->owner != FRAME_OWNED_BY_INTERPRETER);
+    assert(home >= 0 && home < _PyFrame_NumSlots(frame));
+    _PyIRReturnAction action = home < _PyFrame_GetCode(frame)->co_nlocalsplus
+        ? _PyIR_RETURN_LOCAL : _PyIR_RETURN_SCRATCH;
+    frame->return_recipient = _PyFrame_EncodeRecipient(action, home);
+}
+
+/* The evaluator's initialized native entry cell has no Python code layout. */
+static inline void
+_PyFrame_BindExternalReturnRecipient(_PyInterpreterFrame *frame, int home)
+{
+    assert(frame->owner == FRAME_OWNED_BY_INTERPRETER);
+    assert(home == 1);
+    frame->return_recipient = _PyFrame_EncodeRecipient(_PyIR_RETURN_EXTERNAL, home);
+}
+
+/* Hand one owned value to the admitted recipient. Publication precedes any
+ * displaced-owner close, and scratch/external actions never read old bits. */
+static inline void
+_PyFrame_PublishReturnRecipient(_PyInterpreterFrame *f, PyValue v)
 {
     f->phase_state = 0;
-#ifdef Py_DEBUG
-    if (f->owner != FRAME_OWNED_BY_INTERPRETER) {
-        assert(f->return_slot < _PyFrame_NumSlots(f));
+    uint16_t recipient = f->return_recipient;
+    int home = _PyFrame_RecipientHome(recipient);
+    switch (_PyFrame_RecipientAction(recipient)) {
+        case _PyIR_RETURN_LOCAL: {
+            assert(f->owner != FRAME_OWNED_BY_INTERPRETER);
+            assert(_PyFrame_RecipientMatchesLayout(recipient,
+                _PyFrame_GetCode(f)->co_nlocalsplus, _PyFrame_NumSlots(f)));
+            PyValue old = f->base[home];
+            f->base[home] = v;
+            _PyValue_CheckHome(v);
+            PyValue_XCLOSE(old);
+            return;
+        }
+        case _PyIR_RETURN_SCRATCH:
+            assert(f->owner != FRAME_OWNED_BY_INTERPRETER);
+            assert(_PyFrame_RecipientMatchesLayout(recipient,
+                _PyFrame_GetCode(f)->co_nlocalsplus, _PyFrame_NumSlots(f)));
+            break;
+        case _PyIR_RETURN_EXTERNAL:
+            assert(f->owner == FRAME_OWNED_BY_INTERPRETER && home == 1);
+            break;
+        case _PyIR_RETURN_DISCARD:
+            if (_PyFrame_RecipientIsDiscard(recipient)) {
+                PyValue_XCLOSE(v);
+                return;
+            }
+            _Py_FALLTHROUGH;
+        default:
+            Py_FatalError("invalid frame return recipient");
     }
-#endif
-    /* Caller publication reserves a vacant scratch recipient. Its physical
-     * word is not a displaced owner; interpreter entry also receives once. */
-    PyValue old = PyValue_NULL;
-    if (f->owner != FRAME_OWNED_BY_INTERPRETER &&
-        f->return_slot < _PyFrame_GetCode(f)->co_nlocalsplus)
-    {
-        old = f->base[f->return_slot];
-    }
-    f->base[f->return_slot] = v;
+    f->base[home] = v;
     _PyValue_CheckHome(v);
-    PyValue_XCLOSE(old);
 }
 
 void _PyFrame_CompleteRedirect(_PyInterpreterFrame *frame);
@@ -266,11 +323,7 @@ _PyFrame_SetReturnValue(_PyInterpreterFrame *f, PyValue v)
     if (redirected) {
         _PyFrame_CompleteRedirect(f);
     }
-    if (f->return_slot == IR_NO_DST) {
-        PyValue_XCLOSE(v);
-        return redirected;
-    }
-    _PyFrame_PublishReturnSlot(f, v);
+    _PyFrame_PublishReturnRecipient(f, v);
     return redirected;
 }
 
@@ -394,7 +447,7 @@ _PyFrame_CopyHeader(_PyInterpreterFrame *src, _PyInterpreterFrame *dest)
 #ifdef Py_GIL_DISABLED
     dest->tlbc_index = src->tlbc_index;
 #endif
-    dest->return_slot = src->return_slot;
+    dest->return_recipient = src->return_recipient;
     dest->return_pc = src->return_pc;
     dest->pending_kwargs = src->pending_kwargs;
     dest->pending_redirect = src->pending_redirect;
@@ -492,7 +545,7 @@ _PyFrame_Initialize(
     (void)tstate;
     _PyFrame_InitIRInstrPtr(frame, code);
     frame->return_pc = frame->instr_ptr;
-    frame->return_slot = 0;
+    frame->return_recipient = _PyIR_RETURN_INVALID_RECIPIENT;
     frame->pending_kwargs = IR_NO_DST;
     frame->pending_redirect = 0;
     frame->phase_state = 0;
@@ -841,7 +894,7 @@ _PyFrame_PushOverlapping(PyThreadState *tstate, PyValue func,
 
 static inline void
 _PyFrame_InitializeTrampoline(_PyInterpreterFrame *frame, PyCodeObject *code,
-                             int return_slot, _PyInterpreterFrame *previous)
+                             int return_home, _PyInterpreterFrame *previous)
 {
     frame->previous = previous;
     frame->f_funcobj = NULL;
@@ -856,8 +909,7 @@ _PyFrame_InitializeTrampoline(_PyInterpreterFrame *frame, PyCodeObject *code,
 #ifdef Py_DEBUG
     frame->lltrace = 0;
 #endif
-    assert(return_slot < _PyFrame_NumSlotsForCodeObject(code));
-    frame->return_slot = (uint16_t)return_slot;
+    _PyFrame_BindReturnRecipient(frame, return_home);
     frame->return_pc = frame->instr_ptr;
     frame->pending_kwargs = IR_NO_DST;
     frame->pending_redirect = 0;
@@ -868,12 +920,12 @@ _PyFrame_InitializeTrampoline(_PyInterpreterFrame *frame, PyCodeObject *code,
  * Must be guarded by _PyThreadState_HasStackSpace() */
 static inline _PyInterpreterFrame *
 _PyFrame_PushTrampolineUnchecked(PyThreadState *tstate, PyCodeObject *code,
-                               int return_slot, _PyInterpreterFrame *previous)
+                               int return_home, _PyInterpreterFrame *previous)
 {
     CALL_STAT_INC(frames_pushed);
     _PyInterpreterFrame *frame = _PyThreadState_PushFrameUnchecked(
         tstate, _PyFrame_NumSlotsForCodeObject(code));
-    _PyFrame_InitializeTrampoline(frame, code, return_slot, previous);
+    _PyFrame_InitializeTrampoline(frame, code, return_home, previous);
     return frame;
 }
 

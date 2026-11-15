@@ -1210,10 +1210,11 @@ class TestIRCases(unittest.TestCase):
                                                   emitter, out, record)
                     handler = output.getvalue()
                     self.assertNotIn("if (IR_IS_LOCAL(IR_A(ir_word))", handler)
-                    self.assertIn("frame->return_slot =", handler)
-                    self.assertIn(f"{kind} == _PY_IR_SEND ? IR_B(ir_word) + 2 : IR_A(ir_word)",
-                                  handler)
-                    self.assertLess(handler.index("frame->return_slot ="),
+                    binding = ("_PyFrame_BindScratchReturnRecipient(frame, IR_B(ir_word) + 2)"
+                               if kind == "_PY_IR_SEND" else
+                               "_PyFrame_BindReturnRecipient(frame, IR_A(ir_word))")
+                    self.assertIn(binding, handler)
+                    self.assertLess(handler.index(binding),
                                     handler.index("frame = tstate->current_frame = ir_resumed_frame;"))
                     self.assertIn("_PyFrame_SetReturnValue(frame, ir_resume_input)", handler)
                     self.assertNotIn("_PyValue_Publish", handler)
@@ -1262,6 +1263,44 @@ class TestIRCases(unittest.TestCase):
         # Guard-only inspection must not grant an ordinary error-route summary.
         guard_instruction = ir_generator.replace(instruction, parts=[guard])
         self.assertIsNone(ir_generator.analyze_error_effects(guard_instruction))
+
+    def test_send_scratch_recipient_requires_the_actual_entry_recipe(self):
+        source = Path(__file__).resolve().parents[2] / "Python" / "bytecodes.c"
+        analysis = analyzer.analyze_files([str(source)])
+        formats = ir_generator.compute_formats(analysis)
+        instruction = analysis.instructions["SEND_GEN"]
+        original = ir_generator.generator_entry_recipe
+
+        def without_send_recipe(inst):
+            return None if inst is instruction else original(inst)
+
+        for record in (False, True):
+            output = io.StringIO()
+            out = CWriter(output, 0, False)
+            with mock.patch.object(ir_generator, "generator_entry_recipe",
+                                   side_effect=without_send_recipe):
+                ir_generator.generate_handler("SEND_GEN", instruction, formats["SEND_GEN"],
+                    ir_generator.IREmitter(out, analysis, formats), out, record)
+            handler = output.getvalue()
+            self.assertIn("_PyFrame_BindReturnRecipient(frame, IR_B(ir_word) + 2)", handler)
+            self.assertNotIn("_PyFrame_BindScratchReturnRecipient(", handler)
+
+    def test_recipient_binding_is_callback_free_without_a_home_grant(self):
+        source = Path(__file__).resolve().parents[2] / "Python" / "bytecodes.c"
+        analysis = analyzer.analyze_files([str(source)])
+        self.assertFalse(analysis.uops["_SAVE_RETURN_SLOT"].properties.escapes)
+        self.assertFalse(analysis.uops["_BINARY_OP_SUBSCR_INIT_CALL"].properties.escapes)
+        opaque = self.analyze("""
+            inst(OP, (--)) {
+                _PyFrame_BindReturnRecipient(frame, 0);
+            }
+        """)
+        instruction = opaque.instructions["OP"]
+        self.assertFalse(instruction.properties.escapes)
+        self.assertIsNone(ir_generator.analyze_error_effects(instruction))
+        self.assertEqual(ir_generator.normal_transfer_kind(
+            instruction, ir_generator.compute_formats(opaque)["OP"]),
+            "_PyIR_TRANSFER_UNKNOWN")
 
     def test_suspension_effect_requires_a_state_write(self):
         source = (Path(__file__).resolve().parents[2] /
@@ -3393,7 +3432,7 @@ class TestIRCases(unittest.TestCase):
         original = producer.body.body
         for changed in (
                 "{ opaque(frame); }",
-                "{ gen_frame->return_slot = 0; }",
+                "{ gen_frame->return_recipient = 0; }",
                 "{ frame->base[0] = PyValue_NULL; }"):
             extra = self.analyze("\ninst(OP, (--)) " + changed + "\n")
             producer.body.body = original + extra.instructions["OP"].parts[0].body.body
@@ -3828,7 +3867,7 @@ class TestIRCases(unittest.TestCase):
                 for index, statement in (
                         (-3, "frame->base[0] = PyValue_NULL;"),
                         (-3, "pushed_frame->base[3] = PyValue_NULL;"),
-                        (-2, "frame->return_slot = 0;"),
+                        (-2, "frame->return_recipient = 0;"),
                         (-1, "frame->base[0] = PyValue_NULL;")):
                     extra = self.analyze("\ninst(OP, (--)) { " + statement + " }\n")
                     body = parts[index].body.body

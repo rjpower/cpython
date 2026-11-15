@@ -8,6 +8,7 @@
 #define Py_VALUE_CORE 1
 #include "_remote_debugging.h"
 #include "debug_offsets_validation.h"
+#include "pycore_interpframe_structs.h" // _PyFrame_RecipientMatchesLayout()
 #include "pycore_list.h"          // PyList_AppendValue()
 #include "pycore_long_value.h"    // _PyValue_IntAsVoidPtr()
 #include "pycore_pyvalue.h"       // PyValue_IsObject()
@@ -346,7 +347,8 @@ get_awaited_coro_address(
     {
         return 0;
     }
-    uint16_t return_slot = GET_MEMBER(uint16_t, iframe, unwinder->debug_offsets.interpreter_frame.return_slot);
+    uint16_t return_recipient = GET_MEMBER(uint16_t, iframe,
+        unwinder->debug_offsets.interpreter_frame.return_recipient);
 
     uintptr_t code_addr = GET_MEMBER(uintptr_t, iframe,
         unwinder->debug_offsets.interpreter_frame.executable);
@@ -366,7 +368,8 @@ get_awaited_coro_address(
     int stack = GET_MEMBER(int, code, unwinder->debug_offsets.code_object.stacksize);
     if (locals < 0 || stack < 0 || locals >= IR_NO_DST ||
         Py_MAX(stack, 1) > IR_NO_DST - locals ||
-        (return_slot != IR_NO_DST && return_slot >= locals + Py_MAX(stack, 1)))
+        !_PyFrame_RecipientMatchesLayout(return_recipient,
+                                        locals, locals + Py_MAX(stack, 1)))
     {
         PyErr_SetString(PyExc_RuntimeError, "Invalid awaited frame return slot");
         return -1;
@@ -430,12 +433,13 @@ get_awaited_coro_address(
     }
     int handler = IR_HANDLER(word);
     int receiver = (int)IR_D(word);
+    int return_home = _PyFrame_RecipientHome(return_recipient);
     if ((handler != YIELD_DELEGATED && handler != INSTRUMENTED_YIELD_DELEGATED) ||
-        IR_A(word) != return_slot ||
+        IR_A(word) != return_home ||
         IR_B(word) < (uint32_t)locals ||
         IR_B(word) >= (uint32_t)(locals + Py_MAX(stack, 1)) ||
         receiver < locals || receiver >= locals + Py_MAX(stack, 1) ||
-        receiver == return_slot ||
+        receiver == return_home ||
         receiver == (int)IR_B(word))
     {
         PyErr_SetString(PyExc_RuntimeError, "Awaited return slot or receiver does not match delegated yield");

@@ -4592,11 +4592,14 @@ class TestMetadataDegradation(RemoteInspectionTestBase):
                 await asyncio.sleep(0)
                 coroutine = task.get_coro()
                 layout = _testinternalcapi.remote_debug_layout()
-                address = id(coroutine) + layout['generator_frame'] + layout['return_slot']
+                address = id(coroutine) + layout['generator_frame'] + layout['return_recipient']
                 slot = ctypes.c_uint16.from_address(address)
                 original = slot.value
                 assert coroutine.cr_await is not None
-                assert 0 <= original < layout['no_dst'], original
+                mask = layout['no_dst']
+                original_home, original_action = original & mask, original & ~mask
+                assert original_action in (layout['recipient_scratch'], layout['recipient_local']), original
+                assert original_home < mask, original
                 phase_address = id(coroutine) + layout['generator_frame'] + layout['phase_state']
                 phase = ctypes.c_uint16.from_address(phase_address)
                 original_phase = phase.value
@@ -4614,11 +4617,16 @@ class TestMetadataDegradation(RemoteInspectionTestBase):
                     assert RemoteUnwinder(os.getpid()).get_all_awaited_by()
                     slot.value = original
                     phase.value = original_phase
-                    # The other two values are non-sentinel uint16 values,
-                    # above this target's actual home count. The sentinel
-                    # also fails here: this word's actual A is
-                    # not a discard, so the live recipient must match it.
-                    for invalid in (layout['no_dst'], layout['no_dst'] - 1, 65534):
+                    # Reject invalid actions, noncanonical discard, wrong
+                    # partition, external-entry action and out-of-frame homes.
+                    wrong_action = (layout['recipient_local'] if original_action == layout['recipient_scratch']
+                                    else layout['recipient_scratch'])
+                    for invalid in (0, 0xffff, layout['recipient_discard'],
+                                    layout['recipient_discard'] - 1,
+                                    wrong_action | original_home,
+                                    layout['recipient_external'] | original_home,
+                                    original_action | mask,
+                                    original_action | (mask - 1)):
                         slot.value = invalid
                         try:
                             RemoteUnwinder(os.getpid()).get_all_awaited_by()
@@ -4628,7 +4636,7 @@ class TestMetadataDegradation(RemoteInspectionTestBase):
                             raise AssertionError(('accepted awaited slot', invalid))
                     # A valid index cannot substitute for the certified A.
                     limit = blocked.__code__.co_nlocals + max(blocked.__code__.co_stacksize, 1)
-                    slot.value = (original + 1) % limit
+                    slot.value = original_action | ((original_home + 1) % limit)
                     try:
                         RemoteUnwinder(os.getpid()).get_all_awaited_by()
                     except RuntimeError as error:

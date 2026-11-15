@@ -12,8 +12,8 @@ extern "C" {
 
 #define _Py_Debug_Cookie "pyjitdbg"
 #define _Py_Debug_OffsetsSchema 1
-/* Format 1: register IR and the current tagged PyValue representation. */
-#define _Py_Debug_OffsetsABI (UINT64_C(1) << 32 | \
+/* Format 2: register IR, PyValue and encoded continuation recipients. */
+#define _Py_Debug_OffsetsABI (UINT64_C(2) << 32 | \
     (uint64_t)SIZEOF_VOID_P << 16 | (uint64_t)sizeof(PyValue) << 8 | \
     (uint64_t)PY_BIG_ENDIAN)
 
@@ -150,7 +150,7 @@ typedef struct _Py_DebugOffsets {
         uint64_t ir_words;
         uint64_t owned_slots;
         uint64_t owner;
-        uint64_t return_slot;
+        uint64_t return_recipient;
         uint64_t phase_state;
         uint64_t tlbc_index;
     } interpreter_frame;
@@ -410,7 +410,7 @@ _PyDebugOffsets_Validate(const _Py_DebugOffsets *offsets)
         .ir_words = offsetof(_PyInterpreterFrame, ir_words), \
         .owned_slots = offsetof(_PyInterpreterFrame, owned_slots), \
         .owner = offsetof(_PyInterpreterFrame, owner), \
-        .return_slot = offsetof(_PyInterpreterFrame, return_slot), \
+        .return_recipient = offsetof(_PyInterpreterFrame, return_recipient), \
         .phase_state = offsetof(_PyInterpreterFrame, phase_state), \
         .tlbc_index = _Py_Debug_interpreter_frame_tlbc_index, \
     }, \

@@ -705,7 +705,9 @@ _PyIR_DelegatedReceiverHome(_PyInterpreterFrame *frame)
         return -1;
     }
     int dst = (int)IR_A(word), outgoing = (int)IR_B(word), receiver = (int)IR_D(word);
-    if (dst != frame->return_slot ||
+    if (!_PyFrame_RecipientMatchesLayout(frame->return_recipient,
+            co->co_nlocalsplus, _PyFrame_NumSlotsForCodeObject(co)) ||
+        dst != _PyFrame_RecipientHome(frame->return_recipient) ||
         outgoing < co->co_nlocalsplus || outgoing >= _PyFrame_NumSlotsForCodeObject(co) ||
         receiver < co->co_nlocalsplus ||
         receiver >= _PyFrame_NumSlotsForCodeObject(co) ||

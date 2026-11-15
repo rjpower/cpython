@@ -318,7 +318,7 @@ class DiscardCompletionGeneratorTests(unittest.TestCase):
         self.assertNotIn("CALL_POSTCALL_DISCARD", generated)
         self.assertNotIn("TARGET(CALL_PY_EXACT_ARGS_DISCARD)", generated)
         self.assertNotIn("TARGET(CALL_PY_GENERAL_DISCARD)", generated)
-        self.assertIn("frame->return_slot = (uint16_t)IR_A(ir_word)", generated)
+        self.assertIn("_PyFrame_BindReturnRecipient(frame, IR_A(ir_word))", generated)
 
 
 if __name__ == "__main__":

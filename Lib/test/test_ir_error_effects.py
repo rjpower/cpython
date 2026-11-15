@@ -462,7 +462,7 @@ class ErrorEffectTests(unittest.TestCase):
         original_boxes = ir_generator.boxes_into_record
 
         def has_bridge(text):
-            return "common_consts" in text or original_boxes(text)
+            return "_PyInterpreter_CommonConstant" in text or original_boxes(text)
 
         with mock.patch.object(ir_generator, "boxes_into_record", has_bridge):
             boxed = ir_generator.handler_contracts(analysis, formats)

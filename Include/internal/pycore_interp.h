@@ -9,6 +9,24 @@ extern "C" {
 #endif
 
 #include "pycore_interp_structs.h" // PyInterpreterState
+#include "pycore_value.h"         // _PyValue_IsHome()
+
+
+/* Initialization canonicalizes these immortal objects before execution.
+ * Read only while this interpreter's table is initialized and not clearing.
+ * The returned owner needs no heap count; -1 is inline, bools are pointers. */
+static inline PyValue
+_PyInterpreter_CommonConstant(PyInterpreterState *interp, int index)
+{
+    assert((unsigned int)index < NUM_COMMON_CONSTANTS);
+    PyValue value = interp->common_consts[index];
+    assert(!PyValue_IsNull(value));
+    assert(_PyValue_IsHome(value));
+    assert(!PyValue_RefcountOnObject(value));
+    assert(!PyValue_IsObject(value) ||
+           _Py_IsImmortal(BITS_TO_PTR_MASKED(value)));
+    return value;
+}
 
 
 /* interpreter state */

@@ -1861,8 +1861,7 @@ dummy_func(
 
         pure inst(LOAD_COMMON_CONSTANT, ( -- value)) {
             // Keep in sync with _common_constants in opcode.py
-            assert(oparg < NUM_COMMON_CONSTANTS);
-            value = PyValue_DUP(tstate->interp->common_consts[oparg]);
+            value = _PyInterpreter_CommonConstant(tstate->interp, oparg);
         }
 
         inst(LOAD_BUILD_CLASS, ( -- bc)) {

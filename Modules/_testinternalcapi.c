@@ -5276,6 +5276,7 @@ check_frame_copy(PyObject *args, int mode)
     }
 #ifndef Py_GIL_DISABLED
     if (created) {
+        ((PyGenObject *)dst_storage)->gi_delegation = NULL;
         ((PyGenObject *)dst_storage)->gi_frame_state = FRAME_CREATED;
         dst->owner = FRAME_OWNED_BY_GENERATOR;
         for (int i = nl; i < n; i++) {

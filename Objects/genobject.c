@@ -1182,6 +1182,7 @@ make_gen(PyTypeObject *type, PyFunctionObject *func, PyCodeObject *code)
     if (gen == NULL) {
         return NULL;
     }
+    gen->gi_delegation = NULL;
     gen->gi_frame_state = FRAME_CLEARED;
     gen->gi_weakreflist = NULL;
     gen->gi_exc_state.exc_value = NULL;
@@ -1256,6 +1257,7 @@ gen_new_with_qualname(PyTypeObject *type, PyFrameObject *f,
         Py_DECREF(f);
         return NULL;
     }
+    gen->gi_delegation = NULL;
     PyObject *origin = NULL;
     if (type == &PyCoro_Type) {
         int depth = _PyThreadState_GET()->coroutine_origin_tracking_depth;

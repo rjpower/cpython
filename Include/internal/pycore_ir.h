@@ -476,6 +476,17 @@ _PyFb_HasEntry(int opcode)
  * ir_feedback, which handlers index with their jump targets and feedback
  * indices.  The free-threaded build shares one copy between threads and does
  * not specialise it. */
+/* A transparent delegation loop uses real immutable word indices. The
+ * common ranges describe initialized owning homes at child wait and suspend;
+ * the transfer home is physically NULL at both retained boundaries. */
+typedef struct {
+    uint32_t send, yield, resume, backedge;
+    uint32_t first, count;
+    uint16_t receiver, transfer, resume_input, flags;
+} _PyIRDelegationLoop;
+static_assert(sizeof(_PyIRDelegationLoop) == 32,
+              "delegation loop rows have fixed bounded storage");
+
 /* One immutable semantic plan owns normal-return certificates and reached
  * callback shapes. Sparse sites precede sorted (site, class, phase) rows and interned
  * scratch ranges. Bindings retain dynamic NULL authority in every shape. */

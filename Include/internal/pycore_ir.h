@@ -486,17 +486,23 @@ typedef struct {
 } _PyIRDelegationLoop;
 static_assert(sizeof(_PyIRDelegationLoop) == 32,
               "delegation loop rows have fixed bounded storage");
+#define _PyIR_DELEGATION_NULL_CONTROL 1u
 
 /* One immutable semantic plan owns normal-return certificates and reached
  * callback shapes. Sparse sites precede sorted (site, class, phase) rows and interned
- * scratch ranges. Bindings retain dynamic NULL authority in every shape. */
+ * scratch ranges, followed by aligned optional delegation-loop rows.
+ * Bindings retain dynamic NULL authority in every shape. */
 typedef struct {
     uint32_t nsites;
     uint32_t nphases;
     uint32_t nranges;
     uint32_t flags;
+    uint32_t nloops;
+    uint32_t reserved;
     uint32_t sites[];
 } _PyIRCodePlan;
+static_assert(sizeof(_PyIRCodePlan) == 24,
+              "delegation plan geometry includes its explicit loop count");
 
 #define _PyIR_PLAN_ALL_RETURNS 1u
 #define _PyIR_PLAN_ALL_CREATED_EMPTY 2u
@@ -540,12 +546,25 @@ _PyIR_PlanRanges(const _PyIRCodePlan *plan)
     return (const _PyIRPhaseRange *)(_PyIR_PlanPhases(plan) + plan->nphases);
 }
 
+static inline const _PyIRDelegationLoop *
+_PyIR_PlanLoops(const _PyIRCodePlan *plan)
+{
+    return (const _PyIRDelegationLoop *)_Py_ALIGN_UP(
+        _PyIR_PlanRanges(plan) + plan->nranges, sizeof(uint32_t));
+}
+
 static inline size_t
 _PyIR_PlanSize(const _PyIRCodePlan *plan)
 {
-    return sizeof(*plan) + (size_t)plan->nsites * sizeof(uint32_t) +
+    size_t size = sizeof(*plan) + (size_t)plan->nsites * sizeof(uint32_t) +
         (size_t)plan->nphases * sizeof(_PyIRPhaseSite) +
         (size_t)plan->nranges * sizeof(_PyIRPhaseRange);
+    if (plan->nloops) {
+        size_t alignment = sizeof(uint32_t);
+        size = (size + alignment - 1) & ~(alignment - 1);
+        size += (size_t)plan->nloops * sizeof(_PyIRDelegationLoop);
+    }
+    return size;
 }
 
 enum {

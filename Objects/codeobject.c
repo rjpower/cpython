@@ -2099,6 +2099,12 @@ typedef struct {
 } semantic_phases;
 
 typedef struct {
+    _PyIRDelegationLoop *rows;
+    unsigned char *entries;
+    uint32_t count, capacity;
+} semantic_loops;
+
+typedef struct {
     unsigned int facts[4];
     uint32_t stamps[4];
     uint32_t published[4];
@@ -2854,6 +2860,135 @@ semantic_empty_scratch(const semantic_image *image,
     return 1;
 }
 
+static void
+semantic_loops_init(const semantic_image *image, semantic_loops *loops)
+{
+    uint32_t capacity = 0;
+    for (int pc = 0; pc < image->n; pc++) {
+        capacity += IR_HANDLER(image->words[pc]) == YIELD_DELEGATED;
+    }
+    if (capacity == 0 || capacity > SIZE_MAX / sizeof(*loops->rows)) {
+        return;
+    }
+    loops->rows = PyMem_Malloc((size_t)capacity * sizeof(*loops->rows));
+    loops->entries = PyMem_Calloc((size_t)image->n, 1);
+    if (loops->rows == NULL || loops->entries == NULL) {
+        PyMem_Free(loops->rows);
+        PyMem_Free(loops->entries);
+        *loops = (semantic_loops){0};
+        return;
+    }
+    loops->capacity = capacity;
+    for (int pc = 0; pc < image->n; pc++) {
+        _PyIRWord word = image->words[pc];
+        const _PyIRFormat *fmt = _PyIR_FormatOf(IR_HANDLER(word));
+        if ((fmt->flags & (_PyIR_JUMPS | _PyIR_FORWARD)) &&
+            !(fmt->flags & _PyIR_NAMES_TARGET))
+        {
+            int target = fmt->flags & _PyIR_FORWARD
+                ? pc + 1 + IR_DS(word) : (int)IR_CD(word);
+            assert(target >= 0 && target < image->n);
+            loops->entries[target] = 1;
+        }
+    }
+    const unsigned char *cursor = image->semantic.exceptions;
+    const unsigned char *end = cursor + image->semantic.exceptions_size;
+    while (cursor < end) {
+        _PyIRExceptionEntry entry = {0};
+        int status = _PyIR_ExceptionNext(&cursor, end, &entry);
+        assert(status == 0);
+        (void)status;
+        loops->entries[entry.target] = 1;
+    }
+    for (uint32_t i = 0; i < image->semantic.nrecords; i++) {
+        _PyIRRecoveryEvent event;
+        _PyIRSemantic_Event(&image->semantic, i, &event);
+        if (event.handler >= 0) {
+            loops->entries[event.handler] = 1;
+        }
+    }
+}
+
+static const _PyIROwnershipEvent *
+semantic_single_owner_event(const _PyIRFormat *fmt, int kind)
+{
+    if (fmt->owner_events != 1) {
+        return NULL;
+    }
+    const _PyIROwnershipEvent *event = _PyIR_OwnerPrograms + fmt->owner_program;
+    return event->kind == kind ? event : NULL;
+}
+
+static void
+semantic_delegation_loop(const semantic_image *image,
+                         const semantic_worklist *work, int pc,
+                         semantic_loops *loops)
+{
+    if (loops->rows == NULL || work->delegated.kind != SEM_DELEGATED_KNOWN ||
+        IR_HANDLER(image->words[pc]) != YIELD_DELEGATED || pc + 2 >= image->n)
+    {
+        return;
+    }
+    semantic_delegated pair = work->delegated;
+    /* The common SEND role proof must arrive at the immediate real yield.
+     * Extra entry into any skipped word would invalidate the loop contract. */
+    if (pair.origin != pc - 1 || loops->entries[pc] ||
+        loops->entries[pc + 1] || loops->entries[pc + 2])
+    {
+        return;
+    }
+    _PyIRWord send = image->words[pair.origin];
+    _PyIRWord yield = image->words[pc];
+    _PyIRWord resume = image->words[pc + 1];
+    _PyIRWord back = image->words[pc + 2];
+    const _PyIRFormat *sfmt = _PyIR_FormatOf(IR_HANDLER(send));
+    const _PyIRFormat *yfmt = _PyIR_FormatOf(IR_HANDLER(yield));
+    const _PyIRFormat *rfmt = _PyIR_FormatOf(IR_HANDLER(resume));
+    const _PyIRFormat *bfmt = _PyIR_FormatOf(IR_HANDLER(back));
+    const _PyIROwnershipEvent *sent = semantic_single_owner_event(
+        sfmt, _PyIR_OWNER_NORMAL_COMPLETION);
+    if (sent == NULL || !(sent->flags & _PyIR_COMPLETION_SEND_YIELDED) ||
+        sent->src != 3 || sent->extent != 2 ||
+        semantic_single_owner_event(yfmt, _PyIR_OWNER_YIELD_DELEGATED) == NULL ||
+        pair.receiver != (int)IR_B(send) ||
+        pair.outgoing != pair.receiver + 2 ||
+        pair.receiver < image->nl ||
+        IR_D(yield) != (uint32_t)pair.receiver ||
+        IR_B(yield) != (uint32_t)pair.outgoing ||
+        IR_A(yield) != (uint32_t)pair.outgoing ||
+        IR_HANDLER(resume) != RESUME ||
+        rfmt->transfer_kind != _PyIR_TRANSFER_PRESERVE ||
+        (admitted_word_arg(resume, image->fbinit, image->nfb) &
+            RESUME_OPARG_LOCATION_MASK) != RESUME_AFTER_YIELD_FROM ||
+        bfmt->transfer_kind != _PyIR_TRANSFER_PRESERVE ||
+        !(bfmt->flags & _PyIR_JUMP_ALWAYS) ||
+        !(bfmt->flags & _PyIR_JUMPS) ||
+        (bfmt->flags & (_PyIR_FORWARD | _PyIR_NAMES_TARGET)) ||
+        IR_CD(back) != (uint32_t)pair.origin)
+    {
+        return;
+    }
+    int exit = pair.origin + 1 + IR_DS(send);
+    if (exit >= pc && exit <= pc + 2) {
+        return;
+    }
+    /* Actual GENERATOR entry/copy initializes every home, and its heap
+     * storage never overlaps a caller. At reached exact-generator admission,
+     * SEND takes its None input and delegated yield takes its output from
+     * this same home. Both boundaries are physically NULL there; checked
+     * RESUME/backedge preserve every other owner. This retains explicit NULL
+     * control, independently of the semantic worklist's incomplete MAY facts. */
+    assert(loops->count < loops->capacity);
+    loops->rows[loops->count++] = (_PyIRDelegationLoop){
+        .send = (uint32_t)pair.origin, .yield = (uint32_t)pc,
+        .resume = (uint32_t)pc + 1, .backedge = (uint32_t)pc + 2,
+        .count = 1, .receiver = (uint16_t)pair.receiver,
+        .transfer = (uint16_t)pair.outgoing,
+        .resume_input = (uint16_t)pair.outgoing,
+        .flags = _PyIR_DELEGATION_NULL_CONTROL,
+    };
+}
+
 /* One pending pair suffices for the frontend SEND -> delegated-yield
  * protocol. It denotes role homes, not object identity or a complete map. */
 static int
@@ -3300,7 +3435,7 @@ semantic_normal_edge(const semantic_image *image, semantic_worklist *work,
  * Unsupported families/exception entries have explicit unknown state and
  * cannot authorize the later ownership representation switch. */
 /* Zero-row plans are shared: exec teardown/size accounting frees and charges
- * only plans with actual site/phase rows. Cover every nonempty flag subset. */
+ * only plans with actual site/phase/loop rows. Cover every nonempty flag subset. */
 static const _PyIRCodePlan all_normal_returns = {
     .flags = _PyIR_PLAN_ALL_RETURNS};
 static const _PyIRCodePlan all_created_empty = {
@@ -3597,6 +3732,7 @@ normal_transfer_proof(const semantic_image *image,
     int *source_links = NULL;
     int result = 0;
     semantic_phases phases = {0};
+    semantic_loops loops = {0};
     if (nexceptions) {
         if ((size_t)nexceptions > SIZE_MAX / sizeof(*handlers) ||
             (handlers = PyMem_Malloc((size_t)nexceptions * sizeof(*handlers))) == NULL)
@@ -3751,6 +3887,9 @@ normal_transfer_proof(const semantic_image *image,
     /* Allocate persistent storage only for mixed coverage. First count exact
      * sites without retaining a per-word map or another scratch-state array. */
     work.phases = plan != NULL ? &phases : NULL;
+    if (plan != NULL) {
+        semantic_loops_init(image, &loops);
+    }
     uint32_t nreturns = 0, ncertified = 0, ncreated = 0, ncreated_empty = 0;
     if (plan != NULL) {
         for (int i = 0; i < n; i++) {
@@ -3788,6 +3927,7 @@ normal_transfer_proof(const semantic_image *image,
         int complete = work.blocks[b].complete;
         work.delegated = work.blocks[b].delegated;
         for (int i = work.blocks[b].start; i < work.blocks[b].end; i++) {
+            semantic_delegation_loop(image, &work, i, &loops);
             if (semantic_error_snapshots(image, &work, state, i, complete) < 0 ||
                 semantic_step(image, &work, state, i, 1, &complete) < 0) {
                 result = -1;
@@ -3833,9 +3973,11 @@ normal_transfer_proof(const semantic_image *image,
     uint32_t flags =
         (ncertified && ncertified == nreturns ? _PyIR_PLAN_ALL_RETURNS : 0) |
         (ncreated && ncreated == ncreated_empty ? _PyIR_PLAN_ALL_CREATED_EMPTY : 0);
-    if (result == 0 && plan != NULL && (ncertified || phases.nsites || flags)) {
+    if (result == 0 && plan != NULL &&
+        (ncertified || phases.nsites || flags || loops.count))
+    {
         uint32_t nsites = flags & _PyIR_PLAN_ALL_RETURNS ? 0 : ncertified;
-        if (nsites == 0 && phases.nsites == 0) {
+        if (nsites == 0 && phases.nsites == 0 && loops.count == 0) {
             *plan = flag_only_plan(flags);
         }
         else {
@@ -3850,7 +3992,39 @@ normal_transfer_proof(const semantic_image *image,
                 }
                 bytes += (size_t)counts[i] * sizes[i];
             }
-            _PyIRCodePlan *sparse = result == 0 ? PyMem_Malloc(bytes) : NULL;
+            /* Loop rows are optional. Failure to retain this extra proof
+             * retries the original mandatory plan allocation, without a new
+             * Python error or weakening ordinary image validation. */
+            size_t loop_bytes = bytes;
+            uint32_t nloops = loops.count;
+            if (nloops) {
+                size_t alignment = sizeof(uint32_t);
+                size_t extra = sizeof(_PyIRPhaseRange) + alignment - 1;
+                if (phases.nranges == UINT32_MAX || bytes > SIZE_MAX - extra ||
+                    nloops > (SIZE_MAX - bytes - extra) / sizeof(*loops.rows))
+                {
+                    nloops = 0;
+                }
+                else {
+                    loop_bytes = bytes + sizeof(_PyIRPhaseRange);
+                    loop_bytes = (loop_bytes + alignment - 1) & ~(alignment - 1);
+                    loop_bytes += (size_t)nloops * sizeof(*loops.rows);
+                }
+            }
+            _PyIRCodePlan *sparse = NULL;
+            if (result == 0 && nloops) {
+                sparse = PyMem_Malloc(loop_bytes);
+                if (sparse == NULL) {
+                    nloops = 0;
+                }
+            }
+            if (result == 0 && sparse == NULL) {
+                if (nsites == 0 && phases.nsites == 0) {
+                    *plan = flags ? flag_only_plan(flags) : NULL;
+                    goto done;
+                }
+                sparse = PyMem_Malloc(bytes);
+            }
             if (sparse == NULL) {
                 PyErr_NoMemory();
                 result = -1;
@@ -3858,7 +4032,8 @@ normal_transfer_proof(const semantic_image *image,
             else {
                 *sparse = (_PyIRCodePlan){
                     .nsites = nsites, .nphases = phases.nsites,
-                    .nranges = phases.nranges,
+                    .nranges = phases.nranges + (nloops != 0),
+                    .nloops = nloops,
                     .flags = flags};
                 uint32_t next = 0;
                 for (int b = 0; b < nblocks && nsites; b++) {
@@ -3890,6 +4065,19 @@ normal_transfer_proof(const semantic_image *image,
                     memcpy((void *)_PyIR_PlanRanges(sparse), phases.ranges,
                            (size_t)phases.nranges * sizeof(*phases.ranges));
                 }
+                if (nloops) {
+                    _PyIRPhaseRange *ranges = (void *)_PyIR_PlanRanges(sparse);
+                    ranges[phases.nranges] = (_PyIRPhaseRange){
+                        .begin = 0, .end = (uint16_t)image->scratch,
+                        .flags = _PyIR_PHASE_RANGE_NULLABLE,
+                    };
+                    _PyIRDelegationLoop *rows = (void *)_PyIR_PlanLoops(sparse);
+                    for (uint32_t i = 0; i < nloops; i++) {
+                        rows[i] = loops.rows[i];
+                        rows[i].first = phases.nranges;
+                    }
+                    assert(_PyIR_PlanSize(sparse) == loop_bytes);
+                }
                 *plan = sparse;
             }
         }
@@ -3900,6 +4088,8 @@ done:
     }
     PyMem_Free(source_links);
     PyMem_Free(handlers);
+    PyMem_Free(loops.rows);
+    PyMem_Free(loops.entries);
     if (phases.shapes != NULL) {
         _Py_hashtable_destroy(phases.shapes);
     }

@@ -2397,26 +2397,28 @@ _PyEval_ProcessError(PyThreadState *tstate, _PyInterpreterFrame *frame,
     }
 }
 
-/* The handlers, after the helpers that they call, and their table */
-#include "ir_targets.h"
-#include "generated_ir_cases.c.h"
-
-/* The only non-tail call into the handlers.  GCC 15.2 miscompiles a call
-   to a no_callee_saved_registers function that has a value live across it,
-   at -Og to -O3: it reloads the value from a callee-saved register that it
-   never set (reproducer: build/pyjit-link-wave1/a3/gcc-ncsr-bug.c in the
-   pyjit build tree).  This function has the normal ABI and nothing live
-   across the call, so it saves the callee-saved registers itself, and the
-   caller keeps its values across a normal call.  It is not inlined, and the
-   call is not a tail call: a handler does not preserve the registers that
-   our own caller expects.  Clang's preserve_none is not known to have the
-   bug; both compilers take this path, so there is one form.  The object
-   check (a3/step2/objcheck.sh) refuses any other non-tail call to a
-   _TAIL_CALL_* function. */
+/* The engine owns only active handler state. The outer evaluator retains
+ * the activation and native entry frame across this normal-ABI call. */
 static Py_NO_INLINE PyValue
-enter_handlers(py_tail_call_funcptr handler, TAIL_CALL_PARAMS)
+run_handlers(_PyInterpreterFrame *frame, PyThreadState *tstate, int throwflag)
 {
-    return handler(TAIL_CALL_ARGS);
+    PyValue *slots = NULL;
+    _PyInstr *next_instr = NULL;
+    _PyIRWord ir_word = 0;
+#ifdef Py_STATS
+    int lastopcode = 0;
+#endif
+
+#include "ir_targets.h"
+
+    if (throwflag) {
+        slots = _PyFrame_Slots(frame);
+        next_instr = frame->instr_ptr;
+        goto TARGET_throw_error;
+    }
+    goto TARGET_start_frame;
+
+#include "generated_ir_cases.c.h"
 }
 
 void
@@ -2522,9 +2524,8 @@ _PyEval_ActivateStagedFrame(PyThreadState *tstate, _PyInterpreterFrame *frame)
 }
 
 /* The evaluation loop.  _PyEval_EvalFrameDefault() wraps each activation in
-   its borrow floor.  The loop sets up the activation and calls the first
-   handler, and the handlers run the frames by tail calls until one of them
-   returns.  It keeps an external name so that debuggers and profilers
+   its borrow floor. The loop owns the activation while run_handlers executes
+   its frames. It keeps an external name so that debuggers and profilers
    (Tools/gdb/libpython.py) can find its frames. */
 PyValue _PyEval_EvalFrameLoop(PyThreadState *tstate,
                               _PyInterpreterFrame *frame, int throwflag);
@@ -2535,10 +2536,6 @@ _PyEval_EvalFrameLoop(PyThreadState *tstate, _PyInterpreterFrame *frame, int thr
     _Py_EnsureTstateNotNULL(tstate);
     check_invalid_reentrancy();
     CALL_STAT_INC(pyeval_calls);
-
-#ifdef Py_STATS
-    int lastopcode = 0;
-#endif
 
     if (_Py_EnterRecursiveCallTstate(tstate, "")) {
         uint8_t reason = _PyIR_RETIRE_ERROR_UNWIND;
@@ -2616,18 +2613,8 @@ _PyEval_EvalFrameLoop(PyThreadState *tstate, _PyInterpreterFrame *frame, int thr
         }
         /* Because this avoids the RESUME, we need to update instrumentation */
         _Py_Instrument(_PyFrame_GetCode(frame), tstate->interp);
-        _PyInstr *next_instr = frame->instr_ptr;
-        PyValue *slots = _PyFrame_Slots(frame);
-        _PyIRWord ir_word = 0;
-        result = enter_handlers(_TAIL_CALL_throw_error, TAIL_CALL_ARGS);
     }
-    else {
-        /* start_frame takes its word and slots from the frame */
-        PyValue *slots = NULL;
-        _PyInstr *next_instr = NULL;
-        _PyIRWord ir_word = 0;
-        result = enter_handlers(_TAIL_CALL_start_frame, TAIL_CALL_ARGS);
-    }
+    result = run_handlers(frame, tstate, throwflag);
     /* The handler that returned, INTERPRETER_EXIT or exit_unwind_notrace,
      * left the entry frame */
     assert(tstate_impl->eval_activation == &activation);

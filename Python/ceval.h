@@ -48,6 +48,49 @@
 
 #include <stdbool.h>              // bool
 
+#if !defined(Py_DEBUG) && !defined(Py_GIL_DISABLED) && !defined(WITH_DTRACE)
+/* Image admission proves the operand geometry; SEND_GEN entry owns and clears
+ * its recipient before linking the child. Check the live continuation and
+ * receiver binding before carrying a yield past that vacant home. */
+static inline int
+delegated_ascent_next(_PyInterpreterFrame *child, _PyIRWord *successor)
+{
+    _PyInterpreterFrame *parent = child->previous;
+    if (parent->owner != FRAME_OWNED_BY_GENERATOR || parent->pending_redirect) {
+        return 0;
+    }
+    PyGenObject *gen = _PyGen_GetGeneratorFromFrame(parent);
+    if (Py_TYPE(gen) != &PyGen_Type && Py_TYPE(gen) != &PyCoro_Type) {
+        return 0;
+    }
+    _PyIRWord send = *parent->instr_ptr;
+    if (IR_HANDLER(send) != SEND_GEN ||
+        parent->return_pc != parent->instr_ptr + 1)
+    {
+        return 0;
+    }
+    _PyIRWord word = *parent->return_pc;
+    int base = (int)IR_B(send);
+    if (IR_HANDLER(word) != YIELD_DELEGATED ||
+        parent->return_slot != base + 2 ||
+        IR_B(word) != (uint32_t)(base + 2) || IR_D(word) != (uint32_t)base ||
+        IR_A(word) != IR_B(word))
+    {
+        return 0;
+    }
+    PyValue receiver = parent->base[base];
+    if (!PyValue_IsObject(receiver) ||
+        PyValue_AsKnownObjectBorrow(receiver) !=
+            (PyObject *)_PyGen_GetGeneratorFromFrame(child) ||
+        !PyValue_IsNull(parent->base[base + 2]))
+    {
+        return 0;
+    }
+    *successor = word;
+    return 1;
+}
+#endif
+
 #if !defined(Py_BUILD_CORE)
 #  error "ceval.c must be build with Py_BUILD_CORE define for best performance"
 #endif

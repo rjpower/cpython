@@ -3419,6 +3419,56 @@ class TestIRCases(unittest.TestCase):
         finally:
             twin.parts[0] = observer
 
+    def test_delegated_ascent_uses_each_original_continuation(self):
+        source = Path(__file__).resolve().parents[2] / "Python" / "bytecodes.c"
+        analysis = analyzer.analyze_files([str(source)])
+        formats = ir_generator.compute_formats(analysis)
+        for name in ("YIELD_DELEGATED", "INSTRUMENTED_YIELD_DELEGATED"):
+            output = io.StringIO()
+            out = CWriter(output, 0, False)
+            emitter = ir_generator.IREmitter(out, analysis, formats)
+            inst = ir_generator.handler_instructions(analysis)[name]
+            ir_generator.generate_handler(name, inst, formats[name], emitter, out, False)
+            body = output.getvalue()
+            with self.subTest(name=name):
+                self.assertEqual(ir_generator.metadata_only_passthroughs(inst),
+                                 frozenset({1}))
+                self.assertEqual(body.count("_PyFrame_SetReturnValue(frame, outgoing)"), 1)
+                self.assertEqual(body.count("_PyFrame_PublishDelegatedSuspension"), 1)
+                self.assertEqual(body.count("_Py_LeaveRecursiveCallPy(tstate)"), 1)
+                if name.startswith("INSTRUMENTED_"):
+                    self.assertNotIn("ir_ascent", body)
+                    continue
+                self.assertIn("ir_ascent_count < 16", body)
+                self.assertIn("delegated_ascent_next(frame, &ir_ascent_word)", body)
+                self.assertIn("frame->instr_ptr = frame->return_pc;", body)
+                self.assertIn("next_instr = frame->return_pc + 1;", body)
+                self.assertIn("ir_yield_slot = (uint16_t)IR_A(ir_ascent_word);", body)
+                self.assertIn("INSTRUCTION_STATS(YIELD_DELEGATED);", body)
+                self.assertIn("!defined(Py_DEBUG) && !defined(Py_GIL_DISABLED) && "
+                              "!defined(WITH_DTRACE)", body)
+                publish = body.index("_PyFrame_PublishDelegatedSuspension")
+                suspended = body.index("FT_ATOMIC_STORE_INT8_RELEASE", publish)
+                continued = body.index("if (ir_ascent_next)", suspended)
+                fallback = body.index("_PyFrame_SetReturnValue", continued)
+                self.assertLess(publish, suspended)
+                self.assertLess(suspended, continued)
+                self.assertLess(continued, fallback)
+
+    def test_delegated_ascent_requires_certified_transport(self):
+        source = Path(__file__).resolve().parents[2] / "Python" / "bytecodes.c"
+        analysis = analyzer.analyze_files([str(source)])
+        inst = ir_generator.handler_instructions(analysis)["YIELD_DELEGATED"]
+        producer = inst.parts[-1]
+        original = producer.body.body
+        extra = self.analyze("\ninst(OP, (--)) { opaque(frame); }\n")
+        producer.body.body = original + extra.instructions["OP"].parts[0].body.body
+        try:
+            with self.assertRaisesRegex(SyntaxError, "unchanged unread delegated cursor"):
+                ir_generator.metadata_only_passthroughs(inst)
+        finally:
+            producer.body.body = original
+
     def test_normal_vacate_observer_frame_footprint(self):
         source = Path(__file__).resolve().parents[2] / "Python" / "bytecodes.c"
         analysis = analyzer.analyze_files([str(source)])

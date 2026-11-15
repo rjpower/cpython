@@ -3588,28 +3588,60 @@ class IREmitter(Emitter):
             raise analysis_error("delegated suspension requires its checked transport", tkn)
         self.ownership_event("YIELD_DELEGATED")
         dst = FIELD_VARS[self.format_of(inst).field_of(ROLE_DST)]
+        compose = inst.name == "YIELD_DELEGATED"
         self.emit("assert(frame->owner == FRAME_OWNED_BY_GENERATOR);\n")
+        self.emit(f"assert(_PyValue_IsHome({value}));\n")
+        if compose:
+            self.emit(f"uint16_t ir_yield_slot = (uint16_t){dst};\n")
+            self.emit("#if !defined(Py_DEBUG) && !defined(Py_GIL_DISABLED) && !defined(WITH_DTRACE)\n")
+            self.emit("int ir_ascent_allowed = !IS_PEP523_HOOKED(tstate) &&\n")
+            self.emit("    tstate->c_tracefunc == NULL && tstate->c_profilefunc == NULL &&\n")
+            self.emit("    ((_PyThreadStateImpl *)tstate)->value_tracefunc == NULL &&\n")
+            self.emit("    ((_PyThreadStateImpl *)tstate)->value_profilefunc == NULL &&\n")
+            self.emit("    !frame->pending_redirect;\n")
+            self.emit("for (int ir_ascent_count = 1; ; ir_ascent_count++) {\n")
+            self.emit("_PyIRWord ir_ascent_word;\n")
+            self.emit("int ir_ascent_next = ir_ascent_allowed && ir_ascent_count < 16 &&\n")
+            self.emit("    delegated_ascent_next(frame, &ir_ascent_word);\n")
+            self.emit("#endif\n")
         self.emit("frame->instr_ptr = next_instr;\n")
         self.emit("PyGenObject *ir_yield_gen = _PyGen_GetGeneratorFromFrame(frame);\n")
-        self.emit(f"assert(_PyValue_IsHome({value}));\n")
         self.emit("DTRACE_FUNCTION_RETURN();\n")
         self.emit("tstate->exc_info = ir_yield_gen->gi_exc_state.previous_item;\n")
         self.emit("ir_yield_gen->gi_exc_state.previous_item = NULL;\n")
         self.emit("_Py_LeaveRecursiveCallPy(tstate);\n")
         self.emit("_PyInterpreterFrame *ir_yield_frame = frame;\n")
-        self.emit(f"ir_yield_frame->return_slot = (uint16_t){dst};\n")
+        recipient = "ir_yield_slot" if compose else f"(uint16_t){dst}"
+        self.emit(f"ir_yield_frame->return_slot = {recipient};\n")
         self.emit("_PyThreadState_UpdateLastProfiledFrame(tstate, frame, frame->previous);\n")
         self.emit("frame = tstate->current_frame = frame->previous;\n")
         self.emit("ir_yield_frame->previous = NULL;\n")
         self.emit("((_PyThreadStateImpl *)tstate)->generator_return_kind = GENERATOR_YIELD;\n")
         self.emit("_PyFrame_PublishDelegatedSuspension(ir_yield_frame);\n")
         self.emit("FT_ATOMIC_STORE_INT8_RELEASE(ir_yield_gen->gi_frame_state, FRAME_SUSPENDED_YIELD_FROM);\n")
+        if compose:
+            self.emit("#if !defined(Py_DEBUG) && !defined(Py_GIL_DISABLED) && !defined(WITH_DTRACE)\n")
+            self.emit("if (ir_ascent_next) {\n")
+            # This is the ordinary parent's post-take state. Its recipient
+            # stays NULL while the original C owner continues up the chain.
+            self.emit("frame->phase_state = 0;\n")
+            self.emit("frame->instr_ptr = frame->return_pc;\n")
+            self.emit("next_instr = frame->return_pc + 1;\n")
+            self.emit("ir_yield_slot = (uint16_t)IR_A(ir_ascent_word);\n")
+            self.emit("INSTRUCTION_STATS(YIELD_DELEGATED);\n")
+            self.emit("continue;\n")
+            self.emit("}\n")
+            self.emit("#endif\n")
         self.abrupt_prefix = True
         self.emit("slots = _PyFrame_Slots(frame);\n")
         self.emit("next_instr = frame->return_pc;\n")
         self.emit(f"if (_PyFrame_SetReturnValue(frame, {value})) {{ next_instr = frame->return_pc; }}\n")
         self.emit("LLTRACE_RESUME_FRAME();\n")
         self.emit("DISPATCH();\n")
+        if compose:
+            self.emit("#if !defined(Py_DEBUG) && !defined(Py_GIL_DISABLED) && !defined(WITH_DTRACE)\n")
+            self.emit("}\n")
+            self.emit("#endif\n")
         return False
 
     def binary_reader(self, tkn, tkn_iter, uop, storage, inst):

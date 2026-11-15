@@ -227,7 +227,7 @@ class CompactDomainTests(unittest.TestCase):
             while trace.tb_next is not None:
                 trace = trace.tb_next
             self.assertIs(trace.tb_frame.f_code, code)
-            self.assertEqual(trace.tb_lasti // 8, 3)
+            self.assertEqual(trace.tb_lasti, 3)
             trace = failure = None
             del item
             gc.collect()
@@ -237,7 +237,8 @@ class CompactDomainTests(unittest.TestCase):
         words = [("RESUME", 0), ("LOAD_FAST_BORROW", 2, 0),
                  ("LOAD_FAST_BORROW", 3, 1), ("DELETE_FAST", 1),
                  ("LIST_APPEND", 2, 3, 1), ("RETURN_VALUE", 2)]
-        code = template.replace(co_code=encoded(words))
+        code = template.replace(co_code=encoded(words), co_linetable=b"",
+                                co_exceptiontable=b"")
         function = types.FunctionType(code, {})
         for _ in range(ROUNDS):
             function([], object())
@@ -278,7 +279,7 @@ class CompactDomainTests(unittest.TestCase):
         while trace.tb_next is not None:
             trace = trace.tb_next
         self.assertIs(trace.tb_frame.f_code, code)
-        self.assertEqual(trace.tb_lasti // 8, 4)
+        self.assertEqual(trace.tb_lasti, 4)
         trace = failure = None
         self.assertEqual(_testinternalcapi.gc_verify(), [])
 

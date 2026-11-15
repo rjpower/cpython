@@ -4370,7 +4370,7 @@ dummy_func(
                                          has_self ? CALL_SELF_SUPPLIED : CALL_SELF_ABSENT);
             }
             // The callee holds callable as its f_funcobj
-            window_base[0] = PyValue_NULL;
+            IR_CALLABLE_TRANSFERRED(window_base);
             INPUTS_DEAD();
             IR_WINDOW_TAKEN();
             new_frame = PyValue_Wrap(pushed_frame);

@@ -188,13 +188,53 @@ class PreparedCall:
 
 
 PREPARED_PENDING = "LOAD_FAST_CALL_PENDING"
-PREPARED_CALLS = {
-    "LOAD_FAST_CALL_PY_EXACT_ARGS": PreparedCall("CALL_PY_EXACT_ARGS"),
-    "LOAD_FAST_CALL_NO_SELF_PY_EXACT_ARGS": PreparedCall("CALL_NO_SELF_PY_EXACT_ARGS"),
-    "LOAD_FAST_CALL_METHOD_DESCRIPTOR_FAST": PreparedCall("CALL_METHOD_DESCRIPTOR_FAST"),
-    "LOAD_FAST_CALL_NO_SELF_METHOD_DESCRIPTOR_FAST": PreparedCall("CALL_NO_SELF_METHOD_DESCRIPTOR_FAST"),
-}
+PREPARED_CALLS: dict[str, PreparedCall] = {}
 PREPARED_PREFIX = "LOAD_FAST_BORROW"
+METHOD_PENDING = "LOAD_ATTR_CALL_PENDING"
+METHOD_SELECTED = "LOAD_ATTR_METHOD_CALL_PENDING"
+METHOD_ACTIVE = "LOAD_ATTR_METHOD_CALL_PY_EXACT_ARGS"
+METHOD_PREFIX = "LOAD_ATTR_METHOD_WITH_VALUES"
+METHOD_CONSUMER = "CALL_PY_EXACT_ARGS"
+METHOD_ALIASES = {METHOD_PENDING: "LOAD_ATTR", METHOD_SELECTED: METHOD_PREFIX}
+
+
+@dataclass(frozen=True)
+class CallInputBinding:
+    "A reached native owner, not a saved value in the ordinary CALL home."
+    value: Local
+    expression: str
+
+
+def method_calls(analysis: Analysis) -> bool:
+    insts = all_instructions(analysis)
+    if not {METHOD_PREFIX, METHOD_CONSUMER} <= insts.keys():
+        return False
+    prefix, call = insts[METHOD_PREFIX], insts[METHOD_CONSUMER]
+    outputs = external_io(prefix)[1]
+    fmt = compute_format("LOAD_ATTR", [insts["LOAD_ATTR"], prefix])
+    if (len(outputs) != 2 or canonical_output_sources(prefix, fmt) !=
+            frozenset(entry.item.name for entry in outputs)):
+        return False
+    # The existing read-only guards and initializer may hold this owner.
+    # A new callout before commitment revokes the optional member.
+    committed = False
+    for part in call.parts:
+        if not isinstance(part, (Uop, Skip)):
+            return False
+        if not isinstance(part, Uop):
+            continue
+        if not committed and (part.properties.escapes or part.properties.eval_breaker
+                              or part.properties.switches_frame or part.properties.error_with_pop
+                              or part.properties.error_without_pop or part.properties.sync_sp
+                              or any(token.text.startswith("#") for token in part.body.tokens())):
+            return False
+        markers = [token for token in part.body.tokens()
+                   if token.text == "IR_CALLABLE_TRANSFERRED"]
+        if markers:
+            if committed or len(markers) != 1:
+                return False
+            committed = True
+    return committed
 
 
 def prepared_calls(analysis: Analysis) -> dict[str, PreparedCall]:
@@ -207,7 +247,10 @@ def prepared_calls(analysis: Analysis) -> dict[str, PreparedCall]:
 
 def prepared_handlers(analysis: Analysis) -> tuple[str, ...]:
     calls = prepared_calls(analysis)
-    return (PREPARED_PENDING, *calls) if calls else ()
+    result = (PREPARED_PENDING, *calls) if calls else ()
+    if method_calls(analysis):
+        result += (*METHOD_ALIASES, METHOD_ACTIVE)
+    return result
 
 
 @dataclass(frozen=True)
@@ -266,6 +309,8 @@ def execution_variants(analysis: Analysis) -> dict[str, ExecutionVariant]:
 
 
 def canonical_handler(name: str) -> str:
+    if name in METHOD_ALIASES or name == METHOD_ACTIVE:
+        return "LOAD_ATTR"
     if name == PREPARED_PENDING or name in PREPARED_CALLS:
         return PREPARED_PREFIX
     role = call_role_variant(name)
@@ -1246,7 +1291,9 @@ def handler_instructions(analysis: Analysis) -> dict[str, Instruction]:
     for name, (base, _, _) in call_role_variants(analysis).items():
         result[name] = result[base]
     for name in prepared_handlers(analysis):
-        result[name] = result[PREPARED_PREFIX]
+        result[name] = result[METHOD_ALIASES.get(name, METHOD_PREFIX)
+                              if name in METHOD_ALIASES or name == METHOD_ACTIVE
+                              else PREPARED_PREFIX]
     return result
 
 
@@ -2407,7 +2454,8 @@ def compute_formats(analysis: Analysis) -> dict[str, IRFormat]:
     for name, (base, _, _) in call_role_variants(analysis).items():
         formats[name] = formats[base]
     for name in prepared_handlers(analysis):
-        prefix = formats[PREPARED_PREFIX]
+        prefix = formats["LOAD_ATTR" if name in METHOD_ALIASES or name == METHOD_ACTIVE
+                         else PREPARED_PREFIX]
         span = prepared_calls(analysis).get(name)
         formats[name] = (replace(prefix, runs_code=prefix.runs_code or
                                 formats[span.consumer].runs_code)
@@ -2454,6 +2502,8 @@ class SlotLayout:
     native_entry: bool = False  # checked native interpreter-exit homes
     call_kind: str | None = None
     fresh_result: bool = False   # cold vacancy certificate of a prepared prefix
+    method_outputs: tuple[str, str] | None = None
+    call_input: CallInputBinding | None = None
 
     @staticmethod
     def empty() -> "SlotLayout":
@@ -2695,6 +2745,8 @@ class IRStack(Stack):
         # A logical IO declaration alone cannot establish its physical effect.
         self.home_writes = 0
         self.fresh_publications = 0
+        self.method_result: Local | None = None
+        self.method_self_published = False
         self.home_write_receipts = 0
         self.read_fields: dict[int, bool] = {}
         self.unknown_read = False
@@ -2725,6 +2777,8 @@ class IRStack(Stack):
         other.spent_views = set(self.spent_views)
         other.roles = self.roles
         other.window_taken = self.window_taken
+        other.method_result = self.method_result.copy() if self.method_result else None
+        other.method_self_published = self.method_self_published
         other.observer_inputs = list(self.observer_inputs)
         other.null_paths = {edge: set(names) for edge, names in self.null_paths.items()}
         other.null_stores = dict(self.null_stores)
@@ -2947,6 +3001,12 @@ class IRStack(Stack):
         return None
 
     def load(self, var: StackItem, memory_offset: PointerOffset) -> str:
+        if (self.layout.call_input is not None and not var.is_array()
+                and memory_offset == self.layout.base):
+            # This input has no readable home until a materializing exit.
+            self.home_node = None
+            self.unknown_read = True
+            return self.layout.call_input.expression
         for names in self.null_paths.values():
             names.discard(var.name)
         lay = self.layout
@@ -2987,6 +3047,11 @@ class IRStack(Stack):
         fresh = before is None or not before.in_local
         self.loaded_value = None
         local = super().pop(var, out)
+        if (self.layout.call_input is not None and not var.is_array()
+                and local.memory_offset == self.layout.base):
+            local.memory_offset = None
+            local.ir_value = None
+            local.owns_value = self.layout.call_input.value.owns_value
         if self.loaded_value is not None:
             local.ir_value = self.loaded_value
         lay = self.layout
@@ -3049,6 +3114,29 @@ class IRStack(Stack):
             canonical_result = var.name
         out.start_line()
         p = memory_offset.as_int()
+        if self.layout.method_outputs is not None:
+            method, receiver = self.layout.method_outputs
+            if var.name in (method, receiver):
+                if (not self.final or not var.owns_value or var.ir_inplace is not None
+                        or var.name not in self.layout.canonical_outputs):
+                    raise StackError("method prefix lacks its reached canonical owner")
+                self.home_node = None
+                if var.name == method:
+                    if self.method_result is not None:
+                        raise StackError("method prefix published its callable twice")
+                    self.method_result = var.copy()
+                    self.method_result.memory_offset = None
+                    self.method_result.ir_value = None
+                    out.emit(f"IR_SLOT({FIELD_VARS[self.layout.dst]}) = PyValue_NULL;\n")
+                    out.emit(f"ir_method_callable = {var.name};\n")
+                    var.owns_value = False
+                    return False
+                if self.method_result is None or self.method_self_published:
+                    raise StackError("method receiver publication is out of order")
+                out.emit(f"IR_PUBLISH_CANONICAL_TEMP({self.out_slot(memory_offset)}, {var.name});\n")
+                var.owns_value = False
+                self.method_self_published = True
+                return True
         if self.reloaded:
             self.home_node = None
             # A value that the instruction hands to the frame it switched
@@ -3425,6 +3513,10 @@ class IREmitter(Emitter):
         self.error_source = None
         self.owning_output_source = None
         self.prepared_snapshot = None
+        self.call_input: CallInputBinding | None = None
+        self.call_input_transferred = False
+        self.method_output: Local | None = None
+        self.method_acquired: str | None = None
         self.callback_current_identity = False
         self.error_unwind_sources = set()
         self.error_terminal_sources = set()
@@ -3446,6 +3538,7 @@ class IREmitter(Emitter):
         self._replacers["IR_DST_SLOT"] = self.ir_dst_slot
         self._replacers["IR_BASE"] = self.ir_base
         self._replacers["IR_WINDOW_TAKEN"] = self.ir_window_taken
+        self._replacers["IR_CALLABLE_TRANSFERRED"] = self.callable_transferred
         self._replacers["IR_COMPLETE_STEP"] = self.complete_step
         self._replacers["IR_PROCESS_ERROR"] = self.process_error
         self._replacers["IR_OBSERVE_COMMITTED_BRANCH"] = self.observe_committed_branch
@@ -4041,6 +4134,32 @@ class IREmitter(Emitter):
         self.macro_args(tkn, tkn_iter, len(uop.stack.outputs))
         return True
 
+    def note_method_acquisition(self, token: Token, storage: Storage) -> None:
+        "Record an operation actually lowered for a checked direct output RHS."
+        outputs = storage.stack.layout.method_outputs
+        if outputs is None or self.statement is None:
+            return
+        tokens = [t for t in self.statement.contents if t.kind != "COMMENT"]
+        if (len(tokens) > 3 and tokens[0].text in outputs and
+                tokens[1].kind == "EQUALS" and tokens[2] is token and
+                any(var.name == tokens[0].text for var in storage.outputs)):
+            self.method_acquired = tokens[0].text
+
+    def callable_transferred(self, tkn, tkn_iter, uop, storage, inst):
+        args = self.macro_args(tkn, tkn_iter, 1)
+        self.out.start_line()
+        if self.call_input is None:
+            self.emit(f"{args[0]}[0] = PyValue_NULL;\n")
+        else:
+            current = storage.inputs[0] if storage.inputs else None
+            if (self.call_input_transferred or not self.call_input.value.owns_value
+                    or current is None or not current.owns_value or current.ir_inplace is not None):
+                raise analysis_error("CALL has no current callable owner", tkn)
+            self.call_input_transferred = True
+            current.owns_value = False
+            self.emit("/* The initializer adopted the native callable owner. */\n")
+        return True
+
     def input_slot(self, inst: Instruction, index: int) -> str:
         """The slot of input index, from the handler's word as read before
         the operation ran: no reload happens between an operation and the
@@ -4441,6 +4560,8 @@ class IREmitter(Emitter):
         return (var is not None and var.known_object) or name.text == self.killed_pointer
 
     def value_pointer_variant(self, tkn, tkn_iter, uop, storage, inst):
+        if tkn.text == "PyValue_DUP":
+            self.note_method_acquisition(tkn, storage)
         lparen = next(tkn_iter)
         assert lparen.kind == "LPAREN"
         arg = tkn_iter.peek()
@@ -4538,6 +4659,8 @@ class IREmitter(Emitter):
             raise analysis_error(
                 f"{tkn.text}({name.text}): not a stack variable", name)
         field = self.view_field(name, storage)
+        if tkn.text == "TAKE":
+            self.note_method_acquisition(tkn, storage)
         if field is not None:
             self.spend_owner(field, tkn, storage)
             texts = [x.text for x in self.statement.contents] \
@@ -5047,6 +5170,7 @@ class IREmitter(Emitter):
         self.statement = stmt
         self.element_result = None
         self.owning_take_output = None
+        self.method_acquired = None
         # Capture RHS facts before TAKE/DEAD or an escaping release kills
         # its source. Apply them to the surviving identities after emission.
         locals = self.current_value_locals(storage)
@@ -5141,6 +5265,11 @@ class IREmitter(Emitter):
                           if self.owning_output_source is not None else None)
         self.apply_value_transport(storage, assignment, transport, sources,
                                    nonnull_changes, result)
+        if (reachable and assignment is not None and
+                assignment[0] == self.method_acquired):
+            for var in storage.outputs:
+                if var.name == self.method_acquired:
+                    var.owns_value = True
         snapshot = self.prepared_snapshot
         if (reachable and snapshot is not None and snapshot.producer is uop and
                 stmt in uop.body.body and assignment is not None and
@@ -5540,6 +5669,10 @@ class IREmitter(Emitter):
             self.error_terminal_sources.add(self.error_redispatch_origin)
         else:
             self.error_uncovered = True
+        if self.call_input is not None:
+            if self.call_input_transferred:
+                raise analysis_error("CALL guard follows callable transfer", inst.where)
+            self.emit(f"IR_PUBLISH_CANONICAL_TEMP(window[0], {self.call_input.expression});\n")
         if self.call_kind:
             self.emit(f"if (call_state & CALL_EFFECTS) {{ goto {self.call_fallback}; }}\n")
             self.call_fallback_used = True
@@ -6560,7 +6693,9 @@ def emit_final_outputs(inst, fmt, mode, stack: IRStack, out: CWriter) -> int | N
 
 def generate_handler(name: str, inst: Instruction, fmt: IRFormat,
                      emitter: IREmitter, out: CWriter, record: bool, *,
-                     body_only: bool = False, prepared_prefix: bool = False) -> None:
+                     body_only: bool = False, prepared_prefix: bool = False,
+                     method_prefix: bool = False,
+                     call_input: CallInputBinding | None = None) -> None:
     """The handler name, which runs inst: inst itself, or for a handler of a
     BINARY_OP operation, BINARY_OP with that operation.
 
@@ -6597,7 +6732,8 @@ def generate_handler(name: str, inst: Instruction, fmt: IRFormat,
     emitter.out = CWriter.null()
     try:
         emit_handler(name, inst, fmt, emitter, emitter.out, record, roles,
-                     body_only=body_only, prepared_prefix=prepared_prefix)
+                     body_only=body_only, prepared_prefix=prepared_prefix,
+                     method_prefix=method_prefix, call_input=call_input)
     finally:
         emitter.out = saved
     for var, kinds in sorted(roles.items()):
@@ -6608,7 +6744,8 @@ def generate_handler(name: str, inst: Instruction, fmt: IRFormat,
                 inst.where)
     emitter.declared_roles = roles
     emit_handler(name, inst, fmt, emitter, out, record, {},
-                 body_only=body_only, prepared_prefix=prepared_prefix)
+                 body_only=body_only, prepared_prefix=prepared_prefix,
+                 method_prefix=method_prefix, call_input=call_input)
 
 
 @dataclass(frozen=True)
@@ -7110,7 +7247,8 @@ def current_operation_preserves_scratch(inst: Instruction, fmt: IRFormat, source
 def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
                  emitter: IREmitter, out: CWriter, record: bool,
                  roles: dict[str, set[str]], *, body_only: bool = False,
-                 prepared_prefix: bool = False) -> None:
+                 prepared_prefix: bool = False, method_prefix: bool = False,
+                 call_input: CallInputBinding | None = None) -> None:
     "One pass of generate_handler, which records the roles it finds"
     emitter.pending_owner = None
     emitter.shape_read_guards = 0
@@ -7157,10 +7295,14 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
     emitter.call_normal_drained = False
     emitter.call_kind = ""
     emitter.taken_outputs = set()
+    emitter.call_input = call_input
+    emitter.call_input_transferred = False
+    emitter.method_output = None
     operation = None
     emitter.has_record = record
     if (name != inst.name and name not in EXECUTION_VARIANTS
             and name != PREPARED_PENDING and name not in PREPARED_CALLS
+            and name not in METHOD_ALIASES and name != METHOD_ACTIVE
             and call_role_variant(name) is None):
         operation = "NB_" + name.removeprefix(BINARY_OP_FAMILY + "_")
     transaction = uses_call_transaction(inst)
@@ -7203,7 +7345,7 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
         out.emit("_PyValueTemps value_owners;\n")
         out.emit(f"value_owners = (_PyValueTemps){{value_boxes, 0, {bridge_bound}}};\n")
         out.emit("_PyValueTemps *value_temps = &value_owners;\n")
-    if fmt.store_dst and not prepared_prefix:
+    if fmt.store_dst and not prepared_prefix and not method_prefix:
         # The old value of a local that dst names, released after the
         # result is stored (release_displaced)
         out.emit("PyValue ir_displaced = PyValue_NULL;\n")
@@ -7315,10 +7457,15 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
                      canonical_outputs=canonical_output_sources(inst, fmt),
                      owning_result=owned_alias_result(inst, external_io(inst)[1]),
                      fresh_result=prepared_prefix,
-                     call_kind=emitter.call_kind if call_window else None)
+                     call_kind=emitter.call_kind if call_window else None,
+                     method_outputs=(tuple(entry.item.name for entry in external_io(inst)[1])
+                                     if method_prefix else None), call_input=call_input)
     if emitter.execution_variant is not None:
         layout = replace(layout, local_fields=emitter.execution_variant.local_fields,
                          temp_fields=emitter.execution_variant.temp_fields)
+    if method_prefix and (len(layout.method_outputs) != 2 or
+            layout.canonical_outputs != frozenset(layout.method_outputs)):
+        raise analysis_error("method prefix lacks its complete canonical outputs", inst.where)
     stack: Stack = IRStack(layout, roles)
     insert_braces = len([p for p in inst.parts if isinstance(p, Uop)]) > 1
     reachable = True
@@ -7351,7 +7498,7 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
         # exits, outcome protocols and raw frame access need their own recipe.
         emitter.normal_inputs_cleared = (normal_vacate_capability(inst, fmt)
                                          or emitter.disjoint_child_drained)
-        if fmt.store_dst and not prepared_prefix:
+        if fmt.store_dst and not prepared_prefix and not method_prefix:
             emitter.release_displaced()
             # The reached displaced-binding cleanup may call Python after
             # output publication. It preserves canonical cells but widens
@@ -7378,6 +7525,10 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
         if prepared_prefix:
             if stack.fresh_publications != 1:
                 raise analysis_error("prepared prefix needs one reached fresh publication", inst.where)
+        elif method_prefix:
+            if stack.method_result is None or not stack.method_self_published:
+                raise analysis_error("method prefix lacks its final owner handoff", inst.where)
+            emitter.method_output = stack.method_result.copy()
         else:
             out.emit("DISPATCH();\n")
         emitter.error_finalized = True
@@ -7389,6 +7540,8 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
         # themselves. Every ordinary successor must have such a commit; a
         # nonbranching handler has only its fallthrough successor to cover.
         emitter.normal_inputs_cleared = True
+    if call_input is not None and not emitter.call_input_transferred:
+        raise analysis_error("CALL did not consume its native callable owner", inst.where)
     if call_window and emitter.call_fallback_used:
         out.emit(f"{emitter.call_fallback}:;\n")
         emitter.call_completion()
@@ -7483,6 +7636,51 @@ def generate_prepared_call(name: str, span: PreparedCall, analysis: Analysis,
     out.emit("}\n")
 
 
+def generate_method_call(analysis: Analysis, formats: dict[str, IRFormat],
+                         boxing: set[str], out: CWriter,
+                         checkpoints: dict[str, tuple[ErrorCheckpoint, ...]]) -> None:
+    """The same prefix and exact CALL, with one explicit owning input source."""
+    if not method_calls(analysis):
+        raise ValueError("method CALL lacks its source composition")
+    insts = handler_instructions(analysis)
+    out.emit(f"\nTARGET({METHOD_ACTIVE}) {{\n")
+    out.emit("#ifdef Py_DEBUG\n")
+    out.emit("if (frame->lltrace >= 5) {\n")
+    out.emit(f"Py_MUSTTAIL return _TAIL_CALL_{METHOD_PREFIX}(TAIL_CALL_ARGS);\n")
+    out.emit("}\n#endif\n")
+    out.emit("if (frame->owner != FRAME_OWNED_BY_THREAD) {\n")
+    out.emit(f"Py_MUSTTAIL return _TAIL_CALL_{METHOD_PREFIX}(TAIL_CALL_ARGS);\n")
+    out.emit("}\n")
+    out.emit("PyValue ir_method_callable;\n")
+    prefix = IREmitter(out, analysis, formats)
+    prefix.handler_format = formats[METHOD_PREFIX]
+    generate_handler(METHOD_PREFIX, insts[METHOD_PREFIX], formats[METHOD_PREFIX],
+                     prefix, out, METHOD_PREFIX in boxing, body_only=True,
+                     method_prefix=True)
+    value = prefix.method_output
+    if value is None or not value.owns_value or value.ir_inplace is not None:
+        raise ValueError("method CALL lacks its actual current owner")
+    out.emit("ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);\n")
+    inner = IREmitter(out, analysis, formats)
+    inner.handler_format = formats[METHOD_CONSUMER]
+    inner.allowed_error_checkpoints = frozenset(
+        cp.id for cp in checkpoints.get(METHOD_CONSUMER, ()))
+    generate_handler(METHOD_CONSUMER, insts[METHOD_CONSUMER], formats[METHOD_CONSUMER],
+                     inner, out, METHOD_CONSUMER in boxing, body_only=True,
+                     call_input=CallInputBinding(value, "ir_method_callable"))
+    if (not inner.call_input_transferred or inner.boxes or inner.error_checkpoint_sites):
+        raise ValueError("method CALL changed its owning input boundary")
+    reference_out = CWriter.null()
+    reference = IREmitter(reference_out, analysis, formats)
+    reference.handler_format = formats[METHOD_CONSUMER]
+    reference.allowed_error_checkpoints = inner.allowed_error_checkpoints
+    generate_handler(METHOD_CONSUMER, insts[METHOD_CONSUMER], formats[METHOD_CONSUMER],
+                     reference, reference_out, METHOD_CONSUMER in boxing)
+    if handler_receipts(inner) != handler_receipts(reference):
+        raise ValueError("method CALL changed its ordinary body receipts")
+    out.emit("}\n")
+
+
 def generate_ir_cases(analysis: Analysis, formats: dict[str, IRFormat],
                       boxing: set[str], outfile: TextIO, lines: bool,
                       checkpoints: dict[str, tuple[ErrorCheckpoint, ...]] | None = None) -> None:
@@ -7490,8 +7688,11 @@ def generate_ir_cases(analysis: Analysis, formats: dict[str, IRFormat],
     emitter = IREmitter(out, analysis, formats)
     out.emit("\n")
     for name, inst in sorted(handler_instructions(analysis).items()):
-        if name == PREPARED_PENDING:
+        if name == PREPARED_PENDING or name in METHOD_ALIASES:
             continue  # Its dispatch entry aliases the ordinary LOAD function.
+        if name == METHOD_ACTIVE:
+            generate_method_call(analysis, formats, boxing, out, checkpoints or {})
+            continue
         span = prepared_calls(analysis).get(name)
         if span is not None:
             generate_prepared_call(name, span, analysis, formats, boxing, out,
@@ -8917,13 +9118,18 @@ def handler_contracts(analysis: Analysis,
             normal_storage=normal_storage.get(name),
         )
     for name in prepared_handlers(analysis):
-        effects = set(result[PREPARED_PREFIX].effects)
+        prefix = (METHOD_ALIASES.get(name, METHOD_PREFIX)
+                  if name in METHOD_ALIASES or name == METHOD_ACTIVE else PREPARED_PREFIX)
+        effects = set(result[prefix].effects)
         if name in PREPARED_CALLS:
             effects.update(result[PREPARED_CALLS[name].consumer].effects)
             effects.discard("_PyIR_PURE")
+        if name == METHOD_ACTIVE:
+            effects.update(result[METHOD_CONSUMER].effects)
+            effects.discard("_PyIR_PURE")
         effects.add("_PyIR_EXECUTION_ONLY")
         result[name] = replace(result[name], effects=sorted(effects))
-        if name in PREPARED_CALLS:
+        if name in PREPARED_CALLS or name == METHOD_ACTIVE:
             # The executing body crosses into the original CALL PC. Its
             # poststate is not a one-word LOAD transfer or error program.
             result[name] = replace(result[name],
@@ -9174,7 +9380,7 @@ def generate_ir_targets(filenames: list[str], analysis: Analysis,
         out.emit(f"{function_proto(name)};\n")
     out.emit("\n")
     for name in sorted(ids):
-        if name == PREPARED_PENDING:
+        if name == PREPARED_PENDING or name in METHOD_ALIASES:
             continue
         out.emit(f"{function_proto(name)};\n")
     out.emit("\n")
@@ -9191,6 +9397,7 @@ def generate_ir_targets(filenames: list[str], analysis: Analysis,
         name = by_index.get(i, "UNKNOWN_OPCODE")
         if name == PREPARED_PENDING:
             name = PREPARED_PREFIX
+        name = METHOD_ALIASES.get(name, name)
         out.emit(f"[{i}] = _TAIL_CALL_{name},\n")
     out.emit("};\n")
 

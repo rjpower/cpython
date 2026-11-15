@@ -874,6 +874,9 @@ shape_read_dup(PyObject *owner, uint32_t offset)
         } \
     } while (0)
 
+/* The ordinary exact initializer transfers the window's callable owner. */
+#define IR_CALLABLE_TRANSFERRED(WINDOW) ((WINDOW)[0] = PyValue_NULL)
+
 /* After a frame switch, V goes to the slot of the frame that control came
  * back to (frame->return_slot). */
 #define IR_STORE_RETURN(V) \

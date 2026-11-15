@@ -28,6 +28,13 @@ from ir_generator import (
     EXECUTION_VARIANTS,
     PREPARED_PENDING,
     PREPARED_PREFIX,
+    METHOD_PENDING,
+    METHOD_SELECTED,
+    METHOD_ACTIVE,
+    METHOD_PREFIX,
+    METHOD_CONSUMER,
+    METHOD_ALIASES,
+    method_calls,
     prepared_calls,
     prepared_handlers,
     canonical_result_source,
@@ -102,7 +109,7 @@ def handler_facts(analysis: Analysis, formats: dict[str, IRFormat]
             base = call_role[1]
         prepared = name in prepared_handlers(analysis)
         if prepared:
-            base = PREPARED_PREFIX
+            base = canonical_handler(name)
         bases[name] = base
         parts = ["_PyIR_H_METADATA"]
         if name in dispatch:
@@ -274,7 +281,7 @@ def generate_ir_metadata(
         out.emit("switch (handler) {\n")
         for name in prepared_handlers(analysis):
             out.emit(f"case {name}:\n")
-        if spans:
+        if prepared_handlers(analysis):
             out.emit("return 2;\n")
         out.emit("default: return 0;\n")
         out.emit("}\n")
@@ -291,7 +298,7 @@ def generate_ir_metadata(
         out.emit("}\n\n")
         out.emit("static inline int\n_PyIR_PreparedCallWindow(int handler) {\n")
         out.emit("switch (handler) {\n")
-        if spans:
+        if spans or method_calls(analysis):
             for name in sorted(insts):
                 fmt = formats[name]
                 if (fmt.group == "CALL" and not name.startswith("INSTRUMENTED_")
@@ -301,6 +308,26 @@ def generate_ir_metadata(
             out.emit("return 1;\n")
         out.emit("default: return 0;\n")
         out.emit("}\n")
+        out.emit("}\n\n")
+        out.emit("static inline int\n_PyIR_PreparedCallOrdinaryPrefix(int handler) {\n")
+        out.emit("switch (handler) {\n")
+        for name in prepared_handlers(analysis):
+            prefix = (METHOD_ALIASES.get(name, METHOD_PREFIX)
+                      if name in METHOD_ALIASES or name == METHOD_ACTIVE else PREPARED_PREFIX)
+            out.emit(f"case {name}: return {prefix};\n")
+        out.emit("default: return handler;\n")
+        out.emit("}\n")
+        out.emit("}\n")
+        out.emit("static inline int\n_PyIR_PreparedCallSelect(int prefix, int consumer) {\n")
+        out.emit("if (!_PyIR_PreparedCallWindow(consumer)) { return 0; }\n")
+        out.emit(f"if (prefix == {PREPARED_PREFIX}) {{ return _PyIR_PreparedCallHead(consumer); }}\n" if spans else "")
+        if method_calls(analysis):
+            out.emit(f"if (prefix == {METHOD_PREFIX}) {{\n")
+            out.emit(f"return consumer == {METHOD_CONSUMER} ? {METHOD_ACTIVE} : {METHOD_SELECTED};\n}}\n")
+            out.emit(f"if (prefix == LOAD_ATTR) {{ return {METHOD_PENDING}; }}\n")
+        out.emit("return 0;\n}\n")
+        out.emit("static inline int\n_PyIR_MethodCallPrefix(int handler) {\n")
+        out.emit("return handler == LOAD_ATTR;\n" if method_calls(analysis) else "return 0;\n")
         out.emit("}\n\n")
         for kind, bit in (("SPECIALIZED", 1), ("INSTRUMENTED", 2),
                           ("BINARY_OP", 4), ("IR_ONLY", 8), ("NOFB", 16),

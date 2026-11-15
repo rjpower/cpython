@@ -3797,20 +3797,26 @@ normal_transfer_proof(const semantic_image *image,
             /* Inspect only final incoming facts. Replay always reads the
              * immutable image, never the unpublished execution aliases. */
             if (executing != NULL && i + 1 < n &&
-                _PyIR_PreparedCallPrefix(IR_HANDLER(words[i])) &&
+                _PyIR_MethodCallPrefix(IR_HANDLER(words[i])) &&
                 _PyIR_PreparedCallWindow(IR_HANDLER(words[i + 1])))
             {
                 int dst = (int)IR_A(words[i]);
                 int base = (int)IR_B(words[i + 1]);
                 int argc = admitted_word_arg(words[i + 1], image->fbinit, image->nfb);
-                if (dst >= nl && dst != IR_NO_DST && argc > 0 &&
-                    dst >= base + 2 && dst < base + 2 + argc)
+                int receiver = (int)IR_B(words[i]);
+                if (dst >= nl && dst != IR_NO_DST && argc == 0 &&
+                    dst == base && dst + 1 < nl + image->scratch && receiver < nl &&
+                    !_PyIR_FormatOf(IR_HANDLER(words[i + 1]))->call_input_holes &&
+                    (admitted_word_arg(words[i], image->fbinit, image->nfb) & 1))
                 {
                     unsigned int facts = semantic_home_facts(&work, state, dst, nl);
+                    unsigned int self = semantic_home_facts(&work, state, dst + 1, nl);
                     if ((facts & (1u << SEM_NO_HOME)) &&
-                        !(facts & (1u << SEM_MAY_OWNER)))
+                        !(facts & (1u << SEM_MAY_OWNER)) &&
+                        (self & (1u << SEM_NO_HOME)) &&
+                        !(self & (1u << SEM_MAY_OWNER)))
                     {
-                        _PyIR_SetHandler(&executing[i], _PyIR_PreparedCallHead(0));
+                        _PyIR_SetHandler(&executing[i], LOAD_ATTR_CALL_PENDING);
                     }
                 }
             }

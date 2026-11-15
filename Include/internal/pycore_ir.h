@@ -777,7 +777,7 @@ PyAPI_FUNC(int) _PyIR_OriginalHandler(struct _PyInterpreterFrame *frame,
 PyAPI_FUNC(int) _PyCode_HandlerFor(PyCodeObject *co, int i, int opcode);
 
 /* Live rewrites revoke overlapping prepared spans. Only specialization may
- * carry an existing cold nomination to the replacement CALL handler. */
+ * carry an existing cold nomination across either site's replacement. */
 int _PyIR_ReplaceHandler(PyCodeObject *co, _PyIRWord *words, int i,
                          int handler, int specialize);
 

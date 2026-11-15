@@ -468,21 +468,28 @@ _PyIR_ReplaceHandler(PyCodeObject *co, _PyIRWord *words, int i,
         return _Py_atomic_compare_exchange_uint64(&words[i], &old, replacement);
     }
 #else
-    int nominated = 0;
+    int nominated = -1;
     /* The bounded interface also permits a future three-word certificate.
      * No raw pointer preceding the executing word array is formed. */
     for (int head = Py_MAX(0, i - 2); head <= i; head++) {
         int extent = _PyIR_PreparedCallExtent(IR_HANDLER(words[head]));
         if (extent && head + extent > i) {
-            nominated |= specialize && head + 1 == i;
-            _PyIR_SetHandler(&words[head], _PyCode_InstrHandler(co, head));
+            if (specialize) {
+                nominated = head;
+            }
+            _PyIR_SetHandler(&words[head],
+                _PyIR_PreparedCallOrdinaryPrefix(IR_HANDLER(words[head])));
         }
     }
 #endif
     _PyIR_SetHandler(&words[i], handler);
 #ifndef Py_GIL_DISABLED
-    if (nominated && !(_PyIR_HandlerFlags[handler] & _PyIR_H_INSTRUMENTED)) {
-        _PyIR_SetHandler(&words[i - 1], _PyIR_PreparedCallHead(handler));
+    if (nominated >= 0 && !(_PyIR_HandlerFlags[handler] & _PyIR_H_INSTRUMENTED)) {
+        int selected = _PyIR_PreparedCallSelect(IR_HANDLER(words[nominated]),
+                                               IR_HANDLER(words[nominated + 1]));
+        if (selected) {
+            _PyIR_SetHandler(&words[nominated], selected);
+        }
     }
 #endif
     return 1;

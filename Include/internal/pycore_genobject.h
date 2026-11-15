@@ -45,6 +45,31 @@ typedef struct _PyGenDelegation {
 
 #define _Py_GEN_DELEGATION_MAX_MEMBERS 64
 
+typedef struct {
+    _PyInstr *instr_ptr;
+    _PyInstr *return_pc;
+    _PyIRHomeView homes;
+    _PyIRHomeAuthority home_authority;
+    uint16_t return_slot;
+    uint16_t phase_state;
+    int8_t frame_state;
+} _PyGenDelegationView;
+
+/* Membership views are valid only until the next callback or mutation.
+ * A nonmember's ordinary fields remain authoritative. */
+PyAPI_FUNC(int8_t) _PyGen_GetEffectiveState(PyGenObject *gen);
+PyAPI_FUNC(int) _PyGen_GetDelegationView(PyGenObject *gen,
+                                       _PyGenDelegationView *view);
+PyAPI_FUNC(void) _PyGen_MaterializeDelegation(PyGenObject *gen,
+                                            PyThreadState *owner_hint);
+
+static inline void
+_PyGen_ResetProfileAnchor(PyThreadState *tstate)
+{
+    tstate->last_profiled_frame = NULL;
+    tstate->last_profiled_frame_seq++;
+}
+
 #if SIZEOF_VOID_P == 8 && !defined(Py_GIL_DISABLED)
 static_assert(sizeof(_PyGenDelegationLink) == 16,
               "delegation links must remain bounded nonowning pairs");
@@ -60,6 +85,9 @@ static_assert(offsetof(PyCoroObject, cr_iframe) ==
               offsetof(PyAsyncGenObject, ag_iframe) ==
               offsetof(PyGenObject, gi_iframe),
               "generator subtypes share the membership and frame layout");
+static_assert(_PyIR_PHASE_CHILD_WAIT == 8 &&
+              (_PyIR_PHASE_CHILD_WAIT & _PyIR_PHASE_PUBLISHED) == 0,
+              "materialized child wait must retain unpublished NULL control");
 #endif
 
 

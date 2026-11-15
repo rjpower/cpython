@@ -591,6 +591,9 @@ enum {
     _PyIR_PHASE_BINARY_PROVIDER,
     _PyIR_PHASE_BINARY_RETIRE,
     _PyIR_PHASE_BINARY_ERROR_RESTORE,
+    /* Materialized child wait has initialized NULL-control authority only.
+     * It must never be combined with _PyIR_PHASE_PUBLISHED. */
+    _PyIR_PHASE_CHILD_WAIT,
 };
 #define _PyIR_PHASE_PUBLISHED (1u << 8)
 #define _PyIR_PHASE_STATUS_SHIFT 9

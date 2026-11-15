@@ -157,26 +157,65 @@ class CreatedGeneratorTests(unittest.TestCase):
         self.assertIsNone(old_code())
         self.assertIsNone(payload_ref())
 
-    def test_allocation_failure_unwinds_committed_inputs(self):
+    def test_allocation_failure_unwinds_original_input_homes(self):
         _testcapi = import_helper.import_module("_testcapi")
-        namespace = functions(1)
-        target, parent = namespace["target"], namespace["parent"]
+        for count in (0, 1, 12):
+            with self.subTest(count=count):
+                namespace = functions(count)
+                target, parent = namespace["target"], namespace["parent"]
+                events = []
 
+                class Payload:
+                    def __del__(self):
+                        events.append(_testinternalcapi.gc_verify())
+
+                value = Payload()
+                reference = weakref.ref(value)
+                args = (value,) * count
+                iterator = warm_parent(parent, target, *args)
+                self.assert_creator(parent.__code__)
+                del value, args
+                with self.assertRaises(MemoryError):
+                    _testcapi.call_with_nomemory(0, 1, next, iterator)
+                self.assertIsNone(iterator.gi_frame)
+                iterator.close()
+                gc.collect()
+                self.assertIsNone(reference())
+                self.assertEqual(events, [[]])
+                self.assertEqual(_testinternalcapi.gc_verify(), [])
+
+    def test_argument_and_callable_aliases_transfer_independent_owners(self):
         class Payload:
             pass
 
-        value = Payload()
-        reference = weakref.ref(value)
-        iterator = warm_parent(parent, target, value)
-        self.assert_creator(parent.__code__)
-        del value
-        with self.assertRaises(MemoryError):
-            _testcapi.call_with_nomemory(0, 1, next, iterator)
-        self.assertIsNone(iterator.gi_frame)
-        iterator.close()
-        gc.collect()
-        self.assertIsNone(reference())
-        self.assertEqual(_testinternalcapi.gc_verify(), [])
+        namespace = functions(3)
+        target = namespace["target"]
+        for image in routes(namespace["parent"].__code__):
+            with self.subTest(image=image):
+                parent = types.FunctionType(image, namespace)
+                value = Payload()
+                reference = weakref.ref(value)
+                iterator = warm_parent(parent, target, value, value, target)
+                self.assert_creator(parent.__code__)
+                child = next(iterator)
+                try:
+                    self.assertIs(child.cr_frame.f_locals["a0"], value)
+                    self.assertIs(child.cr_frame.f_locals["a1"], value)
+                    self.assertIs(child.cr_frame.f_locals["a2"], target)
+                    with self.assertRaises(StopIteration) as stopped:
+                        child.send(None)
+                    result = stopped.exception.value
+                    self.assertIs(result[0], value)
+                    self.assertIs(result[1], value)
+                    self.assertIs(result[2], target)
+                    del result, stopped
+                finally:
+                    child.close()
+                    iterator.close()
+                del value, child, iterator
+                gc.collect()
+                self.assertIsNone(reference())
+                self.assertEqual(_testinternalcapi.gc_verify(), [])
 
     def test_displaced_local_callback_observes_publication_and_eventual_release(self):
         namespace = functions(1)

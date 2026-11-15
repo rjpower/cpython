@@ -1197,9 +1197,8 @@ make_gen(PyTypeObject *type, PyFunctionObject *func, PyCodeObject *code)
     return (PyObject *)gen;
 }
 
-static PyObject *
-make_coro(PyFunctionObject *func, PyCodeObject *code,
-          _PyInterpreterFrame *origin_frame)
+PyObject *
+_Py_MakeCoro(PyFunctionObject *func, PyCodeObject *code)
 {
     /* The executing frame pins code independently of mutable func_code. */
     int coro_flags = code->co_flags &
@@ -1232,14 +1231,10 @@ make_coro(PyFunctionObject *func, PyCodeObject *code,
     if (origin_depth == 0) {
         ((PyCoroObject *)coro)->cr_origin_or_finalizer = NULL;
     } else {
-        _PyInterpreterFrame *frame = origin_frame;
-        if (frame == NULL) {
-            frame = tstate->current_frame;
-            assert(frame);
-            assert(_PyFrame_IsIncomplete(frame));
-            frame = frame->previous;
-        }
-        frame = _PyFrame_GetFirstComplete(frame);
+        _PyInterpreterFrame *frame = tstate->current_frame;
+        assert(frame);
+        assert(_PyFrame_IsIncomplete(frame));
+        frame = _PyFrame_GetFirstComplete(frame->previous);
         PyObject *cr_origin = _PyCoro_ComputeOrigin(origin_depth, frame);
         ((PyCoroObject *)coro)->cr_origin_or_finalizer = cr_origin;
         if (!cr_origin) {
@@ -1248,22 +1243,6 @@ make_coro(PyFunctionObject *func, PyCodeObject *code,
         }
     }
     return coro;
-}
-
-PyObject *
-_Py_MakeCoro(PyFunctionObject *func, PyCodeObject *code)
-{
-    return make_coro(func, code, NULL);
-}
-
-/* Allocation can enable origin tracking after the direct call's admission.
- * Its caller supplies the complete origin frame instead of an arena child. */
-PyObject *
-_Py_MakeCoroForFrame(PyFunctionObject *func, PyCodeObject *code,
-                     _PyInterpreterFrame *origin_frame)
-{
-    assert(origin_frame != NULL);
-    return make_coro(func, code, origin_frame);
 }
 
 static PyObject *

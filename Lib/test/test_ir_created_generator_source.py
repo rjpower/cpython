@@ -97,6 +97,48 @@ class CreatedGeneratorSourceTests(unittest.TestCase):
         self.assertNotIn("IR_CREATE_GENERATOR_EXACT", [token.text for part in inst.parts
                          if isinstance(part, analyzer.Uop) for token in part.body.tokens()])
 
+    def test_allocation_keeps_input_owners_until_final_frame_commit(self):
+        root = Path(__file__).resolve().parents[2]
+        source = (root / "Python/ceval.c").read_text()
+        start = source.index("call_create_generator_exact(PyThreadState")
+        provider = source[start:source.index("\n/* Publish result", start)]
+        allocate = provider.index("_Py_MakeCoro(func, code)")
+        transfer = provider.index("child->owned_slots[i] = window[source];")
+        initialize = provider.index("_PyFrame_InitializeOwnedCode(")
+        complete = provider.index("gen->gi_frame_state = FRAME_CREATED;")
+        root_result = provider.index("_PyThreadState_PushTransitionRoots(")
+        publish = provider.index("_PyFrame_SetReturnValueFrom(frame, &roots.result);")
+        refresh = provider.index("call_transaction_refresh(")
+        self.assertLess(allocate, transfer)
+        self.assertLess(transfer, initialize)
+        self.assertLess(initialize, complete)
+        self.assertLess(complete, root_result)
+        self.assertLess(root_result, publish)
+        self.assertLess(publish, refresh)
+        self.assertEqual(provider.count("call_transaction_refresh("), 1)
+        self.assertNotIn("window[source] =", provider[:allocate])
+        self.assertNotIn("window[0] =", provider[:allocate])
+        self.assertIn("int source = i + 2 - has_self;", provider)
+        self.assertIn("_PyValue_FromObjectKnownSteal((PyObject *)gen)", provider)
+        for removed in ("_PyTransitionPrefix", "PyMem_Malloc", "PyMem_Free",
+                        "PyValue_FromObjectSteal", "goto error"):
+            self.assertNotIn(removed, provider)
+        failure = provider[provider.index("if (gen == NULL)"):transfer]
+        failure = failure[:failure.index("return (_PyCallResult){-1, NULL};")]
+        self.assertIn("Py_DECREF(code);", failure)
+        self.assertIn("_PyErr_SetRaisedException(tstate, exc);", failure)
+        self.assertNotIn("window[", failure)
+        self.assertNotIn("PyValue_XCLOSE", failure)
+
+        header = (root / "Include/internal/pycore_interpframe.h").read_text()
+        start = header.index("_PyFrame_InitializeImpl(")
+        body = header[start:header.index("/* Consumes func, locals and", start)]
+        self.assertLess(body.index("frame->f_funcobj = func_obj;"),
+                        body.index("frame->f_executable = owned_code ? code :"))
+        self.assertIn("(PyCodeObject *)Py_NewRef(code);", body)
+        self.assertIn("code, base, previous, 0);", header)
+        self.assertIn("code, base, previous, 1);", header)
+
 
 if __name__ == "__main__":
     unittest.main()

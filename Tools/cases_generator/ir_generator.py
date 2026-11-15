@@ -8996,7 +8996,8 @@ def generate_ir(filenames: list[str], analysis: Analysis, outfile: TextIO,
     out.emit("TARGET(UNKNOWN_OPCODE) {\n")
     out.emit("_PyValueTemps *const value_temps = NULL;\n")
     out.emit("int opcode = IR_HANDLER(*next_instr);\n")
-    out.emit(UNKNOWN_OPCODE_HANDLER)
+    for line in UNKNOWN_OPCODE_HANDLER.splitlines(keepends=True):
+        out.emit(line.lstrip())
     out.emit("}\n")
     outfile.write(f"{LABEL_END_MARKER}\n")
 

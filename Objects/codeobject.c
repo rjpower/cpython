@@ -3121,6 +3121,29 @@ semantic_step_core(const semantic_image *image, semantic_worklist *work,
                 return 0;
             case _PyIR_OWNER_CALL_DRAIN:
                 return semantic_leaf_step(image, work, state, pc, inspect, complete);
+            case _PyIR_OWNER_NORMAL_RESULT:
+                home = (int)IR_A(word);
+                if (inspect && home >= nl && home != IR_NO_DST &&
+                    (semantic_home_facts(work, state, home, nl) &
+                     (1u << SEM_MAY_OWNER)))
+                {
+                    PyErr_Format(PyExc_ValueError,
+                                 "code: word %d overwrites scratch owner %d", pc, home);
+                    return -1;
+                }
+                /* Lookup and cleanup may call Python. Keep the existing
+                 * UNKNOWN invalidation before applying only the reached
+                 * result postcondition, never unrelated incoming facts. */
+                assert(fmt->transfer_kind == _PyIR_TRANSFER_UNKNOWN);
+                if (semantic_leaf_step(image, work, state, pc, inspect, complete) < 0) {
+                    return -1;
+                }
+                if (home >= nl && home != IR_NO_DST) {
+                    semantic_set_facts(work, state, home, nl,
+                        (1u << SEM_INITIALIZED) | (1u << SEM_NONNULL) |
+                        (1u << SEM_MAY_OWNER));
+                }
+                return 0;
             case _PyIR_OWNER_YIELD_DELEGATED:
                 /* The finite SEND role proof authorizes these inputs, not
                  * an arbitrary suspended scratch shape. The outgoing owner

@@ -2676,6 +2676,7 @@ class IRStack(Stack):
         # finish_displaced_local takes it by value, so a handler may store
         # dst once (generate_handler checks).
         self.dst_stores: list[str] = []
+        self.normal_result_stores: set[str] = set()
         self.observer_deferred: str | None = None
         self.observer_inputs: list[str] = []
         # Must-NULL output facts follow the actual structured storage paths.
@@ -2715,6 +2716,7 @@ class IRStack(Stack):
         other.spent = dict(self.spent)
         other.spent_views = set(self.spent_views)
         other.roles = self.roles
+        other.normal_result_stores = set(self.normal_result_stores)
         other.window_taken = self.window_taken
         other.observer_inputs = list(self.observer_inputs)
         other.null_paths = {edge: set(names) for edge, names in self.null_paths.items()}
@@ -3149,6 +3151,8 @@ class IRStack(Stack):
             macro = ("IR_STORE_CANONICAL_TEMP"
                      if var.name == canonical_result or var.name in lay.canonical_outputs else "IR_STORE_TEMP")
         out.emit(f"{macro}({slot}, {var.name});\n")
+        if self.final and p == lay.dst_offset:
+            self.normal_result_stores.add(var.name)
         if p == lay.dst_offset and lay.dst is not None:
             self.publish_field(lay.dst, var, canonical="CANONICAL" in macro)
         else:
@@ -3406,6 +3410,9 @@ class IREmitter(Emitter):
         self.null_outputs: frozenset[str] | None = None
         self.error_source = None
         self.owning_output_source = None
+        self.normal_result_source = None
+        self.normal_result_steps = []
+        self.normal_result_written = False
         self.callback_current_identity = False
         self.error_unwind_sources = set()
         self.error_terminal_sources = set()
@@ -3571,6 +3578,10 @@ class IREmitter(Emitter):
         self.out.emit_at(f"_PyFrame_WriteHome(frame, &{local.name}[{index}], "
                          f"{tokens_text(args[2])})", tkn)
         self.out.last_token = end
+        source = self.normal_result_source
+        if (source is not None and source.array and source.producer is uop
+                and local.name == source.result and index == 0):
+            self.normal_result_written = True
         return True
 
     def home_helper(self, tkn, tkn_iter, uop, storage, inst):
@@ -5208,6 +5219,9 @@ class IREmitter(Emitter):
             self.consume_killed(storage)
             for value in retired:
                 stack.retire_value(value)
+            source = self.normal_result_source
+            if source is not None and any(stmt is step for step in source.steps):
+                self.normal_result_steps.append(id(stmt))
         if (inst is not None and _statement_text(stmt) == [
                 "FT_ATOMIC_STORE_INT8_RELEASE", "(", "gen", "->",
                 "gi_frame_state", ",", "FRAME_SUSPENDED", "+", "oparg",
@@ -6735,6 +6749,95 @@ class CanonicalResult:
     result: str
 
 
+@dataclass(frozen=True)
+class NormalResultSource:
+    """An owned normal result, independent of complete error/home graphs."""
+    producer: Uop
+    result: str
+    steps: tuple[SimpleStmt, ...]
+    array: bool = False
+
+
+def normal_result_source(inst: Instruction, fmt: IRFormat) -> NormalResultSource | None:
+    """Check complete lookup, success and publication recipes, not names."""
+    if (fmt.window or fmt.field_of(ROLE_DST) != "A" or fmt.n_inputs
+            or any(not isinstance(part, (Uop, Skip)) for part in inst.parts)):
+        return None
+    parts = [part for part in inst.parts if isinstance(part, Uop)]
+    specialize = """{
+        #if ENABLE_SPECIALIZATION
+        _PyFbHeader *feedback = FB_COUNTER();
+        if (ADAPTIVE_COUNTER_TRIGGERS(feedback)) {
+            PyObject *name = GETITEM(FRAME_CO_NAMES, oparg>>1);
+            next_instr = this_instr;
+            _Py_Specialize_LoadGlobal(GLOBALS(), BUILTINS(), next_instr, name);
+            DISPATCH_SAME_OPARG();
+        }
+        OPCODE_DEFERRED_INC(LOAD_GLOBAL);
+        ADVANCE_ADAPTIVE_COUNTER(feedback);
+        #endif  /* ENABLE_SPECIALIZATION */
+    }"""
+    generic = """{
+        PyObject *name = GETITEM(FRAME_CO_NAMES, oparg>>1);
+        IR_WRITE_OUTPUT(res, 0, value_load_global(GLOBALS(), BUILTINS(), name));
+        IR_FINISH_VALUE_OPERATION();
+        ERROR_IF(PyValue_IsNull(res[0]));
+    }"""
+    guard = """{
+        PyDictObject *dict = (PyDictObject *)GLOBALS();
+        DEOPT_IF(!PyDict_CheckExact(dict));
+        PyDictKeysObject *keys = FT_ATOMIC_LOAD_PTR_ACQUIRE(dict->ma_keys);
+        DEOPT_IF(FT_ATOMIC_LOAD_UINT32_RELAXED(keys->dk_version) != globals_version);
+        assert(keys->dk_kind == DICT_KEYS_UNICODE);
+    }"""
+    def cached(namespace, version):
+        return f"""{{
+            PyDictObject *dict = (PyDictObject *){namespace}();
+            DEOPT_IF(!PyDict_CheckExact(dict));
+            PyDictKeysObject *keys = FT_ATOMIC_LOAD_PTR_ACQUIRE(dict->ma_keys);
+            DEOPT_IF(FT_ATOMIC_LOAD_UINT32_RELAXED(keys->dk_version) != {version});
+            assert(keys->dk_kind == DICT_KEYS_UNICODE);
+            PyDictUnicodeEntry *entries = DK_UNICODE_ENTRIES(keys);
+            DEOPT_IF(index >= (size_t)FT_ATOMIC_LOAD_SSIZE_RELAXED(keys->dk_nentries));
+            PyValueBorrow found = PyValue_Borrow(entries[index].me_value);
+            DEOPT_IF(PyValue_IsNull(found));
+            res = PyValue_XDUP(found);
+            STAT_INC(LOAD_GLOBAL, hit);
+        }}"""
+    # Each shape includes all IO/cache bindings, including the virtual NULL
+    # suffix. The exact parsed bodies exclude aliases or replacement helpers.
+    recipes = (
+        ((specialize, generic, "{}"),
+         (((), (), ()), ((), (("res", "1"),), ()),
+          ((), (("unused", "oparg & 1"),), ())), 1, True),
+        ((cached("GLOBALS", "globals_version"), "{}"),
+         (((), (("res", ""),), (("globals_version", 1), ("unused", 1), ("index", 1))),
+          ((), (("unused", "oparg & 1"),), ())), 0, False),
+        ((guard, cached("BUILTINS", "builtins_version"), "{}"),
+         (((), (), (("globals_version", 1),)),
+          ((), (("res", ""),), (("builtins_version", 1), ("index", 1))),
+          ((), (("unused", "oparg & 1"),), ())), 1, False),
+    )
+    shapes = tuple((tuple((item.name, item.size) for item in part.stack.inputs),
+                    tuple((item.name, item.size) for item in part.stack.outputs),
+                    tuple((cache.name, cache.size) for cache in part.caches))
+                   for part in parts)
+    for bodies, expected, producer_at, array in recipes:
+        if shapes != expected or len(parts) != len(bodies):
+            continue
+        if any(statement_shape(part.body) != statement_shape(
+                Parser(body, "<normal result contract>").block())
+               for part, body in zip(parts, bodies)):
+            continue
+        producer = parts[producer_at]
+        steps = (tuple(producer.body.body[1:]) if array else
+                 tuple(stmt for stmt in producer.body.body
+                       if isinstance(stmt, SimpleStmt) and
+                       _statement_text(stmt)[:2] == ["res", "="]))
+        return NormalResultSource(producer, "res", steps, array)
+    return None
+
+
 def canonical_output_sources(inst: Instruction, fmt: IRFormat) -> frozenset[str]:
     """Check declared canonical owners without imposing a retirement effect.
 
@@ -7325,6 +7428,9 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
     emitter.await_entry_reached = False
     emitter.disjoint_child_drained = False
     emitter.normal_result_offsets = set()
+    emitter.normal_result_source = normal_result_source(inst, fmt)
+    emitter.normal_result_steps = []
+    emitter.normal_result_written = False
     emitter.normal_null_receipts = []
     emitter.null_outputs = null_output_names(inst, fmt)
     emitter.send_yielded_published = False
@@ -7577,6 +7683,13 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
         raise SyntaxError(f"{name}: {len(stack.dst_stores)} dst stores "
                           f"({'; '.join(stack.dst_stores)}), but ir_displaced "
                           "holds one displaced local")
+    source = emitter.normal_result_source
+    normal_result = (source is not None and reachable and
+                     emitter.normal_result_steps == [id(step) for step in source.steps] and
+                     (emitter.normal_result_written if source.array else
+                      source.result in stack.normal_result_stores))
+    if normal_result:
+        emitter.ownership_events = [OwnershipEvent("_PyIR_OWNER_NORMAL_RESULT")]
     if not emitter.ownership_events:
         kind = normal_transfer_kind(inst, fmt)
         if kind != "_PyIR_TRANSFER_UNKNOWN":
@@ -7963,6 +8076,11 @@ def boxing_handlers(analysis: Analysis, formats: dict[str, IRFormat],
         # A pristine word can redispatch to any member. A successful final
         # vacate in one member does not certify an uncovered sibling.
         for members in contract_cohorts(analysis, formats):
+            normal_result = (OwnershipEvent("_PyIR_OWNER_NORMAL_RESULT"),)
+            if not all(programs.get(name) == normal_result for name in members):
+                for name in members:
+                    if programs.get(name) == normal_result:
+                        del programs[name]
             yielded = [programs[name] for name in members
                        if len(programs.get(name, ())) == 1 and
                        programs[name][0].kind == "_PyIR_OWNER_NORMAL_COMPLETION" and

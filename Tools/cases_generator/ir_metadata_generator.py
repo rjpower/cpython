@@ -276,15 +276,21 @@ def generate_ir_metadata(
             out.emit(f"case {name}:\n")
         if spans:
             out.emit("return 2;\n")
-        out.emit("default: return 0;\n}\n}\n")
-        out.emit("static inline int\n_PyIR_PreparedCallHead(int consumer) {\nswitch (consumer) {\n")
+        out.emit("default: return 0;\n")
+        out.emit("}\n")
+        out.emit("}\n")
+        out.emit("static inline int\n_PyIR_PreparedCallHead(int consumer) {\n")
+        out.emit("switch (consumer) {\n")
         for name, span in spans.items():
             out.emit(f"case {span.consumer}: return {name};\n")
-        out.emit(f"default: return {PREPARED_PENDING if spans else 0};\n}}\n}}\n")
+        out.emit(f"default: return {PREPARED_PENDING if spans else 0};\n")
+        out.emit("}\n")
+        out.emit("}\n")
         out.emit("static inline int\n_PyIR_PreparedCallPrefix(int handler) {\n")
         out.emit(f"return handler == {PREPARED_PREFIX};\n" if spans else "return 0;\n")
         out.emit("}\n\n")
-        out.emit("static inline int\n_PyIR_PreparedCallWindow(int handler) {\nswitch (handler) {\n")
+        out.emit("static inline int\n_PyIR_PreparedCallWindow(int handler) {\n")
+        out.emit("switch (handler) {\n")
         if spans:
             for name in sorted(insts):
                 fmt = formats[name]
@@ -293,7 +299,9 @@ def generate_ir_metadata(
                         and fmt.field_of(ROLE_DST) == "A" and fmt.imm == LOC_C):
                     out.emit(f"case {name}:\n")
             out.emit("return 1;\n")
-        out.emit("default: return 0;\n}\n}\n\n")
+        out.emit("default: return 0;\n")
+        out.emit("}\n")
+        out.emit("}\n\n")
         for kind, bit in (("SPECIALIZED", 1), ("INSTRUMENTED", 2),
                           ("BINARY_OP", 4), ("IR_ONLY", 8), ("NOFB", 16),
                           ("PSEUDO", 32), ("METADATA", 64), ("DISPATCH", 128),

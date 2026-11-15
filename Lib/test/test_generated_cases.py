@@ -1052,6 +1052,10 @@ class TestIRCases(unittest.TestCase):
         self.assertNotIn("_PyFrame_PromoteAnchoredInputs", is_op[:comparison])
         self.assertEqual(is_op.count("_PyFrame_PromoteAnchoredInputs(tstate)"), 2)
         self.assertEqual(is_op.count("_PyValue_MayDealloc("), 2)
+        for field in ("B", "C"):
+            self.assertIn(f"!IR_IS_LOCAL(IR_{field}(ir_word)) && "
+                          "_PyValue_MayDealloc(", is_op)
+            self.assertNotIn(f"IR_IS_LOCAL({field})", is_op)
 
     def test_canonical_yield_sources(self):
         source = (Path(__file__).resolve().parents[2] /

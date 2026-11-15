@@ -8148,7 +8148,14 @@ def normal_transfer_kind(inst: Instruction, fmt: IRFormat) -> str:
             and extent(inputs, inst) == (0, "_PyIR_EXT_OPARG")
             and extent([entry.item for entry in outputs], inst) == (0, "_PyIR_EXT_OPARG")
             and bodies_match("{ PyValue temp = bottom; bottom = top; top = temp; }")) else unknown
-    if inst.name in ("IR_JUMP", "JUMP_FORWARD", "JUMP_BACKWARD_NO_INTERRUPT"):
+    if inst.name == "JUMP_BACKWARD_NO_INTERRUPT":
+        body = """{
+            assert(JUMP_TARGET(oparg) < next_instr);
+            JUMPTO(oparg);
+        }"""
+        return ("_PyIR_TRANSFER_PRESERVE" if scalar_shape(0, 0)
+                and bodies_match(body) else unknown)
+    if inst.name in ("IR_JUMP", "JUMP_FORWARD"):
         return "_PyIR_TRANSFER_PRESERVE" if scalar_shape(0, 0) and bodies_match("{ JUMPTO(oparg); }") else unknown
     if inst.name in ("POP_JUMP_IF_NONE", "POP_JUMP_IF_NOT_NONE"):
         is_none = """{

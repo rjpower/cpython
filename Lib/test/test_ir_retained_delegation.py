@@ -1,8 +1,14 @@
 """Generator delegation preserves behavior across leaf and suffix changes."""
 
 import gc
+from pathlib import Path
+import tempfile
 import unittest
 import weakref
+
+import _testinternalcapi
+from test.test_ir_call_roles import routes
+from test.test_ir_transfer_admission import encoded
 
 
 def delegate(child):
@@ -16,6 +22,67 @@ def chain(child, depth):
 
 
 class RetainedDelegationTests(unittest.TestCase):
+    def test_public_images_share_transparent_loop_proof(self):
+        expected = _testinternalcapi.get_ir_delegation_loops(delegate.__code__)
+        self.assertEqual(len(expected), 1)
+        words = _testinternalcapi.get_ir(delegate.__code__)
+        (send, suspended, resumed, backedge,
+         receiver, transfer, incoming, authority) = expected[0]
+        self.assertEqual([words[i][0] for i in (send, suspended, resumed, backedge)],
+                         ["SEND", "YIELD_DELEGATED", "RESUME",
+                          "JUMP_BACKWARD_NO_INTERRUPT"])
+        self.assertEqual(transfer, incoming)
+        self.assertNotEqual(receiver, transfer)
+        self.assertEqual(authority, "null-control")
+        for code in routes(delegate.__code__):
+            with self.subTest(code=code):
+                self.assertEqual(_testinternalcapi.get_ir_delegation_loops(code),
+                                 expected)
+
+    def test_nonreturning_backedge_declines_optional_proof(self):
+        code = delegate.__code__
+        rows = _testinternalcapi.get_ir_delegation_loops(code)
+        self.assertEqual(len(rows), 1)
+        words = _testinternalcapi.get_ir(code)
+        backedge = rows[0][3]
+        # A self-loop is valid code to inspect, but never execute. It no
+        # longer resumes the SEND that supplied the delegated receiver.
+        words[backedge] = ("JUMP_BACKWARD_NO_INTERRUPT", 0, 0,
+                           backedge & 4095, backedge >> 12)
+        changed = code.replace(co_code=encoded(words), co_linetable=b"",
+                               co_exceptiontable=b"")
+        for image in routes(changed):
+            self.assertEqual(_testinternalcapi.get_ir_delegation_loops(image), [])
+
+    def test_noninterrupting_backedge_requires_checked_source(self):
+        from test import test_tools
+        test_tools.skip_if_missing("cases_generator")
+        with test_tools.imports_under_tool("cases_generator"):
+            import analyzer
+            import ir_generator
+
+        source = Path(__file__).resolve().parents[2] / "Python" / "bytecodes.c"
+        if not source.is_file():
+            self.skipTest("requires bytecodes.c")
+        analysis = analyzer.analyze_files([str(source)])
+        formats = ir_generator.compute_formats(analysis)
+        inst = analysis.instructions["JUMP_BACKWARD_NO_INTERRUPT"]
+        self.assertEqual(ir_generator.normal_transfer_kind(
+            inst, formats[inst.name]),
+                         "_PyIR_TRANSFER_PRESERVE")
+        text = source.read_text()
+        marker = "assert(JUMP_TARGET(oparg) < next_instr);"
+        self.assertEqual(text.count(marker), 1)
+        with tempfile.TemporaryDirectory() as directory:
+            changed = Path(directory) / "bytecodes.c"
+            changed.write_text(text.replace(marker, "check_periodics(tstate);", 1))
+            altered = analyzer.analyze_files([str(changed)])
+            formats = ir_generator.compute_formats(altered)
+            inst = altered.instructions["JUMP_BACKWARD_NO_INTERRUPT"]
+            self.assertEqual(ir_generator.normal_transfer_kind(
+                inst, formats[inst.name]),
+                             "_PyIR_TRANSFER_UNKNOWN")
+
     def test_many_yields_and_return_value_at_bounded_depths(self):
         marker = object()
 

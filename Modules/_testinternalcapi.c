@@ -5340,7 +5340,41 @@ has_empty_created_copy_plan(PyObject *self, PyObject *arg)
         (exec->semantic_plan->flags & _PyIR_PLAN_ALL_CREATED_EMPTY));
 }
 
+static PyObject *
+get_ir_delegation_loops(PyObject *self, PyObject *arg)
+{
+    if (!PyCode_Check(arg)) {
+        PyErr_SetString(PyExc_TypeError, "expected code");
+        return NULL;
+    }
+    _PyCodeExec *exec = _PyCode_GetExec((PyCodeObject *)arg);
+    if (exec == NULL) {
+        return NULL;
+    }
+    const _PyIRCodePlan *plan = exec->semantic_plan;
+    uint32_t count = plan != NULL ? plan->nloops : 0;
+    PyObject *result = PyList_New(count);
+    if (result == NULL) {
+        return NULL;
+    }
+    for (uint32_t i = 0; i < count; i++) {
+        const _PyIRDelegationLoop *loop = _PyIR_PlanLoops(plan) + i;
+        assert(loop->flags == _PyIR_DELEGATION_NULL_CONTROL);
+        PyObject *row = Py_BuildValue("(IIIIIIIs)",
+            loop->send, loop->yield, loop->resume, loop->backedge,
+            (unsigned int)loop->receiver, (unsigned int)loop->transfer,
+            (unsigned int)loop->resume_input, "null-control");
+        if (row == NULL) {
+            Py_DECREF(result);
+            return NULL;
+        }
+        PyList_SET_ITEM(result, i, row);
+    }
+    return result;
+}
+
 static PyMethodDef module_functions[] = {
+    {"get_ir_delegation_loops", get_ir_delegation_loops, METH_O},
     {"check_created_home_view_invalidation", check_created_home_view_invalidation, METH_O},
     {"has_empty_created_copy_plan", has_empty_created_copy_plan, METH_O},
     {"check_created_frame_copy", check_created_frame_copy, METH_VARARGS},

@@ -24618,9 +24618,7 @@
             }
             else {
                 frame->phase_state = 0;
-                if (_PyValue_MayDealloc(found)) {
-                    _PyFrame_PromoteAnchoredInputs(tstate);
-                }
+                _PyFrame_PromoteAnchoredInputs(tstate);
                 frame->phase_state = 0;
                 PyValue_CLOSE(found.value);
             }

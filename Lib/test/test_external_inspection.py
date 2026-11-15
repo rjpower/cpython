@@ -3593,6 +3593,9 @@ class TestExceptionDetectionInProcess(RemoteInspectionTestBase):
                 if depth:
                     yield from gen(depth - 1)
                 else:
+                    # Nonblocking self-inspection needs an ordinary chain.
+                    # Publishing the leaf materializes retained delegation.
+                    sys._getframe()
                     self._busy_until_stopped(ready, stop)
                 yield
 
@@ -4510,6 +4513,44 @@ recurse({depth})
 )
 class TestMetadataDegradation(RemoteInspectionTestBase):
     """Tests for graceful degradation of oversized code-object metadata."""
+
+    @requires_gil_enabled("retained delegation is GIL-only")
+    @unittest.skipUnless(sys.maxsize > 2**32, "64-bit delegation layout")
+    def test_nonblocking_live_generator_delegation_refusal(self):
+        # Real descent is exercised here. A debugger receipt separately proves
+        # retained membership; public RuntimeError alone is not that proof.
+        assert_python_ok("-c", textwrap.dedent("""
+            import gc
+            import os
+            from _remote_debugging import RemoteUnwinder
+
+            gc.disable()
+
+            def delegate(child):
+                return (yield from child)
+
+            def leaf():
+                yield 'ready'
+                try:
+                    unwinder.get_stack_trace()
+                except RuntimeError:
+                    yield 'refused'
+                else:
+                    raise AssertionError('nonblocking retained sample was accepted')
+
+            for cached in (False, True):
+                unwinder = RemoteUnwinder(os.getpid(), cache_frames=cached)
+                assert unwinder.get_stack_trace()
+                root = leaf()
+                for _ in range(7):
+                    root = delegate(root)
+                try:
+                    assert next(root) == 'ready'
+                    assert next(root) == 'refused'
+                finally:
+                    root.close()
+                assert unwinder.get_stack_trace()
+        """))
 
     @requires_gil_enabled("retained delegation is GIL-only")
     @unittest.skipUnless(sys.maxsize > 2**32, "64-bit delegation layout")

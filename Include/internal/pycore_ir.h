@@ -426,6 +426,11 @@ _PyIR_CallInputRole(const _PyIRFormat *fmt, int offset)
 
 #include "pycore_ir_metadata.h"
 
+/* Cold eligibility only. The public image already carries each delegated
+ * SEND role proof; this additionally excludes unsupported suspension routes.
+ * It grants neither entry context nor ownership/home authority. */
+int _PyIR_CodeHasAwaitSuspensionCoverage(PyCodeObject *code);
+
 /* The role of the field of format fmt that holds the oparg: IMM or a slot
  * role; NONE if no single field holds it. */
 static inline int
@@ -569,6 +574,10 @@ enum {
 #define _PyIR_PHASE_CREATED (1u << 12)
 #define _PyIR_PHASE_YIELD_DELEGATED (1u << 13)
 #define _PyIR_PHASE_ERROR_SCOPE (1u << 14)
+#define _PyIR_PHASE_AWAIT_WAIT (1u << 15)
+/* A real SEND child entered from a private activation. The child snapshots
+ * this receipt before its consuming return writer clears the phase. */
+#define _PyIR_PHASE_AWAIT_SEND_CHILD (_PyIR_PHASE_AWAIT_WAIT | _PyIR_PHASE_POST)
 
 typedef struct _PyCodeExec {
     _PyIRWord *words;
@@ -607,7 +616,10 @@ PyAPI_FUNC(_PyCodeExec *) _PyCode_GetExec(PyCodeObject *co);
 
 /* Build from the admitted immutable image. NULL means no certified site;
  * allocation failure returns -1 with an exception. */
-int _PyCode_BuildSemanticPlan(PyCodeObject *co, const _PyIRCodePlan **plan);
+int _PyCode_BuildSemanticPlan(PyCodeObject *co, const _PyIRCodePlan **plan,
+                             _PyIRWord *executing);
+int _PyIR_ReplaceHandler(PyCodeObject *co, _PyIRWord *words, int i,
+                        int handler, int specialize);
 
 /* No allocation or callback. Query once before retirement cursor changes;
  * this development comparison never changes NULL authority. */

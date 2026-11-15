@@ -2145,6 +2145,74 @@ semantic_absent(unsigned int facts)
     return (facts & ((1u << SEM_NULL) | (1u << SEM_NO_HOME))) != 0;
 }
 
+static unsigned int semantic_home_facts(const semantic_worklist *work,
+    const uint64_t *state, int home, int nl);
+
+/* The candidate is an existing four-word value path, not an instruction
+ * fusion licensed by adjacency. Block identity excludes interior ingress;
+ * equality below follows the actual produced and consumed register homes. */
+static int
+semantic_await_prefix(const semantic_image *image, semantic_worklist *work,
+                       const uint64_t *state, const int *block_at, int pc)
+{
+    if (!_PyIR_AwaitPendingHandler() || !_PyIR_AwaitProtocolAvailable() ||
+        (pc < 0 || image->n - pc < 4) ||
+        block_at[pc] != block_at[pc + 3]) {
+        return 0;
+    }
+    const _PyIRWord *words = image->words + pc;
+    const _PyIRFormat *call = _PyIR_FormatOf(IR_HANDLER(words[0]));
+    if (_PyIR_BaseOpcode(IR_HANDLER(words[0])) != CALL ||
+        call->call_input_holes != _PyIR_CALL_HOLE_SELF ||
+        IR_HANDLER(words[1]) != GET_AWAITABLE ||
+        admitted_word_arg(words[1], image->fbinit, image->nfb) != 0 ||
+        IR_HANDLER(words[2]) != LOAD_COMMON_CONSTANT ||
+        IR_B(words[2]) != CONSTANT_NONE || IR_HANDLER(words[3]) != SEND)
+    {
+        return 0;
+    }
+    int base = (int)IR_B(words[0]);
+    int result = (int)IR_A(words[0]);
+    int nargs = admitted_word_arg(words[0], image->fbinit, image->nfb);
+    int limit = image->nl + image->scratch;
+    if (base < image->nl || base > limit - 2 || nargs < 0 ||
+        nargs > limit - base - 2 || result < image->nl ||
+        result > limit - 3 || IR_A(words[1]) != (uint32_t)result ||
+        IR_B(words[1]) != (uint32_t)result ||
+        IR_A(words[2]) != (uint32_t)(result + 2) ||
+        IR_B(words[3]) != (uint32_t)result)
+    {
+        return 0;
+    }
+    for (int k = 0; k < nargs + 2; k++) {
+        unsigned int facts = semantic_home_facts(work, state, base + k, image->nl);
+        if (_PyIR_CallInputRole(call, k) == _PyIR_CALL_INPUT_VIRTUAL_NULL) {
+            if (!(facts & (1u << SEM_NO_HOME)) || (facts & (1u << SEM_MAY_OWNER))) {
+                return 0;
+            }
+        }
+        else if ((facts & ((1u << SEM_INITIALIZED) | (1u << SEM_NONNULL) |
+                           (1u << SEM_MAY_OWNER))) !=
+                 ((1u << SEM_INITIALIZED) | (1u << SEM_NONNULL) |
+                  (1u << SEM_MAY_OWNER)) || (facts & (1u << SEM_NO_HOME))) {
+            return 0;
+        }
+    }
+    /* Every control/result home is either an actually consumed CALL home or
+     * positively owner-free. NO_HOME permits these write-only NULL stores;
+     * it does not grant an incoming physical read or NULL assertion. */
+    for (int home = result; home < result + 3; home++) {
+        if (home >= base && home < base + nargs + 2) {
+            continue;
+        }
+        unsigned int facts = semantic_home_facts(work, state, home, image->nl);
+        if (!(facts & (1u << SEM_NO_HOME)) || (facts & (1u << SEM_MAY_OWNER))) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 static void
 semantic_enqueue(semantic_worklist *work, int block, const uint64_t *state,
                  int complete)
@@ -3485,7 +3553,8 @@ semantic_has_exceptional_predecessor(const semantic_image *image, int pc)
 
 static int
 normal_transfer_proof(const semantic_image *image,
-                      const _PyIRCodePlan **plan, PyObject **normalized)
+                      const _PyIRCodePlan **plan, PyObject **normalized,
+                      _PyIRWord *executing)
 {
     assert(plan == NULL || normalized == NULL);
     if (normalized != NULL) {
@@ -3788,6 +3857,12 @@ normal_transfer_proof(const semantic_image *image,
         int complete = work.blocks[b].complete;
         work.delegated = work.blocks[b].delegated;
         for (int i = work.blocks[b].start; i < work.blocks[b].end; i++) {
+#if !defined(Py_GIL_DISABLED) && !defined(Py_STATS)
+            if (executing != NULL &&
+                semantic_await_prefix(image, &work, state, block_at, i)) {
+                _PyIR_SetHandler(&executing[i], _PyIR_AwaitPendingHandler());
+            }
+#endif
             if (semantic_error_snapshots(image, &work, state, i, complete) < 0 ||
                 semantic_step(image, &work, state, i, 1, &complete) < 0) {
                 result = -1;
@@ -3928,7 +4003,7 @@ validate_normal_transfers(struct _PyCodeConstructor *con, PyObject **normalized)
             (int)(PyBytes_GET_SIZE(con->fbinit) / sizeof(uint32_t)),
         .semantic = _PyIRSemantic_Stored(con->exceptiontable),
     };
-    int result = normal_transfer_proof(&image, NULL, normalized);
+    int result = normal_transfer_proof(&image, NULL, normalized, NULL);
     if (result < 0 && PyErr_ExceptionMatches(PyExc_ValueError)) {
         _PyErr_FormatNote("while admitting %U (%U)", con->qualname, con->filename);
     }
@@ -3936,7 +4011,8 @@ validate_normal_transfers(struct _PyCodeConstructor *con, PyObject **normalized)
 }
 
 int
-_PyCode_BuildSemanticPlan(PyCodeObject *co, const _PyIRCodePlan **plan)
+_PyCode_BuildSemanticPlan(PyCodeObject *co, const _PyIRCodePlan **plan,
+                          _PyIRWord *executing)
 {
     *plan = NULL;
     int nl = co->co_nlocalsplus;
@@ -3959,7 +4035,7 @@ _PyCode_BuildSemanticPlan(PyCodeObject *co, const _PyIRCodePlan **plan)
         .nfb = co->co_nfeedback,
         .semantic = _PyIRSemantic_Stored(co->co_exceptiontable),
     };
-    return normal_transfer_proof(&image, plan, NULL);
+    return normal_transfer_proof(&image, plan, NULL, executing);
 }
 
 /* The normalized words and all semantic proofs refer to the same immutable

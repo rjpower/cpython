@@ -12,8 +12,8 @@ extern "C" {
 
 #define _Py_Debug_Cookie "pyjitdbg"
 #define _Py_Debug_OffsetsSchema 1
-/* Format 1: register IR and the current tagged PyValue representation. */
-#define _Py_Debug_OffsetsABI (UINT64_C(1) << 32 | \
+/* Format 2 also distinguishes embedded generator frames from active views. */
+#define _Py_Debug_OffsetsABI (UINT64_C(2) << 32 | \
     (uint64_t)SIZEOF_VOID_P << 16 | (uint64_t)sizeof(PyValue) << 8 | \
     (uint64_t)PY_BIG_ENDIAN)
 
@@ -278,6 +278,7 @@ typedef struct _Py_DebugOffsets {
         uint64_t size;
         uint64_t gi_name;
         uint64_t gi_iframe;
+        uint64_t gi_active_frame;
         uint64_t gi_frame_state;
     } gen_object;
 
@@ -505,6 +506,7 @@ _PyDebugOffsets_Validate(const _Py_DebugOffsets *offsets)
         .size = sizeof(PyGenObject), \
         .gi_name = offsetof(PyGenObject, gi_name), \
         .gi_iframe = offsetof(PyGenObject, gi_iframe), \
+        .gi_active_frame = offsetof(PyGenObject, gi_active_frame), \
         .gi_frame_state = offsetof(PyGenObject, gi_frame_state), \
     }, \
     .llist_node = { \

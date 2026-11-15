@@ -195,7 +195,8 @@ is_frame_valid(
     if ((void*)code_object_addr == NULL) {
         return 0;  // Frame being cleared
     }
-    if (owner != FRAME_OWNED_BY_GENERATOR && owner != FRAME_OWNED_BY_THREAD) {
+    if (owner != FRAME_OWNED_BY_GENERATOR && owner != FRAME_OWNED_BY_THREAD &&
+        owner != FRAME_OWNED_BY_AWAIT) {
         PyErr_Format(PyExc_RuntimeError, "Unhandled frame owner %d.\n", owner);
         set_exception_cause(unwinder, PyExc_RuntimeError, "Unhandled frame owner type in async frame");
         return -1;

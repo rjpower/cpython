@@ -217,7 +217,7 @@ lltrace_instruction(_PyInterpreterFrame *frame,
         ? _PyOpcode_OpName[opcode]
         : _PyIR_OnlyNames[opcode - IR_FIRST_ONLY_HANDLER];
     assert(name != NULL);
-    if (frame->owner >= FRAME_OWNED_BY_INTERPRETER) {
+    if (frame->owner == FRAME_OWNED_BY_INTERPRETER) {
         printf("0: %s\n    ir %s %u %u %u %u\n", name, name, a, b, c, d);
         fflush(stdout);
         return;
@@ -280,7 +280,7 @@ maybe_lltrace_resume_frame(_PyInterpreterFrame *frame, PyObject *globals)
     if (globals == NULL) {
         return 0;
     }
-    if (frame->owner >= FRAME_OWNED_BY_INTERPRETER) {
+    if (frame->owner == FRAME_OWNED_BY_INTERPRETER) {
         return 0;
     }
     int r = PyDict_ContainsValue(globals, _PyValue_FromObjectKnown(&_Py_ID(__lltrace__)));

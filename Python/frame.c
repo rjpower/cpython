@@ -92,6 +92,11 @@ _PyFrame_GetErrorHomeView(PyThreadState *owner_hint, _PyInterpreterFrame *frame,
 _PyIRHomeAuthority
 _PyFrame_GetHomeView(_PyInterpreterFrame *frame, _PyIRHomeView *view)
 {
+    if (frame->phase_state == _PyIR_PHASE_AWAIT_WAIT ||
+        frame->phase_state == _PyIR_PHASE_AWAIT_SEND_CHILD) {
+        _PyFrame_GetNullControlHomeView(frame, _PyFrame_NumSlots(frame), view);
+        return _PyIR_HOME_NULL_CONTROL_READABLE;
+    }
     if (frame->phase_state == _PyIR_PHASE_ERROR_SCOPE) {
         return _PyFrame_GetErrorHomeView(NULL, frame, view);
     }
@@ -214,6 +219,181 @@ _PyFrame_CopyCreatedGenerator(_PyInterpreterFrame *src, _PyInterpreterFrame *des
 }
 
 void
+_PyAwait_Link(PyThreadState *tstate, _PyInterpreterFrame *frame,
+               _PyInterpreterFrame *eval_boundary)
+{
+    /* The reservation's record survived ordinary field initialization. */
+    assert(frame->owner == FRAME_OWNED_BY_THREAD);
+    frame->owner = FRAME_OWNED_BY_AWAIT;
+    _PyAwaitRecord *record = _PyFrame_AwaitRecord(frame);
+    _PyThreadStateImpl *impl = (_PyThreadStateImpl *)tstate;
+    assert(record->identity == NULL && record->name == NULL);
+    assert(record->qualname == NULL && record->exc_state.exc_value == NULL);
+    record->name = Py_NewRef(frame->f_funcobj->func_name);
+    record->qualname = Py_NewRef(frame->f_funcobj->func_qualname);
+    record->parent = frame->previous;
+    record->eval_boundary = eval_boundary;
+    record->state = FRAME_EXECUTING;
+    record->previous_await = impl->await_top;
+    impl->await_top = record;
+    record->exc_state.previous_item = tstate->exc_info;
+    tstate->exc_info = &record->exc_state;
+}
+
+void
+_PyAwait_Unlink(PyThreadState *tstate, _PyInterpreterFrame *frame)
+{
+    _PyAwaitRecord *record = _PyFrame_AwaitRecord(frame);
+    _PyThreadStateImpl *impl = (_PyThreadStateImpl *)tstate;
+    assert(impl->await_top == record);
+    assert(record->exc_state.exc_value == NULL);
+    assert(record->exc_state.previous_item == NULL);
+    assert(record->identity == NULL && record->name == NULL);
+    assert(record->qualname == NULL);
+    impl->await_top = record->previous_await;
+    record->previous_await = NULL;
+}
+
+_PyInterpreterFrame *
+_PyAwait_DetachIdentity(_PyInterpreterFrame *frame)
+{
+    _PyAwaitRecord *record = _PyFrame_AwaitRecord(frame);
+    PyGenObject *gen = (PyGenObject *)record->identity;
+    assert(gen != NULL && gen->gi_active_frame == frame);
+    _PyInterpreterFrame *dest = &gen->gi_iframe;
+    _PyIRHomeView view;
+    /* The complete initialized arena extent must be vacant before pop. A
+     * logical absence map alone does not certify its departing raw words. */
+    _PyFrame_GetNullControlHomeView(frame, _PyFrame_NumSlots(frame), &view);
+    _PyIRHomeAuthority authority = _PyIR_HOME_NULL_CONTROL_READABLE;
+    _PyFrame_Copy(frame, dest, &view, authority);
+    dest->owner = FRAME_OWNED_BY_GENERATOR;
+    gen->gi_exc_state = record->exc_state;
+    record->exc_state = (_PyErr_StackItem){0};
+    if (dest->frame_obj != NULL) {
+        dest->frame_obj->f_frame = dest;
+        dest->frame_obj->f_capture = view;
+        dest->frame_obj->f_capture_authority = (uint8_t)authority;
+        dest->phase_state |= _PyIR_PHASE_CAPTURED;
+    }
+    frame->f_executable = NULL;
+    frame->f_funcobj = NULL;
+    frame->f_locals = NULL;
+    frame->frame_obj = NULL;
+    gen->gi_active_frame = NULL;
+    return dest;
+}
+
+_PyInterpreterFrame *
+_PyAwait_PrepareSuspend(PyThreadState *tstate, _PyInterpreterFrame *frame)
+{
+    assert(frame == tstate->current_frame);
+    assert(frame->owner == FRAME_OWNED_BY_AWAIT);
+    _PyAwaitRecord *first = _PyFrame_AwaitRecord(frame);
+    _PyInterpreterFrame *boundary = first->eval_boundary;
+    _PyInterpreterFrame *stop = frame;
+    /* The direct await parents form a suffix of this evaluator's arena
+     * stack. Never cross a C reentry sentinel or move an older paused frame. */
+    while (stop->owner == FRAME_OWNED_BY_AWAIT) {
+        _PyAwaitRecord *record = _PyFrame_AwaitRecord(stop);
+        if (record->eval_boundary != boundary) {
+            break;
+        }
+        assert(record->state == FRAME_EXECUTING);
+        assert(!record->parent->pending_redirect);
+        if (_PyAwait_EnsureIdentity(stop) < 0) {
+            return NULL;
+        }
+        stop = record->parent;
+    }
+
+    /* No Python, poll or fallible operation follows until all native aliases
+     * have been repaired. Each parent receiver is the surviving owner of its
+     * detached child. Observation may already have published that owner. */
+    _PyInterpreterFrame *current = frame;
+    for (_PyInterpreterFrame *src = frame; src != stop;) {
+        _PyAwaitRecord *record = _PyFrame_AwaitRecord(src);
+        _PyInterpreterFrame *parent = record->parent;
+        if (parent->phase_state == _PyIR_PHASE_AWAIT_WAIT) {
+            assert(PyValue_IsNull(parent->base[record->receiver_home]));
+            assert(PyValue_IsNull(parent->base[record->input_home]));
+            parent->base[record->receiver_home] =
+                PyValue_DUP(PyValue_FromObjectBorrow(record->identity));
+            parent->base[record->input_home] = PyValue_None;
+            parent->phase_state = 0;
+        }
+        src = parent;
+    }
+    _PyInterpreterFrame *child = NULL;
+    for (_PyInterpreterFrame *src = frame; src != stop;) {
+        _PyAwaitRecord *record = _PyFrame_AwaitRecord(src);
+        _PyInterpreterFrame *parent = record->parent;
+        PyGenObject *gen = (PyGenObject *)record->identity;
+        assert(((_PyThreadStateImpl *)tstate)->await_top == record);
+        _PyInterpreterFrame *dest = _PyAwait_DetachIdentity(src);
+        dest->previous = parent;
+        if (child != NULL) {
+            child->previous = dest;
+            _PyFrame_GeneratorExceptionState(child)->previous_item =
+                &gen->gi_exc_state;
+        }
+        else {
+            current = dest;
+        }
+        _PyEval_InvalidateSourceErrors(tstate, src);
+        _PyThreadState_UpdateLastProfiledFrame(tstate, src, dest);
+        /* Receiver publication above guarantees this close cannot finalize
+         * the object. Its frame, metadata and exception owners have moved. */
+        record->identity = NULL;
+        record->state = FRAME_CLEARED;
+        assert(record->name == NULL && record->qualname == NULL);
+        _PyAwait_Unlink(tstate, src);
+        _PyThreadState_PopAwaitFrame(tstate, src);
+        Py_DECREF(gen);
+        child = dest;
+        src = parent;
+    }
+    tstate->current_frame = current;
+    tstate->exc_info = _PyFrame_GeneratorExceptionState(current);
+    return current;
+}
+
+int
+_PyAwait_PrepareObservation(PyThreadState *tstate)
+{
+    _PyAwaitRecord *top = ((_PyThreadStateImpl *)tstate)->await_top;
+    /* Prepare every identity before publishing any ordinary SEND receiver. */
+    for (_PyAwaitRecord *record = top; record != NULL;
+         record = record->previous_await) {
+        if (record->state != FRAME_EXECUTING) {
+            continue;
+        }
+        _PyInterpreterFrame *frame = (_PyInterpreterFrame *)((char *)record -
+            offsetof(_PyInterpreterFrame, owned_slots));
+        if (_PyAwait_EnsureIdentity(frame) < 0) {
+            return -1;
+        }
+    }
+    for (_PyAwaitRecord *record = top; record != NULL;
+         record = record->previous_await) {
+        if (record->state != FRAME_EXECUTING) {
+            continue;
+        }
+        _PyInterpreterFrame *parent = record->parent;
+        if (parent->phase_state != _PyIR_PHASE_AWAIT_WAIT) {
+            /* Already materialized, or a debugger committed a redirect. */
+            continue;
+        }
+        assert(!parent->pending_redirect);
+        PyValue receiver = PyValue_DUP(PyValue_FromObjectBorrow(record->identity));
+        _PyFrame_WriteHome(parent, parent->base + record->receiver_home, receiver);
+        _PyFrame_WriteHome(parent, parent->base + record->input_home, PyValue_None);
+        parent->phase_state = 0;
+    }
+    return 0;
+}
+
+void
 _PyFrame_CompleteRedirect(_PyInterpreterFrame *frame)
 {
     assert(frame->pending_redirect);
@@ -301,7 +481,7 @@ take_ownership(PyFrameObject *f, _PyInterpreterFrame *frame,
                _PyTransitionRoots *roots)
 {
     Py_BEGIN_CRITICAL_SECTION(f);
-    assert(frame->owner < FRAME_OWNED_BY_INTERPRETER);
+    assert(frame->owner != FRAME_OWNED_BY_INTERPRETER);
     assert(frame->owner != FRAME_OWNED_BY_FRAME_OBJECT);
     _PyInterpreterFrame *new_frame = (_PyInterpreterFrame *)f->_f_frame_data;
     _PyIRHomeView view;
@@ -350,7 +530,7 @@ take_ownership(PyFrameObject *f, _PyInterpreterFrame *frame,
     assert(f->f_back == NULL);
     _PyInterpreterFrame *prev = _PyFrame_GetFirstComplete(frame->previous);
     if (prev) {
-        assert(prev->owner < FRAME_OWNED_BY_INTERPRETER);
+        assert(prev->owner != FRAME_OWNED_BY_INTERPRETER);
         PyObject *exc = PyErr_GetRaisedException();
         /* Link PyFrameObjects.f_back and remove link through _PyInterpreterFrame.previous */
         PyFrameObject *back = _PyFrame_GetFrameObject(prev);
@@ -559,6 +739,7 @@ static Py_NO_INLINE PyValue
 clear_generator_slow(PyGenObject *gen, int stage, PyValue result, uint8_t reason,
                       int initial_extent)
 {
+    assert(gen->gi_active_frame == NULL);
     PyThreadState *tstate = _PyThreadState_GET();
     _PyInterpreterFrame *frame = &gen->gi_iframe;
 #ifndef NDEBUG
@@ -597,6 +778,7 @@ static inline Py_ALWAYS_INLINE PyValue
 clear_generator_at_extent(PyGenObject *gen, PyValue result, uint8_t reason,
                            int initial_extent)
 {
+    assert(gen->gi_active_frame == NULL);
     int stage;
     Py_BEGIN_CRITICAL_SECTION(gen);
     stage = try_clear_except_code(&gen->gi_iframe, initial_extent);

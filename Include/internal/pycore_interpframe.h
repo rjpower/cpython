@@ -136,6 +136,11 @@ static inline PyValue *_PyFrame_Stackbase(_PyInterpreterFrame *f) {
 }
 
 #define FRAME_SPECIALS_SIZE ((int)((sizeof(_PyInterpreterFrame)-1)/sizeof(PyObject *)))
+#define AWAIT_RECORD_SIZE ((int)(sizeof(_PyAwaitRecord) / sizeof(PyObject *)))
+#define AWAIT_SPECIALS_SIZE (FRAME_SPECIALS_SIZE + AWAIT_RECORD_SIZE)
+
+static_assert(sizeof(_PyAwaitRecord) % sizeof(PyObject *) == 0,
+              "await reservation is an integral number of arena words");
 
 static inline int
 _PyFrame_NumSlotsForCodeObject(PyCodeObject *code)
@@ -533,7 +538,7 @@ _PyFrame_GetLocalsArray(_PyInterpreterFrame *frame)
 static inline bool _Py_NO_SANITIZE_THREAD
 _PyFrame_IsIncomplete(_PyInterpreterFrame *frame)
 {
-    if (frame->owner >= FRAME_OWNED_BY_INTERPRETER) {
+    if (frame->owner == FRAME_OWNED_BY_INTERPRETER) {
         return true;
     }
     return frame->owner != FRAME_OWNED_BY_GENERATOR &&
@@ -577,6 +582,19 @@ _PyThreadState_GetFrame(PyThreadState *tstate)
   Do not call directly. */
 PyAPI_FUNC(PyFrameObject *)
 _PyFrame_MakeAndSetFrameObject(_PyInterpreterFrame *frame);
+
+/* Materializes only object identity; the active frame address never changes. */
+int _PyAwait_EnsureIdentity(_PyInterpreterFrame *frame);
+/* A terminal evaluator handoff, never an observation-time relocation. */
+_PyInterpreterFrame *_PyAwait_DetachIdentity(_PyInterpreterFrame *frame);
+void _PyAwait_Link(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                   _PyInterpreterFrame *eval_boundary);
+void _PyAwait_Unlink(PyThreadState *tstate, _PyInterpreterFrame *frame);
+int _PyAwait_PrepareObservation(PyThreadState *tstate);
+/* Terminal handoff only: the owning handler must discard every old frame,
+ * home and exception pointer after success. Failure moves no storage. */
+_PyInterpreterFrame *_PyAwait_PrepareSuspend(PyThreadState *tstate,
+                                            _PyInterpreterFrame *frame);
 
 /* Gets the PyFrameObject for this frame, lazily
  * creating it if necessary.
@@ -723,8 +741,14 @@ _PyThreadState_PushFrameUnchecked(PyThreadState *tstate, int nslots)
 PyAPI_FUNC(_PyInterpreterFrame *)
 _PyThreadState_PushFrame(PyThreadState *tstate, size_t size);
 
+/* Reserve disjoint homes and the extended header; caller initializes the
+ * ordinary frame fields before linking it or invoking any observer. */
+_PyInterpreterFrame *
+_PyThreadState_PushAwaitFrame(PyThreadState *tstate, int nslots);
+
 /* Pop frame, the first frame of the current chunk, and the chunk */
 PyAPI_FUNC(void) _PyThreadState_PopChunk(PyThreadState *tstate, _PyInterpreterFrame *frame);
+void _PyThreadState_PopAwaitChunk(PyThreadState *tstate, _PyInterpreterFrame *frame);
 
 /* Pop frame, the last frame pushed, from the frame stack and its slots from
  * the value stack */
@@ -752,6 +776,32 @@ _PyThreadState_PopFrame(PyThreadState *tstate, _PyInterpreterFrame *frame)
         return;
     }
     tstate->datastack_limit = (PyObject **)frame + FRAME_SPECIALS_SIZE;
+    tstate->datastack_top = _PyDataStack_Address(frame->saved_top);
+    assert(tstate->datastack_top < tstate->datastack_limit);
+}
+
+static inline void
+_PyThreadState_PopAwaitFrame(PyThreadState *tstate, _PyInterpreterFrame *frame)
+{
+    assert(frame->owner == FRAME_OWNED_BY_AWAIT);
+    _PyAwaitRecord *record = _PyFrame_AwaitRecord(frame);
+    assert(record->identity == NULL && record->exc_state.exc_value == NULL);
+    assert(record->name == NULL && record->qualname == NULL);
+    assert(record->exc_state.previous_item == NULL);
+    _PyStackChunk *chunk = tstate->datastack_chunk;
+    assert(chunk != NULL && (PyObject **)frame == tstate->datastack_limit);
+#ifndef NDEBUG
+    for (PyValue *p = frame->base;
+         p < _PyDataStack_Slots(tstate->datastack_top); p++) {
+        assert(PyValue_IsNull(*p));
+    }
+#endif
+    if (frame->base == _PyDataStack_Slots(&chunk->data[0]) &&
+        chunk->previous != NULL) {
+        _PyThreadState_PopAwaitChunk(tstate, frame);
+        return;
+    }
+    tstate->datastack_limit = (PyObject **)frame + AWAIT_SPECIALS_SIZE;
     tstate->datastack_top = _PyDataStack_Address(frame->saved_top);
     assert(tstate->datastack_top < tstate->datastack_limit);
 }
@@ -785,7 +835,7 @@ _PyFrame_ReserveForCall(PyThreadState *tstate, PyCodeObject *code,
     int nslots = _PyFrame_NumSlotsForCodeObject(code);
 #ifndef NDEBUG
     assert(nargs <= nslots);
-    if (previous->owner == FRAME_OWNED_BY_THREAD) {
+    if (_PyFrame_IsThreadResident(previous)) {
         assert(base > previous->base &&
                base <= _PyDataStack_Slots(tstate->datastack_top));
         PyValue *previous_end = previous->base +
@@ -832,7 +882,7 @@ _PyFrame_PushOverlapping(PyThreadState *tstate, PyValue func,
 {
     PyFunctionObject *func_obj = (PyFunctionObject *)PyValue_AsKnownObjectBorrow(func);
     PyCodeObject *code = (PyCodeObject *)func_obj->func_code;
-    assert(previous->owner == FRAME_OWNED_BY_THREAD);
+    assert(_PyFrame_IsThreadResident(previous));
     _PyInterpreterFrame *frame = _PyFrame_ReserveForCall(
         tstate, code, base, nargs, previous);
     _PyFrame_Initialize(tstate, frame, func, NULL, code, base, previous);

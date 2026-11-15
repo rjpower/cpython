@@ -146,7 +146,7 @@ _PyGC_TraceVisitTransitionRoots(PyThreadState *tstate, visitproc visit, void *ar
             Py_VISIT(frame->frame_obj);
         }
         if (roots->header_mask & _Py_TRANSITION_EXCEPTION) {
-            Py_VISIT(_PyGen_GetGeneratorFromFrame(frame)->gi_exc_state.exc_value);
+            Py_VISIT(_PyFrame_GeneratorExceptionState(frame)->exc_value);
         }
         if (roots->result_present && PyValue_IsObject(roots->result)) {
             Py_VISIT(PyValue_AsKnownObjectBorrow(roots->result));
@@ -1168,7 +1168,7 @@ int
 _PyGC_TraceVisitFrames(PyThreadState *p, visitproc visit, void *arg)
 {
     for (_PyInterpreterFrame *f = p->current_frame; f != NULL; f = f->previous) {
-        if (f->owner >= FRAME_OWNED_BY_INTERPRETER) {
+        if (f->owner == FRAME_OWNED_BY_INTERPRETER) {
             continue;
         }
         Py_VISIT(f->f_globals);
@@ -1201,6 +1201,17 @@ _PyGC_TraceVisitThreadState(PyThreadState *p, visitproc visit, void *arg)
     Py_VISIT(ts->asyncio_running_loop);
     Py_VISIT(ts->asyncio_running_task);
     Py_VISIT(ts->lazy_imports);
+    for (_PyAwaitRecord *record = ts->await_top; record != NULL;
+         record = record->previous_await) {
+        Py_VISIT(record->identity);
+        Py_VISIT(record->name);
+        Py_VISIT(record->qualname);
+        if (record->state == FRAME_CLEARED) {
+            /* Active items are already reported by exc_info. Retirement
+             * unlinks that chain before its finalizers may collect. */
+            Py_VISIT(record->exc_state.exc_value);
+        }
+    }
     int err = _PyBorrowStack_Visit(p, visit, arg);
     if (err) {
         return err;
@@ -1779,7 +1790,7 @@ report(trace_t *t, PyThreadState *tstate, Py_ssize_t nholes)
     for (_PyInterpreterFrame *f = tstate->current_frame; f != NULL;
          f = f->previous)
     {
-        if (f->owner >= FRAME_OWNED_BY_INTERPRETER
+        if (f->owner == FRAME_OWNED_BY_INTERPRETER
             || f->f_executable == NULL)
         {
             continue;

@@ -1473,7 +1473,7 @@ dummy_func(
             _Py_LeaveRecursiveCallPy(tstate);
             // GH-99729: We need to unlink the frame *before* clearing it:
             _PyInterpreterFrame *dying = frame;
-            int generator_return = dying->owner == FRAME_OWNED_BY_GENERATOR;
+            int generator_return = _PyFrame_IsGeneratorReturn(dying);
             frame = tstate->current_frame = dying->previous;
             temp = _PyEval_FrameClearAndPopGeneralWithResult(tstate, dying, temp);
             RELOAD_STACK();
@@ -1489,7 +1489,7 @@ dummy_func(
             _Py_LeaveRecursiveCallPy(tstate);
             // GH-99729: We need to unlink the frame *before* clearing it:
             _PyInterpreterFrame *dying = frame;
-            int generator_return = dying->owner == FRAME_OWNED_BY_GENERATOR;
+            int generator_return = _PyFrame_IsGeneratorReturn(dying);
             frame = tstate->current_frame = dying->previous;
             temp = _PyEval_FrameClearAndPopWithResult(tstate, dying, temp);
             RELOAD_STACK();
@@ -4358,14 +4358,14 @@ dummy_func(
             PyFunctionObject *func = (PyFunctionObject *)PyValue_AsKnownObjectBorrow(callable);
             PyCodeObject *code = (PyCodeObject *)func->func_code;
             PyValue *base = args - has_self;
-            if (frame->owner != FRAME_OWNED_BY_THREAD) {
+            if (!_PyFrame_IsThreadResident(frame)) {
                 base = _PyDataStack_Slots(tstate->datastack_top);
             }
             _PyInterpreterFrame *pushed_frame = _PyFrame_ReserveForCall(
                 tstate, code, base, oparg + has_self, frame);
             _PyFrame_Initialize(tstate, pushed_frame, callable, NULL,
                                 code, base, frame);
-            if (frame->owner != FRAME_OWNED_BY_THREAD) {
+            if (!_PyFrame_IsThreadResident(frame)) {
                 call_transfer_exact_args(base, window_base, oparg,
                                          has_self ? CALL_SELF_SUPPLIED : CALL_SELF_ABSENT);
             }
@@ -4415,6 +4415,22 @@ dummy_func(
             _CHECK_RECURSION_REMAINING +
             _INIT_CALL_PY_EXACT_ARGS +
             _SAVE_RETURN_SLOT +
+            _PUSH_FRAME;
+
+        ir_only tier1 op(_INIT_CALL_AWAIT_EXACT_ARGS,
+            (callable, self_or_null, args[oparg] -- new_frame)) {
+            IR_ENTER_PRIVATE_AWAIT();
+            INPUTS_DEAD();
+            IR_WINDOW_TAKEN();
+        }
+
+        macro(CALL_AWAIT_EXACT_ARGS) =
+            unused/1 +
+            _CHECK_PEP_523 +
+            _CHECK_FUNCTION_VERSION +
+            _CHECK_FUNCTION_EXACT_ARGS +
+            _CHECK_RECURSION_REMAINING +
+            _INIT_CALL_AWAIT_EXACT_ARGS +
             _PUSH_FRAME;
 
         op(_GUARD_NOS_NULL, (null, unused -- null, unused)) {

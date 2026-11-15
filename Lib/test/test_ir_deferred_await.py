@@ -681,7 +681,7 @@ class DeferredAwaitTests(unittest.TestCase):
                     value = code.co_varnames.index("value")
                     words[send - 1] = ("LOAD_FAST_AND_CLEAR", words[send - 1][1], value)
                     ns["leaf"] = types.FunctionType(code.replace(
-                        co_code=encoded(words), co_exceptiontable=b""), ns)
+                        co_code=encoded(words), co_exceptiontable=code.co_exceptiontable), ns)
                 self.warm(ns["parent"])
                 state["armed"] = True
                 coroutine = ns["parent"]()

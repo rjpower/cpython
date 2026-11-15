@@ -2944,7 +2944,6 @@ semantic_delegation_loop(const semantic_image *image,
     const _PyIRFormat *sfmt = _PyIR_FormatOf(IR_HANDLER(send));
     const _PyIRFormat *yfmt = _PyIR_FormatOf(IR_HANDLER(yield));
     const _PyIRFormat *rfmt = _PyIR_FormatOf(IR_HANDLER(resume));
-    const _PyIRFormat *bfmt = _PyIR_FormatOf(IR_HANDLER(back));
     const _PyIROwnershipEvent *sent = semantic_single_owner_event(
         sfmt, _PyIR_OWNER_NORMAL_COMPLETION);
     if (sent == NULL || !(sent->flags & _PyIR_COMPLETION_SEND_YIELDED) ||
@@ -2960,11 +2959,7 @@ semantic_delegation_loop(const semantic_image *image,
         rfmt->transfer_kind != _PyIR_TRANSFER_PRESERVE ||
         (admitted_word_arg(resume, image->fbinit, image->nfb) &
             RESUME_OPARG_LOCATION_MASK) != RESUME_AFTER_YIELD_FROM ||
-        bfmt->transfer_kind != _PyIR_TRANSFER_PRESERVE ||
-        !(bfmt->flags & _PyIR_JUMP_ALWAYS) ||
-        !(bfmt->flags & _PyIR_JUMPS) ||
-        (bfmt->flags & (_PyIR_FORWARD | _PyIR_NAMES_TARGET)) ||
-        IR_CD(back) != (uint32_t)pair.origin)
+        !_PyIR_IsPreservingAbsoluteJumpTo(back, (uint32_t)pair.origin))
     {
         return;
     }

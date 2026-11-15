@@ -4572,6 +4572,7 @@ class TestMetadataDegradation(RemoteInspectionTestBase):
             import struct
             import types
             import _testinternalcapi
+            from test.test_ir_transfer_admission import encoded
 
             gc.disable()
 
@@ -4582,6 +4583,23 @@ class TestMetadataDegradation(RemoteInspectionTestBase):
             @types.coroutine
             def root_delegate():
                 yield from leaf_generator
+
+            original_code = root_delegate.__code__
+            proof = _testinternalcapi.get_ir_delegation_loops(original_code)
+            assert len(proof) == 1, proof
+            send_site, backedge_site = proof[0][0], proof[0][3]
+            original_words = _testinternalcapi.get_ir(original_code)
+            changed_words = original_words.copy()
+            changed_words[backedge_site] = (
+                BACKEDGE_KIND, 0, 0, send_site & 4095, send_site >> 12)
+            root_delegate.__code__ = original_code.replace(co_code=encoded(changed_words))
+            assert _testinternalcapi.get_ir_delegation_loops(root_delegate.__code__) == proof
+            non_preserving = original_words.copy()
+            non_preserving[backedge_site] = (
+                'JUMP_BACKWARD', 0, 0, send_site & 4095, send_site >> 12)
+            assert not _testinternalcapi.get_ir_delegation_loops(
+                original_code.replace(co_code=encoded(non_preserving)))
+            non_preserving_word = encoded([non_preserving[backedge_site]])
 
             async def blocked():
                 await root_generator
@@ -4609,6 +4627,7 @@ class TestMetadataDegradation(RemoteInspectionTestBase):
                 plan = section('code_plan_section', 5)
                 const = section('delegation_constants_section', 7)
                 exe = section('code_exec_section', 5)
+                code = section('code_object_section', 15)
                 memberships = [ctypes.c_void_p.from_address(id(g) + gen_offsets[4])
                                for g in (root_generator, leaf_generator)]
                 assert all(p.value is None for p in memberships)
@@ -4627,6 +4646,8 @@ class TestMetadataDegradation(RemoteInspectionTestBase):
                 row_addr = (plan_addr + plan[0] + nsites * 4
                             + nphases * const[5] + nranges * const[6] + 3) & ~3
                 row_saved = ctypes.string_at(row_addr, row[0])
+                backedge_addr = id(code_pins[0]) + code[11] + backedge_site * 8
+                backedge_saved = ctypes.string_at(backedge_addr, 8)
                 copied_row = ctypes.create_string_buffer(row_saved)
                 links = ctypes.create_string_buffer(link[0] * const[0])
                 record = ctypes.create_string_buffer(rec[0])
@@ -4640,6 +4661,7 @@ class TestMetadataDegradation(RemoteInspectionTestBase):
                         pointer.value = None
                     leaf_previous.value = previous_saved
                     ctypes.memmove(row_addr, row_saved, len(row_saved))
+                    ctypes.memmove(backedge_addr, backedge_saved, len(backedge_saved))
 
                 cases = {
                     b'o': (rec[8], '=Q', 3),
@@ -4696,6 +4718,8 @@ class TestMetadataDegradation(RemoteInspectionTestBase):
                             write(links_addr + link[0], link[1], '=Q', id(root_generator))
                         elif command == b't':
                             write(links_addr + link[0], link[2], '=Q', row_addr)
+                        elif command == b'k':
+                            ctypes.memmove(backedge_addr, non_preserving_word, 8)
                         if not one_member:
                             memberships[0].value = record_addr
                         if command != b'n':
@@ -4708,42 +4732,47 @@ class TestMetadataDegradation(RemoteInspectionTestBase):
 
             asyncio.run(main())
         """
-        with self._target_process(script) as (process, sock, make_unwinder):
-            try:
-                for case in (b'v', b's', b'o', b'e', b'f', b'z', b'd', b'c', b'b', b'r', b'l', b'p', b'x',
-                             b'a', b'u', b'h', b'i', b'w', b'j', b'm', b't', b'n'):
-                    with self.subTest(case=case):
-                        sock.sendall(case)
-                        _wait_for_signal(sock, b'R')
-                        unwinder = make_unwinder()
-                        with self.assertRaises(RuntimeError):
-                            unwinder.get_all_awaited_by()
-                        unwinder.pause_threads()
-                        try:
-                            if case in (b'v', b's'):
-                                trace = unwinder.get_all_awaited_by()
-                                targets = [target for info in trace for target in info.awaited_by
-                                           if target.task_name == 'retained-reader-target']
-                                self.assertEqual(len(targets), 1)
-                                self.assertTrue(any(
-                                    frame.funcname == 'root_delegate'
-                                    for coro in targets[0].coroutine_stack
-                                    for frame in coro.call_stack
-                                ))
-                                self.assertTrue(any(
-                                    frame.funcname == 'leaf'
-                                    for coro in targets[0].coroutine_stack
-                                    for frame in coro.call_stack
-                                ))
-                            else:
-                                with self.assertRaises(RuntimeError):
-                                    unwinder.get_all_awaited_by()
-                        finally:
-                            unwinder.resume_threads()
-            finally:
-                sock.sendall(b'q')
-                _wait_for_signal(sock, b'D')
-                self.assertEqual(process.wait(timeout=SHORT_TIMEOUT), 0)
+        for backedge in ("JUMP_BACKWARD_NO_INTERRUPT", "IR_JUMP", "JUMP_FORWARD"):
+            cases = (b'v', b'k')
+            if backedge == "JUMP_BACKWARD_NO_INTERRUPT":
+                cases += (b's', b'o', b'e', b'f', b'z', b'd', b'c', b'b', b'r', b'l', b'p', b'x',
+                          b'a', b'u', b'h', b'i', b'w', b'j', b'm', b't', b'n')
+            target_script = script.replace('BACKEDGE_KIND', repr(backedge))
+            with self._target_process(target_script) as (process, sock, make_unwinder):
+                try:
+                    for case in cases:
+                        with self.subTest(backedge=backedge, case=case):
+                            sock.sendall(case)
+                            _wait_for_signal(sock, b'R')
+                            unwinder = make_unwinder()
+                            with self.assertRaises(RuntimeError):
+                                unwinder.get_all_awaited_by()
+                            unwinder.pause_threads()
+                            try:
+                                if case in (b'v', b's'):
+                                    trace = unwinder.get_all_awaited_by()
+                                    targets = [target for info in trace for target in info.awaited_by
+                                               if target.task_name == 'retained-reader-target']
+                                    self.assertEqual(len(targets), 1)
+                                    self.assertTrue(any(
+                                        frame.funcname == 'root_delegate'
+                                        for coro in targets[0].coroutine_stack
+                                        for frame in coro.call_stack
+                                    ))
+                                    self.assertTrue(any(
+                                        frame.funcname == 'leaf'
+                                        for coro in targets[0].coroutine_stack
+                                        for frame in coro.call_stack
+                                    ))
+                                else:
+                                    with self.assertRaises(RuntimeError):
+                                        unwinder.get_all_awaited_by()
+                            finally:
+                                unwinder.resume_threads()
+                finally:
+                    sock.sendall(b'q')
+                    _wait_for_signal(sock, b'D')
+                    self.assertEqual(process.wait(timeout=SHORT_TIMEOUT), 0)
 
     def test_long_qualname_truncated_not_dropped(self):
         """A qualname longer than 1024 chars is truncated instead of

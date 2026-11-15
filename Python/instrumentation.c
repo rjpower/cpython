@@ -91,7 +91,7 @@ word_opcode(_PyIRWord *words, int i)
 static inline void
 set_word_opcode(PyCodeObject *code, _PyIRWord *words, int i, int opcode)
 {
-    _PyIR_SetHandler(&words[i], _PyCode_HandlerFor(code, i, opcode));
+    _PyIR_ReplaceHandler(code, words, i, _PyCode_HandlerFor(code, i, opcode), 0);
 }
 
 /* Only the assembler's exact relaxation adapter shares LINE/branch

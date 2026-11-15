@@ -451,6 +451,43 @@ _PyIR_OriginalHandler(_PyInterpreterFrame *frame, const _PyIRWord *instr,
 
 /* The executing copy */
 
+int
+_PyIR_ReplaceHandler(PyCodeObject *co, _PyIRWord *words, int i,
+                     int handler, int specialize)
+{
+    assert(i >= 0 && i < Py_SIZE(co));
+#ifdef Py_GIL_DISABLED
+    /* Cold nomination is GIL-only. Preserve the existing instrumentation
+     * race protocol for specialization in free-threaded copies. */
+    if (specialize) {
+        _PyIRWord old = _Py_atomic_load_uint64_relaxed(&words[i]);
+        if (_PyIR_HandlerFlags[IR_HANDLER(old)] & _PyIR_H_INSTRUMENTED) {
+            return 0;
+        }
+        _PyIRWord replacement = (old & ~(_PyIRWord)0xFFFF) | (uint16_t)handler;
+        return _Py_atomic_compare_exchange_uint64(&words[i], &old, replacement);
+    }
+#else
+    int nominated = 0;
+    /* The bounded interface also permits a future three-word certificate.
+     * No raw pointer preceding the executing word array is formed. */
+    for (int head = Py_MAX(0, i - 2); head <= i; head++) {
+        int extent = _PyIR_PreparedCallExtent(IR_HANDLER(words[head]));
+        if (extent && head + extent > i) {
+            nominated |= specialize && head + 1 == i;
+            _PyIR_SetHandler(&words[head], _PyCode_InstrHandler(co, head));
+        }
+    }
+#endif
+    _PyIR_SetHandler(&words[i], handler);
+#ifndef Py_GIL_DISABLED
+    if (nominated && !(_PyIR_HandlerFlags[handler] & _PyIR_H_INSTRUMENTED)) {
+        _PyIR_SetHandler(&words[i - 1], _PyIR_PreparedCallHead(handler));
+    }
+#endif
+    return 1;
+}
+
 static _PyCodeExec *
 make_exec(PyCodeObject *co)
 {
@@ -472,11 +509,11 @@ make_exec(PyCodeObject *co)
         .nwords = (uint32_t)nwords,
         .nlocalsplus = (uint32_t)co->co_nlocalsplus,
     };
-    if (_PyCode_BuildSemanticPlan(co, &exec->semantic_plan) < 0) {
+    memcpy(words, _PyCode_WORDS(co), words_size);
+    if (_PyCode_BuildSemanticPlan(co, &exec->semantic_plan, words) < 0) {
         _PyMem_NoScanFree(exec);
         return NULL;
     }
-    memcpy(words, _PyCode_WORDS(co), words_size);
     if (fb_size == 0) {
         return exec;
     }

@@ -183,6 +183,34 @@ EXECUTION_VARIANTS = {
 
 
 @dataclass(frozen=True)
+class PreparedCall:
+    consumer: str
+
+
+PREPARED_PENDING = "LOAD_FAST_CALL_PENDING"
+PREPARED_CALLS = {
+    "LOAD_FAST_CALL_PY_EXACT_ARGS": PreparedCall("CALL_PY_EXACT_ARGS"),
+    "LOAD_FAST_CALL_NO_SELF_PY_EXACT_ARGS": PreparedCall("CALL_NO_SELF_PY_EXACT_ARGS"),
+    "LOAD_FAST_CALL_METHOD_DESCRIPTOR_FAST": PreparedCall("CALL_METHOD_DESCRIPTOR_FAST"),
+    "LOAD_FAST_CALL_NO_SELF_METHOD_DESCRIPTOR_FAST": PreparedCall("CALL_NO_SELF_METHOD_DESCRIPTOR_FAST"),
+}
+PREPARED_PREFIX = "LOAD_FAST_BORROW"
+
+
+def prepared_calls(analysis: Analysis) -> dict[str, PreparedCall]:
+    if PREPARED_PREFIX not in analysis.instructions:
+        return {}
+    consumers = analysis.instructions.keys() | call_role_variants(analysis).keys()
+    return {name: span for name, span in PREPARED_CALLS.items()
+            if span.consumer in consumers}
+
+
+def prepared_handlers(analysis: Analysis) -> tuple[str, ...]:
+    calls = prepared_calls(analysis)
+    return (PREPARED_PENDING, *calls) if calls else ()
+
+
+@dataclass(frozen=True)
 class CallRoleFamily:
     base: str
     member_prefix: str
@@ -238,6 +266,8 @@ def execution_variants(analysis: Analysis) -> dict[str, ExecutionVariant]:
 
 
 def canonical_handler(name: str) -> str:
+    if name == PREPARED_PENDING or name in PREPARED_CALLS:
+        return PREPARED_PREFIX
     role = call_role_variant(name)
     if role is not None:
         return role[0]
@@ -1194,7 +1224,8 @@ def handler_ids(analysis: Analysis) -> dict[str, int]:
     ids = {name: inst.opcode for name, inst in analysis.instructions.items()
            if name != BINARY_OP_FAMILY and name not in STACK_ONLY}
     names = (sorted(analysis.ir_only) + binary_op_handlers(analysis)
-             + list(execution_variants(analysis)) + sorted(call_role_variants(analysis)))
+             + list(execution_variants(analysis)) + sorted(call_role_variants(analysis))
+             + list(prepared_handlers(analysis)))
     table = analysis.numbers
     for name in names:
         ids[name] = table.number(
@@ -1214,6 +1245,8 @@ def handler_instructions(analysis: Analysis) -> dict[str, Instruction]:
             result[name] = result[variant.base]
     for name, (base, _, _) in call_role_variants(analysis).items():
         result[name] = result[base]
+    for name in prepared_handlers(analysis):
+        result[name] = result[PREPARED_PREFIX]
     return result
 
 
@@ -2373,6 +2406,12 @@ def compute_formats(analysis: Analysis) -> dict[str, IRFormat]:
         formats[name] = fmt
     for name, (base, _, _) in call_role_variants(analysis).items():
         formats[name] = formats[base]
+    for name in prepared_handlers(analysis):
+        prefix = formats[PREPARED_PREFIX]
+        span = prepared_calls(analysis).get(name)
+        formats[name] = (replace(prefix, runs_code=prefix.runs_code or
+                                formats[span.consumer].runs_code)
+                         if span is not None else prefix)
     return formats
 
 
@@ -2414,6 +2453,7 @@ class SlotLayout:
     owning_result: str | None = None  # first publication of a checked owning alias
     native_entry: bool = False  # checked native interpreter-exit homes
     call_kind: str | None = None
+    fresh_result: bool = False   # cold vacancy certificate of a prepared prefix
 
     @staticmethod
     def empty() -> "SlotLayout":
@@ -2654,6 +2694,7 @@ class IRStack(Stack):
         # Each emitted storage operation needs its matching action receipt.
         # A logical IO declaration alone cannot establish its physical effect.
         self.home_writes = 0
+        self.fresh_publications = 0
         self.home_write_receipts = 0
         self.read_fields: dict[int, bool] = {}
         self.unknown_read = False
@@ -3063,6 +3104,15 @@ class IRStack(Stack):
                                 for edge, names in self.null_paths.items()}
         slot = self.out_slot(memory_offset)
         if lay.store_dst and p == lay.dst_offset:
+            if lay.fresh_result:
+                if (not self.final or var.name != lay.canonical_result or
+                        not var.owns_value or var.ir_inplace is not None):
+                    raise StackError("prepared prefix lacks its final canonical owner")
+                var.owns_value = False
+                out.emit(f"IR_PUBLISH_CANONICAL_TEMP({slot}, {var.name});\n")
+                self.publish_field(lay.dst, var, canonical=True)
+                self.fresh_publications += 1
+                return True
             if var.name == lay.owning_result:
                 if not var.owns_value or var.ir_inplace is not None:
                     raise StackError(f"'{var.name}' lacks its final owning-result receipt")
@@ -3374,6 +3424,7 @@ class IREmitter(Emitter):
         self.null_outputs: frozenset[str] | None = None
         self.error_source = None
         self.owning_output_source = None
+        self.prepared_snapshot = None
         self.callback_current_identity = False
         self.error_unwind_sources = set()
         self.error_terminal_sources = set()
@@ -5090,6 +5141,13 @@ class IREmitter(Emitter):
                           if self.owning_output_source is not None else None)
         self.apply_value_transport(storage, assignment, transport, sources,
                                    nonnull_changes, result)
+        snapshot = self.prepared_snapshot
+        if (reachable and snapshot is not None and snapshot.producer is uop and
+                stmt in uop.body.body and assignment is not None and
+                assignment[0] == snapshot.result):
+            for var in storage.outputs:
+                if var.name == snapshot.result:
+                    var.owns_value = True
         if assignment is not None and assignment[0] == stack.layout.owning_result:
             for var in storage.outputs:
                 if var.name == assignment[0]:
@@ -6501,7 +6559,8 @@ def emit_final_outputs(inst, fmt, mode, stack: IRStack, out: CWriter) -> int | N
 
 
 def generate_handler(name: str, inst: Instruction, fmt: IRFormat,
-                     emitter: IREmitter, out: CWriter, record: bool) -> None:
+                     emitter: IREmitter, out: CWriter, record: bool, *,
+                     body_only: bool = False, prepared_prefix: bool = False) -> None:
     """The handler name, which runs inst: inst itself, or for a handler of a
     BINARY_OP operation, BINARY_OP with that operation.
 
@@ -6537,7 +6596,8 @@ def generate_handler(name: str, inst: Instruction, fmt: IRFormat,
     emitter.declared_roles = {}
     emitter.out = CWriter.null()
     try:
-        emit_handler(name, inst, fmt, emitter, emitter.out, record, roles)
+        emit_handler(name, inst, fmt, emitter, emitter.out, record, roles,
+                     body_only=body_only, prepared_prefix=prepared_prefix)
     finally:
         emitter.out = saved
     for var, kinds in sorted(roles.items()):
@@ -6547,7 +6607,8 @@ def generate_handler(name: str, inst: Instruction, fmt: IRFormat,
                 f"(PyValue) in one handler; give one of them another name",
                 inst.where)
     emitter.declared_roles = roles
-    emit_handler(name, inst, fmt, emitter, out, record, {})
+    emit_handler(name, inst, fmt, emitter, out, record, {},
+                 body_only=body_only, prepared_prefix=prepared_prefix)
 
 
 @dataclass(frozen=True)
@@ -6776,7 +6837,8 @@ def canonical_inline_int_source(parts: list[Uop]) -> CanonicalResult | None:
     return None
 
 
-def canonical_result_source(inst: Instruction, fmt: IRFormat
+def canonical_result_source(inst: Instruction, fmt: IRFormat, *,
+                            local_snapshot_only: bool = False
                             ) -> CanonicalResult | None:
     "Recognize bounded source proofs, independently of instruction names."
     inputs, outputs = external_io(inst)
@@ -6793,7 +6855,7 @@ def canonical_result_source(inst: Instruction, fmt: IRFormat
             or fmt.field_of(ROLE_DST) is None):
         return None
     inline_int = canonical_inline_int_source(parts)
-    if (inline_int is not None and len(inputs) == 2 and fmt.n_inputs == 2
+    if (not local_snapshot_only and inline_int is not None and len(inputs) == 2 and fmt.n_inputs == 2
             and outputs[0].item.name == inline_int.result):
         return inline_int
     producer = parts[0]
@@ -6836,6 +6898,8 @@ def canonical_result_source(inst: Instruction, fmt: IRFormat
              if token.kind != "COMMENT"]
                 == [token.text for token in tokenize(expected)]):
             return CanonicalResult(producer, result)
+    if local_snapshot_only:
+        return None
     assignments = [stmt for stmt in producer.body.body
                    if isinstance(stmt, SimpleStmt)
                    and _statement_text(stmt)[:2] == [result, "="]]
@@ -7045,7 +7109,8 @@ def current_operation_preserves_scratch(inst: Instruction, fmt: IRFormat, source
 
 def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
                  emitter: IREmitter, out: CWriter, record: bool,
-                 roles: dict[str, set[str]]) -> None:
+                 roles: dict[str, set[str]], *, body_only: bool = False,
+                 prepared_prefix: bool = False) -> None:
     "One pass of generate_handler, which records the roles it finds"
     emitter.pending_owner = None
     emitter.shape_read_guards = 0
@@ -7094,7 +7159,9 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
     emitter.taken_outputs = set()
     operation = None
     emitter.has_record = record
-    if name != inst.name and name not in EXECUTION_VARIANTS and call_role_variant(name) is None:
+    if (name != inst.name and name not in EXECUTION_VARIANTS
+            and name != PREPARED_PENDING and name not in PREPARED_CALLS
+            and call_role_variant(name) is None):
         operation = "NB_" + name.removeprefix(BINARY_OP_FAMILY + "_")
     transaction = uses_call_transaction(inst)
     emitter.call_finished = False
@@ -7102,7 +7169,7 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
     emitter.call_fallback = f"call_transaction_fallback_{name}"
     is_target = inst.is_target and name == inst.name
     out.emit("\n")
-    out.emit(f"TARGET({name}) {{\n")
+    out.emit("{\n" if body_only else f"TARGET({name}) {{\n")
     bridge_bound = value_bridge_bound(name, inst)
     out.emit(f"int opcode = {canonical_handler(name)};\n")
     out.emit(f"(void)(opcode);\n")
@@ -7136,7 +7203,7 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
         out.emit("_PyValueTemps value_owners;\n")
         out.emit(f"value_owners = (_PyValueTemps){{value_boxes, 0, {bridge_bound}}};\n")
         out.emit("_PyValueTemps *value_temps = &value_owners;\n")
-    if fmt.store_dst:
+    if fmt.store_dst and not prepared_prefix:
         # The old value of a local that dst names, released after the
         # result is stored (release_displaced)
         out.emit("PyValue ir_displaced = PyValue_NULL;\n")
@@ -7238,11 +7305,16 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
         out.emit(f"PyObject *{box} = NULL;\n")
     layout = slot_layout(inst, fmt, mode)
     canonical = canonical_result_source(inst, fmt)
+    if prepared_prefix and (canonical is None or
+            normal_transfer_kind(inst, fmt) != "_PyIR_TRANSFER_LOCAL_DUP"):
+        raise analysis_error("prepared prefix needs its checked local owning snapshot", inst.where)
+    emitter.prepared_snapshot = canonical if prepared_prefix else None
     layout = replace(layout, canonical_frame_transfer=canonical_frame_transfer_input(inst),
                      native_entry=native_entry_input_contract(inst),
                      canonical_result=canonical.result if canonical else None,
                      canonical_outputs=canonical_output_sources(inst, fmt),
                      owning_result=owned_alias_result(inst, external_io(inst)[1]),
+                     fresh_result=prepared_prefix,
                      call_kind=emitter.call_kind if call_window else None)
     if emitter.execution_variant is not None:
         layout = replace(layout, local_fields=emitter.execution_variant.local_fields,
@@ -7279,7 +7351,7 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
         # exits, outcome protocols and raw frame access need their own recipe.
         emitter.normal_inputs_cleared = (normal_vacate_capability(inst, fmt)
                                          or emitter.disjoint_child_drained)
-        if fmt.store_dst:
+        if fmt.store_dst and not prepared_prefix:
             emitter.release_displaced()
             # The reached displaced-binding cleanup may call Python after
             # output publication. It preserves canonical cells but widens
@@ -7303,7 +7375,11 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
                 not any(stack.read_fields.values())):
             emitter.error_checkpoint_sites[0] = ErrorCheckpoint(
                 0, 0, stack.home_node, tuple(stack.home_graph.nodes[:stack.home_node]))
-        out.emit("DISPATCH();\n")
+        if prepared_prefix:
+            if stack.fresh_publications != 1:
+                raise analysis_error("prepared prefix needs one reached fresh publication", inst.where)
+        else:
+            out.emit("DISPATCH();\n")
         emitter.error_finalized = True
     normal_edges = ({1} if fmt.jump_always else {0, 1}
                     if (fmt.jumps or fmt.forward) and not fmt.names_target else {0})
@@ -7358,6 +7434,55 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
                                               key=lambda event: (event.dst, event.src)))
 
 
+def handler_receipts(emitter: IREmitter) -> tuple:
+    """Actual storage, error, completion and bridge evidence of one body."""
+    return (tuple(emitter.ownership_events), dict(emitter.error_checkpoint_sites),
+            emitter.abrupt_prefix, emitter.normal_inputs_cleared,
+            emitter.call_normal_drained, emitter.error_uncovered,
+            emitter.normal_completion_uncovered, set(emitter.normal_completions),
+            set(emitter.normal_observer_edges), set(emitter.boxes),
+            dict(emitter.declared_roles), set(emitter.normal_result_offsets))
+
+
+def generate_prepared_call(name: str, span: PreparedCall, analysis: Analysis,
+                           formats: dict[str, IRFormat], boxing: set[str],
+                           out: CWriter,
+                           checkpoints: dict[str, tuple[ErrorCheckpoint, ...]]) -> None:
+    """Compose existing bodies; every scope gets its own two-pass storage state."""
+    insts = handler_instructions(analysis)
+    out.emit(f"\nTARGET({name}) {{\n")
+    out.emit("#ifdef Py_DEBUG\n")
+    out.emit("if (frame->lltrace >= 5) {\n")
+    out.emit(f"Py_MUSTTAIL return _TAIL_CALL_{PREPARED_PREFIX}(TAIL_CALL_ARGS);\n")
+    out.emit("}\n#endif\n")
+    for handler, prefix in ((PREPARED_PREFIX, True), (span.consumer, False)):
+        expected = None
+        if not prefix:
+            reference_out = CWriter.null()
+            reference = IREmitter(reference_out, analysis, formats)
+            reference.handler_format = formats[handler]
+            reference.allowed_error_checkpoints = frozenset(
+                cp.id for cp in checkpoints.get(handler, ()))
+            generate_handler(handler, insts[handler], formats[handler], reference,
+                             reference_out, handler in boxing)
+            expected = handler_receipts(reference)
+        emitter = IREmitter(out, analysis, formats)
+        emitter.handler_format = formats[handler]
+        emitter.allowed_error_checkpoints = frozenset(
+            cp.id for cp in checkpoints.get(handler, ()))
+        generate_handler(handler, insts[handler], formats[handler], emitter, out,
+                         handler in boxing, body_only=True, prepared_prefix=prefix)
+        if prefix:
+            out.emit("ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);\n")
+        else:
+            if handler_receipts(emitter) != expected:
+                raise analysis_error("prepared CALL changed its ordinary body receipts", insts[handler].where)
+            for cp in checkpoints.get(handler, ()):
+                if emitter.error_checkpoint_sites.get(cp.id) != cp:
+                    raise analysis_error("prepared CALL changed its error receipt", insts[handler].where)
+    out.emit("}\n")
+
+
 def generate_ir_cases(analysis: Analysis, formats: dict[str, IRFormat],
                       boxing: set[str], outfile: TextIO, lines: bool,
                       checkpoints: dict[str, tuple[ErrorCheckpoint, ...]] | None = None) -> None:
@@ -7365,6 +7490,13 @@ def generate_ir_cases(analysis: Analysis, formats: dict[str, IRFormat],
     emitter = IREmitter(out, analysis, formats)
     out.emit("\n")
     for name, inst in sorted(handler_instructions(analysis).items()):
+        if name == PREPARED_PENDING:
+            continue  # Its dispatch entry aliases the ordinary LOAD function.
+        span = prepared_calls(analysis).get(name)
+        if span is not None:
+            generate_prepared_call(name, span, analysis, formats, boxing, out,
+                                   checkpoints or {})
+            continue
         emitter.handler_format = formats[name]
         emitter.allowed_error_checkpoints = frozenset(
             checkpoint.id for checkpoint in (checkpoints or {}).get(name, ()))
@@ -7755,6 +7887,9 @@ def boxing_handlers(analysis: Analysis, formats: dict[str, IRFormat],
             if not all(checkpoints.get(name, ()) == common for name in members):
                 for name in members:
                     checkpoints[name] = ()
+    for name, span in prepared_calls(analysis).items():
+        if span.consumer in result:
+            result.add(name)
     return result
 
 
@@ -8107,7 +8242,11 @@ def normal_transfer_kind(inst: Instruction, fmt: IRFormat) -> str:
             ERROR_IF(true);
         }
     """
-    if inst.name in ("LOAD_FAST", "LOAD_FAST_BORROW", "LOAD_FAST_CHECK"):
+    if inst.name in ("LOAD_FAST", "LOAD_FAST_BORROW"):
+        return ("_PyIR_TRANSFER_LOCAL_DUP" if
+                canonical_result_source(inst, fmt, local_snapshot_only=True) is not None
+                else unknown)
+    if inst.name == "LOAD_FAST_CHECK":
         body = ("{ PyValueBorrow value_s = PyValue_Borrow(GETLOCAL(oparg)); "
                 + unbound + " value = PyValue_DUP(value_s); }") \
             if inst.name == "LOAD_FAST_CHECK" else \
@@ -8777,6 +8916,21 @@ def handler_contracts(analysis: Analysis,
             error_checkpoints=checkpoints.get(name, ()),
             normal_storage=normal_storage.get(name),
         )
+    for name in prepared_handlers(analysis):
+        effects = set(result[PREPARED_PREFIX].effects)
+        if name in PREPARED_CALLS:
+            effects.update(result[PREPARED_CALLS[name].consumer].effects)
+            effects.discard("_PyIR_PURE")
+        effects.add("_PyIR_EXECUTION_ONLY")
+        result[name] = replace(result[name], effects=sorted(effects))
+        if name in PREPARED_CALLS:
+            # The executing body crosses into the original CALL PC. Its
+            # poststate is not a one-word LOAD transfer or error program.
+            result[name] = replace(result[name],
+                transfer_kind="_PyIR_TRANSFER_UNKNOWN", ownership_events=(),
+                abrupt_prefix=False, abrupt_operands=False, error_routes=(),
+                observer_entry=False, error_checkpoints=(), normal_storage=None,
+                observer_outcome=("0", "0"))
     return result
 
 
@@ -9020,6 +9174,8 @@ def generate_ir_targets(filenames: list[str], analysis: Analysis,
         out.emit(f"{function_proto(name)};\n")
     out.emit("\n")
     for name in sorted(ids):
+        if name == PREPARED_PENDING:
+            continue
         out.emit(f"{function_proto(name)};\n")
     out.emit("\n")
     out.emit(function_proto("UNKNOWN_OPCODE"))
@@ -9033,6 +9189,8 @@ def generate_ir_targets(filenames: list[str], analysis: Analysis,
     out.emit(f"static py_tail_call_funcptr instruction_funcptr_handler_table[{n}] = {{\n")
     for i in range(n):
         name = by_index.get(i, "UNKNOWN_OPCODE")
+        if name == PREPARED_PENDING:
+            name = PREPARED_PREFIX
         out.emit(f"[{i}] = _TAIL_CALL_{name},\n")
     out.emit("};\n")
 

@@ -213,6 +213,8 @@ enum {
                                     // never admitted in a code image
 #define _PyIR_LEARNED_ONLY  0x1000  // requires a reached feedback nomination;
                                     // never admitted in a code image
+#define _PyIR_EXECUTION_ONLY 0x2000 // common-admission executing-copy certificate;
+                                    // never admitted in a code image
 
 /* Complete exceptional-route census from the actual emitter. Zero is
  * unknown, not infallible. These bits establish no readable-home facts. */
@@ -607,7 +609,8 @@ PyAPI_FUNC(_PyCodeExec *) _PyCode_GetExec(PyCodeObject *co);
 
 /* Build from the admitted immutable image. NULL means no certified site;
  * allocation failure returns -1 with an exception. */
-int _PyCode_BuildSemanticPlan(PyCodeObject *co, const _PyIRCodePlan **plan);
+int _PyCode_BuildSemanticPlan(PyCodeObject *co, const _PyIRCodePlan **plan,
+                             _PyIRWord *executing);
 
 /* No allocation or callback. Query once before retirement cursor changes;
  * this development comparison never changes NULL authority. */
@@ -773,9 +776,14 @@ PyAPI_FUNC(int) _PyIR_OriginalHandler(struct _PyInterpreterFrame *frame,
  * of the word at index i of co, on that word. */
 PyAPI_FUNC(int) _PyCode_HandlerFor(PyCodeObject *co, int i, int opcode);
 
-/* Rewrite the handler of the word at instr of an executing copy, for
- * specialisation and instrumentation.  The fields never change, but other
- * threads may be dispatching on the word. */
+/* Live rewrites revoke overlapping prepared spans. Only specialization may
+ * carry an existing cold nomination to the replacement CALL handler. */
+int _PyIR_ReplaceHandler(PyCodeObject *co, _PyIRWord *words, int i,
+                         int handler, int specialize);
+
+/* Raw handler-bit store for local normalization and unpublished copies.
+ * Live specialization/instrumentation must use _PyIR_ReplaceHandler so it
+ * also revokes any overlapping execution certificate. */
 static inline void
 _PyIR_SetHandler(_PyIRWord *instr, int handler)
 {

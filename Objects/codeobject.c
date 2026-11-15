@@ -3535,7 +3535,7 @@ semantic_native_append(const semantic_image *image, const semantic_worklist *wor
     _PyIRWord call = image->words[pc], append = image->words[pc + 1];
     if (_PyIR_BaseOpcode(IR_HANDLER(call)) != CALL ||
         IR_HANDLER(append) != LIST_APPEND || IR_A(call) != IR_B(call) ||
-        IR_B(append) != IR_A(call) || IR_A(call) < image->nl)
+        IR_B(append) != IR_A(call) || IR_A(call) < (uint32_t)image->nl)
     {
         return -1;
     }

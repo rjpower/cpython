@@ -38,6 +38,22 @@ _PyValue_FromObjectKnown(PyObject *obj)
     return value;
 }
 
+/* Consume an owned, nonNULL object proved not to be an exact int or float.
+ * Unlike the general stealing bridge, this boundary needs no normalization. */
+static inline PyValue
+_PyValue_FromObjectKnownSteal(PyObject *obj)
+{
+    assert(obj != NULL);
+#ifdef Py_DEBUG
+    if (PyLong_CheckExact(obj) || PyFloat_CheckExact(obj)) {
+        _PyObject_ASSERT_FAILED_MSG(
+            obj, "_PyValue_FromObjectKnownSteal() needs an object that cannot "
+                 "be an exact int or float");
+    }
+#endif
+    return _PyValue_PointerSteal(obj);
+}
+
 
 /* Box counters (section 6.1). A boxing call names the class of its site
    (BOX_SITE_* in Include/cpython/pystats.h) with an At form, such as

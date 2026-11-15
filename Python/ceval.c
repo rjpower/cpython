@@ -1995,9 +1995,9 @@ _PyEval_CanCreateGenerator(PyThreadState *tstate, _PyInterpreterFrame *caller,
 #endif
 }
 
-/* The call window is committed before allocation, just as when an arena
- * child owns it. Only the external prefix, not the old homes, owns these
- * values while allocation may collect or mutate the function and caller. */
+/* With origin tracking disabled, this constructor allocates and schedules GC
+ * without running Python. Keep the CALL owners in their homes until the
+ * completed heap frame can take them, then root only its result for cleanup. */
 static Py_NO_INLINE _PyCallResult
 call_create_generator_exact(PyThreadState *tstate, _PyInterpreterFrame *frame,
                             int base, int destination, int nargs, int state,
@@ -2022,41 +2022,20 @@ call_create_generator_exact(PyThreadState *tstate, _PyInterpreterFrame *frame,
     _PyInstr *current = frame->instr_ptr;
     _PyInstr *entry = code->_co_exec->words;
     int recipient = IR_A(entry[0]);
-    PyValue small[10];
-    int count = argc + 2;
-    PyValue *owners = count <= Py_ARRAY_LENGTH(small) ? small :
-        PyMem_Malloc((size_t)count * sizeof(PyValue));
-    if (owners == NULL) {
-        Py_DECREF(code);
-        PyErr_NoMemory();
-        return (_PyCallResult){-1, NULL};
-    }
-    _PyTransitionPrefix prefix = {owners, count, 0, 0};
-    _PyTransitionRoots roots = {
-        .frame = frame, .kind = _Py_TRANSITION_KIND_EXTERNAL, .prefix = &prefix,
-    };
-    _PyThreadState_PushTransitionRoots(tstate, &roots);
-    for (int i = argc; --i >= 0;) {
-        int source = i + 2 - has_self;
-        owners[prefix.end++] = window[source];
-        window[source] = PyValue_NULL;
-    }
-    owners[prefix.end++] = window[0];
-    window[0] = PyValue_NULL;
-    owners[prefix.end++] = PyValue_FromObjectSteal((PyObject *)code);
-    frame->return_slot = (uint16_t)destination;
-    frame->return_pc = current + 1;
-    frame->phase_state = 0;
     STAT_INC(CALL, hit);
     tstate->py_recursion_remaining--;
-    PyGenObject *gen = (PyGenObject *)_Py_MakeCoroForFrame(func, code, frame);
+    assert(tstate->coroutine_origin_tracking_depth == 0);
+    PyGenObject *gen = (PyGenObject *)_Py_MakeCoro(func, code);
     _Py_LeaveRecursiveCallPy(tstate);
     if (gen == NULL) {
-        goto error;
+        /* Only the code snapshot was acquired. Error ingress still owns the
+         * original CALL window; releasing it here would consume it twice. */
+        PyObject *exc = _PyErr_GetRaisedException(tstate);
+        Py_DECREF(code);
+        _PyErr_SetRaisedException(tstate, exc);
+        return (_PyCallResult){-1, NULL};
     }
-    roots.result = PyValue_FromObjectSteal((PyObject *)gen);
-    roots.result_present = 1;
-    /* Initialization and prefix-to-frame moves cannot allocate or call out.
+    /* Initialization and window-to-frame moves cannot allocate or call out.
      * The incomplete object becomes traversable only after its full header
      * and all homes own their values. */
     _PyInterpreterFrame *child = &gen->gi_iframe;
@@ -2065,10 +2044,12 @@ call_create_generator_exact(PyThreadState *tstate, _PyInterpreterFrame *frame,
         child->owned_slots[i] = PyValue_NULL;
     }
     for (int i = argc; --i >= 0;) {
-        child->owned_slots[i] = owners[prefix.begin++];
+        int source = i + 2 - has_self;
+        child->owned_slots[i] = window[source];
+        window[source] = PyValue_NULL;
     }
-    PyValue function = owners[prefix.begin++];
-    prefix.begin++;  // code is consumed by the same callback-free initializer
+    PyValue function = window[0];
+    window[0] = PyValue_NULL;
     _PyFrame_InitializeOwnedCode(tstate, child, function, NULL, code,
                                  child->owned_slots, NULL);
     child->saved_top = NULL;
@@ -2078,37 +2059,22 @@ call_create_generator_exact(PyThreadState *tstate, _PyInterpreterFrame *frame,
     child->return_slot = (uint16_t)recipient;
     child->phase_state = _PyIR_PHASE_CREATED;
     gen->gi_frame_state = FRAME_CREATED;
-    if (call_transaction_refresh(tstate, frame, current) < 0) {
-        goto error;
-    }
+    frame->return_slot = (uint16_t)destination;
+    frame->return_pc = current + 1;
+    frame->phase_state = 0;
+    _PyTransitionRoots roots = {
+        .frame = frame, .kind = _Py_TRANSITION_KIND_EXTERNAL,
+        .result = _PyValue_FromObjectKnownSteal((PyObject *)gen),
+        .result_present = 1,
+    };
+    _PyThreadState_PushTransitionRoots(tstate, &roots);
     /* Redirect cleanup can reenter. The writer takes the external result
      * only at its consuming commit, before any displaced binding closes. */
     _PyFrame_SetReturnValueFrom(frame, &roots.result);
     roots.result_present = 0;
     int status = call_transaction_refresh(tstate, frame, current);
     _PyThreadState_PopTransitionRoots(tstate, &roots);
-    if (owners != small) {
-        PyMem_Free(owners);
-    }
     return (_PyCallResult){status, NULL};
-error:
-    {
-        PyObject *exc = _PyErr_GetRaisedException(tstate);
-        while (prefix.begin < prefix.end) {
-            PyValue value = owners[prefix.begin++];
-            PyValue_XCLOSE(value);
-        }
-        PyValue value = roots.result;
-        roots.result = PyValue_NULL;
-        roots.result_present = 0;
-        PyValue_XCLOSE(value);
-        _PyThreadState_PopTransitionRoots(tstate, &roots);
-        if (owners != small) {
-            PyMem_Free(owners);
-        }
-        _PyErr_SetRaisedException(tstate, exc);
-        return (_PyCallResult){-1, NULL};
-    }
 }
 
 /* Publish result, the operation's value (to its slot if that is a

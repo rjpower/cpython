@@ -483,19 +483,19 @@ _PyFrame_FillConstSlots(_PyInterpreterFrame *frame, PyCodeObject *code)
     }
 }
 
-/* Consumes func, locals and the independently owned code snapshot. The caller
- * supplies initialized value storage; this initialization cannot call Python. */
+/* The wrappers pass a constant ownership mode. Keep the borrowed code's
+ * acquisition at its header store, after binding the function owner. */
 static inline Py_ALWAYS_INLINE void
-_PyFrame_InitializeOwnedCode(
+_PyFrame_InitializeImpl(
     PyThreadState *tstate, _PyInterpreterFrame *frame, PyValue func,
     PyObject *locals, PyCodeObject *code, PyValue *base,
-    _PyInterpreterFrame *previous)
+    _PyInterpreterFrame *previous, int owned_code)
 {
     frame->previous = previous;
     frame->base = base;
     PyFunctionObject *func_obj = _PyValue_FunctionOwnerSteal(func);
     frame->f_funcobj = func_obj;
-    frame->f_executable = code;
+    frame->f_executable = owned_code ? code : (PyCodeObject *)Py_NewRef(code);
     frame->f_builtins = func_obj->func_builtins;
     frame->f_globals = func_obj->func_globals;
     frame->f_locals = locals;
@@ -521,15 +521,24 @@ _PyFrame_InitializeOwnedCode(
     }
 }
 
-/* Consumes func and locals; code remains borrowed. */
+/* Consumes func, locals and the independent code owner; cannot call Python. */
+static inline Py_ALWAYS_INLINE void
+_PyFrame_InitializeOwnedCode(
+    PyThreadState *tstate, _PyInterpreterFrame *frame, PyValue func,
+    PyObject *locals, PyCodeObject *code, PyValue *base,
+    _PyInterpreterFrame *previous)
+{
+    _PyFrame_InitializeImpl(tstate, frame, func, locals, code, base, previous, 1);
+}
+
+/* Consumes func and locals. The caller supplies initialized value storage. */
 static inline Py_ALWAYS_INLINE void
 _PyFrame_Initialize(
     PyThreadState *tstate, _PyInterpreterFrame *frame, PyValue func,
     PyObject *locals, PyCodeObject *code, PyValue *base,
     _PyInterpreterFrame *previous)
 {
-    _PyFrame_InitializeOwnedCode(tstate, frame, func, locals,
-        (PyCodeObject *)Py_NewRef(code), base, previous);
+    _PyFrame_InitializeImpl(tstate, frame, func, locals, code, base, previous, 0);
 }
 
 /* Gets the pointer to the locals array

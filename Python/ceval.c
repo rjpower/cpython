@@ -3744,8 +3744,13 @@ _PyEval_CompleteSendThrow(PyThreadState *tstate, _PyInterpreterFrame *frame,
 
 _PyIRStepResult
 _PyEval_CompleteGeneratorReturn(PyThreadState *tstate,
-                                _PyInterpreterFrame *frame, PyValue value)
+                                _PyInterpreterFrame *frame, PyValue value,
+                                _PyInstr *semantic_next)
 {
+    assert(frame == tstate->current_frame);
+    assert(_PyValue_IsHome(value));
+    assert(!_PyFrame_HasAwaitYieldTarget(frame));
+    assert(semantic_next == frame->return_pc);
     if (frame->owner == FRAME_OWNED_BY_INTERPRETER) {
         _PyFrame_SetReturnValue(frame, value);
         return (_PyIRStepResult){frame->return_pc, _PY_IR_STEP_EXIT};
@@ -3759,7 +3764,7 @@ _PyEval_CompleteGeneratorReturn(PyThreadState *tstate,
     _PyIRWord word = code->co_words[offset];
     int opcode = _PyIR_HandlerBase[IR_HANDLER(word)];
     assert(opcode == SEND || opcode == FOR_ITER);
-    _PyInstr *exit = _PyFrame_TakeLogicalReturnPC(frame) + IR_DS(word);
+    _PyInstr *exit = semantic_next + IR_DS(word);
     if (opcode == SEND) {
         /* Exact equality excludes AWAIT_SEND_CHILD: that phase denotes a
          * real object-backed SEND inside a private frame. Observation may
@@ -3796,15 +3801,24 @@ _PyEval_ReturnResumable(PyThreadState *tstate, _PyInterpreterFrame *dying,
     assert(tstate->current_frame == dying->previous);
     assert(_PyValue_IsHome(result));
     _PyThreadState_UpdateLastProfiledFrame(tstate, dying, tstate->current_frame);
+    _PyInterpreterFrame *parent;
+    _PyInstr *semantic_next;
     if (dying->owner == FRAME_OWNED_BY_AWAIT) {
         result = clear_await_frame(tstate, dying, result,
                                   _PyIR_RETIRE_NORMAL_RETURN);
+        /* Private entry left the waiting parent disarmed. Read its live
+         * continuation after retirement callbacks can publish newer control. */
+        parent = tstate->current_frame;
+        assert(!_PyFrame_HasAwaitYieldTarget(parent));
+        semantic_next = parent->return_pc;
     }
     else {
         result = clear_gen_frame(tstate, dying, result,
                                 _PyIR_RETIRE_NORMAL_RETURN);
+        parent = tstate->current_frame;
+        semantic_next = _PyFrame_TakeLogicalReturnPC(parent);
     }
-    return _PyEval_CompleteGeneratorReturn(tstate, tstate->current_frame, result);
+    return _PyEval_CompleteGeneratorReturn(tstate, parent, result, semantic_next);
 }
 
 PyValue

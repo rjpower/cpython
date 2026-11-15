@@ -3063,7 +3063,7 @@ class IRStack(Stack):
                 self.own_inplace(out, var)
                 dst = FIELD_VARS[source.destination_field]
                 assert source.binding.source_home_policy == "NO_SOURCE_HOME"
-                expression = f"IR_STORE_DST({dst}, {var.name})"
+                expression = f"IR_STORE_FRESH_DST({dst}, {var.name})"
                 out.emit(f"{expression};\n")
                 self.dst_stores.append(expression)
                 var.owns_value = False

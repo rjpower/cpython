@@ -3767,7 +3767,7 @@ class TestIRCases(unittest.TestCase):
             self.assertNotIn("_PyValueTemps value_owners", output)
             call = output.index(f"{helper}(values, oparg)")
             vacate = output.index("IR_CLEAR_SLOTS", call)
-            publish = output.index("IR_STORE_DST", vacate)
+            publish = output.index("IR_STORE_FRESH_DST", vacate)
             self.assertLess(call, vacate)
             self.assertLess(vacate, publish)
             self.assertNotIn("finish_", output[call:publish])

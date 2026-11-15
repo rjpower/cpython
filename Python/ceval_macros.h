@@ -598,9 +598,10 @@ gen_try_set_executing(PyGenObject *gen)
 
 /* The result V goes to dst field F, which may name a local (a folded
  * STORE_FAST, _PyIR_STORE_DST): the local's old value is released after
- * it, as STORE_FAST does (IR_RETIRE_LOCAL).  A temporary's slot holds
- * NULL, or V when the handler wrote it there before (IR_STORE_TEMP_DST). */
-#define IR_STORE_DST_IMPL(F, V, VALUE) \
+ * it, as STORE_FAST does (IR_RETIRE_LOCAL). Ordinary scratch publication
+ * expects NULL, or V from an earlier IR_STORE_TEMP_DST. A checked fresh
+ * result instead overwrites a logically owner-free scratch home. */
+#define IR_STORE_DST_IMPL(F, V, VALUE, FRESH) \
     do { \
         if (IR_IS_LOCAL(F)) { \
             PyValue ir_old = IR_SLOT(F); \
@@ -612,7 +613,7 @@ gen_try_set_executing(PyGenObject *gen)
             PyValue_XCLOSE(V); \
         } \
         else { \
-            assert(PyValue_IsNull(IR_SLOT(F)) \
+            assert((FRESH) || PyValue_IsNull(IR_SLOT(F)) \
                    || PyValue_Is(IR_SLOT(F), (V))); \
             IR_SLOT(F) = (VALUE); \
             _PyValue_CheckTemp(IR_SLOT(F)); \
@@ -620,11 +621,16 @@ gen_try_set_executing(PyGenObject *gen)
     } while (0)
 
 #define IR_STORE_DST(F, V) \
-    IR_STORE_DST_IMPL(F, V, _PyValue_Publish(&(V)))
+    IR_STORE_DST_IMPL(F, V, _PyValue_Publish(&(V)), 0)
+
+/* A checked fresh result overwrites owner-free scratch without reading its
+ * old bits. Local replacement and discard keep the ordinary owner protocol. */
+#define IR_STORE_FRESH_DST(F, V) \
+    IR_STORE_DST_IMPL(F, V, _PyValue_Publish(&(V)), 1)
 
 /* Only a checked canonical-result proof selects this owner transfer. */
 #define IR_STORE_CANONICAL_DST(F, V) \
-    IR_STORE_DST_IMPL(F, V, (V))
+    IR_STORE_DST_IMPL(F, V, (V), 0)
 
 /* Observation sees the committed binding; its displaced or ignored owner
  * stays in C until the terminal adapter has published its continuation. */

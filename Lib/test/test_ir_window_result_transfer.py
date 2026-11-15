@@ -86,19 +86,35 @@ class WindowResultTransferTests(unittest.TestCase):
         for builder in ("BUILD_LIST", "BUILD_TUPLE"):
             words = [("LOAD_CONST", 0), ("LOAD_CONST", 2),
                      ("CALL_NO_SELF", 4095, 0, 1, 0),
-                     ("IR_JUMP", 0, 0, 4), (builder, 2, 5, 0, 0),
+                     ("IR_JUMP", 0, 0, 4), (builder, 2, 6, 0, 0),
                      ("RETURN_VALUE", 2)]
             # Admission reasons about ownership independently of callability.
             # S2 is an actual argument drained by CALL, not its unused tail.
-            code = make_code(words, slots=5)
+            code = make_code(words, slots=6)
             for admitted in routes(code):
                 self.assertEqual(admitted.co_code, code.co_code)
             bad = words.copy()
             bad[3] = ("LOAD_CONST", 2)
             self.assert_rejected(code, bad, "unproved result recipient")
+            # The unused tail has positive logical vacancy but no physical
+            # NULL proof. A fresh write may use it; a preceding read may not.
+            tail = words.copy()
+            tail[4] = (builder, 4, 6, 0, 0)
+            tail[5] = ("RETURN_VALUE", 4)
+            tail_code = make_code(tail, slots=6)
+            for admitted in routes(tail_code):
+                self.assertEqual(admitted.co_code, tail_code.co_code)
+            bad = tail.copy()
+            bad[3] = ("COPY", 4, 1)
+            self.assert_rejected(tail_code, bad, "reads unavailable scratch")
+
+            # An opaque producer's touched result has no positive NO_HOME
+            # fact. It cannot supply the fresh-write capability.
+            words = [("LOAD_CONST", 4), ("POP_TOP", 4),
+                     (builder, 4, 6, 0, 0), ("RETURN_VALUE", 4)]
+            code = make_code(words, slots=6)
             bad = words.copy()
-            bad[4] = (builder, 4, 5, 0, 0)
-            bad[5] = ("RETURN_VALUE", 4)
+            bad[1] = ("GET_ITER", 4, 4, 0)
             self.assert_rejected(code, bad, "unproved result recipient")
 
         def prepare(fn, value):

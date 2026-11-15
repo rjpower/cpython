@@ -48,10 +48,11 @@ class BuilderResultSourceTests(unittest.TestCase):
                     self.assertNotIn("&window[1]", body)
                     self.assertNotIn("IR_PUBLISH_TEMP(window[", body)
                     self.assertNotIn("IR_MOVE_TO_DST", body)
-                    self.assertEqual(body.count("IR_STORE_DST(IR_A(ir_word),"), 1)
+                    self.assertEqual(body.count("IR_STORE_FRESH_DST(IR_A(ir_word),"), 1)
+                    self.assertNotIn("IR_STORE_DST(", body)
                     self.assertLess(body.index("IR_CLEAR_SLOTS(window, oparg)"),
-                                    body.index("IR_STORE_DST(IR_A(ir_word),"))
-                    self.assertLess(body.index("IR_STORE_DST(IR_A(ir_word),"),
+                                    body.index("IR_STORE_FRESH_DST(IR_A(ir_word),"))
+                    self.assertLess(body.index("IR_STORE_FRESH_DST(IR_A(ir_word),"),
                                     body.index("finish_displaced_local("))
                     self.assertEqual(emitter.ownership_events, [
                         ir_generator.OwnershipEvent("_PyIR_OWNER_NORMAL_CLEAR_INPUTS")])

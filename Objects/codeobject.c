@@ -2930,8 +2930,9 @@ semantic_step_core(const semantic_image *image, semantic_worklist *work,
             (dst < base || dst >= base + count))
         {
             unsigned int facts = semantic_home_facts(work, state, dst, image->nl);
-            unsigned int empty = (1u << SEM_NULL) | (1u << SEM_NO_HOME);
-            if ((facts & empty) != empty || (facts & (1u << SEM_MAY_OWNER))) {
+            /* Fresh publication overwrites this owner-free home without
+             * reading its previous physical bits. */
+            if (!(facts & (1u << SEM_NO_HOME)) || (facts & (1u << SEM_MAY_OWNER))) {
                 PyErr_Format(PyExc_ValueError,
                              "code: word %d has an unproved result recipient %d",
                              pc, dst);

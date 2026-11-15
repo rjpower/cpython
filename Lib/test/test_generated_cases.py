@@ -437,6 +437,65 @@ class TestIRCases(unittest.TestCase):
                 with self.assertRaisesRegex(SyntaxError, "anchored|ANCHORED|canonical"):
                     generate(source.replace(marker, replacement, 1))
 
+    def test_anchored_method_normal_fallthrough_authority(self):
+        source = (Path(__file__).resolve().parents[2] /
+                  "Python" / "bytecodes.c").read_text()
+        marker = "IR_TRY_ANCHORED_SELF();"
+        names = ("LOAD_ATTR_METHOD_WITH_VALUES", "LOAD_ATTR_METHOD_NO_DICT",
+                 "LOAD_ATTR_METHOD_LAZY_DICT")
+        analysis = self.analyze(source)
+        formats = ir_generator.compute_formats(analysis)
+        baseline = self.analyze(source.replace(marker, ""))
+        baseline_formats = ir_generator.compute_formats(baseline)
+        for name in names:
+            with self.subTest(handler=name):
+                inst = analysis.instructions[name]
+                self.assertTrue(inst.properties.switches_frame)
+                self.assertTrue(ir_generator.validate_anchored_self(inst, formats[name]))
+                self.assertTrue(ir_generator.normal_vacate_capability(inst, formats[name]))
+                ordinary = baseline.instructions[name]
+                self.assertFalse(ir_generator.validate_anchored_self(
+                    ordinary, baseline_formats[name]))
+                self.assertTrue(ir_generator.normal_vacate_capability(
+                    ordinary, baseline_formats[name]))
+
+        contracts = ir_generator.handler_contracts(analysis, formats)
+        ordinary_contracts = ir_generator.handler_contracts(baseline, baseline_formats)
+        family = [name for name, contract in ordinary_contracts.items()
+                  if baseline_formats[name].group == "LOAD_ATTR"
+                  and contract.ownership_events
+                  and contract.ownership_events[0].kind == "_PyIR_OWNER_NORMAL_CLEAR_INPUTS"]
+        self.assertEqual(len(family), 19)
+        for name in family:
+            self.assertEqual(contracts[name].ownership_events,
+                             ordinary_contracts[name].ownership_events, name)
+        for name in ("RETURN_VALUE", "RETURN_VALUE_EMPTY", "INSTRUMENTED_RETURN_VALUE",
+                     "INSTRUMENTED_RETURN_VALUE_EMPTY"):
+            self.assertEqual(contracts[name].ownership_events,
+                             ordinary_contracts[name].ownership_events, name)
+            self.assertEqual(contracts[name].ownership_events[0].src,
+                             "_PyIR_TRANSFER_EXIT", name)
+
+        acquire = "attr = PyValue_DUP(_PyValueGuarded_Load(class_value));"
+        mutations = (
+            (marker, marker + marker),
+            (marker + "\n            " + acquire, acquire + "\n            " + marker),
+            (acquire, "attr = _PyValueGuarded_Load(class_value);"),
+            ("IR_CANONICAL_OUTPUTS(attr, self);", "IR_CANONICAL_OUTPUTS(self, attr);"),
+            (marker, "frame->base[0] = PyValue_NULL; " + marker),
+            (marker, "opaque(); " + marker),
+            (marker, "DISPATCH(); " + marker),
+            (marker, "goto alternate_entry; " + marker),
+        )
+        for old, new in mutations:
+            with self.subTest(mutation=new):
+                self.assertIn(old, source)
+                with self.assertRaises(SyntaxError):
+                    changed = self.analyze(source.replace(old, new, 1))
+                    changed_formats = ir_generator.compute_formats(changed)
+                    ir_generator.normal_vacate_capability(
+                        changed.instructions[names[0]], changed_formats[names[0]])
+
     def test_guarded_python_call_contract(self):
         source = (Path(__file__).resolve().parents[2] /
                   "Python" / "bytecodes.c").read_text()

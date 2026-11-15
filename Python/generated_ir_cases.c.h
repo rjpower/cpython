@@ -20310,6 +20310,714 @@
             DISPATCH();
         }
 
+TARGET(LOAD_FAST_CALL_METHOD_DESCRIPTOR_FAST) {
+            #ifdef Py_DEBUG
+            if (frame->lltrace >= 5) {
+                Py_MUSTTAIL return _TAIL_CALL_LOAD_FAST_BORROW(TAIL_CALL_ARGS);
+            }
+#endif
+
+            {
+                int opcode = LOAD_FAST_BORROW;
+                (void)(opcode);
+                _PyValueTemps *const value_temps = NULL;
+                (void)value_temps;
+                _PyIRWord* const this_instr = next_instr;
+                (void)this_instr;
+                frame->instr_ptr = next_instr;
+                next_instr += 1;
+                INSTRUCTION_STATS(LOAD_FAST_BORROW);
+                int oparg = (int)IR_B(ir_word);
+                (void)oparg;
+                PyValue value;
+                assert(!PyValue_IsNull(GETLOCAL(oparg)));
+                value = PyValue_DUP(GETLOCAL(oparg));
+                IR_PUBLISH_CANONICAL_TEMP(IR_SLOT(IR_A(ir_word)), value);
+            }
+            ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+
+            {
+                int opcode = CALL_METHOD_DESCRIPTOR_FAST;
+                (void)(opcode);
+                _PyValueTemps *const value_temps = NULL;
+                (void)value_temps;
+                _PyIRWord* const this_instr = next_instr;
+                (void)this_instr;
+                frame->instr_ptr = next_instr;
+                next_instr += 1;
+                INSTRUCTION_STATS(CALL_METHOD_DESCRIPTOR_FAST);
+                PyValue ir_displaced = PyValue_NULL;
+                (void)ir_displaced;
+                int oparg = (int)IR_C(ir_word);
+                (void)oparg;
+                PyValue *window = &IR_SLOT(IR_B(ir_word));
+                (void)window;
+                int call_base = IR_B(ir_word);
+                int call_destination = IR_A(ir_word);
+                int call_state = call_transaction_begin(frame, call_base, (1) + (1) + (oparg), call_destination, CALL_TRANSACTION_VECTOR, 0);
+                (void)call_state;
+                PyValue callable;
+                PyValue self_or_null;
+                PyValue *args;
+                PyValue value;
+                // _GUARD_CALLABLE_METHOD_DESCRIPTOR_FAST
+                {
+                    args = &window[2];
+                    self_or_null = ((call_state & CALL_SELF_PRESENT) ? window[1] : PyValue_NULL);
+                    callable = window[0];
+                    if (Py_UNLIKELY(!PyValue_IsPointerSpaceAt(&window[0]))) {
+                        if (call_state & CALL_EFFECTS) { goto call_transaction_fallback_CALL_METHOD_DESCRIPTOR_FAST; }
+                        UPDATE_MISS_STATS(CALL);
+                        assert(_PyOpcode_Deopt[opcode] == (CALL));
+                        JUMP_TO_PREDICTED(CALL);
+                    }
+                    PyObject *callable_o = PyValue_AsKnownObjectBorrow(callable);
+                    PyMethodDescrObject *method = (PyMethodDescrObject *)callable_o;
+                    if (!Py_IS_TYPE(method, &PyMethodDescr_Type)) {
+                        if (call_state & CALL_EFFECTS) { goto call_transaction_fallback_CALL_METHOD_DESCRIPTOR_FAST; }
+                        UPDATE_MISS_STATS(CALL);
+                        assert(_PyOpcode_Deopt[opcode] == (CALL));
+                        JUMP_TO_PREDICTED(CALL);
+                    }
+                    int flags = method->d_method->ml_flags & _Py_METH_CALL_FLAGS;
+                    if (flags != METH_FASTCALL
+                        && (flags & ~(METH_NOARGS | METH_O)) != METH_VALUE) {
+                        if (call_state & CALL_EFFECTS) { goto call_transaction_fallback_CALL_METHOD_DESCRIPTOR_FAST; }
+                        UPDATE_MISS_STATS(CALL);
+                        assert(_PyOpcode_Deopt[opcode] == (CALL));
+                        JUMP_TO_PREDICTED(CALL);
+                    }
+                    int total_args = oparg;
+                    if (call_state & CALL_SELF_PRESENT) {
+                        total_args++;
+                    }
+                    if (total_args == 0) {
+                        if (call_state & CALL_EFFECTS) { goto call_transaction_fallback_CALL_METHOD_DESCRIPTOR_FAST; }
+                        UPDATE_MISS_STATS(CALL);
+                        assert(_PyOpcode_Deopt[opcode] == (CALL));
+                        JUMP_TO_PREDICTED(CALL);
+                    }
+                    PyValue self = !(call_state & CALL_SELF_PRESENT) ? args[0] : self_or_null;
+                    if (PyValue_TYPE(self) != method->d_common.d_type) {
+                        if (call_state & CALL_EFFECTS) { goto call_transaction_fallback_CALL_METHOD_DESCRIPTOR_FAST; }
+                        UPDATE_MISS_STATS(CALL);
+                        assert(_PyOpcode_Deopt[opcode] == (CALL));
+                        JUMP_TO_PREDICTED(CALL);
+                    }
+                }
+                // _CALL_METHOD_DESCRIPTOR_FAST
+                {
+                    int total_args = oparg;
+                    PyValue *arguments = args;
+                    if (call_state & CALL_SELF_PRESENT) {
+                        arguments--;
+                        total_args++;
+                    }
+                    STAT_INC(CALL, hit);
+                    frame->phase_state = 0;
+                    frame->phase_state = 0;
+                    PyValue result = _PyValue_VectorcallTstate(
+                        tstate, callable, arguments, total_args, NULL);
+                    if (PyValue_IsNull(result)) {frame->phase_state = 0;
+                        frame->phase_state = 0;
+                        PROCESS_ERROR_AT(RAISE, 0, this_instr);
+                    }
+                    PyValue temp = callable;
+                    callable = result;
+                    frame->phase_state = 0;
+                    frame->phase_state = 0;
+                    IR_PUBLISH_TEMP(window[0], callable);
+                    PyValue_CLOSE(temp);
+                }
+                // _POP_TOP_OPARG
+                {
+                    frame->phase_state = 0;
+                    frame->phase_state = 0;
+                    _PyFrame_CloseHomeRange(frame, args, oparg);
+                }
+                // _POP_TOP
+                {
+                    value = self_or_null;
+                    frame->phase_state = 0;
+                    frame->phase_state = 0;
+                    call_clear_owned_slots(window, 1, 1 + oparg, CALL_TRANSACTION_VECTOR, call_state);
+                    PyValue_XCLOSE(value);
+                }
+                // _CHECK_PERIODIC_AT_END
+                {
+                    frame->phase_state = 0;
+                    frame->phase_state = 0;
+                    int err = check_periodics_at_end(tstate, frame);
+                    if (err != 0) {
+                        frame->phase_state = 0;
+                        PROCESS_ERROR_AT(RAISE, 0, this_instr);
+                    }
+                }
+                IR_MOVE_TO_DST_OR_DISCARD(IR_A(ir_word), window[0]);
+                if (!PyValue_IsNull(ir_displaced)) {
+                    frame->phase_state = 0;
+                    if (finish_displaced_local(tstate, frame, next_instr, NULL, ir_displaced) < 0) {
+                        next_instr = frame->instr_ptr + 1;
+                        PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                    }
+                }
+                DISPATCH();
+                call_transaction_fallback_CALL_METHOD_DESCRIPTOR_FAST:;
+                assert(frame->instr_ptr == this_instr);
+                {
+                    _PyCallResult call_result = call_transaction_run_vector(tstate, frame, call_base, call_destination, oparg, (CALL_PERIODIC) | call_state);
+                    if (call_result.status < 0) {
+                        PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                    }
+                    if (call_result.child != NULL) {
+                        DISPATCH_INLINED(call_result.child);
+                    }
+                    slots = _PyFrame_Slots(frame);
+                    DISPATCH();
+                }
+            }
+        }
+
+TARGET(LOAD_FAST_CALL_NO_SELF_METHOD_DESCRIPTOR_FAST) {
+            #ifdef Py_DEBUG
+            if (frame->lltrace >= 5) {
+                Py_MUSTTAIL return _TAIL_CALL_LOAD_FAST_BORROW(TAIL_CALL_ARGS);
+            }
+#endif
+
+            {
+                int opcode = LOAD_FAST_BORROW;
+                (void)(opcode);
+                _PyValueTemps *const value_temps = NULL;
+                (void)value_temps;
+                _PyIRWord* const this_instr = next_instr;
+                (void)this_instr;
+                frame->instr_ptr = next_instr;
+                next_instr += 1;
+                INSTRUCTION_STATS(LOAD_FAST_BORROW);
+                int oparg = (int)IR_B(ir_word);
+                (void)oparg;
+                PyValue value;
+                assert(!PyValue_IsNull(GETLOCAL(oparg)));
+                value = PyValue_DUP(GETLOCAL(oparg));
+                IR_PUBLISH_CANONICAL_TEMP(IR_SLOT(IR_A(ir_word)), value);
+            }
+            ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+
+            {
+                int opcode = CALL_METHOD_DESCRIPTOR_FAST;
+                (void)(opcode);
+                _PyValueTemps *const value_temps = NULL;
+                (void)value_temps;
+                _PyIRWord* const this_instr = next_instr;
+                (void)this_instr;
+                frame->instr_ptr = next_instr;
+                next_instr += 1;
+                INSTRUCTION_STATS(CALL_METHOD_DESCRIPTOR_FAST);
+                PyValue ir_displaced = PyValue_NULL;
+                (void)ir_displaced;
+                int oparg = (int)IR_C(ir_word);
+                (void)oparg;
+                PyValue *window = &IR_SLOT(IR_B(ir_word));
+                (void)window;
+                int call_base = IR_B(ir_word);
+                int call_destination = IR_A(ir_word);
+                int call_state = call_transaction_begin(frame, call_base, (1) + (1) + (oparg), call_destination, CALL_TRANSACTION_VECTOR, 2);
+                (void)call_state;
+                PyValue callable;
+                PyValue self_or_null;
+                PyValue *args;
+                PyValue value;
+                // _GUARD_CALLABLE_METHOD_DESCRIPTOR_FAST
+                {
+                    args = &window[2];
+                    self_or_null = ((call_state & CALL_SELF_PRESENT) ? window[1] : PyValue_NULL);
+                    callable = window[0];
+                    if (Py_UNLIKELY(!PyValue_IsPointerSpaceAt(&window[0]))) {
+                        if (call_state & CALL_EFFECTS) { goto call_transaction_fallback_CALL_NO_SELF_METHOD_DESCRIPTOR_FAST; }
+                        UPDATE_MISS_STATS(CALL);
+                        assert(_PyOpcode_Deopt[opcode] == (CALL));
+                        JUMP_TO_PREDICTED(CALL);
+                    }
+                    PyObject *callable_o = PyValue_AsKnownObjectBorrow(callable);
+                    PyMethodDescrObject *method = (PyMethodDescrObject *)callable_o;
+                    if (!Py_IS_TYPE(method, &PyMethodDescr_Type)) {
+                        if (call_state & CALL_EFFECTS) { goto call_transaction_fallback_CALL_NO_SELF_METHOD_DESCRIPTOR_FAST; }
+                        UPDATE_MISS_STATS(CALL);
+                        assert(_PyOpcode_Deopt[opcode] == (CALL));
+                        JUMP_TO_PREDICTED(CALL);
+                    }
+                    int flags = method->d_method->ml_flags & _Py_METH_CALL_FLAGS;
+                    if (flags != METH_FASTCALL
+                        && (flags & ~(METH_NOARGS | METH_O)) != METH_VALUE) {
+                        if (call_state & CALL_EFFECTS) { goto call_transaction_fallback_CALL_NO_SELF_METHOD_DESCRIPTOR_FAST; }
+                        UPDATE_MISS_STATS(CALL);
+                        assert(_PyOpcode_Deopt[opcode] == (CALL));
+                        JUMP_TO_PREDICTED(CALL);
+                    }
+                    int total_args = oparg;
+                    if (call_state & CALL_SELF_PRESENT) {
+                        total_args++;
+                    }
+                    if (total_args == 0) {
+                        if (call_state & CALL_EFFECTS) { goto call_transaction_fallback_CALL_NO_SELF_METHOD_DESCRIPTOR_FAST; }
+                        UPDATE_MISS_STATS(CALL);
+                        assert(_PyOpcode_Deopt[opcode] == (CALL));
+                        JUMP_TO_PREDICTED(CALL);
+                    }
+                    PyValue self = !(call_state & CALL_SELF_PRESENT) ? args[0] : self_or_null;
+                    if (PyValue_TYPE(self) != method->d_common.d_type) {
+                        if (call_state & CALL_EFFECTS) { goto call_transaction_fallback_CALL_NO_SELF_METHOD_DESCRIPTOR_FAST; }
+                        UPDATE_MISS_STATS(CALL);
+                        assert(_PyOpcode_Deopt[opcode] == (CALL));
+                        JUMP_TO_PREDICTED(CALL);
+                    }
+                }
+                // _CALL_METHOD_DESCRIPTOR_FAST
+                {
+                    int total_args = oparg;
+                    PyValue *arguments = args;
+                    if (call_state & CALL_SELF_PRESENT) {
+                        arguments--;
+                        total_args++;
+                    }
+                    STAT_INC(CALL, hit);
+                    frame->phase_state = 0;
+                    frame->phase_state = 0;
+                    PyValue result = _PyValue_VectorcallTstate(
+                        tstate, callable, arguments, total_args, NULL);
+                    if (PyValue_IsNull(result)) {frame->phase_state = 0;
+                        frame->phase_state = 0;
+                        PROCESS_ERROR_AT(RAISE, 0, this_instr);
+                    }
+                    PyValue temp = callable;
+                    callable = result;
+                    frame->phase_state = 0;
+                    frame->phase_state = 0;
+                    IR_PUBLISH_TEMP(window[0], callable);
+                    PyValue_CLOSE(temp);
+                }
+                // _POP_TOP_OPARG
+                {
+                    frame->phase_state = 0;
+                    frame->phase_state = 0;
+                    _PyFrame_CloseHomeRange(frame, args, oparg);
+                }
+                // _POP_TOP
+                {
+                    value = self_or_null;
+                    frame->phase_state = 0;
+                    frame->phase_state = 0;
+                    call_clear_owned_slots(window, 1, 1 + oparg, CALL_TRANSACTION_VECTOR, call_state);
+                    PyValue_XCLOSE(value);
+                }
+                // _CHECK_PERIODIC_AT_END
+                {
+                    frame->phase_state = 0;
+                    frame->phase_state = 0;
+                    int err = check_periodics_at_end(tstate, frame);
+                    if (err != 0) {
+                        frame->phase_state = 0;
+                        PROCESS_ERROR_AT(RAISE, 0, this_instr);
+                    }
+                }
+                IR_MOVE_TO_DST_OR_DISCARD(IR_A(ir_word), window[0]);
+                if (!PyValue_IsNull(ir_displaced)) {
+                    frame->phase_state = 0;
+                    if (finish_displaced_local(tstate, frame, next_instr, NULL, ir_displaced) < 0) {
+                        next_instr = frame->instr_ptr + 1;
+                        PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                    }
+                }
+                DISPATCH();
+                call_transaction_fallback_CALL_NO_SELF_METHOD_DESCRIPTOR_FAST:;
+                assert(frame->instr_ptr == this_instr);
+                {
+                    _PyCallResult call_result = call_transaction_run_vector(tstate, frame, call_base, call_destination, oparg, (CALL_PERIODIC) | call_state);
+                    if (call_result.status < 0) {
+                        PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                    }
+                    if (call_result.child != NULL) {
+                        DISPATCH_INLINED(call_result.child);
+                    }
+                    slots = _PyFrame_Slots(frame);
+                    DISPATCH();
+                }
+            }
+        }
+
+TARGET(LOAD_FAST_CALL_NO_SELF_PY_EXACT_ARGS) {
+            #ifdef Py_DEBUG
+            if (frame->lltrace >= 5) {
+                Py_MUSTTAIL return _TAIL_CALL_LOAD_FAST_BORROW(TAIL_CALL_ARGS);
+            }
+#endif
+
+            {
+                int opcode = LOAD_FAST_BORROW;
+                (void)(opcode);
+                _PyValueTemps *const value_temps = NULL;
+                (void)value_temps;
+                _PyIRWord* const this_instr = next_instr;
+                (void)this_instr;
+                frame->instr_ptr = next_instr;
+                next_instr += 1;
+                INSTRUCTION_STATS(LOAD_FAST_BORROW);
+                int oparg = (int)IR_B(ir_word);
+                (void)oparg;
+                PyValue value;
+                assert(!PyValue_IsNull(GETLOCAL(oparg)));
+                value = PyValue_DUP(GETLOCAL(oparg));
+                IR_PUBLISH_CANONICAL_TEMP(IR_SLOT(IR_A(ir_word)), value);
+            }
+            ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+
+            {
+                int opcode = CALL_PY_EXACT_ARGS;
+                (void)(opcode);
+                _PyValueTemps *const value_temps = NULL;
+                (void)value_temps;
+                _PyIRWord* const this_instr = next_instr;
+                (void)this_instr;
+                frame->instr_ptr = next_instr;
+                next_instr += 1;
+                INSTRUCTION_STATS(CALL_PY_EXACT_ARGS);
+                PyValue ir_displaced = PyValue_NULL;
+                (void)ir_displaced;
+                _PyFb_CALL *fb = (_PyFb_CALL *)IR_FB(IR_D(ir_word));
+                int oparg = (int)IR_C(ir_word);
+                (void)oparg;
+                PyValue *window = &IR_SLOT(IR_B(ir_word));
+                (void)window;
+                int call_base = IR_B(ir_word);
+                int call_destination = IR_A(ir_word);
+                int call_state = call_transaction_begin(frame, call_base, (1) + (1) + (oparg), call_destination, CALL_TRANSACTION_VECTOR, 2);
+                (void)call_state;
+                uint32_t call_feedback = IR_D(ir_word);
+                PyValue callable;
+                PyValue *args;
+                PyValue new_frame;
+                // _CHECK_PEP_523
+                {
+                    if (IS_PEP523_HOOKED(tstate)) {
+                        if (call_state & CALL_EFFECTS) { goto call_transaction_fallback_CALL_NO_SELF_PY_EXACT_ARGS; }
+                        UPDATE_MISS_STATS(CALL);
+                        assert(_PyOpcode_Deopt[opcode] == (CALL));
+                        JUMP_TO_PREDICTED(CALL);
+                    }
+                }
+                // _CHECK_FUNCTION_VERSION
+                {
+                    callable = window[0];
+                    uint32_t func_version = fb->func_version;
+                    if (Py_UNLIKELY(!PyValue_IsPointerSpaceAt(&window[0]))) {
+                        if (call_state & CALL_EFFECTS) { goto call_transaction_fallback_CALL_NO_SELF_PY_EXACT_ARGS; }
+                        UPDATE_MISS_STATS(CALL);
+                        assert(_PyOpcode_Deopt[opcode] == (CALL));
+                        JUMP_TO_PREDICTED(CALL);
+                    }
+                    PyObject *callable_o = PyValue_AsKnownObjectBorrow(callable);
+                    if (!PyFunction_Check(callable_o)) {
+                        if (call_state & CALL_EFFECTS) { goto call_transaction_fallback_CALL_NO_SELF_PY_EXACT_ARGS; }
+                        UPDATE_MISS_STATS(CALL);
+                        assert(_PyOpcode_Deopt[opcode] == (CALL));
+                        JUMP_TO_PREDICTED(CALL);
+                    }
+                    PyFunctionObject *func = (PyFunctionObject *)callable_o;
+                    if (func->func_version != func_version) {
+                        if (call_state & CALL_EFFECTS) { goto call_transaction_fallback_CALL_NO_SELF_PY_EXACT_ARGS; }
+                        UPDATE_MISS_STATS(CALL);
+                        assert(_PyOpcode_Deopt[opcode] == (CALL));
+                        JUMP_TO_PREDICTED(CALL);
+                    }
+                }
+                // _CHECK_FUNCTION_EXACT_ARGS
+                {
+                    PyObject *callable_o = PyValue_AsKnownObjectBorrow(callable);
+                    assert(PyFunction_Check(callable_o));
+                    PyFunctionObject *func = (PyFunctionObject *)callable_o;
+                    PyCodeObject *code = (PyCodeObject *)func->func_code;
+                    if (code->co_argcount != oparg + ((call_state & CALL_SELF_PRESENT) != 0)) {
+                        if (call_state & CALL_EFFECTS) { goto call_transaction_fallback_CALL_NO_SELF_PY_EXACT_ARGS; }
+                        UPDATE_MISS_STATS(CALL);
+                        assert(_PyOpcode_Deopt[opcode] == (CALL));
+                        JUMP_TO_PREDICTED(CALL);
+                    }
+                }
+                // _CHECK_STACK_SPACE
+                {
+                    PyObject *callable_o = PyValue_AsKnownObjectBorrow(callable);
+                    PyFunctionObject *func = (PyFunctionObject *)callable_o;
+                    PyCodeObject *code = (PyCodeObject *)func->func_code;
+                    if (!_PyThreadState_HasStackSpace(tstate, code->co_framesize)) {
+                        if (call_state & CALL_EFFECTS) { goto call_transaction_fallback_CALL_NO_SELF_PY_EXACT_ARGS; }
+                        UPDATE_MISS_STATS(CALL);
+                        assert(_PyOpcode_Deopt[opcode] == (CALL));
+                        JUMP_TO_PREDICTED(CALL);
+                    }
+                }
+                // _CHECK_RECURSION_REMAINING
+                {
+                    if (tstate->py_recursion_remaining <= 1) {
+                        if (call_state & CALL_EFFECTS) { goto call_transaction_fallback_CALL_NO_SELF_PY_EXACT_ARGS; }
+                        UPDATE_MISS_STATS(CALL);
+                        assert(_PyOpcode_Deopt[opcode] == (CALL));
+                        JUMP_TO_PREDICTED(CALL);
+                    }
+                }
+                // _INIT_CALL_PY_EXACT_ARGS
+                {
+                    args = &window[2];
+                    int has_self = (call_state & CALL_SELF_PRESENT) != 0;
+                    STAT_INC(CALL, hit);
+                    PyValue *window_base = args - 2;
+                    PyFunctionObject *func = (PyFunctionObject *)PyValue_AsKnownObjectBorrow(callable);
+                    PyCodeObject *code = (PyCodeObject *)func->func_code;
+                    PyValue *base = args - has_self;
+                    if (frame->owner != FRAME_OWNED_BY_THREAD) {
+                        base = _PyDataStack_Slots(tstate->datastack_top);
+                    }
+                    _PyInterpreterFrame *pushed_frame = _PyFrame_ReserveForCall(
+                        tstate, code, base, oparg + has_self, frame);
+                    _PyFrame_Initialize(tstate, pushed_frame, callable, NULL,
+                                code, base, frame);
+                    if (frame->owner != FRAME_OWNED_BY_THREAD) {
+                        call_transfer_exact_args(base, window_base, oparg,
+                            has_self ? CALL_SELF_SUPPLIED : CALL_SELF_ABSENT);
+                    }
+                    window_base[0] = PyValue_NULL;
+                    new_frame = PyValue_Wrap(pushed_frame);
+                }
+                // _SAVE_RETURN_SLOT
+                {
+                    frame->return_slot = (uint16_t)IR_A(ir_word);
+                    frame->return_pc = next_instr;
+                }
+                // _PUSH_FRAME
+                {
+                    assert(!IS_PEP523_HOOKED(tstate));
+                    _PyInterpreterFrame *temp = PyValue_Unwrap(new_frame);
+                    frame->phase_state = 0;
+                    assert(temp->previous == frame || temp->previous->previous == frame);
+                    CALL_STAT_INC(inlined_py_calls);
+                    frame = tstate->current_frame = temp;
+                    tstate->py_recursion_remaining--;
+                    slots = _PyFrame_Slots(frame);
+                    LOAD_IP(0);
+                    IR_SKIP_RESUME();
+                    DTRACE_FUNCTION_ENTRY();
+                    LLTRACE_RESUME_FRAME();
+                }
+                if (!PyValue_IsNull(ir_displaced)) {
+                    frame->phase_state = 0;
+                    if (finish_displaced_local(tstate, frame, next_instr, NULL, ir_displaced) < 0) {
+                        next_instr = frame->instr_ptr + 1;
+                        PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                    }
+                }
+                DISPATCH();
+                call_transaction_fallback_CALL_NO_SELF_PY_EXACT_ARGS:;
+                assert(frame->instr_ptr == this_instr);
+                {
+                    _PyCallResult call_result = call_transaction_run_vector(tstate, frame, call_base, call_destination, oparg, (0) | call_state);
+                    if (call_result.status < 0) {
+                        PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                    }
+                    if (call_result.child != NULL) {
+                        DISPATCH_INLINED(call_result.child);
+                    }
+                    slots = _PyFrame_Slots(frame);
+                    DISPATCH();
+                }
+            }
+        }
+
+TARGET(LOAD_FAST_CALL_PY_EXACT_ARGS) {
+            #ifdef Py_DEBUG
+            if (frame->lltrace >= 5) {
+                Py_MUSTTAIL return _TAIL_CALL_LOAD_FAST_BORROW(TAIL_CALL_ARGS);
+            }
+#endif
+
+            {
+                int opcode = LOAD_FAST_BORROW;
+                (void)(opcode);
+                _PyValueTemps *const value_temps = NULL;
+                (void)value_temps;
+                _PyIRWord* const this_instr = next_instr;
+                (void)this_instr;
+                frame->instr_ptr = next_instr;
+                next_instr += 1;
+                INSTRUCTION_STATS(LOAD_FAST_BORROW);
+                int oparg = (int)IR_B(ir_word);
+                (void)oparg;
+                PyValue value;
+                assert(!PyValue_IsNull(GETLOCAL(oparg)));
+                value = PyValue_DUP(GETLOCAL(oparg));
+                IR_PUBLISH_CANONICAL_TEMP(IR_SLOT(IR_A(ir_word)), value);
+            }
+            ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+
+            {
+                int opcode = CALL_PY_EXACT_ARGS;
+                (void)(opcode);
+                _PyValueTemps *const value_temps = NULL;
+                (void)value_temps;
+                _PyIRWord* const this_instr = next_instr;
+                (void)this_instr;
+                frame->instr_ptr = next_instr;
+                next_instr += 1;
+                INSTRUCTION_STATS(CALL_PY_EXACT_ARGS);
+                PyValue ir_displaced = PyValue_NULL;
+                (void)ir_displaced;
+                _PyFb_CALL *fb = (_PyFb_CALL *)IR_FB(IR_D(ir_word));
+                int oparg = (int)IR_C(ir_word);
+                (void)oparg;
+                PyValue *window = &IR_SLOT(IR_B(ir_word));
+                (void)window;
+                int call_base = IR_B(ir_word);
+                int call_destination = IR_A(ir_word);
+                int call_state = call_transaction_begin(frame, call_base, (1) + (1) + (oparg), call_destination, CALL_TRANSACTION_VECTOR, 0);
+                (void)call_state;
+                uint32_t call_feedback = IR_D(ir_word);
+                PyValue callable;
+                PyValue *args;
+                PyValue new_frame;
+                // _CHECK_PEP_523
+                {
+                    if (IS_PEP523_HOOKED(tstate)) {
+                        if (call_state & CALL_EFFECTS) { goto call_transaction_fallback_CALL_PY_EXACT_ARGS; }
+                        UPDATE_MISS_STATS(CALL);
+                        assert(_PyOpcode_Deopt[opcode] == (CALL));
+                        JUMP_TO_PREDICTED(CALL);
+                    }
+                }
+                // _CHECK_FUNCTION_VERSION
+                {
+                    callable = window[0];
+                    uint32_t func_version = fb->func_version;
+                    if (Py_UNLIKELY(!PyValue_IsPointerSpaceAt(&window[0]))) {
+                        if (call_state & CALL_EFFECTS) { goto call_transaction_fallback_CALL_PY_EXACT_ARGS; }
+                        UPDATE_MISS_STATS(CALL);
+                        assert(_PyOpcode_Deopt[opcode] == (CALL));
+                        JUMP_TO_PREDICTED(CALL);
+                    }
+                    PyObject *callable_o = PyValue_AsKnownObjectBorrow(callable);
+                    if (!PyFunction_Check(callable_o)) {
+                        if (call_state & CALL_EFFECTS) { goto call_transaction_fallback_CALL_PY_EXACT_ARGS; }
+                        UPDATE_MISS_STATS(CALL);
+                        assert(_PyOpcode_Deopt[opcode] == (CALL));
+                        JUMP_TO_PREDICTED(CALL);
+                    }
+                    PyFunctionObject *func = (PyFunctionObject *)callable_o;
+                    if (func->func_version != func_version) {
+                        if (call_state & CALL_EFFECTS) { goto call_transaction_fallback_CALL_PY_EXACT_ARGS; }
+                        UPDATE_MISS_STATS(CALL);
+                        assert(_PyOpcode_Deopt[opcode] == (CALL));
+                        JUMP_TO_PREDICTED(CALL);
+                    }
+                }
+                // _CHECK_FUNCTION_EXACT_ARGS
+                {
+                    PyObject *callable_o = PyValue_AsKnownObjectBorrow(callable);
+                    assert(PyFunction_Check(callable_o));
+                    PyFunctionObject *func = (PyFunctionObject *)callable_o;
+                    PyCodeObject *code = (PyCodeObject *)func->func_code;
+                    if (code->co_argcount != oparg + ((call_state & CALL_SELF_PRESENT) != 0)) {
+                        if (call_state & CALL_EFFECTS) { goto call_transaction_fallback_CALL_PY_EXACT_ARGS; }
+                        UPDATE_MISS_STATS(CALL);
+                        assert(_PyOpcode_Deopt[opcode] == (CALL));
+                        JUMP_TO_PREDICTED(CALL);
+                    }
+                }
+                // _CHECK_STACK_SPACE
+                {
+                    PyObject *callable_o = PyValue_AsKnownObjectBorrow(callable);
+                    PyFunctionObject *func = (PyFunctionObject *)callable_o;
+                    PyCodeObject *code = (PyCodeObject *)func->func_code;
+                    if (!_PyThreadState_HasStackSpace(tstate, code->co_framesize)) {
+                        if (call_state & CALL_EFFECTS) { goto call_transaction_fallback_CALL_PY_EXACT_ARGS; }
+                        UPDATE_MISS_STATS(CALL);
+                        assert(_PyOpcode_Deopt[opcode] == (CALL));
+                        JUMP_TO_PREDICTED(CALL);
+                    }
+                }
+                // _CHECK_RECURSION_REMAINING
+                {
+                    if (tstate->py_recursion_remaining <= 1) {
+                        if (call_state & CALL_EFFECTS) { goto call_transaction_fallback_CALL_PY_EXACT_ARGS; }
+                        UPDATE_MISS_STATS(CALL);
+                        assert(_PyOpcode_Deopt[opcode] == (CALL));
+                        JUMP_TO_PREDICTED(CALL);
+                    }
+                }
+                // _INIT_CALL_PY_EXACT_ARGS
+                {
+                    args = &window[2];
+                    int has_self = (call_state & CALL_SELF_PRESENT) != 0;
+                    STAT_INC(CALL, hit);
+                    PyValue *window_base = args - 2;
+                    PyFunctionObject *func = (PyFunctionObject *)PyValue_AsKnownObjectBorrow(callable);
+                    PyCodeObject *code = (PyCodeObject *)func->func_code;
+                    PyValue *base = args - has_self;
+                    if (frame->owner != FRAME_OWNED_BY_THREAD) {
+                        base = _PyDataStack_Slots(tstate->datastack_top);
+                    }
+                    _PyInterpreterFrame *pushed_frame = _PyFrame_ReserveForCall(
+                        tstate, code, base, oparg + has_self, frame);
+                    _PyFrame_Initialize(tstate, pushed_frame, callable, NULL,
+                                code, base, frame);
+                    if (frame->owner != FRAME_OWNED_BY_THREAD) {
+                        call_transfer_exact_args(base, window_base, oparg,
+                            has_self ? CALL_SELF_SUPPLIED : CALL_SELF_ABSENT);
+                    }
+                    window_base[0] = PyValue_NULL;
+                    new_frame = PyValue_Wrap(pushed_frame);
+                }
+                // _SAVE_RETURN_SLOT
+                {
+                    frame->return_slot = (uint16_t)IR_A(ir_word);
+                    frame->return_pc = next_instr;
+                }
+                // _PUSH_FRAME
+                {
+                    assert(!IS_PEP523_HOOKED(tstate));
+                    _PyInterpreterFrame *temp = PyValue_Unwrap(new_frame);
+                    frame->phase_state = 0;
+                    assert(temp->previous == frame || temp->previous->previous == frame);
+                    CALL_STAT_INC(inlined_py_calls);
+                    frame = tstate->current_frame = temp;
+                    tstate->py_recursion_remaining--;
+                    slots = _PyFrame_Slots(frame);
+                    LOAD_IP(0);
+                    IR_SKIP_RESUME();
+                    DTRACE_FUNCTION_ENTRY();
+                    LLTRACE_RESUME_FRAME();
+                }
+                if (!PyValue_IsNull(ir_displaced)) {
+                    frame->phase_state = 0;
+                    if (finish_displaced_local(tstate, frame, next_instr, NULL, ir_displaced) < 0) {
+                        next_instr = frame->instr_ptr + 1;
+                        PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                    }
+                }
+                DISPATCH();
+                call_transaction_fallback_CALL_PY_EXACT_ARGS:;
+                assert(frame->instr_ptr == this_instr);
+                {
+                    _PyCallResult call_result = call_transaction_run_vector(tstate, frame, call_base, call_destination, oparg, (0) | call_state);
+                    if (call_result.status < 0) {
+                        PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                    }
+                    if (call_result.child != NULL) {
+                        DISPATCH_INLINED(call_result.child);
+                    }
+                    slots = _PyFrame_Slots(frame);
+                    DISPATCH();
+                }
+            }
+        }
+
         TARGET(LOAD_FAST_CHECK) {
             int opcode = LOAD_FAST_CHECK;
             (void)(opcode);

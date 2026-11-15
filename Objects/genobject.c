@@ -16,7 +16,9 @@
 #include "pycore_opcode_utils.h"  // RESUME_AFTER_YIELD_FROM
 #include "pycore_pyatomic_ft_wrappers.h" // FT_ATOMIC_LOAD_UINT8_RELAXED()
 #include "pycore_pyerrors.h"      // _PyErr_ClearExcState()
+#include "pycore_pymem_init.h"    // _PyMem_RawFree()
 #include "pycore_pystate.h"       // _PyThreadState_GET()
+#include "pycore_runtime.h"       // _PyRuntime
 #include "pycore_tuple.h"         // _PyTuple_FromValueStealOnSuccess()
 #include "pycore_value_api.h"     // _PyValue_AsObjectAt()
 #include "pycore_value_slots.h"   // _Py_VALUE_THUNK_ITERNEXT()
@@ -59,6 +61,190 @@ gen_try_set_frame_state(PyGenObject *gen, int8_t *expected, int8_t state)
 # define _Py_GEN_TRY_SET_FRAME_STATE(gen, expected, state) \
     ((gen)->gi_frame_state = (state), true)
 #endif
+
+int8_t
+_PyGen_GetEffectiveState(PyGenObject *gen)
+{
+#ifndef Py_GIL_DISABLED
+    _PyGenDelegation *record = gen->gi_delegation;
+    if (record != NULL) {
+        if (record->state == _Py_GEN_DELEGATION_RUNNING ||
+            (record->state == _Py_GEN_DELEGATION_ENTERING && gen == record->root))
+        {
+            return FRAME_EXECUTING;
+        }
+        assert(record->state == _Py_GEN_DELEGATION_SUSPENDED ||
+               record->state == _Py_GEN_DELEGATION_ENTERING);
+        if (gen != record->leaf) {
+            return FRAME_SUSPENDED_YIELD_FROM;
+        }
+    }
+#endif
+    return FT_ATOMIC_LOAD_INT8_RELAXED(gen->gi_frame_state);
+}
+
+#ifndef Py_GIL_DISABLED
+static uint16_t
+gen_delegation_index(const _PyGenDelegation *record, PyGenObject *gen)
+{
+    assert(record->count > 0 && record->count <= _Py_GEN_DELEGATION_MAX_MEMBERS);
+    assert(record->count <= record->capacity);
+    assert(record->links[0].generator == record->root);
+    assert(record->links[record->count - 1].generator == record->leaf);
+    for (uint16_t i = 0; i < record->count; i++) {
+        if (record->links[i].generator == gen) {
+            return i;
+        }
+    }
+    Py_FatalError("generator absent from its delegation record");
+}
+
+static void
+gen_delegation_view(const _PyGenDelegation *record, uint16_t index,
+                    _PyGenDelegationView *view)
+{
+    assert(index < record->count);
+    PyGenObject *gen = record->links[index].generator;
+    _PyInterpreterFrame *frame = &gen->gi_iframe;
+    *view = (_PyGenDelegationView){
+        .instr_ptr = frame->instr_ptr,
+        .return_pc = frame->return_pc,
+        .return_slot = frame->return_slot,
+        .phase_state = frame->phase_state,
+        .frame_state = _PyGen_GetEffectiveState(gen),
+        .home_authority = _PyIR_HOME_NULL_CONTROL_READABLE,
+    };
+    if (index + 1 == record->count) {
+        assert(gen == record->leaf && record->links[index].loop == NULL);
+        _PyFrame_GetNullControlHomeView(frame, _PyFrame_NumSlots(frame), &view->homes);
+        return;
+    }
+    const _PyIRDelegationLoop *loop = record->links[index].loop;
+    assert(loop != NULL && loop->flags == _PyIR_DELEGATION_NULL_CONTROL);
+    _PyCodeExec *exec = FT_ATOMIC_LOAD_PTR_ACQUIRE(frame->f_executable->_co_exec);
+    assert(exec != NULL && exec->words == frame->ir_words);
+    const _PyIRCodePlan *plan = exec->semantic_plan;
+    assert(plan != NULL && loop >= _PyIR_PlanLoops(plan) &&
+           loop < _PyIR_PlanLoops(plan) + plan->nloops);
+    assert(loop->first <= plan->nranges &&
+           loop->count <= plan->nranges - loop->first);
+    view->homes = (_PyIRHomeView){
+        .nbindings = (uint16_t)exec->nlocalsplus,
+        .scratch_limit = (uint16_t)(_PyFrame_NumSlots(frame) - exec->nlocalsplus),
+        .nranges = loop->count,
+        .ranges = _PyIR_PlanRanges(plan) + loop->first,
+    };
+    bool running = record->state == _Py_GEN_DELEGATION_RUNNING;
+    view->instr_ptr = frame->ir_words + (running ? loop->send : loop->resume);
+    view->return_pc = frame->ir_words + loop->send + 1;
+    view->return_slot = running ? loop->transfer : loop->resume_input;
+    view->phase_state = running ? _PyIR_PHASE_CHILD_WAIT : _PyIR_PHASE_YIELD_DELEGATED;
+}
+
+static PyThreadState *
+gen_delegation_owner(_PyGenDelegation *record, PyThreadState *owner_hint)
+{
+    if (owner_hint != NULL) {
+        return owner_hint;
+    }
+    PyThreadState *current = _PyThreadState_GET();
+    if (record->state == _Py_GEN_DELEGATION_ENTERING) {
+        /* The claiming root may not yet be linked to its evaluator sentinel. */
+        return current;
+    }
+    _PyThreadStateImpl *impl = (_PyThreadStateImpl *)current;
+    int lock_head = impl->head_locked_frame_walk == 0;
+    if (lock_head) {
+        HEAD_LOCK(&_PyRuntime);
+    }
+    PyThreadState *found = NULL;
+    _Py_FOR_EACH_TSTATE_UNLOCKED(current->interp, owner) {
+        for (_PyInterpreterFrame *frame = owner->current_frame;
+             frame != NULL; frame = frame->previous)
+        {
+            if (frame == &record->root->gi_iframe) {
+                found = owner;
+                break;
+            }
+        }
+        if (found != NULL) {
+            break;
+        }
+    }
+    if (lock_head) {
+        HEAD_UNLOCK(&_PyRuntime);
+    }
+    if (found == NULL) {
+        Py_FatalError("running generator delegation has no owning thread");
+    }
+    return found;
+}
+#endif
+
+int
+_PyGen_GetDelegationView(PyGenObject *gen, _PyGenDelegationView *view)
+{
+#ifndef Py_GIL_DISABLED
+    _PyGenDelegation *record = gen->gi_delegation;
+    if (record != NULL) {
+        assert(!(record->sequence & 1));
+        gen_delegation_view(record, gen_delegation_index(record, gen), view);
+        return 1;
+    }
+#endif
+    return 0;
+}
+
+void
+_PyGen_MaterializeDelegation(PyGenObject *gen, PyThreadState *owner_hint)
+{
+#ifndef Py_GIL_DISABLED
+    _PyGenDelegation *record = gen->gi_delegation;
+    if (record == NULL) {
+        return;
+    }
+    assert(!(record->sequence & 1));
+    (void)gen_delegation_index(record, gen);
+    assert(record->state == _Py_GEN_DELEGATION_RUNNING
+           ? record->recursion_debt == record->count
+           : record->recursion_debt == 0);
+    PyThreadState *owner = record->state == _Py_GEN_DELEGATION_SUSPENDED
+        ? NULL : gen_delegation_owner(record, owner_hint);
+    /* A stopped remote reader must reject every partially converted chain.
+     * No callback or Python-owner release can occur until all memberships
+     * have gone and the ordinary authority below is complete. */
+    _Py_atomic_store_uint64(&record->sequence, record->sequence + 1);
+    if (owner != NULL) {
+        _PyGen_ResetProfileAnchor(owner);
+    }
+    for (uint16_t i = 0; i < record->count; i++) {
+        PyGenObject *member = record->links[i].generator;
+        assert(member->gi_delegation == record);
+        _PyInterpreterFrame *frame = &member->gi_iframe;
+        _PyGenDelegationView view;
+        gen_delegation_view(record, i, &view);
+        member->gi_frame_state = view.frame_state;
+        frame->instr_ptr = view.instr_ptr;
+        frame->return_pc = view.return_pc;
+        frame->return_slot = view.return_slot;
+        frame->phase_state = view.phase_state;
+        bool suspended = record->state == _Py_GEN_DELEGATION_SUSPENDED ||
+            (record->state == _Py_GEN_DELEGATION_ENTERING && i != 0);
+        if (suspended) {
+            frame->previous = NULL;
+            member->gi_exc_state.previous_item = NULL;
+        }
+        member->gi_delegation = NULL;
+    }
+    /* ENTERING leaves the original input owner in place. Its continuation
+     * publishes None once with the existing setter only if entry proceeds.
+     * RUNNING transfers its unchanged recursion debt to ordinary exits. */
+    _PyMem_RawFree(NULL, record->links);
+    _PyMem_RawFree(NULL, record);
+#else
+    assert(gen->gi_delegation == NULL);
+#endif
+}
 
 
 static const char *NON_INIT_CORO_MSG = "can't send non-None value to a "

@@ -62,28 +62,24 @@ gen_try_set_frame_state(PyGenObject *gen, int8_t *expected, int8_t state)
     ((gen)->gi_frame_state = (state), true)
 #endif
 
-int8_t
-_PyGen_GetEffectiveState(PyGenObject *gen)
-{
 #ifndef Py_GIL_DISABLED
-    _PyGenDelegation *record = gen->gi_delegation;
-    if (record != NULL) {
-        if (record->state == _Py_GEN_DELEGATION_RUNNING ||
-            (record->state == _Py_GEN_DELEGATION_ENTERING && gen == record->root))
-        {
-            return FRAME_EXECUTING;
-        }
-        assert(record->state == _Py_GEN_DELEGATION_SUSPENDED ||
-               record->state == _Py_GEN_DELEGATION_ENTERING);
-        if (gen != record->leaf) {
-            return FRAME_SUSPENDED_YIELD_FROM;
-        }
+int8_t
+_PyGen_GetEffectiveStateSlow(PyGenObject *gen, const _PyGenDelegation *record)
+{
+    assert(gen->gi_delegation == record);
+    if (record->state == _Py_GEN_DELEGATION_RUNNING ||
+        (record->state == _Py_GEN_DELEGATION_ENTERING && gen == record->root))
+    {
+        return FRAME_EXECUTING;
     }
-#endif
+    assert(record->state == _Py_GEN_DELEGATION_SUSPENDED ||
+           record->state == _Py_GEN_DELEGATION_ENTERING);
+    if (gen != record->leaf) {
+        return FRAME_SUSPENDED_YIELD_FROM;
+    }
     return FT_ATOMIC_LOAD_INT8_RELAXED(gen->gi_frame_state);
 }
 
-#ifndef Py_GIL_DISABLED
 static uint16_t
 gen_delegation_index(const _PyGenDelegation *record, PyGenObject *gen)
 {
@@ -193,14 +189,12 @@ _PyGen_GetDelegationView(PyGenObject *gen, _PyGenDelegationView *view)
     return 0;
 }
 
-void
-_PyGen_MaterializeDelegation(PyGenObject *gen, PyThreadState *owner_hint)
-{
 #ifndef Py_GIL_DISABLED
-    _PyGenDelegation *record = gen->gi_delegation;
-    if (record == NULL) {
-        return;
-    }
+void
+_PyGen_MaterializeDelegationSlow(PyGenObject *gen, _PyGenDelegation *record,
+                                PyThreadState *owner_hint)
+{
+    assert(gen->gi_delegation == record);
     assert(!(record->sequence & 1));
     (void)gen_delegation_index(record, gen);
     assert(record->state == _Py_GEN_DELEGATION_RUNNING
@@ -239,10 +233,8 @@ _PyGen_MaterializeDelegation(PyGenObject *gen, PyThreadState *owner_hint)
      * RUNNING transfers its unchanged recursion debt to ordinary exits. */
     _PyMem_RawFree(NULL, record->links);
     _PyMem_RawFree(NULL, record);
-#else
-    assert(gen->gi_delegation == NULL);
-#endif
 }
+#endif
 
 
 static const char *NON_INIT_CORO_MSG = "can't send non-None value to a "
@@ -271,7 +263,7 @@ gen_traverse(PyObject *self, visitproc visit, void *arg)
     PyGenObject *gen = _PyGen_CAST(self);
     Py_VISIT(gen->gi_name);
     Py_VISIT(gen->gi_qualname);
-    if (gen->gi_frame_state != FRAME_CLEARED) {
+    if (_PyGen_GetEffectiveState(gen) != FRAME_CLEARED) {
         _PyInterpreterFrame *frame = &gen->gi_iframe;
         assert(frame->frame_obj == NULL ||
                frame->frame_obj->f_frame->owner == FRAME_OWNED_BY_GENERATOR);
@@ -298,6 +290,7 @@ static void
 gen_finalize(PyObject *self)
 {
     PyGenObject *gen = (PyGenObject *)self;
+    _PyGen_MaterializeDelegation(gen, NULL);
 
     if (FRAME_STATE_FINISHED(gen->gi_frame_state)) {
         /* Generator isn't paused, so no need to close */
@@ -366,6 +359,7 @@ gen_clear_frame(PyGenObject *gen)
 int
 _PyGen_ClearFrame(PyGenObject *gen)
 {
+    _PyGen_MaterializeDelegation(gen, NULL);
     int8_t frame_state = FT_ATOMIC_LOAD_INT8_RELAXED(gen->gi_frame_state);
     do {
         if (FRAME_STATE_FINISHED(frame_state)) {
@@ -395,6 +389,9 @@ static void
 gen_dealloc(PyObject *self)
 {
     PyGenObject *gen = _PyGen_CAST(self);
+
+    /* Weakref callbacks may inspect or resume a surviving interior member. */
+    _PyGen_MaterializeDelegation(gen, NULL);
 
     _PyObject_GC_UNTRACK(gen);
 
@@ -447,11 +444,25 @@ static PyObject *
 gen_yieldfrom_ref(PyGenObject *gen, int8_t prior_state)
 {
     assert(prior_state == FRAME_SUSPENDED_YIELD_FROM);
-    assert(FT_ATOMIC_LOAD_INT8_RELAXED(gen->gi_frame_state) == FRAME_EXECUTING ||
-           FT_ATOMIC_LOAD_INT8_RELAXED(gen->gi_frame_state) == FRAME_SUSPENDED_YIELD_FROM ||
-           FT_ATOMIC_LOAD_INT8_RELAXED(gen->gi_frame_state) == FRAME_SUSPENDED_YIELD_FROM_LOCKED);
+    assert(_PyGen_GetEffectiveState(gen) == FRAME_EXECUTING ||
+           _PyGen_GetEffectiveState(gen) == FRAME_SUSPENDED_YIELD_FROM ||
+           _PyGen_GetEffectiveState(gen) == FRAME_SUSPENDED_YIELD_FROM_LOCKED);
     _PyInterpreterFrame *frame = &gen->gi_iframe;
-    int home = _PyIR_DelegatedReceiverHome(frame);
+    int home;
+#ifndef Py_GIL_DISABLED
+    _PyGenDelegation *record = gen->gi_delegation;
+    if (record != NULL && gen != record->leaf) {
+        assert(!(record->sequence & 1));
+        uint16_t index = gen_delegation_index(record, gen);
+        const _PyIRDelegationLoop *loop = record->links[index].loop;
+        assert(loop != NULL);
+        home = loop->receiver;
+    }
+    else
+#endif
+    {
+        home = _PyIR_DelegatedReceiverHome(frame);
+    }
     if (home < 0) {
         PyErr_SetString(PyExc_SystemError, "invalid delegated generator suspension");
         return NULL;
@@ -471,6 +482,7 @@ gen_yieldfrom_ref(PyGenObject *gen, int8_t prior_state)
 static _PyStatusValue
 (gen_send_value_ex)(PyGenObject *gen, PyValueBorrow arg, int exc)
 {
+    assert(gen->gi_delegation == NULL);
     assert(FT_ATOMIC_LOAD_INT8_RELAXED(gen->gi_frame_state) == FRAME_EXECUTING);
 
     PyThreadState *tstate = _PyThreadState_GET();
@@ -547,6 +559,8 @@ static _PyStatusValue
 static _PyStatusValue
 (gen_send_value)(PyGenObject *gen, PyValueBorrow arg)
 {
+    /* Retained entry intercepts before this ordinary execution claim. */
+    _PyGen_MaterializeDelegation(gen, NULL);
     int8_t frame_state = FT_ATOMIC_LOAD_INT8_RELAXED(gen->gi_frame_state);
     do {
         if (frame_state == FRAME_CREATED && !PyValue_IsNull(arg) &&
@@ -701,6 +715,7 @@ static PyObject *
 gen_close(PyObject *self, PyObject *args)
 {
     PyGenObject *gen = _PyGen_CAST(self);
+    _PyGen_MaterializeDelegation(gen, NULL);
 
     int8_t frame_state = FT_ATOMIC_LOAD_INT8_RELAXED(gen->gi_frame_state);
     do {
@@ -863,6 +878,7 @@ static PyObject *
 _gen_throw(PyGenObject *gen, int close_on_genexit,
            PyObject *typ, PyObject *val, PyObject *tb)
 {
+    _PyGen_MaterializeDelegation(gen, NULL);
     int8_t frame_state = FT_ATOMIC_LOAD_INT8_RELAXED(gen->gi_frame_state);
     do {
         if (frame_state == FRAME_EXECUTING) {
@@ -1138,7 +1154,7 @@ static PyObject *
 gen_getyieldfrom(PyObject *self, void *Py_UNUSED(ignored))
 {
     PyGenObject *gen = _PyGen_CAST(self);
-    int8_t frame_state = FT_ATOMIC_LOAD_INT8_RELAXED(gen->gi_frame_state);
+    int8_t frame_state = _PyGen_GetEffectiveState(gen);
 #ifdef Py_GIL_DISABLED
     for (;;) {
         if (frame_state == FRAME_SUSPENDED_YIELD_FROM_LOCKED) {
@@ -1171,7 +1187,7 @@ static PyObject *
 gen_getrunning(PyObject *self, void *Py_UNUSED(ignored))
 {
     PyGenObject *gen = _PyGen_CAST(self);
-    int8_t frame_state = FT_ATOMIC_LOAD_INT8_RELAXED(gen->gi_frame_state);
+    int8_t frame_state = _PyGen_GetEffectiveState(gen);
     return frame_state == FRAME_EXECUTING ? Py_True : Py_False;
 }
 
@@ -1179,7 +1195,7 @@ static PyObject *
 gen_getsuspended(PyObject *self, void *Py_UNUSED(ignored))
 {
     PyGenObject *gen = _PyGen_CAST(self);
-    int8_t frame_state = FT_ATOMIC_LOAD_INT8_RELAXED(gen->gi_frame_state);
+    int8_t frame_state = _PyGen_GetEffectiveState(gen);
     return FRAME_STATE_SUSPENDED(frame_state) ? Py_True : Py_False;
 }
 
@@ -1187,7 +1203,7 @@ static PyObject *
 gen_getstate(PyObject *self, void *Py_UNUSED(ignored))
 {
     PyGenObject *gen = _PyGen_CAST(self);
-    int8_t frame_state = FT_ATOMIC_LOAD_INT8_RELAXED(gen->gi_frame_state);
+    int8_t frame_state = _PyGen_GetEffectiveState(gen);
 
     static PyObject *const state_strings[] = {
         [FRAME_CREATED] = &_Py_ID(GEN_CREATED),
@@ -1209,6 +1225,7 @@ _gen_getframe(PyGenObject *gen, const char *const name)
     if (PySys_Audit("object.__getattr__", "Os", gen, name) < 0) {
         return NULL;
     }
+    _PyGen_MaterializeDelegation(gen, NULL);
     int8_t frame_state = FT_ATOMIC_LOAD_INT8_RELAXED(gen->gi_frame_state);
     if (FRAME_STATE_FINISHED(frame_state)) {
         Py_RETURN_NONE;
@@ -1620,7 +1637,7 @@ static PyObject *
 cr_getstate(PyObject *self, void *Py_UNUSED(ignored))
 {
     PyGenObject *gen = _PyGen_CAST(self);
-    int8_t frame_state = FT_ATOMIC_LOAD_INT8_RELAXED(gen->gi_frame_state);
+    int8_t frame_state = _PyGen_GetEffectiveState(gen);
 
     static PyObject *const state_strings[] = {
         [FRAME_CREATED] = &_Py_ID(CORO_CREATED),
@@ -2100,7 +2117,7 @@ static PyObject *
 ag_getstate(PyObject *self, void *Py_UNUSED(ignored))
 {
     PyGenObject *gen = _PyGen_CAST(self);
-    int8_t frame_state = FT_ATOMIC_LOAD_INT8_RELAXED(gen->gi_frame_state);
+    int8_t frame_state = _PyGen_GetEffectiveState(gen);
 
     static PyObject *const state_strings[] = {
         [FRAME_CREATED] = &_Py_ID(AGEN_CREATED),
@@ -2722,7 +2739,7 @@ async_gen_athrow_send_value(PyObject *self, PyValueBorrow arg)
         return (_PyStatusValue){PYGEN_ERROR, PyValue_NULL};
     }
 
-    if (FRAME_STATE_FINISHED(FT_ATOMIC_LOAD_INT8_RELAXED(gen->gi_frame_state))) {
+    if (FRAME_STATE_FINISHED(_PyGen_GetEffectiveState(gen))) {
         // Close the awaitable, unless another thread transitioned it
         // to a different state in the meantime.
         (void)_Py_ASYNC_GEN_TRY_SET_STATE(o->agt_state, state,

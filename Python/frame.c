@@ -250,6 +250,7 @@ _PyAwait_Unlink(PyThreadState *tstate, _PyInterpreterFrame *frame)
     assert(record->exc_state.previous_item == NULL);
     assert(record->identity == NULL && record->name == NULL);
     assert(record->qualname == NULL);
+    assert(!record->send_yield_armed);
     impl->await_top = record->previous_await;
     record->previous_await = NULL;
 }
@@ -267,6 +268,7 @@ _PyAwait_DetachIdentity(_PyInterpreterFrame *frame)
     _PyFrame_GetNullControlHomeView(frame, _PyFrame_NumSlots(frame), &view);
     _PyIRHomeAuthority authority = _PyIR_HOME_NULL_CONTROL_READABLE;
     _PyFrame_Copy(frame, dest, &view, authority);
+    (void)_PyFrame_TakeLogicalReturnPC(frame);
     dest->owner = FRAME_OWNED_BY_GENERATOR;
     gen->gi_exc_state = record->exc_state;
     record->exc_state = (_PyErr_StackItem){0};
@@ -402,7 +404,7 @@ _PyFrame_CompleteRedirect(_PyInterpreterFrame *frame)
     /* The child has retired its overlap. Publish the new state before
      * closing remaining scratch owners, whose finalizers can inspect it. */
     frame->pending_redirect = 0;
-    frame->instr_ptr = frame->return_pc;
+    frame->instr_ptr = _PyFrame_TakeLogicalReturnPC(frame);
     _PyEval_InvalidateSourceErrors(_PyThreadState_GET(), frame);
     _PyFrame_ClearTemporaries(frame, _PyFrame_GetCode(frame)->co_nlocalsplus);
 }

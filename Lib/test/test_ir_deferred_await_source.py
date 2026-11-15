@@ -39,40 +39,124 @@ class DeferredAwaitSourceTests(unittest.TestCase):
     def test_real_child_entry_receipt_distinguishes_send_from_for(self):
         for record in (False, True):
             send = self.emit("SEND_GEN", record)
+            self.assertLess(send.index("_PyAwait_ArmSendYield(frame, this_instr, next_instr)"),
+                            send.index("ir_resumed_frame->previous = frame"))
             self.assertLess(send.index("_PyIR_PHASE_AWAIT_SEND_CHILD"),
                             send.index("ir_resumed_frame->previous = frame"))
             self.assertLess(send.index("_PyIR_PHASE_AWAIT_SEND_CHILD"),
                             send.index("frame = tstate->current_frame"))
             self.assertNotIn("_PyIR_PHASE_AWAIT_SEND_CHILD",
                              self.emit("FOR_ITER_GEN", record))
+            self.assertNotIn("_PyAwait_ArmSendYield", self.emit("FOR_ITER_GEN", record))
 
-    def test_generic_send_publishes_before_terminal_preparation(self):
+    def test_generic_send_publishes_before_selecting_yield_target(self):
         for record in (False, True):
             body = self.emit("SEND", record)
             publish = body.rindex("IR_PUBLISH_TEMP(window[2]")
-            prepare = body.index("_PyAwait_PrepareSuspend")
-            self.assertLess(publish, prepare)
-            self.assertIn("PROCESS_ERROR_AT(RAISE, 0, frame->instr_ptr)", body[prepare:])
-            self.assertLess(prepare, body.rindex("slots = _PyFrame_Slots(frame)"))
-            self.assertIn("next_instr = frame->instr_ptr + 1", body[prepare:])
+            arm = body.rindex("_PyAwait_ArmSendYield")
+            self.assertLess(publish, arm)
+            self.assertIn("next_instr = frame->return_pc", body[arm:])
+            self.assertNotIn("_PyAwait_PrepareSuspend", body)
 
-    def test_yield_snapshots_kind_before_consuming_publication(self):
+    def test_yield_dispatches_live_target_without_parent_classification(self):
         for record in (False, True):
             for name in ("YIELD_VALUE", "INSTRUMENTED_YIELD_VALUE",
                          "YIELD_DELEGATED", "INSTRUMENTED_YIELD_DELEGATED"):
                 with self.subTest(name=name, record=record):
                     body = self.emit(name, record)
-                    receipt = body.index("int ir_await_send_child =")
-                    prepare = body.index("_PyAwait_PrepareSuspend")
+                    self.assertNotIn("ir_await_send_child", body)
+                    self.assertNotIn("FRAME_OWNED_BY_AWAIT", body)
+                    self.assertNotIn("_PyIR_PHASE_AWAIT_SEND_CHILD", body)
+                    self.assertNotIn("_PyAwait_PrepareSuspend", body)
                     if "DELEGATED" in name:
                         publish = body.index("_PyFrame_SetReturnValue(frame, outgoing)")
+                        self.assertLess(publish, body.rindex("next_instr = frame->return_pc"))
                     else:
-                        publish = body.index("IR_STORE_", receipt)
-                    self.assertLess(receipt, publish)
-                    self.assertLess(publish, prepare)
-                    self.assertIn("if (ir_await_send_child)", body[publish:prepare])
-                    self.assertIn("PROCESS_ERROR_AT(RAISE, 0, frame->instr_ptr)",
-                                  body[prepare:])
+                        self.assertIn("IR_STORE_", body)
+                        self.assertNotIn("next_instr = frame->return_pc", body)
+        macros = (Path(test_tools.basepath) / "Python/ceval_macros.h").read_text()
+        for name in ("IR_STORE_RETURN", "IR_STORE_CANONICAL_RETURN"):
+            body = macros.split(f"#define {name}(V)", 1)[1].split("while (0)", 1)[0]
+            self.assertLess(body.index("_PyFrame_SetReturnValue"),
+                            body.index("next_instr = frame->return_pc"))
+
+    def test_yield_target_has_only_semantic_error_and_terminal_reload(self):
+        output = io.StringIO()
+        self.gen.emit_await_yield_target(self.analysis, self.writer(output, 0, False))
+        body = output.getvalue()
+        self.assertIn("int opcode = AWAIT_SEND_YIELDED", body)
+        begin = body.index("_PyAwait_BeginSendYield(frame)")
+        prepare = body.index("_PyAwait_PrepareSuspend")
+        self.assertLess(begin, prepare)
+        self.assertIn("PROCESS_ERROR_AT(RAISE, 0, ir_send_site)", body)
+        self.assertLess(prepare, body.index("frame = ir_heap"))
+        self.assertIn("slots = _PyFrame_Slots(frame)", body)
+        self.assertIn("next_instr = frame->instr_ptr + 1", body)
+        for forbidden in ("SAVE_STACK", "frame->instr_ptr = next_instr",
+                          "next_instr +=", "IR_PUBLISH", "IR_FB", "PyValue temp"):
+            self.assertNotIn(forbidden, body)
+
+    def test_yield_target_has_no_semantic_format_or_public_writer_ingress(self):
+        gen = self.gen
+        formats = gen.compute_formats(self.analysis)
+        ids, bases, flags = self.metadata.handler_facts(self.analysis, formats)
+        self.assertEqual(ids["AWAIT_SEND_YIELDED"], 385)
+        self.assertGreater(gen.num_handlers(self.analysis), ids["AWAIT_SEND_YIELDED"])
+        self.assertEqual(bases["AWAIT_SEND_YIELDED"], "AWAIT_SEND_YIELDED")
+        self.assertEqual(set(flags["AWAIT_SEND_YIELDED"]),
+                         {"_PyIR_H_METADATA", "_PyIR_H_IR_ONLY", "_PyIR_H_DISPATCH"})
+        self.assertNotIn("AWAIT_SEND_YIELDED", formats)
+        self.assertNotIn("AWAIT_SEND_YIELDED", gen.handler_instructions(self.analysis))
+        root = Path(test_tools.basepath)
+        public = (root / "Objects/codeobject.c").read_text()
+        self.assertIn("execution-only continuation target", public)
+        writer = (root / "Python/ir.c").read_text().split("_PyIR_ReplaceHandler(", 1)[1]
+        self.assertLess(writer.index("_PyIR_IsAwaitYieldTarget(handler)"),
+                        writer.index("_PyIR_SetHandler"))
+
+    def test_number_checker_reserves_only_the_known_static_target(self):
+        import analyzer
+
+        gen = self.gen
+        numbers = gen.ir_numbers
+        table = replace(self.analysis.numbers,
+                        numbers=dict(self.analysis.numbers.numbers))
+        with (mock.patch.object(analyzer, "analyze_files", return_value=self.analysis),
+              mock.patch.object(self.analysis, "numbers", table)):
+            self.assertEqual(numbers.check_numbers([]), [])
+            inst = self.analysis.instructions["YIELD_VALUE"]
+            producer = inst.parts[-1]
+            with mock.patch.object(producer.body, "body", producer.body.body[:-1]):
+                self.assertEqual(gen.await_yield_target_ids(self.analysis), {})
+                self.assertEqual(numbers.check_numbers([]), [])
+            table.numbers["UNKNOWN_EXECUTION_TARGET"] = table.num_handlers
+            problems = numbers.check_numbers([])
+            self.assertEqual(len(problems), 1)
+            self.assertIn("UNKNOWN_EXECUTION_TARGET", problems[0])
+            del table.numbers["UNKNOWN_EXECUTION_TARGET"]
+            del table.numbers["AWAIT_SEND_YIELDED"]
+            self.assertIn("has no line", numbers.check_numbers([])[0])
+
+    def test_send_error_zero_retains_published_yielded_owner(self):
+        gen = self.gen
+        formats = gen.compute_formats(self.analysis)
+        for record in (False, True):
+            output = io.StringIO()
+            out = self.writer(output, 0, False)
+            emitter = gen.IREmitter(out, self.analysis, formats)
+            emitter.handler_format = formats["SEND"]
+            gen.generate_handler("SEND", gen.handler_instructions(self.analysis)["SEND"],
+                                 formats["SEND"], emitter, out, record)
+            receipt = next(event for event in emitter.ownership_events
+                           if event.kind == "_PyIR_OWNER_NORMAL_COMPLETION")
+            self.assertEqual((receipt.flags, receipt.src, receipt.dst, receipt.extent),
+                             (3, 3, 1, 2))
+            # SEND is a window operation. Error0 retains its complete
+            # initialized NULL-control extent, not a PRE-SEND projection.
+            self.assertNotIn(0, emitter.error_checkpoint_sites)
+            body = output.getvalue()
+            self.assertLess(body.rindex("IR_PUBLISH_TEMP(window[2]"),
+                            body.rindex("_PyAwait_ArmSendYield"))
 
     def test_terminal_parent_control_survives_automatic_invalidation(self):
         names = ("RETURN_VALUE", "RETURN_VALUE_EMPTY",
@@ -93,7 +177,7 @@ class DeferredAwaitSourceTests(unittest.TestCase):
                         self.assertIn("_PyEval_ReturnResumable", after)
                     else:
                         self.assertLess(after.index("_PyCode_InstrHandler"),
-                                        after.index("int ir_await_send_child ="))
+                                        after.index("IR_STORE_"))
 
         gen = self.gen
         formats = gen.compute_formats(self.analysis)
@@ -258,6 +342,11 @@ class DeferredAwaitSourceTests(unittest.TestCase):
                 with mock.patch.object(producer.body, "body", producer.body.body[:-1]):
                     self.assertEqual(gen.await_protocol_handlers(
                         self.analysis, formats), ())
+                    self.assertEqual(gen.await_yield_target_ids(self.analysis), {})
+                    output = io.StringIO()
+                    gen.emit_await_yield_target(self.analysis,
+                                               self.writer(output, 0, False))
+                    self.assertEqual(output.getvalue(), "")
 
     def test_completion_receipt_excludes_real_child_send(self):
         root = Path(test_tools.basepath)
@@ -270,6 +359,8 @@ class DeferredAwaitSourceTests(unittest.TestCase):
         shared = shared.split("_PyEval_CompleteForIter(", 1)[0]
         pre = shared.index("kind, 0,")
         committed = shared.index("frame->return_pc = exit")
+        self.assertLess(shared.index("assert(!_PyFrame_HasAwaitYieldTarget(frame))"),
+                        committed)
         consume = shared.index("frame->phase_state = 0", committed)
         post = shared.index("kind, 1, 0")
         self.assertLess(pre, committed)

@@ -47,6 +47,8 @@ from ir_generator import (
     uses_feedback,
     await_protocol_handlers,
     await_continuation_handlers,
+    await_yield_target_ids,
+    await_yield_target_reservations,
     private_await_entry_source,
     execution_variants,
 )
@@ -126,6 +128,12 @@ def handler_facts(analysis: Analysis, formats: dict[str, IRFormat]
                             for part in inst.parts)):
                 parts.append("_PyIR_H_ADAPTIVE")
         flags[name] = parts
+    for name, number in await_yield_target_ids(analysis).items():
+        ids[name] = number
+        bases[name] = name
+        flags[name] = ["_PyIR_H_METADATA", "_PyIR_H_IR_ONLY"]
+        if await_protocol_handlers(analysis, formats):
+            flags[name].append("_PyIR_H_DISPATCH")
     for name, base in bases.items():
         if base not in ids or bases[base] != base:
             raise ValueError(f"noncanonical handler base: {name} -> {base}")
@@ -279,8 +287,9 @@ def generate_ir_metadata(
             programs[key] = len(ownership), len(normal)
             ownership.extend(program)
     insts = handler_instructions(analysis)
-    ids = handler_ids(analysis)
+    ids = {**handler_ids(analysis), **await_yield_target_ids(analysis)}
     fact_ids, bases, flags = handler_facts(analysis, formats)
+    reserved_targets = await_yield_target_reservations(analysis)
     n = num_handlers(analysis)
     first = first_ir_only_handler(analysis)
     ir_only = sorted((name for name in ids if ids[name] >= first),
@@ -309,6 +318,11 @@ def generate_ir_metadata(
         out.emit(f"#define {'IR_FIRST_ONLY_HANDLER':<46} {first}\n")
         for name in ir_only:
             out.emit(f"#define {name:<46} {ids[name]}\n")
+        for name, number in reserved_targets.items():
+            # Keep the static word's ID defined when changed source revokes
+            # private admission. No target body or dispatch row is emitted.
+            if name not in ids:
+                out.emit(f"#define {name:<46} {number}\n")
         out.emit("\n")
         for kind, bit in (("SPECIALIZED", 1), ("INSTRUMENTED", 2),
                           ("BINARY_OP", 4), ("IR_ONLY", 8), ("NOFB", 16),
@@ -371,6 +385,13 @@ def generate_ir_metadata(
         out.emit("}\n")
         out.emit("}\n\n")
 
+        target = "AWAIT_SEND_YIELDED" if "SEND" in analysis.instructions else "0"
+        out.emit("/* Executable continuation only; never valid in a code image. */\n")
+        out.emit("static inline int _PyIR_IsAwaitYieldTarget(int handler) {\n")
+        comparison = f"handler == {target}" if target != "0" else "(void)handler, 0"
+        out.emit(f"return {comparison};\n")
+        out.emit("}\n\n")
+
         emit_await_selectors(analysis, formats, contracts, out)
 
         layouts = sorted({(fmt.group, fmt.fb_layout) for fmt in formats.values()
@@ -397,6 +418,9 @@ def generate_ir_metadata(
             if name in analysis.instructions:
                 indices[name] = analysis.instructions[name].opcode
         for name in sorted(indices, key=lambda name: indices[name]):
+            if name not in rows:
+                # Private continuation targets have no semantic format row.
+                continue
             twin = rows[name].twin
             # Semantic completion can report events without a separate
             # instrumented handler (SEND). Keep that capability in its row.

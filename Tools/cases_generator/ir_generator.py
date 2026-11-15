@@ -1232,6 +1232,27 @@ def handler_ids(analysis: Analysis) -> dict[str, int]:
     return ids
 
 
+def await_yield_target_number(analysis: Analysis) -> int:
+    table = analysis.numbers
+    return table.number(
+        "AWAIT_SEND_YIELDED", table.first_ir_only, ir_numbers.IR_LIMIT,
+        "private SEND-yield continuation")
+
+
+def await_yield_target_reservations(analysis: Analysis) -> dict[str, int]:
+    """Reserve the static word's ID even when SEND source disables dispatch."""
+    if "SEND" not in analysis.instructions:
+        return {}
+    return {"AWAIT_SEND_YIELDED": await_yield_target_number(analysis)}
+
+
+def await_yield_target_ids(analysis: Analysis) -> dict[str, int]:
+    """One dispatch target outside semantic formats and instruction images."""
+    if not await_protocol_handlers(analysis, compute_formats(analysis)):
+        return {}
+    return await_yield_target_reservations(analysis)
+
+
 def handler_instructions(analysis: Analysis) -> dict[str, Instruction]:
     "The instruction that each handler runs, by handler name"
     insts = all_instructions(analysis)
@@ -3405,6 +3426,7 @@ class IREmitter(Emitter):
                  formats: dict[str, IRFormat]):
         super().__init__(out, analysis.labels)
         self.formats = formats
+        self.await_yield_enabled = bool(await_protocol_handlers(analysis, formats))
         # Global labels use the same emitter without entering emit_handler.
         # They have no certifying source contract or per-handler receipts.
         self.null_outputs: frozenset[str] | None = None
@@ -3671,33 +3693,19 @@ class IREmitter(Emitter):
         self.emit("FT_ATOMIC_STORE_INT8_RELEASE(ir_yield_gen->gi_frame_state, FRAME_SUSPENDED_YIELD_FROM);\n")
         self.abrupt_prefix = True
         self.emit("slots = _PyFrame_Slots(frame);\n")
+        self.emit(f"(void)_PyFrame_SetReturnValue(frame, {value});\n")
         self.emit("next_instr = frame->return_pc;\n")
-        self.emit("int ir_await_send_child = frame->owner == FRAME_OWNED_BY_AWAIT &&\n")
-        self.emit("    frame->phase_state == _PyIR_PHASE_AWAIT_SEND_CHILD;\n")
-        self.emit(f"if (_PyFrame_SetReturnValue(frame, {value})) {{ next_instr = frame->return_pc; }}\n")
-        self.await_send_handoff("ir_await_send_child")
         self.emit("LLTRACE_RESUME_FRAME();\n")
         self.emit("DISPATCH();\n")
         return False
 
-    def await_send_handoff(self, condition="frame->owner == FRAME_OWNED_BY_AWAIT",
-                           *, current_send=False):
-        """The actual yielded SEND owner is already in its home.
-
-        No source variable, window pointer or old dispatch alias may be used
-        after this terminal handoff. Failure moves no storage and belongs to
-        the current SEND, including a real child's already-committed yield.
-        """
-        self.emit(f"if ({condition}) {{\n")
-        if current_send:
-            self.emit("frame->instr_ptr = this_instr;\n")
-        self.emit("_PyInterpreterFrame *ir_await_heap = _PyAwait_PrepareSuspend(tstate, frame);\n")
-        self.emit("if (ir_await_heap == NULL) {\n")
-        self.emit("PROCESS_ERROR_AT(RAISE, 0, frame->instr_ptr);\n")
-        self.emit("}\n")
-        self.emit("frame = ir_await_heap;\n")
-        self.emit("slots = _PyFrame_Slots(frame);\n")
-        self.emit("next_instr = frame->instr_ptr + 1;\n")
+    def await_send_yielded(self):
+        """Only a checked actual SEND yielded outcome, after B+2 publication."""
+        if not self.await_yield_enabled:
+            return
+        self.emit("if (frame->owner == FRAME_OWNED_BY_AWAIT) {\n")
+        self.emit("_PyAwait_ArmSendYield(frame, this_instr, next_instr);\n")
+        self.emit("next_instr = frame->return_pc;\n")
         self.emit("}\n")
 
     def binary_reader(self, tkn, tkn_iter, uop, storage, inst):
@@ -4186,6 +4194,7 @@ class IREmitter(Emitter):
         self.normal_result_offsets.add(emit_final_outputs(inst, fmt, mode, stack, self.out))
         self.normal_null_receipts.append({edge: stack.null_stores.get(edge, False)})
         self.emit(f"_PyInstr *ir_observer_next = {destination};\n")
+        self.emit("assert(!_PyFrame_HasAwaitYieldTarget(frame));\n")
         self.emit("frame->return_pc = ir_observer_next;\n")
         # This checked terminal path has performed its final owner commit.
         # Only its successful intended normal edge gets the normal recipe;
@@ -5783,9 +5792,12 @@ class IREmitter(Emitter):
         self.emit(f"IR_SLOT({base} + 2) = PyValue_NULL;\n")
         self.emit("}\n")
         self.emit(f"frame->return_slot = (uint16_t)({kind} == _PY_IR_SEND ? {base} + 2 : {dst});\n")
+        self.emit("assert(!_PyFrame_HasAwaitYieldTarget(frame));\n")
         self.emit("frame->return_pc = next_instr;\n")
-        if kind == "_PY_IR_SEND" and self.send_source_parts is not None:
+        if (kind == "_PY_IR_SEND" and self.send_source_parts is not None
+                and self.await_yield_enabled):
             self.emit("if (frame->owner == FRAME_OWNED_BY_AWAIT) {\n")
+            self.emit("_PyAwait_ArmSendYield(frame, this_instr, next_instr);\n")
             self.emit("frame->phase_state = _PyIR_PHASE_AWAIT_SEND_CHILD;\n")
             self.emit("}\n")
         self.emit("ir_resumed_frame->previous = frame;\n")
@@ -7282,7 +7294,6 @@ def canonical_frame_transfer_input(inst: Instruction) -> bool:
                 }
                 #endif
                 RELOAD_STACK();
-                next_instr = frame->return_pc;
                 value = temp;
                 LLTRACE_RESUME_FRAME();
             }"""
@@ -7702,10 +7713,6 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
     out.start_line()
     if reachable:
         assert isinstance(stack, IRStack)
-        yielded_to_caller = yield_to_caller_source(inst)
-        if yielded_to_caller:
-            out.emit("int ir_await_send_child = frame->owner == FRAME_OWNED_BY_AWAIT &&\n")
-            out.emit("    frame->phase_state == _PyIR_PHASE_AWAIT_SEND_CHILD;\n")
         emitter.normal_result_offsets.add(emit_final_outputs(inst, fmt, mode, stack, out))
         emitter.normal_null_receipts.append(
             {edge: stack.null_stores.get(edge, False) for edge in stack.null_paths})
@@ -7745,9 +7752,7 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
             emitter.error_checkpoint_sites[0] = ErrorCheckpoint(
                 0, 0, stack.home_node, tuple(stack.home_graph.nodes[:stack.home_node]))
         if emitter.send_source_parts is not None:
-            emitter.await_send_handoff(current_send=True)
-        elif yielded_to_caller:
-            emitter.await_send_handoff("ir_await_send_child")
+            emitter.await_send_yielded()
         out.emit("DISPATCH();\n")
         emitter.error_finalized = True
     normal_edges = ({1} if fmt.jump_always else {0, 1}
@@ -7810,6 +7815,30 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
                                               key=lambda event: (event.dst, event.src)))
 
 
+def emit_await_yield_target(analysis: Analysis, out: CWriter) -> None:
+    """Terminal continuation: next_instr is executable, never a semantic PC."""
+    if not await_yield_target_ids(analysis):
+        return
+    out.emit("\nTARGET(AWAIT_SEND_YIELDED) {\n")
+    out.emit("int opcode = AWAIT_SEND_YIELDED;\n")
+    out.emit("_PyValueTemps *const value_temps = NULL;\n")
+    out.emit("assert(frame == tstate->current_frame);\n")
+    out.emit("assert(IR_EXECUTING_COPY_OK(frame));\n")
+    out.emit("assert(next_instr == _PyAwait_SendYieldTarget);\n")
+    out.emit("INSTRUCTION_STATS(AWAIT_SEND_YIELDED);\n")
+    out.emit("_PyInstr *ir_send_site = _PyAwait_BeginSendYield(frame);\n")
+    out.emit("_PyInterpreterFrame *ir_heap = _PyAwait_PrepareSuspend(tstate, frame);\n")
+    out.emit("if (ir_heap == NULL) {\n")
+    out.emit("PROCESS_ERROR_AT(RAISE, 0, ir_send_site);\n")
+    out.emit("}\n")
+    out.emit("frame = ir_heap;\n")
+    out.emit("slots = _PyFrame_Slots(frame);\n")
+    out.emit("next_instr = frame->instr_ptr + 1;\n")
+    out.emit("LLTRACE_RESUME_FRAME();\n")
+    out.emit("DISPATCH();\n")
+    out.emit("}\n")
+
+
 def generate_ir_cases(analysis: Analysis, formats: dict[str, IRFormat],
                       boxing: set[str], outfile: TextIO, lines: bool,
                       checkpoints: dict[str, tuple[ErrorCheckpoint, ...]] | None = None) -> None:
@@ -7831,6 +7860,7 @@ def generate_ir_cases(analysis: Analysis, formats: dict[str, IRFormat],
                 raise analysis_error("error checkpoint changed during final emission", inst.where)
         emitter.handler_format = None
         emitter.execution_variant = None
+    emit_await_yield_target(analysis, out)
 
 
 def generate_ir_labels(analysis: Analysis, emitter: Emitter) -> None:
@@ -8363,7 +8393,6 @@ def abrupt_suspend_contract(inst: Instruction, fmt: IRFormat) -> bool:
             }
             #endif
             RELOAD_STACK();
-            next_instr = frame->return_pc;
             value = temp;
             LLTRACE_RESUME_FRAME();
         }"""),
@@ -9477,7 +9506,7 @@ def num_handlers(analysis: Analysis) -> int:
 def generate_ir_targets(filenames: list[str], analysis: Analysis,
                         outfile: TextIO) -> None:
     "The prototypes of the handlers and labels, and the dispatch table"
-    ids = handler_ids(analysis)
+    ids = {**handler_ids(analysis), **await_yield_target_ids(analysis)}
     n = num_handlers(analysis)
     write_header(__file__, filenames, outfile)
     out = CWriter(outfile, 0, False)

@@ -1764,7 +1764,6 @@ dummy_func(
             }
             #endif
             RELOAD_STACK();
-            next_instr = frame->return_pc;
             value = temp;
             LLTRACE_RESUME_FRAME();
         }

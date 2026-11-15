@@ -171,7 +171,14 @@ typedef PyValue (Py_PRESERVE_NONE_CC *py_tail_call_funcptr)(TAIL_CALL_PARAMS);
     assert(frame == tstate->current_frame); \
     assert(IR_EXECUTING_COPY_OK(frame)); \
     if (frame->lltrace >= 5) { \
-        lltrace_instruction(frame, next_instr, opcode); }
+        if (_PyIR_IsAwaitYieldTarget(opcode)) { \
+            _PyInstr *ir_trace_site = _PyFrame_LogicalReturnPC(frame) - 1; \
+            assert(next_instr == _PyAwait_SendYieldTarget); \
+            lltrace_instruction(frame, ir_trace_site, \
+                IR_HANDLER(FT_ATOMIC_LOAD_UINT64_RELAXED(*ir_trace_site))); \
+        } \
+        else { lltrace_instruction(frame, next_instr, opcode); } \
+    }
 #else
 #define PRE_DISPATCH_GOTO() ((void)0)
 #endif
@@ -878,16 +885,14 @@ shape_read_dup(PyObject *owner, uint32_t offset)
  * back to (frame->return_slot). */
 #define IR_STORE_RETURN(V) \
     do { \
-        if (_PyFrame_SetReturnValue(frame, _PyValue_Publish(&(V)))) { \
-            next_instr = frame->return_pc; \
-        } \
+        (void)_PyFrame_SetReturnValue(frame, _PyValue_Publish(&(V))); \
+        next_instr = frame->return_pc; \
     } while (0)
 #define IR_STORE_CANONICAL_RETURN(V) \
     do { \
         assert(_PyValue_IsHome(V)); \
-        if (_PyFrame_SetReturnValue(frame, (V))) { \
-            next_instr = frame->return_pc; \
-        } \
+        (void)_PyFrame_SetReturnValue(frame, (V)); \
+        next_instr = frame->return_pc; \
     } while (0)
 
 /* The oparg and feedback entry of another instruction of the frame. */

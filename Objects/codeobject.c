@@ -1425,6 +1425,10 @@ validate_code_structure(struct _PyCodeConstructor *con)
     Py_ssize_t nwords = PyBytes_GET_SIZE(con->code) / sizeof(_PyIRWord);
     for (Py_ssize_t i = 0; i < nwords; i++) {
         int handler = IR_HANDLER(words[i]);
+        if (_PyIR_IsAwaitYieldTarget(handler)) {
+            PyErr_SetString(PyExc_ValueError, "code: execution-only continuation target");
+            return -1;
+        }
         if (handler >= IR_NUM_HANDLERS || !(_PyIR_FormatOf(handler)->flags & _PyIR_VALID)) {
             PyErr_SetString(PyExc_ValueError, "code: invalid executable handler");
             return -1;

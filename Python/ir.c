@@ -489,6 +489,11 @@ _PyIR_ReplaceHandler(PyCodeObject *co, _PyIRWord *words, int i,
                      int handler, int specialize)
 {
     assert(i >= 0 && i < Py_SIZE(co));
+    /* A committed activation owns this target independently of subsequent
+     * in-place handler adaptation. It can never become an image word. */
+    if (_PyIR_IsAwaitYieldTarget(handler)) {
+        return 0;
+    }
 #ifdef Py_GIL_DISABLED
     _PyIRWord old = _Py_atomic_load_uint64_relaxed(&words[i]);
     if (specialize && (_PyIR_HandlerFlags[IR_HANDLER(old)] & _PyIR_H_INSTRUMENTED)) {

@@ -309,6 +309,7 @@ instr_entry(_PyInstr *instr)
 static inline int
 set_opcode(_PyInstr *instr, int opcode)
 {
+    assert(!_PyIR_IsAwaitYieldTarget(opcode));
     _PyInterpreterFrame *frame = current_frame();
     PyCodeObject *code = _PyFrame_GetCode(frame);
     return _PyIR_ReplaceHandler(code, frame->ir_words,

@@ -4,6 +4,7 @@
 #include "pycore_gc.h"            // _Py_RunGC()
 #include "pycore_gc_trace.h"      // _PyGC_TRACE_CAPTURE_THREAD()
 #include "pycore_initconfig.h"    // _PyStatus_OK()
+#include "pycore_interpframe.h"   // _PyFrame_PromoteAnchoredInputs()
 #include "pycore_pyatomic_ft_wrappers.h" // FT_MUTEX_LOCK()
 #include "pycore_pyerrors.h"      // _PyErr_GetRaisedException()
 #include "pycore_pylifecycle.h"   // _PyErr_Print()
@@ -218,6 +219,9 @@ drop_gil_impl(PyThreadState *tstate, struct _gil_runtime_state *gil)
 static void
 drop_gil(PyInterpreterState *interp, PyThreadState *tstate, int final_release)
 {
+    if (tstate != NULL) {
+        _PyFrame_PromoteAnchoredInputs(tstate);
+    }
     struct _ceval_state *ceval = &interp->ceval;
     /* If final_release is true, the caller is indicating that we're releasing
        the GIL for the last time in this thread.  This is particularly

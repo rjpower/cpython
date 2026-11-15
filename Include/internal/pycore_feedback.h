@@ -185,6 +185,7 @@ static_assert(sizeof(_PyFbCall) == sizeof(_PyFbHeader) + 16,
 #define _Py_CALL_BIND_KEYWORD_COUNT_SHIFT 4
 #define _Py_CALL_BIND_KEYWORD_COUNT_MASK (3 << _Py_CALL_BIND_KEYWORD_COUNT_SHIFT)
 #define _Py_CALL_BIND_SELF 64
+#define _Py_CALL_BIND_ANCHORED_SELF_PAIR 128
 
 /* One row per observation.  type_version[i] is the first version of the
  * observation and aux[i] the second: the operand types for BINARY, the

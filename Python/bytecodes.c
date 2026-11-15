@@ -146,8 +146,8 @@ dummy_func(
         }
 
         inst(MATERIALIZE_KWARGS, (--)) {
-            assert(frame->pending_kwargs == IR_NO_DST ||
-                   frame->pending_kwargs == oparg);
+            assert(_PyFrame_EmptyKwargsSlot(frame) == IR_NO_DST ||
+                   _PyFrame_EmptyKwargsSlot(frame) == oparg);
             int err = _PyFrame_MaterializeKwargs(frame);
             ERROR_IF(err < 0);
         }
@@ -1468,6 +1468,7 @@ dummy_func(
             assert(frame->owner != FRAME_OWNED_BY_INTERPRETER);
             PyValue temp = retval;
             DEAD(retval);
+            _PyFrame_RetireAnchoredSelf(tstate, frame);
             SAVE_STACK();
             DTRACE_FUNCTION_RETURN();
             _Py_LeaveRecursiveCallPy(tstate);
@@ -1484,6 +1485,7 @@ dummy_func(
             assert(frame->owner != FRAME_OWNED_BY_INTERPRETER);
             PyValue temp = retval;
             DEAD(retval);
+            _PyFrame_RetireAnchoredSelf(tstate, frame);
             SAVE_STACK();
             DTRACE_FUNCTION_RETURN();
             _Py_LeaveRecursiveCallPy(tstate);
@@ -4084,6 +4086,7 @@ dummy_func(
             assert(_PyType_HasFeature(
                 Py_TYPE(PyValue_AsKnownObjectBorrow(_PyValueGuarded_Load(class_value))),
                 Py_TPFLAGS_METHOD_DESCRIPTOR));
+            IR_TRY_ANCHORED_SELF();
             attr = PyValue_DUP(_PyValueGuarded_Load(class_value));
             self = TAKE(owner);
             IR_CANONICAL_OUTPUTS(attr, self);
@@ -4104,6 +4107,7 @@ dummy_func(
             assert(_PyType_HasFeature(
                 Py_TYPE(PyValue_AsKnownObjectBorrow(_PyValueGuarded_Load(class_value))),
                 Py_TPFLAGS_METHOD_DESCRIPTOR));
+            IR_TRY_ANCHORED_SELF();
             attr = PyValue_DUP(_PyValueGuarded_Load(class_value));
             self = TAKE(owner);
             IR_CANONICAL_OUTPUTS(attr, self);
@@ -4163,6 +4167,7 @@ dummy_func(
             assert(_PyType_HasFeature(
                 Py_TYPE(PyValue_AsKnownObjectBorrow(_PyValueGuarded_Load(class_value))),
                 Py_TPFLAGS_METHOD_DESCRIPTOR));
+            IR_TRY_ANCHORED_SELF();
             attr = PyValue_DUP(_PyValueGuarded_Load(class_value));
             self = TAKE(owner);
             IR_CANONICAL_OUTPUTS(attr, self);

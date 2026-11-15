@@ -62,8 +62,9 @@ struct _PyInterpreterFrame {
      * generator the slot of the value it yielded, where the value sent in
      * goes. */
     uint16_t return_slot;
-    /* Virtual empty **kwargs local, or IR_NO_DST when no binding is pending. */
-    uint16_t pending_kwargs;
+    /* Typed NONE / EMPTY_KWARGS / ANCHORED_SELF state. ANCHORED_SELF makes
+     * base[0] a readable non-owner backed by previous's selected local. */
+    uint16_t binding_aux;
     char owner;
     uint8_t visited:1;
     uint8_t external:1; /* Set when the frame was pushed by something other than the VM */

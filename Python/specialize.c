@@ -2259,6 +2259,25 @@ specialize_method_descriptor(PyMethodDescrObject *descr, PyValue self_or_null,
     return 0;
 }
 
+/* Immutable geometry belongs to nomination, not the method's hit path.
+ * A restored polymorphic row has no binding payload and cannot claim this. */
+static int
+anchored_self_pair(_PyInstr *instr)
+{
+    _PyInterpreterFrame *frame = current_frame();
+    PyCodeObject *code = _PyFrame_GetCode(frame);
+    int index = _PyFrame_InstrOffset(frame, instr);
+    if (index <= 0 || index >= Py_SIZE(code)) {
+        return 0;
+    }
+    _PyIRWord call = _PyCode_WORDS(code)[index];
+    _PyIRWord method = _PyCode_WORDS(code)[index - 1];
+    return IR_HANDLER(call) == CALL && IR_C(call) == 0 &&
+        IR_HANDLER(method) == LOAD_ATTR && (IR_C(method) & 1) &&
+        IR_B(call) == IR_A(method) && IR_B(method) < code->co_nlocalsplus &&
+        IR_A(method) >= code->co_nlocalsplus && IR_A(call) != IR_A(method) + 1;
+}
+
 static int
 specialize_py_call(PyFunctionObject *func, _PyInstr *instr, int nargs,
                    bool bound_method)
@@ -2326,6 +2345,9 @@ specialize_py_call(PyFunctionObject *func, _PyInstr *instr, int nargs,
     if (argcount == nargs + bound_method) {
         opcode =
             bound_method ? CALL_BOUND_METHOD_EXACT_ARGS : CALL_PY_EXACT_ARGS;
+        if (!bound_method && nargs == 1 && anchored_self_pair(instr)) {
+            fb->binding_flags |= _Py_CALL_BIND_ANCHORED_SELF_PAIR;
+        }
     }
     else {
         opcode = bound_method ? CALL_BOUND_METHOD_GENERAL : CALL_PY_GENERAL;

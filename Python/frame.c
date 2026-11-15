@@ -10,6 +10,34 @@
 #include "pycore_transition_roots.h" // _PyTransitionRoots
 #include "pycore_value.h"      // _Py_VISIT_VALUE()
 
+/* Anchored words are readable values, not second owning frame edges. */
+void
+_PyFrame_PromoteAnchoredInputsSlow(PyThreadState *tstate)
+{
+    _PyThreadStateImpl *impl = (_PyThreadStateImpl *)tstate;
+    if (impl->anchored_inputs == 0) {
+        return;
+    }
+    for (_PyInterpreterFrame *frame = tstate->current_frame;
+         frame != NULL && impl->anchored_inputs != 0; frame = frame->previous)
+    {
+        if (!_PyFrame_HasAnchoredSelf(frame)) {
+            continue;
+        }
+        unsigned int slot = frame->binding_aux & IR_FIELD_MAX;
+        _PyInterpreterFrame *parent = frame->previous;
+        assert(parent != NULL && parent->owner == FRAME_OWNED_BY_THREAD);
+        assert(slot < (unsigned int)_PyFrame_GetCode(parent)->co_nlocalsplus);
+        assert(!(_PyFrame_HasAnchoredSelf(parent) && slot == 0));
+        assert(PyValue_Is(frame->base[0], parent->base[slot]));
+        frame->base[0] = PyValue_DUP(frame->base[0]);
+        _PyFrame_ClearBindingAux(frame);
+        impl->anchored_inputs--;
+    }
+    /* No loan is allowed to escape while detached or merely staged. */
+    assert(impl->anchored_inputs == 0);
+}
+
 static int
 find_error_home_view(PyThreadState *owner, _PyInterpreterFrame *frame,
                      _PyIRHomeView *view, _PyIRHomeAuthority *authority)
@@ -216,6 +244,7 @@ _PyFrame_CopyCreatedGenerator(_PyInterpreterFrame *src, _PyInterpreterFrame *des
 void
 _PyFrame_CompleteRedirect(_PyInterpreterFrame *frame)
 {
+    _PyFrame_PromoteAnchoredInputs(_PyThreadState_GET());
     assert(frame->pending_redirect);
     assert(frame->return_slot == IR_NO_DST);
     assert(frame->phase_state == 0);
@@ -241,6 +270,7 @@ _PyFrame_Traverse(_PyInterpreterFrame *frame, visitproc visit, void *arg)
 PyFrameObject *
 _PyFrame_MakeAndSetFrameObject(_PyInterpreterFrame *frame)
 {
+    _PyFrame_PromoteAnchoredInputs(_PyThreadState_GET());
     PyObject *exc = PyErr_GetRaisedException();
     if (_PyFrame_MaterializeKwargs(frame) < 0) {
         Py_XDECREF(exc);
@@ -279,7 +309,7 @@ _PyFrame_MakeAndSetFrameObject(_PyInterpreterFrame *frame)
 int
 _PyFrame_MaterializeKwargs(_PyInterpreterFrame *frame)
 {
-    uint16_t slot = frame->pending_kwargs;
+    uint16_t slot = _PyFrame_EmptyKwargsSlot(frame);
     if (slot == IR_NO_DST) {
         return 0;
     }
@@ -292,7 +322,7 @@ _PyFrame_MaterializeKwargs(_PyInterpreterFrame *frame)
         return -1;
     }
     frame->base[slot] = PyValue_FromObjectSteal(dict);
-    frame->pending_kwargs = IR_NO_DST;
+    _PyFrame_ClearBindingAux(frame);
     return 0;
 }
 
@@ -423,6 +453,7 @@ _PyValue_CheckFrame(_PyInterpreterFrame *frame)
 static inline void
 clear_slots(_PyInterpreterFrame *frame, int n)
 {
+    _PyFrame_PromoteAnchoredInputs(_PyThreadState_GET());
     frame->phase_state = 0;
 #ifdef Py_DEBUG
     _PyValue_CheckFrame(frame);
@@ -451,6 +482,7 @@ static inline int
 try_clear_except_code(_PyInterpreterFrame *frame, int remaining)
 {
     assert(remaining >= 0 && remaining <= _PyFrame_NumSlots(frame));
+    assert(!_PyFrame_HasAnchoredSelf(frame));
     frame->phase_state = 0;
     assert(_PyThreadState_GET()->current_frame != frame);
     assert(frame->owner != FRAME_OWNED_BY_GENERATOR ||

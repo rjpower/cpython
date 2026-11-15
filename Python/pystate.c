@@ -1480,6 +1480,7 @@ init_threadstate(_PyThreadStateImpl *_tstate,
     tstate->gilstate_counter = 1;
 
     // Initialize the embedded base frame - sentinel at the bottom of the frame stack
+    _tstate->anchored_inputs = 0;
     _tstate->base_frame.previous = NULL;
     _tstate->base_frame.f_executable = NULL;
     _tstate->base_frame.f_funcobj = NULL;
@@ -1490,9 +1491,10 @@ init_threadstate(_PyThreadStateImpl *_tstate,
     _tstate->base_frame.instr_ptr = NULL;
     _tstate->base_frame.return_slot = 0;
     _tstate->base_frame.return_pc = NULL;
-    _tstate->base_frame.pending_kwargs = IR_NO_DST;
+    _PyFrame_ClearBindingAux(&_tstate->base_frame);
     _tstate->base_frame.owner = FRAME_OWNED_BY_INTERPRETER;
     _tstate->base_frame.visited = 0;
+    _tstate->base_frame.external = 1;
     _tstate->base_frame.pending_redirect = 0;
 #ifdef Py_DEBUG
     _tstate->base_frame.lltrace = 0;

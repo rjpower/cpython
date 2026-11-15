@@ -24,6 +24,45 @@
 #include "pycore_pystate.h"         // _PyInterpreterState_GET()
 #include "pycore_value.h"
 
+/* Existing public-image admission proves field roles and canonical transports.
+ * This extra certificate rejects every operation that can rebind parameter 0. */
+static int
+anchored_self_eligible(PyCodeObject *code)
+{
+#ifdef Py_GIL_DISABLED
+    return 0;
+#else
+    if (code->co_argcount != 1 || code->co_kwonlyargcount != 0 ||
+        !(code->co_flags & CO_OPTIMIZED) ||
+        (code->co_flags & (CO_VARARGS | CO_VARKEYWORDS | CO_GENERATOR |
+                           CO_COROUTINE | CO_ASYNC_GENERATOR)) ||
+        code->co_nlocalsplus < 1 ||
+        (_PyLocals_GetKind(code->co_localspluskinds, 0) &
+         (CO_FAST_CELL | CO_FAST_FREE)))
+    {
+        return 0;
+    }
+    for (int i = 0; i < Py_SIZE(code); i++) {
+        _PyIRWord word = _PyCode_WORDS(code)[i];
+        const _PyIRFormat *fmt = _PyIR_FormatOf(IR_HANDLER(word));
+        if (!(fmt->flags & _PyIR_VALID)) {
+            return 0;
+        }
+        for (int field = 0; field < 4; field++) {
+            int role = fmt->roles[field];
+            unsigned int home = (unsigned int)(word >> (16 + field * 12)) & IR_FIELD_MAX;
+            if (home == 0 && (role == _PyIR_ROLE_LOCAL_OUT ||
+                             role == _PyIR_ROLE_LOCAL_CLEAR ||
+                             role == _PyIR_ROLE_LOCAL_MOVE ||
+                             role == _PyIR_ROLE_DST)) {
+                return 0;
+            }
+        }
+    }
+    return 1;
+#endif
+}
+
 static_assert(sizeof(_PyCodeExec) % sizeof(_PyIRWord) == 0,
               "words must follow the header aligned");
 static_assert(sizeof(_PyCodeExec) - offsetof(_PyCodeExec, nlocalsplus) ==
@@ -468,6 +507,7 @@ make_exec(PyCodeObject *co)
     }
     _PyIRWord *words = (_PyIRWord *)(exec + 1);
     *exec = (_PyCodeExec){
+        .anchored_self_eligible = anchored_self_eligible(co),
         .words = words,
         .nwords = (uint32_t)nwords,
         .nlocalsplus = (uint32_t)co->co_nlocalsplus,

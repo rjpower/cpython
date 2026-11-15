@@ -1850,6 +1850,9 @@ _PyGC_VisitFrameStack(_PyInterpreterFrame *frame, visitproc visit, void *arg)
     }
     /* Unstopped traversals and other states retain NULL-control reads. */
     do {
+        if (begin == 0 && limit != 0 && _PyFrame_HasAnchoredSelf(frame)) {
+            begin = 1;
+        }
         PyValue *ref = _PyFrame_GetLocalsArray(frame) + begin;
         PyValue *end = _PyFrame_GetLocalsArray(frame) + limit;
         for (; ref < end; ref++) {

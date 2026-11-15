@@ -402,6 +402,41 @@ class TestIRCases(unittest.TestCase):
             with self.assertRaisesRegex(SyntaxError, "cannot use a value record"):
                 generate(source)
 
+    def test_anchored_method_producer_contract(self):
+        source = (Path(__file__).resolve().parents[2] /
+                  "Python" / "bytecodes.c").read_text()
+
+        def generate(text):
+            Path(self.temp_input_filename).write_text(text)
+            with handle_stderr():
+                analysis = analyzer.analyze_files([self.temp_input_filename])
+            out = io.StringIO()
+            ir_generator.generate_ir([self.temp_input_filename], analysis, out, False)
+            return out.getvalue()
+
+        output = generate(source)
+        for name in ("LOAD_ATTR_METHOD_WITH_VALUES", "LOAD_ATTR_METHOD_NO_DICT",
+                     "LOAD_ATTR_METHOD_LAZY_DICT"):
+            body = self.handler(output, name)
+            entry = body.index("call_enter_anchored_self(")
+            acquire = body.index("attr = PyValue_DUP", entry)
+            self.assertLess(body.index("DISPATCH();", entry), acquire)
+            self.assertNotIn("_PyFrame_PromoteAnchoredInputs", body[:acquire])
+        exact = self.handler(output, "CALL_PY_EXACT_ARGS")
+        exact = exact.split("call_transaction_fallback_CALL_PY_EXACT_ARGS:;")[0]
+        self.assertNotIn("_PyFrame_PromoteAnchoredInputs", exact)
+        general = self.handler(output, "CALL_PY_GENERAL")
+        self.assertLess(general.index("_PyFrame_PromoteAnchoredInputs(tstate)"),
+                        general.index("call_bind_known_python("))
+
+        marker = "IR_TRY_ANCHORED_SELF();"
+        for replacement in (marker + marker,
+                            "if (oparg) { " + marker + " }",
+                            "spam_call(); " + marker):
+            with self.subTest(replacement=replacement):
+                with self.assertRaisesRegex(SyntaxError, "anchored|ANCHORED|canonical"):
+                    generate(source.replace(marker, replacement, 1))
+
     def test_guarded_python_call_contract(self):
         source = (Path(__file__).resolve().parents[2] /
                   "Python" / "bytecodes.c").read_text()

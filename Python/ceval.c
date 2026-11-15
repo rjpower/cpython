@@ -1379,6 +1379,7 @@ finish_value_bridges_ex(PyThreadState *tstate, _PyInterpreterFrame *frame,
                        _PyInstr *next, _PyValueTemps *temps,
                        PyValue *owners, int count, PyValue failed_result)
 {
+    _PyFrame_PromoteAnchoredInputs(tstate);
     if (frame->owner == FRAME_OWNED_BY_INTERPRETER) {
         for (int i = 0; i < count; i++) {
             PyValue_XCLOSE(owners[i]);
@@ -1405,6 +1406,7 @@ static int
 value_operation_finish(PyThreadState *tstate, _PyInterpreterFrame *frame,
                        _PyInstr *current, _PyValueTemps *temps)
 {
+    _PyFrame_PromoteAnchoredInputs(tstate);
     /* The operation can run Python even when it created no private boxes:
      * check the frame even when the owner record is empty. */
     _PyValueTemps_Close(temps);
@@ -1900,6 +1902,9 @@ static _PyCallResult call_transaction_run_keywords(
     PyThreadState *, _PyInterpreterFrame *, int, int, int, int);
 static _PyCallResult call_transaction_run_ex(
     PyThreadState *, _PyInterpreterFrame *, int, int, int);
+static inline _PyInterpreterFrame *call_enter_anchored_self(
+    PyThreadState *, _PyInterpreterFrame *, _PyIRWord, _PyInstr *,
+    PyValueBorrow, PyValueBorrow);
 
 /* Publish result, the operation's value (to its slot if that is a
  * temporary), then close the operands first and second, then the boxes, and
@@ -2245,6 +2250,7 @@ _PyEval_ProcessError(PyThreadState *tstate, _PyInterpreterFrame *frame,
                      _PyInstr *origin, uint32_t entry,
                      _PyValueTemps *value_temps)
 {
+    _PyFrame_PromoteAnchoredInputs(tstate);
     unsigned int ingress = (entry >> 8) & 15;
     unsigned int checkpoint = entry & 255;
     if ((entry & ~UINT32_C(4095)) || ingress > _PyIR_ERROR_INGRESS_SOURCE ||
@@ -2533,6 +2539,8 @@ Py_NO_INLINE PyValue _Py_HOT_FUNCTION DONT_SLP_VECTORIZE
 _PyEval_EvalFrameLoop(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwflag)
 {
     _Py_EnsureTstateNotNULL(tstate);
+    _PyFrame_PromoteAnchoredInputs(tstate);
+    frame->external = 1;
     check_invalid_reentrancy();
     CALL_STAT_INC(pyeval_calls);
 
@@ -2591,10 +2599,11 @@ _PyEval_EvalFrameLoop(PyThreadState *tstate, _PyInterpreterFrame *frame, int thr
     entry->frame.ir_feedback = NULL;
     entry->frame.owner = FRAME_OWNED_BY_INTERPRETER;
     entry->frame.visited = 0;
+    entry->frame.external = 1;
     /* What the frame returns or yields lands in entry->stack[0] */
     entry->frame.return_slot = 1;
     entry->frame.return_pc = (_PyInstr *)_Py_INTERPRETER_TRAMPOLINE_INSTRUCTIONS;
-    entry->frame.pending_kwargs = IR_NO_DST;
+    _PyFrame_ClearBindingAux(&entry->frame);
     entry->frame.pending_redirect = 0;
     entry->frame.phase_state = 0;
 #ifdef Py_DEBUG
@@ -2710,6 +2719,7 @@ _PyEval_EvalFrameValue(PyThreadState *tstate, _PyInterpreterFrame *frame,
 PyObject *
 _PyEval_EvalFrameDefault(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwflag)
 {
+    _PyFrame_PromoteAnchoredInputs(tstate);
     PyValue result = eval_frame_default_value(tstate, frame, throwflag);
     if (PyValue_IsNull(result)) {
         return NULL;
@@ -3276,6 +3286,7 @@ clear_thread_frame_slow(PyThreadState *tstate, _PyInterpreterFrame *frame,
                         int stage, PyValue result, uint8_t reason,
                         int initial_extent)
 {
+    _PyFrame_PromoteAnchoredInputs(tstate);
 #ifndef NDEBUG
     _PyStackChunk *chunk = tstate->datastack_chunk;
     PyObject **top = tstate->datastack_top;
@@ -3518,6 +3529,7 @@ static PyValue
 frame_clear_and_pop(PyThreadState *tstate, _PyInterpreterFrame *frame,
                     PyValue result, uint8_t reason)
 {
+    _PyFrame_RetireAnchoredSelf(tstate, frame);
     // By this point, tstate->current_frame is already set to the parent frame.
     _PyThreadState_UpdateLastProfiledFrame(tstate, frame, tstate->current_frame);
     if (frame->owner == FRAME_OWNED_BY_THREAD) {
@@ -3539,6 +3551,7 @@ _PyEval_FrameClearAndPopGeneralWithResult(PyThreadState *tstate,
                                          _PyInterpreterFrame *frame,
                                          PyValue result)
 {
+    _PyFrame_RetireAnchoredSelf(tstate, frame);
     assert(!PyValue_IsNull(result));
     if (frame->owner != FRAME_OWNED_BY_THREAD) {
         return frame_clear_and_pop(tstate, frame, result,
@@ -3905,6 +3918,71 @@ _PyEval_CreateInitFrame(PyThreadState *tstate, _PyInterpreterFrame *caller,
     caller->return_pc = next;
     tstate->py_recursion_remaining--;
     return child;
+}
+
+/* The checked method producer has not acquired its self snapshot. A hit
+ * completes exact entry atomically; a miss has made no observable change. */
+static inline _PyInterpreterFrame *
+call_enter_anchored_self(PyThreadState *tstate, _PyInterpreterFrame *parent,
+                         _PyIRWord method, _PyInstr *call_site, PyValueBorrow receiver,
+                         PyValueBorrow callable)
+{
+#ifdef Py_GIL_DISABLED
+    return NULL;
+#else
+    if (call_site == parent->ir_words + Py_SIZE(_PyFrame_GetCode(parent))) {
+        return NULL;
+    }
+    _PyIRWord call = FT_ATOMIC_LOAD_UINT64_RELAXED(*call_site);
+    if (IR_HANDLER(call) != CALL_PY_EXACT_ARGS || IR_C(call) != 0) {
+        return NULL;
+    }
+    _PyFbCall *feedback = (_PyFbCall *)(parent->ir_feedback +
+                                       (IR_D(call) << IR_FB_UNIT_SHIFT));
+    if (!(feedback->binding_flags & _Py_CALL_BIND_ANCHORED_SELF_PAIR)) {
+        return NULL;
+    }
+    _PyThreadStateImpl *impl = (_PyThreadStateImpl *)tstate;
+    if (parent->owner != FRAME_OWNED_BY_THREAD || parent->external ||
+        parent->frame_obj != NULL || parent->pending_redirect ||
+        (IR_B(method) == 0 && _PyFrame_HasAnchoredSelf(parent)) ||
+        impl->anchored_inputs == SIZE_MAX || IS_PEP523_HOOKED(tstate) ||
+        tstate->c_tracefunc != NULL || tstate->c_profilefunc != NULL || tstate->tracing ||
+        tstate->py_recursion_remaining <= 1 ||
+        !PyValue_IsObject(receiver) || !PyValue_IsObject(callable) ||
+        !PyFunction_Check(PyValue_AsKnownObjectBorrow(callable)))
+    {
+        return NULL;
+    }
+    PyCodeObject *parent_code = _PyFrame_GetCode(parent);
+    PyFunctionObject *func = (PyFunctionObject *)PyValue_AsKnownObjectBorrow(callable);
+    PyCodeObject *code = (PyCodeObject *)func->func_code;
+    _PyCodeExec *exec = code->_co_exec;
+    if (parent_code->_co_monitoring != NULL || code->_co_monitoring != NULL ||
+        func->vectorcall != _PyFunction_Vectorcall ||
+        func->func_version < FUNC_VERSION_FIRST_VALID ||
+        func->func_version != feedback->func_version ||
+        exec == NULL || !exec->anchored_self_eligible ||
+        !_PyThreadState_HasStackSpace(tstate, code->co_framesize))
+    {
+        return NULL;
+    }
+    PyValue *base = parent->base + IR_A(method) + 1;
+    assert(PyValue_IsNull(parent->base[IR_A(method)]));
+    assert(PyValue_IsNull(*base));
+    PyValue function = PyValue_DUP(callable);
+    _PyInterpreterFrame *child = _PyFrame_ReserveForCall(tstate, code, base, 1, parent);
+    _PyFrame_Initialize(tstate, child, function, NULL, code, base, parent);
+    child->base[0] = (PyValue){receiver.bits};
+    _PyFrame_SetAnchoredSelf(child, (uint16_t)IR_B(method));
+    parent->instr_ptr = call_site;
+    parent->phase_state = 0;
+    parent->return_slot = (uint16_t)IR_A(call);
+    parent->return_pc = call_site + 1;
+    tstate->current_frame = child;
+    impl->anchored_inputs++;
+    return child;
+#endif
 }
 
 /* The caller owns its whole window until the final non-reentrant commit. */
@@ -4401,7 +4479,7 @@ call_bind_known_python(PyThreadState *tstate, _PyInterpreterFrame *frame,
             }
             if (binding->binding.positional.kwargs_slot != IR_NO_DST) {
                 if (binding->binding_flags & _Py_CALL_BIND_VIRTUAL_KWARGS) {
-                    child->pending_kwargs = binding->binding.positional.kwargs_slot;
+                    _PyFrame_SetEmptyKwargs(child, binding->binding.positional.kwargs_slot);
                 }
                 else {
                     child->base[binding->binding.positional.kwargs_slot] = PyValue_FromObjectSteal(kwargs);

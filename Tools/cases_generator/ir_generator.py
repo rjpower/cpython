@@ -1626,6 +1626,9 @@ def compute_format(group: str, members: list[Instruction]) -> IRFormat:
             roles = roles[:k] + [role] + roles[k + 1:]
     for m, m_dst in zip(members, new_outputs):
         if (not window and not metadata_inputs and m_dst is not None and m.properties.switches_frame
+                and not any(isinstance(p, Uop) and any(
+                    t.text == "IR_TRY_ANCHORED_SELF" for t in p.body.tokens())
+                    for p in m.parts)
                 and not m.properties.returns):
             # Outputs that follow the switch belong to another frame
             raise analysis_error(
@@ -3402,6 +3405,7 @@ class IREmitter(Emitter):
         self._replacers["IR_RETURN_TO_CALLER"] = self.return_to_caller
         self._replacers["IR_ENTER_GENERATOR"] = self.enter_generator
         self._replacers["IR_TRY_DICT_FIRST_PROBE"] = self.try_dict_first_probe
+        self._replacers["IR_TRY_ANCHORED_SELF"] = self.try_anchored_self
         self._replacers["IR_RETIRE_PUBLISHED"] = self.retire_published
         self._replacers["IR_RETIRE_PUBLISHED_RESULT"] = self.retire_published
         self._replacers["IR_RETIRE_PUBLISHED_PAIR"] = self.retire_published
@@ -3639,6 +3643,7 @@ class IREmitter(Emitter):
         storage.flush(self.out)
         self.publish_phase("_PyIR_PHASE_BINARY_PROVIDER")
         self.ownership_event("PHASE", src=5)
+        self.emit("_PyFrame_PromoteAnchoredInputs(tstate);\n")
         self.emit("PyValue ir_binary_result = oparg == NB_SUBSCR\n")
         self.emit("    ? value_subscript(ir_binary_left, ir_binary_right)\n")
         self.emit("    : _PyValue_BinaryOps[oparg](PyValue_Borrow(ir_binary_left),\n")
@@ -4175,6 +4180,26 @@ class IREmitter(Emitter):
         self.emit("}\n")
         return True
 
+    def try_anchored_self(self, tkn, tkn_iter, uop, storage, inst):
+        self.macro_args(tkn, tkn_iter, 0)
+        self.out.start_line()
+        self.emit("{\n")
+        self.emit("_PyInterpreterFrame *ir_anchored_child = call_enter_anchored_self(\n")
+        self.emit("tstate, frame, ir_word, next_instr, owner, _PyValueGuarded_Load(class_value));\n")
+        self.emit("if (ir_anchored_child != NULL) {\n")
+        self.emit("CALL_STAT_INC(inlined_py_calls);\n")
+        self.emit("frame = ir_anchored_child;\n")
+        self.emit("slots = _PyFrame_Slots(frame);\n")
+        self.emit("tstate->py_recursion_remaining--;\n")
+        self.emit("next_instr = frame->instr_ptr;\n")
+        self.emit("IR_SKIP_RESUME();\n")
+        self.emit("DTRACE_FUNCTION_ENTRY();\n")
+        self.emit("LLTRACE_RESUME_FRAME();\n")
+        self.emit("DISPATCH();\n")
+        self.emit("}\n")
+        self.emit("}\n")
+        return True
+
     def call_reload(self, inst):
         self.reader_reload()
         self.emit("window = slots + call_base;\n")
@@ -4229,6 +4254,7 @@ class IREmitter(Emitter):
 
     def call_completion(self, run_override=None):
         self.call_normal_drained = True
+        self.emit("_PyFrame_PromoteAnchoredInputs(tstate);\n")
         if self.has_record:
             self.emit("assert(value_temps->count == 0);\n")
         # One out-of-line call, which keeps the transaction record in its own
@@ -4985,7 +5011,8 @@ class IREmitter(Emitter):
         if not any(token.text in {"IR_GUARD_SHAPE_READ", "IR_DUP_SHAPE_READ"}
                    for token in stmt.contents):
             storage.stack.shape_read_binding = None
-        leaf_marker = any(t.text == "IR_TRY_DICT_FIRST_PROBE" for t in stmt.contents)
+        leaf_marker = any(t.text in {"IR_TRY_DICT_FIRST_PROBE", "IR_TRY_ANCHORED_SELF"}
+                          for t in stmt.contents)
         transaction_marker = any(t.text in IR_MARKER_EFFECTS
                                  for t in stmt.contents)
         if inst is not None and uses_call_transaction(inst):
@@ -5039,6 +5066,29 @@ class IREmitter(Emitter):
                 f"'{self.pending_owner.text}' must own a count; use TAKE()",
                 escape.call)
         self.before_statement(stmt, storage, inst)
+        if escape is not None and not any(t.text in {
+                "_PyEval_FrameClearAndPop", "_PyEval_FrameClearAndPopWithResult",
+                "_PyEval_FrameClearAndPopGeneralWithResult",
+                "IR_TRY_DICT_FIRST_PROBE", "IR_RETIRE_PUBLISHED",
+                "IR_RETIRE_PUBLISHED_RESULT", "IR_RETIRE_PUBLISHED_PAIR",
+                "IR_COMPLETE_ATTR_READER", "IR_COMPLETE_VALUE_READER",
+                "IR_FINISH_VALUE_OPERATION", "IR_ABORT_VALUE_READER",
+                "IR_RETURN_TO_CALLER", "IR_PROCESS_ERROR",
+                "IR_INVOKE_CALL", "IR_INVOKE_GUARDED_PYTHON_CALL",
+                "IR_BINARY_READER"} for t in stmt.contents):
+            # Terminal cleanup retires its loan before unlinking, and its
+            # actual reentrant continuation promotes the remaining chain.
+            if escape.kills is not None:
+                # A folded local's release owns nothing. A real input's
+                # nonfinal close cannot invalidate any caller anchor.
+                var = find_local(escape.kills.text, storage)
+                field = var.ir_inplace if var is not None else None
+                owned = f"!IR_IS_LOCAL({field}) && " if field is not None else ""
+                self.emit(f"if ({owned}_PyValue_MayDealloc({escape.kills.text})) {{\n")
+                self.emit("_PyFrame_PromoteAnchoredInputs(tstate);\n")
+                self.emit("}\n")
+            else:
+                self.emit("_PyFrame_PromoteAnchoredInputs(tstate);\n")
         if escape is not None:
             self.check_unsequenced_views(stmt, escape.call, storage)
         if transaction_marker:
@@ -5908,6 +5958,38 @@ def validate_dict_first_probe(inst: Instruction, fmt: IRFormat) -> None:
                              "dictionary reader prefix and scalar format", inst.where)
 
 
+def validate_anchored_self(inst: Instruction, fmt: IRFormat) -> None:
+    parts = [p for p in inst.parts if isinstance(p, Uop)]
+    markers = [(p, t) for p in parts for t in p.body.tokens()
+               if t.text == "IR_TRY_ANCHORED_SELF"]
+    if not markers:
+        return
+    expected = {
+        "LOAD_ATTR_METHOD_WITH_VALUES": ["_GUARD_TYPE_VERSION",
+            "_CHECK_MANAGED_OBJECT_HAS_VALUES", "_LOAD_ATTR_METHOD_WITH_VALUES"],
+        "LOAD_ATTR_METHOD_NO_DICT": ["_GUARD_TYPE_VERSION", "_LOAD_ATTR_METHOD_NO_DICT"],
+        "LOAD_ATTR_METHOD_LAZY_DICT": ["_GUARD_TYPE_VERSION",
+            "_CHECK_ATTR_METHOD_LAZY_DICT", "_LOAD_ATTR_METHOD_LAZY_DICT"],
+    }
+    producer = parts[-1]
+    texts = [" ".join(t.text for t in stmt.tokens()) for stmt in producer.body.body]
+    marker = "IR_TRY_ANCHORED_SELF ( ) ;"
+    inputs, outputs = external_io(inst)
+    if (len(markers) != 1 or inst.name not in expected
+            or [p.name for p in parts] != expected[inst.name]
+            or markers[0][0] is not producer or inst.parts[-1] is not producer
+            or texts.count(marker) != 1
+            or texts[texts.index(marker) + 1:] != [
+                "attr = PyValue_DUP ( _PyValueGuarded_Load ( class_value ) ) ;",
+                "self = TAKE ( owner ) ;", "IR_CANONICAL_OUTPUTS ( attr , self ) ;"]
+            or any(p.properties.escapes or p.properties.eval_breaker for p in parts)
+            or len(inputs) != 1 or inputs[0].name != "owner"
+            or [item.item.name for item in outputs] != ["attr", "self"]
+            or fmt.window or fmt.n_inputs != 1 or fmt.borrow_mask != 1
+            or fmt.input_field(0) != "B" or fmt.field_of(ROLE_DST) != "A"):
+        raise analysis_error("IR_TRY_ANCHORED_SELF requires the checked local method producer", inst.where)
+
+
 def validate_guarded_python_call(inst: Instruction, fmt: IRFormat) -> None:
     parts = [p for p in inst.parts if isinstance(p, Uop)]
     markers = [(p, t) for p in parts for t in p.body.tokens()
@@ -6529,6 +6611,7 @@ def generate_handler(name: str, inst: Instruction, fmt: IRFormat,
                     any(text in ELEMENT_NATIVE_SYMBOLS or text.startswith("#") for text in body)):
                 raise analysis_error("element lowering requires unshadowed native operations", inst.where)
     validate_dict_first_probe(inst, fmt)
+    validate_anchored_self(inst, fmt)
     validate_guarded_python_call(inst, fmt)
     emitter.result_publication = result_publication_contract(inst, fmt)
     saved = emitter.out
@@ -6606,6 +6689,7 @@ def canonical_output_sources(inst: Instruction, fmt: IRFormat) -> frozenset[str]
         reject("require unchanged canonical register inputs")
     readonly_calls = {
         "assert", "STAT_INC", "EXIT_IF", "Py_TYPE", "PyValue_AsKnownObjectBorrow",
+        "IR_TRY_ANCHORED_SELF",
         "PyValue_IsObject", "_PyValueGuarded_Load", "_PyType_HasFeature",
         "_PyObject_InlineValues", "FT_ATOMIC_LOAD_UINT_RELAXED",
         "FT_ATOMIC_LOAD_UINT8", "FT_ATOMIC_LOAD_PTR_ACQUIRE",
@@ -6686,6 +6770,10 @@ def canonical_output_sources(inst: Instruction, fmt: IRFormat) -> frozenset[str]
         if id(stmt) in assignments:
             continue
         text = _statement_text(stmt)
+        if text == ["IR_TRY_ANCHORED_SELF", "(", ")", ";"]:
+            # validate_anchored_self checks the complete guard/producer chain.
+            # Its hit dispatches; its miss has not changed any source or output.
+            continue
         if (text[:2] not in (["assert", "("], ["STAT_INC", "("])
                 or any(name in text for name in (*names, *input_names))
                 or any(t.kind in ASSIGNMENTS for t in stmt.contents)):
@@ -7683,6 +7771,9 @@ def boxing_handlers(analysis: Analysis, formats: dict[str, IRFormat],
             normal_storage[name] = (emitter.error_checkpoint_sites.get(0)
                 if emitted_error_routes(emitter, formats[name], boxes) else None)
         if boxes:
+            if any(isinstance(p, Uop) and any(t.text == "IR_TRY_ANCHORED_SELF"
+                    for t in p.body.tokens()) for p in inst.parts):
+                raise analysis_error("IR_TRY_ANCHORED_SELF cannot use a value record", inst.where)
             if any(isinstance(p, Uop) and any(
                     t.text == "IR_TRY_DICT_FIRST_PROBE" for t in p.body.tokens())
                    for p in inst.parts):

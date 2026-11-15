@@ -211,6 +211,7 @@ lltrace_instruction(_PyInterpreterFrame *frame,
                     _PyIRWord *next_instr,
                     int opcode)
 {
+    _PyFrame_PromoteAnchoredInputs(_PyThreadState_GET());
     _PyIRWord word = *next_instr;
     uint32_t a = IR_A(word), b = IR_B(word), c = IR_C(word), d = IR_D(word);
     const char *name = opcode < IR_FIRST_ONLY_HANDLER
@@ -297,6 +298,7 @@ maybe_lltrace_resume_frame(_PyInterpreterFrame *frame, PyObject *globals)
         }
     }
     if (lltrace >= 5) {
+        _PyFrame_PromoteAnchoredInputs(_PyThreadState_GET());
         lltrace_resume_frame(frame);
     }
     return lltrace;

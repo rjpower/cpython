@@ -3342,12 +3342,13 @@ clear_gen_frame(PyThreadState *tstate, _PyInterpreterFrame *frame,
 {
     assert(frame->owner == FRAME_OWNED_BY_GENERATOR);
     PyGenObject *gen = _PyGen_GetGeneratorFromFrame(frame);
-    _PyGen_MaterializeDelegation(gen, tstate);
+    _PyGenDelegation *record = _PyGen_PrepareDelegationReturn(gen, tstate, reason);
     FT_ATOMIC_STORE_INT8_RELEASE(gen->gi_frame_state, FRAME_CLEARED);
     assert(tstate->exc_info == &gen->gi_exc_state);
     tstate->exc_info = gen->gi_exc_state.previous_item;
     gen->gi_exc_state.previous_item = NULL;
     frame->previous = NULL;
+    _PyGen_CommitDelegationReturn(record, gen);
     assert(frame->frame_obj == NULL || frame->frame_obj->f_frame == frame);
     result = _PyFrame_ClearGenerator(gen, result, reason);
     // No escaping call may follow this store before evaluator return.

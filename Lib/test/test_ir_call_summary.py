@@ -1,6 +1,7 @@
 """Complete small Python calls retain ordinary values and callback control."""
 
 import sys
+import struct
 import types
 import unittest
 
@@ -23,6 +24,35 @@ def summary_handlers(function):
 
 @unittest.skipIf(support.Py_GIL_DISABLED, "summary admission requires the GIL")
 class CallSummaryTests(unittest.TestCase):
+    def test_public_scratch_and_virtual_hole_recipients(self):
+        def identity(value): return value
+        def call(function, value): return function(value)
+        for recipient in ("fresh", "self_hole"):
+            with self.subTest(recipient=recipient):
+                code = call.__code__
+                rows = _testinternalcapi.get_ir(code)
+                call_site = next(i for i, row in enumerate(rows) if row[0] == "CALL_NO_SELF")
+                return_site = next(i for i, row in enumerate(rows)
+                                   if row[0] in ("RETURN_VALUE", "RETURN_VALUE_EMPTY"))
+                self.assertEqual(rows[return_site][1], rows[call_site][1])
+                destination = (code.co_nlocals + code.co_stacksize
+                               if recipient == "fresh" else rows[call_site][2] + 1)
+                self.assertNotEqual(destination, rows[call_site][2])
+                words = list(struct.unpack(f"<{len(code.co_code) // 8}Q", code.co_code))
+                for site in (call_site, return_site):
+                    words[site] = (words[site] & ~(0xfff << 16)) | (destination << 16)
+                changed = code.replace(
+                    co_code=struct.pack(f"<{len(words)}Q", *words),
+                    co_stacksize=code.co_stacksize + 1,
+                    co_linetable=b"", co_exceptiontable=b"")
+                invoke = types.FunctionType(changed, globals())
+                target = fresh(identity)
+                value = object()
+                for _ in range(ROUNDS * 3):
+                    self.assertIs(invoke(target, value), value)
+                self.assertTrue(summary_handlers(invoke))
+                self.assertIs(invoke(target, value), value)
+
     def test_scalar_arities_and_present_self(self):
         def zero(): return "summary constant"
         def one(a): return a

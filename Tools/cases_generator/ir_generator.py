@@ -459,6 +459,7 @@ RELEASES = {
     # The value and attribute transactions release the inputs they retire
     "IR_RETIRE_PUBLISHED", "IR_RETIRE_PUBLISHED_RESULT",
     "IR_RETIRE_PUBLISHED_PAIR",
+    "IR_RETIRE_NATIVE_INPUTS",
     "IR_FINISH_VALUE_OPERATION", "IR_ABORT_VALUE_READER",
     "IR_TRY_DICT_FIRST_PROBE",
     "IR_COMPLETE_VALUE_READER", "IR_COMPLETE_ATTR_READER",
@@ -4451,7 +4452,7 @@ class IREmitter(Emitter):
         self.emit("{\n")
         # Keep the selected B0 result root for every recipient, including
         # local/discard error and periodic paths. The old callable is separate.
-        self.emit("PyValue ir_native_callable = _PyFrame_TakeHome(frame, &window[0]);\n")
+        self.emit("PyValue ir_native_callable = window[0];\n")
         self.emit(f"IR_PUBLISH_TEMP(window[0], {result.name});\n")
         for role in source.plan.retirement:
             if role == source.plan.input_roles[0]:
@@ -4469,8 +4470,8 @@ class IREmitter(Emitter):
         storage.clear_inputs("after native Invoke retirement")
         result.memory_offset = stack.logical_sp
         result.owns_value = False
-        # The checked takes, not an assertion about the stack effect, supply
-        # this drain receipt. Full parent reservation survives every close.
+        # The checked replacement and takes supply the drain receipt, not
+        # an assertion about the stack effect. Reservation survives every close.
         stack.window_taken = True
         stack.home_node = None
         self.native_invoke_current = None

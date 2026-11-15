@@ -113,7 +113,8 @@ class RetainedDelegationTests(unittest.TestCase):
         # Its displaced owner must close before this native entry selects
         # the evaluator hook installed by that owner's finalizer.
         words[index] = (words[index][0], 0, *words[index][2:])
-        make_root.__code__ = code.replace(co_code=encoded(words))
+        make_root.__code__ = code.replace(
+            co_code=encoded(words), co_exceptiontable=code.co_exceptiontable)
         root = make_root(Payload())
         try:
             self.assertEqual(next(root), "leaf")

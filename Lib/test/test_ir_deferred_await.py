@@ -162,6 +162,24 @@ class DeferredAwaitTests(unittest.TestCase):
                     self.assertNotIn(ACTIVE, selected)
                     self.assertEqual(check_gc(), [])
 
+    def test_send_specialization_keeps_the_existing_private_head(self):
+        ns = functions("async def leaf(payload):\n    return payload\n"
+                       "async def parent(payload):\n    return await leaf(payload)\n")
+        parent = ns["parent"]
+        _testinternalcapi.get_feedback(parent.__code__, 0)
+        self.assertIn("CALL_AWAIT_PENDING", handlers(parent))
+        marker = object()
+        for _ in range(ROUNDS):
+            self.assertIs(finish(parent(marker)), marker)
+            selected = handlers(parent)
+            if ACTIVE in selected and "SEND_GEN" in selected:
+                break
+        else:
+            self.fail("CALL and SEND specialization lost their shared certificate")
+        self.assertIs(finish(parent(marker)), marker)
+        self.assertIn(ACTIVE, handlers(parent))
+        self.assertIn("SEND_GEN", handlers(parent))
+
     def test_recursive_completion_exception_context_and_traceback(self):
         ns = functions("async def leaf(n, payload):\n"
                        "    if n:\n        return await leaf(n - 1, payload)\n"

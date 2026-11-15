@@ -46,6 +46,7 @@ from ir_generator import (
     num_handlers,
     uses_feedback,
     await_protocol_handlers,
+    await_continuation_handlers,
     private_await_entry_source,
     execution_variants,
 )
@@ -193,7 +194,7 @@ def format_initializer(fmt: IRFormat, shadow: str,
 
 
 def emit_await_selectors(analysis: Analysis, formats: dict[str, IRFormat],
-                         out: CWriter) -> None:
+                         contracts: dict[str, HandlerContract], out: CWriter) -> None:
     insts = handler_instructions(analysis)
     variants = execution_variants(analysis)
     await_active = [name for name, variant in variants.items()
@@ -229,6 +230,18 @@ def emit_await_selectors(analysis: Analysis, formats: dict[str, IRFormat],
     else:
         out.emit("(void)previous;\n")
     out.emit("return _PyIR_AwaitOrdinary(handler);\n")
+    out.emit("}\n\n")
+    continuations = await_continuation_handlers(analysis, formats, contracts)
+    out.emit("/* Both sides must preserve the checked SEND continuation. */\n")
+    out.emit("static inline int _PyIR_AwaitContinuationRewrite(int previous, int handler) {\n")
+    for argument, result in (("previous", "break"), ("handler", "return 1")):
+        out.emit(f"switch ({argument}) {{\n")
+        for name in continuations:
+            out.emit(f"case {name}:\n")
+        if continuations:
+            out.emit(f"{result};\n")
+        out.emit("default: return 0;\n")
+        out.emit("}\n")
     out.emit("}\n\n")
 
 
@@ -358,7 +371,7 @@ def generate_ir_metadata(
         out.emit("}\n")
         out.emit("}\n\n")
 
-        emit_await_selectors(analysis, formats, out)
+        emit_await_selectors(analysis, formats, contracts, out)
 
         layouts = sorted({(fmt.group, fmt.fb_layout) for fmt in formats.values()
                           if fmt.fb_layout is not None})

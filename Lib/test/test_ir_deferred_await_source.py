@@ -1,6 +1,7 @@
 """Source receipts for stable private-await continuation boundaries."""
 
 import io
+from dataclasses import replace
 from pathlib import Path
 import unittest
 from unittest import mock
@@ -199,7 +200,9 @@ class DeferredAwaitSourceTests(unittest.TestCase):
         writer = cold.split("_PyIR_ReplaceHandler(", 1)[1]
         writer = writer.split("static _PyCodeExec", 1)[0]
         self.assertIn("i - 3", writer)
-        self.assertIn("!(specialize && head == i)", writer)
+        self.assertIn("!(specialize && (head == i ||", writer)
+        self.assertIn("i == head + 3 &&", writer)
+        self.assertIn("_PyIR_AwaitContinuationRewrite(previous, handler)", writer)
         self.assertLess(writer.index("_PyIR_AwaitOrdinary(current)"),
                         writer.index("_PyIR_SetHandler(&words[i], handler)"))
         for filename in ("Python/specialize.c", "Python/instrumentation.c"):
@@ -212,6 +215,46 @@ class DeferredAwaitSourceTests(unittest.TestCase):
         self.assertLess(nomination.index("_PyIR_AwaitPrefixWidth"),
                         nomination.index("_PyEval_CanDeferAwait"))
         self.assertIn("specialize(instr, CALL_AWAIT_EXACT_ARGS)", nomination)
+
+    def test_send_refinement_requires_complete_source_and_actual_contracts(self):
+        gen = self.gen
+        formats = gen.compute_formats(self.analysis)
+        contracts = gen.handler_contracts(self.analysis, formats)
+        expected = ("SEND", "SEND_ASYNC_GEN", "SEND_GEN", "SEND_VIRTUAL")
+        self.assertEqual(gen.await_continuation_handlers(
+            self.analysis, formats, contracts), expected)
+        self.assertNotEqual(contracts["SEND"].writes, contracts["SEND_GEN"].writes)
+        for field, value in (("imm", "_PyIR_LOC_CD"),
+                             ("fb", "_PyIR_LOC_B"),
+                             ("dst_offset", 1), ("forward", False),
+                             ("fb_layout", "_PyFbCall")):
+            with self.subTest(field=field):
+                changed = {**formats, "SEND_GEN": replace(formats["SEND_GEN"],
+                                                         **{field: value})}
+                self.assertEqual(gen.await_continuation_handlers(
+                    self.analysis, changed, contracts), ())
+        for field, value in (("ownership_events", ()), ("abrupt_operands", False),
+                             ("error_routes", ()), ("output_kind", "_PyIR_OUTPUT_WINDOW")):
+            with self.subTest(field=field):
+                changed = {**contracts, "SEND_GEN": replace(contracts["SEND_GEN"],
+                                                           **{field: value})}
+                self.assertEqual(gen.await_continuation_handlers(
+                    self.analysis, formats, changed), ())
+        inst = self.analysis.instructions["SEND_GEN"]
+        producer = gen.send_source_contract(inst, formats["SEND_GEN"])[-1]
+        with mock.patch.object(producer.body, "body", producer.body.body[:-1]):
+            self.assertEqual(gen.await_continuation_handlers(
+                self.analysis, formats, contracts), ())
+        output = io.StringIO()
+        self.metadata.emit_await_selectors(self.analysis, formats, contracts,
+                                          self.writer(output, 0, False))
+        predicate = output.getvalue().split("_PyIR_AwaitContinuationRewrite", 1)[1]
+        for name in expected:
+            self.assertEqual(predicate.count(f"case {name}:"), 2)
+        self.assertIn("switch (previous)", predicate)
+        self.assertIn("switch (handler)", predicate)
+        self.assertEqual(predicate.count("default: return 0"), 2)
+        self.assertNotIn("YIELD_DELEGATED", predicate)
 
     def test_full_metadata_preserves_opaque_private_control_output(self):
         gen = self.gen
@@ -265,7 +308,8 @@ class DeferredAwaitSourceTests(unittest.TestCase):
         formats = gen.compute_formats(self.analysis)
         output = io.StringIO()
         writer = self.writer(output, 0, False)
-        self.metadata.emit_await_selectors(self.analysis, formats, writer)
+        contracts = gen.handler_contracts(self.analysis, formats)
+        self.metadata.emit_await_selectors(self.analysis, formats, contracts, writer)
         self.assertEqual(writer.indents, [0])
         body = output.getvalue()
         self.assertIn("return CALL_AWAIT_PENDING;", body)

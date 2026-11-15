@@ -20093,9 +20093,8 @@
             int oparg = (int)IR_B(ir_word);
             (void)oparg;
             PyValue value;
-            assert(oparg < NUM_COMMON_CONSTANTS);
-            value = PyValue_DUP(tstate->interp->common_consts[oparg]);
-            IR_STORE_DST(IR_A(ir_word), value);
+            value = _PyInterpreter_CommonConstant(tstate->interp, oparg);
+            IR_STORE_CANONICAL_DST(IR_A(ir_word), value);
             if (!PyValue_IsNull(ir_displaced)) {
                 frame->phase_state = 0;
                 if (finish_displaced_local(tstate, frame, next_instr, NULL, ir_displaced) < 0) {

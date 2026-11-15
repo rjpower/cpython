@@ -208,6 +208,26 @@ class DeferredAwaitSourceTests(unittest.TestCase):
                         nomination.index("_PyEval_CanDeferAwait"))
         self.assertIn("specialize(instr, CALL_AWAIT_EXACT_ARGS)", nomination)
 
+    def test_full_metadata_preserves_opaque_private_control_output(self):
+        gen = self.gen
+        output = io.StringIO()
+        self.metadata.generate_ir_metadata(
+            [str(Path(test_tools.basepath) / "Python/bytecodes.c")],
+            self.analysis, output)
+        row = next(line for line in output.getvalue().splitlines()
+                   if line.lstrip().startswith("[CALL_AWAIT_EXACT_ARGS] = { .flags ="))
+        self.assertIn(".output_kind = _PyIR_OUTPUT_OUTCOME", row)
+        self.assertIn(".transfer_kind = _PyIR_TRANSFER_UNKNOWN", row)
+        self.assertIn(".owner_events = 0,", row)
+        self.assertIn(".error_routes = 0,", row)
+        self.assertNotIn("_PyIR_ERROR_PROGRAM", row)
+        formats = gen.compute_formats(self.analysis)
+        inst = gen.handler_instructions(self.analysis)["CALL_AWAIT_EXACT_ARGS"]
+        init, _ = gen.private_await_entry_source(inst, formats[inst.name])
+        with mock.patch.object(init.body, "body", init.body.body[:-1]):
+            with self.assertRaisesRegex(SyntaxError, "checked CALL/PUSH recipe"):
+                gen.handler_output_kind(inst, formats[inst.name])
+
     def test_private_selectors_have_balanced_scopes_and_role_preserving_misses(self):
         gen = self.gen
         formats = gen.compute_formats(self.analysis)

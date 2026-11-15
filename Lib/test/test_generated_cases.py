@@ -1208,6 +1208,7 @@ class TestIRCases(unittest.TestCase):
                     emitter = ir_generator.IREmitter(out, analysis, formats)
                     ir_generator.generate_handler(name, instruction, formats[name],
                                                   emitter, out, record)
+                    self.assertEqual(out.indents, [0])
                     handler = output.getvalue()
                     self.assertNotIn("if (IR_IS_LOCAL(IR_A(ir_word))", handler)
                     self.assertIn("frame->return_slot =", handler)
@@ -1282,6 +1283,9 @@ class TestIRCases(unittest.TestCase):
             instruction = analysis.instructions[name]
             self.assertTrue(ir_generator.abrupt_suspend_contract(
                 instruction, formats[name]))
+            if name == "YIELD_VALUE":
+                self.assertTrue(instruction.parts[-1].properties.needs_this)
+                self.assertFalse(opcode_metadata_generator.is_viable_expansion(instruction))
             for record in (False, True):
                 with self.subTest(name=name, record=record):
                     output = io.StringIO()
@@ -1289,6 +1293,7 @@ class TestIRCases(unittest.TestCase):
                     emitter = ir_generator.IREmitter(out, analysis, formats)
                     ir_generator.generate_handler(name, instruction, formats[name],
                                                   emitter, out, record)
+                    self.assertEqual(out.indents, [0])
                     handler = output.getvalue()
                     self.assertTrue(emitter.deferred_generator_yield)
                     self.assertEqual(handler.count(classification),

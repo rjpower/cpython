@@ -3650,7 +3650,8 @@ class IREmitter(Emitter):
         self.emit("LLTRACE_RESUME_FRAME();\n")
         self.emit("((_PyThreadStateImpl *)tstate)->generator_return_kind = GENERATOR_YIELD;\n")
         self.emit("DISPATCH();\n")
-        self.emit("}\n}\n")
+        self.emit("}\n")
+        self.emit("}\n")
 
     def try_suspend_delegation(self, tkn, tkn_iter, uop, storage, inst):
         gen, value = self.macro_args(tkn, tkn_iter, 2)
@@ -5762,7 +5763,8 @@ class IREmitter(Emitter):
         self.emit("DTRACE_FUNCTION_ENTRY();\n")
         self.emit("LLTRACE_RESUME_FRAME();\n")
         self.emit("DISPATCH();\n")
-        self.emit("}\n}\n")
+        self.emit("}\n")
+        self.emit("}\n")
         self.emit("#endif\n")
         return True
 

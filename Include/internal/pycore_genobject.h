@@ -64,6 +64,11 @@ PyAPI_FUNC(int8_t) _PyGen_GetEffectiveStateSlow(
     PyGenObject *gen, const _PyGenDelegation *record);
 PyAPI_FUNC(void) _PyGen_MaterializeDelegationSlow(
     PyGenObject *gen, _PyGenDelegation *record, PyThreadState *owner_hint);
+PyAPI_FUNC(_PyGenDelegation *) _PyGen_PrepareDelegationReturnSlow(
+    PyGenObject *gen, _PyGenDelegation *record, PyThreadState *tstate,
+    uint8_t reason);
+PyAPI_FUNC(void) _PyGen_CommitDelegationReturnSlow(
+    _PyGenDelegation *record, PyGenObject *gen);
 /* Cold observer mutations hold the GIL. The locked variant is for the
  * existing all-thread trace/profile walks, which already hold HEAD_LOCK. */
 PyAPI_FUNC(void) _PyGen_InvalidateDelegations(PyInterpreterState *interp);
@@ -99,6 +104,31 @@ _PyGen_MaterializeDelegation(PyGenObject *gen, PyThreadState *owner_hint)
     _PyGenDelegation *record = gen->gi_delegation;
     if (record != NULL) {
         _PyGen_MaterializeDelegationSlow(gen, record, owner_hint);
+    }
+#endif
+}
+
+/* The return transaction spans the ordinary child state/exception unlink.
+ * No callback or owner close may occur between these two calls. */
+static inline _PyGenDelegation *
+_PyGen_PrepareDelegationReturn(PyGenObject *gen, PyThreadState *tstate,
+                              uint8_t reason)
+{
+#ifndef Py_GIL_DISABLED
+    _PyGenDelegation *record = gen->gi_delegation;
+    if (record != NULL) {
+        return _PyGen_PrepareDelegationReturnSlow(gen, record, tstate, reason);
+    }
+#endif
+    return NULL;
+}
+
+static inline void
+_PyGen_CommitDelegationReturn(_PyGenDelegation *record, PyGenObject *gen)
+{
+#ifndef Py_GIL_DISABLED
+    if (record != NULL) {
+        _PyGen_CommitDelegationReturnSlow(record, gen);
     }
 #endif
 }

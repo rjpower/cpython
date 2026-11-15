@@ -63,6 +63,21 @@ gen_try_set_frame_state(PyGenObject *gen, int8_t *expected, int8_t state)
 #endif
 
 #ifndef Py_GIL_DISABLED
+static void
+gen_delegation_begin(_PyGenDelegation *record)
+{
+    assert(!(record->sequence & 1));
+    _Py_atomic_store_uint64_relaxed(&record->sequence, record->sequence + 1);
+    _Py_atomic_fence_release();
+}
+
+static void
+gen_delegation_commit(_PyGenDelegation *record)
+{
+    assert(record->sequence & 1);
+    _Py_atomic_store_uint64_release(&record->sequence, record->sequence + 1);
+}
+
 int8_t
 _PyGen_GetEffectiveStateSlow(PyGenObject *gen, const _PyGenDelegation *record)
 {
@@ -226,7 +241,7 @@ _PyGen_MaterializeDelegationSlow(PyGenObject *gen, _PyGenDelegation *record,
             frame->previous = NULL;
             member->gi_exc_state.previous_item = NULL;
         }
-        member->gi_delegation = NULL;
+        _Py_atomic_store_ptr_release(&member->gi_delegation, NULL);
     }
     /* ENTERING leaves the original input owner in place. Its continuation
      * publishes None once with the existing setter only if entry proceeds.
@@ -262,6 +277,69 @@ _PyGen_InvalidateDelegations(PyInterpreterState *interp)
     HEAD_LOCK(interp->runtime);
     _PyGen_InvalidateDelegationsLocked(interp);
     HEAD_UNLOCK(interp->runtime);
+}
+
+_PyGenDelegation *
+_PyGen_PrepareDelegationReturnSlow(PyGenObject *gen, _PyGenDelegation *record,
+                                  PyThreadState *tstate, uint8_t reason)
+{
+    assert(gen->gi_delegation == record);
+    if (reason != _PyIR_RETIRE_NORMAL_RETURN ||
+        record->state != _Py_GEN_DELEGATION_RUNNING || record->leaf != gen)
+    {
+        _PyGen_MaterializeDelegationSlow(gen, record, tstate);
+        return NULL;
+    }
+    assert(record->count > 0 && record->count <= _Py_GEN_DELEGATION_MAX_MEMBERS);
+    assert(record->recursion_debt == record->count);
+    assert(record->links[record->count - 1].generator == gen);
+    assert(record->links[record->count - 1].loop == NULL);
+    /* RETURN already credited this child's one ordinary Python debit. */
+    gen_delegation_begin(record);
+    record->links[--record->count] = (_PyGenDelegationLink){0};
+    record->recursion_debt--;
+    if (record->count != 0) {
+        _PyGenDelegationLink *tail = &record->links[record->count - 1];
+        const _PyIRDelegationLoop *loop = tail->loop;
+        PyGenObject *parent = tail->generator;
+        assert(loop != NULL && parent->gi_delegation == record);
+        assert(tstate->current_frame == &parent->gi_iframe);
+        record->leaf = parent;
+        tail->loop = NULL;
+        _PyInterpreterFrame *frame = &parent->gi_iframe;
+        frame->instr_ptr = frame->ir_words + loop->send;
+        frame->return_pc = frame->ir_words + loop->send + 1;
+        frame->return_slot = loop->transfer;
+        frame->phase_state = _PyIR_PHASE_CHILD_WAIT;
+        parent->gi_frame_state = FRAME_EXECUTING;
+        assert(PyValue_IsNull(frame->base[loop->transfer]));
+    }
+    else {
+        assert(record->root == gen);
+    }
+    _PyGen_ResetProfileAnchor(tstate);
+    return record;
+}
+
+void
+_PyGen_CommitDelegationReturnSlow(_PyGenDelegation *record, PyGenObject *gen)
+{
+    /* The caller has completed the child's ordinary state/exception unlink;
+     * callbacks in retirement may now observe the new tail or dissolve it. */
+    assert(record->sequence & 1);
+    assert(record->recursion_debt == record->count);
+    assert(gen->gi_delegation == record && gen->gi_frame_state == FRAME_CLEARED);
+    assert(gen->gi_iframe.previous == NULL && gen->gi_exc_state.previous_item == NULL);
+    /* A fresh stopped reader must see either odd membership or complete
+     * ordinary CLEARED authority, never NULL membership with stale fields. */
+    _Py_atomic_store_ptr_release(&gen->gi_delegation, NULL);
+    if (record->count != 0) {
+        gen_delegation_commit(record);
+        return;
+    }
+    _Py_atomic_fence_release();
+    _PyMem_RawFree(NULL, record->links);
+    _PyMem_RawFree(NULL, record);
 }
 #endif
 

@@ -3347,6 +3347,27 @@ class TestIRCases(unittest.TestCase):
         self.assertEqual(ir_generator.normal_transfer_kind(inst, fmt),
                          "_PyIR_TRANSFER_UNKNOWN")
 
+    def test_noninterrupting_backedge_requires_checked_source(self):
+        source = Path(__file__).resolve().parents[2] / "Python" / "bytecodes.c"
+        analysis = analyzer.analyze_files([str(source)])
+        formats = ir_generator.compute_formats(analysis)
+        inst = analysis.instructions["JUMP_BACKWARD_NO_INTERRUPT"]
+        self.assertEqual(
+            ir_generator.normal_transfer_kind(inst, formats[inst.name]),
+            "_PyIR_TRANSFER_PRESERVE")
+        text = source.read_text()
+        marker = "assert(JUMP_TARGET(oparg) < next_instr);"
+        self.assertEqual(text.count(marker), 1)
+        with tempfile.TemporaryDirectory() as directory:
+            changed = Path(directory) / "bytecodes.c"
+            changed.write_text(text.replace(marker, "check_periodics(tstate);", 1))
+            altered = analyzer.analyze_files([str(changed)])
+            formats = ir_generator.compute_formats(altered)
+            inst = altered.instructions["JUMP_BACKWARD_NO_INTERRUPT"]
+            self.assertEqual(
+                ir_generator.normal_transfer_kind(inst, formats[inst.name]),
+                "_PyIR_TRANSFER_UNKNOWN")
+
     def test_resume_normal_transfer_checks_helper_footprint(self):
         source = Path(__file__).resolve().parents[2] / "Python" / "bytecodes.c"
         analysis = analyzer.analyze_files([str(source)])

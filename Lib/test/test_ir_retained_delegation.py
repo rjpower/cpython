@@ -1,8 +1,6 @@
 """Generator delegation preserves behavior across leaf and suffix changes."""
 
 import gc
-from pathlib import Path
-import tempfile
 import unittest
 import weakref
 
@@ -53,35 +51,6 @@ class RetainedDelegationTests(unittest.TestCase):
                                co_exceptiontable=b"")
         for image in routes(changed):
             self.assertEqual(_testinternalcapi.get_ir_delegation_loops(image), [])
-
-    def test_noninterrupting_backedge_requires_checked_source(self):
-        from test import test_tools
-        test_tools.skip_if_missing("cases_generator")
-        with test_tools.imports_under_tool("cases_generator"):
-            import analyzer
-            import ir_generator
-
-        source = Path(__file__).resolve().parents[2] / "Python" / "bytecodes.c"
-        if not source.is_file():
-            self.skipTest("requires bytecodes.c")
-        analysis = analyzer.analyze_files([str(source)])
-        formats = ir_generator.compute_formats(analysis)
-        inst = analysis.instructions["JUMP_BACKWARD_NO_INTERRUPT"]
-        self.assertEqual(ir_generator.normal_transfer_kind(
-            inst, formats[inst.name]),
-                         "_PyIR_TRANSFER_PRESERVE")
-        text = source.read_text()
-        marker = "assert(JUMP_TARGET(oparg) < next_instr);"
-        self.assertEqual(text.count(marker), 1)
-        with tempfile.TemporaryDirectory() as directory:
-            changed = Path(directory) / "bytecodes.c"
-            changed.write_text(text.replace(marker, "check_periodics(tstate);", 1))
-            altered = analyzer.analyze_files([str(changed)])
-            formats = ir_generator.compute_formats(altered)
-            inst = altered.instructions["JUMP_BACKWARD_NO_INTERRUPT"]
-            self.assertEqual(ir_generator.normal_transfer_kind(
-                inst, formats[inst.name]),
-                             "_PyIR_TRANSFER_UNKNOWN")
 
     def test_many_yields_and_return_value_at_bounded_depths(self):
         marker = object()

@@ -54,11 +54,11 @@ class SummaryAdmissionTests(unittest.TestCase):
         class Constant:
             pass
 
-        template = (lambda: None).__code__
+        template = (lambda: "summary tuple placeholder").__code__
         first, second = Constant(), Constant()
         first_ref = weakref.ref(first)
         constants = list(template.co_consts)
-        index = constants.index(None)
+        index = constants.index("summary tuple placeholder")
         constants[index] = first
         code = template.replace(co_consts=tuple(constants))
         copied = construct(code)

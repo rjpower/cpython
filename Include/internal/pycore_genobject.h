@@ -80,6 +80,10 @@ PyAPI_FUNC(_PyGenDelegationEnterResult) _PyGen_TryEnterDelegation(
     PyThreadState *tstate, _PyInterpreterFrame *caller, PyGenObject *gen,
     _PyInstr *site, _PyInstr *continuation, int base, int recipient,
     bool is_send, _PyInterpreterFrame **entered);
+/* Called only from the private evaluator entry after its root sentinel link.
+ * False transfers ENTERING to ordinary root authority, without a debit/input. */
+PyAPI_FUNC(bool) _PyGen_EnterRetainedGenerator(
+    PyThreadState *tstate, _PyInterpreterFrame *root);
 /* Cold observer mutations hold the GIL. The locked variant is for the
  * existing all-thread trace/profile walks, which already hold HEAD_LOCK. */
 PyAPI_FUNC(void) _PyGen_InvalidateDelegations(PyInterpreterState *interp);

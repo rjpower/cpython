@@ -2531,6 +2531,8 @@ _PyEval_ActivateStagedFrame(PyThreadState *tstate, _PyInterpreterFrame *frame)
    handler, and the handlers run the frames by tail calls until one of them
    returns.  It keeps an external name so that debuggers and profilers
    (Tools/gdb/libpython.py) can find its frames. */
+#define EVAL_RETAINED_GENERATOR (-1)
+
 PyValue _PyEval_EvalFrameLoop(PyThreadState *tstate,
                               _PyInterpreterFrame *frame, int throwflag);
 
@@ -2615,16 +2617,44 @@ _PyEval_EvalFrameLoop(PyThreadState *tstate, _PyInterpreterFrame *frame, int thr
 
     PyValue result;
     if (throwflag) {
-        /* support for generator.throw() */
-        if (_Py_EnterRecursivePy(tstate)) {
-            goto early_exit;
+#ifndef Py_GIL_DISABLED
+        if (throwflag == EVAL_RETAINED_GENERATOR) {
+            /* This discriminator comes only from the private wrapper. Public
+             * nonzero throw flags are normalized before reaching this loop. */
+            if (!_PyGen_EnterRetainedGenerator(tstate, frame)) {
+                if (_Py_EnterRecursivePy(tstate)) {
+                    goto early_exit;
+                }
+                /* ENTERING materialization preserves the original recipient.
+                 * Entry owns this one root debit; do not call start_frame. */
+                _PyFrame_SetReturnValue(frame, PyValue_None);
+            }
+            frame = tstate->current_frame;
+            PyValue *slots = _PyFrame_Slots(frame);
+            _PyInstr *next_instr = frame->instr_ptr;
+            _PyIRWord ir_word = 0;
+            DTRACE_FUNCTION_ENTRY();
+            IR_SKIP_RESUME();
+            LLTRACE_RESUME_FRAME();
+            int opcode;
+            NEXTOPARG();
+            PRE_DISPATCH_GOTO();
+            result = enter_handlers(instruction_funcptr_handler_table[opcode], TAIL_CALL_ARGS);
         }
-        /* Because this avoids the RESUME, we need to update instrumentation */
-        _Py_Instrument(_PyFrame_GetCode(frame), tstate->interp);
-        _PyInstr *next_instr = frame->instr_ptr;
-        PyValue *slots = _PyFrame_Slots(frame);
-        _PyIRWord ir_word = 0;
-        result = enter_handlers(_TAIL_CALL_throw_error, TAIL_CALL_ARGS);
+        else
+#endif
+        {
+            /* support for generator.throw() */
+            if (_Py_EnterRecursivePy(tstate)) {
+                goto early_exit;
+            }
+            /* Because this avoids the RESUME, update instrumentation. */
+            _Py_Instrument(_PyFrame_GetCode(frame), tstate->interp);
+            _PyInstr *next_instr = frame->instr_ptr;
+            PyValue *slots = _PyFrame_Slots(frame);
+            _PyIRWord ir_word = 0;
+            result = enter_handlers(_TAIL_CALL_throw_error, TAIL_CALL_ARGS);
+        }
     }
     else {
         /* start_frame takes its word and slots from the frame */
@@ -2701,7 +2731,7 @@ eval_frame_default_value(PyThreadState *tstate, _PyInterpreterFrame *frame, int 
  * returns an object, which it steals back. */
 PyValue
 _PyEval_EvalFrameValue(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                       int throwflag)
+                       bool throwflag)
 {
     if (tstate->interp->eval_frame == NULL) {
         EVAL_CALL_STAT_INC(EVAL_CALL_TOTAL);
@@ -2710,12 +2740,24 @@ _PyEval_EvalFrameValue(PyThreadState *tstate, _PyInterpreterFrame *frame,
     return _PyValue_FromObjectResult(_PyEval_EvalFrame(tstate, frame, throwflag));
 }
 
+#ifndef Py_GIL_DISABLED
+PyValue
+_PyEval_EvalRetainedGenerator(PyThreadState *tstate, _PyInterpreterFrame *frame)
+{
+    /* No PEP523 hook receives the private discriminator. Admission selected
+     * the default evaluator before claiming ENTERING and publishing no input. */
+    assert(tstate->interp->eval_frame == NULL);
+    EVAL_CALL_STAT_INC(EVAL_CALL_TOTAL);
+    return eval_frame_default_value(tstate, frame, EVAL_RETAINED_GENERATOR);
+}
+#endif
+
 /* The exported evaluation loop and the PEP 523 default: an object result,
  * which boxes an inline value. */
 PyObject *
 _PyEval_EvalFrameDefault(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwflag)
 {
-    PyValue result = eval_frame_default_value(tstate, frame, throwflag);
+    PyValue result = eval_frame_default_value(tstate, frame, throwflag != 0);
     if (PyValue_IsNull(result)) {
         return NULL;
     }

@@ -164,7 +164,11 @@ _PyEval_EvalFrame(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwfl
    need an object: PyEval_EvalFrame(), the hook itself. */
 extern PyValue _PyEval_EvalFrameValue(PyThreadState *tstate,
                                       _PyInterpreterFrame *frame,
-                                      int throwflag);
+                                      bool throwflag);
+#ifndef Py_GIL_DISABLED
+extern PyValue _PyEval_EvalRetainedGenerator(
+    PyThreadState *tstate, _PyInterpreterFrame *frame);
+#endif
 
 PyAPI_FUNC(PyObject *)
 _PyEval_Vector(PyThreadState *tstate,

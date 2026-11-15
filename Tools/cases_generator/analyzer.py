@@ -528,6 +528,8 @@ def tier_variable(node: parser.CodeDef) -> int | None:
 CALL_INVOKE_MARKERS = frozenset(("IR_INVOKE_CALL", "IR_INVOKE_GUARDED_PYTHON_CALL"))
 
 IR_MARKER_EFFECTS = {
+    "IR_INVOKE_NATIVE_VALUE": frozenset(("escapes", "error", "sync", "pc")),
+    "IR_RETIRE_NATIVE_INPUTS": frozenset(("escapes", "sync", "pc")),
     "IR_BINARY_READER": frozenset(("escapes", "error", "sync", "pc")),
     "IR_OBSERVE_COMMITTED_BRANCH": frozenset(("escapes", "error", "sync", "pc")),
     "IR_COMPLETE_STEP": frozenset(("escapes", "error", "sync", "pc", "terminal")),

@@ -5007,22 +5007,9 @@ dummy_func(
             EXIT_IF(PyValue_TYPE(self) != method->d_common.d_type);
         }
 
-        op(_CALL_METHOD_DESCRIPTOR_FAST, (callable, self_or_null, args[oparg] -- callable, self_or_null, args[oparg])) {
-            int total_args = oparg;
-            PyValue *arguments = args;
-            if (call_state & CALL_SELF_PRESENT) {
-                arguments--;
-                total_args++;
-            }
-            STAT_INC(CALL, hit);
-            PyValue result = _PyValue_VectorcallTstate(
-                tstate, callable, arguments, total_args, NULL);
-            if (PyValue_IsNull(result)) {
-                ERROR_NO_POP();
-            }
-            PyValue temp = callable;
-            callable = result;
-            PyValue_CLOSE(temp);
+        op(_CALL_METHOD_DESCRIPTOR_FAST, (callable, self_or_null, args[oparg] -- result)) {
+            IR_INVOKE_NATIVE_VALUE(result, callable, self_or_null, args, oparg);
+            IR_RETIRE_NATIVE_INPUTS(result, callable, self_or_null, args, oparg);
         }
 
         macro(CALL_METHOD_DESCRIPTOR_FAST) =
@@ -5030,8 +5017,6 @@ dummy_func(
             unused/2 +
             _GUARD_CALLABLE_METHOD_DESCRIPTOR_FAST +
             _CALL_METHOD_DESCRIPTOR_FAST +
-            _POP_TOP_OPARG +
-            POP_TOP +
             _CHECK_PERIODIC_AT_END;
 
         // Feedback: func_version

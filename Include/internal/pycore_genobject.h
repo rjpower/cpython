@@ -47,6 +47,11 @@ typedef struct _PyGenDelegation {
 #define _Py_GEN_DELEGATION_MAX_MEMBERS 64
 #define _Py_GEN_DELEGATION_EPOCH_DISABLED UINT64_MAX
 
+typedef enum {
+    _Py_GEN_DELEGATION_DECLINED,
+    _Py_GEN_DELEGATION_ENTERED,
+} _PyGenDelegationEnterResult;
+
 typedef struct {
     _PyInstr *instr_ptr;
     _PyInstr *return_pc;
@@ -69,6 +74,12 @@ PyAPI_FUNC(_PyGenDelegation *) _PyGen_PrepareDelegationReturnSlow(
     uint8_t reason);
 PyAPI_FUNC(void) _PyGen_CommitDelegationReturnSlow(
     _PyGenDelegation *record, PyGenObject *gen);
+/* Nonraising: DECLINED preserves reached homes/current frame. ENTERED has
+ * applied the input exactly once; dispatch actual *entered, never replay. */
+PyAPI_FUNC(_PyGenDelegationEnterResult) _PyGen_TryEnterDelegation(
+    PyThreadState *tstate, _PyInterpreterFrame *caller, PyGenObject *gen,
+    _PyInstr *site, _PyInstr *continuation, int base, int recipient,
+    bool is_send, _PyInterpreterFrame **entered);
 /* Cold observer mutations hold the GIL. The locked variant is for the
  * existing all-thread trace/profile walks, which already hold HEAD_LOCK. */
 PyAPI_FUNC(void) _PyGen_InvalidateDelegations(PyInterpreterState *interp);

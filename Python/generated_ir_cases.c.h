@@ -22841,6 +22841,61 @@
             DISPATCH();
         }
 
+        TARGET(RESUME_DELEGATED) {
+            int opcode = RESUME;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(RESUME);
+            int oparg = (int)IR_A(ir_word);
+            (void)oparg;
+            if (IR_DELEGATED_RESUME_CAN_SKIP()) {
+                IR_COMPLETE_DELEGATED_RESUME(this_instr);
+                DISPATCH();
+            }
+            // _MAYBE_INSTRUMENT
+            {
+                #ifdef Py_GIL_DISABLED
+
+                int check_instrumentation = 1;
+                #else
+                int check_instrumentation = (tstate->tracing == 0);
+                #endif
+                if (check_instrumentation) {
+                    uintptr_t global_version = _Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker) & ~_PY_EVAL_EVENTS_MASK;
+                    uintptr_t code_version = FT_ATOMIC_LOAD_UINTPTR_ACQUIRE(_PyFrame_GetCode(frame)->_co_instrumentation_version);
+                    if (code_version != global_version) {
+                        frame->phase_state = 0;
+                        frame->phase_state = 0;
+                        int err = _Py_Instrument(_PyFrame_GetCode(frame), tstate->interp);
+                        if (err) {frame->phase_state = 0;
+                            frame->phase_state = 0;
+                            PROCESS_ERROR_AT(RAISE, 0, this_instr);
+                        }
+                        next_instr = this_instr;
+                        DISPATCH();
+                    }
+                }
+            }
+            // _CHECK_PERIODIC_IF_NOT_YIELD_FROM
+            {
+                if ((oparg & RESUME_OPARG_LOCATION_MASK) < RESUME_AFTER_YIELD_FROM) {
+                    frame->phase_state = 0;
+                    frame->phase_state = 0;
+                    int err = check_periodics(tstate);
+                    if (err != 0) {
+                        frame->phase_state = 0;
+                        PROCESS_ERROR_AT(RAISE, 0, this_instr);
+                    }
+                }
+            }
+            DISPATCH();
+        }
+
         TARGET(RETURN_GENERATOR) {
             int opcode = RETURN_GENERATOR;
             (void)(opcode);

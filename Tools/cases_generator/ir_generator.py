@@ -7882,6 +7882,20 @@ def boxes_into_record(code: str) -> bool:
     return False
 
 
+def contract_cohorts(analysis: Analysis,
+                     formats: dict[str, IRFormat]) -> list[list[str]]:
+    groups: dict[tuple[str, str | None], list[str]] = {}
+    for name, inst in handler_instructions(analysis).items():
+        private = private_await_entry_source(inst, formats[name]) is not None
+        # The checked activation consumer uses OUTCOME/WAIT, not ordinary
+        # CALL's normal successor. Public images cannot select that private
+        # entry. Keep its semantic cohort separate from the CALL operand
+        # format; a pending alias still executes the ordinary CALL body.
+        key = formats[name].group, name if private else None
+        groups.setdefault(key, []).append(name)
+    return list(groups.values())
+
+
 def boxing_handlers(analysis: Analysis, formats: dict[str, IRFormat],
                     programs: dict[str, tuple[OwnershipEvent, ...]] | None = None,
                     abrupt: dict[str, bool] | None = None,
@@ -7948,10 +7962,7 @@ def boxing_handlers(analysis: Analysis, formats: dict[str, IRFormat],
     if programs is not None:
         # A pristine word can redispatch to any member. A successful final
         # vacate in one member does not certify an uncovered sibling.
-        grouped: dict[str, list[str]] = {}
-        for name in handler_instructions(analysis):
-            grouped.setdefault(formats[name].group, []).append(name)
-        for members in grouped.values():
+        for members in contract_cohorts(analysis, formats):
             yielded = [programs[name] for name in members
                        if len(programs.get(name, ())) == 1 and
                        programs[name][0].kind == "_PyIR_OWNER_NORMAL_COMPLETION" and
@@ -8003,10 +8014,7 @@ def boxing_handlers(analysis: Analysis, formats: dict[str, IRFormat],
                         "_PyIR_OWNER_NORMAL_CLEAR_INPUTS", "_PyIR_OWNER_CALL_DRAIN"):
                     del programs[name]
     if checkpoints is not None:
-        groups: dict[str, list[str]] = {}
-        for name in handler_instructions(analysis):
-            groups.setdefault(formats[name].group, []).append(name)
-        for members in groups.values():
+        for members in contract_cohorts(analysis, formats):
             common = checkpoints.get(members[0], ())
             if not all(checkpoints.get(name, ()) == common for name in members):
                 for name in members:
@@ -8982,13 +8990,7 @@ def handler_contracts(analysis: Analysis,
     normal_storage = {}
     boxing = boxing_handlers(analysis, formats, programs, abrupt, operand_abrupt,
                              error_routes, observer_entries, checkpoints, normal_storage)
-    for group in {fmt.group for fmt in formats.values()}:
-        members = [name for name in handler_instructions(analysis)
-                   if formats[name].group == group]
-        # Stack-only formats have no independently emitted family members.
-        # They cannot acquire a storage certificate from an empty intersection.
-        if not members:
-            continue
+    for members in contract_cohorts(analysis, formats):
         if not all(abrupt.get(name, False) for name in members):
             for name in members:
                 abrupt[name] = False

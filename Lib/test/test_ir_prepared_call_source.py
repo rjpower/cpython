@@ -114,6 +114,11 @@ class PreparedCallSourceTests(unittest.TestCase):
         # empty census isolates the public metadata domain from emission cost.
         with mock.patch.object(gen, "boxing_handlers", return_value=set()):
             contracts = gen.handler_contracts(self.analysis, self.formats)
+        header = io.StringIO()
+        with mock.patch.object(ir_metadata_generator, "handler_contracts", return_value=contracts):
+            ir_metadata_generator.generate_ir_metadata([], self.analysis, header)
+        for selector in ("Extent", "Head", "Prefix", "Window"):
+            self.assertIn(f"_PyIR_PreparedCall{selector}(int ", header.getvalue())
         for name in gen.prepared_handlers(self.analysis):
             self.assertEqual(bases[name], "LOAD_FAST_BORROW")
             self.assertIn("_PyIR_H_SPECIALIZED", flags[name])

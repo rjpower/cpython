@@ -2,6 +2,7 @@
 
 import gc
 import inspect
+import sys
 import unittest
 import weakref
 
@@ -21,6 +22,96 @@ def chain(child, depth):
 
 
 class RetainedDelegationTests(unittest.TestCase):
+    def test_own_yield_local_finalizer_precedes_evaluator_selection(self):
+        recorded = []
+        finalized = []
+
+        class Payload:
+            def __del__(self):
+                finalized.append("payload")
+                _testinternalcapi.set_eval_frame_record(recorded)
+
+        def child():
+            yield "leaf"
+
+        def make_root(payload):
+            yield from child()
+            yield "own"
+            yield from child()
+
+        code = make_root.__code__
+        words = _testinternalcapi.get_ir(code)
+        own_yields = [i for i, word in enumerate(words) if word[0] == "YIELD_VALUE"]
+        self.assertEqual(len(own_yields), 1)
+        index = own_yields[0]
+        # A public image may select a local as the next resume recipient.
+        # Its displaced owner must close before this native entry selects
+        # the evaluator hook installed by that owner's finalizer.
+        words[index] = (words[index][0], 0, *words[index][2:])
+        make_root.__code__ = code.replace(co_code=encoded(words))
+        root = make_root(Payload())
+        try:
+            self.assertEqual(next(root), "leaf")
+            self.assertEqual(next(root), "own")
+            self.assertEqual(finalized, [])
+            self.assertEqual(next(root), "leaf")
+        finally:
+            _testinternalcapi.set_eval_frame_default()
+            root.close()
+        self.assertEqual(finalized, ["payload"])
+        self.assertEqual(recorded.count("make_root"), 1)
+
+    def test_profile_enabled_inside_leaf_sees_parent_yields(self):
+        seen = []
+
+        def profile(frame, event, value):
+            if event == "return" and frame.f_code is delegate.__code__:
+                seen.append(value)
+
+        def leaf():
+            yield "before"
+            sys.setprofile(profile)
+            yield "after"
+
+        root = chain(leaf(), 8)
+        try:
+            self.assertEqual(next(root), "before")
+            self.assertEqual(next(root), "after")
+        finally:
+            sys.setprofile(None)
+            root.close()
+        self.assertEqual(seen, ["after"] * 7)
+
+    def test_local_monitor_enabled_inside_leaf_sees_parent_yields(self):
+        monitoring = sys.monitoring
+        tool = next((tool for tool in range(6)
+                     if monitoring.get_tool(tool) is None), None)
+        if tool is None:
+            self.skipTest("no monitoring tool available")
+        seen = []
+
+        def on_yield(code, offset, value):
+            seen.append(value)
+
+        def leaf():
+            yield "before"
+            monitoring.set_local_events(tool, delegate.__code__,
+                                        monitoring.events.PY_YIELD)
+            yield "after"
+
+        monitoring.use_tool_id(tool, "retained delegation test")
+        root = chain(leaf(), 8)
+        try:
+            monitoring.register_callback(tool, monitoring.events.PY_YIELD, on_yield)
+            self.assertEqual(next(root), "before")
+            self.assertEqual(next(root), "after")
+        finally:
+            monitoring.set_local_events(tool, delegate.__code__, 0)
+            monitoring.register_callback(tool, monitoring.events.PY_YIELD, None)
+            monitoring.free_tool_id(tool)
+            root.close()
+        self.assertEqual(seen, ["after"] * 7)
+
     def test_pep479_keeps_exception_and_real_delegation_traceback(self):
         stopped = StopIteration("leaf return error")
 

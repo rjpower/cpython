@@ -118,6 +118,7 @@ extern PyTypeObject _PyExc_MemoryError;
     { \
         .id_refcount = -1, \
         ._whence = _PyInterpreterState_WHENCE_NOTSET, \
+        .gen_delegation_epoch = 0, \
         .threads = { \
             .preallocated = &(INTERP)._initial_thread, \
         }, \

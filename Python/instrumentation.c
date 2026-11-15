@@ -1231,6 +1231,7 @@ set_global_version(PyThreadState *tstate, uint32_t version)
 
     assert((version & _PY_EVAL_EVENTS_MASK) == 0);
     PyInterpreterState *interp = tstate->interp;
+    _PyGen_InvalidateDelegations(interp);
     set_version_raw(&interp->ceval.instrumentation_version, version);
 
 #ifdef Py_GIL_DISABLED
@@ -2879,6 +2880,7 @@ _PyMonitoring_SetLocalEvents(PyCodeObject *code, int tool_id, _PyMonitoringEvent
     if (existing_events == events) {
         return 0;
     }
+    _PyGen_InvalidateDelegations(interp);
     set_local_events(local, tool_id, events);
 
     return force_instrument_lock_held(code, interp);
@@ -2988,6 +2990,7 @@ monitoring_use_tool_id_impl(PyObject *module, int tool_id,
         PyErr_Format(PyExc_ValueError, "tool %d is already in use", tool_id);
         return PyValue_NULL;
     }
+    _PyGen_InvalidateDelegations(interp);
     interp->monitoring_tool_names[tool_id] = Py_NewRef(PyValue_AsKnownObjectBorrow(name));  /* a str, checked above */
     return PyValue_None;
 }
@@ -3875,6 +3878,7 @@ _PyMonitoring_RegisterCallback(int tool_id, int event_id, PyObject *obj)
         }
         PyInterpreterState *interp = _PyInterpreterState_GET();
         _PyEval_StopTheWorld(interp);
+        _PyGen_InvalidateDelegations(interp);
         PyObject *old_right = interp->monitoring_callables[tool_id][PY_MONITORING_EVENT_BRANCH_RIGHT];
         interp->monitoring_callables[tool_id][PY_MONITORING_EVENT_BRANCH_RIGHT] = right;
         res = interp->monitoring_callables[tool_id][PY_MONITORING_EVENT_BRANCH_LEFT];
@@ -3885,6 +3889,7 @@ _PyMonitoring_RegisterCallback(int tool_id, int event_id, PyObject *obj)
     else {
         PyInterpreterState *interp = _PyInterpreterState_GET();
         _PyEval_StopTheWorld(interp);
+        _PyGen_InvalidateDelegations(interp);
         res = interp->monitoring_callables[tool_id][event_id];
         interp->monitoring_callables[tool_id][event_id] = Py_XNewRef(obj);
         _PyEval_StartTheWorld(interp);

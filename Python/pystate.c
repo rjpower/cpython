@@ -12,6 +12,7 @@
 #include "pycore_dict.h"          // PyDict_SetValue()
 #include "pycore_dtoa.h"          // _dtoa_state_INIT()
 #include "pycore_freelist.h"      // _PyObject_ClearFreeLists()
+#include "pycore_genobject.h"     // _PyGen_InvalidateDelegations()
 #include "pycore_gc_trace.h"      // _PyGC_TRACE_CAPTURE_THREAD()
 #include "pycore_initconfig.h"    // _PyStatus_OK()
 #include "pycore_long_value.h"    // _PyValue_AsLongLong()
@@ -552,6 +553,7 @@ init_interpreter(PyInterpreterState *interp,
     interp->id = id;
 
     interp->id_refcount = 0;
+    interp->gen_delegation_epoch = 0;
 
     assert(runtime->interpreters.head == interp);
     assert(next != NULL || (interp == runtime->interpreters.main));
@@ -3050,6 +3052,7 @@ _PyInterpreterState_SetEvalFrameFunc(PyInterpreterState *interp,
     }
     RARE_EVENT_INC(set_eval_frame_func);
     _PyEval_StopTheWorld(interp);
+    _PyGen_InvalidateDelegations(interp);
     interp->eval_frame = eval_frame;
     // reset when evaluator is reset
     interp->eval_frame_allow_specialization = 0;
@@ -3065,6 +3068,7 @@ _PyInterpreterState_SetEvalFrameAllowSpecialization(PyInterpreterState *interp,
     }
     RARE_EVENT_INC(set_eval_frame_func);
     _PyEval_StopTheWorld(interp);
+    _PyGen_InvalidateDelegations(interp);
     interp->eval_frame_allow_specialization = allow_specialization;
     _PyEval_StartTheWorld(interp);
 }

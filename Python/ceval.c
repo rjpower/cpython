@@ -3934,7 +3934,7 @@ call_enter_anchored_self(PyThreadState *tstate, _PyInterpreterFrame *parent,
         return NULL;
     }
     _PyIRWord call = FT_ATOMIC_LOAD_UINT64_RELAXED(*call_site);
-    if (IR_HANDLER(call) != CALL_PY_EXACT_ARGS || IR_C(call) != 0) {
+    if (IR_HANDLER(call) != CALL_PY_EXACT_ARGS || IR_C(call) != 0 || IR_D(call) == 0) {
         return NULL;
     }
     _PyFbCall *feedback = (_PyFbCall *)(parent->ir_feedback +

@@ -437,6 +437,16 @@ class TestIRCases(unittest.TestCase):
                 with self.assertRaisesRegex(SyntaxError, "anchored|ANCHORED|canonical"):
                     generate(source.replace(marker, replacement, 1))
 
+    def test_anchored_exact_successor_feedback_guard(self):
+        source = (Path(__file__).resolve().parents[2] / "Python" / "ceval.c").read_text()
+        body = source.split("call_enter_anchored_self(PyThreadState *tstate,", 1)[1]
+        body = body.split("_PyThreadStateImpl *impl", 1)[0]
+        normalized = " ".join(body.split())
+        self.assertIn("if (IR_HANDLER(call) != CALL_PY_EXACT_ARGS || IR_C(call) != 0 || "
+                      "IR_D(call) == 0) { return NULL; }", normalized)
+        self.assertLess(body.index("IR_D(call) == 0"), body.index("_PyFbCall *feedback"))
+        self.assertLess(body.index("_PyFbCall *feedback"), body.index("feedback->binding_flags"))
+
     def test_anchored_method_normal_fallthrough_authority(self):
         source = (Path(__file__).resolve().parents[2] /
                   "Python" / "bytecodes.c").read_text()

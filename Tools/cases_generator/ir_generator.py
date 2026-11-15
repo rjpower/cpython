@@ -7465,7 +7465,8 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
     if (not emitter.native_envelope and emitter.native_supported and
             canonical_handler(name) == "CALL_METHOD_DESCRIPTOR_FAST"):
         out.emit("_PyFbCall *native_fb = (_PyFbCall *)IR_FB(IR_D(ir_word));\n")
-        out.emit("if (native_fb->binding_flags == _Py_CALL_BIND_NATIVE_APPEND) {\n")
+        out.emit("if (IR_D(ir_word) != 0 &&\n"
+                 "    native_fb->binding_flags == _Py_CALL_BIND_NATIVE_APPEND) {\n")
         out.emit("NativeEdgeResult native_result = native_value_append(tstate, frame, next_instr, "
                  "native_fb->binding.native_append.list_home);\n")
         out.emit("if (native_result.disposition != NATIVE_EDGE_MISS) {\n")

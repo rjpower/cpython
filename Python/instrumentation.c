@@ -1362,6 +1362,7 @@ call_instrumentation_vector_context(
     _PyInterpreterFrame *frame, _PyInstr *arg2, Py_ssize_t nargs, PyValue args[],
     const _PyIRObserverSpec *context)
 {
+    _PyFrame_PromoteAnchoredInputs(tstate);
     if (tstate->tracing) {
         return 0;
     }

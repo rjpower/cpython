@@ -12,6 +12,7 @@
 #include "pycore_value.h"      // PyValue_AsKnownObjectBorrow()
 #include "pycore_stats.h"         // CALL_STAT_INC()
 #include "pycore_tuple.h"         // PyTuple_GET_VALUE()
+#include "pycore_tstate.h"        // _PyThreadStateImpl.anchored_inputs
 
 #ifdef __cplusplus
 extern "C" {
@@ -19,6 +20,91 @@ extern "C" {
 
 #define _PyInterpreterFrame_LASTI(IF) \
     _PyFrame_InstrOffset((IF), (IF)->instr_ptr)
+
+/* A slot payload is always in the admitted 12-bit home domain. */
+#define _Py_BINDING_NONE 0x0fff
+#define _Py_BINDING_ANCHORED_SELF 0x1000
+
+typedef enum {
+    _Py_BINDING_KIND_NONE,
+    _Py_BINDING_KIND_EMPTY_KWARGS,
+    _Py_BINDING_KIND_ANCHORED_SELF,
+} _PyBindingKind;
+
+static inline _PyBindingKind
+_PyFrame_BindingKind(const _PyInterpreterFrame *frame)
+{
+    unsigned int value = frame->binding_aux;
+    if (value == _Py_BINDING_NONE) {
+        return _Py_BINDING_KIND_NONE;
+    }
+    if (value < _Py_BINDING_NONE) {
+        return _Py_BINDING_KIND_EMPTY_KWARGS;
+    }
+    if ((value & ~IR_FIELD_MAX) == _Py_BINDING_ANCHORED_SELF &&
+        (value & IR_FIELD_MAX) < IR_NO_DST) {
+        return _Py_BINDING_KIND_ANCHORED_SELF;
+    }
+    Py_FatalError("invalid frame binding auxiliary");
+}
+
+static inline int
+_PyFrame_HasAnchoredSelf(const _PyInterpreterFrame *frame)
+{
+    unsigned int value = frame->binding_aux;
+    if (value >= (_Py_BINDING_ANCHORED_SELF | IR_NO_DST)) {
+        Py_FatalError("invalid frame binding auxiliary");
+    }
+    return (value & _Py_BINDING_ANCHORED_SELF) != 0;
+}
+
+static inline void
+_PyFrame_ClearBindingAux(_PyInterpreterFrame *frame)
+{
+    frame->binding_aux = _Py_BINDING_NONE;
+}
+
+static inline uint16_t
+_PyFrame_EmptyKwargsSlot(const _PyInterpreterFrame *frame)
+{
+    return _PyFrame_BindingKind(frame) == _Py_BINDING_KIND_EMPTY_KWARGS
+        ? frame->binding_aux : IR_NO_DST;
+}
+
+static inline void
+_PyFrame_SetEmptyKwargs(_PyInterpreterFrame *frame, uint16_t slot)
+{
+    assert(slot < IR_NO_DST && !_PyFrame_HasAnchoredSelf(frame));
+    frame->binding_aux = slot;
+}
+
+static inline void
+_PyFrame_SetAnchoredSelf(_PyInterpreterFrame *frame, uint16_t caller_slot)
+{
+    assert(caller_slot < IR_NO_DST &&
+           _PyFrame_BindingKind(frame) == _Py_BINDING_KIND_NONE);
+    frame->binding_aux = _Py_BINDING_ANCHORED_SELF | caller_slot;
+}
+
+PyAPI_FUNC(void) _PyFrame_PromoteAnchoredInputsSlow(PyThreadState *tstate);
+static inline void
+_PyFrame_PromoteAnchoredInputs(PyThreadState *tstate)
+{
+    if (((_PyThreadStateImpl *)tstate)->anchored_inputs != 0) {
+        _PyFrame_PromoteAnchoredInputsSlow(tstate);
+    }
+}
+static inline void
+_PyFrame_RetireAnchoredSelf(PyThreadState *tstate, _PyInterpreterFrame *frame)
+{
+    if (_PyFrame_HasAnchoredSelf(frame)) {
+        _PyThreadStateImpl *impl = (_PyThreadStateImpl *)tstate;
+        assert(impl->anchored_inputs != 0);
+        frame->base[0] = PyValue_NULL;
+        _PyFrame_ClearBindingAux(frame);
+        impl->anchored_inputs--;
+    }
+}
 
 static inline PyCodeObject *_PyFrame_GetCode(_PyInterpreterFrame *f) {
     assert(f->f_executable != NULL);
@@ -166,12 +252,18 @@ _PyFrame_WriteHome(_PyInterpreterFrame *frame, PyValue *home, PyValue value)
 {
     assert(frame != NULL && home >= frame->base);
     assert(home < frame->base + _PyFrame_NumSlots(frame));
+    if (home == frame->base && _PyFrame_HasAnchoredSelf(frame)) {
+        _PyFrame_PromoteAnchoredInputs(PyThreadState_Get());
+    }
     *home = value;
 }
 
 static inline PyValue
 _PyFrame_TakeHome(_PyInterpreterFrame *frame, PyValue *home)
 {
+    if (home == frame->base && _PyFrame_HasAnchoredSelf(frame)) {
+        _PyFrame_PromoteAnchoredInputs(PyThreadState_Get());
+    }
     PyValue value = *home;
     _PyFrame_WriteHome(frame, home, PyValue_NULL);
     return value;
@@ -179,8 +271,9 @@ _PyFrame_TakeHome(_PyInterpreterFrame *frame, PyValue *home)
 
 /* The owner of V, the view of a temporary whose slot the same expression
  * clears: the count moves from the slot to the C local.  The one
- * count-free conversion from a borrow to an owner, shared by known-home
- * removal and the checked native interpreter exit. */
+ * count-free conversion from a proven owning home to an owner, shared by
+ * known-home removal and the checked native interpreter exit. Anchored self
+ * homes must promote before this conversion. */
 static inline PyValue
 _PyIR_AdoptTemp(PyValueBorrow view)
 {
@@ -211,6 +304,9 @@ _PyFrame_TakeKnownHome(_PyInterpreterFrame *frame, PyValue *home,
                       PyValueBorrow value)
 {
     assert(PyValue_Is(*home, value));
+    if (home == frame->base && _PyFrame_HasAnchoredSelf(frame)) {
+        _PyFrame_PromoteAnchoredInputs(PyThreadState_Get());
+    }
     PyValue owner = _PyIR_AdoptTemp(value);
     _PyFrame_WriteHome(frame, home, PyValue_NULL);
     return owner;
@@ -251,8 +347,11 @@ _PyFrame_PublishReturnSlot(_PyInterpreterFrame *f, PyValue v)
     {
         old = f->base[f->return_slot];
     }
-    f->base[f->return_slot] = v;
+    _PyFrame_WriteHome(f, &f->base[f->return_slot], v);
     _PyValue_CheckHome(v);
+    if (_PyValue_MayDealloc(old)) {
+        _PyFrame_PromoteAnchoredInputs(PyThreadState_Get());
+    }
     PyValue_XCLOSE(old);
 }
 
@@ -267,6 +366,9 @@ _PyFrame_SetReturnValue(_PyInterpreterFrame *f, PyValue v)
         _PyFrame_CompleteRedirect(f);
     }
     if (f->return_slot == IR_NO_DST) {
+        if (_PyValue_MayDealloc(v)) {
+            _PyFrame_PromoteAnchoredInputs(PyThreadState_Get());
+        }
         PyValue_XCLOSE(v);
         return redirected;
     }
@@ -289,6 +391,7 @@ int _PyFrame_MaterializeKwargs(_PyInterpreterFrame *frame);
 static inline void
 _PyFrame_ClearTemporaries(_PyInterpreterFrame *f, int first)
 {
+    _PyFrame_PromoteAnchoredInputs(PyThreadState_Get());
     f->phase_state = 0;
     for (int i = _PyFrame_NumSlots(f); i-- > first;) {
         PyValue ref = f->base[i];  // a move: cleared below
@@ -378,6 +481,7 @@ _PyFrame_PublishDelegatedSuspension(_PyInterpreterFrame *frame)
 static inline void
 _PyFrame_CopyHeader(_PyInterpreterFrame *src, _PyInterpreterFrame *dest)
 {
+    _PyFrame_PromoteAnchoredInputs(PyThreadState_Get());
     dest->f_executable = src->f_executable;
     dest->base = dest->owned_slots;
     // Don't leave a dangling pointer to the old frame when creating generators
@@ -396,7 +500,8 @@ _PyFrame_CopyHeader(_PyInterpreterFrame *src, _PyInterpreterFrame *dest)
 #endif
     dest->return_slot = src->return_slot;
     dest->return_pc = src->return_pc;
-    dest->pending_kwargs = src->pending_kwargs;
+    assert(!_PyFrame_HasAnchoredSelf(src));
+    dest->binding_aux = src->binding_aux;
     dest->pending_redirect = src->pending_redirect;
     /* Copy/takeover has a different lifecycle until a supported producer
      * publishes its exact site/phase. */
@@ -404,6 +509,7 @@ _PyFrame_CopyHeader(_PyInterpreterFrame *src, _PyInterpreterFrame *dest)
     src->phase_state = 0;
     // visited is GC bookkeeping for the current stack walk, not frame state.
     dest->visited = 0;
+    dest->external = src->external;
 #ifdef Py_DEBUG
     dest->lltrace = src->lltrace;
 #endif
@@ -493,11 +599,12 @@ _PyFrame_Initialize(
     _PyFrame_InitIRInstrPtr(frame, code);
     frame->return_pc = frame->instr_ptr;
     frame->return_slot = 0;
-    frame->pending_kwargs = IR_NO_DST;
+    _PyFrame_ClearBindingAux(frame);
     frame->pending_redirect = 0;
     frame->phase_state = 0;
     frame->owner = FRAME_OWNED_BY_THREAD;
     frame->visited = 0;
+    frame->external = 0;
 #ifdef Py_DEBUG
     frame->lltrace = 0;
 #endif
@@ -584,6 +691,7 @@ _PyFrame_MakeAndSetFrameObject(_PyInterpreterFrame *frame);
 static inline PyFrameObject *
 _PyFrame_GetFrameObject(_PyInterpreterFrame *frame)
 {
+    _PyFrame_PromoteAnchoredInputs(PyThreadState_Get());
 
     assert(!_PyFrame_IsIncomplete(frame));
     PyFrameObject *res = (PyFrameObject*)FT_ATOMIC_LOAD_PTR_ACQUIRE(frame->frame_obj);
@@ -853,13 +961,14 @@ _PyFrame_InitializeTrampoline(_PyInterpreterFrame *frame, PyCodeObject *code,
     _PyFrame_InitIRInstrPtr(frame, code);
     frame->owner = FRAME_OWNED_BY_THREAD;
     frame->visited = 0;
+    frame->external = 1;
 #ifdef Py_DEBUG
     frame->lltrace = 0;
 #endif
     assert(return_slot < _PyFrame_NumSlotsForCodeObject(code));
     frame->return_slot = (uint16_t)return_slot;
     frame->return_pc = frame->instr_ptr;
-    frame->pending_kwargs = IR_NO_DST;
+    _PyFrame_ClearBindingAux(frame);
     frame->pending_redirect = 0;
     frame->phase_state = 0;
 }

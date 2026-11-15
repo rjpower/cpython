@@ -87,6 +87,9 @@ typedef struct _PyThreadStateImpl {
     // Nested outlined retirements, including detached result owners.
     struct _PyTransitionRoots *transition_roots;
 
+    /* Number of published non-owning exact-method self bindings. */
+    size_t anchored_inputs;
+
     // Distinguishes between yield and return from PyEval_EvalFrame().
     // See gen_send_ex2() in Objects/genobject.c
     enum {

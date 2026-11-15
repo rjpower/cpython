@@ -61,6 +61,7 @@ class frame "PyFrameObject *" "&PyFrame_Type"
 static PyObject *
 framelocalsproxy_getval(_PyInterpreterFrame *frame, PyCodeObject *co, int i)
 {
+    _PyFrame_PromoteAnchoredInputs(_PyThreadState_GET());
     PyValue *fast = _PyFrame_GetLocalsArray(frame);
     _PyLocals_Kind kind = _PyLocals_GetKind(co->co_localspluskinds, i);
 
@@ -305,6 +306,7 @@ add_overwritten_fast_local(PyFrameObject *frame, PyObject *obj)
 static int
 framelocalsproxy_setitem(PyObject *self, PyObject *key, PyObject *value)
 {
+    _PyFrame_PromoteAnchoredInputs(_PyThreadState_GET());
     /* Merge locals into fast locals */
     PyFrameObject *frame = PyFrameLocalsProxyObject_CAST(self)->frame;
     PyValue *fast = _PyFrame_GetLocalsArray(frame->f_frame);
@@ -4160,6 +4162,7 @@ init_frame(PyThreadState *tstate, _PyInterpreterFrame *frame,
     }
     _PyFrame_Initialize(tstate, frame, PyValue_DUP(PyValue_FromObjectBorrow(func)),
                         Py_XNewRef(locals), code, frame->owned_slots, NULL);
+    frame->external = 1;
 }
 
 PyFrameObject*

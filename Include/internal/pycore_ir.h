@@ -571,6 +571,8 @@ enum {
 #define _PyIR_PHASE_ERROR_SCOPE (1u << 14)
 
 typedef struct _PyCodeExec {
+    /* Immutable parameter-use certificate; never inferred from source names. */
+    uint64_t anchored_self_eligible;
     _PyIRWord *words;
     char *entries;          // feedback entry 0, or NULL if no instruction
                             // has an entry

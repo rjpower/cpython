@@ -107,7 +107,8 @@ _PyGC_TraceVisitTransitionRoots(PyThreadState *tstate, visitproc visit, void *ar
         }
         else if (roots->home_authority == _PyIR_HOME_NULL_CONTROL_READABLE) {
             assert(roots->homes == NULL);
-            for (int i = 0; i < roots->remaining; i++) {
+            int begin = _PyFrame_HasAnchoredSelf(frame) ? 1 : 0;
+            for (int i = begin; i < roots->remaining; i++) {
                 int err = visit_transition_value(frame->base[i], visit, arg);
                 if (err) {
                     return err;
@@ -121,6 +122,9 @@ _PyGC_TraceVisitTransitionRoots(PyThreadState *tstate, visitproc visit, void *ar
             uint32_t cursor = 0;
             int begin, end;
             while (_PyFrame_NextHomeRange(view, &cursor, &begin, &end)) {
+                if (begin == 0 && _PyFrame_HasAnchoredSelf(frame)) {
+                    begin = 1;
+                }
                 for (int i = begin; i < Py_MIN(end, roots->remaining); i++) {
                     int err = visit_transition_value(frame->base[i], visit, arg);
                     if (err) {

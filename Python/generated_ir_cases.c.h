@@ -14728,6 +14728,21 @@
                     assert(_PyOpcode_Deopt[opcode] == (FOR_ITER));
                     JUMP_TO_PREDICTED(FOR_ITER);
                 }
+                frame->phase_state = 0;
+                #ifndef Py_GIL_DISABLED
+                if (gen->gi_delegation != NULL || (_PY_IR_FOR_ITER == _PY_IR_SEND && frame->owner == FRAME_OWNED_BY_GENERATOR)) {
+                    _PyInterpreterFrame *ir_entered_frame;
+                    if (_PyGen_TryEnterDelegation(tstate, frame, gen, this_instr, next_instr, IR_B(ir_word), IR_A(ir_word), _PY_IR_FOR_ITER == _PY_IR_SEND, &ir_entered_frame) == _Py_GEN_DELEGATION_ENTERED) {
+                        frame = ir_entered_frame;
+                        slots = _PyFrame_Slots(frame);
+                        LOAD_IP(0);
+                        IR_SKIP_RESUME();
+                        DTRACE_FUNCTION_ENTRY();
+                        LLTRACE_RESUME_FRAME();
+                        DISPATCH();
+                    }
+                }
+                #endif
                 if (!gen_try_set_executing((PyGenObject *)gen)) {
                     UPDATE_MISS_STATS(FOR_ITER);
                     assert(_PyOpcode_Deopt[opcode] == (FOR_ITER));
@@ -17795,6 +17810,17 @@
                 frame->instr_ptr = next_instr;
                 PyGenObject *ir_yield_gen = _PyGen_GetGeneratorFromFrame(frame);
                 assert(_PyValue_IsHome(outgoing));
+                {
+                    _PyInstr *ir_delegated_next = _PyGen_TryYieldDelegation(tstate, ir_yield_gen, next_instr, (uint16_t)IR_A(ir_word), true, outgoing);
+                    if (ir_delegated_next != NULL) {
+                        frame = tstate->current_frame;
+                        slots = _PyFrame_Slots(frame);
+                        next_instr = ir_delegated_next;
+                        LLTRACE_RESUME_FRAME();
+                        ((_PyThreadStateImpl *)tstate)->generator_return_kind = GENERATOR_YIELD;
+                        DISPATCH();
+                    }
+                }
                 DTRACE_FUNCTION_RETURN();
                 tstate->exc_info = ir_yield_gen->gi_exc_state.previous_item;
                 ir_yield_gen->gi_exc_state.previous_item = NULL;
@@ -17804,13 +17830,13 @@
                 _PyThreadState_UpdateLastProfiledFrame(tstate, frame, frame->previous);
                 frame = tstate->current_frame = frame->previous;
                 ir_yield_frame->previous = NULL;
-                ((_PyThreadStateImpl *)tstate)->generator_return_kind = GENERATOR_YIELD;
                 _PyFrame_PublishDelegatedSuspension(ir_yield_frame);
                 FT_ATOMIC_STORE_INT8_RELEASE(ir_yield_gen->gi_frame_state, FRAME_SUSPENDED_YIELD_FROM);
                 slots = _PyFrame_Slots(frame);
                 next_instr = frame->return_pc;
                 if (_PyFrame_SetReturnValue(frame, outgoing)) { next_instr = frame->return_pc; }
                 LLTRACE_RESUME_FRAME();
+                ((_PyThreadStateImpl *)tstate)->generator_return_kind = GENERATOR_YIELD;
                 DISPATCH();
             }
         }
@@ -17872,6 +17898,7 @@
                 PyValue temp = retval;
                 frame->phase_state = 0;
                 window[0] = PyValue_NULL;
+                frame->phase_state = 0;
                 DTRACE_FUNCTION_RETURN();
                 tstate->exc_info = gen->gi_exc_state.previous_item;
                 gen->gi_exc_state.previous_item = NULL;
@@ -17883,7 +17910,6 @@
                 _PyThreadState_UpdateLastProfiledFrame(tstate, gen_frame, gen_frame->previous);
                 frame = tstate->current_frame = frame->previous;
                 gen_frame->previous = NULL;
-                ((_PyThreadStateImpl *)tstate)->generator_return_kind = GENERATOR_YIELD;
                 FT_ATOMIC_STORE_INT8_RELEASE(gen->gi_frame_state, FRAME_SUSPENDED + oparg);
                 #ifdef Py_DEBUG
                 if (frame->f_executable != NULL) {
@@ -17902,6 +17928,7 @@
                 LLTRACE_RESUME_FRAME();
             }
             IR_STORE_RETURN(value);
+            ((_PyThreadStateImpl *)tstate)->generator_return_kind = GENERATOR_YIELD;
             DISPATCH();
         }
 
@@ -23048,35 +23075,51 @@
                 assert(frame->owner != FRAME_OWNED_BY_INTERPRETER);
                 if (!IS_PEP523_HOOKED(tstate) &&
                     (Py_TYPE(receiver_o) == &PyGen_Type || Py_TYPE(receiver_o) == &PyCoro_Type) &&
-                    !(_PyGen_GetEffectiveState((PyGenObject *)receiver_o) == FRAME_CREATED && !PyValue_IsNone(v)) &&
-                    gen_try_set_executing((PyGenObject *)receiver_o))
+                    !(_PyGen_GetEffectiveState((PyGenObject *)receiver_o) == FRAME_CREATED && !PyValue_IsNone(v)))
                 {
                     PyGenObject *gen = (PyGenObject *)receiver_o;
                     frame->phase_state = 0;
-                    {
-                        _PyInterpreterFrame *ir_resumed_frame = &gen->gi_iframe;
-                        PyValue ir_resume_input = PyValue_None;
-                        if (_PY_IR_SEND == _PY_IR_SEND) {
-                            ir_resume_input = IR_SLOT(IR_B(ir_word) + 2);
-                            IR_SLOT(IR_B(ir_word) + 2) = PyValue_NULL;
+                    #ifndef Py_GIL_DISABLED
+                    if (gen->gi_delegation != NULL || (_PY_IR_SEND == _PY_IR_SEND && frame->owner == FRAME_OWNED_BY_GENERATOR)) {
+                        _PyInterpreterFrame *ir_entered_frame;
+                        if (_PyGen_TryEnterDelegation(tstate, frame, gen, this_instr, next_instr, IR_B(ir_word), IR_A(ir_word), _PY_IR_SEND == _PY_IR_SEND, &ir_entered_frame) == _Py_GEN_DELEGATION_ENTERED) {
+                            frame = ir_entered_frame;
+                            slots = _PyFrame_Slots(frame);
+                            LOAD_IP(0);
+                            IR_SKIP_RESUME();
+                            DTRACE_FUNCTION_ENTRY();
+                            LLTRACE_RESUME_FRAME();
+                            DISPATCH();
                         }
-                        frame->return_slot = (uint16_t)(_PY_IR_SEND == _PY_IR_SEND ? IR_B(ir_word) + 2 : IR_A(ir_word));
-                        frame->return_pc = next_instr;
-                        ir_resumed_frame->previous = frame;
-                        gen->gi_exc_state.previous_item = tstate->exc_info;
-                        tstate->exc_info = &gen->gi_exc_state;
-                        frame = tstate->current_frame = ir_resumed_frame;
-                        slots = _PyFrame_Slots(frame);
-                        if (_Py_EnterRecursivePy(tstate)) {
-                            PyValue_XCLOSE(ir_resume_input);
-                            PROCESS_ERROR_AT(EXIT_NOTRACE, 0, frame->instr_ptr);
+                    }
+                    #endif
+                    if (gen_try_set_executing(gen)) {
+                        frame->phase_state = 0;
+                        {
+                            _PyInterpreterFrame *ir_resumed_frame = &gen->gi_iframe;
+                            PyValue ir_resume_input = PyValue_None;
+                            if (_PY_IR_SEND == _PY_IR_SEND) {
+                                ir_resume_input = IR_SLOT(IR_B(ir_word) + 2);
+                                IR_SLOT(IR_B(ir_word) + 2) = PyValue_NULL;
+                            }
+                            frame->return_slot = (uint16_t)(_PY_IR_SEND == _PY_IR_SEND ? IR_B(ir_word) + 2 : IR_A(ir_word));
+                            frame->return_pc = next_instr;
+                            ir_resumed_frame->previous = frame;
+                            gen->gi_exc_state.previous_item = tstate->exc_info;
+                            tstate->exc_info = &gen->gi_exc_state;
+                            frame = tstate->current_frame = ir_resumed_frame;
+                            slots = _PyFrame_Slots(frame);
+                            if (_Py_EnterRecursivePy(tstate)) {
+                                PyValue_XCLOSE(ir_resume_input);
+                                PROCESS_ERROR_AT(EXIT_NOTRACE, 0, frame->instr_ptr);
+                            }
+                            _PyFrame_SetReturnValue(frame, ir_resume_input);
+                            LOAD_IP(0);
+                            IR_SKIP_RESUME();
+                            DTRACE_FUNCTION_ENTRY();
+                            LLTRACE_RESUME_FRAME();
+                            DISPATCH();
                         }
-                        _PyFrame_SetReturnValue(frame, ir_resume_input);
-                        LOAD_IP(0);
-                        IR_SKIP_RESUME();
-                        DTRACE_FUNCTION_ENTRY();
-                        LLTRACE_RESUME_FRAME();
-                        DISPATCH();
                     }
                 }
                 if (!PyValue_IsNull(null_or_index) && PyValue_IsNone(v)) {
@@ -23248,6 +23291,21 @@
                     assert(_PyOpcode_Deopt[opcode] == (SEND));
                     JUMP_TO_PREDICTED(SEND);
                 }
+                frame->phase_state = 0;
+                #ifndef Py_GIL_DISABLED
+                if (gen->gi_delegation != NULL || (_PY_IR_SEND == _PY_IR_SEND && frame->owner == FRAME_OWNED_BY_GENERATOR)) {
+                    _PyInterpreterFrame *ir_entered_frame;
+                    if (_PyGen_TryEnterDelegation(tstate, frame, gen, this_instr, next_instr, IR_B(ir_word), IR_A(ir_word), _PY_IR_SEND == _PY_IR_SEND, &ir_entered_frame) == _Py_GEN_DELEGATION_ENTERED) {
+                        frame = ir_entered_frame;
+                        slots = _PyFrame_Slots(frame);
+                        LOAD_IP(0);
+                        IR_SKIP_RESUME();
+                        DTRACE_FUNCTION_ENTRY();
+                        LLTRACE_RESUME_FRAME();
+                        DISPATCH();
+                    }
+                }
+                #endif
                 if (!gen_try_set_executing((PyGenObject *)gen)) {
                     UPDATE_MISS_STATS(SEND);
                     assert(_PyOpcode_Deopt[opcode] == (SEND));
@@ -25515,6 +25573,17 @@
             frame->instr_ptr = next_instr;
             PyGenObject *ir_yield_gen = _PyGen_GetGeneratorFromFrame(frame);
             assert(_PyValue_IsHome(outgoing));
+            {
+                _PyInstr *ir_delegated_next = _PyGen_TryYieldDelegation(tstate, ir_yield_gen, next_instr, (uint16_t)IR_A(ir_word), true, outgoing);
+                if (ir_delegated_next != NULL) {
+                    frame = tstate->current_frame;
+                    slots = _PyFrame_Slots(frame);
+                    next_instr = ir_delegated_next;
+                    LLTRACE_RESUME_FRAME();
+                    ((_PyThreadStateImpl *)tstate)->generator_return_kind = GENERATOR_YIELD;
+                    DISPATCH();
+                }
+            }
             DTRACE_FUNCTION_RETURN();
             tstate->exc_info = ir_yield_gen->gi_exc_state.previous_item;
             ir_yield_gen->gi_exc_state.previous_item = NULL;
@@ -25524,13 +25593,13 @@
             _PyThreadState_UpdateLastProfiledFrame(tstate, frame, frame->previous);
             frame = tstate->current_frame = frame->previous;
             ir_yield_frame->previous = NULL;
-            ((_PyThreadStateImpl *)tstate)->generator_return_kind = GENERATOR_YIELD;
             _PyFrame_PublishDelegatedSuspension(ir_yield_frame);
             FT_ATOMIC_STORE_INT8_RELEASE(ir_yield_gen->gi_frame_state, FRAME_SUSPENDED_YIELD_FROM);
             slots = _PyFrame_Slots(frame);
             next_instr = frame->return_pc;
             if (_PyFrame_SetReturnValue(frame, outgoing)) { next_instr = frame->return_pc; }
             LLTRACE_RESUME_FRAME();
+            ((_PyThreadStateImpl *)tstate)->generator_return_kind = GENERATOR_YIELD;
             DISPATCH();
         }
 
@@ -25568,6 +25637,18 @@
                 PyValue temp = retval;
                 frame->phase_state = 0;
                 window[0] = PyValue_NULL;
+                frame->phase_state = 0;
+                {
+                    _PyInstr *ir_delegated_next = _PyGen_TryYieldDelegation(tstate, gen, next_instr, (uint16_t)IR_A(ir_word), false, temp);
+                    if (ir_delegated_next != NULL) {
+                        frame = tstate->current_frame;
+                        slots = _PyFrame_Slots(frame);
+                        next_instr = ir_delegated_next;
+                        LLTRACE_RESUME_FRAME();
+                        ((_PyThreadStateImpl *)tstate)->generator_return_kind = GENERATOR_YIELD;
+                        DISPATCH();
+                    }
+                }
                 DTRACE_FUNCTION_RETURN();
                 tstate->exc_info = gen->gi_exc_state.previous_item;
                 gen->gi_exc_state.previous_item = NULL;
@@ -25579,7 +25660,6 @@
                 _PyThreadState_UpdateLastProfiledFrame(tstate, gen_frame, gen_frame->previous);
                 frame = tstate->current_frame = frame->previous;
                 gen_frame->previous = NULL;
-                ((_PyThreadStateImpl *)tstate)->generator_return_kind = GENERATOR_YIELD;
                 FT_ATOMIC_STORE_INT8_RELEASE(gen->gi_frame_state, FRAME_SUSPENDED + oparg);
                 #ifdef Py_DEBUG
                 if (frame->f_executable != NULL) {
@@ -25598,6 +25678,7 @@
                 LLTRACE_RESUME_FRAME();
             }
             IR_STORE_CANONICAL_RETURN(value);
+            ((_PyThreadStateImpl *)tstate)->generator_return_kind = GENERATOR_YIELD;
             DISPATCH();
         }
 

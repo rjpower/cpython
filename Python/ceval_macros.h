@@ -452,11 +452,18 @@ static inline void _Py_LeaveRecursiveCallPy(PyThreadState *tstate)  {
 
 #define IS_PEP523_HOOKED(tstate) (tstate->interp->eval_frame != NULL)
 
+/* Pure predicate shared with a domain that exits before servicing work. */
+static inline uintptr_t
+periodics_pending(PyThreadState *tstate)
+{
+    return _Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker) & _PY_EVAL_EVENTS_MASK;
+}
+
 static inline int
 check_periodics(PyThreadState *tstate) {
     _Py_CHECK_EMSCRIPTEN_SIGNALS_PERIODICALLY();
     QSBR_QUIESCENT_STATE(tstate);
-    if (_Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker) & _PY_EVAL_EVENTS_MASK) {
+    if (periodics_pending(tstate)) {
         return _Py_HandlePending(tstate);
     }
     return 0;
@@ -466,7 +473,7 @@ static inline int
 check_periodics_at_end(PyThreadState *tstate, _PyInterpreterFrame *frame) {
     _Py_CHECK_EMSCRIPTEN_SIGNALS_PERIODICALLY();
     QSBR_QUIESCENT_STATE(tstate);
-    if (_Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker) & _PY_EVAL_EVENTS_MASK) {
+    if (periodics_pending(tstate)) {
         // Do not handle pending interrupts if the previous instruction was LOAD_SPECIAL
         // This may also not handle interrupts if a cache looks like LOAD_SPECIAL,
         // but this is benign as we won't skip periodic checks indefinitely.

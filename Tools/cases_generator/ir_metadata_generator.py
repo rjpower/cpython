@@ -26,6 +26,7 @@ from cwriter import CWriter
 from ir_generator import (
     BINARY_OP_FAMILY,
     EXECUTION_VARIANTS,
+    COMPACT_VARIANTS,
     canonical_handler,
     call_role_variant,
     call_role_variants,
@@ -91,6 +92,8 @@ def handler_facts(analysis: Analysis, formats: dict[str, IRFormat]
         call_role = call_role_variant(name)
         if call_role is not None:
             base = call_role[1]
+        if name in COMPACT_VARIANTS and base == name:
+            base = COMPACT_VARIANTS[name].base
         bases[name] = base
         parts = ["_PyIR_H_METADATA"]
         if name in dispatch:
@@ -110,7 +113,7 @@ def handler_facts(analysis: Analysis, formats: dict[str, IRFormat]
         if name in analysis.pseudos:
             parts.append("_PyIR_H_PSEUDO")
         if name in dispatch and (inst is None or not inst.family) \
-                and not name.startswith("INSTRUMENTED_"):
+                and not name.startswith("INSTRUMENTED_") and name not in COMPACT_VARIANTS:
             parts.append("_PyIR_H_PRISTINE")
             fmt = formats[name]
             if (fmt.fb != "_PyIR_LOC_NONE" and inst is not None
@@ -185,6 +188,57 @@ def format_initializer(fmt: IRFormat, shadow: str,
         f".shadow = {shadow}, "
         f".twin = {contract.twin or 0}, .events = {events_init} }}"
     )
+
+
+
+def generate_compact_selectors(out, formats):
+    entries = {name: variant for name, variant in COMPACT_VARIANTS.items() if name in formats}
+    out.emit("static inline int _PyIR_CompactOrdinary(int handler) {\n")
+    out.emit("switch (handler) {\n")
+    for name, variant in entries.items():
+        out.emit(f"case {name}: return {variant.base};\n")
+    out.emit("default: return handler;\n")
+    out.emit("}\n")
+    out.emit("}\n")
+    out.emit("static inline int _PyIR_CompactNominate(int handler, int local_result) {\n")
+    out.emit("switch (handler) {\n")
+    for base, local, window in (("FOR_ITER", "COMPACT_FOR_LOCAL_PENDING", "COMPACT_FOR_WINDOW_PENDING"),
+                                ("FOR_ITER_LIST", "COMPACT_FOR_LIST_LOCAL", "COMPACT_FOR_LIST_WINDOW")):
+        if local in entries and window in entries:
+            out.emit(f"case {base}: return local_result ? {local} : {window};\n")
+    for name, variant in entries.items():
+        if variant.domain_kind in {"for_local", "for_window"}:
+            continue
+        out.emit(f"case {variant.base}: return {name};\n")
+    out.emit("default: return 0;\n")
+    out.emit("}\n")
+    out.emit("}\n")
+    out.emit("static inline int _PyIR_CompactSelect(int previous, int handler) {\n")
+    out.emit("switch (previous) {\n")
+    groups = (("COMPACT_FOR_LOCAL_PENDING", "COMPACT_FOR_LIST_LOCAL"),
+              ("COMPACT_FOR_WINDOW_PENDING", "COMPACT_FOR_LIST_WINDOW"),
+              ("COMPACT_METHOD_PENDING", "COMPACT_METHOD_NO_DICT", "COMPACT_METHOD_WITH_VALUES"))
+    grouped = set()
+    for group in groups:
+        members = [name for name in group if name in entries]
+        if not members:
+            continue
+        grouped.update(members)
+        for name in members:
+            out.emit(f"case {name}:\n")
+        out.emit("switch (_PyIR_CompactOrdinary(handler)) {\n")
+        for name in members:
+            out.emit(f"case {entries[name].base}: return {name};\n")
+        out.emit("default: break;\n")
+        out.emit("}\n")
+        out.emit("break;\n")
+    for name, variant in entries.items():
+        if name not in grouped:
+            out.emit(f"case {name}: if (_PyIR_CompactOrdinary(handler) == {variant.base}) return {name}; break;\n")
+    out.emit("default: break;\n")
+    out.emit("}\n")
+    out.emit("return _PyIR_CompactOrdinary(handler);\n")
+    out.emit("}\n")
 
 
 def generate_ir_metadata(
@@ -296,6 +350,8 @@ def generate_ir_metadata(
                     out.emit(f"[{base}] = {name},\n")
             out.emit("},\n")
         out.emit("};\n#endif\n\n")
+
+        generate_compact_selectors(out, formats)
 
         layouts = sorted({(fmt.group, fmt.fb_layout) for fmt in formats.values()
                           if fmt.fb_layout is not None})

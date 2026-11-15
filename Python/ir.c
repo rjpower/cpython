@@ -451,6 +451,33 @@ _PyIR_OriginalHandler(_PyInterpreterFrame *frame, const _PyIRWord *instr,
 
 /* The executing copy */
 
+
+/* A one-word cold signature survives only its supported adaptive family.
+ * Observation restores ordinary handlers; unpublished copies are nominated
+ * only by common final semantic replay. */
+int
+_PyIR_ReplaceHandler(PyCodeObject *co, _PyIRWord *words, int i,
+                     int handler, int specialize)
+{
+    assert(i >= 0 && i < Py_SIZE(co));
+#ifdef Py_GIL_DISABLED
+    _PyIRWord old = _Py_atomic_load_uint64_relaxed(&words[i]);
+    if (specialize && (_PyIR_HandlerFlags[IR_HANDLER(old)] & _PyIR_H_INSTRUMENTED)) {
+        return 0;
+    }
+    _PyIRWord replacement = (old & ~(_PyIRWord)0xFFFF) | (uint16_t)handler;
+    if (specialize) {
+        return _Py_atomic_compare_exchange_uint64(&words[i], &old, replacement);
+    }
+#endif
+    int previous = IR_HANDLER(FT_ATOMIC_LOAD_UINT64_RELAXED(words[i]));
+    handler = specialize ? _PyIR_CompactSelect(previous, handler)
+                         : _PyIR_CompactOrdinary(handler);
+    _PyIR_SetHandler(&words[i], handler);
+    return 1;
+}
+
+
 static _PyCodeExec *
 make_exec(PyCodeObject *co)
 {
@@ -472,11 +499,11 @@ make_exec(PyCodeObject *co)
         .nwords = (uint32_t)nwords,
         .nlocalsplus = (uint32_t)co->co_nlocalsplus,
     };
-    if (_PyCode_BuildSemanticPlan(co, &exec->semantic_plan) < 0) {
+    memcpy(words, _PyCode_WORDS(co), words_size);
+    if (_PyCode_BuildSemanticPlan(co, &exec->semantic_plan, words) < 0) {
         _PyMem_NoScanFree(exec);
         return NULL;
     }
-    memcpy(words, _PyCode_WORDS(co), words_size);
     if (fb_size == 0) {
         return exec;
     }

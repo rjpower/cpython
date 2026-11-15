@@ -1,6 +1,7 @@
 """Private immediate-await lifecycle and observation controls."""
 
 import gc
+import inspect
 import marshal
 import threading
 import types
@@ -46,6 +47,7 @@ def check_gc():
 @unittest.skipIf(support.Py_GIL_DISABLED, "private await currently requires the GIL")
 class DeferredAwaitTests(unittest.TestCase):
     def warm(self, parent, *args):
+        _testinternalcapi.get_feedback(parent.__code__, 0)
         self.assertIn("CALL_AWAIT_PENDING", handlers(parent))
         for _ in range(ROUNDS):
             finish(parent(*args))
@@ -88,10 +90,77 @@ class DeferredAwaitTests(unittest.TestCase):
                 co_linetable=b"", co_exceptiontable=b"")
             for admitted in routes(code):
                 with self.subTest(offset=offset, code=admitted):
+                    _testinternalcapi.get_feedback(admitted, 0)
                     selected = [row[0] for row in
                                 _testinternalcapi.get_ir(admitted, True)]
                     self.assertEqual("CALL_AWAIT_PENDING" in selected, offset == 3)
                     self.assertNotIn(ACTIVE, selected)
+
+    def test_bare_yield_callees_decline_even_when_unreachable(self):
+        factory = functions("def factory():\n"
+                            "    async def leaf(payload):\n        return payload\n"
+                            "    return leaf\n")["factory"]
+        factory_code = factory.__code__
+        supported = next(value for value in factory_code.co_consts
+                         if isinstance(value, types.CodeType))
+        generator = functions("def leaf(payload):\n"
+                              "    received = yield payload\n"
+                              "    return received\n")["leaf"].__code__
+        reachable = generator.replace(
+            co_flags=(generator.co_flags & ~inspect.CO_GENERATOR) |
+                     inspect.CO_COROUTINE)
+        words = _testinternalcapi.get_ir(supported)
+        scratch = supported.co_nlocals
+        self.assertGreaterEqual(supported.co_stacksize, 1)
+        self.assertFalse(any(row[0] == "YIELD_VALUE" for row in words))
+        # The original body returns before this structurally valid tail.
+        # Its yield is never executed, but whole-callee coverage must see it.
+        unreachable = supported.replace(
+            co_code=encoded([*words, ("YIELD_VALUE", scratch, scratch, 0),
+                             ("RETURN_VALUE", scratch)]),
+            co_linetable=b"", co_exceptiontable=b"")
+        token, reply = object(), object()
+        for kind, template in (("supported", supported),
+                               ("reachable", reachable),
+                               ("unreachable", unreachable)):
+            for code in routes(template):
+                with self.subTest(kind=kind, code=code):
+                    # MAKE_FUNCTION supplies a real function version. Direct
+                    # FunctionType(callee_code, ...) would hide a bad gate
+                    # behind the unrelated unset-version fallback.
+                    constants = tuple(code if value is supported else value
+                                      for value in factory_code.co_consts)
+                    creator = types.FunctionType(
+                        factory_code.replace(co_consts=constants), {})
+                    leaf = creator()
+                    self.assertIs(leaf.__code__, code)
+                    ns = functions("async def parent(payload):\n"
+                                   "    return await leaf(payload)\n", leaf=leaf)
+                    parent = ns["parent"]
+                    if kind == "supported":
+                        self.warm(parent, token)
+                        self.assertIs(finish(parent(token)), token)
+                        continue
+                    _testinternalcapi.get_feedback(parent.__code__, 0)
+                    self.assertIn("CALL_AWAIT_PENDING", handlers(parent))
+                    for _ in range(ROUNDS):
+                        if kind == "unreachable":
+                            self.assertIs(finish(parent(token)), token)
+                            continue
+                        suspended = parent(token)
+                        try:
+                            self.assertIs(suspended.send(None), token)
+                            self.assertIsInstance(suspended.cr_await,
+                                                  types.CoroutineType)
+                            with self.assertRaises(StopIteration) as stopped:
+                                suspended.send(reply)
+                            self.assertIs(stopped.exception.value, reply)
+                        finally:
+                            suspended.close()
+                    selected = handlers(parent)
+                    self.assertIn("CALL_NO_SELF_PY_EXACT_ARGS", selected)
+                    self.assertNotIn(ACTIVE, selected)
+                    self.assertEqual(check_gc(), [])
 
     def test_recursive_completion_exception_context_and_traceback(self):
         ns = functions("async def leaf(n, payload):\n"

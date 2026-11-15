@@ -39,6 +39,29 @@ def emit_summary(analysis, name, record):
 
 
 class CallSummaryGeneratorTests(unittest.TestCase):
+    def test_existing_method_canonical_outputs_keep_the_shared_guard(self):
+        analysis = analyze_source()
+        formats = ir_generator.compute_formats(analysis)
+        names = ("LOAD_ATTR_METHOD_LAZY_DICT", "LOAD_ATTR_METHOD_NO_DICT",
+                 "LOAD_ATTR_METHOD_WITH_VALUES")
+        for name in names:
+            with self.subTest(name=name):
+                inst = analysis.instructions[name]
+                self.assertEqual(ir_generator.canonical_output_sources(inst, formats[name]),
+                                 frozenset({"attr", "self"}))
+                for record in (False, True):
+                    code, _, writer = emit_summary(analysis, name, record)
+                    self.assertEqual(writer.indents, [0])
+                    self.assertIn("_PyIR_TypeVersionMatches(tp, type_version)", code)
+                    self.assertNotIn("IR_CANONICAL_OUTPUTS", code)
+
+        source = SOURCE.read_text()
+        old = "EXIT_IF(!_PyIR_TypeVersionMatches(tp, type_version));"
+        self.assertIn(old, source)
+        changed = source.replace(old, "EXIT_IF(!UNRECOGNIZED_TYPE_GUARD(tp, type_version));", 1)
+        with self.assertRaisesRegex(SyntaxError, "canonical outputs contain an unrecognized call"):
+            emit_summary(analyze_source(changed), names[0], False)
+
     def test_all_scalar_forms_and_role_variants(self):
         analysis = analyze_source()
         names = ["CALL_PY_SUMMARY_" + str(i) for i in range(4)]

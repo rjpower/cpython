@@ -6774,6 +6774,7 @@ def canonical_output_sources(inst: Instruction, fmt: IRFormat) -> frozenset[str]
         "PyValue_IsObject", "_PyValueGuarded_Load", "_PyType_HasFeature",
         "_PyObject_InlineValues", "FT_ATOMIC_LOAD_UINT_RELAXED",
         "FT_ATOMIC_LOAD_UINT8", "FT_ATOMIC_LOAD_PTR_ACQUIRE",
+        "_PyIR_TypeVersionMatches",
     }
     roots = {"PyValue_DUP", "TAKE", marker}
     trusted = readonly_calls | roots

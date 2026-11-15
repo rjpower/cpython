@@ -170,10 +170,29 @@ class ExecutionVariant:
     local_fields: tuple[str, ...] = ()
     temp_fields: tuple[str, ...] = ()
     shape_cases: bool = False
+    consumed_fields: tuple[str, ...] = ()
 
 
 # Execution-only refinements: canonical words keep their ordinary handlers.
+ROLE_PENDING = {
+    "LOAD_ATTR_LOCAL_PAIR_PENDING": "LOAD_ATTR",
+    "LOAD_ATTR_CONSUMED_PENDING": "LOAD_ATTR",
+    "STORE_ATTR_LOCAL_CONSUMED_PENDING": "STORE_ATTR",
+}
+ROLE_ATTRIBUTES = {
+    "LOAD_ATTR_METHOD_NO_DICT_LOCAL_PAIR": ExecutionVariant(
+        "LOAD_ATTR_METHOD_NO_DICT", local_fields=("B",), temp_fields=("A",)),
+    "LOAD_ATTR_METHOD_WITH_VALUES_LOCAL_PAIR": ExecutionVariant(
+        "LOAD_ATTR_METHOD_WITH_VALUES", local_fields=("B",), temp_fields=("A",)),
+    "LOAD_ATTR_CLASS_CONSUMED": ExecutionVariant(
+        "LOAD_ATTR_CLASS", consumed_fields=("B",), temp_fields=("A",)),
+    "STORE_ATTR_SHAPE_LOCAL_CONSUMED": ExecutionVariant(
+        "STORE_ATTR_SHAPE", local_fields=("A",), consumed_fields=("B",)),
+}
+
+
 EXECUTION_VARIANTS = {
+    **ROLE_ATTRIBUTES,
     "LOAD_ATTR_SHAPE_LOCAL_TEMP": ExecutionVariant(
         "LOAD_ATTR_SHAPE", local_fields=("B",), temp_fields=("A",)),
     "LOAD_ATTR_SHAPE_POLY": ExecutionVariant("LOAD_ATTR_SHAPE", shape_cases=True),
@@ -231,16 +250,45 @@ def call_role_variants(analysis: Analysis) -> dict[str, tuple[str, str, int]]:
 
 
 def execution_variants(analysis: Analysis) -> dict[str, ExecutionVariant]:
-    # Synthetic inputs may reuse a specialization name without its family.
-    return {name: variant for name, variant in EXECUTION_VARIANTS.items()
-            if variant.base in analysis.instructions
-            and analysis.instructions[variant.base].family is not None}
+    # Optional role receipts cannot reject otherwise valid ordinary source.
+    result = {}
+    for name, variant in EXECUTION_VARIANTS.items():
+        inst = analysis.instructions.get(variant.base)
+        if inst is None or inst.family is None:
+            continue
+        if name in ROLE_ATTRIBUTES:
+            head = analysis.instructions[inst.family.name]
+            fmt = compute_format(head.name, [head, inst])
+            try:
+                if not attribute_role_source(inst, fmt, variant):
+                    continue
+            except SyntaxError:
+                continue
+        result[name] = variant
+    return result
+
+
+def role_pending(analysis: Analysis) -> dict[str, str]:
+    variants = execution_variants(analysis)
+    return {name: base for name, base in ROLE_PENDING.items()
+            if any(name == role_pending_for(variant) for variant in variants
+                   if variant in ROLE_ATTRIBUTES)}
+
+
+def role_pending_for(name: str) -> str:
+    variant = ROLE_ATTRIBUTES[name]
+    if variant.base == "STORE_ATTR_SHAPE":
+        return "STORE_ATTR_LOCAL_CONSUMED_PENDING"
+    return ("LOAD_ATTR_LOCAL_PAIR_PENDING" if variant.local_fields else
+            "LOAD_ATTR_CONSUMED_PENDING")
 
 
 def canonical_handler(name: str) -> str:
     role = call_role_variant(name)
     if role is not None:
         return role[0]
+    if name in ROLE_PENDING:
+        return ROLE_PENDING[name]
     variant = EXECUTION_VARIANTS.get(name)
     return variant.base if variant is not None else name
 
@@ -1195,6 +1243,7 @@ def handler_ids(analysis: Analysis) -> dict[str, int]:
            if name != BINARY_OP_FAMILY and name not in STACK_ONLY}
     names = (sorted(analysis.ir_only) + binary_op_handlers(analysis)
              + list(execution_variants(analysis)) + sorted(call_role_variants(analysis)))
+    names += list(role_pending(analysis))
     table = analysis.numbers
     for name in names:
         ids[name] = table.number(
@@ -1214,6 +1263,8 @@ def handler_instructions(analysis: Analysis) -> dict[str, Instruction]:
             result[name] = result[variant.base]
     for name, (base, _, _) in call_role_variants(analysis).items():
         result[name] = result[base]
+    for pending, base in role_pending(analysis).items():
+        result[pending] = result[base]
     return result
 
 
@@ -2366,6 +2417,8 @@ def compute_formats(analysis: Analysis) -> dict[str, IRFormat]:
         local_inputs = {fmt.input_field(k) for k in range(fmt.n_inputs)
                         if fmt.borrow_mask & (1 << k)}
         if ((fmt.window and (variant.local_fields or variant.temp_fields))
+                or not set(variant.consumed_fields) <= local_inputs
+                or set(variant.consumed_fields) & set(variant.local_fields)
                 or not set(variant.local_fields) <= local_inputs
                 or not set(variant.temp_fields) <= {fmt.field_of(ROLE_DST)}
                 or set(variant.local_fields) & set(variant.temp_fields)):
@@ -2373,6 +2426,8 @@ def compute_formats(analysis: Analysis) -> dict[str, IRFormat]:
         formats[name] = fmt
     for name, (base, _, _) in call_role_variants(analysis).items():
         formats[name] = formats[base]
+    for pending, base in role_pending(analysis).items():
+        formats[pending] = formats[base]
     return formats
 
 
@@ -2407,6 +2462,7 @@ class SlotLayout:
                                     # its offset from base
     local_fields: tuple[str, ...] = ()
     temp_fields: tuple[str, ...] = ()
+    consumed_fields: tuple[str, ...] = ()
     store_dst: bool = False         # dst may name a local
     canonical_frame_transfer: bool = False  # proven unchanged canonical slot input
     canonical_result: str | None = None  # checked canonical owner
@@ -2995,6 +3051,8 @@ class IRStack(Stack):
         field = self.layout.in_fields[p]
         macro = "IR_CONSUME_NATIVE_INPUT" if self.layout.native_entry else "IR_CONSUME_INPUT"
         consume = ("PyValue_NULL" if field in self.layout.local_fields else
+                   f"_PyFrame_TakeKnownHome(frame, &IR_SLOT({f}), PyValue_Borrow({names[-1]}))"
+                   if field in self.layout.consumed_fields else
                    f"{macro}({f}, {names[-1]})")
         out.emit(f"{owner_name(field)} = {consume};\n")
         self.take_field(field)
@@ -3110,6 +3168,12 @@ class IRStack(Stack):
             self.publish_field(lay.dst, var, temporary=True,
                 canonical=macro == "IR_STORE_CANONICAL_TEMP_DST")
             return False
+        if lay.temp_fields and var.name in lay.canonical_outputs:
+            if not var.owns_value or var.ir_inplace is not None:
+                raise StackError(f"'{var.name}' lacks its reached canonical owner")
+            out.emit(f"IR_PUBLISH_CANONICAL_TEMP({slot}, {var.name});\n")
+            var.owns_value = False
+            return True
         if previous == "out":
             macro = ("IR_PUBLISH_CANONICAL_TEMP"
                      if var.name == canonical_result or var.name in lay.canonical_outputs else "IR_PUBLISH_TEMP")
@@ -3374,6 +3438,10 @@ class IREmitter(Emitter):
         self.null_outputs: frozenset[str] | None = None
         self.error_source = None
         self.owning_output_source = None
+        self.consumed_takes: set[str] = set()
+        self.canonical_acquisitions = {}
+        self.reached_acquisitions: set[int] = set()
+        self.null_owners: set[str] = set()
         self.callback_current_identity = False
         self.error_unwind_sources = set()
         self.error_terminal_sources = set()
@@ -3736,6 +3804,11 @@ class IREmitter(Emitter):
                 raise analysis_error(
                     f"{tkn.text}({retired.text}) of a view: retire its "
                     f"OWNER()", retired)
+        if (second is not None and self.pending_owner is not None
+                and second.text == self.pending_owner.text
+                and second.text in self.null_owners):
+            second = None
+        self.null_owners.clear()
         storage.clear_inputs("before published receiver retirement")
         if (tkn.text == "IR_RETIRE_PUBLISHED_RESULT"
                 and self.result_publication.canonical_source):
@@ -4395,6 +4468,9 @@ class IREmitter(Emitter):
         arg = tkn_iter.peek()
         assert arg is not None
         field = None if tkn.text == "PyValue_DUP" else self.view_field(arg, storage)
+        if (tkn.text == "PyValue_DUP" and self.statement is not None
+                and id(self.statement) in self.canonical_acquisitions):
+            self.reached_acquisitions.add(id(self.statement))
         if field is None:
             self.emit_function_name(tkn, arg, storage)
             self.out.emit(lparen)
@@ -4499,11 +4575,24 @@ class IREmitter(Emitter):
             text = name.text
         elif tkn.text == "TAKE":
             self.ensure_consumed(field, storage)
-            text = f"IR_TAKE({name.text}, {owner_name(field)})"
+            if field in storage.stack.layout.consumed_fields:
+                text = owner_name(field)
+                self.consumed_takes.add(field)
+            elif field in storage.stack.layout.local_fields:
+                text = f"PyValue_XDUP({name.text})"
+            else:
+                text = f"IR_TAKE({name.text}, {owner_name(field)})"
             storage.stack.taken(storage.stack.field_position(field))
         else:
             self.ensure_consumed(field, storage)
             text = owner_name(field)
+            if field in storage.stack.layout.consumed_fields:
+                self.consumed_takes.add(field)
+        if self.statement is not None and id(self.statement) in self.canonical_acquisitions:
+            self.reached_acquisitions.add(id(self.statement))
+        if (tkn.text == "OWNER" and field in storage.stack.layout.local_fields
+                and self.statement is not None):
+            self.null_owners.add(self.statement.contents[1].text)
         self.out.emit_at(text, tkn)
         self.out.last_token = rparen
         if (tkn.text == "TAKE" and self.statement is not None
@@ -4859,6 +4948,10 @@ class IREmitter(Emitter):
         self.check_stale_views(tokens, storage, inst)
         self.check_spent_views(tokens, storage)
         texts = [t.text for t in tokens]
+        if texts and texts[0] not in {
+                "IR_RETIRE_PUBLISHED", "IR_RETIRE_PUBLISHED_RESULT",
+                "IR_RETIRE_PUBLISHED_PAIR"}:
+            self.null_owners.difference_update(texts)
         if self.pending_owner is not None and self.pending_owner.text in texts \
                 and texts[0] not in ("IR_RETIRE_PUBLISHED",
                                      "IR_RETIRE_PUBLISHED_RESULT",
@@ -5096,6 +5189,11 @@ class IREmitter(Emitter):
                     var.owns_value = (self.owning_take_output == var.name
                         or transport is None and owning_receipt is not None
                         and owning_receipt.result_owned is True)
+        if reachable and id(stmt) in self.reached_acquisitions:
+            target = self.canonical_acquisitions.get(id(stmt))
+            for var in storage.outputs:
+                if var.name == target:
+                    var.owns_value = True
         if guarded is not None and reachable:
             self.refine_current_value(storage, guarded, True)
         if self.observer_source is not None:
@@ -6482,6 +6580,47 @@ def normal_vacate_capability(inst: Instruction, fmt: IRFormat) -> bool:
                     for part in inst.parts if isinstance(part, Uop)))
 
 
+def attribute_role_source(inst: Instruction, fmt: IRFormat,
+                          variant: ExecutionVariant) -> bool:
+    """Resolve actual canonical producers and unconditional input acquisitions."""
+    if fmt.window or any(not isinstance(part, (Uop, Skip)) for part in inst.parts):
+        return False
+    parts = [part for part in inst.parts if isinstance(part, Uop)]
+    if not parts or any(not canonical_body_tokens(part) for part in parts):
+        return False
+    canonical = canonical_output_sources(inst, fmt)
+    if variant.local_fields and variant.temp_fields:
+        return len(canonical) == 2
+    contract = result_publication_contract(inst, fmt)
+    if variant.temp_fields and (contract is None or not contract.canonical_source):
+        return False
+    if any(token.kind == "CMACRO_OTHER" for part in parts for token in part.body.tokens()):
+        return False
+    inputs, _ = external_io(inst)
+    requested = {item.name for k, item in enumerate(inputs)
+                 if fmt.input_field(k) in variant.consumed_fields}
+    acquired = set()
+    for part in parts:
+        tokens = [token for token in part.body.tokens() if token.kind != "COMMENT"]
+        uses = [i for i, token in enumerate(tokens) if token.text in {"TAKE", "OWNER"}
+                and i + 3 < len(tokens) and tokens[i+1].kind == "LPAREN"
+                and tokens[i+2].text in requested and tokens[i+3].kind == "RPAREN"]
+        if not uses:
+            continue
+        if any(not isinstance(stmt, SimpleStmt) for stmt in part.body.body):
+            return False
+        for stmt in part.body.body:
+            text = _statement_text(stmt)
+            for name in requested:
+                for marker in ("TAKE", "OWNER"):
+                    call = [marker, "(", name, ")"]
+                    if any(text[i:i+4] == call for i in range(len(text)-3)):
+                        if name in acquired:
+                            return False
+                        acquired.add(name)
+    return acquired == requested
+
+
 def emit_final_outputs(inst, fmt, mode, stack: IRStack, out: CWriter) -> int | None:
     """The physical final publication shared by ordinary and observed paths."""
     stack.final = True
@@ -7092,6 +7231,15 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
     emitter.call_normal_drained = False
     emitter.call_kind = ""
     emitter.taken_outputs = set()
+    emitter.consumed_takes = set()
+    emitter.reached_acquisitions = set()
+    emitter.null_owners = set()
+    emitter.canonical_acquisitions = {
+        id(stmt): item for part in inst.parts if isinstance(part, Uop)
+        for item in (canonical_output_sources(inst, fmt)
+                     if name in ROLE_ATTRIBUTES and emitter.execution_variant.local_fields
+                     and emitter.execution_variant.temp_fields else ())
+        if (stmt := _sole_top_level_assignment(part, item)) is not None}
     operation = None
     emitter.has_record = record
     if name != inst.name and name not in EXECUTION_VARIANTS and call_role_variant(name) is None:
@@ -7245,8 +7393,10 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
                      owning_result=owned_alias_result(inst, external_io(inst)[1]),
                      call_kind=emitter.call_kind if call_window else None)
     if emitter.execution_variant is not None:
-        layout = replace(layout, local_fields=emitter.execution_variant.local_fields,
-                         temp_fields=emitter.execution_variant.temp_fields)
+        variant = emitter.execution_variant
+        layout = replace(layout, local_fields=variant.local_fields,
+                         temp_fields=variant.temp_fields,
+                         consumed_fields=variant.consumed_fields)
     stack: Stack = IRStack(layout, roles)
     insert_braces = len([p for p in inst.parts if isinstance(p, Uop)]) > 1
     reachable = True
@@ -7262,6 +7412,9 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
             (emitter.shape_read_guards != 1 or emitter.shape_read_uses != 1 or
              not stack.shape_read_complete)):
         raise analysis_error("polymorphic shape execution needs one dominating checked read", inst.where)
+    if (emitter.execution_variant is not None and
+            set(emitter.execution_variant.consumed_fields) != emitter.consumed_takes):
+        raise analysis_error("consumed role needs its reached TAKE", inst.where)
     out.start_line()
     if reachable:
         assert isinstance(stack, IRStack)
@@ -7365,6 +7518,8 @@ def generate_ir_cases(analysis: Analysis, formats: dict[str, IRFormat],
     emitter = IREmitter(out, analysis, formats)
     out.emit("\n")
     for name, inst in sorted(handler_instructions(analysis).items()):
+        if name in ROLE_PENDING:
+            continue
         emitter.handler_format = formats[name]
         emitter.allowed_error_checkpoints = frozenset(
             checkpoint.id for checkpoint in (checkpoints or {}).get(name, ()))
@@ -8701,6 +8856,7 @@ def handler_effects(name: str, inst: Instruction, fmt: IRFormat,
             ("_PyIR_SPECIALIZES", specializes),
             ("_PyIR_BOXES", boxes),
             ("_PyIR_NATIVE_ONLY", native_entry_input_contract(inst)),
+            ("_PyIR_EXECUTION_ONLY", name in ROLE_PENDING or name in ROLE_ATTRIBUTES),
             ("_PyIR_LEARNED_ONLY", bool(EXECUTION_VARIANTS.get(name) and
                                       EXECUTION_VARIANTS[name].shape_cases))):
         if present:
@@ -8723,7 +8879,8 @@ def handler_contracts(analysis: Analysis,
                              error_routes, observer_entries, checkpoints, normal_storage)
     for group in {fmt.group for fmt in formats.values()}:
         members = [name for name in handler_instructions(analysis)
-                   if formats[name].group == group]
+                   if formats[name].group == group
+                   and name not in ROLE_ATTRIBUTES and name not in ROLE_PENDING]
         # Stack-only formats have no independently emitted family members.
         # They cannot acquire a storage certificate from an empty intersection.
         if not members:
@@ -8777,6 +8934,10 @@ def handler_contracts(analysis: Analysis,
             error_checkpoints=checkpoints.get(name, ()),
             normal_storage=normal_storage.get(name),
         )
+    for name in ROLE_ATTRIBUTES.keys() & result.keys():
+        result[name] = replace(result[name], transfer_kind="_PyIR_TRANSFER_UNKNOWN",
+            ownership_events=(), normal_storage=None, error_checkpoints=(), error_routes=(),
+            abrupt_prefix=False, abrupt_operands=False, observer_entry=False)
     return result
 
 
@@ -9020,7 +9181,8 @@ def generate_ir_targets(filenames: list[str], analysis: Analysis,
         out.emit(f"{function_proto(name)};\n")
     out.emit("\n")
     for name in sorted(ids):
-        out.emit(f"{function_proto(name)};\n")
+        if name not in ROLE_PENDING:
+            out.emit(f"{function_proto(name)};\n")
     out.emit("\n")
     out.emit(function_proto("UNKNOWN_OPCODE"))
     out.emit(" {\n")
@@ -9033,6 +9195,8 @@ def generate_ir_targets(filenames: list[str], analysis: Analysis,
     out.emit(f"static py_tail_call_funcptr instruction_funcptr_handler_table[{n}] = {{\n")
     for i in range(n):
         name = by_index.get(i, "UNKNOWN_OPCODE")
+        if name in ROLE_PENDING:
+            name = ROLE_PENDING[name]
         out.emit(f"[{i}] = _TAIL_CALL_{name},\n")
     out.emit("};\n")
 

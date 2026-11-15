@@ -1429,6 +1429,10 @@ validate_code_structure(struct _PyCodeConstructor *con)
             PyErr_SetString(PyExc_ValueError, "code: invalid executable handler");
             return -1;
         }
+        if (_PyIR_FormatOf(handler)->effects & _PyIR_EXECUTION_ONLY) {
+            PyErr_SetString(PyExc_ValueError, "code: execution-only handler");
+            return -1;
+        }
         if (_PyIR_FormatOf(handler)->effects & _PyIR_NATIVE_ONLY) {
             PyErr_SetString(PyExc_ValueError, "code: native-only executable handler");
             return -1;
@@ -3485,7 +3489,8 @@ semantic_has_exceptional_predecessor(const semantic_image *image, int pc)
 
 static int
 normal_transfer_proof(const semantic_image *image,
-                      const _PyIRCodePlan **plan, PyObject **normalized)
+                      const _PyIRCodePlan **plan, PyObject **normalized,
+                      _PyIRWord *executing)
 {
     assert(plan == NULL || normalized == NULL);
     if (normalized != NULL) {
@@ -3788,6 +3793,35 @@ normal_transfer_proof(const semantic_image *image,
         int complete = work.blocks[b].complete;
         work.delegated = work.blocks[b].delegated;
         for (int i = work.blocks[b].start; i < work.blocks[b].end; i++) {
+#ifndef Py_GIL_DISABLED
+            if (executing != NULL) {
+                /* Only final fixed-point incoming facts nominate a role.
+                 * Semantic replay always reads the immutable ordinary image. */
+                _PyIRWord word = words[i];
+                int selected = 0;
+                int a = (int)IR_A(word), b = (int)IR_B(word);
+                if (IR_HANDLER(word) == FOR_ITER && a < nl && b >= nl &&
+                    b + 2 < nl + scratch)
+                {
+                    uint8_t facts = semantic_home_facts(&work, state, b + 2, nl);
+                    if ((facts & (1u << SEM_NO_HOME)) &&
+                        !(facts & (1u << SEM_MAY_OWNER)))
+                    {
+                        selected = _PyIR_RoleNominate(FOR_ITER);
+                    }
+                }
+                else if (IR_HANDLER(word) == LIST_APPEND && a >= nl && b >= nl && a != b) {
+                    /* The ordinary input reader/admission still applies.
+                     * Scratch TAKE returns the same adopted owner even when
+                     * it is NULL: XDUP(NULL) in the other arm is also NULL.
+                     * This equivalence grants no initialization facts. */
+                    selected = _PyIR_RoleNominate(LIST_APPEND);
+                }
+                if (selected) {
+                    _PyIR_SetHandler(&executing[i], selected);
+                }
+            }
+#endif
             if (semantic_error_snapshots(image, &work, state, i, complete) < 0 ||
                 semantic_step(image, &work, state, i, 1, &complete) < 0) {
                 result = -1;
@@ -3928,7 +3962,7 @@ validate_normal_transfers(struct _PyCodeConstructor *con, PyObject **normalized)
             (int)(PyBytes_GET_SIZE(con->fbinit) / sizeof(uint32_t)),
         .semantic = _PyIRSemantic_Stored(con->exceptiontable),
     };
-    int result = normal_transfer_proof(&image, NULL, normalized);
+    int result = normal_transfer_proof(&image, NULL, normalized, NULL);
     if (result < 0 && PyErr_ExceptionMatches(PyExc_ValueError)) {
         _PyErr_FormatNote("while admitting %U (%U)", con->qualname, con->filename);
     }
@@ -3936,7 +3970,8 @@ validate_normal_transfers(struct _PyCodeConstructor *con, PyObject **normalized)
 }
 
 int
-_PyCode_BuildSemanticPlan(PyCodeObject *co, const _PyIRCodePlan **plan)
+_PyCode_BuildSemanticPlan(PyCodeObject *co, const _PyIRCodePlan **plan,
+                          _PyIRWord *executing)
 {
     *plan = NULL;
     int nl = co->co_nlocalsplus;
@@ -3959,7 +3994,7 @@ _PyCode_BuildSemanticPlan(PyCodeObject *co, const _PyIRCodePlan **plan)
         .nfb = co->co_nfeedback,
         .semantic = _PyIRSemantic_Stored(co->co_exceptiontable),
     };
-    return normal_transfer_proof(&image, plan, NULL);
+    return normal_transfer_proof(&image, plan, NULL, executing);
 }
 
 /* The normalized words and all semantic proofs refer to the same immutable

@@ -170,10 +170,19 @@ class ExecutionVariant:
     local_fields: tuple[str, ...] = ()
     temp_fields: tuple[str, ...] = ()
     shape_cases: bool = False
+    consumed_fields: tuple[str, ...] = ()
+    local_result: bool = False
 
 
 # Execution-only refinements: canonical words keep their ordinary handlers.
+ROLE_PENDING = "FOR_ITER_LOCAL_PENDING"
+ROLE_FOR = "FOR_ITER_LIST_LOCAL"
+ROLE_APPEND = "LIST_APPEND_TEMP"
+
+
 EXECUTION_VARIANTS = {
+    ROLE_FOR: ExecutionVariant("FOR_ITER_LIST", local_result=True),
+    ROLE_APPEND: ExecutionVariant("LIST_APPEND", consumed_fields=("B",)),
     "LOAD_ATTR_SHAPE_LOCAL_TEMP": ExecutionVariant(
         "LOAD_ATTR_SHAPE", local_fields=("B",), temp_fields=("A",)),
     "LOAD_ATTR_SHAPE_POLY": ExecutionVariant("LOAD_ATTR_SHAPE", shape_cases=True),
@@ -231,16 +240,30 @@ def call_role_variants(analysis: Analysis) -> dict[str, tuple[str, str, int]]:
 
 
 def execution_variants(analysis: Analysis) -> dict[str, ExecutionVariant]:
-    # Synthetic inputs may reuse a specialization name without its family.
-    return {name: variant for name, variant in EXECUTION_VARIANTS.items()
-            if variant.base in analysis.instructions
-            and analysis.instructions[variant.base].family is not None}
+    # Optional source refinements must not reject valid ordinary definitions.
+    result = {}
+    for name, variant in EXECUTION_VARIANTS.items():
+        inst = analysis.instructions.get(variant.base)
+        if inst is None or inst.family is None and not variant.consumed_fields:
+            continue
+        if variant.local_result or variant.consumed_fields:
+            head = analysis.instructions[inst.family.name] if inst.family else inst
+            members = [head] if head is inst else [head, inst]
+            fmt = compute_format(head.name, members)
+            if variant.local_result and for_local_result_source(inst, fmt) is None:
+                continue
+            if variant.consumed_fields and not consumed_input_source(inst, fmt, variant.consumed_fields):
+                continue
+        result[name] = variant
+    return result
 
 
 def canonical_handler(name: str) -> str:
     role = call_role_variant(name)
     if role is not None:
         return role[0]
+    if name == ROLE_PENDING:
+        return "FOR_ITER"
     variant = EXECUTION_VARIANTS.get(name)
     return variant.base if variant is not None else name
 
@@ -1195,6 +1218,8 @@ def handler_ids(analysis: Analysis) -> dict[str, int]:
            if name != BINARY_OP_FAMILY and name not in STACK_ONLY}
     names = (sorted(analysis.ir_only) + binary_op_handlers(analysis)
              + list(execution_variants(analysis)) + sorted(call_role_variants(analysis)))
+    if "FOR_ITER" in analysis.instructions and ROLE_FOR in execution_variants(analysis):
+        names.append(ROLE_PENDING)
     table = analysis.numbers
     for name in names:
         ids[name] = table.number(
@@ -1214,6 +1239,8 @@ def handler_instructions(analysis: Analysis) -> dict[str, Instruction]:
             result[name] = result[variant.base]
     for name, (base, _, _) in call_role_variants(analysis).items():
         result[name] = result[base]
+    if ROLE_PENDING in handler_ids(analysis):
+        result[ROLE_PENDING] = result["FOR_ITER"]
     return result
 
 
@@ -2366,6 +2393,10 @@ def compute_formats(analysis: Analysis) -> dict[str, IRFormat]:
         local_inputs = {fmt.input_field(k) for k in range(fmt.n_inputs)
                         if fmt.borrow_mask & (1 << k)}
         if ((fmt.window and (variant.local_fields or variant.temp_fields))
+                or variant.local_result and for_local_result_source(analysis.instructions[variant.base], fmt) is None
+                or not set(variant.consumed_fields) <= local_inputs
+                or set(variant.consumed_fields) & set(variant.local_fields)
+                or variant.consumed_fields and not consumed_input_source(analysis.instructions[variant.base], fmt, variant.consumed_fields)
                 or not set(variant.local_fields) <= local_inputs
                 or not set(variant.temp_fields) <= {fmt.field_of(ROLE_DST)}
                 or set(variant.local_fields) & set(variant.temp_fields)):
@@ -2373,6 +2404,8 @@ def compute_formats(analysis: Analysis) -> dict[str, IRFormat]:
         formats[name] = fmt
     for name, (base, _, _) in call_role_variants(analysis).items():
         formats[name] = formats[base]
+    if ROLE_PENDING in handler_ids(analysis):
+        formats[ROLE_PENDING] = formats["FOR_ITER"]
     return formats
 
 
@@ -2407,6 +2440,8 @@ class SlotLayout:
                                     # its offset from base
     local_fields: tuple[str, ...] = ()
     temp_fields: tuple[str, ...] = ()
+    consumed_fields: tuple[str, ...] = ()
+    local_result: str | None = None
     store_dst: bool = False         # dst may name a local
     canonical_frame_transfer: bool = False  # proven unchanged canonical slot input
     canonical_result: str | None = None  # checked canonical owner
@@ -2995,6 +3030,8 @@ class IRStack(Stack):
         field = self.layout.in_fields[p]
         macro = "IR_CONSUME_NATIVE_INPUT" if self.layout.native_entry else "IR_CONSUME_INPUT"
         consume = ("PyValue_NULL" if field in self.layout.local_fields else
+                   f"_PyFrame_TakeKnownHome(frame, &IR_SLOT({f}), PyValue_Borrow({names[-1]}))"
+                   if field in self.layout.consumed_fields else
                    f"{macro}({f}, {names[-1]})")
         out.emit(f"{owner_name(field)} = {consume};\n")
         self.take_field(field)
@@ -3022,6 +3059,22 @@ class IRStack(Stack):
         lay = self.layout
         if lay.window:
             self.home_node = None
+            if (self.final and lay.local_result is not None and
+                    (memory_offset - lay.base).as_int() == 2):
+                if (var.name != lay.local_result or not var.owns_value or
+                        var.ir_inplace is not None):
+                    raise StackError("local body result lacks its reached owning acquisition")
+                # The ordinary window move vacates this physical source too.
+                # It contains no owner; stale raw bits are not read here.
+                out.emit(f"{self.window_slot(memory_offset)} = PyValue_NULL;\n")
+                out.emit("{\n")
+                out.emit("PyValue ir_old = IR_SLOT(IR_A(ir_word));\n")
+                out.emit(f"_PyFrame_ReplaceKnownHome(frame, &IR_SLOT(IR_A(ir_word)), PyValue_Borrow(ir_old), {var.name});\n")
+                out.emit("_PyValue_CheckHome(IR_SLOT(IR_A(ir_word)));\n")
+                out.emit("IR_RETIRE_LOCAL(ir_old);\n")
+                out.emit("}\n")
+                var.kill()
+                return False
             role = self.call_input_role(memory_offset)
             if role is not None:
                 out.emit(f"if (call_state & {role}) {{\n")
@@ -3374,6 +3427,8 @@ class IREmitter(Emitter):
         self.null_outputs: frozenset[str] | None = None
         self.error_source = None
         self.owning_output_source = None
+        self.local_result_source = None
+        self.consumed_takes: set[str] = set()
         self.callback_current_identity = False
         self.error_unwind_sources = set()
         self.error_terminal_sources = set()
@@ -4499,7 +4554,13 @@ class IREmitter(Emitter):
             text = name.text
         elif tkn.text == "TAKE":
             self.ensure_consumed(field, storage)
-            text = f"IR_TAKE({name.text}, {owner_name(field)})"
+            if field in storage.stack.layout.consumed_fields:
+                text = owner_name(field)
+                self.consumed_takes.add(field)
+            elif field in storage.stack.layout.local_fields:
+                text = f"PyValue_XDUP({name.text})"
+            else:
+                text = f"IR_TAKE({name.text}, {owner_name(field)})"
             storage.stack.taken(storage.stack.field_position(field))
         else:
             self.ensure_consumed(field, storage)
@@ -5096,6 +5157,12 @@ class IREmitter(Emitter):
                     var.owns_value = (self.owning_take_output == var.name
                         or transport is None and owning_receipt is not None
                         and owning_receipt.result_owned is True)
+        if (reachable and self.local_result_source is not None and
+                stmt is self.local_result_source.acquisition):
+            target = self.local_result_source.result
+            for var in storage.outputs:
+                if var.name == target:
+                    var.owns_value = True
         if guarded is not None and reachable:
             self.refine_current_value(storage, guarded, True)
         if self.observer_source is not None:
@@ -6482,10 +6549,113 @@ def normal_vacate_capability(inst: Instruction, fmt: IRFormat) -> bool:
                     for part in inst.parts if isinstance(part, Uop)))
 
 
+@dataclass(frozen=True)
+class LocalBodyResult:
+    result: str
+    acquisition: SimpleStmt
+
+
+def for_local_result_source(inst: Instruction, fmt: IRFormat) -> LocalBodyResult | None:
+    """The actual list body arm acquires one canonical item before commit.
+
+    This bounded recipe preserves the ordinary cursor and completion protocol.
+    It does not certify arbitrary windows or derive a fact from an assertion.
+    """
+    parts = [part for part in inst.parts if isinstance(part, Uop)]
+    inputs, outputs = external_io(inst)
+    if (not fmt.window or fmt.dst_offset != 2 or
+            fmt.field_of(ROLE_DST) != "A" or fmt.field_of(ROLE_BASE) != "B" or
+            len(parts) != 3 or any(not isinstance(part, (Uop, Skip)) for part in inst.parts) or
+            len(inputs) != 2 or len(outputs) != 3 or
+            any(item.is_array() for item in inputs) or
+            any(entry.item.is_array() for entry in outputs) or
+            [entry.external for entry in outputs] != [0, 1, -1]):
+        return None
+    if any(item.name == "ir_old" for part in parts
+           for item in (*part.stack.inputs, *part.stack.outputs, *part.caches)):
+        return None
+    expected = (
+        """{
+            assert(PyValue_IsObject(iter));
+            PyObject *iter_o = PyValue_AsKnownObjectBorrow(iter);
+            EXIT_IF(Py_TYPE(iter_o) != &PyList_Type);
+            assert(PyValue_IsTaggedIndex(null_or_index));
+            #ifdef Py_GIL_DISABLED
+            EXIT_IF(!_Py_IsOwnedByCurrentThread(iter_o) && !_PyObject_GC_IS_SHARED(iter_o));
+            #endif
+        }""",
+        """{
+            #ifdef Py_GIL_DISABLED
+            #else
+            PyObject *list_o = PyValue_AsKnownObjectBorrow(iter);
+            assert(Py_TYPE(list_o) == &PyList_Type);
+            STAT_INC(FOR_ITER, hit);
+            if ((size_t)PyValue_UntagIndex(null_or_index) >= (size_t)PyList_GET_SIZE(list_o)) {
+                null_or_index = PyValue_TagIndex(-1);
+                PyValue completed = PyValue_None;
+                IR_COMPLETE_STEP(_PY_IR_FOR_ITER, completed, oparg);
+            }
+            #endif
+        }""",
+        """{
+            PyObject *list_o = PyValue_AsKnownObjectBorrow(iter);
+            assert(PyList_CheckExact(list_o));
+            next = PyValue_XDUP(PyList_GET_VALUE(list_o, PyValue_UntagIndex(null_or_index)));
+            null_or_index = PyValue_IncrementTaggedIndexNoOverflow(null_or_index);
+        }""",
+    )
+    names = {inputs[0].name: "iter", inputs[1].name: "null_or_index",
+             outputs[2].item.name: "next"}
+    for part, body in zip(parts, expected):
+        # Reparse the current AST too: a stale token stream cannot certify
+        # a mutated producer in a generator extension or source test.
+        current = canonical_body_tokens(part)
+        if not current:
+            return None
+        normalized = [names.get(text, text) for text in current]
+        wanted = [token.text for token in tokenize(body)
+                  if token.kind != "COMMENT"]
+        if normalized != wanted:
+            return None
+    acquisition = next((stmt for stmt in parts[-1].body.body
+                        if isinstance(stmt, SimpleStmt) and
+                        (assignment := value_assignment(stmt.contents)) is not None and
+                        assignment[0] == outputs[2].item.name), None)
+    if acquisition is None:
+        return None
+    return LocalBodyResult(outputs[2].item.name, acquisition)
+
+
+def consumed_input_source(inst: Instruction, fmt: IRFormat,
+                          fields: tuple[str, ...]) -> bool:
+    """Every requested scratch transfer is an unconditional actual TAKE."""
+    parts = [part for part in inst.parts if isinstance(part, Uop)]
+    if (len(parts) != 1 or inst.parts != parts or
+            not canonical_body_tokens(parts[0]) or
+            any(not isinstance(stmt, SimpleStmt) for stmt in parts[0].body.body)):
+        return False
+    inputs, _ = external_io(inst)
+    acquired = set()
+    for stmt in parts[0].body.body:
+        assignment = value_assignment(stmt.contents)
+        if assignment is None:
+            continue
+        rhs = [token.text for token in assignment[2]]
+        if len(rhs) == 4 and rhs[0] == "TAKE" and rhs[1] == "(" and rhs[3] == ")":
+            for index, item in enumerate(inputs):
+                if item.name == rhs[2] and not item.is_array():
+                    position = index - (len(inputs) - fmt.n_inputs) if fmt.window else index
+                    if position >= 0:
+                        acquired.add(fmt.input_field(position))
+    return set(fields) <= acquired
+
+
 def emit_final_outputs(inst, fmt, mode, stack: IRStack, out: CWriter) -> int | None:
     """The physical final publication shared by ordinary and observed paths."""
     stack.final = True
     stack.flush(out)
+    if stack.layout.local_result is not None:
+        return fmt.dst_offset
     if mode == STORE_RESULT and fmt.window:
         dst = FIELD_VARS[fmt.field_of(ROLE_DST)]
         if stack.observer_deferred is not None:
@@ -7092,6 +7262,8 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
     emitter.call_normal_drained = False
     emitter.call_kind = ""
     emitter.taken_outputs = set()
+    emitter.consumed_takes = set()
+    emitter.local_result_source = None
     operation = None
     emitter.has_record = record
     if name != inst.name and name not in EXECUTION_VARIANTS and call_role_variant(name) is None:
@@ -7245,8 +7417,16 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
                      owning_result=owned_alias_result(inst, external_io(inst)[1]),
                      call_kind=emitter.call_kind if call_window else None)
     if emitter.execution_variant is not None:
-        layout = replace(layout, local_fields=emitter.execution_variant.local_fields,
-                         temp_fields=emitter.execution_variant.temp_fields)
+        variant = emitter.execution_variant
+        if variant.local_result:
+            emitter.local_result_source = for_local_result_source(inst, fmt)
+            if emitter.local_result_source is None:
+                raise analysis_error("local body result needs its checked producer", inst.where)
+        layout = replace(layout, local_fields=variant.local_fields,
+                         temp_fields=variant.temp_fields,
+                         consumed_fields=variant.consumed_fields,
+                         local_result=(emitter.local_result_source.result
+                                       if emitter.local_result_source else None))
     stack: Stack = IRStack(layout, roles)
     insert_braces = len([p for p in inst.parts if isinstance(p, Uop)]) > 1
     reachable = True
@@ -7262,6 +7442,9 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
             (emitter.shape_read_guards != 1 or emitter.shape_read_uses != 1 or
              not stack.shape_read_complete)):
         raise analysis_error("polymorphic shape execution needs one dominating checked read", inst.where)
+    if (emitter.execution_variant is not None and
+            set(emitter.execution_variant.consumed_fields) != emitter.consumed_takes):
+        raise analysis_error("consumed role needs its reached TAKE", inst.where)
     out.start_line()
     if reachable:
         assert isinstance(stack, IRStack)
@@ -7365,6 +7548,8 @@ def generate_ir_cases(analysis: Analysis, formats: dict[str, IRFormat],
     emitter = IREmitter(out, analysis, formats)
     out.emit("\n")
     for name, inst in sorted(handler_instructions(analysis).items()):
+        if name == ROLE_PENDING:
+            continue
         emitter.handler_format = formats[name]
         emitter.allowed_error_checkpoints = frozenset(
             checkpoint.id for checkpoint in (checkpoints or {}).get(name, ()))
@@ -8701,6 +8886,7 @@ def handler_effects(name: str, inst: Instruction, fmt: IRFormat,
             ("_PyIR_SPECIALIZES", specializes),
             ("_PyIR_BOXES", boxes),
             ("_PyIR_NATIVE_ONLY", native_entry_input_contract(inst)),
+            ("_PyIR_EXECUTION_ONLY", name in {ROLE_PENDING, ROLE_FOR, ROLE_APPEND}),
             ("_PyIR_LEARNED_ONLY", bool(EXECUTION_VARIANTS.get(name) and
                                       EXECUTION_VARIANTS[name].shape_cases))):
         if present:
@@ -8723,7 +8909,8 @@ def handler_contracts(analysis: Analysis,
                              error_routes, observer_entries, checkpoints, normal_storage)
     for group in {fmt.group for fmt in formats.values()}:
         members = [name for name in handler_instructions(analysis)
-                   if formats[name].group == group]
+                   if formats[name].group == group
+                   and name not in {ROLE_FOR, ROLE_APPEND, ROLE_PENDING}]
         # Stack-only formats have no independently emitted family members.
         # They cannot acquire a storage certificate from an empty intersection.
         if not members:
@@ -8777,6 +8964,13 @@ def handler_contracts(analysis: Analysis,
             error_checkpoints=checkpoints.get(name, ()),
             normal_storage=normal_storage.get(name),
         )
+    if ROLE_FOR in result:
+        # This is a conditional window BODY commit, not an unconditional
+        # scalar A publication or a complete window storage graph.
+        result[ROLE_FOR] = replace(result[ROLE_FOR],
+            transfer_kind="_PyIR_TRANSFER_UNKNOWN", ownership_events=(),
+            normal_storage=None, error_checkpoints=(), error_routes=(),
+            abrupt_prefix=False, abrupt_operands=False, observer_entry=False)
     return result
 
 
@@ -9020,7 +9214,8 @@ def generate_ir_targets(filenames: list[str], analysis: Analysis,
         out.emit(f"{function_proto(name)};\n")
     out.emit("\n")
     for name in sorted(ids):
-        out.emit(f"{function_proto(name)};\n")
+        if name != ROLE_PENDING:
+            out.emit(f"{function_proto(name)};\n")
     out.emit("\n")
     out.emit(function_proto("UNKNOWN_OPCODE"))
     out.emit(" {\n")
@@ -9033,6 +9228,8 @@ def generate_ir_targets(filenames: list[str], analysis: Analysis,
     out.emit(f"static py_tail_call_funcptr instruction_funcptr_handler_table[{n}] = {{\n")
     for i in range(n):
         name = by_index.get(i, "UNKNOWN_OPCODE")
+        if name == ROLE_PENDING:
+            name = "FOR_ITER"
         out.emit(f"[{i}] = _TAIL_CALL_{name},\n")
     out.emit("};\n")
 

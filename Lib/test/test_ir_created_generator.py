@@ -127,7 +127,6 @@ class CreatedGeneratorTests(unittest.TestCase):
             frame.f_locals["target"] = None
             frame.f_locals["a0"] = None
             sys.set_coroutine_origin_tracking_depth(2)
-            events.append(_testinternalcapi.gc_verify())
 
         del payload
         was_enabled = gc.isenabled()
@@ -141,7 +140,8 @@ class CreatedGeneratorTests(unittest.TestCase):
             if was_enabled:
                 gc.enable()
         try:
-            self.assertEqual(events, ["collection", []])
+            self.assertEqual(events, ["collection"])
+            self.assertEqual(_testinternalcapi.gc_verify(), [])
             self.assertIsNone(child.cr_origin)
             self.assertIs(child.cr_code, old_code())
             self.assertIs(child.cr_frame.f_locals["a0"], payload_ref())

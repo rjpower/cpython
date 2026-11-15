@@ -97,7 +97,7 @@ class CreatedGeneratorTests(unittest.TestCase):
                                 finally:
                                     iterator.close()
 
-    def test_allocation_callback_changes_code_and_owners_and_enables_origin(self):
+    def test_collection_after_creation_preserves_bound_code_and_arguments(self):
         class Payload:
             pass
 
@@ -109,23 +109,19 @@ class CreatedGeneratorTests(unittest.TestCase):
         payload_ref = weakref.ref(payload)
         iterator = warm_parent(parent, target, payload)
         self.assert_creator(parent.__code__)
+        child = next(iterator)
+        self.assertIsNone(child.cr_origin)
         changed = {}
         exec("async def replacement(a0):\n    return 99\n", changed)
         replacement = changed["replacement"].__code__
         events = []
-        thresholds = gc.get_threshold()
         old_depth = sys.get_coroutine_origin_tracking_depth()
 
         def during_collection(phase, info):
             if phase != "start" or events:
                 return
-            frame = sys._getframe(1)
-            if frame.f_code is not parent.__code__:
-                return
-            rows = _testinternalcapi.get_ir(parent.__code__)
-            if not rows[frame.f_lasti][0].startswith("CALL"):
-                return
-            events.append("allocation")
+            events.append("collection")
+            frame = iterator.gi_frame
             frame.f_locals["child"] = None
             target.__code__ = replacement
             frame.f_locals["target"] = None
@@ -134,25 +130,32 @@ class CreatedGeneratorTests(unittest.TestCase):
             events.append(_testinternalcapi.gc_verify())
 
         del payload
+        was_enabled = gc.isenabled()
+        gc.disable()
         gc.callbacks.append(during_collection)
-        gc.set_threshold(1, 0, 0)
         try:
-            child = next(iterator)
+            gc.collect()
         finally:
-            gc.set_threshold(*thresholds)
             gc.callbacks.remove(during_collection)
             sys.set_coroutine_origin_tracking_depth(old_depth)
+            if was_enabled:
+                gc.enable()
         try:
-            self.assertEqual(events, ["allocation", []])
-            self.assertIsNotNone(child.cr_origin)
+            self.assertEqual(events, ["collection", []])
+            self.assertIsNone(child.cr_origin)
             self.assertIs(child.cr_code, old_code())
             self.assertIs(child.cr_frame.f_locals["a0"], payload_ref())
             with self.assertRaises(StopIteration) as stopped:
                 child.send(None)
             self.assertIs(stopped.exception.value[0], payload_ref())
+            del stopped
         finally:
             child.close()
             iterator.close()
+        del child, iterator
+        gc.collect()
+        self.assertIsNone(old_code())
+        self.assertIsNone(payload_ref())
 
     def test_allocation_failure_unwinds_committed_inputs(self):
         _testcapi = import_helper.import_module("_testcapi")

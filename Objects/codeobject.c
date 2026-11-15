@@ -2155,9 +2155,12 @@ static int
 semantic_await_prefix(const semantic_image *image, semantic_worklist *work,
                        const uint64_t *state, const int *block_at, int pc)
 {
+    /* CALL/GET/None have no interior entry. SEND is the delegation
+     * continuation and may have an ordinary loopback entry; common image
+     * validation supplies its delegated-role proof independently. */
     if (!_PyIR_AwaitPendingHandler() || !_PyIR_AwaitProtocolAvailable() ||
         (pc < 0 || image->n - pc < 4) ||
-        block_at[pc] != block_at[pc + 3]) {
+        block_at[pc] != block_at[pc + 2]) {
         return 0;
     }
     const _PyIRWord *words = image->words + pc;

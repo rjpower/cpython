@@ -187,7 +187,7 @@ class DeferredAwaitSourceTests(unittest.TestCase):
         replay = (root / "Objects/codeobject.c").read_text()
         prefix = replay.split("semantic_await_prefix(", 1)[1]
         prefix = prefix.split("static void\nsemantic_enqueue", 1)[0]
-        self.assertIn("block_at[pc] != block_at[pc + 3]", prefix)
+        self.assertIn("block_at[pc] != block_at[pc + 2]", prefix)
         self.assertIn("SEM_NO_HOME", prefix)
         self.assertIn("SEM_MAY_OWNER", prefix)
         self.assertNotIn("SEM_NULL", prefix)

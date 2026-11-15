@@ -861,6 +861,26 @@ shape_read_dup(PyObject *owner, uint32_t offset)
 #else
 #  define IR_SKIP_RESUME_TLBC() 1
 #endif
+#if !defined(Py_DEBUG) && !defined(Py_GIL_DISABLED) && !defined(WITH_DTRACE) && !defined(__EMSCRIPTEN__)
+#  define IR_DELEGATED_RESUME_CAN_SKIP() \
+    (!frame->pending_redirect && \
+     _Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker) == \
+         FT_ATOMIC_LOAD_UINTPTR_ACQUIRE( \
+             _PyFrame_GetCode(frame)->_co_instrumentation_version) && \
+     IR_SKIP_RESUME_TLBC() && IR_SKIP_RESUME_EMSCRIPTEN())
+#else
+#  define IR_DELEGATED_RESUME_CAN_SKIP() 0
+#endif
+/* This head proves the fixed SEND/yield/RESUME/no-interrupt-jump cycle.
+ * Preserve the reached jump PC; dispatch still reads SEND's current handler. */
+#define IR_COMPLETE_DELEGATED_RESUME(origin) \
+    do { \
+        frame->phase_state = 0; \
+        frame->instr_ptr = (origin); \
+        frame->instr_ptr = (origin) + 1; \
+        next_instr = (origin) - 2; \
+        INSTRUCTION_STATS(JUMP_BACKWARD_NO_INTERRUPT); \
+    } while (0)
 #define IR_SKIP_RESUME() \
     do { \
         if (IR_HANDLER(*next_instr) == RESUME && \
@@ -871,6 +891,12 @@ shape_read_dup(PyObject *owner, uint32_t offset)
         { \
             frame->instr_ptr = next_instr; \
             next_instr++; \
+        } \
+        else if (IR_HANDLER(*next_instr) == RESUME_DELEGATED && \
+                 IR_DELEGATED_RESUME_CAN_SKIP()) \
+        { \
+            _PyInstr *ir_resume_origin = next_instr; \
+            IR_COMPLETE_DELEGATED_RESUME(ir_resume_origin); \
         } \
     } while (0)
 

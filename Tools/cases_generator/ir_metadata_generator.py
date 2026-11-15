@@ -84,6 +84,8 @@ def handler_facts(analysis: Analysis, formats: dict[str, IRFormat]
     for name in ids:
         inst = insts.get(name) or analysis.instructions.get(name)
         base = inst.family.name if inst is not None and inst.family else name
+        if name in EXECUTION_VARIANTS and (inst is None or not inst.family):
+            base = canonical_handler(name)
         if name.startswith("INSTRUMENTED_") and base == name:
             original = name[len("INSTRUMENTED_"):]
             if original in ids:
@@ -97,7 +99,7 @@ def handler_facts(analysis: Analysis, formats: dict[str, IRFormat]
             parts.append("_PyIR_H_DISPATCH")
             if inst is not None and not inst.properties.no_save_ip:
                 parts.append("_PyIR_H_SAVES_IP")
-        if inst is not None and inst.family:
+        if (inst is not None and inst.family) or name in EXECUTION_VARIANTS:
             parts.append("_PyIR_H_SPECIALIZED")
         if name.startswith("INSTRUMENTED_"):
             parts.append("_PyIR_H_INSTRUMENTED")
@@ -110,7 +112,7 @@ def handler_facts(analysis: Analysis, formats: dict[str, IRFormat]
         if name in analysis.pseudos:
             parts.append("_PyIR_H_PSEUDO")
         if name in dispatch and (inst is None or not inst.family) \
-                and not name.startswith("INSTRUMENTED_"):
+                and not name.startswith("INSTRUMENTED_") and name not in EXECUTION_VARIANTS:
             parts.append("_PyIR_H_PRISTINE")
             fmt = formats[name]
             if (fmt.fb != "_PyIR_LOC_NONE" and inst is not None

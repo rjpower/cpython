@@ -91,6 +91,7 @@ word_opcode(_PyIRWord *words, int i)
 static inline void
 set_word_opcode(PyCodeObject *code, _PyIRWord *words, int i, int opcode)
 {
+    _PyIR_DefuseDelegatedResume(words, i);
     _PyIR_SetHandler(&words[i], _PyCode_HandlerFor(code, i, opcode));
 }
 
@@ -2712,6 +2713,7 @@ done:;
             }
         }
     }
+    _PyCode_SelectDelegatedResumes(code, exec->words);
     FT_ATOMIC_STORE_UINTPTR_RELEASE(code->_co_instrumentation_version,
                                     global_version(interp));
 

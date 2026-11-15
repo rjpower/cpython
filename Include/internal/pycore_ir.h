@@ -773,6 +773,10 @@ PyAPI_FUNC(int) _PyIR_OriginalHandler(struct _PyInterpreterFrame *frame,
  * of the word at index i of co, on that word. */
 PyAPI_FUNC(int) _PyCode_HandlerFor(PyCodeObject *co, int i, int opcode);
 
+/* Cold executing-copy selection and two-site instrumentation defusion. */
+void _PyCode_SelectDelegatedResumes(PyCodeObject *co, _PyIRWord *words);
+void _PyIR_DefuseDelegatedResume(_PyIRWord *words, int site);
+
 /* Rewrite the handler of the word at instr of an executing copy, for
  * specialisation and instrumentation.  The fields never change, but other
  * threads may be dispatching on the word. */

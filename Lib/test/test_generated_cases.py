@@ -3419,6 +3419,60 @@ class TestIRCases(unittest.TestCase):
         finally:
             twin.parts[0] = observer
 
+    def test_delegated_resume_requires_actual_source_contracts(self):
+        source = Path(__file__).resolve().parents[2] / "Python" / "bytecodes.c"
+        analysis = analyzer.analyze_files([str(source)])
+        self.assertTrue(ir_generator.delegated_resume_contract(analysis))
+        instructions = ir_generator.all_instructions(analysis)
+        extra = self.analyze("\ninst(OP, (--)) { opaque(frame); }\n")
+        statement = extra.instructions["OP"].parts[0].body.body[0]
+        for name in ("SEND", "YIELD_DELEGATED", "RESUME", "JUMP_BACKWARD_NO_INTERRUPT"):
+            with self.subTest(name=name):
+                part = next(part for part in reversed(instructions[name].parts)
+                            if isinstance(part, analyzer.Uop))
+                original = part.body.body
+                part.body.body = original + [statement]
+                try:
+                    with self.assertRaisesRegex(SyntaxError, "delegated"):
+                        ir_generator.delegated_resume_contract(analysis)
+                finally:
+                    part.body.body = original
+
+    def test_delegated_resume_refinement_keeps_semantic_maps_and_fallback(self):
+        source = Path(__file__).resolve().parents[2] / "Python" / "bytecodes.c"
+        analysis = analyzer.analyze_files([str(source)])
+        formats = ir_generator.compute_formats(analysis)
+        name = "RESUME_DELEGATED"
+        ids, bases, flags = ir_metadata_generator.handler_facts(analysis, formats)
+        self.assertEqual(bases[name], "RESUME")
+        self.assertEqual(ir_metadata_generator.shadow_of(name, analysis), "RESUME")
+        self.assertEqual(ir_generator.twin_of(name, formats[name], ids), "INSTRUMENTED_RESUME")
+        self.assertIn("_PyIR_H_SPECIALIZED", flags[name])
+        self.assertNotIn("_PyIR_H_PRISTINE", flags[name])
+        self.assertEqual(formats[name], formats["RESUME"])
+        output = io.StringIO()
+        out = CWriter(output, 0, False)
+        emitter = ir_generator.IREmitter(out, analysis, formats)
+        instruction = ir_generator.handler_instructions(analysis)[name]
+        ir_generator.generate_handler(name, instruction, formats[name], emitter, out, False)
+        body = output.getvalue()
+        fast = body.index("IR_COMPLETE_DELEGATED_RESUME(this_instr)")
+        ordinary = body.index("// _MAYBE_INSTRUMENT")
+        self.assertLess(fast, ordinary)
+        self.assertIn("next_instr = this_instr;", body[ordinary:])
+        self.assertIn("_CHECK_PERIODIC_IF_NOT_YIELD_FROM", body[ordinary:])
+
+    def test_delegated_resume_preserves_ordinary_skip_arm(self):
+        source = Path(__file__).resolve().parents[2] / "Python" / "ceval_macros.h"
+        body = source.read_text().split("#define IR_SKIP_RESUME()", 1)[1]
+        body = body.split("/* After a frame switch", 1)[0]
+        ordinary = body.index("IR_HANDLER(*next_instr) == RESUME &&")
+        refined = body.index("else if (IR_HANDLER(*next_instr) == RESUME_DELEGATED")
+        self.assertLess(ordinary, refined)
+        self.assertIn("frame->instr_ptr = next_instr;", body[ordinary:refined])
+        self.assertIn("next_instr++;", body[ordinary:refined])
+        self.assertNotIn("IR_COMPLETE_DELEGATED_RESUME", body[ordinary:refined])
+
     def test_normal_vacate_observer_frame_footprint(self):
         source = Path(__file__).resolve().parents[2] / "Python" / "bytecodes.c"
         analysis = analyzer.analyze_files([str(source)])

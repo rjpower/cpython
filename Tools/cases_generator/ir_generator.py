@@ -170,10 +170,12 @@ class ExecutionVariant:
     local_fields: tuple[str, ...] = ()
     temp_fields: tuple[str, ...] = ()
     shape_cases: bool = False
+    delegated_resume: bool = False
 
 
 # Execution-only refinements: canonical words keep their ordinary handlers.
 EXECUTION_VARIANTS = {
+    "RESUME_DELEGATED": ExecutionVariant("RESUME", delegated_resume=True),
     "LOAD_ATTR_SHAPE_LOCAL_TEMP": ExecutionVariant(
         "LOAD_ATTR_SHAPE", local_fields=("B",), temp_fields=("A",)),
     "LOAD_ATTR_SHAPE_POLY": ExecutionVariant("LOAD_ATTR_SHAPE", shape_cases=True),
@@ -232,9 +234,12 @@ def call_role_variants(analysis: Analysis) -> dict[str, tuple[str, str, int]]:
 
 def execution_variants(analysis: Analysis) -> dict[str, ExecutionVariant]:
     # Synthetic inputs may reuse a specialization name without its family.
-    return {name: variant for name, variant in EXECUTION_VARIANTS.items()
+    result = {name: variant for name, variant in EXECUTION_VARIANTS.items()
             if variant.base in analysis.instructions
             and analysis.instructions[variant.base].family is not None}
+    if delegated_resume_contract(analysis):
+        result["RESUME_DELEGATED"] = EXECUTION_VARIANTS["RESUME_DELEGATED"]
+    return result
 
 
 def canonical_handler(name: str) -> str:
@@ -1538,6 +1543,30 @@ def metadata_only_passthroughs(inst: Instruction) -> frozenset[int]:
         raise analysis_error("metadata passthrough requires the unchanged unread delegated cursor",
                              markers[0])
     return frozenset({1})
+
+
+def delegated_resume_contract(analysis: Analysis) -> bool:
+    """The original SEND/yield and two zero-home resumed operations."""
+    insts = all_instructions(analysis)
+    required = {"SEND", "YIELD_DELEGATED", "RESUME", "JUMP_BACKWARD_NO_INTERRUPT"}
+    if not required <= insts.keys():
+        return False
+    resume = insts["RESUME"]
+    send = insts["SEND"]
+    jump = insts["JUMP_BACKWARD_NO_INTERRUPT"]
+    expected = "{ assert(JUMP_TARGET(oparg) < next_instr); JUMPTO(oparg); }"
+    parts = [part for part in jump.parts if isinstance(part, Uop)]
+    if (normal_transfer_kind(resume, compute_format("RESUME", [resume]))
+            != "_PyIR_TRANSFER_PRESERVE"
+            or send_source_contract(send, compute_format("SEND", [send])) is None
+            or metadata_only_passthroughs(insts["YIELD_DELEGATED"]) != frozenset({1})
+            or len(parts) != 1 or len(jump.parts) != 1
+            or any(external_io(jump))
+            or statement_shape(parts[0].body) != statement_shape(
+                Parser(expected, "<delegated resume jump>").block())):
+        raise analysis_error("delegated resume requires the checked SEND/yield/RESUME/jump bodies",
+                             resume.where)
+    return True
 
 
 def compute_format(group: str, members: list[Instruction]) -> IRFormat:
@@ -7227,6 +7256,11 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
         dst = FIELD_VARS[fmt.field_of(ROLE_DST)]
         out.emit(f"assert(!IR_IS_LOCAL({dst}) && {dst} != IR_NO_DST);\n")
     declare_variables(inst, out, emitter.declared_roles)
+    if emitter.execution_variant is not None and emitter.execution_variant.delegated_resume:
+        out.emit("if (IR_DELEGATED_RESUME_CAN_SKIP()) {\n")
+        out.emit("IR_COMPLETE_DELEGATED_RESUME(this_instr);\n")
+        out.emit("DISPATCH();\n")
+        out.emit("}\n")
     if emitter.execution_variant is not None and emitter.execution_variant.shape_cases:
         out.emit("uint32_t ir_shape_offset;\n")
     for k in range(fmt.n_inputs):

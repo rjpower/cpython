@@ -6494,7 +6494,7 @@ def disjoint_child_transport(inst: Instruction, fmt: IRFormat) -> Uop | None:
     guard_bodies = ("""{
         PyTypeObject *tp = Py_TYPE(PyValue_AsKnownObjectBorrow(owner));
         assert(type_version != 0);
-        EXIT_IF(FT_ATOMIC_LOAD_UINT_RELAXED(tp->tp_version_tag) != type_version);
+        EXIT_IF(!_PyIR_TypeVersionMatches(tp, type_version));
     }""", "{ DEOPT_IF(IS_PEP523_HOOKED(tstate)); }")
     if any(not guard.is_guard() or
            not any(statement_shape(guard.body) == statement_shape(

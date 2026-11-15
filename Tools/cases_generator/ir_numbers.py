@@ -148,12 +148,12 @@ def check_numbers(filenames: list[str]) -> list[str]:
     """Problems that keep the table from matching the source, as messages"""
     # Imported here: the analyzer imports this module.
     from analyzer import analyze_files
-    from ir_generator import handler_ids
+    from ir_generator import handler_ids, await_yield_target_reservations
     problems: list[str] = []
     try:
         analysis = analyze_files(filenames)
         table = analysis.numbers
-        ids = handler_ids(analysis)
+        ids = {**handler_ids(analysis), **await_yield_target_reservations(analysis)}
     except NumberError as e:
         return [str(e)]
     live = set(analysis.opmap) | set(ids)

@@ -1102,6 +1102,10 @@ static const struct {
 
 const _PyInstr *_Py_INTERPRETER_TRAMPOLINE_INSTRUCTIONS_PTR = (_PyInstr*)_Py_INTERPRETER_TRAMPOLINE_INSTRUCTIONS;
 
+/* Dispatch-only: the current semantic site always remains the parent's SEND. */
+const _PyInstr _PyAwait_SendYieldTarget[1] = {
+    IR_WORD(AWAIT_SEND_YIELDED, 0, 0, 0, 0),
+};
 
 
 /* _PyEval_EvalFrameDefault is too large to optimize for speed with PGO on MSVC.
@@ -2053,6 +2057,7 @@ call_enter_private_await(PyThreadState *tstate, _PyInterpreterFrame *parent,
     record->receiver_home = (uint16_t)receiver;
     record->input_home = (uint16_t)(receiver + 2);
     parent->return_slot = (uint16_t)(receiver + 2);
+    assert(!_PyFrame_HasAwaitYieldTarget(parent));
     parent->return_pc = send + 1;
     parent->instr_ptr = send;
     parent->phase_state = _PyIR_PHASE_AWAIT_WAIT;
@@ -2432,6 +2437,7 @@ _PyEval_ProcessError(PyThreadState *tstate, _PyInterpreterFrame *frame,
     for (;;) {
         assert(frame == tstate->current_frame);
         assert(frame->owner != FRAME_OWNED_BY_INTERPRETER);
+        (void)_PyFrame_TakeLogicalReturnPC(frame);
         PyCodeObject *code = _PyFrame_GetCode(frame);
         _PyIRHomeView view;
         _PyIRHomeAuthority authority = _PyIR_HOME_NONE;
@@ -2559,6 +2565,9 @@ _PyEval_ProcessError(PyThreadState *tstate, _PyInterpreterFrame *frame,
         _Py_LeaveRecursiveCallPy(tstate);
         _PyInterpreterFrame *dying = frame;
         frame = tstate->current_frame = dying->previous;
+        /* Cancel the retiring child's control before its finalizers run.
+         * A callback's newer continuation must not be cancelled afterward. */
+        (void)_PyFrame_TakeLogicalReturnPC(frame);
         frame->pending_redirect = 0;
         clear_error_frame(tstate, dying);
         frame->pending_redirect = 0;
@@ -3532,6 +3541,7 @@ clear_await_frame(PyThreadState *tstate, _PyInterpreterFrame *frame,
                    PyValue result, uint8_t reason)
 {
     _PyAwaitRecord *record = _PyFrame_AwaitRecord(frame);
+    assert(!record->send_yield_armed);
     assert(((_PyThreadStateImpl *)tstate)->await_top == record);
     assert(tstate->exc_info == &record->exc_state);
     record->state = FRAME_CLEARED;
@@ -3665,6 +3675,10 @@ complete_step_impl(PyThreadState *tstate, _PyInterpreterFrame *frame,
         _PyValue_CheckHome(value);
         value = PyValue_NULL;
     }
+    /* Generator completion already took its live continuation; direct SEND/
+     * FOR/throw completion has not armed a yielded outcome. A redirecting
+     * PRE observer returned above, and other observers cannot reenter here. */
+    assert(!_PyFrame_HasAwaitYieldTarget(frame));
     frame->return_pc = exit;
     if (private_await) {
         /* Keep initialized private control authority through PRE callbacks.
@@ -3745,7 +3759,7 @@ _PyEval_CompleteGeneratorReturn(PyThreadState *tstate,
     _PyIRWord word = code->co_words[offset];
     int opcode = _PyIR_HandlerBase[IR_HANDLER(word)];
     assert(opcode == SEND || opcode == FOR_ITER);
-    _PyInstr *exit = frame->return_pc + IR_DS(word);
+    _PyInstr *exit = _PyFrame_TakeLogicalReturnPC(frame) + IR_DS(word);
     if (opcode == SEND) {
         /* Exact equality excludes AWAIT_SEND_CHILD: that phase denotes a
          * real object-backed SEND inside a private frame. Observation may
@@ -4127,6 +4141,7 @@ create_init_frame_slow(PyThreadState *tstate, _PyInterpreterFrame *caller,
         return NULL;
     }
     caller->return_slot = (uint16_t)destination;
+    assert(!_PyFrame_HasAwaitYieldTarget(caller));
     caller->return_pc = next;
     tstate->py_recursion_remaining--;
     unstage_binding_frame(tstate, &child_roots);
@@ -4168,6 +4183,7 @@ _PyEval_CreateInitFrame(PyThreadState *tstate, _PyInterpreterFrame *caller,
     _PyInterpreterFrame *child = _PyFrame_PushUnchecked(tstate, function, shim);
     call_transfer_exact_args(child->base, window, nargs, CALL_SELF_SUPPLIED);
     caller->return_slot = (uint16_t)destination;
+    assert(!_PyFrame_HasAwaitYieldTarget(caller));
     caller->return_pc = next;
     tstate->py_recursion_remaining--;
     return child;
@@ -4247,6 +4263,7 @@ call_transaction_overlap_python(_PyCallTransaction *call,
         child->base[extra] = PyValue_FromObjectSteal(kwdict);
     }
     call->frame->return_slot = (uint16_t)call->destination;
+    assert(!_PyFrame_HasAwaitYieldTarget(call->frame));
     call->frame->return_pc = call->frame->instr_ptr + 1;
     call->tstate->current_frame = child;
     *out = child;
@@ -4354,6 +4371,7 @@ call_transaction_push_python_fallback(_PyCallTransaction *call,
     call_transaction_detach(call, retired);
     retired_count = call->count;
     call->frame->return_slot = (uint16_t)call->destination;
+    assert(!_PyFrame_HasAwaitYieldTarget(call->frame));
     call->frame->return_pc = call->frame->instr_ptr + 1;
     assert(child->previous == call->frame);
     call->tstate->current_frame = child;
@@ -4607,6 +4625,7 @@ call_bind_known_python(PyThreadState *tstate, _PyInterpreterFrame *frame,
             }
         }
         frame->return_slot = (uint16_t)destination;
+        assert(!_PyFrame_HasAwaitYieldTarget(frame));
         frame->return_pc = frame->instr_ptr + 1;
         tstate->current_frame = child;
         CALL_STAT_INC(keyword_plan_hits);
@@ -4674,6 +4693,7 @@ call_bind_known_python(PyThreadState *tstate, _PyInterpreterFrame *frame,
                 }
             }
             frame->return_slot = (uint16_t)destination;
+            assert(!_PyFrame_HasAwaitYieldTarget(frame));
             frame->return_pc = frame->instr_ptr + 1;
             tstate->current_frame = child;
             return (_PyCallResult){0, child};

@@ -51,6 +51,87 @@ _PyFrame_InstrAt(_PyInterpreterFrame *f, int offset)
     return f->ir_words + offset;
 }
 
+/* This immutable executable word never belongs to a code image. Only an
+ * armed private SEND installs it; current-site/source readers use instr_ptr. */
+PyAPI_DATA(const _PyInstr) _PyAwait_SendYieldTarget[1];
+
+static inline int
+_PyFrame_HasAwaitYieldTarget(_PyInterpreterFrame *frame)
+{
+    return frame->return_pc == _PyAwait_SendYieldTarget;
+}
+
+/* Cold logical readers must not subtract or copy the executable target.
+ * The independent code owner pins ir_words through every active observation. */
+static inline _PyInstr *
+_PyFrame_LogicalReturnPC(_PyInterpreterFrame *frame)
+{
+    if (!_PyFrame_HasAwaitYieldTarget(frame)) {
+        return frame->return_pc;
+    }
+    _PyAwaitRecord *record = _PyFrame_AwaitRecord(frame);
+    assert(record->send_yield_armed);
+    assert(record->send_site < (uint32_t)Py_SIZE(_PyFrame_GetCode(frame)));
+    assert(record->send_next == record->send_site + 1);
+    assert(_PyIR_HandlerBase[IR_HANDLER(
+        _PyFrame_GetCode(frame)->co_words[record->send_site])] == SEND);
+    return frame->ir_words + record->send_next;
+}
+
+/* Redirects and cold completion cancel before publishing newer control.
+ * Ordinary current-frame writers are already disarmed and keep direct PCs. */
+static inline void
+_PyFrame_SetLogicalReturnPC(_PyInterpreterFrame *frame, _PyInstr *next)
+{
+    assert(next != _PyAwait_SendYieldTarget);
+    if (_PyFrame_HasAwaitYieldTarget(frame)) {
+        _PyFrame_AwaitRecord(frame)->send_yield_armed = 0;
+    }
+    frame->return_pc = next;
+}
+
+static inline _PyInstr *
+_PyFrame_TakeLogicalReturnPC(_PyInterpreterFrame *frame)
+{
+    if (!_PyFrame_HasAwaitYieldTarget(frame)) {
+        return frame->return_pc;
+    }
+    _PyInstr *next = _PyFrame_LogicalReturnPC(frame);
+    _PyFrame_AwaitRecord(frame)->send_yield_armed = 0;
+    frame->return_pc = next;
+    return next;
+}
+
+/* Only the complete checked SEND transport may arm this target. FOR and
+ * private CALL/WAIT have distinct completion protocols and never call here. */
+static inline void
+_PyAwait_ArmSendYield(_PyInterpreterFrame *frame, _PyInstr *site,
+                      _PyInstr *next)
+{
+    _PyAwaitRecord *record = _PyFrame_AwaitRecord(frame);
+    assert(!record->send_yield_armed);
+    assert(!_PyFrame_HasAwaitYieldTarget(frame));
+    assert(!frame->pending_redirect);
+    int offset = _PyFrame_InstrOffset(frame, site);
+    assert(offset >= 0 && offset < Py_SIZE(_PyFrame_GetCode(frame)));
+    assert(next == site + 1);
+    assert(_PyIR_HandlerBase[IR_HANDLER(
+        _PyFrame_GetCode(frame)->co_words[offset])] == SEND);
+    record->send_site = (uint32_t)offset;
+    record->send_next = (uint32_t)offset + 1;
+    record->send_yield_armed = 1;
+    frame->return_pc = (_PyInstr *)_PyAwait_SendYieldTarget;
+}
+
+static inline _PyInstr *
+_PyAwait_BeginSendYield(_PyInterpreterFrame *frame)
+{
+    assert(_PyFrame_HasAwaitYieldTarget(frame));
+    _PyInstr *next = _PyFrame_TakeLogicalReturnPC(frame);
+    frame->instr_ptr = next - 1;
+    return frame->instr_ptr;
+}
+
 /* Set the bases that the handlers of the frame index, for exec, which
  * frame->instr_ptr points into. */
 static inline void
@@ -400,7 +481,7 @@ _PyFrame_CopyHeader(_PyInterpreterFrame *src, _PyInterpreterFrame *dest)
     dest->tlbc_index = src->tlbc_index;
 #endif
     dest->return_slot = src->return_slot;
-    dest->return_pc = src->return_pc;
+    dest->return_pc = _PyFrame_LogicalReturnPC(src);
     dest->pending_kwargs = src->pending_kwargs;
     dest->pending_redirect = src->pending_redirect;
     /* Copy/takeover has a different lifecycle until a supported producer

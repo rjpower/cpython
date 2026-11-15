@@ -11,7 +11,7 @@ import unittest
 
 import _testinternalcapi
 from test import support
-from test.test_ir_admission import construct
+from test.test_ir_admission import construct, replace_word
 from test.test_ir_call_roles import routes
 from test.test_ir_transfer_admission import encoded
 
@@ -42,6 +42,38 @@ def handlers(function):
 def check_gc():
     gc.collect()
     return _testinternalcapi.gc_verify()
+
+
+def attempt_send_ancestor_redirect(code, outcomes):
+    frame = sys._getframe(1)
+    while frame is not None and frame.f_code is not code:
+        frame = frame.f_back
+    if frame is None:
+        outcomes.append((None, "missing SEND frame"))
+        return
+    line, site = frame.f_lineno, frame.f_lasti
+
+    def probe():
+        return None
+
+    def trace(current, event, arg):
+        if current.f_code is probe.__code__ and event == "line":
+            # Exercise the early same-line setter path under a real nested
+            # LINE event, not the no-trace or wrong-line rejection.
+            try:
+                frame.f_lineno = line
+            except ValueError:
+                outcomes.append((site, "rejected"))
+            else:
+                outcomes.append((site, "accepted"))
+        return trace
+
+    previous = sys.gettrace()
+    sys.settrace(trace)
+    try:
+        probe()
+    finally:
+        sys.settrace(previous)
 
 
 @unittest.skipIf(support.Py_GIL_DISABLED, "private await currently requires the GIL")
@@ -534,6 +566,137 @@ class DeferredAwaitTests(unittest.TestCase):
             self.assertEqual(payload.count(code.co_code), 1)
             with self.assertRaisesRegex(ValueError, "learned|execution-only"):
                 marshal.loads(payload.replace(code.co_code, replacement, 1))
+
+        # The dispatch-only continuation has no public instruction format or
+        # opcode-map spelling. Inject its reserved numeric ID directly.
+        replacement = replace_word(code, site, (385, *words[site][1:]))
+        for route in (construct, lambda co, **kw: co.replace(**kw)):
+            with self.assertRaisesRegex(ValueError, "execution-only"):
+                route(code, co_code=replacement, co_exceptiontable=b"")
+        payload = marshal.dumps(code)
+        with self.assertRaisesRegex(ValueError, "execution-only"):
+            marshal.loads(payload.replace(code.co_code, replacement, 1))
+
+    def test_native_alias_survives_armed_send_observation_and_terminal_detach(self):
+        state = {"armed": False}
+        token = object()
+        monitoring, tool = sys.monitoring, 5
+
+        def observe():
+            frame = sys._getframe(1)
+            while frame.f_code is not ns["leaf"].__code__:
+                frame = frame.f_back
+                self.assertIsNotNone(frame)
+            identity = frame.f_generator
+            self.assertIs(identity.cr_frame, frame)
+            self.assertTrue(identity.cr_running)
+            self.assertIsNone(identity.cr_await)
+            self.assertIsInstance(frame.f_lineno, int)
+            state["frame"], state["identity"] = frame, identity
+            monitoring.set_local_events(tool, frame.f_code, monitoring.events.INSTRUCTION)
+
+        class Pause:
+            def __await__(self):
+                if state["armed"]:
+                    _testinternalcapi.check_await_yield_native_alias(observe)
+                    yield token
+                return 42
+
+        ns = functions("async def leaf():\n    return await Pause()\n"
+                       "async def parent():\n    return await leaf()\n", Pause=Pause)
+        monitoring.use_tool_id(tool, "armed SEND native alias")
+        monitoring.register_callback(tool, monitoring.events.INSTRUCTION,
+                                     lambda code, offset: None)
+        try:
+            with self.assertRaisesRegex(AssertionError, "no armed private SEND"):
+                _testinternalcapi.check_await_yield_native_alias(lambda: None)
+            self.warm(ns["parent"])
+            state["armed"] = True
+            coroutine = ns["parent"]()
+            try:
+                self.assertIs(coroutine.send(None), token)
+                frame, identity = state["frame"], state["identity"]
+                self.assertIs(identity.cr_frame, frame)
+                self.assertFalse(identity.cr_running)
+                self.assertIsNotNone(identity.cr_await)
+                self.assertIs(coroutine.cr_await, identity)
+                with self.assertRaises(StopIteration) as stopped:
+                    coroutine.send(None)
+                self.assertEqual(stopped.exception.value, 42)
+                self.assertIsNone(identity.cr_frame)
+                self.assertIs(frame.f_code, ns["leaf"].__code__)
+            finally:
+                coroutine.close()
+        finally:
+            state["armed"] = False
+            monitoring.set_local_events(tool, ns["leaf"].__code__, 0)
+            monitoring.register_callback(tool, monitoring.events.INSTRUCTION, None)
+            monitoring.free_tool_id(tool)
+        state.clear()
+        self.assertEqual(check_gc(), [])
+
+    def test_generic_send_callouts_cannot_redirect_active_await(self):
+        for mode in ("provider", "input finalizer"):
+            with self.subTest(mode=mode):
+                state = {"armed": False, "yielded": False}
+                outcomes = []
+                token = object()
+
+                class Sent:
+                    def __del__(self):
+                        if state["armed"] and mode == "input finalizer":
+                            attempt_send_ancestor_redirect(ns["leaf"].__code__, outcomes)
+
+                class Awaitable:
+                    def __await__(self):
+                        return self
+
+                    def __iter__(self):
+                        return self
+
+                    def __next__(self):
+                        return self.send(None)
+
+                    def send(self, value):
+                        if not state["armed"] or state["yielded"]:
+                            raise StopIteration(42)
+                        state["yielded"] = True
+                        if mode == "provider":
+                            attempt_send_ancestor_redirect(ns["leaf"].__code__, outcomes)
+                        return token
+
+                ns = functions("async def leaf():\n    value = Sent()\n"
+                               "    return await receiver\n"
+                               "async def parent():\n    return await leaf()\n",
+                               Sent=Sent, receiver=Awaitable())
+                if mode == "input finalizer":
+                    code = ns["leaf"].__code__
+                    words = _testinternalcapi.get_ir(code)
+                    send = next(i for i, row in enumerate(words) if row[0] == "SEND")
+                    self.assertEqual(words[send - 1][0], "LOAD_COMMON_CONSTANT")
+                    # A public, valid SEND can send a mortal value on its
+                    # first entry. Move its sole local owner into B+2 so its
+                    # release occurs in SEND's PyValue_CLOSE(v), before the
+                    # yielded output publication and target installation.
+                    value = code.co_varnames.index("value")
+                    words[send - 1] = ("LOAD_FAST_AND_CLEAR", words[send - 1][1], value)
+                    ns["leaf"] = types.FunctionType(code.replace(
+                        co_code=encoded(words), co_exceptiontable=b""), ns)
+                self.warm(ns["parent"])
+                state["armed"] = True
+                coroutine = ns["parent"]()
+                try:
+                    self.assertIs(coroutine.send(None), token)
+                    self.assertEqual(len(outcomes), 1)
+                    rows = _testinternalcapi.get_ir(ns["leaf"].__code__)
+                    self.assertTrue(all(isinstance(site, int) and
+                                        rows[site][0] == "SEND" and result == "rejected"
+                                        for site, result in outcomes))
+                    self.assertEqual(finish(coroutine), 42)
+                finally:
+                    state["armed"] = False
+                    coroutine.close()
+                self.assertEqual(check_gc(), [])
 
     def test_retirement_finalizer_enables_completion_observation(self):
         monitoring = sys.monitoring

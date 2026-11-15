@@ -3181,6 +3181,43 @@ class TestIRCases(unittest.TestCase):
         self.run_ir_test(input, output)
         self.assertTrue(self.formats(input)["IR_PASS"].transparent)
 
+    def test_partial_send_metadata_has_no_private_continuation(self):
+        analysis = self.analyze("""
+        window inst(SEND, (receiver, cursor, v -- receiver, cursor, retval)) {
+            retval = v;
+            DEAD(v);
+        }
+        """)
+        output = io.StringIO()
+        ir_metadata_generator.generate_ir_metadata(
+            [self.temp_input_filename], analysis, output)
+        target = analysis.numbers.number("AWAIT_SEND_YIELDED", 256, 4096,
+                                          "private SEND-yield continuation")
+        self.assertGreater(ir_generator.num_handlers(analysis), target)
+        self.assertEqual(ir_generator.await_yield_target_ids(analysis), {})
+        with mock.patch.object(analyzer, "analyze_files", return_value=analysis):
+            self.assertEqual(ir_numbers.check_numbers([]), [])
+        body = output.getvalue()
+        self.assertNotIn("[AWAIT_SEND_YIELDED] =", body)
+        self.assertNotIn("return AWAIT_SEND_YIELDED", body)
+        target_output = io.StringIO()
+        ir_generator.emit_await_yield_target(analysis, CWriter(target_output, 0, False))
+        self.assertEqual(target_output.getvalue(), "")
+        dispatch_output = io.StringIO()
+        ir_generator.generate_ir_targets([self.temp_input_filename], analysis,
+                                         dispatch_output)
+        self.assertNotIn("_TAIL_CALL_AWAIT_SEND_YIELDED", dispatch_output.getvalue())
+        self.assertEqual(ir_generator.await_protocol_handlers(
+            analysis, ir_generator.compute_formats(analysis)), ())
+
+        # Without SEND there is no static word to reserve. The same entry is
+        # then stale, rather than an unconditional exception to the checker.
+        analysis = self.analyze("\ninst(NOP, (--)) { }\n")
+        analysis.numbers.numbers["AWAIT_SEND_YIELDED"] = target
+        with mock.patch.object(analyzer, "analyze_files", return_value=analysis):
+            self.assertEqual(len(ir_numbers.check_numbers([])), 1)
+            self.assertIn("AWAIT_SEND_YIELDED", ir_numbers.check_numbers([])[0])
+
     def test_metadata(self):
         # IR-only handlers follow the opcodes in name order. An instrumented
         # twin shares the format of its instruction, and since the twin calls

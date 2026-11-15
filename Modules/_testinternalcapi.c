@@ -1733,6 +1733,71 @@ iframe_getcode(PyObject *self, PyObject *frame)
     return PyUnstable_InterpreterFrame_GetCode(f);
 }
 
+/* Retain a real native alias while a foreign callback observes a private
+ * SEND ancestor. No frame object or identity is requested before capture. */
+static PyObject *
+check_await_yield_native_alias(PyObject *Py_UNUSED(self), PyObject *observer)
+{
+    PyThreadState *tstate = _PyThreadState_GET();
+    _PyInterpreterFrame *alias = tstate->current_frame;
+    while (alias != NULL &&
+           (alias->owner != FRAME_OWNED_BY_AWAIT ||
+            !_PyFrame_HasAwaitYieldTarget(alias)))
+    {
+        alias = alias->previous;
+    }
+    if (alias == NULL) {
+        PyErr_SetString(PyExc_AssertionError, "no armed private SEND ancestor");
+        return NULL;
+    }
+    _PyAwaitRecord *record = _PyFrame_AwaitRecord(alias);
+    if (!record->send_yield_armed || record->identity != NULL ||
+        alias->frame_obj != NULL)
+    {
+        PyErr_SetString(PyExc_AssertionError, "private SEND was already observed");
+        return NULL;
+    }
+    PyCodeObject *code = (PyCodeObject *)Py_NewRef(_PyFrame_GetCode(alias));
+    _PyInstr *words = alias->ir_words;
+    uint32_t site = record->send_site;
+    uint32_t next = record->send_next;
+    PyObject *result = PyObject_CallNoArgs(observer);
+    if (result == NULL) {
+        Py_DECREF(code);
+        return NULL;
+    }
+    Py_DECREF(result);
+
+    /* Compare addresses in the live chain before reading the saved alias.
+     * An incorrect observation-time relocation must not cause a stale read. */
+    _PyInterpreterFrame *live = tstate->current_frame;
+    while (live != NULL && live != alias) {
+        live = live->previous;
+    }
+    if (live == NULL) {
+        Py_DECREF(code);
+        PyErr_SetString(PyExc_AssertionError, "observation moved the native alias");
+        return NULL;
+    }
+    int stable = (live->owner == FRAME_OWNED_BY_AWAIT &&
+                  live->f_executable == code && live->ir_words == words &&
+                  _PyFrame_HasAwaitYieldTarget(live));
+    if (stable) {
+        record = _PyFrame_AwaitRecord(live);
+        stable = (record->send_yield_armed && record->send_site == site &&
+                  record->send_next == next && record->identity != NULL &&
+                  record->identity->cr_active_frame == live &&
+                  live->frame_obj != NULL && live->frame_obj->f_frame == live &&
+                  live->instr_ptr == words + site);
+    }
+    Py_DECREF(code);
+    if (!stable) {
+        PyErr_SetString(PyExc_AssertionError, "observation changed private SEND control");
+        return NULL;
+    }
+    Py_RETURN_NONE;
+}
+
 static PyObject *
 iframe_getline(PyObject *self, PyObject *frame)
 {
@@ -5429,6 +5494,7 @@ static PyMethodDef module_functions[] = {
     {"write_perf_map_entry", write_perf_map_entry, METH_VARARGS},
     {"perf_map_state_teardown", perf_map_state_teardown, METH_NOARGS},
     {"iframe_getcode", iframe_getcode, METH_O, NULL},
+    {"check_await_yield_native_alias", check_await_yield_native_alias, METH_O, NULL},
     {"iframe_getline", iframe_getline, METH_O, NULL},
     {"iframe_getlasti", iframe_getlasti, METH_O, NULL},
     {"code_returns_only_none", code_returns_only_none, METH_O, NULL},

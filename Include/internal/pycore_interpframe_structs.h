@@ -99,10 +99,14 @@ typedef struct _PyAwaitRecord {
     uint16_t receiver_home;
     uint16_t input_home;
     uint8_t state;
+    /* Executable SEND-yield control, independent of home/phase publication. */
+    uint8_t send_yield_armed;
+    uint32_t send_site;
+    uint32_t send_next;
 } _PyAwaitRecord;
 
 #if SIZEOF_VOID_P == 8 && !defined(Py_GIL_DISABLED)
-static_assert(sizeof(_PyAwaitRecord) == 72,
+static_assert(sizeof(_PyAwaitRecord) == 80,
               "await state has an explicit header-side reservation");
 #endif
 

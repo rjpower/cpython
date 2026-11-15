@@ -1515,7 +1515,7 @@ register_stopped_state(PyFrameObject *self, int current, int what_event,
                          (context.phase == _PY_IR_OBSERVER_PRE_WORD ||
                           context.phase == _PY_IR_OBSERVER_SOURCE_POST ||
                           committed) &&
-                         frame->instr_ptr == frame->return_pc;
+                         frame->instr_ptr == _PyFrame_LogicalReturnPC(frame);
     bool line_phase = what_event == PY_MONITORING_EVENT_LINE &&
                       (original_pre || committed_pre);
     bool fresh_committed_landing = committed && committed_pre;
@@ -1532,7 +1532,7 @@ register_stopped_state(PyFrameObject *self, int current, int what_event,
              observed == frame && !pending_call && !frame->pending_redirect &&
              self->f_source_event < 0 && self->f_source_event_error < 0 &&
              context.generation == self->f_lineno_generation &&
-             frame->instr_ptr == context.site && frame->return_pc == context.next &&
+             frame->instr_ptr == context.site && _PyFrame_LogicalReturnPC(frame) == context.next &&
              current >= 0 && current < Py_SIZE(_PyFrame_GetCode(frame)) &&
              context.site == _PyFrame_InstrAt(frame, current))
     {
@@ -1542,7 +1542,7 @@ register_stopped_state(PyFrameObject *self, int current, int what_event,
              !frame->pending_redirect && self->f_source_event < 0 &&
              self->f_source_event_error < 0 &&
              context.generation == self->f_lineno_generation &&
-             frame->instr_ptr == context.site && frame->return_pc == context.next &&
+             frame->instr_ptr == context.site && _PyFrame_LogicalReturnPC(frame) == context.next &&
              current >= 0 && current < Py_SIZE(_PyFrame_GetCode(frame)) &&
              context.site == _PyFrame_InstrAt(frame, current))
     {
@@ -3522,7 +3522,7 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
             return -1;
         }
         frame_at_line->phase_state = 0;
-        frame_at_line->return_pc = frame_at_line->instr_ptr;
+        _PyFrame_SetLogicalReturnPC(frame_at_line, frame_at_line->instr_ptr);
         self->f_line_next = -1;
         self->f_lineno = 0;
         self->f_lineno_generation++;
@@ -3571,7 +3571,8 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
         }
         /* The child owns the argument window. Its successful completion,
          * rather than the consumed CALL input state, is the source state. */
-        current = _PyFrame_InstrOffset(self->f_frame, self->f_frame->return_pc);
+        current = _PyFrame_InstrOffset(self->f_frame,
+                                      _PyFrame_LogicalReturnPC(self->f_frame));
         pending_call = true;
     }
     if (!pending_call && self->f_source_event >= 0) {
@@ -3712,6 +3713,7 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
     _PyInterpreterFrame *frame = self->f_frame;
     _PyInstr *before_pc = frame->instr_ptr;
     _PyInstr *before_return = frame->return_pc;
+    _PyInstr *before_logical_return = _PyFrame_LogicalReturnPC(frame);
     int before_event = self->f_source_event;
     uint64_t before_generation = self->f_lineno_generation;
     int before_pending = frame->pending_redirect;
@@ -3727,6 +3729,7 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
          * current handlers and homes before mutating any owner. */
         if (self->f_frame != frame || frame->instr_ptr != before_pc ||
             frame->return_pc != before_return ||
+            _PyFrame_LogicalReturnPC(frame) != before_logical_return ||
             self->f_source_event != before_event ||
             self->f_lineno_generation != before_generation ||
             frame->pending_redirect != before_pending)
@@ -3836,14 +3839,15 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
     self->f_lineno_generation++;
     self->f_lineno = 0;
     self->f_line_next = -1;
-    self->f_frame->return_pc = _PyFrame_InstrAt(self->f_frame, best_addr);
+    _PyFrame_SetLogicalReturnPC(self->f_frame,
+                                _PyFrame_InstrAt(self->f_frame, best_addr));
     self->f_source_event = -1;
     self->f_source_event_error = -1;
     if (pending_call) {
         self->f_frame->pending_redirect = 1;
         return 0;
     }
-    self->f_frame->instr_ptr = self->f_frame->return_pc;
+    self->f_frame->instr_ptr = _PyFrame_LogicalReturnPC(self->f_frame);
     _PyEval_InvalidateSourceErrors(PyThreadState_GET(), self->f_frame);
     /* All surplus owners are detached before the first callback. A nested
      * redirect can now install new owners without later closes clearing them. */

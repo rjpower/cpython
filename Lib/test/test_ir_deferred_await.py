@@ -46,6 +46,7 @@ def check_gc():
 @unittest.skipIf(support.Py_GIL_DISABLED, "private await currently requires the GIL")
 class DeferredAwaitTests(unittest.TestCase):
     def warm(self, parent, *args):
+        self.assertIn("CALL_AWAIT_PENDING", handlers(parent))
         for _ in range(ROUNDS):
             finish(parent(*args))
         self.assertIn(ACTIVE, handlers(parent))
@@ -68,6 +69,29 @@ class DeferredAwaitTests(unittest.TestCase):
                 self.assertEqual(len(returned), count)
                 self.assertTrue(all(item is marker for item in returned))
                 self.assertEqual(check_gc(), [])
+
+    def test_only_send_continuation_accepts_an_interior_block_entry(self):
+        ns = functions("async def leaf(payload):\n    return payload\n"
+                       "async def parent(payload):\n    return await leaf(payload)\n")
+        template = ns["parent"].__code__
+        words = _testinternalcapi.get_ir(template)
+        call = next(i for i, row in enumerate(words) if row[0] == "CALL_NO_SELF")
+        self.assertEqual([row[0] for row in words[call + 1:call + 4]],
+                         ["GET_AWAITABLE", "LOAD_COMMON_CONSTANT", "SEND"])
+        self.assertTrue(any(row[0] == "JUMP_BACKWARD_NO_INTERRUPT" and
+                            row[3:] == (call + 3, 0) for row in words))
+        for offset in (1, 2, 3):
+            # An unreachable real branch changes only the cold entry graph.
+            # These admitted images are inspected, never executed.
+            code = template.replace(
+                co_code=encoded([*words, ("IR_JUMP", 0, 0, call + offset)]),
+                co_linetable=b"", co_exceptiontable=b"")
+            for admitted in routes(code):
+                with self.subTest(offset=offset, code=admitted):
+                    selected = [row[0] for row in
+                                _testinternalcapi.get_ir(admitted, True)]
+                    self.assertEqual("CALL_AWAIT_PENDING" in selected, offset == 3)
+                    self.assertNotIn(ACTIVE, selected)
 
     def test_recursive_completion_exception_context_and_traceback(self):
         ns = functions("async def leaf(n, payload):\n"

@@ -784,13 +784,13 @@ static inline void
 _PyThreadState_PopAwaitFrame(PyThreadState *tstate, _PyInterpreterFrame *frame)
 {
     assert(frame->owner == FRAME_OWNED_BY_AWAIT);
+    _PyStackChunk *chunk = tstate->datastack_chunk;
+    assert(chunk != NULL && (PyObject **)frame == tstate->datastack_limit);
+#ifndef NDEBUG
     _PyAwaitRecord *record = _PyFrame_AwaitRecord(frame);
     assert(record->identity == NULL && record->exc_state.exc_value == NULL);
     assert(record->name == NULL && record->qualname == NULL);
     assert(record->exc_state.previous_item == NULL);
-    _PyStackChunk *chunk = tstate->datastack_chunk;
-    assert(chunk != NULL && (PyObject **)frame == tstate->datastack_limit);
-#ifndef NDEBUG
     for (PyValue *p = frame->base;
          p < _PyDataStack_Slots(tstate->datastack_top); p++) {
         assert(PyValue_IsNull(*p));

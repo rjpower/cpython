@@ -11645,6 +11645,430 @@
             }
         }
 
+        TARGET(CALL_NO_SELF_PY_SUMMARY_0) {
+            int opcode = CALL;
+            _PyValueTemps *const value_temps = NULL;
+            _PyIRWord *this_instr = next_instr;
+            frame->instr_ptr = this_instr;
+            next_instr++;
+            int call_base = IR_B(ir_word);
+            int call_destination = IR_A(ir_word);
+            int oparg = IR_C(ir_word);
+            PyValue *window = slots + call_base;
+            int call_state = call_transaction_begin(frame, call_base, oparg + 2, call_destination, CALL_TRANSACTION_VECTOR, 2);
+            _PyFbCall *fb = (_PyFbCall *)IR_FB(IR_D(ir_word));
+            if (oparg != 0) { goto summary_miss_CALL_NO_SELF_PY_SUMMARY_0; }
+            PyValue res = call_summary_try(tstate, frame, fb, window, 0, 0, call_state);
+            if (PyValue_IsNull(res)) { goto summary_miss_CALL_NO_SELF_PY_SUMMARY_0; }
+            PyValue func_owner = window[0];
+            window[0] = PyValue_NULL;
+            frame->phase_state = 0;
+            IR_PUBLISH_TEMP(window[0], res);
+            frame->return_slot = (uint16_t)call_destination;
+            frame->return_pc = next_instr;
+            int summary_control = SUMMARY_NORMAL;
+            if (_PyValue_MayDealloc(func_owner)) {
+                summary_control = summary_close(tstate, frame, this_instr, func_owner, summary_control);
+            }
+            else {
+                PyValue_XCLOSE(func_owner);
+            }
+            if (summary_control & SUMMARY_ERROR) {
+                if ((summary_control & 3) != SUMMARY_APPLIED) { frame->pending_redirect = 0; }
+                PROCESS_ERROR_AT(RAISE, 0, frame->instr_ptr);
+            }
+            if ((summary_control & 3) == SUMMARY_APPLIED) {
+                slots = _PyFrame_Slots(frame);
+                next_instr = frame->instr_ptr;
+                DISPATCH();
+            }
+            if (_Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker) & _PY_EVAL_EVENTS_MASK) {
+                summary_control = summary_periodic(tstate, frame, this_instr, summary_control);
+            }
+            if (summary_control & SUMMARY_ERROR) {
+                if ((summary_control & 3) != SUMMARY_APPLIED) { frame->pending_redirect = 0; }
+                PROCESS_ERROR_AT(RAISE, 0, frame->instr_ptr);
+            }
+            if ((summary_control & 3) == SUMMARY_APPLIED) {
+                slots = _PyFrame_Slots(frame);
+                next_instr = frame->instr_ptr;
+                DISPATCH();
+            }
+            slots = _PyFrame_Slots(frame);
+            window = slots + call_base;
+            if ((summary_control & 3) == SUMMARY_PENDING) {
+                summary_control = summary_pending_result(tstate, frame, this_instr, call_base, summary_control);
+            }
+            else {
+                ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*this_instr);
+                PyValue retired = PyValue_NULL;
+                if (!IR_IS_LOCAL(IR_A(ir_word)) && IR_A(ir_word) != IR_NO_DST && IR_A(ir_word) != call_base) {
+                    IR_SLOT(IR_A(ir_word)) = window[0];
+                    window[0] = PyValue_NULL;
+                    _PyValue_CheckTemp(IR_SLOT(IR_A(ir_word)));
+                }
+                else {
+                    IR_MOVE_OBSERVED_DST(IR_A(ir_word), window[0], retired);
+                }
+                if (_PyValue_MayDealloc(retired)) {
+                    summary_control = summary_close(tstate, frame, this_instr, retired, summary_control);
+                }
+                else {
+                    PyValue_XCLOSE(retired);
+                }
+                if (!(summary_control & SUMMARY_ERROR) && (summary_control & 3) == SUMMARY_PENDING) {
+                    summary_control = summary_finish_redirect(tstate, frame, this_instr, summary_control);
+                }
+            }
+            if (summary_control & SUMMARY_ERROR) {
+                if ((summary_control & 3) != SUMMARY_APPLIED) { frame->pending_redirect = 0; }
+                PROCESS_ERROR_AT(RAISE, 0, frame->instr_ptr);
+            }
+            slots = _PyFrame_Slots(frame);
+            next_instr = (summary_control & 3) == SUMMARY_APPLIED ? frame->instr_ptr : this_instr + 1;
+            DISPATCH();
+            summary_miss_CALL_NO_SELF_PY_SUMMARY_0:;
+            if (call_state & (CALL_EFFECTS | CALL_FAILED)) {
+                _PyCallResult result = call_transaction_run_vector(tstate, frame, call_base, call_destination, oparg, 0 | call_state);
+                if (result.status < 0) { PROCESS_ERROR_AT(RAISE, 0, frame->instr_ptr); }
+                if (result.child != NULL) { DISPATCH_INLINED(result.child); }
+                slots = _PyFrame_Slots(frame);
+                DISPATCH();
+            }
+            UPDATE_MISS_STATS(CALL);
+            JUMP_TO_PREDICTED(CALL_NO_SELF);
+        }
+
+        TARGET(CALL_NO_SELF_PY_SUMMARY_1) {
+            int opcode = CALL;
+            _PyValueTemps *const value_temps = NULL;
+            _PyIRWord *this_instr = next_instr;
+            frame->instr_ptr = this_instr;
+            next_instr++;
+            int call_base = IR_B(ir_word);
+            int call_destination = IR_A(ir_word);
+            int oparg = IR_C(ir_word);
+            PyValue *window = slots + call_base;
+            int call_state = call_transaction_begin(frame, call_base, oparg + 2, call_destination, CALL_TRANSACTION_VECTOR, 2);
+            _PyFbCall *fb = (_PyFbCall *)IR_FB(IR_D(ir_word));
+            if (oparg != 1) { goto summary_miss_CALL_NO_SELF_PY_SUMMARY_1; }
+            PyValue res = call_summary_try(tstate, frame, fb, window, 1, 0, call_state);
+            if (PyValue_IsNull(res)) { goto summary_miss_CALL_NO_SELF_PY_SUMMARY_1; }
+            PyValue func_owner = window[0];
+            window[0] = PyValue_NULL;
+            PyValue arg_owner0 = window[2];
+            window[2] = PyValue_NULL;
+            frame->phase_state = 0;
+            IR_PUBLISH_TEMP(window[0], res);
+            frame->return_slot = (uint16_t)call_destination;
+            frame->return_pc = next_instr;
+            int summary_control = SUMMARY_NORMAL;
+            if (_PyValue_MayDealloc(func_owner)) {
+                summary_control = summary_close(tstate, frame, this_instr, func_owner, summary_control);
+            }
+            else {
+                PyValue_XCLOSE(func_owner);
+            }
+            if (_PyValue_MayDealloc(arg_owner0)) {
+                summary_control = summary_close(tstate, frame, this_instr, arg_owner0, summary_control);
+            }
+            else {
+                PyValue_XCLOSE(arg_owner0);
+            }
+            if (summary_control & SUMMARY_ERROR) {
+                if ((summary_control & 3) != SUMMARY_APPLIED) { frame->pending_redirect = 0; }
+                PROCESS_ERROR_AT(RAISE, 0, frame->instr_ptr);
+            }
+            if ((summary_control & 3) == SUMMARY_APPLIED) {
+                slots = _PyFrame_Slots(frame);
+                next_instr = frame->instr_ptr;
+                DISPATCH();
+            }
+            if (_Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker) & _PY_EVAL_EVENTS_MASK) {
+                summary_control = summary_periodic(tstate, frame, this_instr, summary_control);
+            }
+            if (summary_control & SUMMARY_ERROR) {
+                if ((summary_control & 3) != SUMMARY_APPLIED) { frame->pending_redirect = 0; }
+                PROCESS_ERROR_AT(RAISE, 0, frame->instr_ptr);
+            }
+            if ((summary_control & 3) == SUMMARY_APPLIED) {
+                slots = _PyFrame_Slots(frame);
+                next_instr = frame->instr_ptr;
+                DISPATCH();
+            }
+            slots = _PyFrame_Slots(frame);
+            window = slots + call_base;
+            if ((summary_control & 3) == SUMMARY_PENDING) {
+                summary_control = summary_pending_result(tstate, frame, this_instr, call_base, summary_control);
+            }
+            else {
+                ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*this_instr);
+                PyValue retired = PyValue_NULL;
+                if (!IR_IS_LOCAL(IR_A(ir_word)) && IR_A(ir_word) != IR_NO_DST && IR_A(ir_word) != call_base) {
+                    IR_SLOT(IR_A(ir_word)) = window[0];
+                    window[0] = PyValue_NULL;
+                    _PyValue_CheckTemp(IR_SLOT(IR_A(ir_word)));
+                }
+                else {
+                    IR_MOVE_OBSERVED_DST(IR_A(ir_word), window[0], retired);
+                }
+                if (_PyValue_MayDealloc(retired)) {
+                    summary_control = summary_close(tstate, frame, this_instr, retired, summary_control);
+                }
+                else {
+                    PyValue_XCLOSE(retired);
+                }
+                if (!(summary_control & SUMMARY_ERROR) && (summary_control & 3) == SUMMARY_PENDING) {
+                    summary_control = summary_finish_redirect(tstate, frame, this_instr, summary_control);
+                }
+            }
+            if (summary_control & SUMMARY_ERROR) {
+                if ((summary_control & 3) != SUMMARY_APPLIED) { frame->pending_redirect = 0; }
+                PROCESS_ERROR_AT(RAISE, 0, frame->instr_ptr);
+            }
+            slots = _PyFrame_Slots(frame);
+            next_instr = (summary_control & 3) == SUMMARY_APPLIED ? frame->instr_ptr : this_instr + 1;
+            DISPATCH();
+            summary_miss_CALL_NO_SELF_PY_SUMMARY_1:;
+            if (call_state & (CALL_EFFECTS | CALL_FAILED)) {
+                _PyCallResult result = call_transaction_run_vector(tstate, frame, call_base, call_destination, oparg, 0 | call_state);
+                if (result.status < 0) { PROCESS_ERROR_AT(RAISE, 0, frame->instr_ptr); }
+                if (result.child != NULL) { DISPATCH_INLINED(result.child); }
+                slots = _PyFrame_Slots(frame);
+                DISPATCH();
+            }
+            UPDATE_MISS_STATS(CALL);
+            JUMP_TO_PREDICTED(CALL_NO_SELF);
+        }
+
+        TARGET(CALL_NO_SELF_PY_SUMMARY_2) {
+            int opcode = CALL;
+            _PyValueTemps *const value_temps = NULL;
+            _PyIRWord *this_instr = next_instr;
+            frame->instr_ptr = this_instr;
+            next_instr++;
+            int call_base = IR_B(ir_word);
+            int call_destination = IR_A(ir_word);
+            int oparg = IR_C(ir_word);
+            PyValue *window = slots + call_base;
+            int call_state = call_transaction_begin(frame, call_base, oparg + 2, call_destination, CALL_TRANSACTION_VECTOR, 2);
+            _PyFbCall *fb = (_PyFbCall *)IR_FB(IR_D(ir_word));
+            if (oparg != 2) { goto summary_miss_CALL_NO_SELF_PY_SUMMARY_2; }
+            PyValue res = call_summary_try(tstate, frame, fb, window, 2, 0, call_state);
+            if (PyValue_IsNull(res)) { goto summary_miss_CALL_NO_SELF_PY_SUMMARY_2; }
+            PyValue func_owner = window[0];
+            window[0] = PyValue_NULL;
+            PyValue arg_owner0 = window[2];
+            window[2] = PyValue_NULL;
+            PyValue arg_owner1 = window[3];
+            window[3] = PyValue_NULL;
+            frame->phase_state = 0;
+            IR_PUBLISH_TEMP(window[0], res);
+            frame->return_slot = (uint16_t)call_destination;
+            frame->return_pc = next_instr;
+            int summary_control = SUMMARY_NORMAL;
+            if (_PyValue_MayDealloc(func_owner)) {
+                summary_control = summary_close(tstate, frame, this_instr, func_owner, summary_control);
+            }
+            else {
+                PyValue_XCLOSE(func_owner);
+            }
+            if (_PyValue_MayDealloc(arg_owner1)) {
+                summary_control = summary_close(tstate, frame, this_instr, arg_owner1, summary_control);
+            }
+            else {
+                PyValue_XCLOSE(arg_owner1);
+            }
+            if (_PyValue_MayDealloc(arg_owner0)) {
+                summary_control = summary_close(tstate, frame, this_instr, arg_owner0, summary_control);
+            }
+            else {
+                PyValue_XCLOSE(arg_owner0);
+            }
+            if (summary_control & SUMMARY_ERROR) {
+                if ((summary_control & 3) != SUMMARY_APPLIED) { frame->pending_redirect = 0; }
+                PROCESS_ERROR_AT(RAISE, 0, frame->instr_ptr);
+            }
+            if ((summary_control & 3) == SUMMARY_APPLIED) {
+                slots = _PyFrame_Slots(frame);
+                next_instr = frame->instr_ptr;
+                DISPATCH();
+            }
+            if (_Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker) & _PY_EVAL_EVENTS_MASK) {
+                summary_control = summary_periodic(tstate, frame, this_instr, summary_control);
+            }
+            if (summary_control & SUMMARY_ERROR) {
+                if ((summary_control & 3) != SUMMARY_APPLIED) { frame->pending_redirect = 0; }
+                PROCESS_ERROR_AT(RAISE, 0, frame->instr_ptr);
+            }
+            if ((summary_control & 3) == SUMMARY_APPLIED) {
+                slots = _PyFrame_Slots(frame);
+                next_instr = frame->instr_ptr;
+                DISPATCH();
+            }
+            slots = _PyFrame_Slots(frame);
+            window = slots + call_base;
+            if ((summary_control & 3) == SUMMARY_PENDING) {
+                summary_control = summary_pending_result(tstate, frame, this_instr, call_base, summary_control);
+            }
+            else {
+                ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*this_instr);
+                PyValue retired = PyValue_NULL;
+                if (!IR_IS_LOCAL(IR_A(ir_word)) && IR_A(ir_word) != IR_NO_DST && IR_A(ir_word) != call_base) {
+                    IR_SLOT(IR_A(ir_word)) = window[0];
+                    window[0] = PyValue_NULL;
+                    _PyValue_CheckTemp(IR_SLOT(IR_A(ir_word)));
+                }
+                else {
+                    IR_MOVE_OBSERVED_DST(IR_A(ir_word), window[0], retired);
+                }
+                if (_PyValue_MayDealloc(retired)) {
+                    summary_control = summary_close(tstate, frame, this_instr, retired, summary_control);
+                }
+                else {
+                    PyValue_XCLOSE(retired);
+                }
+                if (!(summary_control & SUMMARY_ERROR) && (summary_control & 3) == SUMMARY_PENDING) {
+                    summary_control = summary_finish_redirect(tstate, frame, this_instr, summary_control);
+                }
+            }
+            if (summary_control & SUMMARY_ERROR) {
+                if ((summary_control & 3) != SUMMARY_APPLIED) { frame->pending_redirect = 0; }
+                PROCESS_ERROR_AT(RAISE, 0, frame->instr_ptr);
+            }
+            slots = _PyFrame_Slots(frame);
+            next_instr = (summary_control & 3) == SUMMARY_APPLIED ? frame->instr_ptr : this_instr + 1;
+            DISPATCH();
+            summary_miss_CALL_NO_SELF_PY_SUMMARY_2:;
+            if (call_state & (CALL_EFFECTS | CALL_FAILED)) {
+                _PyCallResult result = call_transaction_run_vector(tstate, frame, call_base, call_destination, oparg, 0 | call_state);
+                if (result.status < 0) { PROCESS_ERROR_AT(RAISE, 0, frame->instr_ptr); }
+                if (result.child != NULL) { DISPATCH_INLINED(result.child); }
+                slots = _PyFrame_Slots(frame);
+                DISPATCH();
+            }
+            UPDATE_MISS_STATS(CALL);
+            JUMP_TO_PREDICTED(CALL_NO_SELF);
+        }
+
+        TARGET(CALL_NO_SELF_PY_SUMMARY_3) {
+            int opcode = CALL;
+            _PyValueTemps *const value_temps = NULL;
+            _PyIRWord *this_instr = next_instr;
+            frame->instr_ptr = this_instr;
+            next_instr++;
+            int call_base = IR_B(ir_word);
+            int call_destination = IR_A(ir_word);
+            int oparg = IR_C(ir_word);
+            PyValue *window = slots + call_base;
+            int call_state = call_transaction_begin(frame, call_base, oparg + 2, call_destination, CALL_TRANSACTION_VECTOR, 2);
+            _PyFbCall *fb = (_PyFbCall *)IR_FB(IR_D(ir_word));
+            if (oparg != 3) { goto summary_miss_CALL_NO_SELF_PY_SUMMARY_3; }
+            PyValue res = call_summary_try(tstate, frame, fb, window, 3, 0, call_state);
+            if (PyValue_IsNull(res)) { goto summary_miss_CALL_NO_SELF_PY_SUMMARY_3; }
+            PyValue func_owner = window[0];
+            window[0] = PyValue_NULL;
+            PyValue arg_owner0 = window[2];
+            window[2] = PyValue_NULL;
+            PyValue arg_owner1 = window[3];
+            window[3] = PyValue_NULL;
+            PyValue arg_owner2 = window[4];
+            window[4] = PyValue_NULL;
+            frame->phase_state = 0;
+            IR_PUBLISH_TEMP(window[0], res);
+            frame->return_slot = (uint16_t)call_destination;
+            frame->return_pc = next_instr;
+            int summary_control = SUMMARY_NORMAL;
+            if (_PyValue_MayDealloc(func_owner)) {
+                summary_control = summary_close(tstate, frame, this_instr, func_owner, summary_control);
+            }
+            else {
+                PyValue_XCLOSE(func_owner);
+            }
+            if (_PyValue_MayDealloc(arg_owner2)) {
+                summary_control = summary_close(tstate, frame, this_instr, arg_owner2, summary_control);
+            }
+            else {
+                PyValue_XCLOSE(arg_owner2);
+            }
+            if (_PyValue_MayDealloc(arg_owner1)) {
+                summary_control = summary_close(tstate, frame, this_instr, arg_owner1, summary_control);
+            }
+            else {
+                PyValue_XCLOSE(arg_owner1);
+            }
+            if (_PyValue_MayDealloc(arg_owner0)) {
+                summary_control = summary_close(tstate, frame, this_instr, arg_owner0, summary_control);
+            }
+            else {
+                PyValue_XCLOSE(arg_owner0);
+            }
+            if (summary_control & SUMMARY_ERROR) {
+                if ((summary_control & 3) != SUMMARY_APPLIED) { frame->pending_redirect = 0; }
+                PROCESS_ERROR_AT(RAISE, 0, frame->instr_ptr);
+            }
+            if ((summary_control & 3) == SUMMARY_APPLIED) {
+                slots = _PyFrame_Slots(frame);
+                next_instr = frame->instr_ptr;
+                DISPATCH();
+            }
+            if (_Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker) & _PY_EVAL_EVENTS_MASK) {
+                summary_control = summary_periodic(tstate, frame, this_instr, summary_control);
+            }
+            if (summary_control & SUMMARY_ERROR) {
+                if ((summary_control & 3) != SUMMARY_APPLIED) { frame->pending_redirect = 0; }
+                PROCESS_ERROR_AT(RAISE, 0, frame->instr_ptr);
+            }
+            if ((summary_control & 3) == SUMMARY_APPLIED) {
+                slots = _PyFrame_Slots(frame);
+                next_instr = frame->instr_ptr;
+                DISPATCH();
+            }
+            slots = _PyFrame_Slots(frame);
+            window = slots + call_base;
+            if ((summary_control & 3) == SUMMARY_PENDING) {
+                summary_control = summary_pending_result(tstate, frame, this_instr, call_base, summary_control);
+            }
+            else {
+                ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*this_instr);
+                PyValue retired = PyValue_NULL;
+                if (!IR_IS_LOCAL(IR_A(ir_word)) && IR_A(ir_word) != IR_NO_DST && IR_A(ir_word) != call_base) {
+                    IR_SLOT(IR_A(ir_word)) = window[0];
+                    window[0] = PyValue_NULL;
+                    _PyValue_CheckTemp(IR_SLOT(IR_A(ir_word)));
+                }
+                else {
+                    IR_MOVE_OBSERVED_DST(IR_A(ir_word), window[0], retired);
+                }
+                if (_PyValue_MayDealloc(retired)) {
+                    summary_control = summary_close(tstate, frame, this_instr, retired, summary_control);
+                }
+                else {
+                    PyValue_XCLOSE(retired);
+                }
+                if (!(summary_control & SUMMARY_ERROR) && (summary_control & 3) == SUMMARY_PENDING) {
+                    summary_control = summary_finish_redirect(tstate, frame, this_instr, summary_control);
+                }
+            }
+            if (summary_control & SUMMARY_ERROR) {
+                if ((summary_control & 3) != SUMMARY_APPLIED) { frame->pending_redirect = 0; }
+                PROCESS_ERROR_AT(RAISE, 0, frame->instr_ptr);
+            }
+            slots = _PyFrame_Slots(frame);
+            next_instr = (summary_control & 3) == SUMMARY_APPLIED ? frame->instr_ptr : this_instr + 1;
+            DISPATCH();
+            summary_miss_CALL_NO_SELF_PY_SUMMARY_3:;
+            if (call_state & (CALL_EFFECTS | CALL_FAILED)) {
+                _PyCallResult result = call_transaction_run_vector(tstate, frame, call_base, call_destination, oparg, 0 | call_state);
+                if (result.status < 0) { PROCESS_ERROR_AT(RAISE, 0, frame->instr_ptr); }
+                if (result.child != NULL) { DISPATCH_INLINED(result.child); }
+                slots = _PyFrame_Slots(frame);
+                DISPATCH();
+            }
+            UPDATE_MISS_STATS(CALL);
+            JUMP_TO_PREDICTED(CALL_NO_SELF);
+        }
+
         TARGET(CALL_NO_SELF_STR_1) {
             int opcode = CALL_STR_1;
             (void)(opcode);
@@ -12213,6 +12637,760 @@
                 slots = _PyFrame_Slots(frame);
                 DISPATCH();
             }
+        }
+
+        TARGET(CALL_PY_SUMMARY_0) {
+            int opcode = CALL;
+            _PyValueTemps *const value_temps = NULL;
+            _PyIRWord *this_instr = next_instr;
+            frame->instr_ptr = this_instr;
+            next_instr++;
+            int call_base = IR_B(ir_word);
+            int call_destination = IR_A(ir_word);
+            int oparg = IR_C(ir_word);
+            PyValue *window = slots + call_base;
+            int call_state = call_transaction_begin(frame, call_base, oparg + 2, call_destination, CALL_TRANSACTION_VECTOR, 0);
+            _PyFbCall *fb = (_PyFbCall *)IR_FB(IR_D(ir_word));
+            if (oparg != 0) { goto summary_miss_CALL_PY_SUMMARY_0; }
+            PyValue res = call_summary_try(tstate, frame, fb, window, 0, 0, call_state);
+            if (PyValue_IsNull(res)) { goto summary_miss_CALL_PY_SUMMARY_0; }
+            PyValue func_owner = window[0];
+            window[0] = PyValue_NULL;
+            frame->phase_state = 0;
+            IR_PUBLISH_TEMP(window[0], res);
+            frame->return_slot = (uint16_t)call_destination;
+            frame->return_pc = next_instr;
+            int summary_control = SUMMARY_NORMAL;
+            if (_PyValue_MayDealloc(func_owner)) {
+                summary_control = summary_close(tstate, frame, this_instr, func_owner, summary_control);
+            }
+            else {
+                PyValue_XCLOSE(func_owner);
+            }
+            if (summary_control & SUMMARY_ERROR) {
+                if ((summary_control & 3) != SUMMARY_APPLIED) { frame->pending_redirect = 0; }
+                PROCESS_ERROR_AT(RAISE, 0, frame->instr_ptr);
+            }
+            if ((summary_control & 3) == SUMMARY_APPLIED) {
+                slots = _PyFrame_Slots(frame);
+                next_instr = frame->instr_ptr;
+                DISPATCH();
+            }
+            if (_Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker) & _PY_EVAL_EVENTS_MASK) {
+                summary_control = summary_periodic(tstate, frame, this_instr, summary_control);
+            }
+            if (summary_control & SUMMARY_ERROR) {
+                if ((summary_control & 3) != SUMMARY_APPLIED) { frame->pending_redirect = 0; }
+                PROCESS_ERROR_AT(RAISE, 0, frame->instr_ptr);
+            }
+            if ((summary_control & 3) == SUMMARY_APPLIED) {
+                slots = _PyFrame_Slots(frame);
+                next_instr = frame->instr_ptr;
+                DISPATCH();
+            }
+            slots = _PyFrame_Slots(frame);
+            window = slots + call_base;
+            if ((summary_control & 3) == SUMMARY_PENDING) {
+                summary_control = summary_pending_result(tstate, frame, this_instr, call_base, summary_control);
+            }
+            else {
+                ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*this_instr);
+                PyValue retired = PyValue_NULL;
+                if (!IR_IS_LOCAL(IR_A(ir_word)) && IR_A(ir_word) != IR_NO_DST && IR_A(ir_word) != call_base) {
+                    IR_SLOT(IR_A(ir_word)) = window[0];
+                    window[0] = PyValue_NULL;
+                    _PyValue_CheckTemp(IR_SLOT(IR_A(ir_word)));
+                }
+                else {
+                    IR_MOVE_OBSERVED_DST(IR_A(ir_word), window[0], retired);
+                }
+                if (_PyValue_MayDealloc(retired)) {
+                    summary_control = summary_close(tstate, frame, this_instr, retired, summary_control);
+                }
+                else {
+                    PyValue_XCLOSE(retired);
+                }
+                if (!(summary_control & SUMMARY_ERROR) && (summary_control & 3) == SUMMARY_PENDING) {
+                    summary_control = summary_finish_redirect(tstate, frame, this_instr, summary_control);
+                }
+            }
+            if (summary_control & SUMMARY_ERROR) {
+                if ((summary_control & 3) != SUMMARY_APPLIED) { frame->pending_redirect = 0; }
+                PROCESS_ERROR_AT(RAISE, 0, frame->instr_ptr);
+            }
+            slots = _PyFrame_Slots(frame);
+            next_instr = (summary_control & 3) == SUMMARY_APPLIED ? frame->instr_ptr : this_instr + 1;
+            DISPATCH();
+            summary_miss_CALL_PY_SUMMARY_0:;
+            if (call_state & (CALL_EFFECTS | CALL_FAILED)) {
+                _PyCallResult result = call_transaction_run_vector(tstate, frame, call_base, call_destination, oparg, 0 | call_state);
+                if (result.status < 0) { PROCESS_ERROR_AT(RAISE, 0, frame->instr_ptr); }
+                if (result.child != NULL) { DISPATCH_INLINED(result.child); }
+                slots = _PyFrame_Slots(frame);
+                DISPATCH();
+            }
+            UPDATE_MISS_STATS(CALL);
+            JUMP_TO_PREDICTED(CALL);
+        }
+
+        TARGET(CALL_PY_SUMMARY_1) {
+            int opcode = CALL;
+            _PyValueTemps *const value_temps = NULL;
+            _PyIRWord *this_instr = next_instr;
+            frame->instr_ptr = this_instr;
+            next_instr++;
+            int call_base = IR_B(ir_word);
+            int call_destination = IR_A(ir_word);
+            int oparg = IR_C(ir_word);
+            PyValue *window = slots + call_base;
+            int call_state = call_transaction_begin(frame, call_base, oparg + 2, call_destination, CALL_TRANSACTION_VECTOR, 0);
+            _PyFbCall *fb = (_PyFbCall *)IR_FB(IR_D(ir_word));
+            if (oparg != 1) { goto summary_miss_CALL_PY_SUMMARY_1; }
+            PyValue res = call_summary_try(tstate, frame, fb, window, 1, 0, call_state);
+            if (PyValue_IsNull(res)) { goto summary_miss_CALL_PY_SUMMARY_1; }
+            PyValue func_owner = window[0];
+            window[0] = PyValue_NULL;
+            PyValue arg_owner0 = window[2];
+            window[2] = PyValue_NULL;
+            frame->phase_state = 0;
+            IR_PUBLISH_TEMP(window[0], res);
+            frame->return_slot = (uint16_t)call_destination;
+            frame->return_pc = next_instr;
+            int summary_control = SUMMARY_NORMAL;
+            if (_PyValue_MayDealloc(func_owner)) {
+                summary_control = summary_close(tstate, frame, this_instr, func_owner, summary_control);
+            }
+            else {
+                PyValue_XCLOSE(func_owner);
+            }
+            if (_PyValue_MayDealloc(arg_owner0)) {
+                summary_control = summary_close(tstate, frame, this_instr, arg_owner0, summary_control);
+            }
+            else {
+                PyValue_XCLOSE(arg_owner0);
+            }
+            if (summary_control & SUMMARY_ERROR) {
+                if ((summary_control & 3) != SUMMARY_APPLIED) { frame->pending_redirect = 0; }
+                PROCESS_ERROR_AT(RAISE, 0, frame->instr_ptr);
+            }
+            if ((summary_control & 3) == SUMMARY_APPLIED) {
+                slots = _PyFrame_Slots(frame);
+                next_instr = frame->instr_ptr;
+                DISPATCH();
+            }
+            if (_Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker) & _PY_EVAL_EVENTS_MASK) {
+                summary_control = summary_periodic(tstate, frame, this_instr, summary_control);
+            }
+            if (summary_control & SUMMARY_ERROR) {
+                if ((summary_control & 3) != SUMMARY_APPLIED) { frame->pending_redirect = 0; }
+                PROCESS_ERROR_AT(RAISE, 0, frame->instr_ptr);
+            }
+            if ((summary_control & 3) == SUMMARY_APPLIED) {
+                slots = _PyFrame_Slots(frame);
+                next_instr = frame->instr_ptr;
+                DISPATCH();
+            }
+            slots = _PyFrame_Slots(frame);
+            window = slots + call_base;
+            if ((summary_control & 3) == SUMMARY_PENDING) {
+                summary_control = summary_pending_result(tstate, frame, this_instr, call_base, summary_control);
+            }
+            else {
+                ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*this_instr);
+                PyValue retired = PyValue_NULL;
+                if (!IR_IS_LOCAL(IR_A(ir_word)) && IR_A(ir_word) != IR_NO_DST && IR_A(ir_word) != call_base) {
+                    IR_SLOT(IR_A(ir_word)) = window[0];
+                    window[0] = PyValue_NULL;
+                    _PyValue_CheckTemp(IR_SLOT(IR_A(ir_word)));
+                }
+                else {
+                    IR_MOVE_OBSERVED_DST(IR_A(ir_word), window[0], retired);
+                }
+                if (_PyValue_MayDealloc(retired)) {
+                    summary_control = summary_close(tstate, frame, this_instr, retired, summary_control);
+                }
+                else {
+                    PyValue_XCLOSE(retired);
+                }
+                if (!(summary_control & SUMMARY_ERROR) && (summary_control & 3) == SUMMARY_PENDING) {
+                    summary_control = summary_finish_redirect(tstate, frame, this_instr, summary_control);
+                }
+            }
+            if (summary_control & SUMMARY_ERROR) {
+                if ((summary_control & 3) != SUMMARY_APPLIED) { frame->pending_redirect = 0; }
+                PROCESS_ERROR_AT(RAISE, 0, frame->instr_ptr);
+            }
+            slots = _PyFrame_Slots(frame);
+            next_instr = (summary_control & 3) == SUMMARY_APPLIED ? frame->instr_ptr : this_instr + 1;
+            DISPATCH();
+            summary_miss_CALL_PY_SUMMARY_1:;
+            if (call_state & (CALL_EFFECTS | CALL_FAILED)) {
+                _PyCallResult result = call_transaction_run_vector(tstate, frame, call_base, call_destination, oparg, 0 | call_state);
+                if (result.status < 0) { PROCESS_ERROR_AT(RAISE, 0, frame->instr_ptr); }
+                if (result.child != NULL) { DISPATCH_INLINED(result.child); }
+                slots = _PyFrame_Slots(frame);
+                DISPATCH();
+            }
+            UPDATE_MISS_STATS(CALL);
+            JUMP_TO_PREDICTED(CALL);
+        }
+
+        TARGET(CALL_PY_SUMMARY_2) {
+            int opcode = CALL;
+            _PyValueTemps *const value_temps = NULL;
+            _PyIRWord *this_instr = next_instr;
+            frame->instr_ptr = this_instr;
+            next_instr++;
+            int call_base = IR_B(ir_word);
+            int call_destination = IR_A(ir_word);
+            int oparg = IR_C(ir_word);
+            PyValue *window = slots + call_base;
+            int call_state = call_transaction_begin(frame, call_base, oparg + 2, call_destination, CALL_TRANSACTION_VECTOR, 0);
+            _PyFbCall *fb = (_PyFbCall *)IR_FB(IR_D(ir_word));
+            if (oparg != 2) { goto summary_miss_CALL_PY_SUMMARY_2; }
+            PyValue res = call_summary_try(tstate, frame, fb, window, 2, 0, call_state);
+            if (PyValue_IsNull(res)) { goto summary_miss_CALL_PY_SUMMARY_2; }
+            PyValue func_owner = window[0];
+            window[0] = PyValue_NULL;
+            PyValue arg_owner0 = window[2];
+            window[2] = PyValue_NULL;
+            PyValue arg_owner1 = window[3];
+            window[3] = PyValue_NULL;
+            frame->phase_state = 0;
+            IR_PUBLISH_TEMP(window[0], res);
+            frame->return_slot = (uint16_t)call_destination;
+            frame->return_pc = next_instr;
+            int summary_control = SUMMARY_NORMAL;
+            if (_PyValue_MayDealloc(func_owner)) {
+                summary_control = summary_close(tstate, frame, this_instr, func_owner, summary_control);
+            }
+            else {
+                PyValue_XCLOSE(func_owner);
+            }
+            if (_PyValue_MayDealloc(arg_owner1)) {
+                summary_control = summary_close(tstate, frame, this_instr, arg_owner1, summary_control);
+            }
+            else {
+                PyValue_XCLOSE(arg_owner1);
+            }
+            if (_PyValue_MayDealloc(arg_owner0)) {
+                summary_control = summary_close(tstate, frame, this_instr, arg_owner0, summary_control);
+            }
+            else {
+                PyValue_XCLOSE(arg_owner0);
+            }
+            if (summary_control & SUMMARY_ERROR) {
+                if ((summary_control & 3) != SUMMARY_APPLIED) { frame->pending_redirect = 0; }
+                PROCESS_ERROR_AT(RAISE, 0, frame->instr_ptr);
+            }
+            if ((summary_control & 3) == SUMMARY_APPLIED) {
+                slots = _PyFrame_Slots(frame);
+                next_instr = frame->instr_ptr;
+                DISPATCH();
+            }
+            if (_Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker) & _PY_EVAL_EVENTS_MASK) {
+                summary_control = summary_periodic(tstate, frame, this_instr, summary_control);
+            }
+            if (summary_control & SUMMARY_ERROR) {
+                if ((summary_control & 3) != SUMMARY_APPLIED) { frame->pending_redirect = 0; }
+                PROCESS_ERROR_AT(RAISE, 0, frame->instr_ptr);
+            }
+            if ((summary_control & 3) == SUMMARY_APPLIED) {
+                slots = _PyFrame_Slots(frame);
+                next_instr = frame->instr_ptr;
+                DISPATCH();
+            }
+            slots = _PyFrame_Slots(frame);
+            window = slots + call_base;
+            if ((summary_control & 3) == SUMMARY_PENDING) {
+                summary_control = summary_pending_result(tstate, frame, this_instr, call_base, summary_control);
+            }
+            else {
+                ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*this_instr);
+                PyValue retired = PyValue_NULL;
+                if (!IR_IS_LOCAL(IR_A(ir_word)) && IR_A(ir_word) != IR_NO_DST && IR_A(ir_word) != call_base) {
+                    IR_SLOT(IR_A(ir_word)) = window[0];
+                    window[0] = PyValue_NULL;
+                    _PyValue_CheckTemp(IR_SLOT(IR_A(ir_word)));
+                }
+                else {
+                    IR_MOVE_OBSERVED_DST(IR_A(ir_word), window[0], retired);
+                }
+                if (_PyValue_MayDealloc(retired)) {
+                    summary_control = summary_close(tstate, frame, this_instr, retired, summary_control);
+                }
+                else {
+                    PyValue_XCLOSE(retired);
+                }
+                if (!(summary_control & SUMMARY_ERROR) && (summary_control & 3) == SUMMARY_PENDING) {
+                    summary_control = summary_finish_redirect(tstate, frame, this_instr, summary_control);
+                }
+            }
+            if (summary_control & SUMMARY_ERROR) {
+                if ((summary_control & 3) != SUMMARY_APPLIED) { frame->pending_redirect = 0; }
+                PROCESS_ERROR_AT(RAISE, 0, frame->instr_ptr);
+            }
+            slots = _PyFrame_Slots(frame);
+            next_instr = (summary_control & 3) == SUMMARY_APPLIED ? frame->instr_ptr : this_instr + 1;
+            DISPATCH();
+            summary_miss_CALL_PY_SUMMARY_2:;
+            if (call_state & (CALL_EFFECTS | CALL_FAILED)) {
+                _PyCallResult result = call_transaction_run_vector(tstate, frame, call_base, call_destination, oparg, 0 | call_state);
+                if (result.status < 0) { PROCESS_ERROR_AT(RAISE, 0, frame->instr_ptr); }
+                if (result.child != NULL) { DISPATCH_INLINED(result.child); }
+                slots = _PyFrame_Slots(frame);
+                DISPATCH();
+            }
+            UPDATE_MISS_STATS(CALL);
+            JUMP_TO_PREDICTED(CALL);
+        }
+
+        TARGET(CALL_PY_SUMMARY_3) {
+            int opcode = CALL;
+            _PyValueTemps *const value_temps = NULL;
+            _PyIRWord *this_instr = next_instr;
+            frame->instr_ptr = this_instr;
+            next_instr++;
+            int call_base = IR_B(ir_word);
+            int call_destination = IR_A(ir_word);
+            int oparg = IR_C(ir_word);
+            PyValue *window = slots + call_base;
+            int call_state = call_transaction_begin(frame, call_base, oparg + 2, call_destination, CALL_TRANSACTION_VECTOR, 0);
+            _PyFbCall *fb = (_PyFbCall *)IR_FB(IR_D(ir_word));
+            if (oparg != 3) { goto summary_miss_CALL_PY_SUMMARY_3; }
+            PyValue res = call_summary_try(tstate, frame, fb, window, 3, 0, call_state);
+            if (PyValue_IsNull(res)) { goto summary_miss_CALL_PY_SUMMARY_3; }
+            PyValue func_owner = window[0];
+            window[0] = PyValue_NULL;
+            PyValue arg_owner0 = window[2];
+            window[2] = PyValue_NULL;
+            PyValue arg_owner1 = window[3];
+            window[3] = PyValue_NULL;
+            PyValue arg_owner2 = window[4];
+            window[4] = PyValue_NULL;
+            frame->phase_state = 0;
+            IR_PUBLISH_TEMP(window[0], res);
+            frame->return_slot = (uint16_t)call_destination;
+            frame->return_pc = next_instr;
+            int summary_control = SUMMARY_NORMAL;
+            if (_PyValue_MayDealloc(func_owner)) {
+                summary_control = summary_close(tstate, frame, this_instr, func_owner, summary_control);
+            }
+            else {
+                PyValue_XCLOSE(func_owner);
+            }
+            if (_PyValue_MayDealloc(arg_owner2)) {
+                summary_control = summary_close(tstate, frame, this_instr, arg_owner2, summary_control);
+            }
+            else {
+                PyValue_XCLOSE(arg_owner2);
+            }
+            if (_PyValue_MayDealloc(arg_owner1)) {
+                summary_control = summary_close(tstate, frame, this_instr, arg_owner1, summary_control);
+            }
+            else {
+                PyValue_XCLOSE(arg_owner1);
+            }
+            if (_PyValue_MayDealloc(arg_owner0)) {
+                summary_control = summary_close(tstate, frame, this_instr, arg_owner0, summary_control);
+            }
+            else {
+                PyValue_XCLOSE(arg_owner0);
+            }
+            if (summary_control & SUMMARY_ERROR) {
+                if ((summary_control & 3) != SUMMARY_APPLIED) { frame->pending_redirect = 0; }
+                PROCESS_ERROR_AT(RAISE, 0, frame->instr_ptr);
+            }
+            if ((summary_control & 3) == SUMMARY_APPLIED) {
+                slots = _PyFrame_Slots(frame);
+                next_instr = frame->instr_ptr;
+                DISPATCH();
+            }
+            if (_Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker) & _PY_EVAL_EVENTS_MASK) {
+                summary_control = summary_periodic(tstate, frame, this_instr, summary_control);
+            }
+            if (summary_control & SUMMARY_ERROR) {
+                if ((summary_control & 3) != SUMMARY_APPLIED) { frame->pending_redirect = 0; }
+                PROCESS_ERROR_AT(RAISE, 0, frame->instr_ptr);
+            }
+            if ((summary_control & 3) == SUMMARY_APPLIED) {
+                slots = _PyFrame_Slots(frame);
+                next_instr = frame->instr_ptr;
+                DISPATCH();
+            }
+            slots = _PyFrame_Slots(frame);
+            window = slots + call_base;
+            if ((summary_control & 3) == SUMMARY_PENDING) {
+                summary_control = summary_pending_result(tstate, frame, this_instr, call_base, summary_control);
+            }
+            else {
+                ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*this_instr);
+                PyValue retired = PyValue_NULL;
+                if (!IR_IS_LOCAL(IR_A(ir_word)) && IR_A(ir_word) != IR_NO_DST && IR_A(ir_word) != call_base) {
+                    IR_SLOT(IR_A(ir_word)) = window[0];
+                    window[0] = PyValue_NULL;
+                    _PyValue_CheckTemp(IR_SLOT(IR_A(ir_word)));
+                }
+                else {
+                    IR_MOVE_OBSERVED_DST(IR_A(ir_word), window[0], retired);
+                }
+                if (_PyValue_MayDealloc(retired)) {
+                    summary_control = summary_close(tstate, frame, this_instr, retired, summary_control);
+                }
+                else {
+                    PyValue_XCLOSE(retired);
+                }
+                if (!(summary_control & SUMMARY_ERROR) && (summary_control & 3) == SUMMARY_PENDING) {
+                    summary_control = summary_finish_redirect(tstate, frame, this_instr, summary_control);
+                }
+            }
+            if (summary_control & SUMMARY_ERROR) {
+                if ((summary_control & 3) != SUMMARY_APPLIED) { frame->pending_redirect = 0; }
+                PROCESS_ERROR_AT(RAISE, 0, frame->instr_ptr);
+            }
+            slots = _PyFrame_Slots(frame);
+            next_instr = (summary_control & 3) == SUMMARY_APPLIED ? frame->instr_ptr : this_instr + 1;
+            DISPATCH();
+            summary_miss_CALL_PY_SUMMARY_3:;
+            if (call_state & (CALL_EFFECTS | CALL_FAILED)) {
+                _PyCallResult result = call_transaction_run_vector(tstate, frame, call_base, call_destination, oparg, 0 | call_state);
+                if (result.status < 0) { PROCESS_ERROR_AT(RAISE, 0, frame->instr_ptr); }
+                if (result.child != NULL) { DISPATCH_INLINED(result.child); }
+                slots = _PyFrame_Slots(frame);
+                DISPATCH();
+            }
+            UPDATE_MISS_STATS(CALL);
+            JUMP_TO_PREDICTED(CALL);
+        }
+
+        TARGET(CALL_PY_SUMMARY_SELF_0) {
+            int opcode = CALL;
+            _PyValueTemps *const value_temps = NULL;
+            _PyIRWord *this_instr = next_instr;
+            frame->instr_ptr = this_instr;
+            next_instr++;
+            int call_base = IR_B(ir_word);
+            int call_destination = IR_A(ir_word);
+            int oparg = IR_C(ir_word);
+            PyValue *window = slots + call_base;
+            int call_state = call_transaction_begin(frame, call_base, oparg + 2, call_destination, CALL_TRANSACTION_VECTOR, 0);
+            _PyFbCall *fb = (_PyFbCall *)IR_FB(IR_D(ir_word));
+            if (oparg != 0) { goto summary_miss_CALL_PY_SUMMARY_SELF_0; }
+            PyValue res = call_summary_try(tstate, frame, fb, window, 0, 1, call_state);
+            if (PyValue_IsNull(res)) { goto summary_miss_CALL_PY_SUMMARY_SELF_0; }
+            PyValue func_owner = window[0];
+            window[0] = PyValue_NULL;
+            PyValue self_owner = window[1];
+            window[1] = PyValue_NULL;
+            frame->phase_state = 0;
+            IR_PUBLISH_TEMP(window[0], res);
+            frame->return_slot = (uint16_t)call_destination;
+            frame->return_pc = next_instr;
+            int summary_control = SUMMARY_NORMAL;
+            if (_PyValue_MayDealloc(func_owner)) {
+                summary_control = summary_close(tstate, frame, this_instr, func_owner, summary_control);
+            }
+            else {
+                PyValue_XCLOSE(func_owner);
+            }
+            if (_PyValue_MayDealloc(self_owner)) {
+                summary_control = summary_close(tstate, frame, this_instr, self_owner, summary_control);
+            }
+            else {
+                PyValue_XCLOSE(self_owner);
+            }
+            if (summary_control & SUMMARY_ERROR) {
+                if ((summary_control & 3) != SUMMARY_APPLIED) { frame->pending_redirect = 0; }
+                PROCESS_ERROR_AT(RAISE, 0, frame->instr_ptr);
+            }
+            if ((summary_control & 3) == SUMMARY_APPLIED) {
+                slots = _PyFrame_Slots(frame);
+                next_instr = frame->instr_ptr;
+                DISPATCH();
+            }
+            if (_Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker) & _PY_EVAL_EVENTS_MASK) {
+                summary_control = summary_periodic(tstate, frame, this_instr, summary_control);
+            }
+            if (summary_control & SUMMARY_ERROR) {
+                if ((summary_control & 3) != SUMMARY_APPLIED) { frame->pending_redirect = 0; }
+                PROCESS_ERROR_AT(RAISE, 0, frame->instr_ptr);
+            }
+            if ((summary_control & 3) == SUMMARY_APPLIED) {
+                slots = _PyFrame_Slots(frame);
+                next_instr = frame->instr_ptr;
+                DISPATCH();
+            }
+            slots = _PyFrame_Slots(frame);
+            window = slots + call_base;
+            if ((summary_control & 3) == SUMMARY_PENDING) {
+                summary_control = summary_pending_result(tstate, frame, this_instr, call_base, summary_control);
+            }
+            else {
+                ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*this_instr);
+                PyValue retired = PyValue_NULL;
+                if (!IR_IS_LOCAL(IR_A(ir_word)) && IR_A(ir_word) != IR_NO_DST && IR_A(ir_word) != call_base) {
+                    IR_SLOT(IR_A(ir_word)) = window[0];
+                    window[0] = PyValue_NULL;
+                    _PyValue_CheckTemp(IR_SLOT(IR_A(ir_word)));
+                }
+                else {
+                    IR_MOVE_OBSERVED_DST(IR_A(ir_word), window[0], retired);
+                }
+                if (_PyValue_MayDealloc(retired)) {
+                    summary_control = summary_close(tstate, frame, this_instr, retired, summary_control);
+                }
+                else {
+                    PyValue_XCLOSE(retired);
+                }
+                if (!(summary_control & SUMMARY_ERROR) && (summary_control & 3) == SUMMARY_PENDING) {
+                    summary_control = summary_finish_redirect(tstate, frame, this_instr, summary_control);
+                }
+            }
+            if (summary_control & SUMMARY_ERROR) {
+                if ((summary_control & 3) != SUMMARY_APPLIED) { frame->pending_redirect = 0; }
+                PROCESS_ERROR_AT(RAISE, 0, frame->instr_ptr);
+            }
+            slots = _PyFrame_Slots(frame);
+            next_instr = (summary_control & 3) == SUMMARY_APPLIED ? frame->instr_ptr : this_instr + 1;
+            DISPATCH();
+            summary_miss_CALL_PY_SUMMARY_SELF_0:;
+            if (call_state & (CALL_EFFECTS | CALL_FAILED)) {
+                _PyCallResult result = call_transaction_run_vector(tstate, frame, call_base, call_destination, oparg, 0 | call_state);
+                if (result.status < 0) { PROCESS_ERROR_AT(RAISE, 0, frame->instr_ptr); }
+                if (result.child != NULL) { DISPATCH_INLINED(result.child); }
+                slots = _PyFrame_Slots(frame);
+                DISPATCH();
+            }
+            UPDATE_MISS_STATS(CALL);
+            JUMP_TO_PREDICTED(CALL);
+        }
+
+        TARGET(CALL_PY_SUMMARY_SELF_1) {
+            int opcode = CALL;
+            _PyValueTemps *const value_temps = NULL;
+            _PyIRWord *this_instr = next_instr;
+            frame->instr_ptr = this_instr;
+            next_instr++;
+            int call_base = IR_B(ir_word);
+            int call_destination = IR_A(ir_word);
+            int oparg = IR_C(ir_word);
+            PyValue *window = slots + call_base;
+            int call_state = call_transaction_begin(frame, call_base, oparg + 2, call_destination, CALL_TRANSACTION_VECTOR, 0);
+            _PyFbCall *fb = (_PyFbCall *)IR_FB(IR_D(ir_word));
+            if (oparg != 1) { goto summary_miss_CALL_PY_SUMMARY_SELF_1; }
+            PyValue res = call_summary_try(tstate, frame, fb, window, 1, 1, call_state);
+            if (PyValue_IsNull(res)) { goto summary_miss_CALL_PY_SUMMARY_SELF_1; }
+            PyValue func_owner = window[0];
+            window[0] = PyValue_NULL;
+            PyValue self_owner = window[1];
+            window[1] = PyValue_NULL;
+            PyValue arg_owner0 = window[2];
+            window[2] = PyValue_NULL;
+            frame->phase_state = 0;
+            IR_PUBLISH_TEMP(window[0], res);
+            frame->return_slot = (uint16_t)call_destination;
+            frame->return_pc = next_instr;
+            int summary_control = SUMMARY_NORMAL;
+            if (_PyValue_MayDealloc(func_owner)) {
+                summary_control = summary_close(tstate, frame, this_instr, func_owner, summary_control);
+            }
+            else {
+                PyValue_XCLOSE(func_owner);
+            }
+            if (_PyValue_MayDealloc(arg_owner0)) {
+                summary_control = summary_close(tstate, frame, this_instr, arg_owner0, summary_control);
+            }
+            else {
+                PyValue_XCLOSE(arg_owner0);
+            }
+            if (_PyValue_MayDealloc(self_owner)) {
+                summary_control = summary_close(tstate, frame, this_instr, self_owner, summary_control);
+            }
+            else {
+                PyValue_XCLOSE(self_owner);
+            }
+            if (summary_control & SUMMARY_ERROR) {
+                if ((summary_control & 3) != SUMMARY_APPLIED) { frame->pending_redirect = 0; }
+                PROCESS_ERROR_AT(RAISE, 0, frame->instr_ptr);
+            }
+            if ((summary_control & 3) == SUMMARY_APPLIED) {
+                slots = _PyFrame_Slots(frame);
+                next_instr = frame->instr_ptr;
+                DISPATCH();
+            }
+            if (_Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker) & _PY_EVAL_EVENTS_MASK) {
+                summary_control = summary_periodic(tstate, frame, this_instr, summary_control);
+            }
+            if (summary_control & SUMMARY_ERROR) {
+                if ((summary_control & 3) != SUMMARY_APPLIED) { frame->pending_redirect = 0; }
+                PROCESS_ERROR_AT(RAISE, 0, frame->instr_ptr);
+            }
+            if ((summary_control & 3) == SUMMARY_APPLIED) {
+                slots = _PyFrame_Slots(frame);
+                next_instr = frame->instr_ptr;
+                DISPATCH();
+            }
+            slots = _PyFrame_Slots(frame);
+            window = slots + call_base;
+            if ((summary_control & 3) == SUMMARY_PENDING) {
+                summary_control = summary_pending_result(tstate, frame, this_instr, call_base, summary_control);
+            }
+            else {
+                ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*this_instr);
+                PyValue retired = PyValue_NULL;
+                if (!IR_IS_LOCAL(IR_A(ir_word)) && IR_A(ir_word) != IR_NO_DST && IR_A(ir_word) != call_base) {
+                    IR_SLOT(IR_A(ir_word)) = window[0];
+                    window[0] = PyValue_NULL;
+                    _PyValue_CheckTemp(IR_SLOT(IR_A(ir_word)));
+                }
+                else {
+                    IR_MOVE_OBSERVED_DST(IR_A(ir_word), window[0], retired);
+                }
+                if (_PyValue_MayDealloc(retired)) {
+                    summary_control = summary_close(tstate, frame, this_instr, retired, summary_control);
+                }
+                else {
+                    PyValue_XCLOSE(retired);
+                }
+                if (!(summary_control & SUMMARY_ERROR) && (summary_control & 3) == SUMMARY_PENDING) {
+                    summary_control = summary_finish_redirect(tstate, frame, this_instr, summary_control);
+                }
+            }
+            if (summary_control & SUMMARY_ERROR) {
+                if ((summary_control & 3) != SUMMARY_APPLIED) { frame->pending_redirect = 0; }
+                PROCESS_ERROR_AT(RAISE, 0, frame->instr_ptr);
+            }
+            slots = _PyFrame_Slots(frame);
+            next_instr = (summary_control & 3) == SUMMARY_APPLIED ? frame->instr_ptr : this_instr + 1;
+            DISPATCH();
+            summary_miss_CALL_PY_SUMMARY_SELF_1:;
+            if (call_state & (CALL_EFFECTS | CALL_FAILED)) {
+                _PyCallResult result = call_transaction_run_vector(tstate, frame, call_base, call_destination, oparg, 0 | call_state);
+                if (result.status < 0) { PROCESS_ERROR_AT(RAISE, 0, frame->instr_ptr); }
+                if (result.child != NULL) { DISPATCH_INLINED(result.child); }
+                slots = _PyFrame_Slots(frame);
+                DISPATCH();
+            }
+            UPDATE_MISS_STATS(CALL);
+            JUMP_TO_PREDICTED(CALL);
+        }
+
+        TARGET(CALL_PY_SUMMARY_SELF_2) {
+            int opcode = CALL;
+            _PyValueTemps *const value_temps = NULL;
+            _PyIRWord *this_instr = next_instr;
+            frame->instr_ptr = this_instr;
+            next_instr++;
+            int call_base = IR_B(ir_word);
+            int call_destination = IR_A(ir_word);
+            int oparg = IR_C(ir_word);
+            PyValue *window = slots + call_base;
+            int call_state = call_transaction_begin(frame, call_base, oparg + 2, call_destination, CALL_TRANSACTION_VECTOR, 0);
+            _PyFbCall *fb = (_PyFbCall *)IR_FB(IR_D(ir_word));
+            if (oparg != 2) { goto summary_miss_CALL_PY_SUMMARY_SELF_2; }
+            PyValue res = call_summary_try(tstate, frame, fb, window, 2, 1, call_state);
+            if (PyValue_IsNull(res)) { goto summary_miss_CALL_PY_SUMMARY_SELF_2; }
+            PyValue func_owner = window[0];
+            window[0] = PyValue_NULL;
+            PyValue self_owner = window[1];
+            window[1] = PyValue_NULL;
+            PyValue arg_owner0 = window[2];
+            window[2] = PyValue_NULL;
+            PyValue arg_owner1 = window[3];
+            window[3] = PyValue_NULL;
+            frame->phase_state = 0;
+            IR_PUBLISH_TEMP(window[0], res);
+            frame->return_slot = (uint16_t)call_destination;
+            frame->return_pc = next_instr;
+            int summary_control = SUMMARY_NORMAL;
+            if (_PyValue_MayDealloc(func_owner)) {
+                summary_control = summary_close(tstate, frame, this_instr, func_owner, summary_control);
+            }
+            else {
+                PyValue_XCLOSE(func_owner);
+            }
+            if (_PyValue_MayDealloc(arg_owner1)) {
+                summary_control = summary_close(tstate, frame, this_instr, arg_owner1, summary_control);
+            }
+            else {
+                PyValue_XCLOSE(arg_owner1);
+            }
+            if (_PyValue_MayDealloc(arg_owner0)) {
+                summary_control = summary_close(tstate, frame, this_instr, arg_owner0, summary_control);
+            }
+            else {
+                PyValue_XCLOSE(arg_owner0);
+            }
+            if (_PyValue_MayDealloc(self_owner)) {
+                summary_control = summary_close(tstate, frame, this_instr, self_owner, summary_control);
+            }
+            else {
+                PyValue_XCLOSE(self_owner);
+            }
+            if (summary_control & SUMMARY_ERROR) {
+                if ((summary_control & 3) != SUMMARY_APPLIED) { frame->pending_redirect = 0; }
+                PROCESS_ERROR_AT(RAISE, 0, frame->instr_ptr);
+            }
+            if ((summary_control & 3) == SUMMARY_APPLIED) {
+                slots = _PyFrame_Slots(frame);
+                next_instr = frame->instr_ptr;
+                DISPATCH();
+            }
+            if (_Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker) & _PY_EVAL_EVENTS_MASK) {
+                summary_control = summary_periodic(tstate, frame, this_instr, summary_control);
+            }
+            if (summary_control & SUMMARY_ERROR) {
+                if ((summary_control & 3) != SUMMARY_APPLIED) { frame->pending_redirect = 0; }
+                PROCESS_ERROR_AT(RAISE, 0, frame->instr_ptr);
+            }
+            if ((summary_control & 3) == SUMMARY_APPLIED) {
+                slots = _PyFrame_Slots(frame);
+                next_instr = frame->instr_ptr;
+                DISPATCH();
+            }
+            slots = _PyFrame_Slots(frame);
+            window = slots + call_base;
+            if ((summary_control & 3) == SUMMARY_PENDING) {
+                summary_control = summary_pending_result(tstate, frame, this_instr, call_base, summary_control);
+            }
+            else {
+                ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*this_instr);
+                PyValue retired = PyValue_NULL;
+                if (!IR_IS_LOCAL(IR_A(ir_word)) && IR_A(ir_word) != IR_NO_DST && IR_A(ir_word) != call_base) {
+                    IR_SLOT(IR_A(ir_word)) = window[0];
+                    window[0] = PyValue_NULL;
+                    _PyValue_CheckTemp(IR_SLOT(IR_A(ir_word)));
+                }
+                else {
+                    IR_MOVE_OBSERVED_DST(IR_A(ir_word), window[0], retired);
+                }
+                if (_PyValue_MayDealloc(retired)) {
+                    summary_control = summary_close(tstate, frame, this_instr, retired, summary_control);
+                }
+                else {
+                    PyValue_XCLOSE(retired);
+                }
+                if (!(summary_control & SUMMARY_ERROR) && (summary_control & 3) == SUMMARY_PENDING) {
+                    summary_control = summary_finish_redirect(tstate, frame, this_instr, summary_control);
+                }
+            }
+            if (summary_control & SUMMARY_ERROR) {
+                if ((summary_control & 3) != SUMMARY_APPLIED) { frame->pending_redirect = 0; }
+                PROCESS_ERROR_AT(RAISE, 0, frame->instr_ptr);
+            }
+            slots = _PyFrame_Slots(frame);
+            next_instr = (summary_control & 3) == SUMMARY_APPLIED ? frame->instr_ptr : this_instr + 1;
+            DISPATCH();
+            summary_miss_CALL_PY_SUMMARY_SELF_2:;
+            if (call_state & (CALL_EFFECTS | CALL_FAILED)) {
+                _PyCallResult result = call_transaction_run_vector(tstate, frame, call_base, call_destination, oparg, 0 | call_state);
+                if (result.status < 0) { PROCESS_ERROR_AT(RAISE, 0, frame->instr_ptr); }
+                if (result.child != NULL) { DISPATCH_INLINED(result.child); }
+                slots = _PyFrame_Slots(frame);
+                DISPATCH();
+            }
+            UPDATE_MISS_STATS(CALL);
+            JUMP_TO_PREDICTED(CALL);
         }
 
         TARGET(CALL_STR_1) {
@@ -18644,7 +19822,7 @@
                 }
                 PyTypeObject *tp = Py_TYPE(PyValue_AsKnownObjectBorrow(owner));
                 assert(type_version != 0);
-                if (FT_ATOMIC_LOAD_UINT_RELAXED(tp->tp_version_tag) != type_version) {
+                if (!_PyIR_TypeVersionMatches(tp, type_version)) {
                     UPDATE_MISS_STATS(LOAD_ATTR);
                     assert(_PyOpcode_Deopt[opcode] == (LOAD_ATTR));
                     JUMP_TO_PREDICTED(LOAD_ATTR);
@@ -18741,7 +19919,7 @@
                 }
                 PyTypeObject *tp = Py_TYPE(PyValue_AsKnownObjectBorrow(owner));
                 assert(type_version != 0);
-                if (FT_ATOMIC_LOAD_UINT_RELAXED(tp->tp_version_tag) != type_version) {
+                if (!_PyIR_TypeVersionMatches(tp, type_version)) {
                     UPDATE_MISS_STATS(LOAD_ATTR);
                     assert(_PyOpcode_Deopt[opcode] == (LOAD_ATTR));
                     JUMP_TO_PREDICTED(LOAD_ATTR);
@@ -18845,7 +20023,7 @@
                 }
                 PyTypeObject *tp = Py_TYPE(PyValue_AsKnownObjectBorrow(owner));
                 assert(type_version != 0);
-                if (FT_ATOMIC_LOAD_UINT_RELAXED(tp->tp_version_tag) != type_version) {
+                if (!_PyIR_TypeVersionMatches(tp, type_version)) {
                     UPDATE_MISS_STATS(LOAD_ATTR);
                     assert(_PyOpcode_Deopt[opcode] == (LOAD_ATTR));
                     JUMP_TO_PREDICTED(LOAD_ATTR);
@@ -18866,8 +20044,7 @@
             {
                 uint32_t offset = fb->offset;
                 PyObject *owner_o = PyValue_AsKnownObjectBorrow(owner);
-                PyValue *value_ptr = (PyValue *)(((char *)owner_o) + offset);
-                PyValueBorrow found = PyValue_Borrow(*value_ptr);
+                PyValueBorrow found = _PyIR_ReadField(owner_o, offset);
                 if (PyValue_IsNull(found)) {
                     UPDATE_MISS_STATS(LOAD_ATTR);
                     assert(_PyOpcode_Deopt[opcode] == (LOAD_ATTR));
@@ -18945,7 +20122,7 @@
                 }
                 PyTypeObject *tp = Py_TYPE(PyValue_AsKnownObjectBorrow(owner));
                 assert(type_version != 0);
-                if (FT_ATOMIC_LOAD_UINT_RELAXED(tp->tp_version_tag) != type_version) {
+                if (!_PyIR_TypeVersionMatches(tp, type_version)) {
                     UPDATE_MISS_STATS(LOAD_ATTR);
                     assert(_PyOpcode_Deopt[opcode] == (LOAD_ATTR));
                     JUMP_TO_PREDICTED(LOAD_ATTR);
@@ -19019,7 +20196,7 @@
                 }
                 PyTypeObject *tp = Py_TYPE(PyValue_AsKnownObjectBorrow(owner));
                 assert(type_version != 0);
-                if (FT_ATOMIC_LOAD_UINT_RELAXED(tp->tp_version_tag) != type_version) {
+                if (!_PyIR_TypeVersionMatches(tp, type_version)) {
                     UPDATE_MISS_STATS(LOAD_ATTR);
                     assert(_PyOpcode_Deopt[opcode] == (LOAD_ATTR));
                     JUMP_TO_PREDICTED(LOAD_ATTR);
@@ -19083,7 +20260,7 @@
                 }
                 PyTypeObject *tp = Py_TYPE(PyValue_AsKnownObjectBorrow(owner));
                 assert(type_version != 0);
-                if (FT_ATOMIC_LOAD_UINT_RELAXED(tp->tp_version_tag) != type_version) {
+                if (!_PyIR_TypeVersionMatches(tp, type_version)) {
                     UPDATE_MISS_STATS(LOAD_ATTR);
                     assert(_PyOpcode_Deopt[opcode] == (LOAD_ATTR));
                     JUMP_TO_PREDICTED(LOAD_ATTR);
@@ -19252,7 +20429,7 @@
                 }
                 PyTypeObject *tp = Py_TYPE(PyValue_AsKnownObjectBorrow(owner));
                 assert(type_version != 0);
-                if (FT_ATOMIC_LOAD_UINT_RELAXED(tp->tp_version_tag) != type_version) {
+                if (!_PyIR_TypeVersionMatches(tp, type_version)) {
                     UPDATE_MISS_STATS(LOAD_ATTR);
                     assert(_PyOpcode_Deopt[opcode] == (LOAD_ATTR));
                     JUMP_TO_PREDICTED(LOAD_ATTR);
@@ -19328,7 +20505,7 @@
                 }
                 PyTypeObject *tp = Py_TYPE(PyValue_AsKnownObjectBorrow(owner));
                 assert(type_version != 0);
-                if (FT_ATOMIC_LOAD_UINT_RELAXED(tp->tp_version_tag) != type_version) {
+                if (!_PyIR_TypeVersionMatches(tp, type_version)) {
                     UPDATE_MISS_STATS(LOAD_ATTR);
                     assert(_PyOpcode_Deopt[opcode] == (LOAD_ATTR));
                     JUMP_TO_PREDICTED(LOAD_ATTR);
@@ -19414,7 +20591,7 @@
                 }
                 PyTypeObject *tp = Py_TYPE(PyValue_AsKnownObjectBorrow(owner));
                 assert(type_version != 0);
-                if (FT_ATOMIC_LOAD_UINT_RELAXED(tp->tp_version_tag) != type_version) {
+                if (!_PyIR_TypeVersionMatches(tp, type_version)) {
                     UPDATE_MISS_STATS(LOAD_ATTR);
                     assert(_PyOpcode_Deopt[opcode] == (LOAD_ATTR));
                     JUMP_TO_PREDICTED(LOAD_ATTR);
@@ -19849,7 +21026,7 @@
                 }
                 PyTypeObject *tp = Py_TYPE(PyValue_AsKnownObjectBorrow(owner));
                 assert(type_version != 0);
-                if (FT_ATOMIC_LOAD_UINT_RELAXED(tp->tp_version_tag) != type_version) {
+                if (!_PyIR_TypeVersionMatches(tp, type_version)) {
                     UPDATE_MISS_STATS(LOAD_ATTR);
                     assert(_PyOpcode_Deopt[opcode] == (LOAD_ATTR));
                     JUMP_TO_PREDICTED(LOAD_ATTR);
@@ -19859,8 +21036,7 @@
             {
                 uint32_t index = fb->index;
                 PyObject *owner_o = PyValue_AsKnownObjectBorrow(owner);
-                PyValueBorrow value =
-                PyValue_Borrow(*(PyValue *)((char *)owner_o + index));
+                PyValueBorrow value = _PyIR_ReadField(owner_o, index);
                 if (PyValue_IsNull(value)) {
                     UPDATE_MISS_STATS(LOAD_ATTR);
                     assert(_PyOpcode_Deopt[opcode] == (LOAD_ATTR));
@@ -19938,7 +21114,7 @@
                 }
                 PyTypeObject *tp = Py_TYPE(PyValue_AsKnownObjectBorrow(owner));
                 assert(type_version != 0);
-                if (FT_ATOMIC_LOAD_UINT_RELAXED(tp->tp_version_tag) != type_version) {
+                if (!_PyIR_TypeVersionMatches(tp, type_version)) {
                     UPDATE_MISS_STATS(LOAD_ATTR);
                     assert(_PyOpcode_Deopt[opcode] == (LOAD_ATTR));
                     JUMP_TO_PREDICTED(LOAD_ATTR);
@@ -20609,13 +21785,12 @@
                     JUMP_TO_PREDICTED(LOAD_GLOBAL);
                 }
                 assert(keys->dk_kind == DICT_KEYS_UNICODE);
-                PyDictUnicodeEntry *entries = DK_UNICODE_ENTRIES(keys);
                 if (index >= (size_t)FT_ATOMIC_LOAD_SSIZE_RELAXED(keys->dk_nentries)) {
                     UPDATE_MISS_STATS(LOAD_GLOBAL);
                     assert(_PyOpcode_Deopt[opcode] == (LOAD_GLOBAL));
                     JUMP_TO_PREDICTED(LOAD_GLOBAL);
                 }
-                PyValueBorrow found = PyValue_Borrow(entries[index].me_value);
+                PyValueBorrow found = _PyIR_ReadGlobalRaw(keys, index);
                 if (PyValue_IsNull(found)) {
                     UPDATE_MISS_STATS(LOAD_GLOBAL);
                     assert(_PyOpcode_Deopt[opcode] == (LOAD_GLOBAL));
@@ -20662,13 +21837,12 @@
                     JUMP_TO_PREDICTED(LOAD_GLOBAL);
                 }
                 assert(keys->dk_kind == DICT_KEYS_UNICODE);
-                PyDictUnicodeEntry *entries = DK_UNICODE_ENTRIES(keys);
                 if (index >= (size_t)FT_ATOMIC_LOAD_SSIZE_RELAXED(keys->dk_nentries)) {
                     UPDATE_MISS_STATS(LOAD_GLOBAL);
                     assert(_PyOpcode_Deopt[opcode] == (LOAD_GLOBAL));
                     JUMP_TO_PREDICTED(LOAD_GLOBAL);
                 }
-                PyValueBorrow found = PyValue_Borrow(entries[index].me_value);
+                PyValueBorrow found = _PyIR_ReadGlobalRaw(keys, index);
                 if (PyValue_IsNull(found)) {
                     UPDATE_MISS_STATS(LOAD_GLOBAL);
                     assert(_PyOpcode_Deopt[opcode] == (LOAD_GLOBAL));
@@ -21789,7 +22963,7 @@
                 }
                 PyTypeObject *tp = Py_TYPE(PyValue_AsKnownObjectBorrow(owner));
                 assert(type_version != 0);
-                if (FT_ATOMIC_LOAD_UINT_RELAXED(tp->tp_version_tag) != type_version) {
+                if (!_PyIR_TypeVersionMatches(tp, type_version)) {
                     UPDATE_MISS_STATS(POP_JUMP_IF_FALSE);
                     assert(_PyOpcode_Deopt[opcode] == (POP_JUMP_IF_FALSE));
                     JUMP_TO_PREDICTED(POP_JUMP_IF_FALSE);
@@ -22281,7 +23455,7 @@
                 }
                 PyTypeObject *tp = Py_TYPE(PyValue_AsKnownObjectBorrow(owner));
                 assert(type_version != 0);
-                if (FT_ATOMIC_LOAD_UINT_RELAXED(tp->tp_version_tag) != type_version) {
+                if (!_PyIR_TypeVersionMatches(tp, type_version)) {
                     UPDATE_MISS_STATS(POP_JUMP_IF_TRUE);
                     assert(_PyOpcode_Deopt[opcode] == (POP_JUMP_IF_TRUE));
                     JUMP_TO_PREDICTED(POP_JUMP_IF_TRUE);
@@ -23810,7 +24984,7 @@
                 }
                 PyTypeObject *tp = Py_TYPE(PyValue_AsKnownObjectBorrow(owner));
                 assert(type_version != 0);
-                if (FT_ATOMIC_LOAD_UINT_RELAXED(tp->tp_version_tag) != type_version) {
+                if (!_PyIR_TypeVersionMatches(tp, type_version)) {
                     UPDATE_MISS_STATS(STORE_ATTR);
                     assert(_PyOpcode_Deopt[opcode] == (STORE_ATTR));
                     JUMP_TO_PREDICTED(STORE_ATTR);
@@ -23888,7 +25062,7 @@
                 }
                 PyTypeObject *tp = Py_TYPE(PyValue_AsKnownObjectBorrow(owner));
                 assert(type_version != 0);
-                if (FT_ATOMIC_LOAD_UINT_RELAXED(tp->tp_version_tag) != type_version) {
+                if (!_PyIR_TypeVersionMatches(tp, type_version)) {
                     UPDATE_MISS_STATS(STORE_ATTR);
                     assert(_PyOpcode_Deopt[opcode] == (STORE_ATTR));
                     JUMP_TO_PREDICTED(STORE_ATTR);
@@ -23965,7 +25139,7 @@
                 }
                 PyTypeObject *tp = Py_TYPE(PyValue_AsKnownObjectBorrow(owner));
                 assert(type_version != 0);
-                if (FT_ATOMIC_LOAD_UINT_RELAXED(tp->tp_version_tag) != type_version) {
+                if (!_PyIR_TypeVersionMatches(tp, type_version)) {
                     UPDATE_MISS_STATS(STORE_ATTR);
                     assert(_PyOpcode_Deopt[opcode] == (STORE_ATTR));
                     JUMP_TO_PREDICTED(STORE_ATTR);
@@ -24041,7 +25215,7 @@
                 }
                 PyTypeObject *tp = Py_TYPE(PyValue_AsKnownObjectBorrow(owner));
                 assert(type_version != 0);
-                if (FT_ATOMIC_LOAD_UINT_RELAXED(tp->tp_version_tag) != type_version) {
+                if (!_PyIR_TypeVersionMatches(tp, type_version)) {
                     UPDATE_MISS_STATS(STORE_ATTR);
                     assert(_PyOpcode_Deopt[opcode] == (STORE_ATTR));
                     JUMP_TO_PREDICTED(STORE_ATTR);
@@ -24711,7 +25885,7 @@
                 }
                 PyTypeObject *tp = Py_TYPE(PyValue_AsKnownObjectBorrow(owner));
                 assert(type_version != 0);
-                if (FT_ATOMIC_LOAD_UINT_RELAXED(tp->tp_version_tag) != type_version) {
+                if (!_PyIR_TypeVersionMatches(tp, type_version)) {
                     UPDATE_MISS_STATS(TO_BOOL);
                     assert(_PyOpcode_Deopt[opcode] == (TO_BOOL));
                     JUMP_TO_PREDICTED(TO_BOOL);

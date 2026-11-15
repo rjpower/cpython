@@ -4180,6 +4180,7 @@ dummy_func(
         family(CALL, INLINE_CACHE_ENTRIES_CALL) = {
             CALL_BOUND_METHOD_EXACT_ARGS,
             CALL_PY_EXACT_ARGS,
+            CALL_PY_CREATE_EXACT_ARGS,
             CALL_TYPE_1,
             CALL_STR_1,
             CALL_TUPLE_1,
@@ -4416,6 +4417,19 @@ dummy_func(
             _INIT_CALL_PY_EXACT_ARGS +
             _SAVE_RETURN_SLOT +
             _PUSH_FRAME;
+
+        ir_only op(_CREATE_GENERATOR_EXACT,
+                   (callable, self_or_null, args[oparg] -- res)) {
+            IR_CREATE_GENERATOR_EXACT();
+        }
+
+        macro(CALL_PY_CREATE_EXACT_ARGS) =
+            unused/1 +
+            _CHECK_PEP_523 +
+            _CHECK_FUNCTION_VERSION +
+            _CHECK_FUNCTION_EXACT_ARGS +
+            _CHECK_RECURSION_REMAINING +
+            _CREATE_GENERATOR_EXACT;
 
         op(_GUARD_NOS_NULL, (null, unused -- null, unused)) {
             EXIT_IF(call_state & CALL_SELF_PRESENT);

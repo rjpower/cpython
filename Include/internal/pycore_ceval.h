@@ -23,6 +23,10 @@ extern "C" {
 /* Forward declarations */
 struct _ceval_runtime_state;
 
+/* Callback-free admission for direct creation from a heap-owned caller. */
+extern int _PyEval_CanCreateGenerator(PyThreadState *tstate,
+    _PyInterpreterFrame *caller, PyFunctionObject *func, int nargs);
+
 /* Install a trace or profile function. func and arg are the extension's
  * (PyEval_SetTrace()): the thread's value function is an adapter that boxes
  * the argument word and calls func. The Value forms install vfunc, which

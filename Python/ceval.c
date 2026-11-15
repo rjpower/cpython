@@ -1901,6 +1901,216 @@ static _PyCallResult call_transaction_run_keywords(
 static _PyCallResult call_transaction_run_ex(
     PyThreadState *, _PyInterpreterFrame *, int, int, int);
 
+static int
+generator_creation_context(PyThreadState *tstate, _PyInterpreterFrame *caller,
+                            PyFunctionObject *func)
+{
+#ifdef Py_GIL_DISABLED
+    return 0;
+#else
+    if (caller->owner != FRAME_OWNED_BY_GENERATOR ||
+        tstate->c_tracefunc || tstate->c_profilefunc ||
+        tstate->tracing || tstate->coroutine_origin_tracking_depth ||
+        PyDTrace_FUNCTION_ENTRY_ENABLED() || PyDTrace_FUNCTION_RETURN_ENABLED() ||
+        PyDTrace_LINE_ENABLED())
+    {
+        return 0;
+    }
+#ifdef Py_DEBUG
+    /* An exact unicode-key table cannot call a custom key's equality while
+     * probing the debug switch. Mixed globals use the ordinary entry path. */
+    char *lltrace = Py_GETENV("PYTHON_LLTRACE");
+    if (caller->lltrace || (lltrace && *lltrace >= '5') ||
+        ((PyDictObject *)func->func_globals)->ma_keys->dk_kind == DICT_KEYS_GENERAL ||
+        PyDict_ContainsValue(func->func_globals,
+            _PyValue_FromObjectKnown(&_Py_ID(__lltrace__))))
+    {
+        return 0;
+    }
+#endif
+    return 1;
+#endif
+}
+
+int
+_PyEval_CanCreateGenerator(PyThreadState *tstate, _PyInterpreterFrame *caller,
+                          PyFunctionObject *func, int nargs)
+{
+#ifdef Py_GIL_DISABLED
+    return 0;
+#else
+    PyCodeObject *code = (PyCodeObject *)func->func_code;
+    int flags = code->co_flags;
+    int kind = flags & (CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR);
+    if ((kind != CO_COROUTINE && kind != CO_GENERATOR) ||
+        !(flags & CO_OPTIMIZED) || (flags & (CO_VARARGS | CO_VARKEYWORDS)) ||
+        code->co_argcount != nargs || code->co_kwonlyargcount ||
+        code->co_ncellvars || code->co_nfreevars ||
+        (code->co_nconstslots && _PyCode_CONSTSLOTS(code)[0] < (uint32_t)nargs) ||
+        func->func_defaults != NULL || func->func_kwdefaults != NULL ||
+        func->vectorcall != _PyFunction_Vectorcall ||
+        IS_PEP523_HOOKED(tstate) || !generator_creation_context(tstate, caller, func))
+    {
+        return 0;
+    }
+    PyCodeObject *parent = _PyFrame_GetCode(caller);
+    uint32_t epoch = (uint32_t)(_Py_atomic_load_uintptr_relaxed(
+        &tstate->interp->ceval.instrumentation_version) & ~_PY_EVAL_EVENTS_MASK);
+    /* A virgin callee has not reached RESUME yet. Its initial created-copy
+     * boundary is admissible below only with no monitoring tools. */
+    if (parent->_co_instrumentation_version != epoch ||
+        (code->_co_instrumentation_version != 0 &&
+         code->_co_instrumentation_version != epoch))
+    {
+        return 0;
+    }
+    for (int i = 0; i < _PY_MONITORING_UNGROUPED_EVENTS; i++) {
+        if (tstate->interp->monitors.tools[i] ||
+            (code->_co_monitoring &&
+             (code->_co_monitoring->local_monitors.tools[i] ||
+              code->_co_monitoring->active_monitors.tools[i])) ||
+            (parent->_co_monitoring &&
+             (parent->_co_monitoring->local_monitors.tools[i] ||
+              parent->_co_monitoring->active_monitors.tools[i])))
+        {
+            return 0;
+        }
+    }
+    _PyCodeExec *exec = code->_co_exec;
+    if (exec == NULL || exec->nwords < 2 || exec->semantic_plan == NULL ||
+        !(exec->semantic_plan->flags & _PyIR_PLAN_ALL_CREATED_EMPTY) ||
+        IR_HANDLER(code->co_words[0]) != RETURN_GENERATOR ||
+        IR_HANDLER(exec->words[0]) != RETURN_GENERATOR)
+    {
+        return 0;
+    }
+    const _PyIRFormat *fmt = _PyIR_FormatOf(RETURN_GENERATOR);
+    int recipient = IR_A(exec->words[0]);
+    return fmt->owner_events == 1 &&
+        _PyIR_OwnerPrograms[fmt->owner_program].kind == _PyIR_OWNER_CREATED_COPY &&
+        fmt->roles[0] == _PyIR_ROLE_DST &&
+        (recipient == IR_NO_DST ||
+         (recipient >= code->co_nlocalsplus &&
+          recipient < _PyFrame_NumSlotsForCodeObject(code)));
+#endif
+}
+
+/* The call window is committed before allocation, just as when an arena
+ * child owns it. Only the external prefix, not the old homes, owns these
+ * values while allocation may collect or mutate the function and caller. */
+static Py_NO_INLINE _PyCallResult
+call_create_generator_exact(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                            int base, int destination, int nargs, int state,
+                            const _PyFbCall *feedback)
+{
+    PyValue *window = _PyFrame_Slots(frame) + base;
+    int has_self = (state & CALL_SELF_PRESENT) != 0;
+    PyFunctionObject *func = (PyFunctionObject *)PyValue_AsKnownObjectBorrow(
+        PyValue_Borrow(window[0]));
+    int argc = nargs + has_self;
+    /* The checked learned entry's function-version/arity guards carry cold
+     * code qualification. Monitoring mutations invalidate its scalar epoch. */
+    uint32_t epoch = (uint32_t)(_Py_atomic_load_uintptr_relaxed(
+        &tstate->interp->ceval.instrumentation_version) & ~_PY_EVAL_EVENTS_MASK);
+    if (feedback->creation.instrumentation_version != epoch ||
+        !generator_creation_context(tstate, frame, func))
+    {
+        return (_PyCallResult){1, NULL};
+    }
+    assert(((PyCodeObject *)func->func_code)->co_argcount == argc);
+    PyCodeObject *code = (PyCodeObject *)Py_NewRef(func->func_code);
+    _PyInstr *current = frame->instr_ptr;
+    _PyInstr *entry = code->_co_exec->words;
+    int recipient = IR_A(entry[0]);
+    PyValue small[10];
+    int count = argc + 2;
+    PyValue *owners = count <= Py_ARRAY_LENGTH(small) ? small :
+        PyMem_Malloc((size_t)count * sizeof(PyValue));
+    if (owners == NULL) {
+        Py_DECREF(code);
+        PyErr_NoMemory();
+        return (_PyCallResult){-1, NULL};
+    }
+    _PyTransitionPrefix prefix = {owners, count, 0, 0};
+    _PyTransitionRoots roots = {
+        .frame = frame, .kind = _Py_TRANSITION_KIND_EXTERNAL, .prefix = &prefix,
+    };
+    _PyThreadState_PushTransitionRoots(tstate, &roots);
+    for (int i = argc; --i >= 0;) {
+        int source = i + 2 - has_self;
+        owners[prefix.end++] = window[source];
+        window[source] = PyValue_NULL;
+    }
+    owners[prefix.end++] = window[0];
+    window[0] = PyValue_NULL;
+    owners[prefix.end++] = PyValue_FromObjectSteal((PyObject *)code);
+    frame->return_slot = (uint16_t)destination;
+    frame->return_pc = current + 1;
+    frame->phase_state = 0;
+    STAT_INC(CALL, hit);
+    tstate->py_recursion_remaining--;
+    PyGenObject *gen = (PyGenObject *)_Py_MakeCoroForFrame(func, code, frame);
+    _Py_LeaveRecursiveCallPy(tstate);
+    if (gen == NULL) {
+        goto error;
+    }
+    roots.result = PyValue_FromObjectSteal((PyObject *)gen);
+    roots.result_present = 1;
+    /* Initialization and prefix-to-frame moves cannot allocate or call out.
+     * The incomplete object becomes traversable only after its full header
+     * and all homes own their values. */
+    _PyInterpreterFrame *child = &gen->gi_iframe;
+    int slots = _PyFrame_NumSlotsForCodeObject(code);
+    for (int i = 0; i < slots; i++) {
+        child->owned_slots[i] = PyValue_NULL;
+    }
+    for (int i = argc; --i >= 0;) {
+        child->owned_slots[i] = owners[prefix.begin++];
+    }
+    PyValue function = owners[prefix.begin++];
+    prefix.begin++;  // code is consumed by the same callback-free initializer
+    _PyFrame_InitializeOwnedCode(tstate, child, function, NULL, code,
+                                 child->owned_slots, NULL);
+    child->saved_top = NULL;
+    child->external = 0;
+    child->owner = FRAME_OWNED_BY_GENERATOR;
+    child->instr_ptr = entry + 1;
+    child->return_slot = (uint16_t)recipient;
+    child->phase_state = _PyIR_PHASE_CREATED;
+    gen->gi_frame_state = FRAME_CREATED;
+    if (call_transaction_refresh(tstate, frame, current) < 0) {
+        goto error;
+    }
+    /* Redirect cleanup can reenter. The writer takes the external result
+     * only at its consuming commit, before any displaced binding closes. */
+    _PyFrame_SetReturnValueFrom(frame, &roots.result);
+    roots.result_present = 0;
+    int status = call_transaction_refresh(tstate, frame, current);
+    _PyThreadState_PopTransitionRoots(tstate, &roots);
+    if (owners != small) {
+        PyMem_Free(owners);
+    }
+    return (_PyCallResult){status, NULL};
+error:
+    {
+        PyObject *exc = _PyErr_GetRaisedException(tstate);
+        while (prefix.begin < prefix.end) {
+            PyValue value = owners[prefix.begin++];
+            PyValue_XCLOSE(value);
+        }
+        PyValue value = roots.result;
+        roots.result = PyValue_NULL;
+        roots.result_present = 0;
+        PyValue_XCLOSE(value);
+        _PyThreadState_PopTransitionRoots(tstate, &roots);
+        if (owners != small) {
+            PyMem_Free(owners);
+        }
+        _PyErr_SetRaisedException(tstate, exc);
+        return (_PyCallResult){-1, NULL};
+    }
+}
+
 /* Publish result, the operation's value (to its slot if that is a
  * temporary), then close the operands first and second, then the boxes, and
  * refresh.  Returns the published result, or PyValue_NULL on error, when it

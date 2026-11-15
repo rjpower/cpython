@@ -4,6 +4,7 @@
 
 #include "pycore_bytesobject.h"   // _PyBytes_Concat
 #include "pycore_call.h"          // _Py_METH_CALL_FLAGS
+#include "pycore_ceval.h"         // _PyEval_CanCreateGenerator()
 #include "pycore_code.h"
 #include "pycore_critical_section.h"
 #include "pycore_descrobject.h"   // _PyMethodWrapper_Type
@@ -661,7 +662,7 @@ instr_is_fused(_PyInstr *instr)
 }
 
 static inline void
-specialize(_PyInstr *instr, uint8_t specialized_opcode)
+specialize(_PyInstr *instr, int specialized_opcode)
 {
     assert(!PyErr_Occurred());
     int handler = instr_is_fused(instr) ? fused_form(specialized_opcode)
@@ -676,13 +677,14 @@ specialize(_PyInstr *instr, uint8_t specialized_opcode)
             handler = LOAD_ATTR_SHAPE_LOCAL_TEMP;
         }
     }
+    int base_opcode = _PyIR_BaseOpcode(specialized_opcode);
     if (!set_opcode(instr, handler)) {
-        STAT_INC(_PyOpcode_Deopt[specialized_opcode], failure);
-        SPECIALIZATION_FAIL(_PyOpcode_Deopt[specialized_opcode],
+        STAT_INC(base_opcode, failure);
+        SPECIALIZATION_FAIL(base_opcode,
                             SPEC_FAIL_OTHER);
         return;
     }
-    STAT_INC(_PyOpcode_Deopt[specialized_opcode], success);
+    STAT_INC(base_opcode, success);
     _PyFbHeader *h = instr_fb(instr);
     if (h == NULL) {
         // RESUME specialises without an entry
@@ -2322,10 +2324,21 @@ specialize_py_call(PyFunctionObject *func, _PyInstr *instr, int nargs,
             fb->binding_flags |= _Py_CALL_BIND_VIRTUAL_KWARGS;
         }
     }
-    uint8_t opcode;
+    int opcode;
     if (argcount == nargs + bound_method) {
-        opcode =
-            bound_method ? CALL_BOUND_METHOD_EXACT_ARGS : CALL_PY_EXACT_ARGS;
+        if (!bound_method &&
+            _PyEval_CanCreateGenerator(_PyThreadState_GET(), current_frame(),
+                                       func, nargs))
+        {
+            fb->creation.instrumentation_version = (uint32_t)(
+                _Py_atomic_load_uintptr_relaxed(
+                    &_PyInterpreterState_GET()->ceval.instrumentation_version) &
+                ~_PY_EVAL_EVENTS_MASK);
+            opcode = CALL_PY_CREATE_EXACT_ARGS;
+        }
+        else {
+            opcode = bound_method ? CALL_BOUND_METHOD_EXACT_ARGS : CALL_PY_EXACT_ARGS;
+        }
     }
     else {
         opcode = bound_method ? CALL_BOUND_METHOD_GENERAL : CALL_PY_GENERAL;

@@ -216,7 +216,7 @@ def call_role_variants(analysis: Analysis) -> dict[str, tuple[str, str, int]]:
     for head, role in CALL_ROLE_FAMILIES.items():
         if role.base not in analysis.instructions:
             continue
-        for name, inst in analysis.instructions.items():
+        for name, inst in all_instructions(analysis).items():
             if name == role.base:
                 target = head
             elif name == "INSTRUMENTED_" + role.base:
@@ -462,6 +462,7 @@ RELEASES = {
     "IR_TRY_DICT_FIRST_PROBE",
     "IR_COMPLETE_VALUE_READER", "IR_COMPLETE_ATTR_READER",
     "IR_BINARY_READER",
+    "IR_CREATE_GENERATOR_EXACT",
     "_PyFrame_ClearTemporaries", "_PyEval_FrameClearAndPop",
     "_PyEval_FrameClearAndPopWithResult", "_PyEval_FrameClearAndPopGeneralWithResult",
     "_PyErr_Clear",
@@ -3369,6 +3370,7 @@ class IREmitter(Emitter):
                  formats: dict[str, IRFormat]):
         super().__init__(out, analysis.labels)
         self.formats = formats
+        self.ir_only = frozenset(analysis.ir_only)
         # Global labels use the same emitter without entering emit_handler.
         # They have no certifying source contract or per-handler receipts.
         self.null_outputs: frozenset[str] | None = None
@@ -3432,6 +3434,7 @@ class IREmitter(Emitter):
         self._replacers["IR_MONITOR_CALL"] = self.prepare_call
         self._replacers["IR_INVOKE_CALL"] = self.invoke_call
         self._replacers["IR_INVOKE_GUARDED_PYTHON_CALL"] = self.invoke_call
+        self._replacers["IR_CREATE_GENERATOR_EXACT"] = self.create_generator_exact
         self._replacers["IR_BEGIN_CALL_EFFECTS"] = self.call_effects
         self._replacers["IR_REFRESH_CALL"] = self.refresh_call
         self._replacers["TAKE"] = self.take_view
@@ -4269,6 +4272,26 @@ class IREmitter(Emitter):
         if run_override:
             self.emit("assert(fb->func_version >= FUNC_VERSION_FIRST_VALID);\n")
         self.call_completion(run_override)
+        self.call_finished = True
+        return False
+
+    def create_generator_exact(self, tkn, tkn_iter, uop, storage, inst):
+        self.macro_args(tkn, tkn_iter, 0)
+        self.check_exit_inputs(tkn, storage)
+        self.emit("{\n")
+        self.emit("_PyCallResult call_result = call_create_generator_exact("
+                  "tstate, frame, call_base, call_destination, oparg, call_state, fb);\n")
+        self.emit("if (call_result.status > 0) {\n")
+        self.emit_jump_to_predicted(inst)
+        self.emit("}\n")
+        self.emit("if (call_result.status < 0) {\n")
+        self.reader_error()
+        self.emit("}\n")
+        self.emit("slots = _PyFrame_Slots(frame);\n")
+        self.emit("next_instr = frame->return_pc;\n")
+        self.emit("DISPATCH();\n")
+        self.emit("}\n")
+        self.call_normal_drained = True
         self.call_finished = True
         return False
 
@@ -5497,6 +5520,17 @@ class IREmitter(Emitter):
             self.emit(f"JUMP_TO_PREDICTED({self.jump_prefix}{inst.family.name});\n")
             return
         if inst.family is not None:
+            if inst.name in self.ir_only:
+                family = inst.family.name
+                self.emit(f"UPDATE_MISS_STATS({family});\n")
+                self.emit(f"assert(_PyIR_BaseOpcode(opcode) == {family});\n")
+                if self.call_kind:
+                    # Its canonical role head preserves virtual holes while
+                    # retaining the ordinary adaptive-counter miss protocol.
+                    self.emit(f"JUMP_TO_PREDICTED({self.call_deopt_target});\n")
+                    return
+                self.emit(f"JUMP_TO_PREDICTED({self.jump_prefix}{family});\n")
+                return
             super().emit_jump_to_predicted(inst)
             return
         raise analysis_error(f"{inst.name} deoptimises but has no family",
@@ -5911,19 +5945,24 @@ def validate_dict_first_probe(inst: Instruction, fmt: IRFormat) -> None:
 def validate_guarded_python_call(inst: Instruction, fmt: IRFormat) -> None:
     parts = [p for p in inst.parts if isinstance(p, Uop)]
     markers = [(p, t) for p in parts for t in p.body.tokens()
-               if t.text == "IR_INVOKE_GUARDED_PYTHON_CALL"]
+               if t.text in {"IR_INVOKE_GUARDED_PYTHON_CALL", "IR_CREATE_GENERATOR_EXACT"}]
     if not markers:
         return
     keyword = inst.name == "CALL_KW_PY"
+    created = inst.name == "CALL_PY_CREATE_EXACT_ARGS"
     expected = ["_CHECK_PEP_523",
                 "_CHECK_FUNCTION_VERSION_KW" if keyword else "_CHECK_FUNCTION_VERSION",
                 "_CHECK_RECURSION_REMAINING",
                 "_PY_FRAME_KW_GUARDED" if keyword else "_PY_FRAME_GENERAL_GUARDED",
                 "_SAVE_RETURN_SLOT", "_PUSH_FRAME"]
+    if created:
+        expected = expected[:2] + ["_CHECK_FUNCTION_EXACT_ARGS",
+                                   "_CHECK_RECURSION_REMAINING",
+                                   "_CREATE_GENERATOR_EXACT"]
     if len(markers) != 1 or [p.name for p in parts] != expected:
         raise analysis_error("guarded Python call requires the checked prefix", inst.where)
-    prefix = parts[:3]
-    invoke = parts[3]
+    prefix = parts[:4 if created else 3]
+    invoke = parts[4 if created else 3]
     inputs, outputs = external_io(inst)
     def shape(items):
         return [(item.name, item.peek, item.size) for item in items]
@@ -5933,8 +5972,14 @@ def validate_guarded_python_call(inst: Instruction, fmt: IRFormat) -> None:
                      [("callable", True, ""), ("unused", True, ""),
                       ("unused", True, "oparg")]),
                     ([], [])]
+    if created:
+        guard_shapes.insert(2,
+            ([("callable", True, ""), ("self_or_null", True, ""),
+              ("unused", True, "oparg")],
+             [("callable", True, ""), ("self_or_null", True, ""),
+              ("unused", True, "oparg")]))
     invoke_shape = ([("callable", False, ""), ("self_or_null", False, ""),
-                     ("args", False, "oparg")], [("new_frame", False, "")])
+                     ("args", False, "oparg")], [("res" if created else "new_frame", False, "")])
     if keyword:
         guard_shapes[1][0].append(("unused", True, ""))
         guard_shapes[1][1].append(("unused", True, ""))
@@ -5946,7 +5991,15 @@ def validate_guarded_python_call(inst: Instruction, fmt: IRFormat) -> None:
     # These guards' semantics are a shared contract with this optimization.
     # The source primitives establish the PEP 523, version/provider and
     # recursion facts; their shape and nonescaping prefix are checked here.
-    if (inst.name not in ("CALL_PY_GENERAL", "CALL_KW_PY") or
+    marker = "IR_CREATE_GENERATOR_EXACT" if created else "IR_INVOKE_GUARDED_PYTHON_CALL"
+    exact_args = """{
+        PyObject *callable_o = PyValue_AsKnownObjectBorrow(callable);
+        assert(PyFunction_Check(callable_o));
+        PyFunctionObject *func = (PyFunctionObject *)callable_o;
+        PyCodeObject *code = (PyCodeObject *)func->func_code;
+        EXIT_IF(code->co_argcount != oparg + ((call_state & CALL_SELF_PRESENT) != 0));
+    }"""
+    if (inst.name not in ("CALL_PY_GENERAL", "CALL_KW_PY", "CALL_PY_CREATE_EXACT_ARGS") or
             not fmt.window or not fmt.store_dst
             or fmt.field_of(ROLE_BASE) is None or fmt.field_of(ROLE_DST) is None
             or fmt.group != ("CALL_KW" if keyword else "CALL")
@@ -5958,12 +6011,14 @@ def validate_guarded_python_call(inst: Instruction, fmt: IRFormat) -> None:
                 for p in prefix] != guard_shapes
             or (shape(invoke.stack.inputs), shape(invoke.stack.outputs)) != invoke_shape
             or " ".join(t.text for t in invoke.body.tokens()) !=
-               "{ IR_INVOKE_GUARDED_PYTHON_CALL ( ) ; }"
+               "{ " + marker + " ( ) ; }"
             or any(not p.is_guard() or p.properties.escapes or p.properties.eval_breaker
                    or p.properties.switches_frame or p.properties.error_with_pop
                    or p.properties.error_without_pop or p.properties.sync_sp
                    or changes(p, "callable", False) for p in prefix)
-            or [len(check) for check in checks] != [1, 4, 1]
+            or [len(check) for check in checks] != ([1, 4, 5, 1] if created else [1, 4, 1])
+            or created and statement_shape(prefix[2].body) != statement_shape(
+                Parser(exact_args, "<exact call arity contract>").block())
             or checks[0][0] != "DEOPT_IF ( IS_PEP523_HOOKED ( tstate ) ) ;"
             or "PyValue_AsKnownObjectBorrow ( callable )" not in checks[1][0]
             or not checks[1][0].startswith("PyObject * callable_o = ")
@@ -5971,7 +6026,7 @@ def validate_guarded_python_call(inst: Instruction, fmt: IRFormat) -> None:
             or "callable_o" not in checks[1][2]
             or checks[1][1] != "EXIT_IF ( ! PyFunction_Check ( callable_o ) ) ;"
             or checks[1][3] != "EXIT_IF ( func -> func_version != func_version ) ;"
-            or checks[2][0] != "DEOPT_IF ( tstate -> py_recursion_remaining <= 1 ) ;"):
+            or checks[-1][0] != "DEOPT_IF ( tstate -> py_recursion_remaining <= 1 ) ;"):
 
         raise analysis_error("guarded Python call requires the checked prefix", inst.where)
 
@@ -7210,6 +7265,7 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
         out.emit(f"int call_destination = {dst};\n")
         role = call_role_variant(name)
         holes = role[2] if role is not None else 0
+        emitter.call_deopt_target = role[1] if role is not None else fmt.group
         out.emit(f"int call_state = call_transaction_begin(frame, call_base, {count}, "
                  f"call_destination, {kind}, {holes});\n")
         out.emit("(void)call_state;\n")
@@ -8702,7 +8758,8 @@ def handler_effects(name: str, inst: Instruction, fmt: IRFormat,
             ("_PyIR_BOXES", boxes),
             ("_PyIR_NATIVE_ONLY", native_entry_input_contract(inst)),
             ("_PyIR_LEARNED_ONLY", bool(EXECUTION_VARIANTS.get(name) and
-                                      EXECUTION_VARIANTS[name].shape_cases))):
+                                      EXECUTION_VARIANTS[name].shape_cases) or
+                                     "IR_CREATE_GENERATOR_EXACT" in uop_tokens(inst))):
         if present:
             effects.append(bit)
     return effects

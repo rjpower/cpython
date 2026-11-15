@@ -166,17 +166,26 @@ typedef struct {
     uint32_t callable_type_version; // recorded but not guarded
     union {
         struct {
-            uint16_t bound_count;
-            uint16_t default_start;
-            uint16_t kwargs_slot;
-        } positional;
-        uint16_t keyword_dest[_Py_CALL_BIND_KEYWORD_CAPACITY];
-    } binding;
-    uint16_t binding_flags;        // _Py_CALL_BIND_*; scalar-only guarded plan
+            union {
+                struct {
+                    uint16_t bound_count;
+                    uint16_t default_start;
+                    uint16_t kwargs_slot;
+                } positional;
+                uint16_t keyword_dest[_Py_CALL_BIND_KEYWORD_CAPACITY];
+            } binding;
+            uint16_t binding_flags; // _Py_CALL_BIND_*; scalar-only guarded plan
+        };
+        struct {
+            uint32_t instrumentation_version;
+        } creation;
+    };
 } _PyFbCall;
 
 static_assert(sizeof(_PyFbCall) == sizeof(_PyFbHeader) + 16,
               "keyword destinations reuse the positional binding payload");
+static_assert(offsetof(_PyFbCall, creation) == offsetof(_PyFbCall, binding),
+              "creation qualification reuses the existing binding payload");
 
 #define _Py_CALL_BIND_DIRECT 1
 #define _Py_CALL_BIND_VARARGS 2

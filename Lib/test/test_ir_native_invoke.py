@@ -11,6 +11,7 @@ from test.test_ir_call_roles import routes
 
 
 ROUNDS = _testinternalcapi.SPECIALIZATION_THRESHOLD + 10
+_dict_get = dict.get
 
 
 class NativeInvokeTests(unittest.TestCase):
@@ -20,7 +21,7 @@ class NativeInvokeTests(unittest.TestCase):
             return result
 
         def unbound(mapping, factory, payload):
-            result = dict.get(mapping, factory(), payload)
+            result = _dict_get(mapping, factory(), payload)
             return result
 
         def scratch(mapping, factory, payload):

@@ -288,6 +288,61 @@ _PyGen_EnterRetainedGenerator(PyThreadState *tstate, _PyInterpreterFrame *root)
     return true;
 }
 
+_PyInstr *
+_PyGen_TryYieldDelegationSlow(PyThreadState *tstate, PyGenObject *gen,
+                             _PyGenDelegation *record, _PyInstr *next,
+                             uint16_t recipient, bool delegated, PyValue value)
+{
+    assert(gen->gi_delegation == record);
+    assert(_PyValue_IsHome(value));
+    _PyInterpreterFrame *leaf = &gen->gi_iframe;
+    _PyCodeExec *exec = gen_delegation_frame_image(gen);
+    if (record->state != _Py_GEN_DELEGATION_RUNNING || record->leaf != gen ||
+        record->instrumentation_version != tstate->interp->ceval.instrumentation_version ||
+        record->evaluator_version != tstate->interp->gen_delegation_epoch ||
+        exec == NULL || next < exec->words || next >= exec->words + exec->nwords ||
+        IR_HANDLER(*next) != RESUME ||
+        !gen_delegation_tools_clear(tstate, &record->root->gi_iframe))
+    {
+        _PyGen_MaterializeDelegationSlow(gen, record, tstate);
+        return NULL;
+    }
+#ifdef Py_DEBUG
+    if (leaf->lltrace) {
+        _PyGen_MaterializeDelegationSlow(gen, record, tstate);
+        return NULL;
+    }
+#endif
+    assert(tstate->current_frame == leaf && tstate->exc_info == &gen->gi_exc_state);
+    assert(record->recursion_debt == record->count);
+    assert(record->links[record->count - 1].generator == gen &&
+           record->links[record->count - 1].loop == NULL);
+    assert(recipient == IR_NO_DST || recipient < _PyFrame_NumSlots(leaf));
+    _PyInterpreterFrame *external = record->external_frame;
+    _PyErr_StackItem *external_exc = record->external_exc;
+    assert(external != NULL && external_exc != NULL);
+    gen_delegation_begin(record);
+    leaf->instr_ptr = next;
+    leaf->return_slot = recipient;
+    leaf->phase_state = delegated ? _PyIR_PHASE_YIELD_DELEGATED : 0;
+    gen->gi_frame_state = delegated ? FRAME_SUSPENDED_YIELD_FROM : FRAME_SUSPENDED;
+    record->root->gi_iframe.previous = NULL;
+    record->root->gi_exc_state.previous_item = NULL;
+    tstate->py_recursion_remaining += record->recursion_debt;
+    record->recursion_debt = 0;
+    record->state = _Py_GEN_DELEGATION_SUSPENDED;
+    record->external_frame = NULL;
+    record->external_exc = NULL;
+    tstate->current_frame = external;
+    tstate->exc_info = external_exc;
+    _PyGen_ResetProfileAnchor(tstate);
+    gen_delegation_commit(record);
+    /* The external local may retire its last owner and resume or close any
+     * suspended member. Do not inspect the record or root after this setter. */
+    _PyFrame_SetReturnValue(external, value);
+    return tstate->current_frame->return_pc;
+}
+
 static void
 gen_delegation_enter_leaf(PyThreadState *tstate, _PyGenDelegation *record,
                           _PyInterpreterFrame *caller, _PyInstr *continuation,

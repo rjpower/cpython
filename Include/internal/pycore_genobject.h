@@ -84,6 +84,11 @@ PyAPI_FUNC(_PyGenDelegationEnterResult) _PyGen_TryEnterDelegation(
  * False transfers ENTERING to ordinary root authority, without a debit/input. */
 PyAPI_FUNC(bool) _PyGen_EnterRetainedGenerator(
     PyThreadState *tstate, _PyInterpreterFrame *root);
+/* NULL declines without taking value. A non-NULL continuation follows a full
+ * suspended commit and the existing external setter taking value once. */
+PyAPI_FUNC(_PyInstr *) _PyGen_TryYieldDelegationSlow(
+    PyThreadState *tstate, PyGenObject *gen, _PyGenDelegation *record,
+    _PyInstr *next, uint16_t recipient, bool delegated, PyValue value);
 /* Cold observer mutations hold the GIL. The locked variant is for the
  * existing all-thread trace/profile walks, which already hold HEAD_LOCK. */
 PyAPI_FUNC(void) _PyGen_InvalidateDelegations(PyInterpreterState *interp);
@@ -110,6 +115,21 @@ _PyGen_GetEffectiveState(PyGenObject *gen)
     }
 #endif
     return FT_ATOMIC_LOAD_INT8_RELAXED(gen->gi_frame_state);
+}
+
+static inline _PyInstr *
+_PyGen_TryYieldDelegation(PyThreadState *tstate, PyGenObject *gen,
+                         _PyInstr *next, uint16_t recipient, bool delegated,
+                         PyValue value)
+{
+#ifndef Py_GIL_DISABLED
+    _PyGenDelegation *record = gen->gi_delegation;
+    if (record != NULL) {
+        return _PyGen_TryYieldDelegationSlow(tstate, gen, record, next,
+                                            recipient, delegated, value);
+    }
+#endif
+    return NULL;
 }
 
 static inline void

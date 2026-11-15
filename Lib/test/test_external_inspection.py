@@ -4592,13 +4592,15 @@ class TestMetadataDegradation(RemoteInspectionTestBase):
             changed_words = original_words.copy()
             changed_words[backedge_site] = (
                 BACKEDGE_KIND, 0, 0, send_site & 4095, send_site >> 12)
-            root_delegate.__code__ = original_code.replace(co_code=encoded(changed_words))
+            root_delegate.__code__ = original_code.replace(
+                co_code=encoded(changed_words), co_linetable=b'', co_exceptiontable=b'')
             assert _testinternalcapi.get_ir_delegation_loops(root_delegate.__code__) == proof
             non_preserving = original_words.copy()
             non_preserving[backedge_site] = (
                 'JUMP_BACKWARD', 0, 0, send_site & 4095, send_site >> 12)
             assert not _testinternalcapi.get_ir_delegation_loops(
-                original_code.replace(co_code=encoded(non_preserving)))
+                original_code.replace(co_code=encoded(non_preserving),
+                                      co_linetable=b'', co_exceptiontable=b''))
             non_preserving_word = encoded([non_preserving[backedge_site]])
 
             async def blocked():

@@ -134,6 +134,11 @@ class DeferredAwaitSourceTests(unittest.TestCase):
         self.assertIn("code->_co_firsttraceable != 1", qualify)
         entry = ceval.split("\ncall_enter_private_await(", 1)[1]
         entry = entry.split("/* The handlers' calls", 1)[0]
+        self.assertIn("_PyFbCall_AwaitVersion(feedback) != epoch", entry)
+        self.assertLess(entry.index("_PyFbCall_AwaitVersion(feedback)"),
+                        entry.index("_PyThreadState_PushAwaitFrame"))
+        specialize = (root / "Python/specialize.c").read_text()
+        self.assertIn("_PyFbCall_SetAwaitVersion(fb, await_epoch)", specialize)
         self.assertIn("boundary = _PyFrame_AwaitRecord(parent)->eval_boundary", entry)
         self.assertLess(entry.index("parent->owner == FRAME_OWNED_BY_AWAIT"),
                         entry.index("while (boundary->owner"))

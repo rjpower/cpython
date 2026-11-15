@@ -2004,7 +2004,7 @@ call_enter_private_await(PyThreadState *tstate, _PyInterpreterFrame *parent,
         PyValue_Borrow(window[0]));
     uint32_t epoch = (uint32_t)(_Py_atomic_load_uintptr_relaxed(
         &tstate->interp->ceval.instrumentation_version) & ~_PY_EVAL_EVENTS_MASK);
-    if (feedback->binding.deferred_await.instrumentation_version != epoch ||
+    if (_PyFbCall_AwaitVersion(feedback) != epoch ||
         !private_await_context(tstate, parent, func))
     {
         return (_PyCallResult){1, NULL};

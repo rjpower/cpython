@@ -2316,7 +2316,7 @@ specialize_py_call(PyFunctionObject *func, _PyInstr *instr, int nargs,
         _PyEval_CanDeferAwait(_PyThreadState_GET(), current_frame(), func,
                               nargs, &await_epoch))
     {
-        fb->binding.deferred_await.instrumentation_version = await_epoch;
+        _PyFbCall_SetAwaitVersion(fb, await_epoch);
         specialize(instr, CALL_AWAIT_EXACT_ARGS);
         return 0;
     }

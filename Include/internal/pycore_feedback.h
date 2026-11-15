@@ -13,6 +13,8 @@ extern "C" {
 #include "pycore_value.h"       // _PyValueGuarded
 #include "opcode_ids.h"         // RESUME, LOAD_ATTR, ...
 
+#include <string.h>             // memcpy
+
 /* Typed feedback.
  *
  * Every instruction of a family below, and every conditional branch, owns
@@ -172,7 +174,7 @@ typedef struct {
         } positional;
         uint16_t keyword_dest[_Py_CALL_BIND_KEYWORD_CAPACITY];
         struct {
-            uint32_t instrumentation_version;
+            uint8_t instrumentation_version[sizeof(uint32_t)];
         } deferred_await;
     } binding;
     uint16_t binding_flags;        // _Py_CALL_BIND_*; scalar-only guarded plan
@@ -180,6 +182,26 @@ typedef struct {
 
 static_assert(sizeof(_PyFbCall) == sizeof(_PyFbHeader) + 16,
               "keyword destinations reuse the positional binding payload");
+static_assert(sizeof(((_PyFbCall *)0)->binding) == 6,
+              "CALL binding payload must remain six bytes");
+
+/* The private await handler selects this payload with binding_flags == 0.
+ * Byte storage preserves the binding union's uint16_t alignment. */
+static inline uint32_t
+_PyFbCall_AwaitVersion(const _PyFbCall *feedback)
+{
+    uint32_t version;
+    memcpy(&version, feedback->binding.deferred_await.instrumentation_version,
+           sizeof(version));
+    return version;
+}
+
+static inline void
+_PyFbCall_SetAwaitVersion(_PyFbCall *feedback, uint32_t version)
+{
+    memcpy(feedback->binding.deferred_await.instrumentation_version, &version,
+           sizeof(version));
+}
 
 #define _Py_CALL_BIND_DIRECT 1
 #define _Py_CALL_BIND_VARARGS 2

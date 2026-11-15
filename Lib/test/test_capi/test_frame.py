@@ -1,3 +1,4 @@
+import inspect
 import sys
 import unittest
 import weakref
@@ -9,6 +10,26 @@ _testcapi = import_helper.import_module('_testcapi')
 
 
 class FrameTest(unittest.TestCase):
+    def test_capi_generator_from_ordinary_body_uses_generator_completion(self):
+        def body():
+            return 73
+
+        # Public frame construction does not derive residence from the code's
+        # flags or from whether its source contains a generator prologue.
+        for flags in (body.__code__.co_flags,
+                      body.__code__.co_flags | inspect.CO_GENERATOR):
+            with self.subTest(flags=flags):
+                code = body.__code__.replace(co_flags=flags)
+                gen = _testcapi.frame_new_generator(code, globals(), {})
+                frame = gen.gi_frame
+                self.assertIs(_testcapi.frame_getgenerator(frame), gen)
+                with self.assertRaises(StopIteration) as stopped:
+                    next(gen)
+                self.assertEqual(stopped.exception.value, 73)
+                self.assertIsNone(gen.gi_frame)
+                self.assertIs(frame.f_code, code)
+                frame.clear()
+
     def test_capi_generator_first_input_and_escaped_frame(self):
         class Namespace(dict):
             pass

@@ -3439,6 +3439,7 @@ class IREmitter(Emitter):
         self._replacers["IR_OBSERVE_COMMITTED_BRANCH"] = self.observe_committed_branch
         self._replacers["IR_DEFER_CLOSE"] = self.defer_observer_input
         self._replacers["IR_RETURN_TO_CALLER"] = self.return_to_caller
+        self._replacers["IR_RETURN_RESUMABLE"] = self.return_resumable
         self._replacers["IR_ENTER_GENERATOR"] = self.enter_generator
         self._replacers["IR_TRY_DICT_FIRST_PROBE"] = self.try_dict_first_probe
         self._replacers["IR_RETIRE_PUBLISHED"] = self.retire_published
@@ -3654,7 +3655,7 @@ class IREmitter(Emitter):
         dst = FIELD_VARS[self.format_of(inst).field_of(ROLE_DST)]
         self.emit("assert(frame->owner == FRAME_OWNED_BY_GENERATOR);\n")
         self.emit("frame->instr_ptr = next_instr;\n")
-        self.emit("PyGenObject *ir_yield_gen = _PyGen_GetGeneratorFromFrame(frame);\n")
+        self.emit("PyGenObject *ir_yield_gen = _PyGen_FromEmbeddedFrame(frame);\n")
         self.emit(f"assert(_PyValue_IsHome({value}));\n")
         self.emit("DTRACE_FUNCTION_RETURN();\n")
         self.emit("tstate->exc_info = ir_yield_gen->gi_exc_state.previous_item;\n")
@@ -5719,21 +5720,32 @@ class IREmitter(Emitter):
 
     def return_to_caller(self, tkn, tkn_iter, uop, storage, inst):
         """Terminal transfer; the retired child has no fictitious output."""
-        value, generator_return = self.macro_args(tkn, tkn_iter, 2)
+        value, = self.macro_args(tkn, tkn_iter, 1)
         assert isinstance(storage.stack, IRStack)
         if not storage.stack.layout.canonical_frame_transfer:
             self.emit(f"{value} = _PyValue_Publish(&{value});\n")
         else:
             self.emit(f"assert(_PyValue_IsHome({value}));\n")
-        self.emit(f"if ({generator_return}) {{\n")
-        self.emit(f"_PyIRStepResult ir_step_result = _PyEval_CompleteGeneratorReturn(tstate, frame, {value});\n")
-        self.emit("next_instr = ir_step_result.next;\n")
-        self.emit("if (ir_step_result.status < 0) { PROCESS_ERROR_AT(RAISE, 0, next_instr - 1); }\n")
-        self.emit("}\n")
-        self.emit("else {\n")
         self.emit("next_instr = frame->return_pc;\n")
         self.emit(f"if (_PyFrame_SetReturnValue(frame, {value})) {{ next_instr = frame->return_pc; }}\n")
-        self.emit("}\n")
+        self.emit("LLTRACE_RESUME_FRAME();\n")
+        self.emit("DISPATCH();\n")
+        return False
+
+    def return_resumable(self, tkn, tkn_iter, uop, storage, inst):
+        """Retire and complete the non-THREAD outcome without a saved mode."""
+        dying, value = self.macro_args(tkn, tkn_iter, 2)
+        if inst is None or not canonical_frame_transfer_input(inst):
+            raise analysis_error("resumable return requires its complete recipe", tkn)
+        assert isinstance(storage.stack, IRStack)
+        if not storage.stack.layout.canonical_frame_transfer:
+            self.emit(f"{value} = _PyValue_Publish(&{value});\n")
+        else:
+            self.emit(f"assert(_PyValue_IsHome({value}));\n")
+        self.emit(f"_PyIRStepResult ir_step_result = _PyEval_ReturnResumable(tstate, {dying}, {value});\n")
+        self.emit("slots = _PyFrame_Slots(frame);\n")
+        self.emit("next_instr = ir_step_result.next;\n")
+        self.emit("if (ir_step_result.status < 0) { PROCESS_ERROR_AT(RAISE, 0, next_instr - 1); }\n")
         self.emit("LLTRACE_RESUME_FRAME();\n")
         self.emit("DISPATCH();\n")
         return False
@@ -7243,7 +7255,7 @@ def canonical_frame_transfer_input(inst: Instruction) -> bool:
             expected_yield = """{
                 assert(frame->owner != FRAME_OWNED_BY_INTERPRETER);
                 frame->instr_ptr++;
-                PyGenObject *gen = _PyGen_GetGeneratorFromFrame(frame);
+                PyGenObject *gen = _PyGen_FromEmbeddedFrame(frame);
                 assert(FRAME_SUSPENDED_YIELD_FROM == FRAME_SUSPENDED + 1);
                 assert(oparg == 0 || oparg == 1);
                 PyValue temp = retval;
@@ -7296,11 +7308,15 @@ def canonical_frame_transfer_input(inst: Instruction) -> bool:
         DTRACE_FUNCTION_RETURN();
         _Py_LeaveRecursiveCallPy(tstate);
         _PyInterpreterFrame *dying = frame;
-        int generator_return = _PyFrame_IsGeneratorReturn(dying);
         frame = tstate->current_frame = dying->previous;
-        temp = _PyEval_FrameClearAndPopWithResult(tstate, dying, temp);
+        if (dying->owner == FRAME_OWNED_BY_THREAD) {
+            temp = _PyEval_FrameClearAndPopWithResult(tstate, dying, temp);
+        }
+        else {
+            IR_RETURN_RESUMABLE(dying, temp);
+        }
         RELOAD_STACK();
-        IR_RETURN_TO_CALLER(temp, generator_return);
+        IR_RETURN_TO_CALLER(temp);
     }"""
     if parts[1].name == "_RETURN_VALUE":
         expected_body = expected_body.replace("_PyEval_FrameClearAndPopWithResult",
@@ -8320,7 +8336,7 @@ def abrupt_suspend_contract(inst: Instruction, fmt: IRFormat) -> bool:
         (("retval",), ("value",), """{
             assert(frame->owner != FRAME_OWNED_BY_INTERPRETER);
             frame->instr_ptr++;
-            PyGenObject *gen = _PyGen_GetGeneratorFromFrame(frame);
+            PyGenObject *gen = _PyGen_FromEmbeddedFrame(frame);
             assert(FRAME_SUSPENDED_YIELD_FROM == FRAME_SUSPENDED + 1);
             assert(oparg == 0 || oparg == 1);
             PyValue temp = retval;

@@ -276,7 +276,7 @@ gen_yieldfrom_ref(PyGenObject *gen, int8_t prior_state)
     assert(FT_ATOMIC_LOAD_INT8_RELAXED(gen->gi_frame_state) == FRAME_EXECUTING ||
            FT_ATOMIC_LOAD_INT8_RELAXED(gen->gi_frame_state) == FRAME_SUSPENDED_YIELD_FROM ||
            FT_ATOMIC_LOAD_INT8_RELAXED(gen->gi_frame_state) == FRAME_SUSPENDED_YIELD_FROM_LOCKED);
-    _PyInterpreterFrame *frame = _PyGen_Frame(gen);
+    _PyInterpreterFrame *frame = _PyGen_EmbeddedFrame(gen);
     int home = _PyIR_DelegatedReceiverHome(frame);
     if (home < 0) {
         PyErr_SetString(PyExc_SystemError, "invalid delegated generator suspension");
@@ -303,7 +303,7 @@ static _PyStatusValue
     assert(gen->gi_active_frame == NULL);
 
     PyThreadState *tstate = _PyThreadState_GET();
-    _PyInterpreterFrame *frame = _PyGen_Frame(gen);
+    _PyInterpreterFrame *frame = _PyGen_EmbeddedFrame(gen);
 
     /* arg goes to the slot of the yield that suspended the frame, or of
        the value that RETURN_GENERATOR returned */
@@ -312,7 +312,7 @@ static _PyStatusValue
                                                 : PyValue_DUP(arg));
 
     _PyErr_StackItem *prev_exc_info = tstate->exc_info;
-    _PyErr_StackItem *exc_state = _PyGen_ExceptionState(gen);
+    _PyErr_StackItem *exc_state = _PyGen_EmbeddedExceptionState(gen);
     exc_state->previous_item = prev_exc_info;
     tstate->exc_info = exc_state;
     /* The entry frame carries its actual interpreter-exit continuation. */

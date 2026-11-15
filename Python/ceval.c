@@ -3580,12 +3580,12 @@ static void
 clear_error_frame(PyThreadState *tstate, _PyInterpreterFrame *frame)
 {
     _PyThreadState_UpdateLastProfiledFrame(tstate, frame, tstate->current_frame);
-    if (frame->owner == FRAME_OWNED_BY_AWAIT) {
-        (void)clear_await_frame(tstate, frame, PyValue_NULL, _PyIR_RETIRE_ERROR_UNWIND);
-        return;
-    }
     if (frame->owner == FRAME_OWNED_BY_THREAD) {
         (void)clear_thread_frame(tstate, frame, PyValue_NULL, _PyIR_RETIRE_ERROR_UNWIND);
+        return;
+    }
+    if (frame->owner == FRAME_OWNED_BY_AWAIT) {
+        (void)clear_await_frame(tstate, frame, PyValue_NULL, _PyIR_RETIRE_ERROR_UNWIND);
         return;
     }
     assert(frame->owner == FRAME_OWNED_BY_GENERATOR);
@@ -3764,13 +3764,26 @@ frame_clear_and_pop(PyThreadState *tstate, _PyInterpreterFrame *frame,
 {
     // By this point, tstate->current_frame is already set to the parent frame.
     _PyThreadState_UpdateLastProfiledFrame(tstate, frame, tstate->current_frame);
-    if (frame->owner == FRAME_OWNED_BY_AWAIT) {
-        return clear_await_frame(tstate, frame, result, reason);
-    }
     if (frame->owner == FRAME_OWNED_BY_THREAD) {
         return clear_thread_frame(tstate, frame, result, reason);
     }
+    if (frame->owner == FRAME_OWNED_BY_AWAIT) {
+        return clear_await_frame(tstate, frame, result, reason);
+    }
     return clear_gen_frame(tstate, frame, result, reason);
+}
+
+Py_NO_INLINE _PyIRStepResult
+_PyEval_ReturnResumable(PyThreadState *tstate, _PyInterpreterFrame *dying,
+                        PyValue result)
+{
+    assert(dying->owner == FRAME_OWNED_BY_GENERATOR ||
+           dying->owner == FRAME_OWNED_BY_AWAIT);
+    assert(tstate->current_frame == dying->previous);
+    assert(_PyValue_IsHome(result));
+    result = frame_clear_and_pop(tstate, dying, result,
+                                _PyIR_RETIRE_NORMAL_RETURN);
+    return _PyEval_CompleteGeneratorReturn(tstate, tstate->current_frame, result);
 }
 
 PyValue

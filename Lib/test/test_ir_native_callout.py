@@ -32,6 +32,9 @@ def append_code(no_self=False, *, change=None, stacksize=5):
              ("LIST_APPEND", 3, 4, 1), ("RETURN_VALUE", 3)]
     if change is not None:
         words = change(words)
+    # Observation and traceback walks skip frames before their first RESUME.
+    # Mutations use the body indexes above; absolute jump targets include it.
+    words.insert(0, ("RESUME", 0))
     return code.replace(co_code=encoded(words), co_stacksize=stacksize,
                         co_linetable=b"", co_exceptiontable=b"")
 
@@ -49,7 +52,7 @@ class NativeCalloutTests(unittest.TestCase):
         for no_self in (False, True):
             for code in routes(append_code(no_self)):
                 with self.subTest(no_self=no_self):
-                    self.assertEqual(_testinternalcapi.get_ir_native_edges(code), [(4, 3)])
+                    self.assertEqual(_testinternalcapi.get_ir_native_edges(code), [(5, 3)])
                     function = types.FunctionType(code, globals())
                     self.warm(function)
                     if not support.Py_GIL_DISABLED:
@@ -65,7 +68,7 @@ class NativeCalloutTests(unittest.TestCase):
 
         def independent_entry(words):
             # A real branch can reach the consumer without running CALL.
-            return [*words[:4], ("IR_JUMP", 0, 0, 6), *words[4:]]
+            return [*words[:4], ("IR_JUMP", 0, 0, 7), *words[4:]]
 
         for change in (different_result, independent_entry):
             for code in routes(append_code(change=change)):
@@ -87,13 +90,13 @@ class NativeCalloutTests(unittest.TestCase):
             for code in routes(pinned):
                 with self.subTest(no_self=no_self):
                     self.assertEqual(code.co_fbinit, header_only)
-                    self.assertEqual(_testinternalcapi.get_ir(code)[4],
+                    self.assertEqual(_testinternalcapi.get_ir(code)[5],
                                      (name, 4, 4, 2 if no_self else 1, 0))
                     function = types.FunctionType(code, globals())
                     self.warm(function)
                     # Passing through a rewritten generic CALL would conceal
                     # the entry0 read under test.
-                    self.assertEqual(_testinternalcapi.get_ir(code, True)[4],
+                    self.assertEqual(_testinternalcapi.get_ir(code, True)[5],
                                      (name, 4, 4, 2 if no_self else 1, 0))
 
     def test_local_and_discard_call_recipients_omit_nomination(self):
@@ -112,8 +115,8 @@ class NativeCalloutTests(unittest.TestCase):
             # GET_ITER has no positive canonical-owner result receipt.
             # Retire its cursor before the later callable load reuses home4.
             return [words[3], ("LOAD_CONST", 7),
-                    ("POP_JUMP_IF_NONE", 7, 0, 6), ("GET_ITER", 3, 3, 0, 0),
-                    ("POP_TOP", 4), ("IR_JUMP", 0, 0, 6),
+                    ("POP_JUMP_IF_NONE", 7, 0, 7), ("GET_ITER", 3, 3, 0, 0),
+                    ("POP_TOP", 4), ("IR_JUMP", 0, 0, 7),
                     *words[:3], *words[4:]]
 
         def retired(words):
@@ -136,17 +139,17 @@ class NativeCalloutTests(unittest.TestCase):
             return [*words[:6], *words[:3], words[4], ("POP_TOP", 4), words[6]]
 
         for code in routes(append_code(change=shared)):
-            self.assertEqual(_testinternalcapi.get_ir_native_edges(code), [(4, 3)])
+            self.assertEqual(_testinternalcapi.get_ir_native_edges(code), [(5, 3)])
             function = types.FunctionType(code, globals())
             for _ in range(_testinternalcapi.SPECIALIZATION_THRESHOLD + 1024):
                 self.assertEqual(function(dict.get, {7: 19}, 7), [19])
-                for site in (4, 9):
+                for site in (5, 10):
                     flags = _testinternalcapi.get_ir_call_binding_flags(code, site)
                     self.assertEqual(flags & 256, 0)
             if not support.Py_GIL_DISABLED:
                 ir = _testinternalcapi.get_ir(code, True)
-                self.assertEqual(ir[4][0], "CALL_METHOD_DESCRIPTOR_FAST")
-                self.assertEqual(ir[9][0], "CALL_METHOD_DESCRIPTOR_FAST")
+                self.assertEqual(ir[5][0], "CALL_METHOD_DESCRIPTOR_FAST")
+                self.assertEqual(ir[10][0], "CALL_METHOD_DESCRIPTOR_FAST")
 
     def test_hash_error_uses_call_pc_and_does_not_replay_provider(self):
         for no_self in (False, True):
@@ -166,7 +169,7 @@ class NativeCalloutTests(unittest.TestCase):
                 trace = error.__traceback__
                 while trace.tb_frame.f_code is not code:
                     trace = trace.tb_next
-                self.assertEqual(trace.tb_lasti, 4)
+                self.assertEqual(trace.tb_lasti, 5)
             else:
                 self.fail("provider failure was lost")
             self.assertEqual(calls, ["hash"])
@@ -197,7 +200,7 @@ class NativeCalloutTests(unittest.TestCase):
             mapping = {7: payload}
             result = function(dict.get, mapping, key)
             self.assertIs(result[0], payload)
-            self.assertEqual(observed, [(code, 4)])
+            self.assertEqual(observed, [(code, 5)])
             mapping.clear()
             del payload
             gc.collect()

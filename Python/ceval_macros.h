@@ -874,8 +874,7 @@ shape_read_dup(PyObject *owner, uint32_t offset)
         } \
     } while (0)
 
-/* After a frame switch, V goes to the slot of the frame that control came
- * back to the frame's admitted return recipient. */
+/* After a frame switch, publish V to the receiving frame's admitted action. */
 #define IR_STORE_RETURN(V) \
     do { \
         if (_PyFrame_SetReturnValue(frame, _PyValue_Publish(&(V)))) { \

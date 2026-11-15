@@ -7,9 +7,8 @@ import types
 import unittest
 import weakref
 
-from test import support
+from test import support, test_ir_admission, test_ir_completion
 from test.support import import_helper
-from test.test_ir_admission import AdmissionTests, construct, replace_word
 from test.test_ir_transfer_admission import make_code
 
 _testinternalcapi = import_helper.import_module("_testinternalcapi")
@@ -20,7 +19,8 @@ _dict_get = dict.get
 
 
 def image_routes(code):
-    return (code, construct(code), code.replace(), marshal.loads(marshal.dumps(code)))
+    return (code, test_ir_admission.construct(code), code.replace(),
+            marshal.loads(marshal.dumps(code)))
 
 
 def words(function, adaptive=False):
@@ -99,8 +99,8 @@ class PreparedCallTests(unittest.TestCase):
                      "LOAD_FAST_CALL_METHOD_DESCRIPTOR_FAST",
                      "LOAD_FAST_CALL_NO_SELF_METHOD_DESCRIPTOR_FAST"):
             with self.subTest(private=name):
-                AdmissionTests.assert_rejected(self, code,
-                    replace_word(code, 2, (name, 4, 1)), "execution-only")
+                test_ir_admission.AdmissionTests.assert_rejected(self, code,
+                    test_ir_admission.replace_word(code, 2, (name, 4, 1)), "execution-only")
 
     def test_live_scratch_owner_is_rejected_before_nomination(self):
         # Bypassing the release leaves a live owner in the argument home.
@@ -109,8 +109,9 @@ class PreparedCallTests(unittest.TestCase):
             ("LOAD_FAST_BORROW", 2, 0), ("LOAD_FAST_BORROW", 4, 1),
             ("CALL_NO_SELF", 2, 2, 1, 0), ("RETURN_VALUE", 2),
         ], slots=3, locals=("function", "value"))
-        bad = replace_word(code, 1, ("IR_JUMP", 0, 0, 2))
-        AdmissionTests.assert_rejected(self, code, bad, "overwrites scratch owner")
+        bad = test_ir_admission.replace_word(code, 1, ("IR_JUMP", 0, 0, 2))
+        test_ir_admission.AdmissionTests.assert_rejected(
+            self, code, bad, "overwrites scratch owner")
 
     def test_call_retirement_supplies_a_per_home_nomination(self):
         # The first CALL has an incomplete general normal summary, but its
@@ -129,18 +130,32 @@ class PreparedCallTests(unittest.TestCase):
             self.assertEqual(current[2][0], PENDING)
             self.assertEqual(current[4][0], PENDING)
 
-    def test_unknown_home_cannot_create_a_cold_certificate(self):
+    def test_nomination_requires_positive_home_facts_not_global_completeness(self):
+        # Unrelated iterator work preserves the argument's own vacancy proof.
         code = make_code([
             ("RESUME", 0), ("LOAD_CONST", 5), ("GET_ITER", 5, 5),
             ("POP_TOP", 5), ("LOAD_FAST_BORROW", 2, 0),
             ("LOAD_FAST_BORROW", 4, 1), ("CALL", 2, 2, 1, 0),
             ("RETURN_VALUE", 2),
-        ], slots=4, locals=("function", "value"), consts=((),)).replace(co_argcount=2)
+        ], slots=5, locals=("function", "value"), consts=((),)).replace(co_argcount=2)
         for route in image_routes(code):
             function = types.FunctionType(route, {})
             marker = object()
             self.assertIs(function(identity, marker), marker)
-            self.assertEqual(words(function, True)[5][0], "LOAD_FAST_BORROW")
+            self.assertEqual(words(function, True)[5][0], PENDING)
+        # An exceptional entry has no positive facts for the retained prefix
+        # below its exception home. Build its executing copy without entering
+        # the handler; an unchecked local snapshot must not create a certificate.
+        unknown = make_code([
+            ("LOAD_CONST", 5), ("UNARY_NEGATIVE", 5, 5), ("RETURN_VALUE", 5),
+            ("LOAD_FAST_BORROW", 2, 0), ("LOAD_FAST_BORROW", 4, 1),
+            ("CALL", 2, 2, 1, 0), ("RETURN_VALUE", 2),
+        ], slots=6, locals=("function", "value")).replace(
+            co_argcount=2,
+            co_exceptiontable=test_ir_completion.exception_entry(1, 1, 3, 6 << 1))
+        for route in image_routes(unknown):
+            _testinternalcapi.get_feedback(route, 5)
+            self.assertEqual(_testinternalcapi.get_ir(route, True)[4][0], "LOAD_FAST_BORROW")
 
     def test_miss_runs_call_once_and_keeps_argument_snapshot(self):
         def invoke(function, value):

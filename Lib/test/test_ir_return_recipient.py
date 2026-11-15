@@ -6,6 +6,7 @@ import unittest
 import _testinternalcapi
 from test.support import import_helper
 from test.test_ir_call_roles import routes
+from test.test_ir_transfer_admission import encoded
 
 
 class ReturnRecipientTests(unittest.TestCase):
@@ -24,17 +25,35 @@ class ReturnRecipientTests(unittest.TestCase):
             yield "outgoing"
             return None
 
+        # Ordinary lowering keeps YIELD's recipient in scratch and emits a
+        # later STORE_FAST. Construct the equivalent direct local recipient.
+        local_code = local.__code__
+        words = _testinternalcapi.get_ir(local_code)
+        site, word = next((i, row) for i, row in enumerate(words)
+                          if row[0] == "YIELD_VALUE")
+        self.assertEqual(words[site + 1][0], "RESUME")
+        store = site + 2
+        self.assertEqual(words[store][0], "STORE_FAST")
+        self.assertEqual(words[store][1], word[1])
+        home = words[store][2]
+        self.assertLess(home, local_code.co_nlocals)
+        words[site] = (word[0], home, *word[2:])
+        words[store] = ("IR_JUMP", 0, 0, store + 1)
+        local_code = local_code.replace(
+            co_code=encoded(words), co_linetable=b"",
+            co_exceptiontable=local_code.co_exceptiontable)
+
         def recipient(generator):
             address = id(generator) + layout["generator_frame"] + layout["return_recipient"]
             return ctypes.c_uint16.from_address(address).value
 
-        cases = ((local, layout["recipient_local"]),
-                 (scratch, layout["recipient_scratch"]),
-                 (discard, layout["recipient_discard"]))
+        cases = ((local_code, layout["recipient_local"]),
+                 (scratch.__code__, layout["recipient_scratch"]),
+                 (discard.__code__, layout["recipient_discard"]))
         mask = layout["no_dst"]
         for original, action in cases:
-            for admitted in routes(original.__code__):
-                with self.subTest(function=original.__name__, route=admitted):
+            for admitted in routes(original):
+                with self.subTest(function=original.co_name, route=admitted):
                     function = types.FunctionType(admitted, globals())
                     generator = function()
                     try:

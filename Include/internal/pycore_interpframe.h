@@ -334,20 +334,21 @@ static inline void
 _PyFrame_PublishReturnSlot(_PyInterpreterFrame *f, PyValue v)
 {
     f->phase_state = 0;
-#ifdef Py_DEBUG
-    if (f->owner != FRAME_OWNED_BY_INTERPRETER) {
-        assert(f->return_slot < _PyFrame_NumSlots(f));
-    }
-#endif
     /* Caller publication reserves a vacant scratch recipient. Its physical
      * word is not a displaced owner; interpreter entry also receives once. */
     PyValue old = PyValue_NULL;
-    if (f->owner != FRAME_OWNED_BY_INTERPRETER &&
-        f->return_slot < _PyFrame_GetCode(f)->co_nlocalsplus)
-    {
-        old = f->base[f->return_slot];
+    if (f->owner == FRAME_OWNED_BY_INTERPRETER) {
+        /* The entry sentinel has a fixed vacant recipient, but no code from
+         * which WriteHome could derive ordinary frame bounds. */
+        f->base[f->return_slot] = v;
     }
-    _PyFrame_WriteHome(f, &f->base[f->return_slot], v);
+    else {
+        assert(f->return_slot < _PyFrame_NumSlots(f));
+        if (f->return_slot < _PyFrame_GetCode(f)->co_nlocalsplus) {
+            old = f->base[f->return_slot];
+        }
+        _PyFrame_WriteHome(f, &f->base[f->return_slot], v);
+    }
     _PyValue_CheckHome(v);
     if (_PyValue_MayDealloc(old)) {
         _PyFrame_PromoteAnchoredInputs(PyThreadState_Get());

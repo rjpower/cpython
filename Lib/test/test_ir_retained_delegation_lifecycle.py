@@ -54,12 +54,14 @@ class RetainedDelegationLifecycleTests(unittest.TestCase):
                         yield 'handled'
                         assert sys.exception() is error
                     yield 'after'
+                    nested(160)
                 finally:
                     closed.append('leaf')
 
-            root = leaf()
+            members = [leaf()]
             for _ in range(31):
-                root = delegate(root)
+                members.append(delegate(members[-1]))
+            root = members[-1]
 
             def resume(depth):
                 if depth:
@@ -75,9 +77,10 @@ class RetainedDelegationLifecycleTests(unittest.TestCase):
                 except RecursionError:
                     pass
                 else:
-                    raise AssertionError('low-budget delegation did not overflow')
+                    raise AssertionError('ordinary leaf call did not overflow')
             finally:
-                root.close()
+                for member in members:
+                    member.close()
             assert closed == ['leaf'], closed
             assert nested(80) is None
         """)

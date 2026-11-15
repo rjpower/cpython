@@ -2,13 +2,38 @@
 
 import gc
 from inspect import CO_VARARGS
+import marshal
 import sys
 import types
 import unittest
 import weakref
 
+import _testinternalcapi
+from test.test_ir_admission import construct
+from test.test_ir_transfer_admission import encoded
+
 
 class AnchoredSelfTests(unittest.TestCase):
+    def test_header_only_exact_successor_keeps_public_admission(self):
+        def call(obj):
+            return obj.identity()
+
+        original = call.__code__
+        words = _testinternalcapi.get_ir(original)
+        site = next(i for i, word in enumerate(words) if word[0] == "CALL")
+        self.assertEqual(words[site - 1][0], "LOAD_ATTR")
+        _, destination, base, count, _ = words[site]
+        self.assertEqual(count, 0)
+        words[site] = ("CALL_PY_EXACT_ARGS", destination, base, count, 0)
+        pinned = original.replace(co_code=encoded(words))
+        for code in (pinned, construct(pinned), pinned.replace(),
+                     marshal.loads(marshal.dumps(pinned))):
+            self.assertEqual(code.co_fbinit, original.co_fbinit)
+            self.assertEqual(_testinternalcapi.get_ir(code)[site], words[site])
+        # Entry0 is only a shared header. The source guard proves the new
+        # anchored helper refuses it before payload construction/read. Do not
+        # execute the older pinned exact-CALL payload reader in this fixture.
+
     def test_readonly_return_self_and_nested_alias(self):
         class Receiver:
             def identity(self):

@@ -14878,6 +14878,7 @@
                         IR_SLOT(IR_B(ir_word) + 2) = PyValue_NULL;
                     }
                     frame->return_slot = (uint16_t)(_PY_IR_FOR_ITER == _PY_IR_SEND ? IR_B(ir_word) + 2 : IR_A(ir_word));
+                    assert(!_PyFrame_HasAwaitYieldTarget(frame));
                     frame->return_pc = next_instr;
                     ir_resumed_frame->previous = frame;
                     gen->gi_exc_state.previous_item = tstate->exc_info;
@@ -16283,6 +16284,7 @@
                     {
                         PyValue ir_observer_deferred = PyValue_NULL;
                         _PyInstr *ir_observer_next = next_instr + IR_FUSED_DISTANCE ( );
+                        assert(!_PyFrame_HasAwaitYieldTarget(frame));
                         frame->return_pc = ir_observer_next;
                         _PyIRObserverResult ir_observer_result = _PyIR_ObserveCommittedBranch(
                         tstate, frame, this_instr, this_instr, ir_observer_next, PY_MONITORING_EVENT_BRANCH_RIGHT, 1);
@@ -16306,6 +16308,7 @@
                     {
                         PyValue ir_observer_deferred = PyValue_NULL;
                         _PyInstr *ir_observer_next = next_instr;
+                        assert(!_PyFrame_HasAwaitYieldTarget(frame));
                         frame->return_pc = ir_observer_next;
                         _PyIRObserverResult ir_observer_result = _PyIR_ObserveCommittedBranch(
                         tstate, frame, this_instr, this_instr, ir_observer_next, PY_MONITORING_EVENT_BRANCH_LEFT, 0);
@@ -16395,6 +16398,7 @@
                     {
                         PyValue ir_observer_deferred = PyValue_NULL;
                         _PyInstr *ir_observer_next = next_instr + IR_FUSED_DISTANCE ( );
+                        assert(!_PyFrame_HasAwaitYieldTarget(frame));
                         frame->return_pc = ir_observer_next;
                         _PyIRObserverResult ir_observer_result = _PyIR_ObserveCommittedBranch(
                         tstate, frame, this_instr, this_instr, ir_observer_next, PY_MONITORING_EVENT_BRANCH_RIGHT, 1);
@@ -16418,6 +16422,7 @@
                     {
                         PyValue ir_observer_deferred = PyValue_NULL;
                         _PyInstr *ir_observer_next = next_instr;
+                        assert(!_PyFrame_HasAwaitYieldTarget(frame));
                         frame->return_pc = ir_observer_next;
                         _PyIRObserverResult ir_observer_result = _PyIR_ObserveCommittedBranch(
                         tstate, frame, this_instr, this_instr, ir_observer_next, PY_MONITORING_EVENT_BRANCH_LEFT, 0);
@@ -16703,6 +16708,7 @@
                 IR_PUBLISH_TEMP(window[2], next);
                 IR_MOVE_OBSERVED_DST(IR_A(ir_word), window[2], ir_observer_deferred);
                 _PyInstr *ir_observer_next = next_instr;
+                assert(!_PyFrame_HasAwaitYieldTarget(frame));
                 frame->return_pc = ir_observer_next;
                 _PyIRObserverResult ir_observer_result = _PyIR_ObserveCommittedBranch(
                 tstate, frame, this_instr, this_instr, ir_observer_next, PY_MONITORING_EVENT_BRANCH_LEFT, 0);
@@ -16812,6 +16818,7 @@
                     {
                         PyValue ir_observer_deferred = PyValue_NULL;
                         _PyInstr *ir_observer_next = next_instr + IR_FUSED_DISTANCE ( );
+                        assert(!_PyFrame_HasAwaitYieldTarget(frame));
                         frame->return_pc = ir_observer_next;
                         _PyIRObserverResult ir_observer_result = _PyIR_ObserveCommittedBranch(
                         tstate, frame, this_instr, this_instr, ir_observer_next, PY_MONITORING_EVENT_BRANCH_RIGHT, 1);
@@ -16835,6 +16842,7 @@
                     {
                         PyValue ir_observer_deferred = PyValue_NULL;
                         _PyInstr *ir_observer_next = next_instr;
+                        assert(!_PyFrame_HasAwaitYieldTarget(frame));
                         frame->return_pc = ir_observer_next;
                         _PyIRObserverResult ir_observer_result = _PyIR_ObserveCommittedBranch(
                         tstate, frame, this_instr, this_instr, ir_observer_next, PY_MONITORING_EVENT_BRANCH_LEFT, 0);
@@ -16884,6 +16892,7 @@
                 {
                     PyValue ir_observer_deferred = PyValue_NULL;
                     _PyInstr *ir_observer_next = JUMP_TARGET ( oparg );
+                    assert(!_PyFrame_HasAwaitYieldTarget(frame));
                     frame->return_pc = ir_observer_next;
                     _PyIRObserverResult ir_observer_result = _PyIR_ObserveCommittedBranch(
                     tstate, frame, this_instr, this_instr, ir_observer_next, PY_MONITORING_EVENT_JUMP, 1);
@@ -16920,6 +16929,7 @@
             {
                 PyValue ir_observer_deferred = PyValue_NULL;
                 _PyInstr *ir_observer_next = JUMP_TARGET ( oparg );
+                assert(!_PyFrame_HasAwaitYieldTarget(frame));
                 frame->return_pc = ir_observer_next;
                 _PyIRObserverResult ir_observer_result = _PyIR_ObserveCommittedBranch(
                 tstate, frame, this_instr, this_instr, ir_observer_next, PY_MONITORING_EVENT_JUMP, 1);
@@ -16976,6 +16986,7 @@
                     PyValue ir_observer_deferred = PyValue_NULL;
                     IR_STORE_TEMP(IR_SLOT(IR_A(ir_word)), res);
                     _PyInstr *ir_observer_next = JUMP_TARGET ( oparg );
+                    assert(!_PyFrame_HasAwaitYieldTarget(frame));
                     frame->return_pc = ir_observer_next;
                     _PyIRObserverResult ir_observer_result = _PyIR_ObserveCommittedBranch(
                     tstate, frame, this_instr, this_instr, ir_observer_next, PY_MONITORING_EVENT_BRANCH_RIGHT, 1);
@@ -17002,6 +17013,7 @@
                     PyValue ir_observer_deferred = PyValue_NULL;
                     IR_STORE_CANONICAL_TEMP(IR_SLOT(IR_A(ir_word)), res);
                     _PyInstr *ir_observer_next = next_instr;
+                    assert(!_PyFrame_HasAwaitYieldTarget(frame));
                     frame->return_pc = ir_observer_next;
                     _PyIRObserverResult ir_observer_result = _PyIR_ObserveCommittedBranch(
                     tstate, frame, this_instr, this_instr, ir_observer_next, PY_MONITORING_EVENT_BRANCH_LEFT, 0);
@@ -17060,6 +17072,7 @@
                     PyValue ir_observer_deferred = PyValue_NULL;
                     IR_STORE_TEMP(IR_SLOT(IR_A(ir_word)), res);
                     _PyInstr *ir_observer_next = JUMP_TARGET ( oparg );
+                    assert(!_PyFrame_HasAwaitYieldTarget(frame));
                     frame->return_pc = ir_observer_next;
                     _PyIRObserverResult ir_observer_result = _PyIR_ObserveCommittedBranch(
                     tstate, frame, this_instr, this_instr, ir_observer_next, PY_MONITORING_EVENT_BRANCH_RIGHT, 1);
@@ -17086,6 +17099,7 @@
                     PyValue ir_observer_deferred = PyValue_NULL;
                     IR_STORE_CANONICAL_TEMP(IR_SLOT(IR_A(ir_word)), res);
                     _PyInstr *ir_observer_next = next_instr;
+                    assert(!_PyFrame_HasAwaitYieldTarget(frame));
                     frame->return_pc = ir_observer_next;
                     _PyIRObserverResult ir_observer_result = _PyIR_ObserveCommittedBranch(
                     tstate, frame, this_instr, this_instr, ir_observer_next, PY_MONITORING_EVENT_BRANCH_LEFT, 0);
@@ -17338,6 +17352,7 @@
             {
                 PyValue ir_observer_deferred = PyValue_NULL;
                 _PyInstr *ir_observer_next = next_instr;
+                assert(!_PyFrame_HasAwaitYieldTarget(frame));
                 frame->return_pc = ir_observer_next;
                 _PyIRObserverResult ir_observer_result = _PyIR_ObserveCommittedBranch(
                 tstate, frame, this_instr, prev_instr, ir_observer_next, PY_MONITORING_EVENT_BRANCH_RIGHT, 0);
@@ -17403,6 +17418,7 @@
                     {
                         PyValue ir_observer_deferred = PyValue_NULL;
                         _PyInstr *ir_observer_next = JUMP_TARGET ( oparg );
+                        assert(!_PyFrame_HasAwaitYieldTarget(frame));
                         frame->return_pc = ir_observer_next;
                         _PyIRObserverResult ir_observer_result = _PyIR_ObserveCommittedBranch(
                         tstate, frame, this_instr, this_instr, ir_observer_next, PY_MONITORING_EVENT_BRANCH_RIGHT, 1);
@@ -17426,6 +17442,7 @@
                     {
                         PyValue ir_observer_deferred = PyValue_NULL;
                         _PyInstr *ir_observer_next = next_instr;
+                        assert(!_PyFrame_HasAwaitYieldTarget(frame));
                         frame->return_pc = ir_observer_next;
                         _PyIRObserverResult ir_observer_result = _PyIR_ObserveCommittedBranch(
                         tstate, frame, this_instr, this_instr, ir_observer_next, PY_MONITORING_EVENT_BRANCH_LEFT, 0);
@@ -17472,6 +17489,7 @@
                 {
                     PyValue ir_observer_deferred = PyValue_NULL;
                     _PyInstr *ir_observer_next = JUMP_TARGET ( oparg );
+                    assert(!_PyFrame_HasAwaitYieldTarget(frame));
                     frame->return_pc = ir_observer_next;
                     _PyIRObserverResult ir_observer_result = _PyIR_ObserveCommittedBranch(
                     tstate, frame, this_instr, this_instr, ir_observer_next, PY_MONITORING_EVENT_BRANCH_RIGHT, 1);
@@ -17499,6 +17517,7 @@
                 {
                     PyValue ir_observer_deferred = PyValue_NULL;
                     _PyInstr *ir_observer_next = next_instr;
+                    assert(!_PyFrame_HasAwaitYieldTarget(frame));
                     frame->return_pc = ir_observer_next;
                     _PyIRObserverResult ir_observer_result = _PyIR_ObserveCommittedBranch(
                     tstate, frame, this_instr, this_instr, ir_observer_next, PY_MONITORING_EVENT_BRANCH_LEFT, 0);
@@ -17547,6 +17566,7 @@
                 {
                     PyValue ir_observer_deferred = PyValue_NULL;
                     _PyInstr *ir_observer_next = JUMP_TARGET ( oparg );
+                    assert(!_PyFrame_HasAwaitYieldTarget(frame));
                     frame->return_pc = ir_observer_next;
                     _PyIRObserverResult ir_observer_result = _PyIR_ObserveCommittedBranch(
                     tstate, frame, this_instr, this_instr, ir_observer_next, PY_MONITORING_EVENT_BRANCH_RIGHT, 1);
@@ -17571,6 +17591,7 @@
                 {
                     PyValue ir_observer_deferred = PyValue_NULL;
                     _PyInstr *ir_observer_next = next_instr;
+                    assert(!_PyFrame_HasAwaitYieldTarget(frame));
                     frame->return_pc = ir_observer_next;
                     _PyIRObserverResult ir_observer_result = _PyIR_ObserveCommittedBranch(
                     tstate, frame, this_instr, this_instr, ir_observer_next, PY_MONITORING_EVENT_BRANCH_LEFT, 0);
@@ -17636,6 +17657,7 @@
                     {
                         PyValue ir_observer_deferred = PyValue_NULL;
                         _PyInstr *ir_observer_next = JUMP_TARGET ( oparg );
+                        assert(!_PyFrame_HasAwaitYieldTarget(frame));
                         frame->return_pc = ir_observer_next;
                         _PyIRObserverResult ir_observer_result = _PyIR_ObserveCommittedBranch(
                         tstate, frame, this_instr, this_instr, ir_observer_next, PY_MONITORING_EVENT_BRANCH_RIGHT, 1);
@@ -17659,6 +17681,7 @@
                     {
                         PyValue ir_observer_deferred = PyValue_NULL;
                         _PyInstr *ir_observer_next = next_instr;
+                        assert(!_PyFrame_HasAwaitYieldTarget(frame));
                         frame->return_pc = ir_observer_next;
                         _PyIRObserverResult ir_observer_result = _PyIR_ObserveCommittedBranch(
                         tstate, frame, this_instr, this_instr, ir_observer_next, PY_MONITORING_EVENT_BRANCH_LEFT, 0);
@@ -17943,19 +17966,8 @@
                 _PyFrame_PublishDelegatedSuspension(ir_yield_frame);
                 FT_ATOMIC_STORE_INT8_RELEASE(ir_yield_gen->gi_frame_state, FRAME_SUSPENDED_YIELD_FROM);
                 slots = _PyFrame_Slots(frame);
+                (void)_PyFrame_SetReturnValue(frame, outgoing);
                 next_instr = frame->return_pc;
-                int ir_await_send_child = frame->owner == FRAME_OWNED_BY_AWAIT &&
-                    frame->phase_state == _PyIR_PHASE_AWAIT_SEND_CHILD;
-                if (_PyFrame_SetReturnValue(frame, outgoing)) { next_instr = frame->return_pc; }
-                if (ir_await_send_child) {
-                    _PyInterpreterFrame *ir_await_heap = _PyAwait_PrepareSuspend(tstate, frame);
-                    if (ir_await_heap == NULL) {
-                        PROCESS_ERROR_AT(RAISE, 0, frame->instr_ptr);
-                    }
-                    frame = ir_await_heap;
-                    slots = _PyFrame_Slots(frame);
-                    next_instr = frame->instr_ptr + 1;
-                }
                 LLTRACE_RESUME_FRAME();
                 DISPATCH();
             }
@@ -18041,22 +18053,10 @@
                 }
                 #endif
                 slots = _PyFrame_Slots(frame);
-                next_instr = frame->return_pc;
                 value = temp;
                 LLTRACE_RESUME_FRAME();
             }
-            int ir_await_send_child = frame->owner == FRAME_OWNED_BY_AWAIT &&
-                frame->phase_state == _PyIR_PHASE_AWAIT_SEND_CHILD;
             IR_STORE_RETURN(value);
-            if (ir_await_send_child) {
-                _PyInterpreterFrame *ir_await_heap = _PyAwait_PrepareSuspend(tstate, frame);
-                if (ir_await_heap == NULL) {
-                    PROCESS_ERROR_AT(RAISE, 0, frame->instr_ptr);
-                }
-                frame = ir_await_heap;
-                slots = _PyFrame_Slots(frame);
-                next_instr = frame->instr_ptr + 1;
-            }
             DISPATCH();
         }
 
@@ -23217,8 +23217,10 @@
                             IR_SLOT(IR_B(ir_word) + 2) = PyValue_NULL;
                         }
                         frame->return_slot = (uint16_t)(_PY_IR_SEND == _PY_IR_SEND ? IR_B(ir_word) + 2 : IR_A(ir_word));
+                        assert(!_PyFrame_HasAwaitYieldTarget(frame));
                         frame->return_pc = next_instr;
                         if (frame->owner == FRAME_OWNED_BY_AWAIT) {
+                            _PyAwait_ArmSendYield(frame, this_instr, next_instr);
                             frame->phase_state = _PyIR_PHASE_AWAIT_SEND_CHILD;
                         }
                         ir_resumed_frame->previous = frame;
@@ -23290,14 +23292,8 @@
             IR_PUBLISH_TEMP(window[1], null_or_index);
             IR_PUBLISH_TEMP(window[2], retval);
             if (frame->owner == FRAME_OWNED_BY_AWAIT) {
-                frame->instr_ptr = this_instr;
-                _PyInterpreterFrame *ir_await_heap = _PyAwait_PrepareSuspend(tstate, frame);
-                if (ir_await_heap == NULL) {
-                    PROCESS_ERROR_AT(RAISE, 0, frame->instr_ptr);
-                }
-                frame = ir_await_heap;
-                slots = _PyFrame_Slots(frame);
-                next_instr = frame->instr_ptr + 1;
+                _PyAwait_ArmSendYield(frame, this_instr, next_instr);
+                next_instr = frame->return_pc;
             }
             DISPATCH();
         }
@@ -23373,14 +23369,8 @@
             IR_PUBLISH_TEMP(window[1], null_out);
             IR_PUBLISH_TEMP(window[2], retval);
             if (frame->owner == FRAME_OWNED_BY_AWAIT) {
-                frame->instr_ptr = this_instr;
-                _PyInterpreterFrame *ir_await_heap = _PyAwait_PrepareSuspend(tstate, frame);
-                if (ir_await_heap == NULL) {
-                    PROCESS_ERROR_AT(RAISE, 0, frame->instr_ptr);
-                }
-                frame = ir_await_heap;
-                slots = _PyFrame_Slots(frame);
-                next_instr = frame->instr_ptr + 1;
+                _PyAwait_ArmSendYield(frame, this_instr, next_instr);
+                next_instr = frame->return_pc;
             }
             DISPATCH();
         }
@@ -23443,8 +23433,10 @@
                         IR_SLOT(IR_B(ir_word) + 2) = PyValue_NULL;
                     }
                     frame->return_slot = (uint16_t)(_PY_IR_SEND == _PY_IR_SEND ? IR_B(ir_word) + 2 : IR_A(ir_word));
+                    assert(!_PyFrame_HasAwaitYieldTarget(frame));
                     frame->return_pc = next_instr;
                     if (frame->owner == FRAME_OWNED_BY_AWAIT) {
+                        _PyAwait_ArmSendYield(frame, this_instr, next_instr);
                         frame->phase_state = _PyIR_PHASE_AWAIT_SEND_CHILD;
                     }
                     ir_resumed_frame->previous = frame;
@@ -23549,14 +23541,8 @@
             IR_PUBLISH_TEMP(window[1], null_or_index);
             IR_PUBLISH_TEMP(window[2], next);
             if (frame->owner == FRAME_OWNED_BY_AWAIT) {
-                frame->instr_ptr = this_instr;
-                _PyInterpreterFrame *ir_await_heap = _PyAwait_PrepareSuspend(tstate, frame);
-                if (ir_await_heap == NULL) {
-                    PROCESS_ERROR_AT(RAISE, 0, frame->instr_ptr);
-                }
-                frame = ir_await_heap;
-                slots = _PyFrame_Slots(frame);
-                next_instr = frame->instr_ptr + 1;
+                _PyAwait_ArmSendYield(frame, this_instr, next_instr);
+                next_instr = frame->return_pc;
             }
             DISPATCH();
         }
@@ -25721,19 +25707,8 @@
             _PyFrame_PublishDelegatedSuspension(ir_yield_frame);
             FT_ATOMIC_STORE_INT8_RELEASE(ir_yield_gen->gi_frame_state, FRAME_SUSPENDED_YIELD_FROM);
             slots = _PyFrame_Slots(frame);
+            (void)_PyFrame_SetReturnValue(frame, outgoing);
             next_instr = frame->return_pc;
-            int ir_await_send_child = frame->owner == FRAME_OWNED_BY_AWAIT &&
-                frame->phase_state == _PyIR_PHASE_AWAIT_SEND_CHILD;
-            if (_PyFrame_SetReturnValue(frame, outgoing)) { next_instr = frame->return_pc; }
-            if (ir_await_send_child) {
-                _PyInterpreterFrame *ir_await_heap = _PyAwait_PrepareSuspend(tstate, frame);
-                if (ir_await_heap == NULL) {
-                    PROCESS_ERROR_AT(RAISE, 0, frame->instr_ptr);
-                }
-                frame = ir_await_heap;
-                slots = _PyFrame_Slots(frame);
-                next_instr = frame->instr_ptr + 1;
-            }
             LLTRACE_RESUME_FRAME();
             DISPATCH();
         }
@@ -25795,22 +25770,29 @@
                 }
                 #endif
                 slots = _PyFrame_Slots(frame);
-                next_instr = frame->return_pc;
                 value = temp;
                 LLTRACE_RESUME_FRAME();
             }
-            int ir_await_send_child = frame->owner == FRAME_OWNED_BY_AWAIT &&
-                frame->phase_state == _PyIR_PHASE_AWAIT_SEND_CHILD;
             IR_STORE_CANONICAL_RETURN(value);
-            if (ir_await_send_child) {
-                _PyInterpreterFrame *ir_await_heap = _PyAwait_PrepareSuspend(tstate, frame);
-                if (ir_await_heap == NULL) {
-                    PROCESS_ERROR_AT(RAISE, 0, frame->instr_ptr);
-                }
-                frame = ir_await_heap;
-                slots = _PyFrame_Slots(frame);
-                next_instr = frame->instr_ptr + 1;
+            DISPATCH();
+        }
+
+TARGET(AWAIT_SEND_YIELDED) {
+            int opcode = AWAIT_SEND_YIELDED;
+            _PyValueTemps *const value_temps = NULL;
+            assert(frame == tstate->current_frame);
+            assert(IR_EXECUTING_COPY_OK(frame));
+            assert(next_instr == _PyAwait_SendYieldTarget);
+            INSTRUCTION_STATS(AWAIT_SEND_YIELDED);
+            _PyInstr *ir_send_site = _PyAwait_BeginSendYield(frame);
+            _PyInterpreterFrame *ir_heap = _PyAwait_PrepareSuspend(tstate, frame);
+            if (ir_heap == NULL) {
+                PROCESS_ERROR_AT(RAISE, 0, ir_send_site);
             }
+            frame = ir_heap;
+            slots = _PyFrame_Slots(frame);
+            next_instr = frame->instr_ptr + 1;
+            LLTRACE_RESUME_FRAME();
             DISPATCH();
         }
 

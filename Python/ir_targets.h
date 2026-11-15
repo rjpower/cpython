@@ -2,7 +2,7 @@
 // from:
 //   Python/bytecodes.c
 // Do not edit!
-static py_tail_call_funcptr instruction_funcptr_handler_table[385];
+static py_tail_call_funcptr instruction_funcptr_handler_table[386];
 
 static PyValue Py_PRESERVE_NONE_CC _TAIL_CALL_error(TAIL_CALL_PARAMS);
 static PyValue Py_PRESERVE_NONE_CC _TAIL_CALL_exception_unwind(TAIL_CALL_PARAMS);
@@ -11,6 +11,7 @@ static PyValue Py_PRESERVE_NONE_CC _TAIL_CALL_exit_unwind_notrace(TAIL_CALL_PARA
 static PyValue Py_PRESERVE_NONE_CC _TAIL_CALL_throw_error(TAIL_CALL_PARAMS);
 static PyValue Py_PRESERVE_NONE_CC _TAIL_CALL_start_frame(TAIL_CALL_PARAMS);
 
+static PyValue Py_PRESERVE_NONE_CC _TAIL_CALL_AWAIT_SEND_YIELDED(TAIL_CALL_PARAMS);
 static PyValue Py_PRESERVE_NONE_CC _TAIL_CALL_BINARY_OP_ADD(TAIL_CALL_PARAMS);
 static PyValue Py_PRESERVE_NONE_CC _TAIL_CALL_BINARY_OP_ADD_FLOAT(TAIL_CALL_PARAMS);
 static PyValue Py_PRESERVE_NONE_CC _TAIL_CALL_BINARY_OP_ADD_INT(TAIL_CALL_PARAMS);
@@ -353,7 +354,7 @@ static PyValue Py_PRESERVE_NONE_CC _TAIL_CALL_UNKNOWN_OPCODE(TAIL_CALL_PARAMS) {
 PROCESS_ERROR_AT(RAISE, 0, next_instr);
 }
 
-static py_tail_call_funcptr instruction_funcptr_handler_table[385] = {
+static py_tail_call_funcptr instruction_funcptr_handler_table[386] = {
     [0] = _TAIL_CALL_CACHE,
     [1] = _TAIL_CALL_BINARY_SLICE,
     [2] = _TAIL_CALL_BUILD_TEMPLATE,
@@ -739,4 +740,5 @@ static py_tail_call_funcptr instruction_funcptr_handler_table[385] = {
     [382] = _TAIL_CALL_UNKNOWN_OPCODE,
     [383] = _TAIL_CALL_CALL_NO_SELF,
     [384] = _TAIL_CALL_CALL_AWAIT_EXACT_ARGS,
+    [385] = _TAIL_CALL_AWAIT_SEND_YIELDED,
 };

@@ -534,6 +534,8 @@ IR_MARKER_EFFECTS = {
     "IR_PROCESS_ERROR": frozenset(("escapes", "error", "sync", "pc", "terminal", "frame")),
     "IR_RETURN_TO_CALLER": frozenset(("escapes", "error", "sync", "pc", "terminal", "frame")),
     "IR_ENTER_GENERATOR": frozenset(("escapes", "error", "sync", "pc", "terminal", "frame")),
+    "IR_TRY_ENTER_DELEGATION": frozenset(("escapes", "sync", "pc", "frame")),
+    "IR_TRY_SUSPEND_DELEGATION": frozenset(("escapes", "sync", "pc", "frame")),
     "IR_SUSPEND_DELEGATED": frozenset(("escapes", "sync", "pc", "terminal", "frame")),
     "IR_TRY_DICT_FIRST_PROBE": frozenset(("escapes", "error", "sync", "pc")),
     "IR_BEGIN_CALL_EFFECTS": frozenset(),

@@ -1605,11 +1605,13 @@ dummy_func(
             assert(frame->owner != FRAME_OWNED_BY_INTERPRETER);
             if (!IS_PEP523_HOOKED(tstate) &&
                 (Py_TYPE(receiver_o) == &PyGen_Type || Py_TYPE(receiver_o) == &PyCoro_Type) &&
-                !(_PyGen_GetEffectiveState((PyGenObject *)receiver_o) == FRAME_CREATED && !PyValue_IsNone(v)) &&
-                gen_try_set_executing((PyGenObject *)receiver_o))
+                !(_PyGen_GetEffectiveState((PyGenObject *)receiver_o) == FRAME_CREATED && !PyValue_IsNone(v)))
             {
                 PyGenObject *gen = (PyGenObject *)receiver_o;
-                IR_ENTER_GENERATOR(gen, _PY_IR_SEND);
+                IR_TRY_ENTER_DELEGATION(gen, _PY_IR_SEND);
+                if (gen_try_set_executing(gen)) {
+                    IR_ENTER_GENERATOR(gen, _PY_IR_SEND);
+                }
             }
             if (!PyValue_IsNull(null_or_index) && PyValue_IsNone(v)) {
                 _PyStatusValue next = _PyForIter_VirtualIteratorNext(tstate, frame, receiver, &window[1]);
@@ -1647,6 +1649,7 @@ dummy_func(
             PyGenObject *gen = (PyGenObject *)PyValue_AsKnownObjectBorrow(receiver);
             EXIT_IF(Py_TYPE(gen) != &PyGen_Type && Py_TYPE(gen) != &PyCoro_Type);
             EXIT_IF(_PyGen_GetEffectiveState(gen) == FRAME_CREATED && !PyValue_IsNone(v));
+            IR_TRY_ENTER_DELEGATION(gen, _PY_IR_SEND);
             EXIT_IF(!gen_try_set_executing((PyGenObject *)gen));
             STAT_INC(SEND, hit);
             IR_ENTER_GENERATOR(gen, _PY_IR_SEND);
@@ -1733,6 +1736,7 @@ dummy_func(
             PyValue temp = retval;
             DEAD(retval);
             SAVE_STACK();
+            IR_TRY_SUSPEND_DELEGATION(gen, temp);
             DTRACE_FUNCTION_RETURN();
             tstate->exc_info = gen->gi_exc_state.previous_item;
             gen->gi_exc_state.previous_item = NULL;
@@ -3963,6 +3967,7 @@ dummy_func(
             assert(PyValue_IsObject(iter));
             PyGenObject *gen = (PyGenObject *)PyValue_AsKnownObjectBorrow(iter);
             EXIT_IF(Py_TYPE(gen) != &PyGen_Type);
+            IR_TRY_ENTER_DELEGATION(gen, _PY_IR_FOR_ITER);
             EXIT_IF(!gen_try_set_executing((PyGenObject *)gen));
             STAT_INC(FOR_ITER, hit);
             IR_ENTER_GENERATOR(gen, _PY_IR_FOR_ITER);

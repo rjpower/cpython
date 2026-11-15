@@ -1397,10 +1397,12 @@ def send_source_contract(inst: Instruction, fmt: IRFormat) -> tuple[Uop, ...] | 
             assert(frame->owner != FRAME_OWNED_BY_INTERPRETER);
             if (!IS_PEP523_HOOKED(tstate) &&
                 (Py_TYPE(receiver_o) == &PyGen_Type || Py_TYPE(receiver_o) == &PyCoro_Type) &&
-                !(_PyGen_GetEffectiveState((PyGenObject *)receiver_o) == FRAME_CREATED && !PyValue_IsNone(v)) &&
-                gen_try_set_executing((PyGenObject *)receiver_o)) {
+                !(_PyGen_GetEffectiveState((PyGenObject *)receiver_o) == FRAME_CREATED && !PyValue_IsNone(v))) {
                 PyGenObject *gen = (PyGenObject *)receiver_o;
-                IR_ENTER_GENERATOR(gen, _PY_IR_SEND);
+                IR_TRY_ENTER_DELEGATION(gen, _PY_IR_SEND);
+                if (gen_try_set_executing(gen)) {
+                    IR_ENTER_GENERATOR(gen, _PY_IR_SEND);
+                }
             }
             if (!PyValue_IsNull(null_or_index) && PyValue_IsNone(v)) {
                 _PyStatusValue next = _PyForIter_VirtualIteratorNext(tstate, frame, receiver, &window[1]);
@@ -1431,6 +1433,7 @@ def send_source_contract(inst: Instruction, fmt: IRFormat) -> tuple[Uop, ...] | 
             PyGenObject *gen = (PyGenObject *)PyValue_AsKnownObjectBorrow(receiver);
             EXIT_IF(Py_TYPE(gen) != &PyGen_Type && Py_TYPE(gen) != &PyCoro_Type);
             EXIT_IF(_PyGen_GetEffectiveState(gen) == FRAME_CREATED && !PyValue_IsNone(v));
+            IR_TRY_ENTER_DELEGATION(gen, _PY_IR_SEND);
             EXIT_IF(!gen_try_set_executing((PyGenObject *)gen));
             STAT_INC(SEND, hit);
             IR_ENTER_GENERATOR(gen, _PY_IR_SEND);
@@ -2195,10 +2198,29 @@ def generator_entry_recipe(inst: Instruction) -> GeneratorEntryRecipe | None:
             or sum(token.text == "IR_ENTER_GENERATOR"
                    for token in entry.body.tokens()) != 1):
         return None
-    if (set(entry.properties.escaping_calls) != {statements[-1]}
+    attempts = [statement for statement in statements[:-1]
+                if any(token.text == "IR_TRY_ENTER_DELEGATION"
+                       for token in statement.tokens())]
+    if len(attempts) > 1:
+        return None
+    if attempts:
+        attempt = attempts[0]
+        expected = ["IR_TRY_ENTER_DELEGATION", "(", tokens[2].text,
+                    ",", tokens[4].text, ")", ";"]
+        at = statements.index(attempt)
+        claim = ["EXIT_IF", "(", "!", "gen_try_set_executing", "(",
+                 "(", "PyGenObject", "*", ")", tokens[2].text, ")", ")", ";"]
+        if (_statement_text(attempt) != expected or
+                at + 1 >= len(statements) or
+                _statement_text(statements[at + 1]) != claim or
+                sum(token.text == "gen_try_set_executing"
+                    for token in entry.body.tokens()) != 1):
+            return None
+    if (set(entry.properties.escaping_calls) != {statements[-1], *attempts}
             or any(token.text in {"frame", "slots", "window"}
                    or token.text.startswith(("_PyFrame_", "_PyHomeBitmap_", "IR_"))
-                   for statement in statements[:-1] for token in statement.tokens())):
+                   for statement in statements[:-1] if statement not in attempts
+                   for token in statement.tokens())):
         return None
     kind = tokens[4].text
     count = 2 if kind == "_PY_IR_FOR_ITER" else 3
@@ -3401,6 +3423,8 @@ class IREmitter(Emitter):
         self._replacers["IR_DEFER_CLOSE"] = self.defer_observer_input
         self._replacers["IR_RETURN_TO_CALLER"] = self.return_to_caller
         self._replacers["IR_ENTER_GENERATOR"] = self.enter_generator
+        self._replacers["IR_TRY_ENTER_DELEGATION"] = self.try_enter_delegation
+        self._replacers["IR_TRY_SUSPEND_DELEGATION"] = self.try_suspend_delegation
         self._replacers["IR_TRY_DICT_FIRST_PROBE"] = self.try_dict_first_probe
         self._replacers["IR_RETIRE_PUBLISHED"] = self.retire_published
         self._replacers["IR_RETIRE_PUBLISHED_RESULT"] = self.retire_published
@@ -3592,6 +3616,7 @@ class IREmitter(Emitter):
         self.emit("frame->instr_ptr = next_instr;\n")
         self.emit("PyGenObject *ir_yield_gen = _PyGen_GetGeneratorFromFrame(frame);\n")
         self.emit(f"assert(_PyValue_IsHome({value}));\n")
+        self.emit_delegation_yield("ir_yield_gen", value, dst, True)
         self.emit("DTRACE_FUNCTION_RETURN();\n")
         self.emit("tstate->exc_info = ir_yield_gen->gi_exc_state.previous_item;\n")
         self.emit("ir_yield_gen->gi_exc_state.previous_item = NULL;\n")
@@ -3601,7 +3626,6 @@ class IREmitter(Emitter):
         self.emit("_PyThreadState_UpdateLastProfiledFrame(tstate, frame, frame->previous);\n")
         self.emit("frame = tstate->current_frame = frame->previous;\n")
         self.emit("ir_yield_frame->previous = NULL;\n")
-        self.emit("((_PyThreadStateImpl *)tstate)->generator_return_kind = GENERATOR_YIELD;\n")
         self.emit("_PyFrame_PublishDelegatedSuspension(ir_yield_frame);\n")
         self.emit("FT_ATOMIC_STORE_INT8_RELEASE(ir_yield_gen->gi_frame_state, FRAME_SUSPENDED_YIELD_FROM);\n")
         self.abrupt_prefix = True
@@ -3609,8 +3633,36 @@ class IREmitter(Emitter):
         self.emit("next_instr = frame->return_pc;\n")
         self.emit(f"if (_PyFrame_SetReturnValue(frame, {value})) {{ next_instr = frame->return_pc; }}\n")
         self.emit("LLTRACE_RESUME_FRAME();\n")
+        self.emit("((_PyThreadStateImpl *)tstate)->generator_return_kind = GENERATOR_YIELD;\n")
         self.emit("DISPATCH();\n")
         return False
+
+    def emit_delegation_yield(self, gen, value, dst, delegated):
+        self.emit("{\n")
+        self.emit(f"_PyInstr *ir_delegated_next = _PyGen_TryYieldDelegation("
+                  f"tstate, {gen}, next_instr, (uint16_t){dst}, "
+                  f"{'true' if delegated else 'false'}, {value});\n")
+        self.emit("if (ir_delegated_next != NULL) {\n")
+        self.emit("frame = tstate->current_frame;\n")
+        self.emit("slots = _PyFrame_Slots(frame);\n")
+        self.emit("next_instr = ir_delegated_next;\n")
+        self.emit("LLTRACE_RESUME_FRAME();\n")
+        self.emit("((_PyThreadStateImpl *)tstate)->generator_return_kind = GENERATOR_YIELD;\n")
+        self.emit("DISPATCH();\n")
+        self.emit("}\n}\n")
+
+    def try_suspend_delegation(self, tkn, tkn_iter, uop, storage, inst):
+        gen, value = self.macro_args(tkn, tkn_iter, 2)
+        if inst is None or gen != "gen" or value != "temp":
+            raise analysis_error("unsupported retained yield ingress", tkn)
+        if (not canonical_frame_transfer_input(inst) or
+                not abrupt_suspend_contract(inst, self.format_of(inst))):
+            # Instrumented and changed bodies keep their ordinary transport.
+            # A marker alone never grants canonical ownership authority.
+            return True
+        dst = FIELD_VARS[self.format_of(inst).field_of(ROLE_DST)]
+        self.emit_delegation_yield(gen, value, dst, False)
+        return True
 
     def binary_reader(self, tkn, tkn_iter, uop, storage, inst):
         assert inst is not None
@@ -5673,6 +5725,37 @@ class IREmitter(Emitter):
         self.error_terminal_sources.add(id(tkn))
         return False
 
+    def try_enter_delegation(self, tkn, tkn_iter, uop, storage, inst):
+        gen, kind = self.macro_args(tkn, tkn_iter, 2)
+        if inst is None or kind not in {"_PY_IR_SEND", "_PY_IR_FOR_ITER"}:
+            raise analysis_error("unsupported retained generator ingress", tkn)
+        fmt = self.format_of(inst)
+        entry = generator_entry_recipe(inst)
+        if not (entry is not None and entry.part is uop and
+                entry.generator == gen and entry.kind == kind or
+                kind == "_PY_IR_SEND" and self.send_source_parts is not None):
+            raise analysis_error("retained entry needs its checked source ingress", tkn)
+        self.normal_completion(inst, fmt, kind)
+        base = FIELD_VARS[fmt.field_of(ROLE_BASE)]
+        dst = FIELD_VARS[fmt.field_of(ROLE_DST)]
+        self.emit("#ifndef Py_GIL_DISABLED\n")
+        self.emit(f"if ({gen}->gi_delegation != NULL || "
+                  f"({kind} == _PY_IR_SEND && frame->owner == FRAME_OWNED_BY_GENERATOR)) {{\n")
+        self.emit("_PyInterpreterFrame *ir_entered_frame;\n")
+        self.emit(f"if (_PyGen_TryEnterDelegation(tstate, frame, {gen}, this_instr, "
+                  f"next_instr, {base}, {dst}, {kind} == _PY_IR_SEND, "
+                  "&ir_entered_frame) == _Py_GEN_DELEGATION_ENTERED) {\n")
+        self.emit("frame = ir_entered_frame;\n")
+        self.emit("slots = _PyFrame_Slots(frame);\n")
+        self.emit("LOAD_IP(0);\n")
+        self.emit("IR_SKIP_RESUME();\n")
+        self.emit("DTRACE_FUNCTION_ENTRY();\n")
+        self.emit("LLTRACE_RESUME_FRAME();\n")
+        self.emit("DISPATCH();\n")
+        self.emit("}\n}\n")
+        self.emit("#endif\n")
+        return True
+
     def ir_instruction_size(
         self,
         tkn: Token,
@@ -6958,6 +7041,7 @@ def canonical_frame_transfer_input(inst: Instruction) -> bool:
                 PyValue temp = retval;
                 DEAD(retval);
                 SAVE_STACK();
+                IR_TRY_SUSPEND_DELEGATION(gen, temp);
                 DTRACE_FUNCTION_RETURN();
                 tstate->exc_info = gen->gi_exc_state.previous_item;
                 gen->gi_exc_state.previous_item = NULL;
@@ -7874,6 +7958,7 @@ def abrupt_suspend_contract(inst: Instruction, fmt: IRFormat) -> bool:
             PyValue temp = retval;
             DEAD(retval);
             SAVE_STACK();
+            IR_TRY_SUSPEND_DELEGATION(gen, temp);
             DTRACE_FUNCTION_RETURN();
             tstate->exc_info = gen->gi_exc_state.previous_item;
             gen->gi_exc_state.previous_item = NULL;

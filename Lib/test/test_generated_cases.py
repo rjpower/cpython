@@ -1223,6 +1223,8 @@ class TestIRCases(unittest.TestCase):
             instruction, ir_generator.external_io(instruction)[1]), ir_generator.STORE_RETURN)
         self.assertIsNone(ir_generator.generator_entry_recipe(analysis.instructions["SEND"]))
         terminal = "IR_ENTER_GENERATOR(gen, _PY_IR_FOR_ITER);"
+        retained = "IR_TRY_ENTER_DELEGATION(gen, _PY_IR_FOR_ITER);"
+        claim = "EXIT_IF(!gen_try_set_executing((PyGenObject *)gen));"
         changes = (
             (terminal, "IR_ENTER_GENERATOR(gen, _PY_IR_SEND);"),
             (terminal, terminal + " STAT_INC(FOR_ITER, hit);"),
@@ -1230,6 +1232,11 @@ class TestIRCases(unittest.TestCase):
             (terminal, terminal + terminal),
             (terminal, "opaque(); " + terminal),
             (terminal, "frame->phase_state = 0; " + terminal),
+            (retained, "IR_TRY_ENTER_DELEGATION(gen, _PY_IR_SEND);"),
+            (retained, retained + retained),
+            (retained, claim + retained),
+            (retained + "\n            " + claim,
+             claim + "\n            " + retained),
         )
         # Use the real parsed body text so token spacing cannot hide a suffix.
         original = source[source.index("op(_FOR_ITER_GEN_FRAME"):

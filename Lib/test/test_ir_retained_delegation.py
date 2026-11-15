@@ -25,6 +25,40 @@ def chain(child, depth):
 
 
 class RetainedDelegationTests(unittest.TestCase):
+    def test_yielded_local_finalizer_can_resume_and_close_root(self):
+        events = []
+
+        def leaf():
+            try:
+                yield "ready"
+                yield "first"
+                yield "second"
+            finally:
+                events.append("closed")
+
+        def consume(root, payload):
+            for payload in root:
+                yield payload
+
+        def empty():
+            yield from ()
+
+        # Exercise the generator iterator recipient after its normal warmup.
+        for _ in range(_testinternalcapi.SPECIALIZATION_THRESHOLD + 10):
+            self.assertEqual(list(consume(empty(), None)), [])
+
+        root = chain(leaf(), 8)
+        self.assertEqual(next(root), "ready")
+
+        class Payload:
+            def __del__(self):
+                events.append(next(root))
+                root.close()
+
+        self.assertEqual(list(consume(root, Payload())), ["first"])
+        self.assertEqual(events, ["second", "closed"])
+        self.assertEqual(inspect.getgeneratorstate(root), "GEN_CLOSED")
+
     @unittest.skipUnless(support.Py_DEBUG, "debug globals lookup")
     def test_general_globals_lookup_can_inspect_members(self):
         members = []

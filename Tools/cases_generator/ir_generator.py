@@ -3482,6 +3482,8 @@ class IREmitter(Emitter):
         self.native_scopes: list[dict[str, Local | None]] = []
         self.native_condition_depth = 0
         self.statement: SimpleStmt | None = None
+        self.parent_control_switch: SimpleStmt | None = None
+        self.parent_control_reached = False
         self.element_result = None
         # The input, and its field, that the statement's escaping release
         # killed, if it is a view
@@ -3554,8 +3556,14 @@ class IREmitter(Emitter):
         # A frame switch or unsupported escape cannot inherit a publication
         # made at an earlier callback boundary, even if its PC still matches.
         self.out.start_line()
-        self.emit("frame->phase_state = 0;\n")
+        self.invalidate_instruction_phase()
         super().emit_save(storage)
+
+    def invalidate_instruction_phase(self) -> None:
+        # After a checked terminal switch, frame names the caller. Its
+        # continuation belongs to that caller, including callback changes.
+        if not self.parent_control_reached:
+            self.emit("frame->phase_state = 0;\n")
 
     def checked_home_array(self, tkn, uop, storage):
         operation = home_operation_contract(uop).get(id(tkn))
@@ -5135,7 +5143,7 @@ class IREmitter(Emitter):
         } for t in stmt.contents)
         if escape is not None or phase_barrier:
             self.out.start_line()
-            self.emit("frame->phase_state = 0;\n")
+            self.invalidate_instruction_phase()
         if escape is not None and self.pending_owner is not None:
             raise analysis_error(
                 f"code can run between OWNER() and IR_RETIRE_PUBLISHED, so "
@@ -5164,6 +5172,8 @@ class IREmitter(Emitter):
             self.killed_inplace = None
         stack = storage.stack
         assert isinstance(stack, IRStack)
+        if reachable and stmt is self.parent_control_switch:
+            self.parent_control_reached = True
         if self.element_result is not None and assignment is not None:
             nonnull_changes[assignment[0]] = self.element_result.result_nonnull
         guarded = error_nonnull_value(stmt.contents)
@@ -7347,6 +7357,21 @@ def yield_to_caller_source(inst: Instruction) -> bool:
             canonical_frame_transfer_input(candidate))
 
 
+def terminal_parent_switch(inst: Instruction) -> SimpleStmt | None:
+    """The reached caller alias in a complete terminal source recipe."""
+    if yield_to_caller_source(inst):
+        expected = "frame = tstate->current_frame = frame->previous;"
+    elif canonical_frame_transfer_input(inst) and not external_io(inst)[1]:
+        expected = "frame = tstate->current_frame = dying->previous;"
+    else:
+        return None
+    texts = [token.text for token in tokenize(expected)]
+    switches = [stmt for part in inst.parts if isinstance(part, Uop)
+                for stmt in part.body.body
+                if isinstance(stmt, SimpleStmt) and _statement_text(stmt) == texts]
+    return switches[0] if len(switches) == 1 else None
+
+
 def await_protocol_handlers(analysis: Analysis,
                             formats: dict[str, IRFormat]) -> tuple[str, ...]:
     """Resolve the complete suspension bridge before admitting private frames.
@@ -7363,9 +7388,14 @@ def await_protocol_handlers(analysis: Analysis,
     if not sends or any(send_source_contract(inst, formats[inst.name]) is None
                         for inst in sends):
         return ()
+    for name in ("RETURN_VALUE", "RETURN_VALUE_EMPTY",
+                 "INSTRUMENTED_RETURN_VALUE", "INSTRUMENTED_RETURN_VALUE_EMPTY"):
+        inst = instructions.get(name)
+        if inst is None or terminal_parent_switch(inst) is None:
+            return ()
     for name in ("YIELD_VALUE", "INSTRUMENTED_YIELD_VALUE"):
         inst = instructions.get(name)
-        if inst is None or not yield_to_caller_source(inst):
+        if inst is None or terminal_parent_switch(inst) is None:
             return ()
     delegated = ("YIELD_DELEGATED", "INSTRUMENTED_YIELD_DELEGATED")
     for name in delegated:
@@ -7430,6 +7460,8 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
                  roles: dict[str, set[str]]) -> None:
     "One pass of generate_handler, which records the roles it finds"
     emitter.pending_owner = None
+    emitter.parent_control_switch = terminal_parent_switch(inst)
+    emitter.parent_control_reached = False
     emitter.shape_read_guards = 0
     emitter.shape_read_uses = 0
     emitter.ownership_events = []

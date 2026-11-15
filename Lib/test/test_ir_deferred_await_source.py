@@ -74,6 +74,44 @@ class DeferredAwaitSourceTests(unittest.TestCase):
                     self.assertIn("PROCESS_ERROR_AT(RAISE, 0, frame->instr_ptr)",
                                   body[prepare:])
 
+    def test_terminal_parent_control_survives_automatic_invalidation(self):
+        names = ("RETURN_VALUE", "RETURN_VALUE_EMPTY",
+                 "INSTRUMENTED_RETURN_VALUE", "INSTRUMENTED_RETURN_VALUE_EMPTY",
+                 "YIELD_VALUE", "INSTRUMENTED_YIELD_VALUE")
+        for record in (False, True):
+            for name in names:
+                with self.subTest(name=name, record=record):
+                    body = self.emit(name, record)
+                    switch = ("frame = tstate->current_frame = dying->previous;"
+                              if "RETURN" in name else
+                              "frame = tstate->current_frame = frame->previous;")
+                    before, after = body.split(switch, 1)
+                    self.assertIn("frame->phase_state = 0;", before)
+                    self.assertNotIn("frame->phase_state = 0;", after)
+                    if "RETURN" in name:
+                        self.assertIn("_PyEval_FrameClearAndPop", after)
+                        self.assertIn("_PyEval_CompleteGeneratorReturn", after)
+                    else:
+                        self.assertLess(after.index("_PyCode_InstrHandler"),
+                                        after.index("int ir_await_send_child ="))
+
+        gen = self.gen
+        formats = gen.compute_formats(self.analysis)
+        for name in names:
+            inst = gen.handler_instructions(self.analysis)[name]
+            switch = gen.terminal_parent_switch(inst)
+            self.assertIsNotNone(switch)
+            part = next(part for part in inst.parts
+                        if switch in part.body.body)
+            # Moving the handoff ahead of its checked preparation must not
+            # carry control authority to the caller alias.
+            statements = list(part.body.body)
+            index = statements.index(switch)
+            statements[index - 1], statements[index] = statements[index], statements[index - 1]
+            with mock.patch.object(part.body, "body", statements):
+                self.assertIsNone(gen.terminal_parent_switch(inst))
+                self.assertEqual(gen.await_protocol_handlers(self.analysis, formats), ())
+
     def test_modified_yield_body_cannot_gain_continuation_receipt(self):
         gen = self.gen
         inst = self.analysis.instructions["YIELD_VALUE"]

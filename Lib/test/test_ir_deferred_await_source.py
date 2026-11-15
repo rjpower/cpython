@@ -154,6 +154,24 @@ class DeferredAwaitSourceTests(unittest.TestCase):
                             with self.assertRaisesRegex(SyntaxError, "complete recipe"):
                                 self.emit(name, False)
 
+    def test_return_retirement_requires_the_reached_thread_guard(self):
+        gen = self.gen
+        formats = gen.compute_formats(self.analysis)
+        for name in ("RETURN_VALUE", "RETURN_VALUE_EMPTY",
+                     "INSTRUMENTED_RETURN_VALUE", "INSTRUMENTED_RETURN_VALUE_EMPTY"):
+            inst = gen.handler_instructions(self.analysis)[name]
+            branch = next(stmt for stmt in inst.parts[-1].body.body
+                          if isinstance(stmt, gen.IfStmt))
+            changed = [replace(token, text="FRAME_OWNED_BY_GENERATOR")
+                       if token.text == "FRAME_OWNED_BY_THREAD" else token
+                       for token in branch.condition]
+            with self.subTest(name=name), mock.patch.object(branch, "condition", changed):
+                self.assertFalse(gen.canonical_frame_transfer_input(inst))
+                self.assertIsNone(gen.terminal_parent_switch(inst))
+                self.assertEqual(gen.await_protocol_handlers(self.analysis, formats), ())
+                with self.assertRaisesRegex(SyntaxError, "complete recipe"):
+                    self.emit(name, False)
+
     def test_embedded_entry_preserves_generic_view_readers(self):
         root = Path(test_tools.basepath)
         source = (root / "Objects/genobject.c").read_text()

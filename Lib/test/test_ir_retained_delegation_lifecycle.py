@@ -146,6 +146,50 @@ class RetainedDelegationLifecycleTests(unittest.TestCase):
             root.close()
         self.assertEqual(closed, ["leaf"])
 
+    def test_shared_receiver_alternates_between_roots(self):
+        closed = []
+
+        def leaf():
+            try:
+                yield from range(4)
+            finally:
+                closed.append("leaf")
+
+        # The shared receiver itself has the transparent delegation shape,
+        # even if the leaf's finally excludes it from retained admission.
+        shared = delegate(leaf())
+        first = chain(shared, 8)
+        second = chain(shared, 8)
+        try:
+            self.assertEqual(next(first), 0)
+            self.assertEqual(next(second), 1)
+            self.assertEqual(next(first), 2)
+        finally:
+            first.close()
+            second.close()
+            shared.close()
+        self.assertEqual(closed, ["leaf"])
+
+    def test_generator_receiver_cycle_rejects_reentry(self):
+        def receiver(index):
+            yield index
+            yield from receivers[1 - index]
+
+        receivers = [receiver(0), receiver(1)]
+        root = chain(receivers[0], 8)
+        try:
+            self.assertEqual(next(root), 0)
+            self.assertEqual(next(root), 1)
+            with self.assertRaises(ValueError):
+                next(root)
+        finally:
+            root.close()
+            for member in receivers:
+                member.close()
+        for member in receivers:
+            with self.assertRaises(StopIteration):
+                next(member)
+
     def test_cyclic_receivers_collect_with_interior_created_first(self):
         closed = []
         finalized = []

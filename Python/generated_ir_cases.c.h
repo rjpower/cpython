@@ -8499,7 +8499,7 @@
             PyValue callable;
             PyValue self_or_null;
             PyValue *args;
-            PyValue value;
+            PyValue result;
             // _GUARD_CALLABLE_METHOD_DESCRIPTOR_FAST
             {
                 args = &window[2];
@@ -8547,41 +8547,32 @@
             }
             // _CALL_METHOD_DESCRIPTOR_FAST
             {
-                int total_args = oparg;
-                PyValue *arguments = args;
-                if (call_state & CALL_SELF_PRESENT) {
-                    arguments--;
-                    total_args++;
+                frame->phase_state = 0;
+                {
+                    int ir_native_total_args = oparg;
+                    PyValue *ir_native_arguments = args;
+                    if (call_state & CALL_SELF_PRESENT) {
+                        ir_native_arguments--;
+                        ir_native_total_args++;
+                    }
+                    STAT_INC(CALL, hit);
+                    result = _PyValue_VectorcallTstate(tstate, callable, ir_native_arguments, ir_native_total_args, NULL);
+                    if (PyValue_IsNull(result)) {
+                        frame->phase_state = 0;
+                        PROCESS_ERROR_AT(RAISE, 0, this_instr);
+                    }
                 }
-                STAT_INC(CALL, hit);
                 frame->phase_state = 0;
-                frame->phase_state = 0;
-                PyValue result = _PyValue_VectorcallTstate(
-                    tstate, callable, arguments, total_args, NULL);
-                if (PyValue_IsNull(result)) {frame->phase_state = 0;
-                    frame->phase_state = 0;
-                    PROCESS_ERROR_AT(RAISE, 0, this_instr);
+                {
+                    PyValue ir_native_callable = window[0];
+                    IR_PUBLISH_TEMP(window[0], result);
+                    PyValue_XCLOSE(ir_native_callable);
+                    _PyFrame_CloseHomeRange(frame, args, oparg);
+                    if (call_state & CALL_SELF_PRESENT) {
+                        PyValue ir_native_self = _PyFrame_TakeHome(frame, &window[1]);
+                        PyValue_XCLOSE(ir_native_self);
+                    }
                 }
-                PyValue temp = callable;
-                callable = result;
-                frame->phase_state = 0;
-                frame->phase_state = 0;
-                IR_PUBLISH_TEMP(window[0], callable);
-                PyValue_CLOSE(temp);
-            }
-            // _POP_TOP_OPARG
-            {
-                frame->phase_state = 0;
-                frame->phase_state = 0;
-                _PyFrame_CloseHomeRange(frame, args, oparg);
-            }
-            // _POP_TOP
-            {
-                value = self_or_null;
-                frame->phase_state = 0;
-                frame->phase_state = 0;
-                call_clear_owned_slots(window, 1, 1 + oparg, CALL_TRANSACTION_VECTOR, call_state);
-                PyValue_XCLOSE(value);
             }
             // _CHECK_PERIODIC_AT_END
             {
@@ -10698,7 +10689,7 @@
             PyValue callable;
             PyValue self_or_null;
             PyValue *args;
-            PyValue value;
+            PyValue result;
             // _GUARD_CALLABLE_METHOD_DESCRIPTOR_FAST
             {
                 args = &window[2];
@@ -10746,41 +10737,32 @@
             }
             // _CALL_METHOD_DESCRIPTOR_FAST
             {
-                int total_args = oparg;
-                PyValue *arguments = args;
-                if (call_state & CALL_SELF_PRESENT) {
-                    arguments--;
-                    total_args++;
+                frame->phase_state = 0;
+                {
+                    int ir_native_total_args = oparg;
+                    PyValue *ir_native_arguments = args;
+                    if (call_state & CALL_SELF_PRESENT) {
+                        ir_native_arguments--;
+                        ir_native_total_args++;
+                    }
+                    STAT_INC(CALL, hit);
+                    result = _PyValue_VectorcallTstate(tstate, callable, ir_native_arguments, ir_native_total_args, NULL);
+                    if (PyValue_IsNull(result)) {
+                        frame->phase_state = 0;
+                        PROCESS_ERROR_AT(RAISE, 0, this_instr);
+                    }
                 }
-                STAT_INC(CALL, hit);
                 frame->phase_state = 0;
-                frame->phase_state = 0;
-                PyValue result = _PyValue_VectorcallTstate(
-                    tstate, callable, arguments, total_args, NULL);
-                if (PyValue_IsNull(result)) {frame->phase_state = 0;
-                    frame->phase_state = 0;
-                    PROCESS_ERROR_AT(RAISE, 0, this_instr);
+                {
+                    PyValue ir_native_callable = window[0];
+                    IR_PUBLISH_TEMP(window[0], result);
+                    PyValue_XCLOSE(ir_native_callable);
+                    _PyFrame_CloseHomeRange(frame, args, oparg);
+                    if (call_state & CALL_SELF_PRESENT) {
+                        PyValue ir_native_self = _PyFrame_TakeHome(frame, &window[1]);
+                        PyValue_XCLOSE(ir_native_self);
+                    }
                 }
-                PyValue temp = callable;
-                callable = result;
-                frame->phase_state = 0;
-                frame->phase_state = 0;
-                IR_PUBLISH_TEMP(window[0], callable);
-                PyValue_CLOSE(temp);
-            }
-            // _POP_TOP_OPARG
-            {
-                frame->phase_state = 0;
-                frame->phase_state = 0;
-                _PyFrame_CloseHomeRange(frame, args, oparg);
-            }
-            // _POP_TOP
-            {
-                value = self_or_null;
-                frame->phase_state = 0;
-                frame->phase_state = 0;
-                call_clear_owned_slots(window, 1, 1 + oparg, CALL_TRANSACTION_VECTOR, call_state);
-                PyValue_XCLOSE(value);
             }
             // _CHECK_PERIODIC_AT_END
             {

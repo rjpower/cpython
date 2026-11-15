@@ -216,6 +216,78 @@ gen_delegation_after_input(PyThreadState *tstate)
     return frame;
 }
 
+static bool
+gen_delegation_native_recipient_safe(_PyInterpreterFrame *frame)
+{
+    if (frame->pending_redirect) {
+        return false;
+    }
+    uint16_t slot = frame->return_slot;
+    if (slot == IR_NO_DST) {
+        return true;
+    }
+    PyValueBorrow old = PyValue_Borrow(frame->base[slot]);
+    if (slot >= frame->f_executable->co_nlocalsplus) {
+        return PyValue_IsNull(old);
+    }
+    return !PyValue_IsObject(old) ||
+        !_PyFrame_ObjectMayReenter(PyValue_AsKnownObjectBorrow(old));
+}
+
+static bool
+gen_delegation_claim_native(PyThreadState *tstate, PyGenObject *gen,
+                            PyValueBorrow input)
+{
+    _PyGenDelegation *record = gen->gi_delegation;
+    if (record == NULL || gen != record->root ||
+        (!PyValue_IsNull(input) && !PyValue_IsNone(input)) ||
+        !gen_delegation_can_resume(tstate, record) ||
+        (record->count == 1 &&
+         !gen_delegation_native_recipient_safe(&gen->gi_iframe)))
+    {
+        return false;
+    }
+    gen_delegation_begin(record);
+    record->state = _Py_GEN_DELEGATION_ENTERING;
+    if (gen == record->leaf) {
+        gen->gi_frame_state = FRAME_EXECUTING;
+    }
+    _PyGen_ResetProfileAnchor(tstate);
+    gen_delegation_commit(record);
+    return true;
+}
+
+bool
+_PyGen_EnterRetainedGenerator(PyThreadState *tstate, _PyInterpreterFrame *root)
+{
+    PyGenObject *gen = _PyGen_GetGeneratorFromFrame(root);
+    _PyGenDelegation *record = gen->gi_delegation;
+    if (record == NULL) {
+        return false;
+    }
+    assert(record->root == gen && record->state == _Py_GEN_DELEGATION_ENTERING);
+    assert(record->recursion_debt == 0 && root == tstate->current_frame);
+    if (tstate->py_recursion_remaining < record->count) {
+        _PyGen_MaterializeDelegationSlow(gen, record, tstate);
+        return false;
+    }
+    gen_delegation_begin(record);
+    record->external_frame = root->previous;
+    record->external_exc = gen->gi_exc_state.previous_item;
+    record->state = _Py_GEN_DELEGATION_RUNNING;
+    record->recursion_debt = record->count;
+    tstate->py_recursion_remaining -= record->count;
+    PyGenObject *leaf = record->leaf;
+    leaf->gi_frame_state = FRAME_EXECUTING;
+    tstate->current_frame = &leaf->gi_iframe;
+    tstate->exc_info = &leaf->gi_exc_state;
+    _PyGen_ResetProfileAnchor(tstate);
+    gen_delegation_commit(record);
+    _PyFrame_SetReturnValue(&leaf->gi_iframe, PyValue_None);
+    (void)gen_delegation_after_input(tstate);
+    return true;
+}
+
 static void
 gen_delegation_enter_leaf(PyThreadState *tstate, _PyGenDelegation *record,
                           _PyInterpreterFrame *caller, _PyInstr *continuation,
@@ -897,7 +969,6 @@ gen_yieldfrom_ref(PyGenObject *gen, int8_t prior_state)
 static _PyStatusValue
 (gen_send_value_ex)(PyGenObject *gen, PyValueBorrow arg, int exc)
 {
-    assert(gen->gi_delegation == NULL);
     assert(FT_ATOMIC_LOAD_INT8_RELAXED(gen->gi_frame_state) == FRAME_EXECUTING);
 
     PyThreadState *tstate = _PyThreadState_GET();
@@ -905,9 +976,17 @@ static _PyStatusValue
 
     /* arg goes to the slot of the yield that suspended the frame, or of
        the value that RETURN_GENERATOR returned */
-    _PyFrame_SetReturnValue(frame,
-                            PyValue_IsNull(arg) ? PyValue_None
-                                                : PyValue_DUP(arg));
+    bool retained = false;
+#ifndef Py_GIL_DISABLED
+    retained = gen->gi_delegation != NULL;
+    assert(!retained || (!exc && gen->gi_delegation->root == gen &&
+           gen->gi_delegation->state == _Py_GEN_DELEGATION_ENTERING));
+#endif
+    if (!retained) {
+        _PyFrame_SetReturnValue(frame,
+                                PyValue_IsNull(arg) ? PyValue_None
+                                                    : PyValue_DUP(arg));
+    }
 
     _PyErr_StackItem *prev_exc_info = tstate->exc_info;
     gen->gi_exc_state.previous_item = prev_exc_info;
@@ -920,12 +999,21 @@ static _PyStatusValue
     }
 
     EVAL_CALL_STAT_INC(EVAL_CALL_GENERATOR);
-    PyValue result = _PyEval_EvalFrameValue(tstate, frame, exc);
+    PyValue result;
+#ifndef Py_GIL_DISABLED
+    if (retained) {
+        result = _PyEval_EvalRetainedGenerator(tstate, frame);
+    }
+    else
+#endif
+    {
+        result = _PyEval_EvalFrameValue(tstate, frame, exc);
+    }
     assert(tstate->exc_info == prev_exc_info);
 #ifndef Py_GIL_DISABLED
     assert(gen->gi_exc_state.previous_item == NULL);
     assert(frame->previous == NULL);
-    assert(gen->gi_frame_state != FRAME_EXECUTING);
+    assert(_PyGen_GetEffectiveState(gen) != FRAME_EXECUTING);
 #endif
 
     // The generator_return_kind field is used to distinguish between a
@@ -937,7 +1025,7 @@ static _PyStatusValue
     if (return_kind == GENERATOR_YIELD) {
         assert(!PyValue_IsNull(result) && !_PyErr_Occurred(tstate));
 #ifndef Py_GIL_DISABLED
-        assert(FRAME_STATE_SUSPENDED(gen->gi_frame_state));
+        assert(FRAME_STATE_SUSPENDED(_PyGen_GetEffectiveState(gen)));
 #endif
         return (_PyStatusValue){PYGEN_NEXT, result};
     }
@@ -974,6 +1062,11 @@ static _PyStatusValue
 static _PyStatusValue
 (gen_send_value)(PyGenObject *gen, PyValueBorrow arg)
 {
+#ifndef Py_GIL_DISABLED
+    if (gen_delegation_claim_native(_PyThreadState_GET(), gen, arg)) {
+        return (gen_send_value_ex)(gen, arg, 0);
+    }
+#endif
     /* Retained entry intercepts before this ordinary execution claim. */
     _PyGen_MaterializeDelegation(gen, NULL);
     int8_t frame_state = FT_ATOMIC_LOAD_INT8_RELAXED(gen->gi_frame_state);

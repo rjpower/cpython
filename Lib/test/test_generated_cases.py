@@ -1057,6 +1057,19 @@ class TestIRCases(unittest.TestCase):
                           "_PyValue_MayDealloc(", is_op)
             self.assertNotIn(f"IR_IS_LOCAL({field})", is_op)
 
+        output = io.StringIO()
+        writer = CWriter(output, 0, False)
+        emitter = ir_generator.IREmitter(writer, analysis, formats)
+        ir_generator.generate_handler("SETUP_ANNOTATIONS",
+                                      analysis.instructions["SETUP_ANNOTATIONS"],
+                                      formats["SETUP_ANNOTATIONS"], emitter, writer, False)
+        annotations = output.getvalue()
+        self.assertNotIn("_PyValue_MayDealloc(found)", annotations)
+        self.assertRegex(annotations,
+                         r"_PyFrame_PromoteAnchoredInputs\(tstate\);\s*"
+                         r"frame->phase_state = 0;\s*"
+                         r"PyValue_CLOSE\(found\.value\)")
+
     def test_canonical_yield_sources(self):
         source = (Path(__file__).resolve().parents[2] /
                   "Python" / "bytecodes.c").read_text()

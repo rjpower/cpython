@@ -13,6 +13,55 @@ extern "C" {
 
 #include <stddef.h>               // offsetof()
 
+/* All object and code pointers below are nonowning. Original receiver homes
+ * retain the child objects, and their frames retain the immutable loop rows.
+ * Members point to the stable record, never to the growable link array. */
+typedef struct {
+    PyGenObject *generator;
+    const _PyIRDelegationLoop *loop;
+} _PyGenDelegationLink;
+
+enum {
+    _Py_GEN_DELEGATION_SUSPENDED,
+    _Py_GEN_DELEGATION_ENTERING,
+    _Py_GEN_DELEGATION_RUNNING,
+};
+
+typedef struct _PyGenDelegation {
+    PyGenObject *root;
+    PyGenObject *leaf;
+    _PyGenDelegationLink *links;
+    _PyInterpreterFrame *external_frame;
+    _PyErr_StackItem *external_exc;
+    uint64_t instrumentation_version;
+    uint64_t evaluator_version;
+    uint64_t sequence;
+    uint16_t count;
+    uint16_t capacity;
+    uint16_t recursion_debt;
+    uint8_t state;
+    uint8_t flags;
+} _PyGenDelegation;
+
+#define _Py_GEN_DELEGATION_MAX_MEMBERS 64
+
+#if SIZEOF_VOID_P == 8 && !defined(Py_GIL_DISABLED)
+static_assert(sizeof(_PyGenDelegationLink) == 16,
+              "delegation links must remain bounded nonowning pairs");
+static_assert(sizeof(_PyGenDelegation) == 72,
+              "delegation records must match the charged layout");
+static_assert(offsetof(_PyGenDelegation, count) == 64,
+              "remote delegation counts follow the fixed pointer header");
+static_assert(offsetof(PyGenObject, gi_iframe) ==
+              offsetof(PyGenObject, gi_delegation) + sizeof(void *),
+              "generator membership precedes the embedded frame");
+static_assert(offsetof(PyCoroObject, cr_iframe) ==
+              offsetof(PyGenObject, gi_iframe) &&
+              offsetof(PyAsyncGenObject, ag_iframe) ==
+              offsetof(PyGenObject, gi_iframe),
+              "generator subtypes share the membership and frame layout");
+#endif
+
 
 static inline
 PyGenObject *_PyGen_GetGeneratorFromFrame(_PyInterpreterFrame *frame)

@@ -88,6 +88,8 @@ static_assert(offsetof(_PyInterpreterFrame, owned_slots) == 112,
 
 /* _PyGenObject_HEAD defines the initial segment of generator
    and coroutine objects. */
+struct _PyGenDelegation;
+
 #define _PyGenObject_HEAD(prefix)                                           \
     PyObject_HEAD                                                           \
     /* List of weak reference. */                                           \
@@ -103,6 +105,8 @@ static_assert(offsetof(_PyInterpreterFrame, owned_slots) == 112,
     int8_t prefix##_running_async;                                          \
     /* The frame */                                                         \
     int8_t prefix##_frame_state;                                            \
+    /* Nonowning membership in a retained exact-generator delegation. */     \
+    struct _PyGenDelegation *prefix##_delegation;                            \
     _PyInterpreterFrame prefix##_iframe;                                    \
 
 struct _PyGenObject {

@@ -6,6 +6,7 @@
 #endif
 
 #include "pycore_code.h"          // _PyCode_WORDS()
+#include "pycore_genobject.h"     // _PyGen_GetGeneratorFromFrame()
 #include "pycore_interpframe_structs.h" // _PyInterpreterFrame
 #include "pycore_ir.h"            // _PyCodeExec
 #include "pycore_pyatomic_ft_wrappers.h" // FT_ATOMIC_LOAD_PTR_ACQUIRE()
@@ -378,6 +379,8 @@ _PyFrame_PublishDelegatedSuspension(_PyInterpreterFrame *frame)
 static inline void
 _PyFrame_CopyHeader(_PyInterpreterFrame *src, _PyInterpreterFrame *dest)
 {
+    assert(src->owner != FRAME_OWNED_BY_GENERATOR ||
+           _PyGen_GetGeneratorFromFrame(src)->gi_delegation == NULL);
     dest->f_executable = src->f_executable;
     dest->base = dest->owned_slots;
     // Don't leave a dangling pointer to the old frame when creating generators
@@ -413,6 +416,9 @@ static inline void
 _PyFrame_Copy(_PyInterpreterFrame *src, _PyInterpreterFrame *dest,
               const _PyIRHomeView *view, _PyIRHomeAuthority authority)
 {
+    /* Materialize before selecting the view, rather than invalidating it here. */
+    assert(src->owner != FRAME_OWNED_BY_GENERATOR ||
+           _PyGen_GetGeneratorFromFrame(src)->gi_delegation == NULL);
     int nslots = _PyFrame_NumSlots(src);
     assert(authority == _PyIR_HOME_MUST_READABLE ||
            authority == _PyIR_HOME_NULL_CONTROL_READABLE);

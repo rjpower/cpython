@@ -165,6 +165,9 @@ _PyIRHomeAuthority
 _PyFrame_GetCopyViewUnderNullControl(_PyInterpreterFrame *frame,
                                     _PyIRHomeView *view)
 {
+    if (frame->owner == FRAME_OWNED_BY_GENERATOR) {
+        _PyGen_MaterializeDelegation(_PyGen_GetGeneratorFromFrame(frame), NULL);
+    }
     _PyIRHomeAuthority authority = _PyFrame_GetHomeView(frame, view);
     if (authority == _PyIR_HOME_MUST_READABLE ||
         authority == _PyIR_HOME_NULL_CONTROL_READABLE)
@@ -241,6 +244,9 @@ _PyFrame_Traverse(_PyInterpreterFrame *frame, visitproc visit, void *arg)
 PyFrameObject *
 _PyFrame_MakeAndSetFrameObject(_PyInterpreterFrame *frame)
 {
+    if (frame->owner == FRAME_OWNED_BY_GENERATOR) {
+        _PyGen_MaterializeDelegation(_PyGen_GetGeneratorFromFrame(frame), NULL);
+    }
     PyObject *exc = PyErr_GetRaisedException();
     if (_PyFrame_MaterializeKwargs(frame) < 0) {
         Py_XDECREF(exc);
@@ -303,6 +309,8 @@ take_ownership(PyFrameObject *f, _PyInterpreterFrame *frame,
     Py_BEGIN_CRITICAL_SECTION(f);
     assert(frame->owner < FRAME_OWNED_BY_INTERPRETER);
     assert(frame->owner != FRAME_OWNED_BY_FRAME_OBJECT);
+    assert(frame->owner != FRAME_OWNED_BY_GENERATOR ||
+           _PyGen_GetGeneratorFromFrame(frame)->gi_delegation == NULL);
     _PyInterpreterFrame *new_frame = (_PyInterpreterFrame *)f->_f_frame_data;
     _PyIRHomeView view;
     _PyIRHomeAuthority authority = (_PyIRHomeAuthority)roots->home_authority;
@@ -613,6 +621,7 @@ clear_generator_at_extent(PyGenObject *gen, PyValue result, uint8_t reason,
 PyValue
 _PyFrame_ClearGenerator(PyGenObject *gen, PyValue result, uint8_t reason)
 {
+    _PyGen_MaterializeDelegation(gen, NULL);
     return clear_generator_at_extent(gen, result, reason,
                                      _PyFrame_NumSlots(&gen->gi_iframe));
 }
@@ -620,6 +629,7 @@ _PyFrame_ClearGenerator(PyGenObject *gen, PyValue result, uint8_t reason)
 PyValue
 _PyFrame_ClearGeneratorBindings(PyGenObject *gen, uint8_t reason)
 {
+    _PyGen_MaterializeDelegation(gen, NULL);
     /* The error processor has drained selected scratch. Do not reconstruct
      * an N-sized view from the generator's allocation or its public PC. */
     return clear_generator_at_extent(gen, PyValue_NULL, reason,
@@ -631,6 +641,9 @@ _PyFrame_ClearGeneratorBindings(PyGenObject *gen, uint8_t reason)
 PyObject *
 PyUnstable_InterpreterFrame_GetCode(struct _PyInterpreterFrame *frame)
 {
+    if (frame->owner == FRAME_OWNED_BY_GENERATOR) {
+        _PyGen_MaterializeDelegation(_PyGen_GetGeneratorFromFrame(frame), NULL);
+    }
     return Py_NewRef(frame->f_executable != NULL
                      ? (PyObject *)frame->f_executable : Py_None);
 }
@@ -640,12 +653,18 @@ PyUnstable_InterpreterFrame_GetCode(struct _PyInterpreterFrame *frame)
 int _Py_NO_SANITIZE_THREAD
 PyUnstable_InterpreterFrame_GetLasti(struct _PyInterpreterFrame *frame)
 {
+    if (frame->owner == FRAME_OWNED_BY_GENERATOR) {
+        _PyGen_MaterializeDelegation(_PyGen_GetGeneratorFromFrame(frame), NULL);
+    }
     return _PyInterpreterFrame_LASTI(frame);
 }
 
 int _Py_NO_SANITIZE_THREAD
 PyUnstable_InterpreterFrame_GetLine(_PyInterpreterFrame *frame)
 {
+    if (frame->owner == FRAME_OWNED_BY_GENERATOR) {
+        _PyGen_MaterializeDelegation(_PyGen_GetGeneratorFromFrame(frame), NULL);
+    }
     int addr = _PyInterpreterFrame_LASTI(frame);
     return PyCode_Addr2Line(_PyFrame_GetCode(frame), addr);
 }

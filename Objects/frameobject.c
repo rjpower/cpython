@@ -3334,7 +3334,7 @@ static bool frame_is_suspended(PyFrameObject *frame)
     assert(!_PyFrame_IsIncomplete(frame->f_frame));
     if (frame->f_frame->owner == FRAME_OWNED_BY_GENERATOR) {
         PyGenObject *gen = _PyGen_GetGeneratorFromFrame(frame->f_frame);
-        return FRAME_STATE_SUSPENDED(gen->gi_frame_state);
+        return FRAME_STATE_SUSPENDED(_PyGen_GetEffectiveState(gen));
     }
     return false;
 }

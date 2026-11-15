@@ -1756,6 +1756,33 @@ iframe_getlasti(PyObject *self, PyObject *frame)
 }
 
 static PyObject *
+generator_iframe_read(PyObject *self, PyObject *args)
+{
+    PyObject *generator;
+    const char *selector;
+    if (!PyArg_ParseTuple(args, "Os:generator_iframe_read", &generator, &selector)) {
+        return NULL;
+    }
+    if (!PyGen_CheckExact(generator)) {
+        PyErr_SetString(PyExc_TypeError, "argument must be an exact generator");
+        return NULL;
+    }
+    /* Acquire the native frame without first publishing a PyFrameObject. */
+    _PyInterpreterFrame *frame = &((PyGenObject *)generator)->gi_iframe;
+    if (strcmp(selector, "code") == 0) {
+        return PyUnstable_InterpreterFrame_GetCode(frame);
+    }
+    if (strcmp(selector, "lasti") == 0) {
+        return PyLong_FromLong(PyUnstable_InterpreterFrame_GetLasti(frame));
+    }
+    if (strcmp(selector, "line") == 0) {
+        return PyLong_FromLong(PyUnstable_InterpreterFrame_GetLine(frame));
+    }
+    PyErr_SetString(PyExc_ValueError, "selector must be code, lasti, or line");
+    return NULL;
+}
+
+static PyObject *
 code_returns_only_none(PyObject *self, PyObject *arg)
 {
     if (!PyCode_Check(arg)) {
@@ -5200,16 +5227,19 @@ check_frame_copy(PyObject *args, int mode)
     }
     size_t size = offsetof(_PyInterpreterFrame, owned_slots) +
         (size_t)n * sizeof(PyValue);
-    _PyInterpreterFrame *src = PyMem_Calloc(1, size);
     /* The selectors derive their owner container from the embedded frame.
      * Private untracked storage never executes or invokes an object destructor. */
+    size_t src_offset = delegated ? offsetof(PyGenObject, gi_iframe) : 0;
+    void *src_storage = PyMem_Calloc(1, src_offset + size);
+    _PyInterpreterFrame *src = src_storage == NULL ? NULL
+        : (_PyInterpreterFrame *)((char *)src_storage + src_offset);
     size_t offset = created ? offsetof(PyGenObject, gi_iframe) : delegated
         ? offsetof(PyFrameObject, _f_frame_data) : 0;
     void *dst_storage = PyMem_Calloc(1, offset + size);
     _PyInterpreterFrame *dst = dst_storage == NULL ? NULL
         : (_PyInterpreterFrame *)((char *)dst_storage + offset);
     if (src == NULL || dst == NULL) {
-        PyMem_Free(src);
+        PyMem_Free(src_storage);
         PyMem_Free(dst_storage);
         return PyErr_NoMemory();
     }
@@ -5235,6 +5265,9 @@ check_frame_copy(PyObject *args, int mode)
         .nranges = !clipped, .ranges = &selected,
     };
     if (delegated) {
+        PyGenObject *gen = src_storage;
+        gen->gi_delegation = NULL;
+        gen->gi_frame_state = FRAME_SUSPENDED_YIELD_FROM;
         src->owner = FRAME_OWNED_BY_GENERATOR;
         src->ir_words = exec->words;
         src->instr_ptr = exec->words + site + 1;
@@ -5292,7 +5325,7 @@ check_frame_copy(PyObject *args, int mode)
         PyValue_XCLOSE(src->base[selected_home]);
     }
     Py_DECREF(dst->f_executable);
-    PyMem_Free(src);
+    PyMem_Free(src_storage);
     PyMem_Free(dst_storage);
     if (!correct) {
         PyErr_SetString(PyExc_AssertionError, "copy touched an inactive home");
@@ -5465,6 +5498,7 @@ static PyMethodDef module_functions[] = {
     {"iframe_getcode", iframe_getcode, METH_O, NULL},
     {"iframe_getline", iframe_getline, METH_O, NULL},
     {"iframe_getlasti", iframe_getlasti, METH_O, NULL},
+    {"generator_iframe_read", generator_iframe_read, METH_VARARGS, NULL},
     {"code_returns_only_none", code_returns_only_none, METH_O, NULL},
     {"get_co_framesize", get_co_framesize, METH_O, NULL},
     {"get_co_localskinds", get_co_localskinds, METH_O, NULL},

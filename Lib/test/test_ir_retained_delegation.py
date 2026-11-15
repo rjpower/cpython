@@ -20,6 +20,32 @@ def chain(child, depth):
 
 
 class RetainedDelegationTests(unittest.TestCase):
+    def test_native_frame_readers_before_publication(self):
+        marker = object()
+
+        def leaf():
+            yield 1
+            yield 2
+            return marker
+
+        for selector in ("code", "lasti", "line"):
+            with self.subTest(selector=selector):
+                root = chain(leaf(), 8)
+                self.addCleanup(root.close)
+                self.assertEqual(next(root), 1)
+                result = _testinternalcapi.generator_iframe_read(root, selector)
+                frame = root.gi_frame
+                expected = {
+                    "code": frame.f_code,
+                    "lasti": frame.f_lasti,
+                    "line": frame.f_lineno,
+                }[selector]
+                self.assertEqual(result, expected)
+                self.assertEqual(next(root), 2)
+                with self.assertRaises(StopIteration) as stopped:
+                    next(root)
+                self.assertIs(stopped.exception.value, marker)
+
     def test_public_images_share_transparent_loop_proof(self):
         expected = _testinternalcapi.get_ir_delegation_loops(delegate.__code__)
         self.assertEqual(len(expected), 1)

@@ -17792,9 +17792,9 @@
                 _PyFrame_WriteHome(frame, &IR_SLOT(IR_B(ir_word)), PyValue_NULL);
                 frame->phase_state = 0;
                 assert(frame->owner == FRAME_OWNED_BY_GENERATOR);
+                assert(_PyValue_IsHome(outgoing));
                 frame->instr_ptr = next_instr;
                 PyGenObject *ir_yield_gen = _PyGen_GetGeneratorFromFrame(frame);
-                assert(_PyValue_IsHome(outgoing));
                 DTRACE_FUNCTION_RETURN();
                 tstate->exc_info = ir_yield_gen->gi_exc_state.previous_item;
                 ir_yield_gen->gi_exc_state.previous_item = NULL;
@@ -25512,26 +25512,51 @@
             _PyFrame_WriteHome(frame, &IR_SLOT(IR_B(ir_word)), PyValue_NULL);
             frame->phase_state = 0;
             assert(frame->owner == FRAME_OWNED_BY_GENERATOR);
-            frame->instr_ptr = next_instr;
-            PyGenObject *ir_yield_gen = _PyGen_GetGeneratorFromFrame(frame);
             assert(_PyValue_IsHome(outgoing));
-            DTRACE_FUNCTION_RETURN();
-            tstate->exc_info = ir_yield_gen->gi_exc_state.previous_item;
-            ir_yield_gen->gi_exc_state.previous_item = NULL;
-            _Py_LeaveRecursiveCallPy(tstate);
-            _PyInterpreterFrame *ir_yield_frame = frame;
-            ir_yield_frame->return_slot = (uint16_t)IR_A(ir_word);
-            _PyThreadState_UpdateLastProfiledFrame(tstate, frame, frame->previous);
-            frame = tstate->current_frame = frame->previous;
-            ir_yield_frame->previous = NULL;
-            ((_PyThreadStateImpl *)tstate)->generator_return_kind = GENERATOR_YIELD;
-            _PyFrame_PublishDelegatedSuspension(ir_yield_frame);
-            FT_ATOMIC_STORE_INT8_RELEASE(ir_yield_gen->gi_frame_state, FRAME_SUSPENDED_YIELD_FROM);
-            slots = _PyFrame_Slots(frame);
-            next_instr = frame->return_pc;
-            if (_PyFrame_SetReturnValue(frame, outgoing)) { next_instr = frame->return_pc; }
-            LLTRACE_RESUME_FRAME();
-            DISPATCH();
+            uint16_t ir_yield_slot = (uint16_t)IR_A(ir_word);
+            #if !defined(Py_DEBUG) && !defined(Py_GIL_DISABLED) && !defined(WITH_DTRACE)
+            int ir_ascent_allowed = !IS_PEP523_HOOKED(tstate) &&
+                tstate->c_tracefunc == NULL && tstate->c_profilefunc == NULL &&
+                ((_PyThreadStateImpl *)tstate)->value_tracefunc == NULL &&
+                ((_PyThreadStateImpl *)tstate)->value_profilefunc == NULL &&
+                !frame->pending_redirect;
+            for (int ir_ascent_count = 1; ; ir_ascent_count++) {
+                _PyIRWord ir_ascent_word;
+                int ir_ascent_next = ir_ascent_allowed && ir_ascent_count < 16 &&
+                    delegated_ascent_next(frame, &ir_ascent_word);
+                #endif
+                frame->instr_ptr = next_instr;
+                PyGenObject *ir_yield_gen = _PyGen_GetGeneratorFromFrame(frame);
+                DTRACE_FUNCTION_RETURN();
+                tstate->exc_info = ir_yield_gen->gi_exc_state.previous_item;
+                ir_yield_gen->gi_exc_state.previous_item = NULL;
+                _Py_LeaveRecursiveCallPy(tstate);
+                _PyInterpreterFrame *ir_yield_frame = frame;
+                ir_yield_frame->return_slot = ir_yield_slot;
+                _PyThreadState_UpdateLastProfiledFrame(tstate, frame, frame->previous);
+                frame = tstate->current_frame = frame->previous;
+                ir_yield_frame->previous = NULL;
+                ((_PyThreadStateImpl *)tstate)->generator_return_kind = GENERATOR_YIELD;
+                _PyFrame_PublishDelegatedSuspension(ir_yield_frame);
+                FT_ATOMIC_STORE_INT8_RELEASE(ir_yield_gen->gi_frame_state, FRAME_SUSPENDED_YIELD_FROM);
+                #if !defined(Py_DEBUG) && !defined(Py_GIL_DISABLED) && !defined(WITH_DTRACE)
+                if (ir_ascent_next) {
+                    frame->phase_state = 0;
+                    frame->instr_ptr = frame->return_pc;
+                    next_instr = frame->return_pc + 1;
+                    ir_yield_slot = (uint16_t)IR_A(ir_ascent_word);
+                    INSTRUCTION_STATS(YIELD_DELEGATED);
+                    continue;
+                }
+                #endif
+                slots = _PyFrame_Slots(frame);
+                next_instr = frame->return_pc;
+                if (_PyFrame_SetReturnValue(frame, outgoing)) { next_instr = frame->return_pc; }
+                LLTRACE_RESUME_FRAME();
+                DISPATCH();
+                #if !defined(Py_DEBUG) && !defined(Py_GIL_DISABLED) && !defined(WITH_DTRACE)
+            }
+            #endif
         }
 
         TARGET(YIELD_VALUE) {

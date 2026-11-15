@@ -2853,8 +2853,9 @@ _PyMonitoring_SetEvents(int tool_id, _PyMonitoringEventSet events)
     return instrument_all_executing_code_objects(interp);
 }
 
-int
-_PyMonitoring_SetLocalEvents(PyCodeObject *code, int tool_id, _PyMonitoringEventSet events)
+static int
+set_local_events_impl(PyCodeObject *code, int tool_id,
+                      _PyMonitoringEventSet events, bool head_locked)
 {
     ASSERT_WORLD_STOPPED();
 
@@ -2880,10 +2881,30 @@ _PyMonitoring_SetLocalEvents(PyCodeObject *code, int tool_id, _PyMonitoringEvent
     if (existing_events == events) {
         return 0;
     }
-    _PyGen_InvalidateDelegations(interp);
+    if (head_locked) {
+        _PyGen_InvalidateDelegationsLocked(interp);
+    }
+    else {
+        _PyGen_InvalidateDelegations(interp);
+    }
     set_local_events(local, tool_id, events);
 
     return force_instrument_lock_held(code, interp);
+}
+
+int
+_PyMonitoring_SetLocalEvents(PyCodeObject *code, int tool_id,
+                             _PyMonitoringEventSet events)
+{
+    return set_local_events_impl(code, tool_id, events, false);
+}
+
+int
+_PyMonitoring_SetLocalEventsWithHeadLock(PyCodeObject *code, int tool_id,
+                                         _PyMonitoringEventSet events)
+{
+    ASSERT_HEAD_IS_LOCKED(_PyInterpreterState_GET()->runtime);
+    return set_local_events_impl(code, tool_id, events, true);
 }
 
 int

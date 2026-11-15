@@ -2,11 +2,14 @@
 
 import gc
 import inspect
+import subprocess
 import sys
+import textwrap
 import unittest
 import weakref
 
 import _testinternalcapi
+from test import support
 from test.test_ir_call_roles import routes
 from test.test_ir_transfer_admission import encoded
 
@@ -22,6 +25,31 @@ def chain(child, depth):
 
 
 class RetainedDelegationTests(unittest.TestCase):
+    @support.requires_subprocess()
+    def test_all_thread_opcode_trace_configuration_completes(self):
+        source = textwrap.dedent("""
+            import sys
+
+            seen = []
+            def trace(frame, event, arg):
+                if event == "opcode":
+                    seen.append(event)
+                return trace
+
+            frame = sys._getframe()
+            frame.f_trace_opcodes = True
+            assert frame.f_trace is None
+            try:
+                sys._settraceallthreads(trace)
+                frame.f_trace = trace
+                value = 1
+            finally:
+                sys._settraceallthreads(None)
+            assert seen, "all-thread trace did not enable opcode events"
+        """)
+        subprocess.run([sys.executable, "-I", "-c", source],
+                       check=True, capture_output=True, timeout=20)
+
     def test_own_yield_local_finalizer_precedes_evaluator_selection(self):
         recorded = []
         finalized = []

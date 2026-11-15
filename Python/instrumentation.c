@@ -91,7 +91,8 @@ word_opcode(_PyIRWord *words, int i)
 static inline void
 set_word_opcode(PyCodeObject *code, _PyIRWord *words, int i, int opcode)
 {
-    _PyIR_SetHandler(&words[i], _PyCode_HandlerFor(code, i, opcode));
+    (void)_PyIR_ReplaceHandler(code, words, i,
+                               _PyCode_HandlerFor(code, i, opcode), 0);
 }
 
 /* Only the assembler's exact relaxation adapter shares LINE/branch
@@ -1639,7 +1640,7 @@ record_line_landing(_PyInterpreterFrame *frame, _PyInstr *next, int previous_lin
 _PyIRStepResult
 _PyIR_ObserveStep(PyThreadState *tstate, _PyInterpreterFrame *frame,
                   _PyInstr *site, _PyInstr *next, PyValueBorrow value,
-                  enum _PyIRStepKind kind, int phase)
+                  enum _PyIRStepKind kind, int phase, int private_await)
 {
     PyCodeObject *code = _PyFrame_GetCode(frame);
     _PyIRStepResult result = {next, _PY_IR_STEP_EXIT};
@@ -1659,7 +1660,9 @@ _PyIR_ObserveStep(PyThreadState *tstate, _PyInterpreterFrame *frame,
             return result;
         }
         PyValueBorrow receiver = PyValue_Borrow(frame->base[IR_B(*site)]);
-        if (!PyValue_GenCheck(receiver) &&
+        assert(!private_await || (kind == _PY_IR_SEND &&
+            frame->phase_state == _PyIR_PHASE_AWAIT_WAIT));
+        if (!private_await && !PyValue_GenCheck(receiver) &&
             !(PyValue_IsObject(receiver) &&
               PyCoro_CheckExact(PyValue_AsKnownObjectBorrow(receiver))))
         {
@@ -2762,9 +2765,13 @@ instrument_all_executing_code_objects(PyInterpreterState *interp)
 
     int err = 0;
     _Py_FOR_EACH_TSTATE_BEGIN(interp, ts) {
+        if (_PyAwait_PrepareObservation(ts) < 0) {
+            err = -1;
+            goto done;
+        }
         _PyInterpreterFrame *frame = ts->current_frame;
         while (frame) {
-            if (frame->owner < FRAME_OWNED_BY_INTERPRETER) {
+            if (frame->owner != FRAME_OWNED_BY_INTERPRETER) {
                 err = instrument_lock_held(_PyFrame_GetCode(frame), interp);
                 if (err) {
                     goto done;

@@ -309,23 +309,10 @@ instr_entry(_PyInstr *instr)
 static inline int
 set_opcode(_PyInstr *instr, int opcode)
 {
-#ifdef Py_GIL_DISABLED
-    _PyIRWord old = _Py_atomic_load_uint64_relaxed(instr);
-    int handler = IR_HANDLER(old);
-    if (_PyIR_HandlerFlags[handler] & _PyIR_H_INSTRUMENTED) {
-        /* Lost race with instrumentation */
-        return 0;
-    }
-    _PyIRWord new = (old & ~(_PyIRWord)0xFFFF) | (uint16_t)opcode;
-    if (!_Py_atomic_compare_exchange_uint64(instr, &old, new)) {
-        /* Lost race with instrumentation */
-        return 0;
-    }
-    return 1;
-#else
-    _PyIR_SetHandler(instr, opcode);
-    return 1;
-#endif
+    _PyInterpreterFrame *frame = current_frame();
+    PyCodeObject *code = _PyFrame_GetCode(frame);
+    return _PyIR_ReplaceHandler(code, frame->ir_words,
+                               _PyFrame_InstrOffset(frame, instr), opcode, 1);
 }
 
 static inline void
@@ -661,9 +648,10 @@ instr_is_fused(_PyInstr *instr)
 }
 
 static inline void
-specialize(_PyInstr *instr, uint8_t specialized_opcode)
+specialize(_PyInstr *instr, int specialized_opcode)
 {
     assert(!PyErr_Occurred());
+    int base_opcode = _PyIR_BaseOpcode(specialized_opcode);
     int handler = instr_is_fused(instr) ? fused_form(specialized_opcode)
                                         : specialized_opcode;
     int previous = IR_HANDLER(FT_ATOMIC_LOAD_UINT64_RELAXED(*instr));
@@ -677,12 +665,12 @@ specialize(_PyInstr *instr, uint8_t specialized_opcode)
         }
     }
     if (!set_opcode(instr, handler)) {
-        STAT_INC(_PyOpcode_Deopt[specialized_opcode], failure);
-        SPECIALIZATION_FAIL(_PyOpcode_Deopt[specialized_opcode],
+        STAT_INC(base_opcode, failure);
+        SPECIALIZATION_FAIL(base_opcode,
                             SPEC_FAIL_OTHER);
         return;
     }
-    STAT_INC(_PyOpcode_Deopt[specialized_opcode], success);
+    STAT_INC(base_opcode, success);
     _PyFbHeader *h = instr_fb(instr);
     if (h == NULL) {
         // RESUME specialises without an entry
@@ -2322,7 +2310,16 @@ specialize_py_call(PyFunctionObject *func, _PyInstr *instr, int nargs,
             fb->binding_flags |= _Py_CALL_BIND_VIRTUAL_KWARGS;
         }
     }
-    uint8_t opcode;
+    int opcode;
+    uint32_t await_epoch;
+    if (!bound_method && _PyIR_AwaitPrefixWidth(IR_HANDLER(*instr)) &&
+        _PyEval_CanDeferAwait(_PyThreadState_GET(), current_frame(), func,
+                              nargs, &await_epoch))
+    {
+        fb->binding.deferred_await.instrumentation_version = await_epoch;
+        specialize(instr, CALL_AWAIT_EXACT_ARGS);
+        return 0;
+    }
     if (argcount == nargs + bound_method) {
         opcode =
             bound_method ? CALL_BOUND_METHOD_EXACT_ARGS : CALL_PY_EXACT_ARGS;

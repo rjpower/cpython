@@ -24,6 +24,7 @@ enum _frameowner {
     FRAME_OWNED_BY_GENERATOR = 1,
     FRAME_OWNED_BY_FRAME_OBJECT = 2,
     FRAME_OWNED_BY_INTERPRETER = 3,
+    FRAME_OWNED_BY_AWAIT = 4,
 };
 
 struct _PyInterpreterFrame {
@@ -85,6 +86,48 @@ static_assert(offsetof(_PyInterpreterFrame, owned_slots) == 112,
               "phase publication must preserve the fixed frame header");
 #endif
 
+/* Arena-resident coroutine state. This record is on the header side of the
+ * arena, never in the initialized PyValue storage scanned when a frame pops. */
+typedef struct _PyAwaitRecord {
+    _PyErr_StackItem exc_state;
+    PyCoroObject *identity;                 /* Strong, or NULL until exposed. */
+    struct _PyAwaitRecord *previous_await;
+    _PyInterpreterFrame *parent;
+    _PyInterpreterFrame *eval_boundary;
+    PyObject *name;                         /* Strong creation-time snapshots. */
+    PyObject *qualname;
+    uint16_t receiver_home;
+    uint16_t input_home;
+    uint8_t state;
+} _PyAwaitRecord;
+
+#if SIZEOF_VOID_P == 8 && !defined(Py_GIL_DISABLED)
+static_assert(sizeof(_PyAwaitRecord) == 72,
+              "await state has an explicit header-side reservation");
+#endif
+
+static inline int
+_PyFrame_IsThreadResident(const _PyInterpreterFrame *frame)
+{
+    return frame->owner == FRAME_OWNED_BY_THREAD ||
+           frame->owner == FRAME_OWNED_BY_AWAIT;
+}
+
+static inline int
+_PyFrame_IsGeneratorReturn(const _PyInterpreterFrame *frame)
+{
+    return frame->owner == FRAME_OWNED_BY_GENERATOR ||
+           frame->owner == FRAME_OWNED_BY_AWAIT;
+}
+
+static inline _PyAwaitRecord *
+_PyFrame_AwaitRecord(_PyInterpreterFrame *frame)
+{
+    assert(frame->owner == FRAME_OWNED_BY_AWAIT);
+    return (_PyAwaitRecord *)((char *)frame +
+                             offsetof(_PyInterpreterFrame, owned_slots));
+}
+
 
 /* _PyGenObject_HEAD defines the initial segment of generator
    and coroutine objects. */
@@ -103,6 +146,8 @@ static_assert(offsetof(_PyInterpreterFrame, owned_slots) == 112,
     int8_t prefix##_running_async;                                          \
     /* The frame */                                                         \
     int8_t prefix##_frame_state;                                            \
+    /* NULL selects the embedded frame; otherwise a stable active view. */  \
+    _PyInterpreterFrame *prefix##_active_frame;                              \
     _PyInterpreterFrame prefix##_iframe;                                    \
 
 struct _PyGenObject {

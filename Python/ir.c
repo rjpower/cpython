@@ -61,6 +61,36 @@ _PyIRStaticExec _PyIR_InitCleanup = {
 /* Decoding */
 
 int
+_PyIR_CodeHasAwaitSuspensionCoverage(PyCodeObject *code)
+{
+    _PyCodeExec *exec = code->_co_exec;
+    if (!_PyIR_AwaitProtocolAvailable() || exec == NULL ||
+        exec->semantic_plan == NULL ||
+        !(exec->semantic_plan->flags & _PyIR_PLAN_ALL_CREATED_EMPTY) ||
+        exec->nwords < 2 || IR_HANDLER(code->co_words[0]) != RETURN_GENERATOR ||
+        IR_HANDLER(exec->words[0]) != RETURN_GENERATOR)
+    {
+        return 0;
+    }
+    /* Include unreachable words conservatively. CO_COROUTINE and compiler
+     * provenance do not prevent a public image from containing a bare YIELD.
+     * Constructor admission has independently checked every delegated role
+     * tuple, including exclusion of unreachable unproved delegated entries. */
+    for (int pc = 1; pc < exec->nwords; pc++) {
+        int original = IR_HANDLER(code->co_words[pc]);
+        int current = IR_HANDLER(exec->words[pc]);
+        if (((_PyIR_FormatOf(original)->effects |
+              _PyIR_FormatOf(current)->effects) & _PyIR_SUSPENDS) &&
+            (!_PyIR_AwaitSuspensionHandler(original) ||
+             !_PyIR_AwaitSuspensionHandler(current)))
+        {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+int
 _PyIR_EventOpcode(int handler)
 {
     const _PyIRFormat *fmt = _PyIR_FormatOf(handler);
@@ -451,6 +481,39 @@ _PyIR_OriginalHandler(_PyInterpreterFrame *frame, const _PyIRWord *instr,
 
 /* The executing copy */
 
+/* Raw replacement is private to this cold writer. Active/pending heads carry
+ * an already proved four-word prefix; changing any covered word restores that
+ * head before the replacement. Only head specialization may carry its proof. */
+int
+_PyIR_ReplaceHandler(PyCodeObject *co, _PyIRWord *words, int i,
+                     int handler, int specialize)
+{
+    assert(i >= 0 && i < Py_SIZE(co));
+#ifdef Py_GIL_DISABLED
+    _PyIRWord old = _Py_atomic_load_uint64_relaxed(&words[i]);
+    if (specialize && (_PyIR_HandlerFlags[IR_HANDLER(old)] & _PyIR_H_INSTRUMENTED)) {
+        return 0;
+    }
+    _PyIRWord replacement = (old & ~(_PyIRWord)0xFFFF) | (uint16_t)handler;
+    if (specialize) {
+        return _Py_atomic_compare_exchange_uint64(&words[i], &old, replacement);
+    }
+#endif
+    int previous = IR_HANDLER(FT_ATOMIC_LOAD_UINT64_RELAXED(words[i]));
+    for (int head = Py_MAX(0, i - 3); head <= i; head++) {
+        int current = IR_HANDLER(FT_ATOMIC_LOAD_UINT64_RELAXED(words[head]));
+        int width = _PyIR_AwaitPrefixWidth(current);
+        if (width && i < head + width && !(specialize && head == i)) {
+            _PyIR_SetHandler(&words[head], _PyIR_AwaitOrdinary(current));
+        }
+    }
+    handler = specialize ? _PyIR_AwaitSelect(previous, handler)
+                         : _PyIR_AwaitOrdinary(handler);
+    _PyIR_SetHandler(&words[i], handler);
+    return 1;
+}
+
+
 static _PyCodeExec *
 make_exec(PyCodeObject *co)
 {
@@ -472,11 +535,11 @@ make_exec(PyCodeObject *co)
         .nwords = (uint32_t)nwords,
         .nlocalsplus = (uint32_t)co->co_nlocalsplus,
     };
-    if (_PyCode_BuildSemanticPlan(co, &exec->semantic_plan) < 0) {
+    memcpy(words, _PyCode_WORDS(co), words_size);
+    if (_PyCode_BuildSemanticPlan(co, &exec->semantic_plan, words) < 0) {
         _PyMem_NoScanFree(exec);
         return NULL;
     }
-    memcpy(words, _PyCode_WORDS(co), words_size);
     if (fb_size == 0) {
         return exec;
     }

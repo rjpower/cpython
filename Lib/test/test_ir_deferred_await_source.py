@@ -1,0 +1,280 @@
+"""Source receipts for stable private-await continuation boundaries."""
+
+import io
+from pathlib import Path
+import unittest
+from unittest import mock
+
+from test import test_tools
+
+
+@unittest.skipIf(test_tools.basepath is None, "needs the source tree")
+class DeferredAwaitSourceTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        test_tools.skip_if_missing("cases_generator")
+        with test_tools.imports_under_tool("cases_generator"):
+            import analyzer
+            import ir_generator
+            import ir_metadata_generator
+            from cwriter import CWriter
+        cls.gen = ir_generator
+        cls.metadata = ir_metadata_generator
+        cls.writer = CWriter
+        cls.analysis = analyzer.analyze_files([
+            str(Path(test_tools.basepath) / "Python/bytecodes.c")])
+
+    def emit(self, name, record):
+        gen = self.gen
+        formats = gen.compute_formats(self.analysis)
+        output = io.StringIO()
+        out = self.writer(output, 0, False)
+        emitter = gen.IREmitter(out, self.analysis, formats)
+        emitter.handler_format = formats[name]
+        gen.generate_handler(name, gen.handler_instructions(self.analysis)[name],
+                             formats[name], emitter, out, record)
+        return output.getvalue()
+
+    def test_real_child_entry_receipt_distinguishes_send_from_for(self):
+        for record in (False, True):
+            send = self.emit("SEND_GEN", record)
+            self.assertLess(send.index("_PyIR_PHASE_AWAIT_SEND_CHILD"),
+                            send.index("ir_resumed_frame->previous = frame"))
+            self.assertLess(send.index("_PyIR_PHASE_AWAIT_SEND_CHILD"),
+                            send.index("frame = tstate->current_frame"))
+            self.assertNotIn("_PyIR_PHASE_AWAIT_SEND_CHILD",
+                             self.emit("FOR_ITER_GEN", record))
+
+    def test_generic_send_publishes_before_terminal_preparation(self):
+        for record in (False, True):
+            body = self.emit("SEND", record)
+            publish = body.rindex("IR_PUBLISH_TEMP(window[2]")
+            prepare = body.index("_PyAwait_PrepareSuspend")
+            self.assertLess(publish, prepare)
+            self.assertIn("PROCESS_ERROR_AT(RAISE, 0, frame->instr_ptr)", body[prepare:])
+            self.assertLess(prepare, body.rindex("slots = _PyFrame_Slots(frame)"))
+            self.assertIn("next_instr = frame->instr_ptr + 1", body[prepare:])
+
+    def test_yield_snapshots_kind_before_consuming_publication(self):
+        for record in (False, True):
+            for name in ("YIELD_VALUE", "INSTRUMENTED_YIELD_VALUE",
+                         "YIELD_DELEGATED", "INSTRUMENTED_YIELD_DELEGATED"):
+                with self.subTest(name=name, record=record):
+                    body = self.emit(name, record)
+                    receipt = body.index("int ir_await_send_child =")
+                    prepare = body.index("_PyAwait_PrepareSuspend")
+                    if "DELEGATED" in name:
+                        publish = body.index("_PyFrame_SetReturnValue(frame, outgoing)")
+                    else:
+                        publish = body.index("IR_STORE_", receipt)
+                    self.assertLess(receipt, publish)
+                    self.assertLess(publish, prepare)
+                    self.assertIn("if (ir_await_send_child)", body[publish:prepare])
+                    self.assertIn("PROCESS_ERROR_AT(RAISE, 0, frame->instr_ptr)",
+                                  body[prepare:])
+
+    def test_modified_yield_body_cannot_gain_continuation_receipt(self):
+        gen = self.gen
+        inst = self.analysis.instructions["YIELD_VALUE"]
+        self.assertTrue(gen.yield_to_caller_source(inst))
+        transfer = inst.parts[-1]
+        with mock.patch.object(transfer.body, "body", transfer.body.body[:-1]):
+            self.assertFalse(gen.yield_to_caller_source(inst))
+
+    def test_private_entry_requires_complete_suspension_protocol(self):
+        gen = self.gen
+        formats = gen.compute_formats(self.analysis)
+        self.assertEqual(gen.await_protocol_handlers(self.analysis, formats),
+                         ("YIELD_DELEGATED", "INSTRUMENTED_YIELD_DELEGATED"))
+        # A bare YIELD still has its ordinary child-to-parent bridge, but is
+        # never a private-frame suspension entry.
+        self.assertNotIn("YIELD_VALUE",
+                         gen.await_protocol_handlers(self.analysis, formats))
+        for name in ("SEND", "SEND_GEN", "YIELD_VALUE",
+                     "INSTRUMENTED_YIELD_VALUE"):
+            with self.subTest(name=name):
+                inst = gen.handler_instructions(self.analysis)[name]
+                send = gen.send_source_contract(inst, formats[name])
+                producer = (send[-1] if send else next(
+                    part for part in reversed(inst.parts)
+                    if isinstance(part, gen.Uop)))
+                with mock.patch.object(producer.body, "body", producer.body.body[:-1]):
+                    self.assertEqual(gen.await_protocol_handlers(
+                        self.analysis, formats), ())
+
+    def test_completion_receipt_excludes_real_child_send(self):
+        root = Path(test_tools.basepath)
+        ceval = (root / "Python/ceval.c").read_text()
+        completion = ceval.split("_PyEval_CompleteGeneratorReturn(", 1)[1]
+        completion = completion.split("static PyValue", 1)[0]
+        self.assertIn("frame->phase_state == _PyIR_PHASE_AWAIT_WAIT", completion)
+        self.assertNotIn("frame->phase_state &", completion)
+        shared = ceval.split("complete_step_impl(", 1)[1]
+        shared = shared.split("_PyEval_CompleteForIter(", 1)[0]
+        pre = shared.index("kind, 0,")
+        committed = shared.index("frame->return_pc = exit")
+        consume = shared.index("frame->phase_state = 0", committed)
+        post = shared.index("kind, 1, 0")
+        self.assertLess(pre, committed)
+        self.assertLess(committed, consume)
+        self.assertLess(consume, post)
+
+    def test_entry_context_requires_real_coroutine_residence(self):
+        root = Path(test_tools.basepath)
+        ceval = (root / "Python/ceval.c").read_text()
+        context = ceval.split("private_await_context(", 1)[1]
+        context = context.split("\nint\n_PyEval_CanDeferAwait", 1)[0]
+        self.assertIn("caller->owner != FRAME_OWNED_BY_AWAIT", context)
+        self.assertIn("caller->owner != FRAME_OWNED_BY_GENERATOR", context)
+        self.assertIn("!PyCoro_CheckExact(_PyGen_GetGeneratorFromFrame(caller))", context)
+        self.assertIn("#ifdef Py_GIL_DISABLED\n    return 0;", context)
+        qualify = ceval.split("\n_PyEval_CanDeferAwait(", 1)[1]
+        qualify = qualify.split("static Py_NO_INLINE _PyCallResult", 1)[0]
+        self.assertIn("_PyIR_CodeHasAwaitSuspensionCoverage(code)", qualify)
+        self.assertIn("code->_co_firsttraceable != 1", qualify)
+        entry = ceval.split("\ncall_enter_private_await(", 1)[1]
+        entry = entry.split("/* The handlers' calls", 1)[0]
+        self.assertIn("boundary = _PyFrame_AwaitRecord(parent)->eval_boundary", entry)
+        self.assertLess(entry.index("parent->owner == FRAME_OWNED_BY_AWAIT"),
+                        entry.index("while (boundary->owner"))
+
+    def test_private_initializer_uses_shared_guards_and_push(self):
+        gen = self.gen
+        formats = gen.compute_formats(self.analysis)
+        inst = gen.handler_instructions(self.analysis)["CALL_AWAIT_EXACT_ARGS"]
+        init, push = gen.private_await_entry_source(inst, formats["CALL_AWAIT_EXACT_ARGS"])
+        self.assertIs(push, self.analysis.uops["_PUSH_FRAME"])
+        for record in (False, True):
+            body = self.emit("CALL_AWAIT_EXACT_ARGS", record)
+            enter = body.index("call_enter_private_await(")
+            version = body.index("func->func_version != func_version")
+            error = body.index("ir_await_entry.status < 0")
+            restore = body.index("frame->phase_state = _PyIR_PHASE_AWAIT_WAIT", enter)
+            switch = body.index("frame = tstate->current_frame = temp", restore)
+            self.assertLess(version, enter)
+            self.assertLess(enter, error)
+            self.assertLess(error, restore)
+            self.assertLess(restore, switch)
+            self.assertIn("PROCESS_ERROR_AT(RAISE, 0, next_instr - 1)", body[error:restore])
+            self.assertIn("JUMP_TO_PREDICTED(CALL_NO_SELF)", body)
+            self.assertEqual(body.count("call_enter_private_await("), 1)
+            out = self.writer(io.StringIO(), 0, False)
+            emitter = gen.IREmitter(out, self.analysis, formats)
+            emitter.handler_format = formats["CALL_AWAIT_EXACT_ARGS"]
+            gen.generate_handler("CALL_AWAIT_EXACT_ARGS", inst,
+                                 formats["CALL_AWAIT_EXACT_ARGS"], emitter, out, record)
+            self.assertIsNone(emitter.error_source)
+            self.assertFalse(emitter.ownership_events)
+            self.assertFalse(emitter.error_checkpoint_sites)
+            ordinary = self.emit("CALL_NO_SELF_PY_EXACT_ARGS", record)
+            self.assertNotIn("_PyIR_PHASE_AWAIT_WAIT", ordinary)
+            self.assertNotIn("call_enter_private_await", ordinary)
+        for part in (*inst.parts[1:5], init, push):
+            if not isinstance(part, gen.Uop):
+                continue
+            with self.subTest(part=part.name):
+                with mock.patch.object(part.body, "body", part.body.body[:-1]):
+                    with self.assertRaisesRegex(SyntaxError, "checked CALL/PUSH recipe"):
+                        self.emit("CALL_AWAIT_EXACT_ARGS", False)
+
+    def test_cold_nomination_and_writers_preserve_private_boundary(self):
+        root = Path(test_tools.basepath)
+        replay = (root / "Objects/codeobject.c").read_text()
+        prefix = replay.split("semantic_await_prefix(", 1)[1]
+        prefix = prefix.split("static void\nsemantic_enqueue", 1)[0]
+        self.assertIn("block_at[pc] != block_at[pc + 3]", prefix)
+        self.assertIn("SEM_NO_HOME", prefix)
+        self.assertIn("SEM_MAY_OWNER", prefix)
+        self.assertNotIn("SEM_NULL", prefix)
+        replay_body = replay.split("normal_transfer_proof(", 1)[1]
+        self.assertLess(replay_body.index("while (work.count)"),
+                        replay_body.index("semantic_await_prefix(image"))
+        self.assertIn("semantic_await_prefix(image, &work, state, block_at, i)", replay_body)
+        cold = (root / "Python/ir.c").read_text()
+        writer = cold.split("_PyIR_ReplaceHandler(", 1)[1]
+        writer = writer.split("static _PyCodeExec", 1)[0]
+        self.assertIn("i - 3", writer)
+        self.assertIn("!(specialize && head == i)", writer)
+        self.assertLess(writer.index("_PyIR_AwaitOrdinary(current)"),
+                        writer.index("_PyIR_SetHandler(&words[i], handler)"))
+        for filename in ("Python/specialize.c", "Python/instrumentation.c"):
+            source = (root / filename).read_text()
+            self.assertIn("_PyIR_ReplaceHandler(", source)
+            self.assertNotIn("_PyIR_SetHandler(", source)
+        specialize = (root / "Python/specialize.c").read_text()
+        nomination = specialize.split("uint32_t await_epoch;", 1)[1]
+        nomination = nomination.split("if (argcount ==", 1)[0]
+        self.assertLess(nomination.index("_PyIR_AwaitPrefixWidth"),
+                        nomination.index("_PyEval_CanDeferAwait"))
+        self.assertIn("specialize(instr, CALL_AWAIT_EXACT_ARGS)", nomination)
+
+    def test_private_selectors_have_balanced_scopes_and_role_preserving_misses(self):
+        gen = self.gen
+        formats = gen.compute_formats(self.analysis)
+        output = io.StringIO()
+        writer = self.writer(output, 0, False)
+        self.metadata.emit_await_selectors(self.analysis, formats, writer)
+        self.assertEqual(writer.indents, [0])
+        body = output.getvalue()
+        self.assertIn("return CALL_AWAIT_PENDING;", body)
+        self.assertIn("case CALL_AWAIT_EXACT_ARGS: return CALL_NO_SELF_PY_EXACT_ARGS;", body)
+        self.assertIn("if (handler == CALL_AWAIT_EXACT_ARGS) return handler;", body)
+        self.assertIn("return _PyIR_AwaitOrdinary(handler);", body)
+        ids = gen.handler_ids(self.analysis)
+        self.assertEqual(ids["CALL_AWAIT_PENDING"], 383)
+        self.assertEqual(ids["CALL_AWAIT_EXACT_ARGS"], 384)
+        self.assertNotIn(385, ids.values())
+        all_ids, bases, flags = self.metadata.handler_facts(self.analysis, formats)
+        self.assertEqual(bases["CALL_AWAIT_EXACT_ARGS"], "CALL_NO_SELF")
+        self.assertNotIn("_PyIR_H_PRISTINE", flags["CALL_AWAIT_EXACT_ARGS"])
+        root = Path(test_tools.basepath)
+        public = (root / "Objects/codeobject.c").read_text()
+        self.assertIn("_PyIR_FormatOf(handler)->effects & _PyIR_LEARNED_ONLY", public)
+        specialize = (root / "Python/specialize.c").read_text()
+        ordinary = specialize.split("specialize(_PyInstr *instr, int specialized_opcode)", 1)[1]
+        ordinary = ordinary.split("static void", 1)[0]
+        self.assertNotIn("_PyOpcode_Deopt[specialized_opcode]", ordinary)
+        self.assertIn("_PyIR_BaseOpcode(specialized_opcode)", ordinary)
+
+    def test_parsed_body_and_native_alias_inherit_actual_call_roles(self):
+        gen = self.gen
+        variants = {
+            "AWAIT_TEST_PENDING": gen.ExecutionVariant(
+                "CALL_NO_SELF", family_required=False, learned_only=True,
+                target_alias=True),
+            "AWAIT_TEST_ACTIVE": gen.ExecutionVariant(
+                "CALL_NO_SELF_PY_EXACT_ARGS", learned_only=True,
+                body_source="CALL_PY_EXACT_ARGS"),
+        }
+        numbers = {"AWAIT_TEST_PENDING": 383, "AWAIT_TEST_ACTIVE": 384}
+        with mock.patch.dict(gen.EXECUTION_VARIANTS, variants), \
+             mock.patch.dict(self.analysis.numbers.numbers, numbers):
+            formats = gen.compute_formats(self.analysis)
+            insts = gen.handler_instructions(self.analysis)
+            self.assertIs(formats["AWAIT_TEST_ACTIVE"],
+                          formats["CALL_NO_SELF_PY_EXACT_ARGS"])
+            self.assertIs(insts["AWAIT_TEST_ACTIVE"],
+                          self.analysis.instructions["CALL_PY_EXACT_ARGS"])
+            self.assertEqual(gen.call_role_variant("AWAIT_TEST_ACTIVE"),
+                             gen.call_role_variant("CALL_NO_SELF_PY_EXACT_ARGS"))
+            self.assertEqual(gen.canonical_handler("AWAIT_TEST_ACTIVE"),
+                             "CALL_PY_EXACT_ARGS")
+            output = io.StringIO()
+            gen.generate_ir_targets([], self.analysis, output)
+            targets = output.getvalue()
+            self.assertIn("[383] = _TAIL_CALL_CALL_NO_SELF,", targets)
+            self.assertNotIn("_TAIL_CALL_AWAIT_TEST_PENDING(", targets)
+            self.assertIn("[384] = _TAIL_CALL_AWAIT_TEST_ACTIVE,", targets)
+            self.assertEqual(gen.handler_effects(
+                "AWAIT_TEST_PENDING", insts["AWAIT_TEST_PENDING"],
+                formats["AWAIT_TEST_PENDING"], False).count("_PyIR_LEARNED_ONLY"), 1)
+        with mock.patch.dict(gen.EXECUTION_VARIANTS, {
+                "BAD_ALIAS": gen.ExecutionVariant(
+                    "CALL_NO_SELF", family_required=False,
+                    body_source="CALL", target_alias=True)}):
+            with self.assertRaisesRegex(ValueError, "native alias"):
+                gen.execution_variants(self.analysis)
+
+
+if __name__ == "__main__":
+    unittest.main()

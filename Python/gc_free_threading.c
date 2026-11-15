@@ -275,7 +275,7 @@ disable_deferred_refcounting(PyObject *op)
     // use strong references, in case the generator or frame object is
     // resurrected by a finalizer.
     if (PyGen_CheckExact(op) || PyCoro_CheckExact(op) || PyAsyncGen_CheckExact(op)) {
-        frame_disable_deferred_refcounting(&((PyGenObject *)op)->gi_iframe);
+        frame_disable_deferred_refcounting(_PyGen_Frame((PyGenObject *)op));
     }
     else if (PyFrame_Check(op)) {
         frame_disable_deferred_refcounting(((PyFrameObject *)op)->f_frame);
@@ -434,7 +434,7 @@ gc_visit_thread_stacks(PyInterpreterState *interp, struct collection_state *stat
     _Py_FOR_EACH_TSTATE_BEGIN(interp, p) {
         // CValue workspaces hold counted owners, not deferred references.
         for (_PyInterpreterFrame *f = p->current_frame; f != NULL; f = f->previous) {
-            if (f->owner >= FRAME_OWNED_BY_INTERPRETER) {
+            if (f->owner == FRAME_OWNED_BY_INTERPRETER) {
                 continue;
             }
 
@@ -824,7 +824,7 @@ gc_visit_thread_stacks_mark_alive(PyInterpreterState *interp, gc_mark_args_t *ar
     int err = 0;
     _Py_FOR_EACH_TSTATE_BEGIN(interp, p) {
         for (_PyInterpreterFrame *f = p->current_frame; f != NULL; f = f->previous) {
-            if (f->owner >= FRAME_OWNED_BY_INTERPRETER) {
+            if (f->owner == FRAME_OWNED_BY_INTERPRETER) {
                 continue;
             }
 

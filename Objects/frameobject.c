@@ -3921,7 +3921,12 @@ static PyObject *
 frame_generator_get_impl(PyFrameObject *self)
 /*[clinic end generated code: output=97aeb2392562e55b input=3ffba57ba10f84be]*/
 {
-    if (self->f_frame->owner == FRAME_OWNED_BY_GENERATOR) {
+    if (self->f_frame->owner == FRAME_OWNED_BY_AWAIT &&
+        _PyAwait_EnsureIdentity(self->f_frame) < 0) {
+        return NULL;
+    }
+    if (self->f_frame->owner == FRAME_OWNED_BY_GENERATOR ||
+        self->f_frame->owner == FRAME_OWNED_BY_AWAIT) {
         PyObject *gen = (PyObject *)_PyGen_GetGeneratorFromFrame(self->f_frame);
         return Py_NewRef(gen);
     }
@@ -4060,7 +4065,7 @@ frame_clear_impl(PyFrameObject *self)
             return PyValue_NULL;
         }
     }
-    else if (self->f_frame->owner == FRAME_OWNED_BY_THREAD) {
+    else if (_PyFrame_IsThreadResident(self->f_frame)) {
         PyErr_SetString(PyExc_RuntimeError,
                         "cannot clear an executing frame");
         return PyValue_NULL;

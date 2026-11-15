@@ -171,6 +171,9 @@ typedef struct {
             uint16_t kwargs_slot;
         } positional;
         uint16_t keyword_dest[_Py_CALL_BIND_KEYWORD_CAPACITY];
+        struct {
+            uint32_t instrumentation_version;
+        } deferred_await;
     } binding;
     uint16_t binding_flags;        // _Py_CALL_BIND_*; scalar-only guarded plan
 } _PyFbCall;

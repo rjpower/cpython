@@ -537,6 +537,7 @@ IR_MARKER_EFFECTS = {
     "IR_SUSPEND_DELEGATED": frozenset(("escapes", "sync", "pc", "terminal", "frame")),
     "IR_TRY_DICT_FIRST_PROBE": frozenset(("escapes", "error", "sync", "pc")),
     "IR_BEGIN_CALL_EFFECTS": frozenset(),
+    "IR_ENTER_PRIVATE_AWAIT": frozenset(("escapes", "error", "sync", "pc")),
     **dict.fromkeys(("IR_PREPARE_CALL_METHOD", "IR_PREPARE_CALL_TUPLE",
                      "IR_MONITOR_CALL", "IR_REFRESH_CALL"),
                     frozenset(("escapes", "error", "sync", "pc"))),
@@ -594,6 +595,8 @@ def has_error_without_pop(op: parser.CodeDef) -> bool:
 
 
 NON_ESCAPING_FUNCTIONS = (
+    "_PyFrame_IsThreadResident",
+    "_PyFrame_IsGeneratorReturn",
     "coro_awaitable_can_transfer",
     "native_vector_capture",
     "_PyShape_FindTransition",

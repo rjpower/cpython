@@ -312,6 +312,32 @@ get_coro_like_address(
 }
 
 static int
+get_coro_frame_address(RemoteUnwinderObject *unwinder, uintptr_t coro,
+                       uintptr_t *frame)
+{
+    uintptr_t offset = unwinder->debug_offsets.gen_object.gi_active_frame;
+    if (coro > UINTPTR_MAX - offset ||
+        read_ptr(unwinder, coro + offset, frame) < 0) {
+        set_exception_cause(unwinder, PyExc_RuntimeError,
+                            "Failed to read coroutine frame view");
+        return -1;
+    }
+    if (*frame == 0) {
+        offset = unwinder->debug_offsets.gen_object.gi_iframe;
+        if (coro > UINTPTR_MAX - offset) {
+            PyErr_SetString(PyExc_RuntimeError, "Coroutine frame address overflow");
+            return -1;
+        }
+        *frame = coro + offset;
+    }
+    if (*frame % _Alignof(_PyInterpreterFrame) != 0) {
+        PyErr_SetString(PyExc_RuntimeError, "Unaligned coroutine frame view");
+        return -1;
+    }
+    return 0;
+}
+
+static int
 get_awaited_coro_address(
     RemoteUnwinderObject *unwinder,
     uintptr_t gi_iframe_addr,
@@ -331,7 +357,13 @@ get_awaited_coro_address(
         return -1;
     }
 
-    if (GET_MEMBER(char, iframe, unwinder->debug_offsets.interpreter_frame.owner) != FRAME_OWNED_BY_GENERATOR) {
+    char owner = GET_MEMBER(char, iframe, unwinder->debug_offsets.interpreter_frame.owner);
+    if (owner == FRAME_OWNED_BY_AWAIT) {
+        /* A stable active view is EXECUTING, including its internal waits.
+         * Only a detached suspended frame has a public awaited receiver. */
+        return 0;
+    }
+    if (owner != FRAME_OWNED_BY_GENERATOR) {
         PyErr_SetString(
             PyExc_RuntimeError,
             "generator doesn't own its frame \\_o_/");
@@ -515,9 +547,12 @@ parse_coro_chain(
 
         PyObject* name = NULL;
 
-        // Parse the previous frame using the gi_iframe from local copy
+        // Active identities view stable arena storage; suspended ones embed it.
         uintptr_t prev_frame;
-        uintptr_t gi_iframe_addr = coro_address + (uintptr_t)unwinder->debug_offsets.gen_object.gi_iframe;
+        uintptr_t gi_iframe_addr;
+        if (get_coro_frame_address(unwinder, coro_address, &gi_iframe_addr) < 0) {
+            return -1;
+        }
         uintptr_t address_of_code_object = 0;
         if (parse_frame_object(unwinder, &name, gi_iframe_addr, &address_of_code_object, &prev_frame) < 0) {
             set_exception_cause(unwinder, PyExc_RuntimeError, "Failed to parse frame object in coro chain");
@@ -933,8 +968,7 @@ get_task_frame(RemoteUnwinderObject *unwinder, uintptr_t task_addr, uintptr_t *f
         return -1;
     }
 
-    *frame_addr = running_coro_addr + (uintptr_t)unwinder->debug_offsets.gen_object.gi_iframe;
-    return 0;
+    return get_coro_frame_address(unwinder, running_coro_addr, frame_addr);
 }
 
 /* ============================================================================

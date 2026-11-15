@@ -23,6 +23,9 @@ extern "C" {
 /* Forward declarations */
 struct _ceval_runtime_state;
 
+int _PyEval_CanDeferAwait(PyThreadState *tstate, _PyInterpreterFrame *caller,
+                         PyFunctionObject *func, int nargs, uint32_t *version);
+
 /* Install a trace or profile function. func and arg are the extension's
  * (PyEval_SetTrace()): the thread's value function is an adapter that boxes
  * the argument word and calls func. The Value forms install vfunc, which
@@ -377,10 +380,12 @@ typedef struct {
 } _PyIRStepResult;
 
 /* PRE (0) observes the held completion value while the input window is
- * intact. POST (1) observes the committed semantic outcome. */
+ * intact. POST (1) observes the committed semantic outcome. The final flag
+ * carries an actual private coroutine completion, never a home/read fact;
+ * its absent receiver is not allocated merely to report STOP_ITERATION. */
 PyAPI_FUNC(_PyIRStepResult) _PyIR_ObserveStep(
     PyThreadState *, _PyInterpreterFrame *, _PyInstr *, _PyInstr *,
-    PyValueBorrow, enum _PyIRStepKind, int);
+    PyValueBorrow, enum _PyIRStepKind, int, int);
 PyAPI_FUNC(_PyIRStepResult) _PyEval_CompleteForIter(
     PyThreadState *, _PyInterpreterFrame *, _PyInstr *, int, _PyInstr *, PyValue);
 PyAPI_FUNC(_PyIRStepResult) _PyEval_CompleteSend(

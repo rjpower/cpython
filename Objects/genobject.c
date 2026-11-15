@@ -70,7 +70,7 @@ static const char *ASYNC_GEN_IGNORED_EXIT_MSG =
 /* Returns a borrowed reference */
 static inline PyCodeObject *
 _PyGen_GetCode(PyGenObject *gen) {
-    return _PyFrame_GetCode(&gen->gi_iframe);
+    return _PyFrame_GetCode(_PyGen_Frame(gen));
 }
 
 PyCodeObject *
@@ -87,8 +87,13 @@ gen_traverse(PyObject *self, visitproc visit, void *arg)
     PyGenObject *gen = _PyGen_CAST(self);
     Py_VISIT(gen->gi_name);
     Py_VISIT(gen->gi_qualname);
-    if (gen->gi_frame_state != FRAME_CLEARED) {
-        _PyInterpreterFrame *frame = &gen->gi_iframe;
+    if (gen->gi_active_frame != NULL) {
+        /* The thread record owns the active frame and exception state. A
+         * borrowed view must not report their owning edges a second time. */
+        assert(gen->gi_frame_state == FRAME_EXECUTING);
+    }
+    else if (gen->gi_frame_state != FRAME_CLEARED) {
+        _PyInterpreterFrame *frame = _PyGen_Frame(gen);
         assert(frame->frame_obj == NULL ||
                frame->frame_obj->f_frame->owner == FRAME_OWNED_BY_GENERATOR);
         int err = _PyFrame_Traverse(frame, visit, arg);
@@ -106,7 +111,9 @@ gen_traverse(PyObject *self, visitproc visit, void *arg)
     if (PyCoro_CheckExact(self)) {
         Py_VISIT(((PyCoroObject *)self)->cr_origin_or_finalizer);
     }
-    Py_VISIT(gen->gi_exc_state.exc_value);
+    if (gen->gi_active_frame == NULL) {
+        Py_VISIT(gen->gi_exc_state.exc_value);
+    }
     return 0;
 }
 
@@ -173,6 +180,7 @@ static void
 gen_clear_frame(PyGenObject *gen)
 {
     assert(FT_ATOMIC_LOAD_INT8_RELAXED(gen->gi_frame_state) == FRAME_CLEARED);
+    assert(gen->gi_active_frame == NULL);
     _PyInterpreterFrame *frame = &gen->gi_iframe;
     _PyThreadState_UpdateLastProfiledFrame(_PyThreadState_GET(), frame, frame->previous);
     frame->previous = NULL;
@@ -211,6 +219,8 @@ static void
 gen_dealloc(PyObject *self)
 {
     PyGenObject *gen = _PyGen_CAST(self);
+    /* An active view is kept alive by its owning await record. */
+    assert(gen->gi_active_frame == NULL);
 
     _PyObject_GC_UNTRACK(gen);
 
@@ -266,7 +276,7 @@ gen_yieldfrom_ref(PyGenObject *gen, int8_t prior_state)
     assert(FT_ATOMIC_LOAD_INT8_RELAXED(gen->gi_frame_state) == FRAME_EXECUTING ||
            FT_ATOMIC_LOAD_INT8_RELAXED(gen->gi_frame_state) == FRAME_SUSPENDED_YIELD_FROM ||
            FT_ATOMIC_LOAD_INT8_RELAXED(gen->gi_frame_state) == FRAME_SUSPENDED_YIELD_FROM_LOCKED);
-    _PyInterpreterFrame *frame = &gen->gi_iframe;
+    _PyInterpreterFrame *frame = _PyGen_Frame(gen);
     int home = _PyIR_DelegatedReceiverHome(frame);
     if (home < 0) {
         PyErr_SetString(PyExc_SystemError, "invalid delegated generator suspension");
@@ -288,9 +298,12 @@ static _PyStatusValue
 (gen_send_value_ex)(PyGenObject *gen, PyValueBorrow arg, int exc)
 {
     assert(FT_ATOMIC_LOAD_INT8_RELAXED(gen->gi_frame_state) == FRAME_EXECUTING);
+    /* Its caller acquired CREATED/SUSPENDED, never an executing active view.
+     * This evaluator may retain raw frame and exception aliases across C. */
+    assert(gen->gi_active_frame == NULL);
 
     PyThreadState *tstate = _PyThreadState_GET();
-    _PyInterpreterFrame *frame = &gen->gi_iframe;
+    _PyInterpreterFrame *frame = _PyGen_Frame(gen);
 
     /* arg goes to the slot of the yield that suspended the frame, or of
        the value that RETURN_GENERATOR returned */
@@ -299,8 +312,9 @@ static _PyStatusValue
                                                 : PyValue_DUP(arg));
 
     _PyErr_StackItem *prev_exc_info = tstate->exc_info;
-    gen->gi_exc_state.previous_item = prev_exc_info;
-    tstate->exc_info = &gen->gi_exc_state;
+    _PyErr_StackItem *exc_state = _PyGen_ExceptionState(gen);
+    exc_state->previous_item = prev_exc_info;
+    tstate->exc_info = exc_state;
     /* The entry frame carries its actual interpreter-exit continuation. */
 
     if (exc) {
@@ -312,7 +326,7 @@ static _PyStatusValue
     PyValue result = _PyEval_EvalFrameValue(tstate, frame, exc);
     assert(tstate->exc_info == prev_exc_info);
 #ifndef Py_GIL_DISABLED
-    assert(gen->gi_exc_state.previous_item == NULL);
+    assert(_PyGen_ExceptionState(gen)->previous_item == NULL);
     assert(frame->previous == NULL);
     assert(gen->gi_frame_state != FRAME_EXECUTING);
 #endif
@@ -332,7 +346,7 @@ static _PyStatusValue
     }
 
     assert(return_kind == GENERATOR_RETURN);
-    assert(gen->gi_exc_state.exc_value == NULL);
+    assert(_PyGen_ExceptionState(gen)->exc_value == NULL);
     assert(FT_ATOMIC_LOAD_INT8_RELAXED(gen->gi_frame_state) == FRAME_CLEARED);
 
     if (PyValue_IsNull(result)) {
@@ -542,7 +556,7 @@ gen_close(PyObject *self, PyObject *args)
     } while (!_Py_GEN_TRY_SET_FRAME_STATE(gen, frame_state, FRAME_EXECUTING));
 
     int err = 0;
-    _PyInterpreterFrame *frame = &gen->gi_iframe;
+    _PyInterpreterFrame *frame = _PyGen_Frame(gen);
     if (frame_state == FRAME_SUSPENDED_YIELD_FROM) {
         PyObject *yf = gen_yieldfrom_ref(gen, frame_state);
         if (yf == NULL) {
@@ -703,7 +717,7 @@ _gen_throw(PyGenObject *gen, int close_on_genexit,
     } while (!_Py_GEN_TRY_SET_FRAME_STATE(gen, frame_state, FRAME_EXECUTING));
 
     if (frame_state == FRAME_SUSPENDED_YIELD_FROM) {
-        _PyInterpreterFrame *frame = &gen->gi_iframe;
+        _PyInterpreterFrame *frame = _PyGen_Frame(gen);
         PyObject *yf = gen_yieldfrom_ref(gen, frame_state);
         if (yf == NULL) {
             FT_ATOMIC_STORE_INT8_RELEASE(gen->gi_frame_state, frame_state);
@@ -1036,7 +1050,7 @@ _gen_getframe(PyGenObject *gen, const char *const name)
         frame = Py_None;
     }
     else {
-        frame = _Py_XNewRef((PyObject *)_PyFrame_GetFrameObject(&gen->gi_iframe));
+        frame = _Py_XNewRef((PyObject *)_PyFrame_GetFrameObject(_PyGen_Frame(gen)));
     }
     Py_END_CRITICAL_SECTION();
     return frame;
@@ -1174,8 +1188,8 @@ PyTypeObject PyGen_Type = {
     },
 };
 
-static PyObject *
-make_gen(PyTypeObject *type, PyFunctionObject *func, PyCodeObject *code)
+static PyGenObject *
+alloc_gen(PyTypeObject *type, PyCodeObject *code)
 {
     int slots = _PyFrame_NumSlotsForCodeObject(code);
     PyGenObject *gen = PyObject_GC_NewVar(PyGenObject, type, slots);
@@ -1183,10 +1197,21 @@ make_gen(PyTypeObject *type, PyFunctionObject *func, PyCodeObject *code)
         return NULL;
     }
     gen->gi_frame_state = FRAME_CLEARED;
+    gen->gi_active_frame = NULL;
     gen->gi_weakreflist = NULL;
     gen->gi_exc_state.exc_value = NULL;
     gen->gi_exc_state.previous_item = NULL;
     gen->gi_iframe.f_executable = NULL;
+    return gen;
+}
+
+static PyObject *
+make_gen(PyTypeObject *type, PyFunctionObject *func, PyCodeObject *code)
+{
+    PyGenObject *gen = alloc_gen(type, code);
+    if (gen == NULL) {
+        return NULL;
+    }
     PyObject *name = FT_ATOMIC_LOAD_PTR_ACQUIRE(func->func_name);
     assert(name != NULL);
     gen->gi_name = Py_NewRef(name);
@@ -1195,6 +1220,34 @@ make_gen(PyTypeObject *type, PyFunctionObject *func, PyCodeObject *code)
     gen->gi_qualname = Py_NewRef(qualname);
     _PyObject_GC_TRACK(gen);
     return (PyObject *)gen;
+}
+
+int
+_PyAwait_EnsureIdentity(_PyInterpreterFrame *frame)
+{
+    assert(frame->owner == FRAME_OWNED_BY_AWAIT);
+    _PyAwaitRecord *record = _PyFrame_AwaitRecord(frame);
+    if (record->identity != NULL) {
+        return 0;
+    }
+    assert(record->name != NULL && record->qualname != NULL);
+    assert(record->state == FRAME_EXECUTING);
+    PyGenObject *gen = alloc_gen(&PyCoro_Type, _PyFrame_GetCode(frame));
+    if (gen == NULL) {
+        return -1;
+    }
+    /* Allocation schedules GC but cannot run Python. Commit the actual
+     * creation-time metadata owners before publishing this borrowed view. */
+    gen->gi_name = record->name;
+    record->name = NULL;
+    gen->gi_qualname = record->qualname;
+    record->qualname = NULL;
+    gen->gi_origin_or_finalizer = NULL;
+    gen->gi_active_frame = frame;
+    gen->gi_frame_state = FRAME_EXECUTING;
+    record->identity = (PyCoroObject *)gen;
+    _PyObject_GC_TRACK(gen);
+    return 0;
 }
 
 PyObject *
@@ -1271,6 +1324,7 @@ gen_new_with_qualname(PyTypeObject *type, PyFrameObject *f,
     /* Copy the frame */
     assert(f->f_frame->frame_obj == NULL);
     assert(f->f_frame->owner == FRAME_OWNED_BY_FRAME_OBJECT);
+    gen->gi_active_frame = NULL;
     _PyInterpreterFrame *frame = &gen->gi_iframe;
     Py_BEGIN_CRITICAL_SECTION(f);
     /* Like RETURN_GENERATOR, discard the first None input instead of using

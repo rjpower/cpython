@@ -13,13 +13,43 @@ extern "C" {
 
 #include <stddef.h>               // offsetof()
 
+/* A view pointer is borrowed. Readers spanning a callout must retain the
+ * object and reload it; only its owning evaluator controls active retirement. */
+static inline _PyInterpreterFrame *
+_PyGen_Frame(PyGenObject *gen)
+{
+    return gen->gi_active_frame != NULL ? gen->gi_active_frame : &gen->gi_iframe;
+}
+
+static inline _PyErr_StackItem *
+_PyGen_ExceptionState(PyGenObject *gen)
+{
+    if (gen->gi_active_frame != NULL) {
+        return &_PyFrame_AwaitRecord(gen->gi_active_frame)->exc_state;
+    }
+    return &gen->gi_exc_state;
+}
 
 static inline
 PyGenObject *_PyGen_GetGeneratorFromFrame(_PyInterpreterFrame *frame)
 {
+    if (frame->owner == FRAME_OWNED_BY_AWAIT) {
+        PyCoroObject *identity = _PyFrame_AwaitRecord(frame)->identity;
+        assert(identity != NULL && identity->cr_active_frame == frame);
+        return (PyGenObject *)identity;
+    }
     assert(frame->owner == FRAME_OWNED_BY_GENERATOR);
     size_t offset_in_gen = offsetof(PyGenObject, gi_iframe);
     return (PyGenObject *)(((char *)frame) - offset_in_gen);
+}
+
+static inline _PyErr_StackItem *
+_PyFrame_GeneratorExceptionState(_PyInterpreterFrame *frame)
+{
+    if (frame->owner == FRAME_OWNED_BY_AWAIT) {
+        return &_PyFrame_AwaitRecord(frame)->exc_state;
+    }
+    return _PyGen_ExceptionState(_PyGen_GetGeneratorFromFrame(frame));
 }
 
 // The generator finalizer is a no-op once its frame is cleared.

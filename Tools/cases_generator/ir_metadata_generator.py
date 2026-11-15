@@ -45,6 +45,9 @@ from ir_generator import (
     STACK_ONLY,
     num_handlers,
     uses_feedback,
+    await_protocol_handlers,
+    private_await_entry_source,
+    execution_variants,
 )
 from typing import TextIO
 
@@ -97,7 +100,7 @@ def handler_facts(analysis: Analysis, formats: dict[str, IRFormat]
             parts.append("_PyIR_H_DISPATCH")
             if inst is not None and not inst.properties.no_save_ip:
                 parts.append("_PyIR_H_SAVES_IP")
-        if inst is not None and inst.family:
+        if inst is not None and inst.family or name in EXECUTION_VARIANTS:
             parts.append("_PyIR_H_SPECIALIZED")
         if name.startswith("INSTRUMENTED_"):
             parts.append("_PyIR_H_INSTRUMENTED")
@@ -110,8 +113,10 @@ def handler_facts(analysis: Analysis, formats: dict[str, IRFormat]
         if name in analysis.pseudos:
             parts.append("_PyIR_H_PSEUDO")
         if name in dispatch and (inst is None or not inst.family) \
-                and not name.startswith("INSTRUMENTED_"):
+                and not name.startswith("INSTRUMENTED_") and name not in EXECUTION_VARIANTS:
             parts.append("_PyIR_H_PRISTINE")
+        if name in dispatch and (inst is None or not inst.family) \
+                and not name.startswith("INSTRUMENTED_"):
             fmt = formats[name]
             if (fmt.fb != "_PyIR_LOC_NONE" and inst is not None
                     and uses_feedback(inst)
@@ -185,6 +190,47 @@ def format_initializer(fmt: IRFormat, shadow: str,
         f".shadow = {shadow}, "
         f".twin = {contract.twin or 0}, .events = {events_init} }}"
     )
+
+
+def emit_await_selectors(analysis: Analysis, formats: dict[str, IRFormat],
+                         out: CWriter) -> None:
+    insts = handler_instructions(analysis)
+    variants = execution_variants(analysis)
+    await_active = [name for name, variant in variants.items()
+                    if variant.body_source is not None and
+                    private_await_entry_source(insts[name], formats[name]) is not None]
+    if len(await_active) > 1:
+        raise ValueError("private await has more than one entry recipe")
+    active = await_active[0] if await_active else None
+    pending = "CALL_AWAIT_PENDING" if active and "CALL_AWAIT_PENDING" in variants else None
+    out.emit("static inline int _PyIR_AwaitPendingHandler(void) {\n")
+    out.emit(f"return {pending or 0};\n")
+    out.emit("}\n")
+    out.emit("static inline int _PyIR_AwaitPrefixWidth(int handler) {\n")
+    if pending:
+        out.emit(f"return handler == {pending} || handler == {active} ? 4 : 0;\n")
+    else:
+        out.emit("(void)handler; return 0;\n")
+    out.emit("}\n")
+    out.emit("static inline int _PyIR_AwaitOrdinary(int handler) {\n")
+    out.emit("switch (handler) {\n")
+    for name in (pending, active):
+        if name:
+            out.emit(f"case {name}: return {variants[name].base};\n")
+    out.emit("default: return handler;\n")
+    out.emit("}\n")
+    out.emit("}\n")
+    out.emit("static inline int _PyIR_AwaitSelect(int previous, int handler) {\n")
+    if pending:
+        out.emit("if (_PyIR_AwaitPrefixWidth(previous)) {\n")
+        out.emit(f"if (handler == {active}) return handler;\n")
+        out.emit(f"if (handler == {variants[pending].base}) return {pending};\n")
+        out.emit("}\n")
+    else:
+        out.emit("(void)previous;\n")
+    out.emit("return _PyIR_AwaitOrdinary(handler);\n")
+    out.emit("}\n\n")
+
 
 
 def generate_ir_metadata(
@@ -296,6 +342,23 @@ def generate_ir_metadata(
                     out.emit(f"[{base}] = {name},\n")
             out.emit("},\n")
         out.emit("};\n#endif\n\n")
+
+        await_suspends = await_protocol_handlers(analysis, formats)
+        out.emit("/* Private activation eligibility, not a home/readability fact. */\n")
+        out.emit("static inline int _PyIR_AwaitProtocolAvailable(void) {\n")
+        out.emit(f"return {int(bool(await_suspends))};\n")
+        out.emit("}\n")
+        out.emit("static inline int _PyIR_AwaitSuspensionHandler(int handler) {\n")
+        out.emit("switch (handler) {\n")
+        for name in await_suspends:
+            out.emit(f"case {name}:\n")
+        if await_suspends:
+            out.emit("return 1;\n")
+        out.emit("default: return 0;\n")
+        out.emit("}\n")
+        out.emit("}\n\n")
+
+        emit_await_selectors(analysis, formats, out)
 
         layouts = sorted({(fmt.group, fmt.fb_layout) for fmt in formats.values()
                           if fmt.fb_layout is not None})

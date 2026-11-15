@@ -170,10 +170,23 @@ class ExecutionVariant:
     local_fields: tuple[str, ...] = ()
     temp_fields: tuple[str, ...] = ()
     shape_cases: bool = False
+    # The ordinary format/roles still come from base. A body source names an
+    # actual parsed instruction; its provider/transport recipe is checked
+    # separately and grants no ownership merely through this declaration.
+    body_source: str | None = None
+    family_required: bool = True
+    learned_only: bool = False
+    target_alias: bool = False
 
 
 # Execution-only refinements: canonical words keep their ordinary handlers.
 EXECUTION_VARIANTS = {
+    "CALL_AWAIT_PENDING": ExecutionVariant(
+        "CALL_NO_SELF", family_required=False, learned_only=True,
+        target_alias=True),
+    "CALL_AWAIT_EXACT_ARGS": ExecutionVariant(
+        "CALL_NO_SELF_PY_EXACT_ARGS", body_source="CALL_AWAIT_EXACT_ARGS",
+        learned_only=True),
     "LOAD_ATTR_SHAPE_LOCAL_TEMP": ExecutionVariant(
         "LOAD_ATTR_SHAPE", local_fields=("B",), temp_fields=("A",)),
     "LOAD_ATTR_SHAPE_POLY": ExecutionVariant("LOAD_ATTR_SHAPE", shape_cases=True),
@@ -201,6 +214,9 @@ CALL_ROLE_FAMILIES = {
 
 
 def call_role_variant(name: str) -> tuple[str, str, int] | None:
+    variant = EXECUTION_VARIANTS.get(name)
+    if variant is not None:
+        return call_role_variant(variant.base)
     for head, role in CALL_ROLE_FAMILIES.items():
         if name == head:
             return role.base, head, role.holes
@@ -232,9 +248,19 @@ def call_role_variants(analysis: Analysis) -> dict[str, tuple[str, str, int]]:
 
 def execution_variants(analysis: Analysis) -> dict[str, ExecutionVariant]:
     # Synthetic inputs may reuse a specialization name without its family.
-    return {name: variant for name, variant in EXECUTION_VARIANTS.items()
-            if variant.base in analysis.instructions
-            and analysis.instructions[variant.base].family is not None}
+    roles = call_role_variants(analysis)
+    result = {}
+    for name, variant in EXECUTION_VARIANTS.items():
+        if variant.target_alias and variant.body_source is not None:
+            raise ValueError(f"{name}: a native alias cannot replace its parsed body")
+        source = roles.get(variant.base, (variant.base, "", 0))[0]
+        base = analysis.instructions.get(source)
+        if (base is None or variant.family_required and base.family is None or
+                variant.body_source is not None and
+                variant.body_source not in all_instructions(analysis)):
+            continue
+        result[name] = variant
+    return result
 
 
 def canonical_handler(name: str) -> str:
@@ -1169,6 +1195,10 @@ def group_name(inst: Instruction, analysis: Analysis) -> str:
     "The instruction whose format inst shares"
     if inst.family is not None:
         return inst.family.name
+    if inst.name in EXECUTION_VARIANTS:
+        base = canonical_handler(inst.name)
+        if base in analysis.instructions:
+            return group_name(analysis.instructions[base], analysis)
     for prefix in SHARED_FORMAT_PREFIXES:
         base = inst.name.removeprefix(prefix)
         if base != inst.name and base in all_instructions(analysis):
@@ -1209,11 +1239,13 @@ def handler_instructions(analysis: Analysis) -> dict[str, Instruction]:
               if name in insts}
     for name in binary_op_handlers(analysis):
         result[name] = insts[BINARY_OP_FAMILY]
-    for name, variant in execution_variants(analysis).items():
-        if variant.base in result:
-            result[name] = result[variant.base]
     for name, (base, _, _) in call_role_variants(analysis).items():
         result[name] = result[base]
+    for name, variant in execution_variants(analysis).items():
+        if variant.body_source is not None:
+            result[name] = insts[variant.body_source]
+        elif variant.base in result:
+            result[name] = result[variant.base]
     return result
 
 
@@ -2359,6 +2391,8 @@ def compute_formats(analysis: Analysis) -> dict[str, IRFormat]:
             inputs=[], n_inputs=0, dst_offset=None, borrow_mask=0,
             imm=LOC_NONE, fb=LOC_NONE, jumps=False,
             transparent=True, runs_code=runs_code(insts[name]))
+    for name, (base, _, _) in call_role_variants(analysis).items():
+        formats[name] = formats[base]
     for name, variant in execution_variants(analysis).items():
         if variant.base not in formats:
             continue
@@ -2371,8 +2405,6 @@ def compute_formats(analysis: Analysis) -> dict[str, IRFormat]:
                 or set(variant.local_fields) & set(variant.temp_fields)):
             raise ValueError(f"invalid operand modes for {name}")
         formats[name] = fmt
-    for name, (base, _, _) in call_role_variants(analysis).items():
-        formats[name] = formats[base]
     return formats
 
 
@@ -3432,6 +3464,7 @@ class IREmitter(Emitter):
         self._replacers["IR_MONITOR_CALL"] = self.prepare_call
         self._replacers["IR_INVOKE_CALL"] = self.invoke_call
         self._replacers["IR_INVOKE_GUARDED_PYTHON_CALL"] = self.invoke_call
+        self._replacers["IR_ENTER_PRIVATE_AWAIT"] = self.enter_private_await
         self._replacers["IR_BEGIN_CALL_EFFECTS"] = self.call_effects
         self._replacers["IR_REFRESH_CALL"] = self.refresh_call
         self._replacers["TAKE"] = self.take_view
@@ -3480,6 +3513,8 @@ class IREmitter(Emitter):
         self.ownership_events: list[OwnershipEvent] = []
         self.disjoint_child_publication: Uop | None = None
         self.disjoint_child_drained = False
+        self.await_entry_parts: tuple[Uop, Uop] | None = None
+        self.await_entry_reached = False
 
     def ownership_event(self, kind, *, flags=0, dst=0, src=0, extent=0):
         self.ownership_events.append(OwnershipEvent(
@@ -3496,6 +3531,16 @@ class IREmitter(Emitter):
             if any(stack.owner.get(p) == "in" for p in stack.layout.in_fields):
                 raise analysis_error("disjoint child publication retains an input home", tkn)
             self.disjoint_child_drained = True
+        if self.await_entry_parts is not None and uop is self.await_entry_parts[1]:
+            stack = storage.stack
+            if (not self.await_entry_reached or not isinstance(stack, IRStack)
+                    or not stack.window_taken or not self.call_normal_drained
+                    or any(stack.owner.get(p) == "in" for p in stack.layout.in_fields)):
+                raise analysis_error("private child publication retains an input home", tkn)
+            # SAVE_STACK invalidates ordinary phase facts. This actual reached
+            # initializer has already installed the private SEND continuation;
+            # restore only that control receipt after its noncalling flush.
+            self.emit("frame->phase_state = _PyIR_PHASE_AWAIT_WAIT;\n")
         return result
 
     def emit_save(self, storage: Storage) -> None:
@@ -3607,10 +3652,33 @@ class IREmitter(Emitter):
         self.abrupt_prefix = True
         self.emit("slots = _PyFrame_Slots(frame);\n")
         self.emit("next_instr = frame->return_pc;\n")
+        self.emit("int ir_await_send_child = frame->owner == FRAME_OWNED_BY_AWAIT &&\n")
+        self.emit("    frame->phase_state == _PyIR_PHASE_AWAIT_SEND_CHILD;\n")
         self.emit(f"if (_PyFrame_SetReturnValue(frame, {value})) {{ next_instr = frame->return_pc; }}\n")
+        self.await_send_handoff("ir_await_send_child")
         self.emit("LLTRACE_RESUME_FRAME();\n")
         self.emit("DISPATCH();\n")
         return False
+
+    def await_send_handoff(self, condition="frame->owner == FRAME_OWNED_BY_AWAIT",
+                           *, current_send=False):
+        """The actual yielded SEND owner is already in its home.
+
+        No source variable, window pointer or old dispatch alias may be used
+        after this terminal handoff. Failure moves no storage and belongs to
+        the current SEND, including a real child's already-committed yield.
+        """
+        self.emit(f"if ({condition}) {{\n")
+        if current_send:
+            self.emit("frame->instr_ptr = this_instr;\n")
+        self.emit("_PyInterpreterFrame *ir_await_heap = _PyAwait_PrepareSuspend(tstate, frame);\n")
+        self.emit("if (ir_await_heap == NULL) {\n")
+        self.emit("PROCESS_ERROR_AT(RAISE, 0, frame->instr_ptr);\n")
+        self.emit("}\n")
+        self.emit("frame = ir_await_heap;\n")
+        self.emit("slots = _PyFrame_Slots(frame);\n")
+        self.emit("next_instr = frame->instr_ptr + 1;\n")
+        self.emit("}\n")
 
     def binary_reader(self, tkn, tkn_iter, uop, storage, inst):
         assert inst is not None
@@ -4261,6 +4329,30 @@ class IREmitter(Emitter):
         self.emit("slots = _PyFrame_Slots(frame);\n")
         self.emit("DISPATCH();\n")
         self.emit("}\n")
+
+    def enter_private_await(self, tkn, tkn_iter, uop, storage, inst):
+        self.macro_args(tkn, tkn_iter, 0)
+        if (self.await_entry_parts is None or uop is not self.await_entry_parts[0]
+                or self.await_entry_reached or not self.call_kind):
+            raise analysis_error("private await needs its checked CALL/PUSH source", tkn)
+        self.out.start_line()
+        self.emit("_PyCallResult ir_await_entry = call_enter_private_await(\n")
+        self.emit("    tstate, frame, call_base, oparg, fb);\n")
+        self.emit("if (ir_await_entry.status > 0) {\n")
+        self.emit_jump_to_predicted(inst)
+        self.emit("}\n")
+        self.emit("if (ir_await_entry.status < 0) {\n")
+        # Allocation failure has not consumed an input or changed the CALL PC.
+        # No flush may publish the still-undefined child on this edge.
+        self.emit("PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);\n")
+        self.emit("}\n")
+        output = storage.outputs[0]
+        self.emit(f"{output.name} = PyValue_Wrap(ir_await_entry.child);\n")
+        output.in_local = True
+        output.memory_offset = None
+        output.ir_inplace = None
+        self.await_entry_reached = True
+        return True
 
     def invoke_call(self, tkn, tkn_iter, uop, storage, inst):
         self.macro_args(tkn, tkn_iter, 0)
@@ -5499,6 +5591,10 @@ class IREmitter(Emitter):
         if inst.family is not None:
             super().emit_jump_to_predicted(inst)
             return
+        if self.await_entry_parts is not None:
+            self.emit("UPDATE_MISS_STATS(CALL);\n")
+            self.emit("JUMP_TO_PREDICTED(CALL_NO_SELF);\n")
+            return
         raise analysis_error(f"{inst.name} deoptimises but has no family",
                              inst.where)
 
@@ -5643,6 +5739,7 @@ class IREmitter(Emitter):
         base = FIELD_VARS[fmt.field_of(ROLE_BASE)]
         dst = FIELD_VARS[fmt.field_of(ROLE_DST)]
         self.emit("{\n")
+        self.emit(f"assert({gen}->gi_active_frame == NULL);\n")
         self.emit(f"_PyInterpreterFrame *ir_resumed_frame = &{gen}->gi_iframe;\n")
         self.emit("PyValue ir_resume_input = PyValue_None;\n")
         self.emit(f"if ({kind} == _PY_IR_SEND) {{\n")
@@ -5651,6 +5748,10 @@ class IREmitter(Emitter):
         self.emit("}\n")
         self.emit(f"frame->return_slot = (uint16_t)({kind} == _PY_IR_SEND ? {base} + 2 : {dst});\n")
         self.emit("frame->return_pc = next_instr;\n")
+        if kind == "_PY_IR_SEND" and self.send_source_parts is not None:
+            self.emit("if (frame->owner == FRAME_OWNED_BY_AWAIT) {\n")
+            self.emit("frame->phase_state = _PyIR_PHASE_AWAIT_SEND_CHILD;\n")
+            self.emit("}\n")
         self.emit("ir_resumed_frame->previous = frame;\n")
         self.emit(f"{gen}->gi_exc_state.previous_item = tstate->exc_info;\n")
         self.emit(f"tstate->exc_info = &{gen}->gi_exc_state;\n")
@@ -6276,6 +6377,90 @@ def normal_observer_frame_footprint(part: Uop) -> bool:
                for at, token in enumerate(tokens))
 
 
+FRAME_PUSH_SOURCE = """{
+        assert(!IS_PEP523_HOOKED(tstate));
+        _PyInterpreterFrame *temp = PyValue_Unwrap(new_frame);
+        DEAD(new_frame);
+        SAVE_STACK();
+        assert(temp->previous == frame || temp->previous->previous == frame);
+        CALL_STAT_INC(inlined_py_calls);
+        frame = tstate->current_frame = temp;
+        tstate->py_recursion_remaining--;
+        RELOAD_STACK();
+        LOAD_IP(0);
+        IR_SKIP_RESUME();
+        DTRACE_FUNCTION_ENTRY();
+        LLTRACE_RESUME_FRAME();
+    }"""
+
+
+def private_await_entry_source(inst: Instruction, fmt: IRFormat
+                               ) -> tuple[Uop, Uop] | None:
+    """The actual guard, fallible reserve/commit and shared push recipe.
+
+    This binds control transport only. The private provider stays opaque to
+    ordinary normal/error replay and supplies no value or home certificate.
+    """
+    parts = [part for part in inst.parts if isinstance(part, Uop)]
+    markers = [token for part in parts for token in part.body.tokens()
+               if token.text == "IR_ENTER_PRIVATE_AWAIT"]
+    if not markers:
+        return None
+    guards = (
+        "{ DEOPT_IF(IS_PEP523_HOOKED(tstate)); }",
+        """{ PyObject *callable_o = PyValue_AsKnownObjectBorrow(callable);
+            EXIT_IF(!PyFunction_Check(callable_o));
+            PyFunctionObject *func = (PyFunctionObject *)callable_o;
+            EXIT_IF(func->func_version != func_version); }""",
+        """{ PyObject *callable_o = PyValue_AsKnownObjectBorrow(callable);
+            assert(PyFunction_Check(callable_o));
+            PyFunctionObject *func = (PyFunctionObject *)callable_o;
+            PyCodeObject *code = (PyCodeObject *)func->func_code;
+            EXIT_IF(code->co_argcount != oparg +
+                    ((call_state & CALL_SELF_PRESENT) != 0)); }""",
+        "{ DEOPT_IF(tstate->py_recursion_remaining <= 1); }",
+    )
+    def shape(items):
+        return [(item.name, item.peek, item.size) for item in items]
+    guard_io = [([], []),
+        ([("callable", True, ""), ("unused", True, ""), ("unused", True, "oparg")],
+         [("callable", True, ""), ("unused", True, ""), ("unused", True, "oparg")]),
+        ([("callable", True, ""), ("self_or_null", True, ""), ("unused", True, "oparg")],
+         [("callable", True, ""), ("self_or_null", True, ""), ("unused", True, "oparg")]),
+        ([], [])]
+    if (len(markers) != 1 or len(parts) != 6
+            or len(inst.parts) != 7 or not isinstance(inst.parts[0], Skip)
+            or inst.parts[0].size != 1
+            or any(not isinstance(part, Uop) for part in inst.parts[1:])
+            or [(shape(part.stack.inputs), shape(part.stack.outputs))
+                for part in parts[:4]] != guard_io
+            or [[(cache.name, cache.size) for cache in part.caches]
+                for part in parts] != [[], [("func_version", 2)], [], [], [], []]
+            or any(item.name == "ir_await_entry" for part in parts
+                   for item in (*part.stack.inputs, *part.stack.outputs, *part.caches))
+            or not fmt.window or fmt.group != "CALL" or not fmt.store_dst
+            or fmt.field_of(ROLE_BASE) != "B" or fmt.field_of(ROLE_DST) != "A"
+            or not inst.properties.oparg
+            or any(not part.is_guard() or part.properties.escapes
+                   or part.properties.eval_breaker or part.properties.switches_frame
+                   or statement_shape(part.body) != statement_shape(
+                       Parser(body, "<private call guard>").block())
+                   for part, body in zip(parts[:4], guards))
+            or shape(parts[4].stack.inputs) != [
+                ("callable", False, ""), ("self_or_null", False, ""),
+                ("args", False, "oparg")]
+            or shape(parts[4].stack.outputs) != [("new_frame", False, "")]
+            or statement_shape(parts[4].body) != statement_shape(Parser(
+                "{ IR_ENTER_PRIVATE_AWAIT(); INPUTS_DEAD(); IR_WINDOW_TAKEN(); }",
+                "<private call initialization>").block())
+            or shape(parts[5].stack.inputs) != [("new_frame", False, "")]
+            or parts[5].stack.outputs
+            or statement_shape(parts[5].body) != statement_shape(Parser(
+                FRAME_PUSH_SOURCE, "<private call push>").block())):
+        raise analysis_error("private await requires the checked CALL/PUSH recipe", inst.where)
+    return parts[4], parts[5]
+
+
 def disjoint_child_transport(inst: Instruction, fmt: IRFormat) -> Uop | None:
     """A scalar input moved to an independently reserved returning child."""
     parts = [part for part in inst.parts if isinstance(part, Uop)]
@@ -6294,25 +6479,10 @@ def disjoint_child_transport(inst: Instruction, fmt: IRFormat) -> Uop | None:
         frame->return_slot = (uint16_t)IR_DST_SLOT;
         frame->return_pc = next_instr;
     }"""
-    publication = """{
-        assert(!IS_PEP523_HOOKED(tstate));
-        _PyInterpreterFrame *temp = PyValue_Unwrap(new_frame);
-        DEAD(new_frame);
-        SAVE_STACK();
-        assert(temp->previous == frame || temp->previous->previous == frame);
-        CALL_STAT_INC(inlined_py_calls);
-        frame = tstate->current_frame = temp;
-        tstate->py_recursion_remaining--;
-        RELOAD_STACK();
-        LOAD_IP(0);
-        IR_SKIP_RESUME();
-        DTRACE_FUNCTION_ENTRY();
-        LLTRACE_RESUME_FRAME();
-    }"""
     if (statement_shape(recipient.body) != statement_shape(
             Parser(saved_recipient, "<child recipient>").block())
             or statement_shape(publish.body) != statement_shape(
-                Parser(publication, "<child publication>").block())
+                Parser(FRAME_PUSH_SOURCE, "<child publication>").block())
             or recipient.stack.inputs or recipient.stack.outputs
             or [(i.name, i.peek, i.size) for i in publish.stack.inputs] != [("new_frame", False, "")]
             or publish.stack.outputs):
@@ -6516,6 +6686,14 @@ def generate_handler(name: str, inst: Instruction, fmt: IRFormat,
     name with both roles is refused: the DSL gives the owner another name,
     as `taken = TAKE(value)` does."""
     emitter.execution_variant = EXECUTION_VARIANTS.get(name)
+    private_entry = private_await_entry_source(inst, fmt)
+    if private_entry is not None:
+        variant = emitter.execution_variant
+        role = call_role_variant(name)
+        if (variant is None or not variant.learned_only or variant.target_alias
+                or variant.body_source != inst.name or role is None
+                or role[2] != 1 << 1):
+            raise analysis_error("private await requires a learned no-self CALL role", inst.where)
     parts = [part for part in inst.parts if isinstance(part, Uop)]
     if any(token.text in ELEMENT_INTRINSICS
            for part in parts for token in part.body.tokens()):
@@ -7005,7 +7183,7 @@ def canonical_frame_transfer_input(inst: Instruction) -> bool:
         DTRACE_FUNCTION_RETURN();
         _Py_LeaveRecursiveCallPy(tstate);
         _PyInterpreterFrame *dying = frame;
-        int generator_return = dying->owner == FRAME_OWNED_BY_GENERATOR;
+        int generator_return = _PyFrame_IsGeneratorReturn(dying);
         frame = tstate->current_frame = dying->previous;
         temp = _PyEval_FrameClearAndPopWithResult(tstate, dying, temp);
         RELOAD_STACK();
@@ -7029,6 +7207,69 @@ def canonical_frame_transfer_input(inst: Instruction) -> bool:
         taken = held;
     }"""
     return prefix == [t.text for t in tokenize(expected_event)]
+
+
+def yield_to_caller_source(inst: Instruction) -> bool:
+    """Resolve the actual terminal yield transfer, including its observer.
+
+    This grants a SEND-kind continuation hook, not a canonical publication or
+    an error map. The ordinary canonical query remains independently strict.
+    """
+    if any(not isinstance(part, Uop) for part in inst.parts):
+        return False
+    parts = list(inst.parts)
+    if len(parts) == 3:
+        observer, *parts = parts
+        expected = """{
+            int err = _Py_call_instrumentation_arg(
+                tstate, PY_MONITORING_EVENT_PY_YIELD,
+                frame, this_instr, val);
+            if (err) {
+                RELOAD_STACK();
+                ERROR_NO_POP();
+            }
+            if (frame->instr_ptr != this_instr) {
+                RELOAD_STACK();
+                next_instr = frame->instr_ptr;
+                DISPATCH();
+            }
+        }"""
+        if (tuple(item.name for item in observer.stack.inputs) != ("val",) or
+                tuple(item.name for item in observer.stack.outputs) != ("val",) or
+                statement_shape(observer.body) != statement_shape(
+                    Parser(expected, "<yield continuation observer>").block())):
+            return False
+    candidate = replace(inst, parts=parts)
+    return (len(external_io(candidate)[1]) == 1 and
+            canonical_frame_transfer_input(candidate))
+
+
+def await_protocol_handlers(analysis: Analysis,
+                            formats: dict[str, IRFormat]) -> tuple[str, ...]:
+    """Resolve the complete suspension bridge before admitting private frames.
+
+    A private callee can suspend only through the checked delegated transport.
+    Its real child may use an ordinary yield, so both yield forms and all SEND
+    siblings must retain the actual preparation hook. This is an optional
+    protocol: changed source declines private entry without changing ordinary
+    instruction admission or granting a value/home fact.
+    """
+    instructions = handler_instructions(analysis)
+    sends = [inst for name, inst in instructions.items()
+             if formats[name].group == "SEND"]
+    if not sends or any(send_source_contract(inst, formats[inst.name]) is None
+                        for inst in sends):
+        return ()
+    for name in ("YIELD_VALUE", "INSTRUMENTED_YIELD_VALUE"):
+        inst = instructions.get(name)
+        if inst is None or not yield_to_caller_source(inst):
+            return ()
+    delegated = ("YIELD_DELEGATED", "INSTRUMENTED_YIELD_DELEGATED")
+    for name in delegated:
+        inst = instructions.get(name)
+        if inst is None or metadata_only_passthroughs(inst) != frozenset({1}):
+            return ()
+    return delegated
 
 
 def current_operation_preserves_scratch(inst: Instruction, fmt: IRFormat, source) -> bool:
@@ -7080,6 +7321,8 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
     emitter.observer_terminals = set()
     emitter.observer_calls = set()
     emitter.disjoint_child_publication = disjoint_child_transport(inst, fmt)
+    emitter.await_entry_parts = private_await_entry_source(inst, fmt)
+    emitter.await_entry_reached = False
     emitter.disjoint_child_drained = False
     emitter.normal_result_offsets = set()
     emitter.normal_null_receipts = []
@@ -7168,6 +7411,8 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
         out.emit(f"PyValue *window = &IR_SLOT({base});\n")
         out.emit("(void)window;\n")
     call_family = inst.family.name if inst.family is not None else inst.name
+    if emitter.await_entry_parts is not None:
+        call_family = "CALL"
     if call_family == "INSTRUMENTED_CALL":
         call_family = "CALL"
     elif call_family == "INSTRUMENTED_CALL_KW":
@@ -7265,6 +7510,10 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
     out.start_line()
     if reachable:
         assert isinstance(stack, IRStack)
+        yielded_to_caller = yield_to_caller_source(inst)
+        if yielded_to_caller:
+            out.emit("int ir_await_send_child = frame->owner == FRAME_OWNED_BY_AWAIT &&\n")
+            out.emit("    frame->phase_state == _PyIR_PHASE_AWAIT_SEND_CHILD;\n")
         emitter.normal_result_offsets.add(emit_final_outputs(inst, fmt, mode, stack, out))
         emitter.normal_null_receipts.append(
             {edge: stack.null_stores.get(edge, False) for edge in stack.null_paths})
@@ -7303,6 +7552,10 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
                 not any(stack.read_fields.values())):
             emitter.error_checkpoint_sites[0] = ErrorCheckpoint(
                 0, 0, stack.home_node, tuple(stack.home_graph.nodes[:stack.home_node]))
+        if emitter.send_source_parts is not None:
+            emitter.await_send_handoff(current_send=True)
+        elif yielded_to_caller:
+            emitter.await_send_handoff("ir_await_send_child")
         out.emit("DISPATCH();\n")
         emitter.error_finalized = True
     normal_edges = ({1} if fmt.jump_always else {0, 1}
@@ -7332,7 +7585,7 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
             # an uncovered body cannot acquire a recipe from its name.
             emitter.ownership_events.append(OwnershipEvent(
                 "_PyIR_OWNER_LEAF", src=kind))
-        elif emitter.call_normal_drained:
+        elif emitter.call_normal_drained and emitter.await_entry_parts is None:
             emitter.ownership_events.append(OwnershipEvent("_PyIR_OWNER_CALL_DRAIN"))
         elif emitter.normal_inputs_cleared and emitter.unpack_local_drained:
             emitter.ownership_events.append(OwnershipEvent(
@@ -7365,6 +7618,9 @@ def generate_ir_cases(analysis: Analysis, formats: dict[str, IRFormat],
     emitter = IREmitter(out, analysis, formats)
     out.emit("\n")
     for name, inst in sorted(handler_instructions(analysis).items()):
+        variant = EXECUTION_VARIANTS.get(name)
+        if variant is not None and variant.target_alias:
+            continue
         emitter.handler_format = formats[name]
         emitter.allowed_error_checkpoints = frozenset(
             checkpoint.id for checkpoint in (checkpoints or {}).get(name, ()))
@@ -8702,7 +8958,8 @@ def handler_effects(name: str, inst: Instruction, fmt: IRFormat,
             ("_PyIR_BOXES", boxes),
             ("_PyIR_NATIVE_ONLY", native_entry_input_contract(inst)),
             ("_PyIR_LEARNED_ONLY", bool(EXECUTION_VARIANTS.get(name) and
-                                      EXECUTION_VARIANTS[name].shape_cases))):
+                                      (EXECUTION_VARIANTS[name].shape_cases or
+                                       EXECUTION_VARIANTS[name].learned_only)))):
         if present:
             effects.append(bit)
     return effects
@@ -9020,7 +9277,9 @@ def generate_ir_targets(filenames: list[str], analysis: Analysis,
         out.emit(f"{function_proto(name)};\n")
     out.emit("\n")
     for name in sorted(ids):
-        out.emit(f"{function_proto(name)};\n")
+        variant = EXECUTION_VARIANTS.get(name)
+        if variant is None or not variant.target_alias:
+            out.emit(f"{function_proto(name)};\n")
     out.emit("\n")
     out.emit(function_proto("UNKNOWN_OPCODE"))
     out.emit(" {\n")
@@ -9033,6 +9292,9 @@ def generate_ir_targets(filenames: list[str], analysis: Analysis,
     out.emit(f"static py_tail_call_funcptr instruction_funcptr_handler_table[{n}] = {{\n")
     for i in range(n):
         name = by_index.get(i, "UNKNOWN_OPCODE")
+        variant = EXECUTION_VARIANTS.get(name)
+        if variant is not None and variant.target_alias:
+            name = variant.base
         out.emit(f"[{i}] = _TAIL_CALL_{name},\n")
     out.emit("};\n")
 

@@ -1889,6 +1889,181 @@ call_transfer_exact_args(PyValue *base, PyValue *window, int nargs,
     }
 }
 
+static int
+private_await_context(PyThreadState *tstate, _PyInterpreterFrame *caller,
+                      PyFunctionObject *func)
+{
+#ifdef Py_GIL_DISABLED
+    return 0;
+#else
+    /* A public ordinary-function image may spell SEND, but it has no
+     * coroutine suspension owner. It does not gain private entry merely
+     * from the four-word value pattern. */
+    if ((caller->owner != FRAME_OWNED_BY_AWAIT &&
+         (caller->owner != FRAME_OWNED_BY_GENERATOR ||
+          !PyCoro_CheckExact(_PyGen_GetGeneratorFromFrame(caller)))) ||
+        _PyFrame_IsIncomplete(caller) || IS_PEP523_HOOKED(tstate) ||
+        tstate->c_tracefunc || tstate->c_profilefunc || tstate->tracing ||
+        tstate->coroutine_origin_tracking_depth ||
+        PyDTrace_FUNCTION_ENTRY_ENABLED() || PyDTrace_FUNCTION_RETURN_ENABLED() ||
+        PyDTrace_LINE_ENABLED())
+    {
+        return 0;
+    }
+#ifdef Py_DEBUG
+    char *lltrace = Py_GETENV("PYTHON_LLTRACE");
+    if (caller->lltrace || (lltrace && *lltrace >= '5') ||
+        ((PyDictObject *)func->func_globals)->ma_keys->dk_kind == DICT_KEYS_GENERAL ||
+        PyDict_ContainsValue(func->func_globals,
+            _PyValue_FromObjectKnown(&_Py_ID(__lltrace__))))
+    {
+        return 0;
+    }
+#endif
+    return 1;
+#endif
+}
+
+int
+_PyEval_CanDeferAwait(PyThreadState *tstate, _PyInterpreterFrame *caller,
+                     PyFunctionObject *func, int nargs, uint32_t *version)
+{
+    PyCodeObject *code = (PyCodeObject *)func->func_code;
+    int flags = code->co_flags;
+    if (!private_await_context(tstate, caller, func) ||
+        (flags & (CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR)) != CO_COROUTINE ||
+        !(flags & CO_OPTIMIZED) || (flags & (CO_VARARGS | CO_VARKEYWORDS)) ||
+        code->co_argcount != nargs || code->co_kwonlyargcount ||
+        code->co_ncellvars || code->co_nfreevars ||
+        (code->co_nconstslots && _PyCode_CONSTSLOTS(code)[0] < (uint32_t)nargs) ||
+        func->func_defaults != NULL || func->func_kwdefaults != NULL ||
+        func->vectorcall != _PyFunction_Vectorcall)
+    {
+        return 0;
+    }
+    uint32_t epoch = (uint32_t)(_Py_atomic_load_uintptr_relaxed(
+        &tstate->interp->ceval.instrumentation_version) & ~_PY_EVAL_EVENTS_MASK);
+    PyCodeObject *parent = _PyFrame_GetCode(caller);
+    if (parent->_co_instrumentation_version != epoch ||
+        (code->_co_instrumentation_version != 0 &&
+         code->_co_instrumentation_version != epoch))
+    {
+        return 0;
+    }
+    for (int i = 0; i < _PY_MONITORING_UNGROUPED_EVENTS; i++) {
+        if (tstate->interp->monitors.tools[i] ||
+            (code->_co_monitoring &&
+             (code->_co_monitoring->local_monitors.tools[i] ||
+              code->_co_monitoring->active_monitors.tools[i])) ||
+            (parent->_co_monitoring &&
+             (parent->_co_monitoring->local_monitors.tools[i] ||
+              parent->_co_monitoring->active_monitors.tools[i])))
+        {
+            return 0;
+        }
+    }
+    if (!_PyIR_CodeHasAwaitSuspensionCoverage(code)) {
+        return 0;
+    }
+    /* Enter the same first resumable instruction as ordinary send(None),
+     * without exposing an incomplete arena frame to a constructed prologue. */
+    if (code->_co_firsttraceable != 1 ||
+        IR_HANDLER(code->co_words[1]) != RESUME ||
+        _PyIR_BaseOpcode(IR_HANDLER(code->_co_exec->words[1])) != RESUME ||
+        _PyIR_FieldOparg(code->co_words[1]) != 0)
+    {
+        return 0;
+    }
+    const _PyIRFormat *created = _PyIR_FormatOf(RETURN_GENERATOR);
+    int recipient = (int)IR_A(code->_co_exec->words[0]);
+    int admitted = created->owner_events == 1 && created->roles[0] == _PyIR_ROLE_DST &&
+        _PyIR_OwnerPrograms[created->owner_program].kind == _PyIR_OWNER_CREATED_COPY &&
+        (recipient == IR_NO_DST ||
+         (recipient >= code->co_nlocalsplus &&
+          recipient < _PyFrame_NumSlotsForCodeObject(code)));
+    if (admitted) {
+        *version = epoch;
+    }
+    return admitted;
+}
+
+/* The checked no-self CALL prefix owns its original homes until reservation
+ * succeeds. Its cold certificate binds the following GET_AWAITABLE/None/SEND
+ * homes; the guarded function version binds the qualified coroutine code.
+ * Allocation, initialization and these owner moves cannot execute Python.
+ * Entry/recursion remains the shared _PUSH_FRAME recipe, not a second engine. */
+static Py_NO_INLINE _PyCallResult
+call_enter_private_await(PyThreadState *tstate, _PyInterpreterFrame *parent,
+                        int call_base, int nargs, const _PyFbCall *feedback)
+{
+    _PyInstr *call = parent->instr_ptr;
+    int receiver = (int)IR_A(*call);
+    _PyInstr *send = call + 3;
+    PyValue *window = parent->base + call_base;
+    PyFunctionObject *func = (PyFunctionObject *)PyValue_AsKnownObjectBorrow(
+        PyValue_Borrow(window[0]));
+    uint32_t epoch = (uint32_t)(_Py_atomic_load_uintptr_relaxed(
+        &tstate->interp->ceval.instrumentation_version) & ~_PY_EVAL_EVENTS_MASK);
+    if (feedback->binding.deferred_await.instrumentation_version != epoch ||
+        !private_await_context(tstate, parent, func))
+    {
+        return (_PyCallResult){1, NULL};
+    }
+    PyCodeObject *code = (PyCodeObject *)func->func_code;
+    int nslots = _PyFrame_NumSlotsForCodeObject(code);
+    _PyInterpreterFrame *child = _PyThreadState_PushAwaitFrame(tstate, nslots);
+    if (child == NULL) {
+        /* No owner or continuation changed; ordinary CALL error ingress
+         * still sees the complete original input window. */
+        return (_PyCallResult){-1, NULL};
+    }
+    PyValue *homes = child->base;
+#ifndef NDEBUG
+    for (int i = 0; i < nslots; i++) {
+        assert(PyValue_IsNull(homes[i]));
+    }
+#endif
+    PyValue function = window[0];
+    _PyFrame_Initialize(tstate, child, function, NULL, code, homes, parent);
+    call_transfer_exact_args(homes, window, nargs, CALL_SELF_ABSENT);
+    window[0] = PyValue_NULL;
+    /* Virtual input holes grant write-only vacancy, not a readable old word.
+     * The private waiting-parent view requires initialized NULL control. */
+    window[1] = PyValue_NULL;
+    parent->base[receiver] = PyValue_NULL;
+    parent->base[receiver + 1] = PyValue_NULL;
+    parent->base[receiver + 2] = PyValue_NULL;
+
+    _PyInterpreterFrame *boundary;
+    if (parent->owner == FRAME_OWNED_BY_AWAIT) {
+        boundary = _PyFrame_AwaitRecord(parent)->eval_boundary;
+    }
+    else {
+        /* Only the first embedded-coroutine entry discovers this evaluator.
+         * Recursive private entries inherit its already pinned sentinel. */
+        boundary = parent;
+        while (boundary->owner != FRAME_OWNED_BY_INTERPRETER) {
+            assert(boundary->previous != NULL);
+            boundary = boundary->previous;
+        }
+    }
+    _PyAwait_Link(tstate, child, boundary);
+    _PyAwaitRecord *record = _PyFrame_AwaitRecord(child);
+    record->receiver_home = (uint16_t)receiver;
+    record->input_home = (uint16_t)(receiver + 2);
+    parent->return_slot = (uint16_t)(receiver + 2);
+    parent->return_pc = send + 1;
+    parent->instr_ptr = send;
+    parent->phase_state = _PyIR_PHASE_AWAIT_WAIT;
+    child->instr_ptr = code->_co_exec->words + 1;
+    child->return_slot = (uint16_t)IR_A(code->_co_exec->words[0]);
+    child->external = 0;
+    /* This is the existing created coroutine's initial send(None), with a
+     * checked scratch/discard recipient and no local displacement callback. */
+    _PyFrame_SetReturnValue(child, PyValue_None);
+    return (_PyCallResult){0, child};
+}
+
 /* The handlers' calls (call_transaction_run_*), after
  * _PyEvalFramePushAndInit and its kin, which they use. */
 static _PyCallResult call_transaction_run_vector(
@@ -3349,10 +3524,65 @@ clear_gen_frame(PyThreadState *tstate, _PyInterpreterFrame *frame,
     return result;
 }
 
+/* The record remains a root source until every callback-capable close has
+ * finished. Its arena reservation is released only after that root is gone. */
+static Py_NO_INLINE PyValue
+clear_await_frame(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                   PyValue result, uint8_t reason)
+{
+    _PyAwaitRecord *record = _PyFrame_AwaitRecord(frame);
+    assert(((_PyThreadStateImpl *)tstate)->await_top == record);
+    assert(tstate->exc_info == &record->exc_state);
+    record->state = FRAME_CLEARED;
+    tstate->exc_info = record->exc_state.previous_item;
+    record->exc_state.previous_item = NULL;
+
+    _PyTransitionRoots roots;
+    if (record->identity != NULL) {
+        roots = (_PyTransitionRoots){
+            .frame = frame, .kind = _Py_TRANSITION_KIND_EXTERNAL,
+            .result = result, .result_present = !PyValue_IsNull(result),
+        };
+        _PyThreadState_PushTransitionRoots(tstate, &roots);
+        PyGenObject *gen = (PyGenObject *)record->identity;
+        _PyInterpreterFrame *heap = _PyAwait_DetachIdentity(frame);
+        heap->previous = NULL;
+        gen->gi_frame_state = FRAME_CLEARED;
+        /* The outer record owns the result; the nested clear owns only the
+         * generator frame/exception edges, never a second result token. */
+        (void)_PyFrame_ClearGenerator(gen, PyValue_NULL, reason);
+    }
+    else {
+        int extent = _PyFrame_NumSlots(frame);
+        int stage = frame->frame_obj != NULL ? _Py_FRAME_CLEAR_ASSOCIATION : extent;
+        _PyFrame_InitClearRoots(frame, stage, extent, result, &roots);
+        roots.retire_reason = reason;
+        _PyThreadState_PushTransitionRoots(tstate, &roots);
+        _PyFrame_FinishClearExceptCode(frame, stage, &roots);
+        roots.header_mask &= ~_Py_TRANSITION_CODE;
+        Py_CLEAR(frame->f_executable);
+    }
+    _PyErr_ClearExcState(&record->exc_state);
+    Py_CLEAR(record->name);
+    Py_CLEAR(record->qualname);
+    Py_CLEAR(record->identity);
+    result = roots.result;
+    roots.result = PyValue_NULL;
+    roots.result_present = 0;
+    _PyThreadState_PopTransitionRoots(tstate, &roots);
+    _PyAwait_Unlink(tstate, frame);
+    _PyThreadState_PopAwaitFrame(tstate, frame);
+    return result;
+}
+
 static void
 clear_error_frame(PyThreadState *tstate, _PyInterpreterFrame *frame)
 {
     _PyThreadState_UpdateLastProfiledFrame(tstate, frame, tstate->current_frame);
+    if (frame->owner == FRAME_OWNED_BY_AWAIT) {
+        (void)clear_await_frame(tstate, frame, PyValue_NULL, _PyIR_RETIRE_ERROR_UNWIND);
+        return;
+    }
     if (frame->owner == FRAME_OWNED_BY_THREAD) {
         (void)clear_thread_frame(tstate, frame, PyValue_NULL, _PyIR_RETIRE_ERROR_UNWIND);
         return;
@@ -3372,7 +3602,7 @@ static inline Py_ALWAYS_INLINE _PyIRStepResult
 complete_step_impl(PyThreadState *tstate, _PyInterpreterFrame *frame,
                    _PyInstr *site, int base, int destination,
                    _PyInstr *exit, PyValue value, enum _PyIRStepKind kind,
-                   bool canonical_input)
+                   bool canonical_input, bool private_await)
 {
     if (canonical_input) {
         assert(_PyValue_IsHome(value));
@@ -3384,12 +3614,14 @@ complete_step_impl(PyThreadState *tstate, _PyInterpreterFrame *frame,
     PyValue receiver = window[0];
     PyCodeObject *code = _PyFrame_GetCode(frame);
     frame->instr_ptr = site;
-    if (code->_co_monitoring != NULL &&
-        kind != _PY_IR_SEND_THROW && PyValue_IsObject(receiver)) {
-        PyObject *object = PyValue_AsKnownObjectBorrow(receiver);
-        if (PyGen_CheckExact(object) || PyCoro_CheckExact(object)) {
+    if (code->_co_monitoring != NULL && kind != _PY_IR_SEND_THROW) {
+        PyObject *object = PyValue_IsObject(receiver) ?
+            PyValue_AsKnownObjectBorrow(receiver) : NULL;
+        if (private_await || (object != NULL &&
+            (PyGen_CheckExact(object) || PyCoro_CheckExact(object)))) {
             _PyIRStepResult observed = _PyIR_ObserveStep(
-                tstate, frame, site, exit, PyValue_Borrow(value), kind, 0);
+                tstate, frame, site, exit, PyValue_Borrow(value), kind, 0,
+                private_await);
             if (observed.status < 0) {
                 PyObject *error = PyErr_GetRaisedException();
                 assert(error != NULL);
@@ -3433,10 +3665,17 @@ complete_step_impl(PyThreadState *tstate, _PyInterpreterFrame *frame,
         value = PyValue_NULL;
     }
     frame->return_pc = exit;
+    if (private_await) {
+        /* Keep initialized private control authority through PRE callbacks.
+         * The completed edge now has its ordinary published homes, before
+         * any POST observer or displaced binding can reenter. */
+        assert(frame->phase_state == _PyIR_PHASE_AWAIT_WAIT);
+        frame->phase_state = 0;
+    }
     _PyIRStepResult observed = {exit, _PY_IR_STEP_EXIT};
     if (code->_co_monitoring != NULL) {
         observed = _PyIR_ObserveStep(
-            tstate, frame, site, exit, PyValue_Borrow(PyValue_None), kind, 1);
+            tstate, frame, site, exit, PyValue_Borrow(PyValue_None), kind, 1, 0);
     }
     /* POST callbacks run at the semantic operation for exception attribution.
      * Once they succeed, finalizers see its completed continuation. */
@@ -3467,7 +3706,7 @@ _PyEval_CompleteForIter(PyThreadState *tstate, _PyInterpreterFrame *frame,
     /* Native completions still need publication; generator returns arrive
      * from the emitter's checked canonical input or its Publish fallback. */
     return complete_step_impl(tstate, frame, site, base, IR_NO_DST, exit,
-                              value, _PY_IR_FOR_ITER, false);
+                              value, _PY_IR_FOR_ITER, false, false);
 }
 
 _PyIRStepResult
@@ -3476,7 +3715,7 @@ _PyEval_CompleteSend(PyThreadState *tstate, _PyInterpreterFrame *frame,
                      _PyInstr *exit, PyValue value)
 {
     return complete_step_impl(tstate, frame, site, base, destination, exit,
-                              value, _PY_IR_SEND, false);
+                              value, _PY_IR_SEND, false, false);
 }
 
 _PyIRStepResult
@@ -3485,7 +3724,7 @@ _PyEval_CompleteSendThrow(PyThreadState *tstate, _PyInterpreterFrame *frame,
                           _PyInstr *exit, PyValue value)
 {
     return complete_step_impl(tstate, frame, site, base, destination, exit,
-                              value, _PY_IR_SEND_THROW, false);
+                              value, _PY_IR_SEND_THROW, false, false);
 }
 
 _PyIRStepResult
@@ -3507,11 +3746,15 @@ _PyEval_CompleteGeneratorReturn(PyThreadState *tstate,
     assert(opcode == SEND || opcode == FOR_ITER);
     _PyInstr *exit = frame->return_pc + IR_DS(word);
     if (opcode == SEND) {
+        /* Exact equality excludes AWAIT_SEND_CHILD: that phase denotes a
+         * real object-backed SEND inside a private frame. Observation may
+         * already have replaced WAIT with an ordinary receiver relation. */
+        bool private_await = frame->phase_state == _PyIR_PHASE_AWAIT_WAIT;
         return complete_step_impl(tstate, frame, site, IR_B(word), IR_A(word),
-                                  exit, value, _PY_IR_SEND, true);
+                                  exit, value, _PY_IR_SEND, true, private_await);
     }
     return complete_step_impl(tstate, frame, site, IR_B(word), IR_A(word),
-                              exit, value, _PY_IR_FOR_ITER, true);
+                              exit, value, _PY_IR_FOR_ITER, true, false);
 }
 
 static PyValue
@@ -3520,6 +3763,9 @@ frame_clear_and_pop(PyThreadState *tstate, _PyInterpreterFrame *frame,
 {
     // By this point, tstate->current_frame is already set to the parent frame.
     _PyThreadState_UpdateLastProfiledFrame(tstate, frame, tstate->current_frame);
+    if (frame->owner == FRAME_OWNED_BY_AWAIT) {
+        return clear_await_frame(tstate, frame, result, reason);
+    }
     if (frame->owner == FRAME_OWNED_BY_THREAD) {
         return clear_thread_frame(tstate, frame, result, reason);
     }
@@ -3916,7 +4162,7 @@ call_transaction_overlap_python(_PyCallTransaction *call,
     return 1;
 #else
     if (call->kind != CALL_TRANSACTION_VECTOR || call->instrumented ||
-        call->frame->owner != FRAME_OWNED_BY_THREAD) {
+        !_PyFrame_IsThreadResident(call->frame)) {
         return 1;
     }
     PyValue *homes = _PyFrame_Slots(call->frame) + call->base;
@@ -4250,7 +4496,7 @@ call_bind_known_python(PyThreadState *tstate, _PyInterpreterFrame *frame,
 #else
     if (kind == CALL_TRANSACTION_KEYWORDS &&
         (binding->binding_flags & _Py_CALL_BIND_KEYWORDS) &&
-        frame->owner == FRAME_OWNED_BY_THREAD)
+        _PyFrame_IsThreadResident(frame))
     {
         int kwcount = (binding->binding_flags & _Py_CALL_BIND_KEYWORD_COUNT_MASK)
             >> _Py_CALL_BIND_KEYWORD_COUNT_SHIFT;
@@ -4350,7 +4596,7 @@ call_bind_known_python(PyThreadState *tstate, _PyInterpreterFrame *frame,
     }
     if (kind == CALL_TRANSACTION_VECTOR &&
         (binding->binding_flags & _Py_CALL_BIND_DIRECT) &&
-        frame->owner == FRAME_OWNED_BY_THREAD)
+        _PyFrame_IsThreadResident(frame))
     {
         PyValue *homes = frame->base + base;
         PyFunctionObject *func = (PyFunctionObject *)

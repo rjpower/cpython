@@ -87,6 +87,9 @@ typedef struct _PyThreadStateImpl {
     // Nested outlined retirements, including detached result owners.
     struct _PyTransitionRoots *transition_roots;
 
+    /* Owning identity/exception roots for arena-resident immediate awaits. */
+    _PyAwaitRecord *await_top;
+
     // Distinguishes between yield and return from PyEval_EvalFrame().
     // See gen_send_ex2() in Objects/genobject.c
     enum {

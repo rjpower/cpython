@@ -8645,7 +8645,8 @@
             _PyValueTemps *const value_temps = NULL;
             (void)value_temps;
             _PyFbCall *native_fb = (_PyFbCall *)IR_FB(IR_D(ir_word));
-            if (native_fb->binding_flags == _Py_CALL_BIND_NATIVE_APPEND) {
+            if (IR_D(ir_word) != 0 &&
+    native_fb->binding_flags == _Py_CALL_BIND_NATIVE_APPEND) {
                 NativeEdgeResult native_result = native_value_append(tstate, frame, next_instr, native_fb->binding.native_append.list_home);
                 if (native_result.disposition != NATIVE_EDGE_MISS) {
                     slots = _PyFrame_Slots(frame);
@@ -10856,7 +10857,8 @@
             _PyValueTemps *const value_temps = NULL;
             (void)value_temps;
             _PyFbCall *native_fb = (_PyFbCall *)IR_FB(IR_D(ir_word));
-            if (native_fb->binding_flags == _Py_CALL_BIND_NATIVE_APPEND) {
+            if (IR_D(ir_word) != 0 &&
+    native_fb->binding_flags == _Py_CALL_BIND_NATIVE_APPEND) {
                 NativeEdgeResult native_result = native_value_append(tstate, frame, next_instr, native_fb->binding.native_append.list_home);
                 if (native_result.disposition != NATIVE_EDGE_MISS) {
                     slots = _PyFrame_Slots(frame);

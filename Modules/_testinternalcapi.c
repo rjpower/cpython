@@ -1874,6 +1874,33 @@ get_ir(PyObject *self, PyObject *args)
 }
 
 static PyObject *
+get_ir_call_binding_flags(PyObject *self, PyObject *args)
+{
+    PyCodeObject *code;
+    int site;
+    if (!PyArg_ParseTuple(args, "O!i", &PyCode_Type, &code, &site)) {
+        return NULL;
+    }
+    if (site < 0 || site >= Py_SIZE(code)) {
+        PyErr_SetString(PyExc_ValueError, "index out of range");
+        return NULL;
+    }
+    _PyCodeExec *exec = _PyCode_GetExec(code);
+    if (exec == NULL) {
+        return NULL;
+    }
+    if (_PyCode_InstrFbIndex(code, site) <= 0) {
+        Py_RETURN_NONE;
+    }
+    _PyFbHeader *entry = _PyIR_InstrFeedback(code, exec, &exec->words[site]);
+    if (entry->kind != FB_CALL) {
+        PyErr_SetString(PyExc_ValueError, "expected a call feedback entry");
+        return NULL;
+    }
+    return PyLong_FromUnsignedLong(((_PyFbCall *)entry)->binding_flags);
+}
+
+static PyObject *
 get_ir_native_edges(PyObject *self, PyObject *object)
 {
     if (!PyCode_Check(object)) {
@@ -5465,6 +5492,7 @@ static PyMethodDef module_functions[] = {
     {"get_feedback", get_feedback, METH_VARARGS, NULL},
     {"get_ir", get_ir, METH_VARARGS, NULL},
     {"get_ir_native_edges", get_ir_native_edges, METH_O, NULL},
+    {"get_ir_call_binding_flags", get_ir_call_binding_flags, METH_VARARGS, NULL},
     {"ir_normal_physical_transfer", ir_normal_physical_transfer,
      METH_VARARGS, NULL},
     {"set_ir_max_forward", set_ir_max_forward, METH_O, NULL},

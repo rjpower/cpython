@@ -2234,6 +2234,17 @@ cache_native_append(_PyInstr *instr)
         }
     }
     if (low < plan->nnative && edges[low].call == site) {
+        /* Public images can give multiple words the same nonzero entry.
+         * This arm carries site authority, so install it only for a unique
+         * immutable use. Include unreachable words and other CALL families. */
+        PyCodeObject *code = _PyFrame_GetCode(frame);
+        int entry = _PyCode_InstrFbIndex(code, (int)site);
+        assert(entry > 0);
+        for (int i = 0; i < Py_SIZE(code); i++) {
+            if (i != (int)site && _PyCode_InstrFbIndex(code, i) == entry) {
+                return;
+            }
+        }
         fb->binding.native_append.list_home = edges[low].list_home;
         fb->binding_flags = _Py_CALL_BIND_NATIVE_APPEND;
     }

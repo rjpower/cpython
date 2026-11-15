@@ -19,7 +19,7 @@ def routes(code):
     return (code, construct(code), code.replace(), marshal.loads(marshal.dumps(code)))
 
 
-def append_code(no_self=False, *, change=None):
+def append_code(no_self=False, *, change=None, stacksize=5):
     def template(provider, mapping, key):
         return provider(mapping, key)
 
@@ -31,7 +31,7 @@ def append_code(no_self=False, *, change=None):
              ("LIST_APPEND", 3, 4, 1), ("RETURN_VALUE", 3)]
     if change is not None:
         words = change(words)
-    return code.replace(co_code=encoded(words), co_stacksize=5,
+    return code.replace(co_code=encoded(words), co_stacksize=stacksize,
                         co_linetable=b"", co_exceptiontable=b"")
 
 
@@ -52,7 +52,8 @@ class NativeCalloutTests(unittest.TestCase):
                     function = types.FunctionType(code, globals())
                     self.warm(function)
                     if not support.Py_GIL_DISABLED:
-                        name = "CALL_METHOD_DESCRIPTOR_FAST" + ("_NO_SELF" if no_self else "")
+                        name = ("CALL_NO_SELF_METHOD_DESCRIPTOR_FAST" if no_self
+                                else "CALL_METHOD_DESCRIPTOR_FAST")
                         self.assertIn(name, {row[0] for row in _testinternalcapi.get_ir(code, True)})
 
     def test_wrong_result_identity_and_independent_entry_omit_nomination(self):
@@ -82,20 +83,44 @@ class NativeCalloutTests(unittest.TestCase):
 
     def test_unproved_join_and_retired_child_words_do_not_supply_an_owner(self):
         def joined(words):
-            return [*words[:4], ("LOAD_CONST", 7),
-                    ("POP_JUMP_IF_NONE", 7, 0, 8), ("UNARY_NOT", 3, 3),
-                    ("IR_JUMP", 0, 0, 8), *words[4:]]
-
-        def retired(words):
-            # Home3 is transferred as an argument. Child/header words left
-            # there cannot authorize a later list read, regardless of bits.
-            return [("BUILD_LIST", 3, 3, 0), ("LOAD_CONST", 1),
-                    ("LOAD_CONST", 2), ("CALL", 1, 1, 1, 0), ("POP_TOP", 1),
+            # GET_ITER has no positive canonical-owner result receipt.
+            # Retire its cursor before the later callable load reuses home4.
+            return [words[3], ("LOAD_CONST", 7),
+                    ("POP_JUMP_IF_NONE", 7, 0, 6), ("GET_ITER", 3, 3, 0, 0),
+                    ("POP_TOP", 4), ("IR_JUMP", 0, 0, 6),
                     *words[:3], *words[4:]]
 
+        def retired(words):
+            # Home5 is transferred as an argument. Child/header words left
+            # there cannot authorize a later list read, regardless of bits.
+            return [("LOAD_FAST", 3, 0), ("LOAD_FAST", 4, 1),
+                    ("BUILD_LIST", 5, 5, 0), ("CALL", 3, 3, 1, 0), ("POP_TOP", 3),
+                    ("LOAD_FAST", 6, 0), ("LOAD_FAST", 7, 1), ("LOAD_FAST", 8, 2),
+                    ("CALL", 6, 6, 1, words[4][4]), ("LIST_APPEND", 5, 6, 1),
+                    ("RETURN_VALUE", 0)]
+
         for change in (joined, retired):
-            for code in routes(append_code(change=change)):
+            for code in routes(append_code(change=change, stacksize=6)):
                 self.assertEqual(_testinternalcapi.get_ir_native_edges(code), [])
+
+    def test_shared_feedback_never_installs_site_authority(self):
+        def shared(words):
+            # Both calls use exactly the same scratch geometry and D. Only
+            # the first has the reached append consumer and a plan edge.
+            return [*words[:6], *words[:3], words[4], ("POP_TOP", 4), words[6]]
+
+        for code in routes(append_code(change=shared)):
+            self.assertEqual(_testinternalcapi.get_ir_native_edges(code), [(4, 3)])
+            function = types.FunctionType(code, globals())
+            for _ in range(_testinternalcapi.SPECIALIZATION_THRESHOLD + 1024):
+                self.assertEqual(function(dict.get, {7: 19}, 7), [19])
+                for site in (4, 9):
+                    flags = _testinternalcapi.get_ir_call_binding_flags(code, site)
+                    self.assertEqual(flags & 256, 0)
+            if not support.Py_GIL_DISABLED:
+                ir = _testinternalcapi.get_ir(code, True)
+                self.assertEqual(ir[4][0], "CALL_METHOD_DESCRIPTOR_FAST")
+                self.assertEqual(ir[9][0], "CALL_METHOD_DESCRIPTOR_FAST")
 
     def test_hash_error_uses_call_pc_and_does_not_replay_provider(self):
         for no_self in (False, True):

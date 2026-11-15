@@ -322,6 +322,8 @@ enum {
     _PyIR_OWNER_STORAGE_RESULT,
     _PyIR_OWNER_STORAGE_GUARD,
     _PyIR_OWNER_STORAGE_NORMAL,
+    /* A reached normal publication only; no error/phase/home-map authority. */
+    _PyIR_OWNER_NORMAL_RESULT,
 };
 
 #define _PyIR_COMPLETION_HAS_RESULT 1u

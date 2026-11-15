@@ -2273,7 +2273,7 @@ anchored_self_pair(_PyInstr *instr)
     _PyIRWord call = _PyCode_WORDS(code)[index];
     _PyIRWord method = _PyCode_WORDS(code)[index - 1];
     return IR_HANDLER(call) == CALL && IR_C(call) == 0 &&
-        IR_HANDLER(method) == LOAD_ATTR && (IR_C(method) & 1) &&
+        IR_HANDLER(method) == LOAD_ATTR && (IR_D(method) & 1) &&
         IR_B(call) == IR_A(method) && IR_B(method) < code->co_nlocalsplus &&
         IR_A(method) >= code->co_nlocalsplus && IR_A(call) != IR_A(method) + 1;
 }

@@ -43,6 +43,11 @@ class CallSummaryGeneratorTests(unittest.TestCase):
         analysis = analyze_source()
         formats = ir_generator.compute_formats(analysis)
         contracts = ir_generator.handler_contracts(analysis, formats)
+        for name, contract in contracts.items():
+            if formats[name].group == "LOAD_ATTR":
+                with self.subTest(load_attr=name):
+                    self.assertEqual([event.kind for event in contract.ownership_events],
+                                     ["_PyIR_OWNER_NORMAL_CLEAR_INPUTS"])
         names = [name for name in contracts if "PY_SUMMARY" in name]
         self.assertEqual(len(names), 11)
         for name in names:
@@ -67,6 +72,30 @@ class CallSummaryGeneratorTests(unittest.TestCase):
         code, _, writer = emit_summary(analyze_source(), "CALL_PY_SUMMARY_0", False, 2)
         self.assertEqual(writer.indents, [0, 4, 8])
         self.assertIn("\n        TARGET(CALL_PY_SUMMARY_0) {\n", code)
+
+    def test_disjoint_child_receipt_requires_the_complete_shared_guard(self):
+        analysis = analyze_source()
+        formats = ir_generator.compute_formats(analysis)
+        names = ("LOAD_ATTR_PROPERTY", "LOAD_ATTR_GETATTRIBUTE_OVERRIDDEN")
+        for name in names:
+            with self.subTest(name=name):
+                self.assertIsNotNone(ir_generator.disjoint_child_transport(
+                    analysis.instructions[name], formats[name]))
+                _, emitter, _ = emit_summary(analysis, name, True)
+                self.assertEqual(emitter.ownership_events, [ir_generator.OwnershipEvent(
+                    "_PyIR_OWNER_NORMAL_CLEAR_INPUTS", flags=2)])
+        source = SOURCE.read_text()
+        old = "EXIT_IF(!_PyIR_TypeVersionMatches(tp, type_version));"
+        self.assertIn(old, source)
+        changed = analyze_source(source.replace(
+            old, "EXIT_IF(_PyIR_TypeVersionMatches(tp, type_version));", 1))
+        changed_formats = ir_generator.compute_formats(changed)
+        for name in names:
+            with self.subTest(changed_guard=name):
+                self.assertIsNone(ir_generator.disjoint_child_transport(
+                    changed.instructions[name], changed_formats[name]))
+                _, emitter, _ = emit_summary(changed, name, True)
+                self.assertEqual(emitter.ownership_events, [])
 
     def test_summary_moves_a_distinct_scratch_recipient_without_reading_it(self):
         code, _, _ = emit_summary(analyze_source(), "CALL_PY_SUMMARY_1", False)

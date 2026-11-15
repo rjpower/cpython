@@ -20,6 +20,7 @@
 #include "pycore_interpframe.h"     // _PyFrame_GetCode()
 #include "pycore_ir.h"
 #include "pycore_opcode_metadata.h" // _PyOpcode_Deopt
+#include "pycore_opcode_utils.h"    // RESUME_AFTER_YIELD_FROM
 #include "pycore_pyatomic_ft_wrappers.h"
 #include "pycore_pystate.h"         // _PyInterpreterState_GET()
 #include "pycore_value.h"
@@ -451,6 +452,47 @@ _PyIR_OriginalHandler(_PyInterpreterFrame *frame, const _PyIRWord *instr,
 
 /* The executing copy */
 
+void
+_PyIR_DefuseDelegatedResume(_PyIRWord *words, int site)
+{
+    if (IR_HANDLER(words[site]) == RESUME_DELEGATED) {
+        _PyIR_SetHandler(&words[site], RESUME);
+    }
+    if (site > 0 && IR_HANDLER(words[site - 1]) == RESUME_DELEGATED) {
+        _PyIR_SetHandler(&words[site - 1], RESUME);
+    }
+}
+
+void
+_PyCode_SelectDelegatedResumes(PyCodeObject *co, _PyIRWord *words)
+{
+#if !defined(Py_DEBUG) && !defined(Py_GIL_DISABLED) && !defined(WITH_DTRACE) && !defined(__EMSCRIPTEN__)
+    const _PyIRWord *original = _PyCode_WORDS(co);
+    for (Py_ssize_t r = 2; r + 1 < Py_SIZE(co); r++) {
+        /* Semantic admission already proved the yield's SEND role and homes.
+         * Only these adjacent original operations are bypassed. */
+        _PyIRWord send = original[r - 2];
+        _PyIRWord yielded = original[r - 1];
+        if (_PyIR_HandlerBase[IR_HANDLER(send)] != SEND ||
+            IR_HANDLER(yielded) != YIELD_DELEGATED ||
+            IR_HANDLER(original[r]) != RESUME || IR_A(original[r]) != RESUME_AFTER_YIELD_FROM ||
+            IR_HANDLER(original[r + 1]) != JUMP_BACKWARD_NO_INTERRUPT ||
+            IR_CD(original[r + 1]) != (uint32_t)(r - 2) ||
+            IR_D(yielded) != IR_B(send) || IR_B(yielded) != IR_B(send) + 2 ||
+            IR_A(yielded) != IR_B(yielded) ||
+            IR_HANDLER(words[r]) != RESUME ||
+            IR_HANDLER(words[r + 1]) != JUMP_BACKWARD_NO_INTERRUPT)
+        {
+            continue;
+        }
+        _PyIR_SetHandler(&words[r], RESUME_DELEGATED);
+    }
+#else
+    (void)co;
+    (void)words;
+#endif
+}
+
 static _PyCodeExec *
 make_exec(PyCodeObject *co)
 {
@@ -477,6 +519,7 @@ make_exec(PyCodeObject *co)
         return NULL;
     }
     memcpy(words, _PyCode_WORDS(co), words_size);
+    _PyCode_SelectDelegatedResumes(co, words);
     if (fb_size == 0) {
         return exec;
     }

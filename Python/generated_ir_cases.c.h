@@ -25673,4 +25673,14 @@
                 DISPATCH();
             }}
 
+        TARGET(UNKNOWN_OPCODE) {
+            _PyValueTemps *const value_temps = NULL;
+            int opcode = IR_HANDLER(*next_instr);
+            _PyErr_Format(tstate, PyExc_SystemError,
+                "%U:%d: unknown opcode %d",
+                _PyFrame_GetCode(frame)->co_filename,
+                PyUnstable_InterpreterFrame_GetLine(frame),
+            opcode);
+            PROCESS_ERROR_AT(RAISE, 0, next_instr);
+        }
 /* END LABELS */

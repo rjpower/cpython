@@ -348,6 +348,49 @@ class DeferredAwaitSourceTests(unittest.TestCase):
                                                self.writer(output, 0, False))
                     self.assertEqual(output.getvalue(), "")
 
+    def test_resumable_completion_selects_live_control_after_matching_clear(self):
+        root = Path(test_tools.basepath)
+        ceval = (root / "Python/ceval.c").read_text()
+        resumable = ceval.split("\n_PyEval_ReturnResumable(", 1)[1]
+        resumable = resumable.split("\nPyValue\n", 1)[0]
+        prefix, branches = resumable.split(
+            "if (dying->owner == FRAME_OWNED_BY_AWAIT) {", 1)
+        for snapshot in ("parent =", "semantic_next =", "return_pc", "phase_state"):
+            self.assertNotIn(snapshot, prefix)
+        await_arm, generator_arm = branches.split("}\n    else {", 1)
+        generator_arm, terminal = generator_arm.split("}\n    return ", 1)
+        for arm, clear in ((await_arm, "clear_await_frame"),
+                           (generator_arm, "clear_gen_frame")):
+            self.assertIn("result = " + clear + "(tstate, dying, result,", arm)
+            _, after_clear = arm.split("_PyIR_RETIRE_NORMAL_RETURN);", 1)
+            self.assertNotIn("dying", after_clear)
+            self.assertLess(after_clear.index("parent = tstate->current_frame"),
+                            after_clear.index("semantic_next ="))
+        self.assertNotIn("_PyFrame_TakeLogicalReturnPC", await_arm)
+        self.assertLess(await_arm.index("assert(!_PyFrame_HasAwaitYieldTarget(parent))"),
+                        await_arm.index("semantic_next = parent->return_pc"))
+        self.assertIn("semantic_next = _PyFrame_TakeLogicalReturnPC(parent)",
+                      generator_arm)
+        self.assertIn("_PyEval_CompleteGeneratorReturn(tstate, parent, result, semantic_next)",
+                      terminal)
+        self.assertEqual(ceval.count("_PyEval_CompleteGeneratorReturn("), 2)
+
+        completion = ceval.split("\n_PyEval_CompleteGeneratorReturn(", 1)[1]
+        completion = completion.split("\nstatic PyValue\n", 1)[0]
+        self.assertNotIn("_PyFrame_TakeLogicalReturnPC", completion)
+        self.assertNotIn("_PyFrame_LogicalReturnPC", completion)
+        for assertion in ("frame == tstate->current_frame", "_PyValue_IsHome(value)",
+                          "!_PyFrame_HasAwaitYieldTarget(frame)",
+                          "semantic_next == frame->return_pc"):
+            self.assertIn("assert(" + assertion + ")", completion)
+        self.assertIn("exit = semantic_next + IR_DS(word)", completion)
+        sentinel = completion.split(
+            "if (frame->owner == FRAME_OWNED_BY_INTERPRETER) {", 1)[1]
+        sentinel = sentinel.split("}\n    _PyInstr *site", 1)[0]
+        self.assertLess(sentinel.index("_PyFrame_SetReturnValue(frame, value)"),
+                        sentinel.index("return (_PyIRStepResult){frame->return_pc"))
+        self.assertNotIn("semantic_next", sentinel)
+
     def test_completion_receipt_excludes_real_child_send(self):
         root = Path(test_tools.basepath)
         ceval = (root / "Python/ceval.c").read_text()

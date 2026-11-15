@@ -396,8 +396,10 @@ PyAPI_FUNC(_PyIRStepResult) _PyEval_CompleteSend(
 PyAPI_FUNC(_PyIRStepResult) _PyEval_CompleteSendThrow(
     PyThreadState *, _PyInterpreterFrame *, _PyInstr *, int, int,
     _PyInstr *, PyValue);
+/* Current parent is disarmed; canonical value and live semantic return_pc
+ * were selected after retirement. */
 PyAPI_FUNC(_PyIRStepResult) _PyEval_CompleteGeneratorReturn(
-    PyThreadState *, _PyInterpreterFrame *, PyValue);
+    PyThreadState *, _PyInterpreterFrame *, PyValue, _PyInstr *);
 /* Parent is current. Consumes one canonical result through non-THREAD
  * retirement and the parent's actual SEND/FOR/interpreter completion. */
 PyAPI_FUNC(_PyIRStepResult) _PyEval_ReturnResumable(

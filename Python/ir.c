@@ -482,8 +482,8 @@ _PyIR_OriginalHandler(_PyInterpreterFrame *frame, const _PyIRWord *instr,
 /* The executing copy */
 
 /* Raw replacement is private to this cold writer. Active/pending heads carry
- * an already proved four-word prefix; changing any covered word restores that
- * head before the replacement. Only head specialization may carry its proof. */
+ * an already proved four-word prefix. Only head specialization or a checked
+ * SEND refinement with unchanged operands may carry that existing proof. */
 int
 _PyIR_ReplaceHandler(PyCodeObject *co, _PyIRWord *words, int i,
                      int handler, int specialize)
@@ -503,7 +503,11 @@ _PyIR_ReplaceHandler(PyCodeObject *co, _PyIRWord *words, int i,
     for (int head = Py_MAX(0, i - 3); head <= i; head++) {
         int current = IR_HANDLER(FT_ATOMIC_LOAD_UINT64_RELAXED(words[head]));
         int width = _PyIR_AwaitPrefixWidth(current);
-        if (width && i < head + width && !(specialize && head == i)) {
+        if (width && i < head + width &&
+            !(specialize && (head == i ||
+                (i == head + 3 &&
+                 _PyIR_AwaitContinuationRewrite(previous, handler)))))
+        {
             _PyIR_SetHandler(&words[head], _PyIR_AwaitOrdinary(current));
         }
     }

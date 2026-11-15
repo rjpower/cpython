@@ -7375,6 +7375,44 @@ def await_protocol_handlers(analysis: Analysis,
     return delegated
 
 
+def await_continuation_handlers(analysis: Analysis, formats: dict[str, IRFormat],
+                                 contracts: dict[str, "HandlerContract"]) -> tuple[str, ...]:
+    """Normal SEND refinements that preserve an existing prefix certificate.
+
+    This is cold rewrite equivalence, not suspension-handler membership or
+    an owner/home grant. The GEN child recipe supplies its third result cell
+    separately, so raw write/through counts deliberately need not match.
+    """
+    if not await_protocol_handlers(analysis, formats):
+        return ()
+    instructions = handler_instructions(analysis)
+    sends = sorted(name for name in instructions if formats[name].group == "SEND")
+    if not sends:
+        return ()
+
+    def geometry(fmt):
+        return (fmt.roles, fmt.imm, fmt.fb, fmt.fb_layout, fmt.n_inputs,
+                fmt.window, fmt.dst_offset, fmt.forward, fmt.jumps,
+                fmt.jump_always, fmt.discards)
+
+    reference = geometry(formats[sends[0]])
+    # Edge 1 completes the three-cell SEND window; its yielded result is
+    # published at offset 2, including the checked child-return route.
+    completed = (OwnershipEvent("_PyIR_OWNER_NORMAL_COMPLETION",
+                                flags=3, dst=1, src=3, extent=2),)
+    for name in sends:
+        fmt, contract = formats[name], contracts[name]
+        if (send_source_contract(instructions[name], fmt) is None or
+                geometry(fmt) != reference or
+                contract.reads != (3, "_PyIR_EXT_FIXED") or
+                contract.output_kind != "_PyIR_OUTPUT_OUTCOME" or
+                contract.ownership_events != completed or
+                not contract.abrupt_operands or
+                "_PyIR_ERROR_COMPLETE" not in contract.error_routes):
+            return ()
+    return tuple(sends)
+
+
 def current_operation_preserves_scratch(inst: Instruction, fmt: IRFormat, source) -> bool:
     """A complete plain value operation whose callbacks cannot redirect it."""
     # The setter requires a matching current observer, or an active CALL

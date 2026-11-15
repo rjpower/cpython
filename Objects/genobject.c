@@ -196,6 +196,26 @@ gen_delegation_reached_loop(_PyCodeExec *exec, _PyInstr *site)
     return NULL;
 }
 
+static _PyInterpreterFrame *
+gen_delegation_after_input(PyThreadState *tstate)
+{
+    _PyInterpreterFrame *frame = tstate->current_frame;
+#ifdef Py_DEBUG
+    assert(frame->owner == FRAME_OWNED_BY_GENERATOR);
+    PyGenObject *gen = _PyGen_GetGeneratorFromFrame(frame);
+    _PyGenDelegation *record = gen->gi_delegation;
+    /* The setter's callback may change globals without an observer setter.
+     * Dissolve before ordinary lltrace can compare a general dictionary key. */
+    if (record != NULL &&
+        (frame->lltrace ||
+         !gen_delegation_tools_clear(tstate, &record->root->gi_iframe)))
+    {
+        _PyGen_MaterializeDelegationSlow(gen, record, tstate);
+    }
+#endif
+    return frame;
+}
+
 static void
 gen_delegation_enter_leaf(PyThreadState *tstate, _PyGenDelegation *record,
                           _PyInterpreterFrame *caller, _PyInstr *continuation,
@@ -257,7 +277,7 @@ _PyGen_TryEnterDelegation(PyThreadState *tstate, _PyInterpreterFrame *caller,
         }
         gen_delegation_enter_leaf(tstate, record, caller, continuation,
                                   base, recipient, is_send);
-        *entered = tstate->current_frame;
+        *entered = gen_delegation_after_input(tstate);
         return _Py_GEN_DELEGATION_ENTERED;
     }
     if (!is_send || parent == NULL || tstate->current_frame != caller ||
@@ -376,7 +396,7 @@ _PyGen_TryEnterDelegation(PyThreadState *tstate, _PyInterpreterFrame *caller,
     gen_delegation_commit(record);
     _PyFrame_SetReturnValue(&gen->gi_iframe, PyValue_None);
     /* No record, row or saved PC survives publication's possible callback. */
-    *entered = tstate->current_frame;
+    *entered = gen_delegation_after_input(tstate);
     return _Py_GEN_DELEGATION_ENTERED;
 }
 

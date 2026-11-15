@@ -117,6 +117,13 @@ class NativeCalloutSourceTests(unittest.TestCase):
                 ir_generator.generate_handler(name, handlers[name], formats[name], emitter, writer, False)
                 body = out.getvalue()
                 self.assertEqual(body.count("native_value_append("), 1)
+                # Shared feedback entry0 contains only a header. The payload
+                # read must remain behind this short-circuit in both forms.
+                self.assertEqual(body.count("native_fb->binding_flags"), 1)
+                self.assertIn("if (IR_D(ir_word) != 0 && "
+                              "native_fb->binding_flags == "
+                              "_Py_CALL_BIND_NATIVE_APPEND) {",
+                              " ".join(body.split()))
                 self.assertIn("native_fb->binding.native_append.list_home", body)
                 self.assertIn("PROCESS_ERROR_AT(RAISE, 0, next_instr - 1)", body)
                 self.assertIn("call_transaction_run_vector", body)

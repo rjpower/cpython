@@ -3,6 +3,7 @@
 import gc
 import marshal
 import opcode
+import struct
 import sys
 import types
 import unittest
@@ -69,6 +70,31 @@ class NativeCalloutTests(unittest.TestCase):
         for change in (different_result, independent_entry):
             for code in routes(append_code(change=change)):
                 self.assertEqual(_testinternalcapi.get_ir_native_edges(code), [])
+
+    def test_pinned_fast_shared_header_feedback_keeps_ordinary_execution(self):
+        header_only = struct.pack("<I", 2)
+        for no_self in (False, True):
+            name = ("CALL_NO_SELF_METHOD_DESCRIPTOR_FAST" if no_self
+                    else "CALL_METHOD_DESCRIPTOR_FAST")
+
+            def pin_shared_fast(words):
+                _, destination, base, count, _ = words[4]
+                words[4] = (name, destination, base, count, 0)
+                return words
+
+            pinned = append_code(no_self, change=pin_shared_fast).replace(
+                co_fbinit=header_only)
+            for code in routes(pinned):
+                with self.subTest(no_self=no_self):
+                    self.assertEqual(code.co_fbinit, header_only)
+                    self.assertEqual(_testinternalcapi.get_ir(code)[4],
+                                     (name, 4, 4, 2 if no_self else 1, 0))
+                    function = types.FunctionType(code, globals())
+                    self.warm(function)
+                    # Passing through a rewritten generic CALL would conceal
+                    # the entry0 read under test.
+                    self.assertEqual(_testinternalcapi.get_ir(code, True)[4],
+                                     (name, 4, 4, 2 if no_self else 1, 0))
 
     def test_local_and_discard_call_recipients_omit_nomination(self):
         for destination in (0, 4095):

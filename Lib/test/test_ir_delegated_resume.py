@@ -129,9 +129,13 @@ class DelegatedResumeTests(unittest.TestCase):
                 mon.set_local_events(tool, code, mon.events.PY_RESUME | extra_event)
                 outer.send(None)
                 self.assertIn(site, resumed)
-                self.assertTrue(observed)
                 if extra_event == mon.events.INSTRUCTION:
                     self.assertIn(site + 1, observed)
+                else:
+                    # LINE need not emit on this same-line resume; its wrappers
+                    # must still be restored when monitoring is enabled.
+                    rows = _testinternalcapi.get_ir(code, True)
+                    self.assertEqual(rows[site - 1][0], "INSTRUMENTED_LINE")
                 self.assert_refinement(code, site, False)
                 mon.set_local_events(tool, code, 0)
                 with self.assertRaises(StopIteration):

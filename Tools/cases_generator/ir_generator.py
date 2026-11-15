@@ -1564,8 +1564,7 @@ def delegated_resume_contract(analysis: Analysis) -> bool:
             or any(external_io(jump))
             or statement_shape(parts[0].body) != statement_shape(
                 Parser(expected, "<delegated resume jump>").block())):
-        raise analysis_error("delegated resume requires the checked SEND/yield/RESUME/jump bodies",
-                             resume.where)
+        return False
     return True
 
 

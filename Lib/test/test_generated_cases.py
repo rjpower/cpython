@@ -937,9 +937,15 @@ class TestIRCases(unittest.TestCase):
                 return analyzer.analyze_files([self.temp_input_filename])
 
         original = analyze(source)
-        for name in ("RETURN_VALUE", "INSTRUMENTED_RETURN_VALUE"):
+        instructions = ir_generator.handler_instructions(original)
+        formats = ir_generator.compute_formats(original)
+        names = ("RETURN_VALUE", "RETURN_VALUE_EMPTY",
+                 "INSTRUMENTED_RETURN_VALUE", "INSTRUMENTED_RETURN_VALUE_EMPTY")
+        for name in names:
             self.assertTrue(ir_generator.canonical_frame_transfer_input(
-                original.instructions[name]))
+                instructions[name]))
+            self.assertEqual(ir_generator.normal_transfer_kind(
+                instructions[name], formats[name]), "_PyIR_TRANSFER_EXIT")
 
         changes = (
             ("PyValue temp = retval;",
@@ -975,6 +981,77 @@ class TestIRCases(unittest.TestCase):
                     handler = self.handler(output.getvalue(), name)
                     self.assertNotIn("assert(_PyValue_IsHome(temp));", handler)
                     self.assertIn("temp = _PyValue_Publish(&temp);", handler)
+
+    def test_anchored_return_retirement_position_is_required(self):
+        source = (Path(__file__).resolve().parents[2] /
+                  "Python" / "bytecodes.c").read_text()
+        retire = "_PyFrame_RetireAnchoredSelf(tstate, frame);"
+        self.assertEqual(source.count(retire), 2)
+        missing = source.replace(retire, "")
+        unlinked = missing.replace(
+            "frame = tstate->current_frame = dying->previous;",
+            "frame = tstate->current_frame = dying->previous; "
+            "_PyFrame_RetireAnchoredSelf(tstate, dying);")
+        cleared = missing
+        for helper in ("_PyEval_FrameClearAndPopWithResult",
+                       "_PyEval_FrameClearAndPopGeneralWithResult"):
+            call = f"temp = {helper}(tstate, dying, temp);"
+            cleared = cleared.replace(call, call +
+                " _PyFrame_RetireAnchoredSelf(tstate, dying);")
+        for changed in (source, missing, unlinked, cleared):
+            with self.subTest(pristine=changed is source, source=changed[:30]):
+                analysis = self.analyze(changed)
+                instructions = ir_generator.handler_instructions(analysis)
+                formats = ir_generator.compute_formats(analysis)
+                for name in ("RETURN_VALUE", "RETURN_VALUE_EMPTY",
+                             "INSTRUMENTED_RETURN_VALUE", "INSTRUMENTED_RETURN_VALUE_EMPTY"):
+                    inst = instructions[name]
+                    self.assertEqual(ir_generator.canonical_frame_transfer_input(inst),
+                                     changed is source, name)
+                    kind = ir_generator.normal_transfer_kind(inst, formats[name])
+                    self.assertEqual(kind, "_PyIR_TRANSFER_EXIT" if changed is source
+                                     else "_PyIR_TRANSFER_UNKNOWN", name)
+
+    def test_synthetic_input_closes_promote_only_at_final_release(self):
+        body = self.handler(self.ir_output("""
+        inst(OP, (left, right -- result)) {
+            int same = PyValue_Is(left, right);
+            DECREF_INPUTS();
+            result = same ? PyValue_True : PyValue_False;
+        }
+        """), "OP")
+        right_guard = body.index("if (_PyValue_MayDealloc(ir_own_C))")
+        right_close = body.index("PyValue_XCLOSE(ir_own_C)", right_guard)
+        left_guard = body.index("if (_PyValue_MayDealloc(ir_own_B))", right_close)
+        left_close = body.index("PyValue_XCLOSE(ir_own_B)", left_guard)
+        self.assertLess(right_guard, right_close)
+        self.assertLess(right_close, left_guard)
+        self.assertLess(left_guard, left_close)
+        self.assertEqual(body.count("_PyFrame_PromoteAnchoredInputs(tstate)"), 2)
+
+        window = self.handler(self.ir_output("""
+        window inst(OP, (values[oparg] --)) {
+            DECREF_INPUTS();
+        }
+        """), "OP")
+        guard = window.index("if (_PyValue_MayDealloc(tmp))")
+        self.assertLess(window.index("values[_i] = PyValue_NULL"), guard)
+        self.assertLess(guard, window.index("PyValue_CLOSE(tmp)", guard))
+        self.assertIn("frame->phase_state = 0;", window[guard:])
+
+        source = (Path(__file__).resolve().parents[2] / "Python/bytecodes.c").read_text()
+        analysis = self.analyze(source)
+        formats = ir_generator.compute_formats(analysis)
+        output = io.StringIO()
+        writer = CWriter(output, 0, False)
+        emitter = ir_generator.IREmitter(writer, analysis, formats)
+        ir_generator.generate_handler("IS_OP", analysis.instructions["IS_OP"],
+                                      formats["IS_OP"], emitter, writer, False)
+        is_op = output.getvalue()
+        comparison = is_op.index("PyValue_Is(left, right)")
+        self.assertNotIn("_PyFrame_PromoteAnchoredInputs", is_op[:comparison])
+        self.assertEqual(is_op.count("_PyFrame_PromoteAnchoredInputs(tstate)"), 2)
+        self.assertEqual(is_op.count("_PyValue_MayDealloc("), 2)
 
     def test_canonical_yield_sources(self):
         source = (Path(__file__).resolve().parents[2] /

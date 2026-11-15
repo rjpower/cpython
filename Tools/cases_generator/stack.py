@@ -1,5 +1,6 @@
 import copy
 import re
+from collections.abc import Callable
 from analyzer import StackItem, StackEffect, Instruction, Uop, PseudoInstruction
 from dataclasses import dataclass
 from cwriter import CWriter
@@ -795,7 +796,8 @@ class Storage:
         if PRINT_STACKS:
             out.emit(self.as_comment() + "\n")
 
-    def close_inputs(self, out: CWriter) -> None:
+    def close_inputs(self, out: CWriter,
+                     before_close: Callable[[str], None] | None = None) -> None:
 
         tmp_defined = False
         def close_named(close: str, name: str, overwrite: str) -> None:
@@ -807,8 +809,12 @@ class Storage:
                 out.emit(f"tmp = {name};\n")
                 out.emit(f"{name} = {overwrite};\n")
                 self.stack.save_variables(out)
+                if before_close is not None:
+                    before_close("tmp")
                 out.emit(f"{close}(tmp);\n")
             else:
+                if before_close is not None:
+                    before_close(name)
                 out.emit(f"{close}({name});\n")
 
         def close_variable(var: Local, overwrite: str) -> None:

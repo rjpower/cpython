@@ -5182,6 +5182,14 @@ class IREmitter(Emitter):
             if token.text in OBSERVER_ENTRY_HELPERS:
                 self.observer_calls.add(id(token))
 
+    def promote_before_close(self, owner: str) -> None:
+        # Recheck each actual owner after the preceding close: aliased inputs
+        # can become final only after an earlier input has been retired.
+        self.emit(f"if (_PyValue_MayDealloc({owner})) {{\n")
+        self.emit("frame->phase_state = 0;\n")
+        self.emit("_PyFrame_PromoteAnchoredInputs(tstate);\n")
+        self.emit("}\n")
+
     def decref_inputs(
         self,
         tkn: Token,
@@ -5199,7 +5207,13 @@ class IREmitter(Emitter):
             if any(var.ir_inplace is not None for var in storage.inputs):
                 raise analysis_error(
                     "DECREF_INPUTS here would release a view", tkn)
-            return super().decref_inputs(tkn, tkn_iter, uop, storage, inst)
+            if self.cannot_escape:
+                return super().decref_inputs(tkn, tkn_iter, uop, storage, inst)
+            next(tkn_iter)
+            next(tkn_iter)
+            next(tkn_iter)
+            storage.close_inputs(self.out, before_close=self.promote_before_close)
+            return True
         next(tkn_iter)
         next(tkn_iter)
         next(tkn_iter)
@@ -5223,6 +5237,7 @@ class IREmitter(Emitter):
             if p is not None and stack.owner.get(p) == "in":
                 stack.consume(self.out, p)
                 del stack.owner[p]
+            self.promote_before_close(name)
             self.emit(f"{close}({name});\n")
             var.kill()
         storage.clear_inputs("after DECREF_INPUTS")
@@ -7089,6 +7104,7 @@ def canonical_frame_transfer_input(inst: Instruction) -> bool:
         assert(frame->owner != FRAME_OWNED_BY_INTERPRETER);
         PyValue temp = retval;
         DEAD(retval);
+        _PyFrame_RetireAnchoredSelf(tstate, frame);
         SAVE_STACK();
         DTRACE_FUNCTION_RETURN();
         _Py_LeaveRecursiveCallPy(tstate);

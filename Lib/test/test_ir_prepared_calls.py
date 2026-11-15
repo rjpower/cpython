@@ -131,10 +131,10 @@ class PreparedCallTests(unittest.TestCase):
             self.assertEqual(current[4][0], PENDING)
 
     def test_nomination_requires_positive_home_facts_not_global_completeness(self):
-        # Unrelated iterator work preserves the argument's own vacancy proof.
+        # Retire both iterator outputs before using the unrelated argument home.
         code = make_code([
             ("RESUME", 0), ("LOAD_CONST", 5), ("GET_ITER", 5, 5),
-            ("POP_TOP", 5), ("LOAD_FAST_BORROW", 2, 0),
+            ("POP_ITER", 5, 6), ("LOAD_FAST_BORROW", 2, 0),
             ("LOAD_FAST_BORROW", 4, 1), ("CALL", 2, 2, 1, 0),
             ("RETURN_VALUE", 2),
         ], slots=5, locals=("function", "value"), consts=((),)).replace(co_argcount=2)

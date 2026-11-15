@@ -26,6 +26,71 @@ enum _frameowner {
     FRAME_OWNED_BY_INTERPRETER = 3,
 };
 
+/* A continuation's receiving action, independent of value representation. */
+typedef enum {
+    _PyIR_RETURN_INVALID = 0,
+    _PyIR_RETURN_SCRATCH = 1,
+    _PyIR_RETURN_LOCAL = 2,
+    _PyIR_RETURN_DISCARD = 3,
+    _PyIR_RETURN_EXTERNAL = 4,
+} _PyIRReturnAction;
+
+#define _PyIR_RETURN_HOME_MASK UINT16_C(0x0fff)
+#define _PyIR_RETURN_INVALID_RECIPIENT UINT16_C(0)
+#define _PyIR_RETURN_DISCARD_RECIPIENT UINT16_C(0x3fff)
+
+static inline _PyIRReturnAction
+_PyFrame_RecipientAction(uint16_t recipient)
+{
+    return (_PyIRReturnAction)(recipient >> 12);
+}
+
+static inline int
+_PyFrame_RecipientHome(uint16_t recipient)
+{
+    return recipient & _PyIR_RETURN_HOME_MASK;
+}
+
+static inline int
+_PyFrame_RecipientIsDiscard(uint16_t recipient)
+{
+    return recipient == _PyIR_RETURN_DISCARD_RECIPIENT;
+}
+
+/* Cold local/remote readers validate the encoding before deriving an address. */
+static inline int
+_PyFrame_RecipientMatchesLayout(uint16_t recipient, int nlocals, int nslots)
+{
+    if (nlocals < 0 || nslots < nlocals || nslots > _PyIR_RETURN_HOME_MASK) {
+        return 0;
+    }
+    if (_PyFrame_RecipientIsDiscard(recipient)) {
+        return 1;
+    }
+    int home = _PyFrame_RecipientHome(recipient);
+    if (home >= nslots || home == _PyIR_RETURN_HOME_MASK)
+    {
+        return 0;
+    }
+    switch (_PyFrame_RecipientAction(recipient)) {
+        case _PyIR_RETURN_SCRATCH:
+            return home >= nlocals;
+        case _PyIR_RETURN_LOCAL:
+            return home < nlocals;
+        default:
+            return 0;
+    }
+}
+
+static inline uint16_t
+_PyFrame_EncodeRecipient(_PyIRReturnAction action, int home)
+{
+    assert(action == _PyIR_RETURN_SCRATCH || action == _PyIR_RETURN_LOCAL ||
+           action == _PyIR_RETURN_EXTERNAL);
+    assert(home >= 0 && home < _PyIR_RETURN_HOME_MASK);
+    return (uint16_t)((action << 12) | home);
+}
+
 struct _PyInterpreterFrame {
     /* Strong executing-code reference, or NULL for an interpreter sentinel. */
     PyCodeObject *f_executable;
@@ -57,11 +122,9 @@ struct _PyInterpreterFrame {
     /* Index of thread-local bytecode containing instr_ptr. */
     int32_t tlbc_index;
 #endif
-    /* The slot that receives the value when control comes back to this
-     * frame: the dst of the call it is making, or for a suspended
-     * generator the slot of the value it yielded, where the value sent in
-     * goes. */
-    uint16_t return_slot;
+    /* Receiving action and home for a child result or resumed generator
+     * input. INVALID until a checked producer arms the continuation. */
+    uint16_t return_recipient;
     /* Virtual empty **kwargs local, or IR_NO_DST when no binding is pending. */
     uint16_t pending_kwargs;
     char owner;

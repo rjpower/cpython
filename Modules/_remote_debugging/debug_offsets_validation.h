@@ -290,7 +290,7 @@ validate_fixed_field(
     APPLY(interpreter_frame, instr_ptr, sizeof(uintptr_t), _Alignof(uintptr_t), buffer_size); \
     APPLY(interpreter_frame, ir_words, sizeof(uintptr_t), _Alignof(uintptr_t), buffer_size); \
     APPLY(interpreter_frame, owner, sizeof(char), _Alignof(char), buffer_size); \
-    APPLY(interpreter_frame, return_slot, sizeof(uint16_t), _Alignof(uint16_t), buffer_size); \
+    APPLY(interpreter_frame, return_recipient, sizeof(uint16_t), _Alignof(uint16_t), buffer_size); \
     APPLY(interpreter_frame, phase_state, sizeof(uint16_t), _Alignof(uint16_t), buffer_size); \
     APPLY(interpreter_frame, tlbc_index, sizeof(int32_t), _Alignof(int32_t), buffer_size)
 

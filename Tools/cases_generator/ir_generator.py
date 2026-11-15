@@ -2250,7 +2250,7 @@ def store_mode(inst: Instruction, outputs: list[Entry]) -> str | None:
     a store only where the instruction pushes the result alone, so a member
     that always pushes more never sees a local dst.  The result of a frame
     that a member pushes arrives only when the callee returns, in the slot
-    of frame->return_slot, which releases a local's old value
+    named by frame->return_recipient, which releases a local's old value
     (_PyFrame_SetReturnValue).  A member that always pushes a frame and
     names dst as its return slot needs nothing more; one that may also
     produce the result itself moves it.  A member whose frames return
@@ -2269,7 +2269,7 @@ def store_mode(inst: Instruction, outputs: list[Entry]) -> str | None:
     if uses_call_transaction(inst):
         return STORE_RESULT
     if inst.properties.switches_frame:
-        if not names_return_slot(inst):
+        if not names_return_recipient(inst):
             return STORE_LEAVE
         if pushes_always(inst):
             return STORE_RETURN
@@ -2290,7 +2290,7 @@ def uop_tokens(inst: Instruction) -> list[str]:
             for t in part.body.tokens()]
 
 
-def names_return_slot(inst: Instruction) -> bool:
+def names_return_recipient(inst: Instruction) -> bool:
     """Whether the frames that inst pushes return only their result, to the
     slot dst names.  A generator's frame also hands each value it yields to
     that slot, and its return value at the end of a FOR_ITER."""
@@ -3597,7 +3597,7 @@ class IREmitter(Emitter):
         self.emit("ir_yield_gen->gi_exc_state.previous_item = NULL;\n")
         self.emit("_Py_LeaveRecursiveCallPy(tstate);\n")
         self.emit("_PyInterpreterFrame *ir_yield_frame = frame;\n")
-        self.emit(f"ir_yield_frame->return_slot = (uint16_t){dst};\n")
+        self.emit(f"_PyFrame_BindReturnRecipient(ir_yield_frame, {dst});\n")
         self.emit("_PyThreadState_UpdateLastProfiledFrame(tstate, frame, frame->previous);\n")
         self.emit("frame = tstate->current_frame = frame->previous;\n")
         self.emit("ir_yield_frame->previous = NULL;\n")
@@ -5649,7 +5649,14 @@ class IREmitter(Emitter):
         self.emit(f"ir_resume_input = IR_SLOT({base} + 2);\n")
         self.emit(f"IR_SLOT({base} + 2) = PyValue_NULL;\n")
         self.emit("}\n")
-        self.emit(f"frame->return_slot = (uint16_t)({kind} == _PY_IR_SEND ? {base} + 2 : {dst});\n")
+        if kind == "_PY_IR_SEND":
+            # Only the actual checked entry recipe proves the protocol
+            # recipient is scratch without another partition query.
+            binder = ("_PyFrame_BindScratchReturnRecipient" if entry is not None
+                      else "_PyFrame_BindReturnRecipient")
+            self.emit(f"{binder}(frame, {base} + 2);\n")
+        else:
+            self.emit(f"_PyFrame_BindReturnRecipient(frame, {dst});\n")
         self.emit("frame->return_pc = next_instr;\n")
         self.emit("ir_resumed_frame->previous = frame;\n")
         self.emit(f"{gen}->gi_exc_state.previous_item = tstate->exc_info;\n")
@@ -6291,7 +6298,7 @@ def disjoint_child_transport(inst: Instruction, fmt: IRFormat) -> Uop | None:
             or producer.properties.switches_frame):
         return None
     saved_recipient = """{
-        frame->return_slot = (uint16_t)IR_DST_SLOT;
+        _PyFrame_BindReturnRecipient(frame, IR_DST_SLOT);
         frame->return_pc = next_instr;
     }"""
     publication = """{
@@ -6963,7 +6970,7 @@ def canonical_frame_transfer_input(inst: Instruction) -> bool:
                 gen->gi_exc_state.previous_item = NULL;
                 _Py_LeaveRecursiveCallPy(tstate);
                 _PyInterpreterFrame *gen_frame = frame;
-                gen_frame->return_slot = (uint16_t)IR_DST_SLOT;
+                _PyFrame_BindReturnRecipient(gen_frame, IR_DST_SLOT);
                 _PyThreadState_UpdateLastProfiledFrame(tstate, gen_frame, gen_frame->previous);
                 frame = tstate->current_frame = frame->previous;
                 gen_frame->previous = NULL;
@@ -7879,7 +7886,7 @@ def abrupt_suspend_contract(inst: Instruction, fmt: IRFormat) -> bool:
             gen->gi_exc_state.previous_item = NULL;
             _Py_LeaveRecursiveCallPy(tstate);
             _PyInterpreterFrame *gen_frame = frame;
-            gen_frame->return_slot = (uint16_t)IR_DST_SLOT;
+            _PyFrame_BindReturnRecipient(gen_frame, IR_DST_SLOT);
             _PyThreadState_UpdateLastProfiledFrame(tstate, gen_frame, gen_frame->previous);
             frame = tstate->current_frame = frame->previous;
             gen_frame->previous = NULL;
@@ -7985,7 +7992,7 @@ def created_copy_contract(inst: Instruction, fmt: IRFormat) -> bool:
         SAVE_STACK();
         _PyInterpreterFrame *gen_frame = &gen->gi_iframe;
         IR_CREATED_COPY(frame, gen_frame);
-        gen_frame->return_slot = (uint16_t)IR_DST_SLOT;
+        _PyFrame_BindReturnRecipient(gen_frame, IR_DST_SLOT);
         assert(frame->frame_obj == NULL);
         gen->gi_frame_state = FRAME_CREATED;
         gen_frame->owner = FRAME_OWNED_BY_GENERATOR;

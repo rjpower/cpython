@@ -4769,15 +4769,19 @@ test_frame_arena(PyObject *self, PyObject *Py_UNUSED(ignored))
 static PyObject *
 remote_debug_layout(PyObject *self, PyObject *Py_UNUSED(ignored))
 {
-    return Py_BuildValue("{s:K,s:n,s:n,s:n,s:i,s:n,s:n,s:i}",
+    return Py_BuildValue("{s:K,s:n,s:n,s:n,s:i,s:n,s:n,s:i,s:i,s:i,s:i,s:i}",
         "descriptor", (unsigned long long)(uintptr_t)&_PyRuntime.debug_offsets,
         "chunk_section", (Py_ssize_t)offsetof(_Py_DebugOffsets, stack_chunk),
         "generator_frame", (Py_ssize_t)offsetof(PyGenObject, gi_iframe),
-        "return_slot", (Py_ssize_t)offsetof(_PyInterpreterFrame, return_slot),
+        "return_recipient", (Py_ssize_t)offsetof(_PyInterpreterFrame, return_recipient),
         "no_dst", IR_NO_DST,
         "phase_state", (Py_ssize_t)offsetof(_PyInterpreterFrame, phase_state),
         "code_exec_section", (Py_ssize_t)offsetof(_Py_DebugOffsets, code_exec),
-        "phase_delegated", _PyIR_PHASE_YIELD_DELEGATED);
+        "phase_delegated", _PyIR_PHASE_YIELD_DELEGATED,
+        "recipient_scratch", _PyIR_RETURN_SCRATCH << 12,
+        "recipient_local", _PyIR_RETURN_LOCAL << 12,
+        "recipient_discard", _PyIR_RETURN_DISCARD_RECIPIENT,
+        "recipient_external", _PyIR_RETURN_EXTERNAL << 12);
 }
 
 static int
@@ -5238,7 +5242,7 @@ check_frame_copy(PyObject *args, int mode)
         src->owner = FRAME_OWNED_BY_GENERATOR;
         src->ir_words = exec->words;
         src->instr_ptr = exec->words + site + 1;
-        src->return_slot = IR_A(protocol);
+        _PyFrame_BindReturnRecipient(src, IR_A(protocol));
         _PyFrame_PublishDelegatedSuspension(src);
         assert(_PyIR_DelegatedReceiverHome(src) == selected_home);
     }

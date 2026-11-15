@@ -679,6 +679,7 @@ NON_ESCAPING_FUNCTIONS = (
     "_PyFb_Entry",
     "_PyFb_Header",
     "_PyFb_HasEntry",
+    "_PyFrame_BindReturnRecipient",
     "_PyFrame_GetBytecode",
     "_PyFrame_GetCode",
     "_PyFrame_GetFunction",

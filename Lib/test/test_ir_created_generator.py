@@ -103,7 +103,6 @@ class CreatedGeneratorTests(unittest.TestCase):
 
         namespace = functions(1)
         target = namespace["target"]
-        target.__code__ = target.__code__.replace()
         old_code = weakref.ref(target.__code__)
         parent = namespace["parent"]
         payload = Payload()
@@ -176,7 +175,7 @@ class CreatedGeneratorTests(unittest.TestCase):
         self.assertIsNone(reference())
         self.assertEqual(_testinternalcapi.gc_verify(), [])
 
-    def test_displaced_local_callback_sees_a_single_published_owner(self):
+    def test_displaced_local_callback_observes_publication_and_eventual_release(self):
         namespace = functions(1)
         parent, target = namespace["parent"], namespace["target"]
         iterator = warm_parent(parent, target, object())
@@ -187,26 +186,34 @@ class CreatedGeneratorTests(unittest.TestCase):
         local = parent.__code__.co_varnames.index("child")
         self.assertEqual(call[1], local)
         events = []
+        references = []
 
         class Previous:
             def __del__(self):
                 created = frame.f_locals["child"]
                 reference = weakref.ref(created)
+                references.append(reference)
                 created.close()
+                events.append(inspect.getcoroutinestate(created))
                 events.append(_testinternalcapi.gc_verify())
                 frame.f_locals["a0"] = 42
                 del created
                 frame.f_locals["child"] = None
                 gc.collect()
-                events.append(reference() is None)
 
         frame.f_locals["child"] = Previous()
         try:
             self.assertIsNone(next(iterator))
-            self.assertEqual(events, [[], True])
+            self.assertEqual(events, [inspect.CORO_CLOSED, []])
             self.assertEqual(frame.f_locals["a0"], 42)
         finally:
             iterator.close()
+            frame = None
+        # Proxy overwrites retain old fast locals to protect borrowed loads.
+        # Their frame-owned references must disappear when the frame is freed.
+        del iterator
+        gc.collect()
+        self.assertIsNone(references[0]())
 
     def test_learned_creation_entries_cannot_be_forged(self):
         namespace = functions(1)
@@ -270,6 +277,17 @@ class CreatedGeneratorTests(unittest.TestCase):
         finally:
             iterator.close()
         target.__defaults__ = None
+        iterator = warm_parent(parent, target, 3)
+        try:
+            self.assertFalse(CREATORS & {row[0] for row in
+                _testinternalcapi.get_ir(parent.__code__, True)})
+        finally:
+            iterator.close()
+
+        # Critical-attribute mutation permanently clears function versions.
+        # The positive observer control needs an untouched MAKE_FUNCTION target.
+        namespace = functions(1)
+        target, parent = namespace["target"], namespace["parent"]
         iterator = warm_parent(parent, target, 3)
         self.assert_creator(parent.__code__)
         calls = []

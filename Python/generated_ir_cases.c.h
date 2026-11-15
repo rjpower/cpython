@@ -18613,6 +18613,92 @@
             DISPATCH();
         }
 
+        TARGET(LOAD_ATTR_CLASS_CONSUMED) {
+            int opcode = LOAD_ATTR_CLASS;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(LOAD_ATTR_CLASS);
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            _PyFb_LOAD_ATTR *fb = (_PyFb_LOAD_ATTR *)IR_FB(IR_C(ir_word));
+            int oparg = (int)IR_D(ir_word);
+            (void)oparg;
+            PyValueBorrow owner;
+            PyValue attr;
+            PyValue *null;
+            PyValue ir_own_B = PyValue_NULL;
+            (void)ir_own_B;
+            // _CHECK_ATTR_CLASS
+            {
+                owner = IR_VIEW(IR_B(ir_word));
+                uint32_t class_version = fb->class_version;
+                if (Py_UNLIKELY(!PyValue_IsPointerSpace(owner))) {
+                    UPDATE_MISS_STATS(LOAD_ATTR);
+                    assert(_PyOpcode_Deopt[opcode] == (LOAD_ATTR));
+                    JUMP_TO_PREDICTED(LOAD_ATTR);
+                }
+                PyObject *owner_o = PyValue_AsKnownObjectBorrow(owner);
+                if (!PyType_Check(owner_o)) {
+                    UPDATE_MISS_STATS(LOAD_ATTR);
+                    assert(_PyOpcode_Deopt[opcode] == (LOAD_ATTR));
+                    JUMP_TO_PREDICTED(LOAD_ATTR);
+                }
+                assert(class_version != 0);
+                if (FT_ATOMIC_LOAD_UINT_RELAXED(((PyTypeObject *)owner_o)->tp_version_tag) != class_version) {
+                    UPDATE_MISS_STATS(LOAD_ATTR);
+                    assert(_PyOpcode_Deopt[opcode] == (LOAD_ATTR));
+                    JUMP_TO_PREDICTED(LOAD_ATTR);
+                }
+            }
+            // _LOAD_ATTR_CLASS
+            {
+                _PyValueGuarded class_value = fb->class_value;
+                STAT_INC(LOAD_ATTR, hit);
+                PyValueBorrow found = _PyValueGuarded_Load(class_value);
+                assert(!PyValue_IsNull(found));
+                attr = IR_CANONICAL_HOME_DUP(found);
+                ir_own_B = _PyFrame_TakeKnownHome(frame, &IR_SLOT(IR_B(ir_word)), PyValue_Borrow(owner));
+                PyValue receiver = ir_own_B;
+                frame->phase_state = 0;
+                assert(PyValue_IsNull(IR_SLOT(IR_A(ir_word))) || PyValue_Is(IR_SLOT(IR_A(ir_word)), attr));
+                IR_SLOT(IR_A(ir_word)) = attr;
+                _PyValue_CheckTemp(IR_SLOT(IR_A(ir_word)));
+                {
+                    int retire_needed = _PyValue_MayDealloc(receiver);
+                    if (!retire_needed) {
+                        PyValue_XCLOSE(receiver); receiver = PyValue_NULL;
+                    }
+                    if (retire_needed) {
+                        int retire_failed = retire_published_values(tstate, frame, next_instr, NULL, receiver, PyValue_NULL, PyValue_NULL);
+                        if (retire_failed < 0) { PROCESS_ERROR_AT(RAISE, 0, next_instr - 1); }
+                        this_instr = frame->instr_ptr;
+                        ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*this_instr);
+                        slots = _PyFrame_Slots(frame);
+                    }
+                }
+            }
+            // _PUSH_NULL_CONDITIONAL
+            {
+                null = ((oparg & 1) ? &IR_SLOT(IR_A(ir_word) + 1) : NULL);
+                if (oparg & 1) {
+                    _PyFrame_WriteHome(frame, &null[0], PyValue_NULL);
+                }
+            }
+            if (!PyValue_IsNull(ir_displaced)) {
+                frame->phase_state = 0;
+                if (finish_displaced_local(tstate, frame, next_instr, NULL, ir_displaced) < 0) {
+                    next_instr = frame->instr_ptr + 1;
+                    PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                }
+            }
+            DISPATCH();
+        }
+
         TARGET(LOAD_ATTR_CLASS_WITH_METACLASS_CHECK) {
             int opcode = LOAD_ATTR_CLASS_WITH_METACLASS_CHECK;
             (void)(opcode);
@@ -19051,6 +19137,70 @@
             DISPATCH();
         }
 
+        TARGET(LOAD_ATTR_METHOD_NO_DICT_LOCAL_PAIR) {
+            int opcode = LOAD_ATTR_METHOD_NO_DICT;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(LOAD_ATTR_METHOD_NO_DICT);
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            _PyFb_LOAD_ATTR *fb = (_PyFb_LOAD_ATTR *)IR_FB(IR_C(ir_word));
+            int oparg = (int)IR_D(ir_word);
+            (void)oparg;
+            assert(!IR_IS_LOCAL(IR_A(ir_word)) && IR_A(ir_word) != IR_NO_DST);
+            PyValueBorrow owner;
+            PyValue attr;
+            PyValue self;
+            PyValue ir_own_B = PyValue_NULL;
+            (void)ir_own_B;
+            // _GUARD_TYPE_VERSION
+            {
+                owner = IR_VIEW(IR_B(ir_word));
+                uint32_t type_version = fb->type_version;
+                if (Py_UNLIKELY(!PyValue_IsPointerSpace(owner))) {
+                    UPDATE_MISS_STATS(LOAD_ATTR);
+                    assert(_PyOpcode_Deopt[opcode] == (LOAD_ATTR));
+                    JUMP_TO_PREDICTED(LOAD_ATTR);
+                }
+                PyTypeObject *tp = Py_TYPE(PyValue_AsKnownObjectBorrow(owner));
+                assert(type_version != 0);
+                if (FT_ATOMIC_LOAD_UINT_RELAXED(tp->tp_version_tag) != type_version) {
+                    UPDATE_MISS_STATS(LOAD_ATTR);
+                    assert(_PyOpcode_Deopt[opcode] == (LOAD_ATTR));
+                    JUMP_TO_PREDICTED(LOAD_ATTR);
+                }
+            }
+            // _LOAD_ATTR_METHOD_NO_DICT
+            {
+                _PyValueGuarded class_value = fb->class_value;
+                assert(oparg & 1);
+                assert(Py_TYPE(PyValue_AsKnownObjectBorrow(owner))->tp_dictoffset == 0);
+                STAT_INC(LOAD_ATTR, hit);
+                assert(PyValue_IsObject(_PyValueGuarded_Load(class_value)));
+                assert(_PyType_HasFeature(
+                                      Py_TYPE(PyValue_AsKnownObjectBorrow(_PyValueGuarded_Load(class_value))),
+                                      Py_TPFLAGS_METHOD_DESCRIPTOR));
+                attr = PyValue_DUP(_PyValueGuarded_Load(class_value));
+                ir_own_B = PyValue_NULL;
+                self = PyValue_XDUP(owner);
+            }
+            IR_PUBLISH_CANONICAL_TEMP(IR_SLOT(IR_A(ir_word)), attr);
+            IR_PUBLISH_CANONICAL_TEMP(IR_SLOT(IR_A(ir_word) + 1), self);
+            if (!PyValue_IsNull(ir_displaced)) {
+                frame->phase_state = 0;
+                if (finish_displaced_local(tstate, frame, next_instr, NULL, ir_displaced) < 0) {
+                    next_instr = frame->instr_ptr + 1;
+                    PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                }
+            }
+            DISPATCH();
+        }
+
         TARGET(LOAD_ATTR_METHOD_WITH_VALUES) {
             int opcode = LOAD_ATTR_METHOD_WITH_VALUES;
             (void)(opcode);
@@ -19115,6 +19265,80 @@
             }
             IR_STORE_CANONICAL_TEMP(IR_SLOT(IR_A(ir_word)), attr);
             IR_STORE_CANONICAL_TEMP(IR_SLOT(IR_A(ir_word) + 1), self);
+            if (!PyValue_IsNull(ir_displaced)) {
+                frame->phase_state = 0;
+                if (finish_displaced_local(tstate, frame, next_instr, NULL, ir_displaced) < 0) {
+                    next_instr = frame->instr_ptr + 1;
+                    PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                }
+            }
+            DISPATCH();
+        }
+
+        TARGET(LOAD_ATTR_METHOD_WITH_VALUES_LOCAL_PAIR) {
+            int opcode = LOAD_ATTR_METHOD_WITH_VALUES;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(LOAD_ATTR_METHOD_WITH_VALUES);
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            _PyFb_LOAD_ATTR *fb = (_PyFb_LOAD_ATTR *)IR_FB(IR_C(ir_word));
+            int oparg = (int)IR_D(ir_word);
+            (void)oparg;
+            assert(!IR_IS_LOCAL(IR_A(ir_word)) && IR_A(ir_word) != IR_NO_DST);
+            PyValueBorrow owner;
+            PyValue attr;
+            PyValue self;
+            PyValue ir_own_B = PyValue_NULL;
+            (void)ir_own_B;
+            // _GUARD_TYPE_VERSION
+            {
+                owner = IR_VIEW(IR_B(ir_word));
+                uint32_t type_version = fb->type_version;
+                if (Py_UNLIKELY(!PyValue_IsPointerSpace(owner))) {
+                    UPDATE_MISS_STATS(LOAD_ATTR);
+                    assert(_PyOpcode_Deopt[opcode] == (LOAD_ATTR));
+                    JUMP_TO_PREDICTED(LOAD_ATTR);
+                }
+                PyTypeObject *tp = Py_TYPE(PyValue_AsKnownObjectBorrow(owner));
+                assert(type_version != 0);
+                if (FT_ATOMIC_LOAD_UINT_RELAXED(tp->tp_version_tag) != type_version) {
+                    UPDATE_MISS_STATS(LOAD_ATTR);
+                    assert(_PyOpcode_Deopt[opcode] == (LOAD_ATTR));
+                    JUMP_TO_PREDICTED(LOAD_ATTR);
+                }
+            }
+            // _CHECK_MANAGED_OBJECT_HAS_VALUES
+            {
+                PyObject *owner_o = PyValue_AsKnownObjectBorrow(owner);
+                assert(Py_TYPE(owner_o)->tp_dictoffset < 0);
+                assert(Py_TYPE(owner_o)->tp_flags & Py_TPFLAGS_INLINE_VALUES);
+                if (!FT_ATOMIC_LOAD_UINT8(_PyObject_InlineValues(owner_o)->valid)) {
+                    UPDATE_MISS_STATS(LOAD_ATTR);
+                    assert(_PyOpcode_Deopt[opcode] == (LOAD_ATTR));
+                    JUMP_TO_PREDICTED(LOAD_ATTR);
+                }
+            }
+            // _LOAD_ATTR_METHOD_WITH_VALUES
+            {
+                _PyValueGuarded class_value = fb->class_value;
+                assert(oparg & 1);
+                STAT_INC(LOAD_ATTR, hit);
+                assert(PyValue_IsObject(_PyValueGuarded_Load(class_value)));
+                assert(_PyType_HasFeature(
+                                      Py_TYPE(PyValue_AsKnownObjectBorrow(_PyValueGuarded_Load(class_value))),
+                                      Py_TPFLAGS_METHOD_DESCRIPTOR));
+                attr = PyValue_DUP(_PyValueGuarded_Load(class_value));
+                ir_own_B = PyValue_NULL;
+                self = PyValue_XDUP(owner);
+            }
+            IR_PUBLISH_CANONICAL_TEMP(IR_SLOT(IR_A(ir_word)), attr);
+            IR_PUBLISH_CANONICAL_TEMP(IR_SLOT(IR_A(ir_word) + 1), self);
             if (!PyValue_IsNull(ir_displaced)) {
                 frame->phase_state = 0;
                 if (finish_displaced_local(tstate, frame, next_instr, NULL, ir_displaced) < 0) {
@@ -23927,6 +24151,80 @@
                     }
                     if (retire_needed) {
                         int retire_failed = retire_published_values(tstate, frame, next_instr, NULL, receiver, PyValue_NULL, PyValue_NULL);
+                        if (retire_failed < 0) { PROCESS_ERROR_AT(RAISE, 0, next_instr - 1); }
+                        this_instr = frame->instr_ptr;
+                        ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*this_instr);
+                        slots = _PyFrame_Slots(frame);
+                    }
+                }
+            }
+            DISPATCH();
+        }
+
+        TARGET(STORE_ATTR_SHAPE_LOCAL_CONSUMED) {
+            int opcode = STORE_ATTR_SHAPE;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(STORE_ATTR_SHAPE);
+            _PyFb_STORE_ATTR *fb = (_PyFb_STORE_ATTR *)IR_FB(IR_C(ir_word));
+            PyValueBorrow owner;
+            PyValueBorrow value;
+            PyValue ir_own_B = PyValue_NULL;
+            (void)ir_own_B;
+            PyValue ir_own_A = PyValue_NULL;
+            (void)ir_own_A;
+            // _GUARD_TYPE_VERSION
+            {
+                owner = IR_VIEW(IR_A(ir_word));
+                uint32_t type_version = fb->type_version;
+                if (Py_UNLIKELY(!PyValue_IsPointerSpace(owner))) {
+                    UPDATE_MISS_STATS(STORE_ATTR);
+                    assert(_PyOpcode_Deopt[opcode] == (STORE_ATTR));
+                    JUMP_TO_PREDICTED(STORE_ATTR);
+                }
+                PyTypeObject *tp = Py_TYPE(PyValue_AsKnownObjectBorrow(owner));
+                assert(type_version != 0);
+                if (FT_ATOMIC_LOAD_UINT_RELAXED(tp->tp_version_tag) != type_version) {
+                    UPDATE_MISS_STATS(STORE_ATTR);
+                    assert(_PyOpcode_Deopt[opcode] == (STORE_ATTR));
+                    JUMP_TO_PREDICTED(STORE_ATTR);
+                }
+            }
+            // _GUARD_SHAPE
+            {
+                uint32_t shape = fb->shape;
+                if (_PyObject_Shape(PyValue_AsKnownObjectBorrow(owner)) != shape) {
+                    UPDATE_MISS_STATS(STORE_ATTR);
+                    assert(_PyOpcode_Deopt[opcode] == (STORE_ATTR));
+                    JUMP_TO_PREDICTED(STORE_ATTR);
+                }
+            }
+            // _STORE_ATTR_SHAPE
+            {
+                value = IR_VIEW(IR_B(ir_word));
+                uint32_t offset = fb->offset;
+                PyObject *owner_o = PyValue_AsKnownObjectBorrow(owner);
+                PyValue *value_ptr = (PyValue *)((char *)owner_o + offset);
+                PyValue old_value = *value_ptr;
+                assert(!PyValue_IsNull(old_value));
+                ir_own_B = _PyFrame_TakeKnownHome(frame, &IR_SLOT(IR_B(ir_word)), PyValue_Borrow(value));
+                *value_ptr = ir_own_B;
+                STAT_INC(STORE_ATTR, hit);
+                ir_own_A = PyValue_NULL;
+                PyValue receiver = ir_own_A;
+                frame->phase_state = 0;
+                {
+                    int retire_needed = _PyValue_MayDealloc(old_value);
+                    if (!retire_needed) {
+                        PyValue_XCLOSE(old_value); old_value = PyValue_NULL;
+                    }
+                    if (retire_needed) {
+                        int retire_failed = retire_published_values(tstate, frame, next_instr, NULL, old_value, PyValue_NULL, PyValue_NULL);
                         if (retire_failed < 0) { PROCESS_ERROR_AT(RAISE, 0, next_instr - 1); }
                         this_instr = frame->instr_ptr;
                         ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*this_instr);

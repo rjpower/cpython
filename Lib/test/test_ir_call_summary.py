@@ -1,7 +1,7 @@
 """Complete small Python calls retain ordinary values and callback control."""
 
-import sys
 import struct
+import sys
 import types
 import unittest
 
@@ -12,9 +12,30 @@ _testinternalcapi = import_helper.import_module("_testinternalcapi")
 ROUNDS = _testinternalcapi.SPECIALIZATION_THRESHOLD + 12
 
 
+def _function_factory():
+    def function():
+        pass
+    return function
+
+
+def versioned_function(code, namespace):
+    # MAKE_FUNCTION assigns a version; FunctionType itself deliberately does not.
+    factory = _function_factory.__code__
+    constants = tuple(code if isinstance(value, types.CodeType) else value
+                      for value in factory.co_consts)
+    return types.FunctionType(factory.replace(co_consts=constants), namespace)()
+
+
 def fresh(function, namespace=None):
-    return types.FunctionType(function.__code__.replace(),
+    return versioned_function(function.__code__.replace(),
                               function.__globals__ if namespace is None else namespace)
+
+
+def warm_reads(function, *cases):
+    # Nomination is cold: establish each callee read before warming its caller.
+    for _ in range(ROUNDS):
+        for arguments in cases:
+            function(*arguments)
 
 
 def summary_handlers(function):
@@ -45,7 +66,7 @@ class CallSummaryTests(unittest.TestCase):
                     co_code=struct.pack(f"<{len(words)}Q", *words),
                     co_stacksize=code.co_stacksize + 1,
                     co_linetable=b"", co_exceptiontable=b"")
-                invoke = types.FunctionType(changed, globals())
+                invoke = versioned_function(changed, globals())
                 target = fresh(identity)
                 value = object()
                 for _ in range(ROUNDS * 3):
@@ -95,7 +116,11 @@ class CallSummaryTests(unittest.TestCase):
         def choose(obj): return obj.left if obj.flag else obj.right
         def call(f, obj): return f(obj)
         for target in (projection, choose):
-            target, invoke = fresh(target), fresh(call)
+            target = fresh(target)
+            for flag in (False, True):
+                node.flag = flag
+                warm_reads(target, (node,))
+            invoke = fresh(call)
             for i in range(ROUNDS * 4):
                 node.flag = bool(i & 1)
                 expected = node.left if target.__name__ == "projection" or node.flag else node.right
@@ -126,7 +151,9 @@ class CallSummaryTests(unittest.TestCase):
         def equal(obj): return obj.left == obj.right
         def call(f, obj): return f(obj)
         for target in (less, equal):
-            target, invoke = fresh(target), fresh(call)
+            target = fresh(target)
+            warm_reads(target, (node,))
+            invoke = fresh(call)
             for _ in range(ROUNDS * 3):
                 self.assertIs(invoke(target, node), target(node))
             self.assertTrue(summary_handlers(invoke))
@@ -153,7 +180,11 @@ class CallSummaryTests(unittest.TestCase):
         def disjunction(obj): return obj.flag or obj.right
         def call(f, obj): return f(obj)
         for target in (conjunction, disjunction):
-            target, invoke = fresh(target), fresh(call)
+            target = fresh(target)
+            for flag in (False, True):
+                node.flag = flag
+                warm_reads(target, (node,))
+            invoke = fresh(call)
             for i in range(ROUNDS * 4):
                 node.flag = bool(i & 1)
                 self.assertIs(invoke(target, node), target(node))
@@ -170,7 +201,9 @@ class CallSummaryTests(unittest.TestCase):
         def project(obj): return obj.value
         def other(obj): return 77
         def call(f, obj): return f(obj)
-        project, invoke = fresh(project), fresh(call)
+        project = fresh(project)
+        warm_reads(project, (node,))
+        invoke = fresh(call)
         for _ in range(ROUNDS * 3):
             self.assertIs(invoke(project, node), node.value)
         self.assertTrue(summary_handlers(invoke))
@@ -199,7 +232,9 @@ class CallSummaryTests(unittest.TestCase):
         node.value = object()
         def project(obj): return obj.value
         def call(f, obj): return f(obj)
-        project, invoke = fresh(project), fresh(call)
+        project = fresh(project)
+        warm_reads(project, (node,))
+        invoke = fresh(call)
         for _ in range(ROUNDS * 3):
             self.assertIs(invoke(project, node), node.value)
         self.assertTrue(summary_handlers(invoke))
@@ -246,7 +281,9 @@ class CallSummaryTests(unittest.TestCase):
         node.value = object()
         def project(obj): return obj.value
         def call(f, obj): return f(obj)
-        project, invoke = fresh(project), fresh(call)
+        project = fresh(project)
+        warm_reads(project, (node,))
+        invoke = fresh(call)
         for _ in range(ROUNDS * 3):
             self.assertIs(invoke(project, node), node.value)
         self.assertTrue(summary_handlers(invoke))
@@ -270,8 +307,10 @@ class CallSummaryTests(unittest.TestCase):
         code = load.__code__.replace()
         first, second = object(), object()
         globals1, globals2 = {"TOKEN": first}, {"TOKEN": second}
-        a = types.FunctionType(code, globals1)
-        b = types.FunctionType(code, globals2)
+        a = versioned_function(code, globals1)
+        b = versioned_function(code, globals2)
+        self.assertIs(a.__code__, b.__code__)
+        warm_reads(a, ())
         invoke = fresh(call)
         for _ in range(ROUNDS * 3):
             self.assertIs(invoke(a), first)
@@ -279,6 +318,8 @@ class CallSummaryTests(unittest.TestCase):
         self.assertIs(invoke(b), second)
         globals2["TOKEN"] = first
         self.assertIs(invoke(b), first)
+        unversioned = types.FunctionType(code, globals2)
+        self.assertIs(invoke(unversioned), first)
         def replacement(): return 79
         b.__code__ = replacement.__code__
         self.assertEqual(invoke(b), 79)
@@ -302,7 +343,9 @@ class CallSummaryTests(unittest.TestCase):
         def make(): return Unused()
         def project(obj, unused): return obj.value
         def call(f, obj, factory): return f(obj, factory())
-        project, invoke = fresh(project), fresh(call)
+        project = fresh(project)
+        warm_reads(project, (node, None))
+        invoke = fresh(call)
         for _ in range(ROUNDS * 3):
             self.assertIs(invoke(project, node, make), node.value)
         self.assertTrue(summary_handlers(invoke))
@@ -333,7 +376,7 @@ class CallSummaryTests(unittest.TestCase):
                     sys.settrace(trace)
                     pass
         def make(): return Unused()
-        def ignore(unused): return None
+        def ignore(unused): return "ignored summary result"
         def call(f, factory, ordinary):
             f(factory())
             if ordinary:

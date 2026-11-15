@@ -148,10 +148,6 @@ gen_delegation_owner(_PyGenDelegation *record, PyThreadState *owner_hint)
         return owner_hint;
     }
     PyThreadState *current = _PyThreadState_GET();
-    if (record->state == _Py_GEN_DELEGATION_ENTERING) {
-        /* The claiming root may not yet be linked to its evaluator sentinel. */
-        return current;
-    }
     _PyThreadStateImpl *impl = (_PyThreadStateImpl *)current;
     int lock_head = impl->head_locked_frame_walk == 0;
     if (lock_head) {
@@ -174,9 +170,11 @@ gen_delegation_owner(_PyGenDelegation *record, PyThreadState *owner_hint)
     if (lock_head) {
         HEAD_UNLOCK(&_PyRuntime);
     }
-    if (found == NULL) {
+    if (found == NULL && record->state != _Py_GEN_DELEGATION_ENTERING) {
         Py_FatalError("running generator delegation has no owning thread");
     }
+    /* Before its evaluator sentinel is linked, ENTERING publishes no retained
+     * ancestry to invalidate. A foreign observer is not the claiming owner. */
     return found;
 }
 #endif

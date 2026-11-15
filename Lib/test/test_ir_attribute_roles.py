@@ -48,9 +48,11 @@ class AttributeRoleTests(unittest.TestCase):
                 self.extra = object()
             def identity(self):
                 return self
-        template = templates()["method"]
         for kind, expected in ((NoDict, "LOAD_ATTR_METHOD_NO_DICT_LOCAL_PAIR"),
                                (WithValues, "LOAD_ATTR_METHOD_WITH_VALUES_LOCAL_PAIR")):
+            # INLINE_VALUES is the selected type layout flag (object.h).
+            self.assertEqual(bool(kind.__flags__ & (1 << 2)), kind is WithValues)
+            template = templates()["method"]
             for code in routes(template.__code__):
                 function = types.FunctionType(code, template.__globals__)
                 receiver = kind()
@@ -65,7 +67,7 @@ class AttributeRoleTests(unittest.TestCase):
             pass
         class Owner:
             pass
-        Owner.payload = Payload()
+        Owner.payload = [Payload()]
         template = templates()["read"]
         for code in routes(template.__code__):
             function = types.FunctionType(code, template.__globals__)
@@ -73,14 +75,14 @@ class AttributeRoleTests(unittest.TestCase):
                 self.assertIs(function(lambda: Owner), Owner.payload)
             self.assertIn(CLASS, handlers(function))
             result = function(lambda: Owner)
-            reference = weakref.ref(result)
+            reference = weakref.ref(result[0])
             del Owner.payload
             gc.collect()
-            self.assertIs(reference(), result)
+            self.assertIs(reference(), result[0])
             del result
             gc.collect()
             self.assertIsNone(reference())
-            Owner.payload = Payload()
+            Owner.payload = [Payload()]
 
     def test_shape_store_publishes_before_displaced_finalizer(self):
         class Owner:
@@ -119,27 +121,31 @@ class AttributeRoleTests(unittest.TestCase):
         for code in routes(template.__code__):
             function = types.FunctionType(code, template.__globals__)
             events = []
-            class Meta(type):
-                def __del__(cls):
-                    events.append((reference() is result,
-                                   function(lambda: Stable) is Stable.payload))
-            owner = Meta("Owner", (), {"payload": Payload()})
+            owner = type("Owner", (), {"payload": [Payload()]})
             holder = [owner]
-            for _ in range(ROUNDS):
-                self.assertIs(function(lambda: holder[0]), owner.payload)
-            self.assertIn(CLASS, handlers(function))
             owner_reference = weakref.ref(owner)
-            reference = weakref.ref(owner.payload)
-            del owner
-            result = function(holder.pop)
-            self.assertEqual(holder, [])
-            # Classes may retain cycles. Observe eventual release, rather
-            # than require metaclass finalization during receiver retirement.
-            gc.collect()
-            self.assertIsNone(owner_reference())
-            self.assertEqual(events, [(True, True)])
-            self.assertEqual(_testinternalcapi.gc_verify(), [])
-            self.assertIs(reference(), result)
+            reference = weakref.ref(owner.payload[0])
+            result = None
+            def released():
+                events.append((result is not None and reference() is result[0],
+                               function(lambda: Stable) is Stable.payload))
+            finalizer = weakref.finalize(owner, released)
+            try:
+                for _ in range(ROUNDS):
+                    self.assertIs(function(lambda: holder[0]), owner.payload)
+                self.assertIn(CLASS, handlers(function))
+                del owner
+                result = function(holder.pop)
+                self.assertEqual(holder, [])
+                # Classes may retain cycles. Observe eventual release,
+                # rather than require it during receiver retirement.
+                gc.collect()
+                self.assertIsNone(owner_reference())
+                self.assertEqual(events, [(True, True)])
+                self.assertEqual(_testinternalcapi.gc_verify(), [])
+                self.assertIs(reference(), result[0])
+            finally:
+                finalizer.detach()
             del result
             gc.collect()
             self.assertIsNone(reference())

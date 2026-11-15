@@ -5290,6 +5290,140 @@
             }
         }
 
+        TARGET(CALL_AWAIT_EXACT_ARGS) {
+            int opcode = CALL_PY_EXACT_ARGS;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(CALL_PY_EXACT_ARGS);
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            _PyFb_CALL *fb = (_PyFb_CALL *)IR_FB(IR_D(ir_word));
+            int oparg = (int)IR_C(ir_word);
+            (void)oparg;
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            int call_base = IR_B(ir_word);
+            int call_destination = IR_A(ir_word);
+            int call_state = call_transaction_begin(frame, call_base, (1) + (1) + (oparg), call_destination, CALL_TRANSACTION_VECTOR, 2);
+            (void)call_state;
+            uint32_t call_feedback = IR_D(ir_word);
+            if (IR_IS_LOCAL(IR_A(ir_word)) || IR_A(ir_word) == IR_NO_DST) {
+                if (call_state & CALL_EFFECTS) { goto call_transaction_fallback_CALL_AWAIT_EXACT_ARGS; }
+                UPDATE_MISS_STATS(CALL);
+                JUMP_TO_PREDICTED(CALL_NO_SELF);
+            }
+            PyValue callable;
+            PyValue new_frame;
+            // _CHECK_PEP_523
+            {
+                if (IS_PEP523_HOOKED(tstate)) {
+                    if (call_state & CALL_EFFECTS) { goto call_transaction_fallback_CALL_AWAIT_EXACT_ARGS; }
+                    UPDATE_MISS_STATS(CALL);
+                    JUMP_TO_PREDICTED(CALL_NO_SELF);
+                }
+            }
+            // _CHECK_FUNCTION_VERSION
+            {
+                callable = window[0];
+                uint32_t func_version = fb->func_version;
+                (void)func_version;
+                if (Py_UNLIKELY(!PyValue_IsPointerSpaceAt(&window[0]))) {
+                    if (call_state & CALL_EFFECTS) { goto call_transaction_fallback_CALL_AWAIT_EXACT_ARGS; }
+                    UPDATE_MISS_STATS(CALL);
+                    JUMP_TO_PREDICTED(CALL_NO_SELF);
+                }
+                PyObject *callable_o = PyValue_AsKnownObjectBorrow(callable);
+                if (!PyFunction_Check(callable_o)) {
+                    if (call_state & CALL_EFFECTS) { goto call_transaction_fallback_CALL_AWAIT_EXACT_ARGS; }
+                    UPDATE_MISS_STATS(CALL);
+                    JUMP_TO_PREDICTED(CALL_NO_SELF);
+                }
+                PyFunctionObject *func = (PyFunctionObject *)callable_o;
+                if (func->func_version != func_version) {
+                    if (call_state & CALL_EFFECTS) { goto call_transaction_fallback_CALL_AWAIT_EXACT_ARGS; }
+                    UPDATE_MISS_STATS(CALL);
+                    JUMP_TO_PREDICTED(CALL_NO_SELF);
+                }
+            }
+            // _CHECK_FUNCTION_EXACT_ARGS
+            {
+                PyObject *callable_o = PyValue_AsKnownObjectBorrow(callable);
+                assert(PyFunction_Check(callable_o));
+                PyFunctionObject *func = (PyFunctionObject *)callable_o;
+                PyCodeObject *code = (PyCodeObject *)func->func_code;
+                if (code->co_argcount != oparg + ((call_state & CALL_SELF_PRESENT) != 0)) {
+                    if (call_state & CALL_EFFECTS) { goto call_transaction_fallback_CALL_AWAIT_EXACT_ARGS; }
+                    UPDATE_MISS_STATS(CALL);
+                    JUMP_TO_PREDICTED(CALL_NO_SELF);
+                }
+            }
+            // _CHECK_RECURSION_REMAINING
+            {
+                if (tstate->py_recursion_remaining <= 1) {
+                    if (call_state & CALL_EFFECTS) { goto call_transaction_fallback_CALL_AWAIT_EXACT_ARGS; }
+                    UPDATE_MISS_STATS(CALL);
+                    JUMP_TO_PREDICTED(CALL_NO_SELF);
+                }
+            }
+            // _INIT_CALL_AWAIT_EXACT_ARGS
+            {
+                frame->phase_state = 0;
+                _PyCallResult ir_await_entry = call_enter_private_await(
+                    tstate, frame, call_base, oparg, fb);
+                if (ir_await_entry.status > 0) {
+                    if (call_state & CALL_EFFECTS) { goto call_transaction_fallback_CALL_AWAIT_EXACT_ARGS; }
+                    UPDATE_MISS_STATS(CALL);
+                    JUMP_TO_PREDICTED(CALL_NO_SELF);
+                }
+                if (ir_await_entry.status < 0) {
+                    PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                }
+                new_frame = PyValue_Wrap(ir_await_entry.child);
+            }
+            // _PUSH_FRAME
+            {
+                assert(!IS_PEP523_HOOKED(tstate));
+                _PyInterpreterFrame *temp = PyValue_Unwrap(new_frame);
+                frame->phase_state = 0;
+                frame->phase_state = _PyIR_PHASE_AWAIT_WAIT;
+                assert(temp->previous == frame || temp->previous->previous == frame);
+                CALL_STAT_INC(inlined_py_calls);
+                frame = tstate->current_frame = temp;
+                tstate->py_recursion_remaining--;
+                slots = _PyFrame_Slots(frame);
+                LOAD_IP(0);
+                IR_SKIP_RESUME();
+                DTRACE_FUNCTION_ENTRY();
+                LLTRACE_RESUME_FRAME();
+            }
+            if (!PyValue_IsNull(ir_displaced)) {
+                frame->phase_state = 0;
+                if (finish_displaced_local(tstate, frame, next_instr, NULL, ir_displaced) < 0) {
+                    next_instr = frame->instr_ptr + 1;
+                    PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                }
+            }
+            DISPATCH();
+            call_transaction_fallback_CALL_AWAIT_EXACT_ARGS:;
+            assert(frame->instr_ptr == this_instr);
+            {
+                _PyCallResult call_result = call_transaction_run_vector(tstate, frame, call_base, call_destination, oparg, (0) | call_state);
+                if (call_result.status < 0) {
+                    PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                }
+                if (call_result.child != NULL) {
+                    DISPATCH_INLINED(call_result.child);
+                }
+                slots = _PyFrame_Slots(frame);
+                DISPATCH();
+            }
+        }
+
         TARGET(CALL_BOUND_METHOD_EXACT_ARGS) {
             int opcode = CALL_BOUND_METHOD_EXACT_ARGS;
             (void)(opcode);
@@ -5433,14 +5567,14 @@
                 PyFunctionObject *func = (PyFunctionObject *)PyValue_AsKnownObjectBorrow(callable);
                 PyCodeObject *code = (PyCodeObject *)func->func_code;
                 PyValue *base = args - has_self;
-                if (frame->owner != FRAME_OWNED_BY_THREAD) {
+                if (!_PyFrame_IsThreadResident(frame)) {
                     base = _PyDataStack_Slots(tstate->datastack_top);
                 }
                 _PyInterpreterFrame *pushed_frame = _PyFrame_ReserveForCall(
                     tstate, code, base, oparg + has_self, frame);
                 _PyFrame_Initialize(tstate, pushed_frame, callable, NULL,
                                 code, base, frame);
-                if (frame->owner != FRAME_OWNED_BY_THREAD) {
+                if (!_PyFrame_IsThreadResident(frame)) {
                     call_transfer_exact_args(base, window_base, oparg,
                         has_self ? CALL_SELF_SUPPLIED : CALL_SELF_ABSENT);
                 }
@@ -9613,14 +9747,14 @@
                 PyFunctionObject *func = (PyFunctionObject *)PyValue_AsKnownObjectBorrow(callable);
                 PyCodeObject *code = (PyCodeObject *)func->func_code;
                 PyValue *base = args - has_self;
-                if (frame->owner != FRAME_OWNED_BY_THREAD) {
+                if (!_PyFrame_IsThreadResident(frame)) {
                     base = _PyDataStack_Slots(tstate->datastack_top);
                 }
                 _PyInterpreterFrame *pushed_frame = _PyFrame_ReserveForCall(
                     tstate, code, base, oparg + has_self, frame);
                 _PyFrame_Initialize(tstate, pushed_frame, callable, NULL,
                                 code, base, frame);
-                if (frame->owner != FRAME_OWNED_BY_THREAD) {
+                if (!_PyFrame_IsThreadResident(frame)) {
                     call_transfer_exact_args(base, window_base, oparg,
                         has_self ? CALL_SELF_SUPPLIED : CALL_SELF_ABSENT);
                 }
@@ -11487,14 +11621,14 @@
                 PyFunctionObject *func = (PyFunctionObject *)PyValue_AsKnownObjectBorrow(callable);
                 PyCodeObject *code = (PyCodeObject *)func->func_code;
                 PyValue *base = args - has_self;
-                if (frame->owner != FRAME_OWNED_BY_THREAD) {
+                if (!_PyFrame_IsThreadResident(frame)) {
                     base = _PyDataStack_Slots(tstate->datastack_top);
                 }
                 _PyInterpreterFrame *pushed_frame = _PyFrame_ReserveForCall(
                     tstate, code, base, oparg + has_self, frame);
                 _PyFrame_Initialize(tstate, pushed_frame, callable, NULL,
                                 code, base, frame);
-                if (frame->owner != FRAME_OWNED_BY_THREAD) {
+                if (!_PyFrame_IsThreadResident(frame)) {
                     call_transfer_exact_args(base, window_base, oparg,
                         has_self ? CALL_SELF_SUPPLIED : CALL_SELF_ABSENT);
                 }
@@ -12057,14 +12191,14 @@
                 PyFunctionObject *func = (PyFunctionObject *)PyValue_AsKnownObjectBorrow(callable);
                 PyCodeObject *code = (PyCodeObject *)func->func_code;
                 PyValue *base = args - has_self;
-                if (frame->owner != FRAME_OWNED_BY_THREAD) {
+                if (!_PyFrame_IsThreadResident(frame)) {
                     base = _PyDataStack_Slots(tstate->datastack_top);
                 }
                 _PyInterpreterFrame *pushed_frame = _PyFrame_ReserveForCall(
                     tstate, code, base, oparg + has_self, frame);
                 _PyFrame_Initialize(tstate, pushed_frame, callable, NULL,
                                 code, base, frame);
-                if (frame->owner != FRAME_OWNED_BY_THREAD) {
+                if (!_PyFrame_IsThreadResident(frame)) {
                     call_transfer_exact_args(base, window_base, oparg,
                         has_self ? CALL_SELF_SUPPLIED : CALL_SELF_ABSENT);
                 }
@@ -14736,6 +14870,7 @@
                 STAT_INC(FOR_ITER, hit);
                 frame->phase_state = 0;
                 {
+                    assert(gen->gi_active_frame == NULL);
                     _PyInterpreterFrame *ir_resumed_frame = &gen->gi_iframe;
                     PyValue ir_resume_input = PyValue_None;
                     if (_PY_IR_FOR_ITER == _PY_IR_SEND) {
@@ -17655,7 +17790,7 @@
                 DTRACE_FUNCTION_RETURN();
                 _Py_LeaveRecursiveCallPy(tstate);
                 _PyInterpreterFrame *dying = frame;
-                int generator_return = dying->owner == FRAME_OWNED_BY_GENERATOR;
+                int generator_return = _PyFrame_IsGeneratorReturn(dying);
                 frame = tstate->current_frame = dying->previous;
                 frame->phase_state = 0;
                 frame->phase_state = 0;
@@ -17720,7 +17855,7 @@
                 DTRACE_FUNCTION_RETURN();
                 _Py_LeaveRecursiveCallPy(tstate);
                 _PyInterpreterFrame *dying = frame;
-                int generator_return = dying->owner == FRAME_OWNED_BY_GENERATOR;
+                int generator_return = _PyFrame_IsGeneratorReturn(dying);
                 frame = tstate->current_frame = dying->previous;
                 frame->phase_state = 0;
                 frame->phase_state = 0;
@@ -17809,7 +17944,18 @@
                 FT_ATOMIC_STORE_INT8_RELEASE(ir_yield_gen->gi_frame_state, FRAME_SUSPENDED_YIELD_FROM);
                 slots = _PyFrame_Slots(frame);
                 next_instr = frame->return_pc;
+                int ir_await_send_child = frame->owner == FRAME_OWNED_BY_AWAIT &&
+                    frame->phase_state == _PyIR_PHASE_AWAIT_SEND_CHILD;
                 if (_PyFrame_SetReturnValue(frame, outgoing)) { next_instr = frame->return_pc; }
+                if (ir_await_send_child) {
+                    _PyInterpreterFrame *ir_await_heap = _PyAwait_PrepareSuspend(tstate, frame);
+                    if (ir_await_heap == NULL) {
+                        PROCESS_ERROR_AT(RAISE, 0, frame->instr_ptr);
+                    }
+                    frame = ir_await_heap;
+                    slots = _PyFrame_Slots(frame);
+                    next_instr = frame->instr_ptr + 1;
+                }
                 LLTRACE_RESUME_FRAME();
                 DISPATCH();
             }
@@ -17901,7 +18047,18 @@
                 value = temp;
                 LLTRACE_RESUME_FRAME();
             }
+            int ir_await_send_child = frame->owner == FRAME_OWNED_BY_AWAIT &&
+                frame->phase_state == _PyIR_PHASE_AWAIT_SEND_CHILD;
             IR_STORE_RETURN(value);
+            if (ir_await_send_child) {
+                _PyInterpreterFrame *ir_await_heap = _PyAwait_PrepareSuspend(tstate, frame);
+                if (ir_await_heap == NULL) {
+                    PROCESS_ERROR_AT(RAISE, 0, frame->instr_ptr);
+                }
+                frame = ir_await_heap;
+                slots = _PyFrame_Slots(frame);
+                next_instr = frame->instr_ptr + 1;
+            }
             DISPATCH();
         }
 
@@ -22917,7 +23074,7 @@
                 DTRACE_FUNCTION_RETURN();
                 _Py_LeaveRecursiveCallPy(tstate);
                 _PyInterpreterFrame *dying = frame;
-                int generator_return = dying->owner == FRAME_OWNED_BY_GENERATOR;
+                int generator_return = _PyFrame_IsGeneratorReturn(dying);
                 frame = tstate->current_frame = dying->previous;
                 frame->phase_state = 0;
                 frame->phase_state = 0;
@@ -22969,7 +23126,7 @@
                 DTRACE_FUNCTION_RETURN();
                 _Py_LeaveRecursiveCallPy(tstate);
                 _PyInterpreterFrame *dying = frame;
-                int generator_return = dying->owner == FRAME_OWNED_BY_GENERATOR;
+                int generator_return = _PyFrame_IsGeneratorReturn(dying);
                 frame = tstate->current_frame = dying->previous;
                 frame->phase_state = 0;
                 frame->phase_state = 0;
@@ -23054,6 +23211,7 @@
                     PyGenObject *gen = (PyGenObject *)receiver_o;
                     frame->phase_state = 0;
                     {
+                        assert(gen->gi_active_frame == NULL);
                         _PyInterpreterFrame *ir_resumed_frame = &gen->gi_iframe;
                         PyValue ir_resume_input = PyValue_None;
                         if (_PY_IR_SEND == _PY_IR_SEND) {
@@ -23062,6 +23220,9 @@
                         }
                         frame->return_slot = (uint16_t)(_PY_IR_SEND == _PY_IR_SEND ? IR_B(ir_word) + 2 : IR_A(ir_word));
                         frame->return_pc = next_instr;
+                        if (frame->owner == FRAME_OWNED_BY_AWAIT) {
+                            frame->phase_state = _PyIR_PHASE_AWAIT_SEND_CHILD;
+                        }
                         ir_resumed_frame->previous = frame;
                         gen->gi_exc_state.previous_item = tstate->exc_info;
                         tstate->exc_info = &gen->gi_exc_state;
@@ -23130,6 +23291,16 @@
             }
             IR_PUBLISH_TEMP(window[1], null_or_index);
             IR_PUBLISH_TEMP(window[2], retval);
+            if (frame->owner == FRAME_OWNED_BY_AWAIT) {
+                frame->instr_ptr = this_instr;
+                _PyInterpreterFrame *ir_await_heap = _PyAwait_PrepareSuspend(tstate, frame);
+                if (ir_await_heap == NULL) {
+                    PROCESS_ERROR_AT(RAISE, 0, frame->instr_ptr);
+                }
+                frame = ir_await_heap;
+                slots = _PyFrame_Slots(frame);
+                next_instr = frame->instr_ptr + 1;
+            }
             DISPATCH();
         }
 
@@ -23203,6 +23374,16 @@
             IR_PUBLISH_TEMP(window[0], asend);
             IR_PUBLISH_TEMP(window[1], null_out);
             IR_PUBLISH_TEMP(window[2], retval);
+            if (frame->owner == FRAME_OWNED_BY_AWAIT) {
+                frame->instr_ptr = this_instr;
+                _PyInterpreterFrame *ir_await_heap = _PyAwait_PrepareSuspend(tstate, frame);
+                if (ir_await_heap == NULL) {
+                    PROCESS_ERROR_AT(RAISE, 0, frame->instr_ptr);
+                }
+                frame = ir_await_heap;
+                slots = _PyFrame_Slots(frame);
+                next_instr = frame->instr_ptr + 1;
+            }
             DISPATCH();
         }
 
@@ -23256,6 +23437,7 @@
                 STAT_INC(SEND, hit);
                 frame->phase_state = 0;
                 {
+                    assert(gen->gi_active_frame == NULL);
                     _PyInterpreterFrame *ir_resumed_frame = &gen->gi_iframe;
                     PyValue ir_resume_input = PyValue_None;
                     if (_PY_IR_SEND == _PY_IR_SEND) {
@@ -23264,6 +23446,9 @@
                     }
                     frame->return_slot = (uint16_t)(_PY_IR_SEND == _PY_IR_SEND ? IR_B(ir_word) + 2 : IR_A(ir_word));
                     frame->return_pc = next_instr;
+                    if (frame->owner == FRAME_OWNED_BY_AWAIT) {
+                        frame->phase_state = _PyIR_PHASE_AWAIT_SEND_CHILD;
+                    }
                     ir_resumed_frame->previous = frame;
                     gen->gi_exc_state.previous_item = tstate->exc_info;
                     tstate->exc_info = &gen->gi_exc_state;
@@ -23365,6 +23550,16 @@
             }
             IR_PUBLISH_TEMP(window[1], null_or_index);
             IR_PUBLISH_TEMP(window[2], next);
+            if (frame->owner == FRAME_OWNED_BY_AWAIT) {
+                frame->instr_ptr = this_instr;
+                _PyInterpreterFrame *ir_await_heap = _PyAwait_PrepareSuspend(tstate, frame);
+                if (ir_await_heap == NULL) {
+                    PROCESS_ERROR_AT(RAISE, 0, frame->instr_ptr);
+                }
+                frame = ir_await_heap;
+                slots = _PyFrame_Slots(frame);
+                next_instr = frame->instr_ptr + 1;
+            }
             DISPATCH();
         }
 
@@ -25529,7 +25724,18 @@
             FT_ATOMIC_STORE_INT8_RELEASE(ir_yield_gen->gi_frame_state, FRAME_SUSPENDED_YIELD_FROM);
             slots = _PyFrame_Slots(frame);
             next_instr = frame->return_pc;
+            int ir_await_send_child = frame->owner == FRAME_OWNED_BY_AWAIT &&
+                frame->phase_state == _PyIR_PHASE_AWAIT_SEND_CHILD;
             if (_PyFrame_SetReturnValue(frame, outgoing)) { next_instr = frame->return_pc; }
+            if (ir_await_send_child) {
+                _PyInterpreterFrame *ir_await_heap = _PyAwait_PrepareSuspend(tstate, frame);
+                if (ir_await_heap == NULL) {
+                    PROCESS_ERROR_AT(RAISE, 0, frame->instr_ptr);
+                }
+                frame = ir_await_heap;
+                slots = _PyFrame_Slots(frame);
+                next_instr = frame->instr_ptr + 1;
+            }
             LLTRACE_RESUME_FRAME();
             DISPATCH();
         }
@@ -25597,7 +25803,18 @@
                 value = temp;
                 LLTRACE_RESUME_FRAME();
             }
+            int ir_await_send_child = frame->owner == FRAME_OWNED_BY_AWAIT &&
+                frame->phase_state == _PyIR_PHASE_AWAIT_SEND_CHILD;
             IR_STORE_CANONICAL_RETURN(value);
+            if (ir_await_send_child) {
+                _PyInterpreterFrame *ir_await_heap = _PyAwait_PrepareSuspend(tstate, frame);
+                if (ir_await_heap == NULL) {
+                    PROCESS_ERROR_AT(RAISE, 0, frame->instr_ptr);
+                }
+                frame = ir_await_heap;
+                slots = _PyFrame_Slots(frame);
+                next_instr = frame->instr_ptr + 1;
+            }
             DISPATCH();
         }
 

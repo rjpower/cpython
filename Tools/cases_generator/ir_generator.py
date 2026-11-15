@@ -5078,7 +5078,11 @@ class IREmitter(Emitter):
                 "IR_BINARY_READER"} for t in stmt.contents):
             # Terminal cleanup retires its loan before unlinking, and its
             # actual reentrant continuation promotes the remaining chain.
-            if escape.kills is not None:
+            # The analyzer records only the release operand's first token.
+            # A member/array expression can start with a non-PyValue object;
+            # only a complete simple operand supports the scalar guard.
+            if (escape.kills is not None and
+                    stmt.contents[stmt.contents.index(escape.kills) + 1].kind == "RPAREN"):
                 # A folded local's release owns nothing. A real input's
                 # nonfinal close cannot invalidate any caller anchor.
                 var = find_local(escape.kills.text, storage)

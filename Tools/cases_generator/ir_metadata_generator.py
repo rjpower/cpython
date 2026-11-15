@@ -26,6 +26,15 @@ from cwriter import CWriter
 from ir_generator import (
     BINARY_OP_FAMILY,
     EXECUTION_VARIANTS,
+    PREPARED_PENDING,
+    PREPARED_PREFIX,
+    prepared_calls,
+    prepared_handlers,
+    canonical_result_source,
+    normal_transfer_kind,
+    ROLE_BASE,
+    ROLE_DST,
+    LOC_C,
     canonical_handler,
     call_role_variant,
     call_role_variants,
@@ -91,26 +100,29 @@ def handler_facts(analysis: Analysis, formats: dict[str, IRFormat]
         call_role = call_role_variant(name)
         if call_role is not None:
             base = call_role[1]
+        prepared = name in prepared_handlers(analysis)
+        if prepared:
+            base = PREPARED_PREFIX
         bases[name] = base
         parts = ["_PyIR_H_METADATA"]
         if name in dispatch:
             parts.append("_PyIR_H_DISPATCH")
             if inst is not None and not inst.properties.no_save_ip:
                 parts.append("_PyIR_H_SAVES_IP")
-        if inst is not None and inst.family:
+        if prepared or inst is not None and inst.family:
             parts.append("_PyIR_H_SPECIALIZED")
         if name.startswith("INSTRUMENTED_"):
             parts.append("_PyIR_H_INSTRUMENTED")
         if name in binary:
             parts.append("_PyIR_H_BINARY_OP")
-        if name in analysis.ir_only or name in EXECUTION_VARIANTS or call_role is not None:
+        if prepared or name in analysis.ir_only or name in EXECUTION_VARIANTS or call_role is not None:
             parts.append("_PyIR_H_IR_ONLY")
         if name.endswith("_NOFB"):
             parts.append("_PyIR_H_NOFB")
         if name in analysis.pseudos:
             parts.append("_PyIR_H_PSEUDO")
         if name in dispatch and (inst is None or not inst.family) \
-                and not name.startswith("INSTRUMENTED_"):
+                and not prepared and not name.startswith("INSTRUMENTED_"):
             parts.append("_PyIR_H_PRISTINE")
             fmt = formats[name]
             if (fmt.fb != "_PyIR_LOC_NONE" and inst is not None
@@ -251,6 +263,37 @@ def generate_ir_metadata(
         for name in ir_only:
             out.emit(f"#define {name:<46} {ids[name]}\n")
         out.emit("\n")
+        spans = prepared_calls(analysis)
+        if spans:
+            prefix = insts[PREPARED_PREFIX]
+            if (canonical_result_source(prefix, formats[PREPARED_PREFIX]) is None or
+                    normal_transfer_kind(prefix, formats[PREPARED_PREFIX]) != "_PyIR_TRANSFER_LOCAL_DUP"):
+                raise ValueError("prepared prefix lacks its local snapshot source contract")
+        out.emit("/* These selectors carry only common cold admission; no value facts. */\n")
+        out.emit("static inline int\n_PyIR_PreparedCallExtent(int handler) {\n")
+        out.emit("switch (handler) {\n")
+        for name in prepared_handlers(analysis):
+            out.emit(f"case {name}:\n")
+        if spans:
+            out.emit("return 2;\n")
+        out.emit("default: return 0;\n}\n}\n")
+        out.emit("static inline int\n_PyIR_PreparedCallHead(int consumer) {\nswitch (consumer) {\n")
+        for name, span in spans.items():
+            out.emit(f"case {span.consumer}: return {name};\n")
+        out.emit(f"default: return {PREPARED_PENDING if spans else 0};\n}}\n}}\n")
+        out.emit("static inline int\n_PyIR_PreparedCallPrefix(int handler) {\n")
+        out.emit(f"return handler == {PREPARED_PREFIX};\n" if spans else "return 0;\n")
+        out.emit("}\n\n")
+        out.emit("static inline int\n_PyIR_PreparedCallWindow(int handler) {\nswitch (handler) {\n")
+        if spans:
+            for name in sorted(insts):
+                fmt = formats[name]
+                if (fmt.group == "CALL" and not name.startswith("INSTRUMENTED_")
+                        and fmt.window and fmt.field_of(ROLE_BASE) == "B"
+                        and fmt.field_of(ROLE_DST) == "A" and fmt.imm == LOC_C):
+                    out.emit(f"case {name}:\n")
+            out.emit("return 1;\n")
+        out.emit("default: return 0;\n}\n}\n\n")
         for kind, bit in (("SPECIALIZED", 1), ("INSTRUMENTED", 2),
                           ("BINARY_OP", 4), ("IR_ONLY", 8), ("NOFB", 16),
                           ("PSEUDO", 32), ("METADATA", 64), ("DISPATCH", 128),

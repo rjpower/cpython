@@ -1433,6 +1433,10 @@ validate_code_structure(struct _PyCodeConstructor *con)
             PyErr_SetString(PyExc_ValueError, "code: native-only executable handler");
             return -1;
         }
+        if (_PyIR_FormatOf(handler)->effects & _PyIR_EXECUTION_ONLY) {
+            PyErr_SetString(PyExc_ValueError, "code: execution-only handler");
+            return -1;
+        }
         if (_PyIR_FormatOf(handler)->effects & _PyIR_LEARNED_ONLY) {
             PyErr_SetString(PyExc_ValueError, "code: learned-only executable handler");
             return -1;
@@ -3485,7 +3489,8 @@ semantic_has_exceptional_predecessor(const semantic_image *image, int pc)
 
 static int
 normal_transfer_proof(const semantic_image *image,
-                      const _PyIRCodePlan **plan, PyObject **normalized)
+                      const _PyIRCodePlan **plan, PyObject **normalized,
+                      _PyIRWord *executing)
 {
     assert(plan == NULL || normalized == NULL);
     if (normalized != NULL) {
@@ -3788,6 +3793,28 @@ normal_transfer_proof(const semantic_image *image,
         int complete = work.blocks[b].complete;
         work.delegated = work.blocks[b].delegated;
         for (int i = work.blocks[b].start; i < work.blocks[b].end; i++) {
+#ifndef Py_GIL_DISABLED
+            /* Inspect only final incoming facts. Replay always reads the
+             * immutable image, never the unpublished execution aliases. */
+            if (executing != NULL && i + 1 < n &&
+                _PyIR_PreparedCallPrefix(IR_HANDLER(words[i])) &&
+                _PyIR_PreparedCallWindow(IR_HANDLER(words[i + 1])))
+            {
+                int dst = (int)IR_A(words[i]);
+                int base = (int)IR_B(words[i + 1]);
+                int argc = admitted_word_arg(words[i + 1], image->fbinit, image->nfb);
+                if (dst >= nl && dst != IR_NO_DST && argc > 0 &&
+                    dst >= base + 2 && dst < base + 2 + argc)
+                {
+                    unsigned int facts = semantic_home_facts(&work, state, dst, nl);
+                    if ((facts & (1u << SEM_NO_HOME)) &&
+                        !(facts & (1u << SEM_MAY_OWNER)))
+                    {
+                        _PyIR_SetHandler(&executing[i], _PyIR_PreparedCallHead(0));
+                    }
+                }
+            }
+#endif
             if (semantic_error_snapshots(image, &work, state, i, complete) < 0 ||
                 semantic_step(image, &work, state, i, 1, &complete) < 0) {
                 result = -1;
@@ -3928,7 +3955,7 @@ validate_normal_transfers(struct _PyCodeConstructor *con, PyObject **normalized)
             (int)(PyBytes_GET_SIZE(con->fbinit) / sizeof(uint32_t)),
         .semantic = _PyIRSemantic_Stored(con->exceptiontable),
     };
-    int result = normal_transfer_proof(&image, NULL, normalized);
+    int result = normal_transfer_proof(&image, NULL, normalized, NULL);
     if (result < 0 && PyErr_ExceptionMatches(PyExc_ValueError)) {
         _PyErr_FormatNote("while admitting %U (%U)", con->qualname, con->filename);
     }
@@ -3936,7 +3963,8 @@ validate_normal_transfers(struct _PyCodeConstructor *con, PyObject **normalized)
 }
 
 int
-_PyCode_BuildSemanticPlan(PyCodeObject *co, const _PyIRCodePlan **plan)
+_PyCode_BuildSemanticPlan(PyCodeObject *co, const _PyIRCodePlan **plan,
+                          _PyIRWord *executing)
 {
     *plan = NULL;
     int nl = co->co_nlocalsplus;
@@ -3959,7 +3987,7 @@ _PyCode_BuildSemanticPlan(PyCodeObject *co, const _PyIRCodePlan **plan)
         .nfb = co->co_nfeedback,
         .semantic = _PyIRSemantic_Stored(co->co_exceptiontable),
     };
-    return normal_transfer_proof(&image, plan, NULL);
+    return normal_transfer_proof(&image, plan, NULL, executing);
 }
 
 /* The normalized words and all semantic proofs refer to the same immutable

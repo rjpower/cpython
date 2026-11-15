@@ -309,23 +309,10 @@ instr_entry(_PyInstr *instr)
 static inline int
 set_opcode(_PyInstr *instr, int opcode)
 {
-#ifdef Py_GIL_DISABLED
-    _PyIRWord old = _Py_atomic_load_uint64_relaxed(instr);
-    int handler = IR_HANDLER(old);
-    if (_PyIR_HandlerFlags[handler] & _PyIR_H_INSTRUMENTED) {
-        /* Lost race with instrumentation */
-        return 0;
-    }
-    _PyIRWord new = (old & ~(_PyIRWord)0xFFFF) | (uint16_t)opcode;
-    if (!_Py_atomic_compare_exchange_uint64(instr, &old, new)) {
-        /* Lost race with instrumentation */
-        return 0;
-    }
-    return 1;
-#else
-    _PyIR_SetHandler(instr, opcode);
-    return 1;
-#endif
+    _PyInterpreterFrame *frame = current_frame();
+    _PyIRWord *words = _PyFrame_Exec(frame)->words;
+    return _PyIR_ReplaceHandler(_PyFrame_GetCode(frame), words,
+                                (int)(instr - words), opcode, 1);
 }
 
 static inline void

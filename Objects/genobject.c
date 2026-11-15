@@ -231,6 +231,7 @@ _PyGen_MaterializeDelegationSlow(PyGenObject *gen, _PyGenDelegation *record,
     /* ENTERING leaves the original input owner in place. Its continuation
      * publishes None once with the existing setter only if entry proceeds.
      * RUNNING transfers its unchanged recursion debt to ordinary exits. */
+    _Py_atomic_fence_release();
     _PyMem_RawFree(NULL, record->links);
     _PyMem_RawFree(NULL, record);
 }
@@ -448,21 +449,7 @@ gen_yieldfrom_ref(PyGenObject *gen, int8_t prior_state)
            _PyGen_GetEffectiveState(gen) == FRAME_SUSPENDED_YIELD_FROM ||
            _PyGen_GetEffectiveState(gen) == FRAME_SUSPENDED_YIELD_FROM_LOCKED);
     _PyInterpreterFrame *frame = &gen->gi_iframe;
-    int home;
-#ifndef Py_GIL_DISABLED
-    _PyGenDelegation *record = gen->gi_delegation;
-    if (record != NULL && gen != record->leaf) {
-        assert(!(record->sequence & 1));
-        uint16_t index = gen_delegation_index(record, gen);
-        const _PyIRDelegationLoop *loop = record->links[index].loop;
-        assert(loop != NULL);
-        home = loop->receiver;
-    }
-    else
-#endif
-    {
-        home = _PyIR_DelegatedReceiverHome(frame);
-    }
+    int home = _PyIR_DelegatedReceiverHome(frame);
     if (home < 0) {
         PyErr_SetString(PyExc_SystemError, "invalid delegated generator suspension");
         return NULL;

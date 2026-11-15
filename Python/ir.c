@@ -17,6 +17,7 @@
 #include "pycore_backoff.h"         // adaptive_counter_warmup()
 #include "pycore_code.h"            // _PyCode_WORDS()
 #include "pycore_critical_section.h" // Py_BEGIN_CRITICAL_SECTION()
+#include "pycore_genobject.h"     // _PyGen_GetDelegationView()
 #include "pycore_interpframe.h"     // _PyFrame_GetCode()
 #include "pycore_ir.h"
 #include "pycore_opcode_metadata.h" // _PyOpcode_Deopt
@@ -686,7 +687,15 @@ frame_image_site(_PyInterpreterFrame *frame, const _PyInstr *origin, uint32_t *s
 int
 _PyIR_DelegatedReceiverHome(_PyInterpreterFrame *frame)
 {
-    unsigned int phase = frame->phase_state;
+    _PyGenDelegationView view;
+    if (frame->owner != FRAME_OWNED_BY_GENERATOR ||
+        !_PyGen_GetDelegationView(_PyGen_GetGeneratorFromFrame(frame), &view))
+    {
+        view.phase_state = frame->phase_state;
+        view.instr_ptr = frame->instr_ptr;
+        view.return_slot = frame->return_slot;
+    }
+    unsigned int phase = view.phase_state;
     if (!((phase == _PyIR_PHASE_YIELD_DELEGATED &&
            frame->owner == FRAME_OWNED_BY_GENERATOR) ||
           (phase == (_PyIR_PHASE_CAPTURED | _PyIR_PHASE_YIELD_DELEGATED) &&
@@ -696,7 +705,7 @@ _PyIR_DelegatedReceiverHome(_PyInterpreterFrame *frame)
         return -1;
     }
     uint32_t continuation;
-    _PyCodeExec *exec = frame_image_site(frame, frame->instr_ptr, &continuation);
+    _PyCodeExec *exec = frame_image_site(frame, view.instr_ptr, &continuation);
     if (exec == NULL || continuation == 0) {
         return -1;
     }
@@ -707,7 +716,7 @@ _PyIR_DelegatedReceiverHome(_PyInterpreterFrame *frame)
         return -1;
     }
     int dst = (int)IR_A(word), outgoing = (int)IR_B(word), receiver = (int)IR_D(word);
-    if (dst != frame->return_slot ||
+    if (dst != view.return_slot ||
         outgoing < co->co_nlocalsplus || outgoing >= _PyFrame_NumSlotsForCodeObject(co) ||
         receiver < co->co_nlocalsplus ||
         receiver >= _PyFrame_NumSlotsForCodeObject(co) ||

@@ -2256,6 +2256,12 @@ _PyEval_ProcessError(PyThreadState *tstate, _PyInterpreterFrame *frame,
     for (;;) {
         assert(frame == tstate->current_frame);
         assert(frame->owner != FRAME_OWNED_BY_INTERPRETER);
+        if (frame->owner == FRAME_OWNED_BY_GENERATOR) {
+            _PyGen_MaterializeDelegation(_PyGen_GetGeneratorFromFrame(frame), tstate);
+        }
+        if (ingress == _PyIR_ERROR_INGRESS_CALLER) {
+            origin = frame->instr_ptr;
+        }
         PyCodeObject *code = _PyFrame_GetCode(frame);
         _PyIRHomeView view;
         _PyIRHomeAuthority authority = _PyIR_HOME_NONE;
@@ -2390,7 +2396,6 @@ _PyEval_ProcessError(PyThreadState *tstate, _PyInterpreterFrame *frame,
             tstate->current_frame = frame->previous;
             return (_PyIRErrorResult){NULL, _PyIR_ERROR_EXIT};
         }
-        origin = frame->instr_ptr;
         ingress = _PyIR_ERROR_INGRESS_CALLER;
         checkpoint = 0;
         value_temps = NULL;
@@ -3337,6 +3342,7 @@ clear_gen_frame(PyThreadState *tstate, _PyInterpreterFrame *frame,
 {
     assert(frame->owner == FRAME_OWNED_BY_GENERATOR);
     PyGenObject *gen = _PyGen_GetGeneratorFromFrame(frame);
+    _PyGen_MaterializeDelegation(gen, tstate);
     FT_ATOMIC_STORE_INT8_RELEASE(gen->gi_frame_state, FRAME_CLEARED);
     assert(tstate->exc_info == &gen->gi_exc_state);
     tstate->exc_info = gen->gi_exc_state.previous_item;
@@ -3359,6 +3365,7 @@ clear_error_frame(PyThreadState *tstate, _PyInterpreterFrame *frame)
     }
     assert(frame->owner == FRAME_OWNED_BY_GENERATOR);
     PyGenObject *gen = _PyGen_GetGeneratorFromFrame(frame);
+    _PyGen_MaterializeDelegation(gen, tstate);
     FT_ATOMIC_STORE_INT8_RELEASE(gen->gi_frame_state, FRAME_CLEARED);
     assert(tstate->exc_info == &gen->gi_exc_state);
     tstate->exc_info = gen->gi_exc_state.previous_item;
@@ -6323,7 +6330,7 @@ _PyEval_GetAwaitable(PyObject *iterable, int oparg)
     }
     else if (PyCoro_CheckExact(iter)) {
         PyCoroObject *coro = (PyCoroObject *)iter;
-        int8_t frame_state = FT_ATOMIC_LOAD_INT8_RELAXED(coro->cr_frame_state);
+        int8_t frame_state = _PyGen_GetEffectiveState((PyGenObject *)coro);
         if (frame_state == FRAME_SUSPENDED_YIELD_FROM ||
             frame_state == FRAME_SUSPENDED_YIELD_FROM_LOCKED)
         {

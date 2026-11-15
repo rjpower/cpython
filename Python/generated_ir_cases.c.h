@@ -3400,7 +3400,7 @@
                 pushed_frame->base[0] = IR_TAKE(container, ir_own_B);
                 ir_own_C = IR_CONSUME_INPUT(IR_C(ir_word), sub);
                 pushed_frame->base[1] = IR_TAKE(sub, ir_own_C);
-                frame->return_slot = (uint16_t)IR_A(ir_word);
+                _PyFrame_BindReturnRecipient(frame,IR_A(ir_word));
                 frame->return_pc = next_instr;
                 new_frame = PyValue_Wrap(pushed_frame);
             }
@@ -5449,7 +5449,7 @@
             }
             // _SAVE_RETURN_SLOT
             {
-                frame->return_slot = (uint16_t)IR_A(ir_word);
+                _PyFrame_BindReturnRecipient(frame,IR_A(ir_word));
                 frame->return_pc = next_instr;
             }
             // _PUSH_FRAME
@@ -9629,7 +9629,7 @@
             }
             // _SAVE_RETURN_SLOT
             {
-                frame->return_slot = (uint16_t)IR_A(ir_word);
+                _PyFrame_BindReturnRecipient(frame,IR_A(ir_word));
                 frame->return_pc = next_instr;
             }
             // _PUSH_FRAME
@@ -11503,7 +11503,7 @@
             }
             // _SAVE_RETURN_SLOT
             {
-                frame->return_slot = (uint16_t)IR_A(ir_word);
+                _PyFrame_BindReturnRecipient(frame,IR_A(ir_word));
                 frame->return_pc = next_instr;
             }
             // _PUSH_FRAME
@@ -12073,7 +12073,7 @@
             }
             // _SAVE_RETURN_SLOT
             {
-                frame->return_slot = (uint16_t)IR_A(ir_word);
+                _PyFrame_BindReturnRecipient(frame,IR_A(ir_word));
                 frame->return_pc = next_instr;
             }
             // _PUSH_FRAME
@@ -14742,7 +14742,7 @@
                         ir_resume_input = IR_SLOT(IR_B(ir_word) + 2);
                         IR_SLOT(IR_B(ir_word) + 2) = PyValue_NULL;
                     }
-                    frame->return_slot = (uint16_t)(_PY_IR_FOR_ITER == _PY_IR_SEND ? IR_B(ir_word) + 2 : IR_A(ir_word));
+                    _PyFrame_BindReturnRecipient(frame, IR_A(ir_word));
                     frame->return_pc = next_instr;
                     ir_resumed_frame->previous = frame;
                     gen->gi_exc_state.previous_item = tstate->exc_info;
@@ -17800,7 +17800,7 @@
                 ir_yield_gen->gi_exc_state.previous_item = NULL;
                 _Py_LeaveRecursiveCallPy(tstate);
                 _PyInterpreterFrame *ir_yield_frame = frame;
-                ir_yield_frame->return_slot = (uint16_t)IR_A(ir_word);
+                _PyFrame_BindReturnRecipient(ir_yield_frame, IR_A(ir_word));
                 _PyThreadState_UpdateLastProfiledFrame(tstate, frame, frame->previous);
                 frame = tstate->current_frame = frame->previous;
                 ir_yield_frame->previous = NULL;
@@ -17877,7 +17877,7 @@
                 gen->gi_exc_state.previous_item = NULL;
                 _Py_LeaveRecursiveCallPy(tstate);
                 _PyInterpreterFrame *gen_frame = frame;
-                gen_frame->return_slot = (uint16_t)IR_A(ir_word);
+                _PyFrame_BindReturnRecipient(gen_frame,IR_A(ir_word));
                 frame->phase_state = 0;
                 frame->phase_state = 0;
                 _PyThreadState_UpdateLastProfiledFrame(tstate, gen_frame, gen_frame->previous);
@@ -18786,7 +18786,7 @@
             }
             // _SAVE_RETURN_SLOT
             {
-                frame->return_slot = (uint16_t)IR_A(ir_word);
+                _PyFrame_BindReturnRecipient(frame,IR_A(ir_word));
                 frame->return_pc = next_instr;
             }
             // _PUSH_FRAME
@@ -19454,7 +19454,7 @@
             }
             // _SAVE_RETURN_SLOT
             {
-                frame->return_slot = (uint16_t)IR_A(ir_word);
+                _PyFrame_BindReturnRecipient(frame,IR_A(ir_word));
                 frame->return_pc = next_instr;
             }
             // _PUSH_FRAME
@@ -22866,7 +22866,7 @@
             frame->phase_state = 0;
             _PyInterpreterFrame *gen_frame = &gen->gi_iframe;
             _PyFrame_CopyCreatedGenerator(frame, gen_frame);
-            gen_frame->return_slot = (uint16_t)IR_A(ir_word);
+            _PyFrame_BindReturnRecipient(gen_frame,IR_A(ir_word));
             assert(frame->frame_obj == NULL);
             gen->gi_frame_state = FRAME_CREATED;
             gen_frame->owner = FRAME_OWNED_BY_GENERATOR;
@@ -23060,7 +23060,7 @@
                             ir_resume_input = IR_SLOT(IR_B(ir_word) + 2);
                             IR_SLOT(IR_B(ir_word) + 2) = PyValue_NULL;
                         }
-                        frame->return_slot = (uint16_t)(_PY_IR_SEND == _PY_IR_SEND ? IR_B(ir_word) + 2 : IR_A(ir_word));
+                        _PyFrame_BindReturnRecipient(frame, IR_B(ir_word) + 2);
                         frame->return_pc = next_instr;
                         ir_resumed_frame->previous = frame;
                         gen->gi_exc_state.previous_item = tstate->exc_info;
@@ -23262,7 +23262,7 @@
                         ir_resume_input = IR_SLOT(IR_B(ir_word) + 2);
                         IR_SLOT(IR_B(ir_word) + 2) = PyValue_NULL;
                     }
-                    frame->return_slot = (uint16_t)(_PY_IR_SEND == _PY_IR_SEND ? IR_B(ir_word) + 2 : IR_A(ir_word));
+                    _PyFrame_BindScratchReturnRecipient(frame, IR_B(ir_word) + 2);
                     frame->return_pc = next_instr;
                     ir_resumed_frame->previous = frame;
                     gen->gi_exc_state.previous_item = tstate->exc_info;
@@ -25520,7 +25520,7 @@
             ir_yield_gen->gi_exc_state.previous_item = NULL;
             _Py_LeaveRecursiveCallPy(tstate);
             _PyInterpreterFrame *ir_yield_frame = frame;
-            ir_yield_frame->return_slot = (uint16_t)IR_A(ir_word);
+            _PyFrame_BindReturnRecipient(ir_yield_frame, IR_A(ir_word));
             _PyThreadState_UpdateLastProfiledFrame(tstate, frame, frame->previous);
             frame = tstate->current_frame = frame->previous;
             ir_yield_frame->previous = NULL;
@@ -25573,7 +25573,7 @@
                 gen->gi_exc_state.previous_item = NULL;
                 _Py_LeaveRecursiveCallPy(tstate);
                 _PyInterpreterFrame *gen_frame = frame;
-                gen_frame->return_slot = (uint16_t)IR_A(ir_word);
+                _PyFrame_BindReturnRecipient(gen_frame,IR_A(ir_word));
                 frame->phase_state = 0;
                 frame->phase_state = 0;
                 _PyThreadState_UpdateLastProfiledFrame(tstate, gen_frame, gen_frame->previous);

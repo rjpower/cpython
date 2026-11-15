@@ -6,6 +6,7 @@
 #include "pycore_audit.h"         // _PySys_Audit()
 #include "pycore_ceval.h"         // export _PyEval_SetProfile()
 #include "pycore_frame.h"         // PyFrameObject members
+#include "pycore_genobject.h"     // _PyGen_InvalidateDelegations()
 #include "pycore_interpframe.h"   // _PyFrame_GetCode()
 #include "pycore_ir.h"            // _PyCode_InstrHandler()
 #include "pycore_ir_source.h"     // _PyIRObservation_Stored()
@@ -682,6 +683,7 @@ _PyEval_SetProfileValue(PyThreadState *tstate, _Py_valuetracefunc vfunc,
     }
 
     _PyEval_StopTheWorld(interp);
+    _PyGen_InvalidateDelegations(interp);
     PyObject *old_profileobj = swap_profile_func_arg(tstate, vfunc, ofunc, arg);
     int ret = set_monitoring_profile_events(interp);
     _PyEval_StartTheWorld(interp);
@@ -720,6 +722,7 @@ _PyEval_SetProfileValueAllThreads(PyInterpreterState *interp,
         _PyEval_StartTheWorld(interp);
         return -1;
     }
+    _PyGen_InvalidateDelegationsLocked(interp);
     _Py_FOR_EACH_TSTATE_UNLOCKED(interp, tstate) {
         PyObject *old = swap_profile_func_arg(tstate, vfunc, ofunc, arg);
         PyTuple_SET_VALUE(old_profileobjs, --num_thread_states, PyValue_PrepareOwned(old));
@@ -858,6 +861,7 @@ _PyEval_SetTraceValue(PyThreadState *tstate, _Py_valuetracefunc vfunc,
 
     int err = 0;
     _PyEval_StopTheWorld(interp);
+    _PyGen_InvalidateDelegations(interp);
     PyObject *old_traceobj = swap_trace_func_arg(tstate, vfunc, ofunc, arg);
     err = set_monitoring_trace_events(interp);
     if (err != 0) {
@@ -903,6 +907,7 @@ _PyEval_SetTraceValueAllThreads(PyInterpreterState *interp,
         _PyEval_StartTheWorld(interp);
         return -1;
     }
+    _PyGen_InvalidateDelegationsLocked(interp);
     _Py_FOR_EACH_TSTATE_UNLOCKED(interp, tstate) {
         PyObject *old = swap_trace_func_arg(tstate, vfunc, ofunc, arg);
         PyTuple_SET_VALUE(old_trace_objs, --num_thread_states, PyValue_PrepareOwned(old));

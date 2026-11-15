@@ -235,6 +235,34 @@ _PyGen_MaterializeDelegationSlow(PyGenObject *gen, _PyGenDelegation *record,
     _PyMem_RawFree(NULL, record->links);
     _PyMem_RawFree(NULL, record);
 }
+
+void
+_PyGen_InvalidateDelegationsLocked(PyInterpreterState *interp)
+{
+    ASSERT_HEAD_IS_LOCKED(interp->runtime);
+    /* Saturation disables future retention instead of reaccepting an ancient
+     * suspended record after wrap. It introduces no new Python error. */
+    if (interp->gen_delegation_epoch != _Py_GEN_DELEGATION_EPOCH_DISABLED) {
+        interp->gen_delegation_epoch++;
+    }
+    _Py_FOR_EACH_TSTATE_UNLOCKED(interp, owner) {
+        for (_PyInterpreterFrame *frame = owner->current_frame;
+             frame != NULL; frame = frame->previous)
+        {
+            if (frame->owner == FRAME_OWNED_BY_GENERATOR) {
+                _PyGen_MaterializeDelegation(_PyGen_GetGeneratorFromFrame(frame), owner);
+            }
+        }
+    }
+}
+
+void
+_PyGen_InvalidateDelegations(PyInterpreterState *interp)
+{
+    HEAD_LOCK(interp->runtime);
+    _PyGen_InvalidateDelegationsLocked(interp);
+    HEAD_UNLOCK(interp->runtime);
+}
 #endif
 
 

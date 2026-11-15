@@ -45,6 +45,7 @@ typedef struct _PyGenDelegation {
 } _PyGenDelegation;
 
 #define _Py_GEN_DELEGATION_MAX_MEMBERS 64
+#define _Py_GEN_DELEGATION_EPOCH_DISABLED UINT64_MAX
 
 typedef struct {
     _PyInstr *instr_ptr;
@@ -63,6 +64,20 @@ PyAPI_FUNC(int8_t) _PyGen_GetEffectiveStateSlow(
     PyGenObject *gen, const _PyGenDelegation *record);
 PyAPI_FUNC(void) _PyGen_MaterializeDelegationSlow(
     PyGenObject *gen, _PyGenDelegation *record, PyThreadState *owner_hint);
+/* Cold observer mutations hold the GIL. The locked variant is for the
+ * existing all-thread trace/profile walks, which already hold HEAD_LOCK. */
+PyAPI_FUNC(void) _PyGen_InvalidateDelegations(PyInterpreterState *interp);
+PyAPI_FUNC(void) _PyGen_InvalidateDelegationsLocked(PyInterpreterState *interp);
+#else
+static inline void
+_PyGen_InvalidateDelegations(PyInterpreterState *interp)
+{
+}
+
+static inline void
+_PyGen_InvalidateDelegationsLocked(PyInterpreterState *interp)
+{
+}
 #endif
 
 static inline int8_t

@@ -222,7 +222,34 @@ class DeferredAwaitSourceTests(unittest.TestCase):
         self.assertIn(".error_routes = 0,", row)
         self.assertNotIn("_PyIR_ERROR_PROGRAM", row)
         formats = gen.compute_formats(self.analysis)
-        inst = gen.handler_instructions(self.analysis)["CALL_AWAIT_EXACT_ARGS"]
+        insts = gen.handler_instructions(self.analysis)
+        private = {name for name, inst in insts.items()
+                   if gen.private_await_entry_source(inst, formats[name]) is not None}
+        self.assertEqual(private, {"CALL_AWAIT_EXACT_ARGS"})
+        cohorts = gen.contract_cohorts(self.analysis, formats)
+        self.assertIn(["CALL_AWAIT_EXACT_ARGS"], cohorts)
+        ordinary = next(cohort for cohort in cohorts if "CALL" in cohort)
+        self.assertIn("CALL_AWAIT_PENDING", ordinary)
+        control = {name: variant for name, variant in gen.EXECUTION_VARIANTS.items()
+                   if name not in private}
+        baseline = io.StringIO()
+        with mock.patch.dict(gen.EXECUTION_VARIANTS, control, clear=True), \
+             mock.patch.dict(self.analysis.instructions, {
+                 name: inst for name, inst in self.analysis.instructions.items()
+                 if name not in private}, clear=True), \
+             mock.patch.dict(self.analysis.ir_only, {
+                 name: inst for name, inst in self.analysis.ir_only.items()
+                 if name not in private}, clear=True):
+            self.metadata.generate_ir_metadata(
+                [str(Path(test_tools.basepath) / "Python/bytecodes.c")],
+                self.analysis, baseline)
+        def rows(text):
+            return {line.split("]", 1)[0].strip(): line.strip()
+                    for line in text.splitlines() if "] = { .flags =" in line}
+        expected = rows(baseline.getvalue())
+        actual = rows(output.getvalue())
+        self.assertEqual({name: actual[name] for name in expected}, expected)
+        inst = insts["CALL_AWAIT_EXACT_ARGS"]
         init, _ = gen.private_await_entry_source(inst, formats[inst.name])
         with mock.patch.object(init.body, "body", init.body.body[:-1]):
             with self.assertRaisesRegex(SyntaxError, "checked CALL/PUSH recipe"):

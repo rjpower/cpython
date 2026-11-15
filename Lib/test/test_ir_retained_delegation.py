@@ -1,6 +1,7 @@
 """Generator delegation preserves behavior across leaf and suffix changes."""
 
 import gc
+import inspect
 import unittest
 import weakref
 
@@ -120,6 +121,85 @@ class RetainedDelegationTests(unittest.TestCase):
         self.assertIsNone(reference())
         root.close()
         self.assertEqual(closed, ["leaf"])
+
+    def test_member_state_and_frame_publication(self):
+        members = []
+
+        def leaf():
+            for member in members:
+                self.assertTrue(member.gi_running)
+                self.assertFalse(member.gi_suspended)
+                self.assertEqual(inspect.getgeneratorstate(member), "GEN_RUNNING")
+            yield "first"
+            yield "second"
+
+        members.append(leaf())
+        for _ in range(7):
+            members.append(delegate(members[-1]))
+        root = members[-1]
+        self.assertEqual(next(root), "first")
+        for index, member in enumerate(members):
+            self.assertFalse(member.gi_running)
+            self.assertTrue(member.gi_suspended)
+            self.assertEqual(inspect.getgeneratorstate(member), "GEN_SUSPENDED")
+            self.assertIs(member.gi_yieldfrom,
+                          members[index - 1] if index else None)
+        frame = members[3].gi_frame
+        self.assertIs(frame.f_locals["child"], members[2])
+        self.assertIs(frame.f_generator, members[3])
+        self.assertEqual(next(root), "second")
+        root.close()
+        self.assertEqual(inspect.getgeneratorstate(root), "GEN_CLOSED")
+        self.assertIsNone(root.gi_frame)
+
+    def test_interior_send_and_throw(self):
+        class Signal(Exception):
+            pass
+
+        marker = object()
+        closed = []
+
+        def leaf():
+            try:
+                incoming = yield "ready"
+                yield incoming
+                try:
+                    yield "before throw"
+                except Signal:
+                    yield "handled"
+                return marker
+            finally:
+                closed.append("leaf")
+
+        interior = chain(leaf(), 4)
+        root = chain(interior, 5)
+        self.assertEqual(next(root), "ready")
+        self.assertEqual(interior.send("sent"), "sent")
+        self.assertEqual(next(root), "before throw")
+        self.assertEqual(interior.throw(Signal), "handled")
+        with self.assertRaises(StopIteration) as stopped:
+            next(root)
+        self.assertIs(stopped.exception.value, marker)
+        self.assertEqual(closed, ["leaf"])
+
+    def test_root_weakref_callback_can_resume_interior(self):
+        events = []
+
+        def leaf():
+            try:
+                yield "first"
+                yield "callback yield"
+            finally:
+                events.append("closed")
+
+        interior = leaf()
+        root = delegate(interior)
+        reference = weakref.ref(root, lambda ref: events.append(next(interior)))
+        self.assertEqual(next(root), "first")
+        del root
+        gc.collect()
+        self.assertIsNone(reference())
+        self.assertEqual(events, ["callback yield", "closed"])
 
 
 if __name__ == "__main__":

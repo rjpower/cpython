@@ -10,6 +10,7 @@ extern "C" {
 
 #include "pycore_frame.h"         // FRAME_STATE_FINISHED()
 #include "pycore_interpframe_structs.h" // _PyGenObject
+#include "pycore_pyatomic_ft_wrappers.h" // FT_ATOMIC_LOAD_INT8_RELAXED()
 
 #include <stddef.h>               // offsetof()
 
@@ -57,11 +58,38 @@ typedef struct {
 
 /* Membership views are valid only until the next callback or mutation.
  * A nonmember's ordinary fields remain authoritative. */
-PyAPI_FUNC(int8_t) _PyGen_GetEffectiveState(PyGenObject *gen);
+#ifndef Py_GIL_DISABLED
+PyAPI_FUNC(int8_t) _PyGen_GetEffectiveStateSlow(
+    PyGenObject *gen, const _PyGenDelegation *record);
+PyAPI_FUNC(void) _PyGen_MaterializeDelegationSlow(
+    PyGenObject *gen, _PyGenDelegation *record, PyThreadState *owner_hint);
+#endif
+
+static inline int8_t
+_PyGen_GetEffectiveState(PyGenObject *gen)
+{
+#ifndef Py_GIL_DISABLED
+    _PyGenDelegation *record = gen->gi_delegation;
+    if (record != NULL) {
+        return _PyGen_GetEffectiveStateSlow(gen, record);
+    }
+#endif
+    return FT_ATOMIC_LOAD_INT8_RELAXED(gen->gi_frame_state);
+}
+
+static inline void
+_PyGen_MaterializeDelegation(PyGenObject *gen, PyThreadState *owner_hint)
+{
+#ifndef Py_GIL_DISABLED
+    _PyGenDelegation *record = gen->gi_delegation;
+    if (record != NULL) {
+        _PyGen_MaterializeDelegationSlow(gen, record, owner_hint);
+    }
+#endif
+}
+
 PyAPI_FUNC(int) _PyGen_GetDelegationView(PyGenObject *gen,
                                        _PyGenDelegationView *view);
-PyAPI_FUNC(void) _PyGen_MaterializeDelegation(PyGenObject *gen,
-                                            PyThreadState *owner_hint);
 
 static inline void
 _PyGen_ResetProfileAnchor(PyThreadState *tstate)
@@ -104,7 +132,7 @@ static inline int
 _PyGen_FinalizerIsNoop(PyObject *op)
 {
     return Py_TYPE(op)->tp_finalize == PyGen_Type.tp_finalize &&
-        FRAME_STATE_FINISHED(((PyGenObject *)op)->gi_frame_state);
+        FRAME_STATE_FINISHED(_PyGen_GetEffectiveState((PyGenObject *)op));
 }
 
 PyAPI_FUNC(PyObject *)_PyGen_yf(PyGenObject *);

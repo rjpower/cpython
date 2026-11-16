@@ -305,7 +305,7 @@ def generate_ir_metadata(
                 inputs, _ = external_io(insts[name])
                 role = next((k for k, item in enumerate(inputs)
                              if item.name == variant.placement.input), 255)
-                outputs = 1 if variant.placement.output is not None else 0
+                outputs = variant.edges or (1 if variant.placement.output is not None else 0)
             out.emit(f"[{handler}] = {{ {ordinary}, {materialized}, "
                      f"{role}, {outputs}, {edge}, 0 }}, /* {name} */\n")
         out.emit("};\n#endif\n\n")

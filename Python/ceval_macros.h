@@ -950,6 +950,26 @@ shape_read_dup(PyObject *owner, uint32_t offset)
         DISPATCH_GOTO(); \
     } while (0)
 
+/* Source-selected misses preserve the site's statically typed payload.
+ * These nonallocating cold queries run before any owning input is consumed. */
+#define IR_JUMP_TO_ACC_MODE(BASE, INPUT, OUTPUTS) \
+    do { \
+        int ir_generic = _PyIR_CallRoleHandler(IR_HANDLER(ir_word), BASE); \
+        opcode = _PyIR_AccumulatorHandler(ir_generic, INPUT, OUTPUTS); \
+        assert(opcode != _PyIR_ACC_HANDLER_INVALID); \
+        next_instr = this_instr; \
+        DISPATCH_GOTO(); \
+    } while (0)
+#define IR_DEOPT_BINARY_OP_ACC(F, OUTPUTS) \
+    do { \
+        int ir_generic = _PyIR_BINARY_OP_FIRST + \
+            (int)((_PyFbHeader *)IR_FB(F))->arg; \
+        opcode = _PyIR_AccumulatorHandler(ir_generic, _PyIR_ACC_INPUT_NONE, OUTPUTS); \
+        assert(opcode != _PyIR_ACC_HANDLER_INVALID); \
+        next_instr = this_instr; \
+        DISPATCH_GOTO(); \
+    } while (0)
+
 /* On entry to a frame at next_instr, its instr_ptr: if the word there is a
  * RESUME that would do nothing, because the eval breaker has nothing pending
  * and the code's instrumentation is current, start at the word after it, as
@@ -984,17 +1004,11 @@ shape_read_dup(PyObject *owner, uint32_t offset)
  * back to (frame->return_slot). */
 #define IR_STORE_RETURN(V) \
     do { \
-        if (_PyFrame_SetReturnValue(frame, _PyValue_Publish(&(V)))) { \
-            next_instr = frame->return_pc; \
-        } \
+        (V) = _PyValue_Publish(&(V)); \
+        IR_COMPLETE_CANONICAL(V, RESULT_EFFECT, 0); \
     } while (0)
 #define IR_STORE_CANONICAL_RETURN(V) \
-    do { \
-        assert(_PyValue_IsHome(V)); \
-        if (_PyFrame_SetReturnValue(frame, (V))) { \
-            next_instr = frame->return_pc; \
-        } \
-    } while (0)
+    IR_COMPLETE_CANONICAL(V, YIELD_EFFECT, 1)
 
 /* The oparg and feedback entry of another instruction of the frame. */
 #define _PyIR_Oparg(FRAME, INSTR) \

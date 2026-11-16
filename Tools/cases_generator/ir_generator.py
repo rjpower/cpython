@@ -185,11 +185,16 @@ class AccumulatorPlacement:
 class AccumulatorVariant:
     base: str
     placement: AccumulatorPlacement
+    edges: int = 0             # latent activation edges have no current value
 
 
 # Each entry is a physical lowering of the same logical instruction. Other
 # bodies keep their ordinary ABI until their complete effect cuts are ported.
 ACCUMULATOR_VARIANTS = {
+    "BINARY_OP_ADD_ACC_OUT": AccumulatorVariant(
+        "BINARY_OP_ADD", AccumulatorPlacement(output="res")),
+    "BINARY_OP_SUBTRACT_ACC_OUT": AccumulatorVariant(
+        "BINARY_OP_SUBTRACT", AccumulatorPlacement(output="res")),
     "BINARY_OP_ADD_INT_ACC_OUT": AccumulatorVariant(
         "BINARY_OP_ADD_INT", AccumulatorPlacement(output="res")),
     "BINARY_OP_SUBTRACT_INT_ACC_OUT": AccumulatorVariant(
@@ -202,9 +207,21 @@ ACCUMULATOR_VARIANTS = {
         "RETURN_VALUE_EMPTY", AccumulatorPlacement(input="value")),
 }
 
+for _base in ("CALL", "CALL_NO_SELF", "CALL_PY_EXACT_ARGS",
+              "CALL_NO_SELF_PY_EXACT_ARGS", "CALL_PY_GENERAL",
+              "CALL_NO_SELF_PY_GENERAL", "CALL_NON_PY_GENERAL",
+              "CALL_NO_SELF_NON_PY_GENERAL"):
+    ACCUMULATOR_VARIANTS[_base + "_ACC_OUT"] = AccumulatorVariant(
+        _base, AccumulatorPlacement(), 1)
+for _base in ("YIELD_VALUE", "YIELD_DELEGATED", "RETURN_GENERATOR"):
+    ACCUMULATOR_VARIANTS[_base + "_ACC_RESUME"] = AccumulatorVariant(
+        _base, AccumulatorPlacement(), 8)
+
+
 
 def accumulator_variants(analysis: Analysis) -> dict[str, AccumulatorVariant]:
-    instructions = all_instructions(analysis)
+    instructions = {*all_instructions(analysis), *binary_op_handlers(analysis),
+                    *call_role_variants(analysis)}
     return {name: variant for name, variant in ACCUMULATOR_VARIANTS.items()
             if variant.base in instructions}
 
@@ -244,7 +261,8 @@ def check_accumulator_placement(inst: Instruction, fmt: "IRFormat",
         owning = owning_output_source(inst)
         if (canonical is None or canonical.result != placement.output) and (
                 placement.output not in canonical_output_sources(inst, fmt)) and (
-                owning is None or placement.output not in owning.owning_outputs):
+                owning is None or placement.output not in owning.owning_outputs) and not (
+                binary_reader_contract(inst, fmt) and placement.output == "res"):
             raise analysis_error("accumulator output needs a canonical owner", inst.where)
 
 
@@ -3653,6 +3671,7 @@ class IREmitter(Emitter):
         self.handler_format: IRFormat | None = None
         self.execution_variant: ExecutionVariant | None = None
         self.accumulator_placement: AccumulatorPlacement | None = None
+        self.accumulator_variant: AccumulatorVariant | None = None
         self.result_publication: "ResultPublicationContract | None" = None
         # Whether the handler being emitted has a value record, value_temps:
         # only a handler whose contract has BOXES does (boxing_handlers)
@@ -3794,9 +3813,7 @@ class IREmitter(Emitter):
         self.abrupt_prefix = True
         self.emit("slots = _PyFrame_Slots(frame);\n")
         self.emit("next_instr = frame->return_pc;\n")
-        self.emit(f"if (_PyFrame_SetReturnValue(frame, {value})) {{ next_instr = frame->return_pc; }}\n")
-        self.emit("LLTRACE_RESUME_FRAME();\n")
-        self.emit("DISPATCH();\n")
+        self.emit(f"IR_COMPLETE_CANONICAL({value}, YIELD_EFFECT, 1);\n")
         return False
 
     def binary_reader(self, tkn, tkn_iter, uop, storage, inst):
@@ -3860,6 +3877,13 @@ class IREmitter(Emitter):
         self.emit("PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);\n")
         self.emit("}\n")
         self.reader_reload()
+        carried = (self.accumulator_placement is not None and
+                   self.accumulator_placement.output == result)
+        if carried:
+            dst = FIELD_VARS[self.format_of(inst).field_of(ROLE_DST)]
+            self.emit(f"assert(PyValue_Is(IR_SLOT({dst}), ir_binary_result));\n")
+            self.emit(f"IR_SLOT({dst}) = PyValue_NULL;\n")
+            storage.stack.vacate_field(self.format_of(inst).field_of(ROLE_DST))
         self.emit(f"{result} = ir_binary_result;\n")
         self.ownership_event("FRESH")
         self.ownership_event("PHASE", src=6)
@@ -3878,8 +3902,16 @@ class IREmitter(Emitter):
         stack = storage.stack
         assert isinstance(stack, IRStack)
         stack.bind(result, None)
-        stack.published_temporary_result = True
+        stack.published_temporary_result = not carried
         stack.code_ran()
+        if carried:
+            value = stack.home_action("_PyIR_OWNER_STORAGE_RESULT", flags=3)
+            for output in storage.outputs:
+                if output.name == result:
+                    output.ir_value = value
+            if value is not None:
+                stack.native_owners.add(value)
+                stack.possible_native_owners.add(value)
         return True
 
     @property
@@ -4446,7 +4478,13 @@ class IREmitter(Emitter):
         # No stack flush or delayed move from window[0] may consume stale C
         # inputs after this point.
         self.emit("slots = _PyFrame_Slots(frame);\n")
-        self.emit("DISPATCH();\n")
+        if self.accumulator_variant is not None and self.accumulator_variant.edges & 1:
+            self.emit("assert(PyValue_IsNull(window[0]) || call_destination == call_base);\n")
+            self.emit("PyValue ir_native_result = IR_SLOT(call_destination);\n")
+            self.emit("IR_SLOT(call_destination) = PyValue_NULL;\n")
+            self.emit("IR_DISPATCH_ACC(ir_native_result);\n")
+        else:
+            self.emit("DISPATCH();\n")
         self.emit("}\n")
 
     def invoke_call(self, tkn, tkn_iter, uop, storage, inst):
@@ -5688,7 +5726,12 @@ class IREmitter(Emitter):
         if binary_op:
             # The handler of the operation that the entry records
             self.emit(f"UPDATE_MISS_STATS({BINARY_OP_FAMILY});\n")
-            self.emit(f"IR_DEOPT_BINARY_OP({field_expr(fmt.fb)});\n")
+            if self.accumulator_variant is not None:
+                outputs = self.accumulator_variant.edges or (
+                    1 if self.accumulator_placement.output is not None else 0)
+                self.emit(f"IR_DEOPT_BINARY_OP_ACC({field_expr(fmt.fb)}, {outputs});\n")
+            else:
+                self.emit(f"IR_DEOPT_BINARY_OP({field_expr(fmt.fb)});\n")
             return
         if inst.family is not None and inst.family.name in FUSED_JUMPS:
             # The head has no opcode: the miss counts for the compare
@@ -5696,7 +5739,16 @@ class IREmitter(Emitter):
             self.emit(f"JUMP_TO_PREDICTED({self.jump_prefix}{inst.family.name});\n")
             return
         if inst.family is not None:
-            super().emit_jump_to_predicted(inst)
+            if self.accumulator_variant is not None:
+                outputs = self.accumulator_variant.edges or (
+                    1 if self.accumulator_placement.output is not None else 0)
+                inputs, _ = external_io(inst)
+                role = next((k for k, item in enumerate(inputs)
+                             if item.name == self.accumulator_placement.input), 255)
+                self.emit(f"UPDATE_MISS_STATS({inst.family.name});\n")
+                self.emit(f"IR_JUMP_TO_ACC_MODE({inst.family.name}, {role}, {outputs});\n")
+            else:
+                super().emit_jump_to_predicted(inst)
             return
         raise analysis_error(f"{inst.name} deoptimises but has no family",
                              inst.where)
@@ -6719,8 +6771,14 @@ def generate_handler(name: str, inst: Instruction, fmt: IRFormat,
     if placement is None and name in ACCUMULATOR_VARIANTS:
         placement = ACCUMULATOR_VARIANTS[name].placement
     emitter.accumulator_placement = placement
-    if placement is not None:
+    emitter.accumulator_variant = ACCUMULATOR_VARIANTS.get(name)
+    if placement is not None and (placement.input is not None or placement.output is not None):
         check_accumulator_placement(inst, fmt, placement)
+    elif placement is not None:
+        edge = ACCUMULATOR_VARIANTS[name].edges
+        if (edge != primary_continuation_edge(inst)
+                and not (edge == 1 and uses_call_transaction(inst))):
+            raise analysis_error("latent ACC edge needs its source continuation writer", inst.where)
     parts = [part for part in inst.parts if isinstance(part, Uop)]
     if any(token.text in ELEMENT_INTRINSICS
            for part in parts for token in part.body.tokens()):
@@ -7303,6 +7361,10 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
     if (name != inst.name and name not in EXECUTION_VARIANTS
             and name not in ACCUMULATOR_VARIANTS and call_role_variant(name) is None):
         operation = "NB_" + name.removeprefix(BINARY_OP_FAMILY + "_")
+    if name in ACCUMULATOR_VARIANTS:
+        base = ACCUMULATOR_VARIANTS[name].base
+        if base.startswith(BINARY_OP_FAMILY + "_") and inst.name == BINARY_OP_FAMILY:
+            operation = "NB_" + base.removeprefix(BINARY_OP_FAMILY + "_")
     transaction = uses_call_transaction(inst)
     emitter.call_finished = False
     emitter.call_fallback_used = False
@@ -7457,7 +7519,9 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
     canonical = canonical_result_source(inst, fmt)
     layout = replace(layout, canonical_frame_transfer=canonical_frame_transfer_input(inst),
                      native_entry=native_entry_input_contract(inst),
-                     canonical_result=canonical.result if canonical else None,
+                     canonical_result=(canonical.result if canonical else
+                         "res" if placement is not None and placement.output == "res"
+                         and binary_reader_contract(inst, fmt) else None),
                      canonical_outputs=canonical_output_sources(inst, fmt),
                      owning_result=owned_alias_result(inst, external_io(inst)[1]),
                      call_kind=emitter.call_kind if call_window else None)
@@ -7531,7 +7595,14 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
                 not any(stack.read_fields.values())):
             emitter.error_checkpoint_sites[0] = ErrorCheckpoint(
                 0, 0, stack.home_node, tuple(stack.home_graph.nodes[:stack.home_node]))
-        if placement is not None and placement.output is not None:
+        if (placement is not None and emitter.accumulator_variant is not None
+                and emitter.accumulator_variant.edges == 1 and call_window
+                and not stack.reloaded):
+            dst = FIELD_VARS[fmt.field_of(ROLE_DST)]
+            out.emit(f"ir_accumulator = IR_SLOT({dst});\n")
+            out.emit(f"IR_SLOT({dst}) = PyValue_NULL;\n")
+            out.emit("IR_DISPATCH_ACC(ir_accumulator);\n")
+        elif placement is not None and placement.output is not None:
             if not stack.accumulator_live:
                 raise analysis_error("normal edge lost its accumulator output", inst.where)
             out.emit("IR_DISPATCH_ACC(ir_accumulator);\n")

@@ -215,6 +215,8 @@ for _base in ("CALL", "CALL_NO_SELF", "CALL_PY_EXACT_ARGS",
               "CALL_NO_SELF_NON_PY_GENERAL"):
     ACCUMULATOR_VARIANTS[_base + "_ACC_OUT"] = AccumulatorVariant(
         _base, AccumulatorPlacement(), 1)
+ACCUMULATOR_VARIANTS["CLEANUP_THROW_ACC_COMPLETED"] = AccumulatorVariant(
+    "CLEANUP_THROW", AccumulatorPlacement(), 4)
 for _base in ("YIELD_VALUE", "YIELD_DELEGATED", "RETURN_GENERATOR"):
     ACCUMULATOR_VARIANTS[_base + "_ACC_RESUME"] = AccumulatorVariant(
         _base, AccumulatorPlacement(), 8)

@@ -108,7 +108,7 @@ def handler_facts(analysis: Analysis, formats: dict[str, IRFormat]
                 parts.append("_PyIR_H_SAVES_IP")
         if inst is not None and inst.family:
             parts.append("_PyIR_H_SPECIALIZED")
-        if name.startswith("INSTRUMENTED_"):
+        if ordinary.startswith("INSTRUMENTED_"):
             parts.append("_PyIR_H_INSTRUMENTED")
         if name in binary:
             parts.append("_PyIR_H_BINARY_OP")
@@ -120,7 +120,7 @@ def handler_facts(analysis: Analysis, formats: dict[str, IRFormat]
         if name in analysis.pseudos:
             parts.append("_PyIR_H_PSEUDO")
         if name in dispatch and (inst is None or not inst.family) \
-                and not name.startswith("INSTRUMENTED_"):
+                and not ordinary.startswith("INSTRUMENTED_"):
             parts.append("_PyIR_H_PRISTINE")
             fmt = formats[name]
             if (fmt.fb != "_PyIR_LOC_NONE" and inst is not None

@@ -4595,8 +4595,15 @@ class TestMetadataDegradation(RemoteInspectionTestBase):
                 address = id(coroutine) + layout['generator_frame'] + layout['return_slot']
                 slot = ctypes.c_uint16.from_address(address)
                 original = slot.value
+                index_mask = layout['continuation_index_mask']
+                kind_shift = layout['continuation_kind_shift']
+                original_index = original & index_mask
+                original_kind = original >> kind_shift
+                kind_bits = original_kind << kind_shift
                 assert coroutine.cr_await is not None
-                assert 0 <= original < layout['no_dst'], original
+                assert original_kind in (layout['continuation_vacant'],
+                                         layout['continuation_acc']), original
+                assert original_index < layout['no_dst'], original
                 phase_address = id(coroutine) + layout['generator_frame'] + layout['phase_state']
                 phase = ctypes.c_uint16.from_address(phase_address)
                 original_phase = phase.value
@@ -4614,11 +4621,17 @@ class TestMetadataDegradation(RemoteInspectionTestBase):
                     assert RemoteUnwinder(os.getpid()).get_all_awaited_by()
                     slot.value = original
                     phase.value = original_phase
-                    # The other two values are non-sentinel uint16 values,
-                    # above this target's actual home count. The sentinel
-                    # also fails here: this word's actual A is
-                    # not a discard, so the live recipient must match it.
-                    for invalid in (layout['no_dst'], layout['no_dst'] - 1, 65534):
+                    # Test invalid indices without changing the original
+                    # kind, then unsupported and reserved kind encodings.
+                    invalid_slots = (
+                        kind_bits | layout['no_dst'],
+                        kind_bits | (layout['no_dst'] - 1),
+                        (layout['continuation_local'] << kind_shift) | original_index,
+                        layout['continuation_discard'] << kind_shift,
+                        ((layout['continuation_acc'] + 1) << kind_shift) | original_index,
+                        65534,
+                    )
+                    for invalid in invalid_slots:
                         slot.value = invalid
                         try:
                             RemoteUnwinder(os.getpid()).get_all_awaited_by()
@@ -4628,7 +4641,9 @@ class TestMetadataDegradation(RemoteInspectionTestBase):
                             raise AssertionError(('accepted awaited slot', invalid))
                     # A valid index cannot substitute for the certified A.
                     limit = blocked.__code__.co_nlocals + max(blocked.__code__.co_stacksize, 1)
-                    slot.value = (original + 1) % limit
+                    alternate = (original_index + 1) % limit
+                    assert alternate != original_index, (original, limit)
+                    slot.value = kind_bits | alternate
                     try:
                         RemoteUnwinder(os.getpid()).get_all_awaited_by()
                     except RuntimeError as error:

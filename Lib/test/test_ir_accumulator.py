@@ -4,6 +4,7 @@ import _opcode
 import dis
 import gc
 import opcode
+import operator
 import struct
 import sys
 import unittest
@@ -428,6 +429,201 @@ class AccumulatorImageWriterTests(unittest.TestCase):
             for event in (monitoring.events.LINE, monitoring.events.INSTRUCTION):
                 monitoring.register_callback(tool, event, None)
             monitoring.free_tool_id(tool)
+            generator.close()
+
+
+@unittest.skipIf(support.Py_GIL_DISABLED, "carried placement requires the GIL")
+class AccumulatorActivationTests(unittest.TestCase):
+    def test_mortal_callee_and_local_cleanup_preserve_result_during_gc(self):
+        retired = []
+        result_ref = None
+
+        class Token:
+            def __init__(self, kind):
+                self.kind = kind
+
+            def __del__(self):
+                gc.collect()
+                if self.kind != "result":
+                    self_alive = result_ref() is not None
+                    retired.append((self.kind, self_alive))
+                else:
+                    retired.append((self.kind, True))
+
+        def make_callee(general):
+            marker = Token("callee")
+            if general:
+                def callee(*args):
+                    local = Token("local")
+                    if marker is None:
+                        raise AssertionError
+                    return args[0]
+            else:
+                def callee(value):
+                    local = Token("local")
+                    if marker is None:
+                        raise AssertionError
+                    return value
+            return callee
+
+        invoke = call_fixture()
+        token = Token("result")
+        result_ref = weakref.ref(token)
+        for general in (False, True):
+            for _ in range(20):
+                self.assertIs(invoke(make_callee(general), token), token)
+        self.assertTrue(any(row.output_edges & RESULT
+                            for _, row in mode_rows(invoke.__code__)))
+        gc.collect()
+        self.assertEqual(retired.count(("callee", True)), 40)
+        self.assertEqual(retired.count(("local", True)), 40)
+        self.assertEqual(len(retired), 80)
+        del token
+        gc.collect()
+        self.assertIsNone(result_ref())
+        self.assertEqual(retired.count(("result", True)), 1)
+
+    def test_native_provider_errors_do_not_publish_a_result(self):
+        invoke = call_fixture()
+
+        def identity(value):
+            return value
+
+        token = object()
+        for _ in range(100):
+            self.assertIs(invoke(identity, token), token)
+        self.assertTrue(any(row.output_edges & RESULT
+                            for _, row in mode_rows(invoke.__code__)))
+
+        class BadIndex:
+            def __index__(self):
+                gc.collect()
+                raise RuntimeError("index provider")
+
+        with self.assertRaises(TypeError):
+            invoke(len, 7)
+        with self.assertRaisesRegex(RuntimeError, "index provider"):
+            invoke(operator.index, BadIndex())
+        self.assertEqual(invoke(abs, -7), 7)
+        self.assertIs(invoke(identity, token), token)
+        assert_placement_unchanged(self, invoke.__code__)
+
+    def test_send_throw_and_close_preserve_delegated_owners(self):
+        first, recovered, sent = object(), object(), object()
+        closed = []
+
+        def leaf():
+            try:
+                try:
+                    value = yield first
+                except ValueError:
+                    value = yield recovered
+                return value
+            finally:
+                closed.append("leaf")
+
+        def delegate(iterator):
+            return (yield from iterator)
+
+        for _ in range(40):
+            generator = delegate(leaf())
+            self.assertIs(next(generator), first)
+            with self.assertRaises(StopIteration) as stopped:
+                generator.send(sent)
+            self.assertIs(stopped.exception.value, sent)
+        self.assertTrue(any(row.output_edges & SEND_YIELDED
+                            for _, row in mode_rows(delegate.__code__)))
+        self.assertTrue(any(row.output_edges & SEND_COMPLETED
+                            for _, row in mode_rows(delegate.__code__)))
+        self.assertTrue(any(row.output_edges & RESUME_INPUT
+                            for _, row in mode_rows(leaf.__code__)))
+        generator = delegate(leaf())
+        try:
+            with self.assertRaises(TypeError):
+                generator.send(sent)
+            self.assertIs(next(generator), first)
+            self.assertIs(generator.throw(ValueError), recovered)
+            with self.assertRaises(StopIteration) as stopped:
+                generator.send(sent)
+            self.assertIs(stopped.exception.value, sent)
+        finally:
+            generator.close()
+        generator = delegate(leaf())
+        try:
+            self.assertIs(next(generator), first)
+        finally:
+            generator.close()
+        self.assertEqual(closed, ["leaf"] * 42)
+
+    def test_custom_evaluator_consumes_the_same_call_result(self):
+        from test.support import import_helper
+        internal = import_helper.import_module("_testinternalcapi")
+        invoke = call_fixture()
+
+        def identity(value):
+            return value
+
+        token = object()
+        for _ in range(100):
+            self.assertIs(invoke(identity, token), token)
+        self.assertTrue(any(row.output_edges & RESULT
+                            for _, row in mode_rows(invoke.__code__)))
+        records = []
+        internal.set_eval_frame_record(records)
+        try:
+            result = invoke(identity, token)
+        finally:
+            internal.set_eval_frame_default()
+        self.assertIs(result, token)
+        self.assertIn("identity", records)
+        self.assertIs(invoke(identity, token), token)
+        assert_placement_unchanged(self, invoke.__code__)
+
+    def test_recursion_error_leaves_the_carried_call_reusable(self):
+        invoke = call_fixture()
+        token = object()
+
+        def recursive(count):
+            if count:
+                return invoke(recursive, count - 1)
+            return token
+
+        for _ in range(100):
+            self.assertIs(recursive(3), token)
+        self.assertTrue(any(row.output_edges & RESULT
+                            for _, row in mode_rows(invoke.__code__)))
+        with support.infinite_recursion(80):
+            with self.assertRaises(RecursionError):
+                recursive(200)
+        self.assertIs(recursive(3), token)
+        assert_placement_unchanged(self, invoke.__code__)
+
+    def test_suspended_frame_exposure_precedes_future_resume_owner(self):
+        first, sent = object(), object()
+
+        def leaf():
+            value = yield first
+            return value
+
+        for _ in range(40):
+            generator = leaf()
+            next(generator)
+            with self.assertRaises(StopIteration):
+                generator.send(sent)
+        self.assertTrue(any(row.output_edges & RESUME_INPUT
+                            for _, row in mode_rows(leaf.__code__)))
+        generator = leaf()
+        try:
+            self.assertIs(next(generator), first)
+            frame = generator.gi_frame
+            self.assertIs(frame.f_code, leaf.__code__)
+            self.assertNotIn("value", frame.f_locals)
+            gc.collect()
+            with self.assertRaises(StopIteration) as stopped:
+                generator.send(sent)
+            self.assertIs(stopped.exception.value, sent)
+            self.assertIs(frame.f_locals["value"], sent)
+        finally:
             generator.close()
 
 

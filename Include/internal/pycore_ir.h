@@ -456,6 +456,10 @@ enum {
 #define _PyIR_NORMAL_NULL_TAKEN 8u
 #define _PyIR_ERROR_CANONICAL_OR_NULL 1u
 #define _PyIR_STORAGE_READ_NULLABLE 1u
+/* ACC actions name an encoded field plus an audited constant home offset.
+ * This keeps SEND's yielded B+2 home distinct from its completed A home. */
+#define _PyIR_STORAGE_ACC_OFFSET_SHIFT 8
+#define _PyIR_STORAGE_ACC_OFFSET_MASK (0xffu << _PyIR_STORAGE_ACC_OFFSET_SHIFT)
 #define _PyIR_STORAGE_TAKES_HOME 1u
 #define _PyIR_STORAGE_PUBLISH_TEMPORARY 1u
 #define _PyIR_STORAGE_PUBLISH_SAME_VALUE 2u

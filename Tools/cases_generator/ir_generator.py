@@ -5762,7 +5762,11 @@ class IREmitter(Emitter):
         self.error_terminal_sources.add(id(tkn))
         self.observer_terminals.add(id(tkn))
         self.error_finalized = True
-        if self.accumulator_variant is not None and self.accumulator_variant.entry in {"materialized", "monitor_home"}:
+        # LINE's explicit dispatch follows a callback-applied redirect. Its
+        # landing owner is homed even when the immutable target takes ACC.
+        if ((inst is not None and inst.name == "INSTRUMENTED_LINE") or
+                (self.accumulator_variant is not None and
+                 self.accumulator_variant.entry in {"materialized", "monitor", "monitor_home"})):
             self.emit("IR_DISPATCH_MATERIALIZED();\n")
         else:
             self.emit(tkn)

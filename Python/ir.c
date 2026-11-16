@@ -45,9 +45,14 @@ static_assert(FB_COUNTER < 16 && FB_CALL < 16, "a kind has 4 bits in co_fbinit")
  * RETURN_VALUE returns slot 0. The explicit continuation names the first
  * real word. Both slots are temporaries, and the header precedes the words,
  * as in every executing copy, for IR_IS_LOCAL(). */
+static const _PyIRContinuation init_cleanup_continuations[] = {
+    _PyIR_CONT_INVALID, _PyIR_CONT_INVALID,
+};
+
 _PyIRStaticExec _PyIR_InitCleanup = {
     .exec = {
         .words = _PyIR_InitCleanup.words,
+        .primary_continuations = init_cleanup_continuations,
         .nwords = 2,
         .nlocalsplus = 0,
     },
@@ -451,28 +456,87 @@ _PyIR_OriginalHandler(_PyInterpreterFrame *frame, const _PyIRWord *instr,
 
 /* The executing copy */
 
+/* Prepared from the admitted immutable image. Adaptive rewriting preserves
+ * each source edge's kind, and never reconstructs authority from feedback. */
+static int
+build_primary_continuations(PyCodeObject *co, _PyIRContinuation *rows)
+{
+    int nl = co->co_nlocalsplus;
+    int limit = nl + co->co_stacksize;
+    const _PyIRWord *words = _PyCode_WORDS(co);
+    for (Py_ssize_t i = 0; i < Py_SIZE(co); i++) {
+        _PyIRWord word = words[i];
+        uint16_t handler = (uint16_t)IR_HANDLER(word);
+        uint8_t edge = _PyIR_PrimaryContinuationEdge(handler);
+        rows[i] = _PyIR_CONT_INVALID;
+        if (edge == 0) {
+            continue;
+        }
+        const _PyIRFormat *fmt = _PyIR_FormatOf(handler);
+        uint32_t fields[] = {IR_A(word), IR_B(word), IR_C(word), IR_D(word)};
+        int home = -1;
+        for (int f = 0; f < 4; f++) {
+            if (fmt->roles[f] == _PyIR_ROLE_DST) {
+                home = (int)fields[f];
+            }
+        }
+        const _PyIRAccumulatorMode *mode = _PyIR_AccumulatorMode(handler);
+        if (home < 0 || (home != IR_NO_DST && home >= limit) ||
+            (edge != _PyIR_ACC_RESULT && edge != _PyIR_ACC_SEND_COMPLETED &&
+             edge != _PyIR_ACC_YIELD_RESUME_INPUT) ||
+            (mode->output_edges & edge && (home < nl || home == IR_NO_DST)))
+        {
+            PyErr_SetString(PyExc_ValueError, "invalid primary continuation");
+            return -1;
+        }
+        rows[i] = mode->output_edges & edge ? _PyIR_ContinuationAccumulator(home)
+            : home == IR_NO_DST ? _PyIR_ContinuationDiscard()
+            : home < nl ? _PyIR_ContinuationLocal(home)
+            : _PyIR_ContinuationVacant(home);
+    }
+    return 0;
+}
+
 static _PyCodeExec *
 make_exec(PyCodeObject *co)
 {
     Py_ssize_t nwords = Py_SIZE(co);
     int nfb = co->co_nfeedback;
-    size_t words_size = (size_t)nwords * sizeof(_PyIRWord);
     size_t fb_size = nfb
         ? sizeof(_PyFbBlock) + ((size_t)_PyCode_FbUnits(co) << IR_FB_UNIT_SHIFT)
         : 0;
-    // Feedback entries hold borrowed pointers only.
-    _PyCodeExec *exec = _PyMem_NoScanMalloc(sizeof(_PyCodeExec) + words_size + fb_size);
+    size_t maximum = Py_MIN(SIZE_MAX, (size_t)PY_SSIZE_T_MAX);
+    if ((uint64_t)nwords > (maximum - sizeof(_PyCodeExec)) /
+                           (sizeof(_PyIRWord) + sizeof(_PyIRContinuation))) {
+        PyErr_NoMemory();
+        return NULL;
+    }
+    size_t words_size = (size_t)nwords * sizeof(_PyIRWord);
+    size_t map_size = (size_t)nwords * sizeof(_PyIRContinuation);
+    size_t bytes = sizeof(_PyCodeExec) + words_size + map_size;
+    if (fb_size > maximum - bytes) {
+        PyErr_NoMemory();
+        return NULL;
+    }
+    bytes += fb_size;
+    /* Words and feedback keep their existing alignment. The uint16 map is
+     * appended after feedback, so no new padding is needed. */
+    _PyCodeExec *exec = _PyMem_NoScanMalloc(bytes);
     if (exec == NULL) {
         PyErr_NoMemory();
         return NULL;
     }
     _PyIRWord *words = (_PyIRWord *)(exec + 1);
+    _PyIRContinuation *continuations = (_PyIRContinuation *)(
+        (char *)words + words_size + fb_size);
     *exec = (_PyCodeExec){
         .words = words,
+        .primary_continuations = continuations,
         .nwords = (uint32_t)nwords,
         .nlocalsplus = (uint32_t)co->co_nlocalsplus,
     };
-    if (_PyCode_BuildSemanticPlan(co, &exec->semantic_plan) < 0) {
+    if (build_primary_continuations(co, continuations) < 0 ||
+        _PyCode_BuildSemanticPlan(co, &exec->semantic_plan) < 0) {
         _PyMem_NoScanFree(exec);
         return NULL;
     }
@@ -572,7 +636,8 @@ _PyCode_ExecSizeOf(PyCodeObject *co)
     if (exec == NULL || exec == &_PyIR_InitCleanupExec) {
         return 0;
     }
-    size_t res = sizeof(_PyCodeExec) + exec->nwords * sizeof(_PyIRWord);
+    size_t res = sizeof(_PyCodeExec) + (size_t)exec->nwords *
+        (sizeof(_PyIRWord) + sizeof(_PyIRContinuation));
     if (exec->semantic_plan != NULL &&
         (exec->semantic_plan->nsites != 0 || exec->semantic_plan->nphases != 0)) {
         res += _PyIR_PlanSize(exec->semantic_plan);

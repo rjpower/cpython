@@ -5183,9 +5183,10 @@ check_frame_copy(PyObject *args, int mode)
         while (site < exec->nwords) {
             protocol = code->co_words[site];
             int handler = IR_HANDLER(protocol);
+            int ordinary = _PyIR_AccumulatorMode(handler)->ordinary;
             if ((created && _PyIR_BaseOpcode(handler) == RETURN_GENERATOR) ||
-                (delegated && (handler == YIELD_DELEGATED ||
-                               handler == INSTRUMENTED_YIELD_DELEGATED)))
+                (delegated && (ordinary == YIELD_DELEGATED ||
+                               ordinary == INSTRUMENTED_YIELD_DELEGATED)))
             {
                 break;
             }

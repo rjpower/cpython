@@ -43,7 +43,9 @@ class HomeEffect(Enum):
 
 @dataclass(frozen=True)
 class HelperEffect:
-    inputs: tuple[Kind, ...]
+    # None supplies only a result receipt. In particular it grants no typed
+    # argument, home-address, callback or whole-handler error capability.
+    inputs: tuple[Kind, ...] | None
     result: Kind
     homes: HomeEffect
     may_fail: bool = False
@@ -53,20 +55,22 @@ class HelperEffect:
     result_canonical: bool = False
     result_nonnull: bool = False
     opens_current_observer: bool = True
+    result_arity: int | None = None
 
 
 def native_helper(inputs, result, may_fail=False, callback=False, *,
                   canonical_clear=False, result_owned=None, steals=(),
                   result_canonical=False, result_nonnull=False,
-                  opens_current_observer=True):
+                  opens_current_observer=True, result_arity=None):
     homes = (HomeEffect.PRESERVES_CANONICAL_OR_NULL if callback and canonical_clear
              else HomeEffect.PRESERVES_SCRATCH_ABSENCE if callback
              else HomeEffect.NO_ARENA_WRITE)
     return HelperEffect(inputs, result, homes, may_fail, callback, result_owned, steals,
-                        result_canonical, result_nonnull, opens_current_observer)
+                        result_canonical, result_nonnull, opens_current_observer, result_arity)
 
 
-# These interfaces receive native values, never an arena-home address. A
+# Fully typed entries receive native values, never an arena-home address.
+# Result-only readers deliberately grant no such argument/effect contract. A
 # callback may change named bindings or vacate scratch through a debugger
 # redirect. It cannot publish a new scratch owner. The stronger canonical_clear
 # contract additionally preserves previously initialized scratch: f_locals
@@ -85,6 +89,10 @@ HELPERS = {
     "IS_PEP523_HOOKED": native_helper((Kind.TSTATE,), Kind.SCALAR),
     "PyValue_DUP": native_helper((Kind.VALUE,), Kind.VALUE),
     "PyValue_XDUP": native_helper((Kind.VALUE,), Kind.VALUE),
+    "_PyValue_DupCanonicalHome": native_helper(None, Kind.VALUE,
+        result_owned=True, result_canonical=True, result_arity=1),
+    "_PyCell_GetValue": native_helper(None, Kind.VALUE,
+        result_owned=True, result_canonical=True, result_arity=1),
     "TAKE": native_helper((Kind.VALUE,), Kind.VALUE),
     "PyValue_IsNull": native_helper((Kind.VALUE,), Kind.SCALAR),
     "PyValue_IsNone": native_helper((Kind.VALUE,), Kind.SCALAR),
@@ -447,7 +455,7 @@ def analyze_error_effects(inst: Instruction, reserved_names=(), *,
             helpers.add("_PyFrame_GetCode")
             return _expression(Kind.CODE)
         contract = HELPERS.get(texts[0])
-        if contract is None or texts[0] in variables:
+        if contract is None or contract.inputs is None or texts[0] in variables:
             return _expression(None)
         arguments = _call(tokens)
         if arguments is None or len(arguments) != len(contract.inputs):

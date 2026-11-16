@@ -169,6 +169,9 @@ class Local:
     # A checked terminal result acquired its own owner on this path. This
     # weaker join fact grants only its first publication, not token identity.
     owns_value: bool = False
+    # Representation of the current C binding, independent of owner/token
+    # identity. All incoming paths must preserve it at a merge.
+    canonical_bits: bool = False
 
     def __repr__(self) -> str:
         return f"Local('{self.item.name}', mem={self.memory_offset}, local={self.in_local}, array={self.is_array()})"
@@ -202,6 +205,7 @@ class Local:
         self.nonnull = False
         self.ir_value = None
         self.owns_value = False
+        self.canonical_bits = False
 
     def in_memory(self) -> bool:
         return self.memory_offset is not None or self.is_array()
@@ -221,6 +225,7 @@ class Local:
             self.nonnull,
             self.ir_value,
             self.owns_value,
+            self.canonical_bits,
         )
 
     @property
@@ -301,6 +306,7 @@ class Stack:
                 popped.nonnull = False
                 popped.ir_value = None
                 popped.owns_value = False
+                popped.canonical_bits = False
                 if popped.memory_offset is None:
                     popped.memory_offset = self.logical_sp
                 assert popped.memory_offset == self.logical_sp, (popped, self.as_comment())
@@ -494,6 +500,7 @@ class Stack:
             self_var.known_object = other_var.known_object = known
             self_var.nonnull = other_var.nonnull = self_var.nonnull and other_var.nonnull
             self_var.owns_value = other_var.owns_value = self_var.owns_value and other_var.owns_value
+            self_var.canonical_bits = other_var.canonical_bits = self_var.canonical_bits and other_var.canonical_bits
             if self_var.ir_value != other_var.ir_value:
                 self_var.ir_value = other_var.ir_value = None
             check_inplace_merge(self_var, other_var)
@@ -746,6 +753,7 @@ class Storage:
             var.known_object = other_var.known_object = known
             var.nonnull = other_var.nonnull = var.nonnull and other_var.nonnull
             var.owns_value = other_var.owns_value = var.owns_value and other_var.owns_value
+            var.canonical_bits = other_var.canonical_bits = var.canonical_bits and other_var.canonical_bits
             if var.ir_value != other_var.ir_value:
                 var.ir_value = other_var.ir_value = None
             check_inplace_merge(var, other_var)
@@ -764,6 +772,7 @@ class Storage:
             var.known_object = other_var.known_object = known
             var.nonnull = other_var.nonnull = var.nonnull and other_var.nonnull
             var.owns_value = other_var.owns_value = var.owns_value and other_var.owns_value
+            var.canonical_bits = other_var.canonical_bits = var.canonical_bits and other_var.canonical_bits
             if var.ir_value != other_var.ir_value:
                 var.ir_value = other_var.ir_value = None
             check_inplace_merge(var, other_var)

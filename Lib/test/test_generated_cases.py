@@ -308,6 +308,29 @@ class TestIRCases(unittest.TestCase):
             emitter, writer, False, placement)
         return output.getvalue(), emitter
 
+    def test_primary_continuation_source_binding(self):
+        source = """
+        inst(OP, (owner -- res)) {
+            frame->return_slot = IR_PRIMARY_CONTINUATION(
+                frame, IR_DST_SLOT, _PyIR_ACC_RESULT);
+            res = TAKE(owner);
+        }
+        """
+        analysis = self.analyze(source)
+        inst = analysis.instructions["OP"]
+        self.assertEqual(ir_generator.primary_continuation_edge(inst), 1)
+        self.assertFalse(inst.properties.escapes)
+        output, _ = self.accumulator_handler(source, None)
+        self.assertIn("_PyFrame_PrimaryContinuation(frame, this_instr)", output)
+        self.assertNotIn("IR_PRIMARY_CONTINUATION", output)
+        for old, new in (("frame->return_slot", "other->return_slot"),
+                         ("IR_DST_SLOT", "0"),
+                         ("_PyIR_ACC_RESULT", "_PyIR_ACC_SEND_YIELDED")):
+            with self.subTest(new=new):
+                changed = self.analyze(source.replace(old, new))
+                with self.assertRaisesRegex(SyntaxError, "primary continuation"):
+                    ir_generator.primary_continuation_edge(changed.instructions["OP"])
+
     def test_accumulator_static_owner_transport(self):
         source = """
         pure inst(OP, (value -- result)) {

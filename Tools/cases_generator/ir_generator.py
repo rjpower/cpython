@@ -2336,6 +2336,47 @@ def uop_tokens(inst: Instruction) -> list[str]:
             for t in part.body.tokens()]
 
 
+def primary_continuation_edge(inst: Instruction) -> int:
+    """The actual binding operation declares its primary source edge.
+
+    This describes a recipient, not readable homes or successful ownership.
+    Those still require the existing normal-transfer graph.
+    """
+    edges = set()
+    kinds = {"_PyIR_ACC_RESULT": 1, "_PyIR_ACC_SEND_COMPLETED": 4,
+             "_PyIR_ACC_YIELD_RESUME_INPUT": 8}
+    for part in inst.parts:
+        if not isinstance(part, Uop):
+            continue
+        tokens = list(part.body.tokens())
+        texts = [token.text for token in tokens]
+        for at, token in enumerate(tokens):
+            if token.text == "IR_PRIMARY_CONTINUATION":
+                args = texts[at + 1:at + 8]
+                if (len(args) != 7 or args[0] != "(" or
+                        args[2:5] != [",", "IR_DST_SLOT", ","] or
+                        args[6] != ")" or args[5] not in kinds or
+                        texts[at - 4:at] != [args[1], "->", "return_slot", "="]):
+                    raise analysis_error("invalid primary continuation binding", token)
+                edges.add(kinds[args[5]])
+            elif token.text == "IR_ENTER_GENERATOR":
+                args = texts[at + 1:at + 6]
+                if len(args) == 5 and args[0] == "(" and args[2] == "," and args[4] == ")":
+                    if args[3] == "_PY_IR_SEND":
+                        edges.add(4)
+                    elif args[3] == "_PY_IR_FOR_ITER":
+                        edges.add(1)
+            elif token.text == "IR_COMPLETE_STEP":
+                if texts[at + 1:at + 3] in (["(", "_PY_IR_SEND"],
+                                             ["(", "_PY_IR_SEND_THROW"]):
+                    edges.add(4)
+            elif token.text == "IR_SUSPEND_DELEGATED":
+                edges.add(8)
+    if len(edges) > 1:
+        raise analysis_error("conflicting primary continuation edges", inst.where)
+    return next(iter(edges), 0)
+
+
 def names_return_slot(inst: Instruction) -> bool:
     """Whether the frames that inst pushes return only their result, to the
     slot dst names.  A generator's frame also hands each value it yields to
@@ -3480,6 +3521,7 @@ class IREmitter(Emitter):
         self._replacers["DISPATCH_SAME_OPARG"] = self.dispatch_same_oparg
         self._replacers["IR_DST"] = self.ir_dst
         self._replacers["IR_DST_SLOT"] = self.ir_dst_slot
+        self._replacers["IR_PRIMARY_CONTINUATION"] = self.primary_continuation
         self._replacers["IR_BASE"] = self.ir_base
         self._replacers["IR_WINDOW_TAKEN"] = self.ir_window_taken
         self._replacers["IR_COMPLETE_STEP"] = self.complete_step
@@ -3575,6 +3617,13 @@ class IREmitter(Emitter):
 
     def publish_phase(self, phase):
         self.emit(f"frame->phase_state = _PyIR_PHASE_PUBLISHED | {phase};\n")
+
+    def primary_continuation(self, tkn, tkn_iter, uop, storage, inst):
+        target, dst, edge = self.macro_args(tkn, tkn_iter, 3)
+        if inst is None or dst != "IR_DST_SLOT" or not primary_continuation_edge(inst):
+            raise analysis_error("unchecked primary continuation binding", tkn)
+        self.emit(f"_PyFrame_PrimaryContinuation({target}, this_instr)")
+        return True
 
     def save_stack(self, tkn, tkn_iter, uop, storage, inst):
         result = super().save_stack(tkn, tkn_iter, uop, storage, inst)
@@ -5074,7 +5123,8 @@ class IREmitter(Emitter):
                    for token in stmt.contents):
             storage.stack.shape_read_binding = None
         leaf_marker = any(t.text == "IR_TRY_DICT_FIRST_PROBE" for t in stmt.contents)
-        transaction_marker = any(t.text in IR_MARKER_EFFECTS
+        transaction_marker = any(t.text in IR_MARKER_EFFECTS and
+                                 t.text != "IR_PRIMARY_CONTINUATION"
                                  for t in stmt.contents)
         if inst is not None and uses_call_transaction(inst):
             transaction_marker |= any(t.text in {
@@ -6379,7 +6429,7 @@ def disjoint_child_transport(inst: Instruction, fmt: IRFormat) -> Uop | None:
             or producer.properties.switches_frame):
         return None
     saved_recipient = """{
-        frame->return_slot = _PyFrame_PrimaryContinuation(frame, this_instr);
+        frame->return_slot = IR_PRIMARY_CONTINUATION(frame, IR_DST_SLOT, _PyIR_ACC_RESULT);
         frame->return_pc = next_instr;
     }"""
     publication = """{
@@ -7055,7 +7105,7 @@ def canonical_frame_transfer_input(inst: Instruction) -> bool:
                 gen->gi_exc_state.previous_item = NULL;
                 _Py_LeaveRecursiveCallPy(tstate);
                 _PyInterpreterFrame *gen_frame = frame;
-                gen_frame->return_slot = _PyFrame_PrimaryContinuation(gen_frame, this_instr);
+                gen_frame->return_slot = IR_PRIMARY_CONTINUATION(gen_frame, IR_DST_SLOT, _PyIR_ACC_YIELD_RESUME_INPUT);
                 _PyThreadState_UpdateLastProfiledFrame(tstate, gen_frame, gen_frame->previous);
                 frame = tstate->current_frame = frame->previous;
                 gen_frame->previous = NULL;
@@ -8003,7 +8053,7 @@ def abrupt_suspend_contract(inst: Instruction, fmt: IRFormat) -> bool:
             gen->gi_exc_state.previous_item = NULL;
             _Py_LeaveRecursiveCallPy(tstate);
             _PyInterpreterFrame *gen_frame = frame;
-            gen_frame->return_slot = _PyFrame_PrimaryContinuation(gen_frame, this_instr);
+            gen_frame->return_slot = IR_PRIMARY_CONTINUATION(gen_frame, IR_DST_SLOT, _PyIR_ACC_YIELD_RESUME_INPUT);
             _PyThreadState_UpdateLastProfiledFrame(tstate, gen_frame, gen_frame->previous);
             frame = tstate->current_frame = frame->previous;
             gen_frame->previous = NULL;
@@ -8109,7 +8159,7 @@ def created_copy_contract(inst: Instruction, fmt: IRFormat) -> bool:
         SAVE_STACK();
         _PyInterpreterFrame *gen_frame = &gen->gi_iframe;
         IR_CREATED_COPY(frame, gen_frame);
-        gen_frame->return_slot = _PyFrame_PrimaryContinuation(gen_frame, this_instr);
+        gen_frame->return_slot = IR_PRIMARY_CONTINUATION(gen_frame, IR_DST_SLOT, _PyIR_ACC_YIELD_RESUME_INPUT);
         assert(frame->frame_obj == NULL);
         gen->gi_frame_state = FRAME_CREATED;
         gen_frame->owner = FRAME_OWNED_BY_GENERATOR;

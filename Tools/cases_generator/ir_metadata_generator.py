@@ -42,6 +42,7 @@ from ir_generator import (
     handler_ids,
     handler_instructions,
     monitoring_events,
+    primary_continuation_edge,
     STACK_ONLY,
     num_handlers,
     uses_feedback,
@@ -222,6 +223,16 @@ def generate_ir_metadata(
     insts = handler_instructions(analysis)
     ids = handler_ids(analysis)
     fact_ids, bases, flags = handler_facts(analysis, formats)
+    primary_edges = {name: primary_continuation_edge(inst)
+                     for name, inst in insts.items()}
+    family_edges = {}
+    for name, edge in primary_edges.items():
+        if not edge:
+            continue
+        group = formats[name].group
+        if group in family_edges and family_edges[group] != edge:
+            raise ValueError(f"conflicting primary continuation family: {group}")
+        family_edges[group] = edge
     n = num_handlers(analysis)
     first = first_ir_only_handler(analysis)
     ir_only = sorted((name for name in ids if ids[name] >= first),
@@ -269,6 +280,17 @@ def generate_ir_metadata(
             for name in sorted(fact_ids, key=fact_ids.get):
                 out.emit(f"[{fact_ids[name]}] = {values[name]}, /* {name} */\n")
             out.emit("};\n#endif\n\n")
+        out.emit("PyAPI_DATA(const _PyIRAccumulatorMode) "
+                 "_PyIR_AccumulatorModes[IR_NUM_HANDLERS];\n")
+        out.emit("#ifdef NEED_IR_METADATA\n")
+        out.emit("const _PyIRAccumulatorMode "
+                 "_PyIR_AccumulatorModes[IR_NUM_HANDLERS] = {\n")
+        for name in sorted(insts, key=ids.get):
+            handler = ids[name]
+            edge = family_edges.get(formats[name].group, 0)
+            out.emit(f"[{handler}] = {{ {handler}, {handler}, "
+                     f"_PyIR_ACC_INPUT_NONE, 0, {edge}, 0 }}, /* {name} */\n")
+        out.emit("};\n#endif\n\n")
         ranges = analysis.numbers.ranges
         if ranges:
             out.emit("/* Numbers reserved by ir_numbers.txt for the steps that "

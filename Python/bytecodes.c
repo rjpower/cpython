@@ -1224,7 +1224,7 @@ dummy_func(
             pushed_frame->base[0] = TAKE(container);
             pushed_frame->base[1] = TAKE(sub);
             INPUTS_DEAD();
-            frame->return_slot = _PyFrame_PrimaryContinuation(frame, this_instr);
+            frame->return_slot = IR_PRIMARY_CONTINUATION(frame, IR_DST_SLOT, _PyIR_ACC_RESULT);
             frame->return_pc = next_instr;
             new_frame = PyValue_Wrap(pushed_frame);
         }
@@ -1740,7 +1740,7 @@ dummy_func(
             _PyInterpreterFrame *gen_frame = frame;
             // The value sent in when the generator resumes takes the slot
             // of the value it yields
-            gen_frame->return_slot = _PyFrame_PrimaryContinuation(gen_frame, this_instr);
+            gen_frame->return_slot = IR_PRIMARY_CONTINUATION(gen_frame, IR_DST_SLOT, _PyIR_ACC_YIELD_RESUME_INPUT);
             _PyThreadState_UpdateLastProfiledFrame(tstate, gen_frame, gen_frame->previous);
             frame = tstate->current_frame = frame->previous;
             gen_frame->previous = NULL;
@@ -5276,7 +5276,7 @@ dummy_func(
             _PyInterpreterFrame *gen_frame = &gen->gi_iframe;
             IR_CREATED_COPY(frame, gen_frame);
             // The value of the first send takes the slot of res
-            gen_frame->return_slot = _PyFrame_PrimaryContinuation(gen_frame, this_instr);
+            gen_frame->return_slot = IR_PRIMARY_CONTINUATION(gen_frame, IR_DST_SLOT, _PyIR_ACC_YIELD_RESUME_INPUT);
             assert(frame->frame_obj == NULL);
             gen->gi_frame_state = FRAME_CREATED;
             gen_frame->owner = FRAME_OWNED_BY_GENERATOR;
@@ -5555,7 +5555,7 @@ dummy_func(
         }
 
         op(_SAVE_RETURN_SLOT, (--)) {
-            frame->return_slot = _PyFrame_PrimaryContinuation(frame, this_instr);
+            frame->return_slot = IR_PRIMARY_CONTINUATION(frame, IR_DST_SLOT, _PyIR_ACC_RESULT);
             frame->return_pc = next_instr;
         }
 

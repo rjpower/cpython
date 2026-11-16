@@ -88,7 +88,8 @@ def handler_facts(analysis: Analysis, formats: dict[str, IRFormat]
         inst = insts.get(name) or analysis.instructions.get(name)
         base = inst.family.name if inst is not None and inst.family else name
         if name in ACCUMULATOR_VARIANTS:
-            base = ACCUMULATOR_VARIANTS[name].base
+            base = (inst.family.name if inst is not None and inst.family
+                    else ACCUMULATOR_VARIANTS[name].base)
         if name.startswith("INSTRUMENTED_") and base == name:
             original = name[len("INSTRUMENTED_"):]
             if original in ids:

@@ -161,6 +161,7 @@ static TARGET(YIELD_ACC_DEBUG_EFFECT);
         unsigned int ir_kind = _PyIR_ContinuationKind(ir_cont); \
         unsigned int ir_index = _PyIR_ContinuationIndex(ir_cont); \
         next_instr = frame->return_pc; \
+        frame->phase_state = 0; \
         if (frame->pending_redirect || \
             (ir_kind == _PyIR_CONT_LOCAL_REPLACE && \
              IR_COMPLETION_MAY_REENTER(frame->base[ir_index])) || \

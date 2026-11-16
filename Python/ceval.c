@@ -2398,8 +2398,9 @@ _PyEval_ProcessError(PyThreadState *tstate, _PyInterpreterFrame *frame,
 }
 
 /* A final result's C owner enters this root before redirects can execute
- * Python. Moving it into a local exchanges root ownership for that local's
- * displaced owner; no home is invented for implicit child producers. */
+ * Python. After publication, the displaced owner is detached before its
+ * consuming close; there is no intervening callback. No scratch home is
+ * invented for implicit child producers. */
 static void
 publish_completion_effect(PyThreadState *tstate, _PyInterpreterFrame *frame,
                           PyValue incoming)

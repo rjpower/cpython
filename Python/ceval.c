@@ -749,9 +749,15 @@ typedef struct {
 } _PyStatusObject;
 
 typedef struct {
+    /* Only status 2 owns result; status 0 names a child or finished call. */
     int status;
-    _PyInterpreterFrame *child;
+    union {
+        _PyInterpreterFrame *child;
+        PyValue result;
+    };
 } _PyCallResult;
+static_assert(sizeof(_PyCallResult) <= 16,
+              "call completion must remain a two-word register result");
 
 typedef struct {
     PyObject *match;
@@ -766,7 +772,8 @@ typedef enum {
 
 /* The flags of call_transaction_run_*(): what the handler did before the
  * call (CALL_EFFECTS, CALL_PREPARED, CALL_MONITORED, in its register
- * local call_state) and two constants of the handler. */
+ * local call_state) and constants of the handler, including its static
+ * outgoing result placement. */
 #define CALL_EFFECTS 1
 #define CALL_PREPARED 2
 #define CALL_MONITORED 4
@@ -775,6 +782,7 @@ typedef enum {
 #define CALL_SELF_PRESENT 32
 #define CALL_KWARGS_PRESENT 64
 #define CALL_FAILED 128
+#define CALL_ACC_RESULT 256
 
 typedef enum {
     CALL_SELF_ABSENT,
@@ -1701,8 +1709,9 @@ call_transaction_retire(PyValue *retired, int count, PyValue *small)
  * The call is the value vectorcall (or the tuple call) on the window's
  * words: a callee with a value form sees an inline argument as it is, and
  * the call adapter of an object-form callee boxes it (pycore_value_call.h).
- * The window keeps its owners until the result is published. */
-static int
+ * The ordinary path publishes before retiring the window. A carried result
+ * stays in an external root through retirement and the end poll instead. */
+static _PyCallResult
 call_transaction_native(_PyCallTransaction *call)
 {
     PyValue small[8];
@@ -1712,10 +1721,15 @@ call_transaction_native(_PyCallTransaction *call)
     PyValue displaced = PyValue_NULL;
     PyValue callable = PyValue_NULL;
     PyValue monitor_argument = PyValue_NULL;
+    int to_accumulator = (call->state & CALL_ACC_RESULT) != 0;
+    _PyTransitionRoots roots = {
+        .frame = call->frame, .kind = _Py_TRANSITION_KIND_EXTERNAL,
+    };
+    int rooted = 0;
     int retired_count = 0, call_status = -1, to_local = 0;
     if (call->instrumented && !call->monitored &&
         call_record_monitor(call) < 0) {
-        return -1;
+        return (_PyCallResult){.status = -1, .child = NULL};
     }
     if (call->count > (int)Py_ARRAY_LENGTH(small)) {
         retired = PyMem_Malloc((size_t)call->count * sizeof(PyValue));
@@ -1771,6 +1785,13 @@ call_transaction_native(_PyCallTransaction *call)
         result = _PyValue_VectorcallTstate(call->tstate, callable,
                                            homes + offset, nargsf, names);
     }
+    if (to_accumulator && !PyValue_IsNull(result)) {
+        _PyValue_CheckHome(result);
+        roots.result = result;
+        roots.result_present = 1;
+        _PyThreadState_PushTransitionRoots(call->tstate, &roots);
+        rooted = 1;
+    }
     /* The call can run Python: refresh before monitoring reads the frame. */
     int refreshed = call_record_refresh(call);
     int failed_call = PyValue_IsNull(result);
@@ -1798,10 +1819,16 @@ call_transaction_native(_PyCallTransaction *call)
     call_transaction_detach(call, retired);
     retired_count = call->count;
     // IR_NO_DST: the result waits in local_result until it is released
-    to_local = call->destination < _PyFrame_GetCode(call->frame)->co_nlocalsplus
-               || call->destination == IR_NO_DST;
+    to_local = !to_accumulator &&
+        (call->destination < _PyFrame_GetCode(call->frame)->co_nlocalsplus
+         || call->destination == IR_NO_DST);
     _PyValue_CheckHome(result);
-    if (to_local) {
+    if (to_accumulator) {
+        assert(rooted);
+        /* The external root owns this result through all input closes and
+         * the end poll. Its reserved recipient remains NULL. */
+    }
+    else if (to_local) {
         local_result = result;
     }
     else {
@@ -1815,6 +1842,12 @@ call_transaction_native(_PyCallTransaction *call)
     call_status = 0;
     goto done;
 abort:
+    if (rooted) {
+        roots.result = PyValue_NULL;
+        roots.result_present = 0;
+        _PyThreadState_PopTransitionRoots(call->tstate, &roots);
+        rooted = 0;
+    }
     PyValue_XCLOSE(result);
     call_transaction_publish_pc(call);
 done:
@@ -1831,7 +1864,8 @@ done:
     int failed = call_record_refresh(call);
     if (call_status < 0) {
         assert(PyValue_IsNull(local_result));
-        return -1;
+        assert(!rooted);
+        return (_PyCallResult){.status = -1, .child = NULL};
     }
     if (failed == 0 && call->periodic) {
         int periodic = check_periodics_at_end(call->tstate,
@@ -1840,6 +1874,25 @@ done:
         if (periodic < 0) {
             failed = -1;
         }
+    }
+    if (to_accumulator) {
+        assert(rooted);
+        PyValue incoming = roots.result;
+        if (failed < 0) {
+            /* As for a folded local's failed end poll, ordinary CALL error
+             * cleanup owns the result in the vacated callable home. Never
+             * retake the source destination after a callback. */
+            PyValue *window = _PyFrame_Slots(call->frame) + call->base;
+            assert(PyValue_IsNull(window[0]));
+            window[0] = incoming;
+        }
+        roots.result = PyValue_NULL;
+        roots.result_present = 0;
+        _PyThreadState_PopTransitionRoots(call->tstate, &roots);
+        if (failed < 0) {
+            return (_PyCallResult){.status = -1, .child = NULL};
+        }
+        return (_PyCallResult){.status = 2, .result = incoming};
     }
     if (to_local) {
         /* Upstream closes a call's inputs, runs its periodic check and only
@@ -1853,11 +1906,12 @@ done:
             PyValue *window = _PyFrame_Slots(call->frame) + call->base;
             assert(PyValue_IsNull(window[0]));
             window[0] = local_result;
-            return -1;
+            return (_PyCallResult){.status = -1, .child = NULL};
         }
         if (call->destination == IR_NO_DST) {
             PyValue_XCLOSE(local_result);   // may run __del__
-            return call_record_refresh(call);
+            int refreshed = call_record_refresh(call);
+            return (_PyCallResult){.status = refreshed < 0 ? -1 : 0, .child = NULL};
         }
         PyValue *home = _PyFrame_Slots(call->frame) + call->destination;
         // a move: replaced below
@@ -1867,7 +1921,7 @@ done:
         PyValue_XCLOSE(displaced_local);
         failed = call_record_refresh(call);
     }
-    return failed;
+    return (_PyCallResult){.status = failed < 0 ? -1 : 0, .child = NULL};
 }
 
 /* Exact calls from heap-owned frames cannot overlap thread-stack homes.
@@ -4156,21 +4210,20 @@ call_transaction_push_python(_PyCallTransaction *call,
     return call_transaction_push_python_fallback(call, out);
 }
 
-static int
-call_transaction_invoke(_PyCallTransaction *call, _PyInterpreterFrame **child)
+static _PyCallResult
+call_transaction_invoke(_PyCallTransaction *call)
 {
-    *child = NULL;
     if (!(call->state & CALL_PREPARED)) {
         int prepared = call->kind == CALL_TRANSACTION_EX
             ? call_record_prepare_tuple(call)
             : call_record_expand_method(call);
         if (prepared < 0) {
-            return -1;
+            return (_PyCallResult){.status = -1, .child = NULL};
         }
     }
     if (call->instrumented && !call->monitored &&
         call_record_monitor(call) < 0) {
-        return -1;
+        return (_PyCallResult){.status = -1, .child = NULL};
     }
     PyValueBorrow callable = PyValue_Borrow(
         _PyFrame_Slots(call->frame)[call->base]);
@@ -4180,9 +4233,11 @@ call_transaction_invoke(_PyCallTransaction *call, _PyInterpreterFrame **child)
             !IS_PEP523_HOOKED(call->tstate) &&
             ((PyFunctionObject *)object)->vectorcall == _PyFunction_Vectorcall &&
             !(call->kind == CALL_TRANSACTION_EX && call->instrumented)) {
-            int status = call_transaction_push_python(call, child);
+            _PyInterpreterFrame *child = NULL;
+            int status = call_transaction_push_python(call, &child);
             if (status <= 0) {
-                return status;
+                return (_PyCallResult){.status = status,
+                                       .child = status < 0 ? NULL : child};
             }
         }
     }
@@ -4201,7 +4256,8 @@ call_transaction_init(PyThreadState *tstate, _PyInterpreterFrame *frame,
         .instrumented = (flags & CALL_INSTRUMENTED) != 0,
         .monitored = (flags & CALL_MONITORED) != 0,
         .periodic = (flags & CALL_PERIODIC) != 0,
-        .state = flags & (CALL_PREPARED | CALL_SELF_PRESENT | CALL_KWARGS_PRESENT),
+        .state = flags & (CALL_PREPARED | CALL_SELF_PRESENT | CALL_KWARGS_PRESENT |
+                          CALL_ACC_RESULT),
     };
 }
 
@@ -4211,7 +4267,8 @@ call_transaction_init(PyThreadState *tstate, _PyInterpreterFrame *frame,
  * what it did, CALL_INSTRUMENTED and CALL_PERIODIC for what it is).  The
  * transaction record, whose helpers take its address, lives only in this
  * function's frame (register-ir-v2-a3.md 3.5, R-c).  Returns {-1, NULL} on
- * error, {0, child} for a pushed frame, {0, NULL} for a finished call. */
+ * error, {0, child} for a pushed frame, {0, NULL} for a finished call, or
+ * {2, result} for one canonical owner consumed by the actual continuation. */
 static inline _PyCallResult
 call_transaction_run(PyThreadState *tstate, _PyInterpreterFrame *frame,
                      int base, int count, int destination, int argument_count,
@@ -4219,9 +4276,12 @@ call_transaction_run(PyThreadState *tstate, _PyInterpreterFrame *frame,
 {
     _PyCallTransaction call = call_transaction_init(
         tstate, frame, base, count, destination, argument_count, kind, flags);
-    _PyInterpreterFrame *child;
-    int status = call_transaction_invoke(&call, &child);
-    return (_PyCallResult){status < 0 ? -1 : 0, status < 0 ? NULL : child};
+    if (call.state & CALL_ACC_RESULT) {
+        frame->return_slot = _PyFrame_PrimaryContinuation(frame, call.current);
+        frame->return_pc = call.current + 1;
+        assert(_PyIR_ContinuationKind(frame->return_slot) == _PyIR_CONT_ACC);
+    }
+    return call_transaction_invoke(&call);
 }
 
 /* One out-of-line run per call kind.  The handler's instr_ptr is its
@@ -4246,7 +4306,7 @@ call_bind_known_python(PyThreadState *tstate, _PyInterpreterFrame *frame,
                        int roles)
 {
 #ifdef Py_GIL_DISABLED
-    return (_PyCallResult){1, NULL};
+    return (_PyCallResult){.status = 1, .child = NULL};
 #else
     if (kind == CALL_TRANSACTION_KEYWORDS &&
         (binding->binding_flags & _Py_CALL_BIND_KEYWORDS) &&
@@ -4271,11 +4331,11 @@ call_bind_known_python(PyThreadState *tstate, _PyInterpreterFrame *frame,
             code->_co_exec == NULL ||
             !_PyThreadState_HasStackSpace(tstate, code->co_framesize))
         {
-            return (_PyCallResult){1, NULL};
+            return (_PyCallResult){.status = 1, .child = NULL};
         }
         PyObject *names = PyValue_AsKnownObjectBorrow(names_value);
         if (PyTuple_GET_SIZE(names) != kwcount) {
-            return (_PyCallResult){1, NULL};
+            return (_PyCallResult){.status = 1, .child = NULL};
         }
         int total = code->co_argcount + code->co_kwonlyargcount;
         for (int i = 0; i < kwcount; i++) {
@@ -4287,11 +4347,11 @@ call_bind_known_python(PyThreadState *tstate, _PyInterpreterFrame *frame,
                 PyValue_AsKnownObjectBorrow(name) !=
                     _PyTuple_GET_OBJECT(code->co_localsplusnames, slot))
             {
-                return (_PyCallResult){1, NULL};
+                return (_PyCallResult){.status = 1, .child = NULL};
             }
             for (int j = 0; j < i; j++) {
                 if (binding->binding.keyword_dest[j] == slot) {
-                    return (_PyCallResult){1, NULL};
+                    return (_PyCallResult){.status = 1, .child = NULL};
                 }
             }
         }
@@ -4302,7 +4362,7 @@ call_bind_known_python(PyThreadState *tstate, _PyInterpreterFrame *frame,
         Py_ssize_t ndefaults = defaults == NULL ? 0 : PyTuple_GET_SIZE(defaults);
         Py_ssize_t first_default = code->co_argcount - ndefaults;
         if (ndefaults > UINT16_MAX || first_default - positional > kwcount) {
-            return (_PyCallResult){1, NULL};
+            return (_PyCallResult){.status = 1, .child = NULL};
         }
         for (int slot = positional; slot < first_default; slot++) {
             int i;
@@ -4312,7 +4372,7 @@ call_bind_known_python(PyThreadState *tstate, _PyInterpreterFrame *frame,
                 }
             }
             if (i == kwcount) {
-                return (_PyCallResult){1, NULL};
+                return (_PyCallResult){.status = 1, .child = NULL};
             }
         }
 
@@ -4346,7 +4406,7 @@ call_bind_known_python(PyThreadState *tstate, _PyInterpreterFrame *frame,
         CALL_STAT_INC(keyword_plan_hits);
         /* Exact strings in an exact tuple cannot invoke Python finalizers. */
         PyValue_CLOSE(names_owner);
-        return (_PyCallResult){0, child};
+        return (_PyCallResult){.status = 0, .child = child};
     }
     if (kind == CALL_TRANSACTION_VECTOR &&
         (binding->binding_flags & _Py_CALL_BIND_DIRECT) &&
@@ -4370,7 +4430,7 @@ call_bind_known_python(PyThreadState *tstate, _PyInterpreterFrame *frame,
                 if (ndefaults > UINT16_MAX || supplied < first_default ||
                     binding->binding.positional.default_start != supplied - first_default)
                 {
-                    return (_PyCallResult){1, NULL};
+                    return (_PyCallResult){.status = 1, .child = NULL};
                 }
             }
             PyObject *kwargs = NULL;
@@ -4381,7 +4441,7 @@ call_bind_known_python(PyThreadState *tstate, _PyInterpreterFrame *frame,
                  * Python before the complete child is published. */
                 kwargs = PyDict_New();
                 if (kwargs == NULL) {
-                    return (_PyCallResult){-1, NULL};
+                    return (_PyCallResult){.status = -1, .child = NULL};
                 }
             }
             PyValue function = homes[0];
@@ -4410,10 +4470,10 @@ call_bind_known_python(PyThreadState *tstate, _PyInterpreterFrame *frame,
             frame->return_slot = (uint16_t)destination;
             frame->return_pc = frame->instr_ptr + 1;
             tstate->current_frame = child;
-            return (_PyCallResult){0, child};
+            return (_PyCallResult){.status = 0, .child = child};
         }
     }
-    return (_PyCallResult){1, NULL};
+    return (_PyCallResult){.status = 1, .child = NULL};
 #endif
 }
 

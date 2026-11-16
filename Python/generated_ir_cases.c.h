@@ -160,6 +160,7 @@
             }
             DISPATCH();
         }
+        #if defined(Py_GIL_DISABLED) || defined(Py_DEBUG) || defined(Py_REF_DEBUG) || defined(Py_STATS)
 
         TARGET(BINARY_OP_ADD_INT) {
             int opcode = BINARY_OP_ADD_INT;
@@ -206,8 +207,9 @@
                 int64_t a = _PyValue_IntScaled(left);
                 int64_t b = _PyValue_IntScaled(right);
                 int64_t sum;
+                int overflow = __builtin_add_overflow(a, b, &sum);
                 STAT_INC(BINARY_OP, hit);
-                if (__builtin_add_overflow(a, b, &sum)) {
+                if (overflow) {
                     res = _PyValue_BoxInt64(PyValue_InlineInt64(left) + PyValue_InlineInt64(right));
                 }
                 else {
@@ -246,6 +248,212 @@
             }
             DISPATCH();
         }
+        #else
+
+        static Py_NO_INLINE PyValue Py_PRESERVE_NONE_CC _PyIR_Slow_BINARY_OP_ADD_INT(TAIL_CALL_PARAMS) {
+            int opcode = BINARY_OP_ADD_INT;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr - 1;
+            (void)this_instr;
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            PyValueBorrow value;
+            PyValueBorrow left;
+            PyValueBorrow right;
+            PyValue res;
+            PyValueBorrow l;
+            PyValueBorrow r;
+            PyValue ir_own_B = PyValue_NULL;
+            (void)ir_own_B;
+            PyValue ir_own_C = PyValue_NULL;
+            (void)ir_own_C;
+            // _GUARD_TOS_INT
+            {
+                value = IR_VIEW(IR_C(ir_word));
+                if (!PyValue_IsInlineInt(value)) {
+                    UPDATE_MISS_STATS(BINARY_OP);
+                    IR_DEOPT_BINARY_OP(IR_D(ir_word));
+                }
+            }
+            // _GUARD_NOS_INT
+            {
+                left = IR_VIEW(IR_B(ir_word));
+                if (!PyValue_IsInlineInt(left)) {
+                    UPDATE_MISS_STATS(BINARY_OP);
+                    IR_DEOPT_BINARY_OP(IR_D(ir_word));
+                }
+            }
+            // _BINARY_OP_ADD_INT
+            {
+                right = value;
+                (void)right;
+                int64_t a = _PyValue_IntScaled(left);
+                int64_t b = _PyValue_IntScaled(right);
+                int64_t sum;
+                int overflow = __builtin_add_overflow(a, b, &sum);
+                STAT_INC(BINARY_OP, hit);
+                if (overflow) {
+                    res = _PyValue_BoxInt64(PyValue_InlineInt64(left) + PyValue_InlineInt64(right));
+                }
+                else {
+                    res = _PyValue_FromIntScaled(sum);
+                }
+                if (PyValue_IsNull(res)) {frame->phase_state = 0;
+                    frame->phase_state = 0;
+                    PROCESS_ERROR_AT(RAISE, 0, this_instr);
+                }
+                l = left;
+                r = right;
+                ir_own_B = IR_CONSUME_INPUT(IR_B(ir_word), l);
+                ir_own_C = IR_CONSUME_INPUT(IR_C(ir_word), r);
+            }
+            // _POP_TOP_INT
+            {
+                value = r;
+                (void)value;
+                assert(PyValue_LongCheckExact(value));
+                PyValue_XCLOSE_SPECIALIZED(ir_own_C, _PyLong_ExactDealloc);
+            }
+            // _POP_TOP_INT
+            {
+                value = l;
+                (void)value;
+                assert(PyValue_LongCheckExact(value));
+                PyValue_XCLOSE_SPECIALIZED(ir_own_B, _PyLong_ExactDealloc);
+            }
+            IR_STORE_CANONICAL_DST(IR_A(ir_word), res);
+            if (!PyValue_IsNull(ir_displaced)) {
+                frame->phase_state = 0;
+                if (finish_displaced_local(tstate, frame, next_instr, NULL, ir_displaced) < 0) {
+                    next_instr = frame->instr_ptr + 1;
+                    PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                }
+            }
+            DISPATCH();
+        }
+
+        TARGET(BINARY_OP_ADD_INT) {
+            int opcode = BINARY_OP_ADD_INT;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(BINARY_OP_ADD_INT);
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            PyValueBorrow value;
+            PyValueBorrow left;
+            PyValueBorrow right;
+            PyValue res;
+            PyValueBorrow l;
+            PyValueBorrow r;
+            PyValue ir_own_B = PyValue_NULL;
+            (void)ir_own_B;
+            PyValue ir_own_C = PyValue_NULL;
+            (void)ir_own_C;
+            // _GUARD_TOS_INT
+            {
+                value = IR_VIEW(IR_C(ir_word));
+                if (!PyValue_IsInlineInt(value)) {
+                    UPDATE_MISS_STATS(BINARY_OP);
+                    IR_DEOPT_BINARY_OP(IR_D(ir_word));
+                }
+            }
+            // _GUARD_NOS_INT
+            {
+                left = IR_VIEW(IR_B(ir_word));
+                if (!PyValue_IsInlineInt(left)) {
+                    UPDATE_MISS_STATS(BINARY_OP);
+                    IR_DEOPT_BINARY_OP(IR_D(ir_word));
+                }
+            }
+            // _BINARY_OP_ADD_INT
+            {
+                right = value;
+                (void)right;
+                int64_t a = _PyValue_IntScaled(left);
+                int64_t b = _PyValue_IntScaled(right);
+                int64_t sum;
+                int overflow = __builtin_add_overflow(a, b, &sum);
+                if (overflow || (IR_IS_LOCAL(IR_A(ir_word)) && _PyValue_MayDealloc(IR_SLOT(IR_A(ir_word))))) {
+                    Py_MUSTTAIL return _PyIR_Slow_BINARY_OP_ADD_INT(TAIL_CALL_ARGS);
+                }
+                STAT_INC(BINARY_OP, hit);
+                if (overflow) {
+                    res = _PyValue_BoxInt64(PyValue_InlineInt64(left) + PyValue_InlineInt64(right));
+                }
+                else {
+                    res = _PyValue_FromIntScaled(sum);
+                }
+                if (PyValue_IsNull(res)) {frame->phase_state = 0;
+                    frame->phase_state = 0;
+                    PROCESS_ERROR_AT(RAISE, 0, this_instr);
+                }
+                l = left;
+                r = right;
+                ir_own_B = IR_CONSUME_INPUT(IR_B(ir_word), l);
+                ir_own_C = IR_CONSUME_INPUT(IR_C(ir_word), r);
+            }
+            // _POP_TOP_INT
+            {
+                value = r;
+                (void)value;
+                assert(PyValue_LongCheckExact(value));
+                {
+                    bool ir_closed = _PyValue_TryXCloseNoReentry(ir_own_C);
+                    assert(ir_closed);
+                    (void)ir_closed;
+                }
+            }
+            // _POP_TOP_INT
+            {
+                value = l;
+                (void)value;
+                assert(PyValue_LongCheckExact(value));
+                {
+                    bool ir_closed = _PyValue_TryXCloseNoReentry(ir_own_B);
+                    assert(ir_closed);
+                    (void)ir_closed;
+                }
+            }
+            if (IR_IS_LOCAL(IR_A(ir_word))) {
+                PyValue ir_old = IR_SLOT(IR_A(ir_word));
+                _PyFrame_ReplaceKnownHome(frame, &IR_SLOT(IR_A(ir_word)), PyValue_Borrow(ir_old), res);
+                _PyValue_CheckHome(IR_SLOT(IR_A(ir_word)));
+                {
+                    bool ir_closed = _PyValue_TryXCloseNoReentry(ir_old);
+                    assert(ir_closed);
+                    (void)ir_closed;
+                }
+            }
+            else if (IR_A(ir_word) == IR_NO_DST) {
+                {
+                    bool ir_closed = _PyValue_TryXCloseNoReentry(res);
+                    assert(ir_closed);
+                    (void)ir_closed;
+                }
+            }
+            else {
+                assert(PyValue_IsNull(IR_SLOT(IR_A(ir_word))) || PyValue_Is(IR_SLOT(IR_A(ir_word)), res));
+                IR_SLOT(IR_A(ir_word)) = res;
+                _PyValue_CheckTemp(IR_SLOT(IR_A(ir_word)));
+            }
+            if (!PyValue_IsNull(ir_displaced)) {
+                {
+                    bool ir_closed = _PyValue_TryXCloseNoReentry(ir_displaced);
+                    assert(ir_closed);
+                    (void)ir_closed;
+                }
+                ir_displaced = PyValue_NULL;
+            }
+            DISPATCH();
+        }
+        #endif
 
         TARGET(BINARY_OP_ADD_UNICODE) {
             int opcode = BINARY_OP_ADD_UNICODE;
@@ -4064,6 +4272,7 @@
             }
             DISPATCH();
         }
+        #if defined(Py_GIL_DISABLED) || defined(Py_DEBUG) || defined(Py_REF_DEBUG) || defined(Py_STATS)
 
         TARGET(BINARY_OP_SUBTRACT_INT) {
             int opcode = BINARY_OP_SUBTRACT_INT;
@@ -4110,8 +4319,9 @@
                 int64_t a = _PyValue_IntScaled(left);
                 int64_t b = _PyValue_IntScaled(right);
                 int64_t difference;
+                int overflow = __builtin_sub_overflow(a, b, &difference);
                 STAT_INC(BINARY_OP, hit);
-                if (__builtin_sub_overflow(a, b, &difference)) {
+                if (overflow) {
                     res = _PyValue_BoxInt64(PyValue_InlineInt64(left) - PyValue_InlineInt64(right));
                 }
                 else {
@@ -4150,6 +4360,212 @@
             }
             DISPATCH();
         }
+        #else
+
+        static Py_NO_INLINE PyValue Py_PRESERVE_NONE_CC _PyIR_Slow_BINARY_OP_SUBTRACT_INT(TAIL_CALL_PARAMS) {
+            int opcode = BINARY_OP_SUBTRACT_INT;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr - 1;
+            (void)this_instr;
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            PyValueBorrow value;
+            PyValueBorrow left;
+            PyValueBorrow right;
+            PyValue res;
+            PyValueBorrow l;
+            PyValueBorrow r;
+            PyValue ir_own_B = PyValue_NULL;
+            (void)ir_own_B;
+            PyValue ir_own_C = PyValue_NULL;
+            (void)ir_own_C;
+            // _GUARD_TOS_INT
+            {
+                value = IR_VIEW(IR_C(ir_word));
+                if (!PyValue_IsInlineInt(value)) {
+                    UPDATE_MISS_STATS(BINARY_OP);
+                    IR_DEOPT_BINARY_OP(IR_D(ir_word));
+                }
+            }
+            // _GUARD_NOS_INT
+            {
+                left = IR_VIEW(IR_B(ir_word));
+                if (!PyValue_IsInlineInt(left)) {
+                    UPDATE_MISS_STATS(BINARY_OP);
+                    IR_DEOPT_BINARY_OP(IR_D(ir_word));
+                }
+            }
+            // _BINARY_OP_SUBTRACT_INT
+            {
+                right = value;
+                (void)right;
+                int64_t a = _PyValue_IntScaled(left);
+                int64_t b = _PyValue_IntScaled(right);
+                int64_t difference;
+                int overflow = __builtin_sub_overflow(a, b, &difference);
+                STAT_INC(BINARY_OP, hit);
+                if (overflow) {
+                    res = _PyValue_BoxInt64(PyValue_InlineInt64(left) - PyValue_InlineInt64(right));
+                }
+                else {
+                    res = _PyValue_FromIntScaled(difference);
+                }
+                if (PyValue_IsNull(res)) {frame->phase_state = 0;
+                    frame->phase_state = 0;
+                    PROCESS_ERROR_AT(RAISE, 0, this_instr);
+                }
+                l = left;
+                r = right;
+                ir_own_B = IR_CONSUME_INPUT(IR_B(ir_word), l);
+                ir_own_C = IR_CONSUME_INPUT(IR_C(ir_word), r);
+            }
+            // _POP_TOP_INT
+            {
+                value = r;
+                (void)value;
+                assert(PyValue_LongCheckExact(value));
+                PyValue_XCLOSE_SPECIALIZED(ir_own_C, _PyLong_ExactDealloc);
+            }
+            // _POP_TOP_INT
+            {
+                value = l;
+                (void)value;
+                assert(PyValue_LongCheckExact(value));
+                PyValue_XCLOSE_SPECIALIZED(ir_own_B, _PyLong_ExactDealloc);
+            }
+            IR_STORE_CANONICAL_DST(IR_A(ir_word), res);
+            if (!PyValue_IsNull(ir_displaced)) {
+                frame->phase_state = 0;
+                if (finish_displaced_local(tstate, frame, next_instr, NULL, ir_displaced) < 0) {
+                    next_instr = frame->instr_ptr + 1;
+                    PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                }
+            }
+            DISPATCH();
+        }
+
+        TARGET(BINARY_OP_SUBTRACT_INT) {
+            int opcode = BINARY_OP_SUBTRACT_INT;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(BINARY_OP_SUBTRACT_INT);
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            PyValueBorrow value;
+            PyValueBorrow left;
+            PyValueBorrow right;
+            PyValue res;
+            PyValueBorrow l;
+            PyValueBorrow r;
+            PyValue ir_own_B = PyValue_NULL;
+            (void)ir_own_B;
+            PyValue ir_own_C = PyValue_NULL;
+            (void)ir_own_C;
+            // _GUARD_TOS_INT
+            {
+                value = IR_VIEW(IR_C(ir_word));
+                if (!PyValue_IsInlineInt(value)) {
+                    UPDATE_MISS_STATS(BINARY_OP);
+                    IR_DEOPT_BINARY_OP(IR_D(ir_word));
+                }
+            }
+            // _GUARD_NOS_INT
+            {
+                left = IR_VIEW(IR_B(ir_word));
+                if (!PyValue_IsInlineInt(left)) {
+                    UPDATE_MISS_STATS(BINARY_OP);
+                    IR_DEOPT_BINARY_OP(IR_D(ir_word));
+                }
+            }
+            // _BINARY_OP_SUBTRACT_INT
+            {
+                right = value;
+                (void)right;
+                int64_t a = _PyValue_IntScaled(left);
+                int64_t b = _PyValue_IntScaled(right);
+                int64_t difference;
+                int overflow = __builtin_sub_overflow(a, b, &difference);
+                if (overflow || (IR_IS_LOCAL(IR_A(ir_word)) && _PyValue_MayDealloc(IR_SLOT(IR_A(ir_word))))) {
+                    Py_MUSTTAIL return _PyIR_Slow_BINARY_OP_SUBTRACT_INT(TAIL_CALL_ARGS);
+                }
+                STAT_INC(BINARY_OP, hit);
+                if (overflow) {
+                    res = _PyValue_BoxInt64(PyValue_InlineInt64(left) - PyValue_InlineInt64(right));
+                }
+                else {
+                    res = _PyValue_FromIntScaled(difference);
+                }
+                if (PyValue_IsNull(res)) {frame->phase_state = 0;
+                    frame->phase_state = 0;
+                    PROCESS_ERROR_AT(RAISE, 0, this_instr);
+                }
+                l = left;
+                r = right;
+                ir_own_B = IR_CONSUME_INPUT(IR_B(ir_word), l);
+                ir_own_C = IR_CONSUME_INPUT(IR_C(ir_word), r);
+            }
+            // _POP_TOP_INT
+            {
+                value = r;
+                (void)value;
+                assert(PyValue_LongCheckExact(value));
+                {
+                    bool ir_closed = _PyValue_TryXCloseNoReentry(ir_own_C);
+                    assert(ir_closed);
+                    (void)ir_closed;
+                }
+            }
+            // _POP_TOP_INT
+            {
+                value = l;
+                (void)value;
+                assert(PyValue_LongCheckExact(value));
+                {
+                    bool ir_closed = _PyValue_TryXCloseNoReentry(ir_own_B);
+                    assert(ir_closed);
+                    (void)ir_closed;
+                }
+            }
+            if (IR_IS_LOCAL(IR_A(ir_word))) {
+                PyValue ir_old = IR_SLOT(IR_A(ir_word));
+                _PyFrame_ReplaceKnownHome(frame, &IR_SLOT(IR_A(ir_word)), PyValue_Borrow(ir_old), res);
+                _PyValue_CheckHome(IR_SLOT(IR_A(ir_word)));
+                {
+                    bool ir_closed = _PyValue_TryXCloseNoReentry(ir_old);
+                    assert(ir_closed);
+                    (void)ir_closed;
+                }
+            }
+            else if (IR_A(ir_word) == IR_NO_DST) {
+                {
+                    bool ir_closed = _PyValue_TryXCloseNoReentry(res);
+                    assert(ir_closed);
+                    (void)ir_closed;
+                }
+            }
+            else {
+                assert(PyValue_IsNull(IR_SLOT(IR_A(ir_word))) || PyValue_Is(IR_SLOT(IR_A(ir_word)), res));
+                IR_SLOT(IR_A(ir_word)) = res;
+                _PyValue_CheckTemp(IR_SLOT(IR_A(ir_word)));
+            }
+            if (!PyValue_IsNull(ir_displaced)) {
+                {
+                    bool ir_closed = _PyValue_TryXCloseNoReentry(ir_displaced);
+                    assert(ir_closed);
+                    (void)ir_closed;
+                }
+                ir_displaced = PyValue_NULL;
+            }
+            DISPATCH();
+        }
+        #endif
 
         TARGET(BINARY_OP_TRUEDIV_FLOAT) {
             int opcode = BINARY_OP_TRUEDIV_FLOAT;

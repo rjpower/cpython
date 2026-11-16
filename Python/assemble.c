@@ -82,7 +82,8 @@ assemble_init(struct assembler *a, int firstlineno)
     if (a->a_keep_sets == NULL) {
         goto error;
     }
-    PyList_SET_ITEM(a->a_keep_sets, 0, Py_GetConstant(Py_CONSTANT_EMPTY_BYTES));
+    PyList_SET_VALUE(a->a_keep_sets, 0,
+        PyValue_FromObjectSteal(Py_GetConstant(Py_CONSTANT_EMPTY_BYTES)));
     return SUCCESS;
 error:
     PyBytesWriter_Discard(a->a_linetable_writer);
@@ -142,14 +143,17 @@ assemble_keep_set(struct assembler *a, _PyRegCfg *cfg, int h)
     PyMem_Free(homes);
     Py_ssize_t n = PyList_GET_SIZE(a->a_keep_sets);
     for (Py_ssize_t i = 1; i < n; i++) {
-        int equal = PyObject_RichCompareBool(encoded,
-                              PyList_GET_ITEM(a->a_keep_sets, i), Py_EQ);
-        if (equal) {
+        PyObject *item = PyValue_AsKnownObjectBorrow(PyList_GET_VALUE(a->a_keep_sets, i));
+        assert(PyBytes_CheckExact(item));
+        if (PyBytes_GET_SIZE(item) == PyBytes_GET_SIZE(encoded) &&
+            memcmp(PyBytes_AS_STRING(item), PyBytes_AS_STRING(encoded),
+                   (size_t)PyBytes_GET_SIZE(encoded)) == 0)
+        {
             Py_DECREF(encoded);
-            return equal < 0 ? ERROR : (int)i;
+            return (int)i;
         }
     }
-    if (n >= INT_MAX || PyList_Append(a->a_keep_sets, encoded) < 0) {
+    if (n >= INT_MAX || PyList_AppendValue(a->a_keep_sets, PyValue_FromObjectBorrow(encoded)) < 0) {
         Py_DECREF(encoded);
         if (n >= INT_MAX) {
             PyErr_NoMemory();
@@ -165,7 +169,7 @@ assemble_semantic_map(struct assembler *a, PyObject *records, uint32_t count)
 {
     Py_ssize_t nsets = PyList_GET_SIZE(a->a_keep_sets), size = 0;
     for (Py_ssize_t i = 0; i < nsets; i++) {
-        Py_ssize_t add = PyBytes_GET_SIZE(PyList_GET_ITEM(a->a_keep_sets, i));
+        Py_ssize_t add = PyBytes_GET_SIZE(PyValue_AsKnownObjectBorrow(PyList_GET_VALUE(a->a_keep_sets, i)));
         if (add > UINT32_MAX - (uint64_t)size) {
             return PyErr_NoMemory();
         }
@@ -184,7 +188,7 @@ assemble_semantic_map(struct assembler *a, PyObject *records, uint32_t count)
     unsigned char *values = (unsigned char *)PyBytes_AS_STRING(homes);
     uint32_t offset = 0;
     for (Py_ssize_t i = 0; i < nsets; i++) {
-        PyObject *item = PyList_GET_ITEM(a->a_keep_sets, i);
+        PyObject *item = PyValue_AsKnownObjectBorrow(PyList_GET_VALUE(a->a_keep_sets, i));
         uint32_t length = (uint32_t)PyBytes_GET_SIZE(item);
         _PyIRSemantic_Write32(descriptors + i * _PyIR_KEEP_RECORD, offset / 2);
         _PyIRSemantic_Write32(descriptors + i * _PyIR_KEEP_RECORD + 4, length / 2);

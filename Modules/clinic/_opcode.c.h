@@ -759,7 +759,9 @@ PyDoc_STRVAR(_opcode_get_exception_entries__doc__,
 "get_exception_entries($module, code, /)\n"
 "--\n"
 "\n"
-"Return admitted (start, end, target, slot, lasti) exception entries.");
+"Return admitted exception entries.\n"
+"\n"
+"Each row contains (start, end, target, slot, lasti, keep_set).");
 
 #define _OPCODE_GET_EXCEPTION_ENTRIES_METHODDEF    \
     {"get_exception_entries", _PyCFunction_CAST(_opcode_get_exception_entries), METH_VALUE|METH_O, _opcode_get_exception_entries__doc__},
@@ -790,7 +792,7 @@ PyDoc_STRVAR(_opcode_get_recovery_entries__doc__,
 "\n"
 "Return semantic recovery rows.\n"
 "\n"
-"Each row contains (from, to, edge, handler, exception slot, lasti).");
+"Each row contains (from, to, edge, handler, exception slot, lasti, keep_set).");
 
 #define _OPCODE_GET_RECOVERY_ENTRIES_METHODDEF    \
     {"get_recovery_entries", _PyCFunction_CAST(_opcode_get_recovery_entries), METH_VALUE|METH_O, _opcode_get_recovery_entries__doc__},
@@ -814,4 +816,4 @@ _opcode_get_recovery_entries(PyValueBorrow module, const PyValue *args, Py_ssize
 exit:
     return return_value;
 }
-/*[clinic end generated code: output=6e605283b48d51c8 input=a9049054013a1b77]*/
+/*[clinic end generated code: output=c9b6b1f6a348882a input=a9049054013a1b77]*/

@@ -74,8 +74,8 @@ class CompactBoundaryTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'source map'):
                     code.replace(co_linetable=data)
         semantic = code.co_exceptiontable
-        _, _, exception_size, _ = struct.unpack_from('<4sIII', semantic)
-        record = 16 + exception_size
+        _, _, exception_size, _, _, _ = struct.unpack_from('<4s5I', semantic)
+        record = 24 + exception_size
         for field, value in ((0, -2), (1, len(code.co_code) // 8),
                              (2, 2), (3, len(code.co_code) // 8)):
             corrupt = bytearray(semantic)

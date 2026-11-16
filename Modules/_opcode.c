@@ -521,12 +521,14 @@ _opcode.get_exception_entries
     code: object(type="PyCodeObject *", subclass_of="&PyCode_Type")
     /
 
-Return admitted (start, end, target, slot, lasti, keep_set) exception entries.
+Return admitted exception entries.
+
+Each row contains (start, end, target, slot, lasti, keep_set).
 [clinic start generated code]*/
 
 static PyValue
 _opcode_get_exception_entries_impl(PyObject *module, PyCodeObject *code)
-/*[clinic end generated code: output=05d34b778bd6dfb2 input=2edb896bcdc0d4be]*/
+/*[clinic end generated code: output=05d34b778bd6dfb2 input=0836f8205e917ead]*/
 {
     _PyIRSemanticMap semantic = _PyIRSemantic_Stored(code->co_exceptiontable);
     const unsigned char *p = semantic.exceptions;
@@ -568,7 +570,7 @@ Each row contains (from, to, edge, handler, exception slot, lasti, keep_set).
 
 static PyValue
 _opcode_get_recovery_entries_impl(PyObject *module, PyCodeObject *code)
-/*[clinic end generated code: output=b4d0ef6562b1c562 input=d1c948c4bb399c17]*/
+/*[clinic end generated code: output=b4d0ef6562b1c562 input=ed44347d21546c07]*/
 {
     _PyIRSemanticMap semantic = _PyIRSemantic_Stored(code->co_exceptiontable);
     PyObject *result = PyTuple_New(semantic.nrecords);

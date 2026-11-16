@@ -1722,9 +1722,7 @@ call_transaction_native(_PyCallTransaction *call)
     PyValue callable = PyValue_NULL;
     PyValue monitor_argument = PyValue_NULL;
     int to_accumulator = (call->state & CALL_ACC_RESULT) != 0;
-    _PyTransitionRoots roots = {
-        .frame = call->frame, .kind = _Py_TRANSITION_KIND_EXTERNAL,
-    };
+    _PyTransitionRoots roots;
     int rooted = 0;
     int retired_count = 0, call_status = -1, to_local = 0;
     if (call->instrumented && !call->monitored &&
@@ -1787,8 +1785,10 @@ call_transaction_native(_PyCallTransaction *call)
     }
     if (to_accumulator && !PyValue_IsNull(result)) {
         _PyValue_CheckHome(result);
-        roots.result = result;
-        roots.result_present = 1;
+        roots = (_PyTransitionRoots){
+            .frame = call->frame, .kind = _Py_TRANSITION_KIND_EXTERNAL,
+            .result = result, .result_present = 1,
+        };
         _PyThreadState_PushTransitionRoots(call->tstate, &roots);
         rooted = 1;
     }

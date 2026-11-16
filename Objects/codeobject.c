@@ -2940,7 +2940,9 @@ semantic_error_snapshots(const semantic_image *image, semantic_worklist *work,
         return -1;
     }
     for (const _PyIROwnershipEvent *event = header + 1 + header->src; event < end;) {
-        if (event->kind == _PyIR_OWNER_STORAGE_NORMAL) {
+        if (event->kind == _PyIR_OWNER_STORAGE_NORMAL ||
+            event->kind == _PyIR_OWNER_STORAGE_HANDOFF)
+        {
             event++;
             continue;
         }
@@ -3565,18 +3567,38 @@ semantic_step(const semantic_image *image, semantic_worklist *work,
         const _PyIROwnershipEvent *header =
             _PyIR_OwnerPrograms + fmt->owner_program + fmt->owner_events;
         const _PyIROwnershipEvent *end = header + 1 + header->extent;
+        int replayed = 0;
         for (const _PyIROwnershipEvent *event = header + 1 + header->src;
              event < end; event++)
         {
-            if (event->kind != _PyIR_OWNER_STORAGE_NORMAL) {
+            if (event->kind != _PyIR_OWNER_STORAGE_NORMAL &&
+                event->kind != _PyIR_OWNER_STORAGE_HANDOFF)
+            {
                 continue;
             }
-            if (semantic_scalar_actions(image, work, state, word, header, homes, &nhomes) < 0) {
-                return -1;
+            if (!replayed) {
+                if (semantic_scalar_actions(image, work, state, word, header,
+                                            homes, &nhomes) < 0)
+                {
+                    return -1;
+                }
+                replayed = 1;
             }
             assert(event->dst <= header->src);
-            normal = work->error_nodes[event->dst];
-            break;
+            const semantic_scalar_state *node = &work->error_nodes[event->dst];
+            if (event->kind == _PyIR_OWNER_STORAGE_HANDOFF) {
+                assert(event->flags == 0 && event->src == 0 && event->extent == 0);
+                if (node->accumulator_home != 4) {
+                    PyErr_SetString(PyExc_ValueError,
+                                    "code: rooted handoff has an unmaterialized accumulator");
+                    return -1;
+                }
+                /* The helper owns its native argument under the existing
+                 * transition protocol. This cut grants no parent snapshot;
+                 * logical retirement still uses the ordinary EXIT receipt. */
+                continue;
+            }
+            normal = *node;
         }
     }
     if (normal.valid && !(mode != NULL &&

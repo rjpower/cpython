@@ -716,7 +716,9 @@ uint8_t
 _PyIR_ShadowRetirement(_PyInterpreterFrame *frame, uint8_t reason)
 {
     assert(reason <= _PyIR_RETIRE_STAGED_FAILURE);
-    if (reason != _PyIR_RETIRE_NORMAL_RETURN || frame->f_executable == NULL) {
+    if (reason != _PyIR_RETIRE_NORMAL_RETURN || frame->f_executable == NULL ||
+        (frame->phase_state & _PyIR_PHASE_ACC_LIVE))
+    {
         return _PyIR_SHADOW_UNCOVERED;
     }
     PyCodeObject *co = frame->f_executable;
@@ -834,6 +836,8 @@ _PyIR_DelegatedReceiverHome(_PyInterpreterFrame *frame)
     if (!_PyIR_ContinuationValid(recipient) ||
         (_PyIR_ContinuationKind(recipient) != _PyIR_CONT_VACANT_HOME &&
          _PyIR_ContinuationKind(recipient) != _PyIR_CONT_ACC) ||
+        ((_PyIR_ContinuationKind(recipient) == _PyIR_CONT_ACC) !=
+         ((mode->output_edges & _PyIR_ACC_YIELD_RESUME_INPUT) != 0)) ||
         dst != _PyIR_ContinuationIndex(recipient) ||
         outgoing < co->co_nlocalsplus || outgoing >= _PyFrame_NumSlotsForCodeObject(co) ||
         receiver < co->co_nlocalsplus ||
@@ -913,7 +917,7 @@ _PyIRHomeAuthority
 _PyIR_GetErrorHomeView(_PyInterpreterFrame *frame, const _PyInstr *origin,
                        uint8_t checkpoint, _PyIRHomeView *out)
 {
-    if (checkpoint == 0) {
+    if (checkpoint == 0 || (frame->phase_state & _PyIR_PHASE_ACC_LIVE)) {
         return _PyIR_HOME_NONE;
     }
     uint32_t site;

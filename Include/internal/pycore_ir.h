@@ -456,6 +456,9 @@ enum {
     _PyIR_OWNER_STORAGE_ACC_VACATE,
     _PyIR_OWNER_STORAGE_ACC_PUBLISH,
     _PyIR_OWNER_STORAGE_ACC_SPILL,
+    /* Terminal source cut: ACC is vacant before the existing rooted helper.
+     * It grants no parent home or successful normal snapshot authority. */
+    _PyIR_OWNER_STORAGE_HANDOFF,
 };
 
 #define _PyIR_COMPLETION_HAS_RESULT 1u
@@ -709,6 +712,7 @@ enum {
 #define _PyIR_PHASE_CREATED (1u << 12)
 #define _PyIR_PHASE_YIELD_DELEGATED (1u << 13)
 #define _PyIR_PHASE_ERROR_SCOPE (1u << 14)
+#define _PyIR_PHASE_ACC_LIVE (1u << 15)
 
 typedef struct _PyCodeExec {
     _PyIRWord *words;

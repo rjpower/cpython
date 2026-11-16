@@ -9,6 +9,7 @@ import unittest
 import weakref
 
 from test.support.ir_semantics import semantic_table
+from test import support
 from test.test_ir_completion import exception_entry
 
 
@@ -48,6 +49,7 @@ def call_fixture():
     return invoke
 
 
+@unittest.skipIf(support.Py_GIL_DISABLED, "carried placement requires the GIL")
 class AccumulatorCompilerTests(unittest.TestCase):
     def assert_output(self, function, edge):
         self.assertTrue(any(row.output_edges & edge

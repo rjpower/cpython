@@ -238,6 +238,38 @@ class AccumulatorCompilerTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "occupied accumulator home"):
             replace_image(code, words, extra_slots=1)
 
+    def test_public_deopt_requires_available_generic_placement(self):
+        def add(left, right):
+            return left + right
+
+        code = add.__code__
+        contracts = _opcode.get_ir_contract()
+        specialized = next(i for i, row in enumerate(contracts)
+            if row is not None
+            and row.ordinary_handler == opcode._specialized_opmap["BINARY_OP_ADD_INT"]
+            and row.input_role == INPUT_NONE and row.output_edges == RESULT)
+        site, row = next((i, row) for i, row in mode_rows(code)
+                         if row.output_edges & RESULT)
+        words = image_words(code)
+        unit = (words[site] >> (16 + 12 * (row.fb - _opcode.IR_LOC_A))) & 4095
+        self.assertNotEqual(unit, 0)
+        table = list(struct.unpack(f"<{len(code.co_fbinit) // 4}I", code.co_fbinit))
+        entry = next(i for i, word in enumerate(table) if (word >> 16) & 4095 == unit)
+        multiply = next(i for i, (name, _) in enumerate(opcode._nb_ops)
+                        if name == "NB_MULTIPLY")
+        generic = opcode._ir_opmap["BINARY_OP_MULTIPLY"]
+        self.assertFalse(any(row is not None and row.ordinary_handler == generic
+            and row.input_role == INPUT_NONE and row.output_edges == RESULT
+            for row in contracts))
+        table[entry] = (table[entry] & ~65535) | multiply
+        words[site] = (words[site] & ~65535) | specialized
+        # The changed operation is in the admitted feedback domain. The
+        # missing carried miss target must be rejected before execution.
+        with self.assertRaisesRegex(ValueError, "accumulator edge"):
+            code.replace(co_code=struct.pack(f"<{len(words)}Q", *words),
+                         co_fbinit=struct.pack(f"<{len(table)}I", *table),
+                         co_linetable=b"", co_exceptiontable=semantic_table(b""))
+
 
 @unittest.skipIf(support.Py_GIL_DISABLED, "carried placement requires the GIL")
 class AccumulatorImageWriterTests(unittest.TestCase):

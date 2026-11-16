@@ -1788,6 +1788,10 @@ static int
 fb_field_is_valid(const _PyIRFormat *fmt, int handler, uint32_t unit,
                   const uint32_t *table, int nfb)
 {
+    const _PyIRAccumulatorMode *mode = _PyIR_AccumulatorMode(handler);
+    if (mode != NULL) {
+        handler = mode->ordinary;
+    }
     if (nfb == 0) {
         return 0;
     }
@@ -1818,6 +1822,10 @@ admitted_word_arg(_PyIRWord word, const uint32_t *table, int nfb)
     const _PyIRFormat *fmt = _PyIR_FormatOf(handler);
     if (fmt->imm != _PyIR_LOC_FBARG) {
         return _PyIR_FieldOparg(word);
+    }
+    const _PyIRAccumulatorMode *mode = _PyIR_AccumulatorMode(handler);
+    if (mode != NULL) {
+        handler = mode->ordinary;
     }
     if (handler >= _PyIR_BINARY_OP_FIRST &&
         handler <= _PyIR_BINARY_OP_FIRST + NB_OPARG_LAST)
@@ -2465,6 +2473,29 @@ validate_accumulator_edges(struct _PyCodeConstructor *con)
             goto invalid;
         }
         int input = mode->input_role;
+        if ((input != _PyIR_ACC_INPUT_NONE || mode->output_edges != 0) &&
+            (fmt->effects & _PyIR_DEOPTS))
+        {
+            int generic = _PyIR_HandlerBase[mode->ordinary];
+            if (generic == BINARY_OP) {
+                int arg = admitted_word_arg(word, fb, nfb);
+                if (arg < 0 || arg > NB_OPARG_LAST) {
+                    goto invalid;
+                }
+                generic = _PyIR_BINARY_OP_FIRST + arg;
+            }
+            else {
+                generic = _PyIR_CallRoleHandler(mode->ordinary, generic);
+            }
+            /* A guard miss must preserve the static payload ABI too. A
+             * valid feedback operation need not have a carried generic
+             * implementation in this finite set of physical lowerings. */
+            if (_PyIR_AccumulatorHandler(generic, (uint8_t)input,
+                                         mode->output_edges) == _PyIR_ACC_HANDLER_INVALID)
+            {
+                goto invalid;
+            }
+        }
         if (input != _PyIR_ACC_INPUT_NONE) {
             int home = accumulator_input_home(word, (uint8_t)input);
             int arg = admitted_word_arg(word, fb, nfb);

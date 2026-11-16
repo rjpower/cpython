@@ -544,6 +544,43 @@ class AccumulatorActivationTests(unittest.TestCase):
         gc.collect()
         self.assertIsNone(fresh_ref())
 
+    def test_native_result_survives_receiver_retirement_gc(self):
+        result_ref = None
+        survived = []
+
+        class Token:
+            def __init__(self):
+                self.cycle = self
+
+        class Receiver(dict):
+            def __del__(self):
+                gc.collect()
+                survived.append(result_ref() is not None)
+
+        def make_receiver():
+            nonlocal result_ref
+            result = Token()
+            result_ref = weakref.ref(result)
+            return Receiver(value=result)
+
+        def invoke():
+            return make_receiver().pop("value")
+
+        # pop removes the dict's result owner before the temporary native
+        # receiver retires. The test retains only a weakref during its GC.
+        for _ in range(30):
+            result = invoke()
+            self.assertIs(result_ref(), result)
+            self.assertTrue(survived[-1])
+            del result
+            gc.collect()
+            self.assertIsNone(result_ref())
+        self.assertEqual(survived, [True] * 30)
+        _, completion = max((site, row) for site, row in mode_rows(invoke.__code__)
+                            if row.primary_edge == RESULT)
+        self.assertTrue(completion.output_edges & RESULT)
+        assert_placement_unchanged(self, invoke.__code__)
+
     def test_native_provider_errors_do_not_publish_a_result(self):
         invoke = call_fixture()
 

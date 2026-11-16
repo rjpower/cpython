@@ -57,6 +57,8 @@ DEFAULT_OUTPUT = ROOT / "Include/internal/pycore_ir_metadata.h"
 def shadow_of(name: str, analysis: Analysis) -> str:
     """The instruction that the handler stands for: itself, for the handler
     of a BINARY_OP operation BINARY_OP."""
+    if name in ACCUMULATOR_VARIANTS:
+        return shadow_of(ACCUMULATOR_VARIANTS[name].base, analysis)
     if name == "RETURN_VALUE_EMPTY":
         return "RETURN_VALUE"
     if name == "INSTRUMENTED_RETURN_VALUE_EMPTY":

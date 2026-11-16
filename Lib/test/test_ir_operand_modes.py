@@ -262,7 +262,12 @@ class OperandModeGeneratorTests(unittest.TestCase):
         helpers = (Path(test_tools.basepath) / "Python" / "ceval_macros.h").read_text()
         read = helpers.split("shape_read_dup(PyObject *owner, uint32_t offset)", 1)[1]
         read = read.split("\n}", 1)[0]
-        self.assertIn("PyValue_Borrow(*(PyValue *)((char *)owner + offset))", read)
+        self.assertIn("PyValueBorrow found = _PyIR_ReadField(owner, offset);", read)
+        primitives = (Path(test_tools.basepath) /
+                      "Include/internal/pycore_ir_summary.h").read_text()
+        field = primitives.split("_PyIR_ReadField(PyObject *owner, uint32_t offset)", 1)[1]
+        field = field.split("\n}", 1)[0]
+        self.assertIn("return PyValue_Borrow(*(PyValue *)((char *)owner + offset));", field)
         self.assertIn("assert(!PyValue_IsNull(found));", read)
         self.assertIn("return IR_CANONICAL_HOME_DUP(found);", read)
         self.assertIn("int opcode = LOAD_ATTR_SHAPE;", body)

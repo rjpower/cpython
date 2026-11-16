@@ -166,12 +166,14 @@ _PyIR_ContinuationAccumulator(unsigned int index)
 /* Cold compiler/validation queries over a finite generated native-mode set.
  * Output bits name distinct source edges, even where homes or IDs coincide. */
 #define _PyIR_ACC_INPUT_NONE UINT8_MAX
+#define _PyIR_ACC_INPUT_CARRY (UINT8_MAX - 1)
 #define _PyIR_ACC_HANDLER_INVALID UINT16_MAX
 enum {
     _PyIR_ACC_RESULT = 1,
     _PyIR_ACC_SEND_YIELDED = 2,
     _PyIR_ACC_SEND_COMPLETED = 4,
     _PyIR_ACC_YIELD_RESUME_INPUT = 8,
+    _PyIR_ACC_PRESERVE = 16,
 };
 typedef struct {
     uint16_t ordinary;
@@ -241,7 +243,15 @@ enum {
                             // an output (LOAD_FAST_AND_CLEAR)
     _PyIR_ROLE_CELL,        // reads the cell or free variable in the slot
     _PyIR_ROLE_IN0,
+    /* A carrier's reserved spill operand is not an owning ordinary read. */
+    _PyIR_ROLE_CARRY_HOME = _PyIR_ROLE_IN0 + 4,
 };
+
+static inline int
+_PyIR_RoleIsInput(int role)
+{
+    return role >= _PyIR_ROLE_IN0 && role < _PyIR_ROLE_IN0 + 4;
+}
 
 static inline int
 _PyIR_RoleIsImm(int role)

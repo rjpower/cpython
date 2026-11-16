@@ -439,6 +439,13 @@ enum {
     _PyIR_OWNER_STORAGE_RESULT,
     _PyIR_OWNER_STORAGE_GUARD,
     _PyIR_OWNER_STORAGE_NORMAL,
+    /* Same graph and value identities, with ACC as a distinct location.
+     * SAVE captures its value; VACATE detaches it; PUBLISH transfers the
+     * native value in extent; SPILL transfers ACC into the home in src. */
+    _PyIR_OWNER_STORAGE_ACC_SAVE,
+    _PyIR_OWNER_STORAGE_ACC_VACATE,
+    _PyIR_OWNER_STORAGE_ACC_PUBLISH,
+    _PyIR_OWNER_STORAGE_ACC_SPILL,
 };
 
 #define _PyIR_COMPLETION_HAS_RESULT 1u

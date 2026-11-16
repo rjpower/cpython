@@ -4052,6 +4052,7 @@ class IREmitter(Emitter):
         # inline. Only the displaced local can carry a mortal count; there
         # is no second mortal closing owner with which it could alias.
         field = FIELD_VARS[self.format_of(inst).field_of(ROLE_DST)]
+        self.out.start_line()
         self.emit(f"if ({condition} || (IR_IS_LOCAL({field}) && "
                   f"_PyValue_MayDealloc(IR_SLOT({field})))) {{\n")
         self.emit(f"Py_MUSTTAIL return _PyIR_Slow_{self.split_name}(TAIL_CALL_ARGS);\n")
@@ -4485,6 +4486,7 @@ class IREmitter(Emitter):
     def value_close_specialized(self, tkn, tkn_iter, uop, storage, inst):
         if self.split_mode == "HOT":
             args, _ = self.instruction_macro_args(tkn, tkn_iter)
+            assert next(tkn_iter).kind == "SEMI"
             if (len(args) != 2 or len(args[0]) != 1
                     or args[0][0].kind != "IDENTIFIER"):
                 raise analysis_error("hot close requires one scalar input", tkn)
@@ -4496,6 +4498,7 @@ class IREmitter(Emitter):
                 value = owner_name(field)
             else:
                 value = name.text
+            self.out.start_line()
             emit_nonreentrant_close(self.out, value)
             return self.value_kill(name, storage, False)
         lparen = next(tkn_iter)

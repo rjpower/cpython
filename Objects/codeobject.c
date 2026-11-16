@@ -2583,9 +2583,10 @@ validate_accumulator_edges(struct _PyCodeConstructor *con)
     const unsigned char *end = cursor + semantic.exceptions_size;
     while (cursor < end) {
         _PyIRExceptionEntry entry;
-        int err = _PyIR_ExceptionNext(&cursor, end, &entry);
-        assert(err == 0);
-        (void)err;
+        if (_PyIR_ExceptionNext(&cursor, end, &entry) < 0) {
+            PyErr_SetString(PyExc_ValueError, "code: malformed semantic recovery map");
+            goto done;
+        }
         bad = entry.target;
         if (_PyIR_AccumulatorMode(IR_HANDLER(words[bad]))->input_role !=
             _PyIR_ACC_INPUT_NONE)

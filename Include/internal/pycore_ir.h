@@ -183,6 +183,15 @@ typedef struct {
     uint8_t primary_edge;
     uint8_t reserved;
 } _PyIRAccumulatorMode;
+
+/* Sparse cold monitor nomination; no entry is read by ordinary dispatch. */
+typedef struct {
+    uint16_t site_handler, monitor_opcode, handler;
+} _PyIRAccumulatorMonitor;
+PyAPI_DATA(const _PyIRAccumulatorMonitor) _PyIR_AccumulatorMonitors[];
+PyAPI_DATA(const uint16_t) _PyIR_AccumulatorMonitorCount;
+PyAPI_FUNC(uint16_t) _PyIR_AccumulatorMonitorHandler(uint16_t site_handler,
+                                                  uint8_t monitor_opcode);
 static_assert(sizeof(_PyIRAccumulatorMode) == 8,
               "accumulator mode rows have a fixed scalar encoding");
 

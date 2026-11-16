@@ -4674,23 +4674,17 @@ class TestMetadataDegradation(RemoteInspectionTestBase):
             async def delegate():
                 await asyncio.Future()
 
-            async def blocked():
+            async def blocked(local=None):
                 await delegate()
 
-            # A public, admitted discard recipient is independent of D.
+            # Public discard and local recipients are independent of D.
             # Cancellation throws at the suspension; it does not execute a
             # SEND with a discarded resume value in this control.
             handlers = {**opcode.opmap, **opcode._specialized_opmap, **opcode._ir_opmap}
             words = homed_words(blocked.__code__)
             site = next(i for i, word in enumerate(words)
                         if word & 0xffff == handlers['YIELD_DELEGATED'])
-            words[site] = ((words[site] & ~(4095 << 16)) |
-                           (_testinternalcapi.remote_debug_layout()['no_dst'] << 16))
-            # Revalidate semantic recovery for the changed recipient; its
-            # proof describes the A role independently of optional positions.
-            blocked.__code__ = blocked.__code__.replace(
-                co_code=struct.pack(f'<{len(words)}Q', *words),
-                co_linetable=b'', co_exceptiontable=blocked.__code__.co_exceptiontable)
+            original = blocked.__code__
 
             async def main():
                 task = asyncio.create_task(blocked(), name='discard-target')
@@ -4711,7 +4705,13 @@ class TestMetadataDegradation(RemoteInspectionTestBase):
                         await task
                     except asyncio.CancelledError:
                         pass
-            asyncio.run(main())
+            for destination in (_testinternalcapi.remote_debug_layout()['no_dst'], 0):
+                words[site] = (words[site] & ~(4095 << 16)) | (destination << 16)
+                # Revalidate A independently of optional source positions.
+                blocked.__code__ = original.replace(
+                    co_code=struct.pack(f'<{len(words)}Q', *words),
+                    co_linetable=b'', co_exceptiontable=original.co_exceptiontable)
+                asyncio.run(main())
         """))
 
     def test_malformed_remote_source_map_degrades_to_no_location(self):

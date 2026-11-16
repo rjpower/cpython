@@ -75,7 +75,7 @@ import argparse
 import ir_numbers
 from ir_read_effects import (
     error_nonnull_value, null_value_condition, value_assignment, value_declaration,
-    value_nonnull_changes, value_transport_expression,
+    strip_value_expression, value_nonnull_changes, value_transport_expression,
 )
 from ir_error_effects import (
     HELPERS, HomeEffect, analyze_error_effects, checked_native_step_effects, owning_output_source,
@@ -760,6 +760,9 @@ OBJECT_READERS = {
     "PyUnicode_IS_COMPACT_ASCII", "PyUnicode_READ_CHAR", "_PyList_ITEMS",
     "_PyLong_IsZero", "_PyObject_GetManagedDict", "_PyObject_InlineValues",
     "_PyObject_Shape",
+    # Acquires a copy of a protected canonical field; never consumes the
+    # receiver whose lifetime protects that address.
+    "_PyValue_DupCanonicalHome",
     # They take the index of a value slot, an address inside the object
     # less the start of its values
     "_PyShape_TransitionMissing", "_PyDictValues_AddToInsertionOrder",
@@ -2713,6 +2716,8 @@ class IRStack(Stack):
 
     def canonical_native(self, var: Local) -> bool:
         """Representation of this live token, independently of ownership."""
+        if var.in_local and var.canonical_bits:
+            return True
         value = var.ir_value
         while value is not None and value not in self.expired_values:
             event = self.home_graph.nodes[value - 1]
@@ -2831,6 +2836,9 @@ class IRStack(Stack):
         for names in self.views.values():
             self.stale.update(names)
         self.stale.update(self.view_objects)
+        for var in self.variables + list(self.native_values.values()):
+            if var.name in self.stale:
+                var.canonical_bits = False
 
     def taken(self, p: int) -> None:
         "The body took a count of the input at p, which keeps its object"
@@ -3269,6 +3277,7 @@ class IRStack(Stack):
             if mine.ir_value != theirs.ir_value:
                 mine.ir_value = theirs.ir_value = None
             mine.owns_value = theirs.owns_value = mine.owns_value and theirs.owns_value
+            mine.canonical_bits = theirs.canonical_bits = mine.canonical_bits and theirs.canonical_bits
         if self.home_graph is not other.home_graph:
             raise StackError("scalar storage branches have different graphs")
         self.home_node = other.home_node = self.home_graph.join(self.home_node, other.home_node)
@@ -3443,6 +3452,7 @@ class IREmitter(Emitter):
         self.native_condition_depth = 0
         self.statement: SimpleStmt | None = None
         self.element_result = None
+        self.result_only_helpers: set[str] = set()
         # The input, and its field, that the statement's escaping release
         # killed, if it is a view
         self.killed_inplace: tuple[str, str] | None = None
@@ -4592,7 +4602,7 @@ class IREmitter(Emitter):
                 del stack.owner[p]
 
     def note_view_object(self, stmt: SimpleStmt, storage: Storage,
-                         escapes: bool) -> None:
+                         escapes: bool, result=None) -> None:
         """After `[T *]h = [(T *)]PyValue_AsKnownObjectBorrow(x);` or
         `[T *]h = [(T *)]_PyValueTemps_Object(temps, x);` with x a view, or
         `[T *]h = [(T *)]g;` with g such a variable, h holds the object of a
@@ -4611,6 +4621,12 @@ class IREmitter(Emitter):
         if eq < 1 or tokens[eq - 1].kind != "IDENTIFIER":
             return
         name = texts[eq - 1]
+        if result is not None and result.result_owned is True:
+            # The storage reader acquired an independent count. Its result
+            # is not an address/borrow derived from the receiver's object.
+            stack.view_objects.pop(name, None)
+            stack.stale.discard(name)
+            return
         rhs = texts[eq + 1:-1]
         while len(rhs) >= 3 and rhs[0] == "(" and ")" in rhs \
                 and rhs.index(")") + 1 < len(rhs):
@@ -4765,6 +4781,7 @@ class IREmitter(Emitter):
             if var.name in changed:
                 var.ir_value = None
                 var.owns_value = False
+                var.canonical_bits = False
                 var.nonnull = False
         self.check_stale_views(list(stmt.condition), storage, inst)
         self.check_spent_views(list(stmt.condition), storage)
@@ -4802,6 +4819,7 @@ class IREmitter(Emitter):
         for var in self.current_value_locals(storage):
             var.ir_value = None
             var.owns_value = False
+            var.canonical_bits = False
         self.check_stale_views(list(stmt.condition), storage, inst)
         self.check_spent_views(list(stmt.condition), storage)
         stmt = replace(stmt, condition=self.object_condition(stmt.condition, storage))
@@ -4815,6 +4833,7 @@ class IREmitter(Emitter):
         for var in self.current_value_locals(storage):
             var.ir_value = None
             var.owns_value = False
+            var.canonical_bits = False
         storage.stack.home_node = None
         return super().emit_ForStmt(stmt, uop, storage, inst)
 
@@ -4919,7 +4938,7 @@ class IREmitter(Emitter):
         return retired
 
     def apply_value_transport(self, storage, assignment, transport, sources, changes,
-                              result=None):
+                              result=None, *, canonical_sources, canonical_result=None):
         stack = storage.stack
         assert isinstance(stack, IRStack)
         targets = self.current_value_locals(storage)
@@ -4932,12 +4951,15 @@ class IREmitter(Emitter):
             if var.name in identities_changed:
                 var.ir_value = None
                 var.owns_value = False
+                var.canonical_bits = False
         if assignment is None:
             return
         name = assignment[0]
         value = None
+        canonical = False
         if transport is not None:
             mode, source = transport
+            canonical = mode == "literal" or canonical_sources.get(source, False)
             if mode == "literal":
                 flags = int(source != "PyValue_NULL")
                 value = stack.home_action("_PyIR_OWNER_STORAGE_LITERAL", flags=flags)
@@ -4960,6 +4982,7 @@ class IREmitter(Emitter):
                         stack.native_owners.add(value)
                         stack.possible_native_owners.add(value)
         elif result is not None and result.result_owned is True:
+            canonical = result.result_canonical
             flags = int(result.result_canonical) | (int(result.result_nonnull) << 1)
             value = stack.home_action("_PyIR_OWNER_STORAGE_RESULT", flags=flags)
             if value is not None:
@@ -4969,9 +4992,14 @@ class IREmitter(Emitter):
             # An unclassified VALUE result may hide an owning native
             # temporary. Neither its type nor a C name closes that ledger.
             stack.home_node = None
+        if canonical_result is not None:
+            # A result-only reader supplies representation, not a storage
+            # token, ownership route or whole-handler error summary.
+            canonical = canonical_result.result_canonical
         for var in targets:
             if var.name == name:
                 var.ir_value = value
+                var.canonical_bits = canonical
                 if name == stack.layout.owning_result:
                     var.owns_value = (value is not None and value in stack.native_owners)
                     if transport is None and result is not None:
@@ -5019,6 +5047,8 @@ class IREmitter(Emitter):
         assignment = value_assignment(stmt.contents)
         transport = value_transport_expression(assignment[2]) if assignment else None
         sources = {var.name: (var.ir_value, var.ir_inplace) for var in locals}
+        canonical_sources = {var.name: storage.stack.canonical_native(var)
+                             for var in locals if var.in_local}
         retired = self.statement_retired_values(stmt, sources, storage)
         uops = [part for part in inst.parts if isinstance(part, Uop)] if inst else []
         self.stores_outputs = bool(uops) and uops[-1] is uop
@@ -5077,6 +5107,7 @@ class IREmitter(Emitter):
                         var.name != guarded and not nonnull_changes[var.name]):
                     var.ir_value = None
                     var.owns_value = False
+                    var.canonical_bits = False
         for var in self.current_value_locals(storage):
             if var.name == guarded:
                 var.nonnull = var.in_local
@@ -5088,8 +5119,12 @@ class IREmitter(Emitter):
         # or any ordinary error/normal route. They serve this terminal result.
         owning_receipt = (dict(self.owning_output_source.value_results).get(id(stmt))
                           if self.owning_output_source is not None else None)
+        canonical_result = (result_only_assignment(assignment[2], self.result_only_helpers)
+                            if assignment is not None else None)
         self.apply_value_transport(storage, assignment, transport, sources,
-                                   nonnull_changes, result)
+                                   nonnull_changes, result,
+                                   canonical_sources=canonical_sources,
+                                   canonical_result=canonical_result)
         if assignment is not None and assignment[0] == stack.layout.owning_result:
             for var in storage.outputs:
                 if var.name == assignment[0]:
@@ -5107,7 +5142,7 @@ class IREmitter(Emitter):
                 var = find_local(target.text, storage)
                 if var is not None and var.ir_inplace is None and not var.is_array():
                     stack.bind(var.name, None)
-        self.note_view_object(stmt, storage, escape is not None)
+        self.note_view_object(stmt, storage, escape is not None, canonical_result)
         if self.null_outputs is not None:
             stack.note_null_statement(stmt, self.null_outputs)
         if not leaf_marker and (escape is not None or transaction_marker):
@@ -7043,6 +7078,43 @@ def current_operation_preserves_scratch(inst: Instruction, fmt: IRFormat, source
         not inst.properties.switches_frame)
 
 
+def result_only_helpers(inst: Instruction) -> set[str]:
+    """Trusted reader designators, never a source-local function or macro.
+
+    Their C signatures and storage preconditions are audited at the helper
+    boundary. This does not validate pointer arguments or whole C effects.
+    """
+    names = {name for name, effect in HELPERS.items() if effect.inputs is None}
+    for part in inst.parts:
+        if not isinstance(part, Uop):
+            continue
+        names.difference_update(item.name for item in
+                                (*part.stack.inputs, *part.stack.outputs, *part.caches))
+        tokens = list(part.body.tokens())
+        for at, token in enumerate(tokens):
+            if token.kind == "CMACRO_OTHER":
+                return set()
+            if token.text not in names:
+                continue
+            if (at + 1 == len(tokens) or tokens[at + 1].text != "("
+                    or at and (tokens[at - 1].kind == "IDENTIFIER"
+                               or tokens[at - 1].text in C_TYPE_WORDS | {"*", "&"})):
+                names.discard(token.text)
+    return names
+
+
+def result_only_assignment(tokens: list[Token], names: set[str]):
+    """A direct result receipt; no argument or error-route authority."""
+    tokens = strip_value_expression(tokens)
+    if len(tokens) < 3 or tokens[0].text not in names or tokens[1].text != "(":
+        return None
+    effect = HELPERS[tokens[0].text]
+    args, end = instruction_macro_args(tokens[0], TokenIterator(tokens[1:]))
+    if end is not tokens[-1] or len(args) != effect.result_arity or any(not arg for arg in args):
+        return None
+    return effect
+
+
 def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
                  emitter: IREmitter, out: CWriter, record: bool,
                  roles: dict[str, set[str]]) -> None:
@@ -7055,6 +7127,7 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
     emitter.abrupt_prefix = False
     emitter.send_source_parts = send_source_contract(inst, fmt)
     emitter.error_source = analyze_error_effects(inst, HANDLER_LOCALS)
+    emitter.result_only_helpers = result_only_helpers(inst)
     emitter.owning_output_source = (owning_output_source(inst)
                                   if owned_alias_result(inst, external_io(inst)[1]) else None)
     if emitter.error_source is None and emitter.send_source_parts is not None:

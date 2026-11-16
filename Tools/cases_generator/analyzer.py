@@ -628,6 +628,7 @@ NON_ESCAPING_FUNCTIONS = (
     "PyValue_Borrow",
     "PyValue_DUP",
     "PyValue_XDUP",
+    "_PyValue_DupCanonicalHome",
     "IR_CANONICAL_HOME_DUP",
     "IR_CANONICAL_OUTPUTS",
     "PyValue_FromObjectBorrow",

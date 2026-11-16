@@ -2122,9 +2122,9 @@ dummy_func(
             assert(keys->dk_kind == DICT_KEYS_UNICODE);
             PyDictUnicodeEntry *entries = DK_UNICODE_ENTRIES(keys);
             DEOPT_IF(index >= (size_t)FT_ATOMIC_LOAD_SSIZE_RELAXED(keys->dk_nentries));
-            PyValueBorrow found = PyValue_Borrow(entries[index].me_value);
+            PyValue found = _PyValue_DupCanonicalHome(&entries[index].me_value);
             DEOPT_IF(PyValue_IsNull(found));
-            res = PyValue_XDUP(found);
+            res = found;
             STAT_INC(LOAD_GLOBAL, hit);
         }
 
@@ -2137,9 +2137,9 @@ dummy_func(
             assert(keys->dk_kind == DICT_KEYS_UNICODE);
             PyDictUnicodeEntry *entries = DK_UNICODE_ENTRIES(keys);
             DEOPT_IF(index >= (size_t)FT_ATOMIC_LOAD_SSIZE_RELAXED(keys->dk_nentries));
-            PyValueBorrow found = PyValue_Borrow(entries[index].me_value);
+            PyValue found = _PyValue_DupCanonicalHome(&entries[index].me_value);
             DEOPT_IF(PyValue_IsNull(found));
-            res = PyValue_XDUP(found);
+            res = found;
             STAT_INC(LOAD_GLOBAL, hit);
         }
 
@@ -2779,12 +2779,12 @@ dummy_func(
             if (FT_ATOMIC_LOAD_PTR_RELAXED(ep->me_key) != name) {
                 EXIT_IF(true);
             }
-            found = ep->me_value;
+            found = _PyValue_DupCanonicalHome(&ep->me_value);
             if (PyValue_IsNull(found)) {
                 EXIT_IF(true);
             }
             STAT_INC(LOAD_ATTR, hit);
-            attr = PyValue_XDUP(found);
+            attr = found;
             PyValue receiver = OWNER(owner);
             IR_RETIRE_PUBLISHED_RESULT(attr, receiver);
         }
@@ -2799,11 +2799,10 @@ dummy_func(
         op(_LOAD_ATTR_SLOT, (index/1, owner -- attr)) {
             PyObject *owner_o = PyValue_AsKnownObjectBorrow(owner);
 
-            PyValueBorrow value =
-                PyValue_Borrow(*(PyValue *)((char *)owner_o + index));
+            PyValue *value_ptr = (PyValue *)((char *)owner_o + index);
+            PyValue value = _PyValue_DupCanonicalHome(value_ptr);
             EXIT_IF(PyValue_IsNull(value));
-            _PyValue_RecheckHome(value);
-            attr = PyValue_DUP(value);
+            attr = value;
             PyValue receiver = OWNER(owner);
             STAT_INC(LOAD_ATTR, hit);
             IR_RETIRE_PUBLISHED_RESULT(attr, receiver);

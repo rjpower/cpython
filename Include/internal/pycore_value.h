@@ -842,6 +842,17 @@ PyValue_XDUP(PyValueBorrow ref)
 }
 #define PyValue_XDUP(V0) (PyValue_XDUP)(PyValue_Borrow(V0))
 
+/* Read and acquire an initialized canonical home, including NULL. The caller
+ * keeps its storage owner and the read protection required by that storage.
+ * Unlike a provider result, the returned value preserves the home's bits. */
+static inline PyValue
+_PyValue_DupCanonicalHome(const PyValue *home)
+{
+    PyValueBorrow value = PyValue_Borrow(*home);
+    _PyValue_RecheckHome(value);
+    return PyValue_XDUP(value);
+}
+
 static inline PyValue
 PyValue_DupImmortal(PyValue ref)
 {

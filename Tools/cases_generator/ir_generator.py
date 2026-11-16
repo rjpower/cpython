@@ -172,6 +172,52 @@ class ExecutionVariant:
     shape_cases: bool = False
 
 
+@dataclass(frozen=True)
+class AccumulatorPlacement:
+    """Static scalar roles; their encoded homes are reserved cold spills."""
+
+    input: str | None = None
+    output: str | None = None
+
+
+def check_accumulator_placement(inst: Instruction, fmt: "IRFormat",
+                                placement: AccumulatorPlacement) -> None:
+    inputs, outputs = external_io(inst)
+    if placement.input is None and placement.output is None:
+        raise analysis_error("accumulator placement has no carried role", inst.where)
+    if fmt.window or fmt.transparent:
+        raise analysis_error("accumulator window/transparent entry needs its transfer contract",
+                             inst.where)
+    if inst.properties.deopts:
+        raise analysis_error("accumulator deopt needs a mode-preserving target", inst.where)
+    for name, items in ((placement.input, inputs),
+                        (placement.output, [out.item for out in outputs])):
+        if name is None:
+            continue
+        matches = [item for item in items if item.name == name]
+        if (len(matches) != 1 or matches[0].is_array() or matches[0].peek
+                or matches[0].nullable or not matches[0].used):
+            raise analysis_error("accumulator role needs one non-NULL owning scalar",
+                                 inst.where)
+    # Until the effect-cut lowerer supplies complete reached state, a live
+    # incoming owner may cross only a leaf body or the existing rooted return.
+    # The event prefix of an instrumented return must materialize first.
+    parts = [part for part in inst.parts if isinstance(part, Uop)]
+    rooted_return = (canonical_frame_transfer_input(inst)
+                     and parts and not parts[0].properties.escapes)
+    needs_checkpoint = (inst.properties.escapes or inst.properties.error_with_pop
+                        or inst.properties.error_without_pop or inst.properties.eval_breaker
+                        or inst.properties.jumps or inst.properties.switches_frame)
+    if placement.input is not None and needs_checkpoint and not rooted_return:
+        raise analysis_error("accumulator input needs a complete effect checkpoint",
+                             inst.where)
+    if placement.output is not None:
+        canonical = canonical_result_source(inst, fmt)
+        if (canonical is None or canonical.result != placement.output) and (
+                placement.output not in canonical_output_sources(inst, fmt)):
+            raise analysis_error("accumulator output needs a canonical owner", inst.where)
+
+
 # Execution-only refinements: canonical words keep their ordinary handlers.
 EXECUTION_VARIANTS = {
     "LOAD_ATTR_SHAPE_LOCAL_TEMP": ExecutionVariant(
@@ -2414,6 +2460,8 @@ class SlotLayout:
     owning_result: str | None = None  # first publication of a checked owning alias
     native_entry: bool = False  # checked native interpreter-exit homes
     call_kind: str | None = None
+    accumulator_input: int | None = None
+    accumulator_output: str | None = None
 
     @staticmethod
     def empty() -> "SlotLayout":
@@ -2665,6 +2713,7 @@ class IRStack(Stack):
         self.possible_native_owners: set[int] = set()
         self.expired_values: set[int] = set()
         self.loaded_value: int | None = None
+        self.accumulator_live = self.layout.accumulator_input is not None
         # A checked guard supplies one offset to a read of the same current
         # receiver. It is metadata, not a value or an owning Storage token.
         self.shape_read_binding: tuple[str, str] | None = None
@@ -2698,6 +2747,7 @@ class IRStack(Stack):
         other.possible_native_owners = set(self.possible_native_owners)
         other.expired_values = set(self.expired_values)
         other.loaded_value = None
+        other.accumulator_live = self.accumulator_live
         other.shape_read_binding = self.shape_read_binding
         other.shape_read_complete = self.shape_read_complete
         other.element_guards = dict(self.element_guards)
@@ -2717,6 +2767,8 @@ class IRStack(Stack):
         while value is not None and value not in self.expired_values:
             event = self.home_graph.nodes[value - 1]
             if event.kind == "_PyIR_OWNER_STORAGE_LITERAL":
+                return True
+            if event.kind == "_PyIR_OWNER_STORAGE_ACC_SAVE":
                 return True
             if event.kind == "_PyIR_OWNER_STORAGE_RESULT":
                 return bool(event.flags & 1)
@@ -2909,6 +2961,15 @@ class IRStack(Stack):
         for names in self.null_paths.values():
             names.discard(var.name)
         lay = self.layout
+        if memory_offset.as_int() == lay.accumulator_input and lay.accumulator_input is not None:
+            if not self.accumulator_live or var.is_array():
+                raise StackError("accumulator input is no longer owned")
+            field = FIELDS.index(lay.in_fields[lay.accumulator_input])
+            self.loaded_value = self.home_action("_PyIR_OWNER_STORAGE_ACC_SAVE", field)
+            if self.loaded_value is not None:
+                self.native_owners.add(self.loaded_value)
+                self.possible_native_owners.add(self.loaded_value)
+            return "ir_accumulator"
         if var.used and var.name != "unused":
             p = memory_offset.as_int()
             if not var.is_array() and p in lay.in_fields:
@@ -2974,6 +3035,13 @@ class IRStack(Stack):
         """The frame gives up the input at position p.  A borrowable one's
         owner, ir_own_<F>, adopts the bits of a variable that holds its
         view."""
+        if p == self.layout.accumulator_input:
+            if not self.accumulator_live:
+                raise StackError("accumulator input was consumed twice")
+            out.emit("ir_accumulator = PyValue_NULL;\n")
+            self.home_action("_PyIR_OWNER_STORAGE_ACC_VACATE")
+            self.accumulator_live = False
+            return
         self.home_writes += 1
         f = self.input_field(p)
         if p not in self.layout.borrowable:
@@ -3003,6 +3071,23 @@ class IRStack(Stack):
               canonical_result: str | None = None) -> bool:
         """Write var, which the stack holds at memory_offset; whether the
         frame then holds it there"""
+        if (self.final and var.name == self.layout.accumulator_output
+                and self.layout.accumulator_output is not None):
+            if self.accumulator_live:
+                raise StackError("accumulator replacement still owns its input")
+            if not (self.canonical_native(var) or var.name in (
+                    self.layout.canonical_result, *self.layout.canonical_outputs)):
+                raise StackError("accumulator publication lost its canonical owner")
+            self.own_inplace(out, var)
+            if var.ir_value is None or var.ir_value not in self.native_owners:
+                raise StackError("accumulator publication lacks an owning value")
+            out.emit(f"ir_accumulator = {var.name};\n")
+            out.emit("_PyValue_CheckHome(ir_accumulator);\n")
+            self.home_action("_PyIR_OWNER_STORAGE_ACC_PUBLISH", value=var.ir_value)
+            self.native_owners.discard(var.ir_value)
+            self.possible_native_owners.discard(var.ir_value)
+            self.accumulator_live = True
+            return False
         self.home_writes += 1
         if self.canonical_native(var):
             canonical_result = var.name
@@ -3251,6 +3336,8 @@ class IRStack(Stack):
 
     def merge(self, other: Stack, out: CWriter) -> None:
         assert isinstance(other, IRStack)
+        if self.accumulator_live != other.accumulator_live:
+            raise StackError("accumulator ownership differs across joined paths")
         if self.shape_read_binding != other.shape_read_binding:
             self.shape_read_binding = other.shape_read_binding = None
         self.shape_read_complete = other.shape_read_complete = (
@@ -3473,6 +3560,7 @@ class IREmitter(Emitter):
         # The format of the handler being emitted
         self.handler_format: IRFormat | None = None
         self.execution_variant: ExecutionVariant | None = None
+        self.accumulator_placement: AccumulatorPlacement | None = None
         self.result_publication: "ResultPublicationContract | None" = None
         # Whether the handler being emitted has a value record, value_temps:
         # only a handler whose contract has BOXES does (boxing_handlers)
@@ -6501,7 +6589,8 @@ def emit_final_outputs(inst, fmt, mode, stack: IRStack, out: CWriter) -> int | N
 
 
 def generate_handler(name: str, inst: Instruction, fmt: IRFormat,
-                     emitter: IREmitter, out: CWriter, record: bool) -> None:
+                     emitter: IREmitter, out: CWriter, record: bool,
+                     placement: AccumulatorPlacement | None = None) -> None:
     """The handler name, which runs inst: inst itself, or for a handler of a
     BINARY_OP operation, BINARY_OP with that operation.
 
@@ -6516,6 +6605,9 @@ def generate_handler(name: str, inst: Instruction, fmt: IRFormat,
     name with both roles is refused: the DSL gives the owner another name,
     as `taken = TAKE(value)` does."""
     emitter.execution_variant = EXECUTION_VARIANTS.get(name)
+    emitter.accumulator_placement = placement
+    if placement is not None:
+        check_accumulator_placement(inst, fmt, placement)
     parts = [part for part in inst.parts if isinstance(part, Uop)]
     if any(token.text in ELEMENT_INTRINSICS
            for part in parts for token in part.body.tokens()):
@@ -7103,6 +7195,16 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
     is_target = inst.is_target and name == inst.name
     out.emit("\n")
     out.emit(f"TARGET({name}) {{\n")
+    placement = emitter.accumulator_placement
+    if placement is not None:
+        if placement.input is not None:
+            # The target, not a tag in the incoming bits, selects this ABI.
+            # Save the owner before reusing the fifth argument as its word.
+            out.emit("PyValue ir_accumulator = {.bits = ir_word};\n")
+            out.emit("ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);\n")
+        else:
+            out.emit("PyValue ir_accumulator = PyValue_NULL;\n")
+        out.emit("(void)ir_accumulator;\n")
     bridge_bound = value_bridge_bound(name, inst)
     out.emit(f"int opcode = {canonical_handler(name)};\n")
     out.emit(f"(void)(opcode);\n")
@@ -7247,6 +7349,14 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
     if emitter.execution_variant is not None:
         layout = replace(layout, local_fields=emitter.execution_variant.local_fields,
                          temp_fields=emitter.execution_variant.temp_fields)
+    if placement is not None:
+        inputs, _ = external_io(inst)
+        position = (next(k for k, item in enumerate(inputs)
+                         if item.name == placement.input) - fmt.n_inputs
+                    if placement.input is not None else None)
+        layout = replace(layout, accumulator_input=position,
+                         accumulator_output=placement.output,
+                         borrowable=layout.borrowable - {position})
     stack: Stack = IRStack(layout, roles)
     insert_braces = len([p for p in inst.parts if isinstance(p, Uop)]) > 1
     reachable = True
@@ -7279,7 +7389,7 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
         # exits, outcome protocols and raw frame access need their own recipe.
         emitter.normal_inputs_cleared = (normal_vacate_capability(inst, fmt)
                                          or emitter.disjoint_child_drained)
-        if fmt.store_dst:
+        if fmt.store_dst and (placement is None or placement.output is None):
             emitter.release_displaced()
             # The reached displaced-binding cleanup may call Python after
             # output publication. It preserves canonical cells but widens
@@ -7303,7 +7413,14 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
                 not any(stack.read_fields.values())):
             emitter.error_checkpoint_sites[0] = ErrorCheckpoint(
                 0, 0, stack.home_node, tuple(stack.home_graph.nodes[:stack.home_node]))
-        out.emit("DISPATCH();\n")
+        if placement is not None and placement.output is not None:
+            if not stack.accumulator_live:
+                raise analysis_error("normal edge lost its accumulator output", inst.where)
+            out.emit("IR_DISPATCH_ACC(ir_accumulator);\n")
+        else:
+            if stack.accumulator_live:
+                raise analysis_error("normal edge retains an unconsumed accumulator", inst.where)
+            out.emit("DISPATCH();\n")
         emitter.error_finalized = True
     normal_edges = ({1} if fmt.jump_always else {0, 1}
                     if (fmt.jumps or fmt.forward) and not fmt.names_target else {0})
@@ -7324,6 +7441,13 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
         raise SyntaxError(f"{name}: {len(stack.dst_stores)} dst stores "
                           f"({'; '.join(stack.dst_stores)}), but ir_displaced "
                           "holds one displaced local")
+    if placement is not None:
+        # No selected code uses this entry yet. The runtime owner evaluator
+        # must learn the distinct ACC location before these source actions
+        # can grant a normal/error certificate; old home recipes would lie.
+        emitter.ownership_events = []
+        emitter.error_checkpoint_sites = {}
+        return
     if not emitter.ownership_events:
         kind = normal_transfer_kind(inst, fmt)
         if kind != "_PyIR_TRANSFER_UNKNOWN":

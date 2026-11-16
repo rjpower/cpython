@@ -217,7 +217,7 @@ void
 _PyFrame_CompleteRedirect(_PyInterpreterFrame *frame)
 {
     assert(frame->pending_redirect);
-    assert(frame->return_slot == IR_NO_DST);
+    assert(_PyIR_ContinuationKind(frame->return_slot) == _PyIR_CONT_DISCARD);
     assert(frame->phase_state == 0);
     /* The child has retired its overlap. Publish the new state before
      * closing remaining scratch owners, whose finalizers can inspect it. */

@@ -3685,7 +3685,7 @@ class IREmitter(Emitter):
         self.emit("ir_yield_gen->gi_exc_state.previous_item = NULL;\n")
         self.emit("_Py_LeaveRecursiveCallPy(tstate);\n")
         self.emit("_PyInterpreterFrame *ir_yield_frame = frame;\n")
-        self.emit(f"ir_yield_frame->return_slot = (uint16_t){dst};\n")
+        self.emit("ir_yield_frame->return_slot = _PyFrame_PrimaryContinuation(ir_yield_frame, this_instr);\n")
         self.emit("_PyThreadState_UpdateLastProfiledFrame(tstate, frame, frame->previous);\n")
         self.emit("frame = tstate->current_frame = frame->previous;\n")
         self.emit("ir_yield_frame->previous = NULL;\n")
@@ -5737,7 +5737,7 @@ class IREmitter(Emitter):
         self.emit(f"ir_resume_input = IR_SLOT({base} + 2);\n")
         self.emit(f"IR_SLOT({base} + 2) = PyValue_NULL;\n")
         self.emit("}\n")
-        self.emit(f"frame->return_slot = (uint16_t)({kind} == _PY_IR_SEND ? {base} + 2 : {dst});\n")
+        self.emit(f"frame->return_slot = ({kind} == _PY_IR_SEND ? _PyIR_ContinuationVacant({base} + 2) : _PyFrame_PrimaryContinuation(frame, this_instr));\n")
         self.emit("frame->return_pc = next_instr;\n")
         self.emit("ir_resumed_frame->previous = frame;\n")
         self.emit(f"{gen}->gi_exc_state.previous_item = tstate->exc_info;\n")
@@ -6379,7 +6379,7 @@ def disjoint_child_transport(inst: Instruction, fmt: IRFormat) -> Uop | None:
             or producer.properties.switches_frame):
         return None
     saved_recipient = """{
-        frame->return_slot = (uint16_t)IR_DST_SLOT;
+        frame->return_slot = _PyFrame_PrimaryContinuation(frame, this_instr);
         frame->return_pc = next_instr;
     }"""
     publication = """{
@@ -7055,7 +7055,7 @@ def canonical_frame_transfer_input(inst: Instruction) -> bool:
                 gen->gi_exc_state.previous_item = NULL;
                 _Py_LeaveRecursiveCallPy(tstate);
                 _PyInterpreterFrame *gen_frame = frame;
-                gen_frame->return_slot = (uint16_t)IR_DST_SLOT;
+                gen_frame->return_slot = _PyFrame_PrimaryContinuation(gen_frame, this_instr);
                 _PyThreadState_UpdateLastProfiledFrame(tstate, gen_frame, gen_frame->previous);
                 frame = tstate->current_frame = frame->previous;
                 gen_frame->previous = NULL;
@@ -8003,7 +8003,7 @@ def abrupt_suspend_contract(inst: Instruction, fmt: IRFormat) -> bool:
             gen->gi_exc_state.previous_item = NULL;
             _Py_LeaveRecursiveCallPy(tstate);
             _PyInterpreterFrame *gen_frame = frame;
-            gen_frame->return_slot = (uint16_t)IR_DST_SLOT;
+            gen_frame->return_slot = _PyFrame_PrimaryContinuation(gen_frame, this_instr);
             _PyThreadState_UpdateLastProfiledFrame(tstate, gen_frame, gen_frame->previous);
             frame = tstate->current_frame = frame->previous;
             gen_frame->previous = NULL;
@@ -8109,7 +8109,7 @@ def created_copy_contract(inst: Instruction, fmt: IRFormat) -> bool:
         SAVE_STACK();
         _PyInterpreterFrame *gen_frame = &gen->gi_iframe;
         IR_CREATED_COPY(frame, gen_frame);
-        gen_frame->return_slot = (uint16_t)IR_DST_SLOT;
+        gen_frame->return_slot = _PyFrame_PrimaryContinuation(gen_frame, this_instr);
         assert(frame->frame_obj == NULL);
         gen->gi_frame_state = FRAME_CREATED;
         gen_frame->owner = FRAME_OWNED_BY_GENERATOR;

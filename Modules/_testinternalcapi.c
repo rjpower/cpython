@@ -5238,7 +5238,7 @@ check_frame_copy(PyObject *args, int mode)
         src->owner = FRAME_OWNED_BY_GENERATOR;
         src->ir_words = exec->words;
         src->instr_ptr = exec->words + site + 1;
-        src->return_slot = IR_A(protocol);
+        src->return_slot = _PyIR_ContinuationVacant(IR_A(protocol));
         _PyFrame_PublishDelegatedSuspension(src);
         assert(_PyIR_DelegatedReceiverHome(src) == selected_home);
     }

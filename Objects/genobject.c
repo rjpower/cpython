@@ -1275,7 +1275,7 @@ gen_new_with_qualname(PyTypeObject *type, PyFrameObject *f,
     Py_BEGIN_CRITICAL_SECTION(f);
     /* Like RETURN_GENERATOR, discard the first None input instead of using
      * the ordinary frame initializer's default slot zero. */
-    f->f_frame->return_slot = IR_NO_DST;
+    f->f_frame->return_slot = _PyIR_ContinuationDiscard();
     _PyIRHomeView copy_view;
     _PyIRHomeAuthority copy_authority =
         _PyFrame_GetCopyViewUnderNullControl(f->f_frame, &copy_view);

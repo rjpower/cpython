@@ -346,7 +346,10 @@ get_awaited_coro_address(
     {
         return 0;
     }
-    uint16_t return_slot = GET_MEMBER(uint16_t, iframe, unwinder->debug_offsets.interpreter_frame.return_slot);
+    _PyIRContinuation continuation = GET_MEMBER(uint16_t, iframe,
+        unwinder->debug_offsets.interpreter_frame.return_slot);
+    unsigned int return_slot = _PyIR_ContinuationIndex(continuation);
+    unsigned int return_kind = _PyIR_ContinuationKind(continuation);
 
     uintptr_t code_addr = GET_MEMBER(uintptr_t, iframe,
         unwinder->debug_offsets.interpreter_frame.executable);
@@ -366,7 +369,10 @@ get_awaited_coro_address(
     int stack = GET_MEMBER(int, code, unwinder->debug_offsets.code_object.stacksize);
     if (locals < 0 || stack < 0 || locals >= IR_NO_DST ||
         Py_MAX(stack, 1) > IR_NO_DST - locals ||
-        (return_slot != IR_NO_DST && return_slot >= locals + Py_MAX(stack, 1)))
+        !_PyIR_ContinuationValid(continuation) ||
+        (return_kind != _PyIR_CONT_VACANT_HOME && return_kind != _PyIR_CONT_ACC) ||
+        return_slot < (unsigned int)locals ||
+        return_slot >= (unsigned int)(locals + Py_MAX(stack, 1)))
     {
         PyErr_SetString(PyExc_RuntimeError, "Invalid awaited frame return slot");
         return -1;

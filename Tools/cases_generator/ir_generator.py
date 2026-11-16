@@ -8275,6 +8275,29 @@ def boxes_into_record(code: str) -> bool:
     return False
 
 
+def redispatch_cohorts(analysis: Analysis, formats: dict[str, IRFormat]
+                       ) -> list[list[str]]:
+    """Intersect receipts only across the same physical entry convention."""
+    groups: dict[tuple[str, int, int, str], list[str]] = {}
+    for name, inst in handler_instructions(analysis).items():
+        variant = ACCUMULATOR_VARIANTS.get(name)
+        if variant is None:
+            key = (formats[name].group, 255, 0, "word")
+        elif variant.entry in {"monitor", "monitor_home"}:
+            # Sparse monitor nomination copies site geometry. It does not
+            # redispatch among the underlying family's physical bodies.
+            key = (name, 255, 0, "monitor")
+        else:
+            materialized = variant.entry == "materialized"
+            source = ACCUMULATOR_VARIANTS[variant.source] if materialized else variant
+            role = accumulator_input_role(source, inst)
+            outputs = source.edges or (1 if source.placement.output is not None else 0)
+            key = (formats[name].group, role, outputs,
+                   "home" if materialized else "acc")
+        groups.setdefault(key, []).append(name)
+    return list(groups.values())
+
+
 def boxing_handlers(analysis: Analysis, formats: dict[str, IRFormat],
                     programs: dict[str, tuple[OwnershipEvent, ...]] | None = None,
                     abrupt: dict[str, bool] | None = None,
@@ -8344,10 +8367,7 @@ def boxing_handlers(analysis: Analysis, formats: dict[str, IRFormat],
     if programs is not None:
         # A pristine word can redispatch to any member. A successful final
         # vacate in one member does not certify an uncovered sibling.
-        grouped: dict[str, list[str]] = {}
-        for name in handler_instructions(analysis):
-            grouped.setdefault(formats[name].group, []).append(name)
-        for members in grouped.values():
+        for members in redispatch_cohorts(analysis, formats):
             yielded = [programs[name] for name in members
                        if len(programs.get(name, ())) == 1 and
                        programs[name][0].kind == "_PyIR_OWNER_NORMAL_COMPLETION" and
@@ -8399,10 +8419,7 @@ def boxing_handlers(analysis: Analysis, formats: dict[str, IRFormat],
                         "_PyIR_OWNER_NORMAL_CLEAR_INPUTS", "_PyIR_OWNER_CALL_DRAIN"):
                     del programs[name]
     if checkpoints is not None:
-        groups: dict[str, list[str]] = {}
-        for name in handler_instructions(analysis):
-            groups.setdefault(formats[name].group, []).append(name)
-        for members in groups.values():
+        for members in redispatch_cohorts(analysis, formats):
             common = checkpoints.get(members[0], ())
             if not all(checkpoints.get(name, ()) == common for name in members):
                 for name in members:
@@ -8742,7 +8759,7 @@ def normal_transfer_kind(inst: Instruction, fmt: IRFormat) -> str:
         "LOAD_CONST": "{ value = PyValue_XDUP(PyTuple_GET_VALUE(FRAME_CO_CONSTS, oparg)); }",
         "LOAD_CONST_INLINE_INT": "{ value = PyValue_DUP(PyTuple_GET_VALUE(FRAME_CO_CONSTS, oparg)); assert(PyValue_IsInlineInt(value)); }",
         "LOAD_CONST_INLINE_FLOAT": "{ value = PyValue_DUP(PyTuple_GET_VALUE(FRAME_CO_CONSTS, oparg)); assert(PyValue_IsInlineFloat(value)); }",
-        "LOAD_COMMON_CONSTANT": "{ assert(oparg < NUM_COMMON_CONSTANTS); value = PyValue_DUP(tstate->interp->common_consts[oparg]); }",
+        "LOAD_COMMON_CONSTANT": "{ value = load_common_constant_owned(tstate, oparg); }",
         "LOAD_SMALL_INT": "{ assert(oparg < _PY_NSMALLPOSINTS); value = PyValue_FromInlineInt(oparg); }",
         "LOAD_SMALL_INT_INLINE": "{ assert(oparg < _PY_NSMALLPOSINTS); value = PyValue_FromInlineInt(oparg); ERROR_IF(PyValue_IsNull(value)); }",
     }
@@ -9377,13 +9394,7 @@ def handler_contracts(analysis: Analysis,
     normal_storage = {}
     boxing = boxing_handlers(analysis, formats, programs, abrupt, operand_abrupt,
                              error_routes, observer_entries, checkpoints, normal_storage)
-    for group in {fmt.group for fmt in formats.values()}:
-        members = [name for name in handler_instructions(analysis)
-                   if formats[name].group == group and name not in ACCUMULATOR_VARIANTS]
-        # Stack-only formats have no independently emitted family members.
-        # They cannot acquire a storage certificate from an empty intersection.
-        if not members:
-            continue
+    for members in redispatch_cohorts(analysis, formats):
         if not all(abrupt.get(name, False) for name in members):
             for name in members:
                 abrupt[name] = False
@@ -9401,10 +9412,14 @@ def handler_contracts(analysis: Analysis,
             error_routes[name] = common
         # A pristine word may execute any sibling. The first normal action
         # cohort requires identical reached transport on every such route.
-        first = normal_storage.get(members[0])
-        if not all(normal_storage.get(name) == first for name in members):
-            for name in members:
-                normal_storage[name] = None
+        # ACC NORMAL/HANDOFF traces describe this handler's constructor
+        # transport, not a runtime HomeView or family-wide error checkpoint.
+        # Different provider/inline traces can establish the same carried edge.
+        if members[0] not in ACCUMULATOR_VARIANTS:
+            first = normal_storage.get(members[0])
+            if not all(normal_storage.get(name) == first for name in members):
+                for name in members:
+                    normal_storage[name] = None
     result = {}
     insts = {**handler_instructions(analysis),
              **{name: analysis.instructions[name] for name in STACK_ONLY

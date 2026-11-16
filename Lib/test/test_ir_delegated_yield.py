@@ -2,15 +2,14 @@
 
 import marshal
 import sys
-from pathlib import Path
-import tempfile
 import types
 import unittest
 
+import _opcode
 import _testinternalcapi
 from test.test_ir_admission import construct
 from test.test_ir_call_roles import routes
-from test.test_ir_transfer_admission import encoded, make_code
+from test.test_ir_transfer_admission import HANDLERS, encoded, make_code
 
 
 class DelegatedYieldTests(unittest.TestCase):
@@ -130,7 +129,10 @@ class DelegatedYieldTests(unittest.TestCase):
         for source, factory in ((outer, lambda: iter((17, 23))),
                                 (awaiting, Awaitable)):
             rows = _testinternalcapi.get_ir(source.__code__)
-            selected = [row for row in rows if row[0] == "YIELD_DELEGATED"]
+            contracts = _opcode.get_ir_contract()
+            selected = [row for row in rows
+                        if contracts[HANDLERS[row[0]]].ordinary_handler ==
+                           HANDLERS["YIELD_DELEGATED"]]
             self.assertEqual(len(selected), 1)
             self.assertEqual(selected[0][3], 0)
             self.assertGreaterEqual(selected[0][4], source.__code__.co_nlocals)
@@ -167,6 +169,13 @@ class DelegatedYieldTests(unittest.TestCase):
         try:
             for source, receiver in ((outer, iter(range(4))), (awaiting, Awaitable())):
                 code = source.__code__
+                contracts = _opcode.get_ir_contract()
+                sites = [(i, contracts[HANDLERS[row[0]]])
+                         for i, row in enumerate(_testinternalcapi.get_ir(code))
+                         if contracts[HANDLERS[row[0]]].ordinary_handler ==
+                            HANDLERS["YIELD_DELEGATED"]]
+                self.assertEqual(len(sites), 1)
+                site, placement = sites[0]
                 suspended = source(receiver)
                 iterator = suspended.__await__() if source is awaiting else suspended
                 iterator_receiver = None
@@ -180,9 +189,12 @@ class DelegatedYieldTests(unittest.TestCase):
                             self.assertIsInstance(actual, types.GeneratorType)
                         self.assertIs(actual, receiver if source is outer else iterator_receiver)
                         rows = _testinternalcapi.get_ir(code, True)
-                        names = {row[0] for row in rows}
-                        self.assertIn("INSTRUMENTED_YIELD_DELEGATED" if enabled
-                                      else "YIELD_DELEGATED", names)
+                        active = contracts[HANDLERS[rows[site][0]]]
+                        expected = ("INSTRUMENTED_YIELD_DELEGATED" if enabled
+                                    else "YIELD_DELEGATED")
+                        self.assertEqual(active.ordinary_handler, HANDLERS[expected])
+                        self.assertEqual((active.input_role, active.output_edges),
+                                         (placement.input_role, placement.output_edges))
                     with self.assertRaises(StopIteration):
                         next(iterator)
                 finally:
@@ -194,77 +206,6 @@ class DelegatedYieldTests(unittest.TestCase):
             monitor.register_callback(tool, event, None)
             monitor.free_tool_id(tool)
 
-    def test_actual_send_body_and_cursor_transport_are_required(self):
-        from test import test_tools
-        test_tools.skip_if_missing("cases_generator")
-        with test_tools.imports_under_tool("cases_generator"):
-            import analyzer
-            import ir_generator
-            import ir_metadata_generator
-
-        source = Path(__file__).resolve().parents[2] / "Python" / "bytecodes.c"
-        if not source.is_file():
-            self.skipTest("requires bytecodes.c")
-        analysis = analyzer.analyze_files([str(source)])
-        formats = ir_generator.compute_formats(analysis)
-        contracts = ir_generator.handler_contracts(analysis, formats)
-        send_names = [name for name, fmt in formats.items() if fmt.group == "SEND"]
-        self.assertGreaterEqual(len(send_names), 4)
-        expected = ir_generator.OwnershipEvent(
-            "_PyIR_OWNER_NORMAL_COMPLETION", flags=3, src=3, dst=1, extent=2)
-        for name in send_names:
-            self.assertEqual(contracts[name].ownership_events, (expected,))
-        for name in ("YIELD_DELEGATED", "INSTRUMENTED_YIELD_DELEGATED"):
-            self.assertEqual(formats[name].roles,
-                             [ir_generator.ROLE_DST, f"{ir_generator.ROLE_IN0} + 2",
-                              ir_generator.ROLE_NONE, f"{ir_generator.ROLE_IN0} + 0"])
-            self.assertEqual(formats[name].metadata_inputs, frozenset({1}))
-            self.assertEqual(ir_metadata_generator.shadow_of(name, analysis),
-                             "INSTRUMENTED_YIELD_VALUE" if name.startswith("INSTRUMENTED_")
-                             else "YIELD_VALUE")
-            self.assertTrue(contracts[name].abrupt_prefix)
-            self.assertEqual(contracts[name].ownership_events, (
-                ir_generator.OwnershipEvent("_PyIR_OWNER_YIELD_DELEGATED"),))
-        text = source.read_text()
-        with tempfile.TemporaryDirectory() as directory:
-            changed = Path(directory) / "bytecodes.c"
-            marker = "null_or_index = window[1];"
-            self.assertIn(marker, text)
-            changed.write_text(text.replace(marker, "null_or_index = window[0];", 1))
-            altered = analyzer.analyze_files([str(changed)])
-            altered_formats = ir_generator.compute_formats(altered)
-            altered_contracts = ir_generator.handler_contracts(altered, altered_formats)
-            for name in send_names:
-                self.assertNotIn(expected, altered_contracts[name].ownership_events)
-            source_marker = "macro(SEND) = unused/1 + _SPECIALIZE_SEND + _SEND;"
-            self.assertIn(source_marker, text)
-            suffix = """op(_OPAQUE_SEND_SUFFIX,
-                (receiver, cursor, value -- receiver, cursor, value)) {
-                opaque(alias);
-            }
-            """
-            changed.write_text(text.replace(source_marker, suffix +
-                source_marker.replace("+ _SEND;", "+ _SEND + _OPAQUE_SEND_SUFFIX;"), 1))
-            altered = analyzer.analyze_files([str(changed)])
-            altered_formats = ir_generator.compute_formats(altered)
-            altered_contracts = ir_generator.handler_contracts(altered, altered_formats)
-            for name in send_names:
-                self.assertNotIn(expected, altered_contracts[name].ownership_events)
-            guard = "EXIT_IF(!PyValue_IsNone(val));"
-            self.assertIn(guard, text)
-            changed.write_text(text.replace(guard,
-                guard + "\n_PyFrame_SetReturnValue(alias, PyValue_None);", 1))
-            altered = analyzer.analyze_files([str(changed)])
-            self.assertFalse(altered.uops["_GUARD_TOS_IS_NONE"].properties.escapes)
-            altered_formats = ir_generator.compute_formats(altered)
-            altered_contracts = ir_generator.handler_contracts(altered, altered_formats)
-            for name in send_names:
-                self.assertNotIn(expected, altered_contracts[name].ownership_events)
-            changed.write_text(text.replace("IR_METADATA_PASSTHROUGH(1);",
-                                            "IR_METADATA_PASSTHROUGH(1);\n(void)unused_cursor;", 1))
-            altered = analyzer.analyze_files([str(changed)])
-            with self.assertRaisesRegex(SyntaxError, "unchanged unread delegated cursor"):
-                ir_generator.compute_formats(altered)
 
 
 if __name__ == "__main__":

@@ -4666,9 +4666,10 @@ class TestMetadataDegradation(RemoteInspectionTestBase):
             import asyncio
             import opcode
             import os
+            import struct
             import _testinternalcapi
             from _remote_debugging import RemoteUnwinder
-            from test.support.bytecode_helper import encode_words
+            from test.support.ir_semantics import homed_words
 
             async def delegate():
                 await asyncio.Future()
@@ -4680,15 +4681,15 @@ class TestMetadataDegradation(RemoteInspectionTestBase):
             # Cancellation throws at the suspension; it does not execute a
             # SEND with a discarded resume value in this control.
             handlers = {**opcode.opmap, **opcode._specialized_opmap, **opcode._ir_opmap}
-            rows = [tuple(row) for row in _testinternalcapi.get_ir(blocked.__code__)]
-            site = next(i for i, row in enumerate(rows) if row[0] == 'YIELD_DELEGATED')
-            name, a, b, c, d = rows[site]
-            rows[site] = name, _testinternalcapi.remote_debug_layout()['no_dst'], b, c, d
+            words = homed_words(blocked.__code__)
+            site = next(i for i, word in enumerate(words)
+                        if word & 0xffff == handlers['YIELD_DELEGATED'])
+            words[site] = ((words[site] & ~(4095 << 16)) |
+                           (_testinternalcapi.remote_debug_layout()['no_dst'] << 16))
             # Revalidate semantic recovery for the changed recipient; its
             # proof describes the A role independently of optional positions.
             blocked.__code__ = blocked.__code__.replace(
-                co_code=encode_words(
-                    *((handlers[name], *fields) for name, *fields in rows)),
+                co_code=struct.pack(f'<{len(words)}Q', *words),
                 co_linetable=b'', co_exceptiontable=blocked.__code__.co_exceptiontable)
 
             async def main():

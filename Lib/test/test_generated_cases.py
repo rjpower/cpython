@@ -4220,6 +4220,113 @@ class TestIRCases(unittest.TestCase):
         self.assertIn('static_assert(BINARY_OP_ADD == _PyIR_BINARY_OP_FIRST + '
                       'NB_ADD, "BINARY_OP_ADD");', lines)
 
+    def test_delegated_send_body_and_cursor_transport_are_required(self):
+        source = Path(__file__).resolve().parents[2] / "Python" / "bytecodes.c"
+        if not source.is_file():
+            self.skipTest("requires bytecodes.c")
+        analysis = analyzer.analyze_files([str(source)])
+        formats = ir_generator.compute_formats(analysis)
+        contracts = ir_generator.handler_contracts(analysis, formats)
+        ordinary_send_names = next(members for members in
+            ir_generator.redispatch_cohorts(analysis, formats) if "SEND" in members)
+        send_names = [name for members in ir_generator.redispatch_cohorts(analysis, formats)
+                      if formats[members[0]].group == "SEND" and
+                         (members[0] not in ir_generator.ACCUMULATOR_VARIANTS or
+                          ir_generator.ACCUMULATOR_VARIANTS[members[0]].entry not in
+                          {"monitor", "monitor_home"})
+                      for name in members]
+        self.assertGreaterEqual(len(send_names), 4)
+        expected = ir_generator.OwnershipEvent(
+            "_PyIR_OWNER_NORMAL_COMPLETION", flags=3, src=3, dst=1, extent=2)
+        for name in send_names:
+            self.assertEqual(contracts[name].ownership_events, (expected,))
+        for name in ("YIELD_DELEGATED", "INSTRUMENTED_YIELD_DELEGATED"):
+            self.assertEqual(formats[name].roles,
+                             [ir_generator.ROLE_DST, f"{ir_generator.ROLE_IN0} + 2",
+                              ir_generator.ROLE_NONE, f"{ir_generator.ROLE_IN0} + 0"])
+            self.assertEqual(formats[name].metadata_inputs, frozenset({1}))
+            self.assertEqual(ir_metadata_generator.shadow_of(name, analysis),
+                             "INSTRUMENTED_YIELD_VALUE" if name.startswith("INSTRUMENTED_")
+                             else "YIELD_VALUE")
+            self.assertTrue(contracts[name].abrupt_prefix)
+            self.assertEqual(contracts[name].ownership_events, (
+                ir_generator.OwnershipEvent("_PyIR_OWNER_YIELD_DELEGATED"),))
+        text = source.read_text()
+        with tempfile.TemporaryDirectory() as directory:
+            changed = Path(directory) / "bytecodes.c"
+            marker = "null_or_index = window[1];"
+            self.assertIn(marker, text)
+            changed.write_text(text.replace(marker, "null_or_index = window[0];", 1))
+            altered = analyzer.analyze_files([str(changed)])
+            altered_formats = ir_generator.compute_formats(altered)
+            with self.assertRaisesRegex(SyntaxError,
+                                        "latent ACC edge needs its source continuation writer"):
+                ir_generator.handler_contracts(altered, altered_formats)
+            source_marker = "macro(SEND) = unused/1 + _SPECIALIZE_SEND + _SEND;"
+            self.assertIn(source_marker, text)
+            suffix = """op(_OPAQUE_SEND_SUFFIX,
+                (receiver, cursor, value -- receiver, cursor, value)) {
+                opaque(alias);
+            }
+            """
+            changed.write_text(text.replace(source_marker, suffix +
+                source_marker.replace("+ _SEND;", "+ _SEND + _OPAQUE_SEND_SUFFIX;"), 1))
+            altered = analyzer.analyze_files([str(changed)])
+            altered_formats = ir_generator.compute_formats(altered)
+            with self.assertRaisesRegex(SyntaxError,
+                                        "latent ACC edge needs its source continuation writer"):
+                ir_generator.handler_contracts(altered, altered_formats)
+            guard = "EXIT_IF(!PyValue_IsNone(val));"
+            self.assertIn(guard, text)
+            changed.write_text(text.replace(guard,
+                guard + "\n_PyFrame_SetReturnValue(alias, PyValue_None);", 1))
+            altered = analyzer.analyze_files([str(changed)])
+            self.assertFalse(altered.uops["_GUARD_TOS_IS_NONE"].properties.escapes)
+            altered_formats = ir_generator.compute_formats(altered)
+            altered_contracts = ir_generator.handler_contracts(altered, altered_formats)
+            for name in ordinary_send_names:
+                self.assertNotIn(expected, altered_contracts[name].ownership_events)
+            changed.write_text(text.replace("IR_METADATA_PASSTHROUGH(1);",
+                                            "IR_METADATA_PASSTHROUGH(1);\n(void)unused_cursor;", 1))
+            altered = analyzer.analyze_files([str(changed)])
+            with self.assertRaisesRegex(SyntaxError, "unchanged unread delegated cursor"):
+                ir_generator.compute_formats(altered)
+
+    def test_send_completion_recipe_requires_matching_helper_target(self):
+        source = Path(__file__).resolve().parents[2] / "Python" / "bytecodes.c"
+        if not source.is_file():
+            self.skipTest("requires bytecodes.c")
+        analysis = analyzer.analyze_files([str(source)])
+        formats = ir_generator.compute_formats(analysis)
+        contracts = ir_generator.handler_contracts(analysis, formats)
+        names = [name for members in ir_generator.redispatch_cohorts(analysis, formats)
+                      if formats[members[0]].group == "SEND" and
+                         (members[0] not in ir_generator.ACCUMULATOR_VARIANTS or
+                          ir_generator.ACCUMULATOR_VARIANTS[members[0]].entry not in
+                          {"monitor", "monitor_home"})
+                      for name in members]
+        expected = ir_generator.OwnershipEvent(
+            "_PyIR_OWNER_NORMAL_COMPLETION", flags=3, src=3, dst=1, extent=2)
+        self.assertGreaterEqual(len(names), 4)
+        for name in names:
+            self.assertEqual(contracts[name].ownership_events, (expected,))
+        self.assertEqual(contracts["CLEANUP_THROW"].ownership_events, (
+            ir_generator.OwnershipEvent(
+                "_PyIR_OWNER_NORMAL_COMPLETION", flags=1, src=4, dst=1),))
+        text = source.read_text()
+        marker = "IR_COMPLETE_STEP(_PY_IR_SEND, completed, oparg);"
+        self.assertIn(marker, text)
+        with tempfile.TemporaryDirectory() as directory:
+            changed = Path(directory) / "bytecodes.c"
+            changed_route = "int changed_target = oparg + 1;\n" + marker.replace("oparg", "changed_target")
+            changed.write_text(text.replace(marker, changed_route, 1))
+            analysis = analyzer.analyze_files([str(changed)])
+            formats = ir_generator.compute_formats(analysis)
+            with self.assertRaisesRegex(SyntaxError,
+                                        "latent ACC edge needs its source continuation writer"):
+                ir_generator.handler_contracts(analysis, formats)
+
+
 # The box area's sites, which only the generator emits (R27 deletes them)
 BOX_AREA_SITES = ("&value_owners", "value_boxes[] (a local array)")
 

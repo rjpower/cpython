@@ -94,6 +94,27 @@ class AccumulatorCompilerTests(unittest.TestCase):
         gc.collect()
         self.assertIsNone(ref())
 
+    def test_keyword_call_preserves_hole_across_carried_await(self):
+        token = object()
+
+        def identity(*, value):
+            return value
+
+        async def bar():
+            return token
+
+        async def foo():
+            return identity(value=await bar())
+
+        coroutine = foo()
+        try:
+            with self.assertRaises(StopIteration) as stopped:
+                coroutine.send(None)
+            self.assertIs(stopped.exception.value, token)
+        finally:
+            coroutine.close()
+        self.assert_output(foo, SEND_YIELDED)
+
     def test_complete_generator_edges_and_resume_carriers(self):
         first, sent = object(), object()
 

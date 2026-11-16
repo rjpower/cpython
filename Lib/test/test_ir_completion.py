@@ -9,7 +9,7 @@ import unittest
 from test import test_ir
 from test.support import import_helper
 from test.support.ir_semantics import (semantic_table, semantic_parts, position_parts,
-                                       observation_tables, observation_records)
+                                       observation_tables, observation_records, homed_words)
 
 _testinternalcapi = import_helper.import_module('_testinternalcapi')
 
@@ -219,7 +219,7 @@ class SemanticCompletionTests(unittest.TestCase):
             for value in values:
                 pass
         code = consume.__code__
-        words = list(struct.unpack(f'<{len(code.co_code) // 8}Q', code.co_code))
+        words = homed_words(code)
         site = next(i.offset for i in dis.get_instructions(consume)
                     if i.opname == 'FOR_ITER')
         base = (words[site] >> 28) & 4095
@@ -230,11 +230,12 @@ class SemanticCompletionTests(unittest.TestCase):
                          co_linetable=b'', co_exceptiontable=code.co_exceptiontable)
         table = exception_entry(site, 1, len(words) - 1, (base + 1) << 1)
         with self.assertRaisesRegex(ValueError, 'semantic completion'):
-            code.replace(co_exceptiontable=table, co_linetable=b'')
+            code.replace(co_code=struct.pack(f'<{len(words)}Q', *homed_words(code)),
+                         co_exceptiontable=table, co_linetable=b'')
 
         # A preserved prefix cannot grant an explicit read of the old iterator
         # after completion, even when its physical home still exists.
-        words = list(struct.unpack(f'<{len(code.co_code) // 8}Q', code.co_code))
+        words = homed_words(code)
         words[-1] = dis.opmap['POP_TOP'] | (base << 16)
         with self.assertRaisesRegex(ValueError, 'semantic completion'):
             code.replace(co_code=struct.pack(f'<{len(words)}Q', *words),
@@ -244,9 +245,9 @@ class SemanticCompletionTests(unittest.TestCase):
             yield from ()
 
         code = delegate.__code__
-        words = list(struct.unpack(f'<{len(code.co_code) // 8}Q', code.co_code))
-        site = next(i.offset for i in dis.get_instructions(delegate)
-                    if i.opname == 'SEND')
+        words = homed_words(code)
+        site = next(i for i, word in enumerate(words)
+                    if word & 0xffff == dis.opmap['SEND'])
         base = (words[site] >> 28) & 4095
         words[site] = (words[site] & ~(4095 << 16)) | (base << 16)
         words[-1] = dis.opmap['POP_TOP'] | (base << 16)
@@ -704,17 +705,9 @@ class SemanticCompletionTests(unittest.TestCase):
 
         def source_handler(code, site_name, edge, dst, read, nullable,
                            ordinary=False):
-            words = list(struct.unpack(f'<{len(code.co_code) // 8}Q',
-                                       code.co_code))
             # This fixture changes control/output geometry. Re-admit general
-            # returns rather than retaining the old image's empty certificate.
-            general_return = {
-                dis._all_opmap['RETURN_VALUE_EMPTY']: dis.opmap['RETURN_VALUE'],
-                dis._all_opmap['INSTRUMENTED_RETURN_VALUE_EMPTY']:
-                    dis.opmap['INSTRUMENTED_RETURN_VALUE'],
-            }
-            words = [(word & ~0xffff) | general_return.get(word & 0xffff, word & 0xffff)
-                     for word in words]
+            # homed operations rather than retaining old placement/EMPTY proofs.
+            words = homed_words(code)
             instruction = next(i for i in dis.get_instructions(code)
                                if i.opname == site_name)
             site = instruction.offset

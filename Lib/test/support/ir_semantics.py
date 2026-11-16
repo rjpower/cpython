@@ -3,6 +3,29 @@
 import struct
 
 
+def homed_words(code):
+    """Remove placement/EMPTY proofs before mutating a synthetic test image."""
+    import _opcode
+    import dis
+
+    contracts = _opcode.get_ir_contract()
+    general_return = {
+        dis._all_opmap['RETURN_VALUE_EMPTY']: dis.opmap['RETURN_VALUE'],
+        dis._all_opmap['INSTRUMENTED_RETURN_VALUE_EMPTY']:
+            dis.opmap['INSTRUMENTED_RETURN_VALUE'],
+    }
+    words = list(struct.unpack(f'<{len(code.co_code) // 8}Q', code.co_code))
+    for i, word in enumerate(words):
+        placed = contracts[word & 0xffff]
+        ordinary = placed.ordinary_handler
+        if _opcode.IR_ROLE_CARRY_HOME in placed.roles:
+            assert placed.roles[1] == _opcode.IR_ROLE_CARRY_HOME
+            assert contracts[ordinary].roles[1] == _opcode.IR_ROLE_NONE
+            word &= ~(4095 << 28)
+        words[i] = (word & ~0xffff) | general_return.get(ordinary, ordinary)
+    return words
+
+
 def semantic_table(exceptions=b"", records=()):
     records = tuple(records)
     if not exceptions and not records:

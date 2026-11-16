@@ -171,8 +171,13 @@ class AccumulatorCompilerTests(unittest.TestCase):
         ordinary_output = next(i for i, row in enumerate(contracts)
             if row is not None and row.ordinary_handler == produced.ordinary_handler
             and row.input_role == produced.input_role and row.output_edges == 0)
+        self.assertIn(consumed.ordinary_handler,
+                      (opcode.opmap["RETURN_VALUE"],
+                       opcode._ir_opmap["RETURN_VALUE_EMPTY"]))
+        # EMPTY and its HOME body are learned-only. This malformed public
+        # edge must reach the placement check with a public ordinary return.
         for site, handler in ((producer, ordinary_output),
-                              (consumer, consumed.materialized_input)):
+                              (consumer, opcode.opmap["RETURN_VALUE"])):
             words = image_words(code)
             words[site] = (words[site] & ~65535) | handler
             with self.subTest(site=site), self.assertRaisesRegex(ValueError, "accumulator edge"):

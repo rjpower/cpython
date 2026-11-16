@@ -169,13 +169,17 @@ assemble_semantic_map(struct assembler *a, PyObject *records, uint32_t count)
 {
     Py_ssize_t nsets = PyList_GET_SIZE(a->a_keep_sets), size = 0;
     for (Py_ssize_t i = 0; i < nsets; i++) {
-        Py_ssize_t add = PyBytes_GET_SIZE(PyValue_AsKnownObjectBorrow(PyList_GET_VALUE(a->a_keep_sets, i)));
-        if (add > UINT32_MAX - (uint64_t)size) {
+        PyObject *item = PyValue_AsKnownObjectBorrow(
+            PyList_GET_VALUE(a->a_keep_sets, i));
+        Py_ssize_t add = PyBytes_GET_SIZE(item);
+        if ((uint64_t)add > UINT32_MAX - (uint64_t)size ||
+            add > PY_SSIZE_T_MAX - size) {
             return PyErr_NoMemory();
         }
         size += add;
     }
-    if ((uint64_t)nsets > UINT32_MAX / _PyIR_KEEP_RECORD) {
+    if ((uint64_t)nsets > UINT32_MAX / _PyIR_KEEP_RECORD ||
+        nsets > PY_SSIZE_T_MAX / _PyIR_KEEP_RECORD) {
         return PyErr_NoMemory();
     }
     PyObject *sets = PyBytes_FromStringAndSize(NULL, nsets * _PyIR_KEEP_RECORD);

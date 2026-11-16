@@ -197,6 +197,33 @@ def format_initializer(fmt: IRFormat, shadow: str,
     )
 
 
+def accumulator_mode_rows(analysis: Analysis, formats: dict[str, IRFormat]):
+    """One source of reverse rows for emission and bounded host checks."""
+    ids = handler_ids(analysis)
+    insts = handler_instructions(analysis)
+    family_edges = {}
+    for name, inst in insts.items():
+        edge = primary_continuation_edge(inst)
+        if edge:
+            group = formats[name].group
+            previous = family_edges.setdefault(group, edge)
+            if previous != edge:
+                raise ValueError("family has conflicting primary continuation edges")
+    rows = {}
+    for name, inst in insts.items():
+        handler = ids[name]
+        edge = family_edges.get(formats[name].group, 0)
+        variant = ACCUMULATOR_VARIANTS.get(name)
+        if variant is None:
+            row = handler, handler, 255, 0, edge
+        else:
+            row = (ids[variant.base], ids.get(name + "_HOME", handler),
+                   accumulator_input_role(variant, inst),
+                   variant.edges or (1 if variant.placement.output is not None else 0), edge)
+        rows[name] = row
+    return rows
+
+
 def generate_ir_metadata(
     filenames: list[str], analysis: Analysis, outfile: TextIO
 ) -> None:
@@ -234,16 +261,6 @@ def generate_ir_metadata(
     insts = handler_instructions(analysis)
     ids = handler_ids(analysis)
     fact_ids, bases, flags = handler_facts(analysis, formats)
-    primary_edges = {name: primary_continuation_edge(inst)
-                     for name, inst in insts.items()}
-    family_edges = {}
-    for name, edge in primary_edges.items():
-        if not edge:
-            continue
-        group = formats[name].group
-        if group in family_edges and family_edges[group] != edge:
-            raise ValueError(f"conflicting primary continuation family: {group}")
-        family_edges[group] = edge
     n = num_handlers(analysis)
     first = first_ir_only_handler(analysis)
     ir_only = sorted((name for name in ids if ids[name] >= first),
@@ -296,18 +313,10 @@ def generate_ir_metadata(
         out.emit("#ifdef NEED_IR_METADATA\n")
         out.emit("const _PyIRAccumulatorMode "
                  "_PyIR_AccumulatorModes[IR_NUM_HANDLERS] = {\n")
+        mode_rows = accumulator_mode_rows(analysis, formats)
         for name in sorted(insts, key=ids.get):
-            handler = ids[name]
-            edge = family_edges.get(formats[name].group, 0)
-            variant = ACCUMULATOR_VARIANTS.get(name)
-            if variant is None:
-                ordinary, materialized, role, outputs = handler, handler, 255, 0
-            else:
-                ordinary = ids[variant.base]
-                materialized = ids.get(name + "_HOME", ordinary)
-                role = accumulator_input_role(variant, insts[name])
-                outputs = variant.edges or (1 if variant.placement.output is not None else 0)
-            out.emit(f"[{handler}] = {{ {ordinary}, {materialized}, "
+            ordinary, materialized, role, outputs, edge = mode_rows[name]
+            out.emit(f"[{ids[name]}] = {{ {ordinary}, {materialized}, "
                      f"{role}, {outputs}, {edge}, 0 }}, /* {name} */\n")
         out.emit("};\n#endif\n\n")
         monitors = [(name, variant) for name, variant in ACCUMULATOR_VARIANTS.items()

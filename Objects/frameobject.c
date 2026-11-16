@@ -1524,7 +1524,7 @@ register_stopped_state(PyFrameObject *self, int current, int what_event,
         self->f_source_event < 0 && self->f_source_event_error < 0 &&
         current >= 0 && current < Py_SIZE(_PyFrame_GetCode(frame)) &&
         frame->instr_ptr == _PyFrame_InstrAt(frame, current) &&
-        IR_HANDLER(FT_ATOMIC_LOAD_UINT64_RELAXED(*frame->instr_ptr)) == INSTRUMENTED_LINE)
+        _PyIR_EventOpcode(IR_HANDLER(FT_ATOMIC_LOAD_UINT64_RELAXED(*frame->instr_ptr))) == INSTRUMENTED_LINE)
     {
         phase.kind = REGISTER_RESUME_PRE_WORD;
     }

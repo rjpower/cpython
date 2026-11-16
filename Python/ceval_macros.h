@@ -243,9 +243,7 @@ static TARGET(GEN_ENTRY_COMMITTED_EFFECT);
             slots = _PyFrame_Slots(frame); \
             next_instr = ir_error_result.next; \
             int opcode; \
-            NEXTOPARG(); \
-            PRE_DISPATCH_GOTO(); \
-            DISPATCH_GOTO(); \
+            IR_DISPATCH_MATERIALIZED(); \
         } \
         return PyValue_NULL; \
     } while (0)
@@ -977,7 +975,7 @@ shape_read_dup(PyObject *owner, uint32_t offset)
  * These nonallocating cold queries run before any owning input is consumed. */
 #define IR_JUMP_TO_ACC_MODE(BASE, INPUT, OUTPUTS) \
     do { \
-        int ir_generic = _PyIR_CallRoleHandler(IR_HANDLER(ir_word), BASE); \
+        int ir_generic = _PyIR_CallRoleHandler(IR_HANDLER(*this_instr), BASE); \
         opcode = _PyIR_AccumulatorHandler(ir_generic, INPUT, OUTPUTS); \
         assert(opcode != _PyIR_ACC_HANDLER_INVALID); \
         next_instr = this_instr; \
@@ -985,7 +983,7 @@ shape_read_dup(PyObject *owner, uint32_t offset)
     } while (0)
 #define IR_JUMP_TO_ACC_MATERIALIZED(BASE, INPUT, OUTPUTS) \
     do { \
-        int ir_generic = _PyIR_CallRoleHandler(IR_HANDLER(ir_word), BASE); \
+        int ir_generic = _PyIR_CallRoleHandler(IR_HANDLER(*this_instr), BASE); \
         opcode = _PyIR_AccumulatorHandler(ir_generic, INPUT, OUTPUTS); \
         assert(opcode != _PyIR_ACC_HANDLER_INVALID); \
         opcode = _PyIR_AccumulatorMode(opcode)->materialized_input; \

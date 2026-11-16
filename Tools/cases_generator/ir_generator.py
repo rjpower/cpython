@@ -280,8 +280,9 @@ for _site, _variant in list(ACCUMULATOR_VARIANTS.items()):
         _edges = _variant.edges or (1 if _variant.placement.output is not None else 0)
         ACCUMULATOR_VARIANTS[_name] = AccumulatorVariant(
             _monitor, _placement, _edges, "monitor", _site)
-        ACCUMULATOR_VARIANTS[_name + "_HOME"] = AccumulatorVariant(
-            _monitor, AccumulatorPlacement(), _edges, "monitor_home", _name)
+        if _role is not None:
+            ACCUMULATOR_VARIANTS[_name + "_HOME"] = AccumulatorVariant(
+                _monitor, AccumulatorPlacement(), _edges, "monitor_home", _name)
 
 
 def accumulator_input_role(variant: AccumulatorVariant, inst: Instruction) -> int:
@@ -3829,6 +3830,12 @@ class IREmitter(Emitter):
         # A frame switch or unsupported escape cannot inherit a publication
         # made at an earlier callback boundary, even if its PC still matches.
         self.out.start_line()
+        stack = storage.stack
+        if (self.accumulator_variant is not None and self.accumulator_variant.base == "YIELD_VALUE"
+                and self.accumulator_variant.placement.input is not None
+                and stack.home_node is not None and not stack.accumulator_live):
+            self.handoff_checkpoint = ErrorCheckpoint(
+                0, 1, stack.home_node, tuple(stack.home_graph.nodes[:stack.home_node]))
         self.emit("frame->phase_state = 0;\n")
         super().emit_save(storage)
 
@@ -3913,6 +3920,12 @@ class IREmitter(Emitter):
         value, = self.macro_args(tkn, tkn_iter, 1)
         if inst is None or metadata_only_passthroughs(inst) != frozenset({1}):
             raise analysis_error("delegated suspension requires its checked transport", tkn)
+        stack = storage.stack
+        if self.accumulator_placement is not None and stack.home_node is not None:
+            if stack.accumulator_live:
+                raise analysis_error("delegated suspension still owns its outgoing ACC", tkn)
+            self.handoff_checkpoint = ErrorCheckpoint(
+                0, 1, stack.home_node, tuple(stack.home_graph.nodes[:stack.home_node]))
         self.ownership_event("YIELD_DELEGATED")
         dst = FIELD_VARS[self.format_of(inst).field_of(ROLE_DST)]
         self.emit("assert(frame->owner == FRAME_OWNED_BY_GENERATOR);\n")
@@ -5758,7 +5771,7 @@ class IREmitter(Emitter):
     def expand_instruction_macro(self, tkn: Token, args: list[list[Token]],
                                  inst: Instruction | None) -> str:
         if (tkn.text == "ORIGINAL_HANDLER" and self.accumulator_variant is not None
-                and self.accumulator_variant.entry == "monitor_home"):
+                and self.accumulator_variant.entry in {"monitor", "monitor_home"}):
             return f"_PyIR_OriginalMaterializedHandler(frame, this_instr, {tokens_text(args[0])})"
         if tkn.text == "INSTRUCTION_SIZE_OF":
             if len(args) != 1 or len(args[0]) != 1:
@@ -5966,9 +5979,14 @@ class IREmitter(Emitter):
                   else f"next_instr + {distance}")
         recipient = "" if kind == "_PY_IR_FOR_ITER" else f"{dst}, "
         self.emit(f"_PyIRStepResult ir_step_result = {entries[kind]}(tstate, frame, this_instr, {base}, {recipient}{target}, {value});\n")
+        self.emit("frame = tstate->current_frame;\n")
+        self.emit("slots = _PyFrame_Slots(frame);\n")
+        self.emit("if (ir_step_result.status == _PY_IR_STEP_ACC_RESULT) {\n")
+        self.emit("IR_COMPLETE_CANONICAL(ir_step_result.result, RESULT_EFFECT, 0);\n")
+        self.emit("}\n")
         self.emit("next_instr = ir_step_result.next;\n")
         self.emit("if (ir_step_result.status < 0) { PROCESS_ERROR_AT(RAISE, 0, next_instr - 1); }\n")
-        self.emit("DISPATCH();\n")
+        self.emit("IR_DISPATCH_MATERIALIZED();\n")
         self.emit("}\n")
         # The reached helper owns its result and whole encoded window on
         # every error exit. Its status check and dispatch are terminal here.
@@ -6004,6 +6022,11 @@ class IREmitter(Emitter):
             self.emit(f"assert(_PyValue_IsHome({value}));\n")
         self.emit(f"if ({generator_return}) {{\n")
         self.emit(f"_PyIRStepResult ir_step_result = _PyEval_CompleteGeneratorReturn(tstate, frame, {value});\n")
+        self.emit("frame = tstate->current_frame;\n")
+        self.emit("slots = _PyFrame_Slots(frame);\n")
+        self.emit("if (ir_step_result.status == _PY_IR_STEP_ACC_RESULT) {\n")
+        self.emit("IR_COMPLETE_CANONICAL(ir_step_result.result, RESULT_EFFECT, 0);\n")
+        self.emit("}\n")
         self.emit("next_instr = ir_step_result.next;\n")
         self.emit("if (ir_step_result.status < 0) { PROCESS_ERROR_AT(RAISE, 0, next_instr - 1); }\n")
         self.emit("}\n")
@@ -6012,7 +6035,7 @@ class IREmitter(Emitter):
         self.emit(f"IR_COMPLETE_CANONICAL({value}, RESULT_EFFECT, 0);\n")
         self.emit("}\n")
         self.emit("LLTRACE_RESUME_FRAME();\n")
-        self.emit("DISPATCH();\n")
+        self.emit("IR_DISPATCH_MATERIALIZED();\n")
         return False
 
     def enter_generator(self, tkn, tkn_iter, uop, storage, inst):
@@ -6063,6 +6086,9 @@ class IREmitter(Emitter):
         self.emit(f"tstate->exc_info = &{gen}->gi_exc_state;\n")
         self.emit("frame = tstate->current_frame = ir_resumed_frame;\n")
         self.emit("slots = _PyFrame_Slots(frame);\n")
+        if carried and stack.home_node is not None:
+            self.handoff_checkpoint = ErrorCheckpoint(
+                0, 1, stack.home_node, tuple(stack.home_graph.nodes[:stack.home_node]))
         self.emit("ir_word = _PyIR_PayloadFromValue(ir_resume_input);\n")
         self.emit("if (tstate->py_recursion_remaining <= 0) {\n")
         self.emit("Py_MUSTTAIL return _TAIL_CALL_GEN_ENTRY_EFFECT(TAIL_CALL_ARGS);\n")
@@ -6075,6 +6101,36 @@ class IREmitter(Emitter):
         self.emit("assert(PyValue_IsNull(frame->base[_PyIR_ContinuationIndex(frame->return_slot)]));\n")
         self.emit("frame->instr_ptr = next_instr++;\n")
         self.emit("IR_DISPATCH_ACC(ir_resume_input);\n")
+        self.emit("}\n")
+        self.emit("unsigned int ir_entry_kind = _PyIR_ContinuationKind(frame->return_slot);\n")
+        self.emit("unsigned int ir_entry_index = _PyIR_ContinuationIndex(frame->return_slot);\n")
+        self.emit("if (IR_ACC_ENTRY_FAST_OK() && !frame->pending_redirect &&\n")
+        self.emit("!(ir_entry_kind == _PyIR_CONT_LOCAL_REPLACE &&\n")
+        self.emit("IR_COMPLETION_MAY_REENTER(frame->base[ir_entry_index])) &&\n")
+        self.emit("!(ir_entry_kind == _PyIR_CONT_DISCARD && IR_COMPLETION_MAY_REENTER(ir_resume_input))) {\n")
+        self.emit("frame->phase_state = 0;\n")
+        self.emit("if (ir_entry_kind == _PyIR_CONT_DISCARD) {\n")
+        self.emit("bool ir_closed = _PyValue_TryXCloseNoReentry(ir_resume_input);\n")
+        self.emit("assert(ir_closed);\n")
+        self.emit("(void)ir_closed;\n")
+        self.emit("}\n")
+        self.emit("else {\n")
+        self.emit("PyValue ir_old = PyValue_NULL;\n")
+        self.emit("if (ir_entry_kind == _PyIR_CONT_LOCAL_REPLACE) {\n")
+        self.emit("ir_old = frame->base[ir_entry_index];\n")
+        self.emit("}\n")
+        self.emit("else {\n")
+        self.emit("assert(ir_entry_kind == _PyIR_CONT_VACANT_HOME || ir_entry_kind == _PyIR_CONT_ACC);\n")
+        self.emit("assert(PyValue_IsNull(frame->base[ir_entry_index]));\n")
+        self.emit("}\n")
+        self.emit("frame->base[ir_entry_index] = ir_resume_input;\n")
+        self.emit("bool ir_closed = _PyValue_TryXCloseNoReentry(ir_old);\n")
+        self.emit("assert(ir_closed);\n")
+        self.emit("(void)ir_closed;\n")
+        self.emit("}\n")
+        self.emit("IR_SKIP_RESUME();\n")
+        self.emit("if (ir_entry_kind == _PyIR_CONT_ACC) { IR_DISPATCH_MATERIALIZED(); }\n")
+        self.emit("DISPATCH();\n")
         self.emit("}\n")
         self.emit("Py_MUSTTAIL return _TAIL_CALL_GEN_ENTRY_COMMITTED_EFFECT(TAIL_CALL_ARGS);\n")
         self.emit("}\n")
@@ -6932,7 +6988,10 @@ def generate_handler(name: str, inst: Instruction, fmt: IRFormat,
         placement = ACCUMULATOR_VARIANTS[name].placement
     emitter.accumulator_placement = placement
     emitter.accumulator_variant = ACCUMULATOR_VARIANTS.get(name)
-    if placement is not None and emitter.accumulator_variant.entry in {"materialized", "monitor", "monitor_home", "adapter"}:
+    if placement is not None and emitter.accumulator_variant is None:
+        check_accumulator_placement(inst, fmt, placement)
+    elif (placement is not None and emitter.accumulator_variant is not None and
+            emitter.accumulator_variant.entry in {"materialized", "monitor", "monitor_home", "adapter"}):
         pass
     elif placement is not None and (placement.input is not None or placement.output is not None):
         check_accumulator_placement(inst, fmt, placement)
@@ -7476,6 +7535,8 @@ def emit_accumulator_entry(name: str, inst: Instruction, fmt: IRFormat,
     if variant is None or variant.entry not in {"adapter", "carry", "monitor"}:
         return False
     role = accumulator_input_role(variant, inst)
+    if variant.entry == "monitor" and role == 255:
+        return False
     if role == 255:
         field, offset = "A", 0
     elif role == 254:
@@ -7494,6 +7555,8 @@ def emit_accumulator_entry(name: str, inst: Instruction, fmt: IRFormat,
     out.emit("int opcode;\n")
     out.emit("_PyValueTemps *const value_temps = NULL;\n")
     if variant.entry == "carry":
+        if normal_transfer_kind(inst, emitter.formats[variant.base]) != "_PyIR_TRANSFER_PRESERVE":
+            raise analysis_error("carrier needs its checked preserving source body", inst.where)
         if variant.base == "RESUME":
             out.emit("if (IR_RESUME_CAN_SKIP()) {\n")
             out.emit("frame->instr_ptr = next_instr;\n")
@@ -7502,6 +7565,7 @@ def emit_accumulator_entry(name: str, inst: Instruction, fmt: IRFormat,
         elif variant.base == "JUMP_BACKWARD_NO_INTERRUPT":
             out.emit("{\n")
             out.emit("frame->instr_ptr = next_instr;\n")
+            out.emit(f"assert(_PyFrame_InstrAt(frame, {field_expr(fmt.imm)}) < next_instr + 1);\n")
             out.emit(f"next_instr = _PyFrame_InstrAt(frame, {field_expr(fmt.imm)});\n")
             out.emit("INSTRUCTION_STATS(JUMP_BACKWARD_NO_INTERRUPT);\n")
         else:
@@ -7611,7 +7675,9 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
         if placement.input is not None:
             # The target, not a tag in the incoming bits, selects this ABI.
             # Save the owner before reusing the fifth argument as its word.
-            out.emit("PyValue ir_accumulator = {.bits = ir_word};\n")
+            out.emit("PyValue ir_accumulator = _PyIR_PayloadToValue(ir_word);\n")
+            out.emit("assert(frame->phase_state & _PyIR_PHASE_ACC_LIVE);\n")
+            out.emit("_PyValue_CheckHome(ir_accumulator);\n")
             out.emit("ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);\n")
         else:
             out.emit("PyValue ir_accumulator = PyValue_NULL;\n")
@@ -7768,11 +7834,11 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
     if emitter.execution_variant is not None:
         layout = replace(layout, local_fields=emitter.execution_variant.local_fields,
                          temp_fields=emitter.execution_variant.temp_fields)
-    if emitter.accumulator_variant is not None and emitter.accumulator_variant.entry == "monitor_home":
+    if emitter.accumulator_variant is not None and emitter.accumulator_variant.entry in {"monitor", "monitor_home"}:
         layout = SlotLayout.empty()
     elif placement is not None:
         inputs, _ = external_io(inst)
-        variant = emitter.accumulator_variant
+        variant = emitter.accumulator_variant or AccumulatorVariant(inst.name, placement)
         role = accumulator_input_role(variant, inst)
         position = (role - len(inputs) if role < 4 else None)
         acc_field = (fmt.field_of(ROLE_BASE) if fmt.window else
@@ -7800,6 +7866,18 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
             raise
         if not reachable or emitter.call_finished:
             break
+    if (placement is not None and placement.input is not None and
+            normal_transfer_kind(inst, fmt) == "_PyIR_TRANSFER_LOCAL_STORE"):
+        if stack.accumulator_live:
+            raise analysis_error("local publication did not consume its ACC owner", inst.where)
+        field = FIELDS.index(fmt.input_field(0))
+        graph = ScalarStorageGraph()
+        saved = graph.action("_PyIR_OWNER_STORAGE_ACC_SAVE", 0, field)
+        vacant = graph.action("_PyIR_OWNER_STORAGE_ACC_VACATE", saved)
+        # The checked exchange already published the incoming owner in the
+        # binding; its sole remaining native owner is the detached old local,
+        # consumed by the existing close. No physical snapshot is granted.
+        emitter.handoff_checkpoint = ErrorCheckpoint(0, 1, vacant, tuple(graph.nodes))
     if (emitter.execution_variant is not None and emitter.execution_variant.shape_cases and
             (emitter.shape_read_guards != 1 or emitter.shape_read_uses != 1 or
              not stack.shape_read_complete)):
@@ -7834,7 +7912,8 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
                     "UNPACK_SEQUENCE_TWO_TUPLE", "UNPACK_SEQUENCE_TUPLE",
                     "UNPACK_SEQUENCE_LIST"))
         source = emitter.error_source
-        if (placement is not None and emitter.accumulator_variant.entry not in {"materialized", "monitor_home"}
+        if (placement is not None and
+                (emitter.accumulator_variant is None or emitter.accumulator_variant.entry not in {"materialized", "monitor_home"})
                 and stack.home_node is not None and not stack.possible_native_owners):
             emitter.error_checkpoint_sites[0] = ErrorCheckpoint(
                 0, 0, stack.home_node, tuple(stack.home_graph.nodes[:stack.home_node]))
@@ -8712,7 +8791,9 @@ def normal_transfer_kind(inst: Instruction, fmt: IRFormat) -> str:
             and extent([entry.item for entry in outputs], inst) == (0, "_PyIR_EXT_OPARG")
             and bodies_match("{ PyValue temp = bottom; bottom = top; top = temp; }")) else unknown
     if inst.name in ("IR_JUMP", "JUMP_FORWARD", "JUMP_BACKWARD_NO_INTERRUPT"):
-        return "_PyIR_TRANSFER_PRESERVE" if scalar_shape(0, 0) and bodies_match("{ JUMPTO(oparg); }") else unknown
+        body = ("{ assert(JUMP_TARGET(oparg) < next_instr); JUMPTO(oparg); }"
+                if inst.name == "JUMP_BACKWARD_NO_INTERRUPT" else "{ JUMPTO(oparg); }")
+        return "_PyIR_TRANSFER_PRESERVE" if scalar_shape(0, 0) and bodies_match(body) else unknown
     if inst.name in ("POP_JUMP_IF_NONE", "POP_JUMP_IF_NOT_NONE"):
         is_none = """{
             if (PyValue_IsNone(value)) { b = PyValue_True; DEAD(value); }

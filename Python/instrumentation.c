@@ -1641,8 +1641,13 @@ _PyIR_ObserveStep(PyThreadState *tstate, _PyInterpreterFrame *frame,
                   _PyInstr *site, _PyInstr *next, PyValueBorrow value,
                   enum _PyIRStepKind kind, int phase)
 {
+    /* Step callbacks use initialized physical homes. A carried completion
+     * materializes A before POST; it never exposes its immutable ACC input
+     * graph as the reached physical snapshot, nor retakes A afterward. */
+    assert(!(frame->phase_state & _PyIR_PHASE_ACC_LIVE));
+    frame->phase_state = 0;
     PyCodeObject *code = _PyFrame_GetCode(frame);
-    _PyIRStepResult result = {next, _PY_IR_STEP_EXIT};
+    _PyIRStepResult result = {.next = next, .status = _PY_IR_STEP_EXIT};
     if (code->_co_monitoring == NULL || tstate->tracing ||
         (code->co_flags & CO_NO_MONITORING_EVENTS))
     {
@@ -1736,13 +1741,13 @@ _PyIR_ObserveStep(PyThreadState *tstate, _PyInterpreterFrame *frame,
         return result;
     }
 redirected:
-    return (_PyIRStepResult){frame->instr_ptr, _PY_IR_STEP_REDIRECT};
+    return (_PyIRStepResult){.next = frame->instr_ptr, .status = _PY_IR_STEP_REDIRECT};
 error:
     /* Generated JUMP(error) uses next_instr - 1 for attribution. Preserve
      * the published semantic PC, or a callback's committed redirect. The
      * separate source-error cursor retains an unredirected edge recipe. */
-    return (_PyIRStepResult){frame->instr_ptr + 1,
-        phase == 0 ? _PY_IR_STEP_ERROR_PRE : _PY_IR_STEP_ERROR_POST};
+    return (_PyIRStepResult){.next = frame->instr_ptr + 1,
+        .status = phase == 0 ? _PY_IR_STEP_ERROR_PRE : _PY_IR_STEP_ERROR_POST};
 }
 
 _PyIRObserverResult

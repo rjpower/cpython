@@ -369,12 +369,19 @@ enum _PyIRStepStatus {
     _PY_IR_STEP_ERROR_PRE = -2,
     _PY_IR_STEP_ERROR_POST = -1,
     _PY_IR_STEP_EXIT = 0,
-    _PY_IR_STEP_REDIRECT = 1
+    _PY_IR_STEP_REDIRECT = 1,
+    _PY_IR_STEP_ACC_RESULT = 2
 };
 typedef struct {
-    _PyInstr *next;
+    /* ACC_RESULT transfers one canonical owner; other statuses use next. */
+    union {
+        _PyInstr *next;
+        PyValue result;
+    };
     enum _PyIRStepStatus status;
 } _PyIRStepResult;
+static_assert(sizeof(_PyIRStepResult) <= 16,
+              "step completion must retain the two-register result ABI");
 
 /* PRE (0) observes the held completion value while the input window is
  * intact. POST (1) observes the committed semantic outcome. */

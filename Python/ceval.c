@@ -3597,6 +3597,24 @@ clear_error_frame(PyThreadState *tstate, _PyInterpreterFrame *frame)
     ((_PyThreadStateImpl *)tstate)->generator_return_kind = GENERATOR_RETURN;
 }
 
+/* A monitored or reentrant completion uses the ordinary post-operation homes.
+ * Transfer the held result before exposing that view; it is never retaken. */
+static inline void
+materialize_step_result(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                        int destination, _PyTransitionRoots *roots)
+{
+    assert(roots->result_present);
+    assert(destination >= _PyFrame_GetCode(frame)->co_nlocalsplus);
+    assert(destination < _PyFrame_NumSlots(frame));
+    assert(PyValue_IsNull(frame->base[destination]));
+    frame->base[destination] = roots->result;
+    _PyValue_CheckHome(frame->base[destination]);
+    roots->result = PyValue_NULL;
+    roots->result_present = 0;
+    _PyThreadState_PopTransitionRoots(tstate, roots);
+    frame->phase_state = 0;
+}
+
 static inline Py_ALWAYS_INLINE _PyIRStepResult
 complete_step_impl(PyThreadState *tstate, _PyInterpreterFrame *frame,
                    _PyInstr *site, int base, int destination,
@@ -3612,22 +3630,52 @@ complete_step_impl(PyThreadState *tstate, _PyInterpreterFrame *frame,
     PyValue *window = frame->base + base;
     PyValue receiver = window[0];
     PyCodeObject *code = _PyFrame_GetCode(frame);
+    _PyIRContinuation continuation = _PyIR_ContinuationDiscard();
+    bool carried = false;
+    _PyTransitionRoots roots;
+    if (kind != _PY_IR_FOR_ITER) {
+        continuation = _PyFrame_PrimaryContinuation(frame, site);
+        carried = _PyIR_ContinuationKind(continuation) == _PyIR_CONT_ACC;
+        if (carried) {
+            assert(_PyIR_ContinuationIndex(continuation) == destination);
+            roots = (_PyTransitionRoots){
+                .frame = frame, .kind = _Py_TRANSITION_KIND_EXTERNAL,
+                .result = value, .result_present = 1,
+            };
+            _PyThreadState_PushTransitionRoots(tstate, &roots);
+            value = PyValue_NULL;
+            frame->phase_state = 0;
+        }
+    }
     frame->instr_ptr = site;
     if (code->_co_monitoring != NULL &&
         kind != _PY_IR_SEND_THROW && PyValue_IsObject(receiver)) {
         PyObject *object = PyValue_AsKnownObjectBorrow(receiver);
         if (PyGen_CheckExact(object) || PyCoro_CheckExact(object)) {
             _PyIRStepResult observed = _PyIR_ObserveStep(
-                tstate, frame, site, exit, PyValue_Borrow(value), kind, 0);
+                tstate, frame, site, exit,
+                PyValue_Borrow(carried ? roots.result : value), kind, 0);
             if (observed.status < 0) {
                 PyObject *error = PyErr_GetRaisedException();
                 assert(error != NULL);
+                if (carried) {
+                    value = roots.result;
+                    roots.result = PyValue_NULL;
+                    roots.result_present = 0;
+                    _PyThreadState_PopTransitionRoots(tstate, &roots);
+                }
                 PyValue_XCLOSE(value);
                 PyErr_SetRaisedException(error);
                 observed.next = frame->instr_ptr + 1;
                 return observed;
             }
             if (observed.status == _PY_IR_STEP_REDIRECT) {
+                if (carried) {
+                    value = roots.result;
+                    roots.result = PyValue_NULL;
+                    roots.result_present = 0;
+                    _PyThreadState_PopTransitionRoots(tstate, &roots);
+                }
                 PyValue_XCLOSE(value);
                 observed.next = frame->instr_ptr;
                 return observed;
@@ -3652,7 +3700,7 @@ complete_step_impl(PyThreadState *tstate, _PyInterpreterFrame *frame,
         window[3] = PyValue_NULL;
     }
     PyValue displaced = PyValue_NULL;
-    if (kind != _PY_IR_FOR_ITER && destination != IR_NO_DST) {
+    if (!carried && kind != _PY_IR_FOR_ITER && destination != IR_NO_DST) {
         assert(destination < _PyFrame_NumSlots(frame));
         displaced = frame->base[destination];
         assert(destination < _PyFrame_GetCode(frame)->co_nlocalsplus ||
@@ -3662,8 +3710,16 @@ complete_step_impl(PyThreadState *tstate, _PyInterpreterFrame *frame,
         value = PyValue_NULL;
     }
     frame->return_pc = exit;
-    _PyIRStepResult observed = {exit, _PY_IR_STEP_EXIT};
+    if (carried) {
+        frame->return_slot = continuation;
+        assert(PyValue_IsNull(frame->base[destination]));
+    }
+    _PyIRStepResult observed = {.next = exit, .status = _PY_IR_STEP_EXIT};
     if (code->_co_monitoring != NULL) {
+        if (carried) {
+            materialize_step_result(tstate, frame, destination, &roots);
+            carried = false;
+        }
         observed = _PyIR_ObserveStep(
             tstate, frame, site, exit, PyValue_Borrow(PyValue_None), kind, 1);
     }
@@ -3674,16 +3730,39 @@ complete_step_impl(PyThreadState *tstate, _PyInterpreterFrame *frame,
     }
     PyObject *error = observed.status < 0 ? PyErr_GetRaisedException() : NULL;
     assert(observed.status >= 0 || error != NULL);
-    PyValue_XCLOSE(exception);
-    PyValue_XCLOSE(sent);
-    PyValue_XCLOSE(cursor);
-    PyValue_XCLOSE(receiver);
-    PyValue_XCLOSE(displaced);
-    PyValue_XCLOSE(value);
+    /* Test each owner at its actual retirement turn. In particular, aliases
+     * may lose their other count as earlier inputs close. A failed Try keeps
+     * the owner, allowing materialization before its consuming close. */
+#define CLOSE_STEP_INPUT(input) do { \
+        if (carried && !_PyValue_TryXCloseNoReentry(input)) { \
+            materialize_step_result(tstate, frame, destination, &roots); \
+            carried = false; \
+            PyValue_XCLOSE(input); \
+        } \
+        else if (!carried) { \
+            PyValue_XCLOSE(input); \
+        } \
+    } while (0)
+    CLOSE_STEP_INPUT(exception);
+    CLOSE_STEP_INPUT(sent);
+    CLOSE_STEP_INPUT(cursor);
+    CLOSE_STEP_INPUT(receiver);
+    CLOSE_STEP_INPUT(displaced);
+    CLOSE_STEP_INPUT(value);
+#undef CLOSE_STEP_INPUT
     if (observed.status < 0) {
         PyErr_SetRaisedException(error);
         observed.next = frame->instr_ptr + 1;
         return observed;
+    }
+    if (carried) {
+        PyValue result = roots.result;
+        roots.result = PyValue_NULL;
+        roots.result_present = 0;
+        _PyThreadState_PopTransitionRoots(tstate, &roots);
+        return (_PyIRStepResult){
+            .result = result, .status = _PY_IR_STEP_ACC_RESULT,
+        };
     }
     observed.next = frame->instr_ptr;
     return observed;
@@ -3723,7 +3802,9 @@ _PyEval_CompleteGeneratorReturn(PyThreadState *tstate,
 {
     if (frame->owner == FRAME_OWNED_BY_INTERPRETER) {
         _PyFrame_SetReturnValue(frame, value);
-        return (_PyIRStepResult){frame->return_pc, _PY_IR_STEP_EXIT};
+        return (_PyIRStepResult){
+            .next = frame->return_pc, .status = _PY_IR_STEP_EXIT,
+        };
     }
     _PyInstr *site = frame->instr_ptr;
     PyCodeObject *code = _PyFrame_GetCode(frame);

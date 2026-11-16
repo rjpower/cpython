@@ -62,14 +62,14 @@
  * on, so the other handler finds the same fields. */
 #ifdef Py_STATS
 #   define TAIL_CALL_PARAMS _PyInterpreterFrame *frame, PyValue *slots, \
-        PyThreadState *tstate, _PyInstr *next_instr, _PyIRWord ir_word, \
+        PyThreadState *tstate, _PyInstr *next_instr, _PyIRPayload ir_word, \
         int lastopcode
 #   define TAIL_CALL_ARGS frame, slots, tstate, next_instr, ir_word, lastopcode
 #   define TAIL_CALL_ARGS_AT(INSTR) \
         frame, slots, tstate, (INSTR), ir_word, lastopcode
 #else
 #   define TAIL_CALL_PARAMS _PyInterpreterFrame *frame, PyValue *slots, \
-        PyThreadState *tstate, _PyInstr *next_instr, _PyIRWord ir_word
+        PyThreadState *tstate, _PyInstr *next_instr, _PyIRPayload ir_word
 #   define TAIL_CALL_ARGS frame, slots, tstate, next_instr, ir_word
 #   define TAIL_CALL_ARGS_AT(INSTR) frame, slots, tstate, (INSTR), ir_word
 #endif
@@ -108,6 +108,124 @@ typedef PyValue (Py_PRESERVE_NONE_CC *py_tail_call_funcptr)(TAIL_CALL_PARAMS);
 #define TARGET(op) Py_NO_INLINE PyValue Py_PRESERVE_NONE_CC _TAIL_CALL_##op(TAIL_CALL_PARAMS)
 #define LABEL(name) TARGET(name)
 
+static TARGET(RESULT_EFFECT);
+static TARGET(YIELD_EFFECT);
+static TARGET(ACC_DEBUG_EFFECT);
+static TARGET(YIELD_ACC_DEBUG_EFFECT);
+static TARGET(GEN_ENTRY_EFFECT);
+static TARGET(GEN_ENTRY_COMMITTED_EFFECT);
+
+/* These exits have no native temporary owners besides the payload. The
+ * destination's statically selected entry interprets its bits as an owner. */
+#define IR_DISPATCH_ACC(V) IR_DISPATCH_ACC_KIND(V, 0)
+#define IR_DISPATCH_ACC_KIND(V, IS_YIELD) \
+    do { \
+        frame->phase_state |= _PyIR_PHASE_ACC_LIVE; \
+        IR_DISPATCH_ACC_PRESERVED_KIND(V, IS_YIELD); \
+    } while (0)
+#define IR_DISPATCH_ACC_PRESERVED(V) IR_DISPATCH_ACC_PRESERVED_KIND(V, 0)
+#define IR_DISPATCH_ACC_PRESERVED_KIND(V, IS_YIELD) \
+    do { \
+        assert(value_temps == NULL || value_temps->count == 0); \
+        assert(frame->phase_state & _PyIR_PHASE_ACC_LIVE); \
+        ir_word = _PyIR_PayloadFromValue(V); \
+        opcode = IR_HANDLER(FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr)); \
+        IR_ACC_DEBUG_EXIT(IS_YIELD); \
+        if (IS_YIELD) { \
+            ((_PyThreadStateImpl *)tstate)->generator_return_kind = GENERATOR_YIELD; \
+        } \
+        DISPATCH_GOTO(); \
+    } while (0)
+/* A cold spill changes only this invocation's input location. Keep selecting
+ * WORD counterparts through the carrier chain until its actual owning use. */
+#define IR_DISPATCH_MATERIALIZED() \
+    do { \
+        assert(!(frame->phase_state & _PyIR_PHASE_ACC_LIVE)); \
+        ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr); \
+        opcode = IR_HANDLER(ir_word); \
+        const _PyIRAccumulatorMode *ir_mode = _PyIR_AccumulatorMode(opcode); \
+        if (ir_mode != NULL) { \
+            opcode = ir_mode->materialized_input; \
+        } \
+        PRE_DISPATCH_GOTO(); \
+        DISPATCH_GOTO(); \
+    } while (0)
+#ifdef Py_DEBUG
+#  define IR_ACC_DEBUG_EXIT(IS_YIELD) \
+    assert(frame == tstate->current_frame); \
+    assert(IR_EXECUTING_COPY_OK(frame)); \
+    do { \
+        if (frame->lltrace >= 5) { \
+            if (IS_YIELD) { \
+                Py_MUSTTAIL return _TAIL_CALL_YIELD_ACC_DEBUG_EFFECT(TAIL_CALL_ARGS); \
+            } \
+            Py_MUSTTAIL return _TAIL_CALL_ACC_DEBUG_EFFECT(TAIL_CALL_ARGS); \
+        } \
+    } while (0)
+#else
+#  define IR_ACC_DEBUG_EXIT(IS_YIELD) ((void)0)
+#endif
+
+#ifdef Py_GIL_DISABLED
+#  define IR_COMPLETION_MAY_REENTER(V) PyValue_RefcountOnObject(V)
+#else
+#  define IR_COMPLETION_MAY_REENTER(V) _PyValue_MayDealloc(V)
+#endif
+
+/* All potentially reentrant result publication runs at a private tail entry,
+ * which roots the incoming owner before touching redirect or local state.
+ * The common VACANT/ACC paths do not acquire a returning C-call edge. */
+#define IR_COMPLETE_CANONICAL(V, EFFECT, IS_YIELD) \
+    do { \
+        PyValue ir_incoming = (V); \
+        assert(_PyValue_IsHome(ir_incoming)); \
+        _PyIRContinuation ir_cont = frame->return_slot; \
+        unsigned int ir_kind = _PyIR_ContinuationKind(ir_cont); \
+        unsigned int ir_index = _PyIR_ContinuationIndex(ir_cont); \
+        next_instr = frame->return_pc; \
+        frame->phase_state = 0; \
+        if (frame->pending_redirect || \
+            (ir_kind == _PyIR_CONT_LOCAL_REPLACE && \
+             IR_COMPLETION_MAY_REENTER(frame->base[ir_index])) || \
+            (ir_kind == _PyIR_CONT_DISCARD && \
+             IR_COMPLETION_MAY_REENTER(ir_incoming))) { \
+            ir_word = _PyIR_PayloadFromValue(ir_incoming); \
+            Py_MUSTTAIL return _TAIL_CALL_##EFFECT(TAIL_CALL_ARGS); \
+        } \
+        if (ir_kind == _PyIR_CONT_ACC) { \
+            assert(PyValue_IsNull(frame->base[ir_index])); \
+            IR_DISPATCH_ACC_KIND(ir_incoming, IS_YIELD); \
+        } \
+        if (ir_kind == _PyIR_CONT_DISCARD) { \
+            bool ir_closed = _PyValue_TryXCloseNoReentry(ir_incoming); \
+            assert(ir_closed); \
+            (void)ir_closed; \
+        } \
+        else { \
+            PyValue ir_old = PyValue_NULL; \
+            if (ir_kind == _PyIR_CONT_LOCAL_REPLACE) { \
+                ir_old = frame->base[ir_index]; \
+            } \
+            else { \
+                assert(ir_kind == _PyIR_CONT_VACANT_HOME); \
+                assert(PyValue_IsNull(frame->base[ir_index])); \
+            } \
+            frame->base[ir_index] = ir_incoming; \
+            bool ir_closed = _PyValue_TryXCloseNoReentry(ir_old); \
+            assert(ir_closed); \
+            (void)ir_closed; \
+        } \
+        LLTRACE_RESUME_FRAME(); \
+        assert(value_temps == NULL || value_temps->count == 0); \
+        NEXTOPARG(); \
+        PRE_DISPATCH_GOTO(); \
+        if (IS_YIELD) { \
+            ((_PyThreadStateImpl *)tstate)->generator_return_kind = GENERATOR_YIELD; \
+        } \
+        DISPATCH_GOTO(); \
+    } while (0)
+
+
 #define DISPATCH_GOTO() \
     do { \
         Py_MUSTTAIL return (instruction_funcptr_handler_table[opcode])(TAIL_CALL_ARGS); \
@@ -125,9 +243,7 @@ typedef PyValue (Py_PRESERVE_NONE_CC *py_tail_call_funcptr)(TAIL_CALL_PARAMS);
             slots = _PyFrame_Slots(frame); \
             next_instr = ir_error_result.next; \
             int opcode; \
-            NEXTOPARG(); \
-            PRE_DISPATCH_GOTO(); \
-            DISPATCH_GOTO(); \
+            IR_DISPATCH_MATERIALIZED(); \
         } \
         return PyValue_NULL; \
     } while (0)
@@ -266,6 +382,17 @@ GETITEM(PyObject *v, Py_ssize_t i) {
 /* Data access macros */
 #define FRAME_CO_CONSTS (_PyFrame_GetCode(frame)->co_consts)
 #define FRAME_CO_NAMES  (_PyFrame_GetCode(frame)->co_names)
+
+/* The interpreter's common-constant table contains initialized canonical
+ * non-NULL owners. Image admission bounds the index before execution. */
+static inline PyValue
+load_common_constant_owned(PyThreadState *tstate, int index)
+{
+    assert(index >= 0 && index < NUM_COMMON_CONSTANTS);
+    PyValueBorrow value = PyValue_Borrow(tstate->interp->common_consts[index]);
+    assert(!PyValue_IsNull(value));
+    return PyValue_DUP(value);
+}
 
 /* Local variable macros */
 
@@ -844,6 +971,35 @@ shape_read_dup(PyObject *owner, uint32_t offset)
         DISPATCH_GOTO(); \
     } while (0)
 
+/* Source-selected misses preserve the site's statically typed payload.
+ * These nonallocating cold queries run before any owning input is consumed. */
+#define IR_JUMP_TO_ACC_MODE(BASE, INPUT, OUTPUTS) \
+    do { \
+        int ir_generic = _PyIR_CallRoleHandler(IR_HANDLER(*this_instr), BASE); \
+        opcode = _PyIR_AccumulatorHandler(ir_generic, INPUT, OUTPUTS); \
+        assert(opcode != _PyIR_ACC_HANDLER_INVALID); \
+        next_instr = this_instr; \
+        DISPATCH_GOTO(); \
+    } while (0)
+#define IR_JUMP_TO_ACC_MATERIALIZED(BASE, INPUT, OUTPUTS) \
+    do { \
+        int ir_generic = _PyIR_CallRoleHandler(IR_HANDLER(*this_instr), BASE); \
+        opcode = _PyIR_AccumulatorHandler(ir_generic, INPUT, OUTPUTS); \
+        assert(opcode != _PyIR_ACC_HANDLER_INVALID); \
+        opcode = _PyIR_AccumulatorMode(opcode)->materialized_input; \
+        next_instr = this_instr; \
+        DISPATCH_GOTO(); \
+    } while (0)
+#define IR_DEOPT_BINARY_OP_ACC(F, OUTPUTS) \
+    do { \
+        int ir_generic = _PyIR_BINARY_OP_FIRST + \
+            (int)((_PyFbHeader *)IR_FB(F))->arg; \
+        opcode = _PyIR_AccumulatorHandler(ir_generic, _PyIR_ACC_INPUT_NONE, OUTPUTS); \
+        assert(opcode != _PyIR_ACC_HANDLER_INVALID); \
+        next_instr = this_instr; \
+        DISPATCH_GOTO(); \
+    } while (0)
+
 /* On entry to a frame at next_instr, its instr_ptr: if the word there is a
  * RESUME that would do nothing, because the eval breaker has nothing pending
  * and the code's instrumentation is current, start at the word after it, as
@@ -861,13 +1017,20 @@ shape_read_dup(PyObject *owner, uint32_t offset)
 #else
 #  define IR_SKIP_RESUME_TLBC() 1
 #endif
+#if defined(Py_DEBUG) || defined(WITH_DTRACE)
+#  define IR_ACC_ENTRY_FAST_OK() 0
+#else
+#  define IR_ACC_ENTRY_FAST_OK() 1
+#endif
+#define IR_RESUME_CAN_SKIP() \
+    (_Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker) == \
+         FT_ATOMIC_LOAD_UINTPTR_ACQUIRE( \
+             _PyFrame_GetCode(frame)->_co_instrumentation_version) && \
+     IR_SKIP_RESUME_TLBC() && IR_SKIP_RESUME_EMSCRIPTEN())
 #define IR_SKIP_RESUME() \
     do { \
-        if (IR_HANDLER(*next_instr) == RESUME && \
-            _Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker) == \
-                FT_ATOMIC_LOAD_UINTPTR_ACQUIRE( \
-                    _PyFrame_GetCode(frame)->_co_instrumentation_version) && \
-            IR_SKIP_RESUME_TLBC() && IR_SKIP_RESUME_EMSCRIPTEN()) \
+        if ((IR_HANDLER(*next_instr) == RESUME || \
+             IR_HANDLER(*next_instr) == RESUME_ACC_CARRY) && IR_RESUME_CAN_SKIP()) \
         { \
             frame->instr_ptr = next_instr; \
             next_instr++; \
@@ -878,17 +1041,11 @@ shape_read_dup(PyObject *owner, uint32_t offset)
  * back to (frame->return_slot). */
 #define IR_STORE_RETURN(V) \
     do { \
-        if (_PyFrame_SetReturnValue(frame, _PyValue_Publish(&(V)))) { \
-            next_instr = frame->return_pc; \
-        } \
+        (V) = _PyValue_Publish(&(V)); \
+        IR_COMPLETE_CANONICAL(V, RESULT_EFFECT, 0); \
     } while (0)
 #define IR_STORE_CANONICAL_RETURN(V) \
-    do { \
-        assert(_PyValue_IsHome(V)); \
-        if (_PyFrame_SetReturnValue(frame, (V))) { \
-            next_instr = frame->return_pc; \
-        } \
-    } while (0)
+    IR_COMPLETE_CANONICAL(V, YIELD_EFFECT, 1)
 
 /* The oparg and feedback entry of another instruction of the frame. */
 #define _PyIR_Oparg(FRAME, INSTR) \

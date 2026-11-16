@@ -749,9 +749,15 @@ typedef struct {
 } _PyStatusObject;
 
 typedef struct {
+    /* Only status 2 owns result; status 0 names a child or finished call. */
     int status;
-    _PyInterpreterFrame *child;
+    union {
+        _PyInterpreterFrame *child;
+        PyValue result;
+    };
 } _PyCallResult;
+static_assert(sizeof(_PyCallResult) <= 16,
+              "call completion must remain a two-word register result");
 
 typedef struct {
     PyObject *match;
@@ -766,7 +772,8 @@ typedef enum {
 
 /* The flags of call_transaction_run_*(): what the handler did before the
  * call (CALL_EFFECTS, CALL_PREPARED, CALL_MONITORED, in its register
- * local call_state) and two constants of the handler. */
+ * local call_state) and constants of the handler, including its static
+ * outgoing result placement. */
 #define CALL_EFFECTS 1
 #define CALL_PREPARED 2
 #define CALL_MONITORED 4
@@ -775,6 +782,7 @@ typedef enum {
 #define CALL_SELF_PRESENT 32
 #define CALL_KWARGS_PRESENT 64
 #define CALL_FAILED 128
+#define CALL_ACC_RESULT 256
 
 typedef enum {
     CALL_SELF_ABSENT,
@@ -1701,8 +1709,9 @@ call_transaction_retire(PyValue *retired, int count, PyValue *small)
  * The call is the value vectorcall (or the tuple call) on the window's
  * words: a callee with a value form sees an inline argument as it is, and
  * the call adapter of an object-form callee boxes it (pycore_value_call.h).
- * The window keeps its owners until the result is published. */
-static int
+ * The ordinary path publishes before retiring the window. A carried result
+ * stays in an external root through retirement and the end poll instead. */
+static _PyCallResult
 call_transaction_native(_PyCallTransaction *call)
 {
     PyValue small[8];
@@ -1712,10 +1721,13 @@ call_transaction_native(_PyCallTransaction *call)
     PyValue displaced = PyValue_NULL;
     PyValue callable = PyValue_NULL;
     PyValue monitor_argument = PyValue_NULL;
+    int to_accumulator = (call->state & CALL_ACC_RESULT) != 0;
+    _PyTransitionRoots roots;
+    int rooted = 0;
     int retired_count = 0, call_status = -1, to_local = 0;
     if (call->instrumented && !call->monitored &&
         call_record_monitor(call) < 0) {
-        return -1;
+        return (_PyCallResult){.status = -1, .child = NULL};
     }
     if (call->count > (int)Py_ARRAY_LENGTH(small)) {
         retired = PyMem_Malloc((size_t)call->count * sizeof(PyValue));
@@ -1771,6 +1783,15 @@ call_transaction_native(_PyCallTransaction *call)
         result = _PyValue_VectorcallTstate(call->tstate, callable,
                                            homes + offset, nargsf, names);
     }
+    if (to_accumulator && !PyValue_IsNull(result)) {
+        _PyValue_CheckHome(result);
+        roots = (_PyTransitionRoots){
+            .frame = call->frame, .kind = _Py_TRANSITION_KIND_EXTERNAL,
+            .result = result, .result_present = 1,
+        };
+        _PyThreadState_PushTransitionRoots(call->tstate, &roots);
+        rooted = 1;
+    }
     /* The call can run Python: refresh before monitoring reads the frame. */
     int refreshed = call_record_refresh(call);
     int failed_call = PyValue_IsNull(result);
@@ -1798,10 +1819,16 @@ call_transaction_native(_PyCallTransaction *call)
     call_transaction_detach(call, retired);
     retired_count = call->count;
     // IR_NO_DST: the result waits in local_result until it is released
-    to_local = call->destination < _PyFrame_GetCode(call->frame)->co_nlocalsplus
-               || call->destination == IR_NO_DST;
+    to_local = !to_accumulator &&
+        (call->destination < _PyFrame_GetCode(call->frame)->co_nlocalsplus
+         || call->destination == IR_NO_DST);
     _PyValue_CheckHome(result);
-    if (to_local) {
+    if (to_accumulator) {
+        assert(rooted);
+        /* The external root owns this result through all input closes and
+         * the end poll. Its reserved recipient remains NULL. */
+    }
+    else if (to_local) {
         local_result = result;
     }
     else {
@@ -1815,6 +1842,12 @@ call_transaction_native(_PyCallTransaction *call)
     call_status = 0;
     goto done;
 abort:
+    if (rooted) {
+        roots.result = PyValue_NULL;
+        roots.result_present = 0;
+        _PyThreadState_PopTransitionRoots(call->tstate, &roots);
+        rooted = 0;
+    }
     PyValue_XCLOSE(result);
     call_transaction_publish_pc(call);
 done:
@@ -1831,7 +1864,8 @@ done:
     int failed = call_record_refresh(call);
     if (call_status < 0) {
         assert(PyValue_IsNull(local_result));
-        return -1;
+        assert(!rooted);
+        return (_PyCallResult){.status = -1, .child = NULL};
     }
     if (failed == 0 && call->periodic) {
         int periodic = check_periodics_at_end(call->tstate,
@@ -1840,6 +1874,25 @@ done:
         if (periodic < 0) {
             failed = -1;
         }
+    }
+    if (to_accumulator) {
+        assert(rooted);
+        PyValue incoming = roots.result;
+        if (failed < 0) {
+            /* As for a folded local's failed end poll, ordinary CALL error
+             * cleanup owns the result in the vacated callable home. Never
+             * retake the source destination after a callback. */
+            PyValue *window = _PyFrame_Slots(call->frame) + call->base;
+            assert(PyValue_IsNull(window[0]));
+            window[0] = incoming;
+        }
+        roots.result = PyValue_NULL;
+        roots.result_present = 0;
+        _PyThreadState_PopTransitionRoots(call->tstate, &roots);
+        if (failed < 0) {
+            return (_PyCallResult){.status = -1, .child = NULL};
+        }
+        return (_PyCallResult){.status = 2, .result = incoming};
     }
     if (to_local) {
         /* Upstream closes a call's inputs, runs its periodic check and only
@@ -1853,11 +1906,12 @@ done:
             PyValue *window = _PyFrame_Slots(call->frame) + call->base;
             assert(PyValue_IsNull(window[0]));
             window[0] = local_result;
-            return -1;
+            return (_PyCallResult){.status = -1, .child = NULL};
         }
         if (call->destination == IR_NO_DST) {
             PyValue_XCLOSE(local_result);   // may run __del__
-            return call_record_refresh(call);
+            int refreshed = call_record_refresh(call);
+            return (_PyCallResult){.status = refreshed < 0 ? -1 : 0, .child = NULL};
         }
         PyValue *home = _PyFrame_Slots(call->frame) + call->destination;
         // a move: replaced below
@@ -1867,7 +1921,7 @@ done:
         PyValue_XCLOSE(displaced_local);
         failed = call_record_refresh(call);
     }
-    return failed;
+    return (_PyCallResult){.status = failed < 0 ? -1 : 0, .child = NULL};
 }
 
 /* Exact calls from heap-owned frames cannot overlap thread-stack homes.
@@ -2397,9 +2451,184 @@ _PyEval_ProcessError(PyThreadState *tstate, _PyInterpreterFrame *frame,
     }
 }
 
+/* A final result's C owner enters this root before redirects can execute
+ * Python. After publication, the displaced owner is detached before its
+ * consuming close; there is no intervening callback. No scratch home is
+ * invented for implicit child producers. */
+static void
+publish_completion_effect(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                          PyValue incoming)
+{
+    _PyTransitionRoots roots = {
+        .frame = frame, .kind = _Py_TRANSITION_KIND_EXTERNAL,
+        .result = incoming, .result_present = 1,
+    };
+    _PyThreadState_PushTransitionRoots(tstate, &roots);
+    if (frame->pending_redirect) {
+        _PyFrame_CompleteRedirect(frame);
+    }
+    _PyIRContinuation continuation = frame->return_slot;
+    unsigned int kind = _PyIR_ContinuationKind(continuation);
+    unsigned int index = _PyIR_ContinuationIndex(continuation);
+    PyValue retired = PyValue_NULL;
+    if (kind == _PyIR_CONT_DISCARD) {
+        retired = roots.result;
+    }
+    else {
+        if (kind == _PyIR_CONT_LOCAL_REPLACE) {
+            retired = frame->base[index];
+        }
+        else {
+            assert(PyValue_IsNull(frame->base[index]));
+        }
+        frame->base[index] = roots.result;
+    }
+    roots.result = PyValue_NULL;
+    roots.result_present = 0;
+    _PyThreadState_PopTransitionRoots(tstate, &roots);
+    frame->phase_state = 0;
+    PyValue_XCLOSE(retired);
+}
+
 /* The handlers, after the helpers that they call, and their table */
 #include "ir_targets.h"
 #include "generated_ir_cases.c.h"
+
+/* Cold completion has published the incoming owner in a real home (or
+ * consumed it). The actual landing may still encode an ACC-input variant;
+ * its materialized counterpart receives the ordinary word, without replaying
+ * the producer or requiring a lookup at ordinary dispatches. */
+#define IR_EFFECT_DISPATCH() \
+    do { \
+        ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr); \
+        opcode = IR_HANDLER(ir_word); \
+        const _PyIRAccumulatorMode *mode = _PyIR_AccumulatorMode(opcode); \
+        if (mode != NULL && mode->input_role != _PyIR_ACC_INPUT_NONE) { \
+            opcode = mode->materialized_input; \
+        } \
+        PRE_DISPATCH_GOTO(); \
+        DISPATCH_GOTO(); \
+    } while (0)
+
+static TARGET(RESULT_EFFECT)
+{
+    int opcode;
+    publish_completion_effect(tstate, frame, _PyIR_PayloadToValue(ir_word));
+    frame = tstate->current_frame;
+    slots = _PyFrame_Slots(frame);
+    next_instr = frame->return_pc;
+    LLTRACE_RESUME_FRAME();
+    IR_EFFECT_DISPATCH();
+}
+
+static TARGET(YIELD_EFFECT)
+{
+    int opcode;
+    publish_completion_effect(tstate, frame, _PyIR_PayloadToValue(ir_word));
+    frame = tstate->current_frame;
+    slots = _PyFrame_Slots(frame);
+    next_instr = frame->return_pc;
+    LLTRACE_RESUME_FRAME();
+    ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+    opcode = IR_HANDLER(ir_word);
+    const _PyIRAccumulatorMode *mode = _PyIR_AccumulatorMode(opcode);
+    if (mode != NULL && mode->input_role != _PyIR_ACC_INPUT_NONE) {
+        opcode = mode->materialized_input;
+    }
+    PRE_DISPATCH_GOTO();
+    ((_PyThreadStateImpl *)tstate)->generator_return_kind = GENERATOR_YIELD;
+    DISPATCH_GOTO();
+}
+
+/* The low-budget entry roots its as-yet-unpublished input before error
+ * construction. The committed entry already owns exactly one Python debit. */
+static TARGET(GEN_ENTRY_EFFECT)
+{
+    _PyValueTemps *const value_temps = NULL;
+    PyValue incoming = _PyIR_PayloadToValue(ir_word);
+    _PyTransitionRoots roots = {
+        .frame = frame, .kind = _Py_TRANSITION_KIND_EXTERNAL,
+        .result = incoming, .result_present = 1,
+    };
+    _PyThreadState_PushTransitionRoots(tstate, &roots);
+    int failed = _Py_EnterRecursivePy(tstate);
+    roots.result = PyValue_NULL;
+    roots.result_present = 0;
+    _PyThreadState_PopTransitionRoots(tstate, &roots);
+    if (failed) {
+        PyValue_XCLOSE(incoming);
+        PROCESS_ERROR_AT(EXIT_NOTRACE, 0, frame->instr_ptr);
+    }
+    Py_MUSTTAIL return _TAIL_CALL_GEN_ENTRY_COMMITTED_EFFECT(TAIL_CALL_ARGS);
+}
+
+static TARGET(GEN_ENTRY_COMMITTED_EFFECT)
+{
+    int opcode;
+    publish_completion_effect(tstate, frame, _PyIR_PayloadToValue(ir_word));
+    frame = tstate->current_frame;
+    slots = _PyFrame_Slots(frame);
+    next_instr = frame->instr_ptr;
+    DTRACE_FUNCTION_ENTRY();
+    LLTRACE_RESUME_FRAME();
+    if ((IR_HANDLER(*next_instr) == RESUME ||
+         IR_HANDLER(*next_instr) == RESUME_ACC_CARRY) && IR_RESUME_CAN_SKIP()) {
+        frame->instr_ptr = next_instr++;
+    }
+    IR_DISPATCH_MATERIALIZED();
+}
+
+static void
+spill_debug_accumulator(_PyInterpreterFrame *frame, PyValue *slots,
+                        _PyInstr *next_instr, _PyIRPayload payload)
+{
+    _PyIRWord word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+    const _PyIRAccumulatorMode *mode = _PyIR_AccumulatorMode(IR_HANDLER(word));
+    assert(mode != NULL && mode->input_role != _PyIR_ACC_INPUT_NONE);
+    const _PyIRFormat *format = _PyIR_FormatOf(IR_HANDLER(word));
+    int home = -1;
+    for (int field = 0; field < 4; field++) {
+        if ((mode->input_role == _PyIR_ACC_INPUT_CARRY &&
+             format->roles[field] == _PyIR_ROLE_CARRY_HOME) ||
+            (mode->input_role != _PyIR_ACC_INPUT_CARRY &&
+             format->roles[field] == _PyIR_ROLE_IN0 + mode->input_role)) {
+            home = (int)((word >> (16 + 12 * field)) & IR_FIELD_MAX);
+            break;
+        }
+    }
+    if (format->flags & _PyIR_WINDOW && mode->input_role != _PyIR_ACC_INPUT_CARRY) {
+        for (int field = 0; field < 4; field++) {
+            if (format->roles[field] == _PyIR_ROLE_BASE) {
+                home = (int)((word >> (16 + 12 * field)) & IR_FIELD_MAX) + mode->input_role;
+                break;
+            }
+        }
+    }
+    assert(home >= 0 && PyValue_IsNull(IR_SLOT(home)));
+    IR_SLOT(home) = _PyIR_PayloadToValue(payload);
+    frame->phase_state &= ~_PyIR_PHASE_ACC_LIVE;
+}
+static TARGET(ACC_DEBUG_EFFECT)
+{
+    int opcode;
+    spill_debug_accumulator(frame, slots, next_instr, ir_word);
+    IR_EFFECT_DISPATCH();
+}
+
+static TARGET(YIELD_ACC_DEBUG_EFFECT)
+{
+    int opcode;
+    spill_debug_accumulator(frame, slots, next_instr, ir_word);
+    ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+    opcode = IR_HANDLER(ir_word);
+    const _PyIRAccumulatorMode *mode = _PyIR_AccumulatorMode(opcode);
+    assert(mode != NULL);
+    opcode = mode->materialized_input;
+    PRE_DISPATCH_GOTO();
+    ((_PyThreadStateImpl *)tstate)->generator_return_kind = GENERATOR_YIELD;
+    DISPATCH_GOTO();
+}
+#undef IR_EFFECT_DISPATCH
 
 /* The only non-tail call into the handlers.  GCC 15.2 miscompiles a call
    to a no_callee_saved_registers function that has a value live across it,
@@ -2592,7 +2821,7 @@ _PyEval_EvalFrameLoop(PyThreadState *tstate, _PyInterpreterFrame *frame, int thr
     entry->frame.owner = FRAME_OWNED_BY_INTERPRETER;
     entry->frame.visited = 0;
     /* What the frame returns or yields lands in entry->stack[0] */
-    entry->frame.return_slot = 1;
+    entry->frame.return_slot = _PyIR_ContinuationVacant(1);
     entry->frame.return_pc = (_PyInstr *)_Py_INTERPRETER_TRAMPOLINE_INSTRUCTIONS;
     entry->frame.pending_kwargs = IR_NO_DST;
     entry->frame.pending_redirect = 0;
@@ -3368,6 +3597,24 @@ clear_error_frame(PyThreadState *tstate, _PyInterpreterFrame *frame)
     ((_PyThreadStateImpl *)tstate)->generator_return_kind = GENERATOR_RETURN;
 }
 
+/* A monitored or reentrant completion uses the ordinary post-operation homes.
+ * Transfer the held result before exposing that view; it is never retaken. */
+static inline void
+materialize_step_result(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                        int destination, _PyTransitionRoots *roots)
+{
+    assert(roots->result_present);
+    assert(destination >= _PyFrame_GetCode(frame)->co_nlocalsplus);
+    assert(destination < _PyFrame_NumSlots(frame));
+    assert(PyValue_IsNull(frame->base[destination]));
+    frame->base[destination] = roots->result;
+    _PyValue_CheckHome(frame->base[destination]);
+    roots->result = PyValue_NULL;
+    roots->result_present = 0;
+    _PyThreadState_PopTransitionRoots(tstate, roots);
+    frame->phase_state = 0;
+}
+
 static inline Py_ALWAYS_INLINE _PyIRStepResult
 complete_step_impl(PyThreadState *tstate, _PyInterpreterFrame *frame,
                    _PyInstr *site, int base, int destination,
@@ -3383,22 +3630,52 @@ complete_step_impl(PyThreadState *tstate, _PyInterpreterFrame *frame,
     PyValue *window = frame->base + base;
     PyValue receiver = window[0];
     PyCodeObject *code = _PyFrame_GetCode(frame);
+    _PyIRContinuation continuation = _PyIR_ContinuationDiscard();
+    bool carried = false;
+    _PyTransitionRoots roots;
+    if (kind != _PY_IR_FOR_ITER) {
+        continuation = _PyFrame_PrimaryContinuation(frame, site);
+        carried = _PyIR_ContinuationKind(continuation) == _PyIR_CONT_ACC;
+        if (carried) {
+            assert(_PyIR_ContinuationIndex(continuation) == destination);
+            roots = (_PyTransitionRoots){
+                .frame = frame, .kind = _Py_TRANSITION_KIND_EXTERNAL,
+                .result = value, .result_present = 1,
+            };
+            _PyThreadState_PushTransitionRoots(tstate, &roots);
+            value = PyValue_NULL;
+            frame->phase_state = 0;
+        }
+    }
     frame->instr_ptr = site;
     if (code->_co_monitoring != NULL &&
         kind != _PY_IR_SEND_THROW && PyValue_IsObject(receiver)) {
         PyObject *object = PyValue_AsKnownObjectBorrow(receiver);
         if (PyGen_CheckExact(object) || PyCoro_CheckExact(object)) {
             _PyIRStepResult observed = _PyIR_ObserveStep(
-                tstate, frame, site, exit, PyValue_Borrow(value), kind, 0);
+                tstate, frame, site, exit,
+                PyValue_Borrow(carried ? roots.result : value), kind, 0);
             if (observed.status < 0) {
                 PyObject *error = PyErr_GetRaisedException();
                 assert(error != NULL);
+                if (carried) {
+                    value = roots.result;
+                    roots.result = PyValue_NULL;
+                    roots.result_present = 0;
+                    _PyThreadState_PopTransitionRoots(tstate, &roots);
+                }
                 PyValue_XCLOSE(value);
                 PyErr_SetRaisedException(error);
                 observed.next = frame->instr_ptr + 1;
                 return observed;
             }
             if (observed.status == _PY_IR_STEP_REDIRECT) {
+                if (carried) {
+                    value = roots.result;
+                    roots.result = PyValue_NULL;
+                    roots.result_present = 0;
+                    _PyThreadState_PopTransitionRoots(tstate, &roots);
+                }
                 PyValue_XCLOSE(value);
                 observed.next = frame->instr_ptr;
                 return observed;
@@ -3423,7 +3700,7 @@ complete_step_impl(PyThreadState *tstate, _PyInterpreterFrame *frame,
         window[3] = PyValue_NULL;
     }
     PyValue displaced = PyValue_NULL;
-    if (kind != _PY_IR_FOR_ITER && destination != IR_NO_DST) {
+    if (!carried && kind != _PY_IR_FOR_ITER && destination != IR_NO_DST) {
         assert(destination < _PyFrame_NumSlots(frame));
         displaced = frame->base[destination];
         assert(destination < _PyFrame_GetCode(frame)->co_nlocalsplus ||
@@ -3433,8 +3710,16 @@ complete_step_impl(PyThreadState *tstate, _PyInterpreterFrame *frame,
         value = PyValue_NULL;
     }
     frame->return_pc = exit;
-    _PyIRStepResult observed = {exit, _PY_IR_STEP_EXIT};
+    if (carried) {
+        frame->return_slot = continuation;
+        assert(PyValue_IsNull(frame->base[destination]));
+    }
+    _PyIRStepResult observed = {.next = exit, .status = _PY_IR_STEP_EXIT};
     if (code->_co_monitoring != NULL) {
+        if (carried) {
+            materialize_step_result(tstate, frame, destination, &roots);
+            carried = false;
+        }
         observed = _PyIR_ObserveStep(
             tstate, frame, site, exit, PyValue_Borrow(PyValue_None), kind, 1);
     }
@@ -3445,16 +3730,39 @@ complete_step_impl(PyThreadState *tstate, _PyInterpreterFrame *frame,
     }
     PyObject *error = observed.status < 0 ? PyErr_GetRaisedException() : NULL;
     assert(observed.status >= 0 || error != NULL);
-    PyValue_XCLOSE(exception);
-    PyValue_XCLOSE(sent);
-    PyValue_XCLOSE(cursor);
-    PyValue_XCLOSE(receiver);
-    PyValue_XCLOSE(displaced);
-    PyValue_XCLOSE(value);
+    /* Test each owner at its actual retirement turn. In particular, aliases
+     * may lose their other count as earlier inputs close. A failed Try keeps
+     * the owner, allowing materialization before its consuming close. */
+#define CLOSE_STEP_INPUT(input) do { \
+        if (carried && !_PyValue_TryXCloseNoReentry(input)) { \
+            materialize_step_result(tstate, frame, destination, &roots); \
+            carried = false; \
+            PyValue_XCLOSE(input); \
+        } \
+        else if (!carried) { \
+            PyValue_XCLOSE(input); \
+        } \
+    } while (0)
+    CLOSE_STEP_INPUT(exception);
+    CLOSE_STEP_INPUT(sent);
+    CLOSE_STEP_INPUT(cursor);
+    CLOSE_STEP_INPUT(receiver);
+    CLOSE_STEP_INPUT(displaced);
+    CLOSE_STEP_INPUT(value);
+#undef CLOSE_STEP_INPUT
     if (observed.status < 0) {
         PyErr_SetRaisedException(error);
         observed.next = frame->instr_ptr + 1;
         return observed;
+    }
+    if (carried) {
+        PyValue result = roots.result;
+        roots.result = PyValue_NULL;
+        roots.result_present = 0;
+        _PyThreadState_PopTransitionRoots(tstate, &roots);
+        return (_PyIRStepResult){
+            .result = result, .status = _PY_IR_STEP_ACC_RESULT,
+        };
     }
     observed.next = frame->instr_ptr;
     return observed;
@@ -3494,7 +3802,9 @@ _PyEval_CompleteGeneratorReturn(PyThreadState *tstate,
 {
     if (frame->owner == FRAME_OWNED_BY_INTERPRETER) {
         _PyFrame_SetReturnValue(frame, value);
-        return (_PyIRStepResult){frame->return_pc, _PY_IR_STEP_EXIT};
+        return (_PyIRStepResult){
+            .next = frame->return_pc, .status = _PY_IR_STEP_EXIT,
+        };
     }
     _PyInstr *site = frame->instr_ptr;
     PyCodeObject *code = _PyFrame_GetCode(frame);
@@ -3860,7 +4170,7 @@ create_init_frame_slow(PyThreadState *tstate, _PyInterpreterFrame *caller,
         clear_init_shim(tstate, &shim_roots);
         return NULL;
     }
-    caller->return_slot = (uint16_t)destination;
+    caller->return_slot = _PyFrame_PrimaryContinuation(caller, caller->instr_ptr);
     caller->return_pc = next;
     tstate->py_recursion_remaining--;
     unstage_binding_frame(tstate, &child_roots);
@@ -3901,7 +4211,7 @@ _PyEval_CreateInitFrame(PyThreadState *tstate, _PyInterpreterFrame *caller,
     window[0] = PyValue_NULL;
     _PyInterpreterFrame *child = _PyFrame_PushUnchecked(tstate, function, shim);
     call_transfer_exact_args(child->base, window, nargs, CALL_SELF_SUPPLIED);
-    caller->return_slot = (uint16_t)destination;
+    caller->return_slot = _PyFrame_PrimaryContinuation(caller, caller->instr_ptr);
     caller->return_pc = next;
     tstate->py_recursion_remaining--;
     return child;
@@ -3980,7 +4290,7 @@ call_transaction_overlap_python(_PyCallTransaction *call,
     if (flags & CO_VARKEYWORDS) {
         child->base[extra] = PyValue_FromObjectSteal(kwdict);
     }
-    call->frame->return_slot = (uint16_t)call->destination;
+    call->frame->return_slot = _PyFrame_PrimaryContinuation(call->frame, call->frame->instr_ptr);
     call->frame->return_pc = call->frame->instr_ptr + 1;
     call->tstate->current_frame = child;
     *out = child;
@@ -4087,7 +4397,7 @@ call_transaction_push_python_fallback(_PyCallTransaction *call,
     PyValue *retired = storage + call->count;
     call_transaction_detach(call, retired);
     retired_count = call->count;
-    call->frame->return_slot = (uint16_t)call->destination;
+    call->frame->return_slot = _PyFrame_PrimaryContinuation(call->frame, call->frame->instr_ptr);
     call->frame->return_pc = call->frame->instr_ptr + 1;
     assert(child->previous == call->frame);
     call->tstate->current_frame = child;
@@ -4156,21 +4466,20 @@ call_transaction_push_python(_PyCallTransaction *call,
     return call_transaction_push_python_fallback(call, out);
 }
 
-static int
-call_transaction_invoke(_PyCallTransaction *call, _PyInterpreterFrame **child)
+static _PyCallResult
+call_transaction_invoke(_PyCallTransaction *call)
 {
-    *child = NULL;
     if (!(call->state & CALL_PREPARED)) {
         int prepared = call->kind == CALL_TRANSACTION_EX
             ? call_record_prepare_tuple(call)
             : call_record_expand_method(call);
         if (prepared < 0) {
-            return -1;
+            return (_PyCallResult){.status = -1, .child = NULL};
         }
     }
     if (call->instrumented && !call->monitored &&
         call_record_monitor(call) < 0) {
-        return -1;
+        return (_PyCallResult){.status = -1, .child = NULL};
     }
     PyValueBorrow callable = PyValue_Borrow(
         _PyFrame_Slots(call->frame)[call->base]);
@@ -4180,9 +4489,11 @@ call_transaction_invoke(_PyCallTransaction *call, _PyInterpreterFrame **child)
             !IS_PEP523_HOOKED(call->tstate) &&
             ((PyFunctionObject *)object)->vectorcall == _PyFunction_Vectorcall &&
             !(call->kind == CALL_TRANSACTION_EX && call->instrumented)) {
-            int status = call_transaction_push_python(call, child);
+            _PyInterpreterFrame *child = NULL;
+            int status = call_transaction_push_python(call, &child);
             if (status <= 0) {
-                return status;
+                return (_PyCallResult){.status = status,
+                                       .child = status < 0 ? NULL : child};
             }
         }
     }
@@ -4201,7 +4512,8 @@ call_transaction_init(PyThreadState *tstate, _PyInterpreterFrame *frame,
         .instrumented = (flags & CALL_INSTRUMENTED) != 0,
         .monitored = (flags & CALL_MONITORED) != 0,
         .periodic = (flags & CALL_PERIODIC) != 0,
-        .state = flags & (CALL_PREPARED | CALL_SELF_PRESENT | CALL_KWARGS_PRESENT),
+        .state = flags & (CALL_PREPARED | CALL_SELF_PRESENT | CALL_KWARGS_PRESENT |
+                          CALL_ACC_RESULT),
     };
 }
 
@@ -4211,7 +4523,8 @@ call_transaction_init(PyThreadState *tstate, _PyInterpreterFrame *frame,
  * what it did, CALL_INSTRUMENTED and CALL_PERIODIC for what it is).  The
  * transaction record, whose helpers take its address, lives only in this
  * function's frame (register-ir-v2-a3.md 3.5, R-c).  Returns {-1, NULL} on
- * error, {0, child} for a pushed frame, {0, NULL} for a finished call. */
+ * error, {0, child} for a pushed frame, {0, NULL} for a finished call, or
+ * {2, result} for one canonical owner consumed by the actual continuation. */
 static inline _PyCallResult
 call_transaction_run(PyThreadState *tstate, _PyInterpreterFrame *frame,
                      int base, int count, int destination, int argument_count,
@@ -4219,9 +4532,12 @@ call_transaction_run(PyThreadState *tstate, _PyInterpreterFrame *frame,
 {
     _PyCallTransaction call = call_transaction_init(
         tstate, frame, base, count, destination, argument_count, kind, flags);
-    _PyInterpreterFrame *child;
-    int status = call_transaction_invoke(&call, &child);
-    return (_PyCallResult){status < 0 ? -1 : 0, status < 0 ? NULL : child};
+    if (call.state & CALL_ACC_RESULT) {
+        frame->return_slot = _PyFrame_PrimaryContinuation(frame, call.current);
+        frame->return_pc = call.current + 1;
+        assert(_PyIR_ContinuationKind(frame->return_slot) == _PyIR_CONT_ACC);
+    }
+    return call_transaction_invoke(&call);
 }
 
 /* One out-of-line run per call kind.  The handler's instr_ptr is its
@@ -4246,7 +4562,7 @@ call_bind_known_python(PyThreadState *tstate, _PyInterpreterFrame *frame,
                        int roles)
 {
 #ifdef Py_GIL_DISABLED
-    return (_PyCallResult){1, NULL};
+    return (_PyCallResult){.status = 1, .child = NULL};
 #else
     if (kind == CALL_TRANSACTION_KEYWORDS &&
         (binding->binding_flags & _Py_CALL_BIND_KEYWORDS) &&
@@ -4271,11 +4587,11 @@ call_bind_known_python(PyThreadState *tstate, _PyInterpreterFrame *frame,
             code->_co_exec == NULL ||
             !_PyThreadState_HasStackSpace(tstate, code->co_framesize))
         {
-            return (_PyCallResult){1, NULL};
+            return (_PyCallResult){.status = 1, .child = NULL};
         }
         PyObject *names = PyValue_AsKnownObjectBorrow(names_value);
         if (PyTuple_GET_SIZE(names) != kwcount) {
-            return (_PyCallResult){1, NULL};
+            return (_PyCallResult){.status = 1, .child = NULL};
         }
         int total = code->co_argcount + code->co_kwonlyargcount;
         for (int i = 0; i < kwcount; i++) {
@@ -4287,11 +4603,11 @@ call_bind_known_python(PyThreadState *tstate, _PyInterpreterFrame *frame,
                 PyValue_AsKnownObjectBorrow(name) !=
                     _PyTuple_GET_OBJECT(code->co_localsplusnames, slot))
             {
-                return (_PyCallResult){1, NULL};
+                return (_PyCallResult){.status = 1, .child = NULL};
             }
             for (int j = 0; j < i; j++) {
                 if (binding->binding.keyword_dest[j] == slot) {
-                    return (_PyCallResult){1, NULL};
+                    return (_PyCallResult){.status = 1, .child = NULL};
                 }
             }
         }
@@ -4302,7 +4618,7 @@ call_bind_known_python(PyThreadState *tstate, _PyInterpreterFrame *frame,
         Py_ssize_t ndefaults = defaults == NULL ? 0 : PyTuple_GET_SIZE(defaults);
         Py_ssize_t first_default = code->co_argcount - ndefaults;
         if (ndefaults > UINT16_MAX || first_default - positional > kwcount) {
-            return (_PyCallResult){1, NULL};
+            return (_PyCallResult){.status = 1, .child = NULL};
         }
         for (int slot = positional; slot < first_default; slot++) {
             int i;
@@ -4312,7 +4628,7 @@ call_bind_known_python(PyThreadState *tstate, _PyInterpreterFrame *frame,
                 }
             }
             if (i == kwcount) {
-                return (_PyCallResult){1, NULL};
+                return (_PyCallResult){.status = 1, .child = NULL};
             }
         }
 
@@ -4340,13 +4656,13 @@ call_bind_known_python(PyThreadState *tstate, _PyInterpreterFrame *frame,
                     _PyTuple_ITEMS(defaults)[i - first_default]);
             }
         }
-        frame->return_slot = (uint16_t)destination;
+        frame->return_slot = _PyFrame_PrimaryContinuation(frame, frame->instr_ptr);
         frame->return_pc = frame->instr_ptr + 1;
         tstate->current_frame = child;
         CALL_STAT_INC(keyword_plan_hits);
         /* Exact strings in an exact tuple cannot invoke Python finalizers. */
         PyValue_CLOSE(names_owner);
-        return (_PyCallResult){0, child};
+        return (_PyCallResult){.status = 0, .child = child};
     }
     if (kind == CALL_TRANSACTION_VECTOR &&
         (binding->binding_flags & _Py_CALL_BIND_DIRECT) &&
@@ -4370,7 +4686,7 @@ call_bind_known_python(PyThreadState *tstate, _PyInterpreterFrame *frame,
                 if (ndefaults > UINT16_MAX || supplied < first_default ||
                     binding->binding.positional.default_start != supplied - first_default)
                 {
-                    return (_PyCallResult){1, NULL};
+                    return (_PyCallResult){.status = 1, .child = NULL};
                 }
             }
             PyObject *kwargs = NULL;
@@ -4381,7 +4697,7 @@ call_bind_known_python(PyThreadState *tstate, _PyInterpreterFrame *frame,
                  * Python before the complete child is published. */
                 kwargs = PyDict_New();
                 if (kwargs == NULL) {
-                    return (_PyCallResult){-1, NULL};
+                    return (_PyCallResult){.status = -1, .child = NULL};
                 }
             }
             PyValue function = homes[0];
@@ -4407,13 +4723,13 @@ call_bind_known_python(PyThreadState *tstate, _PyInterpreterFrame *frame,
                     child->base[binding->binding.positional.kwargs_slot] = PyValue_FromObjectSteal(kwargs);
                 }
             }
-            frame->return_slot = (uint16_t)destination;
+            frame->return_slot = _PyFrame_PrimaryContinuation(frame, frame->instr_ptr);
             frame->return_pc = frame->instr_ptr + 1;
             tstate->current_frame = child;
-            return (_PyCallResult){0, child};
+            return (_PyCallResult){.status = 0, .child = child};
         }
     }
-    return (_PyCallResult){1, NULL};
+    return (_PyCallResult){.status = 1, .child = NULL};
 #endif
 }
 

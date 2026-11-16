@@ -73,6 +73,134 @@ extern "C" {
  * it tells the handler to release the result (_PyIR_DISCARDS), where a
  * CALL; POP_TOP pair took two words. */
 #define IR_NO_DST       IR_FIELD_MAX
+
+/* The native target determines whether the fifth argument carries a word or
+ * one canonical owner. No tag is encoded in the payload or packed word. */
+typedef uint64_t _PyIRPayload;
+
+static inline _PyIRPayload
+_PyIR_PayloadFromWord(_PyIRWord word)
+{
+    return word;
+}
+
+static inline _PyIRWord
+_PyIR_PayloadToWord(_PyIRPayload payload)
+{
+    return payload;
+}
+
+static inline _PyIRPayload
+_PyIR_PayloadFromValue(PyValue value)
+{
+    return value.bits;
+}
+
+static inline PyValue
+_PyIR_PayloadToValue(_PyIRPayload payload)
+{
+    return (PyValue){.bits = (uintptr_t)payload};
+}
+
+/* Continuations replace raw recipient indices. The home of an ACC owner is
+ * reserved and NULL until cold materialization; it is not a second owner. */
+typedef uint16_t _PyIRContinuation;
+enum {
+    _PyIR_CONT_VACANT_HOME,
+    _PyIR_CONT_LOCAL_REPLACE,
+    _PyIR_CONT_DISCARD,
+    _PyIR_CONT_ACC,
+};
+#define _PyIR_CONT_KIND_SHIFT 12
+#define _PyIR_CONT_INVALID UINT16_MAX
+
+static inline unsigned int
+_PyIR_ContinuationKind(_PyIRContinuation continuation)
+{
+    return continuation >> _PyIR_CONT_KIND_SHIFT;
+}
+
+static inline unsigned int
+_PyIR_ContinuationIndex(_PyIRContinuation continuation)
+{
+    return continuation & IR_FIELD_MAX;
+}
+
+static inline int
+_PyIR_ContinuationValid(_PyIRContinuation continuation)
+{
+    unsigned int kind = _PyIR_ContinuationKind(continuation);
+    unsigned int index = _PyIR_ContinuationIndex(continuation);
+    return kind <= _PyIR_CONT_ACC && index < IR_MAX_SLOTS &&
+        (kind != _PyIR_CONT_DISCARD || index == 0);
+}
+
+static inline _PyIRContinuation
+_PyIR_ContinuationVacant(unsigned int index)
+{
+    assert(index < IR_MAX_SLOTS);
+    return (_PyIRContinuation)index;
+}
+
+static inline _PyIRContinuation
+_PyIR_ContinuationLocal(unsigned int index)
+{
+    assert(index < IR_MAX_SLOTS);
+    return (_PyIRContinuation)((_PyIR_CONT_LOCAL_REPLACE <<
+                               _PyIR_CONT_KIND_SHIFT) | index);
+}
+
+static inline _PyIRContinuation
+_PyIR_ContinuationDiscard(void)
+{
+    return _PyIR_CONT_DISCARD << _PyIR_CONT_KIND_SHIFT;
+}
+
+static inline _PyIRContinuation
+_PyIR_ContinuationAccumulator(unsigned int index)
+{
+    assert(index < IR_MAX_SLOTS);
+    return (_PyIRContinuation)((_PyIR_CONT_ACC << _PyIR_CONT_KIND_SHIFT) | index);
+}
+
+/* Cold compiler/validation queries over a finite generated native-mode set.
+ * Output bits name distinct source edges, even where homes or IDs coincide. */
+#define _PyIR_ACC_INPUT_NONE UINT8_MAX
+#define _PyIR_ACC_INPUT_CARRY (UINT8_MAX - 1)
+#define _PyIR_ACC_HANDLER_INVALID UINT16_MAX
+enum {
+    _PyIR_ACC_RESULT = 1,
+    _PyIR_ACC_SEND_YIELDED = 2,
+    _PyIR_ACC_SEND_COMPLETED = 4,
+    _PyIR_ACC_YIELD_RESUME_INPUT = 8,
+    _PyIR_ACC_PRESERVE = 16,
+};
+typedef struct {
+    uint16_t ordinary;
+    uint16_t materialized_input;
+    uint8_t input_role;
+    uint8_t output_edges;
+    uint8_t primary_edge;
+    uint8_t reserved;
+} _PyIRAccumulatorMode;
+
+/* Sparse cold monitor nomination; no entry is read by ordinary dispatch. */
+typedef struct {
+    uint16_t site_handler, monitor_opcode, handler;
+} _PyIRAccumulatorMonitor;
+PyAPI_DATA(const _PyIRAccumulatorMonitor) _PyIR_AccumulatorMonitors[];
+PyAPI_DATA(const uint16_t) _PyIR_AccumulatorMonitorCount;
+PyAPI_FUNC(uint16_t) _PyIR_AccumulatorMonitorHandler(uint16_t site_handler,
+                                                  uint8_t monitor_opcode);
+static_assert(sizeof(_PyIRAccumulatorMode) == 8,
+              "accumulator mode rows have a fixed scalar encoding");
+
+PyAPI_FUNC(uint16_t) _PyIR_AccumulatorHandler(uint16_t ordinary_handler,
+                                            uint8_t input_role,
+                                            uint8_t output_edges);
+PyAPI_FUNC(const _PyIRAccumulatorMode *) _PyIR_AccumulatorMode(uint16_t handler);
+PyAPI_FUNC(uint8_t) _PyIR_PrimaryContinuationEdge(uint16_t handler);
+
 /* A target in a 12-bit field is a signed distance in words from the next
  * word, -2048 to 2047.  FOR_ITER and SEND reach at most IR_MAX_FORWARD, the
  * non-negative half (2^11 - 1), and the assembler relaxes a loop whose exit
@@ -124,7 +252,15 @@ enum {
                             // an output (LOAD_FAST_AND_CLEAR)
     _PyIR_ROLE_CELL,        // reads the cell or free variable in the slot
     _PyIR_ROLE_IN0,
+    /* A carrier's reserved spill operand is not an owning ordinary read. */
+    _PyIR_ROLE_CARRY_HOME = _PyIR_ROLE_IN0 + 4,
 };
+
+static inline int
+_PyIR_RoleIsInput(int role)
+{
+    return role >= _PyIR_ROLE_IN0 && role < _PyIR_ROLE_IN0 + 4;
+}
 
 static inline int
 _PyIR_RoleIsImm(int role)
@@ -322,6 +458,16 @@ enum {
     _PyIR_OWNER_STORAGE_RESULT,
     _PyIR_OWNER_STORAGE_GUARD,
     _PyIR_OWNER_STORAGE_NORMAL,
+    /* Same graph and value identities, with ACC as a distinct location.
+     * SAVE captures its value; VACATE detaches it; PUBLISH transfers the
+     * native value in extent; SPILL transfers ACC into the home in src. */
+    _PyIR_OWNER_STORAGE_ACC_SAVE,
+    _PyIR_OWNER_STORAGE_ACC_VACATE,
+    _PyIR_OWNER_STORAGE_ACC_PUBLISH,
+    _PyIR_OWNER_STORAGE_ACC_SPILL,
+    /* Terminal source cut: ACC is vacant before the existing rooted helper.
+     * It grants no parent home or successful normal snapshot authority. */
+    _PyIR_OWNER_STORAGE_HANDOFF,
 };
 
 #define _PyIR_COMPLETION_HAS_RESULT 1u
@@ -332,7 +478,13 @@ enum {
 #define _PyIR_NORMAL_NULL_TAKEN 8u
 #define _PyIR_ERROR_CANONICAL_OR_NULL 1u
 #define _PyIR_STORAGE_READ_NULLABLE 1u
+/* ACC actions name an encoded field plus an audited constant home offset.
+ * This keeps SEND's yielded B+2 home distinct from its completed A home. */
+#define _PyIR_STORAGE_ACC_OFFSET_SHIFT 4
+#define _PyIR_STORAGE_ACC_OFFSET_MASK (0xfu << _PyIR_STORAGE_ACC_OFFSET_SHIFT)
 #define _PyIR_STORAGE_TAKES_HOME 1u
+/* Paired with a generated physical NULL store, only for scratch homes. */
+#define _PyIR_STORAGE_VACATE_NULL 2u
 #define _PyIR_STORAGE_PUBLISH_TEMPORARY 1u
 #define _PyIR_STORAGE_PUBLISH_SAME_VALUE 2u
 #define _PyIR_STORAGE_PUBLISH_CANONICAL 4u
@@ -569,12 +721,19 @@ enum {
 #define _PyIR_PHASE_CREATED (1u << 12)
 #define _PyIR_PHASE_YIELD_DELEGATED (1u << 13)
 #define _PyIR_PHASE_ERROR_SCOPE (1u << 14)
+#define _PyIR_PHASE_ACC_LIVE (1u << 15)
 
 typedef struct _PyCodeExec {
     _PyIRWord *words;
     char *entries;          // feedback entry 0, or NULL if no instruction
                             // has an entry
     const _PyIRCodePlan *semantic_plan;
+    /* CALL/implicit result, SEND completion, or YIELD resume input by site.
+     * SEND's yielded edge is a distinct source-declared continuation. */
+    const _PyIRContinuation *primary_continuations;
+#if SIZEOF_VOID_P == 4
+    uint32_t _word_alignment;
+#endif
     uint32_t nwords;
     uint32_t nlocalsplus;   // of the code, which IR_IS_LOCAL() reads
     _PyFbBlock *feedback;   // the header before entries, or NULL
@@ -768,6 +927,18 @@ PyAPI_FUNC(int) _PyIR_RealHandler(struct _PyInterpreterFrame *frame,
  * otherwise opcode. */
 PyAPI_FUNC(int) _PyIR_OriginalHandler(struct _PyInterpreterFrame *frame,
                                       const _PyIRWord *instr, int opcode);
+
+/* Only private WORD monitor bodies use this after materializing input.
+ * The immutable site's output placement survives the observation. */
+static inline int
+_PyIR_OriginalMaterializedHandler(struct _PyInterpreterFrame *frame,
+                                  const _PyIRWord *instr, int opcode)
+{
+    int handler = _PyIR_OriginalHandler(frame, instr, opcode);
+    const _PyIRAccumulatorMode *mode = _PyIR_AccumulatorMode(handler);
+    return mode == NULL ? handler : mode->materialized_input;
+}
+
 
 /* The handler that runs opcode, an instrumented opcode or the base opcode
  * of the word at index i of co, on that word. */

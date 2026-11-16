@@ -77,6 +77,8 @@ def native_helper(inputs, result, may_fail=False, callback=False, *,
 # old-PC shape after an accepted redirect. Generated operand writes remain a
 # separate emitter obligation. A returned failure is not a goto.
 HELPERS = {
+    "load_common_constant_owned": native_helper((Kind.TSTATE, Kind.SCALAR), Kind.VALUE,
+        result_owned=True, result_canonical=True, result_nonnull=True),
     "coro_awaitable_can_transfer": native_helper((Kind.VALUE,), Kind.SCALAR),
     # The returned native count is known, but this contract grants no arena
     # effect or callback-shape authority for arbitrary __await__ execution.

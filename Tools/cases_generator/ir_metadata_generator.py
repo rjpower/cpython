@@ -25,6 +25,8 @@ from generators_common import DEFAULT_INPUT, ROOT, write_header
 from cwriter import CWriter
 from ir_generator import (
     BINARY_OP_FAMILY,
+    ACCUMULATOR_VARIANTS,
+    accumulator_input_role,
     EXECUTION_VARIANTS,
     canonical_handler,
     call_role_variant,
@@ -32,6 +34,7 @@ from ir_generator import (
     FUSED_SHADOWS,
     first_ir_only_handler,
     Extent,
+    external_io,
     HandlerContract,
     IRFormat,
     OwnershipEvent,
@@ -42,6 +45,7 @@ from ir_generator import (
     handler_ids,
     handler_instructions,
     monitoring_events,
+    primary_continuation_edge,
     STACK_ONLY,
     num_handlers,
     uses_feedback,
@@ -54,6 +58,8 @@ DEFAULT_OUTPUT = ROOT / "Include/internal/pycore_ir_metadata.h"
 def shadow_of(name: str, analysis: Analysis) -> str:
     """The instruction that the handler stands for: itself, for the handler
     of a BINARY_OP operation BINARY_OP."""
+    if name in ACCUMULATOR_VARIANTS:
+        return shadow_of(ACCUMULATOR_VARIANTS[name].base, analysis)
     if name == "RETURN_VALUE_EMPTY":
         return "RETURN_VALUE"
     if name == "INSTRUMENTED_RETURN_VALUE_EMPTY":
@@ -84,6 +90,9 @@ def handler_facts(analysis: Analysis, formats: dict[str, IRFormat]
     for name in ids:
         inst = insts.get(name) or analysis.instructions.get(name)
         base = inst.family.name if inst is not None and inst.family else name
+        if name in ACCUMULATOR_VARIANTS:
+            base = (inst.family.name if inst is not None and inst.family
+                    else ACCUMULATOR_VARIANTS[name].base)
         if name.startswith("INSTRUMENTED_") and base == name:
             original = name[len("INSTRUMENTED_"):]
             if original in ids:
@@ -103,7 +112,8 @@ def handler_facts(analysis: Analysis, formats: dict[str, IRFormat]
             parts.append("_PyIR_H_INSTRUMENTED")
         if name in binary:
             parts.append("_PyIR_H_BINARY_OP")
-        if name in analysis.ir_only or name in EXECUTION_VARIANTS or call_role is not None:
+        if (name in analysis.ir_only or name in EXECUTION_VARIANTS
+                or name in ACCUMULATOR_VARIANTS or call_role is not None):
             parts.append("_PyIR_H_IR_ONLY")
         if name.endswith("_NOFB"):
             parts.append("_PyIR_H_NOFB")
@@ -187,6 +197,33 @@ def format_initializer(fmt: IRFormat, shadow: str,
     )
 
 
+def accumulator_mode_rows(analysis: Analysis, formats: dict[str, IRFormat]):
+    """One source of reverse rows for emission and bounded host checks."""
+    ids = handler_ids(analysis)
+    insts = handler_instructions(analysis)
+    family_edges = {}
+    for name, inst in insts.items():
+        edge = primary_continuation_edge(inst)
+        if edge:
+            group = formats[name].group
+            previous = family_edges.setdefault(group, edge)
+            if previous != edge:
+                raise ValueError("family has conflicting primary continuation edges")
+    rows = {}
+    for name, inst in insts.items():
+        handler = ids[name]
+        edge = family_edges.get(formats[name].group, 0)
+        variant = ACCUMULATOR_VARIANTS.get(name)
+        if variant is None:
+            row = handler, handler, 255, 0, edge
+        else:
+            row = (ids[variant.base], ids.get(name + "_HOME", handler),
+                   accumulator_input_role(variant, inst),
+                   variant.edges or (1 if variant.placement.output is not None else 0), edge)
+        rows[name] = row
+    return rows
+
+
 def generate_ir_metadata(
     filenames: list[str], analysis: Analysis, outfile: TextIO
 ) -> None:
@@ -207,10 +244,12 @@ def generate_ir_metadata(
             for checkpoint in snapshots:
                 if actions[:len(checkpoint.actions)] != checkpoint.actions:
                     raise ValueError("error checkpoints have different storage graphs")
-                suffix.append(OwnershipEvent("_PyIR_OWNER_ERROR_CHECKPOINT" if checkpoint.id else
+                suffix.append(OwnershipEvent(
+                    "_PyIR_OWNER_ERROR_CHECKPOINT" if checkpoint.id else
+                    "_PyIR_OWNER_STORAGE_HANDOFF" if checkpoint.flags & 1 else
                     "_PyIR_OWNER_STORAGE_NORMAL",
-                    flags=checkpoint.flags, dst=checkpoint.node,
-                    src=checkpoint.id))
+                    flags=0 if not checkpoint.id else checkpoint.flags,
+                    dst=checkpoint.node, src=checkpoint.id))
             program = normal
             if suffix:
                 program += (OwnershipEvent("_PyIR_OWNER_ERROR_PROGRAM",
@@ -269,6 +308,28 @@ def generate_ir_metadata(
             for name in sorted(fact_ids, key=fact_ids.get):
                 out.emit(f"[{fact_ids[name]}] = {values[name]}, /* {name} */\n")
             out.emit("};\n#endif\n\n")
+        out.emit("PyAPI_DATA(const _PyIRAccumulatorMode) "
+                 "_PyIR_AccumulatorModes[IR_NUM_HANDLERS];\n")
+        out.emit("#ifdef NEED_IR_METADATA\n")
+        out.emit("const _PyIRAccumulatorMode "
+                 "_PyIR_AccumulatorModes[IR_NUM_HANDLERS] = {\n")
+        mode_rows = accumulator_mode_rows(analysis, formats)
+        for name in sorted(insts, key=ids.get):
+            ordinary, materialized, role, outputs, edge = mode_rows[name]
+            out.emit(f"[{ids[name]}] = {{ {ordinary}, {materialized}, "
+                     f"{role}, {outputs}, {edge}, 0 }}, /* {name} */\n")
+        out.emit("};\n#endif\n\n")
+        monitors = [(name, variant) for name, variant in ACCUMULATOR_VARIANTS.items()
+                    if variant.entry == "monitor" and name in ids]
+        out.emit("PyAPI_DATA(const _PyIRAccumulatorMonitor) _PyIR_AccumulatorMonitors[];\n")
+        out.emit("PyAPI_DATA(const uint16_t) _PyIR_AccumulatorMonitorCount;\n")
+        out.emit("#ifdef NEED_IR_METADATA\n")
+        out.emit("const _PyIRAccumulatorMonitor _PyIR_AccumulatorMonitors[] = {\n")
+        for name, variant in monitors:
+            out.emit(f"{{ {ids[variant.source]}, {ids[variant.base]}, {ids[name]} }},\n")
+        out.emit("};\n")
+        out.emit(f"const uint16_t _PyIR_AccumulatorMonitorCount = {len(monitors)};\n")
+        out.emit("#endif\n\n")
         ranges = analysis.numbers.ranges
         if ranges:
             out.emit("/* Numbers reserved by ir_numbers.txt for the steps that "

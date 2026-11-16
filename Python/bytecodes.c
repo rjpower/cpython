@@ -1224,7 +1224,7 @@ dummy_func(
             pushed_frame->base[0] = TAKE(container);
             pushed_frame->base[1] = TAKE(sub);
             INPUTS_DEAD();
-            frame->return_slot = (uint16_t)IR_DST_SLOT;
+            frame->return_slot = IR_PRIMARY_CONTINUATION(frame, IR_DST_SLOT, _PyIR_ACC_RESULT);
             frame->return_pc = next_instr;
             new_frame = PyValue_Wrap(pushed_frame);
         }
@@ -1740,7 +1740,7 @@ dummy_func(
             _PyInterpreterFrame *gen_frame = frame;
             // The value sent in when the generator resumes takes the slot
             // of the value it yields
-            gen_frame->return_slot = (uint16_t)IR_DST_SLOT;
+            gen_frame->return_slot = IR_PRIMARY_CONTINUATION(gen_frame, IR_DST_SLOT, _PyIR_ACC_YIELD_RESUME_INPUT);
             _PyThreadState_UpdateLastProfiledFrame(tstate, gen_frame, gen_frame->previous);
             frame = tstate->current_frame = frame->previous;
             gen_frame->previous = NULL;
@@ -1861,8 +1861,7 @@ dummy_func(
 
         pure inst(LOAD_COMMON_CONSTANT, ( -- value)) {
             // Keep in sync with _common_constants in opcode.py
-            assert(oparg < NUM_COMMON_CONSTANTS);
-            value = PyValue_DUP(tstate->interp->common_consts[oparg]);
+            value = load_common_constant_owned(tstate, oparg);
         }
 
         inst(LOAD_BUILD_CLASS, ( -- bc)) {
@@ -5276,7 +5275,7 @@ dummy_func(
             _PyInterpreterFrame *gen_frame = &gen->gi_iframe;
             IR_CREATED_COPY(frame, gen_frame);
             // The value of the first send takes the slot of res
-            gen_frame->return_slot = (uint16_t)IR_DST_SLOT;
+            gen_frame->return_slot = IR_PRIMARY_CONTINUATION(gen_frame, IR_DST_SLOT, _PyIR_ACC_YIELD_RESUME_INPUT);
             assert(frame->frame_obj == NULL);
             gen->gi_frame_state = FRAME_CREATED;
             gen_frame->owner = FRAME_OWNED_BY_GENERATOR;
@@ -5555,7 +5554,7 @@ dummy_func(
         }
 
         op(_SAVE_RETURN_SLOT, (--)) {
-            frame->return_slot = (uint16_t)IR_DST_SLOT;
+            frame->return_slot = IR_PRIMARY_CONTINUATION(frame, IR_DST_SLOT, _PyIR_ACC_RESULT);
             frame->return_pc = next_instr;
         }
 
@@ -5600,6 +5599,10 @@ dummy_func(
         #endif
             RELOAD_STACK();
             int opcode;
+            if (frame->owner == FRAME_OWNED_BY_GENERATOR &&
+                _PyIR_ContinuationKind(frame->return_slot) == _PyIR_CONT_ACC) {
+                IR_DISPATCH_MATERIALIZED();
+            }
             DISPATCH();
         }
 

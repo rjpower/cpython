@@ -147,6 +147,7 @@ void
 _PyFrame_GetNullControlHomeView(_PyInterpreterFrame *frame, int remaining,
                                _PyIRHomeView *view)
 {
+    assert(!(frame->phase_state & _PyIR_PHASE_ACC_LIVE));
     static const _PyIRPhaseRange all_scratch = {
         .begin = 0, .end = IR_MAX_SLOTS, .flags = _PyIR_PHASE_RANGE_NULLABLE};
     int nl = _PyFrame_GetCode(frame)->co_nlocalsplus;
@@ -165,6 +166,9 @@ _PyIRHomeAuthority
 _PyFrame_GetCopyViewUnderNullControl(_PyInterpreterFrame *frame,
                                     _PyIRHomeView *view)
 {
+    if (frame->phase_state & _PyIR_PHASE_ACC_LIVE) {
+        return _PyIR_HOME_NONE;
+    }
     _PyIRHomeAuthority authority = _PyFrame_GetHomeView(frame, view);
     if (authority == _PyIR_HOME_MUST_READABLE ||
         authority == _PyIR_HOME_NULL_CONTROL_READABLE)
@@ -181,6 +185,7 @@ copy_created_generator_control(_PyInterpreterFrame *src, _PyInterpreterFrame *de
     _PyIRHomeView view;
     _PyIRHomeAuthority authority =
         _PyFrame_GetCopyViewUnderNullControl(src, &view);
+    assert(authority != _PyIR_HOME_NONE);
     src->instr_ptr++;
     _PyFrame_Copy(src, dest, &view, authority);
 }
@@ -217,7 +222,7 @@ void
 _PyFrame_CompleteRedirect(_PyInterpreterFrame *frame)
 {
     assert(frame->pending_redirect);
-    assert(frame->return_slot == IR_NO_DST);
+    assert(_PyIR_ContinuationKind(frame->return_slot) == _PyIR_CONT_DISCARD);
     assert(frame->phase_state == 0);
     /* The child has retired its overlap. Publish the new state before
      * closing remaining scratch owners, whose finalizers can inspect it. */

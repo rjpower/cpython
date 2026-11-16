@@ -1524,7 +1524,7 @@ register_stopped_state(PyFrameObject *self, int current, int what_event,
         self->f_source_event < 0 && self->f_source_event_error < 0 &&
         current >= 0 && current < Py_SIZE(_PyFrame_GetCode(frame)) &&
         frame->instr_ptr == _PyFrame_InstrAt(frame, current) &&
-        IR_HANDLER(FT_ATOMIC_LOAD_UINT64_RELAXED(*frame->instr_ptr)) == INSTRUMENTED_LINE)
+        _PyIR_EventOpcode(IR_HANDLER(FT_ATOMIC_LOAD_UINT64_RELAXED(*frame->instr_ptr))) == INSTRUMENTED_LINE)
     {
         phase.kind = REGISTER_RESUME_PRE_WORD;
     }
@@ -3561,7 +3561,7 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
     if (child != NULL) {
         int opcode = _PyIR_EventOpcode(_PyCode_InstrHandler(code, current));
         if (child->external || _PyIRSemantic_Stored(code->co_exceptiontable).exceptions_size ||
-            self->f_frame->return_slot != IR_NO_DST ||
+            _PyIR_ContinuationKind(self->f_frame->return_slot) != _PyIR_CONT_DISCARD ||
             (opcode != CALL && opcode != CALL_KW))
         {
             PyMem_Free(lines);

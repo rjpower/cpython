@@ -297,6 +297,215 @@ class TestIRCases(unittest.TestCase):
         end = output.find("TARGET(", start + 1)
         return output[start:end if end >= 0 else len(output)]
 
+    def accumulator_handler(self, source, placement):
+        analysis = self.analyze(source)
+        formats = ir_generator.compute_formats(analysis)
+        output = io.StringIO()
+        writer = CWriter(output, 2, False)
+        emitter = ir_generator.IREmitter(writer, analysis, formats)
+        ir_generator.generate_handler(
+            "OP", analysis.instructions["OP"], formats["OP"],
+            emitter, writer, False, placement)
+        return output.getvalue(), emitter
+
+    def test_primary_continuation_source_binding(self):
+        source = """
+        inst(OP, (owner -- res)) {
+            frame->return_slot = IR_PRIMARY_CONTINUATION(
+                frame, IR_DST_SLOT, _PyIR_ACC_RESULT);
+            res = TAKE(owner);
+        }
+        """
+        analysis = self.analyze(source)
+        inst = analysis.instructions["OP"]
+        self.assertEqual(ir_generator.primary_continuation_edge(inst), 1)
+        self.assertFalse(inst.properties.escapes)
+        output, _ = self.accumulator_handler(source, None)
+        self.assertIn("_PyFrame_PrimaryContinuation(frame, this_instr)", output)
+        self.assertNotIn("IR_PRIMARY_CONTINUATION", output)
+        for old, new in (("frame->return_slot", "other->return_slot"),
+                         ("IR_DST_SLOT", "0"),
+                         ("_PyIR_ACC_RESULT", "_PyIR_ACC_SEND_YIELDED")):
+            with self.subTest(new=new):
+                changed = self.analyze(source.replace(old, new))
+                with self.assertRaisesRegex(SyntaxError, "primary continuation"):
+                    ir_generator.primary_continuation_edge(changed.instructions["OP"])
+
+    def test_accumulator_materialization_preserves_output_contract(self):
+        source = Path(__file__).resolve().parents[2] / "Python" / "bytecodes.c"
+        analysis = analyzer.analyze_files([str(source)])
+        formats = ir_generator.compute_formats(analysis)
+        rows = ir_metadata_generator.accumulator_mode_rows(analysis, formats)
+        ids = ir_generator.handler_ids(analysis)
+        names = {number: name for name, number in ids.items()}
+        for name, row in rows.items():
+            with self.subTest(handler=name):
+                materialized = names[row[1]]
+                self.assertEqual(rows[materialized][2], 255)
+                self.assertEqual(rows[materialized][3], row[3])
+                self.assertEqual(formats[materialized].roles, formats[name].roles)
+        # Offset flags are a uint8 field. Reject before packing, not by
+        # truncating the typed spill geometry supplied to the constructor.
+        self.assertEqual(ir_generator.accumulator_offset_flags(0, 4), 4)
+        self.assertEqual(ir_generator.accumulator_offset_flags(2, 4), 36)
+        with self.assertRaises(ValueError):
+            ir_generator.accumulator_offset_flags(16)
+
+    def test_accumulator_cold_chain_and_entry_lowering(self):
+        source = Path(__file__).resolve().parents[2] / "Python" / "bytecodes.c"
+        analysis = analyzer.analyze_files([str(source)])
+        formats = ir_generator.compute_formats(analysis)
+        insts = ir_generator.handler_instructions(analysis)
+
+        def body(name, record=False):
+            output = io.StringIO()
+            writer = CWriter(output, 2, False)
+            emitter = ir_generator.IREmitter(writer, analysis, formats)
+            emitter.handler_format = formats[name]
+            ir_generator.generate_handler(name, insts[name], formats[name],
+                                          emitter, writer, record)
+            self.assertEqual(writer.indents, [0, 4, 8])
+            return output.getvalue(), emitter
+
+        for record in (False, True):
+            output, _ = body("SEND_GEN_ACC_IN2_E6", record)
+            self.assertIn("ir_resume_input = ir_accumulator;", output)
+            self.assertNotIn("ir_resume_input = IR_SLOT", output)
+            self.assertIn("IR_HANDLER(*next_instr) == RESUME_ACC_CARRY", output)
+            self.assertIn("frame->base[ir_entry_index] = ir_resume_input;", output)
+            self.assertIn("ir_entry_kind == _PyIR_CONT_ACC) { IR_DISPATCH_MATERIALIZED(); }", output)
+            self.assertLess(output.index("~_PyIR_PHASE_ACC_LIVE"),
+                            output.index("frame = tstate->current_frame"))
+            output, emitter = body("SEND_ACC_IN2_E6", record)
+            self.assertIn("IR_SLOT(IR_B(ir_word) + 2) = ir_accumulator;", output)
+            self.assertNotIn("INSTRUCTION_STATS", output)
+            self.assertEqual(emitter.handoff_checkpoint.flags, 1)
+            output, _ = body("RESUME_ACC_CARRY", record)
+            self.assertIn("IR_DISPATCH_ACC_PRESERVED", output)
+            output, _ = body("JUMP_BACKWARD_NO_INTERRUPT_ACC_CARRY", record)
+            self.assertIn("IR_DISPATCH_ACC_PRESERVED", output)
+            self.assertIn("_PyFrame_InstrAt(frame, IR_CD(ir_word))", output)
+            output, _ = body("RESUME_ACC_CARRY_HOME", record)
+            self.assertIn("IR_DISPATCH_MATERIALIZED", output)
+            self.assertNotIn("_PyIR_PayloadToValue", output)
+            output, _ = body("CALL_ACC_OUT_INSTRUMENTED_LINE", record)
+            self.assertIn("_PyIR_OriginalMaterializedHandler", output)
+            self.assertNotIn("_TAIL_CALL", output)
+            self.assertNotIn("opcode = CALL_ACC_OUT_INSTRUMENTED_LINE_HOME", output)
+
+    def test_accumulator_carrier_rejects_changed_source_effects(self):
+        path = Path(__file__).resolve().parents[2] / "Python" / "bytecodes.c"
+        original = path.read_text()
+        changes = (
+            ("RESUME_ACC_CARRY", "< RESUME_AFTER_YIELD_FROM", "<= RESUME_AFTER_YIELD_FROM"),
+            ("JUMP_BACKWARD_NO_INTERRUPT_ACC_CARRY",
+             "assert(JUMP_TARGET(oparg) < next_instr);\n            JUMPTO(oparg);",
+             "assert(JUMP_TARGET(oparg) < next_instr);\n            JUMPTO(oparg + 1);"),
+        )
+        for name, old, new in changes:
+            with self.subTest(handler=name):
+                self.assertIn(old, original)
+                changed = original.replace(old, new, 1)
+                Path(self.temp_input_filename).write_text(changed)
+                analysis = analyzer.analyze_files([self.temp_input_filename])
+                formats = ir_generator.compute_formats(analysis)
+                inst = ir_generator.handler_instructions(analysis)[name]
+                writer = CWriter(io.StringIO(), 0, False)
+                emitter = ir_generator.IREmitter(writer, analysis, formats)
+                emitter.handler_format = formats[name]
+                with self.assertRaisesRegex(SyntaxError, "checked preserving source"):
+                    ir_generator.generate_handler(name, inst, formats[name], emitter, writer, False)
+
+    def test_accumulator_static_owner_transport(self):
+        source = """
+        pure inst(OP, (value -- result)) {
+            result = TAKE(value);
+            IR_CANONICAL_OUTPUTS(result);
+        }
+        """
+        output, emitter = self.accumulator_handler(
+            source, ir_generator.AccumulatorPlacement("value", "result"))
+        self.assertLess(output.index("_PyIR_PayloadToValue(ir_word)"),
+                        output.index("ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr)"))
+        self.assertEqual(output.count("INSTRUCTION_STATS(OP);"), 1)
+        self.assertIn("value = ir_accumulator;", output)
+        self.assertIn("result = value;", output)
+        self.assertIn("ir_accumulator = PyValue_NULL;", output)
+        self.assertIn("IR_DISPATCH_ACC(ir_accumulator);", output)
+        self.assertNotIn("IR_SLOT(", output)
+        self.assertNotIn("IR_VIEW(", output)
+        self.assertNotIn("IR_IS_LOCAL(", output)
+        self.assertNotIn("PyValue_DUP(", output)
+        self.assertEqual(output.count("ir_accumulator = result;"), 1)
+        # Physical normal transport does not manufacture a whole error route.
+        self.assertEqual(emitter.error_checkpoint_sites[0].id, 0)
+        self.assertFalse(emitter.error_checkpoint_sites[0].flags)
+        self.assertIn("_PyIR_OWNER_STORAGE_ACC_PUBLISH", {
+            action.kind for action in emitter.error_checkpoint_sites[0].actions})
+
+    def test_accumulator_typed_owned_result(self):
+        source = """
+        pure inst(OP, (-- value)) {
+            value = load_common_constant_owned(tstate, oparg);
+        }
+        """
+        output, _ = self.accumulator_handler(
+            source, ir_generator.AccumulatorPlacement(output="value"))
+        self.assertIn("load_common_constant_owned(tstate, oparg)", output)
+        self.assertIn("ir_accumulator = value;", output)
+        self.assertNotIn("IR_STORE_", output)
+        self.assertNotIn("IR_SLOT(", output)
+        with self.assertRaisesRegex(SyntaxError, "canonical owner"):
+            self.accumulator_handler(source.replace("load_common_constant_owned", "unknown"),
+                                     ir_generator.AccumulatorPlacement(output="value"))
+
+    def test_accumulator_modes_preserve_ordinary_home_access(self):
+        source = """
+        pure inst(OP, (value -- result)) {
+            result = TAKE(value);
+            IR_CANONICAL_OUTPUTS(result);
+        }
+        """
+        ordinary, _ = self.accumulator_handler(source, None)
+        self.assertNotIn("ir_accumulator", ordinary)
+        self.assertIn("IR_VIEW(IR_B(ir_word))", ordinary)
+        self.assertIn("DISPATCH();", ordinary)
+        incoming, _ = self.accumulator_handler(
+            source, ir_generator.AccumulatorPlacement(input="value"))
+        self.assertNotIn("IR_SLOT(IR_B(ir_word))", incoming)
+        self.assertIn("IR_SLOT(IR_A(ir_word))", incoming)
+        self.assertNotIn("IR_DISPATCH_ACC", incoming)
+        outgoing, _ = self.accumulator_handler(
+            source, ir_generator.AccumulatorPlacement(output="result"))
+        self.assertIn("IR_VIEW(IR_B(ir_word))", outgoing)
+        self.assertNotIn("IR_SLOT(IR_A(ir_word))", outgoing)
+        self.assertNotIn("FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr)", outgoing)
+
+    def test_accumulator_rejects_unrooted_effect_or_borrowed_result(self):
+        source = """
+        pure inst(OP, (value -- result)) {
+            result = TAKE(value);
+            IR_CANONICAL_OUTPUTS(result);
+        }
+        """
+        placement = ir_generator.AccumulatorPlacement("value", "result")
+        mutations = (
+            source.replace("result = TAKE(value);", "result = value;"),
+            source.replace("result = TAKE(value);", "spam_call(value); result = TAKE(value);"),
+            source.replace("result = TAKE(value);", "ERROR_IF(oparg); result = TAKE(value);"),
+            source.replace("result = TAKE(value);", "DEOPT_IF(oparg); result = TAKE(value);"),
+            source.replace("(value -- result)", "(value[oparg] -- result)"),
+        )
+        for changed in mutations:
+            with self.subTest(source=changed):
+                with self.assertRaises(SyntaxError):
+                    self.accumulator_handler(changed, placement)
+        for mode in (ir_generator.AccumulatorPlacement(),
+                     ir_generator.AccumulatorPlacement(input="missing"),
+                     ir_generator.AccumulatorPlacement(output="missing")):
+            with self.subTest(mode=mode), self.assertRaises(SyntaxError):
+                self.accumulator_handler(source, mode)
+
     def test_error_ingress_keeps_native_bridge_owners(self):
         output = self.ir_output("""
         inst(OP, (value -- result)) {

@@ -341,12 +341,20 @@ get_awaited_coro_address(
 
     uint16_t phase = GET_MEMBER(uint16_t, iframe,
         unwinder->debug_offsets.interpreter_frame.phase_state);
+    if (phase & _PyIR_PHASE_ACC_LIVE) {
+        PyErr_SetString(PyExc_RuntimeError,
+                        "awaited frame has an unmaterialized carried owner");
+        return -1;
+    }
     if (phase != _PyIR_PHASE_YIELD_DELEGATED &&
         phase != (_PyIR_PHASE_CAPTURED | _PyIR_PHASE_YIELD_DELEGATED))
     {
         return 0;
     }
-    uint16_t return_slot = GET_MEMBER(uint16_t, iframe, unwinder->debug_offsets.interpreter_frame.return_slot);
+    _PyIRContinuation continuation = GET_MEMBER(uint16_t, iframe,
+        unwinder->debug_offsets.interpreter_frame.return_slot);
+    unsigned int return_slot = _PyIR_ContinuationIndex(continuation);
+    unsigned int return_kind = _PyIR_ContinuationKind(continuation);
 
     uintptr_t code_addr = GET_MEMBER(uintptr_t, iframe,
         unwinder->debug_offsets.interpreter_frame.executable);
@@ -366,7 +374,10 @@ get_awaited_coro_address(
     int stack = GET_MEMBER(int, code, unwinder->debug_offsets.code_object.stacksize);
     if (locals < 0 || stack < 0 || locals >= IR_NO_DST ||
         Py_MAX(stack, 1) > IR_NO_DST - locals ||
-        (return_slot != IR_NO_DST && return_slot >= locals + Py_MAX(stack, 1)))
+        !_PyIR_ContinuationValid(continuation) ||
+        (return_kind != _PyIR_CONT_VACANT_HOME && return_kind != _PyIR_CONT_ACC) ||
+        return_slot < (unsigned int)locals ||
+        return_slot >= (unsigned int)(locals + Py_MAX(stack, 1)))
     {
         PyErr_SetString(PyExc_RuntimeError, "Invalid awaited frame return slot");
         return -1;
@@ -428,9 +439,12 @@ get_awaited_coro_address(
     {
         return -1;
     }
-    int handler = IR_HANDLER(word);
+    const _PyIRAccumulatorMode *mode = _PyIR_AccumulatorMode(IR_HANDLER(word));
+    int handler = mode == NULL ? -1 : mode->ordinary;
     int receiver = (int)IR_D(word);
     if ((handler != YIELD_DELEGATED && handler != INSTRUMENTED_YIELD_DELEGATED) ||
+        ((return_kind == _PyIR_CONT_ACC) !=
+         (mode != NULL && (mode->output_edges & _PyIR_ACC_YIELD_RESUME_INPUT) != 0)) ||
         IR_A(word) != return_slot ||
         IR_B(word) < (uint32_t)locals ||
         IR_B(word) >= (uint32_t)(locals + Py_MAX(stack, 1)) ||

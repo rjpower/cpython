@@ -1042,7 +1042,8 @@ class ExceptionMonitoringTest(CheckEvents):
 
         def f():
             try:
-                return ValueErrorRaiser()
+                # Exercise the ordinary init shim, whose result is discarded.
+                ValueErrorRaiser()
             except ValueError:
                 pass
 

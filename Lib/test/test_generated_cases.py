@@ -352,9 +352,27 @@ class TestIRCases(unittest.TestCase):
         self.assertNotIn("IR_IS_LOCAL(", output)
         self.assertNotIn("PyValue_DUP(", output)
         self.assertEqual(output.count("ir_accumulator = result;"), 1)
-        # Result transport does not manufacture a whole error checkpoint.
-        self.assertNotIn(0, emitter.error_checkpoint_sites)
-        self.assertEqual(emitter.ownership_events, [])
+        # Physical normal transport does not manufacture a whole error route.
+        self.assertEqual(emitter.error_checkpoint_sites[0].id, 0)
+        self.assertFalse(emitter.error_checkpoint_sites[0].flags)
+        self.assertIn("_PyIR_OWNER_STORAGE_ACC_PUBLISH", {
+            action.kind for action in emitter.error_checkpoint_sites[0].actions})
+
+    def test_accumulator_typed_owned_result(self):
+        source = """
+        pure inst(OP, (-- value)) {
+            value = load_common_constant_owned(tstate, oparg);
+        }
+        """
+        output, _ = self.accumulator_handler(
+            source, ir_generator.AccumulatorPlacement(output="value"))
+        self.assertIn("load_common_constant_owned(tstate, oparg)", output)
+        self.assertIn("ir_accumulator = value;", output)
+        self.assertNotIn("IR_STORE_", output)
+        self.assertNotIn("IR_SLOT(", output)
+        with self.assertRaisesRegex(SyntaxError, "canonical owner"):
+            self.accumulator_handler(source.replace("load_common_constant_owned", "unknown"),
+                                     ir_generator.AccumulatorPlacement(output="value"))
 
     def test_accumulator_modes_preserve_ordinary_home_access(self):
         source = """

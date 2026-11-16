@@ -341,6 +341,11 @@ get_awaited_coro_address(
 
     uint16_t phase = GET_MEMBER(uint16_t, iframe,
         unwinder->debug_offsets.interpreter_frame.phase_state);
+    if (phase & _PyIR_PHASE_ACC_LIVE) {
+        PyErr_SetString(PyExc_RuntimeError,
+                        "awaited frame has an unmaterialized carried owner");
+        return -1;
+    }
     if (phase != _PyIR_PHASE_YIELD_DELEGATED &&
         phase != (_PyIR_PHASE_CAPTURED | _PyIR_PHASE_YIELD_DELEGATED))
     {
@@ -434,9 +439,12 @@ get_awaited_coro_address(
     {
         return -1;
     }
-    int handler = IR_HANDLER(word);
+    const _PyIRAccumulatorMode *mode = _PyIR_AccumulatorMode(IR_HANDLER(word));
+    int handler = mode == NULL ? -1 : mode->ordinary;
     int receiver = (int)IR_D(word);
     if ((handler != YIELD_DELEGATED && handler != INSTRUMENTED_YIELD_DELEGATED) ||
+        ((return_kind == _PyIR_CONT_ACC) !=
+         (mode != NULL && (mode->output_edges & _PyIR_ACC_YIELD_RESUME_INPUT) != 0)) ||
         IR_A(word) != return_slot ||
         IR_B(word) < (uint32_t)locals ||
         IR_B(word) >= (uint32_t)(locals + Py_MAX(stack, 1)) ||

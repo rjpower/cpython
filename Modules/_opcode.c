@@ -414,6 +414,11 @@ static PyStructSequence_Field ir_contract_fields[] = {
     {"events", "bit e: the semantic handler or its twin can fire monitoring event e"},
     {"call_input_holes", "bit k: CALL window input k is virtual NULL and is not read"},
     {"error_routes", "complete exceptional routes, including conditional bridges and local publication"},
+    {"ordinary_handler", "the ordinary WORD entry of this execution mode"},
+    {"materialized_input", "the WORD entry after materializing this input"},
+    {"input_role", "the carried owning input ordinal, CARRY, or NONE"},
+    {"output_edges", "source-declared carried normal edge bits"},
+    {"primary_edge", "the primary stored continuation source edge"},
     {NULL}
 };
 
@@ -435,6 +440,7 @@ static PyObject *
 ir_contract_row(PyTypeObject *type, int h)
 {
     const _PyIRFormat *fmt = &_PyIR_Formats[h];
+    const _PyIRAccumulatorMode *mode = _PyIR_AccumulatorMode(h);
     PyObject *row = PyStructSequence_New(type);
     if (row == NULL) {
         return NULL;
@@ -463,6 +469,11 @@ ir_contract_row(PyTypeObject *type, int h)
         PyLong_FromUnsignedLong(fmt->events),
         PyLong_FromLong(fmt->call_input_holes),
         PyLong_FromLong(fmt->error_routes),
+        PyLong_FromLong(mode != NULL ? mode->ordinary : h),
+        PyLong_FromLong(mode != NULL ? mode->materialized_input : h),
+        PyLong_FromLong(mode != NULL ? mode->input_role : _PyIR_ACC_INPUT_NONE),
+        PyLong_FromLong(mode != NULL ? mode->output_edges : 0),
+        PyLong_FromLong(mode != NULL ? mode->primary_edge : 0),
     };
     static_assert(Py_ARRAY_LENGTH(items)
                   == Py_ARRAY_LENGTH(ir_contract_fields) - 1,
@@ -643,6 +654,14 @@ _opcode_exec(PyObject *m) {
     ADD_IR_CONSTANT("IR_ROLE_LOCAL_MOVE", _PyIR_ROLE_LOCAL_MOVE);
     ADD_IR_CONSTANT("IR_ROLE_CELL", _PyIR_ROLE_CELL);
     ADD_IR_CONSTANT("IR_ROLE_IN0", _PyIR_ROLE_IN0);
+    ADD_IR_CONSTANT("IR_ROLE_CARRY_HOME", _PyIR_ROLE_CARRY_HOME);
+    ADD_IR_CONSTANT("IR_ACC_INPUT_NONE", _PyIR_ACC_INPUT_NONE);
+    ADD_IR_CONSTANT("IR_ACC_INPUT_CARRY", _PyIR_ACC_INPUT_CARRY);
+    ADD_IR_CONSTANT("IR_ACC_RESULT", _PyIR_ACC_RESULT);
+    ADD_IR_CONSTANT("IR_ACC_SEND_YIELDED", _PyIR_ACC_SEND_YIELDED);
+    ADD_IR_CONSTANT("IR_ACC_SEND_COMPLETED", _PyIR_ACC_SEND_COMPLETED);
+    ADD_IR_CONSTANT("IR_ACC_YIELD_RESUME_INPUT", _PyIR_ACC_YIELD_RESUME_INPUT);
+    ADD_IR_CONSTANT("IR_ACC_PRESERVE", _PyIR_ACC_PRESERVE);
     ADD_IR_CONSTANT("IR_LOC_NONE", _PyIR_LOC_NONE);
     ADD_IR_CONSTANT("IR_LOC_A", _PyIR_LOC_A);
     ADD_IR_CONSTANT("IR_LOC_B", _PyIR_LOC_B);

@@ -25,6 +25,7 @@ from generators_common import DEFAULT_INPUT, ROOT, write_header
 from cwriter import CWriter
 from ir_generator import (
     BINARY_OP_FAMILY,
+    ACCUMULATOR_VARIANTS,
     EXECUTION_VARIANTS,
     canonical_handler,
     call_role_variant,
@@ -32,6 +33,7 @@ from ir_generator import (
     FUSED_SHADOWS,
     first_ir_only_handler,
     Extent,
+    external_io,
     HandlerContract,
     IRFormat,
     OwnershipEvent,
@@ -85,6 +87,8 @@ def handler_facts(analysis: Analysis, formats: dict[str, IRFormat]
     for name in ids:
         inst = insts.get(name) or analysis.instructions.get(name)
         base = inst.family.name if inst is not None and inst.family else name
+        if name in ACCUMULATOR_VARIANTS:
+            base = ACCUMULATOR_VARIANTS[name].base
         if name.startswith("INSTRUMENTED_") and base == name:
             original = name[len("INSTRUMENTED_"):]
             if original in ids:
@@ -104,7 +108,8 @@ def handler_facts(analysis: Analysis, formats: dict[str, IRFormat]
             parts.append("_PyIR_H_INSTRUMENTED")
         if name in binary:
             parts.append("_PyIR_H_BINARY_OP")
-        if name in analysis.ir_only or name in EXECUTION_VARIANTS or call_role is not None:
+        if (name in analysis.ir_only or name in EXECUTION_VARIANTS
+                or name in ACCUMULATOR_VARIANTS or call_role is not None):
             parts.append("_PyIR_H_IR_ONLY")
         if name.endswith("_NOFB"):
             parts.append("_PyIR_H_NOFB")
@@ -208,10 +213,12 @@ def generate_ir_metadata(
             for checkpoint in snapshots:
                 if actions[:len(checkpoint.actions)] != checkpoint.actions:
                     raise ValueError("error checkpoints have different storage graphs")
-                suffix.append(OwnershipEvent("_PyIR_OWNER_ERROR_CHECKPOINT" if checkpoint.id else
+                suffix.append(OwnershipEvent(
+                    "_PyIR_OWNER_ERROR_CHECKPOINT" if checkpoint.id else
+                    "_PyIR_OWNER_STORAGE_HANDOFF" if checkpoint.flags & 1 else
                     "_PyIR_OWNER_STORAGE_NORMAL",
-                    flags=checkpoint.flags, dst=checkpoint.node,
-                    src=checkpoint.id))
+                    flags=0 if not checkpoint.id else checkpoint.flags,
+                    dst=checkpoint.node, src=checkpoint.id))
             program = normal
             if suffix:
                 program += (OwnershipEvent("_PyIR_OWNER_ERROR_PROGRAM",
@@ -288,8 +295,18 @@ def generate_ir_metadata(
         for name in sorted(insts, key=ids.get):
             handler = ids[name]
             edge = family_edges.get(formats[name].group, 0)
-            out.emit(f"[{handler}] = {{ {handler}, {handler}, "
-                     f"_PyIR_ACC_INPUT_NONE, 0, {edge}, 0 }}, /* {name} */\n")
+            variant = ACCUMULATOR_VARIANTS.get(name)
+            if variant is None:
+                ordinary, materialized, role, outputs = handler, handler, 255, 0
+            else:
+                ordinary = ids[variant.base]
+                materialized = ordinary
+                inputs, _ = external_io(insts[name])
+                role = next((k for k, item in enumerate(inputs)
+                             if item.name == variant.placement.input), 255)
+                outputs = 1 if variant.placement.output is not None else 0
+            out.emit(f"[{handler}] = {{ {ordinary}, {materialized}, "
+                     f"{role}, {outputs}, {edge}, 0 }}, /* {name} */\n")
         out.emit("};\n#endif\n\n")
         ranges = analysis.numbers.ranges
         if ranges:

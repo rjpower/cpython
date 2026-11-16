@@ -2397,9 +2397,145 @@ _PyEval_ProcessError(PyThreadState *tstate, _PyInterpreterFrame *frame,
     }
 }
 
+/* A final result's C owner enters this root before redirects can execute
+ * Python. Moving it into a local exchanges root ownership for that local's
+ * displaced owner; no home is invented for implicit child producers. */
+static void
+publish_completion_effect(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                          PyValue incoming)
+{
+    _PyTransitionRoots roots = {
+        .frame = frame, .kind = _Py_TRANSITION_KIND_EXTERNAL,
+        .result = incoming, .result_present = 1,
+    };
+    _PyThreadState_PushTransitionRoots(tstate, &roots);
+    if (frame->pending_redirect) {
+        _PyFrame_CompleteRedirect(frame);
+    }
+    _PyIRContinuation continuation = frame->return_slot;
+    unsigned int kind = _PyIR_ContinuationKind(continuation);
+    unsigned int index = _PyIR_ContinuationIndex(continuation);
+    PyValue retired = PyValue_NULL;
+    if (kind == _PyIR_CONT_DISCARD) {
+        retired = roots.result;
+    }
+    else {
+        if (kind == _PyIR_CONT_LOCAL_REPLACE) {
+            retired = frame->base[index];
+        }
+        else {
+            assert(PyValue_IsNull(frame->base[index]));
+        }
+        frame->base[index] = roots.result;
+    }
+    roots.result = PyValue_NULL;
+    roots.result_present = 0;
+    _PyThreadState_PopTransitionRoots(tstate, &roots);
+    frame->phase_state = 0;
+    PyValue_XCLOSE(retired);
+}
+
 /* The handlers, after the helpers that they call, and their table */
 #include "ir_targets.h"
 #include "generated_ir_cases.c.h"
+
+/* Cold completion has published the incoming owner in a real home (or
+ * consumed it). The actual landing may still encode an ACC-input variant;
+ * its materialized counterpart receives the ordinary word, without replaying
+ * the producer or requiring a lookup at ordinary dispatches. */
+#define IR_EFFECT_DISPATCH() \
+    do { \
+        ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr); \
+        opcode = IR_HANDLER(ir_word); \
+        const _PyIRAccumulatorMode *mode = _PyIR_AccumulatorMode(opcode); \
+        if (mode != NULL && mode->input_role != _PyIR_ACC_INPUT_NONE) { \
+            opcode = mode->materialized_input; \
+        } \
+        PRE_DISPATCH_GOTO(); \
+        DISPATCH_GOTO(); \
+    } while (0)
+
+static TARGET(RESULT_EFFECT)
+{
+    int opcode;
+    publish_completion_effect(tstate, frame, _PyIR_PayloadToValue(ir_word));
+    frame = tstate->current_frame;
+    slots = _PyFrame_Slots(frame);
+    next_instr = frame->return_pc;
+    LLTRACE_RESUME_FRAME();
+    IR_EFFECT_DISPATCH();
+}
+
+static TARGET(YIELD_EFFECT)
+{
+    int opcode;
+    publish_completion_effect(tstate, frame, _PyIR_PayloadToValue(ir_word));
+    frame = tstate->current_frame;
+    slots = _PyFrame_Slots(frame);
+    next_instr = frame->return_pc;
+    LLTRACE_RESUME_FRAME();
+    ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+    opcode = IR_HANDLER(ir_word);
+    const _PyIRAccumulatorMode *mode = _PyIR_AccumulatorMode(opcode);
+    if (mode != NULL && mode->input_role != _PyIR_ACC_INPUT_NONE) {
+        opcode = mode->materialized_input;
+    }
+    PRE_DISPATCH_GOTO();
+    ((_PyThreadStateImpl *)tstate)->generator_return_kind = GENERATOR_YIELD;
+    DISPATCH_GOTO();
+}
+
+static void
+spill_debug_accumulator(_PyInterpreterFrame *frame, PyValue *slots,
+                        _PyInstr *next_instr, _PyIRPayload payload)
+{
+    _PyIRWord word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+    const _PyIRAccumulatorMode *mode = _PyIR_AccumulatorMode(IR_HANDLER(word));
+    assert(mode != NULL && mode->input_role != _PyIR_ACC_INPUT_NONE);
+    const _PyIRFormat *format = _PyIR_FormatOf(IR_HANDLER(word));
+    int home = -1;
+    for (int field = 0; field < 4; field++) {
+        if ((mode->input_role == _PyIR_ACC_INPUT_CARRY &&
+             format->roles[field] == _PyIR_ROLE_CARRY_HOME) ||
+            (mode->input_role != _PyIR_ACC_INPUT_CARRY &&
+             format->roles[field] == _PyIR_ROLE_IN0 + mode->input_role)) {
+            home = (int)((word >> (16 + 12 * field)) & IR_FIELD_MAX);
+            break;
+        }
+    }
+    if (format->flags & _PyIR_WINDOW && mode->input_role != _PyIR_ACC_INPUT_CARRY) {
+        for (int field = 0; field < 4; field++) {
+            if (format->roles[field] == _PyIR_ROLE_BASE) {
+                home = (int)((word >> (16 + 12 * field)) & IR_FIELD_MAX) + mode->input_role;
+                break;
+            }
+        }
+    }
+    assert(home >= 0 && PyValue_IsNull(IR_SLOT(home)));
+    IR_SLOT(home) = _PyIR_PayloadToValue(payload);
+    frame->phase_state &= ~_PyIR_PHASE_ACC_LIVE;
+}
+static TARGET(ACC_DEBUG_EFFECT)
+{
+    int opcode;
+    spill_debug_accumulator(frame, slots, next_instr, ir_word);
+    IR_EFFECT_DISPATCH();
+}
+
+static TARGET(YIELD_ACC_DEBUG_EFFECT)
+{
+    int opcode;
+    spill_debug_accumulator(frame, slots, next_instr, ir_word);
+    ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+    opcode = IR_HANDLER(ir_word);
+    const _PyIRAccumulatorMode *mode = _PyIR_AccumulatorMode(opcode);
+    assert(mode != NULL);
+    opcode = mode->materialized_input;
+    PRE_DISPATCH_GOTO();
+    ((_PyThreadStateImpl *)tstate)->generator_return_kind = GENERATOR_YIELD;
+    DISPATCH_GOTO();
+}
+#undef IR_EFFECT_DISPATCH
 
 /* The only non-tail call into the handlers.  GCC 15.2 miscompiles a call
    to a no_callee_saved_registers function that has a value live across it,

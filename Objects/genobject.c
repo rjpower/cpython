@@ -1272,13 +1272,17 @@ gen_new_with_qualname(PyTypeObject *type, PyFrameObject *f,
     assert(f->f_frame->frame_obj == NULL);
     assert(f->f_frame->owner == FRAME_OWNED_BY_FRAME_OBJECT);
     _PyInterpreterFrame *frame = &gen->gi_iframe;
+    if (f->f_frame->phase_state & _PyIR_PHASE_ACC_LIVE) {
+        goto unavailable_copy;
+    }
     Py_BEGIN_CRITICAL_SECTION(f);
     /* Like RETURN_GENERATOR, discard the first None input instead of using
      * the ordinary frame initializer's default slot zero. */
-    f->f_frame->return_slot = _PyIR_ContinuationDiscard();
     _PyIRHomeView copy_view;
     _PyIRHomeAuthority copy_authority =
         _PyFrame_GetCopyViewUnderNullControl(f->f_frame, &copy_view);
+    assert(copy_authority != _PyIR_HOME_NONE);
+    f->f_frame->return_slot = _PyIR_ContinuationDiscard();
     _PyFrame_Copy((_PyInterpreterFrame *)f->_f_frame_data, frame,
                   &copy_view, copy_authority);
     gen->gi_frame_state = FRAME_CREATED;
@@ -1311,6 +1315,12 @@ gen_new_with_qualname(PyTypeObject *type, PyFrameObject *f,
     Py_END_CRITICAL_SECTION();
     Py_DECREF(f);
     return (PyObject *)gen;
+unavailable_copy:
+    PyObject_GC_Del(gen);
+    Py_XDECREF(origin);
+    Py_DECREF(f);
+    PyErr_SetString(PyExc_RuntimeError, "cannot copy a live accumulator frame");
+    return NULL;
 }
 
 PyObject *

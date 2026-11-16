@@ -180,6 +180,34 @@ class AccumulatorPlacement:
     output: str | None = None
 
 
+
+@dataclass(frozen=True)
+class AccumulatorVariant:
+    base: str
+    placement: AccumulatorPlacement
+
+
+# Each entry is a physical lowering of the same logical instruction. Other
+# bodies keep their ordinary ABI until their complete effect cuts are ported.
+ACCUMULATOR_VARIANTS = {
+    "BINARY_OP_ADD_INT_ACC_OUT": AccumulatorVariant(
+        "BINARY_OP_ADD_INT", AccumulatorPlacement(output="res")),
+    "BINARY_OP_SUBTRACT_INT_ACC_OUT": AccumulatorVariant(
+        "BINARY_OP_SUBTRACT_INT", AccumulatorPlacement(output="res")),
+    "LOAD_COMMON_CONSTANT_ACC_OUT": AccumulatorVariant(
+        "LOAD_COMMON_CONSTANT", AccumulatorPlacement(output="value")),
+    "RETURN_VALUE_ACC_IN0": AccumulatorVariant(
+        "RETURN_VALUE", AccumulatorPlacement(input="value")),
+    "RETURN_VALUE_EMPTY_ACC_IN0": AccumulatorVariant(
+        "RETURN_VALUE_EMPTY", AccumulatorPlacement(input="value")),
+}
+
+
+def accumulator_variants(analysis: Analysis) -> dict[str, AccumulatorVariant]:
+    instructions = all_instructions(analysis)
+    return {name: variant for name, variant in ACCUMULATOR_VARIANTS.items()
+            if variant.base in instructions}
+
 def check_accumulator_placement(inst: Instruction, fmt: "IRFormat",
                                 placement: AccumulatorPlacement) -> None:
     inputs, outputs = external_io(inst)
@@ -213,8 +241,10 @@ def check_accumulator_placement(inst: Instruction, fmt: "IRFormat",
                              inst.where)
     if placement.output is not None:
         canonical = canonical_result_source(inst, fmt)
+        owning = owning_output_source(inst)
         if (canonical is None or canonical.result != placement.output) and (
-                placement.output not in canonical_output_sources(inst, fmt)):
+                placement.output not in canonical_output_sources(inst, fmt)) and (
+                owning is None or placement.output not in owning.owning_outputs):
             raise analysis_error("accumulator output needs a canonical owner", inst.where)
 
 
@@ -284,6 +314,9 @@ def execution_variants(analysis: Analysis) -> dict[str, ExecutionVariant]:
 
 
 def canonical_handler(name: str) -> str:
+    carried = ACCUMULATOR_VARIANTS.get(name)
+    if carried is not None:
+        return canonical_handler(carried.base)
     role = call_role_variant(name)
     if role is not None:
         return role[0]
@@ -1240,7 +1273,8 @@ def handler_ids(analysis: Analysis) -> dict[str, int]:
     ids = {name: inst.opcode for name, inst in analysis.instructions.items()
            if name != BINARY_OP_FAMILY and name not in STACK_ONLY}
     names = (sorted(analysis.ir_only) + binary_op_handlers(analysis)
-             + list(execution_variants(analysis)) + sorted(call_role_variants(analysis)))
+             + list(execution_variants(analysis)) + sorted(call_role_variants(analysis))
+             + sorted(accumulator_variants(analysis)))
     table = analysis.numbers
     for name in names:
         ids[name] = table.number(
@@ -1260,6 +1294,8 @@ def handler_instructions(analysis: Analysis) -> dict[str, Instruction]:
             result[name] = result[variant.base]
     for name, (base, _, _) in call_role_variants(analysis).items():
         result[name] = result[base]
+    for name, variant in accumulator_variants(analysis).items():
+        result[name] = result[variant.base]
     return result
 
 
@@ -2460,6 +2496,8 @@ def compute_formats(analysis: Analysis) -> dict[str, IRFormat]:
         formats[name] = fmt
     for name, (base, _, _) in call_role_variants(analysis).items():
         formats[name] = formats[base]
+    for name, variant in accumulator_variants(analysis).items():
+        formats[name] = formats[variant.base]
     return formats
 
 
@@ -3081,6 +3119,7 @@ class IRStack(Stack):
             if not self.accumulator_live:
                 raise StackError("accumulator input was consumed twice")
             out.emit("ir_accumulator = PyValue_NULL;\n")
+            out.emit("frame->phase_state &= ~_PyIR_PHASE_ACC_LIVE;\n")
             self.home_action("_PyIR_OWNER_STORAGE_ACC_VACATE")
             self.accumulator_live = False
             return
@@ -3121,6 +3160,14 @@ class IRStack(Stack):
                     self.layout.canonical_result, *self.layout.canonical_outputs)):
                 raise StackError("accumulator publication lost its canonical owner")
             self.own_inplace(out, var)
+            if var.ir_value is None and var.name == self.layout.canonical_result:
+                # The existing complete constructor/guard/close proof owns
+                # this successful result. Preserve that source authority in
+                # the physical graph without claiming any abrupt checkpoint.
+                var.ir_value = self.home_action("_PyIR_OWNER_STORAGE_RESULT", flags=3)
+                if var.ir_value is not None:
+                    self.native_owners.add(var.ir_value)
+                    self.possible_native_owners.add(var.ir_value)
             if var.ir_value is None or var.ir_value not in self.native_owners:
                 raise StackError("accumulator publication lacks an owning value")
             out.emit(f"ir_accumulator = {var.name};\n")
@@ -5179,6 +5226,17 @@ class IREmitter(Emitter):
                 f"code can run between OWNER() and IR_RETIRE_PUBLISHED, so "
                 f"'{self.pending_owner.text}' must own a count; use TAKE()",
                 escape.call)
+        if (self.accumulator_placement is not None and inst is not None
+                and canonical_frame_transfer_input(inst)
+                and any(token.text in {"_PyEval_FrameClearAndPopWithResult",
+                                       "_PyEval_FrameClearAndPopGeneralWithResult"}
+                        for token in stmt.contents)):
+            stack = storage.stack
+            assert isinstance(stack, IRStack)
+            if stack.accumulator_live or stack.home_node is None:
+                raise analysis_error("rooted return handoff lacks its vacant ACC cut", stmt.contents[0])
+            self.handoff_checkpoint = ErrorCheckpoint(
+                0, 1, stack.home_node, tuple(stack.home_graph.nodes[:stack.home_node]))
         self.before_statement(stmt, storage, inst)
         if escape is not None:
             self.check_unsequenced_views(stmt, escape.call, storage)
@@ -5753,7 +5811,7 @@ class IREmitter(Emitter):
         self.emit("}\n")
         self.emit("else {\n")
         self.emit("next_instr = frame->return_pc;\n")
-        self.emit(f"if (_PyFrame_SetReturnValue(frame, {value})) {{ next_instr = frame->return_pc; }}\n")
+        self.emit(f"IR_COMPLETE_CANONICAL({value}, RESULT_EFFECT, 0);\n")
         self.emit("}\n")
         self.emit("LLTRACE_RESUME_FRAME();\n")
         self.emit("DISPATCH();\n")
@@ -6658,6 +6716,8 @@ def generate_handler(name: str, inst: Instruction, fmt: IRFormat,
     name with both roles is refused: the DSL gives the owner another name,
     as `taken = TAKE(value)` does."""
     emitter.execution_variant = EXECUTION_VARIANTS.get(name)
+    if placement is None and name in ACCUMULATOR_VARIANTS:
+        placement = ACCUMULATOR_VARIANTS[name].placement
     emitter.accumulator_placement = placement
     if placement is not None:
         check_accumulator_placement(inst, fmt, placement)
@@ -7219,6 +7279,7 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
     emitter.error_local_dst = False
     emitter.error_redispatch_origin = None
     emitter.error_checkpoint_sites = {}
+    emitter.handoff_checkpoint = None
     emitter.error_checkpoint_count = 0
     emitter.observer_source = observer_entry_source(inst, fmt)
     emitter.observer_errors = set()
@@ -7239,7 +7300,8 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
     emitter.taken_outputs = set()
     operation = None
     emitter.has_record = record
-    if name != inst.name and name not in EXECUTION_VARIANTS and call_role_variant(name) is None:
+    if (name != inst.name and name not in EXECUTION_VARIANTS
+            and name not in ACCUMULATOR_VARIANTS and call_role_variant(name) is None):
         operation = "NB_" + name.removeprefix(BINARY_OP_FAMILY + "_")
     transaction = uses_call_transaction(inst)
     emitter.call_finished = False
@@ -7455,6 +7517,9 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
                     "UNPACK_SEQUENCE_TWO_TUPLE", "UNPACK_SEQUENCE_TUPLE",
                     "UNPACK_SEQUENCE_LIST"))
         source = emitter.error_source
+        if placement is not None and stack.home_node is not None and not stack.possible_native_owners:
+            emitter.error_checkpoint_sites[0] = ErrorCheckpoint(
+                0, 0, stack.home_node, tuple(stack.home_graph.nodes[:stack.home_node]))
         if (source is not None and source.native_exit_closed and
                 source.homes in {HomeEffect.NO_ARENA_WRITE,
                                  HomeEffect.PRESERVES_CANONICAL_OR_NULL} and
@@ -7494,13 +7559,6 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
         raise SyntaxError(f"{name}: {len(stack.dst_stores)} dst stores "
                           f"({'; '.join(stack.dst_stores)}), but ir_displaced "
                           "holds one displaced local")
-    if placement is not None:
-        # No selected code uses this entry yet. The runtime owner evaluator
-        # must learn the distinct ACC location before these source actions
-        # can grant a normal/error certificate; old home recipes would lie.
-        emitter.ownership_events = []
-        emitter.error_checkpoint_sites = {}
-        return
     if not emitter.ownership_events:
         kind = normal_transfer_kind(inst, fmt)
         if kind != "_PyIR_TRANSFER_UNKNOWN":
@@ -7857,8 +7915,9 @@ def boxing_handlers(analysis: Analysis, formats: dict[str, IRFormat],
             checkpoints[name] = (tuple(cp for cp in emitter.error_checkpoint_sites.values() if cp.id)
                 if emitted_error_routes(emitter, formats[name], boxes) else ())
         if normal_storage is not None:
-            normal_storage[name] = (emitter.error_checkpoint_sites.get(0)
-                if emitted_error_routes(emitter, formats[name], boxes) else None)
+            normal_storage[name] = (emitter.handoff_checkpoint or emitter.error_checkpoint_sites.get(0)
+                if name in ACCUMULATOR_VARIANTS or
+                emitted_error_routes(emitter, formats[name], boxes) else None)
         if boxes:
             if any(isinstance(p, Uop) and any(
                     t.text == "IR_TRY_DICT_FIRST_PROBE" for t in p.body.tokens())
@@ -8900,7 +8959,7 @@ def handler_contracts(analysis: Analysis,
                              error_routes, observer_entries, checkpoints, normal_storage)
     for group in {fmt.group for fmt in formats.values()}:
         members = [name for name in handler_instructions(analysis)
-                   if formats[name].group == group]
+                   if formats[name].group == group and name not in ACCUMULATOR_VARIANTS]
         # Stack-only formats have no independently emitted family members.
         # They cannot acquire a storage certificate from an empty intersection.
         if not members:

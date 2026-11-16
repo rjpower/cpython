@@ -3292,6 +3292,13 @@ class IRStack(Stack):
                 # The checked SEND provider owns this result. Canonicalize
                 # its native owner directly, without a publication home.
                 out.emit(f"{var.name} = _PyValue_Publish(&{var.name});\n")
+                # Ordinary SEND overwrites its dead sent-input home here.
+                # Carrying skips that publication, so explicitly remove the
+                # ownerless bits (the virtual path only executes DEAD(v)).
+                out.emit(f"{self.window_slot(memory_offset)} = PyValue_NULL;\n")
+                # Window transport has no scalar physical graph. Keep that
+                # absence of authority instead of inventing a NULL receipt.
+                self.home_node = None
             elif not (self.canonical_native(var) or var.name in (
                     self.layout.canonical_result, *self.layout.canonical_outputs)):
                 raise StackError("accumulator publication lost its canonical owner")

@@ -3665,7 +3665,8 @@ class TestIRCases(unittest.TestCase):
         source = Path(__file__).resolve().parents[2] / "Python" / "bytecodes.c"
         analysis = analyzer.analyze_files([str(source)])
         formats = ir_generator.compute_formats(analysis)
-        names = ("YIELD_VALUE", "INSTRUMENTED_YIELD_VALUE")
+        names = ("YIELD_VALUE", "INSTRUMENTED_YIELD_VALUE",
+                 "YIELD_VALUE_ACC_IN0_E8", "INSTRUMENTED_YIELD_VALUE_ACC_IN0_E8")
         contracts = ir_generator.handler_contracts(analysis, formats)
         for name in names:
             self.assertTrue(contracts[name].abrupt_prefix)
@@ -3699,6 +3700,34 @@ class TestIRCases(unittest.TestCase):
                 self.assertFalse(changed[name].abrupt_prefix)
         finally:
             twin.parts[0] = observer
+
+    def test_accumulator_spill_retains_only_checked_abrupt_footprint(self):
+        source = Path(__file__).resolve().parents[2] / "Python" / "bytecodes.c"
+        analysis = analyzer.analyze_files([str(source)])
+        formats = ir_generator.compute_formats(analysis)
+        contracts = ir_generator.handler_contracts(analysis, formats)
+        names = ("SEND", "SEND_ACC_IN2_E2", "SEND_ACC_IN2_E6")
+        for name in names:
+            self.assertTrue(contracts[name].abrupt_operands)
+        # The spill wrapper has no whole-handler error-route authority.
+        for name in names[1:]:
+            self.assertFalse(contracts[name].error_routes)
+        inst = analysis.instructions["SEND"]
+        producer = inst.parts[-1]
+        original = producer.body.body
+        extra = self.analyze("\ninst(OP, (--)) { opaque(frame); }\n")
+        producer.body.body = original + extra.instructions["OP"].parts[0].body.body
+        try:
+            # An added unmodelled callback must not inherit the source's
+            # below-operands permission. Strict ingress refusal also denies it.
+            try:
+                changed = ir_generator.handler_contracts(analysis, formats)
+            except SyntaxError:
+                return
+            for name in names:
+                self.assertFalse(changed[name].abrupt_operands)
+        finally:
+            producer.body.body = original
 
     def test_normal_vacate_observer_frame_footprint(self):
         source = Path(__file__).resolve().parents[2] / "Python" / "bytecodes.c"

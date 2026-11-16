@@ -402,6 +402,10 @@ class TestIRCases(unittest.TestCase):
             self.assertIn("window[2] = PyValue_NULL;", output[start:finish])
             self.assertNotIn("window[0] = PyValue_NULL;", output[start:finish])
             self.assertNotIn("window[1] = PyValue_NULL;", output[start:finish])
+            output, _ = body("CLEANUP_THROW_ACC_COMPLETED", record)
+            self.assertIn("_PyEval_CompleteSendThrow(", output)
+            self.assertLess(output.index("ir_step_result.status == _PY_IR_STEP_ACC_RESULT"),
+                            output.index("next_instr = ir_step_result.next;"))
             output, _ = body("RESUME_ACC_CARRY", record)
             self.assertIn("IR_DISPATCH_ACC_PRESERVED", output)
             output, _ = body("JUMP_BACKWARD_NO_INTERRUPT_ACC_CARRY", record)

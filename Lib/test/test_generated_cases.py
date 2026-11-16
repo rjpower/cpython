@@ -376,7 +376,12 @@ class TestIRCases(unittest.TestCase):
             ir_generator.generate_handler(name, insts[name], formats[name],
                                           emitter, writer, record)
             self.assertEqual(writer.indents, [0, 4, 8])
-            return output.getvalue(), emitter
+            text = output.getvalue()
+            self.assertNotRegex(text, r"(?m)^\s*\(\);\s*$")
+            for line in text.splitlines():
+                if "return_slot =" in line and "_PyFrame_PrimaryContinuation(" in line:
+                    self.assertTrue(line.rstrip().endswith(";"), line)
+            return text, emitter
 
         for record in (False, True):
             output, _ = body("SEND_GEN_ACC_IN2_E6", record)
@@ -408,6 +413,9 @@ class TestIRCases(unittest.TestCase):
             output, _ = body("INSTRUMENTED_LINE", record)
             self.assertIn("IR_DISPATCH_MATERIALIZED();", output)
             self.assertNotIn("DISPATCH();", output)
+            for name in ("YIELD_VALUE_ACC_IN0_E8", "RETURN_GENERATOR_ACC_RESUME",
+                         "BINARY_OP_ADD_ACC_OUT"):
+                body(name, record)
 
     def test_accumulator_carrier_rejects_changed_source_effects(self):
         path = Path(__file__).resolve().parents[2] / "Python" / "bytecodes.c"

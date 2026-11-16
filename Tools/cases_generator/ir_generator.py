@@ -3810,7 +3810,11 @@ class IREmitter(Emitter):
         self.emit(f"frame->phase_state = _PyIR_PHASE_PUBLISHED | {phase};\n")
 
     def primary_continuation(self, tkn, tkn_iter, uop, storage, inst):
-        target, dst, edge = self.macro_args(tkn, tkn_iter, 3)
+        args, _ = instruction_macro_args(tkn, tkn_iter)
+        if len(args) != 3 or any(len(arg) != 1 or arg[0].kind != "IDENTIFIER"
+                                 for arg in args):
+            raise analysis_error("primary continuation needs three identifiers", tkn)
+        target, dst, edge = (arg[0].text for arg in args)
         if inst is None or dst != "IR_DST_SLOT" or not primary_continuation_edge(inst):
             raise analysis_error("unchecked primary continuation binding", tkn)
         self.emit(f"_PyFrame_PrimaryContinuation({target}, this_instr)")
@@ -5767,6 +5771,7 @@ class IREmitter(Emitter):
         if ((inst is not None and inst.name == "INSTRUMENTED_LINE") or
                 (self.accumulator_variant is not None and
                  self.accumulator_variant.entry in {"materialized", "monitor", "monitor_home"})):
+            self.macro_args(tkn, tkn_iter, 0)
             self.emit("IR_DISPATCH_MATERIALIZED();\n")
         else:
             self.emit(tkn)
@@ -5853,6 +5858,7 @@ class IREmitter(Emitter):
             self.call_fallback_used = True
         self.error_terminal_sources.add(id(tkn))
         if self.accumulator_variant is not None and self.accumulator_variant.entry in {"materialized", "monitor_home"}:
+            self.macro_args(tkn, tkn_iter, 0)
             self.emit("next_instr = this_instr;\n")
             self.emit("IR_DISPATCH_MATERIALIZED();\n")
         else:

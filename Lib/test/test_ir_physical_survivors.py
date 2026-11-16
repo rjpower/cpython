@@ -33,7 +33,9 @@ class PhysicalSurvivorRuntimeTests(unittest.TestCase):
     def image(keep=(7,)):
         from test.test_ir_completion import exception_entry
         from test.test_ir_transfer_admission import encoded
-        words = [("LOAD_FAST_AND_CLEAR", 7, 0),
+        # A real entry RESUME makes this public frame visible to the cleanup
+        # callback; otherwise frame walking skips it as incomplete.
+        words = [("RESUME", 0), ("LOAD_FAST_AND_CLEAR", 7, 0),
                  ("LOAD_FAST_AND_CLEAR", 4, 1),
                  ("LOAD_FAST_AND_CLEAR", 3, 2),
                  ("UNARY_NEGATIVE", 3, 3), ("RETURN_VALUE", 7),
@@ -42,7 +44,7 @@ class PhysicalSurvivorRuntimeTests(unittest.TestCase):
             co_code=encoded(words), co_argcount=3, co_nlocals=3,
             co_varnames=("kept", "dropped", "raiser"), co_stacksize=7,
             co_linetable=b"", co_fbinit=b"", co_consts=(None,),
-            co_exceptiontable=exception_entry(3, 1, 5, 9 << 1, keep=keep))
+            co_exceptiontable=exception_entry(4, 1, 6, 9 << 1, keep=keep))
 
     def test_lower_drop_keeps_higher_owner_rooted_during_gc(self):
         import sys

@@ -3712,6 +3712,9 @@ class TestIRCases(unittest.TestCase):
         # The spill wrapper has no whole-handler error-route authority.
         for name in names[1:]:
             self.assertFalse(contracts[name].error_routes)
+        self.assertTrue(contracts["RESUME_ACC_CARRY"].abrupt_operands)
+        self.assertEqual(contracts["JUMP_BACKWARD_NO_INTERRUPT_ACC_CARRY"].error_routes,
+                         ("_PyIR_ERROR_COMPLETE",))
         inst = analysis.instructions["SEND"]
         producer = inst.parts[-1]
         original = producer.body.body

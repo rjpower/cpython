@@ -7611,17 +7611,24 @@ def emit_accumulator_entry(name: str, inst: Instruction, fmt: IRFormat,
     # Handoff grants no successor physical home authority. The source's
     # ordinary logical transfer is replayed after this vacant-ACC cut.
     emitter.handoff_checkpoint = ErrorCheckpoint(0, 1, spilled, tuple(graph.nodes))
-    ordinary = IREmitter(CWriter.null(), emitter.analysis, emitter.formats)
+    import io
+    ordinary_code = io.StringIO()
+    ordinary = IREmitter(CWriter(ordinary_code, 0, False), emitter.analysis, emitter.formats)
     ordinary.handler_format = emitter.formats[variant.base]
     generate_handler(variant.base, inst, ordinary.handler_format,
-                     ordinary, ordinary.out, False)
+                     ordinary, ordinary.out, True)
+    boxes = boxes_into_record(ordinary_code.getvalue())
     emitter.ownership_events = list(ordinary.ownership_events)
     # The callback-free spill touches only an encoded input home before the
     # ordinary body. Preserve its abrupt footprint without granting its error
     # routes or physical snapshots to this separate entry convention.
     emitter.abrupt_prefix = ordinary.abrupt_prefix
     emitter.spilled_abrupt_operands = emitted_abrupt_operands(
-        ordinary, ordinary.handler_format, True)
+        ordinary, ordinary.handler_format, boxes)
+    # The same audited spill/tail adds no failing operation to a body whose
+    # complete emitted census has no error edge. Do not copy its snapshots.
+    emitter.spilled_no_error = emitted_error_routes(
+        ordinary, ordinary.handler_format, boxes) == (ERROR_ROUTE_FLAGS[0],)
     emitter.error_uncovered = True
     emitter.error_finalized = True
     return True
@@ -7638,6 +7645,7 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
     emitter.normal_inputs_cleared = False
     emitter.abrupt_prefix = False
     emitter.spilled_abrupt_operands = False
+    emitter.spilled_no_error = False
     emitter.send_source_parts = send_source_contract(inst, fmt)
     emitter.error_source = analyze_error_effects(inst, HANDLER_LOCALS)
     emitter.owning_output_source = (owning_output_source(inst)
@@ -8480,6 +8488,8 @@ def emitted_observer_entry(emitter: IREmitter, inst: Instruction) -> bool:
 
 def emitted_error_routes(emitter: IREmitter, fmt: IRFormat, boxes: bool) -> tuple[str, ...]:
     """Match complete typed source to actual flush and terminal receipts."""
+    if emitter.spilled_no_error:
+        return (ERROR_ROUTE_FLAGS[0],)
     source = emitter.error_source
     if (source is None or source.homes == HomeEffect.UNKNOWN
             or source.changes_origin and (boxes or fmt.store_dst)

@@ -307,25 +307,40 @@ instr_entry(_PyInstr *instr)
 }
 
 static inline int
-set_opcode(_PyInstr *instr, int opcode)
+set_opcode(_PyInstr *instr, int opcode, int *published_handler)
 {
+    _PyIRWord old = FT_ATOMIC_LOAD_UINT64_RELAXED(*instr);
+    const _PyIRAccumulatorMode *previous = _PyIR_AccumulatorMode(IR_HANDLER(old));
+    const _PyIRAccumulatorMode *requested = _PyIR_AccumulatorMode(opcode);
+    assert(previous != NULL && requested != NULL);
+    int handler = requested->ordinary;
+    if (previous->input_role != _PyIR_ACC_INPUT_NONE || previous->output_edges != 0) {
+        handler = _PyIR_AccumulatorHandler(handler, previous->input_role,
+                                           previous->output_edges);
+    }
+    if (handler == _PyIR_ACC_HANDLER_INVALID) {
+        /* No source-certified body implements this target under the site's
+         * placement. Keep the generic mode; its next consumer still owns
+         * the same static payload contract. */
+        return 0;
+    }
 #ifdef Py_GIL_DISABLED
-    _PyIRWord old = _Py_atomic_load_uint64_relaxed(instr);
-    int handler = IR_HANDLER(old);
-    if (_PyIR_HandlerFlags[handler] & _PyIR_H_INSTRUMENTED) {
+    if (_PyIR_HandlerFlags[IR_HANDLER(old)] & _PyIR_H_INSTRUMENTED) {
         /* Lost race with instrumentation */
         return 0;
     }
-    _PyIRWord new = (old & ~(_PyIRWord)0xFFFF) | (uint16_t)opcode;
+    _PyIRWord new = (old & ~(_PyIRWord)0xFFFF) | (uint16_t)handler;
     if (!_Py_atomic_compare_exchange_uint64(instr, &old, new)) {
         /* Lost race with instrumentation */
         return 0;
     }
-    return 1;
 #else
-    _PyIR_SetHandler(instr, opcode);
-    return 1;
+    _PyIR_SetHandler(instr, handler);
 #endif
+    if (published_handler != NULL) {
+        *published_handler = handler;
+    }
+    return 1;
 }
 
 static inline void
@@ -386,6 +401,9 @@ fb_block(_PyInstr *instr)
 static fb_row
 fb_row_of(_PyFbHeader *h, int opcode)
 {
+    const _PyIRAccumulatorMode *mode = _PyIR_AccumulatorMode(opcode);
+    assert(mode != NULL);
+    opcode = mode->ordinary;
     if (opcode == LOAD_ATTR_SHAPE_LOCAL_TEMP) {
         opcode = LOAD_ATTR_SHAPE;
     }
@@ -660,12 +678,34 @@ instr_is_fused(_PyInstr *instr)
     return (_PyIR_FormatOf(handler)->flags & _PyIR_FUSED) != 0;
 }
 
+static inline int
+backoff_opcode(_PyInstr *instr)
+{
+    _PyInterpreterFrame *frame = current_frame();
+    int generic = _PyCode_GenericHandler(_PyFrame_GetCode(frame),
+                                         _PyFrame_InstrOffset(frame, instr));
+    if (!set_opcode(instr, generic, NULL)) {
+        return 0;
+    }
+    _PyFbHeader *h = instr_fb(instr);
+    if (h != NULL) {
+        assert(!is_shared_entry(h));
+        set_counter(h, adaptive_counter_backoff(load_counter(h)));
+    }
+    return 1;
+}
+
 static inline void
-specialize(_PyInstr *instr, uint8_t specialized_opcode)
+specialize(_PyInstr *instr, int specialized_opcode)
 {
     assert(!PyErr_Occurred());
-    int handler = instr_is_fused(instr) ? fused_form(specialized_opcode)
-                                        : specialized_opcode;
+    const _PyIRAccumulatorMode *target = _PyIR_AccumulatorMode(specialized_opcode);
+    assert(target != NULL);
+    int handler = instr_is_fused(instr) ? fused_form(target->ordinary)
+                                        : target->ordinary;
+#ifdef Py_STATS
+    int stats_opcode = _PyIR_BaseOpcode(specialized_opcode);
+#endif
     int previous = IR_HANDLER(FT_ATOMIC_LOAD_UINT64_RELAXED(*instr));
     handler = _PyIR_CallRoleHandler(previous, handler);
     if (handler == LOAD_ATTR_SHAPE) {
@@ -676,13 +716,15 @@ specialize(_PyInstr *instr, uint8_t specialized_opcode)
             handler = LOAD_ATTR_SHAPE_LOCAL_TEMP;
         }
     }
-    if (!set_opcode(instr, handler)) {
-        STAT_INC(_PyOpcode_Deopt[specialized_opcode], failure);
-        SPECIALIZATION_FAIL(_PyOpcode_Deopt[specialized_opcode],
-                            SPEC_FAIL_OTHER);
+    if (!set_opcode(instr, handler, &handler)) {
+        STAT_INC(stats_opcode, failure);
+        SPECIALIZATION_FAIL(stats_opcode, SPEC_FAIL_OTHER);
+        /* fb_begin() may already have cleared a previous specialized entry.
+         * Never leave that body's handler reading the cleared feedback. */
+        (void)backoff_opcode(instr);
         return;
     }
-    STAT_INC(_PyOpcode_Deopt[specialized_opcode], success);
+    STAT_INC(stats_opcode, success);
     _PyFbHeader *h = instr_fb(instr);
     if (h == NULL) {
         // RESUME specialises without an entry
@@ -694,7 +736,7 @@ specialize(_PyInstr *instr, uint8_t specialized_opcode)
     if (specialized_opcode == LOAD_ATTR_SHAPE && fb_shape_read_set(instr, h)) {
         int poly_handler = handler == LOAD_ATTR_SHAPE_LOCAL_TEMP
             ? LOAD_ATTR_SHAPE_POLY_LOCAL_TEMP : LOAD_ATTR_SHAPE_POLY;
-        (void)set_opcode(instr, poly_handler);
+        (void)set_opcode(instr, poly_handler, NULL);
     }
 }
 
@@ -703,18 +745,8 @@ unspecialize(_PyInstr *instr)
 {
     assert(!PyErr_Occurred());
     STAT_INC(_PyOpcode_Deopt[instr_opcode(instr)], failure);
-    // For BINARY_OP, the handler of the operation
-    _PyInterpreterFrame *frame = current_frame();
-    int generic = _PyCode_GenericHandler(_PyFrame_GetCode(frame),
-                                         _PyFrame_InstrOffset(frame, instr));
-    if (!set_opcode(instr, generic)) {
+    if (!backoff_opcode(instr)) {
         SPECIALIZATION_FAIL(_PyOpcode_Deopt[instr_opcode(instr)], SPEC_FAIL_OTHER);
-        return;
-    }
-    _PyFbHeader *h = instr_fb(instr);
-    if (h != NULL) {
-        assert(!is_shared_entry(h));
-        set_counter(h, adaptive_counter_backoff(load_counter(h)));
     }
 }
 
@@ -1368,7 +1400,7 @@ do_specialize_instance_load_attr(PyObject* owner, _PyInstr *instr, PyObject* nam
             }
             // Retry after the cooldown.  A specialised opcode in memory
             // would read the entry that fb_begin() cleared.
-            set_opcode(instr, LOAD_ATTR);
+            set_opcode(instr, LOAD_ATTR, NULL);
             set_counter(&fb->h, adaptive_counter_cooldown());
             return 0;
     }

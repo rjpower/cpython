@@ -5,6 +5,7 @@ import dis
 import gc
 import opcode
 import struct
+import sys
 import unittest
 import weakref
 
@@ -29,6 +30,19 @@ def image_words(code):
 def mode_rows(code):
     contracts = _opcode.get_ir_contract()
     return [(i, contracts[word & 65535]) for i, word in enumerate(image_words(code))]
+
+
+def adaptive_mode_rows(code):
+    contracts = _opcode.get_ir_contract()
+    data = code._co_code_adaptive
+    return [contracts[word & 65535]
+            for word in struct.unpack(f"<{len(data) // 8}Q", data)]
+
+
+def assert_placement_unchanged(test, code):
+    expected = [(row.input_role, row.output_edges) for _, row in mode_rows(code)]
+    actual = [(row.input_role, row.output_edges) for row in adaptive_mode_rows(code)]
+    test.assertEqual(actual, expected)
 
 
 def change_field(word, field, home):
@@ -222,6 +236,199 @@ class AccumulatorCompilerTests(unittest.TestCase):
         words.insert(producer, opcode.opmap["LOAD_FAST"] | (home << 16) | (1 << 28))
         with self.assertRaisesRegex(ValueError, "occupied accumulator home"):
             replace_image(code, words, extra_slots=1)
+
+
+@unittest.skipIf(support.Py_GIL_DISABLED, "carried placement requires the GIL")
+class AccumulatorImageWriterTests(unittest.TestCase):
+    def test_specialization_and_fallback_preserve_placement(self):
+        def add(left, right):
+            return left + right
+
+        for _ in range(100):
+            self.assertEqual(add(11, 31), 42)
+        self.assertTrue(any(row.output_edges & RESULT
+                            for _, row in mode_rows(add.__code__)))
+        self.assertTrue(any(actual.ordinary_handler != expected.ordinary_handler
+            for (_, expected), actual in zip(mode_rows(add.__code__),
+                                             adaptive_mode_rows(add.__code__))))
+        assert_placement_unchanged(self, add.__code__)
+
+        class Provider:
+            def __add__(self, other):
+                return other
+
+        token = Provider()
+        for _ in range(100):
+            self.assertIs(add(token, token), token)
+            self.assertEqual(add(0.25, 0.5), 0.75)
+            self.assertEqual(add(1 << 100, 7), (1 << 100) + 7)
+        assert_placement_unchanged(self, add.__code__)
+
+    def test_line_instruction_and_return_monitoring_preserve_placement(self):
+        def add(left, right):
+            return left + right
+
+        for _ in range(100):
+            self.assertEqual(add(11, 31), 42)
+        self.assertTrue(any(row.output_edges & RESULT
+                            for _, row in mode_rows(add.__code__)))
+        monitoring = sys.monitoring
+        tool = monitoring.DEBUGGER_ID
+        monitoring.use_tool_id(tool, "carried image writers")
+        observed = []
+
+        def callback(code, *args):
+            if code is add.__code__:
+                observed.append(args)
+                assert_placement_unchanged(self, code)
+
+        events = monitoring.events
+        try:
+            for event in (events.LINE, events.INSTRUCTION, events.PY_RETURN):
+                monitoring.register_callback(tool, event, callback)
+            for mask in (events.LINE, events.INSTRUCTION,
+                         events.LINE | events.INSTRUCTION | events.PY_RETURN):
+                with self.subTest(mask=mask):
+                    observed.clear()
+                    monitoring.set_local_events(tool, add.__code__, mask)
+                    self.assertEqual(add(11, 31), 42)
+                    self.assertTrue(observed)
+                    assert_placement_unchanged(self, add.__code__)
+                    monitoring.set_local_events(tool, add.__code__, 0)
+                    self.assertEqual(add(11, 31), 42)
+                    assert_placement_unchanged(self, add.__code__)
+        finally:
+            monitoring.set_local_events(tool, add.__code__, 0)
+            for event in (events.LINE, events.INSTRUCTION, events.PY_RETURN):
+                monitoring.register_callback(tool, event, None)
+            monitoring.free_tool_id(tool)
+
+    def test_monitoring_error_materializes_carried_input(self):
+        def invoke(function, value):
+            return function(value)
+
+        def identity(value):
+            return value
+
+        token = object()
+        for _ in range(100):
+            self.assertIs(invoke(identity, token), token)
+        consumer = next(i for i, row in mode_rows(invoke.__code__)
+                        if row.input_role < 4)
+        monitoring = sys.monitoring
+        tool = monitoring.DEBUGGER_ID
+        monitoring.use_tool_id(tool, "carried observer error")
+
+        def callback(code, offset):
+            if code is invoke.__code__ and offset == consumer:
+                raise RuntimeError("carried observer")
+
+        try:
+            monitoring.register_callback(tool, monitoring.events.INSTRUCTION, callback)
+            monitoring.set_local_events(tool, invoke.__code__, monitoring.events.INSTRUCTION)
+            with self.assertRaisesRegex(RuntimeError, "carried observer"):
+                invoke(identity, token)
+        finally:
+            monitoring.set_local_events(tool, invoke.__code__, 0)
+            monitoring.register_callback(tool, monitoring.events.INSTRUCTION, None)
+            monitoring.free_tool_id(tool)
+        self.assertIs(invoke(identity, token), token)
+        assert_placement_unchanged(self, invoke.__code__)
+
+    def test_monitoring_rewrites_parent_with_armed_continuation(self):
+        monitoring = sys.monitoring
+        tool = monitoring.DEBUGGER_ID
+        pending_events = None
+
+        def child(value):
+            if pending_events is not None:
+                monitoring.set_local_events(tool, invoke.__code__, pending_events)
+                assert_placement_unchanged(self, invoke.__code__)
+            return value
+
+        def invoke(value):
+            return child(value)
+
+        token = object()
+        for _ in range(100):
+            self.assertIs(invoke(token), token)
+        self.assertTrue(any(row.output_edges & RESULT
+                            for _, row in mode_rows(invoke.__code__)))
+        observed = []
+
+        def callback(code, *args):
+            if code is invoke.__code__:
+                observed.append(args)
+                assert_placement_unchanged(self, code)
+
+        events = monitoring.events
+        monitoring.use_tool_id(tool, "armed carried continuation")
+        try:
+            for event in (events.INSTRUCTION, events.PY_RETURN):
+                monitoring.register_callback(tool, event, callback)
+            pending_events = events.INSTRUCTION | events.PY_RETURN
+            self.assertIs(invoke(token), token)
+            self.assertTrue(observed)
+            assert_placement_unchanged(self, invoke.__code__)
+            pending_events = 0
+            self.assertIs(invoke(token), token)
+            assert_placement_unchanged(self, invoke.__code__)
+        finally:
+            monitoring.set_local_events(tool, invoke.__code__, 0)
+            for event in (events.INSTRUCTION, events.PY_RETURN):
+                monitoring.register_callback(tool, event, None)
+            monitoring.free_tool_id(tool)
+
+    def test_monitoring_rewrites_suspended_resume_continuation(self):
+        first, sent = object(), object()
+
+        def leaf():
+            value = yield first
+            return value
+
+        for _ in range(40):
+            generator = leaf()
+            self.assertIs(next(generator), first)
+            with self.assertRaises(StopIteration) as stopped:
+                generator.send(sent)
+            self.assertIs(stopped.exception.value, sent)
+        self.assertTrue(any(row.output_edges & RESUME_INPUT
+                            for _, row in mode_rows(leaf.__code__)))
+        monitoring = sys.monitoring
+        tool = monitoring.DEBUGGER_ID
+        observed = []
+
+        def callback(code, *args):
+            if code is leaf.__code__:
+                observed.append(args)
+                assert_placement_unchanged(self, code)
+
+        monitoring.use_tool_id(tool, "suspended carried continuation")
+        generator = leaf()
+        try:
+            for event in (monitoring.events.LINE, monitoring.events.INSTRUCTION):
+                monitoring.register_callback(tool, event, callback)
+            self.assertIs(next(generator), first)
+            monitoring.set_local_events(tool, leaf.__code__,
+                                        monitoring.events.LINE | monitoring.events.INSTRUCTION)
+            assert_placement_unchanged(self, leaf.__code__)
+            with self.assertRaises(StopIteration) as stopped:
+                generator.send(sent)
+            self.assertIs(stopped.exception.value, sent)
+            self.assertTrue(observed)
+            generator = leaf()
+            self.assertIs(next(generator), first)
+            monitoring.set_local_events(tool, leaf.__code__, 0)
+            assert_placement_unchanged(self, leaf.__code__)
+            with self.assertRaises(StopIteration) as stopped:
+                generator.send(sent)
+            self.assertIs(stopped.exception.value, sent)
+        finally:
+            monitoring.set_local_events(tool, leaf.__code__, 0)
+            for event in (monitoring.events.LINE, monitoring.events.INSTRUCTION):
+                monitoring.register_callback(tool, event, None)
+            monitoring.free_tool_id(tool)
+            generator.close()
 
 
 if __name__ == "__main__":

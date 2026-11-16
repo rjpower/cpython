@@ -1585,7 +1585,7 @@ _PyRegPass_Accumulator(_PyRegCfg *cfg)
     }
     for (int h = 0; h < IR_NUM_HANDLERS; h++) {
         const _PyIRAccumulatorMode *mode = _PyIR_AccumulatorMode((uint16_t)h);
-        if (mode == NULL) {
+        if (mode == NULL || (_PyIR_FormatOf(h)->effects & _PyIR_LEARNED_ONLY)) {
             continue;
         }
         output_cap[mode->ordinary] |= mode->output_edges;

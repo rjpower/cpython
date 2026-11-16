@@ -91,6 +91,8 @@ word_opcode(_PyIRWord *words, int i)
 static inline void
 set_word_opcode(PyCodeObject *code, _PyIRWord *words, int i, int opcode)
 {
+    /* Original opcodes in the monitoring tables stay in the legacy domain.
+     * The immutable site supplies its role and carried-owner placement. */
     _PyIR_SetHandler(&words[i], _PyCode_HandlerFor(code, i, opcode));
 }
 
@@ -2027,7 +2029,7 @@ _Py_call_instrumentation_line(PyThreadState *tstate, _PyInterpreterFrame* frame,
     uint8_t original_opcode;
 done:
     original_opcode = _PyCode_GetOriginalOpcode(line_data, i);
-    if (IR_HANDLER(*instr) == INSTRUMENTED_INSTRUCTION) {
+    if (word_opcode(instr, 0) == INSTRUMENTED_INSTRUCTION) {
         /* A LINE callback may have disabled the last LINE tool while
          * leaving INSTRUCTION monitoring enabled. */
         original_opcode = INSTRUMENTED_INSTRUCTION;

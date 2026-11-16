@@ -91,7 +91,8 @@ _PyIR_AccumulatorHandler(uint16_t ordinary_handler, uint8_t input_role,
     }
     for (int handler = 0; handler < IR_NUM_HANDLERS; handler++) {
         const _PyIRAccumulatorMode *mode = _PyIR_AccumulatorMode(handler);
-        if (mode != NULL && mode->ordinary == ordinary_handler &&
+        if (mode != NULL && !(_PyIR_FormatOf(handler)->effects & _PyIR_LEARNED_ONLY) &&
+            mode->ordinary == ordinary_handler &&
             mode->input_role == input_role && mode->output_edges == output_edges)
         {
             return handler;
@@ -105,6 +106,26 @@ _PyIR_PrimaryContinuationEdge(uint16_t handler)
 {
     const _PyIRAccumulatorMode *mode = _PyIR_AccumulatorMode(handler);
     return mode == NULL ? 0 : mode->primary_edge;
+}
+
+uint16_t
+_PyIR_AccumulatorMonitorHandler(uint16_t site_handler, uint8_t monitor_opcode)
+{
+    if (_PyIR_AccumulatorMode(site_handler) == NULL ||
+        (monitor_opcode != INSTRUMENTED_LINE &&
+         monitor_opcode != INSTRUMENTED_INSTRUCTION))
+    {
+        return _PyIR_ACC_HANDLER_INVALID;
+    }
+    for (uint16_t i = 0; i < _PyIR_AccumulatorMonitorCount; i++) {
+        const _PyIRAccumulatorMonitor *row = &_PyIR_AccumulatorMonitors[i];
+        if (row->site_handler == site_handler &&
+            row->monitor_opcode == monitor_opcode)
+        {
+            return row->handler;
+        }
+    }
+    return _PyIR_ACC_HANDLER_INVALID;
 }
 
 int
@@ -437,10 +458,9 @@ _PyCode_GenericHandler(PyCodeObject *co, int i)
     return _PyCode_InstrHandler(co, i);
 }
 
-int
-_PyCode_HandlerFor(PyCodeObject *co, int i, int opcode)
+static int
+ordinary_handler_for(int handler, int opcode)
 {
-    int handler = _PyCode_InstrHandler(co, i);
     const _PyIRFormat *fmt = _PyIR_FormatOf(handler);
     if (fmt->flags & _PyIR_FUSED) {
         // Instrumentation sees a fused word as a conditional jump
@@ -474,6 +494,31 @@ _PyCode_HandlerFor(PyCodeObject *co, int i, int opcode)
         return handler;
     }
     return _PyIR_CallRoleHandler(handler, opcode);
+}
+
+int
+_PyCode_HandlerFor(PyCodeObject *co, int i, int opcode)
+{
+    int site = _PyCode_InstrHandler(co, i);
+    const _PyIRAccumulatorMode *mode = _PyIR_AccumulatorMode(site);
+    assert(mode != NULL);
+    int target = ordinary_handler_for(mode->ordinary, opcode);
+    if (mode->input_role == _PyIR_ACC_INPUT_NONE && mode->output_edges == 0) {
+        return target;
+    }
+    if (opcode == INSTRUMENTED_LINE || opcode == INSTRUMENTED_INSTRUCTION) {
+        target = _PyIR_AccumulatorMonitorHandler(site, (uint8_t)opcode);
+    }
+    else {
+        target = _PyIR_AccumulatorHandler(target, mode->input_role,
+                                         mode->output_edges);
+    }
+    /* Same-site instrumentation changes effects, never the payload ABI.
+     * Generation closes these finite monitor and event-handler pairs. */
+    if (target == _PyIR_ACC_HANDLER_INVALID) {
+        Py_FatalError("missing mode-preserving instrumented IR handler");
+    }
+    return target;
 }
 
 int

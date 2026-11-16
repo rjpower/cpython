@@ -557,6 +557,7 @@ IR_HELPER_EFFECTS = {
     "IR_BUILD_MAP": frozenset(("escapes",)),
     **{name: frozenset() for name in IR_HELPER_CALLEES},
     "IR_LOOKUP_SPECIAL": frozenset(("escapes",)),
+    "IR_PRE_EFFECT_SLOW_IF": frozenset(),
     "IR_WRITE_OUTPUT": frozenset(),
     "IR_TAKE_INPUT": frozenset(),
     "IR_CLOSE_INPUTS": frozenset(("escapes",)),
@@ -594,6 +595,8 @@ def has_error_without_pop(op: parser.CodeDef) -> bool:
 
 
 NON_ESCAPING_FUNCTIONS = (
+    "__builtin_add_overflow",
+    "__builtin_sub_overflow",
     "coro_awaitable_can_transfer",
     "native_vector_capture",
     "_PyShape_FindTransition",

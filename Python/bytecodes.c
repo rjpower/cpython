@@ -654,8 +654,10 @@ dummy_func(
             int64_t a = _PyValue_IntScaled(left);
             int64_t b = _PyValue_IntScaled(right);
             int64_t sum;
+            int overflow = __builtin_add_overflow(a, b, &sum);
+            IR_PRE_EFFECT_SLOW_IF(overflow);
             STAT_INC(BINARY_OP, hit);
-            if (__builtin_add_overflow(a, b, &sum)) {
+            if (overflow) {
                 res = _PyValue_BoxInt64(PyValue_InlineInt64(left) + PyValue_InlineInt64(right));
             }
             else {
@@ -673,8 +675,10 @@ dummy_func(
             int64_t a = _PyValue_IntScaled(left);
             int64_t b = _PyValue_IntScaled(right);
             int64_t difference;
+            int overflow = __builtin_sub_overflow(a, b, &difference);
+            IR_PRE_EFFECT_SLOW_IF(overflow);
             STAT_INC(BINARY_OP, hit);
-            if (__builtin_sub_overflow(a, b, &difference)) {
+            if (overflow) {
                 res = _PyValue_BoxInt64(PyValue_InlineInt64(left) - PyValue_InlineInt64(right));
             }
             else {

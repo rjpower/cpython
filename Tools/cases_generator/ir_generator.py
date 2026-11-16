@@ -72,6 +72,7 @@ Invariants:
 """
 
 import argparse
+import io
 import ir_numbers
 from ir_read_effects import (
     error_nonnull_value, null_value_condition, value_assignment, value_declaration,
@@ -2414,10 +2415,40 @@ class SlotLayout:
     owning_result: str | None = None  # first publication of a checked owning alias
     native_entry: bool = False  # checked native interpreter-exit homes
     call_kind: str | None = None
+    nonreentrant: bool = False  # physical hot completion after an audited cut
 
     @staticmethod
     def empty() -> "SlotLayout":
         return SlotLayout(False, PointerOffset.zero(), {}, frozenset())
+
+
+def emit_nonreentrant_close(out: CWriter, value: str) -> None:
+    """Consume after whole-set admission; there is no restart after a close."""
+    out.emit("{\n")
+    out.emit(f"bool ir_closed = _PyValue_TryXCloseNoReentry({value});\n")
+    out.emit("assert(ir_closed);\n")
+    out.emit("(void)ir_closed;\n")
+    out.emit("}\n")
+
+
+def emit_nonreentrant_dst(out: CWriter, field: str, value: str) -> None:
+    """Canonical publication with the admitted local/discard close inline."""
+    out.emit(f"if (IR_IS_LOCAL({field})) {{\n")
+    out.emit(f"PyValue ir_old = IR_SLOT({field});\n")
+    out.emit(f"_PyFrame_ReplaceKnownHome(frame, &IR_SLOT({field}), "
+             f"PyValue_Borrow(ir_old), {value});\n")
+    out.emit(f"_PyValue_CheckHome(IR_SLOT({field}));\n")
+    emit_nonreentrant_close(out, "ir_old")
+    out.emit("}\n")
+    out.emit(f"else if ({field} == IR_NO_DST) {{\n")
+    emit_nonreentrant_close(out, value)
+    out.emit("}\n")
+    out.emit("else {\n")
+    out.emit(f"assert(PyValue_IsNull(IR_SLOT({field})) || "
+             f"PyValue_Is(IR_SLOT({field}), {value}));\n")
+    out.emit(f"IR_SLOT({field}) = {value};\n")
+    out.emit(f"_PyValue_CheckTemp(IR_SLOT({field}));\n")
+    out.emit("}\n")
 
 
 @dataclass(frozen=True)
@@ -3096,7 +3127,12 @@ class IRStack(Stack):
                 else:
                     expression = f"{macro}({FIELD_VARS[lay.dst]}, {var.name})"
                 self.dst_stores.append(expression)
-                out.emit(f"{self.dst_stores[-1]};\n")
+                if lay.nonreentrant:
+                    if macro != "IR_STORE_CANONICAL_DST":
+                        raise StackError("hot completion requires canonical output")
+                    emit_nonreentrant_dst(out, FIELD_VARS[lay.dst], var.name)
+                else:
+                    out.emit(f"{self.dst_stores[-1]};\n")
                 if self.published_temporary_result:
                     out.emit("}\n")
                 self.publish_field(lay.dst, var, canonical=macro == "IR_STORE_CANONICAL_DST")
@@ -3368,7 +3404,11 @@ class IREmitter(Emitter):
     def __init__(self, out: CWriter, analysis: Analysis,
                  formats: dict[str, IRFormat]):
         super().__init__(out, analysis.labels)
+        self.analysis = analysis
         self.formats = formats
+        self.split_mode = "ORDINARY"
+        self.split_name = ""
+        self.split_cut = None
         # Global labels use the same emitter without entering emit_handler.
         # They have no certifying source contract or per-handler receipts.
         self.null_outputs: frozenset[str] | None = None
@@ -3406,6 +3446,7 @@ class IREmitter(Emitter):
         self._replacers["IR_RETIRE_PUBLISHED_RESULT"] = self.retire_published
         self._replacers["IR_RETIRE_PUBLISHED_PAIR"] = self.retire_published
         self._replacers["IR_CANONICAL_OUTPUTS"] = self.canonical_outputs
+        self._replacers["IR_PRE_EFFECT_SLOW_IF"] = self.pre_effect_slow_if
         self._replacers["IR_GUARD_SHAPE_READ"] = self.guard_shape_read
         self._replacers["IR_DUP_SHAPE_READ"] = self.shape_read_value
         self._replacers["IR_FINISH_VALUE_OPERATION"] = self.finish_value_operation
@@ -3766,6 +3807,13 @@ class IREmitter(Emitter):
 
     def emit_ordered_retirement(self, first, second, failure_result, temps, window):
         """Retire owners in order, checking each after the preceding close."""
+        if self.split_mode == "HOT":
+            assert temps == "NULL" and window is None
+            for value in (first, second):
+                if value is not None:
+                    emit_nonreentrant_close(self.out, value)
+                    self.emit(f"{value} = PyValue_NULL;\n")
+            return
         self.emit("{\n")
         boxes = " || value_temps->count != 0" if temps != "NULL" else ""
         self.emit(f"int retire_needed = _PyValue_MayDealloc({first}){boxes};\n")
@@ -3990,6 +4038,26 @@ class IREmitter(Emitter):
         self.macro_args(tkn, tkn_iter, len(uop.stack.outputs))
         return True
 
+    def pre_effect_slow_if(self, tkn, tkn_iter, uop, storage, inst):
+        condition, = self.macro_args(tkn, tkn_iter, 1)
+        if self.split_mode != "HOT":
+            return True
+        stack = storage.stack
+        if (self.statement is not self.split_cut or condition != "overflow"
+                or not isinstance(stack, IRStack) or stack.home_writes
+                or stack.reloaded or stack.possible_native_owners
+                or self.pending_owner is not None or self.boxes):
+            raise analysis_error("pre-effect cut has an acquired owner or changed home", tkn)
+        # The source receipt proves both inputs and the nonoverflow result
+        # inline. Only the displaced local can carry a mortal count; there
+        # is no second mortal closing owner with which it could alias.
+        field = FIELD_VARS[self.format_of(inst).field_of(ROLE_DST)]
+        self.emit(f"if ({condition} || (IR_IS_LOCAL({field}) && "
+                  f"_PyValue_MayDealloc(IR_SLOT({field})))) {{\n")
+        self.emit(f"Py_MUSTTAIL return _PyIR_Slow_{self.split_name}(TAIL_CALL_ARGS);\n")
+        self.emit("}\n")
+        return True
+
     def input_slot(self, inst: Instruction, index: int) -> str:
         """The slot of input index, from the handler's word as read before
         the operation ran: no reload happens between an operation and the
@@ -4044,6 +4112,11 @@ class IREmitter(Emitter):
         run __del__ or a weakref callback, which can run any Python."""
         self.error_local_dst = True
         self.emit("if (!PyValue_IsNull(ir_displaced)) {\n")
+        if self.split_mode == "HOT":
+            emit_nonreentrant_close(self.out, "ir_displaced")
+            self.emit("ir_displaced = PyValue_NULL;\n")
+            self.emit("}\n")
+            return
         self.emit("frame->phase_state = 0;\n")
         self.emit("if (finish_displaced_local(tstate, frame, next_instr, "
                   f"{self.temps}, ir_displaced) < 0) {{\n")
@@ -4410,6 +4483,21 @@ class IREmitter(Emitter):
         return True
 
     def value_close_specialized(self, tkn, tkn_iter, uop, storage, inst):
+        if self.split_mode == "HOT":
+            args, _ = self.instruction_macro_args(tkn, tkn_iter)
+            if (len(args) != 2 or len(args[0]) != 1
+                    or args[0][0].kind != "IDENTIFIER"):
+                raise analysis_error("hot close requires one scalar input", tkn)
+            name = args[0][0]
+            field = self.view_field(name, storage)
+            if field is not None:
+                self.spend_owner(field, tkn, storage)
+                self.ensure_consumed(field, storage)
+                value = owner_name(field)
+            else:
+                value = name.text
+            emit_nonreentrant_close(self.out, value)
+            return self.value_kill(name, storage, False)
         lparen = next(tkn_iter)
         assert lparen.kind == "LPAREN"
         field = self.view_field(tkn_iter.peek(), storage)
@@ -6547,7 +6635,31 @@ def generate_handler(name: str, inst: Instruction, fmt: IRFormat,
                 f"(PyValue) in one handler; give one of them another name",
                 inst.where)
     emitter.declared_roles = roles
-    emit_handler(name, inst, fmt, emitter, out, record, {})
+    cut = pre_effect_split_source(inst, fmt)
+    if cut is None or record:
+        emit_handler(name, inst, fmt, emitter, out, record, {})
+        return
+    # Public receipts describe the union, including all real cold effects.
+    # Physical emitters independently use the same source/roles and cannot
+    # replace these receipts with the hot arm's narrower effect footprint.
+    ordinary = io.StringIO()
+    logical_out = CWriter(ordinary, out.base_column // 4, out.line_directives)
+    emitter.out = logical_out
+    try:
+        emit_handler(name, inst, fmt, emitter, logical_out, record, {})
+    finally:
+        emitter.out = saved
+    out.emit("#if defined(Py_GIL_DISABLED) || defined(Py_DEBUG) || defined(Py_REF_DEBUG) || defined(Py_STATS)\n")
+    out.emit(ordinary.getvalue())
+    out.emit("#else\n")
+    for mode in ("SLOW", "HOT"):
+        physical = IREmitter(out, emitter.analysis, emitter.formats)
+        for attribute in ("execution_variant", "result_publication", "declared_roles",
+                          "boxes", "handler_format", "allowed_error_checkpoints"):
+            setattr(physical, attribute, getattr(emitter, attribute))
+        physical.split_mode, physical.split_name, physical.split_cut = mode, name, cut
+        emit_handler(name, inst, fmt, physical, out, False, {})
+    out.emit("#endif\n")
 
 
 @dataclass(frozen=True)
@@ -6757,8 +6869,10 @@ def canonical_inline_int_source(parts: list[Uop]) -> CanonicalResult | None:
             int64_t a = _PyValue_IntScaled(left);
             int64_t b = _PyValue_IntScaled(right);
             int64_t {result};
+            int overflow = {builtin}(a, b, &{result});
+            IR_PRE_EFFECT_SLOW_IF(overflow);
             STAT_INC(BINARY_OP, hit);
-            if ({builtin}(a, b, &{result})) {{
+            if (overflow) {{
                 res = _PyValue_BoxInt64(PyValue_InlineInt64(left) {operator} PyValue_InlineInt64(right));
             }}
             else {{
@@ -6774,6 +6888,31 @@ def canonical_inline_int_source(parts: list[Uop]) -> CanonicalResult | None:
         if canonical_body_tokens(parts[2]) == [t.text for t in tokenize(body)]:
             return CanonicalResult(parts[2], "res")
     return None
+
+
+def pre_effect_split_source(inst: Instruction, fmt: IRFormat) -> SimpleStmt | None:
+    """One audited arithmetic cut, reusing its complete canonical source proof.
+
+    This is not arbitrary-C purity inference. The existing receipt checks
+    guards, the overflow calculation and arms, input retirement and the
+    exact scalar IO. Unknown/moved cuts are refused before any split emits.
+    """
+    declarations = [(part, stmt) for part in inst.parts if isinstance(part, Uop)
+                    for stmt in part.body.body if isinstance(stmt, SimpleStmt)
+                    and any(t.text == "IR_PRE_EFFECT_SLOW_IF" for t in stmt.contents)]
+    occurrences = [token for part in inst.parts if isinstance(part, Uop)
+                   for token in part.body.tokens() if token.text == "IR_PRE_EFFECT_SLOW_IF"]
+    if not occurrences:
+        return None
+    parts = [part for part in inst.parts if isinstance(part, Uop)]
+    proof = canonical_inline_int_source(parts)
+    if (len(occurrences) != 1 or len(declarations) != 1 or proof is None
+            or declarations[0][0] is not proof.producer or fmt.window
+            or not fmt.store_dst or fmt.n_inputs != 2
+            or inst.properties.switches_frame or inst.properties.needs_prev
+            or inst.is_target):
+        raise analysis_error("pre-effect split requires the checked scalar arithmetic source", inst.where)
+    return declarations[0][1]
 
 
 def canonical_result_source(inst: Instruction, fmt: IRFormat
@@ -7043,10 +7182,8 @@ def current_operation_preserves_scratch(inst: Instruction, fmt: IRFormat, source
         not inst.properties.switches_frame)
 
 
-def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
-                 emitter: IREmitter, out: CWriter, record: bool,
-                 roles: dict[str, set[str]]) -> None:
-    "One pass of generate_handler, which records the roles it finds"
+def prepare_handler_emission(name, inst, fmt, emitter, record):
+    """Reset logical receipts; physical variants use independent emitters."""
     emitter.pending_owner = None
     emitter.shape_read_guards = 0
     emitter.shape_read_uses = 0
@@ -7100,9 +7237,18 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
     emitter.call_finished = False
     emitter.call_fallback_used = False
     emitter.call_fallback = f"call_transaction_fallback_{name}"
+    return operation, transaction
+
+
+def emit_handler_entry(name, inst, fmt, emitter, out, record, operation, transaction):
+    """Semantic entry happens once; a private slow body receives advanced PC."""
     is_target = inst.is_target and name == inst.name
     out.emit("\n")
-    out.emit(f"TARGET({name}) {{\n")
+    if emitter.split_mode == "SLOW":
+        out.emit(f"static Py_NO_INLINE PyValue Py_PRESERVE_NONE_CC "
+                 f"_PyIR_Slow_{name}(TAIL_CALL_PARAMS) {{\n")
+    else:
+        out.emit(f"TARGET({name}) {{\n")
     bridge_bound = value_bridge_bound(name, inst)
     out.emit(f"int opcode = {canonical_handler(name)};\n")
     out.emit(f"(void)(opcode);\n")
@@ -7120,12 +7266,14 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
                                    "STORE_ATTR_INSTANCE_VALUE", "STORE_ATTR_SHAPE", "STORE_ATTR_SHAPE_ADD",
                                    "LOAD_ATTR_INSTANCE_VALUE", "LOAD_ATTR_SHAPE",
                                    "LOAD_ATTR_MODULE", "LOAD_ATTR_WITH_HINT") else "const "
-        out.emit(f"_PyIRWord* {qualifier}this_instr = next_instr;\n")
+        site = "next_instr - 1" if emitter.split_mode == "SLOW" else "next_instr"
+        out.emit(f"_PyIRWord* {qualifier}this_instr = {site};\n")
         out.emit("(void)this_instr;\n")
-    if not inst.properties.no_save_ip:
-        out.emit(f"frame->instr_ptr = next_instr;\n")
-    out.emit(f"next_instr += 1;\n")
-    out.emit(f"INSTRUCTION_STATS({canonical_handler(name)});\n")
+    if emitter.split_mode != "SLOW":
+        if not inst.properties.no_save_ip:
+            out.emit(f"frame->instr_ptr = next_instr;\n")
+        out.emit("next_instr += 1;\n")
+        out.emit(f"INSTRUCTION_STATS({canonical_handler(name)});\n")
     if is_target:
         qualifier = "" if transaction or emitter.result_publication is not None or inst.name == "BINARY_OP" or canonical_handler(name) in ("CALL", "CALL_KW", "STORE_SUBSCR", "LOAD_GLOBAL", "LOAD_ATTR", "STORE_ATTR") else "const "
         out.emit(f"_PyIRWord* {qualifier}this_instr = next_instr - 1;\n")
@@ -7236,6 +7384,11 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
             out.emit(f"(void){own};\n")
     for box in sorted(emitter.boxes):
         out.emit(f"PyObject *{box} = NULL;\n")
+    return mode, call_window
+
+
+def emit_handler_body(name, inst, fmt, emitter, out, mode, call_window, roles):
+    """Emit the same parsed uops under ordinary/hot/slow physical lowering."""
     layout = slot_layout(inst, fmt, mode)
     canonical = canonical_result_source(inst, fmt)
     layout = replace(layout, canonical_frame_transfer=canonical_frame_transfer_input(inst),
@@ -7247,6 +7400,7 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
     if emitter.execution_variant is not None:
         layout = replace(layout, local_fields=emitter.execution_variant.local_fields,
                          temp_fields=emitter.execution_variant.temp_fields)
+    layout = replace(layout, nonreentrant=emitter.split_mode == "HOT")
     stack: Stack = IRStack(layout, roles)
     insert_braces = len([p for p in inst.parts if isinstance(p, Uop)]) > 1
     reachable = True
@@ -7262,6 +7416,12 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
             (emitter.shape_read_guards != 1 or emitter.shape_read_uses != 1 or
              not stack.shape_read_complete)):
         raise analysis_error("polymorphic shape execution needs one dominating checked read", inst.where)
+    return reachable, stack
+
+
+def emit_handler_finish(name, inst, fmt, emitter, out, mode, call_window,
+                        reachable, stack):
+    """Publish outputs and finish the existing logical owner/error receipts."""
     out.start_line()
     if reachable:
         assert isinstance(stack, IRStack)
@@ -7356,6 +7516,16 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
                            for event in completions}
         emitter.ownership_events.extend(sorted(completions,
                                               key=lambda event: (event.dst, event.src)))
+
+
+def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
+                 emitter: IREmitter, out: CWriter, record: bool,
+                 roles: dict[str, set[str]]) -> None:
+    operation, transaction = prepare_handler_emission(name, inst, fmt, emitter, record)
+    mode, call_window = emit_handler_entry(
+        name, inst, fmt, emitter, out, record, operation, transaction)
+    reachable, stack = emit_handler_body(name, inst, fmt, emitter, out, mode, call_window, roles)
+    emit_handler_finish(name, inst, fmt, emitter, out, mode, call_window, reachable, stack)
 
 
 def generate_ir_cases(analysis: Analysis, formats: dict[str, IRFormat],

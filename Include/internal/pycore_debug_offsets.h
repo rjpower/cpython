@@ -12,8 +12,8 @@ extern "C" {
 
 #define _Py_Debug_Cookie "pyjitdbg"
 #define _Py_Debug_OffsetsSchema 1
-/* Format 1: register IR and the current tagged PyValue representation. */
-#define _Py_Debug_OffsetsABI (UINT64_C(1) << 32 | \
+/* Format 2: typed return continuations and statically carried PyValue owners. */
+#define _Py_Debug_OffsetsABI (UINT64_C(2) << 32 | \
     (uint64_t)SIZEOF_VOID_P << 16 | (uint64_t)sizeof(PyValue) << 8 | \
     (uint64_t)PY_BIG_ENDIAN)
 

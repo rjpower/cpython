@@ -57,10 +57,8 @@ struct _PyInterpreterFrame {
     /* Index of thread-local bytecode containing instr_ptr. */
     int32_t tlbc_index;
 #endif
-    /* The slot that receives the value when control comes back to this
-     * frame: the dst of the call it is making, or for a suspended
-     * generator the slot of the value it yielded, where the value sent in
-     * goes. */
+    /* Typed _PyIRContinuation storage: kind plus recipient/cold-spill index.
+     * Its physical width and offset are also exported to remote readers. */
     uint16_t return_slot;
     /* Virtual empty **kwargs local, or IR_NO_DST when no binding is pending. */
     uint16_t pending_kwargs;

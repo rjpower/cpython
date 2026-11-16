@@ -44,6 +44,21 @@ _PyFrame_InstrOffset(_PyInterpreterFrame *f, const _PyIRWord *instr)
     return (int)(instr - f->ir_words);
 }
 
+/* Bind once at the producing edge. The common image validator and executable
+ * builder establish the kind and physical recipient, independently of the
+ * currently selected adaptive handler. */
+static inline _PyIRContinuation
+_PyFrame_PrimaryContinuation(_PyInterpreterFrame *frame, const _PyIRWord *site)
+{
+    const _PyCodeExec *exec = _PyFrame_Exec(frame);
+    int offset = _PyFrame_InstrOffset(frame, site);
+    assert(offset >= 0 && (uint32_t)offset < exec->nwords);
+    assert(exec->primary_continuations != NULL);
+    _PyIRContinuation continuation = exec->primary_continuations[offset];
+    assert(_PyIR_ContinuationValid(continuation));
+    return continuation;
+}
+
 /* The word of the instruction at a word index. */
 static inline _PyIRWord *
 _PyFrame_InstrAt(_PyInterpreterFrame *f, int offset)
@@ -230,28 +245,33 @@ _PyFrame_CloseHomeRange(_PyInterpreterFrame *frame, PyValue *homes, int count)
     }
 }
 
-/* Hand v to f, which a call returns to or a send resumes: it goes to the
- * slot that f named. A temporary destination has no owner; a local's old value,
- * where a call stores its result in a local, is released as STORE_FAST
- * releases it. */
+/* Cold publication also materializes an ACC recipient in its reserved home.
+ * Native generator entry and observer/effect ingress use this path; generated
+ * fast completion carries ACC directly to its statically compatible target. */
 static inline void
 _PyFrame_PublishReturnSlot(_PyInterpreterFrame *f, PyValue v)
 {
     f->phase_state = 0;
+    _PyIRContinuation continuation = f->return_slot;
+    assert(_PyIR_ContinuationValid(continuation));
+    unsigned int kind = _PyIR_ContinuationKind(continuation);
+    unsigned int index = _PyIR_ContinuationIndex(continuation);
+    assert(kind != _PyIR_CONT_DISCARD);
 #ifdef Py_DEBUG
     if (f->owner != FRAME_OWNED_BY_INTERPRETER) {
-        assert(f->return_slot < _PyFrame_NumSlots(f));
+        assert(index < (unsigned int)_PyFrame_NumSlots(f));
     }
 #endif
-    /* Caller publication reserves a vacant scratch recipient. Its physical
-     * word is not a displaced owner; interpreter entry also receives once. */
     PyValue old = PyValue_NULL;
-    if (f->owner != FRAME_OWNED_BY_INTERPRETER &&
-        f->return_slot < _PyFrame_GetCode(f)->co_nlocalsplus)
-    {
-        old = f->base[f->return_slot];
+    if (kind == _PyIR_CONT_LOCAL_REPLACE) {
+        assert(f->owner != FRAME_OWNED_BY_INTERPRETER);
+        assert(index < (unsigned int)_PyFrame_GetCode(f)->co_nlocalsplus);
+        old = f->base[index];
     }
-    f->base[f->return_slot] = v;
+    else {
+        assert(PyValue_IsNull(f->base[index]));
+    }
+    f->base[index] = v;
     _PyValue_CheckHome(v);
     PyValue_XCLOSE(old);
 }
@@ -266,7 +286,7 @@ _PyFrame_SetReturnValue(_PyInterpreterFrame *f, PyValue v)
     if (redirected) {
         _PyFrame_CompleteRedirect(f);
     }
-    if (f->return_slot == IR_NO_DST) {
+    if (_PyIR_ContinuationKind(f->return_slot) == _PyIR_CONT_DISCARD) {
         PyValue_XCLOSE(v);
         return redirected;
     }
@@ -492,7 +512,7 @@ _PyFrame_Initialize(
     (void)tstate;
     _PyFrame_InitIRInstrPtr(frame, code);
     frame->return_pc = frame->instr_ptr;
-    frame->return_slot = 0;
+    frame->return_slot = _PyIR_ContinuationVacant(0);
     frame->pending_kwargs = IR_NO_DST;
     frame->pending_redirect = 0;
     frame->phase_state = 0;
@@ -857,7 +877,7 @@ _PyFrame_InitializeTrampoline(_PyInterpreterFrame *frame, PyCodeObject *code,
     frame->lltrace = 0;
 #endif
     assert(return_slot < _PyFrame_NumSlotsForCodeObject(code));
-    frame->return_slot = (uint16_t)return_slot;
+    frame->return_slot = _PyIR_ContinuationVacant(return_slot);
     frame->return_pc = frame->instr_ptr;
     frame->pending_kwargs = IR_NO_DST;
     frame->pending_redirect = 0;

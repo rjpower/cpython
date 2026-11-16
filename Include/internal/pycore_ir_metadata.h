@@ -480,6 +480,9 @@ const _PyIROwnershipEvent _PyIR_OwnerPrograms[154] = {
 #define INSTRUMENTED_YIELD_VALUE_ACC_RESUME_INSTRUMENTED_INSTRUCTION 586
 #define INSTRUMENTED_YIELD_DELEGATED_ACC_RESUME_INSTRUMENTED_LINE 587
 #define INSTRUMENTED_YIELD_DELEGATED_ACC_RESUME_INSTRUMENTED_INSTRUCTION 588
+#define CLEANUP_THROW_ACC_COMPLETED                    589
+#define CLEANUP_THROW_ACC_COMPLETED_INSTRUMENTED_LINE  590
+#define CLEANUP_THROW_ACC_COMPLETED_INSTRUMENTED_INSTRUCTION 591
 
 #define _PyIR_H_SPECIALIZED 1
 #define _PyIR_H_INSTRUMENTED 2
@@ -1060,6 +1063,9 @@ const uint16_t _PyIR_HandlerFlags[IR_NUM_HANDLERS] = {
     [586] = _PyIR_H_METADATA | _PyIR_H_DISPATCH | _PyIR_H_SAVES_IP | _PyIR_H_INSTRUMENTED | _PyIR_H_IR_ONLY, /* INSTRUMENTED_YIELD_VALUE_ACC_RESUME_INSTRUMENTED_INSTRUCTION */
     [587] = _PyIR_H_METADATA | _PyIR_H_DISPATCH | _PyIR_H_SAVES_IP | _PyIR_H_INSTRUMENTED | _PyIR_H_IR_ONLY, /* INSTRUMENTED_YIELD_DELEGATED_ACC_RESUME_INSTRUMENTED_LINE */
     [588] = _PyIR_H_METADATA | _PyIR_H_DISPATCH | _PyIR_H_SAVES_IP | _PyIR_H_INSTRUMENTED | _PyIR_H_IR_ONLY, /* INSTRUMENTED_YIELD_DELEGATED_ACC_RESUME_INSTRUMENTED_INSTRUCTION */
+    [589] = _PyIR_H_METADATA | _PyIR_H_DISPATCH | _PyIR_H_SAVES_IP | _PyIR_H_IR_ONLY | _PyIR_H_PRISTINE, /* CLEANUP_THROW_ACC_COMPLETED */
+    [590] = _PyIR_H_METADATA | _PyIR_H_DISPATCH | _PyIR_H_SAVES_IP | _PyIR_H_INSTRUMENTED | _PyIR_H_IR_ONLY, /* CLEANUP_THROW_ACC_COMPLETED_INSTRUMENTED_LINE */
+    [591] = _PyIR_H_METADATA | _PyIR_H_DISPATCH | _PyIR_H_SAVES_IP | _PyIR_H_INSTRUMENTED | _PyIR_H_IR_ONLY, /* CLEANUP_THROW_ACC_COMPLETED_INSTRUMENTED_INSTRUCTION */
 };
 #endif
 
@@ -1630,6 +1636,9 @@ const uint16_t _PyIR_HandlerBase[IR_NUM_HANDLERS] = {
     [586] = 237, /* INSTRUMENTED_YIELD_VALUE_ACC_RESUME_INSTRUMENTED_INSTRUCTION */
     [587] = 255, /* INSTRUMENTED_YIELD_DELEGATED_ACC_RESUME_INSTRUMENTED_LINE */
     [588] = 237, /* INSTRUMENTED_YIELD_DELEGATED_ACC_RESUME_INSTRUMENTED_INSTRUCTION */
+    [589] = 87, /* CLEANUP_THROW_ACC_COMPLETED */
+    [590] = 255, /* CLEANUP_THROW_ACC_COMPLETED_INSTRUMENTED_LINE */
+    [591] = 237, /* CLEANUP_THROW_ACC_COMPLETED_INSTRUMENTED_INSTRUCTION */
 };
 #endif
 
@@ -2187,6 +2196,9 @@ const _PyIRAccumulatorMode _PyIR_AccumulatorModes[IR_NUM_HANDLERS] = {
     [586] = { 237, 586, 255, 8, 8, 0 }, /* INSTRUMENTED_YIELD_VALUE_ACC_RESUME_INSTRUMENTED_INSTRUCTION */
     [587] = { 255, 587, 255, 8, 8, 0 }, /* INSTRUMENTED_YIELD_DELEGATED_ACC_RESUME_INSTRUMENTED_LINE */
     [588] = { 237, 588, 255, 8, 8, 0 }, /* INSTRUMENTED_YIELD_DELEGATED_ACC_RESUME_INSTRUMENTED_INSTRUCTION */
+    [589] = { 87, 589, 255, 4, 4, 0 }, /* CLEANUP_THROW_ACC_COMPLETED */
+    [590] = { 255, 590, 255, 4, 4, 0 }, /* CLEANUP_THROW_ACC_COMPLETED_INSTRUMENTED_LINE */
+    [591] = { 237, 591, 255, 4, 4, 0 }, /* CLEANUP_THROW_ACC_COMPLETED_INSTRUMENTED_INSTRUCTION */
 };
 #endif
 
@@ -2224,6 +2236,8 @@ const _PyIRAccumulatorMonitor _PyIR_AccumulatorMonitors[] = {
     { 380, 237, 472 },
     { 381, 255, 473 },
     { 381, 237, 474 },
+    { 589, 255, 590 },
+    { 589, 237, 591 },
     { 382, 255, 475 },
     { 382, 237, 476 },
     { 383, 255, 477 },
@@ -2295,7 +2309,7 @@ const _PyIRAccumulatorMonitor _PyIR_AccumulatorMonitors[] = {
     { 433, 255, 587 },
     { 433, 237, 588 },
 };
-const uint16_t _PyIR_AccumulatorMonitorCount = 100;
+const uint16_t _PyIR_AccumulatorMonitorCount = 102;
 #endif
 
 /* Numbers reserved by ir_numbers.txt for the steps that add handlers, inclusive; they stay holes until used */
@@ -2402,9 +2416,9 @@ typedef _PyFbBinary _PyFb_STORE_SUBSCR;
 typedef _PyFbUnary _PyFb_TO_BOOL;
 typedef _PyFbUnary _PyFb_UNPACK_SEQUENCE;
 
-PyAPI_DATA(const _PyIRFormat) _PyIR_Formats[589];
+PyAPI_DATA(const _PyIRFormat) _PyIR_Formats[592];
 #ifdef NEED_IR_METADATA
-const _PyIRFormat _PyIR_Formats[589] = {
+const _PyIRFormat _PyIR_Formats[592] = {
     [CACHE] = { .flags = _PyIR_VALID, .effects = 0, .roles = { _PyIR_ROLE_NONE, _PyIR_ROLE_NONE, _PyIR_ROLE_NONE, _PyIR_ROLE_NONE }, .imm = _PyIR_LOC_NONE, .fb = _PyIR_LOC_NONE, .ninputs = 0, .dst = _PyIR_NO_DST, .borrow_mask = 0x0, .fb_kind = 0, .fb_size = 0, .result_phase = _PyIR_RESULT_PHASE_NONE, .output_kind = _PyIR_OUTPUT_REGISTER_DST, .transfer_kind = _PyIR_TRANSFER_UNKNOWN, .owner_program = 22, .owner_events = 1, .call_input_holes = 0, .error_routes = 0, .observer_outcome = { _PyIR_OBSERVER_NONE, _PyIR_OBSERVER_NONE }, .reads = { 0, _PyIR_EXT_FIXED }, .writes = { 0, _PyIR_EXT_FIXED }, .through = { 0, _PyIR_EXT_FIXED }, .shadow = CACHE, .twin = 0, .events = 0 },
     [BINARY_SLICE] = { .flags = _PyIR_VALID | _PyIR_STORE_DST | _PyIR_RUNS_CODE | _PyIR_DISCARDS, .effects = _PyIR_RAISES | _PyIR_ESCAPES | _PyIR_RUNS_PYTHON | _PyIR_ALLOCATES, .roles = { _PyIR_ROLE_DST, _PyIR_ROLE_IN0 + 0, _PyIR_ROLE_IN0 + 1, _PyIR_ROLE_IN0 + 2 }, .imm = _PyIR_LOC_NONE, .fb = _PyIR_LOC_NONE, .ninputs = 3, .dst = -3, .borrow_mask = 0x7, .fb_kind = 0, .fb_size = 0, .result_phase = _PyIR_RESULT_PHASE_NONE, .output_kind = _PyIR_OUTPUT_REGISTER_DST, .transfer_kind = _PyIR_TRANSFER_UNKNOWN, .owner_program = 22, .owner_events = 1, .call_input_holes = 0, .error_routes = 0, .observer_outcome = { _PyIR_OBSERVER_NONE, _PyIR_OBSERVER_NONE }, .reads = { 3, _PyIR_EXT_FIXED }, .writes = { 1, _PyIR_EXT_FIXED }, .through = { 0, _PyIR_EXT_FIXED }, .shadow = BINARY_SLICE, .twin = 0, .events = 0 },
     [BUILD_TEMPLATE] = { .flags = _PyIR_VALID | _PyIR_STORE_DST | _PyIR_RUNS_CODE | _PyIR_DISCARDS, .effects = _PyIR_RAISES | _PyIR_ESCAPES | _PyIR_RUNS_PYTHON | _PyIR_ALLOCATES | _PyIR_BOXES, .roles = { _PyIR_ROLE_DST, _PyIR_ROLE_IN0 + 0, _PyIR_ROLE_IN0 + 1, _PyIR_ROLE_NONE }, .imm = _PyIR_LOC_NONE, .fb = _PyIR_LOC_NONE, .ninputs = 2, .dst = -2, .borrow_mask = 0x3, .fb_kind = 0, .fb_size = 0, .result_phase = _PyIR_RESULT_PHASE_NONE, .output_kind = _PyIR_OUTPUT_REGISTER_DST, .transfer_kind = _PyIR_TRANSFER_UNKNOWN, .owner_program = 22, .owner_events = 1, .call_input_holes = 0, .error_routes = 0, .observer_outcome = { _PyIR_OBSERVER_NONE, _PyIR_OBSERVER_NONE }, .reads = { 2, _PyIR_EXT_FIXED }, .writes = { 1, _PyIR_EXT_FIXED }, .through = { 0, _PyIR_EXT_FIXED }, .shadow = BUILD_TEMPLATE, .twin = 0, .events = 0 },
@@ -2958,12 +2972,15 @@ const _PyIRFormat _PyIR_Formats[589] = {
     [INSTRUMENTED_YIELD_VALUE_ACC_RESUME_INSTRUMENTED_INSTRUCTION] = { .flags = _PyIR_VALID | _PyIR_WINDOW | _PyIR_RUNS_CODE | _PyIR_DISCARDS, .effects = _PyIR_RAISES | _PyIR_ESCAPES | _PyIR_RUNS_PYTHON | _PyIR_ALLOCATES | _PyIR_LEARNED_ONLY, .roles = { _PyIR_ROLE_DST, _PyIR_ROLE_BASE, _PyIR_ROLE_IMM, _PyIR_ROLE_NONE }, .imm = _PyIR_LOC_C, .fb = _PyIR_LOC_NONE, .ninputs = 0, .dst = 0, .borrow_mask = 0x0, .fb_kind = 0, .fb_size = 0, .result_phase = _PyIR_RESULT_PHASE_NONE, .output_kind = _PyIR_OUTPUT_WINDOW, .transfer_kind = _PyIR_TRANSFER_UNKNOWN, .owner_program = 0, .owner_events = 0, .call_input_holes = 0, .error_routes = 0, .observer_outcome = { _PyIR_OBSERVER_NONE, _PyIR_OBSERVER_NONE }, .reads = { 0, _PyIR_EXT_FIXED }, .writes = { 0, _PyIR_EXT_FIXED }, .through = { 0, _PyIR_EXT_FIXED }, .shadow = INSTRUMENTED_INSTRUCTION, .twin = INSTRUMENTED_YIELD_VALUE_ACC_RESUME_INSTRUMENTED_INSTRUCTION, .events = (1u << PY_MONITORING_EVENT_INSTRUCTION) },
     [INSTRUMENTED_YIELD_DELEGATED_ACC_RESUME_INSTRUMENTED_LINE] = { .flags = _PyIR_VALID | _PyIR_NO_FOLD | _PyIR_STORE_DST | _PyIR_RUNS_CODE | _PyIR_DISCARDS, .effects = _PyIR_ESCAPES | _PyIR_RUNS_PYTHON | _PyIR_ALLOCATES | _PyIR_LEARNED_ONLY, .roles = { _PyIR_ROLE_DST, _PyIR_ROLE_IN0 + 2, _PyIR_ROLE_NONE, _PyIR_ROLE_IN0 + 0 }, .imm = _PyIR_LOC_NONE, .fb = _PyIR_LOC_NONE, .ninputs = 3, .dst = -1, .borrow_mask = 0x0, .fb_kind = 0, .fb_size = 0, .result_phase = _PyIR_RESULT_PHASE_NONE, .output_kind = _PyIR_OUTPUT_REGISTER_DST, .transfer_kind = _PyIR_TRANSFER_UNKNOWN, .owner_program = 0, .owner_events = 0, .call_input_holes = 0, .error_routes = 0, .observer_outcome = { _PyIR_OBSERVER_NONE, _PyIR_OBSERVER_NONE }, .reads = { 0, _PyIR_EXT_FIXED }, .writes = { 0, _PyIR_EXT_FIXED }, .through = { 0, _PyIR_EXT_FIXED }, .shadow = INSTRUMENTED_LINE, .twin = INSTRUMENTED_YIELD_DELEGATED_ACC_RESUME_INSTRUMENTED_LINE, .events = (1u << PY_MONITORING_EVENT_LINE) },
     [INSTRUMENTED_YIELD_DELEGATED_ACC_RESUME_INSTRUMENTED_INSTRUCTION] = { .flags = _PyIR_VALID | _PyIR_NO_FOLD | _PyIR_STORE_DST | _PyIR_RUNS_CODE | _PyIR_DISCARDS, .effects = _PyIR_RAISES | _PyIR_ESCAPES | _PyIR_RUNS_PYTHON | _PyIR_ALLOCATES | _PyIR_LEARNED_ONLY, .roles = { _PyIR_ROLE_DST, _PyIR_ROLE_IN0 + 2, _PyIR_ROLE_NONE, _PyIR_ROLE_IN0 + 0 }, .imm = _PyIR_LOC_NONE, .fb = _PyIR_LOC_NONE, .ninputs = 3, .dst = -1, .borrow_mask = 0x0, .fb_kind = 0, .fb_size = 0, .result_phase = _PyIR_RESULT_PHASE_NONE, .output_kind = _PyIR_OUTPUT_REGISTER_DST, .transfer_kind = _PyIR_TRANSFER_UNKNOWN, .owner_program = 0, .owner_events = 0, .call_input_holes = 0, .error_routes = 0, .observer_outcome = { _PyIR_OBSERVER_NONE, _PyIR_OBSERVER_NONE }, .reads = { 0, _PyIR_EXT_FIXED }, .writes = { 0, _PyIR_EXT_FIXED }, .through = { 0, _PyIR_EXT_FIXED }, .shadow = INSTRUMENTED_INSTRUCTION, .twin = INSTRUMENTED_YIELD_DELEGATED_ACC_RESUME_INSTRUMENTED_INSTRUCTION, .events = (1u << PY_MONITORING_EVENT_INSTRUCTION) },
+    [CLEANUP_THROW_ACC_COMPLETED] = { .flags = _PyIR_VALID | _PyIR_WINDOW | _PyIR_JUMPS | _PyIR_RUNS_CODE | _PyIR_JUMP_ALWAYS | _PyIR_DISCARDS | _PyIR_ABRUPT_OPERANDS, .effects = _PyIR_RAISES | _PyIR_ESCAPES | _PyIR_RUNS_PYTHON | _PyIR_ALLOCATES | _PyIR_BOXES, .roles = { _PyIR_ROLE_DST, _PyIR_ROLE_BASE, _PyIR_ROLE_IMM, _PyIR_ROLE_IMM }, .imm = _PyIR_LOC_CD, .fb = _PyIR_LOC_NONE, .ninputs = 0, .dst = 0, .borrow_mask = 0x0, .fb_kind = 0, .fb_size = 0, .result_phase = _PyIR_RESULT_PHASE_NONE, .output_kind = _PyIR_OUTPUT_OUTCOME, .transfer_kind = _PyIR_TRANSFER_UNKNOWN, .owner_program = 25, .owner_events = 1, .call_input_holes = 0, .error_routes = _PyIR_ERROR_COMPLETE | _PyIR_ERROR_DIRECT | _PyIR_ERROR_BRIDGE, .observer_outcome = { _PyIR_OBSERVER_NONE, _PyIR_OBSERVER_COMPLETION }, .reads = { 4, _PyIR_EXT_FIXED }, .writes = { 3, _PyIR_EXT_FIXED }, .through = { 0, _PyIR_EXT_FIXED }, .shadow = CLEANUP_THROW, .twin = 0, .events = (1u << PY_MONITORING_EVENT_RERAISE) },
+    [CLEANUP_THROW_ACC_COMPLETED_INSTRUMENTED_LINE] = { .flags = _PyIR_VALID | _PyIR_WINDOW | _PyIR_JUMPS | _PyIR_RUNS_CODE | _PyIR_JUMP_ALWAYS | _PyIR_DISCARDS, .effects = _PyIR_ESCAPES | _PyIR_RUNS_PYTHON | _PyIR_ALLOCATES | _PyIR_LEARNED_ONLY, .roles = { _PyIR_ROLE_DST, _PyIR_ROLE_BASE, _PyIR_ROLE_IMM, _PyIR_ROLE_IMM }, .imm = _PyIR_LOC_CD, .fb = _PyIR_LOC_NONE, .ninputs = 0, .dst = 0, .borrow_mask = 0x0, .fb_kind = 0, .fb_size = 0, .result_phase = _PyIR_RESULT_PHASE_NONE, .output_kind = _PyIR_OUTPUT_WINDOW, .transfer_kind = _PyIR_TRANSFER_UNKNOWN, .owner_program = 0, .owner_events = 0, .call_input_holes = 0, .error_routes = 0, .observer_outcome = { _PyIR_OBSERVER_NONE, _PyIR_OBSERVER_NONE }, .reads = { 0, _PyIR_EXT_FIXED }, .writes = { 0, _PyIR_EXT_FIXED }, .through = { 0, _PyIR_EXT_FIXED }, .shadow = INSTRUMENTED_LINE, .twin = 0, .events = (1u << PY_MONITORING_EVENT_LINE) },
+    [CLEANUP_THROW_ACC_COMPLETED_INSTRUMENTED_INSTRUCTION] = { .flags = _PyIR_VALID | _PyIR_WINDOW | _PyIR_JUMPS | _PyIR_RUNS_CODE | _PyIR_JUMP_ALWAYS | _PyIR_DISCARDS, .effects = _PyIR_RAISES | _PyIR_ESCAPES | _PyIR_RUNS_PYTHON | _PyIR_ALLOCATES | _PyIR_LEARNED_ONLY, .roles = { _PyIR_ROLE_DST, _PyIR_ROLE_BASE, _PyIR_ROLE_IMM, _PyIR_ROLE_IMM }, .imm = _PyIR_LOC_CD, .fb = _PyIR_LOC_NONE, .ninputs = 0, .dst = 0, .borrow_mask = 0x0, .fb_kind = 0, .fb_size = 0, .result_phase = _PyIR_RESULT_PHASE_NONE, .output_kind = _PyIR_OUTPUT_WINDOW, .transfer_kind = _PyIR_TRANSFER_UNKNOWN, .owner_program = 0, .owner_events = 0, .call_input_holes = 0, .error_routes = 0, .observer_outcome = { _PyIR_OBSERVER_NONE, _PyIR_OBSERVER_NONE }, .reads = { 0, _PyIR_EXT_FIXED }, .writes = { 0, _PyIR_EXT_FIXED }, .through = { 0, _PyIR_EXT_FIXED }, .shadow = INSTRUMENTED_INSTRUCTION, .twin = 0, .events = (1u << PY_MONITORING_EVENT_INSTRUCTION) },
 };
 #endif
 
-PyAPI_DATA(const char *const) _PyIR_OnlyNames[322];
+PyAPI_DATA(const char *const) _PyIR_OnlyNames[325];
 #ifdef NEED_IR_METADATA
-const char *const _PyIR_OnlyNames[322] = {
+const char *const _PyIR_OnlyNames[325] = {
     [IR_JUMP - IR_FIRST_ONLY_HANDLER] = "IR_JUMP",
     [BINARY_OP_ADD - IR_FIRST_ONLY_HANDLER] = "BINARY_OP_ADD",
     [BINARY_OP_AND - IR_FIRST_ONLY_HANDLER] = "BINARY_OP_AND",
@@ -3267,6 +3284,9 @@ const char *const _PyIR_OnlyNames[322] = {
     [INSTRUMENTED_YIELD_VALUE_ACC_RESUME_INSTRUMENTED_INSTRUCTION - IR_FIRST_ONLY_HANDLER] = "INSTRUMENTED_YIELD_VALUE_ACC_RESUME_INSTRUMENTED_INSTRUCTION",
     [INSTRUMENTED_YIELD_DELEGATED_ACC_RESUME_INSTRUMENTED_LINE - IR_FIRST_ONLY_HANDLER] = "INSTRUMENTED_YIELD_DELEGATED_ACC_RESUME_INSTRUMENTED_LINE",
     [INSTRUMENTED_YIELD_DELEGATED_ACC_RESUME_INSTRUMENTED_INSTRUCTION - IR_FIRST_ONLY_HANDLER] = "INSTRUMENTED_YIELD_DELEGATED_ACC_RESUME_INSTRUMENTED_INSTRUCTION",
+    [CLEANUP_THROW_ACC_COMPLETED - IR_FIRST_ONLY_HANDLER] = "CLEANUP_THROW_ACC_COMPLETED",
+    [CLEANUP_THROW_ACC_COMPLETED_INSTRUMENTED_LINE - IR_FIRST_ONLY_HANDLER] = "CLEANUP_THROW_ACC_COMPLETED_INSTRUMENTED_LINE",
+    [CLEANUP_THROW_ACC_COMPLETED_INSTRUMENTED_INSTRUCTION - IR_FIRST_ONLY_HANDLER] = "CLEANUP_THROW_ACC_COMPLETED_INSTRUMENTED_INSTRUCTION",
 };
 #endif
 

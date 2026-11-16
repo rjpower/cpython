@@ -15121,6 +15121,147 @@
             }
         }
 
+        TARGET(CLEANUP_THROW_ACC_COMPLETED) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = CLEANUP_THROW;
+            (void)(opcode);
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(CLEANUP_THROW);
+            PyObject *value_boxes[9];
+            _PyValueTemps value_owners;
+            value_owners = (_PyValueTemps){value_boxes, 0, 9};
+            _PyValueTemps *value_temps = &value_owners;
+            int oparg = (int)IR_CD(ir_word);
+            (void)oparg;
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            PyValue exc_value_st;
+            PyValue value;
+            PyObject *ir_obj_exc_value_st = NULL;
+            exc_value_st = window[3];
+            if (Py_UNLIKELY(PyValue_IsInlineAt(&window[3]))) {
+                frame->phase_state = 0;
+                ir_obj_exc_value_st = _PyValueTemps_Box(value_temps, exc_value_st);
+                if (ir_obj_exc_value_st == NULL) {
+                    PROCESS_ERROR_AT(RAISE, 0, this_instr);
+                }
+                BOX_STAT_INC(CLEANUP_THROW);
+            }
+            else {
+                ir_obj_exc_value_st = PyValue_AsKnownObjectBorrow(exc_value_st);
+            }
+            PyObject *exc_value = ir_obj_exc_value_st;
+            assert(exc_value && PyExceptionInstance_Check(exc_value));
+            frame->phase_state = 0;
+            frame->phase_state = 0;
+            int matches = PyErr_GivenExceptionMatches(exc_value, PyExc_StopIteration);
+            if (!matches) {
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                _PyErr_SetRaisedException(tstate, Py_NewRef(exc_value));
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                monitor_reraise(tstate, frame, this_instr);
+                frame->phase_state = 0;
+                PROCESS_ERROR_AT(UNWIND, 0, next_instr - 1);
+            }
+            PyValue completed = PyValue_DUP(((PyStopIterationObject *)exc_value)->value);
+            frame->phase_state = 0;
+            {
+                _PyIRStepResult ir_step_result = _PyEval_CompleteSendThrow(tstate, frame, this_instr, IR_B(ir_word), IR_A(ir_word), _PyFrame_InstrAt(frame, oparg), completed);
+                frame = tstate->current_frame;
+                slots = _PyFrame_Slots(frame);
+                if (ir_step_result.status == _PY_IR_STEP_ACC_RESULT) {
+                    IR_COMPLETE_CANONICAL(ir_step_result.result, RESULT_EFFECT, 0);
+                }
+                next_instr = ir_step_result.next;
+                if (ir_step_result.status < 0) { PROCESS_ERROR_AT(RAISE, 0, next_instr - 1); }
+                IR_DISPATCH_MATERIALIZED();
+            }
+        }
+
+        TARGET(CLEANUP_THROW_ACC_COMPLETED_INSTRUMENTED_INSTRUCTION) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_INSTRUCTION;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_INSTRUCTION);
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            opcode = INSTRUMENTED_INSTRUCTION;
+            frame->phase_state = 0;
+            frame->phase_state = 0;
+            int next_opcode = _Py_call_instrumentation_instruction(
+                tstate, frame, this_instr);
+            if (next_opcode < 0) {
+                frame->phase_state = 0;
+                PROCESS_ERROR_AT(RAISE, 0, this_instr);
+            }
+            next_instr = this_instr;
+            if (_PyFb_HasEntry(next_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, next_opcode));
+            }
+            assert(next_opcode > 0 && next_opcode < 256);
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, next_opcode);
+            DISPATCH_GOTO();
+        }
+
+        TARGET(CLEANUP_THROW_ACC_COMPLETED_INSTRUMENTED_LINE) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_LINE;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const prev_instr = frame->instr_ptr;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_LINE);
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            opcode = INSTRUMENTED_LINE;
+            int original_opcode = 0;
+            if (tstate->tracing) {
+                PyCodeObject *code = _PyFrame_GetCode(frame);
+                int index = _PyFrame_InstrOffset(frame, this_instr);
+                original_opcode = _PyCode_GetOriginalOpcode(code->_co_monitoring->lines, index);
+                next_instr = this_instr;
+            } else {
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                original_opcode = _Py_call_instrumentation_line(
+                    tstate, frame, this_instr, prev_instr);
+                // Explicit stack reload
+                slots = _PyFrame_Slots(frame);
+                if (original_opcode < 0) {
+                    next_instr = frame->instr_ptr+1;
+                    PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                }
+                next_instr = frame->instr_ptr;
+                if (next_instr != this_instr) {
+                    IR_DISPATCH_MATERIALIZED();
+                }
+            }
+            if (_PyFb_HasEntry(original_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, original_opcode));
+            }
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, original_opcode);
+            PRE_DISPATCH_GOTO();
+            DISPATCH_GOTO();
+        }
+
         TARGET(COMPARE_OP) {
             int opcode = COMPARE_OP;
             (void)(opcode);
@@ -28830,6 +28971,7 @@ TARGET(RETURN_VALUE_EMPTY_ACC_IN0_INSTRUMENTED_LINE) {
             }
             IR_PUBLISH_TEMP(window[1], null_or_index);
             retval = _PyValue_Publish(&retval);
+            window[2] = PyValue_NULL;
             ir_accumulator = retval;
             _PyValue_CheckHome(ir_accumulator);
             IR_DISPATCH_ACC(ir_accumulator);
@@ -29364,6 +29506,7 @@ TARGET(RETURN_VALUE_EMPTY_ACC_IN0_INSTRUMENTED_LINE) {
             }
             IR_PUBLISH_TEMP(window[1], null_or_index);
             retval = _PyValue_Publish(&retval);
+            window[2] = PyValue_NULL;
             ir_accumulator = retval;
             _PyValue_CheckHome(ir_accumulator);
             IR_DISPATCH_ACC(ir_accumulator);
@@ -29948,6 +30091,7 @@ TARGET(SEND_ACC_IN2_E2) {
             }
             IR_PUBLISH_TEMP(window[1], null_or_index);
             retval = _PyValue_Publish(&retval);
+            window[2] = PyValue_NULL;
             ir_accumulator = retval;
             _PyValue_CheckHome(ir_accumulator);
             IR_DISPATCH_ACC(ir_accumulator);
@@ -30556,6 +30700,7 @@ TARGET(SEND_ACC_IN2_E6) {
             }
             IR_PUBLISH_TEMP(window[1], null_or_index);
             retval = _PyValue_Publish(&retval);
+            window[2] = PyValue_NULL;
             ir_accumulator = retval;
             _PyValue_CheckHome(ir_accumulator);
             IR_DISPATCH_ACC(ir_accumulator);

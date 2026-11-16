@@ -90,14 +90,14 @@ def handler_facts(analysis: Analysis, formats: dict[str, IRFormat]
     for name in ids:
         inst = insts.get(name) or analysis.instructions.get(name)
         base = inst.family.name if inst is not None and inst.family else name
+        ordinary = ACCUMULATOR_VARIANTS[name].base if name in ACCUMULATOR_VARIANTS else name
         if name in ACCUMULATOR_VARIANTS:
-            base = (inst.family.name if inst is not None and inst.family
-                    else ACCUMULATOR_VARIANTS[name].base)
-        if name.startswith("INSTRUMENTED_") and base == name:
-            original = name[len("INSTRUMENTED_"):]
+            base = inst.family.name if inst is not None and inst.family else ordinary
+        if ordinary.startswith("INSTRUMENTED_") and base == ordinary:
+            original = ordinary[len("INSTRUMENTED_"):]
             if original in ids:
                 base = original
-        call_role = call_role_variant(name)
+        call_role = call_role_variant(ordinary)
         if call_role is not None:
             base = call_role[1]
         bases[name] = base

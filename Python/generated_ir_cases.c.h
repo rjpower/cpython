@@ -19859,20 +19859,19 @@
             {
                 uint32_t index = fb->index;
                 PyObject *owner_o = PyValue_AsKnownObjectBorrow(owner);
-                PyValueBorrow value =
-                PyValue_Borrow(*(PyValue *)((char *)owner_o + index));
+                PyValue *value_ptr = (PyValue *)((char *)owner_o + index);
+                PyValue value = _PyValue_DupCanonicalHome(value_ptr);
                 if (PyValue_IsNull(value)) {
                     UPDATE_MISS_STATS(LOAD_ATTR);
                     assert(_PyOpcode_Deopt[opcode] == (LOAD_ATTR));
                     JUMP_TO_PREDICTED(LOAD_ATTR);
                 }
-                _PyValue_RecheckHome(value);
-                attr = PyValue_DUP(value);
+                attr = value;
                 ir_own_B = IR_CONSUME_INPUT(IR_B(ir_word), owner);
                 PyValue receiver = ir_own_B;
                 STAT_INC(LOAD_ATTR, hit);
                 frame->phase_state = 0;
-                IR_STORE_TEMP_DST(IR_A(ir_word), attr);
+                IR_STORE_CANONICAL_TEMP_DST(IR_A(ir_word), attr);
                 {
                     int retire_needed = _PyValue_MayDealloc(receiver);
                     if (!retire_needed) {
@@ -19895,7 +19894,7 @@
                 }
             }
             if (IR_IS_LOCAL(IR_A(ir_word)) || IR_A(ir_word) == IR_NO_DST) {
-                IR_STORE_DST(IR_A(ir_word), attr);
+                IR_STORE_CANONICAL_DST(IR_A(ir_word), attr);
             }
             if (!PyValue_IsNull(ir_displaced)) {
                 frame->phase_state = 0;
@@ -19988,7 +19987,7 @@
                         JUMP_TO_PREDICTED(LOAD_ATTR);
                     }
                 }
-                found = ep->me_value;
+                found = _PyValue_DupCanonicalHome(&ep->me_value);
                 if (PyValue_IsNull(found)) {
                     if (true) {
                         UPDATE_MISS_STATS(LOAD_ATTR);
@@ -19997,11 +19996,11 @@
                     }
                 }
                 STAT_INC(LOAD_ATTR, hit);
-                attr = PyValue_XDUP(found);
+                attr = found;
                 ir_own_B = IR_CONSUME_INPUT(IR_B(ir_word), owner);
                 PyValue receiver = ir_own_B;
                 frame->phase_state = 0;
-                IR_STORE_TEMP_DST(IR_A(ir_word), attr);
+                IR_STORE_CANONICAL_TEMP_DST(IR_A(ir_word), attr);
                 {
                     int retire_needed = _PyValue_MayDealloc(receiver);
                     if (!retire_needed) {
@@ -20024,7 +20023,7 @@
                 }
             }
             if (IR_IS_LOCAL(IR_A(ir_word)) || IR_A(ir_word) == IR_NO_DST) {
-                IR_STORE_DST(IR_A(ir_word), attr);
+                IR_STORE_CANONICAL_DST(IR_A(ir_word), attr);
             }
             if (!PyValue_IsNull(ir_displaced)) {
                 frame->phase_state = 0;
@@ -20209,13 +20208,13 @@
             if (PyValue_IsNull(value)) {
                 frame->phase_state = 0;
                 frame->phase_state = 0;
-                IR_STORE_TEMP_DST(IR_A(ir_word), value);
+                IR_STORE_CANONICAL_TEMP_DST(IR_A(ir_word), value);
                 _PyEval_FormatExcUnbound(tstate, _PyFrame_GetCode(frame), oparg);
                 frame->phase_state = 0;
-                IR_STORE_TEMP_DST(IR_A(ir_word), value);
+                IR_STORE_CANONICAL_TEMP_DST(IR_A(ir_word), value);
                 PROCESS_ERROR_AT(RAISE, 0, this_instr);
             }
-            IR_STORE_DST(IR_A(ir_word), value);
+            IR_STORE_CANONICAL_DST(IR_A(ir_word), value);
             if (!PyValue_IsNull(ir_displaced)) {
                 frame->phase_state = 0;
                 if (finish_displaced_local(tstate, frame, next_instr, NULL, ir_displaced) < 0) {
@@ -20615,19 +20614,19 @@
                     assert(_PyOpcode_Deopt[opcode] == (LOAD_GLOBAL));
                     JUMP_TO_PREDICTED(LOAD_GLOBAL);
                 }
-                PyValueBorrow found = PyValue_Borrow(entries[index].me_value);
+                PyValue found = _PyValue_DupCanonicalHome(&entries[index].me_value);
                 if (PyValue_IsNull(found)) {
                     UPDATE_MISS_STATS(LOAD_GLOBAL);
                     assert(_PyOpcode_Deopt[opcode] == (LOAD_GLOBAL));
                     JUMP_TO_PREDICTED(LOAD_GLOBAL);
                 }
-                res = PyValue_XDUP(found);
+                res = found;
                 STAT_INC(LOAD_GLOBAL, hit);
             }
             // _NULL_SLOT_CONDITIONAL
             {
             }
-            IR_STORE_TEMP(IR_SLOT(IR_A(ir_word)), res);
+            IR_STORE_CANONICAL_TEMP(IR_SLOT(IR_A(ir_word)), res);
             DISPATCH();
         }
 
@@ -20668,19 +20667,19 @@
                     assert(_PyOpcode_Deopt[opcode] == (LOAD_GLOBAL));
                     JUMP_TO_PREDICTED(LOAD_GLOBAL);
                 }
-                PyValueBorrow found = PyValue_Borrow(entries[index].me_value);
+                PyValue found = _PyValue_DupCanonicalHome(&entries[index].me_value);
                 if (PyValue_IsNull(found)) {
                     UPDATE_MISS_STATS(LOAD_GLOBAL);
                     assert(_PyOpcode_Deopt[opcode] == (LOAD_GLOBAL));
                     JUMP_TO_PREDICTED(LOAD_GLOBAL);
                 }
-                res = PyValue_XDUP(found);
+                res = found;
                 STAT_INC(LOAD_GLOBAL, hit);
             }
             // _NULL_SLOT_CONDITIONAL
             {
             }
-            IR_STORE_TEMP(IR_SLOT(IR_A(ir_word)), res);
+            IR_STORE_CANONICAL_TEMP(IR_SLOT(IR_A(ir_word)), res);
             DISPATCH();
         }
 

@@ -3588,6 +3588,11 @@ semantic_step(const semantic_image *image, semantic_worklist *work,
             const semantic_scalar_state *node = &work->error_nodes[event->dst];
             if (event->kind == _PyIR_OWNER_STORAGE_HANDOFF) {
                 assert(event->flags == 0 && event->src == 0 && event->extent == 0);
+                if (inspect && !node->valid) {
+                    PyErr_SetString(PyExc_ValueError,
+                                    "code: rooted handoff has an unproved physical prefix");
+                    return -1;
+                }
                 if (node->accumulator_home != 4) {
                     PyErr_SetString(PyExc_ValueError,
                                     "code: rooted handoff has an unmaterialized accumulator");

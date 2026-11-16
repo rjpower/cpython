@@ -94,6 +94,183 @@
             DISPATCH();
         }
 
+        TARGET(BINARY_OP_ADD_ACC_OUT) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = BINARY_OP_ADD;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(BINARY_OP_ADD);
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            _PyFb_BINARY_OP *fb = (_PyFb_BINARY_OP *)IR_FB(IR_D(ir_word));
+            int oparg = NB_ADD;
+            (void)oparg;
+            PyValueBorrow lhs;
+            PyValueBorrow rhs;
+            PyValue res;
+            PyValue ir_own_B = PyValue_NULL;
+            (void)ir_own_B;
+            PyValue ir_own_C = PyValue_NULL;
+            (void)ir_own_C;
+            // _SPECIALIZE_BINARY_OP
+            {
+                rhs = IR_VIEW(IR_C(ir_word));
+                lhs = IR_VIEW(IR_B(ir_word));
+                #if ENABLE_SPECIALIZATION
+                _PyFbHeader *feedback = ((_PyFbHeader *)fb);
+                if (ADAPTIVE_COUNTER_TRIGGERS(feedback)) {
+                    next_instr = this_instr;
+                    frame->phase_state = 0;
+                    frame->phase_state = 0;
+                    _Py_Specialize_BinaryOp(lhs, rhs, next_instr, oparg, LOCALS_ARRAY);
+                    DISPATCH_SAME_OPARG();
+                }
+                OPCODE_DEFERRED_INC(BINARY_OP);
+                ADVANCE_ADAPTIVE_COUNTER(feedback);
+                #endif  /* ENABLE_SPECIALIZATION */
+                assert(NB_ADD <= oparg);
+                assert(oparg <= NB_OPARG_LAST);
+            }
+            // _BINARY_OP
+            {
+                frame->phase_state = 0;
+                ir_own_B = IR_CONSUME_INPUT(IR_B(ir_word), lhs);
+                PyValue ir_binary_left = IR_TAKE(lhs, ir_own_B);
+                ir_own_C = IR_CONSUME_INPUT(IR_C(ir_word), rhs);
+                PyValue ir_binary_right = IR_TAKE(rhs, ir_own_C);
+                frame->phase_state = _PyIR_PHASE_PUBLISHED | _PyIR_PHASE_BINARY_PROVIDER;
+                PyValue ir_binary_result = oparg == NB_SUBSCR
+                    ? value_subscript(ir_binary_left, ir_binary_right)
+                    : _PyValue_BinaryOps[oparg](PyValue_Borrow(ir_binary_left),
+                PyValue_Borrow(ir_binary_right));
+                int ir_binary_phase_valid = frame->instr_ptr == this_instr &&
+                    (frame->phase_state & ~_PyIR_PHASE_STATUS_MASK) ==
+                    (_PyIR_PHASE_PUBLISHED | _PyIR_PHASE_BINARY_PROVIDER);
+                if (PyValue_IsNull(ir_binary_result)) {
+                    frame->phase_state = 0;
+                    _PyValuePair ir_binary_rest = value_operation_restore2(tstate, frame, ir_binary_left, ir_binary_right, IR_B(ir_word), IR_C(ir_word), ir_binary_phase_valid ? _PyIR_PHASE_PUBLISHED | _PyIR_PHASE_BINARY_ERROR_RESTORE : 0);
+                    value_operation_close3(ir_binary_rest.second, ir_binary_rest.first, PyValue_NULL);
+                    (void)value_operation_finish(tstate, frame, this_instr, NULL);
+                    frame->phase_state = 0;
+                    PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                }
+                frame->phase_state = 0;
+                ir_binary_result = value_reader_complete(tstate, frame, this_instr, NULL, IR_A(ir_word), ir_binary_result, ir_binary_right, ir_binary_left, ir_binary_phase_valid ? _PyIR_PHASE_PUBLISHED | _PyIR_PHASE_BINARY_RETIRE : 0);
+                if (PyValue_IsNull(ir_binary_result)) {
+                    frame->phase_state = 0;
+                    PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                }
+                this_instr = frame->instr_ptr;
+                ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*this_instr);
+                slots = _PyFrame_Slots(frame);
+                assert(PyValue_Is(IR_SLOT(IR_A(ir_word)), ir_binary_result));
+                IR_SLOT(IR_A(ir_word)) = PyValue_NULL;
+                res = ir_binary_result;
+            }
+            ir_accumulator = res;
+            _PyValue_CheckHome(ir_accumulator);
+            IR_DISPATCH_ACC(ir_accumulator);
+        }
+
+        TARGET(BINARY_OP_ADD_ACC_OUT_INSTRUMENTED_INSTRUCTION) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_INSTRUCTION;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_INSTRUCTION);
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            opcode = INSTRUMENTED_INSTRUCTION;
+            PyValue ir_own_B = PyValue_NULL;
+            (void)ir_own_B;
+            PyValue ir_own_C = PyValue_NULL;
+            (void)ir_own_C;
+            frame->phase_state = 0;
+            frame->phase_state = 0;
+            int next_opcode = _Py_call_instrumentation_instruction(
+                tstate, frame, this_instr);
+            if (next_opcode < 0) {
+                frame->phase_state = 0;
+                PROCESS_ERROR_AT(RAISE, 0, this_instr);
+            }
+            next_instr = this_instr;
+            if (_PyFb_HasEntry(next_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, next_opcode));
+            }
+            assert(next_opcode > 0 && next_opcode < 256);
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, next_opcode);
+            DISPATCH_GOTO();
+        }
+
+        TARGET(BINARY_OP_ADD_ACC_OUT_INSTRUMENTED_LINE) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_LINE;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const prev_instr = frame->instr_ptr;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_LINE);
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            opcode = INSTRUMENTED_LINE;
+            PyValue ir_own_B = PyValue_NULL;
+            (void)ir_own_B;
+            PyValue ir_own_C = PyValue_NULL;
+            (void)ir_own_C;
+            int original_opcode = 0;
+            if (tstate->tracing) {
+                PyCodeObject *code = _PyFrame_GetCode(frame);
+                int index = _PyFrame_InstrOffset(frame, this_instr);
+                original_opcode = _PyCode_GetOriginalOpcode(code->_co_monitoring->lines, index);
+                next_instr = this_instr;
+            } else {
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                original_opcode = _Py_call_instrumentation_line(
+                    tstate, frame, this_instr, prev_instr);
+                // Explicit stack reload
+                slots = _PyFrame_Slots(frame);
+                if (original_opcode < 0) {
+                    next_instr = frame->instr_ptr+1;
+                    PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                }
+                next_instr = frame->instr_ptr;
+                if (next_instr != this_instr) {
+                    if (!PyValue_IsNull(ir_displaced)) {
+                        frame->phase_state = 0;
+                        if (finish_displaced_local(tstate, frame, next_instr, NULL, ir_displaced) < 0) {
+                            next_instr = frame->instr_ptr + 1;
+                            PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                        }
+                    }
+                    IR_DISPATCH_MATERIALIZED();
+                }
+            }
+            if (_PyFb_HasEntry(original_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, original_opcode));
+            }
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, original_opcode);
+            PRE_DISPATCH_GOTO();
+            DISPATCH_GOTO();
+        }
+
         TARGET(BINARY_OP_ADD_FLOAT) {
             int opcode = BINARY_OP_ADD_FLOAT;
             (void)(opcode);
@@ -245,6 +422,181 @@
                 }
             }
             DISPATCH();
+        }
+
+        TARGET(BINARY_OP_ADD_INT_ACC_OUT) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = BINARY_OP_ADD_INT;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(BINARY_OP_ADD_INT);
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            PyValueBorrow value;
+            PyValueBorrow left;
+            PyValueBorrow right;
+            PyValue res;
+            PyValueBorrow l;
+            PyValueBorrow r;
+            PyValue ir_own_B = PyValue_NULL;
+            (void)ir_own_B;
+            PyValue ir_own_C = PyValue_NULL;
+            (void)ir_own_C;
+            // _GUARD_TOS_INT
+            {
+                value = IR_VIEW(IR_C(ir_word));
+                if (!PyValue_IsInlineInt(value)) {
+                    UPDATE_MISS_STATS(BINARY_OP);
+                    IR_DEOPT_BINARY_OP_ACC(IR_D(ir_word), 1);
+                }
+            }
+            // _GUARD_NOS_INT
+            {
+                left = IR_VIEW(IR_B(ir_word));
+                if (!PyValue_IsInlineInt(left)) {
+                    UPDATE_MISS_STATS(BINARY_OP);
+                    IR_DEOPT_BINARY_OP_ACC(IR_D(ir_word), 1);
+                }
+            }
+            // _BINARY_OP_ADD_INT
+            {
+                right = value;
+                (void)right;
+                int64_t a = _PyValue_IntScaled(left);
+                int64_t b = _PyValue_IntScaled(right);
+                int64_t sum;
+                STAT_INC(BINARY_OP, hit);
+                if (__builtin_add_overflow(a, b, &sum)) {
+                    res = _PyValue_BoxInt64(PyValue_InlineInt64(left) + PyValue_InlineInt64(right));
+                }
+                else {
+                    res = _PyValue_FromIntScaled(sum);
+                }
+                if (PyValue_IsNull(res)) {frame->phase_state = 0;
+                    frame->phase_state = 0;
+                    PROCESS_ERROR_AT(RAISE, 0, this_instr);
+                }
+                l = left;
+                r = right;
+                ir_own_B = IR_CONSUME_INPUT(IR_B(ir_word), l);
+                ir_own_C = IR_CONSUME_INPUT(IR_C(ir_word), r);
+            }
+            // _POP_TOP_INT
+            {
+                value = r;
+                (void)value;
+                assert(PyValue_LongCheckExact(value));
+                PyValue_XCLOSE_SPECIALIZED(ir_own_C, _PyLong_ExactDealloc);
+            }
+            // _POP_TOP_INT
+            {
+                value = l;
+                (void)value;
+                assert(PyValue_LongCheckExact(value));
+                PyValue_XCLOSE_SPECIALIZED(ir_own_B, _PyLong_ExactDealloc);
+            }
+            ir_accumulator = res;
+            _PyValue_CheckHome(ir_accumulator);
+            IR_DISPATCH_ACC(ir_accumulator);
+        }
+
+        TARGET(BINARY_OP_ADD_INT_ACC_OUT_INSTRUMENTED_INSTRUCTION) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_INSTRUCTION;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_INSTRUCTION);
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            opcode = INSTRUMENTED_INSTRUCTION;
+            PyValue ir_own_B = PyValue_NULL;
+            (void)ir_own_B;
+            PyValue ir_own_C = PyValue_NULL;
+            (void)ir_own_C;
+            frame->phase_state = 0;
+            frame->phase_state = 0;
+            int next_opcode = _Py_call_instrumentation_instruction(
+                tstate, frame, this_instr);
+            if (next_opcode < 0) {
+                frame->phase_state = 0;
+                PROCESS_ERROR_AT(RAISE, 0, this_instr);
+            }
+            next_instr = this_instr;
+            if (_PyFb_HasEntry(next_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, next_opcode));
+            }
+            assert(next_opcode > 0 && next_opcode < 256);
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, next_opcode);
+            DISPATCH_GOTO();
+        }
+
+        TARGET(BINARY_OP_ADD_INT_ACC_OUT_INSTRUMENTED_LINE) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_LINE;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const prev_instr = frame->instr_ptr;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_LINE);
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            opcode = INSTRUMENTED_LINE;
+            PyValue ir_own_B = PyValue_NULL;
+            (void)ir_own_B;
+            PyValue ir_own_C = PyValue_NULL;
+            (void)ir_own_C;
+            int original_opcode = 0;
+            if (tstate->tracing) {
+                PyCodeObject *code = _PyFrame_GetCode(frame);
+                int index = _PyFrame_InstrOffset(frame, this_instr);
+                original_opcode = _PyCode_GetOriginalOpcode(code->_co_monitoring->lines, index);
+                next_instr = this_instr;
+            } else {
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                original_opcode = _Py_call_instrumentation_line(
+                    tstate, frame, this_instr, prev_instr);
+                // Explicit stack reload
+                slots = _PyFrame_Slots(frame);
+                if (original_opcode < 0) {
+                    next_instr = frame->instr_ptr+1;
+                    PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                }
+                next_instr = frame->instr_ptr;
+                if (next_instr != this_instr) {
+                    if (!PyValue_IsNull(ir_displaced)) {
+                        frame->phase_state = 0;
+                        if (finish_displaced_local(tstate, frame, next_instr, NULL, ir_displaced) < 0) {
+                            next_instr = frame->instr_ptr + 1;
+                            PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                        }
+                    }
+                    IR_DISPATCH_MATERIALIZED();
+                }
+            }
+            if (_PyFb_HasEntry(original_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, original_opcode));
+            }
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, original_opcode);
+            PRE_DISPATCH_GOTO();
+            DISPATCH_GOTO();
         }
 
         TARGET(BINARY_OP_ADD_UNICODE) {
@@ -3400,7 +3752,7 @@
                 pushed_frame->base[0] = IR_TAKE(container, ir_own_B);
                 ir_own_C = IR_CONSUME_INPUT(IR_C(ir_word), sub);
                 pushed_frame->base[1] = IR_TAKE(sub, ir_own_C);
-                frame->return_slot = (uint16_t)IR_A(ir_word);
+                frame->return_slot =_PyFrame_PrimaryContinuation(frame, this_instr);
                 frame->return_pc = next_instr;
                 new_frame = PyValue_Wrap(pushed_frame);
             }
@@ -3998,6 +4350,183 @@
             DISPATCH();
         }
 
+        TARGET(BINARY_OP_SUBTRACT_ACC_OUT) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = BINARY_OP_SUBTRACT;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(BINARY_OP_SUBTRACT);
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            _PyFb_BINARY_OP *fb = (_PyFb_BINARY_OP *)IR_FB(IR_D(ir_word));
+            int oparg = NB_SUBTRACT;
+            (void)oparg;
+            PyValueBorrow lhs;
+            PyValueBorrow rhs;
+            PyValue res;
+            PyValue ir_own_B = PyValue_NULL;
+            (void)ir_own_B;
+            PyValue ir_own_C = PyValue_NULL;
+            (void)ir_own_C;
+            // _SPECIALIZE_BINARY_OP
+            {
+                rhs = IR_VIEW(IR_C(ir_word));
+                lhs = IR_VIEW(IR_B(ir_word));
+                #if ENABLE_SPECIALIZATION
+                _PyFbHeader *feedback = ((_PyFbHeader *)fb);
+                if (ADAPTIVE_COUNTER_TRIGGERS(feedback)) {
+                    next_instr = this_instr;
+                    frame->phase_state = 0;
+                    frame->phase_state = 0;
+                    _Py_Specialize_BinaryOp(lhs, rhs, next_instr, oparg, LOCALS_ARRAY);
+                    DISPATCH_SAME_OPARG();
+                }
+                OPCODE_DEFERRED_INC(BINARY_OP);
+                ADVANCE_ADAPTIVE_COUNTER(feedback);
+                #endif  /* ENABLE_SPECIALIZATION */
+                assert(NB_ADD <= oparg);
+                assert(oparg <= NB_OPARG_LAST);
+            }
+            // _BINARY_OP
+            {
+                frame->phase_state = 0;
+                ir_own_B = IR_CONSUME_INPUT(IR_B(ir_word), lhs);
+                PyValue ir_binary_left = IR_TAKE(lhs, ir_own_B);
+                ir_own_C = IR_CONSUME_INPUT(IR_C(ir_word), rhs);
+                PyValue ir_binary_right = IR_TAKE(rhs, ir_own_C);
+                frame->phase_state = _PyIR_PHASE_PUBLISHED | _PyIR_PHASE_BINARY_PROVIDER;
+                PyValue ir_binary_result = oparg == NB_SUBSCR
+                    ? value_subscript(ir_binary_left, ir_binary_right)
+                    : _PyValue_BinaryOps[oparg](PyValue_Borrow(ir_binary_left),
+                PyValue_Borrow(ir_binary_right));
+                int ir_binary_phase_valid = frame->instr_ptr == this_instr &&
+                    (frame->phase_state & ~_PyIR_PHASE_STATUS_MASK) ==
+                    (_PyIR_PHASE_PUBLISHED | _PyIR_PHASE_BINARY_PROVIDER);
+                if (PyValue_IsNull(ir_binary_result)) {
+                    frame->phase_state = 0;
+                    _PyValuePair ir_binary_rest = value_operation_restore2(tstate, frame, ir_binary_left, ir_binary_right, IR_B(ir_word), IR_C(ir_word), ir_binary_phase_valid ? _PyIR_PHASE_PUBLISHED | _PyIR_PHASE_BINARY_ERROR_RESTORE : 0);
+                    value_operation_close3(ir_binary_rest.second, ir_binary_rest.first, PyValue_NULL);
+                    (void)value_operation_finish(tstate, frame, this_instr, NULL);
+                    frame->phase_state = 0;
+                    PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                }
+                frame->phase_state = 0;
+                ir_binary_result = value_reader_complete(tstate, frame, this_instr, NULL, IR_A(ir_word), ir_binary_result, ir_binary_right, ir_binary_left, ir_binary_phase_valid ? _PyIR_PHASE_PUBLISHED | _PyIR_PHASE_BINARY_RETIRE : 0);
+                if (PyValue_IsNull(ir_binary_result)) {
+                    frame->phase_state = 0;
+                    PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                }
+                this_instr = frame->instr_ptr;
+                ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*this_instr);
+                slots = _PyFrame_Slots(frame);
+                assert(PyValue_Is(IR_SLOT(IR_A(ir_word)), ir_binary_result));
+                IR_SLOT(IR_A(ir_word)) = PyValue_NULL;
+                res = ir_binary_result;
+            }
+            ir_accumulator = res;
+            _PyValue_CheckHome(ir_accumulator);
+            IR_DISPATCH_ACC(ir_accumulator);
+        }
+
+        TARGET(BINARY_OP_SUBTRACT_ACC_OUT_INSTRUMENTED_INSTRUCTION) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_INSTRUCTION;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_INSTRUCTION);
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            opcode = INSTRUMENTED_INSTRUCTION;
+            PyValue ir_own_B = PyValue_NULL;
+            (void)ir_own_B;
+            PyValue ir_own_C = PyValue_NULL;
+            (void)ir_own_C;
+            frame->phase_state = 0;
+            frame->phase_state = 0;
+            int next_opcode = _Py_call_instrumentation_instruction(
+                tstate, frame, this_instr);
+            if (next_opcode < 0) {
+                frame->phase_state = 0;
+                PROCESS_ERROR_AT(RAISE, 0, this_instr);
+            }
+            next_instr = this_instr;
+            if (_PyFb_HasEntry(next_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, next_opcode));
+            }
+            assert(next_opcode > 0 && next_opcode < 256);
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, next_opcode);
+            DISPATCH_GOTO();
+        }
+
+        TARGET(BINARY_OP_SUBTRACT_ACC_OUT_INSTRUMENTED_LINE) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_LINE;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const prev_instr = frame->instr_ptr;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_LINE);
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            opcode = INSTRUMENTED_LINE;
+            PyValue ir_own_B = PyValue_NULL;
+            (void)ir_own_B;
+            PyValue ir_own_C = PyValue_NULL;
+            (void)ir_own_C;
+            int original_opcode = 0;
+            if (tstate->tracing) {
+                PyCodeObject *code = _PyFrame_GetCode(frame);
+                int index = _PyFrame_InstrOffset(frame, this_instr);
+                original_opcode = _PyCode_GetOriginalOpcode(code->_co_monitoring->lines, index);
+                next_instr = this_instr;
+            } else {
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                original_opcode = _Py_call_instrumentation_line(
+                    tstate, frame, this_instr, prev_instr);
+                // Explicit stack reload
+                slots = _PyFrame_Slots(frame);
+                if (original_opcode < 0) {
+                    next_instr = frame->instr_ptr+1;
+                    PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                }
+                next_instr = frame->instr_ptr;
+                if (next_instr != this_instr) {
+                    if (!PyValue_IsNull(ir_displaced)) {
+                        frame->phase_state = 0;
+                        if (finish_displaced_local(tstate, frame, next_instr, NULL, ir_displaced) < 0) {
+                            next_instr = frame->instr_ptr + 1;
+                            PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                        }
+                    }
+                    IR_DISPATCH_MATERIALIZED();
+                }
+            }
+            if (_PyFb_HasEntry(original_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, original_opcode));
+            }
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, original_opcode);
+            PRE_DISPATCH_GOTO();
+            DISPATCH_GOTO();
+        }
+
         TARGET(BINARY_OP_SUBTRACT_FLOAT) {
             int opcode = BINARY_OP_SUBTRACT_FLOAT;
             (void)(opcode);
@@ -4149,6 +4678,181 @@
                 }
             }
             DISPATCH();
+        }
+
+        TARGET(BINARY_OP_SUBTRACT_INT_ACC_OUT) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = BINARY_OP_SUBTRACT_INT;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(BINARY_OP_SUBTRACT_INT);
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            PyValueBorrow value;
+            PyValueBorrow left;
+            PyValueBorrow right;
+            PyValue res;
+            PyValueBorrow l;
+            PyValueBorrow r;
+            PyValue ir_own_B = PyValue_NULL;
+            (void)ir_own_B;
+            PyValue ir_own_C = PyValue_NULL;
+            (void)ir_own_C;
+            // _GUARD_TOS_INT
+            {
+                value = IR_VIEW(IR_C(ir_word));
+                if (!PyValue_IsInlineInt(value)) {
+                    UPDATE_MISS_STATS(BINARY_OP);
+                    IR_DEOPT_BINARY_OP_ACC(IR_D(ir_word), 1);
+                }
+            }
+            // _GUARD_NOS_INT
+            {
+                left = IR_VIEW(IR_B(ir_word));
+                if (!PyValue_IsInlineInt(left)) {
+                    UPDATE_MISS_STATS(BINARY_OP);
+                    IR_DEOPT_BINARY_OP_ACC(IR_D(ir_word), 1);
+                }
+            }
+            // _BINARY_OP_SUBTRACT_INT
+            {
+                right = value;
+                (void)right;
+                int64_t a = _PyValue_IntScaled(left);
+                int64_t b = _PyValue_IntScaled(right);
+                int64_t difference;
+                STAT_INC(BINARY_OP, hit);
+                if (__builtin_sub_overflow(a, b, &difference)) {
+                    res = _PyValue_BoxInt64(PyValue_InlineInt64(left) - PyValue_InlineInt64(right));
+                }
+                else {
+                    res = _PyValue_FromIntScaled(difference);
+                }
+                if (PyValue_IsNull(res)) {frame->phase_state = 0;
+                    frame->phase_state = 0;
+                    PROCESS_ERROR_AT(RAISE, 0, this_instr);
+                }
+                l = left;
+                r = right;
+                ir_own_B = IR_CONSUME_INPUT(IR_B(ir_word), l);
+                ir_own_C = IR_CONSUME_INPUT(IR_C(ir_word), r);
+            }
+            // _POP_TOP_INT
+            {
+                value = r;
+                (void)value;
+                assert(PyValue_LongCheckExact(value));
+                PyValue_XCLOSE_SPECIALIZED(ir_own_C, _PyLong_ExactDealloc);
+            }
+            // _POP_TOP_INT
+            {
+                value = l;
+                (void)value;
+                assert(PyValue_LongCheckExact(value));
+                PyValue_XCLOSE_SPECIALIZED(ir_own_B, _PyLong_ExactDealloc);
+            }
+            ir_accumulator = res;
+            _PyValue_CheckHome(ir_accumulator);
+            IR_DISPATCH_ACC(ir_accumulator);
+        }
+
+        TARGET(BINARY_OP_SUBTRACT_INT_ACC_OUT_INSTRUMENTED_INSTRUCTION) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_INSTRUCTION;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_INSTRUCTION);
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            opcode = INSTRUMENTED_INSTRUCTION;
+            PyValue ir_own_B = PyValue_NULL;
+            (void)ir_own_B;
+            PyValue ir_own_C = PyValue_NULL;
+            (void)ir_own_C;
+            frame->phase_state = 0;
+            frame->phase_state = 0;
+            int next_opcode = _Py_call_instrumentation_instruction(
+                tstate, frame, this_instr);
+            if (next_opcode < 0) {
+                frame->phase_state = 0;
+                PROCESS_ERROR_AT(RAISE, 0, this_instr);
+            }
+            next_instr = this_instr;
+            if (_PyFb_HasEntry(next_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, next_opcode));
+            }
+            assert(next_opcode > 0 && next_opcode < 256);
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, next_opcode);
+            DISPATCH_GOTO();
+        }
+
+        TARGET(BINARY_OP_SUBTRACT_INT_ACC_OUT_INSTRUMENTED_LINE) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_LINE;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const prev_instr = frame->instr_ptr;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_LINE);
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            opcode = INSTRUMENTED_LINE;
+            PyValue ir_own_B = PyValue_NULL;
+            (void)ir_own_B;
+            PyValue ir_own_C = PyValue_NULL;
+            (void)ir_own_C;
+            int original_opcode = 0;
+            if (tstate->tracing) {
+                PyCodeObject *code = _PyFrame_GetCode(frame);
+                int index = _PyFrame_InstrOffset(frame, this_instr);
+                original_opcode = _PyCode_GetOriginalOpcode(code->_co_monitoring->lines, index);
+                next_instr = this_instr;
+            } else {
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                original_opcode = _Py_call_instrumentation_line(
+                    tstate, frame, this_instr, prev_instr);
+                // Explicit stack reload
+                slots = _PyFrame_Slots(frame);
+                if (original_opcode < 0) {
+                    next_instr = frame->instr_ptr+1;
+                    PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                }
+                next_instr = frame->instr_ptr;
+                if (next_instr != this_instr) {
+                    if (!PyValue_IsNull(ir_displaced)) {
+                        frame->phase_state = 0;
+                        if (finish_displaced_local(tstate, frame, next_instr, NULL, ir_displaced) < 0) {
+                            next_instr = frame->instr_ptr + 1;
+                            PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                        }
+                    }
+                    IR_DISPATCH_MATERIALIZED();
+                }
+            }
+            if (_PyFb_HasEntry(original_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, original_opcode));
+            }
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, original_opcode);
+            PRE_DISPATCH_GOTO();
+            DISPATCH_GOTO();
         }
 
         TARGET(BINARY_OP_TRUEDIV_FLOAT) {
@@ -5107,6 +5811,210 @@
             }
         }
 
+        TARGET(CALL_ACC_OUT) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = CALL;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(CALL);
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            _PyFb_CALL *fb = (_PyFb_CALL *)IR_FB(IR_D(ir_word));
+            int oparg = (int)IR_C(ir_word);
+            (void)oparg;
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            frame->return_slot = _PyFrame_PrimaryContinuation(frame, this_instr);
+            frame->return_pc = next_instr;
+            int call_base = IR_B(ir_word);
+            int call_destination = IR_A(ir_word);
+            int call_state = call_transaction_begin(frame, call_base, (1) + (1) + (oparg), call_destination, CALL_TRANSACTION_VECTOR, 0);
+            (void)call_state;
+            uint32_t call_feedback = IR_D(ir_word);
+            PyValue callable;
+            PyValue self_or_null;
+            // _SPECIALIZE_CALL
+            {
+                self_or_null = ((call_state & CALL_SELF_PRESENT) ? window[1] : PyValue_NULL);
+                callable = window[0];
+                #if ENABLE_SPECIALIZATION
+                {
+                    _PyFbHeader *feedback = ((_PyFbHeader *)fb);
+                    if (ADAPTIVE_COUNTER_TRIGGERS(feedback)) {
+                        frame->phase_state = 0;
+                        call_state |= CALL_EFFECTS;
+                        frame->phase_state = 0;
+                        _Py_Specialize_Call(callable, self_or_null, this_instr, oparg + ((call_state & CALL_SELF_PRESENT) != 0));
+                        frame->phase_state = 0;
+                        if (call_transaction_refresh(tstate, frame, this_instr) < 0) {
+                            PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                        }
+                        this_instr = frame->instr_ptr;
+                        ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*this_instr);
+                        slots = _PyFrame_Slots(frame);
+                        window = slots + call_base;
+                        fb = (_PyFb_CALL *)(frame->ir_feedback + ((size_t)call_feedback << 3));
+                        if (call_state & CALL_EFFECTS) { goto call_transaction_fallback_CALL_ACC_OUT; }
+                        DISPATCH_SAME_OPARG();
+                    }
+                    OPCODE_DEFERRED_INC(CALL);
+                    ADVANCE_ADAPTIVE_COUNTER(feedback);
+                }
+                #endif  /* ENABLE_SPECIALIZATION */
+            }
+            // _MAYBE_EXPAND_METHOD
+            {
+                frame->phase_state = 0;
+                {
+                    call_state = call_transaction_expand_method(tstate, frame, this_instr, call_base, call_state);
+                    if (call_state & CALL_FAILED) {
+                        PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                    }
+                }
+                this_instr = frame->instr_ptr;
+                ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*this_instr);
+                slots = _PyFrame_Slots(frame);
+                window = slots + call_base;
+                fb = (_PyFb_CALL *)(frame->ir_feedback + ((size_t)call_feedback << 3));
+                callable = window[0];
+                self_or_null = call_state & CALL_SELF_PRESENT ? window[1] : PyValue_NULL;
+            }
+            // _DO_CALL
+            {
+                frame->phase_state = 0;
+                assert(frame->instr_ptr == this_instr);
+                {
+                    _PyCallResult call_result = call_transaction_run_vector(tstate, frame, call_base, call_destination, oparg, (CALL_PERIODIC | CALL_ACC_RESULT) | call_state);
+                    if (call_result.status < 0) {
+                        PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                    }
+                    if (call_result.status == 2) {
+                        frame = tstate->current_frame;
+                        slots = _PyFrame_Slots(frame);
+                        IR_COMPLETE_CANONICAL(call_result.result, RESULT_EFFECT, 0);
+                    }
+                    if (call_result.child != NULL) {
+                        DISPATCH_INLINED(call_result.child);
+                    }
+                    slots = _PyFrame_Slots(frame);
+                    DISPATCH();
+                }
+            }
+            call_transaction_fallback_CALL_ACC_OUT:;
+            assert(frame->instr_ptr == this_instr);
+            {
+                _PyCallResult call_result = call_transaction_run_vector(tstate, frame, call_base, call_destination, oparg, (CALL_PERIODIC | CALL_ACC_RESULT) | call_state);
+                if (call_result.status < 0) {
+                    PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                }
+                if (call_result.status == 2) {
+                    frame = tstate->current_frame;
+                    slots = _PyFrame_Slots(frame);
+                    IR_COMPLETE_CANONICAL(call_result.result, RESULT_EFFECT, 0);
+                }
+                if (call_result.child != NULL) {
+                    DISPATCH_INLINED(call_result.child);
+                }
+                slots = _PyFrame_Slots(frame);
+                DISPATCH();
+            }
+        }
+
+        TARGET(CALL_ACC_OUT_INSTRUMENTED_INSTRUCTION) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_INSTRUCTION;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_INSTRUCTION);
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            opcode = INSTRUMENTED_INSTRUCTION;
+            frame->phase_state = 0;
+            frame->phase_state = 0;
+            int next_opcode = _Py_call_instrumentation_instruction(
+                tstate, frame, this_instr);
+            if (next_opcode < 0) {
+                frame->phase_state = 0;
+                PROCESS_ERROR_AT(RAISE, 0, this_instr);
+            }
+            next_instr = this_instr;
+            if (_PyFb_HasEntry(next_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, next_opcode));
+            }
+            assert(next_opcode > 0 && next_opcode < 256);
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, next_opcode);
+            DISPATCH_GOTO();
+        }
+
+        TARGET(CALL_ACC_OUT_INSTRUMENTED_LINE) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_LINE;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const prev_instr = frame->instr_ptr;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_LINE);
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            opcode = INSTRUMENTED_LINE;
+            int original_opcode = 0;
+            if (tstate->tracing) {
+                PyCodeObject *code = _PyFrame_GetCode(frame);
+                int index = _PyFrame_InstrOffset(frame, this_instr);
+                original_opcode = _PyCode_GetOriginalOpcode(code->_co_monitoring->lines, index);
+                next_instr = this_instr;
+            } else {
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                original_opcode = _Py_call_instrumentation_line(
+                    tstate, frame, this_instr, prev_instr);
+                // Explicit stack reload
+                slots = _PyFrame_Slots(frame);
+                if (original_opcode < 0) {
+                    next_instr = frame->instr_ptr+1;
+                    PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                }
+                next_instr = frame->instr_ptr;
+                if (next_instr != this_instr) {
+                    if (!PyValue_IsNull(ir_displaced)) {
+                        frame->phase_state = 0;
+                        if (finish_displaced_local(tstate, frame, next_instr, NULL, ir_displaced) < 0) {
+                            next_instr = frame->instr_ptr + 1;
+                            PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                        }
+                    }
+                    IR_DISPATCH_MATERIALIZED();
+                }
+            }
+            if (_PyFb_HasEntry(original_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, original_opcode));
+            }
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, original_opcode);
+            PRE_DISPATCH_GOTO();
+            DISPATCH_GOTO();
+        }
+
         TARGET(CALL_ALLOC_AND_ENTER_INIT) {
             int opcode = CALL_ALLOC_AND_ENTER_INIT;
             (void)(opcode);
@@ -5449,7 +6357,7 @@
             }
             // _SAVE_RETURN_SLOT
             {
-                frame->return_slot = (uint16_t)IR_A(ir_word);
+                frame->return_slot =_PyFrame_PrimaryContinuation(frame, this_instr);
                 frame->return_pc = next_instr;
             }
             // _PUSH_FRAME
@@ -9186,6 +10094,178 @@
             }
         }
 
+        TARGET(CALL_NON_PY_GENERAL_ACC_OUT) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = CALL_NON_PY_GENERAL;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(CALL_NON_PY_GENERAL);
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            int oparg = (int)IR_C(ir_word);
+            (void)oparg;
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            frame->return_slot = _PyFrame_PrimaryContinuation(frame, this_instr);
+            frame->return_pc = next_instr;
+            int call_base = IR_B(ir_word);
+            int call_destination = IR_A(ir_word);
+            int call_state = call_transaction_begin(frame, call_base, (1) + (1) + (oparg), call_destination, CALL_TRANSACTION_VECTOR, 0);
+            (void)call_state;
+            PyValue callable;
+            // _CHECK_IS_NOT_PY_CALLABLE
+            {
+                callable = window[0];
+                if (PyValue_IsObject(callable)) {
+                    PyObject *callable_o = PyValue_AsKnownObjectBorrow(callable);
+                    if (PyFunction_Check(callable_o)) {
+                        if (call_state & CALL_EFFECTS) { goto call_transaction_fallback_CALL_NON_PY_GENERAL_ACC_OUT; }
+                        UPDATE_MISS_STATS(CALL);
+                        IR_JUMP_TO_ACC_MODE(CALL, 255, 1);
+                    }
+                    if (Py_TYPE(callable_o) == &PyMethod_Type) {
+                        if (call_state & CALL_EFFECTS) { goto call_transaction_fallback_CALL_NON_PY_GENERAL_ACC_OUT; }
+                        UPDATE_MISS_STATS(CALL);
+                        IR_JUMP_TO_ACC_MODE(CALL, 255, 1);
+                    }
+                }
+            }
+            // _CALL_NON_PY_GENERAL
+            {
+                frame->phase_state = 0;
+                assert(frame->instr_ptr == this_instr);
+                {
+                    _PyCallResult call_result = call_transaction_run_vector(tstate, frame, call_base, call_destination, oparg, (CALL_PERIODIC | CALL_ACC_RESULT) | call_state);
+                    if (call_result.status < 0) {
+                        PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                    }
+                    if (call_result.status == 2) {
+                        frame = tstate->current_frame;
+                        slots = _PyFrame_Slots(frame);
+                        IR_COMPLETE_CANONICAL(call_result.result, RESULT_EFFECT, 0);
+                    }
+                    if (call_result.child != NULL) {
+                        DISPATCH_INLINED(call_result.child);
+                    }
+                    slots = _PyFrame_Slots(frame);
+                    DISPATCH();
+                }
+            }
+            call_transaction_fallback_CALL_NON_PY_GENERAL_ACC_OUT:;
+            assert(frame->instr_ptr == this_instr);
+            {
+                _PyCallResult call_result = call_transaction_run_vector(tstate, frame, call_base, call_destination, oparg, (CALL_PERIODIC | CALL_ACC_RESULT) | call_state);
+                if (call_result.status < 0) {
+                    PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                }
+                if (call_result.status == 2) {
+                    frame = tstate->current_frame;
+                    slots = _PyFrame_Slots(frame);
+                    IR_COMPLETE_CANONICAL(call_result.result, RESULT_EFFECT, 0);
+                }
+                if (call_result.child != NULL) {
+                    DISPATCH_INLINED(call_result.child);
+                }
+                slots = _PyFrame_Slots(frame);
+                DISPATCH();
+            }
+        }
+
+        TARGET(CALL_NON_PY_GENERAL_ACC_OUT_INSTRUMENTED_INSTRUCTION) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_INSTRUCTION;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_INSTRUCTION);
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            opcode = INSTRUMENTED_INSTRUCTION;
+            frame->phase_state = 0;
+            frame->phase_state = 0;
+            int next_opcode = _Py_call_instrumentation_instruction(
+                tstate, frame, this_instr);
+            if (next_opcode < 0) {
+                frame->phase_state = 0;
+                PROCESS_ERROR_AT(RAISE, 0, this_instr);
+            }
+            next_instr = this_instr;
+            if (_PyFb_HasEntry(next_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, next_opcode));
+            }
+            assert(next_opcode > 0 && next_opcode < 256);
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, next_opcode);
+            DISPATCH_GOTO();
+        }
+
+        TARGET(CALL_NON_PY_GENERAL_ACC_OUT_INSTRUMENTED_LINE) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_LINE;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const prev_instr = frame->instr_ptr;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_LINE);
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            opcode = INSTRUMENTED_LINE;
+            int original_opcode = 0;
+            if (tstate->tracing) {
+                PyCodeObject *code = _PyFrame_GetCode(frame);
+                int index = _PyFrame_InstrOffset(frame, this_instr);
+                original_opcode = _PyCode_GetOriginalOpcode(code->_co_monitoring->lines, index);
+                next_instr = this_instr;
+            } else {
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                original_opcode = _Py_call_instrumentation_line(
+                    tstate, frame, this_instr, prev_instr);
+                // Explicit stack reload
+                slots = _PyFrame_Slots(frame);
+                if (original_opcode < 0) {
+                    next_instr = frame->instr_ptr+1;
+                    PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                }
+                next_instr = frame->instr_ptr;
+                if (next_instr != this_instr) {
+                    if (!PyValue_IsNull(ir_displaced)) {
+                        frame->phase_state = 0;
+                        if (finish_displaced_local(tstate, frame, next_instr, NULL, ir_displaced) < 0) {
+                            next_instr = frame->instr_ptr + 1;
+                            PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                        }
+                    }
+                    IR_DISPATCH_MATERIALIZED();
+                }
+            }
+            if (_PyFb_HasEntry(original_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, original_opcode));
+            }
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, original_opcode);
+            PRE_DISPATCH_GOTO();
+            DISPATCH_GOTO();
+        }
+
         TARGET(CALL_NO_SELF) {
             int opcode = CALL;
             (void)(opcode);
@@ -9285,6 +10365,210 @@
                 slots = _PyFrame_Slots(frame);
                 DISPATCH();
             }
+        }
+
+        TARGET(CALL_NO_SELF_ACC_OUT) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = CALL;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(CALL);
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            _PyFb_CALL *fb = (_PyFb_CALL *)IR_FB(IR_D(ir_word));
+            int oparg = (int)IR_C(ir_word);
+            (void)oparg;
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            frame->return_slot = _PyFrame_PrimaryContinuation(frame, this_instr);
+            frame->return_pc = next_instr;
+            int call_base = IR_B(ir_word);
+            int call_destination = IR_A(ir_word);
+            int call_state = call_transaction_begin(frame, call_base, (1) + (1) + (oparg), call_destination, CALL_TRANSACTION_VECTOR, 2);
+            (void)call_state;
+            uint32_t call_feedback = IR_D(ir_word);
+            PyValue callable;
+            PyValue self_or_null;
+            // _SPECIALIZE_CALL
+            {
+                self_or_null = ((call_state & CALL_SELF_PRESENT) ? window[1] : PyValue_NULL);
+                callable = window[0];
+                #if ENABLE_SPECIALIZATION
+                {
+                    _PyFbHeader *feedback = ((_PyFbHeader *)fb);
+                    if (ADAPTIVE_COUNTER_TRIGGERS(feedback)) {
+                        frame->phase_state = 0;
+                        call_state |= CALL_EFFECTS;
+                        frame->phase_state = 0;
+                        _Py_Specialize_Call(callable, self_or_null, this_instr, oparg + ((call_state & CALL_SELF_PRESENT) != 0));
+                        frame->phase_state = 0;
+                        if (call_transaction_refresh(tstate, frame, this_instr) < 0) {
+                            PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                        }
+                        this_instr = frame->instr_ptr;
+                        ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*this_instr);
+                        slots = _PyFrame_Slots(frame);
+                        window = slots + call_base;
+                        fb = (_PyFb_CALL *)(frame->ir_feedback + ((size_t)call_feedback << 3));
+                        if (call_state & CALL_EFFECTS) { goto call_transaction_fallback_CALL_NO_SELF_ACC_OUT; }
+                        DISPATCH_SAME_OPARG();
+                    }
+                    OPCODE_DEFERRED_INC(CALL);
+                    ADVANCE_ADAPTIVE_COUNTER(feedback);
+                }
+                #endif  /* ENABLE_SPECIALIZATION */
+            }
+            // _MAYBE_EXPAND_METHOD
+            {
+                frame->phase_state = 0;
+                {
+                    call_state = call_transaction_expand_method(tstate, frame, this_instr, call_base, call_state);
+                    if (call_state & CALL_FAILED) {
+                        PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                    }
+                }
+                this_instr = frame->instr_ptr;
+                ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*this_instr);
+                slots = _PyFrame_Slots(frame);
+                window = slots + call_base;
+                fb = (_PyFb_CALL *)(frame->ir_feedback + ((size_t)call_feedback << 3));
+                callable = window[0];
+                self_or_null = call_state & CALL_SELF_PRESENT ? window[1] : PyValue_NULL;
+            }
+            // _DO_CALL
+            {
+                frame->phase_state = 0;
+                assert(frame->instr_ptr == this_instr);
+                {
+                    _PyCallResult call_result = call_transaction_run_vector(tstate, frame, call_base, call_destination, oparg, (CALL_PERIODIC | CALL_ACC_RESULT) | call_state);
+                    if (call_result.status < 0) {
+                        PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                    }
+                    if (call_result.status == 2) {
+                        frame = tstate->current_frame;
+                        slots = _PyFrame_Slots(frame);
+                        IR_COMPLETE_CANONICAL(call_result.result, RESULT_EFFECT, 0);
+                    }
+                    if (call_result.child != NULL) {
+                        DISPATCH_INLINED(call_result.child);
+                    }
+                    slots = _PyFrame_Slots(frame);
+                    DISPATCH();
+                }
+            }
+            call_transaction_fallback_CALL_NO_SELF_ACC_OUT:;
+            assert(frame->instr_ptr == this_instr);
+            {
+                _PyCallResult call_result = call_transaction_run_vector(tstate, frame, call_base, call_destination, oparg, (CALL_PERIODIC | CALL_ACC_RESULT) | call_state);
+                if (call_result.status < 0) {
+                    PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                }
+                if (call_result.status == 2) {
+                    frame = tstate->current_frame;
+                    slots = _PyFrame_Slots(frame);
+                    IR_COMPLETE_CANONICAL(call_result.result, RESULT_EFFECT, 0);
+                }
+                if (call_result.child != NULL) {
+                    DISPATCH_INLINED(call_result.child);
+                }
+                slots = _PyFrame_Slots(frame);
+                DISPATCH();
+            }
+        }
+
+        TARGET(CALL_NO_SELF_ACC_OUT_INSTRUMENTED_INSTRUCTION) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_INSTRUCTION;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_INSTRUCTION);
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            opcode = INSTRUMENTED_INSTRUCTION;
+            frame->phase_state = 0;
+            frame->phase_state = 0;
+            int next_opcode = _Py_call_instrumentation_instruction(
+                tstate, frame, this_instr);
+            if (next_opcode < 0) {
+                frame->phase_state = 0;
+                PROCESS_ERROR_AT(RAISE, 0, this_instr);
+            }
+            next_instr = this_instr;
+            if (_PyFb_HasEntry(next_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, next_opcode));
+            }
+            assert(next_opcode > 0 && next_opcode < 256);
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, next_opcode);
+            DISPATCH_GOTO();
+        }
+
+        TARGET(CALL_NO_SELF_ACC_OUT_INSTRUMENTED_LINE) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_LINE;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const prev_instr = frame->instr_ptr;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_LINE);
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            opcode = INSTRUMENTED_LINE;
+            int original_opcode = 0;
+            if (tstate->tracing) {
+                PyCodeObject *code = _PyFrame_GetCode(frame);
+                int index = _PyFrame_InstrOffset(frame, this_instr);
+                original_opcode = _PyCode_GetOriginalOpcode(code->_co_monitoring->lines, index);
+                next_instr = this_instr;
+            } else {
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                original_opcode = _Py_call_instrumentation_line(
+                    tstate, frame, this_instr, prev_instr);
+                // Explicit stack reload
+                slots = _PyFrame_Slots(frame);
+                if (original_opcode < 0) {
+                    next_instr = frame->instr_ptr+1;
+                    PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                }
+                next_instr = frame->instr_ptr;
+                if (next_instr != this_instr) {
+                    if (!PyValue_IsNull(ir_displaced)) {
+                        frame->phase_state = 0;
+                        if (finish_displaced_local(tstate, frame, next_instr, NULL, ir_displaced) < 0) {
+                            next_instr = frame->instr_ptr + 1;
+                            PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                        }
+                    }
+                    IR_DISPATCH_MATERIALIZED();
+                }
+            }
+            if (_PyFb_HasEntry(original_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, original_opcode));
+            }
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, original_opcode);
+            PRE_DISPATCH_GOTO();
+            DISPATCH_GOTO();
         }
 
         TARGET(CALL_NO_SELF_ALLOC_AND_ENTER_INIT) {
@@ -9629,7 +10913,7 @@
             }
             // _SAVE_RETURN_SLOT
             {
-                frame->return_slot = (uint16_t)IR_A(ir_word);
+                frame->return_slot =_PyFrame_PrimaryContinuation(frame, this_instr);
                 frame->return_pc = next_instr;
             }
             // _PUSH_FRAME
@@ -11385,6 +12669,178 @@
             }
         }
 
+        TARGET(CALL_NO_SELF_NON_PY_GENERAL_ACC_OUT) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = CALL_NON_PY_GENERAL;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(CALL_NON_PY_GENERAL);
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            int oparg = (int)IR_C(ir_word);
+            (void)oparg;
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            frame->return_slot = _PyFrame_PrimaryContinuation(frame, this_instr);
+            frame->return_pc = next_instr;
+            int call_base = IR_B(ir_word);
+            int call_destination = IR_A(ir_word);
+            int call_state = call_transaction_begin(frame, call_base, (1) + (1) + (oparg), call_destination, CALL_TRANSACTION_VECTOR, 2);
+            (void)call_state;
+            PyValue callable;
+            // _CHECK_IS_NOT_PY_CALLABLE
+            {
+                callable = window[0];
+                if (PyValue_IsObject(callable)) {
+                    PyObject *callable_o = PyValue_AsKnownObjectBorrow(callable);
+                    if (PyFunction_Check(callable_o)) {
+                        if (call_state & CALL_EFFECTS) { goto call_transaction_fallback_CALL_NO_SELF_NON_PY_GENERAL_ACC_OUT; }
+                        UPDATE_MISS_STATS(CALL);
+                        IR_JUMP_TO_ACC_MODE(CALL, 255, 1);
+                    }
+                    if (Py_TYPE(callable_o) == &PyMethod_Type) {
+                        if (call_state & CALL_EFFECTS) { goto call_transaction_fallback_CALL_NO_SELF_NON_PY_GENERAL_ACC_OUT; }
+                        UPDATE_MISS_STATS(CALL);
+                        IR_JUMP_TO_ACC_MODE(CALL, 255, 1);
+                    }
+                }
+            }
+            // _CALL_NON_PY_GENERAL
+            {
+                frame->phase_state = 0;
+                assert(frame->instr_ptr == this_instr);
+                {
+                    _PyCallResult call_result = call_transaction_run_vector(tstate, frame, call_base, call_destination, oparg, (CALL_PERIODIC | CALL_ACC_RESULT) | call_state);
+                    if (call_result.status < 0) {
+                        PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                    }
+                    if (call_result.status == 2) {
+                        frame = tstate->current_frame;
+                        slots = _PyFrame_Slots(frame);
+                        IR_COMPLETE_CANONICAL(call_result.result, RESULT_EFFECT, 0);
+                    }
+                    if (call_result.child != NULL) {
+                        DISPATCH_INLINED(call_result.child);
+                    }
+                    slots = _PyFrame_Slots(frame);
+                    DISPATCH();
+                }
+            }
+            call_transaction_fallback_CALL_NO_SELF_NON_PY_GENERAL_ACC_OUT:;
+            assert(frame->instr_ptr == this_instr);
+            {
+                _PyCallResult call_result = call_transaction_run_vector(tstate, frame, call_base, call_destination, oparg, (CALL_PERIODIC | CALL_ACC_RESULT) | call_state);
+                if (call_result.status < 0) {
+                    PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                }
+                if (call_result.status == 2) {
+                    frame = tstate->current_frame;
+                    slots = _PyFrame_Slots(frame);
+                    IR_COMPLETE_CANONICAL(call_result.result, RESULT_EFFECT, 0);
+                }
+                if (call_result.child != NULL) {
+                    DISPATCH_INLINED(call_result.child);
+                }
+                slots = _PyFrame_Slots(frame);
+                DISPATCH();
+            }
+        }
+
+        TARGET(CALL_NO_SELF_NON_PY_GENERAL_ACC_OUT_INSTRUMENTED_INSTRUCTION) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_INSTRUCTION;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_INSTRUCTION);
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            opcode = INSTRUMENTED_INSTRUCTION;
+            frame->phase_state = 0;
+            frame->phase_state = 0;
+            int next_opcode = _Py_call_instrumentation_instruction(
+                tstate, frame, this_instr);
+            if (next_opcode < 0) {
+                frame->phase_state = 0;
+                PROCESS_ERROR_AT(RAISE, 0, this_instr);
+            }
+            next_instr = this_instr;
+            if (_PyFb_HasEntry(next_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, next_opcode));
+            }
+            assert(next_opcode > 0 && next_opcode < 256);
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, next_opcode);
+            DISPATCH_GOTO();
+        }
+
+        TARGET(CALL_NO_SELF_NON_PY_GENERAL_ACC_OUT_INSTRUMENTED_LINE) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_LINE;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const prev_instr = frame->instr_ptr;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_LINE);
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            opcode = INSTRUMENTED_LINE;
+            int original_opcode = 0;
+            if (tstate->tracing) {
+                PyCodeObject *code = _PyFrame_GetCode(frame);
+                int index = _PyFrame_InstrOffset(frame, this_instr);
+                original_opcode = _PyCode_GetOriginalOpcode(code->_co_monitoring->lines, index);
+                next_instr = this_instr;
+            } else {
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                original_opcode = _Py_call_instrumentation_line(
+                    tstate, frame, this_instr, prev_instr);
+                // Explicit stack reload
+                slots = _PyFrame_Slots(frame);
+                if (original_opcode < 0) {
+                    next_instr = frame->instr_ptr+1;
+                    PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                }
+                next_instr = frame->instr_ptr;
+                if (next_instr != this_instr) {
+                    if (!PyValue_IsNull(ir_displaced)) {
+                        frame->phase_state = 0;
+                        if (finish_displaced_local(tstate, frame, next_instr, NULL, ir_displaced) < 0) {
+                            next_instr = frame->instr_ptr + 1;
+                            PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                        }
+                    }
+                    IR_DISPATCH_MATERIALIZED();
+                }
+            }
+            if (_PyFb_HasEntry(original_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, original_opcode));
+            }
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, original_opcode);
+            PRE_DISPATCH_GOTO();
+            DISPATCH_GOTO();
+        }
+
         TARGET(CALL_NO_SELF_PY_EXACT_ARGS) {
             int opcode = CALL_PY_EXACT_ARGS;
             (void)(opcode);
@@ -11503,7 +12959,7 @@
             }
             // _SAVE_RETURN_SLOT
             {
-                frame->return_slot = (uint16_t)IR_A(ir_word);
+                frame->return_slot =_PyFrame_PrimaryContinuation(frame, this_instr);
                 frame->return_pc = next_instr;
             }
             // _PUSH_FRAME
@@ -11542,6 +12998,256 @@
                 slots = _PyFrame_Slots(frame);
                 DISPATCH();
             }
+        }
+
+        TARGET(CALL_NO_SELF_PY_EXACT_ARGS_ACC_OUT) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = CALL_PY_EXACT_ARGS;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(CALL_PY_EXACT_ARGS);
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            _PyFb_CALL *fb = (_PyFb_CALL *)IR_FB(IR_D(ir_word));
+            int oparg = (int)IR_C(ir_word);
+            (void)oparg;
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            frame->return_slot = _PyFrame_PrimaryContinuation(frame, this_instr);
+            frame->return_pc = next_instr;
+            int call_base = IR_B(ir_word);
+            int call_destination = IR_A(ir_word);
+            int call_state = call_transaction_begin(frame, call_base, (1) + (1) + (oparg), call_destination, CALL_TRANSACTION_VECTOR, 2);
+            (void)call_state;
+            uint32_t call_feedback = IR_D(ir_word);
+            PyValue callable;
+            PyValue *args;
+            PyValue new_frame;
+            // _CHECK_PEP_523
+            {
+                if (IS_PEP523_HOOKED(tstate)) {
+                    if (call_state & CALL_EFFECTS) { goto call_transaction_fallback_CALL_NO_SELF_PY_EXACT_ARGS_ACC_OUT; }
+                    UPDATE_MISS_STATS(CALL);
+                    IR_JUMP_TO_ACC_MODE(CALL, 255, 1);
+                }
+            }
+            // _CHECK_FUNCTION_VERSION
+            {
+                callable = window[0];
+                uint32_t func_version = fb->func_version;
+                if (Py_UNLIKELY(!PyValue_IsPointerSpaceAt(&window[0]))) {
+                    if (call_state & CALL_EFFECTS) { goto call_transaction_fallback_CALL_NO_SELF_PY_EXACT_ARGS_ACC_OUT; }
+                    UPDATE_MISS_STATS(CALL);
+                    IR_JUMP_TO_ACC_MODE(CALL, 255, 1);
+                }
+                PyObject *callable_o = PyValue_AsKnownObjectBorrow(callable);
+                if (!PyFunction_Check(callable_o)) {
+                    if (call_state & CALL_EFFECTS) { goto call_transaction_fallback_CALL_NO_SELF_PY_EXACT_ARGS_ACC_OUT; }
+                    UPDATE_MISS_STATS(CALL);
+                    IR_JUMP_TO_ACC_MODE(CALL, 255, 1);
+                }
+                PyFunctionObject *func = (PyFunctionObject *)callable_o;
+                if (func->func_version != func_version) {
+                    if (call_state & CALL_EFFECTS) { goto call_transaction_fallback_CALL_NO_SELF_PY_EXACT_ARGS_ACC_OUT; }
+                    UPDATE_MISS_STATS(CALL);
+                    IR_JUMP_TO_ACC_MODE(CALL, 255, 1);
+                }
+            }
+            // _CHECK_FUNCTION_EXACT_ARGS
+            {
+                PyObject *callable_o = PyValue_AsKnownObjectBorrow(callable);
+                assert(PyFunction_Check(callable_o));
+                PyFunctionObject *func = (PyFunctionObject *)callable_o;
+                PyCodeObject *code = (PyCodeObject *)func->func_code;
+                if (code->co_argcount != oparg + ((call_state & CALL_SELF_PRESENT) != 0)) {
+                    if (call_state & CALL_EFFECTS) { goto call_transaction_fallback_CALL_NO_SELF_PY_EXACT_ARGS_ACC_OUT; }
+                    UPDATE_MISS_STATS(CALL);
+                    IR_JUMP_TO_ACC_MODE(CALL, 255, 1);
+                }
+            }
+            // _CHECK_STACK_SPACE
+            {
+                PyObject *callable_o = PyValue_AsKnownObjectBorrow(callable);
+                PyFunctionObject *func = (PyFunctionObject *)callable_o;
+                PyCodeObject *code = (PyCodeObject *)func->func_code;
+                if (!_PyThreadState_HasStackSpace(tstate, code->co_framesize)) {
+                    if (call_state & CALL_EFFECTS) { goto call_transaction_fallback_CALL_NO_SELF_PY_EXACT_ARGS_ACC_OUT; }
+                    UPDATE_MISS_STATS(CALL);
+                    IR_JUMP_TO_ACC_MODE(CALL, 255, 1);
+                }
+            }
+            // _CHECK_RECURSION_REMAINING
+            {
+                if (tstate->py_recursion_remaining <= 1) {
+                    if (call_state & CALL_EFFECTS) { goto call_transaction_fallback_CALL_NO_SELF_PY_EXACT_ARGS_ACC_OUT; }
+                    UPDATE_MISS_STATS(CALL);
+                    IR_JUMP_TO_ACC_MODE(CALL, 255, 1);
+                }
+            }
+            // _INIT_CALL_PY_EXACT_ARGS
+            {
+                args = &window[2];
+                int has_self = (call_state & CALL_SELF_PRESENT) != 0;
+                STAT_INC(CALL, hit);
+                PyValue *window_base = args - 2;
+                PyFunctionObject *func = (PyFunctionObject *)PyValue_AsKnownObjectBorrow(callable);
+                PyCodeObject *code = (PyCodeObject *)func->func_code;
+                PyValue *base = args - has_self;
+                if (frame->owner != FRAME_OWNED_BY_THREAD) {
+                    base = _PyDataStack_Slots(tstate->datastack_top);
+                }
+                _PyInterpreterFrame *pushed_frame = _PyFrame_ReserveForCall(
+                    tstate, code, base, oparg + has_self, frame);
+                _PyFrame_Initialize(tstate, pushed_frame, callable, NULL,
+                                code, base, frame);
+                if (frame->owner != FRAME_OWNED_BY_THREAD) {
+                    call_transfer_exact_args(base, window_base, oparg,
+                        has_self ? CALL_SELF_SUPPLIED : CALL_SELF_ABSENT);
+                }
+                window_base[0] = PyValue_NULL;
+                new_frame = PyValue_Wrap(pushed_frame);
+            }
+            // _SAVE_RETURN_SLOT
+            {
+                frame->return_slot =_PyFrame_PrimaryContinuation(frame, this_instr);
+                frame->return_pc = next_instr;
+            }
+            // _PUSH_FRAME
+            {
+                assert(!IS_PEP523_HOOKED(tstate));
+                _PyInterpreterFrame *temp = PyValue_Unwrap(new_frame);
+                frame->phase_state = 0;
+                assert(temp->previous == frame || temp->previous->previous == frame);
+                CALL_STAT_INC(inlined_py_calls);
+                frame = tstate->current_frame = temp;
+                tstate->py_recursion_remaining--;
+                slots = _PyFrame_Slots(frame);
+                LOAD_IP(0);
+                IR_SKIP_RESUME();
+                DTRACE_FUNCTION_ENTRY();
+                LLTRACE_RESUME_FRAME();
+            }
+            if (!PyValue_IsNull(ir_displaced)) {
+                frame->phase_state = 0;
+                if (finish_displaced_local(tstate, frame, next_instr, NULL, ir_displaced) < 0) {
+                    next_instr = frame->instr_ptr + 1;
+                    PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                }
+            }
+            DISPATCH();
+            call_transaction_fallback_CALL_NO_SELF_PY_EXACT_ARGS_ACC_OUT:;
+            assert(frame->instr_ptr == this_instr);
+            {
+                _PyCallResult call_result = call_transaction_run_vector(tstate, frame, call_base, call_destination, oparg, (CALL_ACC_RESULT) | call_state);
+                if (call_result.status < 0) {
+                    PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                }
+                if (call_result.status == 2) {
+                    frame = tstate->current_frame;
+                    slots = _PyFrame_Slots(frame);
+                    IR_COMPLETE_CANONICAL(call_result.result, RESULT_EFFECT, 0);
+                }
+                if (call_result.child != NULL) {
+                    DISPATCH_INLINED(call_result.child);
+                }
+                slots = _PyFrame_Slots(frame);
+                DISPATCH();
+            }
+        }
+
+        TARGET(CALL_NO_SELF_PY_EXACT_ARGS_ACC_OUT_INSTRUMENTED_INSTRUCTION) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_INSTRUCTION;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_INSTRUCTION);
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            opcode = INSTRUMENTED_INSTRUCTION;
+            frame->phase_state = 0;
+            frame->phase_state = 0;
+            int next_opcode = _Py_call_instrumentation_instruction(
+                tstate, frame, this_instr);
+            if (next_opcode < 0) {
+                frame->phase_state = 0;
+                PROCESS_ERROR_AT(RAISE, 0, this_instr);
+            }
+            next_instr = this_instr;
+            if (_PyFb_HasEntry(next_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, next_opcode));
+            }
+            assert(next_opcode > 0 && next_opcode < 256);
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, next_opcode);
+            DISPATCH_GOTO();
+        }
+
+        TARGET(CALL_NO_SELF_PY_EXACT_ARGS_ACC_OUT_INSTRUMENTED_LINE) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_LINE;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const prev_instr = frame->instr_ptr;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_LINE);
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            opcode = INSTRUMENTED_LINE;
+            int original_opcode = 0;
+            if (tstate->tracing) {
+                PyCodeObject *code = _PyFrame_GetCode(frame);
+                int index = _PyFrame_InstrOffset(frame, this_instr);
+                original_opcode = _PyCode_GetOriginalOpcode(code->_co_monitoring->lines, index);
+                next_instr = this_instr;
+            } else {
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                original_opcode = _Py_call_instrumentation_line(
+                    tstate, frame, this_instr, prev_instr);
+                // Explicit stack reload
+                slots = _PyFrame_Slots(frame);
+                if (original_opcode < 0) {
+                    next_instr = frame->instr_ptr+1;
+                    PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                }
+                next_instr = frame->instr_ptr;
+                if (next_instr != this_instr) {
+                    if (!PyValue_IsNull(ir_displaced)) {
+                        frame->phase_state = 0;
+                        if (finish_displaced_local(tstate, frame, next_instr, NULL, ir_displaced) < 0) {
+                            next_instr = frame->instr_ptr + 1;
+                            PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                        }
+                    }
+                    IR_DISPATCH_MATERIALIZED();
+                }
+            }
+            if (_PyFb_HasEntry(original_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, original_opcode));
+            }
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, original_opcode);
+            PRE_DISPATCH_GOTO();
+            DISPATCH_GOTO();
         }
 
         TARGET(CALL_NO_SELF_PY_GENERAL) {
@@ -11643,6 +13349,205 @@
                 slots = _PyFrame_Slots(frame);
                 DISPATCH();
             }
+        }
+
+        TARGET(CALL_NO_SELF_PY_GENERAL_ACC_OUT) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = CALL_PY_GENERAL;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(CALL_PY_GENERAL);
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            _PyFb_CALL *fb = (_PyFb_CALL *)IR_FB(IR_D(ir_word));
+            int oparg = (int)IR_C(ir_word);
+            (void)oparg;
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            frame->return_slot = _PyFrame_PrimaryContinuation(frame, this_instr);
+            frame->return_pc = next_instr;
+            int call_base = IR_B(ir_word);
+            int call_destination = IR_A(ir_word);
+            int call_state = call_transaction_begin(frame, call_base, (1) + (1) + (oparg), call_destination, CALL_TRANSACTION_VECTOR, 2);
+            (void)call_state;
+            uint32_t call_feedback = IR_D(ir_word);
+            PyValue callable;
+            // _CHECK_PEP_523
+            {
+                if (IS_PEP523_HOOKED(tstate)) {
+                    if (call_state & CALL_EFFECTS) { goto call_transaction_fallback_CALL_NO_SELF_PY_GENERAL_ACC_OUT; }
+                    UPDATE_MISS_STATS(CALL);
+                    IR_JUMP_TO_ACC_MODE(CALL, 255, 1);
+                }
+            }
+            // _CHECK_FUNCTION_VERSION
+            {
+                callable = window[0];
+                uint32_t func_version = fb->func_version;
+                if (Py_UNLIKELY(!PyValue_IsPointerSpaceAt(&window[0]))) {
+                    if (call_state & CALL_EFFECTS) { goto call_transaction_fallback_CALL_NO_SELF_PY_GENERAL_ACC_OUT; }
+                    UPDATE_MISS_STATS(CALL);
+                    IR_JUMP_TO_ACC_MODE(CALL, 255, 1);
+                }
+                PyObject *callable_o = PyValue_AsKnownObjectBorrow(callable);
+                if (!PyFunction_Check(callable_o)) {
+                    if (call_state & CALL_EFFECTS) { goto call_transaction_fallback_CALL_NO_SELF_PY_GENERAL_ACC_OUT; }
+                    UPDATE_MISS_STATS(CALL);
+                    IR_JUMP_TO_ACC_MODE(CALL, 255, 1);
+                }
+                PyFunctionObject *func = (PyFunctionObject *)callable_o;
+                if (func->func_version != func_version) {
+                    if (call_state & CALL_EFFECTS) { goto call_transaction_fallback_CALL_NO_SELF_PY_GENERAL_ACC_OUT; }
+                    UPDATE_MISS_STATS(CALL);
+                    IR_JUMP_TO_ACC_MODE(CALL, 255, 1);
+                }
+            }
+            // _CHECK_RECURSION_REMAINING
+            {
+                if (tstate->py_recursion_remaining <= 1) {
+                    if (call_state & CALL_EFFECTS) { goto call_transaction_fallback_CALL_NO_SELF_PY_GENERAL_ACC_OUT; }
+                    UPDATE_MISS_STATS(CALL);
+                    IR_JUMP_TO_ACC_MODE(CALL, 255, 1);
+                }
+            }
+            // _PY_FRAME_GENERAL_GUARDED
+            {
+                frame->phase_state = 0;
+                assert(fb->func_version >= FUNC_VERSION_FIRST_VALID);
+                assert(frame->instr_ptr == this_instr);
+                {
+                    _PyCallResult call_result = call_bind_known_python(tstate, frame, call_base, call_destination, oparg, CALL_TRANSACTION_VECTOR, fb, call_state);
+                    if (call_result.status > 0) {
+                        call_result = call_transaction_run_vector(tstate, frame, call_base, call_destination, oparg, (CALL_ACC_RESULT) | call_state | CALL_PREPARED);
+                    }
+                    if (call_result.status < 0) {
+                        PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                    }
+                    if (call_result.status == 2) {
+                        frame = tstate->current_frame;
+                        slots = _PyFrame_Slots(frame);
+                        IR_COMPLETE_CANONICAL(call_result.result, RESULT_EFFECT, 0);
+                    }
+                    if (call_result.child != NULL) {
+                        DISPATCH_INLINED(call_result.child);
+                    }
+                    slots = _PyFrame_Slots(frame);
+                    DISPATCH();
+                }
+            }
+            call_transaction_fallback_CALL_NO_SELF_PY_GENERAL_ACC_OUT:;
+            assert(frame->instr_ptr == this_instr);
+            {
+                _PyCallResult call_result = call_transaction_run_vector(tstate, frame, call_base, call_destination, oparg, (CALL_ACC_RESULT) | call_state);
+                if (call_result.status < 0) {
+                    PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                }
+                if (call_result.status == 2) {
+                    frame = tstate->current_frame;
+                    slots = _PyFrame_Slots(frame);
+                    IR_COMPLETE_CANONICAL(call_result.result, RESULT_EFFECT, 0);
+                }
+                if (call_result.child != NULL) {
+                    DISPATCH_INLINED(call_result.child);
+                }
+                slots = _PyFrame_Slots(frame);
+                DISPATCH();
+            }
+        }
+
+        TARGET(CALL_NO_SELF_PY_GENERAL_ACC_OUT_INSTRUMENTED_INSTRUCTION) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_INSTRUCTION;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_INSTRUCTION);
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            opcode = INSTRUMENTED_INSTRUCTION;
+            frame->phase_state = 0;
+            frame->phase_state = 0;
+            int next_opcode = _Py_call_instrumentation_instruction(
+                tstate, frame, this_instr);
+            if (next_opcode < 0) {
+                frame->phase_state = 0;
+                PROCESS_ERROR_AT(RAISE, 0, this_instr);
+            }
+            next_instr = this_instr;
+            if (_PyFb_HasEntry(next_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, next_opcode));
+            }
+            assert(next_opcode > 0 && next_opcode < 256);
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, next_opcode);
+            DISPATCH_GOTO();
+        }
+
+        TARGET(CALL_NO_SELF_PY_GENERAL_ACC_OUT_INSTRUMENTED_LINE) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_LINE;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const prev_instr = frame->instr_ptr;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_LINE);
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            opcode = INSTRUMENTED_LINE;
+            int original_opcode = 0;
+            if (tstate->tracing) {
+                PyCodeObject *code = _PyFrame_GetCode(frame);
+                int index = _PyFrame_InstrOffset(frame, this_instr);
+                original_opcode = _PyCode_GetOriginalOpcode(code->_co_monitoring->lines, index);
+                next_instr = this_instr;
+            } else {
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                original_opcode = _Py_call_instrumentation_line(
+                    tstate, frame, this_instr, prev_instr);
+                // Explicit stack reload
+                slots = _PyFrame_Slots(frame);
+                if (original_opcode < 0) {
+                    next_instr = frame->instr_ptr+1;
+                    PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                }
+                next_instr = frame->instr_ptr;
+                if (next_instr != this_instr) {
+                    if (!PyValue_IsNull(ir_displaced)) {
+                        frame->phase_state = 0;
+                        if (finish_displaced_local(tstate, frame, next_instr, NULL, ir_displaced) < 0) {
+                            next_instr = frame->instr_ptr + 1;
+                            PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                        }
+                    }
+                    IR_DISPATCH_MATERIALIZED();
+                }
+            }
+            if (_PyFb_HasEntry(original_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, original_opcode));
+            }
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, original_opcode);
+            PRE_DISPATCH_GOTO();
+            DISPATCH_GOTO();
         }
 
         TARGET(CALL_NO_SELF_STR_1) {
@@ -12073,7 +13978,7 @@
             }
             // _SAVE_RETURN_SLOT
             {
-                frame->return_slot = (uint16_t)IR_A(ir_word);
+                frame->return_slot =_PyFrame_PrimaryContinuation(frame, this_instr);
                 frame->return_pc = next_instr;
             }
             // _PUSH_FRAME
@@ -12112,6 +14017,256 @@
                 slots = _PyFrame_Slots(frame);
                 DISPATCH();
             }
+        }
+
+        TARGET(CALL_PY_EXACT_ARGS_ACC_OUT) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = CALL_PY_EXACT_ARGS;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(CALL_PY_EXACT_ARGS);
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            _PyFb_CALL *fb = (_PyFb_CALL *)IR_FB(IR_D(ir_word));
+            int oparg = (int)IR_C(ir_word);
+            (void)oparg;
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            frame->return_slot = _PyFrame_PrimaryContinuation(frame, this_instr);
+            frame->return_pc = next_instr;
+            int call_base = IR_B(ir_word);
+            int call_destination = IR_A(ir_word);
+            int call_state = call_transaction_begin(frame, call_base, (1) + (1) + (oparg), call_destination, CALL_TRANSACTION_VECTOR, 0);
+            (void)call_state;
+            uint32_t call_feedback = IR_D(ir_word);
+            PyValue callable;
+            PyValue *args;
+            PyValue new_frame;
+            // _CHECK_PEP_523
+            {
+                if (IS_PEP523_HOOKED(tstate)) {
+                    if (call_state & CALL_EFFECTS) { goto call_transaction_fallback_CALL_PY_EXACT_ARGS_ACC_OUT; }
+                    UPDATE_MISS_STATS(CALL);
+                    IR_JUMP_TO_ACC_MODE(CALL, 255, 1);
+                }
+            }
+            // _CHECK_FUNCTION_VERSION
+            {
+                callable = window[0];
+                uint32_t func_version = fb->func_version;
+                if (Py_UNLIKELY(!PyValue_IsPointerSpaceAt(&window[0]))) {
+                    if (call_state & CALL_EFFECTS) { goto call_transaction_fallback_CALL_PY_EXACT_ARGS_ACC_OUT; }
+                    UPDATE_MISS_STATS(CALL);
+                    IR_JUMP_TO_ACC_MODE(CALL, 255, 1);
+                }
+                PyObject *callable_o = PyValue_AsKnownObjectBorrow(callable);
+                if (!PyFunction_Check(callable_o)) {
+                    if (call_state & CALL_EFFECTS) { goto call_transaction_fallback_CALL_PY_EXACT_ARGS_ACC_OUT; }
+                    UPDATE_MISS_STATS(CALL);
+                    IR_JUMP_TO_ACC_MODE(CALL, 255, 1);
+                }
+                PyFunctionObject *func = (PyFunctionObject *)callable_o;
+                if (func->func_version != func_version) {
+                    if (call_state & CALL_EFFECTS) { goto call_transaction_fallback_CALL_PY_EXACT_ARGS_ACC_OUT; }
+                    UPDATE_MISS_STATS(CALL);
+                    IR_JUMP_TO_ACC_MODE(CALL, 255, 1);
+                }
+            }
+            // _CHECK_FUNCTION_EXACT_ARGS
+            {
+                PyObject *callable_o = PyValue_AsKnownObjectBorrow(callable);
+                assert(PyFunction_Check(callable_o));
+                PyFunctionObject *func = (PyFunctionObject *)callable_o;
+                PyCodeObject *code = (PyCodeObject *)func->func_code;
+                if (code->co_argcount != oparg + ((call_state & CALL_SELF_PRESENT) != 0)) {
+                    if (call_state & CALL_EFFECTS) { goto call_transaction_fallback_CALL_PY_EXACT_ARGS_ACC_OUT; }
+                    UPDATE_MISS_STATS(CALL);
+                    IR_JUMP_TO_ACC_MODE(CALL, 255, 1);
+                }
+            }
+            // _CHECK_STACK_SPACE
+            {
+                PyObject *callable_o = PyValue_AsKnownObjectBorrow(callable);
+                PyFunctionObject *func = (PyFunctionObject *)callable_o;
+                PyCodeObject *code = (PyCodeObject *)func->func_code;
+                if (!_PyThreadState_HasStackSpace(tstate, code->co_framesize)) {
+                    if (call_state & CALL_EFFECTS) { goto call_transaction_fallback_CALL_PY_EXACT_ARGS_ACC_OUT; }
+                    UPDATE_MISS_STATS(CALL);
+                    IR_JUMP_TO_ACC_MODE(CALL, 255, 1);
+                }
+            }
+            // _CHECK_RECURSION_REMAINING
+            {
+                if (tstate->py_recursion_remaining <= 1) {
+                    if (call_state & CALL_EFFECTS) { goto call_transaction_fallback_CALL_PY_EXACT_ARGS_ACC_OUT; }
+                    UPDATE_MISS_STATS(CALL);
+                    IR_JUMP_TO_ACC_MODE(CALL, 255, 1);
+                }
+            }
+            // _INIT_CALL_PY_EXACT_ARGS
+            {
+                args = &window[2];
+                int has_self = (call_state & CALL_SELF_PRESENT) != 0;
+                STAT_INC(CALL, hit);
+                PyValue *window_base = args - 2;
+                PyFunctionObject *func = (PyFunctionObject *)PyValue_AsKnownObjectBorrow(callable);
+                PyCodeObject *code = (PyCodeObject *)func->func_code;
+                PyValue *base = args - has_self;
+                if (frame->owner != FRAME_OWNED_BY_THREAD) {
+                    base = _PyDataStack_Slots(tstate->datastack_top);
+                }
+                _PyInterpreterFrame *pushed_frame = _PyFrame_ReserveForCall(
+                    tstate, code, base, oparg + has_self, frame);
+                _PyFrame_Initialize(tstate, pushed_frame, callable, NULL,
+                                code, base, frame);
+                if (frame->owner != FRAME_OWNED_BY_THREAD) {
+                    call_transfer_exact_args(base, window_base, oparg,
+                        has_self ? CALL_SELF_SUPPLIED : CALL_SELF_ABSENT);
+                }
+                window_base[0] = PyValue_NULL;
+                new_frame = PyValue_Wrap(pushed_frame);
+            }
+            // _SAVE_RETURN_SLOT
+            {
+                frame->return_slot =_PyFrame_PrimaryContinuation(frame, this_instr);
+                frame->return_pc = next_instr;
+            }
+            // _PUSH_FRAME
+            {
+                assert(!IS_PEP523_HOOKED(tstate));
+                _PyInterpreterFrame *temp = PyValue_Unwrap(new_frame);
+                frame->phase_state = 0;
+                assert(temp->previous == frame || temp->previous->previous == frame);
+                CALL_STAT_INC(inlined_py_calls);
+                frame = tstate->current_frame = temp;
+                tstate->py_recursion_remaining--;
+                slots = _PyFrame_Slots(frame);
+                LOAD_IP(0);
+                IR_SKIP_RESUME();
+                DTRACE_FUNCTION_ENTRY();
+                LLTRACE_RESUME_FRAME();
+            }
+            if (!PyValue_IsNull(ir_displaced)) {
+                frame->phase_state = 0;
+                if (finish_displaced_local(tstate, frame, next_instr, NULL, ir_displaced) < 0) {
+                    next_instr = frame->instr_ptr + 1;
+                    PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                }
+            }
+            DISPATCH();
+            call_transaction_fallback_CALL_PY_EXACT_ARGS_ACC_OUT:;
+            assert(frame->instr_ptr == this_instr);
+            {
+                _PyCallResult call_result = call_transaction_run_vector(tstate, frame, call_base, call_destination, oparg, (CALL_ACC_RESULT) | call_state);
+                if (call_result.status < 0) {
+                    PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                }
+                if (call_result.status == 2) {
+                    frame = tstate->current_frame;
+                    slots = _PyFrame_Slots(frame);
+                    IR_COMPLETE_CANONICAL(call_result.result, RESULT_EFFECT, 0);
+                }
+                if (call_result.child != NULL) {
+                    DISPATCH_INLINED(call_result.child);
+                }
+                slots = _PyFrame_Slots(frame);
+                DISPATCH();
+            }
+        }
+
+        TARGET(CALL_PY_EXACT_ARGS_ACC_OUT_INSTRUMENTED_INSTRUCTION) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_INSTRUCTION;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_INSTRUCTION);
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            opcode = INSTRUMENTED_INSTRUCTION;
+            frame->phase_state = 0;
+            frame->phase_state = 0;
+            int next_opcode = _Py_call_instrumentation_instruction(
+                tstate, frame, this_instr);
+            if (next_opcode < 0) {
+                frame->phase_state = 0;
+                PROCESS_ERROR_AT(RAISE, 0, this_instr);
+            }
+            next_instr = this_instr;
+            if (_PyFb_HasEntry(next_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, next_opcode));
+            }
+            assert(next_opcode > 0 && next_opcode < 256);
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, next_opcode);
+            DISPATCH_GOTO();
+        }
+
+        TARGET(CALL_PY_EXACT_ARGS_ACC_OUT_INSTRUMENTED_LINE) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_LINE;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const prev_instr = frame->instr_ptr;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_LINE);
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            opcode = INSTRUMENTED_LINE;
+            int original_opcode = 0;
+            if (tstate->tracing) {
+                PyCodeObject *code = _PyFrame_GetCode(frame);
+                int index = _PyFrame_InstrOffset(frame, this_instr);
+                original_opcode = _PyCode_GetOriginalOpcode(code->_co_monitoring->lines, index);
+                next_instr = this_instr;
+            } else {
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                original_opcode = _Py_call_instrumentation_line(
+                    tstate, frame, this_instr, prev_instr);
+                // Explicit stack reload
+                slots = _PyFrame_Slots(frame);
+                if (original_opcode < 0) {
+                    next_instr = frame->instr_ptr+1;
+                    PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                }
+                next_instr = frame->instr_ptr;
+                if (next_instr != this_instr) {
+                    if (!PyValue_IsNull(ir_displaced)) {
+                        frame->phase_state = 0;
+                        if (finish_displaced_local(tstate, frame, next_instr, NULL, ir_displaced) < 0) {
+                            next_instr = frame->instr_ptr + 1;
+                            PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                        }
+                    }
+                    IR_DISPATCH_MATERIALIZED();
+                }
+            }
+            if (_PyFb_HasEntry(original_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, original_opcode));
+            }
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, original_opcode);
+            PRE_DISPATCH_GOTO();
+            DISPATCH_GOTO();
         }
 
         TARGET(CALL_PY_GENERAL) {
@@ -12213,6 +14368,205 @@
                 slots = _PyFrame_Slots(frame);
                 DISPATCH();
             }
+        }
+
+        TARGET(CALL_PY_GENERAL_ACC_OUT) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = CALL_PY_GENERAL;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(CALL_PY_GENERAL);
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            _PyFb_CALL *fb = (_PyFb_CALL *)IR_FB(IR_D(ir_word));
+            int oparg = (int)IR_C(ir_word);
+            (void)oparg;
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            frame->return_slot = _PyFrame_PrimaryContinuation(frame, this_instr);
+            frame->return_pc = next_instr;
+            int call_base = IR_B(ir_word);
+            int call_destination = IR_A(ir_word);
+            int call_state = call_transaction_begin(frame, call_base, (1) + (1) + (oparg), call_destination, CALL_TRANSACTION_VECTOR, 0);
+            (void)call_state;
+            uint32_t call_feedback = IR_D(ir_word);
+            PyValue callable;
+            // _CHECK_PEP_523
+            {
+                if (IS_PEP523_HOOKED(tstate)) {
+                    if (call_state & CALL_EFFECTS) { goto call_transaction_fallback_CALL_PY_GENERAL_ACC_OUT; }
+                    UPDATE_MISS_STATS(CALL);
+                    IR_JUMP_TO_ACC_MODE(CALL, 255, 1);
+                }
+            }
+            // _CHECK_FUNCTION_VERSION
+            {
+                callable = window[0];
+                uint32_t func_version = fb->func_version;
+                if (Py_UNLIKELY(!PyValue_IsPointerSpaceAt(&window[0]))) {
+                    if (call_state & CALL_EFFECTS) { goto call_transaction_fallback_CALL_PY_GENERAL_ACC_OUT; }
+                    UPDATE_MISS_STATS(CALL);
+                    IR_JUMP_TO_ACC_MODE(CALL, 255, 1);
+                }
+                PyObject *callable_o = PyValue_AsKnownObjectBorrow(callable);
+                if (!PyFunction_Check(callable_o)) {
+                    if (call_state & CALL_EFFECTS) { goto call_transaction_fallback_CALL_PY_GENERAL_ACC_OUT; }
+                    UPDATE_MISS_STATS(CALL);
+                    IR_JUMP_TO_ACC_MODE(CALL, 255, 1);
+                }
+                PyFunctionObject *func = (PyFunctionObject *)callable_o;
+                if (func->func_version != func_version) {
+                    if (call_state & CALL_EFFECTS) { goto call_transaction_fallback_CALL_PY_GENERAL_ACC_OUT; }
+                    UPDATE_MISS_STATS(CALL);
+                    IR_JUMP_TO_ACC_MODE(CALL, 255, 1);
+                }
+            }
+            // _CHECK_RECURSION_REMAINING
+            {
+                if (tstate->py_recursion_remaining <= 1) {
+                    if (call_state & CALL_EFFECTS) { goto call_transaction_fallback_CALL_PY_GENERAL_ACC_OUT; }
+                    UPDATE_MISS_STATS(CALL);
+                    IR_JUMP_TO_ACC_MODE(CALL, 255, 1);
+                }
+            }
+            // _PY_FRAME_GENERAL_GUARDED
+            {
+                frame->phase_state = 0;
+                assert(fb->func_version >= FUNC_VERSION_FIRST_VALID);
+                assert(frame->instr_ptr == this_instr);
+                {
+                    _PyCallResult call_result = call_bind_known_python(tstate, frame, call_base, call_destination, oparg, CALL_TRANSACTION_VECTOR, fb, call_state);
+                    if (call_result.status > 0) {
+                        call_result = call_transaction_run_vector(tstate, frame, call_base, call_destination, oparg, (CALL_ACC_RESULT) | call_state | CALL_PREPARED);
+                    }
+                    if (call_result.status < 0) {
+                        PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                    }
+                    if (call_result.status == 2) {
+                        frame = tstate->current_frame;
+                        slots = _PyFrame_Slots(frame);
+                        IR_COMPLETE_CANONICAL(call_result.result, RESULT_EFFECT, 0);
+                    }
+                    if (call_result.child != NULL) {
+                        DISPATCH_INLINED(call_result.child);
+                    }
+                    slots = _PyFrame_Slots(frame);
+                    DISPATCH();
+                }
+            }
+            call_transaction_fallback_CALL_PY_GENERAL_ACC_OUT:;
+            assert(frame->instr_ptr == this_instr);
+            {
+                _PyCallResult call_result = call_transaction_run_vector(tstate, frame, call_base, call_destination, oparg, (CALL_ACC_RESULT) | call_state);
+                if (call_result.status < 0) {
+                    PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                }
+                if (call_result.status == 2) {
+                    frame = tstate->current_frame;
+                    slots = _PyFrame_Slots(frame);
+                    IR_COMPLETE_CANONICAL(call_result.result, RESULT_EFFECT, 0);
+                }
+                if (call_result.child != NULL) {
+                    DISPATCH_INLINED(call_result.child);
+                }
+                slots = _PyFrame_Slots(frame);
+                DISPATCH();
+            }
+        }
+
+        TARGET(CALL_PY_GENERAL_ACC_OUT_INSTRUMENTED_INSTRUCTION) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_INSTRUCTION;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_INSTRUCTION);
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            opcode = INSTRUMENTED_INSTRUCTION;
+            frame->phase_state = 0;
+            frame->phase_state = 0;
+            int next_opcode = _Py_call_instrumentation_instruction(
+                tstate, frame, this_instr);
+            if (next_opcode < 0) {
+                frame->phase_state = 0;
+                PROCESS_ERROR_AT(RAISE, 0, this_instr);
+            }
+            next_instr = this_instr;
+            if (_PyFb_HasEntry(next_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, next_opcode));
+            }
+            assert(next_opcode > 0 && next_opcode < 256);
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, next_opcode);
+            DISPATCH_GOTO();
+        }
+
+        TARGET(CALL_PY_GENERAL_ACC_OUT_INSTRUMENTED_LINE) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_LINE;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const prev_instr = frame->instr_ptr;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_LINE);
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            opcode = INSTRUMENTED_LINE;
+            int original_opcode = 0;
+            if (tstate->tracing) {
+                PyCodeObject *code = _PyFrame_GetCode(frame);
+                int index = _PyFrame_InstrOffset(frame, this_instr);
+                original_opcode = _PyCode_GetOriginalOpcode(code->_co_monitoring->lines, index);
+                next_instr = this_instr;
+            } else {
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                original_opcode = _Py_call_instrumentation_line(
+                    tstate, frame, this_instr, prev_instr);
+                // Explicit stack reload
+                slots = _PyFrame_Slots(frame);
+                if (original_opcode < 0) {
+                    next_instr = frame->instr_ptr+1;
+                    PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                }
+                next_instr = frame->instr_ptr;
+                if (next_instr != this_instr) {
+                    if (!PyValue_IsNull(ir_displaced)) {
+                        frame->phase_state = 0;
+                        if (finish_displaced_local(tstate, frame, next_instr, NULL, ir_displaced) < 0) {
+                            next_instr = frame->instr_ptr + 1;
+                            PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                        }
+                    }
+                    IR_DISPATCH_MATERIALIZED();
+                }
+            }
+            if (_PyFb_HasEntry(original_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, original_opcode));
+            }
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, original_opcode);
+            PRE_DISPATCH_GOTO();
+            DISPATCH_GOTO();
         }
 
         TARGET(CALL_STR_1) {
@@ -12756,9 +15110,14 @@
             frame->phase_state = 0;
             {
                 _PyIRStepResult ir_step_result = _PyEval_CompleteSendThrow(tstate, frame, this_instr, IR_B(ir_word), IR_A(ir_word), _PyFrame_InstrAt(frame, oparg), completed);
+                frame = tstate->current_frame;
+                slots = _PyFrame_Slots(frame);
+                if (ir_step_result.status == _PY_IR_STEP_ACC_RESULT) {
+                    IR_COMPLETE_CANONICAL(ir_step_result.result, RESULT_EFFECT, 0);
+                }
                 next_instr = ir_step_result.next;
                 if (ir_step_result.status < 0) { PROCESS_ERROR_AT(RAISE, 0, next_instr - 1); }
-                DISPATCH();
+                IR_DISPATCH_MATERIALIZED();
             }
         }
 
@@ -14675,9 +17034,14 @@
                     frame->phase_state = 0;
                     {
                         _PyIRStepResult ir_step_result = _PyEval_CompleteForIter(tstate, frame, this_instr, IR_B(ir_word), next_instr + oparg, completed);
+                        frame = tstate->current_frame;
+                        slots = _PyFrame_Slots(frame);
+                        if (ir_step_result.status == _PY_IR_STEP_ACC_RESULT) {
+                            IR_COMPLETE_CANONICAL(ir_step_result.result, RESULT_EFFECT, 0);
+                        }
                         next_instr = ir_step_result.next;
                         if (ir_step_result.status < 0) { PROCESS_ERROR_AT(RAISE, 0, next_instr - 1); }
-                        DISPATCH();
+                        IR_DISPATCH_MATERIALIZED();
                     }
                 }
                 next = item;
@@ -14742,23 +17106,57 @@
                         ir_resume_input = IR_SLOT(IR_B(ir_word) + 2);
                         IR_SLOT(IR_B(ir_word) + 2) = PyValue_NULL;
                     }
-                    frame->return_slot = (uint16_t)(_PY_IR_FOR_ITER == _PY_IR_SEND ? IR_B(ir_word) + 2 : IR_A(ir_word));
+                    frame->return_slot = (_PY_IR_FOR_ITER == _PY_IR_SEND ? _PyIR_ContinuationVacant(IR_B(ir_word) + 2) : _PyFrame_PrimaryContinuation(frame, this_instr));
                     frame->return_pc = next_instr;
                     ir_resumed_frame->previous = frame;
                     gen->gi_exc_state.previous_item = tstate->exc_info;
                     tstate->exc_info = &gen->gi_exc_state;
                     frame = tstate->current_frame = ir_resumed_frame;
                     slots = _PyFrame_Slots(frame);
-                    if (_Py_EnterRecursivePy(tstate)) {
-                        PyValue_XCLOSE(ir_resume_input);
-                        PROCESS_ERROR_AT(EXIT_NOTRACE, 0, frame->instr_ptr);
+                    ir_word = _PyIR_PayloadFromValue(ir_resume_input);
+                    if (tstate->py_recursion_remaining <= 0) {
+                        Py_MUSTTAIL return _TAIL_CALL_GEN_ENTRY_EFFECT(TAIL_CALL_ARGS);
                     }
-                    _PyFrame_SetReturnValue(frame, ir_resume_input);
-                    LOAD_IP(0);
-                    IR_SKIP_RESUME();
-                    DTRACE_FUNCTION_ENTRY();
-                    LLTRACE_RESUME_FRAME();
-                    DISPATCH();
+                    tstate->py_recursion_remaining--;
+                    next_instr = frame->instr_ptr;
+                    if (IR_ACC_ENTRY_FAST_OK() && !frame->pending_redirect &&
+                        _PyIR_ContinuationKind(frame->return_slot) == _PyIR_CONT_ACC &&
+                    IR_HANDLER(*next_instr) == RESUME_ACC_CARRY && IR_RESUME_CAN_SKIP()) {
+                        assert(PyValue_IsNull(frame->base[_PyIR_ContinuationIndex(frame->return_slot)]));
+                        frame->instr_ptr = next_instr++;
+                        IR_DISPATCH_ACC(ir_resume_input);
+                    }
+                    unsigned int ir_entry_kind = _PyIR_ContinuationKind(frame->return_slot);
+                    unsigned int ir_entry_index = _PyIR_ContinuationIndex(frame->return_slot);
+                    if (IR_ACC_ENTRY_FAST_OK() && !frame->pending_redirect &&
+                        !(ir_entry_kind == _PyIR_CONT_LOCAL_REPLACE &&
+                        IR_COMPLETION_MAY_REENTER(frame->base[ir_entry_index])) &&
+                    !(ir_entry_kind == _PyIR_CONT_DISCARD && IR_COMPLETION_MAY_REENTER(ir_resume_input))) {
+                        frame->phase_state = 0;
+                        if (ir_entry_kind == _PyIR_CONT_DISCARD) {
+                            bool ir_closed = _PyValue_TryXCloseNoReentry(ir_resume_input);
+                            assert(ir_closed);
+                            (void)ir_closed;
+                        }
+                        else {
+                            PyValue ir_old = PyValue_NULL;
+                            if (ir_entry_kind == _PyIR_CONT_LOCAL_REPLACE) {
+                                ir_old = frame->base[ir_entry_index];
+                            }
+                            else {
+                                assert(ir_entry_kind == _PyIR_CONT_VACANT_HOME || ir_entry_kind == _PyIR_CONT_ACC);
+                                assert(PyValue_IsNull(frame->base[ir_entry_index]));
+                            }
+                            frame->base[ir_entry_index] = ir_resume_input;
+                            bool ir_closed = _PyValue_TryXCloseNoReentry(ir_old);
+                            assert(ir_closed);
+                            (void)ir_closed;
+                        }
+                        IR_SKIP_RESUME();
+                        if (ir_entry_kind == _PyIR_CONT_ACC) { IR_DISPATCH_MATERIALIZED(); }
+                        DISPATCH();
+                    }
+                    Py_MUSTTAIL return _TAIL_CALL_GEN_ENTRY_COMMITTED_EFFECT(TAIL_CALL_ARGS);
                 }
             }
         }
@@ -14816,9 +17214,14 @@
                     frame->phase_state = 0;
                     {
                         _PyIRStepResult ir_step_result = _PyEval_CompleteForIter(tstate, frame, this_instr, IR_B(ir_word), next_instr + oparg, completed);
+                        frame = tstate->current_frame;
+                        slots = _PyFrame_Slots(frame);
+                        if (ir_step_result.status == _PY_IR_STEP_ACC_RESULT) {
+                            IR_COMPLETE_CANONICAL(ir_step_result.result, RESULT_EFFECT, 0);
+                        }
                         next_instr = ir_step_result.next;
                         if (ir_step_result.status < 0) { PROCESS_ERROR_AT(RAISE, 0, next_instr - 1); }
-                        DISPATCH();
+                        IR_DISPATCH_MATERIALIZED();
                     }
                 }
                 #endif
@@ -14892,9 +17295,14 @@
                     frame->phase_state = 0;
                     {
                         _PyIRStepResult ir_step_result = _PyEval_CompleteForIter(tstate, frame, this_instr, IR_B(ir_word), next_instr + oparg, completed);
+                        frame = tstate->current_frame;
+                        slots = _PyFrame_Slots(frame);
+                        if (ir_step_result.status == _PY_IR_STEP_ACC_RESULT) {
+                            IR_COMPLETE_CANONICAL(ir_step_result.result, RESULT_EFFECT, 0);
+                        }
                         next_instr = ir_step_result.next;
                         if (ir_step_result.status < 0) { PROCESS_ERROR_AT(RAISE, 0, next_instr - 1); }
-                        DISPATCH();
+                        IR_DISPATCH_MATERIALIZED();
                     }
                 }
             }
@@ -14971,9 +17379,14 @@
                     frame->phase_state = 0;
                     {
                         _PyIRStepResult ir_step_result = _PyEval_CompleteForIter(tstate, frame, this_instr, IR_B(ir_word), next_instr + oparg, completed);
+                        frame = tstate->current_frame;
+                        slots = _PyFrame_Slots(frame);
+                        if (ir_step_result.status == _PY_IR_STEP_ACC_RESULT) {
+                            IR_COMPLETE_CANONICAL(ir_step_result.result, RESULT_EFFECT, 0);
+                        }
                         next_instr = ir_step_result.next;
                         if (ir_step_result.status < 0) { PROCESS_ERROR_AT(RAISE, 0, next_instr - 1); }
-                        DISPATCH();
+                        IR_DISPATCH_MATERIALIZED();
                     }
                 }
             }
@@ -15046,9 +17459,14 @@
                     frame->phase_state = 0;
                     {
                         _PyIRStepResult ir_step_result = _PyEval_CompleteForIter(tstate, frame, this_instr, IR_B(ir_word), next_instr + oparg, completed);
+                        frame = tstate->current_frame;
+                        slots = _PyFrame_Slots(frame);
+                        if (ir_step_result.status == _PY_IR_STEP_ACC_RESULT) {
+                            IR_COMPLETE_CANONICAL(ir_step_result.result, RESULT_EFFECT, 0);
+                        }
                         next_instr = ir_step_result.next;
                         if (ir_step_result.status < 0) { PROCESS_ERROR_AT(RAISE, 0, next_instr - 1); }
-                        DISPATCH();
+                        IR_DISPATCH_MATERIALIZED();
                     }
                 }
                 null_or_index = PyValue_TagIndex(index);
@@ -15671,6 +18089,187 @@
             }
         }
 
+        TARGET(INSTRUMENTED_CALL_ACC_OUT) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_CALL;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_CALL);
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            int oparg = (int)IR_C(ir_word);
+            (void)oparg;
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            frame->return_slot = _PyFrame_PrimaryContinuation(frame, this_instr);
+            frame->return_pc = next_instr;
+            int call_base = IR_B(ir_word);
+            int call_destination = IR_A(ir_word);
+            int call_state = call_transaction_begin(frame, call_base, (1) + (1) + (oparg), call_destination, CALL_TRANSACTION_VECTOR, 0);
+            (void)call_state;
+            PyValue callable;
+            PyValue self_or_null;
+            PyValue func;
+            PyValue maybe_self;
+            PyValue *args;
+            // _MAYBE_EXPAND_METHOD
+            {
+                self_or_null = ((call_state & CALL_SELF_PRESENT) ? window[1] : PyValue_NULL);
+                callable = window[0];
+                frame->phase_state = 0;
+                {
+                    call_state = call_transaction_expand_method(tstate, frame, this_instr, call_base, call_state);
+                    if (call_state & CALL_FAILED) {
+                        PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                    }
+                }
+                this_instr = frame->instr_ptr;
+                ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*this_instr);
+                slots = _PyFrame_Slots(frame);
+                window = slots + call_base;
+                callable = window[0];
+                self_or_null = call_state & CALL_SELF_PRESENT ? window[1] : PyValue_NULL;
+            }
+            // _MONITOR_CALL
+            {
+                args = &window[2];
+                maybe_self = self_or_null;
+                func = callable;
+                frame->phase_state = 0;
+                IR_PUBLISH_TEMP(window[0], func);
+                if (call_state & CALL_SELF_PRESENT) {
+                    IR_PUBLISH_TEMP(window[1], maybe_self);
+                }
+                call_state |= CALL_MONITORED | CALL_EFFECTS;
+                if (call_transaction_monitor(tstate, frame, this_instr, call_base, oparg, CALL_TRANSACTION_VECTOR, call_state) < 0) {
+                    PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                }
+                this_instr = frame->instr_ptr;
+                ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*this_instr);
+                slots = _PyFrame_Slots(frame);
+                window = slots + call_base;
+                func = window[0];
+                maybe_self = call_state & CALL_SELF_PRESENT ? window[1] : PyValue_NULL;
+                args = window + 2;
+            }
+            // _DO_CALL
+            {
+                frame->phase_state = 0;
+                assert(frame->instr_ptr == this_instr);
+                {
+                    _PyCallResult call_result = call_transaction_run_vector(tstate, frame, call_base, call_destination, oparg, (CALL_INSTRUMENTED | CALL_PERIODIC | CALL_ACC_RESULT) | call_state);
+                    if (call_result.status < 0) {
+                        PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                    }
+                    if (call_result.status == 2) {
+                        frame = tstate->current_frame;
+                        slots = _PyFrame_Slots(frame);
+                        IR_COMPLETE_CANONICAL(call_result.result, RESULT_EFFECT, 0);
+                    }
+                    if (call_result.child != NULL) {
+                        DISPATCH_INLINED(call_result.child);
+                    }
+                    slots = _PyFrame_Slots(frame);
+                    DISPATCH();
+                }
+            }
+        }
+
+        TARGET(INSTRUMENTED_CALL_ACC_OUT_INSTRUMENTED_INSTRUCTION) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_INSTRUCTION;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_INSTRUCTION);
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            opcode = INSTRUMENTED_INSTRUCTION;
+            frame->phase_state = 0;
+            frame->phase_state = 0;
+            int next_opcode = _Py_call_instrumentation_instruction(
+                tstate, frame, this_instr);
+            if (next_opcode < 0) {
+                frame->phase_state = 0;
+                PROCESS_ERROR_AT(RAISE, 0, this_instr);
+            }
+            next_instr = this_instr;
+            if (_PyFb_HasEntry(next_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, next_opcode));
+            }
+            assert(next_opcode > 0 && next_opcode < 256);
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, next_opcode);
+            DISPATCH_GOTO();
+        }
+
+        TARGET(INSTRUMENTED_CALL_ACC_OUT_INSTRUMENTED_LINE) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_LINE;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const prev_instr = frame->instr_ptr;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_LINE);
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            opcode = INSTRUMENTED_LINE;
+            int original_opcode = 0;
+            if (tstate->tracing) {
+                PyCodeObject *code = _PyFrame_GetCode(frame);
+                int index = _PyFrame_InstrOffset(frame, this_instr);
+                original_opcode = _PyCode_GetOriginalOpcode(code->_co_monitoring->lines, index);
+                next_instr = this_instr;
+            } else {
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                original_opcode = _Py_call_instrumentation_line(
+                    tstate, frame, this_instr, prev_instr);
+                // Explicit stack reload
+                slots = _PyFrame_Slots(frame);
+                if (original_opcode < 0) {
+                    next_instr = frame->instr_ptr+1;
+                    PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                }
+                next_instr = frame->instr_ptr;
+                if (next_instr != this_instr) {
+                    if (!PyValue_IsNull(ir_displaced)) {
+                        frame->phase_state = 0;
+                        if (finish_displaced_local(tstate, frame, next_instr, NULL, ir_displaced) < 0) {
+                            next_instr = frame->instr_ptr + 1;
+                            PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                        }
+                    }
+                    IR_DISPATCH_MATERIALIZED();
+                }
+            }
+            if (_PyFb_HasEntry(original_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, original_opcode));
+            }
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, original_opcode);
+            PRE_DISPATCH_GOTO();
+            DISPATCH_GOTO();
+        }
+
         TARGET(INSTRUMENTED_CALL_EX_NO_SELF_KW) {
             int opcode = INSTRUMENTED_CALL_FUNCTION_EX;
             (void)(opcode);
@@ -16081,6 +18680,187 @@
                     DISPATCH();
                 }
             }
+        }
+
+        TARGET(INSTRUMENTED_CALL_NO_SELF_ACC_OUT) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_CALL;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_CALL);
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            int oparg = (int)IR_C(ir_word);
+            (void)oparg;
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            frame->return_slot = _PyFrame_PrimaryContinuation(frame, this_instr);
+            frame->return_pc = next_instr;
+            int call_base = IR_B(ir_word);
+            int call_destination = IR_A(ir_word);
+            int call_state = call_transaction_begin(frame, call_base, (1) + (1) + (oparg), call_destination, CALL_TRANSACTION_VECTOR, 0);
+            (void)call_state;
+            PyValue callable;
+            PyValue self_or_null;
+            PyValue func;
+            PyValue maybe_self;
+            PyValue *args;
+            // _MAYBE_EXPAND_METHOD
+            {
+                self_or_null = ((call_state & CALL_SELF_PRESENT) ? window[1] : PyValue_NULL);
+                callable = window[0];
+                frame->phase_state = 0;
+                {
+                    call_state = call_transaction_expand_method(tstate, frame, this_instr, call_base, call_state);
+                    if (call_state & CALL_FAILED) {
+                        PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                    }
+                }
+                this_instr = frame->instr_ptr;
+                ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*this_instr);
+                slots = _PyFrame_Slots(frame);
+                window = slots + call_base;
+                callable = window[0];
+                self_or_null = call_state & CALL_SELF_PRESENT ? window[1] : PyValue_NULL;
+            }
+            // _MONITOR_CALL
+            {
+                args = &window[2];
+                maybe_self = self_or_null;
+                func = callable;
+                frame->phase_state = 0;
+                IR_PUBLISH_TEMP(window[0], func);
+                if (call_state & CALL_SELF_PRESENT) {
+                    IR_PUBLISH_TEMP(window[1], maybe_self);
+                }
+                call_state |= CALL_MONITORED | CALL_EFFECTS;
+                if (call_transaction_monitor(tstate, frame, this_instr, call_base, oparg, CALL_TRANSACTION_VECTOR, call_state) < 0) {
+                    PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                }
+                this_instr = frame->instr_ptr;
+                ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*this_instr);
+                slots = _PyFrame_Slots(frame);
+                window = slots + call_base;
+                func = window[0];
+                maybe_self = call_state & CALL_SELF_PRESENT ? window[1] : PyValue_NULL;
+                args = window + 2;
+            }
+            // _DO_CALL
+            {
+                frame->phase_state = 0;
+                assert(frame->instr_ptr == this_instr);
+                {
+                    _PyCallResult call_result = call_transaction_run_vector(tstate, frame, call_base, call_destination, oparg, (CALL_INSTRUMENTED | CALL_PERIODIC | CALL_ACC_RESULT) | call_state);
+                    if (call_result.status < 0) {
+                        PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                    }
+                    if (call_result.status == 2) {
+                        frame = tstate->current_frame;
+                        slots = _PyFrame_Slots(frame);
+                        IR_COMPLETE_CANONICAL(call_result.result, RESULT_EFFECT, 0);
+                    }
+                    if (call_result.child != NULL) {
+                        DISPATCH_INLINED(call_result.child);
+                    }
+                    slots = _PyFrame_Slots(frame);
+                    DISPATCH();
+                }
+            }
+        }
+
+        TARGET(INSTRUMENTED_CALL_NO_SELF_ACC_OUT_INSTRUMENTED_INSTRUCTION) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_INSTRUCTION;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_INSTRUCTION);
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            opcode = INSTRUMENTED_INSTRUCTION;
+            frame->phase_state = 0;
+            frame->phase_state = 0;
+            int next_opcode = _Py_call_instrumentation_instruction(
+                tstate, frame, this_instr);
+            if (next_opcode < 0) {
+                frame->phase_state = 0;
+                PROCESS_ERROR_AT(RAISE, 0, this_instr);
+            }
+            next_instr = this_instr;
+            if (_PyFb_HasEntry(next_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, next_opcode));
+            }
+            assert(next_opcode > 0 && next_opcode < 256);
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, next_opcode);
+            DISPATCH_GOTO();
+        }
+
+        TARGET(INSTRUMENTED_CALL_NO_SELF_ACC_OUT_INSTRUMENTED_LINE) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_LINE;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const prev_instr = frame->instr_ptr;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_LINE);
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            opcode = INSTRUMENTED_LINE;
+            int original_opcode = 0;
+            if (tstate->tracing) {
+                PyCodeObject *code = _PyFrame_GetCode(frame);
+                int index = _PyFrame_InstrOffset(frame, this_instr);
+                original_opcode = _PyCode_GetOriginalOpcode(code->_co_monitoring->lines, index);
+                next_instr = this_instr;
+            } else {
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                original_opcode = _Py_call_instrumentation_line(
+                    tstate, frame, this_instr, prev_instr);
+                // Explicit stack reload
+                slots = _PyFrame_Slots(frame);
+                if (original_opcode < 0) {
+                    next_instr = frame->instr_ptr+1;
+                    PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                }
+                next_instr = frame->instr_ptr;
+                if (next_instr != this_instr) {
+                    if (!PyValue_IsNull(ir_displaced)) {
+                        frame->phase_state = 0;
+                        if (finish_displaced_local(tstate, frame, next_instr, NULL, ir_displaced) < 0) {
+                            next_instr = frame->instr_ptr + 1;
+                            PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                        }
+                    }
+                    IR_DISPATCH_MATERIALIZED();
+                }
+            }
+            if (_PyFb_HasEntry(original_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, original_opcode));
+            }
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, original_opcode);
+            PRE_DISPATCH_GOTO();
+            DISPATCH_GOTO();
         }
 
         TARGET(INSTRUMENTED_COMPARE_OP_JUMP) {
@@ -16555,9 +19335,14 @@
                 frame->phase_state = 0;
                 {
                     _PyIRStepResult ir_step_result = _PyEval_CompleteForIter(tstate, frame, this_instr, IR_B(ir_word), next_instr + oparg, completed);
+                    frame = tstate->current_frame;
+                    slots = _PyFrame_Slots(frame);
+                    if (ir_step_result.status == _PY_IR_STEP_ACC_RESULT) {
+                        IR_COMPLETE_CANONICAL(ir_step_result.result, RESULT_EFFECT, 0);
+                    }
                     next_instr = ir_step_result.next;
                     if (ir_step_result.status < 0) { PROCESS_ERROR_AT(RAISE, 0, next_instr - 1); }
-                    DISPATCH();
+                    IR_DISPATCH_MATERIALIZED();
                 }
             }
             next = item;
@@ -17003,7 +19788,7 @@
                 }
                 next_instr = frame->instr_ptr;
                 if (next_instr != this_instr) {
-                    DISPATCH();
+                    IR_DISPATCH_MATERIALIZED();
                 }
             }
             if (_PyFb_HasEntry(original_opcode)) {
@@ -17612,6 +20397,185 @@
             DISPATCH();
         }
 
+TARGET(INSTRUMENTED_RESUME_ACC_IN254_E16) {
+            PyValue ir_accumulator = _PyIR_PayloadToValue(ir_word);
+            ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+            int opcode;
+            _PyValueTemps *const value_temps = NULL;
+            assert(PyValue_IsNull(IR_SLOT(IR_B(ir_word))));
+            IR_SLOT(IR_B(ir_word)) = ir_accumulator;
+            frame->phase_state = 0;
+            opcode = INSTRUMENTED_RESUME_ACC_IN254_E16_HOME;
+            DISPATCH_GOTO();
+        }
+
+        TARGET(INSTRUMENTED_RESUME_ACC_IN254_E16_HOME) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_RESUME;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_RESUME);
+            int oparg = (int)IR_A(ir_word);
+            (void)oparg;
+            // _MAYBE_INSTRUMENT
+            {
+                #ifdef Py_GIL_DISABLED
+
+                int check_instrumentation = 1;
+                #else
+                int check_instrumentation = (tstate->tracing == 0);
+                #endif
+                if (check_instrumentation) {
+                    uintptr_t global_version = _Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker) & ~_PY_EVAL_EVENTS_MASK;
+                    uintptr_t code_version = FT_ATOMIC_LOAD_UINTPTR_ACQUIRE(_PyFrame_GetCode(frame)->_co_instrumentation_version);
+                    if (code_version != global_version) {
+                        frame->phase_state = 0;
+                        frame->phase_state = 0;
+                        int err = _Py_Instrument(_PyFrame_GetCode(frame), tstate->interp);
+                        if (err) {frame->phase_state = 0;
+                            frame->phase_state = 0;
+                            PROCESS_ERROR_AT(RAISE, 0, this_instr);
+                        }
+                        next_instr = this_instr;
+                        IR_DISPATCH_MATERIALIZED();
+                    }
+                }
+            }
+            // _CHECK_PERIODIC_IF_NOT_YIELD_FROM
+            {
+                if ((oparg & RESUME_OPARG_LOCATION_MASK) < RESUME_AFTER_YIELD_FROM) {
+                    frame->phase_state = 0;
+                    frame->phase_state = 0;
+                    int err = check_periodics(tstate);
+                    if (err != 0) {
+                        frame->phase_state = 0;
+                        PROCESS_ERROR_AT(RAISE, 0, this_instr);
+                    }
+                }
+            }
+            // _MONITOR_RESUME
+            {
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                int err = _Py_call_instrumentation(
+                    tstate, oparg == 0 ? PY_MONITORING_EVENT_PY_START : PY_MONITORING_EVENT_PY_RESUME, frame, this_instr);
+                // Explicit stack reload
+                slots = _PyFrame_Slots(frame);
+                if (err) {
+                    frame->phase_state = 0;
+                    PROCESS_ERROR_AT(RAISE, 0, this_instr);
+                }
+                if (frame->instr_ptr != this_instr) {
+                    next_instr = frame->instr_ptr;
+                }
+            }
+            IR_DISPATCH_MATERIALIZED();
+        }
+
+TARGET(INSTRUMENTED_RESUME_ACC_IN254_E16_INSTRUMENTED_INSTRUCTION) {
+            PyValue ir_accumulator = _PyIR_PayloadToValue(ir_word);
+            ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+            int opcode;
+            _PyValueTemps *const value_temps = NULL;
+            assert(PyValue_IsNull(IR_SLOT(IR_B(ir_word))));
+            IR_SLOT(IR_B(ir_word)) = ir_accumulator;
+            frame->phase_state = 0;
+            opcode = INSTRUMENTED_RESUME_ACC_IN254_E16_INSTRUMENTED_INSTRUCTION_HOME;
+            DISPATCH_GOTO();
+        }
+
+        TARGET(INSTRUMENTED_RESUME_ACC_IN254_E16_INSTRUMENTED_INSTRUCTION_HOME) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_INSTRUCTION;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_INSTRUCTION);
+            opcode = INSTRUMENTED_INSTRUCTION;
+            frame->phase_state = 0;
+            frame->phase_state = 0;
+            int next_opcode = _Py_call_instrumentation_instruction(
+                tstate, frame, this_instr);
+            if (next_opcode < 0) {
+                frame->phase_state = 0;
+                PROCESS_ERROR_AT(RAISE, 0, this_instr);
+            }
+            next_instr = this_instr;
+            if (_PyFb_HasEntry(next_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, next_opcode));
+            }
+            assert(next_opcode > 0 && next_opcode < 256);
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, next_opcode);
+            DISPATCH_GOTO();
+        }
+
+TARGET(INSTRUMENTED_RESUME_ACC_IN254_E16_INSTRUMENTED_LINE) {
+            PyValue ir_accumulator = _PyIR_PayloadToValue(ir_word);
+            ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+            int opcode;
+            _PyValueTemps *const value_temps = NULL;
+            assert(PyValue_IsNull(IR_SLOT(IR_B(ir_word))));
+            IR_SLOT(IR_B(ir_word)) = ir_accumulator;
+            frame->phase_state = 0;
+            opcode = INSTRUMENTED_RESUME_ACC_IN254_E16_INSTRUMENTED_LINE_HOME;
+            DISPATCH_GOTO();
+        }
+
+        TARGET(INSTRUMENTED_RESUME_ACC_IN254_E16_INSTRUMENTED_LINE_HOME) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_LINE;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const prev_instr = frame->instr_ptr;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_LINE);
+            opcode = INSTRUMENTED_LINE;
+            int original_opcode = 0;
+            if (tstate->tracing) {
+                PyCodeObject *code = _PyFrame_GetCode(frame);
+                int index = _PyFrame_InstrOffset(frame, this_instr);
+                original_opcode = _PyCode_GetOriginalOpcode(code->_co_monitoring->lines, index);
+                next_instr = this_instr;
+            } else {
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                original_opcode = _Py_call_instrumentation_line(
+                    tstate, frame, this_instr, prev_instr);
+                // Explicit stack reload
+                slots = _PyFrame_Slots(frame);
+                if (original_opcode < 0) {
+                    next_instr = frame->instr_ptr+1;
+                    PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                }
+                next_instr = frame->instr_ptr;
+                if (next_instr != this_instr) {
+                    IR_DISPATCH_MATERIALIZED();
+                }
+            }
+            if (_PyFb_HasEntry(original_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, original_opcode));
+            }
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, original_opcode);
+            PRE_DISPATCH_GOTO();
+            DISPATCH_GOTO();
+        }
+
         TARGET(INSTRUMENTED_RETURN_VALUE) {
             int opcode = INSTRUMENTED_RETURN_VALUE;
             (void)(opcode);
@@ -17665,16 +20629,207 @@
                 assert(_PyValue_IsHome(temp));
                 if (generator_return) {
                     _PyIRStepResult ir_step_result = _PyEval_CompleteGeneratorReturn(tstate, frame, temp);
+                    frame = tstate->current_frame;
+                    slots = _PyFrame_Slots(frame);
+                    if (ir_step_result.status == _PY_IR_STEP_ACC_RESULT) {
+                        IR_COMPLETE_CANONICAL(ir_step_result.result, RESULT_EFFECT, 0);
+                    }
                     next_instr = ir_step_result.next;
                     if (ir_step_result.status < 0) { PROCESS_ERROR_AT(RAISE, 0, next_instr - 1); }
                 }
                 else {
                     next_instr = frame->return_pc;
-                    if (_PyFrame_SetReturnValue(frame, temp)) { next_instr = frame->return_pc; }
+                    IR_COMPLETE_CANONICAL(temp, RESULT_EFFECT, 0);
                 }
                 LLTRACE_RESUME_FRAME();
-                DISPATCH();
+                IR_DISPATCH_MATERIALIZED();
             }
+        }
+
+TARGET(INSTRUMENTED_RETURN_VALUE_ACC_IN0_E0) {
+            PyValue ir_accumulator = _PyIR_PayloadToValue(ir_word);
+            ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+            int opcode;
+            _PyValueTemps *const value_temps = NULL;
+            assert(PyValue_IsNull(IR_SLOT(IR_A(ir_word))));
+            IR_SLOT(IR_A(ir_word)) = ir_accumulator;
+            frame->phase_state = 0;
+            opcode = INSTRUMENTED_RETURN_VALUE_ACC_IN0_E0_HOME;
+            DISPATCH_GOTO();
+        }
+
+        TARGET(INSTRUMENTED_RETURN_VALUE_ACC_IN0_E0_HOME) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_RETURN_VALUE;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_RETURN_VALUE);
+            PyValueBorrow val;
+            PyValue taken;
+            PyValue retval;
+            PyValue ir_own_A = PyValue_NULL;
+            (void)ir_own_A;
+            // _RETURN_VALUE_EVENT
+            {
+                val = IR_VIEW(IR_A(ir_word));
+                ir_own_A = IR_CONSUME_INPUT(IR_A(ir_word), val);
+                PyValue held = IR_TAKE(val, ir_own_A);
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                int err = _Py_call_instrumentation_arg(
+                    tstate, PY_MONITORING_EVENT_PY_RETURN,
+                    frame, this_instr, held);
+                if (err) {
+                    frame->phase_state = 0;
+                    frame->phase_state = 0;
+                    PyValue_CLOSE(held);
+                    frame->phase_state = 0;
+                    PROCESS_ERROR_AT(RAISE, 0, this_instr);
+                }
+                taken = held;
+            }
+            // _RETURN_VALUE
+            {
+                retval = taken;
+                assert(frame->owner != FRAME_OWNED_BY_INTERPRETER);
+                PyValue temp = retval;
+                frame->phase_state = 0;
+                DTRACE_FUNCTION_RETURN();
+                _Py_LeaveRecursiveCallPy(tstate);
+                _PyInterpreterFrame *dying = frame;
+                int generator_return = dying->owner == FRAME_OWNED_BY_GENERATOR;
+                frame = tstate->current_frame = dying->previous;
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                temp = _PyEval_FrameClearAndPopGeneralWithResult(tstate, dying, temp);
+                slots = _PyFrame_Slots(frame);
+                frame->phase_state = 0;
+                assert(_PyValue_IsHome(temp));
+                if (generator_return) {
+                    _PyIRStepResult ir_step_result = _PyEval_CompleteGeneratorReturn(tstate, frame, temp);
+                    frame = tstate->current_frame;
+                    slots = _PyFrame_Slots(frame);
+                    if (ir_step_result.status == _PY_IR_STEP_ACC_RESULT) {
+                        IR_COMPLETE_CANONICAL(ir_step_result.result, RESULT_EFFECT, 0);
+                    }
+                    next_instr = ir_step_result.next;
+                    if (ir_step_result.status < 0) { PROCESS_ERROR_AT(RAISE, 0, next_instr - 1); }
+                }
+                else {
+                    next_instr = frame->return_pc;
+                    IR_COMPLETE_CANONICAL(temp, RESULT_EFFECT, 0);
+                }
+                LLTRACE_RESUME_FRAME();
+                IR_DISPATCH_MATERIALIZED();
+            }
+        }
+
+TARGET(INSTRUMENTED_RETURN_VALUE_ACC_IN0_E0_INSTRUMENTED_INSTRUCTION) {
+            PyValue ir_accumulator = _PyIR_PayloadToValue(ir_word);
+            ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+            int opcode;
+            _PyValueTemps *const value_temps = NULL;
+            assert(PyValue_IsNull(IR_SLOT(IR_A(ir_word))));
+            IR_SLOT(IR_A(ir_word)) = ir_accumulator;
+            frame->phase_state = 0;
+            opcode = INSTRUMENTED_RETURN_VALUE_ACC_IN0_E0_INSTRUMENTED_INSTRUCTION_HOME;
+            DISPATCH_GOTO();
+        }
+
+        TARGET(INSTRUMENTED_RETURN_VALUE_ACC_IN0_E0_INSTRUMENTED_INSTRUCTION_HOME) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_INSTRUCTION;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_INSTRUCTION);
+            opcode = INSTRUMENTED_INSTRUCTION;
+            PyValue ir_own_A = PyValue_NULL;
+            (void)ir_own_A;
+            frame->phase_state = 0;
+            frame->phase_state = 0;
+            int next_opcode = _Py_call_instrumentation_instruction(
+                tstate, frame, this_instr);
+            if (next_opcode < 0) {
+                frame->phase_state = 0;
+                PROCESS_ERROR_AT(RAISE, 0, this_instr);
+            }
+            next_instr = this_instr;
+            if (_PyFb_HasEntry(next_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, next_opcode));
+            }
+            assert(next_opcode > 0 && next_opcode < 256);
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, next_opcode);
+            DISPATCH_GOTO();
+        }
+
+TARGET(INSTRUMENTED_RETURN_VALUE_ACC_IN0_E0_INSTRUMENTED_LINE) {
+            PyValue ir_accumulator = _PyIR_PayloadToValue(ir_word);
+            ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+            int opcode;
+            _PyValueTemps *const value_temps = NULL;
+            assert(PyValue_IsNull(IR_SLOT(IR_A(ir_word))));
+            IR_SLOT(IR_A(ir_word)) = ir_accumulator;
+            frame->phase_state = 0;
+            opcode = INSTRUMENTED_RETURN_VALUE_ACC_IN0_E0_INSTRUMENTED_LINE_HOME;
+            DISPATCH_GOTO();
+        }
+
+        TARGET(INSTRUMENTED_RETURN_VALUE_ACC_IN0_E0_INSTRUMENTED_LINE_HOME) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_LINE;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const prev_instr = frame->instr_ptr;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_LINE);
+            opcode = INSTRUMENTED_LINE;
+            PyValue ir_own_A = PyValue_NULL;
+            (void)ir_own_A;
+            int original_opcode = 0;
+            if (tstate->tracing) {
+                PyCodeObject *code = _PyFrame_GetCode(frame);
+                int index = _PyFrame_InstrOffset(frame, this_instr);
+                original_opcode = _PyCode_GetOriginalOpcode(code->_co_monitoring->lines, index);
+                next_instr = this_instr;
+            } else {
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                original_opcode = _Py_call_instrumentation_line(
+                    tstate, frame, this_instr, prev_instr);
+                // Explicit stack reload
+                slots = _PyFrame_Slots(frame);
+                if (original_opcode < 0) {
+                    next_instr = frame->instr_ptr+1;
+                    PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                }
+                next_instr = frame->instr_ptr;
+                if (next_instr != this_instr) {
+                    IR_DISPATCH_MATERIALIZED();
+                }
+            }
+            if (_PyFb_HasEntry(original_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, original_opcode));
+            }
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, original_opcode);
+            PRE_DISPATCH_GOTO();
+            DISPATCH_GOTO();
         }
 
         TARGET(INSTRUMENTED_RETURN_VALUE_EMPTY) {
@@ -17730,16 +20885,207 @@
                 assert(_PyValue_IsHome(temp));
                 if (generator_return) {
                     _PyIRStepResult ir_step_result = _PyEval_CompleteGeneratorReturn(tstate, frame, temp);
+                    frame = tstate->current_frame;
+                    slots = _PyFrame_Slots(frame);
+                    if (ir_step_result.status == _PY_IR_STEP_ACC_RESULT) {
+                        IR_COMPLETE_CANONICAL(ir_step_result.result, RESULT_EFFECT, 0);
+                    }
                     next_instr = ir_step_result.next;
                     if (ir_step_result.status < 0) { PROCESS_ERROR_AT(RAISE, 0, next_instr - 1); }
                 }
                 else {
                     next_instr = frame->return_pc;
-                    if (_PyFrame_SetReturnValue(frame, temp)) { next_instr = frame->return_pc; }
+                    IR_COMPLETE_CANONICAL(temp, RESULT_EFFECT, 0);
                 }
                 LLTRACE_RESUME_FRAME();
-                DISPATCH();
+                IR_DISPATCH_MATERIALIZED();
             }
+        }
+
+TARGET(INSTRUMENTED_RETURN_VALUE_EMPTY_ACC_IN0_E0) {
+            PyValue ir_accumulator = _PyIR_PayloadToValue(ir_word);
+            ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+            int opcode;
+            _PyValueTemps *const value_temps = NULL;
+            assert(PyValue_IsNull(IR_SLOT(IR_A(ir_word))));
+            IR_SLOT(IR_A(ir_word)) = ir_accumulator;
+            frame->phase_state = 0;
+            opcode = INSTRUMENTED_RETURN_VALUE_EMPTY_ACC_IN0_E0_HOME;
+            DISPATCH_GOTO();
+        }
+
+        TARGET(INSTRUMENTED_RETURN_VALUE_EMPTY_ACC_IN0_E0_HOME) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_RETURN_VALUE_EMPTY;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_RETURN_VALUE_EMPTY);
+            PyValueBorrow val;
+            PyValue taken;
+            PyValue retval;
+            PyValue ir_own_A = PyValue_NULL;
+            (void)ir_own_A;
+            // _RETURN_VALUE_EVENT
+            {
+                val = IR_VIEW(IR_A(ir_word));
+                ir_own_A = IR_CONSUME_INPUT(IR_A(ir_word), val);
+                PyValue held = IR_TAKE(val, ir_own_A);
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                int err = _Py_call_instrumentation_arg(
+                    tstate, PY_MONITORING_EVENT_PY_RETURN,
+                    frame, this_instr, held);
+                if (err) {
+                    frame->phase_state = 0;
+                    frame->phase_state = 0;
+                    PyValue_CLOSE(held);
+                    frame->phase_state = 0;
+                    PROCESS_ERROR_AT(RAISE, 0, this_instr);
+                }
+                taken = held;
+            }
+            // _RETURN_VALUE_EMPTY
+            {
+                retval = taken;
+                assert(frame->owner != FRAME_OWNED_BY_INTERPRETER);
+                PyValue temp = retval;
+                frame->phase_state = 0;
+                DTRACE_FUNCTION_RETURN();
+                _Py_LeaveRecursiveCallPy(tstate);
+                _PyInterpreterFrame *dying = frame;
+                int generator_return = dying->owner == FRAME_OWNED_BY_GENERATOR;
+                frame = tstate->current_frame = dying->previous;
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                temp = _PyEval_FrameClearAndPopWithResult(tstate, dying, temp);
+                slots = _PyFrame_Slots(frame);
+                frame->phase_state = 0;
+                assert(_PyValue_IsHome(temp));
+                if (generator_return) {
+                    _PyIRStepResult ir_step_result = _PyEval_CompleteGeneratorReturn(tstate, frame, temp);
+                    frame = tstate->current_frame;
+                    slots = _PyFrame_Slots(frame);
+                    if (ir_step_result.status == _PY_IR_STEP_ACC_RESULT) {
+                        IR_COMPLETE_CANONICAL(ir_step_result.result, RESULT_EFFECT, 0);
+                    }
+                    next_instr = ir_step_result.next;
+                    if (ir_step_result.status < 0) { PROCESS_ERROR_AT(RAISE, 0, next_instr - 1); }
+                }
+                else {
+                    next_instr = frame->return_pc;
+                    IR_COMPLETE_CANONICAL(temp, RESULT_EFFECT, 0);
+                }
+                LLTRACE_RESUME_FRAME();
+                IR_DISPATCH_MATERIALIZED();
+            }
+        }
+
+TARGET(INSTRUMENTED_RETURN_VALUE_EMPTY_ACC_IN0_E0_INSTRUMENTED_INSTRUCTION) {
+            PyValue ir_accumulator = _PyIR_PayloadToValue(ir_word);
+            ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+            int opcode;
+            _PyValueTemps *const value_temps = NULL;
+            assert(PyValue_IsNull(IR_SLOT(IR_A(ir_word))));
+            IR_SLOT(IR_A(ir_word)) = ir_accumulator;
+            frame->phase_state = 0;
+            opcode = INSTRUMENTED_RETURN_VALUE_EMPTY_ACC_IN0_E0_INSTRUMENTED_INSTRUCTION_HOME;
+            DISPATCH_GOTO();
+        }
+
+        TARGET(INSTRUMENTED_RETURN_VALUE_EMPTY_ACC_IN0_E0_INSTRUMENTED_INSTRUCTION_HOME) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_INSTRUCTION;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_INSTRUCTION);
+            opcode = INSTRUMENTED_INSTRUCTION;
+            PyValue ir_own_A = PyValue_NULL;
+            (void)ir_own_A;
+            frame->phase_state = 0;
+            frame->phase_state = 0;
+            int next_opcode = _Py_call_instrumentation_instruction(
+                tstate, frame, this_instr);
+            if (next_opcode < 0) {
+                frame->phase_state = 0;
+                PROCESS_ERROR_AT(RAISE, 0, this_instr);
+            }
+            next_instr = this_instr;
+            if (_PyFb_HasEntry(next_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, next_opcode));
+            }
+            assert(next_opcode > 0 && next_opcode < 256);
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, next_opcode);
+            DISPATCH_GOTO();
+        }
+
+TARGET(INSTRUMENTED_RETURN_VALUE_EMPTY_ACC_IN0_E0_INSTRUMENTED_LINE) {
+            PyValue ir_accumulator = _PyIR_PayloadToValue(ir_word);
+            ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+            int opcode;
+            _PyValueTemps *const value_temps = NULL;
+            assert(PyValue_IsNull(IR_SLOT(IR_A(ir_word))));
+            IR_SLOT(IR_A(ir_word)) = ir_accumulator;
+            frame->phase_state = 0;
+            opcode = INSTRUMENTED_RETURN_VALUE_EMPTY_ACC_IN0_E0_INSTRUMENTED_LINE_HOME;
+            DISPATCH_GOTO();
+        }
+
+        TARGET(INSTRUMENTED_RETURN_VALUE_EMPTY_ACC_IN0_E0_INSTRUMENTED_LINE_HOME) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_LINE;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const prev_instr = frame->instr_ptr;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_LINE);
+            opcode = INSTRUMENTED_LINE;
+            PyValue ir_own_A = PyValue_NULL;
+            (void)ir_own_A;
+            int original_opcode = 0;
+            if (tstate->tracing) {
+                PyCodeObject *code = _PyFrame_GetCode(frame);
+                int index = _PyFrame_InstrOffset(frame, this_instr);
+                original_opcode = _PyCode_GetOriginalOpcode(code->_co_monitoring->lines, index);
+                next_instr = this_instr;
+            } else {
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                original_opcode = _Py_call_instrumentation_line(
+                    tstate, frame, this_instr, prev_instr);
+                // Explicit stack reload
+                slots = _PyFrame_Slots(frame);
+                if (original_opcode < 0) {
+                    next_instr = frame->instr_ptr+1;
+                    PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                }
+                next_instr = frame->instr_ptr;
+                if (next_instr != this_instr) {
+                    IR_DISPATCH_MATERIALIZED();
+                }
+            }
+            if (_PyFb_HasEntry(original_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, original_opcode));
+            }
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, original_opcode);
+            PRE_DISPATCH_GOTO();
+            DISPATCH_GOTO();
         }
 
         TARGET(INSTRUMENTED_YIELD_DELEGATED) {
@@ -17800,7 +21146,7 @@
                 ir_yield_gen->gi_exc_state.previous_item = NULL;
                 _Py_LeaveRecursiveCallPy(tstate);
                 _PyInterpreterFrame *ir_yield_frame = frame;
-                ir_yield_frame->return_slot = (uint16_t)IR_A(ir_word);
+                ir_yield_frame->return_slot = _PyFrame_PrimaryContinuation(ir_yield_frame, this_instr);
                 _PyThreadState_UpdateLastProfiledFrame(tstate, frame, frame->previous);
                 frame = tstate->current_frame = frame->previous;
                 ir_yield_frame->previous = NULL;
@@ -17809,10 +21155,554 @@
                 FT_ATOMIC_STORE_INT8_RELEASE(ir_yield_gen->gi_frame_state, FRAME_SUSPENDED_YIELD_FROM);
                 slots = _PyFrame_Slots(frame);
                 next_instr = frame->return_pc;
-                if (_PyFrame_SetReturnValue(frame, outgoing)) { next_instr = frame->return_pc; }
-                LLTRACE_RESUME_FRAME();
-                DISPATCH();
+                IR_COMPLETE_CANONICAL(outgoing, YIELD_EFFECT, 1);
             }
+        }
+
+TARGET(INSTRUMENTED_YIELD_DELEGATED_ACC_IN2_E0) {
+            PyValue ir_accumulator = _PyIR_PayloadToValue(ir_word);
+            ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+            int opcode;
+            _PyValueTemps *const value_temps = NULL;
+            assert(PyValue_IsNull(IR_SLOT(IR_B(ir_word))));
+            IR_SLOT(IR_B(ir_word)) = ir_accumulator;
+            frame->phase_state = 0;
+            opcode = INSTRUMENTED_YIELD_DELEGATED_ACC_IN2_E0_HOME;
+            DISPATCH_GOTO();
+        }
+
+        TARGET(INSTRUMENTED_YIELD_DELEGATED_ACC_IN2_E0_HOME) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_YIELD_DELEGATED;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_YIELD_DELEGATED);
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            PyValue val;
+            PyValue retval;
+            // _YIELD_VALUE_EVENT
+            {
+                val = IR_SLOT(IR_B(ir_word));
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                int err = _Py_call_instrumentation_arg(
+                    tstate, PY_MONITORING_EVENT_PY_YIELD,
+                    frame, this_instr, val);
+                if (err) {
+                    // Explicit stack reload
+                    slots = _PyFrame_Slots(frame);
+                    frame->phase_state = 0;
+                    frame->phase_state = 0;
+                    PROCESS_ERROR_AT(RAISE, 0, this_instr);
+                }
+                if (frame->instr_ptr != this_instr) {
+                    // Explicit stack reload
+                    slots = _PyFrame_Slots(frame);
+                    next_instr = frame->instr_ptr;
+                    if (!PyValue_IsNull(ir_displaced)) {
+                        frame->phase_state = 0;
+                        if (finish_displaced_local(tstate, frame, next_instr, NULL, ir_displaced) < 0) {
+                            next_instr = frame->instr_ptr + 1;
+                            PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                        }
+                    }
+                    IR_DISPATCH_MATERIALIZED();
+                }
+            }
+            // _YIELD_DELEGATED
+            {
+                retval = val;
+                PyValue outgoing = retval;
+                _PyFrame_WriteHome(frame, &IR_SLOT(IR_B(ir_word)), PyValue_NULL);
+                frame->phase_state = 0;
+                assert(frame->owner == FRAME_OWNED_BY_GENERATOR);
+                frame->instr_ptr = next_instr;
+                PyGenObject *ir_yield_gen = _PyGen_GetGeneratorFromFrame(frame);
+                assert(_PyValue_IsHome(outgoing));
+                DTRACE_FUNCTION_RETURN();
+                tstate->exc_info = ir_yield_gen->gi_exc_state.previous_item;
+                ir_yield_gen->gi_exc_state.previous_item = NULL;
+                _Py_LeaveRecursiveCallPy(tstate);
+                _PyInterpreterFrame *ir_yield_frame = frame;
+                ir_yield_frame->return_slot = _PyFrame_PrimaryContinuation(ir_yield_frame, this_instr);
+                _PyThreadState_UpdateLastProfiledFrame(tstate, frame, frame->previous);
+                frame = tstate->current_frame = frame->previous;
+                ir_yield_frame->previous = NULL;
+                ((_PyThreadStateImpl *)tstate)->generator_return_kind = GENERATOR_YIELD;
+                _PyFrame_PublishDelegatedSuspension(ir_yield_frame);
+                FT_ATOMIC_STORE_INT8_RELEASE(ir_yield_gen->gi_frame_state, FRAME_SUSPENDED_YIELD_FROM);
+                slots = _PyFrame_Slots(frame);
+                next_instr = frame->return_pc;
+                IR_COMPLETE_CANONICAL(outgoing, YIELD_EFFECT, 1);
+            }
+        }
+
+TARGET(INSTRUMENTED_YIELD_DELEGATED_ACC_IN2_E0_INSTRUMENTED_INSTRUCTION) {
+            PyValue ir_accumulator = _PyIR_PayloadToValue(ir_word);
+            ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+            int opcode;
+            _PyValueTemps *const value_temps = NULL;
+            assert(PyValue_IsNull(IR_SLOT(IR_B(ir_word))));
+            IR_SLOT(IR_B(ir_word)) = ir_accumulator;
+            frame->phase_state = 0;
+            opcode = INSTRUMENTED_YIELD_DELEGATED_ACC_IN2_E0_INSTRUMENTED_INSTRUCTION_HOME;
+            DISPATCH_GOTO();
+        }
+
+        TARGET(INSTRUMENTED_YIELD_DELEGATED_ACC_IN2_E0_INSTRUMENTED_INSTRUCTION_HOME) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_INSTRUCTION;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_INSTRUCTION);
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            opcode = INSTRUMENTED_INSTRUCTION;
+            frame->phase_state = 0;
+            frame->phase_state = 0;
+            int next_opcode = _Py_call_instrumentation_instruction(
+                tstate, frame, this_instr);
+            if (next_opcode < 0) {
+                frame->phase_state = 0;
+                PROCESS_ERROR_AT(RAISE, 0, this_instr);
+            }
+            next_instr = this_instr;
+            if (_PyFb_HasEntry(next_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, next_opcode));
+            }
+            assert(next_opcode > 0 && next_opcode < 256);
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, next_opcode);
+            DISPATCH_GOTO();
+        }
+
+TARGET(INSTRUMENTED_YIELD_DELEGATED_ACC_IN2_E0_INSTRUMENTED_LINE) {
+            PyValue ir_accumulator = _PyIR_PayloadToValue(ir_word);
+            ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+            int opcode;
+            _PyValueTemps *const value_temps = NULL;
+            assert(PyValue_IsNull(IR_SLOT(IR_B(ir_word))));
+            IR_SLOT(IR_B(ir_word)) = ir_accumulator;
+            frame->phase_state = 0;
+            opcode = INSTRUMENTED_YIELD_DELEGATED_ACC_IN2_E0_INSTRUMENTED_LINE_HOME;
+            DISPATCH_GOTO();
+        }
+
+        TARGET(INSTRUMENTED_YIELD_DELEGATED_ACC_IN2_E0_INSTRUMENTED_LINE_HOME) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_LINE;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const prev_instr = frame->instr_ptr;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_LINE);
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            opcode = INSTRUMENTED_LINE;
+            int original_opcode = 0;
+            if (tstate->tracing) {
+                PyCodeObject *code = _PyFrame_GetCode(frame);
+                int index = _PyFrame_InstrOffset(frame, this_instr);
+                original_opcode = _PyCode_GetOriginalOpcode(code->_co_monitoring->lines, index);
+                next_instr = this_instr;
+            } else {
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                original_opcode = _Py_call_instrumentation_line(
+                    tstate, frame, this_instr, prev_instr);
+                // Explicit stack reload
+                slots = _PyFrame_Slots(frame);
+                if (original_opcode < 0) {
+                    next_instr = frame->instr_ptr+1;
+                    PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                }
+                next_instr = frame->instr_ptr;
+                if (next_instr != this_instr) {
+                    if (!PyValue_IsNull(ir_displaced)) {
+                        frame->phase_state = 0;
+                        if (finish_displaced_local(tstate, frame, next_instr, NULL, ir_displaced) < 0) {
+                            next_instr = frame->instr_ptr + 1;
+                            PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                        }
+                    }
+                    IR_DISPATCH_MATERIALIZED();
+                }
+            }
+            if (_PyFb_HasEntry(original_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, original_opcode));
+            }
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, original_opcode);
+            PRE_DISPATCH_GOTO();
+            DISPATCH_GOTO();
+        }
+
+TARGET(INSTRUMENTED_YIELD_DELEGATED_ACC_IN2_E8) {
+            PyValue ir_accumulator = _PyIR_PayloadToValue(ir_word);
+            ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+            int opcode;
+            _PyValueTemps *const value_temps = NULL;
+            assert(PyValue_IsNull(IR_SLOT(IR_B(ir_word))));
+            IR_SLOT(IR_B(ir_word)) = ir_accumulator;
+            frame->phase_state = 0;
+            opcode = INSTRUMENTED_YIELD_DELEGATED_ACC_IN2_E8_HOME;
+            DISPATCH_GOTO();
+        }
+
+        TARGET(INSTRUMENTED_YIELD_DELEGATED_ACC_IN2_E8_HOME) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_YIELD_DELEGATED;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_YIELD_DELEGATED);
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            PyValue val;
+            PyValue retval;
+            // _YIELD_VALUE_EVENT
+            {
+                val = IR_SLOT(IR_B(ir_word));
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                int err = _Py_call_instrumentation_arg(
+                    tstate, PY_MONITORING_EVENT_PY_YIELD,
+                    frame, this_instr, val);
+                if (err) {
+                    // Explicit stack reload
+                    slots = _PyFrame_Slots(frame);
+                    frame->phase_state = 0;
+                    frame->phase_state = 0;
+                    PROCESS_ERROR_AT(RAISE, 0, this_instr);
+                }
+                if (frame->instr_ptr != this_instr) {
+                    // Explicit stack reload
+                    slots = _PyFrame_Slots(frame);
+                    next_instr = frame->instr_ptr;
+                    if (!PyValue_IsNull(ir_displaced)) {
+                        frame->phase_state = 0;
+                        if (finish_displaced_local(tstate, frame, next_instr, NULL, ir_displaced) < 0) {
+                            next_instr = frame->instr_ptr + 1;
+                            PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                        }
+                    }
+                    IR_DISPATCH_MATERIALIZED();
+                }
+            }
+            // _YIELD_DELEGATED
+            {
+                retval = val;
+                PyValue outgoing = retval;
+                _PyFrame_WriteHome(frame, &IR_SLOT(IR_B(ir_word)), PyValue_NULL);
+                frame->phase_state = 0;
+                assert(frame->owner == FRAME_OWNED_BY_GENERATOR);
+                frame->instr_ptr = next_instr;
+                PyGenObject *ir_yield_gen = _PyGen_GetGeneratorFromFrame(frame);
+                assert(_PyValue_IsHome(outgoing));
+                DTRACE_FUNCTION_RETURN();
+                tstate->exc_info = ir_yield_gen->gi_exc_state.previous_item;
+                ir_yield_gen->gi_exc_state.previous_item = NULL;
+                _Py_LeaveRecursiveCallPy(tstate);
+                _PyInterpreterFrame *ir_yield_frame = frame;
+                ir_yield_frame->return_slot = _PyFrame_PrimaryContinuation(ir_yield_frame, this_instr);
+                _PyThreadState_UpdateLastProfiledFrame(tstate, frame, frame->previous);
+                frame = tstate->current_frame = frame->previous;
+                ir_yield_frame->previous = NULL;
+                ((_PyThreadStateImpl *)tstate)->generator_return_kind = GENERATOR_YIELD;
+                _PyFrame_PublishDelegatedSuspension(ir_yield_frame);
+                FT_ATOMIC_STORE_INT8_RELEASE(ir_yield_gen->gi_frame_state, FRAME_SUSPENDED_YIELD_FROM);
+                slots = _PyFrame_Slots(frame);
+                next_instr = frame->return_pc;
+                IR_COMPLETE_CANONICAL(outgoing, YIELD_EFFECT, 1);
+            }
+        }
+
+TARGET(INSTRUMENTED_YIELD_DELEGATED_ACC_IN2_E8_INSTRUMENTED_INSTRUCTION) {
+            PyValue ir_accumulator = _PyIR_PayloadToValue(ir_word);
+            ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+            int opcode;
+            _PyValueTemps *const value_temps = NULL;
+            assert(PyValue_IsNull(IR_SLOT(IR_B(ir_word))));
+            IR_SLOT(IR_B(ir_word)) = ir_accumulator;
+            frame->phase_state = 0;
+            opcode = INSTRUMENTED_YIELD_DELEGATED_ACC_IN2_E8_INSTRUMENTED_INSTRUCTION_HOME;
+            DISPATCH_GOTO();
+        }
+
+        TARGET(INSTRUMENTED_YIELD_DELEGATED_ACC_IN2_E8_INSTRUMENTED_INSTRUCTION_HOME) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_INSTRUCTION;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_INSTRUCTION);
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            opcode = INSTRUMENTED_INSTRUCTION;
+            frame->phase_state = 0;
+            frame->phase_state = 0;
+            int next_opcode = _Py_call_instrumentation_instruction(
+                tstate, frame, this_instr);
+            if (next_opcode < 0) {
+                frame->phase_state = 0;
+                PROCESS_ERROR_AT(RAISE, 0, this_instr);
+            }
+            next_instr = this_instr;
+            if (_PyFb_HasEntry(next_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, next_opcode));
+            }
+            assert(next_opcode > 0 && next_opcode < 256);
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, next_opcode);
+            DISPATCH_GOTO();
+        }
+
+TARGET(INSTRUMENTED_YIELD_DELEGATED_ACC_IN2_E8_INSTRUMENTED_LINE) {
+            PyValue ir_accumulator = _PyIR_PayloadToValue(ir_word);
+            ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+            int opcode;
+            _PyValueTemps *const value_temps = NULL;
+            assert(PyValue_IsNull(IR_SLOT(IR_B(ir_word))));
+            IR_SLOT(IR_B(ir_word)) = ir_accumulator;
+            frame->phase_state = 0;
+            opcode = INSTRUMENTED_YIELD_DELEGATED_ACC_IN2_E8_INSTRUMENTED_LINE_HOME;
+            DISPATCH_GOTO();
+        }
+
+        TARGET(INSTRUMENTED_YIELD_DELEGATED_ACC_IN2_E8_INSTRUMENTED_LINE_HOME) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_LINE;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const prev_instr = frame->instr_ptr;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_LINE);
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            opcode = INSTRUMENTED_LINE;
+            int original_opcode = 0;
+            if (tstate->tracing) {
+                PyCodeObject *code = _PyFrame_GetCode(frame);
+                int index = _PyFrame_InstrOffset(frame, this_instr);
+                original_opcode = _PyCode_GetOriginalOpcode(code->_co_monitoring->lines, index);
+                next_instr = this_instr;
+            } else {
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                original_opcode = _Py_call_instrumentation_line(
+                    tstate, frame, this_instr, prev_instr);
+                // Explicit stack reload
+                slots = _PyFrame_Slots(frame);
+                if (original_opcode < 0) {
+                    next_instr = frame->instr_ptr+1;
+                    PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                }
+                next_instr = frame->instr_ptr;
+                if (next_instr != this_instr) {
+                    if (!PyValue_IsNull(ir_displaced)) {
+                        frame->phase_state = 0;
+                        if (finish_displaced_local(tstate, frame, next_instr, NULL, ir_displaced) < 0) {
+                            next_instr = frame->instr_ptr + 1;
+                            PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                        }
+                    }
+                    IR_DISPATCH_MATERIALIZED();
+                }
+            }
+            if (_PyFb_HasEntry(original_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, original_opcode));
+            }
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, original_opcode);
+            PRE_DISPATCH_GOTO();
+            DISPATCH_GOTO();
+        }
+
+        TARGET(INSTRUMENTED_YIELD_DELEGATED_ACC_RESUME) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_YIELD_DELEGATED;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_YIELD_DELEGATED);
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            PyValue val;
+            PyValue retval;
+            // _YIELD_VALUE_EVENT
+            {
+                val = IR_SLOT(IR_B(ir_word));
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                int err = _Py_call_instrumentation_arg(
+                    tstate, PY_MONITORING_EVENT_PY_YIELD,
+                    frame, this_instr, val);
+                if (err) {
+                    // Explicit stack reload
+                    slots = _PyFrame_Slots(frame);
+                    frame->phase_state = 0;
+                    frame->phase_state = 0;
+                    PROCESS_ERROR_AT(RAISE, 0, this_instr);
+                }
+                if (frame->instr_ptr != this_instr) {
+                    // Explicit stack reload
+                    slots = _PyFrame_Slots(frame);
+                    next_instr = frame->instr_ptr;
+                    if (!PyValue_IsNull(ir_displaced)) {
+                        frame->phase_state = 0;
+                        if (finish_displaced_local(tstate, frame, next_instr, NULL, ir_displaced) < 0) {
+                            next_instr = frame->instr_ptr + 1;
+                            PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                        }
+                    }
+                    DISPATCH();
+                }
+            }
+            // _YIELD_DELEGATED
+            {
+                retval = val;
+                PyValue outgoing = retval;
+                _PyFrame_WriteHome(frame, &IR_SLOT(IR_B(ir_word)), PyValue_NULL);
+                frame->phase_state = 0;
+                assert(frame->owner == FRAME_OWNED_BY_GENERATOR);
+                frame->instr_ptr = next_instr;
+                PyGenObject *ir_yield_gen = _PyGen_GetGeneratorFromFrame(frame);
+                assert(_PyValue_IsHome(outgoing));
+                DTRACE_FUNCTION_RETURN();
+                tstate->exc_info = ir_yield_gen->gi_exc_state.previous_item;
+                ir_yield_gen->gi_exc_state.previous_item = NULL;
+                _Py_LeaveRecursiveCallPy(tstate);
+                _PyInterpreterFrame *ir_yield_frame = frame;
+                ir_yield_frame->return_slot = _PyFrame_PrimaryContinuation(ir_yield_frame, this_instr);
+                _PyThreadState_UpdateLastProfiledFrame(tstate, frame, frame->previous);
+                frame = tstate->current_frame = frame->previous;
+                ir_yield_frame->previous = NULL;
+                ((_PyThreadStateImpl *)tstate)->generator_return_kind = GENERATOR_YIELD;
+                _PyFrame_PublishDelegatedSuspension(ir_yield_frame);
+                FT_ATOMIC_STORE_INT8_RELEASE(ir_yield_gen->gi_frame_state, FRAME_SUSPENDED_YIELD_FROM);
+                slots = _PyFrame_Slots(frame);
+                next_instr = frame->return_pc;
+                IR_COMPLETE_CANONICAL(outgoing, YIELD_EFFECT, 1);
+            }
+        }
+
+        TARGET(INSTRUMENTED_YIELD_DELEGATED_ACC_RESUME_INSTRUMENTED_INSTRUCTION) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_INSTRUCTION;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_INSTRUCTION);
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            opcode = INSTRUMENTED_INSTRUCTION;
+            frame->phase_state = 0;
+            frame->phase_state = 0;
+            int next_opcode = _Py_call_instrumentation_instruction(
+                tstate, frame, this_instr);
+            if (next_opcode < 0) {
+                frame->phase_state = 0;
+                PROCESS_ERROR_AT(RAISE, 0, this_instr);
+            }
+            next_instr = this_instr;
+            if (_PyFb_HasEntry(next_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, next_opcode));
+            }
+            assert(next_opcode > 0 && next_opcode < 256);
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, next_opcode);
+            DISPATCH_GOTO();
+        }
+
+        TARGET(INSTRUMENTED_YIELD_DELEGATED_ACC_RESUME_INSTRUMENTED_LINE) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_LINE;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const prev_instr = frame->instr_ptr;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_LINE);
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            opcode = INSTRUMENTED_LINE;
+            int original_opcode = 0;
+            if (tstate->tracing) {
+                PyCodeObject *code = _PyFrame_GetCode(frame);
+                int index = _PyFrame_InstrOffset(frame, this_instr);
+                original_opcode = _PyCode_GetOriginalOpcode(code->_co_monitoring->lines, index);
+                next_instr = this_instr;
+            } else {
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                original_opcode = _Py_call_instrumentation_line(
+                    tstate, frame, this_instr, prev_instr);
+                // Explicit stack reload
+                slots = _PyFrame_Slots(frame);
+                if (original_opcode < 0) {
+                    next_instr = frame->instr_ptr+1;
+                    PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                }
+                next_instr = frame->instr_ptr;
+                if (next_instr != this_instr) {
+                    if (!PyValue_IsNull(ir_displaced)) {
+                        frame->phase_state = 0;
+                        if (finish_displaced_local(tstate, frame, next_instr, NULL, ir_displaced) < 0) {
+                            next_instr = frame->instr_ptr + 1;
+                            PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                        }
+                    }
+                    IR_DISPATCH_MATERIALIZED();
+                }
+            }
+            if (_PyFb_HasEntry(original_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, original_opcode));
+            }
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, original_opcode);
+            PRE_DISPATCH_GOTO();
+            DISPATCH_GOTO();
         }
 
         TARGET(INSTRUMENTED_YIELD_VALUE) {
@@ -17877,7 +21767,7 @@
                 gen->gi_exc_state.previous_item = NULL;
                 _Py_LeaveRecursiveCallPy(tstate);
                 _PyInterpreterFrame *gen_frame = frame;
-                gen_frame->return_slot = (uint16_t)IR_A(ir_word);
+                gen_frame->return_slot =_PyFrame_PrimaryContinuation(gen_frame, this_instr);
                 frame->phase_state = 0;
                 frame->phase_state = 0;
                 _PyThreadState_UpdateLastProfiledFrame(tstate, gen_frame, gen_frame->previous);
@@ -17903,6 +21793,588 @@
             }
             IR_STORE_RETURN(value);
             DISPATCH();
+        }
+
+TARGET(INSTRUMENTED_YIELD_VALUE_ACC_IN0_E0) {
+            PyValue ir_accumulator = _PyIR_PayloadToValue(ir_word);
+            ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+            int opcode;
+            _PyValueTemps *const value_temps = NULL;
+            assert(PyValue_IsNull(IR_SLOT(IR_B(ir_word))));
+            IR_SLOT(IR_B(ir_word)) = ir_accumulator;
+            frame->phase_state = 0;
+            opcode = INSTRUMENTED_YIELD_VALUE_ACC_IN0_E0_HOME;
+            DISPATCH_GOTO();
+        }
+
+        TARGET(INSTRUMENTED_YIELD_VALUE_ACC_IN0_E0_HOME) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_YIELD_VALUE;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_YIELD_VALUE);
+            int oparg = (int)IR_C(ir_word);
+            (void)oparg;
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            opcode = INSTRUMENTED_YIELD_VALUE;
+            PyValue val;
+            PyValue value;
+            PyValue taken;
+            PyValue retval;
+            // _YIELD_VALUE_EVENT
+            {
+                val = window[0];
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                int err = _Py_call_instrumentation_arg(
+                    tstate, PY_MONITORING_EVENT_PY_YIELD,
+                    frame, this_instr, val);
+                if (err) {
+                    // Explicit stack reload
+                    slots = _PyFrame_Slots(frame);
+                    frame->phase_state = 0;
+                    frame->phase_state = 0;
+                    PROCESS_ERROR_AT(RAISE, 0, this_instr);
+                }
+                if (frame->instr_ptr != this_instr) {
+                    // Explicit stack reload
+                    slots = _PyFrame_Slots(frame);
+                    next_instr = frame->instr_ptr;
+                    IR_DISPATCH_MATERIALIZED();
+                }
+            }
+            // _MAKE_HEAP_SAFE
+            {
+                value = val;
+                taken = value;
+            }
+            // _YIELD_VALUE
+            {
+                retval = taken;
+                assert(frame->owner != FRAME_OWNED_BY_INTERPRETER);
+                frame->instr_ptr++;
+                PyGenObject *gen = _PyGen_GetGeneratorFromFrame(frame);
+                assert(FRAME_SUSPENDED_YIELD_FROM == FRAME_SUSPENDED + 1);
+                assert(oparg == 0 || oparg == 1);
+                PyValue temp = retval;
+                frame->phase_state = 0;
+                window[0] = PyValue_NULL;
+                DTRACE_FUNCTION_RETURN();
+                tstate->exc_info = gen->gi_exc_state.previous_item;
+                gen->gi_exc_state.previous_item = NULL;
+                _Py_LeaveRecursiveCallPy(tstate);
+                _PyInterpreterFrame *gen_frame = frame;
+                gen_frame->return_slot =_PyFrame_PrimaryContinuation(gen_frame, this_instr);
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                _PyThreadState_UpdateLastProfiledFrame(tstate, gen_frame, gen_frame->previous);
+                frame = tstate->current_frame = frame->previous;
+                gen_frame->previous = NULL;
+                ((_PyThreadStateImpl *)tstate)->generator_return_kind = GENERATOR_YIELD;
+                FT_ATOMIC_STORE_INT8_RELEASE(gen->gi_frame_state, FRAME_SUSPENDED + oparg);
+                #ifdef Py_DEBUG
+                if (frame->f_executable != NULL) {
+                    Py_ssize_t i = _PyFrame_InstrOffset(frame, frame->instr_ptr);
+                    assert(i >= 0 && i <= INT_MAX);
+                    frame->phase_state = 0;
+                    frame->phase_state = 0;
+                    int opcode = _PyIR_BaseOpcode(
+                        _PyCode_InstrHandler(_PyFrame_GetCode(frame), (int)i));
+                    assert(opcode == SEND || opcode == FOR_ITER);
+                }
+                #endif
+                slots = _PyFrame_Slots(frame);
+                next_instr = frame->return_pc;
+                value = temp;
+                LLTRACE_RESUME_FRAME();
+            }
+            IR_STORE_RETURN(value);
+            IR_DISPATCH_MATERIALIZED();
+        }
+
+TARGET(INSTRUMENTED_YIELD_VALUE_ACC_IN0_E0_INSTRUMENTED_INSTRUCTION) {
+            PyValue ir_accumulator = _PyIR_PayloadToValue(ir_word);
+            ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+            int opcode;
+            _PyValueTemps *const value_temps = NULL;
+            assert(PyValue_IsNull(IR_SLOT(IR_B(ir_word))));
+            IR_SLOT(IR_B(ir_word)) = ir_accumulator;
+            frame->phase_state = 0;
+            opcode = INSTRUMENTED_YIELD_VALUE_ACC_IN0_E0_INSTRUMENTED_INSTRUCTION_HOME;
+            DISPATCH_GOTO();
+        }
+
+        TARGET(INSTRUMENTED_YIELD_VALUE_ACC_IN0_E0_INSTRUMENTED_INSTRUCTION_HOME) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_INSTRUCTION;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_INSTRUCTION);
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            opcode = INSTRUMENTED_INSTRUCTION;
+            frame->phase_state = 0;
+            frame->phase_state = 0;
+            int next_opcode = _Py_call_instrumentation_instruction(
+                tstate, frame, this_instr);
+            if (next_opcode < 0) {
+                frame->phase_state = 0;
+                PROCESS_ERROR_AT(RAISE, 0, this_instr);
+            }
+            next_instr = this_instr;
+            if (_PyFb_HasEntry(next_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, next_opcode));
+            }
+            assert(next_opcode > 0 && next_opcode < 256);
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, next_opcode);
+            DISPATCH_GOTO();
+        }
+
+TARGET(INSTRUMENTED_YIELD_VALUE_ACC_IN0_E0_INSTRUMENTED_LINE) {
+            PyValue ir_accumulator = _PyIR_PayloadToValue(ir_word);
+            ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+            int opcode;
+            _PyValueTemps *const value_temps = NULL;
+            assert(PyValue_IsNull(IR_SLOT(IR_B(ir_word))));
+            IR_SLOT(IR_B(ir_word)) = ir_accumulator;
+            frame->phase_state = 0;
+            opcode = INSTRUMENTED_YIELD_VALUE_ACC_IN0_E0_INSTRUMENTED_LINE_HOME;
+            DISPATCH_GOTO();
+        }
+
+        TARGET(INSTRUMENTED_YIELD_VALUE_ACC_IN0_E0_INSTRUMENTED_LINE_HOME) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_LINE;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const prev_instr = frame->instr_ptr;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_LINE);
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            opcode = INSTRUMENTED_LINE;
+            int original_opcode = 0;
+            if (tstate->tracing) {
+                PyCodeObject *code = _PyFrame_GetCode(frame);
+                int index = _PyFrame_InstrOffset(frame, this_instr);
+                original_opcode = _PyCode_GetOriginalOpcode(code->_co_monitoring->lines, index);
+                next_instr = this_instr;
+            } else {
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                original_opcode = _Py_call_instrumentation_line(
+                    tstate, frame, this_instr, prev_instr);
+                // Explicit stack reload
+                slots = _PyFrame_Slots(frame);
+                if (original_opcode < 0) {
+                    next_instr = frame->instr_ptr+1;
+                    PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                }
+                next_instr = frame->instr_ptr;
+                if (next_instr != this_instr) {
+                    IR_DISPATCH_MATERIALIZED();
+                }
+            }
+            if (_PyFb_HasEntry(original_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, original_opcode));
+            }
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, original_opcode);
+            PRE_DISPATCH_GOTO();
+            DISPATCH_GOTO();
+        }
+
+TARGET(INSTRUMENTED_YIELD_VALUE_ACC_IN0_E8) {
+            PyValue ir_accumulator = _PyIR_PayloadToValue(ir_word);
+            ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+            int opcode;
+            _PyValueTemps *const value_temps = NULL;
+            assert(PyValue_IsNull(IR_SLOT(IR_B(ir_word))));
+            IR_SLOT(IR_B(ir_word)) = ir_accumulator;
+            frame->phase_state = 0;
+            opcode = INSTRUMENTED_YIELD_VALUE_ACC_IN0_E8_HOME;
+            DISPATCH_GOTO();
+        }
+
+        TARGET(INSTRUMENTED_YIELD_VALUE_ACC_IN0_E8_HOME) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_YIELD_VALUE;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_YIELD_VALUE);
+            int oparg = (int)IR_C(ir_word);
+            (void)oparg;
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            opcode = INSTRUMENTED_YIELD_VALUE;
+            PyValue val;
+            PyValue value;
+            PyValue taken;
+            PyValue retval;
+            // _YIELD_VALUE_EVENT
+            {
+                val = window[0];
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                int err = _Py_call_instrumentation_arg(
+                    tstate, PY_MONITORING_EVENT_PY_YIELD,
+                    frame, this_instr, val);
+                if (err) {
+                    // Explicit stack reload
+                    slots = _PyFrame_Slots(frame);
+                    frame->phase_state = 0;
+                    frame->phase_state = 0;
+                    PROCESS_ERROR_AT(RAISE, 0, this_instr);
+                }
+                if (frame->instr_ptr != this_instr) {
+                    // Explicit stack reload
+                    slots = _PyFrame_Slots(frame);
+                    next_instr = frame->instr_ptr;
+                    IR_DISPATCH_MATERIALIZED();
+                }
+            }
+            // _MAKE_HEAP_SAFE
+            {
+                value = val;
+                taken = value;
+            }
+            // _YIELD_VALUE
+            {
+                retval = taken;
+                assert(frame->owner != FRAME_OWNED_BY_INTERPRETER);
+                frame->instr_ptr++;
+                PyGenObject *gen = _PyGen_GetGeneratorFromFrame(frame);
+                assert(FRAME_SUSPENDED_YIELD_FROM == FRAME_SUSPENDED + 1);
+                assert(oparg == 0 || oparg == 1);
+                PyValue temp = retval;
+                frame->phase_state = 0;
+                window[0] = PyValue_NULL;
+                DTRACE_FUNCTION_RETURN();
+                tstate->exc_info = gen->gi_exc_state.previous_item;
+                gen->gi_exc_state.previous_item = NULL;
+                _Py_LeaveRecursiveCallPy(tstate);
+                _PyInterpreterFrame *gen_frame = frame;
+                gen_frame->return_slot =_PyFrame_PrimaryContinuation(gen_frame, this_instr);
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                _PyThreadState_UpdateLastProfiledFrame(tstate, gen_frame, gen_frame->previous);
+                frame = tstate->current_frame = frame->previous;
+                gen_frame->previous = NULL;
+                ((_PyThreadStateImpl *)tstate)->generator_return_kind = GENERATOR_YIELD;
+                FT_ATOMIC_STORE_INT8_RELEASE(gen->gi_frame_state, FRAME_SUSPENDED + oparg);
+                #ifdef Py_DEBUG
+                if (frame->f_executable != NULL) {
+                    Py_ssize_t i = _PyFrame_InstrOffset(frame, frame->instr_ptr);
+                    assert(i >= 0 && i <= INT_MAX);
+                    frame->phase_state = 0;
+                    frame->phase_state = 0;
+                    int opcode = _PyIR_BaseOpcode(
+                        _PyCode_InstrHandler(_PyFrame_GetCode(frame), (int)i));
+                    assert(opcode == SEND || opcode == FOR_ITER);
+                }
+                #endif
+                slots = _PyFrame_Slots(frame);
+                next_instr = frame->return_pc;
+                value = temp;
+                LLTRACE_RESUME_FRAME();
+            }
+            IR_STORE_RETURN(value);
+            IR_DISPATCH_MATERIALIZED();
+        }
+
+TARGET(INSTRUMENTED_YIELD_VALUE_ACC_IN0_E8_INSTRUMENTED_INSTRUCTION) {
+            PyValue ir_accumulator = _PyIR_PayloadToValue(ir_word);
+            ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+            int opcode;
+            _PyValueTemps *const value_temps = NULL;
+            assert(PyValue_IsNull(IR_SLOT(IR_B(ir_word))));
+            IR_SLOT(IR_B(ir_word)) = ir_accumulator;
+            frame->phase_state = 0;
+            opcode = INSTRUMENTED_YIELD_VALUE_ACC_IN0_E8_INSTRUMENTED_INSTRUCTION_HOME;
+            DISPATCH_GOTO();
+        }
+
+        TARGET(INSTRUMENTED_YIELD_VALUE_ACC_IN0_E8_INSTRUMENTED_INSTRUCTION_HOME) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_INSTRUCTION;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_INSTRUCTION);
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            opcode = INSTRUMENTED_INSTRUCTION;
+            frame->phase_state = 0;
+            frame->phase_state = 0;
+            int next_opcode = _Py_call_instrumentation_instruction(
+                tstate, frame, this_instr);
+            if (next_opcode < 0) {
+                frame->phase_state = 0;
+                PROCESS_ERROR_AT(RAISE, 0, this_instr);
+            }
+            next_instr = this_instr;
+            if (_PyFb_HasEntry(next_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, next_opcode));
+            }
+            assert(next_opcode > 0 && next_opcode < 256);
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, next_opcode);
+            DISPATCH_GOTO();
+        }
+
+TARGET(INSTRUMENTED_YIELD_VALUE_ACC_IN0_E8_INSTRUMENTED_LINE) {
+            PyValue ir_accumulator = _PyIR_PayloadToValue(ir_word);
+            ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+            int opcode;
+            _PyValueTemps *const value_temps = NULL;
+            assert(PyValue_IsNull(IR_SLOT(IR_B(ir_word))));
+            IR_SLOT(IR_B(ir_word)) = ir_accumulator;
+            frame->phase_state = 0;
+            opcode = INSTRUMENTED_YIELD_VALUE_ACC_IN0_E8_INSTRUMENTED_LINE_HOME;
+            DISPATCH_GOTO();
+        }
+
+        TARGET(INSTRUMENTED_YIELD_VALUE_ACC_IN0_E8_INSTRUMENTED_LINE_HOME) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_LINE;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const prev_instr = frame->instr_ptr;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_LINE);
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            opcode = INSTRUMENTED_LINE;
+            int original_opcode = 0;
+            if (tstate->tracing) {
+                PyCodeObject *code = _PyFrame_GetCode(frame);
+                int index = _PyFrame_InstrOffset(frame, this_instr);
+                original_opcode = _PyCode_GetOriginalOpcode(code->_co_monitoring->lines, index);
+                next_instr = this_instr;
+            } else {
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                original_opcode = _Py_call_instrumentation_line(
+                    tstate, frame, this_instr, prev_instr);
+                // Explicit stack reload
+                slots = _PyFrame_Slots(frame);
+                if (original_opcode < 0) {
+                    next_instr = frame->instr_ptr+1;
+                    PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                }
+                next_instr = frame->instr_ptr;
+                if (next_instr != this_instr) {
+                    IR_DISPATCH_MATERIALIZED();
+                }
+            }
+            if (_PyFb_HasEntry(original_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, original_opcode));
+            }
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, original_opcode);
+            PRE_DISPATCH_GOTO();
+            DISPATCH_GOTO();
+        }
+
+        TARGET(INSTRUMENTED_YIELD_VALUE_ACC_RESUME) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_YIELD_VALUE;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_YIELD_VALUE);
+            int oparg = (int)IR_C(ir_word);
+            (void)oparg;
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            opcode = INSTRUMENTED_YIELD_VALUE;
+            PyValue val;
+            PyValue value;
+            PyValue taken;
+            PyValue retval;
+            // _YIELD_VALUE_EVENT
+            {
+                val = window[0];
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                int err = _Py_call_instrumentation_arg(
+                    tstate, PY_MONITORING_EVENT_PY_YIELD,
+                    frame, this_instr, val);
+                if (err) {
+                    // Explicit stack reload
+                    slots = _PyFrame_Slots(frame);
+                    frame->phase_state = 0;
+                    frame->phase_state = 0;
+                    PROCESS_ERROR_AT(RAISE, 0, this_instr);
+                }
+                if (frame->instr_ptr != this_instr) {
+                    // Explicit stack reload
+                    slots = _PyFrame_Slots(frame);
+                    next_instr = frame->instr_ptr;
+                    DISPATCH();
+                }
+            }
+            // _MAKE_HEAP_SAFE
+            {
+                value = val;
+                taken = value;
+            }
+            // _YIELD_VALUE
+            {
+                retval = taken;
+                assert(frame->owner != FRAME_OWNED_BY_INTERPRETER);
+                frame->instr_ptr++;
+                PyGenObject *gen = _PyGen_GetGeneratorFromFrame(frame);
+                assert(FRAME_SUSPENDED_YIELD_FROM == FRAME_SUSPENDED + 1);
+                assert(oparg == 0 || oparg == 1);
+                PyValue temp = retval;
+                frame->phase_state = 0;
+                window[0] = PyValue_NULL;
+                DTRACE_FUNCTION_RETURN();
+                tstate->exc_info = gen->gi_exc_state.previous_item;
+                gen->gi_exc_state.previous_item = NULL;
+                _Py_LeaveRecursiveCallPy(tstate);
+                _PyInterpreterFrame *gen_frame = frame;
+                gen_frame->return_slot =_PyFrame_PrimaryContinuation(gen_frame, this_instr);
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                _PyThreadState_UpdateLastProfiledFrame(tstate, gen_frame, gen_frame->previous);
+                frame = tstate->current_frame = frame->previous;
+                gen_frame->previous = NULL;
+                ((_PyThreadStateImpl *)tstate)->generator_return_kind = GENERATOR_YIELD;
+                FT_ATOMIC_STORE_INT8_RELEASE(gen->gi_frame_state, FRAME_SUSPENDED + oparg);
+                #ifdef Py_DEBUG
+                if (frame->f_executable != NULL) {
+                    Py_ssize_t i = _PyFrame_InstrOffset(frame, frame->instr_ptr);
+                    assert(i >= 0 && i <= INT_MAX);
+                    frame->phase_state = 0;
+                    frame->phase_state = 0;
+                    int opcode = _PyIR_BaseOpcode(
+                        _PyCode_InstrHandler(_PyFrame_GetCode(frame), (int)i));
+                    assert(opcode == SEND || opcode == FOR_ITER);
+                }
+                #endif
+                slots = _PyFrame_Slots(frame);
+                next_instr = frame->return_pc;
+                value = temp;
+                LLTRACE_RESUME_FRAME();
+            }
+            IR_STORE_RETURN(value);
+            DISPATCH();
+        }
+
+        TARGET(INSTRUMENTED_YIELD_VALUE_ACC_RESUME_INSTRUMENTED_INSTRUCTION) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_INSTRUCTION;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_INSTRUCTION);
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            opcode = INSTRUMENTED_INSTRUCTION;
+            frame->phase_state = 0;
+            frame->phase_state = 0;
+            int next_opcode = _Py_call_instrumentation_instruction(
+                tstate, frame, this_instr);
+            if (next_opcode < 0) {
+                frame->phase_state = 0;
+                PROCESS_ERROR_AT(RAISE, 0, this_instr);
+            }
+            next_instr = this_instr;
+            if (_PyFb_HasEntry(next_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, next_opcode));
+            }
+            assert(next_opcode > 0 && next_opcode < 256);
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, next_opcode);
+            DISPATCH_GOTO();
+        }
+
+        TARGET(INSTRUMENTED_YIELD_VALUE_ACC_RESUME_INSTRUMENTED_LINE) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_LINE;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const prev_instr = frame->instr_ptr;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_LINE);
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            opcode = INSTRUMENTED_LINE;
+            int original_opcode = 0;
+            if (tstate->tracing) {
+                PyCodeObject *code = _PyFrame_GetCode(frame);
+                int index = _PyFrame_InstrOffset(frame, this_instr);
+                original_opcode = _PyCode_GetOriginalOpcode(code->_co_monitoring->lines, index);
+                next_instr = this_instr;
+            } else {
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                original_opcode = _Py_call_instrumentation_line(
+                    tstate, frame, this_instr, prev_instr);
+                // Explicit stack reload
+                slots = _PyFrame_Slots(frame);
+                if (original_opcode < 0) {
+                    next_instr = frame->instr_ptr+1;
+                    PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                }
+                next_instr = frame->instr_ptr;
+                if (next_instr != this_instr) {
+                    IR_DISPATCH_MATERIALIZED();
+                }
+            }
+            if (_PyFb_HasEntry(original_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, original_opcode));
+            }
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, original_opcode);
+            PRE_DISPATCH_GOTO();
+            DISPATCH_GOTO();
         }
 
         TARGET(INTERPRETER_EXIT) {
@@ -18118,6 +22590,142 @@
             assert(JUMP_TARGET(oparg) < next_instr);
             JUMPTO(oparg);
             DISPATCH();
+        }
+
+TARGET(JUMP_BACKWARD_NO_INTERRUPT_ACC_CARRY) {
+            PyValue ir_accumulator = _PyIR_PayloadToValue(ir_word);
+            ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+            int opcode;
+            _PyValueTemps *const value_temps = NULL;
+            {
+                frame->instr_ptr = next_instr;
+                assert(_PyFrame_InstrAt(frame, IR_CD(ir_word)) < next_instr + 1);
+                next_instr = _PyFrame_InstrAt(frame, IR_CD(ir_word));
+                INSTRUCTION_STATS(JUMP_BACKWARD_NO_INTERRUPT);
+                IR_DISPATCH_ACC_PRESERVED(ir_accumulator);
+            }
+            assert(PyValue_IsNull(IR_SLOT(IR_B(ir_word))));
+            IR_SLOT(IR_B(ir_word)) = ir_accumulator;
+            frame->phase_state = 0;
+            opcode = JUMP_BACKWARD_NO_INTERRUPT_ACC_CARRY_HOME;
+            DISPATCH_GOTO();
+        }
+
+        TARGET(JUMP_BACKWARD_NO_INTERRUPT_ACC_CARRY_HOME) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = JUMP_BACKWARD_NO_INTERRUPT;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(JUMP_BACKWARD_NO_INTERRUPT);
+            int oparg = (int)IR_CD(ir_word);
+            (void)oparg;
+            assert(JUMP_TARGET(oparg) < next_instr);
+            JUMPTO(oparg);
+            IR_DISPATCH_MATERIALIZED();
+        }
+
+TARGET(JUMP_BACKWARD_NO_INTERRUPT_ACC_CARRY_INSTRUMENTED_INSTRUCTION) {
+            PyValue ir_accumulator = _PyIR_PayloadToValue(ir_word);
+            ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+            int opcode;
+            _PyValueTemps *const value_temps = NULL;
+            assert(PyValue_IsNull(IR_SLOT(IR_B(ir_word))));
+            IR_SLOT(IR_B(ir_word)) = ir_accumulator;
+            frame->phase_state = 0;
+            opcode = JUMP_BACKWARD_NO_INTERRUPT_ACC_CARRY_INSTRUMENTED_INSTRUCTION_HOME;
+            DISPATCH_GOTO();
+        }
+
+        TARGET(JUMP_BACKWARD_NO_INTERRUPT_ACC_CARRY_INSTRUMENTED_INSTRUCTION_HOME) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_INSTRUCTION;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_INSTRUCTION);
+            opcode = INSTRUMENTED_INSTRUCTION;
+            frame->phase_state = 0;
+            frame->phase_state = 0;
+            int next_opcode = _Py_call_instrumentation_instruction(
+                tstate, frame, this_instr);
+            if (next_opcode < 0) {
+                frame->phase_state = 0;
+                PROCESS_ERROR_AT(RAISE, 0, this_instr);
+            }
+            next_instr = this_instr;
+            if (_PyFb_HasEntry(next_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, next_opcode));
+            }
+            assert(next_opcode > 0 && next_opcode < 256);
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, next_opcode);
+            DISPATCH_GOTO();
+        }
+
+TARGET(JUMP_BACKWARD_NO_INTERRUPT_ACC_CARRY_INSTRUMENTED_LINE) {
+            PyValue ir_accumulator = _PyIR_PayloadToValue(ir_word);
+            ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+            int opcode;
+            _PyValueTemps *const value_temps = NULL;
+            assert(PyValue_IsNull(IR_SLOT(IR_B(ir_word))));
+            IR_SLOT(IR_B(ir_word)) = ir_accumulator;
+            frame->phase_state = 0;
+            opcode = JUMP_BACKWARD_NO_INTERRUPT_ACC_CARRY_INSTRUMENTED_LINE_HOME;
+            DISPATCH_GOTO();
+        }
+
+        TARGET(JUMP_BACKWARD_NO_INTERRUPT_ACC_CARRY_INSTRUMENTED_LINE_HOME) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_LINE;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const prev_instr = frame->instr_ptr;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_LINE);
+            opcode = INSTRUMENTED_LINE;
+            int original_opcode = 0;
+            if (tstate->tracing) {
+                PyCodeObject *code = _PyFrame_GetCode(frame);
+                int index = _PyFrame_InstrOffset(frame, this_instr);
+                original_opcode = _PyCode_GetOriginalOpcode(code->_co_monitoring->lines, index);
+                next_instr = this_instr;
+            } else {
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                original_opcode = _Py_call_instrumentation_line(
+                    tstate, frame, this_instr, prev_instr);
+                // Explicit stack reload
+                slots = _PyFrame_Slots(frame);
+                if (original_opcode < 0) {
+                    next_instr = frame->instr_ptr+1;
+                    PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                }
+                next_instr = frame->instr_ptr;
+                if (next_instr != this_instr) {
+                    IR_DISPATCH_MATERIALIZED();
+                }
+            }
+            if (_PyFb_HasEntry(original_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, original_opcode));
+            }
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, original_opcode);
+            PRE_DISPATCH_GOTO();
+            DISPATCH_GOTO();
         }
 
         TARGET(JUMP_FORWARD) {
@@ -18786,7 +23394,7 @@
             }
             // _SAVE_RETURN_SLOT
             {
-                frame->return_slot = (uint16_t)IR_A(ir_word);
+                frame->return_slot =_PyFrame_PrimaryContinuation(frame, this_instr);
                 frame->return_pc = next_instr;
             }
             // _PUSH_FRAME
@@ -19454,7 +24062,7 @@
             }
             // _SAVE_RETURN_SLOT
             {
-                frame->return_slot = (uint16_t)IR_A(ir_word);
+                frame->return_slot =_PyFrame_PrimaryContinuation(frame, this_instr);
                 frame->return_pc = next_instr;
             }
             // _PUSH_FRAME
@@ -20093,9 +24701,8 @@
             int oparg = (int)IR_B(ir_word);
             (void)oparg;
             PyValue value;
-            assert(oparg < NUM_COMMON_CONSTANTS);
-            value = PyValue_DUP(tstate->interp->common_consts[oparg]);
-            IR_STORE_DST(IR_A(ir_word), value);
+            value = load_common_constant_owned(tstate, oparg);
+            IR_STORE_CANONICAL_DST(IR_A(ir_word), value);
             if (!PyValue_IsNull(ir_displaced)) {
                 frame->phase_state = 0;
                 if (finish_displaced_local(tstate, frame, next_instr, NULL, ir_displaced) < 0) {
@@ -20104,6 +24711,114 @@
                 }
             }
             DISPATCH();
+        }
+
+        TARGET(LOAD_COMMON_CONSTANT_ACC_OUT) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = LOAD_COMMON_CONSTANT;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(LOAD_COMMON_CONSTANT);
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            int oparg = (int)IR_B(ir_word);
+            (void)oparg;
+            PyValue value;
+            value = load_common_constant_owned(tstate, oparg);
+            ir_accumulator = value;
+            _PyValue_CheckHome(ir_accumulator);
+            IR_DISPATCH_ACC(ir_accumulator);
+        }
+
+        TARGET(LOAD_COMMON_CONSTANT_ACC_OUT_INSTRUMENTED_INSTRUCTION) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_INSTRUCTION;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_INSTRUCTION);
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            opcode = INSTRUMENTED_INSTRUCTION;
+            frame->phase_state = 0;
+            frame->phase_state = 0;
+            int next_opcode = _Py_call_instrumentation_instruction(
+                tstate, frame, this_instr);
+            if (next_opcode < 0) {
+                frame->phase_state = 0;
+                PROCESS_ERROR_AT(RAISE, 0, this_instr);
+            }
+            next_instr = this_instr;
+            if (_PyFb_HasEntry(next_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, next_opcode));
+            }
+            assert(next_opcode > 0 && next_opcode < 256);
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, next_opcode);
+            DISPATCH_GOTO();
+        }
+
+        TARGET(LOAD_COMMON_CONSTANT_ACC_OUT_INSTRUMENTED_LINE) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_LINE;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const prev_instr = frame->instr_ptr;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_LINE);
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            opcode = INSTRUMENTED_LINE;
+            int original_opcode = 0;
+            if (tstate->tracing) {
+                PyCodeObject *code = _PyFrame_GetCode(frame);
+                int index = _PyFrame_InstrOffset(frame, this_instr);
+                original_opcode = _PyCode_GetOriginalOpcode(code->_co_monitoring->lines, index);
+                next_instr = this_instr;
+            } else {
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                original_opcode = _Py_call_instrumentation_line(
+                    tstate, frame, this_instr, prev_instr);
+                // Explicit stack reload
+                slots = _PyFrame_Slots(frame);
+                if (original_opcode < 0) {
+                    next_instr = frame->instr_ptr+1;
+                    PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                }
+                next_instr = frame->instr_ptr;
+                if (next_instr != this_instr) {
+                    if (!PyValue_IsNull(ir_displaced)) {
+                        frame->phase_state = 0;
+                        if (finish_displaced_local(tstate, frame, next_instr, NULL, ir_displaced) < 0) {
+                            next_instr = frame->instr_ptr + 1;
+                            PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                        }
+                    }
+                    IR_DISPATCH_MATERIALIZED();
+                }
+            }
+            if (_PyFb_HasEntry(original_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, original_opcode));
+            }
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, original_opcode);
+            PRE_DISPATCH_GOTO();
+            DISPATCH_GOTO();
         }
 
         TARGET(LOAD_CONST) {
@@ -22841,6 +27556,175 @@
             DISPATCH();
         }
 
+TARGET(RESUME_ACC_CARRY) {
+            PyValue ir_accumulator = _PyIR_PayloadToValue(ir_word);
+            ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+            int opcode;
+            _PyValueTemps *const value_temps = NULL;
+            if (IR_RESUME_CAN_SKIP()) {
+                frame->instr_ptr = next_instr;
+                next_instr++;
+                INSTRUCTION_STATS(RESUME);
+                IR_DISPATCH_ACC_PRESERVED(ir_accumulator);
+            }
+            assert(PyValue_IsNull(IR_SLOT(IR_B(ir_word))));
+            IR_SLOT(IR_B(ir_word)) = ir_accumulator;
+            frame->phase_state = 0;
+            opcode = RESUME_ACC_CARRY_HOME;
+            DISPATCH_GOTO();
+        }
+
+        TARGET(RESUME_ACC_CARRY_HOME) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = RESUME;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(RESUME);
+            int oparg = (int)IR_A(ir_word);
+            (void)oparg;
+            // _MAYBE_INSTRUMENT
+            {
+                #ifdef Py_GIL_DISABLED
+
+                int check_instrumentation = 1;
+                #else
+                int check_instrumentation = (tstate->tracing == 0);
+                #endif
+                if (check_instrumentation) {
+                    uintptr_t global_version = _Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker) & ~_PY_EVAL_EVENTS_MASK;
+                    uintptr_t code_version = FT_ATOMIC_LOAD_UINTPTR_ACQUIRE(_PyFrame_GetCode(frame)->_co_instrumentation_version);
+                    if (code_version != global_version) {
+                        frame->phase_state = 0;
+                        frame->phase_state = 0;
+                        int err = _Py_Instrument(_PyFrame_GetCode(frame), tstate->interp);
+                        if (err) {frame->phase_state = 0;
+                            frame->phase_state = 0;
+                            PROCESS_ERROR_AT(RAISE, 0, this_instr);
+                        }
+                        next_instr = this_instr;
+                        IR_DISPATCH_MATERIALIZED();
+                    }
+                }
+            }
+            // _CHECK_PERIODIC_IF_NOT_YIELD_FROM
+            {
+                if ((oparg & RESUME_OPARG_LOCATION_MASK) < RESUME_AFTER_YIELD_FROM) {
+                    frame->phase_state = 0;
+                    frame->phase_state = 0;
+                    int err = check_periodics(tstate);
+                    if (err != 0) {
+                        frame->phase_state = 0;
+                        PROCESS_ERROR_AT(RAISE, 0, this_instr);
+                    }
+                }
+            }
+            IR_DISPATCH_MATERIALIZED();
+        }
+
+TARGET(RESUME_ACC_CARRY_INSTRUMENTED_INSTRUCTION) {
+            PyValue ir_accumulator = _PyIR_PayloadToValue(ir_word);
+            ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+            int opcode;
+            _PyValueTemps *const value_temps = NULL;
+            assert(PyValue_IsNull(IR_SLOT(IR_B(ir_word))));
+            IR_SLOT(IR_B(ir_word)) = ir_accumulator;
+            frame->phase_state = 0;
+            opcode = RESUME_ACC_CARRY_INSTRUMENTED_INSTRUCTION_HOME;
+            DISPATCH_GOTO();
+        }
+
+        TARGET(RESUME_ACC_CARRY_INSTRUMENTED_INSTRUCTION_HOME) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_INSTRUCTION;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_INSTRUCTION);
+            opcode = INSTRUMENTED_INSTRUCTION;
+            frame->phase_state = 0;
+            frame->phase_state = 0;
+            int next_opcode = _Py_call_instrumentation_instruction(
+                tstate, frame, this_instr);
+            if (next_opcode < 0) {
+                frame->phase_state = 0;
+                PROCESS_ERROR_AT(RAISE, 0, this_instr);
+            }
+            next_instr = this_instr;
+            if (_PyFb_HasEntry(next_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, next_opcode));
+            }
+            assert(next_opcode > 0 && next_opcode < 256);
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, next_opcode);
+            DISPATCH_GOTO();
+        }
+
+TARGET(RESUME_ACC_CARRY_INSTRUMENTED_LINE) {
+            PyValue ir_accumulator = _PyIR_PayloadToValue(ir_word);
+            ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+            int opcode;
+            _PyValueTemps *const value_temps = NULL;
+            assert(PyValue_IsNull(IR_SLOT(IR_B(ir_word))));
+            IR_SLOT(IR_B(ir_word)) = ir_accumulator;
+            frame->phase_state = 0;
+            opcode = RESUME_ACC_CARRY_INSTRUMENTED_LINE_HOME;
+            DISPATCH_GOTO();
+        }
+
+        TARGET(RESUME_ACC_CARRY_INSTRUMENTED_LINE_HOME) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_LINE;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const prev_instr = frame->instr_ptr;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_LINE);
+            opcode = INSTRUMENTED_LINE;
+            int original_opcode = 0;
+            if (tstate->tracing) {
+                PyCodeObject *code = _PyFrame_GetCode(frame);
+                int index = _PyFrame_InstrOffset(frame, this_instr);
+                original_opcode = _PyCode_GetOriginalOpcode(code->_co_monitoring->lines, index);
+                next_instr = this_instr;
+            } else {
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                original_opcode = _Py_call_instrumentation_line(
+                    tstate, frame, this_instr, prev_instr);
+                // Explicit stack reload
+                slots = _PyFrame_Slots(frame);
+                if (original_opcode < 0) {
+                    next_instr = frame->instr_ptr+1;
+                    PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                }
+                next_instr = frame->instr_ptr;
+                if (next_instr != this_instr) {
+                    IR_DISPATCH_MATERIALIZED();
+                }
+            }
+            if (_PyFb_HasEntry(original_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, original_opcode));
+            }
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, original_opcode);
+            PRE_DISPATCH_GOTO();
+            DISPATCH_GOTO();
+        }
+
         TARGET(RETURN_GENERATOR) {
             int opcode = RETURN_GENERATOR;
             (void)(opcode);
@@ -22866,7 +27750,7 @@
             frame->phase_state = 0;
             _PyInterpreterFrame *gen_frame = &gen->gi_iframe;
             _PyFrame_CopyCreatedGenerator(frame, gen_frame);
-            gen_frame->return_slot = (uint16_t)IR_A(ir_word);
+            gen_frame->return_slot =_PyFrame_PrimaryContinuation(gen_frame, this_instr);
             assert(frame->frame_obj == NULL);
             gen->gi_frame_state = FRAME_CREATED;
             gen_frame->owner = FRAME_OWNED_BY_GENERATOR;
@@ -22885,6 +27769,132 @@
             LLTRACE_RESUME_FRAME();
             IR_STORE_RETURN(res);
             DISPATCH();
+        }
+
+        TARGET(RETURN_GENERATOR_ACC_RESUME) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = RETURN_GENERATOR;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(RETURN_GENERATOR);
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            PyValue res;
+            PyFunctionObject *func = _PyFrame_GetFunction(frame);
+            frame->phase_state = 0;
+            frame->phase_state = 0;
+            PyGenObject *gen = (PyGenObject *)_Py_MakeCoro(
+                func, _PyFrame_GetCode(frame));
+            if (gen == NULL) {
+                frame->phase_state = 0;
+                PROCESS_ERROR_AT(RAISE, 0, this_instr);
+            }
+            frame->phase_state = 0;
+            _PyInterpreterFrame *gen_frame = &gen->gi_iframe;
+            _PyFrame_CopyCreatedGenerator(frame, gen_frame);
+            gen_frame->return_slot =_PyFrame_PrimaryContinuation(gen_frame, this_instr);
+            assert(frame->frame_obj == NULL);
+            gen->gi_frame_state = FRAME_CREATED;
+            gen_frame->owner = FRAME_OWNED_BY_GENERATOR;
+            _Py_LeaveRecursiveCallPy(tstate);
+            _PyInterpreterFrame *prev = frame->previous;
+            frame->phase_state = 0;
+            frame->phase_state = 0;
+            _PyThreadState_UpdateLastProfiledFrame(tstate, frame, prev);
+            frame->phase_state = 0;
+            frame->phase_state = 0;
+            _PyThreadState_PopFrame(tstate, frame);
+            frame = tstate->current_frame = prev;
+            next_instr = frame->return_pc;
+            slots = _PyFrame_Slots(frame);
+            res = PyValue_FromObjectSteal((PyObject *)gen);
+            LLTRACE_RESUME_FRAME();
+            IR_STORE_RETURN(res);
+            DISPATCH();
+        }
+
+        TARGET(RETURN_GENERATOR_ACC_RESUME_INSTRUMENTED_INSTRUCTION) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_INSTRUCTION;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_INSTRUCTION);
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            opcode = INSTRUMENTED_INSTRUCTION;
+            frame->phase_state = 0;
+            frame->phase_state = 0;
+            int next_opcode = _Py_call_instrumentation_instruction(
+                tstate, frame, this_instr);
+            if (next_opcode < 0) {
+                frame->phase_state = 0;
+                PROCESS_ERROR_AT(RAISE, 0, this_instr);
+            }
+            next_instr = this_instr;
+            if (_PyFb_HasEntry(next_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, next_opcode));
+            }
+            assert(next_opcode > 0 && next_opcode < 256);
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, next_opcode);
+            DISPATCH_GOTO();
+        }
+
+        TARGET(RETURN_GENERATOR_ACC_RESUME_INSTRUMENTED_LINE) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_LINE;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const prev_instr = frame->instr_ptr;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_LINE);
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            opcode = INSTRUMENTED_LINE;
+            int original_opcode = 0;
+            if (tstate->tracing) {
+                PyCodeObject *code = _PyFrame_GetCode(frame);
+                int index = _PyFrame_InstrOffset(frame, this_instr);
+                original_opcode = _PyCode_GetOriginalOpcode(code->_co_monitoring->lines, index);
+                next_instr = this_instr;
+            } else {
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                original_opcode = _Py_call_instrumentation_line(
+                    tstate, frame, this_instr, prev_instr);
+                // Explicit stack reload
+                slots = _PyFrame_Slots(frame);
+                if (original_opcode < 0) {
+                    next_instr = frame->instr_ptr+1;
+                    PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                }
+                next_instr = frame->instr_ptr;
+                if (next_instr != this_instr) {
+                    IR_DISPATCH_MATERIALIZED();
+                }
+            }
+            if (_PyFb_HasEntry(original_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, original_opcode));
+            }
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, original_opcode);
+            PRE_DISPATCH_GOTO();
+            DISPATCH_GOTO();
         }
 
         TARGET(RETURN_VALUE) {
@@ -22927,16 +27937,245 @@
                 assert(_PyValue_IsHome(temp));
                 if (generator_return) {
                     _PyIRStepResult ir_step_result = _PyEval_CompleteGeneratorReturn(tstate, frame, temp);
+                    frame = tstate->current_frame;
+                    slots = _PyFrame_Slots(frame);
+                    if (ir_step_result.status == _PY_IR_STEP_ACC_RESULT) {
+                        IR_COMPLETE_CANONICAL(ir_step_result.result, RESULT_EFFECT, 0);
+                    }
                     next_instr = ir_step_result.next;
                     if (ir_step_result.status < 0) { PROCESS_ERROR_AT(RAISE, 0, next_instr - 1); }
                 }
                 else {
                     next_instr = frame->return_pc;
-                    if (_PyFrame_SetReturnValue(frame, temp)) { next_instr = frame->return_pc; }
+                    IR_COMPLETE_CANONICAL(temp, RESULT_EFFECT, 0);
                 }
                 LLTRACE_RESUME_FRAME();
-                DISPATCH();
+                IR_DISPATCH_MATERIALIZED();
             }
+        }
+
+        TARGET(RETURN_VALUE_ACC_IN0) {
+            PyValue ir_accumulator = _PyIR_PayloadToValue(ir_word);
+            assert(frame->phase_state & _PyIR_PHASE_ACC_LIVE);
+            _PyValue_CheckHome(ir_accumulator);
+            ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+            (void)ir_accumulator;
+            int opcode = RETURN_VALUE;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(RETURN_VALUE);
+            PyValue value;
+            PyValue taken;
+            PyValue retval;
+            PyValue ir_own_A = PyValue_NULL;
+            (void)ir_own_A;
+            // _MAKE_HEAP_SAFE
+            {
+                value = ir_accumulator;
+                ir_accumulator = PyValue_NULL;
+                frame->phase_state &= ~_PyIR_PHASE_ACC_LIVE;
+                taken = value;
+            }
+            // _RETURN_VALUE
+            {
+                retval = taken;
+                assert(frame->owner != FRAME_OWNED_BY_INTERPRETER);
+                PyValue temp = retval;
+                frame->phase_state = 0;
+                DTRACE_FUNCTION_RETURN();
+                _Py_LeaveRecursiveCallPy(tstate);
+                _PyInterpreterFrame *dying = frame;
+                int generator_return = dying->owner == FRAME_OWNED_BY_GENERATOR;
+                frame = tstate->current_frame = dying->previous;
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                temp = _PyEval_FrameClearAndPopGeneralWithResult(tstate, dying, temp);
+                slots = _PyFrame_Slots(frame);
+                frame->phase_state = 0;
+                assert(_PyValue_IsHome(temp));
+                if (generator_return) {
+                    _PyIRStepResult ir_step_result = _PyEval_CompleteGeneratorReturn(tstate, frame, temp);
+                    frame = tstate->current_frame;
+                    slots = _PyFrame_Slots(frame);
+                    if (ir_step_result.status == _PY_IR_STEP_ACC_RESULT) {
+                        IR_COMPLETE_CANONICAL(ir_step_result.result, RESULT_EFFECT, 0);
+                    }
+                    next_instr = ir_step_result.next;
+                    if (ir_step_result.status < 0) { PROCESS_ERROR_AT(RAISE, 0, next_instr - 1); }
+                }
+                else {
+                    next_instr = frame->return_pc;
+                    IR_COMPLETE_CANONICAL(temp, RESULT_EFFECT, 0);
+                }
+                LLTRACE_RESUME_FRAME();
+                IR_DISPATCH_MATERIALIZED();
+            }
+        }
+
+        TARGET(RETURN_VALUE_ACC_IN0_HOME) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = RETURN_VALUE;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(RETURN_VALUE);
+            PyValueBorrow value;
+            PyValue taken;
+            PyValue retval;
+            PyValue ir_own_A = PyValue_NULL;
+            (void)ir_own_A;
+            // _MAKE_HEAP_SAFE
+            {
+                value = IR_VIEW(IR_A(ir_word));
+                ir_own_A = IR_CONSUME_INPUT(IR_A(ir_word), value);
+                taken = IR_TAKE(value, ir_own_A);
+            }
+            // _RETURN_VALUE
+            {
+                retval = taken;
+                assert(frame->owner != FRAME_OWNED_BY_INTERPRETER);
+                PyValue temp = retval;
+                frame->phase_state = 0;
+                DTRACE_FUNCTION_RETURN();
+                _Py_LeaveRecursiveCallPy(tstate);
+                _PyInterpreterFrame *dying = frame;
+                int generator_return = dying->owner == FRAME_OWNED_BY_GENERATOR;
+                frame = tstate->current_frame = dying->previous;
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                temp = _PyEval_FrameClearAndPopGeneralWithResult(tstate, dying, temp);
+                slots = _PyFrame_Slots(frame);
+                frame->phase_state = 0;
+                assert(_PyValue_IsHome(temp));
+                if (generator_return) {
+                    _PyIRStepResult ir_step_result = _PyEval_CompleteGeneratorReturn(tstate, frame, temp);
+                    frame = tstate->current_frame;
+                    slots = _PyFrame_Slots(frame);
+                    if (ir_step_result.status == _PY_IR_STEP_ACC_RESULT) {
+                        IR_COMPLETE_CANONICAL(ir_step_result.result, RESULT_EFFECT, 0);
+                    }
+                    next_instr = ir_step_result.next;
+                    if (ir_step_result.status < 0) { PROCESS_ERROR_AT(RAISE, 0, next_instr - 1); }
+                }
+                else {
+                    next_instr = frame->return_pc;
+                    IR_COMPLETE_CANONICAL(temp, RESULT_EFFECT, 0);
+                }
+                LLTRACE_RESUME_FRAME();
+                IR_DISPATCH_MATERIALIZED();
+            }
+        }
+
+TARGET(RETURN_VALUE_ACC_IN0_INSTRUMENTED_INSTRUCTION) {
+            PyValue ir_accumulator = _PyIR_PayloadToValue(ir_word);
+            ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+            int opcode;
+            _PyValueTemps *const value_temps = NULL;
+            assert(PyValue_IsNull(IR_SLOT(IR_A(ir_word))));
+            IR_SLOT(IR_A(ir_word)) = ir_accumulator;
+            frame->phase_state = 0;
+            opcode = RETURN_VALUE_ACC_IN0_INSTRUMENTED_INSTRUCTION_HOME;
+            DISPATCH_GOTO();
+        }
+
+        TARGET(RETURN_VALUE_ACC_IN0_INSTRUMENTED_INSTRUCTION_HOME) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_INSTRUCTION;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_INSTRUCTION);
+            opcode = INSTRUMENTED_INSTRUCTION;
+            PyValue ir_own_A = PyValue_NULL;
+            (void)ir_own_A;
+            frame->phase_state = 0;
+            frame->phase_state = 0;
+            int next_opcode = _Py_call_instrumentation_instruction(
+                tstate, frame, this_instr);
+            if (next_opcode < 0) {
+                frame->phase_state = 0;
+                PROCESS_ERROR_AT(RAISE, 0, this_instr);
+            }
+            next_instr = this_instr;
+            if (_PyFb_HasEntry(next_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, next_opcode));
+            }
+            assert(next_opcode > 0 && next_opcode < 256);
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, next_opcode);
+            DISPATCH_GOTO();
+        }
+
+TARGET(RETURN_VALUE_ACC_IN0_INSTRUMENTED_LINE) {
+            PyValue ir_accumulator = _PyIR_PayloadToValue(ir_word);
+            ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+            int opcode;
+            _PyValueTemps *const value_temps = NULL;
+            assert(PyValue_IsNull(IR_SLOT(IR_A(ir_word))));
+            IR_SLOT(IR_A(ir_word)) = ir_accumulator;
+            frame->phase_state = 0;
+            opcode = RETURN_VALUE_ACC_IN0_INSTRUMENTED_LINE_HOME;
+            DISPATCH_GOTO();
+        }
+
+        TARGET(RETURN_VALUE_ACC_IN0_INSTRUMENTED_LINE_HOME) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_LINE;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const prev_instr = frame->instr_ptr;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_LINE);
+            opcode = INSTRUMENTED_LINE;
+            PyValue ir_own_A = PyValue_NULL;
+            (void)ir_own_A;
+            int original_opcode = 0;
+            if (tstate->tracing) {
+                PyCodeObject *code = _PyFrame_GetCode(frame);
+                int index = _PyFrame_InstrOffset(frame, this_instr);
+                original_opcode = _PyCode_GetOriginalOpcode(code->_co_monitoring->lines, index);
+                next_instr = this_instr;
+            } else {
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                original_opcode = _Py_call_instrumentation_line(
+                    tstate, frame, this_instr, prev_instr);
+                // Explicit stack reload
+                slots = _PyFrame_Slots(frame);
+                if (original_opcode < 0) {
+                    next_instr = frame->instr_ptr+1;
+                    PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                }
+                next_instr = frame->instr_ptr;
+                if (next_instr != this_instr) {
+                    IR_DISPATCH_MATERIALIZED();
+                }
+            }
+            if (_PyFb_HasEntry(original_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, original_opcode));
+            }
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, original_opcode);
+            PRE_DISPATCH_GOTO();
+            DISPATCH_GOTO();
         }
 
         TARGET(RETURN_VALUE_EMPTY) {
@@ -22979,16 +28218,245 @@
                 assert(_PyValue_IsHome(temp));
                 if (generator_return) {
                     _PyIRStepResult ir_step_result = _PyEval_CompleteGeneratorReturn(tstate, frame, temp);
+                    frame = tstate->current_frame;
+                    slots = _PyFrame_Slots(frame);
+                    if (ir_step_result.status == _PY_IR_STEP_ACC_RESULT) {
+                        IR_COMPLETE_CANONICAL(ir_step_result.result, RESULT_EFFECT, 0);
+                    }
                     next_instr = ir_step_result.next;
                     if (ir_step_result.status < 0) { PROCESS_ERROR_AT(RAISE, 0, next_instr - 1); }
                 }
                 else {
                     next_instr = frame->return_pc;
-                    if (_PyFrame_SetReturnValue(frame, temp)) { next_instr = frame->return_pc; }
+                    IR_COMPLETE_CANONICAL(temp, RESULT_EFFECT, 0);
                 }
                 LLTRACE_RESUME_FRAME();
-                DISPATCH();
+                IR_DISPATCH_MATERIALIZED();
             }
+        }
+
+        TARGET(RETURN_VALUE_EMPTY_ACC_IN0) {
+            PyValue ir_accumulator = _PyIR_PayloadToValue(ir_word);
+            assert(frame->phase_state & _PyIR_PHASE_ACC_LIVE);
+            _PyValue_CheckHome(ir_accumulator);
+            ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+            (void)ir_accumulator;
+            int opcode = RETURN_VALUE_EMPTY;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(RETURN_VALUE_EMPTY);
+            PyValue value;
+            PyValue taken;
+            PyValue retval;
+            PyValue ir_own_A = PyValue_NULL;
+            (void)ir_own_A;
+            // _MAKE_HEAP_SAFE
+            {
+                value = ir_accumulator;
+                ir_accumulator = PyValue_NULL;
+                frame->phase_state &= ~_PyIR_PHASE_ACC_LIVE;
+                taken = value;
+            }
+            // _RETURN_VALUE_EMPTY
+            {
+                retval = taken;
+                assert(frame->owner != FRAME_OWNED_BY_INTERPRETER);
+                PyValue temp = retval;
+                frame->phase_state = 0;
+                DTRACE_FUNCTION_RETURN();
+                _Py_LeaveRecursiveCallPy(tstate);
+                _PyInterpreterFrame *dying = frame;
+                int generator_return = dying->owner == FRAME_OWNED_BY_GENERATOR;
+                frame = tstate->current_frame = dying->previous;
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                temp = _PyEval_FrameClearAndPopWithResult(tstate, dying, temp);
+                slots = _PyFrame_Slots(frame);
+                frame->phase_state = 0;
+                assert(_PyValue_IsHome(temp));
+                if (generator_return) {
+                    _PyIRStepResult ir_step_result = _PyEval_CompleteGeneratorReturn(tstate, frame, temp);
+                    frame = tstate->current_frame;
+                    slots = _PyFrame_Slots(frame);
+                    if (ir_step_result.status == _PY_IR_STEP_ACC_RESULT) {
+                        IR_COMPLETE_CANONICAL(ir_step_result.result, RESULT_EFFECT, 0);
+                    }
+                    next_instr = ir_step_result.next;
+                    if (ir_step_result.status < 0) { PROCESS_ERROR_AT(RAISE, 0, next_instr - 1); }
+                }
+                else {
+                    next_instr = frame->return_pc;
+                    IR_COMPLETE_CANONICAL(temp, RESULT_EFFECT, 0);
+                }
+                LLTRACE_RESUME_FRAME();
+                IR_DISPATCH_MATERIALIZED();
+            }
+        }
+
+        TARGET(RETURN_VALUE_EMPTY_ACC_IN0_HOME) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = RETURN_VALUE_EMPTY;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(RETURN_VALUE_EMPTY);
+            PyValueBorrow value;
+            PyValue taken;
+            PyValue retval;
+            PyValue ir_own_A = PyValue_NULL;
+            (void)ir_own_A;
+            // _MAKE_HEAP_SAFE
+            {
+                value = IR_VIEW(IR_A(ir_word));
+                ir_own_A = IR_CONSUME_INPUT(IR_A(ir_word), value);
+                taken = IR_TAKE(value, ir_own_A);
+            }
+            // _RETURN_VALUE_EMPTY
+            {
+                retval = taken;
+                assert(frame->owner != FRAME_OWNED_BY_INTERPRETER);
+                PyValue temp = retval;
+                frame->phase_state = 0;
+                DTRACE_FUNCTION_RETURN();
+                _Py_LeaveRecursiveCallPy(tstate);
+                _PyInterpreterFrame *dying = frame;
+                int generator_return = dying->owner == FRAME_OWNED_BY_GENERATOR;
+                frame = tstate->current_frame = dying->previous;
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                temp = _PyEval_FrameClearAndPopWithResult(tstate, dying, temp);
+                slots = _PyFrame_Slots(frame);
+                frame->phase_state = 0;
+                assert(_PyValue_IsHome(temp));
+                if (generator_return) {
+                    _PyIRStepResult ir_step_result = _PyEval_CompleteGeneratorReturn(tstate, frame, temp);
+                    frame = tstate->current_frame;
+                    slots = _PyFrame_Slots(frame);
+                    if (ir_step_result.status == _PY_IR_STEP_ACC_RESULT) {
+                        IR_COMPLETE_CANONICAL(ir_step_result.result, RESULT_EFFECT, 0);
+                    }
+                    next_instr = ir_step_result.next;
+                    if (ir_step_result.status < 0) { PROCESS_ERROR_AT(RAISE, 0, next_instr - 1); }
+                }
+                else {
+                    next_instr = frame->return_pc;
+                    IR_COMPLETE_CANONICAL(temp, RESULT_EFFECT, 0);
+                }
+                LLTRACE_RESUME_FRAME();
+                IR_DISPATCH_MATERIALIZED();
+            }
+        }
+
+TARGET(RETURN_VALUE_EMPTY_ACC_IN0_INSTRUMENTED_INSTRUCTION) {
+            PyValue ir_accumulator = _PyIR_PayloadToValue(ir_word);
+            ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+            int opcode;
+            _PyValueTemps *const value_temps = NULL;
+            assert(PyValue_IsNull(IR_SLOT(IR_A(ir_word))));
+            IR_SLOT(IR_A(ir_word)) = ir_accumulator;
+            frame->phase_state = 0;
+            opcode = RETURN_VALUE_EMPTY_ACC_IN0_INSTRUMENTED_INSTRUCTION_HOME;
+            DISPATCH_GOTO();
+        }
+
+        TARGET(RETURN_VALUE_EMPTY_ACC_IN0_INSTRUMENTED_INSTRUCTION_HOME) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_INSTRUCTION;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_INSTRUCTION);
+            opcode = INSTRUMENTED_INSTRUCTION;
+            PyValue ir_own_A = PyValue_NULL;
+            (void)ir_own_A;
+            frame->phase_state = 0;
+            frame->phase_state = 0;
+            int next_opcode = _Py_call_instrumentation_instruction(
+                tstate, frame, this_instr);
+            if (next_opcode < 0) {
+                frame->phase_state = 0;
+                PROCESS_ERROR_AT(RAISE, 0, this_instr);
+            }
+            next_instr = this_instr;
+            if (_PyFb_HasEntry(next_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, next_opcode));
+            }
+            assert(next_opcode > 0 && next_opcode < 256);
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, next_opcode);
+            DISPATCH_GOTO();
+        }
+
+TARGET(RETURN_VALUE_EMPTY_ACC_IN0_INSTRUMENTED_LINE) {
+            PyValue ir_accumulator = _PyIR_PayloadToValue(ir_word);
+            ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+            int opcode;
+            _PyValueTemps *const value_temps = NULL;
+            assert(PyValue_IsNull(IR_SLOT(IR_A(ir_word))));
+            IR_SLOT(IR_A(ir_word)) = ir_accumulator;
+            frame->phase_state = 0;
+            opcode = RETURN_VALUE_EMPTY_ACC_IN0_INSTRUMENTED_LINE_HOME;
+            DISPATCH_GOTO();
+        }
+
+        TARGET(RETURN_VALUE_EMPTY_ACC_IN0_INSTRUMENTED_LINE_HOME) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_LINE;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const prev_instr = frame->instr_ptr;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_LINE);
+            opcode = INSTRUMENTED_LINE;
+            PyValue ir_own_A = PyValue_NULL;
+            (void)ir_own_A;
+            int original_opcode = 0;
+            if (tstate->tracing) {
+                PyCodeObject *code = _PyFrame_GetCode(frame);
+                int index = _PyFrame_InstrOffset(frame, this_instr);
+                original_opcode = _PyCode_GetOriginalOpcode(code->_co_monitoring->lines, index);
+                next_instr = this_instr;
+            } else {
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                original_opcode = _Py_call_instrumentation_line(
+                    tstate, frame, this_instr, prev_instr);
+                // Explicit stack reload
+                slots = _PyFrame_Slots(frame);
+                if (original_opcode < 0) {
+                    next_instr = frame->instr_ptr+1;
+                    PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                }
+                next_instr = frame->instr_ptr;
+                if (next_instr != this_instr) {
+                    IR_DISPATCH_MATERIALIZED();
+                }
+            }
+            if (_PyFb_HasEntry(original_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, original_opcode));
+            }
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, original_opcode);
+            PRE_DISPATCH_GOTO();
+            DISPATCH_GOTO();
         }
 
         TARGET(SEND) {
@@ -23060,23 +28528,57 @@
                             ir_resume_input = IR_SLOT(IR_B(ir_word) + 2);
                             IR_SLOT(IR_B(ir_word) + 2) = PyValue_NULL;
                         }
-                        frame->return_slot = (uint16_t)(_PY_IR_SEND == _PY_IR_SEND ? IR_B(ir_word) + 2 : IR_A(ir_word));
+                        frame->return_slot = (_PY_IR_SEND == _PY_IR_SEND ? _PyIR_ContinuationVacant(IR_B(ir_word) + 2) : _PyFrame_PrimaryContinuation(frame, this_instr));
                         frame->return_pc = next_instr;
                         ir_resumed_frame->previous = frame;
                         gen->gi_exc_state.previous_item = tstate->exc_info;
                         tstate->exc_info = &gen->gi_exc_state;
                         frame = tstate->current_frame = ir_resumed_frame;
                         slots = _PyFrame_Slots(frame);
-                        if (_Py_EnterRecursivePy(tstate)) {
-                            PyValue_XCLOSE(ir_resume_input);
-                            PROCESS_ERROR_AT(EXIT_NOTRACE, 0, frame->instr_ptr);
+                        ir_word = _PyIR_PayloadFromValue(ir_resume_input);
+                        if (tstate->py_recursion_remaining <= 0) {
+                            Py_MUSTTAIL return _TAIL_CALL_GEN_ENTRY_EFFECT(TAIL_CALL_ARGS);
                         }
-                        _PyFrame_SetReturnValue(frame, ir_resume_input);
-                        LOAD_IP(0);
-                        IR_SKIP_RESUME();
-                        DTRACE_FUNCTION_ENTRY();
-                        LLTRACE_RESUME_FRAME();
-                        DISPATCH();
+                        tstate->py_recursion_remaining--;
+                        next_instr = frame->instr_ptr;
+                        if (IR_ACC_ENTRY_FAST_OK() && !frame->pending_redirect &&
+                            _PyIR_ContinuationKind(frame->return_slot) == _PyIR_CONT_ACC &&
+                        IR_HANDLER(*next_instr) == RESUME_ACC_CARRY && IR_RESUME_CAN_SKIP()) {
+                            assert(PyValue_IsNull(frame->base[_PyIR_ContinuationIndex(frame->return_slot)]));
+                            frame->instr_ptr = next_instr++;
+                            IR_DISPATCH_ACC(ir_resume_input);
+                        }
+                        unsigned int ir_entry_kind = _PyIR_ContinuationKind(frame->return_slot);
+                        unsigned int ir_entry_index = _PyIR_ContinuationIndex(frame->return_slot);
+                        if (IR_ACC_ENTRY_FAST_OK() && !frame->pending_redirect &&
+                            !(ir_entry_kind == _PyIR_CONT_LOCAL_REPLACE &&
+                            IR_COMPLETION_MAY_REENTER(frame->base[ir_entry_index])) &&
+                        !(ir_entry_kind == _PyIR_CONT_DISCARD && IR_COMPLETION_MAY_REENTER(ir_resume_input))) {
+                            frame->phase_state = 0;
+                            if (ir_entry_kind == _PyIR_CONT_DISCARD) {
+                                bool ir_closed = _PyValue_TryXCloseNoReentry(ir_resume_input);
+                                assert(ir_closed);
+                                (void)ir_closed;
+                            }
+                            else {
+                                PyValue ir_old = PyValue_NULL;
+                                if (ir_entry_kind == _PyIR_CONT_LOCAL_REPLACE) {
+                                    ir_old = frame->base[ir_entry_index];
+                                }
+                                else {
+                                    assert(ir_entry_kind == _PyIR_CONT_VACANT_HOME || ir_entry_kind == _PyIR_CONT_ACC);
+                                    assert(PyValue_IsNull(frame->base[ir_entry_index]));
+                                }
+                                frame->base[ir_entry_index] = ir_resume_input;
+                                bool ir_closed = _PyValue_TryXCloseNoReentry(ir_old);
+                                assert(ir_closed);
+                                (void)ir_closed;
+                            }
+                            IR_SKIP_RESUME();
+                            if (ir_entry_kind == _PyIR_CONT_ACC) { IR_DISPATCH_MATERIALIZED(); }
+                            DISPATCH();
+                        }
+                        Py_MUSTTAIL return _TAIL_CALL_GEN_ENTRY_COMMITTED_EFFECT(TAIL_CALL_ARGS);
                     }
                 }
                 if (!PyValue_IsNull(null_or_index) && PyValue_IsNone(v)) {
@@ -23096,9 +28598,14 @@
                         frame->phase_state = 0;
                         {
                             _PyIRStepResult ir_step_result = _PyEval_CompleteSend(tstate, frame, this_instr, IR_B(ir_word), IR_A(ir_word), next_instr + oparg, completed);
+                            frame = tstate->current_frame;
+                            slots = _PyFrame_Slots(frame);
+                            if (ir_step_result.status == _PY_IR_STEP_ACC_RESULT) {
+                                IR_COMPLETE_CANONICAL(ir_step_result.result, RESULT_EFFECT, 0);
+                            }
                             next_instr = ir_step_result.next;
                             if (ir_step_result.status < 0) { PROCESS_ERROR_AT(RAISE, 0, next_instr - 1); }
-                            DISPATCH();
+                            IR_DISPATCH_MATERIALIZED();
                         }
                     }
                     retval = item;
@@ -23116,9 +28623,14 @@
                         frame->phase_state = 0;
                         {
                             _PyIRStepResult ir_step_result = _PyEval_CompleteSend(tstate, frame, this_instr, IR_B(ir_word), IR_A(ir_word), next_instr + oparg, completed);
+                            frame = tstate->current_frame;
+                            slots = _PyFrame_Slots(frame);
+                            if (ir_step_result.status == _PY_IR_STEP_ACC_RESULT) {
+                                IR_COMPLETE_CANONICAL(ir_step_result.result, RESULT_EFFECT, 0);
+                            }
                             next_instr = ir_step_result.next;
                             if (ir_step_result.status < 0) { PROCESS_ERROR_AT(RAISE, 0, next_instr - 1); }
-                            DISPATCH();
+                            IR_DISPATCH_MATERIALIZED();
                         }
                     }
                     frame->phase_state = 0;
@@ -23131,6 +28643,2024 @@
             IR_PUBLISH_TEMP(window[1], null_or_index);
             IR_PUBLISH_TEMP(window[2], retval);
             DISPATCH();
+        }
+
+        TARGET(SEND_ACC_E2) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = SEND;
+            (void)(opcode);
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(SEND);
+            PyObject *value_boxes[14];
+            _PyValueTemps value_owners;
+            value_owners = (_PyValueTemps){value_boxes, 0, 14};
+            _PyValueTemps *value_temps = &value_owners;
+            _PyFb_SEND *fb = (_PyFb_SEND *)IR_FB(IR_C(ir_word));
+            int oparg = IR_DS(ir_word);
+            (void)oparg;
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            PyValue receiver;
+            PyValue null_or_index;
+            PyValue v;
+            PyValue retval;
+            PyObject *ir_obj_receiver = NULL;
+            // _SPECIALIZE_SEND
+            {
+                receiver = window[0];
+                #if ENABLE_SPECIALIZATION
+                _PyFbHeader *feedback = ((_PyFbHeader *)fb);
+                if (ADAPTIVE_COUNTER_TRIGGERS(feedback)) {
+                    next_instr = this_instr;
+                    frame->phase_state = 0;
+                    frame->phase_state = 0;
+                    _Py_Specialize_Send(receiver, next_instr);
+                    DISPATCH_SAME_OPARG();
+                }
+                OPCODE_DEFERRED_INC(SEND);
+                ADVANCE_ADAPTIVE_COUNTER(feedback);
+                #endif  /* ENABLE_SPECIALIZATION */
+            }
+            // _SEND
+            {
+                v = window[2];
+                null_or_index = window[1];
+                if (Py_UNLIKELY(PyValue_IsInlineAt(&window[0]))) {
+                    frame->phase_state = 0;
+                    ir_obj_receiver = _PyValueTemps_Box(value_temps, receiver);
+                    if (ir_obj_receiver == NULL) {
+                        PROCESS_ERROR_AT(RAISE, 0, this_instr);
+                    }
+                    BOX_STAT_INC(SEND);
+                }
+                else {
+                    ir_obj_receiver = PyValue_AsKnownObjectBorrow(receiver);
+                }
+                PyObject *receiver_o = ir_obj_receiver;
+                assert(frame->owner != FRAME_OWNED_BY_INTERPRETER);
+                if (!IS_PEP523_HOOKED(tstate) &&
+                    (Py_TYPE(receiver_o) == &PyGen_Type || Py_TYPE(receiver_o) == &PyCoro_Type) &&
+                    !(FT_ATOMIC_LOAD_INT8_RELAXED(((PyGenObject *)receiver_o)->gi_frame_state) == FRAME_CREATED && !PyValue_IsNone(v)) &&
+                    gen_try_set_executing((PyGenObject *)receiver_o))
+                {
+                    PyGenObject *gen = (PyGenObject *)receiver_o;
+                    frame->phase_state = 0;
+                    {
+                        _PyInterpreterFrame *ir_resumed_frame = &gen->gi_iframe;
+                        PyValue ir_resume_input = PyValue_None;
+                        if (_PY_IR_SEND == _PY_IR_SEND) {
+                            ir_resume_input = IR_SLOT(IR_B(ir_word) + 2);
+                            IR_SLOT(IR_B(ir_word) + 2) = PyValue_NULL;
+                        }
+                        frame->return_slot = (_PY_IR_SEND == _PY_IR_SEND ? _PyIR_ContinuationAccumulator(IR_B(ir_word) + 2) : _PyFrame_PrimaryContinuation(frame, this_instr));
+                        frame->return_pc = next_instr;
+                        ir_resumed_frame->previous = frame;
+                        gen->gi_exc_state.previous_item = tstate->exc_info;
+                        tstate->exc_info = &gen->gi_exc_state;
+                        frame = tstate->current_frame = ir_resumed_frame;
+                        slots = _PyFrame_Slots(frame);
+                        ir_word = _PyIR_PayloadFromValue(ir_resume_input);
+                        if (tstate->py_recursion_remaining <= 0) {
+                            Py_MUSTTAIL return _TAIL_CALL_GEN_ENTRY_EFFECT(TAIL_CALL_ARGS);
+                        }
+                        tstate->py_recursion_remaining--;
+                        next_instr = frame->instr_ptr;
+                        if (IR_ACC_ENTRY_FAST_OK() && !frame->pending_redirect &&
+                            _PyIR_ContinuationKind(frame->return_slot) == _PyIR_CONT_ACC &&
+                        IR_HANDLER(*next_instr) == RESUME_ACC_CARRY && IR_RESUME_CAN_SKIP()) {
+                            assert(PyValue_IsNull(frame->base[_PyIR_ContinuationIndex(frame->return_slot)]));
+                            frame->instr_ptr = next_instr++;
+                            IR_DISPATCH_ACC(ir_resume_input);
+                        }
+                        unsigned int ir_entry_kind = _PyIR_ContinuationKind(frame->return_slot);
+                        unsigned int ir_entry_index = _PyIR_ContinuationIndex(frame->return_slot);
+                        if (IR_ACC_ENTRY_FAST_OK() && !frame->pending_redirect &&
+                            !(ir_entry_kind == _PyIR_CONT_LOCAL_REPLACE &&
+                            IR_COMPLETION_MAY_REENTER(frame->base[ir_entry_index])) &&
+                        !(ir_entry_kind == _PyIR_CONT_DISCARD && IR_COMPLETION_MAY_REENTER(ir_resume_input))) {
+                            frame->phase_state = 0;
+                            if (ir_entry_kind == _PyIR_CONT_DISCARD) {
+                                bool ir_closed = _PyValue_TryXCloseNoReentry(ir_resume_input);
+                                assert(ir_closed);
+                                (void)ir_closed;
+                            }
+                            else {
+                                PyValue ir_old = PyValue_NULL;
+                                if (ir_entry_kind == _PyIR_CONT_LOCAL_REPLACE) {
+                                    ir_old = frame->base[ir_entry_index];
+                                }
+                                else {
+                                    assert(ir_entry_kind == _PyIR_CONT_VACANT_HOME || ir_entry_kind == _PyIR_CONT_ACC);
+                                    assert(PyValue_IsNull(frame->base[ir_entry_index]));
+                                }
+                                frame->base[ir_entry_index] = ir_resume_input;
+                                bool ir_closed = _PyValue_TryXCloseNoReentry(ir_old);
+                                assert(ir_closed);
+                                (void)ir_closed;
+                            }
+                            IR_SKIP_RESUME();
+                            if (ir_entry_kind == _PyIR_CONT_ACC) { IR_DISPATCH_MATERIALIZED(); }
+                            DISPATCH();
+                        }
+                        Py_MUSTTAIL return _TAIL_CALL_GEN_ENTRY_COMMITTED_EFFECT(TAIL_CALL_ARGS);
+                    }
+                }
+                if (!PyValue_IsNull(null_or_index) && PyValue_IsNone(v)) {
+                    frame->phase_state = 0;
+                    frame->phase_state = 0;
+                    _PyStatusValue next = _PyForIter_VirtualIteratorNext(tstate, frame, receiver, &window[1]);
+                    null_or_index = window[1];
+                    PyValue item = next.value;
+                    int found = next.status;
+                    if (found <= 0) {
+                        if (found < 0) {frame->phase_state = 0;
+                            frame->phase_state = 0;
+                            IR_PUBLISH_TEMP(window[1], null_or_index);
+                            PROCESS_ERROR_AT(RAISE, 0, this_instr);
+                        }
+                        PyValue completed = PyValue_IsNull(item) ? PyValue_None : item;
+                        frame->phase_state = 0;
+                        {
+                            _PyIRStepResult ir_step_result = _PyEval_CompleteSend(tstate, frame, this_instr, IR_B(ir_word), IR_A(ir_word), next_instr + oparg, completed);
+                            frame = tstate->current_frame;
+                            slots = _PyFrame_Slots(frame);
+                            if (ir_step_result.status == _PY_IR_STEP_ACC_RESULT) {
+                                IR_COMPLETE_CANONICAL(ir_step_result.result, RESULT_EFFECT, 0);
+                            }
+                            next_instr = ir_step_result.next;
+                            if (ir_step_result.status < 0) { PROCESS_ERROR_AT(RAISE, 0, next_instr - 1); }
+                            IR_DISPATCH_MATERIALIZED();
+                        }
+                    }
+                    retval = item;
+                }
+                else {
+                    frame->phase_state = 0;
+                    frame->phase_state = 0;
+                    _PyStatusValue sent = _PyValue_Send(receiver_o, v);
+                    if (sent.status == PYGEN_ERROR) {frame->phase_state = 0;
+                        frame->phase_state = 0;
+                        PROCESS_ERROR_AT(RAISE, 0, this_instr);
+                    }
+                    if (sent.status == PYGEN_RETURN) {
+                        PyValue completed = sent.value;
+                        frame->phase_state = 0;
+                        {
+                            _PyIRStepResult ir_step_result = _PyEval_CompleteSend(tstate, frame, this_instr, IR_B(ir_word), IR_A(ir_word), next_instr + oparg, completed);
+                            frame = tstate->current_frame;
+                            slots = _PyFrame_Slots(frame);
+                            if (ir_step_result.status == _PY_IR_STEP_ACC_RESULT) {
+                                IR_COMPLETE_CANONICAL(ir_step_result.result, RESULT_EFFECT, 0);
+                            }
+                            next_instr = ir_step_result.next;
+                            if (ir_step_result.status < 0) { PROCESS_ERROR_AT(RAISE, 0, next_instr - 1); }
+                            IR_DISPATCH_MATERIALIZED();
+                        }
+                    }
+                    frame->phase_state = 0;
+                    frame->phase_state = 0;
+                    window[2] = PyValue_NULL;
+                    PyValue_CLOSE(v);
+                    retval = sent.value;
+                }
+            }
+            IR_PUBLISH_TEMP(window[1], null_or_index);
+            retval = _PyValue_Publish(&retval);
+            ir_accumulator = retval;
+            _PyValue_CheckHome(ir_accumulator);
+            IR_DISPATCH_ACC(ir_accumulator);
+        }
+
+        TARGET(SEND_ACC_E2_INSTRUMENTED_INSTRUCTION) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_INSTRUCTION;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_INSTRUCTION);
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            opcode = INSTRUMENTED_INSTRUCTION;
+            frame->phase_state = 0;
+            frame->phase_state = 0;
+            int next_opcode = _Py_call_instrumentation_instruction(
+                tstate, frame, this_instr);
+            if (next_opcode < 0) {
+                frame->phase_state = 0;
+                PROCESS_ERROR_AT(RAISE, 0, this_instr);
+            }
+            next_instr = this_instr;
+            if (_PyFb_HasEntry(next_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, next_opcode));
+            }
+            assert(next_opcode > 0 && next_opcode < 256);
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, next_opcode);
+            DISPATCH_GOTO();
+        }
+
+        TARGET(SEND_ACC_E2_INSTRUMENTED_LINE) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_LINE;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const prev_instr = frame->instr_ptr;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_LINE);
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            opcode = INSTRUMENTED_LINE;
+            int original_opcode = 0;
+            if (tstate->tracing) {
+                PyCodeObject *code = _PyFrame_GetCode(frame);
+                int index = _PyFrame_InstrOffset(frame, this_instr);
+                original_opcode = _PyCode_GetOriginalOpcode(code->_co_monitoring->lines, index);
+                next_instr = this_instr;
+            } else {
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                original_opcode = _Py_call_instrumentation_line(
+                    tstate, frame, this_instr, prev_instr);
+                // Explicit stack reload
+                slots = _PyFrame_Slots(frame);
+                if (original_opcode < 0) {
+                    next_instr = frame->instr_ptr+1;
+                    PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                }
+                next_instr = frame->instr_ptr;
+                if (next_instr != this_instr) {
+                    IR_DISPATCH_MATERIALIZED();
+                }
+            }
+            if (_PyFb_HasEntry(original_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, original_opcode));
+            }
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, original_opcode);
+            PRE_DISPATCH_GOTO();
+            DISPATCH_GOTO();
+        }
+
+        TARGET(SEND_ACC_E4) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = SEND;
+            (void)(opcode);
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(SEND);
+            PyObject *value_boxes[14];
+            _PyValueTemps value_owners;
+            value_owners = (_PyValueTemps){value_boxes, 0, 14};
+            _PyValueTemps *value_temps = &value_owners;
+            _PyFb_SEND *fb = (_PyFb_SEND *)IR_FB(IR_C(ir_word));
+            int oparg = IR_DS(ir_word);
+            (void)oparg;
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            PyValue receiver;
+            PyValue null_or_index;
+            PyValue v;
+            PyValue retval;
+            PyObject *ir_obj_receiver = NULL;
+            // _SPECIALIZE_SEND
+            {
+                receiver = window[0];
+                #if ENABLE_SPECIALIZATION
+                _PyFbHeader *feedback = ((_PyFbHeader *)fb);
+                if (ADAPTIVE_COUNTER_TRIGGERS(feedback)) {
+                    next_instr = this_instr;
+                    frame->phase_state = 0;
+                    frame->phase_state = 0;
+                    _Py_Specialize_Send(receiver, next_instr);
+                    DISPATCH_SAME_OPARG();
+                }
+                OPCODE_DEFERRED_INC(SEND);
+                ADVANCE_ADAPTIVE_COUNTER(feedback);
+                #endif  /* ENABLE_SPECIALIZATION */
+            }
+            // _SEND
+            {
+                v = window[2];
+                null_or_index = window[1];
+                if (Py_UNLIKELY(PyValue_IsInlineAt(&window[0]))) {
+                    frame->phase_state = 0;
+                    ir_obj_receiver = _PyValueTemps_Box(value_temps, receiver);
+                    if (ir_obj_receiver == NULL) {
+                        PROCESS_ERROR_AT(RAISE, 0, this_instr);
+                    }
+                    BOX_STAT_INC(SEND);
+                }
+                else {
+                    ir_obj_receiver = PyValue_AsKnownObjectBorrow(receiver);
+                }
+                PyObject *receiver_o = ir_obj_receiver;
+                assert(frame->owner != FRAME_OWNED_BY_INTERPRETER);
+                if (!IS_PEP523_HOOKED(tstate) &&
+                    (Py_TYPE(receiver_o) == &PyGen_Type || Py_TYPE(receiver_o) == &PyCoro_Type) &&
+                    !(FT_ATOMIC_LOAD_INT8_RELAXED(((PyGenObject *)receiver_o)->gi_frame_state) == FRAME_CREATED && !PyValue_IsNone(v)) &&
+                    gen_try_set_executing((PyGenObject *)receiver_o))
+                {
+                    PyGenObject *gen = (PyGenObject *)receiver_o;
+                    frame->phase_state = 0;
+                    {
+                        _PyInterpreterFrame *ir_resumed_frame = &gen->gi_iframe;
+                        PyValue ir_resume_input = PyValue_None;
+                        if (_PY_IR_SEND == _PY_IR_SEND) {
+                            ir_resume_input = IR_SLOT(IR_B(ir_word) + 2);
+                            IR_SLOT(IR_B(ir_word) + 2) = PyValue_NULL;
+                        }
+                        frame->return_slot = (_PY_IR_SEND == _PY_IR_SEND ? _PyIR_ContinuationVacant(IR_B(ir_word) + 2) : _PyFrame_PrimaryContinuation(frame, this_instr));
+                        frame->return_pc = next_instr;
+                        ir_resumed_frame->previous = frame;
+                        gen->gi_exc_state.previous_item = tstate->exc_info;
+                        tstate->exc_info = &gen->gi_exc_state;
+                        frame = tstate->current_frame = ir_resumed_frame;
+                        slots = _PyFrame_Slots(frame);
+                        ir_word = _PyIR_PayloadFromValue(ir_resume_input);
+                        if (tstate->py_recursion_remaining <= 0) {
+                            Py_MUSTTAIL return _TAIL_CALL_GEN_ENTRY_EFFECT(TAIL_CALL_ARGS);
+                        }
+                        tstate->py_recursion_remaining--;
+                        next_instr = frame->instr_ptr;
+                        if (IR_ACC_ENTRY_FAST_OK() && !frame->pending_redirect &&
+                            _PyIR_ContinuationKind(frame->return_slot) == _PyIR_CONT_ACC &&
+                        IR_HANDLER(*next_instr) == RESUME_ACC_CARRY && IR_RESUME_CAN_SKIP()) {
+                            assert(PyValue_IsNull(frame->base[_PyIR_ContinuationIndex(frame->return_slot)]));
+                            frame->instr_ptr = next_instr++;
+                            IR_DISPATCH_ACC(ir_resume_input);
+                        }
+                        unsigned int ir_entry_kind = _PyIR_ContinuationKind(frame->return_slot);
+                        unsigned int ir_entry_index = _PyIR_ContinuationIndex(frame->return_slot);
+                        if (IR_ACC_ENTRY_FAST_OK() && !frame->pending_redirect &&
+                            !(ir_entry_kind == _PyIR_CONT_LOCAL_REPLACE &&
+                            IR_COMPLETION_MAY_REENTER(frame->base[ir_entry_index])) &&
+                        !(ir_entry_kind == _PyIR_CONT_DISCARD && IR_COMPLETION_MAY_REENTER(ir_resume_input))) {
+                            frame->phase_state = 0;
+                            if (ir_entry_kind == _PyIR_CONT_DISCARD) {
+                                bool ir_closed = _PyValue_TryXCloseNoReentry(ir_resume_input);
+                                assert(ir_closed);
+                                (void)ir_closed;
+                            }
+                            else {
+                                PyValue ir_old = PyValue_NULL;
+                                if (ir_entry_kind == _PyIR_CONT_LOCAL_REPLACE) {
+                                    ir_old = frame->base[ir_entry_index];
+                                }
+                                else {
+                                    assert(ir_entry_kind == _PyIR_CONT_VACANT_HOME || ir_entry_kind == _PyIR_CONT_ACC);
+                                    assert(PyValue_IsNull(frame->base[ir_entry_index]));
+                                }
+                                frame->base[ir_entry_index] = ir_resume_input;
+                                bool ir_closed = _PyValue_TryXCloseNoReentry(ir_old);
+                                assert(ir_closed);
+                                (void)ir_closed;
+                            }
+                            IR_SKIP_RESUME();
+                            if (ir_entry_kind == _PyIR_CONT_ACC) { IR_DISPATCH_MATERIALIZED(); }
+                            DISPATCH();
+                        }
+                        Py_MUSTTAIL return _TAIL_CALL_GEN_ENTRY_COMMITTED_EFFECT(TAIL_CALL_ARGS);
+                    }
+                }
+                if (!PyValue_IsNull(null_or_index) && PyValue_IsNone(v)) {
+                    frame->phase_state = 0;
+                    frame->phase_state = 0;
+                    _PyStatusValue next = _PyForIter_VirtualIteratorNext(tstate, frame, receiver, &window[1]);
+                    null_or_index = window[1];
+                    PyValue item = next.value;
+                    int found = next.status;
+                    if (found <= 0) {
+                        if (found < 0) {frame->phase_state = 0;
+                            frame->phase_state = 0;
+                            IR_PUBLISH_TEMP(window[1], null_or_index);
+                            PROCESS_ERROR_AT(RAISE, 0, this_instr);
+                        }
+                        PyValue completed = PyValue_IsNull(item) ? PyValue_None : item;
+                        frame->phase_state = 0;
+                        {
+                            _PyIRStepResult ir_step_result = _PyEval_CompleteSend(tstate, frame, this_instr, IR_B(ir_word), IR_A(ir_word), next_instr + oparg, completed);
+                            frame = tstate->current_frame;
+                            slots = _PyFrame_Slots(frame);
+                            if (ir_step_result.status == _PY_IR_STEP_ACC_RESULT) {
+                                IR_COMPLETE_CANONICAL(ir_step_result.result, RESULT_EFFECT, 0);
+                            }
+                            next_instr = ir_step_result.next;
+                            if (ir_step_result.status < 0) { PROCESS_ERROR_AT(RAISE, 0, next_instr - 1); }
+                            IR_DISPATCH_MATERIALIZED();
+                        }
+                    }
+                    retval = item;
+                }
+                else {
+                    frame->phase_state = 0;
+                    frame->phase_state = 0;
+                    _PyStatusValue sent = _PyValue_Send(receiver_o, v);
+                    if (sent.status == PYGEN_ERROR) {frame->phase_state = 0;
+                        frame->phase_state = 0;
+                        PROCESS_ERROR_AT(RAISE, 0, this_instr);
+                    }
+                    if (sent.status == PYGEN_RETURN) {
+                        PyValue completed = sent.value;
+                        frame->phase_state = 0;
+                        {
+                            _PyIRStepResult ir_step_result = _PyEval_CompleteSend(tstate, frame, this_instr, IR_B(ir_word), IR_A(ir_word), next_instr + oparg, completed);
+                            frame = tstate->current_frame;
+                            slots = _PyFrame_Slots(frame);
+                            if (ir_step_result.status == _PY_IR_STEP_ACC_RESULT) {
+                                IR_COMPLETE_CANONICAL(ir_step_result.result, RESULT_EFFECT, 0);
+                            }
+                            next_instr = ir_step_result.next;
+                            if (ir_step_result.status < 0) { PROCESS_ERROR_AT(RAISE, 0, next_instr - 1); }
+                            IR_DISPATCH_MATERIALIZED();
+                        }
+                    }
+                    frame->phase_state = 0;
+                    frame->phase_state = 0;
+                    window[2] = PyValue_NULL;
+                    PyValue_CLOSE(v);
+                    retval = sent.value;
+                }
+            }
+            IR_PUBLISH_TEMP(window[1], null_or_index);
+            IR_PUBLISH_TEMP(window[2], retval);
+            DISPATCH();
+        }
+
+        TARGET(SEND_ACC_E4_INSTRUMENTED_INSTRUCTION) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_INSTRUCTION;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_INSTRUCTION);
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            opcode = INSTRUMENTED_INSTRUCTION;
+            frame->phase_state = 0;
+            frame->phase_state = 0;
+            int next_opcode = _Py_call_instrumentation_instruction(
+                tstate, frame, this_instr);
+            if (next_opcode < 0) {
+                frame->phase_state = 0;
+                PROCESS_ERROR_AT(RAISE, 0, this_instr);
+            }
+            next_instr = this_instr;
+            if (_PyFb_HasEntry(next_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, next_opcode));
+            }
+            assert(next_opcode > 0 && next_opcode < 256);
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, next_opcode);
+            DISPATCH_GOTO();
+        }
+
+        TARGET(SEND_ACC_E4_INSTRUMENTED_LINE) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_LINE;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const prev_instr = frame->instr_ptr;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_LINE);
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            opcode = INSTRUMENTED_LINE;
+            int original_opcode = 0;
+            if (tstate->tracing) {
+                PyCodeObject *code = _PyFrame_GetCode(frame);
+                int index = _PyFrame_InstrOffset(frame, this_instr);
+                original_opcode = _PyCode_GetOriginalOpcode(code->_co_monitoring->lines, index);
+                next_instr = this_instr;
+            } else {
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                original_opcode = _Py_call_instrumentation_line(
+                    tstate, frame, this_instr, prev_instr);
+                // Explicit stack reload
+                slots = _PyFrame_Slots(frame);
+                if (original_opcode < 0) {
+                    next_instr = frame->instr_ptr+1;
+                    PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                }
+                next_instr = frame->instr_ptr;
+                if (next_instr != this_instr) {
+                    IR_DISPATCH_MATERIALIZED();
+                }
+            }
+            if (_PyFb_HasEntry(original_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, original_opcode));
+            }
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, original_opcode);
+            PRE_DISPATCH_GOTO();
+            DISPATCH_GOTO();
+        }
+
+        TARGET(SEND_ACC_E6) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = SEND;
+            (void)(opcode);
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(SEND);
+            PyObject *value_boxes[14];
+            _PyValueTemps value_owners;
+            value_owners = (_PyValueTemps){value_boxes, 0, 14};
+            _PyValueTemps *value_temps = &value_owners;
+            _PyFb_SEND *fb = (_PyFb_SEND *)IR_FB(IR_C(ir_word));
+            int oparg = IR_DS(ir_word);
+            (void)oparg;
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            PyValue receiver;
+            PyValue null_or_index;
+            PyValue v;
+            PyValue retval;
+            PyObject *ir_obj_receiver = NULL;
+            // _SPECIALIZE_SEND
+            {
+                receiver = window[0];
+                #if ENABLE_SPECIALIZATION
+                _PyFbHeader *feedback = ((_PyFbHeader *)fb);
+                if (ADAPTIVE_COUNTER_TRIGGERS(feedback)) {
+                    next_instr = this_instr;
+                    frame->phase_state = 0;
+                    frame->phase_state = 0;
+                    _Py_Specialize_Send(receiver, next_instr);
+                    DISPATCH_SAME_OPARG();
+                }
+                OPCODE_DEFERRED_INC(SEND);
+                ADVANCE_ADAPTIVE_COUNTER(feedback);
+                #endif  /* ENABLE_SPECIALIZATION */
+            }
+            // _SEND
+            {
+                v = window[2];
+                null_or_index = window[1];
+                if (Py_UNLIKELY(PyValue_IsInlineAt(&window[0]))) {
+                    frame->phase_state = 0;
+                    ir_obj_receiver = _PyValueTemps_Box(value_temps, receiver);
+                    if (ir_obj_receiver == NULL) {
+                        PROCESS_ERROR_AT(RAISE, 0, this_instr);
+                    }
+                    BOX_STAT_INC(SEND);
+                }
+                else {
+                    ir_obj_receiver = PyValue_AsKnownObjectBorrow(receiver);
+                }
+                PyObject *receiver_o = ir_obj_receiver;
+                assert(frame->owner != FRAME_OWNED_BY_INTERPRETER);
+                if (!IS_PEP523_HOOKED(tstate) &&
+                    (Py_TYPE(receiver_o) == &PyGen_Type || Py_TYPE(receiver_o) == &PyCoro_Type) &&
+                    !(FT_ATOMIC_LOAD_INT8_RELAXED(((PyGenObject *)receiver_o)->gi_frame_state) == FRAME_CREATED && !PyValue_IsNone(v)) &&
+                    gen_try_set_executing((PyGenObject *)receiver_o))
+                {
+                    PyGenObject *gen = (PyGenObject *)receiver_o;
+                    frame->phase_state = 0;
+                    {
+                        _PyInterpreterFrame *ir_resumed_frame = &gen->gi_iframe;
+                        PyValue ir_resume_input = PyValue_None;
+                        if (_PY_IR_SEND == _PY_IR_SEND) {
+                            ir_resume_input = IR_SLOT(IR_B(ir_word) + 2);
+                            IR_SLOT(IR_B(ir_word) + 2) = PyValue_NULL;
+                        }
+                        frame->return_slot = (_PY_IR_SEND == _PY_IR_SEND ? _PyIR_ContinuationAccumulator(IR_B(ir_word) + 2) : _PyFrame_PrimaryContinuation(frame, this_instr));
+                        frame->return_pc = next_instr;
+                        ir_resumed_frame->previous = frame;
+                        gen->gi_exc_state.previous_item = tstate->exc_info;
+                        tstate->exc_info = &gen->gi_exc_state;
+                        frame = tstate->current_frame = ir_resumed_frame;
+                        slots = _PyFrame_Slots(frame);
+                        ir_word = _PyIR_PayloadFromValue(ir_resume_input);
+                        if (tstate->py_recursion_remaining <= 0) {
+                            Py_MUSTTAIL return _TAIL_CALL_GEN_ENTRY_EFFECT(TAIL_CALL_ARGS);
+                        }
+                        tstate->py_recursion_remaining--;
+                        next_instr = frame->instr_ptr;
+                        if (IR_ACC_ENTRY_FAST_OK() && !frame->pending_redirect &&
+                            _PyIR_ContinuationKind(frame->return_slot) == _PyIR_CONT_ACC &&
+                        IR_HANDLER(*next_instr) == RESUME_ACC_CARRY && IR_RESUME_CAN_SKIP()) {
+                            assert(PyValue_IsNull(frame->base[_PyIR_ContinuationIndex(frame->return_slot)]));
+                            frame->instr_ptr = next_instr++;
+                            IR_DISPATCH_ACC(ir_resume_input);
+                        }
+                        unsigned int ir_entry_kind = _PyIR_ContinuationKind(frame->return_slot);
+                        unsigned int ir_entry_index = _PyIR_ContinuationIndex(frame->return_slot);
+                        if (IR_ACC_ENTRY_FAST_OK() && !frame->pending_redirect &&
+                            !(ir_entry_kind == _PyIR_CONT_LOCAL_REPLACE &&
+                            IR_COMPLETION_MAY_REENTER(frame->base[ir_entry_index])) &&
+                        !(ir_entry_kind == _PyIR_CONT_DISCARD && IR_COMPLETION_MAY_REENTER(ir_resume_input))) {
+                            frame->phase_state = 0;
+                            if (ir_entry_kind == _PyIR_CONT_DISCARD) {
+                                bool ir_closed = _PyValue_TryXCloseNoReentry(ir_resume_input);
+                                assert(ir_closed);
+                                (void)ir_closed;
+                            }
+                            else {
+                                PyValue ir_old = PyValue_NULL;
+                                if (ir_entry_kind == _PyIR_CONT_LOCAL_REPLACE) {
+                                    ir_old = frame->base[ir_entry_index];
+                                }
+                                else {
+                                    assert(ir_entry_kind == _PyIR_CONT_VACANT_HOME || ir_entry_kind == _PyIR_CONT_ACC);
+                                    assert(PyValue_IsNull(frame->base[ir_entry_index]));
+                                }
+                                frame->base[ir_entry_index] = ir_resume_input;
+                                bool ir_closed = _PyValue_TryXCloseNoReentry(ir_old);
+                                assert(ir_closed);
+                                (void)ir_closed;
+                            }
+                            IR_SKIP_RESUME();
+                            if (ir_entry_kind == _PyIR_CONT_ACC) { IR_DISPATCH_MATERIALIZED(); }
+                            DISPATCH();
+                        }
+                        Py_MUSTTAIL return _TAIL_CALL_GEN_ENTRY_COMMITTED_EFFECT(TAIL_CALL_ARGS);
+                    }
+                }
+                if (!PyValue_IsNull(null_or_index) && PyValue_IsNone(v)) {
+                    frame->phase_state = 0;
+                    frame->phase_state = 0;
+                    _PyStatusValue next = _PyForIter_VirtualIteratorNext(tstate, frame, receiver, &window[1]);
+                    null_or_index = window[1];
+                    PyValue item = next.value;
+                    int found = next.status;
+                    if (found <= 0) {
+                        if (found < 0) {frame->phase_state = 0;
+                            frame->phase_state = 0;
+                            IR_PUBLISH_TEMP(window[1], null_or_index);
+                            PROCESS_ERROR_AT(RAISE, 0, this_instr);
+                        }
+                        PyValue completed = PyValue_IsNull(item) ? PyValue_None : item;
+                        frame->phase_state = 0;
+                        {
+                            _PyIRStepResult ir_step_result = _PyEval_CompleteSend(tstate, frame, this_instr, IR_B(ir_word), IR_A(ir_word), next_instr + oparg, completed);
+                            frame = tstate->current_frame;
+                            slots = _PyFrame_Slots(frame);
+                            if (ir_step_result.status == _PY_IR_STEP_ACC_RESULT) {
+                                IR_COMPLETE_CANONICAL(ir_step_result.result, RESULT_EFFECT, 0);
+                            }
+                            next_instr = ir_step_result.next;
+                            if (ir_step_result.status < 0) { PROCESS_ERROR_AT(RAISE, 0, next_instr - 1); }
+                            IR_DISPATCH_MATERIALIZED();
+                        }
+                    }
+                    retval = item;
+                }
+                else {
+                    frame->phase_state = 0;
+                    frame->phase_state = 0;
+                    _PyStatusValue sent = _PyValue_Send(receiver_o, v);
+                    if (sent.status == PYGEN_ERROR) {frame->phase_state = 0;
+                        frame->phase_state = 0;
+                        PROCESS_ERROR_AT(RAISE, 0, this_instr);
+                    }
+                    if (sent.status == PYGEN_RETURN) {
+                        PyValue completed = sent.value;
+                        frame->phase_state = 0;
+                        {
+                            _PyIRStepResult ir_step_result = _PyEval_CompleteSend(tstate, frame, this_instr, IR_B(ir_word), IR_A(ir_word), next_instr + oparg, completed);
+                            frame = tstate->current_frame;
+                            slots = _PyFrame_Slots(frame);
+                            if (ir_step_result.status == _PY_IR_STEP_ACC_RESULT) {
+                                IR_COMPLETE_CANONICAL(ir_step_result.result, RESULT_EFFECT, 0);
+                            }
+                            next_instr = ir_step_result.next;
+                            if (ir_step_result.status < 0) { PROCESS_ERROR_AT(RAISE, 0, next_instr - 1); }
+                            IR_DISPATCH_MATERIALIZED();
+                        }
+                    }
+                    frame->phase_state = 0;
+                    frame->phase_state = 0;
+                    window[2] = PyValue_NULL;
+                    PyValue_CLOSE(v);
+                    retval = sent.value;
+                }
+            }
+            IR_PUBLISH_TEMP(window[1], null_or_index);
+            retval = _PyValue_Publish(&retval);
+            ir_accumulator = retval;
+            _PyValue_CheckHome(ir_accumulator);
+            IR_DISPATCH_ACC(ir_accumulator);
+        }
+
+        TARGET(SEND_ACC_E6_INSTRUMENTED_INSTRUCTION) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_INSTRUCTION;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_INSTRUCTION);
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            opcode = INSTRUMENTED_INSTRUCTION;
+            frame->phase_state = 0;
+            frame->phase_state = 0;
+            int next_opcode = _Py_call_instrumentation_instruction(
+                tstate, frame, this_instr);
+            if (next_opcode < 0) {
+                frame->phase_state = 0;
+                PROCESS_ERROR_AT(RAISE, 0, this_instr);
+            }
+            next_instr = this_instr;
+            if (_PyFb_HasEntry(next_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, next_opcode));
+            }
+            assert(next_opcode > 0 && next_opcode < 256);
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, next_opcode);
+            DISPATCH_GOTO();
+        }
+
+        TARGET(SEND_ACC_E6_INSTRUMENTED_LINE) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_LINE;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const prev_instr = frame->instr_ptr;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_LINE);
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            opcode = INSTRUMENTED_LINE;
+            int original_opcode = 0;
+            if (tstate->tracing) {
+                PyCodeObject *code = _PyFrame_GetCode(frame);
+                int index = _PyFrame_InstrOffset(frame, this_instr);
+                original_opcode = _PyCode_GetOriginalOpcode(code->_co_monitoring->lines, index);
+                next_instr = this_instr;
+            } else {
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                original_opcode = _Py_call_instrumentation_line(
+                    tstate, frame, this_instr, prev_instr);
+                // Explicit stack reload
+                slots = _PyFrame_Slots(frame);
+                if (original_opcode < 0) {
+                    next_instr = frame->instr_ptr+1;
+                    PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                }
+                next_instr = frame->instr_ptr;
+                if (next_instr != this_instr) {
+                    IR_DISPATCH_MATERIALIZED();
+                }
+            }
+            if (_PyFb_HasEntry(original_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, original_opcode));
+            }
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, original_opcode);
+            PRE_DISPATCH_GOTO();
+            DISPATCH_GOTO();
+        }
+
+TARGET(SEND_ACC_IN2_E0) {
+            PyValue ir_accumulator = _PyIR_PayloadToValue(ir_word);
+            ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+            int opcode;
+            _PyValueTemps *const value_temps = NULL;
+            assert(PyValue_IsNull(IR_SLOT(IR_B(ir_word) + 2)));
+            IR_SLOT(IR_B(ir_word) + 2) = ir_accumulator;
+            frame->phase_state = 0;
+            opcode = SEND_ACC_IN2_E0_HOME;
+            DISPATCH_GOTO();
+        }
+
+        TARGET(SEND_ACC_IN2_E0_HOME) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = SEND;
+            (void)(opcode);
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(SEND);
+            PyObject *value_boxes[14];
+            _PyValueTemps value_owners;
+            value_owners = (_PyValueTemps){value_boxes, 0, 14};
+            _PyValueTemps *value_temps = &value_owners;
+            _PyFb_SEND *fb = (_PyFb_SEND *)IR_FB(IR_C(ir_word));
+            int oparg = IR_DS(ir_word);
+            (void)oparg;
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            PyValue receiver;
+            PyValue null_or_index;
+            PyValue v;
+            PyValue retval;
+            PyObject *ir_obj_receiver = NULL;
+            // _SPECIALIZE_SEND
+            {
+                receiver = window[0];
+                #if ENABLE_SPECIALIZATION
+                _PyFbHeader *feedback = ((_PyFbHeader *)fb);
+                if (ADAPTIVE_COUNTER_TRIGGERS(feedback)) {
+                    next_instr = this_instr;
+                    frame->phase_state = 0;
+                    frame->phase_state = 0;
+                    _Py_Specialize_Send(receiver, next_instr);
+                    next_instr = this_instr;
+                    IR_DISPATCH_MATERIALIZED();
+                }
+                OPCODE_DEFERRED_INC(SEND);
+                ADVANCE_ADAPTIVE_COUNTER(feedback);
+                #endif  /* ENABLE_SPECIALIZATION */
+            }
+            // _SEND
+            {
+                v = window[2];
+                null_or_index = window[1];
+                if (Py_UNLIKELY(PyValue_IsInlineAt(&window[0]))) {
+                    frame->phase_state = 0;
+                    ir_obj_receiver = _PyValueTemps_Box(value_temps, receiver);
+                    if (ir_obj_receiver == NULL) {
+                        PROCESS_ERROR_AT(RAISE, 0, this_instr);
+                    }
+                    BOX_STAT_INC(SEND);
+                }
+                else {
+                    ir_obj_receiver = PyValue_AsKnownObjectBorrow(receiver);
+                }
+                PyObject *receiver_o = ir_obj_receiver;
+                assert(frame->owner != FRAME_OWNED_BY_INTERPRETER);
+                if (!IS_PEP523_HOOKED(tstate) &&
+                    (Py_TYPE(receiver_o) == &PyGen_Type || Py_TYPE(receiver_o) == &PyCoro_Type) &&
+                    !(FT_ATOMIC_LOAD_INT8_RELAXED(((PyGenObject *)receiver_o)->gi_frame_state) == FRAME_CREATED && !PyValue_IsNone(v)) &&
+                    gen_try_set_executing((PyGenObject *)receiver_o))
+                {
+                    PyGenObject *gen = (PyGenObject *)receiver_o;
+                    frame->phase_state = 0;
+                    {
+                        _PyInterpreterFrame *ir_resumed_frame = &gen->gi_iframe;
+                        PyValue ir_resume_input = PyValue_None;
+                        if (_PY_IR_SEND == _PY_IR_SEND) {
+                            ir_resume_input = IR_SLOT(IR_B(ir_word) + 2);
+                            IR_SLOT(IR_B(ir_word) + 2) = PyValue_NULL;
+                        }
+                        frame->return_slot = (_PY_IR_SEND == _PY_IR_SEND ? _PyIR_ContinuationVacant(IR_B(ir_word) + 2) : _PyFrame_PrimaryContinuation(frame, this_instr));
+                        frame->return_pc = next_instr;
+                        ir_resumed_frame->previous = frame;
+                        gen->gi_exc_state.previous_item = tstate->exc_info;
+                        tstate->exc_info = &gen->gi_exc_state;
+                        frame = tstate->current_frame = ir_resumed_frame;
+                        slots = _PyFrame_Slots(frame);
+                        ir_word = _PyIR_PayloadFromValue(ir_resume_input);
+                        if (tstate->py_recursion_remaining <= 0) {
+                            Py_MUSTTAIL return _TAIL_CALL_GEN_ENTRY_EFFECT(TAIL_CALL_ARGS);
+                        }
+                        tstate->py_recursion_remaining--;
+                        next_instr = frame->instr_ptr;
+                        if (IR_ACC_ENTRY_FAST_OK() && !frame->pending_redirect &&
+                            _PyIR_ContinuationKind(frame->return_slot) == _PyIR_CONT_ACC &&
+                        IR_HANDLER(*next_instr) == RESUME_ACC_CARRY && IR_RESUME_CAN_SKIP()) {
+                            assert(PyValue_IsNull(frame->base[_PyIR_ContinuationIndex(frame->return_slot)]));
+                            frame->instr_ptr = next_instr++;
+                            IR_DISPATCH_ACC(ir_resume_input);
+                        }
+                        unsigned int ir_entry_kind = _PyIR_ContinuationKind(frame->return_slot);
+                        unsigned int ir_entry_index = _PyIR_ContinuationIndex(frame->return_slot);
+                        if (IR_ACC_ENTRY_FAST_OK() && !frame->pending_redirect &&
+                            !(ir_entry_kind == _PyIR_CONT_LOCAL_REPLACE &&
+                            IR_COMPLETION_MAY_REENTER(frame->base[ir_entry_index])) &&
+                        !(ir_entry_kind == _PyIR_CONT_DISCARD && IR_COMPLETION_MAY_REENTER(ir_resume_input))) {
+                            frame->phase_state = 0;
+                            if (ir_entry_kind == _PyIR_CONT_DISCARD) {
+                                bool ir_closed = _PyValue_TryXCloseNoReentry(ir_resume_input);
+                                assert(ir_closed);
+                                (void)ir_closed;
+                            }
+                            else {
+                                PyValue ir_old = PyValue_NULL;
+                                if (ir_entry_kind == _PyIR_CONT_LOCAL_REPLACE) {
+                                    ir_old = frame->base[ir_entry_index];
+                                }
+                                else {
+                                    assert(ir_entry_kind == _PyIR_CONT_VACANT_HOME || ir_entry_kind == _PyIR_CONT_ACC);
+                                    assert(PyValue_IsNull(frame->base[ir_entry_index]));
+                                }
+                                frame->base[ir_entry_index] = ir_resume_input;
+                                bool ir_closed = _PyValue_TryXCloseNoReentry(ir_old);
+                                assert(ir_closed);
+                                (void)ir_closed;
+                            }
+                            IR_SKIP_RESUME();
+                            if (ir_entry_kind == _PyIR_CONT_ACC) { IR_DISPATCH_MATERIALIZED(); }
+                            DISPATCH();
+                        }
+                        Py_MUSTTAIL return _TAIL_CALL_GEN_ENTRY_COMMITTED_EFFECT(TAIL_CALL_ARGS);
+                    }
+                }
+                if (!PyValue_IsNull(null_or_index) && PyValue_IsNone(v)) {
+                    frame->phase_state = 0;
+                    frame->phase_state = 0;
+                    _PyStatusValue next = _PyForIter_VirtualIteratorNext(tstate, frame, receiver, &window[1]);
+                    null_or_index = window[1];
+                    PyValue item = next.value;
+                    int found = next.status;
+                    if (found <= 0) {
+                        if (found < 0) {frame->phase_state = 0;
+                            frame->phase_state = 0;
+                            IR_PUBLISH_TEMP(window[1], null_or_index);
+                            PROCESS_ERROR_AT(RAISE, 0, this_instr);
+                        }
+                        PyValue completed = PyValue_IsNull(item) ? PyValue_None : item;
+                        frame->phase_state = 0;
+                        {
+                            _PyIRStepResult ir_step_result = _PyEval_CompleteSend(tstate, frame, this_instr, IR_B(ir_word), IR_A(ir_word), next_instr + oparg, completed);
+                            frame = tstate->current_frame;
+                            slots = _PyFrame_Slots(frame);
+                            if (ir_step_result.status == _PY_IR_STEP_ACC_RESULT) {
+                                IR_COMPLETE_CANONICAL(ir_step_result.result, RESULT_EFFECT, 0);
+                            }
+                            next_instr = ir_step_result.next;
+                            if (ir_step_result.status < 0) { PROCESS_ERROR_AT(RAISE, 0, next_instr - 1); }
+                            IR_DISPATCH_MATERIALIZED();
+                        }
+                    }
+                    retval = item;
+                }
+                else {
+                    frame->phase_state = 0;
+                    frame->phase_state = 0;
+                    _PyStatusValue sent = _PyValue_Send(receiver_o, v);
+                    if (sent.status == PYGEN_ERROR) {frame->phase_state = 0;
+                        frame->phase_state = 0;
+                        PROCESS_ERROR_AT(RAISE, 0, this_instr);
+                    }
+                    if (sent.status == PYGEN_RETURN) {
+                        PyValue completed = sent.value;
+                        frame->phase_state = 0;
+                        {
+                            _PyIRStepResult ir_step_result = _PyEval_CompleteSend(tstate, frame, this_instr, IR_B(ir_word), IR_A(ir_word), next_instr + oparg, completed);
+                            frame = tstate->current_frame;
+                            slots = _PyFrame_Slots(frame);
+                            if (ir_step_result.status == _PY_IR_STEP_ACC_RESULT) {
+                                IR_COMPLETE_CANONICAL(ir_step_result.result, RESULT_EFFECT, 0);
+                            }
+                            next_instr = ir_step_result.next;
+                            if (ir_step_result.status < 0) { PROCESS_ERROR_AT(RAISE, 0, next_instr - 1); }
+                            IR_DISPATCH_MATERIALIZED();
+                        }
+                    }
+                    frame->phase_state = 0;
+                    frame->phase_state = 0;
+                    window[2] = PyValue_NULL;
+                    PyValue_CLOSE(v);
+                    retval = sent.value;
+                }
+            }
+            IR_PUBLISH_TEMP(window[1], null_or_index);
+            IR_PUBLISH_TEMP(window[2], retval);
+            IR_DISPATCH_MATERIALIZED();
+        }
+
+TARGET(SEND_ACC_IN2_E0_INSTRUMENTED_INSTRUCTION) {
+            PyValue ir_accumulator = _PyIR_PayloadToValue(ir_word);
+            ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+            int opcode;
+            _PyValueTemps *const value_temps = NULL;
+            assert(PyValue_IsNull(IR_SLOT(IR_B(ir_word) + 2)));
+            IR_SLOT(IR_B(ir_word) + 2) = ir_accumulator;
+            frame->phase_state = 0;
+            opcode = SEND_ACC_IN2_E0_INSTRUMENTED_INSTRUCTION_HOME;
+            DISPATCH_GOTO();
+        }
+
+        TARGET(SEND_ACC_IN2_E0_INSTRUMENTED_INSTRUCTION_HOME) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_INSTRUCTION;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_INSTRUCTION);
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            opcode = INSTRUMENTED_INSTRUCTION;
+            frame->phase_state = 0;
+            frame->phase_state = 0;
+            int next_opcode = _Py_call_instrumentation_instruction(
+                tstate, frame, this_instr);
+            if (next_opcode < 0) {
+                frame->phase_state = 0;
+                PROCESS_ERROR_AT(RAISE, 0, this_instr);
+            }
+            next_instr = this_instr;
+            if (_PyFb_HasEntry(next_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, next_opcode));
+            }
+            assert(next_opcode > 0 && next_opcode < 256);
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, next_opcode);
+            DISPATCH_GOTO();
+        }
+
+TARGET(SEND_ACC_IN2_E0_INSTRUMENTED_LINE) {
+            PyValue ir_accumulator = _PyIR_PayloadToValue(ir_word);
+            ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+            int opcode;
+            _PyValueTemps *const value_temps = NULL;
+            assert(PyValue_IsNull(IR_SLOT(IR_B(ir_word) + 2)));
+            IR_SLOT(IR_B(ir_word) + 2) = ir_accumulator;
+            frame->phase_state = 0;
+            opcode = SEND_ACC_IN2_E0_INSTRUMENTED_LINE_HOME;
+            DISPATCH_GOTO();
+        }
+
+        TARGET(SEND_ACC_IN2_E0_INSTRUMENTED_LINE_HOME) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_LINE;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const prev_instr = frame->instr_ptr;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_LINE);
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            opcode = INSTRUMENTED_LINE;
+            int original_opcode = 0;
+            if (tstate->tracing) {
+                PyCodeObject *code = _PyFrame_GetCode(frame);
+                int index = _PyFrame_InstrOffset(frame, this_instr);
+                original_opcode = _PyCode_GetOriginalOpcode(code->_co_monitoring->lines, index);
+                next_instr = this_instr;
+            } else {
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                original_opcode = _Py_call_instrumentation_line(
+                    tstate, frame, this_instr, prev_instr);
+                // Explicit stack reload
+                slots = _PyFrame_Slots(frame);
+                if (original_opcode < 0) {
+                    next_instr = frame->instr_ptr+1;
+                    PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                }
+                next_instr = frame->instr_ptr;
+                if (next_instr != this_instr) {
+                    IR_DISPATCH_MATERIALIZED();
+                }
+            }
+            if (_PyFb_HasEntry(original_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, original_opcode));
+            }
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, original_opcode);
+            PRE_DISPATCH_GOTO();
+            DISPATCH_GOTO();
+        }
+
+TARGET(SEND_ACC_IN2_E2) {
+            PyValue ir_accumulator = _PyIR_PayloadToValue(ir_word);
+            ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+            int opcode;
+            _PyValueTemps *const value_temps = NULL;
+            assert(PyValue_IsNull(IR_SLOT(IR_B(ir_word) + 2)));
+            IR_SLOT(IR_B(ir_word) + 2) = ir_accumulator;
+            frame->phase_state = 0;
+            opcode = SEND_ACC_IN2_E2_HOME;
+            DISPATCH_GOTO();
+        }
+
+        TARGET(SEND_ACC_IN2_E2_HOME) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = SEND;
+            (void)(opcode);
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(SEND);
+            PyObject *value_boxes[14];
+            _PyValueTemps value_owners;
+            value_owners = (_PyValueTemps){value_boxes, 0, 14};
+            _PyValueTemps *value_temps = &value_owners;
+            _PyFb_SEND *fb = (_PyFb_SEND *)IR_FB(IR_C(ir_word));
+            int oparg = IR_DS(ir_word);
+            (void)oparg;
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            PyValue receiver;
+            PyValue null_or_index;
+            PyValue v;
+            PyValue retval;
+            PyObject *ir_obj_receiver = NULL;
+            // _SPECIALIZE_SEND
+            {
+                receiver = window[0];
+                #if ENABLE_SPECIALIZATION
+                _PyFbHeader *feedback = ((_PyFbHeader *)fb);
+                if (ADAPTIVE_COUNTER_TRIGGERS(feedback)) {
+                    next_instr = this_instr;
+                    frame->phase_state = 0;
+                    frame->phase_state = 0;
+                    _Py_Specialize_Send(receiver, next_instr);
+                    next_instr = this_instr;
+                    IR_DISPATCH_MATERIALIZED();
+                }
+                OPCODE_DEFERRED_INC(SEND);
+                ADVANCE_ADAPTIVE_COUNTER(feedback);
+                #endif  /* ENABLE_SPECIALIZATION */
+            }
+            // _SEND
+            {
+                v = window[2];
+                null_or_index = window[1];
+                if (Py_UNLIKELY(PyValue_IsInlineAt(&window[0]))) {
+                    frame->phase_state = 0;
+                    ir_obj_receiver = _PyValueTemps_Box(value_temps, receiver);
+                    if (ir_obj_receiver == NULL) {
+                        PROCESS_ERROR_AT(RAISE, 0, this_instr);
+                    }
+                    BOX_STAT_INC(SEND);
+                }
+                else {
+                    ir_obj_receiver = PyValue_AsKnownObjectBorrow(receiver);
+                }
+                PyObject *receiver_o = ir_obj_receiver;
+                assert(frame->owner != FRAME_OWNED_BY_INTERPRETER);
+                if (!IS_PEP523_HOOKED(tstate) &&
+                    (Py_TYPE(receiver_o) == &PyGen_Type || Py_TYPE(receiver_o) == &PyCoro_Type) &&
+                    !(FT_ATOMIC_LOAD_INT8_RELAXED(((PyGenObject *)receiver_o)->gi_frame_state) == FRAME_CREATED && !PyValue_IsNone(v)) &&
+                    gen_try_set_executing((PyGenObject *)receiver_o))
+                {
+                    PyGenObject *gen = (PyGenObject *)receiver_o;
+                    frame->phase_state = 0;
+                    {
+                        _PyInterpreterFrame *ir_resumed_frame = &gen->gi_iframe;
+                        PyValue ir_resume_input = PyValue_None;
+                        if (_PY_IR_SEND == _PY_IR_SEND) {
+                            ir_resume_input = IR_SLOT(IR_B(ir_word) + 2);
+                            IR_SLOT(IR_B(ir_word) + 2) = PyValue_NULL;
+                        }
+                        frame->return_slot = (_PY_IR_SEND == _PY_IR_SEND ? _PyIR_ContinuationAccumulator(IR_B(ir_word) + 2) : _PyFrame_PrimaryContinuation(frame, this_instr));
+                        frame->return_pc = next_instr;
+                        ir_resumed_frame->previous = frame;
+                        gen->gi_exc_state.previous_item = tstate->exc_info;
+                        tstate->exc_info = &gen->gi_exc_state;
+                        frame = tstate->current_frame = ir_resumed_frame;
+                        slots = _PyFrame_Slots(frame);
+                        ir_word = _PyIR_PayloadFromValue(ir_resume_input);
+                        if (tstate->py_recursion_remaining <= 0) {
+                            Py_MUSTTAIL return _TAIL_CALL_GEN_ENTRY_EFFECT(TAIL_CALL_ARGS);
+                        }
+                        tstate->py_recursion_remaining--;
+                        next_instr = frame->instr_ptr;
+                        if (IR_ACC_ENTRY_FAST_OK() && !frame->pending_redirect &&
+                            _PyIR_ContinuationKind(frame->return_slot) == _PyIR_CONT_ACC &&
+                        IR_HANDLER(*next_instr) == RESUME_ACC_CARRY && IR_RESUME_CAN_SKIP()) {
+                            assert(PyValue_IsNull(frame->base[_PyIR_ContinuationIndex(frame->return_slot)]));
+                            frame->instr_ptr = next_instr++;
+                            IR_DISPATCH_ACC(ir_resume_input);
+                        }
+                        unsigned int ir_entry_kind = _PyIR_ContinuationKind(frame->return_slot);
+                        unsigned int ir_entry_index = _PyIR_ContinuationIndex(frame->return_slot);
+                        if (IR_ACC_ENTRY_FAST_OK() && !frame->pending_redirect &&
+                            !(ir_entry_kind == _PyIR_CONT_LOCAL_REPLACE &&
+                            IR_COMPLETION_MAY_REENTER(frame->base[ir_entry_index])) &&
+                        !(ir_entry_kind == _PyIR_CONT_DISCARD && IR_COMPLETION_MAY_REENTER(ir_resume_input))) {
+                            frame->phase_state = 0;
+                            if (ir_entry_kind == _PyIR_CONT_DISCARD) {
+                                bool ir_closed = _PyValue_TryXCloseNoReentry(ir_resume_input);
+                                assert(ir_closed);
+                                (void)ir_closed;
+                            }
+                            else {
+                                PyValue ir_old = PyValue_NULL;
+                                if (ir_entry_kind == _PyIR_CONT_LOCAL_REPLACE) {
+                                    ir_old = frame->base[ir_entry_index];
+                                }
+                                else {
+                                    assert(ir_entry_kind == _PyIR_CONT_VACANT_HOME || ir_entry_kind == _PyIR_CONT_ACC);
+                                    assert(PyValue_IsNull(frame->base[ir_entry_index]));
+                                }
+                                frame->base[ir_entry_index] = ir_resume_input;
+                                bool ir_closed = _PyValue_TryXCloseNoReentry(ir_old);
+                                assert(ir_closed);
+                                (void)ir_closed;
+                            }
+                            IR_SKIP_RESUME();
+                            if (ir_entry_kind == _PyIR_CONT_ACC) { IR_DISPATCH_MATERIALIZED(); }
+                            DISPATCH();
+                        }
+                        Py_MUSTTAIL return _TAIL_CALL_GEN_ENTRY_COMMITTED_EFFECT(TAIL_CALL_ARGS);
+                    }
+                }
+                if (!PyValue_IsNull(null_or_index) && PyValue_IsNone(v)) {
+                    frame->phase_state = 0;
+                    frame->phase_state = 0;
+                    _PyStatusValue next = _PyForIter_VirtualIteratorNext(tstate, frame, receiver, &window[1]);
+                    null_or_index = window[1];
+                    PyValue item = next.value;
+                    int found = next.status;
+                    if (found <= 0) {
+                        if (found < 0) {frame->phase_state = 0;
+                            frame->phase_state = 0;
+                            IR_PUBLISH_TEMP(window[1], null_or_index);
+                            PROCESS_ERROR_AT(RAISE, 0, this_instr);
+                        }
+                        PyValue completed = PyValue_IsNull(item) ? PyValue_None : item;
+                        frame->phase_state = 0;
+                        {
+                            _PyIRStepResult ir_step_result = _PyEval_CompleteSend(tstate, frame, this_instr, IR_B(ir_word), IR_A(ir_word), next_instr + oparg, completed);
+                            frame = tstate->current_frame;
+                            slots = _PyFrame_Slots(frame);
+                            if (ir_step_result.status == _PY_IR_STEP_ACC_RESULT) {
+                                IR_COMPLETE_CANONICAL(ir_step_result.result, RESULT_EFFECT, 0);
+                            }
+                            next_instr = ir_step_result.next;
+                            if (ir_step_result.status < 0) { PROCESS_ERROR_AT(RAISE, 0, next_instr - 1); }
+                            IR_DISPATCH_MATERIALIZED();
+                        }
+                    }
+                    retval = item;
+                }
+                else {
+                    frame->phase_state = 0;
+                    frame->phase_state = 0;
+                    _PyStatusValue sent = _PyValue_Send(receiver_o, v);
+                    if (sent.status == PYGEN_ERROR) {frame->phase_state = 0;
+                        frame->phase_state = 0;
+                        PROCESS_ERROR_AT(RAISE, 0, this_instr);
+                    }
+                    if (sent.status == PYGEN_RETURN) {
+                        PyValue completed = sent.value;
+                        frame->phase_state = 0;
+                        {
+                            _PyIRStepResult ir_step_result = _PyEval_CompleteSend(tstate, frame, this_instr, IR_B(ir_word), IR_A(ir_word), next_instr + oparg, completed);
+                            frame = tstate->current_frame;
+                            slots = _PyFrame_Slots(frame);
+                            if (ir_step_result.status == _PY_IR_STEP_ACC_RESULT) {
+                                IR_COMPLETE_CANONICAL(ir_step_result.result, RESULT_EFFECT, 0);
+                            }
+                            next_instr = ir_step_result.next;
+                            if (ir_step_result.status < 0) { PROCESS_ERROR_AT(RAISE, 0, next_instr - 1); }
+                            IR_DISPATCH_MATERIALIZED();
+                        }
+                    }
+                    frame->phase_state = 0;
+                    frame->phase_state = 0;
+                    window[2] = PyValue_NULL;
+                    PyValue_CLOSE(v);
+                    retval = sent.value;
+                }
+            }
+            IR_PUBLISH_TEMP(window[1], null_or_index);
+            retval = _PyValue_Publish(&retval);
+            ir_accumulator = retval;
+            _PyValue_CheckHome(ir_accumulator);
+            IR_DISPATCH_ACC(ir_accumulator);
+        }
+
+TARGET(SEND_ACC_IN2_E2_INSTRUMENTED_INSTRUCTION) {
+            PyValue ir_accumulator = _PyIR_PayloadToValue(ir_word);
+            ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+            int opcode;
+            _PyValueTemps *const value_temps = NULL;
+            assert(PyValue_IsNull(IR_SLOT(IR_B(ir_word) + 2)));
+            IR_SLOT(IR_B(ir_word) + 2) = ir_accumulator;
+            frame->phase_state = 0;
+            opcode = SEND_ACC_IN2_E2_INSTRUMENTED_INSTRUCTION_HOME;
+            DISPATCH_GOTO();
+        }
+
+        TARGET(SEND_ACC_IN2_E2_INSTRUMENTED_INSTRUCTION_HOME) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_INSTRUCTION;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_INSTRUCTION);
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            opcode = INSTRUMENTED_INSTRUCTION;
+            frame->phase_state = 0;
+            frame->phase_state = 0;
+            int next_opcode = _Py_call_instrumentation_instruction(
+                tstate, frame, this_instr);
+            if (next_opcode < 0) {
+                frame->phase_state = 0;
+                PROCESS_ERROR_AT(RAISE, 0, this_instr);
+            }
+            next_instr = this_instr;
+            if (_PyFb_HasEntry(next_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, next_opcode));
+            }
+            assert(next_opcode > 0 && next_opcode < 256);
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, next_opcode);
+            DISPATCH_GOTO();
+        }
+
+TARGET(SEND_ACC_IN2_E2_INSTRUMENTED_LINE) {
+            PyValue ir_accumulator = _PyIR_PayloadToValue(ir_word);
+            ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+            int opcode;
+            _PyValueTemps *const value_temps = NULL;
+            assert(PyValue_IsNull(IR_SLOT(IR_B(ir_word) + 2)));
+            IR_SLOT(IR_B(ir_word) + 2) = ir_accumulator;
+            frame->phase_state = 0;
+            opcode = SEND_ACC_IN2_E2_INSTRUMENTED_LINE_HOME;
+            DISPATCH_GOTO();
+        }
+
+        TARGET(SEND_ACC_IN2_E2_INSTRUMENTED_LINE_HOME) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_LINE;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const prev_instr = frame->instr_ptr;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_LINE);
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            opcode = INSTRUMENTED_LINE;
+            int original_opcode = 0;
+            if (tstate->tracing) {
+                PyCodeObject *code = _PyFrame_GetCode(frame);
+                int index = _PyFrame_InstrOffset(frame, this_instr);
+                original_opcode = _PyCode_GetOriginalOpcode(code->_co_monitoring->lines, index);
+                next_instr = this_instr;
+            } else {
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                original_opcode = _Py_call_instrumentation_line(
+                    tstate, frame, this_instr, prev_instr);
+                // Explicit stack reload
+                slots = _PyFrame_Slots(frame);
+                if (original_opcode < 0) {
+                    next_instr = frame->instr_ptr+1;
+                    PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                }
+                next_instr = frame->instr_ptr;
+                if (next_instr != this_instr) {
+                    IR_DISPATCH_MATERIALIZED();
+                }
+            }
+            if (_PyFb_HasEntry(original_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, original_opcode));
+            }
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, original_opcode);
+            PRE_DISPATCH_GOTO();
+            DISPATCH_GOTO();
+        }
+
+TARGET(SEND_ACC_IN2_E4) {
+            PyValue ir_accumulator = _PyIR_PayloadToValue(ir_word);
+            ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+            int opcode;
+            _PyValueTemps *const value_temps = NULL;
+            assert(PyValue_IsNull(IR_SLOT(IR_B(ir_word) + 2)));
+            IR_SLOT(IR_B(ir_word) + 2) = ir_accumulator;
+            frame->phase_state = 0;
+            opcode = SEND_ACC_IN2_E4_HOME;
+            DISPATCH_GOTO();
+        }
+
+        TARGET(SEND_ACC_IN2_E4_HOME) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = SEND;
+            (void)(opcode);
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(SEND);
+            PyObject *value_boxes[14];
+            _PyValueTemps value_owners;
+            value_owners = (_PyValueTemps){value_boxes, 0, 14};
+            _PyValueTemps *value_temps = &value_owners;
+            _PyFb_SEND *fb = (_PyFb_SEND *)IR_FB(IR_C(ir_word));
+            int oparg = IR_DS(ir_word);
+            (void)oparg;
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            PyValue receiver;
+            PyValue null_or_index;
+            PyValue v;
+            PyValue retval;
+            PyObject *ir_obj_receiver = NULL;
+            // _SPECIALIZE_SEND
+            {
+                receiver = window[0];
+                #if ENABLE_SPECIALIZATION
+                _PyFbHeader *feedback = ((_PyFbHeader *)fb);
+                if (ADAPTIVE_COUNTER_TRIGGERS(feedback)) {
+                    next_instr = this_instr;
+                    frame->phase_state = 0;
+                    frame->phase_state = 0;
+                    _Py_Specialize_Send(receiver, next_instr);
+                    next_instr = this_instr;
+                    IR_DISPATCH_MATERIALIZED();
+                }
+                OPCODE_DEFERRED_INC(SEND);
+                ADVANCE_ADAPTIVE_COUNTER(feedback);
+                #endif  /* ENABLE_SPECIALIZATION */
+            }
+            // _SEND
+            {
+                v = window[2];
+                null_or_index = window[1];
+                if (Py_UNLIKELY(PyValue_IsInlineAt(&window[0]))) {
+                    frame->phase_state = 0;
+                    ir_obj_receiver = _PyValueTemps_Box(value_temps, receiver);
+                    if (ir_obj_receiver == NULL) {
+                        PROCESS_ERROR_AT(RAISE, 0, this_instr);
+                    }
+                    BOX_STAT_INC(SEND);
+                }
+                else {
+                    ir_obj_receiver = PyValue_AsKnownObjectBorrow(receiver);
+                }
+                PyObject *receiver_o = ir_obj_receiver;
+                assert(frame->owner != FRAME_OWNED_BY_INTERPRETER);
+                if (!IS_PEP523_HOOKED(tstate) &&
+                    (Py_TYPE(receiver_o) == &PyGen_Type || Py_TYPE(receiver_o) == &PyCoro_Type) &&
+                    !(FT_ATOMIC_LOAD_INT8_RELAXED(((PyGenObject *)receiver_o)->gi_frame_state) == FRAME_CREATED && !PyValue_IsNone(v)) &&
+                    gen_try_set_executing((PyGenObject *)receiver_o))
+                {
+                    PyGenObject *gen = (PyGenObject *)receiver_o;
+                    frame->phase_state = 0;
+                    {
+                        _PyInterpreterFrame *ir_resumed_frame = &gen->gi_iframe;
+                        PyValue ir_resume_input = PyValue_None;
+                        if (_PY_IR_SEND == _PY_IR_SEND) {
+                            ir_resume_input = IR_SLOT(IR_B(ir_word) + 2);
+                            IR_SLOT(IR_B(ir_word) + 2) = PyValue_NULL;
+                        }
+                        frame->return_slot = (_PY_IR_SEND == _PY_IR_SEND ? _PyIR_ContinuationVacant(IR_B(ir_word) + 2) : _PyFrame_PrimaryContinuation(frame, this_instr));
+                        frame->return_pc = next_instr;
+                        ir_resumed_frame->previous = frame;
+                        gen->gi_exc_state.previous_item = tstate->exc_info;
+                        tstate->exc_info = &gen->gi_exc_state;
+                        frame = tstate->current_frame = ir_resumed_frame;
+                        slots = _PyFrame_Slots(frame);
+                        ir_word = _PyIR_PayloadFromValue(ir_resume_input);
+                        if (tstate->py_recursion_remaining <= 0) {
+                            Py_MUSTTAIL return _TAIL_CALL_GEN_ENTRY_EFFECT(TAIL_CALL_ARGS);
+                        }
+                        tstate->py_recursion_remaining--;
+                        next_instr = frame->instr_ptr;
+                        if (IR_ACC_ENTRY_FAST_OK() && !frame->pending_redirect &&
+                            _PyIR_ContinuationKind(frame->return_slot) == _PyIR_CONT_ACC &&
+                        IR_HANDLER(*next_instr) == RESUME_ACC_CARRY && IR_RESUME_CAN_SKIP()) {
+                            assert(PyValue_IsNull(frame->base[_PyIR_ContinuationIndex(frame->return_slot)]));
+                            frame->instr_ptr = next_instr++;
+                            IR_DISPATCH_ACC(ir_resume_input);
+                        }
+                        unsigned int ir_entry_kind = _PyIR_ContinuationKind(frame->return_slot);
+                        unsigned int ir_entry_index = _PyIR_ContinuationIndex(frame->return_slot);
+                        if (IR_ACC_ENTRY_FAST_OK() && !frame->pending_redirect &&
+                            !(ir_entry_kind == _PyIR_CONT_LOCAL_REPLACE &&
+                            IR_COMPLETION_MAY_REENTER(frame->base[ir_entry_index])) &&
+                        !(ir_entry_kind == _PyIR_CONT_DISCARD && IR_COMPLETION_MAY_REENTER(ir_resume_input))) {
+                            frame->phase_state = 0;
+                            if (ir_entry_kind == _PyIR_CONT_DISCARD) {
+                                bool ir_closed = _PyValue_TryXCloseNoReentry(ir_resume_input);
+                                assert(ir_closed);
+                                (void)ir_closed;
+                            }
+                            else {
+                                PyValue ir_old = PyValue_NULL;
+                                if (ir_entry_kind == _PyIR_CONT_LOCAL_REPLACE) {
+                                    ir_old = frame->base[ir_entry_index];
+                                }
+                                else {
+                                    assert(ir_entry_kind == _PyIR_CONT_VACANT_HOME || ir_entry_kind == _PyIR_CONT_ACC);
+                                    assert(PyValue_IsNull(frame->base[ir_entry_index]));
+                                }
+                                frame->base[ir_entry_index] = ir_resume_input;
+                                bool ir_closed = _PyValue_TryXCloseNoReentry(ir_old);
+                                assert(ir_closed);
+                                (void)ir_closed;
+                            }
+                            IR_SKIP_RESUME();
+                            if (ir_entry_kind == _PyIR_CONT_ACC) { IR_DISPATCH_MATERIALIZED(); }
+                            DISPATCH();
+                        }
+                        Py_MUSTTAIL return _TAIL_CALL_GEN_ENTRY_COMMITTED_EFFECT(TAIL_CALL_ARGS);
+                    }
+                }
+                if (!PyValue_IsNull(null_or_index) && PyValue_IsNone(v)) {
+                    frame->phase_state = 0;
+                    frame->phase_state = 0;
+                    _PyStatusValue next = _PyForIter_VirtualIteratorNext(tstate, frame, receiver, &window[1]);
+                    null_or_index = window[1];
+                    PyValue item = next.value;
+                    int found = next.status;
+                    if (found <= 0) {
+                        if (found < 0) {frame->phase_state = 0;
+                            frame->phase_state = 0;
+                            IR_PUBLISH_TEMP(window[1], null_or_index);
+                            PROCESS_ERROR_AT(RAISE, 0, this_instr);
+                        }
+                        PyValue completed = PyValue_IsNull(item) ? PyValue_None : item;
+                        frame->phase_state = 0;
+                        {
+                            _PyIRStepResult ir_step_result = _PyEval_CompleteSend(tstate, frame, this_instr, IR_B(ir_word), IR_A(ir_word), next_instr + oparg, completed);
+                            frame = tstate->current_frame;
+                            slots = _PyFrame_Slots(frame);
+                            if (ir_step_result.status == _PY_IR_STEP_ACC_RESULT) {
+                                IR_COMPLETE_CANONICAL(ir_step_result.result, RESULT_EFFECT, 0);
+                            }
+                            next_instr = ir_step_result.next;
+                            if (ir_step_result.status < 0) { PROCESS_ERROR_AT(RAISE, 0, next_instr - 1); }
+                            IR_DISPATCH_MATERIALIZED();
+                        }
+                    }
+                    retval = item;
+                }
+                else {
+                    frame->phase_state = 0;
+                    frame->phase_state = 0;
+                    _PyStatusValue sent = _PyValue_Send(receiver_o, v);
+                    if (sent.status == PYGEN_ERROR) {frame->phase_state = 0;
+                        frame->phase_state = 0;
+                        PROCESS_ERROR_AT(RAISE, 0, this_instr);
+                    }
+                    if (sent.status == PYGEN_RETURN) {
+                        PyValue completed = sent.value;
+                        frame->phase_state = 0;
+                        {
+                            _PyIRStepResult ir_step_result = _PyEval_CompleteSend(tstate, frame, this_instr, IR_B(ir_word), IR_A(ir_word), next_instr + oparg, completed);
+                            frame = tstate->current_frame;
+                            slots = _PyFrame_Slots(frame);
+                            if (ir_step_result.status == _PY_IR_STEP_ACC_RESULT) {
+                                IR_COMPLETE_CANONICAL(ir_step_result.result, RESULT_EFFECT, 0);
+                            }
+                            next_instr = ir_step_result.next;
+                            if (ir_step_result.status < 0) { PROCESS_ERROR_AT(RAISE, 0, next_instr - 1); }
+                            IR_DISPATCH_MATERIALIZED();
+                        }
+                    }
+                    frame->phase_state = 0;
+                    frame->phase_state = 0;
+                    window[2] = PyValue_NULL;
+                    PyValue_CLOSE(v);
+                    retval = sent.value;
+                }
+            }
+            IR_PUBLISH_TEMP(window[1], null_or_index);
+            IR_PUBLISH_TEMP(window[2], retval);
+            IR_DISPATCH_MATERIALIZED();
+        }
+
+TARGET(SEND_ACC_IN2_E4_INSTRUMENTED_INSTRUCTION) {
+            PyValue ir_accumulator = _PyIR_PayloadToValue(ir_word);
+            ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+            int opcode;
+            _PyValueTemps *const value_temps = NULL;
+            assert(PyValue_IsNull(IR_SLOT(IR_B(ir_word) + 2)));
+            IR_SLOT(IR_B(ir_word) + 2) = ir_accumulator;
+            frame->phase_state = 0;
+            opcode = SEND_ACC_IN2_E4_INSTRUMENTED_INSTRUCTION_HOME;
+            DISPATCH_GOTO();
+        }
+
+        TARGET(SEND_ACC_IN2_E4_INSTRUMENTED_INSTRUCTION_HOME) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_INSTRUCTION;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_INSTRUCTION);
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            opcode = INSTRUMENTED_INSTRUCTION;
+            frame->phase_state = 0;
+            frame->phase_state = 0;
+            int next_opcode = _Py_call_instrumentation_instruction(
+                tstate, frame, this_instr);
+            if (next_opcode < 0) {
+                frame->phase_state = 0;
+                PROCESS_ERROR_AT(RAISE, 0, this_instr);
+            }
+            next_instr = this_instr;
+            if (_PyFb_HasEntry(next_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, next_opcode));
+            }
+            assert(next_opcode > 0 && next_opcode < 256);
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, next_opcode);
+            DISPATCH_GOTO();
+        }
+
+TARGET(SEND_ACC_IN2_E4_INSTRUMENTED_LINE) {
+            PyValue ir_accumulator = _PyIR_PayloadToValue(ir_word);
+            ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+            int opcode;
+            _PyValueTemps *const value_temps = NULL;
+            assert(PyValue_IsNull(IR_SLOT(IR_B(ir_word) + 2)));
+            IR_SLOT(IR_B(ir_word) + 2) = ir_accumulator;
+            frame->phase_state = 0;
+            opcode = SEND_ACC_IN2_E4_INSTRUMENTED_LINE_HOME;
+            DISPATCH_GOTO();
+        }
+
+        TARGET(SEND_ACC_IN2_E4_INSTRUMENTED_LINE_HOME) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_LINE;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const prev_instr = frame->instr_ptr;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_LINE);
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            opcode = INSTRUMENTED_LINE;
+            int original_opcode = 0;
+            if (tstate->tracing) {
+                PyCodeObject *code = _PyFrame_GetCode(frame);
+                int index = _PyFrame_InstrOffset(frame, this_instr);
+                original_opcode = _PyCode_GetOriginalOpcode(code->_co_monitoring->lines, index);
+                next_instr = this_instr;
+            } else {
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                original_opcode = _Py_call_instrumentation_line(
+                    tstate, frame, this_instr, prev_instr);
+                // Explicit stack reload
+                slots = _PyFrame_Slots(frame);
+                if (original_opcode < 0) {
+                    next_instr = frame->instr_ptr+1;
+                    PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                }
+                next_instr = frame->instr_ptr;
+                if (next_instr != this_instr) {
+                    IR_DISPATCH_MATERIALIZED();
+                }
+            }
+            if (_PyFb_HasEntry(original_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, original_opcode));
+            }
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, original_opcode);
+            PRE_DISPATCH_GOTO();
+            DISPATCH_GOTO();
+        }
+
+TARGET(SEND_ACC_IN2_E6) {
+            PyValue ir_accumulator = _PyIR_PayloadToValue(ir_word);
+            ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+            int opcode;
+            _PyValueTemps *const value_temps = NULL;
+            assert(PyValue_IsNull(IR_SLOT(IR_B(ir_word) + 2)));
+            IR_SLOT(IR_B(ir_word) + 2) = ir_accumulator;
+            frame->phase_state = 0;
+            opcode = SEND_ACC_IN2_E6_HOME;
+            DISPATCH_GOTO();
+        }
+
+        TARGET(SEND_ACC_IN2_E6_HOME) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = SEND;
+            (void)(opcode);
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(SEND);
+            PyObject *value_boxes[14];
+            _PyValueTemps value_owners;
+            value_owners = (_PyValueTemps){value_boxes, 0, 14};
+            _PyValueTemps *value_temps = &value_owners;
+            _PyFb_SEND *fb = (_PyFb_SEND *)IR_FB(IR_C(ir_word));
+            int oparg = IR_DS(ir_word);
+            (void)oparg;
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            PyValue receiver;
+            PyValue null_or_index;
+            PyValue v;
+            PyValue retval;
+            PyObject *ir_obj_receiver = NULL;
+            // _SPECIALIZE_SEND
+            {
+                receiver = window[0];
+                #if ENABLE_SPECIALIZATION
+                _PyFbHeader *feedback = ((_PyFbHeader *)fb);
+                if (ADAPTIVE_COUNTER_TRIGGERS(feedback)) {
+                    next_instr = this_instr;
+                    frame->phase_state = 0;
+                    frame->phase_state = 0;
+                    _Py_Specialize_Send(receiver, next_instr);
+                    next_instr = this_instr;
+                    IR_DISPATCH_MATERIALIZED();
+                }
+                OPCODE_DEFERRED_INC(SEND);
+                ADVANCE_ADAPTIVE_COUNTER(feedback);
+                #endif  /* ENABLE_SPECIALIZATION */
+            }
+            // _SEND
+            {
+                v = window[2];
+                null_or_index = window[1];
+                if (Py_UNLIKELY(PyValue_IsInlineAt(&window[0]))) {
+                    frame->phase_state = 0;
+                    ir_obj_receiver = _PyValueTemps_Box(value_temps, receiver);
+                    if (ir_obj_receiver == NULL) {
+                        PROCESS_ERROR_AT(RAISE, 0, this_instr);
+                    }
+                    BOX_STAT_INC(SEND);
+                }
+                else {
+                    ir_obj_receiver = PyValue_AsKnownObjectBorrow(receiver);
+                }
+                PyObject *receiver_o = ir_obj_receiver;
+                assert(frame->owner != FRAME_OWNED_BY_INTERPRETER);
+                if (!IS_PEP523_HOOKED(tstate) &&
+                    (Py_TYPE(receiver_o) == &PyGen_Type || Py_TYPE(receiver_o) == &PyCoro_Type) &&
+                    !(FT_ATOMIC_LOAD_INT8_RELAXED(((PyGenObject *)receiver_o)->gi_frame_state) == FRAME_CREATED && !PyValue_IsNone(v)) &&
+                    gen_try_set_executing((PyGenObject *)receiver_o))
+                {
+                    PyGenObject *gen = (PyGenObject *)receiver_o;
+                    frame->phase_state = 0;
+                    {
+                        _PyInterpreterFrame *ir_resumed_frame = &gen->gi_iframe;
+                        PyValue ir_resume_input = PyValue_None;
+                        if (_PY_IR_SEND == _PY_IR_SEND) {
+                            ir_resume_input = IR_SLOT(IR_B(ir_word) + 2);
+                            IR_SLOT(IR_B(ir_word) + 2) = PyValue_NULL;
+                        }
+                        frame->return_slot = (_PY_IR_SEND == _PY_IR_SEND ? _PyIR_ContinuationAccumulator(IR_B(ir_word) + 2) : _PyFrame_PrimaryContinuation(frame, this_instr));
+                        frame->return_pc = next_instr;
+                        ir_resumed_frame->previous = frame;
+                        gen->gi_exc_state.previous_item = tstate->exc_info;
+                        tstate->exc_info = &gen->gi_exc_state;
+                        frame = tstate->current_frame = ir_resumed_frame;
+                        slots = _PyFrame_Slots(frame);
+                        ir_word = _PyIR_PayloadFromValue(ir_resume_input);
+                        if (tstate->py_recursion_remaining <= 0) {
+                            Py_MUSTTAIL return _TAIL_CALL_GEN_ENTRY_EFFECT(TAIL_CALL_ARGS);
+                        }
+                        tstate->py_recursion_remaining--;
+                        next_instr = frame->instr_ptr;
+                        if (IR_ACC_ENTRY_FAST_OK() && !frame->pending_redirect &&
+                            _PyIR_ContinuationKind(frame->return_slot) == _PyIR_CONT_ACC &&
+                        IR_HANDLER(*next_instr) == RESUME_ACC_CARRY && IR_RESUME_CAN_SKIP()) {
+                            assert(PyValue_IsNull(frame->base[_PyIR_ContinuationIndex(frame->return_slot)]));
+                            frame->instr_ptr = next_instr++;
+                            IR_DISPATCH_ACC(ir_resume_input);
+                        }
+                        unsigned int ir_entry_kind = _PyIR_ContinuationKind(frame->return_slot);
+                        unsigned int ir_entry_index = _PyIR_ContinuationIndex(frame->return_slot);
+                        if (IR_ACC_ENTRY_FAST_OK() && !frame->pending_redirect &&
+                            !(ir_entry_kind == _PyIR_CONT_LOCAL_REPLACE &&
+                            IR_COMPLETION_MAY_REENTER(frame->base[ir_entry_index])) &&
+                        !(ir_entry_kind == _PyIR_CONT_DISCARD && IR_COMPLETION_MAY_REENTER(ir_resume_input))) {
+                            frame->phase_state = 0;
+                            if (ir_entry_kind == _PyIR_CONT_DISCARD) {
+                                bool ir_closed = _PyValue_TryXCloseNoReentry(ir_resume_input);
+                                assert(ir_closed);
+                                (void)ir_closed;
+                            }
+                            else {
+                                PyValue ir_old = PyValue_NULL;
+                                if (ir_entry_kind == _PyIR_CONT_LOCAL_REPLACE) {
+                                    ir_old = frame->base[ir_entry_index];
+                                }
+                                else {
+                                    assert(ir_entry_kind == _PyIR_CONT_VACANT_HOME || ir_entry_kind == _PyIR_CONT_ACC);
+                                    assert(PyValue_IsNull(frame->base[ir_entry_index]));
+                                }
+                                frame->base[ir_entry_index] = ir_resume_input;
+                                bool ir_closed = _PyValue_TryXCloseNoReentry(ir_old);
+                                assert(ir_closed);
+                                (void)ir_closed;
+                            }
+                            IR_SKIP_RESUME();
+                            if (ir_entry_kind == _PyIR_CONT_ACC) { IR_DISPATCH_MATERIALIZED(); }
+                            DISPATCH();
+                        }
+                        Py_MUSTTAIL return _TAIL_CALL_GEN_ENTRY_COMMITTED_EFFECT(TAIL_CALL_ARGS);
+                    }
+                }
+                if (!PyValue_IsNull(null_or_index) && PyValue_IsNone(v)) {
+                    frame->phase_state = 0;
+                    frame->phase_state = 0;
+                    _PyStatusValue next = _PyForIter_VirtualIteratorNext(tstate, frame, receiver, &window[1]);
+                    null_or_index = window[1];
+                    PyValue item = next.value;
+                    int found = next.status;
+                    if (found <= 0) {
+                        if (found < 0) {frame->phase_state = 0;
+                            frame->phase_state = 0;
+                            IR_PUBLISH_TEMP(window[1], null_or_index);
+                            PROCESS_ERROR_AT(RAISE, 0, this_instr);
+                        }
+                        PyValue completed = PyValue_IsNull(item) ? PyValue_None : item;
+                        frame->phase_state = 0;
+                        {
+                            _PyIRStepResult ir_step_result = _PyEval_CompleteSend(tstate, frame, this_instr, IR_B(ir_word), IR_A(ir_word), next_instr + oparg, completed);
+                            frame = tstate->current_frame;
+                            slots = _PyFrame_Slots(frame);
+                            if (ir_step_result.status == _PY_IR_STEP_ACC_RESULT) {
+                                IR_COMPLETE_CANONICAL(ir_step_result.result, RESULT_EFFECT, 0);
+                            }
+                            next_instr = ir_step_result.next;
+                            if (ir_step_result.status < 0) { PROCESS_ERROR_AT(RAISE, 0, next_instr - 1); }
+                            IR_DISPATCH_MATERIALIZED();
+                        }
+                    }
+                    retval = item;
+                }
+                else {
+                    frame->phase_state = 0;
+                    frame->phase_state = 0;
+                    _PyStatusValue sent = _PyValue_Send(receiver_o, v);
+                    if (sent.status == PYGEN_ERROR) {frame->phase_state = 0;
+                        frame->phase_state = 0;
+                        PROCESS_ERROR_AT(RAISE, 0, this_instr);
+                    }
+                    if (sent.status == PYGEN_RETURN) {
+                        PyValue completed = sent.value;
+                        frame->phase_state = 0;
+                        {
+                            _PyIRStepResult ir_step_result = _PyEval_CompleteSend(tstate, frame, this_instr, IR_B(ir_word), IR_A(ir_word), next_instr + oparg, completed);
+                            frame = tstate->current_frame;
+                            slots = _PyFrame_Slots(frame);
+                            if (ir_step_result.status == _PY_IR_STEP_ACC_RESULT) {
+                                IR_COMPLETE_CANONICAL(ir_step_result.result, RESULT_EFFECT, 0);
+                            }
+                            next_instr = ir_step_result.next;
+                            if (ir_step_result.status < 0) { PROCESS_ERROR_AT(RAISE, 0, next_instr - 1); }
+                            IR_DISPATCH_MATERIALIZED();
+                        }
+                    }
+                    frame->phase_state = 0;
+                    frame->phase_state = 0;
+                    window[2] = PyValue_NULL;
+                    PyValue_CLOSE(v);
+                    retval = sent.value;
+                }
+            }
+            IR_PUBLISH_TEMP(window[1], null_or_index);
+            retval = _PyValue_Publish(&retval);
+            ir_accumulator = retval;
+            _PyValue_CheckHome(ir_accumulator);
+            IR_DISPATCH_ACC(ir_accumulator);
+        }
+
+TARGET(SEND_ACC_IN2_E6_INSTRUMENTED_INSTRUCTION) {
+            PyValue ir_accumulator = _PyIR_PayloadToValue(ir_word);
+            ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+            int opcode;
+            _PyValueTemps *const value_temps = NULL;
+            assert(PyValue_IsNull(IR_SLOT(IR_B(ir_word) + 2)));
+            IR_SLOT(IR_B(ir_word) + 2) = ir_accumulator;
+            frame->phase_state = 0;
+            opcode = SEND_ACC_IN2_E6_INSTRUMENTED_INSTRUCTION_HOME;
+            DISPATCH_GOTO();
+        }
+
+        TARGET(SEND_ACC_IN2_E6_INSTRUMENTED_INSTRUCTION_HOME) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_INSTRUCTION;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_INSTRUCTION);
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            opcode = INSTRUMENTED_INSTRUCTION;
+            frame->phase_state = 0;
+            frame->phase_state = 0;
+            int next_opcode = _Py_call_instrumentation_instruction(
+                tstate, frame, this_instr);
+            if (next_opcode < 0) {
+                frame->phase_state = 0;
+                PROCESS_ERROR_AT(RAISE, 0, this_instr);
+            }
+            next_instr = this_instr;
+            if (_PyFb_HasEntry(next_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, next_opcode));
+            }
+            assert(next_opcode > 0 && next_opcode < 256);
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, next_opcode);
+            DISPATCH_GOTO();
+        }
+
+TARGET(SEND_ACC_IN2_E6_INSTRUMENTED_LINE) {
+            PyValue ir_accumulator = _PyIR_PayloadToValue(ir_word);
+            ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+            int opcode;
+            _PyValueTemps *const value_temps = NULL;
+            assert(PyValue_IsNull(IR_SLOT(IR_B(ir_word) + 2)));
+            IR_SLOT(IR_B(ir_word) + 2) = ir_accumulator;
+            frame->phase_state = 0;
+            opcode = SEND_ACC_IN2_E6_INSTRUMENTED_LINE_HOME;
+            DISPATCH_GOTO();
+        }
+
+        TARGET(SEND_ACC_IN2_E6_INSTRUMENTED_LINE_HOME) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_LINE;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const prev_instr = frame->instr_ptr;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_LINE);
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            opcode = INSTRUMENTED_LINE;
+            int original_opcode = 0;
+            if (tstate->tracing) {
+                PyCodeObject *code = _PyFrame_GetCode(frame);
+                int index = _PyFrame_InstrOffset(frame, this_instr);
+                original_opcode = _PyCode_GetOriginalOpcode(code->_co_monitoring->lines, index);
+                next_instr = this_instr;
+            } else {
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                original_opcode = _Py_call_instrumentation_line(
+                    tstate, frame, this_instr, prev_instr);
+                // Explicit stack reload
+                slots = _PyFrame_Slots(frame);
+                if (original_opcode < 0) {
+                    next_instr = frame->instr_ptr+1;
+                    PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                }
+                next_instr = frame->instr_ptr;
+                if (next_instr != this_instr) {
+                    IR_DISPATCH_MATERIALIZED();
+                }
+            }
+            if (_PyFb_HasEntry(original_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, original_opcode));
+            }
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, original_opcode);
+            PRE_DISPATCH_GOTO();
+            DISPATCH_GOTO();
         }
 
         TARGET(SEND_ASYNC_GEN) {
@@ -23187,9 +30717,14 @@
                     frame->phase_state = 0;
                     {
                         _PyIRStepResult ir_step_result = _PyEval_CompleteSend(tstate, frame, this_instr, IR_B(ir_word), IR_A(ir_word), next_instr + oparg, completed);
+                        frame = tstate->current_frame;
+                        slots = _PyFrame_Slots(frame);
+                        if (ir_step_result.status == _PY_IR_STEP_ACC_RESULT) {
+                            IR_COMPLETE_CANONICAL(ir_step_result.result, RESULT_EFFECT, 0);
+                        }
                         next_instr = ir_step_result.next;
                         if (ir_step_result.status < 0) { PROCESS_ERROR_AT(RAISE, 0, next_instr - 1); }
-                        DISPATCH();
+                        IR_DISPATCH_MATERIALIZED();
                     }
                 }
                 frame->phase_state = 0;
@@ -23262,25 +30797,1925 @@
                         ir_resume_input = IR_SLOT(IR_B(ir_word) + 2);
                         IR_SLOT(IR_B(ir_word) + 2) = PyValue_NULL;
                     }
-                    frame->return_slot = (uint16_t)(_PY_IR_SEND == _PY_IR_SEND ? IR_B(ir_word) + 2 : IR_A(ir_word));
+                    frame->return_slot = (_PY_IR_SEND == _PY_IR_SEND ? _PyIR_ContinuationVacant(IR_B(ir_word) + 2) : _PyFrame_PrimaryContinuation(frame, this_instr));
                     frame->return_pc = next_instr;
                     ir_resumed_frame->previous = frame;
                     gen->gi_exc_state.previous_item = tstate->exc_info;
                     tstate->exc_info = &gen->gi_exc_state;
                     frame = tstate->current_frame = ir_resumed_frame;
                     slots = _PyFrame_Slots(frame);
-                    if (_Py_EnterRecursivePy(tstate)) {
-                        PyValue_XCLOSE(ir_resume_input);
-                        PROCESS_ERROR_AT(EXIT_NOTRACE, 0, frame->instr_ptr);
+                    ir_word = _PyIR_PayloadFromValue(ir_resume_input);
+                    if (tstate->py_recursion_remaining <= 0) {
+                        Py_MUSTTAIL return _TAIL_CALL_GEN_ENTRY_EFFECT(TAIL_CALL_ARGS);
                     }
-                    _PyFrame_SetReturnValue(frame, ir_resume_input);
-                    LOAD_IP(0);
-                    IR_SKIP_RESUME();
-                    DTRACE_FUNCTION_ENTRY();
-                    LLTRACE_RESUME_FRAME();
-                    DISPATCH();
+                    tstate->py_recursion_remaining--;
+                    next_instr = frame->instr_ptr;
+                    if (IR_ACC_ENTRY_FAST_OK() && !frame->pending_redirect &&
+                        _PyIR_ContinuationKind(frame->return_slot) == _PyIR_CONT_ACC &&
+                    IR_HANDLER(*next_instr) == RESUME_ACC_CARRY && IR_RESUME_CAN_SKIP()) {
+                        assert(PyValue_IsNull(frame->base[_PyIR_ContinuationIndex(frame->return_slot)]));
+                        frame->instr_ptr = next_instr++;
+                        IR_DISPATCH_ACC(ir_resume_input);
+                    }
+                    unsigned int ir_entry_kind = _PyIR_ContinuationKind(frame->return_slot);
+                    unsigned int ir_entry_index = _PyIR_ContinuationIndex(frame->return_slot);
+                    if (IR_ACC_ENTRY_FAST_OK() && !frame->pending_redirect &&
+                        !(ir_entry_kind == _PyIR_CONT_LOCAL_REPLACE &&
+                        IR_COMPLETION_MAY_REENTER(frame->base[ir_entry_index])) &&
+                    !(ir_entry_kind == _PyIR_CONT_DISCARD && IR_COMPLETION_MAY_REENTER(ir_resume_input))) {
+                        frame->phase_state = 0;
+                        if (ir_entry_kind == _PyIR_CONT_DISCARD) {
+                            bool ir_closed = _PyValue_TryXCloseNoReentry(ir_resume_input);
+                            assert(ir_closed);
+                            (void)ir_closed;
+                        }
+                        else {
+                            PyValue ir_old = PyValue_NULL;
+                            if (ir_entry_kind == _PyIR_CONT_LOCAL_REPLACE) {
+                                ir_old = frame->base[ir_entry_index];
+                            }
+                            else {
+                                assert(ir_entry_kind == _PyIR_CONT_VACANT_HOME || ir_entry_kind == _PyIR_CONT_ACC);
+                                assert(PyValue_IsNull(frame->base[ir_entry_index]));
+                            }
+                            frame->base[ir_entry_index] = ir_resume_input;
+                            bool ir_closed = _PyValue_TryXCloseNoReentry(ir_old);
+                            assert(ir_closed);
+                            (void)ir_closed;
+                        }
+                        IR_SKIP_RESUME();
+                        if (ir_entry_kind == _PyIR_CONT_ACC) { IR_DISPATCH_MATERIALIZED(); }
+                        DISPATCH();
+                    }
+                    Py_MUSTTAIL return _TAIL_CALL_GEN_ENTRY_COMMITTED_EFFECT(TAIL_CALL_ARGS);
                 }
             }
+        }
+
+        TARGET(SEND_GEN_ACC_E2) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = SEND_GEN;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(SEND_GEN);
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            PyValue receiver;
+            PyValue v;
+            // _CHECK_PEP_523
+            {
+                if (IS_PEP523_HOOKED(tstate)) {
+                    UPDATE_MISS_STATS(SEND);
+                    IR_JUMP_TO_ACC_MODE(SEND, 255, 2);
+                }
+            }
+            // _SEND_GEN_FRAME
+            {
+                v = window[2];
+                receiver = window[0];
+                if (!PyValue_IsObject(receiver)) {
+                    UPDATE_MISS_STATS(SEND);
+                    IR_JUMP_TO_ACC_MODE(SEND, 255, 2);
+                }
+                PyGenObject *gen = (PyGenObject *)PyValue_AsKnownObjectBorrow(receiver);
+                if (Py_TYPE(gen) != &PyGen_Type && Py_TYPE(gen) != &PyCoro_Type) {
+                    UPDATE_MISS_STATS(SEND);
+                    IR_JUMP_TO_ACC_MODE(SEND, 255, 2);
+                }
+                if (FT_ATOMIC_LOAD_INT8_RELAXED(gen->gi_frame_state) == FRAME_CREATED && !PyValue_IsNone(v)) {
+                    UPDATE_MISS_STATS(SEND);
+                    IR_JUMP_TO_ACC_MODE(SEND, 255, 2);
+                }
+                if (!gen_try_set_executing((PyGenObject *)gen)) {
+                    UPDATE_MISS_STATS(SEND);
+                    IR_JUMP_TO_ACC_MODE(SEND, 255, 2);
+                }
+                STAT_INC(SEND, hit);
+                frame->phase_state = 0;
+                {
+                    _PyInterpreterFrame *ir_resumed_frame = &gen->gi_iframe;
+                    PyValue ir_resume_input = PyValue_None;
+                    if (_PY_IR_SEND == _PY_IR_SEND) {
+                        ir_resume_input = IR_SLOT(IR_B(ir_word) + 2);
+                        IR_SLOT(IR_B(ir_word) + 2) = PyValue_NULL;
+                    }
+                    frame->return_slot = (_PY_IR_SEND == _PY_IR_SEND ? _PyIR_ContinuationAccumulator(IR_B(ir_word) + 2) : _PyFrame_PrimaryContinuation(frame, this_instr));
+                    frame->return_pc = next_instr;
+                    ir_resumed_frame->previous = frame;
+                    gen->gi_exc_state.previous_item = tstate->exc_info;
+                    tstate->exc_info = &gen->gi_exc_state;
+                    frame = tstate->current_frame = ir_resumed_frame;
+                    slots = _PyFrame_Slots(frame);
+                    ir_word = _PyIR_PayloadFromValue(ir_resume_input);
+                    if (tstate->py_recursion_remaining <= 0) {
+                        Py_MUSTTAIL return _TAIL_CALL_GEN_ENTRY_EFFECT(TAIL_CALL_ARGS);
+                    }
+                    tstate->py_recursion_remaining--;
+                    next_instr = frame->instr_ptr;
+                    if (IR_ACC_ENTRY_FAST_OK() && !frame->pending_redirect &&
+                        _PyIR_ContinuationKind(frame->return_slot) == _PyIR_CONT_ACC &&
+                    IR_HANDLER(*next_instr) == RESUME_ACC_CARRY && IR_RESUME_CAN_SKIP()) {
+                        assert(PyValue_IsNull(frame->base[_PyIR_ContinuationIndex(frame->return_slot)]));
+                        frame->instr_ptr = next_instr++;
+                        IR_DISPATCH_ACC(ir_resume_input);
+                    }
+                    unsigned int ir_entry_kind = _PyIR_ContinuationKind(frame->return_slot);
+                    unsigned int ir_entry_index = _PyIR_ContinuationIndex(frame->return_slot);
+                    if (IR_ACC_ENTRY_FAST_OK() && !frame->pending_redirect &&
+                        !(ir_entry_kind == _PyIR_CONT_LOCAL_REPLACE &&
+                        IR_COMPLETION_MAY_REENTER(frame->base[ir_entry_index])) &&
+                    !(ir_entry_kind == _PyIR_CONT_DISCARD && IR_COMPLETION_MAY_REENTER(ir_resume_input))) {
+                        frame->phase_state = 0;
+                        if (ir_entry_kind == _PyIR_CONT_DISCARD) {
+                            bool ir_closed = _PyValue_TryXCloseNoReentry(ir_resume_input);
+                            assert(ir_closed);
+                            (void)ir_closed;
+                        }
+                        else {
+                            PyValue ir_old = PyValue_NULL;
+                            if (ir_entry_kind == _PyIR_CONT_LOCAL_REPLACE) {
+                                ir_old = frame->base[ir_entry_index];
+                            }
+                            else {
+                                assert(ir_entry_kind == _PyIR_CONT_VACANT_HOME || ir_entry_kind == _PyIR_CONT_ACC);
+                                assert(PyValue_IsNull(frame->base[ir_entry_index]));
+                            }
+                            frame->base[ir_entry_index] = ir_resume_input;
+                            bool ir_closed = _PyValue_TryXCloseNoReentry(ir_old);
+                            assert(ir_closed);
+                            (void)ir_closed;
+                        }
+                        IR_SKIP_RESUME();
+                        if (ir_entry_kind == _PyIR_CONT_ACC) { IR_DISPATCH_MATERIALIZED(); }
+                        DISPATCH();
+                    }
+                    Py_MUSTTAIL return _TAIL_CALL_GEN_ENTRY_COMMITTED_EFFECT(TAIL_CALL_ARGS);
+                }
+            }
+        }
+
+        TARGET(SEND_GEN_ACC_E2_INSTRUMENTED_INSTRUCTION) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_INSTRUCTION;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_INSTRUCTION);
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            opcode = INSTRUMENTED_INSTRUCTION;
+            frame->phase_state = 0;
+            frame->phase_state = 0;
+            int next_opcode = _Py_call_instrumentation_instruction(
+                tstate, frame, this_instr);
+            if (next_opcode < 0) {
+                frame->phase_state = 0;
+                PROCESS_ERROR_AT(RAISE, 0, this_instr);
+            }
+            next_instr = this_instr;
+            if (_PyFb_HasEntry(next_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, next_opcode));
+            }
+            assert(next_opcode > 0 && next_opcode < 256);
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, next_opcode);
+            DISPATCH_GOTO();
+        }
+
+        TARGET(SEND_GEN_ACC_E2_INSTRUMENTED_LINE) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_LINE;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const prev_instr = frame->instr_ptr;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_LINE);
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            opcode = INSTRUMENTED_LINE;
+            int original_opcode = 0;
+            if (tstate->tracing) {
+                PyCodeObject *code = _PyFrame_GetCode(frame);
+                int index = _PyFrame_InstrOffset(frame, this_instr);
+                original_opcode = _PyCode_GetOriginalOpcode(code->_co_monitoring->lines, index);
+                next_instr = this_instr;
+            } else {
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                original_opcode = _Py_call_instrumentation_line(
+                    tstate, frame, this_instr, prev_instr);
+                // Explicit stack reload
+                slots = _PyFrame_Slots(frame);
+                if (original_opcode < 0) {
+                    next_instr = frame->instr_ptr+1;
+                    PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                }
+                next_instr = frame->instr_ptr;
+                if (next_instr != this_instr) {
+                    IR_DISPATCH_MATERIALIZED();
+                }
+            }
+            if (_PyFb_HasEntry(original_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, original_opcode));
+            }
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, original_opcode);
+            PRE_DISPATCH_GOTO();
+            DISPATCH_GOTO();
+        }
+
+        TARGET(SEND_GEN_ACC_E4) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = SEND_GEN;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(SEND_GEN);
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            PyValue receiver;
+            PyValue v;
+            // _CHECK_PEP_523
+            {
+                if (IS_PEP523_HOOKED(tstate)) {
+                    UPDATE_MISS_STATS(SEND);
+                    IR_JUMP_TO_ACC_MODE(SEND, 255, 4);
+                }
+            }
+            // _SEND_GEN_FRAME
+            {
+                v = window[2];
+                receiver = window[0];
+                if (!PyValue_IsObject(receiver)) {
+                    UPDATE_MISS_STATS(SEND);
+                    IR_JUMP_TO_ACC_MODE(SEND, 255, 4);
+                }
+                PyGenObject *gen = (PyGenObject *)PyValue_AsKnownObjectBorrow(receiver);
+                if (Py_TYPE(gen) != &PyGen_Type && Py_TYPE(gen) != &PyCoro_Type) {
+                    UPDATE_MISS_STATS(SEND);
+                    IR_JUMP_TO_ACC_MODE(SEND, 255, 4);
+                }
+                if (FT_ATOMIC_LOAD_INT8_RELAXED(gen->gi_frame_state) == FRAME_CREATED && !PyValue_IsNone(v)) {
+                    UPDATE_MISS_STATS(SEND);
+                    IR_JUMP_TO_ACC_MODE(SEND, 255, 4);
+                }
+                if (!gen_try_set_executing((PyGenObject *)gen)) {
+                    UPDATE_MISS_STATS(SEND);
+                    IR_JUMP_TO_ACC_MODE(SEND, 255, 4);
+                }
+                STAT_INC(SEND, hit);
+                frame->phase_state = 0;
+                {
+                    _PyInterpreterFrame *ir_resumed_frame = &gen->gi_iframe;
+                    PyValue ir_resume_input = PyValue_None;
+                    if (_PY_IR_SEND == _PY_IR_SEND) {
+                        ir_resume_input = IR_SLOT(IR_B(ir_word) + 2);
+                        IR_SLOT(IR_B(ir_word) + 2) = PyValue_NULL;
+                    }
+                    frame->return_slot = (_PY_IR_SEND == _PY_IR_SEND ? _PyIR_ContinuationVacant(IR_B(ir_word) + 2) : _PyFrame_PrimaryContinuation(frame, this_instr));
+                    frame->return_pc = next_instr;
+                    ir_resumed_frame->previous = frame;
+                    gen->gi_exc_state.previous_item = tstate->exc_info;
+                    tstate->exc_info = &gen->gi_exc_state;
+                    frame = tstate->current_frame = ir_resumed_frame;
+                    slots = _PyFrame_Slots(frame);
+                    ir_word = _PyIR_PayloadFromValue(ir_resume_input);
+                    if (tstate->py_recursion_remaining <= 0) {
+                        Py_MUSTTAIL return _TAIL_CALL_GEN_ENTRY_EFFECT(TAIL_CALL_ARGS);
+                    }
+                    tstate->py_recursion_remaining--;
+                    next_instr = frame->instr_ptr;
+                    if (IR_ACC_ENTRY_FAST_OK() && !frame->pending_redirect &&
+                        _PyIR_ContinuationKind(frame->return_slot) == _PyIR_CONT_ACC &&
+                    IR_HANDLER(*next_instr) == RESUME_ACC_CARRY && IR_RESUME_CAN_SKIP()) {
+                        assert(PyValue_IsNull(frame->base[_PyIR_ContinuationIndex(frame->return_slot)]));
+                        frame->instr_ptr = next_instr++;
+                        IR_DISPATCH_ACC(ir_resume_input);
+                    }
+                    unsigned int ir_entry_kind = _PyIR_ContinuationKind(frame->return_slot);
+                    unsigned int ir_entry_index = _PyIR_ContinuationIndex(frame->return_slot);
+                    if (IR_ACC_ENTRY_FAST_OK() && !frame->pending_redirect &&
+                        !(ir_entry_kind == _PyIR_CONT_LOCAL_REPLACE &&
+                        IR_COMPLETION_MAY_REENTER(frame->base[ir_entry_index])) &&
+                    !(ir_entry_kind == _PyIR_CONT_DISCARD && IR_COMPLETION_MAY_REENTER(ir_resume_input))) {
+                        frame->phase_state = 0;
+                        if (ir_entry_kind == _PyIR_CONT_DISCARD) {
+                            bool ir_closed = _PyValue_TryXCloseNoReentry(ir_resume_input);
+                            assert(ir_closed);
+                            (void)ir_closed;
+                        }
+                        else {
+                            PyValue ir_old = PyValue_NULL;
+                            if (ir_entry_kind == _PyIR_CONT_LOCAL_REPLACE) {
+                                ir_old = frame->base[ir_entry_index];
+                            }
+                            else {
+                                assert(ir_entry_kind == _PyIR_CONT_VACANT_HOME || ir_entry_kind == _PyIR_CONT_ACC);
+                                assert(PyValue_IsNull(frame->base[ir_entry_index]));
+                            }
+                            frame->base[ir_entry_index] = ir_resume_input;
+                            bool ir_closed = _PyValue_TryXCloseNoReentry(ir_old);
+                            assert(ir_closed);
+                            (void)ir_closed;
+                        }
+                        IR_SKIP_RESUME();
+                        if (ir_entry_kind == _PyIR_CONT_ACC) { IR_DISPATCH_MATERIALIZED(); }
+                        DISPATCH();
+                    }
+                    Py_MUSTTAIL return _TAIL_CALL_GEN_ENTRY_COMMITTED_EFFECT(TAIL_CALL_ARGS);
+                }
+            }
+        }
+
+        TARGET(SEND_GEN_ACC_E4_INSTRUMENTED_INSTRUCTION) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_INSTRUCTION;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_INSTRUCTION);
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            opcode = INSTRUMENTED_INSTRUCTION;
+            frame->phase_state = 0;
+            frame->phase_state = 0;
+            int next_opcode = _Py_call_instrumentation_instruction(
+                tstate, frame, this_instr);
+            if (next_opcode < 0) {
+                frame->phase_state = 0;
+                PROCESS_ERROR_AT(RAISE, 0, this_instr);
+            }
+            next_instr = this_instr;
+            if (_PyFb_HasEntry(next_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, next_opcode));
+            }
+            assert(next_opcode > 0 && next_opcode < 256);
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, next_opcode);
+            DISPATCH_GOTO();
+        }
+
+        TARGET(SEND_GEN_ACC_E4_INSTRUMENTED_LINE) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_LINE;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const prev_instr = frame->instr_ptr;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_LINE);
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            opcode = INSTRUMENTED_LINE;
+            int original_opcode = 0;
+            if (tstate->tracing) {
+                PyCodeObject *code = _PyFrame_GetCode(frame);
+                int index = _PyFrame_InstrOffset(frame, this_instr);
+                original_opcode = _PyCode_GetOriginalOpcode(code->_co_monitoring->lines, index);
+                next_instr = this_instr;
+            } else {
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                original_opcode = _Py_call_instrumentation_line(
+                    tstate, frame, this_instr, prev_instr);
+                // Explicit stack reload
+                slots = _PyFrame_Slots(frame);
+                if (original_opcode < 0) {
+                    next_instr = frame->instr_ptr+1;
+                    PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                }
+                next_instr = frame->instr_ptr;
+                if (next_instr != this_instr) {
+                    IR_DISPATCH_MATERIALIZED();
+                }
+            }
+            if (_PyFb_HasEntry(original_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, original_opcode));
+            }
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, original_opcode);
+            PRE_DISPATCH_GOTO();
+            DISPATCH_GOTO();
+        }
+
+        TARGET(SEND_GEN_ACC_E6) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = SEND_GEN;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(SEND_GEN);
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            PyValue receiver;
+            PyValue v;
+            // _CHECK_PEP_523
+            {
+                if (IS_PEP523_HOOKED(tstate)) {
+                    UPDATE_MISS_STATS(SEND);
+                    IR_JUMP_TO_ACC_MODE(SEND, 255, 6);
+                }
+            }
+            // _SEND_GEN_FRAME
+            {
+                v = window[2];
+                receiver = window[0];
+                if (!PyValue_IsObject(receiver)) {
+                    UPDATE_MISS_STATS(SEND);
+                    IR_JUMP_TO_ACC_MODE(SEND, 255, 6);
+                }
+                PyGenObject *gen = (PyGenObject *)PyValue_AsKnownObjectBorrow(receiver);
+                if (Py_TYPE(gen) != &PyGen_Type && Py_TYPE(gen) != &PyCoro_Type) {
+                    UPDATE_MISS_STATS(SEND);
+                    IR_JUMP_TO_ACC_MODE(SEND, 255, 6);
+                }
+                if (FT_ATOMIC_LOAD_INT8_RELAXED(gen->gi_frame_state) == FRAME_CREATED && !PyValue_IsNone(v)) {
+                    UPDATE_MISS_STATS(SEND);
+                    IR_JUMP_TO_ACC_MODE(SEND, 255, 6);
+                }
+                if (!gen_try_set_executing((PyGenObject *)gen)) {
+                    UPDATE_MISS_STATS(SEND);
+                    IR_JUMP_TO_ACC_MODE(SEND, 255, 6);
+                }
+                STAT_INC(SEND, hit);
+                frame->phase_state = 0;
+                {
+                    _PyInterpreterFrame *ir_resumed_frame = &gen->gi_iframe;
+                    PyValue ir_resume_input = PyValue_None;
+                    if (_PY_IR_SEND == _PY_IR_SEND) {
+                        ir_resume_input = IR_SLOT(IR_B(ir_word) + 2);
+                        IR_SLOT(IR_B(ir_word) + 2) = PyValue_NULL;
+                    }
+                    frame->return_slot = (_PY_IR_SEND == _PY_IR_SEND ? _PyIR_ContinuationAccumulator(IR_B(ir_word) + 2) : _PyFrame_PrimaryContinuation(frame, this_instr));
+                    frame->return_pc = next_instr;
+                    ir_resumed_frame->previous = frame;
+                    gen->gi_exc_state.previous_item = tstate->exc_info;
+                    tstate->exc_info = &gen->gi_exc_state;
+                    frame = tstate->current_frame = ir_resumed_frame;
+                    slots = _PyFrame_Slots(frame);
+                    ir_word = _PyIR_PayloadFromValue(ir_resume_input);
+                    if (tstate->py_recursion_remaining <= 0) {
+                        Py_MUSTTAIL return _TAIL_CALL_GEN_ENTRY_EFFECT(TAIL_CALL_ARGS);
+                    }
+                    tstate->py_recursion_remaining--;
+                    next_instr = frame->instr_ptr;
+                    if (IR_ACC_ENTRY_FAST_OK() && !frame->pending_redirect &&
+                        _PyIR_ContinuationKind(frame->return_slot) == _PyIR_CONT_ACC &&
+                    IR_HANDLER(*next_instr) == RESUME_ACC_CARRY && IR_RESUME_CAN_SKIP()) {
+                        assert(PyValue_IsNull(frame->base[_PyIR_ContinuationIndex(frame->return_slot)]));
+                        frame->instr_ptr = next_instr++;
+                        IR_DISPATCH_ACC(ir_resume_input);
+                    }
+                    unsigned int ir_entry_kind = _PyIR_ContinuationKind(frame->return_slot);
+                    unsigned int ir_entry_index = _PyIR_ContinuationIndex(frame->return_slot);
+                    if (IR_ACC_ENTRY_FAST_OK() && !frame->pending_redirect &&
+                        !(ir_entry_kind == _PyIR_CONT_LOCAL_REPLACE &&
+                        IR_COMPLETION_MAY_REENTER(frame->base[ir_entry_index])) &&
+                    !(ir_entry_kind == _PyIR_CONT_DISCARD && IR_COMPLETION_MAY_REENTER(ir_resume_input))) {
+                        frame->phase_state = 0;
+                        if (ir_entry_kind == _PyIR_CONT_DISCARD) {
+                            bool ir_closed = _PyValue_TryXCloseNoReentry(ir_resume_input);
+                            assert(ir_closed);
+                            (void)ir_closed;
+                        }
+                        else {
+                            PyValue ir_old = PyValue_NULL;
+                            if (ir_entry_kind == _PyIR_CONT_LOCAL_REPLACE) {
+                                ir_old = frame->base[ir_entry_index];
+                            }
+                            else {
+                                assert(ir_entry_kind == _PyIR_CONT_VACANT_HOME || ir_entry_kind == _PyIR_CONT_ACC);
+                                assert(PyValue_IsNull(frame->base[ir_entry_index]));
+                            }
+                            frame->base[ir_entry_index] = ir_resume_input;
+                            bool ir_closed = _PyValue_TryXCloseNoReentry(ir_old);
+                            assert(ir_closed);
+                            (void)ir_closed;
+                        }
+                        IR_SKIP_RESUME();
+                        if (ir_entry_kind == _PyIR_CONT_ACC) { IR_DISPATCH_MATERIALIZED(); }
+                        DISPATCH();
+                    }
+                    Py_MUSTTAIL return _TAIL_CALL_GEN_ENTRY_COMMITTED_EFFECT(TAIL_CALL_ARGS);
+                }
+            }
+        }
+
+        TARGET(SEND_GEN_ACC_E6_INSTRUMENTED_INSTRUCTION) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_INSTRUCTION;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_INSTRUCTION);
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            opcode = INSTRUMENTED_INSTRUCTION;
+            frame->phase_state = 0;
+            frame->phase_state = 0;
+            int next_opcode = _Py_call_instrumentation_instruction(
+                tstate, frame, this_instr);
+            if (next_opcode < 0) {
+                frame->phase_state = 0;
+                PROCESS_ERROR_AT(RAISE, 0, this_instr);
+            }
+            next_instr = this_instr;
+            if (_PyFb_HasEntry(next_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, next_opcode));
+            }
+            assert(next_opcode > 0 && next_opcode < 256);
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, next_opcode);
+            DISPATCH_GOTO();
+        }
+
+        TARGET(SEND_GEN_ACC_E6_INSTRUMENTED_LINE) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_LINE;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const prev_instr = frame->instr_ptr;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_LINE);
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            opcode = INSTRUMENTED_LINE;
+            int original_opcode = 0;
+            if (tstate->tracing) {
+                PyCodeObject *code = _PyFrame_GetCode(frame);
+                int index = _PyFrame_InstrOffset(frame, this_instr);
+                original_opcode = _PyCode_GetOriginalOpcode(code->_co_monitoring->lines, index);
+                next_instr = this_instr;
+            } else {
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                original_opcode = _Py_call_instrumentation_line(
+                    tstate, frame, this_instr, prev_instr);
+                // Explicit stack reload
+                slots = _PyFrame_Slots(frame);
+                if (original_opcode < 0) {
+                    next_instr = frame->instr_ptr+1;
+                    PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                }
+                next_instr = frame->instr_ptr;
+                if (next_instr != this_instr) {
+                    IR_DISPATCH_MATERIALIZED();
+                }
+            }
+            if (_PyFb_HasEntry(original_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, original_opcode));
+            }
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, original_opcode);
+            PRE_DISPATCH_GOTO();
+            DISPATCH_GOTO();
+        }
+
+        TARGET(SEND_GEN_ACC_IN2_E0) {
+            PyValue ir_accumulator = _PyIR_PayloadToValue(ir_word);
+            assert(frame->phase_state & _PyIR_PHASE_ACC_LIVE);
+            _PyValue_CheckHome(ir_accumulator);
+            ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+            (void)ir_accumulator;
+            int opcode = SEND_GEN;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(SEND_GEN);
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            PyValue receiver;
+            PyValue v;
+            // _CHECK_PEP_523
+            {
+                if (IS_PEP523_HOOKED(tstate)) {
+                    UPDATE_MISS_STATS(SEND);
+                    ir_word = _PyIR_PayloadFromValue(ir_accumulator);
+                    IR_JUMP_TO_ACC_MODE(SEND, 2, 0);
+                }
+            }
+            // _SEND_GEN_FRAME
+            {
+                v = ir_accumulator;
+                receiver = window[0];
+                if (!PyValue_IsObject(receiver)) {
+                    UPDATE_MISS_STATS(SEND);
+                    ir_word = _PyIR_PayloadFromValue(ir_accumulator);
+                    IR_JUMP_TO_ACC_MODE(SEND, 2, 0);
+                }
+                PyGenObject *gen = (PyGenObject *)PyValue_AsKnownObjectBorrow(receiver);
+                if (Py_TYPE(gen) != &PyGen_Type && Py_TYPE(gen) != &PyCoro_Type) {
+                    UPDATE_MISS_STATS(SEND);
+                    ir_word = _PyIR_PayloadFromValue(ir_accumulator);
+                    IR_JUMP_TO_ACC_MODE(SEND, 2, 0);
+                }
+                if (FT_ATOMIC_LOAD_INT8_RELAXED(gen->gi_frame_state) == FRAME_CREATED && !PyValue_IsNone(v)) {
+                    UPDATE_MISS_STATS(SEND);
+                    ir_word = _PyIR_PayloadFromValue(ir_accumulator);
+                    IR_JUMP_TO_ACC_MODE(SEND, 2, 0);
+                }
+                if (!gen_try_set_executing((PyGenObject *)gen)) {
+                    UPDATE_MISS_STATS(SEND);
+                    ir_word = _PyIR_PayloadFromValue(ir_accumulator);
+                    IR_JUMP_TO_ACC_MODE(SEND, 2, 0);
+                }
+                STAT_INC(SEND, hit);
+                frame->phase_state = 0;
+                {
+                    _PyInterpreterFrame *ir_resumed_frame = &gen->gi_iframe;
+                    PyValue ir_resume_input = PyValue_None;
+                    if (_PY_IR_SEND == _PY_IR_SEND) {
+                        ir_resume_input = ir_accumulator;
+                        ir_accumulator = PyValue_NULL;
+                        frame->phase_state &= ~_PyIR_PHASE_ACC_LIVE;
+                    }
+                    frame->return_slot = (_PY_IR_SEND == _PY_IR_SEND ? _PyIR_ContinuationVacant(IR_B(ir_word) + 2) : _PyFrame_PrimaryContinuation(frame, this_instr));
+                    frame->return_pc = next_instr;
+                    ir_resumed_frame->previous = frame;
+                    gen->gi_exc_state.previous_item = tstate->exc_info;
+                    tstate->exc_info = &gen->gi_exc_state;
+                    frame = tstate->current_frame = ir_resumed_frame;
+                    slots = _PyFrame_Slots(frame);
+                    ir_word = _PyIR_PayloadFromValue(ir_resume_input);
+                    if (tstate->py_recursion_remaining <= 0) {
+                        Py_MUSTTAIL return _TAIL_CALL_GEN_ENTRY_EFFECT(TAIL_CALL_ARGS);
+                    }
+                    tstate->py_recursion_remaining--;
+                    next_instr = frame->instr_ptr;
+                    if (IR_ACC_ENTRY_FAST_OK() && !frame->pending_redirect &&
+                        _PyIR_ContinuationKind(frame->return_slot) == _PyIR_CONT_ACC &&
+                    IR_HANDLER(*next_instr) == RESUME_ACC_CARRY && IR_RESUME_CAN_SKIP()) {
+                        assert(PyValue_IsNull(frame->base[_PyIR_ContinuationIndex(frame->return_slot)]));
+                        frame->instr_ptr = next_instr++;
+                        IR_DISPATCH_ACC(ir_resume_input);
+                    }
+                    unsigned int ir_entry_kind = _PyIR_ContinuationKind(frame->return_slot);
+                    unsigned int ir_entry_index = _PyIR_ContinuationIndex(frame->return_slot);
+                    if (IR_ACC_ENTRY_FAST_OK() && !frame->pending_redirect &&
+                        !(ir_entry_kind == _PyIR_CONT_LOCAL_REPLACE &&
+                        IR_COMPLETION_MAY_REENTER(frame->base[ir_entry_index])) &&
+                    !(ir_entry_kind == _PyIR_CONT_DISCARD && IR_COMPLETION_MAY_REENTER(ir_resume_input))) {
+                        frame->phase_state = 0;
+                        if (ir_entry_kind == _PyIR_CONT_DISCARD) {
+                            bool ir_closed = _PyValue_TryXCloseNoReentry(ir_resume_input);
+                            assert(ir_closed);
+                            (void)ir_closed;
+                        }
+                        else {
+                            PyValue ir_old = PyValue_NULL;
+                            if (ir_entry_kind == _PyIR_CONT_LOCAL_REPLACE) {
+                                ir_old = frame->base[ir_entry_index];
+                            }
+                            else {
+                                assert(ir_entry_kind == _PyIR_CONT_VACANT_HOME || ir_entry_kind == _PyIR_CONT_ACC);
+                                assert(PyValue_IsNull(frame->base[ir_entry_index]));
+                            }
+                            frame->base[ir_entry_index] = ir_resume_input;
+                            bool ir_closed = _PyValue_TryXCloseNoReentry(ir_old);
+                            assert(ir_closed);
+                            (void)ir_closed;
+                        }
+                        IR_SKIP_RESUME();
+                        if (ir_entry_kind == _PyIR_CONT_ACC) { IR_DISPATCH_MATERIALIZED(); }
+                        DISPATCH();
+                    }
+                    Py_MUSTTAIL return _TAIL_CALL_GEN_ENTRY_COMMITTED_EFFECT(TAIL_CALL_ARGS);
+                }
+            }
+        }
+
+        TARGET(SEND_GEN_ACC_IN2_E0_HOME) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = SEND_GEN;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(SEND_GEN);
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            PyValue receiver;
+            PyValue v;
+            // _CHECK_PEP_523
+            {
+                if (IS_PEP523_HOOKED(tstate)) {
+                    UPDATE_MISS_STATS(SEND);
+                    IR_JUMP_TO_ACC_MATERIALIZED(SEND, 2, 0);
+                }
+            }
+            // _SEND_GEN_FRAME
+            {
+                v = window[2];
+                receiver = window[0];
+                if (!PyValue_IsObject(receiver)) {
+                    UPDATE_MISS_STATS(SEND);
+                    IR_JUMP_TO_ACC_MATERIALIZED(SEND, 2, 0);
+                }
+                PyGenObject *gen = (PyGenObject *)PyValue_AsKnownObjectBorrow(receiver);
+                if (Py_TYPE(gen) != &PyGen_Type && Py_TYPE(gen) != &PyCoro_Type) {
+                    UPDATE_MISS_STATS(SEND);
+                    IR_JUMP_TO_ACC_MATERIALIZED(SEND, 2, 0);
+                }
+                if (FT_ATOMIC_LOAD_INT8_RELAXED(gen->gi_frame_state) == FRAME_CREATED && !PyValue_IsNone(v)) {
+                    UPDATE_MISS_STATS(SEND);
+                    IR_JUMP_TO_ACC_MATERIALIZED(SEND, 2, 0);
+                }
+                if (!gen_try_set_executing((PyGenObject *)gen)) {
+                    UPDATE_MISS_STATS(SEND);
+                    IR_JUMP_TO_ACC_MATERIALIZED(SEND, 2, 0);
+                }
+                STAT_INC(SEND, hit);
+                frame->phase_state = 0;
+                {
+                    _PyInterpreterFrame *ir_resumed_frame = &gen->gi_iframe;
+                    PyValue ir_resume_input = PyValue_None;
+                    if (_PY_IR_SEND == _PY_IR_SEND) {
+                        ir_resume_input = IR_SLOT(IR_B(ir_word) + 2);
+                        IR_SLOT(IR_B(ir_word) + 2) = PyValue_NULL;
+                    }
+                    frame->return_slot = (_PY_IR_SEND == _PY_IR_SEND ? _PyIR_ContinuationVacant(IR_B(ir_word) + 2) : _PyFrame_PrimaryContinuation(frame, this_instr));
+                    frame->return_pc = next_instr;
+                    ir_resumed_frame->previous = frame;
+                    gen->gi_exc_state.previous_item = tstate->exc_info;
+                    tstate->exc_info = &gen->gi_exc_state;
+                    frame = tstate->current_frame = ir_resumed_frame;
+                    slots = _PyFrame_Slots(frame);
+                    ir_word = _PyIR_PayloadFromValue(ir_resume_input);
+                    if (tstate->py_recursion_remaining <= 0) {
+                        Py_MUSTTAIL return _TAIL_CALL_GEN_ENTRY_EFFECT(TAIL_CALL_ARGS);
+                    }
+                    tstate->py_recursion_remaining--;
+                    next_instr = frame->instr_ptr;
+                    if (IR_ACC_ENTRY_FAST_OK() && !frame->pending_redirect &&
+                        _PyIR_ContinuationKind(frame->return_slot) == _PyIR_CONT_ACC &&
+                    IR_HANDLER(*next_instr) == RESUME_ACC_CARRY && IR_RESUME_CAN_SKIP()) {
+                        assert(PyValue_IsNull(frame->base[_PyIR_ContinuationIndex(frame->return_slot)]));
+                        frame->instr_ptr = next_instr++;
+                        IR_DISPATCH_ACC(ir_resume_input);
+                    }
+                    unsigned int ir_entry_kind = _PyIR_ContinuationKind(frame->return_slot);
+                    unsigned int ir_entry_index = _PyIR_ContinuationIndex(frame->return_slot);
+                    if (IR_ACC_ENTRY_FAST_OK() && !frame->pending_redirect &&
+                        !(ir_entry_kind == _PyIR_CONT_LOCAL_REPLACE &&
+                        IR_COMPLETION_MAY_REENTER(frame->base[ir_entry_index])) &&
+                    !(ir_entry_kind == _PyIR_CONT_DISCARD && IR_COMPLETION_MAY_REENTER(ir_resume_input))) {
+                        frame->phase_state = 0;
+                        if (ir_entry_kind == _PyIR_CONT_DISCARD) {
+                            bool ir_closed = _PyValue_TryXCloseNoReentry(ir_resume_input);
+                            assert(ir_closed);
+                            (void)ir_closed;
+                        }
+                        else {
+                            PyValue ir_old = PyValue_NULL;
+                            if (ir_entry_kind == _PyIR_CONT_LOCAL_REPLACE) {
+                                ir_old = frame->base[ir_entry_index];
+                            }
+                            else {
+                                assert(ir_entry_kind == _PyIR_CONT_VACANT_HOME || ir_entry_kind == _PyIR_CONT_ACC);
+                                assert(PyValue_IsNull(frame->base[ir_entry_index]));
+                            }
+                            frame->base[ir_entry_index] = ir_resume_input;
+                            bool ir_closed = _PyValue_TryXCloseNoReentry(ir_old);
+                            assert(ir_closed);
+                            (void)ir_closed;
+                        }
+                        IR_SKIP_RESUME();
+                        if (ir_entry_kind == _PyIR_CONT_ACC) { IR_DISPATCH_MATERIALIZED(); }
+                        DISPATCH();
+                    }
+                    Py_MUSTTAIL return _TAIL_CALL_GEN_ENTRY_COMMITTED_EFFECT(TAIL_CALL_ARGS);
+                }
+            }
+        }
+
+TARGET(SEND_GEN_ACC_IN2_E0_INSTRUMENTED_INSTRUCTION) {
+            PyValue ir_accumulator = _PyIR_PayloadToValue(ir_word);
+            ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+            int opcode;
+            _PyValueTemps *const value_temps = NULL;
+            assert(PyValue_IsNull(IR_SLOT(IR_B(ir_word) + 2)));
+            IR_SLOT(IR_B(ir_word) + 2) = ir_accumulator;
+            frame->phase_state = 0;
+            opcode = SEND_GEN_ACC_IN2_E0_INSTRUMENTED_INSTRUCTION_HOME;
+            DISPATCH_GOTO();
+        }
+
+        TARGET(SEND_GEN_ACC_IN2_E0_INSTRUMENTED_INSTRUCTION_HOME) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_INSTRUCTION;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_INSTRUCTION);
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            opcode = INSTRUMENTED_INSTRUCTION;
+            frame->phase_state = 0;
+            frame->phase_state = 0;
+            int next_opcode = _Py_call_instrumentation_instruction(
+                tstate, frame, this_instr);
+            if (next_opcode < 0) {
+                frame->phase_state = 0;
+                PROCESS_ERROR_AT(RAISE, 0, this_instr);
+            }
+            next_instr = this_instr;
+            if (_PyFb_HasEntry(next_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, next_opcode));
+            }
+            assert(next_opcode > 0 && next_opcode < 256);
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, next_opcode);
+            DISPATCH_GOTO();
+        }
+
+TARGET(SEND_GEN_ACC_IN2_E0_INSTRUMENTED_LINE) {
+            PyValue ir_accumulator = _PyIR_PayloadToValue(ir_word);
+            ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+            int opcode;
+            _PyValueTemps *const value_temps = NULL;
+            assert(PyValue_IsNull(IR_SLOT(IR_B(ir_word) + 2)));
+            IR_SLOT(IR_B(ir_word) + 2) = ir_accumulator;
+            frame->phase_state = 0;
+            opcode = SEND_GEN_ACC_IN2_E0_INSTRUMENTED_LINE_HOME;
+            DISPATCH_GOTO();
+        }
+
+        TARGET(SEND_GEN_ACC_IN2_E0_INSTRUMENTED_LINE_HOME) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_LINE;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const prev_instr = frame->instr_ptr;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_LINE);
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            opcode = INSTRUMENTED_LINE;
+            int original_opcode = 0;
+            if (tstate->tracing) {
+                PyCodeObject *code = _PyFrame_GetCode(frame);
+                int index = _PyFrame_InstrOffset(frame, this_instr);
+                original_opcode = _PyCode_GetOriginalOpcode(code->_co_monitoring->lines, index);
+                next_instr = this_instr;
+            } else {
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                original_opcode = _Py_call_instrumentation_line(
+                    tstate, frame, this_instr, prev_instr);
+                // Explicit stack reload
+                slots = _PyFrame_Slots(frame);
+                if (original_opcode < 0) {
+                    next_instr = frame->instr_ptr+1;
+                    PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                }
+                next_instr = frame->instr_ptr;
+                if (next_instr != this_instr) {
+                    IR_DISPATCH_MATERIALIZED();
+                }
+            }
+            if (_PyFb_HasEntry(original_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, original_opcode));
+            }
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, original_opcode);
+            PRE_DISPATCH_GOTO();
+            DISPATCH_GOTO();
+        }
+
+        TARGET(SEND_GEN_ACC_IN2_E2) {
+            PyValue ir_accumulator = _PyIR_PayloadToValue(ir_word);
+            assert(frame->phase_state & _PyIR_PHASE_ACC_LIVE);
+            _PyValue_CheckHome(ir_accumulator);
+            ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+            (void)ir_accumulator;
+            int opcode = SEND_GEN;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(SEND_GEN);
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            PyValue receiver;
+            PyValue v;
+            // _CHECK_PEP_523
+            {
+                if (IS_PEP523_HOOKED(tstate)) {
+                    UPDATE_MISS_STATS(SEND);
+                    ir_word = _PyIR_PayloadFromValue(ir_accumulator);
+                    IR_JUMP_TO_ACC_MODE(SEND, 2, 2);
+                }
+            }
+            // _SEND_GEN_FRAME
+            {
+                v = ir_accumulator;
+                receiver = window[0];
+                if (!PyValue_IsObject(receiver)) {
+                    UPDATE_MISS_STATS(SEND);
+                    ir_word = _PyIR_PayloadFromValue(ir_accumulator);
+                    IR_JUMP_TO_ACC_MODE(SEND, 2, 2);
+                }
+                PyGenObject *gen = (PyGenObject *)PyValue_AsKnownObjectBorrow(receiver);
+                if (Py_TYPE(gen) != &PyGen_Type && Py_TYPE(gen) != &PyCoro_Type) {
+                    UPDATE_MISS_STATS(SEND);
+                    ir_word = _PyIR_PayloadFromValue(ir_accumulator);
+                    IR_JUMP_TO_ACC_MODE(SEND, 2, 2);
+                }
+                if (FT_ATOMIC_LOAD_INT8_RELAXED(gen->gi_frame_state) == FRAME_CREATED && !PyValue_IsNone(v)) {
+                    UPDATE_MISS_STATS(SEND);
+                    ir_word = _PyIR_PayloadFromValue(ir_accumulator);
+                    IR_JUMP_TO_ACC_MODE(SEND, 2, 2);
+                }
+                if (!gen_try_set_executing((PyGenObject *)gen)) {
+                    UPDATE_MISS_STATS(SEND);
+                    ir_word = _PyIR_PayloadFromValue(ir_accumulator);
+                    IR_JUMP_TO_ACC_MODE(SEND, 2, 2);
+                }
+                STAT_INC(SEND, hit);
+                frame->phase_state = 0;
+                {
+                    _PyInterpreterFrame *ir_resumed_frame = &gen->gi_iframe;
+                    PyValue ir_resume_input = PyValue_None;
+                    if (_PY_IR_SEND == _PY_IR_SEND) {
+                        ir_resume_input = ir_accumulator;
+                        ir_accumulator = PyValue_NULL;
+                        frame->phase_state &= ~_PyIR_PHASE_ACC_LIVE;
+                    }
+                    frame->return_slot = (_PY_IR_SEND == _PY_IR_SEND ? _PyIR_ContinuationAccumulator(IR_B(ir_word) + 2) : _PyFrame_PrimaryContinuation(frame, this_instr));
+                    frame->return_pc = next_instr;
+                    ir_resumed_frame->previous = frame;
+                    gen->gi_exc_state.previous_item = tstate->exc_info;
+                    tstate->exc_info = &gen->gi_exc_state;
+                    frame = tstate->current_frame = ir_resumed_frame;
+                    slots = _PyFrame_Slots(frame);
+                    ir_word = _PyIR_PayloadFromValue(ir_resume_input);
+                    if (tstate->py_recursion_remaining <= 0) {
+                        Py_MUSTTAIL return _TAIL_CALL_GEN_ENTRY_EFFECT(TAIL_CALL_ARGS);
+                    }
+                    tstate->py_recursion_remaining--;
+                    next_instr = frame->instr_ptr;
+                    if (IR_ACC_ENTRY_FAST_OK() && !frame->pending_redirect &&
+                        _PyIR_ContinuationKind(frame->return_slot) == _PyIR_CONT_ACC &&
+                    IR_HANDLER(*next_instr) == RESUME_ACC_CARRY && IR_RESUME_CAN_SKIP()) {
+                        assert(PyValue_IsNull(frame->base[_PyIR_ContinuationIndex(frame->return_slot)]));
+                        frame->instr_ptr = next_instr++;
+                        IR_DISPATCH_ACC(ir_resume_input);
+                    }
+                    unsigned int ir_entry_kind = _PyIR_ContinuationKind(frame->return_slot);
+                    unsigned int ir_entry_index = _PyIR_ContinuationIndex(frame->return_slot);
+                    if (IR_ACC_ENTRY_FAST_OK() && !frame->pending_redirect &&
+                        !(ir_entry_kind == _PyIR_CONT_LOCAL_REPLACE &&
+                        IR_COMPLETION_MAY_REENTER(frame->base[ir_entry_index])) &&
+                    !(ir_entry_kind == _PyIR_CONT_DISCARD && IR_COMPLETION_MAY_REENTER(ir_resume_input))) {
+                        frame->phase_state = 0;
+                        if (ir_entry_kind == _PyIR_CONT_DISCARD) {
+                            bool ir_closed = _PyValue_TryXCloseNoReentry(ir_resume_input);
+                            assert(ir_closed);
+                            (void)ir_closed;
+                        }
+                        else {
+                            PyValue ir_old = PyValue_NULL;
+                            if (ir_entry_kind == _PyIR_CONT_LOCAL_REPLACE) {
+                                ir_old = frame->base[ir_entry_index];
+                            }
+                            else {
+                                assert(ir_entry_kind == _PyIR_CONT_VACANT_HOME || ir_entry_kind == _PyIR_CONT_ACC);
+                                assert(PyValue_IsNull(frame->base[ir_entry_index]));
+                            }
+                            frame->base[ir_entry_index] = ir_resume_input;
+                            bool ir_closed = _PyValue_TryXCloseNoReentry(ir_old);
+                            assert(ir_closed);
+                            (void)ir_closed;
+                        }
+                        IR_SKIP_RESUME();
+                        if (ir_entry_kind == _PyIR_CONT_ACC) { IR_DISPATCH_MATERIALIZED(); }
+                        DISPATCH();
+                    }
+                    Py_MUSTTAIL return _TAIL_CALL_GEN_ENTRY_COMMITTED_EFFECT(TAIL_CALL_ARGS);
+                }
+            }
+        }
+
+        TARGET(SEND_GEN_ACC_IN2_E2_HOME) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = SEND_GEN;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(SEND_GEN);
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            PyValue receiver;
+            PyValue v;
+            // _CHECK_PEP_523
+            {
+                if (IS_PEP523_HOOKED(tstate)) {
+                    UPDATE_MISS_STATS(SEND);
+                    IR_JUMP_TO_ACC_MATERIALIZED(SEND, 2, 2);
+                }
+            }
+            // _SEND_GEN_FRAME
+            {
+                v = window[2];
+                receiver = window[0];
+                if (!PyValue_IsObject(receiver)) {
+                    UPDATE_MISS_STATS(SEND);
+                    IR_JUMP_TO_ACC_MATERIALIZED(SEND, 2, 2);
+                }
+                PyGenObject *gen = (PyGenObject *)PyValue_AsKnownObjectBorrow(receiver);
+                if (Py_TYPE(gen) != &PyGen_Type && Py_TYPE(gen) != &PyCoro_Type) {
+                    UPDATE_MISS_STATS(SEND);
+                    IR_JUMP_TO_ACC_MATERIALIZED(SEND, 2, 2);
+                }
+                if (FT_ATOMIC_LOAD_INT8_RELAXED(gen->gi_frame_state) == FRAME_CREATED && !PyValue_IsNone(v)) {
+                    UPDATE_MISS_STATS(SEND);
+                    IR_JUMP_TO_ACC_MATERIALIZED(SEND, 2, 2);
+                }
+                if (!gen_try_set_executing((PyGenObject *)gen)) {
+                    UPDATE_MISS_STATS(SEND);
+                    IR_JUMP_TO_ACC_MATERIALIZED(SEND, 2, 2);
+                }
+                STAT_INC(SEND, hit);
+                frame->phase_state = 0;
+                {
+                    _PyInterpreterFrame *ir_resumed_frame = &gen->gi_iframe;
+                    PyValue ir_resume_input = PyValue_None;
+                    if (_PY_IR_SEND == _PY_IR_SEND) {
+                        ir_resume_input = IR_SLOT(IR_B(ir_word) + 2);
+                        IR_SLOT(IR_B(ir_word) + 2) = PyValue_NULL;
+                    }
+                    frame->return_slot = (_PY_IR_SEND == _PY_IR_SEND ? _PyIR_ContinuationAccumulator(IR_B(ir_word) + 2) : _PyFrame_PrimaryContinuation(frame, this_instr));
+                    frame->return_pc = next_instr;
+                    ir_resumed_frame->previous = frame;
+                    gen->gi_exc_state.previous_item = tstate->exc_info;
+                    tstate->exc_info = &gen->gi_exc_state;
+                    frame = tstate->current_frame = ir_resumed_frame;
+                    slots = _PyFrame_Slots(frame);
+                    ir_word = _PyIR_PayloadFromValue(ir_resume_input);
+                    if (tstate->py_recursion_remaining <= 0) {
+                        Py_MUSTTAIL return _TAIL_CALL_GEN_ENTRY_EFFECT(TAIL_CALL_ARGS);
+                    }
+                    tstate->py_recursion_remaining--;
+                    next_instr = frame->instr_ptr;
+                    if (IR_ACC_ENTRY_FAST_OK() && !frame->pending_redirect &&
+                        _PyIR_ContinuationKind(frame->return_slot) == _PyIR_CONT_ACC &&
+                    IR_HANDLER(*next_instr) == RESUME_ACC_CARRY && IR_RESUME_CAN_SKIP()) {
+                        assert(PyValue_IsNull(frame->base[_PyIR_ContinuationIndex(frame->return_slot)]));
+                        frame->instr_ptr = next_instr++;
+                        IR_DISPATCH_ACC(ir_resume_input);
+                    }
+                    unsigned int ir_entry_kind = _PyIR_ContinuationKind(frame->return_slot);
+                    unsigned int ir_entry_index = _PyIR_ContinuationIndex(frame->return_slot);
+                    if (IR_ACC_ENTRY_FAST_OK() && !frame->pending_redirect &&
+                        !(ir_entry_kind == _PyIR_CONT_LOCAL_REPLACE &&
+                        IR_COMPLETION_MAY_REENTER(frame->base[ir_entry_index])) &&
+                    !(ir_entry_kind == _PyIR_CONT_DISCARD && IR_COMPLETION_MAY_REENTER(ir_resume_input))) {
+                        frame->phase_state = 0;
+                        if (ir_entry_kind == _PyIR_CONT_DISCARD) {
+                            bool ir_closed = _PyValue_TryXCloseNoReentry(ir_resume_input);
+                            assert(ir_closed);
+                            (void)ir_closed;
+                        }
+                        else {
+                            PyValue ir_old = PyValue_NULL;
+                            if (ir_entry_kind == _PyIR_CONT_LOCAL_REPLACE) {
+                                ir_old = frame->base[ir_entry_index];
+                            }
+                            else {
+                                assert(ir_entry_kind == _PyIR_CONT_VACANT_HOME || ir_entry_kind == _PyIR_CONT_ACC);
+                                assert(PyValue_IsNull(frame->base[ir_entry_index]));
+                            }
+                            frame->base[ir_entry_index] = ir_resume_input;
+                            bool ir_closed = _PyValue_TryXCloseNoReentry(ir_old);
+                            assert(ir_closed);
+                            (void)ir_closed;
+                        }
+                        IR_SKIP_RESUME();
+                        if (ir_entry_kind == _PyIR_CONT_ACC) { IR_DISPATCH_MATERIALIZED(); }
+                        DISPATCH();
+                    }
+                    Py_MUSTTAIL return _TAIL_CALL_GEN_ENTRY_COMMITTED_EFFECT(TAIL_CALL_ARGS);
+                }
+            }
+        }
+
+TARGET(SEND_GEN_ACC_IN2_E2_INSTRUMENTED_INSTRUCTION) {
+            PyValue ir_accumulator = _PyIR_PayloadToValue(ir_word);
+            ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+            int opcode;
+            _PyValueTemps *const value_temps = NULL;
+            assert(PyValue_IsNull(IR_SLOT(IR_B(ir_word) + 2)));
+            IR_SLOT(IR_B(ir_word) + 2) = ir_accumulator;
+            frame->phase_state = 0;
+            opcode = SEND_GEN_ACC_IN2_E2_INSTRUMENTED_INSTRUCTION_HOME;
+            DISPATCH_GOTO();
+        }
+
+        TARGET(SEND_GEN_ACC_IN2_E2_INSTRUMENTED_INSTRUCTION_HOME) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_INSTRUCTION;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_INSTRUCTION);
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            opcode = INSTRUMENTED_INSTRUCTION;
+            frame->phase_state = 0;
+            frame->phase_state = 0;
+            int next_opcode = _Py_call_instrumentation_instruction(
+                tstate, frame, this_instr);
+            if (next_opcode < 0) {
+                frame->phase_state = 0;
+                PROCESS_ERROR_AT(RAISE, 0, this_instr);
+            }
+            next_instr = this_instr;
+            if (_PyFb_HasEntry(next_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, next_opcode));
+            }
+            assert(next_opcode > 0 && next_opcode < 256);
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, next_opcode);
+            DISPATCH_GOTO();
+        }
+
+TARGET(SEND_GEN_ACC_IN2_E2_INSTRUMENTED_LINE) {
+            PyValue ir_accumulator = _PyIR_PayloadToValue(ir_word);
+            ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+            int opcode;
+            _PyValueTemps *const value_temps = NULL;
+            assert(PyValue_IsNull(IR_SLOT(IR_B(ir_word) + 2)));
+            IR_SLOT(IR_B(ir_word) + 2) = ir_accumulator;
+            frame->phase_state = 0;
+            opcode = SEND_GEN_ACC_IN2_E2_INSTRUMENTED_LINE_HOME;
+            DISPATCH_GOTO();
+        }
+
+        TARGET(SEND_GEN_ACC_IN2_E2_INSTRUMENTED_LINE_HOME) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_LINE;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const prev_instr = frame->instr_ptr;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_LINE);
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            opcode = INSTRUMENTED_LINE;
+            int original_opcode = 0;
+            if (tstate->tracing) {
+                PyCodeObject *code = _PyFrame_GetCode(frame);
+                int index = _PyFrame_InstrOffset(frame, this_instr);
+                original_opcode = _PyCode_GetOriginalOpcode(code->_co_monitoring->lines, index);
+                next_instr = this_instr;
+            } else {
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                original_opcode = _Py_call_instrumentation_line(
+                    tstate, frame, this_instr, prev_instr);
+                // Explicit stack reload
+                slots = _PyFrame_Slots(frame);
+                if (original_opcode < 0) {
+                    next_instr = frame->instr_ptr+1;
+                    PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                }
+                next_instr = frame->instr_ptr;
+                if (next_instr != this_instr) {
+                    IR_DISPATCH_MATERIALIZED();
+                }
+            }
+            if (_PyFb_HasEntry(original_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, original_opcode));
+            }
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, original_opcode);
+            PRE_DISPATCH_GOTO();
+            DISPATCH_GOTO();
+        }
+
+        TARGET(SEND_GEN_ACC_IN2_E4) {
+            PyValue ir_accumulator = _PyIR_PayloadToValue(ir_word);
+            assert(frame->phase_state & _PyIR_PHASE_ACC_LIVE);
+            _PyValue_CheckHome(ir_accumulator);
+            ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+            (void)ir_accumulator;
+            int opcode = SEND_GEN;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(SEND_GEN);
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            PyValue receiver;
+            PyValue v;
+            // _CHECK_PEP_523
+            {
+                if (IS_PEP523_HOOKED(tstate)) {
+                    UPDATE_MISS_STATS(SEND);
+                    ir_word = _PyIR_PayloadFromValue(ir_accumulator);
+                    IR_JUMP_TO_ACC_MODE(SEND, 2, 4);
+                }
+            }
+            // _SEND_GEN_FRAME
+            {
+                v = ir_accumulator;
+                receiver = window[0];
+                if (!PyValue_IsObject(receiver)) {
+                    UPDATE_MISS_STATS(SEND);
+                    ir_word = _PyIR_PayloadFromValue(ir_accumulator);
+                    IR_JUMP_TO_ACC_MODE(SEND, 2, 4);
+                }
+                PyGenObject *gen = (PyGenObject *)PyValue_AsKnownObjectBorrow(receiver);
+                if (Py_TYPE(gen) != &PyGen_Type && Py_TYPE(gen) != &PyCoro_Type) {
+                    UPDATE_MISS_STATS(SEND);
+                    ir_word = _PyIR_PayloadFromValue(ir_accumulator);
+                    IR_JUMP_TO_ACC_MODE(SEND, 2, 4);
+                }
+                if (FT_ATOMIC_LOAD_INT8_RELAXED(gen->gi_frame_state) == FRAME_CREATED && !PyValue_IsNone(v)) {
+                    UPDATE_MISS_STATS(SEND);
+                    ir_word = _PyIR_PayloadFromValue(ir_accumulator);
+                    IR_JUMP_TO_ACC_MODE(SEND, 2, 4);
+                }
+                if (!gen_try_set_executing((PyGenObject *)gen)) {
+                    UPDATE_MISS_STATS(SEND);
+                    ir_word = _PyIR_PayloadFromValue(ir_accumulator);
+                    IR_JUMP_TO_ACC_MODE(SEND, 2, 4);
+                }
+                STAT_INC(SEND, hit);
+                frame->phase_state = 0;
+                {
+                    _PyInterpreterFrame *ir_resumed_frame = &gen->gi_iframe;
+                    PyValue ir_resume_input = PyValue_None;
+                    if (_PY_IR_SEND == _PY_IR_SEND) {
+                        ir_resume_input = ir_accumulator;
+                        ir_accumulator = PyValue_NULL;
+                        frame->phase_state &= ~_PyIR_PHASE_ACC_LIVE;
+                    }
+                    frame->return_slot = (_PY_IR_SEND == _PY_IR_SEND ? _PyIR_ContinuationVacant(IR_B(ir_word) + 2) : _PyFrame_PrimaryContinuation(frame, this_instr));
+                    frame->return_pc = next_instr;
+                    ir_resumed_frame->previous = frame;
+                    gen->gi_exc_state.previous_item = tstate->exc_info;
+                    tstate->exc_info = &gen->gi_exc_state;
+                    frame = tstate->current_frame = ir_resumed_frame;
+                    slots = _PyFrame_Slots(frame);
+                    ir_word = _PyIR_PayloadFromValue(ir_resume_input);
+                    if (tstate->py_recursion_remaining <= 0) {
+                        Py_MUSTTAIL return _TAIL_CALL_GEN_ENTRY_EFFECT(TAIL_CALL_ARGS);
+                    }
+                    tstate->py_recursion_remaining--;
+                    next_instr = frame->instr_ptr;
+                    if (IR_ACC_ENTRY_FAST_OK() && !frame->pending_redirect &&
+                        _PyIR_ContinuationKind(frame->return_slot) == _PyIR_CONT_ACC &&
+                    IR_HANDLER(*next_instr) == RESUME_ACC_CARRY && IR_RESUME_CAN_SKIP()) {
+                        assert(PyValue_IsNull(frame->base[_PyIR_ContinuationIndex(frame->return_slot)]));
+                        frame->instr_ptr = next_instr++;
+                        IR_DISPATCH_ACC(ir_resume_input);
+                    }
+                    unsigned int ir_entry_kind = _PyIR_ContinuationKind(frame->return_slot);
+                    unsigned int ir_entry_index = _PyIR_ContinuationIndex(frame->return_slot);
+                    if (IR_ACC_ENTRY_FAST_OK() && !frame->pending_redirect &&
+                        !(ir_entry_kind == _PyIR_CONT_LOCAL_REPLACE &&
+                        IR_COMPLETION_MAY_REENTER(frame->base[ir_entry_index])) &&
+                    !(ir_entry_kind == _PyIR_CONT_DISCARD && IR_COMPLETION_MAY_REENTER(ir_resume_input))) {
+                        frame->phase_state = 0;
+                        if (ir_entry_kind == _PyIR_CONT_DISCARD) {
+                            bool ir_closed = _PyValue_TryXCloseNoReentry(ir_resume_input);
+                            assert(ir_closed);
+                            (void)ir_closed;
+                        }
+                        else {
+                            PyValue ir_old = PyValue_NULL;
+                            if (ir_entry_kind == _PyIR_CONT_LOCAL_REPLACE) {
+                                ir_old = frame->base[ir_entry_index];
+                            }
+                            else {
+                                assert(ir_entry_kind == _PyIR_CONT_VACANT_HOME || ir_entry_kind == _PyIR_CONT_ACC);
+                                assert(PyValue_IsNull(frame->base[ir_entry_index]));
+                            }
+                            frame->base[ir_entry_index] = ir_resume_input;
+                            bool ir_closed = _PyValue_TryXCloseNoReentry(ir_old);
+                            assert(ir_closed);
+                            (void)ir_closed;
+                        }
+                        IR_SKIP_RESUME();
+                        if (ir_entry_kind == _PyIR_CONT_ACC) { IR_DISPATCH_MATERIALIZED(); }
+                        DISPATCH();
+                    }
+                    Py_MUSTTAIL return _TAIL_CALL_GEN_ENTRY_COMMITTED_EFFECT(TAIL_CALL_ARGS);
+                }
+            }
+        }
+
+        TARGET(SEND_GEN_ACC_IN2_E4_HOME) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = SEND_GEN;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(SEND_GEN);
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            PyValue receiver;
+            PyValue v;
+            // _CHECK_PEP_523
+            {
+                if (IS_PEP523_HOOKED(tstate)) {
+                    UPDATE_MISS_STATS(SEND);
+                    IR_JUMP_TO_ACC_MATERIALIZED(SEND, 2, 4);
+                }
+            }
+            // _SEND_GEN_FRAME
+            {
+                v = window[2];
+                receiver = window[0];
+                if (!PyValue_IsObject(receiver)) {
+                    UPDATE_MISS_STATS(SEND);
+                    IR_JUMP_TO_ACC_MATERIALIZED(SEND, 2, 4);
+                }
+                PyGenObject *gen = (PyGenObject *)PyValue_AsKnownObjectBorrow(receiver);
+                if (Py_TYPE(gen) != &PyGen_Type && Py_TYPE(gen) != &PyCoro_Type) {
+                    UPDATE_MISS_STATS(SEND);
+                    IR_JUMP_TO_ACC_MATERIALIZED(SEND, 2, 4);
+                }
+                if (FT_ATOMIC_LOAD_INT8_RELAXED(gen->gi_frame_state) == FRAME_CREATED && !PyValue_IsNone(v)) {
+                    UPDATE_MISS_STATS(SEND);
+                    IR_JUMP_TO_ACC_MATERIALIZED(SEND, 2, 4);
+                }
+                if (!gen_try_set_executing((PyGenObject *)gen)) {
+                    UPDATE_MISS_STATS(SEND);
+                    IR_JUMP_TO_ACC_MATERIALIZED(SEND, 2, 4);
+                }
+                STAT_INC(SEND, hit);
+                frame->phase_state = 0;
+                {
+                    _PyInterpreterFrame *ir_resumed_frame = &gen->gi_iframe;
+                    PyValue ir_resume_input = PyValue_None;
+                    if (_PY_IR_SEND == _PY_IR_SEND) {
+                        ir_resume_input = IR_SLOT(IR_B(ir_word) + 2);
+                        IR_SLOT(IR_B(ir_word) + 2) = PyValue_NULL;
+                    }
+                    frame->return_slot = (_PY_IR_SEND == _PY_IR_SEND ? _PyIR_ContinuationVacant(IR_B(ir_word) + 2) : _PyFrame_PrimaryContinuation(frame, this_instr));
+                    frame->return_pc = next_instr;
+                    ir_resumed_frame->previous = frame;
+                    gen->gi_exc_state.previous_item = tstate->exc_info;
+                    tstate->exc_info = &gen->gi_exc_state;
+                    frame = tstate->current_frame = ir_resumed_frame;
+                    slots = _PyFrame_Slots(frame);
+                    ir_word = _PyIR_PayloadFromValue(ir_resume_input);
+                    if (tstate->py_recursion_remaining <= 0) {
+                        Py_MUSTTAIL return _TAIL_CALL_GEN_ENTRY_EFFECT(TAIL_CALL_ARGS);
+                    }
+                    tstate->py_recursion_remaining--;
+                    next_instr = frame->instr_ptr;
+                    if (IR_ACC_ENTRY_FAST_OK() && !frame->pending_redirect &&
+                        _PyIR_ContinuationKind(frame->return_slot) == _PyIR_CONT_ACC &&
+                    IR_HANDLER(*next_instr) == RESUME_ACC_CARRY && IR_RESUME_CAN_SKIP()) {
+                        assert(PyValue_IsNull(frame->base[_PyIR_ContinuationIndex(frame->return_slot)]));
+                        frame->instr_ptr = next_instr++;
+                        IR_DISPATCH_ACC(ir_resume_input);
+                    }
+                    unsigned int ir_entry_kind = _PyIR_ContinuationKind(frame->return_slot);
+                    unsigned int ir_entry_index = _PyIR_ContinuationIndex(frame->return_slot);
+                    if (IR_ACC_ENTRY_FAST_OK() && !frame->pending_redirect &&
+                        !(ir_entry_kind == _PyIR_CONT_LOCAL_REPLACE &&
+                        IR_COMPLETION_MAY_REENTER(frame->base[ir_entry_index])) &&
+                    !(ir_entry_kind == _PyIR_CONT_DISCARD && IR_COMPLETION_MAY_REENTER(ir_resume_input))) {
+                        frame->phase_state = 0;
+                        if (ir_entry_kind == _PyIR_CONT_DISCARD) {
+                            bool ir_closed = _PyValue_TryXCloseNoReentry(ir_resume_input);
+                            assert(ir_closed);
+                            (void)ir_closed;
+                        }
+                        else {
+                            PyValue ir_old = PyValue_NULL;
+                            if (ir_entry_kind == _PyIR_CONT_LOCAL_REPLACE) {
+                                ir_old = frame->base[ir_entry_index];
+                            }
+                            else {
+                                assert(ir_entry_kind == _PyIR_CONT_VACANT_HOME || ir_entry_kind == _PyIR_CONT_ACC);
+                                assert(PyValue_IsNull(frame->base[ir_entry_index]));
+                            }
+                            frame->base[ir_entry_index] = ir_resume_input;
+                            bool ir_closed = _PyValue_TryXCloseNoReentry(ir_old);
+                            assert(ir_closed);
+                            (void)ir_closed;
+                        }
+                        IR_SKIP_RESUME();
+                        if (ir_entry_kind == _PyIR_CONT_ACC) { IR_DISPATCH_MATERIALIZED(); }
+                        DISPATCH();
+                    }
+                    Py_MUSTTAIL return _TAIL_CALL_GEN_ENTRY_COMMITTED_EFFECT(TAIL_CALL_ARGS);
+                }
+            }
+        }
+
+TARGET(SEND_GEN_ACC_IN2_E4_INSTRUMENTED_INSTRUCTION) {
+            PyValue ir_accumulator = _PyIR_PayloadToValue(ir_word);
+            ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+            int opcode;
+            _PyValueTemps *const value_temps = NULL;
+            assert(PyValue_IsNull(IR_SLOT(IR_B(ir_word) + 2)));
+            IR_SLOT(IR_B(ir_word) + 2) = ir_accumulator;
+            frame->phase_state = 0;
+            opcode = SEND_GEN_ACC_IN2_E4_INSTRUMENTED_INSTRUCTION_HOME;
+            DISPATCH_GOTO();
+        }
+
+        TARGET(SEND_GEN_ACC_IN2_E4_INSTRUMENTED_INSTRUCTION_HOME) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_INSTRUCTION;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_INSTRUCTION);
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            opcode = INSTRUMENTED_INSTRUCTION;
+            frame->phase_state = 0;
+            frame->phase_state = 0;
+            int next_opcode = _Py_call_instrumentation_instruction(
+                tstate, frame, this_instr);
+            if (next_opcode < 0) {
+                frame->phase_state = 0;
+                PROCESS_ERROR_AT(RAISE, 0, this_instr);
+            }
+            next_instr = this_instr;
+            if (_PyFb_HasEntry(next_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, next_opcode));
+            }
+            assert(next_opcode > 0 && next_opcode < 256);
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, next_opcode);
+            DISPATCH_GOTO();
+        }
+
+TARGET(SEND_GEN_ACC_IN2_E4_INSTRUMENTED_LINE) {
+            PyValue ir_accumulator = _PyIR_PayloadToValue(ir_word);
+            ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+            int opcode;
+            _PyValueTemps *const value_temps = NULL;
+            assert(PyValue_IsNull(IR_SLOT(IR_B(ir_word) + 2)));
+            IR_SLOT(IR_B(ir_word) + 2) = ir_accumulator;
+            frame->phase_state = 0;
+            opcode = SEND_GEN_ACC_IN2_E4_INSTRUMENTED_LINE_HOME;
+            DISPATCH_GOTO();
+        }
+
+        TARGET(SEND_GEN_ACC_IN2_E4_INSTRUMENTED_LINE_HOME) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_LINE;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const prev_instr = frame->instr_ptr;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_LINE);
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            opcode = INSTRUMENTED_LINE;
+            int original_opcode = 0;
+            if (tstate->tracing) {
+                PyCodeObject *code = _PyFrame_GetCode(frame);
+                int index = _PyFrame_InstrOffset(frame, this_instr);
+                original_opcode = _PyCode_GetOriginalOpcode(code->_co_monitoring->lines, index);
+                next_instr = this_instr;
+            } else {
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                original_opcode = _Py_call_instrumentation_line(
+                    tstate, frame, this_instr, prev_instr);
+                // Explicit stack reload
+                slots = _PyFrame_Slots(frame);
+                if (original_opcode < 0) {
+                    next_instr = frame->instr_ptr+1;
+                    PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                }
+                next_instr = frame->instr_ptr;
+                if (next_instr != this_instr) {
+                    IR_DISPATCH_MATERIALIZED();
+                }
+            }
+            if (_PyFb_HasEntry(original_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, original_opcode));
+            }
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, original_opcode);
+            PRE_DISPATCH_GOTO();
+            DISPATCH_GOTO();
+        }
+
+        TARGET(SEND_GEN_ACC_IN2_E6) {
+            PyValue ir_accumulator = _PyIR_PayloadToValue(ir_word);
+            assert(frame->phase_state & _PyIR_PHASE_ACC_LIVE);
+            _PyValue_CheckHome(ir_accumulator);
+            ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+            (void)ir_accumulator;
+            int opcode = SEND_GEN;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(SEND_GEN);
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            PyValue receiver;
+            PyValue v;
+            // _CHECK_PEP_523
+            {
+                if (IS_PEP523_HOOKED(tstate)) {
+                    UPDATE_MISS_STATS(SEND);
+                    ir_word = _PyIR_PayloadFromValue(ir_accumulator);
+                    IR_JUMP_TO_ACC_MODE(SEND, 2, 6);
+                }
+            }
+            // _SEND_GEN_FRAME
+            {
+                v = ir_accumulator;
+                receiver = window[0];
+                if (!PyValue_IsObject(receiver)) {
+                    UPDATE_MISS_STATS(SEND);
+                    ir_word = _PyIR_PayloadFromValue(ir_accumulator);
+                    IR_JUMP_TO_ACC_MODE(SEND, 2, 6);
+                }
+                PyGenObject *gen = (PyGenObject *)PyValue_AsKnownObjectBorrow(receiver);
+                if (Py_TYPE(gen) != &PyGen_Type && Py_TYPE(gen) != &PyCoro_Type) {
+                    UPDATE_MISS_STATS(SEND);
+                    ir_word = _PyIR_PayloadFromValue(ir_accumulator);
+                    IR_JUMP_TO_ACC_MODE(SEND, 2, 6);
+                }
+                if (FT_ATOMIC_LOAD_INT8_RELAXED(gen->gi_frame_state) == FRAME_CREATED && !PyValue_IsNone(v)) {
+                    UPDATE_MISS_STATS(SEND);
+                    ir_word = _PyIR_PayloadFromValue(ir_accumulator);
+                    IR_JUMP_TO_ACC_MODE(SEND, 2, 6);
+                }
+                if (!gen_try_set_executing((PyGenObject *)gen)) {
+                    UPDATE_MISS_STATS(SEND);
+                    ir_word = _PyIR_PayloadFromValue(ir_accumulator);
+                    IR_JUMP_TO_ACC_MODE(SEND, 2, 6);
+                }
+                STAT_INC(SEND, hit);
+                frame->phase_state = 0;
+                {
+                    _PyInterpreterFrame *ir_resumed_frame = &gen->gi_iframe;
+                    PyValue ir_resume_input = PyValue_None;
+                    if (_PY_IR_SEND == _PY_IR_SEND) {
+                        ir_resume_input = ir_accumulator;
+                        ir_accumulator = PyValue_NULL;
+                        frame->phase_state &= ~_PyIR_PHASE_ACC_LIVE;
+                    }
+                    frame->return_slot = (_PY_IR_SEND == _PY_IR_SEND ? _PyIR_ContinuationAccumulator(IR_B(ir_word) + 2) : _PyFrame_PrimaryContinuation(frame, this_instr));
+                    frame->return_pc = next_instr;
+                    ir_resumed_frame->previous = frame;
+                    gen->gi_exc_state.previous_item = tstate->exc_info;
+                    tstate->exc_info = &gen->gi_exc_state;
+                    frame = tstate->current_frame = ir_resumed_frame;
+                    slots = _PyFrame_Slots(frame);
+                    ir_word = _PyIR_PayloadFromValue(ir_resume_input);
+                    if (tstate->py_recursion_remaining <= 0) {
+                        Py_MUSTTAIL return _TAIL_CALL_GEN_ENTRY_EFFECT(TAIL_CALL_ARGS);
+                    }
+                    tstate->py_recursion_remaining--;
+                    next_instr = frame->instr_ptr;
+                    if (IR_ACC_ENTRY_FAST_OK() && !frame->pending_redirect &&
+                        _PyIR_ContinuationKind(frame->return_slot) == _PyIR_CONT_ACC &&
+                    IR_HANDLER(*next_instr) == RESUME_ACC_CARRY && IR_RESUME_CAN_SKIP()) {
+                        assert(PyValue_IsNull(frame->base[_PyIR_ContinuationIndex(frame->return_slot)]));
+                        frame->instr_ptr = next_instr++;
+                        IR_DISPATCH_ACC(ir_resume_input);
+                    }
+                    unsigned int ir_entry_kind = _PyIR_ContinuationKind(frame->return_slot);
+                    unsigned int ir_entry_index = _PyIR_ContinuationIndex(frame->return_slot);
+                    if (IR_ACC_ENTRY_FAST_OK() && !frame->pending_redirect &&
+                        !(ir_entry_kind == _PyIR_CONT_LOCAL_REPLACE &&
+                        IR_COMPLETION_MAY_REENTER(frame->base[ir_entry_index])) &&
+                    !(ir_entry_kind == _PyIR_CONT_DISCARD && IR_COMPLETION_MAY_REENTER(ir_resume_input))) {
+                        frame->phase_state = 0;
+                        if (ir_entry_kind == _PyIR_CONT_DISCARD) {
+                            bool ir_closed = _PyValue_TryXCloseNoReentry(ir_resume_input);
+                            assert(ir_closed);
+                            (void)ir_closed;
+                        }
+                        else {
+                            PyValue ir_old = PyValue_NULL;
+                            if (ir_entry_kind == _PyIR_CONT_LOCAL_REPLACE) {
+                                ir_old = frame->base[ir_entry_index];
+                            }
+                            else {
+                                assert(ir_entry_kind == _PyIR_CONT_VACANT_HOME || ir_entry_kind == _PyIR_CONT_ACC);
+                                assert(PyValue_IsNull(frame->base[ir_entry_index]));
+                            }
+                            frame->base[ir_entry_index] = ir_resume_input;
+                            bool ir_closed = _PyValue_TryXCloseNoReentry(ir_old);
+                            assert(ir_closed);
+                            (void)ir_closed;
+                        }
+                        IR_SKIP_RESUME();
+                        if (ir_entry_kind == _PyIR_CONT_ACC) { IR_DISPATCH_MATERIALIZED(); }
+                        DISPATCH();
+                    }
+                    Py_MUSTTAIL return _TAIL_CALL_GEN_ENTRY_COMMITTED_EFFECT(TAIL_CALL_ARGS);
+                }
+            }
+        }
+
+        TARGET(SEND_GEN_ACC_IN2_E6_HOME) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = SEND_GEN;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(SEND_GEN);
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            PyValue receiver;
+            PyValue v;
+            // _CHECK_PEP_523
+            {
+                if (IS_PEP523_HOOKED(tstate)) {
+                    UPDATE_MISS_STATS(SEND);
+                    IR_JUMP_TO_ACC_MATERIALIZED(SEND, 2, 6);
+                }
+            }
+            // _SEND_GEN_FRAME
+            {
+                v = window[2];
+                receiver = window[0];
+                if (!PyValue_IsObject(receiver)) {
+                    UPDATE_MISS_STATS(SEND);
+                    IR_JUMP_TO_ACC_MATERIALIZED(SEND, 2, 6);
+                }
+                PyGenObject *gen = (PyGenObject *)PyValue_AsKnownObjectBorrow(receiver);
+                if (Py_TYPE(gen) != &PyGen_Type && Py_TYPE(gen) != &PyCoro_Type) {
+                    UPDATE_MISS_STATS(SEND);
+                    IR_JUMP_TO_ACC_MATERIALIZED(SEND, 2, 6);
+                }
+                if (FT_ATOMIC_LOAD_INT8_RELAXED(gen->gi_frame_state) == FRAME_CREATED && !PyValue_IsNone(v)) {
+                    UPDATE_MISS_STATS(SEND);
+                    IR_JUMP_TO_ACC_MATERIALIZED(SEND, 2, 6);
+                }
+                if (!gen_try_set_executing((PyGenObject *)gen)) {
+                    UPDATE_MISS_STATS(SEND);
+                    IR_JUMP_TO_ACC_MATERIALIZED(SEND, 2, 6);
+                }
+                STAT_INC(SEND, hit);
+                frame->phase_state = 0;
+                {
+                    _PyInterpreterFrame *ir_resumed_frame = &gen->gi_iframe;
+                    PyValue ir_resume_input = PyValue_None;
+                    if (_PY_IR_SEND == _PY_IR_SEND) {
+                        ir_resume_input = IR_SLOT(IR_B(ir_word) + 2);
+                        IR_SLOT(IR_B(ir_word) + 2) = PyValue_NULL;
+                    }
+                    frame->return_slot = (_PY_IR_SEND == _PY_IR_SEND ? _PyIR_ContinuationAccumulator(IR_B(ir_word) + 2) : _PyFrame_PrimaryContinuation(frame, this_instr));
+                    frame->return_pc = next_instr;
+                    ir_resumed_frame->previous = frame;
+                    gen->gi_exc_state.previous_item = tstate->exc_info;
+                    tstate->exc_info = &gen->gi_exc_state;
+                    frame = tstate->current_frame = ir_resumed_frame;
+                    slots = _PyFrame_Slots(frame);
+                    ir_word = _PyIR_PayloadFromValue(ir_resume_input);
+                    if (tstate->py_recursion_remaining <= 0) {
+                        Py_MUSTTAIL return _TAIL_CALL_GEN_ENTRY_EFFECT(TAIL_CALL_ARGS);
+                    }
+                    tstate->py_recursion_remaining--;
+                    next_instr = frame->instr_ptr;
+                    if (IR_ACC_ENTRY_FAST_OK() && !frame->pending_redirect &&
+                        _PyIR_ContinuationKind(frame->return_slot) == _PyIR_CONT_ACC &&
+                    IR_HANDLER(*next_instr) == RESUME_ACC_CARRY && IR_RESUME_CAN_SKIP()) {
+                        assert(PyValue_IsNull(frame->base[_PyIR_ContinuationIndex(frame->return_slot)]));
+                        frame->instr_ptr = next_instr++;
+                        IR_DISPATCH_ACC(ir_resume_input);
+                    }
+                    unsigned int ir_entry_kind = _PyIR_ContinuationKind(frame->return_slot);
+                    unsigned int ir_entry_index = _PyIR_ContinuationIndex(frame->return_slot);
+                    if (IR_ACC_ENTRY_FAST_OK() && !frame->pending_redirect &&
+                        !(ir_entry_kind == _PyIR_CONT_LOCAL_REPLACE &&
+                        IR_COMPLETION_MAY_REENTER(frame->base[ir_entry_index])) &&
+                    !(ir_entry_kind == _PyIR_CONT_DISCARD && IR_COMPLETION_MAY_REENTER(ir_resume_input))) {
+                        frame->phase_state = 0;
+                        if (ir_entry_kind == _PyIR_CONT_DISCARD) {
+                            bool ir_closed = _PyValue_TryXCloseNoReentry(ir_resume_input);
+                            assert(ir_closed);
+                            (void)ir_closed;
+                        }
+                        else {
+                            PyValue ir_old = PyValue_NULL;
+                            if (ir_entry_kind == _PyIR_CONT_LOCAL_REPLACE) {
+                                ir_old = frame->base[ir_entry_index];
+                            }
+                            else {
+                                assert(ir_entry_kind == _PyIR_CONT_VACANT_HOME || ir_entry_kind == _PyIR_CONT_ACC);
+                                assert(PyValue_IsNull(frame->base[ir_entry_index]));
+                            }
+                            frame->base[ir_entry_index] = ir_resume_input;
+                            bool ir_closed = _PyValue_TryXCloseNoReentry(ir_old);
+                            assert(ir_closed);
+                            (void)ir_closed;
+                        }
+                        IR_SKIP_RESUME();
+                        if (ir_entry_kind == _PyIR_CONT_ACC) { IR_DISPATCH_MATERIALIZED(); }
+                        DISPATCH();
+                    }
+                    Py_MUSTTAIL return _TAIL_CALL_GEN_ENTRY_COMMITTED_EFFECT(TAIL_CALL_ARGS);
+                }
+            }
+        }
+
+TARGET(SEND_GEN_ACC_IN2_E6_INSTRUMENTED_INSTRUCTION) {
+            PyValue ir_accumulator = _PyIR_PayloadToValue(ir_word);
+            ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+            int opcode;
+            _PyValueTemps *const value_temps = NULL;
+            assert(PyValue_IsNull(IR_SLOT(IR_B(ir_word) + 2)));
+            IR_SLOT(IR_B(ir_word) + 2) = ir_accumulator;
+            frame->phase_state = 0;
+            opcode = SEND_GEN_ACC_IN2_E6_INSTRUMENTED_INSTRUCTION_HOME;
+            DISPATCH_GOTO();
+        }
+
+        TARGET(SEND_GEN_ACC_IN2_E6_INSTRUMENTED_INSTRUCTION_HOME) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_INSTRUCTION;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_INSTRUCTION);
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            opcode = INSTRUMENTED_INSTRUCTION;
+            frame->phase_state = 0;
+            frame->phase_state = 0;
+            int next_opcode = _Py_call_instrumentation_instruction(
+                tstate, frame, this_instr);
+            if (next_opcode < 0) {
+                frame->phase_state = 0;
+                PROCESS_ERROR_AT(RAISE, 0, this_instr);
+            }
+            next_instr = this_instr;
+            if (_PyFb_HasEntry(next_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, next_opcode));
+            }
+            assert(next_opcode > 0 && next_opcode < 256);
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, next_opcode);
+            DISPATCH_GOTO();
+        }
+
+TARGET(SEND_GEN_ACC_IN2_E6_INSTRUMENTED_LINE) {
+            PyValue ir_accumulator = _PyIR_PayloadToValue(ir_word);
+            ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+            int opcode;
+            _PyValueTemps *const value_temps = NULL;
+            assert(PyValue_IsNull(IR_SLOT(IR_B(ir_word) + 2)));
+            IR_SLOT(IR_B(ir_word) + 2) = ir_accumulator;
+            frame->phase_state = 0;
+            opcode = SEND_GEN_ACC_IN2_E6_INSTRUMENTED_LINE_HOME;
+            DISPATCH_GOTO();
+        }
+
+        TARGET(SEND_GEN_ACC_IN2_E6_INSTRUMENTED_LINE_HOME) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_LINE;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const prev_instr = frame->instr_ptr;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_LINE);
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            opcode = INSTRUMENTED_LINE;
+            int original_opcode = 0;
+            if (tstate->tracing) {
+                PyCodeObject *code = _PyFrame_GetCode(frame);
+                int index = _PyFrame_InstrOffset(frame, this_instr);
+                original_opcode = _PyCode_GetOriginalOpcode(code->_co_monitoring->lines, index);
+                next_instr = this_instr;
+            } else {
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                original_opcode = _Py_call_instrumentation_line(
+                    tstate, frame, this_instr, prev_instr);
+                // Explicit stack reload
+                slots = _PyFrame_Slots(frame);
+                if (original_opcode < 0) {
+                    next_instr = frame->instr_ptr+1;
+                    PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                }
+                next_instr = frame->instr_ptr;
+                if (next_instr != this_instr) {
+                    IR_DISPATCH_MATERIALIZED();
+                }
+            }
+            if (_PyFb_HasEntry(original_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, original_opcode));
+            }
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, original_opcode);
+            PRE_DISPATCH_GOTO();
+            DISPATCH_GOTO();
         }
 
         TARGET(SEND_VIRTUAL) {
@@ -23355,9 +32790,14 @@
                     frame->phase_state = 0;
                     {
                         _PyIRStepResult ir_step_result = _PyEval_CompleteSend(tstate, frame, this_instr, IR_B(ir_word), IR_A(ir_word), next_instr + oparg, completed);
+                        frame = tstate->current_frame;
+                        slots = _PyFrame_Slots(frame);
+                        if (ir_step_result.status == _PY_IR_STEP_ACC_RESULT) {
+                            IR_COMPLETE_CANONICAL(ir_step_result.result, RESULT_EFFECT, 0);
+                        }
                         next_instr = ir_step_result.next;
                         if (ir_step_result.status < 0) { PROCESS_ERROR_AT(RAISE, 0, next_instr - 1); }
-                        DISPATCH();
+                        IR_DISPATCH_MATERIALIZED();
                     }
                 }
                 next = next_index.value;
@@ -24222,6 +33662,177 @@
                 PyValue_XCLOSE(value);
             }
             DISPATCH();
+        }
+
+        TARGET(STORE_FAST_ACC_IN0) {
+            PyValue ir_accumulator = _PyIR_PayloadToValue(ir_word);
+            assert(frame->phase_state & _PyIR_PHASE_ACC_LIVE);
+            _PyValue_CheckHome(ir_accumulator);
+            ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+            (void)ir_accumulator;
+            int opcode = STORE_FAST;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(STORE_FAST);
+            int oparg = (int)IR_B(ir_word);
+            (void)oparg;
+            PyValue value;
+            PyValue trash;
+            // _SWAP_FAST
+            {
+                value = ir_accumulator;
+                PyValue tmp = GETLOCAL(oparg);
+                GETLOCAL(oparg) = value;
+                _PyValue_CheckHome(value);ir_accumulator = PyValue_NULL;
+                frame->phase_state &= ~_PyIR_PHASE_ACC_LIVE;
+                trash = tmp;
+            }
+            // _POP_TOP
+            {
+                value = trash;
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                PyValue_XCLOSE(value);
+            }
+            DISPATCH();
+        }
+
+        TARGET(STORE_FAST_ACC_IN0_HOME) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = STORE_FAST;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(STORE_FAST);
+            int oparg = (int)IR_B(ir_word);
+            (void)oparg;
+            PyValue value;
+            PyValue trash;
+            // _SWAP_FAST
+            {
+                value = IR_SLOT(IR_A(ir_word));
+                PyValue tmp = GETLOCAL(oparg);
+                GETLOCAL(oparg) = value;
+                _PyValue_CheckHome(value);
+                _PyFrame_WriteHome(frame, &IR_SLOT(IR_A(ir_word)), PyValue_NULL);
+                trash = tmp;
+            }
+            // _POP_TOP
+            {
+                value = trash;
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                PyValue_XCLOSE(value);
+            }
+            IR_DISPATCH_MATERIALIZED();
+        }
+
+TARGET(STORE_FAST_ACC_IN0_INSTRUMENTED_INSTRUCTION) {
+            PyValue ir_accumulator = _PyIR_PayloadToValue(ir_word);
+            ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+            int opcode;
+            _PyValueTemps *const value_temps = NULL;
+            assert(PyValue_IsNull(IR_SLOT(IR_A(ir_word))));
+            IR_SLOT(IR_A(ir_word)) = ir_accumulator;
+            frame->phase_state = 0;
+            opcode = STORE_FAST_ACC_IN0_INSTRUMENTED_INSTRUCTION_HOME;
+            DISPATCH_GOTO();
+        }
+
+        TARGET(STORE_FAST_ACC_IN0_INSTRUMENTED_INSTRUCTION_HOME) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_INSTRUCTION;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_INSTRUCTION);
+            opcode = INSTRUMENTED_INSTRUCTION;
+            frame->phase_state = 0;
+            frame->phase_state = 0;
+            int next_opcode = _Py_call_instrumentation_instruction(
+                tstate, frame, this_instr);
+            if (next_opcode < 0) {
+                frame->phase_state = 0;
+                PROCESS_ERROR_AT(RAISE, 0, this_instr);
+            }
+            next_instr = this_instr;
+            if (_PyFb_HasEntry(next_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, next_opcode));
+            }
+            assert(next_opcode > 0 && next_opcode < 256);
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, next_opcode);
+            DISPATCH_GOTO();
+        }
+
+TARGET(STORE_FAST_ACC_IN0_INSTRUMENTED_LINE) {
+            PyValue ir_accumulator = _PyIR_PayloadToValue(ir_word);
+            ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+            int opcode;
+            _PyValueTemps *const value_temps = NULL;
+            assert(PyValue_IsNull(IR_SLOT(IR_A(ir_word))));
+            IR_SLOT(IR_A(ir_word)) = ir_accumulator;
+            frame->phase_state = 0;
+            opcode = STORE_FAST_ACC_IN0_INSTRUMENTED_LINE_HOME;
+            DISPATCH_GOTO();
+        }
+
+        TARGET(STORE_FAST_ACC_IN0_INSTRUMENTED_LINE_HOME) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_LINE;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const prev_instr = frame->instr_ptr;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_LINE);
+            opcode = INSTRUMENTED_LINE;
+            int original_opcode = 0;
+            if (tstate->tracing) {
+                PyCodeObject *code = _PyFrame_GetCode(frame);
+                int index = _PyFrame_InstrOffset(frame, this_instr);
+                original_opcode = _PyCode_GetOriginalOpcode(code->_co_monitoring->lines, index);
+                next_instr = this_instr;
+            } else {
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                original_opcode = _Py_call_instrumentation_line(
+                    tstate, frame, this_instr, prev_instr);
+                // Explicit stack reload
+                slots = _PyFrame_Slots(frame);
+                if (original_opcode < 0) {
+                    next_instr = frame->instr_ptr+1;
+                    PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                }
+                next_instr = frame->instr_ptr;
+                if (next_instr != this_instr) {
+                    IR_DISPATCH_MATERIALIZED();
+                }
+            }
+            if (_PyFb_HasEntry(original_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, original_opcode));
+            }
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, original_opcode);
+            PRE_DISPATCH_GOTO();
+            DISPATCH_GOTO();
         }
 
         TARGET(STORE_GLOBAL) {
@@ -25520,7 +35131,7 @@
             ir_yield_gen->gi_exc_state.previous_item = NULL;
             _Py_LeaveRecursiveCallPy(tstate);
             _PyInterpreterFrame *ir_yield_frame = frame;
-            ir_yield_frame->return_slot = (uint16_t)IR_A(ir_word);
+            ir_yield_frame->return_slot = _PyFrame_PrimaryContinuation(ir_yield_frame, this_instr);
             _PyThreadState_UpdateLastProfiledFrame(tstate, frame, frame->previous);
             frame = tstate->current_frame = frame->previous;
             ir_yield_frame->previous = NULL;
@@ -25529,9 +35140,518 @@
             FT_ATOMIC_STORE_INT8_RELEASE(ir_yield_gen->gi_frame_state, FRAME_SUSPENDED_YIELD_FROM);
             slots = _PyFrame_Slots(frame);
             next_instr = frame->return_pc;
-            if (_PyFrame_SetReturnValue(frame, outgoing)) { next_instr = frame->return_pc; }
-            LLTRACE_RESUME_FRAME();
-            DISPATCH();
+            IR_COMPLETE_CANONICAL(outgoing, YIELD_EFFECT, 1);
+        }
+
+        TARGET(YIELD_DELEGATED_ACC_IN2_E0) {
+            PyValue ir_accumulator = _PyIR_PayloadToValue(ir_word);
+            assert(frame->phase_state & _PyIR_PHASE_ACC_LIVE);
+            _PyValue_CheckHome(ir_accumulator);
+            ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+            (void)ir_accumulator;
+            int opcode = YIELD_DELEGATED;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(YIELD_DELEGATED);
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            PyValue retval;
+            retval = ir_accumulator;
+            ir_accumulator = PyValue_NULL;
+            frame->phase_state &= ~_PyIR_PHASE_ACC_LIVE;
+            PyValue outgoing = retval;
+            frame->phase_state = 0;
+            assert(frame->owner == FRAME_OWNED_BY_GENERATOR);
+            frame->instr_ptr = next_instr;
+            PyGenObject *ir_yield_gen = _PyGen_GetGeneratorFromFrame(frame);
+            assert(_PyValue_IsHome(outgoing));
+            DTRACE_FUNCTION_RETURN();
+            tstate->exc_info = ir_yield_gen->gi_exc_state.previous_item;
+            ir_yield_gen->gi_exc_state.previous_item = NULL;
+            _Py_LeaveRecursiveCallPy(tstate);
+            _PyInterpreterFrame *ir_yield_frame = frame;
+            ir_yield_frame->return_slot = _PyFrame_PrimaryContinuation(ir_yield_frame, this_instr);
+            _PyThreadState_UpdateLastProfiledFrame(tstate, frame, frame->previous);
+            frame = tstate->current_frame = frame->previous;
+            ir_yield_frame->previous = NULL;
+            ((_PyThreadStateImpl *)tstate)->generator_return_kind = GENERATOR_YIELD;
+            _PyFrame_PublishDelegatedSuspension(ir_yield_frame);
+            FT_ATOMIC_STORE_INT8_RELEASE(ir_yield_gen->gi_frame_state, FRAME_SUSPENDED_YIELD_FROM);
+            slots = _PyFrame_Slots(frame);
+            next_instr = frame->return_pc;
+            IR_COMPLETE_CANONICAL(outgoing, YIELD_EFFECT, 1);
+        }
+
+        TARGET(YIELD_DELEGATED_ACC_IN2_E0_HOME) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = YIELD_DELEGATED;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(YIELD_DELEGATED);
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            PyValue retval;
+            retval = IR_SLOT(IR_B(ir_word));
+            PyValue outgoing = retval;
+            _PyFrame_WriteHome(frame, &IR_SLOT(IR_B(ir_word)), PyValue_NULL);
+            frame->phase_state = 0;
+            assert(frame->owner == FRAME_OWNED_BY_GENERATOR);
+            frame->instr_ptr = next_instr;
+            PyGenObject *ir_yield_gen = _PyGen_GetGeneratorFromFrame(frame);
+            assert(_PyValue_IsHome(outgoing));
+            DTRACE_FUNCTION_RETURN();
+            tstate->exc_info = ir_yield_gen->gi_exc_state.previous_item;
+            ir_yield_gen->gi_exc_state.previous_item = NULL;
+            _Py_LeaveRecursiveCallPy(tstate);
+            _PyInterpreterFrame *ir_yield_frame = frame;
+            ir_yield_frame->return_slot = _PyFrame_PrimaryContinuation(ir_yield_frame, this_instr);
+            _PyThreadState_UpdateLastProfiledFrame(tstate, frame, frame->previous);
+            frame = tstate->current_frame = frame->previous;
+            ir_yield_frame->previous = NULL;
+            ((_PyThreadStateImpl *)tstate)->generator_return_kind = GENERATOR_YIELD;
+            _PyFrame_PublishDelegatedSuspension(ir_yield_frame);
+            FT_ATOMIC_STORE_INT8_RELEASE(ir_yield_gen->gi_frame_state, FRAME_SUSPENDED_YIELD_FROM);
+            slots = _PyFrame_Slots(frame);
+            next_instr = frame->return_pc;
+            IR_COMPLETE_CANONICAL(outgoing, YIELD_EFFECT, 1);
+        }
+
+TARGET(YIELD_DELEGATED_ACC_IN2_E0_INSTRUMENTED_INSTRUCTION) {
+            PyValue ir_accumulator = _PyIR_PayloadToValue(ir_word);
+            ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+            int opcode;
+            _PyValueTemps *const value_temps = NULL;
+            assert(PyValue_IsNull(IR_SLOT(IR_B(ir_word))));
+            IR_SLOT(IR_B(ir_word)) = ir_accumulator;
+            frame->phase_state = 0;
+            opcode = YIELD_DELEGATED_ACC_IN2_E0_INSTRUMENTED_INSTRUCTION_HOME;
+            DISPATCH_GOTO();
+        }
+
+        TARGET(YIELD_DELEGATED_ACC_IN2_E0_INSTRUMENTED_INSTRUCTION_HOME) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_INSTRUCTION;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_INSTRUCTION);
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            opcode = INSTRUMENTED_INSTRUCTION;
+            frame->phase_state = 0;
+            frame->phase_state = 0;
+            int next_opcode = _Py_call_instrumentation_instruction(
+                tstate, frame, this_instr);
+            if (next_opcode < 0) {
+                frame->phase_state = 0;
+                PROCESS_ERROR_AT(RAISE, 0, this_instr);
+            }
+            next_instr = this_instr;
+            if (_PyFb_HasEntry(next_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, next_opcode));
+            }
+            assert(next_opcode > 0 && next_opcode < 256);
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, next_opcode);
+            DISPATCH_GOTO();
+        }
+
+TARGET(YIELD_DELEGATED_ACC_IN2_E0_INSTRUMENTED_LINE) {
+            PyValue ir_accumulator = _PyIR_PayloadToValue(ir_word);
+            ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+            int opcode;
+            _PyValueTemps *const value_temps = NULL;
+            assert(PyValue_IsNull(IR_SLOT(IR_B(ir_word))));
+            IR_SLOT(IR_B(ir_word)) = ir_accumulator;
+            frame->phase_state = 0;
+            opcode = YIELD_DELEGATED_ACC_IN2_E0_INSTRUMENTED_LINE_HOME;
+            DISPATCH_GOTO();
+        }
+
+        TARGET(YIELD_DELEGATED_ACC_IN2_E0_INSTRUMENTED_LINE_HOME) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_LINE;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const prev_instr = frame->instr_ptr;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_LINE);
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            opcode = INSTRUMENTED_LINE;
+            int original_opcode = 0;
+            if (tstate->tracing) {
+                PyCodeObject *code = _PyFrame_GetCode(frame);
+                int index = _PyFrame_InstrOffset(frame, this_instr);
+                original_opcode = _PyCode_GetOriginalOpcode(code->_co_monitoring->lines, index);
+                next_instr = this_instr;
+            } else {
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                original_opcode = _Py_call_instrumentation_line(
+                    tstate, frame, this_instr, prev_instr);
+                // Explicit stack reload
+                slots = _PyFrame_Slots(frame);
+                if (original_opcode < 0) {
+                    next_instr = frame->instr_ptr+1;
+                    PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                }
+                next_instr = frame->instr_ptr;
+                if (next_instr != this_instr) {
+                    if (!PyValue_IsNull(ir_displaced)) {
+                        frame->phase_state = 0;
+                        if (finish_displaced_local(tstate, frame, next_instr, NULL, ir_displaced) < 0) {
+                            next_instr = frame->instr_ptr + 1;
+                            PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                        }
+                    }
+                    IR_DISPATCH_MATERIALIZED();
+                }
+            }
+            if (_PyFb_HasEntry(original_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, original_opcode));
+            }
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, original_opcode);
+            PRE_DISPATCH_GOTO();
+            DISPATCH_GOTO();
+        }
+
+        TARGET(YIELD_DELEGATED_ACC_IN2_E8) {
+            PyValue ir_accumulator = _PyIR_PayloadToValue(ir_word);
+            assert(frame->phase_state & _PyIR_PHASE_ACC_LIVE);
+            _PyValue_CheckHome(ir_accumulator);
+            ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+            (void)ir_accumulator;
+            int opcode = YIELD_DELEGATED;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(YIELD_DELEGATED);
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            PyValue retval;
+            retval = ir_accumulator;
+            ir_accumulator = PyValue_NULL;
+            frame->phase_state &= ~_PyIR_PHASE_ACC_LIVE;
+            PyValue outgoing = retval;
+            frame->phase_state = 0;
+            assert(frame->owner == FRAME_OWNED_BY_GENERATOR);
+            frame->instr_ptr = next_instr;
+            PyGenObject *ir_yield_gen = _PyGen_GetGeneratorFromFrame(frame);
+            assert(_PyValue_IsHome(outgoing));
+            DTRACE_FUNCTION_RETURN();
+            tstate->exc_info = ir_yield_gen->gi_exc_state.previous_item;
+            ir_yield_gen->gi_exc_state.previous_item = NULL;
+            _Py_LeaveRecursiveCallPy(tstate);
+            _PyInterpreterFrame *ir_yield_frame = frame;
+            ir_yield_frame->return_slot = _PyFrame_PrimaryContinuation(ir_yield_frame, this_instr);
+            _PyThreadState_UpdateLastProfiledFrame(tstate, frame, frame->previous);
+            frame = tstate->current_frame = frame->previous;
+            ir_yield_frame->previous = NULL;
+            ((_PyThreadStateImpl *)tstate)->generator_return_kind = GENERATOR_YIELD;
+            _PyFrame_PublishDelegatedSuspension(ir_yield_frame);
+            FT_ATOMIC_STORE_INT8_RELEASE(ir_yield_gen->gi_frame_state, FRAME_SUSPENDED_YIELD_FROM);
+            slots = _PyFrame_Slots(frame);
+            next_instr = frame->return_pc;
+            IR_COMPLETE_CANONICAL(outgoing, YIELD_EFFECT, 1);
+        }
+
+        TARGET(YIELD_DELEGATED_ACC_IN2_E8_HOME) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = YIELD_DELEGATED;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(YIELD_DELEGATED);
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            PyValue retval;
+            retval = IR_SLOT(IR_B(ir_word));
+            PyValue outgoing = retval;
+            _PyFrame_WriteHome(frame, &IR_SLOT(IR_B(ir_word)), PyValue_NULL);
+            frame->phase_state = 0;
+            assert(frame->owner == FRAME_OWNED_BY_GENERATOR);
+            frame->instr_ptr = next_instr;
+            PyGenObject *ir_yield_gen = _PyGen_GetGeneratorFromFrame(frame);
+            assert(_PyValue_IsHome(outgoing));
+            DTRACE_FUNCTION_RETURN();
+            tstate->exc_info = ir_yield_gen->gi_exc_state.previous_item;
+            ir_yield_gen->gi_exc_state.previous_item = NULL;
+            _Py_LeaveRecursiveCallPy(tstate);
+            _PyInterpreterFrame *ir_yield_frame = frame;
+            ir_yield_frame->return_slot = _PyFrame_PrimaryContinuation(ir_yield_frame, this_instr);
+            _PyThreadState_UpdateLastProfiledFrame(tstate, frame, frame->previous);
+            frame = tstate->current_frame = frame->previous;
+            ir_yield_frame->previous = NULL;
+            ((_PyThreadStateImpl *)tstate)->generator_return_kind = GENERATOR_YIELD;
+            _PyFrame_PublishDelegatedSuspension(ir_yield_frame);
+            FT_ATOMIC_STORE_INT8_RELEASE(ir_yield_gen->gi_frame_state, FRAME_SUSPENDED_YIELD_FROM);
+            slots = _PyFrame_Slots(frame);
+            next_instr = frame->return_pc;
+            IR_COMPLETE_CANONICAL(outgoing, YIELD_EFFECT, 1);
+        }
+
+TARGET(YIELD_DELEGATED_ACC_IN2_E8_INSTRUMENTED_INSTRUCTION) {
+            PyValue ir_accumulator = _PyIR_PayloadToValue(ir_word);
+            ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+            int opcode;
+            _PyValueTemps *const value_temps = NULL;
+            assert(PyValue_IsNull(IR_SLOT(IR_B(ir_word))));
+            IR_SLOT(IR_B(ir_word)) = ir_accumulator;
+            frame->phase_state = 0;
+            opcode = YIELD_DELEGATED_ACC_IN2_E8_INSTRUMENTED_INSTRUCTION_HOME;
+            DISPATCH_GOTO();
+        }
+
+        TARGET(YIELD_DELEGATED_ACC_IN2_E8_INSTRUMENTED_INSTRUCTION_HOME) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_INSTRUCTION;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_INSTRUCTION);
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            opcode = INSTRUMENTED_INSTRUCTION;
+            frame->phase_state = 0;
+            frame->phase_state = 0;
+            int next_opcode = _Py_call_instrumentation_instruction(
+                tstate, frame, this_instr);
+            if (next_opcode < 0) {
+                frame->phase_state = 0;
+                PROCESS_ERROR_AT(RAISE, 0, this_instr);
+            }
+            next_instr = this_instr;
+            if (_PyFb_HasEntry(next_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, next_opcode));
+            }
+            assert(next_opcode > 0 && next_opcode < 256);
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, next_opcode);
+            DISPATCH_GOTO();
+        }
+
+TARGET(YIELD_DELEGATED_ACC_IN2_E8_INSTRUMENTED_LINE) {
+            PyValue ir_accumulator = _PyIR_PayloadToValue(ir_word);
+            ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+            int opcode;
+            _PyValueTemps *const value_temps = NULL;
+            assert(PyValue_IsNull(IR_SLOT(IR_B(ir_word))));
+            IR_SLOT(IR_B(ir_word)) = ir_accumulator;
+            frame->phase_state = 0;
+            opcode = YIELD_DELEGATED_ACC_IN2_E8_INSTRUMENTED_LINE_HOME;
+            DISPATCH_GOTO();
+        }
+
+        TARGET(YIELD_DELEGATED_ACC_IN2_E8_INSTRUMENTED_LINE_HOME) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_LINE;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const prev_instr = frame->instr_ptr;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_LINE);
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            opcode = INSTRUMENTED_LINE;
+            int original_opcode = 0;
+            if (tstate->tracing) {
+                PyCodeObject *code = _PyFrame_GetCode(frame);
+                int index = _PyFrame_InstrOffset(frame, this_instr);
+                original_opcode = _PyCode_GetOriginalOpcode(code->_co_monitoring->lines, index);
+                next_instr = this_instr;
+            } else {
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                original_opcode = _Py_call_instrumentation_line(
+                    tstate, frame, this_instr, prev_instr);
+                // Explicit stack reload
+                slots = _PyFrame_Slots(frame);
+                if (original_opcode < 0) {
+                    next_instr = frame->instr_ptr+1;
+                    PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                }
+                next_instr = frame->instr_ptr;
+                if (next_instr != this_instr) {
+                    if (!PyValue_IsNull(ir_displaced)) {
+                        frame->phase_state = 0;
+                        if (finish_displaced_local(tstate, frame, next_instr, NULL, ir_displaced) < 0) {
+                            next_instr = frame->instr_ptr + 1;
+                            PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                        }
+                    }
+                    IR_DISPATCH_MATERIALIZED();
+                }
+            }
+            if (_PyFb_HasEntry(original_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, original_opcode));
+            }
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, original_opcode);
+            PRE_DISPATCH_GOTO();
+            DISPATCH_GOTO();
+        }
+
+        TARGET(YIELD_DELEGATED_ACC_RESUME) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = YIELD_DELEGATED;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(YIELD_DELEGATED);
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            PyValue retval;
+            retval = IR_SLOT(IR_B(ir_word));
+            PyValue outgoing = retval;
+            _PyFrame_WriteHome(frame, &IR_SLOT(IR_B(ir_word)), PyValue_NULL);
+            frame->phase_state = 0;
+            assert(frame->owner == FRAME_OWNED_BY_GENERATOR);
+            frame->instr_ptr = next_instr;
+            PyGenObject *ir_yield_gen = _PyGen_GetGeneratorFromFrame(frame);
+            assert(_PyValue_IsHome(outgoing));
+            DTRACE_FUNCTION_RETURN();
+            tstate->exc_info = ir_yield_gen->gi_exc_state.previous_item;
+            ir_yield_gen->gi_exc_state.previous_item = NULL;
+            _Py_LeaveRecursiveCallPy(tstate);
+            _PyInterpreterFrame *ir_yield_frame = frame;
+            ir_yield_frame->return_slot = _PyFrame_PrimaryContinuation(ir_yield_frame, this_instr);
+            _PyThreadState_UpdateLastProfiledFrame(tstate, frame, frame->previous);
+            frame = tstate->current_frame = frame->previous;
+            ir_yield_frame->previous = NULL;
+            ((_PyThreadStateImpl *)tstate)->generator_return_kind = GENERATOR_YIELD;
+            _PyFrame_PublishDelegatedSuspension(ir_yield_frame);
+            FT_ATOMIC_STORE_INT8_RELEASE(ir_yield_gen->gi_frame_state, FRAME_SUSPENDED_YIELD_FROM);
+            slots = _PyFrame_Slots(frame);
+            next_instr = frame->return_pc;
+            IR_COMPLETE_CANONICAL(outgoing, YIELD_EFFECT, 1);
+        }
+
+        TARGET(YIELD_DELEGATED_ACC_RESUME_INSTRUMENTED_INSTRUCTION) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_INSTRUCTION;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_INSTRUCTION);
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            opcode = INSTRUMENTED_INSTRUCTION;
+            frame->phase_state = 0;
+            frame->phase_state = 0;
+            int next_opcode = _Py_call_instrumentation_instruction(
+                tstate, frame, this_instr);
+            if (next_opcode < 0) {
+                frame->phase_state = 0;
+                PROCESS_ERROR_AT(RAISE, 0, this_instr);
+            }
+            next_instr = this_instr;
+            if (_PyFb_HasEntry(next_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, next_opcode));
+            }
+            assert(next_opcode > 0 && next_opcode < 256);
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, next_opcode);
+            DISPATCH_GOTO();
+        }
+
+        TARGET(YIELD_DELEGATED_ACC_RESUME_INSTRUMENTED_LINE) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_LINE;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const prev_instr = frame->instr_ptr;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_LINE);
+            PyValue ir_displaced = PyValue_NULL;
+            (void)ir_displaced;
+            opcode = INSTRUMENTED_LINE;
+            int original_opcode = 0;
+            if (tstate->tracing) {
+                PyCodeObject *code = _PyFrame_GetCode(frame);
+                int index = _PyFrame_InstrOffset(frame, this_instr);
+                original_opcode = _PyCode_GetOriginalOpcode(code->_co_monitoring->lines, index);
+                next_instr = this_instr;
+            } else {
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                original_opcode = _Py_call_instrumentation_line(
+                    tstate, frame, this_instr, prev_instr);
+                // Explicit stack reload
+                slots = _PyFrame_Slots(frame);
+                if (original_opcode < 0) {
+                    next_instr = frame->instr_ptr+1;
+                    PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                }
+                next_instr = frame->instr_ptr;
+                if (next_instr != this_instr) {
+                    if (!PyValue_IsNull(ir_displaced)) {
+                        frame->phase_state = 0;
+                        if (finish_displaced_local(tstate, frame, next_instr, NULL, ir_displaced) < 0) {
+                            next_instr = frame->instr_ptr + 1;
+                            PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                        }
+                    }
+                    IR_DISPATCH_MATERIALIZED();
+                }
+            }
+            if (_PyFb_HasEntry(original_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, original_opcode));
+            }
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, original_opcode);
+            PRE_DISPATCH_GOTO();
+            DISPATCH_GOTO();
         }
 
         TARGET(YIELD_VALUE) {
@@ -25573,7 +35693,7 @@
                 gen->gi_exc_state.previous_item = NULL;
                 _Py_LeaveRecursiveCallPy(tstate);
                 _PyInterpreterFrame *gen_frame = frame;
-                gen_frame->return_slot = (uint16_t)IR_A(ir_word);
+                gen_frame->return_slot =_PyFrame_PrimaryContinuation(gen_frame, this_instr);
                 frame->phase_state = 0;
                 frame->phase_state = 0;
                 _PyThreadState_UpdateLastProfiledFrame(tstate, gen_frame, gen_frame->previous);
@@ -25599,6 +35719,643 @@
             }
             IR_STORE_CANONICAL_RETURN(value);
             DISPATCH();
+        }
+
+        TARGET(YIELD_VALUE_ACC_IN0_E0) {
+            PyValue ir_accumulator = _PyIR_PayloadToValue(ir_word);
+            assert(frame->phase_state & _PyIR_PHASE_ACC_LIVE);
+            _PyValue_CheckHome(ir_accumulator);
+            ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+            (void)ir_accumulator;
+            int opcode = YIELD_VALUE;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(YIELD_VALUE);
+            int oparg = (int)IR_C(ir_word);
+            (void)oparg;
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            opcode = YIELD_VALUE;
+            PyValue value;
+            PyValue taken;
+            PyValue retval;
+            // _MAKE_HEAP_SAFE
+            {
+                value = ir_accumulator;
+                ir_accumulator = PyValue_NULL;
+                frame->phase_state &= ~_PyIR_PHASE_ACC_LIVE;
+                taken = value;
+            }
+            // _YIELD_VALUE
+            {
+                retval = taken;
+                assert(frame->owner != FRAME_OWNED_BY_INTERPRETER);
+                frame->instr_ptr++;
+                PyGenObject *gen = _PyGen_GetGeneratorFromFrame(frame);
+                assert(FRAME_SUSPENDED_YIELD_FROM == FRAME_SUSPENDED + 1);
+                assert(oparg == 0 || oparg == 1);
+                PyValue temp = retval;
+                frame->phase_state = 0;
+                window[0] = PyValue_NULL;
+                DTRACE_FUNCTION_RETURN();
+                tstate->exc_info = gen->gi_exc_state.previous_item;
+                gen->gi_exc_state.previous_item = NULL;
+                _Py_LeaveRecursiveCallPy(tstate);
+                _PyInterpreterFrame *gen_frame = frame;
+                gen_frame->return_slot =_PyFrame_PrimaryContinuation(gen_frame, this_instr);
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                _PyThreadState_UpdateLastProfiledFrame(tstate, gen_frame, gen_frame->previous);
+                frame = tstate->current_frame = frame->previous;
+                gen_frame->previous = NULL;
+                ((_PyThreadStateImpl *)tstate)->generator_return_kind = GENERATOR_YIELD;
+                FT_ATOMIC_STORE_INT8_RELEASE(gen->gi_frame_state, FRAME_SUSPENDED + oparg);
+                #ifdef Py_DEBUG
+                if (frame->f_executable != NULL) {
+                    Py_ssize_t i = _PyFrame_InstrOffset(frame, frame->instr_ptr);
+                    assert(i >= 0 && i <= INT_MAX);
+                    frame->phase_state = 0;
+                    frame->phase_state = 0;
+                    int opcode = _PyIR_BaseOpcode(
+                        _PyCode_InstrHandler(_PyFrame_GetCode(frame), (int)i));
+                    assert(opcode == SEND || opcode == FOR_ITER);
+                }
+                #endif
+                slots = _PyFrame_Slots(frame);
+                next_instr = frame->return_pc;
+                value = temp;
+                LLTRACE_RESUME_FRAME();
+            }
+            IR_STORE_CANONICAL_RETURN(value);
+            DISPATCH();
+        }
+
+        TARGET(YIELD_VALUE_ACC_IN0_E0_HOME) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = YIELD_VALUE;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(YIELD_VALUE);
+            int oparg = (int)IR_C(ir_word);
+            (void)oparg;
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            opcode = YIELD_VALUE;
+            PyValue value;
+            PyValue taken;
+            PyValue retval;
+            // _MAKE_HEAP_SAFE
+            {
+                value = window[0];
+                taken = value;
+            }
+            // _YIELD_VALUE
+            {
+                retval = taken;
+                assert(frame->owner != FRAME_OWNED_BY_INTERPRETER);
+                frame->instr_ptr++;
+                PyGenObject *gen = _PyGen_GetGeneratorFromFrame(frame);
+                assert(FRAME_SUSPENDED_YIELD_FROM == FRAME_SUSPENDED + 1);
+                assert(oparg == 0 || oparg == 1);
+                PyValue temp = retval;
+                frame->phase_state = 0;
+                window[0] = PyValue_NULL;
+                DTRACE_FUNCTION_RETURN();
+                tstate->exc_info = gen->gi_exc_state.previous_item;
+                gen->gi_exc_state.previous_item = NULL;
+                _Py_LeaveRecursiveCallPy(tstate);
+                _PyInterpreterFrame *gen_frame = frame;
+                gen_frame->return_slot =_PyFrame_PrimaryContinuation(gen_frame, this_instr);
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                _PyThreadState_UpdateLastProfiledFrame(tstate, gen_frame, gen_frame->previous);
+                frame = tstate->current_frame = frame->previous;
+                gen_frame->previous = NULL;
+                ((_PyThreadStateImpl *)tstate)->generator_return_kind = GENERATOR_YIELD;
+                FT_ATOMIC_STORE_INT8_RELEASE(gen->gi_frame_state, FRAME_SUSPENDED + oparg);
+                #ifdef Py_DEBUG
+                if (frame->f_executable != NULL) {
+                    Py_ssize_t i = _PyFrame_InstrOffset(frame, frame->instr_ptr);
+                    assert(i >= 0 && i <= INT_MAX);
+                    frame->phase_state = 0;
+                    frame->phase_state = 0;
+                    int opcode = _PyIR_BaseOpcode(
+                        _PyCode_InstrHandler(_PyFrame_GetCode(frame), (int)i));
+                    assert(opcode == SEND || opcode == FOR_ITER);
+                }
+                #endif
+                slots = _PyFrame_Slots(frame);
+                next_instr = frame->return_pc;
+                value = temp;
+                LLTRACE_RESUME_FRAME();
+            }
+            IR_STORE_CANONICAL_RETURN(value);
+            IR_DISPATCH_MATERIALIZED();
+        }
+
+TARGET(YIELD_VALUE_ACC_IN0_E0_INSTRUMENTED_INSTRUCTION) {
+            PyValue ir_accumulator = _PyIR_PayloadToValue(ir_word);
+            ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+            int opcode;
+            _PyValueTemps *const value_temps = NULL;
+            assert(PyValue_IsNull(IR_SLOT(IR_B(ir_word))));
+            IR_SLOT(IR_B(ir_word)) = ir_accumulator;
+            frame->phase_state = 0;
+            opcode = YIELD_VALUE_ACC_IN0_E0_INSTRUMENTED_INSTRUCTION_HOME;
+            DISPATCH_GOTO();
+        }
+
+        TARGET(YIELD_VALUE_ACC_IN0_E0_INSTRUMENTED_INSTRUCTION_HOME) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_INSTRUCTION;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_INSTRUCTION);
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            opcode = INSTRUMENTED_INSTRUCTION;
+            frame->phase_state = 0;
+            frame->phase_state = 0;
+            int next_opcode = _Py_call_instrumentation_instruction(
+                tstate, frame, this_instr);
+            if (next_opcode < 0) {
+                frame->phase_state = 0;
+                PROCESS_ERROR_AT(RAISE, 0, this_instr);
+            }
+            next_instr = this_instr;
+            if (_PyFb_HasEntry(next_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, next_opcode));
+            }
+            assert(next_opcode > 0 && next_opcode < 256);
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, next_opcode);
+            DISPATCH_GOTO();
+        }
+
+TARGET(YIELD_VALUE_ACC_IN0_E0_INSTRUMENTED_LINE) {
+            PyValue ir_accumulator = _PyIR_PayloadToValue(ir_word);
+            ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+            int opcode;
+            _PyValueTemps *const value_temps = NULL;
+            assert(PyValue_IsNull(IR_SLOT(IR_B(ir_word))));
+            IR_SLOT(IR_B(ir_word)) = ir_accumulator;
+            frame->phase_state = 0;
+            opcode = YIELD_VALUE_ACC_IN0_E0_INSTRUMENTED_LINE_HOME;
+            DISPATCH_GOTO();
+        }
+
+        TARGET(YIELD_VALUE_ACC_IN0_E0_INSTRUMENTED_LINE_HOME) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_LINE;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const prev_instr = frame->instr_ptr;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_LINE);
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            opcode = INSTRUMENTED_LINE;
+            int original_opcode = 0;
+            if (tstate->tracing) {
+                PyCodeObject *code = _PyFrame_GetCode(frame);
+                int index = _PyFrame_InstrOffset(frame, this_instr);
+                original_opcode = _PyCode_GetOriginalOpcode(code->_co_monitoring->lines, index);
+                next_instr = this_instr;
+            } else {
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                original_opcode = _Py_call_instrumentation_line(
+                    tstate, frame, this_instr, prev_instr);
+                // Explicit stack reload
+                slots = _PyFrame_Slots(frame);
+                if (original_opcode < 0) {
+                    next_instr = frame->instr_ptr+1;
+                    PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                }
+                next_instr = frame->instr_ptr;
+                if (next_instr != this_instr) {
+                    IR_DISPATCH_MATERIALIZED();
+                }
+            }
+            if (_PyFb_HasEntry(original_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, original_opcode));
+            }
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, original_opcode);
+            PRE_DISPATCH_GOTO();
+            DISPATCH_GOTO();
+        }
+
+        TARGET(YIELD_VALUE_ACC_IN0_E8) {
+            PyValue ir_accumulator = _PyIR_PayloadToValue(ir_word);
+            assert(frame->phase_state & _PyIR_PHASE_ACC_LIVE);
+            _PyValue_CheckHome(ir_accumulator);
+            ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+            (void)ir_accumulator;
+            int opcode = YIELD_VALUE;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(YIELD_VALUE);
+            int oparg = (int)IR_C(ir_word);
+            (void)oparg;
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            opcode = YIELD_VALUE;
+            PyValue value;
+            PyValue taken;
+            PyValue retval;
+            // _MAKE_HEAP_SAFE
+            {
+                value = ir_accumulator;
+                ir_accumulator = PyValue_NULL;
+                frame->phase_state &= ~_PyIR_PHASE_ACC_LIVE;
+                taken = value;
+            }
+            // _YIELD_VALUE
+            {
+                retval = taken;
+                assert(frame->owner != FRAME_OWNED_BY_INTERPRETER);
+                frame->instr_ptr++;
+                PyGenObject *gen = _PyGen_GetGeneratorFromFrame(frame);
+                assert(FRAME_SUSPENDED_YIELD_FROM == FRAME_SUSPENDED + 1);
+                assert(oparg == 0 || oparg == 1);
+                PyValue temp = retval;
+                frame->phase_state = 0;
+                window[0] = PyValue_NULL;
+                DTRACE_FUNCTION_RETURN();
+                tstate->exc_info = gen->gi_exc_state.previous_item;
+                gen->gi_exc_state.previous_item = NULL;
+                _Py_LeaveRecursiveCallPy(tstate);
+                _PyInterpreterFrame *gen_frame = frame;
+                gen_frame->return_slot =_PyFrame_PrimaryContinuation(gen_frame, this_instr);
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                _PyThreadState_UpdateLastProfiledFrame(tstate, gen_frame, gen_frame->previous);
+                frame = tstate->current_frame = frame->previous;
+                gen_frame->previous = NULL;
+                ((_PyThreadStateImpl *)tstate)->generator_return_kind = GENERATOR_YIELD;
+                FT_ATOMIC_STORE_INT8_RELEASE(gen->gi_frame_state, FRAME_SUSPENDED + oparg);
+                #ifdef Py_DEBUG
+                if (frame->f_executable != NULL) {
+                    Py_ssize_t i = _PyFrame_InstrOffset(frame, frame->instr_ptr);
+                    assert(i >= 0 && i <= INT_MAX);
+                    frame->phase_state = 0;
+                    frame->phase_state = 0;
+                    int opcode = _PyIR_BaseOpcode(
+                        _PyCode_InstrHandler(_PyFrame_GetCode(frame), (int)i));
+                    assert(opcode == SEND || opcode == FOR_ITER);
+                }
+                #endif
+                slots = _PyFrame_Slots(frame);
+                next_instr = frame->return_pc;
+                value = temp;
+                LLTRACE_RESUME_FRAME();
+            }
+            IR_STORE_CANONICAL_RETURN(value);
+            DISPATCH();
+        }
+
+        TARGET(YIELD_VALUE_ACC_IN0_E8_HOME) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = YIELD_VALUE;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(YIELD_VALUE);
+            int oparg = (int)IR_C(ir_word);
+            (void)oparg;
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            opcode = YIELD_VALUE;
+            PyValue value;
+            PyValue taken;
+            PyValue retval;
+            // _MAKE_HEAP_SAFE
+            {
+                value = window[0];
+                taken = value;
+            }
+            // _YIELD_VALUE
+            {
+                retval = taken;
+                assert(frame->owner != FRAME_OWNED_BY_INTERPRETER);
+                frame->instr_ptr++;
+                PyGenObject *gen = _PyGen_GetGeneratorFromFrame(frame);
+                assert(FRAME_SUSPENDED_YIELD_FROM == FRAME_SUSPENDED + 1);
+                assert(oparg == 0 || oparg == 1);
+                PyValue temp = retval;
+                frame->phase_state = 0;
+                window[0] = PyValue_NULL;
+                DTRACE_FUNCTION_RETURN();
+                tstate->exc_info = gen->gi_exc_state.previous_item;
+                gen->gi_exc_state.previous_item = NULL;
+                _Py_LeaveRecursiveCallPy(tstate);
+                _PyInterpreterFrame *gen_frame = frame;
+                gen_frame->return_slot =_PyFrame_PrimaryContinuation(gen_frame, this_instr);
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                _PyThreadState_UpdateLastProfiledFrame(tstate, gen_frame, gen_frame->previous);
+                frame = tstate->current_frame = frame->previous;
+                gen_frame->previous = NULL;
+                ((_PyThreadStateImpl *)tstate)->generator_return_kind = GENERATOR_YIELD;
+                FT_ATOMIC_STORE_INT8_RELEASE(gen->gi_frame_state, FRAME_SUSPENDED + oparg);
+                #ifdef Py_DEBUG
+                if (frame->f_executable != NULL) {
+                    Py_ssize_t i = _PyFrame_InstrOffset(frame, frame->instr_ptr);
+                    assert(i >= 0 && i <= INT_MAX);
+                    frame->phase_state = 0;
+                    frame->phase_state = 0;
+                    int opcode = _PyIR_BaseOpcode(
+                        _PyCode_InstrHandler(_PyFrame_GetCode(frame), (int)i));
+                    assert(opcode == SEND || opcode == FOR_ITER);
+                }
+                #endif
+                slots = _PyFrame_Slots(frame);
+                next_instr = frame->return_pc;
+                value = temp;
+                LLTRACE_RESUME_FRAME();
+            }
+            IR_STORE_CANONICAL_RETURN(value);
+            IR_DISPATCH_MATERIALIZED();
+        }
+
+TARGET(YIELD_VALUE_ACC_IN0_E8_INSTRUMENTED_INSTRUCTION) {
+            PyValue ir_accumulator = _PyIR_PayloadToValue(ir_word);
+            ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+            int opcode;
+            _PyValueTemps *const value_temps = NULL;
+            assert(PyValue_IsNull(IR_SLOT(IR_B(ir_word))));
+            IR_SLOT(IR_B(ir_word)) = ir_accumulator;
+            frame->phase_state = 0;
+            opcode = YIELD_VALUE_ACC_IN0_E8_INSTRUMENTED_INSTRUCTION_HOME;
+            DISPATCH_GOTO();
+        }
+
+        TARGET(YIELD_VALUE_ACC_IN0_E8_INSTRUMENTED_INSTRUCTION_HOME) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_INSTRUCTION;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_INSTRUCTION);
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            opcode = INSTRUMENTED_INSTRUCTION;
+            frame->phase_state = 0;
+            frame->phase_state = 0;
+            int next_opcode = _Py_call_instrumentation_instruction(
+                tstate, frame, this_instr);
+            if (next_opcode < 0) {
+                frame->phase_state = 0;
+                PROCESS_ERROR_AT(RAISE, 0, this_instr);
+            }
+            next_instr = this_instr;
+            if (_PyFb_HasEntry(next_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, next_opcode));
+            }
+            assert(next_opcode > 0 && next_opcode < 256);
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, next_opcode);
+            DISPATCH_GOTO();
+        }
+
+TARGET(YIELD_VALUE_ACC_IN0_E8_INSTRUMENTED_LINE) {
+            PyValue ir_accumulator = _PyIR_PayloadToValue(ir_word);
+            ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);
+            int opcode;
+            _PyValueTemps *const value_temps = NULL;
+            assert(PyValue_IsNull(IR_SLOT(IR_B(ir_word))));
+            IR_SLOT(IR_B(ir_word)) = ir_accumulator;
+            frame->phase_state = 0;
+            opcode = YIELD_VALUE_ACC_IN0_E8_INSTRUMENTED_LINE_HOME;
+            DISPATCH_GOTO();
+        }
+
+        TARGET(YIELD_VALUE_ACC_IN0_E8_INSTRUMENTED_LINE_HOME) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_LINE;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const prev_instr = frame->instr_ptr;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_LINE);
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            opcode = INSTRUMENTED_LINE;
+            int original_opcode = 0;
+            if (tstate->tracing) {
+                PyCodeObject *code = _PyFrame_GetCode(frame);
+                int index = _PyFrame_InstrOffset(frame, this_instr);
+                original_opcode = _PyCode_GetOriginalOpcode(code->_co_monitoring->lines, index);
+                next_instr = this_instr;
+            } else {
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                original_opcode = _Py_call_instrumentation_line(
+                    tstate, frame, this_instr, prev_instr);
+                // Explicit stack reload
+                slots = _PyFrame_Slots(frame);
+                if (original_opcode < 0) {
+                    next_instr = frame->instr_ptr+1;
+                    PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                }
+                next_instr = frame->instr_ptr;
+                if (next_instr != this_instr) {
+                    IR_DISPATCH_MATERIALIZED();
+                }
+            }
+            if (_PyFb_HasEntry(original_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, original_opcode));
+            }
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, original_opcode);
+            PRE_DISPATCH_GOTO();
+            DISPATCH_GOTO();
+        }
+
+        TARGET(YIELD_VALUE_ACC_RESUME) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = YIELD_VALUE;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(YIELD_VALUE);
+            int oparg = (int)IR_C(ir_word);
+            (void)oparg;
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            opcode = YIELD_VALUE;
+            PyValue value;
+            PyValue taken;
+            PyValue retval;
+            // _MAKE_HEAP_SAFE
+            {
+                value = window[0];
+                taken = value;
+            }
+            // _YIELD_VALUE
+            {
+                retval = taken;
+                assert(frame->owner != FRAME_OWNED_BY_INTERPRETER);
+                frame->instr_ptr++;
+                PyGenObject *gen = _PyGen_GetGeneratorFromFrame(frame);
+                assert(FRAME_SUSPENDED_YIELD_FROM == FRAME_SUSPENDED + 1);
+                assert(oparg == 0 || oparg == 1);
+                PyValue temp = retval;
+                frame->phase_state = 0;
+                window[0] = PyValue_NULL;
+                DTRACE_FUNCTION_RETURN();
+                tstate->exc_info = gen->gi_exc_state.previous_item;
+                gen->gi_exc_state.previous_item = NULL;
+                _Py_LeaveRecursiveCallPy(tstate);
+                _PyInterpreterFrame *gen_frame = frame;
+                gen_frame->return_slot =_PyFrame_PrimaryContinuation(gen_frame, this_instr);
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                _PyThreadState_UpdateLastProfiledFrame(tstate, gen_frame, gen_frame->previous);
+                frame = tstate->current_frame = frame->previous;
+                gen_frame->previous = NULL;
+                ((_PyThreadStateImpl *)tstate)->generator_return_kind = GENERATOR_YIELD;
+                FT_ATOMIC_STORE_INT8_RELEASE(gen->gi_frame_state, FRAME_SUSPENDED + oparg);
+                #ifdef Py_DEBUG
+                if (frame->f_executable != NULL) {
+                    Py_ssize_t i = _PyFrame_InstrOffset(frame, frame->instr_ptr);
+                    assert(i >= 0 && i <= INT_MAX);
+                    frame->phase_state = 0;
+                    frame->phase_state = 0;
+                    int opcode = _PyIR_BaseOpcode(
+                        _PyCode_InstrHandler(_PyFrame_GetCode(frame), (int)i));
+                    assert(opcode == SEND || opcode == FOR_ITER);
+                }
+                #endif
+                slots = _PyFrame_Slots(frame);
+                next_instr = frame->return_pc;
+                value = temp;
+                LLTRACE_RESUME_FRAME();
+            }
+            IR_STORE_CANONICAL_RETURN(value);
+            DISPATCH();
+        }
+
+        TARGET(YIELD_VALUE_ACC_RESUME_INSTRUMENTED_INSTRUCTION) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_INSTRUCTION;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_INSTRUCTION);
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            opcode = INSTRUMENTED_INSTRUCTION;
+            frame->phase_state = 0;
+            frame->phase_state = 0;
+            int next_opcode = _Py_call_instrumentation_instruction(
+                tstate, frame, this_instr);
+            if (next_opcode < 0) {
+                frame->phase_state = 0;
+                PROCESS_ERROR_AT(RAISE, 0, this_instr);
+            }
+            next_instr = this_instr;
+            if (_PyFb_HasEntry(next_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, next_opcode));
+            }
+            assert(next_opcode > 0 && next_opcode < 256);
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, next_opcode);
+            DISPATCH_GOTO();
+        }
+
+        TARGET(YIELD_VALUE_ACC_RESUME_INSTRUMENTED_LINE) {
+            PyValue ir_accumulator = PyValue_NULL;
+            (void)ir_accumulator;
+            int opcode = INSTRUMENTED_LINE;
+            (void)(opcode);
+            _PyValueTemps *const value_temps = NULL;
+            (void)value_temps;
+            _PyIRWord* const prev_instr = frame->instr_ptr;
+            _PyIRWord* const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(INSTRUMENTED_LINE);
+            PyValue *window = &IR_SLOT(IR_B(ir_word));
+            (void)window;
+            opcode = INSTRUMENTED_LINE;
+            int original_opcode = 0;
+            if (tstate->tracing) {
+                PyCodeObject *code = _PyFrame_GetCode(frame);
+                int index = _PyFrame_InstrOffset(frame, this_instr);
+                original_opcode = _PyCode_GetOriginalOpcode(code->_co_monitoring->lines, index);
+                next_instr = this_instr;
+            } else {
+                frame->phase_state = 0;
+                frame->phase_state = 0;
+                original_opcode = _Py_call_instrumentation_line(
+                    tstate, frame, this_instr, prev_instr);
+                // Explicit stack reload
+                slots = _PyFrame_Slots(frame);
+                if (original_opcode < 0) {
+                    next_instr = frame->instr_ptr+1;
+                    PROCESS_ERROR_AT(RAISE, 0, next_instr - 1);
+                }
+                next_instr = frame->instr_ptr;
+                if (next_instr != this_instr) {
+                    IR_DISPATCH_MATERIALIZED();
+                }
+            }
+            if (_PyFb_HasEntry(original_opcode)) {
+                PAUSE_ADAPTIVE_COUNTER(_PyIR_FbHeaderOf(frame, next_instr, original_opcode));
+            }
+            opcode = _PyIR_OriginalMaterializedHandler(frame, this_instr, original_opcode);
+            PRE_DISPATCH_GOTO();
+            DISPATCH_GOTO();
         }
 
             /* END INSTRUCTIONS */
@@ -25670,6 +36427,10 @@
                 #endif
                 slots = _PyFrame_Slots(frame);
                 int opcode;
+                if (frame->owner == FRAME_OWNED_BY_GENERATOR &&
+                    _PyIR_ContinuationKind(frame->return_slot) == _PyIR_CONT_ACC) {
+                    IR_DISPATCH_MATERIALIZED();
+                }
                 DISPATCH();
             }}
 

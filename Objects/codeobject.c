@@ -4181,6 +4181,11 @@ normal_transfer_proof(const semantic_image *image,
                     semantic_exception_enqueue(&work, block_at[entry->target], abrupt);
                 }
                 (void)semantic_step(image, &work, state, i, 0, &complete);
+                if (i + 1 < end) {
+                    /* Internal successful edges must define their carried
+                     * result before the next instruction's physical proof. */
+                    semantic_accumulator_edge(image, &work, state, i, 0);
+                }
             }
             int last = end - 1;
             const _PyIRFormat *fmt = _PyIR_FormatOf(IR_HANDLER(words[last]));
@@ -4295,6 +4300,9 @@ normal_transfer_proof(const semantic_image *image,
             if (plan != NULL) {
                 ncertified += semantic_exact_return(image, &work, state, i, complete);
                 ncreated_empty += work.created_empty;
+            }
+            if (i + 1 < work.blocks[b].end) {
+                semantic_accumulator_edge(image, &work, state, i, 0);
             }
         }
     }

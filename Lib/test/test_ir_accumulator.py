@@ -178,6 +178,22 @@ class AccumulatorCompilerTests(unittest.TestCase):
             with self.subTest(site=site), self.assertRaisesRegex(ValueError, "accumulator edge"):
                 replace_image(code, words)
 
+    def test_public_same_block_call_result_reaches_return(self):
+        invoke = call_fixture()
+        code = invoke.__code__
+        rows = mode_rows(code)
+        producer, produced = next((i, row) for i, row in rows
+                                  if row.output_edges & RESULT)
+        consumer, consumed = rows[producer + 1]
+        self.assertLess(consumed.input_role, 4)
+        self.assertIn(consumed.ordinary_handler,
+                      (opcode.opmap["RETURN_VALUE"],
+                       opcode._ir_opmap["RETURN_VALUE_EMPTY"]))
+        self.assertEqual(consumer, producer + 1)
+        invoke.__code__ = replace_image(code, image_words(code))
+        token = object()
+        self.assertIs(invoke(lambda value: value, token), token)
+
     def test_public_wrong_reserved_home_is_rejected(self):
         code = call_fixture().__code__
         consumer, row = next((i, row) for i, row in mode_rows(code)

@@ -297,6 +297,89 @@ class TestIRCases(unittest.TestCase):
         end = output.find("TARGET(", start + 1)
         return output[start:end if end >= 0 else len(output)]
 
+    def accumulator_handler(self, source, placement):
+        analysis = self.analyze(source)
+        formats = ir_generator.compute_formats(analysis)
+        output = io.StringIO()
+        writer = CWriter(output, 2, False)
+        emitter = ir_generator.IREmitter(writer, analysis, formats)
+        ir_generator.generate_handler(
+            "OP", analysis.instructions["OP"], formats["OP"],
+            emitter, writer, False, placement)
+        return output.getvalue(), emitter
+
+    def test_accumulator_static_owner_transport(self):
+        source = """
+        pure inst(OP, (value -- result)) {
+            result = TAKE(value);
+            IR_CANONICAL_OUTPUTS(result);
+        }
+        """
+        output, emitter = self.accumulator_handler(
+            source, ir_generator.AccumulatorPlacement("value", "result"))
+        self.assertLess(output.index(".bits = ir_word"),
+                        output.index("ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr)"))
+        self.assertEqual(output.count("INSTRUCTION_STATS(OP);"), 1)
+        self.assertIn("value = ir_accumulator;", output)
+        self.assertIn("result = value;", output)
+        self.assertIn("ir_accumulator = PyValue_NULL;", output)
+        self.assertIn("IR_DISPATCH_ACC(ir_accumulator);", output)
+        self.assertNotIn("IR_SLOT(", output)
+        self.assertNotIn("IR_VIEW(", output)
+        self.assertNotIn("IR_IS_LOCAL(", output)
+        self.assertNotIn("PyValue_DUP(", output)
+        self.assertEqual(output.count("ir_accumulator = result;"), 1)
+        # Result transport does not manufacture a whole error checkpoint.
+        self.assertNotIn(0, emitter.error_checkpoint_sites)
+        self.assertEqual(emitter.ownership_events, [])
+
+    def test_accumulator_modes_preserve_ordinary_home_access(self):
+        source = """
+        pure inst(OP, (value -- result)) {
+            result = TAKE(value);
+            IR_CANONICAL_OUTPUTS(result);
+        }
+        """
+        ordinary, _ = self.accumulator_handler(source, None)
+        self.assertNotIn("ir_accumulator", ordinary)
+        self.assertIn("IR_VIEW(IR_B(ir_word))", ordinary)
+        self.assertIn("DISPATCH();", ordinary)
+        incoming, _ = self.accumulator_handler(
+            source, ir_generator.AccumulatorPlacement(input="value"))
+        self.assertNotIn("IR_SLOT(IR_B(ir_word))", incoming)
+        self.assertIn("IR_SLOT(IR_A(ir_word))", incoming)
+        self.assertNotIn("IR_DISPATCH_ACC", incoming)
+        outgoing, _ = self.accumulator_handler(
+            source, ir_generator.AccumulatorPlacement(output="result"))
+        self.assertIn("IR_VIEW(IR_B(ir_word))", outgoing)
+        self.assertNotIn("IR_SLOT(IR_A(ir_word))", outgoing)
+        self.assertNotIn("FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr)", outgoing)
+
+    def test_accumulator_rejects_unrooted_effect_or_borrowed_result(self):
+        source = """
+        pure inst(OP, (value -- result)) {
+            result = TAKE(value);
+            IR_CANONICAL_OUTPUTS(result);
+        }
+        """
+        placement = ir_generator.AccumulatorPlacement("value", "result")
+        mutations = (
+            source.replace("result = TAKE(value);", "result = value;"),
+            source.replace("result = TAKE(value);", "spam_call(value); result = TAKE(value);"),
+            source.replace("result = TAKE(value);", "ERROR_IF(oparg); result = TAKE(value);"),
+            source.replace("result = TAKE(value);", "DEOPT_IF(oparg); result = TAKE(value);"),
+            source.replace("(value -- result)", "(value[oparg] -- result)"),
+        )
+        for changed in mutations:
+            with self.subTest(source=changed):
+                with self.assertRaises(SyntaxError):
+                    self.accumulator_handler(changed, placement)
+        for mode in (ir_generator.AccumulatorPlacement(),
+                     ir_generator.AccumulatorPlacement(input="missing"),
+                     ir_generator.AccumulatorPlacement(output="missing")):
+            with self.subTest(mode=mode), self.assertRaises(SyntaxError):
+                self.accumulator_handler(source, mode)
+
     def test_error_ingress_keeps_native_bridge_owners(self):
         output = self.ir_output("""
         inst(OP, (value -- result)) {

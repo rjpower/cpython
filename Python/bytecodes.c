@@ -5599,6 +5599,10 @@ dummy_func(
         #endif
             RELOAD_STACK();
             int opcode;
+            if (frame->owner == FRAME_OWNED_BY_GENERATOR &&
+                _PyIR_ContinuationKind(frame->return_slot) == _PyIR_CONT_ACC) {
+                IR_DISPATCH_MATERIALIZED();
+            }
             DISPATCH();
         }
 

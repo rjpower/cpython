@@ -928,6 +928,18 @@ PyAPI_FUNC(int) _PyIR_RealHandler(struct _PyInterpreterFrame *frame,
 PyAPI_FUNC(int) _PyIR_OriginalHandler(struct _PyInterpreterFrame *frame,
                                       const _PyIRWord *instr, int opcode);
 
+/* Only private WORD monitor bodies use this after materializing input.
+ * The immutable site's output placement survives the observation. */
+static inline int
+_PyIR_OriginalMaterializedHandler(struct _PyInterpreterFrame *frame,
+                                  const _PyIRWord *instr, int opcode)
+{
+    int handler = _PyIR_OriginalHandler(frame, instr, opcode);
+    const _PyIRAccumulatorMode *mode = _PyIR_AccumulatorMode(handler);
+    return mode == NULL ? handler : mode->materialized_input;
+}
+
+
 /* The handler that runs opcode, an instrumented opcode or the base opcode
  * of the word at index i of co, on that word. */
 PyAPI_FUNC(int) _PyCode_HandlerFor(PyCodeObject *co, int i, int opcode);

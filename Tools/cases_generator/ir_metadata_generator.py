@@ -26,6 +26,7 @@ from cwriter import CWriter
 from ir_generator import (
     BINARY_OP_FAMILY,
     ACCUMULATOR_VARIANTS,
+    accumulator_input_role,
     EXECUTION_VARIANTS,
     canonical_handler,
     call_role_variant,
@@ -303,14 +304,23 @@ def generate_ir_metadata(
                 ordinary, materialized, role, outputs = handler, handler, 255, 0
             else:
                 ordinary = ids[variant.base]
-                materialized = ordinary
-                inputs, _ = external_io(insts[name])
-                role = next((k for k, item in enumerate(inputs)
-                             if item.name == variant.placement.input), 255)
+                materialized = ids.get(name + "_HOME", ordinary)
+                role = accumulator_input_role(variant, insts[name])
                 outputs = variant.edges or (1 if variant.placement.output is not None else 0)
             out.emit(f"[{handler}] = {{ {ordinary}, {materialized}, "
                      f"{role}, {outputs}, {edge}, 0 }}, /* {name} */\n")
         out.emit("};\n#endif\n\n")
+        monitors = [(name, variant) for name, variant in ACCUMULATOR_VARIANTS.items()
+                    if variant.entry == "monitor" and name in ids]
+        out.emit("PyAPI_DATA(const _PyIRAccumulatorMonitor) _PyIR_AccumulatorMonitors[];\n")
+        out.emit("PyAPI_DATA(const uint16_t) _PyIR_AccumulatorMonitorCount;\n")
+        out.emit("#ifdef NEED_IR_METADATA\n")
+        out.emit("const _PyIRAccumulatorMonitor _PyIR_AccumulatorMonitors[] = {\n")
+        for name, variant in monitors:
+            out.emit(f"{{ {ids[variant.source]}, {ids[variant.base]}, {ids[name]} }},\n")
+        out.emit("};\n")
+        out.emit(f"const uint16_t _PyIR_AccumulatorMonitorCount = {len(monitors)};\n")
+        out.emit("#endif\n\n")
         ranges = analysis.numbers.ranges
         if ranges:
             out.emit("/* Numbers reserved by ir_numbers.txt for the steps that "

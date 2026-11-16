@@ -112,20 +112,42 @@ static TARGET(RESULT_EFFECT);
 static TARGET(YIELD_EFFECT);
 static TARGET(ACC_DEBUG_EFFECT);
 static TARGET(YIELD_ACC_DEBUG_EFFECT);
+static TARGET(GEN_ENTRY_EFFECT);
+static TARGET(GEN_ENTRY_COMMITTED_EFFECT);
 
 /* These exits have no native temporary owners besides the payload. The
  * destination's statically selected entry interprets its bits as an owner. */
 #define IR_DISPATCH_ACC(V) IR_DISPATCH_ACC_KIND(V, 0)
 #define IR_DISPATCH_ACC_KIND(V, IS_YIELD) \
     do { \
-        assert(value_temps == NULL || value_temps->count == 0); \
         frame->phase_state |= _PyIR_PHASE_ACC_LIVE; \
+        IR_DISPATCH_ACC_PRESERVED_KIND(V, IS_YIELD); \
+    } while (0)
+#define IR_DISPATCH_ACC_PRESERVED(V) IR_DISPATCH_ACC_PRESERVED_KIND(V, 0)
+#define IR_DISPATCH_ACC_PRESERVED_KIND(V, IS_YIELD) \
+    do { \
+        assert(value_temps == NULL || value_temps->count == 0); \
+        assert(frame->phase_state & _PyIR_PHASE_ACC_LIVE); \
         ir_word = _PyIR_PayloadFromValue(V); \
         opcode = IR_HANDLER(FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr)); \
         IR_ACC_DEBUG_EXIT(IS_YIELD); \
         if (IS_YIELD) { \
             ((_PyThreadStateImpl *)tstate)->generator_return_kind = GENERATOR_YIELD; \
         } \
+        DISPATCH_GOTO(); \
+    } while (0)
+/* A cold spill changes only this invocation's input location. Keep selecting
+ * WORD counterparts through the carrier chain until its actual owning use. */
+#define IR_DISPATCH_MATERIALIZED() \
+    do { \
+        assert(!(frame->phase_state & _PyIR_PHASE_ACC_LIVE)); \
+        ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr); \
+        opcode = IR_HANDLER(ir_word); \
+        const _PyIRAccumulatorMode *ir_mode = _PyIR_AccumulatorMode(opcode); \
+        if (ir_mode != NULL) { \
+            opcode = ir_mode->materialized_input; \
+        } \
+        PRE_DISPATCH_GOTO(); \
         DISPATCH_GOTO(); \
     } while (0)
 #ifdef Py_DEBUG
@@ -171,6 +193,7 @@ static TARGET(YIELD_ACC_DEBUG_EFFECT);
             Py_MUSTTAIL return _TAIL_CALL_##EFFECT(TAIL_CALL_ARGS); \
         } \
         if (ir_kind == _PyIR_CONT_ACC) { \
+            assert(PyValue_IsNull(frame->base[ir_index])); \
             IR_DISPATCH_ACC_KIND(ir_incoming, IS_YIELD); \
         } \
         if (ir_kind == _PyIR_CONT_DISCARD) { \
@@ -960,6 +983,15 @@ shape_read_dup(PyObject *owner, uint32_t offset)
         next_instr = this_instr; \
         DISPATCH_GOTO(); \
     } while (0)
+#define IR_JUMP_TO_ACC_MATERIALIZED(BASE, INPUT, OUTPUTS) \
+    do { \
+        int ir_generic = _PyIR_CallRoleHandler(IR_HANDLER(ir_word), BASE); \
+        opcode = _PyIR_AccumulatorHandler(ir_generic, INPUT, OUTPUTS); \
+        assert(opcode != _PyIR_ACC_HANDLER_INVALID); \
+        opcode = _PyIR_AccumulatorMode(opcode)->materialized_input; \
+        next_instr = this_instr; \
+        DISPATCH_GOTO(); \
+    } while (0)
 #define IR_DEOPT_BINARY_OP_ACC(F, OUTPUTS) \
     do { \
         int ir_generic = _PyIR_BINARY_OP_FIRST + \
@@ -987,13 +1019,20 @@ shape_read_dup(PyObject *owner, uint32_t offset)
 #else
 #  define IR_SKIP_RESUME_TLBC() 1
 #endif
+#if defined(Py_DEBUG) || defined(WITH_DTRACE)
+#  define IR_ACC_ENTRY_FAST_OK() 0
+#else
+#  define IR_ACC_ENTRY_FAST_OK() 1
+#endif
+#define IR_RESUME_CAN_SKIP() \
+    (_Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker) == \
+         FT_ATOMIC_LOAD_UINTPTR_ACQUIRE( \
+             _PyFrame_GetCode(frame)->_co_instrumentation_version) && \
+     IR_SKIP_RESUME_TLBC() && IR_SKIP_RESUME_EMSCRIPTEN())
 #define IR_SKIP_RESUME() \
     do { \
-        if (IR_HANDLER(*next_instr) == RESUME && \
-            _Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker) == \
-                FT_ATOMIC_LOAD_UINTPTR_ACQUIRE( \
-                    _PyFrame_GetCode(frame)->_co_instrumentation_version) && \
-            IR_SKIP_RESUME_TLBC() && IR_SKIP_RESUME_EMSCRIPTEN()) \
+        if ((IR_HANDLER(*next_instr) == RESUME || \
+             IR_HANDLER(*next_instr) == RESUME_ACC_CARRY) && IR_RESUME_CAN_SKIP()) \
         { \
             frame->instr_ptr = next_instr; \
             next_instr++; \

@@ -2540,6 +2540,44 @@ static TARGET(YIELD_EFFECT)
     DISPATCH_GOTO();
 }
 
+/* The low-budget entry roots its as-yet-unpublished input before error
+ * construction. The committed entry already owns exactly one Python debit. */
+static TARGET(GEN_ENTRY_EFFECT)
+{
+    _PyValueTemps *const value_temps = NULL;
+    PyValue incoming = _PyIR_PayloadToValue(ir_word);
+    _PyTransitionRoots roots = {
+        .frame = frame, .kind = _Py_TRANSITION_KIND_EXTERNAL,
+        .result = incoming, .result_present = 1,
+    };
+    _PyThreadState_PushTransitionRoots(tstate, &roots);
+    int failed = _Py_EnterRecursivePy(tstate);
+    roots.result = PyValue_NULL;
+    roots.result_present = 0;
+    _PyThreadState_PopTransitionRoots(tstate, &roots);
+    if (failed) {
+        PyValue_XCLOSE(incoming);
+        PROCESS_ERROR_AT(EXIT_NOTRACE, 0, frame->instr_ptr);
+    }
+    Py_MUSTTAIL return _TAIL_CALL_GEN_ENTRY_COMMITTED_EFFECT(TAIL_CALL_ARGS);
+}
+
+static TARGET(GEN_ENTRY_COMMITTED_EFFECT)
+{
+    int opcode;
+    publish_completion_effect(tstate, frame, _PyIR_PayloadToValue(ir_word));
+    frame = tstate->current_frame;
+    slots = _PyFrame_Slots(frame);
+    next_instr = frame->instr_ptr;
+    DTRACE_FUNCTION_ENTRY();
+    LLTRACE_RESUME_FRAME();
+    if ((IR_HANDLER(*next_instr) == RESUME ||
+         IR_HANDLER(*next_instr) == RESUME_ACC_CARRY) && IR_RESUME_CAN_SKIP()) {
+        frame->instr_ptr = next_instr++;
+    }
+    IR_DISPATCH_MATERIALIZED();
+}
+
 static void
 spill_debug_accumulator(_PyInterpreterFrame *frame, PyValue *slots,
                         _PyInstr *next_instr, _PyIRPayload payload)

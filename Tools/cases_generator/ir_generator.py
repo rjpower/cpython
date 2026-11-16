@@ -176,7 +176,7 @@ class ExecutionVariant:
 class AccumulatorPlacement:
     """Static scalar roles; their encoded homes are reserved cold spills."""
 
-    input: str | None = None
+    input: str | int | None = None
     output: str | None = None
 
 
@@ -186,6 +186,8 @@ class AccumulatorVariant:
     base: str
     placement: AccumulatorPlacement
     edges: int = 0             # latent activation edges have no current value
+    entry: str = "body"       # body, adapter, carry, or materialized
+    source: str | None = None # physical geometry behind a monitor wrapper
 
 
 # Each entry is a physical lowering of the same logical instruction. Other
@@ -217,6 +219,86 @@ for _base in ("YIELD_VALUE", "YIELD_DELEGATED", "RETURN_GENERATOR"):
     ACCUMULATOR_VARIANTS[_base + "_ACC_RESUME"] = AccumulatorVariant(
         _base, AccumulatorPlacement(), 8)
 
+# Window input ordinal 2 is the actual sent/yielded owner, independently of
+# placeholder names in the adaptive prefix's stack signature.
+for _base in ("SEND", "SEND_GEN"):
+    for _input in (None, 2):
+        for _edges in (0, 2, 4, 6):
+            if _input is None and _edges == 0:
+                continue
+            _suffix = ("_IN2" if _input is not None else "") + f"_E{_edges}"
+            ACCUMULATOR_VARIANTS[_base + "_ACC" + _suffix] = AccumulatorVariant(
+                _base, AccumulatorPlacement(input=_input), _edges,
+                "adapter" if _base == "SEND" and _input is not None else "body")
+for _base, _role in (("YIELD_VALUE", 0), ("YIELD_DELEGATED", 2)):
+    for _edges in (0, 8):
+        ACCUMULATOR_VARIANTS[_base + f"_ACC_IN{_role}_E{_edges}"] = AccumulatorVariant(
+            _base, AccumulatorPlacement(input=_role), _edges)
+ACCUMULATOR_VARIANTS["STORE_FAST_ACC_IN0"] = AccumulatorVariant(
+    "STORE_FAST", AccumulatorPlacement(input=0))
+for _base in ("RESUME", "JUMP_BACKWARD_NO_INTERRUPT"):
+    ACCUMULATOR_VARIANTS[_base + "_ACC_CARRY"] = AccumulatorVariant(
+        _base, AccumulatorPlacement(input=254), 16, "carry")
+
+# Event-specific bodies keep the same placement; their first effect
+# materializes an incoming payload, then executes the parsed event once.
+for _base, _role, _edges in (
+        ("INSTRUMENTED_RETURN_VALUE", 0, 0),
+        ("INSTRUMENTED_RETURN_VALUE_EMPTY", 0, 0),
+        ("INSTRUMENTED_YIELD_VALUE", 0, 0),
+        ("INSTRUMENTED_YIELD_VALUE", 0, 8),
+        ("INSTRUMENTED_YIELD_DELEGATED", 2, 0),
+        ("INSTRUMENTED_YIELD_DELEGATED", 2, 8),
+        ("INSTRUMENTED_RESUME", 254, 16)):
+    ACCUMULATOR_VARIANTS[_base + f"_ACC_IN{_role}_E{_edges}"] = AccumulatorVariant(
+        _base, AccumulatorPlacement(input=_role), _edges, "adapter")
+for _base in ("INSTRUMENTED_CALL", "INSTRUMENTED_CALL_NO_SELF"):
+    ACCUMULATOR_VARIANTS[_base + "_ACC_OUT"] = AccumulatorVariant(
+        _base, AccumulatorPlacement(), 1)
+for _base in ("INSTRUMENTED_YIELD_VALUE", "INSTRUMENTED_YIELD_DELEGATED"):
+    ACCUMULATOR_VARIANTS[_base + "_ACC_RESUME"] = AccumulatorVariant(
+        _base, AccumulatorPlacement(), 8)
+
+# Private WORD entries are never eligible compiler placements. They retain
+# the site's output contract while an effect has materialized its input.
+for _name, _variant in list(ACCUMULATOR_VARIANTS.items()):
+    if _variant.placement.input is not None:
+        ACCUMULATOR_VARIANTS[_name + "_HOME"] = AccumulatorVariant(
+            _variant.base, AccumulatorPlacement(output=_variant.placement.output),
+            _variant.edges, "materialized", _name)
+
+# LINE/INSTRUCTION wrappers have a distinct semantic monitoring identity
+# and copied site geometry. Sparse nomination owns their otherwise ambiguous
+# keys; ordinary placement queries never consider these learned-only rows.
+for _site, _variant in list(ACCUMULATOR_VARIANTS.items()):
+    if _variant.entry in {"materialized", "monitor_home"}:
+        continue
+    for _monitor in ("INSTRUMENTED_LINE", "INSTRUMENTED_INSTRUCTION"):
+        _name = _site + "_" + _monitor
+        _role = 0 if isinstance(_variant.placement.input, str) else _variant.placement.input
+        _placement = AccumulatorPlacement(input=_role)
+        _edges = _variant.edges or (1 if _variant.placement.output is not None else 0)
+        ACCUMULATOR_VARIANTS[_name] = AccumulatorVariant(
+            _monitor, _placement, _edges, "monitor", _site)
+        ACCUMULATOR_VARIANTS[_name + "_HOME"] = AccumulatorVariant(
+            _monitor, AccumulatorPlacement(), _edges, "monitor_home", _name)
+
+
+def accumulator_input_role(variant: AccumulatorVariant, inst: Instruction) -> int:
+    role = variant.placement.input
+    if role is None:
+        return 255
+    if isinstance(role, int):
+        return role
+    inputs, _ = external_io(inst)
+    return next(k for k, item in enumerate(inputs) if item.name == role)
+
+
+def accumulator_offset_flags(offset: int, flags: int = 0) -> int:
+    if not 0 <= offset < 16:
+        raise ValueError("accumulator storage offset does not fit its flag nibble")
+    return flags | (offset << 4)
+
 
 
 def accumulator_variants(analysis: Analysis) -> dict[str, AccumulatorVariant]:
@@ -230,32 +312,45 @@ def check_accumulator_placement(inst: Instruction, fmt: "IRFormat",
     inputs, outputs = external_io(inst)
     if placement.input is None and placement.output is None:
         raise analysis_error("accumulator placement has no carried role", inst.where)
-    if fmt.window or fmt.transparent:
+    role = placement.input
+    if isinstance(role, int):
+        if role == 254:
+            if fmt.roles[1] != ROLE_CARRY_HOME:
+                raise analysis_error("carrier needs its explicit spill home", inst.where)
+            return
+        if not 0 <= role < len(inputs) or inputs[role].is_array():
+            raise analysis_error("accumulator input ordinal is not a scalar", inst.where)
+        role = inputs[role].name
+    send = bool(fmt.window and placement.input == 2 and
+                (send_source_contract(inst, fmt) is not None or generator_entry_recipe(inst)))
+    delegated = metadata_only_passthroughs(inst) == frozenset({1})
+    plain_yield = inst.name == "YIELD_VALUE" and canonical_frame_transfer_input(inst)
+    local_store = normal_transfer_kind(inst, fmt) == "_PyIR_TRANSFER_LOCAL_STORE"
+    if fmt.transparent or fmt.window and not (send or delegated or plain_yield):
         raise analysis_error("accumulator window/transparent entry needs its transfer contract",
                              inst.where)
-    if inst.properties.deopts:
+    if inst.properties.deopts and not send:
         raise analysis_error("accumulator deopt needs a mode-preserving target", inst.where)
-    for name, items in ((placement.input, inputs),
+    for name, items in ((role, inputs),
                         (placement.output, [out.item for out in outputs])):
         if name is None:
             continue
-        matches = [item for item in items if item.name == name]
-        if (len(matches) != 1 or matches[0].is_array() or matches[0].peek
-                or matches[0].nullable or not matches[0].used):
-            raise analysis_error("accumulator role needs one non-NULL owning scalar",
-                                 inst.where)
-    # Until the effect-cut lowerer supplies complete reached state, a live
-    # incoming owner may cross only a leaf body or the existing rooted return.
-    # The event prefix of an instrumented return must materialize first.
+        matches = ([inputs[placement.input]] if items is inputs and
+                   isinstance(placement.input, int) else
+                   [item for item in items if item.name == name])
+        if (len(matches) != 1 or matches[0].is_array() or
+            not send and (matches[0].peek or matches[0].nullable or not matches[0].used)):
+            raise analysis_error("accumulator role needs one non-NULL owning scalar", inst.where)
     parts = [part for part in inst.parts if isinstance(part, Uop)]
     rooted_return = (canonical_frame_transfer_input(inst)
                      and parts and not parts[0].properties.escapes)
     needs_checkpoint = (inst.properties.escapes or inst.properties.error_with_pop
                         or inst.properties.error_without_pop or inst.properties.eval_breaker
                         or inst.properties.jumps or inst.properties.switches_frame)
-    if placement.input is not None and needs_checkpoint and not rooted_return:
-        raise analysis_error("accumulator input needs a complete effect checkpoint",
-                             inst.where)
+    if placement.input is not None and needs_checkpoint and not (
+            rooted_return or send or delegated or plain_yield or local_store):
+        raise analysis_error("accumulator input needs a complete effect checkpoint", inst.where)
+
     if placement.output is not None:
         canonical = canonical_result_source(inst, fmt)
         owning = owning_output_source(inst)
@@ -382,6 +477,7 @@ IR_INSTRUCTION_MACROS = {
 ROLE_NONE, ROLE_IN0, ROLE_DST, ROLE_BASE, ROLE_FB, ROLE_IMM = (
     "_PyIR_ROLE_NONE", "_PyIR_ROLE_IN0", "_PyIR_ROLE_DST",
     "_PyIR_ROLE_BASE", "_PyIR_ROLE_FB", "_PyIR_ROLE_IMM")
+ROLE_CARRY_HOME = "_PyIR_ROLE_CARRY_HOME"
 # The roles of an oparg that names a slot, see oparg_slot_role()
 ROLE_LOCAL_IN, ROLE_LOCAL_OUT, ROLE_LOCAL_CLEAR, ROLE_LOCAL_MOVE, ROLE_CELL = (
     "_PyIR_ROLE_LOCAL_IN", "_PyIR_ROLE_LOCAL_OUT", "_PyIR_ROLE_LOCAL_CLEAR",
@@ -2515,7 +2611,18 @@ def compute_formats(analysis: Analysis) -> dict[str, IRFormat]:
     for name, (base, _, _) in call_role_variants(analysis).items():
         formats[name] = formats[base]
     for name, variant in accumulator_variants(analysis).items():
-        formats[name] = formats[variant.base]
+        fmt = formats[variant.base]
+        if variant.entry in {"monitor", "monitor_home"}:
+            source = variant.source
+            if variant.entry == "monitor_home":
+                source = ACCUMULATOR_VARIANTS[source].source
+            fmt = formats[source]
+        if variant.placement.input == 254 or (variant.entry in {"materialized", "monitor_home"} and
+                ACCUMULATOR_VARIANTS[variant.source].placement.input == 254):
+            if fmt.roles[1] not in {ROLE_NONE, ROLE_CARRY_HOME}:
+                raise analysis_error("carrier source already uses B", insts[variant.base].where)
+            fmt = replace(fmt, roles=[fmt.roles[0], ROLE_CARRY_HOME, *fmt.roles[2:]])
+        formats[name] = fmt
     return formats
 
 
@@ -2559,6 +2666,9 @@ class SlotLayout:
     call_kind: str | None = None
     accumulator_input: int | None = None
     accumulator_output: str | None = None
+    accumulator_field: str | None = None
+    accumulator_offset: int = 0
+    accumulator_window_result: bool = False
 
     @staticmethod
     def empty() -> "SlotLayout":
@@ -2772,6 +2882,8 @@ class IRStack(Stack):
         # Positions that are not constant are outputs.
         self.owner: dict[int, str] = {}
         self.owner = {p: "in" for p in self.layout.in_fields}
+        if self.layout.accumulator_input is not None:
+            self.owner[self.layout.accumulator_input] = "in"
         # Set for the flush at the end of the handler, where a dst that
         # names a local is written; and after the frame changed, when no
         # position may be written.
@@ -3062,8 +3174,9 @@ class IRStack(Stack):
         if memory_offset.as_int() == lay.accumulator_input and lay.accumulator_input is not None:
             if not self.accumulator_live or var.is_array():
                 raise StackError("accumulator input is no longer owned")
-            field = FIELDS.index(lay.in_fields[lay.accumulator_input])
-            self.loaded_value = self.home_action("_PyIR_OWNER_STORAGE_ACC_SAVE", field)
+            field = FIELDS.index(lay.accumulator_field)
+            self.loaded_value = self.home_action("_PyIR_OWNER_STORAGE_ACC_SAVE", field,
+                flags=accumulator_offset_flags(lay.accumulator_offset))
             if self.loaded_value is not None:
                 self.native_owners.add(self.loaded_value)
                 self.possible_native_owners.add(self.loaded_value)
@@ -3174,7 +3287,11 @@ class IRStack(Stack):
                 and self.layout.accumulator_output is not None):
             if self.accumulator_live:
                 raise StackError("accumulator replacement still owns its input")
-            if not (self.canonical_native(var) or var.name in (
+            if self.layout.accumulator_window_result:
+                # The checked SEND provider owns this result. Canonicalize
+                # its native owner directly, without a publication home.
+                out.emit(f"{var.name} = _PyValue_Publish(&{var.name});\n")
+            elif not (self.canonical_native(var) or var.name in (
                     self.layout.canonical_result, *self.layout.canonical_outputs)):
                 raise StackError("accumulator publication lost its canonical owner")
             self.own_inplace(out, var)
@@ -3186,13 +3303,16 @@ class IRStack(Stack):
                 if var.ir_value is not None:
                     self.native_owners.add(var.ir_value)
                     self.possible_native_owners.add(var.ir_value)
-            if var.ir_value is None or var.ir_value not in self.native_owners:
+            if ((var.ir_value is None or var.ir_value not in self.native_owners)
+                    and not self.layout.accumulator_window_result):
                 raise StackError("accumulator publication lacks an owning value")
             out.emit(f"ir_accumulator = {var.name};\n")
             out.emit("_PyValue_CheckHome(ir_accumulator);\n")
-            assert self.layout.dst is not None
+            field = self.layout.accumulator_field if self.layout.window else self.layout.dst
+            assert field is not None
             self.home_action("_PyIR_OWNER_STORAGE_ACC_PUBLISH",
-                             FIELDS.index(self.layout.dst), value=var.ir_value, flags=4)
+                             FIELDS.index(field), value=var.ir_value,
+                             flags=accumulator_offset_flags(self.layout.accumulator_offset, 4))
             self.native_owners.discard(var.ir_value)
             self.possible_native_owners.discard(var.ir_value)
             self.accumulator_live = True
@@ -3564,6 +3684,7 @@ class IREmitter(Emitter):
     def __init__(self, out: CWriter, analysis: Analysis,
                  formats: dict[str, IRFormat]):
         super().__init__(out, analysis.labels)
+        self.analysis = analysis
         self.formats = formats
         # Global labels use the same emitter without entering emit_handler.
         # They have no certifying source contract or per-handler receipts.
@@ -4471,6 +4592,12 @@ class IREmitter(Emitter):
         self.emit("if (call_result.status < 0) {\n")
         self.reader_error()
         self.emit("}\n")
+        if self.accumulator_variant is not None and self.accumulator_variant.edges & 1:
+            self.emit("if (call_result.status == 2) {\n")
+            self.emit("frame = tstate->current_frame;\n")
+            self.emit("slots = _PyFrame_Slots(frame);\n")
+            self.emit("IR_COMPLETE_CANONICAL(call_result.result, RESULT_EFFECT, 0);\n")
+            self.emit("}\n")
         self.emit("if (call_result.child != NULL) {\n")
         self.emit("DISPATCH_INLINED(call_result.child);\n")
         self.emit("}\n")
@@ -4478,13 +4605,7 @@ class IREmitter(Emitter):
         # No stack flush or delayed move from window[0] may consume stale C
         # inputs after this point.
         self.emit("slots = _PyFrame_Slots(frame);\n")
-        if self.accumulator_variant is not None and self.accumulator_variant.edges & 1:
-            self.emit("assert(PyValue_IsNull(window[0]) || call_destination == call_base);\n")
-            self.emit("PyValue ir_native_result = IR_SLOT(call_destination);\n")
-            self.emit("IR_SLOT(call_destination) = PyValue_NULL;\n")
-            self.emit("IR_DISPATCH_ACC(ir_native_result);\n")
-        else:
-            self.emit("DISPATCH();\n")
+        self.emit("DISPATCH();\n")
         self.emit("}\n")
 
     def invoke_call(self, tkn, tkn_iter, uop, storage, inst):
@@ -5094,8 +5215,14 @@ class IREmitter(Emitter):
                 "read it; "
                 "use TAKE()", tokens[texts.index(self.pending_owner.text)])
         for i, tkn in enumerate(tokens):
-            if (tkn.text in OWNER_READS and i + 2 < len(tokens)
+            if (tkn.text in OWNER_READS | {"DEAD"} and i + 2 < len(tokens)
                     and texts[i + 1] == "(" and tokens[i + 2].kind == "IDENTIFIER"):
+                argument = find_local(tokens[i + 2].text, storage)
+                stack = storage.stack
+                if (argument is not None and stack.accumulator_live and
+                        argument.ir_input == stack.layout.accumulator_input):
+                    stack.consume(self.out, stack.layout.accumulator_input)
+                    stack.owner.pop(stack.layout.accumulator_input, None)
                 field = self.view_field(tokens[i + 2], storage)
                 if field is not None:
                     self.ensure_consumed(field, storage)
@@ -5449,6 +5576,9 @@ class IREmitter(Emitter):
         """
         source = self.error_source
         fmt = self.handler_format
+        if (self.accumulator_variant is not None and
+                self.accumulator_variant.entry in {"materialized", "monitor_home"}):
+            return 0
         if (source is None or source.homes not in {
                 HomeEffect.NO_ARENA_WRITE, HomeEffect.PRESERVES_CANONICAL_OR_NULL} or
                 source.changes_origin or fmt is None or fmt.window or
@@ -5619,11 +5749,17 @@ class IREmitter(Emitter):
         self.error_terminal_sources.add(id(tkn))
         self.observer_terminals.add(id(tkn))
         self.error_finalized = True
-        self.emit(tkn)
+        if self.accumulator_variant is not None and self.accumulator_variant.entry in {"materialized", "monitor_home"}:
+            self.emit("IR_DISPATCH_MATERIALIZED();\n")
+        else:
+            self.emit(tkn)
         return False
 
     def expand_instruction_macro(self, tkn: Token, args: list[list[Token]],
                                  inst: Instruction | None) -> str:
+        if (tkn.text == "ORIGINAL_HANDLER" and self.accumulator_variant is not None
+                and self.accumulator_variant.entry == "monitor_home"):
+            return f"_PyIR_OriginalMaterializedHandler(frame, this_instr, {tokens_text(args[0])})"
         if tkn.text == "INSTRUCTION_SIZE_OF":
             if len(args) != 1 or len(args[0]) != 1:
                 raise analysis_error("INSTRUCTION_SIZE_OF takes a family", tkn)
@@ -5699,7 +5835,11 @@ class IREmitter(Emitter):
             self.emit(f"if (call_state & CALL_EFFECTS) {{ goto {self.call_fallback}; }}\n")
             self.call_fallback_used = True
         self.error_terminal_sources.add(id(tkn))
-        self.emit(tkn)
+        if self.accumulator_variant is not None and self.accumulator_variant.entry in {"materialized", "monitor_home"}:
+            self.emit("next_instr = this_instr;\n")
+            self.emit("IR_DISPATCH_MATERIALIZED();\n")
+        else:
+            self.emit(tkn)
         return False
 
     def emit_jump_to_predicted(self, inst: Instruction | None) -> None:
@@ -5742,11 +5882,17 @@ class IREmitter(Emitter):
             if self.accumulator_variant is not None:
                 outputs = self.accumulator_variant.edges or (
                     1 if self.accumulator_placement.output is not None else 0)
-                inputs, _ = external_io(inst)
-                role = next((k for k, item in enumerate(inputs)
-                             if item.name == self.accumulator_placement.input), 255)
+                variant = self.accumulator_variant
+                materialized = variant.entry in {"materialized", "monitor_home"}
+                original = ACCUMULATOR_VARIANTS[variant.source] if materialized else variant
+                role = accumulator_input_role(original, inst)
                 self.emit(f"UPDATE_MISS_STATS({inst.family.name});\n")
-                self.emit(f"IR_JUMP_TO_ACC_MODE({inst.family.name}, {role}, {outputs});\n")
+                # A target with an ACC input reloads the word on entry; the
+                # miss must restore the owner payload, not forward this word.
+                if not materialized and role != 255:
+                    self.emit("ir_word = _PyIR_PayloadFromValue(ir_accumulator);\n")
+                macro = "IR_JUMP_TO_ACC_MATERIALIZED" if materialized else "IR_JUMP_TO_ACC_MODE"
+                self.emit(f"{macro}({inst.family.name}, {role}, {outputs});\n")
             else:
                 super().emit_jump_to_predicted(inst)
             return
@@ -5897,26 +6043,40 @@ class IREmitter(Emitter):
         self.emit(f"_PyInterpreterFrame *ir_resumed_frame = &{gen}->gi_iframe;\n")
         self.emit("PyValue ir_resume_input = PyValue_None;\n")
         self.emit(f"if ({kind} == _PY_IR_SEND) {{\n")
-        self.emit(f"ir_resume_input = IR_SLOT({base} + 2);\n")
-        self.emit(f"IR_SLOT({base} + 2) = PyValue_NULL;\n")
+        stack = storage.stack
+        carried = (self.accumulator_variant is not None and
+                   accumulator_input_role(self.accumulator_variant, inst) == 2)
+        if carried:
+            self.emit("ir_resume_input = ir_accumulator;\n")
+            stack.consume(self.out, stack.layout.accumulator_input)
+        else:
+            self.emit(f"ir_resume_input = IR_SLOT({base} + 2);\n")
+            self.emit(f"IR_SLOT({base} + 2) = PyValue_NULL;\n")
         self.emit("}\n")
-        self.emit(f"frame->return_slot = ({kind} == _PY_IR_SEND ? _PyIR_ContinuationVacant({base} + 2) : _PyFrame_PrimaryContinuation(frame, this_instr));\n")
+        recipient = (f"_PyIR_ContinuationAccumulator({base} + 2)" if
+                     self.accumulator_variant is not None and self.accumulator_variant.edges & 2 else
+                     f"_PyIR_ContinuationVacant({base} + 2)")
+        self.emit(f"frame->return_slot = ({kind} == _PY_IR_SEND ? {recipient} : _PyFrame_PrimaryContinuation(frame, this_instr));\n")
         self.emit("frame->return_pc = next_instr;\n")
         self.emit("ir_resumed_frame->previous = frame;\n")
         self.emit(f"{gen}->gi_exc_state.previous_item = tstate->exc_info;\n")
         self.emit(f"tstate->exc_info = &{gen}->gi_exc_state;\n")
         self.emit("frame = tstate->current_frame = ir_resumed_frame;\n")
         self.emit("slots = _PyFrame_Slots(frame);\n")
-        self.emit("if (_Py_EnterRecursivePy(tstate)) {\n")
-        self.emit("PyValue_XCLOSE(ir_resume_input);\n")
-        self.emit("PROCESS_ERROR_AT(EXIT_NOTRACE, 0, frame->instr_ptr);\n")
+        self.emit("ir_word = _PyIR_PayloadFromValue(ir_resume_input);\n")
+        self.emit("if (tstate->py_recursion_remaining <= 0) {\n")
+        self.emit("Py_MUSTTAIL return _TAIL_CALL_GEN_ENTRY_EFFECT(TAIL_CALL_ARGS);\n")
         self.emit("}\n")
-        self.emit("_PyFrame_SetReturnValue(frame, ir_resume_input);\n")
-        self.emit("LOAD_IP(0);\n")
-        self.emit("IR_SKIP_RESUME();\n")
-        self.emit("DTRACE_FUNCTION_ENTRY();\n")
-        self.emit("LLTRACE_RESUME_FRAME();\n")
-        self.emit("DISPATCH();\n")
+        self.emit("tstate->py_recursion_remaining--;\n")
+        self.emit("next_instr = frame->instr_ptr;\n")
+        self.emit("if (IR_ACC_ENTRY_FAST_OK() && !frame->pending_redirect &&\n")
+        self.emit("_PyIR_ContinuationKind(frame->return_slot) == _PyIR_CONT_ACC &&\n")
+        self.emit("IR_HANDLER(*next_instr) == RESUME_ACC_CARRY && IR_RESUME_CAN_SKIP()) {\n")
+        self.emit("assert(PyValue_IsNull(frame->base[_PyIR_ContinuationIndex(frame->return_slot)]));\n")
+        self.emit("frame->instr_ptr = next_instr++;\n")
+        self.emit("IR_DISPATCH_ACC(ir_resume_input);\n")
+        self.emit("}\n")
+        self.emit("Py_MUSTTAIL return _TAIL_CALL_GEN_ENTRY_COMMITTED_EFFECT(TAIL_CALL_ARGS);\n")
         self.emit("}\n")
         # The entered heap frame cannot overlap the parent's values. Its
         # failed entry/return retires the child before error re-enters parent.
@@ -6772,11 +6932,15 @@ def generate_handler(name: str, inst: Instruction, fmt: IRFormat,
         placement = ACCUMULATOR_VARIANTS[name].placement
     emitter.accumulator_placement = placement
     emitter.accumulator_variant = ACCUMULATOR_VARIANTS.get(name)
-    if placement is not None and (placement.input is not None or placement.output is not None):
+    if placement is not None and emitter.accumulator_variant.entry in {"materialized", "monitor", "monitor_home", "adapter"}:
+        pass
+    elif placement is not None and (placement.input is not None or placement.output is not None):
         check_accumulator_placement(inst, fmt, placement)
     elif placement is not None:
         edge = ACCUMULATOR_VARIANTS[name].edges
-        if (edge != primary_continuation_edge(inst)
+        if (emitter.accumulator_variant.entry not in {"materialized", "monitor_home", "monitor"} and
+                not (fmt.window and (send_source_contract(inst, fmt) is not None or generator_entry_recipe(inst))) and
+                edge != primary_continuation_edge(inst)
                 and not (edge == 1 and uses_call_transaction(inst))):
             raise analysis_error("latent ACC edge needs its source continuation writer", inst.where)
     parts = [part for part in inst.parts if isinstance(part, Uop)]
@@ -7306,6 +7470,74 @@ def current_operation_preserves_scratch(inst: Instruction, fmt: IRFormat, source
         not inst.properties.switches_frame)
 
 
+def emit_accumulator_entry(name: str, inst: Instruction, fmt: IRFormat,
+                           emitter: IREmitter, out: CWriter) -> bool:
+    variant = emitter.accumulator_variant
+    if variant is None or variant.entry not in {"adapter", "carry", "monitor"}:
+        return False
+    role = accumulator_input_role(variant, inst)
+    if role == 255:
+        field, offset = "A", 0
+    elif role == 254:
+        field, offset = "B", 0
+    elif fmt.window:
+        field, offset = fmt.field_of(ROLE_BASE), role
+    else:
+        field, offset = fmt.input_field(role), 0
+    home = FIELD_VARS[field] + (f" + {offset}" if offset else "")
+    # This adapter runs before stats, loads, or source effects. Its only C
+    # owner is the payload. The resumed WORD body executes the source once.
+    out.emit(f"\nTARGET({name}) {{\n")
+    if role != 255:
+        out.emit("PyValue ir_accumulator = _PyIR_PayloadToValue(ir_word);\n")
+        out.emit("ir_word = FT_ATOMIC_LOAD_UINT64_RELAXED(*next_instr);\n")
+    out.emit("int opcode;\n")
+    out.emit("_PyValueTemps *const value_temps = NULL;\n")
+    if variant.entry == "carry":
+        if variant.base == "RESUME":
+            out.emit("if (IR_RESUME_CAN_SKIP()) {\n")
+            out.emit("frame->instr_ptr = next_instr;\n")
+            out.emit("next_instr++;\n")
+            out.emit("INSTRUCTION_STATS(RESUME);\n")
+        elif variant.base == "JUMP_BACKWARD_NO_INTERRUPT":
+            out.emit("{\n")
+            out.emit("frame->instr_ptr = next_instr;\n")
+            out.emit(f"next_instr = _PyFrame_InstrAt(frame, {field_expr(fmt.imm)});\n")
+            out.emit("INSTRUCTION_STATS(JUMP_BACKWARD_NO_INTERRUPT);\n")
+        else:
+            raise analysis_error("carrier lacks its audited control cut", inst.where)
+        out.emit("IR_DISPATCH_ACC_PRESERVED(ir_accumulator);\n")
+        out.emit("}\n")
+    if role != 255:
+        out.emit(f"assert(PyValue_IsNull(IR_SLOT({home})));\n")
+        out.emit(f"IR_SLOT({home}) = ir_accumulator;\n")
+    out.emit("frame->phase_state = 0;\n")
+    out.emit(f"opcode = {name}_HOME;\n")
+    out.emit("DISPATCH_GOTO();\n")
+    out.emit("}\n")
+    if variant.entry == "monitor":
+        # Private monitor wrappers are not public owner-proof programs.
+        emitter.error_uncovered = True
+        emitter.error_finalized = True
+        return True
+    graph = ScalarStorageGraph()
+    saved = graph.action("_PyIR_OWNER_STORAGE_ACC_SAVE", 0, FIELDS.index(field),
+                         flags=accumulator_offset_flags(offset))
+    spilled = graph.action("_PyIR_OWNER_STORAGE_ACC_SPILL", saved, FIELDS.index(field),
+                           flags=accumulator_offset_flags(offset))
+    # Handoff grants no successor physical home authority. The source's
+    # ordinary logical transfer is replayed after this vacant-ACC cut.
+    emitter.handoff_checkpoint = ErrorCheckpoint(0, 1, spilled, tuple(graph.nodes))
+    ordinary = IREmitter(CWriter.null(), emitter.analysis, emitter.formats)
+    ordinary.handler_format = emitter.formats[variant.base]
+    generate_handler(variant.base, inst, ordinary.handler_format,
+                     ordinary, ordinary.out, False)
+    emitter.ownership_events = list(ordinary.ownership_events)
+    emitter.error_uncovered = True
+    emitter.error_finalized = True
+    return True
+
+
 def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
                  emitter: IREmitter, out: CWriter, record: bool,
                  roles: dict[str, set[str]]) -> None:
@@ -7358,6 +7590,8 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
     emitter.taken_outputs = set()
     operation = None
     emitter.has_record = record
+    if emit_accumulator_entry(name, inst, fmt, emitter, out):
+        return
     if (name != inst.name and name not in EXECUTION_VARIANTS
             and name not in ACCUMULATOR_VARIANTS and call_role_variant(name) is None):
         operation = "NB_" + name.removeprefix(BINARY_OP_FAMILY + "_")
@@ -7482,6 +7716,12 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
             flags.append("CALL_INSTRUMENTED")
         if polls_at_end(name, inst):
             flags.append("CALL_PERIODIC")
+        if emitter.accumulator_variant is not None and emitter.accumulator_variant.edges & 1:
+            flags.append("CALL_ACC_RESULT")
+            # Prefix preparation/monitoring may call Python before run().
+            # Publish the same continuation before those first effects.
+            out.emit("frame->return_slot = _PyFrame_PrimaryContinuation(frame, this_instr);\n")
+            out.emit("frame->return_pc = next_instr;\n")
         emitter.call_flags = "(" + (" | ".join(flags) or "0") + ")"
         # The transaction's state is in registers: its numeric homes, read
         # once, and what the handler did (register-ir-v2-a3.md 3.5, R-b)
@@ -7528,13 +7768,26 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
     if emitter.execution_variant is not None:
         layout = replace(layout, local_fields=emitter.execution_variant.local_fields,
                          temp_fields=emitter.execution_variant.temp_fields)
-    if placement is not None:
+    if emitter.accumulator_variant is not None and emitter.accumulator_variant.entry == "monitor_home":
+        layout = SlotLayout.empty()
+    elif placement is not None:
         inputs, _ = external_io(inst)
-        position = (next(k for k, item in enumerate(inputs)
-                         if item.name == placement.input) - fmt.n_inputs
-                    if placement.input is not None else None)
+        variant = emitter.accumulator_variant
+        role = accumulator_input_role(variant, inst)
+        position = (role - len(inputs) if role < 4 else None)
+        acc_field = (fmt.field_of(ROLE_BASE) if fmt.window else
+                     fmt.input_field(role) if role < fmt.n_inputs else None)
+        acc_offset = role if fmt.window and role < 4 else 0
+        acc_output = placement.output
+        if variant.edges & 2 and fmt.window:
+            acc_output = external_io(inst)[1][-1].item.name
+            acc_field = fmt.field_of(ROLE_BASE)
+            acc_offset = 2
         layout = replace(layout, accumulator_input=position,
-                         accumulator_output=placement.output,
+                         accumulator_output=acc_output,
+                         accumulator_field=acc_field, accumulator_offset=acc_offset,
+                         accumulator_window_result=bool(variant.edges & 2 and
+                             emitter.send_source_parts is not None),
                          borrowable=layout.borrowable - {position})
     stack: Stack = IRStack(layout, roles)
     insert_braces = len([p for p in inst.parts if isinstance(p, Uop)]) > 1
@@ -7581,7 +7834,8 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
                     "UNPACK_SEQUENCE_TWO_TUPLE", "UNPACK_SEQUENCE_TUPLE",
                     "UNPACK_SEQUENCE_LIST"))
         source = emitter.error_source
-        if placement is not None and stack.home_node is not None and not stack.possible_native_owners:
+        if (placement is not None and emitter.accumulator_variant.entry not in {"materialized", "monitor_home"}
+                and stack.home_node is not None and not stack.possible_native_owners):
             emitter.error_checkpoint_sites[0] = ErrorCheckpoint(
                 0, 0, stack.home_node, tuple(stack.home_graph.nodes[:stack.home_node]))
         if (source is not None and source.native_exit_closed and
@@ -7598,18 +7852,18 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
         if (placement is not None and emitter.accumulator_variant is not None
                 and emitter.accumulator_variant.edges == 1 and call_window
                 and not stack.reloaded):
-            dst = FIELD_VARS[fmt.field_of(ROLE_DST)]
-            out.emit(f"ir_accumulator = IR_SLOT({dst});\n")
-            out.emit(f"IR_SLOT({dst}) = PyValue_NULL;\n")
-            out.emit("IR_DISPATCH_ACC(ir_accumulator);\n")
-        elif placement is not None and placement.output is not None:
+            raise analysis_error("carried CALL needs its owned transaction handoff", inst.where)
+        elif placement is not None and layout.accumulator_output is not None:
             if not stack.accumulator_live:
                 raise analysis_error("normal edge lost its accumulator output", inst.where)
             out.emit("IR_DISPATCH_ACC(ir_accumulator);\n")
         else:
             if stack.accumulator_live:
                 raise analysis_error("normal edge retains an unconsumed accumulator", inst.where)
-            out.emit("DISPATCH();\n")
+            if emitter.accumulator_variant is not None and emitter.accumulator_variant.entry in {"materialized", "monitor_home"}:
+                out.emit("IR_DISPATCH_MATERIALIZED();\n")
+            else:
+                out.emit("DISPATCH();\n")
         emitter.error_finalized = True
     normal_edges = ({1} if fmt.jump_always else {0, 1}
                     if (fmt.jumps or fmt.forward) and not fmt.names_target else {0})
@@ -7986,7 +8240,9 @@ def boxing_handlers(analysis: Analysis, formats: dict[str, IRFormat],
             checkpoints[name] = (tuple(cp for cp in emitter.error_checkpoint_sites.values() if cp.id)
                 if emitted_error_routes(emitter, formats[name], boxes) else ())
         if normal_storage is not None:
-            normal_storage[name] = (emitter.handoff_checkpoint or emitter.error_checkpoint_sites.get(0)
+            variant = ACCUMULATOR_VARIANTS.get(name)
+            normal_storage[name] = (None if variant is not None and variant.entry in {"materialized", "monitor_home"} else
+                emitter.handoff_checkpoint or emitter.error_checkpoint_sites.get(0)
                 if name in ACCUMULATOR_VARIANTS or
                 emitted_error_routes(emitter, formats[name], boxes) else None)
         if boxes:
@@ -9009,7 +9265,9 @@ def handler_effects(name: str, inst: Instruction, fmt: IRFormat,
             ("_PyIR_BOXES", boxes),
             ("_PyIR_NATIVE_ONLY", native_entry_input_contract(inst)),
             ("_PyIR_LEARNED_ONLY", bool(EXECUTION_VARIANTS.get(name) and
-                                      EXECUTION_VARIANTS[name].shape_cases))):
+                                      EXECUTION_VARIANTS[name].shape_cases) or
+             bool(ACCUMULATOR_VARIANTS.get(name) and
+                  ACCUMULATOR_VARIANTS[name].entry in {"materialized", "monitor", "monitor_home"}))):
         if present:
             effects.append(bit)
     return effects

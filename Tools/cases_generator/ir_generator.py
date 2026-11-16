@@ -2818,10 +2818,11 @@ class IRStack(Stack):
             value = event.extent
         return False
 
-    def take_field(self, field: str) -> None:
+    def take_field(self, field: str, *, clears_home=False) -> None:
         self.home_write_receipts += 1
         index = FIELDS.index(field)
-        self.home_action("_PyIR_OWNER_STORAGE_VACATE", index, flags=1)
+        self.home_action("_PyIR_OWNER_STORAGE_VACATE", index,
+                         flags=1 | (2 if clears_home else 0))
         token = self.home_values.pop(index, None)
         if token is None:
             self.home_node = None
@@ -2832,7 +2833,7 @@ class IRStack(Stack):
     def vacate_field(self, field: str) -> None:
         self.home_write_receipts += 1
         index = FIELDS.index(field)
-        self.home_action("_PyIR_OWNER_STORAGE_VACATE", index)
+        self.home_action("_PyIR_OWNER_STORAGE_VACATE", index, flags=2)
         self.home_values.pop(index, None)
 
     def publish_field(self, field: str, var: Local, *, temporary=False,
@@ -3095,7 +3096,7 @@ class IRStack(Stack):
                 out.emit(f"_PyFrame_WriteHome(frame, &IR_SLOT({f}), PyValue_NULL);\n")
             if role is not None:
                 out.emit("}\n")
-            self.take_field(self.layout.in_fields[p])
+            self.take_field(self.layout.in_fields[p], clears_home=role is None)
             return
         names = self.views.get(p)
         if not names:
@@ -3106,7 +3107,7 @@ class IRStack(Stack):
         consume = ("PyValue_NULL" if field in self.layout.local_fields else
                    f"{macro}({f}, {names[-1]})")
         out.emit(f"{owner_name(field)} = {consume};\n")
-        self.take_field(field)
+        self.take_field(field, clears_home=True)
 
     def store(self, out: CWriter, var: Local, memory_offset: PointerOffset,
               canonical_result: str | None = None) -> bool:
@@ -3124,7 +3125,9 @@ class IRStack(Stack):
                 raise StackError("accumulator publication lacks an owning value")
             out.emit(f"ir_accumulator = {var.name};\n")
             out.emit("_PyValue_CheckHome(ir_accumulator);\n")
-            self.home_action("_PyIR_OWNER_STORAGE_ACC_PUBLISH", value=var.ir_value)
+            assert self.layout.dst is not None
+            self.home_action("_PyIR_OWNER_STORAGE_ACC_PUBLISH",
+                             FIELDS.index(self.layout.dst), value=var.ir_value, flags=4)
             self.native_owners.discard(var.ir_value)
             self.possible_native_owners.discard(var.ir_value)
             self.accumulator_live = True

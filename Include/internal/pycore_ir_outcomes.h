@@ -181,7 +181,7 @@ _PyIR_ObservedHomes(_PyIRWord word, int edge, int nl, int limit,
         else if (role == _PyIR_ROLE_DST) {
             dst = (int)fields[f];
         }
-        else if (role >= _PyIR_ROLE_IN0 &&
+        else if (_PyIR_RoleIsInput(role) &&
                  !_PyIR_ObserveHome(observed, (int)fields[f], nl, limit,
                                     _PyIR_OBSERVED_MISSING, 1))
         {
@@ -414,7 +414,7 @@ _PyIR_NullableHome(_PyIRWord word, int arg, int home)
     int seen = 0;
     for (int f = 0; f < 4; f++) {
         int role = fmt->roles[f];
-        if (role >= _PyIR_ROLE_IN0 && (int)fields[f] == home) {
+        if (_PyIR_RoleIsInput(role) && (int)fields[f] == home) {
             int input = role - _PyIR_ROLE_IN0;
             if (input >= 32 || !(inputs & (1u << input))) {
                 return 0;
@@ -440,7 +440,7 @@ _PyIR_ReadsHome(_PyIRWord word, int arg, int home)
     const _PyIRFormat *fmt = _PyIR_FormatOf(IR_HANDLER(word));
     uint32_t fields[] = {IR_A(word), IR_B(word), IR_C(word), IR_D(word)};
     for (int f = 0; f < 4; f++) {
-        if (fmt->roles[f] >= _PyIR_ROLE_IN0 && (int)fields[f] == home) {
+        if (_PyIR_RoleIsInput(fmt->roles[f]) && (int)fields[f] == home) {
             return 1;
         }
     }
@@ -457,7 +457,7 @@ _PyIR_ConsumesNormalInput(_PyIRWord word, int arg, int home)
     uint32_t fields[] = {IR_A(word), IR_B(word), IR_C(word), IR_D(word)};
     int through = _PyIR_Extent(fmt->through, arg);
     for (int f = 0; f < 4; f++) {
-        if (!(fmt->flags & _PyIR_WINDOW) && fmt->roles[f] >= _PyIR_ROLE_IN0 &&
+        if (!(fmt->flags & _PyIR_WINDOW) && _PyIR_RoleIsInput(fmt->roles[f]) &&
             fmt->roles[f] - _PyIR_ROLE_IN0 < through &&
             (int)fields[f] == home)
         {
@@ -630,7 +630,11 @@ _PyIR_NormalPhysicalTransfer(_PyIRWord word, int arg, int edge, int home,
                 return unknown;
             }
         }
-        else if (role >= _PyIR_ROLE_IN0 && fields[f] >= (uint32_t)limit) {
+        else if ((_PyIR_RoleIsInput(role) || role == _PyIR_ROLE_CARRY_HOME) &&
+                 fields[f] >= (uint32_t)limit) {
+            return unknown;
+        }
+        else if (role == _PyIR_ROLE_CARRY_HOME && fields[f] < (uint32_t)nl) {
             return unknown;
         }
         else if (role >= _PyIR_ROLE_LOCAL_IN &&
@@ -799,7 +803,7 @@ _PyIR_NormalPhysicalTransfer(_PyIRWord word, int arg, int edge, int home,
      * home, including LOAD_GLOBAL's unrequested optional-self slot, survives. */
     for (int f = 0; f < 4; f++) {
         int role = fmt->roles[f];
-        if (role >= _PyIR_ROLE_IN0 && (int)fields[f] == home) {
+        if (_PyIR_RoleIsInput(role) && (int)fields[f] == home) {
             return unknown;
         }
         if (role >= _PyIR_ROLE_LOCAL_IN && role <= _PyIR_ROLE_CELL &&

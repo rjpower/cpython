@@ -45,9 +45,14 @@ static_assert(FB_COUNTER < 16 && FB_CALL < 16, "a kind has 4 bits in co_fbinit")
  * RETURN_VALUE returns slot 0. The explicit continuation names the first
  * real word. Both slots are temporaries, and the header precedes the words,
  * as in every executing copy, for IR_IS_LOCAL(). */
+static const _PyIRContinuation init_cleanup_continuations[] = {
+    _PyIR_CONT_INVALID, _PyIR_CONT_INVALID,
+};
+
 _PyIRStaticExec _PyIR_InitCleanup = {
     .exec = {
         .words = _PyIR_InitCleanup.words,
+        .primary_continuations = init_cleanup_continuations,
         .nwords = 2,
         .nlocalsplus = 0,
     },
@@ -59,6 +64,69 @@ _PyIRStaticExec _PyIR_InitCleanup = {
 
 
 /* Decoding */
+
+const _PyIRAccumulatorMode *
+_PyIR_AccumulatorMode(uint16_t handler)
+{
+    if (handler >= IR_NUM_HANDLERS ||
+        !(_PyIR_HandlerFlags[handler] & _PyIR_H_DISPATCH))
+    {
+        return NULL;
+    }
+    return &_PyIR_AccumulatorModes[handler];
+}
+
+uint16_t
+_PyIR_AccumulatorHandler(uint16_t ordinary_handler, uint8_t input_role,
+                         uint8_t output_edges)
+{
+    if (_PyIR_AccumulatorMode(ordinary_handler) == NULL ||
+        (input_role != _PyIR_ACC_INPUT_NONE && input_role != _PyIR_ACC_INPUT_CARRY &&
+         input_role >= 4) ||
+        (output_edges & ~(_PyIR_ACC_RESULT | _PyIR_ACC_SEND_YIELDED |
+                          _PyIR_ACC_SEND_COMPLETED | _PyIR_ACC_YIELD_RESUME_INPUT |
+                          _PyIR_ACC_PRESERVE)))
+    {
+        return _PyIR_ACC_HANDLER_INVALID;
+    }
+    for (int handler = 0; handler < IR_NUM_HANDLERS; handler++) {
+        const _PyIRAccumulatorMode *mode = _PyIR_AccumulatorMode(handler);
+        if (mode != NULL && !(_PyIR_FormatOf(handler)->effects & _PyIR_LEARNED_ONLY) &&
+            mode->ordinary == ordinary_handler &&
+            mode->input_role == input_role && mode->output_edges == output_edges)
+        {
+            return handler;
+        }
+    }
+    return _PyIR_ACC_HANDLER_INVALID;
+}
+
+uint8_t
+_PyIR_PrimaryContinuationEdge(uint16_t handler)
+{
+    const _PyIRAccumulatorMode *mode = _PyIR_AccumulatorMode(handler);
+    return mode == NULL ? 0 : mode->primary_edge;
+}
+
+uint16_t
+_PyIR_AccumulatorMonitorHandler(uint16_t site_handler, uint8_t monitor_opcode)
+{
+    if (_PyIR_AccumulatorMode(site_handler) == NULL ||
+        (monitor_opcode != INSTRUMENTED_LINE &&
+         monitor_opcode != INSTRUMENTED_INSTRUCTION))
+    {
+        return _PyIR_ACC_HANDLER_INVALID;
+    }
+    for (uint16_t i = 0; i < _PyIR_AccumulatorMonitorCount; i++) {
+        const _PyIRAccumulatorMonitor *row = &_PyIR_AccumulatorMonitors[i];
+        if (row->site_handler == site_handler &&
+            row->monitor_opcode == monitor_opcode)
+        {
+            return row->handler;
+        }
+    }
+    return _PyIR_ACC_HANDLER_INVALID;
+}
 
 int
 _PyIR_EventOpcode(int handler)
@@ -157,7 +225,7 @@ _PyCode_InstrFoldedInputs(PyCodeObject *co, int i)
     int n = 0;
     for (int r = 0; r < 4; r++) {
         int k = fmt->roles[r] - _PyIR_ROLE_IN0;
-        if (k >= 0 && (fmt->borrow_mask & (1 << k))
+        if (_PyIR_RoleIsInput(fmt->roles[r]) && (fmt->borrow_mask & (1 << k))
             && (int)((word >> (16 + 12 * r)) & IR_FIELD_MAX) < co->co_nlocalsplus)
         {
             n++;
@@ -221,7 +289,7 @@ _PyCode_InstrDepthBefore(PyCodeObject *co, int i, int *floor)
                 *floor = slot - nl;
             }
         }
-        else if (role >= _PyIR_ROLE_IN0 && slot >= nl && slot != IR_NO_DST
+        else if (_PyIR_RoleIsInput(role) && slot >= nl && slot != IR_NO_DST
                  && !(fmt->flags & _PyIR_WINDOW)) {
             // (A window's sources are its top entries: the extent that its
             // base gives counts them.)
@@ -273,7 +341,7 @@ _PyCode_InstrHoles(PyCodeObject *co, int i, int holes[4])
     int n = 0;
     for (int r = 0; r < 4; r++) {
         int k = fmt->roles[r] - _PyIR_ROLE_IN0;
-        if (k >= 0 && (fmt->borrow_mask & (1 << k))
+        if (_PyIR_RoleIsInput(fmt->roles[r]) && (fmt->borrow_mask & (1 << k))
             && (int)((word >> (16 + 12 * r)) & IR_FIELD_MAX) < co->co_nlocalsplus)
         {
             holes[n++] = named - fmt->ninputs + k;
@@ -390,10 +458,9 @@ _PyCode_GenericHandler(PyCodeObject *co, int i)
     return _PyCode_InstrHandler(co, i);
 }
 
-int
-_PyCode_HandlerFor(PyCodeObject *co, int i, int opcode)
+static int
+ordinary_handler_for(int handler, int opcode)
 {
-    int handler = _PyCode_InstrHandler(co, i);
     const _PyIRFormat *fmt = _PyIR_FormatOf(handler);
     if (fmt->flags & _PyIR_FUSED) {
         // Instrumentation sees a fused word as a conditional jump
@@ -430,6 +497,31 @@ _PyCode_HandlerFor(PyCodeObject *co, int i, int opcode)
 }
 
 int
+_PyCode_HandlerFor(PyCodeObject *co, int i, int opcode)
+{
+    int site = _PyCode_InstrHandler(co, i);
+    const _PyIRAccumulatorMode *mode = _PyIR_AccumulatorMode(site);
+    assert(mode != NULL);
+    int target = ordinary_handler_for(mode->ordinary, opcode);
+    if (mode->input_role == _PyIR_ACC_INPUT_NONE && mode->output_edges == 0) {
+        return target;
+    }
+    if (opcode == INSTRUMENTED_LINE || opcode == INSTRUMENTED_INSTRUCTION) {
+        target = _PyIR_AccumulatorMonitorHandler(site, (uint8_t)opcode);
+    }
+    else {
+        target = _PyIR_AccumulatorHandler(target, mode->input_role,
+                                         mode->output_edges);
+    }
+    /* Same-site instrumentation changes effects, never the payload ABI.
+     * Generation closes these finite monitor and event-handler pairs. */
+    if (target == _PyIR_ACC_HANDLER_INVALID) {
+        Py_FatalError("missing mode-preserving instrumented IR handler");
+    }
+    return target;
+}
+
+int
 _PyIR_RealHandler(_PyInterpreterFrame *frame, const _PyIRWord *instr)
 {
     int handler = IR_HANDLER(FT_ATOMIC_LOAD_UINT64_RELAXED(*instr));
@@ -451,29 +543,101 @@ _PyIR_OriginalHandler(_PyInterpreterFrame *frame, const _PyIRWord *instr,
 
 /* The executing copy */
 
+/* Prepared from the admitted immutable image. Adaptive rewriting preserves
+ * each source edge's kind, and never reconstructs authority from feedback. */
+static int
+build_primary_continuations(PyCodeObject *co, _PyIRContinuation *rows)
+{
+    int nl = co->co_nlocalsplus;
+    int limit = nl + co->co_stacksize;
+    const _PyIRWord *words = _PyCode_WORDS(co);
+    for (Py_ssize_t i = 0; i < Py_SIZE(co); i++) {
+        _PyIRWord word = words[i];
+        uint16_t handler = (uint16_t)IR_HANDLER(word);
+        uint8_t edge = _PyIR_PrimaryContinuationEdge(handler);
+        rows[i] = _PyIR_CONT_INVALID;
+        if (edge == 0) {
+            continue;
+        }
+        const _PyIRFormat *fmt = _PyIR_FormatOf(handler);
+        uint32_t fields[] = {IR_A(word), IR_B(word), IR_C(word), IR_D(word)};
+        int home = -1;
+        for (int f = 0; f < 4; f++) {
+            if (fmt->roles[f] == _PyIR_ROLE_DST) {
+                home = (int)fields[f];
+            }
+        }
+        const _PyIRAccumulatorMode *mode = _PyIR_AccumulatorMode(handler);
+        if (home < 0 || (home != IR_NO_DST && home >= limit) ||
+            (edge != _PyIR_ACC_RESULT && edge != _PyIR_ACC_SEND_COMPLETED &&
+             edge != _PyIR_ACC_YIELD_RESUME_INPUT) ||
+            (mode->output_edges & edge && (home < nl || home == IR_NO_DST)))
+        {
+            PyErr_SetString(PyExc_ValueError, "invalid primary continuation");
+            return -1;
+        }
+        rows[i] = mode->output_edges & edge ? _PyIR_ContinuationAccumulator(home)
+            : home == IR_NO_DST ? _PyIR_ContinuationDiscard()
+            : home < nl ? _PyIR_ContinuationLocal(home)
+            : _PyIR_ContinuationVacant(home);
+    }
+    return 0;
+}
+
 static _PyCodeExec *
 make_exec(PyCodeObject *co)
 {
     Py_ssize_t nwords = Py_SIZE(co);
     int nfb = co->co_nfeedback;
+    size_t maximum = Py_MIN(SIZE_MAX, (size_t)PY_SSIZE_T_MAX);
+    uint32_t fb_units = nfb ? _PyCode_FbUnits(co) : 0;
+    if (nfb && fb_units > (maximum - sizeof(_PyFbBlock)) >> IR_FB_UNIT_SHIFT) {
+        PyErr_NoMemory();
+        return NULL;
+    }
+    size_t fb_size = nfb ? sizeof(_PyFbBlock) +
+        ((size_t)fb_units << IR_FB_UNIT_SHIFT) : 0;
+    if ((uint64_t)nwords > (maximum - sizeof(_PyCodeExec)) /
+                           (sizeof(_PyIRWord) + sizeof(_PyIRContinuation))) {
+        PyErr_NoMemory();
+        return NULL;
+    }
     size_t words_size = (size_t)nwords * sizeof(_PyIRWord);
-    size_t fb_size = nfb
-        ? sizeof(_PyFbBlock) + ((size_t)_PyCode_FbUnits(co) << IR_FB_UNIT_SHIFT)
-        : 0;
-    // Feedback entries hold borrowed pointers only.
-    _PyCodeExec *exec = _PyMem_NoScanMalloc(sizeof(_PyCodeExec) + words_size + fb_size);
+    size_t map_size = (size_t)nwords * sizeof(_PyIRContinuation);
+    size_t bytes = sizeof(_PyCodeExec) + words_size + map_size;
+    if (fb_size > maximum - bytes) {
+        PyErr_NoMemory();
+        return NULL;
+    }
+    bytes += fb_size;
+    /* Words and feedback keep their existing alignment. The uint16 map is
+     * appended after feedback, so no new padding is needed. */
+    _PyCodeExec *exec = _PyMem_NoScanMalloc(bytes);
     if (exec == NULL) {
         PyErr_NoMemory();
         return NULL;
     }
     _PyIRWord *words = (_PyIRWord *)(exec + 1);
+    _PyIRContinuation *continuations = (_PyIRContinuation *)(
+        (char *)words + words_size + fb_size);
     *exec = (_PyCodeExec){
         .words = words,
+        .primary_continuations = continuations,
         .nwords = (uint32_t)nwords,
         .nlocalsplus = (uint32_t)co->co_nlocalsplus,
     };
-    if (_PyCode_BuildSemanticPlan(co, &exec->semantic_plan) < 0) {
+    if (build_primary_continuations(co, continuations) < 0 ||
+        _PyCode_BuildSemanticPlan(co, &exec->semantic_plan) < 0) {
         _PyMem_NoScanFree(exec);
+        return NULL;
+    }
+    if (exec->semantic_plan != NULL &&
+        (exec->semantic_plan->nsites != 0 || exec->semantic_plan->nphases != 0) &&
+        _PyIR_PlanSize(exec->semantic_plan) > maximum - bytes)
+    {
+        PyMem_Free((void *)exec->semantic_plan);
+        _PyMem_NoScanFree(exec);
+        PyErr_NoMemory();
         return NULL;
     }
     memcpy(words, _PyCode_WORDS(co), words_size);
@@ -572,7 +736,8 @@ _PyCode_ExecSizeOf(PyCodeObject *co)
     if (exec == NULL || exec == &_PyIR_InitCleanupExec) {
         return 0;
     }
-    size_t res = sizeof(_PyCodeExec) + exec->nwords * sizeof(_PyIRWord);
+    size_t res = sizeof(_PyCodeExec) + (size_t)exec->nwords *
+        (sizeof(_PyIRWord) + sizeof(_PyIRContinuation));
     if (exec->semantic_plan != NULL &&
         (exec->semantic_plan->nsites != 0 || exec->semantic_plan->nphases != 0)) {
         res += _PyIR_PlanSize(exec->semantic_plan);
@@ -596,7 +761,9 @@ uint8_t
 _PyIR_ShadowRetirement(_PyInterpreterFrame *frame, uint8_t reason)
 {
     assert(reason <= _PyIR_RETIRE_STAGED_FAILURE);
-    if (reason != _PyIR_RETIRE_NORMAL_RETURN || frame->f_executable == NULL) {
+    if (reason != _PyIR_RETIRE_NORMAL_RETURN || frame->f_executable == NULL ||
+        (frame->phase_state & _PyIR_PHASE_ACC_LIVE))
+    {
         return _PyIR_SHADOW_UNCOVERED;
     }
     PyCodeObject *co = frame->f_executable;
@@ -701,11 +868,22 @@ _PyIR_DelegatedReceiverHome(_PyInterpreterFrame *frame)
     PyCodeObject *co = frame->f_executable;
     _PyIRWord word = co->co_words[continuation - 1];
     int handler = IR_HANDLER(word);
+    const _PyIRAccumulatorMode *mode = _PyIR_AccumulatorMode(handler);
+    if (mode == NULL) {
+        return -1;
+    }
+    handler = mode->ordinary;
     if (handler != YIELD_DELEGATED && handler != INSTRUMENTED_YIELD_DELEGATED) {
         return -1;
     }
     int dst = (int)IR_A(word), outgoing = (int)IR_B(word), receiver = (int)IR_D(word);
-    if (dst != frame->return_slot ||
+    _PyIRContinuation recipient = frame->return_slot;
+    if (!_PyIR_ContinuationValid(recipient) ||
+        (_PyIR_ContinuationKind(recipient) != _PyIR_CONT_VACANT_HOME &&
+         _PyIR_ContinuationKind(recipient) != _PyIR_CONT_ACC) ||
+        ((_PyIR_ContinuationKind(recipient) == _PyIR_CONT_ACC) !=
+         ((mode->output_edges & _PyIR_ACC_YIELD_RESUME_INPUT) != 0)) ||
+        dst != _PyIR_ContinuationIndex(recipient) ||
         outgoing < co->co_nlocalsplus || outgoing >= _PyFrame_NumSlotsForCodeObject(co) ||
         receiver < co->co_nlocalsplus ||
         receiver >= _PyFrame_NumSlotsForCodeObject(co) ||
@@ -784,7 +962,7 @@ _PyIRHomeAuthority
 _PyIR_GetErrorHomeView(_PyInterpreterFrame *frame, const _PyInstr *origin,
                        uint8_t checkpoint, _PyIRHomeView *out)
 {
-    if (checkpoint == 0) {
+    if (checkpoint == 0 || (frame->phase_state & _PyIR_PHASE_ACC_LIVE)) {
         return _PyIR_HOME_NONE;
     }
     uint32_t site;

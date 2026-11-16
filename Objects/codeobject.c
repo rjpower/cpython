@@ -788,7 +788,7 @@ kwargs_word_access(_PyIRWord word, int slot)
         {
             return -1;
         }
-        reads |= role == _PyIR_ROLE_LOCAL_IN || role >= _PyIR_ROLE_IN0;
+        reads |= role == _PyIR_ROLE_LOCAL_IN || _PyIR_RoleIsInput(role);
     }
     if (fmt->flags & _PyIR_WINDOW) {
         int base = -1;
@@ -1788,6 +1788,10 @@ static int
 fb_field_is_valid(const _PyIRFormat *fmt, int handler, uint32_t unit,
                   const uint32_t *table, int nfb)
 {
+    const _PyIRAccumulatorMode *mode = _PyIR_AccumulatorMode(handler);
+    if (mode != NULL) {
+        handler = mode->ordinary;
+    }
     if (nfb == 0) {
         return 0;
     }
@@ -1818,6 +1822,10 @@ admitted_word_arg(_PyIRWord word, const uint32_t *table, int nfb)
     const _PyIRFormat *fmt = _PyIR_FormatOf(handler);
     if (fmt->imm != _PyIR_LOC_FBARG) {
         return _PyIR_FieldOparg(word);
+    }
+    const _PyIRAccumulatorMode *mode = _PyIR_AccumulatorMode(handler);
+    if (mode != NULL) {
+        handler = mode->ordinary;
     }
     if (handler >= _PyIR_BINARY_OP_FIRST &&
         handler <= _PyIR_BINARY_OP_FIRST + NB_OPARG_LAST)
@@ -1881,8 +1889,10 @@ check_words(struct _PyCodeConstructor *con)
             goto error;
         }
         const _PyIRFormat *fmt = &_PyIR_Formats[handler];
+        const _PyIRAccumulatorMode *mode = _PyIR_AccumulatorMode(handler);
+        int ordinary = mode == NULL ? handler : mode->ordinary;
         int base = -1, dst = -1;
-        if ((handler == YIELD_DELEGATED || handler == INSTRUMENTED_YIELD_DELEGATED) &&
+        if ((ordinary == YIELD_DELEGATED || ordinary == INSTRUMENTED_YIELD_DELEGATED) &&
             (i + 1 >= nwords || IR_D(word) == IR_A(word) || IR_D(word) == IR_B(word)))
         {
             PyErr_Format(PyExc_ValueError,
@@ -1904,7 +1914,8 @@ check_words(struct _PyCodeConstructor *con)
                 continue;
             }
             if ((role == _PyIR_ROLE_DST || role == _PyIR_ROLE_BASE
-                 || role >= _PyIR_ROLE_IN0) && value >= (uint32_t)nslots)
+                 || _PyIR_RoleIsInput(role) || role == _PyIR_ROLE_CARRY_HOME) &&
+                value >= (uint32_t)nslots)
             {
                 PyErr_Format(PyExc_ValueError,
                              "code: word %zd names slot %u of %d", i, value,
@@ -1919,8 +1930,9 @@ check_words(struct _PyCodeConstructor *con)
                              value, nl);
                 goto error;
             }
-            if (role >= _PyIR_ROLE_IN0 && value < (uint32_t)nl &&
-                !(fmt->borrow_mask & (1u << (role - _PyIR_ROLE_IN0))))
+            if ((role == _PyIR_ROLE_CARRY_HOME && value < (uint32_t)nl) ||
+                (_PyIR_RoleIsInput(role) && value < (uint32_t)nl &&
+                 !(fmt->borrow_mask & (1u << (role - _PyIR_ROLE_IN0)))))
             {
                 PyErr_Format(PyExc_ValueError,
                              "code: word %zd cannot borrow local slot %u", i, value);
@@ -1995,8 +2007,8 @@ check_words(struct _PyCodeConstructor *con)
         }
         int opcode = _PyIR_BaseOpcode(handler);
         if ((opcode == YIELD_VALUE || opcode == INSTRUMENTED_YIELD_VALUE) &&
-            handler != YIELD_DELEGATED &&
-            handler != INSTRUMENTED_YIELD_DELEGATED && arg != 0)
+            ordinary != YIELD_DELEGATED &&
+            ordinary != INSTRUMENTED_YIELD_DELEGATED && arg != 0)
         {
             PyErr_Format(PyExc_ValueError,
                          "code: word %zd needs an explicit delegated yield", i);
@@ -2105,6 +2117,9 @@ typedef struct {
     unsigned int value;
     uint32_t value_stamp;
     uint8_t value_home, valid, widens_nonnull, value_ready;
+    unsigned int accumulator;
+    uint32_t accumulator_stamp;
+    uint8_t accumulator_home;
 } semantic_scalar_state;
 
 typedef struct {
@@ -2385,6 +2400,257 @@ semantic_phase(const semantic_image *image, const semantic_worklist *work,
 static void semantic_set_facts(const semantic_worklist *, uint64_t *, int, int,
                                unsigned int);
 
+static int
+accumulator_input_home(_PyIRWord word, uint8_t input)
+{
+    const _PyIRFormat *fmt = _PyIR_FormatOf(IR_HANDLER(word));
+    for (int field = 0; field < 4; field++) {
+        int role = fmt->roles[field];
+        int home = (int)((word >> (16 + 12 * field)) & IR_FIELD_MAX);
+        if (input == _PyIR_ACC_INPUT_CARRY && role == _PyIR_ROLE_CARRY_HOME) {
+            return home;
+        }
+        if (role == _PyIR_ROLE_IN0 + input) {
+            return home;
+        }
+        if (role == _PyIR_ROLE_BASE && (fmt->flags & _PyIR_WINDOW)) {
+            return home + input;
+        }
+    }
+    return -1;
+}
+
+static int
+accumulator_output_home(_PyIRWord word, uint8_t edge)
+{
+    const _PyIRFormat *fmt = _PyIR_FormatOf(IR_HANDLER(word));
+    int wanted = edge == _PyIR_ACC_PRESERVE ? _PyIR_ROLE_CARRY_HOME :
+        edge == _PyIR_ACC_SEND_YIELDED ? _PyIR_ROLE_BASE : _PyIR_ROLE_DST;
+    for (int field = 0; field < 4; field++) {
+        if (fmt->roles[field] == wanted) {
+            int home = (int)((word >> (16 + 12 * field)) & IR_FIELD_MAX);
+            return home + (edge == _PyIR_ACC_SEND_YIELDED ? 2 : 0);
+        }
+    }
+    return -1;
+}
+
+/* ACC is an edge placement of an existing logical owner. Public images must
+ * prove every incoming producer/use edge as the compiler does; equal slot
+ * numbers alone do not establish an incoming owner. */
+static int
+validate_accumulator_edges(struct _PyCodeConstructor *con)
+{
+    int n = (int)(PyBytes_GET_SIZE(con->code) / sizeof(_PyIRWord));
+    const _PyIRWord *words = (const _PyIRWord *)PyBytes_AS_STRING(con->code);
+    const uint32_t *fb = con->fbinit == NULL ? NULL :
+        (const uint32_t *)PyBytes_AS_STRING(con->fbinit);
+    int nfb = con->fbinit == NULL ? 0 :
+        (int)(PyBytes_GET_SIZE(con->fbinit) / sizeof(uint32_t));
+    int nl = (int)PyTuple_GET_SIZE(con->localsplusnames);
+    int limit = nl + Py_MAX(con->stacksize, 1);
+    int placed = 0;
+    for (int i = 0; i < n; i++) {
+        const _PyIRAccumulatorMode *mode = _PyIR_AccumulatorMode(IR_HANDLER(words[i]));
+        placed |= mode != NULL && (mode->input_role != _PyIR_ACC_INPUT_NONE ||
+                                   mode->output_edges != 0);
+    }
+    if (!placed) {
+        return 0;
+    }
+    unsigned char *preds = PyMem_Calloc((size_t)Py_MAX(n, 1), 1);
+    if (preds == NULL) {
+        PyErr_NoMemory();
+        return -1;
+    }
+    int result = -1, bad = 0;
+    for (int i = 0; i < n; i++) {
+        bad = i;
+        _PyIRWord word = words[i];
+        const _PyIRFormat *fmt = _PyIR_FormatOf(IR_HANDLER(word));
+        const _PyIRAccumulatorMode *mode = _PyIR_AccumulatorMode(IR_HANDLER(word));
+        if (mode == NULL) {
+            goto invalid;
+        }
+        int input = mode->input_role;
+        if ((input != _PyIR_ACC_INPUT_NONE || mode->output_edges != 0) &&
+            (fmt->effects & _PyIR_DEOPTS))
+        {
+            int generic = _PyIR_HandlerBase[mode->ordinary];
+            if (generic == BINARY_OP) {
+                int arg = admitted_word_arg(word, fb, nfb);
+                if (arg < 0 || arg > NB_OPARG_LAST) {
+                    goto invalid;
+                }
+                generic = _PyIR_BINARY_OP_FIRST + arg;
+            }
+            else {
+                generic = _PyIR_CallRoleHandler(mode->ordinary, generic);
+            }
+            /* A guard miss must preserve the static payload ABI too. A
+             * valid feedback operation need not have a carried generic
+             * implementation in this finite set of physical lowerings. */
+            if (_PyIR_AccumulatorHandler(generic, (uint8_t)input,
+                                         mode->output_edges) == _PyIR_ACC_HANDLER_INVALID)
+            {
+                goto invalid;
+            }
+        }
+        if (input != _PyIR_ACC_INPUT_NONE) {
+            int home = accumulator_input_home(word, (uint8_t)input);
+            int arg = admitted_word_arg(word, fb, nfb);
+            if (home < nl || home >= limit ||
+                (input != _PyIR_ACC_INPUT_CARRY &&
+                 (input >= 4 || !_PyIR_ConsumesNormalInput(word, arg, home))))
+            {
+                goto invalid;
+            }
+            if (!(fmt->flags & _PyIR_WINDOW)) {
+                for (int field = 0; field < 4; field++) {
+                    int role = fmt->roles[field];
+                    int other = (int)((word >> (16 + 12 * field)) & IR_FIELD_MAX);
+                    if (_PyIR_RoleIsInput(role) && role != _PyIR_ROLE_IN0 + input &&
+                        other == home)
+                    {
+                        goto invalid;
+                    }
+                }
+            }
+        }
+#ifdef Py_GIL_DISABLED
+        if (input != _PyIR_ACC_INPUT_NONE || mode->output_edges) {
+            goto invalid;
+        }
+#endif
+        if (input != _PyIR_ACC_INPUT_NONE &&
+            !(fmt->flags & _PyIR_ERROR_PROGRAM))
+        {
+            goto invalid;
+        }
+        int jumps = (fmt->flags & (_PyIR_JUMPS | _PyIR_FORWARD)) &&
+                    !(fmt->flags & _PyIR_NAMES_TARGET);
+        unsigned int seen = 0;
+        int opcode = _PyIR_HandlerBase[_PyIR_BaseOpcode(IR_HANDLER(word))];
+        for (int taken = 0; taken <= jumps; taken++) {
+            if (!taken && ((fmt->flags & _PyIR_JUMP_ALWAYS) ||
+                           IS_NO_FALLTHROUGH_OPCODE(opcode)))
+            {
+                continue;
+            }
+            int target = !taken ? i + 1 :
+                fmt->flags & (_PyIR_FORWARD | _PyIR_FUSED)
+                    ? i + 1 + IR_DS(word) : (int)IR_CD(word);
+            uint8_t edge = mode->output_edges & (_PyIR_ACC_PRESERVE |
+                (taken ? _PyIR_ACC_SEND_COMPLETED : _PyIR_ACC_RESULT |
+                 _PyIR_ACC_SEND_YIELDED | _PyIR_ACC_YIELD_RESUME_INPUT));
+            if (edge && (edge & (edge - 1))) {
+                goto invalid;
+            }
+            seen |= edge;
+            if (target < 0 || target >= n) {
+                if (edge) {
+                    goto invalid;
+                }
+                continue;
+            }
+            if (preds[target] < 2) {
+                preds[target]++;
+            }
+            const _PyIRAccumulatorMode *next = _PyIR_AccumulatorMode(IR_HANDLER(words[target]));
+            if (next == NULL ||
+                (!!edge != (next->input_role != _PyIR_ACC_INPUT_NONE)))
+            {
+                goto invalid;
+            }
+            if (edge) {
+                int home = accumulator_output_home(word, edge);
+                if (home < nl || home >= limit ||
+                    home != accumulator_input_home(words[target], next->input_role))
+                {
+                    goto invalid;
+                }
+            }
+        }
+        if (seen != mode->output_edges ||
+            (i == 0 && input != _PyIR_ACC_INPUT_NONE))
+        {
+            goto invalid;
+        }
+    }
+    /* Exceptional and source-recovery ingress always supplies homed state. */
+    _PyIRSemanticMap semantic = _PyIRSemantic_Stored(con->exceptiontable);
+    const unsigned char *cursor = semantic.exceptions;
+    const unsigned char *end = cursor + semantic.exceptions_size;
+    while (cursor < end) {
+        _PyIRExceptionEntry entry;
+        int err = _PyIR_ExceptionNext(&cursor, end, &entry);
+        assert(err == 0);
+        (void)err;
+        bad = entry.target;
+        if (_PyIR_AccumulatorMode(IR_HANDLER(words[bad]))->input_role !=
+            _PyIR_ACC_INPUT_NONE)
+        {
+            goto invalid;
+        }
+    }
+    for (uint32_t i = 0; i < semantic.nrecords; i++) {
+        _PyIRRecoveryEvent event;
+        _PyIRSemantic_Event(&semantic, i, &event);
+        if (event.handler >= 0) {
+            bad = event.handler;
+            if (_PyIR_AccumulatorMode(IR_HANDLER(words[bad]))->input_role !=
+                _PyIR_ACC_INPUT_NONE)
+            {
+                goto invalid;
+            }
+        }
+    }
+    for (int i = 0; i < n; i++) {
+        const _PyIRAccumulatorMode *mode = _PyIR_AccumulatorMode(IR_HANDLER(words[i]));
+        if (mode->input_role != _PyIR_ACC_INPUT_NONE && preds[i] == 0) {
+            bad = i;
+            goto invalid;
+        }
+    }
+    result = 0;
+    goto done;
+invalid:
+    PyErr_Format(PyExc_ValueError, "code: word %d has an invalid accumulator edge", bad);
+done:
+    PyMem_Free(preds);
+    return result;
+}
+
+/* Only a declared window permits an offset from its encoded home. Ordinary
+ * scalar graph events continue to use the exact encoded field. */
+static int
+accumulator_event_home(const semantic_image *image, _PyIRWord word,
+                       const _PyIROwnershipEvent *event)
+{
+    const _PyIRFormat *fmt = _PyIR_FormatOf(IR_HANDLER(word));
+    if (event->src >= 4) {
+        return -1;
+    }
+    int role = fmt->roles[event->src];
+    int offset = (event->flags & _PyIR_STORAGE_ACC_OFFSET_MASK) >>
+                 _PyIR_STORAGE_ACC_OFFSET_SHIFT;
+    int home = (int)((word >> (16 + 12 * event->src)) & IR_FIELD_MAX);
+    if (role == _PyIR_ROLE_BASE && (fmt->flags & _PyIR_WINDOW)) {
+        int arg = admitted_word_arg(word, image->fbinit, image->nfb);
+        int extent = Py_MAX(_PyIR_Extent(fmt->reads, arg),
+                            _PyIR_Extent(fmt->writes, arg));
+        if (offset >= extent) {
+            return -1;
+        }
+    }
+    else if (offset != 0 || (role != _PyIR_ROLE_DST &&
+             !_PyIR_RoleIsInput(role) && role != _PyIR_ROLE_CARRY_HOME)) {
+        return -1;
+    }
+    home += offset;
+    return home >= image->nl && home < image->nl + image->scratch ? home : -1;
+}
+
 /* Replay only the finite encoded scalar homes, coalescing physical aliases
  * before any SAVE or VACATE. Native-value facts are immutable snapshots;
  * callback widening changes frame homes, not an already owned C value. */
@@ -2404,11 +2670,12 @@ semantic_scalar_actions(const semantic_image *image, semantic_worklist *work,
     const _PyIRFormat *fmt = _PyIR_FormatOf(IR_HANDLER(word));
     uint8_t aliases[4] = {4, 4, 4, 4};
     *nhomes = 0;
-    nodes[0] = (semantic_scalar_state){.valid = 1, .value_home = 4};
+    nodes[0] = (semantic_scalar_state){
+        .valid = 1, .value_home = 4, .accumulator_home = 4};
     for (int field = 0; field < 4; field++) {
         int role = fmt->roles[field];
         if (role != _PyIR_ROLE_DST && role != _PyIR_ROLE_BASE &&
-            role < _PyIR_ROLE_IN0)
+            !_PyIR_RoleIsInput(role) && role != _PyIR_ROLE_CARRY_HOME)
         {
             continue;
         }
@@ -2427,6 +2694,52 @@ semantic_scalar_actions(const semantic_image *image, semantic_worklist *work,
         }
         aliases[field] = (uint8_t)at;
     }
+    const _PyIRAccumulatorMode *mode = _PyIR_AccumulatorMode(IR_HANDLER(word));
+    /* Register explicit offset homes before replay so joins use one stable
+     * alias set. Four scalar homes remain the bound of this graph format. */
+    for (uint32_t at = 1; at < count; at++) {
+        const _PyIROwnershipEvent *event = header + at;
+        if (event->kind != _PyIR_OWNER_STORAGE_ACC_SAVE &&
+            event->kind != _PyIR_OWNER_STORAGE_ACC_PUBLISH &&
+            event->kind != _PyIR_OWNER_STORAGE_ACC_SPILL)
+        {
+            continue;
+        }
+        int home = accumulator_event_home(image, word, event);
+        int h = 0;
+        while (h < *nhomes && homes[h] != home) {
+            h++;
+        }
+        if (home < 0 || (h == *nhomes && h == 4)) {
+            nodes[0].valid = 0;
+            continue;
+        }
+        if (h == *nhomes) {
+            homes[h] = home;
+            nodes[0].facts[h] = semantic_home_facts(work, incoming, home, image->nl);
+            (*nhomes)++;
+        }
+    }
+    if (mode != NULL && mode->input_role != _PyIR_ACC_INPUT_NONE) {
+        int home = accumulator_input_home(word, mode->input_role);
+        int input_home = 0;
+        while (input_home < *nhomes && homes[input_home] != home) {
+            input_home++;
+        }
+        if (home < image->nl || input_home >= *nhomes) {
+            nodes[0].valid = 0;
+        }
+        else {
+            unsigned int value = nodes[0].facts[input_home];
+            nodes[0].valid &= !!(value & (1u << SEM_INITIALIZED)) &&
+                              !!(value & (1u << SEM_NONNULL)) &&
+                              !semantic_absent(value);
+            nodes[0].accumulator = value;
+            nodes[0].accumulator_home = (uint8_t)input_home;
+            nodes[0].facts[input_home] = (1u << SEM_INITIALIZED) |
+                (1u << SEM_NULL) | (1u << SEM_NO_HOME);
+        }
+    }
     for (uint32_t at = 1; at < count; at++) {
         const _PyIROwnershipEvent *event = header + at;
         assert(event->dst < at);
@@ -2440,6 +2753,9 @@ semantic_scalar_actions(const semantic_image *image, semantic_worklist *work,
             assert(event->extent < at);
             const semantic_scalar_state *right = nodes + event->extent;
             node->valid &= right->valid;
+            node->valid &= node->accumulator_home == right->accumulator_home &&
+                (node->accumulator_home == 4 ||
+                 node->accumulator_stamp == right->accumulator_stamp);
             node->widens_nonnull |= right->widens_nonnull;
             unsigned int may = 1u << SEM_MAY_OWNER;
             for (int h = 0; h < *nhomes; h++) {
@@ -2462,6 +2778,11 @@ semantic_scalar_actions(const semantic_image *image, semantic_worklist *work,
                     continue;
                 }
             }
+            if (node->accumulator_home != 4) {
+                PyErr_SetString(PyExc_ValueError,
+                                "code: callback has an unmaterialized accumulator");
+                return -1;
+            }
             int current_identity = !!(event->flags & _PyIR_STORAGE_CALLBACK_CURRENT_IDENTITY);
             node->widens_nonnull |= !current_identity;
             for (int h = 0; h < *nhomes; h++) {
@@ -2471,6 +2792,55 @@ semantic_scalar_actions(const semantic_image *image, semantic_worklist *work,
                 node->facts[h] &= ~(1u << SEM_NONNULL);
                 node->stamps[h] = at;
                 node->published[h] = 0;
+            }
+            continue;
+        }
+        if (event->kind == _PyIR_OWNER_STORAGE_ACC_VACATE) {
+            node->valid &= node->accumulator_home < 4;
+            node->accumulator_home = 4;
+            node->accumulator = 0;
+            node->accumulator_stamp = at;
+            continue;
+        }
+        if (event->kind == _PyIR_OWNER_STORAGE_ACC_SAVE ||
+            event->kind == _PyIR_OWNER_STORAGE_ACC_PUBLISH ||
+            event->kind == _PyIR_OWNER_STORAGE_ACC_SPILL)
+        {
+            int home = accumulator_event_home(image, word, event);
+            int h = 0;
+            while (h < *nhomes && homes[h] != home) {
+                h++;
+            }
+            node->valid &= h < *nhomes && homes[h] >= image->nl;
+            if (event->kind == _PyIR_OWNER_STORAGE_ACC_PUBLISH) {
+                assert(event->extent > 0 && event->extent < at);
+                const semantic_scalar_state *value = nodes + event->extent;
+                node->valid &= node->accumulator_home == 4 && value->valid &&
+                    value->value_ready && (value->value & (1u << SEM_INITIALIZED)) &&
+                    (value->value & (1u << SEM_NONNULL)) &&
+                    (event->flags & _PyIR_STORAGE_PUBLISH_CANONICAL);
+                if (h < *nhomes) {
+                    node->valid &= !!(node->facts[h] & (1u << SEM_NULL));
+                    node->accumulator = value->value;
+                    node->accumulator_home = (uint8_t)h;
+                    node->accumulator_stamp = at;
+                }
+            }
+            else {
+                node->valid &= h < *nhomes && node->accumulator_home == h;
+                if (event->kind == _PyIR_OWNER_STORAGE_ACC_SAVE) {
+                    node->value = node->accumulator;
+                    node->value_ready = 1;
+                    node->value_stamp = node->accumulator_stamp;
+                }
+                else if (h < *nhomes) {
+                    node->valid &= !!(node->facts[h] & (1u << SEM_NULL));
+                    node->facts[h] = node->accumulator;
+                    node->stamps[h] = at;
+                    node->accumulator_home = 4;
+                    node->accumulator = 0;
+                    node->accumulator_stamp = at;
+                }
             }
             continue;
         }
@@ -2548,6 +2918,9 @@ semantic_scalar_actions(const semantic_image *image, semantic_worklist *work,
                     node->valid &= !(event->flags & _PyIR_STORAGE_TAKES_HOME) ||
                                    !(node->facts[h] & (1u << SEM_NO_HOME));
                     node->facts[h] = 1u << SEM_NO_HOME;
+                    if (event->flags & _PyIR_STORAGE_VACATE_NULL) {
+                        node->facts[h] |= (1u << SEM_INITIALIZED) | (1u << SEM_NULL);
+                    }
                     node->stamps[h] = at;
                     node->published[h] = 0;
                 }
@@ -2598,7 +2971,9 @@ semantic_error_snapshots(const semantic_image *image, semantic_worklist *work,
         return -1;
     }
     for (const _PyIROwnershipEvent *event = header + 1 + header->src; event < end;) {
-        if (event->kind == _PyIR_OWNER_STORAGE_NORMAL) {
+        if (event->kind == _PyIR_OWNER_STORAGE_NORMAL ||
+            event->kind == _PyIR_OWNER_STORAGE_HANDOFF)
+        {
             event++;
             continue;
         }
@@ -2607,7 +2982,12 @@ semantic_error_snapshots(const semantic_image *image, semantic_worklist *work,
         assert(event->extent == 0);
         assert(event->dst <= header->src);
         const semantic_scalar_state *node = work->error_nodes + event->dst;
-        int readable = node->valid;
+        if (node->accumulator_home != 4) {
+            PyErr_SetString(PyExc_ValueError,
+                            "code: error checkpoint has an unmaterialized accumulator");
+            return -1;
+        }
+        int readable = node->valid && node->accumulator_home == 4;
         if (readable) {
             size_t bytes = (size_t)SEM_FACTS * work->nwords * sizeof(uint64_t);
             memcpy(work->branch, state, bytes);
@@ -2704,7 +3084,7 @@ semantic_leaf_step(const semantic_image *image, semantic_worklist *work,
     for (int f = 0; f < 4; f++) {
         int role = fmt->roles[f];
         if (role == _PyIR_ROLE_DST || role == _PyIR_ROLE_BASE ||
-            role >= _PyIR_ROLE_IN0)
+            _PyIR_RoleIsInput(role))
         {
             homes[nhomes++] = (int)fields[f];
         }
@@ -2790,6 +3170,10 @@ semantic_leaf_step(const semantic_image *image, semantic_worklist *work,
 static int
 semantic_empty_return(int handler)
 {
+    const _PyIRAccumulatorMode *mode = _PyIR_AccumulatorMode(handler);
+    if (mode != NULL) {
+        handler = mode->ordinary;
+    }
     return handler == RETURN_VALUE_EMPTY ||
            handler == INSTRUMENTED_RETURN_VALUE_EMPTY;
 }
@@ -2862,6 +3246,10 @@ semantic_delegated_step(const semantic_image *image, semantic_worklist *work,
 {
     _PyIRWord word = image->words[pc];
     int handler = IR_HANDLER(word);
+    const _PyIRAccumulatorMode *mode = _PyIR_AccumulatorMode(handler);
+    if (mode != NULL) {
+        handler = mode->ordinary;
+    }
     if (handler == YIELD_DELEGATED || handler == INSTRUMENTED_YIELD_DELEGATED) {
         semantic_delegated pair = work->delegated;
         int dst = (int)IR_A(word);
@@ -3166,9 +3554,29 @@ semantic_step(const semantic_image *image, semantic_worklist *work,
 {
     _PyIRWord word = image->words[pc];
     const _PyIRFormat *fmt = _PyIR_FormatOf(IR_HANDLER(word));
+    const _PyIRAccumulatorMode *mode = _PyIR_AccumulatorMode(IR_HANDLER(word));
     work->created_empty = 0;
     work->completion_destination_empty = 0;
     work->normal_null_destination_empty = 0;
+    if (inspect && mode != NULL) {
+        int arg = admitted_word_arg(word, image->fbinit, image->nfb);
+        for (uint8_t edge = _PyIR_ACC_RESULT; edge <= _PyIR_ACC_YIELD_RESUME_INPUT;
+             edge <<= 1)
+        {
+            if (!(mode->output_edges & edge)) {
+                continue;
+            }
+            int home = accumulator_output_home(word, edge);
+            unsigned int facts = semantic_home_facts(work, state, home, image->nl);
+            if (!semantic_absent(facts) &&
+                !_PyIR_ConsumesNormalInput(word, arg, home))
+            {
+                PyErr_Format(PyExc_ValueError,
+                             "code: word %d reserves an occupied accumulator home %d", pc, home);
+                return -1;
+            }
+        }
+    }
     if (semantic_delegated_step(image, work, state, pc, inspect) < 0) {
         return -1;
     }
@@ -3190,21 +3598,48 @@ semantic_step(const semantic_image *image, semantic_worklist *work,
         const _PyIROwnershipEvent *header =
             _PyIR_OwnerPrograms + fmt->owner_program + fmt->owner_events;
         const _PyIROwnershipEvent *end = header + 1 + header->extent;
+        int replayed = 0;
         for (const _PyIROwnershipEvent *event = header + 1 + header->src;
              event < end; event++)
         {
-            if (event->kind != _PyIR_OWNER_STORAGE_NORMAL) {
+            if (event->kind != _PyIR_OWNER_STORAGE_NORMAL &&
+                event->kind != _PyIR_OWNER_STORAGE_HANDOFF)
+            {
                 continue;
             }
-            if (semantic_scalar_actions(image, work, state, word, header, homes, &nhomes) < 0) {
-                return -1;
+            if (!replayed) {
+                if (semantic_scalar_actions(image, work, state, word, header,
+                                            homes, &nhomes) < 0)
+                {
+                    return -1;
+                }
+                replayed = 1;
             }
             assert(event->dst <= header->src);
-            normal = work->error_nodes[event->dst];
-            break;
+            const semantic_scalar_state *node = &work->error_nodes[event->dst];
+            if (event->kind == _PyIR_OWNER_STORAGE_HANDOFF) {
+                assert(event->flags == 0 && event->src == 0 && event->extent == 0);
+                if (inspect && !node->valid) {
+                    PyErr_SetString(PyExc_ValueError,
+                                    "code: rooted handoff has an unproved physical prefix");
+                    return -1;
+                }
+                if (node->accumulator_home != 4) {
+                    PyErr_SetString(PyExc_ValueError,
+                                    "code: rooted handoff has an unmaterialized accumulator");
+                    return -1;
+                }
+                /* The helper owns its native argument under the existing
+                 * transition protocol. This cut grants no parent snapshot;
+                 * logical retirement still uses the ordinary EXIT receipt. */
+                continue;
+            }
+            normal = *node;
         }
     }
-    if (normal.valid) {
+    if (normal.valid && !(mode != NULL &&
+        mode->primary_edge == _PyIR_ACC_YIELD_RESUME_INPUT))
+    {
         /* This complete emitted graph already checks its reads, native
          * owners and publications. Applying the conservative transfer too
          * would erase incoming facts for homes the graph never touches. */
@@ -3214,12 +3649,35 @@ semantic_step(const semantic_image *image, semantic_worklist *work,
         }
         for (int h = 0; h < nhomes; h++) {
             if (homes[h] >= image->nl) {
-                semantic_set_facts(work, state, homes[h], image->nl, normal.facts[h]);
+                unsigned int facts = normal.accumulator_home == h
+                    ? normal.accumulator : normal.facts[h];
+                semantic_set_facts(work, state, homes[h], image->nl, facts);
             }
         }
         return 0;
     }
     return semantic_step_core(image, work, state, pc, inspect, complete);
+}
+
+static void
+semantic_accumulator_edge(const semantic_image *image, semantic_worklist *work,
+                          uint64_t *state, int pc, int taken)
+{
+    _PyIRWord word = image->words[pc];
+    const _PyIRAccumulatorMode *mode = _PyIR_AccumulatorMode(IR_HANDLER(word));
+    uint8_t edge = mode == NULL ? 0 : mode->output_edges &
+        (taken ? _PyIR_ACC_SEND_COMPLETED : _PyIR_ACC_RESULT |
+         _PyIR_ACC_SEND_YIELDED | _PyIR_ACC_YIELD_RESUME_INPUT);
+    if (!edge) {
+        return;
+    }
+    /* This is the successful edge's logical definition, including a future
+     * activation's resume input. Physical error/suspension snapshots precede
+     * it; no waiting frame or reserved NULL cell owns that future payload. */
+    int home = accumulator_output_home(word, edge);
+    assert(home >= image->nl && home < image->nl + image->scratch);
+    semantic_set_facts(work, state, home, image->nl,
+        (1u << SEM_INITIALIZED) | (1u << SEM_NONNULL) | (1u << SEM_MAY_OWNER));
 }
 
 static void
@@ -3229,6 +3687,7 @@ semantic_normal_edge(const semantic_image *image, semantic_worklist *work,
     _PyIRWord word = image->words[pc];
     const _PyIRFormat *fmt = _PyIR_FormatOf(IR_HANDLER(word));
     if (fmt->owner_events != 1) {
+        semantic_accumulator_edge(image, work, state, pc, edge);
         return;
     }
     const _PyIROwnershipEvent *program = _PyIR_OwnerPrograms + fmt->owner_program;
@@ -3291,6 +3750,7 @@ semantic_normal_edge(const semantic_image *image, semantic_worklist *work,
             state[SEM_NO_HOME * work->nwords + (dst - image->nl) / 64] |= mask;
         }
     }
+    semantic_accumulator_edge(image, work, state, pc, edge);
 }
 
 /* Common-image normal-edge hardening, still under NULL authority. Per-block
@@ -3380,7 +3840,7 @@ semantic_abrupt_floor(const semantic_image *image, int pc)
         for (int field = 0; field < 4; field++) {
             int role = fmt->roles[field];
             if (role != _PyIR_ROLE_BASE && role != _PyIR_ROLE_DST &&
-                role < _PyIR_ROLE_IN0)
+                !_PyIR_RoleIsInput(role) && role != _PyIR_ROLE_CARRY_HOME)
             {
                 continue;
             }
@@ -3794,8 +4254,10 @@ normal_transfer_proof(const semantic_image *image,
                 break;
             }
             int handler = IR_HANDLER(words[i]);
-            if (semantic_empty_return(handler) || handler == RETURN_VALUE ||
-                handler == INSTRUMENTED_RETURN_VALUE)
+            const _PyIRAccumulatorMode *mode = _PyIR_AccumulatorMode(handler);
+            int ordinary = mode == NULL ? handler : mode->ordinary;
+            if (semantic_empty_return(handler) || ordinary == RETURN_VALUE ||
+                ordinary == INSTRUMENTED_RETURN_VALUE)
             {
                 int empty = semantic_scratch_absent(image, &work, state);
                 if (semantic_empty_return(handler) && !empty) {
@@ -3804,7 +4266,15 @@ normal_transfer_proof(const semantic_image *image,
                     result = -1;
                     break;
                 }
-                if (normalized != NULL && !semantic_empty_return(handler) && empty) {
+                int selected = ordinary == RETURN_VALUE ? RETURN_VALUE_EMPTY :
+                    INSTRUMENTED_RETURN_VALUE_EMPTY;
+                if (mode != NULL) {
+                    selected = _PyIR_AccumulatorHandler((uint16_t)selected,
+                        mode->input_role, mode->output_edges);
+                }
+                if (normalized != NULL && !semantic_empty_return(handler) && empty &&
+                    selected != _PyIR_ACC_HANDLER_INVALID)
+                {
                     /* Constructor bytes may be borrowed from the caller.
                      * Copy only when a stable proof first selects a fast form;
                      * all remaining proofs still inspect the original image. */
@@ -3816,8 +4286,6 @@ normal_transfer_proof(const semantic_image *image,
                             break;
                         }
                     }
-                    int selected = handler == RETURN_VALUE ? RETURN_VALUE_EMPTY :
-                        INSTRUMENTED_RETURN_VALUE_EMPTY;
                     _PyIRWord selected_word = words[i];
                     _PyIR_SetHandler(&selected_word, selected);
                     memcpy(PyBytes_AS_STRING(*normalized) + (size_t)i * sizeof(*words),
@@ -3978,6 +4446,7 @@ validate_semantic_image(struct _PyCodeConstructor *con)
     checked.code = words;
     PyObject *normalized = NULL;
     if (validate_semantic_and_position_maps(&checked) < 0 ||
+        validate_accumulator_edges(&checked) < 0 ||
         validate_completion_words(&checked) < 0 || validate_virtual_kwargs(&checked) < 0 ||
         validate_normal_transfers(&checked, &normalized) < 0)
     {

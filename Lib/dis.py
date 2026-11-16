@@ -416,7 +416,7 @@ def _decode_word(handler, fields, fbinit=None):
         if role == _ROLE_DST:
             # The sentinel discards a semantic result or unused resume input.
             dst = fields[k] if fields[k] != 0xFFF else None
-        elif role == _ROLE_BASE or role >= _ROLE_IN0:
+        elif role == _ROLE_BASE or _ROLE_IN0 <= role < _ROLE_IN0 + 4:
             srcs.append(fields[k])
         elif role == _ROLE_FB:
             fb = fields[k]

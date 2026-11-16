@@ -100,6 +100,7 @@ typedef struct _PyRegOp {
     int fb;
     int word;
     int nwords;
+    int accumulator;        // logical owner forwarded by a typed carrier
 } _PyRegOp;
 
 typedef struct _PyRegBlock {
@@ -243,6 +244,9 @@ int _PyRegPass_TruthFold(_PyRegCfg *cfg);
 /* Returns the number of constant slots, or -1 */
 int _PyRegPass_ConstSlots(_PyRegCfg *cfg, PyObject *consts, int nfree);
 int _PyRegPass_FuseJump(_PyRegCfg *cfg);
+/* After final handler/word layout: select complete declared carried edges.
+ * Logical operands and reserved homes remain unchanged. */
+int _PyRegPass_Accumulator(_PyRegCfg *cfg);
 
 /* For tests only (_testinternalcapi.compile_without_copyprop_kill()): if
  * keep is set, copy propagation keeps a pending load across an op that may

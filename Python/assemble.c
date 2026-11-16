@@ -1543,7 +1543,7 @@ encode(_PyRegCfg *cfg, _PyRegOp *op, int reachable, _PyIRWord *word)
     int oparg = handler_oparg(cfg, op);
     // Every role's value, then a pick per field.  DST is meaningless when
     // fmt->dst is _PyIR_NO_DST.
-    int values[_PyIR_ROLE_IN0 + 4] = {
+    int values[_PyIR_ROLE_CARRY_HOME + 1] = {
         [_PyIR_ROLE_NONE] = 0,
         [_PyIR_ROLE_DST] = slots.dst,
         [_PyIR_ROLE_BASE] = slots.base,
@@ -1562,8 +1562,9 @@ encode(_PyRegCfg *cfg, _PyRegOp *op, int reachable, _PyIRWord *word)
     uint32_t fields[4];
     for (int r = 0; r < 4; r++) {
         int role = fmt->roles[r];
-        assert(role < _PyIR_ROLE_IN0 + 4);
-        int value = values[role];
+        assert(role <= _PyIR_ROLE_CARRY_HOME);
+        int value = role == _PyIR_ROLE_CARRY_HOME
+            ? _PyRegCfg_Slot(cfg, op->accumulator) : values[role];
         if (!_PyIR_RoleIsImm(role) && (value < 0 || value > IR_FIELD_MAX)) {
             // Only unreachable code names slots past the frame, since the
             // slot count is checked first.
@@ -1637,6 +1638,7 @@ assemble_words(struct assembler *a, _PyRegCfg *cfg, PyObject *consts,
         // Pairs unfused by distance need entries for their jumps
         RETURN_IF_ERROR(place_entries(a, cfg, code_flags, 1));
     }
+    RETURN_IF_ERROR(_PyRegPass_Accumulator(cfg));
 
     a->a_bytecode = PyBytes_FromStringAndSize(NULL,
                                               a->a_nwords * sizeof(_PyIRWord));

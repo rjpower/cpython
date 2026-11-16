@@ -338,6 +338,15 @@ class TestIRCases(unittest.TestCase):
         rows = ir_metadata_generator.accumulator_mode_rows(analysis, formats)
         ids = ir_generator.handler_ids(analysis)
         names = {number: name for name, number in ids.items()}
+        facts, bases, _ = ir_metadata_generator.handler_facts(analysis, formats)
+        for name, base in bases.items():
+            self.assertIn(base, facts)
+            self.assertEqual(bases[base], base)
+        for name, variant in ir_generator.accumulator_variants(analysis).items():
+            self.assertEqual(bases[name], bases[variant.base])
+        # Monitor identity is separate from the site's copied home geometry.
+        for monitor in ("INSTRUMENTED_LINE", "INSTRUMENTED_INSTRUCTION"):
+            self.assertEqual(bases["CALL_ACC_OUT_" + monitor], monitor)
         for name, row in rows.items():
             with self.subTest(handler=name):
                 materialized = names[row[1]]

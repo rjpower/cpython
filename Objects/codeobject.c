@@ -3550,6 +3550,34 @@ semantic_step_core(const semantic_image *image, semantic_worklist *work,
 }
 
 static int
+semantic_accumulator_retires_home(_PyIRWord word, int arg, int home, uint8_t edge)
+{
+    if (_PyIR_ConsumesNormalInput(word, arg, home)) {
+        return 1;
+    }
+    const _PyIRFormat *fmt = _PyIR_FormatOf(IR_HANDLER(word));
+    if (edge != _PyIR_ACC_SEND_COMPLETED || fmt->owner_events != 1) {
+        return 0;
+    }
+    const _PyIROwnershipEvent *event = _PyIR_OwnerPrograms + fmt->owner_program;
+    if (event->kind != _PyIR_OWNER_NORMAL_COMPLETION || event->dst != 1 ||
+        !(event->flags & _PyIR_COMPLETION_HAS_RESULT) ||
+        event->src != _PyIR_Extent(fmt->reads, arg))
+    {
+        return 0;
+    }
+    /* Only this successful edge drains the full window before producing A.
+     * The yielded edge retains its receiver; neither receipt proves NULL. */
+    for (int field = 0; field < 4; field++) {
+        if (fmt->roles[field] == _PyIR_ROLE_BASE) {
+            int base = (int)((word >> (16 + 12 * field)) & IR_FIELD_MAX);
+            return home >= base && home - base < event->src;
+        }
+    }
+    return 0;
+}
+
+static int
 semantic_step(const semantic_image *image, semantic_worklist *work,
               uint64_t *state, int pc, int inspect, int *complete)
 {
@@ -3570,7 +3598,7 @@ semantic_step(const semantic_image *image, semantic_worklist *work,
             int home = accumulator_output_home(word, edge);
             unsigned int facts = semantic_home_facts(work, state, home, image->nl);
             if (!semantic_absent(facts) &&
-                !_PyIR_ConsumesNormalInput(word, arg, home))
+                !semantic_accumulator_retires_home(word, arg, home, edge))
             {
                 PyErr_Format(PyExc_ValueError,
                              "code: word %d reserves an occupied accumulator home %d", pc, home);

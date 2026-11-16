@@ -210,6 +210,22 @@ class AccumulatorCompilerTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "accumulator edge"):
             replace_image(code, words, extra_slots=1)
 
+    def test_public_completion_reuses_only_its_retired_window(self):
+        from test.test_ir_transfer_admission import encoded, make_code
+
+        words = [("LOAD_CONST", 0), ("LOAD_CONST", 2), ("LOAD_CONST", 4),
+                 ("SEND_ACC_E4", 0, 0, 0, 1), ("RETURN_VALUE", 2),
+                 ("RETURN_VALUE_ACC_IN0", 0)]
+        code = make_code(words, slots=5)
+        self.assertEqual(code.replace(), code)
+        # Completed SEND retires receiver 0; it never retires owner 4.
+        # Move the consumer too, keeping the malformed edge geometrically
+        # matched so its unrelated occupied recipient is the failing proof.
+        words[3] = ("SEND_ACC_E4", 4, 0, 0, 1)
+        words[5] = ("RETURN_VALUE_ACC_IN0", 4)
+        with self.assertRaisesRegex(ValueError, "occupied accumulator home"):
+            code.replace(co_code=encoded(words))
+
     def test_public_entry_and_exception_ingress_are_homed(self):
         code = call_fixture().__code__
         words = image_words(code)

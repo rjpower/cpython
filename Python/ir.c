@@ -879,11 +879,8 @@ _PyIR_DelegatedReceiverHome(_PyInterpreterFrame *frame)
     int dst = (int)IR_A(word), outgoing = (int)IR_B(word), receiver = (int)IR_D(word);
     _PyIRContinuation recipient = frame->return_slot;
     if (!_PyIR_ContinuationValid(recipient) ||
-        (_PyIR_ContinuationKind(recipient) != _PyIR_CONT_VACANT_HOME &&
-         _PyIR_ContinuationKind(recipient) != _PyIR_CONT_ACC) ||
-        ((_PyIR_ContinuationKind(recipient) == _PyIR_CONT_ACC) !=
-         ((mode->output_edges & _PyIR_ACC_YIELD_RESUME_INPUT) != 0)) ||
-        dst != _PyIR_ContinuationIndex(recipient) ||
+        exec->primary_continuations == NULL ||
+        recipient != exec->primary_continuations[continuation - 1] ||
         outgoing < co->co_nlocalsplus || outgoing >= _PyFrame_NumSlotsForCodeObject(co) ||
         receiver < co->co_nlocalsplus ||
         receiver >= _PyFrame_NumSlotsForCodeObject(co) ||

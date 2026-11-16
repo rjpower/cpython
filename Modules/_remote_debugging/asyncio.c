@@ -353,8 +353,9 @@ get_awaited_coro_address(
     }
     _PyIRContinuation continuation = GET_MEMBER(uint16_t, iframe,
         unwinder->debug_offsets.interpreter_frame.return_slot);
-    unsigned int return_slot = _PyIR_ContinuationIndex(continuation);
     unsigned int return_kind = _PyIR_ContinuationKind(continuation);
+    unsigned int return_slot = return_kind == _PyIR_CONT_DISCARD
+        ? IR_NO_DST : _PyIR_ContinuationIndex(continuation);
 
     uintptr_t code_addr = GET_MEMBER(uintptr_t, iframe,
         unwinder->debug_offsets.interpreter_frame.executable);
@@ -375,9 +376,11 @@ get_awaited_coro_address(
     if (locals < 0 || stack < 0 || locals >= IR_NO_DST ||
         Py_MAX(stack, 1) > IR_NO_DST - locals ||
         !_PyIR_ContinuationValid(continuation) ||
-        (return_kind != _PyIR_CONT_VACANT_HOME && return_kind != _PyIR_CONT_ACC) ||
-        return_slot < (unsigned int)locals ||
-        return_slot >= (unsigned int)(locals + Py_MAX(stack, 1)))
+        (return_kind == _PyIR_CONT_LOCAL_REPLACE
+            ? return_slot >= (unsigned int)locals
+            : return_kind != _PyIR_CONT_DISCARD &&
+                (return_slot < (unsigned int)locals ||
+                 return_slot >= (unsigned int)(locals + Py_MAX(stack, 1)))))
     {
         PyErr_SetString(PyExc_RuntimeError, "Invalid awaited frame return slot");
         return -1;
@@ -441,10 +444,15 @@ get_awaited_coro_address(
     }
     const _PyIRAccumulatorMode *mode = _PyIR_AccumulatorMode(IR_HANDLER(word));
     int handler = mode == NULL ? -1 : mode->ordinary;
+    unsigned int expected_kind =
+        mode != NULL && (mode->output_edges & _PyIR_ACC_YIELD_RESUME_INPUT)
+            ? _PyIR_CONT_ACC
+            : IR_A(word) == IR_NO_DST ? _PyIR_CONT_DISCARD
+            : IR_A(word) < (uint32_t)locals ? _PyIR_CONT_LOCAL_REPLACE
+            : _PyIR_CONT_VACANT_HOME;
     int receiver = (int)IR_D(word);
     if ((handler != YIELD_DELEGATED && handler != INSTRUMENTED_YIELD_DELEGATED) ||
-        ((return_kind == _PyIR_CONT_ACC) !=
-         (mode != NULL && (mode->output_edges & _PyIR_ACC_YIELD_RESUME_INPUT) != 0)) ||
+        return_kind != expected_kind ||
         IR_A(word) != return_slot ||
         IR_B(word) < (uint32_t)locals ||
         IR_B(word) >= (uint32_t)(locals + Py_MAX(stack, 1)) ||

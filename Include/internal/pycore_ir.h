@@ -73,6 +73,123 @@ extern "C" {
  * it tells the handler to release the result (_PyIR_DISCARDS), where a
  * CALL; POP_TOP pair took two words. */
 #define IR_NO_DST       IR_FIELD_MAX
+
+/* The native target determines whether the fifth argument carries a word or
+ * one canonical owner. No tag is encoded in the payload or packed word. */
+typedef uint64_t _PyIRPayload;
+
+static inline _PyIRPayload
+_PyIR_PayloadFromWord(_PyIRWord word)
+{
+    return word;
+}
+
+static inline _PyIRWord
+_PyIR_PayloadToWord(_PyIRPayload payload)
+{
+    return payload;
+}
+
+static inline _PyIRPayload
+_PyIR_PayloadFromValue(PyValue value)
+{
+    return value.bits;
+}
+
+static inline PyValue
+_PyIR_PayloadToValue(_PyIRPayload payload)
+{
+    return (PyValue){.bits = (uintptr_t)payload};
+}
+
+/* Continuations replace raw recipient indices. The home of an ACC owner is
+ * reserved and NULL until cold materialization; it is not a second owner. */
+typedef uint16_t _PyIRContinuation;
+enum {
+    _PyIR_CONT_VACANT_HOME,
+    _PyIR_CONT_LOCAL_REPLACE,
+    _PyIR_CONT_DISCARD,
+    _PyIR_CONT_ACC,
+};
+#define _PyIR_CONT_KIND_SHIFT 12
+#define _PyIR_CONT_INVALID UINT16_MAX
+
+static inline unsigned int
+_PyIR_ContinuationKind(_PyIRContinuation continuation)
+{
+    return continuation >> _PyIR_CONT_KIND_SHIFT;
+}
+
+static inline unsigned int
+_PyIR_ContinuationIndex(_PyIRContinuation continuation)
+{
+    return continuation & IR_FIELD_MAX;
+}
+
+static inline int
+_PyIR_ContinuationValid(_PyIRContinuation continuation)
+{
+    unsigned int kind = _PyIR_ContinuationKind(continuation);
+    unsigned int index = _PyIR_ContinuationIndex(continuation);
+    return kind <= _PyIR_CONT_ACC && index < IR_MAX_SLOTS &&
+        (kind != _PyIR_CONT_DISCARD || index == 0);
+}
+
+static inline _PyIRContinuation
+_PyIR_ContinuationVacant(unsigned int index)
+{
+    assert(index < IR_MAX_SLOTS);
+    return (_PyIRContinuation)index;
+}
+
+static inline _PyIRContinuation
+_PyIR_ContinuationLocal(unsigned int index)
+{
+    assert(index < IR_MAX_SLOTS);
+    return (_PyIRContinuation)((_PyIR_CONT_LOCAL_REPLACE <<
+                               _PyIR_CONT_KIND_SHIFT) | index);
+}
+
+static inline _PyIRContinuation
+_PyIR_ContinuationDiscard(void)
+{
+    return _PyIR_CONT_DISCARD << _PyIR_CONT_KIND_SHIFT;
+}
+
+static inline _PyIRContinuation
+_PyIR_ContinuationAccumulator(unsigned int index)
+{
+    assert(index < IR_MAX_SLOTS);
+    return (_PyIRContinuation)((_PyIR_CONT_ACC << _PyIR_CONT_KIND_SHIFT) | index);
+}
+
+/* Cold compiler/validation queries over a finite generated native-mode set.
+ * Output bits name distinct source edges, even where homes or IDs coincide. */
+#define _PyIR_ACC_INPUT_NONE UINT8_MAX
+#define _PyIR_ACC_HANDLER_INVALID UINT16_MAX
+enum {
+    _PyIR_ACC_RESULT = 1,
+    _PyIR_ACC_SEND_YIELDED = 2,
+    _PyIR_ACC_SEND_COMPLETED = 4,
+    _PyIR_ACC_YIELD_RESUME_INPUT = 8,
+};
+typedef struct {
+    uint16_t ordinary;
+    uint16_t materialized_input;
+    uint8_t input_role;
+    uint8_t output_edges;
+    uint8_t primary_edge;
+    uint8_t reserved;
+} _PyIRAccumulatorMode;
+static_assert(sizeof(_PyIRAccumulatorMode) == 8,
+              "accumulator mode rows have a fixed scalar encoding");
+
+PyAPI_FUNC(uint16_t) _PyIR_AccumulatorHandler(uint16_t ordinary_handler,
+                                            uint8_t input_role,
+                                            uint8_t output_edges);
+PyAPI_FUNC(const _PyIRAccumulatorMode *) _PyIR_AccumulatorMode(uint16_t handler);
+PyAPI_FUNC(uint8_t) _PyIR_PrimaryContinuationEdge(uint16_t handler);
+
 /* A target in a 12-bit field is a signed distance in words from the next
  * word, -2048 to 2047.  FOR_ITER and SEND reach at most IR_MAX_FORWARD, the
  * non-negative half (2^11 - 1), and the assembler relaxes a loop whose exit
@@ -575,6 +692,12 @@ typedef struct _PyCodeExec {
     char *entries;          // feedback entry 0, or NULL if no instruction
                             // has an entry
     const _PyIRCodePlan *semantic_plan;
+    /* CALL/implicit result, SEND completion, or YIELD resume input by site.
+     * SEND's yielded edge is a distinct source-declared continuation. */
+    const _PyIRContinuation *primary_continuations;
+#if SIZEOF_VOID_P == 4
+    uint32_t _word_alignment;
+#endif
     uint32_t nwords;
     uint32_t nlocalsplus;   // of the code, which IR_IS_LOCAL() reads
     _PyFbBlock *feedback;   // the header before entries, or NULL

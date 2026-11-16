@@ -515,6 +515,35 @@ class AccumulatorActivationTests(unittest.TestCase):
         self.assertIsNone(result_ref())
         self.assertEqual(retired.count(("result", True)), 1)
 
+        fresh_ref = None
+        survived = []
+
+        class CyclicResult:
+            def __init__(self):
+                self.cycle = self
+
+        class Cleanup:
+            def __del__(self):
+                gc.collect()
+                survived.append(fresh_ref() is not None)
+
+        def return_fresh(unused):
+            nonlocal fresh_ref
+            cleanup = Cleanup()
+            result = CyclicResult()
+            fresh_ref = weakref.ref(result)
+            return result
+
+        # Until invoke returns, only the runtime's result owner protects this
+        # cycle. The observing test and cleanup callback retain weakrefs.
+        result = invoke(return_fresh, None)
+        self.assertIs(fresh_ref(), result)
+        self.assertTrue(survived)
+        self.assertTrue(all(survived))
+        del result
+        gc.collect()
+        self.assertIsNone(fresh_ref())
+
     def test_native_provider_errors_do_not_publish_a_result(self):
         invoke = call_fixture()
 

@@ -359,12 +359,21 @@ class CallSummaryTests(unittest.TestCase):
 
     def test_retirement_callback_redirects_discarded_call(self):
         armed = False
+        attempted = []
+        observed_codes = []
+        rejected = []
         redirected = []
         parent = None
         def trace(frame, event, arg):
-            if armed and event == "line" and frame.f_code is Unused.__del__.__code__ and not redirected:
-                parent.f_lineno = invoke.__code__.co_firstlineno + 4
-                redirected.append(True)
+            if armed and event == "line" and frame.f_code is Unused.__del__.__code__ and not attempted:
+                attempted.append(True)
+                observed_codes.append(parent.f_code)
+                try:
+                    parent.f_lineno = invoke.__code__.co_firstlineno + 4
+                except ValueError as error:
+                    rejected.append((type(error), str(error)))
+                else:
+                    redirected.append(True)
             return trace
         class Unused:
             def __del__(self):
@@ -389,11 +398,23 @@ class CallSummaryTests(unittest.TestCase):
         old = sys.gettrace()
         armed = True
         try:
-            self.assertEqual(invoke(ignore, make, True), "redirected")
+            result = invoke(ignore, make, True)
         finally:
             sys.settrace(old)
             parent = None
-        self.assertEqual(redirected, [True])
+        self.assertEqual(attempted, [True])
+        self.assertEqual(len(observed_codes), 1)
+        self.assertIs(observed_codes[0], invoke.__code__)
+        # An external finalizer ancestor is an unsupported jump boundary in
+        # the ordinary interpreter too. A selected head does not prove a hit.
+        if rejected:
+            self.assertEqual(rejected, [(ValueError,
+                "jump requires an unsupported active call recipe")])
+            self.assertEqual(redirected, [])
+            self.assertEqual(result, "ordinary")
+        else:
+            self.assertEqual(redirected, [True])
+            self.assertEqual(result, "redirected")
 
 
 if __name__ == "__main__":

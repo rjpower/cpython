@@ -351,8 +351,9 @@ Known values:
    64420: delegated yield names its retained receiver explicitly
    64421: general return and certified empty-scratch return forms
    64422: position-independent IRSC semantic recovery and IRSM2 positions
-   64423: IRSC2 explicit physical exception survivor sets */
-#define PYC_MAGIC_NUMBER 64423
+   64423: reserved by earlier activation experiments
+   64424: IRSC2 explicit physical exception survivor sets */
+#define PYC_MAGIC_NUMBER 64424
 /* This is equivalent to converting PYC_MAGIC_NUMBER to 2 bytes
    (little-endian) and then appending b'\r\n'. */
 #define PYC_MAGIC_NUMBER_TOKEN \

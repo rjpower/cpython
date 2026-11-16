@@ -1,11 +1,13 @@
 """Direct Python binding and materialization of virtual empty kwargs."""
 
 import gc
+import dis
 import itertools
 import sys
 import types
 import unittest
 import weakref
+import _opcode
 from test import support
 from test.support import import_helper
 
@@ -13,6 +15,12 @@ _testinternalcapi = import_helper.import_module("_testinternalcapi")
 pending = _testinternalcapi.frame_has_virtual_kwargs
 ROUNDS = _testinternalcapi.SPECIALIZATION_THRESHOLD + 50
 VIRTUAL_KWARGS = 0x10000000
+
+
+def adaptive_ordinary_handlers(code):
+    contracts = _opcode.get_ir_contract()
+    return [contracts[dis._all_opmap[row[0]]].ordinary_handler
+            for row in _testinternalcapi.get_ir(code, True)]
 
 
 def positional_caller(target):
@@ -152,8 +160,8 @@ class FrameCallTests(unittest.TestCase):
 
                 call.__code__ = call.__code__.replace()
                 self.assertEqual(warm(call), (1, 10, 20))
-                self.assertIn("CALL_NO_SELF_PY_GENERAL", [w[0] for w in
-                    _testinternalcapi.get_ir(call.__code__, True)])
+                self.assertIn(dis._all_opmap["CALL_NO_SELF_PY_GENERAL"],
+                              adaptive_ordinary_handlers(call.__code__))
                 constants = tuple(defaults if value == (10, 20) else value
                                   for value in factory_code.co_consts)
                 factory.__code__ = factory_code.replace(co_consts=constants)
@@ -355,8 +363,8 @@ class FrameCallTests(unittest.TestCase):
 
         call = positional_caller(target)
         self.assertTrue(warm(call))
-        self.assertIn("CALL_NO_SELF_PY_GENERAL", [w[0] for w in
-            _testinternalcapi.get_ir(call.__code__, True)])
+        self.assertIn(dis._all_opmap["CALL_NO_SELF_PY_GENERAL"],
+                      adaptive_ordinary_handlers(call.__code__))
 
     def test_first_read_materializes_fresh_identity(self):
         def target(value, *args, **kwargs):

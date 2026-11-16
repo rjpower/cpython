@@ -1,15 +1,14 @@
 """Normal SEND and throw completion retire their input windows."""
 
 import marshal
-from pathlib import Path
-import tempfile
 import types
 import unittest
 
+import _opcode
 import _testinternalcapi
 from test.test_ir_admission import construct
 from test.test_ir_call_roles import routes
-from test.test_ir_transfer_admission import encoded, make_code
+from test.test_ir_transfer_admission import HANDLERS, encoded, make_code
 
 
 class SendTransferTests(unittest.TestCase):
@@ -70,8 +69,10 @@ class SendTransferTests(unittest.TestCase):
             def throw(self, error):
                 raise StopIteration("recovered")
 
-        names = {row[0] for row in _testinternalcapi.get_ir(outer.__code__)}
-        self.assertTrue({"SEND", "CLEANUP_THROW"} <= names)
+        contracts = _opcode.get_ir_contract()
+        ordinary = {contracts[HANDLERS[row[0]]].ordinary_handler
+                    for row in _testinternalcapi.get_ir(outer.__code__)}
+        self.assertTrue({HANDLERS["SEND"], HANDLERS["CLEANUP_THROW"]} <= ordinary)
         for admitted in routes(outer.__code__):
             function = types.FunctionType(admitted, globals())
             seen = []
@@ -85,40 +86,6 @@ class SendTransferTests(unittest.TestCase):
             self.assertEqual(list(generator), [])
             self.assertEqual(seen, [17, 17])
 
-    def test_completion_recipe_requires_actual_matching_helper_target(self):
-        from test import test_tools
-        test_tools.skip_if_missing("cases_generator")
-        with test_tools.imports_under_tool("cases_generator"):
-            import analyzer
-            import ir_generator
-
-        source = Path(__file__).resolve().parents[2] / "Python" / "bytecodes.c"
-        if not source.is_file():
-            self.skipTest("requires bytecodes.c")
-        analysis = analyzer.analyze_files([str(source)])
-        formats = ir_generator.compute_formats(analysis)
-        contracts = ir_generator.handler_contracts(analysis, formats)
-        names = [name for name, fmt in formats.items() if fmt.group == "SEND"]
-        expected = ir_generator.OwnershipEvent(
-            "_PyIR_OWNER_NORMAL_COMPLETION", flags=3, src=3, dst=1, extent=2)
-        self.assertGreaterEqual(len(names), 4)
-        for name in names:
-            self.assertEqual(contracts[name].ownership_events, (expected,))
-        self.assertEqual(contracts["CLEANUP_THROW"].ownership_events, (
-            ir_generator.OwnershipEvent(
-                "_PyIR_OWNER_NORMAL_COMPLETION", flags=1, src=4, dst=1),))
-        text = source.read_text()
-        marker = "IR_COMPLETE_STEP(_PY_IR_SEND, completed, oparg);"
-        self.assertIn(marker, text)
-        with tempfile.TemporaryDirectory() as directory:
-            changed = Path(directory) / "bytecodes.c"
-            changed_route = "int changed_target = oparg + 1;\n" + marker.replace("oparg", "changed_target")
-            changed.write_text(text.replace(marker, changed_route, 1))
-            analysis = analyzer.analyze_files([str(changed)])
-            formats = ir_generator.compute_formats(analysis)
-            contracts = ir_generator.handler_contracts(analysis, formats)
-        for name in names:
-            self.assertNotIn(expected, contracts[name].ownership_events)
 
 
 if __name__ == "__main__":

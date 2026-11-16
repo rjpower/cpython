@@ -417,6 +417,44 @@ class TestIRCases(unittest.TestCase):
                          "BINARY_OP_ADD_ACC_OUT"):
                 body(name, record)
 
+    def test_accumulator_redispatch_cohorts_preserve_ordinary_receipts(self):
+        path = Path(__file__).resolve().parents[2] / "Python" / "bytecodes.c"
+        analysis = analyzer.analyze_files([str(path)])
+        formats = ir_generator.compute_formats(analysis)
+        contracts = ir_generator.handler_contracts(analysis, formats)
+        cohorts = ir_generator.redispatch_cohorts(analysis, formats)
+        containing = {name: members for members in cohorts for name in members}
+        self.assertIn("CALL_PY_EXACT_ARGS", containing["CALL"])
+        self.assertNotIn("CALL_ACC_OUT", containing["CALL"])
+        self.assertIn("CALL_PY_EXACT_ARGS_ACC_OUT", containing["CALL_ACC_OUT"])
+        self.assertEqual(containing["CALL_ACC_OUT_INSTRUMENTED_LINE"],
+                         ["CALL_ACC_OUT_INSTRUMENTED_LINE"])
+        for name in containing["CALL"]:
+            self.assertEqual(tuple(event.kind for event in contracts[name].ownership_events),
+                             ("_PyIR_OWNER_CALL_DRAIN",))
+        for name in containing["SEND"]:
+            events = contracts[name].ownership_events
+            self.assertEqual(len(events), 1)
+            self.assertEqual(events[0].kind, "_PyIR_OWNER_NORMAL_COMPLETION")
+            self.assertEqual((events[0].flags, events[0].dst,
+                              events[0].src, events[0].extent), (3, 1, 3, 2))
+        self.assertEqual(contracts["LOAD_COMMON_CONSTANT"].transfer_kind,
+                         "_PyIR_TRANSFER_FRESH")
+        normal = contracts["BINARY_OP_ADD_INT_ACC_OUT"].normal_storage
+        self.assertIsNotNone(normal)
+        self.assertEqual(normal.actions[-1].kind, "_PyIR_OWNER_STORAGE_ACC_PUBLISH")
+        self.assertTrue(any(event.kind == "_PyIR_OWNER_STORAGE_VACATE" and
+                            event.flags & 2 for event in normal.actions))
+        changed = path.read_text().replace(
+            "value = load_common_constant_owned(tstate, oparg);",
+            "value = load_common_constant_owned(tstate, oparg + 1);", 1)
+        Path(self.temp_input_filename).write_text(changed)
+        mutated = analyzer.analyze_files([self.temp_input_filename])
+        inst = mutated.instructions["LOAD_COMMON_CONSTANT"]
+        fmt = ir_generator.compute_formats(mutated)[inst.name]
+        self.assertEqual(ir_generator.normal_transfer_kind(inst, fmt),
+                         "_PyIR_TRANSFER_UNKNOWN")
+
     def test_accumulator_carrier_rejects_changed_source_effects(self):
         path = Path(__file__).resolve().parents[2] / "Python" / "bytecodes.c"
         original = path.read_text()

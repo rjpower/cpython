@@ -3732,6 +3732,31 @@ class TestIRCases(unittest.TestCase):
         finally:
             producer.body.body = original
 
+    def test_accumulator_result_error_census_uses_actual_sink(self):
+        source = Path(__file__).resolve().parents[2] / "Python" / "bytecodes.c"
+        analysis = analyzer.analyze_files([str(source)])
+        formats = ir_generator.compute_formats(analysis)
+        contracts = ir_generator.handler_contracts(analysis, formats)
+        ordinary, carried = "LOAD_COMMON_CONSTANT", "LOAD_COMMON_CONSTANT_ACC_OUT"
+        self.assertEqual(contracts[ordinary].error_routes,
+                         ("_PyIR_ERROR_COMPLETE", "_PyIR_ERROR_LOCAL_DST"))
+        self.assertEqual(contracts[carried].error_routes, ("_PyIR_ERROR_COMPLETE",))
+        self.assertEqual(contracts["BINARY_OP_ADD_INT_ACC_OUT"].error_routes, ())
+        inst = analysis.instructions[ordinary]
+        producer = inst.parts[-1]
+        original = producer.body.body
+        extra = self.analyze("\ninst(OP, (--)) { opaque(frame); }\n")
+        producer.body.body = original + extra.instructions["OP"].parts[0].body.body
+        try:
+            try:
+                changed = ir_generator.handler_contracts(analysis, formats)
+            except SyntaxError:
+                return
+            for name in (ordinary, carried):
+                self.assertFalse(changed[name].error_routes)
+        finally:
+            producer.body.body = original
+
     def test_normal_vacate_observer_frame_footprint(self):
         source = Path(__file__).resolve().parents[2] / "Python" / "bytecodes.c"
         analysis = analyzer.analyze_files([str(source)])

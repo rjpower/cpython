@@ -7933,7 +7933,7 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
         # exits, outcome protocols and raw frame access need their own recipe.
         emitter.normal_inputs_cleared = (normal_vacate_capability(inst, fmt)
                                          or emitter.disjoint_child_drained)
-        if fmt.store_dst and (placement is None or placement.output is None):
+        if has_local_result_sink(emitter, fmt):
             emitter.release_displaced()
             # The reached displaced-binding cleanup may call Python after
             # output publication. It preserves canonical cells but widens
@@ -8322,6 +8322,11 @@ def redispatch_cohorts(analysis: Analysis, formats: dict[str, IRFormat]
     return list(groups.values())
 
 
+def has_local_result_sink(emitter: IREmitter, fmt: IRFormat) -> bool:
+    placement = emitter.accumulator_placement
+    return fmt.store_dst and (placement is None or placement.output is None)
+
+
 def emitted_abrupt_operands(emitter: IREmitter, fmt: IRFormat, boxes: bool) -> bool:
     return (
         emitter.abrupt_operand_expected is not None and
@@ -8332,7 +8337,8 @@ def emitted_abrupt_operands(emitter: IREmitter, fmt: IRFormat, boxes: bool) -> b
         emitter.error_source is not None and
         emitter.error_source.unwind_sources == emitter.error_unwind_sources and
         emitter.error_source.terminal_sources == emitter.error_terminal_sources and
-        not ((boxes or fmt.store_dst) and emitter.error_source.changes_origin))
+        not ((boxes or has_local_result_sink(emitter, fmt)) and
+             emitter.error_source.changes_origin))
 
 
 def boxing_handlers(analysis: Analysis, formats: dict[str, IRFormat],
@@ -8491,14 +8497,15 @@ def emitted_error_routes(emitter: IREmitter, fmt: IRFormat, boxes: bool) -> tupl
     if emitter.spilled_no_error:
         return (ERROR_ROUTE_FLAGS[0],)
     source = emitter.error_source
+    local_sink = has_local_result_sink(emitter, fmt)
     if (source is None or source.homes == HomeEffect.UNKNOWN
-            or source.changes_origin and (boxes or fmt.store_dst)
+            or source.changes_origin and (boxes or local_sink)
             or emitter.error_uncovered or emitter.abrupt_operand_uncovered
             or source.error_sources != emitter.abrupt_operand_sources
             or source.unwind_sources != emitter.error_unwind_sources
             or source.terminal_sources != emitter.error_terminal_sources
             or emitter.abrupt_operand_bridge_expected != emitter.abrupt_operand_bridges
-            or fmt.store_dst and not emitter.error_local_dst
+            or local_sink and not emitter.error_local_dst
             or not (emitter.error_finalized or source.error_sources
                     or source.unwind_sources or source.terminal_sources)):
         return ()

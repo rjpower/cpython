@@ -7616,6 +7616,12 @@ def emit_accumulator_entry(name: str, inst: Instruction, fmt: IRFormat,
     generate_handler(variant.base, inst, ordinary.handler_format,
                      ordinary, ordinary.out, False)
     emitter.ownership_events = list(ordinary.ownership_events)
+    # The callback-free spill touches only an encoded input home before the
+    # ordinary body. Preserve its abrupt footprint without granting its error
+    # routes or physical snapshots to this separate entry convention.
+    emitter.abrupt_prefix = ordinary.abrupt_prefix
+    emitter.spilled_abrupt_operands = emitted_abrupt_operands(
+        ordinary, ordinary.handler_format, True)
     emitter.error_uncovered = True
     emitter.error_finalized = True
     return True
@@ -7631,6 +7637,7 @@ def emit_handler(name: str, inst: Instruction, fmt: IRFormat,
     emitter.ownership_events = []
     emitter.normal_inputs_cleared = False
     emitter.abrupt_prefix = False
+    emitter.spilled_abrupt_operands = False
     emitter.send_source_parts = send_source_contract(inst, fmt)
     emitter.error_source = analyze_error_effects(inst, HANDLER_LOCALS)
     emitter.owning_output_source = (owning_output_source(inst)
@@ -8307,6 +8314,19 @@ def redispatch_cohorts(analysis: Analysis, formats: dict[str, IRFormat]
     return list(groups.values())
 
 
+def emitted_abrupt_operands(emitter: IREmitter, fmt: IRFormat, boxes: bool) -> bool:
+    return (
+        emitter.abrupt_operand_expected is not None and
+        emitter.abrupt_operand_sources == emitter.abrupt_operand_expected and
+        emitter.abrupt_operand_bridges == emitter.abrupt_operand_bridge_expected and
+        not emitter.abrupt_operand_uncovered and
+        not emitter.error_uncovered and
+        emitter.error_source is not None and
+        emitter.error_source.unwind_sources == emitter.error_unwind_sources and
+        emitter.error_source.terminal_sources == emitter.error_terminal_sources and
+        not ((boxes or fmt.store_dst) and emitter.error_source.changes_origin))
+
+
 def boxing_handlers(analysis: Analysis, formats: dict[str, IRFormat],
                     programs: dict[str, tuple[OwnershipEvent, ...]] | None = None,
                     abrupt: dict[str, bool] | None = None,
@@ -8342,17 +8362,8 @@ def boxing_handlers(analysis: Analysis, formats: dict[str, IRFormat],
         if abrupt is not None:
             abrupt[name] = emitter.abrupt_prefix
         if operand_abrupt is not None:
-            operand_abrupt[name] = (
-                emitter.abrupt_operand_expected is not None and
-                emitter.abrupt_operand_sources == emitter.abrupt_operand_expected and
-                emitter.abrupt_operand_bridges == emitter.abrupt_operand_bridge_expected and
-                not emitter.abrupt_operand_uncovered and
-                not emitter.error_uncovered and
-                emitter.error_source is not None and
-                emitter.error_source.unwind_sources == emitter.error_unwind_sources and
-                emitter.error_source.terminal_sources == emitter.error_terminal_sources and
-                not ((boxes or formats[name].store_dst) and emitter.error_source is not None
-                     and emitter.error_source.changes_origin))
+            operand_abrupt[name] = (emitter.spilled_abrupt_operands or
+                emitted_abrupt_operands(emitter, formats[name], boxes))
         if programs is not None:
             programs[name] = tuple(emitter.ownership_events)
         if error_routes is not None:

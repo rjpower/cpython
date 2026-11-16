@@ -403,6 +403,11 @@ class TestIRCases(unittest.TestCase):
             self.assertIn("_PyIR_OriginalMaterializedHandler", output)
             self.assertNotIn("_TAIL_CALL", output)
             self.assertNotIn("opcode = CALL_ACC_OUT_INSTRUMENTED_LINE_HOME", output)
+            self.assertIn("IR_DISPATCH_MATERIALIZED();", output)
+            self.assertNotIn("DISPATCH();", output)
+            output, _ = body("INSTRUMENTED_LINE", record)
+            self.assertIn("IR_DISPATCH_MATERIALIZED();", output)
+            self.assertNotIn("DISPATCH();", output)
 
     def test_accumulator_carrier_rejects_changed_source_effects(self):
         path = Path(__file__).resolve().parents[2] / "Python" / "bytecodes.c"

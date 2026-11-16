@@ -650,12 +650,12 @@ class CodeTest(unittest.TestCase):
                 d()
         code_a = f.__code__
         code_b = code_a.replace(co_linetable=b"")
-        exceptions, recovery = semantic_parts(code_a.co_exceptiontable)
+        exceptions, recovery, keep_sets = semantic_parts(code_a.co_exceptiontable)
         self.assertTrue(exceptions)
         # A leading zero varint group keeps every admitted exception edge
         # while changing only the semantic bytes used by equality.
         equivalent = bytes((0xc0, exceptions[0] & 0x7f)) + exceptions[1:]
-        alternate = semantic_table(equivalent, recovery)
+        alternate = semantic_table(equivalent, recovery, keep_sets)
         code_c = code_a.replace(co_exceptiontable=alternate)
         code_d = code_b.replace(co_exceptiontable=alternate)
         self.assertEqual(dis.Bytecode(code_c).exception_entries,
@@ -3641,10 +3641,10 @@ class CodeLocationTest(unittest.TestCase):
         version, size, _ = struct.unpack_from('<III', raw, 4)
         source_lines = [real_line + 30, real_line + 10, real_line,
                         real_line + 20, real_line + 10]
-        records = [(target - 1, target, 0, line, line, 0, 1, -1, 0, 0)
+        records = [(target - 1, target, 0, line, line, 0, 1, -1, 0, 0, 0)
                    for line in source_lines]
-        exceptions, _ = semantic_parts(code.co_exceptiontable)
-        code = code.replace(**observation_tables(raw[16:16 + size], records, exceptions))
+        exceptions, _, keep_sets = semantic_parts(code.co_exceptiontable)
+        code = code.replace(**observation_tables(raw[16:16 + size], records, exceptions, keep_sets))
         original = code.co_linetable
         ranges = list(code.co_lines())
         self.assertEqual([(start, line) for start, end, line in ranges if start == end],

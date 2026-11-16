@@ -498,7 +498,7 @@ skip_to_next_entry(unsigned char *p, unsigned char *end) {
 static Py_NO_INLINE _PyExceptionHandler
 get_exception_handler(PyCodeObject *code, int index)
 {
-    _PyExceptionHandler none = {0, 0, 0, 0};
+    _PyExceptionHandler none = {0};
     _PyIRSemanticMap semantic = _PyIRSemantic_Stored(code->co_exceptiontable);
     unsigned char *start = (unsigned char *)semantic.exceptions;
     unsigned char *end = start + semantic.exceptions_size;
@@ -535,11 +535,12 @@ get_exception_handler(PyCodeObject *code, int index)
         }
         scan = parse_varint(scan, &size);
         if (start_offset + size > index) {
-            int handler, slot_and_lasti;
+            int handler, slot_and_lasti, keep_set;
             scan = parse_varint(scan, &handler);
-            parse_varint(scan, &slot_and_lasti);
+            scan = parse_varint(scan, &slot_and_lasti);
+            parse_varint(scan, &keep_set);
             _PyExceptionHandler found = {1, slot_and_lasti >> 1, handler,
-                                         slot_and_lasti & 1};
+                                         slot_and_lasti & 1, keep_set};
             return found;
         }
         scan = skip_to_next_entry(scan, end);

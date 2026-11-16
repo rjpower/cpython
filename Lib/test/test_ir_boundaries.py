@@ -380,9 +380,9 @@ class CompactBoundaryTests(unittest.TestCase):
         entry = next(i for i in words if i.opname == 'RESUME')
         locations, _ = position_parts(code.co_linetable)
         record = (entry.offset - 1, entry.offset, 0,
-                  code.co_firstlineno, code.co_firstlineno, -1, -1, -1, 0, 0)
-        exceptions, _ = semantic_parts(code.co_exceptiontable)
-        maps = observation_tables(locations, [record], exceptions)
+                  code.co_firstlineno, code.co_firstlineno, -1, -1, -1, 0, 0, 0)
+        exceptions, _, keep_sets = semantic_parts(code.co_exceptiontable)
+        maps = observation_tables(locations, [record], exceptions, keep_sets)
         for handler in ('RESUME', 'INSTRUMENTED_RESUME'):
             with self.subTest(handler=handler):
                 encoded = list(struct.unpack(f'<{len(code.co_code) // 8}Q', code.co_code))

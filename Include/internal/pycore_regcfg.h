@@ -197,6 +197,22 @@ _PyRegCfg_Slot(const _PyRegCfg *cfg, int v)
     return cfg->slot[v - cfg->nlocalsplus];
 }
 
+static inline int
+_PyRegCfg_HandlerKeeps(const _PyRegCfg *cfg, int handler, int home)
+{
+    if (handler < 0) {
+        return 0;
+    }
+    const _PyRegBlock *block = &cfg->blocks[handler];
+    int count = block->startdepth - 1 - block->preserve_lasti;
+    for (int k = 0; k < count; k++) {
+        if (_PyRegCfg_Slot(cfg, _PyReg_CANON(cfg, k)) == home) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 /* The slot of each role of an op's word */
 typedef struct {
     int dst;

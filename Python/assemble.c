@@ -58,6 +58,7 @@ struct assembler {
     PyBytesWriter *a_except_table_writer; /* writer containing exception table */
     PyObject *a_except_table;  /* bytes containing exception table */
     int a_except_table_off;    /* offset into exception table */
+    PyObject *a_keep_sets;     /* interned sorted physical survivor homes */
     /* Location Info */
     int a_lineno;          /* lineno of last emitted instruction */
     PyBytesWriter *a_linetable_writer; /* writer containing location info */
@@ -77,6 +78,11 @@ assemble_init(struct assembler *a, int firstlineno)
     if (a->a_except_table_writer == NULL) {
         goto error;
     }
+    a->a_keep_sets = PyList_New(1);
+    if (a->a_keep_sets == NULL) {
+        goto error;
+    }
+    PyList_SET_ITEM(a->a_keep_sets, 0, Py_GetConstant(Py_CONSTANT_EMPTY_BYTES));
     return SUCCESS;
 error:
     PyBytesWriter_Discard(a->a_linetable_writer);
@@ -96,6 +102,103 @@ assemble_free(struct assembler *a)
     Py_XDECREF(a->a_constslots);
     Py_XDECREF(a->a_linetable);
     Py_XDECREF(a->a_except_table);
+    Py_XDECREF(a->a_keep_sets);
+}
+
+static int
+keep_home_compare(const void *left, const void *right)
+{
+    return (int)*(const uint16_t *)left - (int)*(const uint16_t *)right;
+}
+
+/* Stack position supplies a logical join identity, never a cleanup boundary. */
+static int
+assemble_keep_set(struct assembler *a, _PyRegCfg *cfg, int h)
+{
+    _PyRegBlock *handler = &cfg->blocks[h];
+    int count = handler->startdepth - 1 - handler->preserve_lasti;
+    if (count == 0) {
+        return 0;
+    }
+    uint16_t *homes = PyMem_New(uint16_t, count);
+    if (homes == NULL) {
+        PyErr_NoMemory();
+        return ERROR;
+    }
+    for (int k = 0; k < count; k++) {
+        homes[k] = (uint16_t)_PyRegCfg_Slot(cfg, _PyReg_CANON(cfg, k));
+    }
+    qsort(homes, count, sizeof(*homes), keep_home_compare);
+    PyObject *encoded = PyBytes_FromStringAndSize(NULL, count * 2);
+    if (encoded == NULL) {
+        PyMem_Free(homes);
+        return ERROR;
+    }
+    unsigned char *p = (unsigned char *)PyBytes_AS_STRING(encoded);
+    for (int k = 0; k < count; k++) {
+        p[2 * k] = (unsigned char)homes[k];
+        p[2 * k + 1] = (unsigned char)(homes[k] >> 8);
+    }
+    PyMem_Free(homes);
+    Py_ssize_t n = PyList_GET_SIZE(a->a_keep_sets);
+    for (Py_ssize_t i = 1; i < n; i++) {
+        int equal = PyObject_RichCompareBool(encoded,
+                              PyList_GET_ITEM(a->a_keep_sets, i), Py_EQ);
+        if (equal) {
+            Py_DECREF(encoded);
+            return equal < 0 ? ERROR : (int)i;
+        }
+    }
+    if (n >= INT_MAX || PyList_Append(a->a_keep_sets, encoded) < 0) {
+        Py_DECREF(encoded);
+        if (n >= INT_MAX) {
+            PyErr_NoMemory();
+        }
+        return ERROR;
+    }
+    Py_DECREF(encoded);
+    return (int)n;
+}
+
+static PyObject *
+assemble_semantic_map(struct assembler *a, PyObject *records, uint32_t count)
+{
+    Py_ssize_t nsets = PyList_GET_SIZE(a->a_keep_sets), size = 0;
+    for (Py_ssize_t i = 0; i < nsets; i++) {
+        Py_ssize_t add = PyBytes_GET_SIZE(PyList_GET_ITEM(a->a_keep_sets, i));
+        if (add > UINT32_MAX - (uint64_t)size) {
+            return PyErr_NoMemory();
+        }
+        size += add;
+    }
+    if ((uint64_t)nsets > UINT32_MAX / _PyIR_KEEP_RECORD) {
+        return PyErr_NoMemory();
+    }
+    PyObject *sets = PyBytes_FromStringAndSize(NULL, nsets * _PyIR_KEEP_RECORD);
+    PyObject *homes = sets == NULL ? NULL : PyBytes_FromStringAndSize(NULL, size);
+    if (homes == NULL) {
+        Py_XDECREF(sets);
+        return NULL;
+    }
+    unsigned char *descriptors = (unsigned char *)PyBytes_AS_STRING(sets);
+    unsigned char *values = (unsigned char *)PyBytes_AS_STRING(homes);
+    uint32_t offset = 0;
+    for (Py_ssize_t i = 0; i < nsets; i++) {
+        PyObject *item = PyList_GET_ITEM(a->a_keep_sets, i);
+        uint32_t length = (uint32_t)PyBytes_GET_SIZE(item);
+        _PyIRSemantic_Write32(descriptors + i * _PyIR_KEEP_RECORD, offset / 2);
+        _PyIRSemantic_Write32(descriptors + i * _PyIR_KEEP_RECORD + 4, length / 2);
+        memcpy(values + offset, PyBytes_AS_STRING(item), length);
+        offset += length;
+    }
+    PyObject *result = _PyIRSemantic_Pack(
+        (const unsigned char *)PyBytes_AS_STRING(a->a_except_table),
+        (uint32_t)PyBytes_GET_SIZE(a->a_except_table),
+        (const unsigned char *)PyBytes_AS_STRING(records), count,
+        descriptors, (uint32_t)nsets, values, (uint32_t)size / 2);
+    Py_DECREF(sets);
+    Py_DECREF(homes);
+    return result;
 }
 
 static inline void
@@ -131,7 +234,7 @@ assemble_emit_exception_table_item(struct assembler *a, int value, int msb)
 }
 
 /* See InternalDocs/exception_handling.md for details of layout */
-#define MAX_SIZE_OF_ENTRY 20
+#define MAX_SIZE_OF_ENTRY 25
 
 static int
 assemble_emit_exception_table_entry(struct assembler *a, int start, int end,
@@ -148,13 +251,17 @@ assemble_emit_exception_table_entry(struct assembler *a, int start, int end,
     /* The handler starts with the exception on top of the stack, at depth
      * startdepth - 1, and lasti, if it keeps it, below: the entry names
      * the slot of the exception, whose temporary is canonical. */
-    int exc_slot = cfg->nlocalsplus + handler->startdepth - 1;
+    int exc_slot = _PyRegCfg_Slot(cfg,
+                        _PyReg_CANON(cfg, handler->startdepth - 1));
     assert(exc_slot - handler->preserve_lasti >= cfg->nlocalsplus);
     int slot_lasti = (exc_slot<<1) | handler->preserve_lasti;
+    int keep_set = assemble_keep_set(a, cfg, h);
+    RETURN_IF_ERROR(keep_set);
     assemble_emit_exception_table_item(a, start, (1<<7));
     assemble_emit_exception_table_item(a, size, 0);
     assemble_emit_exception_table_item(a, target, 0);
     assemble_emit_exception_table_item(a, slot_lasti, 0);
+    assemble_emit_exception_table_item(a, keep_set, 0);
     return SUCCESS;
 }
 
@@ -353,7 +460,7 @@ assemble_location_info(struct assembler *a, _PyRegCfg *cfg, int firstlineno)
 /* Source-only operations occupy no word. Find the actual continuation first,
  * then record only this edge's eliminated source lines and exception state. */
 static int
-assemble_source_edge(PyBytesWriter *writer, PyBytesWriter *positions,
+assemble_source_edge(struct assembler *a, PyBytesWriter *writer, PyBytesWriter *positions,
                      _PyRegCfg *cfg, int from,
                      int edge, int block, int first)
 {
@@ -389,8 +496,11 @@ assemble_source_edge(PyBytesWriter *writer, PyBytesWriter *positions,
         if (op->except >= 0) {
             _PyRegBlock *handler = &cfg->blocks[op->except];
             event.handler = handler->word;
-            event.exc_slot = cfg->nlocalsplus + handler->startdepth - 1;
+            event.exc_slot = _PyRegCfg_Slot(cfg,
+                            _PyReg_CANON(cfg, handler->startdepth - 1));
             event.lasti = handler->preserve_lasti;
+            event.keep_set = assemble_keep_set(a, cfg, op->except);
+            RETURN_IF_ERROR(event.keep_set);
         }
         unsigned char encoded[_PyIR_RECOVERY_RECORD];
         _PyIRSemantic_EncodeEvent(encoded, &event);
@@ -447,7 +557,7 @@ assemble_source_map(struct assembler *a, _PyRegCfg *cfg)
             const _PyIRFormat *fmt = _PyRegCfg_FormatOf(control->opcode, control->oparg);
             if (control->target >= 0 && !(fmt->flags & _PyIR_NAMES_TARGET)) {
                 int target = control->target;
-                if (assemble_source_edge(writer, positions, cfg, op->word,
+                if (assemble_source_edge(a, writer, positions, cfg, op->word,
                                          _PyIR_EDGE_TAKEN, target,
                                          cfg->blocks[target].start) < 0)
                 {
@@ -455,7 +565,7 @@ assemble_source_map(struct assembler *a, _PyRegCfg *cfg)
                 }
             }
             if (!IS_NO_FALLTHROUGH_OPCODE(control->opcode) &&
-                assemble_source_edge(writer, positions, cfg, op->word,
+                assemble_source_edge(a, writer, positions, cfg, op->word,
                                      _PyIR_EDGE_FALLTHROUGH, b, control_index + 1) < 0)
             {
                 goto error;
@@ -483,10 +593,7 @@ assemble_source_map(struct assembler *a, _PyRegCfg *cfg)
         return ERROR;
     }
     uint32_t count = (uint32_t)(size / _PyIR_RECOVERY_RECORD);
-    PyObject *semantic = _PyIRSemantic_Pack(
-        (const unsigned char *)PyBytes_AS_STRING(a->a_except_table),
-        (uint32_t)PyBytes_GET_SIZE(a->a_except_table),
-        (const unsigned char *)PyBytes_AS_STRING(records), count);
+    PyObject *semantic = assemble_semantic_map(a, records, count);
     PyObject *map = semantic == NULL ? NULL : _PyIRPositions_Pack(
         (const unsigned char *)PyBytes_AS_STRING(a->a_linetable),
         (uint32_t)PyBytes_GET_SIZE(a->a_linetable),
@@ -1298,11 +1405,6 @@ lower_completions(_PyRegCfg *cfg)
         if (slots.base < cfg->nlocalsplus || slots.base > limit - count) {
             return completion_error(cfg, op, "physical completion window is outside frame");
         }
-        int handler_base = cfg->nlocalsplus;
-        if (op->except >= 0) {
-            _PyRegBlock *handler = &cfg->blocks[op->except];
-            handler_base += handler->startdepth - 1 - handler->preserve_lasti;
-        }
         /* Final code construction proves the actual handler cannot read a
          * retired home before redefining it. A preserved exception prefix may
          * contain dead implicit unwind anchors, as in generator wrappers. */
@@ -1314,7 +1416,7 @@ lower_completions(_PyRegCfg *cfg)
         }
         if (dst != IR_NO_DST &&
             (dst < 0 || dst >= limit ||
-             (dst >= cfg->nlocalsplus && dst < handler_base &&
+             (dst >= cfg->nlocalsplus && _PyRegCfg_HandlerKeeps(cfg, op->except, dst) &&
               (dst < slots.base || dst >= slots.base + count)) ||
              (op->opcode == FOR_ITER && dst >= slots.base && dst < slots.base + 2)))
         {

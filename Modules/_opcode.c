@@ -521,7 +521,7 @@ _opcode.get_exception_entries
     code: object(type="PyCodeObject *", subclass_of="&PyCode_Type")
     /
 
-Return admitted (start, end, target, slot, lasti) exception entries.
+Return admitted (start, end, target, slot, lasti, keep_set) exception entries.
 [clinic start generated code]*/
 
 static PyValue
@@ -540,9 +540,10 @@ _opcode_get_exception_entries_impl(PyObject *module, PyCodeObject *code)
         int valid = _PyIR_ExceptionNext(&p, end, &entry);
         assert(valid == 0);
         (void)valid;
-        PyObject *row = Py_BuildValue("(iiiiO)", entry.start, entry.end,
+        PyObject *row = Py_BuildValue("(iiiiOi)", entry.start, entry.end,
                                       entry.target, entry.slot,
-                                      entry.lasti ? Py_True : Py_False);
+                                      entry.lasti ? Py_True : Py_False,
+                                      entry.keep_set);
         if (row == NULL || PyList_AppendValue(result, PyValue_FromObjectBorrow(row)) < 0) {
             Py_XDECREF(row);
             Py_DECREF(result);
@@ -562,7 +563,7 @@ _opcode.get_recovery_entries
 
 Return semantic recovery rows.
 
-Each row contains (from, to, edge, handler, exception slot, lasti).
+Each row contains (from, to, edge, handler, exception slot, lasti, keep_set).
 [clinic start generated code]*/
 
 static PyValue
@@ -577,8 +578,9 @@ _opcode_get_recovery_entries_impl(PyObject *module, PyCodeObject *code)
     for (uint32_t i = 0; i < semantic.nrecords; i++) {
         _PyIRRecoveryEvent event;
         _PyIRSemantic_Event(&semantic, i, &event);
-        PyObject *row = Py_BuildValue("(iiiiii)", event.from, event.to, event.edge,
-                                      event.handler, event.exc_slot, event.lasti);
+        PyObject *row = Py_BuildValue("(iiiiiii)", event.from, event.to, event.edge,
+                                      event.handler, event.exc_slot, event.lasti,
+                                      event.keep_set);
         if (row == NULL) {
             Py_DECREF(result);
             return PyValue_NULL;

@@ -5010,7 +5010,7 @@ check_ir_frame_phase(PyObject *self, PyObject *args, PyObject *kwargs)
                 homes[home] = PyValue_FromInlineInt(17);
                 dirty_selected |= home == dirty_home;
                 missing_required |= home == missing_home &&
-                    !(range->flags & _PyIR_PHASE_RANGE_NULLABLE);
+                    !_PyIR_HomeRangeNullable(&view, range);
             }
         }
     }

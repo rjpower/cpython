@@ -343,7 +343,7 @@ _Instruction.srcs.__doc__ = "Frame slots that the instruction reads, or for a wi
 _Instruction.fb.__doc__ = "Index of the instruction's feedback entry (if any), otherwise None"
 
 _ExceptionTableEntryBase = collections.namedtuple("_ExceptionTableEntryBase",
-    "start end target slot lasti")
+    "start end target slot lasti keep_set")
 
 class _ExceptionTableEntry(_ExceptionTableEntryBase):
     pass
@@ -983,7 +983,7 @@ def _disassemble_recursive(co, *, file=None, depth=None, show_caches=False, adap
 def _make_labels_map(original_code, exception_entries=(), fbinit=None):
     jump_targets = set(_findlabels(original_code, fbinit))
     labels = set(jump_targets)
-    for start, end, target, _, _ in exception_entries:
+    for start, end, target, _, _, _ in exception_entries:
         labels.add(start)
         labels.add(end)
         labels.add(target)

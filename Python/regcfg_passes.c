@@ -1472,3 +1472,316 @@ _PyRegCfg_VerifyCallRoles(_PyRegCfg *cfg)
 {
     return call_roles(cfg, 1);
 }
+
+#ifndef Py_GIL_DISABLED
+static int
+next_emitted_op(const _PyRegCfg *cfg, int first)
+{
+    for (int i = first; i < cfg->nops; i++) {
+        if (cfg->ops[i].nwords) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static int
+accumulator_successor(const _PyRegCfg *cfg, int at, int taken)
+{
+    const _PyRegOp *op = &cfg->ops[at];
+    return taken ? (op->target < 0 ? -1 :
+        next_emitted_op(cfg, cfg->blocks[op->target].start)) :
+        next_emitted_op(cfg, at + 1);
+}
+
+/* Select an edge definition, not a globally unique virtual-register number.
+ * Canonical IDs can be reused by SEND/YIELD on different normal edges. */
+static int
+accumulator_output(const _PyRegCfg *cfg, const _PyRegOp *op, int edge)
+{
+    if (edge == _PyIR_ACC_SEND_YIELDED) {
+        return op->nout == 3 ? _PyReg_OUT(cfg, op)[2] : -1;
+    }
+    if (edge == _PyIR_ACC_SEND_COMPLETED) {
+        if (!op->completion) {
+            return -1;
+        }
+        const _PyRegOp *end = &cfg->ops[op->completion - 1];
+        return end->nout == 1 ? _PyReg_OUT(cfg, end)[0] : -1;
+    }
+    const _PyIRFormat *fmt = _PyIR_FormatOf(op->handler);
+    int index = fmt->flags & _PyIR_WINDOW ? fmt->dst : op->npop + fmt->dst;
+    return index >= 0 && index < op->nout ? _PyReg_OUT(cfg, op)[index] : -1;
+}
+
+static int
+accumulator_input(const _PyRegCfg *cfg, const _PyRegOp *op, int value)
+{
+    int uses = 0, used_at = -1;
+    const int *in = _PyReg_IN(cfg, op);
+    for (int k = 0; k < op->nread + op->nimplicit; k++) {
+        if (in[k] == value) {
+            uses++;
+            used_at = k;
+        }
+    }
+    if (uses != 1 || used_at < op->nread - op->npop || used_at >= op->nread) {
+        return -1;
+    }
+    const _PyIRFormat *fmt = _PyIR_FormatOf(op->handler);
+    int role = used_at - (fmt->flags & _PyIR_WINDOW ? 0 : op->nread - fmt->ninputs);
+    return role >= 0 && role < 4 ? role : -1;
+}
+
+typedef struct {
+    int producer, target, value, first_carrier;
+    uint8_t edge, input, live;
+} accumulator_candidate;
+
+#define ACC_INPUT_CONFLICT (_PyIR_ACC_INPUT_CARRY - 1)
+
+static void
+accumulator_set_input(uint8_t *inputs, int at, uint8_t role)
+{
+    if (inputs[at] == _PyIR_ACC_INPUT_NONE) {
+        inputs[at] = role;
+    }
+    else if (inputs[at] != role) {
+        inputs[at] = ACC_INPUT_CONFLICT;
+    }
+}
+#endif
+
+int
+_PyRegPass_Accumulator(_PyRegCfg *cfg)
+{
+#ifdef Py_GIL_DISABLED
+    (void)cfg;
+    return SUCCESS;
+#else
+    if (cfg->nops > INT_MAX / 4) {
+        PyErr_NoMemory();
+        return ERROR;
+    }
+    size_t n = (size_t)Py_MAX(cfg->nops, 1);
+    unsigned int *preds = PyMem_Calloc(n, sizeof(*preds));
+    unsigned int *offers = PyMem_Calloc(n, sizeof(*offers));
+    unsigned char *blocked = PyMem_Calloc(n, 1);
+    uint8_t *inputs = PyMem_Malloc(n);
+    uint8_t *outputs = PyMem_Calloc(n, 1);
+    uint8_t *input_cap = PyMem_Calloc(IR_NUM_HANDLERS, 1);
+    uint8_t *output_cap = PyMem_Calloc(IR_NUM_HANDLERS, 1);
+    int *path = PyMem_Malloc(n * sizeof(*path));
+    int *chain_next = PyMem_Malloc(n * sizeof(*chain_next));
+    int *chain_owner = PyMem_Malloc(n * sizeof(*chain_owner));
+    accumulator_candidate *candidates = PyMem_Calloc(n, 4 * sizeof(*candidates));
+    int result = ERROR;
+    if (preds == NULL || offers == NULL || blocked == NULL || inputs == NULL ||
+        outputs == NULL || input_cap == NULL || output_cap == NULL || path == NULL ||
+        chain_next == NULL || chain_owner == NULL || candidates == NULL)
+    {
+        PyErr_NoMemory();
+        goto done;
+    }
+    for (int h = 0; h < IR_NUM_HANDLERS; h++) {
+        const _PyIRAccumulatorMode *mode = _PyIR_AccumulatorMode((uint16_t)h);
+        if (mode == NULL) {
+            continue;
+        }
+        output_cap[mode->ordinary] |= mode->output_edges;
+        if (mode->input_role < 4) {
+            input_cap[mode->ordinary] |= (uint8_t)(1u << mode->input_role);
+        }
+    }
+    for (int i = 0; i < cfg->nops; i++) {
+        chain_next[i] = chain_owner[i] = -1;
+    }
+    int first = next_emitted_op(cfg, 0);
+    if (first >= 0) {
+        blocked[first] = 1;  /* Interpreter entry supplies homed state. */
+    }
+    for (int i = 0; i < cfg->nops; i++) {
+        const _PyRegOp *op = &cfg->ops[i];
+        /* Source-only eliminated operations also carry recovery ingress. */
+        if (op->except >= 0) {
+            int target = next_emitted_op(cfg, cfg->blocks[op->except].start);
+            if (target >= 0) {
+                blocked[target] = 1;
+            }
+        }
+        if (!op->nwords) {
+            continue;
+        }
+        const _PyIRFormat *fmt = _PyIR_FormatOf(op->handler);
+        if (op->target >= 0 && !(fmt->flags & _PyIR_NAMES_TARGET)) {
+            int target = accumulator_successor(cfg, i, 1);
+            if (target >= 0) {
+                preds[target]++;
+            }
+        }
+        if (!(fmt->flags & _PyIR_JUMP_ALWAYS) && !IS_NO_FALLTHROUGH_OPCODE(op->opcode)) {
+            int target = accumulator_successor(cfg, i, 0);
+            if (target >= 0) {
+                preds[target]++;
+            }
+        }
+    }
+    int count = 0;
+    for (int i = 0; i < cfg->nops; i++) {
+        const _PyRegOp *producer = &cfg->ops[i];
+        if (producer->nwords != 1 || producer->flags & _PyReg_FUSED) {
+            continue;
+        }
+        const _PyIRAccumulatorMode *producer_mode =
+            _PyIR_AccumulatorMode((uint16_t)producer->handler);
+        if (producer_mode == NULL) {
+            continue;
+        }
+        uint16_t producer_ordinary = producer_mode->ordinary;
+        for (uint8_t edge = _PyIR_ACC_RESULT; edge <= _PyIR_ACC_YIELD_RESUME_INPUT;
+             edge <<= 1)
+        {
+            if (!(output_cap[producer_ordinary] & edge)) {
+                continue;
+            }
+            int value = accumulator_output(cfg, producer, edge);
+            if (value < cfg->nlocalsplus) {
+                continue;
+            }
+            _PyRegSlots slots;
+            _PyRegCfg_OpSlots(cfg, producer, &slots);
+            int home = slots.dst;
+            if (edge == _PyIR_ACC_SEND_YIELDED) {
+                home = slots.base + 2;
+            }
+            else if (edge == _PyIR_ACC_SEND_COMPLETED) {
+                _PyRegCfg_OpSlots(cfg, &cfg->ops[producer->completion - 1], &slots);
+                home = slots.dst;
+            }
+            if (home < cfg->nlocalsplus || home == IR_NO_DST ||
+                home != _PyRegCfg_Slot(cfg, value))
+            {
+                continue;
+            }
+            int target = accumulator_successor(cfg, i, edge == _PyIR_ACC_SEND_COMPLETED);
+            int length = 0, role = -1;
+            while (target >= 0 && length < cfg->nops && !blocked[target]) {
+                const _PyRegOp *consumer = &cfg->ops[target];
+                if (consumer->nwords != 1 || consumer->flags & _PyReg_FUSED) {
+                    break;
+                }
+                const _PyIRAccumulatorMode *consumer_mode =
+                    _PyIR_AccumulatorMode((uint16_t)consumer->handler);
+                if (consumer_mode == NULL) {
+                    break;
+                }
+                uint16_t ordinary = consumer_mode->ordinary;
+                role = accumulator_input(cfg, consumer, value);
+                if (role >= 0 && (input_cap[ordinary] & (1u << role))) {
+                    break;
+                }
+                role = -1;
+                if (preds[target] != 1 || chain_owner[target] >= 0 ||
+                    _PyIR_AccumulatorHandler(ordinary, _PyIR_ACC_INPUT_CARRY,
+                                            _PyIR_ACC_PRESERVE) == _PyIR_ACC_HANDLER_INVALID)
+                {
+                    break;
+                }
+                path[length++] = target;
+                const _PyIRFormat *fmt = _PyIR_FormatOf(consumer->handler);
+                target = accumulator_successor(cfg, target,
+                    !!(fmt->flags & _PyIR_JUMP_ALWAYS));
+            }
+            if (target < 0 || role < 0 || length == cfg->nops) {
+                continue;
+            }
+            accumulator_candidate *candidate = &candidates[count];
+            *candidate = (accumulator_candidate){
+                .producer = i, .target = target, .value = value,
+                .first_carrier = length ? path[0] : -1,
+                .edge = edge, .input = (uint8_t)role, .live = 1};
+            for (int k = 0; k < length; k++) {
+                chain_owner[path[k]] = count;
+                chain_next[path[k]] = k + 1 < length ? path[k + 1] : -1;
+            }
+            count++;
+        }
+    }
+    /* Remove only candidates: each iteration either reaches closure or kills
+     * an edge. Nothing changes the CFG until every ingress and combined native
+     * mode is proven, including a SEND/yield cycle and ordinary phi values. */
+    int changed;
+    do {
+        changed = 0;
+        memset(inputs, _PyIR_ACC_INPUT_NONE, n);
+        memset(outputs, 0, n);
+        memset(offers, 0, n * sizeof(*offers));
+        for (int i = 0; i < count; i++) {
+            const accumulator_candidate *candidate = &candidates[i];
+            if (!candidate->live) {
+                continue;
+            }
+            outputs[candidate->producer] |= candidate->edge;
+            accumulator_set_input(inputs, candidate->target, candidate->input);
+            offers[candidate->target]++;
+            for (int k = candidate->first_carrier; k >= 0; k = chain_next[k]) {
+                accumulator_set_input(inputs, k, _PyIR_ACC_INPUT_CARRY);
+                outputs[k] = _PyIR_ACC_PRESERVE;
+                offers[k]++;
+            }
+        }
+        for (int i = 0; i < count; i++) {
+            accumulator_candidate *candidate = &candidates[i];
+            if (!candidate->live) {
+                continue;
+            }
+            int target = candidate->target;
+            int valid = !blocked[target] && offers[target] == preds[target] &&
+                inputs[target] != ACC_INPUT_CONFLICT;
+            int endpoints[2] = {candidate->producer, target};
+            for (int j = 0; j < 2 && valid; j++) {
+                int at = endpoints[j];
+                uint16_t ordinary = _PyIR_AccumulatorMode((uint16_t)cfg->ops[at].handler)->ordinary;
+                valid = _PyIR_AccumulatorHandler(ordinary, inputs[at], outputs[at]) !=
+                    _PyIR_ACC_HANDLER_INVALID;
+            }
+            for (int k = candidate->first_carrier; k >= 0 && valid; k = chain_next[k]) {
+                valid = offers[k] == preds[k] && inputs[k] == _PyIR_ACC_INPUT_CARRY &&
+                    outputs[k] == _PyIR_ACC_PRESERVE;
+            }
+            if (!valid) {
+                candidate->live = 0;
+                changed = 1;
+            }
+        }
+    } while (changed);
+    for (int i = 0; i < cfg->nops; i++) {
+        if (inputs[i] == _PyIR_ACC_INPUT_NONE && outputs[i] == 0) {
+            continue;
+        }
+        _PyRegOp *op = &cfg->ops[i];
+        uint16_t ordinary = _PyIR_AccumulatorMode((uint16_t)op->handler)->ordinary;
+        uint16_t selected = _PyIR_AccumulatorHandler(ordinary, inputs[i], outputs[i]);
+        assert(selected != _PyIR_ACC_HANDLER_INVALID);
+        op->handler = selected;
+        if (inputs[i] == _PyIR_ACC_INPUT_CARRY) {
+            assert(chain_owner[i] >= 0 && candidates[chain_owner[i]].live);
+            op->accumulator = candidates[chain_owner[i]].value;
+        }
+    }
+    result = SUCCESS;
+done:
+    PyMem_Free(preds);
+    PyMem_Free(offers);
+    PyMem_Free(blocked);
+    PyMem_Free(inputs);
+    PyMem_Free(outputs);
+    PyMem_Free(input_cap);
+    PyMem_Free(output_cap);
+    PyMem_Free(path);
+    PyMem_Free(chain_next);
+    PyMem_Free(chain_owner);
+    PyMem_Free(candidates);
+    return result;
+#endif
+}

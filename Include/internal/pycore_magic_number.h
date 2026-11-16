@@ -350,8 +350,11 @@ Known values:
    64419: canonical CALL families certify virtual self and kwargs holes
    64420: delegated yield names its retained receiver explicitly
    64421: general return and certified empty-scratch return forms
-   64422: position-independent IRSC semantic recovery and IRSM2 positions */
-#define PYC_MAGIC_NUMBER 64422
+   64422: position-independent IRSC semantic recovery and IRSM2 positions
+   64423: reserved by retained prior experimental formats
+   64424: physical survivor serialization (unselected)
+   64425: typed continuations and statically carried owner placements */
+#define PYC_MAGIC_NUMBER 64425
 /* This is equivalent to converting PYC_MAGIC_NUMBER to 2 bytes
    (little-endian) and then appending b'\r\n'. */
 #define PYC_MAGIC_NUMBER_TOKEN \

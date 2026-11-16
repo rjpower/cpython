@@ -1215,7 +1215,7 @@ _PyRegCfg_Compact(_PyRegCfg *cfg)
                 int n = Py_MAX(op->nread, op->nout);
                 high = Py_MAX(high, slots.base + Py_MAX(n, 1) - 1);
             }
-            else if (role >= _PyIR_ROLE_IN0) {
+            else if (_PyIR_RoleIsInput(role)) {
                 high = Py_MAX(high, slots.in[role - _PyIR_ROLE_IN0]);
             }
         }

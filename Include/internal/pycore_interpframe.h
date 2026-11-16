@@ -278,14 +278,9 @@ _PyFrame_SetReturnValue(_PyInterpreterFrame *f, PyValue v)
  * or before publishing a frame object to observers. */
 int _PyFrame_MaterializeKwargs(_PyInterpreterFrame *frame);
 
-/* Release the temporaries of f from slot first on and leave them NULL.
- * The slot rules of register-ir.md §1.5.4 (regcfg.c:_PyRegCfg_Compact)
- * make slot order the stack order: a temporary takes the lowest slot above
- * every slot held at its definition, a canonical temporary takes the slot
- * of its stack position, window outputs stay in their window, and a folded
- * load's reserved slot holds NULL. So clearing from the highest slot down
- * releases the latest value first, as upstream pops its stack: the inputs
- * a raising handler left go before the temporaries beneath them. */
+/* Release initialized nullable temporaries from first, detaching each owner
+ * before a callback. Physical order is an allocation choice; exception unwind
+ * selects its survivors separately. This helper clears a whole reached suffix. */
 static inline void
 _PyFrame_ClearTemporaries(_PyInterpreterFrame *f, int first)
 {

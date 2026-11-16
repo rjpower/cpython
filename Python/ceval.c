@@ -2217,25 +2217,27 @@ error_scope_disarm(PyThreadState *tstate, _PyTransitionRoots *scope)
 
 static void
 error_scope_clear(_PyInterpreterFrame *frame, _PyTransitionRoots *scope,
-                  int first)
+                  const _PyIRSemanticMap *semantic, int keep_set)
 {
     const _PyIRHomeView *view = scope->homes;
-    assert(first >= view->nbindings && first <= _PyFrame_NumSlots(frame));
-    /* The descriptor stays pinned. The shared iterator and live cursor
-     * expose the same progressive selection to callbacks/readers. */
+    /* The pinned reached selection stays readable and nullable throughout.
+     * The cursor controls drops; it does not hide higher kept owners. */
     uint32_t cursor = UINT32_MAX;
     int begin, end;
     while (_PyFrame_PreviousHomeRange(view, &cursor, &begin, &end)) {
-        begin = Py_MAX(first, begin);
+        begin = Py_MAX(view->nbindings, begin);
         end = Py_MIN(scope->remaining, end);
         while (end > begin) {
             int home = --end;
+            if (_PyIRSemantic_Keeps(semantic, keep_set, home)) {
+                continue;
+            }
             scope->remaining = home;
             PyValue owner = _PyFrame_TakeHome(frame, &frame->base[home]);
             PyValue_XCLOSE(owner);
         }
     }
-    scope->remaining = first;
+    scope->remaining = view->nbindings;
 }
 
 /* Entered before the generic label bridge finisher. All descriptors are local
@@ -2269,6 +2271,7 @@ _PyEval_ProcessError(PyThreadState *tstate, _PyInterpreterFrame *frame,
             _PyFrame_GetNullControlHomeView(frame, _PyFrame_NumSlots(frame), &view);
             authority = _PyIR_HOME_NULL_CONTROL_READABLE;
         }
+        view.flags |= _PyIR_HOME_VIEW_NULLABLE;
         _PyTransitionRoots scope = {
             .frame = frame,
             .remaining = _PyFrame_NumSlots(frame),
@@ -2334,8 +2337,9 @@ _PyEval_ProcessError(PyThreadState *tstate, _PyInterpreterFrame *frame,
             }
         }
         if (found.handled) {
+            _PyIRSemanticMap semantic = _PyIRSemantic_Stored(code->co_exceptiontable);
             int first = found.exc_slot - found.lasti;
-            error_scope_clear(frame, &scope, first);
+            error_scope_clear(frame, &scope, &semantic, found.keep_set);
             if (found.lasti) {
                 _PyFrame_WriteHome(frame, &frame->base[first],
                     PyValue_TagIndex(_PyInterpreterFrame_LASTI(frame)));
@@ -2347,7 +2351,7 @@ _PyEval_ProcessError(PyThreadState *tstate, _PyInterpreterFrame *frame,
             /* The new exception/lasti roles are not in the post-error row.
              * Handler-entry transformation remains initialized control until
              * its own selected transport is certified. */
-            scope.remaining = found.exc_slot + 1;
+            scope.remaining = _PyFrame_NumSlots(frame);
             _PyFrame_GetNullControlHomeView(frame, scope.remaining, &view);
             scope.home_authority = _PyIR_HOME_NULL_CONTROL_READABLE;
             frame->phase_state = _PyIR_PHASE_ERROR_SCOPE;
@@ -2372,7 +2376,7 @@ _PyEval_ProcessError(PyThreadState *tstate, _PyInterpreterFrame *frame,
         assert(_PyErr_Occurred(tstate));
         /* Even a direct evaluator exit owns its remaining scratch. Pass only
          * bindings to M2, rather than asking GEN retirement to scan old N. */
-        error_scope_clear(frame, &scope, code->co_nlocalsplus);
+        error_scope_clear(frame, &scope, NULL, 0);
         if (!exiting) {
             monitor_unwind(tstate, frame, origin);
         }

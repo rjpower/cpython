@@ -26,10 +26,12 @@ def exception_item(value):
     return bytes(reversed(parts))
 
 
-def exception_entry(*values):
-    data = bytearray(b''.join(exception_item(value) for value in values))
+def exception_entry(*values, keep=()):
+    keep = tuple(keep)
+    fields = (*values, int(bool(keep)))
+    data = bytearray(b''.join(exception_item(value) for value in fields))
     data[0] |= 128
-    return semantic_table(bytes(data))
+    return semantic_table(bytes(data), keep_sets=((), tuple(keep)) if keep else ((),))
 
 
 class SemanticCompletionTests(unittest.TestCase):
@@ -228,7 +230,8 @@ class SemanticCompletionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'invalid register window'):
             code.replace(co_code=struct.pack(f'<{len(words)}Q', *words),
                          co_linetable=b'', co_exceptiontable=code.co_exceptiontable)
-        table = exception_entry(site, 1, len(words) - 1, (base + 1) << 1)
+        table = exception_entry(site, 1, len(words) - 1, (base + 1) << 1,
+                                keep=range(len(_testinternalcapi.get_co_localskinds(code)), base + 1))
         with self.assertRaisesRegex(ValueError, 'semantic completion'):
             code.replace(co_exceptiontable=table, co_linetable=b'')
 
@@ -250,7 +253,8 @@ class SemanticCompletionTests(unittest.TestCase):
         base = (words[site] >> 28) & 4095
         words[site] = (words[site] & ~(4095 << 16)) | (base << 16)
         words[-1] = dis.opmap['POP_TOP'] | (base << 16)
-        table = exception_entry(site, 1, len(words) - 1, (base + 1) << 1)
+        table = exception_entry(site, 1, len(words) - 1, (base + 1) << 1,
+                                keep=range(len(_testinternalcapi.get_co_localskinds(code)), base + 1))
         # Publishing a new completed result into B does not reconstruct the
         # old receiver that this forged handler attempts to consume.
         with self.assertRaisesRegex(ValueError, 'semantic completion'):
@@ -302,9 +306,9 @@ class SemanticCompletionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'names local slot'):
             code.replace(co_code=struct.pack(f'<{len(words)}Q', *words),
                          co_linetable=b'', co_exceptiontable=code.co_exceptiontable)
-        table, _ = semantic_parts(code.co_exceptiontable)
-        first, _ = semantic_parts(exception_entry(site, 1, entry.target, entry.slot << 1))
-        second, _ = semantic_parts(exception_entry(0, 1, entry.target, entry.slot << 1))
+        table, _, keep_sets = semantic_parts(code.co_exceptiontable)
+        first, _, keep_sets = semantic_parts(exception_entry(site, 1, entry.target, entry.slot << 1))
+        second, _, keep_sets = semantic_parts(exception_entry(0, 1, entry.target, entry.slot << 1))
         malformed = (semantic_table(bytes([table[0] & 127]) + table[1:]),
                      semantic_table(table + table), semantic_table(first + second))
         for data in malformed:
@@ -323,7 +327,8 @@ class SemanticCompletionTests(unittest.TestCase):
                     if i.opname == 'SEND')
         base = (original[site] >> 28) & 4095
         self.assertGreater(base, len(_testinternalcapi.get_co_localskinds(code)))
-        table = exception_entry(site, 1, len(original) - 1, (base + 2) << 1)
+        table = exception_entry(site, 1, len(original) - 1, (base + 2) << 1,
+                                keep=range(len(_testinternalcapi.get_co_localskinds(code)), base + 2))
         handlers = ('CALL', 'CALL_KW', 'CALL_PY_EXACT_ARGS', 'INSTRUMENTED_CALL',
                     'CALL_FUNCTION_EX', 'CALL_EX_PY', 'INSTRUMENTED_CALL_FUNCTION_EX')
         for handler, destination in ((h, d) for h in handlers for d in (4095, base)):
@@ -346,7 +351,8 @@ class SemanticCompletionTests(unittest.TestCase):
         site = next(i.offset for i in dis.get_instructions(delegate)
                     if i.opname == 'CLEANUP_THROW')
         base = (original[site] >> 28) & 4095
-        table = exception_entry(site, 1, len(original) - 1, base << 1)
+        table = exception_entry(site, 1, len(original) - 1, base << 1,
+                                keep=range(len(_testinternalcapi.get_co_localskinds(code)), base))
         for handler in ('CALL_FUNCTION_EX', 'CALL_EX_PY', 'INSTRUMENTED_CALL_FUNCTION_EX'):
             for window in (base, base + 1):
                 with self.subTest(handler=handler, window=window):
@@ -441,10 +447,10 @@ class SemanticCompletionTests(unittest.TestCase):
                     # of which empty statements the compiler coalesces.
                     records = [(site.offset, site.jump_target, 1,
                                 code.co_firstlineno + line, code.co_firstlineno + line,
-                                0, 1, -1, 0, 0) for line in source_lines]
-                    exceptions, _ = semantic_parts(code.co_exceptiontable)
+                                0, 1, -1, 0, 0, 0) for line in source_lines]
+                    exceptions, _, keep_sets = semantic_parts(code.co_exceptiontable)
                     consume.__code__ = code.replace(
-                        **observation_tables(locations, records, exceptions))
+                        **observation_tables(locations, records, exceptions, keep_sets))
                     lines = []
                     changed = []
 
@@ -492,7 +498,8 @@ class SemanticCompletionTests(unittest.TestCase):
         base = (original[site] >> 28) & 4095
         self.assertGreaterEqual(base, len(_testinternalcapi.get_co_localskinds(code)) + 4)
         exception = base - 1
-        table = exception_entry(site, 1, len(original), exception << 1)
+        table = exception_entry(site, 1, len(original), exception << 1,
+                                keep=range(len(_testinternalcapi.get_co_localskinds(code)), exception))
         # The retired inputs and not-yet-produced item are untouched middle
         # positions; ordinary PRE unwind may leave all three unavailable.
         # These are constructor proofs only: the synthetic handlers are not run.
@@ -548,7 +555,8 @@ class SemanticCompletionTests(unittest.TestCase):
         base = (words[site] >> 28) & 4095
         self.assertGreaterEqual(base, len(_testinternalcapi.get_co_localskinds(code)) + 2)
         exception = base - 1
-        table = exception_entry(site, 1, len(words), exception << 1)
+        table = exception_entry(site, 1, len(words), exception << 1,
+                                keep=range(len(_testinternalcapi.get_co_localskinds(code)), exception))
         for name in ('STORE_ATTR', 'STORE_ATTR_INSTANCE_VALUE'):
             with self.subTest(handler=name):
                 handler = words + [dis._all_opmap[name] | (base << 28),
@@ -575,7 +583,8 @@ class SemanticCompletionTests(unittest.TestCase):
                 if i.opname == 'FOR_ITER'][-1]
         base = (words[site] >> 28) & 4095
         exception = base - 1
-        table = exception_entry(site, 1, len(words), exception << 1)
+        table = exception_entry(site, 1, len(words), exception << 1,
+                                keep=range(len(_testinternalcapi.get_co_localskinds(code)), exception))
         words.extend((dis.opmap['STORE_ATTR'] | (base << 16) | (base << 28),
                       dis.opmap['RERAISE'] | (exception << 16)))
         with self.assertRaisesRegex(ValueError, 'semantic completion'):
@@ -660,7 +669,8 @@ class SemanticCompletionTests(unittest.TestCase):
         words.extend((dis.opmap['PUSH_EXC_INFO'] | (base << 16) | (exception << 28),
                       dis.opmap['POP_TOP'] | (base << 16),
                       dis.opmap['RERAISE'] | ((exception + 1) << 16)))
-        table = exception_entry(site, 1, handler, exception << 1)
+        table = exception_entry(site, 1, handler, exception << 1,
+                                keep=range(len(_testinternalcapi.get_co_localskinds(code)), exception))
         # PUSH_EXC_INFO publishes at its implicit B window; its ignored A
         # field cannot recreate the old receiver that POP_TOP attempts to read.
         with self.assertRaisesRegex(ValueError, f'pc={handler + 1} '):
@@ -686,9 +696,9 @@ class SemanticCompletionTests(unittest.TestCase):
         locations = raw[16:16 + locations_size] + b'\xf8'
         event = (entry.target, entry.target + 1, 0,
                  code.co_firstlineno, code.co_firstlineno, 0, 1,
-                 new_handler, entry.slot, int(entry.lasti))
-        exceptions, _ = semantic_parts(code.co_exceptiontable)
-        maps = observation_tables(locations, [event], exceptions)
+                 new_handler, entry.slot, int(entry.lasti), entry.keep_set)
+        exceptions, _, keep_sets = semantic_parts(code.co_exceptiontable)
+        maps = observation_tables(locations, [event], exceptions, keep_sets)
         with self.assertRaisesRegex(ValueError, 'semantic completion'):
             code.replace(co_code=struct.pack(f'<{len(words)}Q', *words),
                          **maps)
@@ -738,16 +748,18 @@ class SemanticCompletionTests(unittest.TestCase):
             locations, _ = position_parts(code.co_linetable)
             locations += bytes((0xf8 + len(words) - handler - 1,))
             records = observation_records(code)
-            exceptions, _ = semantic_parts(code.co_exceptiontable)
+            exceptions, _, keep_sets = semantic_parts(code.co_exceptiontable)
+            protected = tuple(range(code.co_nlocals, base + 4))
             if ordinary:
-                exceptions, _ = semantic_parts(exception_entry(
-                    site, 1, handler, (base + 4) << 1))
+                exceptions, _, keep_sets = semantic_parts(exception_entry(
+                    site, 1, handler, (base + 4) << 1, keep=protected))
             else:
+                keep_sets = (*keep_sets, protected)
                 records.append((site,
                                 instruction.jump_target if edge else site + 1,
                                 edge, code.co_firstlineno, code.co_firstlineno,
-                                0, 1, handler, base + 4, 0))
-            maps = observation_tables(locations, records, exceptions)
+                                0, 1, handler, base + 4, 0, len(keep_sets) - 1))
+            maps = observation_tables(locations, records, exceptions, keep_sets)
             stacksize = max(code.co_stacksize, base + 5 - code.co_nlocals)
             return code.replace(co_code=struct.pack(f'<{len(words)}Q', *words),
                                 co_names=code.co_names + ('terminal_sink',),

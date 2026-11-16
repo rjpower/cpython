@@ -662,9 +662,9 @@ normalize_positions(const _PyIRPositions *map, uint32_t nwords)
 }
 
 static int completion_handler_safe(struct _PyCodeConstructor *, int, int, int,
-                                   int, int);
+                                   int, int, int);
 static int observer_handler_safe(struct _PyCodeConstructor *, _PyIRWord, int,
-                                 int, int, int, int);
+                                 int, int, int, int, int);
 
 static int
 validate_semantic_and_position_maps(struct _PyCodeConstructor *con)
@@ -689,6 +689,7 @@ validate_semantic_and_position_maps(struct _PyCodeConstructor *con)
     _PyIRSemanticMap map;
     if (_PyIRSemantic_Decode(PyBytes_AS_STRING(con->exceptiontable),
                              PyBytes_GET_SIZE(con->exceptiontable), &map) < 0 ||
+        !_PyIRSemantic_KeepSetsValid(&map, nl, nslots) ||
         !_PyIR_ExceptionTableValid(map.exceptions,
                                   map.exceptions + map.exceptions_size,
                                   nwords, nl, nslots))
@@ -696,10 +697,33 @@ validate_semantic_and_position_maps(struct _PyCodeConstructor *con)
         PyErr_SetString(PyExc_ValueError, "code: malformed semantic recovery map");
         return -1;
     }
+    const unsigned char *cursor = map.exceptions;
+    const unsigned char *end = cursor + map.exceptions_size;
+    while (cursor < end) {
+        _PyIRExceptionEntry entry;
+        if (_PyIR_ExceptionNext(&cursor, end, &entry) < 0 ||
+            (uint32_t)entry.keep_set >= map.nsets ||
+            _PyIRSemantic_Keeps(&map, entry.keep_set, entry.slot) ||
+            (entry.lasti && _PyIRSemantic_Keeps(&map, entry.keep_set, entry.slot - 1)))
+        {
+            PyErr_SetString(PyExc_ValueError, "code: invalid exception survivor set");
+            return -1;
+        }
+    }
     if (positions.nrecords && positions.nrecords != map.nrecords) {
         PyErr_SetString(PyExc_ValueError,
                         "code: position IDs do not match semantic recovery");
         return -1;
+    }
+    /* Handler validation walks other recovery edges too. Validate every ID
+     * before such a walk can query a trusted keep-set descriptor. */
+    for (uint32_t i = 0; i < map.nrecords; i++) {
+        _PyIRRecoveryEvent event;
+        _PyIRSemantic_Event(&map, i, &event);
+        if (event.keep_set < 0 || (uint32_t)event.keep_set >= map.nsets) {
+            PyErr_SetString(PyExc_ValueError, "code: invalid recovery survivor set");
+            return -1;
+        }
     }
     for (uint32_t i = 0; i < map.nrecords; i++) {
         _PyIRRecoveryEvent event;
@@ -708,11 +732,16 @@ validate_semantic_and_position_maps(struct _PyCodeConstructor *con)
             event.to < 0 || event.to >= nwords ||
             event.edge < 0 || event.edge > _PyIR_EDGE_TAKEN ||
             event.handler < -1 || event.handler >= nwords ||
-            (event.handler == -1 && (event.exc_slot != 0 || event.lasti != 0)) ||
+            event.keep_set < 0 || (uint32_t)event.keep_set >= map.nsets ||
+            (event.handler == -1 &&
+             (event.exc_slot != 0 || event.lasti != 0 || event.keep_set != 0)) ||
             (event.handler >= 0 &&
              ((event.lasti != 0 && event.lasti != 1) ||
               event.exc_slot < PyTuple_GET_SIZE(con->localsplusnames) + event.lasti ||
-              event.exc_slot >= nslots)))
+              event.exc_slot >= nslots ||
+              _PyIRSemantic_Keeps(&map, event.keep_set, event.exc_slot) ||
+              (event.lasti && _PyIRSemantic_Keeps(&map, event.keep_set,
+                                                  event.exc_slot - 1)))))
         {
             PyErr_SetString(PyExc_ValueError, "code: semantic recovery does not fit code");
             return -1;
@@ -735,9 +764,9 @@ validate_semantic_and_position_maps(struct _PyCodeConstructor *con)
                 int safe = observer
                     ? observer_handler_safe(con, from, event.edge,
                                             event.handler, event.exc_slot,
-                                            event.lasti, 1)
+                                            event.lasti, event.keep_set, 1)
                     : completion_handler_safe(con, event.handler,
-                                              event.exc_slot, event.lasti,
+                                              event.exc_slot, event.lasti, event.keep_set,
                                               IR_B(from),
                                               _PyIR_CompletionWindow(opcode));
                 if (safe <= 0) {
@@ -857,21 +886,11 @@ validate_virtual_kwargs(struct _PyCodeConstructor *con)
     const unsigned char *p = semantic.exceptions;
     const unsigned char *end = p + semantic.exceptions_size;
     while (p < end) {
-        unsigned int fields[4] = {0};
-        for (int k = 0; k < 4; k++) {
-            unsigned int byte;
-            do {
-                if (p == end || fields[k] > (UINT_MAX >> 6)) {
-                    goto invalid_allocated;
-                }
-                byte = *p++;
-                fields[k] = (fields[k] << 6) | (byte & 63);
-            } while (byte & 64);
-        }
-        unsigned int target = fields[2];
-        if (target >= (unsigned int)nwords) {
+        _PyIRExceptionEntry entry;
+        if (_PyIR_ExceptionNext(&p, end, &entry) < 0) {
             goto invalid_allocated;
         }
+        unsigned int target = (unsigned int)entry.target;
         if (!seen[target]) {
             seen[target] = 1;
             todo[count++] = (int)target;
@@ -943,6 +962,7 @@ typedef struct {
     int *queue;
     int n, head, tail, count;
     int homes[8], nhomes;
+    _PyIRSemanticMap semantic;
 } completion_worklist;
 
 enum {
@@ -989,15 +1009,14 @@ completion_home_mask(int slot, const int *homes, int count)
 
 static int
 completion_exception_edge(completion_worklist *work, int target, int slot,
-                          int lasti, unsigned int mask,
+                          int lasti, int keep_set, unsigned int mask,
                           unsigned int nonnull)
 {
     if ((lasti != 0 && lasti != 1) || slot < lasti) {
         return 0;
     }
-    int floor = slot - lasti;
     for (int k = 0; k < work->nhomes; k++) {
-        if (work->homes[k] >= floor) {
+        if (!_PyIRSemantic_Keeps(&work->semantic, keep_set, work->homes[k])) {
             mask |= 1u << k;
             nonnull &= ~(1u << k);
         }
@@ -1016,7 +1035,7 @@ completion_exception_edge(completion_worklist *work, int target, int slot,
  * encoded proof for both compiled programs and public code constructors. */
 static int
 owner_handler_safe(struct _PyCodeConstructor *con, int entry, int exc_slot,
-                   int lasti, const int *homes, int count,
+                   int lasti, int keep_set, const int *homes, int count,
                    unsigned int initial, unsigned int initial_nonnull)
 {
     if (count <= 0 || count > 8) {
@@ -1030,7 +1049,7 @@ owner_handler_safe(struct _PyCodeConstructor *con, int entry, int exc_slot,
     {
         return 0;
     }
-    completion_worklist work = {.n = n, .nhomes = count};
+    completion_worklist work = {.n = n, .nhomes = count, .semantic = source};
     memcpy(work.homes, homes, (size_t)count * sizeof(int));
     work.facts = PyMem_Calloc((size_t)n, sizeof(*work.facts));
     work.queue = PyMem_Malloc((size_t)n * sizeof(int));
@@ -1042,7 +1061,7 @@ owner_handler_safe(struct _PyCodeConstructor *con, int entry, int exc_slot,
     }
     /* Preserved homes may still be PRE owners. Only the actual unwind, not
      * POST's retirement alone, proves them NULL on both admitted paths. */
-    int safe = completion_exception_edge(&work, entry, exc_slot, lasti,
+    int safe = completion_exception_edge(&work, entry, exc_slot, lasti, keep_set,
                                          initial, initial_nonnull);
     while (safe && work.count) {
         int i = work.queue[work.head];
@@ -1084,18 +1103,15 @@ owner_handler_safe(struct _PyCodeConstructor *con, int entry, int exc_slot,
         const unsigned char *cursor = source.exceptions;
         const unsigned char *end = cursor + source.exceptions_size;
         while (cursor < end) {
-            int start, size, target, slot_lasti;
-            if (_PyIR_ExceptionVarint(&cursor, end, &start) < 0 ||
-                _PyIR_ExceptionVarint(&cursor, end, &size) < 0 ||
-                _PyIR_ExceptionVarint(&cursor, end, &target) < 0 ||
-                _PyIR_ExceptionVarint(&cursor, end, &slot_lasti) < 0)
+            _PyIRExceptionEntry handler;
+            if (_PyIR_ExceptionNext(&cursor, end, &handler) < 0)
             {
                 safe = 0;
                 break;
             }
-            if (i >= start && i - start < size) {
-                safe = completion_exception_edge(&work, target,
-                    slot_lasti >> 1, slot_lasti & 1, mask, nonnull);
+            if (i >= handler.start && i < handler.end) {
+                safe = completion_exception_edge(&work, handler.target,
+                    handler.slot, handler.lasti, handler.keep_set, mask, nonnull);
                 break;
             }
         }
@@ -1147,7 +1163,7 @@ owner_handler_safe(struct _PyCodeConstructor *con, int entry, int exc_slot,
                 _PyIRSemantic_Event(&source, j, &event);
                 if (event.from == i && event.edge == taken && event.handler >= 0 &&
                     !completion_exception_edge(&work, event.handler, event.exc_slot,
-                                               event.lasti, edge, edge_nonnull))
+                                               event.lasti, event.keep_set, edge, edge_nonnull))
                 {
                     safe = 0;
                     break;
@@ -1169,7 +1185,7 @@ owner_handler_safe(struct _PyCodeConstructor *con, int entry, int exc_slot,
 
 static int
 completion_handler_safe(struct _PyCodeConstructor *con, int entry, int exc_slot,
-                        int lasti, int base, int count)
+                        int lasti, int keep_set, int base, int count)
 {
     int homes[8];
     if (count <= 0 || count > 8) {
@@ -1179,13 +1195,13 @@ completion_handler_safe(struct _PyCodeConstructor *con, int entry, int exc_slot,
         homes[k] = base + k;
     }
     unsigned int initial = (1u << count) - 1;
-    return owner_handler_safe(con, entry, exc_slot, lasti, homes, count,
+    return owner_handler_safe(con, entry, exc_slot, lasti, keep_set, homes, count,
                               initial, initial);
 }
 
 static int
 observer_handler_safe(struct _PyCodeConstructor *con, _PyIRWord word, int edge,
-                      int entry, int exc_slot, int lasti, int post)
+                      int entry, int exc_slot, int lasti, int keep_set, int post)
 {
     int nl = (int)PyTuple_GET_SIZE(con->localsplusnames);
     int limit = nl + con->stacksize;
@@ -1219,7 +1235,7 @@ observer_handler_safe(struct _PyCodeConstructor *con, _PyIRWord word, int edge,
             unavailable |= bit;
         }
     }
-    return owner_handler_safe(con, entry, exc_slot, lasti, observed.home,
+    return owner_handler_safe(con, entry, exc_slot, lasti, keep_set, observed.home,
                               observed.count, unavailable, may_nonnull);
 }
 
@@ -1293,31 +1309,23 @@ validate_completion_words(struct _PyCodeConstructor *con)
     }
     cursor = semantic.exceptions;
     while (cursor < end) {
-        int start, size, target, slot_lasti;
-        if (_PyIR_ExceptionVarint(&cursor, end, &start) < 0 ||
-            _PyIR_ExceptionVarint(&cursor, end, &size) < 0 ||
-            _PyIR_ExceptionVarint(&cursor, end, &target) < 0 ||
-            _PyIR_ExceptionVarint(&cursor, end, &slot_lasti) < 0 ||
-            start > n || size > n - start || target >= n)
+        _PyIRExceptionEntry entry;
+        if (_PyIR_ExceptionNext(&cursor, end, &entry) < 0)
         {
             goto invalid;
         }
-        int slot = slot_lasti >> 1;
-        int floor = slot - (slot_lasti & 1);
-        if (floor < nl || slot >= limit) {
-            goto invalid;
-        }
-        for (int i = start; i < start + size; i++) {
+        int slot = entry.slot;
+        for (int i = entry.start; i < entry.end; i++) {
             int opcode = _PyIR_BaseOpcode(IR_HANDLER(words[i]));
             for (int edge = 0; edge < 2; edge++) {
                 if (!_PyIR_ObserverOutcome(words[i], edge)) {
                     continue;
                 }
-                int pre = observer_handler_safe(con, words[i], edge, target,
-                                                slot, slot_lasti & 1, 0);
+                int pre = observer_handler_safe(con, words[i], edge, entry.target,
+                                                slot, entry.lasti, entry.keep_set, 0);
                 int post = pre > 0
-                    ? observer_handler_safe(con, words[i], edge, target,
-                                            slot, slot_lasti & 1, 1)
+                    ? observer_handler_safe(con, words[i], edge, entry.target,
+                                            slot, entry.lasti, entry.keep_set, 1)
                     : pre;
                 if (pre < 0 || post < 0) {
                     return -1;
@@ -1329,13 +1337,14 @@ validate_completion_words(struct _PyCodeConstructor *con)
             if (opcode == FOR_ITER || opcode == SEND || opcode == CLEANUP_THROW) {
                 int base = IR_B(words[i]), dst = IR_A(words[i]);
                 int count = _PyIR_CompletionWindow(opcode);
-                if (dst != IR_NO_DST && dst >= nl && dst < floor &&
+                if (dst != IR_NO_DST && dst >= nl &&
+                    _PyIRSemantic_Keeps(&semantic, entry.keep_set, dst) &&
                     (dst < base || dst >= base + count))
                 {
                     goto invalid;
                 }
-                int safe = completion_handler_safe(con, target, slot,
-                                                   slot_lasti & 1, base, count);
+                int safe = completion_handler_safe(con, entry.target, slot,
+                                                   entry.lasti, entry.keep_set, base, count);
                 if (safe < 0) {
                     return -1;
                 }
@@ -3343,17 +3352,17 @@ semantic_exact_return(const semantic_image *image, const semantic_worklist *work
     return 1;
 }
 
-/* exception_unwind clears [slot-lasti,N), then installs exception at slot
- * and optional lasti below it. Retained parent prefix remains unknown. */
+/* Unwind preserves selected homes, then installs the explicit payload. */
 static void
 semantic_handler_entry(const semantic_image *image,
                        const semantic_worklist *work, uint64_t *state,
-                       int slot, int lasti)
+                       int slot, int lasti, int keep_set)
 {
     memset(state, 0, (size_t)SEM_FACTS * work->nwords * sizeof(uint64_t));
-    for (int home = slot + 1; home < image->nl + image->scratch; home++) {
-        semantic_set_facts(work, state, home, image->nl,
-                           (1u << SEM_NULL) | (1u << SEM_NO_HOME));
+    for (int home = image->nl; home < image->nl + image->scratch; home++) {
+        unsigned int facts = _PyIRSemantic_Keeps(&image->semantic, keep_set, home)
+            ? 0 : (1u << SEM_INITIALIZED) | (1u << SEM_NULL) | (1u << SEM_NO_HOME);
+        semantic_set_facts(work, state, home, image->nl, facts);
     }
     for (int home = slot - lasti; home <= slot; home++) {
         semantic_set_facts(work, state, home, image->nl,
@@ -3367,13 +3376,12 @@ semantic_handler_entry(const semantic_image *image,
  * The complete emitted contract covers monitoring, throw and bridge cleanup;
  * nothing at or above either scratch home is preserved by this capability. */
 static int
-semantic_abrupt_floor(const semantic_image *image, int pc)
+semantic_abrupt_preserves(const semantic_image *image, int pc, int home)
 {
     _PyIRWord word = image->words[pc];
     const _PyIRFormat *fmt = _PyIR_FormatOf(IR_HANDLER(word));
     int base = (int)IR_B(word), dst = (int)IR_A(word);
     int limit = image->nl + image->scratch;
-    int arg = admitted_word_arg(word, image->fbinit, image->nfb);
     if (fmt->flags & _PyIR_ABRUPT_OPERANDS) {
         uint32_t fields[] = {IR_A(word), IR_B(word), IR_C(word), IR_D(word)};
         int floor = limit;
@@ -3384,14 +3392,14 @@ semantic_abrupt_floor(const semantic_image *image, int pc)
             {
                 continue;
             }
-            int home = (int)fields[field];
-            if (home >= image->nl && home != IR_NO_DST) {
-                assert(home < limit);
-                floor = Py_MIN(floor, home);
+            int first = (int)fields[field];
+            if (first >= image->nl && first != IR_NO_DST) {
+                floor = Py_MIN(floor, first);
             }
         }
-        return floor;
+        return home < floor;
     }
+    int arg = admitted_word_arg(word, image->fbinit, image->nfb);
     int ordinary = (fmt->flags & _PyIR_WINDOW) &&
         fmt->roles[1] == _PyIR_ROLE_BASE && fmt->roles[2] == _PyIR_ROLE_IMM &&
         fmt->roles[3] == _PyIR_ROLE_NONE && arg >= 0 && arg <= 1 &&
@@ -3409,26 +3417,34 @@ semantic_abrupt_floor(const semantic_image *image, int pc)
         base < image->nl || base >= limit ||
         (dst != IR_NO_DST && dst >= limit))
     {
-        return image->nl;
+        return 0;
     }
-    return dst >= image->nl && dst != IR_NO_DST ? Py_MIN(base, dst) : base;
+    int floor = dst >= image->nl && dst != IR_NO_DST ? Py_MIN(base, dst) : base;
+    return home < floor;
 }
 
 static void
 semantic_exception_entry(const semantic_image *image,
                          const semantic_worklist *work, uint64_t *out,
-                         const uint64_t *incoming, int floor,
-                         int slot, int lasti)
+                         const uint64_t *incoming, int preserve_pc,
+                         int slot, int lasti, int keep_set)
 {
-    semantic_handler_entry(image, work, out, slot, lasti);
+    semantic_handler_entry(image, work, out, slot, lasti, keep_set);
     if (incoming == NULL) {
         return;
     }
-    for (int home = image->nl; home < Py_MIN(floor, slot - lasti); home++) {
+    for (int home = image->nl; home < image->nl + image->scratch; home++) {
+        if (!_PyIRSemantic_Keeps(&image->semantic, keep_set, home) ||
+            (preserve_pc != image->n &&
+             (preserve_pc < 0 || !semantic_abrupt_preserves(image, preserve_pc, home))))
+        {
+            continue;
+        }
         int bit = home - image->nl;
         uint64_t mask = UINT64_C(1) << (bit % 64);
-        out[SEM_NO_HOME * work->nwords + bit / 64] |=
-            incoming[SEM_NO_HOME * work->nwords + bit / 64] & mask;
+        if (incoming[SEM_NO_HOME * work->nwords + bit / 64] & mask) {
+            semantic_set_facts(work, out, home, image->nl, 1u << SEM_NO_HOME);
+        }
     }
 }
 
@@ -3659,7 +3675,7 @@ normal_transfer_proof(const semantic_image *image,
                     if (!work.blocks[block_at[pc]].reached)
                     {
                         semantic_exception_entry(image, &work, abrupt, NULL, 0,
-                                                 entry->slot, entry->lasti);
+                                                 entry->slot, entry->lasti, entry->keep_set);
                         semantic_exception_enqueue(&work, block_at[entry->target], abrupt);
                         break;
                     }
@@ -3673,7 +3689,7 @@ normal_transfer_proof(const semantic_image *image,
                         !work.blocks[block_at[event.from]].reached)
                     {
                         semantic_exception_entry(image, &work, abrupt, NULL, 0,
-                                                 event.exc_slot, event.lasti);
+                                                 event.exc_slot, event.lasti, event.keep_set);
                         semantic_exception_enqueue(&work, block_at[event.handler], abrupt);
                     }
                 }
@@ -3694,7 +3710,7 @@ normal_transfer_proof(const semantic_image *image,
                     _PyIRRecoveryEvent event;
                     _PyIRSemantic_Event(&source, (uint32_t)i, &event);
                     semantic_exception_entry(image, &work, abrupt, NULL, 0,
-                                             event.exc_slot, event.lasti);
+                                             event.exc_slot, event.lasti, event.keep_set);
                     semantic_exception_enqueue(&work, block_at[event.handler], abrupt);
                 }
             }
@@ -3707,17 +3723,16 @@ normal_transfer_proof(const semantic_image *image,
                      * Their shared checked wrappers may vacate scratch, but
                      * never populate an incoming absent home. This PRE edge
                      * exists even when its source receipt is uncovered. */
-                    int floor = _PyIR_OBSERVER_ENTRY_ABSENCE ? nl + scratch : nl;
-                    semantic_exception_entry(image, &work, abrupt, state, floor,
-                                             entry->slot, entry->lasti);
+                    int preserve = _PyIR_OBSERVER_ENTRY_ABSENCE ? n : -1;
+                    semantic_exception_entry(image, &work, abrupt, state, preserve,
+                                             entry->slot, entry->lasti, entry->keep_set);
                     semantic_exception_enqueue(&work, block_at[entry->target], abrupt);
                 }
                 if (entry != NULL &&
                     semantic_has_exceptional_predecessor(image, i))
                 {
-                    semantic_exception_entry(image, &work, abrupt, state,
-                                             semantic_abrupt_floor(image, i),
-                                             entry->slot, entry->lasti);
+                    semantic_exception_entry(image, &work, abrupt, state, i,
+                                             entry->slot, entry->lasti, entry->keep_set);
                     semantic_exception_enqueue(&work, block_at[entry->target], abrupt);
                 }
                 (void)semantic_step(image, &work, state, i, 0, &complete);

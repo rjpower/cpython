@@ -754,11 +754,14 @@ plan_home_view(_PyInterpreterFrame *frame, _PyCodeExec *exec, uint32_t site,
     /* The immutable builder validates and orders ranges once. Readers borrow
      * this geometry; they do not construct a second decoder or revalidate it. */
     assert(row->first <= plan->nranges && row->count <= plan->nranges - row->first);
+    if (row->count > (uint32_t)scratch || row->count > UINT16_MAX) {
+        return _PyIR_HOME_NONE;
+    }
     const _PyIRPhaseRange *ranges = _PyIR_PlanRanges(plan) + row->first;
     *out = (_PyIRHomeView){
         .nbindings = (uint16_t)nl,
         .scratch_limit = (uint16_t)scratch,
-        .nranges = row->count,
+        .nranges = (uint16_t)row->count,
         .ranges = ranges,
     };
     return (_PyIRHomeAuthority)row->authority;
@@ -814,7 +817,7 @@ _PyIR_ShadowFramePhase(_PyInterpreterFrame *frame)
             }
         }
         else if (PyValue_IsNull(value)) {
-            if (!(ranges[range].flags & _PyIR_PHASE_RANGE_NULLABLE)) {
+            if (!_PyIR_HomeRangeNullable(&view, &ranges[range])) {
                 return _PyIR_SHADOW_MISMATCH;
             }
         }

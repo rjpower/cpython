@@ -1357,7 +1357,7 @@ register_resume_successors(PyCodeObject *code, int i, int next[2])
 }
 
 typedef struct {
-    int from, to, next, reverse_next, floor;
+    int from, to, next, reverse_next, keep_set;
     /* -1 is a pre-operation error; 0/1 is a committed normal outcome. */
     int phase;
 } RegisterResumeEdge;
@@ -1368,6 +1368,7 @@ typedef struct {
     unsigned char *safe;
     uint64_t *required;
     uint64_t *null_states, *value_required, *null_required;
+    _PyIRSemanticMap semantic;
     _PyIRExceptionEntry *handlers;
     int *context, *origins, *parents;
     int *save_tops, *save_parents, *save_columns;
@@ -1580,6 +1581,7 @@ static int
 register_resume_handlers(PyCodeObject *code, RegisterResumeAnalysis *analysis)
 {
     _PyIRSemanticMap semantic = _PyIRSemantic_Stored(code->co_exceptiontable);
+    analysis->semantic = semantic;
     const unsigned char *cursor = semantic.exceptions;
     const unsigned char *end = cursor + semantic.exceptions_size;
     if (!_PyIR_ExceptionTableValid(cursor, end, analysis->n, analysis->nl,
@@ -1611,11 +1613,11 @@ register_resume_handlers(PyCodeObject *code, RegisterResumeAnalysis *analysis)
 
 static void
 register_resume_add_edge(RegisterResumeAnalysis *analysis, int from, int to,
-                         int floor, int phase)
+                         int keep_set, int phase)
 {
     int index = analysis->nedges++;
     analysis->edges[index] = (RegisterResumeEdge){from, to,
-        analysis->edge_heads[from], analysis->reverse_heads[to], floor, phase};
+        analysis->edge_heads[from], analysis->reverse_heads[to], keep_set, phase};
     analysis->edge_heads[from] = analysis->reverse_heads[to] = index;
 }
 
@@ -1663,7 +1665,7 @@ register_resume_graph(PyCodeObject *code, RegisterResumeAnalysis *analysis)
         _PyIRExceptionEntry handler = analysis->handlers[i];
         if (handler.target >= 0) {
             register_resume_add_edge(analysis, i, handler.target,
-                                     handler.slot - handler.lasti, -1);
+                                     handler.keep_set, -1);
         }
     }
     for (uint32_t j = 0; j < source.nrecords; j++) {
@@ -1673,26 +1675,26 @@ register_resume_graph(PyCodeObject *code, RegisterResumeAnalysis *analysis)
         analysis->source_heads[event->from] = (int)j;
         if (event->handler >= 0) {
             register_resume_add_edge(analysis, event->from, event->handler,
-                                     event->exc_slot - event->lasti, event->edge);
+                                     event->keep_set, event->edge);
         }
     }
     return 0;
 }
 
-/* Exception and lasti are supplied by unwind. Only preserved-prefix inputs
+/* Exception and lasti are supplied by unwind. Only explicitly kept inputs
  * are requirements on the failing instruction's pre-success state. */
 static void
 register_resume_error_needs(RegisterResumeAnalysis *analysis, const uint64_t *live,
                              uint64_t *work,
-                             int target, int slot, int lasti)
+                             int target, int keep_set)
 {
     if (target < 0) {
         return;
     }
-    int prefix = slot - lasti - analysis->nl;
     const uint64_t *needed = live + (size_t)target * analysis->stride;
-    for (int j = 0; j < prefix; j++) {
-        if (needed[j / 64] & ((uint64_t)1 << (j % 64))) {
+    for (int j = 0; j < analysis->nt; j++) {
+        if (_PyIRSemantic_Keeps(&analysis->semantic, keep_set, analysis->nl + j) &&
+            (needed[j / 64] & ((uint64_t)1 << (j % 64)))) {
             work[j / 64] |= (uint64_t)1 << (j % 64);
         }
     }
@@ -1770,7 +1772,7 @@ register_resume_null_states(PyCodeObject *code, RegisterResumeAnalysis *analysis
             memset(work, 0, stride * sizeof(uint64_t));
             /* Forget facts on all errors, including source errors. This does
              * not presume partial-error or inline callback publication. */
-            if (edge.floor < 0 && edge.phase >= 0) {
+            if (edge.keep_set < 0 && edge.phase >= 0) {
                 for (int j = 0; j < nt; j++) {
                     _PyIRPhysicalTransfer transfer = _PyIR_NormalPhysicalTransfer(
                         word, arg, edge.phase, nl + j, nl, nl + nt);
@@ -1986,7 +1988,7 @@ register_resume_liveness(_PyInterpreterFrame *frame, bool allow_null,
                             _PyIRRecoveryEvent event = analysis->source_events[r];
                             if (event.edge == k) {
                                 register_resume_error_needs(analysis, lane_live, edge, event.handler,
-                                                            event.exc_slot, event.lasti);
+                                                            event.keep_set);
                             }
                         }
                         if (lane != REGISTER_REQUIRE_ALL) {
@@ -2029,7 +2031,7 @@ register_resume_liveness(_PyInterpreterFrame *frame, bool allow_null,
                  * requirements needed by the handler. */
                 _PyIRExceptionEntry handler = analysis->handlers[i];
                 register_resume_error_needs(analysis, lane_live, work, handler.target,
-                                            handler.slot, handler.lasti);
+                                             handler.keep_set);
                 /* Transparent observation can hide the runtime reader. Use its
                  * recovered handler, never a family-wide NULL capability. */
                 _PyInstr *instr = _PyFrame_InstrAt(frame, i);
@@ -2414,10 +2416,12 @@ register_stopped_state_bind(PyFrameObject *self, RegisterResumeAnalysis *analysi
 
 static void
 register_context_unwind(RegisterResumeAnalysis *analysis, int *origins,
-                         int slot, int lasti)
+                         int keep_set)
 {
-    for (int j = Py_MAX(slot - lasti - analysis->nl, 0); j < analysis->nt; j++) {
-        origins[j] = 0;
+    for (int j = 0; j < analysis->nt; j++) {
+        if (!_PyIRSemantic_Keeps(&analysis->semantic, keep_set, analysis->nl + j)) {
+            origins[j] = 0;
+        }
     }
 }
 
@@ -2501,7 +2505,7 @@ register_resume_contexts(PyCodeObject *code, RegisterResumeAnalysis *analysis)
             if (handler.target >= 0) {
                 memcpy(error, before, (size_t)nt * sizeof(int));
                 register_context_forget_reads(code, i, analysis, error);
-                register_context_unwind(analysis, error, handler.slot, handler.lasti);
+                register_context_unwind(analysis, error, handler.keep_set);
                 changed |= register_context_join(analysis, handler.target, context,
                                                   saved_before, error);
             }
@@ -2523,7 +2527,7 @@ register_resume_contexts(PyCodeObject *code, RegisterResumeAnalysis *analysis)
                     _PyIRRecoveryEvent event = analysis->source_events[r];
                     if (event.edge == k && event.handler >= 0) {
                         memcpy(error, work, (size_t)nt * sizeof(int));
-                        register_context_unwind(analysis, error, event.exc_slot, event.lasti);
+                        register_context_unwind(analysis, error, event.keep_set);
                         changed |= register_context_join(analysis, event.handler, after,
                                                       saved_work, error);
                     }
@@ -2935,17 +2939,17 @@ register_caught_slice(PyCodeObject *code, RegisterResumeAnalysis *analysis,
                 continue;
             }
             if (forward && (analysis->edges[e].phase < 0 ||
-                            analysis->edges[e].floor >= 0))
+                            analysis->edges[e].keep_set >= 0))
             {
                 goto done;  /* Forward survival is proved only on normal edges. */
             }
             if (j <= i) {
                 goto done;  /* repeated producer/iteration is not the same owner */
             }
-            int floor = analysis->edges[e].floor;
+            int keep_set = analysis->edges[e].keep_set;
             for (int h = 0; h < analysis->nt; h++) {
-                if (register_plan_has(plan, h) && floor >= 0 &&
-                    analysis->nl + h >= floor)
+                if (register_plan_has(plan, h) && keep_set >= 0 &&
+                    !_PyIRSemantic_Keeps(&analysis->semantic, keep_set, analysis->nl + h))
                 {
                     goto done;
                 }

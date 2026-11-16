@@ -30,8 +30,8 @@ find_error_home_view(PyThreadState *owner, _PyInterpreterFrame *frame,
             return -1;
         }
         *view = *roots->homes;
-        view->scratch_limit = (uint16_t)Py_MIN(view->scratch_limit,
-            Py_MAX(roots->remaining - view->nbindings, 0));
+        /* Drops are NULLed before their close. A higher kept home remains
+         * rooted even after the drop cursor has passed a lower hole. */
         *authority = roots->home_authority;
         matches++;
     }

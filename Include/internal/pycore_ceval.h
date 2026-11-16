@@ -41,13 +41,13 @@ extern int _PyEval_SetTraceValueAllThreads(PyInterpreterState *interp, _Py_value
 
 extern int _PyEval_SetOpcodeTrace(PyFrameObject *f, bool enable);
 
-/* Semantic exception recovery, independent of source attribution. Four ints
- * are returned in rax:rdx on x86-64 SysV without addressable result storage. */
+/* Cold semantic recovery; the payload destination is not a cleanup frontier. */
 typedef struct {
     int handled;
     int exc_slot;
     int handler;
     int lasti;
+    int keep_set;
 } _PyExceptionHandler;
 
 /* Retain a failed source event's handler recipe across cleanup reentry. */

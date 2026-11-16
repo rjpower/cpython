@@ -901,18 +901,82 @@ slot_error(const _PyRegOp *op, const char *what)
     return ERROR;
 }
 
+/* Relocate only fresh scalar owners. Canonical entry identities, windows and
+ * folded reservations retain the established allocation. Intervals end at the
+ * actual take, not the last read: an unread owner still occupies its home. */
+typedef struct {
+    int value, begin, end, next;
+} scalar_interval;
+
+typedef struct {
+    scalar_interval *items;
+    int count, allocated;
+    int *heads;
+    int *latest;
+    int failed;
+} scalar_intervals;
+
+static void
+insert_scalar_interval(scalar_intervals *all, int id, int home)
+{
+    int *link = &all->heads[home];
+    while (*link >= 0 && all->items[*link].begin > all->items[id].begin) {
+        link = &all->items[*link].next;
+    }
+    all->items[id].next = *link;
+    *link = id;
+}
+
+static int
+add_scalar_interval(_PyRegCfg *cfg, scalar_intervals *all,
+                    int value, int begin, int end, int *latest)
+{
+    if (all->count == INT_MAX) {
+        PyErr_NoMemory();
+        return ERROR;
+    }
+    RETURN_IF_ERROR(grow((void **)&all->items, &all->allocated,
+                         all->count + 1, sizeof(*all->items)));
+    int id = all->count++;
+    all->items[id] = (scalar_interval){value, begin, end, -1};
+    insert_scalar_interval(all, id, _PyRegCfg_Slot(cfg, value) - cfg->nlocalsplus);
+    if (latest[value - cfg->nlocalsplus] != -1) {
+        latest[value - cfg->nlocalsplus] = -2;
+    }
+    else {
+        latest[value - cfg->nlocalsplus] = id;
+    }
+    return SUCCESS;
+}
+
 typedef struct {
     int *occ;               // per slot less nlocalsplus, its register or -1
     int top;                // the slots from top up are free
     int lenient;            // unreachable code, which never runs
     _PyRegOp **reserved;    // folded loads that hold their slot
     int nreserved;
+    _PyRegCfg *cfg;
+    scalar_intervals *intervals;
+    int *begins;
+    int position;
 } occupancy;
+
+static void
+record_interval(occupancy *o, int slot, int value)
+{
+    if (!o->intervals->failed &&
+        add_scalar_interval(o->cfg, o->intervals, value, o->begins[slot],
+                            o->position, o->intervals->latest) < 0)
+    {
+        o->intervals->failed = 1;
+    }
+}
 
 static inline void
 occ_free(occupancy *o, int s, int v)
 {
     if (o->occ[s] == v) {
+        record_interval(o, s, v);
         o->occ[s] = -1;
         while (o->top > 0 && o->occ[o->top - 1] < 0) {
             o->top--;
@@ -939,6 +1003,12 @@ occ_take(occupancy *o, int s, int v, const _PyRegOp *op)
                      "(opcode %d)", s, o->occ[s], v, op->loc.lineno,
                      op->opcode);
         return ERROR;
+    }
+    if (o->occ[s] != v) {
+        if (o->occ[s] >= 0) {
+            record_interval(o, s, o->occ[s]);
+        }
+        o->begins[s] = o->position;
     }
     o->occ[s] = v;
     if (s + 1 > o->top) {
@@ -1133,6 +1203,86 @@ release_folded(_PyRegCfg *cfg, occupancy *o, int reader)
     o->nreserved = n;
 }
 
+/* Intervals were collected by the ordinary occupancy transitions, including
+ * unread owners and folded reservations. Only placement changes here. */
+static int
+relocate_scalars(_PyRegCfg *cfg, scalar_intervals *all)
+{
+    int nl = cfg->nlocalsplus, nr = cfg->nvregs - nl;
+    unsigned char *movable = PyMem_Calloc(Py_MAX(nr, 1), 1);
+    if (movable == NULL) {
+        PyErr_NoMemory();
+        return ERROR;
+    }
+    for (int i = 0; i < cfg->nops; i++) {
+        _PyRegOp *op = &cfg->ops[i];
+        int *out = _PyReg_OUT(cfg, op);
+        if (op->opcode != _PyReg_DEAD && op->nout == 1 && !(op->flags & ~_PyReg_SOURCE_ORIGIN) &&
+            !(_PyRegCfg_FormatOf(op->opcode, op->oparg)->flags & _PyIR_WINDOW) &&
+            out[0] >= _PyReg_FRESH0(cfg) && op->dst < 0)
+        {
+            movable[out[0] - nl] = 1;
+        }
+    }
+    /* A future window, virtual hole or folded reservation pins the whole
+     * identity, not just the use at that instruction. */
+    for (int i = 0; i < cfg->nops; i++) {
+        _PyRegOp *op = &cfg->ops[i];
+        int *in = _PyReg_IN(cfg, op), *out = _PyReg_OUT(cfg, op);
+        int pin = op->opcode == _PyReg_DEAD || (op->flags & ~_PyReg_SOURCE_ORIGIN) ||
+            (_PyRegCfg_FormatOf(op->opcode, op->oparg)->flags & _PyIR_WINDOW);
+        if (pin) {
+            for (int k = 0; k < op->nread + op->nimplicit; k++) {
+                if (in[k] >= nl) {
+                    movable[in[k] - nl] = 0;
+                }
+            }
+            for (int k = 0; k < op->nout; k++) {
+                if (out[k] >= nl) {
+                    movable[out[k] - nl] = 0;
+                }
+            }
+        }
+    }
+    for (int i = 0; i < cfg->nops; i++) {
+        _PyRegOp *op = &cfg->ops[i];
+        if (op->opcode == _PyReg_DEAD || op->nout != 1) {
+            continue;
+        }
+        int v = _PyReg_OUT(cfg, op)[0];
+        if (v < nl || !movable[v - nl] || all->latest[v - nl] < 0) {
+            continue;
+        }
+        int id = all->latest[v - nl], old = _PyRegCfg_Slot(cfg, v) - nl;
+        scalar_interval *value = &all->items[id];
+        for (int h = 0; h < old; h++) {
+            int conflict = 0;
+            for (int other = all->heads[h]; other >= 0; other = all->items[other].next) {
+                scalar_interval *occupant = &all->items[other];
+                /* Both endpoints are occupied. Do not rely on end ordering:
+                 * reservations and edge endpoints can overlap. */
+                if (occupant->end >= value->begin && occupant->begin <= value->end) {
+                    conflict = 1;
+                    break;
+                }
+            }
+            if (conflict) {
+                continue;
+            }
+            int *link = &all->heads[old];
+            while (*link != id) {
+                link = &all->items[*link].next;
+            }
+            *link = value->next;
+            cfg->slot[v - nl] = nl + h;
+            insert_scalar_interval(all, id, h);
+            break;
+        }
+    }
+    PyMem_Free(movable);
+    return SUCCESS;
+}
+
 static int run_passes(_PyRegCfg *cfg);
 
 int
@@ -1143,28 +1293,49 @@ _PyRegCfg_Compact(_PyRegCfg *cfg)
     PyMem_Free(cfg->slot);
     cfg->slot = PyMem_Malloc(Py_MAX(nregs, 1) * sizeof(int));
     int *occ = PyMem_Malloc(IR_MAX_SLOTS * sizeof(int));
-    if (cfg->slot == NULL || occ == NULL) {
+    int *begins = PyMem_Malloc(IR_MAX_SLOTS * sizeof(int));
+    scalar_intervals intervals = {0};
+    intervals.latest = PyMem_Malloc(Py_MAX(nregs, 1) * sizeof(int));
+    intervals.heads = PyMem_Malloc(IR_MAX_SLOTS * sizeof(int));
+    if (cfg->slot == NULL || occ == NULL || begins == NULL ||
+        intervals.latest == NULL || intervals.heads == NULL) {
         PyMem_Free(occ);
+        PyMem_Free(begins);
+        PyMem_Free(intervals.latest);
+        PyMem_Free(intervals.heads);
         PyErr_NoMemory();
         return ERROR;
     }
     for (int i = 0; i < nregs; i++) {
         cfg->slot[i] = i < IR_MAX_SLOTS ? nl + i : -1;
+        intervals.latest[i] = -1;
+    }
+    for (int h = 0; h < IR_MAX_SLOTS; h++) {
+        intervals.heads[h] = -1;
+        occ[h] = -1;
     }
     cfg->ntemps = 0;
     _PyRegOp **reserved = PyMem_Malloc(Py_MAX(cfg->nops, 1) * sizeof(_PyRegOp *));
     if (reserved == NULL) {
         PyMem_Free(occ);
+        PyMem_Free(begins);
+        PyMem_Free(intervals.latest);
+        PyMem_Free(intervals.heads);
         PyErr_NoMemory();
         return ERROR;
     }
-    occupancy o = {.occ = occ, .top = 0, .reserved = reserved};
+    occupancy o = {.occ = occ, .top = 0, .reserved = reserved,
+                   .cfg = cfg, .intervals = &intervals, .begins = begins};
     int err = SUCCESS;
     for (int b = 0; b < cfg->nblocks && err == SUCCESS; b++) {
         _PyRegBlock *blk = &cfg->blocks[b];
         o.lenient = !blk->reachable;
         if (!blk->continued) {
+            o.position = blk->start;
             for (int s = 0; s < IR_MAX_SLOTS; s++) {
+                if (occ[s] >= 0) {
+                    record_interval(&o, s, occ[s]);
+                }
                 occ[s] = -1;
             }
             // The stack at a region's entry is canonical, and every value
@@ -1173,11 +1344,13 @@ _PyRegCfg_Compact(_PyRegCfg *cfg)
             o.nreserved = 0;
             for (int k = 0; k < blk->startdepth; k++) {
                 occ[k] = _PyReg_CANON(cfg, k);
+                begins[k] = blk->start;
                 o.top = k + 1;
             }
         }
         for (int i = blk->start; err == SUCCESS && i < blk->end; i++) {
             _PyRegOp *op = &cfg->ops[i];
+            o.position = i;
             if (op->opcode != _PyReg_DEAD) {
                 release_folded(cfg, &o, i);
                 err = compact_op(cfg, &o, op);
@@ -1187,9 +1360,26 @@ _PyRegCfg_Compact(_PyRegCfg *cfg)
             }
         }
     }
+    o.position = cfg->nops;
+    for (int h = 0; h < IR_MAX_SLOTS; h++) {
+        if (occ[h] >= 0) {
+            record_interval(&o, h, occ[h]);
+        }
+    }
+    if (intervals.failed) {
+        err = ERROR;
+    }
+    if (err == SUCCESS) {
+        err = relocate_scalars(cfg, &intervals);
+    }
     PyMem_Free(reserved);
     PyMem_Free(occ);
+    PyMem_Free(begins);
+    PyMem_Free(intervals.latest);
+    PyMem_Free(intervals.heads);
+    PyMem_Free(intervals.items);
     RETURN_IF_ERROR(err);
+    cfg->ntemps = 0;
     // The frame holds the values at every region's entry, where the
     // unwinder puts an exception, and every slot that a word names
     for (int b = 0; b < cfg->nblocks; b++) {
@@ -1454,27 +1644,13 @@ _PyRegCfg_Verify(_PyRegCfg *cfg, const char *after, int physical)
                 // are live after it and not written by it
                 int *out = _PyReg_OUT(cfg, op);
                 int *in = _PyReg_IN(cfg, op);
+                /* EH survivors are explicit physical homes. Canonical
+                 * identities remain pinned; no suffix ordering is required. */
                 if (op->except >= 0) {
                     int hd = handler_base(cfg, op->except);
-                    int first = nl + hd;
-                    for (int bit = 0; bit < lv.nwords * 64; bit++) {
-                        if (!BIT_GET(work, bit)) {
-                            continue;
-                        }
-                        int v = bit < IR_MAX_SLOTS ? nl + bit
-                                : _PyReg_FRESH0(cfg) + bit - IR_MAX_SLOTS;
-                        int s = _PyRegCfg_Slot(cfg, v);
-                        int is_out = 0;
-                        for (int j = 0; j < op->nout; j++) {
-                            is_out |= out[j] == v;
-                        }
-                        if (is_out) {
-                            continue;
-                        }
-                        if (bit < hd ? s != nl + bit : s < first) {
-                            err = verify_error(after, op, "a temporary that "
-                                               "the unwinder would not find "
-                                               "or would release");
+                    for (int k = 0; k < hd; k++) {
+                        if (_PyRegCfg_Slot(cfg, _PyReg_CANON(cfg, k)) != nl + k) {
+                            err = verify_error(after, op, "a moved canonical handler identity");
                             break;
                         }
                     }

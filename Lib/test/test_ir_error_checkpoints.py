@@ -309,7 +309,7 @@ class ErrorCheckpointTests(unittest.TestCase):
         ]
         code = make_code(words, slots=5,
             locals=("payload", "iterator", "mutable")).replace(
-                co_argcount=2, co_exceptiontable=exception_entry(3, 1, 5, 6 << 1))
+                co_argcount=2, co_exceptiontable=exception_entry(3, 1, 5, 6 << 1, keep=range(3, 6)))
         function = types.FunctionType(code, globals())
         observations = []
         monitor = sys.monitoring

@@ -52,7 +52,7 @@ class CreatedPlanTests(unittest.TestCase):
     def test_observer_recovery_entry_cannot_inherit_normal_entry_proof(self):
         code = make_code([("RETURN_GENERATOR", 4095, 1)], locals=("value",))
         locations, _ = position_parts(code.co_linetable)
-        event = (0, 0, 0, code.co_firstlineno, code.co_firstlineno, 0, 1, 0, 1, 0)
+        event = (0, 0, 0, code.co_firstlineno, code.co_firstlineno, 0, 1, 0, 1, 0, 0)
         self.assert_plan(code.replace(**observation_tables(locations, [event])), False)
 
     def test_free_variable_count_is_admitted_before_local_only_transfer(self):

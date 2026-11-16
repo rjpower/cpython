@@ -626,9 +626,23 @@ PyAPI_FUNC(uint8_t) _PyIR_ShadowFramePhase(struct _PyInterpreterFrame *frame);
  * pinning code; this active view does not survive callbacks or transitions. */
 typedef struct {
     uint16_t nbindings, scratch_limit;
-    uint32_t nranges;
+    uint16_t nranges, flags;
     const _PyIRPhaseRange *ranges;
 } _PyIRHomeView;
+#if SIZEOF_VOID_P == 8
+static_assert(sizeof(_PyIRHomeView) == 16, "home view geometry");
+static_assert(offsetof(_PyIRHomeView, ranges) == 8, "home view range offset");
+#endif
+
+/* Cleanup retains the reached readable selection after individual owners have
+ * been detached. It weakens non-NULL facts, never readability. */
+#define _PyIR_HOME_VIEW_NULLABLE 1u
+static inline int
+_PyIR_HomeRangeNullable(const _PyIRHomeView *view, const _PyIRPhaseRange *range)
+{
+    return (view->flags & _PyIR_HOME_VIEW_NULLABLE) ||
+           (range->flags & _PyIR_PHASE_RANGE_NULLABLE);
+}
 
 /* Returns NONE before reading homes if the active publication is not covered.
  * Candidate authority permits the NULL-shadow comparison only. MUST_READABLE

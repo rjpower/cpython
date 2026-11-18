@@ -3266,12 +3266,13 @@ _PyObject_LookupSpecialMethod(_PyInterpreterFrame *frame, PyObject *attr, PyValu
 {
     assert(PyValue_IsNull(*method));
     assert(!PyValue_IsNull(*self));
-    PyObject *attr_owner = Py_NewRef(attr);
+    /* The caller keeps attr alive. The type is read from *self, whose
+     * __class__ a descriptor can reassign, so it is pinned. */
     PyTypeObject *tp = PyValue_TYPE(*self);
     Py_INCREF(tp);
     PyValue found = PyValue_NULL;
     int rc = -1;
-    (void)_PyType_LookupValueAndVersion(tp, attr_owner, &found);
+    (void)_PyType_LookupValueAndVersion(tp, attr, &found);
     if (PyValue_IsNull(found)) {
         rc = 0;
         goto done;
@@ -3325,7 +3326,6 @@ _PyObject_LookupSpecialMethod(_PyInterpreterFrame *frame, PyObject *attr, PyValu
 done:
     PyValue_XCLOSE(found);
     Py_DECREF(tp);
-    Py_DECREF(attr_owner);
     return rc;
 }
 
@@ -3538,10 +3538,11 @@ vectorcall_maybe_value(PyThreadState *tstate, PyObject *name,
                        const PyValue *args, Py_ssize_t nargs)
 {
     assert(nargs >= 1);
-    PyObject *self_owner = Py_NewRef(PyValue_AsKnownObjectBorrow(PyValue_Borrow(args[0])));
+    /* The caller keeps args[0] alive for the whole call. */
+    PyObject *self = PyValue_AsKnownObjectBorrow(PyValue_Borrow(args[0]));
     PyObject *func = NULL;
     PyValue result = PyValue_NULL;
-    int unbound = lookup_maybe_method(self_owner, name, &func);
+    int unbound = lookup_maybe_method(self, name, &func);
     if (unbound < 0) {
         if (!PyErr_Occurred()) {
             result = PyValue_NotImplemented;
@@ -3551,7 +3552,6 @@ vectorcall_maybe_value(PyThreadState *tstate, PyObject *name,
         result = vectorcall_unbound_value(tstate, unbound, func, args, nargs);
     }
     Py_XDECREF(func);
-    Py_DECREF(self_owner);
     return result;
 }
 

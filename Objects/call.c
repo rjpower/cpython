@@ -979,43 +979,28 @@ PyObject_VectorcallMethod(PyObject *name, PyObject *const *args,
     PyObject *boxes[4];
     _PyValueTemps temps = {boxes, 0, 4};
     PyObject *result = NULL;
-    _PyCValue self, method;
-    _PyThreadState_PushCValue(tstate, &self);
+    _PyCValue method;
     _PyThreadState_PushCValue(tstate, &method);
+    /* The caller keeps args[0] alive; status 1 makes it the receiver. */
     _PyStatusValue found = _PyValue_GetMethod(PyValue_FromObjectBorrow(args[0]), name);
     if (found.status < 0) {
         goto done;
     }
     method.ref = _PyValue_Publish(&found.value);
-    if (found.status == 1) {
-        self.ref = PyValue_DUP(PyValue_FromObjectBorrow(args[0]));
-    }
     PyObject *callable = _PyValueTemps_ObjectAt(&temps, method.ref, BOX_SITE_CALL);
     if (callable == NULL) {
         goto done;
     }
-    PyObject *receiver = NULL;
-    if (!PyValue_IsNull(self.ref)) {
-        receiver = _PyValueTemps_ObjectAt(&temps, self.ref, BOX_SITE_CALL);
-        if (receiver == NULL) {
-            goto done;
-        }
-    }
     EVAL_CALL_STAT_INC_IF_FUNCTION(EVAL_CALL_METHOD, callable);
-    if (receiver == NULL) {
+    if (found.status == 0) {
         result = _PyObject_VectorcallTstate(tstate, callable, args + 1, nargsf - 1, kwnames);
     }
-    else if (receiver == args[0]) {
+    else {
         result = _PyObject_VectorcallTstate(tstate, callable, args,
                                            nargsf & ~PY_VECTORCALL_ARGUMENTS_OFFSET, kwnames);
     }
-    else {
-        result = _PyObject_VectorcallPrepend(tstate, callable, receiver, args + 1,
-                                            nargsf - 1, kwnames);
-    }
 done:
     _PyThreadState_PopCValue(tstate, &method);
-    _PyThreadState_PopCValue(tstate, &self);
     _PyValueTemps_Close(&temps);
     return result;
 }

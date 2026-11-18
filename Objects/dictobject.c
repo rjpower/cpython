@@ -1393,16 +1393,8 @@ int
     }
     assert(PyValue_IsLanguageValue(key));
     assert(hash != -1);
-
-    /* Equality can remove the query's last external owner. Capture the found
-     * value before releasing our query pin, which can itself reenter. */
-    PyValue query = PyValue_XDUP(key);
-    PyValue owned = PyValue_NULL;
-    int status = dict_lookup_value((PyDictObject *)op, PyValue_Borrow(query),
-                                   hash, &owned);
-    PyValue_XCLOSE(query);
-    *result = owned;
-    return status;
+    /* The caller keeps the dictionary and the key alive through equality. */
+    return dict_lookup_value((PyDictObject *)op, key, hash, result);
 }
 
 
@@ -2072,26 +2064,19 @@ dict_get_value(PyDictObject *mp, PyValueBorrow key, PyValue *result)
     if (can_use_cached_str_lookup(mp, cached)) {
         return _PyDict_GetValue_KnownHash((PyObject *)mp, key, cached, result);
     }
-    PyObject *dict_owner = Py_NewRef(mp);
-    PyValue query = PyValue_XDUP(key);
-    PyValue value = PyValue_NULL;
+    /* The caller keeps the dictionary and the key alive for the whole call
+     * (the value-slot contract), so hashing and equality need no pins. */
     Py_hash_t hash = cached;
     if (hash == -1) {
-        hash = _PyValue_Hash(query);
+        hash = _PyValue_Hash(key);
     }
-    int status = -1;
     if (hash != -1) {
-        status = dict_lookup_value(mp, PyValue_Borrow(query), hash, &value);
+        return dict_lookup_value(mp, key, hash, result);
     }
-    else if (PyValue_IsObject(query)) {
-        dict_unhashable_type((PyObject *)mp, PyValue_AsKnownObjectBorrow(query));
+    if (PyValue_IsObject(key)) {
+        dict_unhashable_type((PyObject *)mp, PyValue_AsKnownObjectBorrow(key));
     }
-    /* Hashing and cleanup can remove the inputs' last external owners. Keep
-     * the selected snapshot independent until every local owner is retired. */
-    PyValue_XCLOSE(query);
-    Py_XDECREF(dict_owner);
-    *result = value;
-    return status;
+    return -1;
 }
 
 int

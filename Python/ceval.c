@@ -2192,6 +2192,15 @@ generator_complete_publish(PyThreadState *tstate, _PyInterpreterFrame *frame,
  * the caller, _PyEval_EvalFrameLoop().  It runs the frame to its end: the
  * value that INTERPRETER_EXIT takes, or NULL with an exception set.
  * start_frame takes the word and slots from frame. */
+/* H4 diagnosis model only: the one out-of-line effect of a handler that rule 4
+ * outlines.  The model stubs handlers that the measured kernels never run. */
+__attribute__((noipa)) int
+_PyIR_StubEffect(PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord word,
+                 const char *name)
+{
+    _Py_FatalErrorFormat(__func__, "stubbed handler %s ran", name);
+}
+
 static Py_NO_INLINE PyValue
 ir_evaluate(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwflag)
 {

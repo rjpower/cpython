@@ -346,6 +346,7 @@ typedef struct _PyEvalActivation {
     _PyInterpreterFrame *source_error_frame;
     _PyExceptionHandler source_error_handler;
     const _PyIRObserverSpec *observer_context;
+    int gen_remaining;   /* IR_GEN_EFFECT() to GEN_COMPLETE_EFFECT */
 } _PyEvalActivation;
 
 typedef enum {

@@ -83,11 +83,10 @@
 #define IR_GEN_SET(F, S, IP, V) \
     do { \
         _PyInterpreterFrame *ir_gen_frame = (F); \
-        PyValue *ir_gen_slots = (S); \
+        (void)(S); \
         _PyInstr *ir_gen_next = (IP); \
         PyValue ir_gen_value = (V); \
         frame = ir_gen_frame; \
-        slots = ir_gen_slots; \
         next_instr = ir_gen_next; \
         ir_word = ir_gen_value.bits; \
     } while (0)
@@ -95,6 +94,13 @@
     do { \
         IR_GEN_SET(F, S, IP, V); \
         goto TARGET_##NAME; \
+    } while (0)
+/* GEN_COMPLETE_EFFECT takes the count of send inputs still in their homes
+ * through the activation. */
+#define IR_GEN_EFFECT(REMAINING, IP, V) \
+    do { \
+        IR_ACTIVATION()->gen_remaining = (REMAINING); \
+        IR_GEN_JUMP(GEN_COMPLETE_EFFECT, frame, NULL, IP, V); \
     } while (0)
 #define IR_GEN_JUMP_TO(TARGET_ADDRESS, F, S, IP, V) \
     do { \

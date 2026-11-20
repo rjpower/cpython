@@ -2196,7 +2196,9 @@ static Py_NO_INLINE PyValue
 ir_evaluate(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwflag)
 {
 #include "ir_targets.h"
-    PyValue *slots = _PyFrame_Slots(frame);
+    /* The frame's slots are frame->base, read where used rather than kept
+     * as a sixth value live across every dispatch. */
+#define slots (frame->base)
     _PyInstr *next_instr = frame->instr_ptr;
     _PyIRWord ir_word = 0;
     /* What PROCESS_ERROR_AT passes to process_error */
@@ -2209,7 +2211,7 @@ ir_evaluate(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwflag)
     if (throwflag) {
         goto LABEL_throw_error;
     }
-    goto LABEL_start_frame;
+    goto *&&LABEL_start_frame;
 
 #include "ceval_generator.h"
 #include "generated_ir_cases.c.h"
@@ -2221,7 +2223,6 @@ ir_evaluate(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwflag)
             tstate, frame, ir_error_origin, ir_error_entry);
         if (ir_error_result.disposition == _PyIR_ERROR_HANDLED) {
             frame = tstate->current_frame;
-            slots = _PyFrame_Slots(frame);
             next_instr = ir_error_result.next;
             int opcode;
             NEXTOPARG();
@@ -2230,6 +2231,7 @@ ir_evaluate(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwflag)
         }
         return PyValue_NULL;
     }
+#undef slots
 }
 
 void

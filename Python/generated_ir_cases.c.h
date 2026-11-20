@@ -11,6 +11,7 @@
             (void)(opcode);
             _PyIRWord* this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_ADD);
@@ -66,6 +67,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_ADD_FLOAT);
@@ -126,6 +128,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_ADD_INT);
@@ -205,6 +208,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_ADD_UNICODE);
@@ -294,6 +298,7 @@
             (void)(opcode);
             _PyIRWord* this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_AND);
@@ -349,6 +354,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_AND_INT);
@@ -420,6 +426,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_EXTEND);
@@ -491,6 +498,7 @@
             (void)(opcode);
             _PyIRWord* this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_FLOOR_DIVIDE);
@@ -546,6 +554,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_FLOOR_DIVIDE_INT);
@@ -627,6 +636,7 @@
             (void)(opcode);
             _PyIRWord* this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_INPLACE_ADD);
@@ -682,6 +692,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_INPLACE_ADD_UNICODE);
@@ -765,6 +776,7 @@
             (void)(opcode);
             _PyIRWord* this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_INPLACE_AND);
@@ -820,6 +832,7 @@
             (void)(opcode);
             _PyIRWord* this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_INPLACE_FLOOR_DIVIDE);
@@ -875,6 +888,7 @@
             (void)(opcode);
             _PyIRWord* this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_INPLACE_LSHIFT);
@@ -930,6 +944,7 @@
             (void)(opcode);
             _PyIRWord* this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_INPLACE_MATRIX_MULTIPLY);
@@ -985,6 +1000,7 @@
             (void)(opcode);
             _PyIRWord* this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_INPLACE_MULTIPLY);
@@ -1040,6 +1056,7 @@
             (void)(opcode);
             _PyIRWord* this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_INPLACE_OR);
@@ -1095,6 +1112,7 @@
             (void)(opcode);
             _PyIRWord* this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_INPLACE_POWER);
@@ -1150,6 +1168,7 @@
             (void)(opcode);
             _PyIRWord* this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_INPLACE_REMAINDER);
@@ -1205,6 +1224,7 @@
             (void)(opcode);
             _PyIRWord* this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_INPLACE_RSHIFT);
@@ -1260,6 +1280,7 @@
             (void)(opcode);
             _PyIRWord* this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_INPLACE_SUBTRACT);
@@ -1315,6 +1336,7 @@
             (void)(opcode);
             _PyIRWord* this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_INPLACE_TRUE_DIVIDE);
@@ -1370,6 +1392,7 @@
             (void)(opcode);
             _PyIRWord* this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_INPLACE_XOR);
@@ -1425,6 +1448,7 @@
             (void)(opcode);
             _PyIRWord* this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_LSHIFT);
@@ -1480,6 +1504,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_LSHIFT_INT);
@@ -1566,6 +1591,7 @@
             (void)(opcode);
             _PyIRWord* this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_MATRIX_MULTIPLY);
@@ -1621,6 +1647,7 @@
             (void)(opcode);
             _PyIRWord* this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_MULTIPLY);
@@ -1676,6 +1703,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_MULTIPLY_FLOAT);
@@ -1736,6 +1764,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_MULTIPLY_INT);
@@ -1815,6 +1844,7 @@
             (void)(opcode);
             _PyIRWord* this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_OR);
@@ -1870,6 +1900,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_OR_INT);
@@ -1941,6 +1972,7 @@
             (void)(opcode);
             _PyIRWord* this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_POWER);
@@ -1996,6 +2028,7 @@
             (void)(opcode);
             _PyIRWord* this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_REMAINDER);
@@ -2051,6 +2084,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_REMAINDER_INT);
@@ -2132,6 +2166,7 @@
             (void)(opcode);
             _PyIRWord* this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_RSHIFT);
@@ -2187,6 +2222,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_RSHIFT_INT);
@@ -2264,6 +2300,7 @@
             (void)(opcode);
             _PyIRWord* this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_SUBSCR);
@@ -2319,6 +2356,7 @@
             (void)(opcode);
             _PyIRWord* this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_SUBSCR_DICT);
@@ -2389,6 +2427,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_SUBSCR_GETITEM);
@@ -2475,6 +2514,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_SUBSCR_LIST_INT);
@@ -2556,6 +2596,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_SUBSCR_LIST_SLICE);
@@ -2644,6 +2685,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_SUBSCR_STR_INT);
@@ -2738,6 +2780,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_SUBSCR_TUPLE_INT);
@@ -2818,6 +2861,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_SUBSCR_USTR_INT);
@@ -2911,6 +2955,7 @@
             (void)(opcode);
             _PyIRWord* this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_SUBTRACT);
@@ -2966,6 +3011,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_SUBTRACT_FLOAT);
@@ -3026,6 +3072,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_SUBTRACT_INT);
@@ -3105,6 +3152,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_TRUEDIV_FLOAT);
@@ -3169,6 +3217,7 @@
             (void)(opcode);
             _PyIRWord* this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_TRUE_DIVIDE);
@@ -3224,6 +3273,7 @@
             (void)(opcode);
             _PyIRWord* this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_XOR);
@@ -3279,6 +3329,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_OP_XOR_INT);
@@ -3350,6 +3401,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BINARY_SLICE);
@@ -3400,6 +3452,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BUILD_INTERPOLATION);
@@ -3449,6 +3502,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BUILD_LIST);
@@ -3478,6 +3532,7 @@
             (void)(opcode);
             _PyIRWord* this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BUILD_MAP);
@@ -3508,6 +3563,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BUILD_SET);
@@ -3560,6 +3616,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BUILD_SLICE);
@@ -3597,6 +3654,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BUILD_STRING);
@@ -3627,6 +3685,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BUILD_TEMPLATE);
@@ -3668,6 +3727,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(BUILD_TUPLE);
@@ -3697,6 +3757,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(CACHE);
@@ -3708,6 +3769,7 @@
         TARGET(CALL) {
             int opcode = CALL;
             (void)(opcode);
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(CALL);
@@ -3800,6 +3862,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(CALL_ALLOC_AND_ENTER_INIT);
@@ -3960,6 +4023,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(CALL_BOUND_METHOD_EXACT_ARGS);
@@ -4146,6 +4210,7 @@
             (void)(opcode);
             _PyIRWord* this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(CALL_BOUND_METHOD_GENERAL);
@@ -4272,6 +4337,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(CALL_BUILTIN_CLASS);
@@ -4372,6 +4438,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(CALL_BUILTIN_FAST);
@@ -4473,6 +4540,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(CALL_BUILTIN_FAST_WITH_KEYWORDS);
@@ -4574,6 +4642,7 @@
             (void)(opcode);
             _PyIRWord* this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(CALL_BUILTIN_O);
@@ -4682,6 +4751,7 @@
             (void)(opcode);
             _PyIRWord* this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(CALL_EX_NON_PY_GENERAL);
@@ -4780,6 +4850,7 @@
             (void)(opcode);
             _PyIRWord* this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(CALL_EX_PY);
@@ -4897,6 +4968,7 @@
         TARGET(CALL_FUNCTION_EX) {
             int opcode = CALL_FUNCTION_EX;
             (void)(opcode);
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(CALL_FUNCTION_EX);
@@ -4986,6 +5058,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(CALL_INTRINSIC_1);
@@ -5034,6 +5107,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(CALL_INTRINSIC_2);
@@ -5089,6 +5163,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(CALL_ISINSTANCE);
@@ -5181,6 +5256,7 @@
         TARGET(CALL_KW) {
             int opcode = CALL_KW;
             (void)(opcode);
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(CALL_KW);
@@ -5273,6 +5349,7 @@
             (void)(opcode);
             _PyIRWord* this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(CALL_KW_BOUND_METHOD);
@@ -5390,6 +5467,7 @@
             (void)(opcode);
             _PyIRWord* this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(CALL_KW_NON_PY);
@@ -5456,6 +5534,7 @@
             (void)(opcode);
             _PyIRWord* this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(CALL_KW_PY);
@@ -5552,6 +5631,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(CALL_LEN);
@@ -5650,6 +5730,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(CALL_LIST_APPEND);
@@ -5788,6 +5869,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(CALL_METHOD_DESCRIPTOR_FAST);
@@ -5908,6 +5990,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(CALL_METHOD_DESCRIPTOR_FAST_WITH_KEYWORDS);
@@ -6027,6 +6110,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(CALL_METHOD_DESCRIPTOR_NOARGS);
@@ -6164,6 +6248,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(CALL_METHOD_DESCRIPTOR_O);
@@ -6310,6 +6395,7 @@
             (void)(opcode);
             _PyIRWord* this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(CALL_NON_PY_GENERAL);
@@ -6376,6 +6462,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(CALL_PY_EXACT_ARGS);
@@ -6523,6 +6610,7 @@
             (void)(opcode);
             _PyIRWord* this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(CALL_PY_GENERAL);
@@ -6619,6 +6707,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(CALL_STR_1);
@@ -6711,6 +6800,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(CALL_TUPLE_1);
@@ -6803,6 +6893,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(CALL_TYPE_1);
@@ -6884,6 +6975,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(CHECK_EG_MATCH);
@@ -6936,6 +7028,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(CHECK_EXC_MATCH);
@@ -6972,6 +7065,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(CLEANUP_THROW);
@@ -7006,6 +7100,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(CLEANUP_THROW);
@@ -7039,6 +7134,7 @@
         TARGET(COMPARE_OP) {
             int opcode = COMPARE_OP;
             (void)(opcode);
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(COMPARE_OP);
@@ -7108,6 +7204,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(COMPARE_OP_FLOAT);
@@ -7184,6 +7281,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(COMPARE_OP_INT);
@@ -7258,6 +7356,7 @@
         TARGET(COMPARE_OP_JUMP) {
             int opcode = COMPARE_OP_JUMP;
             (void)(opcode);
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(COMPARE_OP_JUMP);
@@ -7334,6 +7433,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(COMPARE_OP_JUMP_FLOAT);
@@ -7415,6 +7515,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(COMPARE_OP_JUMP_INT);
@@ -7496,6 +7597,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(COMPARE_OP_JUMP_STR);
@@ -7594,6 +7696,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(COMPARE_OP_STR);
@@ -7687,6 +7790,7 @@
         TARGET(CONTAINS_OP) {
             int opcode = CONTAINS_OP;
             (void)(opcode);
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(CONTAINS_OP);
@@ -7758,6 +7862,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(CONTAINS_OP_DICT);
@@ -7832,6 +7937,7 @@
         TARGET(CONTAINS_OP_JUMP) {
             int opcode = CONTAINS_OP_JUMP;
             (void)(opcode);
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(CONTAINS_OP_JUMP);
@@ -7910,6 +8016,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(CONTAINS_OP_JUMP_DICT);
@@ -7991,6 +8098,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(CONTAINS_OP_JUMP_SET);
@@ -8079,6 +8187,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(CONTAINS_OP_SET);
@@ -8162,6 +8271,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(CONVERT_VALUE);
@@ -8203,6 +8313,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(COPY);
@@ -8225,6 +8336,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(COPY_FREE_VARS);
@@ -8246,6 +8358,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(DELETE_DEREF);
@@ -8266,6 +8379,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(DELETE_FAST);
@@ -8290,6 +8404,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(DELETE_SUBSCR);
@@ -8319,6 +8434,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(DICT_MERGE);
@@ -8370,6 +8486,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(DICT_UPDATE);
@@ -8431,6 +8548,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(END_ASYNC_FOR);
@@ -8493,6 +8611,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(END_SEND);
@@ -8525,6 +8644,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(EXIT_INIT_CHECK);
@@ -8547,6 +8667,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(FORMAT_SIMPLE);
@@ -8589,6 +8710,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(FORMAT_WITH_SPEC);
@@ -8622,6 +8744,7 @@
         TARGET(FOR_ITER) {
             int opcode = FOR_ITER;
             (void)(opcode);
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(FOR_ITER);
@@ -8684,6 +8807,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(FOR_ITER_GEN);
@@ -8747,6 +8871,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(FOR_ITER_LIST);
@@ -8817,6 +8942,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(FOR_ITER_RANGE);
@@ -8890,6 +9016,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(FOR_ITER_TUPLE);
@@ -8952,6 +9079,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(FOR_ITER_VIRTUAL);
@@ -9007,6 +9135,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(GET_AITER);
@@ -9072,6 +9201,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(GET_ANEXT);
@@ -9096,6 +9226,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(GET_AWAITABLE);
@@ -9131,6 +9262,7 @@
         TARGET(GET_ITER) {
             int opcode = GET_ITER;
             (void)(opcode);
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(GET_ITER);
@@ -9176,6 +9308,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(GET_ITER_SELF);
@@ -9210,6 +9343,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(GET_ITER_VIRTUAL);
@@ -9244,6 +9378,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(GET_LEN);
@@ -9270,6 +9405,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(IMPORT_FROM);
@@ -9307,6 +9443,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(IMPORT_NAME);
@@ -9375,6 +9512,7 @@
             (void)(opcode);
             _PyIRWord* this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(INSTRUMENTED_CALL);
@@ -9450,6 +9588,7 @@
             (void)(opcode);
             _PyIRWord* this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(INSTRUMENTED_CALL_FUNCTION_EX);
@@ -9501,6 +9640,7 @@
             (void)(opcode);
             _PyIRWord* this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(INSTRUMENTED_CALL_KW);
@@ -9572,6 +9712,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(INSTRUMENTED_COMPARE_OP_JUMP);
@@ -9667,6 +9808,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(INSTRUMENTED_CONTAINS_OP_JUMP);
@@ -9764,6 +9906,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(INSTRUMENTED_END_ASYNC_FOR);
@@ -9842,6 +9985,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(INSTRUMENTED_END_SEND);
@@ -9894,6 +10038,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(INSTRUMENTED_FOR_ITER);
@@ -9952,6 +10097,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(INSTRUMENTED_INSTRUCTION);
@@ -9975,6 +10121,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(INSTRUMENTED_IS_OP_JUMP);
@@ -10069,6 +10216,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(INSTRUMENTED_JUMP_BACKWARD);
@@ -10108,6 +10256,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(INSTRUMENTED_JUMP_FORWARD);
@@ -10137,6 +10286,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(INSTRUMENTED_JUMP_IF_FALSE_OR_POP);
@@ -10205,6 +10355,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(INSTRUMENTED_JUMP_IF_TRUE_OR_POP);
@@ -10274,6 +10425,7 @@
             _PyIRWord* const prev_instr = frame->instr_ptr;
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(INSTRUMENTED_LINE);
@@ -10310,6 +10462,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(INSTRUMENTED_LOAD_SUPER_ATTR);
@@ -10416,6 +10569,7 @@
             _PyIRWord* const prev_instr = frame->instr_ptr;
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(INSTRUMENTED_POP_ITER);
@@ -10459,6 +10613,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(INSTRUMENTED_POP_JUMP_IF_FALSE);
@@ -10534,6 +10689,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(INSTRUMENTED_POP_JUMP_IF_NONE);
@@ -10595,6 +10751,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(INSTRUMENTED_POP_JUMP_IF_NOT_NONE);
@@ -10656,6 +10813,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(INSTRUMENTED_POP_JUMP_IF_TRUE);
@@ -10731,6 +10889,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(INSTRUMENTED_RESUME);
@@ -10786,6 +10945,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(INSTRUMENTED_RETURN_VALUE);
@@ -10841,6 +11001,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(INSTRUMENTED_RETURN_VALUE_EMPTY);
@@ -10896,6 +11057,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(INSTRUMENTED_YIELD_DELEGATED);
@@ -10952,6 +11114,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(INSTRUMENTED_YIELD_VALUE);
@@ -11030,6 +11193,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(INTERPRETER_EXIT);
@@ -11066,6 +11230,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(IS_OP);
@@ -11118,6 +11283,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(IS_OP_JUMP);
@@ -11178,6 +11344,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(JUMP_BACKWARD);
@@ -11203,6 +11370,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(JUMP_BACKWARD_NO_INTERRUPT);
@@ -11218,6 +11386,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(JUMP_FORWARD);
@@ -11232,6 +11401,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(JUMP_IF_FALSE_OR_POP);
@@ -11266,6 +11436,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(JUMP_IF_TRUE_OR_POP);
@@ -11300,6 +11471,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LIST_APPEND);
@@ -11329,6 +11501,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LIST_EXTEND);
@@ -11384,6 +11557,7 @@
         TARGET(LOAD_ATTR) {
             int opcode = LOAD_ATTR;
             (void)(opcode);
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_ATTR);
@@ -11455,6 +11629,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_ATTR_CLASS);
@@ -11517,6 +11692,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_ATTR_CLASSMETHOD);
@@ -11605,6 +11781,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_ATTR_CLASS_WITH_METACLASS_CHECK);
@@ -11678,6 +11855,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_ATTR_GETATTRIBUTE_OVERRIDDEN);
@@ -11770,6 +11948,7 @@
             (void)(opcode);
             _PyIRWord* this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_ATTR_INSTANCE_VALUE);
@@ -11844,6 +12023,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_ATTR_METHOD_LAZY_DICT);
@@ -11909,6 +12089,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_ATTR_METHOD_NO_DICT);
@@ -11964,6 +12145,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_ATTR_METHOD_WITH_VALUES);
@@ -12029,6 +12211,7 @@
             (void)(opcode);
             _PyIRWord* this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_ATTR_MODULE);
@@ -12101,6 +12284,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_ATTR_NONDESCRIPTOR_NO_DICT);
@@ -12152,6 +12336,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_ATTR_NONDESCRIPTOR_WITH_VALUES);
@@ -12213,6 +12398,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_ATTR_PROPERTY);
@@ -12300,6 +12486,7 @@
             (void)(opcode);
             _PyIRWord* this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_ATTR_SHAPE);
@@ -12361,6 +12548,7 @@
             (void)(opcode);
             _PyIRWord* this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_ATTR_SHAPE);
@@ -12421,6 +12609,7 @@
             (void)(opcode);
             _PyIRWord* this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_ATTR_SHAPE);
@@ -12479,6 +12668,7 @@
             (void)(opcode);
             _PyIRWord* this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_ATTR_SHAPE);
@@ -12536,6 +12726,7 @@
             (void)(opcode);
             _PyIRWord* this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_ATTR_SLOT);
@@ -12600,6 +12791,7 @@
             (void)(opcode);
             _PyIRWord* this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_ATTR_WITH_HINT);
@@ -12704,6 +12896,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_BUILD_CLASS);
@@ -12732,6 +12925,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_COMMON_CONSTANT);
@@ -12750,6 +12944,7 @@
         TARGET(LOAD_CONST) {
             int opcode = LOAD_CONST;
             (void)(opcode);
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_CONST);
@@ -12771,6 +12966,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_CONST_INLINE_FLOAT);
@@ -12791,6 +12987,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_CONST_INLINE_INT);
@@ -12811,6 +13008,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_DEREF);
@@ -12836,6 +13034,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_FAST);
@@ -12856,6 +13055,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_FAST_AND_CLEAR);
@@ -12876,6 +13076,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_FAST_BORROW);
@@ -12896,6 +13097,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_FAST_CHECK);
@@ -12923,6 +13125,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_FROM_DICT_OR_DEREF);
@@ -12973,6 +13176,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_FROM_DICT_OR_GLOBALS);
@@ -13012,6 +13216,7 @@
         TARGET(LOAD_GLOBAL) {
             int opcode = LOAD_GLOBAL;
             (void)(opcode);
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_GLOBAL);
@@ -13055,6 +13260,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_GLOBAL_BUILTIN);
@@ -13123,6 +13329,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_GLOBAL_MODULE);
@@ -13174,6 +13381,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_LOCALS);
@@ -13197,6 +13405,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_NAME);
@@ -13218,6 +13427,7 @@
         TARGET(LOAD_SMALL_INT) {
             int opcode = LOAD_SMALL_INT;
             (void)(opcode);
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_SMALL_INT);
@@ -13240,6 +13450,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_SMALL_INT_INLINE);
@@ -13263,6 +13474,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_SPECIAL);
@@ -13305,6 +13517,7 @@
         TARGET(LOAD_SUPER_ATTR) {
             int opcode = LOAD_SUPER_ATTR;
             (void)(opcode);
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_SUPER_ATTR);
@@ -13427,6 +13640,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_SUPER_ATTR_ATTR);
@@ -13494,6 +13708,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(LOAD_SUPER_ATTR_METHOD);
@@ -13579,6 +13794,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(MAKE_CELL);
@@ -13599,6 +13815,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(MAKE_FUNCTION);
@@ -13643,6 +13860,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(MAP_ADD);
@@ -13681,6 +13899,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(MATCH_CLASS);
@@ -13753,6 +13972,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(MATCH_KEYS);
@@ -13781,6 +14001,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(MATCH_MAPPING);
@@ -13801,6 +14022,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(MATCH_SEQUENCE);
@@ -13821,6 +14043,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(MATERIALIZE_KWARGS);
@@ -13840,6 +14063,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(NOP);
@@ -13851,6 +14075,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(POP_EXCEPT);
@@ -13872,6 +14097,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(POP_ITER);
@@ -13894,6 +14120,7 @@
         TARGET(POP_JUMP_IF_FALSE) {
             int opcode = POP_JUMP_IF_FALSE;
             (void)(opcode);
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(POP_JUMP_IF_FALSE);
@@ -13951,6 +14178,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(POP_JUMP_IF_FALSE_ALWAYS_TRUE);
@@ -14014,6 +14242,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(POP_JUMP_IF_FALSE_BOOL);
@@ -14054,6 +14283,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(POP_JUMP_IF_FALSE_INT);
@@ -14115,6 +14345,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(POP_JUMP_IF_FALSE_LIST);
@@ -14179,6 +14410,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(POP_JUMP_IF_FALSE_NONE);
@@ -14220,6 +14452,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(POP_JUMP_IF_FALSE_STR);
@@ -14281,6 +14514,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(POP_JUMP_IF_NONE);
@@ -14323,6 +14557,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(POP_JUMP_IF_NOT_NONE);
@@ -14363,6 +14598,7 @@
         TARGET(POP_JUMP_IF_TRUE) {
             int opcode = POP_JUMP_IF_TRUE;
             (void)(opcode);
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(POP_JUMP_IF_TRUE);
@@ -14420,6 +14656,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(POP_JUMP_IF_TRUE_ALWAYS_TRUE);
@@ -14483,6 +14720,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(POP_JUMP_IF_TRUE_BOOL);
@@ -14523,6 +14761,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(POP_JUMP_IF_TRUE_INT);
@@ -14584,6 +14823,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(POP_JUMP_IF_TRUE_LIST);
@@ -14648,6 +14888,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(POP_JUMP_IF_TRUE_NONE);
@@ -14689,6 +14930,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(POP_JUMP_IF_TRUE_STR);
@@ -14750,6 +14992,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(POP_TOP);
@@ -14768,6 +15011,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(PUSH_EXC_INFO);
@@ -14801,6 +15045,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(RAISE_VARARGS);
@@ -14851,6 +15096,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(RERAISE);
@@ -14882,6 +15128,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(RESERVED);
@@ -14895,6 +15142,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(RESUME);
@@ -14938,6 +15186,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(RETURN_GENERATOR);
@@ -14975,6 +15224,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(RETURN_VALUE);
@@ -15022,6 +15272,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(RETURN_VALUE_EMPTY);
@@ -15067,6 +15318,7 @@
         TARGET(SEND) {
             int opcode = SEND;
             (void)(opcode);
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(SEND);
@@ -15181,6 +15433,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(SEND_ASYNC_GEN);
@@ -15247,6 +15500,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(SEND_ASYNC_GEN);
@@ -15315,6 +15569,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(SEND_GEN);
@@ -15389,6 +15644,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(SEND_GEN);
@@ -15465,6 +15721,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(SEND_VIRTUAL);
@@ -15532,6 +15789,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(SEND_VIRTUAL);
@@ -15599,6 +15857,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(SEND);
@@ -15723,6 +15982,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(SETUP_ANNOTATIONS);
@@ -15763,6 +16023,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(SET_ADD);
@@ -15792,6 +16053,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(SET_FUNCTION_ATTRIBUTE);
@@ -15828,6 +16090,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(SET_UPDATE);
@@ -15872,6 +16135,7 @@
         TARGET(STORE_ATTR) {
             int opcode = STORE_ATTR;
             (void)(opcode);
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(STORE_ATTR);
@@ -15926,6 +16190,7 @@
             (void)(opcode);
             _PyIRWord* this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(STORE_ATTR_INSTANCE_VALUE);
@@ -16031,6 +16296,7 @@
             (void)(opcode);
             _PyIRWord* this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(STORE_ATTR_SHAPE);
@@ -16091,6 +16357,7 @@
             (void)(opcode);
             _PyIRWord* this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(STORE_ATTR_SHAPE_ADD);
@@ -16153,6 +16420,7 @@
             (void)(opcode);
             _PyIRWord* this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(STORE_ATTR_SLOT);
@@ -16209,6 +16477,7 @@
             (void)(opcode);
             _PyIRWord* this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(STORE_ATTR_WITH_HINT);
@@ -16319,6 +16588,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(STORE_DEREF);
@@ -16338,6 +16608,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(STORE_FAST);
@@ -16367,6 +16638,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(STORE_GLOBAL);
@@ -16405,6 +16677,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(STORE_NAME);
@@ -16432,6 +16705,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(STORE_SLICE);
@@ -16482,6 +16756,7 @@
         TARGET(STORE_SUBSCR) {
             int opcode = STORE_SUBSCR;
             (void)(opcode);
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(STORE_SUBSCR);
@@ -16537,6 +16812,7 @@
             (void)(opcode);
             _PyIRWord* this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(STORE_SUBSCR_DICT);
@@ -16601,6 +16877,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(STORE_SUBSCR_LIST_INT);
@@ -16701,6 +16978,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(SWAP);
@@ -16725,6 +17003,7 @@
         TARGET(TO_BOOL) {
             int opcode = TO_BOOL;
             (void)(opcode);
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(TO_BOOL);
@@ -16766,6 +17045,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(TO_BOOL_ALWAYS_TRUE);
@@ -16812,6 +17092,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(TO_BOOL_BOOL);
@@ -16831,6 +17112,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(TO_BOOL_INT);
@@ -16875,6 +17157,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(TO_BOOL_LIST);
@@ -16921,6 +17204,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(TO_BOOL_NONE);
@@ -16944,6 +17228,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(TO_BOOL_STR);
@@ -16988,6 +17273,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(UNARY_INVERT);
@@ -17025,6 +17311,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(UNARY_NEGATIVE);
@@ -17070,6 +17357,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(UNARY_NOT);
@@ -17099,6 +17387,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(UNPACK_EX);
@@ -17136,6 +17425,7 @@
         TARGET(UNPACK_SEQUENCE) {
             int opcode = UNPACK_SEQUENCE;
             (void)(opcode);
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(UNPACK_SEQUENCE);
@@ -17195,6 +17485,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(UNPACK_SEQUENCE_LIST);
@@ -17262,6 +17553,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(UNPACK_SEQUENCE_TUPLE);
@@ -17320,6 +17612,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(UNPACK_SEQUENCE_TWO_TUPLE);
@@ -17378,6 +17671,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(WITH_EXCEPT_START);
@@ -17427,6 +17721,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(YIELD_DELEGATED);
@@ -17437,6 +17732,7 @@
             PyValue outgoing = retval;
             _PyFrame_WriteHome(frame, &IR_SLOT(IR_B(ir_word)), PyValue_NULL);
             assert(frame->owner == FRAME_OWNED_BY_GENERATOR);
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             PyGenObject *ir_yield_gen = _PyGen_GetGeneratorFromFrame(frame);
             assert(_PyValue_IsHome(outgoing));
@@ -17463,6 +17759,7 @@
             (void)(opcode);
             _PyIRWord* const this_instr = next_instr;
             (void)this_instr;
+            __asm__("" : "+r"(next_instr));
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(YIELD_VALUE);

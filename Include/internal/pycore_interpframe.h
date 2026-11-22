@@ -632,6 +632,10 @@ _PyFrame_ClearRange(PyValue *begin, PyValue *end)
     }
 }
 
+/* The same for the free variables, which a closure's frame owns: out of line,
+ * as most frames have none. */
+extern void _PyFrame_ClearFreeSlots(PyValue *begin, PyValue *end);
+
 /* Release the first n slots of frame, from the top, so that a finalizer
  * that looks at the frame finds the slots that it has not reached yet intact
  * and the rest NULL.  The n cover the locals, which include the discard
@@ -657,9 +661,9 @@ _PyFrame_ClearSlots(_PyInterpreterFrame *frame, int n)
     else {
         PyValue *consts = locals + exec->const_first;
         PyValue *discard = consts + exec->nconst;
-        // Free variables are rare: the guard keeps the loop out of the way
+        // Free variables are rare: the guard keeps the loop out of line
         if (locals + n > discard + 1) {
-            _PyFrame_ClearRange(discard + 1, locals + n);
+            _PyFrame_ClearFreeSlots(discard + 1, locals + n);
         }
         // The zeroing writes the discard slot for an odd count: clear it first
         _PyFrame_ClearSlot(discard);

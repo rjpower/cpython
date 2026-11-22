@@ -200,6 +200,12 @@ _PyValue_CheckFrameExtent(_PyInterpreterFrame *frame, int extent)
 #endif
 
 void
+_PyFrame_ClearFreeSlots(PyValue *begin, PyValue *end)
+{
+    _PyFrame_ClearRange(begin, end);
+}
+
+void
 _PyFrame_ClearLocals(_PyInterpreterFrame *frame)
 {
     _PyFrame_ClearSlots(frame, _PyFrame_NumSlots(frame));

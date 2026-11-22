@@ -84,7 +84,9 @@
         } \
         _Py_DECREF_STAT_INC(); \
         if (_Py_RARE_BRANCH(--op->ob_refcnt == 0)) { \
-            _Py_Dealloc(op); \
+            _PyReftracerTrack(op, PyRefTracer_DESTROY); \
+            destructor dealloc = Py_TYPE(op)->tp_dealloc; \
+            (*dealloc)(op); \
         } \
     } while (0)
 

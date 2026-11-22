@@ -157,6 +157,14 @@ _PyReleaseCheck_End(_PyReleaseCheck check, const void *freed)
 #  define _PyReleaseCheck_END(NAME, FREED) ((void)0)
 #endif
 
+// The branch is rare: the compiler keeps its code out of the line that the
+// caller runs.
+#if defined(__GNUC__) || defined(__clang__)
+#  define _Py_RARE_BRANCH(x) __builtin_expect(!!(x), 0)
+#else
+#  define _Py_RARE_BRANCH(x) (x)
+#endif
+
 #define _PyReftracerTrack(obj, operation) \
     do { \
         struct _reftracer_runtime_state *tracer = &_PyRuntime.ref_tracer; \
@@ -496,7 +504,9 @@ static inline void Py_DECREF_MORTAL(PyObject *op)
 {
     assert(!_Py_IsStaticImmortal(op));
     _Py_DECREF_STAT_INC();
-    if (--op->ob_refcnt == 0) {
+    // The last count is the rare end: keep its code out of the line that
+    // the caller's handler runs.
+    if (_Py_RARE_BRANCH(--op->ob_refcnt == 0)) {
         _Py_Dealloc(op);
     }
 }
@@ -506,7 +516,7 @@ static inline void Py_DECREF_MORTAL_SPECIALIZED(PyObject *op, destructor destruc
 {
     assert(!_Py_IsStaticImmortal(op));
     _Py_DECREF_STAT_INC();
-    if (--op->ob_refcnt == 0) {
+    if (_Py_RARE_BRANCH(--op->ob_refcnt == 0)) {
         _PyReftracerTrack(op, PyRefTracer_DESTROY);
         destruct(op);
     }

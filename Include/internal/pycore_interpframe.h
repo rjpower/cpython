@@ -412,9 +412,7 @@ extern void _PyFrame_FillConstSlots(_PyInterpreterFrame *frame,
  * an even number of entries: for an odd n the last pair also writes the
  * slot after the last constant, the discard slot, which is NULL in a new
  * frame, from the NULL that pads the image.  Each test takes the next pair
- * only when there are constants for it: no loop and no call.  The exit needs
- * no counterpart: it closes the constant slots with the other locals, and
- * closing an inline or immortal value is a no-op. */
+ * only when there are constants for it: no loop and no call. */
 static inline void
 _PyFrame_CopyConstSlots(PyValue *dst, const PyValue *src, int n)
 {
@@ -427,6 +425,28 @@ _PyFrame_CopyConstSlots(PyValue *dst, const PyValue *src, int n)
             memcpy(dst + 4, src + 4, 2 * sizeof(PyValue));
             if (n > 6) {
                 memcpy(dst + 6, src + 6, 2 * sizeof(PyValue));
+            }
+        }
+    }
+}
+
+/* The exit's counterpart of _PyFrame_CopyConstSlots(): NULL the n constant
+ * slots that an image filled, in the same pairs.  They own no count, so there
+ * is nothing to close, but a popped frame's slots must be NULL for the next
+ * frame, of any code.  For an odd n the last pair also writes the discard
+ * slot, which the caller has already closed. */
+static inline void
+_PyFrame_ZeroConstSlots(PyValue *dst, int n)
+{
+    static_assert(IR_CONST_IMAGE_MAX == 8, "the zeroing has four pairs");
+    assert(1 <= n && n <= IR_CONST_IMAGE_MAX);
+    memset(dst, 0, 2 * sizeof(PyValue));
+    if (n > 2) {
+        memset(dst + 2, 0, 2 * sizeof(PyValue));
+        if (n > 4) {
+            memset(dst + 4, 0, 2 * sizeof(PyValue));
+            if (n > 6) {
+                memset(dst + 6, 0, 2 * sizeof(PyValue));
             }
         }
     }
@@ -584,12 +604,44 @@ _PyFrame_ObjectMayReenter(PyObject *object)
 #endif
 }
 
+/* Release the slot at sp and leave it NULL.  An inline or immortal value is
+ * only NULLed, after one test; a NULL slot is left as it is. */
+static inline void
+_PyFrame_ClearSlot(PyValue *sp)
+{
+    PyValue ref = *sp;
+    if (ref.bits & Py_OWNED_MASK) {
+        // an inline value or an immortal one: nothing to close
+        *sp = PyValue_NULL;
+        return;
+    }
+    if (PyValue_IsNull(ref)) {
+        return;
+    }
+    // a move: cleared before the close, which can run a finalizer
+    *sp = PyValue_NULL;
+    PyValue_CLOSE(ref);
+}
+
+/* Release the slots [begin, end), from the top. */
+static inline void
+_PyFrame_ClearRange(PyValue *begin, PyValue *end)
+{
+    while (end > begin) {
+        _PyFrame_ClearSlot(--end);
+    }
+}
+
 /* Release the first n slots of frame, from the top, so that a finalizer
  * that looks at the frame finds the slots that it has not reached yet intact
  * and the rest NULL.  The n cover the locals, which include the discard
- * slot.  An inline or immortal value, which includes every constant slot
- * that has an image, is only NULLed, after one test; a NULL slot is left as
- * it is. */
+ * slot.
+ * The constant slots that an image filled (_PyFrame_CopyConstSlots()) hold
+ * values that own no count and that nothing writes while the frame runs, so
+ * they are NULLed without a test.  The slots below them can own, and so can
+ * the discard slot after them and any free variables above it.  The slots of
+ * a code with no image (no constants, a mortal constant, or more than
+ * IR_CONST_IMAGE_MAX of them) all go through the test. */
 static inline void
 _PyFrame_ClearSlots(_PyInterpreterFrame *frame, int n)
 {
@@ -598,21 +650,21 @@ _PyFrame_ClearSlots(_PyInterpreterFrame *frame, int n)
 #endif
     PyValue *locals = frame->base;
     assert(n > _PyFrame_DiscardSlot(frame));
-    PyValue *sp = locals + n;
-    while (sp > locals) {
-        sp--;
-        PyValue ref = *sp;
-        if (ref.bits & Py_OWNED_MASK) {
-            // an inline value or an immortal one: nothing to close
-            *sp = PyValue_NULL;
-            continue;
+    const _PyCodeExec *exec = _PyFrame_Exec(frame);
+    if (exec->const_image == NULL) {
+        _PyFrame_ClearRange(locals, locals + n);
+    }
+    else {
+        PyValue *consts = locals + exec->const_first;
+        PyValue *discard = consts + exec->nconst;
+        // Free variables are rare: the guard keeps the loop out of the way
+        if (locals + n > discard + 1) {
+            _PyFrame_ClearRange(discard + 1, locals + n);
         }
-        if (PyValue_IsNull(ref)) {
-            continue;
-        }
-        // a move: cleared before the close, which can run a finalizer
-        *sp = PyValue_NULL;
-        PyValue_CLOSE(ref);
+        // The zeroing writes the discard slot for an odd count: clear it first
+        _PyFrame_ClearSlot(discard);
+        _PyFrame_ZeroConstSlots(consts, exec->nconst);
+        _PyFrame_ClearRange(locals, consts);
     }
     Py_CLEAR(frame->f_locals);
 }

@@ -463,29 +463,15 @@ dummy_func(
             val = held;
         }
 
-        macro(UNARY_NEGATIVE) = _UNARY_NEGATIVE + _POP_TOP_ANY;
-
+        tier1 inst(UNARY_NEGATIVE, (value: consumed -- res: owned))
+            exits(abort)
+        {
+            assert(0 && "Executing a stack-only instruction.");
+            Py_FatalError("Executing a stack-only instruction.");
+        }
         // Inline values are negated without a box. Only -Py_INT_MIN leaves
         // the inline range; negating a float that is not NaN gives one that
         // is not.
-        inline_ok op(_UNARY_NEGATIVE, (value: taken -- res: owned, v: moved(value)))
-            effects(runs_python) exits(next, raise)
-        {
-            if (PyValue_IsInlineInt(value)) {
-                res = PyValue_FromInt64(-PyValue_InlineInt64(value));
-            }
-            else if (PyValue_IsInlineFloat(value)) {
-                res = PyValue_FromDoubleNotNaN(-PyValue_InlineFloat(value));
-            }
-            else {
-                res = _PyValue_Negative(value);
-            }
-            if (PyValue_IsNull(res)) {
-                ERROR_NO_POP();
-            }
-            v = value;
-            DEAD(value);
-        }
 
         /* Stack ops only: rule_truth, rule_branch and rule_jump (Python/regcfg.c)
          * lower them to Truth, BranchTruth, BranchNone and Jump
@@ -532,17 +518,11 @@ dummy_func(
             EXIT_IF(!PyUnicode_CheckExact(value_o));
         }
 
-        macro(UNARY_INVERT) = _UNARY_INVERT + _POP_TOP_ANY;
-
-        op(_UNARY_INVERT, (value: taken -- res: owned, v: moved(value)))
-            effects(runs_python) exits(next, raise)
+        tier1 inst(UNARY_INVERT, (value: consumed -- res: owned))
+            exits(abort)
         {
-            res = _PyValue_Invert(value);
-            if (PyValue_IsNull(res)) {
-                ERROR_NO_POP();
-            }
-            v = value;
-            DEAD(value);
+            assert(0 && "Executing a stack-only instruction.");
+            Py_FatalError("Executing a stack-only instruction.");
         }
 
         family(BINARY_OP, INLINE_CACHE_ENTRIES_BINARY_OP) = {
@@ -1761,43 +1741,15 @@ dummy_func(
             ERROR_IF(res == 0);
         }
 
-        family(STORE_ATTR, INLINE_CACHE_ENTRIES_STORE_ATTR) = {
-            STORE_ATTR_INSTANCE_VALUE,
-            STORE_ATTR_SLOT,
-            STORE_ATTR_WITH_HINT,
-            STORE_ATTR_SHAPE,
-            STORE_ATTR_SHAPE_ADD,
-        };
 
-        specializing op(_SPECIALIZE_STORE_ATTR, (v, owner -- v, owner))
-            effects(runs_python) exits(next, jump) feedback(read(counter), read(entry), write(counter), write(entry), write(handler))
+
+
+        tier1 inst(STORE_ATTR, (unused/4, v: consumed, owner: consumed --))
+            exits(abort)
         {
-            #if ENABLE_SPECIALIZATION
-            _PyFbHeader *feedback = FB_COUNTER();
-            if (_PyFb_CounterTriggers(feedback)) {
-                if (!PyValue_IsNull(v)) {
-                    PyObject *name = GETITEM(FRAME_CO_NAMES, oparg);
-                    next_instr = this_instr;
-                    _Py_Specialize_StoreAttr(owner, next_instr, name);
-                    DISPATCH_SAME_OPARG();
-                }
-            }
-            OPCODE_DEFERRED_INC(STORE_ATTR);
-            _PyFb_AdvanceCounter(feedback);
-            #endif  /* ENABLE_SPECIALIZATION */
+            assert(0 && "Executing a stack-only instruction.");
+            Py_FatalError("Executing a stack-only instruction.");
         }
-
-        inline_ok op(_STORE_ATTR, (v: consumed, owner: consumed --))
-            effects(runs_python) exits(next, raise)
-        {
-            PyObject *name = GETITEM(FRAME_CO_NAMES, oparg);
-            int err = _PyValue_SetAttr(owner, name, v);
-            DECREF_INPUTS();
-            ERROR_IF(err);
-        }
-
-        macro(STORE_ATTR) = unused/1 + _SPECIALIZE_STORE_ATTR + unused/3 + _STORE_ATTR;
-
         tier1 inst(STORE_GLOBAL, (v: consumed nullable --))
             exits(abort)
         {
@@ -2336,43 +2288,6 @@ dummy_func(
             }
         }
 
-        inline_ok op(_STORE_ATTR_INSTANCE_VALUE,
-                (offset/1, value: consumed, owner: consumed object --))
-            effects(reads, writes, releases) exits(next, miss)
-        {
-            PyObject *owner_o = PyValue_AsKnownObjectBorrow(owner);
-
-            assert(_PyObject_GetManagedDict(owner_o) == NULL);
-            PyValue *value_ptr = _PyObject_ValueSlot(owner_o, offset);
-#ifdef Py_SHAPES
-            /* This store does not grow the type's shapes.  An addition whose
-             * transition is missing goes to STORE_ATTR, which creates it, so
-             * that the instance keeps a shape. */
-            if (PyValue_IsNull(*value_ptr)) {
-                PyDictValues *values = _PyObject_InlineValues(owner_o);
-                if (_PyShape_TransitionMissing(Py_TYPE(owner_o), values->shape,
-                                               value_ptr - values->values)) {
-                    UNLOCK_OBJECT(owner_o);
-                    EXIT_IF(true, "the type's shape tree lacks the transition");
-                }
-            }
-#endif
-            STAT_INC(STORE_ATTR, hit);
-            PyValue item = TAKE(value);
-            PyValue old_value = _PyValueSlot_Exchange(value_ptr, item);
-            if (PyValue_IsNull(old_value)) {
-                PyDictValues *values = _PyObject_InlineValues(owner_o);
-                Py_ssize_t index = value_ptr - values->values;
-                _PyDictValues_AddToInsertionOrder(values, index);
-#ifdef Py_SHAPES
-                _PyDictValues_SetShape(values,
-                    _PyShape_FindTransition(Py_TYPE(owner_o), values->shape, index));
-#endif
-            }
-            UNLOCK_OBJECT(owner_o);
-            PyValue_XCLOSE(owner);
-            PyValue_XCLOSE(old_value);
-        }
 
         op(_LOCK_OBJECT, (value: object -- value))
             effects() exits(next, miss, deopt)
@@ -2380,130 +2295,14 @@ dummy_func(
             DEOPT_IF(!LOCK_OBJECT(PyValue_AsKnownObjectBorrow(value)));
         }
 
-        macro(STORE_ATTR_INSTANCE_VALUE) =
-            unused/1 +
-            _LOCK_OBJECT +
-            _GUARD_TYPE_VERSION_LOCKED +
-            _GUARD_DORV_NO_DICT +
-            _STORE_ATTR_INSTANCE_VALUE;
 
-        leaf inline_ok op(_STORE_ATTR_SHAPE,
-                (offset/1, value: consumed, owner: consumed object --))
-            effects(reads, writes, releases) exits(next)
-        {
-            PyObject *owner_o = PyValue_AsKnownObjectBorrow(owner);
-            PyValue *value_ptr = _PyObject_ValueSlot(owner_o, offset);
-            PyValue item = TAKE(value);
-            // The shape guard shows the slot filled
-            PyValue old_value = _PyValueSlot_ExchangeFilled(value_ptr, item);
-            STAT_INC(STORE_ATTR, hit);
-            PyValue_XCLOSE(owner);
-            PyValue_CLOSE(old_value);
-        }
 
-        macro(STORE_ATTR_SHAPE) =
-            unused/1 +
-            _GUARD_TYPE_VERSION +
-            _GUARD_SHAPE +
-            _STORE_ATTR_SHAPE;
 
-        leaf inline_ok op(_STORE_ATTR_SHAPE_ADD,
-                (shape_to/0, offset/1, value: consumed, owner: consumed object --))
-            effects(reads, writes, releases) exits(next)
-        {
-            PyObject *owner_o = PyValue_AsKnownObjectBorrow(owner);
-            PyValue *value_ptr = _PyObject_ValueSlot(owner_o, offset);
-            PyValue item = TAKE(value);
-            // The shape guard shows the attribute absent: the slot holds NULL
-            _PyValueSlot_Fill(value_ptr, item);
-            PyDictValues *values = _PyObject_InlineValues(owner_o);
-            _PyDictValues_AddToInsertionOrder(values, value_ptr - values->values);
-            _PyDictValues_SetShape(values, (uint8_t)shape_to);
-            STAT_INC(STORE_ATTR, hit);
-            PyValue_XCLOSE(owner);
-        }
 
-        macro(STORE_ATTR_SHAPE_ADD) =
-            unused/1 +
-            _GUARD_TYPE_VERSION +
-            _GUARD_SHAPE +
-            _STORE_ATTR_SHAPE_ADD;
 
-        inline_ok op(_STORE_ATTR_WITH_HINT,
-                (hint/1, value: consumed, owner: consumed object --))
-            effects(reads, writes, releases, runs_python) exits(next, deopt, raise)
-        {
-            PyObject *owner_o = PyValue_AsKnownObjectBorrow(owner);
-            assert(Py_TYPE(owner_o)->tp_flags & Py_TPFLAGS_MANAGED_DICT);
-            PyDictObject *dict = _PyObject_GetManagedDict(owner_o);
-            DEOPT_IF(dict == NULL, "the owner has no dict");
-            DEOPT_IF(!LOCK_OBJECT(dict), "the dict is locked by another thread");
-            assert(PyDict_CheckExact((PyObject *)dict));
-            PyObject *name = GETITEM(FRAME_CO_NAMES, oparg);
-            PyDictKeysObject *dk = dict->ma_keys;
-            // Split keys are shared with other dicts, which append to them
-            // under the keys lock rather than this dict's lock.
-            if (hint >= (size_t)FT_ATOMIC_LOAD_SSIZE_RELAXED(dk->dk_nentries) ||
-                    dk->dk_kind == DICT_KEYS_GENERAL) {
-                UNLOCK_OBJECT(dict);
-                DEOPT_IF(true, "the hint is past the entries, or the keys are general");
-            }
-            PyDictUnicodeEntry *ep = DK_UNICODE_ENTRIES(dk) + hint;
-            if (FT_ATOMIC_LOAD_PTR_RELAXED(ep->me_key) != name) {
-                UNLOCK_OBJECT(dict);
-                DEOPT_IF(true, "the hinted entry names another key");
-            }
-            // A split table keeps its values, such as an object's inline
-            // values, apart from its keys.
-            PyValue *value_ptr = dict->ma_values == NULL ?
-                &ep->me_value : &dict->ma_values->values[hint];
-            if (PyValue_IsNull(*value_ptr)) {
-                UNLOCK_OBJECT(dict);
-                DEOPT_IF(true, "the hinted entry holds no value");
-            }
-            if (dict->_ma_watcher_tag & DICT_WATCHER_MASK) {
-                /* A watcher error's unraisable hook may reenter. Do not
-                 * retain a raw slot pointer across the provider call. */
-                UNLOCK_OBJECT(dict);
-                int err = _PyDict_SetValue(dict,
-                    PyValue_FromObjectBorrow(name), value);
-                DECREF_INPUTS();
-                ERROR_IF(err < 0);
-            }
-            else {
-                PyValue item = TAKE(value);
-                PyValue old_value = _PyValueSlot_ExchangeFilled(value_ptr, item);
-                UNLOCK_OBJECT(dict);
-                PyValue_XCLOSE(owner);
-                PyValue_XCLOSE(old_value);
-            }
-            STAT_INC(STORE_ATTR, hit);
-        }
 
-        macro(STORE_ATTR_WITH_HINT) =
-            unused/1 +
-            _GUARD_TYPE_VERSION +
-            _STORE_ATTR_WITH_HINT;
 
-        leaf op(_STORE_ATTR_SLOT, (index/1, value: consumed, owner: consumed object --))
-            effects(reads, writes, releases) exits(next, deopt)
-        {
-            PyObject *owner_o = PyValue_AsKnownObjectBorrow(owner);
 
-            DEOPT_IF(!LOCK_OBJECT(owner_o));
-            PyValue *addr = _PyObject_ValueSlot(owner_o, index);
-            STAT_INC(STORE_ATTR, hit);
-            PyValue item = TAKE(value);
-            PyValue old_value = _PyValueSlot_Exchange(addr, item);
-            UNLOCK_OBJECT(owner_o);
-            PyValue_XCLOSE(owner);
-            PyValue_XCLOSE(old_value);
-        }
-
-        macro(STORE_ATTR_SLOT) =
-            unused/1 +
-            _GUARD_TYPE_VERSION +
-            _STORE_ATTR_SLOT;
 
         family(COMPARE_OP, INLINE_CACHE_ENTRIES_COMPARE_OP) = {
             COMPARE_OP_FLOAT,
@@ -3055,76 +2854,39 @@ dummy_func(
             }
         }
 
-        outlined inst(GET_LEN, (obj -- obj, len: owned exact(PyLong_Type)))
-            effects(runs_python) exits(next, raise)
+        tier1 inst(GET_LEN, (obj -- obj, len: owned exact(PyLong_Type)))
+            exits(abort)
         {
-            // PUSH(len(TOS))
-            Py_ssize_t len_i = _PyValue_Size(obj);
-            ERROR_IF(len_i < 0);
-            len = PyValue_FromInt64(len_i);
-            ERROR_IF(PyValue_IsNull(len));
+            assert(0 && "Executing a stack-only instruction.");
+            Py_FatalError("Executing a stack-only instruction.");
         }
 
-        op(_MATCH_CLASS,
-                (subject: taken, type: taken, names: taken assumed(object) by codegen_pattern_class
-                 -- attrs: owned, s: moved(subject), tp: moved(type), n: moved(names)))
-            effects(runs_python) exits(next, raise)
+        tier1 inst(MATCH_CLASS, (subject: consumed, type: consumed, names: consumed -- attrs: owned))
+            exits(abort)
         {
-            // Pop TOS and TOS1. Set TOS to a tuple of attributes on success, or
-            // None on failure.
-            assert(PyTuple_CheckExact(PyValue_AsKnownObjectBorrow(names)));
-            // The class pattern may name a number: MatchClass rejects it
-            PyObject *attrs_o = _PyEval_MatchClass(tstate,
-                subject,
-                type, oparg,
-                PyValue_AsKnownObjectBorrow(names));
-            if (attrs_o) {
-                assert(PyTuple_CheckExact(attrs_o));  // Success!
-                attrs = PyValue_FromObjectSteal(attrs_o);
-            }
-            else {
-                if (_PyErr_Occurred(tstate)) { // Error!
-                    ERROR_NO_POP();
-                }
-                attrs = PyValue_None;  // Failure!
-            }
-            s = subject;
-            tp = type;
-            n = names;
-            INPUTS_DEAD();
+            assert(0 && "Executing a stack-only instruction.");
+            Py_FatalError("Executing a stack-only instruction.");
         }
-
-        outlined macro(MATCH_CLASS) = _MATCH_CLASS + _POP_TOP_ANY + _POP_TOP_ANY + _POP_TOP_ANY;
-
-        outlined inst(MATCH_MAPPING, (subject -- subject, res: owned exact(PyBool_Type)))
-            effects(reads) exits(next)
+        tier1 inst(MATCH_MAPPING, (subject -- subject, res: owned exact(PyBool_Type)))
+            exits(abort)
         {
-            int match = PyValue_TYPE(subject)->tp_flags & Py_TPFLAGS_MAPPING;
-            res = match ? PyValue_True : PyValue_False;
+            assert(0 && "Executing a stack-only instruction.");
+            Py_FatalError("Executing a stack-only instruction.");
         }
-
-        outlined inst(MATCH_SEQUENCE, (subject -- subject, res: owned exact(PyBool_Type)))
-            effects(reads) exits(next)
+        tier1 inst(MATCH_SEQUENCE, (subject -- subject, res: owned exact(PyBool_Type)))
+            exits(abort)
         {
-            int match = PyValue_TYPE(subject)->tp_flags & Py_TPFLAGS_SEQUENCE;
-            res = match ? PyValue_True : PyValue_False;
+            assert(0 && "Executing a stack-only instruction.");
+            Py_FatalError("Executing a stack-only instruction.");
         }
-
-        outlined inst(MATCH_KEYS,
+        tier1 inst(MATCH_KEYS,
                 (subject: assumed(object) by MATCH_MAPPING, keys: assumed(object) by codegen_pattern_mapping
                  -- subject, keys, values_or_none: owned))
-            effects(runs_python) exits(next, raise)
+            exits(abort)
         {
-            // On successful match, PUSH(values). Otherwise, PUSH(None).
-            // MATCH_MAPPING has accepted the subject: a mapping, not a number
-            assert(PyValue_IsObject(subject));
-            assert(PyValue_IsObject(keys));
-            PyObject *values_or_none_o = _PyEval_MatchKeys(tstate,
-                PyValue_AsKnownObjectBorrow(subject), PyValue_AsKnownObjectBorrow(keys));
-            ERROR_IF(values_or_none_o == NULL);
-            values_or_none = PyValue_FromObjectSteal(values_or_none_o);
+            assert(0 && "Executing a stack-only instruction.");
+            Py_FatalError("Executing a stack-only instruction.");
         }
-
         family(GET_ITER, INLINE_CACHE_ENTRIES_GET_ITER) = {
             GET_ITER_SELF,
             GET_ITER_VIRTUAL,
@@ -3782,272 +3544,59 @@ dummy_func(
         }
 
         // Feedback: func_version
-        family(CALL_KW, INLINE_CACHE_ENTRIES_CALL_KW) = {
-            CALL_KW_BOUND_METHOD,
-            CALL_KW_PY,
-            CALL_KW_NON_PY,
-        };
 
-        inline_ok op(_MONITOR_CALL_KW,
-                (callable, self_or_null, args[oparg], unused
-                 -- callable, self_or_null, args[oparg], unused))
-            effects(runs_python) exits(next, raise)
+
+
+
+
+
+
+
+
+
+
+
+        eval_break tier1 inst(CALL_KW, (unused/3, callable: consumed, self_or_null: consumed, args[oparg]: consumed, kwnames: consumed -- res: owned))
+            exits(abort)
         {
-            IR_MONITOR_CALL();
+            assert(0 && "Executing a stack-only instruction.");
+            Py_FatalError("Executing a stack-only instruction.");
         }
-
-        inline_ok op(_MAYBE_EXPAND_METHOD_KW,
-                (callable, self_or_null, unused[oparg], unused
-                 -- callable, self_or_null, unused[oparg], unused))
-            effects(runs_python) exits(next, raise)
+        tier1 inst(INSTRUMENTED_CALL_KW, (unused/3, callable: consumed, self_or_null: consumed, args[oparg]: consumed, kwnames: consumed -- res: owned))
+            exits(abort)
         {
-            IR_PREPARE_CALL_METHOD();
-        }
-
-        inline_ok op(_DO_CALL_KW,
-                (callable: taken, self_or_null: taken, args[oparg]: taken, kwnames: borrowed
-                 -- res: owned))
-            effects(runs_python, switches_frame) exits(next, raise, enter)
-        {
-            IR_INVOKE_CALL();
-        }
-
-        inline_ok op(_PY_FRAME_KW,
-                (callable: taken, self_or_null: taken, args[oparg]: taken, kwnames: borrowed
-                 -- new_frame: owned))
-            effects(runs_python, switches_frame) exits(next, raise, enter)
-        {
-            IR_INVOKE_CALL();
-        }
-
-        inline_ok op(_PY_FRAME_KW_GUARDED,
-                (callable: taken, self_or_null: taken, args[oparg]: taken, kwnames: borrowed
-                 -- new_frame: owned))
-            effects(runs_python, switches_frame) exits(next, raise, enter)
-        {
-            IR_INVOKE_GUARDED_PYTHON_CALL();
-        }
-
-        op(_CHECK_FUNCTION_VERSION_KW,
-                (func_version/2, callable: object, unused, unused[oparg], unused
-                 -- callable: exact(PyFunction_Type) func_version(func_version), unused, unused[oparg], unused))
-            effects(reads) exits(next, miss)
-        {
-            PyObject *callable_o = PyValue_AsKnownObjectBorrow(callable);
-            EXIT_IF(!PyFunction_Check(callable_o));
-            PyFunctionObject *func = (PyFunctionObject *)callable_o;
-            EXIT_IF(func->func_version != func_version);
-        }
-
-        macro(CALL_KW_PY) =
-            unused/1 + // Skip over the entry distance
-            _CHECK_PEP_523 +
-            _CHECK_FUNCTION_VERSION_KW +
-            _CHECK_RECURSION_REMAINING +
-            _PY_FRAME_KW_GUARDED +
-            _SAVE_RETURN_SLOT +
-            _PUSH_FRAME;
-
-        op(_CHECK_METHOD_VERSION_KW,
-                (func_version/2, callable: object, null, unused[oparg], unused
-                 -- callable: exact(PyMethod_Type), null, unused[oparg], unused))
-            effects(reads) exits(next, miss) state(call_state -- call_state: self(absent))
-            paths(callable.im_func: exact(PyFunction_Type) func_version(func_version))
-        {
-            PyObject *callable_o = PyValue_AsKnownObjectBorrow(callable);
-
-            EXIT_IF(Py_TYPE(callable_o) != &PyMethod_Type);
-            PyObject *func = ((PyMethodObject *)callable_o)->im_func;
-            EXIT_IF(!PyFunction_Check(func));
-            EXIT_IF(((PyFunctionObject *)func)->func_version != func_version);
-            EXIT_IF(call_state & CALL_SELF_PRESENT);
-        }
-
-        inline_ok op(_EXPAND_METHOD_KW,
-                (callable, self_or_null, unused[oparg], unused
-                 -- callable, self_or_null, unused[oparg], unused))
-            effects(runs_python) exits(next, raise)
-        {
-            IR_PREPARE_CALL_METHOD();
-        }
-
-        macro(CALL_KW_BOUND_METHOD) =
-            unused/1 + // Skip over the entry distance
-            _CHECK_PEP_523 +
-            _CHECK_METHOD_VERSION_KW +
-            _EXPAND_METHOD_KW +
-            _PY_FRAME_KW +
-            _SAVE_RETURN_SLOT +
-            _PUSH_FRAME;
-
-        specializing op(_SPECIALIZE_CALL_KW,
-                (callable, self_or_null, unused[oparg], kwnames
-                 -- callable, self_or_null, unused[oparg], kwnames))
-            effects(runs_python) exits(next, raise) feedback(read(counter), read(entry), write(counter), write(entry), write(handler))
-        {
-            #if ENABLE_SPECIALIZATION
-            _PyFbHeader *feedback = FB_COUNTER();
-            if (_PyFb_CounterTriggers(feedback)) {
-                /* As in _SPECIALIZE_CALL */
-                IR_BEGIN_CALL_EFFECTS();
-                _Py_Specialize_CallKw(callable, self_or_null, kwnames, this_instr, oparg);
-                IR_REFRESH_CALL();
-            }
-            else {
-                OPCODE_DEFERRED_INC(CALL_KW);
-                _PyFb_AdvanceCounter(feedback);
-            }
-            #endif  /* ENABLE_SPECIALIZATION */
-        }
-
-        macro(CALL_KW) =
-            unused/1 + _SPECIALIZE_CALL_KW +
-            unused/2 +
-            _MAYBE_EXPAND_METHOD_KW +
-            _DO_CALL_KW;
-
-        macro(INSTRUMENTED_CALL_KW) =
-            unused/1 +
-            unused/2 +
-            _MAYBE_EXPAND_METHOD_KW +
-            _MONITOR_CALL_KW +
-            _DO_CALL_KW;
-
-        inline_ok op(_CHECK_IS_NOT_PY_CALLABLE_KW,
-                (callable, unused, unused[oparg], unused -- callable, unused, unused[oparg], unused))
-            effects(reads) exits(next, miss)
-        {
-            if (PyValue_IsObject(callable)) {
-                PyObject *callable_o = PyValue_AsKnownObjectBorrow(callable);
-                EXIT_IF(PyFunction_Check(callable_o),
-                        "the callable is a Python function");
-                EXIT_IF(Py_TYPE(callable_o) == &PyMethod_Type,
-                        "the callable is a bound method");
-            }
+            assert(0 && "Executing a stack-only instruction.");
+            Py_FatalError("Executing a stack-only instruction.");
         }
 
 
-        inline_ok op(_CALL_KW_NON_PY,
-                (callable: taken, self_or_null: taken, args[oparg]: taken, kwnames: borrowed
-                 -- res: owned))
-            effects(runs_python, switches_frame) exits(next, raise, enter)
+
+
+
+
+
+
+        eval_break tier1 inst(CALL_FUNCTION_EX, (unused/1, func: consumed, self_or_null: consumed, callargs: consumed, kwargs: consumed -- result: owned))
+            exits(abort)
         {
-            IR_INVOKE_CALL();
+            assert(0 && "Executing a stack-only instruction.");
+            Py_FatalError("Executing a stack-only instruction.");
         }
 
-        macro(CALL_KW_NON_PY) =
-            unused/1 + // Skip over the entry distance
-            unused/2 +
-            _CHECK_IS_NOT_PY_CALLABLE_KW +
-            _CALL_KW_NON_PY;
-
-        family(CALL_FUNCTION_EX, INLINE_CACHE_ENTRIES_CALL_FUNCTION_EX) = {
-            CALL_EX_PY,
-            CALL_EX_NON_PY_GENERAL,
-        };
-
-        inline_ok op(_MAKE_CALLARGS_A_TUPLE,
-                (func, unused, callargs, kwargs -- func, unused, callargs, kwargs))
-            effects(runs_python) exits(next, raise)
-        {
-            IR_PREPARE_CALL_TUPLE();
-        }
-
-        inline_ok op(_DO_CALL_FUNCTION_EX,
-                (func_st: taken, null: taken, callargs_st: taken, kwargs_st: taken
-                 -- result: owned))
-            effects(runs_python, switches_frame) exits(next, raise, enter)
-        {
-            IR_INVOKE_CALL();
-        }
-
-        specializing op(_SPECIALIZE_CALL_FUNCTION_EX,
-                (func, unused, callargs, unused -- func, unused, callargs, unused))
-            effects(runs_python) exits(next, raise) feedback(read(counter), read(entry), write(counter), write(entry), write(handler))
-        {
-        #if ENABLE_SPECIALIZATION
-            _PyFbHeader *feedback = FB_COUNTER();
-            if (_PyFb_CounterTriggers(feedback)) {
-                /* As in _SPECIALIZE_CALL */
-                IR_BEGIN_CALL_EFFECTS();
-                _Py_Specialize_CallFunctionEx(func, callargs, this_instr);
-                IR_REFRESH_CALL();
-            }
-            else {
-                OPCODE_DEFERRED_INC(CALL_FUNCTION_EX);
-                _PyFb_AdvanceCounter(feedback);
-            }
-        #endif  /* ENABLE_SPECIALIZATION */
-        }
-
-        macro(CALL_FUNCTION_EX) =
-            unused/1 + _SPECIALIZE_CALL_FUNCTION_EX +
-            _MAKE_CALLARGS_A_TUPLE +
-            _DO_CALL_FUNCTION_EX +
-            _CHECK_PERIODIC_AT_END;
-
-        op(_CHECK_IS_PY_CALLABLE_EX,
-                (func_st: object, unused, unused, unused
-                 -- func_st: exact(PyFunction_Type), unused, unused, unused))
-            effects(reads) exits(next, miss)
-        {
-            PyObject *func = PyValue_AsKnownObjectBorrow(func_st);
-            EXIT_IF(!PyFunction_Check(func));
-            EXIT_IF(((PyFunctionObject *)func)->vectorcall != _PyFunction_Vectorcall,
-                    "the function has its own vectorcall");
-        }
-
-        inline_ok op(_PY_FRAME_EX,
-                (func_st: taken, null: taken, callargs_st: taken, kwargs_st: taken
-                 -- ex_frame: owned))
-            effects(runs_python, switches_frame) exits(next, raise, enter)
-        {
-            IR_INVOKE_CALL();
-        }
 
         // call_run_ex() makes the argument tuple, which may run Python, and
         // then derives the kind of call from the callable again: the guard
         // before it is the only one
-        macro(CALL_EX_PY) =
-            unused/1 +
-            _CHECK_PEP_523 +
-            _CHECK_IS_PY_CALLABLE_EX +
-            _MAKE_CALLARGS_A_TUPLE +
-            _PY_FRAME_EX +
-            _SAVE_RETURN_SLOT +
-            _PUSH_FRAME;
 
-        op(_CHECK_IS_NOT_PY_CALLABLE_EX,
-                (func_st: object, unused, unused, unused
-                 -- func_st, unused, unused, unused))
-            effects(reads) exits(next, miss)
+
+
+
+        tier1 inst(INSTRUMENTED_CALL_FUNCTION_EX, (unused/1, func: consumed, self_or_null: consumed, callargs: consumed, kwargs: consumed -- result: owned))
+            exits(abort)
         {
-            PyObject *func = PyValue_AsKnownObjectBorrow(func_st);
-            EXIT_IF(Py_TYPE(func) == &PyFunction_Type && ((PyFunctionObject *)func)->vectorcall == _PyFunction_Vectorcall,
-                    "not a Python function with the standard vectorcall");
+            assert(0 && "Executing a stack-only instruction.");
+            Py_FatalError("Executing a stack-only instruction.");
         }
-
-        inline_ok op(_CALL_FUNCTION_EX_NON_PY_GENERAL,
-                (func_st: taken, null: taken, callargs_st: taken, kwargs_st: taken
-                 -- result: owned))
-            effects(runs_python, switches_frame) exits(next, raise, enter)
-        {
-            IR_INVOKE_CALL();
-        }
-
-        macro(CALL_EX_NON_PY_GENERAL) =
-            unused/1 +
-            _CHECK_IS_NOT_PY_CALLABLE_EX +
-            _MAKE_CALLARGS_A_TUPLE +
-            _CALL_FUNCTION_EX_NON_PY_GENERAL +
-            _CHECK_PERIODIC_AT_END;
-
-        macro(INSTRUMENTED_CALL_FUNCTION_EX) =
-            unused/1 +
-            _MAKE_CALLARGS_A_TUPLE +
-            _DO_CALL_FUNCTION_EX +
-            _CHECK_PERIODIC_AT_END;
-
         /* A stack op only: its words are Function.Make. */
         tier1 inst(MAKE_FUNCTION, (codeobj_st: consumed -- func: owned))
             exits(abort)

@@ -1363,6 +1363,14 @@ def record_edge(w: Walk, st: State, t: Exit) -> None:
     edge = EDGE_OF_EXIT.get(t.kind)
     if edge is None:
         return
+    assert w.family is not None
+    if t.kind == "jump" and not any(
+            isinstance(a, Name) and a.name == p.name for a in t.args
+            for p in w.family.params):
+        # A jump to a head the arm computed is no edge of the word's
+        # static successors: the word it skips is still run by the
+        # other arms, and the arm leaves the homes as that word would
+        return
     if t.kind in ("enter", "yield"):
         names: list[str | None] = [t.resume] if t.resume else []
     else:

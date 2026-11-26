@@ -3467,6 +3467,62 @@ _PyRop_PushGetItem(PyThreadState *tstate, _PyInterpreterFrame *frame,
     return pushed;
 }
 
+/* The rows of ForIter.DictItems (Python/register_ops/iteration.rop): the
+ * word that follows the ForIter word unpacks its item into two homes */
+static inline const _PyIRWord *
+_PyRop_FoldedUnpack(const _PyIRWord *site)
+{
+    return site + _PyIR_WordLength(site[0]);
+}
+
+static inline bool
+_PyRop_DictItemsFolds(_PyInterpreterFrame *frame, const _PyIRWord *site,
+                      PyValueBorrow receiver)
+{
+    (void)frame;
+    if (!PyValue_IsObject(receiver) ||
+        Py_TYPE(PyValue_AsKnownObjectBorrow(receiver)) != &PyDictIterItem_Type)
+    {
+        return false;
+    }
+    _PyIRWord unpack = FT_ATOMIC_LOAD_UINT64_RELAXED(*_PyRop_FoldedUnpack(site));
+    int handler = IR_HANDLER(unpack);
+    return _PyIR_HandlerFamily[handler] == IR_FAMILY_Unpack &&
+        !(_PyIR_HandlerFlags[handler] & _PyIR_H_INSTRUMENTED) &&
+        IR_A(unpack) == 2 && IR_B(unpack) == IR_A(site[0]);
+}
+
+static inline int
+_PyRop_DictItemsStep(_PyInterpreterFrame *frame, const _PyIRWord *site,
+                     PyValueBorrow receiver)
+{
+    const _PyIRWord *unpack = _PyRop_FoldedUnpack(site);
+    int handler = IR_HANDLER(*unpack);
+    PyValue items[2] = {PyValue_NULL, PyValue_NULL};
+    int found = _PyDictIterItem_Next(PyValue_AsKnownObjectBorrow(receiver), items);
+    if (found <= 0) {
+        return found;
+    }
+    // The elements of an unpack word run last to first, as its other arms
+    // store them: the key goes to the second home.  Both homes are written
+    // before the old values close.
+    PyValue old[2];
+    for (int i = 0; i < 2; i++) {
+        PyValue *home = &frame->base[_PyIR_SpanElement(unpack, handler, i)];
+        old[i] = _PyFrame_TakeHome(frame, home);
+        _PyFrame_WriteHome(frame, home, items[1 - i]);
+    }
+    PyValue_XCLOSE(old[0]);
+    PyValue_XCLOSE(old[1]);
+    return 1;
+}
+
+static inline _PyInstr *
+_PyRop_AfterFoldedUnpack(_PyInstr *next_head)
+{
+    return next_head + _PyIR_WordLength(*next_head);
+}
+
 static inline PyValue
 _PyRop_CallType1(_PyInterpreterFrame *frame, const _PyIRWord *head)
 {

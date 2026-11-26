@@ -444,6 +444,102 @@ class SpecializedTests(unittest.TestCase):
         self.assertEqual(f(items), [1, 2, 3, 4])
 
 
+class DictItemsTests(unittest.TestCase):
+    """ForIter.DictItems stores the key and the value in the homes of the
+    unpack word that follows and goes on after that word"""
+
+    @cpython_only
+    @requires_specialization
+    def test_a_warm_loop_folds_the_unpack(self):
+        import _testinternalcapi
+
+        def f(d):
+            out = []
+            for k, v in d.items():
+                out.append((k, v))
+            return out
+
+        d = {"a": 1, "b": 2}
+        for _ in range(100):
+            f(d)
+        words = [w[0] for w in _testinternalcapi.get_ir(f.__code__, True)]
+        self.assertIn("ForIter.DictItems", words)
+
+    def test_keys_and_values_land_in_their_targets(self):
+        def f(d):
+            out = []
+            for k, v in d.items():
+                out.append((k, v))
+            return out
+
+        d = {"a": 1, "b": 2, "c": 3}
+        for _ in range(100):
+            self.assertEqual(f(d), [("a", 1), ("b", 2), ("c", 3)])
+        self.assertEqual(f({}), [])
+
+    def test_targets_that_are_attributes_or_items_are_not_folded(self):
+        class Box:
+            pass
+
+        def f(d, box, cells):
+            for box.k, cells[0] in d.items():
+                pass
+            return box.k, cells[0]
+
+        d = {"a": 1, "b": 2}
+        for _ in range(100):
+            self.assertEqual(f(d, Box(), [None]), ("b", 2))
+
+    def test_the_old_values_close_after_both_stores(self):
+        log = []
+
+        class Noisy:
+            def __init__(self, tag):
+                self.tag = tag
+
+            def __del__(self):
+                log.append(self.tag)
+
+        def f(d):
+            k = v = None
+            for k, v in d.items():
+                pass
+            return k, v
+
+        for _ in range(100):
+            log.clear()
+            d = {Noisy("k"): Noisy("v")}
+            f(d)
+            self.assertEqual(log, [])
+            d.clear()
+            self.assertEqual(sorted(log), ["k", "v"])
+
+    def test_a_dict_that_changes_size_raises(self):
+        def f(d):
+            for k, v in d.items():
+                d[k + "x"] = v
+
+        for _ in range(100):
+            with self.assertRaises(RuntimeError):
+                f({"a": 1})
+
+    def test_a_loop_that_stops_early_and_a_generator_body(self):
+        def f(d):
+            for k, v in d.items():
+                if v == 2:
+                    break
+            return k
+
+        def g(d):
+            for k, v in d.items():
+                yield k, v
+
+        d = {"a": 1, "b": 2, "c": 3}
+        for _ in range(100):
+            self.assertEqual(f(d), "b")
+            self.assertEqual(list(g(d)), [("a", 1), ("b", 2), ("c", 3)])
+
+
 def warm_generator_loop(f, n=100):
     for _ in range(n):
         f(i for i in range(3))

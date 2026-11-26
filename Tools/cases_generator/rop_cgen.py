@@ -1257,7 +1257,11 @@ class ArmLowerer:
             # A stub reports BRANCH and leaves the target to its caller.
             (target,) = t.args
             assert isinstance(target, Name)
-            self.emit(f"IR_BRANCH({self.operand_value(target.name)});")
+            # A head the arm computed (a split arm, which has no stub) goes
+            # as it is
+            where = (self.operand_value(target.name) if target.name in self.placements
+                     else self.expr(target))
+            self.emit(f"IR_BRANCH({where});")
         elif t.kind == "dispatch":
             # The word goes on under the handler the arm computed, with the
             # fields it has

@@ -488,7 +488,7 @@ _PyIR_Rop_Stub_SuperAttr_Generic(
     _PyRop_Backoff(&((_PyFbUnary *)IR_FB(IR_D(ir_word)))->h);
     goto rop_SuperAttr_Generic_Run;
     rop_SuperAttr_Generic_Failed:
-    PROCESS_ERROR_AT(RAISE, 180, this_instr);
+    PROCESS_ERROR_AT(RAISE, 181, this_instr);
 }
 
 static Py_NO_INLINE int
@@ -554,7 +554,7 @@ _PyIR_Rop_Stub_SuperAttrExplicit_Generic(
     _PyRop_Backoff(&((_PyFbUnary *)IR_FB(IR_D(ir_word)))->h);
     goto rop_SuperAttrExplicit_Generic_Run;
     rop_SuperAttrExplicit_Generic_Failed:
-    PROCESS_ERROR_AT(RAISE, 182, this_instr);
+    PROCESS_ERROR_AT(RAISE, 183, this_instr);
 }
 
 static Py_NO_INLINE int
@@ -633,7 +633,7 @@ _PyIR_Rop_Stub_SuperMethod_Generic(
     _PyRop_Backoff(&((_PyFbUnary *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff)))->h);
     goto rop_SuperMethod_Generic_Run;
     rop_SuperMethod_Generic_Failed:
-    PROCESS_ERROR_AT(RAISE, 184, this_instr);
+    PROCESS_ERROR_AT(RAISE, 185, this_instr);
 }
 
 static Py_NO_INLINE int
@@ -712,7 +712,7 @@ _PyIR_Rop_Stub_SuperMethodExplicit_Generic(
     _PyRop_Backoff(&((_PyFbUnary *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff)))->h);
     goto rop_SuperMethodExplicit_Generic_Run;
     rop_SuperMethodExplicit_Generic_Failed:
-    PROCESS_ERROR_AT(RAISE, 186, this_instr);
+    PROCESS_ERROR_AT(RAISE, 187, this_instr);
 }
 
 static Py_NO_INLINE int
@@ -798,7 +798,7 @@ _PyIR_Rop_Stub_Unpack_Generic(
     }
     goto rop_Unpack_Generic_adapt_before_use_unpack1_Run;
     rop_Unpack_Generic_Failed:
-    PROCESS_ERROR_AT(RAISE, 196, this_instr);
+    PROCESS_ERROR_AT(RAISE, 197, this_instr);
 }
 
 static Py_NO_INLINE int
@@ -997,7 +997,7 @@ _PyIR_Rop_Stub_GetMethod_Generic(
     a_all18 = (_PyRopAnchors){1, {a_view0}, {a_owned0}};
     srcs19 = (_PyRopSrcs){frame, 1, {!!(ir_word & IR_F_LOCAL_C)}, {home_obj}};
     _PyRop_RetireFailedCall(&a_all18, &srcs19);
-    PROCESS_ERROR_AT(RAISE, 101, this_instr);
+    PROCESS_ERROR_AT(RAISE, 102, this_instr);
     rop_GetMethod_Generic_getmethod_at_origin1_Moved:
     IR_STUB_ESCAPE();
     _PyRop_DiscardResult(getmethod_at_origin1_dropped);
@@ -1119,7 +1119,7 @@ _PyIR_Rop_Stub_SetItem_Generic(
     a_all5 = (_PyRopAnchors){3, {a_view0, a_view1, a_view2}, {a_owned0, a_owned1, a_owned2}};
     srcs6 = (_PyRopSrcs){frame, 3, {!!(ir_word & IR_F_LOCAL_B), !!(ir_word & IR_F_LOCAL_A), !!(ir_word & IR_F_LOCAL_C)}, {home_key, home_obj, home_value}};
     _PyRop_RetireFailedCall(&a_all5, &srcs6);
-    PROCESS_ERROR_AT(RAISE, 170, this_instr);
+    PROCESS_ERROR_AT(RAISE, 171, this_instr);
     rop_SetItem_Generic_setitem_at_origin1_Moved:
     IR_STUB_ESCAPE();
     a_all7 = (_PyRopAnchors){3, {a_view0, a_view1, a_view2}, {a_owned0, a_owned1, a_owned2}};
@@ -1252,7 +1252,7 @@ _PyIR_Rop_Stub_IterOpen_Generic(
     a_all5 = (_PyRopAnchors){1, {a_view0}, {a_owned0}};
     srcs6 = (_PyRopSrcs){frame, 1, {!!(ir_word & IR_F_LOCAL_B)}, {home_source}};
     _PyRop_RetireFailedCall(&a_all5, &srcs6);
-    PROCESS_ERROR_AT(RAISE, 121, this_instr);
+    PROCESS_ERROR_AT(RAISE, 122, this_instr);
     rop_IterOpen_Generic_Indexed:
     z = _PyRop_TaggedZero();
     if (!(ir_word & IR_F_LOCAL_B)) {
@@ -1360,7 +1360,7 @@ _PyIR_Rop_Stub_GlobalRead_Generic(
     }
     goto rop_GlobalRead_Generic_adapt_before_use_global2_Run;
     rop_GlobalRead_Generic_global_at_origin1_Failed:
-    PROCESS_ERROR_AT(RAISE, 103, this_instr);
+    PROCESS_ERROR_AT(RAISE, 104, this_instr);
     rop_GlobalRead_Generic_global_at_origin1_Moved:
     IR_STUB_ESCAPE();
     _PyRop_DiscardResult(global_at_origin1_dropped);
@@ -2256,7 +2256,7 @@ _PyIR_Rop_Stub_TestBranch_Generic(
     a_all10 = (_PyRopAnchors){2, {a_view0, a_view1}, {a_owned0, a_owned1}};
     srcs11 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_B), !!(ir_word & IR_F_LOCAL_A)}, {home_y, home_x}};
     _PyRop_RetireFailedCall(&a_all10, &srcs11);
-    PROCESS_ERROR_AT(RAISE, 188, this_instr);
+    PROCESS_ERROR_AT(RAISE, 189, this_instr);
     rop_TestBranch_Generic_compare_test_at_origin2_No:
     if (!_PyRop_RedirectPending(frame)) {
         compare_test_at_origin2_hit = false;
@@ -2504,7 +2504,7 @@ _PyIR_Rop_Stub_Truth_Generic(
     a_all9 = (_PyRopAnchors){1, {a_view0}, {a_owned0}};
     srcs10 = (_PyRopSrcs){frame, 1, {!!(ir_word & IR_F_LOCAL_B)}, {home_value}};
     _PyRop_RetireFailedCall(&a_all9, &srcs10);
-    PROCESS_ERROR_AT(RAISE, 192, this_instr);
+    PROCESS_ERROR_AT(RAISE, 193, this_instr);
     rop_Truth_Generic_truth_at_origin1_No:
     if (!_PyRop_RedirectPending(frame)) {
         truth_at_origin1_hit = false;
@@ -3038,7 +3038,7 @@ _PyIR_Rop_Stub_SpecialLookup_Generic(
     a_all11 = (_PyRopAnchors){1, {a_view0}, {a_owned0}};
     srcs12 = (_PyRopSrcs){frame, 1, {!!(ir_word & IR_F_LOCAL_C)}, {home_obj}};
     _PyRop_RetireFailedCall(&a_all11, &srcs12);
-    PROCESS_ERROR_AT(RAISE, 178, this_instr);
+    PROCESS_ERROR_AT(RAISE, 179, this_instr);
     rop_SpecialLookup_Generic_special_at_origin1_Moved:
     IR_STUB_ESCAPE();
     _PyRop_DiscardResult(special_at_origin1_dropped);
@@ -3270,13 +3270,13 @@ _PyIR_Rop_Stub_WithExit_Generic(
     b_all3 = (_PyRopAnchors){2, {b_view0, b_view1}, {b_owned0, b_owned1}};
     srcs4 = (_PyRopSrcs){frame, 0, {}, {}};
     _PyRop_RetireFailedCall(&b_all3, &srcs4);
-    PROCESS_ERROR_AT(RAISE, 202, this_instr);
+    PROCESS_ERROR_AT(RAISE, 203, this_instr);
     rop_WithExit_Generic_MethodFailed:
     IR_STUB_ESCAPE();
     a_all5 = (_PyRopAnchors){3, {a_view0, a_view1, a_view2}, {a_owned0, a_owned1, a_owned2}};
     srcs6 = (_PyRopSrcs){frame, 0, {}, {}};
     _PyRop_RetireFailedCall(&a_all5, &srcs6);
-    PROCESS_ERROR_AT(RAISE, 202, this_instr);
+    PROCESS_ERROR_AT(RAISE, 203, this_instr);
 }
 
 static Py_NO_INLINE int
@@ -3562,7 +3562,7 @@ _PyIR_Rop_Stub_UpdateContainer_Extend(
     PyValue_XCLOSE(own_source);
     DISPATCH();
     rop_UpdateContainer_Extend_Failed:
-    PROCESS_ERROR_AT(RAISE, 200, this_instr);
+    PROCESS_ERROR_AT(RAISE, 201, this_instr);
 }
 
 static Py_NO_INLINE int
@@ -3597,7 +3597,7 @@ _PyIR_Rop_Stub_UpdateContainer_Union(
     PyValue_XCLOSE(own_source);
     DISPATCH();
     rop_UpdateContainer_Union_Failed:
-    PROCESS_ERROR_AT(RAISE, 200, this_instr);
+    PROCESS_ERROR_AT(RAISE, 201, this_instr);
 }
 
 static Py_NO_INLINE int
@@ -3632,7 +3632,7 @@ _PyIR_Rop_Stub_UpdateContainer_Overlay(
     PyValue_XCLOSE(own_source);
     DISPATCH();
     rop_UpdateContainer_Overlay_Failed:
-    PROCESS_ERROR_AT(RAISE, 200, this_instr);
+    PROCESS_ERROR_AT(RAISE, 201, this_instr);
 }
 
 static Py_NO_INLINE int
@@ -3668,7 +3668,7 @@ _PyIR_Rop_Stub_MergeKeywords_Merge(
     PyValue_XCLOSE(own_source);
     DISPATCH();
     rop_MergeKeywords_Merge_Failed:
-    PROCESS_ERROR_AT(RAISE, 135, this_instr);
+    PROCESS_ERROR_AT(RAISE, 136, this_instr);
 }
 
 static Py_NO_INLINE int
@@ -3715,7 +3715,7 @@ _PyIR_Rop_Stub_Unpack_Tuple(
     _PyRop_CloseOwners(&vals);
     DISPATCH();
     rop_Unpack_Tuple_Failed:
-    PROCESS_ERROR_AT(RAISE, 196, this_instr);
+    PROCESS_ERROR_AT(RAISE, 197, this_instr);
 }
 
 static Py_NO_INLINE int
@@ -3762,7 +3762,7 @@ _PyIR_Rop_Stub_Unpack_List(
     _PyRop_CloseOwners(&vals);
     DISPATCH();
     rop_Unpack_List_Failed:
-    PROCESS_ERROR_AT(RAISE, 196, this_instr);
+    PROCESS_ERROR_AT(RAISE, 197, this_instr);
 }
 
 static Py_NO_INLINE int
@@ -3804,7 +3804,7 @@ _PyIR_Rop_Stub_UnpackStar_Iterable(
     _PyRop_CloseOwners(&vals);
     DISPATCH();
     rop_UnpackStar_Iterable_Failed:
-    PROCESS_ERROR_AT(RAISE, 198, this_instr);
+    PROCESS_ERROR_AT(RAISE, 199, this_instr);
 }
 
 static Py_NO_INLINE int
@@ -4062,7 +4062,7 @@ _PyIR_Rop_Stub_SliceRead_Generic(
     a_all2 = (_PyRopAnchors){3, {a_view0, a_view1, a_view2}, {a_owned0, a_owned1, a_owned2}};
     srcs3 = (_PyRopSrcs){frame, 3, {!!(ir_word & IR_F_LOCAL_D), !!(ir_word & IR_F_LOCAL_C), !!(ir_word & IR_F_LOCAL_B)}, {home_stop, home_start, home_obj}};
     _PyRop_RetireFailedCall(&a_all2, &srcs3);
-    PROCESS_ERROR_AT(RAISE, 174, this_instr);
+    PROCESS_ERROR_AT(RAISE, 175, this_instr);
     rop_SliceRead_Generic_binary_slice_at_origin1_Moved:
     IR_STUB_ESCAPE();
     _PyRop_DiscardResult(binary_slice_at_origin1_dropped);
@@ -4151,7 +4151,7 @@ _PyIR_Rop_Stub_SliceWrite_Generic(
     a_all2 = (_PyRopAnchors){4, {a_view0, a_view1, a_view2, a_view3}, {a_owned0, a_owned1, a_owned2, a_owned3}};
     srcs3 = (_PyRopSrcs){frame, 4, {!!(ir_word & IR_F_LOCAL_C), !!(ir_word & IR_F_LOCAL_B), !!(ir_word & IR_F_LOCAL_A), !!(ir_word & IR_F_LOCAL_D)}, {home_stop, home_start, home_obj, home_value}};
     _PyRop_RetireFailedCall(&a_all2, &srcs3);
-    PROCESS_ERROR_AT(RAISE, 176, this_instr);
+    PROCESS_ERROR_AT(RAISE, 177, this_instr);
     rop_SliceWrite_Generic_store_slice_at_origin1_Moved:
     IR_STUB_ESCAPE();
     a_all4 = (_PyRopAnchors){4, {a_view0, a_view1, a_view2, a_view3}, {a_owned0, a_owned1, a_owned2, a_owned3}};
@@ -4278,7 +4278,7 @@ _PyIR_Rop_Stub_GetItem_ListSlice(
     a_all2 = (_PyRopAnchors){2, {a_view0, a_view1}, {a_owned0, a_owned1}};
     srcs3 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_C), !!(ir_word & IR_F_LOCAL_B)}, {home_key, home_obj}};
     _PyRop_RetireFailedCall(&a_all2, &srcs3);
-    PROCESS_ERROR_AT(RAISE, 98, this_instr);
+    PROCESS_ERROR_AT(RAISE, 99, this_instr);
     rop_GetItem_ListSlice_list_slice_at_origin1_Moved:
     IR_STUB_ESCAPE();
     _PyRop_DiscardResult(list_slice_at_origin1_dropped);
@@ -4321,7 +4321,7 @@ _PyIR_Rop_Stub_NamespaceRead_Name(
     PyValue_XCLOSE(old_dst);
     DISPATCH();
     rop_NamespaceRead_Name_Failed:
-    PROCESS_ERROR_AT(RAISE, 139, this_instr);
+    PROCESS_ERROR_AT(RAISE, 140, this_instr);
 }
 
 static Py_NO_INLINE int
@@ -4356,7 +4356,7 @@ _PyIR_Rop_Stub_NamespaceRead_Locals(
     PyValue_XCLOSE(old_dst);
     DISPATCH();
     rop_NamespaceRead_Locals_Failed:
-    PROCESS_ERROR_AT(RAISE, 139, this_instr);
+    PROCESS_ERROR_AT(RAISE, 140, this_instr);
 }
 
 static Py_NO_INLINE int
@@ -4392,7 +4392,7 @@ _PyIR_Rop_Stub_NamespaceRead_BuildClass(
     PyValue_XCLOSE(old_dst);
     DISPATCH();
     rop_NamespaceRead_BuildClass_Failed:
-    PROCESS_ERROR_AT(RAISE, 139, this_instr);
+    PROCESS_ERROR_AT(RAISE, 140, this_instr);
 }
 
 static Py_NO_INLINE int
@@ -4457,7 +4457,7 @@ _PyIR_Rop_Stub_NamespaceReadFrom_Mapping(
     a_all3 = (_PyRopAnchors){1, {a_view0}, {a_owned0}};
     srcs4 = (_PyRopSrcs){frame, 1, {!!(ir_word & IR_F_LOCAL_B)}, {home_mapping}};
     _PyRop_RetireFailedCall(&a_all3, &srcs4);
-    PROCESS_ERROR_AT(RAISE, 141, this_instr);
+    PROCESS_ERROR_AT(RAISE, 142, this_instr);
 }
 
 static Py_NO_INLINE int
@@ -4501,9 +4501,9 @@ _PyIR_Rop_Stub_NamespaceWrite_Name(
     }
     DISPATCH();
     rop_NamespaceWrite_Name_DeleteFailed:
-    PROCESS_ERROR_AT(RAISE, 142, this_instr);
+    PROCESS_ERROR_AT(RAISE, 143, this_instr);
     rop_NamespaceWrite_Name_Failed:
-    PROCESS_ERROR_AT(RAISE, 145, this_instr);
+    PROCESS_ERROR_AT(RAISE, 146, this_instr);
 }
 
 static Py_NO_INLINE int
@@ -4547,9 +4547,9 @@ _PyIR_Rop_Stub_NamespaceWrite_Global(
     }
     DISPATCH();
     rop_NamespaceWrite_Global_DeleteFailed:
-    PROCESS_ERROR_AT(RAISE, 142, this_instr);
+    PROCESS_ERROR_AT(RAISE, 143, this_instr);
     rop_NamespaceWrite_Global_Failed:
-    PROCESS_ERROR_AT(RAISE, 145, this_instr);
+    PROCESS_ERROR_AT(RAISE, 146, this_instr);
 }
 
 static Py_NO_INLINE int
@@ -4577,7 +4577,7 @@ _PyIR_Rop_Stub_SetupAnnotations_Setup(
     }
     DISPATCH();
     rop_SetupAnnotations_Setup_Failed:
-    PROCESS_ERROR_AT(RAISE, 172, this_instr);
+    PROCESS_ERROR_AT(RAISE, 173, this_instr);
 }
 
 static Py_NO_INLINE int
@@ -4619,7 +4619,7 @@ _PyIR_Rop_Stub_Import_Eager(
     PyValue_XCLOSE(old_dst);
     DISPATCH();
     rop_Import_Eager_Failed:
-    PROCESS_ERROR_AT(RAISE, 106, this_instr);
+    PROCESS_ERROR_AT(RAISE, 107, this_instr);
 }
 
 static Py_NO_INLINE int
@@ -4661,7 +4661,7 @@ _PyIR_Rop_Stub_Import_Policy(
     PyValue_XCLOSE(old_dst);
     DISPATCH();
     rop_Import_Policy_Failed:
-    PROCESS_ERROR_AT(RAISE, 106, this_instr);
+    PROCESS_ERROR_AT(RAISE, 107, this_instr);
 }
 
 static Py_NO_INLINE int
@@ -4703,7 +4703,7 @@ _PyIR_Rop_Stub_Import_Lazy(
     PyValue_XCLOSE(old_dst);
     DISPATCH();
     rop_Import_Lazy_Failed:
-    PROCESS_ERROR_AT(RAISE, 106, this_instr);
+    PROCESS_ERROR_AT(RAISE, 107, this_instr);
 }
 
 static Py_NO_INLINE int
@@ -4742,7 +4742,7 @@ _PyIR_Rop_Stub_ImportFrom_From(
     PyValue_XCLOSE(old_dst);
     DISPATCH();
     rop_ImportFrom_From_Failed:
-    PROCESS_ERROR_AT(RAISE, 108, this_instr);
+    PROCESS_ERROR_AT(RAISE, 109, this_instr);
 }
 
 static Py_NO_INLINE int
@@ -4781,7 +4781,7 @@ _PyIR_Rop_Stub_ImportFrom_FromLast(
     PyValue_XCLOSE(old_dst);
     DISPATCH();
     rop_ImportFrom_FromLast_Failed:
-    PROCESS_ERROR_AT(RAISE, 110, this_instr);
+    PROCESS_ERROR_AT(RAISE, 111, this_instr);
 }
 
 static Py_NO_INLINE int
@@ -5076,7 +5076,7 @@ _PyIR_Rop_Stub_Unary_Generic(
     PyValue_XCLOSE(old_dst);
     DISPATCH();
     rop_Unary_Generic_Failed:
-    PROCESS_ERROR_AT(RAISE, 194, this_instr);
+    PROCESS_ERROR_AT(RAISE, 195, this_instr);
 }
 
 static Py_NO_INLINE int
@@ -5195,7 +5195,7 @@ _PyIR_Rop_Stub_Length_Size(
     a_all2 = (_PyRopAnchors){1, {a_view0}, {a_owned0}};
     srcs3 = (_PyRopSrcs){frame, 0, {}, {}};
     _PyRop_RetireFailedCall(&a_all2, &srcs3);
-    PROCESS_ERROR_AT(RAISE, 125, this_instr);
+    PROCESS_ERROR_AT(RAISE, 126, this_instr);
     rop_Length_Size_length_at_origin1_Moved:
     IR_STUB_ESCAPE();
     _PyRop_DiscardResult(length_at_origin1_dropped);
@@ -5260,7 +5260,7 @@ _PyIR_Rop_Stub_PatternClass_Match(
     IR_STUB_ESCAPE();
     span4 = (_PyRopSpan){frame, this_instr, opcode, 0, IR_B(ir_word)};
     _PyRop_RetireFailedCall(&a, &span4);
-    PROCESS_ERROR_AT(RAISE, 148, this_instr);
+    PROCESS_ERROR_AT(RAISE, 149, this_instr);
     rop_PatternClass_Match_match_class_at_origin1_Moved:
     IR_STUB_ESCAPE();
     _PyRop_DiscardResult(match_class_at_origin1_dropped);
@@ -5330,7 +5330,7 @@ _PyIR_Rop_Stub_PatternKeys_Match(
     a_all2 = (_PyRopAnchors){2, {a_view0, a_view1}, {a_owned0, a_owned1}};
     srcs3 = (_PyRopSrcs){frame, 0, {}, {}};
     _PyRop_RetireFailedCall(&a_all2, &srcs3);
-    PROCESS_ERROR_AT(RAISE, 150, this_instr);
+    PROCESS_ERROR_AT(RAISE, 151, this_instr);
     rop_PatternKeys_Match_match_keys_at_origin1_Moved:
     IR_STUB_ESCAPE();
     _PyRop_DiscardResult(match_keys_at_origin1_dropped);
@@ -5392,9 +5392,9 @@ _PyIR_Rop_Stub_Resume_Poll(
     }
     IR_REDIRECT();
     rop_Resume_Poll_InstrumentFailed:
-    PROCESS_ERROR_AT(RAISE, 156, this_instr);
-    rop_Resume_Poll_PollFailed:
     PROCESS_ERROR_AT(RAISE, 157, this_instr);
+    rop_Resume_Poll_PollFailed:
+    PROCESS_ERROR_AT(RAISE, 158, this_instr);
 }
 
 static Py_NO_INLINE int
@@ -6091,7 +6091,7 @@ _PyIR_Rop_Stub_TestBranch_Set(
     a_all2 = (_PyRopAnchors){2, {a_view0, a_view1}, {a_owned0, a_owned1}};
     srcs3 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_B), !!(ir_word & IR_F_LOCAL_A)}, {home_y, home_x}};
     _PyRop_RetireFailedCall(&a_all2, &srcs3);
-    PROCESS_ERROR_AT(RAISE, 188, this_instr);
+    PROCESS_ERROR_AT(RAISE, 189, this_instr);
     rop_TestBranch_Set_set_test_at_origin1_No:
     if (!_PyRop_RedirectPending(frame)) {
         set_test_at_origin1_hit = false;
@@ -6198,7 +6198,7 @@ _PyIR_Rop_Stub_TestBranch_Dict(
     a_all2 = (_PyRopAnchors){2, {a_view0, a_view1}, {a_owned0, a_owned1}};
     srcs3 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_B), !!(ir_word & IR_F_LOCAL_A)}, {home_y, home_x}};
     _PyRop_RetireFailedCall(&a_all2, &srcs3);
-    PROCESS_ERROR_AT(RAISE, 188, this_instr);
+    PROCESS_ERROR_AT(RAISE, 189, this_instr);
     rop_TestBranch_Dict_dict_test_at_origin1_No:
     if (!_PyRop_RedirectPending(frame)) {
         dict_test_at_origin1_hit = false;
@@ -6305,7 +6305,7 @@ _PyIR_Rop_Stub_TestBranch_Sequence(
     a_all2 = (_PyRopAnchors){2, {a_view0, a_view1}, {a_owned0, a_owned1}};
     srcs3 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_B), !!(ir_word & IR_F_LOCAL_A)}, {home_y, home_x}};
     _PyRop_RetireFailedCall(&a_all2, &srcs3);
-    PROCESS_ERROR_AT(RAISE, 188, this_instr);
+    PROCESS_ERROR_AT(RAISE, 189, this_instr);
     rop_TestBranch_Sequence_sequence_test_at_origin1_No:
     if (!_PyRop_RedirectPending(frame)) {
         sequence_test_at_origin1_hit = false;
@@ -6577,7 +6577,7 @@ _PyIR_Rop_Stub_Format_Simple(
     a_all2 = (_PyRopAnchors){1, {a_view0}, {a_owned0}};
     srcs3 = (_PyRopSrcs){frame, 1, {!!(ir_word & IR_F_LOCAL_B)}, {home_value}};
     _PyRop_RetireFailedCall(&a_all2, &srcs3);
-    PROCESS_ERROR_AT(RAISE, 89, this_instr);
+    PROCESS_ERROR_AT(RAISE, 90, this_instr);
     rop_Format_Simple_format_plain_at_origin1_Moved:
     IR_STUB_ESCAPE();
     _PyRop_DiscardResult(format_plain_at_origin1_dropped);
@@ -6658,7 +6658,7 @@ _PyIR_Rop_Stub_FormatSpec_Value(
     a_all2 = (_PyRopAnchors){2, {a_view0, a_view1}, {a_owned0, a_owned1}};
     srcs3 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_C), !!(ir_word & IR_F_LOCAL_B)}, {home_spec, home_value}};
     _PyRop_RetireFailedCall(&a_all2, &srcs3);
-    PROCESS_ERROR_AT(RAISE, 91, this_instr);
+    PROCESS_ERROR_AT(RAISE, 92, this_instr);
     rop_FormatSpec_Value_format_value_at_origin1_Moved:
     IR_STUB_ESCAPE();
     _PyRop_DiscardResult(format_value_at_origin1_dropped);
@@ -6742,7 +6742,7 @@ _PyIR_Rop_Stub_Truth_Slot(
     a_all2 = (_PyRopAnchors){1, {a_view0}, {a_owned0}};
     srcs3 = (_PyRopSrcs){frame, 1, {!!(ir_word & IR_F_LOCAL_B)}, {home_value}};
     _PyRop_RetireFailedCall(&a_all2, &srcs3);
-    PROCESS_ERROR_AT(RAISE, 192, this_instr);
+    PROCESS_ERROR_AT(RAISE, 193, this_instr);
     rop_Truth_Slot_slot_truth_at_origin1_No:
     if (!_PyRop_RedirectPending(frame)) {
         slot_truth_at_origin1_hit = false;
@@ -6893,7 +6893,7 @@ _PyIR_Rop_Stub_LocalRead_Checked(
     DISPATCH();
     rop_LocalRead_Checked_Unbound:
     _PyRop_UnboundLocal(frame, home_local);
-    PROCESS_ERROR_AT(RAISE, 130, this_instr);
+    PROCESS_ERROR_AT(RAISE, 131, this_instr);
 }
 
 static Py_NO_INLINE int
@@ -6986,7 +6986,7 @@ _PyIR_Rop_Stub_LocalDelete_Checked(
     PyValue_XCLOSE(old);
     DISPATCH();
     rop_LocalDelete_Checked_Failed:
-    PROCESS_ERROR_AT(RAISE, 128, this_instr);
+    PROCESS_ERROR_AT(RAISE, 129, this_instr);
 }
 
 static Py_NO_INLINE int
@@ -7246,12 +7246,12 @@ _PyRop_Complete_Send_CompleteObserved(
     a_all3 = (_PyRopAnchors){1, {a_view0}, {a_owned0}};
     srcs4 = (_PyRopSrcs){frame, 0, {}, {}};
     _PyRop_RetireFailedCall(&a_all3, &srcs4);
-    PROCESS_ERROR_AT(RAISE, 163, this_instr);
+    PROCESS_ERROR_AT(RAISE, 164, this_instr);
     rop_Send_CompleteObserved_Moved:
     PyValue_XCLOSE(a_owned0);
     IR_REDIRECT();
     rop_Send_CompleteObserved_ExitFailed:
-    PROCESS_ERROR_AT(RAISE, 165, this_instr);
+    PROCESS_ERROR_AT(RAISE, 166, this_instr);
     rop_Send_CompleteObserved_ExitMoved:
     IR_REDIRECT();
 }
@@ -7260,6 +7260,8 @@ typedef int (*_PyRopCompletion)(PyThreadState *, _PyInterpreterFrame *,
                                  _PyIRWord *, PyValue);
 
 const _PyRopCompletion _PyRop_Completions[ROP_NUM_HANDLERS] = {
+    [ROP_HANDLER_ForIter_DictItems - ROP_FIRST_HANDLER] = _PyRop_Complete_ForIter_Complete,
+    [ROP_HANDLER_ForIter_DictItems_Observed - ROP_FIRST_HANDLER] = _PyRop_Complete_ForIter_CompleteObserved,
     [ROP_HANDLER_ForIter_Generic - ROP_FIRST_HANDLER] = _PyRop_Complete_ForIter_Complete,
     [ROP_HANDLER_ForIter_Generic_Observed - ROP_FIRST_HANDLER] = _PyRop_Complete_ForIter_CompleteObserved,
     [ROP_HANDLER_ForIter_List - ROP_FIRST_HANDLER] = _PyRop_Complete_ForIter_Complete,
@@ -7435,141 +7437,141 @@ const _PyIRStubPlan _PyIR_StubPlans[512] = {
     [135] = {_PyIR_PLAN_INLINE, 1, 135, NULL, (const void *)_PyIR_Rop_Stub_SetItem_Generic},  // SetItem_ListIndex
     [136] = {_PyIR_PLAN_INLINE, 1, 136, NULL, (const void *)_PyIR_Rop_Stub_SetItem_Generic},  // SetItem_Dict
     [137] = {_PyIR_PLAN_SHARED, 1, 137, (const void *)_PyIR_Rop_Stub_IterOpen_Generic, (const void *)_PyIR_Rop_Stub_IterOpen_Generic},  // IterOpen_Generic
-    [138] = {_PyIR_PLAN_NONE, 1, 138, NULL, NULL},  // ForIter_Generic
-    [139] = {_PyIR_PLAN_INLINE, 0, 139, NULL, (const void *)_PyIR_Rop_Stub_IterOpen_Generic},  // IterOpen_Self
-    [140] = {_PyIR_PLAN_INLINE, 0, 140, NULL, (const void *)_PyIR_Rop_Stub_IterOpen_Generic},  // IterOpen_Indexed
-    [141] = {_PyIR_PLAN_NONE, 1, 141, NULL, (const void *)_PyIR_Rop_Stub_IterOpen_Generic},  // IterOpen_GenMethod
-    [142] = {_PyIR_PLAN_NONE, 0, 142, NULL, NULL},  // ForIter_List
-    [143] = {_PyIR_PLAN_NONE, 0, 143, NULL, NULL},  // ForIter_Tuple
-    [144] = {_PyIR_PLAN_NONE, 0, 144, NULL, NULL},  // ForIter_Range
-    [145] = {_PyIR_PLAN_NONE, 1, 145, NULL, NULL},  // ForIter_Indexed
-    [146] = {_PyIR_PLAN_NONE, 1, 146, NULL, NULL},  // ForIter_Gen
-    [147] = {_PyIR_PLAN_NONE, 1, 147, NULL, NULL},  // ForIter_Slot
-    [148] = {_PyIR_PLAN_NONE, 1, 148, NULL, NULL},  // ForIter_Observed
-    [149] = {_PyIR_PLAN_NONE, 1, 149, NULL, NULL},  // IterClose_Retire
-    [150] = {_PyIR_PLAN_NONE, 1, 150, NULL, NULL},  // IterClose_Observed
-    [151] = {_PyIR_PLAN_NONE, 1, 151, NULL, NULL},  // Line_Hook
-    [152] = {_PyIR_PLAN_NONE, 1, 152, NULL, NULL},  // Instruction_Hook
-    [153] = {_PyIR_PLAN_SHARED, 1, 153, (const void *)_PyIR_Rop_Stub_GlobalRead_Generic, (const void *)_PyIR_Rop_Stub_GlobalRead_Generic},  // GlobalRead_Generic
-    [154] = {_PyIR_PLAN_INLINE, 0, 154, NULL, (const void *)_PyIR_Rop_Stub_GlobalRead_Generic},  // GlobalRead_Module
-    [155] = {_PyIR_PLAN_INLINE, 0, 155, NULL, (const void *)_PyIR_Rop_Stub_GlobalRead_Generic},  // GlobalRead_Builtin
-    [156] = {_PyIR_PLAN_SHARED, 1, 156, (const void *)_PyIR_Rop_Stub_NamespaceRead_Name, NULL},  // NamespaceRead_Name
-    [157] = {_PyIR_PLAN_SHARED, 1, 157, (const void *)_PyIR_Rop_Stub_NamespaceRead_Locals, NULL},  // NamespaceRead_Locals
-    [158] = {_PyIR_PLAN_SHARED, 1, 158, (const void *)_PyIR_Rop_Stub_NamespaceRead_BuildClass, NULL},  // NamespaceRead_BuildClass
-    [159] = {_PyIR_PLAN_SHARED, 1, 159, (const void *)_PyIR_Rop_Stub_NamespaceReadFrom_Mapping, NULL},  // NamespaceReadFrom_Mapping
-    [160] = {_PyIR_PLAN_SHARED, 1, 160, (const void *)_PyIR_Rop_Stub_NamespaceWrite_Name, NULL},  // NamespaceWrite_Name
-    [161] = {_PyIR_PLAN_SHARED, 1, 161, (const void *)_PyIR_Rop_Stub_NamespaceWrite_Global, NULL},  // NamespaceWrite_Global
-    [162] = {_PyIR_PLAN_SHARED, 1, 162, (const void *)_PyIR_Rop_Stub_SetupAnnotations_Setup, NULL},  // SetupAnnotations_Setup
-    [163] = {_PyIR_PLAN_SHARED, 1, 163, (const void *)_PyIR_Rop_Stub_Import_Eager, NULL},  // Import_Eager
-    [164] = {_PyIR_PLAN_SHARED, 1, 164, (const void *)_PyIR_Rop_Stub_Import_Policy, NULL},  // Import_Policy
-    [165] = {_PyIR_PLAN_SHARED, 1, 165, (const void *)_PyIR_Rop_Stub_Import_Lazy, NULL},  // Import_Lazy
-    [166] = {_PyIR_PLAN_SHARED, 1, 166, (const void *)_PyIR_Rop_Stub_ImportFrom_From, NULL},  // ImportFrom_From
-    [167] = {_PyIR_PLAN_SHARED, 1, 167, (const void *)_PyIR_Rop_Stub_ImportFrom_FromLast, NULL},  // ImportFrom_FromLast
-    [168] = {_PyIR_PLAN_SHARED, 0, 168, (const void *)_PyIR_Rop_Stub_Binary_Int, (const void *)_PyIR_Rop_Stub_Binary_Generic},  // Binary_Int
-    [169] = {_PyIR_PLAN_SHARED, 0, 169, (const void *)_PyIR_Rop_Stub_Binary_Float, (const void *)_PyIR_Rop_Stub_Binary_Generic},  // Binary_Float
-    [170] = {_PyIR_PLAN_SHARED, 0, 170, (const void *)_PyIR_Rop_Stub_Binary_Text, (const void *)_PyIR_Rop_Stub_Binary_Generic},  // Binary_Text
-    [171] = {_PyIR_PLAN_SHARED, 1, 171, (const void *)_PyIR_Rop_Stub_Binary_Extended, (const void *)_PyIR_Rop_Stub_Binary_Generic},  // Binary_Extended
-    [172] = {_PyIR_PLAN_SHARED, 1, 172, (const void *)_PyIR_Rop_Stub_Binary_Generic, (const void *)_PyIR_Rop_Stub_Binary_Generic},  // Binary_Generic
-    [173] = {_PyIR_PLAN_SHARED, 1, 173, (const void *)_PyIR_Rop_Stub_Unary_Generic, NULL},  // Unary_Generic
-    [174] = {_PyIR_PLAN_SHARED, 1, 174, (const void *)_PyIR_Rop_Stub_AppendText_Text, (const void *)_PyIR_Rop_Stub_AppendText_Generic},  // AppendText_Text
-    [175] = {_PyIR_PLAN_SHARED, 1, 175, (const void *)_PyIR_Rop_Stub_AppendText_Generic, (const void *)_PyIR_Rop_Stub_AppendText_Generic},  // AppendText_Generic
-    [176] = {_PyIR_PLAN_SHARED, 1, 176, (const void *)_PyIR_Rop_Stub_Length_Size, NULL},  // Length_Size
-    [177] = {_PyIR_PLAN_INLINE, 0, 177, NULL, NULL},  // Pattern_Flag
-    [178] = {_PyIR_PLAN_SHARED, 1, 178, (const void *)_PyIR_Rop_Stub_PatternClass_Match, NULL},  // PatternClass_Match
-    [179] = {_PyIR_PLAN_SHARED, 1, 179, (const void *)_PyIR_Rop_Stub_PatternKeys_Match, NULL},  // PatternKeys_Match
-    [180] = {_PyIR_PLAN_SHARED, 1, 180, (const void *)_PyIR_Rop_Stub_Resume_Poll, NULL},  // Resume_Poll
-    [181] = {_PyIR_PLAN_NONE, 1, 181, NULL, NULL},  // Resume_Warm
-    [182] = {_PyIR_PLAN_NONE, 1, 182, NULL, NULL},  // Resume_Observed
-    [183] = {_PyIR_PLAN_SHARED, 1, 183, (const void *)_PyIR_Rop_Stub_Awaitable_Await, NULL},  // Awaitable_Await
-    [184] = {_PyIR_PLAN_SHARED, 1, 184, (const void *)_PyIR_Rop_Stub_AsyncIterOpen_Open, NULL},  // AsyncIterOpen_Open
-    [185] = {_PyIR_PLAN_SHARED, 1, 185, (const void *)_PyIR_Rop_Stub_AsyncIterNext_Next, NULL},  // AsyncIterNext_Next
-    [186] = {_PyIR_PLAN_NONE, 1, 186, NULL, NULL},  // Yield_Ordinary
-    [187] = {_PyIR_PLAN_NONE, 1, 187, NULL, NULL},  // YieldFrom_Delegated
-    [188] = {_PyIR_PLAN_NONE, 1, 188, NULL, NULL},  // Yield_Observed
-    [189] = {_PyIR_PLAN_NONE, 1, 189, NULL, NULL},  // YieldFrom_Observed
-    [190] = {_PyIR_PLAN_NONE, 1, 190, NULL, NULL},  // Send_Generic
-    [191] = {_PyIR_PLAN_NONE, 1, 191, NULL, NULL},  // Send_Gen
-    [192] = {_PyIR_PLAN_NONE, 1, 192, NULL, NULL},  // Send_Virtual
-    [193] = {_PyIR_PLAN_NONE, 1, 193, NULL, NULL},  // Send_AsyncGen
-    [194] = {_PyIR_PLAN_NONE, 1, 194, NULL, NULL},  // Send_Observed
-    [195] = {_PyIR_PLAN_SHARED, 0, 195, (const void *)_PyIR_Rop_Stub_Compare_Int, (const void *)_PyIR_Rop_Stub_Compare_Generic},  // Compare_Int
-    [196] = {_PyIR_PLAN_SHARED, 0, 196, (const void *)_PyIR_Rop_Stub_Compare_Float, (const void *)_PyIR_Rop_Stub_Compare_Generic},  // Compare_Float
-    [197] = {_PyIR_PLAN_SHARED, 0, 197, (const void *)_PyIR_Rop_Stub_Compare_Str, (const void *)_PyIR_Rop_Stub_Compare_Generic},  // Compare_Str
-    [198] = {_PyIR_PLAN_SHARED, 1, 198, (const void *)_PyIR_Rop_Stub_Compare_Generic, (const void *)_PyIR_Rop_Stub_Compare_Generic},  // Compare_Generic
-    [199] = {_PyIR_PLAN_INLINE, 1, 199, NULL, NULL},  // Identity_Test
-    [200] = {_PyIR_PLAN_SHARED, 1, 200, (const void *)_PyIR_Rop_Stub_Contains_Set, (const void *)_PyIR_Rop_Stub_Contains_Generic},  // Contains_Set
-    [201] = {_PyIR_PLAN_SHARED, 1, 201, (const void *)_PyIR_Rop_Stub_Contains_Dict, (const void *)_PyIR_Rop_Stub_Contains_Generic},  // Contains_Dict
-    [202] = {_PyIR_PLAN_SHARED, 1, 202, (const void *)_PyIR_Rop_Stub_Contains_Generic, (const void *)_PyIR_Rop_Stub_Contains_Generic},  // Contains_Generic
-    [203] = {_PyIR_PLAN_INLINE, 1, 203, NULL, (const void *)_PyIR_Rop_Stub_TestBranch_Generic},  // TestBranch_Identity
-    [204] = {_PyIR_PLAN_SHARED, 0, 204, (const void *)_PyIR_Rop_Stub_TestBranch_Int, (const void *)_PyIR_Rop_Stub_TestBranch_Generic},  // TestBranch_Int
-    [205] = {_PyIR_PLAN_SHARED, 0, 205, (const void *)_PyIR_Rop_Stub_TestBranch_Float, (const void *)_PyIR_Rop_Stub_TestBranch_Generic},  // TestBranch_Float
-    [206] = {_PyIR_PLAN_SHARED, 0, 206, (const void *)_PyIR_Rop_Stub_TestBranch_Str, (const void *)_PyIR_Rop_Stub_TestBranch_Generic},  // TestBranch_Str
-    [207] = {_PyIR_PLAN_SHARED, 1, 207, (const void *)_PyIR_Rop_Stub_TestBranch_Set, (const void *)_PyIR_Rop_Stub_TestBranch_Generic},  // TestBranch_Set
-    [208] = {_PyIR_PLAN_SHARED, 1, 208, (const void *)_PyIR_Rop_Stub_TestBranch_Dict, (const void *)_PyIR_Rop_Stub_TestBranch_Generic},  // TestBranch_Dict
-    [209] = {_PyIR_PLAN_SHARED, 1, 209, (const void *)_PyIR_Rop_Stub_TestBranch_Sequence, (const void *)_PyIR_Rop_Stub_TestBranch_Generic},  // TestBranch_Sequence
-    [210] = {_PyIR_PLAN_SHARED, 1, 210, (const void *)_PyIR_Rop_Stub_TestBranch_Generic, (const void *)_PyIR_Rop_Stub_TestBranch_Generic},  // TestBranch_Generic
-    [211] = {_PyIR_PLAN_NONE, 1, 211, NULL, (const void *)_PyIR_Rop_Stub_TestBranch_Generic},  // TestBranch_Observed
-    [212] = {_PyIR_PLAN_SHARED, 1, 212, (const void *)_PyIR_Rop_Stub_BuildText_Join, NULL},  // BuildText_Join
-    [213] = {_PyIR_PLAN_SHARED, 1, 213, (const void *)_PyIR_Rop_Stub_BuildText_Interpolation, NULL},  // BuildText_Interpolation
-    [214] = {_PyIR_PLAN_SHARED, 1, 214, (const void *)_PyIR_Rop_Stub_BuildText_Template, NULL},  // BuildText_Template
-    [215] = {_PyIR_PLAN_SHARED, 1, 215, (const void *)_PyIR_Rop_Stub_Convert_Text, NULL},  // Convert_Text
-    [216] = {_PyIR_PLAN_SHARED, 1, 216, (const void *)_PyIR_Rop_Stub_Format_Simple, NULL},  // Format_Simple
-    [217] = {_PyIR_PLAN_SHARED, 1, 217, (const void *)_PyIR_Rop_Stub_FormatSpec_Value, NULL},  // FormatSpec_Value
-    [218] = {_PyIR_PLAN_INLINE, 0, 218, NULL, (const void *)_PyIR_Rop_Stub_Truth_Generic},  // Truth_Bool
-    [219] = {_PyIR_PLAN_INLINE, 0, 219, NULL, (const void *)_PyIR_Rop_Stub_Truth_Generic},  // Truth_Int
-    [220] = {_PyIR_PLAN_INLINE, 0, 220, NULL, (const void *)_PyIR_Rop_Stub_Truth_Generic},  // Truth_List
-    [221] = {_PyIR_PLAN_INLINE, 0, 221, NULL, (const void *)_PyIR_Rop_Stub_Truth_Generic},  // Truth_None
-    [222] = {_PyIR_PLAN_INLINE, 0, 222, NULL, (const void *)_PyIR_Rop_Stub_Truth_Generic},  // Truth_Str
-    [223] = {_PyIR_PLAN_INLINE, 0, 223, NULL, (const void *)_PyIR_Rop_Stub_Truth_Generic},  // Truth_Plain
-    [224] = {_PyIR_PLAN_SHARED, 1, 224, (const void *)_PyIR_Rop_Stub_Truth_Slot, (const void *)_PyIR_Rop_Stub_Truth_Generic},  // Truth_Slot
-    [225] = {_PyIR_PLAN_SHARED, 1, 225, (const void *)_PyIR_Rop_Stub_Truth_Generic, (const void *)_PyIR_Rop_Stub_Truth_Generic},  // Truth_Generic
-    [226] = {_PyIR_PLAN_INLINE, 0, 226, NULL, (const void *)_PyIR_Rop_Stub_BranchTruth_Generic},  // BranchTruth_Bool
-    [227] = {_PyIR_PLAN_INLINE, 0, 227, NULL, (const void *)_PyIR_Rop_Stub_BranchTruth_Generic},  // BranchTruth_Int
-    [228] = {_PyIR_PLAN_INLINE, 0, 228, NULL, (const void *)_PyIR_Rop_Stub_BranchTruth_Generic},  // BranchTruth_List
-    [229] = {_PyIR_PLAN_INLINE, 0, 229, NULL, (const void *)_PyIR_Rop_Stub_BranchTruth_Generic},  // BranchTruth_None
-    [230] = {_PyIR_PLAN_INLINE, 0, 230, NULL, (const void *)_PyIR_Rop_Stub_BranchTruth_Generic},  // BranchTruth_Str
-    [231] = {_PyIR_PLAN_INLINE, 0, 231, NULL, (const void *)_PyIR_Rop_Stub_BranchTruth_Generic},  // BranchTruth_Plain
-    [232] = {_PyIR_PLAN_SHARED, 1, 232, (const void *)_PyIR_Rop_Stub_BranchTruth_Slot, (const void *)_PyIR_Rop_Stub_BranchTruth_Generic},  // BranchTruth_Slot
-    [233] = {_PyIR_PLAN_SHARED, 1, 233, (const void *)_PyIR_Rop_Stub_BranchTruth_Generic, (const void *)_PyIR_Rop_Stub_BranchTruth_Generic},  // BranchTruth_Generic
-    [234] = {_PyIR_PLAN_INLINE, 0, 234, NULL, NULL},  // BranchNone_Test
-    [235] = {_PyIR_PLAN_NONE, 1, 235, NULL, (const void *)_PyIR_Rop_Stub_BranchTruth_Generic},  // BranchTruth_Observed
-    [236] = {_PyIR_PLAN_NONE, 1, 236, NULL, NULL},  // BranchNone_Observed
-    [237] = {_PyIR_PLAN_INLINE, 0, 237, NULL, NULL},  // Jump_Direct
-    [238] = {_PyIR_PLAN_INLINE, 0, 238, NULL, NULL},  // Jump_Trailing
-    [239] = {_PyIR_PLAN_INLINE, 1, 239, NULL, NULL},  // Jump_Poll
-    [240] = {_PyIR_PLAN_NONE, 1, 240, NULL, NULL},  // Jump_Warm
-    [241] = {_PyIR_PLAN_NONE, 1, 241, NULL, NULL},  // Jump_Observed
-    [242] = {_PyIR_PLAN_INLINE, 0, 242, NULL, NULL},  // Const_Pool
-    [243] = {_PyIR_PLAN_INLINE, 0, 243, NULL, NULL},  // Const_Small
-    [244] = {_PyIR_PLAN_INLINE, 0, 244, NULL, NULL},  // Const_Common
-    [245] = {_PyIR_PLAN_INLINE, 0, 245, NULL, NULL},  // LocalRead_Bound
-    [246] = {_PyIR_PLAN_SHARED, 0, 246, (const void *)_PyIR_Rop_Stub_LocalRead_Checked, NULL},  // LocalRead_Checked
-    [247] = {_PyIR_PLAN_INLINE, 1, 247, NULL, NULL},  // LocalWrite_Store
-    [248] = {_PyIR_PLAN_SHARED, 1, 248, (const void *)_PyIR_Rop_Stub_LocalWrite_Restore, NULL},  // LocalWrite_Restore
-    [249] = {_PyIR_PLAN_SHARED, 0, 249, (const void *)_PyIR_Rop_Stub_SaveLocal_Take, NULL},  // SaveLocal_Take
-    [250] = {_PyIR_PLAN_SHARED, 1, 250, (const void *)_PyIR_Rop_Stub_LocalDelete_Checked, NULL},  // LocalDelete_Checked
-    [251] = {_PyIR_PLAN_SHARED, 0, 251, (const void *)_PyIR_Rop_Stub_Move_Transfer, NULL},  // Move_Transfer
-    [252] = {_PyIR_PLAN_SHARED, 1, 252, (const void *)_PyIR_Rop_Stub_Move_Retire, NULL},  // Move_Retire
-    [253] = {_PyIR_PLAN_SHARED, 0, 253, (const void *)_PyIR_Rop_Stub_Move_Copy, NULL},  // Move_Copy
-    [254] = {_PyIR_PLAN_NONE, 1, 254, NULL, NULL},  // SuperAttr_Observed
+    [138] = {_PyIR_PLAN_NONE, 1, 138, NULL, NULL},  // ForIter_DictItems
+    [139] = {_PyIR_PLAN_NONE, 1, 139, NULL, NULL},  // ForIter_Generic
+    [140] = {_PyIR_PLAN_INLINE, 0, 140, NULL, (const void *)_PyIR_Rop_Stub_IterOpen_Generic},  // IterOpen_Self
+    [141] = {_PyIR_PLAN_INLINE, 0, 141, NULL, (const void *)_PyIR_Rop_Stub_IterOpen_Generic},  // IterOpen_Indexed
+    [142] = {_PyIR_PLAN_NONE, 1, 142, NULL, (const void *)_PyIR_Rop_Stub_IterOpen_Generic},  // IterOpen_GenMethod
+    [143] = {_PyIR_PLAN_NONE, 0, 143, NULL, NULL},  // ForIter_List
+    [144] = {_PyIR_PLAN_NONE, 0, 144, NULL, NULL},  // ForIter_Tuple
+    [145] = {_PyIR_PLAN_NONE, 0, 145, NULL, NULL},  // ForIter_Range
+    [146] = {_PyIR_PLAN_NONE, 1, 146, NULL, NULL},  // ForIter_Indexed
+    [147] = {_PyIR_PLAN_NONE, 1, 147, NULL, NULL},  // ForIter_Gen
+    [148] = {_PyIR_PLAN_NONE, 1, 148, NULL, NULL},  // ForIter_Slot
+    [149] = {_PyIR_PLAN_NONE, 1, 149, NULL, NULL},  // ForIter_Observed
+    [150] = {_PyIR_PLAN_NONE, 1, 150, NULL, NULL},  // IterClose_Retire
+    [151] = {_PyIR_PLAN_NONE, 1, 151, NULL, NULL},  // IterClose_Observed
+    [152] = {_PyIR_PLAN_NONE, 1, 152, NULL, NULL},  // Line_Hook
+    [153] = {_PyIR_PLAN_NONE, 1, 153, NULL, NULL},  // Instruction_Hook
+    [154] = {_PyIR_PLAN_SHARED, 1, 154, (const void *)_PyIR_Rop_Stub_GlobalRead_Generic, (const void *)_PyIR_Rop_Stub_GlobalRead_Generic},  // GlobalRead_Generic
+    [155] = {_PyIR_PLAN_INLINE, 0, 155, NULL, (const void *)_PyIR_Rop_Stub_GlobalRead_Generic},  // GlobalRead_Module
+    [156] = {_PyIR_PLAN_INLINE, 0, 156, NULL, (const void *)_PyIR_Rop_Stub_GlobalRead_Generic},  // GlobalRead_Builtin
+    [157] = {_PyIR_PLAN_SHARED, 1, 157, (const void *)_PyIR_Rop_Stub_NamespaceRead_Name, NULL},  // NamespaceRead_Name
+    [158] = {_PyIR_PLAN_SHARED, 1, 158, (const void *)_PyIR_Rop_Stub_NamespaceRead_Locals, NULL},  // NamespaceRead_Locals
+    [159] = {_PyIR_PLAN_SHARED, 1, 159, (const void *)_PyIR_Rop_Stub_NamespaceRead_BuildClass, NULL},  // NamespaceRead_BuildClass
+    [160] = {_PyIR_PLAN_SHARED, 1, 160, (const void *)_PyIR_Rop_Stub_NamespaceReadFrom_Mapping, NULL},  // NamespaceReadFrom_Mapping
+    [161] = {_PyIR_PLAN_SHARED, 1, 161, (const void *)_PyIR_Rop_Stub_NamespaceWrite_Name, NULL},  // NamespaceWrite_Name
+    [162] = {_PyIR_PLAN_SHARED, 1, 162, (const void *)_PyIR_Rop_Stub_NamespaceWrite_Global, NULL},  // NamespaceWrite_Global
+    [163] = {_PyIR_PLAN_SHARED, 1, 163, (const void *)_PyIR_Rop_Stub_SetupAnnotations_Setup, NULL},  // SetupAnnotations_Setup
+    [164] = {_PyIR_PLAN_SHARED, 1, 164, (const void *)_PyIR_Rop_Stub_Import_Eager, NULL},  // Import_Eager
+    [165] = {_PyIR_PLAN_SHARED, 1, 165, (const void *)_PyIR_Rop_Stub_Import_Policy, NULL},  // Import_Policy
+    [166] = {_PyIR_PLAN_SHARED, 1, 166, (const void *)_PyIR_Rop_Stub_Import_Lazy, NULL},  // Import_Lazy
+    [167] = {_PyIR_PLAN_SHARED, 1, 167, (const void *)_PyIR_Rop_Stub_ImportFrom_From, NULL},  // ImportFrom_From
+    [168] = {_PyIR_PLAN_SHARED, 1, 168, (const void *)_PyIR_Rop_Stub_ImportFrom_FromLast, NULL},  // ImportFrom_FromLast
+    [169] = {_PyIR_PLAN_SHARED, 0, 169, (const void *)_PyIR_Rop_Stub_Binary_Int, (const void *)_PyIR_Rop_Stub_Binary_Generic},  // Binary_Int
+    [170] = {_PyIR_PLAN_SHARED, 0, 170, (const void *)_PyIR_Rop_Stub_Binary_Float, (const void *)_PyIR_Rop_Stub_Binary_Generic},  // Binary_Float
+    [171] = {_PyIR_PLAN_SHARED, 0, 171, (const void *)_PyIR_Rop_Stub_Binary_Text, (const void *)_PyIR_Rop_Stub_Binary_Generic},  // Binary_Text
+    [172] = {_PyIR_PLAN_SHARED, 1, 172, (const void *)_PyIR_Rop_Stub_Binary_Extended, (const void *)_PyIR_Rop_Stub_Binary_Generic},  // Binary_Extended
+    [173] = {_PyIR_PLAN_SHARED, 1, 173, (const void *)_PyIR_Rop_Stub_Binary_Generic, (const void *)_PyIR_Rop_Stub_Binary_Generic},  // Binary_Generic
+    [174] = {_PyIR_PLAN_SHARED, 1, 174, (const void *)_PyIR_Rop_Stub_Unary_Generic, NULL},  // Unary_Generic
+    [175] = {_PyIR_PLAN_SHARED, 1, 175, (const void *)_PyIR_Rop_Stub_AppendText_Text, (const void *)_PyIR_Rop_Stub_AppendText_Generic},  // AppendText_Text
+    [176] = {_PyIR_PLAN_SHARED, 1, 176, (const void *)_PyIR_Rop_Stub_AppendText_Generic, (const void *)_PyIR_Rop_Stub_AppendText_Generic},  // AppendText_Generic
+    [177] = {_PyIR_PLAN_SHARED, 1, 177, (const void *)_PyIR_Rop_Stub_Length_Size, NULL},  // Length_Size
+    [178] = {_PyIR_PLAN_INLINE, 0, 178, NULL, NULL},  // Pattern_Flag
+    [179] = {_PyIR_PLAN_SHARED, 1, 179, (const void *)_PyIR_Rop_Stub_PatternClass_Match, NULL},  // PatternClass_Match
+    [180] = {_PyIR_PLAN_SHARED, 1, 180, (const void *)_PyIR_Rop_Stub_PatternKeys_Match, NULL},  // PatternKeys_Match
+    [181] = {_PyIR_PLAN_SHARED, 1, 181, (const void *)_PyIR_Rop_Stub_Resume_Poll, NULL},  // Resume_Poll
+    [182] = {_PyIR_PLAN_NONE, 1, 182, NULL, NULL},  // Resume_Warm
+    [183] = {_PyIR_PLAN_NONE, 1, 183, NULL, NULL},  // Resume_Observed
+    [184] = {_PyIR_PLAN_SHARED, 1, 184, (const void *)_PyIR_Rop_Stub_Awaitable_Await, NULL},  // Awaitable_Await
+    [185] = {_PyIR_PLAN_SHARED, 1, 185, (const void *)_PyIR_Rop_Stub_AsyncIterOpen_Open, NULL},  // AsyncIterOpen_Open
+    [186] = {_PyIR_PLAN_SHARED, 1, 186, (const void *)_PyIR_Rop_Stub_AsyncIterNext_Next, NULL},  // AsyncIterNext_Next
+    [187] = {_PyIR_PLAN_NONE, 1, 187, NULL, NULL},  // Yield_Ordinary
+    [188] = {_PyIR_PLAN_NONE, 1, 188, NULL, NULL},  // YieldFrom_Delegated
+    [189] = {_PyIR_PLAN_NONE, 1, 189, NULL, NULL},  // Yield_Observed
+    [190] = {_PyIR_PLAN_NONE, 1, 190, NULL, NULL},  // YieldFrom_Observed
+    [191] = {_PyIR_PLAN_NONE, 1, 191, NULL, NULL},  // Send_Generic
+    [192] = {_PyIR_PLAN_NONE, 1, 192, NULL, NULL},  // Send_Gen
+    [193] = {_PyIR_PLAN_NONE, 1, 193, NULL, NULL},  // Send_Virtual
+    [194] = {_PyIR_PLAN_NONE, 1, 194, NULL, NULL},  // Send_AsyncGen
+    [195] = {_PyIR_PLAN_NONE, 1, 195, NULL, NULL},  // Send_Observed
+    [196] = {_PyIR_PLAN_SHARED, 0, 196, (const void *)_PyIR_Rop_Stub_Compare_Int, (const void *)_PyIR_Rop_Stub_Compare_Generic},  // Compare_Int
+    [197] = {_PyIR_PLAN_SHARED, 0, 197, (const void *)_PyIR_Rop_Stub_Compare_Float, (const void *)_PyIR_Rop_Stub_Compare_Generic},  // Compare_Float
+    [198] = {_PyIR_PLAN_SHARED, 0, 198, (const void *)_PyIR_Rop_Stub_Compare_Str, (const void *)_PyIR_Rop_Stub_Compare_Generic},  // Compare_Str
+    [199] = {_PyIR_PLAN_SHARED, 1, 199, (const void *)_PyIR_Rop_Stub_Compare_Generic, (const void *)_PyIR_Rop_Stub_Compare_Generic},  // Compare_Generic
+    [200] = {_PyIR_PLAN_INLINE, 1, 200, NULL, NULL},  // Identity_Test
+    [201] = {_PyIR_PLAN_SHARED, 1, 201, (const void *)_PyIR_Rop_Stub_Contains_Set, (const void *)_PyIR_Rop_Stub_Contains_Generic},  // Contains_Set
+    [202] = {_PyIR_PLAN_SHARED, 1, 202, (const void *)_PyIR_Rop_Stub_Contains_Dict, (const void *)_PyIR_Rop_Stub_Contains_Generic},  // Contains_Dict
+    [203] = {_PyIR_PLAN_SHARED, 1, 203, (const void *)_PyIR_Rop_Stub_Contains_Generic, (const void *)_PyIR_Rop_Stub_Contains_Generic},  // Contains_Generic
+    [204] = {_PyIR_PLAN_INLINE, 1, 204, NULL, (const void *)_PyIR_Rop_Stub_TestBranch_Generic},  // TestBranch_Identity
+    [205] = {_PyIR_PLAN_SHARED, 0, 205, (const void *)_PyIR_Rop_Stub_TestBranch_Int, (const void *)_PyIR_Rop_Stub_TestBranch_Generic},  // TestBranch_Int
+    [206] = {_PyIR_PLAN_SHARED, 0, 206, (const void *)_PyIR_Rop_Stub_TestBranch_Float, (const void *)_PyIR_Rop_Stub_TestBranch_Generic},  // TestBranch_Float
+    [207] = {_PyIR_PLAN_SHARED, 0, 207, (const void *)_PyIR_Rop_Stub_TestBranch_Str, (const void *)_PyIR_Rop_Stub_TestBranch_Generic},  // TestBranch_Str
+    [208] = {_PyIR_PLAN_SHARED, 1, 208, (const void *)_PyIR_Rop_Stub_TestBranch_Set, (const void *)_PyIR_Rop_Stub_TestBranch_Generic},  // TestBranch_Set
+    [209] = {_PyIR_PLAN_SHARED, 1, 209, (const void *)_PyIR_Rop_Stub_TestBranch_Dict, (const void *)_PyIR_Rop_Stub_TestBranch_Generic},  // TestBranch_Dict
+    [210] = {_PyIR_PLAN_SHARED, 1, 210, (const void *)_PyIR_Rop_Stub_TestBranch_Sequence, (const void *)_PyIR_Rop_Stub_TestBranch_Generic},  // TestBranch_Sequence
+    [211] = {_PyIR_PLAN_SHARED, 1, 211, (const void *)_PyIR_Rop_Stub_TestBranch_Generic, (const void *)_PyIR_Rop_Stub_TestBranch_Generic},  // TestBranch_Generic
+    [212] = {_PyIR_PLAN_NONE, 1, 212, NULL, (const void *)_PyIR_Rop_Stub_TestBranch_Generic},  // TestBranch_Observed
+    [213] = {_PyIR_PLAN_SHARED, 1, 213, (const void *)_PyIR_Rop_Stub_BuildText_Join, NULL},  // BuildText_Join
+    [214] = {_PyIR_PLAN_SHARED, 1, 214, (const void *)_PyIR_Rop_Stub_BuildText_Interpolation, NULL},  // BuildText_Interpolation
+    [215] = {_PyIR_PLAN_SHARED, 1, 215, (const void *)_PyIR_Rop_Stub_BuildText_Template, NULL},  // BuildText_Template
+    [216] = {_PyIR_PLAN_SHARED, 1, 216, (const void *)_PyIR_Rop_Stub_Convert_Text, NULL},  // Convert_Text
+    [217] = {_PyIR_PLAN_SHARED, 1, 217, (const void *)_PyIR_Rop_Stub_Format_Simple, NULL},  // Format_Simple
+    [218] = {_PyIR_PLAN_SHARED, 1, 218, (const void *)_PyIR_Rop_Stub_FormatSpec_Value, NULL},  // FormatSpec_Value
+    [219] = {_PyIR_PLAN_INLINE, 0, 219, NULL, (const void *)_PyIR_Rop_Stub_Truth_Generic},  // Truth_Bool
+    [220] = {_PyIR_PLAN_INLINE, 0, 220, NULL, (const void *)_PyIR_Rop_Stub_Truth_Generic},  // Truth_Int
+    [221] = {_PyIR_PLAN_INLINE, 0, 221, NULL, (const void *)_PyIR_Rop_Stub_Truth_Generic},  // Truth_List
+    [222] = {_PyIR_PLAN_INLINE, 0, 222, NULL, (const void *)_PyIR_Rop_Stub_Truth_Generic},  // Truth_None
+    [223] = {_PyIR_PLAN_INLINE, 0, 223, NULL, (const void *)_PyIR_Rop_Stub_Truth_Generic},  // Truth_Str
+    [224] = {_PyIR_PLAN_INLINE, 0, 224, NULL, (const void *)_PyIR_Rop_Stub_Truth_Generic},  // Truth_Plain
+    [225] = {_PyIR_PLAN_SHARED, 1, 225, (const void *)_PyIR_Rop_Stub_Truth_Slot, (const void *)_PyIR_Rop_Stub_Truth_Generic},  // Truth_Slot
+    [226] = {_PyIR_PLAN_SHARED, 1, 226, (const void *)_PyIR_Rop_Stub_Truth_Generic, (const void *)_PyIR_Rop_Stub_Truth_Generic},  // Truth_Generic
+    [227] = {_PyIR_PLAN_INLINE, 0, 227, NULL, (const void *)_PyIR_Rop_Stub_BranchTruth_Generic},  // BranchTruth_Bool
+    [228] = {_PyIR_PLAN_INLINE, 0, 228, NULL, (const void *)_PyIR_Rop_Stub_BranchTruth_Generic},  // BranchTruth_Int
+    [229] = {_PyIR_PLAN_INLINE, 0, 229, NULL, (const void *)_PyIR_Rop_Stub_BranchTruth_Generic},  // BranchTruth_List
+    [230] = {_PyIR_PLAN_INLINE, 0, 230, NULL, (const void *)_PyIR_Rop_Stub_BranchTruth_Generic},  // BranchTruth_None
+    [231] = {_PyIR_PLAN_INLINE, 0, 231, NULL, (const void *)_PyIR_Rop_Stub_BranchTruth_Generic},  // BranchTruth_Str
+    [232] = {_PyIR_PLAN_INLINE, 0, 232, NULL, (const void *)_PyIR_Rop_Stub_BranchTruth_Generic},  // BranchTruth_Plain
+    [233] = {_PyIR_PLAN_SHARED, 1, 233, (const void *)_PyIR_Rop_Stub_BranchTruth_Slot, (const void *)_PyIR_Rop_Stub_BranchTruth_Generic},  // BranchTruth_Slot
+    [234] = {_PyIR_PLAN_SHARED, 1, 234, (const void *)_PyIR_Rop_Stub_BranchTruth_Generic, (const void *)_PyIR_Rop_Stub_BranchTruth_Generic},  // BranchTruth_Generic
+    [235] = {_PyIR_PLAN_INLINE, 0, 235, NULL, NULL},  // BranchNone_Test
+    [236] = {_PyIR_PLAN_NONE, 1, 236, NULL, (const void *)_PyIR_Rop_Stub_BranchTruth_Generic},  // BranchTruth_Observed
+    [237] = {_PyIR_PLAN_NONE, 1, 237, NULL, NULL},  // BranchNone_Observed
+    [238] = {_PyIR_PLAN_INLINE, 0, 238, NULL, NULL},  // Jump_Direct
+    [239] = {_PyIR_PLAN_INLINE, 0, 239, NULL, NULL},  // Jump_Trailing
+    [240] = {_PyIR_PLAN_INLINE, 1, 240, NULL, NULL},  // Jump_Poll
+    [241] = {_PyIR_PLAN_NONE, 1, 241, NULL, NULL},  // Jump_Warm
+    [242] = {_PyIR_PLAN_NONE, 1, 242, NULL, NULL},  // Jump_Observed
+    [243] = {_PyIR_PLAN_INLINE, 0, 243, NULL, NULL},  // Const_Pool
+    [244] = {_PyIR_PLAN_INLINE, 0, 244, NULL, NULL},  // Const_Small
+    [245] = {_PyIR_PLAN_INLINE, 0, 245, NULL, NULL},  // Const_Common
+    [246] = {_PyIR_PLAN_INLINE, 0, 246, NULL, NULL},  // LocalRead_Bound
+    [247] = {_PyIR_PLAN_SHARED, 0, 247, (const void *)_PyIR_Rop_Stub_LocalRead_Checked, NULL},  // LocalRead_Checked
+    [248] = {_PyIR_PLAN_INLINE, 1, 248, NULL, NULL},  // LocalWrite_Store
+    [249] = {_PyIR_PLAN_SHARED, 1, 249, (const void *)_PyIR_Rop_Stub_LocalWrite_Restore, NULL},  // LocalWrite_Restore
+    [250] = {_PyIR_PLAN_SHARED, 0, 250, (const void *)_PyIR_Rop_Stub_SaveLocal_Take, NULL},  // SaveLocal_Take
+    [251] = {_PyIR_PLAN_SHARED, 1, 251, (const void *)_PyIR_Rop_Stub_LocalDelete_Checked, NULL},  // LocalDelete_Checked
+    [252] = {_PyIR_PLAN_SHARED, 0, 252, (const void *)_PyIR_Rop_Stub_Move_Transfer, NULL},  // Move_Transfer
+    [253] = {_PyIR_PLAN_SHARED, 1, 253, (const void *)_PyIR_Rop_Stub_Move_Retire, NULL},  // Move_Retire
+    [254] = {_PyIR_PLAN_SHARED, 0, 254, (const void *)_PyIR_Rop_Stub_Move_Copy, NULL},  // Move_Copy
     [255] = {_PyIR_PLAN_NONE, 1, 255, NULL, NULL},  // SuperAttr_Observed
-    [256] = {_PyIR_PLAN_NONE, 1, 256, NULL, NULL},  // SuperAttrExplicit_Observed
+    [256] = {_PyIR_PLAN_NONE, 1, 256, NULL, NULL},  // SuperAttr_Observed
     [257] = {_PyIR_PLAN_NONE, 1, 257, NULL, NULL},  // SuperAttrExplicit_Observed
-    [258] = {_PyIR_PLAN_NONE, 1, 258, NULL, NULL},  // SuperMethod_Observed
+    [258] = {_PyIR_PLAN_NONE, 1, 258, NULL, NULL},  // SuperAttrExplicit_Observed
     [259] = {_PyIR_PLAN_NONE, 1, 259, NULL, NULL},  // SuperMethod_Observed
-    [260] = {_PyIR_PLAN_NONE, 1, 260, NULL, NULL},  // SuperMethodExplicit_Observed
+    [260] = {_PyIR_PLAN_NONE, 1, 260, NULL, NULL},  // SuperMethod_Observed
     [261] = {_PyIR_PLAN_NONE, 1, 261, NULL, NULL},  // SuperMethodExplicit_Observed
-    [262] = {_PyIR_PLAN_NONE, 1, 262, NULL, NULL},  // Call_Observed
+    [262] = {_PyIR_PLAN_NONE, 1, 262, NULL, NULL},  // SuperMethodExplicit_Observed
     [263] = {_PyIR_PLAN_NONE, 1, 263, NULL, NULL},  // Call_Observed
     [264] = {_PyIR_PLAN_NONE, 1, 264, NULL, NULL},  // Call_Observed
     [265] = {_PyIR_PLAN_NONE, 1, 265, NULL, NULL},  // Call_Observed
     [266] = {_PyIR_PLAN_NONE, 1, 266, NULL, NULL},  // Call_Observed
-    [267] = {_PyIR_PLAN_NONE, 1, 267, NULL, NULL},  // Return_Observed
+    [267] = {_PyIR_PLAN_NONE, 1, 267, NULL, NULL},  // Call_Observed
     [268] = {_PyIR_PLAN_NONE, 1, 268, NULL, NULL},  // Return_Observed
     [269] = {_PyIR_PLAN_NONE, 1, 269, NULL, NULL},  // Return_Observed
     [270] = {_PyIR_PLAN_NONE, 1, 270, NULL, NULL},  // Return_Observed
-    [271] = {_PyIR_PLAN_NONE, 1, 271, NULL, NULL},  // CallKw_Observed
-    [272] = {_PyIR_PLAN_NONE, 1, 272, NULL, NULL},  // Call_Observed
+    [271] = {_PyIR_PLAN_NONE, 1, 271, NULL, NULL},  // Return_Observed
+    [272] = {_PyIR_PLAN_NONE, 1, 272, NULL, NULL},  // CallKw_Observed
     [273] = {_PyIR_PLAN_NONE, 1, 273, NULL, NULL},  // Call_Observed
     [274] = {_PyIR_PLAN_NONE, 1, 274, NULL, NULL},  // Call_Observed
     [275] = {_PyIR_PLAN_NONE, 1, 275, NULL, NULL},  // Call_Observed
@@ -7586,48 +7588,50 @@ const _PyIRStubPlan _PyIR_StubPlans[512] = {
     [286] = {_PyIR_PLAN_NONE, 1, 286, NULL, NULL},  // Call_Observed
     [287] = {_PyIR_PLAN_NONE, 1, 287, NULL, NULL},  // Call_Observed
     [288] = {_PyIR_PLAN_NONE, 1, 288, NULL, NULL},  // Call_Observed
-    [289] = {_PyIR_PLAN_NONE, 1, 289, NULL, NULL},  // CallKw_Observed
+    [289] = {_PyIR_PLAN_NONE, 1, 289, NULL, NULL},  // Call_Observed
     [290] = {_PyIR_PLAN_NONE, 1, 290, NULL, NULL},  // CallKw_Observed
     [291] = {_PyIR_PLAN_NONE, 1, 291, NULL, NULL},  // CallKw_Observed
     [292] = {_PyIR_PLAN_NONE, 1, 292, NULL, NULL},  // CallKw_Observed
-    [293] = {_PyIR_PLAN_NONE, 1, 293, NULL, NULL},  // CallEx_Observed
+    [293] = {_PyIR_PLAN_NONE, 1, 293, NULL, NULL},  // CallKw_Observed
     [294] = {_PyIR_PLAN_NONE, 1, 294, NULL, NULL},  // CallEx_Observed
     [295] = {_PyIR_PLAN_NONE, 1, 295, NULL, NULL},  // CallEx_Observed
-    [296] = {_PyIR_PLAN_NONE, 1, 296, NULL, NULL},  // EndAsyncFor_Observed
-    [297] = {_PyIR_PLAN_NONE, 1, 297, NULL, NULL},  // ForIter_Observed
+    [296] = {_PyIR_PLAN_NONE, 1, 296, NULL, NULL},  // CallEx_Observed
+    [297] = {_PyIR_PLAN_NONE, 1, 297, NULL, NULL},  // EndAsyncFor_Observed
     [298] = {_PyIR_PLAN_NONE, 1, 298, NULL, NULL},  // ForIter_Observed
     [299] = {_PyIR_PLAN_NONE, 1, 299, NULL, NULL},  // ForIter_Observed
     [300] = {_PyIR_PLAN_NONE, 1, 300, NULL, NULL},  // ForIter_Observed
     [301] = {_PyIR_PLAN_NONE, 1, 301, NULL, NULL},  // ForIter_Observed
     [302] = {_PyIR_PLAN_NONE, 1, 302, NULL, NULL},  // ForIter_Observed
     [303] = {_PyIR_PLAN_NONE, 1, 303, NULL, NULL},  // ForIter_Observed
-    [304] = {_PyIR_PLAN_NONE, 1, 304, NULL, NULL},  // IterClose_Observed
-    [305] = {_PyIR_PLAN_NONE, 1, 305, NULL, NULL},  // Resume_Observed
-    [306] = {_PyIR_PLAN_NONE, 1, 306, NULL, NULL},  // Resume_Observed
-    [307] = {_PyIR_PLAN_NONE, 1, 307, NULL, NULL},  // Yield_Observed
-    [308] = {_PyIR_PLAN_NONE, 1, 308, NULL, NULL},  // YieldFrom_Observed
-    [309] = {_PyIR_PLAN_NONE, 1, 309, NULL, NULL},  // Send_Observed
-    [310] = {_PyIR_PLAN_NONE, 1, 310, NULL, NULL},  // Send_Observed
+    [304] = {_PyIR_PLAN_NONE, 1, 304, NULL, NULL},  // ForIter_Observed
+    [305] = {_PyIR_PLAN_NONE, 1, 305, NULL, NULL},  // ForIter_Observed
+    [306] = {_PyIR_PLAN_NONE, 1, 306, NULL, NULL},  // IterClose_Observed
+    [307] = {_PyIR_PLAN_NONE, 1, 307, NULL, NULL},  // Resume_Observed
+    [308] = {_PyIR_PLAN_NONE, 1, 308, NULL, NULL},  // Resume_Observed
+    [309] = {_PyIR_PLAN_NONE, 1, 309, NULL, NULL},  // Yield_Observed
+    [310] = {_PyIR_PLAN_NONE, 1, 310, NULL, NULL},  // YieldFrom_Observed
     [311] = {_PyIR_PLAN_NONE, 1, 311, NULL, NULL},  // Send_Observed
     [312] = {_PyIR_PLAN_NONE, 1, 312, NULL, NULL},  // Send_Observed
-    [313] = {_PyIR_PLAN_NONE, 1, 313, NULL, NULL},  // TestBranch_Observed
-    [314] = {_PyIR_PLAN_NONE, 1, 314, NULL, NULL},  // TestBranch_Observed
+    [313] = {_PyIR_PLAN_NONE, 1, 313, NULL, NULL},  // Send_Observed
+    [314] = {_PyIR_PLAN_NONE, 1, 314, NULL, NULL},  // Send_Observed
     [315] = {_PyIR_PLAN_NONE, 1, 315, NULL, NULL},  // TestBranch_Observed
     [316] = {_PyIR_PLAN_NONE, 1, 316, NULL, NULL},  // TestBranch_Observed
     [317] = {_PyIR_PLAN_NONE, 1, 317, NULL, NULL},  // TestBranch_Observed
     [318] = {_PyIR_PLAN_NONE, 1, 318, NULL, NULL},  // TestBranch_Observed
     [319] = {_PyIR_PLAN_NONE, 1, 319, NULL, NULL},  // TestBranch_Observed
     [320] = {_PyIR_PLAN_NONE, 1, 320, NULL, NULL},  // TestBranch_Observed
-    [321] = {_PyIR_PLAN_NONE, 1, 321, NULL, NULL},  // BranchTruth_Observed
-    [322] = {_PyIR_PLAN_NONE, 1, 322, NULL, NULL},  // BranchTruth_Observed
+    [321] = {_PyIR_PLAN_NONE, 1, 321, NULL, NULL},  // TestBranch_Observed
+    [322] = {_PyIR_PLAN_NONE, 1, 322, NULL, NULL},  // TestBranch_Observed
     [323] = {_PyIR_PLAN_NONE, 1, 323, NULL, NULL},  // BranchTruth_Observed
     [324] = {_PyIR_PLAN_NONE, 1, 324, NULL, NULL},  // BranchTruth_Observed
     [325] = {_PyIR_PLAN_NONE, 1, 325, NULL, NULL},  // BranchTruth_Observed
     [326] = {_PyIR_PLAN_NONE, 1, 326, NULL, NULL},  // BranchTruth_Observed
     [327] = {_PyIR_PLAN_NONE, 1, 327, NULL, NULL},  // BranchTruth_Observed
     [328] = {_PyIR_PLAN_NONE, 1, 328, NULL, NULL},  // BranchTruth_Observed
-    [329] = {_PyIR_PLAN_NONE, 1, 329, NULL, NULL},  // BranchNone_Observed
-    [330] = {_PyIR_PLAN_NONE, 1, 330, NULL, NULL},  // Jump_Observed
-    [331] = {_PyIR_PLAN_NONE, 1, 331, NULL, NULL},  // Jump_Observed
+    [329] = {_PyIR_PLAN_NONE, 1, 329, NULL, NULL},  // BranchTruth_Observed
+    [330] = {_PyIR_PLAN_NONE, 1, 330, NULL, NULL},  // BranchTruth_Observed
+    [331] = {_PyIR_PLAN_NONE, 1, 331, NULL, NULL},  // BranchNone_Observed
     [332] = {_PyIR_PLAN_NONE, 1, 332, NULL, NULL},  // Jump_Observed
+    [333] = {_PyIR_PLAN_NONE, 1, 333, NULL, NULL},  // Jump_Observed
+    [334] = {_PyIR_PLAN_NONE, 1, 334, NULL, NULL},  // Jump_Observed
 };

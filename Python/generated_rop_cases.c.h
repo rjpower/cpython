@@ -413,7 +413,7 @@
             _PyRop_Backoff(&((_PyFbUnary *)IR_FB(IR_D(ir_word)))->h);
             goto rop_SuperAttr_Generic_Run;
             rop_SuperAttr_Generic_Failed:
-            PROCESS_ERROR_AT(RAISE, 180, this_instr);
+            PROCESS_ERROR_AT(RAISE, 181, this_instr);
         }
 
         TARGET(SuperAttrExplicit_Generic) {
@@ -472,7 +472,7 @@
             _PyRop_Backoff(&((_PyFbUnary *)IR_FB(IR_D(ir_word)))->h);
             goto rop_SuperAttrExplicit_Generic_Run;
             rop_SuperAttrExplicit_Generic_Failed:
-            PROCESS_ERROR_AT(RAISE, 182, this_instr);
+            PROCESS_ERROR_AT(RAISE, 183, this_instr);
         }
 
         TARGET(SuperMethod_Generic) {
@@ -544,7 +544,7 @@
             _PyRop_Backoff(&((_PyFbUnary *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff)))->h);
             goto rop_SuperMethod_Generic_Run;
             rop_SuperMethod_Generic_Failed:
-            PROCESS_ERROR_AT(RAISE, 184, this_instr);
+            PROCESS_ERROR_AT(RAISE, 185, this_instr);
         }
 
         TARGET(SuperMethodExplicit_Generic) {
@@ -616,7 +616,7 @@
             _PyRop_Backoff(&((_PyFbUnary *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff)))->h);
             goto rop_SuperMethodExplicit_Generic_Run;
             rop_SuperMethodExplicit_Generic_Failed:
-            PROCESS_ERROR_AT(RAISE, 186, this_instr);
+            PROCESS_ERROR_AT(RAISE, 187, this_instr);
         }
 
         TARGET(Call_Generic) {
@@ -1389,7 +1389,7 @@
             }
             goto rop_Unpack_Generic_adapt_before_use_unpack1_Run;
             rop_Unpack_Generic_Failed:
-            PROCESS_ERROR_AT(RAISE, 196, this_instr);
+            PROCESS_ERROR_AT(RAISE, 197, this_instr);
         }
 
         TARGET(GetAttr_Generic) {
@@ -1691,7 +1691,7 @@
             a_all17 = (_PyRopAnchors){1, {a_view0}, {a_owned0}};
             srcs18 = (_PyRopSrcs){frame, 1, {!!(ir_word & IR_F_LOCAL_B)}, {home_obj}};
             _PyRop_RetireFailedCall(&a_all17, &srcs18);
-            PROCESS_ERROR_AT(RAISE, 95, this_instr);
+            PROCESS_ERROR_AT(RAISE, 96, this_instr);
             rop_GetAttr_Generic_getattr_at_origin1_Moved:
             IR_STUB_ESCAPE();
             _PyRop_DiscardResult(getattr_at_origin1_dropped);
@@ -1890,7 +1890,7 @@
             a_all18 = (_PyRopAnchors){1, {a_view0}, {a_owned0}};
             srcs19 = (_PyRopSrcs){frame, 1, {!!(ir_word & IR_F_LOCAL_C)}, {home_obj}};
             _PyRop_RetireFailedCall(&a_all18, &srcs19);
-            PROCESS_ERROR_AT(RAISE, 101, this_instr);
+            PROCESS_ERROR_AT(RAISE, 102, this_instr);
             rop_GetMethod_Generic_getmethod_at_origin1_Moved:
             IR_STUB_ESCAPE();
             _PyRop_DiscardResult(getmethod_at_origin1_dropped);
@@ -2093,7 +2093,7 @@
             a_all10 = (_PyRopAnchors){2, {a_view0, a_view1}, {a_owned0, a_owned1}};
             srcs11 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_C), !!(ir_word & IR_F_LOCAL_B)}, {home_key, home_obj}};
             _PyRop_RetireFailedCall(&a_all10, &srcs11);
-            PROCESS_ERROR_AT(RAISE, 98, this_instr);
+            PROCESS_ERROR_AT(RAISE, 99, this_instr);
             rop_GetItem_Generic_getitem_at_origin1_Moved:
             IR_STUB_ESCAPE();
             _PyRop_DiscardResult(getitem_at_origin1_dropped);
@@ -2206,7 +2206,7 @@
             a_all5 = (_PyRopAnchors){3, {a_view0, a_view1, a_view2}, {a_owned0, a_owned1, a_owned2}};
             srcs6 = (_PyRopSrcs){frame, 3, {!!(ir_word & IR_F_LOCAL_B), !!(ir_word & IR_F_LOCAL_A), !!(ir_word & IR_F_LOCAL_C)}, {home_key, home_obj, home_value}};
             _PyRop_RetireFailedCall(&a_all5, &srcs6);
-            PROCESS_ERROR_AT(RAISE, 170, this_instr);
+            PROCESS_ERROR_AT(RAISE, 171, this_instr);
             rop_SetItem_Generic_setitem_at_origin1_Moved:
             IR_STUB_ESCAPE();
             a_all7 = (_PyRopAnchors){3, {a_view0, a_view1, a_view2}, {a_owned0, a_owned1, a_owned2}};
@@ -2332,7 +2332,7 @@
             a_all5 = (_PyRopAnchors){1, {a_view0}, {a_owned0}};
             srcs6 = (_PyRopSrcs){frame, 1, {!!(ir_word & IR_F_LOCAL_B)}, {home_source}};
             _PyRop_RetireFailedCall(&a_all5, &srcs6);
-            PROCESS_ERROR_AT(RAISE, 121, this_instr);
+            PROCESS_ERROR_AT(RAISE, 122, this_instr);
             rop_IterOpen_Generic_Indexed:
             z = _PyRop_TaggedZero();
             if (!(ir_word & IR_F_LOCAL_B)) {
@@ -2365,38 +2365,46 @@
             PyValueBorrow adapt_before_use_for_iter1_r;
             PyValue *const home_pair_cursor = &IR_SLOT((IR_B(ir_word) + 1));
             PyValueBorrow adapt_before_use_for_iter1_c;
+            PyValueBorrow fa_view0;
+            PyValue fa_owned0;
+            int ret1;
+            _PyInstr * fh;
+            int adapt_before_use_for_iter1_c_list;
+            int ret2;
+            int adapt_before_use_for_iter1_c_range;
+            int ret3;
+            int adapt_before_use_for_iter1_c_gen;
+            int ret4;
+            int adapt_before_use_for_iter1_c_dict;
+            int ret5;
+            int adapt_before_use_for_iter1_c_slot;
+            int ret6;
+            int adapt_before_use_for_iter1_c_tuple;
+            int ret7;
+            int adapt_before_use_for_iter1_c_indexed;
+            int ret8;
             bool won;
             PyValueBorrow g;
             _PyInterpreterFrame * c;
-            int adapt_before_use_for_iter1_c_list;
-            int ret1;
-            int adapt_before_use_for_iter1_c_range;
-            int ret2;
-            int adapt_before_use_for_iter1_c_gen;
-            int ret3;
-            int adapt_before_use_for_iter1_c_slot;
-            int ret4;
-            int adapt_before_use_for_iter1_c_tuple;
-            int ret5;
-            int adapt_before_use_for_iter1_c_indexed;
-            int ret6;
             PyValueBorrow a_view0;
             PyValue a_owned0;
             PyValueBorrow a_view1;
             PyValue a_owned1;
-            PyValue out7;
-            _PyStatusValue ret8;
-            PyValue arg9;
-            PyValue arg10;
+            PyValue out9;
+            _PyStatusValue ret10;
+            PyValue arg11;
+            PyValue arg12;
             PyValue old_item;
             PyValue *const home_item = &IR_SLOT(IR_A(ir_word));
             PyValue old_pair_cursor;
-            _PyRopAnchors a_all11;
-            _PyRopSrcs srcs12;
+            _PyRopAnchors a_all13;
+            _PyRopSrcs srcs14;
             PyValue own_pair_receiver = PyValue_NULL;
             PyValue own_pair_cursor = PyValue_NULL;
-            _PyRopAnchors a_all13;
-            _PyRopAnchors a_all14;
+            _PyRopAnchors a_all15;
+            _PyRopAnchors a_all16;
+            _PyRopAnchors fa_all17;
+            _PyRopSrcs srcs18;
             PyValue iv;
             PyValue nc;
             PyValue ev;
@@ -2407,15 +2415,24 @@
             }
             rop_ForIter_Generic_adapt_before_use_for_iter1_Run:
             rop_ForIter_Generic_Run:
-            won = _PyRop_ClaimForGenerator(tstate, PyValue_Borrow(*home_pair_receiver));
-            if (won) {
-                goto rop_ForIter_Generic_Claim;
+            if (_PyRop_DictItemsFolds(frame, this_instr, PyValue_Borrow(*home_pair_receiver))) {
+                goto rop_ForIter_Generic_Folded;
             }
-            goto rop_ForIter_Generic_Step;
-            rop_ForIter_Generic_Claim:
-            g = PyValue_Borrow(*home_pair_receiver);
-            c = _PyRop_EnterForClaimed(tstate, frame, g);
-            ROP_ENTER(c, IR_A(ir_word));
+            goto rop_ForIter_Generic_Claiming;
+            rop_ForIter_Generic_Folded:
+            fa_view0 = PyValue_Borrow(*home_pair_receiver);
+            fa_owned0 = PyValue_NULL;
+            IR_STUB_ESCAPE();
+            ret1 = _PyRop_DictItemsStep(frame, this_instr, fa_view0);
+            if (ret1 == 0) {
+                goto rop_ForIter_Generic_FoldedEnd;
+            }
+            if (ret1 < 0) {
+                goto rop_ForIter_Generic_FoldedFailed;
+            }
+            PyValue_XCLOSE(fa_owned0);
+            fh = _PyRop_AfterFoldedUnpack(next_instr);
+            IR_BRANCH(fh);
             rop_ForIter_Generic_adapt_before_use_for_iter1_Sample:
             if (_PyRop_CursorIsIndex(adapt_before_use_for_iter1_c)) {
                 goto rop_ForIter_Generic_adapt_before_use_for_iter1_TryList;
@@ -2428,11 +2445,11 @@
             goto rop_ForIter_Generic_adapt_before_use_for_iter1_TryTuple;
             rop_ForIter_Generic_adapt_before_use_for_iter1_PickList:
             adapt_before_use_for_iter1_c_list = ROP_HANDLER_ForIter_List;
-            ret1 = _PyRop_Install(this_instr, &((_PyFbUnary *)IR_FB(IR_C(ir_word)))->h, adapt_before_use_for_iter1_c_list);
-            if (ret1 == 0) {
+            ret2 = _PyRop_Install(this_instr, &((_PyFbUnary *)IR_FB(IR_C(ir_word)))->h, adapt_before_use_for_iter1_c_list);
+            if (ret2 == 0) {
                 goto rop_ForIter_Generic_adapt_before_use_for_iter1_Run;
             }
-            if (ret1 < 0) {
+            if (ret2 < 0) {
                 goto rop_ForIter_Generic_adapt_before_use_for_iter1_Run;
             }
             rop_ForIter_Generic_adapt_before_use_for_iter1_Changed:
@@ -2445,11 +2462,11 @@
             goto rop_ForIter_Generic_adapt_before_use_for_iter1_TryGen;
             rop_ForIter_Generic_adapt_before_use_for_iter1_PickRange:
             adapt_before_use_for_iter1_c_range = ROP_HANDLER_ForIter_Range;
-            ret2 = _PyRop_Install(this_instr, &((_PyFbUnary *)IR_FB(IR_C(ir_word)))->h, adapt_before_use_for_iter1_c_range);
-            if (ret2 > 0) {
+            ret3 = _PyRop_Install(this_instr, &((_PyFbUnary *)IR_FB(IR_C(ir_word)))->h, adapt_before_use_for_iter1_c_range);
+            if (ret3 > 0) {
                 goto rop_ForIter_Generic_adapt_before_use_for_iter1_Changed;
             }
-            if (ret2 == 0) {
+            if (ret3 == 0) {
                 goto rop_ForIter_Generic_adapt_before_use_for_iter1_Run;
             }
             goto rop_ForIter_Generic_adapt_before_use_for_iter1_Run;
@@ -2457,14 +2474,29 @@
             if (_PyRop_ExactGeneratorIter(adapt_before_use_for_iter1_r)) {
                 goto rop_ForIter_Generic_adapt_before_use_for_iter1_PickGen;
             }
-            goto rop_ForIter_Generic_adapt_before_use_for_iter1_TrySlot;
+            goto rop_ForIter_Generic_adapt_before_use_for_iter1_TryDict;
             rop_ForIter_Generic_adapt_before_use_for_iter1_PickGen:
             adapt_before_use_for_iter1_c_gen = ROP_HANDLER_ForIter_Gen;
-            ret3 = _PyRop_Install(this_instr, &((_PyFbUnary *)IR_FB(IR_C(ir_word)))->h, adapt_before_use_for_iter1_c_gen);
-            if (ret3 > 0) {
+            ret4 = _PyRop_Install(this_instr, &((_PyFbUnary *)IR_FB(IR_C(ir_word)))->h, adapt_before_use_for_iter1_c_gen);
+            if (ret4 > 0) {
                 goto rop_ForIter_Generic_adapt_before_use_for_iter1_Changed;
             }
-            if (ret3 == 0) {
+            if (ret4 == 0) {
+                goto rop_ForIter_Generic_adapt_before_use_for_iter1_Run;
+            }
+            goto rop_ForIter_Generic_adapt_before_use_for_iter1_Run;
+            rop_ForIter_Generic_adapt_before_use_for_iter1_TryDict:
+            if (_PyRop_DictItemsFolds(frame, this_instr, adapt_before_use_for_iter1_r)) {
+                goto rop_ForIter_Generic_adapt_before_use_for_iter1_PickDict;
+            }
+            goto rop_ForIter_Generic_adapt_before_use_for_iter1_TrySlot;
+            rop_ForIter_Generic_adapt_before_use_for_iter1_PickDict:
+            adapt_before_use_for_iter1_c_dict = ROP_HANDLER_ForIter_DictItems;
+            ret5 = _PyRop_Install(this_instr, &((_PyFbUnary *)IR_FB(IR_C(ir_word)))->h, adapt_before_use_for_iter1_c_dict);
+            if (ret5 > 0) {
+                goto rop_ForIter_Generic_adapt_before_use_for_iter1_Changed;
+            }
+            if (ret5 == 0) {
                 goto rop_ForIter_Generic_adapt_before_use_for_iter1_Run;
             }
             goto rop_ForIter_Generic_adapt_before_use_for_iter1_Run;
@@ -2475,11 +2507,11 @@
             goto rop_ForIter_Generic_adapt_before_use_for_iter1_Backoff;
             rop_ForIter_Generic_adapt_before_use_for_iter1_PickSlot:
             adapt_before_use_for_iter1_c_slot = ROP_HANDLER_ForIter_Slot;
-            ret4 = _PyRop_Install(this_instr, &((_PyFbUnary *)IR_FB(IR_C(ir_word)))->h, adapt_before_use_for_iter1_c_slot);
-            if (ret4 > 0) {
+            ret6 = _PyRop_Install(this_instr, &((_PyFbUnary *)IR_FB(IR_C(ir_word)))->h, adapt_before_use_for_iter1_c_slot);
+            if (ret6 > 0) {
                 goto rop_ForIter_Generic_adapt_before_use_for_iter1_Changed;
             }
-            if (ret4 == 0) {
+            if (ret6 == 0) {
                 goto rop_ForIter_Generic_adapt_before_use_for_iter1_Run;
             }
             goto rop_ForIter_Generic_adapt_before_use_for_iter1_Run;
@@ -2493,42 +2525,52 @@
             goto rop_ForIter_Generic_adapt_before_use_for_iter1_PickIndexed;
             rop_ForIter_Generic_adapt_before_use_for_iter1_PickTuple:
             adapt_before_use_for_iter1_c_tuple = ROP_HANDLER_ForIter_Tuple;
-            ret5 = _PyRop_Install(this_instr, &((_PyFbUnary *)IR_FB(IR_C(ir_word)))->h, adapt_before_use_for_iter1_c_tuple);
-            if (ret5 > 0) {
+            ret7 = _PyRop_Install(this_instr, &((_PyFbUnary *)IR_FB(IR_C(ir_word)))->h, adapt_before_use_for_iter1_c_tuple);
+            if (ret7 > 0) {
                 goto rop_ForIter_Generic_adapt_before_use_for_iter1_Changed;
             }
-            if (ret5 == 0) {
+            if (ret7 == 0) {
                 goto rop_ForIter_Generic_adapt_before_use_for_iter1_Run;
             }
             goto rop_ForIter_Generic_adapt_before_use_for_iter1_Run;
             rop_ForIter_Generic_adapt_before_use_for_iter1_PickIndexed:
             adapt_before_use_for_iter1_c_indexed = ROP_HANDLER_ForIter_Indexed;
-            ret6 = _PyRop_Install(this_instr, &((_PyFbUnary *)IR_FB(IR_C(ir_word)))->h, adapt_before_use_for_iter1_c_indexed);
-            if (ret6 > 0) {
+            ret8 = _PyRop_Install(this_instr, &((_PyFbUnary *)IR_FB(IR_C(ir_word)))->h, adapt_before_use_for_iter1_c_indexed);
+            if (ret8 > 0) {
                 goto rop_ForIter_Generic_adapt_before_use_for_iter1_Changed;
             }
-            if (ret6 == 0) {
+            if (ret8 == 0) {
                 goto rop_ForIter_Generic_adapt_before_use_for_iter1_Run;
             }
             goto rop_ForIter_Generic_adapt_before_use_for_iter1_Run;
+            rop_ForIter_Generic_Claiming:
+            won = _PyRop_ClaimForGenerator(tstate, PyValue_Borrow(*home_pair_receiver));
+            if (won) {
+                goto rop_ForIter_Generic_Claim;
+            }
+            goto rop_ForIter_Generic_Step;
+            rop_ForIter_Generic_Claim:
+            g = PyValue_Borrow(*home_pair_receiver);
+            c = _PyRop_EnterForClaimed(tstate, frame, g);
+            ROP_ENTER(c, IR_A(ir_word));
             rop_ForIter_Generic_Step:
             a_view0 = PyValue_Borrow(*home_pair_receiver);
             a_owned0 = PyValue_NULL;
             a_view1 = PyValue_Borrow(*home_pair_cursor);
             a_owned1 = PyValue_NULL;
             IR_STUB_ESCAPE();
-            ret8 = _PyRop_ForIterStep(tstate, frame, a_view0, a_view1, &out7);
-            if (ret8.status == 0) {
-                ev = ret8.value;
+            ret10 = _PyRop_ForIterStep(tstate, frame, a_view0, a_view1, &out9);
+            if (ret10.status == 0) {
+                ev = ret10.value;
                 goto rop_ForIter_Generic_Exhausted;
             }
-            if (ret8.status < 0) {
+            if (ret10.status < 0) {
                 goto rop_ForIter_Generic_Failed;
             }
-            arg9 = ret8.value;
-            arg10 = out7;
-            iv = arg9;
-            nc = arg10;
+            arg11 = ret10.value;
+            arg12 = out9;
+            iv = arg11;
+            nc = arg12;
             if (_PyRop_RedirectPending(frame)) {
                 goto rop_ForIter_Generic_ItemGone;
             }
@@ -2545,9 +2587,9 @@
             DISPATCH();
             rop_ForIter_Generic_Failed:
             IR_STUB_ESCAPE();
-            a_all11 = (_PyRopAnchors){2, {a_view0, a_view1}, {a_owned0, a_owned1}};
-            srcs12 = (_PyRopSrcs){frame, 0, {}, {}};
-            _PyRop_RetireFailedCall(&a_all11, &srcs12);
+            a_all13 = (_PyRopAnchors){2, {a_view0, a_view1}, {a_owned0, a_owned1}};
+            srcs14 = (_PyRopSrcs){frame, 0, {}, {}};
+            _PyRop_RetireFailedCall(&a_all13, &srcs14);
             PROCESS_ERROR_AT(RAISE, 85, this_instr);
             rop_ForIter_Generic_Exhausted:
             if (_PyRop_RedirectPending(frame)) {
@@ -2565,8 +2607,8 @@
             IR_STUB_ESCAPE();
             _PyRop_DiscardResult(ev);
             IR_STUB_ESCAPE();
-            a_all13 = (_PyRopAnchors){2, {a_view0, a_view1}, {a_owned0, a_owned1}};
-            _PyRop_RetireAbandoned(&a_all13);
+            a_all15 = (_PyRopAnchors){2, {a_view0, a_view1}, {a_owned0, a_owned1}};
+            _PyRop_RetireAbandoned(&a_all15);
             IR_REDIRECT();
             rop_ForIter_Generic_ItemGone:
             IR_STUB_ESCAPE();
@@ -2574,9 +2616,22 @@
             IR_STUB_ESCAPE();
             _PyRop_DiscardResult(nc);
             IR_STUB_ESCAPE();
-            a_all14 = (_PyRopAnchors){2, {a_view0, a_view1}, {a_owned0, a_owned1}};
-            _PyRop_RetireAbandoned(&a_all14);
+            a_all16 = (_PyRopAnchors){2, {a_view0, a_view1}, {a_owned0, a_owned1}};
+            _PyRop_RetireAbandoned(&a_all16);
             IR_REDIRECT();
+            rop_ForIter_Generic_FoldedFailed:
+            IR_STUB_ESCAPE();
+            fa_all17 = (_PyRopAnchors){1, {fa_view0}, {fa_owned0}};
+            srcs18 = (_PyRopSrcs){frame, 0, {}, {}};
+            _PyRop_RetireFailedCall(&fa_all17, &srcs18);
+            PROCESS_ERROR_AT(RAISE, 85, this_instr);
+            rop_ForIter_Generic_FoldedEnd:
+            own_pair_receiver = _PyFrame_TakeHome(frame, home_pair_receiver);
+            own_pair_cursor = _PyFrame_TakeHome(frame, home_pair_cursor);
+            PyValue_XCLOSE(fa_owned0);
+            PyValue_XCLOSE(own_pair_receiver);
+            PyValue_XCLOSE(own_pair_cursor);
+            IR_BRANCH((this_instr + 1 + ((int)(((uint32_t)(ir_word >> 52) & 0xfff) ^ 0x800) - 0x800)));
         }
 
         TARGET(GlobalRead_Generic) {
@@ -2661,7 +2716,7 @@
             }
             goto rop_GlobalRead_Generic_adapt_before_use_global2_Run;
             rop_GlobalRead_Generic_global_at_origin1_Failed:
-            PROCESS_ERROR_AT(RAISE, 103, this_instr);
+            PROCESS_ERROR_AT(RAISE, 104, this_instr);
             rop_GlobalRead_Generic_global_at_origin1_Moved:
             IR_STUB_ESCAPE();
             _PyRop_DiscardResult(global_at_origin1_dropped);
@@ -3128,7 +3183,7 @@
             a_all8 = (_PyRopAnchors){3, {a_view0, a_view1, a_view2}, {a_owned0, a_owned1, a_owned2}};
             srcs9 = (_PyRopSrcs){frame, 0, {}, {}};
             _PyRop_RetireFailedCall(&a_all8, &srcs9);
-            PROCESS_ERROR_AT(RAISE, 166, this_instr);
+            PROCESS_ERROR_AT(RAISE, 167, this_instr);
             rop_Send_Generic_Done:
             if (_PyRop_RedirectPending(frame)) {
                 goto rop_Send_Generic_DoneGone;
@@ -3717,7 +3772,7 @@
             a_all10 = (_PyRopAnchors){2, {a_view0, a_view1}, {a_owned0, a_owned1}};
             srcs11 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_B), !!(ir_word & IR_F_LOCAL_A)}, {home_y, home_x}};
             _PyRop_RetireFailedCall(&a_all10, &srcs11);
-            PROCESS_ERROR_AT(RAISE, 188, this_instr);
+            PROCESS_ERROR_AT(RAISE, 189, this_instr);
             rop_TestBranch_Generic_compare_test_at_origin2_No:
             if (!_PyRop_RedirectPending(frame)) {
                 compare_test_at_origin2_hit = false;
@@ -3958,7 +4013,7 @@
             a_all9 = (_PyRopAnchors){1, {a_view0}, {a_owned0}};
             srcs10 = (_PyRopSrcs){frame, 1, {!!(ir_word & IR_F_LOCAL_B)}, {home_value}};
             _PyRop_RetireFailedCall(&a_all9, &srcs10);
-            PROCESS_ERROR_AT(RAISE, 192, this_instr);
+            PROCESS_ERROR_AT(RAISE, 193, this_instr);
             rop_Truth_Generic_truth_at_origin1_No:
             if (!_PyRop_RedirectPending(frame)) {
                 truth_at_origin1_hit = false;
@@ -4861,7 +4916,7 @@
             PyValue_XCLOSE(old_dst);
             DISPATCH();
             rop_SuperAttr_Builtin_Failed:
-            PROCESS_ERROR_AT(RAISE, 180, this_instr);
+            PROCESS_ERROR_AT(RAISE, 181, this_instr);
         }
 
         TARGET(SuperAttr_Observed) {
@@ -4892,7 +4947,7 @@
             PyValue_XCLOSE(old_dst);
             DISPATCH();
             rop_SuperAttr_Observed_Failed:
-            PROCESS_ERROR_AT(RAISE, 180, this_instr);
+            PROCESS_ERROR_AT(RAISE, 181, this_instr);
         }
 
         TARGET(SuperAttrExplicit_Builtin) {
@@ -4928,7 +4983,7 @@
             PyValue_XCLOSE(old_dst);
             DISPATCH();
             rop_SuperAttrExplicit_Builtin_Failed:
-            PROCESS_ERROR_AT(RAISE, 182, this_instr);
+            PROCESS_ERROR_AT(RAISE, 183, this_instr);
         }
 
         TARGET(SuperAttrExplicit_Observed) {
@@ -4959,7 +5014,7 @@
             PyValue_XCLOSE(old_dst);
             DISPATCH();
             rop_SuperAttrExplicit_Observed_Failed:
-            PROCESS_ERROR_AT(RAISE, 182, this_instr);
+            PROCESS_ERROR_AT(RAISE, 183, this_instr);
         }
 
         TARGET(SuperMethod_Builtin) {
@@ -5008,7 +5063,7 @@
             PyValue_XCLOSE(old_self_dst);
             DISPATCH();
             rop_SuperMethod_Builtin_Failed:
-            PROCESS_ERROR_AT(RAISE, 184, this_instr);
+            PROCESS_ERROR_AT(RAISE, 185, this_instr);
         }
 
         TARGET(SuperMethod_Observed) {
@@ -5052,7 +5107,7 @@
             PyValue_XCLOSE(old_self_dst);
             DISPATCH();
             rop_SuperMethod_Observed_Failed:
-            PROCESS_ERROR_AT(RAISE, 184, this_instr);
+            PROCESS_ERROR_AT(RAISE, 185, this_instr);
         }
 
         TARGET(SuperMethodExplicit_Builtin) {
@@ -5101,7 +5156,7 @@
             PyValue_XCLOSE(old_self_dst);
             DISPATCH();
             rop_SuperMethodExplicit_Builtin_Failed:
-            PROCESS_ERROR_AT(RAISE, 186, this_instr);
+            PROCESS_ERROR_AT(RAISE, 187, this_instr);
         }
 
         TARGET(SuperMethodExplicit_Observed) {
@@ -5145,7 +5200,7 @@
             PyValue_XCLOSE(old_self_dst);
             DISPATCH();
             rop_SuperMethodExplicit_Observed_Failed:
-            PROCESS_ERROR_AT(RAISE, 186, this_instr);
+            PROCESS_ERROR_AT(RAISE, 187, this_instr);
         }
 
         TARGET(SpecialLookup_Generic) {
@@ -5232,7 +5287,7 @@
             a_all11 = (_PyRopAnchors){1, {a_view0}, {a_owned0}};
             srcs12 = (_PyRopSrcs){frame, 1, {!!(ir_word & IR_F_LOCAL_C)}, {home_obj}};
             _PyRop_RetireFailedCall(&a_all11, &srcs12);
-            PROCESS_ERROR_AT(RAISE, 178, this_instr);
+            PROCESS_ERROR_AT(RAISE, 179, this_instr);
             rop_SpecialLookup_Generic_special_at_origin1_Moved:
             IR_STUB_ESCAPE();
             _PyRop_DiscardResult(special_at_origin1_dropped);
@@ -5416,7 +5471,7 @@
             DISPATCH();
             rop_InitResult_Check_Wrong:
             _PyRop_InitResultError(PyValue_Borrow(*home_value));
-            PROCESS_ERROR_AT(RAISE, 112, this_instr);
+            PROCESS_ERROR_AT(RAISE, 113, this_instr);
         }
 
         TARGET(Call_Observed) {
@@ -5625,7 +5680,7 @@
             gdying = _PyRop_Depart(tstate, frame);
             ROP_GEN_RETURN(gcaller, v, gdying);
             rop_Return_Observed_Failed:
-            PROCESS_ERROR_AT(RAISE, 160, this_instr);
+            PROCESS_ERROR_AT(RAISE, 161, this_instr);
             rop_Return_Observed_Thread:
             caller = _PyRop_PreviousFrame(frame);
             dying = _PyRop_Depart(tstate, frame);
@@ -5685,7 +5740,7 @@
             rop_MaterializeKwargs_Pending_Done:
             DISPATCH();
             rop_MaterializeKwargs_Pending_Failed:
-            PROCESS_ERROR_AT(RAISE, 133, this_instr);
+            PROCESS_ERROR_AT(RAISE, 134, this_instr);
         }
 
         TARGET(CallKw_Plan) {
@@ -7682,13 +7737,13 @@
             b_all3 = (_PyRopAnchors){2, {b_view0, b_view1}, {b_owned0, b_owned1}};
             srcs4 = (_PyRopSrcs){frame, 0, {}, {}};
             _PyRop_RetireFailedCall(&b_all3, &srcs4);
-            PROCESS_ERROR_AT(RAISE, 202, this_instr);
+            PROCESS_ERROR_AT(RAISE, 203, this_instr);
             rop_WithExit_Generic_MethodFailed:
             IR_STUB_ESCAPE();
             a_all5 = (_PyRopAnchors){3, {a_view0, a_view1, a_view2}, {a_owned0, a_owned1, a_owned2}};
             srcs6 = (_PyRopSrcs){frame, 0, {}, {}};
             _PyRop_RetireFailedCall(&a_all5, &srcs6);
-            PROCESS_ERROR_AT(RAISE, 202, this_instr);
+            PROCESS_ERROR_AT(RAISE, 203, this_instr);
         }
 
         TARGET(Build_Tuple) {
@@ -7918,7 +7973,7 @@
             PyValue_XCLOSE(own_source);
             DISPATCH();
             rop_UpdateContainer_Extend_Failed:
-            PROCESS_ERROR_AT(RAISE, 200, this_instr);
+            PROCESS_ERROR_AT(RAISE, 201, this_instr);
         }
 
         TARGET(UpdateContainer_Union) {
@@ -7946,7 +8001,7 @@
             PyValue_XCLOSE(own_source);
             DISPATCH();
             rop_UpdateContainer_Union_Failed:
-            PROCESS_ERROR_AT(RAISE, 200, this_instr);
+            PROCESS_ERROR_AT(RAISE, 201, this_instr);
         }
 
         TARGET(UpdateContainer_Overlay) {
@@ -7974,7 +8029,7 @@
             PyValue_XCLOSE(own_source);
             DISPATCH();
             rop_UpdateContainer_Overlay_Failed:
-            PROCESS_ERROR_AT(RAISE, 200, this_instr);
+            PROCESS_ERROR_AT(RAISE, 201, this_instr);
         }
 
         TARGET(MergeKeywords_Merge) {
@@ -8003,7 +8058,7 @@
             PyValue_XCLOSE(own_source);
             DISPATCH();
             rop_MergeKeywords_Merge_Failed:
-            PROCESS_ERROR_AT(RAISE, 135, this_instr);
+            PROCESS_ERROR_AT(RAISE, 136, this_instr);
         }
 
         TARGET(Unpack_Tuple) {
@@ -8043,7 +8098,7 @@
             _PyRop_CloseOwners(&vals);
             DISPATCH();
             rop_Unpack_Tuple_Failed:
-            PROCESS_ERROR_AT(RAISE, 196, this_instr);
+            PROCESS_ERROR_AT(RAISE, 197, this_instr);
         }
 
         TARGET(Unpack_List) {
@@ -8083,7 +8138,7 @@
             _PyRop_CloseOwners(&vals);
             DISPATCH();
             rop_Unpack_List_Failed:
-            PROCESS_ERROR_AT(RAISE, 196, this_instr);
+            PROCESS_ERROR_AT(RAISE, 197, this_instr);
         }
 
         TARGET(UnpackStar_Iterable) {
@@ -8118,7 +8173,7 @@
             _PyRop_CloseOwners(&vals);
             DISPATCH();
             rop_UnpackStar_Iterable_Failed:
-            PROCESS_ERROR_AT(RAISE, 198, this_instr);
+            PROCESS_ERROR_AT(RAISE, 199, this_instr);
         }
 
         TARGET(Raise_Throw) {
@@ -8141,9 +8196,9 @@
             }
             IR_STUB_ESCAPE();
             _PyRop_ReraisePending(tstate, frame, this_instr);
-            PROCESS_ERROR_AT(UNWIND, 152, this_instr);
+            PROCESS_ERROR_AT(UNWIND, 153, this_instr);
             rop_Raise_Throw_Failed:
-            PROCESS_ERROR_AT(RAISE, 151, this_instr);
+            PROCESS_ERROR_AT(RAISE, 152, this_instr);
         }
 
         TARGET(Reraise_Plain) {
@@ -8161,7 +8216,7 @@
             _PyRop_RestoreException(tstate, frame, this_instr, home_exc);
             IR_STUB_ESCAPE();
             _PyRop_RetireFailedOperand(frame, home_exc);
-            PROCESS_ERROR_AT(UNWIND, 154, this_instr);
+            PROCESS_ERROR_AT(UNWIND, 155, this_instr);
         }
 
         TARGET(Reraise_Origin) {
@@ -8181,7 +8236,7 @@
             _PyRop_RestoreException(tstate, frame, this_instr, home_exc);
             IR_STUB_ESCAPE();
             _PyRop_RetireFailedOperand(frame, home_exc);
-            PROCESS_ERROR_AT(UNWIND, 153, this_instr);
+            PROCESS_ERROR_AT(UNWIND, 154, this_instr);
         }
 
         TARGET(ExceptEnter_Install) {
@@ -8357,7 +8412,7 @@
             PyValue_XCLOSE(old_dst);
             DISPATCH();
             rop_Function_Make_NewFailed:
-            PROCESS_ERROR_AT(RAISE, 93, this_instr);
+            PROCESS_ERROR_AT(RAISE, 94, this_instr);
         }
 
         TARGET(Intrinsic_Unary) {
@@ -8389,7 +8444,7 @@
             PyValue_XCLOSE(old_dst);
             DISPATCH();
             rop_Intrinsic_Unary_Failed:
-            PROCESS_ERROR_AT(RAISE, 115, this_instr);
+            PROCESS_ERROR_AT(RAISE, 116, this_instr);
         }
 
         TARGET(Intrinsic_ImportStar) {
@@ -8421,7 +8476,7 @@
             PyValue_XCLOSE(old_dst);
             DISPATCH();
             rop_Intrinsic_ImportStar_Failed:
-            PROCESS_ERROR_AT(RAISE, 115, this_instr);
+            PROCESS_ERROR_AT(RAISE, 116, this_instr);
         }
 
         TARGET(Intrinsic_StopIteration) {
@@ -8453,7 +8508,7 @@
             PyValue_XCLOSE(old_dst);
             DISPATCH();
             rop_Intrinsic_StopIteration_Failed:
-            PROCESS_ERROR_AT(RAISE, 115, this_instr);
+            PROCESS_ERROR_AT(RAISE, 116, this_instr);
         }
 
         TARGET(IntrinsicPair_Binary) {
@@ -8488,7 +8543,7 @@
             PyValue_XCLOSE(old_dst);
             DISPATCH();
             rop_IntrinsicPair_Binary_Failed:
-            PROCESS_ERROR_AT(RAISE, 117, this_instr);
+            PROCESS_ERROR_AT(RAISE, 118, this_instr);
         }
 
         TARGET(IntrinsicPair_Attr) {
@@ -8523,7 +8578,7 @@
             PyValue_XCLOSE(old_dst);
             DISPATCH();
             rop_IntrinsicPair_Attr_Failed:
-            PROCESS_ERROR_AT(RAISE, 117, this_instr);
+            PROCESS_ERROR_AT(RAISE, 118, this_instr);
         }
 
         TARGET(GetAttr_Instance) {
@@ -8650,7 +8705,7 @@
             a_all3 = (_PyRopAnchors){1, {a_view0}, {a_owned0}};
             srcs4 = (_PyRopSrcs){frame, 1, {!!(ir_word & IR_F_LOCAL_B)}, {home_obj}};
             _PyRop_RetireFailedCall(&a_all3, &srcs4);
-            PROCESS_ERROR_AT(RAISE, 95, this_instr);
+            PROCESS_ERROR_AT(RAISE, 96, this_instr);
             rop_GetAttr_GetSet_getset_at_origin1_Moved:
             IR_STUB_ESCAPE();
             _PyRop_DiscardResult(getset_at_origin1_dropped);
@@ -9590,7 +9645,7 @@
             a_all2 = (_PyRopAnchors){3, {a_view0, a_view1, a_view2}, {a_owned0, a_owned1, a_owned2}};
             srcs3 = (_PyRopSrcs){frame, 3, {!!(ir_word & IR_F_LOCAL_D), !!(ir_word & IR_F_LOCAL_C), !!(ir_word & IR_F_LOCAL_B)}, {home_stop, home_start, home_obj}};
             _PyRop_RetireFailedCall(&a_all2, &srcs3);
-            PROCESS_ERROR_AT(RAISE, 174, this_instr);
+            PROCESS_ERROR_AT(RAISE, 175, this_instr);
             rop_SliceRead_Generic_binary_slice_at_origin1_Moved:
             IR_STUB_ESCAPE();
             _PyRop_DiscardResult(binary_slice_at_origin1_dropped);
@@ -9672,7 +9727,7 @@
             a_all2 = (_PyRopAnchors){4, {a_view0, a_view1, a_view2, a_view3}, {a_owned0, a_owned1, a_owned2, a_owned3}};
             srcs3 = (_PyRopSrcs){frame, 4, {!!(ir_word & IR_F_LOCAL_C), !!(ir_word & IR_F_LOCAL_B), !!(ir_word & IR_F_LOCAL_A), !!(ir_word & IR_F_LOCAL_D)}, {home_stop, home_start, home_obj, home_value}};
             _PyRop_RetireFailedCall(&a_all2, &srcs3);
-            PROCESS_ERROR_AT(RAISE, 176, this_instr);
+            PROCESS_ERROR_AT(RAISE, 177, this_instr);
             rop_SliceWrite_Generic_store_slice_at_origin1_Moved:
             IR_STUB_ESCAPE();
             a_all4 = (_PyRopAnchors){4, {a_view0, a_view1, a_view2, a_view3}, {a_owned0, a_owned1, a_owned2, a_owned3}};
@@ -9972,7 +10027,7 @@
             a_all2 = (_PyRopAnchors){2, {a_view0, a_view1}, {a_owned0, a_owned1}};
             srcs3 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_C), !!(ir_word & IR_F_LOCAL_B)}, {home_key, home_obj}};
             _PyRop_RetireFailedCall(&a_all2, &srcs3);
-            PROCESS_ERROR_AT(RAISE, 98, this_instr);
+            PROCESS_ERROR_AT(RAISE, 99, this_instr);
             rop_GetItem_ListSlice_list_slice_at_origin1_Moved:
             IR_STUB_ESCAPE();
             _PyRop_DiscardResult(list_slice_at_origin1_dropped);
@@ -10073,7 +10128,7 @@
             a_all3 = (_PyRopAnchors){2, {a_view0, a_view1}, {a_owned0, a_owned1}};
             srcs4 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_C), !!(ir_word & IR_F_LOCAL_B)}, {home_key, home_obj}};
             _PyRop_RetireFailedCall(&a_all3, &srcs4);
-            PROCESS_ERROR_AT(RAISE, 98, this_instr);
+            PROCESS_ERROR_AT(RAISE, 99, this_instr);
             rop_GetItem_Dict_getitem_at_origin1_Moved:
             IR_STUB_ESCAPE();
             _PyRop_DiscardResult(getitem_at_origin1_dropped);
@@ -10177,7 +10232,7 @@
             a_all3 = (_PyRopAnchors){3, {a_view0, a_view1, a_view2}, {a_owned0, a_owned1, a_owned2}};
             srcs4 = (_PyRopSrcs){frame, 3, {!!(ir_word & IR_F_LOCAL_B), !!(ir_word & IR_F_LOCAL_A), !!(ir_word & IR_F_LOCAL_C)}, {home_key, home_obj, home_value}};
             _PyRop_RetireFailedCall(&a_all3, &srcs4);
-            PROCESS_ERROR_AT(RAISE, 170, this_instr);
+            PROCESS_ERROR_AT(RAISE, 171, this_instr);
             rop_SetItem_ListIndex_setitem_at_origin1_Moved:
             IR_STUB_ESCAPE();
             a_all5 = (_PyRopAnchors){3, {a_view0, a_view1, a_view2}, {a_owned0, a_owned1, a_owned2}};
@@ -10251,12 +10306,66 @@
             a_all2 = (_PyRopAnchors){3, {a_view0, a_view1, a_view2}, {a_owned0, a_owned1, a_owned2}};
             srcs3 = (_PyRopSrcs){frame, 3, {!!(ir_word & IR_F_LOCAL_B), !!(ir_word & IR_F_LOCAL_A), !!(ir_word & IR_F_LOCAL_C)}, {home_key, home_obj, home_value}};
             _PyRop_RetireFailedCall(&a_all2, &srcs3);
-            PROCESS_ERROR_AT(RAISE, 170, this_instr);
+            PROCESS_ERROR_AT(RAISE, 171, this_instr);
             rop_SetItem_Dict_dict_store_at_origin1_Moved:
             IR_STUB_ESCAPE();
             a_all4 = (_PyRopAnchors){3, {a_view0, a_view1, a_view2}, {a_owned0, a_owned1, a_owned2}};
             _PyRop_RetireAbandoned(&a_all4);
             IR_REDIRECT();
+        }
+
+        TARGET(ForIter_DictItems) {
+            // ForIter.DictItems (split)
+            int opcode = ROP_HANDLER_ForIter_DictItems;
+            (void)opcode;
+            _PyIRWord *const this_instr = next_instr;
+            (void)this_instr;
+            frame->instr_ptr = next_instr;
+            IR_HOLD_NEXT();
+            next_instr += 1;
+            INSTRUCTION_STATS(ROP_HANDLER_ForIter_DictItems);
+            PyValue *const home_pair_cursor = &IR_SLOT((IR_B(ir_word) + 1));
+            PyValue *const home_pair_receiver = &IR_SLOT(IR_B(ir_word));
+            PyValueBorrow a_view0;
+            PyValue a_owned0;
+            int ret1;
+            _PyInstr * h;
+            _PyRopAnchors a_all2;
+            _PyRopSrcs srcs3;
+            PyValue own_pair_receiver = PyValue_NULL;
+            PyValue own_pair_cursor = PyValue_NULL;
+            if (!_PyRop_CursorIsVacant(PyValue_Borrow(*home_pair_cursor))) {
+                JUMP_TO_PREDICTED(ForIter_Generic);
+            }
+            if (!_PyRop_DictItemsFolds(frame, this_instr, PyValue_Borrow(*home_pair_receiver))) {
+                JUMP_TO_PREDICTED(ForIter_Generic);
+            }
+            a_view0 = PyValue_Borrow(*home_pair_receiver);
+            a_owned0 = PyValue_NULL;
+            IR_STUB_ESCAPE();
+            ret1 = _PyRop_DictItemsStep(frame, this_instr, a_view0);
+            if (ret1 == 0) {
+                goto rop_ForIter_DictItems_Exhausted;
+            }
+            if (ret1 < 0) {
+                goto rop_ForIter_DictItems_Failed;
+            }
+            PyValue_XCLOSE(a_owned0);
+            h = _PyRop_AfterFoldedUnpack(next_instr);
+            IR_BRANCH(h);
+            rop_ForIter_DictItems_Failed:
+            IR_STUB_ESCAPE();
+            a_all2 = (_PyRopAnchors){1, {a_view0}, {a_owned0}};
+            srcs3 = (_PyRopSrcs){frame, 0, {}, {}};
+            _PyRop_RetireFailedCall(&a_all2, &srcs3);
+            PROCESS_ERROR_AT(RAISE, 85, this_instr);
+            rop_ForIter_DictItems_Exhausted:
+            own_pair_receiver = _PyFrame_TakeHome(frame, home_pair_receiver);
+            own_pair_cursor = _PyFrame_TakeHome(frame, home_pair_cursor);
+            PyValue_XCLOSE(a_owned0);
+            PyValue_XCLOSE(own_pair_receiver);
+            PyValue_XCLOSE(own_pair_cursor);
+            IR_BRANCH((this_instr + 1 + ((int)(((uint32_t)(ir_word >> 52) & 0xfff) ^ 0x800) - 0x800)));
         }
 
         TARGET(IterOpen_Self) {
@@ -10388,7 +10497,7 @@
             a_all2 = (_PyRopAnchors){1, {a_view0}, {a_owned0}};
             srcs3 = (_PyRopSrcs){frame, 1, {!!(ir_word & IR_F_LOCAL_B)}, {home_source}};
             _PyRop_RetireFailedCall(&a_all2, &srcs3);
-            PROCESS_ERROR_AT(RAISE, 121, this_instr);
+            PROCESS_ERROR_AT(RAISE, 122, this_instr);
         }
 
         TARGET(ForIter_List) {
@@ -10841,7 +10950,7 @@
             rop_ForIter_Observed_ExitMoved:
             IR_REDIRECT();
             rop_ForIter_Observed_StepEventFailed:
-            PROCESS_ERROR_AT(RAISE, 86, this_instr);
+            PROCESS_ERROR_AT(RAISE, 87, this_instr);
             rop_ForIter_Observed_Moved:
             IR_REDIRECT();
         }
@@ -10896,7 +11005,7 @@
             }
             DISPATCH();
             rop_IterClose_Observed_Failed:
-            PROCESS_ERROR_AT(RAISE, 119, this_instr);
+            PROCESS_ERROR_AT(RAISE, 120, this_instr);
             rop_IterClose_Observed_Moved:
             IR_REDIRECT();
         }
@@ -10930,7 +11039,7 @@
             PRE_DISPATCH_GOTO();
             DISPATCH_GOTO();
             rop_Line_Hook_Failed:
-            PROCESS_ERROR_AT(RAISE, 126, frame->instr_ptr);
+            PROCESS_ERROR_AT(RAISE, 127, frame->instr_ptr);
             rop_Line_Hook_Moved:
             IR_REDIRECT();
         }
@@ -10961,7 +11070,7 @@
             PRE_DISPATCH_GOTO();
             DISPATCH_GOTO();
             rop_Instruction_Hook_Failed:
-            PROCESS_ERROR_AT(RAISE, 113, this_instr);
+            PROCESS_ERROR_AT(RAISE, 114, this_instr);
         }
 
         TARGET(GlobalRead_Module) {
@@ -11067,7 +11176,7 @@
             PyValue_XCLOSE(old_dst);
             DISPATCH();
             rop_NamespaceRead_Name_Failed:
-            PROCESS_ERROR_AT(RAISE, 139, this_instr);
+            PROCESS_ERROR_AT(RAISE, 140, this_instr);
         }
 
         TARGET(NamespaceRead_Locals) {
@@ -11095,7 +11204,7 @@
             PyValue_XCLOSE(old_dst);
             DISPATCH();
             rop_NamespaceRead_Locals_Failed:
-            PROCESS_ERROR_AT(RAISE, 139, this_instr);
+            PROCESS_ERROR_AT(RAISE, 140, this_instr);
         }
 
         TARGET(NamespaceRead_BuildClass) {
@@ -11124,7 +11233,7 @@
             PyValue_XCLOSE(old_dst);
             DISPATCH();
             rop_NamespaceRead_BuildClass_Failed:
-            PROCESS_ERROR_AT(RAISE, 139, this_instr);
+            PROCESS_ERROR_AT(RAISE, 140, this_instr);
         }
 
         TARGET(NamespaceReadFrom_Mapping) {
@@ -11182,7 +11291,7 @@
             a_all3 = (_PyRopAnchors){1, {a_view0}, {a_owned0}};
             srcs4 = (_PyRopSrcs){frame, 1, {!!(ir_word & IR_F_LOCAL_B)}, {home_mapping}};
             _PyRop_RetireFailedCall(&a_all3, &srcs4);
-            PROCESS_ERROR_AT(RAISE, 141, this_instr);
+            PROCESS_ERROR_AT(RAISE, 142, this_instr);
         }
 
         TARGET(NamespaceWrite_Name) {
@@ -11219,9 +11328,9 @@
             }
             DISPATCH();
             rop_NamespaceWrite_Name_DeleteFailed:
-            PROCESS_ERROR_AT(RAISE, 142, this_instr);
+            PROCESS_ERROR_AT(RAISE, 143, this_instr);
             rop_NamespaceWrite_Name_Failed:
-            PROCESS_ERROR_AT(RAISE, 145, this_instr);
+            PROCESS_ERROR_AT(RAISE, 146, this_instr);
         }
 
         TARGET(NamespaceWrite_Global) {
@@ -11258,9 +11367,9 @@
             }
             DISPATCH();
             rop_NamespaceWrite_Global_DeleteFailed:
-            PROCESS_ERROR_AT(RAISE, 142, this_instr);
+            PROCESS_ERROR_AT(RAISE, 143, this_instr);
             rop_NamespaceWrite_Global_Failed:
-            PROCESS_ERROR_AT(RAISE, 145, this_instr);
+            PROCESS_ERROR_AT(RAISE, 146, this_instr);
         }
 
         TARGET(SetupAnnotations_Setup) {
@@ -11281,7 +11390,7 @@
             }
             DISPATCH();
             rop_SetupAnnotations_Setup_Failed:
-            PROCESS_ERROR_AT(RAISE, 172, this_instr);
+            PROCESS_ERROR_AT(RAISE, 173, this_instr);
         }
 
         TARGET(Import_Eager) {
@@ -11316,7 +11425,7 @@
             PyValue_XCLOSE(old_dst);
             DISPATCH();
             rop_Import_Eager_Failed:
-            PROCESS_ERROR_AT(RAISE, 106, this_instr);
+            PROCESS_ERROR_AT(RAISE, 107, this_instr);
         }
 
         TARGET(Import_Policy) {
@@ -11351,7 +11460,7 @@
             PyValue_XCLOSE(old_dst);
             DISPATCH();
             rop_Import_Policy_Failed:
-            PROCESS_ERROR_AT(RAISE, 106, this_instr);
+            PROCESS_ERROR_AT(RAISE, 107, this_instr);
         }
 
         TARGET(Import_Lazy) {
@@ -11386,7 +11495,7 @@
             PyValue_XCLOSE(old_dst);
             DISPATCH();
             rop_Import_Lazy_Failed:
-            PROCESS_ERROR_AT(RAISE, 106, this_instr);
+            PROCESS_ERROR_AT(RAISE, 107, this_instr);
         }
 
         TARGET(ImportFrom_From) {
@@ -11418,7 +11527,7 @@
             PyValue_XCLOSE(old_dst);
             DISPATCH();
             rop_ImportFrom_From_Failed:
-            PROCESS_ERROR_AT(RAISE, 108, this_instr);
+            PROCESS_ERROR_AT(RAISE, 109, this_instr);
         }
 
         TARGET(ImportFrom_FromLast) {
@@ -11450,7 +11559,7 @@
             PyValue_XCLOSE(old_dst);
             DISPATCH();
             rop_ImportFrom_FromLast_Failed:
-            PROCESS_ERROR_AT(RAISE, 110, this_instr);
+            PROCESS_ERROR_AT(RAISE, 111, this_instr);
         }
 
         TARGET(Binary_Int) {
@@ -11710,7 +11819,7 @@
             PyValue_XCLOSE(old_dst);
             DISPATCH();
             rop_Unary_Generic_Failed:
-            PROCESS_ERROR_AT(RAISE, 194, this_instr);
+            PROCESS_ERROR_AT(RAISE, 195, this_instr);
         }
 
         TARGET(AppendText_Text) {
@@ -11815,7 +11924,7 @@
             a_all2 = (_PyRopAnchors){1, {a_view0}, {a_owned0}};
             srcs3 = (_PyRopSrcs){frame, 0, {}, {}};
             _PyRop_RetireFailedCall(&a_all2, &srcs3);
-            PROCESS_ERROR_AT(RAISE, 125, this_instr);
+            PROCESS_ERROR_AT(RAISE, 126, this_instr);
             rop_Length_Size_length_at_origin1_Moved:
             IR_STUB_ESCAPE();
             _PyRop_DiscardResult(length_at_origin1_dropped);
@@ -11897,7 +12006,7 @@
             IR_STUB_ESCAPE();
             span4 = (_PyRopSpan){frame, this_instr, opcode, 0, IR_B(ir_word)};
             _PyRop_RetireFailedCall(&a, &span4);
-            PROCESS_ERROR_AT(RAISE, 148, this_instr);
+            PROCESS_ERROR_AT(RAISE, 149, this_instr);
             rop_PatternClass_Match_match_class_at_origin1_Moved:
             IR_STUB_ESCAPE();
             _PyRop_DiscardResult(match_class_at_origin1_dropped);
@@ -11960,7 +12069,7 @@
             a_all2 = (_PyRopAnchors){2, {a_view0, a_view1}, {a_owned0, a_owned1}};
             srcs3 = (_PyRopSrcs){frame, 0, {}, {}};
             _PyRop_RetireFailedCall(&a_all2, &srcs3);
-            PROCESS_ERROR_AT(RAISE, 150, this_instr);
+            PROCESS_ERROR_AT(RAISE, 151, this_instr);
             rop_PatternKeys_Match_match_keys_at_origin1_Moved:
             IR_STUB_ESCAPE();
             _PyRop_DiscardResult(match_keys_at_origin1_dropped);
@@ -12015,9 +12124,9 @@
             }
             IR_REDIRECT();
             rop_Resume_Poll_InstrumentFailed:
-            PROCESS_ERROR_AT(RAISE, 156, this_instr);
-            rop_Resume_Poll_PollFailed:
             PROCESS_ERROR_AT(RAISE, 157, this_instr);
+            rop_Resume_Poll_PollFailed:
+            PROCESS_ERROR_AT(RAISE, 158, this_instr);
         }
 
         TARGET(Resume_Warm) {
@@ -12066,9 +12175,9 @@
             }
             IR_REDIRECT();
             rop_Resume_Warm_InstrumentFailed:
-            PROCESS_ERROR_AT(RAISE, 156, this_instr);
-            rop_Resume_Warm_PollFailed:
             PROCESS_ERROR_AT(RAISE, 157, this_instr);
+            rop_Resume_Warm_PollFailed:
+            PROCESS_ERROR_AT(RAISE, 158, this_instr);
         }
 
         TARGET(Resume_Observed) {
@@ -12126,11 +12235,11 @@
             rop_Resume_Observed_Moved:
             IR_REDIRECT();
             rop_Resume_Observed_InstrumentFailed:
-            PROCESS_ERROR_AT(RAISE, 156, this_instr);
-            rop_Resume_Observed_PollFailed:
             PROCESS_ERROR_AT(RAISE, 157, this_instr);
+            rop_Resume_Observed_PollFailed:
+            PROCESS_ERROR_AT(RAISE, 158, this_instr);
             rop_Resume_Observed_EventFailed:
-            PROCESS_ERROR_AT(RAISE, 155, this_instr);
+            PROCESS_ERROR_AT(RAISE, 156, this_instr);
         }
 
         TARGET(Awaitable_Await) {
@@ -12302,7 +12411,7 @@
             v = ((ir_word & IR_F_LOCAL_A) ? PyValue_DUP(*home_value) : _PyFrame_TakeHome(frame, home_value));
             ROP_YIELD(v, IR_B(ir_word));
             rop_Yield_Observed_Failed:
-            PROCESS_ERROR_AT(RAISE, 203, this_instr);
+            PROCESS_ERROR_AT(RAISE, 204, this_instr);
             rop_Yield_Observed_Moved:
             IR_REDIRECT();
         }
@@ -12333,7 +12442,7 @@
             v = ((ir_word & IR_F_LOCAL_A) ? PyValue_DUP(*home_value) : _PyFrame_TakeHome(frame, home_value));
             ROP_YIELD_FROM(v, IR_B(ir_word));
             rop_YieldFrom_Observed_Failed:
-            PROCESS_ERROR_AT(RAISE, 205, this_instr);
+            PROCESS_ERROR_AT(RAISE, 206, this_instr);
             rop_YieldFrom_Observed_Moved:
             IR_REDIRECT();
         }
@@ -12366,7 +12475,7 @@
             c = ret1;
             ROP_ENTER(c, (IR_B(ir_word) + 2));
             rop_Send_Gen_EnterFailed:
-            PROCESS_ERROR_AT(RAISE, 163, this_instr);
+            PROCESS_ERROR_AT(RAISE, 164, this_instr);
         }
 
         TARGET(Send_Virtual) {
@@ -12441,7 +12550,7 @@
             a_all5 = (_PyRopAnchors){2, {a_view0, a_view1}, {a_owned0, a_owned1}};
             srcs6 = (_PyRopSrcs){frame, 0, {}, {}};
             _PyRop_RetireFailedCall(&a_all5, &srcs6);
-            PROCESS_ERROR_AT(RAISE, 166, this_instr);
+            PROCESS_ERROR_AT(RAISE, 167, this_instr);
             rop_Send_Virtual_Done:
             own_send_receiver = _PyFrame_TakeHome(frame, home_send_receiver);
             own_send_cursor = _PyFrame_TakeHome(frame, home_send_cursor);
@@ -12532,7 +12641,7 @@
             a_all5 = (_PyRopAnchors){3, {a_view0, a_view1, a_view2}, {a_owned0, a_owned1, a_owned2}};
             srcs6 = (_PyRopSrcs){frame, 0, {}, {}};
             _PyRop_RetireFailedCall(&a_all5, &srcs6);
-            PROCESS_ERROR_AT(RAISE, 166, this_instr);
+            PROCESS_ERROR_AT(RAISE, 167, this_instr);
             rop_Send_AsyncGen_Done:
             own_send_receiver = _PyFrame_TakeHome(frame, home_send_receiver);
             own_send_cursor = _PyFrame_TakeHome(frame, home_send_cursor);
@@ -12641,7 +12750,7 @@
             a_all5 = (_PyRopAnchors){3, {a_view0, a_view1, a_view2}, {a_owned0, a_owned1, a_owned2}};
             srcs6 = (_PyRopSrcs){frame, 0, {}, {}};
             _PyRop_RetireFailedCall(&a_all5, &srcs6);
-            PROCESS_ERROR_AT(RAISE, 166, this_instr);
+            PROCESS_ERROR_AT(RAISE, 167, this_instr);
             rop_Send_Observed_Done:
             IR_STUB_ESCAPE();
             ret7 = _PyRop_SendStopEvent(tstate, frame, this_instr, a_view0, rv);
@@ -12679,7 +12788,7 @@
             a_all9 = (_PyRopAnchors){3, {a_view0, a_view1, a_view2}, {a_owned0, a_owned1, a_owned2}};
             srcs10 = (_PyRopSrcs){frame, 0, {}, {}};
             _PyRop_RetireFailedCall(&a_all9, &srcs10);
-            PROCESS_ERROR_AT(RAISE, 166, this_instr);
+            PROCESS_ERROR_AT(RAISE, 167, this_instr);
             rop_Send_Observed_Moved:
             own_send_receiver = _PyFrame_TakeHome(frame, home_send_receiver);
             own_send_cursor = _PyFrame_TakeHome(frame, home_send_cursor);
@@ -12692,7 +12801,7 @@
             PyValue_XCLOSE(own_send_value);
             IR_REDIRECT();
             rop_Send_Observed_ExitFailed:
-            PROCESS_ERROR_AT(RAISE, 165, this_instr);
+            PROCESS_ERROR_AT(RAISE, 166, this_instr);
             rop_Send_Observed_ExitMoved:
             IR_REDIRECT();
         }
@@ -13283,7 +13392,7 @@
             a_all2 = (_PyRopAnchors){2, {a_view0, a_view1}, {a_owned0, a_owned1}};
             srcs3 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_B), !!(ir_word & IR_F_LOCAL_A)}, {home_y, home_x}};
             _PyRop_RetireFailedCall(&a_all2, &srcs3);
-            PROCESS_ERROR_AT(RAISE, 188, this_instr);
+            PROCESS_ERROR_AT(RAISE, 189, this_instr);
             rop_TestBranch_Set_set_test_at_origin1_No:
             if (!_PyRop_RedirectPending(frame)) {
                 set_test_at_origin1_hit = false;
@@ -13383,7 +13492,7 @@
             a_all2 = (_PyRopAnchors){2, {a_view0, a_view1}, {a_owned0, a_owned1}};
             srcs3 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_B), !!(ir_word & IR_F_LOCAL_A)}, {home_y, home_x}};
             _PyRop_RetireFailedCall(&a_all2, &srcs3);
-            PROCESS_ERROR_AT(RAISE, 188, this_instr);
+            PROCESS_ERROR_AT(RAISE, 189, this_instr);
             rop_TestBranch_Dict_dict_test_at_origin1_No:
             if (!_PyRop_RedirectPending(frame)) {
                 dict_test_at_origin1_hit = false;
@@ -13483,7 +13592,7 @@
             a_all2 = (_PyRopAnchors){2, {a_view0, a_view1}, {a_owned0, a_owned1}};
             srcs3 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_B), !!(ir_word & IR_F_LOCAL_A)}, {home_y, home_x}};
             _PyRop_RetireFailedCall(&a_all2, &srcs3);
-            PROCESS_ERROR_AT(RAISE, 188, this_instr);
+            PROCESS_ERROR_AT(RAISE, 189, this_instr);
             rop_TestBranch_Sequence_sequence_test_at_origin1_No:
             if (!_PyRop_RedirectPending(frame)) {
                 sequence_test_at_origin1_hit = false;
@@ -13653,7 +13762,7 @@
             a_all5 = (_PyRopAnchors){2, {a_view0, a_view1}, {a_owned0, a_owned1}};
             srcs6 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_B), !!(ir_word & IR_F_LOCAL_A)}, {home_y, home_x}};
             _PyRop_RetireFailedCall(&a_all5, &srcs6);
-            PROCESS_ERROR_AT(RAISE, 188, this_instr);
+            PROCESS_ERROR_AT(RAISE, 189, this_instr);
             rop_TestBranch_Observed_compare_test_at_origin2_No:
             if (!_PyRop_RedirectPending(frame)) {
                 compare_test_at_origin2_hit = false;
@@ -13701,7 +13810,7 @@
             }
             DISPATCH();
             rop_TestBranch_Observed_EventFailed:
-            PROCESS_ERROR_AT(RAISE, 187, this_instr);
+            PROCESS_ERROR_AT(RAISE, 188, this_instr);
             rop_TestBranch_Observed_Moved:
             IR_REDIRECT();
             rop_TestBranch_Observed_IdentityFall:
@@ -13723,7 +13832,7 @@
             }
             DISPATCH();
             rop_TestBranch_Observed_IdentityEventFailed:
-            PROCESS_ERROR_AT(RAISE, 187, this_instr);
+            PROCESS_ERROR_AT(RAISE, 188, this_instr);
             rop_TestBranch_Observed_IdentityMoved:
             IR_REDIRECT();
         }
@@ -13937,7 +14046,7 @@
             a_all2 = (_PyRopAnchors){1, {a_view0}, {a_owned0}};
             srcs3 = (_PyRopSrcs){frame, 1, {!!(ir_word & IR_F_LOCAL_B)}, {home_value}};
             _PyRop_RetireFailedCall(&a_all2, &srcs3);
-            PROCESS_ERROR_AT(RAISE, 89, this_instr);
+            PROCESS_ERROR_AT(RAISE, 90, this_instr);
             rop_Format_Simple_format_plain_at_origin1_Moved:
             IR_STUB_ESCAPE();
             _PyRop_DiscardResult(format_plain_at_origin1_dropped);
@@ -14011,7 +14120,7 @@
             a_all2 = (_PyRopAnchors){2, {a_view0, a_view1}, {a_owned0, a_owned1}};
             srcs3 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_C), !!(ir_word & IR_F_LOCAL_B)}, {home_spec, home_value}};
             _PyRop_RetireFailedCall(&a_all2, &srcs3);
-            PROCESS_ERROR_AT(RAISE, 91, this_instr);
+            PROCESS_ERROR_AT(RAISE, 92, this_instr);
             rop_FormatSpec_Value_format_value_at_origin1_Moved:
             IR_STUB_ESCAPE();
             _PyRop_DiscardResult(format_value_at_origin1_dropped);
@@ -14276,7 +14385,7 @@
             a_all2 = (_PyRopAnchors){1, {a_view0}, {a_owned0}};
             srcs3 = (_PyRopSrcs){frame, 1, {!!(ir_word & IR_F_LOCAL_B)}, {home_value}};
             _PyRop_RetireFailedCall(&a_all2, &srcs3);
-            PROCESS_ERROR_AT(RAISE, 192, this_instr);
+            PROCESS_ERROR_AT(RAISE, 193, this_instr);
             rop_Truth_Slot_slot_truth_at_origin1_No:
             if (!_PyRop_RedirectPending(frame)) {
                 slot_truth_at_origin1_hit = false;
@@ -14881,7 +14990,7 @@
             rop_Jump_Poll_Go:
             IR_BRANCH((this_instr + 1 + ((int)(((uint32_t)(ir_word >> 16) & 0xffffff) ^ 0x800000) - 0x800000)));
             rop_Jump_Poll_Failed:
-            PROCESS_ERROR_AT(RAISE, 123, this_instr);
+            PROCESS_ERROR_AT(RAISE, 124, this_instr);
         }
 
         TARGET(Jump_Warm) {
@@ -14909,7 +15018,7 @@
             rop_Jump_Warm_Go:
             ROP_JIT_WARM((this_instr + 1 + ((int)(((uint32_t)(ir_word >> 16) & 0xffffff) ^ 0x800000) - 0x800000)));
             rop_Jump_Warm_Failed:
-            PROCESS_ERROR_AT(RAISE, 123, this_instr);
+            PROCESS_ERROR_AT(RAISE, 124, this_instr);
         }
 
         TARGET(Jump_Observed) {
@@ -14950,9 +15059,9 @@
             }
             IR_BRANCH((this_instr + 1 + ((int)(((uint32_t)(ir_word >> 16) & 0xffffff) ^ 0x800000) - 0x800000)));
             rop_Jump_Observed_PollFailed:
-            PROCESS_ERROR_AT(RAISE, 123, this_instr);
+            PROCESS_ERROR_AT(RAISE, 124, this_instr);
             rop_Jump_Observed_EventFailed:
-            PROCESS_ERROR_AT(RAISE, 122, this_instr);
+            PROCESS_ERROR_AT(RAISE, 123, this_instr);
             rop_Jump_Observed_Moved:
             IR_REDIRECT();
         }
@@ -15071,7 +15180,7 @@
             DISPATCH();
             rop_LocalRead_Checked_Unbound:
             _PyRop_UnboundLocal(frame, home_local);
-            PROCESS_ERROR_AT(RAISE, 130, this_instr);
+            PROCESS_ERROR_AT(RAISE, 131, this_instr);
         }
 
         TARGET(LocalWrite_Store) {
@@ -15165,7 +15274,7 @@
             PyValue_XCLOSE(old);
             DISPATCH();
             rop_LocalDelete_Checked_Failed:
-            PROCESS_ERROR_AT(RAISE, 128, this_instr);
+            PROCESS_ERROR_AT(RAISE, 129, this_instr);
         }
 
         TARGET(Move_Transfer) {

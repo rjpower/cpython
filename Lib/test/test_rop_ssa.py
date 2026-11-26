@@ -1272,6 +1272,9 @@ NOT_RUN = {
                              "rop_transfer_run's synthetic caller cannot hold",
     "ForIter.Gen": "enters a generator in a frame of its own, which "
                    "rop_transfer_run's synthetic caller cannot hold",
+    "ForIter.DictItems": "stores into the homes of the word after it and "
+                         "goes on after that word, which "
+                         "rop_transfer_run's synthetic caller cannot hold",
     "ForIter.Complete": "completes the loop of a generator frame that returned, "
                         "which rop_transfer_run's synthetic caller cannot hold",
     "ForIter.CompleteObserved": "completes the loop of a generator frame that "

@@ -14,7 +14,7 @@ family IterOpen(pair:Out<IterPair>, source:Src, fb:Fb<Iter>, mode:Enum<IterMode>
   exits(next, raise, miss, again) generic(Generic);
 
 family ForIter(item:Dst, pair:IterPair, fb:Fb<Iter>, done:NearHead)
-  exits(next, branch, enter, raise, miss, again, redirect) generic(Generic)
+  exits(next, branch, jump, enter, raise, miss, again, redirect) generic(Generic)
   events(BRANCH_LEFT, BRANCH_RIGHT, STOP_ITERATION) vacant(pair.cursor);
 
 family IterClose(pair:IterPair)
@@ -29,6 +29,10 @@ point IterOpen.Failed(current, site, pending) keep(pair) spent(source) defs();
 // The generator, entered in place, has yielded: the item is its value, which
 // takes the item's home (the old item is released with it)
 point ForIter.Entered(caller, next_head, clear) keep(pair) spent() defs(item);
+
+// The key and the value are stored in the homes of the unpack word that the
+// loop's step folds; the item is untouched
+point ForIter.Folded(current, next_head, clear) keep(pair) spent() defs();
 
 // A step that leaves the cursor as it is (the iterator keeps its own position)
 point ForIter.Advanced(current, next_head, clear) keep(pair) spent() defs(item);
@@ -392,7 +396,9 @@ macro adapt_before_use_for_iter(f:Fb<Iter>, r:B, c:B)
   TryRange():
     branch exact_range_iter(r) -> PickRange(), TryGen();
   TryGen():
-    branch exact_generator_iter(r) -> PickGen(), TrySlot();
+    branch exact_generator_iter(r) -> PickGen(), TryDict();
+  TryDict():
+    branch dict_items_folds(frame, site, r) -> PickDict(), TrySlot();
   TrySlot():
     branch has_iternext_value(r) -> PickSlot(), Backoff();
   PickList():
@@ -426,6 +432,13 @@ macro adapt_before_use_for_iter(f:Fb<Iter>, r:B, c:B)
   PickGen():
     let c_gen:Candidate<Iter> = candidate(ForIter.Gen);
     call install(site, f, c_gen) {
+      changed -> Changed();
+      same -> Run();
+      blocked -> Run();
+    }
+  PickDict():
+    let c_dict:Candidate<Iter> = candidate(ForIter.DictItems);
+    call install(site, f, c_dict) {
       changed -> Changed();
       same -> Run();
       blocked -> Run();
@@ -477,10 +490,62 @@ arm IterOpen.Generic shared
     exit raise(IterOpen.Failed, saved);
 }
 
+// FOR_ITER_DICT_ITEMS: the loop of `for key, value in d.items()`.  The word
+// after the loop's step unpacks the item into two homes; the arm stores the
+// key and the value there and goes on after that word, which stays in place
+// for the other arms.  The pair is never built.
+extern helper dict_items_folds(f:Frame, at:Site, v:B) -> Bool
+  effects(reads)
+  c _PyRop_DictItemsFolds as bool
+  evidence(
+    review: "FI. bytecodes.c _FOR_ITER_DICT_ITEMS and specialize.c for_iter_unpacks_pair (684a98eb30e): the receiver is a dict item iterator, and the next word unpacks two items from the step's item.",
+    contract: "Reads the receiver's type and the following word; no memory, no failure.");
+
+extern helper dict_items_step(f:Frame, at:Site, v:B)
+  cases(yes(), no(), err(e:Err))
+  effects(reads, writes, allocates, runs_python, raises, releases)
+  c _PyRop_DictItemsStep as int_truth
+  evidence(
+    review: "FI. dictobject.c _PyDictIterItem_Next, with the stores of the unpack word's homes.",
+    contract: "yes: the key and the value are stored in the homes of the unpack word, whose old values are closed after both stores. no: the iterator is exhausted. err: the dict changed during the iteration. Callbacks: the finalizers of the old values.");
+
+extern helper after_folded_unpack(h:Head) -> Head
+  effects(reads)
+  c _PyRop_AfterFoldedUnpack as handle
+  evidence(
+    review: "FI. bytecodes.c _FOR_ITER_DICT_ITEMS: next_instr++ over the unpack word.",
+    contract: "The head after the word at h: no memory, no failure.");
+
+arm ForIter.DictItems split
+  effects(reads, writes, allocates, runs_python, raises, releases)
+  feedback()
+  exits(jump, branch, miss, raise)
+{
+  entry():
+    guard cursor_is_vacant(use(pair.cursor)) else miss;
+    guard dict_items_folds(frame, site, use(pair.receiver)) else miss;
+    let a:Anchors = anchor_for_call([pair.receiver]);
+    call dict_items_step(frame, site, arg(a, 0)) {
+      yes -> Stepped();
+      no -> Exhausted();
+      err -> Failed();
+    }
+  Stepped():
+    publish [] retire [roots(a)] at ForIter.Folded;
+    let h:Head = after_folded_unpack(next_head);
+    exit jump(h);
+  Exhausted():
+    publish [] retire [roots(a), spent(pair)] at ForIter.Exhausted;
+    exit branch(done);
+  Failed(e:Err):
+    let saved:Err = retire_failed_call(a, [], e);
+    exit raise(ForIter.Failed, saved);
+}
+
 arm ForIter.Generic split
   effects(reads, writes, allocates, runs_python, raises, releases on (item), switches_frame)
   feedback(read(entry), write(entry), write(handler))
-  exits(next, branch, enter, raise, again, redirect)
+  exits(next, branch, jump, enter, raise, again, redirect)
 {
   entry():
     call adapt_before_use_for_iter(fb, use(pair.receiver), use(pair.cursor)) {
@@ -490,6 +555,25 @@ arm ForIter.Generic split
   Retry(tk:Ticket<Iter>):
     exit again(tk);
   Run():
+    branch dict_items_folds(frame, site, use(pair.receiver)) -> Folded(), Claiming();
+  Folded():
+    let fa:Anchors = anchor_for_call([pair.receiver]);
+    call dict_items_step(frame, site, arg(fa, 0)) {
+      yes -> FoldedStepped();
+      no -> FoldedEnd();
+      err -> FoldedFailed();
+    }
+  FoldedStepped():
+    publish [] retire [roots(fa)] at ForIter.Folded;
+    let fh:Head = after_folded_unpack(next_head);
+    exit jump(fh);
+  FoldedEnd():
+    publish [] retire [roots(fa), spent(pair)] at ForIter.Exhausted;
+    exit branch(done);
+  FoldedFailed(fe:Err):
+    let fsaved:Err = retire_failed_call(fa, [], fe);
+    exit raise(ForIter.Failed, fsaved);
+  Claiming():
     let won:Bool = claim_for_generator(thread, use(pair.receiver));
     branch won -> Claim(), Step();
   Claim():

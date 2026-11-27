@@ -66,7 +66,7 @@ _PyIR_StubDropsLast(PyValue v)
 #define PyValue_CLOSE(V) _PyIR_STUB_RELEASE(PyValue_CLOSE, V)
 #define PyValue_XCLOSE(V) _PyIR_STUB_RELEASE(PyValue_XCLOSE, V)
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Add_Generic(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -247,7 +247,7 @@ _PyIR_Rop_Stub_Add_Generic(
     IR_REDIRECT();
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_AttrWrite_Generic(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -478,7 +478,7 @@ _PyIR_Rop_Stub_AttrWrite_Generic(
     IR_REDIRECT();
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_SuperAttr_Generic(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -546,7 +546,7 @@ _PyIR_Rop_Stub_SuperAttr_Generic(
     PROCESS_ERROR_AT(RAISE, 180, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_SuperAttrExplicit_Generic(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -614,7 +614,7 @@ _PyIR_Rop_Stub_SuperAttrExplicit_Generic(
     PROCESS_ERROR_AT(RAISE, 182, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_SuperMethod_Generic(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -702,7 +702,7 @@ _PyIR_Rop_Stub_SuperMethod_Generic(
     PROCESS_ERROR_AT(RAISE, 184, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_SuperMethodExplicit_Generic(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -790,7 +790,7 @@ _PyIR_Rop_Stub_SuperMethodExplicit_Generic(
     PROCESS_ERROR_AT(RAISE, 186, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Unpack_Generic(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -877,7 +877,7 @@ _PyIR_Rop_Stub_Unpack_Generic(
     PROCESS_ERROR_AT(RAISE, 196, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_GetMethod_Generic(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -1121,7 +1121,7 @@ _PyIR_Rop_Stub_GetMethod_Generic(
     IR_REDIRECT();
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_SetItem_Generic(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -1268,7 +1268,7 @@ _PyIR_Rop_Stub_SetItem_Generic(
     IR_REDIRECT();
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_IterOpen_Generic(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -1451,7 +1451,7 @@ _PyIR_Rop_Stub_IterOpen_Generic(
     ROP_TAIL_DISPATCH();
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_GlobalRead_Generic(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -1549,7 +1549,7 @@ _PyIR_Rop_Stub_GlobalRead_Generic(
     IR_REDIRECT();
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Binary_Generic(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -1731,7 +1731,7 @@ _PyIR_Rop_Stub_Binary_Generic(
     IR_REDIRECT();
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_AppendText_Generic(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -1913,7 +1913,7 @@ _PyIR_Rop_Stub_AppendText_Generic(
     IR_REDIRECT();
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Compare_Generic(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -2125,7 +2125,7 @@ _PyIR_Rop_Stub_Compare_Generic(
     goto rop_Compare_Generic_Finish;
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Contains_Generic(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -2287,7 +2287,7 @@ _PyIR_Rop_Stub_Contains_Generic(
     goto rop_Contains_Generic_Finish;
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_TestBranch_Generic(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -2644,7 +2644,7 @@ _PyIR_Rop_Stub_TestBranch_Generic(
     ROP_TAIL_DISPATCH();
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Truth_Generic(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -2871,7 +2871,7 @@ _PyIR_Rop_Stub_Truth_Generic(
     goto rop_Truth_Generic_Finish;
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_BranchTruth_Generic(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -3124,7 +3124,7 @@ _PyIR_Rop_Stub_BranchTruth_Generic(
     ROP_TAIL_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Add_Float_TTT(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -3172,7 +3172,7 @@ _PyIR_Rop_Stub_Add_Float_TTT(
     PROCESS_ERROR_AT(RAISE, 1, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Add_Float(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -3228,7 +3228,7 @@ _PyIR_Rop_Stub_Add_Float(
     PROCESS_ERROR_AT(RAISE, 1, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Add_Text(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -3296,7 +3296,7 @@ _PyIR_Rop_Stub_Add_Text(
     PROCESS_ERROR_AT(RAISE, 1, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Add_Extended(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -3408,7 +3408,7 @@ _PyIR_Rop_Stub_Add_Extended(
     IR_REDIRECT();
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_SpecialLookup_Generic(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -3530,7 +3530,7 @@ _PyIR_Rop_Stub_SpecialLookup_Generic(
     IR_REDIRECT();
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_CellMake_Wrap(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -3568,7 +3568,7 @@ _PyIR_Rop_Stub_CellMake_Wrap(
     PROCESS_ERROR_AT(RAISE, 54, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_CellMapRead_Lookup(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -3647,7 +3647,7 @@ _PyIR_Rop_Stub_CellMapRead_Lookup(
     PROCESS_ERROR_AT(RAISE, 56, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_CellDelete_Unbind(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -3680,7 +3680,7 @@ _PyIR_Rop_Stub_CellDelete_Unbind(
     PROCESS_ERROR_AT(RAISE, 52, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_WithExit_Generic(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -3811,7 +3811,7 @@ _PyIR_Rop_Stub_WithExit_Generic(
     PROCESS_ERROR_AT(RAISE, 202, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Build_Tuple(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -3851,7 +3851,7 @@ _PyIR_Rop_Stub_Build_Tuple(
     PROCESS_ERROR_AT(RAISE, 34, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Build_List(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -3891,7 +3891,7 @@ _PyIR_Rop_Stub_Build_List(
     PROCESS_ERROR_AT(RAISE, 34, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Build_Set(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -3931,7 +3931,7 @@ _PyIR_Rop_Stub_Build_Set(
     PROCESS_ERROR_AT(RAISE, 34, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Build_Map(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -3971,7 +3971,7 @@ _PyIR_Rop_Stub_Build_Map(
     PROCESS_ERROR_AT(RAISE, 34, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_AddElement_Append_TT(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -4003,7 +4003,7 @@ _PyIR_Rop_Stub_AddElement_Append_TT(
     PROCESS_ERROR_AT(RAISE, 5, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_AddElement_Append(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -4034,7 +4034,7 @@ _PyIR_Rop_Stub_AddElement_Append(
     PROCESS_ERROR_AT(RAISE, 5, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_AddElement_Add(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -4065,7 +4065,7 @@ _PyIR_Rop_Stub_AddElement_Add(
     PROCESS_ERROR_AT(RAISE, 5, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_AddEntry_Put(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -4099,7 +4099,7 @@ _PyIR_Rop_Stub_AddEntry_Put(
     PROCESS_ERROR_AT(RAISE, 7, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_UpdateContainer_Extend(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -4136,7 +4136,7 @@ _PyIR_Rop_Stub_UpdateContainer_Extend(
     PROCESS_ERROR_AT(RAISE, 200, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_UpdateContainer_Union(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -4173,7 +4173,7 @@ _PyIR_Rop_Stub_UpdateContainer_Union(
     PROCESS_ERROR_AT(RAISE, 200, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_UpdateContainer_Overlay(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -4210,7 +4210,7 @@ _PyIR_Rop_Stub_UpdateContainer_Overlay(
     PROCESS_ERROR_AT(RAISE, 200, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_MergeKeywords_Merge(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -4248,7 +4248,7 @@ _PyIR_Rop_Stub_MergeKeywords_Merge(
     PROCESS_ERROR_AT(RAISE, 133, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Unpack_Tuple(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -4287,7 +4287,7 @@ _PyIR_Rop_Stub_Unpack_Tuple(
     ROP_TAIL_DISPATCH();
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Unpack_List(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -4335,7 +4335,7 @@ _PyIR_Rop_Stub_Unpack_List(
     PROCESS_ERROR_AT(RAISE, 196, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_UnpackStar_Iterable(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -4378,7 +4378,7 @@ _PyIR_Rop_Stub_UnpackStar_Iterable(
     PROCESS_ERROR_AT(RAISE, 198, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_ExceptEnter_Install(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -4424,7 +4424,7 @@ _PyIR_Rop_Stub_ExceptEnter_Install(
     ROP_TAIL_DISPATCH();
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_ExceptLeave_Restore(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -4448,7 +4448,7 @@ _PyIR_Rop_Stub_ExceptLeave_Restore(
     DISPATCH();
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_ExceptMatch_Match(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -4503,7 +4503,7 @@ _PyIR_Rop_Stub_ExceptMatch_Match(
     PROCESS_ERROR_AT(RAISE, 79, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_DelItem_Generic(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -4587,7 +4587,7 @@ _PyIR_Rop_Stub_DelItem_Generic(
     IR_REDIRECT();
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_SliceRead_Generic(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -4713,7 +4713,7 @@ _PyIR_Rop_Stub_SliceRead_Generic(
     IR_REDIRECT();
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_SliceWrite_Generic(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -4839,7 +4839,7 @@ _PyIR_Rop_Stub_SliceWrite_Generic(
     IR_REDIRECT();
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_BuildSlice_Generic(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -4879,7 +4879,7 @@ _PyIR_Rop_Stub_BuildSlice_Generic(
     PROCESS_ERROR_AT(RAISE, 36, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_GetItem_ListSlice_TTT(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -4984,7 +4984,7 @@ _PyIR_Rop_Stub_GetItem_ListSlice_TTT(
     IR_REDIRECT();
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_GetItem_ListSlice(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -5099,7 +5099,7 @@ _PyIR_Rop_Stub_GetItem_ListSlice(
     IR_REDIRECT();
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_NamespaceRead_Name(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -5137,7 +5137,7 @@ _PyIR_Rop_Stub_NamespaceRead_Name(
     PROCESS_ERROR_AT(RAISE, 137, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_NamespaceRead_Locals(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -5174,7 +5174,7 @@ _PyIR_Rop_Stub_NamespaceRead_Locals(
     PROCESS_ERROR_AT(RAISE, 137, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_NamespaceRead_BuildClass(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -5212,7 +5212,7 @@ _PyIR_Rop_Stub_NamespaceRead_BuildClass(
     PROCESS_ERROR_AT(RAISE, 137, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_NamespaceReadFrom_Mapping(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -5291,7 +5291,7 @@ _PyIR_Rop_Stub_NamespaceReadFrom_Mapping(
     PROCESS_ERROR_AT(RAISE, 139, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_NamespaceWrite_Name(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -5336,7 +5336,7 @@ _PyIR_Rop_Stub_NamespaceWrite_Name(
     PROCESS_ERROR_AT(RAISE, 143, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_NamespaceWrite_Global(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -5381,7 +5381,7 @@ _PyIR_Rop_Stub_NamespaceWrite_Global(
     PROCESS_ERROR_AT(RAISE, 143, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_SetupAnnotations_Setup(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -5408,7 +5408,7 @@ _PyIR_Rop_Stub_SetupAnnotations_Setup(
     PROCESS_ERROR_AT(RAISE, 172, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Import_Eager(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -5452,7 +5452,7 @@ _PyIR_Rop_Stub_Import_Eager(
     PROCESS_ERROR_AT(RAISE, 106, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Import_Policy(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -5496,7 +5496,7 @@ _PyIR_Rop_Stub_Import_Policy(
     PROCESS_ERROR_AT(RAISE, 106, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Import_Lazy(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -5540,7 +5540,7 @@ _PyIR_Rop_Stub_Import_Lazy(
     PROCESS_ERROR_AT(RAISE, 106, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_ImportFrom_From(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -5581,7 +5581,7 @@ _PyIR_Rop_Stub_ImportFrom_From(
     PROCESS_ERROR_AT(RAISE, 108, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_ImportFrom_FromLast(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -5622,7 +5622,7 @@ _PyIR_Rop_Stub_ImportFrom_FromLast(
     PROCESS_ERROR_AT(RAISE, 110, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Binary_Int_NB_INPLACE_ADD_LLL(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -5676,7 +5676,7 @@ _PyIR_Rop_Stub_Binary_Int_NB_INPLACE_ADD_LLL(
     PROCESS_ERROR_AT(RAISE, 21, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Binary_Int_NB_INPLACE_ADD(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -5735,7 +5735,7 @@ _PyIR_Rop_Stub_Binary_Int_NB_INPLACE_ADD(
     PROCESS_ERROR_AT(RAISE, 21, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Binary_Int_NB_SUBTRACT_TLL(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -5784,7 +5784,7 @@ _PyIR_Rop_Stub_Binary_Int_NB_SUBTRACT_TLL(
     PROCESS_ERROR_AT(RAISE, 21, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Binary_Int_NB_SUBTRACT(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -5843,7 +5843,7 @@ _PyIR_Rop_Stub_Binary_Int_NB_SUBTRACT(
     PROCESS_ERROR_AT(RAISE, 21, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Binary_Int_NB_INPLACE_SUBTRACT_TTL(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -5893,7 +5893,7 @@ _PyIR_Rop_Stub_Binary_Int_NB_INPLACE_SUBTRACT_TTL(
     PROCESS_ERROR_AT(RAISE, 21, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Binary_Int_NB_INPLACE_SUBTRACT(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -5952,7 +5952,7 @@ _PyIR_Rop_Stub_Binary_Int_NB_INPLACE_SUBTRACT(
     PROCESS_ERROR_AT(RAISE, 21, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Binary_Int_NB_MULTIPLY_TTT(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -6003,7 +6003,7 @@ _PyIR_Rop_Stub_Binary_Int_NB_MULTIPLY_TTT(
     PROCESS_ERROR_AT(RAISE, 21, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Binary_Int_NB_MULTIPLY(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -6062,7 +6062,7 @@ _PyIR_Rop_Stub_Binary_Int_NB_MULTIPLY(
     PROCESS_ERROR_AT(RAISE, 21, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Binary_Int_NB_INPLACE_MULTIPLY(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -6121,7 +6121,7 @@ _PyIR_Rop_Stub_Binary_Int_NB_INPLACE_MULTIPLY(
     PROCESS_ERROR_AT(RAISE, 21, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Binary_Int_NB_FLOOR_DIVIDE(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -6180,7 +6180,7 @@ _PyIR_Rop_Stub_Binary_Int_NB_FLOOR_DIVIDE(
     PROCESS_ERROR_AT(RAISE, 21, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Binary_Int_NB_REMAINDER(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -6239,7 +6239,7 @@ _PyIR_Rop_Stub_Binary_Int_NB_REMAINDER(
     PROCESS_ERROR_AT(RAISE, 21, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Binary_Int_NB_AND(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -6298,7 +6298,7 @@ _PyIR_Rop_Stub_Binary_Int_NB_AND(
     PROCESS_ERROR_AT(RAISE, 21, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Binary_Int_NB_OR(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -6357,7 +6357,7 @@ _PyIR_Rop_Stub_Binary_Int_NB_OR(
     PROCESS_ERROR_AT(RAISE, 21, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Binary_Int_NB_XOR(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -6416,7 +6416,7 @@ _PyIR_Rop_Stub_Binary_Int_NB_XOR(
     PROCESS_ERROR_AT(RAISE, 21, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Binary_Int_NB_LSHIFT(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -6475,7 +6475,7 @@ _PyIR_Rop_Stub_Binary_Int_NB_LSHIFT(
     PROCESS_ERROR_AT(RAISE, 21, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Binary_Int_NB_RSHIFT(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -6534,7 +6534,7 @@ _PyIR_Rop_Stub_Binary_Int_NB_RSHIFT(
     PROCESS_ERROR_AT(RAISE, 21, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Binary_Int(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -6593,7 +6593,7 @@ _PyIR_Rop_Stub_Binary_Int(
     PROCESS_ERROR_AT(RAISE, 21, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Binary_Float_NB_INPLACE_ADD_TTT(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -6646,7 +6646,7 @@ _PyIR_Rop_Stub_Binary_Float_NB_INPLACE_ADD_TTT(
     PROCESS_ERROR_AT(RAISE, 21, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Binary_Float_NB_INPLACE_ADD_LTT(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -6704,7 +6704,7 @@ _PyIR_Rop_Stub_Binary_Float_NB_INPLACE_ADD_LTT(
     PROCESS_ERROR_AT(RAISE, 21, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Binary_Float_NB_INPLACE_ADD(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -6765,7 +6765,7 @@ _PyIR_Rop_Stub_Binary_Float_NB_INPLACE_ADD(
     PROCESS_ERROR_AT(RAISE, 21, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Binary_Float_NB_SUBTRACT_TTT(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -6818,7 +6818,7 @@ _PyIR_Rop_Stub_Binary_Float_NB_SUBTRACT_TTT(
     PROCESS_ERROR_AT(RAISE, 21, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Binary_Float_NB_SUBTRACT_LLL(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -6874,7 +6874,7 @@ _PyIR_Rop_Stub_Binary_Float_NB_SUBTRACT_LLL(
     PROCESS_ERROR_AT(RAISE, 21, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Binary_Float_NB_SUBTRACT(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -6935,7 +6935,7 @@ _PyIR_Rop_Stub_Binary_Float_NB_SUBTRACT(
     PROCESS_ERROR_AT(RAISE, 21, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Binary_Float_NB_INPLACE_SUBTRACT(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -6996,7 +6996,7 @@ _PyIR_Rop_Stub_Binary_Float_NB_INPLACE_SUBTRACT(
     PROCESS_ERROR_AT(RAISE, 21, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Binary_Float_NB_MULTIPLY_TLL(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -7047,7 +7047,7 @@ _PyIR_Rop_Stub_Binary_Float_NB_MULTIPLY_TLL(
     PROCESS_ERROR_AT(RAISE, 21, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Binary_Float_NB_MULTIPLY_TTT(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -7100,7 +7100,7 @@ _PyIR_Rop_Stub_Binary_Float_NB_MULTIPLY_TTT(
     PROCESS_ERROR_AT(RAISE, 21, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Binary_Float_NB_MULTIPLY_TTL(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -7152,7 +7152,7 @@ _PyIR_Rop_Stub_Binary_Float_NB_MULTIPLY_TTL(
     PROCESS_ERROR_AT(RAISE, 21, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Binary_Float_NB_MULTIPLY(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -7213,7 +7213,7 @@ _PyIR_Rop_Stub_Binary_Float_NB_MULTIPLY(
     PROCESS_ERROR_AT(RAISE, 21, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Binary_Float_NB_INPLACE_MULTIPLY(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -7274,7 +7274,7 @@ _PyIR_Rop_Stub_Binary_Float_NB_INPLACE_MULTIPLY(
     PROCESS_ERROR_AT(RAISE, 21, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Binary_Float_NB_TRUE_DIVIDE_TLT(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -7326,7 +7326,7 @@ _PyIR_Rop_Stub_Binary_Float_NB_TRUE_DIVIDE_TLT(
     PROCESS_ERROR_AT(RAISE, 21, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Binary_Float_NB_TRUE_DIVIDE(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -7387,7 +7387,7 @@ _PyIR_Rop_Stub_Binary_Float_NB_TRUE_DIVIDE(
     PROCESS_ERROR_AT(RAISE, 21, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Binary_Float_NB_INPLACE_TRUE_DIVIDE(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -7448,7 +7448,7 @@ _PyIR_Rop_Stub_Binary_Float_NB_INPLACE_TRUE_DIVIDE(
     PROCESS_ERROR_AT(RAISE, 21, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Binary_Float_NB_POWER(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -7509,7 +7509,7 @@ _PyIR_Rop_Stub_Binary_Float_NB_POWER(
     PROCESS_ERROR_AT(RAISE, 21, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Binary_Float_NB_INPLACE_POWER(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -7570,7 +7570,7 @@ _PyIR_Rop_Stub_Binary_Float_NB_INPLACE_POWER(
     PROCESS_ERROR_AT(RAISE, 21, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Binary_Text(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -7638,7 +7638,7 @@ _PyIR_Rop_Stub_Binary_Text(
     PROCESS_ERROR_AT(RAISE, 21, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Binary_Extended(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -7750,7 +7750,7 @@ _PyIR_Rop_Stub_Binary_Extended(
     IR_REDIRECT();
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Unary_Generic(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -7791,7 +7791,7 @@ _PyIR_Rop_Stub_Unary_Generic(
     PROCESS_ERROR_AT(RAISE, 194, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_AppendText_Text(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -7866,7 +7866,7 @@ _PyIR_Rop_Stub_AppendText_Text(
     PROCESS_ERROR_AT(RAISE, 9, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Length_Size(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -7940,7 +7940,7 @@ _PyIR_Rop_Stub_Length_Size(
     IR_REDIRECT();
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_PatternClass_Match(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -8006,7 +8006,7 @@ _PyIR_Rop_Stub_PatternClass_Match(
     IR_REDIRECT();
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_PatternKeys_Match(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -8091,7 +8091,7 @@ _PyIR_Rop_Stub_PatternKeys_Match(
     IR_REDIRECT();
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Resume_Poll(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -8151,7 +8151,7 @@ _PyIR_Rop_Stub_Resume_Poll(
     PROCESS_ERROR_AT(RAISE, 155, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Awaitable_Await(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -8208,7 +8208,7 @@ _PyIR_Rop_Stub_Awaitable_Await(
     PROCESS_ERROR_AT(RAISE, 20, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_AsyncIterOpen_Open(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -8249,7 +8249,7 @@ _PyIR_Rop_Stub_AsyncIterOpen_Open(
     PROCESS_ERROR_AT(RAISE, 14, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_AsyncIterNext_Next(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -8288,7 +8288,7 @@ _PyIR_Rop_Stub_AsyncIterNext_Next(
     PROCESS_ERROR_AT(RAISE, 12, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Compare_Int_LT(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -8333,7 +8333,7 @@ _PyIR_Rop_Stub_Compare_Int_LT(
     ROP_TAIL_DISPATCH();
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Compare_Int_LE(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -8378,7 +8378,7 @@ _PyIR_Rop_Stub_Compare_Int_LE(
     ROP_TAIL_DISPATCH();
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Compare_Int_EQ(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -8423,7 +8423,7 @@ _PyIR_Rop_Stub_Compare_Int_EQ(
     ROP_TAIL_DISPATCH();
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Compare_Int_NE(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -8468,7 +8468,7 @@ _PyIR_Rop_Stub_Compare_Int_NE(
     ROP_TAIL_DISPATCH();
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Compare_Int_GT(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -8513,7 +8513,7 @@ _PyIR_Rop_Stub_Compare_Int_GT(
     ROP_TAIL_DISPATCH();
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Compare_Int_GE(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -8558,7 +8558,7 @@ _PyIR_Rop_Stub_Compare_Int_GE(
     ROP_TAIL_DISPATCH();
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Compare_Float_LT(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -8603,7 +8603,7 @@ _PyIR_Rop_Stub_Compare_Float_LT(
     ROP_TAIL_DISPATCH();
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Compare_Float_LE(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -8648,7 +8648,7 @@ _PyIR_Rop_Stub_Compare_Float_LE(
     ROP_TAIL_DISPATCH();
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Compare_Float_EQ(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -8693,7 +8693,7 @@ _PyIR_Rop_Stub_Compare_Float_EQ(
     ROP_TAIL_DISPATCH();
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Compare_Float_NE(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -8738,7 +8738,7 @@ _PyIR_Rop_Stub_Compare_Float_NE(
     ROP_TAIL_DISPATCH();
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Compare_Float_GT(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -8783,7 +8783,7 @@ _PyIR_Rop_Stub_Compare_Float_GT(
     ROP_TAIL_DISPATCH();
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Compare_Float_GE(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -8828,7 +8828,7 @@ _PyIR_Rop_Stub_Compare_Float_GE(
     ROP_TAIL_DISPATCH();
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Compare_Str_EQ(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -8889,7 +8889,7 @@ _PyIR_Rop_Stub_Compare_Str_EQ(
     ROP_TAIL_DISPATCH();
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Compare_Str_NE(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -8950,7 +8950,7 @@ _PyIR_Rop_Stub_Compare_Str_NE(
     ROP_TAIL_DISPATCH();
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Contains_Set(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -9070,7 +9070,7 @@ _PyIR_Rop_Stub_Contains_Set(
     goto rop_Contains_Set_Finish;
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Contains_Dict(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -9190,7 +9190,7 @@ _PyIR_Rop_Stub_Contains_Dict(
     goto rop_Contains_Dict_Finish;
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_TestBranch_Int_TEST_LT(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -9239,7 +9239,7 @@ _PyIR_Rop_Stub_TestBranch_Int_TEST_LT(
     DISPATCH();
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_TestBranch_Int_TEST_LE_LL(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -9277,7 +9277,7 @@ _PyIR_Rop_Stub_TestBranch_Int_TEST_LE_LL(
     DISPATCH();
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_TestBranch_Int_TEST_LE(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -9326,7 +9326,7 @@ _PyIR_Rop_Stub_TestBranch_Int_TEST_LE(
     DISPATCH();
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_TestBranch_Int_TEST_EQ_TT(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -9368,7 +9368,7 @@ _PyIR_Rop_Stub_TestBranch_Int_TEST_EQ_TT(
     DISPATCH();
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_TestBranch_Int_TEST_EQ(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -9417,7 +9417,7 @@ _PyIR_Rop_Stub_TestBranch_Int_TEST_EQ(
     DISPATCH();
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_TestBranch_Int_TEST_NE_LL(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -9455,7 +9455,7 @@ _PyIR_Rop_Stub_TestBranch_Int_TEST_NE_LL(
     DISPATCH();
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_TestBranch_Int_TEST_NE_TT(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -9497,7 +9497,7 @@ _PyIR_Rop_Stub_TestBranch_Int_TEST_NE_TT(
     DISPATCH();
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_TestBranch_Int_TEST_NE_TL(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -9537,7 +9537,7 @@ _PyIR_Rop_Stub_TestBranch_Int_TEST_NE_TL(
     DISPATCH();
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_TestBranch_Int_TEST_NE(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -9586,7 +9586,7 @@ _PyIR_Rop_Stub_TestBranch_Int_TEST_NE(
     DISPATCH();
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_TestBranch_Int_TEST_GT_TL(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -9626,7 +9626,7 @@ _PyIR_Rop_Stub_TestBranch_Int_TEST_GT_TL(
     DISPATCH();
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_TestBranch_Int_TEST_GT_LL(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -9664,7 +9664,7 @@ _PyIR_Rop_Stub_TestBranch_Int_TEST_GT_LL(
     DISPATCH();
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_TestBranch_Int_TEST_GT(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -9713,7 +9713,7 @@ _PyIR_Rop_Stub_TestBranch_Int_TEST_GT(
     DISPATCH();
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_TestBranch_Int_TEST_GE(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -9762,7 +9762,7 @@ _PyIR_Rop_Stub_TestBranch_Int_TEST_GE(
     DISPATCH();
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_TestBranch_Float_TEST_LT(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -9811,7 +9811,7 @@ _PyIR_Rop_Stub_TestBranch_Float_TEST_LT(
     DISPATCH();
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_TestBranch_Float_TEST_LE(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -9860,7 +9860,7 @@ _PyIR_Rop_Stub_TestBranch_Float_TEST_LE(
     DISPATCH();
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_TestBranch_Float_TEST_EQ(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -9909,7 +9909,7 @@ _PyIR_Rop_Stub_TestBranch_Float_TEST_EQ(
     DISPATCH();
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_TestBranch_Float_TEST_NE(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -9958,7 +9958,7 @@ _PyIR_Rop_Stub_TestBranch_Float_TEST_NE(
     DISPATCH();
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_TestBranch_Float_TEST_GT(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -10007,7 +10007,7 @@ _PyIR_Rop_Stub_TestBranch_Float_TEST_GT(
     DISPATCH();
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_TestBranch_Float_TEST_GE(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -10056,7 +10056,7 @@ _PyIR_Rop_Stub_TestBranch_Float_TEST_GE(
     DISPATCH();
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_TestBranch_Str_TEST_EQ(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -10131,7 +10131,7 @@ _PyIR_Rop_Stub_TestBranch_Str_TEST_EQ(
     ROP_TAIL_DISPATCH();
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_TestBranch_Str_TEST_NE(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -10206,7 +10206,7 @@ _PyIR_Rop_Stub_TestBranch_Str_TEST_NE(
     ROP_TAIL_DISPATCH();
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_TestBranch_Set_TT(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -10345,7 +10345,7 @@ _PyIR_Rop_Stub_TestBranch_Set_TT(
     ROP_TAIL_DISPATCH();
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_TestBranch_Set(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -10491,7 +10491,7 @@ _PyIR_Rop_Stub_TestBranch_Set(
     ROP_TAIL_DISPATCH();
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_TestBranch_Dict(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -10637,7 +10637,7 @@ _PyIR_Rop_Stub_TestBranch_Dict(
     ROP_TAIL_DISPATCH();
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_TestBranch_Sequence(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -10783,7 +10783,7 @@ _PyIR_Rop_Stub_TestBranch_Sequence(
     ROP_TAIL_DISPATCH();
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_BuildText_Join(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -10823,7 +10823,7 @@ _PyIR_Rop_Stub_BuildText_Join(
     PROCESS_ERROR_AT(RAISE, 38, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_BuildText_Interpolation(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -10863,7 +10863,7 @@ _PyIR_Rop_Stub_BuildText_Interpolation(
     PROCESS_ERROR_AT(RAISE, 38, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_BuildText_Template(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -10903,7 +10903,7 @@ _PyIR_Rop_Stub_BuildText_Template(
     PROCESS_ERROR_AT(RAISE, 38, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Convert_Text(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -10987,7 +10987,7 @@ _PyIR_Rop_Stub_Convert_Text(
     IR_REDIRECT();
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Format_Simple(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -11071,7 +11071,7 @@ _PyIR_Rop_Stub_Format_Simple(
     IR_REDIRECT();
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_FormatSpec_Value(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -11176,7 +11176,7 @@ _PyIR_Rop_Stub_FormatSpec_Value(
     IR_REDIRECT();
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Truth_Slot(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -11280,7 +11280,7 @@ _PyIR_Rop_Stub_Truth_Slot(
     goto rop_Truth_Slot_Finish;
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_BranchTruth_Slot_BRANCH_IF_FALSE(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -11395,7 +11395,7 @@ _PyIR_Rop_Stub_BranchTruth_Slot_BRANCH_IF_FALSE(
     ROP_TAIL_DISPATCH();
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_BranchTruth_Slot_BRANCH_IF_TRUE(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -11510,7 +11510,7 @@ _PyIR_Rop_Stub_BranchTruth_Slot_BRANCH_IF_TRUE(
     ROP_TAIL_DISPATCH();
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_LocalRead_Checked(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -11551,7 +11551,7 @@ _PyIR_Rop_Stub_LocalRead_Checked(
     PROCESS_ERROR_AT(RAISE, 128, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_LocalWrite_Restore(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -11582,7 +11582,7 @@ _PyIR_Rop_Stub_LocalWrite_Restore(
     ROP_TAIL_DISPATCH();
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_SaveLocal_Take(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -11613,7 +11613,7 @@ _PyIR_Rop_Stub_SaveLocal_Take(
     ROP_TAIL_DISPATCH();
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_LocalDelete_Checked(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -11657,7 +11657,7 @@ _PyIR_Rop_Stub_LocalDelete_Checked(
     PROCESS_ERROR_AT(RAISE, 126, this_instr);
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Move_Transfer(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -11681,7 +11681,7 @@ _PyIR_Rop_Stub_Move_Transfer(
     DISPATCH();
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Move_Copy(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -11705,7 +11705,7 @@ _PyIR_Rop_Stub_Move_Copy(
     DISPATCH();
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Rotate_Cycle(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {
@@ -11727,7 +11727,7 @@ _PyIR_Rop_Stub_Rotate_Cycle(
     DISPATCH();
 }
 
-static Py_NO_INLINE int
+static Py_NO_INLINE Py_IR_FORM_CC int
 _PyIR_Rop_Stub_Retire_Close(
     PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)
 {

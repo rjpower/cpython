@@ -334,7 +334,16 @@ typedef struct {
 
 /* A function form: the handler of a word, or a routine that takes the same
  * arguments, as a function (Python/ceval.c) */
-typedef _PyIRTransfer (*_PyIRForm)(PyThreadState *tstate,
+/* JA prototype c: the forms and stubs take the tail functions' convention */
+#if defined(__clang__) && __has_attribute(preserve_none)
+#  define Py_IR_FORM_CC __attribute__((preserve_none))
+#elif !defined(__clang__) && defined(__x86_64__) && \
+      __has_attribute(no_callee_saved_registers)
+#  define Py_IR_FORM_CC __attribute__((no_callee_saved_registers))
+#else
+#  define Py_IR_FORM_CC
+#endif
+typedef _PyIRTransfer (Py_IR_FORM_CC *_PyIRForm)(PyThreadState *tstate,
                                    _PyInterpreterFrame *frame,
                                    _PyInstr *next_instr, _PyIRWord ir_word);
 

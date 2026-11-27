@@ -283,14 +283,14 @@ def write_forms(out: TextIO, p: Products, sources: list[str]) -> None:
     write_header(__file__, sources, out)
     out.write("\n/* Every form, declared before the forms, which call one another */\n")
     for arm in sorted(emitted_arm_ids(p).values(), key=lambda arm: arm.name):
-        out.write(f"static _PyIRTransfer ir_run_{arm.name}({FORM_PARAMETERS}, "
+        out.write(f"static Py_IR_FORM_CC _PyIRTransfer ir_run_{arm.name}({FORM_PARAMETERS}, "
                   "_PyIRWord ir_word);\n")
     write_left_out(out, p)
     out.write(MISS_MACRO + "\n")
     write_inline_rows(out, p)
     for name in p.lowered:
         arm, low = p.program.arms[name], p.for_forms(name)
-        out.write(f"\nstatic Py_NO_INLINE _PyIRTransfer\nir_run_{c_name(name)}(\n"
+        out.write(f"\nstatic Py_NO_INLINE Py_IR_FORM_CC _PyIRTransfer\nir_run_{c_name(name)}(\n"
                   "    PyThreadState *tstate, _PyInterpreterFrame *frame, "
                   "_PyInstr *next_instr, _PyIRWord ir_word)\n{\n")
         out.write("\n".join(handler_text(arm, low, "    ")) + "\n}\n")
@@ -390,7 +390,7 @@ def write_stubs(out: TextIO, p: Products, sources: list[str]) -> None:
     out.write(STUB_PREAMBLE)
     for name in shared:
         arm = p.program.arms[name]
-        out.write(f"\nstatic Py_NO_INLINE int\n{stub_name(name)}(\n"
+        out.write(f"\nstatic Py_NO_INLINE Py_IR_FORM_CC int\n{stub_name(name)}(\n"
                   "    PyThreadState *tstate, _PyInterpreterFrame *frame, _PyIRWord *site)\n{\n"
                   "    _PyInstr *next_instr = site;\n    _PyIRWord ir_word = *site;\n"
                   "    int ir_status = 0;\n\n")

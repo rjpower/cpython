@@ -139,7 +139,7 @@ ir_frame_observed(_PyInterpreterFrame *frame)
         Py_MUSTTAIL return ir_gen_return(tstate, frame, next_instr, ir_word); \
     } while (0)
 #define IR_ROUTINE(NAME) \
-    static Py_NO_INLINE _PyIRTransfer \
+    static Py_NO_INLINE Py_IR_FORM_CC _PyIRTransfer \
     ir_##NAME(PyThreadState *tstate, _PyInterpreterFrame *frame, \
               _PyInstr *next_instr, _PyIRWord ir_word)
 #define IR_ROUTINE_OPERAND(NAME) (IR_ACTIVATION()->NAME)
@@ -211,7 +211,7 @@ _PyEval_ir_event_edge(PyThreadState *tstate, _PyInterpreterFrame *frame,
 /* The events that precede the effect of an instrumented twin (rule 12).  Each
  * leaves the state as the twin's handler left it at the event: an error
  * unwinds with the operand as the event took it. */
-static Py_NO_INLINE _PyIRTransfer
+static Py_NO_INLINE Py_IR_FORM_CC _PyIRTransfer
 ir_event_yield(PyThreadState *tstate, _PyInterpreterFrame *frame,
                _PyInstr *next_instr, _PyIRWord ir_word)
 {
@@ -227,7 +227,7 @@ ir_event_yield(PyThreadState *tstate, _PyInterpreterFrame *frame,
     return (_PyIRTransfer){frame, frame->instr_ptr};
 }
 
-static Py_NO_INLINE _PyIRTransfer
+static Py_NO_INLINE Py_IR_FORM_CC _PyIRTransfer
 ir_event_end_for(PyThreadState *tstate, _PyInterpreterFrame *frame,
                  _PyInstr *next_instr, _PyIRWord ir_word)
 {
@@ -257,15 +257,15 @@ ir_event_end_for(PyThreadState *tstate, _PyInterpreterFrame *frame,
  * table is generated below with the register instruction arms */
 #include "ceval_routines.h"
 
-static _PyIRTransfer ir_run_operand_words(PyThreadState *, _PyInterpreterFrame *,
+static Py_IR_FORM_CC _PyIRTransfer ir_run_operand_words(PyThreadState *, _PyInterpreterFrame *,
                                         _PyInstr *, _PyIRWord);
-static _PyIRTransfer ir_run_UNKNOWN_OPCODE(PyThreadState *, _PyInterpreterFrame *,
+static Py_IR_FORM_CC _PyIRTransfer ir_run_UNKNOWN_OPCODE(PyThreadState *, _PyInterpreterFrame *,
                                            _PyInstr *, _PyIRWord);
-static _PyIRTransfer ir_start_frame(PyThreadState *, _PyInterpreterFrame *,
+static Py_IR_FORM_CC _PyIRTransfer ir_start_frame(PyThreadState *, _PyInterpreterFrame *,
                                     _PyInstr *, _PyIRWord);
-static _PyIRTransfer ir_throw_error(PyThreadState *, _PyInterpreterFrame *,
+static Py_IR_FORM_CC _PyIRTransfer ir_throw_error(PyThreadState *, _PyInterpreterFrame *,
                                     _PyInstr *, _PyIRWord);
-static _PyIRTransfer
+static Py_IR_FORM_CC _PyIRTransfer
 ir_run_switch_loop(PyThreadState *tstate, _PyInterpreterFrame *frame,
                    _PyInstr *next_instr, _PyIRWord ir_word)
 {

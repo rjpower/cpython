@@ -172,6 +172,10 @@ static const struct {
     {R(R14), DWRF_REG_14}, {R(R15), DWRF_REG_15},
 };
 #define NSAVED ((int)Py_ARRAY_LENGTH(saved_regs))
+/* JA prototype c: forms and stubs save no register, so the unit keeps
+ * tstate and the frame in its frame and reloads its state after each call */
+#define SLOT_TSTATE AT(RBP, -8 * (NSAVED + 1))
+#define SLOT_FRAME AT(RBP, -8 * (NSAVED + 2))
 
 /* Where the frame's rules change: labels after the instructions of the
  * prologue and of the shared exit (emit_frame), for build_unwind(). */
@@ -273,6 +277,7 @@ emit_switch_routine(_PyJitCompiler *c)
     _PyJitAsm_TestRR(a, R(RCX), R(RCX));
     _PyJitAsm_Jcc(a, _PyJitCond_NE, invalid);
     _PyJitAsm_Bind(a, enter);
+    _PyJitAsm_MovMR(a, SLOT_FRAME, R(R13));
     _PyJitAsm_MovRR(a, R(RBX), R(RAX));
     _PyJitAsm_MovRM(a, R(R15), AT(R13, offsetof(_PyInterpreterFrame, base)));
     _PyJitAsm_MovzxRM8(a, R(RCX), AT(R13, offsetof(_PyInterpreterFrame, jit_flags)));
@@ -357,6 +362,8 @@ emit_frame(_PyJitCompiler *c)
     _PyJitAsm_AluRI(a, _PyJitAlu_SUB, R(RSP), _PyJIT_SPILL_BYTES);
     _PyJitAsm_MovRR(a, R(R12), R(RDI));
     _PyJitAsm_MovRR(a, R(R13), R(RSI));
+    _PyJitAsm_MovMR(a, SLOT_TSTATE, R(R12));
+    _PyJitAsm_MovMR(a, SLOT_FRAME, R(R13));
     _PyJitAsm_MovRM(a, R(R14), AT(R13, offsetof(_PyInterpreterFrame, ir_words)));
     _PyJitAsm_MovRM(a, R(R15), AT(R13, offsetof(_PyInterpreterFrame, base)));
     _PyJitAsm_MovImm(a, R(RBX), (int64_t)(uintptr_t)c->unit);
@@ -468,6 +475,19 @@ build_unwind(const _PyJitCompiler *c, size_t code_size, uint8_t *buffer)
  * resume goes on at its successor through the switch routine, in the unit
  * of that frame's code (g3/design.md section 1); one that raised or exited
  * leaves for the error route.  The form has made the frame current. */
+/* After a call of a form or a stub, which saves no register: the unit's
+ * state from its frame.  Keeps rax and rdx. */
+static void
+emit_reload(_PyJitCompiler *c)
+{
+    _PyJitAsm *a = c->a;
+    _PyJitAsm_MovRM(a, R(R12), SLOT_TSTATE);
+    _PyJitAsm_MovRM(a, R(R13), SLOT_FRAME);
+    _PyJitAsm_MovRM(a, R(R14), AT(R13, offsetof(_PyInterpreterFrame, ir_words)));
+    _PyJitAsm_MovRM(a, R(R15), AT(R13, offsetof(_PyInterpreterFrame, base)));
+    _PyJitAsm_MovImm(a, R(RBX), (int64_t)(uintptr_t)c->unit);
+}
+
 static void
 emit_other_frame(_PyJitCompiler *c, _PyJitLabel other)
 {
@@ -590,7 +610,15 @@ emit_stub_call(_PyJitCompiler *c, uint32_t i, const void *fn)
     _PyJitAsm_CallAbs(a, fn);
 }
 
-typedef int (*completion_stub)(PyThreadState *, _PyInterpreterFrame *, _PyIRWord *);
+#if defined(__clang__) && __has_attribute(preserve_none)
+#  define JA_FORM_CC __attribute__((preserve_none))
+#elif !defined(__clang__) && defined(__x86_64__) && \
+      __has_attribute(no_callee_saved_registers)
+#  define JA_FORM_CC __attribute__((no_callee_saved_registers))
+#else
+#  define JA_FORM_CC
+#endif
+typedef int (JA_FORM_CC *completion_stub)(PyThreadState *, _PyInterpreterFrame *, _PyIRWord *);
 
 /* The plan that word w compiles to.  A unit at the recompile cap is never
  * marked or recompiled, so it plans nothing: each word keeps its handler
@@ -758,6 +786,7 @@ emit_stub_word(_PyJitCompiler *c, uint32_t i, const _PyIRStubPlan *plan)
     uint32_t next = i + (uint32_t)_PyIR_WordLength(c->words[i]);
     _PyJitLabel status = _PyJitAsm_NewLabel(a);
     emit_stub_call(c, i, plan->stub);
+    emit_reload(c);
     _PyJitAsm_TestRR32(a, R(RAX), R(RAX));
     _PyJitAsm_Jcc(a, _PyJitCond_NE, status);
     if (!(next < c->nwords && c->labels[next] >= 0)) {
@@ -804,6 +833,7 @@ emit_form_word(_PyJitCompiler *c, uint32_t i)
     _PyJitAsm_MovImm(a, R(RCX), (int64_t)w);
     _PyJitAsm_CallAbs(a, _PyEval_HandlerForms()[_PyJit_CompiledHandler(w)]);
     _PyJitAsm_Bind(a, called);
+    emit_reload(c);
     emit_continuation(c, i);
     if (!guarded) {
         return;

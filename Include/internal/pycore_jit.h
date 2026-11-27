@@ -105,7 +105,7 @@ enum {
  * a switch, a frame that one unit's prologue built is torn down by another
  * unit's shared exit.  8 keeps rsp 16-byte aligned at every word boundary;
  * continuation descriptors (G4) add to it. */
-#define _PyJIT_SPILL_BYTES 8
+#define _PyJIT_SPILL_BYTES 24
 
 /* Warm-up events (frame entries and backward transfers) before jit=on
  * compiles a code object, and the most compiles of one code object. */

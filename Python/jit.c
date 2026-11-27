@@ -481,9 +481,7 @@ static void
 emit_reload(_PyJitCompiler *c)
 {
     _PyJitAsm *a = c->a;
-    _PyJitAsm_MovRM(a, R(R12), SLOT_TSTATE);
-    _PyJitAsm_MovRM(a, R(R13), SLOT_FRAME);
-    _PyJitAsm_MovRM(a, R(R14), AT(R13, offsetof(_PyInterpreterFrame, ir_words)));
+    /* c2: the forms unit never writes r12-r14 */
     _PyJitAsm_MovRM(a, R(R15), AT(R13, offsetof(_PyInterpreterFrame, base)));
     _PyJitAsm_MovImm(a, R(RBX), (int64_t)(uintptr_t)c->unit);
 }

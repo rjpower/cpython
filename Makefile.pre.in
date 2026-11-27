@@ -3277,8 +3277,10 @@ Python/dtoa.o: Python/dtoa.c
 Python/ceval.o: Python/ceval.c
 	$(CC) -c $(PY_CORE_CFLAGS) $(CFLAGS_CEVAL) -o $@ $<
 
+# JA prototype c2: the forms unit keeps the unit's tstate, frame and words
+# registers (r12-r14) and has no frame, as the evaluator's units
 Python/ceval_forms.o: Python/ceval_forms.c
-	$(CC) -c $(PY_CORE_CFLAGS) $(CFLAGS_CEVAL) -o $@ $<
+	$(CC) -c $(PY_CORE_CFLAGS) $(CFLAGS_CEVAL) $(CFLAGS_EVALUATOR) -ffixed-r12 -ffixed-r13 -ffixed-r14 -o $@ $<
 
 Python/ceval_normal.o: Python/ceval_normal.c
 	$(CC) -c $(PY_CORE_CFLAGS) $(CFLAGS_CEVAL) $(CFLAGS_EVALUATOR) -o $@ $<

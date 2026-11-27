@@ -1688,7 +1688,14 @@ static inline _PyInstr *
 _PyRop_Deliver(_PyInterpreterFrame *caller, PyValue v)
 {
     assert(_PyValue_IsHome(v));
-    (void)_PyFrame_SetReturnValue(caller, v);
+    /* JA prototype d: the result is not read, so _PyFrame_JIT_RESUME needs
+     * no cold call here; only a pending redirect does */
+    if (caller->pending_redirect) {
+        (void)_PyFrame_SetReturnValueRare(caller, v);
+    }
+    else {
+        _PyFrame_PublishReturnSlot(caller, v);
+    }
     return caller->return_pc;
 }
 

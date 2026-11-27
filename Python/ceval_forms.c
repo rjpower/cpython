@@ -160,7 +160,8 @@ ir_frame_observed(_PyInterpreterFrame *frame)
 #define IR_JIT_RESUME() ((void)0)
 /* The pin's release status is not needed: every pinned arm runs Python, so
  * the form's continuation tests RETIRED when the word stays in its frame */
-#define IR_PIN_DEPARTING() ((void)_PyJit_PinDeparting(tstate, frame))
+/* JA prototype d (bound only, unsafe): no pin */
+#define IR_PIN_DEPARTING() ((void)0)
 #define IR_STORE_RETURN(V) \
     do { \
         assert(_PyValue_IsHome(V)); \

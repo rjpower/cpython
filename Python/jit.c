@@ -284,9 +284,6 @@ emit_switch_routine(_PyJitCompiler *c)
     _PyJitAsm_AluRI(a, _PyJitAlu_OR, R(RCX), _PyFrame_JIT_RESUME);
     _PyJitAsm_MovMR8(a, AT(R13, offsetof(_PyInterpreterFrame, jit_flags)), R(RCX));
     _PyJitAsm_MovMR(a, AT(R12, offsetof(_PyThreadStateImpl, jit_frame)), R(R13));
-    _PyJitAsm_MovRM(a, R(RCX), AT(R12, offsetof(PyThreadState, interp)));
-    _PyJitAsm_UnaryM(a, _PyJitUnary_INC,
-                     AT(RCX, offsetof(PyInterpreterState, ceval.jit_switches)));
     /* Words and entries are both 8 bytes: the word's offset indexes both */
     static_assert(sizeof(_PyIRWord) == sizeof(void *), "a word is an entry's size");
     _PyJitAsm_MovRM(a, R(RDX), AT(R13, offsetof(_PyInterpreterFrame, instr_ptr)));

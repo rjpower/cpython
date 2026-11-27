@@ -1997,8 +1997,8 @@ _PyRop_SuspendChain(PyThreadState *tstate, _PyInterpreterFrame *frame)
         return frame;
     }
     for (;;) {
+        /* JA prototype e (bound): a compiled frame suspends too */
         if (frame->owner != FRAME_OWNED_BY_GENERATOR || frame->pending_redirect ||
-            (frame->jit_flags & _PyFrame_JIT_RESUME) ||
             _PyCode_IsObserved(_PyFrame_GetCode(frame))) {
             return frame;
         }

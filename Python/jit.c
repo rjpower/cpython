@@ -205,6 +205,10 @@ typedef struct {
     /* The code has no compile left after this one: its unit is never marked
      * stale, so its code carries no mark */
     int capped;
+    /* JA's word map (PYTHON_JA_WORDMAP): per head word, its cold section's
+     * start and its kind ('S' stub, 'T' template, 'F' form); NULL if off */
+    _PyJitLabel *cold_marks;
+    char *kinds;
 } _PyJitCompiler;
 
 /* A label here */
@@ -984,6 +988,13 @@ emit_unit(_PyJitCompiler *c)
         const _PyIRStubPlan *plan = plan_of(c, c->words[i]);
         int arm = _PyJit_ArmOf(plan, c->words[i]);
         _PyJitTemplate template = _PyJit_Templates[arm];
+        if (c->cold_marks != NULL) {
+            _PyJitAsm_Section(a, _PyJitSection_COLD);
+            c->cold_marks[i] = mark(a);
+            _PyJitAsm_Section(a, _PyJitSection_HOT);
+            c->kinds[i] = plan->region == _PyIR_PLAN_SHARED ? 'S'
+                          : template != NULL ? 'T' : 'F';
+        }
         if (plan->region == _PyIR_PLAN_SHARED) {
             emit_stub_word(c, i, plan);
         }
@@ -1013,6 +1024,50 @@ emit_unit(_PyJitCompiler *c)
     assert(frame_size <= sizeof(frame));
     _PyJitAsm_Data(a, frame, frame_size);
     return table;
+}
+
+/* JA's word map: a perf map entry per head word's hot and cold code,
+ * named jit:<H|C>:<kind>:<arm>, and the frame with the switch routine as
+ * jit:frame.  Measurement only. */
+static void
+write_word_map(_PyJitCompiler *c, _PyJitCode *code, _PyJitLabel table)
+{
+    const _PyJitAsm *a = c->a;
+    uint32_t first = 0;
+    PyUnstable_WritePerfMapEntry(code->start,
+                                 _PyJitAsm_LabelOffset(a, c->labels[first]), "jit:frame");
+    char name[160];
+    uint32_t prev = UINT32_MAX;
+    for (uint32_t i = 0; i <= c->nwords; i += i < c->nwords ? _PyIR_WordLength(c->words[i]) : 1) {
+        if (prev != UINT32_MAX) {
+            const _PyIRStubPlan *plan = plan_of(c, c->words[prev]);
+            int arm = _PyJit_ArmOf(plan, c->words[prev]);
+            const char *an = _PyIR_HandlerName(arm);
+            size_t hs = _PyJitAsm_LabelOffset(a, c->labels[prev]);
+            size_t cs = _PyJitAsm_LabelOffset(a, c->cold_marks[prev]);
+            size_t he, ce;
+            if (i < c->nwords) {
+                he = _PyJitAsm_LabelOffset(a, c->labels[i]);
+                ce = _PyJitAsm_LabelOffset(a, c->cold_marks[i]);
+            }
+            else {
+                he = a->sections[_PyJitSection_HOT].size;
+                ce = _PyJitAsm_LabelOffset(a, table);
+            }
+            PyOS_snprintf(name, sizeof(name), "jit:H:%c:%s", c->kinds[prev], an ? an : "?");
+            if (he > hs) {
+                PyUnstable_WritePerfMapEntry(code->start + hs, he - hs, name);
+            }
+            name[4] = 'C';
+            if (ce > cs) {
+                PyUnstable_WritePerfMapEntry(code->start + cs, ce - cs, name);
+            }
+        }
+        prev = i;
+        if (i >= c->nwords) {
+            break;
+        }
+    }
 }
 
 static void
@@ -1052,8 +1107,21 @@ compile(PyCodeObject *code, _PyCodeExec *exec)
     _PyJitCompiler c = {.a = &a, .code = code, .unit = unit, .words = words, .nwords = nwords,
                         .labels = labels,
                         .capped = exec->jit_compiles + 1 >= _PyJIT_MAX_COMPILES};
+    static int wordmap = -1;
+    if (wordmap < 0) {
+        wordmap = getenv("PYTHON_JA_WORDMAP") != NULL;
+    }
+    if (wordmap) {
+        c.cold_marks = PyMem_RawMalloc(nwords * sizeof(_PyJitLabel));
+        c.kinds = PyMem_RawCalloc(nwords, 1);
+    }
     _PyJitLabel table = emit_unit(&c);
     int placed = _PyJitAsm_Place(&a, &unit->code);
+    if (wordmap && placed >= 0) {
+        write_word_map(&c, &unit->code, table);
+    }
+    PyMem_RawFree(c.cold_marks);
+    PyMem_RawFree(c.kinds);
     size_t table_offset = placed < 0 ? 0 : _PyJitAsm_LabelOffset(&a, table);
     size_t frame_offset = placed < 0 ? 0 : _PyJitAsm_LabelOffset(&a, c.eh_frame);
     size_t switch_offset = placed < 0 ? 0 : _PyJitAsm_LabelOffset(&a, c.switch_routine);

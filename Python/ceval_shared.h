@@ -1937,7 +1937,12 @@ _PyRop_ChainSend(PyThreadState *tstate, _PyInterpreterFrame *level,
         IR_B(word) + 2 != level->return_slot ||
         !_PyRop_ClaimableGenerator(tstate, PyValue_Borrow(level->base[IR_B(word)]),
                                    sent) ||
-        !_PyRop_StartSkips(tstate, level, resume)) {
+        !(_PyRop_StartSkips(tstate, level, resume) ||
+          /* JA prototype e (bound): a level whose code has a live unit
+           * skips its warm-up resume inside the chain */
+          (IR_HANDLER(*resume) == ROP_HANDLER_Resume_Warm &&
+           _PyFrame_Exec(level)->jit_unit != NULL &&
+           _PyFrame_Exec(level)->jit_unit->invalid == 0))) {
         return NULL;
     }
     return send;

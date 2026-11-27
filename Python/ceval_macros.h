@@ -953,13 +953,7 @@ _PyRop_StartSkips(PyThreadState *tstate, _PyInterpreterFrame *frame,
     return false;
 #else
     if (IR_HANDLER(*resume) != ROP_HANDLER_Resume_Poll) {
-        /* JA prototype e (bound): the warm-up resume of code whose unit is
-         * live has nothing left to do */
-        _PyJitUnit *unit = IR_HANDLER(*resume) == ROP_HANDLER_Resume_Warm
-                           ? _PyFrame_Exec(frame)->jit_unit : NULL;
-        if (unit == NULL || unit->invalid != 0) {
-            return false;
-        }
+        return false;
     }
     if (_Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker) !=
         FT_ATOMIC_LOAD_UINTPTR_ACQUIRE(

@@ -187,7 +187,7 @@ _PyIR_Rop_Stub_Add_Generic(
     next_instr = this_instr;
     DISPATCH_SAME_OPARG();
     rop_Add_Generic_adapt_before_use_add2_Other:
-    if (_PyRop_FloatOperands_Outlined(PyValue_Borrow(*home_x), PyValue_Borrow(*home_y))) {
+    if (_PyRop_FloatOperands(PyValue_Borrow(*home_x), PyValue_Borrow(*home_y))) {
         goto rop_Add_Generic_adapt_before_use_add2_ChosenFloat;
     }
     goto rop_Add_Generic_adapt_before_use_add2_TryText;
@@ -3152,12 +3152,12 @@ _PyIR_Rop_Stub_Add_Float_TTT(
     assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) == (0));
     l = PyValue_Borrow(*home_x);
     r = PyValue_Borrow(*home_y);
-    if (!_PyRop_FloatOperands_Outlined(l, r)) {
+    if (!_PyRop_FloatOperands(l, r)) {
         JUMP_TO_PREDICTED(Add_Generic);
     }
     a = PyValue_NumberAsDouble(l);
     b = PyValue_NumberAsDouble(r);
-    ret1 = _PyRop_AddFloats_Outlined(a, b);
+    ret1 = _PyRop_AddFloats(a, b);
     if (PyValue_IsNull(ret1)) {
         goto rop_Add_Float_TTT_Failed;
     }
@@ -3200,12 +3200,12 @@ _PyIR_Rop_Stub_Add_Float(
     PyValue z;
     l = PyValue_Borrow(*home_x);
     r = PyValue_Borrow(*home_y);
-    if (!_PyRop_FloatOperands_Outlined(l, r)) {
+    if (!_PyRop_FloatOperands(l, r)) {
         JUMP_TO_PREDICTED(Add_Generic);
     }
     a = PyValue_NumberAsDouble(l);
     b = PyValue_NumberAsDouble(r);
-    ret1 = _PyRop_AddFloats_Outlined(a, b);
+    ret1 = _PyRop_AddFloats(a, b);
     if (PyValue_IsNull(ret1)) {
         goto rop_Add_Float_Failed;
     }
@@ -4273,7 +4273,7 @@ _PyIR_Rop_Stub_Unpack_Tuple(
     if (!_PyRop_TupleHasLength(v, (Py_ssize_t)IR_A(ir_word))) {
         JUMP_TO_PREDICTED(Unpack_Generic);
     }
-    vals = _PyRop_UnpackTuple_Outlined(home_source, (Py_ssize_t)IR_A(ir_word));
+    vals = _PyRop_UnpackTuple(home_source, (Py_ssize_t)IR_A(ir_word));
     if (!(ir_word & IR_F_LOCAL_B)) {
         own_source = _PyFrame_TakeHome(frame, home_source);
     }
@@ -6622,7 +6622,7 @@ _PyIR_Rop_Stub_Binary_Float_NB_INPLACE_ADD_TTT(
     assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) == (0));
     l = PyValue_Borrow(*home_x);
     r = PyValue_Borrow(*home_y);
-    if (!_PyRop_FloatOperands_Outlined(l, r)) {
+    if (!_PyRop_FloatOperands(l, r)) {
         JUMP_TO_PREDICTED(Binary_Generic);
     }
     a = PyValue_NumberAsDouble(l);
@@ -6631,7 +6631,7 @@ _PyIR_Rop_Stub_Binary_Float_NB_INPLACE_ADD_TTT(
     if (!_PyRop_FloatOpAdmits(ROP_NUMERIC_NB_INPLACE_ADD, a, b, v)) {
         JUMP_TO_PREDICTED(Binary_Generic);
     }
-    ret1 = PyValue_FromDouble_Outlined(v);
+    ret1 = PyValue_FromDouble(v);
     if (PyValue_IsNull(ret1)) {
         goto rop_Binary_Float_NB_INPLACE_ADD_TTT_Failed;
     }
@@ -6676,7 +6676,7 @@ _PyIR_Rop_Stub_Binary_Float_NB_INPLACE_ADD_LTT(
     assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) == (IR_F_LOCAL_A));
     l = PyValue_Borrow(*home_x);
     r = PyValue_Borrow(*home_y);
-    if (!_PyRop_FloatOperands_Outlined(l, r)) {
+    if (!_PyRop_FloatOperands(l, r)) {
         JUMP_TO_PREDICTED(Binary_Generic);
     }
     a = PyValue_NumberAsDouble(l);
@@ -6685,7 +6685,7 @@ _PyIR_Rop_Stub_Binary_Float_NB_INPLACE_ADD_LTT(
     if (!_PyRop_FloatOpAdmits(ROP_NUMERIC_NB_INPLACE_ADD, a, b, v)) {
         JUMP_TO_PREDICTED(Binary_Generic);
     }
-    ret1 = PyValue_FromDouble_Outlined(v);
+    ret1 = PyValue_FromDouble(v);
     if (PyValue_IsNull(ret1)) {
         goto rop_Binary_Float_NB_INPLACE_ADD_LTT_Failed;
     }
@@ -6733,7 +6733,7 @@ _PyIR_Rop_Stub_Binary_Float_NB_INPLACE_ADD(
     PyValue z;
     l = PyValue_Borrow(*home_x);
     r = PyValue_Borrow(*home_y);
-    if (!_PyRop_FloatOperands_Outlined(l, r)) {
+    if (!_PyRop_FloatOperands(l, r)) {
         JUMP_TO_PREDICTED(Binary_Generic);
     }
     a = PyValue_NumberAsDouble(l);
@@ -6742,7 +6742,7 @@ _PyIR_Rop_Stub_Binary_Float_NB_INPLACE_ADD(
     if (!_PyRop_FloatOpAdmits(ROP_NUMERIC_NB_INPLACE_ADD, a, b, v)) {
         JUMP_TO_PREDICTED(Binary_Generic);
     }
-    ret1 = PyValue_FromDouble_Outlined(v);
+    ret1 = PyValue_FromDouble(v);
     if (PyValue_IsNull(ret1)) {
         goto rop_Binary_Float_NB_INPLACE_ADD_Failed;
     }
@@ -6794,7 +6794,7 @@ _PyIR_Rop_Stub_Binary_Float_NB_SUBTRACT_TTT(
     assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) == (0));
     l = PyValue_Borrow(*home_x);
     r = PyValue_Borrow(*home_y);
-    if (!_PyRop_FloatOperands_Outlined(l, r)) {
+    if (!_PyRop_FloatOperands(l, r)) {
         JUMP_TO_PREDICTED(Binary_Generic);
     }
     a = PyValue_NumberAsDouble(l);
@@ -6803,7 +6803,7 @@ _PyIR_Rop_Stub_Binary_Float_NB_SUBTRACT_TTT(
     if (!_PyRop_FloatOpAdmits(ROP_NUMERIC_NB_SUBTRACT, a, b, v)) {
         JUMP_TO_PREDICTED(Binary_Generic);
     }
-    ret1 = PyValue_FromDouble_Outlined(v);
+    ret1 = PyValue_FromDouble(v);
     if (PyValue_IsNull(ret1)) {
         goto rop_Binary_Float_NB_SUBTRACT_TTT_Failed;
     }
@@ -6848,7 +6848,7 @@ _PyIR_Rop_Stub_Binary_Float_NB_SUBTRACT_LLL(
     assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) == (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C));
     l = PyValue_Borrow(*home_x);
     r = PyValue_Borrow(*home_y);
-    if (!_PyRop_FloatOperands_Outlined(l, r)) {
+    if (!_PyRop_FloatOperands(l, r)) {
         JUMP_TO_PREDICTED(Binary_Generic);
     }
     a = PyValue_NumberAsDouble(l);
@@ -6857,7 +6857,7 @@ _PyIR_Rop_Stub_Binary_Float_NB_SUBTRACT_LLL(
     if (!_PyRop_FloatOpAdmits(ROP_NUMERIC_NB_SUBTRACT, a, b, v)) {
         JUMP_TO_PREDICTED(Binary_Generic);
     }
-    ret1 = PyValue_FromDouble_Outlined(v);
+    ret1 = PyValue_FromDouble(v);
     if (PyValue_IsNull(ret1)) {
         goto rop_Binary_Float_NB_SUBTRACT_LLL_Failed;
     }
@@ -6903,7 +6903,7 @@ _PyIR_Rop_Stub_Binary_Float_NB_SUBTRACT(
     PyValue z;
     l = PyValue_Borrow(*home_x);
     r = PyValue_Borrow(*home_y);
-    if (!_PyRop_FloatOperands_Outlined(l, r)) {
+    if (!_PyRop_FloatOperands(l, r)) {
         JUMP_TO_PREDICTED(Binary_Generic);
     }
     a = PyValue_NumberAsDouble(l);
@@ -6912,7 +6912,7 @@ _PyIR_Rop_Stub_Binary_Float_NB_SUBTRACT(
     if (!_PyRop_FloatOpAdmits(ROP_NUMERIC_NB_SUBTRACT, a, b, v)) {
         JUMP_TO_PREDICTED(Binary_Generic);
     }
-    ret1 = PyValue_FromDouble_Outlined(v);
+    ret1 = PyValue_FromDouble(v);
     if (PyValue_IsNull(ret1)) {
         goto rop_Binary_Float_NB_SUBTRACT_Failed;
     }
@@ -6964,7 +6964,7 @@ _PyIR_Rop_Stub_Binary_Float_NB_INPLACE_SUBTRACT(
     PyValue z;
     l = PyValue_Borrow(*home_x);
     r = PyValue_Borrow(*home_y);
-    if (!_PyRop_FloatOperands_Outlined(l, r)) {
+    if (!_PyRop_FloatOperands(l, r)) {
         JUMP_TO_PREDICTED(Binary_Generic);
     }
     a = PyValue_NumberAsDouble(l);
@@ -6973,7 +6973,7 @@ _PyIR_Rop_Stub_Binary_Float_NB_INPLACE_SUBTRACT(
     if (!_PyRop_FloatOpAdmits(ROP_NUMERIC_NB_INPLACE_SUBTRACT, a, b, v)) {
         JUMP_TO_PREDICTED(Binary_Generic);
     }
-    ret1 = PyValue_FromDouble_Outlined(v);
+    ret1 = PyValue_FromDouble(v);
     if (PyValue_IsNull(ret1)) {
         goto rop_Binary_Float_NB_INPLACE_SUBTRACT_Failed;
     }
@@ -7025,7 +7025,7 @@ _PyIR_Rop_Stub_Binary_Float_NB_MULTIPLY_TLL(
     assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) == (IR_F_LOCAL_B | IR_F_LOCAL_C));
     l = PyValue_Borrow(*home_x);
     r = PyValue_Borrow(*home_y);
-    if (!_PyRop_FloatOperands_Outlined(l, r)) {
+    if (!_PyRop_FloatOperands(l, r)) {
         JUMP_TO_PREDICTED(Binary_Generic);
     }
     a = PyValue_NumberAsDouble(l);
@@ -7034,7 +7034,7 @@ _PyIR_Rop_Stub_Binary_Float_NB_MULTIPLY_TLL(
     if (!_PyRop_FloatOpAdmits(ROP_NUMERIC_NB_MULTIPLY, a, b, v)) {
         JUMP_TO_PREDICTED(Binary_Generic);
     }
-    ret1 = PyValue_FromDouble_Outlined(v);
+    ret1 = PyValue_FromDouble(v);
     if (PyValue_IsNull(ret1)) {
         goto rop_Binary_Float_NB_MULTIPLY_TLL_Failed;
     }
@@ -7076,7 +7076,7 @@ _PyIR_Rop_Stub_Binary_Float_NB_MULTIPLY_TTT(
     assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) == (0));
     l = PyValue_Borrow(*home_x);
     r = PyValue_Borrow(*home_y);
-    if (!_PyRop_FloatOperands_Outlined(l, r)) {
+    if (!_PyRop_FloatOperands(l, r)) {
         JUMP_TO_PREDICTED(Binary_Generic);
     }
     a = PyValue_NumberAsDouble(l);
@@ -7085,7 +7085,7 @@ _PyIR_Rop_Stub_Binary_Float_NB_MULTIPLY_TTT(
     if (!_PyRop_FloatOpAdmits(ROP_NUMERIC_NB_MULTIPLY, a, b, v)) {
         JUMP_TO_PREDICTED(Binary_Generic);
     }
-    ret1 = PyValue_FromDouble_Outlined(v);
+    ret1 = PyValue_FromDouble(v);
     if (PyValue_IsNull(ret1)) {
         goto rop_Binary_Float_NB_MULTIPLY_TTT_Failed;
     }
@@ -7129,7 +7129,7 @@ _PyIR_Rop_Stub_Binary_Float_NB_MULTIPLY_TTL(
     assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) == (IR_F_LOCAL_C));
     l = PyValue_Borrow(*home_x);
     r = PyValue_Borrow(*home_y);
-    if (!_PyRop_FloatOperands_Outlined(l, r)) {
+    if (!_PyRop_FloatOperands(l, r)) {
         JUMP_TO_PREDICTED(Binary_Generic);
     }
     a = PyValue_NumberAsDouble(l);
@@ -7138,7 +7138,7 @@ _PyIR_Rop_Stub_Binary_Float_NB_MULTIPLY_TTL(
     if (!_PyRop_FloatOpAdmits(ROP_NUMERIC_NB_MULTIPLY, a, b, v)) {
         JUMP_TO_PREDICTED(Binary_Generic);
     }
-    ret1 = PyValue_FromDouble_Outlined(v);
+    ret1 = PyValue_FromDouble(v);
     if (PyValue_IsNull(ret1)) {
         goto rop_Binary_Float_NB_MULTIPLY_TTL_Failed;
     }
@@ -7181,7 +7181,7 @@ _PyIR_Rop_Stub_Binary_Float_NB_MULTIPLY(
     PyValue z;
     l = PyValue_Borrow(*home_x);
     r = PyValue_Borrow(*home_y);
-    if (!_PyRop_FloatOperands_Outlined(l, r)) {
+    if (!_PyRop_FloatOperands(l, r)) {
         JUMP_TO_PREDICTED(Binary_Generic);
     }
     a = PyValue_NumberAsDouble(l);
@@ -7190,7 +7190,7 @@ _PyIR_Rop_Stub_Binary_Float_NB_MULTIPLY(
     if (!_PyRop_FloatOpAdmits(ROP_NUMERIC_NB_MULTIPLY, a, b, v)) {
         JUMP_TO_PREDICTED(Binary_Generic);
     }
-    ret1 = PyValue_FromDouble_Outlined(v);
+    ret1 = PyValue_FromDouble(v);
     if (PyValue_IsNull(ret1)) {
         goto rop_Binary_Float_NB_MULTIPLY_Failed;
     }
@@ -7242,7 +7242,7 @@ _PyIR_Rop_Stub_Binary_Float_NB_INPLACE_MULTIPLY(
     PyValue z;
     l = PyValue_Borrow(*home_x);
     r = PyValue_Borrow(*home_y);
-    if (!_PyRop_FloatOperands_Outlined(l, r)) {
+    if (!_PyRop_FloatOperands(l, r)) {
         JUMP_TO_PREDICTED(Binary_Generic);
     }
     a = PyValue_NumberAsDouble(l);
@@ -7251,7 +7251,7 @@ _PyIR_Rop_Stub_Binary_Float_NB_INPLACE_MULTIPLY(
     if (!_PyRop_FloatOpAdmits(ROP_NUMERIC_NB_INPLACE_MULTIPLY, a, b, v)) {
         JUMP_TO_PREDICTED(Binary_Generic);
     }
-    ret1 = PyValue_FromDouble_Outlined(v);
+    ret1 = PyValue_FromDouble(v);
     if (PyValue_IsNull(ret1)) {
         goto rop_Binary_Float_NB_INPLACE_MULTIPLY_Failed;
     }
@@ -7303,7 +7303,7 @@ _PyIR_Rop_Stub_Binary_Float_NB_TRUE_DIVIDE_TLT(
     assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) == (IR_F_LOCAL_B));
     l = PyValue_Borrow(*home_x);
     r = PyValue_Borrow(*home_y);
-    if (!_PyRop_FloatOperands_Outlined(l, r)) {
+    if (!_PyRop_FloatOperands(l, r)) {
         JUMP_TO_PREDICTED(Binary_Generic);
     }
     a = PyValue_NumberAsDouble(l);
@@ -7312,7 +7312,7 @@ _PyIR_Rop_Stub_Binary_Float_NB_TRUE_DIVIDE_TLT(
     if (!_PyRop_FloatOpAdmits(ROP_NUMERIC_NB_TRUE_DIVIDE, a, b, v)) {
         JUMP_TO_PREDICTED(Binary_Generic);
     }
-    ret1 = PyValue_FromDouble_Outlined(v);
+    ret1 = PyValue_FromDouble(v);
     if (PyValue_IsNull(ret1)) {
         goto rop_Binary_Float_NB_TRUE_DIVIDE_TLT_Failed;
     }
@@ -7355,7 +7355,7 @@ _PyIR_Rop_Stub_Binary_Float_NB_TRUE_DIVIDE(
     PyValue z;
     l = PyValue_Borrow(*home_x);
     r = PyValue_Borrow(*home_y);
-    if (!_PyRop_FloatOperands_Outlined(l, r)) {
+    if (!_PyRop_FloatOperands(l, r)) {
         JUMP_TO_PREDICTED(Binary_Generic);
     }
     a = PyValue_NumberAsDouble(l);
@@ -7364,7 +7364,7 @@ _PyIR_Rop_Stub_Binary_Float_NB_TRUE_DIVIDE(
     if (!_PyRop_FloatOpAdmits(ROP_NUMERIC_NB_TRUE_DIVIDE, a, b, v)) {
         JUMP_TO_PREDICTED(Binary_Generic);
     }
-    ret1 = PyValue_FromDouble_Outlined(v);
+    ret1 = PyValue_FromDouble(v);
     if (PyValue_IsNull(ret1)) {
         goto rop_Binary_Float_NB_TRUE_DIVIDE_Failed;
     }
@@ -7416,7 +7416,7 @@ _PyIR_Rop_Stub_Binary_Float_NB_INPLACE_TRUE_DIVIDE(
     PyValue z;
     l = PyValue_Borrow(*home_x);
     r = PyValue_Borrow(*home_y);
-    if (!_PyRop_FloatOperands_Outlined(l, r)) {
+    if (!_PyRop_FloatOperands(l, r)) {
         JUMP_TO_PREDICTED(Binary_Generic);
     }
     a = PyValue_NumberAsDouble(l);
@@ -7425,7 +7425,7 @@ _PyIR_Rop_Stub_Binary_Float_NB_INPLACE_TRUE_DIVIDE(
     if (!_PyRop_FloatOpAdmits(ROP_NUMERIC_NB_INPLACE_TRUE_DIVIDE, a, b, v)) {
         JUMP_TO_PREDICTED(Binary_Generic);
     }
-    ret1 = PyValue_FromDouble_Outlined(v);
+    ret1 = PyValue_FromDouble(v);
     if (PyValue_IsNull(ret1)) {
         goto rop_Binary_Float_NB_INPLACE_TRUE_DIVIDE_Failed;
     }
@@ -7477,7 +7477,7 @@ _PyIR_Rop_Stub_Binary_Float_NB_POWER(
     PyValue z;
     l = PyValue_Borrow(*home_x);
     r = PyValue_Borrow(*home_y);
-    if (!_PyRop_FloatOperands_Outlined(l, r)) {
+    if (!_PyRop_FloatOperands(l, r)) {
         JUMP_TO_PREDICTED(Binary_Generic);
     }
     a = PyValue_NumberAsDouble(l);
@@ -7486,7 +7486,7 @@ _PyIR_Rop_Stub_Binary_Float_NB_POWER(
     if (!_PyRop_FloatOpAdmits(ROP_NUMERIC_NB_POWER, a, b, v)) {
         JUMP_TO_PREDICTED(Binary_Generic);
     }
-    ret1 = PyValue_FromDouble_Outlined(v);
+    ret1 = PyValue_FromDouble(v);
     if (PyValue_IsNull(ret1)) {
         goto rop_Binary_Float_NB_POWER_Failed;
     }
@@ -7538,7 +7538,7 @@ _PyIR_Rop_Stub_Binary_Float_NB_INPLACE_POWER(
     PyValue z;
     l = PyValue_Borrow(*home_x);
     r = PyValue_Borrow(*home_y);
-    if (!_PyRop_FloatOperands_Outlined(l, r)) {
+    if (!_PyRop_FloatOperands(l, r)) {
         JUMP_TO_PREDICTED(Binary_Generic);
     }
     a = PyValue_NumberAsDouble(l);
@@ -7547,7 +7547,7 @@ _PyIR_Rop_Stub_Binary_Float_NB_INPLACE_POWER(
     if (!_PyRop_FloatOpAdmits(ROP_NUMERIC_NB_INPLACE_POWER, a, b, v)) {
         JUMP_TO_PREDICTED(Binary_Generic);
     }
-    ret1 = PyValue_FromDouble_Outlined(v);
+    ret1 = PyValue_FromDouble(v);
     if (PyValue_IsNull(ret1)) {
         goto rop_Binary_Float_NB_INPLACE_POWER_Failed;
     }

@@ -127,13 +127,13 @@ def lower_all(program: Program, numbers: Mapping[str, int]) -> Products:
     outlined: dict[str, Lowering] = {}
     if inline_rows(program):
         outlined = {name: lower_arm(program, program.arms[name], numbers, points,
-                                    generic, outline=True)
+                                    generic, outline=False)
                     for name in lowered}
     completions: dict[str, Lowering] = {}
     for arm in program.completions.values():
         try:
             completions[arm.name] = lower_arm(program, arm, numbers, points, generic,
-                                              outline=True)
+                                              outline=False)
         except Unsupported as e:
             pending = pending_blockers(program, arm)
             left_out[arm.name] = (f"pending: {', '.join(pending)}" if pending

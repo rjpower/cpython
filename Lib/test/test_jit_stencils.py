@@ -185,6 +185,10 @@ class TableTests(unittest.TestCase):
             "GetAttr_Generic": {"_PyEval_JitOut_Out_GetAttr_Generic_Framed"},
             "GetItem_Generic": {"_PyEval_JitOut_Out_GetItem_Generic_Framed"},
             "TestBranch_Generic": {"_PyEval_JitOut_Out_TestBranch_Generic_Run"},
+            "AttrWrite_Generic": {"_PyEval_JitOut_Out_AttrWrite_Generic_Store",
+                                  "_PyEval_JitOut_Out_AttrWrite_Generic_Delete"},
+            # The slots' call is a cold case's region (binary_inline_kind)
+            "Binary_Generic": {"_PyEval_JitOut_Cold_Binary_Generic_Slots"},
         }
         for name, shared in cases.items():
             with self.subTest(arm=name):

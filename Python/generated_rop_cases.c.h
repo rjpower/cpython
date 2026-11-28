@@ -442,6 +442,22 @@ IR_OUTLINED_JIT_ENTRY(Cold_Add_Generic_binary_at_origin1_Moved)
         }
 
 typedef struct __attribute__((__may_alias__)) {
+    PyValue own_obj;
+} rop_in_Out_AttrWrite_Generic_Store;
+static_assert(sizeof(rop_in_Out_AttrWrite_Generic_Store) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
+#ifndef IR_JIT_STENCILS
+IR_OUTLINED_FN(Out_AttrWrite_Generic_Store);
+#endif
+
+typedef struct __attribute__((__may_alias__)) {
+    PyValue own_obj;
+} rop_in_Out_AttrWrite_Generic_Delete;
+static_assert(sizeof(rop_in_Out_AttrWrite_Generic_Delete) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
+#ifndef IR_JIT_STENCILS
+IR_OUTLINED_FN(Out_AttrWrite_Generic_Delete);
+#endif
+
+typedef struct __attribute__((__may_alias__)) {
     PyValueBorrow d_view0;
     PyValue d_owned0;
 } rop_in_Cold_AttrWrite_Generic_delattr_at_origin1_Failed;
@@ -487,6 +503,217 @@ typedef struct __attribute__((__may_alias__)) {
 static_assert(sizeof(rop_in_Cold_AttrWrite_Generic_setattr_at_origin2_Moved) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 #ifndef IR_JIT_STENCILS
 IR_OUTLINED_FN(Cold_AttrWrite_Generic_setattr_at_origin2_Moved);
+#endif
+
+#ifndef IR_JIT_STENCILS
+#undef IR_SHARED_REGION
+#define IR_SHARED_REGION 1
+IR_OUTLINED_FN(Out_AttrWrite_Generic_Store) {
+    // AttrWrite.Generic: the region from rop_AttrWrite_Generic_Store
+    int opcode = ROP_HANDLER_AttrWrite_Generic;
+    (void)opcode;
+    _PyIRWord *const this_instr = next_instr;
+    (void)this_instr;
+    next_instr += 1;
+    PyValue *const home_value = &IR_SLOT(IR_C(ir_word));
+    PyValueBorrow a_view0;
+    PyValue a_owned0;
+    PyValue *const home_obj = &IR_SLOT(IR_A(ir_word));
+    PyValueBorrow a_view1;
+    PyValue a_owned1;
+    int ret1;
+    PyValue own_obj = PyValue_NULL;
+    PyValue own_value = PyValue_NULL;
+    PyValueBorrow d_view0;
+    PyValue d_owned0;
+    int ret2;
+    _PyRopAnchors d_all3;
+    _PyRopSrcs srcs4;
+    _PyRopAnchors d_all5;
+    _PyAttrRecipe out6;
+    int ret7;
+    int adapt_before_use_setattr3_cInstance;
+    int ret8;
+    int adapt_before_use_setattr3_cSlot;
+    int ret9;
+    int adapt_before_use_setattr3_cHint;
+    int ret10;
+    int adapt_before_use_setattr3_cShapeAdd;
+    int ret11;
+    int adapt_before_use_setattr3_cShape;
+    int ret12;
+    _PyRopAnchors a_all13;
+    _PyRopSrcs srcs14;
+    _PyRopAnchors a_all15;
+    _PyAttrRecipe adapt_before_use_setattr3_rInstance;
+    _PyAttrRecipe adapt_before_use_setattr3_rShape;
+    _PyAttrRecipe adapt_before_use_setattr3_rShapeAdd;
+    _PyAttrRecipe adapt_before_use_setattr3_rHint;
+    _PyAttrRecipe adapt_before_use_setattr3_rSlot;
+    { const rop_in_Out_AttrWrite_Generic_Store *ir_in = IR_OUTLINE_IN(rop_in_Out_AttrWrite_Generic_Store);
+      own_obj = ir_in->own_obj;
+    }
+    goto rop_AttrWrite_Generic_Store;
+    rop_AttrWrite_Generic_Store:
+    a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_obj, A, 0));
+    a_owned0 = (ir_word & IR_F_LOCAL_A) ? PyValue_DUP(a_view0) : PyValue_NULL;
+    a_view1 = PyValue_Borrow(IR_HOME_LOAD(home_value, C, 0));
+    a_owned1 = (ir_word & IR_F_LOCAL_C) ? PyValue_DUP(a_view1) : PyValue_NULL;
+    IR_PUBLISH_IP();
+    IR_STUB_ESCAPE();
+    ret1 = _PyRop_SetAttr(a_view0, _PyRop_NameAt(frame, IR_B(ir_word)), a_view1);
+    if (ret1 < 0) {
+        goto rop_AttrWrite_Generic_setattr_at_origin2_Failed;
+    }
+    if (_PyRop_RedirectPending(frame)) {
+        goto rop_AttrWrite_Generic_setattr_at_origin2_Moved;
+    }
+    if (!(ir_word & IR_F_LOCAL_A)) {
+        own_obj = IR_HOME_TAKE(home_obj, A, 0);
+    }
+    if (!(ir_word & IR_F_LOCAL_C)) {
+        own_value = IR_HOME_TAKE(home_value, C, 0);
+    }
+    ROP_TAIL_CLOSE(a_owned0, rop_AttrWrite_Generic_Tail0_0);
+    ROP_TAIL_CLOSE(a_owned1, rop_AttrWrite_Generic_Tail0_1);
+    ROP_TAIL_CLOSE(own_obj, rop_AttrWrite_Generic_Tail0_2);
+    ROP_TAIL_CLOSE(own_value, rop_AttrWrite_Generic_Tail0_3);
+    IR_OUTLINE_DISPATCH();
+    rop_AttrWrite_Generic_Tail0_0:
+    ROP_TAIL_PARK_FIRST(a_owned0);
+    goto rop_AttrWrite_Generic_Tail0_Rest1;
+    rop_AttrWrite_Generic_Tail0_1:
+    ROP_TAIL_PARK_FIRST(a_owned1);
+    goto rop_AttrWrite_Generic_Tail0_Rest2;
+    rop_AttrWrite_Generic_Tail0_2:
+    ROP_TAIL_PARK_FIRST(own_obj);
+    goto rop_AttrWrite_Generic_Tail0_Rest3;
+    rop_AttrWrite_Generic_Tail0_3:
+    ROP_TAIL_PARK_FIRST(own_value);
+    goto rop_AttrWrite_Generic_Tail0_Rest4;
+    rop_AttrWrite_Generic_Tail0_Rest1:
+    ROP_TAIL_PARK(a_owned1);
+    rop_AttrWrite_Generic_Tail0_Rest2:
+    ROP_TAIL_PARK(own_obj);
+    rop_AttrWrite_Generic_Tail0_Rest3:
+    ROP_TAIL_PARK(own_value);
+    rop_AttrWrite_Generic_Tail0_Rest4:
+    ROP_TAIL_DISPATCH();
+    rop_AttrWrite_Generic_setattr_at_origin2_Failed:
+    { rop_in_Cold_AttrWrite_Generic_setattr_at_origin2_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_AttrWrite_Generic_setattr_at_origin2_Failed);
+      ir_in->a_view0 = a_view0;
+      ir_in->a_owned0 = a_owned0;
+      ir_in->a_view1 = a_view1;
+      ir_in->a_owned1 = a_owned1;
+    }
+    IR_OUTLINE_GOTO(Cold_AttrWrite_Generic_setattr_at_origin2_Failed);
+    rop_AttrWrite_Generic_setattr_at_origin2_Moved:
+    { rop_in_Cold_AttrWrite_Generic_setattr_at_origin2_Moved *ir_in = IR_OUTLINE_IN(rop_in_Cold_AttrWrite_Generic_setattr_at_origin2_Moved);
+      ir_in->a_view0 = a_view0;
+      ir_in->a_owned0 = a_owned0;
+      ir_in->a_view1 = a_view1;
+      ir_in->a_owned1 = a_owned1;
+    }
+    IR_OUTLINE_GOTO(Cold_AttrWrite_Generic_setattr_at_origin2_Moved);
+}
+#undef IR_SHARED_REGION
+#define IR_SHARED_REGION 0
+IR_OUTLINED_HOT_JIT_ENTRY(Out_AttrWrite_Generic_Store)
+#endif
+
+#ifndef IR_JIT_STENCILS
+#undef IR_SHARED_REGION
+#define IR_SHARED_REGION 1
+IR_OUTLINED_FN(Out_AttrWrite_Generic_Delete) {
+    // AttrWrite.Generic: the region from rop_AttrWrite_Generic_Delete
+    int opcode = ROP_HANDLER_AttrWrite_Generic;
+    (void)opcode;
+    _PyIRWord *const this_instr = next_instr;
+    (void)this_instr;
+    next_instr += 1;
+    PyValue *const home_value = &IR_SLOT(IR_C(ir_word));
+    PyValueBorrow a_view0;
+    PyValue a_owned0;
+    PyValue *const home_obj = &IR_SLOT(IR_A(ir_word));
+    PyValueBorrow a_view1;
+    PyValue a_owned1;
+    int ret1;
+    PyValue own_obj = PyValue_NULL;
+    PyValue own_value = PyValue_NULL;
+    PyValueBorrow d_view0;
+    PyValue d_owned0;
+    int ret2;
+    _PyRopAnchors d_all3;
+    _PyRopSrcs srcs4;
+    _PyRopAnchors d_all5;
+    _PyAttrRecipe out6;
+    int ret7;
+    int adapt_before_use_setattr3_cInstance;
+    int ret8;
+    int adapt_before_use_setattr3_cSlot;
+    int ret9;
+    int adapt_before_use_setattr3_cHint;
+    int ret10;
+    int adapt_before_use_setattr3_cShapeAdd;
+    int ret11;
+    int adapt_before_use_setattr3_cShape;
+    int ret12;
+    _PyRopAnchors a_all13;
+    _PyRopSrcs srcs14;
+    _PyRopAnchors a_all15;
+    _PyAttrRecipe adapt_before_use_setattr3_rInstance;
+    _PyAttrRecipe adapt_before_use_setattr3_rShape;
+    _PyAttrRecipe adapt_before_use_setattr3_rShapeAdd;
+    _PyAttrRecipe adapt_before_use_setattr3_rHint;
+    _PyAttrRecipe adapt_before_use_setattr3_rSlot;
+    { const rop_in_Out_AttrWrite_Generic_Delete *ir_in = IR_OUTLINE_IN(rop_in_Out_AttrWrite_Generic_Delete);
+      own_obj = ir_in->own_obj;
+    }
+    goto rop_AttrWrite_Generic_Delete;
+    rop_AttrWrite_Generic_Delete:
+    d_view0 = PyValue_Borrow(IR_HOME_LOAD(home_obj, A, 0));
+    d_owned0 = (ir_word & IR_F_LOCAL_A) ? PyValue_DUP(d_view0) : PyValue_NULL;
+    IR_PUBLISH_IP();
+    IR_STUB_ESCAPE();
+    ret2 = _PyRop_DelAttr(d_view0, _PyRop_NameAt(frame, IR_B(ir_word)));
+    if (ret2 < 0) {
+        goto rop_AttrWrite_Generic_delattr_at_origin1_Failed;
+    }
+    if (_PyRop_RedirectPending(frame)) {
+        goto rop_AttrWrite_Generic_delattr_at_origin1_Moved;
+    }
+    if (!(ir_word & IR_F_LOCAL_A)) {
+        own_obj = IR_HOME_TAKE(home_obj, A, 0);
+    }
+    ROP_TAIL_CLOSE(d_owned0, rop_AttrWrite_Generic_Tail1_0);
+    ROP_TAIL_CLOSE(own_obj, rop_AttrWrite_Generic_Tail1_1);
+    IR_OUTLINE_DISPATCH();
+    rop_AttrWrite_Generic_Tail1_0:
+    ROP_TAIL_PARK_FIRST(d_owned0);
+    goto rop_AttrWrite_Generic_Tail1_Rest1;
+    rop_AttrWrite_Generic_Tail1_1:
+    ROP_TAIL_PARK_FIRST(own_obj);
+    goto rop_AttrWrite_Generic_Tail1_Rest2;
+    rop_AttrWrite_Generic_Tail1_Rest1:
+    ROP_TAIL_PARK(own_obj);
+    rop_AttrWrite_Generic_Tail1_Rest2:
+    ROP_TAIL_DISPATCH();
+    rop_AttrWrite_Generic_delattr_at_origin1_Failed:
+    { rop_in_Cold_AttrWrite_Generic_delattr_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_AttrWrite_Generic_delattr_at_origin1_Failed);
+      ir_in->d_view0 = d_view0;
+      ir_in->d_owned0 = d_owned0;
+    }
+    IR_OUTLINE_GOTO(Cold_AttrWrite_Generic_delattr_at_origin1_Failed);
+    rop_AttrWrite_Generic_delattr_at_origin1_Moved:
+    { rop_in_Cold_AttrWrite_Generic_delattr_at_origin1_Moved *ir_in = IR_OUTLINE_IN(rop_in_Cold_AttrWrite_Generic_delattr_at_origin1_Moved);
+      ir_in->d_view0 = d_view0;
+      ir_in->d_owned0 = d_owned0;
+    }
+    IR_OUTLINE_GOTO(Cold_AttrWrite_Generic_delattr_at_origin1_Moved);
+}
+#undef IR_SHARED_REGION
+#define IR_SHARED_REGION 0
+IR_OUTLINED_HOT_JIT_ENTRY(Out_AttrWrite_Generic_Delete)
 #endif
 
 #ifndef IR_JIT_STENCILS
@@ -653,50 +880,10 @@ IR_OUTLINED_FN(Cold_AttrWrite_Generic_adapt_before_use_setattr3_Sample) {
     goto rop_AttrWrite_Generic_adapt_before_use_setattr3_Sample;
     rop_AttrWrite_Generic_adapt_before_use_setattr3_Run:
     rop_AttrWrite_Generic_Store:
-    a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_obj, A, 0));
-    a_owned0 = (ir_word & IR_F_LOCAL_A) ? PyValue_DUP(a_view0) : PyValue_NULL;
-    a_view1 = PyValue_Borrow(IR_HOME_LOAD(home_value, C, 0));
-    a_owned1 = (ir_word & IR_F_LOCAL_C) ? PyValue_DUP(a_view1) : PyValue_NULL;
-    IR_PUBLISH_IP();
-    IR_STUB_ESCAPE();
-    ret1 = _PyRop_SetAttr(a_view0, _PyRop_NameAt(frame, IR_B(ir_word)), a_view1);
-    if (ret1 < 0) {
-        goto rop_AttrWrite_Generic_setattr_at_origin2_Failed;
+    { rop_in_Out_AttrWrite_Generic_Store *ir_in = IR_OUTLINE_IN(rop_in_Out_AttrWrite_Generic_Store);
+      ir_in->own_obj = own_obj;
     }
-    if (_PyRop_RedirectPending(frame)) {
-        goto rop_AttrWrite_Generic_setattr_at_origin2_Moved;
-    }
-    if (!(ir_word & IR_F_LOCAL_A)) {
-        own_obj = IR_HOME_TAKE(home_obj, A, 0);
-    }
-    if (!(ir_word & IR_F_LOCAL_C)) {
-        own_value = IR_HOME_TAKE(home_value, C, 0);
-    }
-    ROP_TAIL_CLOSE(a_owned0, rop_AttrWrite_Generic_Tail0_0);
-    ROP_TAIL_CLOSE(a_owned1, rop_AttrWrite_Generic_Tail0_1);
-    ROP_TAIL_CLOSE(own_obj, rop_AttrWrite_Generic_Tail0_2);
-    ROP_TAIL_CLOSE(own_value, rop_AttrWrite_Generic_Tail0_3);
-    IR_OUTLINE_DISPATCH();
-    rop_AttrWrite_Generic_Tail0_0:
-    ROP_TAIL_PARK_FIRST(a_owned0);
-    goto rop_AttrWrite_Generic_Tail0_Rest1;
-    rop_AttrWrite_Generic_Tail0_1:
-    ROP_TAIL_PARK_FIRST(a_owned1);
-    goto rop_AttrWrite_Generic_Tail0_Rest2;
-    rop_AttrWrite_Generic_Tail0_2:
-    ROP_TAIL_PARK_FIRST(own_obj);
-    goto rop_AttrWrite_Generic_Tail0_Rest3;
-    rop_AttrWrite_Generic_Tail0_3:
-    ROP_TAIL_PARK_FIRST(own_value);
-    goto rop_AttrWrite_Generic_Tail0_Rest4;
-    rop_AttrWrite_Generic_Tail0_Rest1:
-    ROP_TAIL_PARK(a_owned1);
-    rop_AttrWrite_Generic_Tail0_Rest2:
-    ROP_TAIL_PARK(own_obj);
-    rop_AttrWrite_Generic_Tail0_Rest3:
-    ROP_TAIL_PARK(own_value);
-    rop_AttrWrite_Generic_Tail0_Rest4:
-    ROP_TAIL_DISPATCH();
+    IR_OUTLINE_HOT_GOTO(Out_AttrWrite_Generic_Store);
     rop_AttrWrite_Generic_adapt_before_use_setattr3_Sample:
     IR_PUBLISH_IP();
     ret7 = _PyAttr_ClassifySetAttr(PyValue_Borrow(IR_HOME_LOAD(home_obj, A, 0)), this_instr, ((_PyFbAttr *)IR_FB(IR_D(ir_word))), _PyRop_NameAt(frame, IR_B(ir_word)), &out6);
@@ -774,22 +961,6 @@ IR_OUTLINED_FN(Cold_AttrWrite_Generic_adapt_before_use_setattr3_Sample) {
         goto rop_AttrWrite_Generic_adapt_before_use_setattr3_Run;
     }
     goto rop_AttrWrite_Generic_adapt_before_use_setattr3_Run;
-    rop_AttrWrite_Generic_setattr_at_origin2_Failed:
-    { rop_in_Cold_AttrWrite_Generic_setattr_at_origin2_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_AttrWrite_Generic_setattr_at_origin2_Failed);
-      ir_in->a_view0 = a_view0;
-      ir_in->a_owned0 = a_owned0;
-      ir_in->a_view1 = a_view1;
-      ir_in->a_owned1 = a_owned1;
-    }
-    IR_OUTLINE_GOTO(Cold_AttrWrite_Generic_setattr_at_origin2_Failed);
-    rop_AttrWrite_Generic_setattr_at_origin2_Moved:
-    { rop_in_Cold_AttrWrite_Generic_setattr_at_origin2_Moved *ir_in = IR_OUTLINE_IN(rop_in_Cold_AttrWrite_Generic_setattr_at_origin2_Moved);
-      ir_in->a_view0 = a_view0;
-      ir_in->a_owned0 = a_owned0;
-      ir_in->a_view1 = a_view1;
-      ir_in->a_owned1 = a_owned1;
-    }
-    IR_OUTLINE_GOTO(Cold_AttrWrite_Generic_setattr_at_origin2_Moved);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Generic_adapt_before_use_setattr3_Sample)
 #endif
@@ -965,111 +1136,20 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Generic_setattr_at_origin2_Moved)
             if (!_PyFb_TickQuiet(&((_PyFbAttr *)IR_FB(IR_D(ir_word)))->h)) {
                 goto rop_AttrWrite_Generic_adapt_before_use_setattr3_Sample;
             }
-            a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_obj, A, 0));
-            a_owned0 = (ir_word & IR_F_LOCAL_A) ? PyValue_DUP(a_view0) : PyValue_NULL;
-            a_view1 = PyValue_Borrow(IR_HOME_LOAD(home_value, C, 0));
-            a_owned1 = (ir_word & IR_F_LOCAL_C) ? PyValue_DUP(a_view1) : PyValue_NULL;
-            IR_PUBLISH_IP();
-            IR_STUB_ESCAPE();
-            ret1 = _PyRop_SetAttr(a_view0, _PyRop_NameAt(frame, IR_B(ir_word)), a_view1);
-            if (ret1 < 0) {
-                goto rop_AttrWrite_Generic_setattr_at_origin2_Failed;
+            { rop_in_Out_AttrWrite_Generic_Store *ir_in = IR_OUTLINE_IN(rop_in_Out_AttrWrite_Generic_Store);
+              ir_in->own_obj = own_obj;
             }
-            if (_PyRop_RedirectPending(frame)) {
-                goto rop_AttrWrite_Generic_setattr_at_origin2_Moved;
-            }
-            if (!(ir_word & IR_F_LOCAL_A)) {
-                own_obj = IR_HOME_TAKE(home_obj, A, 0);
-            }
-            if (!(ir_word & IR_F_LOCAL_C)) {
-                own_value = IR_HOME_TAKE(home_value, C, 0);
-            }
-            ROP_TAIL_CLOSE(a_owned0, rop_AttrWrite_Generic_Tail0_0);
-            ROP_TAIL_CLOSE(a_owned1, rop_AttrWrite_Generic_Tail0_1);
-            ROP_TAIL_CLOSE(own_obj, rop_AttrWrite_Generic_Tail0_2);
-            ROP_TAIL_CLOSE(own_value, rop_AttrWrite_Generic_Tail0_3);
-            DISPATCH();
-            rop_AttrWrite_Generic_Tail0_0:
-            ROP_TAIL_PARK_FIRST(a_owned0);
-            goto rop_AttrWrite_Generic_Tail0_Rest1;
-            rop_AttrWrite_Generic_Tail0_1:
-            ROP_TAIL_PARK_FIRST(a_owned1);
-            goto rop_AttrWrite_Generic_Tail0_Rest2;
-            rop_AttrWrite_Generic_Tail0_2:
-            ROP_TAIL_PARK_FIRST(own_obj);
-            goto rop_AttrWrite_Generic_Tail0_Rest3;
-            rop_AttrWrite_Generic_Tail0_3:
-            ROP_TAIL_PARK_FIRST(own_value);
-            goto rop_AttrWrite_Generic_Tail0_Rest4;
-            rop_AttrWrite_Generic_Tail0_Rest1:
-            ROP_TAIL_PARK(a_owned1);
-            rop_AttrWrite_Generic_Tail0_Rest2:
-            ROP_TAIL_PARK(own_obj);
-            rop_AttrWrite_Generic_Tail0_Rest3:
-            ROP_TAIL_PARK(own_value);
-            rop_AttrWrite_Generic_Tail0_Rest4:
-            ROP_TAIL_DISPATCH();
+            IR_OUTLINE_HOT_GOTO(Out_AttrWrite_Generic_Store);
             rop_AttrWrite_Generic_Delete:
-            d_view0 = PyValue_Borrow(IR_HOME_LOAD(home_obj, A, 0));
-            d_owned0 = (ir_word & IR_F_LOCAL_A) ? PyValue_DUP(d_view0) : PyValue_NULL;
-            IR_PUBLISH_IP();
-            IR_STUB_ESCAPE();
-            ret2 = _PyRop_DelAttr(d_view0, _PyRop_NameAt(frame, IR_B(ir_word)));
-            if (ret2 < 0) {
-                goto rop_AttrWrite_Generic_delattr_at_origin1_Failed;
+            { rop_in_Out_AttrWrite_Generic_Delete *ir_in = IR_OUTLINE_IN(rop_in_Out_AttrWrite_Generic_Delete);
+              ir_in->own_obj = own_obj;
             }
-            if (_PyRop_RedirectPending(frame)) {
-                goto rop_AttrWrite_Generic_delattr_at_origin1_Moved;
-            }
-            if (!(ir_word & IR_F_LOCAL_A)) {
-                own_obj = IR_HOME_TAKE(home_obj, A, 0);
-            }
-            ROP_TAIL_CLOSE(d_owned0, rop_AttrWrite_Generic_Tail1_0);
-            ROP_TAIL_CLOSE(own_obj, rop_AttrWrite_Generic_Tail1_1);
-            DISPATCH();
-            rop_AttrWrite_Generic_Tail1_0:
-            ROP_TAIL_PARK_FIRST(d_owned0);
-            goto rop_AttrWrite_Generic_Tail1_Rest1;
-            rop_AttrWrite_Generic_Tail1_1:
-            ROP_TAIL_PARK_FIRST(own_obj);
-            goto rop_AttrWrite_Generic_Tail1_Rest2;
-            rop_AttrWrite_Generic_Tail1_Rest1:
-            ROP_TAIL_PARK(own_obj);
-            rop_AttrWrite_Generic_Tail1_Rest2:
-            ROP_TAIL_DISPATCH();
-            rop_AttrWrite_Generic_delattr_at_origin1_Failed:
-            { rop_in_Cold_AttrWrite_Generic_delattr_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_AttrWrite_Generic_delattr_at_origin1_Failed);
-              ir_in->d_view0 = d_view0;
-              ir_in->d_owned0 = d_owned0;
-            }
-            IR_OUTLINE_GOTO(Cold_AttrWrite_Generic_delattr_at_origin1_Failed);
-            rop_AttrWrite_Generic_delattr_at_origin1_Moved:
-            { rop_in_Cold_AttrWrite_Generic_delattr_at_origin1_Moved *ir_in = IR_OUTLINE_IN(rop_in_Cold_AttrWrite_Generic_delattr_at_origin1_Moved);
-              ir_in->d_view0 = d_view0;
-              ir_in->d_owned0 = d_owned0;
-            }
-            IR_OUTLINE_GOTO(Cold_AttrWrite_Generic_delattr_at_origin1_Moved);
+            IR_OUTLINE_HOT_GOTO(Out_AttrWrite_Generic_Delete);
             rop_AttrWrite_Generic_adapt_before_use_setattr3_Sample:
             { rop_in_Cold_AttrWrite_Generic_adapt_before_use_setattr3_Sample *ir_in = IR_OUTLINE_IN(rop_in_Cold_AttrWrite_Generic_adapt_before_use_setattr3_Sample);
               ir_in->own_obj = own_obj;
             }
             IR_OUTLINE_GOTO(Cold_AttrWrite_Generic_adapt_before_use_setattr3_Sample);
-            rop_AttrWrite_Generic_setattr_at_origin2_Failed:
-            { rop_in_Cold_AttrWrite_Generic_setattr_at_origin2_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_AttrWrite_Generic_setattr_at_origin2_Failed);
-              ir_in->a_view0 = a_view0;
-              ir_in->a_owned0 = a_owned0;
-              ir_in->a_view1 = a_view1;
-              ir_in->a_owned1 = a_owned1;
-            }
-            IR_OUTLINE_GOTO(Cold_AttrWrite_Generic_setattr_at_origin2_Failed);
-            rop_AttrWrite_Generic_setattr_at_origin2_Moved:
-            { rop_in_Cold_AttrWrite_Generic_setattr_at_origin2_Moved *ir_in = IR_OUTLINE_IN(rop_in_Cold_AttrWrite_Generic_setattr_at_origin2_Moved);
-              ir_in->a_view0 = a_view0;
-              ir_in->a_owned0 = a_owned0;
-              ir_in->a_view1 = a_view1;
-              ir_in->a_owned1 = a_owned1;
-            }
-            IR_OUTLINE_GOTO(Cold_AttrWrite_Generic_setattr_at_origin2_Moved);
         }
 
 #ifndef IR_JIT_STENCILS

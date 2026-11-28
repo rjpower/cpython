@@ -1249,6 +1249,8 @@ static_assert(IR_TARGETS_COUNT == IR_HANDLER_MASK + 1,
     X(LocalWrite_Restore) \
     X(Add_Generic) \
     X(AttrWrite_Generic) \
+    X(Out_AttrWrite_Generic_Store) \
+    X(Out_AttrWrite_Generic_Delete) \
     X(SuperAttr_Generic) \
     X(SuperAttrExplicit_Generic) \
     X(SuperMethod_Generic) \

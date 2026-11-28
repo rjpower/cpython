@@ -686,6 +686,36 @@ class TestHandOff(JitTestCase):
             print("jit:True,True", rejoins >= 48, handoffs < 60)
         """)
 
+    def test_generic_store_rejoins_the_unit(self):
+        # AttrWrite.Generic's store and deletion are outlined regions that
+        # end in the word's next word: both rejoin the frame's unit.  A
+        # class's own __setattr__ and __delattr__ keep the words generic;
+        # the hand-offs are the entries into them, two per iteration.
+        self.check_hand_off("""
+            class S:
+                def __setattr__(self, name, value):
+                    object.__setattr__(self, name, value)
+                def __delattr__(self, name):
+                    object.__delattr__(self, name)
+            def f(objs):
+                for i, o in enumerate(objs):
+                    o.x = i
+                    del o.x
+                return len(objs)
+            # The globals that the measurement writes exist before f
+            # compiles, so that its global reads do not miss
+            s0 = s1 = rejoins = handoffs = None
+            for i in range(3):
+                f([S() for _ in range(12)])
+            settle()
+            s0 = t.jit_stats()
+            print(f([S() for _ in range(48)]))
+            s1 = t.jit_stats()
+            rejoins = s1["exits"]["rejoin"] - s0["exits"]["rejoin"]
+            handoffs = s1["handoffs"] - s0["handoffs"]
+            print("jit:True,True", rejoins >= 96, handoffs < 110)
+        """)
+
     def test_backward_jump_of_a_one_off_call(self):
         # A one-off call warms up in its own loop and goes on compiled from
         # a backward jump

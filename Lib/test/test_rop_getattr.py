@@ -101,9 +101,9 @@ class GeneratedCTests(unittest.TestCase):
     def test_method_takes_the_receiver_after_its_guards(self):
         body = arm_text(self.text, "GetMethod.MethodValues")
         self.assertLess(body.index("_PyAttr_ValidInlineValues"),
-                        body.index("_PyFrame_TakeHome"))
+                        body.index("IR_HOME_TAKE("))
         # The callable and the receiver are two owners and two homes
-        self.assertEqual(body.count("_PyFrame_WriteHome"), 2)
+        self.assertEqual(body.count("IR_HOME_WRITE("), 2)
 
     def test_feedback_sits_in_an_operand_word_of_getmethod(self):
         body = arm_text(self.text, "GetMethod.MethodValues")

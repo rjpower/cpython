@@ -1636,7 +1636,9 @@ class TestCompilePolicy(JitTestCase):
 
     def test_a_loop_over_the_l1i_is_declined(self):
         # A loop whose compiled body would not fit the L1i is declined at
-        # warm-up: the code keeps no unit.  A small one compiles.
+        # warm-up: the code keeps no unit.  A small one compiles.  The big
+        # body is well over _PyJIT_MAX_LOOP_BYTES with any toolchain's
+        # Unpack.Tuple.
         out = run("""
             import _testinternalcapi as t
             t.set_jit_warmup(4)
@@ -1645,7 +1647,7 @@ class TestCompilePolicy(JitTestCase):
                 ns = {}
                 exec(f"def f(seq):\\n    for x in seq:\\n{body}    return a0", ns)
                 return ns["f"]
-            big, small = make(400), make(4)
+            big, small = make(800), make(4)
             before = t.jit_stats()["declined"]
             for i in range(10):
                 print(big([(1, 2)] * 10), small([(1, 2)] * 10))
@@ -1664,7 +1666,7 @@ class TestCompilePolicy(JitTestCase):
         out = run("""
             import _testinternalcapi as t
             t.set_jit_warmup(4)
-            body = "".join(f"            a{k}, b{k} = x\\n" for k in range(400))
+            body = "".join(f"            a{k}, b{k} = x\\n" for k in range(800))
             ns = {}
             exec("def f(seq, run):\\n    s = 0\\n    for x in seq:\\n"
                  f"        if run:\\n{body}            s += a0\\n    return s", ns)
@@ -1672,7 +1674,7 @@ class TestCompilePolicy(JitTestCase):
             for i in range(10):
                 print(f([(1, 2)] * 10, False))
             u = t.jit_unit(f.__code__)
-            print(u["invalid"], u["stubs"] >= 400)
+            print(u["invalid"], u["stubs"] >= 800)
             before = t.jit_stats()["declined"]
             for i in range(10):
                 print(f([(1, 2)] * 10, True))

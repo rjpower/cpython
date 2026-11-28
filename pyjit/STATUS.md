@@ -842,7 +842,43 @@ first pass that overlapped the suites is kept and not used):
   Python does not end the trace;
 - a direct x86-64 emitter.
 
-v0 is units U1-U6.  It is waiting for the user's direction.
+The user reviewed rev 2 and asked for a reflection on the DSL and IR before
+building tracing on them.
+
+**DR, the DSL and IR an advanced JIT needs, design done 2026-11-28**
+([design](design/proposals/dsl-ir.md); loom artifact `dsl-ir-design`).
+Tracing's workarounds came from three facts:
+- a release could run Python;
+- a callee could rewrite a running frame's locals;
+- the DSL could not name a field load.
+
+The design fixes each at the source:
+- parked `f_locals` writes, so the call anchors go (up to 1.8% of
+  instructions);
+- a finalizer queue, so Python never runs inside a release;
+- declared layouts, with fields as alias classes;
+- a one-level field IR;
+- one speculation construct;
+- visible helpers (141 of 300);
+- call targets in the feedback of generic sites.
+
+The parsed `.rop` language stays, extended, with a Python reference
+evaluator.  Migration is units M1-M11.
+
+**Tracing v0 rev 3** ([design](design/proposals/tracing-v0.md)) builds on
+DR:
+- recording is a path log written by the observing evaluator, as
+  upstream's gh-139109 does;
+- traces are compiled afterwards from the IR words, templates, feedback
+  and the log;
+- the release epoch is gone;
+- every frame-entering call site inlines by one rule, and residual calls
+  are in v0.
+
+Its units T1-T8 are ordered on DR's migration.  T1-T4 can start now.
+Both designs wait for the user's decisions: `f_locals` option P or R,
+refusing debugger jumps of waiting callers, the finalizer queue, and the
+start of M1-M11 and T1-T4.
 
 **Closed: regions89, 2026-11-24**
 ([record](issues/register-semantics59/regions89.md)): declared operation

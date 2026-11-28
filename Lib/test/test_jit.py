@@ -2542,12 +2542,15 @@ class TestUnwind(unittest.TestCase):
             # Until specialisation settles, a frame may go on in the
             # evaluator
             for i in range(3):
-                build(3, False)
-            build(3, True)
+                build(2, False)
+            build(2, True)
         """, "jit=always")
         lines = out.splitlines()
+        # The dump holds 32 frames (Python/traceback.c, BACKTRACE_SIZE):
+        # three levels leave room for a compiler that inlines less (clang
+        # with assertions takes six frames a level)
         units = [i for i, line in enumerate(lines) if "'<unknown>'" in line]
-        self.assertGreaterEqual(len(units), 4, out)  # build(3) to build(0)
+        self.assertGreaterEqual(len(units), 3, out)  # build(2) to build(0)
         self.assertTrue(any("Py_BytesMain" in line
                             for line in lines[units[-1] + 1:]), out)
 

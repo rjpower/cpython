@@ -597,6 +597,20 @@ def cold_case_heads(program: Program, blocks, skip: set[str]) -> set[str]:
     return heads
 
 
+REJOIN_DISPATCH = re.compile(r"(?<![A-Za-z0-9_])(DISPATCH\(\);|IR_BRANCH\()")
+
+
+def rejoin(line: str) -> str:
+    """An outlined region that goes on at the word's next word
+    or its target goes on in the frame's unit when its code has one
+    (IR_OUTLINE_DISPATCH, Python/ceval_macros.h): one copy of the region
+    serves the evaluator's arm and every compiled copy, and a frame that a
+    compiled copy sent here goes back to compiled code at once."""
+    return REJOIN_DISPATCH.sub(
+        lambda m: "IR_OUTLINE_DISPATCH();" if m.group(1) == "DISPATCH();"
+        else "IR_OUTLINE_BRANCH(", line)
+
+
 def is_transfer(program: Program, callee: str) -> bool:
     x = program.externs.get(callee)
     return (x is not None and x.c is not None
@@ -1353,7 +1367,7 @@ class ArmLowerer:
                            hot=label in self.outline_heads)
             functions[label] = c
             body = ([] if label == "entry" else [f"goto {self.label(label)};"]) + emit(label)
-            c.body = self.drop_unused_labels(body)
+            c.body = [rejoin(line) for line in self.drop_unused_labels(body)]
 
         arm_lines = prelude + emit(None)
         self.cold = [functions[label] for label in order if label in functions]

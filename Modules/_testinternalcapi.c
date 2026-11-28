@@ -5706,6 +5706,7 @@ jit_stats(PyObject *self, PyObject *Py_UNUSED(args))
         [_PyJIT_EXIT_GEN_RETURN] = "gen_return",
         [_PyJIT_EXIT_ERROR] = "error",
         [_PyJIT_EXIT_INTERPRET] = "interpret",
+        [_PyJIT_EXIT_REJOIN] = "rejoin",
     };
     exits = PyDict_New();
     for (int k = 0; exits != NULL && k < _PyJIT_EXIT_KINDS; k++) {

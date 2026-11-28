@@ -1085,6 +1085,37 @@ _PyRop_StartSkips(PyThreadState *tstate, _PyInterpreterFrame *frame,
 #define IR_JIT_SWITCH() ((void)0)
 #endif
 
+/* The end of an outlined region (Tools/cases_generator/rop_cgen.py,
+ * rejoin()) that goes on at the word's next word or its target: in the
+ * frame's unit if its code has one, otherwise in this evaluator.  A
+ * compiled copy that went to the region for a rare case so goes back to
+ * compiled code at once.  It counts as a rejoin (interp->ceval.jit_exits),
+ * not as a hand-off. */
+#if defined(_PY_JIT_SUPPORTED) && !IR_OBSERVING
+#define IR_JIT_REJOIN() \
+    do { \
+        const void *const *ir_entries = _PyFrame_JitEntries(frame); \
+        if (ir_entries != NULL && next_instr != &_PyEval_SwitchWord && \
+            !IR_JIT_TRACED()) { \
+            tstate->interp->ceval.jit_exits[_PyJIT_EXIT_REJOIN]++; \
+            Py_MUSTTAIL return ((_PyIRTailFn)ir_entries[next_instr - frame->ir_words])( \
+                tstate, frame, next_instr, ir_word); \
+        } \
+    } while (0)
+#else
+#define IR_JIT_REJOIN() ((void)0)
+#endif
+#define IR_OUTLINE_DISPATCH() \
+    do { \
+        IR_JIT_REJOIN(); \
+        DISPATCH(); \
+    } while (0)
+#define IR_OUTLINE_BRANCH(TARGET) \
+    do { \
+        next_instr = (TARGET); \
+        IR_OUTLINE_DISPATCH(); \
+    } while (0)
+
 /* A backward jump's warm-up event (Jump.Warm): go on at TARGET in the
  * code's unit if it has one, otherwise in the evaluator.  The forms and
  * stubs do nothing for the event. */

@@ -632,6 +632,32 @@ class TestHandOff(JitTestCase):
             print("jit:True,True,True,True,True,False", *[a for _, a in items], active)
         """)
 
+    def test_rare_case_rejoins_the_unit(self):
+        # Binary.Generic's slots case is an outlined region; at its end the
+        # frame goes back to its unit at the next word (a rejoin), so the
+        # loop's backward jump hands nothing off.  The hand-offs left are
+        # the entries into __mul__, one per iteration.
+        self.check_hand_off("""
+            class V:
+                def __mul__(self, k):
+                    return k
+            kinds = [type(f"V{i}", (V,), {}) for i in range(12)]
+            def f(vs):
+                s = 0
+                for v in vs:
+                    s += v * 2
+                return s
+            for i in range(3):
+                f([k() for k in kinds])
+            settle()
+            s0 = t.jit_stats()
+            print(f([k() for k in kinds] * 4))
+            s1 = t.jit_stats()
+            rejoins = s1["exits"]["rejoin"] - s0["exits"]["rejoin"]
+            handoffs = s1["handoffs"] - s0["handoffs"]
+            print("jit:True,True", rejoins >= 48, handoffs < 60)
+        """)
+
     def test_backward_jump_of_a_one_off_call(self):
         # A one-off call warms up in its own loop and goes on compiled from
         # a backward jump

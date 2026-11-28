@@ -117,6 +117,9 @@ enum {
     _PyJIT_EXIT_GEN_RETURN, // a generator's return
     _PyJIT_EXIT_ERROR,      // an error: process_error
     _PyJIT_EXIT_INTERPRET,  // a redirect, or a word again under a new arm
+    /* Not an exit: an outlined region that a word's copy or its arm ran went
+     * back to the frame's unit at its next word (IR_JIT_REJOIN()) */
+    _PyJIT_EXIT_REJOIN,
     _PyJIT_EXIT_KINDS
 };
 

@@ -146,7 +146,7 @@ struct _ceval_state {
     /* Exits from compiled code into the evaluator, by kind
        (_PyJIT_EXIT_MISS ..., pycore_jit.h), counted on the exit paths
        only (Python/ceval_evaluator.h); and codes declined at warm-up */
-    uint64_t jit_exits[8];
+    uint64_t jit_exits[16];
     uint64_t jit_declined;
     /* The most recompiles of one code object that changed words ask for:
        _PyJIT_MAX_DEOPTS_ON under on, _PyJIT_MAX_COMPILES under always

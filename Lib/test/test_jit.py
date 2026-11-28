@@ -658,6 +658,31 @@ class TestHandOff(JitTestCase):
             print("jit:True,True", rejoins >= 48, handoffs < 60)
         """)
 
+    def test_generic_test_rejoins_the_unit(self):
+        # TestBranch.Generic's test is an outlined region that ends in the
+        # word's next word or its target: both rejoin the frame's unit
+        self.check_hand_off("""
+            class K:
+                def __eq__(self, other):
+                    return other % 2 == 0
+            kinds = [type(f"K{i}", (K,), {}) for i in range(12)]
+            def f(ks):
+                hits = 0
+                for i, k in enumerate(ks):
+                    if k == i:
+                        hits += 1
+                return hits
+            for i in range(3):
+                f([k() for k in kinds])
+            settle()
+            s0 = t.jit_stats()
+            print(f([k() for k in kinds] * 4))
+            s1 = t.jit_stats()
+            rejoins = s1["exits"]["rejoin"] - s0["exits"]["rejoin"]
+            handoffs = s1["handoffs"] - s0["handoffs"]
+            print("jit:True,True", rejoins >= 48, handoffs < 60)
+        """)
+
     def test_backward_jump_of_a_one_off_call(self):
         # A one-off call warms up in its own loop and goes on compiled from
         # a backward jump

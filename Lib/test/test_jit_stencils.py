@@ -165,9 +165,9 @@ class TableTests(unittest.TestCase):
                           if h.kind is Kind.EXTERN})
 
     def test_generic_slow_paths_are_shared(self):
-        # A generic arm's frame push (an outlined region) and its native
-        # call (a function row) are one body in libpython that every copy
-        # calls: the copies keep the guards and the publication only
+        # A generic arm's frame push or test (an outlined region) and its
+        # native call (a function row) are one body in libpython that every
+        # copy calls: the copies keep the guards and the publication only
         cases = {
             "Call_Generic": {"_PyEval_JitOut_Out_Call_Generic_Python",
                              "_PyRop_CallNative"},
@@ -175,6 +175,7 @@ class TableTests(unittest.TestCase):
                                "_PyRop_CallNative"},
             "GetAttr_Generic": {"_PyEval_JitOut_Out_GetAttr_Generic_Framed"},
             "GetItem_Generic": {"_PyEval_JitOut_Out_GetItem_Generic_Framed"},
+            "TestBranch_Generic": {"_PyEval_JitOut_Out_TestBranch_Generic_Run"},
         }
         for name, shared in cases.items():
             with self.subTest(arm=name):

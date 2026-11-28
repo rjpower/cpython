@@ -1274,6 +1274,7 @@ static_assert(IR_TARGETS_COUNT == IR_HANDLER_MASK + 1,
     X(Compare_Generic) \
     X(Contains_Generic) \
     X(TestBranch_Generic) \
+    X(Out_TestBranch_Generic_Run) \
     X(Truth_Generic) \
     X(BranchTruth_Generic) \
     X(SuperAttr_Builtin) \

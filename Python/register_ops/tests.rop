@@ -1013,7 +1013,9 @@ arm TestBranch.Generic shared
     }
   Retry(tk:Ticket<Compare>):
     exit again(tk);
-  Run():
+  // The test, its releases and both exits: one function, which every
+  // compiled copy tail-calls and which rejoins the frame's unit
+  Run() outline:
     let a:Anchors = anchor_for_call([x, y]);
     branch test_is_contains(test) -> RunContains(), RunCompare();
   RunCompare():

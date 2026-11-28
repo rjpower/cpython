@@ -49,10 +49,19 @@ extern "C" {
    last reference, and the copy runs on until it leaves the unit: the
    thread is in a departure window.  The word opens it by setting the
    thread's jit_departing flag (IR_MARK_DEPARTURE() in the stencils); every
-   exit into the evaluator closes it.  A dead code's units wait on the
+   exit into the evaluator closes it.  A dead code's unit waits on the
    interpreter's dead list (_PyJit_FreeUnits()), which is freed once no
    thread is in a window (_PyJit_Reclaim()): at a compile, when a thread
-   leaves its outermost activation, and at finalization.  A thread that
+   leaves its outermost activation, and at finalization.
+
+   A code has one unit.  A unit that a recompile supersedes is freed once
+   no thread can run it: no thread is in a departure window, and no
+   activation's running frame (the frame that runs a copy while the copy
+   calls C) is a frame of the code, other than the frame whose warm-up
+   event recompiles, which runs in the evaluator.  A frame elsewhere on a
+   frame chain re-enters compiled code only through the published entries.
+   Until then the unit waits on the dead list with every copy diverted
+   (_PyJit_MarkWordChanged() no longer reaches it).  A thread that
    releases the GIL is quiescent for this purpose only once it has left the
    unit's code, which its cleared flag records.  On a free-threaded build
    the list would be a QSBR deferral (Python/qsbr.c) whose detaches and
@@ -135,7 +144,10 @@ typedef struct _PyJitUnit {
     /* An address per word, in the code block: a head word's copy, an
      * operand word's trap */
     const void *const *entries;
-    struct _PyJitUnit *older;       // the unit this one replaced, or NULL
+    /* A recompile replaced it: it waits on the dead list until no frame
+     * of its code runs (Python/jit.c, may_run()) */
+    uint8_t superseded;
+    struct _PyJitUnit *older;       // the next unit on the dead list
 } _PyJitUnit;
 
 /* Read -X jit and PYTHON_JIT into interp->ceval.jit.  An unknown value is
@@ -166,7 +178,7 @@ PyAPI_FUNC(void) _PyJit_Retire(_PyCodeExec *exec);
 /* exec is being freed: its units go to the interpreter's dead list. */
 extern void _PyJit_FreeUnits(_PyCodeExec *exec);
 
-/* Free the dead list unless a thread of interp is in a departure window. */
+/* Free the units of the dead list that no thread of interp can run. */
 extern void _PyJit_Reclaim(PyInterpreterState *interp);
 
 /* Free the dead list: interp is being cleared and runs no code. */

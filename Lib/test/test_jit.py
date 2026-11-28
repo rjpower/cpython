@@ -438,7 +438,8 @@ class TestCompiled(JitTestCase):
         self.assertGreater(last, 1)
         self.assertLessEqual(last, 8)
         self.assertEqual(invalid, 0)
-        self.assertEqual(units, last)
+        # Each recompile frees the unit that it supersedes
+        self.assertEqual(units, 1)
 
     @unittest.skipIf(_testinternalcapi is None, "needs _testinternalcapi")
     def test_specialize_deopt_respecialize_terminates(self):
@@ -781,10 +782,12 @@ class TestEntries(JitTestCase):
     def test_a_frame_in_a_stale_copy_leaves_at_the_changed_word(self):
         # The outer frame's loop runs o.x's copy for A.  Its inner call
         # runs the same word on B's until it specialises for B: the copy
-        # that the outer frame goes on in now reads feedback that A's arm
-        # did not write, so it goes to the evaluator at the word
-        # (Python/jit.c, divert_copy()), and the outer loop's results stay
-        # the interpreter's
+        # that the outer frame would go on in now reads feedback that A's
+        # arm did not write, so it goes to the evaluator at the word
+        # (Python/jit.c, divert_copy()).  The inner frame recompiles f and
+        # frees that unit; the outer frame, suspended at a Python call,
+        # returns through the new unit's entries, and the outer loop's
+        # results stay the interpreter's
         out = self.check_same("""
             import sys, _testinternalcapi as t
             class A:
@@ -805,7 +808,7 @@ class TestEntries(JitTestCase):
             inner = [B(i) for i in range(1000)]
             print(f(outer, inner))
             u = t.jit_unit(f.__code__)
-            print(sys._jit.is_active() == (u is not None and u["diverted"] > 0))
+            print(sys._jit.is_active() == (u is not None and u["units"] == 1))
         """, modes=("always",))
         self.assertEqual(out.split(), [str(sum(range(20)) + sum(range(1000))),
                                        "True"])
@@ -1055,6 +1058,65 @@ class TestReclamation(unittest.TestCase):
             print(t.jit_stats()["dead"])
         """, "jit=on")
         self.assertEqual(out.split(), ["True", "True", "0"])
+
+    @unittest.skipUnless(AVAILABLE, "the JIT is not available")
+    def test_a_recompile_frees_the_unit_it_supersedes(self):
+        # The recompile runs at f's own warm-up event, in the evaluator, and
+        # no other frame of f runs: the old unit is freed at once
+        out = run("""
+            import _testinternalcapi as t
+            class A:
+                x = 1
+            class B:
+                x = 2
+            def f(a, n):
+                s = 0
+                for i in range(n):
+                    s += a.x
+                return s
+            in_use = []
+            for k in range(12):
+                assert f(A() if k % 2 else B(), 10) == (10 if k % 2 else 20)
+                in_use.append(t.jit_stats()["memory_in_use"])
+            u = t.jit_unit(f.__code__)
+            print(u["compiles"] > 2, u["units"], t.jit_stats()["dead"],
+                  in_use[-1] <= in_use[1])
+        """, "jit=always")
+        self.assertEqual(out.split(), ["True", "1", "0", "True"])
+
+    @unittest.skipUnless(AVAILABLE, "the JIT is not available")
+    def test_a_frame_in_a_superseded_unit_keeps_it(self):
+        # The outer frame of f runs its unit's copy of a call into C
+        # (operator.call), under which an inner frame of f changes a word
+        # and recompiles f.  The superseded unit waits on the dead list,
+        # with its copies diverted; the outer frame comes back into it, goes
+        # on in the evaluator at its next word, and the next compile frees
+        # the unit.
+        src = """
+            import operator, _testinternalcapi as t
+            seen = []
+            def f(a, depth, n=3):
+                s = a
+                for i in range(n):
+                    s = s + a
+                if depth:
+                    s = s + operator.call(f, 1.5, depth - 1, 200)
+                    s = s + a
+                elif t.jit_unit(f.__code__) is not None:
+                    seen.append(t.jit_stats()["dead"])
+                return s
+            for k in range(5):
+                f(1, 0)
+            print(f(1, 1))
+            if seen:
+                t.jit_compile((lambda: None).__code__)
+                print(seen[-1], t.jit_stats()["dead"],
+                      t.jit_unit(f.__code__)["units"])
+        """
+        expected = run(src, "jit=off")
+        self.assertEqual(expected.split(), ["306.5"])
+        out = run(src, "jit=always")
+        self.assertEqual(out.split(), ["306.5", "1", "0", "1"])
 
     def test_codes_come_and_go(self):
         self.check_modes("""

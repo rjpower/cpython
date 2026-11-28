@@ -692,10 +692,11 @@ _PyJit_StubReached(PyThreadState *tstate, _PyInterpreterFrame *frame,
 }
 
 /* Word instr of exec's code changed its arm (set_opcode() in
- * Python/specialize.c).  Every unit of the code compiled the old arm, whose
- * copy reads the feedback as the old arm left it: the copy goes to the
- * evaluator from now on, in the units that frames may still be running too.
- * The newest unit is stale and the next warm-up event recompiles the code.
+ * Python/specialize.c).  The code's unit compiled the old arm, whose copy
+ * reads the feedback as the old arm left it: the copy goes to the evaluator
+ * from now on (a unit that a recompile superseded has every copy diverted
+ * already, supersede()).  The unit is stale and the next warm-up event
+ * recompiles the code.
  * The recompile waits until the code earns another warm-up, so that a code
  * whose words are still settling compiles once they have (V8 backs off
  * reoptimisation the same way).  A code that has used its compiles, or a
@@ -712,13 +713,11 @@ _PyJit_MarkWordChanged(_PyCodeExec *exec, const _PyInstr *instr, int forward)
 {
     assert(instr >= exec->words && instr < exec->words + exec->nwords);
     uint32_t i = (uint32_t)(instr - exec->words);
-    for (_PyJitUnit *u = exec->jit_unit; u != NULL; u = u->older) {
-        /* No arm is 0: a word without a copy (a gap) has nothing to divert */
-        if (u->arms[i] != 0 && u->arms[i] != IR_HANDLER(*instr)) {
-            divert_copy(u, i);
-        }
-    }
     _PyJitUnit *unit = exec->jit_unit;
+    /* No arm is 0: a word without a copy (a gap) has nothing to divert */
+    if (unit != NULL && unit->arms[i] != 0 && unit->arms[i] != IR_HANDLER(*instr)) {
+        divert_copy(unit, i);
+    }
     if (unit == NULL || (unit->invalid & _PyJIT_STALE) ||
         exec->jit_compiles >= _PyJIT_MAX_COMPILES) {
         return;
@@ -888,7 +887,11 @@ free_unit(_PyJitUnit *unit)
     PyMem_RawFree(unit);
 }
 
-static _PyJitUnit *compile(PyCodeObject *code, _PyCodeExec *exec);
+static _PyJitUnit *compile(PyCodeObject *code, _PyCodeExec *exec,
+                           _PyInterpreterFrame *evaluating);
+static void reclaim(PyInterpreterState *interp, _PyInterpreterFrame *evaluating);
+static void supersede(PyInterpreterState *interp, _PyJitUnit *unit,
+                      _PyInterpreterFrame *evaluating);
 
 /* The __init__ shim (_Py_InitCleanup, _PyIR_InitCleanupExec), which every
  * object built by Call.Init returns through, is compiled once per process
@@ -908,16 +911,18 @@ shim_init(void)
     PyMutex_Lock(&shim.lock);
     if (shim.state == 0) {
         shim.state = compile((PyCodeObject *)&_Py_InitCleanup,
-                             &_PyIR_InitCleanupExec) != NULL ? 1 : -1;
+                             &_PyIR_InitCleanupExec, NULL) != NULL ? 1 : -1;
     }
     PyMutex_Unlock(&shim.lock);
 }
 
 /* Compile the words of exec, the executing copy of code, into a new unit
- * and make it the exec's.  Returns NULL if the code is observed, which runs
- * in the observing evaluator, or cannot be placed. */
+ * and make it the exec's; the unit it replaces is superseded.  evaluating
+ * is the frame whose warm-up event compiles, which runs in the evaluator,
+ * or NULL.  Returns NULL if the code is observed, which runs in the
+ * observing evaluator, or cannot be placed. */
 static _PyJitUnit *
-compile(PyCodeObject *code, _PyCodeExec *exec)
+compile(PyCodeObject *code, _PyCodeExec *exec, _PyInterpreterFrame *evaluating)
 {
     if (_PyCode_IsObserved(code)) {
         return NULL;
@@ -926,7 +931,7 @@ compile(PyCodeObject *code, _PyCodeExec *exec)
      * the compile rate */
     PyInterpreterState *interp = _PyInterpreterState_GET();
     if (interp->ceval.jit_dead != NULL) {
-        _PyJit_Reclaim(interp);
+        reclaim(interp, evaluating);
     }
     if (support_init() < 0) {
         /* No code memory, or the support image does not reach: no unit
@@ -986,7 +991,7 @@ compile(PyCodeObject *code, _PyCodeExec *exec)
     interp->ceval.jit_hot_bytes += unit->hot_bytes;
     interp->ceval.jit_cold_bytes += unit->cold_bytes;
     interp->ceval.jit_plt_holes += c.via_plt;
-    unit->older = exec->jit_unit;
+    _PyJitUnit *old = exec->jit_unit;
     exec->jit_unit = unit;
     publish(exec, unit);
     /* The unit's name for gdb and for the perf map */
@@ -1003,6 +1008,9 @@ compile(PyCodeObject *code, _PyCodeExec *exec)
     if (interp->config.perf_profiling == 1) {
         PyUnstable_WritePerfMapEntry(unit->code.start,
                                      (unsigned int)frame_offset, name);
+    }
+    if (old != NULL) {
+        supersede(interp, old, evaluating);
     }
     return unit;
 }
@@ -1093,7 +1101,7 @@ _PyJit_Event(PyThreadState *tstate, _PyInterpreterFrame *frame)
         tstate->interp->ceval.jit_declined++;
         return NULL;
     }
-    return compile(code, exec);
+    return compile(code, exec, frame);
 }
 
 _PyJitUnit *
@@ -1103,7 +1111,7 @@ _PyJit_Compile(PyCodeObject *code)
     if (exec == NULL || exec == &_PyIR_InitCleanupExec) {
         return NULL;
     }
-    return compile(code, exec);
+    return compile(code, exec, NULL);
 }
 
 void
@@ -1151,15 +1159,102 @@ in_departure_window(PyInterpreterState *interp)
     return found;
 }
 
+/* Whether a thread of interp runs a frame of the code whose words are
+ * words as an activation's running frame, other than evaluating: the
+ * newest activation's is the thread's current frame, and each older one's
+ * is the frame that the next newer one started from.  A frame elsewhere on
+ * a frame chain runs no copy: it goes on through the published entries
+ * when control returns to it. */
+static bool
+frame_running(PyInterpreterState *interp, const _PyIRWord *words,
+              const _PyInterpreterFrame *evaluating)
+{
+    bool found = false;
+    HEAD_LOCK(interp->runtime);
+    _Py_FOR_EACH_TSTATE_UNLOCKED(interp, ts) {
+        _PyThreadStateImpl *impl = (_PyThreadStateImpl *)ts;
+        const _PyInterpreterFrame *f = ts->current_frame;
+        found = f != NULL && f != evaluating && f->ir_words == words;
+        for (_PyEvalActivation *a = impl->eval_activation;
+             a != NULL && !found; a = a->previous)
+        {
+            f = a->entry.frame.previous;
+            found = f != NULL && f != evaluating && f->ir_words == words;
+        }
+        if (found) {
+            break;
+        }
+    }
+    HEAD_UNLOCK(interp->runtime);
+    return found;
+}
+
+/* Whether a thread of interp may still run unit, which is on the dead list
+ * or superseded */
+static bool
+may_run(PyInterpreterState *interp, const _PyJitUnit *unit,
+        const _PyInterpreterFrame *evaluating)
+{
+    return in_departure_window(interp) ||
+           (unit->superseded && frame_running(interp, unit->words, evaluating));
+}
+
+/* Send every copy of unit to the evaluator at its start, as divert_copy()
+ * does, in one write of the block */
+static void
+divert_all(_PyJitUnit *unit)
+{
+    if (_PyJitMemory_Unseal(&unit->code) < 0) {
+        Py_FatalError("baseline JIT: a superseded unit cannot be diverted");
+    }
+    for (uint32_t i = 0; i < unit->nwords; i++) {
+        if (unit->arms[i] == 0) {
+            continue;
+        }
+        uint8_t *at = (uint8_t *)unit->entries[i] + sizeof(ENDBR64);
+        jmp_to(at, at, (const void *)_PyEval_JitDiverted);
+    }
+    if (_PyJitMemory_Seal(&unit->code) < 0) {
+        Py_FatalError("baseline JIT: a superseded unit cannot be sealed");
+    }
+}
+
+/* A recompile replaced unit (pycore_jit.h): free it now if no thread can
+ * run it, otherwise divert its copies and leave it on the dead list */
+static void
+supersede(PyInterpreterState *interp, _PyJitUnit *unit,
+          _PyInterpreterFrame *evaluating)
+{
+    assert(unit->older == NULL);
+    unit->superseded = 1;
+    if (!may_run(interp, unit, evaluating)) {
+        free_unit(unit);
+        return;
+    }
+    divert_all(unit);
+    unit->older = interp->ceval.jit_dead;
+    interp->ceval.jit_dead = unit;
+}
+
+static void
+reclaim(PyInterpreterState *interp, _PyInterpreterFrame *evaluating)
+{
+    _PyJitUnit **link = &interp->ceval.jit_dead;
+    while (*link != NULL) {
+        _PyJitUnit *unit = *link;
+        if (may_run(interp, unit, evaluating)) {
+            link = &unit->older;
+            continue;
+        }
+        *link = unit->older;
+        free_unit(unit);
+    }
+}
+
 void
 _PyJit_Reclaim(PyInterpreterState *interp)
 {
-    _PyJitUnit *dead = interp->ceval.jit_dead;
-    if (dead == NULL || in_departure_window(interp)) {
-        return;
-    }
-    interp->ceval.jit_dead = NULL;
-    free_chain(dead);
+    reclaim(interp, NULL);
 }
 
 void
@@ -1178,14 +1273,11 @@ _PyJit_FreeUnits(_PyCodeExec *exec)
         free_chain(unit);
         return;
     }
-    /* A thread in a departure window may still run one of them: the
-     * whole chain waits on the dead list (_PyJit_Reclaim()) */
-    _PyJitUnit *last = unit;
-    while (last->older != NULL) {
-        last = last->older;
-    }
+    /* A thread in a departure window may still run it: it waits on the
+     * dead list (_PyJit_Reclaim()) */
+    assert(unit->older == NULL);
     PyInterpreterState *interp = tstate->interp;
-    last->older = interp->ceval.jit_dead;
+    unit->older = interp->ceval.jit_dead;
     interp->ceval.jit_dead = unit;
 }
 

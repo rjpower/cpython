@@ -155,9 +155,9 @@ struct _ceval_state {
 #ifdef Py_STATS
     uint64_t jit_switches;
 #endif
-    /* Units of dead codes, chained by older, that a thread in a departure
-       window may still run; freed once no thread is in one
-       (Python/jit.c, _PyJit_Reclaim()) */
+    /* Units of dead codes, and units that a recompile superseded, chained
+       by older, that a thread may still run; each is freed once no thread
+       can (Python/jit.c, _PyJit_Reclaim()) */
     struct _PyJitUnit *jit_dead;
 };
 

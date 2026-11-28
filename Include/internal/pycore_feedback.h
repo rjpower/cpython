@@ -87,7 +87,10 @@ typedef struct {
     uint16_t prior;
     /* 1 once a JIT stub of the word was reached: the word has run, even if
      * its generic arm did not move the counter (Python/jit.c) */
-    uint16_t jit_reached;
+    uint8_t jit_reached;
+    /* 1 once a compiled copy of the word missed to the evaluator: the next
+     * compile gives the word a generic copy (Python/jit.c) */
+    uint8_t jit_missed;
     uint32_t arg;                   // the oparg, for IR formats that keep it here
     uint32_t poly;                  // 0, or the byte offset of the site's poly table plus
                                     // sizeof(_PyFbPoly): see _PyFb_PolyOf()

@@ -1501,6 +1501,40 @@ class TestCompilePolicy(JitTestCase):
     that has not run compiles as a stub, a site that flips back goes
     generic, and recompiles back off."""
 
+    def test_a_word_that_missed_misses_to_a_generic_copy(self):
+        # The float at the end misses both int arms.  A compile after that
+        # gives each word a copy of its family's generic arm, which the
+        # word's miss goes to: the frame stays in compiled code, and no
+        # miss leaves for the evaluator.
+        src = """
+            import sys, _testinternalcapi as t
+            def f(xs):
+                s = 0
+                for x in xs:
+                    s += x * 3
+                return s
+            ints = list(range(50))
+            for _ in range(10):
+                f(ints)
+            if sys._jit.is_enabled():
+                t.jit_compile(f.__code__)
+                before = t.jit_unit(f.__code__)["miss_copies"]
+            print(f(ints + [1.5]))
+            if sys._jit.is_enabled():
+                t.jit_compile(f.__code__)
+                after = t.jit_unit(f.__code__)["miss_copies"]
+                misses = t.jit_stats()["exits"]["miss"]
+            print([f(ints + [1.5]) for _ in range(5)])
+            if sys._jit.is_enabled():
+                print(before, after, t.jit_stats()["exits"]["miss"] - misses)
+        """
+        expected = run(src, "jit=off")
+        for mode in ("on", "always"):
+            with self.subTest(mode=mode):
+                out = run(src, f"jit={mode}").splitlines()
+                self.assertEqual(out[:2], expected.splitlines())
+                self.assertEqual(out[2], "0 2 0")
+
     def test_a_word_that_has_not_run_is_a_stub(self):
         # The branch's words had not run when f compiled: they are stubs,
         # which run the word in the evaluator.  Reaching them earns a

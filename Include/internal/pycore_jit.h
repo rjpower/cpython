@@ -34,8 +34,10 @@ extern "C" {
    Jump.Warm: IR_JIT_EVENT()), and enters the unit by a tail call of the
    word's entry.  The switch word has no entry and stays with the evaluator.
 
-   A guard miss runs the family's generic arm in the evaluator at the word,
-   and an error the evaluator's process_error; the frame then goes on in the
+   A guard miss of a word that had missed when its unit compiled runs the
+   unit's copy of its family's generic arm, and the frame stays compiled.
+   Any other miss runs the generic arm in the evaluator at the word, and an
+   error the evaluator's process_error; the frame then goes on in the
    evaluator until a warm-up event or a switch enters the unit again.  A
    word whose arm specialisation rewrites marks the unit stale, and its copy
    in each of the code's units now leaves for the evaluator at its start
@@ -132,6 +134,8 @@ typedef struct _PyJitUnit {
      * tables */
     uint32_t hot_bytes;
     uint32_t cold_bytes;
+    /* The generic copies that misses go to, in the cold bytes */
+    uint32_t miss_copies;
     /* The arm that each head word's copy is a copy of, by word index */
     uint16_t *arms;
 #ifdef _PY_JIT_SUPPORTED
@@ -198,6 +202,11 @@ extern void _PyJit_MarkWordChanged(_PyCodeExec *exec, const _PyInstr *instr,
  * recompiles it with the word's copy. */
 extern void _PyJit_StubReached(PyThreadState *tstate,
                                struct _PyInterpreterFrame *frame,
+                               const _PyInstr *instr);
+
+/* A compiled copy of word instr of frame's code missed to the evaluator
+ * (_PyEval_JitMiss()): its next compile gives it a generic copy. */
+extern void _PyJit_MissReached(struct _PyInterpreterFrame *frame,
                                const _PyInstr *instr);
 
 /* Whether word i's copy in unit is a stub (a word that had not run) */

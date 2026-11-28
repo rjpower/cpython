@@ -265,13 +265,16 @@ _PyEval_JitStub(Py_IR_TAIL_PARAMS)
     DISPATCH();
 }
 
-/* A guard of the word's arm failed with the word untouched: its family's
- * generic arm runs the word in this evaluator, with ir_word the word */
+/* A guard of the word's arm failed with the word untouched, and the word
+ * has no generic copy in its unit: its family's generic arm runs the word in
+ * this evaluator, with ir_word the word, and the word's next compile gives
+ * it a generic copy (_PyJit_MissReached()) */
 Py_IR_TAIL_CC PyValue
 _PyEval_JitMiss(Py_IR_TAIL_PARAMS)
 {
     IR_JIT_LEAVE();
     IR_JIT_EXIT_COUNT(_PyJIT_EXIT_MISS);
+    _PyJit_MissReached(frame, next_instr);
     int generic = _PyJit_GenericOf(IR_HANDLER(ir_word));
     Py_MUSTTAIL return ir_tail_table[generic](tstate, frame, next_instr, ir_word);
 }

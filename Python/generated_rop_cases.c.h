@@ -24733,6 +24733,45 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Indexed_Failed)
             ROP_TAIL_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
         }
 
+#ifndef IR_JIT_STENCILS
+IR_OUTLINED_FN(Out_ForIter_Gen_entry);
+#endif
+
+#ifndef IR_JIT_STENCILS
+#undef IR_SHARED_REGION
+#define IR_SHARED_REGION 1
+IR_OUTLINED_FN(Out_ForIter_Gen_entry) {
+    // ForIter.Gen: the region from rop_ForIter_Gen_entry
+    int opcode = ROP_HANDLER_ForIter_Gen;
+    (void)opcode;
+    _PyIRWord *const this_instr = next_instr;
+    (void)this_instr;
+    next_instr += 1;
+    PyValue *const home_pair_cursor = &IR_SLOT((IR_B(ir_word) + 1));
+    PyValue *const home_pair_receiver = &IR_SLOT(IR_B(ir_word));
+    void * ret1;
+    _PyInterpreterFrame * c;
+    if (!_PyRop_CursorIsVacant(PyValue_Borrow(IR_HOME_LOAD(home_pair_cursor, B, 1)))) {
+        JUMP_TO_PREDICTED(ForIter_Generic);
+    }
+    if (!_PyRop_ClaimableForGenerator(tstate, PyValue_Borrow(IR_HOME_LOAD(home_pair_receiver, B, 0)))) {
+        JUMP_TO_PREDICTED(ForIter_Generic);
+    }
+    IR_PUBLISH_IP();
+    ret1 = _PyRop_EnterForGenerator(tstate, frame, PyValue_Borrow(IR_HOME_LOAD(home_pair_receiver, B, 0)));
+    if (ret1 == NULL) {
+        goto rop_ForIter_Gen_Failed;
+    }
+    c = ret1;
+    ROP_ENTER(c, IR_A(ir_word));
+    rop_ForIter_Gen_Failed:
+    PROCESS_ERROR_AT(RAISE, 85, this_instr);
+}
+#undef IR_SHARED_REGION
+#define IR_SHARED_REGION 0
+IR_OUTLINED_HOT_JIT_ENTRY(Out_ForIter_Gen_entry)
+#endif
+
         TARGET(ForIter_Gen) {
             // ForIter.Gen (split)
             int opcode = ROP_HANDLER_ForIter_Gen;
@@ -24746,21 +24785,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Indexed_Failed)
             PyValue *const home_pair_receiver = &IR_SLOT(IR_B(ir_word));
             void * ret1;
             _PyInterpreterFrame * c;
-            if (!_PyRop_CursorIsVacant(PyValue_Borrow(IR_HOME_LOAD(home_pair_cursor, B, 1)))) {
-                JUMP_TO_PREDICTED(ForIter_Generic);
-            }
-            if (!_PyRop_ClaimableForGenerator(tstate, PyValue_Borrow(IR_HOME_LOAD(home_pair_receiver, B, 0)))) {
-                JUMP_TO_PREDICTED(ForIter_Generic);
-            }
-            IR_PUBLISH_IP();
-            ret1 = _PyRop_EnterForGenerator(tstate, frame, PyValue_Borrow(IR_HOME_LOAD(home_pair_receiver, B, 0)));
-            if (ret1 == NULL) {
-                goto rop_ForIter_Gen_Failed;
-            }
-            c = ret1;
-            ROP_ENTER(c, IR_A(ir_word));
-            rop_ForIter_Gen_Failed:
-            PROCESS_ERROR_AT(RAISE, 85, this_instr);
+            IR_OUTLINE_HOT_GOTO(Out_ForIter_Gen_entry);
         }
 
 typedef struct __attribute__((__may_alias__)) {
@@ -29437,6 +29462,32 @@ IR_OUTLINED_JIT_ENTRY(Cold_Resume_Observed_Pending)
             PROCESS_ERROR_AT(RAISE, 12, this_instr);
         }
 
+#ifndef IR_JIT_STENCILS
+IR_OUTLINED_FN(Out_Yield_Ordinary_entry);
+#endif
+
+#ifndef IR_JIT_STENCILS
+#undef IR_SHARED_REGION
+#define IR_SHARED_REGION 1
+IR_OUTLINED_FN(Out_Yield_Ordinary_entry) {
+    // Yield.Ordinary: the region from rop_Yield_Ordinary_entry
+    int opcode = ROP_HANDLER_Yield_Ordinary;
+    (void)opcode;
+    _PyIRWord *const this_instr = next_instr;
+    (void)this_instr;
+    next_instr += 1;
+    PyValue *const home_value = &IR_SLOT(IR_A(ir_word));
+    PyValue v;
+    IR_MARK_DEPARTURE();
+    v = ((ir_word & IR_F_LOCAL_A) ? PyValue_DUP(IR_HOME_LOAD(home_value, A, 0)) : IR_HOME_TAKE(home_value, A, 0));
+    IR_PUBLISH_IP();
+    ROP_YIELD(v, IR_B(ir_word));
+}
+#undef IR_SHARED_REGION
+#define IR_SHARED_REGION 0
+IR_OUTLINED_HOT_JIT_ENTRY(Out_Yield_Ordinary_entry)
+#endif
+
         TARGET(Yield_Ordinary) {
             // Yield.Ordinary (split)
             int opcode = ROP_HANDLER_Yield_Ordinary;
@@ -29448,11 +29499,34 @@ IR_OUTLINED_JIT_ENTRY(Cold_Resume_Observed_Pending)
             INSTRUCTION_STATS(ROP_HANDLER_Yield_Ordinary);
             PyValue *const home_value = &IR_SLOT(IR_A(ir_word));
             PyValue v;
-            IR_MARK_DEPARTURE();
-            v = ((ir_word & IR_F_LOCAL_A) ? PyValue_DUP(IR_HOME_LOAD(home_value, A, 0)) : IR_HOME_TAKE(home_value, A, 0));
-            IR_PUBLISH_IP();
-            ROP_YIELD(v, IR_B(ir_word));
+            IR_OUTLINE_HOT_GOTO(Out_Yield_Ordinary_entry);
         }
+
+#ifndef IR_JIT_STENCILS
+IR_OUTLINED_FN(Out_YieldFrom_Delegated_entry);
+#endif
+
+#ifndef IR_JIT_STENCILS
+#undef IR_SHARED_REGION
+#define IR_SHARED_REGION 1
+IR_OUTLINED_FN(Out_YieldFrom_Delegated_entry) {
+    // YieldFrom.Delegated: the region from rop_YieldFrom_Delegated_entry
+    int opcode = ROP_HANDLER_YieldFrom_Delegated;
+    (void)opcode;
+    _PyIRWord *const this_instr = next_instr;
+    (void)this_instr;
+    next_instr += 1;
+    PyValue *const home_value = &IR_SLOT(IR_A(ir_word));
+    PyValue v;
+    IR_MARK_DEPARTURE();
+    v = ((ir_word & IR_F_LOCAL_A) ? PyValue_DUP(IR_HOME_LOAD(home_value, A, 0)) : IR_HOME_TAKE(home_value, A, 0));
+    IR_PUBLISH_IP();
+    ROP_YIELD_FROM(v, IR_B(ir_word));
+}
+#undef IR_SHARED_REGION
+#define IR_SHARED_REGION 0
+IR_OUTLINED_HOT_JIT_ENTRY(Out_YieldFrom_Delegated_entry)
+#endif
 
         TARGET(YieldFrom_Delegated) {
             // YieldFrom.Delegated (split)
@@ -29465,10 +29539,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Resume_Observed_Pending)
             INSTRUCTION_STATS(ROP_HANDLER_YieldFrom_Delegated);
             PyValue *const home_value = &IR_SLOT(IR_A(ir_word));
             PyValue v;
-            IR_MARK_DEPARTURE();
-            v = ((ir_word & IR_F_LOCAL_A) ? PyValue_DUP(IR_HOME_LOAD(home_value, A, 0)) : IR_HOME_TAKE(home_value, A, 0));
-            IR_PUBLISH_IP();
-            ROP_YIELD_FROM(v, IR_B(ir_word));
+            IR_OUTLINE_HOT_GOTO(Out_YieldFrom_Delegated_entry);
         }
 
         TARGET(Yield_Observed) {
@@ -29531,6 +29602,46 @@ IR_OUTLINED_JIT_ENTRY(Cold_Resume_Observed_Pending)
             IR_REDIRECT();
         }
 
+#ifndef IR_JIT_STENCILS
+IR_OUTLINED_FN(Out_Send_Gen_entry);
+#endif
+
+#ifndef IR_JIT_STENCILS
+#undef IR_SHARED_REGION
+#define IR_SHARED_REGION 1
+IR_OUTLINED_FN(Out_Send_Gen_entry) {
+    // Send.Gen: the region from rop_Send_Gen_entry
+    int opcode = ROP_HANDLER_Send_Gen;
+    (void)opcode;
+    _PyIRWord *const this_instr = next_instr;
+    (void)this_instr;
+    next_instr += 1;
+    PyValue *const home_send_receiver = &IR_SLOT(IR_B(ir_word));
+    PyValue *const home_send_value = &IR_SLOT((IR_B(ir_word) + 2));
+    PyValueBorrow g;
+    PyValue sent;
+    void * ret1;
+    _PyInterpreterFrame * c;
+    if (!_PyRop_ClaimableGenerator(tstate, PyValue_Borrow(IR_HOME_LOAD(home_send_receiver, B, 0)), PyValue_Borrow(IR_HOME_LOAD(home_send_value, B, 2)))) {
+        JUMP_TO_PREDICTED(Send_Generic);
+    }
+    g = PyValue_Borrow(IR_HOME_LOAD(home_send_receiver, B, 0));
+    sent = IR_HOME_TAKE(home_send_value, B, 2);
+    IR_PUBLISH_IP();
+    ret1 = _PyRop_EnterGenerator(tstate, frame, g, sent);
+    if (ret1 == NULL) {
+        goto rop_Send_Gen_EnterFailed;
+    }
+    c = ret1;
+    ROP_ENTER(c, (IR_B(ir_word) + 2));
+    rop_Send_Gen_EnterFailed:
+    PROCESS_ERROR_AT(RAISE, 163, this_instr);
+}
+#undef IR_SHARED_REGION
+#define IR_SHARED_REGION 0
+IR_OUTLINED_HOT_JIT_ENTRY(Out_Send_Gen_entry)
+#endif
+
         TARGET(Send_Gen) {
             // Send.Gen (split)
             int opcode = ROP_HANDLER_Send_Gen;
@@ -29546,20 +29657,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Resume_Observed_Pending)
             PyValue sent;
             void * ret1;
             _PyInterpreterFrame * c;
-            if (!_PyRop_ClaimableGenerator(tstate, PyValue_Borrow(IR_HOME_LOAD(home_send_receiver, B, 0)), PyValue_Borrow(IR_HOME_LOAD(home_send_value, B, 2)))) {
-                JUMP_TO_PREDICTED(Send_Generic);
-            }
-            g = PyValue_Borrow(IR_HOME_LOAD(home_send_receiver, B, 0));
-            sent = IR_HOME_TAKE(home_send_value, B, 2);
-            IR_PUBLISH_IP();
-            ret1 = _PyRop_EnterGenerator(tstate, frame, g, sent);
-            if (ret1 == NULL) {
-                goto rop_Send_Gen_EnterFailed;
-            }
-            c = ret1;
-            ROP_ENTER(c, (IR_B(ir_word) + 2));
-            rop_Send_Gen_EnterFailed:
-            PROCESS_ERROR_AT(RAISE, 163, this_instr);
+            IR_OUTLINE_HOT_GOTO(Out_Send_Gen_entry);
         }
 
 typedef struct __attribute__((__may_alias__)) {

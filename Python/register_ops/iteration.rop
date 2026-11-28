@@ -673,7 +673,7 @@ arm ForIter.Gen split
   feedback()
   exits(enter, raise, miss)
 {
-  entry():
+  entry() outline:
     guard cursor_is_vacant(use(pair.cursor)) else miss;
     guard claimable_for_generator(thread, use(pair.receiver)) else miss;
     call enter_for_generator(thread, frame, use(pair.receiver)) {

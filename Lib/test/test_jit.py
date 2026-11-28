@@ -869,6 +869,43 @@ class TestEntries(JitTestCase):
             "Resume.Warm", "Resume.Poll True", "Resume.Warm False",
             "Resume.Poll True"])
 
+    def test_generator_transfers_are_shared_copies(self):
+        # A generator's resume and yield, and a delegation's send and
+        # yield, run in one shared function each: their copies are a tail
+        # call of a few bytes, and both frames still run compiled (GF)
+        out = run("""
+            import sys, _testinternalcapi as t
+            def gen(n):
+                i = 0
+                while i < n:
+                    yield i, sys._jit.is_active()
+                    i += 1
+            def outer(n):
+                yield from gen(n)
+            def consume(n):
+                return [x for x in outer(n)], sys._jit.is_active()
+            for k in range(3):
+                items, active = consume(10)
+            print([i for i, _ in items], all(a for _, a in items), active)
+            def copies(f, prefixes):
+                u = t.jit_unit(f.__code__)
+                ends = sorted(u["entries"].values()) + [u["hot_bytes"]]
+                for w, (arm, kind) in sorted(u["plans"].items()):
+                    if arm.startswith(prefixes):
+                        at = u["entries"][w]
+                        yield arm, ends[ends.index(at) + 1] - at
+            for f, prefixes in [(gen, ("Yield.",)),
+                                (outer, ("Send.", "YieldFrom.")),
+                                (consume, ("ForIter.",))]:
+                for arm, size in copies(f, prefixes):
+                    print(arm, size < 32)
+        """, "jit=always")
+        lines = out.splitlines()
+        self.assertEqual(lines[0], f"{list(range(10))} True True")
+        self.assertEqual(sorted(lines[1:]), [
+            "ForIter.Gen True", "Send.Gen True", "Yield.Ordinary True",
+            "YieldFrom.Delegated True"])
+
     def test_a_delegation_chain_through_compiled_levels(self):
         # GN's chains move a yield-from chain in one transfer, through
         # compiled levels too (their heads are Resume.Poll): items, a throw

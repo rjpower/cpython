@@ -2785,6 +2785,19 @@ _PyRop_SliceFromParts(const _PyRopSpan *parts)
     return PyValue_FromObjectSteal(slice);
 }
 
+/* The shared copies of the operator rows (pycore_rop_rows.h) */
+PyValue
+_PyRop_IntBinaryAny(uint32_t op, int64_t a, int64_t b)
+{
+    return _PyRop_IntBinaryInline(op, a, b);
+}
+
+double
+_PyRop_FloatValueAny(uint32_t op, double x, double y)
+{
+    return _PyRop_FloatValueInline(op, x, y);
+}
+
 #include "ceval_tail.h"           // _PyEval_StartFrame(), _PyEval_ThrowFrame()
 
 /* The driver: runs the frame to its end, the value that INTERPRETER_EXIT

@@ -145,22 +145,45 @@ class TableTests(unittest.TestCase):
         self.assertIn(Kind.TARGET, {h.kind for h in poll.holes})
         self.assertNotIn(Kind.CONTINUE, {h.kind for h in poll.holes})
 
+    def test_operator_dispatch_is_shared(self):
+        # An arm that reads its operator from the word calls the operator
+        # row's one copy in libpython (pycore_rop_rows.h): no copy carries
+        # the switch or its jump table
+        for name in ("Binary_Generic", "Binary_Int"):
+            with self.subTest(arm=name):
+                s = self.by_name[name]
+                self.assertIsNone(s.parts[2])
+                externs = {h.symbol for h in s.holes
+                           if h.kind is Kind.EXTERN}
+                self.assertLessEqual({"_PyRop_IntBinaryAny", "_PyRop_FloatValueAny"}
+                                     if name == "Binary_Generic"
+                                     else {"_PyRop_IntBinaryAny"}, externs)
+        # A constant operator computes inline
+        s = self.by_name["Binary_Int_NB_MULTIPLY"]
+        self.assertNotIn("_PyRop_IntBinaryAny",
+                         {h.symbol for h in s.holes
+                          if h.kind is Kind.EXTERN})
+
     def test_jump_table(self):
-        s = self.by_name["Binary_Int"]
-        data = s.parts[2]
-        self.assertIsNotNone(data)
-        entries = [h for h in s.holes if h.part == 2]
-        self.assertTrue(entries)
-        self.assertTrue(all(h.kind is Kind.PART and h.patch is stencils.Patch.REL32
-                            for h in entries))
-        self.assertEqual(len(data.data), 4 * len(entries))
-        # The code reaches the table by a lea of the data part
-        self.assertTrue(any(h.kind is Kind.PART and h.target == 2 and h.part != 2
-                            for h in s.holes))
+        tables = [s for s in self.table.stencils if s.parts[2] is not None]
+        if not tables:
+            self.skipTest("no stencil has a jump table")
+        for s in tables:
+            data = s.parts[2]
+            entries = [h for h in s.holes if h.part == 2]
+            self.assertTrue(entries)
+            self.assertTrue(all(h.kind is Kind.PART and h.patch is stencils.Patch.REL32
+                                for h in entries))
+            self.assertEqual(len(data.data), 4 * len(entries))
+            # The code reaches the table by a lea of the data part
+            self.assertTrue(any(h.kind is Kind.PART and h.target == 2 and h.part != 2
+                                for h in s.holes))
 
     def test_jump_table_spans_hot_and_cold(self):
         # GCC keeps Binary_Int's cases hot; point one entry at the cold part,
         # as it may when it splits a case off
+        if self.by_name["Binary_Int"].parts[2] is None:
+            self.skipTest("Binary_Int has no jump table")
         data = bytearray(object_bytes())
         elf = stencils.Elf(bytes(data))
         cold = elf.by_name[".text.unlikely." + stencils.STENCIL + "Binary_Int"]

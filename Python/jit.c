@@ -122,6 +122,15 @@ never_again(_PyCodeExec *exec)
     exec->jit_compiles = UINT16_MAX;
 }
 
+/* The code of exec may compile again: its compiles are under the cap, which
+ * the recompiles that newly missing words asked for (_PyJit_MissReached())
+ * raise, so that they take no compile from the code's other changes */
+static inline int
+compiles_left(const _PyCodeExec *exec)
+{
+    return exec->jit_compiles < _PyJIT_MAX_COMPILES + exec->jit_miss_recompiles;
+}
+
 /* The static target of the word at i, a head word, or -1 */
 static int
 static_target(const _PyIRWord *words, uint32_t i)
@@ -722,14 +731,36 @@ word_has_missed(PyCodeObject *code, _PyCodeExec *exec, uint32_t i)
     return missed ? &_PyJit_Stencils[generic] : NULL;
 }
 
+/* A compiled copy of the word at instr missed.  The word's entry records it
+ * (jit_missed), so that the code's next compile gives the word a miss copy
+ * (word_has_missed()).  A word that misses for the first time also asks for
+ * that compile: the unit is stale, and the next warm-up event recompiles.
+ * Such recompiles have a cap of their own per code
+ * (_PyJIT_MAX_MISS_RECOMPILES), apart from the deopts, so that a word that
+ * starts missing after the deopts are used still gets its copy. */
 void
 _PyJit_MissReached(_PyInterpreterFrame *frame, const _PyInstr *instr)
 {
     _PyCodeExec *exec = _PyFrame_Exec(frame);
     _PyFbHeader *h = _PyIR_InstrFeedback(_PyFrame_GetCode(frame), exec, instr);
-    if (h != NULL && h != _PyIR_FbEntry(exec->words, IR_FB_SHARED)) {
-        h->jit_missed = 1;
+    if (h == NULL || h == _PyIR_FbEntry(exec->words, IR_FB_SHARED) ||
+        h->jit_missed) {
+        return;
     }
+    h->jit_missed = 1;
+    _PyJitUnit *unit = exec->jit_unit;
+    if (unit == NULL || unit->invalid != 0 ||
+        exec->jit_miss_recompiles >= _PyJIT_MAX_MISS_RECOMPILES) {
+        return;
+    }
+    /* The recompile raises the cap that it is under: a code at the cap
+     * still recompiles, one that compiles no more does not */
+    exec->jit_miss_recompiles++;
+    if (!compiles_left(exec)) {
+        return;
+    }
+    exec->jit_heat = 0;
+    mark_stale(unit);
 }
 
 void
@@ -743,7 +774,7 @@ _PyJit_StubReached(PyThreadState *tstate, _PyInterpreterFrame *frame,
     h->jit_reached = 1;
     _PyJitUnit *unit = exec->jit_unit;
     if (unit == NULL || unit->invalid != 0 ||
-        exec->jit_compiles >= _PyJIT_MAX_COMPILES) {
+        !compiles_left(exec)) {
         return;
     }
     /* The unit stays published until the stubs reached earn a warm-up;
@@ -782,7 +813,7 @@ _PyJit_MarkWordChanged(_PyCodeExec *exec, const _PyInstr *instr, int forward)
         divert_copy(unit, i);
     }
     if (unit == NULL || (unit->invalid & _PyJIT_STALE) ||
-        exec->jit_compiles >= _PyJIT_MAX_COMPILES) {
+        !compiles_left(exec)) {
         return;
     }
     /* A word that the unit compiled as its family's generic arm (or as a
@@ -1164,17 +1195,14 @@ _PyJit_Event(PyThreadState *tstate, _PyInterpreterFrame *frame)
          * it off. */
         return NULL;
     }
-    uint32_t max_compiles = _PyJIT_MAX_COMPILES;
-    if (unit != NULL && unit->invalid == _PyJIT_STALE &&
-        exec->jit_compiles >= max_compiles) {
+    if (unit != NULL && unit->invalid == _PyJIT_STALE && !compiles_left(exec)) {
         unit->invalid = 0;
         publish(exec, unit);
         return unit;
     }
     /* A first compile, or a stale unit's recompile, once the code has
      * earned a warm-up since it went stale */
-    if (++exec->jit_heat < tstate->interp->ceval.jit_warmup ||
-        exec->jit_compiles >= max_compiles) {
+    if (++exec->jit_heat < tstate->interp->ceval.jit_warmup || !compiles_left(exec)) {
         return NULL;
     }
     exec->jit_heat = 0;

@@ -5647,7 +5647,7 @@ jit_unit(PyObject *self, PyObject *code_object)
         Py_DECREF(chain);
         return NULL;
     }
-    PyObject *result = Py_BuildValue("{sIsisnsnsIsIsIsisIsIsisisisNsNsy#sNsNsN}",
+    PyObject *result = Py_BuildValue("{sIsisnsnsIsIsIsisIsIsIsisisisNsNsy#sNsNsN}",
         "nwords", unit->nwords,
         "heads", heads,
         "code_bytes", (Py_ssize_t)unit->code.size,
@@ -5658,6 +5658,7 @@ jit_unit(PyObject *self, PyObject *code_object)
         "invalid", (int)unit->invalid,
         "compiles", (unsigned int)exec->jit_compiles,
         "deopts", (unsigned int)exec->jit_deopts,
+        "miss_recompiles", (unsigned int)exec->jit_miss_recompiles,
         "units", units,
         "diverted", diverted,
         "stubs", stubs,

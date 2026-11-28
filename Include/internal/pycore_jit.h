@@ -92,6 +92,9 @@ enum {
 #define _PyJIT_WARMUP               32
 #define _PyJIT_MAX_DEOPTS_ON        2
 #define _PyJIT_MAX_COMPILES         8
+/* The recompiles per code that words newly missing in compiled code ask for
+ * (_PyJit_MissReached()), apart from the deopts */
+#define _PyJIT_MAX_MISS_RECOMPILES  1
 
 /* Under on, a code whose compiled loop body would not fit the L1i is
  * declined when it would compile: the hot bytes of the copies (or stubs)

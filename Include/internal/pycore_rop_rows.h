@@ -578,14 +578,22 @@ _PyRop_IntBinaryApplies(uint32_t op, PyValueBorrow a, PyValueBorrow b)
     return PyValue_BothInlineInt(a, b) && _PyRop_IntOpAdmits(op, _PyValue_IntScaled(b));
 }
 
+/* An operator row's dispatch is shared code.  An arm whose operator is a
+ * constant (`over(op: ...)`) computes inline, where the switch folds to its
+ * one case; an arm that reads the operator from the word (Binary.Generic,
+ * the rest member) calls the row's one out-of-line copy in libpython
+ * (Python/ceval.c), as V8's generic builtins are shared, so that neither the
+ * interpreter's arm nor each compiled copy of it carries the switch and its
+ * jump table.  The arm's kind guards stay inline. */
+extern PyValue _PyRop_IntBinaryAny(uint32_t op, int64_t a, int64_t b);
+extern double _PyRop_FloatValueAny(uint32_t op, double x, double y);
+
 /* The result of an admitted pair: inline unless it leaves the int51 range,
  * where it is boxed.  Python's // rounds towards minus infinity and % takes
  * the sign of the divisor, where C truncates; int51 operands do not trap in
- * int64 division.  Always inlined: Binary.Generic's operator is the word's,
- * and a copy may keep the switch's jump table as its own, while an outlined
- * row's table would be data that the support image cannot take. */
+ * int64 division. */
 static inline Py_ALWAYS_INLINE PyValue
-_PyRop_IntBinary(uint32_t op, int64_t a, int64_t b)
+_PyRop_IntBinaryInline(uint32_t op, int64_t a, int64_t b)
 {
     assert(_PyRop_IntOpAdmits(op, b));
     int64_t x = _PyValue_UnscaleInt(a);
@@ -664,8 +672,17 @@ _PyRop_IntBinary(uint32_t op, int64_t a, int64_t b)
     }
 }
 
-static inline double
-_PyRop_FloatValue(uint32_t op, double x, double y)
+static inline Py_ALWAYS_INLINE PyValue
+_PyRop_IntBinary(uint32_t op, int64_t a, int64_t b)
+{
+    if (__builtin_constant_p(op)) {
+        return _PyRop_IntBinaryInline(op, a, b);
+    }
+    return _PyRop_IntBinaryAny(op, a, b);
+}
+
+static inline Py_ALWAYS_INLINE double
+_PyRop_FloatValueInline(uint32_t op, double x, double y)
 {
     switch (op) {
         case NB_INPLACE_ADD:
@@ -685,6 +702,15 @@ _PyRop_FloatValue(uint32_t op, double x, double y)
         default:
             return 0.0;
     }
+}
+
+static inline Py_ALWAYS_INLINE double
+_PyRop_FloatValue(uint32_t op, double x, double y)
+{
+    if (__builtin_constant_p(op)) {
+        return _PyRop_FloatValueInline(op, x, y);
+    }
+    return _PyRop_FloatValueAny(op, x, y);
 }
 
 /* float_pow returns pow(x, y) itself for a positive finite base and a finite

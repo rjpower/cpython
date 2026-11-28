@@ -442,7 +442,9 @@ arm GetAttr.Generic split
     exit again(t);
   Run():
     branch attr_frame_claimable(thread, use(obj), name) -> Framed(), Lookup();
-  Framed():
+  // The new frame and the switch into the getter: one function, as
+  // Call.Generic's Python callee
+  Framed() outline:
     let c:NewFrame = push_attr_frame(thread, frame, site, obj, name);
     exit enter(c) resume GetAttr.Returned;
   Lookup():

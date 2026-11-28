@@ -239,18 +239,20 @@ class TestTracemallocEnabled(unittest.TestCase):
 
         # A function allocates until it is in steady state: it is lowered to
         # the register IR at its first call, and the JIT compiles it, then
-        # recompiles it once specialisation changes its words, and each unit
-        # is traced memory.  Under PYTHON_JIT=always that is calls 1 to 3;
-        # under on it is _PyJIT_WARMUP (32, Include/internal/pycore_jit.h)
-        # calls, then two more.  Run the assertions past both before they are
-        # measured.
+        # recompiles it once specialisation changes its words, and once more
+        # when a word first misses (_PyJIT_MAX_MISS_RECOMPILES), and each
+        # unit is traced memory.  Under PYTHON_JIT=always that is calls 1 to
+        # 4; under on it is _PyJIT_WARMUP (32, Include/internal/pycore_jit.h)
+        # calls, then a few more.  Run the assertions and the allocation past
+        # both before they are measured.
+        obj_size = 1024 * 1024
         for _ in range(40):
             self.assertGreaterEqual(0, 0)
             self.assertLessEqual(0, 0)
             self.assertLess(0, 1)
+            allocate_bytes(obj_size)
 
         # allocate one object
-        obj_size = 1024 * 1024
         tracemalloc.clear_traces()
         obj, obj_traceback = allocate_bytes(obj_size)
         size, peak_size = tracemalloc.get_traced_memory()

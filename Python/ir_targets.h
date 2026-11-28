@@ -1249,6 +1249,8 @@ static_assert(IR_TARGETS_COUNT == IR_HANDLER_MASK + 1,
     X(LocalWrite_Restore) \
     X(Add_Generic) \
     X(AttrWrite_Generic) \
+    X(Out_AttrWrite_Generic_Store) \
+    X(Out_AttrWrite_Generic_Delete) \
     X(SuperAttr_Generic) \
     X(SuperAttrExplicit_Generic) \
     X(SuperMethod_Generic) \
@@ -1260,8 +1262,10 @@ static_assert(IR_TARGETS_COUNT == IR_HANDLER_MASK + 1,
     X(CallEx_Generic) \
     X(Unpack_Generic) \
     X(GetAttr_Generic) \
+    X(Out_GetAttr_Generic_Framed) \
     X(GetMethod_Generic) \
     X(GetItem_Generic) \
+    X(Out_GetItem_Generic_Framed) \
     X(SetItem_Generic) \
     X(IterOpen_Generic) \
     X(ForIter_Generic) \
@@ -1272,6 +1276,7 @@ static_assert(IR_TARGETS_COUNT == IR_HANDLER_MASK + 1,
     X(Compare_Generic) \
     X(Contains_Generic) \
     X(TestBranch_Generic) \
+    X(Out_TestBranch_Generic_Run) \
     X(Truth_Generic) \
     X(BranchTruth_Generic) \
     X(SuperAttr_Builtin) \

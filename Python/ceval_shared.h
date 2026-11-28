@@ -1303,9 +1303,9 @@ PyValue _PyRop_IntrinsicBinary(PyThreadState *tstate, uint32_t id,
 PyValue _PyRop_IntrinsicAttr(PyThreadState *tstate, uint32_t id,
                                     PyValue x, PyValue y);
 
-static inline PyValue _PyRop_CallNative(PyThreadState *tstate,
-                                        _PyInterpreterFrame *frame, PyValue *fn,
-                                        const _PyIRWord *head);
+Py_NO_INLINE PyValue _PyRop_CallNative(PyThreadState *tstate,
+                                       _PyInterpreterFrame *frame, PyValue *fn,
+                                       const _PyIRWord *head);
 int _PyRop_CallEvent(PyThreadState *tstate, _PyInterpreterFrame *frame,
                             _PyInstr *site, PyValue *fn,
                             const _PyIRWord *head);
@@ -3308,21 +3308,11 @@ _PyRop_PythonTarget(PyThreadState *tstate, _PyInterpreterFrame *frame,
     return !code_creates_generator((PyCodeObject *)func->func_code);
 }
 
+/* Both paths are functions in ceval.c: each compiled copy of Call.Generic
+ * and CallKw.Generic calls the one body, as the interpreter's arm does */
 Py_NO_INLINE _PyInterpreterFrame *
 _PyRop_PushPython(PyThreadState *tstate, _PyInterpreterFrame *frame,
                   PyValue *fn, _PyInstr *head);
-
-static inline Py_ALWAYS_INLINE PyValue
-_PyRop_CallNative(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                  PyValue *fn, const _PyIRWord *head)
-{
-    assert(fn == &_PyFrame_Slots(frame)[IR_B(head[0])]);
-    PyValue receiver;
-    PyValue callable = call_expand_method(*fn, rop_call_self_state(frame, head),
-                                          &receiver);
-    return call_vector_impl(tstate, frame, head, callable, receiver,
-                            rop_call_keywords(head));
-}
 
 /* The rows of the native specializations of Call (Python/register_ops/calls.rop,
  * Call.Type1 to Call.DescriptorNoargs), the guards and calls of golden87's

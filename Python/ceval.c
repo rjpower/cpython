@@ -2788,24 +2788,20 @@ _PyRop_SliceFromParts(const _PyRopSpan *parts)
     return PyValue_FromObjectSteal(slice);
 }
 
-#include "ceval_tail.h"           // _PyEval_StartFrame(), _PyEval_ThrowFrame()
-
-_Py_COLD_FUNCTION void
-_PyEval_CloseParked(PyThreadState *tstate)
+/* The shared copies of the operator rows (pycore_rop_rows.h) */
+PyValue
+_PyRop_IntBinaryAny(uint32_t op, int64_t a, int64_t b)
 {
-    _PyEvalActivation *activation = ((_PyThreadStateImpl *)tstate)->eval_activation;
-    int n = activation->tail_closes;
-    assert(0 < n && n <= _PyEval_TAIL_CLOSES);
-    PyValue parked[_PyEval_TAIL_CLOSES];
-    for (int i = 0; i < n; i++) {
-        parked[i] = activation->tail_close[i];
-        _PyValue_RestoreLast(parked[i]);
-    }
-    activation->tail_closes = 0;
-    for (int i = 0; i < n; i++) {
-        PyValue_XCLOSE(parked[i]);
-    }
+    return _PyRop_IntBinaryInline(op, a, b);
 }
+
+double
+_PyRop_FloatValueAny(uint32_t op, double x, double y)
+{
+    return _PyRop_FloatValueInline(op, x, y);
+}
+
+#include "ceval_tail.h"           // _PyEval_StartFrame(), _PyEval_ThrowFrame()
 
 /* The driver: runs the frame to its end, the value that INTERPRETER_EXIT
  * takes, or NULL with an exception set, in the normal evaluator
@@ -4439,6 +4435,18 @@ _PyEval_call_run_instrumented_result(PyThreadState *tstate, _PyInterpreterFrame 
         }
     }
     return (_PyCallResult){status, NULL};
+}
+
+Py_NO_INLINE PyValue
+_PyRop_CallNative(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                  PyValue *fn, const _PyIRWord *head)
+{
+    assert(fn == &_PyFrame_Slots(frame)[IR_B(head[0])]);
+    PyValue receiver;
+    PyValue callable = call_expand_method(*fn, rop_call_self_state(frame, head),
+                                          &receiver);
+    return call_vector_impl(tstate, frame, head, callable, receiver,
+                            rop_call_keywords(head));
 }
 
 Py_NO_INLINE _PyInterpreterFrame *

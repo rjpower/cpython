@@ -122,6 +122,15 @@ never_again(_PyCodeExec *exec)
     exec->jit_compiles = UINT16_MAX;
 }
 
+/* The code of exec may compile again: its compiles are under the cap, which
+ * the recompiles that newly missing words asked for (_PyJit_MissReached())
+ * raise, so that they take no compile from the code's other changes */
+static inline int
+compiles_left(const _PyCodeExec *exec)
+{
+    return exec->jit_compiles < _PyJIT_MAX_COMPILES + exec->jit_miss_recompiles;
+}
+
 /* The static target of the word at i, a head word, or -1 */
 static int
 static_target(const _PyIRWord *words, uint32_t i)
@@ -399,14 +408,24 @@ support_init(void)
     return ok > 0 ? 0 : -1;
 }
 
-/* Where each head word's copy goes in the unit, by word index */
+/* Where one copy of a stencil goes in the unit */
 typedef struct {
-    const _PyJitStencil *stencil;   // NULL: the word has no copy of a stencil
-    uint8_t stub;                   // the word's copy is a stub (STUB below)
+    const _PyJitStencil *stencil;   // NULL: no such copy
     uint32_t hot;                   // offsets in the block
     uint32_t cold;
     uint32_t data;
     uint32_t hot_size;              // the hot part as copied (trimmed)
+} placement;
+
+/* Where each head word's copies go in the unit, by word index */
+typedef struct {
+    /* The word's copy: its stencil is NULL for a stub (STUB below), whose
+     * hot offset is set, and for a declared gap */
+    placement copy;
+    /* The copy of its family's generic stencil that its MISS goes to
+     * (word_has_missed()), or none */
+    placement miss;
+    uint8_t stub;
 } word_copy;
 
 /* The hot part of stencil ends in jmp _JIT_CONTINUE: a copy that the next
@@ -442,6 +461,7 @@ typedef struct {
     uint8_t *base;                  // the block
     uint64_t via_plt;
     uint32_t nstubs;
+    uint32_t nmiss;                 // the generic copies that misses go to
 } _PyJitCompiler;
 
 /* The address of word j's copy, or 0 if it has none */
@@ -449,19 +469,22 @@ static uintptr_t
 copy_of(const _PyJitCompiler *c, int64_t j)
 {
     if (j < 0 || j >= c->nwords ||
-        (c->copies[j].stencil == NULL && !c->copies[j].stub)) {
+        (c->copies[j].copy.stencil == NULL && !c->copies[j].stub)) {
         return 0;
     }
-    return (uintptr_t)(c->base + c->copies[j].hot);
+    return (uintptr_t)(c->base + c->copies[j].copy.hot);
 }
 
-/* What hole h of word i's copy is bound to (the plan's section 2): the
- * word's fields, the copies of its successors, the support image and
- * libpython, and the exits into the normal evaluator
+/* What hole h of a copy of word i, placed at pl, is bound to (the plan's
+ * section 2): the word's fields, the copies of its successors, the support
+ * image and libpython, and the exits into the normal evaluator
  * (Python/ceval_evaluator.h), each of which closes the departure window.
- * Returns 0 for a hole that patch_extern() binds. */
+ * Both copies of a word bind alike, but for MISS: the word's copy misses to
+ * its generic copy if it has one.  Returns 0 for a hole that
+ * patch_extern() binds. */
 static uintptr_t
-bind_hole(const _PyJitCompiler *c, uint32_t i, const _PyJitHole *h)
+bind_hole(const _PyJitCompiler *c, uint32_t i, const placement *pl,
+          const _PyJitHole *h)
 {
     _PyIRWord w = c->words[i];
     const word_copy *wc = &c->copies[i];
@@ -482,15 +505,19 @@ bind_hole(const _PyJitCompiler *c, uint32_t i, const _PyJitHole *h)
         case _PyJit_HOLE_SWITCH: return dispatch;
         case _PyJit_HOLE_REDIRECT:
         case _PyJit_HOLE_AGAIN: return (uintptr_t)_PyEval_JitInterpret;
-        case _PyJit_HOLE_MISS: return (uintptr_t)_PyEval_JitMiss;
+        case _PyJit_HOLE_MISS:
+            if (pl == &wc->copy && wc->miss.stencil != NULL) {
+                return (uintptr_t)(c->base + wc->miss.hot);
+            }
+            return (uintptr_t)_PyEval_JitMiss;
         case _PyJit_HOLE_PROCESS_ERROR: return (uintptr_t)_PyEval_JitProcessError;
         case _PyJit_HOLE_CLOSE_DISPATCH: return (uintptr_t)_PyEval_JitCloseDispatch;
         case _PyJit_HOLE_GEN_RETURN: return (uintptr_t)_PyEval_JitGenReturn;
         case _PyJit_HOLE_EXTERN: return 0;
         case _PyJit_HOLE_TPOFF: return (uintptr_t)support.tpoff[h->symbol];
         case _PyJit_HOLE_PART: {
-            uint32_t at = h->target == _PyJit_PART_HOT ? wc->hot
-                        : h->target == _PyJit_PART_COLD ? wc->cold : wc->data;
+            uint32_t at = h->target == _PyJit_PART_HOT ? pl->hot
+                        : h->target == _PyJit_PART_COLD ? pl->cold : pl->data;
             return (uintptr_t)(c->base + at);
         }
         case _PyJit_HOLE_SUPPORT: return (uintptr_t)support.code.start;
@@ -498,15 +525,14 @@ bind_hole(const _PyJitCompiler *c, uint32_t i, const _PyJitHole *h)
     Py_UNREACHABLE();
 }
 
-/* Copy word i's parts into the block and patch their holes; -1 if a hole
- * does not reach */
+/* Copy the parts of a copy of word i, placed at pl, into the block and patch
+ * their holes; -1 if a hole does not reach */
 static int
-copy_word(_PyJitCompiler *c, uint32_t i)
+copy_word(_PyJitCompiler *c, uint32_t i, const placement *pl)
 {
-    const word_copy *wc = &c->copies[i];
-    const _PyJitStencil *st = wc->stencil;
-    uint8_t *at[3] = {c->base + wc->hot, c->base + wc->cold, c->base + wc->data};
-    memcpy(at[_PyJit_PART_HOT], st->parts[_PyJit_PART_HOT].bytes, wc->hot_size);
+    const _PyJitStencil *st = pl->stencil;
+    uint8_t *at[3] = {c->base + pl->hot, c->base + pl->cold, c->base + pl->data};
+    memcpy(at[_PyJit_PART_HOT], st->parts[_PyJit_PART_HOT].bytes, pl->hot_size);
     for (int p = _PyJit_PART_COLD; p <= _PyJit_PART_DATA; p++) {
         if (st->parts[p].bytes != NULL) {
             memcpy(at[p], st->parts[p].bytes, st->parts[p].size);
@@ -514,12 +540,12 @@ copy_word(_PyJitCompiler *c, uint32_t i)
     }
     for (uint16_t k = 0; k < st->nholes; k++) {
         const _PyJitHole *h = &st->holes[k];
-        if (h->part == _PyJit_PART_HOT && h->offset >= wc->hot_size) {
+        if (h->part == _PyJit_PART_HOT && h->offset >= pl->hot_size) {
             continue;       // the left-out jump to the next copy
         }
         int rc = h->kind == _PyJit_HOLE_EXTERN
             ? patch_extern(at[h->part], h, &c->via_plt)
-            : patch(at[h->part], h, bind_hole(c, i, h));
+            : patch(at[h->part], h, bind_hole(c, i, pl, h));
         if (rc < 0) {
             return -1;
         }
@@ -680,6 +706,63 @@ word_has_run(PyCodeObject *code, _PyCodeExec *exec, uint32_t i)
            h->counter.value_and_backoff != adaptive_counter_warmup().value_and_backoff;
 }
 
+/* The generic stencil that word i of exec, the executing copy of code,
+ * misses to in its unit, or NULL.  A specialised word whose entry shows
+ * misses since its specialisation has one: the entry is polymorphic or
+ * megamorphic, its counter has left the cooldown value that the
+ * specialisation set (each miss runs the generic arm, which advances it),
+ * or a miss of a compiled copy marked it (_PyJit_MissReached()).  Its MISS
+ * then goes to a copy of the family's generic stencil, so that the frame
+ * stays in compiled code; other misses leave for the evaluator. */
+static const _PyJitStencil *
+word_has_missed(PyCodeObject *code, _PyCodeExec *exec, uint32_t i)
+{
+    int handler = IR_HANDLER(exec->words[i]);
+    int generic = _PyJit_GenericOf(handler);
+    if (generic == handler || _PyJit_Stencils[generic].name == NULL) {
+        return NULL;
+    }
+    _PyFbHeader *h = _PyIR_InstrFeedback(code, exec, &exec->words[i]);
+    if (h == NULL || h == _PyIR_FbEntry(exec->words, IR_FB_SHARED)) {
+        return NULL;
+    }
+    int missed = h->state == FB_POLY || h->state == FB_MEGA || h->jit_missed ||
+        h->counter.value_and_backoff != adaptive_counter_cooldown().value_and_backoff;
+    return missed ? &_PyJit_Stencils[generic] : NULL;
+}
+
+/* A compiled copy of the word at instr missed.  The word's entry records it
+ * (jit_missed), so that the code's next compile gives the word a miss copy
+ * (word_has_missed()).  A word that misses for the first time also asks for
+ * that compile: the unit is stale, and the next warm-up event recompiles.
+ * Such recompiles have a cap of their own per code
+ * (_PyJIT_MAX_MISS_RECOMPILES), apart from the deopts, so that a word that
+ * starts missing after the deopts are used still gets its copy. */
+void
+_PyJit_MissReached(_PyInterpreterFrame *frame, const _PyInstr *instr)
+{
+    _PyCodeExec *exec = _PyFrame_Exec(frame);
+    _PyFbHeader *h = _PyIR_InstrFeedback(_PyFrame_GetCode(frame), exec, instr);
+    if (h == NULL || h == _PyIR_FbEntry(exec->words, IR_FB_SHARED) ||
+        h->jit_missed) {
+        return;
+    }
+    h->jit_missed = 1;
+    _PyJitUnit *unit = exec->jit_unit;
+    if (unit == NULL || unit->invalid != 0 ||
+        exec->jit_miss_recompiles >= _PyJIT_MAX_MISS_RECOMPILES) {
+        return;
+    }
+    /* The recompile raises the cap that it is under: a code at the cap
+     * still recompiles, one that compiles no more does not */
+    exec->jit_miss_recompiles++;
+    if (!compiles_left(exec)) {
+        return;
+    }
+    exec->jit_heat = 0;
+    mark_stale(unit);
+}
+
 void
 _PyJit_StubReached(PyThreadState *tstate, _PyInterpreterFrame *frame,
                    const _PyInstr *instr)
@@ -691,7 +774,7 @@ _PyJit_StubReached(PyThreadState *tstate, _PyInterpreterFrame *frame,
     h->jit_reached = 1;
     _PyJitUnit *unit = exec->jit_unit;
     if (unit == NULL || unit->invalid != 0 ||
-        exec->jit_compiles >= _PyJIT_MAX_COMPILES) {
+        !compiles_left(exec)) {
         return;
     }
     /* The unit stays published until the stubs reached earn a warm-up;
@@ -703,10 +786,11 @@ _PyJit_StubReached(PyThreadState *tstate, _PyInterpreterFrame *frame,
 }
 
 /* Word instr of exec's code changed its arm (set_opcode() in
- * Python/specialize.c).  Every unit of the code compiled the old arm, whose
- * copy reads the feedback as the old arm left it: the copy goes to the
- * evaluator from now on, in the units that frames may still be running too.
- * The newest unit is stale and the next warm-up event recompiles the code.
+ * Python/specialize.c).  The code's unit compiled the old arm, whose copy
+ * reads the feedback as the old arm left it: the copy goes to the evaluator
+ * from now on (a unit that a recompile superseded has every copy diverted
+ * already, supersede()).  The unit is stale and the next warm-up event
+ * recompiles the code.
  * The recompile waits until the code earns another warm-up, so that a code
  * whose words are still settling compiles once they have (V8 backs off
  * reoptimisation the same way).  A code that has used its compiles, or a
@@ -723,15 +807,13 @@ _PyJit_MarkWordChanged(_PyCodeExec *exec, const _PyInstr *instr, int forward)
 {
     assert(instr >= exec->words && instr < exec->words + exec->nwords);
     uint32_t i = (uint32_t)(instr - exec->words);
-    for (_PyJitUnit *u = exec->jit_unit; u != NULL; u = u->older) {
-        /* No arm is 0: a word without a copy (a gap) has nothing to divert */
-        if (u->arms[i] != 0 && u->arms[i] != IR_HANDLER(*instr)) {
-            divert_copy(u, i);
-        }
-    }
     _PyJitUnit *unit = exec->jit_unit;
+    /* No arm is 0: a word without a copy (a gap) has nothing to divert */
+    if (unit != NULL && unit->arms[i] != 0 && unit->arms[i] != IR_HANDLER(*instr)) {
+        divert_copy(unit, i);
+    }
     if (unit == NULL || (unit->invalid & _PyJIT_STALE) ||
-        exec->jit_compiles >= _PyJIT_MAX_COMPILES) {
+        !compiles_left(exec)) {
         return;
     }
     /* A word that the unit compiled as its family's generic arm (or as a
@@ -751,10 +833,10 @@ _PyJit_MarkWordChanged(_PyCodeExec *exec, const _PyInstr *instr, int forward)
 }
 
 /* The unit's code: each head word's copy, in word order (hot parts, then
- * cold parts, then jump tables), the entry table, then the unwind info.
- * Fills unit->code, entries and the byte counts; returns the frame's offset
- * in the block, or 0 if the unit cannot be placed or a hole does not
- * reach. */
+ * cold parts), the generic copies that misses go to (hot parts, then cold
+ * parts), the jump tables, the entry table, then the unwind info.  Fills
+ * unit->code, entries and the byte counts; returns the frame's offset in
+ * the block, or 0 if the unit cannot be placed or a hole does not reach. */
 static size_t
 emit_unit(_PyJitCompiler *c, _PyJitUnit *unit)
 {
@@ -770,43 +852,64 @@ emit_unit(_PyJitCompiler *c, _PyJitUnit *unit)
             continue;
         }
         unit->arms[i] = (uint16_t)IR_HANDLER(words[i]);
-        wc->hot = (uint32_t)hot;
+        wc->copy.hot = (uint32_t)hot;
         if (c->stubs && !word_has_run(c->code, c->exec, i)) {
             wc->stub = 1;
-            wc->hot_size = STUB_SIZE;
+            wc->copy.hot_size = STUB_SIZE;
             hot += STUB_SIZE;
             nparts++;
             continue;
         }
-        wc->stencil = st;
-        wc->hot_size = st->parts[_PyJit_PART_HOT].size;
+        wc->copy.stencil = st;
+        wc->copy.hot_size = st->parts[_PyJit_PART_HOT].size;
         uint32_t next = i + (uint32_t)_PyIR_WordLength(words[i]);
         if (next < nwords && _PyJit_Stencils[IR_HANDLER(words[next])].name != NULL &&
             ends_in_continue(st))
         {
-            wc->hot_size -= 5;
+            wc->copy.hot_size -= 5;
         }
-        hot += wc->hot_size;
-        for (int p = _PyJit_PART_HOT; p <= _PyJit_PART_COLD; p++) {
-            ncfa += st->parts[p].ncfa;
-            nparts += st->parts[p].bytes != NULL;
+        hot += wc->copy.hot_size;
+        wc->miss.stencil = word_has_missed(c->code, c->exec, i);
+        if (wc->miss.stencil != NULL) {
+            wc->miss.hot_size = wc->miss.stencil->parts[_PyJit_PART_HOT].size;
+            c->nmiss++;
+        }
+        for (int m = 0; m < 2; m++) {
+            const _PyJitStencil *s = m ? wc->miss.stencil : st;
+            for (int p = _PyJit_PART_HOT; s != NULL && p <= _PyJit_PART_COLD; p++) {
+                ncfa += s->parts[p].ncfa;
+                nparts += s->parts[p].bytes != NULL;
+            }
         }
     }
+    /* The runs after the hot copies, each in word order: the copies' cold
+     * parts, the generic copies' hot parts and their cold parts */
     size_t cold = _Py_SIZE_ROUND_UP(hot, 16), cold_start = cold;
-    for (uint32_t i = 0; i < nwords; i += _PyIR_WordLength(words[i])) {
-        word_copy *wc = &c->copies[i];
-        if (wc->stencil != NULL && wc->stencil->parts[_PyJit_PART_COLD].bytes != NULL) {
-            wc->cold = (uint32_t)cold;
-            cold += wc->stencil->parts[_PyJit_PART_COLD].size;
+    for (int run = 0; run < 3; run++) {
+        int part = run == 1 ? _PyJit_PART_HOT : _PyJit_PART_COLD;
+        for (uint32_t i = 0; i < nwords; i += _PyIR_WordLength(words[i])) {
+            placement *pl = run == 0 ? &c->copies[i].copy : &c->copies[i].miss;
+            if (pl->stencil == NULL || pl->stencil->parts[part].bytes == NULL) {
+                continue;
+            }
+            if (part == _PyJit_PART_HOT) {
+                pl->hot = (uint32_t)cold;
+            }
+            else {
+                pl->cold = (uint32_t)cold;
+            }
+            cold += pl->stencil->parts[part].size;
         }
     }
     size_t data = _Py_SIZE_ROUND_UP(cold, 4);
-    for (uint32_t i = 0; i < nwords; i += _PyIR_WordLength(words[i])) {
-        word_copy *wc = &c->copies[i];
-        if (wc->stencil != NULL && wc->stencil->parts[_PyJit_PART_DATA].bytes != NULL) {
-            data = _Py_SIZE_ROUND_UP(data, 4);
-            wc->data = (uint32_t)data;
-            data += wc->stencil->parts[_PyJit_PART_DATA].size;
+    for (int m = 0; m < 2; m++) {
+        for (uint32_t i = 0; i < nwords; i += _PyIR_WordLength(words[i])) {
+            placement *pl = m ? &c->copies[i].miss : &c->copies[i].copy;
+            if (pl->stencil != NULL && pl->stencil->parts[_PyJit_PART_DATA].bytes != NULL) {
+                data = _Py_SIZE_ROUND_UP(data, 4);
+                pl->data = (uint32_t)data;
+                data += pl->stencil->parts[_PyJit_PART_DATA].size;
+            }
         }
     }
     size_t entries = _Py_SIZE_ROUND_UP(data, 8);
@@ -815,7 +918,8 @@ emit_unit(_PyJitCompiler *c, _PyJitUnit *unit)
         return 0;
     }
 
-    /* The unwind info: every part's own rows, at its place */
+    /* The unwind info: every part's own rows, at its place, in the order of
+     * the layout */
     size_t bound = frame_bound(nparts, ncfa);
     uint8_t *frame = PyMem_RawMalloc(bound);
     if (frame == NULL) {
@@ -825,22 +929,24 @@ emit_unit(_PyJitCompiler *c, _PyJitUnit *unit)
     size_t at = 0;
     uint32_t saved = 0;
     _PyJitUnwind_Begin(&u, frame, code_size);
-    for (int p = _PyJit_PART_HOT; p <= _PyJit_PART_COLD; p++) {
+    for (int run = 0; run < 4; run++) {
+        int p = run % 2 ? _PyJit_PART_COLD : _PyJit_PART_HOT;
         for (uint32_t i = 0; i < nwords; i += _PyIR_WordLength(words[i])) {
             const word_copy *wc = &c->copies[i];
-            if (wc->stub && p == _PyJit_PART_HOT) {
-                stub_rows(&u, &at, &saved, wc->hot);
+            const placement *pl = run < 2 ? &wc->copy : &wc->miss;
+            if (run == 0 && wc->stub) {
+                stub_rows(&u, &at, &saved, wc->copy.hot);
                 continue;
             }
-            if (wc->stencil == NULL || wc->stencil->parts[p].bytes == NULL) {
+            if (pl->stencil == NULL || pl->stencil->parts[p].bytes == NULL) {
                 continue;
             }
-            const _PyJitPart *part = &wc->stencil->parts[p];
+            const _PyJitPart *part = &pl->stencil->parts[p];
             if (p == _PyJit_PART_HOT) {
-                part_rows(&u, &at, &saved, wc->hot, part, wc->hot_size);
+                part_rows(&u, &at, &saved, pl->hot, part, pl->hot_size);
             }
             else {
-                part_rows(&u, &at, &saved, wc->cold, part, part->size);
+                part_rows(&u, &at, &saved, pl->cold, part, part->size);
             }
         }
     }
@@ -856,14 +962,18 @@ emit_unit(_PyJitCompiler *c, _PyJitUnit *unit)
     c->base = unit->code.start;
     memset(c->base, 0xCC, frame_offset);
     for (uint32_t i = 0; i < nwords; i += _PyIR_WordLength(words[i])) {
-        if (c->copies[i].stub) {
-            uint8_t *at = c->base + c->copies[i].hot;
+        const word_copy *wc = &c->copies[i];
+        if (wc->stub) {
+            uint8_t *at = c->base + wc->copy.hot;
             memcpy(at, ENDBR64, sizeof(ENDBR64));
             jmp_to(at + sizeof(ENDBR64), at + sizeof(ENDBR64),
                    (const void *)_PyEval_JitStub);
             c->nstubs++;
+            continue;
         }
-        else if (c->copies[i].stencil != NULL && copy_word(c, i) < 0) {
+        if ((wc->copy.stencil != NULL && copy_word(c, i, &wc->copy) < 0) ||
+            (wc->miss.stencil != NULL && copy_word(c, i, &wc->miss) < 0))
+        {
             PyMem_RawFree(frame);
             _PyJitMemory_Free(&unit->code);
             return 0;
@@ -886,6 +996,7 @@ emit_unit(_PyJitCompiler *c, _PyJitUnit *unit)
     unit->entries = (const void *const *)table;
     unit->hot_bytes = (uint32_t)hot;
     unit->cold_bytes = (uint32_t)(data - cold_start);
+    unit->miss_copies = c->nmiss;
     return frame_offset;
 }
 
@@ -899,7 +1010,11 @@ free_unit(_PyJitUnit *unit)
     PyMem_RawFree(unit);
 }
 
-static _PyJitUnit *compile(PyCodeObject *code, _PyCodeExec *exec);
+static _PyJitUnit *compile(PyCodeObject *code, _PyCodeExec *exec,
+                           _PyInterpreterFrame *evaluating);
+static void reclaim(PyInterpreterState *interp, _PyInterpreterFrame *evaluating);
+static void supersede(PyInterpreterState *interp, _PyJitUnit *unit,
+                      _PyInterpreterFrame *evaluating);
 
 /* The __init__ shim (_Py_InitCleanup, _PyIR_InitCleanupExec), which every
  * object built by Call.Init returns through, is compiled once per process
@@ -919,16 +1034,18 @@ shim_init(void)
     PyMutex_Lock(&shim.lock);
     if (shim.state == 0) {
         shim.state = compile((PyCodeObject *)&_Py_InitCleanup,
-                             &_PyIR_InitCleanupExec) != NULL ? 1 : -1;
+                             &_PyIR_InitCleanupExec, NULL) != NULL ? 1 : -1;
     }
     PyMutex_Unlock(&shim.lock);
 }
 
 /* Compile the words of exec, the executing copy of code, into a new unit
- * and make it the exec's.  Returns NULL if the code is observed, which runs
- * in the observing evaluator, or cannot be placed. */
+ * and make it the exec's; the unit it replaces is superseded.  evaluating
+ * is the frame whose warm-up event compiles, which runs in the evaluator,
+ * or NULL.  Returns NULL if the code is observed, which runs in the
+ * observing evaluator, or cannot be placed. */
 static _PyJitUnit *
-compile(PyCodeObject *code, _PyCodeExec *exec)
+compile(PyCodeObject *code, _PyCodeExec *exec, _PyInterpreterFrame *evaluating)
 {
     if (_PyCode_IsObserved(code)) {
         return NULL;
@@ -937,7 +1054,7 @@ compile(PyCodeObject *code, _PyCodeExec *exec)
      * the compile rate */
     PyInterpreterState *interp = _PyInterpreterState_GET();
     if (interp->ceval.jit_dead != NULL) {
-        _PyJit_Reclaim(interp);
+        reclaim(interp, evaluating);
     }
     if (support_init() < 0) {
         /* No code memory, or the support image does not reach: no unit
@@ -997,7 +1114,7 @@ compile(PyCodeObject *code, _PyCodeExec *exec)
     interp->ceval.jit_hot_bytes += unit->hot_bytes;
     interp->ceval.jit_cold_bytes += unit->cold_bytes;
     interp->ceval.jit_plt_holes += c.via_plt;
-    unit->older = exec->jit_unit;
+    _PyJitUnit *old = exec->jit_unit;
     exec->jit_unit = unit;
     publish(exec, unit);
     /* The unit's name for gdb and for the perf map */
@@ -1014,6 +1131,9 @@ compile(PyCodeObject *code, _PyCodeExec *exec)
     if (interp->config.perf_profiling == 1) {
         PyUnstable_WritePerfMapEntry(unit->code.start,
                                      (unsigned int)frame_offset, name);
+    }
+    if (old != NULL) {
+        supersede(interp, old, evaluating);
     }
     return unit;
 }
@@ -1075,17 +1195,14 @@ _PyJit_Event(PyThreadState *tstate, _PyInterpreterFrame *frame)
          * it off. */
         return NULL;
     }
-    uint32_t max_compiles = _PyJIT_MAX_COMPILES;
-    if (unit != NULL && unit->invalid == _PyJIT_STALE &&
-        exec->jit_compiles >= max_compiles) {
+    if (unit != NULL && unit->invalid == _PyJIT_STALE && !compiles_left(exec)) {
         unit->invalid = 0;
         publish(exec, unit);
         return unit;
     }
     /* A first compile, or a stale unit's recompile, once the code has
      * earned a warm-up since it went stale */
-    if (++exec->jit_heat < tstate->interp->ceval.jit_warmup ||
-        exec->jit_compiles >= max_compiles) {
+    if (++exec->jit_heat < tstate->interp->ceval.jit_warmup || !compiles_left(exec)) {
         return NULL;
     }
     exec->jit_heat = 0;
@@ -1104,7 +1221,7 @@ _PyJit_Event(PyThreadState *tstate, _PyInterpreterFrame *frame)
         tstate->interp->ceval.jit_declined++;
         return NULL;
     }
-    return compile(code, exec);
+    return compile(code, exec, frame);
 }
 
 _PyJitUnit *
@@ -1114,7 +1231,7 @@ _PyJit_Compile(PyCodeObject *code)
     if (exec == NULL || exec == &_PyIR_InitCleanupExec) {
         return NULL;
     }
-    return compile(code, exec);
+    return compile(code, exec, NULL);
 }
 
 void
@@ -1162,15 +1279,102 @@ in_departure_window(PyInterpreterState *interp)
     return found;
 }
 
+/* Whether a thread of interp runs a frame of the code whose words are
+ * words as an activation's running frame, other than evaluating: the
+ * newest activation's is the thread's current frame, and each older one's
+ * is the frame that the next newer one started from.  A frame elsewhere on
+ * a frame chain runs no copy: it goes on through the published entries
+ * when control returns to it. */
+static bool
+frame_running(PyInterpreterState *interp, const _PyIRWord *words,
+              const _PyInterpreterFrame *evaluating)
+{
+    bool found = false;
+    HEAD_LOCK(interp->runtime);
+    _Py_FOR_EACH_TSTATE_UNLOCKED(interp, ts) {
+        _PyThreadStateImpl *impl = (_PyThreadStateImpl *)ts;
+        const _PyInterpreterFrame *f = ts->current_frame;
+        found = f != NULL && f != evaluating && f->ir_words == words;
+        for (_PyEvalActivation *a = impl->eval_activation;
+             a != NULL && !found; a = a->previous)
+        {
+            f = a->entry.frame.previous;
+            found = f != NULL && f != evaluating && f->ir_words == words;
+        }
+        if (found) {
+            break;
+        }
+    }
+    HEAD_UNLOCK(interp->runtime);
+    return found;
+}
+
+/* Whether a thread of interp may still run unit, which is on the dead list
+ * or superseded */
+static bool
+may_run(PyInterpreterState *interp, const _PyJitUnit *unit,
+        const _PyInterpreterFrame *evaluating)
+{
+    return in_departure_window(interp) ||
+           (unit->superseded && frame_running(interp, unit->words, evaluating));
+}
+
+/* Send every copy of unit to the evaluator at its start, as divert_copy()
+ * does, in one write of the block */
+static void
+divert_all(_PyJitUnit *unit)
+{
+    if (_PyJitMemory_Unseal(&unit->code) < 0) {
+        Py_FatalError("baseline JIT: a superseded unit cannot be diverted");
+    }
+    for (uint32_t i = 0; i < unit->nwords; i++) {
+        if (unit->arms[i] == 0) {
+            continue;
+        }
+        uint8_t *at = (uint8_t *)unit->entries[i] + sizeof(ENDBR64);
+        jmp_to(at, at, (const void *)_PyEval_JitDiverted);
+    }
+    if (_PyJitMemory_Seal(&unit->code) < 0) {
+        Py_FatalError("baseline JIT: a superseded unit cannot be sealed");
+    }
+}
+
+/* A recompile replaced unit (pycore_jit.h): free it now if no thread can
+ * run it, otherwise divert its copies and leave it on the dead list */
+static void
+supersede(PyInterpreterState *interp, _PyJitUnit *unit,
+          _PyInterpreterFrame *evaluating)
+{
+    assert(unit->older == NULL);
+    unit->superseded = 1;
+    if (!may_run(interp, unit, evaluating)) {
+        free_unit(unit);
+        return;
+    }
+    divert_all(unit);
+    unit->older = interp->ceval.jit_dead;
+    interp->ceval.jit_dead = unit;
+}
+
+static void
+reclaim(PyInterpreterState *interp, _PyInterpreterFrame *evaluating)
+{
+    _PyJitUnit **link = &interp->ceval.jit_dead;
+    while (*link != NULL) {
+        _PyJitUnit *unit = *link;
+        if (may_run(interp, unit, evaluating)) {
+            link = &unit->older;
+            continue;
+        }
+        *link = unit->older;
+        free_unit(unit);
+    }
+}
+
 void
 _PyJit_Reclaim(PyInterpreterState *interp)
 {
-    _PyJitUnit *dead = interp->ceval.jit_dead;
-    if (dead == NULL || in_departure_window(interp)) {
-        return;
-    }
-    interp->ceval.jit_dead = NULL;
-    free_chain(dead);
+    reclaim(interp, NULL);
 }
 
 void
@@ -1189,14 +1393,11 @@ _PyJit_FreeUnits(_PyCodeExec *exec)
         free_chain(unit);
         return;
     }
-    /* A thread in a departure window may still run one of them: the
-     * whole chain waits on the dead list (_PyJit_Reclaim()) */
-    _PyJitUnit *last = unit;
-    while (last->older != NULL) {
-        last = last->older;
-    }
+    /* A thread in a departure window may still run it: it waits on the
+     * dead list (_PyJit_Reclaim()) */
+    assert(unit->older == NULL);
     PyInterpreterState *interp = tstate->interp;
-    last->older = interp->ceval.jit_dead;
+    unit->older = interp->ceval.jit_dead;
     interp->ceval.jit_dead = unit;
 }
 

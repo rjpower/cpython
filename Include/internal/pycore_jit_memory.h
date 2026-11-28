@@ -67,6 +67,11 @@ PyAPI_FUNC(int) _PyJitMemory_Alloc(size_t size, _PyJitCode *code);
 /* Make an allocated block read-execute.  Returns -1 if the system refuses. */
 PyAPI_FUNC(int) _PyJitMemory_Seal(const _PyJitCode *code);
 
+/* Make a sealed block read-write again, for a batch of writes that
+   _PyJitMemory_Seal() ends.  The caller holds the GIL (see above).  Returns
+   -1 if the system refuses. */
+PyAPI_FUNC(int) _PyJitMemory_Unseal(const _PyJitCode *code);
+
 /* Write n bytes at `at`, in a sealed block, and seal its pages again.  The
    caller holds the GIL (see above).  Returns -1 if the system refuses. */
 PyAPI_FUNC(int) _PyJitMemory_Patch(uint8_t *at, const void *bytes, size_t n);

@@ -101,7 +101,6 @@ static Py_ALWAYS_INLINE bool _PyRop_FloatOperands(PyValueBorrow, PyValueBorrow);
 static Py_ALWAYS_INLINE bool _PyRop_ExactPositional(_PyInterpreterFrame *, const _PyIRWord *, const _PyFbCall *);
 static Py_ALWAYS_INLINE _PyInterpreterFrame *_PyRop_PushExact(PyThreadState *, _PyInterpreterFrame *, PyValue *, const _PyIRWord *, const _PyFbCall *);
 static Py_ALWAYS_INLINE _PyInterpreterFrame *_PyRop_PushBoundExact(PyThreadState *, _PyInterpreterFrame *, PyValue *, const _PyIRWord *, const _PyFbCall *);
-static Py_ALWAYS_INLINE PyValue _PyRop_CallNative(PyThreadState *, _PyInterpreterFrame *, PyValue *, const _PyIRWord *);
 static Py_ALWAYS_INLINE void _PyRop_RetireFrame(PyThreadState *, _PyInterpreterFrame *);
 static Py_ALWAYS_INLINE void _PyRop_RetireFrameEmpty(PyThreadState *, _PyInterpreterFrame *);
 static Py_ALWAYS_INLINE _PyInstr *_PyRop_Deliver(_PyInterpreterFrame *, PyValue);

@@ -146,7 +146,7 @@ struct _ceval_state {
     /* Exits from compiled code into the evaluator, by kind
        (_PyJIT_EXIT_MISS ..., pycore_jit.h), counted on the exit paths
        only (Python/ceval_evaluator.h); and codes declined at warm-up */
-    uint64_t jit_exits[8];
+    uint64_t jit_exits[16];
     uint64_t jit_declined;
     /* The most recompiles of one code object that changed words ask for:
        _PyJIT_MAX_DEOPTS_ON under on, _PyJIT_MAX_COMPILES under always
@@ -155,9 +155,9 @@ struct _ceval_state {
 #ifdef Py_STATS
     uint64_t jit_switches;
 #endif
-    /* Units of dead codes, chained by older, that a thread in a departure
-       window may still run; freed once no thread is in one
-       (Python/jit.c, _PyJit_Reclaim()) */
+    /* Units of dead codes, and units that a recompile superseded, chained
+       by older, that a thread may still run; each is freed once no thread
+       can (Python/jit.c, _PyJit_Reclaim()) */
     struct _PyJitUnit *jit_dead;
 };
 

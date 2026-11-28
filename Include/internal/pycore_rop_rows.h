@@ -155,7 +155,7 @@ PyAPI_FUNC(bool) _PyRop_ListHasLength(PyValueBorrow v, Py_ssize_t n);
 /* The items of the exact tuple of n items in the source home (Unpack.Tuple).
  * A span longer than a park holds a count: a park's closes may close a
  * local source that a destination displaced. */
-static inline _PyRopItems
+static inline Py_ALWAYS_INLINE _PyRopItems
 _PyRop_UnpackTuple(PyValue *source_home, size_t n)
 {
     PyObject *seq_o = PyValue_AsKnownObjectBorrow(PyValue_Borrow(*source_home));
@@ -414,7 +414,7 @@ _PyRop_LoadGlobal(_PyInterpreterFrame *frame, PyObject *name)
 
 /* Add: floats, text and the extension descriptor */
 
-static inline bool
+static inline Py_ALWAYS_INLINE bool
 _PyRop_FloatOperands(PyValueBorrow a, PyValueBorrow b)
 {
     return PyValue_FloatOperandsCheck(a, b);

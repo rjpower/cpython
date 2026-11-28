@@ -2,10 +2,12 @@
 their table, generated_jit_stencils.h.
 
 The object is the interpreter's arms compiled once more under the
-stencil bindings (Python/jit_stencils.c), for x86-64 ELF, by GCC with the
-interpreter's code model.  Each arm is a function _JIT_STENCIL_<arm> in a
-section of its own, and GCC may move its cold paths to a second section;
-those are the stencil's hot and cold parts.  A jump table of an arm is a
+stencil bindings (Python/jit_stencils.c), for x86-64 ELF, by GCC or clang
+with the interpreter's code model.  Each arm is a function _JIT_STENCIL_<arm>
+in a section of its own, and GCC may move its cold paths to a second
+section; those are the stencil's hot and cold parts.  (Clang moves no paths,
+and puts an arm that it finds cold as a whole in .text.unlikely.: that
+section is the arm's hot part.)  A jump table of an arm is a
 third part, its data.  The local functions and read-only data that the
 arms reach form one support image, which the JIT copies once.
 
@@ -543,8 +545,10 @@ class Reader:
 
     def read(self) -> Table:
         decls = declarations(self.elf)
-        functions = {s.name[len(".text." + STENCIL):]: s for s in self.elf.sections
-                     if s.name.startswith(".text." + STENCIL)}
+        functions = {s.name[len(".text.unlikely." + STENCIL):]: s for s in self.elf.sections
+                     if s.name.startswith(".text.unlikely." + STENCIL)}
+        functions |= {s.name[len(".text." + STENCIL):]: s for s in self.elf.sections
+                      if s.name.startswith(".text." + STENCIL)}
         stencils = []
         for name in decls.keys() | functions.keys():
             if name not in functions:
@@ -572,6 +576,8 @@ class Reader:
             self.refuse(name, "the hot part does not start with endbr64 and "
                         "five more bytes")
         cold = self.elf.by_name.get(".text.unlikely." + STENCIL + name)
+        if cold is hot:
+            cold = None
         tables = [(sec, start, end) for sec, runs in self.jump_tables.items()
                   for start, end, arm in runs if arm == hot.index]
         data = bytearray()
@@ -919,15 +925,20 @@ def write_table(table: Table, out: io.StringIO) -> None:
     externs, tls = symbols_of(table)
     index = {name: i for i, name in enumerate(externs)}
     index |= {name: i for i, name in enumerate(tls)}
-    out.write("// The symbols of libpython that the holes name\n")
+    out.write("// The symbols of libpython that the holes name: a function where a\n"
+              "// stencil calls or jumps to it, which is what a compiler that\n"
+              "// declares the symbol itself (__stack_chk_fail) expects to find\n")
     for i, name in enumerate(externs):
-        out.write(f'extern char _PyJitSym_{i}[] __asm__("{name}");\n')
+        if name in table.plt:
+            out.write(f'extern void _PyJitSym_{i}(void) __asm__("{name}");\n')
+        else:
+            out.write(f'extern char _PyJitSym_{i}[] __asm__("{name}");\n')
     for i, name in enumerate(tls):
         out.write(f'extern __thread char _PyJitTls_{i} __asm__("{name}") '
                   '__attribute__((visibility("hidden")));\n')
     out.write(f"\nstatic const void *const _PyJit_StencilSymbols[{max(len(externs), 1)}] = {{\n")
     for i, name in enumerate(externs):
-        out.write(f"    _PyJitSym_{i},  // {name}\n")
+        out.write(f"    (const void *)_PyJitSym_{i},  // {name}\n")
     out.write("};\n")
     out.write("/* The offset of each symbol's PLT entry in the support image, or -1 */\n")
     out.write(f"static const int32_t _PyJit_StencilPlt[{max(len(externs), 1)}] = {{\n")

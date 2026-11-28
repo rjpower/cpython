@@ -899,7 +899,7 @@ rop_call_argcount(_PyInterpreterFrame *frame, const _PyIRWord *head)
 /* Classification checked co_argcount, which the version fixes, against the
  * word's operands, with the self operand present or not (_PyFbCallee): of
  * the count, only that presence varies at run time. */
-static inline bool
+static inline Py_ALWAYS_INLINE bool
 _PyRop_ExactPositional(_PyInterpreterFrame *frame, const _PyIRWord *head,
                        const _PyFbCall *fb)
 {
@@ -922,7 +922,7 @@ _PyRop_RecursionBudget(PyThreadState *tstate)
     return tstate->py_recursion_remaining > 1;
 }
 
-static inline _PyInterpreterFrame *
+static inline Py_ALWAYS_INLINE _PyInterpreterFrame *
 _PyRop_PushExact(PyThreadState *tstate, _PyInterpreterFrame *frame,
                  PyValue *fn, const _PyIRWord *head, const _PyFbCall *fb)
 {
@@ -958,7 +958,7 @@ _PyRop_NoWeakrefs(PyValueBorrow fn)
     return ((PyMethodObject *)PyValue_AsKnownObjectBorrow(fn))->im_weakreflist == NULL;
 }
 
-static inline _PyInterpreterFrame *
+static inline Py_ALWAYS_INLINE _PyInterpreterFrame *
 _PyRop_PushBoundExact(PyThreadState *tstate, _PyInterpreterFrame *frame,
                       PyValue *fn, const _PyIRWord *head, const _PyFbCall *fb)
 {
@@ -1650,7 +1650,7 @@ static inline void _PyRop_RetireFrame(PyThreadState *tstate,
 static inline void _PyRop_RetireFrameEmpty(PyThreadState *tstate,
                                            _PyInterpreterFrame *dying);
 
-static inline _PyInstr *
+static inline Py_ALWAYS_INLINE _PyInstr *
 _PyRop_Deliver(_PyInterpreterFrame *caller, PyValue v)
 {
     assert(_PyValue_IsHome(v));
@@ -2040,7 +2040,7 @@ _PyRop_ExactGeneratorIter(PyValueBorrow receiver)
         Py_TYPE(PyValue_AsKnownObjectBorrow(receiver)) == &PyGen_Type;
 }
 
-static inline bool
+static inline Py_ALWAYS_INLINE bool
 _PyRop_ClaimableForGenerator(PyThreadState *tstate, PyValueBorrow receiver)
 {
     if (IS_PEP523_HOOKED(tstate) || !_PyRop_IsObject(receiver)) {
@@ -2746,7 +2746,7 @@ _PyEval_frame_clear_and_pop(PyThreadState *tstate, _PyInterpreterFrame *frame,
 
 /* Retire the unlinked frame of a return; the caller holds the result
  * (_PyEval_FrameClearAndPopGeneralWithResult) */
-static inline void
+static inline Py_ALWAYS_INLINE void
 _PyRop_RetireFrame(PyThreadState *tstate, _PyInterpreterFrame *dying)
 {
     if (dying->owner != FRAME_OWNED_BY_THREAD) {
@@ -2769,7 +2769,7 @@ _PyRop_FrameUnobserved(PyThreadState *tstate, _PyInterpreterFrame *dying)
 /* The same for an unobserved frame (_PyRop_FrameUnobserved) whose scratch
  * is vacant, so that only its locals can own values
  * (_PyEval_RetireThreadFrameWithResult) */
-static inline void
+static inline Py_ALWAYS_INLINE void
 _PyRop_RetireFrameEmpty(PyThreadState *tstate, _PyInterpreterFrame *dying)
 {
     assert(dying->owner == FRAME_OWNED_BY_THREAD);
@@ -3314,7 +3314,7 @@ Py_NO_INLINE _PyInterpreterFrame *
 _PyRop_PushPython(PyThreadState *tstate, _PyInterpreterFrame *frame,
                   PyValue *fn, _PyInstr *head);
 
-static inline PyValue
+static inline Py_ALWAYS_INLINE PyValue
 _PyRop_CallNative(PyThreadState *tstate, _PyInterpreterFrame *frame,
                   PyValue *fn, const _PyIRWord *head)
 {
@@ -3842,7 +3842,7 @@ _PyRop_CallDescriptorNoargs(PyThreadState *tstate, _PyInterpreterFrame *frame,
  * call's self slot, the frame fits the arena, the function's own defaults
  * cover what the plan leaves to them, and its keyword-only defaults are
  * there.  (push_plan takes the binder's own decline instead.) */
-static inline bool
+static inline Py_ALWAYS_INLINE bool
 _PyRop_PlanFits(PyThreadState *tstate, _PyInterpreterFrame *frame,
                 PyValueBorrow fn, const _PyIRWord *head, const _PyFbCall *fb)
 {
@@ -3905,7 +3905,7 @@ Py_NO_INLINE PyValue
 _PyRop_PlanGenerator(PyThreadState *tstate, _PyInterpreterFrame *frame,
                      PyValue *fn, _PyInstr *head, const _PyFbCall *fb);
 
-static inline bool
+static inline Py_ALWAYS_INLINE bool
 _PyRop_NotPythonCallable(PyValueBorrow fn)
 {
     if (!_PyRop_IsObject(fn)) {
@@ -3915,7 +3915,7 @@ _PyRop_NotPythonCallable(PyValueBorrow fn)
     return !PyFunction_Check(callable) && Py_TYPE(callable) != &PyMethod_Type;
 }
 
-static inline bool
+static inline Py_ALWAYS_INLINE bool
 _PyRop_PyCallableEx(PyValueBorrow fn)
 {
     if (!_PyRop_IsObject(fn)) {
@@ -3926,7 +3926,7 @@ _PyRop_PyCallableEx(PyValueBorrow fn)
         ((PyFunctionObject *)func)->vectorcall == _PyFunction_Vectorcall;
 }
 
-static inline bool
+static inline Py_ALWAYS_INLINE bool
 _PyRop_NotPyCallableEx(PyValueBorrow fn)
 {
     return !_PyRop_PyCallableEx(fn);

@@ -1414,7 +1414,7 @@ _PyValue_FloatWord(double value, PyValue *out)
     return true;
 }
 
-static inline PyValue
+static inline Py_ALWAYS_INLINE PyValue
 PyValue_FromDouble(double value)
 {
     if (!isnan(value)) {

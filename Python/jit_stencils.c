@@ -8,7 +8,9 @@
  * tree.
  *
  * A stencil is its arm as a function _JIT_STENCIL_<arm> of the evaluator's
- * type (Python/ceval_tail.h), with the word's fields and the arm's exits
+ * type (Python/ceval_tail.h), which starts with endbr64 (the unit compiles
+ * with -fcf-protection=branch on any toolchain: the emitter diverts a copy
+ * by a jmp after it, Python/jit.c), with the word's fields and the arm's exits
  * left as relocations against the hole symbols _JIT_*, which the emitter
  * patches where it copies the stencil:
  *
@@ -75,10 +77,17 @@ IR_JIT_EXIT(_JIT_LABEL_gen_return);
         Py_MUSTTAIL return HOLE(tstate, frame, next_instr, (WORD)); \
     } while (0)
 
-/* The bindings of the arms */
+/* The bindings of the arms.  No stencil is folded into its twin, which
+ * would make one a jump to the other: GCC's identical-code folding skips a
+ * function marked no_icf (clang folds no functions). */
+#if defined(__has_attribute) && __has_attribute(no_icf)
+#  define IR_JIT_NO_ICF __attribute__((no_icf))
+#else
+#  define IR_JIT_NO_ICF
+#endif
 #undef TARGET
 #define TARGET(op) \
-    Py_IR_TAIL_CC PyValue _JIT_STENCIL_##op( \
+    IR_JIT_NO_ICF Py_IR_TAIL_CC PyValue _JIT_STENCIL_##op( \
         PyThreadState *tstate, _PyInterpreterFrame *frame, \
         _PyInstr *next_instr, _PyIRWord ir_jit_word_in)
 

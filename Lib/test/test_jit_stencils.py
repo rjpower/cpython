@@ -31,6 +31,9 @@ if not OBJECT.exists():
     raise unittest.SkipTest(f"{OBJECT} is not built")
 
 Kind = stencils.Kind
+# GCC moves an arm's cold paths to a part of their own; clang, without a
+# profile, keeps them in the hot part
+CLANG = "clang" in (sysconfig.get_config_var("CC") or "")
 
 
 def object_bytes() -> bytes:
@@ -122,10 +125,14 @@ class TableTests(unittest.TestCase):
 
     def test_cold_parts(self):
         cold = [s for s in self.table.stencils if s.parts[1] is not None]
-        self.assertGreater(len(cold), len(self.table.stencils) * 9 // 10)
+        if CLANG:
+            self.assertEqual(cold, [])
+        else:
+            self.assertGreater(len(cold), len(self.table.stencils) * 9 // 10)
 
     @unittest.skipUnless("-DNDEBUG" in (sysconfig.get_config_var("OPT") or ""),
                          "with assertions, GCC keeps some arms' shared miss tails hot")
+    @unittest.skipIf(CLANG, "clang makes no cold parts")
     def test_misses_are_cold(self):
         # A miss leaves from the cold part of every arm that has a generic
         for s in self.table.stencils:
@@ -158,6 +165,7 @@ class TableTests(unittest.TestCase):
         self.assertTrue(any(h.kind is Kind.PART and h.target == 2 and h.part != 2
                             for h in s.holes))
 
+    @unittest.skipIf(CLANG, "clang makes no cold parts")
     def test_jump_table_spans_hot_and_cold(self):
         # GCC keeps Binary_Int's cases hot; point one entry at the cold part,
         # as it may when it splits a case off
@@ -192,7 +200,11 @@ class TableTests(unittest.TestCase):
         names = [name for name, _, _ in self.table.support_items]
         self.assertEqual(len(names), len(set(names)))
         for h in self.table.support_holes:
-            self.assertIn(h.kind, (Kind.EXTERN, Kind.TPOFF))
+            # A support function may load a slot of the image's own GOT
+            if h.kind is Kind.SUPPORT:
+                self.assertTrue(h.symbol.startswith(stencils.GOT))
+            else:
+                self.assertIn(h.kind, (Kind.EXTERN, Kind.TPOFF))
         size = len(self.table.support.data)
         for s in self.table.stencils:
             for h in s.holes:
@@ -289,7 +301,8 @@ class RelaxationTests(unittest.TestCase):
         # adaptation sample did, before the sample became cold) shares the
         # slot that the PLT's jumps use
         table = stencils.read_stencils(object_bytes())
-        got = [h for s in table.stencils for h in s.holes
+        got = [h for holes in [s.holes for s in table.stencils] + [table.support_holes]
+               for h in holes
                if h.kind is Kind.SUPPORT and h.symbol.startswith(stencils.GOT)]
         slots = [h for h in table.support_holes if h.patch is stencils.Patch.ABS64]
         # One slot per symbol, for the loads and for the PLT's jumps

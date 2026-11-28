@@ -1794,12 +1794,12 @@ _PyRop_GetANext(PyValue *aiter_home);
  * _SEND: a generator or coroutine of the exact types, a created one given
  * None only, and the relaxed load of its frame state that gen_may_claim
  * makes.  The answer can be stale on the free-threaded build: the claim in
- * _PyRop_EnterGenerator decides. */
+ * _PyRop_EnterGenerator decides.  _PyRop_ClaimableUnhooked is the test less
+ * the PEP 523 hook, which a chain walk's entry has tested. */
 static inline bool
-_PyRop_ClaimableGenerator(PyThreadState *tstate, PyValueBorrow receiver,
-                          PyValueBorrow sent)
+_PyRop_ClaimableUnhooked(PyValueBorrow receiver, PyValueBorrow sent)
 {
-    if (IS_PEP523_HOOKED(tstate) || !_PyRop_IsObject(receiver)) {
+    if (!_PyRop_IsObject(receiver)) {
         return false;
     }
     PyObject *object = PyValue_AsKnownObjectBorrow(receiver);
@@ -1812,6 +1812,13 @@ _PyRop_ClaimableGenerator(PyThreadState *tstate, PyValueBorrow receiver,
         return false;
     }
     return gen_may_claim(gen);
+}
+
+static inline bool
+_PyRop_ClaimableGenerator(PyThreadState *tstate, PyValueBorrow receiver,
+                          PyValueBorrow sent)
+{
+    return !IS_PEP523_HOOKED(tstate) && _PyRop_ClaimableUnhooked(receiver, sent);
 }
 
 /* Link the claimed generator's frame under frame, which returns it: the
@@ -1860,25 +1867,29 @@ _PyRop_ChainThreadPlain(void)
 /* The Send of the next level of a chain that level, a claimed and linked
  * generator frame not yet started, would run, or NULL where the walk stops.
  * Level resumes after the chain(resume) word of a yield-from loop, whose
- * words are the chain(send) arm, that word, then the resume head (a Resume)
- * and a Jump.Direct back to the Send; the Send's value home is level's
- * resume slot; its receiver passes the arm's guard with the value sent in;
+ * words are a Send, that word, the resume head (a Resume) and a Jump.Direct
+ * back to the Send, and the Send's value home is the word's resume home,
+ * level's return slot: the assembler makes every chain(resume) word so
+ * (check_delegation_loops, Python/ir_assemble.c), and words keep their
+ * fields and family, so the walk only asserts it.  The walk goes on where
+ * the word before is the chain(send) arm (a relaxed Send's jump is not);
+ * its receiver passes the arm's guard with
+ * the value sent in (less the PEP 523 hook, which the walk's entry tested);
  * level's recursion debit cannot fail, so a RecursionError is raised in the
  * level that raises it now; and level's start would skip its Resume
  * (_PyRop_StartSkips: no observed code, no stale instrumentation, no
  * pending event, no Resume.Warm of code lowered for the JIT that has no
  * live entries: compile rewrites the heads of compiled code to Resume.Poll,
- * so the walk passes compiled levels).  The start's
- * test runs last: it counts a signal check under Emscripten, as the start
- * does.  A created generator, an ordinary yield, a relaxed loop, a Send of
- * another arm and a non-generator receiver end the walk. */
+ * so the walk passes compiled levels).  The start's test runs last: it
+ * counts a signal check under Emscripten, as the start does.  A created
+ * generator, an ordinary yield, an observed word, a Send of another arm and
+ * a non-generator receiver end the walk. */
 static inline Py_ALWAYS_INLINE _PyInstr *
 _PyRop_ChainSend(PyThreadState *tstate, _PyInterpreterFrame *level,
                  PyValueBorrow sent)
 {
     _PyInstr *resume = level->instr_ptr;
-    _PyInstr *send = resume - 2;
-    if (level->pending_redirect || send < level->ir_words ||
+    if (level->pending_redirect ||
         !_PyRop_ChainResumes(IR_HANDLER(resume[-1])) ||
         tstate->py_recursion_remaining <= 0) {
         return NULL;
@@ -1889,14 +1900,15 @@ _PyRop_ChainSend(PyThreadState *tstate, _PyInterpreterFrame *level,
         return NULL;
     }
 #endif
+    _PyInstr *send = resume - 2;
+    assert(send >= level->ir_words);
     _PyIRWord word = FT_ATOMIC_LOAD_UINT64_RELAXED(*send);
-    _PyIRWord jump = FT_ATOMIC_LOAD_UINT64_RELAXED(resume[1]);
-    if (!_PyRop_ChainSends(IR_HANDLER(word)) ||
-        IR_HANDLER(jump) != ROP_HANDLER_Jump_Direct ||
-        _PyIR_FormatDistance(_PyIR_FormatOf(ROP_HANDLER_Jump_Direct), jump) != -4 ||
-        IR_B(word) + 2 != level->return_slot ||
-        !_PyRop_ClaimableGenerator(tstate, PyValue_Borrow(level->base[IR_B(word)]),
-                                   sent) ||
+    if (!_PyRop_ChainSends(IR_HANDLER(word))) {
+        return NULL;
+    }
+    assert(IR_HANDLER(resume[1]) == ROP_HANDLER_Jump_Direct);
+    assert(IR_B(word) + 2 == level->return_slot);
+    if (!_PyRop_ClaimableUnhooked(PyValue_Borrow(level->base[IR_B(word)]), sent) ||
         !_PyRop_StartSkips(tstate, level, resume)) {
         return NULL;
     }
@@ -1919,6 +1931,8 @@ _PyRop_EnterChain(PyThreadState *tstate, _PyInterpreterFrame *child,
     if (!_PyRop_ChainThreadPlain()) {
         return child;
     }
+    /* The arm's guard tested the hook; the walk runs no Python */
+    assert(!IS_PEP523_HOOKED(tstate));
     _PyInstr *send;
     while ((send = _PyRop_ChainSend(tstate, child, sent)) != NULL) {
         tstate->py_recursion_remaining--;
@@ -1968,10 +1982,14 @@ _PyRop_SuspendChain(PyThreadState *tstate, _PyInterpreterFrame *frame)
 #endif
         _PyInstr *yield = frame->return_pc;
         _PyIRWord word = FT_ATOMIC_LOAD_UINT64_RELAXED(*yield);
-        if (!_PyRop_ChainResumes(IR_HANDLER(word)) || (word & IR_F_LOCAL_A) ||
-            IR_A(word) != frame->return_slot || IR_B(word) != frame->return_slot) {
+        if (!_PyRop_ChainResumes(IR_HANDLER(word))) {
             return frame;
         }
+        /* frame entered its consumer from the Send before the word, whose
+         * value home is the word's value and resume homes (the assembler's
+         * check_delegation_loops) */
+        assert(!(word & IR_F_LOCAL_A) && IR_A(word) == frame->return_slot &&
+               IR_B(word) == frame->return_slot);
         assert(PyValue_IsNull(frame->base[frame->return_slot]));
         frame->instr_ptr = yield + 1;
         PyGenObject *gen = _PyGen_GetGeneratorFromFrame(frame);

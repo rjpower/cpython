@@ -2254,14 +2254,12 @@ int
 _PyRop_MergeKeywords(PyValue *fn_home, PyValue *dict_home, PyValue *update_home);
 
 
-int
-_PyRop_UnpackIterable(PyValue *source_home, Py_ssize_t n, _PyRopItems *out);
+PyObject *
+_PyRop_StageIterable(PyValue *source_home, int before, int after,
+                     Py_ssize_t count);
 
-int
-_PyRop_UnpackStar(PyValue *source_home, Py_ssize_t shape, _PyRopItems *out);
-
-int
-_PyRop_UnpackList(PyValue *source_home, Py_ssize_t n, _PyRopItems *out);
+PyObject *
+_PyRop_StageList(PyValue *source_home, Py_ssize_t n);
 
 bool
 _PyRop_TupleHasLength(PyValueBorrow v, Py_ssize_t n);

@@ -196,6 +196,12 @@ def row_signature(x: Extern) -> tuple[str, list[str]]:
         else:
             raise Unsupported(f"{x.name}: parameter {p.name} has no C type for an "
                               "inline row's out-of-line copy")
+    # The payload an outcome takes through the last parameter (CSource.out)
+    for i, o in enumerate(conv.outcomes):
+        if CSource.out in o.payload:
+            out_type = x.result.cases[i].params[o.payload.index(CSource.out)].type
+            params.append(f"{c_type(out_type)} *")
+            break
     if conv.returns is CReturn.void:
         ret = "void"
     elif conv.returns in (CReturn.pointer, CReturn.handle):

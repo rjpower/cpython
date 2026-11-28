@@ -13,6 +13,7 @@ extern "C" {
 #include "pycore_code.h"          // _PyBinaryOp_ExtendDescr()
 #include "pycore_feedback.h"      // _PyFbBinary
 #include "pycore_interpframe.h"   // _PyFrame_TakeHome()
+#include "pycore_list.h"          // _PyList_ITEMS()
 #include "pycore_value.h"         // PyValue
 #include "pycore_opcode_utils.h"  // NUM_COMMON_CONSTANTS
 #include "pycore_rop_metadata.h"  // ROP_RELATION_LT and the other declared enums
@@ -145,9 +146,9 @@ typedef struct {
  * of the park is written (_PyRop_PublishItemsRest()) */
 #define _PY_ROP_PARK 16
 
-PyAPI_FUNC(int) _PyRop_UnpackIterable(PyValue *source, Py_ssize_t n, _PyRopItems *out);
-PyAPI_FUNC(int) _PyRop_UnpackStar(PyValue *source, Py_ssize_t shape, _PyRopItems *out);
-PyAPI_FUNC(int) _PyRop_UnpackList(PyValue *source, Py_ssize_t n, _PyRopItems *out);
+PyAPI_FUNC(PyObject *) _PyRop_StageIterable(PyValue *source, int before,
+                                             int after, Py_ssize_t count);
+PyAPI_FUNC(PyObject *) _PyRop_StageList(PyValue *source, Py_ssize_t n);
 PyAPI_FUNC(int) _PyRop_ClassifyUnpack(PyValueBorrow v, Py_ssize_t n);
 PyAPI_FUNC(bool) _PyRop_TupleHasLength(PyValueBorrow v, Py_ssize_t n);
 PyAPI_FUNC(bool) _PyRop_ListHasLength(PyValueBorrow v, Py_ssize_t n);
@@ -163,6 +164,61 @@ _PyRop_UnpackTuple(PyValue *source_home, size_t n)
     return (_PyRopItems){_PyTuple_ITEMS(seq_o),
                          n > _PY_ROP_PARK ? Py_NewRef(seq_o) : NULL,
                          (Py_ssize_t)n};
+}
+
+/* The rows that unpack an iterable are inline and their out-of-line parts
+ * (_PyRop_StageIterable(), _PyRop_StageList()) return the staged tuple, so
+ * the items stay in the arm's registers: an arm that passed their address
+ * to an out-of-line function would need the stack protector.  0 with the
+ * count items of staged, or -1 when staging failed, the exception set. */
+static inline Py_ALWAYS_INLINE int
+_PyRop_StagedItems(PyObject *staged, Py_ssize_t count, _PyRopItems *out)
+{
+    if (staged == NULL) {
+        return -1;
+    }
+    assert(PyTuple_GET_SIZE(staged) == count);
+    *out = (_PyRopItems){_PyTuple_ITEMS(staged), staged, count};
+    return 0;
+}
+
+/* Unpack's generic arm: the n values of any iterable, in a new tuple */
+static inline Py_ALWAYS_INLINE int
+_PyRop_UnpackIterable(PyValue *source_home, size_t n, _PyRopItems *out)
+{
+    return _PyRop_StagedItems(
+        _PyRop_StageIterable(source_home, (int)n, -1, (Py_ssize_t)n),
+        (Py_ssize_t)n, out);
+}
+
+/* UnpackStar: before values, a list of the rest, then after values */
+static inline Py_ALWAYS_INLINE int
+_PyRop_UnpackStar(PyValue *source_home, uint16_t shape, _PyRopItems *out)
+{
+    int before = shape & 0xFF, after = (int)(shape >> 8);
+    Py_ssize_t count = before + 1 + after;
+    return _PyRop_StagedItems(
+        _PyRop_StageIterable(source_home, before, after, count), count, out);
+}
+
+/* The items of the exact list of n items in the source home (Unpack.List).
+ * The guard has checked the type and length; the length is checked again
+ * where no code can run before the publish.  A list no longer than a park
+ * gives its own items, except in the free-threaded build; any other is
+ * staged (_PyRop_StageList()). */
+static inline Py_ALWAYS_INLINE int
+_PyRop_UnpackList(PyValue *source_home, size_t n, _PyRopItems *out)
+{
+#ifndef Py_GIL_DISABLED
+    PyObject *seq_o = PyValue_AsKnownObjectBorrow(PyValue_Borrow(*source_home));
+    assert(PyList_CheckExact(seq_o));
+    if (n <= _PY_ROP_PARK && (size_t)PyList_GET_SIZE(seq_o) == n) {
+        *out = (_PyRopItems){_PyList_ITEMS(seq_o), NULL, (Py_ssize_t)n};
+        return 0;
+    }
+#endif
+    return _PyRop_StagedItems(_PyRop_StageList(source_home, (Py_ssize_t)n),
+                              (Py_ssize_t)n, out);
 }
 
 /* The count that ref owns is dropped, as PyValue_XCLOSE() drops it, but an
@@ -215,10 +271,15 @@ _PyValue_RestoreLast(PyValue ref)
 
 /* The rest of a publish whose element i displaced last, a value that
  * _PyValue_DropNoDealloc() left with no count; it takes the hold (in
- * ceval.c).  The span and the items come by value, so that no address of
- * the arm's frame escapes and the arm needs no stack protector. */
-PyAPI_FUNC(void) _PyRop_PublishItemsRest(_PyRopSpan d, const PyValue *items,
-                                         PyObject *hold, int i, PyValue last);
+ * ceval.c).  The span's fields and the items come as scalars, so the arm
+ * needs no stack protector: GCC and clang protect a frame whose address
+ * escapes, and clang one that holds a copy of an argument passed by value
+ * in memory (an aggregate over 16 bytes). */
+PyAPI_FUNC(void) _PyRop_PublishItemsRest(_PyInterpreterFrame *frame,
+                                         const _PyIRWord *head, int first,
+                                         int count, int nhead, int fixed,
+                                         const PyValue *items, PyObject *hold,
+                                         int i, PyValue last);
 
 /* The publish `d[] = v` of a Span<O>: item i goes to home i of d, straight
  * through the word's element fields with the arm's constant layout (the
@@ -245,7 +306,9 @@ _PyRop_PublishItems(const _PyRopSpan *d, _PyRopItems *v)
         PyValue old = *home;
         _PyFrame_WriteHome(d->frame, home, PyValue_DUP(PyValue_Borrow(v->items[i])));
         if (_PyValue_DropNoDealloc(old)) {
-            _PyRop_PublishItemsRest(*d, v->items, v->hold, i, old);
+            _PyRop_PublishItemsRest(d->frame, d->head, d->first, d->count,
+                                    d->nhead, d->fixed, v->items, v->hold,
+                                    i, old);
             v->hold = NULL;
             return;
         }
@@ -270,7 +333,9 @@ _PyRop_PublishItems(const _PyRopSpan *d, _PyRopItems *v)
         PyValue old = *home;
         _PyFrame_WriteHome(d->frame, home, PyValue_DUP(PyValue_Borrow(v->items[i])));
         if (_PyValue_DropNoDealloc(old)) {
-            _PyRop_PublishItemsRest(*d, v->items, v->hold, i, old);
+            _PyRop_PublishItemsRest(d->frame, d->head, d->first, d->count,
+                                    d->nhead, d->fixed, v->items, v->hold,
+                                    i, old);
             v->hold = NULL;
             return;
         }

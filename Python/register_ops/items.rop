@@ -271,7 +271,9 @@ arm GetItem.Generic split
     exit again(t);
   Run():
     branch getitem_frame_claimable(thread, use(obj)) -> Framed(), Lookup();
-  Framed():
+  // The new frame and the switch into __getitem__: one function, as
+  // Call.Generic's Python callee
+  Framed() outline:
     let c:NewFrame = push_getitem(thread, frame, site, obj, key);
     exit enter(c) resume GetItem.Returned;
   Lookup():

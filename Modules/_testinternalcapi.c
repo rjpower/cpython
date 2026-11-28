@@ -5551,7 +5551,8 @@ unit_plans(PyCodeObject *code, _PyJitUnit *unit)
 
 /* The baseline JIT's unit of a code object: None if it has none, else a
  * dict of its words, its code bytes and pages, whether it is valid, the
- * code's compiles, the length of its chain of units, their copies diverted
+ * code's compiles, its generic copies that misses go to ("miss_copies"),
+ * the length of its chain of units (one), their copies diverted
  * to the evaluator (_PyJit_IsDiverted()), the ranges of their
  * code, the newest unit's unwind info and how it compiled each head word
  * ("plans", unit_plans()). */
@@ -5646,16 +5647,18 @@ jit_unit(PyObject *self, PyObject *code_object)
         Py_DECREF(chain);
         return NULL;
     }
-    PyObject *result = Py_BuildValue("{sIsisnsnsIsIsisIsIsisisisNsNsy#sNsNsN}",
+    PyObject *result = Py_BuildValue("{sIsisnsnsIsIsIsisIsIsIsisisisNsNsy#sNsNsN}",
         "nwords", unit->nwords,
         "heads", heads,
         "code_bytes", (Py_ssize_t)unit->code.size,
         "pages", (Py_ssize_t)((unit->code.size + 4095) / 4096),
         "hot_bytes", unit->hot_bytes,
         "cold_bytes", unit->cold_bytes,
+        "miss_copies", unit->miss_copies,
         "invalid", (int)unit->invalid,
         "compiles", (unsigned int)exec->jit_compiles,
         "deopts", (unsigned int)exec->jit_deopts,
+        "miss_recompiles", (unsigned int)exec->jit_miss_recompiles,
         "units", units,
         "diverted", diverted,
         "stubs", stubs,
@@ -5704,6 +5707,7 @@ jit_stats(PyObject *self, PyObject *Py_UNUSED(args))
         [_PyJIT_EXIT_GEN_RETURN] = "gen_return",
         [_PyJIT_EXIT_ERROR] = "error",
         [_PyJIT_EXIT_INTERPRET] = "interpret",
+        [_PyJIT_EXIT_REJOIN] = "rejoin",
     };
     exits = PyDict_New();
     for (int k = 0; exits != NULL && k < _PyJIT_EXIT_KINDS; k++) {

@@ -212,6 +212,13 @@ _PyJitMemory_Seal(const _PyJitCode *code)
 }
 
 int
+_PyJitMemory_Unseal(const _PyJitCode *code)
+{
+    size_t length = (code->size + memory.page_size - 1) & ~(memory.page_size - 1);
+    return mprotect(code->start, length, PROT_READ | PROT_WRITE);
+}
+
+int
 _PyJitMemory_Patch(uint8_t *at, const void *bytes, size_t n)
 {
     uintptr_t mask = ~(uintptr_t)(memory.page_size - 1);

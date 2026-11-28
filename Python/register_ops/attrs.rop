@@ -172,7 +172,9 @@ arm AttrWrite.Generic shared
     }
   Retry(t:Ticket<Attr>):
     exit again(t);
-  Store():
+  // The store, its releases and its exits: one function, which every
+  // compiled copy tail-calls and which rejoins the frame's unit
+  Store() outline:
     let a:Anchors = anchor_for_call([obj, value]);
     call setattr_at_origin(name, a) {
       ok -> Stored();
@@ -188,7 +190,8 @@ arm AttrWrite.Generic shared
   Gone(route:Route):
     let current_route:Route = retire_abandoned(a, route);
     exit redirect(current_route);
-  Delete():
+  // The deletion likewise
+  Delete() outline:
     let d:Anchors = anchor_for_call([obj]);
     call delattr_at_origin(name, d) {
       ok -> Deleted();

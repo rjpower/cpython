@@ -34,8 +34,10 @@ extern "C" {
    Jump.Warm: IR_JIT_EVENT()), and enters the unit by a tail call of the
    word's entry.  The switch word has no entry and stays with the evaluator.
 
-   A guard miss runs the family's generic arm in the evaluator at the word,
-   and an error the evaluator's process_error; the frame then goes on in the
+   A guard miss of a word that had missed when its unit compiled runs the
+   unit's copy of its family's generic arm, and the frame stays compiled.
+   Any other miss runs the generic arm in the evaluator at the word, and an
+   error the evaluator's process_error; the frame then goes on in the
    evaluator until a warm-up event or a switch enters the unit again.  A
    word whose arm specialisation rewrites marks the unit stale, and its copy
    in each of the code's units now leaves for the evaluator at its start
@@ -49,10 +51,19 @@ extern "C" {
    last reference, and the copy runs on until it leaves the unit: the
    thread is in a departure window.  The word opens it by setting the
    thread's jit_departing flag (IR_MARK_DEPARTURE() in the stencils); every
-   exit into the evaluator closes it.  A dead code's units wait on the
+   exit into the evaluator closes it.  A dead code's unit waits on the
    interpreter's dead list (_PyJit_FreeUnits()), which is freed once no
    thread is in a window (_PyJit_Reclaim()): at a compile, when a thread
-   leaves its outermost activation, and at finalization.  A thread that
+   leaves its outermost activation, and at finalization.
+
+   A code has one unit.  A unit that a recompile supersedes is freed once
+   no thread can run it: no thread is in a departure window, and no
+   activation's running frame (the frame that runs a copy while the copy
+   calls C) is a frame of the code, other than the frame whose warm-up
+   event recompiles, which runs in the evaluator.  A frame elsewhere on a
+   frame chain re-enters compiled code only through the published entries.
+   Until then the unit waits on the dead list with every copy diverted
+   (_PyJit_MarkWordChanged() no longer reaches it).  A thread that
    releases the GIL is quiescent for this purpose only once it has left the
    unit's code, which its cleared flag records.  On a free-threaded build
    the list would be a QSBR deferral (Python/qsbr.c) whose detaches and
@@ -81,6 +92,9 @@ enum {
 #define _PyJIT_WARMUP               32
 #define _PyJIT_MAX_DEOPTS_ON        2
 #define _PyJIT_MAX_COMPILES         8
+/* The recompiles per code that words newly missing in compiled code ask for
+ * (_PyJit_MissReached()), apart from the deopts */
+#define _PyJIT_MAX_MISS_RECOMPILES  1
 
 /* Under on, a code whose compiled loop body would not fit the L1i is
  * declined when it would compile: the hot bytes of the copies (or stubs)
@@ -106,6 +120,9 @@ enum {
     _PyJIT_EXIT_GEN_RETURN, // a generator's return
     _PyJIT_EXIT_ERROR,      // an error: process_error
     _PyJIT_EXIT_INTERPRET,  // a redirect, or a word again under a new arm
+    /* Not an exit: an outlined region that a word's copy or its arm ran went
+     * back to the frame's unit at its next word (IR_JIT_REJOIN()) */
+    _PyJIT_EXIT_REJOIN,
     _PyJIT_EXIT_KINDS
 };
 
@@ -123,6 +140,8 @@ typedef struct _PyJitUnit {
      * tables */
     uint32_t hot_bytes;
     uint32_t cold_bytes;
+    /* The generic copies that misses go to, in the cold bytes */
+    uint32_t miss_copies;
     /* The arm that each head word's copy is a copy of, by word index */
     uint16_t *arms;
 #ifdef _PY_JIT_SUPPORTED
@@ -135,7 +154,10 @@ typedef struct _PyJitUnit {
     /* An address per word, in the code block: a head word's copy, an
      * operand word's trap */
     const void *const *entries;
-    struct _PyJitUnit *older;       // the unit this one replaced, or NULL
+    /* A recompile replaced it: it waits on the dead list until no frame
+     * of its code runs (Python/jit.c, may_run()) */
+    uint8_t superseded;
+    struct _PyJitUnit *older;       // the next unit on the dead list
 } _PyJitUnit;
 
 /* Read -X jit and PYTHON_JIT into interp->ceval.jit.  An unknown value is
@@ -166,7 +188,7 @@ PyAPI_FUNC(void) _PyJit_Retire(_PyCodeExec *exec);
 /* exec is being freed: its units go to the interpreter's dead list. */
 extern void _PyJit_FreeUnits(_PyCodeExec *exec);
 
-/* Free the dead list unless a thread of interp is in a departure window. */
+/* Free the units of the dead list that no thread of interp can run. */
 extern void _PyJit_Reclaim(PyInterpreterState *interp);
 
 /* Free the dead list: interp is being cleared and runs no code. */
@@ -186,6 +208,11 @@ extern void _PyJit_MarkWordChanged(_PyCodeExec *exec, const _PyInstr *instr,
  * recompiles it with the word's copy. */
 extern void _PyJit_StubReached(PyThreadState *tstate,
                                struct _PyInterpreterFrame *frame,
+                               const _PyInstr *instr);
+
+/* A compiled copy of word instr of frame's code missed to the evaluator
+ * (_PyEval_JitMiss()): its next compile gives it a generic copy. */
+extern void _PyJit_MissReached(struct _PyInterpreterFrame *frame,
                                const _PyInstr *instr);
 
 /* Whether word i's copy in unit is a stub (a word that had not run) */

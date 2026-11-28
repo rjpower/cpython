@@ -438,7 +438,8 @@ class TestCompiled(JitTestCase):
         self.assertGreater(last, 1)
         self.assertLessEqual(last, 8)
         self.assertEqual(invalid, 0)
-        self.assertEqual(units, last)
+        # Each recompile frees the unit that it supersedes
+        self.assertEqual(units, 1)
 
     @unittest.skipIf(_testinternalcapi is None, "needs _testinternalcapi")
     def test_specialize_deopt_respecialize_terminates(self):
@@ -631,6 +632,90 @@ class TestHandOff(JitTestCase):
             print("jit:True,True,True,True,True,False", *[a for _, a in items], active)
         """)
 
+    def test_rare_case_rejoins_the_unit(self):
+        # Binary.Generic's slots case is an outlined region; at its end the
+        # frame goes back to its unit at the next word (a rejoin), so the
+        # loop's backward jump hands nothing off.  The hand-offs left are
+        # the entries into __mul__, one per iteration.
+        self.check_hand_off("""
+            class V:
+                def __mul__(self, k):
+                    return k
+            kinds = [type(f"V{i}", (V,), {}) for i in range(12)]
+            def f(vs):
+                s = 0
+                for v in vs:
+                    s += v * 2
+                return s
+            for i in range(3):
+                f([k() for k in kinds])
+            settle()
+            s0 = t.jit_stats()
+            print(f([k() for k in kinds] * 4))
+            s1 = t.jit_stats()
+            rejoins = s1["exits"]["rejoin"] - s0["exits"]["rejoin"]
+            handoffs = s1["handoffs"] - s0["handoffs"]
+            print("jit:True,True", rejoins >= 48, handoffs < 60)
+        """)
+
+    def test_generic_test_rejoins_the_unit(self):
+        # TestBranch.Generic's test is an outlined region that ends in the
+        # word's next word or its target: both rejoin the frame's unit
+        self.check_hand_off("""
+            class K:
+                def __eq__(self, other):
+                    return other % 2 == 0
+            kinds = [type(f"K{i}", (K,), {}) for i in range(12)]
+            def f(ks):
+                hits = 0
+                for i, k in enumerate(ks):
+                    if k == i:
+                        hits += 1
+                return hits
+            # The globals that the measurement writes exist before f
+            # compiles, so that its global reads do not miss
+            s0 = s1 = rejoins = handoffs = None
+            for i in range(3):
+                f([k() for k in kinds])
+            settle()
+            s0 = t.jit_stats()
+            print(f([k() for k in kinds] * 4))
+            s1 = t.jit_stats()
+            rejoins = s1["exits"]["rejoin"] - s0["exits"]["rejoin"]
+            handoffs = s1["handoffs"] - s0["handoffs"]
+            print("jit:True,True", rejoins >= 48, handoffs < 60)
+        """)
+
+    def test_generic_store_rejoins_the_unit(self):
+        # AttrWrite.Generic's store and deletion are outlined regions that
+        # end in the word's next word: both rejoin the frame's unit.  A
+        # class's own __setattr__ and __delattr__ keep the words generic;
+        # the hand-offs are the entries into them, two per iteration.
+        self.check_hand_off("""
+            class S:
+                def __setattr__(self, name, value):
+                    object.__setattr__(self, name, value)
+                def __delattr__(self, name):
+                    object.__delattr__(self, name)
+            def f(objs):
+                for i, o in enumerate(objs):
+                    o.x = i
+                    del o.x
+                return len(objs)
+            # The globals that the measurement writes exist before f
+            # compiles, so that its global reads do not miss
+            s0 = s1 = rejoins = handoffs = None
+            for i in range(3):
+                f([S() for _ in range(12)])
+            settle()
+            s0 = t.jit_stats()
+            print(f([S() for _ in range(48)]))
+            s1 = t.jit_stats()
+            rejoins = s1["exits"]["rejoin"] - s0["exits"]["rejoin"]
+            handoffs = s1["handoffs"] - s0["handoffs"]
+            print("jit:True,True", rejoins >= 96, handoffs < 110)
+        """)
+
     def test_backward_jump_of_a_one_off_call(self):
         # A one-off call warms up in its own loop and goes on compiled from
         # a backward jump
@@ -781,10 +866,12 @@ class TestEntries(JitTestCase):
     def test_a_frame_in_a_stale_copy_leaves_at_the_changed_word(self):
         # The outer frame's loop runs o.x's copy for A.  Its inner call
         # runs the same word on B's until it specialises for B: the copy
-        # that the outer frame goes on in now reads feedback that A's arm
-        # did not write, so it goes to the evaluator at the word
-        # (Python/jit.c, divert_copy()), and the outer loop's results stay
-        # the interpreter's
+        # that the outer frame would go on in now reads feedback that A's
+        # arm did not write, so it goes to the evaluator at the word
+        # (Python/jit.c, divert_copy()).  The inner frame recompiles f and
+        # frees that unit; the outer frame, suspended at a Python call,
+        # returns through the new unit's entries, and the outer loop's
+        # results stay the interpreter's
         out = self.check_same("""
             import sys, _testinternalcapi as t
             class A:
@@ -805,7 +892,7 @@ class TestEntries(JitTestCase):
             inner = [B(i) for i in range(1000)]
             print(f(outer, inner))
             u = t.jit_unit(f.__code__)
-            print(sys._jit.is_active() == (u is not None and u["diverted"] > 0))
+            print(sys._jit.is_active() == (u is not None and u["units"] == 1))
         """, modes=("always",))
         self.assertEqual(out.split(), [str(sum(range(20)) + sum(range(1000))),
                                        "True"])
@@ -1092,6 +1179,67 @@ class TestReclamation(unittest.TestCase):
             print(t.jit_stats()["dead"])
         """, "jit=on")
         self.assertEqual(out.split(), ["True", "True", "0"])
+
+    @unittest.skipUnless(AVAILABLE, "the JIT is not available")
+    def test_a_recompile_frees_the_unit_it_supersedes(self):
+        # The recompile runs at f's own warm-up event, in the evaluator, and
+        # no other frame of f runs: the old unit is freed at once
+        out = run("""
+            import _testinternalcapi as t
+            class A:
+                x = 1
+            class B:
+                x = 2
+            def f(a, n):
+                s = 0
+                for i in range(n):
+                    s += a.x
+                return s
+            in_use = []
+            for k in range(12):
+                assert f(A() if k % 2 else B(), 10) == (10 if k % 2 else 20)
+                in_use.append(t.jit_stats()["memory_in_use"])
+            u = t.jit_unit(f.__code__)
+            print(u["compiles"] > 2, u["units"], t.jit_stats()["dead"],
+                  in_use[-1] <= in_use[1])
+        """, "jit=always")
+        self.assertEqual(out.split(), ["True", "1", "0", "True"])
+
+    @unittest.skipUnless(AVAILABLE, "the JIT is not available")
+    def test_a_frame_in_a_superseded_unit_keeps_it(self):
+        # The outer frame of f runs its unit's copy of a call into C
+        # (operator.call), under which an inner frame of f changes a word
+        # and recompiles f.  The superseded unit waits on the dead list,
+        # with its copies diverted; the outer frame comes back into it, goes
+        # on in the evaluator at its next word, and the next compile frees
+        # the unit.
+        src = """
+            import operator, _testinternalcapi as t
+            seen = []
+            def f(a, depth, n=3):
+                s = a
+                for i in range(n):
+                    s = s + a
+                if depth:
+                    s = s + operator.call(f, 1.5, depth - 1, 200)
+                    s = s + a
+                elif t.jit_unit(f.__code__) is not None:
+                    seen.append(t.jit_stats()["dead"])
+                return s
+            for k in range(5):
+                f(1, 0)
+            print(f(1, 1))
+            if seen:
+                t.jit_compile((lambda: None).__code__)
+                print(seen[-1] > 0, t.jit_stats()["dead"],
+                      t.jit_unit(f.__code__)["units"])
+        """
+        expected = run(src, "jit=off")
+        self.assertEqual(expected.split(), ["306.5"])
+        out = run(src, "jit=always")
+        # The inner frame's miss and its word's change may each recompile:
+        # one or more units wait while the outer frame runs
+        self.assertEqual(out.split(), ["306.5", "True", "0", "1"])
 
     def test_codes_come_and_go(self):
         self.check_modes("""
@@ -1418,8 +1566,10 @@ class TestCompiledArms(JitTestCase):
         self.assertEqual(lines[3].split()[0], "90")
 
     def test_misses_do_not_mark_unchanged_words(self):
-        # A guard miss whose generic run leaves the word as it is does not
-        # make the unit stale
+        # A guard miss whose generic run leaves the word as it is makes the
+        # unit stale once, for the recompile that gives the word its miss
+        # copy (_PyJIT_MAX_MISS_RECOMPILES); once the words settle, misses
+        # mark nothing
         out = run("""
             import _testinternalcapi as t
             def f(n, l):
@@ -1431,15 +1581,22 @@ class TestCompiledArms(JitTestCase):
             seqs = [[1, 2], [3, 4]]
             for i in range(10):
                 f(20, seqs)
+            mixed = [(1, 2), [3, 4]]
+            print(f(20, mixed))
             u = t.jit_unit(f.__code__)
-            before = u["compiles"]
-            print(f(20, [(1, 2), [3, 4]]))
+            print(u["miss_recompiles"], u["miss_copies"] > 0)
+            for i in range(10):
+                f(20, mixed)
+            settled = t.jit_unit(f.__code__)["compiles"]
+            for i in range(10):
+                f(20, mixed)
             u = t.jit_unit(f.__code__)
-            print(u["compiles"] == before, u["invalid"])
+            print(u["compiles"] == settled, u["invalid"], u["miss_recompiles"])
         """, "jit=always")
         lines = out.splitlines()
         self.assertEqual(lines[0], str(10 * 3 + 10 * 7))
-        self.assertEqual(lines[1], "True 0")
+        self.assertEqual(lines[1], "1 True")
+        self.assertEqual(lines[2], "True 0 1")
 
     def test_capped_units_are_not_marked(self):
         # A unit compiled at the recompile cap carries no mark: a plan change
@@ -1475,6 +1632,81 @@ class TestCompilePolicy(JitTestCase):
     """What and when the default mode (on) compiles (Python/jit.c): a word
     that has not run compiles as a stub, a site that flips back goes
     generic, and recompiles back off."""
+
+    def test_a_word_that_missed_misses_to_a_generic_copy(self):
+        # The float at the end misses both int arms.  A compile after that
+        # gives each word a copy of its family's generic arm, which the
+        # word's miss goes to: the frame stays in compiled code, and no
+        # miss leaves for the evaluator.
+        src = """
+            import sys, _testinternalcapi as t
+            def f(xs):
+                s = 0
+                for x in xs:
+                    s += x * 3
+                return s
+            ints = list(range(50))
+            for _ in range(10):
+                f(ints)
+            if sys._jit.is_enabled():
+                t.jit_compile(f.__code__)
+                before = t.jit_unit(f.__code__)["miss_copies"]
+            print(f(ints + [1.5]))
+            if sys._jit.is_enabled():
+                t.jit_compile(f.__code__)
+                after = t.jit_unit(f.__code__)["miss_copies"]
+                misses = t.jit_stats()["exits"]["miss"]
+            print([f(ints + [1.5]) for _ in range(5)])
+            if sys._jit.is_enabled():
+                print(before, after, t.jit_stats()["exits"]["miss"] - misses)
+        """
+        expected = run(src, "jit=off")
+        for mode in ("on", "always"):
+            with self.subTest(mode=mode):
+                out = run(src, f"jit={mode}").splitlines()
+                self.assertEqual(out[:2], expected.splitlines())
+                self.assertEqual(out[2], "0 2 0")
+
+    def test_a_word_that_starts_missing_recompiles_once(self):
+        # g compiles while every object is an A, so its attribute read has
+        # no miss copy.  The B then misses in the compiled copy without
+        # changing the word's arm: the first such miss asks for one
+        # recompile (its own cap, apart from the deopts), which gives the
+        # word its miss copy, after which no miss leaves for the evaluator.
+        src = """
+            import sys, _testinternalcapi as t
+            t.set_jit_warmup(4)
+            class A:
+                def __init__(self):
+                    self.x = 1
+            class B:
+                def __init__(self):
+                    self.y = 0
+                    self.x = 2
+            def g(objs):
+                s = 0
+                for o in objs:
+                    s += o.x
+                return s
+            a = [A() for _ in range(100)]
+            for _ in range(10):
+                g(a)
+            mixed = a[:49] + [B()] + a[:50]
+            print([g(mixed) for _ in range(40)][-1])
+            if sys._jit.is_enabled():
+                misses = t.jit_stats()["exits"]["miss"]
+            print(sum(g(mixed) for _ in range(10)))
+            if sys._jit.is_enabled():
+                u = t.jit_unit(g.__code__)
+                print(u["miss_copies"] > 0, u["miss_recompiles"], u["deopts"],
+                      t.jit_stats()["exits"]["miss"] - misses)
+        """
+        expected = run(src, "jit=off")
+        for mode in ("on", "always"):
+            with self.subTest(mode=mode):
+                out = run(src, f"jit={mode}").splitlines()
+                self.assertEqual(out[:2], expected.splitlines())
+                self.assertEqual(out[2], "True 1 0 0")
 
     def test_a_word_that_has_not_run_is_a_stub(self):
         # The branch's words had not run when f compiled: they are stubs,
@@ -1623,52 +1855,57 @@ class TestCompilePolicy(JitTestCase):
 
     def test_recompiles_back_off(self):
         # A word that leaves its specialised arm makes the unit stale; the
-        # code recompiles once it has earned another warm-up, and after two
-        # such recompiles it runs on with the changed words diverted
+        # code recompiles once it has earned another warm-up.  The first
+        # word's miss asked for that recompile (its own cap), so the deopts
+        # answer the next two words, and after those the code runs on with
+        # the fourth word diverted
         out = run("""
             import _testinternalcapi as t
             t.set_jit_warmup(4)
-            def f(n, l1, l2, l3):
+            def f(n, l1, l2, l3, l4):
                 s = 0
                 for i in range(n):
                     a, b = l1
                     c, d = l2
                     e, g = l3
-                    s += a + c + e
+                    h, j = l4
+                    s += a + c + e + h
                 return s
             T, L = (1, 2), [1, 2]
             for i in range(10):
-                f(100, T, T, T)
+                f(100, T, T, T, T)
             u = t.jit_unit(f.__code__)
             print(u["deopts"], u["invalid"])
             # One word changes: stale, and not recompiled within fewer events
             # than the warm-up
             t.set_jit_warmup(100)
-            f(60, L, T, T)
+            f(60, L, T, T, T)
             u = t.jit_unit(f.__code__)
-            print(u["deopts"], u["published"])
+            print(u["deopts"], u["miss_recompiles"], u["published"])
             compiles = u["compiles"]
-            f(1, L, T, T)
+            f(1, L, T, T, T)
             print(t.jit_unit(f.__code__)["compiles"] == compiles)
             for i in range(10):
-                f(100, L, T, T)
+                f(100, L, T, T, T)
             u = t.jit_unit(f.__code__)
             print(u["compiles"] > compiles, u["invalid"], u["published"])
             for i in range(10):
-                f(100, L, L, T)
+                f(100, L, L, T, T)
             for i in range(10):
-                f(100, L, L, L)
+                f(100, L, L, L, T)
+            for i in range(10):
+                f(100, L, L, L, L)
             u = t.jit_unit(f.__code__)
             print(u["deopts"], u["invalid"], u["diverted"] > 0)
-            print(f(10, L, L, L))
+            print(f(10, L, L, L, L))
         """, "jit=on")
         lines = out.splitlines()
         self.assertEqual(lines[0], "0 0")
-        self.assertEqual(lines[1], "1 False")
+        self.assertEqual(lines[1], "0 1 False")
         self.assertEqual(lines[2], "True")
         self.assertEqual(lines[3], "True 0 True")
         self.assertEqual(lines[4], "2 0 True")
-        self.assertEqual(lines[5], "30")
+        self.assertEqual(lines[5], "40")
 
 
     def test_a_loop_over_the_l1i_is_declined(self):

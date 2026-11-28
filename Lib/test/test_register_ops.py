@@ -562,15 +562,13 @@ class ArmKindTests(unittest.TestCase):
                          ["entry outline: a macro's blocks are its consumers'; "
                           "outline the consumer's block"])
 
-    def test_an_outlined_region_leaves_the_unit(self):
-        # Its function runs in the evaluator: an exit that goes on in the
-        # copy is refused, also in a block that the region reaches
+    def test_an_outlined_region_may_go_on(self):
+        # Its function rejoins the frame's unit at the next word or the
+        # target (rop_cgen.rejoin())
         arm = ("family F() exits(next);\n"
                "arm F.A split effects() feedback() exits(next)\n"
                "{ entry() outline: goto Rest(); Rest(): exit next(); }\n")
-        self.assertEqual(self.messages(arm),
-                         ["Rest: exit next in an outlined region, whose function "
-                          "runs in the evaluator: end the region before it"])
+        self.assertEqual(self.messages(arm), [])
 
     def test_observer_gates(self):
         src = ("family F() exits(next) events(CALL);\n"

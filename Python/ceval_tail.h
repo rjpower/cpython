@@ -99,14 +99,13 @@ typedef PyValue (Py_IR_TAIL_CC *_PyIRTailFn)(Py_IR_TAIL_PARAMS);
         Py_MUSTTAIL return IR_TAIL_ID(NAME)(tstate, frame, next_instr, ir_word); \
     } while (0)
 
-/* Give the values that an arm's tail closes parked (ROP_TAIL_CLOSE,
- * Python/ceval_macros.h), which have no count, their last counts back before
- * any code runs, then close them in close order.  The values leave the
- * activation first, so that the closes, which run code, see none parked.
- * close_dispatch calls it, and compiled code calls it before it goes on to
- * its next copy (Python/jit_stencils.c).  Cold, so that a copy keeps the
- * path that calls it in its cold part. */
-extern _Py_COLD_FUNCTION void _PyEval_CloseParked(PyThreadState *tstate);
+/* Close the values that an arm's tail closes parked, as close_dispatch
+ * does (Python/ceval_evaluator.h): compiled code calls it before it goes on
+ * to its next copy.  The stencils declare the call cold
+ * (Python/jit_stencils.c), so that a copy keeps the path that calls it in
+ * its cold part; the function itself is compiled for speed, because an arm
+ * may close at every run. */
+extern void _PyEval_CloseParked(PyThreadState *tstate);
 
 /* The entries of the two evaluators, where a frame goes on at next_instr
  * after the other one switched it (the switch word, IR_H_SWITCH, or an

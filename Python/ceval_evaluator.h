@@ -119,14 +119,43 @@ IR_TAIL_FN(observe_word)
 }
 #endif
 
-/* The cold exit of an arm's tail closes (ROP_TAIL_CLOSE,
- * Python/ceval_macros.h): give the values that it parked, which have no
- * count, their last counts back before any code runs, close them in close
- * order, then dispatch next_instr.  The values leave the activation first,
- * so that the closes, which run code, see none parked. */
+/* Give the values that an arm's tail closes parked (ROP_TAIL_CLOSE,
+ * Python/ceval_macros.h), which have no count, their last counts back
+ * before any code runs, then close them in close order.  The values leave
+ * the activation first, so that the closes, which run code, see none
+ * parked.  An arm whose tail closes run every time (SliceWrite.Generic)
+ * runs this as often as itself: close_dispatch inlines it, and the copies
+ * of the baseline JIT call _PyEval_CloseParked(). */
+static inline void
+close_parked(PyThreadState *tstate)
+{
+    _PyEvalActivation *activation = IR_ACTIVATION();
+    int n = activation->tail_closes;
+    assert(0 < n && n <= _PyEval_TAIL_CLOSES);
+    PyValue parked[_PyEval_TAIL_CLOSES];
+    for (int i = 0; i < n; i++) {
+        parked[i] = activation->tail_close[i];
+        _PyValue_RestoreLast(parked[i]);
+    }
+    activation->tail_closes = 0;
+    for (int i = 0; i < n; i++) {
+        PyValue_XCLOSE(parked[i]);
+    }
+}
+
+#if !IR_OBSERVING
+void
+_PyEval_CloseParked(PyThreadState *tstate)
+{
+    close_parked(tstate);
+}
+#endif
+
+/* The exit of an arm's tail closes: close what it parked, then dispatch
+ * next_instr */
 IR_TAIL_FN(close_dispatch)
 {
-    _PyEval_CloseParked(tstate);
+    close_parked(tstate);
     /* The cold exit of an outlined region that compiled code ran: the
      * frame goes back to its unit */
     IR_JIT_SWITCH();

@@ -150,6 +150,7 @@ IR_JIT_EXIT(_JIT_LABEL_gen_return);
  * they parked by a call, and the copy goes on to its next word's or its
  * target's copy, as the arm would without them: the frame stays in the
  * unit */
+extern _Py_COLD_FUNCTION void _PyEval_CloseParked(PyThreadState *tstate);
 #undef ROP_TAIL_DISPATCH
 #define ROP_TAIL_DISPATCH() \
     do { \

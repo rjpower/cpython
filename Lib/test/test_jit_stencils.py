@@ -164,6 +164,27 @@ class TableTests(unittest.TestCase):
                          {h.symbol for h in s.holes
                           if h.kind is Kind.EXTERN})
 
+    def test_generic_slow_paths_are_shared(self):
+        # A generic arm's frame push (an outlined region) and its native
+        # call (a function row) are one body in libpython that every copy
+        # calls: the copies keep the guards and the publication only
+        cases = {
+            "Call_Generic": {"_PyEval_JitOut_Out_Call_Generic_Python",
+                             "_PyRop_CallNative"},
+            "CallKw_Generic": {"_PyEval_JitOut_Out_CallKw_Generic_Python",
+                               "_PyRop_CallNative"},
+            "GetAttr_Generic": {"_PyEval_JitOut_Out_GetAttr_Generic_Framed"},
+            "GetItem_Generic": {"_PyEval_JitOut_Out_GetItem_Generic_Framed"},
+        }
+        for name, shared in cases.items():
+            with self.subTest(arm=name):
+                s = self.by_name[name]
+                externs = {h.symbol for h in s.holes if h.kind is Kind.EXTERN}
+                self.assertLessEqual(shared, externs)
+                self.assertFalse({"PyMem_Malloc", "_Py_CheckRecursiveCallPy",
+                                  "_PyFrame_CopyConstSlotsMore"} & externs)
+                self.assertLess(len(s.parts[0].data), 1024)
+
     def test_jump_table(self):
         tables = [s for s in self.table.stencils if s.parts[2] is not None]
         if not tables:

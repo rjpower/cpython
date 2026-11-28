@@ -3283,6 +3283,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_Unpack_Generic_Iterable)
         }
 
 #ifndef IR_JIT_STENCILS
+IR_OUTLINED_FN(Out_GetAttr_Generic_Framed);
+#endif
+
+#ifndef IR_JIT_STENCILS
 IR_OUTLINED_FN(Cold_GetAttr_Generic_adapt_before_use_getattr2_Sample);
 #endif
 
@@ -3303,6 +3307,84 @@ typedef struct __attribute__((__may_alias__)) {
 static_assert(sizeof(rop_in_Cold_GetAttr_Generic_getattr_at_origin1_Moved) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 #ifndef IR_JIT_STENCILS
 IR_OUTLINED_FN(Cold_GetAttr_Generic_getattr_at_origin1_Moved);
+#endif
+
+#ifndef IR_JIT_STENCILS
+#undef IR_SHARED_REGION
+#define IR_SHARED_REGION 1
+IR_OUTLINED_FN(Out_GetAttr_Generic_Framed) {
+    // GetAttr.Generic: the region from rop_GetAttr_Generic_Framed
+    int opcode = ROP_HANDLER_GetAttr_Generic;
+    (void)opcode;
+    _PyIRWord *const this_instr = next_instr;
+    (void)this_instr;
+    next_instr += 1;
+    PyValue *const home_obj = &IR_SLOT(IR_B(ir_word));
+    _PyInterpreterFrame * c;
+    _PyAttrRecipe out1;
+    int ret2;
+    int adapt_before_use_getattr2_ci;
+    int ret3;
+    int adapt_before_use_getattr2_cLGetattribute;
+    int ret4;
+    int adapt_before_use_getattr2_cLProperty;
+    int ret5;
+    int adapt_before_use_getattr2_cLGetSet;
+    int ret6;
+    int adapt_before_use_getattr2_cLNonDescriptorNoDict;
+    int ret7;
+    int adapt_before_use_getattr2_cLNonDescriptorValues;
+    int ret8;
+    int adapt_before_use_getattr2_cLClass;
+    int ret9;
+    int adapt_before_use_getattr2_cLPointerSlot;
+    int ret10;
+    int adapt_before_use_getattr2_cLValueSlot;
+    int ret11;
+    int adapt_before_use_getattr2_cLHint;
+    int ret12;
+    int adapt_before_use_getattr2_cLModule;
+    int ret13;
+    int adapt_before_use_getattr2_cp;
+    int ret14;
+    int adapt_before_use_getattr2_cm;
+    int ret15;
+    PyValueBorrow a_view0;
+    PyValue a_owned0;
+    PyValue ret16;
+    PyValue own_obj = PyValue_NULL;
+    PyValue old_dst;
+    PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+    _PyRopAnchors a_all17;
+    _PyRopSrcs srcs18;
+    _PyRopAnchors a_all19;
+    PyValue z;
+    PyValue getattr_at_origin1_value;
+    PyValue getattr_at_origin1_kept;
+    PyValue getattr_at_origin1_dropped;
+    _PyAttrRecipe adapt_before_use_getattr2_ri;
+    _PyAttrRecipe adapt_before_use_getattr2_rs;
+    _PyAttrRecipe adapt_before_use_getattr2_rm;
+    _PyAttrRecipe adapt_before_use_getattr2_rModule;
+    _PyAttrRecipe adapt_before_use_getattr2_rHint;
+    _PyAttrRecipe adapt_before_use_getattr2_rValueSlot;
+    _PyAttrRecipe adapt_before_use_getattr2_rPointerSlot;
+    _PyAttrRecipe adapt_before_use_getattr2_rClass;
+    _PyAttrRecipe adapt_before_use_getattr2_rNonDescriptorValues;
+    _PyAttrRecipe adapt_before_use_getattr2_rNonDescriptorNoDict;
+    _PyAttrRecipe adapt_before_use_getattr2_rGetSet;
+    _PyAttrRecipe adapt_before_use_getattr2_rProperty;
+    _PyAttrRecipe adapt_before_use_getattr2_rGetattribute;
+    goto rop_GetAttr_Generic_Framed;
+    rop_GetAttr_Generic_Framed:
+    IR_STUB_ESCAPE();
+    IR_PUBLISH_IP();
+    c = _PyAttr_PushFrame(tstate, frame, this_instr, home_obj, _PyRop_NameAt(frame, IR_C(ir_word)));
+    ROP_ENTER(c, IR_A(ir_word));
+}
+#undef IR_SHARED_REGION
+#define IR_SHARED_REGION 0
+IR_OUTLINED_HOT_JIT_ENTRY(Out_GetAttr_Generic_Framed)
 #endif
 
 #ifndef IR_JIT_STENCILS
@@ -3377,10 +3459,7 @@ IR_OUTLINED_FN(Cold_GetAttr_Generic_adapt_before_use_getattr2_Sample) {
     }
     goto rop_GetAttr_Generic_Lookup;
     rop_GetAttr_Generic_Framed:
-    IR_STUB_ESCAPE();
-    IR_PUBLISH_IP();
-    c = _PyAttr_PushFrame(tstate, frame, this_instr, home_obj, _PyRop_NameAt(frame, IR_C(ir_word)));
-    ROP_ENTER(c, IR_A(ir_word));
+    IR_OUTLINE_HOT_GOTO(Out_GetAttr_Generic_Framed);
     rop_GetAttr_Generic_adapt_before_use_getattr2_Sample:
     IR_PUBLISH_IP();
     ret2 = _PyAttr_ClassifyGetAttr(PyValue_Borrow(*home_obj), this_instr, ((_PyFbAttr *)IR_FB(IR_D(ir_word))), _PyRop_NameAt(frame, IR_C(ir_word)), &out1);
@@ -3863,10 +3942,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_Generic_getattr_at_origin1_Moved)
             }
             goto rop_GetAttr_Generic_Lookup;
             rop_GetAttr_Generic_Framed:
-            IR_STUB_ESCAPE();
-            IR_PUBLISH_IP();
-            c = _PyAttr_PushFrame(tstate, frame, this_instr, home_obj, _PyRop_NameAt(frame, IR_C(ir_word)));
-            ROP_ENTER(c, IR_A(ir_word));
+            IR_OUTLINE_HOT_GOTO(Out_GetAttr_Generic_Framed);
             rop_GetAttr_Generic_adapt_before_use_getattr2_Sample:
             IR_OUTLINE_GOTO(Cold_GetAttr_Generic_adapt_before_use_getattr2_Sample);
             rop_GetAttr_Generic_Lookup:
@@ -4479,6 +4555,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetMethod_Generic_getmethod_at_origin1_Moved)
         }
 
 #ifndef IR_JIT_STENCILS
+IR_OUTLINED_FN(Out_GetItem_Generic_Framed);
+#endif
+
+#ifndef IR_JIT_STENCILS
 IR_OUTLINED_FN(Cold_GetItem_Generic_adapt_before_use_getitem2_Sample);
 #endif
 
@@ -4503,6 +4583,62 @@ typedef struct __attribute__((__may_alias__)) {
 static_assert(sizeof(rop_in_Cold_GetItem_Generic_getitem_at_origin1_Moved) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 #ifndef IR_JIT_STENCILS
 IR_OUTLINED_FN(Cold_GetItem_Generic_getitem_at_origin1_Moved);
+#endif
+
+#ifndef IR_JIT_STENCILS
+#undef IR_SHARED_REGION
+#define IR_SHARED_REGION 1
+IR_OUTLINED_FN(Out_GetItem_Generic_Framed) {
+    // GetItem.Generic: the region from rop_GetItem_Generic_Framed
+    int opcode = ROP_HANDLER_GetItem_Generic;
+    (void)opcode;
+    _PyIRWord *const this_instr = next_instr;
+    (void)this_instr;
+    next_instr += 1;
+    PyValue *const home_obj = &IR_SLOT(IR_B(ir_word));
+    PyValue *const home_key = &IR_SLOT(IR_C(ir_word));
+    _PyInterpreterFrame * c;
+    int ret1;
+    int adapt_before_use_getitem2_c1;
+    int ret2;
+    int adapt_before_use_getitem2_cgi;
+    int ret3;
+    int adapt_before_use_getitem2_c6;
+    int ret4;
+    int adapt_before_use_getitem2_c5;
+    int ret5;
+    int adapt_before_use_getitem2_c4;
+    int ret6;
+    int adapt_before_use_getitem2_c3;
+    int ret7;
+    int adapt_before_use_getitem2_c2;
+    int ret8;
+    PyValueBorrow a_view0;
+    PyValue a_owned0;
+    PyValueBorrow a_view1;
+    PyValue a_owned1;
+    PyValue ret9;
+    PyValue own_obj = PyValue_NULL;
+    PyValue own_key = PyValue_NULL;
+    PyValue old_dst;
+    PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+    _PyRopAnchors a_all10;
+    _PyRopSrcs srcs11;
+    _PyRopAnchors a_all12;
+    PyValue z;
+    PyValue getitem_at_origin1_value;
+    PyValue getitem_at_origin1_kept;
+    PyValue getitem_at_origin1_dropped;
+    goto rop_GetItem_Generic_Framed;
+    rop_GetItem_Generic_Framed:
+    IR_STUB_ESCAPE();
+    IR_PUBLISH_IP();
+    c = _PyRop_PushGetItem(tstate, frame, this_instr, home_obj, home_key);
+    ROP_ENTER(c, IR_A(ir_word));
+}
+#undef IR_SHARED_REGION
+#define IR_SHARED_REGION 0
+IR_OUTLINED_HOT_JIT_ENTRY(Out_GetItem_Generic_Framed)
 #endif
 
 #ifndef IR_JIT_STENCILS
@@ -4555,10 +4691,7 @@ IR_OUTLINED_FN(Cold_GetItem_Generic_adapt_before_use_getitem2_Sample) {
     }
     goto rop_GetItem_Generic_Lookup;
     rop_GetItem_Generic_Framed:
-    IR_STUB_ESCAPE();
-    IR_PUBLISH_IP();
-    c = _PyRop_PushGetItem(tstate, frame, this_instr, home_obj, home_key);
-    ROP_ENTER(c, IR_A(ir_word));
+    IR_OUTLINE_HOT_GOTO(Out_GetItem_Generic_Framed);
     rop_GetItem_Generic_adapt_before_use_getitem2_Sample:
     IR_PUBLISH_IP();
     ret1 = _PyRop_ClassifyGetItem(((_PyFbBinary *)IR_FB(IR_D(ir_word))), PyValue_Borrow(*home_obj), PyValue_Borrow(*home_key));
@@ -4907,10 +5040,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetItem_Generic_getitem_at_origin1_Moved)
             }
             goto rop_GetItem_Generic_Lookup;
             rop_GetItem_Generic_Framed:
-            IR_STUB_ESCAPE();
-            IR_PUBLISH_IP();
-            c = _PyRop_PushGetItem(tstate, frame, this_instr, home_obj, home_key);
-            ROP_ENTER(c, IR_A(ir_word));
+            IR_OUTLINE_HOT_GOTO(Out_GetItem_Generic_Framed);
             rop_GetItem_Generic_adapt_before_use_getitem2_Sample:
             IR_OUTLINE_GOTO(Cold_GetItem_Generic_adapt_before_use_getitem2_Sample);
             rop_GetItem_Generic_Lookup:

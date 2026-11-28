@@ -4434,6 +4434,18 @@ _PyEval_call_run_instrumented_result(PyThreadState *tstate, _PyInterpreterFrame 
     return (_PyCallResult){status, NULL};
 }
 
+Py_NO_INLINE PyValue
+_PyRop_CallNative(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                  PyValue *fn, const _PyIRWord *head)
+{
+    assert(fn == &_PyFrame_Slots(frame)[IR_B(head[0])]);
+    PyValue receiver;
+    PyValue callable = call_expand_method(*fn, rop_call_self_state(frame, head),
+                                          &receiver);
+    return call_vector_impl(tstate, frame, head, callable, receiver,
+                            rop_call_keywords(head));
+}
+
 Py_NO_INLINE _PyInterpreterFrame *
 _PyRop_PushPython(PyThreadState *tstate, _PyInterpreterFrame *frame,
                   PyValue *fn, _PyInstr *head)

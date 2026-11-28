@@ -11,7 +11,16 @@ Read the [goal](GOAL.md), [active plan](issues/interpreter-performance56/plan.md
 in that order. The [roadmap](ROADMAP.md) gives stage outcomes; [process](PROCESS.md)
 and [handoff](HANDOFF.md) explain development and runtime coordination.
 
-**Current work (2026-11-23):** [regions89](issues/register-semantics59/regions89.md):
+**Current work (2026-11-28):** the [rir90 plan](design/proposals/rir90.md)
+moved semantics to register families, a typed language that generates the
+tail-calling interpreter and the copy-and-patch baseline JIT's stencils.
+The method JIT's basic fixes are done and selected as `pyjit/golden` at
+`1b22f7f63c7`.  In its default mode it runs 0.982 of golden87's time and
+0.969 of its own interpreter's ([status](STATUS.md)).  Next is the
+[v0 tracing JIT](design/proposals/tracing-v0.md), designed and waiting for
+the user's direction.
+
+**Earlier (2026-11-23):** [regions89](issues/register-semantics59/regions89.md):
 every handler, stub, helper and primitive carries declared contracts that
 the generator verifies, and words without inline code call shared stubs
 generated at build time instead of whole-handler forms. Then tighter inline
@@ -54,10 +63,10 @@ upstream's time ([results](issues/register-semantics59/gap82.md#results)). The
 [active plan](issues/interpreter-performance56/plan.md#previous-wave-gap82-the-gap-to-upstream-after-h5)
 lists the phases and [handoff](HANDOFF.md) the worktrees.
 
-The selected runtime is golden85 at `2a9ea8c4f69`, branch `pyjit/round85-golden`,
-selected on 2026-11-22. Golden84 (`4be2eb5d31f`, `pyjit/round84-golden`),
-golden82 (`5194e957c5d`, `pyjit/round82-golden`) and
-golden73 (`44f066f5fd5`, `pyjit/round73-golden`) remain comparison controls.
+The selected runtime is `pyjit/golden`, the one running golden branch, at
+`1b22f7f63c7` (tag `pyjit-golden-20261128-methodjit90`), selected on
+2026-11-28.  Golden87 (`684a98eb30e`) is the timing control; earlier
+goldens are tags (`pyjit-golden-*`).
 Both independently implemented
 [execution-state72](design/proposals/execution-state72.md) units are closed and
 rejected: cold ownership maps demonstrated no packing benefit, and carried-value

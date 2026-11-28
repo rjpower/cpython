@@ -4,14 +4,33 @@ Canonical documentation is this checkout; its runtime source is stale. **Do
 not build it.** Start with [GOAL](GOAL.md), the
 [active plan](issues/interpreter-performance56/plan.md), [STATUS](STATUS.md),
 [architecture](design/runtime-architecture.md) and [process](PROCESS.md).
-The selected runtime is golden86, the [tight86](issues/register-semantics59/tight86.md)
-integration at `3cac420ddbf`, selected by the user on 2026-11-22. Golden85
-(`2a9ea8c4f69`, [hot85](issues/register-semantics59/hot85.md)), golden84
-(`4be2eb5d31f`, [parity84](issues/register-semantics59/parity84.md)) and
-golden82 (`5194e957c5d`, [gap82](issues/register-semantics59/gap82.md)) are
-earlier goldens and frozen controls. The earlier
-selection, [execution-boundary73](design/proposals/execution-boundary73.md),
-was selected as golden73 on 2026-11-16 with the logging regression accepted. The
+The selected runtime is `pyjit/golden`, the one running golden branch, at
+`1b22f7f63c7` (tag `pyjit-golden-20261128-methodjit90`), selected on
+2026-11-28.  Golden87 (`684a98eb30e`) is the timing control.  Earlier
+goldens are tags (`pyjit-golden-*`).
+
+## Current worktrees and builds (2026-11-28)
+
+A cleanup on 2026-11-28 removed every inactive worktree, build and branch.
+Unmerged branches survive as `archive/<branch>` tags, local and remote.  The
+retained worktrees and builds below are under `BASE`
+(`/home/power/code/cpython/.worktrees/python-boil-the-ocean/build`):
+
+| Tree | Branch | Responsibility |
+|---|---|---|
+| `worktrees/rir90` | `pyjit/rir90` | Integration; builds `rir90-{release,assert,debug}` and `rir90-clang` |
+| `worktrees/contract87` | detached at golden87 | Source of the frozen `golden87-{release,assert,debug}` builds; never rebuild them |
+| `worktrees/regions89` | `pyjit/regions89` | Template that `mkbuild.sh` copies builds from |
+| `worktrees/rir90-guard` | | `guard-check.sh` (shifted handler ids) with the `rir90guard-assert` build |
+
+Evidence for rir90 is under
+`BASE/pyjit-link-wave1/register-semantics59/rir90` (`int/` for integration,
+`bench/` for timing, one directory per unit).  The coordinator log is
+`BASE/pyjit-link-wave1/register-semantics59/regions89/coordinator.md`, and
+the unit table is `regions89/int/agents.tsv`.  The sections below are the
+history of earlier checkpoints; most of the worktrees they name are gone.
+
+The
 [trial report](issues/register-semantics59/report.md) owns measured outcomes;
 this file owns execution logistics.
 

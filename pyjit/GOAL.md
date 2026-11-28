@@ -6,45 +6,39 @@ extensions. Preserve Python behavior, explicit ownership and useful
 observation APIs.
 
 Selected runtime: `pyjit/golden`, the one running golden branch, at
-`fdec1631680` (tag `pyjit-golden-20261128-basics90`), selected on
+`1b22f7f63c7` (tag `pyjit-golden-20261128-methodjit90`), selected on
 2026-11-28.  It is rir90: register families as the one statement of
 semantics, a tail-calling interpreter, and a copy-and-patch baseline JIT
 compiled from the interpreter's own arms.  In its default warm-up mode it
-runs 0.995 of golden87's time on the timed all-29 geomean (golden87 with
-its JIT off), and 0.976 of its own interpreter's.  The interpreter alone
-runs 1.019 of golden87.  golden87 (`684a98eb30e`, tag
+runs 0.982 of golden87's time on the timed all-29 geomean (golden87 with
+its JIT off; cold 0.989), and 0.969 of its own interpreter's.  The
+interpreter alone runs 1.013 of golden87.  golden87 (`684a98eb30e`, tag
 `pyjit-golden-20261123-contract87`) ran 0.876 of upstream's time and stays
 the timing control.  Earlier goldens are tags (`pyjit-golden-*`).
 
 ## Next steps
 
-The [tiers87 plan](design/proposals/tiers87.md) sets three phases:
+The [tiers87 plan](design/proposals/tiers87.md) set three phases; the
+[rir90 plan](design/proposals/rir90.md) moved semantics to register
+families before the compilers:
 
-1. **Contract87, the interpreter's last wave** (done: golden87). The cases generator exports
-   one operation contract: each handler as uops with operands, ownership,
-   effects, guard facts, typed transfers and a feedback schema, and every
-   handler with a function form. The other units improve the shared runtime
-   that compiled code also calls: native calls, raise and catch, attribute
-   misses and the frame's exec pointer. Stack bytecode recovery lands
-   alongside. Interpreter tuning that a compiler removes (dispatch, decode,
-   operand views, layout) stops.
-2. **A baseline method JIT, Sparkplug style** (active:
-   [jit88](issues/register-semantics59/jit88.md)). It compiles a warm code
-   object's IR words to x86-64 with interpreter frames unchanged. Each word
-   becomes a generated inline template or a call to its handler's function
-   form; every word boundary is an interpreter state, so it needs no
-   deoptimization.
-3. **A tracing JIT.** It records hot loops in the interpreter, expands each
-   handler into its uops, optimizes in SSA from the declared guard facts and
-   effects, and exits through frame homes to baseline code or the
-   interpreter. It shares the baseline's assembler and code cache. An
-   optimizing method tier waits for evidence that traces leave a gap.
+1. **Contract87, the interpreter's last stack wave** (done: golden87).
+2. **A baseline method JIT** (done: the selected runtime).  Copy-and-patch
+   from the interpreter's own arms, one form per arm; every word boundary
+   is an interpreter state, so it needs no deoptimization.
+3. **A tracing JIT** (designed: [tracing v0](design/proposals/tracing-v0.md),
+   waiting for the user's direction).  A recording evaluator expands each
+   arm from a template generated from its family, builds SSA from the
+   declared guards, facts and effects, and exits through the frame slots to
+   baseline code or the interpreter.  It shares the baseline's code memory
+   and entries.  An optimizing method tier waits for evidence that traces
+   leave a gap.
 
-`Python/bytecodes.c` and its generator are the one statement of what an
-operation does. The interpreter, the baseline's helpers and templates, and
-the tracer's uop expansion are generated from it. Hand-written machine
-lowering is limited to a closed set of value primitives, each tested against
-its C definition.
+The register families (`Python/register_ops/*.rop`) are the one statement
+of what an operation does.  The interpreter's arms, the baseline's
+stencils and the tracer's templates are generated from them.  Hand-written
+machine lowering is limited to a closed set of value primitives, each
+tested against its C definition.
 
 ## Standing decisions
 

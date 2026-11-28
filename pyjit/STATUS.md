@@ -2,7 +2,25 @@
 
 ## Live state
 
-**Selected: golden87, 2026-11-23.** `684a98eb30e` (`pyjit/round87-golden`,
+**Selected: `pyjit/golden` at `1b22f7f63c7`, 2026-11-28** (tag
+`pyjit-golden-20261128-methodjit90`).  This is rir90 with the method JIT's
+cleanup round merged (CL, MS and GF, below).  `pyjit/golden` is the one
+running golden branch; earlier goldens are tags.  The previous golden,
+`fdec1631680` (tag `pyjit-golden-20261128-basics90`), was promoted earlier
+the same day.  Timing against golden87 with its JIT off (all-29):
+- the JIT in its default warm-up mode runs 0.982 of golden87's time (cold
+  0.989), and 0.969 of its own interpreter's;
+- the interpreter alone runs 1.013 of golden87.
+
+The full suites pass on release and assert, with the JIT `on`, `always` and
+off, and on clang-21 under `on` (175,885 tests each).  The one exception
+is release off, where one test failed: a race between parallel workers on
+the fixed shared-memory name `/a:b` in
+`test_that_shared_memory_name_with_colons_has_no_resource_tracker_errors`.
+It passes alone.  The build is gcc 15; clang-21 builds and passes but runs
+1.049.
+
+**Timing control: golden87, 2026-11-23.** `684a98eb30e` (`pyjit/round87-golden`,
 tag `pyjit-golden-20261123-contract87`, pushed) is
 [contract87](issues/register-semantics59/contract87.md)'s integration, the
 first phase of the [tiers87](design/proposals/tiers87.md) plan: golden86
@@ -38,7 +56,7 @@ Astra's [design](design/proposals/rir90-astra-design.md) and
 the end condition agreed with the user, the register IR and the
 interpreter hold no reference to the stack at step D, and tests check it.
 
-`pyjit/rir90` at `fdec1631680` (pushed; OB, JX, TI, EP, LR, CO, GN, FP, OM, LY, JT, J1, HS, J2, J3, J4, TR, J5, CR, JC and HT merged, below) holds:
+`pyjit/rir90` at `1b22f7f63c7` (pushed; OB, JX, TI, EP, LR, CO, GN, FP, OM, LY, JT, J1, HS, J2, J3, J4, TR, J5, CR, JC, HT, CL, MS and GF merged, below) holds:
 - the foundation: F0, the language; F1, its checker; F2, the generated
   products; F3, the stack-op translator; P0, per-arm tables;
 - the pilot families: locals, constants and `Move` (P1), `Add` (P2),
@@ -726,6 +744,105 @@ off; `bench/rir90-basics-fdec1631680.md` in the rir90 evidence):
 
 Full suites at this join (175,873 tests each, no re-runs) pass on release
 and assert, with the JIT `on`, `always` and off.
+
+The user's direction (2026-11-28): checkpoint `fdec1631680` as the golden,
+then finish the method JIT's basic fixes and cleanups, then design the v0
+tracing JIT (design only).
+
+**CL, merged at `0c32579875b`**: the compiler and the code model.
+- clang-21 builds and passes, with `preserve_none` on the evaluator's
+  tail-call convention (`Py_IR_TAIL_CC`, `ceval_tail.h`); gcc keeps
+  `no_callee_saved_registers`.  The stencil reader handles clang's output,
+  and clang lays the arms out in `IR_TARGET_LAYOUT` order.
+- Field holes are load displacements: a home access is one
+  `movq _JIT_HOME_X+8*I(%base)` (`IR_HOME_LOAD`, `IR_HOME_WRITE`,
+  `IR_HOME_TAKE`).
+- No aggregate over 16 bytes crosses an arm's out-of-line call, which
+  removes stack-protector triggers.
+
+Results: under gcc, `on` runs 0.980 of its instructions from the
+displacement holes.  clang's top-20 arms run 3,026 instructions against
+gcc's 3,940, with 298 register moves against 578, but its whole program
+runs 7% more instructions with the JIT off and 9% more under `on`.  The
+causes are tag-range tests, helpers left out of line, and no cold split;
+raytrace's L1i misses are 63M against 44M.  gcc stays the golden's
+compiler.
+
+**MS, merged at `09079f91568`**: misses stay compiled, generic copies
+shrink, dead units go.
+- A specialised word whose entry has missed gets a copy of its family's
+  generic stencil, and its miss binds there.  A word has missed if its
+  entry is POLY or MEGA, its counter is off cooldown, or `jit_missed` is
+  set.  A word that first misses in compiled code asks for one recompile.
+- A superseded unit is freed once no activation runs it.
+- Generic slow paths run in shared functions: the binary operator dispatch,
+  `AttrWrite.Generic`'s store and delete, and `Call.Generic`'s native
+  call.  Outlined regions rejoin the unit.
+
+Results:
+- Miss exits per run fall from 107k to 18 on deltablue, from 76k to 0 on
+  richards and from 39k to 0 on chaos.
+- regex_compile's JIT memory falls from 10.4 MB to 3.57 MB.
+- `Call.Generic`'s copy falls from 2,368 to 746 bytes.
+- fannkuch runs 4,255M instructions with the JIT off, from 4,385M.
+
+**GF, merged at `1b22f7f63c7`**: generators.
+- `ForIter.Gen`, `Send.Gen`, `Yield.Ordinary` and `YieldFrom.Delegated`
+  run in one shared generated function each, as `Call.Exact` does.  Their
+  compiled copies are 19 bytes, from 561-1,005, so a compiled switch is the
+  interpreter's switch plus one direct jump.
+- The assembler checks a delegation loop's shape once
+  (`check_delegation_loops`), so the chain walks no longer test it at
+  every level of every resume.
+
+Results:
+- The generators kernel runs 552M instructions with the JIT off, from 665M
+  (golden87 572M).
+- Under `on` it ran up to 1.078 of the interpreter's cycles because its
+  code no longer fitted the op cache.  It now runs 0.966, paired, in
+  steady state, with MS merged.
+- A depth-8 delegation chain runs 975 instructions per item, from 1,280
+  (golden87 1,199).
+
+The user asked whether a per-code sum of instructions against the
+interpreter could decline such codes.  It could not.  Under `on`, every
+kernel ran at most 1.001 of the interpreter's instructions: generators
+0.966, raytrace 0.918, logging_format 0.933.  Yet five kernels ran
+1.03-1.08 of the interpreter's time at `fdec1631680`.  The losses were
+front-end footprint, which an instruction count does not see.
+
+Timing at `1b22f7f63c7` (all-29, CPU 15, against golden87 with its JIT
+off; `bench/rir90-final-1b22f7f63c7.table.md` in the rir90 evidence; a
+first pass that overlapped the suites is kept and not used):
+- **JIT `on` 0.982** (from 0.995; cold 0.989, from 1.005), **0.969 of
+  the interpreter's time** (from 0.976).  `on` is faster than the
+  interpreter on 23 of 29 kernels (from 19), and at or below golden87 on
+  19 (from 15);
+- generators fall from 1.071 to 0.983 of the interpreter, raytrace from
+  1.063 to 1.014, logging_format from 1.078 to 1.029, deltablue from 1.032
+  to 0.978;
+- still slower under `on`: unpack_sequence 1.052, logging_simple 1.036,
+  richards 1.035, pickle 1.021.  unpack_sequence's codes are declined (no
+  unit).  On a quiet core it runs 1.001 of the interpreter's instructions
+  and 1.047 of its cycles under `on`, for a cause not yet found;
+- **interpreter 1.013** (from 1.019);
+- **clang-21, `on`: 1.049** (cold 1.057).  It is faster than gcc on only
+  3 of 29 kernels.
+
+**TV, the v0 tracing JIT, design done 2026-11-28**
+([design](design/proposals/tracing-v0.md); loom artifact
+`tracing-v0-design`).  The design rests on five decisions:
+- a recording evaluator, compiled a third time from the evaluator source,
+  which expands each arm from a trace template that the generator prints
+  from its `.rop` graph;
+- an SSA trace IR over the families' own rows;
+- snapshots over the frame slots, which are the one stack all three tiers
+  share, with one generic exit handler and real inlined frames in v0;
+- alias classes and a reentry epoch, so a release or call that runs no
+  Python does not end the trace;
+- a direct x86-64 emitter.
+
+v0 is units U1-U6.  It is waiting for the user's direction.
 
 **Closed: regions89, 2026-11-24**
 ([record](issues/register-semantics59/regions89.md)): declared operation

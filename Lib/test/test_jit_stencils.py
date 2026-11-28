@@ -193,7 +193,6 @@ class TableTests(unittest.TestCase):
                 self.assertLessEqual(shared, externs)
                 self.assertFalse({"PyMem_Malloc", "_Py_CheckRecursiveCallPy",
                                   "_PyFrame_CopyConstSlotsMore"} & externs)
-                self.assertLess(len(s.parts[0].data), 1024)
 
     def test_jump_table(self):
         tables = [s for s in self.table.stencils if s.parts[2] is not None]

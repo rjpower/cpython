@@ -174,6 +174,9 @@ class Kind(enum.Enum):
 
 HOLES = {k.value: k for k in Kind if k.value.startswith("_JIT_")}
 FIELDS = {Kind.FIELD_A: "A", Kind.FIELD_B: "B", Kind.FIELD_C: "C", Kind.FIELD_D: "D"}
+# The homes the fields name (IR_HOME_LOAD, Python/jit_stencils.c): holes of
+# the field's kind in the displacement of a mov from the frame's slots
+HOMES = {f"_JIT_HOME_{f}": k for k, f in FIELDS.items()}
 
 
 class Patch(enum.Enum):
@@ -183,6 +186,7 @@ class Patch(enum.Enum):
     VALUE32 = "value32"     # S + A - P modulo 2^32: a field's value
     IMM32 = "imm32"         # S as a signed 32-bit immediate
     ABS64 = "abs64"         # S + A: an address in a slot of the GOT
+    HOME32 = "home32"       # S * 8 + A, within 32 signed bits: a home's displacement
 
 
 # The exits of the declarations (rop_model's exit kinds) and the holes the
@@ -281,6 +285,20 @@ class Refused(Exception):
 def is_lea_rip(code: bytes, at: int) -> bool:
     """lea disp32(%rip), %reg with disp32 at `at`"""
     return at >= 2 and code[at - 2] == 0x8D and code[at - 1] & 0xC7 == 0x05
+
+
+def is_mov_disp32(code: bytes, at: int) -> bool:
+    """A 64-bit mov from or to disp32(%reg), or of an imm32 to it, with
+    disp32 at `at`: REX.W, opcode 8B, 89 or C7 /0, a ModRM of mode 2, and a
+    SIB with no index when the base is %rsp or %r12"""
+    def mov(i: int) -> bool:
+        return (i >= 1 and code[i - 1] & 0xFA == 0x48
+                and (code[i] in (0x8B, 0x89)
+                     or (code[i] == 0xC7 and code[i + 1] & 0x38 == 0)))
+    if at >= 3 and code[at - 1] >> 6 == 2 and code[at - 1] & 7 != 4:
+        return mov(at - 2)
+    return (at >= 4 and code[at - 2] >> 6 == 2 and code[at - 2] & 7 == 4
+            and code[at - 1] & 0x38 == 0x20 and mov(at - 3))
 
 
 def is_call_or_branch(code: bytes, at: int) -> bool:
@@ -647,6 +665,14 @@ class Reader:
         where = f"{name} {PARTS[part]}+{r.offset:#x}"
         sym = r.symbol
         t = r.type
+        if sym.name in HOMES:
+            if t != Reloc.R_X86_64_32S:
+                self.refuse(where, f"{reloc_name(t)} against {sym.name}")
+                return None
+            if not is_mov_disp32(code, r.offset):
+                self.refuse(where, f"home hole {sym.name} outside a mov disp32(%reg)")
+                return None
+            return Hole(part, r.offset, HOMES[sym.name], Patch.HOME32, r.addend)
         if sym.name in HOLES:
             kind = HOLES[sym.name]
             if t not in (Reloc.R_X86_64_PC32, Reloc.R_X86_64_PLT32):

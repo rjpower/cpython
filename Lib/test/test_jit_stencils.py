@@ -109,7 +109,9 @@ class TableTests(unittest.TestCase):
             for h in s.holes:
                 with self.subTest(arm=s.name, hole=h):
                     self.assertIn(h.kind, ok)
-                    if h.kind in stencils.FIELDS:
+                    if h.kind in stencils.FIELDS and h.patch is stencils.Patch.HOME32:
+                        self.assertTrue(stencils.is_mov_disp32(s.parts[h.part].data, h.offset))
+                    elif h.kind in stencils.FIELDS:
                         self.assertIs(h.patch, stencils.Patch.VALUE32)
                         self.assertTrue(stencils.is_lea_rip(s.parts[h.part].data, h.offset))
                     elif h.kind.value in stencils.HOLES:
@@ -226,18 +228,27 @@ class RefusalTests(unittest.TestCase):
 
     def test_unknown_relocation_kind(self):
         data = bytearray(object_bytes())
-        rela, _ = find_relocation(data, "Add_Int_TLL", "_JIT_A")
+        rela, _ = find_relocation(data, "Add_Int_TLL", "_JIT_HOME_A")
         r_info, = struct.unpack_from("<Q", data, rela + 8)
         struct.pack_into("<Q", data, rela + 8,
                          (r_info & ~0xFFFFFFFF) | stencils.Reloc.R_X86_64_64)
-        self.assertRefused(bytes(data), "Add_Int_TLL", "R_X86_64_64", "_JIT_A")
+        self.assertRefused(bytes(data), "Add_Int_TLL", "R_X86_64_64", "_JIT_HOME_A")
 
     def test_field_outside_lea(self):
+        # GetAttr.Shape_TL reads field D, its feedback entry, as a value
         data = bytearray(object_bytes())
-        _, at = find_relocation(data, "Add_Int_TLL", "_JIT_B")
+        _, at = find_relocation(data, "GetAttr_Shape_TL", "_JIT_D")
         self.assertEqual(data[at - 2], 0x8D)
-        data[at - 2] = 0x8B         # mov _JIT_B(%rip), not lea
-        self.assertRefused(bytes(data), "Add_Int_TLL", "outside a lea")
+        data[at - 2] = 0x8B         # mov _JIT_D(%rip), not lea
+        self.assertRefused(bytes(data), "GetAttr_Shape_TL", "outside a lea")
+
+    def test_home_outside_mov(self):
+        data = bytearray(object_bytes())
+        _, at = find_relocation(data, "Add_Int_TLL", "_JIT_HOME_A")
+        opcode = at - 2 if data[at - 1] & 7 != 4 else at - 3
+        self.assertIn(data[opcode], (0x8B, 0x89, 0xC7))
+        data[opcode] = 0x8D         # lea _JIT_HOME_A(%reg), not mov
+        self.assertRefused(bytes(data), "Add_Int_TLL", "outside a mov")
 
     def test_undeclared_hole(self):
         # Jump_Poll declares no miss: a MISS hole is not allowed in it

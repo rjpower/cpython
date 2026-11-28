@@ -178,6 +178,12 @@ patch(uint8_t *base, const _PyJitHole *h, uintptr_t S)
                 return -1;
             }
             break;
+        case _PyJit_PATCH_HOME32:
+            value = (int64_t)S * (int64_t)sizeof(PyValue) + h->addend;
+            if (value != (int32_t)value) {
+                return -1;
+            }
+            break;
         case _PyJit_PATCH_ABS64: {
             uint64_t v = (uint64_t)S + (uint64_t)(int64_t)h->addend;
             memcpy(at, &v, sizeof(v));

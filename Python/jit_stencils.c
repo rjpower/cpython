@@ -20,6 +20,11 @@
  *   displacement is the value less the end of the instruction, modulo
  *   2^32.  The reader refuses a field hole in any other instruction;
  *
+ *   the homes the fields name: _JIT_HOME_A to _JIT_HOME_D, the
+ *   displacement of a mov to or from the home in the frame's slots, a
+ *   32-bit signed value, the field's value times 8 plus the addend
+ *   (IR_HOME_LOAD below);
+ *
  *   the exits: tail calls of the code holes below, each with the arm's
  *   state.  The declared cold exits are tail calls of functions declared
  *   cold, which is what makes GCC move the paths that lead to them into
@@ -47,6 +52,10 @@ IR_JIT_FIELD_HOLE(A);
 IR_JIT_FIELD_HOLE(B);
 IR_JIT_FIELD_HOLE(C);
 IR_JIT_FIELD_HOLE(D);
+IR_JIT_FIELD_HOLE(HOME_A);
+IR_JIT_FIELD_HOLE(HOME_B);
+IR_JIT_FIELD_HOLE(HOME_C);
+IR_JIT_FIELD_HOLE(HOME_D);
 
 #define IR_JIT_EXIT(NAME) \
     extern Py_IR_TAIL_CC __attribute__((visibility("hidden"))) \
@@ -114,6 +123,40 @@ IR_JIT_EXIT(_JIT_LABEL_gen_return);
 #define IR_B(W) IR_JIT_FIELD(B)
 #define IR_C(W) IR_JIT_FIELD(C)
 #define IR_D(W) IR_JIT_FIELD(D)
+
+/* A home that a field names, read and written by one mov whose
+ * displacement from the frame's slots is the hole: no instruction computes
+ * the field.  The asm reads, or reads and writes, all the slots (the
+ * operand IR_JIT_HOMES), which orders it with every other access to them;
+ * a read is not volatile, so two with no write between are one.  A write of
+ * a constant (NULL) stores it as an immediate.  H, the home's address, is
+ * only checked. */
+#undef IR_HOME_LOAD
+#undef IR_HOME_WRITE
+#undef IR_HOME_TAKE
+#define IR_JIT_HOMES() (*(PyValue (*)[IR_FIELD_MAX + 1])frame->base)
+#define IR_HOME_LOAD(H, X, I) \
+    ({ \
+        PyValue ir_jit_v; \
+        __asm__("movq _JIT_HOME_" #X "+%c2(%1), %0" \
+                : "=r"(ir_jit_v.bits) \
+                : "r"(frame->base), "i"(8 * (I)), "m"(IR_JIT_HOMES())); \
+        ir_jit_v; \
+    })
+#define IR_HOME_WRITE(H, X, I, V) \
+    do { \
+        PyValue ir_jit_w = (V); \
+        assert((H) >= frame->base); \
+        __asm__("movq %1, _JIT_HOME_" #X "+%c2(%3)" \
+                : "+m"(IR_JIT_HOMES()) \
+                : "re"(ir_jit_w.bits), "i"(8 * (I)), "r"(frame->base)); \
+    } while (0)
+#define IR_HOME_TAKE(H, X, I) \
+    ({ \
+        PyValue ir_jit_t = IR_HOME_LOAD(H, X, I); \
+        IR_HOME_WRITE(H, X, I, PyValue_NULL); \
+        ir_jit_t; \
+    })
 #define ir_word FT_ATOMIC_LOAD_UINT64_RELAXED(*this_instr)
 
 #undef DISPATCH

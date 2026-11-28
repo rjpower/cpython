@@ -56,6 +56,8 @@ typedef enum {
     _PyJit_PATCH_VALUE32,       // S + A - P modulo 2^32 (a field's value)
     _PyJit_PATCH_IMM32,         // S, a signed 32-bit immediate
     _PyJit_PATCH_ABS64,         // S + A, 64 bits: a slot of the GOT
+    _PyJit_PATCH_HOME32,        // S * 8 + A, within 32 signed bits: the
+                                // displacement of a field's home
 } _PyJitPatch;
 
 typedef struct {

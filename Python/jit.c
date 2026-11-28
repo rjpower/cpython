@@ -178,6 +178,12 @@ patch(uint8_t *base, const _PyJitHole *h, uintptr_t S)
                 return -1;
             }
             break;
+        case _PyJit_PATCH_HOME32:
+            value = (int64_t)S * (int64_t)sizeof(PyValue) + h->addend;
+            if (value != (int32_t)value) {
+                return -1;
+            }
+            break;
         case _PyJit_PATCH_ABS64: {
             uint64_t v = (uint64_t)S + (uint64_t)(int64_t)h->addend;
             memcpy(at, &v, sizeof(v));
@@ -356,6 +362,11 @@ support_init_locked(void)
         int rc;
         if (h->kind == _PyJit_HOLE_EXTERN) {
             rc = patch_extern(base, h, &via_plt);
+        }
+        else if (h->kind == _PyJit_HOLE_SUPPORT) {
+            /* A load of a GOT slot of the image itself (clang's support
+             * functions keep some) */
+            rc = patch(base, h, (uintptr_t)base);
         }
         else {
             assert(h->kind == _PyJit_HOLE_TPOFF);

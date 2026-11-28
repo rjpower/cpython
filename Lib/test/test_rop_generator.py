@@ -197,7 +197,8 @@ class ArmLoweringTests(unittest.TestCase):
         p = rop_generator.lower_all(program, rop_generator.number_arms(program))
         text = "\n".join(p.lowered["F.Copy"].body)
         order = [text.index(mark) for mark in (
-            "own_x = _PyFrame_TakeHome(", "old_dst = *", "_PyFrame_WriteHome(frame, home_dst",
+            "own_x = IR_HOME_TAKE(home_x,", "old_dst = IR_HOME_LOAD(home_dst,",
+            "IR_HOME_WRITE(home_dst,",
             "ROP_TAIL_CLOSE(own_x,", "ROP_TAIL_CLOSE(old_dst,")]
         self.assertEqual(order, sorted(order))
         self.assertEqual(text.count("ROP_TAIL_CLOSE(own_x,"), 1)
@@ -231,7 +232,7 @@ class ArmLoweringTests(unittest.TestCase):
         self.assertEqual(program.diagnostics, ())
         p = rop_generator.lower_all(program, rop_generator.number_arms(program))
         text = "\n".join(p.lowered["F.Copy"].body)
-        self.assertIn("_PyFrame_WriteHome(frame, home_x, PyValue_NULL);", text)
+        self.assertIn("IR_HOME_WRITE(home_x, B, 0, PyValue_NULL);", text)
         self.assertNotIn("own_x", text)
         self.assertEqual(text.count("ROP_TAIL_CLOSE("), 1)
 
@@ -266,7 +267,7 @@ class ArmLoweringTests(unittest.TestCase):
             self.assertNotIn("_PyRop_AnchorForCall(", body)
             self.assertNotIn("_PyRop_AnchorArg(", body)
             self.assertNotIn("&(_PyRop", body)
-        self.assertIn("a_view0 = PyValue_Borrow(*home_x);", text)
+        self.assertIn("a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));", text)
         self.assertIn("a_owned1 = (ir_word & IR_F_LOCAL_C) ? PyValue_DUP(a_view1) "
                       ": PyValue_NULL;", text)
         hot = text[:text.index("DISPATCH();")]
@@ -305,7 +306,8 @@ class ArmLoweringTests(unittest.TestCase):
         text = "\n".join(p.lowered["W.Drop"].body)
         self.assertNotIn("IR_F_LOCAL", text)
         order = [text.index(mark) for mark in (
-            "own_window_cursor = _PyFrame_TakeHome(", "own_window_value = _PyFrame_TakeHome(",
+            "own_window_cursor = IR_HOME_TAKE(home_window_cursor, A, 1)",
+            "own_window_value = IR_HOME_TAKE(home_window_value, A, 2)",
             "ROP_TAIL_CLOSE(own_window_value,", "ROP_TAIL_CLOSE(own_window_cursor,")]
         self.assertEqual(order, sorted(order))
 
@@ -448,7 +450,7 @@ class ColdRegionTests(unittest.TestCase):
         self.assertEqual(c.live, [("int64_t", "full")])
         body = "\n".join(c.body)
         self.assertIn("_PyValue_BoxInt64(full)", body)
-        self.assertIn("_PyFrame_WriteHome(frame, home_dst, z);", body)
+        self.assertIn("IR_HOME_WRITE(home_dst, A, 0, z);", body)
         self.assertIn("DISPATCH();", body)
 
     def test_a_float_arm_boxes_nan_out_of_line(self):
@@ -956,7 +958,7 @@ class LocalsArmTests(unittest.TestCase):
         rest = text[text.index("TARGET(GetAttr_Shape)"):]
         rest = rest[:rest.index("\n        }\n")]
         self.assertIn("if (!(ir_word & IR_F_LOCAL_B))", rest)
-        self.assertIn("old_dst = *home_dst;", rest)
+        self.assertIn("old_dst = IR_HOME_LOAD(home_dst, A, 0);", rest)
 
     def test_only_a_member_drops_an_old_value(self):
         # A projection is a temporary but not vacant: an arm without members
@@ -967,7 +969,7 @@ class LocalsArmTests(unittest.TestCase):
         text = out.getvalue()
         body = text[text.index("TARGET(ForIter_Generic)"):]
         body = body[:body.index("\n        }\n")]
-        self.assertIn("old_pair_cursor = *home_pair_cursor;", body)
+        self.assertIn("old_pair_cursor = IR_HOME_LOAD(home_pair_cursor, B, 1);", body)
         self.assertNotIn("assert(PyValue_IsNull(", body)
 
     def test_the_metadata_lists_rows_and_declared_arms(self):

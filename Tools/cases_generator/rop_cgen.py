@@ -196,6 +196,12 @@ def row_signature(x: Extern) -> tuple[str, list[str]]:
         else:
             raise Unsupported(f"{x.name}: parameter {p.name} has no C type for an "
                               "inline row's out-of-line copy")
+    # The payload an outcome takes through the last parameter (CSource.out)
+    for i, o in enumerate(conv.outcomes):
+        if CSource.out in o.payload:
+            out_type = x.result.cases[i].params[o.payload.index(CSource.out)].type
+            params.append(f"{c_type(out_type)} *")
+            break
     if conv.returns is CReturn.void:
         ret = "void"
     elif conv.returns in (CReturn.pointer, CReturn.handle):
@@ -855,6 +861,34 @@ class ArmLowerer:
             self.declare(name, "PyValue *const", f"&IR_SLOT({self.home_index(operand)})")
         return self.homes[operand]
 
+    def home_field(self, operand: str) -> tuple[str, int] | None:
+        """The head's field that names an operand's home, and the home's
+        place after the slot it names; None for an operand word's field"""
+        group, i = self.parts.get(operand, (operand, 0))
+        slot = self.slot(group)
+        return (slot.name, i) if slot.word == 0 else None
+
+    def home_load(self, operand: str) -> str:
+        """The value in an operand's home.  The bindings address a home
+        that a head's field names by the field (IR_HOME_LOAD,
+        Python/ceval_macros.h): a stencil folds it into the mov."""
+        home, f = self.home(operand), self.home_field(operand)
+        return f"IR_HOME_LOAD({home}, {f[0]}, {f[1]})" if f else f"(*{home})"
+
+    def home_write(self, operand: str, value: str) -> str:
+        """The statement that writes value to an operand's home"""
+        home, f = self.home(operand), self.home_field(operand)
+        if f:
+            return f"IR_HOME_WRITE({home}, {f[0]}, {f[1]}, {value});"
+        return f"_PyFrame_WriteHome(frame, {home}, {value});"
+
+    def home_take(self, operand: str) -> str:
+        """The value in an operand's home, which is cleared"""
+        home, f = self.home(operand), self.home_field(operand)
+        if f:
+            return f"IR_HOME_TAKE({home}, {f[0]}, {f[1]})"
+        return f"_PyFrame_TakeHome(frame, {home})"
+
     def is_vector(self, operand: str) -> bool:
         """An argument descriptor (Args): its homes follow in the payload
         words.  Other vector operands are spans (is_span_operand)."""
@@ -945,7 +979,7 @@ class ArmLowerer:
             view, owned = f"{name}_view{i}", f"{name}_owned{i}"
             self.declare(view, "PyValueBorrow")
             self.declare(owned, "PyValue")
-            self.emit(f"{view} = PyValue_Borrow(*{self.home(item.name)});")
+            self.emit(f"{view} = PyValue_Borrow({self.home_load(item.name)});")
             fixed = self.is_local(item.name)
             if fixed is not None:
                 self.emit(f"{owned} = {f'PyValue_DUP({view})' if fixed else 'PyValue_NULL'};")
@@ -1125,7 +1159,7 @@ class ArmLowerer:
         if e.callee == "use":
             (arg,) = e.args
             assert isinstance(arg, Name)
-            return f"PyValue_Borrow(*{self.home(arg.name)})"
+            return f"PyValue_Borrow({self.home_load(arg.name)})"
         if e.callee == "dup":
             (arg,) = e.args
             return f"PyValue_DUP({self.expr_text(arg)})"
@@ -1134,13 +1168,12 @@ class ArmLowerer:
             # instruction takes a count of its own; a temporary gives its own
             (arg,) = e.args
             assert isinstance(arg, Name)
-            home = self.home(arg.name)
+            load, take = self.home_load(arg.name), self.home_take(arg.name)
             self.acquired.add(arg.name)
             fixed = self.is_local(arg.name)
             if fixed is not None:
-                return f"PyValue_DUP(*{home})" if fixed else f"_PyFrame_TakeHome(frame, {home})"
-            return (f"({self.flag_test(arg.name)} ? PyValue_DUP(*{home}) "
-                    f": _PyFrame_TakeHome(frame, {home}))")
+                return f"PyValue_DUP({load})" if fixed else take
+            return f"({self.flag_test(arg.name)} ? PyValue_DUP({load}) : {take})"
         if e.callee == "unwrap":
             (arg,) = e.args
             return self.expr_text(arg)
@@ -1534,17 +1567,17 @@ class ArmLowerer:
                 # A local keeps its value: nothing to clear or close
                 owners[d.subject] = None
                 continue
-            home, flag = self.home(d.subject), self.local_flag(d.subject)
+            flag = self.local_flag(d.subject)
             view = self.views.get(d.subject)
             if view is not None and facts.uncounted(view):
                 # A value that owns no count: clearing the home retires it
                 owners[d.subject] = None
-                self.emit_temporary(flag, f"_PyFrame_WriteHome(frame, {home}, PyValue_NULL);")
+                self.emit_temporary(flag, self.home_write(d.subject, "PyValue_NULL"))
                 continue
             owner = "own_" + cname(d.subject)
             self.declare(owner, "PyValue", "PyValue_NULL")
             owners[d.subject] = owner
-            self.emit_temporary(flag, f"{owner} = _PyFrame_TakeHome(frame, {home});")
+            self.emit_temporary(flag, f"{owner} = {self.home_take(d.subject)};")
         for d in olds:
             if d.subject in stored:
                 continue
@@ -1552,7 +1585,7 @@ class ArmLowerer:
                 self.emit(f"assert(PyValue_IsNull(*{self.home(d.subject)}));")
                 continue
             self.declare("old_" + cname(d.subject), "PyValue")
-            self.emit(f"old_{cname(d.subject)} = *{self.home(d.subject)};")
+            self.emit(f"old_{cname(d.subject)} = {self.home_load(d.subject)};")
         for target, value in stored.items():
             # The closes may run finalizers, which a stub reports
             self.escape()
@@ -1563,9 +1596,9 @@ class ArmLowerer:
                 continue
             home = self.home(b.target)
             if isinstance(b.value, Null):
-                self.emit(f"_PyFrame_WriteHome(frame, {home}, PyValue_NULL);")
+                self.emit(self.home_write(b.target, "PyValue_NULL"))
                 continue
-            self.emit(f"_PyFrame_WriteHome(frame, {home}, {self.expr(b.value)});")
+            self.emit(self.home_write(b.target, self.expr(b.value)))
             check = "Temp" if b.target in self.index_parts else "Home"
             self.emit(f"_PyValue_Check{check}(*{home});")
         scalar = [b for b in s.bindings if not b.vector]

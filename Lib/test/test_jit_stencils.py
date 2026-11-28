@@ -31,6 +31,9 @@ if not OBJECT.exists():
     raise unittest.SkipTest(f"{OBJECT} is not built")
 
 Kind = stencils.Kind
+# GCC moves an arm's cold paths to a part of their own; clang, without a
+# profile, keeps them in the hot part
+CLANG = "clang" in (sysconfig.get_config_var("CC") or "")
 
 
 def object_bytes() -> bytes:
@@ -106,7 +109,9 @@ class TableTests(unittest.TestCase):
             for h in s.holes:
                 with self.subTest(arm=s.name, hole=h):
                     self.assertIn(h.kind, ok)
-                    if h.kind in stencils.FIELDS:
+                    if h.kind in stencils.FIELDS and h.patch is stencils.Patch.HOME32:
+                        self.assertTrue(stencils.is_mov_disp32(s.parts[h.part].data, h.offset))
+                    elif h.kind in stencils.FIELDS:
                         self.assertIs(h.patch, stencils.Patch.VALUE32)
                         self.assertTrue(stencils.is_lea_rip(s.parts[h.part].data, h.offset))
                     elif h.kind.value in stencils.HOLES:
@@ -122,10 +127,14 @@ class TableTests(unittest.TestCase):
 
     def test_cold_parts(self):
         cold = [s for s in self.table.stencils if s.parts[1] is not None]
-        self.assertGreater(len(cold), len(self.table.stencils) * 9 // 10)
+        if CLANG:
+            self.assertEqual(cold, [])
+        else:
+            self.assertGreater(len(cold), len(self.table.stencils) * 9 // 10)
 
     @unittest.skipUnless("-DNDEBUG" in (sysconfig.get_config_var("OPT") or ""),
                          "with assertions, GCC keeps some arms' shared miss tails hot")
+    @unittest.skipIf(CLANG, "clang makes no cold parts")
     def test_misses_are_cold(self):
         # A miss leaves from the cold part of every arm that has a generic
         for s in self.table.stencils:
@@ -201,6 +210,7 @@ class TableTests(unittest.TestCase):
             self.assertTrue(any(h.kind is Kind.PART and h.target == 2 and h.part != 2
                                 for h in s.holes))
 
+    @unittest.skipIf(CLANG, "clang makes no cold parts")
     def test_jump_table_spans_hot_and_cold(self):
         # GCC keeps Binary_Int's cases hot; point one entry at the cold part,
         # as it may when it splits a case off
@@ -237,7 +247,11 @@ class TableTests(unittest.TestCase):
         names = [name for name, _, _ in self.table.support_items]
         self.assertEqual(len(names), len(set(names)))
         for h in self.table.support_holes:
-            self.assertIn(h.kind, (Kind.EXTERN, Kind.TPOFF))
+            # A support function may load a slot of the image's own GOT
+            if h.kind is Kind.SUPPORT:
+                self.assertTrue(h.symbol.startswith(stencils.GOT))
+            else:
+                self.assertIn(h.kind, (Kind.EXTERN, Kind.TPOFF))
         size = len(self.table.support.data)
         for s in self.table.stencils:
             for h in s.holes:
@@ -259,18 +273,27 @@ class RefusalTests(unittest.TestCase):
 
     def test_unknown_relocation_kind(self):
         data = bytearray(object_bytes())
-        rela, _ = find_relocation(data, "Add_Int_TLL", "_JIT_A")
+        rela, _ = find_relocation(data, "Add_Int_TLL", "_JIT_HOME_A")
         r_info, = struct.unpack_from("<Q", data, rela + 8)
         struct.pack_into("<Q", data, rela + 8,
                          (r_info & ~0xFFFFFFFF) | stencils.Reloc.R_X86_64_64)
-        self.assertRefused(bytes(data), "Add_Int_TLL", "R_X86_64_64", "_JIT_A")
+        self.assertRefused(bytes(data), "Add_Int_TLL", "R_X86_64_64", "_JIT_HOME_A")
 
     def test_field_outside_lea(self):
+        # GetAttr.Shape_TL reads field D, its feedback entry, as a value
         data = bytearray(object_bytes())
-        _, at = find_relocation(data, "Add_Int_TLL", "_JIT_B")
+        _, at = find_relocation(data, "GetAttr_Shape_TL", "_JIT_D")
         self.assertEqual(data[at - 2], 0x8D)
-        data[at - 2] = 0x8B         # mov _JIT_B(%rip), not lea
-        self.assertRefused(bytes(data), "Add_Int_TLL", "outside a lea")
+        data[at - 2] = 0x8B         # mov _JIT_D(%rip), not lea
+        self.assertRefused(bytes(data), "GetAttr_Shape_TL", "outside a lea")
+
+    def test_home_outside_mov(self):
+        data = bytearray(object_bytes())
+        _, at = find_relocation(data, "Add_Int_TLL", "_JIT_HOME_A")
+        opcode = at - 2 if data[at - 1] & 7 != 4 else at - 3
+        self.assertIn(data[opcode], (0x8B, 0x89, 0xC7))
+        data[opcode] = 0x8D         # lea _JIT_HOME_A(%reg), not mov
+        self.assertRefused(bytes(data), "Add_Int_TLL", "outside a mov")
 
     def test_undeclared_hole(self):
         # Jump_Poll declares no miss: a MISS hole is not allowed in it
@@ -334,7 +357,8 @@ class RelaxationTests(unittest.TestCase):
         # adaptation sample did, before the sample became cold) shares the
         # slot that the PLT's jumps use
         table = stencils.read_stencils(object_bytes())
-        got = [h for s in table.stencils for h in s.holes
+        got = [h for holes in [s.holes for s in table.stencils] + [table.support_holes]
+               for h in holes
                if h.kind is Kind.SUPPORT and h.symbol.startswith(stencils.GOT)]
         slots = [h for h in table.support_holes if h.patch is stencils.Patch.ABS64]
         # One slot per symbol, for the loads and for the PLT's jumps

@@ -408,16 +408,17 @@ _PyRop_DictPut(PyValue *dict, PyValue key, PyValue value)
 }
 
 /* Unpack and UnpackStar (Python/register_ops/displays.rop): the values of
- * the iterable, in target order, staged in a new tuple that the items hold,
- * so that a failure part-way leaves every home as it was.  The source stays
- * in its home and is held across the call. */
-static int
-rop_unpack(PyValue *source_home, int before, int after, Py_ssize_t count,
-           _PyRopItems *out)
+ * the iterable, in target order, staged in a new tuple of count items, so
+ * that a failure part-way leaves every home as it was; NULL with the
+ * exception set.  The source stays in its home and is held across the call.
+ * The inline rows take the items (pycore_rop_rows.h, _PyRop_StagedItems()). */
+PyObject *
+_PyRop_StageIterable(PyValue *source_home, int before, int after,
+                     Py_ssize_t count)
 {
     PyThreadState *tstate = _PyThreadState_GET();
     PyValue seq = PyValue_DUP(PyValue_Borrow(*source_home));
-    int ok = 0;
+    PyObject *staged = NULL;
     // A number is not iterable
     if (!PyValue_IsObject(PyValue_Borrow(seq))) {
         _PyErr_Format(tstate, PyExc_TypeError,
@@ -425,7 +426,7 @@ rop_unpack(PyValue *source_home, int before, int after, Py_ssize_t count,
                       PyValue_TYPE(PyValue_Borrow(seq))->tp_name);
         goto done;
     }
-    PyObject *staged = PyTuple_New(count);
+    staged = PyTuple_New(count);
     if (staged == NULL) {
         goto done;
     }
@@ -436,60 +437,35 @@ rop_unpack(PyValue *source_home, int before, int after, Py_ssize_t count,
         for (Py_ssize_t i = 0; i < count; i++) {
             items[i] = PyValue_NULL;
         }
-        Py_DECREF(staged);
-        goto done;
+        Py_CLEAR(staged);
     }
-    *out = (_PyRopItems){items, staged, count};
-    ok = 1;
 done:
     PyValue_CLOSE(seq);
-    return ok ? 0 : -1;
+    return staged;
 }
 
-int
-_PyRop_UnpackIterable(PyValue *source_home, Py_ssize_t n, _PyRopItems *out)
-{
-    return rop_unpack(source_home, (int)n, -1, n, out);
-}
-
-int
-_PyRop_UnpackStar(PyValue *source_home, Py_ssize_t shape, _PyRopItems *out)
-{
-    int before = shape & 0xFF, after = shape >> 8;
-    return rop_unpack(source_home, before, after, before + 1 + after, out);
-}
-
-/* The specialized arms: the items of an exact tuple or list of n items.  The
- * guard has checked the type and length.  The list's length is checked
- * again under its lock.  In the free-threaded build, and for a list longer
- * than a park, the items are a tuple copied under the lock; otherwise no
- * code runs until the publish has written them.  A list that changed goes
- * the generic way. */
-int
-_PyRop_UnpackList(PyValue *source_home, Py_ssize_t n, _PyRopItems *out)
+/* Unpack.List's staged items: a tuple of the n items of the exact list,
+ * copied under its lock, or, when the list's length changed since the
+ * guard, the items of any iterable */
+PyObject *
+_PyRop_StageList(PyValue *source_home, Py_ssize_t n)
 {
     PyObject *seq_o = PyValue_AsKnownObjectBorrow(PyValue_Borrow(*source_home));
     assert(PyList_CheckExact(seq_o));
-    int same = 1, failed = 0;
+    PyObject *copy = NULL;
+    int same = 1;
     Py_BEGIN_CRITICAL_SECTION(seq_o);
-    if (PyList_GET_SIZE(seq_o) != n) {
-        same = 0;
+    if (PyList_GET_SIZE(seq_o) == n) {
+        copy = _PyTuple_FromValueArray(_PyList_ITEMS(seq_o), n);
     }
-#ifndef Py_GIL_DISABLED
-    else if (n <= _PY_ROP_PARK) {
-        *out = (_PyRopItems){_PyList_ITEMS(seq_o), NULL, n};
-    }
-#endif
     else {
-        PyObject *copy = _PyTuple_FromValueArray(_PyList_ITEMS(seq_o), n);
-        failed = copy == NULL;
-        *out = (_PyRopItems){copy ? _PyTuple_ITEMS(copy) : NULL, copy, n};
+        same = 0;
     }
     Py_END_CRITICAL_SECTION();
     if (!same) {
-        return _PyRop_UnpackIterable(source_home, n, out);
+        return _PyRop_StageIterable(source_home, (int)n, -1, n);
     }
-    return failed ? -1 : 0;
+    return copy;
 }
 
 bool

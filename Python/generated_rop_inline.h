@@ -90,7 +90,13 @@ static_assert(_Generic(((_PyGlobalRecipe *)0)->builtins_version, uint32_t: 1, de
 static_assert(_Generic(((_PyGlobalRecipe *)0)->index, uint32_t: 1, default: 0),
               "recipe Global.index: _PyGlobalRecipe.index is not uint32_t");
 
-/* Rows declared inline: always inlined into every arm that calls them */
+/* Rows declared inline: always inlined into every arm that calls them.
+ * Each definition carries Py_ALWAYS_INLINE: clang ignores the attribute
+ * when it only follows the definition, which is an error here. */
+#ifdef __clang__
+#pragma clang diagnostic push
+#pragma clang diagnostic error "-Wignored-attributes"
+#endif
 static Py_ALWAYS_INLINE bool _PyRop_FloatOperands(PyValueBorrow, PyValueBorrow);
 static Py_ALWAYS_INLINE bool _PyRop_ExactPositional(_PyInterpreterFrame *, const _PyIRWord *, const _PyFbCall *);
 static Py_ALWAYS_INLINE _PyInterpreterFrame *_PyRop_PushExact(PyThreadState *, _PyInterpreterFrame *, PyValue *, const _PyIRWord *, const _PyFbCall *);
@@ -102,6 +108,12 @@ static Py_ALWAYS_INLINE bool _PyRop_PlanFits(PyThreadState *, _PyInterpreterFram
 static Py_ALWAYS_INLINE bool _PyRop_NotPythonCallable(PyValueBorrow);
 static Py_ALWAYS_INLINE bool _PyRop_PyCallableEx(PyValueBorrow);
 static Py_ALWAYS_INLINE bool _PyRop_NotPyCallableEx(PyValueBorrow);
+static Py_ALWAYS_INLINE int _PyRop_UnpackIterable(PyValue *, size_t, _PyRopItems *);
 static Py_ALWAYS_INLINE _PyRopItems _PyRop_UnpackTuple(PyValue *, size_t);
+static Py_ALWAYS_INLINE int _PyRop_UnpackList(PyValue *, size_t, _PyRopItems *);
+static Py_ALWAYS_INLINE int _PyRop_UnpackStar(PyValue *, uint16_t, _PyRopItems *);
 static Py_ALWAYS_INLINE bool _PyRop_ClaimableForGenerator(PyThreadState *, PyValueBorrow);
 static Py_ALWAYS_INLINE PyValue PyValue_FromDouble(double);
+#ifdef __clang__
+#pragma clang diagnostic pop
+#endif

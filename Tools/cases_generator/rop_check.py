@@ -21,7 +21,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from rop_catalog import (HEAD_FLAG_ENUMS, CONVENTIONS, ENVIRONMENT, CSource, Convention, EVIDENCE_KEYS,
+from rop_catalog import (HEAD_FLAG_ENUMS, CONVENTIONS, ENVIRONMENT, Convention, EVIDENCE_KEYS,
                          FEEDBACK_ROOTS, HOME_GROUP_PARTS, HOME_GROUPS, INDEX_BITS, HomePart, LINEAR_HANDLES,
                          TARGET_BITS, TRANSFER_EXITS, AccessMode,
                          LINEAR_SCHEMA_CTORS, READ_ONLY_EFFECTS, SCHEMA_FIELDS,
@@ -1157,13 +1157,12 @@ def check_extern(c: Checker, x: Extern) -> None:
 def inline_refusal(x: Extern, conv: Convention) -> str | None:
     """Why a row cannot be declared inline: the generator writes its
     out-of-line copy from the declared signature, so the call must be a
-    plain C call whose arguments are the declared parameters"""
+    plain C call whose arguments are the declared parameters, then the out
+    parameter of its convention, if it has one"""
     if x.kind == RowKind.primitive:
         return "a primitive row lowers to a leaf operation"
     if conv.transfer or conv.indexed:
         return f"convention {conv.name} leaves the word or indexes its result"
-    if any(CSource.out in o.payload for o in conv.outcomes):
-        return f"convention {conv.name} passes a C out parameter"
     return None
 
 

@@ -2,10 +2,12 @@
 their table, generated_jit_stencils.h.
 
 The object is the interpreter's arms compiled once more under the
-stencil bindings (Python/jit_stencils.c), for x86-64 ELF, by GCC with the
-interpreter's code model.  Each arm is a function _JIT_STENCIL_<arm> in a
-section of its own, and GCC may move its cold paths to a second section;
-those are the stencil's hot and cold parts.  A jump table of an arm is a
+stencil bindings (Python/jit_stencils.c), for x86-64 ELF, by GCC or clang
+with the interpreter's code model.  Each arm is a function _JIT_STENCIL_<arm>
+in a section of its own, and GCC may move its cold paths to a second
+section; those are the stencil's hot and cold parts.  (Clang moves no paths,
+and puts an arm that it finds cold as a whole in .text.unlikely.: that
+section is the arm's hot part.)  A jump table of an arm is a
 third part, its data.  The local functions and read-only data that the
 arms reach form one support image, which the JIT copies once.
 
@@ -172,6 +174,9 @@ class Kind(enum.Enum):
 
 HOLES = {k.value: k for k in Kind if k.value.startswith("_JIT_")}
 FIELDS = {Kind.FIELD_A: "A", Kind.FIELD_B: "B", Kind.FIELD_C: "C", Kind.FIELD_D: "D"}
+# The homes the fields name (IR_HOME_LOAD, Python/jit_stencils.c): holes of
+# the field's kind in the displacement of a mov from the frame's slots
+HOMES = {f"_JIT_HOME_{f}": k for k, f in FIELDS.items()}
 
 
 class Patch(enum.Enum):
@@ -181,6 +186,7 @@ class Patch(enum.Enum):
     VALUE32 = "value32"     # S + A - P modulo 2^32: a field's value
     IMM32 = "imm32"         # S as a signed 32-bit immediate
     ABS64 = "abs64"         # S + A: an address in a slot of the GOT
+    HOME32 = "home32"       # S * 8 + A, within 32 signed bits: a home's displacement
 
 
 # The exits of the declarations (rop_model's exit kinds) and the holes the
@@ -279,6 +285,20 @@ class Refused(Exception):
 def is_lea_rip(code: bytes, at: int) -> bool:
     """lea disp32(%rip), %reg with disp32 at `at`"""
     return at >= 2 and code[at - 2] == 0x8D and code[at - 1] & 0xC7 == 0x05
+
+
+def is_mov_disp32(code: bytes, at: int) -> bool:
+    """A 64-bit mov from or to disp32(%reg), or of an imm32 to it, with
+    disp32 at `at`: REX.W, opcode 8B, 89 or C7 /0, a ModRM of mode 2, and a
+    SIB with no index when the base is %rsp or %r12"""
+    def mov(i: int) -> bool:
+        return (i >= 1 and code[i - 1] & 0xFA == 0x48
+                and (code[i] in (0x8B, 0x89)
+                     or (code[i] == 0xC7 and code[i + 1] & 0x38 == 0)))
+    if at >= 3 and code[at - 1] >> 6 == 2 and code[at - 1] & 7 != 4:
+        return mov(at - 2)
+    return (at >= 4 and code[at - 2] >> 6 == 2 and code[at - 2] & 7 == 4
+            and code[at - 1] & 0x38 == 0x20 and mov(at - 3))
 
 
 def is_call_or_branch(code: bytes, at: int) -> bool:
@@ -543,8 +563,10 @@ class Reader:
 
     def read(self) -> Table:
         decls = declarations(self.elf)
-        functions = {s.name[len(".text." + STENCIL):]: s for s in self.elf.sections
-                     if s.name.startswith(".text." + STENCIL)}
+        functions = {s.name[len(".text.unlikely." + STENCIL):]: s for s in self.elf.sections
+                     if s.name.startswith(".text.unlikely." + STENCIL)}
+        functions |= {s.name[len(".text." + STENCIL):]: s for s in self.elf.sections
+                      if s.name.startswith(".text." + STENCIL)}
         stencils = []
         for name in decls.keys() | functions.keys():
             if name not in functions:
@@ -572,6 +594,8 @@ class Reader:
             self.refuse(name, "the hot part does not start with endbr64 and "
                         "five more bytes")
         cold = self.elf.by_name.get(".text.unlikely." + STENCIL + name)
+        if cold is hot:
+            cold = None
         tables = [(sec, start, end) for sec, runs in self.jump_tables.items()
                   for start, end, arm in runs if arm == hot.index]
         data = bytearray()
@@ -641,6 +665,14 @@ class Reader:
         where = f"{name} {PARTS[part]}+{r.offset:#x}"
         sym = r.symbol
         t = r.type
+        if sym.name in HOMES:
+            if t != Reloc.R_X86_64_32S:
+                self.refuse(where, f"{reloc_name(t)} against {sym.name}")
+                return None
+            if not is_mov_disp32(code, r.offset):
+                self.refuse(where, f"home hole {sym.name} outside a mov disp32(%reg)")
+                return None
+            return Hole(part, r.offset, HOMES[sym.name], Patch.HOME32, r.addend)
         if sym.name in HOLES:
             kind = HOLES[sym.name]
             if t not in (Reloc.R_X86_64_PC32, Reloc.R_X86_64_PLT32):
@@ -919,15 +951,20 @@ def write_table(table: Table, out: io.StringIO) -> None:
     externs, tls = symbols_of(table)
     index = {name: i for i, name in enumerate(externs)}
     index |= {name: i for i, name in enumerate(tls)}
-    out.write("// The symbols of libpython that the holes name\n")
+    out.write("// The symbols of libpython that the holes name: a function where a\n"
+              "// stencil calls or jumps to it, which is what a compiler that\n"
+              "// declares the symbol itself (__stack_chk_fail) expects to find\n")
     for i, name in enumerate(externs):
-        out.write(f'extern char _PyJitSym_{i}[] __asm__("{name}");\n')
+        if name in table.plt:
+            out.write(f'extern void _PyJitSym_{i}(void) __asm__("{name}");\n')
+        else:
+            out.write(f'extern char _PyJitSym_{i}[] __asm__("{name}");\n')
     for i, name in enumerate(tls):
         out.write(f'extern __thread char _PyJitTls_{i} __asm__("{name}") '
                   '__attribute__((visibility("hidden")));\n')
     out.write(f"\nstatic const void *const _PyJit_StencilSymbols[{max(len(externs), 1)}] = {{\n")
     for i, name in enumerate(externs):
-        out.write(f"    _PyJitSym_{i},  // {name}\n")
+        out.write(f"    (const void *)_PyJitSym_{i},  // {name}\n")
     out.write("};\n")
     out.write("/* The offset of each symbol's PLT entry in the support image, or -1 */\n")
     out.write(f"static const int32_t _PyJit_StencilPlt[{max(len(externs), 1)}] = {{\n")

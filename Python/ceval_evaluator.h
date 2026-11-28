@@ -25,6 +25,16 @@
 #define IR_TAIL_LAYOUT(NAME) IR_TAIL_FN(NAME);
 IR_TARGET_LAYOUT(IR_TAIL_LAYOUT)
 #undef IR_TAIL_LAYOUT
+#if defined(__clang__)
+/* Clang ignores declarations: it places a static function where code first
+ * refers to it, or else where it is defined.  This list, never read, refers
+ * to the layout's functions in order before any other code does. */
+static const _PyIRTailFn ir_tail_layout_order[] __attribute__((used)) = {
+#define IR_TAIL_LAYOUT(NAME) IR_TAIL_ID(NAME),
+IR_TARGET_LAYOUT(IR_TAIL_LAYOUT)
+#undef IR_TAIL_LAYOUT
+};
+#endif
 #define IR_TAIL_DECLARE(ID, NAME) IR_TAIL_FN(NAME);
 IR_TARGETS(IR_TAIL_DECLARE)
 #undef IR_TAIL_DECLARE

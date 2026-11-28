@@ -313,14 +313,23 @@ def write_layout_checks(out: TextIO) -> None:
 
 
 def write_inline_declarations(out: TextIO, p: Products, sources: list[str]) -> None:
-    """The declaration of each row declared `inline`: the redeclaration adds
-    the attribute to the C body, which is defined once in the runtime
-    (Python/ceval_shared.h).  Every translation unit that runs the arms
-    includes this file, so that each inlines the row."""
+    """The declaration of each row declared `inline`, which the C body,
+    defined once in the runtime (Python/ceval_shared.h), must match: clang
+    takes always_inline only from a declaration before the definition, so
+    the definition carries Py_ALWAYS_INLINE and this redeclaration checks
+    it (an attribute that comes too late fails the clang build).  Every
+    translation unit that runs the arms includes this file, so that each
+    inlines the row."""
     write_header(__file__, sources, out)
     out.write("\n")
     write_layout_checks(out)
-    out.write("\n/* Rows declared inline: always inlined into every arm that calls them */\n")
+    out.write("\n/* Rows declared inline: always inlined into every arm that calls them.\n"
+              " * Each definition carries Py_ALWAYS_INLINE: clang ignores the attribute\n"
+              " * when it only follows the definition, which is an error here. */\n"
+              "#ifdef __clang__\n"
+              "#pragma clang diagnostic push\n"
+              "#pragma clang diagnostic error \"-Wignored-attributes\"\n"
+              "#endif\n")
     for x in inline_rows(p.program):
         assert x.c is not None
         try:
@@ -329,6 +338,7 @@ def write_inline_declarations(out: TextIO, p: Products, sources: list[str]) -> N
             raise GenerateError(str(e)) from e
         sep = "" if ret.endswith("*") else " "
         out.write(f"static Py_ALWAYS_INLINE {ret}{sep}{x.c.symbol}({', '.join(params)});\n")
+    out.write("#ifdef __clang__\n#pragma clang diagnostic pop\n#endif\n")
 
 
 def emitted_arm_ids(p: Products) -> dict[int, ir_arms.ArmEntry]:

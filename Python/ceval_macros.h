@@ -719,6 +719,14 @@ gen_claim(PyThreadState *tstate, PyGenObject *gen)
 /* The slot that a slot field names, an lvalue. */
 #define IR_SLOT(F) (IR_SLOTS()[(F)])
 
+/* The reads and writes of home H, the slot I after the one that field X of
+ * the word names (H is &IR_SLOT(IR_X(ir_word) + I)).  The baseline JIT's
+ * stencils address the home by its displacement in the frame's slots, a
+ * hole of the field (Python/jit_stencils.c). */
+#define IR_HOME_LOAD(H, X, I) (*(H))
+#define IR_HOME_WRITE(H, X, I, V) _PyFrame_WriteHome(frame, (H), (V))
+#define IR_HOME_TAKE(H, X, I) _PyFrame_TakeHome(frame, (H))
+
 /* Whether field F names a local, a cell, a free variable or the frame's
  * discard slot (a hidden local) rather than a temporary: the executing copy
  * keeps the count of such slots in its header.  An input read through

@@ -2604,9 +2604,12 @@ done:
  * displaced is closed, so no code runs until the park is published (a
  * longer span's items are a held tuple's). */
 Py_NO_INLINE void
-_PyRop_PublishItemsRest(_PyRopSpan d, const PyValue *items, PyObject *hold,
-                        int i, PyValue last)
+_PyRop_PublishItemsRest(_PyInterpreterFrame *frame, const _PyIRWord *head,
+                        int first, int count, int nhead, int fixed,
+                        const PyValue *items, PyObject *hold, int i,
+                        PyValue last)
 {
+    _PyRopSpan d = {frame, head, first, count, nhead, fixed};
     _PyValue_RestoreLast(last);
     PyValue park[_PY_ROP_PARK];
     int parked = 0;

@@ -1481,6 +1481,66 @@ make_ir(struct assembler *a, _PyRegCfg *cfg, int nfixed, int nslots,
     return SUCCESS;
 }
 
+/* The family of the arm that handler names, or -1 (an operand word's
+ * low bits are no handler) */
+static int
+handler_family(int handler)
+{
+    if (handler < ROP_FIRST_HANDLER || handler >= ROP_FIRST_HANDLER + ROP_NUM_ARMS) {
+        return -1;
+    }
+    assert(_PyRop_Arms[handler - ROP_FIRST_HANDLER].handler == handler);
+    return _PyRop_Arms[handler - ROP_FIRST_HANDLER].family;
+}
+
+/* The shape of a delegation loop, which the chain walks of the generator
+ * transfers (_PyRop_EnterChain, _PyRop_SuspendChain, Python/ceval_shared.h)
+ * rely on and do not test: each chain(resume) word (YieldFrom.Delegated)
+ * follows its one-word Send, directly or past the two jumps of a relaxed
+ * Send (RELAXED_SEND_WORDS), whose value home is the word's value and
+ * resume homes, a temporary; it is followed by a one-word Resume and the
+ * Jump.Direct back to that Send.  A walk enters a level only at a Send
+ * directly before the word, which it tests.  Words change arm only within
+ * their family and their fields never change, so the shape holds for the
+ * code's life.  The translator makes it from the compiler's SEND,
+ * YIELD_VALUE 1, RESUME and JUMP_BACKWARD_NO_INTERRUPT; a code without it
+ * does not lower. */
+static int
+check_delegation_loops(const _PyIRWord *words, int nwords)
+{
+    for (int i = 0; i < nwords; i += _PyIR_WordLength(words[i])) {
+        _PyIRWord w = words[i];
+        if (IR_HANDLER(w) != ROP_HANDLER_YieldFrom_Delegated) {
+            continue;
+        }
+        int s = -1;
+        if (i >= 1 && handler_family(IR_HANDLER(words[i - 1])) == ROP_FAMILY_Send) {
+            s = i - 1;
+        }
+        else if (i >= RELAXED_SEND_WORDS &&
+                 handler_family(IR_HANDLER(words[i - RELAXED_SEND_WORDS])) == ROP_FAMILY_Send &&
+                 IR_HANDLER(words[i - 2]) == ROP_HANDLER_Jump_Trailing &&
+                 IR_HANDLER(words[i - 1]) == ROP_HANDLER_Jump_Trailing) {
+            s = i - RELAXED_SEND_WORDS;
+        }
+        _PyIRWord jump = i + 2 < nwords ? words[i + 2] : 0;
+        int ok = s >= 0 && _PyIR_WordLength(words[s]) == 1 &&
+            i + 2 < nwords &&
+            handler_family(IR_HANDLER(words[i + 1])) == ROP_FAMILY_Resume &&
+            _PyIR_WordLength(words[i + 1]) == 1 &&
+            IR_HANDLER(jump) == ROP_HANDLER_Jump_Direct &&
+            i + 3 + _PyIR_FormatDistance(_PyIR_FormatOf(ROP_HANDLER_Jump_Direct), jump) == s &&
+            !(w & IR_F_LOCAL_A) &&
+            IR_A(w) == IR_B(w) && IR_B(words[s]) + 2 == IR_B(w);
+        if (!ok) {
+            PyErr_Format(PyExc_SystemError,
+                         "delegation loop at word %d is not a chain's shape", i);
+            return ERROR;
+        }
+    }
+    return SUCCESS;
+}
+
 int
 _PyIR_Assemble(PyCodeObject *co, _PyRegCfg *cfg, _PyCodeIR **result)
 {
@@ -1495,6 +1555,9 @@ _PyIR_Assemble(PyCodeObject *co, _PyRegCfg *cfg, _PyCodeIR **result)
     int nslots = nfixed + Py_MAX(cfg->ntemps, 1);
     if (res == SUCCESS) {
         res = assemble_words(&a, cfg, consts, nfixed, nslots, co->co_flags);
+    }
+    if (res == SUCCESS) {
+        res = check_delegation_loops(a.a_words, a.a_nwords);
     }
     if (res == SUCCESS) {
         res = assemble_exception_table(&a, cfg);

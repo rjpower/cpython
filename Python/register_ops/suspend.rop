@@ -161,7 +161,7 @@ arm Yield.Ordinary split
   feedback()
   exits(yield)
 {
-  entry():
+  entry() outline:
     let _:Unit = mark_departure();
     let v:O = acquire(value);
     exit yield(v) resume Yield.Resumed;
@@ -178,7 +178,7 @@ arm YieldFrom.Delegated split chain(resume)
   feedback()
   exits(yield)
 {
-  entry():
+  entry() outline:
     let _:Unit = mark_departure();
     let v:O = acquire(value);
     exit yield(v) resume YieldFrom.Resumed;
@@ -516,7 +516,7 @@ arm Send.Gen split chain(send)
   feedback()
   exits(enter, raise, miss)
 {
-  entry():
+  entry() outline:
     guard claimable_generator(thread, use(send.receiver), use(send.value)) else miss;
     let g:B = use(send.receiver);
     let sent:O = acquire(send.value);

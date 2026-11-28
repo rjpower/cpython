@@ -1144,6 +1144,7 @@ static_assert(IR_TARGETS_COUNT == IR_HANDLER_MASK + 1,
     X(ForIter_Range) \
     X(ForIter_Indexed) \
     X(ForIter_Gen) \
+    X(Out_ForIter_Gen_entry) \
     X(ForIter_Slot) \
     X(ForIter_Observed) \
     X(GlobalRead_Module_T) \
@@ -1187,8 +1188,10 @@ static_assert(IR_TARGETS_COUNT == IR_HANDLER_MASK + 1,
     X(Binary_Text) \
     X(Binary_Extended) \
     X(Yield_Ordinary) \
+    X(Out_Yield_Ordinary_entry) \
     X(Yield_Observed) \
     X(Send_Gen) \
+    X(Out_Send_Gen_entry) \
     X(Send_Virtual) \
     X(Send_AsyncGen) \
     X(Send_Observed) \
@@ -1367,6 +1370,7 @@ static_assert(IR_TARGETS_COUNT == IR_HANDLER_MASK + 1,
     X(AsyncIterOpen_Open) \
     X(AsyncIterNext_Next) \
     X(YieldFrom_Delegated) \
+    X(Out_YieldFrom_Delegated_entry) \
     X(YieldFrom_Observed) \
     X(Compare_Int_LT) \
     X(Compare_Int_LE) \

@@ -507,6 +507,21 @@ class ColdRegionTests(unittest.TestCase):
                          ["IR_OUTLINE_HOT_GOTO(Out_Call_Exact_entry);"])
         self.assertNotIn("_PyRop_FunctionVersion(", "\n".join(arm))
 
+    def test_generator_transfers_are_outlined_entries(self):
+        # The generator transfers, with their delegation-chain walks, run
+        # whole in one function each, which the interpreter's arm and every
+        # compiled copy tail-call (GF)
+        for name, row in [("ForIter.Gen", "_PyRop_EnterForGenerator("),
+                          ("Send.Gen", "_PyRop_EnterGenerator("),
+                          ("Yield.Ordinary", "ROP_YIELD("),
+                          ("YieldFrom.Delegated", "ROP_YIELD_FROM(")]:
+            with self.subTest(arm=name):
+                arm = self.p.lowered[name].body
+                fn = "Out_" + name.replace(".", "_") + "_entry"
+                self.assertEqual([line for line in arm if "IR_OUTLINE" in line],
+                                 [f"IR_OUTLINE_HOT_GOTO({fn});"])
+                self.assertNotIn(row, "\n".join(arm))
+
     def test_a_declared_region_follows_its_arm_in_the_layout(self):
         order = rop_generator.layout_order(self.p)
         at = order.index("Call_Exact")

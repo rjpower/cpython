@@ -648,7 +648,8 @@ arm py.F.A split
 """)
         parsed = rop_syntax.parse(source, "c.rop")
         (x,) = parsed.decls
-        self.assertEqual([c.cold for c in x.result.cases], [False, True])
+        self.assertEqual([c.freq for c in x.result.cases],
+                         [rop_model.Freq.normal, rop_model.Freq.cold])
         self.assertIn("cases(fits(%s: I64), cold big(%w: I64))", printed(parsed, x))
 
 
@@ -1137,7 +1138,7 @@ arm py.F.Sort shared
 {
 ^entry:
   %x_v = frame.Use x : B
-  call.Leaf @classify(%x_v, %fb) -> first ^A, second ^B, none ^C
+  call.Leaf @classify(%x_v, %fb) -> first ^A, second ^B, cold none ^C
 ^A(%r: Recipe<Attr>):
   cf.Exit next
 ^B:

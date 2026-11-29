@@ -26,12 +26,12 @@ extern helper @value_length(%v: B)
               "range), or NULL with an exception set. A __len__ may run Python.");
 
 macro frame.LengthAtOrigin(%a0: B)
-  cases(ok(%z: O), err(%e: Err))
+  cases(ok(%z: O), cold err(%e: Err))
   effects(runs_python, raises, releases)
   feedback()
 {
 ^entry:
-  call.Leaf @value_length(%a0) -> ok ^Check, err ^Failed
+  call.Leaf @value_length(%a0) -> ok ^Check, cold err ^Failed
 ^Check(%value: O):
   cf.Exit ok(%value)
 ^Failed(%e: Err):
@@ -45,7 +45,7 @@ arm py.Length.Size shared
 {
 ^entry:
   %a0 = frame.Use value : B
-  frame.LengthAtOrigin %a0 -> ok ^Finish, err ^Failed
+  frame.LengthAtOrigin %a0 -> ok ^Finish, cold err ^Failed
 ^Finish(%z: O):
   frame.Publish {dst = %z} retire [old dst] at py.Length.Done
   cf.Exit next
@@ -126,7 +126,7 @@ arm py.PatternClass.Match shared
   exits(next, raise)
 {
 ^entry:
-  call.Leaf @match_class(%count, parts) -> ok ^Finish, err ^Failed
+  call.Leaf @match_class(%count, parts) -> ok ^Finish, cold err ^Failed
 ^Finish(%z: O):
   call.Leaf @retire_sources(parts) : Unit
   frame.Publish {dst = %z} retire [old dst] at py.PatternClass.Done
@@ -157,12 +157,12 @@ extern helper @match_keys(%s: B, %k: B)
               "exception set. A mapping's get may run Python.");
 
 macro frame.MatchKeysAtOrigin(%a0: B, %a1: B)
-  cases(ok(%z: O), err(%e: Err))
+  cases(ok(%z: O), cold err(%e: Err))
   effects(runs_python, raises, releases)
   feedback()
 {
 ^entry:
-  call.Leaf @match_keys(%a0, %a1) -> ok ^Check, err ^Failed
+  call.Leaf @match_keys(%a0, %a1) -> ok ^Check, cold err ^Failed
 ^Check(%value: O):
   cf.Exit ok(%value)
 ^Failed(%e: Err):
@@ -177,7 +177,7 @@ arm py.PatternKeys.Match shared
 ^entry:
   %a0 = frame.Use subject : B
   %a1 = frame.Use keys : B
-  frame.MatchKeysAtOrigin %a0, %a1 -> ok ^Finish, err ^Failed
+  frame.MatchKeysAtOrigin %a0, %a1 -> ok ^Finish, cold err ^Failed
 ^Finish(%z: O):
   frame.Publish {dst = %z} retire [old dst] at py.PatternKeys.Done
   cf.Exit next

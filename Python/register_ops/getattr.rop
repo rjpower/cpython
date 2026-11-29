@@ -38,7 +38,7 @@ arm py.GetAttr.Instance inline over(locals: TL; rest) entry(instance)
   exits(next, miss)
 {
 ^entry:
-  call.Leaf @admitted_instance_slot(%fb, %name) -> hit ^Check, absent ^Miss
+  call.Leaf @admitted_instance_slot(%fb, %name) -> hit ^Check, cold absent ^Miss
 ^Check(%r: Recipe<Attr>):
   %v = frame.Use obj : B
   %is_object = val.IsObject %v : Bool
@@ -61,12 +61,12 @@ arm py.GetAttr.Instance inline over(locals: TL; rest) entry(instance)
 
 // Python lookup: _PyValue_GetAttr on the receiver, like binary_at_origin
 macro frame.GetattrAtOrigin(%n: Name, %a0: B)
-  cases(ok(%z: O), err(%e: Err))
+  cases(ok(%z: O), cold err(%e: Err))
   effects(runs_python, raises, releases)
   feedback()
 {
 ^entry:
-  call.Leaf @value_getattr(%a0, %n) -> ok ^Check, err ^Failed
+  call.Leaf @value_getattr(%a0, %n) -> ok ^Check, cold err ^Failed
 ^Check(%value: O):
   cf.Exit ok(%value)
 ^Failed(%e: Err):
@@ -111,7 +111,7 @@ extern helper @poly_shape_ready(%at: Site, %f: Fb<Attr>)
 // Adaptation policy (addendum section 2): sample when the counter is due,
 // nominate by evidence, and select poly when the site's table is ready.
 macro fb.AdaptBeforeUseGetattr(%f: Fb<Attr>, o: Src, %n: Name)
-  cases(run(), changed(%t: Ticket<Attr>))
+  cases(run(), cold changed(%t: Ticket<Attr>))
   effects(reads, writes, allocates)
   feedback(read(entry), write(entry), write(handler))
 {
@@ -135,48 +135,54 @@ macro fb.AdaptBeforeUseGetattr(%f: Fb<Attr>, o: Src, %n: Name)
       none ^Other
 ^Instance(%ri: Recipe<Attr>):
   %ci = fb.Candidate py.GetAttr.Instance, %ri : Candidate<Attr>
-  call.Leaf @install(%site, %f, %ci) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %ci) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^Shape(%rs: Recipe<Attr>):
   %poly_shape_ready = call.Leaf @poly_shape_ready(%site, %f) : Bool
   cf.Branch %poly_shape_ready -> ^Poly, ^Mono(%rs)
 ^Poly:
   %cp = fb.Candidate py.GetAttr.PolyShape : Candidate<Attr>
-  call.Leaf @install(%site, %f, %cp) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %cp) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^Mono(%rm: Recipe<Attr>):
   %cm = fb.Candidate py.GetAttr.Shape, %rm : Candidate<Attr>
-  call.Leaf @install(%site, %f, %cm) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %cm) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^LModule(%rModule: Recipe<Attr>):
   %cLModule = fb.Candidate py.GetAttr.Module, %rModule : Candidate<Attr>
-  call.Leaf @install(%site, %f, %cLModule) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %cLModule) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^LHint(%rHint: Recipe<Attr>):
   %cLHint = fb.Candidate py.GetAttr.Hint, %rHint : Candidate<Attr>
-  call.Leaf @install(%site, %f, %cLHint) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %cLHint) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^LValueSlot(%rValueSlot: Recipe<Attr>):
   %cLValueSlot = fb.Candidate py.GetAttr.ValueSlot, %rValueSlot : Candidate<Attr>
-  call.Leaf @install(%site, %f, %cLValueSlot) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %cLValueSlot) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^LPointerSlot(%rPointerSlot: Recipe<Attr>):
   %cLPointerSlot = fb.Candidate py.GetAttr.PointerSlot, %rPointerSlot : Candidate<Attr>
-  call.Leaf @install(%site, %f, %cLPointerSlot) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %cLPointerSlot) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^LClass(%rClass: Recipe<Attr>):
   %cLClass = fb.Candidate py.GetAttr.Class, %rClass : Candidate<Attr>
-  call.Leaf @install(%site, %f, %cLClass) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %cLClass) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^LNonDescriptorValues(%rNonDescriptorValues: Recipe<Attr>):
   %cLNonDescriptorValues = fb.Candidate py.GetAttr.NonDescriptorValues,
       %rNonDescriptorValues : Candidate<Attr>
-  call.Leaf @install(%site, %f, %cLNonDescriptorValues) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %cLNonDescriptorValues) ->
+      cold changed ^Changed,
+      same ^Run,
+      blocked ^Run
 ^LNonDescriptorNoDict(%rNonDescriptorNoDict: Recipe<Attr>):
   %cLNonDescriptorNoDict = fb.Candidate py.GetAttr.NonDescriptorNoDict,
       %rNonDescriptorNoDict : Candidate<Attr>
-  call.Leaf @install(%site, %f, %cLNonDescriptorNoDict) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %cLNonDescriptorNoDict) ->
+      cold changed ^Changed,
+      same ^Run,
+      blocked ^Run
 ^LGetSet(%rGetSet: Recipe<Attr>):
   %cLGetSet = fb.Candidate py.GetAttr.GetSet, %rGetSet : Candidate<Attr>
-  call.Leaf @install(%site, %f, %cLGetSet) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %cLGetSet) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^LProperty(%rProperty: Recipe<Attr>):
   %cLProperty = fb.Candidate py.GetAttr.Property, %rProperty : Candidate<Attr>
-  call.Leaf @install(%site, %f, %cLProperty) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %cLProperty) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^LGetattribute(%rGetattribute: Recipe<Attr>):
   %cLGetattribute = fb.Candidate py.GetAttr.GetattributeOverridden, %rGetattribute : Candidate<Attr>
-  call.Leaf @install(%site, %f, %cLGetattribute) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %cLGetattribute) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^Other:
   call.Leaf @backoff(%f) : Unit
   cf.Exit run
@@ -190,12 +196,12 @@ macro fb.AdaptBeforeUseGetattr(%f: Fb<Attr>, o: Src, %n: Name)
 // version.  The getter runs Python, as Generic's call does; a miss before it
 // leaves the word to Generic.
 macro frame.GetsetAtOrigin(%recipe: Recipe<Attr>, %a0: B)
-  cases(ok(%z: O), err(%e: Err))
+  cases(ok(%z: O), cold err(%e: Err))
   effects(runs_python, raises, releases)
   feedback()
 {
 ^entry:
-  call.Leaf @value_getset_read(%recipe, %a0) -> ok ^Check, err ^Failed
+  call.Leaf @value_getset_read(%recipe, %a0) -> ok ^Check, cold err ^Failed
 ^Check(%value: O):
   cf.Exit ok(%value)
 ^Failed(%e: Err):
@@ -219,7 +225,7 @@ arm py.GetAttr.GetSet inline entry(getset)
   exits(next, miss, raise)
 {
 ^entry:
-  call.Leaf @admitted_recipe(%fb, %name) -> hit ^Check, absent ^Miss
+  call.Leaf @admitted_recipe(%fb, %name) -> hit ^Check, cold absent ^Miss
 ^Check(%r: Recipe<Attr>):
   %v = frame.Use obj : B
   %is_object = val.IsObject %v : Bool
@@ -227,7 +233,7 @@ arm py.GetAttr.GetSet inline entry(getset)
   %o = val.AsObject %v : Obj
   %instance_version = obj.InstanceVersion %o, %r : Bool
   cf.Check %instance_version
-  frame.GetsetAtOrigin %r, %v -> ok ^Result, err ^Failed
+  frame.GetsetAtOrigin %r, %v -> ok ^Result, cold err ^Failed
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [spent obj, old dst] at py.GetAttr.Done
   cf.Exit next
@@ -279,7 +285,7 @@ arm py.GetAttr.Property split entry(property)
   exits(enter, miss)
 {
 ^entry:
-  call.Leaf @admitted_recipe(%fb, %name) -> hit ^Check, absent ^Miss
+  call.Leaf @admitted_recipe(%fb, %name) -> hit ^Check, cold absent ^Miss
 ^Check(%r: Recipe<Attr>):
   %v = frame.Use obj : B
   %is_object = val.IsObject %v : Bool
@@ -303,7 +309,7 @@ arm py.GetAttr.GetattributeOverridden split entry(getattribute_overridden)
   exits(enter, miss)
 {
 ^entry:
-  call.Leaf @admitted_recipe(%fb, %name) -> hit ^Check, absent ^Miss
+  call.Leaf @admitted_recipe(%fb, %name) -> hit ^Check, cold absent ^Miss
 ^Check(%r: Recipe<Attr>):
   %v = frame.Use obj : B
   %is_object = val.IsObject %v : Bool
@@ -353,7 +359,7 @@ arm py.GetAttr.Generic split
   exits(next, again, enter, raise)
 {
 ^entry:
-  fb.AdaptBeforeUseGetattr %fb, obj, %name -> run ^Run, changed ^Retry
+  fb.AdaptBeforeUseGetattr %fb, obj, %name -> run ^Run, cold changed ^Retry
 ^Retry(%t: Ticket<Attr>):
   cf.Exit again(%t)
 ^Run:
@@ -367,7 +373,7 @@ arm py.GetAttr.Generic split
   frame.Enter %c resume py.GetAttr.Returned
 ^Lookup:
   %a0 = frame.Use obj : B
-  frame.GetattrAtOrigin %name, %a0 -> ok ^Result, err ^Failed
+  frame.GetattrAtOrigin %name, %a0 -> ok ^Result, cold err ^Failed
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [spent obj, old dst] at py.GetAttr.Done
   cf.Exit next
@@ -428,7 +434,7 @@ arm py.GetAttr.Shape inline over(locals: TL; rest) entry(shape)
   exits(next, miss)
 {
 ^entry:
-  call.Leaf @admitted_shape(%fb, %name) -> hit ^Check, absent ^Miss
+  call.Leaf @admitted_shape(%fb, %name) -> hit ^Check, cold absent ^Miss
 ^Check(%r: Recipe<Attr>):
   %v = frame.Use obj : B
   %is_object = val.IsObject %v : Bool
@@ -457,7 +463,7 @@ arm py.GetAttr.PolyShape inline over(locals: TL; rest)
   %is_object = val.IsObject %v : Bool
   cf.Check %is_object
   %o = val.AsObject %v : Obj
-  call.Leaf @poly_shape(%frame, %fb, %o) -> hit ^Read, absent ^Miss
+  call.Leaf @poly_shape(%frame, %fb, %o) -> hit ^Read, cold absent ^Miss
 ^Read(%r: Recipe<Attr>):
   %borrow_shape_slot = obj.BorrowShapeSlot %o, %r : B
   %result = own.Dup %borrow_shape_slot : O
@@ -569,7 +575,7 @@ arm py.GetAttr.Module inline entry(module)
   exits(next, miss)
 {
 ^entry:
-  call.Leaf @admitted_recipe(%fb, %name) -> hit ^Check, absent ^Miss
+  call.Leaf @admitted_recipe(%fb, %name) -> hit ^Check, cold absent ^Miss
 ^Check(%r: Recipe<Attr>):
   %v = frame.Use obj : B
   %is_object = val.IsObject %v : Bool
@@ -594,7 +600,7 @@ arm py.GetAttr.Hint inline entry(hint)
   exits(next, miss)
 {
 ^entry:
-  call.Leaf @admitted_recipe(%fb, %name) -> hit ^Check, absent ^Miss
+  call.Leaf @admitted_recipe(%fb, %name) -> hit ^Check, cold absent ^Miss
 ^Check(%r: Recipe<Attr>):
   %v = frame.Use obj : B
   %is_object = val.IsObject %v : Bool
@@ -619,7 +625,7 @@ arm py.GetAttr.ValueSlot inline over(locals: TL; rest) entry(value_slot)
   exits(next, miss)
 {
 ^entry:
-  call.Leaf @admitted_recipe(%fb, %name) -> hit ^Check, absent ^Miss
+  call.Leaf @admitted_recipe(%fb, %name) -> hit ^Check, cold absent ^Miss
 ^Check(%r: Recipe<Attr>):
   %v = frame.Use obj : B
   %is_object = val.IsObject %v : Bool
@@ -644,7 +650,7 @@ arm py.GetAttr.PointerSlot inline entry(pointer_slot)
   exits(next, miss)
 {
 ^entry:
-  call.Leaf @admitted_recipe(%fb, %name) -> hit ^Check, absent ^Miss
+  call.Leaf @admitted_recipe(%fb, %name) -> hit ^Check, cold absent ^Miss
 ^Check(%r: Recipe<Attr>):
   %v = frame.Use obj : B
   %is_object = val.IsObject %v : Bool
@@ -669,7 +675,7 @@ arm py.GetAttr.Class inline over(locals: TT; rest) entry(class_)
   exits(next, miss)
 {
 ^entry:
-  call.Leaf @admitted_recipe(%fb, %name) -> hit ^Check, absent ^Miss
+  call.Leaf @admitted_recipe(%fb, %name) -> hit ^Check, cold absent ^Miss
 ^Check(%r: Recipe<Attr>):
   %v = frame.Use obj : B
   %is_object = val.IsObject %v : Bool
@@ -692,7 +698,7 @@ arm py.GetAttr.NonDescriptorValues inline entry(nondescriptor_values)
   exits(next, miss)
 {
 ^entry:
-  call.Leaf @admitted_recipe(%fb, %name) -> hit ^Check, absent ^Miss
+  call.Leaf @admitted_recipe(%fb, %name) -> hit ^Check, cold absent ^Miss
 ^Check(%r: Recipe<Attr>):
   %v = frame.Use obj : B
   %is_object = val.IsObject %v : Bool
@@ -716,7 +722,7 @@ arm py.GetAttr.NonDescriptorNoDict inline entry(nondescriptor_no_dict)
   exits(next, miss)
 {
 ^entry:
-  call.Leaf @admitted_recipe(%fb, %name) -> hit ^Check, absent ^Miss
+  call.Leaf @admitted_recipe(%fb, %name) -> hit ^Check, cold absent ^Miss
 ^Check(%r: Recipe<Attr>):
   %v = frame.Use obj : B
   %is_object = val.IsObject %v : Bool
@@ -784,12 +790,12 @@ extern primitive obj.BorrowCachedValue(%r: Recipe<Attr>)
 // _PyValue_GetMethod on the receiver: the callable and
 // either the receiver (an unbound method) or an absent self
 macro frame.GetmethodAtOrigin(%n: Name, %a0: B)
-  cases(ok(%f: O, %s: Maybe<O>), err(%e: Err))
+  cases(ok(%f: O, %s: Maybe<O>), cold err(%e: Err))
   effects(runs_python, raises, releases)
   feedback()
 {
 ^entry:
-  call.Leaf @value_getmethod(%a0, %n) -> ok ^Check, err ^Failed
+  call.Leaf @value_getmethod(%a0, %n) -> ok ^Check, cold err ^Failed
 ^Check(%callable: O, %receiver: Maybe<O>):
   cf.Exit ok(%callable, %receiver)
 ^Failed(%e: Err):
@@ -827,7 +833,7 @@ extern helper @poly_method_ready(%at: Site, %f: Fb<Attr>)
     contract: "Reads the poly table only.");
 
 macro fb.AdaptBeforeUseGetmethod(%f: Fb<Attr>, o: Src, %n: Name)
-  cases(run(), changed(%t: Ticket<Attr>))
+  cases(run(), cold changed(%t: Ticket<Attr>))
   effects(reads, writes, allocates)
   feedback(read(entry), write(entry), write(handler))
 {
@@ -847,25 +853,25 @@ macro fb.AdaptBeforeUseGetmethod(%f: Fb<Attr>, o: Src, %n: Name)
   cf.Branch %poly_method_ready -> ^Poly, ^Mono(%rr)
 ^Poly:
   %cp = fb.Candidate py.GetMethod.PolyMethod : Candidate<Attr>
-  call.Leaf @install(%site, %f, %cp) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %cp) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^Mono(%r: Recipe<Attr>):
   %cm = fb.Candidate py.GetMethod.MethodValues, %r : Candidate<Attr>
-  call.Leaf @install(%site, %f, %cm) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %cm) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^NoDictCheck(%rn: Recipe<Attr>):
   %poly_method_ready1 = call.Leaf @poly_method_ready(%site, %f) : Bool
   cf.Branch %poly_method_ready1 -> ^Poly, ^LNoDict(%rn)
 ^LNoDict(%rNoDict: Recipe<Attr>):
   %cLNoDict = fb.Candidate py.GetMethod.NoDict, %rNoDict : Candidate<Attr>
-  call.Leaf @install(%site, %f, %cLNoDict) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %cLNoDict) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^LLazyDict(%rLazyDict: Recipe<Attr>):
   %cLLazyDict = fb.Candidate py.GetMethod.LazyDict, %rLazyDict : Candidate<Attr>
-  call.Leaf @install(%site, %f, %cLLazyDict) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %cLLazyDict) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^LClassMethod(%rClassMethod: Recipe<Attr>):
   %cLClassMethod = fb.Candidate py.GetMethod.ClassMethod, %rClassMethod : Candidate<Attr>
-  call.Leaf @install(%site, %f, %cLClassMethod) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %cLClassMethod) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^LModule(%rModule: Recipe<Attr>):
   %cLModule = fb.Candidate py.GetMethod.Module, %rModule : Candidate<Attr>
-  call.Leaf @install(%site, %f, %cLModule) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %cLModule) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^Other:
   call.Leaf @backoff(%f) : Unit
   cf.Exit run
@@ -881,7 +887,7 @@ arm py.GetMethod.MethodValues inline over(locals: TTL; rest) entry(method_values
   exits(next, miss)
 {
 ^entry:
-  call.Leaf @admitted_method(%fb, %name) -> hit ^Check, absent ^Miss
+  call.Leaf @admitted_method(%fb, %name) -> hit ^Check, cold absent ^Miss
 ^Check(%r: Recipe<Attr>):
   %v = frame.Use obj : B
   %is_object = val.IsObject %v : Bool
@@ -907,12 +913,12 @@ arm py.GetMethod.Generic shared
   exits(next, again, raise)
 {
 ^entry:
-  fb.AdaptBeforeUseGetmethod %fb, obj, %name -> run ^Run, changed ^Retry
+  fb.AdaptBeforeUseGetmethod %fb, obj, %name -> run ^Run, cold changed ^Retry
 ^Retry(%t: Ticket<Attr>):
   cf.Exit again(%t)
 ^Run:
   %a0 = frame.Use obj : B
-  frame.GetmethodAtOrigin %name, %a0 -> ok ^Result, err ^Failed
+  frame.GetmethodAtOrigin %name, %a0 -> ok ^Result, cold err ^Failed
 ^Result(%f: O, %s: Maybe<O>):
   frame.Publish {callable = %f, self_dst = %s} retire [spent obj, old callable,
       old self_dst] at py.GetMethod.Done
@@ -930,7 +936,7 @@ arm py.GetMethod.Module inline entry(module)
   exits(next, miss)
 {
 ^entry:
-  call.Leaf @admitted_recipe(%fb, %name) -> hit ^Check, absent ^Miss
+  call.Leaf @admitted_recipe(%fb, %name) -> hit ^Check, cold absent ^Miss
 ^Check(%r: Recipe<Attr>):
   %v = frame.Use obj : B
   %is_object = val.IsObject %v : Bool
@@ -962,7 +968,7 @@ arm py.GetMethod.PolyMethod inline over(locals: TTL; rest)
   %is_object = val.IsObject %v : Bool
   cf.Check %is_object
   %o = val.AsObject %v : Obj
-  call.Leaf @poly_method(%frame, %fb, %o) -> hit ^Check, absent ^Miss
+  call.Leaf @poly_method(%frame, %fb, %o) -> hit ^Check, cold absent ^Miss
 ^Check(%r: Recipe<Attr>):
   %receiver_valid = obj.ReceiverValid %o, %r : Bool
   cf.Check %receiver_valid
@@ -982,7 +988,7 @@ arm py.GetMethod.NoDict inline over(locals: TTL; rest) entry(no_dict)
   exits(next, miss)
 {
 ^entry:
-  call.Leaf @admitted_recipe(%fb, %name) -> hit ^Check, absent ^Miss
+  call.Leaf @admitted_recipe(%fb, %name) -> hit ^Check, cold absent ^Miss
 ^Check(%r: Recipe<Attr>):
   %v = frame.Use obj : B
   %is_object = val.IsObject %v : Bool
@@ -1007,7 +1013,7 @@ arm py.GetMethod.LazyDict inline entry(lazy_dict)
   exits(next, miss)
 {
 ^entry:
-  call.Leaf @admitted_recipe(%fb, %name) -> hit ^Check, absent ^Miss
+  call.Leaf @admitted_recipe(%fb, %name) -> hit ^Check, cold absent ^Miss
 ^Check(%r: Recipe<Attr>):
   %v = frame.Use obj : B
   %is_object = val.IsObject %v : Bool
@@ -1034,7 +1040,7 @@ arm py.GetMethod.ClassMethod inline entry(classmethod)
   exits(next, miss)
 {
 ^entry:
-  call.Leaf @admitted_recipe(%fb, %name) -> hit ^Check, absent ^Miss
+  call.Leaf @admitted_recipe(%fb, %name) -> hit ^Check, cold absent ^Miss
 ^Check(%r: Recipe<Attr>):
   %v = frame.Use obj : B
   %is_object = val.IsObject %v : Bool

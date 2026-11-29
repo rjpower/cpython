@@ -110,12 +110,12 @@ extern helper @slice_from_parts(parts: Span<Src>)
 
 // Each macro runs its row once on the operands as read before the call
 macro frame.GetitemAtOrigin(%a0: B, %a1: B)
-  cases(ok(%z: O), err(%e: Err))
+  cases(ok(%z: O), cold err(%e: Err))
   effects(runs_python, raises, releases)
   feedback()
 {
 ^entry:
-  call.Leaf @_PyEval_value_subscript(%a0, %a1) -> ok ^Check, err ^Failed
+  call.Leaf @_PyEval_value_subscript(%a0, %a1) -> ok ^Check, cold err ^Failed
 ^Check(%value: O):
   cf.Exit ok(%value)
 ^Failed(%e: Err):
@@ -123,12 +123,12 @@ macro frame.GetitemAtOrigin(%a0: B, %a1: B)
 }
 
 macro frame.BinarySliceAtOrigin(%a0: B, %a1: B, %a2: B)
-  cases(ok(%z: O), err(%e: Err))
+  cases(ok(%z: O), cold err(%e: Err))
   effects(runs_python, raises, releases)
   feedback()
 {
 ^entry:
-  call.Leaf @value_binary_slice(%a0, %a1, %a2) -> ok ^Check, err ^Failed
+  call.Leaf @value_binary_slice(%a0, %a1, %a2) -> ok ^Check, cold err ^Failed
 ^Check(%value: O):
   cf.Exit ok(%value)
 ^Failed(%e: Err):
@@ -136,12 +136,12 @@ macro frame.BinarySliceAtOrigin(%a0: B, %a1: B, %a2: B)
 }
 
 macro frame.SetitemAtOrigin(%a0: B, %a1: B, %a2: B)
-  cases(ok(), err(%e: Err))
+  cases(ok(), cold err(%e: Err))
   effects(runs_python, raises)
   feedback()
 {
 ^entry:
-  call.Leaf @value_set_item(%a0, %a1, %a2) -> ok ^Check, err ^Failed
+  call.Leaf @value_set_item(%a0, %a1, %a2) -> ok ^Check, cold err ^Failed
 ^Check:
   cf.Exit ok
 ^Failed(%e: Err):
@@ -149,12 +149,12 @@ macro frame.SetitemAtOrigin(%a0: B, %a1: B, %a2: B)
 }
 
 macro frame.DelitemAtOrigin(%a0: B, %a1: B)
-  cases(ok(), err(%e: Err))
+  cases(ok(), cold err(%e: Err))
   effects(runs_python, raises)
   feedback()
 {
 ^entry:
-  call.Leaf @value_del_item(%a0, %a1) -> ok ^Check, err ^Failed
+  call.Leaf @value_del_item(%a0, %a1) -> ok ^Check, cold err ^Failed
 ^Check:
   cf.Exit ok
 ^Failed(%e: Err):
@@ -162,12 +162,12 @@ macro frame.DelitemAtOrigin(%a0: B, %a1: B)
 }
 
 macro frame.StoreSliceAtOrigin(%a0: B, %a1: B, %a2: B, %a3: B)
-  cases(ok(), err(%e: Err))
+  cases(ok(), cold err(%e: Err))
   effects(runs_python, raises)
   feedback()
 {
 ^entry:
-  call.Leaf @value_store_slice(%a0, %a1, %a2, %a3) -> ok ^Check, err ^Failed
+  call.Leaf @value_store_slice(%a0, %a1, %a2, %a3) -> ok ^Check, cold err ^Failed
 ^Check:
   cf.Exit ok
 ^Failed(%e: Err):
@@ -226,7 +226,7 @@ arm py.GetItem.Generic split
   exits(next, again, enter, raise)
 {
 ^entry:
-  fb.AdaptBeforeUseGetitem %fb, obj, key -> run ^Run, changed ^Retry
+  fb.AdaptBeforeUseGetitem %fb, obj, key -> run ^Run, cold changed ^Retry
 ^Retry(%t: Ticket<Item>):
   cf.Exit again(%t)
 ^Run:
@@ -241,7 +241,7 @@ arm py.GetItem.Generic split
 ^Lookup:
   %a0 = frame.Use obj : B
   %a1 = frame.Use key : B
-  frame.GetitemAtOrigin %a0, %a1 -> ok ^Result, err ^Failed
+  frame.GetitemAtOrigin %a0, %a1 -> ok ^Result, cold err ^Failed
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [spent key, spent obj, old dst] at py.GetItem.Done
   cf.Exit next
@@ -256,14 +256,14 @@ arm py.SetItem.Generic shared
   exits(next, again, raise)
 {
 ^entry:
-  fb.AdaptBeforeUseSetitem %fb, obj, key -> run ^Run, changed ^Retry
+  fb.AdaptBeforeUseSetitem %fb, obj, key -> run ^Run, cold changed ^Retry
 ^Retry(%t: Ticket<Item>):
   cf.Exit again(%t)
 ^Run:
   %a0 = frame.Use obj : B
   %a1 = frame.Use key : B
   %a2 = frame.Use value : B
-  frame.SetitemAtOrigin %a0, %a1, %a2 -> ok ^Result, err ^Failed
+  frame.SetitemAtOrigin %a0, %a1, %a2 -> ok ^Result, cold err ^Failed
 ^Result:
   frame.Publish {} retire [spent key, spent obj, spent value] at py.SetItem.Done
   cf.Exit next
@@ -280,7 +280,7 @@ arm py.DelItem.Generic shared
 ^entry:
   %a0 = frame.Use obj : B
   %a1 = frame.Use key : B
-  frame.DelitemAtOrigin %a0, %a1 -> ok ^Result, err ^Failed
+  frame.DelitemAtOrigin %a0, %a1 -> ok ^Result, cold err ^Failed
 ^Result:
   frame.Publish {} retire [spent key, spent obj] at py.DelItem.Done
   cf.Exit next
@@ -298,7 +298,7 @@ arm py.SliceRead.Generic shared
   %a0 = frame.Use obj : B
   %a1 = frame.Use start : B
   %a2 = frame.Use stop : B
-  frame.BinarySliceAtOrigin %a0, %a1, %a2 -> ok ^Result, err ^Failed
+  frame.BinarySliceAtOrigin %a0, %a1, %a2 -> ok ^Result, cold err ^Failed
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [spent stop, spent start, spent obj, old dst] at py.SliceRead.Done
   cf.Exit next
@@ -317,7 +317,7 @@ arm py.SliceWrite.Generic shared
   %a1 = frame.Use start : B
   %a2 = frame.Use stop : B
   %a3 = frame.Use value : B
-  frame.StoreSliceAtOrigin %a0, %a1, %a2, %a3 -> ok ^Result, err ^Failed
+  frame.StoreSliceAtOrigin %a0, %a1, %a2, %a3 -> ok ^Result, cold err ^Failed
 ^Result:
   frame.Publish {} retire [spent stop, spent start, spent obj, spent value] at py.SliceWrite.Done
   cf.Exit next
@@ -332,7 +332,7 @@ arm py.BuildSlice.Generic shared
   exits(next, raise)
 {
 ^entry:
-  call.Leaf @slice_from_parts(parts) -> ok ^Result, err ^Failed
+  call.Leaf @slice_from_parts(parts) -> ok ^Result, cold err ^Failed
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [old dst] at py.BuildSlice.Done
   cf.Exit next
@@ -503,12 +503,12 @@ extern helper @dict_store(%v: B, %k: B, %x: B)
               "__hash__, __eq__ of keys.");
 
 macro frame.ListSliceAtOrigin(%a0: B, %a1: B)
-  cases(ok(%z: O), err(%e: Err))
+  cases(ok(%z: O), cold err(%e: Err))
   effects(runs_python, raises, releases)
   feedback()
 {
 ^entry:
-  call.Leaf @list_slice(%a0, %a1) -> ok ^Check, err ^Failed
+  call.Leaf @list_slice(%a0, %a1) -> ok ^Check, cold err ^Failed
 ^Check(%value: O):
   cf.Exit ok(%value)
 ^Failed(%e: Err):
@@ -516,12 +516,12 @@ macro frame.ListSliceAtOrigin(%a0: B, %a1: B)
 }
 
 macro frame.DictStoreAtOrigin(%a0: B, %a1: B, %a2: B)
-  cases(ok(), err(%e: Err))
+  cases(ok(), cold err(%e: Err))
   effects(runs_python, raises)
   feedback()
 {
 ^entry:
-  call.Leaf @dict_store(%a0, %a1, %a2) -> ok ^Check, err ^Failed
+  call.Leaf @dict_store(%a0, %a1, %a2) -> ok ^Check, cold err ^Failed
 ^Check:
   cf.Exit ok
 ^Failed(%e: Err):
@@ -550,7 +550,7 @@ extern helper @classify_setitem(%f: Fb<Item>, %v: B, %k: B)
     contract: "Writes the site's entry and sets no handler. No Python runs.");
 
 macro fb.AdaptBeforeUseGetitem(%f: Fb<Item>, o: Src, k: Src)
-  cases(run(), changed(%t: Ticket<Item>))
+  cases(run(), cold changed(%t: Ticket<Item>))
   effects(reads, writes, allocates)
   feedback(read(entry), write(entry), write(handler))
 {
@@ -570,25 +570,25 @@ macro fb.AdaptBeforeUseGetitem(%f: Fb<Item>, o: Src, k: Src)
       none ^Other
 ^Getitem:
   %cgi = fb.Candidate py.GetItem.Getitem : Candidate<Item>
-  call.Leaf @install(%site, %f, %cgi) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %cgi) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^ListIndex:
   %c1 = fb.Candidate py.GetItem.ListIndex : Candidate<Item>
-  call.Leaf @install(%site, %f, %c1) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %c1) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^TupleIndex:
   %c2 = fb.Candidate py.GetItem.TupleIndex : Candidate<Item>
-  call.Leaf @install(%site, %f, %c2) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %c2) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^Ascii:
   %c3 = fb.Candidate py.GetItem.Ascii : Candidate<Item>
-  call.Leaf @install(%site, %f, %c3) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %c3) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^UnicodeChar:
   %c4 = fb.Candidate py.GetItem.UnicodeAsciiChar : Candidate<Item>
-  call.Leaf @install(%site, %f, %c4) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %c4) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^Dict:
   %c5 = fb.Candidate py.GetItem.Dict : Candidate<Item>
-  call.Leaf @install(%site, %f, %c5) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %c5) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^ListSlice:
   %c6 = fb.Candidate py.GetItem.ListSlice : Candidate<Item>
-  call.Leaf @install(%site, %f, %c6) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %c6) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^Other:
   call.Leaf @backoff(%f) : Unit
   cf.Exit run
@@ -599,7 +599,7 @@ macro fb.AdaptBeforeUseGetitem(%f: Fb<Item>, o: Src, k: Src)
 }
 
 macro fb.AdaptBeforeUseSetitem(%f: Fb<Item>, o: Src, k: Src)
-  cases(run(), changed(%t: Ticket<Item>))
+  cases(run(), cold changed(%t: Ticket<Item>))
   effects(reads, writes, allocates)
   feedback(read(entry), write(entry), write(handler))
 {
@@ -611,10 +611,10 @@ macro fb.AdaptBeforeUseSetitem(%f: Fb<Item>, o: Src, k: Src)
   call.Leaf @classify_setitem(%f, %o_v, %k_v) -> list_index ^ListIndex, dict ^Dict, none ^Other
 ^ListIndex:
   %c1 = fb.Candidate py.SetItem.ListIndex : Candidate<Item>
-  call.Leaf @install(%site, %f, %c1) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %c1) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^Dict:
   %c2 = fb.Candidate py.SetItem.Dict : Candidate<Item>
-  call.Leaf @install(%site, %f, %c2) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %c2) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^Other:
   call.Leaf @backoff(%f) : Unit
   cf.Exit run
@@ -721,7 +721,7 @@ arm py.GetItem.ListSlice shared over(locals: TTT; rest) entry(list_slice)
   cf.Check %exact_list
   %exact_slice = obj.ExactSlice %s : Bool
   cf.Check %exact_slice
-  frame.ListSliceAtOrigin %l, %s -> ok ^Result, err ^Failed
+  frame.ListSliceAtOrigin %l, %s -> ok ^Result, cold err ^Failed
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [spent key, spent obj, old dst] at py.GetItem.Done
   cf.Exit next
@@ -747,7 +747,7 @@ arm py.GetItem.Dict inline over(locals: TTL, TTT; rest) entry(dict)
 ^Slow:
   %a0 = frame.Use obj : B
   %a1 = frame.Use key : B
-  frame.GetitemAtOrigin %a0, %a1 -> ok ^Result, err ^Failed
+  frame.GetitemAtOrigin %a0, %a1 -> ok ^Result, cold err ^Failed
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [spent key, spent obj, old dst] at py.GetItem.Done
   cf.Exit next
@@ -779,7 +779,7 @@ arm py.SetItem.ListIndex inline over(locals: TLT, TTT; rest) entry(list_index)
   %a0 = frame.Use obj : B
   %a1 = frame.Use key : B
   %a2 = frame.Use value : B
-  frame.SetitemAtOrigin %a0, %a1, %a2 -> ok ^Slowed, err ^Failed
+  frame.SetitemAtOrigin %a0, %a1, %a2 -> ok ^Slowed, cold err ^Failed
 ^Slowed:
   frame.Publish {} retire [spent key, spent obj, spent value] at py.SetItem.Done
   cf.Exit next
@@ -799,7 +799,7 @@ arm py.SetItem.Dict inline entry(dict)
   cf.Check %dict_assign_slot
   %a1 = frame.Use key : B
   %a2 = frame.Use value : B
-  frame.DictStoreAtOrigin %l, %a1, %a2 -> ok ^Result, err ^Failed
+  frame.DictStoreAtOrigin %l, %a1, %a2 -> ok ^Result, cold err ^Failed
 ^Result:
   frame.Publish {} retire [spent key, spent obj, spent value] at py.SetItem.Done
   cf.Exit next

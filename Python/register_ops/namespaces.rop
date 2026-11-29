@@ -50,7 +50,7 @@ arm py.NamespaceRead.Name shared select(named)
   exits(next, raise)
 {
 ^entry:
-  call.Leaf @load_name(%thread, %frame, %name) -> ok ^Done, err ^Failed
+  call.Leaf @load_name(%thread, %frame, %name) -> ok ^Done, cold err ^Failed
 ^Done(%z: O):
   frame.Publish {dst = %z} retire [old dst] at py.NamespaceRead.Done
   cf.Exit next
@@ -64,7 +64,7 @@ arm py.NamespaceRead.Locals shared select(locals_scope)
   exits(next, raise)
 {
 ^entry:
-  call.Leaf @load_locals(%thread, %frame) -> ok ^Done, err ^Failed
+  call.Leaf @load_locals(%thread, %frame) -> ok ^Done, cold err ^Failed
 ^Done(%z: O):
   frame.Publish {dst = %z} retire [old dst] at py.NamespaceRead.Done
   cf.Exit next
@@ -78,7 +78,7 @@ arm py.NamespaceRead.BuildClass shared select(build_class_scope)
   exits(next, raise)
 {
 ^entry:
-  call.Leaf @load_build_class(%thread, %frame) -> ok ^Done, err ^Failed
+  call.Leaf @load_build_class(%thread, %frame) -> ok ^Done, cold err ^Failed
 ^Done(%z: O):
   frame.Publish {dst = %z} retire [old dst] at py.NamespaceRead.Done
   cf.Exit next
@@ -132,9 +132,9 @@ arm py.NamespaceReadFrom.Mapping shared
   call.Leaf @load_from_dict(%thread, %frame, %a0, %name) ->
       found ^Done,
       missing ^Fallback,
-      err ^Failed
+      cold err ^Failed
 ^Fallback:
-  call.Leaf @global_or_builtin_value(%frame, %name) -> ok ^Done, err ^Failed
+  call.Leaf @global_or_builtin_value(%frame, %name) -> ok ^Done, cold err ^Failed
 ^Done(%z: O):
   frame.Publish {dst = %z} retire [spent mapping, old dst] at py.NamespaceReadFrom.Done
   cf.Exit next
@@ -207,9 +207,9 @@ arm py.NamespaceWrite.Name shared select(name_scope)
   cf.Branch %present_src -> ^Store, ^Delete
 ^Store:
   %v = own.Take value : O
-  call.Leaf @store_name(%thread, %frame, %name, %v) -> ok ^Done, err ^Failed
+  call.Leaf @store_name(%thread, %frame, %name, %v) -> ok ^Done, cold err ^Failed
 ^Delete:
-  call.Leaf @delete_name(%thread, %frame, %name) -> ok ^Deleted, err ^DeleteFailed
+  call.Leaf @delete_name(%thread, %frame, %name) -> ok ^Deleted, cold err ^DeleteFailed
 ^Done:
   frame.Publish {} retire [] at py.NamespaceWrite.Done
   cf.Exit next
@@ -231,9 +231,9 @@ arm py.NamespaceWrite.Global shared select(global_scope)
   cf.Branch %present_src -> ^Store, ^Delete
 ^Store:
   %v = own.Take value : O
-  call.Leaf @store_global(%thread, %frame, %name, %v) -> ok ^Done, err ^Failed
+  call.Leaf @store_global(%thread, %frame, %name, %v) -> ok ^Done, cold err ^Failed
 ^Delete:
-  call.Leaf @delete_global(%thread, %frame, %name) -> ok ^Deleted, err ^DeleteFailed
+  call.Leaf @delete_global(%thread, %frame, %name) -> ok ^Deleted, cold err ^DeleteFailed
 ^Done:
   frame.Publish {} retire [] at py.NamespaceWrite.Done
   cf.Exit next
@@ -268,7 +268,7 @@ arm py.SetupAnnotations.Setup shared
   exits(next, raise)
 {
 ^entry:
-  call.Leaf @setup_annotations(%thread, %frame) -> ok ^Done, err ^Failed
+  call.Leaf @setup_annotations(%thread, %frame) -> ok ^Done, cold err ^Failed
 ^Done:
   cf.Exit next
 ^Failed(%e: Err):
@@ -308,7 +308,7 @@ arm py.Import.Eager shared select(eager_import)
 ^entry:
   %l = own.Take level : O
   %f = own.Take fromlist : O
-  call.Leaf @import_name(%thread, %frame, %name, %l, %f, IMPORT_EAGER) -> ok ^Done, err ^Failed
+  call.Leaf @import_name(%thread, %frame, %name, %l, %f, IMPORT_EAGER) -> ok ^Done, cold err ^Failed
 ^Done(%z: O):
   frame.Publish {dst = %z} retire [old dst] at py.Import.Done
   cf.Exit next
@@ -324,7 +324,9 @@ arm py.Import.Policy shared select(policy_import)
 ^entry:
   %l = own.Take level : O
   %f = own.Take fromlist : O
-  call.Leaf @import_name(%thread, %frame, %name, %l, %f, IMPORT_POLICY) -> ok ^Done, err ^Failed
+  call.Leaf @import_name(%thread, %frame, %name, %l, %f, IMPORT_POLICY) ->
+      ok ^Done,
+      cold err ^Failed
 ^Done(%z: O):
   frame.Publish {dst = %z} retire [old dst] at py.Import.Done
   cf.Exit next
@@ -340,7 +342,7 @@ arm py.Import.Lazy shared select(lazy_import)
 ^entry:
   %l = own.Take level : O
   %f = own.Take fromlist : O
-  call.Leaf @import_name(%thread, %frame, %name, %l, %f, IMPORT_LAZY) -> ok ^Done, err ^Failed
+  call.Leaf @import_name(%thread, %frame, %name, %l, %f, IMPORT_LAZY) -> ok ^Done, cold err ^Failed
 ^Done(%z: O):
   frame.Publish {dst = %z} retire [old dst] at py.Import.Done
   cf.Exit next
@@ -380,7 +382,7 @@ arm py.ImportFrom.From shared select(module_kept)
 ^entry:
   %module_v = frame.Use module : B
   %m = own.Dup %module_v : O
-  call.Leaf @import_from(%thread, %frame, %m, %name) -> ok ^Done, err ^Failed
+  call.Leaf @import_from(%thread, %frame, %m, %name) -> ok ^Done, cold err ^Failed
 ^Done(%z: O):
   frame.Publish {dst = %z} retire [old dst] at py.ImportFrom.Done
   cf.Exit next
@@ -395,7 +397,7 @@ arm py.ImportFrom.FromLast shared select(module_spent)
 {
 ^entry:
   %m = own.Take module : O
-  call.Leaf @import_from(%thread, %frame, %m, %name) -> ok ^Done, err ^Failed
+  call.Leaf @import_from(%thread, %frame, %m, %name) -> ok ^Done, cold err ^Failed
 ^Done(%z: O):
   frame.Publish {dst = %z} retire [old dst] at py.ImportFrom.LastDone
   cf.Exit next

@@ -203,12 +203,12 @@ extern helper @validate_slot(%f: Fb<Truth>, %v: B)
 
 // Calls the generic test once on the operand, as binary_at_origin does
 macro frame.TruthAtOrigin(%a0: B)
-  cases(yes(), no(), err(%e: Err))
+  cases(yes(), no(), cold err(%e: Err))
   effects(runs_python, raises)
   feedback()
 {
 ^entry:
-  call.Leaf @value_truth(%a0) -> yes ^Yes, no ^No, err ^Failed
+  call.Leaf @value_truth(%a0) -> yes ^Yes, no ^No, cold err ^Failed
 ^Yes:
   cf.Goto ^Said(true)
 ^No:
@@ -224,12 +224,12 @@ macro frame.TruthAtOrigin(%a0: B)
 }
 
 macro frame.SlotTruthAtOrigin(%a0: B)
-  cases(yes(), no(), err(%e: Err))
+  cases(yes(), no(), cold err(%e: Err))
   effects(runs_python, raises)
   feedback()
 {
 ^entry:
-  call.Leaf @slot_truth(%a0) -> yes ^Yes, no ^No, err ^Failed
+  call.Leaf @slot_truth(%a0) -> yes ^Yes, no ^No, cold err ^Failed
 ^Yes:
   cf.Goto ^Said(true)
 ^No:
@@ -245,7 +245,7 @@ macro frame.SlotTruthAtOrigin(%a0: B)
 }
 
 macro fb.AdaptBeforeUseTruth(%f: Fb<Truth>, v: Src)
-  cases(run(), changed(%tk: Ticket<Truth>))
+  cases(run(), cold changed(%tk: Ticket<Truth>))
   effects(reads, writes, allocates)
   feedback(read(entry), write(entry), write(handler))
 {
@@ -289,25 +289,25 @@ macro fb.AdaptBeforeUseTruth(%f: Fb<Truth>, v: Src)
   call.Leaf @validate_slot(%f, %v_v8) -> hit ^PickSlot, absent ^Backoff
 ^PickBool:
   %c_bool = fb.Candidate py.Truth.Bool : Candidate<Truth>
-  call.Leaf @install(%site, %f, %c_bool) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %c_bool) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^PickInt:
   %c_int = fb.Candidate py.Truth.Int : Candidate<Truth>
-  call.Leaf @install(%site, %f, %c_int) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %c_int) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^PickList:
   %c_list = fb.Candidate py.Truth.List : Candidate<Truth>
-  call.Leaf @install(%site, %f, %c_list) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %c_list) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^PickNone:
   %c_none = fb.Candidate py.Truth.None : Candidate<Truth>
-  call.Leaf @install(%site, %f, %c_none) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %c_none) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^PickStr:
   %c_str = fb.Candidate py.Truth.Str : Candidate<Truth>
-  call.Leaf @install(%site, %f, %c_str) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %c_str) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^PickPlain:
   %c_plain = fb.Candidate py.Truth.Plain : Candidate<Truth>
-  call.Leaf @install(%site, %f, %c_plain) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %c_plain) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^PickSlot:
   %c_slot = fb.Candidate py.Truth.Slot : Candidate<Truth>
-  call.Leaf @install(%site, %f, %c_slot) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %c_slot) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^Backoff:
   call.Leaf @backoff(%f) : Unit
   cf.Exit run
@@ -318,7 +318,7 @@ macro fb.AdaptBeforeUseTruth(%f: Fb<Truth>, v: Src)
 }
 
 macro fb.AdaptBeforeUseBranchTruth(%f: Fb<Truth>, v: Src, %mode: Enum<BranchMode>)
-  cases(run(), changed(%tk: Ticket<Truth>))
+  cases(run(), cold changed(%tk: Ticket<Truth>))
   effects(reads, writes, allocates)
   feedback(read(entry), write(entry), write(handler))
 {
@@ -363,25 +363,25 @@ macro fb.AdaptBeforeUseBranchTruth(%f: Fb<Truth>, v: Src, %mode: Enum<BranchMode
   call.Leaf @validate_slot(%f, %v_v8) -> hit ^PickSlot, absent ^Backoff
 ^PickBool:
   %c_bool = fb.Candidate py.BranchTruth.Bool : Candidate<Truth>
-  call.Leaf @install(%site, %f, %c_bool) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %c_bool) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^PickInt:
   %c_int = fb.Candidate py.BranchTruth.Int : Candidate<Truth>
-  call.Leaf @install(%site, %f, %c_int) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %c_int) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^PickList:
   %c_list = fb.Candidate py.BranchTruth.List : Candidate<Truth>
-  call.Leaf @install(%site, %f, %c_list) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %c_list) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^PickNone:
   %c_none = fb.Candidate py.BranchTruth.None : Candidate<Truth>
-  call.Leaf @install(%site, %f, %c_none) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %c_none) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^PickStr:
   %c_str = fb.Candidate py.BranchTruth.Str : Candidate<Truth>
-  call.Leaf @install(%site, %f, %c_str) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %c_str) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^PickPlain:
   %c_plain = fb.Candidate py.BranchTruth.Plain : Candidate<Truth>
-  call.Leaf @install(%site, %f, %c_plain) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %c_plain) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^PickSlot:
   %c_slot = fb.Candidate py.BranchTruth.Slot : Candidate<Truth>
-  call.Leaf @install(%site, %f, %c_slot) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %c_slot) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^Backoff:
   call.Leaf @backoff(%f) : Unit
   cf.Exit run
@@ -510,7 +510,7 @@ arm py.Truth.Slot shared
   cf.Check %is_object
   %slot_applies = call.Leaf @slot_applies(%fb, %v) : Bool
   cf.Check %slot_applies
-  frame.SlotTruthAtOrigin %v -> yes ^Yes, no ^No, err ^Failed
+  frame.SlotTruthAtOrigin %v -> yes ^Yes, no ^No, cold err ^Failed
 ^Yes:
   %truth_object = val.TruthObject true, %invert : O
   cf.Goto ^Finish(%truth_object)
@@ -531,12 +531,12 @@ arm py.Truth.Generic shared
   exits(next, again, raise)
 {
 ^entry:
-  fb.AdaptBeforeUseTruth %fb, value -> run ^Run, changed ^Retry
+  fb.AdaptBeforeUseTruth %fb, value -> run ^Run, cold changed ^Retry
 ^Retry(%tk: Ticket<Truth>):
   cf.Exit again(%tk)
 ^Run:
   %a0 = frame.Use value : B
-  frame.TruthAtOrigin %a0 -> yes ^Yes, no ^No, err ^Failed
+  frame.TruthAtOrigin %a0 -> yes ^Yes, no ^No, cold err ^Failed
 ^Yes:
   %truth_object = val.TruthObject true, %invert : O
   cf.Goto ^Finish(%truth_object)
@@ -693,7 +693,7 @@ arm py.BranchTruth.Slot shared over(mode: BRANCH_IF_FALSE, BRANCH_IF_TRUE)
   cf.Check %is_object
   %slot_applies = call.Leaf @slot_applies(%fb, %v) : Bool
   cf.Check %slot_applies
-  frame.SlotTruthAtOrigin %v -> yes ^Yes, no ^No, err ^Failed
+  frame.SlotTruthAtOrigin %v -> yes ^Yes, no ^No, cold err ^Failed
 ^Yes:
   cf.Goto ^Test(true)
 ^No:
@@ -718,12 +718,12 @@ arm py.BranchTruth.Generic shared
   exits(next, branch, again, raise)
 {
 ^entry:
-  fb.AdaptBeforeUseBranchTruth %fb, value, %mode -> run ^Run, changed ^Retry
+  fb.AdaptBeforeUseBranchTruth %fb, value, %mode -> run ^Run, cold changed ^Retry
 ^Retry(%tk: Ticket<Truth>):
   cf.Exit again(%tk)
 ^Run:
   %a0 = frame.Use value : B
-  frame.TruthAtOrigin %a0 -> yes ^Yes, no ^No, err ^Failed
+  frame.TruthAtOrigin %a0 -> yes ^Yes, no ^No, cold err ^Failed
 ^Yes:
   cf.Goto ^Test(true)
 ^No:
@@ -780,7 +780,7 @@ arm py.BranchTruth.Observed split observes
 {
 ^entry:
   %a0 = frame.Use value : B
-  frame.TruthAtOrigin %a0 -> yes ^Yes, no ^No, err ^Failed
+  frame.TruthAtOrigin %a0 -> yes ^Yes, no ^No, cold err ^Failed
 ^Yes:
   cf.Goto ^Test(true)
 ^No:
@@ -795,8 +795,8 @@ arm py.BranchTruth.Observed split observes
   frame.Publish {} retire [] at py.BranchTruth.Kept
   call.Leaf @branch_event(%thread, %frame, %site, true) ->
       ok ^KeptJump,
-      moved ^KeptMoved,
-      err ^KeptEventFailed
+      cold moved ^KeptMoved,
+      cold err ^KeptEventFailed
 ^KeptJump:
   cf.Exit branch(%target)
 ^KeptMoved(%kr: Route):
@@ -805,12 +805,18 @@ arm py.BranchTruth.Observed split observes
   cf.Raise py.BranchTruth.KeptEvent, %kee
 ^Dropped:
   frame.Publish {} retire [spent value] at py.BranchTruth.Jumped
-  call.Leaf @branch_event(%thread, %frame, %site, true) -> ok ^Jump, moved ^Moved, err ^EventFailed
+  call.Leaf @branch_event(%thread, %frame, %site, true) ->
+      ok ^Jump,
+      cold moved ^Moved,
+      cold err ^EventFailed
 ^Jump:
   cf.Exit branch(%target)
 ^Fall:
   frame.Publish {} retire [spent value] at py.BranchTruth.Fell
-  call.Leaf @branch_event(%thread, %frame, %site, false) -> ok ^Next, moved ^Moved, err ^EventFailed
+  call.Leaf @branch_event(%thread, %frame, %site, false) ->
+      ok ^Next,
+      cold moved ^Moved,
+      cold err ^EventFailed
 ^Next:
   cf.Exit next
 ^Moved(%r: Route):
@@ -836,12 +842,18 @@ arm py.BranchNone.Observed split observes
   cf.Branch %same_bool -> ^Taken, ^Fall
 ^Taken:
   frame.Publish {} retire [spent value] at py.BranchNone.Jumped
-  call.Leaf @branch_event(%thread, %frame, %site, true) -> ok ^Jump, moved ^Moved, err ^EventFailed
+  call.Leaf @branch_event(%thread, %frame, %site, true) ->
+      ok ^Jump,
+      cold moved ^Moved,
+      cold err ^EventFailed
 ^Jump:
   cf.Exit branch(%target)
 ^Fall:
   frame.Publish {} retire [spent value] at py.BranchNone.Fell
-  call.Leaf @branch_event(%thread, %frame, %site, false) -> ok ^Next, moved ^Moved, err ^EventFailed
+  call.Leaf @branch_event(%thread, %frame, %site, false) ->
+      ok ^Next,
+      cold moved ^Moved,
+      cold err ^EventFailed
 ^Next:
   cf.Exit next
 ^Moved(%r: Route):
@@ -912,7 +924,7 @@ arm py.Jump.Poll inline select(interruptible, jit_off)
 ^entry:
   call.Leaf @events_pending(%thread) -> cold pending ^Poll, quiet ^Go
 ^Poll:
-  call.Leaf @poll(%thread, %frame, %site) -> ok ^Go, moved ^PollSwitched, err ^Failed
+  call.Leaf @poll(%thread, %frame, %site) -> ok ^Go, cold moved ^PollSwitched, cold err ^Failed
 ^Go:
   cf.Exit jump(%target)
 ^Failed(%e: Err):
@@ -929,7 +941,7 @@ arm py.Jump.Warm split select(interruptible, jit_on)
 ^entry:
   call.Leaf @events_pending(%thread) -> cold pending ^Poll, quiet ^Go
 ^Poll:
-  call.Leaf @poll(%thread, %frame, %site) -> ok ^Go, moved ^PollSwitched, err ^Failed
+  call.Leaf @poll(%thread, %frame, %site) -> ok ^Go, cold moved ^PollSwitched, cold err ^Failed
 ^Go:
   call.Leaf @jit_warm(%target) -> jump ^Warmed, redirect ^Ran
 ^Warmed(%h: Head):
@@ -953,11 +965,14 @@ arm py.Jump.Observed split observes
 ^Back:
   call.Leaf @events_pending(%thread) -> cold pending ^Poll, quiet ^Event
 ^Poll:
-  call.Leaf @poll(%thread, %frame, %site) -> ok ^Event, moved ^PollSwitched, err ^PollFailed
+  call.Leaf @poll(%thread, %frame, %site) ->
+      ok ^Event,
+      cold moved ^PollSwitched,
+      cold err ^PollFailed
 ^PollFailed(%pe: Err):
   cf.Raise py.Jump.PollFailed, %pe
 ^Event:
-  call.Leaf @jump_event(%thread, %frame, %site) -> ok ^Go, moved ^Moved, err ^EventFailed
+  call.Leaf @jump_event(%thread, %frame, %site) -> ok ^Go, cold moved ^Moved, cold err ^EventFailed
 ^Go:
   cf.Exit jump(%target)
 ^Moved(%r: Route):

@@ -101,15 +101,15 @@ arm py.Resume.Poll shared select(jit_off)
 ^Stale:
   call.Leaf @instrument_if_stale(%thread, %frame, %site) ->
       ok ^Current,
-      moved ^Moved,
-      err ^InstrumentFailed
+      cold moved ^Moved,
+      cold err ^InstrumentFailed
 ^Current:
   %resume_polls = arith.ResumePolls %kind : Bool
   cf.Branch %resume_polls -> ^Due, ^Done
 ^Due:
   call.Leaf @events_pending(%thread) -> cold pending ^Pending, quiet ^Done
 ^Pending:
-  call.Leaf @poll(%thread, %frame, %site) -> ok ^Done, moved ^Moved, err ^PollFailed
+  call.Leaf @poll(%thread, %frame, %site) -> ok ^Done, cold moved ^Moved, cold err ^PollFailed
 ^Done:
   cf.Exit next
 ^Moved(%r: Route):
@@ -132,15 +132,15 @@ arm py.Resume.Warm split select(jit_on)
 ^Stale:
   call.Leaf @instrument_if_stale(%thread, %frame, %site) ->
       ok ^Current,
-      moved ^Moved,
-      err ^InstrumentFailed
+      cold moved ^Moved,
+      cold err ^InstrumentFailed
 ^Current:
   %resume_polls = arith.ResumePolls %kind : Bool
   cf.Branch %resume_polls -> ^Due, ^Warm
 ^Due:
   call.Leaf @events_pending(%thread) -> cold pending ^Pending, quiet ^Warm
 ^Pending:
-  call.Leaf @poll(%thread, %frame, %site) -> ok ^Warm, moved ^Moved, err ^PollFailed
+  call.Leaf @poll(%thread, %frame, %site) -> ok ^Warm, cold moved ^Moved, cold err ^PollFailed
 ^Warm:
   call.Leaf @jit_warm(%next_head) -> jump ^Warmed, redirect ^Ran
 ^Warmed(%h: Head):
@@ -168,17 +168,20 @@ arm py.Resume.Observed split observes gates
 ^Stale:
   call.Leaf @observe_if_stale(%thread, %frame, %site) ->
       ok ^Current,
-      moved ^Moved,
-      err ^InstrumentFailed
+      cold moved ^Moved,
+      cold err ^InstrumentFailed
 ^Current:
   %resume_polls = arith.ResumePolls %kind : Bool
   cf.Branch %resume_polls -> ^Due, ^Event
 ^Due:
   call.Leaf @events_pending(%thread) -> cold pending ^Pending, quiet ^Event
 ^Pending:
-  call.Leaf @poll(%thread, %frame, %site) -> ok ^Event, moved ^Moved, err ^PollFailed
+  call.Leaf @poll(%thread, %frame, %site) -> ok ^Event, cold moved ^Moved, cold err ^PollFailed
 ^Event:
-  call.Leaf @resume_event(%thread, %frame, %site, %kind) -> ok ^Done, moved ^Moved, err ^EventFailed
+  call.Leaf @resume_event(%thread, %frame, %site, %kind) ->
+      ok ^Done,
+      cold moved ^Moved,
+      cold err ^EventFailed
 ^Done:
   cf.Exit next
 ^Moved(%r: Route):

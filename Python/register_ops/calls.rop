@@ -68,8 +68,8 @@ extern helper @record_call_target(%fn: B, %f: Fb<Call>)
   evidence(
     review: "Item 11. A function's identity is its version, so closures of one code are one"
             "target; a shared entry is skipped.",
-    contract: "Reads the callable's value bits, writes the two fields; the key is worked out"
-              "of line. No memory, no Python, no failure, no reference kept.");
+    contract: "Reads the callable's value bits, writes the two fields; the key is worked out of"
+              "line. No memory, no Python, no failure, no reference kept.");
 
 // The callee's facts (`entry.callee`) follow from the code that the version
 // guard pins: classification checked co_argcount against the site's
@@ -606,7 +606,7 @@ extern helper @call_descriptor_noargs(%t: Thread, %f: Frame, fn: Src, a: Args)
     contract: "Borrows the receiver; the result is a new owner.");
 
 macro fb.AdaptBeforeUseCall(%f: Fb<Call>, fn: Src, a: Args)
-  cases(run(), changed(%t: Ticket<Call>))
+  cases(run(), cold changed(%t: Ticket<Call>))
   effects(reads, writes, allocates)
   feedback(read(entry), write(entry), write(handler))
 {
@@ -639,73 +639,76 @@ macro fb.AdaptBeforeUseCall(%f: Fb<Call>, fn: Src, a: Args)
       other ^Other
 ^Exact:
   %ce = fb.Candidate py.Call.Exact : Candidate<Call>
-  call.Leaf @install(%site, %f, %ce) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %ce) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^Bound:
   %cb = fb.Candidate py.Call.BoundExact : Candidate<Call>
-  call.Leaf @install(%site, %f, %cb) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %cb) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^Init:
   %ci = fb.Candidate py.Call.Init : Candidate<Call>
-  call.Leaf @install(%site, %f, %ci) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %ci) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^Generator:
   %cg = fb.Candidate py.Call.Generator : Candidate<Call>
-  call.Leaf @install(%site, %f, %cg) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %cg) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^NType1:
   %ctype_1 = fb.Candidate py.Call.Type1 : Candidate<Call>
-  call.Leaf @install(%site, %f, %ctype_1) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %ctype_1) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^NStr1:
   %cstr_1 = fb.Candidate py.Call.Str1 : Candidate<Call>
-  call.Leaf @install(%site, %f, %cstr_1) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %cstr_1) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^NTuple1:
   %ctuple_1 = fb.Candidate py.Call.Tuple1 : Candidate<Call>
-  call.Leaf @install(%site, %f, %ctuple_1) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %ctuple_1) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^NBuiltinClass:
   %cbuiltin_class = fb.Candidate py.Call.BuiltinClass : Candidate<Call>
-  call.Leaf @install(%site, %f, %cbuiltin_class) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %cbuiltin_class) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^NBuiltinO:
   %cbuiltin_o = fb.Candidate py.Call.BuiltinO : Candidate<Call>
-  call.Leaf @install(%site, %f, %cbuiltin_o) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %cbuiltin_o) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^NBuiltinFast:
   %cbuiltin_fast = fb.Candidate py.Call.BuiltinFast : Candidate<Call>
-  call.Leaf @install(%site, %f, %cbuiltin_fast) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %cbuiltin_fast) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^NBuiltinFastKeywords:
   %cbuiltin_fast_keywords = fb.Candidate py.Call.BuiltinFastKeywords : Candidate<Call>
   call.Leaf @install(%site, %f, %cbuiltin_fast_keywords) ->
-      changed ^Changed,
+      cold changed ^Changed,
       same ^Run,
       blocked ^Run
 ^NLen:
   %clen = fb.Candidate py.Call.Len : Candidate<Call>
-  call.Leaf @install(%site, %f, %clen) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %clen) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^NIsinstance:
   %cisinstance = fb.Candidate py.Call.Isinstance : Candidate<Call>
-  call.Leaf @install(%site, %f, %cisinstance) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %cisinstance) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^NListAppend:
   %clist_append = fb.Candidate py.Call.ListAppend : Candidate<Call>
-  call.Leaf @install(%site, %f, %clist_append) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %clist_append) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^NDescriptorO:
   %cdescriptor_o = fb.Candidate py.Call.DescriptorO : Candidate<Call>
-  call.Leaf @install(%site, %f, %cdescriptor_o) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %cdescriptor_o) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^NDescriptorFast:
   %cdescriptor_fast = fb.Candidate py.Call.DescriptorFast : Candidate<Call>
-  call.Leaf @install(%site, %f, %cdescriptor_fast) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %cdescriptor_fast) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^NDescriptorFastKeywords:
   %cdescriptor_fast_keywords = fb.Candidate py.Call.DescriptorFastKeywords : Candidate<Call>
   call.Leaf @install(%site, %f, %cdescriptor_fast_keywords) ->
-      changed ^Changed,
+      cold changed ^Changed,
       same ^Run,
       blocked ^Run
 ^NDescriptorNoargs:
   %cdescriptor_noargs = fb.Candidate py.Call.DescriptorNoargs : Candidate<Call>
-  call.Leaf @install(%site, %f, %cdescriptor_noargs) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %cdescriptor_noargs) ->
+      cold changed ^Changed,
+      same ^Run,
+      blocked ^Run
 ^Planned:
   %cp = fb.Candidate py.Call.PyGeneral : Candidate<Call>
-  call.Leaf @install(%site, %f, %cp) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %cp) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^PlannedGenerator:
   %cpg = fb.Candidate py.Call.PlanGenerator : Candidate<Call>
-  call.Leaf @install(%site, %f, %cpg) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %cpg) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^BoundGeneral:
   %cbg = fb.Candidate py.Call.BoundGeneral : Candidate<Call>
-  call.Leaf @install(%site, %f, %cbg) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %cbg) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^Other:
   call.Leaf @backoff(%f) : Unit
   cf.Exit run
@@ -890,7 +893,7 @@ arm py.Call.Init split
   // limit falls where the generic call puts it
   %recursion_budget = call.Leaf @recursion_budget(%thread) : Bool
   cf.Check %recursion_budget
-  call.Leaf @push_init(%thread, %frame, fn, args) -> entered ^Enter, err ^Failed
+  call.Leaf @push_init(%thread, %frame, fn, args) -> entered ^Enter, cold err ^Failed
 ^Enter(%c: NewFrame):
   frame.Enter %c resume py.Call.Returned
 ^Failed(%e: Err):
@@ -910,7 +913,7 @@ arm py.Call.Generator split
   cf.Check %function_version
   %exact_positional = call.Leaf @exact_positional(%frame, args, %fb) : Bool
   cf.Check %exact_positional
-  call.Leaf @new_generator(%thread, %frame, fn, args) -> ok ^Result, err ^Failed
+  call.Leaf @new_generator(%thread, %frame, fn, args) -> ok ^Result, cold err ^Failed
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [old dst] at py.Call.Done
   cf.Exit next
@@ -926,7 +929,7 @@ arm py.Call.Generic split
 ^entry:
   %fn_v = frame.Use fn : B
   call.Leaf @record_call_target(%fn_v, %fb) : Unit
-  fb.AdaptBeforeUseCall %fb, fn, args -> run ^Run, changed ^Retry
+  fb.AdaptBeforeUseCall %fb, fn, args -> run ^Run, cold changed ^Retry
 ^Retry(%t: Ticket<Call>):
   cf.Exit again(%t)
 ^Run:
@@ -935,19 +938,22 @@ arm py.Call.Generic split
 // The new frame and the switch into a Python callee: one function, as
 // Call.Exact's
 ^Python outline:
-  call.Leaf @push_python(%thread, %frame, fn, args) -> entered ^Enter, err ^Failed
+  call.Leaf @push_python(%thread, %frame, fn, args) -> entered ^Enter, cold err ^Failed
 ^Enter(%c: NewFrame):
   frame.Enter %c resume py.Call.Returned
 ^Failed(%e: Err):
   cf.Raise py.Call.Failed, %e
 ^Native:
-  call.Leaf @call_native(%thread, %frame, fn, args) -> ok ^Result, err ^NativeFailed
+  call.Leaf @call_native(%thread, %frame, fn, args) -> ok ^Result, cold err ^NativeFailed
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.Call.Done
   %polls = arith.Polls %interrupt : Bool
   cf.Branch %polls -> ^Poll, ^Next
 ^Poll:
-  call.Leaf @end_poll(%thread, %frame, %next_head) -> ok ^Next, moved ^PollSwitched, err ^PollFailed
+  call.Leaf @end_poll(%thread, %frame, %next_head) ->
+      ok ^Next,
+      cold moved ^PollSwitched,
+      cold err ^PollFailed
 ^Next:
   cf.Exit next
 ^PollFailed(%pe: Err):
@@ -967,7 +973,7 @@ arm py.InitResult.Check split
 ^entry:
   %value_v = frame.Use value : B
   %is_none = call.Leaf @is_none(%value_v) : Bool
-  cf.Branch %is_none -> ^Done, ^Wrong
+  cf.Branch %is_none -> ^Done, cold ^Wrong
 ^Done:
   frame.Publish {} retire [spent value] at py.InitResult.Done
   cf.Exit next
@@ -989,7 +995,9 @@ arm py.Call.Observed split observes
 ^entry:
   %fn_v = frame.Use fn : B
   %fo = own.Dup %fn_v : O
-  call.Leaf @call_event(%thread, %frame, %site, fn, args) -> ok ^Run(%fo), err ^EventFailed(%fo)
+  call.Leaf @call_event(%thread, %frame, %site, fn, args) ->
+      ok ^Run(%fo),
+      cold err ^EventFailed(%fo)
 ^EventFailed(%ee: Err, %efo: O):
   %esaved = call.Leaf @retire_failed_held(%frame, fn, %efo, args, %ee) : Err
   cf.Raise py.Call.Failed, %esaved
@@ -997,7 +1005,7 @@ arm py.Call.Observed split observes
   %python_target_held = call.Leaf @python_target_held(%thread, %frame, %rfo, args) : Bool
   cf.Branch %python_target_held -> ^Python(%rfo), ^Native(%rfo)
 ^Python(%pfo: O):
-  call.Leaf @push_python_held(%thread, %frame, fn, %pfo, args) -> entered ^Enter, err ^Failed
+  call.Leaf @push_python_held(%thread, %frame, fn, %pfo, args) -> entered ^Enter, cold err ^Failed
 ^Enter(%c: NewFrame):
   frame.Enter %c resume py.Call.Returned
 ^Failed(%e: Err):
@@ -1005,13 +1013,16 @@ arm py.Call.Observed split observes
 ^Native(%nfo: O):
   call.Leaf @call_native_observed_held(%thread, %frame, %site, fn, %nfo, args) ->
       ok ^Result,
-      err ^NativeFailed
+      cold err ^NativeFailed
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.Call.Done
   %polls = arith.Polls %interrupt : Bool
   cf.Branch %polls -> ^Poll, ^Next
 ^Poll:
-  call.Leaf @end_poll(%thread, %frame, %next_head) -> ok ^Next, moved ^PollSwitched, err ^PollFailed
+  call.Leaf @end_poll(%thread, %frame, %next_head) ->
+      ok ^Next,
+      cold moved ^PollSwitched,
+      cold err ^PollFailed
 ^Next:
   cf.Exit next
 ^PollFailed(%pe: Err):
@@ -1118,7 +1129,7 @@ arm py.Return.Observed split observes
 {
 ^entry:
   %r = own.Take value : O
-  call.Leaf @return_event(%thread, %frame, %site, %r) -> ok ^Observed, err ^Failed
+  call.Leaf @return_event(%thread, %frame, %site, %r) -> ok ^Observed, cold err ^Failed
 ^Failed(%e: Err):
   cf.Raise py.Return.EventFailed, %e
 ^Observed(%v: O):
@@ -1342,7 +1353,7 @@ arm py.MaterializeKwargs.Pending split
 ^Done:
   cf.Exit next
 ^Make:
-  call.Leaf @new_kwargs(%frame, local) -> made ^Store, err ^Failed
+  call.Leaf @new_kwargs(%frame, local) -> made ^Store, cold err ^Failed
 ^Store(%z: O):
   frame.Publish {local = %z} retire [old local] at py.MaterializeKwargs.Done
   cf.Exit next
@@ -1422,7 +1433,7 @@ extern helper @plan_generator(%t: Thread, %f: Frame, fn: Src, a: Args, %fb: Fb<C
               "leaves the destination as it was.");
 
 macro fb.AdaptBeforeUseCallKw(%f: Fb<Call>, fn: Src, a: Args)
-  cases(run(), changed(%t: Ticket<Call>))
+  cases(run(), cold changed(%t: Ticket<Call>))
   effects(reads, writes, allocates)
   feedback(read(entry), write(entry), write(handler))
 {
@@ -1438,16 +1449,16 @@ macro fb.AdaptBeforeUseCallKw(%f: Fb<Call>, fn: Src, a: Args)
       other ^Other
 ^Planned:
   %cp = fb.Candidate py.CallKw.Plan : Candidate<Call>
-  call.Leaf @install(%site, %f, %cp) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %cp) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^Created:
   %cg = fb.Candidate py.CallKw.Generator : Candidate<Call>
-  call.Leaf @install(%site, %f, %cg) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %cg) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^Bound:
   %cb = fb.Candidate py.CallKw.BoundMethod : Candidate<Call>
-  call.Leaf @install(%site, %f, %cb) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %cb) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^Native:
   %cn = fb.Candidate py.CallKw.NonPy : Candidate<Call>
-  call.Leaf @install(%site, %f, %cn) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %cn) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^Other:
   call.Leaf @backoff(%f) : Unit
   cf.Exit run
@@ -1470,7 +1481,7 @@ arm py.CallKw.Plan split
   %fn_v = frame.Use fn : B
   %function_version = call.Leaf @function_version(%fn_v, %fb) : Bool
   cf.Check %function_version
-  call.Leaf @push_plan(%thread, %frame, fn, args, %fb) -> entered ^Enter, err ^Failed
+  call.Leaf @push_plan(%thread, %frame, fn, args, %fb) -> entered ^Enter, cold err ^Failed
 ^Enter(%c: NewFrame):
   frame.Enter %c resume py.CallKw.Returned
 ^Failed(%e: Err):
@@ -1491,7 +1502,7 @@ arm py.Call.PyGeneral split
   %fn_v = frame.Use fn : B
   %function_version = call.Leaf @function_version(%fn_v, %fb) : Bool
   cf.Check %function_version
-  call.Leaf @push_plan(%thread, %frame, fn, args, %fb) -> entered ^Enter, err ^Failed
+  call.Leaf @push_plan(%thread, %frame, fn, args, %fb) -> entered ^Enter, cold err ^Failed
 ^Enter(%c: NewFrame):
   frame.Enter %c resume py.Call.Returned
 ^Failed(%e: Err):
@@ -1518,14 +1529,14 @@ arm py.Call.PlanGenerator split
   %plan_fits = call.Leaf @plan_fits(%thread, %frame, %fn_v1, args, %fb) : Bool
   cf.Branch %plan_fits -> ^Planned, ^Vector
 ^Planned:
-  call.Leaf @plan_generator(%thread, %frame, fn, args, %fb) -> ok ^Made, err ^Failed
+  call.Leaf @plan_generator(%thread, %frame, fn, args, %fb) -> ok ^Made, cold err ^Failed
 ^Made(%z: O):
   frame.Publish {dst = %z} retire [old dst] at py.Call.Done
   cf.Exit next
 ^Failed(%e: Err):
   cf.Raise py.Call.Failed, %e
 ^Vector:
-  call.Leaf @call_native(%thread, %frame, fn, args) -> ok ^Result, err ^NativeFailed
+  call.Leaf @call_native(%thread, %frame, fn, args) -> ok ^Result, cold err ^NativeFailed
 ^Result(%r: O):
   frame.Publish {dst = %r} retire [spent args, spent fn, old dst] at py.Call.Done
   cf.Exit next
@@ -1554,13 +1565,13 @@ arm py.Call.BoundGeneral split
   %python_target = call.Leaf @python_target(%thread, %frame, fn, args) : Bool
   cf.Branch %python_target -> ^Python, ^Created
 ^Python:
-  call.Leaf @push_python(%thread, %frame, fn, args) -> entered ^Enter, err ^Failed
+  call.Leaf @push_python(%thread, %frame, fn, args) -> entered ^Enter, cold err ^Failed
 ^Enter(%c: NewFrame):
   frame.Enter %c resume py.Call.Returned
 ^Failed(%e: Err):
   cf.Raise py.Call.Failed, %e
 ^Created:
-  call.Leaf @call_native(%thread, %frame, fn, args) -> ok ^Result, err ^NativeFailed
+  call.Leaf @call_native(%thread, %frame, fn, args) -> ok ^Result, cold err ^NativeFailed
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.Call.Done
   cf.Exit next
@@ -1599,13 +1610,16 @@ arm py.Call.Str1 split
   %fn_v = frame.Use fn : B
   %callee_is_str = call.Leaf @callee_is_str(%fn_v) : Bool
   cf.Check %callee_is_str
-  call.Leaf @call_str_1(%frame, args) -> ok ^Result, err ^Failed
+  call.Leaf @call_str_1(%frame, args) -> ok ^Result, cold err ^Failed
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.Call.Done
   %polls = arith.Polls %interrupt : Bool
   cf.Branch %polls -> ^Poll, ^Next
 ^Poll:
-  call.Leaf @end_poll(%thread, %frame, %next_head) -> ok ^Next, moved ^PollSwitched, err ^PollFailed
+  call.Leaf @end_poll(%thread, %frame, %next_head) ->
+      ok ^Next,
+      cold moved ^PollSwitched,
+      cold err ^PollFailed
 ^Next:
   cf.Exit next
 ^PollFailed(%pe: Err):
@@ -1628,13 +1642,16 @@ arm py.Call.Tuple1 split
   %fn_v = frame.Use fn : B
   %callee_is_tuple = call.Leaf @callee_is_tuple(%fn_v) : Bool
   cf.Check %callee_is_tuple
-  call.Leaf @call_tuple_1(%frame, args) -> ok ^Result, err ^Failed
+  call.Leaf @call_tuple_1(%frame, args) -> ok ^Result, cold err ^Failed
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.Call.Done
   %polls = arith.Polls %interrupt : Bool
   cf.Branch %polls -> ^Poll, ^Next
 ^Poll:
-  call.Leaf @end_poll(%thread, %frame, %next_head) -> ok ^Next, moved ^PollSwitched, err ^PollFailed
+  call.Leaf @end_poll(%thread, %frame, %next_head) ->
+      ok ^Next,
+      cold moved ^PollSwitched,
+      cold err ^PollFailed
 ^Next:
   cf.Exit next
 ^PollFailed(%pe: Err):
@@ -1657,13 +1674,16 @@ arm py.Call.BuiltinClass split
   cf.Check %builtin_class
   %recursion_clear = call.Leaf @recursion_clear(%thread) : Bool
   cf.Check %recursion_clear
-  call.Leaf @call_class_values(%thread, %frame, fn, args) -> ok ^Result, err ^Failed
+  call.Leaf @call_class_values(%thread, %frame, fn, args) -> ok ^Result, cold err ^Failed
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.Call.Done
   %polls = arith.Polls %interrupt : Bool
   cf.Branch %polls -> ^Poll, ^Next
 ^Poll:
-  call.Leaf @end_poll(%thread, %frame, %next_head) -> ok ^Next, moved ^PollSwitched, err ^PollFailed
+  call.Leaf @end_poll(%thread, %frame, %next_head) ->
+      ok ^Next,
+      cold moved ^PollSwitched,
+      cold err ^PollFailed
 ^Next:
   cf.Exit next
 ^PollFailed(%pe: Err):
@@ -1686,13 +1706,16 @@ arm py.Call.BuiltinO split
   cf.Check %builtin_o
   %recursion_clear = call.Leaf @recursion_clear(%thread) : Bool
   cf.Check %recursion_clear
-  call.Leaf @call_builtin_o(%thread, %frame, fn, args) -> ok ^Result, err ^Failed
+  call.Leaf @call_builtin_o(%thread, %frame, fn, args) -> ok ^Result, cold err ^Failed
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.Call.Done
   %polls = arith.Polls %interrupt : Bool
   cf.Branch %polls -> ^Poll, ^Next
 ^Poll:
-  call.Leaf @end_poll(%thread, %frame, %next_head) -> ok ^Next, moved ^PollSwitched, err ^PollFailed
+  call.Leaf @end_poll(%thread, %frame, %next_head) ->
+      ok ^Next,
+      cold moved ^PollSwitched,
+      cold err ^PollFailed
 ^Next:
   cf.Exit next
 ^PollFailed(%pe: Err):
@@ -1715,13 +1738,16 @@ arm py.Call.BuiltinFast split over(locals: LT, TT; rest)
   cf.Check %builtin_fast
   %recursion_clear = call.Leaf @recursion_clear(%thread) : Bool
   cf.Check %recursion_clear
-  call.Leaf @call_builtin_values(%thread, %frame, fn, args) -> ok ^Result, err ^Failed
+  call.Leaf @call_builtin_values(%thread, %frame, fn, args) -> ok ^Result, cold err ^Failed
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.Call.Done
   %polls = arith.Polls %interrupt : Bool
   cf.Branch %polls -> ^Poll, ^Next
 ^Poll:
-  call.Leaf @end_poll(%thread, %frame, %next_head) -> ok ^Next, moved ^PollSwitched, err ^PollFailed
+  call.Leaf @end_poll(%thread, %frame, %next_head) ->
+      ok ^Next,
+      cold moved ^PollSwitched,
+      cold err ^PollFailed
 ^Next:
   cf.Exit next
 ^PollFailed(%pe: Err):
@@ -1744,13 +1770,16 @@ arm py.Call.BuiltinFastKeywords split
   cf.Check %builtin_fast_keywords
   %recursion_clear = call.Leaf @recursion_clear(%thread) : Bool
   cf.Check %recursion_clear
-  call.Leaf @call_builtin_values(%thread, %frame, fn, args) -> ok ^Result, err ^Failed
+  call.Leaf @call_builtin_values(%thread, %frame, fn, args) -> ok ^Result, cold err ^Failed
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.Call.Done
   %polls = arith.Polls %interrupt : Bool
   cf.Branch %polls -> ^Poll, ^Next
 ^Poll:
-  call.Leaf @end_poll(%thread, %frame, %next_head) -> ok ^Next, moved ^PollSwitched, err ^PollFailed
+  call.Leaf @end_poll(%thread, %frame, %next_head) ->
+      ok ^Next,
+      cold moved ^PollSwitched,
+      cold err ^PollFailed
 ^Next:
   cf.Exit next
 ^PollFailed(%pe: Err):
@@ -1773,7 +1802,7 @@ arm py.Call.Len split
   %fn_v = frame.Use fn : B
   %callee_is_len = call.Leaf @callee_is_len(%thread, %fn_v) : Bool
   cf.Check %callee_is_len
-  call.Leaf @call_len(%frame, args) -> ok ^Result, err ^Failed
+  call.Leaf @call_len(%frame, args) -> ok ^Result, cold err ^Failed
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.Call.Done
   cf.Exit next
@@ -1793,7 +1822,7 @@ arm py.Call.Isinstance split over(locals: TT; rest)
   %fn_v = frame.Use fn : B
   %callee_is_isinstance = call.Leaf @callee_is_isinstance(%thread, %fn_v) : Bool
   cf.Check %callee_is_isinstance
-  call.Leaf @call_isinstance(%frame, args) -> ok ^Result, err ^Failed
+  call.Leaf @call_isinstance(%frame, args) -> ok ^Result, cold err ^Failed
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.Call.Done
   cf.Exit next
@@ -1815,7 +1844,7 @@ arm py.Call.ListAppend split
   cf.Check %callee_is_list_append
   %list_receiver = call.Leaf @list_receiver(%frame, args) : Bool
   cf.Check %list_receiver
-  call.Leaf @call_list_append(%frame, args) -> ok ^Result, err ^Failed
+  call.Leaf @call_list_append(%frame, args) -> ok ^Result, cold err ^Failed
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.Call.Done
   cf.Exit next
@@ -1835,13 +1864,16 @@ arm py.Call.DescriptorO split
   cf.Check %descriptor_o
   %recursion_clear = call.Leaf @recursion_clear(%thread) : Bool
   cf.Check %recursion_clear
-  call.Leaf @call_descriptor_o(%thread, %frame, fn, args) -> ok ^Result, err ^Failed
+  call.Leaf @call_descriptor_o(%thread, %frame, fn, args) -> ok ^Result, cold err ^Failed
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.Call.Done
   %polls = arith.Polls %interrupt : Bool
   cf.Branch %polls -> ^Poll, ^Next
 ^Poll:
-  call.Leaf @end_poll(%thread, %frame, %next_head) -> ok ^Next, moved ^PollSwitched, err ^PollFailed
+  call.Leaf @end_poll(%thread, %frame, %next_head) ->
+      ok ^Next,
+      cold moved ^PollSwitched,
+      cold err ^PollFailed
 ^Next:
   cf.Exit next
 ^PollFailed(%pe: Err):
@@ -1864,13 +1896,16 @@ arm py.Call.DescriptorFast split over(locals: TT, LT; rest)
   cf.Check %descriptor_fast
   %recursion_clear = call.Leaf @recursion_clear(%thread) : Bool
   cf.Check %recursion_clear
-  call.Leaf @call_descriptor_values(%thread, %frame, fn, args) -> ok ^Result, err ^Failed
+  call.Leaf @call_descriptor_values(%thread, %frame, fn, args) -> ok ^Result, cold err ^Failed
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.Call.Done
   %polls = arith.Polls %interrupt : Bool
   cf.Branch %polls -> ^Poll, ^Next
 ^Poll:
-  call.Leaf @end_poll(%thread, %frame, %next_head) -> ok ^Next, moved ^PollSwitched, err ^PollFailed
+  call.Leaf @end_poll(%thread, %frame, %next_head) ->
+      ok ^Next,
+      cold moved ^PollSwitched,
+      cold err ^PollFailed
 ^Next:
   cf.Exit next
 ^PollFailed(%pe: Err):
@@ -1893,13 +1928,16 @@ arm py.Call.DescriptorFastKeywords split
   cf.Check %descriptor_fast_keywords
   %recursion_clear = call.Leaf @recursion_clear(%thread) : Bool
   cf.Check %recursion_clear
-  call.Leaf @call_descriptor_values(%thread, %frame, fn, args) -> ok ^Result, err ^Failed
+  call.Leaf @call_descriptor_values(%thread, %frame, fn, args) -> ok ^Result, cold err ^Failed
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.Call.Done
   %polls = arith.Polls %interrupt : Bool
   cf.Branch %polls -> ^Poll, ^Next
 ^Poll:
-  call.Leaf @end_poll(%thread, %frame, %next_head) -> ok ^Next, moved ^PollSwitched, err ^PollFailed
+  call.Leaf @end_poll(%thread, %frame, %next_head) ->
+      ok ^Next,
+      cold moved ^PollSwitched,
+      cold err ^PollFailed
 ^Next:
   cf.Exit next
 ^PollFailed(%pe: Err):
@@ -1922,13 +1960,16 @@ arm py.Call.DescriptorNoargs split
   cf.Check %descriptor_noargs
   %recursion_clear = call.Leaf @recursion_clear(%thread) : Bool
   cf.Check %recursion_clear
-  call.Leaf @call_descriptor_noargs(%thread, %frame, fn, args) -> ok ^Result, err ^Failed
+  call.Leaf @call_descriptor_noargs(%thread, %frame, fn, args) -> ok ^Result, cold err ^Failed
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.Call.Done
   %polls = arith.Polls %interrupt : Bool
   cf.Branch %polls -> ^Poll, ^Next
 ^Poll:
-  call.Leaf @end_poll(%thread, %frame, %next_head) -> ok ^Next, moved ^PollSwitched, err ^PollFailed
+  call.Leaf @end_poll(%thread, %frame, %next_head) ->
+      ok ^Next,
+      cold moved ^PollSwitched,
+      cold err ^PollFailed
 ^Next:
   cf.Exit next
 ^PollFailed(%pe: Err):
@@ -1959,14 +2000,14 @@ arm py.CallKw.Generator split
   %plan_fits = call.Leaf @plan_fits(%thread, %frame, %fn_v1, args, %fb) : Bool
   cf.Branch %plan_fits -> ^Planned, ^Vector
 ^Planned:
-  call.Leaf @plan_generator(%thread, %frame, fn, args, %fb) -> ok ^Made, err ^Failed
+  call.Leaf @plan_generator(%thread, %frame, fn, args, %fb) -> ok ^Made, cold err ^Failed
 ^Made(%z: O):
   frame.Publish {dst = %z} retire [old dst] at py.CallKw.Done
   cf.Exit next
 ^Failed(%e: Err):
   cf.Raise py.CallKw.Failed, %e
 ^Vector:
-  call.Leaf @call_native(%thread, %frame, fn, args) -> ok ^Result, err ^NativeFailed
+  call.Leaf @call_native(%thread, %frame, fn, args) -> ok ^Result, cold err ^NativeFailed
 ^Result(%r: O):
   frame.Publish {dst = %r} retire [spent args, spent fn, old dst] at py.CallKw.Done
   cf.Exit next
@@ -1990,7 +2031,7 @@ arm py.CallKw.BoundMethod split
   %fn_v = frame.Use fn : B
   %method_version = call.Leaf @method_version(%fn_v, %fb) : Bool
   cf.Check %method_version
-  call.Leaf @push_python(%thread, %frame, fn, args) -> entered ^Enter, err ^Failed
+  call.Leaf @push_python(%thread, %frame, fn, args) -> entered ^Enter, cold err ^Failed
 ^Enter(%c: NewFrame):
   frame.Enter %c resume py.CallKw.Returned
 ^Failed(%e: Err):
@@ -2007,10 +2048,13 @@ arm py.CallKw.NonPy split
   %fn_v = frame.Use fn : B
   %not_python_callable = call.Leaf @not_python_callable(%fn_v) : Bool
   cf.Check %not_python_callable
-  call.Leaf @call_native(%thread, %frame, fn, args) -> ok ^Result, err ^NativeFailed
+  call.Leaf @call_native(%thread, %frame, fn, args) -> ok ^Result, cold err ^NativeFailed
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.CallKw.Done
-  call.Leaf @end_poll(%thread, %frame, %next_head) -> ok ^Next, moved ^PollSwitched, err ^PollFailed
+  call.Leaf @end_poll(%thread, %frame, %next_head) ->
+      ok ^Next,
+      cold moved ^PollSwitched,
+      cold err ^PollFailed
 ^Next:
   cf.Exit next
 ^PollFailed(%pe: Err):
@@ -2030,7 +2074,7 @@ arm py.CallKw.Generic split
 ^entry:
   %fn_v = frame.Use fn : B
   call.Leaf @record_call_target(%fn_v, %fb) : Unit
-  fb.AdaptBeforeUseCallKw %fb, fn, args -> run ^Run, changed ^Retry
+  fb.AdaptBeforeUseCallKw %fb, fn, args -> run ^Run, cold changed ^Retry
 ^Retry(%t: Ticket<Call>):
   cf.Exit again(%t)
 ^Run:
@@ -2039,16 +2083,19 @@ arm py.CallKw.Generic split
 // The new frame and the switch into a Python callee: one function, as
 // Call.Exact's
 ^Python outline:
-  call.Leaf @push_python(%thread, %frame, fn, args) -> entered ^Enter, err ^Failed
+  call.Leaf @push_python(%thread, %frame, fn, args) -> entered ^Enter, cold err ^Failed
 ^Enter(%c: NewFrame):
   frame.Enter %c resume py.CallKw.Returned
 ^Failed(%e: Err):
   cf.Raise py.CallKw.Failed, %e
 ^Native:
-  call.Leaf @call_native(%thread, %frame, fn, args) -> ok ^Result, err ^NativeFailed
+  call.Leaf @call_native(%thread, %frame, fn, args) -> ok ^Result, cold err ^NativeFailed
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.CallKw.Done
-  call.Leaf @end_poll(%thread, %frame, %next_head) -> ok ^Next, moved ^PollSwitched, err ^PollFailed
+  call.Leaf @end_poll(%thread, %frame, %next_head) ->
+      ok ^Next,
+      cold moved ^PollSwitched,
+      cold err ^PollFailed
 ^Next:
   cf.Exit next
 ^PollFailed(%pe: Err):
@@ -2068,7 +2115,9 @@ arm py.CallKw.Observed split observes
 ^entry:
   %fn_v = frame.Use fn : B
   %fo = own.Dup %fn_v : O
-  call.Leaf @call_event(%thread, %frame, %site, fn, args) -> ok ^Run(%fo), err ^EventFailed(%fo)
+  call.Leaf @call_event(%thread, %frame, %site, fn, args) ->
+      ok ^Run(%fo),
+      cold err ^EventFailed(%fo)
 ^EventFailed(%ee: Err, %efo: O):
   %esaved = call.Leaf @retire_failed_held(%frame, fn, %efo, args, %ee) : Err
   cf.Raise py.CallKw.Failed, %esaved
@@ -2076,7 +2125,7 @@ arm py.CallKw.Observed split observes
   %python_target_held = call.Leaf @python_target_held(%thread, %frame, %rfo, args) : Bool
   cf.Branch %python_target_held -> ^Python(%rfo), ^Native(%rfo)
 ^Python(%pfo: O):
-  call.Leaf @push_python_held(%thread, %frame, fn, %pfo, args) -> entered ^Enter, err ^Failed
+  call.Leaf @push_python_held(%thread, %frame, fn, %pfo, args) -> entered ^Enter, cold err ^Failed
 ^Enter(%c: NewFrame):
   frame.Enter %c resume py.CallKw.Returned
 ^Failed(%e: Err):
@@ -2084,10 +2133,13 @@ arm py.CallKw.Observed split observes
 ^Native(%nfo: O):
   call.Leaf @call_native_observed_held(%thread, %frame, %site, fn, %nfo, args) ->
       ok ^Result,
-      err ^NativeFailed
+      cold err ^NativeFailed
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.CallKw.Done
-  call.Leaf @end_poll(%thread, %frame, %next_head) -> ok ^Next, moved ^PollSwitched, err ^PollFailed
+  call.Leaf @end_poll(%thread, %frame, %next_head) ->
+      ok ^Next,
+      cold moved ^PollSwitched,
+      cold err ^PollFailed
 ^Next:
   cf.Exit next
 ^PollFailed(%pe: Err):
@@ -2131,7 +2183,7 @@ extern helper @classify_call_ex(%at: Site, %f: Fb<Call>, %fn: B, a: Args)
               "handler.  No Python runs.");
 
 macro fb.AdaptBeforeUseCallEx(%f: Fb<Call>, fn: Src, a: Args)
-  cases(run(), changed(%t: Ticket<Call>))
+  cases(run(), cold changed(%t: Ticket<Call>))
   effects(reads, writes, allocates)
   feedback(read(entry), write(entry), write(handler))
 {
@@ -2142,10 +2194,10 @@ macro fb.AdaptBeforeUseCallEx(%f: Fb<Call>, fn: Src, a: Args)
   call.Leaf @classify_call_ex(%site, %f, %fn_v, a) -> py ^Planned, nonpy ^Native, other ^Other
 ^Planned:
   %cp = fb.Candidate py.CallEx.Py : Candidate<Call>
-  call.Leaf @install(%site, %f, %cp) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %cp) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^Native:
   %cn = fb.Candidate py.CallEx.NonPy : Candidate<Call>
-  call.Leaf @install(%site, %f, %cn) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %cn) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^Other:
   call.Leaf @backoff(%f) : Unit
   cf.Exit run
@@ -2161,7 +2213,7 @@ arm py.CallEx.Generic split
   exits(next, enter, raise, again, redirect)
 {
 ^entry:
-  fb.AdaptBeforeUseCallEx %fb, fn, args -> run ^Run, changed ^Retry
+  fb.AdaptBeforeUseCallEx %fb, fn, args -> run ^Run, cold changed ^Retry
 ^Retry(%t: Ticket<Call>):
   cf.Exit again(%t)
 ^Run:
@@ -2170,7 +2222,7 @@ arm py.CallEx.Generic split
   %ko = call.Leaf @hold_kwargs(%frame, args) : O
   call.Leaf @star_tuple(%thread, %frame, fn, args) ->
       ok ^Prepared(%fo, %ko),
-      err ^TupleFailed(%fo, %ko)
+      cold err ^TupleFailed(%fo, %ko)
 ^TupleFailed(%te: Err, %tfo: O, %tko: O):
   %tsaved = call.Leaf @retire_failed_held_ex(%frame, fn, %tfo, %tko, args, %te) : Err
   cf.Raise py.CallEx.Failed, %tsaved
@@ -2180,7 +2232,7 @@ arm py.CallEx.Generic split
 ^Python(%ptup: O, %qfo: O, %qko: O):
   call.Leaf @push_python_ex(%thread, %frame, fn, %qfo, %qko, %ptup, args, %fb) ->
       entered ^Enter,
-      err ^Failed
+      cold err ^Failed
 ^Enter(%c: NewFrame):
   frame.Enter %c resume py.CallEx.Returned
 ^Failed(%e: Err):
@@ -2188,10 +2240,13 @@ arm py.CallEx.Generic split
 ^Native(%ntup: O, %nfo: O, %nko: O):
   call.Leaf @call_native_ex(%thread, %frame, %nfo, %nko, %ntup, args) ->
       ok ^Result,
-      err ^NativeFailed
+      cold err ^NativeFailed
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.CallEx.Done
-  call.Leaf @end_poll(%thread, %frame, %next_head) -> ok ^Next, moved ^PollSwitched, err ^PollFailed
+  call.Leaf @end_poll(%thread, %frame, %next_head) ->
+      ok ^Next,
+      cold moved ^PollSwitched,
+      cold err ^PollFailed
 ^Next:
   cf.Exit next
 ^PollFailed(%pe: Err):
@@ -2220,7 +2275,7 @@ arm py.CallEx.Py split
   %ko = call.Leaf @hold_kwargs(%frame, args) : O
   call.Leaf @star_tuple(%thread, %frame, fn, args) ->
       ok ^Prepared(%fo, %ko),
-      err ^TupleFailed(%fo, %ko)
+      cold err ^TupleFailed(%fo, %ko)
 ^TupleFailed(%te: Err, %tfo: O, %tko: O):
   %tsaved = call.Leaf @retire_failed_held_ex(%frame, fn, %tfo, %tko, args, %te) : Err
   cf.Raise py.CallEx.Failed, %tsaved
@@ -2230,7 +2285,7 @@ arm py.CallEx.Py split
 ^Python(%ptup: O, %qfo: O, %qko: O):
   call.Leaf @push_python_ex(%thread, %frame, fn, %qfo, %qko, %ptup, args, %fb) ->
       entered ^Enter,
-      err ^Failed
+      cold err ^Failed
 ^Enter(%c: NewFrame):
   frame.Enter %c resume py.CallEx.Returned
 ^Failed(%e: Err):
@@ -2238,10 +2293,13 @@ arm py.CallEx.Py split
 ^Native(%ntup: O, %nfo: O, %nko: O):
   call.Leaf @call_native_ex(%thread, %frame, %nfo, %nko, %ntup, args) ->
       ok ^Result,
-      err ^NativeFailed
+      cold err ^NativeFailed
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.CallEx.Done
-  call.Leaf @end_poll(%thread, %frame, %next_head) -> ok ^Next, moved ^PollSwitched, err ^PollFailed
+  call.Leaf @end_poll(%thread, %frame, %next_head) ->
+      ok ^Next,
+      cold moved ^PollSwitched,
+      cold err ^PollFailed
 ^Next:
   cf.Exit next
 ^PollFailed(%pe: Err):
@@ -2269,7 +2327,7 @@ arm py.CallEx.NonPy split
   %ko = call.Leaf @hold_kwargs(%frame, args) : O
   call.Leaf @star_tuple(%thread, %frame, fn, args) ->
       ok ^Prepared(%fo, %ko),
-      err ^TupleFailed(%fo, %ko)
+      cold err ^TupleFailed(%fo, %ko)
 ^TupleFailed(%te: Err, %tfo: O, %tko: O):
   %tsaved = call.Leaf @retire_failed_held_ex(%frame, fn, %tfo, %tko, args, %te) : Err
   cf.Raise py.CallEx.Failed, %tsaved
@@ -2279,7 +2337,7 @@ arm py.CallEx.NonPy split
 ^Python(%ptup: O, %qfo: O, %qko: O):
   call.Leaf @push_python_ex(%thread, %frame, fn, %qfo, %qko, %ptup, args, %fb) ->
       entered ^Enter,
-      err ^Failed
+      cold err ^Failed
 ^Enter(%c: NewFrame):
   frame.Enter %c resume py.CallEx.Returned
 ^Failed(%e: Err):
@@ -2287,10 +2345,13 @@ arm py.CallEx.NonPy split
 ^Native(%ntup: O, %nfo: O, %nko: O):
   call.Leaf @call_native_ex(%thread, %frame, %nfo, %nko, %ntup, args) ->
       ok ^Result,
-      err ^NativeFailed
+      cold err ^NativeFailed
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.CallEx.Done
-  call.Leaf @end_poll(%thread, %frame, %next_head) -> ok ^Next, moved ^PollSwitched, err ^PollFailed
+  call.Leaf @end_poll(%thread, %frame, %next_head) ->
+      ok ^Next,
+      cold moved ^PollSwitched,
+      cold err ^PollFailed
 ^Next:
   cf.Exit next
 ^PollFailed(%pe: Err):
@@ -2313,14 +2374,14 @@ arm py.CallEx.Observed split observes
   %ko = call.Leaf @hold_kwargs(%frame, args) : O
   call.Leaf @star_tuple(%thread, %frame, fn, args) ->
       ok ^Prepared(%fo, %ko),
-      err ^TupleFailed(%fo, %ko)
+      cold err ^TupleFailed(%fo, %ko)
 ^TupleFailed(%te: Err, %tfo: O, %tko: O):
   %tsaved = call.Leaf @retire_failed_held_ex(%frame, fn, %tfo, %tko, args, %te) : Err
   cf.Raise py.CallEx.Failed, %tsaved
 ^Prepared(%tup: O, %pfo: O, %pko: O):
   call.Leaf @call_event_ex(%thread, %frame, %site, %pfo, %tup, args) ->
       ok ^Run(%pfo, %pko),
-      err ^EventFailed(%pfo, %pko)
+      cold err ^EventFailed(%pfo, %pko)
 ^EventFailed(%ee: Err, %efo: O, %eko: O):
   %esaved = call.Leaf @retire_failed_held_ex(%frame, fn, %efo, %eko, args, %ee) : Err
   cf.Raise py.CallEx.Failed, %esaved
@@ -2330,7 +2391,7 @@ arm py.CallEx.Observed split observes
 ^Python(%ptup: O, %qfo: O, %qko: O):
   call.Leaf @push_python_ex(%thread, %frame, fn, %qfo, %qko, %ptup, args, %fb) ->
       entered ^Enter,
-      err ^Failed
+      cold err ^Failed
 ^Enter(%c: NewFrame):
   frame.Enter %c resume py.CallEx.Returned
 ^Failed(%e: Err):
@@ -2338,10 +2399,13 @@ arm py.CallEx.Observed split observes
 ^Native(%ntup: O, %nfo: O, %nko: O):
   call.Leaf @call_native_observed_ex(%thread, %frame, %site, %nfo, %nko, %ntup, args) ->
       ok ^Result,
-      err ^NativeFailed
+      cold err ^NativeFailed
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.CallEx.Done
-  call.Leaf @end_poll(%thread, %frame, %next_head) -> ok ^Next, moved ^PollSwitched, err ^PollFailed
+  call.Leaf @end_poll(%thread, %frame, %next_head) ->
+      ok ^Next,
+      cold moved ^PollSwitched,
+      cold err ^PollFailed
 ^Next:
   cf.Exit next
 ^PollFailed(%pe: Err):

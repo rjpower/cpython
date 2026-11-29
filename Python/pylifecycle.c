@@ -18,6 +18,7 @@
 #include "pycore_initconfig.h"    // _PyStatus_OK()
 #include "pycore_interpolation.h" // _PyInterpolation_InitTypes()
 #include "pycore_jit.h"            // _PyJit_InitInterpreter()
+#include "pycore_trace.h"          // _PyTrace_InitInterpreter()
 #include "pycore_list.h"          // PyList_AppendValue()
 #include "pycore_long.h"          // _PyLong_InitTypes()
 #include "pycore_moduleobject.h"  // _PyModule_InitModuleDictWatcher()
@@ -637,7 +638,11 @@ init_interp_settings(PyInterpreterState *interp,
         return _PyStatus_ERR("invalid interpreter config 'gil' value");
     }
 
-    return _PyJit_InitInterpreter(interp);
+    PyStatus status = _PyJit_InitInterpreter(interp);
+    if (_PyStatus_EXCEPTION(status)) {
+        return status;
+    }
+    return _PyTrace_InitInterpreter(interp);
 }
 
 

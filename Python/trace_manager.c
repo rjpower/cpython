@@ -1,0 +1,624 @@
+/* The trace manager (Include/internal/pycore_trace.h): the table of
+ * backedges, the thresholds and penalties, and the linking, unlinking and
+ * reclamation of traces.  Recording and compilation are other units'; the
+ * manager sees a trace as the header _PyTrace. */
+
+#include "Python.h"
+#include "pycore_interp.h"          // PyInterpreterState
+#include "pycore_initconfig.h"      // _PyStatus_ERR(), _Py_GetEnv()
+#include "pycore_interpframe.h"     // _PyFrame_Exec()
+#include "pycore_jit.h"             // _PyJIT_OFF
+#include "pycore_pystate.h"         // _PyThreadState_GET()
+#include "pycore_trace.h"           // _PyTraceManager
+
+#include <ctype.h>
+#include <string.h>
+#include <wchar.h>
+
+#ifdef _PY_JIT_SUPPORTED
+
+#include "ceval_tail.h"             // Py_IR_TAIL_PARAMS
+
+#define NBUCKETS_INITIAL    16
+
+static _PyTraceManager *
+manager_of(PyInterpreterState *interp)
+{
+    _PyTraceManager *mgr = interp->ceval.trace;
+    assert(mgr != NULL);
+    return mgr;
+}
+
+/* PYTHON_TRACE and -X trace */
+
+static int
+trace_mode_named(const char *value)
+{
+    if (strcmp(value, "off") == 0) {
+        return _PyTRACE_OFF;
+    }
+    if (strcmp(value, "on") == 0) {
+        return _PyTRACE_ON;
+    }
+    if (strcmp(value, "always") == 0) {
+        return _PyTRACE_ALWAYS;
+    }
+    return -1;
+}
+
+PyStatus
+_PyTrace_InitInterpreter(PyInterpreterState *interp)
+{
+    const PyConfig *config = &interp->config;
+    int mode = _PyTRACE_OFF;
+    const wchar_t *option = _Py_get_xoption(&config->xoptions, L"trace");
+    if (option != NULL) {
+        const wchar_t *sep = wcschr(option, L'=');
+        char value[8] = "";
+        if (sep != NULL && wcslen(sep + 1) < sizeof(value)) {
+            for (size_t i = 0; sep[1 + i] != L'\0'; i++) {
+                value[i] = sep[1 + i] < 128 ? (char)sep[1 + i] : '?';
+            }
+        }
+        mode = trace_mode_named(value);
+        if (mode < 0) {
+            return _PyStatus_ERR("-X trace: expected off, on or always");
+        }
+    }
+    else {
+        const char *env = _Py_GetEnv(config->use_environment, "PYTHON_TRACE");
+        if (env != NULL) {
+            mode = trace_mode_named(env);
+            if (mode < 0) {
+                return _PyStatus_ERR("PYTHON_TRACE: expected off, on or always");
+            }
+        }
+    }
+    if (interp->ceval.jit == _PyJIT_OFF) {
+        mode = _PyTRACE_OFF;
+    }
+    _PyTraceManager *mgr = PyMem_RawCalloc(1, sizeof(*mgr));
+    if (mgr == NULL) {
+        return _PyStatus_NO_MEMORY();
+    }
+    mgr->mode = mode;
+    mgr->t_loop = mode == _PyTRACE_ALWAYS ? 1 : _PyTRACE_T_LOOP;
+    mgr->t_side = mode == _PyTRACE_ALWAYS ? 1 : _PyTRACE_T_SIDE;
+    mgr->rng = 0x9E3779B9u;
+    interp->ceval.trace = mgr;
+    return _PyStatus_OK();
+}
+
+/* The counter slots */
+
+typedef struct _PyTraceSlab {
+    _PyJitCode page;
+    struct _PyTraceSlab *next;
+} _PyTraceSlab;
+
+static void
+slot_push(_PyTraceManager *mgr, _PyTraceSlot *slot)
+{
+    /* A free slot's 8 bytes hold the next free slot */
+    memcpy(slot, &mgr->free_slots, sizeof(mgr->free_slots));
+    mgr->free_slots = slot;
+}
+
+_PyTraceSlot *
+_PyTrace_SlotAlloc(PyInterpreterState *interp)
+{
+    _PyTraceManager *mgr = manager_of(interp);
+    if (mgr->free_slots == NULL) {
+        _PyTraceSlab *slab = PyMem_RawMalloc(sizeof(*slab));
+        if (slab == NULL) {
+            return NULL;
+        }
+        _PyJitMemoryStats stats;
+        _PyJitMemory_GetStats(&stats);
+        if (_PyJitMemory_Alloc(stats.page_size, &slab->page) < 0) {
+            PyMem_RawFree(slab);
+            return NULL;
+        }
+        slab->next = mgr->slabs;
+        mgr->slabs = slab;
+        _PyTraceSlot *slots = (_PyTraceSlot *)slab->page.start;
+        for (size_t i = slab->page.size / sizeof(_PyTraceSlot); i > 0; i--) {
+            slot_push(mgr, &slots[i - 1]);
+        }
+    }
+    _PyTraceSlot *slot = mgr->free_slots;
+    memcpy(&mgr->free_slots, slot, sizeof(mgr->free_slots));
+    return slot;
+}
+
+void
+_PyTrace_SlotFree(PyInterpreterState *interp, _PyTraceSlot *slot)
+{
+    _PyTraceManager *mgr = interp->ceval.trace;
+    if (mgr != NULL) {
+        slot_push(mgr, slot);
+    }
+}
+
+/* The table */
+
+static size_t
+bucket_of(const _PyTraceManager *mgr, const _PyCodeExec *exec, uint32_t word)
+{
+    uint64_t h = ((uint64_t)(uintptr_t)exec >> 4) ^ ((uint64_t)word * 0x9E3779B1u);
+    h ^= h >> 17;
+    return (size_t)h & (size_t)(mgr->nbuckets - 1);
+}
+
+_PyTraceEntry *
+_PyTrace_Lookup(PyInterpreterState *interp, _PyCodeExec *exec, uint32_t word)
+{
+    _PyTraceManager *mgr = manager_of(interp);
+    if (mgr->nbuckets == 0) {
+        return NULL;
+    }
+    for (_PyTraceEntry *e = mgr->buckets[bucket_of(mgr, exec, word)];
+         e != NULL; e = e->next)
+    {
+        if (e->exec == exec && e->word == word) {
+            return e;
+        }
+    }
+    return NULL;
+}
+
+static int
+grow(_PyTraceManager *mgr)
+{
+    Py_ssize_t n = mgr->nbuckets ? mgr->nbuckets * 2 : NBUCKETS_INITIAL;
+    _PyTraceEntry **buckets = PyMem_RawCalloc((size_t)n, sizeof(*buckets));
+    if (buckets == NULL) {
+        return -1;
+    }
+    Py_ssize_t old_n = mgr->nbuckets;
+    _PyTraceEntry **old = mgr->buckets;
+    mgr->buckets = buckets;
+    mgr->nbuckets = n;
+    for (Py_ssize_t i = 0; i < old_n; i++) {
+        _PyTraceEntry *e = old[i];
+        while (e != NULL) {
+            _PyTraceEntry *next = e->next;
+            size_t b = bucket_of(mgr, e->exec, e->word);
+            e->next = buckets[b];
+            buckets[b] = e;
+            e = next;
+        }
+    }
+    PyMem_RawFree(old);
+    return 0;
+}
+
+static _PyTraceEntry *
+entry_for(_PyTraceManager *mgr, _PyCodeExec *exec, uint32_t word)
+{
+    if (mgr->nbuckets == 0 || mgr->nentries >= 2 * mgr->nbuckets) {
+        if (grow(mgr) < 0) {
+            return NULL;
+        }
+    }
+    _PyTraceEntry *e = PyMem_RawCalloc(1, sizeof(*e));
+    if (e == NULL) {
+        return NULL;
+    }
+    e->exec = exec;
+    e->word = word;
+    e->state = _PyTRACE_COUNTING;
+    e->threshold = mgr->t_loop;
+    size_t b = bucket_of(mgr, exec, word);
+    e->next = mgr->buckets[b];
+    mgr->buckets[b] = e;
+    mgr->nentries++;
+    return e;
+}
+
+static void
+remove_entry(_PyTraceManager *mgr, _PyTraceEntry *entry)
+{
+    _PyTraceEntry **link = &mgr->buckets[bucket_of(mgr, entry->exec, entry->word)];
+    while (*link != entry) {
+        link = &(*link)->next;
+    }
+    *link = entry->next;
+    mgr->nentries--;
+    PyMem_RawFree(entry);
+}
+
+/* Visit every entry; fn may remove the entry that it is given */
+static void
+for_each_entry(_PyTraceManager *mgr, void (*fn)(PyInterpreterState *, _PyTraceEntry *, void *),
+               PyInterpreterState *interp, void *arg)
+{
+    for (Py_ssize_t i = 0; i < mgr->nbuckets; i++) {
+        _PyTraceEntry *e = mgr->buckets[i];
+        while (e != NULL) {
+            _PyTraceEntry *next = e->next;
+            fn(interp, e, arg);
+            e = next;
+        }
+    }
+}
+
+/* Counters and the copy's jump */
+
+static void
+arm(_PyTraceEntry *entry, int32_t count)
+{
+    if (entry->site.slot != NULL) {
+        entry->site.slot->count = count;
+    }
+}
+
+static int32_t
+armed_count(const _PyTraceEntry *entry)
+{
+    switch ((_PyTraceState)entry->state) {
+        case _PyTRACE_COUNTING:
+            return entry->threshold;
+        case _PyTRACE_RECORDING:
+        case _PyTRACE_COMPILED:
+        case _PyTRACE_BLACKLISTED:
+            return INT32_MAX;
+    }
+    Py_UNREACHABLE();
+}
+
+static void
+write_jump(uint8_t *jump, int32_t rel)
+{
+    if (_PyJitMemory_Patch(jump, &rel, sizeof(rel)) < 0) {
+        Py_FatalError("trace manager: a backedge copy cannot be patched");
+    }
+}
+
+static void
+link_trace(_PyTraceEntry *entry)
+{
+    assert(entry->trace != NULL && !entry->linked && entry->site.jump != NULL);
+    uint8_t *jump = entry->site.jump;
+    int64_t rel = (int64_t)((uintptr_t)entry->trace->entry - (uintptr_t)(jump + 4));
+    /* Trace memory is in the JIT's reservation, as the copy is */
+    if (rel != (int32_t)rel) {
+        Py_FatalError("trace manager: a trace is out of reach of its backedge copy");
+    }
+    write_jump(jump, (int32_t)rel);
+    entry->linked = 1;
+}
+
+static void
+unlink_jump(_PyTraceEntry *entry)
+{
+    if (entry->linked) {
+        write_jump(entry->site.jump, entry->plain_rel);
+        entry->linked = 0;
+    }
+}
+
+/* The policy */
+
+/* The threshold after an abort: doubled, plus up to half of the old one at
+ * random (a xorshift with a fixed seed: runs repeat) */
+static int32_t
+penalised(_PyTraceManager *mgr, int32_t threshold)
+{
+    uint32_t x = mgr->rng;
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    mgr->rng = x;
+    int64_t t = 2 * (int64_t)threshold + (int64_t)(x % ((uint32_t)threshold / 2 + 1));
+    return t > INT32_MAX / 2 ? INT32_MAX / 2 : (int32_t)t;
+}
+
+void
+_PyTrace_Abort(PyInterpreterState *interp, _PyTraceEntry *entry,
+               _PyTraceAbort cause, _PyCodeExec *residual)
+{
+    _PyTraceManager *mgr = manager_of(interp);
+    assert(entry->trace == NULL);
+    (void)cause;
+    if (residual != NULL) {
+        residual->trace_flags |= _PyTRACE_F_RESIDUAL;
+    }
+    entry->aborts++;
+    if (entry->aborts >= _PyTRACE_MAX_ABORTS) {
+        /* The jump is already the plain one: no trace was linked */
+        entry->state = _PyTRACE_BLACKLISTED;
+    }
+    else {
+        entry->threshold = penalised(mgr, entry->threshold);
+        entry->state = _PyTRACE_COUNTING;
+    }
+    arm(entry, armed_count(entry));
+}
+
+int
+_PyTrace_Install(PyInterpreterState *interp, _PyTraceEntry *entry, _PyTrace *trace)
+{
+    (void)interp;
+    assert(entry->state == _PyTRACE_RECORDING && entry->trace == NULL);
+    entry->trace = trace;
+    entry->state = _PyTRACE_COMPILED;
+    if (entry->site.jump != NULL) {
+        link_trace(entry);
+    }
+    arm(entry, armed_count(entry));
+    return 0;
+}
+
+void
+_PyTrace_Unlink(PyInterpreterState *interp, _PyTraceEntry *entry, _PyTraceUnlink cause)
+{
+    _PyTraceManager *mgr = manager_of(interp);
+    (void)cause;
+    if (entry->trace == NULL) {
+        return;
+    }
+    unlink_jump(entry);
+    _PyTrace *trace = entry->trace;
+    entry->trace = NULL;
+    entry->state = _PyTRACE_COUNTING;
+    trace->older = mgr->dead;
+    mgr->dead = trace;
+    arm(entry, armed_count(entry));
+}
+
+/* The evaluator's decision (_PyEval_JitTraceHot(), Python/ceval_evaluator.h) */
+_PyTraceAction
+_PyTrace_Hot(PyThreadState *tstate, _PyInterpreterFrame *frame, _PyInstr *target,
+             _PyTraceSlot *slot, _PyTrace **trace)
+{
+    PyInterpreterState *interp = tstate->interp;
+    _PyTraceManager *mgr = manager_of(interp);
+    _PyTraceEntry *entry = _PyTrace_Lookup(interp, _PyFrame_Exec(frame), slot->word);
+    if (entry == NULL || entry->site.slot != slot) {
+        /* PYTHON_TRACE=off, or the copy of a superseded unit that a frame
+         * runs to its end: it counts no more */
+        slot->count = INT32_MAX;
+        return _PyTRACE_RESUME;
+    }
+    switch ((_PyTraceState)entry->state) {
+        case _PyTRACE_COUNTING:
+            if (mgr->start != NULL && mgr->start(tstate, frame, target, entry)) {
+                entry->state = _PyTRACE_RECORDING;
+                arm(entry, armed_count(entry));
+                return _PyTRACE_RECORD;
+            }
+            _PyTrace_Abort(interp, entry, _PyTRACE_ABORT_DECLINED, NULL);
+            return _PyTRACE_RESUME;
+        case _PyTRACE_COMPILED:
+            /* The slot ran out while the trace is linked (it counts
+             * entries from the copy: 2**31 of them) */
+            arm(entry, armed_count(entry));
+            *trace = entry->trace;
+            return _PyTRACE_ENTER;
+        case _PyTRACE_RECORDING:
+        case _PyTRACE_BLACKLISTED:
+            arm(entry, armed_count(entry));
+            return _PyTRACE_RESUME;
+    }
+    Py_UNREACHABLE();
+}
+
+/* The baseline's events */
+
+void
+_PyTrace_UnitPublished(PyInterpreterState *interp, _PyCodeExec *exec,
+                       const _PyTraceSite *sites, uint32_t nsites)
+{
+    _PyTraceManager *mgr = manager_of(interp);
+    for (uint32_t i = 0; i < nsites; i++) {
+        if (mgr->mode == _PyTRACE_OFF) {
+            /* Slots stay armed at their largest count; no entry */
+            sites[i].slot->count = INT32_MAX;
+            continue;
+        }
+        _PyTraceEntry *entry = _PyTrace_Lookup(interp, exec, sites[i].slot->word);
+        if (entry == NULL) {
+            entry = entry_for(mgr, exec, sites[i].slot->word);
+            if (entry == NULL) {
+                /* No entry: the slot never reaches zero */
+                sites[i].slot->count = INT32_MAX;
+                continue;
+            }
+        }
+        assert(!entry->linked);
+        entry->site = sites[i];
+        memcpy(&entry->plain_rel, sites[i].jump, sizeof(entry->plain_rel));
+        if (entry->trace != NULL) {
+            link_trace(entry);
+        }
+        arm(entry, armed_count(entry));
+    }
+}
+
+/* The unit that entry's copy belongs to is superseded: the copy is not
+ * patched again, and the next unit binds the entry */
+static void
+supersede_entry(PyInterpreterState *interp, _PyTraceEntry *entry, void *exec)
+{
+    if (entry->exec == exec) {
+        entry->site.slot = NULL;
+        entry->site.jump = NULL;
+        entry->linked = 0;
+    }
+}
+
+void
+_PyTrace_UnitSuperseded(PyInterpreterState *interp, _PyCodeExec *exec)
+{
+    if (interp->ceval.trace == NULL) {
+        return;
+    }
+    for_each_entry(manager_of(interp), supersede_entry, interp, exec);
+}
+
+static void
+check_bound(PyInterpreterState *interp, _PyTraceEntry *entry, void *exec)
+{
+    /* After the next unit bound its backedges: a trace whose backedge the
+     * unit no longer has as a counted copy is withdrawn */
+    if (entry->exec == exec && entry->trace != NULL && entry->site.jump == NULL) {
+        _PyTrace_Unlink(interp, entry, _PyTRACE_UNLINK_SUPERSEDED);
+    }
+}
+
+void
+_PyTrace_UnitBound(PyInterpreterState *interp, _PyCodeExec *exec)
+{
+    if (interp->ceval.trace == NULL) {
+        return;
+    }
+    for_each_entry(manager_of(interp), check_bound, interp, exec);
+}
+
+static int
+trace_has_words(const _PyTrace *trace, const _PyIRWord *words)
+{
+    for (Py_ssize_t i = 0; i < trace->nwords; i++) {
+        if (trace->words[i] == words) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static void
+observe_entry(PyInterpreterState *interp, _PyTraceEntry *entry, void *exec_arg)
+{
+    _PyCodeExec *exec = exec_arg;
+    if (entry->trace != NULL && trace_has_words(entry->trace, exec->words)) {
+        _PyTrace_Unlink(interp, entry, _PyTRACE_UNLINK_INLINED_OBSERVED);
+    }
+}
+
+void
+_PyTrace_CodeObserved(PyInterpreterState *interp, _PyCodeExec *exec)
+{
+    if (interp->ceval.trace == NULL) {
+        return;
+    }
+    for_each_entry(manager_of(interp), observe_entry, interp, exec);
+}
+
+static void
+death_entry(PyInterpreterState *interp, _PyTraceEntry *entry, void *exec)
+{
+    if (entry->exec == exec) {
+        _PyTrace_Unlink(interp, entry, _PyTRACE_UNLINK_ROOT_DEAD);
+        remove_entry(manager_of(interp), entry);
+    }
+}
+
+void
+_PyTrace_CodeDied(PyInterpreterState *interp, _PyCodeExec *exec)
+{
+    if (interp->ceval.trace == NULL) {
+        return;
+    }
+    for_each_entry(manager_of(interp), death_entry, interp, exec);
+}
+
+/* Reclamation */
+
+void
+_PyTrace_Reclaim(PyInterpreterState *interp)
+{
+    _PyTraceManager *mgr = interp->ceval.trace;
+    if (mgr == NULL) {
+        return;
+    }
+    _PyTrace **link = &mgr->dead;
+    while (*link != NULL) {
+        _PyTrace *trace = *link;
+        if (_PyJit_ThreadsMayRun(interp, trace->words, trace->nwords)) {
+            link = &trace->older;
+            continue;
+        }
+        *link = trace->older;
+        trace->free(trace);
+    }
+}
+
+void
+_PyTrace_FiniInterpreter(PyInterpreterState *interp)
+{
+    _PyTraceManager *mgr = interp->ceval.trace;
+    if (mgr == NULL) {
+        return;
+    }
+    /* No thread runs code any more */
+    for (Py_ssize_t i = 0; i < mgr->nbuckets; i++) {
+        _PyTraceEntry *e = mgr->buckets[i];
+        while (e != NULL) {
+            _PyTraceEntry *next = e->next;
+            if (e->trace != NULL) {
+                e->trace->free(e->trace);
+            }
+            PyMem_RawFree(e);
+            e = next;
+        }
+    }
+    while (mgr->dead != NULL) {
+        _PyTrace *trace = mgr->dead;
+        mgr->dead = trace->older;
+        trace->free(trace);
+    }
+    PyMem_RawFree(mgr->buckets);
+    while (mgr->slabs != NULL) {
+        _PyTraceSlab *slab = mgr->slabs;
+        mgr->slabs = slab->next;
+        _PyJitMemory_Free(&slab->page);
+        PyMem_RawFree(slab);
+    }
+    PyMem_RawFree(mgr);
+    interp->ceval.trace = NULL;
+}
+
+/* The null trace: counts its entries and goes on at the backedge's target,
+ * as an exit does (_PyEval_JitDispatch() enters the unit's copy if the code
+ * has one, else the evaluator).  Tests install it until the backend lands. */
+static uint64_t null_entries;
+
+static Py_IR_TAIL_CC PyValue
+_PyTrace_NullEntry(Py_IR_TAIL_PARAMS)
+{
+    null_entries++;
+    __attribute__((musttail)) return _PyEval_JitDispatch(tstate, frame, next_instr, ir_word);
+}
+
+const void *
+_PyTrace_NullEntryFn(void)
+{
+    return (const void *)_PyTrace_NullEntry;
+}
+
+uint64_t
+_PyTrace_NullEntries(void)
+{
+    return null_entries;
+}
+
+#else  // !_PY_JIT_SUPPORTED
+
+PyStatus
+_PyTrace_InitInterpreter(PyInterpreterState *interp)
+{
+    return _PyStatus_OK();
+}
+
+void
+_PyTrace_FiniInterpreter(PyInterpreterState *interp)
+{
+}
+
+void
+_PyTrace_Reclaim(PyInterpreterState *interp)
+{
+}
+
+#endif

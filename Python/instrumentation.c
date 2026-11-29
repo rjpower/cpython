@@ -10,6 +10,7 @@
 #include "pycore_interpframe.h"   // _PyFrame_GetBytecode()
 #include "pycore_ir_source.h"
 #include "pycore_jit.h"           // _PyJit_Retire()
+#include "pycore_trace.h"         // _PyTrace_CodeObserved()
 #include "pycore_long.h"          // _PyLong_GetZero()
 #include "pycore_long_value.h"    // _PyValue_AsInt()
 #include "pycore_modsupport.h"    // _PyModule_CreateInitialized()
@@ -751,6 +752,7 @@ set_observed_mark(PyCodeObject *code, bool observed)
     if (observed) {
         version |= _PyCode_OBSERVED_MARK;
         _PyJit_Retire(code->_co_exec);
+        _PyTrace_CodeObserved(_PyInterpreterState_GET(), code->_co_exec);
     }
     else {
         version &= ~_PyCode_OBSERVED_MARK;

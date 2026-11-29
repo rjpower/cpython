@@ -11,6 +11,7 @@ extern "C" {
 #include "pycore_ir.h"              // _PyCodeExec
 #include "pycore_jit_memory.h"      // _PyJitCode, _PY_JIT_SUPPORTED
 #include "pycore_jit_unwind.h"      // _PyJitUnwindEntry
+#include "pycore_trace.h"           // _PyTraceSite
 
 /* The baseline JIT (Python/jit.c).
 
@@ -151,6 +152,11 @@ typedef struct _PyJitUnit {
      * unit (Python/jit.c, emit_unit()) */
     _PyJitUnwindEntry unwind;
 #endif
+    /* The backedge copies (Jump.Warm) and their counters, which the trace
+     * manager binds (Python/trace_manager.c); the slots are the
+     * interpreter's, returned when the unit is freed */
+    _PyTraceSite *sites;
+    uint32_t nsites;
     /* An address per word, in the code block: a head word's copy, an
      * operand word's trap */
     const void *const *entries;
@@ -188,8 +194,14 @@ PyAPI_FUNC(void) _PyJit_Retire(_PyCodeExec *exec);
 /* exec is being freed: its units go to the interpreter's dead list. */
 extern void _PyJit_FreeUnits(_PyCodeExec *exec);
 
+/* Whether a thread of interp may be running a frame of one of the codes
+ * whose words are words[0..nwords), or be in a departure window: a trace
+ * of those codes may not be freed yet (Python/trace_manager.c). */
+extern int _PyJit_ThreadsMayRun(PyInterpreterState *interp,
+                                const _PyIRWord *const *words, Py_ssize_t nwords);
+
 /* Free the units of the dead list that no thread of interp can run. */
-extern void _PyJit_Reclaim(PyInterpreterState *interp);
+PyAPI_FUNC(void) _PyJit_Reclaim(PyInterpreterState *interp);
 
 /* Free the dead list: interp is being cleared and runs no code. */
 extern void _PyJit_FiniInterpreter(PyInterpreterState *interp);

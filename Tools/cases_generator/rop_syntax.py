@@ -10,16 +10,18 @@ consumed.  The grammar is in the F0 language reference.
 import enum
 import re
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import TypeVar
 
 import lexer
 from lexer import Token
+from rop_print import is_home
 from rop_catalog import (AccessMode, BuiltinType, DebtKind, Effect, ExcRole, Fact,
                          FrameRole,
                          Handle, MonitoringEvent, PcRole, Region, RowKind, Scalar, Schema, Select,
                          SchemaCtor, Wrap)
-from rop_model import (LOCALS, Access, Advance, Arm, Over, Binding, Block, BoolLit, Branch, Call,
+from rop_model import (LOCALS, RESULT_CASE, Access, Advance, Arm, Over, Binding, Block, BoolLit, Branch, Call,
                        CallTerm, Cases, CaseDecl, CBinding, Contract, Debt, Decl,
                        Diagnostic, Each, EdgeFact, Edge, EffectDecl, EnumDecl,
                        EnumType, EvidenceItem, Exit, Expr, Extern, FactUse, Family,
@@ -38,8 +40,12 @@ PUNCT = {
     lexer.LPAREN: "(", lexer.RPAREN: ")", lexer.LBRACKET: "[", lexer.RBRACKET: "]",
     lexer.LBRACE: "{", lexer.RBRACE: "}", lexer.COMMA: ",", lexer.PERIOD: ".",
     lexer.SEMI: ";", lexer.COLON: ":", lexer.ARROW: "->", lexer.EQUALS: "=",
-    lexer.LT: "<", lexer.GT: ">",
+    lexer.LT: "<", lexer.GT: ">", lexer.MOD: "%", lexer.XOR: "^",
 }
+DIALECTS = frozenset(("val", "arith", "obj", "own", "frame", "fb", "call", "cf"))
+PY = "py"
+# Operations that control the graph or publish: statements without a result
+CONTROL = ("cf.", "frame.Publish", "frame.Enter")
 # Operators that close type argument lists, split into one-character tokens
 SPLIT = frozenset((lexer.RSHIFT, lexer.GE, lexer.RSHIFTEQUAL))
 WORD_KINDS = frozenset((lexer.IDENTIFIER, lexer.ANNOTATION, *lexer.keywords.values()))
@@ -84,10 +90,48 @@ def _at(filename: str, starts: list[int], offset: int, width: int = 1) -> SrcSpa
     return SrcSpan(filename, line, col, eline, ecol)
 
 
-def tokenize(src: str, filename: str) -> list[Tok]:
+class Comment:
+    __slots__ = ("line", "end_line", "text")
+
+    def __init__(self, line: int, end_line: int, text: str) -> None:
+        self.line = line
+        self.end_line = end_line
+        self.text = text
+
+
+def _blank_ats(src: str) -> tuple[str, set[int]]:
+    """`src` with each `@` that is not in a comment or string replaced by a
+    space (the C lexer has no such token), and the offsets that held one"""
+    out: list[str] = []
+    ats: set[int] = set()
+    i, n = 0, len(src)
+    while i < n:
+        ch = src[i]
+        if ch == "/" and src.startswith("//", i):
+            j = src.find("\n", i)
+            j = n if j < 0 else j
+            out.append(src[i:j])
+            i = j
+        elif ch == '"':
+            j = src.find('"', i + 1)
+            j = n - 1 if j < 0 else j
+            out.append(src[i:j + 1])
+            i = j + 1
+        elif ch == "@":
+            ats.add(i)
+            out.append(" ")
+            i += 1
+        else:
+            out.append(ch)
+            i += 1
+    return "".join(out), ats
+
+
+def tokenize(src: str, filename: str, comments: list | None = None) -> list[Tok]:
     """The language's tokens of `src`.  Raises RopError at the first byte
     that is neither part of a token nor trivia (space, tab, newline,
-    comment)."""
+    comment).  Comments go to `comments`."""
+    src, ats = _blank_ats(src)
     starts = [0] + [i + 1 for i, ch in enumerate(src) if ch == "\n"]
     out: list[Tok] = []
     covered = 0
@@ -114,7 +158,12 @@ def tokenize(src: str, filename: str) -> list[Tok]:
         covered = end
         span = SrcSpan(filename, t.begin[0], t.begin[1], t.end[0], t.end[1])
         if t.kind == lexer.COMMENT:
+            if comments is not None:
+                comments.append(Comment(t.begin[0], t.end[0], t.text))
             continue
+        if begin - 1 in ats:
+            out.append(Tok("@", "@", SrcSpan(filename, t.begin[0], t.begin[1] - 1,
+                                           t.begin[0], t.begin[1])))
         if t.kind in WORD_KINDS:
             out.append(Tok(ID, t.text, span))
         elif t.kind == lexer.NUMBER:
@@ -144,9 +193,30 @@ class Parser:
 
     def __init__(self, src: str, filename: str) -> None:
         self.filename = filename
-        self.toks = tokenize(src, filename)
+        self.comments: list[Comment] = []
+        self.toks = tokenize(src, filename, self.comments)
+        self.cpos = 0
         self.pos = 0
         self.where = "file"
+
+    # Comments: the lines before a token that no earlier token took
+
+    def take_comments(self, tok: Tok | None = None) -> tuple[str, ...]:
+        tok = tok or self.tok
+        line = tok.span.line if tok.kind != EOF else 10**9
+        out: list[str] = []
+        prev_end = 0
+        while (self.cpos < len(self.comments)
+               and self.comments[self.cpos].line < line):
+            c = self.comments[self.cpos]
+            if out and c.line > prev_end + 1:
+                out.append("")
+            out.extend(part.strip() for part in c.text.split(chr(10)))
+            prev_end = c.end_line
+            self.cpos += 1
+        if out and line > prev_end + 1 and tok.kind != EOF:
+            out.append("")
+        return tuple(out)
 
     # Token helpers
 
@@ -194,7 +264,16 @@ class Parser:
             parts.append(last.text)
         span = SrcSpan(first.span.filename, first.span.line, first.span.column,
                        last.span.end_line, last.span.end_column)
+        if parts[0] == PY and len(parts) > 1:
+            parts = parts[1:]
         return Tok(ID, ".".join(parts), span)
+
+    def instr(self, what: str) -> Tok:
+        """A family, arm or point name, spelled with its dialect `py.`"""
+        if not (self.tok.kind == ID and self.tok.text == PY and self.peek(".", 1)):
+            raise self.error(f"expected {what} spelled py.Name, found "
+                             f"'{self.tok.text or 'end of file'}'")
+        return self.qname()
 
     def nat(self) -> int:
         if self.tok.kind != NUM:
@@ -229,8 +308,9 @@ class Parser:
     def file(self) -> SourceFile:
         decls: list[Decl] = []
         while self.tok.kind != EOF:
-            decls.append(self.decl())
-        return SourceFile(self.filename, tuple(decls))
+            cm = self.take_comments()
+            decls.append(replace(self.decl(), comments=cm))
+        return SourceFile(self.filename, tuple(decls), self.take_comments(self.tok))
 
     def decl(self) -> Decl:
         word = self.tok.text
@@ -261,9 +341,9 @@ class Parser:
 
     def family(self) -> Family:
         start = self.take()
-        name = self.ident("a family name")
+        name = self.instr("a family name")
         self.where = name.text
-        params = self.params()
+        params = self.params(sigil=False)
         self.expect("exits")
         exits = self.names()
         generic: str | None = None
@@ -285,7 +365,7 @@ class Parser:
 
     def point(self) -> Point:
         start = self.take()
-        name = self.qname()
+        name = self.instr("a point name")
         self.where = name.text
         self.expect("(")
         frame, _ = self.enum_word(FrameRole, "a frame role")
@@ -304,12 +384,12 @@ class Parser:
 
     def arm(self) -> Arm:
         start = self.take()
-        name = self.qname()
+        name = self.instr("an arm name")
         self.where = name.text
         completion: str | None = None
         if self.accept("completion"):
             self.expect("(")
-            completion = self.qname().text
+            completion = self.instr("a point name").text
             self.expect(")")
         region, _ = self.enum_word(Region, "a region")
         select: tuple[Select, ...] = ()
@@ -361,7 +441,7 @@ class Parser:
 
     def macro(self) -> Macro:
         start = self.take()
-        name = self.ident("a macro name")
+        name = self.op_name("a macro name")
         self.where = name.text
         schemas = self.schema_params()
         params = self.params(schemas)
@@ -377,7 +457,7 @@ class Parser:
     def extern(self) -> Extern:
         start = self.take()
         kind, _ = self.enum_word(RowKind, "a row kind")
-        name = self.ident("a row name")
+        name = self.op_name("a row name") if kind is RowKind.primitive else self.leaf_name()
         self.where = name.text
         schemas = self.schema_params()
         params = self.params(schemas)
@@ -403,6 +483,19 @@ class Parser:
         return Extern(kind, name.text, schemas, params, result, contract, test,
                       binding, start.span)
 
+    def op_name(self, what: str) -> Tok:
+        """`dialect.Name` of an operation row or macro"""
+        tok = self.qname()
+        dialect, _, name = tok.text.partition(".")
+        if dialect not in DIALECTS or dialect in ("cf", "call") or not name[:1].isupper():
+            raise self.error(f"{what} is spelled dialect.Name (val, arith, obj, own, "
+                             f"frame or fb), found '{tok.text}'", tok)
+        return tok
+
+    def leaf_name(self) -> Tok:
+        self.expect("@")
+        return self.ident("a leaf row name")
+
     def evidence_item(self) -> EvidenceItem:
         key = self.ident("an evidence key")
         self.expect(":")
@@ -420,14 +513,20 @@ class Parser:
             return ()
         return self.nonempty(">", lambda: self.ident("a schema parameter").text)
 
-    def params(self, schemas: tuple[str, ...] = ()) -> tuple[Param, ...]:
+    def params(self, schemas: tuple[str, ...] = (), sigil: bool = True) -> tuple[Param, ...]:
         self.expect("(")
-        return self.comma_list(")", lambda: self.param(schemas))
+        return self.comma_list(")", lambda: self.param(schemas, sigil))
 
-    def param(self, schemas: tuple[str, ...] = ()) -> Param:
+    def param(self, schemas: tuple[str, ...] = (), sigil: bool = True) -> Param:
+        """`%name: Type`; a home operand is written without the `%`"""
+        percent = self.accept("%") if sigil else None
         name = self.ident("a parameter name")
         self.expect(":")
-        return Param(name.text, self.type(schemas), name.span)
+        ty = self.type(schemas)
+        if sigil and (percent is None) != is_home(ty):
+            raise self.error(f"'{name.text}': a value is written %{name.text} and a home "
+                             f"(Src, Dst, ...) {name.text}", name)
+        return Param(name.text, ty, name.span)
 
     def names(self) -> tuple[str, ...]:
         self.expect("(")
@@ -568,44 +667,162 @@ class Parser:
         return Graph(tuple(blocks), start.span)
 
     def block(self, schemas: tuple[str, ...]) -> Block:
+        cm = self.take_comments()
+        caret = self.expect("^")
         label = self.ident("a block label")
-        params = self.params(schemas)
+        params = self.params(schemas) if self.peek("(") else ()
         outline = self.accept("outline") is not None
         self.expect(":")
         stmts: list[Stmt] = []
         while True:
-            word = self.tok.text
-            if self.tok.kind == ID and word in ("guard", "let", "publish"):
-                stmts.append(self.stmt(schemas))
-            else:
-                break
-        term = self.term()
-        return Block(label.text, params, tuple(stmts), term, label.span, outline)
+            item_comments = self.take_comments()
+            item = self.item(schemas)
+            item = replace(item, comments=item_comments)
+            if isinstance(item, (Guard, Let, Publish)):
+                stmts.append(item)
+                continue
+            return Block(label.text, params, tuple(stmts), item, label.span, outline, cm)
 
-    def stmt(self, schemas: tuple[str, ...]) -> Stmt:
-        tok = self.take()
-        if tok.text == "guard":
-            cond = self.expr()
-            self.expect("else")
-            self.expect("miss")
-            self.expect(";")
-            return Guard(cond, tok.span)
-        if tok.text == "let":
-            name = self.ident("a name")
+    # A statement or terminator starts with `%name =` or an operation name
+
+    def at_op(self, ahead: int = 0) -> bool:
+        i = self.pos + ahead
+        a, b, c = (self.toks[min(i + k, len(self.toks) - 1)] for k in range(3))
+        return (a.kind == ID and a.text in DIALECTS and b.text == "."
+                and c.kind == ID and c.text[:1].isupper())
+
+    def at_let(self) -> bool:
+        return (self.peek("%") and self.toks[self.pos + 1].kind == ID
+                and self.peek("=", 2))
+
+    def at_operand(self) -> bool:
+        tok = self.tok
+        if tok.kind == NUM or self.peek("[") or self.peek("%"):
+            return not self.at_let()
+        if tok.kind != ID or self.at_op() or tok.text in ("retire", "at", "resume", "complete"):
+            return False
+        return True
+
+    def operands(self) -> tuple[Expr, ...]:
+        args: list[Expr] = []
+        if self.at_operand():
+            args.append(self.expr())
+            while self.accept(","):
+                args.append(self.expr())
+        return tuple(args)
+
+    def operation(self) -> tuple[Tok, str, tuple[Expr, ...]]:
+        """`dialect.Op operands` or `call.Leaf @row(operands)`: the first
+        token, the model's callee name and the operands"""
+        tok = self.tok
+        name = self.qname()
+        dialect, _, op = name.text.partition(".")
+        if dialect not in DIALECTS:
+            raise self.error(f"'{name.text}' is not an operation (dialect.Name)", name)
+        if name.text == "call.Leaf":
+            self.expect("@")
+            row = self.ident("a leaf row name")
+            return tok, row.text, self.args()
+        if dialect == "call":
+            raise self.error("the only operation of dialect call is call.Leaf", name)
+        return tok, name.text, self.operands()
+
+    def item(self, schemas: tuple[str, ...]):
+        tok = self.tok
+        if self.at_let():
+            self.take()
+            name = self.ident("a value name")
+            self.expect("=")
+            _, callee, args = self.result_operation()
             self.expect(":")
             ty = self.type(schemas)
-            self.expect("=")
-            value = self.expr()
-            self.expect(";")
-            return Let(name.text, ty, value, tok.span)
-        self.expect("[")
-        bindings = self.comma_list("]", self.binding)
+            return Let(name.text, ty, Call(callee, args, tok.span), tok.span)
+        if not self.at_op():
+            raise self.error("expected a statement or a terminator, found "
+                             f"'{tok.text or 'end of file'}'")
+        word = self.qname_ahead()
+        if word.startswith(CONTROL):
+            return self.control(word, schemas)
+        _, callee, args = self.operation()
+        if self.accept(":"):
+            return Let("_", self.type(schemas), Call(callee, args, tok.span), tok.span)
+        self.expect("->")
+        return CallTerm(callee, args, self.successors(), tok.span)
+
+    def result_operation(self) -> tuple[Tok, str, tuple[Expr, ...]]:
+        if self.at_op() and self.qname_ahead().startswith(CONTROL):
+            raise self.error(f"{self.qname_ahead()} has no result")
+        return self.operation()
+
+    def qname_ahead(self) -> str:
+        i = self.pos
+        parts = [self.toks[i].text]
+        while self.toks[i + 1].text == "." and self.toks[i + 2].kind == ID:
+            parts.append(self.toks[i + 2].text)
+            i += 2
+        return ".".join(parts)
+
+    def control(self, word: str, schemas: tuple[str, ...]):
+        tok = self.qname()
+        if word == "cf.Check":
+            return Guard(self.expr(), tok.span)
+        if word == "cf.Goto":
+            return Goto(self.target(), tok.span)
+        if word == "cf.Branch":
+            cond = self.expr()
+            self.expect("->")
+            if_true = self.target()
+            self.expect(",")
+            return Branch(cond, if_true, self.target(), tok.span)
+        if word == "cf.Each":
+            over = self.expr()
+            self.expect("limit")
+            limit: int | None = None
+            if not self.accept("length"):
+                limit = self.nat()
+            self.expect("body")
+            self.expect("^")
+            body = self.ident("a block label")
+            self.expect("exhaust")
+            return Each(over, limit, body.text, self.target(), tok.span)
+        if word == "cf.Advance":
+            self.expect("^")
+            return Advance(self.ident("a block label").text, tok.span)
+        if word == "cf.Miss":
+            return Exit("miss", (), tok.span)
+        if word == "cf.Raise":
+            args = [self.expr()]
+            while self.accept(","):
+                args.append(self.expr())
+            return Exit("raise", tuple(args), tok.span)
+        if word == "frame.Enter":
+            args = (self.expr(),)
+            return self.resumption(Exit("enter", args, tok.span))
+        if word == "frame.Publish":
+            return self.publish(tok)
+        assert word == "cf.Exit", word
+        if self.tok.kind == NUM or self.peek("[") or self.peek("%") or (
+                self.tok.kind == ID and self.tok.text in ("true", "false", "null")):
+            return Exit(RESULT_CASE, (self.expr(),), tok.span)
+        kind = self.ident("an exit")
+        args = self.args() if self.peek("(") else ()
+        return self.resumption(Exit(kind.text, args, tok.span))
+
+    def resumption(self, e: Exit) -> Exit:
+        if self.accept("resume"):
+            e = replace(e, resume=self.instr("a point name").text)
+            if self.accept("complete"):
+                e = replace(e, complete=self.instr("an arm name").text)
+        return e
+
+    def publish(self, tok: Tok) -> Publish:
+        self.expect("{")
+        bindings = self.comma_list("}", self.binding)
         self.expect("retire")
         self.expect("[")
         debts = self.comma_list("]", self.debt)
         self.expect("at")
-        point = self.qname()
-        self.expect(";")
+        point = self.instr("a point name")
         return Publish(bindings, debts, point.text, tok.span)
 
     def binding(self) -> Binding:
@@ -615,97 +832,44 @@ class Parser:
             return Binding(target.text, self.expr(), target.span)
         self.expect("]")
         self.expect("=")
-        # A vector binding's value: `s[]`, `dup(s[])`, or a Span<O> value `v`
-        dup = self.peek("dup") and self.peek("(", 1)
+        # A vector binding's value: `s[]`, `own.Dup s[]`, or a Span<O> value `%v`
+        if self.peek("%"):
+            return Binding(target.text, self.expr(), target.span, vector=True, owners=True)
+        dup = self.tok.text == "own" and self.peek(".", 1)
+        call_tok = self.tok
         if dup:
-            call = self.take()
-            self.expect("(")
+            op = self.qname()
+            if op.text != "own.Dup":
+                raise self.error("a vector binding takes `s[]` or `own.Dup s[]`", op)
         source = self.qname()
-        value: Expr = Name(source.text, source.span)
-        if not dup and not self.peek("["):
-            return Binding(target.text, value, target.span, vector=True, owners=True)
         self.expect("[")
         self.expect("]")
+        value: Expr = Name(source.text, source.span)
         if dup:
-            self.expect(")")
-            value = Call("dup", (value,), call.span)
+            value = Call("own.Dup", (value,), call_tok.span)
         return Binding(target.text, value, target.span, vector=True)
 
     def debt(self) -> Debt:
         kind, tok = self.enum_word(DebtKind, "a debt")
-        self.expect("(")
+        self.accept("%")
         subject = self.qname()
-        self.expect(")")
         return Debt(kind, subject.text, tok.span)
 
-    def term(self) -> Term:
-        tok = self.tok
-        word = tok.text if tok.kind == ID else ""
-        if word == "goto":
-            self.take()
-            target = self.target()
-            self.expect(";")
-            return Goto(target, tok.span)
-        if word == "branch":
-            self.take()
-            cond = self.expr()
-            self.expect("->")
-            if_true = self.target()
-            self.expect(",")
-            if_false = self.target()
-            self.expect(";")
-            return Branch(cond, if_true, if_false, tok.span)
-        if word == "call":
-            self.take()
-            callee = self.qname()
-            args = self.args()
-            self.expect("{")
-            edges = [self.edge()]
-            while not self.accept("}"):
-                edges.append(self.edge())
-            return CallTerm(callee.text, args, tuple(edges), tok.span)
-        if word == "each":
-            self.take()
-            over = self.expr()
-            self.expect("limit")
-            limit: int | None = None
-            if not self.accept("length"):
-                limit = self.nat()
-            self.expect("body")
-            body = self.ident("a block label")
-            self.expect("exhaust")
-            exhaust = self.target()
-            self.expect(";")
-            return Each(over, limit, body.text, exhaust, tok.span)
-        if word == "advance":
-            self.take()
-            body = self.ident("a block label")
-            self.expect(";")
-            return Advance(body.text, tok.span)
-        if word == "exit":
-            self.take()
-            kind = self.ident("an exit")
-            args = self.args()
-            resume = complete = None
-            if self.accept("resume"):
-                resume = self.qname().text
-                if self.accept("complete"):
-                    complete = self.qname().text
-            self.expect(";")
-            return Exit(kind.text, args, tok.span, resume, complete)
-        raise self.error("expected a statement or a terminator (goto, branch, call, "
-                         f"each, advance, exit), found '{tok.text or 'end of file'}'")
+    def successors(self) -> tuple[Edge, ...]:
+        edges = [self.edge()]
+        while self.accept(","):
+            edges.append(self.edge())
+        return tuple(edges)
 
     def edge(self) -> Edge:
+        self.accept("cold") if not self.peek("^", 1) else None
         case = self.ident("a case name")
-        self.expect("->")
-        target = self.target()
-        self.expect(";")
-        return Edge(case.text, target, case.span)
+        return Edge(case.text, self.target(), case.span)
 
     def target(self) -> Target:
+        self.expect("^")
         label = self.ident("a block label")
-        return Target(label.text, self.args(), label.span)
+        return Target(label.text, self.args() if self.peek("(") else (), label.span)
 
     def args(self) -> tuple[Expr, ...]:
         self.expect("(")
@@ -720,13 +884,17 @@ class Parser:
         if tok.kind == ID and tok.text in ("true", "false"):
             self.take()
             return BoolLit(tok.text == "true", tok.span)
-        if tok.kind == ID and tok.text == "null" and not self.peek("(", 1):
+        if tok.kind == ID and tok.text == "null":
             self.take()
             return Null(tok.span)
+        percent = self.accept("%")
         name = self.qname()
-        if self.peek("("):
-            return Call(name.text, self.args(), name.span)
+        parts = name.text.split(".")
+        if percent is None and parts[0] in DIALECTS and len(parts) > 1 and parts[1][:1].isupper():
+            raise self.error(f"operation {name.text} where an operand is expected "
+                             "(an operation is its own statement)", name)
         return Name(name.text, name.span)
+
 
 
 def parse(src: str, filename: str) -> SourceFile:

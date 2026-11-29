@@ -249,6 +249,9 @@ class Guard:
     """`guard cond else miss;`"""
     cond: Expr
     span: SrcSpan = _span()
+    # `//` comment lines before the node, without their indentation; an empty
+    # string is a blank line.  Comments do not take part in equality.
+    comments: tuple[str, ...] = field(default=(), compare=False, repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -258,6 +261,9 @@ class Let:
     type: Type
     value: Expr
     span: SrcSpan = _span()
+    # `//` comment lines before the node, without their indentation; an empty
+    # string is a blank line.  Comments do not take part in equality.
+    comments: tuple[str, ...] = field(default=(), compare=False, repr=False)
 
 
 DISCARD = "_"
@@ -293,6 +299,9 @@ class Publish:
     debts: tuple[Debt, ...]
     point: str
     span: SrcSpan = _span()
+    # `//` comment lines before the node, without their indentation; an empty
+    # string is a blank line.  Comments do not take part in equality.
+    comments: tuple[str, ...] = field(default=(), compare=False, repr=False)
 
 
 Stmt = Union[Guard, Let, Publish]
@@ -310,6 +319,9 @@ class Target:
 class Goto:
     target: Target
     span: SrcSpan = _span()
+    # `//` comment lines before the node, without their indentation; an empty
+    # string is a blank line.  Comments do not take part in equality.
+    comments: tuple[str, ...] = field(default=(), compare=False, repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -318,6 +330,9 @@ class Branch:
     if_true: Target
     if_false: Target
     span: SrcSpan = _span()
+    # `//` comment lines before the node, without their indentation; an empty
+    # string is a blank line.  Comments do not take part in equality.
+    comments: tuple[str, ...] = field(default=(), compare=False, repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -335,6 +350,9 @@ class CallTerm:
     args: tuple[Expr, ...]
     edges: tuple[Edge, ...]
     span: SrcSpan = _span()
+    # `//` comment lines before the node, without their indentation; an empty
+    # string is a blank line.  Comments do not take part in equality.
+    comments: tuple[str, ...] = field(default=(), compare=False, repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -347,12 +365,18 @@ class Each:
     body: str
     exhaust: Target
     span: SrcSpan = _span()
+    # `//` comment lines before the node, without their indentation; an empty
+    # string is a blank line.  Comments do not take part in equality.
+    comments: tuple[str, ...] = field(default=(), compare=False, repr=False)
 
 
 @dataclass(frozen=True, slots=True)
 class Advance:
     body: str
     span: SrcSpan = _span()
+    # `//` comment lines before the node, without their indentation; an empty
+    # string is a blank line.  Comments do not take part in equality.
+    comments: tuple[str, ...] = field(default=(), compare=False, repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -367,6 +391,9 @@ class Exit:
     # The family's completion arm that runs when a generator child returns
     # (`exit enter(c) resume P complete A`)
     complete: str | None = None
+    # `//` comment lines before the node, without their indentation; an empty
+    # string is a blank line.  Comments do not take part in equality.
+    comments: tuple[str, ...] = field(default=(), compare=False, repr=False)
 
 
 Term = Union[Goto, Branch, CallTerm, Each, Advance, Exit]
@@ -384,6 +411,9 @@ class Block:
     # (rop_cgen.ArmLowerer.outline_cold): the arm's copies keep only the
     # code before it.  Identical regions of several arms share the function.
     outline: bool = False
+    # `//` comment lines before the node, without their indentation; an empty
+    # string is a blank line.  Comments do not take part in equality.
+    comments: tuple[str, ...] = field(default=(), compare=False, repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -403,6 +433,9 @@ class EnumDecl:
     name: str
     members: tuple[str, ...]
     span: SrcSpan = _span()
+    # `//` comment lines before the node, without their indentation; an empty
+    # string is a blank line.  Comments do not take part in equality.
+    comments: tuple[str, ...] = field(default=(), compare=False, repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -423,6 +456,9 @@ class Family:
     # `hot`: the family's arms run on the interpreter's common paths, so the
     # evaluator's functions place them first (Python/ceval_tail.h)
     hot: bool = False
+    # `//` comment lines before the node, without their indentation; an empty
+    # string is a blank line.  Comments do not take part in equality.
+    comments: tuple[str, ...] = field(default=(), compare=False, repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -462,6 +498,9 @@ class Point:
     spent: tuple[str, ...]
     defs: tuple[str, ...]
     span: SrcSpan = _span()
+    # `//` comment lines before the node, without their indentation; an empty
+    # string is a blank line.  Comments do not take part in equality.
+    comments: tuple[str, ...] = field(default=(), compare=False, repr=False)
 
     @property
     def family(self) -> str:
@@ -533,6 +572,9 @@ class Arm:
     # locals operand (rop_check.locals_operands): T, a temporary; L, a local.
     locals_over: Over | None = None
     locals: str | None = None
+    # `//` comment lines before the node, without their indentation; an empty
+    # string is a blank line.  Comments do not take part in equality.
+    comments: tuple[str, ...] = field(default=(), compare=False, repr=False)
 
     @property
     def family(self) -> str:
@@ -550,6 +592,9 @@ class Macro:
     contract: Contract
     graph: Graph | None
     span: SrcSpan = _span()
+    # `//` comment lines before the node, without their indentation; an empty
+    # string is a blank line.  Comments do not take part in equality.
+    comments: tuple[str, ...] = field(default=(), compare=False, repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -584,6 +629,9 @@ class Extern:
     test: tuple[FactUse, ...]
     c: CBinding | None
     span: SrcSpan = _span()
+    # `//` comment lines before the node, without their indentation; an empty
+    # string is a blank line.  Comments do not take part in equality.
+    comments: tuple[str, ...] = field(default=(), compare=False, repr=False)
 
 
 Decl = Union[EnumDecl, Family, Point, Arm, Macro, Extern]
@@ -593,3 +641,5 @@ Decl = Union[EnumDecl, Family, Point, Arm, Macro, Extern]
 class SourceFile:
     filename: str
     decls: tuple[Decl, ...]
+    # Comments after the last declaration
+    trailer: tuple[str, ...] = field(default=(), compare=False, repr=False)

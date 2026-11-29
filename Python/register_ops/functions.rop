@@ -11,72 +11,64 @@
 // entry, a name too wide for LOAD_ATTR/STORE_ATTR).  The index is not the
 // compiler's number: _PyRop_IntrinsicNumber() maps it, and
 // test_rop_functions checks the map against the header.
-enum IntrinsicId(INTRINSIC_PRINT, INTRINSIC_IMPORT_STAR, INTRINSIC_STOPITERATION_ERROR,
-                 INTRINSIC_ASYNC_GEN_WRAP,
-                 INTRINSIC_LIST_TO_TUPLE, INTRINSIC_TYPEVAR, INTRINSIC_PARAMSPEC,
-                 INTRINSIC_TYPEVARTUPLE, INTRINSIC_SUBSCRIPT_GENERIC,
-                 INTRINSIC_TYPEALIAS, INTRINSIC_BUILD_FROZENSET,
-                 INTRINSIC_PREP_RERAISE_STAR, INTRINSIC_TYPEVAR_WITH_BOUND,
-                 INTRINSIC_TYPEVAR_WITH_CONSTRAINTS, INTRINSIC_SET_FUNCTION_TYPE_PARAMS,
-                 INTRINSIC_SET_TYPEPARAM_DEFAULT, INTRINSIC_ADD_CONDITIONAL_ANNOTATION,
-                 INTRINSIC_MATCH_CLASS_ISINSTANCE,
-                 INTRINSIC_GETATTR, INTRINSIC_SETATTR);
+enum IntrinsicId(INTRINSIC_PRINT, INTRINSIC_IMPORT_STAR, INTRINSIC_STOPITERATION_ERROR, INTRINSIC_ASYNC_GEN_WRAP, INTRINSIC_LIST_TO_TUPLE, INTRINSIC_TYPEVAR, INTRINSIC_PARAMSPEC, INTRINSIC_TYPEVARTUPLE, INTRINSIC_SUBSCRIPT_GENERIC, INTRINSIC_TYPEALIAS, INTRINSIC_BUILD_FROZENSET, INTRINSIC_PREP_RERAISE_STAR, INTRINSIC_TYPEVAR_WITH_BOUND, INTRINSIC_TYPEVAR_WITH_CONSTRAINTS, INTRINSIC_SET_FUNCTION_TYPE_PARAMS, INTRINSIC_SET_TYPEPARAM_DEFAULT, INTRINSIC_ADD_CONDITIONAL_ANNOTATION, INTRINSIC_MATCH_CLASS_ISINSTANCE, INTRINSIC_GETATTR, INTRINSIC_SETATTR);
 
-family Function(dst:Dst, code:Src, fields:Span<Src>, present:U8)
+family py.Function(dst: Dst, code: Src, fields: Span<Src>, present: U8)
   exits(next, raise);
 
-point Function.Done(current, next_head, clear) keep() spent(code, fields) defs(dst);
-point Function.Failed(current, site, pending) keep() spent(code, fields) defs();
+point py.Function.Done(current, next_head, clear) keep() spent(code, fields) defs(dst);
+
+point py.Function.Failed(current, site, pending) keep() spent(code, fields) defs();
 
 // A new function over the code, with the frame's globals, and the attributes
 // of `present` installed in order.  The row closes the code and every
 // attribute on both outcomes; on failure the pending exception is set aside
 // around the closes.  Watchers can run Python.
-extern helper function_make(f:Frame, code:O, fields:Span<Src>, present:U8)
-  cases(ok(fn:O), err(e:Err))
+extern helper @function_make(%f: Frame, %code: O, fields: Span<Src>, %present: U8)
+  cases(ok(%fn: O), err(%e: Err))
   effects(allocates, writes, releases, runs_python, raises)
   spends(fields)
   c _PyRop_FunctionMake as value_or_null
   evidence(
-    review: "Reviewed 1I. bytecodes.c _MAKE_FUNCTION: PyFunction_New of the code and"
-            "the frame's globals, then _PyFunction_SetVersion; then each"
-            "SET_FUNCTION_ATTRIBUTE: _PyFunction_StoreAttribute.",
-    contract: "The code is a code object. Each attribute moves into the function (a"
-              "local's binding gets a count of its own). The result is a new owner;"
-              "a function watcher may run Python and raise.");
+    review: "Reviewed 1I. bytecodes.c _MAKE_FUNCTION: PyFunction_New of the code and the frame's"
+            "globals, then _PyFunction_SetVersion; then each SET_FUNCTION_ATTRIBUTE:"
+            "_PyFunction_StoreAttribute.",
+    contract: "The code is a code object. Each attribute moves into the function (a local's"
+              "binding gets a count of its own). The result is a new owner; a function watcher may"
+              "run Python and raise.");
 
-arm Function.Make split
+arm py.Function.Make split
   effects(allocates, writes, runs_python, raises, releases on (dst))
   feedback()
   exits(next, raise)
 {
-  entry():
-    let held:O = acquire(code);
-    call function_make(frame, held, fields, present) {
-      ok -> Made();
-      err -> NewFailed();
-    }
-  Made(fn:O):
-    publish [dst = fn] retire [old(dst)] at Function.Done;
-    exit next();
-  NewFailed(e:Err):
-    exit raise(Function.Failed, e);
+^entry:
+  %held = own.Take code : O
+  call.Leaf @function_make(%frame, %held, fields, %present) -> ok ^Made, err ^NewFailed
+^Made(%fn: O):
+  frame.Publish {dst = %fn} retire [old dst] at py.Function.Done
+  cf.Exit next
+^NewFailed(%e: Err):
+  cf.Raise py.Function.Failed, %e
 }
 
 // Intrinsic: one typed signature per class of intrinsic ids.  The translator
 // picks the arm from the compiler's number (Select dimensions "intrinsic1"
 // and "intrinsic2"); the id operand says which one of the class runs.  The
 // unary intrinsics are the family Intrinsic, the binary ones IntrinsicPair.
-family Intrinsic(dst:Dst, id:Enum<IntrinsicId>, x:Src)
+family py.Intrinsic(dst: Dst, id: Enum<IntrinsicId>, x: Src)
   exits(next, raise);
 
-family IntrinsicPair(dst:Dst, id:Enum<IntrinsicId>, x:Src, y:Src)
+family py.IntrinsicPair(dst: Dst, id: Enum<IntrinsicId>, x: Src, y: Src)
   exits(next, raise);
 
-point Intrinsic.Done(current, next_head, clear) keep() spent(x) defs(dst);
-point Intrinsic.Failed(current, site, pending) keep() spent(x) defs();
-point IntrinsicPair.Done(current, next_head, clear) keep() spent(x, y) defs(dst);
-point IntrinsicPair.Failed(current, site, pending) keep() spent(x, y) defs();
+point py.Intrinsic.Done(current, next_head, clear) keep() spent(x) defs(dst);
+
+point py.Intrinsic.Failed(current, site, pending) keep() spent(x) defs();
+
+point py.IntrinsicPair.Done(current, next_head, clear) keep() spent(x, y) defs(dst);
+
+point py.IntrinsicPair.Failed(current, site, pending) keep() spent(x, y) defs();
 
 // The intrinsic functions take objects: a number is boxed for the call.
 // Every row consumes its operands, closing them on both outcomes; the
@@ -86,43 +78,43 @@ point IntrinsicPair.Failed(current, site, pending) keep() spent(x, y) defs();
 // LIST_TO_TUPLE and BUILD_FROZENSET (the compiler's uniquely referenced
 // temporary), TYPEVAR, PARAMSPEC, TYPEVARTUPLE, SUBSCRIPT_GENERIC (imports
 // typing), TYPEALIAS
-extern helper intrinsic_unary(t:Thread, id:Enum<IntrinsicId>, x:O)
-  cases(ok(z:O), err(e:Err))
+extern helper @intrinsic_unary(%t: Thread, %id: Enum<IntrinsicId>, %x: O)
+  cases(ok(%z: O), err(%e: Err))
   effects(allocates, writes, releases, runs_python, raises)
   c _PyRop_IntrinsicUnary as value_or_null
   evidence(
     review: "Reviewed 1I. bytecodes.c _CALL_INTRINSIC_1 through _PyEval_CallIntrinsic1.",
-    contract: "PRINT and SUBSCRIPT_GENERIC run Python; the others"
-              "allocate. No namespace is written.");
+    contract: "PRINT and SUBSCRIPT_GENERIC run Python; the others allocate. No namespace is"
+              "written.");
 
 // IMPORT_STAR: the frame's locals mapping gains the names of the module (or of
 // its __all__); the only intrinsic that writes a namespace
-extern helper intrinsic_import_star(t:Thread, x:O)
-  cases(ok(z:O), err(e:Err))
+extern helper @intrinsic_import_star(%t: Thread, %x: O)
+  cases(ok(%z: O), err(%e: Err))
   effects(allocates, writes, releases, runs_python, raises)
   c _PyRop_IntrinsicImportStar as value_or_null
   evidence(
-    review: "Reviewed 1I. intrinsics.c import_star: _PyFrame_GetLocals of the current"
-            "frame and import_all_from.",
-    contract: "Runs Python (__all__, getattr, a mapping's __setitem__) and writes the"
-              "locals namespace. The result is None.");
+    review: "Reviewed 1I. intrinsics.c import_star: _PyFrame_GetLocals of the current frame and"
+            "import_all_from.",
+    contract: "Runs Python (__all__, getattr, a mapping's __setitem__) and writes the locals"
+              "namespace. The result is None.");
 
 // STOPITERATION_ERROR: in a generator's cleanup, a StopIteration becomes a
 // RuntimeError that has it as cause and context
-extern helper intrinsic_stopiteration(t:Thread, x:O)
-  cases(ok(z:O), err(e:Err))
+extern helper @intrinsic_stopiteration(%t: Thread, %x: O)
+  cases(ok(%z: O), err(%e: Err))
   effects(allocates, writes, releases, runs_python, raises)
   c _PyRop_IntrinsicStopIteration as value_or_null
   evidence(
-    review: "Reviewed 1I. intrinsics.c stopiteration_error. The current frame is a"
-            "generator's (the compiler emits it only in the generator wrapper).",
+    review: "Reviewed 1I. intrinsics.c stopiteration_error. The current frame is a generator's"
+            "(the compiler emits it only in the generator wrapper).",
     contract: "Allocates the error; no user code.");
 
 // PREP_RERAISE_STAR and MATCH_CLASS_ISINSTANCE run Python;
 // SET_FUNCTION_TYPE_PARAMS, SET_TYPEPARAM_DEFAULT and
 // ADD_CONDITIONAL_ANNOTATION write their first object
-extern helper intrinsic_binary(t:Thread, id:Enum<IntrinsicId>, x:O, y:O)
-  cases(ok(z:O), err(e:Err))
+extern helper @intrinsic_binary(%t: Thread, %id: Enum<IntrinsicId>, %x: O, %y: O)
+  cases(ok(%z: O), err(%e: Err))
   effects(allocates, writes, releases, runs_python, raises)
   c _PyRop_IntrinsicBinary as value_or_null
   evidence(
@@ -130,104 +122,88 @@ extern helper intrinsic_binary(t:Thread, id:Enum<IntrinsicId>, x:O, y:O)
     contract: "x is the first operand, the function's first argument.");
 
 // GETATTR (owner, name) and SETATTR (value or the vacancy, (owner, name) tuple)
-extern helper intrinsic_attr(t:Thread, id:Enum<IntrinsicId>, x:O, y:O)
-  cases(ok(z:O), err(e:Err))
+extern helper @intrinsic_attr(%t: Thread, %id: Enum<IntrinsicId>, %x: O, %y: O)
+  cases(ok(%z: O), err(%e: Err))
   effects(allocates, writes, releases, runs_python, raises)
   c _PyRop_IntrinsicAttr as value_or_null
   evidence(
     review: "Reviewed 1I. bytecodes.c CALL_INTRINSIC_2 GETATTR and SETATTR branches.",
-    contract: "Runs Python (descriptors, __getattr__, __setattr__); SETATTR writes the"
-              "owner's attribute and gives None.");
+    contract: "Runs Python (descriptors, __getattr__, __setattr__); SETATTR writes the owner's"
+              "attribute and gives None.");
 
-arm Intrinsic.Unary split select(unary)
+arm py.Intrinsic.Unary split select(unary)
   effects(allocates, writes, runs_python, raises, releases on (dst))
   feedback()
   exits(next, raise)
 {
-  entry():
-    let xo:O = acquire(x);
-    call intrinsic_unary(thread, id, xo) {
-      ok -> Done();
-      err -> Failed();
-    }
-  Done(z:O):
-    publish [dst = z] retire [old(dst)] at Intrinsic.Done;
-    exit next();
-  Failed(e:Err):
-    exit raise(Intrinsic.Failed, e);
+^entry:
+  %xo = own.Take x : O
+  call.Leaf @intrinsic_unary(%thread, %id, %xo) -> ok ^Done, err ^Failed
+^Done(%z: O):
+  frame.Publish {dst = %z} retire [old dst] at py.Intrinsic.Done
+  cf.Exit next
+^Failed(%e: Err):
+  cf.Raise py.Intrinsic.Failed, %e
 }
 
-arm Intrinsic.ImportStar split select(import_star)
+arm py.Intrinsic.ImportStar split select(import_star)
   effects(allocates, writes, runs_python, raises, releases on (dst))
   feedback()
   exits(next, raise)
 {
-  entry():
-    let xo:O = acquire(x);
-    call intrinsic_import_star(thread, xo) {
-      ok -> Done();
-      err -> Failed();
-    }
-  Done(z:O):
-    publish [dst = z] retire [old(dst)] at Intrinsic.Done;
-    exit next();
-  Failed(e:Err):
-    exit raise(Intrinsic.Failed, e);
+^entry:
+  %xo = own.Take x : O
+  call.Leaf @intrinsic_import_star(%thread, %xo) -> ok ^Done, err ^Failed
+^Done(%z: O):
+  frame.Publish {dst = %z} retire [old dst] at py.Intrinsic.Done
+  cf.Exit next
+^Failed(%e: Err):
+  cf.Raise py.Intrinsic.Failed, %e
 }
 
-arm Intrinsic.StopIteration split select(stopiteration)
+arm py.Intrinsic.StopIteration split select(stopiteration)
   effects(allocates, runs_python, raises, releases on (dst))
   feedback()
   exits(next, raise)
 {
-  entry():
-    let xo:O = acquire(x);
-    call intrinsic_stopiteration(thread, xo) {
-      ok -> Done();
-      err -> Failed();
-    }
-  Done(z:O):
-    publish [dst = z] retire [old(dst)] at Intrinsic.Done;
-    exit next();
-  Failed(e:Err):
-    exit raise(Intrinsic.Failed, e);
+^entry:
+  %xo = own.Take x : O
+  call.Leaf @intrinsic_stopiteration(%thread, %xo) -> ok ^Done, err ^Failed
+^Done(%z: O):
+  frame.Publish {dst = %z} retire [old dst] at py.Intrinsic.Done
+  cf.Exit next
+^Failed(%e: Err):
+  cf.Raise py.Intrinsic.Failed, %e
 }
 
-arm IntrinsicPair.Binary split select(binary)
+arm py.IntrinsicPair.Binary split select(binary)
   effects(allocates, writes, runs_python, raises, releases on (dst))
   feedback()
   exits(next, raise)
 {
-  entry():
-    let xo:O = acquire(x);
-    let yo:O = acquire(y);
-    call intrinsic_binary(thread, id, xo, yo) {
-      ok -> Done();
-      err -> Failed();
-    }
-  Done(z:O):
-    publish [dst = z] retire [old(dst)] at IntrinsicPair.Done;
-    exit next();
-  Failed(e:Err):
-    exit raise(IntrinsicPair.Failed, e);
+^entry:
+  %xo = own.Take x : O
+  %yo = own.Take y : O
+  call.Leaf @intrinsic_binary(%thread, %id, %xo, %yo) -> ok ^Done, err ^Failed
+^Done(%z: O):
+  frame.Publish {dst = %z} retire [old dst] at py.IntrinsicPair.Done
+  cf.Exit next
+^Failed(%e: Err):
+  cf.Raise py.IntrinsicPair.Failed, %e
 }
 
-arm IntrinsicPair.Attr split select(attr)
+arm py.IntrinsicPair.Attr split select(attr)
   effects(allocates, writes, runs_python, raises, releases on (dst))
   feedback()
   exits(next, raise)
 {
-  entry():
-    let xo:O = acquire(x);
-    let yo:O = acquire(y);
-    call intrinsic_attr(thread, id, xo, yo) {
-      ok -> Done();
-      err -> Failed();
-    }
-  Done(z:O):
-    publish [dst = z] retire [old(dst)] at IntrinsicPair.Done;
-    exit next();
-  Failed(e:Err):
-    exit raise(IntrinsicPair.Failed, e);
+^entry:
+  %xo = own.Take x : O
+  %yo = own.Take y : O
+  call.Leaf @intrinsic_attr(%thread, %id, %xo, %yo) -> ok ^Done, err ^Failed
+^Done(%z: O):
+  frame.Publish {dst = %z} retire [old dst] at py.IntrinsicPair.Done
+  cf.Exit next
+^Failed(%e: Err):
+  cf.Raise py.IntrinsicPair.Failed, %e
 }
-

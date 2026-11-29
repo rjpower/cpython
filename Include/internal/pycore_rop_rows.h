@@ -58,7 +58,7 @@ static_assert(ROP_NUMERIC_NB_INPLACE_XOR == NB_INPLACE_XOR, "Numeric NB_INPLACE_
  * it is never NULL, and the other words below Py_PTR_LIMIT that
  * PyValue_IsObject() rejects are a debug build's PyValue_Wrap() pointers,
  * which no operand holds.  The rows test their B operands with this, as the
- * is_object primitive does (Python/register_ops/core.rop). */
+ * is_object primitive does (Python/register_ops/lib/val.rop). */
 static inline bool
 _PyRop_IsObject(PyValueBorrow v)
 {
@@ -68,7 +68,7 @@ _PyRop_IsObject(PyValueBorrow v)
 }
 #define _PyRop_IsObject(V0) (_PyRop_IsObject)(PyValue_Borrow(V0))
 
-/* The C bodies of the call-boundary rows of Python/register_ops/core.rop.
+/* The C bodies of the call-boundary rows of Python/register_ops/lib/call.rop.
  * The generated handlers build the arguments from the word: a `Span<Src>`
  * is the homes and local flags of the listed operands, in order. */
 
@@ -432,12 +432,6 @@ _PyRop_RetireFailedSpan(_PyRopAnchors *a, const _PyRopSpan *span)
     _PyRop_RetireFailedSrcs(a, &s);
 }
 
-static inline void
-_PyRop_RetireAbandoned(_PyRopAnchors *a)
-{
-    _PyRop_CloseAnchors(a);
-}
-
 static inline PyValueBorrow
 _PyRop_AnchorArg(const _PyRopAnchors *a, size_t i)
 {
@@ -453,12 +447,6 @@ _PyRop_EventsPending(PyThreadState *tstate)
 {
     return (_Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker)
             & _PY_EVAL_EVENTS_MASK) != 0;
-}
-
-static inline bool
-_PyRop_RedirectPending(_PyInterpreterFrame *frame)
-{
-    return frame->pending_redirect;
 }
 
 static inline void

@@ -30,29 +30,6 @@ _PyFrame_ClearUpper(PyValue *begin, PyValue *end)
     _PyFrame_ClearRange(begin, end);
 }
 
-void
-_PyFrame_CompleteRedirect(_PyInterpreterFrame *frame)
-{
-    assert(frame->pending_redirect);
-    assert(frame->return_slot == _PyFrame_DiscardSlot(frame));
-    /* The child has retired its overlap. Publish the new state before
-     * closing remaining scratch owners, whose finalizers can inspect it. */
-    frame->pending_redirect = 0;
-    frame->instr_ptr = frame->return_pc;
-    _PyEval_InvalidateSourceErrors(_PyThreadState_GET(), frame);
-    _PyFrame_ClearTemporaries(frame, (int)_PyFrame_Exec(frame)->nfixed);
-}
-
-int
-_PyFrame_SetReturnValueRare(_PyInterpreterFrame *f, PyValue v)
-{
-    if (f->pending_redirect) {
-        _PyFrame_CompleteRedirect(f);
-    }
-    _PyFrame_PublishReturnSlot(f, v);
-    return 1;
-}
-
 
 int
 _PyFrame_Traverse(_PyInterpreterFrame *frame, visitproc visit, void *arg)
@@ -237,14 +214,19 @@ _PyFrame_ClearExceptCode(_PyInterpreterFrame *frame, int extent)
            FT_ATOMIC_LOAD_INT8_RELAXED(
                _PyGen_GetGeneratorFromFrame(frame)->gi_frame_state) == FRAME_CLEARED);
     PyFrameObject *f = FT_ATOMIC_LOAD_PTR_RELAXED(frame->frame_obj);
+    // The owners parked by writes to the frame's locals while it waited: no
+    // operation of the frame can read them now.  They close last.
+    PyObject *parked = NULL;
     if (f != NULL) {
         f->f_line_next = -1;
         FT_ATOMIC_STORE_PTR_RELAXED(frame->frame_obj, NULL);
+        parked = f->f_parked;
+        f->f_parked = NULL;
         if (!_PyObject_IsUniquelyReferenced((PyObject *)f)) {
             // The frame object keeps the locals, but nothing reads the
             // discard slot: release its value, or a traceback would keep a
             // discarded result (and what it refers to) alive.  The frame
-            // moves into its object first, and the value closes last, as no
+            // moves into its object first, and the values close last, as no
             // finalizer may run before the frame writes are done.
             PyValue *slot = frame->base + _PyFrame_DiscardSlot(frame);
             PyValue discarded = *slot;
@@ -252,12 +234,14 @@ _PyFrame_ClearExceptCode(_PyInterpreterFrame *frame, int extent)
             take_ownership(f, frame);
             Py_DECREF(f);
             PyValue_XCLOSE(discarded);
+            Py_XDECREF(parked);
             return;
         }
         Py_DECREF(f);
     }
     _PyFrame_ClearSlots(frame, extent);
     Py_CLEAR(frame->f_funcobj);
+    Py_XDECREF(parked);
 }
 
 void

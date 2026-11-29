@@ -6,326 +6,311 @@
 // MergeKeywords read their sources, keep them on failure for the unwinder,
 // and retire the source on success.
 
-family Build(dst:Dst, items:Span<Src>)
+family py.Build(dst: Dst, items: Span<Src>)
   exits(next, raise);
 
-point Build.Failed(current, site, pending) keep() spent(items) defs();
-point Build.Done(current, next_head, clear) keep() spent(items) defs(dst);
+point py.Build.Failed(current, site, pending) keep() spent(items) defs();
 
-extern helper build_tuple(items:Span<Src>)
-  cases(ok(z:O), err(e:Err))
+point py.Build.Done(current, next_head, clear) keep() spent(items) defs(dst);
+
+extern helper @build_tuple(items: Span<Src>)
+  cases(ok(%z: O), err(%e: Err))
   effects(writes, allocates, raises, releases, runs_python)
   spends(items)
   ensures(ok.exact<tuple>(z))
   c _PyRop_BuildTuple as value_or_null
   evidence(
-    review: "ceval.c _PyRop_BuildTuple: each item's owner is taken out of its home (a local's gets a count of its own), then Ceval.c _PyEval_rop_take_items, _PyTuple_FromValueStealOnSuccess.",
-    contract: "Every item is spent on every outcome: it moves into the new object or, on failure, is closed (which may run a finalizer). NULL with an exception set on failure.");
+    review: "ceval.c _PyRop_BuildTuple: each item's owner is taken out of its home (a local's gets"
+            "a count of its own), then Ceval.c _PyEval_rop_take_items,"
+            "_PyTuple_FromValueStealOnSuccess.",
+    contract: "Every item is spent on every outcome: it moves into the new object or, on failure,"
+              "is closed (which may run a finalizer). NULL with an exception set on failure.");
 
-arm Build.Tuple shared select(tuple)
+arm py.Build.Tuple shared select(tuple)
   effects(writes, allocates, raises, releases on (dst), runs_python)
   feedback()
   exits(next, raise)
   ensures(next.exact<tuple>(dst))
 {
-  entry():
-    call build_tuple(items) {
-      ok -> Finish();
-      err -> Failed();
-    }
-  Failed(e:Err):
-    exit raise(Build.Failed, e);
-  Finish(z:O):
-    publish [dst = z] retire [old(dst)] at Build.Done;
-    exit next();
+^entry:
+  call.Leaf @build_tuple(items) -> ok ^Finish, err ^Failed
+^Failed(%e: Err):
+  cf.Raise py.Build.Failed, %e
+^Finish(%z: O):
+  frame.Publish {dst = %z} retire [old dst] at py.Build.Done
+  cf.Exit next
 }
 
-extern helper build_list(items:Span<Src>)
-  cases(ok(z:O), err(e:Err))
+extern helper @build_list(items: Span<Src>)
+  cases(ok(%z: O), err(%e: Err))
   effects(writes, allocates, raises, releases, runs_python)
   spends(items)
   ensures(ok.exact<list>(z))
   c _PyRop_BuildList as value_or_null
   evidence(
-    review: "ceval.c _PyRop_BuildList: each item's owner is taken out of its home (a local's gets a count of its own), then _PyList_FromValueStealOnSuccess.",
-    contract: "Every item is spent on every outcome: it moves into the new object or, on failure, is closed (which may run a finalizer). NULL with an exception set on failure.");
+    review: "ceval.c _PyRop_BuildList: each item's owner is taken out of its home (a local's gets"
+            "a count of its own), then _PyList_FromValueStealOnSuccess.",
+    contract: "Every item is spent on every outcome: it moves into the new object or, on failure,"
+              "is closed (which may run a finalizer). NULL with an exception set on failure.");
 
-arm Build.List shared select(list)
+arm py.Build.List shared select(list)
   effects(writes, allocates, raises, releases on (dst), runs_python)
   feedback()
   exits(next, raise)
   ensures(next.exact<list>(dst))
 {
-  entry():
-    call build_list(items) {
-      ok -> Finish();
-      err -> Failed();
-    }
-  Failed(e:Err):
-    exit raise(Build.Failed, e);
-  Finish(z:O):
-    publish [dst = z] retire [old(dst)] at Build.Done;
-    exit next();
+^entry:
+  call.Leaf @build_list(items) -> ok ^Finish, err ^Failed
+^Failed(%e: Err):
+  cf.Raise py.Build.Failed, %e
+^Finish(%z: O):
+  frame.Publish {dst = %z} retire [old dst] at py.Build.Done
+  cf.Exit next
 }
 
-extern helper build_set(items:Span<Src>)
-  cases(ok(z:O), err(e:Err))
+extern helper @build_set(items: Span<Src>)
+  cases(ok(%z: O), err(%e: Err))
   effects(writes, allocates, raises, releases, runs_python)
   spends(items)
   ensures(ok.exact<set>(z))
   c _PyRop_BuildSet as value_or_null
   evidence(
-    review: "ceval.c _PyRop_BuildSet: each item's owner is taken out of its home (a local's gets a count of its own), then PySet_New and _PySet_AddValueTakeRef for each item.",
-    contract: "Every item is spent on every outcome: it moves into the new object or, on failure, is closed. A hash or equality of an item can run Python. The result is NULL with an exception set on failure.");
+    review: "ceval.c _PyRop_BuildSet: each item's owner is taken out of its home (a local's gets a"
+            "count of its own), then PySet_New and _PySet_AddValueTakeRef for each item.",
+    contract: "Every item is spent on every outcome: it moves into the new object or, on failure,"
+              "is closed. A hash or equality of an item can run Python. The result is NULL with an"
+              "exception set on failure.");
 
-arm Build.Set shared select(set)
+arm py.Build.Set shared select(set)
   effects(writes, allocates, raises, releases on (dst), runs_python)
   feedback()
   exits(next, raise)
   ensures(next.exact<set>(dst))
 {
-  entry():
-    call build_set(items) {
-      ok -> Finish();
-      err -> Failed();
-    }
-  Failed(e:Err):
-    exit raise(Build.Failed, e);
-  Finish(z:O):
-    publish [dst = z] retire [old(dst)] at Build.Done;
-    exit next();
+^entry:
+  call.Leaf @build_set(items) -> ok ^Finish, err ^Failed
+^Failed(%e: Err):
+  cf.Raise py.Build.Failed, %e
+^Finish(%z: O):
+  frame.Publish {dst = %z} retire [old dst] at py.Build.Done
+  cf.Exit next
 }
 
-extern helper build_map(items:Span<Src>)
-  cases(ok(z:O), err(e:Err))
+extern helper @build_map(items: Span<Src>)
+  cases(ok(%z: O), err(%e: Err))
   effects(writes, allocates, raises, releases, runs_python)
   spends(items)
   ensures(ok.exact<dict>(z))
   c _PyRop_BuildMap as value_or_null
   evidence(
-    review: "ceval.c _PyRop_BuildMap: each item's owner is taken out of its home (a local's gets a count of its own), then _PyDict_FromValueItems over the key and value pairs.",
-    contract: "Every item is spent on every outcome: it moves into the new object or, on failure, is closed. A hash or equality of an item can run Python. The result is NULL with an exception set on failure.");
+    review: "ceval.c _PyRop_BuildMap: each item's owner is taken out of its home (a local's gets a"
+            "count of its own), then _PyDict_FromValueItems over the key and value pairs.",
+    contract: "Every item is spent on every outcome: it moves into the new object or, on failure,"
+              "is closed. A hash or equality of an item can run Python. The result is NULL with an"
+              "exception set on failure.");
 
-arm Build.Map shared select(map)
+arm py.Build.Map shared select(map)
   effects(writes, allocates, raises, releases on (dst), runs_python)
   feedback()
   exits(next, raise)
   ensures(next.exact<dict>(dst))
 {
-  entry():
-    call build_map(items) {
-      ok -> Finish();
-      err -> Failed();
-    }
-  Failed(e:Err):
-    exit raise(Build.Failed, e);
-  Finish(z:O):
-    publish [dst = z] retire [old(dst)] at Build.Done;
-    exit next();
+^entry:
+  call.Leaf @build_map(items) -> ok ^Finish, err ^Failed
+^Failed(%e: Err):
+  cf.Raise py.Build.Failed, %e
+^Finish(%z: O):
+  frame.Publish {dst = %z} retire [old dst] at py.Build.Done
+  cf.Exit next
 }
 
-family AddElement(container:Src, item:Src)
+family py.AddElement(container: Src, item: Src)
   exits(next, raise);
 
-point AddElement.Failed(current, site, pending) keep(container) spent(item) defs();
-point AddElement.Done(current, next_head, clear) keep(container) spent(item) defs();
+point py.AddElement.Failed(current, site, pending) keep(container) spent(item) defs();
 
-extern helper list_append(list:Src, item:O)
-  cases(ok(), err(e:Err))
-  effects(writes, allocates, raises, releases, runs_python)
-  c _PyRop_ListAppend as int_zero_ok
-  evidence(
-    review: "ceval.c _PyRop_ListAppend: _PyList_AppendTakeValueInline: the store is in line while the list has room. The container is the word's home.",
-    contract: "The item is taken on every outcome. The container is read and kept. Growth may allocate; a finalizer may run when a failed append closes the item.");
+point py.AddElement.Done(current, next_head, clear) keep(container) spent(item) defs();
 
-extern helper set_add(set:Src, item:O)
-  cases(ok(), err(e:Err))
+extern helper @set_add(set: Src, %item: O)
+  cases(ok(), err(%e: Err))
   effects(writes, allocates, raises, releases, runs_python)
   c _PyRop_SetAdd as int_zero_ok
   evidence(
     review: "ceval.c _PyRop_SetAdd: _PySet_AddValueTakeRef. The container is the word's home.",
-    contract: "The item is taken on every outcome. The container is read and kept. A hash or equality of the item can run Python.");
+    contract: "The item is taken on every outcome. The container is read and kept. A hash or"
+              "equality of the item can run Python.");
 
-arm AddElement.Append shared select(append) over(locals: TT; rest)
+arm py.AddElement.Append shared select(append) over(locals: TT; rest)
   effects(writes, allocates, raises, releases, runs_python)
   feedback()
   exits(next, raise)
 {
-  entry():
-    let v:O = acquire(item);
-    call list_append(container, v) {
-      ok -> Finish();
-      err -> Failed();
-    }
-  Failed(e:Err):
-    exit raise(AddElement.Failed, e);
-  Finish():
-    publish [] retire [spent(item)] at AddElement.Done;
-    exit next();
+^entry:
+  %v = own.Take item : O
+  call.Leaf @list_append(container, %v) -> ok ^Finish, err ^Failed
+^Failed(%e: Err):
+  cf.Raise py.AddElement.Failed, %e
+^Finish:
+  frame.Publish {} retire [spent item] at py.AddElement.Done
+  cf.Exit next
 }
 
-arm AddElement.Add shared select(add)
+arm py.AddElement.Add shared select(add)
   effects(writes, allocates, raises, releases, runs_python)
   feedback()
   exits(next, raise)
 {
-  entry():
-    let v:O = acquire(item);
-    call set_add(container, v) {
-      ok -> Finish();
-      err -> Failed();
-    }
-  Failed(e:Err):
-    exit raise(AddElement.Failed, e);
-  Finish():
-    publish [] retire [spent(item)] at AddElement.Done;
-    exit next();
+^entry:
+  %v = own.Take item : O
+  call.Leaf @set_add(container, %v) -> ok ^Finish, err ^Failed
+^Failed(%e: Err):
+  cf.Raise py.AddElement.Failed, %e
+^Finish:
+  frame.Publish {} retire [spent item] at py.AddElement.Done
+  cf.Exit next
 }
 
-family AddEntry(container:Src, key:Src, value:Src)
+family py.AddEntry(container: Src, key: Src, value: Src)
   exits(next, raise);
 
-point AddEntry.Failed(current, site, pending) keep(container) spent(key, value) defs();
-point AddEntry.Done(current, next_head, clear) keep(container) spent(key, value) defs();
+point py.AddEntry.Failed(current, site, pending) keep(container) spent(key, value) defs();
 
-extern helper dict_put(dict:Src, key:O, value:O)
-  cases(ok(), err(e:Err))
+point py.AddEntry.Done(current, next_head, clear) keep(container) spent(key, value) defs();
+
+extern helper @dict_put(dict: Src, %key: O, %value: O)
+  cases(ok(), err(%e: Err))
   effects(writes, allocates, raises, releases, runs_python)
   c _PyRop_DictPut as int_zero_ok
   evidence(
     review: "ceval.c _PyRop_DictPut: _PyDict_SetValue_Take2 on the word's dict home.",
-    contract: "The key and value are taken on every outcome. The dict is read and kept. A hash or equality can run Python.");
+    contract: "The key and value are taken on every outcome. The dict is read and kept. A hash or"
+              "equality can run Python.");
 
-arm AddEntry.Put shared
+arm py.AddEntry.Put shared
   effects(writes, allocates, raises, releases, runs_python)
   feedback()
   exits(next, raise)
 {
-  entry():
-    let k:O = acquire(key);
-    let v:O = acquire(value);
-    call dict_put(container, k, v) {
-      ok -> Finish();
-      err -> Failed();
-    }
-  Failed(e:Err):
-    exit raise(AddEntry.Failed, e);
-  Finish():
-    publish [] retire [spent(key), spent(value)] at AddEntry.Done;
-    exit next();
+^entry:
+  %k = own.Take key : O
+  %v = own.Take value : O
+  call.Leaf @dict_put(container, %k, %v) -> ok ^Finish, err ^Failed
+^Failed(%e: Err):
+  cf.Raise py.AddEntry.Failed, %e
+^Finish:
+  frame.Publish {} retire [spent key, spent value] at py.AddEntry.Done
+  cf.Exit next
 }
 
-family UpdateContainer(container:Src, source:Src)
+family py.UpdateContainer(container: Src, source: Src)
   exits(next, raise);
 
-point UpdateContainer.Failed(current, site, pending) keep(container, source) spent() defs();
-point UpdateContainer.Done(current, next_head, clear) keep(container) spent(source) defs();
+point py.UpdateContainer.Failed(current, site, pending) keep(container, source) spent() defs();
 
-extern helper list_extend(list:Src, source:Src)
-  cases(ok(), err(e:Err))
+point py.UpdateContainer.Done(current, next_head, clear) keep(container) spent(source) defs();
+
+extern helper @list_extend(list: Src, source: Src)
+  cases(ok(), err(%e: Err))
   effects(allocates, raises, runs_python)
   c _PyRop_ListExtend as int_zero_ok
   evidence(
-    review: "ceval.c _PyRop_ListExtend: _PyList_Extend, with the TypeError text 'Value after * must be an iterable, not %.200s' for a value that has no iterator.",
-    contract: "Reads the two homes and holds a count of each across the call, which runs Python. Nothing is spent: on failure the exception is set and both stay in their homes.");
+    review: "ceval.c _PyRop_ListExtend: _PyList_Extend, with the TypeError text 'Value after *"
+            "must be an iterable, not %.200s' for a value that has no iterator.",
+    contract: "Reads the two homes and holds a count of each across the call, which runs Python."
+              "Nothing is spent: on failure the exception is set and both stay in their homes.");
 
-extern helper set_union(set:Src, source:Src)
-  cases(ok(), err(e:Err))
+extern helper @set_union(set: Src, source: Src)
+  cases(ok(), err(%e: Err))
   effects(allocates, raises, runs_python)
   c _PyRop_SetUnion as int_zero_ok
   evidence(
-    review: "ceval.c _PyRop_SetUnion: _PySet_Update, with the text '%.200s' object is not iterable for a number.",
-    contract: "Reads the two homes and holds a count of each across the call, which runs Python. Nothing is spent: on failure the exception is set and both stay in their homes.");
+    review: "ceval.c _PyRop_SetUnion: _PySet_Update, with the text '%.200s' object is not iterable"
+            "for a number.",
+    contract: "Reads the two homes and holds a count of each across the call, which runs Python."
+              "Nothing is spent: on failure the exception is set and both stay in their homes.");
 
-extern helper dict_overlay(dict:Src, source:Src)
-  cases(ok(), err(e:Err))
+extern helper @dict_overlay(dict: Src, source: Src)
+  cases(ok(), err(%e: Err))
   effects(allocates, raises, runs_python)
   c _PyRop_DictOverlay as int_zero_ok
   evidence(
-    review: "ceval.c _PyRop_DictOverlay: PyDict_Update, with the '%N' object is not a mapping texts and the keys probe of the inherited handler.",
-    contract: "Reads the two homes and holds a count of each across the call, which runs Python. Nothing is spent: on failure the exception is set and both stay in their homes.");
+    review: "ceval.c _PyRop_DictOverlay: PyDict_Update, with the '%N' object is not a mapping"
+            "texts and the keys probe of the inherited handler.",
+    contract: "Reads the two homes and holds a count of each across the call, which runs Python."
+              "Nothing is spent: on failure the exception is set and both stay in their homes.");
 
-arm UpdateContainer.Extend shared select(extend)
+arm py.UpdateContainer.Extend shared select(extend)
   effects(allocates, raises, releases, runs_python)
   feedback()
   exits(next, raise)
 {
-  entry():
-    call list_extend(container, source) {
-      ok -> Finish();
-      err -> Failed();
-    }
-  Failed(e:Err):
-    exit raise(UpdateContainer.Failed, e);
-  Finish():
-    publish [] retire [spent(source)] at UpdateContainer.Done;
-    exit next();
+^entry:
+  call.Leaf @list_extend(container, source) -> ok ^Finish, err ^Failed
+^Failed(%e: Err):
+  cf.Raise py.UpdateContainer.Failed, %e
+^Finish:
+  frame.Publish {} retire [spent source] at py.UpdateContainer.Done
+  cf.Exit next
 }
 
-arm UpdateContainer.Union shared select(union)
+arm py.UpdateContainer.Union shared select(union)
   effects(allocates, raises, releases, runs_python)
   feedback()
   exits(next, raise)
 {
-  entry():
-    call set_union(container, source) {
-      ok -> Finish();
-      err -> Failed();
-    }
-  Failed(e:Err):
-    exit raise(UpdateContainer.Failed, e);
-  Finish():
-    publish [] retire [spent(source)] at UpdateContainer.Done;
-    exit next();
+^entry:
+  call.Leaf @set_union(container, source) -> ok ^Finish, err ^Failed
+^Failed(%e: Err):
+  cf.Raise py.UpdateContainer.Failed, %e
+^Finish:
+  frame.Publish {} retire [spent source] at py.UpdateContainer.Done
+  cf.Exit next
 }
 
-arm UpdateContainer.Overlay shared select(overlay)
+arm py.UpdateContainer.Overlay shared select(overlay)
   effects(allocates, raises, releases, runs_python)
   feedback()
   exits(next, raise)
 {
-  entry():
-    call dict_overlay(container, source) {
-      ok -> Finish();
-      err -> Failed();
-    }
-  Failed(e:Err):
-    exit raise(UpdateContainer.Failed, e);
-  Finish():
-    publish [] retire [spent(source)] at UpdateContainer.Done;
-    exit next();
+^entry:
+  call.Leaf @dict_overlay(container, source) -> ok ^Finish, err ^Failed
+^Failed(%e: Err):
+  cf.Raise py.UpdateContainer.Failed, %e
+^Finish:
+  frame.Publish {} retire [spent source] at py.UpdateContainer.Done
+  cf.Exit next
 }
 
 // The operands are in operand order: the callable, the dict, then the mapping
-family MergeKeywords(fn:Src, dict:Src, source:Src)
+family py.MergeKeywords(fn: Src, dict: Src, source: Src)
   exits(next, raise);
 
-point MergeKeywords.Failed(current, site, pending) keep(fn, dict, source) spent() defs();
-point MergeKeywords.Done(current, next_head, clear) keep(fn, dict) spent(source) defs();
+point py.MergeKeywords.Failed(current, site, pending) keep(fn, dict, source) spent() defs();
 
-extern helper merge_unique(fn:Src, dict:Src, source:Src)
-  cases(ok(), err(e:Err))
+point py.MergeKeywords.Done(current, next_head, clear) keep(fn, dict) spent(source) defs();
+
+extern helper @merge_unique(fn: Src, dict: Src, source: Src)
+  cases(ok(), err(%e: Err))
   effects(allocates, raises, runs_python)
   c _PyRop_MergeKeywords as int_zero_ok
   evidence(
-    review: "ceval.c _PyRop_MergeKeywords: value_dict_merge_uniq; a duplicate key or a non-mapping raises through _PyEval_FormatKwargsError, which names the callable fn.",
-    contract: "Reads the three homes and holds a count of each across the call. Nothing is spent. The messages are the inherited handler's.");
+    review: "ceval.c _PyRop_MergeKeywords: value_dict_merge_uniq; a duplicate key or a non-mapping"
+            "raises through _PyEval_FormatKwargsError, which names the callable fn.",
+    contract: "Reads the three homes and holds a count of each across the call. Nothing is spent."
+              "The messages are the inherited handler's.");
 
-arm MergeKeywords.Merge shared
+arm py.MergeKeywords.Merge shared
   effects(allocates, raises, releases, runs_python)
   feedback()
   exits(next, raise)
 {
-  entry():
-    call merge_unique(fn, dict, source) {
-      ok -> Finish();
-      err -> Failed();
-    }
-  Failed(e:Err):
-    exit raise(MergeKeywords.Failed, e);
-  Finish():
-    publish [] retire [spent(source)] at MergeKeywords.Done;
-    exit next();
+^entry:
+  call.Leaf @merge_unique(fn, dict, source) -> ok ^Finish, err ^Failed
+^Failed(%e: Err):
+  cf.Raise py.MergeKeywords.Failed, %e
+^Finish:
+  frame.Publish {} retire [spent source] at py.MergeKeywords.Done
+  cf.Exit next
 }
 
 // Unpack: the values of the source, in the order of the targets, go to the
@@ -335,57 +320,76 @@ arm MergeKeywords.Merge shared
 // then closes what the homes held (_PyRop_PublishItems).  Every row that can
 // fail does so before the publish, so a failure leaves every home as it was.
 
-family Unpack(dsts:Span<Dst>, source:Src, fb:Fb<Unpack>)
+family py.Unpack(dsts: Span<Dst>, source: Src, fb: Fb<Unpack>)
   exits(next, raise, miss, again) generic(Generic) hot;
 
-point Unpack.Failed(current, site, pending) keep(source) spent() defs();
-point Unpack.Done(current, next_head, clear) keep() spent(source) defs(dsts);
+point py.Unpack.Failed(current, site, pending) keep(source) spent() defs();
 
-extern helper unpack_iterable(source:Src, n:Size)
-  cases(ok(vals:Span<O>), err(e:Err))
+point py.Unpack.Done(current, next_head, clear) keep() spent(source) defs(dsts);
+
+extern helper @unpack_iterable(source: Src, %n: Size)
+  cases(ok(%vals: Span<O>), err(%e: Err))
   effects(allocates, raises, runs_python)
   c _PyRop_UnpackIterable as items_or_raised inline
   evidence(
-    review: "pycore_rop_rows.h _PyRop_UnpackIterable, ceval_normal.c _PyRop_StageIterable: _PyEval_UnpackIterableValue on a count held across the call; a number raises the cannot-unpack text.",
-    contract: "Reads the source home and keeps it. On success the n values in target order, staged in a new tuple the items hold; on failure, including a wrong count part-way, the exception is set and nothing is made. Iterating the source runs Python.");
+    review: "pycore_rop_rows.h _PyRop_UnpackIterable, ceval_normal.c _PyRop_StageIterable:"
+            "_PyEval_UnpackIterableValue on a count held across the call; a number raises the"
+            "cannot-unpack text.",
+    contract: "Reads the source home and keeps it. On success the n values in target order, staged"
+              "in a new tuple the items hold; on failure, including a wrong count part-way, the"
+              "exception is set and nothing is made. Iterating the source runs Python.");
 
 // The guards of the specialized arms: an exact tuple or list of n items
-extern helper tuple_has_length(v:B, n:Size) -> Bool
+extern helper @tuple_has_length(%v: B, %n: Size)
+  -> Bool
   effects(reads)
   c _PyRop_TupleHasLength as bool
   evidence(
-    review: "ceval.c _PyRop_TupleHasLength: the old _GUARD_TOS_TUPLE and the length test of _UNPACK_SEQUENCE_TUPLE.",
+    review: "ceval.c _PyRop_TupleHasLength: the old _GUARD_TOS_TUPLE and the length test of"
+            "_UNPACK_SEQUENCE_TUPLE.",
     contract: "Reads the type and the size. True for an object that is an exact tuple of n items.");
 
-extern helper list_has_length(v:B, n:Size) -> Bool
+extern helper @list_has_length(%v: B, %n: Size)
+  -> Bool
   effects(reads)
   c _PyRop_ListHasLength as bool
   evidence(
-    review: "ceval.c _PyRop_ListHasLength: the old _GUARD_TOS_LIST and the length test of _UNPACK_SEQUENCE_LIST.",
+    review: "ceval.c _PyRop_ListHasLength: the old _GUARD_TOS_LIST and the length test of"
+            "_UNPACK_SEQUENCE_LIST.",
     contract: "Reads the type and the size. True for an object that is an exact list of n items.");
 
 // The items, in target order.  The list's length is checked again in the
 // critical section that reads it; a list that changed since the guard goes
 // the generic way, which raises what the generic arm raises.
-extern helper tuple_items(source:Src, n:Size) -> Span<O>
+extern helper @tuple_items(source: Src, %n: Size)
+  -> Span<O>
   effects(reads)
   c _PyRop_UnpackTuple as handle inline
   evidence(
-    review: "pycore_rop_rows.h _PyRop_UnpackTuple: the old _UNPACK_SEQUENCE_TUPLE: the tuple's items, which the publish duplicates.",
-    contract: "Reads the source home and keeps it. The n items of the tuple, held by the source (and by a count of the tuple when n is more than a park). No memory, no failure, no callback.");
+    review: "pycore_rop_rows.h _PyRop_UnpackTuple: the old _UNPACK_SEQUENCE_TUPLE: the tuple's"
+            "items, which the publish duplicates.",
+    contract: "Reads the source home and keeps it. The n items of the tuple, held by the source"
+              "(and by a count of the tuple when n is more than a park). No memory, no failure, no"
+              "callback.");
 
-extern helper list_items(source:Src, n:Size)
-  cases(ok(vals:Span<O>), err(e:Err))
+extern helper @list_items(source: Src, %n: Size)
+  cases(ok(%vals: Span<O>), err(%e: Err))
   effects(reads, allocates, raises, runs_python)
   c _PyRop_UnpackList as items_or_raised inline
   evidence(
-    review: "pycore_rop_rows.h _PyRop_UnpackList, ceval_normal.c _PyRop_StageList: the old _UNPACK_SEQUENCE_LIST: the length check and the copy are one critical section of the list.",
-    contract: "Reads the source home and keeps it. The n items of the exact list, read in its critical section: its own items when n is at most a park (no code runs until the publish has written them), else, and in the free-threaded build, a tuple copied under the lock that the items hold; err: that copy failed, MemoryError set. A list whose length changed since the guard unpacks as any iterable.");
+    review: "pycore_rop_rows.h _PyRop_UnpackList, ceval_normal.c _PyRop_StageList: the old"
+            "_UNPACK_SEQUENCE_LIST: the length check and the copy are one critical section of the"
+            "list.",
+    contract: "Reads the source home and keeps it. The n items of the exact list, read in its"
+              "critical section: its own items when n is at most a park (no code runs until the"
+              "publish has written them), else, and in the free-threaded build, a tuple copied"
+              "under the lock that the items hold; err: that copy failed, MemoryError set. A list"
+              "whose length changed since the guard unpacks as any iterable.");
 
 // The specializer's evidence: an inline int or an exact tuple or list of
 // another length is not nominated.  The generic arm unpacks the first two as
 // Unpack.Tuple and Unpack.List do; any other iterable is its cold path.
-extern helper classify_unpack(v:B, n:Size)
+extern helper @classify_unpack(%v: B, %n: Size)
   cases(tuple(), list(), cold other())
   effects(reads)
   c _PyRop_ClassifyUnpack as case_index
@@ -393,144 +397,129 @@ extern helper classify_unpack(v:B, n:Size)
     review: "ceval.c _PyRop_ClassifyUnpack: the old _Py_Specialize_UnpackSequence's refusals.",
     contract: "Reads the type and length. No Python, no failure.");
 
-macro adapt_before_use_unpack(f:Fb<Unpack>, source:Src, n:Size)
-  cases(run(), changed(t:Ticket<Unpack>))
+macro fb.AdaptBeforeUseUnpack(%f: Fb<Unpack>, source: Src, %n: Size)
+  cases(run(), changed(%t: Ticket<Unpack>))
   effects(reads, writes, allocates)
   feedback(read(entry), write(entry), write(handler))
 {
-  entry():
-    call tick(f) {
-      quiet -> Run();
-      due -> Sample();
-    }
-  Sample():
-    call classify_unpack(use(source), n) {
-      tuple -> ChosenTuple();
-      list -> ChosenList();
-      other -> NoArm();
-    }
-  ChosenTuple():
-    let ct:Candidate<Unpack> = candidate(Unpack.Tuple);
-    call install(site, f, ct) {
-      changed -> Changed();
-      same -> Run();
-      blocked -> Run();
-    }
-  ChosenList():
-    let cl:Candidate<Unpack> = candidate(Unpack.List);
-    call install(site, f, cl) {
-      changed -> Changed();
-      same -> Run();
-      blocked -> Run();
-    }
-  NoArm():
-    let _:Unit = backoff(f);
-    exit run();
-  Changed(t:Ticket<Unpack>):
-    exit changed(t);
-  Run():
-    exit run();
+^entry:
+  call.Leaf @tick(%f) -> quiet ^Run, cold due ^Sample
+^Sample:
+  %source_v = frame.Use source : B
+  call.Leaf @classify_unpack(%source_v, %n) ->
+      tuple ^ChosenTuple,
+      list ^ChosenList,
+      cold other ^NoArm
+^ChosenTuple:
+  %ct = fb.Candidate py.Unpack.Tuple : Candidate<Unpack>
+  call.Leaf @install(%site, %f, %ct) -> changed ^Changed, same ^Run, blocked ^Run
+^ChosenList:
+  %cl = fb.Candidate py.Unpack.List : Candidate<Unpack>
+  call.Leaf @install(%site, %f, %cl) -> changed ^Changed, same ^Run, blocked ^Run
+^NoArm:
+  call.Leaf @backoff(%f) : Unit
+  cf.Exit run
+^Changed(%t: Ticket<Unpack>):
+  cf.Exit changed(%t)
+^Run:
+  cf.Exit run
 }
 
-arm Unpack.Generic shared
+arm py.Unpack.Generic shared
   effects(allocates, raises, releases on (dsts), runs_python)
   feedback(read(entry), write(entry), write(handler))
   exits(next, again, raise)
 {
-  entry():
-    call adapt_before_use_unpack(fb, source, count(dsts)) {
-      run -> Run();
-      changed -> Retry();
-    }
-  Retry(t:Ticket<Unpack>):
-    exit again(t);
-  Run():
-    call classify_unpack(use(source), count(dsts)) {
-      tuple -> Tuple();
-      list -> List();
-      other -> Iterable();
-    }
-  Tuple():
-    goto Finish(tuple_items(source, count(dsts)));
-  List():
-    call list_items(source, count(dsts)) {
-      ok -> Finish();
-      err -> Failed();
-    }
-  Iterable():
-    call unpack_iterable(source, count(dsts)) {
-      ok -> Finish();
-      err -> Failed();
-    }
-  Failed(e:Err):
-    exit raise(Unpack.Failed, e);
-  Finish(vals:Span<O>):
-    publish [dsts[] = vals] retire [old(dsts), spent(source)] at Unpack.Done;
-    exit next();
+^entry:
+  %count = val.Count dsts : Size
+  fb.AdaptBeforeUseUnpack %fb, source, %count -> run ^Run, changed ^Retry
+^Retry(%t: Ticket<Unpack>):
+  cf.Exit again(%t)
+^Run:
+  %source_v = frame.Use source : B
+  %count1 = val.Count dsts : Size
+  call.Leaf @classify_unpack(%source_v, %count1) -> tuple ^Tuple, list ^List, cold other ^Iterable
+^Tuple:
+  %count2 = val.Count dsts : Size
+  %tuple_items = call.Leaf @tuple_items(source, %count2) : Span<O>
+  cf.Goto ^Finish(%tuple_items)
+^List:
+  %count3 = val.Count dsts : Size
+  call.Leaf @list_items(source, %count3) -> ok ^Finish, err ^Failed
+^Iterable:
+  %count4 = val.Count dsts : Size
+  call.Leaf @unpack_iterable(source, %count4) -> ok ^Finish, err ^Failed
+^Failed(%e: Err):
+  cf.Raise py.Unpack.Failed, %e
+^Finish(%vals: Span<O>):
+  frame.Publish {dsts[] = %vals} retire [old dsts, spent source] at py.Unpack.Done
+  cf.Exit next
 }
 
-arm Unpack.Tuple shared entry(tuple)
+arm py.Unpack.Tuple shared entry(tuple)
   effects(reads, releases on (dsts), runs_python)
   feedback()
   exits(next, miss)
 {
-  entry():
-    let v:B = use(source);
-    guard tuple_has_length(v, count(dsts)) else miss;
-    let vals:Span<O> = tuple_items(source, count(dsts));
-    publish [dsts[] = vals] retire [old(dsts), spent(source)] at Unpack.Done;
-    exit next();
+^entry:
+  %v = frame.Use source : B
+  %count = val.Count dsts : Size
+  %tuple_has_length = call.Leaf @tuple_has_length(%v, %count) : Bool
+  cf.Check %tuple_has_length
+  %count1 = val.Count dsts : Size
+  %vals = call.Leaf @tuple_items(source, %count1) : Span<O>
+  frame.Publish {dsts[] = %vals} retire [old dsts, spent source] at py.Unpack.Done
+  cf.Exit next
 }
 
-arm Unpack.List shared entry(list)
+arm py.Unpack.List shared entry(list)
   effects(reads, allocates, raises, releases on (dsts), runs_python)
   feedback()
   exits(next, miss, raise)
 {
-  entry():
-    let v:B = use(source);
-    guard list_has_length(v, count(dsts)) else miss;
-    call list_items(source, count(dsts)) {
-      ok -> Finish();
-      err -> Failed();
-    }
-  Failed(e:Err):
-    exit raise(Unpack.Failed, e);
-  Finish(vals:Span<O>):
-    publish [dsts[] = vals] retire [old(dsts), spent(source)] at Unpack.Done;
-    exit next();
+^entry:
+  %v = frame.Use source : B
+  %count = val.Count dsts : Size
+  %list_has_length = call.Leaf @list_has_length(%v, %count) : Bool
+  cf.Check %list_has_length
+  %count1 = val.Count dsts : Size
+  call.Leaf @list_items(source, %count1) -> ok ^Finish, err ^Failed
+^Failed(%e: Err):
+  cf.Raise py.Unpack.Failed, %e
+^Finish(%vals: Span<O>):
+  frame.Publish {dsts[] = %vals} retire [old dsts, spent source] at py.Unpack.Done
+  cf.Exit next
 }
 
 // Unpack with a starred target.  `shape` is the oparg: the count before the
 // star, and in the next byte the count after it.
 
-family UnpackStar(dsts:Span<Dst>, source:Src, shape:U16)
+family py.UnpackStar(dsts: Span<Dst>, source: Src, shape: U16)
   exits(next, raise);
 
-point UnpackStar.Failed(current, site, pending) keep(source) spent() defs();
-point UnpackStar.Done(current, next_head, clear) keep() spent(source) defs(dsts);
+point py.UnpackStar.Failed(current, site, pending) keep(source) spent() defs();
 
-extern helper unpack_star(source:Src, shape:U16)
-  cases(ok(vals:Span<O>), err(e:Err))
+point py.UnpackStar.Done(current, next_head, clear) keep() spent(source) defs(dsts);
+
+extern helper @unpack_star(source: Src, %shape: U16)
+  cases(ok(%vals: Span<O>), err(%e: Err))
   effects(allocates, raises, runs_python)
   c _PyRop_UnpackStar as items_or_raised inline
   evidence(
-    review: "pycore_rop_rows.h _PyRop_UnpackStar, ceval_normal.c _PyRop_StageIterable: _PyEval_UnpackIterableValue with the variable target; the middle value is a list.",
+    review: "pycore_rop_rows.h _PyRop_UnpackStar, ceval_normal.c _PyRop_StageIterable:"
+            "_PyEval_UnpackIterableValue with the variable target; the middle value is a list.",
     contract: "As unpack_iterable, with before + 1 + after owners.");
 
-arm UnpackStar.Iterable shared
+arm py.UnpackStar.Iterable shared
   effects(allocates, raises, releases on (dsts), runs_python)
   feedback()
   exits(next, raise)
 {
-  entry():
-    call unpack_star(source, shape) {
-      ok -> Finish();
-      err -> Failed();
-    }
-  Failed(e:Err):
-    exit raise(UnpackStar.Failed, e);
-  Finish(vals:Span<O>):
-    publish [dsts[] = vals] retire [old(dsts), spent(source)] at UnpackStar.Done;
-    exit next();
+^entry:
+  call.Leaf @unpack_star(source, %shape) -> ok ^Finish, err ^Failed
+^Failed(%e: Err):
+  cf.Raise py.UnpackStar.Failed, %e
+^Finish(%vals: Span<O>):
+  frame.Publish {dsts[] = %vals} retire [old dsts, spent source] at py.UnpackStar.Done
+  cf.Exit next
 }

@@ -283,35 +283,10 @@ _PyFrame_PublishReturnSlot(_PyInterpreterFrame *f, PyValue v)
     PyValue_XCLOSE(old);
 }
 
-// A redirect is pending only while a monitoring callback or the debugger has
-// moved the resume point of the frame.
-void _Py_COLD_FUNCTION _PyFrame_CompleteRedirect(_PyInterpreterFrame *frame);
-
-/* _PyFrame_SetReturnValue() when f has a pending redirect: returns 1. */
-int _Py_COLD_FUNCTION _PyFrame_SetReturnValueRare(_PyInterpreterFrame *f,
-                                                  PyValue v);
-
-/* V goes to the slot that f named; returns whether the frame needs more
- * than that, which the caller resolves from f's return_pc on. */
-static inline int
+/* V goes to the slot that f named; the caller goes on from f's return_pc. */
+static inline void
 _PyFrame_SetReturnValue(_PyInterpreterFrame *f, PyValue v)
 {
-    if (f->pending_redirect) {
-        return _PyFrame_SetReturnValueRare(f, v);
-    }
-    _PyFrame_PublishReturnSlot(f, v);
-    return 0;
-}
-
-/* V, the value a generator frame f resumes with, goes to the slot that f
- * named. */
-static inline void
-_PyFrame_SetResumeValue(_PyInterpreterFrame *f, PyValue v)
-{
-    if (f->pending_redirect) {
-        _PyFrame_SetReturnValueRare(f, v);
-        return;
-    }
     _PyFrame_PublishReturnSlot(f, v);
 }
 
@@ -414,12 +389,12 @@ _PyFrame_CopyHeader(_PyInterpreterFrame *src, _PyInterpreterFrame *dest)
     dest->return_slot = src->return_slot;
     dest->return_pc = src->return_pc;
     dest->pending_kwargs = src->pending_kwargs;
-    dest->pending_redirect = src->pending_redirect;
     /* The copy has not run in a unit */
     /* Copy/takeover has a different lifecycle until a supported producer
      * publishes its exact site/phase. */
     // visited is GC bookkeeping for the current stack walk, not frame state.
     dest->visited = 0;
+    dest->disturbed = src->disturbed;
 #ifdef Py_DEBUG
     dest->lltrace = src->lltrace;
 #endif
@@ -519,9 +494,9 @@ _PyFrame_InitializeExec(
     frame->return_pc = frame->instr_ptr;
     frame->return_slot = 0;
     frame->pending_kwargs = IR_NO_DST;
-    frame->pending_redirect = 0;
     frame->owner = FRAME_OWNED_BY_THREAD;
     frame->visited = 0;
+    frame->disturbed = 0;
 #ifdef Py_DEBUG
     frame->lltrace = 0;
 #endif
@@ -575,6 +550,16 @@ static inline PyValue*
 _PyFrame_GetLocalsArray(_PyInterpreterFrame *frame)
 {
     return frame->base;
+}
+
+/* Whether a write through f_locals changed a home since the bit was last
+ * taken; the bit is cleared.  Code that rereads the homes takes it. */
+static inline bool
+_PyFrame_TakeDisturbed(_PyInterpreterFrame *frame)
+{
+    bool disturbed = frame->disturbed;
+    frame->disturbed = 0;
+    return disturbed;
 }
 
 /* Determine whether a frame is incomplete.
@@ -982,6 +967,7 @@ _PyFrame_InitializeTrampoline(_PyInterpreterFrame *frame, PyCodeObject *code,
     (void)_PyFrame_InitIRInstrPtr(frame, code);
     frame->owner = FRAME_OWNED_BY_THREAD;
     frame->visited = 0;
+    frame->disturbed = 0;
 #ifdef Py_DEBUG
     frame->lltrace = 0;
 #endif
@@ -989,7 +975,6 @@ _PyFrame_InitializeTrampoline(_PyInterpreterFrame *frame, PyCodeObject *code,
     frame->return_slot = (uint16_t)return_slot;
     frame->return_pc = frame->instr_ptr;
     frame->pending_kwargs = IR_NO_DST;
-    frame->pending_redirect = 0;
 }
 
 /* Pushes a trampoline frame without checking for space.

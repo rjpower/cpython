@@ -1,0 +1,7 @@
+extern primitive arith.SameBool(%a: Bool, %b: Bool)
+  -> Bool
+  effects()
+  c _PyRop_SameBool as bool
+  evidence(
+    review: "Reviewed P5. POP_JUMP_IF_NONE jumps when the test is its sense.",
+    contract: "A comparison of two bools: no memory, no failure.");

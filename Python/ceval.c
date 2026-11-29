@@ -2738,9 +2738,7 @@ _PyEval_ProcessError(PyThreadState *tstate, _PyInterpreterFrame *frame,
         frame = tstate->current_frame = dying->previous;
         /* The frame does not go on at its resume point */
         _PyEval_SwitchDrop(tstate, frame);
-        frame->pending_redirect = 0;
         clear_error_frame(tstate, dying);
-        frame->pending_redirect = 0;
         if (frame->owner == FRAME_OWNED_BY_INTERPRETER) {
             tstate->current_frame = frame->previous;
             return (_PyIRErrorResult){NULL, _PyIR_ERROR_EXIT};
@@ -2957,11 +2955,11 @@ _PyEval_EvalFrameLoop(PyThreadState *tstate, _PyInterpreterFrame *frame, int thr
     entry->frame.ir_words = (_PyInstr *)_Py_INTERPRETER_TRAMPOLINE_INSTRUCTIONS;
     entry->frame.owner = FRAME_OWNED_BY_INTERPRETER;
     entry->frame.visited = 0;
+    entry->frame.disturbed = 0;
     /* What the frame returns or yields lands in entry->stack[0] */
     entry->frame.return_slot = 1;
     entry->frame.return_pc = (_PyInstr *)_Py_INTERPRETER_TRAMPOLINE_INSTRUCTIONS;
     entry->frame.pending_kwargs = IR_NO_DST;
-    entry->frame.pending_redirect = 0;
 #ifdef Py_DEBUG
     entry->frame.lltrace = 0;
 #endif

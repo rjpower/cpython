@@ -2,62 +2,56 @@
 // LOAD_GLOBAL pushes is the call's absent self, not a value of this
 // family: the translator pushes it as an elided PUSH_NULL.
 
-family GlobalRead(dst:Dst, name:Name, fb:Fb<Global>)
+family py.GlobalRead(dst: Dst, name: Name, fb: Fb<Global>)
   exits(next, raise, redirect, miss, again) generic(Generic) hot;
 
-point GlobalRead.Failed(current, site, pending) keep() spent() defs();
-point GlobalRead.Done(current, next_head, clear) keep() spent() defs(dst);
+point py.GlobalRead.Failed(current, site, pending) keep() spent() defs();
+
+point py.GlobalRead.Done(current, next_head, clear) keep() spent() defs(dst);
 
 // The name in the frame's globals, then its builtins.  A non-dict
 // namespace runs Python (__getitem__), and a lazy import value is reified,
 // so a debugger's jump can move the frame while it runs.
-macro global_at_origin(n:Name)
-  cases(ok(z:O), err(e:Err), redirected(r:Route))
+macro frame.GlobalAtOrigin(%n: Name)
+  cases(ok(%z: O), err(%e: Err))
   effects(runs_python, raises, releases)
   feedback()
 {
-  entry():
-    call load_global(frame, n) {
-      ok -> Check();
-      err -> Failed();
-    }
-  Check(value:O):
-    call redirect_status(frame) {
-      running -> Done(value);
-      redirected -> Moved(value);
-    }
-  Done(kept:O):
-    exit ok(kept);
-  Moved(r:Route, dropped:O):
-    let _:Unit = discard_result(dropped);
-    exit redirected(r);
-  Failed(e:Err):
-    exit err(e);
+^entry:
+  call.Leaf @load_global(%frame, %n) -> ok ^Check, err ^Failed
+^Check(%value: O):
+  cf.Exit ok(%value)
+^Failed(%e: Err):
+  cf.Exit err(%e)
 }
 
-extern helper load_global(f:Frame, n:Name)
-  cases(ok(z:O), err(e:Err))
+extern helper @load_global(%f: Frame, %n: Name)
+  cases(ok(%z: O), err(%e: Err))
   effects(runs_python, raises)
   c _PyRop_LoadGlobal as value_or_null
   evidence(
-    review: "ceval.c: value_load_global; _PyEval_LoadGlobalValue on the frame's globals and builtins.",
-    contract: "Both namespaces are borrowed; the result is owned, or NULL with an exception set (NameError on a miss). A non-dict namespace and a lazy import run Python.");
+    review: "ceval.c: value_load_global; _PyEval_LoadGlobalValue on the frame's globals and"
+            "builtins.",
+    contract: "Both namespaces are borrowed; the result is owned, or NULL with an exception set"
+              "(NameError on a miss). A non-dict namespace and a lazy import run Python.");
 
 // Evidence (specialize.c): the site's name in the frame's globals and
 // builtins.  The case is the arm that the name calls for; the recipe is the
 // entry the classification wrote.
-extern helper classify_global(fr:Frame, at:Site, f:Fb<Global>, n:Name)
-  cases(module(r:Recipe<Global>), builtin(r:Recipe<Global>), none())
+extern helper @classify_global(%fr: Frame, %at: Site, %f: Fb<Global>, %n: Name)
+  cases(module(%r: Recipe<Global>), builtin(%r: Recipe<Global>), none())
   effects(reads, writes, allocates)
   feedback(read(entry), write(entry))
   c _PyGlobal_Classify as case_index
   evidence(
-    review: "specialize.c global_classify_lock_held: the old specialize_load_global_lock_held without its handler choice.",
-    contract: "Writes the site's entry only for a nominated arm, assigns keys versions and watches the dictionaries. No Python runs: the lookups are by index.");
+    review: "specialize.c global_classify_lock_held: the old specialize_load_global_lock_held"
+            "without its handler choice.",
+    contract: "Writes the site's entry only for a nominated arm, assigns keys versions and watches"
+              "the dictionaries. No Python runs: the lookups are by index.");
 
 // The site's recipe when its entry holds the evidence of the arm
-extern helper admitted_global_module(f:Fb<Global>)
-  cases(hit(r:Recipe<Global>), absent())
+extern helper @admitted_global_module(%f: Fb<Global>)
+  cases(hit(%r: Recipe<Global>), absent())
   effects(reads)
   feedback(read(entry.globals_version), read(entry.index))
   c _PyGlobal_AdmittedModule as bool_out_hit
@@ -65,8 +59,8 @@ extern helper admitted_global_module(f:Fb<Global>)
     review: "pycore_global_recipe.h: the entry is the recipe when it holds a globals keys version.",
     contract: "Reads the entry only; no callee, no failure.");
 
-extern helper admitted_global_builtin(f:Fb<Global>)
-  cases(hit(r:Recipe<Global>), absent())
+extern helper @admitted_global_builtin(%f: Fb<Global>)
+  cases(hit(%r: Recipe<Global>), absent())
   effects(reads)
   feedback(read(entry.globals_version), read(entry.builtins_version), read(entry.index))
   c _PyGlobal_AdmittedBuiltin as bool_out_hit
@@ -76,29 +70,34 @@ extern helper admitted_global_builtin(f:Fb<Global>)
 
 // Guards and slot reads of the inline arms.  The frame's globals are a
 // dict whenever a keys version matches; builtins can be any object.
-extern primitive globals_current(fr:Frame, r:Recipe<Global>) -> Bool
+extern primitive frame.GlobalsCurrent(%fr: Frame, %r: Recipe<Global>)
+  -> Bool
   effects(reads)
   c _PyGlobal_GlobalsCurrent as bool
   evidence(
     review: "pycore_global_recipe.h: the keys version of the frame's globals is the recipe's.",
     contract: "Two loads, no memory write, no callee.");
 
-extern primitive builtins_current(fr:Frame, r:Recipe<Global>) -> Bool
+extern primitive frame.BuiltinsCurrent(%fr: Frame, %r: Recipe<Global>)
+  -> Bool
   effects(reads)
   c _PyGlobal_BuiltinsCurrent as bool
   evidence(
-    review: "pycore_global_recipe.h: the frame's builtins are an exact dict whose keys version is the recipe's.",
+    review: "pycore_global_recipe.h: the frame's builtins are an exact dict whose keys version is"
+            "the recipe's.",
     contract: "A type test and two loads, no memory write, no callee.");
 
 // The value at the recipe's index; vacant, or past the entries, is absent
-extern primitive global_slot(fr:Frame, r:Recipe<Global>) -> Maybe<B>
+extern primitive frame.GlobalSlot(%fr: Frame, %r: Recipe<Global>)
+  -> Maybe<B>
   effects(reads)
   c _PyGlobal_GlobalsSlot as borrow
   evidence(
     review: "pycore_global_recipe.h: the entry of the globals' keys at the recipe's index.",
     contract: "Requires that globals_current held on this path. A read; NULL is absent.");
 
-extern primitive builtin_slot(fr:Frame, r:Recipe<Global>) -> Maybe<B>
+extern primitive frame.BuiltinSlot(%fr: Frame, %r: Recipe<Global>)
+  -> Maybe<B>
   effects(reads)
   c _PyGlobal_BuiltinsSlot as borrow
   evidence(
@@ -107,111 +106,91 @@ extern primitive builtin_slot(fr:Frame, r:Recipe<Global>) -> Maybe<B>
 
 // Adaptation policy (addendum section 2): sample when the counter is due,
 // nominate by evidence.
-macro adapt_before_use_global(f:Fb<Global>, n:Name)
-  cases(run(), changed(t:Ticket<Global>))
+macro fb.AdaptBeforeUseGlobal(%f: Fb<Global>, %n: Name)
+  cases(run(), changed(%t: Ticket<Global>))
   effects(reads, writes, allocates)
   feedback(read(entry), write(entry), write(handler))
 {
-  entry():
-    call tick(f) {
-      quiet -> Run();
-      due -> Sample();
-    }
-  Sample():
-    call classify_global(frame, site, f, n) {
-      module -> LModule();
-      builtin -> LBuiltin();
-      none -> Other();
-    }
-  LModule(rModule:Recipe<Global>):
-    let cModule:Candidate<Global> = candidate(GlobalRead.Module, rModule);
-    call install(site, f, cModule) {
-      changed -> Changed();
-      same -> Run();
-      blocked -> Run();
-    }
-  LBuiltin(rBuiltin:Recipe<Global>):
-    let cBuiltin:Candidate<Global> = candidate(GlobalRead.Builtin, rBuiltin);
-    call install(site, f, cBuiltin) {
-      changed -> Changed();
-      same -> Run();
-      blocked -> Run();
-    }
-  Other():
-    let _:Unit = backoff(f);
-    exit run();
-  Changed(t:Ticket<Global>):
-    exit changed(t);
-  Run():
-    exit run();
+^entry:
+  call.Leaf @tick(%f) -> quiet ^Run, cold due ^Sample
+^Sample:
+  call.Leaf @classify_global(%frame, %site, %f, %n) ->
+      module ^LModule,
+      builtin ^LBuiltin,
+      none ^Other
+^LModule(%rModule: Recipe<Global>):
+  %cModule = fb.Candidate py.GlobalRead.Module, %rModule : Candidate<Global>
+  call.Leaf @install(%site, %f, %cModule) -> changed ^Changed, same ^Run, blocked ^Run
+^LBuiltin(%rBuiltin: Recipe<Global>):
+  %cBuiltin = fb.Candidate py.GlobalRead.Builtin, %rBuiltin : Candidate<Global>
+  call.Leaf @install(%site, %f, %cBuiltin) -> changed ^Changed, same ^Run, blocked ^Run
+^Other:
+  call.Leaf @backoff(%f) : Unit
+  cf.Exit run
+^Changed(%t: Ticket<Global>):
+  cf.Exit changed(%t)
+^Run:
+  cf.Exit run
 }
 
-arm GlobalRead.Generic shared
+arm py.GlobalRead.Generic shared
   effects(runs_python, raises, releases on (dst))
   feedback(read(entry), write(entry), write(handler))
-  exits(next, again, raise, redirect)
+  exits(next, again, raise)
 {
-  entry():
-    call adapt_before_use_global(fb, name) {
-      run -> Run();
-      changed -> Retry();
-    }
-  Retry(t:Ticket<Global>):
-    exit again(t);
-  Run():
-    call global_at_origin(name) {
-      ok -> Result();
-      err -> Failed();
-      redirected -> Gone();
-    }
-  Result(z:O):
-    publish [dst = z] retire [old(dst)] at GlobalRead.Done;
-    exit next();
-  Failed(e:Err):
-    exit raise(GlobalRead.Failed, e);
-  Gone(route:Route):
-    exit redirect(route);
+^entry:
+  fb.AdaptBeforeUseGlobal %fb, %name -> run ^Run, changed ^Retry
+^Retry(%t: Ticket<Global>):
+  cf.Exit again(%t)
+^Run:
+  frame.GlobalAtOrigin %name -> ok ^Result, err ^Failed
+^Result(%z: O):
+  frame.Publish {dst = %z} retire [old dst] at py.GlobalRead.Done
+  cf.Exit next
+^Failed(%e: Err):
+  cf.Raise py.GlobalRead.Failed, %e
 }
 
-arm GlobalRead.Module inline over(locals: T; rest) entry(module)
+arm py.GlobalRead.Module inline over(locals: T; rest) entry(module)
   effects(reads, writes, releases on (dst))
   feedback(read(entry.globals_version), read(entry.index))
   exits(next, miss)
 {
-  entry():
-    call admitted_global_module(fb) {
-      hit -> Check();
-      absent -> Miss();
-    }
-  Check(r:Recipe<Global>):
-    guard globals_current(frame, r) else miss;
-    let item:Maybe<B> = global_slot(frame, r);
-    guard present(item) else miss;
-    let result:O = dup(unwrap(item));
-    publish [dst = result] retire [old(dst)] at GlobalRead.Done;
-    exit next();
-  Miss():
-    exit miss();
+^entry:
+  call.Leaf @admitted_global_module(%fb) -> hit ^Check, absent ^Miss
+^Check(%r: Recipe<Global>):
+  %globals_current = frame.GlobalsCurrent %frame, %r : Bool
+  cf.Check %globals_current
+  %item = frame.GlobalSlot %frame, %r : Maybe<B>
+  %present = val.Present %item : Bool
+  cf.Check %present
+  %unwrap = val.Unwrap %item : B
+  %result = own.Dup %unwrap : O
+  frame.Publish {dst = %result} retire [old dst] at py.GlobalRead.Done
+  cf.Exit next
+^Miss:
+  cf.Miss
 }
 
-arm GlobalRead.Builtin inline over(locals: T; rest) entry(builtin)
+arm py.GlobalRead.Builtin inline over(locals: T; rest) entry(builtin)
   effects(reads, writes, releases on (dst))
   feedback(read(entry.globals_version), read(entry.builtins_version), read(entry.index))
   exits(next, miss)
 {
-  entry():
-    call admitted_global_builtin(fb) {
-      hit -> Check();
-      absent -> Miss();
-    }
-  Check(r:Recipe<Global>):
-    guard globals_current(frame, r) else miss;
-    guard builtins_current(frame, r) else miss;
-    let item:Maybe<B> = builtin_slot(frame, r);
-    guard present(item) else miss;
-    let result:O = dup(unwrap(item));
-    publish [dst = result] retire [old(dst)] at GlobalRead.Done;
-    exit next();
-  Miss():
-    exit miss();
+^entry:
+  call.Leaf @admitted_global_builtin(%fb) -> hit ^Check, absent ^Miss
+^Check(%r: Recipe<Global>):
+  %globals_current = frame.GlobalsCurrent %frame, %r : Bool
+  cf.Check %globals_current
+  %builtins_current = frame.BuiltinsCurrent %frame, %r : Bool
+  cf.Check %builtins_current
+  %item = frame.BuiltinSlot %frame, %r : Maybe<B>
+  %present = val.Present %item : Bool
+  cf.Check %present
+  %unwrap = val.Unwrap %item : B
+  %result = own.Dup %unwrap : O
+  frame.Publish {dst = %result} retire [old dst] at py.GlobalRead.Done
+  cf.Exit next
+^Miss:
+  cf.Miss
 }

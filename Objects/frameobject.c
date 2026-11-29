@@ -7,6 +7,7 @@
 #include "pycore_dict.h"          // _PyDict_LoadBuiltinsFromGlobals()
 #include "pycore_descrobject.h"   // _Py_VALUE_GETTER()
 #include "pycore_frame.h"         // PyFrameObject
+#include "pycore_frame_jump.h"    // _PyFrameJump_Plan()
 #include "pycore_function.h"      // _PyFunction_FromConstructor()
 #include "pycore_genobject.h"     // _PyGen_GetGeneratorFromFrame()
 #include "pycore_interpframe.h"   // _PyFrame_GetLocalsArray()
@@ -272,31 +273,53 @@ framelocalsproxy_getitem(PyObject *self, PyObject *key)
     return NULL;
 }
 
-static int
-add_overwritten_fast_local(PyFrameObject *frame, PyObject *obj)
+/* Whether a frame has an operation in flight: it is on a thread's frame
+ * chain (its own C call, a callee's or another thread's write), or it is a
+ * running generator.  A created or suspended generator and a finished frame
+ * have none: a suspension ends every borrow an operation held. */
+static bool
+frame_is_waiting(_PyInterpreterFrame *frame)
 {
-    Py_ssize_t new_size;
-    if (frame->f_overwritten_fast_locals == NULL) {
-        new_size = 1;
+    if (frame->owner == FRAME_OWNED_BY_THREAD) {
+        return true;
     }
-    else {
-        Py_ssize_t size = PyTuple_Size(frame->f_overwritten_fast_locals);
-        if (size == -1) {
+    if (frame->owner == FRAME_OWNED_BY_GENERATOR) {
+        PyGenObject *gen = _PyGen_GetGeneratorFromFrame(frame);
+        return FT_ATOMIC_LOAD_INT8_RELAXED(gen->gi_frame_state) == FRAME_EXECUTING;
+    }
+    assert(frame->owner == FRAME_OWNED_BY_FRAME_OBJECT);
+    return false;
+}
+
+/* Replace the value of the home at *home.  A waiting frame's operation may
+ * still read the old value, so its owner is parked on the frame object until
+ * the frame retires, and the frame is marked disturbed; otherwise the old
+ * value is released at once.  On failure (no memory to park) nothing changes. */
+static int
+frame_write_home(PyFrameObject *f, PyValue *home, PyObject *value)
+{
+    PyValue old = *home;
+    bool waiting = frame_is_waiting(f->f_frame);
+    if (waiting && PyValue_IsObject(old)
+        && !_Py_IsImmortal(PyValue_AsKnownObjectBorrow(old)))
+    {
+        if (f->f_parked == NULL) {
+            f->f_parked = PyList_New(0);
+            if (f->f_parked == NULL) {
+                return -1;
+            }
+        }
+        if (PyList_AppendValue(f->f_parked, old) < 0) {
             return -1;
         }
-        new_size = size + 1;
     }
-    PyObject *new_tuple = PyTuple_New(new_size);
-    if (new_tuple == NULL) {
-        return -1;
+    *home = PyValue_XDUP(PyValue_FromObjectBorrow(value));
+    if (waiting) {
+        f->f_frame->disturbed = 1;
     }
-    for (Py_ssize_t i = 0; i < new_size - 1; i++) {
-        PyTuple_SET_VALUE(new_tuple, i, PyValue_XDUP(
-            PyTuple_GET_VALUE(frame->f_overwritten_fast_locals, i)));
-    }
-    PyTuple_SET_VALUE(new_tuple, new_size - 1,
-                     PyValue_XDUP(PyValue_FromObjectBorrow(obj)));
-    Py_XSETREF(frame->f_overwritten_fast_locals, new_tuple);
+    /* Parked: not the last count.  Otherwise the home's write is done before
+     * a finalizer can look at the frame. */
+    PyValue_XCLOSE(old);
     return 0;
 }
 
@@ -336,22 +359,11 @@ framelocalsproxy_setitem(PyObject *self, PyObject *key, PyObject *value)
             PyValue replacement = value == NULL ? PyValue_NULL :
                 PyValue_XDUP(PyValue_FromObjectBorrow(value));
             _PyCell_SetValue((PyCellObject *)cell, replacement);
-        } else if (PyValue_IsInline(oldvalue)) {
-            // An inline value holds no reference to keep alive.
-            fast[i] = PyValue_XDUP(PyValue_FromObjectBorrow(value));
-        } else if (value != PyValue_AsKnownObjectBorrow(oldvalue)) {
-            PyObject *old_obj = PyValue_AsKnownObjectBorrow(fast[i]);
-            if (old_obj != NULL && !_Py_IsImmortal(old_obj)) {
-                if (add_overwritten_fast_local(frame, old_obj) < 0) {
-                    return -1;
-                }
-                // f_overwritten_fast_locals now keeps old_obj alive until the
-                // frame dies, so LOAD_FAST_BORROW references to it elsewhere
-                // on the stack stay valid after the slot's own reference goes.
-                _Py_value_allow_borrows_outlive_close(fast[i]);
-                PyValue_CLOSE(fast[i]);
+        } else if (PyValue_IsInline(oldvalue)
+                   || value != PyValue_AsKnownObjectBorrow(oldvalue)) {
+            if (frame_write_home(frame, &fast[i], value) < 0) {
+                return -1;
             }
-            fast[i] = PyValue_XDUP(PyValue_FromObjectBorrow(value));
         }
         return 0;
     }
@@ -1339,2062 +1351,6 @@ frame_trace_opcodes_set_impl(PyFrameObject *self, PyObject *value)
     return 0;
 }
 
-/* Physical successors retain trailing Jump.Trailing words as real instructions. */
-static void
-register_resume_successors(PyCodeObject *code, int i, int next[2])
-{
-    _PyIRWord word = _PyCode_IRWords(code)[i];
-    const _PyIRFormat *fmt = _PyIR_FormatOf(IR_HANDLER(word));
-    // A call head takes its operand words with it
-    next[0] = i + _PyIR_WordLength(word);
-    next[1] = -1;
-    if ((fmt->flags & (_PyIR_JUMPS | _PyIR_FORWARD)) &&
-        !(fmt->flags & _PyIR_NAMES_TARGET))
-    {
-        next[1] = fmt->flags & _PyIR_FORWARD
-            ? i + 1 + _PyIR_FormatDistance(fmt, word) : (int)IR_CD(word);
-    }
-    // The word has no fall-through edge: a jump that always goes, or an exit
-    if (!(fmt->normal & 1)) {
-        next[0] = -1;
-    }
-}
-
-typedef struct {
-    int from, to, next, reverse_next, floor;
-    /* -1 is a pre-operation error; 0/1 is a committed normal outcome. */
-    int phase;
-    int recipe;     // an exceptional edge's ingress recipe, or 0
-} RegisterResumeEdge;
-
-typedef struct {
-    int n, nl, nt;
-    size_t stride;
-    unsigned char *safe;
-    uint64_t *required;
-    uint64_t *null_states, *value_required, *null_required;
-    _PyIRExceptionEntry *handlers;
-    int *context, *origins, *parents;
-    int *save_tops, *save_parents, *save_columns;
-    unsigned char *save_acyclic;
-    int nsave_columns;
-    int *edge_heads, *reverse_heads, nedges;
-    RegisterResumeEdge *edges;
-    int *source_heads, *source_next;
-    _PyIRRecoveryEvent *source_events;
-    uint32_t nsource;
-    int *stopped_row;
-} RegisterResumeAnalysis;
-
-typedef struct {
-    int local, home;
-} RegisterLocalRestore;
-
-typedef struct {
-    uint64_t *preserve;
-    size_t stride;
-    RegisterLocalRestore *restores;
-    int nrestores;
-} RegisterResumePlan;
-
-static void
-register_resume_plan_clear(RegisterResumePlan *plan)
-{
-    PyMem_Free(plan->preserve);
-    PyMem_Free(plan->restores);
-    memset(plan, 0, sizeof(*plan));
-}
-
-static bool
-register_plan_restores_local(const RegisterResumePlan *plan, int local)
-{
-    for (int i = 0; i < plan->nrestores; i++) {
-        if (plan->restores[i].local == local) {
-            return true;
-        }
-    }
-    return false;
-}
-
-typedef struct {
-    enum {
-        REGISTER_RESUME_OTHER,
-        REGISTER_RESUME_PRE_WORD,
-        REGISTER_RESUME_COMMITTED_NEUTRAL,
-        REGISTER_RESUME_COMMITTED,
-    } kind;
-    int pc;
-    /* PRE/neutral views borrow exact site rows. Other committed views bind
-     * request-owned transferred rows, never the merged destination rows. */
-    int context;
-    const int *save_tops, *origins;
-    _PyIRObserverSpec scope;
-} RegisterStoppedState;
-
-static bool
-register_committed_scope(_PyInterpreterFrame *frame,
-                         const _PyIRObserverSpec *scope)
-{
-    PyCodeObject *code = _PyFrame_GetCode(frame);
-    uintptr_t first = (uintptr_t)frame->ir_words;
-    uintptr_t site = (uintptr_t)scope->site;
-    size_t size = (size_t)_PyCode_IRSize(code) * sizeof(_PyIRWord);
-    if (scope->phase != _PY_IR_OBSERVER_POST_COMMITTED ||
-        scope->edge < 0 || scope->edge > 1 || site < first ||
-        site - first >= size || (site - first) % sizeof(_PyIRWord))
-    {
-        return false;
-    }
-    int pc = (int)((site - first) / sizeof(_PyIRWord));
-    _PyIRWord word = _PyCode_IRWords(code)[pc];
-    const _PyIRFormat *fmt = _PyIR_FormatOf(IR_HANDLER(word));
-    _PyIRObservedHomes homes;
-    if ((fmt->effects & (_PyIR_PUSHES_FRAME | _PyIR_SUSPENDS)) ||
-        !_PyIR_ObservedHomes(word, scope->edge, _PyCode_IRFixed(code),
-                            code->co_framesize - FRAME_SPECIALS_SIZE, &homes))
-    {
-        return false;
-    }
-    int successors[2];
-    register_resume_successors(code, pc, successors);
-    int next = successors[scope->edge];
-    return next >= 0 && next < _PyCode_IRSize(code) &&
-           scope->next == _PyFrame_InstrAt(frame, next);
-}
-
-/* The common committed-scope proof has already checked the physical edge. */
-static bool
-register_neutral_jump_word(_PyIRWord word)
-{
-    const _PyIRFormat *fmt = _PyIR_FormatOf(IR_HANDLER(word));
-    if (!_PyIR_Committed(word, _PyIR_EDGE_TAKEN) ||
-        !(fmt->flags & (_PyIR_JUMPS | _PyIR_FORWARD)) ||
-        !(fmt->flags & _PyIR_JUMP_ALWAYS) ||
-        (fmt->effects & (_PyIR_PUSHES_FRAME | _PyIR_SUSPENDS)))
-    {
-        return false;
-    }
-    for (int f = 0; f < 4; f++) {
-        if (fmt->roles[f] != _PyIR_ROLE_NONE &&
-            fmt->roles[f] != _PyIR_ROLE_IMM && fmt->roles[f] != _PyIR_ROLE_FB)
-        {
-            return false;
-        }
-    }
-    return true;
-}
-
-/* Capture one proved stopped phase; bind its rows after analysis. Raw event
- * bits alone authorize neither a PRE view nor a committed edge. */
-static RegisterStoppedState
-register_stopped_state(PyFrameObject *self, int current, int what_event,
-                       bool pending_call, _PyInterpreterFrame *observed)
-{
-    RegisterStoppedState phase = {.kind = REGISTER_RESUME_OTHER, .pc = current};
-    _PyInterpreterFrame *frame = self->f_frame;
-    _PyIRObserverSpec context;
-    if (!_PyEval_GetObserverContext(PyThreadState_GET(), frame, what_event, &context)) {
-        return phase;
-    }
-    bool committed = register_committed_scope(frame, &context);
-    bool neutral_jump = false;
-    if (committed && context.event == PY_MONITORING_EVENT_JUMP &&
-        context.edge == _PyIR_EDGE_TAKEN)
-    {
-        int pc = _PyFrame_InstrOffset(frame, context.site);
-        PyCodeObject *code = _PyFrame_GetCode(frame);
-        neutral_jump = register_neutral_jump_word(_PyCode_IRWords(code)[pc]);
-    }
-    bool original_pre = context.phase == _PY_IR_OBSERVER_PRE_WORD &&
-                        context.site == frame->instr_ptr &&
-                        context.generation == self->f_lineno_generation;
-    /* A completed setter publishes a fresh PRE landing before its closes.
-     * The enclosing LINE/source adapter already honors generation changes;
-     * its old input/output facts are no longer authority for this landing. */
-    bool committed_pre = context.generation != self->f_lineno_generation &&
-                         (context.phase == _PY_IR_OBSERVER_PRE_WORD ||
-                          context.phase == _PY_IR_OBSERVER_SOURCE_POST ||
-                          committed) &&
-                         frame->instr_ptr == frame->return_pc;
-    bool line_phase = what_event == PY_MONITORING_EVENT_LINE &&
-                      (original_pre || committed_pre);
-    bool fresh_committed_landing = committed && committed_pre;
-    if ((line_phase || fresh_committed_landing) && observed == frame &&
-        !pending_call && !frame->pending_redirect &&
-        self->f_source_event < 0 && self->f_source_event_error < 0 &&
-        current >= 0 && current < _PyCode_IRSize(_PyFrame_GetCode(frame)) &&
-        frame->instr_ptr == _PyFrame_InstrAt(frame, current) &&
-        (_PyFrame_Observed(frame, frame->instr_ptr) & _PyIR_OBSERVE_LINE))
-    {
-        phase.kind = REGISTER_RESUME_PRE_WORD;
-    }
-    else if (neutral_jump && what_event == PY_MONITORING_EVENT_JUMP &&
-             observed == frame && !pending_call && !frame->pending_redirect &&
-             self->f_source_event < 0 && self->f_source_event_error < 0 &&
-             context.generation == self->f_lineno_generation &&
-             frame->instr_ptr == context.site && frame->return_pc == context.next &&
-             current >= 0 && current < _PyCode_IRSize(_PyFrame_GetCode(frame)) &&
-             context.site == _PyFrame_InstrAt(frame, current))
-    {
-        phase.kind = REGISTER_RESUME_COMMITTED_NEUTRAL;
-    }
-    else if (committed && observed == frame && !pending_call &&
-             !frame->pending_redirect && self->f_source_event < 0 &&
-             self->f_source_event_error < 0 &&
-             context.generation == self->f_lineno_generation &&
-             frame->instr_ptr == context.site && frame->return_pc == context.next &&
-             current >= 0 && current < _PyCode_IRSize(_PyFrame_GetCode(frame)) &&
-             context.site == _PyFrame_InstrAt(frame, current))
-    {
-        phase.kind = REGISTER_RESUME_COMMITTED;
-        phase.scope = context;
-    }
-    return phase;
-}
-
-static void
-register_resume_analysis_clear(RegisterResumeAnalysis *analysis)
-{
-    PyMem_Free(analysis->safe);
-    PyMem_Free(analysis->required);
-    PyMem_Free(analysis->null_states);
-    PyMem_Free(analysis->handlers);
-    PyMem_Free(analysis->context);
-    PyMem_Free(analysis->origins);
-    PyMem_Free(analysis->parents);
-    PyMem_Free(analysis->save_tops);
-    PyMem_Free(analysis->save_parents);
-    PyMem_Free(analysis->save_columns);
-    PyMem_Free(analysis->save_acyclic);
-    PyMem_Free(analysis->edge_heads);
-    PyMem_Free(analysis->reverse_heads);
-    PyMem_Free(analysis->edges);
-    PyMem_Free(analysis->source_heads);
-    PyMem_Free(analysis->source_next);
-    PyMem_Free(analysis->source_events);
-    PyMem_Free(analysis->stopped_row);
-    memset(analysis, 0, sizeof(*analysis));
-}
-
-static int
-register_resume_handlers(PyCodeObject *code, RegisterResumeAnalysis *analysis)
-{
-    _PyIRSemanticMap semantic = _PyIRSemantic_Stored(code);
-    const unsigned char *cursor = semantic.exceptions;
-    const unsigned char *end = cursor + semantic.exceptions_size;
-    if (!_PyIR_ExceptionTableValid(_PyCode_IR(code), cursor, end, analysis->n,
-                                   analysis->nl, analysis->nl + analysis->nt))
-    {
-        PyErr_SetString(PyExc_ValueError, "jump requires a canonical exception table");
-        return -1;
-    }
-    analysis->handlers = PyMem_Calloc((size_t)Py_MAX(analysis->n, 1),
-                                      sizeof(*analysis->handlers));
-    if (analysis->handlers == NULL) {
-        PyErr_NoMemory();
-        return -1;
-    }
-    for (int i = 0; i < analysis->n; i++) {
-        analysis->handlers[i].target = -1;
-    }
-    while (cursor < end) {
-        _PyIRExceptionEntry entry;
-        if (_PyIR_ExceptionNext(&cursor, end, &entry) < 0) {
-            Py_FatalError("validated debugger exception table changed");
-        }
-        for (int i = entry.start; i < entry.end; i++) {
-            analysis->handlers[i] = entry;
-        }
-    }
-    return 0;
-}
-
-static void
-register_resume_add_edge(RegisterResumeAnalysis *analysis, int from, int to,
-                         int floor, int phase, int recipe)
-{
-    int index = analysis->nedges++;
-    analysis->edges[index] = (RegisterResumeEdge){from, to,
-        analysis->edge_heads[from], analysis->reverse_heads[to], floor, phase,
-        recipe};
-    analysis->edge_heads[from] = analysis->reverse_heads[to] = index;
-}
-
-/* Decode and index immutable recovery records once per request. Both forward
- * ownership and reverse survival walks use the same sparse physical graph. */
-static int
-register_resume_graph(PyCodeObject *code, RegisterResumeAnalysis *analysis)
-{
-    _PyIRSemanticMap source = _PyIRSemantic_Stored(code);
-    size_t n = (size_t)Py_MAX(analysis->n, 1);
-    size_t r = (size_t)source.nrecords;
-    size_t budget = 16 * 1024 * 1024;
-    if (n > budget / (3 * sizeof(RegisterResumeEdge) + 3 * sizeof(int)) ||
-        r > budget / (sizeof(RegisterResumeEdge) + sizeof(_PyIRRecoveryEvent) + sizeof(int)) ||
-        source.nrecords > INT_MAX)
-    {
-        PyErr_SetString(PyExc_ValueError, "debugger context graph is too large");
-        return -1;
-    }
-    analysis->edge_heads = PyMem_New(int, n);
-    analysis->reverse_heads = PyMem_New(int, n);
-    analysis->source_heads = PyMem_New(int, n);
-    analysis->edges = PyMem_New(RegisterResumeEdge, 3 * n + r);
-    analysis->source_next = PyMem_New(int, Py_MAX(r, 1));
-    analysis->source_events = PyMem_New(_PyIRRecoveryEvent, Py_MAX(r, 1));
-    if (analysis->edge_heads == NULL || analysis->reverse_heads == NULL ||
-        analysis->source_heads == NULL || analysis->edges == NULL ||
-        analysis->source_next == NULL || analysis->source_events == NULL)
-    {
-        PyErr_NoMemory();
-        return -1;
-    }
-    analysis->nsource = source.nrecords;
-    for (int i = 0; i < analysis->n; i++) {
-        analysis->edge_heads[i] = analysis->reverse_heads[i] = analysis->source_heads[i] = -1;
-    }
-    // The operand words of a call have no edges: nothing reaches or leaves them
-    for (int i = 0; i < analysis->n; i += _PyIR_WordLength(_PyCode_IRWords(code)[i])) {
-        int next[2];
-        register_resume_successors(code, i, next);
-        for (int k = 0; k < 2; k++) {
-            if (next[k] >= 0 && next[k] < analysis->n) {
-                register_resume_add_edge(analysis, i, next[k], -1, k, 0);
-            }
-        }
-        _PyIRExceptionEntry handler = analysis->handlers[i];
-        if (handler.target >= 0) {
-            register_resume_add_edge(analysis, i, handler.target,
-                                     handler.slot - handler.lasti, -1,
-                                     handler.recipe);
-        }
-    }
-    for (uint32_t j = 0; j < source.nrecords; j++) {
-        _PyIRRecoveryEvent *event = &analysis->source_events[j];
-        _PyIRSemantic_Event(&source, j, event);
-        analysis->source_next[j] = analysis->source_heads[event->from];
-        analysis->source_heads[event->from] = (int)j;
-        if (event->handler >= 0) {
-            register_resume_add_edge(analysis, event->from, event->handler,
-                                     event->exc_slot - event->lasti, event->edge,
-                                     event->recipe);
-        }
-    }
-    return 0;
-}
-
-/* The source home of the value that recipe puts in home, or home */
-static int
-register_recipe_source(const int32_t *recipe, int home)
-{
-    for (int q = 0; recipe != NULL && q < recipe[0]; q++) {
-        if (recipe[2 + 2 * q] == home) {
-            return recipe[1 + 2 * q];
-        }
-    }
-    return home;
-}
-
-/* A recipe writes its homes */
-static void
-register_recipe_writes(PyCodeObject *code, int index, int nl,
-                       unsigned char *null_home)
-{
-    const int32_t *recipe = _PyIR_Recipe(_PyCode_IR(code), index);
-    for (int q = 0; recipe != NULL && q < recipe[0]; q++) {
-        null_home[recipe[2 + 2 * q] - nl] = 0;
-    }
-}
-
-/* Exception and lasti are supplied by unwind. Only preserved-prefix inputs
- * are requirements on the failing instruction's pre-success state; the
- * recipe of the edge moves some of them from elsewhere. */
-static void
-register_resume_error_needs(RegisterResumeAnalysis *analysis, const uint64_t *live,
-                             uint64_t *work,
-                             int target, int slot, int lasti,
-                             const int32_t *recipe)
-{
-    if (target < 0) {
-        return;
-    }
-    int prefix = slot - lasti - analysis->nl;
-    const uint64_t *needed = live + (size_t)target * analysis->stride;
-    for (int j = 0; j < prefix; j++) {
-        if (needed[j / 64] & ((uint64_t)1 << (j % 64))) {
-            int from = register_recipe_source(recipe, analysis->nl + j) - analysis->nl;
-            work[from / 64] |= (uint64_t)1 << (from % 64);
-        }
-    }
-}
-
-enum {
-    REGISTER_REQUIRE_ALL,
-    REGISTER_REQUIRE_VALUE,
-    REGISTER_REQUIRE_NULL_ONLY,
-    REGISTER_REQUIRE_COUNT,
-};
-
-/* These are physical NULL facts, not owner identities. Only ordinary entry
- * initializes this analysis; resumed and child-overlap entries cannot borrow
- * that initialization. A successful transport always reads the old row. */
-static int
-register_resume_null_states(PyCodeObject *code, RegisterResumeAnalysis *analysis)
-{
-    int n = analysis->n, nt = analysis->nt, nl = analysis->nl;
-    size_t stride = analysis->stride;
-    if (n == 0) {
-        return 0;
-    }
-    size_t budget = 16 * 1024 * 1024;
-    /* Include the three requirement lanes and temporary work/queue storage. */
-    if (stride > budget / (6 * sizeof(uint64_t))) {
-        PyErr_SetString(PyExc_ValueError, "register resume analysis is too large");
-        return -1;
-    }
-    size_t row_bytes = stride * sizeof(uint64_t);
-    size_t node_bytes = (REGISTER_REQUIRE_COUNT + 1) * row_bytes + sizeof(int) + 2;
-    if ((size_t)n > (budget - 6 * row_bytes) / node_bytes) {
-        PyErr_SetString(PyExc_ValueError, "register resume analysis is too large");
-        return -1;
-    }
-    analysis->null_states = PyMem_Calloc((size_t)n * stride, sizeof(uint64_t));
-    uint64_t *work = PyMem_Calloc(stride, sizeof(uint64_t));
-    int *queue = PyMem_New(int, n);
-    unsigned char *reached = PyMem_Calloc((size_t)n, 1);
-    unsigned char *queued = PyMem_Calloc((size_t)n, 1);
-    if (analysis->null_states == NULL || work == NULL || queue == NULL ||
-        reached == NULL || queued == NULL)
-    {
-        PyMem_Free(work); PyMem_Free(queue);
-        PyMem_Free(reached); PyMem_Free(queued);
-        PyErr_NoMemory();
-        return -1;
-    }
-    uint64_t *entry = analysis->null_states;
-    for (int j = 0; j < nt; j++) {
-        entry[j / 64] |= (uint64_t)1 << (j % 64);
-    }
-    int head = 0, tail = 1 % n, count = 1;
-    queue[0] = 0;
-    reached[0] = queued[0] = 1;
-    while (count) {
-        int pc = queue[head];
-        head = (head + 1) % n;
-        count--;
-        queued[pc] = 0;
-        const uint64_t *before = analysis->null_states + (size_t)pc * stride;
-        for (int e = analysis->edge_heads[pc]; e >= 0;
-             e = analysis->edges[e].next)
-        {
-            RegisterResumeEdge edge = analysis->edges[e];
-            memset(work, 0, stride * sizeof(uint64_t));
-            /* Forget facts on source errors. This does not presume inline
-             * callback publication. Handler edges are below. */
-            if (edge.floor < 0 && edge.phase >= 0) {
-                for (int j = 0; j < nt; j++) {
-                    _PyIRPhysicalTransfer transfer = _PyIR_NormalPhysicalTransfer(
-                        &_PyCode_IRWords(code)[pc], edge.phase, nl + j, nl, nl + nt);
-                    bool is_null = transfer.kind == _PyIR_PHYSICAL_SET_NULL;
-                    int source = transfer.kind == _PyIR_PHYSICAL_TRANSPORT
-                        ? transfer.source - nl : j;
-                    if ((transfer.kind == _PyIR_PHYSICAL_PRESERVE ||
-                         transfer.kind == _PyIR_PHYSICAL_TRANSPORT) &&
-                        source >= 0 && source < nt)
-                    {
-                        is_null = (before[source / 64] >> (source % 64)) & 1;
-                    }
-                    if (is_null) {
-                        work[j / 64] |= (uint64_t)1 << (j % 64);
-                    }
-                }
-            }
-            else if (edge.phase < 0) {
-                /* Unwinding applies the recipe, clears every home from the
-                 * floor up and then writes lasti and the exception. Below the
-                 * floor, only homes the failing word leaves alone on every
-                 * normal edge keep their facts. */
-                const int32_t *recipe = _PyIR_Recipe(_PyCode_IR(code), edge.recipe);
-                /* The floor holds lasti or the exception, the home above it
-                 * the exception or NULL. */
-                _PyIRExceptionEntry handler = analysis->handlers[pc];
-                int exc_slot = handler.target == edge.to &&
-                    handler.slot - handler.lasti == edge.floor
-                    ? handler.slot : edge.floor + 1;
-                for (int j = 0; j < nt; j++) {
-                    int home = nl + j;
-                    bool is_null;
-                    if (home >= edge.floor) {
-                        is_null = home > exc_slot;
-                    }
-                    else {
-                        bool moved = false;
-                        for (int q = 0; recipe != NULL && q < recipe[0]; q++) {
-                            moved |= recipe[1 + 2 * q] == home || recipe[2 + 2 * q] == home;
-                        }
-                        is_null = !moved &&
-                            _PyIR_NormalPhysicalTransfer(&_PyCode_IRWords(code)[pc], -1,
-                                                         home, nl, nl + nt).kind ==
-                                _PyIR_PHYSICAL_PRESERVE &&
-                            ((before[j / 64] >> (j % 64)) & 1);
-                    }
-                    if (is_null) {
-                        work[j / 64] |= (uint64_t)1 << (j % 64);
-                    }
-                }
-            }
-            uint64_t *after = analysis->null_states + (size_t)edge.to * stride;
-            bool changed = !reached[edge.to];
-            for (size_t j = 0; j < stride; j++) {
-                uint64_t value = reached[edge.to] ? after[j] & work[j] : work[j];
-                changed |= value != after[j];
-                after[j] = value;
-            }
-            reached[edge.to] = 1;
-            if (changed && !queued[edge.to]) {
-                queue[tail] = edge.to;
-                tail = (tail + 1) % n;
-                count++;
-                queued[edge.to] = 1;
-            }
-        }
-    }
-    PyMem_Free(work); PyMem_Free(queue);
-    PyMem_Free(reached); PyMem_Free(queued);
-    return 0;
-}
-
-/* Map both demand kinds through the same simultaneous physical transport.
- * UNKNOWN is not an owner definition and cannot discharge a demand. */
-static void
-register_resume_transport_needs(const _PyIRWord *word, int outcome, int lane,
-                               RegisterResumeAnalysis *analysis,
-                               uint64_t *needs, uint64_t *mapped)
-{
-    int nl = analysis->nl, nt = analysis->nt;
-    memcpy(mapped, needs, analysis->stride * sizeof(uint64_t));
-    for (int j = 0; j < nt; j++) {
-        _PyIRPhysicalTransfer transfer = _PyIR_NormalPhysicalTransfer(
-            word, outcome, nl + j, nl, nl + nt);
-        if ((lane == REGISTER_REQUIRE_NULL_ONLY &&
-             transfer.kind == _PyIR_PHYSICAL_SET_NULL) ||
-            transfer.kind == _PyIR_PHYSICAL_TRANSPORT)
-        {
-            mapped[j / 64] &= ~((uint64_t)1 << (j % 64));
-        }
-    }
-    for (int j = 0; j < nt; j++) {
-        if (!(needs[j / 64] & ((uint64_t)1 << (j % 64)))) {
-            continue;
-        }
-        _PyIRPhysicalTransfer transfer = _PyIR_NormalPhysicalTransfer(
-            word, outcome, nl + j, nl, nl + nt);
-        int source = transfer.source - nl;
-        if (transfer.kind == _PyIR_PHYSICAL_TRANSPORT && source >= 0 && source < nt) {
-            mapped[source / 64] |= (uint64_t)1 << (source % 64);
-        }
-    }
-    memcpy(needs, mapped, analysis->stride * sizeof(uint64_t));
-}
-
-/* Debugger redirection must use the executable register contract. A slot
- * containing an unrelated value is not a reconstruction of a missing input.
- * The strict lane omits NULL inputs only under the whole-code invariant.
- * Optional lanes retain pathwise NULL expectations for the bounded PRE Plan. */
-static unsigned char *
-register_resume_liveness(_PyInterpreterFrame *frame, bool allow_null,
-                          RegisterResumeAnalysis *analysis)
-{
-    PyCodeObject *code = _PyFrame_GetCode(frame);
-    int n = (int)_PyCode_IRSize(code), nl = _PyCode_IRFixed(code);
-    int nt = code->co_framesize - FRAME_SPECIALS_SIZE - nl;
-    int nb = (nt + 63) / 64;
-    size_t stride = (size_t)Py_MAX(nb, 1);
-    if (stride > (16 * 1024 * 1024) / sizeof(uint64_t) ||
-        (size_t)n > (16 * 1024 * 1024) / (stride * sizeof(uint64_t))) {
-        PyErr_SetString(PyExc_ValueError, "register resume analysis is too large");
-        return NULL;
-    }
-    int lanes = analysis->null_states != NULL ? REGISTER_REQUIRE_COUNT : 1;
-    size_t rows = (size_t)Py_MAX(n, 1) * stride;
-    uint64_t *live = PyMem_Calloc(rows * lanes, sizeof(uint64_t));
-    uint64_t *work = PyMem_Calloc(stride, sizeof(uint64_t));
-    uint64_t *edge = PyMem_Calloc(stride, sizeof(uint64_t));
-    uint64_t *mapped = lanes > 1 ? PyMem_Calloc(stride, sizeof(uint64_t)) : NULL;
-    uint64_t *proved_null = lanes > 1 ? PyMem_Calloc(stride, sizeof(uint64_t)) : NULL;
-    unsigned char *safe = PyMem_Calloc((size_t)Py_MAX(n, 1), 1);
-    unsigned char *null_home = PyMem_Calloc((size_t)Py_MAX(nt, 1), 1);
-    if (live == NULL || work == NULL || edge == NULL ||
-        (lanes > 1 && (mapped == NULL || proved_null == NULL)) ||
-        safe == NULL || null_home == NULL)
-    {
-        PyMem_Free(live); PyMem_Free(work); PyMem_Free(edge); PyMem_Free(safe);
-        PyMem_Free(null_home);
-        PyMem_Free(mapped); PyMem_Free(proved_null);
-        PyErr_NoMemory();
-        return NULL;
-    }
-    /* Entry initializes scratch to NULL. Admit only homes with no possible
-     * boundary writer anywhere in this code, including transport writes.
-     * CALL's private binding phase is excluded by the setter event gate;
-     * active child overlap uses the separate, stricter analysis below. */
-    if (allow_null) {
-        memset(null_home, 1, (size_t)nt);
-        for (int i = 0; i < n; i += _PyCode_InstrLength(code, i)) {
-            _PyIRWord word = _PyCode_IRWords(code)[i];
-            const _PyIRFormat *fmt = _PyIR_FormatOf(IR_HANDLER(word));
-            const _PyIRWord *wp = &_PyCode_IRWords(code)[i];
-            uint32_t fields[] = {IR_A(word), IR_B(word), IR_C(word), IR_D(word)};
-            for (int f = 0; f < 4; f++) {
-                if (fmt->roles[f] == _PyIR_ROLE_CELL && fields[f] >= (uint32_t)nl) {
-                    PyErr_SetString(PyExc_ValueError,
-                                    "jump requires valid named-local operands");
-                    goto error;
-                }
-            }
-            _PyIRHomes view;
-            _PyIR_WordHomes(word, &view);
-            int window = _PyIR_HomeGroup(&view);
-            for (int j = 0; j < nt; j++) {
-                int home = nl + j;
-                bool written = _PyIR_HomeWritten(&view, home);
-                if (_PyIR_IsMoveWord(word)) {
-                    written |= _PyIR_MoveGives(wp, home) >= 0 ||
-                               _PyIR_MoveReads(wp, home);
-                }
-                else if (fmt->operands == _PyIR_OPERANDS_SPANS) {
-                    // The span's sources leave their homes vacant
-                    written |= _PyIR_SpanReadsHome(wp, home);
-                }
-                /* A frame switch other than a call (a send, a return) may
-                 * reuse the scratch tail from its group up. */
-                if ((fmt->effects & _PyIR_PUSHES_FRAME) &&
-                    !_PyIR_CALL_SHAPED(fmt->operands))
-                {
-                    written |= window < 0 || home >= window;
-                }
-                if (written) {
-                    null_home[j] = 0;
-                }
-            }
-        }
-        /* EH payload writes are real writers too. A home untouched by normal
-         * words may still hold an exception or lasti on a protected path. */
-        for (int i = 0; i < n; i++) {
-            _PyIRExceptionEntry handler = analysis->handlers[i];
-            if (handler.target >= 0) {
-                null_home[handler.slot - nl] = 0;
-                if (handler.lasti) {
-                    null_home[handler.slot - nl - 1] = 0;
-                }
-                register_recipe_writes(code, handler.recipe, nl, null_home);
-            }
-        }
-        for (uint32_t r = 0; r < analysis->nsource; r++) {
-            _PyIRRecoveryEvent event = analysis->source_events[r];
-            if (event.handler >= 0) {
-                null_home[event.exc_slot - nl] = 0;
-                if (event.lasti) {
-                    null_home[event.exc_slot - nl - 1] = 0;
-                }
-                register_recipe_writes(code, event.recipe, nl, null_home);
-            }
-        }
-        /* These facts describe boundary states, never an active child's
-         * aliased argument cells. Validate the actual source snapshot too. */
-        for (int j = 0; j < nt; j++) {
-            if (null_home[j] && !PyValue_IsNull(frame->base[nl + j])) {
-                null_home[j] = 0;
-            }
-        }
-    }
-    analysis->required = live;
-    if (lanes == REGISTER_REQUIRE_COUNT) {
-        analysis->value_required = live + REGISTER_REQUIRE_VALUE * rows;
-        analysis->null_required = live + REGISTER_REQUIRE_NULL_ONLY * rows;
-    }
-    /* Mark the operand words, which are payload and not instructions: the
-     * sweep below skips them, and the final pass overwrites the marks. */
-    for (int i = 0; i < n;) {
-        int length = _PyCode_InstrLength(code, i);
-        for (int k = 1; k < length && i + k < n; k++) {
-            safe[i + k] = 1;
-        }
-        i += length;
-    }
-    bool changed;
-    do {
-        changed = false;
-        for (int i = n; i-- > 0;) {
-            if (safe[i]) {
-                continue;
-            }
-            for (int lane = REGISTER_REQUIRE_ALL; lane < lanes; lane++) {
-                uint64_t *lane_live = live + (size_t)lane * rows;
-                _PyIRWord word = _PyCode_IRWords(code)[i];
-                _PyIRHomes view;
-                _PyIR_WordHomes(word, &view);
-                memset(work, 0, stride * sizeof(uint64_t));
-                int successors[2];
-                register_resume_successors(code, i, successors);
-                for (int k = 0; k < 2; k++) {
-                    int next = successors[k];
-                    if (next >= 0 && next < n) {
-                        memcpy(edge, lane_live + (size_t)next * stride, stride * sizeof(uint64_t));
-                        /* Source callbacks run after this normal outcome. Their
-                         * error inputs pass through the same success definitions. */
-                        for (int r = analysis->source_heads[i]; r >= 0;
-                             r = analysis->source_next[r])
-                        {
-                            _PyIRRecoveryEvent event = analysis->source_events[r];
-                            if (event.edge == k) {
-                                register_resume_error_needs(analysis, lane_live, edge, event.handler,
-                                                            event.exc_slot, event.lasti,
-                                                            _PyIR_Recipe(_PyCode_IR(code), event.recipe));
-                            }
-                        }
-                        if (lane != REGISTER_REQUIRE_ALL) {
-                            register_resume_transport_needs(&_PyCode_IRWords(code)[i], k, lane, analysis,
-                                                            edge, mapped);
-                        }
-                        /* The edge discharges what it writes. A home it
-                         * leaves NULL cannot meet a demand for a value. */
-                        for (int h = 0; h < _PyIR_HOMES; h++) {
-                            int slot = view.slot[h] - nl;
-                            if (slot < 0 || slot >= nt) {
-                                continue;
-                            }
-                            int after = _PyIR_HomeAfter(&view, k, slot + nl);
-                            if (after == _PyIR_HOME_PRESERVE ||
-                                (after == _PyIR_HOME_VACATE && lane == REGISTER_REQUIRE_VALUE))
-                            {
-                                continue;
-                            }
-                            edge[slot / 64] &= ~((uint64_t)1 << (slot % 64));
-                        }
-                        for (int j = 0; j < nb; j++) {
-                            work[j] |= edge[j];
-                        }
-                    }
-                }
-                /* Ordinary exceptions happen before success definitions. Joining
-                 * these last prevents a fresh destination from erasing old input
-                 * requirements needed by the handler. */
-                _PyIRExceptionEntry handler = analysis->handlers[i];
-                register_resume_error_needs(analysis, lane_live, work, handler.target,
-                                            handler.slot, handler.lasti,
-                                            _PyIR_Recipe(_PyCode_IR(code), handler.recipe));
-                /* The runtime reader is the executing copy's handler, which
-                 * may be specialised: use its capability, never a
-                 * family-wide NULL one. */
-                _PyInstr *instr = _PyFrame_InstrAt(frame, i);
-                int real_handler = IR_HANDLER(FT_ATOMIC_LOAD_UINT64_RELAXED(*instr));
-                _PyIRWord actual = (word & ~(_PyIRWord)IR_HANDLER_MASK) | real_handler;
-                const _PyIRWord *wp = &_PyCode_IRWords(code)[i];
-                int is_move = _PyIR_IsMoveWord(*wp);
-                if (is_move && lane == REGISTER_REQUIRE_ALL) {
-                    /* A move requires nothing of its own: what is needed at
-                     * a destination after it is needed at its source before
-                     * it, and a source it vacates is NULL after it */
-                    memcpy(edge, work, stride * sizeof(uint64_t));
-                    for (int j = 0; j < nt; j++) {
-                        int from = _PyIR_MoveGives(wp, nl + j) - nl;
-                        if (from >= 0 || _PyIR_MoveReads(wp, nl + j)) {
-                            work[j / 64] &= ~((uint64_t)1 << (j % 64));
-                        }
-                    }
-                    for (int j = 0; j < nt; j++) {
-                        int from = _PyIR_MoveGives(wp, nl + j) - nl;
-                        if (from >= 0 && from < nt &&
-                            ((edge[j / 64] >> (j % 64)) & 1))
-                        {
-                            work[from / 64] |= (uint64_t)1 << (from % 64);
-                        }
-                    }
-                }
-                for (int j = 0; j < nt; j++) {
-                    if (is_move && _PyIR_MoveReads(wp, nl + j)) {
-                        continue;
-                    }
-                    int home = nl + j;
-                    bool nullable = _PyIR_NullableHomeAs(actual, wp, home);
-                    bool path_null = analysis->null_states != NULL && nullable &&
-                        (analysis->null_states[(size_t)i * stride + j / 64] &
-                         ((uint64_t)1 << (j % 64)));
-                    if (_PyIR_ReadsHome(wp, home) && !(null_home[j] && nullable) &&
-                        (lane == REGISTER_REQUIRE_ALL ||
-                         (lane == REGISTER_REQUIRE_VALUE && !path_null) ||
-                         (lane == REGISTER_REQUIRE_NULL_ONLY && path_null)))
-                    {
-                        work[j / 64] |= (uint64_t)1 << (j % 64);
-                    }
-                }
-                /* A value carried into a word along paths that all leave its
-                 * home NULL is a NULL: a nullable reader such as SEND's index
-                 * hole sees NULL on its entry edge and a value on its loop
-                 * edge. The value lane runs before the NULL lane. */
-                if (lane == REGISTER_REQUIRE_VALUE) {
-                    const uint64_t *nulls = analysis->null_states + (size_t)i * stride;
-                    for (int j = 0; j < nb; j++) {
-                        proved_null[j] = work[j] & nulls[j];
-                        work[j] &= ~nulls[j];
-                    }
-                }
-                else if (lane == REGISTER_REQUIRE_NULL_ONLY) {
-                    for (int j = 0; j < nb; j++) {
-                        work[j] |= proved_null[j];
-                    }
-                }
-                uint64_t *before = lane_live + (size_t)i * stride;
-                if (memcmp(before, work, stride * sizeof(uint64_t))) {
-                    memcpy(before, work, stride * sizeof(uint64_t));
-                    changed = true;
-                }
-            }
-        }
-    } while (changed);
-    for (int i = 0; i < n; i++) {
-        safe[i] = 1;
-        for (int j = 0; j < nb; j++) {
-            if (lanes == REGISTER_REQUIRE_COUNT) {
-                /* Strict adapters retain every old requirement and every
-                 * newly transported NULL/value requirement. */
-                live[(size_t)i * stride + j] |=
-                    live[REGISTER_REQUIRE_VALUE * rows + (size_t)i * stride + j] |
-                    live[REGISTER_REQUIRE_NULL_ONLY * rows + (size_t)i * stride + j];
-            }
-            safe[i] &= live[(size_t)i * stride + j] == 0;
-        }
-    }
-    PyMem_Free(work); PyMem_Free(edge); PyMem_Free(null_home); PyMem_Free(mapped);
-    PyMem_Free(proved_null);
-    return safe;
-error:
-    PyMem_Free(live); PyMem_Free(work); PyMem_Free(edge);
-    PyMem_Free(null_home); PyMem_Free(safe);
-    PyMem_Free(mapped); PyMem_Free(proved_null);
-    analysis->required = NULL;
-    return NULL;
-}
-
-enum { REGISTER_CONTEXT_UNREACHED = -1, REGISTER_CONTEXT_AMBIGUOUS = -2 };
-
-/* Positive origin labels describe previous-exception values; negative labels
- * describe saved named-local states (which may be NULL). Neither owns Python
- * objects. The separate active contexts survive loss of every known home. */
-static int
-register_context_join(RegisterResumeAnalysis *analysis, int target,
-                       int context, const int *save_tops, const int *origins)
-{
-    int *stored = analysis->origins + (size_t)target * analysis->nt;
-    int *saved = analysis->save_tops + (size_t)target * analysis->nsave_columns;
-    if (analysis->context[target] == REGISTER_CONTEXT_UNREACHED) {
-        analysis->context[target] = context;
-        memcpy(saved, save_tops, (size_t)analysis->nsave_columns * sizeof(int));
-        memcpy(stored, origins, (size_t)analysis->nt * sizeof(int));
-        return 1;
-    }
-    int changed = 0;
-    if (analysis->context[target] != context &&
-        analysis->context[target] != REGISTER_CONTEXT_AMBIGUOUS)
-    {
-        analysis->context[target] = REGISTER_CONTEXT_AMBIGUOUS;
-        changed = 1;
-    }
-    for (int col = 0; col < analysis->nsave_columns; col++) {
-        if (saved[col] != save_tops[col] && saved[col] != REGISTER_CONTEXT_AMBIGUOUS) {
-            saved[col] = REGISTER_CONTEXT_AMBIGUOUS;
-            changed = 1;
-        }
-    }
-    for (int j = 0; j < analysis->nt; j++) {
-        if (stored[j] && stored[j] != origins[j]) {
-            stored[j] = 0;
-            changed = 1;
-        }
-    }
-    return changed;
-}
-
-static bool
-register_origin_chain(const int *parents, int n, int node, int exclude, int limit)
-{
-    for (int depth = 0; depth < limit; depth++) {
-        if (node == 0) {
-            return true;
-        }
-        if (node < 0 || node > n || node == exclude) {
-            return false;
-        }
-        node = parents[node - 1];
-    }
-    return node == 0;
-}
-
-static bool
-register_context_chain(RegisterResumeAnalysis *analysis, int node, int exclude)
-{
-    return register_origin_chain(analysis->parents, analysis->n, node, exclude,
-                                  CO_MAXBLOCKS);
-}
-
-static void
-register_context_forget_reads(PyCodeObject *code, int pc,
-                              RegisterResumeAnalysis *analysis, int *origins)
-{
-    _PyIRWord word = _PyCode_IRWords(code)[pc];
-    const _PyIRFormat *fmt = _PyIR_FormatOf(IR_HANDLER(word));
-    _PyIRHomes view;
-    _PyIR_WordHomes(word, &view);
-    int base = _PyIR_HomeGroup(&view);
-    for (int j = 0; j < analysis->nt; j++) {
-        int home = analysis->nl + j;
-        if (_PyIR_ReadsHome(&_PyCode_IRWords(code)[pc], home) ||
-            /* A call's child frame lies above the parent's, so it only
-             * takes the call's operands, which the read test covers */
-            (fmt->operands == _PyIR_OPERANDS_NONE &&
-             (fmt->effects & _PyIR_PUSHES_FRAME) && (base < 0 || home >= base)))
-        {
-            origins[j] = 0;
-        }
-    }
-}
-
-/* The local that a word saves or stores to, where an arm names it as a
- * home operand; otherwise local, the oparg's */
-static int
-register_local_of(int handler, const uint32_t *fields, int local)
-{
-    if (handler == ROP_HANDLER_SaveLocal_Take) {
-        return (int)fields[1];
-    }
-    if (handler == ROP_HANDLER_LocalWrite_Store ||
-        handler == ROP_HANDLER_LocalWrite_Restore)
-    {
-        return (int)fields[0];
-    }
-    return local;
-}
-
-static int
-register_context_normal(PyCodeObject *code, int pc, int taken,
-                         RegisterResumeAnalysis *analysis, int context,
-                         int *save_tops, int *origins)
-{
-    _PyIRWord word = _PyCode_IRWords(code)[pc];
-    if (_PyIR_IsMoveWord(word)) {
-        /* A move transports the labels of its sources to its destinations
-         * and vacates the sources it does not keep */
-        const _PyIRWord *wp = &_PyCode_IRWords(code)[pc];
-        int *moved = PyMem_Malloc(Py_MAX(analysis->nt, 1) * sizeof(int));
-        if (moved == NULL) {
-            memset(origins, 0, (size_t)analysis->nt * sizeof(int));
-            return REGISTER_CONTEXT_AMBIGUOUS;
-        }
-        int copy = IR_HANDLER(word) == ROP_SELECT_Move_copy;
-        for (int j = 0; j < analysis->nt; j++) {
-            int home = analysis->nl + j;
-            int from = _PyIR_MoveGives(wp, home) - analysis->nl;
-            moved[j] = from >= 0 && from < analysis->nt ? origins[from]
-                     : (!copy && _PyIR_MoveReads(wp, home)) ? 0 : origins[j];
-        }
-        memcpy(origins, moved, (size_t)analysis->nt * sizeof(int));
-        PyMem_Free(moved);
-        return context;
-    }
-    int family = _PyIR_HandlerFamily[IR_HANDLER(word)];
-    const _PyIRFormat *fmt = _PyIR_FormatOf(IR_HANDLER(word));
-    uint32_t fields[] = {IR_A(word), IR_B(word), IR_C(word), IR_D(word)};
-    int base = -1;
-    for (int f = 0; f < 4; f++) {
-        if (fmt->roles[f] == _PyIR_ROLE_GROUP ||
-            (family == IR_FAMILY_ExceptLeave && fmt->roles[f] == _PyIR_ROLE_SRC) ||
-            // The saved exception: ExceptEnter's first destination
-            (family == IR_FAMILY_ExceptEnter && fmt->roles[f] == _PyIR_ROLE_DST &&
-             base < 0))
-        {
-            base = (int)fields[f] - analysis->nl;
-        }
-    }
-    int local = -1, input = -1;
-    for (int f = 0; f < 4; f++) {
-        if (fmt->roles[f] == _PyIR_ROLE_LOCAL_MOVE ||
-            fmt->roles[f] == _PyIR_ROLE_LOCAL_OUT)
-        {
-            local = (int)fields[f];
-        }
-        if (fmt->roles[f] == _PyIR_ROLE_SRC) {
-            input = (int)fields[f] - analysis->nl;
-        }
-    }
-    // The local families name the local as a home: SaveLocal's source (B),
-    // LocalWrite's destination (A)
-    local = register_local_of(IR_HANDLER(word), fields, local);
-    int input_origin = input >= 0 && input < analysis->nt ? origins[input] : 0;
-    int old = base >= 0 && base < analysis->nt ? origins[base] : 0;
-    if (family == IR_FAMILY_ExceptLeave) {
-        /* Use the ExceptLeave's actual explicit register input. */
-        if (context <= 0 || old != context ||
-            !register_context_chain(analysis, context, -1))
-        {
-            context = REGISTER_CONTEXT_AMBIGUOUS;
-        }
-        else {
-            context = analysis->parents[context - 1];
-        }
-    }
-    if (family == IR_FAMILY_LocalWrite && input_origin < 0) {
-        int col = local >= 0 && local < analysis->nl ? analysis->save_columns[local] : -1;
-        if (col >= 0) {
-            int top = save_tops[col];
-            if (top <= 0 || input_origin != -top ||
-                !register_origin_chain(analysis->save_parents, analysis->n, top, -1,
-                                        analysis->n) ||
-                _PyIR_HandlerFamily[IR_HANDLER(_PyCode_IRWords(code)[top - 1])] != IR_FAMILY_SaveLocal ||
-                local != (int)IR_B(_PyCode_IRWords(code)[top - 1]))
-            {
-                /* Independent locals commute. Only a younger save of this
-                 * same local prevents restoring an ancestor's token. */
-                save_tops[col] = REGISTER_CONTEXT_AMBIGUOUS;
-            }
-            else {
-                save_tops[col] = analysis->save_parents[top - 1];
-            }
-        }
-        /* A token stored to a different, unsaved local does not restore its
-         * original binding. Its original column remains active. */
-    }
-    register_context_forget_reads(code, pc, analysis, origins);
-    _PyIRHomes view;
-    _PyIR_WordHomes(word, &view);
-    for (int h = 0; h < _PyIR_HOMES; h++) {
-        int j = view.slot[h] - analysis->nl;
-        if (j >= 0 && j < analysis->nt &&
-            _PyIR_HomeAfter(&view, taken, view.slot[h]) != _PyIR_HOME_PRESERVE)
-        {
-            origins[j] = 0;
-        }
-    }
-    if (family == IR_FAMILY_ExceptEnter) {
-        int node = pc + 1;
-        int *parent = &analysis->parents[pc];
-        if (context < 0 || !register_context_chain(analysis, context, node)) {
-            *parent = REGISTER_CONTEXT_AMBIGUOUS;
-        }
-        else if (*parent == REGISTER_CONTEXT_UNREACHED) {
-            *parent = context;
-        }
-        else if (*parent != context) {
-            *parent = REGISTER_CONTEXT_AMBIGUOUS;
-        }
-        context = *parent < 0 ? REGISTER_CONTEXT_AMBIGUOUS : node;
-        if (base >= 0 && base < analysis->nt) {
-            origins[base] = context > 0 ? node : 0;
-        }
-    }
-    if (family == IR_FAMILY_SaveLocal) {
-        int node = pc + 1;
-        int col = analysis->save_columns[local];
-        int *parent = &analysis->save_parents[pc];
-        if (save_tops[col] < 0 ||
-            !register_origin_chain(analysis->save_parents, analysis->n,
-                                    save_tops[col], node, analysis->n))
-        {
-            *parent = REGISTER_CONTEXT_AMBIGUOUS;
-        }
-        else if (*parent == REGISTER_CONTEXT_UNREACHED) {
-            *parent = save_tops[col];
-        }
-        else if (*parent != save_tops[col]) {
-            *parent = REGISTER_CONTEXT_AMBIGUOUS;
-        }
-        save_tops[col] = *parent < 0 ? REGISTER_CONTEXT_AMBIGUOUS : node;
-        int dst = (int)IR_A(word) - analysis->nl;
-        if (dst >= 0 && dst < analysis->nt) {
-            /* A NULL saved value still has a binding-state token. Losing
-             * its physical home never empties the active local column. */
-            origins[dst] = save_tops[col] > 0 ? -node : 0;
-        }
-    }
-    return context;
-}
-
-/* Bind one request-owned post-edge row. Token-creating transfers update the
- * analysis parent tables, so they need a different proof from this view. */
-static int
-register_stopped_state_bind(PyFrameObject *self, RegisterResumeAnalysis *analysis,
-                            RegisterStoppedState *phase)
-{
-    int pc = phase->pc;
-    if (pc < 0 || pc >= analysis->n) {
-        return 0;
-    }
-    phase->context = analysis->context[pc];
-    phase->save_tops = analysis->save_tops + (size_t)pc * analysis->nsave_columns;
-    phase->origins = analysis->origins + (size_t)pc * analysis->nt;
-    if (phase->kind != REGISTER_RESUME_COMMITTED) {
-        return 1;
-    }
-    _PyInterpreterFrame *frame = self->f_frame;
-    PyThreadState *tstate = PyThreadState_GET();
-    RegisterStoppedState fresh = register_stopped_state(
-        self, pc, tstate->what_event, false,
-        ((_PyThreadStateImpl *)tstate)->observed_frame);
-    if (fresh.kind != phase->kind || fresh.scope.site != phase->scope.site ||
-        fresh.scope.next != phase->scope.next ||
-        fresh.scope.edge != phase->scope.edge ||
-        fresh.scope.generation != phase->scope.generation)
-    {
-        return 0;
-    }
-    PyCodeObject *code = _PyFrame_GetCode(frame);
-    _PyIRWord word = _PyCode_IRWords(code)[pc];
-    const _PyIRFormat *fmt = _PyIR_FormatOf(IR_HANDLER(word));
-    if (_PyIR_HandlerFamily[IR_HANDLER(word)] == IR_FAMILY_ExceptEnter) {
-        return 0;
-    }
-    for (int f = 0; f < 4; f++) {
-        if (fmt->roles[f] == _PyIR_ROLE_LOCAL_MOVE) {
-            return 0;
-        }
-    }
-    if (IR_HANDLER(word) == ROP_HANDLER_SaveLocal_Take) {
-        return 0;
-    }
-    if (phase->context < 0) {
-        return 0;
-    }
-    size_t columns = (size_t)analysis->nsave_columns;
-    size_t count = columns + (size_t)analysis->nt;
-    size_t alloc_count = count ? count : 1;
-    if (count < columns || alloc_count > SIZE_MAX / sizeof(int)) {
-        PyErr_NoMemory();
-        return -1;
-    }
-    assert(analysis->stopped_row == NULL);
-    analysis->stopped_row = PyMem_New(int, alloc_count);
-    if (analysis->stopped_row == NULL) {
-        PyErr_NoMemory();
-        return -1;
-    }
-    int *saved = analysis->stopped_row;
-    int *origins = saved + columns;
-    memcpy(saved, phase->save_tops, columns * sizeof(int));
-    memcpy(origins, phase->origins, (size_t)analysis->nt * sizeof(int));
-    int context = register_context_normal(code, pc, phase->scope.edge, analysis,
-                                          phase->context, saved, origins);
-    _PyIRObservedHomes homes;
-    if (!_PyIR_ObservedHomes(word, phase->scope.edge, analysis->nl,
-                            analysis->nl + analysis->nt, &homes))
-    {
-        return 0;
-    }
-    for (int k = 0; k < homes.count; k++) {
-        if (homes.old_cut[k]) {
-            origins[homes.home[k] - analysis->nl] = 0;
-        }
-    }
-    /* This permission cancels expression inputs, not active binding or
-     * exception protocols. Existing PRE/neutral adapters keep their proofs. */
-    if (context != 0) {
-        return 0;
-    }
-    for (int col = 0; col < analysis->nsave_columns; col++) {
-        if (saved[col] != 0) {
-            return 0;
-        }
-    }
-    phase->context = context;
-    phase->save_tops = saved;
-    phase->origins = origins;
-    return 1;
-}
-
-/* The origins after recipe, as the unwinder applies it (ceval.c's
- * _PyFrame_ApplyRecipe()): the pairs of no cycle exchange their origins in
- * order, each cycle turns one place, and the released sources are vacated. */
-static void
-register_apply_recipe(int *origins, int nl, const int32_t *recipe)
-{
-    int n = recipe[0];
-    int ncycles = recipe[1 + 2 * n];
-    const int32_t *lengths = &recipe[2 + 2 * n];
-    int npath = n;
-    for (int c = 0; c < ncycles; c++) {
-        npath -= lengths[c];
-    }
-    for (int q = 0; q < npath; q++) {
-        int s = recipe[1 + 2 * q] - nl, h = recipe[2 + 2 * q] - nl;
-        int held = origins[h];
-        origins[h] = origins[s];
-        origins[s] = held;
-    }
-    for (int c = 0, q = npath; c < ncycles; q += lengths[c++]) {
-        int last = q + lengths[c] - 1;
-        int held = origins[recipe[1 + 2 * last] - nl];
-        for (int i = last; i > q; i--) {
-            origins[recipe[2 + 2 * (i - 1)] - nl] = origins[recipe[1 + 2 * (i - 1)] - nl];
-        }
-        origins[recipe[2 + 2 * last] - nl] = held;
-    }
-    const int32_t *released = &lengths[ncycles];
-    for (int k = 1; k <= released[0]; k++) {
-        origins[released[k] - nl] = 0;
-    }
-}
-
-/* The recipe moves its sources to its homes first; unwind then clears
- * from the floor */
-static void
-register_context_unwind(RegisterResumeAnalysis *analysis, int *origins,
-                         int slot, int lasti, const int32_t *recipe)
-{
-    int nl = analysis->nl;
-    if (recipe != NULL) {
-        register_apply_recipe(origins, nl, recipe);
-    }
-    for (int j = Py_MAX(slot - lasti - nl, 0); j < analysis->nt; j++) {
-        origins[j] = 0;
-    }
-}
-
-static int
-register_resume_contexts(PyCodeObject *code, RegisterResumeAnalysis *analysis)
-{
-    int n = analysis->n, nt = analysis->nt;
-    if ((size_t)Py_MAX(nt, 1) > (16 * 1024 * 1024) / sizeof(int) ||
-        (size_t)Py_MAX(n, 1) > (16 * 1024 * 1024) /
-                                    (sizeof(int) * (size_t)Py_MAX(nt, 1)))
-    {
-        PyErr_SetString(PyExc_ValueError, "debugger context analysis is too large");
-        return -1;
-    }
-    size_t count = (size_t)Py_MAX(n, 1) * (size_t)Py_MAX(nt, 1);
-    if ((size_t)Py_MAX(analysis->nl, 1) > (16 * 1024 * 1024) / sizeof(int)) {
-        PyErr_SetString(PyExc_ValueError, "debugger saved-local map is too large");
-        return -1;
-    }
-    analysis->save_columns = PyMem_New(int, Py_MAX(analysis->nl, 1));
-    if (analysis->save_columns == NULL) {
-        PyErr_NoMemory();
-        return -1;
-    }
-    for (int local = 0; local < analysis->nl; local++) {
-        analysis->save_columns[local] = -1;
-    }
-    for (int i = 0; i < n; i += _PyCode_InstrLength(code, i)) {
-        _PyIRWord word = _PyCode_IRWords(code)[i];
-        if (_PyIR_HandlerFamily[IR_HANDLER(word)] == IR_FAMILY_SaveLocal) {
-            int local = (int)IR_B(word);
-            if (local < 0 || local >= analysis->nl) {
-                PyErr_SetString(PyExc_ValueError, "jump requires valid saved-local operands");
-                return -1;
-            }
-            if (analysis->save_columns[local] < 0) {
-                analysis->save_columns[local] = analysis->nsave_columns++;
-            }
-        }
-    }
-    size_t save_stride = (size_t)Py_MAX(analysis->nsave_columns, 1);
-    if (save_stride > (16 * 1024 * 1024) / sizeof(int) ||
-        (size_t)Py_MAX(n, 1) > (16 * 1024 * 1024) / (sizeof(int) * save_stride)) {
-        PyErr_SetString(PyExc_ValueError, "debugger saved-local analysis is too large");
-        return -1;
-    }
-    analysis->context = PyMem_New(int, Py_MAX(n, 1));
-    analysis->parents = PyMem_New(int, Py_MAX(n, 1));
-    analysis->save_tops = PyMem_Calloc((size_t)Py_MAX(n, 1) * save_stride, sizeof(int));
-    analysis->save_parents = PyMem_New(int, Py_MAX(n, 1));
-    analysis->origins = PyMem_Calloc(count, sizeof(int));
-    int *work = PyMem_Calloc((size_t)Py_MAX(nt, 1), sizeof(int));
-    int *error = PyMem_Calloc((size_t)Py_MAX(nt, 1), sizeof(int));
-    int *saved_work = PyMem_Calloc(save_stride, sizeof(int));
-    if (analysis->context == NULL || analysis->parents == NULL ||
-        analysis->origins == NULL || analysis->save_tops == NULL ||
-        analysis->save_parents == NULL || work == NULL || error == NULL || saved_work == NULL)
-    {
-        PyMem_Free(work); PyMem_Free(error); PyMem_Free(saved_work);
-        PyErr_NoMemory();
-        return -1;
-    }
-    for (int i = 0; i < n; i++) {
-        analysis->context[i] = analysis->parents[i] = REGISTER_CONTEXT_UNREACHED;
-        analysis->save_parents[i] = REGISTER_CONTEXT_UNREACHED;
-    }
-    if (n) {
-        analysis->context[0] = 0;
-    }
-    bool changed;
-    do {
-        changed = false;
-        for (int i = 0; i < n; i++) {
-            int context = analysis->context[i];
-            if (context == REGISTER_CONTEXT_UNREACHED) {
-                continue;
-            }
-            const int *saved_before = analysis->save_tops + (size_t)i * analysis->nsave_columns;
-            const int *before = analysis->origins + (size_t)i * nt;
-            _PyIRExceptionEntry handler = analysis->handlers[i];
-            if (handler.target >= 0) {
-                memcpy(error, before, (size_t)nt * sizeof(int));
-                register_context_forget_reads(code, i, analysis, error);
-                register_context_unwind(analysis, error, handler.slot, handler.lasti,
-                                        _PyIR_Recipe(_PyCode_IR(code), handler.recipe));
-                changed |= register_context_join(analysis, handler.target, context,
-                                                  saved_before, error);
-            }
-            int next[2];
-            register_resume_successors(code, i, next);
-            for (int k = 0; k < 2; k++) {
-                if (next[k] < 0 || next[k] >= n) {
-                    continue;
-                }
-                memcpy(work, before, (size_t)nt * sizeof(int));
-                memcpy(saved_work, saved_before,
-                       (size_t)analysis->nsave_columns * sizeof(int));
-                int after = register_context_normal(code, i, k, analysis, context,
-                                                      saved_work, work);
-                changed |= register_context_join(analysis, next[k], after, saved_work, work);
-                for (int r = analysis->source_heads[i]; r >= 0;
-                     r = analysis->source_next[r])
-                {
-                    _PyIRRecoveryEvent event = analysis->source_events[r];
-                    if (event.edge == k && event.handler >= 0) {
-                        memcpy(error, work, (size_t)nt * sizeof(int));
-                        register_context_unwind(analysis, error, event.exc_slot, event.lasti,
-                                                _PyIR_Recipe(_PyCode_IR(code), event.recipe));
-                        changed |= register_context_join(analysis, event.handler, after,
-                                                      saved_work, error);
-                    }
-                }
-            }
-        }
-    } while (changed);
-    PyMem_Free(work); PyMem_Free(error); PyMem_Free(saved_work);
-    return 0;
-}
-
-static int
-register_resume_analyze(_PyInterpreterFrame *frame, bool allow_null, bool path_null,
-                        RegisterResumeAnalysis *analysis)
-{
-    PyCodeObject *code = _PyFrame_GetCode(frame);
-    *analysis = (RegisterResumeAnalysis){0};
-    if (_PyCode_IRSize(code) > INT_MAX) {
-        PyErr_SetString(PyExc_ValueError, "debugger context analysis is too large");
-        return -1;
-    }
-    analysis->n = (int)_PyCode_IRSize(code);
-    analysis->nl = _PyCode_IRFixed(code);
-    analysis->nt = code->co_framesize - FRAME_SPECIALS_SIZE - analysis->nl;
-    analysis->stride = (size_t)Py_MAX((analysis->nt + 63) / 64, 1);
-    for (int i = 0; i < analysis->n; i += _PyCode_InstrLength(code, i)) {
-        _PyIRWord word = _PyCode_IRWords(code)[i];
-        const _PyIRFormat *fmt = _PyIR_FormatOf(IR_HANDLER(word));
-        uint32_t fields[] = {IR_A(word), IR_B(word), IR_C(word), IR_D(word)};
-        for (int f = 0; f < 4; f++) {
-            if (fmt->roles[f] >= _PyIR_ROLE_LOCAL_IN &&
-                fmt->roles[f] <= _PyIR_ROLE_CELL &&
-                fields[f] >= (uint32_t)analysis->nl)
-            {
-                PyErr_SetString(PyExc_ValueError, "jump requires valid named-local operands");
-                return -1;
-            }
-        }
-    }
-    if (register_resume_handlers(code, analysis) < 0 ||
-        register_resume_graph(code, analysis) < 0)
-    {
-        goto error;
-    }
-    if (path_null && (code->co_flags & CO_OPTIMIZED) &&
-        register_resume_null_states(code, analysis) < 0)
-    {
-        goto error;
-    }
-    analysis->safe = register_resume_liveness(frame, allow_null, analysis);
-    if (analysis->safe == NULL || register_resume_contexts(code, analysis) < 0) {
-        goto error;
-    }
-    return 0;
-error:
-    register_resume_analysis_clear(analysis);
-    return -1;
-}
-
-/* A pair survives only untouched physical operations. Even a read is a
- * conservative cut: COPY and moves cannot manufacture the original owner.
- * A child frame is at the top of the value stack and never shares the
- * caller's slots, so a call cuts only through the homes it reads or defines. */
-static bool
-register_anchor_cut(PyCodeObject *code, int i, int base)
-{
-    _PyIRHomes view;
-    _PyIR_WordHomes(_PyCode_IRWords(code)[i], &view);
-    for (int home = base; home < base + 2; home++) {
-        if (_PyIR_ReadsHome(&_PyCode_IRWords(code)[i], home) ||
-            _PyIR_HomeWritten(&view, home))
-        {
-            return true;
-        }
-    }
-    return false;
-}
-
-/* Establish a dynamic body phase, not a static producer identity. INVALID
- * propagates over every path except the candidate's successful body edge,
- * which establishes a new valid generation of its iterator/cursor pair. */
-static bool
-register_anchor_phase(PyCodeObject *code, int header, int base,
-                      int current, int target, unsigned char *phase)
-{
-    int n = (int)_PyCode_IRSize(code);
-    memset(phase, 0, (size_t)n);
-    phase[0] = 1;  /* reachable without a surviving candidate body anchor */
-    bool changed;
-    do {
-        changed = false;
-        for (int i = 0; i < n; i++) {
-            if (!phase[i]) {
-                continue;
-            }
-            int next[2];
-            register_resume_successors(code, i, next);
-            bool cut = register_anchor_cut(code, i, base);
-            for (int k = 0; k < 2; k++) {
-                int to = next[k];
-                if (to < 0 || to >= n) {
-                    continue;
-                }
-                unsigned char outgoing = cut ? 1 : phase[i];
-                if (i == header) {
-                    outgoing = k == 0 ? 2 : 1;
-                }
-                unsigned char merged = phase[to] | outgoing;
-                if (merged != phase[to]) {
-                    phase[to] = merged;
-                    changed = true;
-                }
-            }
-        }
-    } while (changed);
-    return phase[current] == 2 && phase[target] == 2;
-}
-
-/* The initial recipe is a backward replay inside one acyclic body slice.
- * First prove the target dominates current from body entry. Then require
- * every path from target to first current to avoid cuts and re-entry. */
-static bool
-register_anchor_slice(PyCodeObject *code, int header, int base,
-                      int current, int target, unsigned char *seen, int *queue)
-{
-    int n = (int)_PyCode_IRSize(code);
-    for (int pass = 0; pass < 2; pass++) {
-        memset(seen, 0, (size_t)n);
-        int head = 0, tail = 0;
-        int start = pass == 0 ? header + 1 : target;
-        bool arrived = false;
-        if (start < 0 || start >= n) {
-            return false;
-        }
-        queue[tail++] = start;
-        seen[start] = 1;
-        while (head < tail) {
-            int i = queue[head++];
-            if (i == current) {
-                if (pass == 0) {
-                    return false;  /* body ingress bypasses target */
-                }
-                arrived = true;
-                continue;
-            }
-            if (pass == 0 && i == target) {
-                continue;
-            }
-            if (i == header || register_anchor_cut(code, i, base)) {
-                if (pass == 1) {
-                    return false;
-                }
-                continue;
-            }
-            int next[2];
-            register_resume_successors(code, i, next);
-            bool successor = false;
-            for (int k = 0; k < 2; k++) {
-                int to = next[k];
-                if (to < 0 || to >= n) {
-                    continue;
-                }
-                successor = true;
-                if (pass == 1 && to <= i) {
-                    return false;  /* no iteration/reinitialization replay */
-                }
-                if (!seen[to]) {
-                    seen[to] = 1;
-                    queue[tail++] = to;
-                }
-            }
-            if (pass == 1 && !successor) {
-                return false;
-            }
-        }
-        if (pass == 1 && !arrived) {
-            return false;
-        }
-    }
-    return true;
-}
-
-static int
-register_resume_recipe(_PyInterpreterFrame *frame, int current, int target,
-                       unsigned char *safe, uint64_t *required,
-                       bool allow_anchor, int *preserve)
-{
-    *preserve = -1;
-    if (safe[current] && safe[target]) {
-        return 1;
-    }
-    if (!allow_anchor || target >= current) {
-        return 0;
-    }
-    PyCodeObject *code = _PyFrame_GetCode(frame);
-    int n = (int)_PyCode_IRSize(code), nl = _PyCode_IRFixed(code);
-    int nt = code->co_framesize - FRAME_SPECIALS_SIZE - nl;
-    size_t stride = (size_t)Py_MAX((nt + 63) / 64, 1);
-    unsigned char *phase = NULL;
-    int *queue = NULL;
-    int result = 0;
-    for (int header = 0; header < n; header += _PyCode_InstrLength(code, header)) {
-        _PyIRWord word = _PyCode_IRWords(code)[header];
-        if (_PyIR_HandlerFamily[IR_HANDLER(word)] != IR_FAMILY_ForIter) {
-            continue;
-        }
-        int base = (int)IR_B(word);
-        int item = (int)IR_A(word);
-        if (base < nl || base + 1 >= nl + nt ||
-            item == base || item == base + 1)
-        {
-            continue;
-        }
-        bool fits = true;
-        for (int j = 0; j < nt; j++) {
-            uint64_t bit = (uint64_t)1 << (j % 64);
-            if ((required[(size_t)current * stride + j / 64] |
-                 required[(size_t)target * stride + j / 64]) & bit)
-            {
-                fits &= nl + j == base || nl + j == base + 1;
-            }
-        }
-        if (!fits || !PyValue_IsObject(frame->base[base]) ||
-            !(PyValue_IsNull(frame->base[base + 1]) ||
-              PyValue_IsTaggedIndex(frame->base[base + 1])))
-        {
-            continue;
-        }
-        PyObject *receiver = PyValue_AsKnownObjectBorrow(frame->base[base]);
-        if (PyValue_IsNull(frame->base[base + 1])) {
-            if (!PyIter_Check(receiver)) {
-                continue;
-            }
-        }
-        else if (PyValue_UntagIndex(frame->base[base + 1]) < 0 ||
-                 Py_TYPE(receiver)->_tp_iteritem == NULL)
-        {
-            continue;
-        }
-        if (phase == NULL) {
-            phase = PyMem_Malloc((size_t)n);
-            queue = PyMem_New(int, n);
-            if (phase == NULL || queue == NULL) {
-                PyErr_NoMemory();
-                result = -1;
-                break;
-            }
-        }
-        if (register_anchor_phase(code, header, base, current, target, phase) &&
-            register_anchor_slice(code, header, base, current, target, phase, queue))
-        {
-            *preserve = base;
-            result = 1;
-            break;
-        }
-    }
-    PyMem_Free(phase);
-    PyMem_Free(queue);
-    return result;
-}
-
-static bool
-register_plan_has(const RegisterResumePlan *plan, int relative)
-{
-    return (plan->preserve[relative / 64] & ((uint64_t)1 << (relative % 64))) != 0;
-}
-
-static bool
-register_context_cut(PyCodeObject *code, RegisterResumeAnalysis *analysis,
-                      RegisterResumePlan *plan, int pc)
-{
-    _PyIRWord word = _PyCode_IRWords(code)[pc];
-    int family = _PyIR_HandlerFamily[IR_HANDLER(word)];
-    if (family == IR_FAMILY_ExceptEnter || family == IR_FAMILY_ExceptLeave) {
-        return true;
-    }
-    const _PyIRFormat *fmt = _PyIR_FormatOf(IR_HANDLER(word));
-    _PyIRHomes view;
-    _PyIR_WordHomes(word, &view);
-    int base = _PyIR_HomeGroup(&view);
-    for (int j = 0; j < analysis->nt; j++) {
-        if (register_plan_has(plan, j)) {
-            int home = analysis->nl + j;
-            if (_PyIR_ReadsHome(&_PyCode_IRWords(code)[pc], home) ||
-                _PyIR_HomeWritten(&view, home))
-            {
-                return true;
-            }
-            if (fmt->operands == _PyIR_OPERANDS_NONE &&
-                (fmt->effects & _PyIR_PUSHES_FRAME) && (base < 0 || home >= base))
-            {
-                return true;
-            }
-        }
-    }
-    return false;
-}
-
-static int
-register_caught_slice(PyCodeObject *code, RegisterResumeAnalysis *analysis,
-                      RegisterResumePlan *plan, int current, int target, int node,
-                      bool forward)
-{
-    int n = analysis->n;
-    int first = forward ? current : target;
-    int stop = forward ? target : current;
-    unsigned char *reach = PyMem_Calloc((size_t)Py_MAX(n, 1), 1);
-    unsigned char *seen = PyMem_Calloc((size_t)Py_MAX(n, 1), 1);
-    int *queue = PyMem_New(int, Py_MAX(n, 1));
-    if (reach == NULL || seen == NULL || queue == NULL) {
-        PyMem_Free(reach); PyMem_Free(seen); PyMem_Free(queue);
-        PyErr_NoMemory();
-        return -1;
-    }
-    /* Only paths capable of reaching this slice's landing matter. */
-    int head = 0, tail = 0;
-    reach[stop] = 1;
-    queue[tail++] = stop;
-    while (head < tail) {
-        int to = queue[head++];
-        for (int e = analysis->reverse_heads[to]; e >= 0;
-             e = analysis->edges[e].reverse_next)
-        {
-            int from = analysis->edges[e].from;
-            if (!reach[from]) {
-                reach[from] = 1;
-                queue[tail++] = from;
-            }
-        }
-    }
-    int result = 0;
-    if (!reach[first]) {
-        goto done;
-    }
-    if (!forward) {
-        /* A backward target must dominate this arrival after the caught PUSH. */
-        int start = node;  /* node == PUSH pc + 1 */
-        if (start >= n) {
-            goto done;
-        }
-        head = tail = 0;
-        seen[start] = 1;
-        queue[tail++] = start;
-        while (head < tail) {
-            int i = queue[head++];
-            if (i == target) {
-                continue;
-            }
-            if (i == current) {
-                goto done;
-            }
-            for (int e = analysis->edge_heads[i]; e >= 0;
-                 e = analysis->edges[e].next)
-            {
-                int j = analysis->edges[e].to;
-                if (!seen[j] && reach[j]) {
-                    seen[j] = 1;
-                    queue[tail++] = j;
-                }
-            }
-        }
-    }
-    memset(seen, 0, (size_t)n);
-    head = tail = 0;
-    seen[first] = 1;
-    queue[tail++] = first;
-    while (head < tail) {
-        int i = queue[head++];
-        if (i == stop) {
-            continue;
-        }
-        if (analysis->context[i] != node || register_context_cut(code, analysis, plan, i)) {
-            goto done;
-        }
-        for (int e = analysis->edge_heads[i]; e >= 0; e = analysis->edges[e].next) {
-            int j = analysis->edges[e].to;
-            if (!reach[j]) {
-                continue;
-            }
-            if (forward && (analysis->edges[e].phase < 0 ||
-                            analysis->edges[e].floor >= 0))
-            {
-                goto done;  /* Forward survival is proved only on normal edges. */
-            }
-            if (j <= i) {
-                goto done;  /* repeated producer/iteration is not the same owner */
-            }
-            /* An exceptional edge releases from its floor, and its recipe
-             * moves values and releases what their homes held */
-            int floor = analysis->edges[e].floor;
-            const int32_t *recipe = _PyIR_Recipe(_PyCode_IR(code),
-                                                 analysis->edges[e].recipe);
-            for (int h = 0; h < analysis->nt; h++) {
-                int home = analysis->nl + h;
-                if (register_plan_has(plan, h) && floor >= 0 &&
-                    (home >= floor ||
-                     register_recipe_source(recipe, home) != home))
-                {
-                    goto done;
-                }
-            }
-            if (!seen[j]) {
-                seen[j] = 1;
-                queue[tail++] = j;
-            }
-        }
-    }
-    result = 1;
-done:
-    PyMem_Free(reach); PyMem_Free(seen); PyMem_Free(queue);
-    return result;
-}
-
-/* A static producer token identifies one dynamic binding only if that
- * producer cannot reenter. Cyclic producers need a stronger generation witness
- * before their saved values can be used for restoration. */
-static int
-register_save_acyclic(RegisterResumeAnalysis *analysis, int producer)
-{
-    int n = analysis->n;
-    if (analysis->save_acyclic == NULL) {
-        analysis->save_acyclic = PyMem_Calloc((size_t)Py_MAX(n, 1), 1);
-        if (analysis->save_acyclic == NULL) {
-            PyErr_NoMemory();
-            return -1;
-        }
-    }
-    if (analysis->save_acyclic[producer]) {
-        return analysis->save_acyclic[producer] == 1;
-    }
-    if ((size_t)n > SIZE_MAX / sizeof(int)) {
-        PyErr_NoMemory();
-        return -1;
-    }
-    unsigned char *seen = PyMem_Calloc((size_t)Py_MAX(n, 1), 1);
-    int *queue = PyMem_New(int, Py_MAX(n, 1));
-    if (seen == NULL || queue == NULL) {
-        PyMem_Free(seen); PyMem_Free(queue);
-        PyErr_NoMemory();
-        return -1;
-    }
-    int head = 0, tail = 0;
-    seen[producer] = 1;
-    queue[tail++] = producer;
-    int result = 1;
-    while (head < tail && result) {
-        int pc = queue[head++];
-        for (int edge = analysis->edge_heads[pc]; edge >= 0;
-             edge = analysis->edges[edge].next)
-        {
-            int next = analysis->edges[edge].to;
-            if (next == producer) {
-                result = 0;
-                break;
-            }
-            if (!seen[next]) {
-                seen[next] = 1;
-                queue[tail++] = next;
-            }
-        }
-    }
-    analysis->save_acyclic[producer] = result ? 1 : 2;
-    PyMem_Free(seen); PyMem_Free(queue);
-    return result;
-}
-
-/* Restoring a genuine unbound local must not expose it to a borrow whose
- * original control flow proved the binding existed. Keep that obligation on
- * every path until an encoded successful outcome guarantees a bound value.
- * Ordinary errors precede the definition; source callback errors follow it. */
-static int
-register_unbound_target_safe(PyCodeObject *code, RegisterResumeAnalysis *analysis,
-                             int target, int local)
-{
-    size_t n = (size_t)Py_MAX(analysis->n, 1);
-    if (n > SIZE_MAX / sizeof(int)) {
-        PyErr_NoMemory();
-        return -1;
-    }
-    unsigned char *seen = PyMem_Calloc(n, 1);
-    int *queue = PyMem_New(int, n);
-    if (seen == NULL || queue == NULL) {
-        PyMem_Free(seen); PyMem_Free(queue);
-        PyErr_NoMemory();
-        return -1;
-    }
-    int head = 0, tail = 0, result = 1;
-    seen[target] = 1;
-    queue[tail++] = target;
-    while (head < tail && result) {
-        int pc = queue[head++];
-        _PyIRWord word = _PyCode_IRWords(code)[pc];
-        if (_PyIR_BindingRead(&_PyCode_IRWords(code)[pc], local) == _PyIR_BINDING_REQUIRES_VALUE) {
-            result = 0;
-            break;
-        }
-        for (int e = analysis->edge_heads[pc]; e >= 0;
-             e = analysis->edges[e].next)
-        {
-            RegisterResumeEdge edge = analysis->edges[e];
-            if (edge.phase >= 0 &&
-                _PyIR_DefinesBinding(word, edge.phase, local))
-            {
-                continue;
-            }
-            if (!seen[edge.to]) {
-                seen[edge.to] = 1;
-                queue[tail++] = edge.to;
-            }
-        }
-    }
-    PyMem_Free(seen); PyMem_Free(queue);
-    return result;
-}
-
-static int
-register_saved_locals_plan(_PyInterpreterFrame *frame, int target,
-                           RegisterResumeAnalysis *analysis, RegisterStoppedState state,
-                           bool can_restore,
-                           RegisterResumePlan *plan)
-{
-    PyCodeObject *code = _PyFrame_GetCode(frame);
-    const int *origins = state.origins;
-    for (int local = 0; local < analysis->nl; local++) {
-        int col = analysis->save_columns[local];
-        if (col < 0) {
-            continue;
-        }
-        int top = state.save_tops[col];
-        if (analysis->save_tops[(size_t)target * analysis->nsave_columns + col] != 0 ||
-            top < 0)
-        {
-            return 0;
-        }
-        if (top == 0) {
-            continue;
-        }
-        _PyLocals_Kind kind = _PyLocals_GetKind(code->co_localspluskinds, local);
-        if (!can_restore || !(kind & CO_FAST_LOCAL) ||
-            (kind & (CO_FAST_CELL | CO_FAST_FREE)) ||
-            !register_origin_chain(analysis->save_parents, analysis->n, top, -1,
-                                     analysis->n))
-        {
-            return 0;
-        }
-        int selected = -1;
-        for (int node = top; node > 0; node = analysis->save_parents[node - 1]) {
-            _PyIRWord word = _PyCode_IRWords(code)[node - 1];
-            if (_PyIR_HandlerFamily[IR_HANDLER(word)] != IR_FAMILY_SaveLocal ||
-                (int)IR_B(word) != local)
-            {
-                return 0;
-            }
-            int acyclic = register_save_acyclic(analysis, node - 1);
-            if (acyclic <= 0) {
-                return acyclic;
-            }
-            int home = -1;
-            for (int j = 0; j < analysis->nt; j++) {
-                if (origins[j] == -node) {
-                    home = analysis->nl + j;
-                    break;
-                }
-            }
-            if (home < 0) {
-                /* Losing any binding-state token leaves an obligation; a
-                 * coincidentally NULL or equal home cannot replace it. */
-                return 0;
-            }
-            if (analysis->save_parents[node - 1] == 0) {
-                selected = home;
-            }
-        }
-        if (selected < analysis->nl) {
-            return 0;
-        }
-        if (PyValue_IsNull(frame->base[selected])) {
-            int safe = register_unbound_target_safe(code, analysis, target, local);
-            if (safe <= 0) {
-                return safe;
-            }
-        }
-        int relative = selected - analysis->nl;
-        if (analysis->required[(size_t)target * analysis->stride + relative / 64] &
-            ((uint64_t)1 << (relative % 64)))
-        {
-            return 0;
-        }
-        for (int i = 0; i < plan->nrestores; i++) {
-            if (plan->restores[i].home == selected) {
-                return 0;
-            }
-        }
-        plan->restores[plan->nrestores++] = (RegisterLocalRestore){local, selected};
-    }
-    return 1;
-}
-
-static int
-register_resume_plan(_PyInterpreterFrame *frame, int current, int target,
-                     RegisterResumeAnalysis *analysis, bool allow_anchor,
-                     RegisterStoppedState phase, RegisterResumePlan *plan)
-{
-    bool committed = phase.kind == REGISTER_RESUME_COMMITTED_NEUTRAL ||
-                     phase.kind == REGISTER_RESUME_COMMITTED;
-    memset(plan->preserve, 0, plan->stride * sizeof(uint64_t));
-    plan->nrestores = 0;
-    int context = phase.context;
-    if (phase.kind == REGISTER_RESUME_COMMITTED &&
-        (context != 0 || !analysis->safe[target]))
-    {
-        /* A pre-site survivor slice cannot prove an already consumed input. */
-        return 0;
-    }
-    bool can_cancel = phase.pc == current &&
-        (phase.kind == REGISTER_RESUME_PRE_WORD ||
-         (committed && context == 0 && analysis->safe[target]));
-    /* Other targets retain the existing strict recipes; the new committed
-     * permission does not reconstruct their required protocol roots. */
-    if (context < 0 || context != analysis->context[target] ||
-        !register_context_chain(analysis, context, -1))
-    {
-        return 0;
-    }
-    if (phase.kind == REGISTER_RESUME_PRE_WORD && phase.pc == current &&
-        context == 0 && analysis->null_states != NULL)
-    {
-        bool empty_saves = true, has_null = false, compatible = true;
-        for (int col = 0; col < analysis->nsave_columns; col++) {
-            empty_saves &= phase.save_tops[col] == 0 &&
-                analysis->save_tops[(size_t)target * analysis->nsave_columns + col] == 0;
-        }
-        for (size_t j = 0; j < analysis->stride; j++) {
-            uint64_t value = analysis->value_required[(size_t)target * analysis->stride + j];
-            uint64_t needs = analysis->null_required[(size_t)target * analysis->stride + j];
-            uint64_t all = analysis->required[(size_t)target * analysis->stride + j];
-            uint64_t available = analysis->null_states[(size_t)current * analysis->stride + j];
-            has_null |= needs != 0;
-            compatible &= value == 0 && (all & ~needs) == 0 &&
-                          (needs & ~available) == 0;
-        }
-        for (int j = 0; j < analysis->nt && compatible; j++) {
-            if ((analysis->null_required[(size_t)target * analysis->stride + j / 64] &
-                 ((uint64_t)1 << (j % 64))) &&
-                !PyValue_IsNull(frame->base[analysis->nl + j]))
-            {
-                compatible = false;
-            }
-        }
-        if (empty_saves && compatible && has_null) {
-            /* A proved NULL input requires no owner to preserve or invent. */
-            return 1;
-        }
-    }
-    int restored = register_saved_locals_plan(frame, target, analysis, phase,
-                                             can_cancel && allow_anchor, plan);
-    if (restored <= 0) {
-        return restored;
-    }
-    if (context == 0) {
-        if (can_cancel && analysis->safe[target]) {
-            /* Inputs needed only by the skipped operation can be retired.
-             * Every target input and protocol obligation was proved above. */
-            return 1;
-        }
-        int pair;
-        /* The existing FOR dynamic-phase proof has ordinary edges only.
-         * Keep that adapter bounded until its own exceptional survival proof
-         * is extended; empty inherited recipes already include EH liveness. */
-        bool ordinary_anchor = allow_anchor && _PyIRSemantic_Stored(
-            _PyFrame_GetCode(frame)).exceptions_size == 0;
-        int result = register_resume_recipe(frame, current, target, analysis->safe,
-                                             analysis->required, ordinary_anchor, &pair);
-        if (result > 0 && pair >= 0) {
-            for (int h = pair; h < pair + 2; h++) {
-                int j = h - analysis->nl;
-                plan->preserve[j / 64] |= (uint64_t)1 << (j % 64);
-            }
-        }
-        return result;
-    }
-    bool forward = target > current;
-    if (!allow_anchor || target == current) {
-        return 0;
-    }
-    if (forward) {
-        if (phase.kind != REGISTER_RESUME_PRE_WORD || phase.pc != current) {
-            return 0;
-        }
-        for (int col = 0; col < analysis->nsave_columns; col++) {
-            if (phase.save_tops[col] != 0 ||
-                analysis->save_tops[(size_t)target * analysis->nsave_columns + col] != 0)
-            {
-                return 0;
-            }
-        }
-    }
-    const int *before = analysis->origins + (size_t)current * analysis->nt;
-    const int *after = analysis->origins + (size_t)target * analysis->nt;
-    for (int node = context; node > 0; node = analysis->parents[node - 1]) {
-        bool found = false;
-        for (int j = 0; j < analysis->nt; j++) {
-            if (before[j] != node || after[j] != node) {
-                continue;
-            }
-            PyValueBorrow value = PyValue_Borrow(frame->base[analysis->nl + j]);
-            if (!PyValue_IsNone(value) &&
-                !(PyValue_IsObject(value) &&
-                  PyExceptionInstance_Check(PyValue_AsKnownObjectBorrow(value))))
-            {
-                return 0;
-            }
-            plan->preserve[j / 64] |= (uint64_t)1 << (j % 64);
-            found = true;
-        }
-        if (!found) {
-            return 0;
-        }
-    }
-    for (size_t j = 0; j < analysis->stride; j++) {
-        uint64_t needs = analysis->required[(size_t)target * analysis->stride + j];
-        if (!can_cancel) {
-            needs |= analysis->required[(size_t)current * analysis->stride + j];
-        }
-        if (needs & ~plan->preserve[j]) {
-            return 0;
-        }
-    }
-    return register_caught_slice(_PyFrame_GetCode(frame), analysis, plan,
-                                  current, target, context, forward);
-}
-
 static int *
 marklines(PyCodeObject *code, int len)
 {
@@ -3585,9 +1541,9 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
     _PyInterpreterFrame *frame_at_line = self->f_frame;
     int real_current = _PyFrame_InstrOffset(frame_at_line, frame_at_line->instr_ptr);
     _PyThreadStateImpl *line_tstate = (_PyThreadStateImpl *)PyThreadState_GET();
-    RegisterStoppedState identity_phase = register_stopped_state(
-        self, real_current, what_event, false, line_tstate->observed_frame);
-    if (!is_suspended && identity_phase.kind == REGISTER_RESUME_PRE_WORD &&
+    _PyFrameJumpStoppedState identity_phase = _PyFrameJump_StoppedState(
+        self, real_current, what_event, line_tstate->observed_frame);
+    if (!is_suspended && identity_phase.kind == _PY_FRAME_JUMP_PRE_WORD &&
         PyCode_Addr2Line(code, _PyCode_WordOffset(code, real_current)) == new_lineno)
     {
         PyMem_Free(lines);
@@ -3611,57 +1567,35 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
                         "jump requires a suspended or protected owner recipe");
         return -1;
     }
-    RegisterResumeAnalysis analysis = {0};
-    RegisterResumePlan plan = {0};
+    _PyFrameJumpAnalysis analysis = {0};
+    _PyFrameJumpPlan plan = {0};
     int current = _PyFrame_InstrOffset(self->f_frame, self->f_frame->instr_ptr);
-    bool pending_call = false;
     _PyInterpreterFrame *observed =
         ((_PyThreadStateImpl *)PyThreadState_GET())->observed_frame;
-    _PyInterpreterFrame *child = observed;
+    /* A frame that is not the innermost observed frame has a call in flight:
+     * its callee is running or has not yet returned to it. As upstream, the
+     * jump is refused; a waiting caller's continuation changes only through
+     * the monitoring walk. */
     if (observed != self->f_frame) {
-        while (child != NULL && child->previous != self->f_frame) {
-            child = child->previous;
-        }
-        if (child == NULL) {
-            PyMem_Free(lines);
-            PyErr_SetString(PyExc_ValueError, "frame is not an active observer ancestor");
-            return -1;
-        }
+        PyMem_Free(lines);
+        PyErr_SetString(PyExc_ValueError, "can't jump during a call");
+        return -1;
     }
-    else {
-        child = NULL;
-    }
-    if (child != NULL) {
-        int family = _PyIR_HandlerFamily[_PyCode_InstrHandler(code, current)];
-        if (child->external || _PyIRSemantic_Stored(code).exceptions_size ||
-            self->f_frame->return_slot != _PyFrame_DiscardSlot(self->f_frame) ||
-            (family != IR_FAMILY_Call && family != IR_FAMILY_CallKw))
-        {
-            PyMem_Free(lines);
-            PyErr_SetString(PyExc_ValueError,
-                            "jump requires an unsupported active call recipe");
-            return -1;
-        }
-        /* The child consumed the argument window. Its successful completion,
-         * rather than the consumed CALL input state, is the source state. */
-        current = _PyFrame_InstrOffset(self->f_frame, self->f_frame->return_pc);
-        pending_call = true;
-    }
-    if (!pending_call && self->f_source_event >= 0) {
+    if (self->f_source_event >= 0) {
         _PyIRObservationEvent event;
         _PyIRObservation_Event(&source, (uint32_t)self->f_source_event, &event);
         current = event.to;
     }
-    RegisterStoppedState phase = register_stopped_state(self, current, what_event,
-                                                       pending_call, observed);
-    if (register_resume_analyze(self->f_frame, !pending_call,
-                              phase.kind == REGISTER_RESUME_PRE_WORD, &analysis) < 0) {
+    _PyFrameJumpStoppedState phase = _PyFrameJump_StoppedState(self, current, what_event,
+                                                       observed);
+    if (_PyFrameJump_Analyze(self->f_frame,
+                              phase.kind == _PY_FRAME_JUMP_PRE_WORD, &analysis) < 0) {
         PyMem_Free(lines);
         return -1;
     }
-    int bound = register_stopped_state_bind(self, &analysis, &phase);
+    int bound = _PyFrameJump_BindStoppedState(self, &analysis, &phase);
     if (bound <= 0) {
-        register_resume_analysis_clear(&analysis);
+        _PyFrameJump_AnalysisClear(&analysis);
         PyMem_Free(lines);
         if (bound == 0) {
             PyErr_SetString(PyExc_ValueError,
@@ -3674,8 +1608,8 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
     plan.restores = PyMem_Calloc((size_t)Py_MAX(analysis.nsave_columns, 1),
                                  sizeof(*plan.restores));
     if (plan.preserve == NULL || plan.restores == NULL) {
-        register_resume_plan_clear(&plan);
-        register_resume_analysis_clear(&analysis);
+        _PyFrameJump_PlanClear(&plan);
+        _PyFrameJump_AnalysisClear(&analysis);
         PyMem_Free(lines);
         PyErr_NoMemory();
         return -1;
@@ -3683,13 +1617,13 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
     /* A source callback observes a post-operation edge. Require its actual
      * context to agree with the selected landing's derived context; merging
      * at event.to alone cannot establish the stopped phase. */
-    if (!pending_call && self->f_source_event >= 0) {
+    if (self->f_source_event >= 0) {
         _PyIRObservationEvent event;
         _PyIRObservation_Event(&source, (uint32_t)self->f_source_event, &event);
         int *origins = PyMem_New(int, Py_MAX(analysis.nt, 1));
         if (origins == NULL) {
-            register_resume_analysis_clear(&analysis);
-            register_resume_plan_clear(&plan); PyMem_Free(lines);
+            _PyFrameJump_AnalysisClear(&analysis);
+            _PyFrameJump_PlanClear(&plan); PyMem_Free(lines);
             PyErr_NoMemory();
             return -1;
         }
@@ -3697,14 +1631,14 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
                (size_t)analysis.nt * sizeof(int));
         int *saved = PyMem_New(int, Py_MAX(analysis.nsave_columns, 1));
         if (saved == NULL) {
-            PyMem_Free(origins); register_resume_analysis_clear(&analysis);
-            register_resume_plan_clear(&plan); PyMem_Free(lines);
+            PyMem_Free(origins); _PyFrameJump_AnalysisClear(&analysis);
+            _PyFrameJump_PlanClear(&plan); PyMem_Free(lines);
             PyErr_NoMemory();
             return -1;
         }
         memcpy(saved, analysis.save_tops + (size_t)event.from * analysis.nsave_columns,
                (size_t)analysis.nsave_columns * sizeof(int));
-        int context = register_context_normal(code, event.from, event.edge,
+        int context = _PyFrameJump_ContextNormal(code, event.from, event.edge,
                                               &analysis, analysis.context[event.from],
                                               saved, origins);
         PyMem_Free(origins);
@@ -3717,12 +1651,12 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
         }
     }
     int best_addr = -1;
-    RegisterStoppedState selected_phase = phase;
-    RegisterStoppedState source_phase = {.kind = REGISTER_RESUME_OTHER, .pc = current};
+    _PyFrameJumpStoppedState selected_phase = phase;
+    _PyFrameJumpStoppedState source_phase = {.kind = _PY_FRAME_JUMP_OTHER, .pc = current};
     /* Source-only target selection retains its prior conservative site row,
      * never the transferred POST row or its cancellation authority. */
     if (current >= 0) {
-        (void)register_stopped_state_bind(self, &analysis, &source_phase);
+        (void)_PyFrameJump_BindStoppedState(self, &analysis, &source_phase);
     }
     int recipe = 0;
     if (current >= 0 && current < len) {
@@ -3730,8 +1664,8 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
             if (lines[i] != new_lineno) {
                 continue;
             }
-            recipe = register_resume_plan(self->f_frame, current, i, &analysis,
-                                          !pending_call, phase, &plan);
+            recipe = _PyFrameJump_Plan(self->f_frame, current, i, &analysis,
+                                          phase, &plan);
             if (recipe != 0) {
                 if (recipe > 0) {
                     best_addr = i;
@@ -3740,13 +1674,13 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
             }
         }
         for (uint32_t j = 0;
-             phase.kind != REGISTER_RESUME_COMMITTED && best_addr < 0 &&
+             phase.kind != _PY_FRAME_JUMP_COMMITTED && best_addr < 0 &&
              recipe >= 0 && j < source.nrecords; j++) {
             _PyIRObservationEvent event;
             _PyIRObservation_Event(&source, j, &event);
             if (event.line == new_lineno && event.handler < 0) {
-                recipe = register_resume_plan(self->f_frame, current, event.to,
-                                              &analysis, !pending_call,
+                recipe = _PyFrameJump_Plan(self->f_frame, current, event.to,
+                                              &analysis,
                                               source_phase,
                                               &plan);
                 if (recipe > 0) {
@@ -3757,10 +1691,10 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
             }
         }
     }
-    register_resume_analysis_clear(&analysis);
+    _PyFrameJump_AnalysisClear(&analysis);
     PyMem_Free(lines);
     if (best_addr < 0) {
-        register_resume_plan_clear(&plan);
+        _PyFrameJump_PlanClear(&plan);
         if (recipe >= 0) {
             PyErr_SetString(PyExc_ValueError,
                             "jump requires an incoming temporary register owner");
@@ -3775,10 +1709,10 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
         // Counting every unbound local is overly-cautious, but a full flow
         // analysis (like we do in the compiler) is probably too expensive.
         unbound += PyValue_IsNull(self->f_frame->base[i]) &&
-                   !register_plan_restores_local(&plan, i);
+                   !_PyFrameJump_PlanRestoresLocal(&plan, i);
     }
     if (self->f_lineno_generation == UINT64_MAX) {
-        register_resume_plan_clear(&plan);
+        _PyFrameJump_PlanClear(&plan);
         PyErr_SetString(PyExc_OverflowError, "debugger redirect generation exhausted");
         return -1;
     }
@@ -3787,12 +1721,11 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
     _PyInstr *before_return = frame->return_pc;
     int before_event = self->f_source_event;
     uint64_t before_generation = self->f_lineno_generation;
-    int before_pending = frame->pending_redirect;
     if (unbound) {
         const char *e = "assigning None to %d unbound local%s";
         const char *s = (unbound == 1) ? "" : "s";
         if (PyErr_WarnFormat(PyExc_RuntimeWarning, 0, e, unbound, s)) {
-            register_resume_plan_clear(&plan);
+            _PyFrameJump_PlanClear(&plan);
             return -1;
         }
         /* Warning hooks may execute Python and redirect this same frame.
@@ -3801,34 +1734,33 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
         if (self->f_frame != frame || frame->instr_ptr != before_pc ||
             frame->return_pc != before_return ||
             self->f_source_event != before_event ||
-            self->f_lineno_generation != before_generation ||
-            frame->pending_redirect != before_pending)
+            self->f_lineno_generation != before_generation)
         {
-            register_resume_plan_clear(&plan);
+            _PyFrameJump_PlanClear(&plan);
             return 0;
         }
-        if (register_resume_analyze(frame, !pending_call,
-                                    selected_phase.kind == REGISTER_RESUME_PRE_WORD,
+        if (_PyFrameJump_Analyze(frame,
+                                    selected_phase.kind == _PY_FRAME_JUMP_PRE_WORD,
                                     &analysis) < 0) {
-            register_resume_plan_clear(&plan);
+            _PyFrameJump_PlanClear(&plan);
             return -1;
         }
         bool phase_valid = true;
-        if (selected_phase.kind != REGISTER_RESUME_OTHER) {
+        if (selected_phase.kind != _PY_FRAME_JUMP_OTHER) {
             _PyThreadStateImpl *impl = (_PyThreadStateImpl *)PyThreadState_GET();
-            RegisterStoppedState fresh = register_stopped_state(
+            _PyFrameJumpStoppedState fresh = _PyFrameJump_StoppedState(
                 self, current, PyThreadState_GET()->what_event,
-                pending_call, impl->observed_frame);
+                impl->observed_frame);
             phase_valid = fresh.kind == selected_phase.kind && fresh.pc == current;
             selected_phase = fresh;
         }
         /* Every view borrows this analysis or its request-owned copied row;
          * the previous analysis was released before preparation callbacks. */
         if (phase_valid) {
-            int bound = register_stopped_state_bind(self, &analysis, &selected_phase);
+            int bound = _PyFrameJump_BindStoppedState(self, &analysis, &selected_phase);
             if (bound < 0) {
-                register_resume_analysis_clear(&analysis);
-                register_resume_plan_clear(&plan);
+                _PyFrameJump_AnalysisClear(&analysis);
+                _PyFrameJump_PlanClear(&plan);
                 return -1;
             }
             phase_valid = bound > 0;
@@ -3836,16 +1768,16 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
         /* A source-only target deliberately selected OTHER must not gain
          * cancellation authority merely because preparation called Python. */
         int valid = phase_valid
-            ? register_resume_plan(frame, current, best_addr, &analysis,
-                                   !pending_call, selected_phase, &plan)
+            ? _PyFrameJump_Plan(frame, current, best_addr, &analysis,
+                                   selected_phase, &plan)
             : 0;
-        register_resume_analysis_clear(&analysis);
+        _PyFrameJump_AnalysisClear(&analysis);
         if (valid < 0) {
-            register_resume_plan_clear(&plan);
+            _PyFrameJump_PlanClear(&plan);
             return -1;
         }
         if (!valid) {
-            register_resume_plan_clear(&plan);
+            _PyFrameJump_PlanClear(&plan);
             PyErr_SetString(PyExc_ValueError,
                             "jump owner state changed during warning");
             return -1;
@@ -3854,43 +1786,39 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
     int nslots = code->co_framesize - FRAME_SPECIALS_SIZE;
     PyValue *retired = NULL;
     PyValue *restored_values = NULL;
-    if (!pending_call) {
-        size_t count = (size_t)(nslots - _PyCode_IRFixed(code)) + plan.nrestores;
-        if (count > SIZE_MAX / sizeof(PyValue)) {
-            register_resume_plan_clear(&plan);
-            PyErr_NoMemory();
-            return -1;
-        }
-        retired = PyMem_New(PyValue, Py_MAX(count, 1));
-        restored_values = PyMem_Calloc((size_t)Py_MAX(plan.nrestores, 1), sizeof(PyValue));
-        if (retired == NULL || restored_values == NULL) {
-            PyMem_Free(retired); PyMem_Free(restored_values);
-            register_resume_plan_clear(&plan);
-            PyErr_NoMemory();
-            return -1;
-        }
+    size_t count = (size_t)(nslots - _PyCode_IRFixed(code)) + plan.nrestores;
+    if (count > SIZE_MAX / sizeof(PyValue)) {
+        _PyFrameJump_PlanClear(&plan);
+        PyErr_NoMemory();
+        return -1;
+    }
+    retired = PyMem_New(PyValue, Py_MAX(count, 1));
+    restored_values = PyMem_Calloc((size_t)Py_MAX(plan.nrestores, 1), sizeof(PyValue));
+    if (retired == NULL || restored_values == NULL) {
+        PyMem_Free(retired); PyMem_Free(restored_values);
+        _PyFrameJump_PlanClear(&plan);
+        PyErr_NoMemory();
+        return -1;
     }
     /* No callback is possible between the final proof and the commit. */
     int nretired = 0;
     for (int i = 0; i < plan.nrestores; i++) {
-        RegisterLocalRestore action = plan.restores[i];
+        _PyFrameJumpRestore action = plan.restores[i];
         restored_values[i] = frame->base[action.home];
         frame->base[action.home] = PyValue_NULL;
         retired[nretired++] = frame->base[action.local];
         frame->base[action.local] = PyValue_NULL;
     }
-    if (!pending_call) {
-        int fixed = _PyCode_IRFixed(code);
-        for (int slot = fixed; slot < nslots; slot++) {
-            if (!register_plan_has(&plan, slot - fixed)) {
-                retired[nretired++] = frame->base[slot];
-                frame->base[slot] = PyValue_NULL;
-            }
+    int fixed = _PyCode_IRFixed(code);
+    for (int slot = fixed; slot < nslots; slot++) {
+        if (!_PyFrameJump_PlanHas(&plan, slot - fixed)) {
+            retired[nretired++] = frame->base[slot];
+            frame->base[slot] = PyValue_NULL;
         }
     }
     for (int i = 0; i < code->co_nlocalsplus; i++) {
         if (PyValue_IsNull(frame->base[i]) &&
-            !register_plan_restores_local(&plan, i))
+            !_PyFrameJump_PlanRestoresLocal(&plan, i))
         {
             frame->base[i] = PyValue_None;
         }
@@ -3900,7 +1828,7 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
         restored_values[i] = PyValue_NULL;
     }
     PyMem_Free(restored_values);
-    register_resume_plan_clear(&plan);
+    _PyFrameJump_PlanClear(&plan);
     /* Commit the continuation before any closing callback. A suspended
      * caller's overlap remains untouched until its child retires. */
     self->f_lineno_generation++;
@@ -3909,10 +1837,6 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
     self->f_frame->return_pc = _PyFrame_InstrAt(self->f_frame, best_addr);
     self->f_source_event = -1;
     self->f_source_event_error = -1;
-    if (pending_call) {
-        self->f_frame->pending_redirect = 1;
-        return 0;
-    }
     self->f_frame->instr_ptr = self->f_frame->return_pc;
     _PyEval_InvalidateSourceErrors(PyThreadState_GET(), self->f_frame);
     /* All surplus owners are detached before the first callback. A nested
@@ -4038,13 +1962,13 @@ frame_dealloc(PyObject *op)
      * callback; the untracked object's fields are not conservative roots. */
     PyObject *observers[] = {
         (PyObject *)f->f_back, f->f_trace, f->f_extra_locals,
-        f->f_locals_cache, f->f_overwritten_fast_locals,
+        f->f_locals_cache, f->f_parked,
     };
     f->f_back = NULL;
     f->f_trace = NULL;
     f->f_extra_locals = NULL;
     f->f_locals_cache = NULL;
-    f->f_overwritten_fast_locals = NULL;
+    f->f_parked = NULL;
 
     /* GH-106092: If f->f_frame was on the stack and we reached the maximum
      * nesting depth for deallocations, the trashcan may have delayed this
@@ -4073,7 +1997,7 @@ frame_traverse(PyObject *op, visitproc visit, void *arg)
     Py_VISIT(f->f_trace);
     Py_VISIT(f->f_extra_locals);
     Py_VISIT(f->f_locals_cache);
-    Py_VISIT(f->f_overwritten_fast_locals);
+    Py_VISIT(f->f_parked);
     if (f->f_frame->owner != FRAME_OWNED_BY_FRAME_OBJECT) {
         return 0;
     }
@@ -4089,7 +2013,7 @@ frame_tp_clear(PyObject *op)
     Py_CLEAR(f->f_trace);
     Py_CLEAR(f->f_extra_locals);
     Py_CLEAR(f->f_locals_cache);
-    Py_CLEAR(f->f_overwritten_fast_locals);
+    Py_CLEAR(f->f_parked);
 
     _PyFrame_ClearLocals(f->f_frame);
     return 0;
@@ -4236,7 +2160,7 @@ _PyFrame_New_NoTrack(PyCodeObject *code)
     f->f_lineno_generation = 0;
     f->f_extra_locals = NULL;
     f->f_locals_cache = NULL;
-    f->f_overwritten_fast_locals = NULL;
+    f->f_parked = NULL;
     f->f_weakreflist = NULL;
     return f;
 }

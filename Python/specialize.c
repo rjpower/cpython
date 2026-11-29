@@ -770,7 +770,7 @@ unspecialize(_PyInstr *instr)
 }
 
 /* The adaptation rows of the register instruction families
- * (Python/register_ops/core.rop; pycore_rop_rows.h). */
+ * (Python/register_ops/lib/*.rop; pycore_rop_rows.h). */
 
 void
 _PyRop_Backoff(_PyFbHeader *h)

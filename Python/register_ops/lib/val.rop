@@ -1,0 +1,85 @@
+// Integer rows
+
+extern primitive val.BothInlineInt(%a: B, %b: B)
+  -> Bool
+  effects()
+  test(inline_int(a), inline_int(b))
+  c PyValue_BothInlineInt as bool
+  evidence(
+    review: "Reviewed G0c2. pycore_value.h: (a & b) >= Py_INT_BASE on the two words.",
+    contract: "No memory, no failure, no callback; true exactly when both words are inline ints"
+              "(the AND has the top Py_INT_SHIFT bits set only if both do).");
+
+extern primitive val.IntScaled(%v: B)
+  -> Scaled51
+  effects()
+  requires(inline_int(v))
+  c _PyValue_IntScaled as scalar
+  evidence(
+    review: "Reviewed G0c2. pycore_value.h: the word shifted left by Py_INT_SHIFT.",
+    contract: "Inline int required (asserted); pure bit arithmetic.");
+
+// An operand of an admitted pair, decoded once for the compute that follows
+extern primitive val.AsDouble(%v: B)
+  -> F64
+  effects()
+  requires(inline_number(v))
+  c PyValue_NumberAsDouble as scalar
+  evidence(
+    review: "TB. pycore_value.h: the inline float's double, or the inline int's value converted to"
+            "double.",
+    contract: "Reads the word: no memory, no failure, no callback.");
+
+// Value tests
+
+extern primitive val.IsObject(%v: B)
+  -> Bool
+  effects()
+  test(object(v))
+  c PyValue_IsPointerSpace as bool
+  evidence(
+    review: "pycore_value.h: bits < Py_PTR_LIMIT. Of PyValue_IsObject's other tests, bits > 2"
+            "excludes NULL, which a B never is, and bit 1 is a debug build's PyValue_Wrap()"
+            "pointer, which no B holds (_PyRop_IsObject).",
+    contract: "A comparison of the word: no memory, no callee, no failure. A B is never NULL,"
+              "which the C row requires.");
+
+extern primitive val.AsObject(%v: B)
+  -> Obj
+  effects()
+  requires(object(v))
+  c PyValue_AsKnownObjectBorrow as pointer
+  evidence(
+    review: "pycore_value.h: the object pointer of a word that holds an object.",
+    contract: "Bit arithmetic on the word, no heap access, no count, no failure.");
+
+extern primitive val.Present(%m: Maybe<B>)
+  -> Bool
+  effects()
+  test(present(m))
+  c _PyValue_BorrowPresent as bool
+  evidence(
+    review: "pycore_attr_recipe.h: not NULL.",
+    contract: "A comparison of the word: no memory, no callee.");
+
+// The word of a float that is not NaN, which holds the double and owns no
+// count (hit); NaN, which only a box holds, is cold (absent, box_float)
+extern primitive val.FloatWord(%z: F64)
+  cases(hit(%v: O), cold absent())
+  effects()
+  ensures(hit.exact<float>(v))
+  c _PyValue_FloatWord as bool_out_hit
+  evidence(
+    review: "J5. pycore_value.h PyValue_FromDouble's path for a double that is not NaN,"
+            "PyValue_FromDoubleNotNaN.",
+    contract: "Reads the double: no memory, no failure.");
+
+// The bool object that a test makes: the test's result, inverted when asked
+extern primitive val.TruthObject(%t: Bool, %invert: Bool)
+  -> O
+  effects()
+  ensures(result.exact<bool>(result))
+  c _PyRop_TruthObject as value
+  evidence(
+    review: "Reviewed P5. bytecodes.c _TO_BOOL and UNARY_NOT: PyValue_True or False.",
+    contract: "True and False are immortal: no count, no memory, no failure.");

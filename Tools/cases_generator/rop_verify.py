@@ -54,8 +54,8 @@ from rop_alloc import ALLOC_PENDING
 from rop_print import effect_text, exit_label, expr_text, op_label, type_text
 from rop_model import FieldRef, LayoutType
 import rop_layouts
-from rop_layouts import (AS, COMPARES, FB_LOAD, INIT_FIELD, LOAD_FIELD, STORE_FIELD,
-                         TYPE_OBJECT)
+from rop_layouts import (AS, COMPARES, FB_LOAD, INIT_FIELD, INLINE_VALUES, LOAD_FIELD,
+                         STORE_FIELD, TYPE_OBJECT)
 
 
 class Rule(enum.Enum):
@@ -110,7 +110,7 @@ ADAPTATION = frozenset({Effect.reads, Effect.writes, Effect.allocates})
 # Facts of mutable heap state: they die at every KILLS site.  The others
 # are properties of the value itself (a static type refuses __class__
 # assignment), and live as long as the value is held.
-HEAP_FACTS = frozenset({Fact.type_version, Fact.has_values, Fact.in_bounds})
+HEAP_FACTS = frozenset({Fact.type_version, Fact.has_values, Fact.in_bounds, Fact.shape_is})
 
 # Types of borrowed references: a value that may be freed or replaced
 REFERENCE_HANDLES = frozenset({Handle.B, Handle.Obj, Handle.Fun, Handle.Gen,
@@ -152,6 +152,9 @@ def implied(f: FactT) -> set[FactT]:
             out.add(FactT(Fact.object, None, one))
     elif f.fact in (Fact.type_version, Fact.has_values):
         out |= {FactT(Fact.object, None, one), FactT(Fact.nonnull, None, one)}
+    elif f.fact == Fact.shape_is:
+        # An owner has a shape only while its inline values are valid
+        out |= implied(FactT(Fact.has_values, None, one))
     elif f.fact in (Fact.object, Fact.tagged_index, Fact.present, Fact.inline_number):
         out.add(FactT(Fact.nonnull, None, one))
     return out
@@ -1230,9 +1233,44 @@ def field_op(w: Walk, st: State, e: Call, vid: str) -> None:
                     shown = fact_text(Fact.exact, lay.exact, (expr_text(e.args[0]),))
                     w.report(e.span, Rule.facts, f"{what} requires {shown}, which no "
                              "dominating fact proves")
+    elif e.callee in rop_layouts.SLOT_VIEWS:
+        view = rop_layouts.SLOT_VIEWS[e.callee]
+        use_effect(w, st, Effect.reads, e.span, what, frozenset((rop_layouts.SLOT_ALIAS,)))
+        # A borrow of the word in the slot: it dies at any heap kill
+        st.refs[vid] = Ref(RefKind.interior, e.span, what)
+        if None not in args:
+            roles = {"o": st.canonical(args[0]), "r": st.canonical(args[1])}
+            shown = {"o": expr_text(e.args[0]), "r": expr_text(e.args[1])}
+            for fact, subjects in view.admits:
+                if not st.has(FactT(fact, None, tuple(roles[s] for s in subjects))):
+                    text = fact_text(fact, None, (shown[s] for s in subjects))
+                    w.report(e.span, Rule.facts, f"{what} requires {text}, which no "
+                             "dominating fact proves")
+    elif e.callee == INLINE_VALUES:
+        use_effect(w, st, Effect.reads, e.span, what, VIEW_READS)
+        # A pointer into the object: it dies at any heap kill
+        st.refs[vid] = Ref(RefKind.interior, e.span, what)
+        if args[0] is not None and values_recipe_of(st, st.canonical(args[0])) is None:
+            w.report(e.span, Rule.facts, f"{what} requires obj.TypeIs({expr_text(e.args[0])}, "
+                     "r) and fb.ValuesRecipe(r) of one recipe r, which no dominating fact "
+                     "proves")
     elif e.callee == FB_LOAD:
         if args[0] is not None and args[0] in w.fb and isinstance(e.args[1], Name):
             w.feedback.append((AccessMode.read, f"entry.{e.args[1].name}", e.span, what))
+
+
+# What obj.InlineValues reads: the object's type and its basic size
+VIEW_READS = frozenset(("Object.type", "Type.basicsize"))
+
+
+def values_recipe_of(st: State, o: str) -> str | None:
+    """A recipe r with obj.TypeIs(o, r) and fb.ValuesRecipe(r): a type
+    version of o recorded on a type with inline values"""
+    for f in st.facts:
+        if (f.fact == Fact.type_version and f.subjects[0] == o
+                and st.has(FactT(Fact.values_recipe, None, (f.subjects[1],)))):
+            return f.subjects[1]
+    return None
 
 
 # Allocations (jit.md §3.3)

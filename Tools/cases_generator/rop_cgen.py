@@ -32,8 +32,8 @@ from rop_model import (Arm, EnumType, BoolLit, Branch, Binding, Block, Call, Cal
 from rop_expand import (Facts, FlatGraph, Unsupported, arm_facts, edges_of, facts_at, flatten,
                         successors, value_macro)
 import rop_layouts
-from rop_layouts import (AS, COMPARES, FB_LOAD, INIT_FIELD, LOAD_FIELD, MAKE_RECIPE, STORE_FIELD,
-                         TYPE_OBJECT,
+from rop_layouts import (AS, COMPARES, FB_LOAD, INIT_FIELD, INLINE_VALUES, LOAD_FIELD,
+                         MAKE_RECIPE, STORE_FIELD, TYPE_OBJECT,
                          Layouts)
 from rop_catalog import BuiltinType, Mutability
 
@@ -1116,6 +1116,10 @@ class ArmLowerer:
         if e.callee == AS:
             assert isinstance(e.args[1], Name)
             return LayoutType(e.args[1].name)
+        if e.callee == INLINE_VALUES:
+            return LayoutType("InlineValues")
+        if e.callee in rop_layouts.SLOT_VIEWS:
+            return rop_layouts.SLOT_VIEWS[e.callee].result
         if e.callee == FB_LOAD:
             t = self.type_of(e.args[0])
             lay = lays.of_schema_type(t)
@@ -1177,6 +1181,17 @@ class ArmLowerer:
             if self.type_of(base) in (HandleType(Handle.B), HandleType(Handle.O)):
                 text = f"PyValue_AsKnownObjectBorrow({text})"
             return f"(({ctype} *)({text}))"
+        if e.callee in rop_layouts.SLOT_VIEWS:
+            o, r = e.args
+            recipe = lays.of_schema_type(self.type_of(r))
+            assert recipe is not None
+            offset = lays.field(recipe.name, "offset")
+            assert offset is not None
+            return rop_layouts.SLOT_VIEWS[e.callee].c.format(
+                o=self.expr_text(o), off=f"({self.expr_text(r)}).{offset.member}")
+        if e.callee == INLINE_VALUES:
+            (base,) = e.args
+            return f"_PyObject_InlineValues((PyObject *)({self.expr_text(base)}))"
         if e.callee == FB_LOAD:
             base, name = e.args
             assert isinstance(name, Name)

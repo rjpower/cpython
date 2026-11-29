@@ -111,7 +111,8 @@ _PyAttr_PolyShape(const _PyInterpreterFrame *frame, const _PyFbAttr *fb,
     out->aux = poly->aux[i];
     out->offset = poly->index[i];
     out->read_kind = _Py_FB_READ_SHAPE;
-    out->values_layout = false;
+    // A shape row is of a type with inline values (fb.ValuesRecipe)
+    out->values_layout = true;
     return true;
 #else
     (void)frame; (void)fb; (void)o; (void)out;
@@ -141,17 +142,6 @@ _PyAttr_PolyMethod(const _PyInterpreterFrame *frame, const _PyFbAttr *fb,
     return true;
 }
 
-static inline bool
-_PyAttr_ShapeCurrent(PyObject *o, _PyAttrRecipe r)
-{
-#ifdef Py_SHAPES
-    return _PyObject_Shape(o) == r.aux;
-#else
-    (void)o; (void)r;
-    return false;
-#endif
-}
-
 static inline PyValueBorrow
 _PyAttr_BorrowMethod(_PyAttrRecipe r)
 {
@@ -162,20 +152,6 @@ static inline bool
 _PyAttr_InstanceVersion(PyObject *o, _PyAttrRecipe r)
 {
     return FT_ATOMIC_LOAD_UINT_RELAXED(Py_TYPE(o)->tp_version_tag) == r.type_version;
-}
-
-static inline PyValueBorrow
-_PyAttr_BorrowValueSlotFilled(PyObject *o, _PyAttrRecipe r)
-{
-    PyValueBorrow found = PyValue_Borrow(*_PyObject_ValueSlot(o, r.offset));
-    assert(!PyValue_IsNull(found));
-    return found;
-}
-
-static inline PyValueBorrow
-_PyAttr_BorrowValueSlot(PyObject *o, _PyAttrRecipe r)
-{
-    return PyValue_Borrow(*_PyObject_ValueSlot(o, r.offset));
 }
 
 /* Stores.  The arms guard first, without the lock, so that a word that
@@ -210,25 +186,6 @@ _PyAttr_StoreValuesReady(PyObject *o, _PyAttrRecipe r)
     (void)r;
 #endif
     return true;
-}
-
-/* The owner's shape is the recipe's and the recipe's slot is filled (a
-   store replaces it) or vacant (a store adds it).  The shape proves this
-   for an entry written for this handler; the test of the slot keeps a
-   store from filling a filled slot when the entry was rewritten for
-   another nomination. */
-static inline bool
-_PyAttr_StoreShapeFilled(PyObject *o, _PyAttrRecipe r)
-{
-    return _PyAttr_ShapeCurrent(o, r)
-        && !PyValue_IsNull(*_PyObject_ValueSlot(o, r.offset));
-}
-
-static inline bool
-_PyAttr_StoreShapeVacant(PyObject *o, _PyAttrRecipe r)
-{
-    return _PyAttr_ShapeCurrent(o, r)
-        && PyValue_IsNull(*_PyObject_ValueSlot(o, r.offset));
 }
 
 /* The managed dict has an entry at the recipe's hint whose key is the name
@@ -378,18 +335,6 @@ _PyAttr_HintedEntry(PyObject *o, PyObject *name, _PyAttrRecipe r)
     return PyValue_Borrow(ep->me_value);
 }
 
-/* A _Py_T_OBJECT member or __class__: a PyObject * field of the owner; NULL
-   (absent) when the field is NULL */
-static inline PyValueBorrow
-_PyAttr_BorrowPointerSlot(PyObject *o, _PyAttrRecipe r)
-{
-    PyObject *field = *(PyObject **)((char *)o + r.offset);
-    if (field == NULL) {
-        return PyValue_Borrow(PyValue_NULL);
-    }
-    return PyValue_Borrow(PyValue_FromObjectBorrow(field));
-}
-
 /* The owner is a class with the recipe's own version, and a metaclass with
    the recipe's version when the nomination required one */
 static inline bool
@@ -415,14 +360,6 @@ _PyAttr_GilBuilt(void)
 #else
     return true;
 #endif
-}
-
-/* The receiver has a dictionary slot that holds no dictionary yet */
-static inline bool
-_PyAttr_LazyDictAbsent(PyObject *o, _PyAttrRecipe r)
-{
-    char *ptr = (char *)o + MANAGED_DICT_OFFSET + r.offset;
-    return FT_ATOMIC_LOAD_PTR_ACQUIRE(*(PyObject **)ptr) == NULL;
 }
 
 /* The function that the recipe's classmethod wraps; NULL (absent) unless it

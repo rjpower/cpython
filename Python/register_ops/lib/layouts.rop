@@ -16,6 +16,8 @@ layout Type : Object c PyTypeObject exact(type) dealloc custom(type_dealloc) {
   version: U32 atomic c tp_version_tag;
   // Py_TPFLAGS_*: set when the type is created or readied
   flags: U64 atomic c tp_flags;
+  // An instance's size before its inline values, if it has them
+  basicsize: Size init c tp_basicsize;
   // The type indexes its instances through it (a subtype inherits it with
   // tp_iter)
   iteritem: Ptr<Raw> mutable c _tp_iteritem;
@@ -24,7 +26,26 @@ layout Type : Object c PyTypeObject exact(type) dealloc custom(type_dealloc) {
 layout HeapType : Type c PyHeapTypeObject dealloc custom(type_dealloc) {
 }
 
-layout InlineValues c _dictvalues {
+// The values of an object's managed dictionary while they live in the
+// object (obj.InlineValues), or a split dictionary's values (Dict.values).
+// The insertion order is a byte array after values[capacity].
+layout InlineValues c PyDictValues dealloc owns(values) {
+  capacity: U8 init c capacity;
+  // Appended to with a release store (_PyDictValues_AddToInsertionOrder)
+  size: U8 atomic c size;
+  // Cleared, from any thread, when a dictionary takes the values over
+  valid: U8 atomic c valid;
+  // An index into the type's shapes, or _Py_SHAPE_NONE: written by the
+  // owner's stores (a shapes build only)
+  shape: U8 mutable c shape;
+  values: Inline<Array<Maybe<V>>> mutable c values;
+}
+
+// The words of an instance at the byte offsets that its type's attribute
+// recipes record (inline values, __slots__ members, object members, the
+// dictionary pointer): the alias class of the slot views (obj.ValueSlot and
+// its kin), which C addresses from the object
+layout Slot c PyObject {
 }
 
 layout Dict : Object c PyDictObject exact(dict) dealloc custom(dict_dealloc) {

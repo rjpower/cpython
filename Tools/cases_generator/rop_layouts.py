@@ -43,6 +43,9 @@ MAKE_RECIPE = "fb.MakeRecipe"
 AS = "obj.As"
 FB_LOAD = "fb.Load"
 TYPE_OBJECT = "obj.TypeObject"
+# The inline values behind an object, at its type's basic size: a typed view
+# that a values recipe of the object's type admits
+INLINE_VALUES = "obj.InlineValues"
 # The ordered compares of two scalars, by the C type they compare as
 ORDERED = {"arith.Lt": "int64_t", "arith.LtU": "uint64_t"}
 COMPARES = frozenset(("arith.Eq", "arith.Ne", *ORDERED))
@@ -50,12 +53,51 @@ COMPARES = frozenset(("arith.Eq", "arith.Ne", *ORDERED))
 # the let's type, to which both operands convert
 ARITH = {"arith.Add": "+", "arith.Sub": "-", "arith.Mul": "*", "arith.And": "&",
          "arith.Or": "|", "arith.Shl": "<<", "arith.Shr": ">>"}
+
+
+@dataclass(frozen=True)
+class SlotView:
+    """A word of an instance at the byte offset that an attribute recipe
+    recorded for the instance's type: `op %o, %r`.  `admits` are the facts,
+    over the object `o` and the recipe `r`, that make the access legal;
+    `result` the type a load yields; `c` its C, of the object and the
+    recipe's offset."""
+    result: Type
+    admits: tuple[tuple[Fact, tuple[str, ...]], ...]
+    c: str
+
+
+SLOT_ALIAS = "Slot.*"
+_MAYBE_B = WrapType(Wrap.Maybe, HandleType(Handle.B))
+_TYPE_IS = (Fact.type_version, ("o", "r"))
+_WORD = "PyValue_Borrow(*_PyObject_ValueSlot((PyObject *)({o}), {off}))"
+_POINTER = "(*(PyObject **)((char *)({o}) + {off}))"
+SLOT_VIEWS = {
+    # An inline value: its slot is live while the values are valid
+    "obj.ValueSlot": SlotView(_MAYBE_B, (_TYPE_IS, (Fact.has_values, ("o",))), _WORD),
+    # An inline value that the shape of a shape read names filled
+    "obj.FilledSlot": SlotView(HandleType(Handle.B), (
+        _TYPE_IS, (Fact.shape_is, ("o", "r")), (Fact.shape_read, ("r",))), _WORD),
+    # A __slots__ member: a value word in the instance
+    "obj.MemberSlot": SlotView(_MAYBE_B, (_TYPE_IS,), _WORD),
+    # An object member (_Py_T_OBJECT): a PyObject * in the instance, 0 when empty
+    "obj.PointerSlot": SlotView(LayoutType(OBJECT), (_TYPE_IS,), _POINTER),
+    # The instance dictionary pointer, at the recipe's offset from the managed
+    # dictionary's: an acquire load, as the dictionary is published with a
+    # release store
+    "obj.DictPointer": SlotView(LayoutType(OBJECT), (_TYPE_IS,), (
+        "FT_ATOMIC_LOAD_PTR_ACQUIRE(*(PyObject **)((char *)({o}) + MANAGED_DICT_OFFSET "
+        "+ {off}))")),
+}
+
 FIELD_OPS = (frozenset((LOAD_FIELD, STORE_FIELD, INIT_FIELD, MAKE_RECIPE, AS, FB_LOAD,
-                        TYPE_OBJECT))
+                        TYPE_OBJECT, INLINE_VALUES, *SLOT_VIEWS))
              | COMPARES | frozenset(ARITH))
 # The typed views: no operation, the value's own identity.  `val.AsObject`
-# is a row of lib/val.rop (the untyped view of a word as an object).
-VIEWS = frozenset((AS, "val.AsObject"))
+# is a row of lib/val.rop (the untyped view of a word as an object).  A fact
+# term names a field by its layout, so a computed view (obj.InlineValues)
+# also stands for its object there.
+VIEWS = frozenset((AS, "val.AsObject", INLINE_VALUES))
 
 
 @dataclass(frozen=True)

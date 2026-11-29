@@ -32,6 +32,50 @@ macro obj.InstanceVersion(%o: Obj, %r: Recipe<Attr>)
   cf.Exit %same
 }
 
+// guard_managed_inline_values_valid: o's inline values are valid, under a
+// values recipe of o's type
+macro obj.ValidInlineValues(%o: Obj, %r: Recipe<Attr>)
+  -> Bool
+  effects(reads(Object.type, Type.basicsize, InlineValues.valid))
+  feedback()
+  requires(obj.TypeIs(o, r))
+  test(obj.HasValues(o))
+{
+^entry:
+  %is_values_recipe = fb.IsValuesRecipe %r : Bool
+  cf.Branch %is_values_recipe -> ^Values, ^No
+^Values:
+  %iv = obj.InlineValues %o : Obj<InlineValues>
+  %valid = obj.LoadField %iv, InlineValues.valid : U8
+  %nonzero = arith.Ne %valid, 0 : Bool
+  cf.Exit %nonzero
+^No:
+  cf.Exit false
+}
+
+// The owner's shape is the recipe's.  An owner has a shape only while it has
+// valid inline values, and a shape names the slots that are filled.
+macro obj.ShapeCurrent(%o: Obj, %r: Recipe<Attr>)
+  -> Bool
+  effects(reads(Object.type, Type.basicsize, InlineValues.shape))
+  feedback()
+  requires(obj.TypeIs(o, r))
+  test(obj.ShapeIs(o, r))
+{
+^entry:
+  %is_values_recipe = fb.IsValuesRecipe %r : Bool
+  cf.Branch %is_values_recipe -> ^Values, ^No
+^Values:
+  %iv = obj.InlineValues %o : Obj<InlineValues>
+  %shape = obj.LoadField %iv, InlineValues.shape : U8
+  %current = arith.Add %shape, 0 : U32
+  %want = fb.Load %r, aux : U32
+  %same = arith.Eq %current, %want : Bool
+  cf.Exit %same
+^No:
+  cf.Exit false
+}
+
 macro obj.ExactTuple(%v: B)
   -> Bool
   effects(reads(Object.type))

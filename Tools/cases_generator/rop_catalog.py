@@ -406,6 +406,12 @@ class Fact(enum.Enum):
     in_bounds = "in_bounds"
     type_version = "type_version"
     has_values = "has_values"
+    # fb.ValuesRecipe(r): recipe r was recorded on a type with inline values
+    values_recipe = "values_recipe"
+    # fb.ShapeRead(r): r is a shape read, whose slot its shape names filled
+    shape_read = "shape_read"
+    # obj.ShapeIs(o, r): o's inline values have r's shape
+    shape_is = "shape_is"
     tagged_index = "tagged_index"
     # frame.Space(t, fb): thread t's arena holds the frame of call entry fb's
     # callee (frame.Allocate)
@@ -438,7 +444,7 @@ class Fact(enum.Enum):
 
 # obj.InBounds(i, o): index i is within o's length; obj.TypeIs(o, r): o's
 # type has the version recipe r names
-FACT_ARITY = {Fact.in_bounds: 2, Fact.type_version: 2, Fact.has_space: 2}
+FACT_ARITY = {Fact.in_bounds: 2, Fact.type_version: 2, Fact.has_space: 2, Fact.shape_is: 2}
 # obj.IsExact(v, T): v's type is exactly the builtin type T
 FACT_TYPED = frozenset({Fact.exact})
 # The facts that tests compute, written as the test: `obj.IsExact(v, T)`
@@ -449,6 +455,9 @@ FACT_TEST = {
     Fact.type_version: "obj.TypeIs",
     Fact.in_bounds: "obj.InBounds",
     Fact.has_values: "obj.HasValues",
+    Fact.values_recipe: "fb.ValuesRecipe",
+    Fact.shape_read: "fb.ShapeRead",
+    Fact.shape_is: "obj.ShapeIs",
     Fact.object: "val.IsObject",
     Fact.nonnull: "val.IsNonNull",
     Fact.present: "val.Present",

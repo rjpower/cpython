@@ -25,7 +25,7 @@ LAYOUTS_ROP = rop_check.ROP_DIR / "lib" / "layouts.rop"
 LAYOUTS = rop_syntax.parse_file(LAYOUTS_ROP)
 # The fact definitions and the rows and test macros they and the fixtures use
 FACT_LIB = [rop_syntax.parse_file(rop_check.ROP_DIR / "lib" / f"{name}.rop")
-            for name in ("facts", "val", "arith", "obj", "thread")]
+            for name in ("facts", "val", "arith", "obj", "thread", "fb")]
 ROOT = Path(test_tools.basepath)
 
 
@@ -308,6 +308,120 @@ class OptionalWordTests(unittest.TestCase):
                         messages(bad))
 
 
+# A read of an inline value under the facts that admit the views: the type
+# version (requires), a values recipe and valid values (obj.ValidInlineValues)
+VALUE_READ = """\
+macro obj.TestRead(%o: Obj, %r: Recipe<Attr>)
+  -> Bool
+  effects(reads)
+  feedback()
+  requires(obj.TypeIs(o, r))
+  c _PyTest_Read
+{
+^entry:
+  %valid_inline_values = obj.ValidInlineValues %o, %r : Bool
+  cf.Branch %valid_inline_values -> ^Read, ^No
+^Read:
+  %item = obj.ValueSlot %o, %r : Maybe<B>
+  %present = val.Present %item : Bool
+  cf.Exit %present
+^No:
+  cf.Exit false
+}
+"""
+
+# A filled slot under a shape read, and the dictionary pointer of a recipe
+SHAPE_READ = """\
+macro obj.TestShape(%o: Obj, %r: Recipe<Attr>)
+  -> Bool
+  effects(reads)
+  feedback()
+  requires(obj.TypeIs(o, r))
+  c _PyTest_Shape
+{
+^entry:
+  %shape_current = obj.ShapeCurrent %o, %r : Bool
+  cf.Branch %shape_current -> ^Kind, ^No
+^Kind:
+  %is_shape_read = fb.IsShapeRead %r : Bool
+  cf.Branch %is_shape_read -> ^Read, ^No
+^Read:
+  %filled_slot = obj.FilledSlot %o, %r : B
+  %d = obj.DictPointer %o, %r : Obj<Object>
+  %absent = arith.Eq %d, 0 : Bool
+  cf.Exit %absent
+^No:
+  cf.Exit false
+}
+"""
+
+
+def view_c(text: str) -> str:
+    program = rop_check.check([rop_syntax.parse(text, "t.rop"), LAYOUTS, *FACT_LIB])
+    assert not program.diagnostics, [str(d) for d in program.diagnostics]
+    return "\n".join(rop_cgen.macro_functions(program))
+
+
+class ViewTests(unittest.TestCase):
+    """obj.InlineValues and the recipe slot views: the facts that admit
+    them and their C"""
+
+    def test_admitted_reads_verify(self):
+        self.assertEqual(verified(VALUE_READ), [])
+        self.assertEqual(verified(SHAPE_READ), [])
+
+    def test_the_view_needs_a_values_recipe(self):
+        src = VALUE_READ.replace(
+            "  %valid_inline_values = obj.ValidInlineValues %o, %r : Bool\n"
+            "  cf.Branch %valid_inline_values -> ^Read, ^No",
+            "  %iv = obj.InlineValues %o : Obj<InlineValues>\n"
+            "  %valid = obj.LoadField %iv, InlineValues.valid : U8\n"
+            "  %nonzero = arith.Ne %valid, 0 : Bool\n"
+            "  cf.Branch %nonzero -> ^Read, ^No")
+        found = verified(src)
+        self.assertTrue(any("fb.ValuesRecipe(r) of one recipe r" in m for m in found), found)
+
+    def test_an_inline_value_needs_valid_values(self):
+        src = VALUE_READ.replace("cf.Branch %valid_inline_values -> ^Read, ^No",
+                                 "cf.Branch %valid_inline_values -> ^No, ^Read")
+        found = verified(src)
+        self.assertIn("facts: obj.ValueSlot o, r requires obj.HasValues(o), which no dominating "
+                      "fact proves", found)
+
+    def test_a_slot_needs_the_type_version(self):
+        src = VALUE_READ.replace("  requires(obj.TypeIs(o, r))\n", "").replace(
+            "obj.ValidInlineValues %o, %r", "fb.IsShapeRead %r")
+        src = src.replace("%item = obj.ValueSlot", "%item = obj.MemberSlot")
+        found = verified(src)
+        self.assertIn("facts: obj.MemberSlot o, r requires obj.TypeIs(o, r), which no dominating "
+                      "fact proves", found)
+
+    def test_a_filled_slot_needs_a_shape_read(self):
+        src = SHAPE_READ.replace("cf.Branch %is_shape_read -> ^Read, ^No",
+                                 "cf.Branch %is_shape_read -> ^No, ^Read")
+        found = verified(src)
+        self.assertIn("facts: obj.FilledSlot o, r requires fb.ShapeRead(r), which no dominating "
+                      "fact proves", found)
+
+    def test_a_filled_slot_needs_the_shape(self):
+        src = SHAPE_READ.replace("cf.Branch %shape_current -> ^Kind, ^No",
+                                 "cf.Branch %shape_current -> ^No, ^Kind")
+        found = verified(src)
+        self.assertIn("facts: obj.FilledSlot o, r requires obj.ShapeIs(o, r), which no dominating "
+                      "fact proves", found)
+
+    def test_c(self):
+        text = view_c(VALUE_READ)
+        self.assertIn("(r).values_layout", text)
+        self.assertIn("_PyObject_InlineValues((PyObject *)(o))", text)
+        self.assertIn("FT_ATOMIC_LOAD_UINT8_RELAXED(", text)
+        self.assertIn("PyValue_Borrow(*_PyObject_ValueSlot((PyObject *)(o), (r).offset))", text)
+        text = view_c(SHAPE_READ)
+        self.assertIn("->shape", text)
+        self.assertIn("FT_ATOMIC_LOAD_PTR_ACQUIRE(*(PyObject **)((char *)(o) + "
+                      "MANAGED_DICT_OFFSET + (r).offset))", text)
+
+
 class FeedbackEntryTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -448,7 +562,10 @@ class FactTests(unittest.TestCase):
         self.assertEqual(self.kills(Fact.type_version), {"Object.type", "Type.version"})
         # Object.type compared with a static type object is kept (keeps(static))
         self.assertEqual(self.kills(Fact.exact), frozenset())
-        self.assertIsNone(self.kills(Fact.has_values))
+        # The view obj.InlineValues stands for its object: the valid byte
+        self.assertEqual(self.kills(Fact.has_values), {"InlineValues.valid"})
+        self.assertEqual(self.kills(Fact.shape_is), {"InlineValues.shape"})
+        self.assertEqual(self.kills(Fact.values_recipe), frozenset())
 
     def test_a_write_of_an_unrelated_field_keeps_the_fact(self):
         self.assertEqual(verified(ITEM), [])

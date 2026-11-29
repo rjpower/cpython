@@ -93,14 +93,14 @@ class GeneratedCTests(unittest.TestCase):
 
     def test_instance_guards_precede_the_duplicate(self):
         body = arm_text(self.text, "GetAttr.Instance")
-        order = ["->tp_version_tag", "_PyAttr_ValidInlineValues",
-                 "_PyAttr_BorrowValueSlot", "_PyValue_BorrowPresent", "PyValue_DUP"]
+        order = ["->tp_version_tag", "->valid", "_PyObject_ValueSlot",
+                 "_PyValue_BorrowPresent", "PyValue_DUP"]
         positions = [body.index(name) for name in order]
         self.assertEqual(positions, sorted(positions))
 
     def test_method_takes_the_receiver_after_its_guards(self):
         body = arm_text(self.text, "GetMethod.MethodValues")
-        self.assertLess(body.index("_PyAttr_ValidInlineValues"),
+        self.assertLess(body.index("->valid"),
                         body.index("IR_HOME_TAKE("))
         # The callable and the receiver are two owners and two homes
         self.assertEqual(body.count("IR_HOME_WRITE("), 2)

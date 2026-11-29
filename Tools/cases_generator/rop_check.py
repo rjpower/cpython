@@ -42,7 +42,7 @@ from rop_model import (LOCALS, RESULT_CASE, Arm, flat_stmts, Binding, Block, Boo
                        LayoutType, EffectDecl, InlineKind, LayoutRef, PtrKind, ALLOC_FAILED)
 import rop_layouts
 from rop_layouts import (AS, COMPARES, FB_LOAD, INIT_FIELD, LOAD_FIELD, MAKE_RECIPE,
-                         STORE_FIELD, TYPE_OBJECT, FIELD_OPS, Layouts)
+                         STORE_FIELD, TYPE_OBJECT, INLINE_VALUES, FIELD_OPS, Layouts)
 from rop_print import exit_label, expr_text, op_label, type_text
 from rop_ssa import inline_files
 import rop_alloc
@@ -2681,6 +2681,24 @@ def type_of_field_op(c: Checker, scope: Scope, e: Call, block: str, i: int, oute
             c.report(e.span, d, f"{e.callee}: {expr_text(e.args[0])} is "
                      f"{type_text(have)}, not a value or an object")
         return LayoutType(lay.name)
+    if e.callee in rop_layouts.SLOT_VIEWS:
+        if not arity(2):
+            return None
+        have = type_of(c, scope, e.args[0], None, block, i, outer=False)
+        if have is not None and not lays.proves(have, rop_layouts.OBJECT):
+            c.report(e.span, d, f"{e.callee}: {expr_text(e.args[0])} is {type_text(have)}, "
+                     "not an object")
+        expect(c, scope, e.args[1], SchemaType(SchemaCtor.Recipe, Schema.Attr), block, i,
+               outer=False)
+        return rop_layouts.SLOT_VIEWS[e.callee].result
+    if e.callee == INLINE_VALUES:
+        if not arity(1):
+            return None
+        have = type_of(c, scope, e.args[0], None, block, i, outer=False)
+        if have is not None and not lays.proves(have, rop_layouts.OBJECT):
+            c.report(e.span, d, f"{e.callee}: {expr_text(e.args[0])} is {type_text(have)}, "
+                     "not an object")
+        return LayoutType("InlineValues")
     if e.callee == FB_LOAD:
         if not arity(2):
             return None

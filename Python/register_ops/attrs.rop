@@ -183,7 +183,8 @@ macro fb.AdmittedStoreShape(%f: Fb<Attr>)
   %slot = fb.Load %f, offset : U32
   %next_shape = fb.Load %f, shape_to : U32
   %r = fb.MakeRecipe {AttrRecipe.type_version = %tv, AttrRecipe.aux = %owner_shape,
-      AttrRecipe.offset = %slot, AttrRecipe.shape_to = %next_shape} : Recipe<Attr>
+      AttrRecipe.offset = %slot, AttrRecipe.shape_to = %next_shape,
+      AttrRecipe.values_layout = true} : Recipe<Attr>
   cf.Exit hit(%r)
 ^Absent:
   cf.Exit absent
@@ -198,31 +199,53 @@ extern primitive obj.StoreValuesReady(%o: Obj, %r: Recipe<Attr>)
   test(obj.HasValues(o))
   c _PyAttr_StoreValuesReady as bool
   evidence(
-    review: "The old _GUARD_DORV_NO_DICT and the transition check of _STORE_ATTR_INSTANCE_VALUE.",
+    review: "The old _GUARD_DORV_NO_DICT and the transition check of _STORE_ATTR_INSTANCE_VALUE:"
+            "no dictionary and obj.HasValues(o).",
     contract: "Reads the owner's dictionary pointer, the valid byte and the shape tree; no memory"
               "write, no callee.");
 
 // The owner's shape is the recipe's and the slot is filled (Shape) or
 // vacant (ShapeAdd)
-extern primitive obj.StoreShapeFilled(%o: Obj, %r: Recipe<Attr>)
+// The shape proves this for an entry written for the arm; the test of the
+// slot keeps a store from filling a filled slot when the entry was rewritten
+// for another nomination.
+macro obj.StoreShapeFilled(%o: Obj, %r: Recipe<Attr>)
   -> Bool
-  effects(reads)
+  effects(reads(Object.type, Type.basicsize, InlineValues.shape, Slot.*))
+  feedback()
   requires(obj.TypeIs(o, r))
-  test(obj.HasValues(o))
-  c _PyAttr_StoreShapeFilled as bool
-  evidence(
-    review: "shape_current plus a test that the slot holds a value.",
-    contract: "Two loads; no memory write, no callee.");
+  test(obj.ShapeIs(o, r))
+{
+^entry:
+  %shape_current = obj.ShapeCurrent %o, %r : Bool
+  cf.Branch %shape_current -> ^Shape, ^No
+^Shape:
+  %item = obj.ValueSlot %o, %r : Maybe<B>
+  %present = val.Present %item : Bool
+  cf.Exit %present
+^No:
+  cf.Exit false
+}
 
-extern primitive obj.StoreShapeVacant(%o: Obj, %r: Recipe<Attr>)
+macro obj.StoreShapeVacant(%o: Obj, %r: Recipe<Attr>)
   -> Bool
-  effects(reads)
+  effects(reads(Object.type, Type.basicsize, InlineValues.shape, Slot.*))
+  feedback()
   requires(obj.TypeIs(o, r))
-  test(obj.HasValues(o))
-  c _PyAttr_StoreShapeVacant as bool
-  evidence(
-    review: "shape_current plus a test that the slot is NULL.",
-    contract: "Two loads; no memory write, no callee.");
+  test(obj.ShapeIs(o, r))
+{
+^entry:
+  %shape_current = obj.ShapeCurrent %o, %r : Bool
+  cf.Branch %shape_current -> ^Shape, ^No
+^Shape:
+  %item = obj.ValueSlot %o, %r : Maybe<B>
+  %present = val.Present %item : Bool
+  cf.Branch %present -> ^No, ^Yes
+^Yes:
+  cf.Exit true
+^No:
+  cf.Exit false
+}
 
 // The managed dictionary has an unwatched entry at the recipe's hint whose
 // key is the name.  A dictionary with watchers declines: its notification
@@ -301,7 +324,7 @@ arm py.AttrWrite.Instance inline entry(instance)
   exits(next, miss, raise)
 {
 ^entry:
-  fb.AdmittedInstanceSlot %fb -> hit ^Check, absent miss
+  fb.AdmittedValuesSlot %fb -> hit ^Check, absent miss
 ^Check(%r: Recipe<Attr>):
   %present_src = call.Leaf @present_src(value) : Bool
   cf.Check %present_src

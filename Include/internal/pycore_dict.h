@@ -414,11 +414,19 @@ struct _dictvalues {
     uint8_t size;
     uint8_t embedded;
     uint8_t valid;
-#ifdef Py_SHAPES
-    uint8_t shape;      // index into the type's shapes, or _Py_SHAPE_NONE
-#endif
+    // An index into the type's shapes, or _Py_SHAPE_NONE.  Every build has
+    // it (it sits in the padding before values); only a shapes build sets
+    // anything but _Py_SHAPE_NONE.
+    uint8_t shape;
     PyValue values[1];
 };
+
+#if SIZEOF_VOID_P == 8
+// The shape byte sits in the padding before values: shapes or not, the
+// header is one word
+static_assert(offsetof(PyDictValues, values) == 8,
+              "PyDictValues.values follows a one-word header");
+#endif
 
 #define DK_LOG_SIZE(dk)  _Py_RVALUE((dk)->dk_log2_size)
 #if SIZEOF_VOID_P > 4
@@ -513,8 +521,8 @@ _PyDictValues_SetShape(PyDictValues *values, uint8_t shape)
 #ifdef Py_SHAPES
     values->shape = shape;
 #else
-    (void)values;
     (void)shape;
+    values->shape = _Py_SHAPE_NONE;
 #endif
 }
 

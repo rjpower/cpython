@@ -785,7 +785,7 @@ _PyFrame_ClearFixedSlots(_PyInterpreterFrame *frame)
  * runs sees the slots not yet reached intact and the others NULL; whatever
  * the caller holds in C (a result) is an external reference. The caller
  * closes the code. */
-void _PyFrame_ClearExceptCode(_PyInterpreterFrame *frame, int extent);
+PyAPI_FUNC(void) _PyFrame_ClearExceptCode(_PyInterpreterFrame *frame, int extent);
 
 /* Retire a generator's frame and exception state, whose state is already
  * CLEARED: the frame as _PyFrame_ClearExceptCode() does for the first extent

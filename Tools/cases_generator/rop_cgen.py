@@ -304,6 +304,9 @@ def inline_rows(program: Program) -> list[Extern]:
 
 def entry_struct(layouts: Layouts, schema: object) -> str | None:
     """The C struct of a schema's feedback entry (`layout ... entry(S)`)"""
+    if isinstance(schema, SchemaVar):
+        # A row over any entry sees its header
+        return "_PyFbHeader"
     lay = layouts.role(schema, LayoutRole.entry) if isinstance(schema, Schema) else None
     return lay.ctype if lay is not None else None
 

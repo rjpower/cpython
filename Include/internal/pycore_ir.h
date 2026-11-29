@@ -623,7 +623,7 @@ typedef struct {
     _PyCodeExec exec;
     _PyIRWord words[2];
 } _PyIRStaticExec;
-extern _PyIRStaticExec _PyIR_InitCleanup;
+PyAPI_DATA(_PyIRStaticExec) _PyIR_InitCleanup;
 #define _PyIR_InitCleanupExec (_PyIR_InitCleanup.exec)
 extern _PyCodeIR _PyIR_InitCleanupIR;
 

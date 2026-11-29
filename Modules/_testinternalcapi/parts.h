@@ -25,7 +25,7 @@ int _PyTestInternalCapi_Init_Dict(PyObject *module);
 int _PyTestInternalCapi_Init_BorrowScope(PyObject *module);
 int _PyTestInternalCapi_Init_ValueSlots(PyObject *module);
 int _PyTestInternalCapi_Init_ValueCall(PyObject *module);
-int _PyTestInternalCapi_Init_Leaf(PyObject *module);
+int _PyTestInternalCapi_Init_RopEval(PyObject *module);
 int _PyTestInternalCapi_Init_JitMemory(PyObject *module);
 
 #endif // Py_TESTINTERNALCAPI_PARTS_H

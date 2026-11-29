@@ -26,6 +26,7 @@ from typing import TextIO
 
 import ir_arms
 import rop_check
+import rop_eval_table
 import rop_verify
 import rop_layouts
 from rop_layouts import Layouts
@@ -1178,6 +1179,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--targets", help="the dispatch table of the evaluator")
     parser.add_argument("--metadata", help="the metadata header")
     parser.add_argument("--stencil-decls", help="the declarations of the JIT's stencils")
+    parser.add_argument("--eval-table", help="the reference evaluator's table of the build")
     parser.add_argument("--macros", help="the macros that runtime C calls")
     parser.add_argument("sources", nargs="*", type=Path)
     args = parser.parse_args(argv)
@@ -1201,6 +1203,9 @@ def main(argv: list[str] | None = None) -> int:
         if target:
             with open(target, "w") as out:
                 writer(out, products, sources)
+    if args.eval_table:
+        with open(args.eval_table, "w") as out:
+            rop_eval_table.write_eval_table(out, program, sources)
     return 0
 
 

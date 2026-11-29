@@ -1,0 +1,232 @@
+"""The C tables that the reference evaluator (rop_eval.py) reads from the build.
+
+One product, written from the checked `Program`:
+
+- `write_eval_table`: the build's numbers (constants, enum members, static
+  objects, the offset and size of each declared layout member) and one
+  wrapper per row that has a C body, all with one ABI:
+  `int wrapper(const uint64_t *in, uint64_t *out)`.  The wrapper decodes
+  `in` by the row's parameter types, calls the C function and encodes the
+  result by the row's convention: it returns the position of the case among
+  the row's cases (0 for a row with one result) and writes the case's
+  payload, one word each, to `out`.
+"""
+
+import re
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TextIO
+
+from generators_common import write_header
+from rop_catalog import (CONVENTIONS, BuiltinType, CReturn, CSource, CTest, Handle, SchemaCtor, Scalar)
+from rop_cgen import TOKENS, Unsupported, c_type, row_signature
+from rop_check import Program, enum_c_name
+from rop_model import (Cases, Extern, HandleType, Param, ScalarType, SchemaType,
+                       Type, WrapType)
+
+ROOT = Path(__file__).resolve().parents[2]
+
+# The numbers the evaluator's models name
+CONSTANTS = (
+    "Py_PTR_LIMIT", "Py_INDEX_BASE", "Py_DOUBLE_OFFSET", "Py_INT_SHIFT", "Py_INT_BASE",
+    "Py_INT_MIN", "Py_INT_MAX", "Py_OWNED_MASK", "Py_TAG_REFCNT", "_PY_EVAL_EVENTS_MASK",
+)
+# Static objects whose addresses the models compare words with
+SYMBOLS = (
+    "_Py_TrueStruct", "_Py_FalseStruct", "_Py_NoneStruct", "PyLong_Type", "PyFloat_Type",
+    "PyBool_Type", "PyList_Type", "PyTuple_Type", "PyDict_Type", "PyModule_Type",
+    "PyFunction_Type", "PyUnicode_Type", "PyRangeIter_Type", "PyType_Type",
+)
+# Members that no layout declares and the models read: (name, C struct, member)
+EXTRA_MEMBERS = (("Object.refcnt", "PyObject", "ob_refcnt"),)
+# Where definitions of out-of-line rows are looked for
+SOURCE_DIRS = ("Python", "Objects")
+
+
+class TableError(Exception):
+    pass
+
+
+def result_c_type(x: Extern, ret: str, program: Program) -> str:
+    "The C result type: row_signature's, with a double for a scalar F64"
+    conv = CONVENTIONS[x.c.convention]
+    if conv.returns is CReturn.scalar and not isinstance(x.result, Cases):
+        t = c_type(x.result.type, program.layouts)
+        if t is not None:
+            return t
+    return ret
+
+
+@dataclass(frozen=True)
+class Wire:
+    "One parameter of the wrapper ABI: its index among the row's params"
+    param: Param
+    ctype: str
+
+
+def wired(x: Extern, program: Program) -> list[Wire]:
+    """The row's parameters that a call passes, with their C types, in order;
+    a token and a ticket have no C value"""
+    out = []
+    for p in x.params:
+        t = p.type
+        if isinstance(t, HandleType) and t.handle in TOKENS:
+            continue
+        if isinstance(t, SchemaType) and t.ctor is SchemaCtor.Ticket:
+            continue
+        out.append(p)
+    ret, ctypes_ = row_signature(x, program.layouts)
+    return [Wire(p, c) for p, c in zip(out, ctypes_)]
+
+
+INTEGERS = frozenset(("bool", "int", "unsigned int", "size_t", "ssize_t", "Py_ssize_t", "uint8_t",
+                      "uint16_t", "uint32_t", "uint64_t", "int8_t", "int16_t", "int32_t",
+                      "int64_t", "uintptr_t", "intptr_t"))
+
+
+def decode(ctype: str, k: int) -> str:
+    if ctype in ("PyValue", "PyValueBorrow"):
+        return f"({ctype}){{.bits = in[{k}]}}"
+    if ctype == "double":
+        return f"rop_double(in[{k}])"
+    if ctype.endswith("*"):
+        return f"({ctype})(uintptr_t)in[{k}]"
+    if ctype not in INTEGERS:
+        # A struct by value (a recipe): the word is its address
+        return f"*(const {ctype} *)(uintptr_t)in[{k}]"
+    return f"({ctype})in[{k}]"
+
+
+def encode(ctype: str, expr: str) -> str:
+    if ctype in ("PyValue", "PyValueBorrow"):
+        return f"(uint64_t)({expr}).bits"
+    if ctype == "double":
+        return f"rop_bits({expr})"
+    if ctype.endswith("*"):
+        return f"(uint64_t)(uintptr_t)({expr})"
+    if ctype not in INTEGERS:
+        # A struct by value (a recipe, items): its bytes, which only a
+        # payload that the evaluator hands on unread carries
+        return f"rop_struct_word(&{expr}, sizeof({expr}))"
+    return f"(uint64_t)({expr})"
+
+
+def test_c(test: CTest, subject: str, value: bool) -> str:
+    return {
+        CTest.always: "1", CTest.true: subject, CTest.false: f"!{subject}",
+        CTest.nonnull: (f"({subject}).bits != 0" if value else f"{subject} != NULL"),
+        CTest.null: (f"({subject}).bits == 0" if value else f"{subject} == NULL"),
+        CTest.zero: f"{subject} == 0", CTest.nonzero: f"{subject} != 0",
+        CTest.negative: f"{subject} < 0", CTest.positive: f"{subject} > 0",
+        CTest.nonnegative: f"{subject} >= 0",
+    }[test]
+
+
+def wrapper(x: Extern, program: Program, index: int) -> list[str]:
+    """The C wrapper of row x, or raises Unsupported"""
+    conv = CONVENTIONS[x.c.convention]
+    if conv.transfer:
+        raise Unsupported(f"{x.name}: a transfer row")
+    ret, params = row_signature(x, program.layouts)
+    ret = result_c_type(x, ret, program)
+    wires = wired(x, program)
+    args = [decode(w.ctype, k) for k, w in enumerate(wires)]
+    cases = x.result.cases if isinstance(x.result, Cases) else None
+    out_ctype = None
+    if len(params) > len(wires):
+        out_ctype = params[-1][:-1].strip()
+    lines = [f"static int rop_leaf_{index}(const uint64_t *in, uint64_t *out)", "{"]
+    if out_ctype is not None:
+        lines.append(f"    {out_ctype} o;")
+        args.append("&o")
+    call = f"{x.c.symbol}({', '.join(args)})"
+    if conv.returns is CReturn.void:
+        lines.append(f"    {call};")
+        subject = None
+    else:
+        lines.append(f"    {ret} r = {call};")
+        subject = "r"
+    value_ret = conv.returns in (CReturn.value, CReturn.borrow)
+    status = conv.returns is CReturn.status_value
+
+    def source(s: CSource) -> str:
+        if s is CSource.result:
+            return encode(ret, "r")
+        if s is CSource.value:
+            return "(uint64_t)r.value.bits"
+        if s is CSource.nonzero:
+            return "(uint64_t)(r != 0)"
+        if s is CSource.out:
+            return encode(out_ctype, "o")
+        return "0"
+    if conv.indexed:
+        if out_ctype is not None:
+            lines.append("    out[0] = " + encode(out_ctype, "o") + ";")
+        lines.append("    return (int)r;")
+        lines.append("}")
+        return lines
+    if subject is not None and status:
+        subject = "r.status"
+    for i, o in enumerate(conv.outcomes):
+        name = o.case or (cases[i].name if cases is not None else "result")
+        position = 0 if cases is None else [c.name for c in cases].index(name)
+        cond = "1" if subject is None else test_c(o.test, subject, value_ret)
+        lines.append(f"    if ({cond}) {{")
+        for j, s in enumerate(o.payload):
+            lines.append(f"        out[{j}] = {source(s)};")
+        lines.append(f"        return {position};")
+        lines.append("    }")
+    lines.append("    return -1;")
+    lines.append("}")
+    return lines
+
+
+def layout_members(program: Program) -> list[tuple[str, str, str]]:
+    "(`Layout.field`, C struct, C member path) of each declared layout member"
+    out = []
+    for lay in program.layouts.by_name.values():
+        for f in lay.fields:
+            out.append((f"{lay.name}.{f.name}", lay.ctype, f.member))
+    return [*out, *EXTRA_MEMBERS]
+
+
+def write_eval_table(out: TextIO, program: Program, sources: list[str]) -> None:
+    write_header(__file__, sources, out)
+    out.write("\ntypedef struct { const char *name; int64_t value; } _RopNumber;\n"
+              "typedef struct { const char *name; int64_t offset; int64_t size; } _RopMember;\n"
+              "typedef int (*_RopLeafFn)(const uint64_t *in, uint64_t *out);\n"
+              "typedef struct { const char *row; _RopLeafFn fn; int nin; } _RopLeaf;\n\n")
+    out.write("static const _RopNumber rop_constants[] = {\n")
+    for k in CONSTANTS:
+        out.write(f'    {{"{k}", (int64_t)({k})}},\n')
+    out.write("};\n\nstatic const _RopNumber rop_enum_members[] = {\n")
+    for e in program.enums.values():
+        for m in e.members:
+            out.write(f'    {{"{e.name}.{m}", (int64_t){enum_c_name(e.name, m)}}},\n')
+    out.write("};\n\nstatic const _RopNumber rop_symbols[] = {\n")
+    for s in dict.fromkeys((*SYMBOLS, *(b.value for b in BuiltinType))):
+        out.write(f'    {{"{s}", (int64_t)(uintptr_t)&{s}}},\n')
+    out.write("};\n\nstatic const _RopMember rop_members[] = {\n")
+    for path, ctype, member in layout_members(program):
+        out.write(f'    {{"{path}", (int64_t)offsetof({ctype}, {member}), '
+                  f'(int64_t)sizeof((({ctype} *)0)->{member})}},\n')
+    out.write("};\n\n")
+    entries = []
+    skipped = []
+    for x in program.externs.values():
+        if x.c is None or x.c.symbol in ("",):
+            continue
+        try:
+            body = wrapper(x, program, len(entries))
+        except (Unsupported, KeyError) as e:
+            skipped.append(f"{x.name}: {e}")
+            continue
+        out.write("\n".join(body) + "\n\n")
+        entries.append(x)
+    out.write("static const _RopLeaf rop_leaves[] = {\n")
+    for i, x in enumerate(entries):
+        out.write(f'    {{"{x.name}", rop_leaf_{i}, {len(wired(x, program))}}},\n')
+    out.write("};\n")
+    if skipped:
+        out.write("\n/* Rows with no wrapper:\n" + "\n".join(f" * {s}" for s in skipped)
+                  + "\n */\n")

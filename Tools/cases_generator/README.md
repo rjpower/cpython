@@ -8,8 +8,10 @@ register instructions.
 What's currently here:
 
 - `rop_syntax.py`, `rop_model.py`, `rop_check.py`, `rop_verify.py`,
-  `rop_catalog.py`, `rop_primitives.py`: the definition language,
+  `rop_catalog.py`: the definition language,
   its checker and the declared catalogs
+- `rop_eval.py`, `rop_eval_table.py`: the reference evaluator, a graph
+  interpreter checked against the build, and the C tables it reads
 - `rop_expand.py`: macro expansion and fact propagation over checked arm
   graphs, shared by the C lowering, the templates and the evaluator
 - `rop_cgen.py`: lowering of the checked definitions to C

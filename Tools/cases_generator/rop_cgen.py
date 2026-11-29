@@ -18,15 +18,20 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 
 from rop_print import exit_label
-from rop_catalog import (CONVENTIONS, ENVIRONMENT_C, FB_LAYOUT, RECIPE_LAYOUT, CReturn, RowKind,
+from rop_catalog import (CONVENTIONS, ENVIRONMENT_C, AccessMode, LayoutRole, CReturn, RowKind,
                          CSource, CTest, DebtKind, Effect, Fact, FieldKind, Handle, Scalar, Schema, SchemaCtor,
                          PcRole, Slot, UNCOUNTED_FACTS, Wrap)
 from rop_check import COLD_EXITS, GraphInfo, Program, enum_c_name, enum_of_member, expand_debts, fixed_locals, expand_group, group_part_decls, group_parts, is_args
-from rop_model import (Advance, Arm, EnumType, BoolLit, Branch, Binding, Block, Call, CallTerm,
+from rop_model import (Advance, Arm, Macro, EnumType, BoolLit, Branch, Binding, Block, Call, CallTerm,
                        Cases, DISCARD, Debt, Each, Edge, Exit, Expr, Extern, Goto, Guard,
                        HandleType, Let, Name, Nat, Null, Param, Placement, Publish,
                        ScalarType, SchemaType, SchemaVar, SpanLit, Target, Type,
-                       Returns, WrapType, Freq, MISS, retarget, term_edges)
+                       Returns, WrapType, Freq, MISS, retarget, term_edges, FieldRef,
+                       InlineKind, LayoutRef, LayoutType, WordKind, RESULT_CASE)
+import rop_layouts
+from rop_layouts import (AS, COMPARES, FB_LOAD, LOAD_FIELD, STORE_FIELD, TYPE_OBJECT,
+                         Layouts)
+from rop_catalog import BuiltinType, Mutability
 
 
 class Unsupported(Exception):
@@ -143,21 +148,21 @@ def source_text(source: CSource, ret: str, out: str | None) -> str:
             return ""
 
 
-# The C entry type of each feedback schema whose arms are lowered
-SCHEMA_C = {schema: layout.struct for schema, layout in FB_LAYOUT.items()}
-
-
-def c_type(t: Type) -> str | None:
-    """The C type of a graph value, None for one that has no C variable"""
+def c_type(t: Type, layouts: Layouts | None = None) -> str | None:
+    """The C type of a graph value, None for one that has no C variable;
+    a recipe's and an `Obj<L>`'s come from their layouts"""
     if isinstance(t, SchemaType) and t.ctor is SchemaCtor.Recipe:
-        layout = RECIPE_LAYOUT.get(t.schema)
-        return layout.struct if layout is not None else None
+        layout = layouts.of_schema_type(t) if layouts is not None else None
+        return layout.ctype if layout is not None else None
+    if isinstance(t, LayoutType):
+        lay = layouts.by_name.get(t.layout) if layouts is not None else None
+        return f"{lay.ctype} *" if lay is not None else None
     if isinstance(t, ScalarType):
         return SCALAR_C.get(t.scalar)
     if isinstance(t, HandleType):
         return HANDLE_C.get(t.handle)
     if isinstance(t, WrapType) and t.wrap is Wrap.Maybe:
-        return c_type(t.arg)
+        return c_type(t.arg, layouts)
     if isinstance(t, SchemaType) and t.ctor is SchemaCtor.Candidate:
         return "int"
     if t == WrapType(Wrap.Span, HandleType(Handle.O)):
@@ -173,10 +178,21 @@ def inline_rows(program: Program) -> list[Extern]:
     return [x for x in program.externs.values() if x.c is not None and x.c.inline]
 
 
-def row_signature(x: Extern) -> tuple[str, list[str]]:
+def entry_struct(layouts: Layouts, schema: object) -> str | None:
+    """The C struct of a schema's feedback entry (`layout ... entry(S)`)"""
+    lay = layouts.role(schema, LayoutRole.entry) if isinstance(schema, Schema) else None
+    return lay.ctype if lay is not None else None
+
+
+def writes_feedback(x: Extern) -> bool:
+    return any(a.mode is AccessMode.write for a in x.contract.feedback)
+
+
+def row_signature(x: Extern, layouts: Layouts) -> tuple[str, list[str]]:
     """The C return type and parameter types of a row's entry point, from
     its declaration, the way a call passes them (c_args).  The C compiler
-    checks them against the body."""
+    checks them against the body.  A feedback entry is const unless the
+    row declares a feedback write."""
     assert x.c is not None
     conv = CONVENTIONS[x.c.convention]
     params = []
@@ -190,9 +206,12 @@ def row_signature(x: Extern) -> tuple[str, list[str]]:
                  WrapType(Wrap.Maybe, HandleType(Handle.Src))):
             params.append("PyValue *")
         elif isinstance(t, SchemaType) and t.ctor is SchemaCtor.Fb:
-            params.append(f"const {SCHEMA_C[t.schema]} *")
-        elif c_type(t) is not None:
-            params.append(c_type(t))
+            struct = entry_struct(layouts, t.schema)
+            if struct is None:
+                raise Unsupported(f"{x.name}: no entry layout for Fb<{t.schema}>")
+            params.append(f"{'' if writes_feedback(x) else 'const '}{struct} *")
+        elif c_type(t, layouts) is not None:
+            params.append(c_type(t, layouts))
         else:
             raise Unsupported(f"{x.name}: parameter {p.name} has no C type for an "
                               "inline row's out-of-line copy")
@@ -200,14 +219,14 @@ def row_signature(x: Extern) -> tuple[str, list[str]]:
     for i, o in enumerate(conv.outcomes):
         if CSource.out in o.payload:
             out_type = x.result.cases[i].params[o.payload.index(CSource.out)].type
-            params.append(f"{c_type(out_type)} *")
+            params.append(f"{c_type(out_type, layouts)} *")
             break
     if conv.returns is CReturn.void:
         ret = "void"
     elif conv.returns in (CReturn.pointer, CReturn.handle):
-        if not isinstance(x.result, Returns) or c_type(x.result.type) is None:
+        if not isinstance(x.result, Returns) or c_type(x.result.type, layouts) is None:
             raise Unsupported(f"{x.name}: no C result type for an inline row")
-        ret = c_type(x.result.type)
+        ret = c_type(x.result.type, layouts)
     else:
         ret = RETURN_C[conv.returns]
     return ret, params
@@ -251,6 +270,9 @@ class FlatGraph:
     # The blocks whose goto replaced a macro's exit through a cold edge of
     # its use: the goto carries the edge's frequency (cold_blocks)
     cold_gotos: frozenset[str] = frozenset()
+    # The result of each `-> T` test macro expanded in place, and the call
+    # that computed it: a guard on the result grants the macro's test facts
+    tests: Mapping[str, Call] = field(default_factory=dict)
 
 
 def c_name(op: str) -> str:
@@ -266,7 +288,72 @@ def rename_expr(e: Expr, names: Mapping[str, Expr]) -> Expr:
         return Call(e.callee, tuple(rename_expr(a, names) for a in e.args), e.span)
     if isinstance(e, SpanLit):
         return SpanLit(tuple(rename_expr(a, names) for a in e.items), e.span)
+    if isinstance(e, FieldRef) and e.index is not None:
+        return replace(e, index=rename_expr(e.index, names))
     return e
+
+
+def value_macro(program: Program, e: Expr) -> Macro | None:
+    """The `-> T` macro with a graph that a call expression calls"""
+    if not isinstance(e, Call):
+        return None
+    m = program.macros.get(e.callee)
+    if m is None or m.graph is None or not isinstance(m.result, Returns):
+        return None
+    return m
+
+
+class Hoister:
+    """Takes each call of a `-> T` macro out of the expression it is nested
+    in, into a let of its own before the node, in evaluation order (the
+    reverse of rop_ssa's fold), so that flatten expands it in place"""
+
+    def __init__(self, program: Program, types: dict[str, Type]) -> None:
+        self.program = program
+        self.types = types
+        self.count = 0
+        self.lets: list[Let] = []
+
+    def expr(self, e: Expr, outer: bool = False) -> Expr:
+        if isinstance(e, Call):
+            e = replace(e, args=tuple(self.expr(a) for a in e.args))
+            m = value_macro(self.program, e)
+            if m is None or outer:
+                return e
+            self.count += 1
+            name = f"{c_name(m.name)}_r{self.count}"
+            assert isinstance(m.result, Returns)
+            self.types[name] = m.result.type
+            self.lets.append(Let(name, m.result.type, e, e.span))
+            return Name(name, e.span)
+        if isinstance(e, SpanLit):
+            return replace(e, items=tuple(self.expr(a) for a in e.items))
+        return e
+
+    def target(self, t: Target) -> Target:
+        return replace(t, args=tuple(self.expr(a) for a in t.args))
+
+    def block(self, b: Block) -> Block:
+        stmts: list = []
+        for st in b.stmts:
+            self.lets = []
+            if isinstance(st, Let):
+                st = replace(st, value=self.expr(st.value, outer=True))
+            elif isinstance(st, Guard):
+                st = replace(st, cond=self.expr(st.cond))
+            stmts += self.lets + [st]
+        self.lets = []
+        t = b.term
+        if isinstance(t, Goto):
+            t = replace(t, target=self.target(t.target))
+        elif isinstance(t, Branch):
+            t = retarget(replace(t, cond=self.expr(t.cond)), self.target)
+        elif isinstance(t, CallTerm):
+            t = retarget(replace(t, args=tuple(self.expr(a) for a in t.args)), self.target)
+        elif isinstance(t, Exit):
+            t = replace(t, args=tuple(self.expr(a) for a in t.args))
+        stmts += self.lets
+        return replace(b, stmts=tuple(stmts), term=t)
 
 
 def successors(term) -> list[str]:
@@ -285,9 +372,18 @@ def flatten(program: Program, arm: Arm) -> FlatGraph:
     work = list(blocks)
     instances = 0
     cold_gotos: set[str] = set()
+    tests: dict[str, Call] = {}
+    hoister = Hoister(program, types)
     while work:
         label = work.pop()
-        block = blocks[label]
+        block = hoister.block(blocks[label])
+        blocks[label] = block
+        split = next((i for i, st in enumerate(block.stmts) if isinstance(st, Let)
+                      and value_macro(program, st.value) is not None), None)
+        if split is not None:
+            instances += 1
+            expand_value_macro(program, blocks, types, tests, work, label, split, instances)
+            continue
         term = block.term
         macro = program.macros.get(term.callee) if isinstance(term, CallTerm) else None
         if macro is None or macro.graph is None:
@@ -368,7 +464,74 @@ def flatten(program: Program, arm: Arm) -> FlatGraph:
         post.append(label)
 
     visit("entry")
-    return FlatGraph(blocks, types, tuple(reversed(post)), frozenset(cold_gotos))
+    return FlatGraph(blocks, types, tuple(reversed(post)), frozenset(cold_gotos), tests)
+
+
+def expand_value_macro(program: Program, blocks: dict[str, Block], types: dict[str, Type],
+                       tests: dict[str, Call], work: list[str], label: str, split: int,
+                       instance: int) -> None:
+    """Expand the `-> T` macro that statement `split` of a block lets: the
+    block ends with a goto to the macro's entry, and each `cf.Exit v` of the
+    macro goes to a block that receives v as the let's value and runs the
+    rest of the block"""
+    block = blocks[label]
+    let = block.stmts[split]
+    assert isinstance(let, Let) and isinstance(let.value, Call)
+    call = let.value
+    macro = value_macro(program, call)
+    assert macro is not None and macro.graph is not None
+    prefix = f"{c_name(macro.name)}{instance}_"
+    rest = prefix + "rest"
+    if macro.test:
+        tests[let.name] = call
+    info = program.graphs[macro.name]
+    local = {p.name for b in macro.graph.blocks for p in b.params}
+    local |= {st.name for b in macro.graph.blocks for st in b.stmts
+              if isinstance(st, Let) and st.name != DISCARD}
+    names: dict[str, Expr] = {n: Name(prefix + n) for n in local}
+    binds: list[Let] = []
+    for p, a in zip(macro.params, call.args):
+        if isinstance(a, (Name, SpanLit)):
+            names[p.name] = a
+        else:
+            names[p.name] = Name(prefix + p.name)
+            binds.append(Let(prefix + p.name, p.type, a))
+            types[prefix + p.name] = p.type
+    for n in local:
+        types[prefix + n] = info.types[n]
+
+    def target(t: Target) -> Target:
+        return Target(prefix + t.label, tuple(rename_expr(a, names) for a in t.args))
+
+    for mb in macro.graph.blocks:
+        stmts = []
+        for st in mb.stmts:
+            if not isinstance(st, Let):
+                raise Unsupported(f"{macro.name}: {type(st).__name__} in a -> T macro")
+            stmts.append(Let(st.name if st.name == DISCARD else prefix + st.name,
+                             st.type, rename_expr(st.value, names)))
+        t = mb.term
+        if isinstance(t, Exit) and t.kind == RESULT_CASE:
+            new = Goto(Target(rest, tuple(rename_expr(a, names) for a in t.args)))
+        elif isinstance(t, Goto):
+            new = Goto(target(t.target))
+        elif isinstance(t, Branch):
+            new = retarget(Branch(rename_expr(t.cond, names), t.if_true, t.if_false),
+                           target)
+        elif isinstance(t, CallTerm):
+            new = retarget(CallTerm(t.callee, tuple(rename_expr(a, names) for a in t.args),
+                                    t.edges), target)
+        else:
+            raise Unsupported(f"{macro.name}: {type(t).__name__} in a -> T macro")
+        first = binds if mb.label == "entry" else []
+        params = tuple(Param(prefix + p.name, p.type) for p in mb.params)
+        blocks[prefix + mb.label] = Block(prefix + mb.label, params, tuple(first + stmts), new)
+        work.append(prefix + mb.label)
+    blocks[rest] = Block(rest, (Param(let.name, let.type),), block.stmts[split + 1:],
+                         block.term)
+    work.append(rest)
+    blocks[label] = Block(label, block.params, block.stmts[:split],
+                          Goto(Target(prefix + "entry", ())), block.span, block.outline)
 
 
 # Facts known on entry to each block, by a forward pass over the blocks in
@@ -389,7 +552,7 @@ def arm_facts(program: Program, flat: FlatGraph) -> dict[str, Facts]:
         known = dict(known)
         for s in block.stmts:
             if isinstance(s, Guard):
-                add_test_facts(program, known, s.cond)
+                add_test_facts(program, known, s.cond, flat.tests)
         for target, extra in edges_of(program, blocks, block):
             params = blocks[target.label].params
             out = dict(known)
@@ -402,13 +565,14 @@ def arm_facts(program: Program, flat: FlatGraph) -> dict[str, Facts]:
     return facts_in
 
 
-def facts_at(program: Program, entry: Facts, block: Block, index: int) -> Facts:
+def facts_at(program: Program, entry: Facts, block: Block, index: int,
+             tests: Mapping[str, Call]) -> Facts:
     """The facts before statement `index` of a block: those on entry, and
     those that each earlier guard's test grants"""
     known = dict(entry.by_name)
     for s in block.stmts[:index]:
         if isinstance(s, Guard):
-            add_test_facts(program, known, s.cond)
+            add_test_facts(program, known, s.cond, tests)
     return Facts(known)
 
 
@@ -423,10 +587,13 @@ def arg_facts(program: Program, e: Expr, known: Mapping[str, frozenset]) -> froz
     return frozenset()
 
 
-def add_test_facts(program: Program, known: dict, cond: Expr) -> None:
+def add_test_facts(program: Program, known: dict, cond: Expr,
+                   tests: Mapping[str, Call]) -> None:
+    if isinstance(cond, Name) and cond.name in tests:
+        cond = tests[cond.name]
     if not isinstance(cond, Call):
         return
-    x = program.externs.get(cond.callee)
+    x = program.externs.get(cond.callee) or program.macros.get(cond.callee)
     if x is None:
         return
     for fu in x.test:
@@ -945,6 +1112,8 @@ class ArmLowerer:
                 return None
             if e.callee == "val.Count":
                 return ScalarType(Scalar.Size)
+            if e.callee in rop_layouts.FIELD_OPS:
+                return self.field_op_type(e)
             x = self.program.externs.get(e.callee)
             if x is not None and not isinstance(x.result, Cases):
                 return x.result.type
@@ -1089,10 +1258,11 @@ class ArmLowerer:
             return f"_PyRop_NameAt(frame, {self.field(operand)})"
         if p.kind is FieldKind.feedback:
             param = next(x for x in self.family.params if x.name == operand)
-            schema = param.type.schema
-            if schema not in SCHEMA_C:
-                raise Unsupported(f"{self.arm.name}: no C entry type for feedback {schema}")
-            return f"(({SCHEMA_C[schema]} *)IR_FB({self.field(operand)}))"
+            struct = entry_struct(self.program.layouts, param.type.schema)
+            if struct is None:
+                raise Unsupported(f"{self.arm.name}: no C entry type for feedback "
+                                  f"{param.type.schema}")
+            return f"(({struct} *)IR_FB({self.field(operand)}))"
         if p.kind is FieldKind.imm:
             param = next(x for x in self.family.params if x.name == operand)
             if param.type == ScalarType(Scalar.Bool):
@@ -1119,7 +1289,115 @@ class ArmLowerer:
                  f"{64 - p.bits})")
         return f"(this_instr + 1 + {field})"
 
+    def field_lvalue(self, ref: FieldRef, base: Expr) -> str:
+        index = None if ref.index is None else self.expr_text(ref.index)
+        return rop_layouts.member_access(self.program.layouts, ref, self.expr_text(base),
+                                         index)
+
+    def field_op_type(self, e: Call) -> Type | None:
+        """The type rop_check gives a field operation (type_of_field_op)"""
+        lays = self.program.layouts
+        if e.callee == LOAD_FIELD:
+            ref = e.args[1]
+            assert isinstance(ref, FieldRef)
+            f = lays.field(ref.layout, ref.field)
+            assert f is not None
+            return rop_layouts.access_type(f.kind, ref.index is not None)
+        if e.callee == AS:
+            assert isinstance(e.args[1], Name)
+            return LayoutType(e.args[1].name)
+        if e.callee == FB_LOAD:
+            t = self.type_of(e.args[0])
+            lay = lays.of_schema_type(t)
+            assert lay is not None and isinstance(e.args[1], Name)
+            f = lays.field(lay.name, e.args[1].name)
+            assert f is not None
+            return rop_layouts.access_type(f.kind, False)
+        if e.callee == TYPE_OBJECT:
+            return LayoutType("Type")
+        if e.callee in COMPARES:
+            return ScalarType(Scalar.Bool)
+        return None
+
+    def field_op_expr(self, e: Call) -> str:
+        """A field load (a member read; a relaxed atomic one for an
+        `atomic` field), a typed view (a cast), a feedback load, a static type
+        object or a compare"""
+        lays = self.program.layouts
+        if e.callee == LOAD_FIELD:
+            base, ref = e.args
+            assert isinstance(ref, FieldRef)
+            f = lays.field(ref.layout, ref.field)
+            assert f is not None
+            lvalue = self.field_lvalue(ref, base)
+            kind = rop_layouts.element_kind(f.kind, ref.index is not None)
+            if isinstance(kind, InlineKind):
+                return f"(&{lvalue})"
+            if f.mutability is Mutability.atomic:
+                macro = rop_layouts.atomic_macro(kind, "LOAD")
+                if macro is None:
+                    raise Unsupported(f"{self.arm.name}: no relaxed load of {ref.path}")
+                lvalue = f"{macro}({lvalue})"
+            return f"PyValue_Borrow({lvalue})" if isinstance(kind, WordKind) else lvalue
+        if e.callee == AS:
+            base, target = e.args
+            assert isinstance(target, Name)
+            ctype = lays.by_name[target.name].ctype
+            text = self.expr_text(base)
+            if self.type_of(base) == HandleType(Handle.B):
+                text = f"PyValue_AsKnownObjectBorrow({text})"
+            return f"(({ctype} *)({text}))"
+        if e.callee == FB_LOAD:
+            base, name = e.args
+            assert isinstance(name, Name)
+            t = self.type_of(base)
+            assert isinstance(t, SchemaType)
+            lay = lays.of_schema_type(t)
+            assert lay is not None
+            f = lays.field(lay.name, name.name)
+            assert f is not None
+            arrow = "->" if t.ctor is SchemaCtor.Fb else "."
+            text = f"({self.expr_text(base)}){arrow}{f.member}"
+            return f"(&{text})" if isinstance(f.kind, InlineKind) else text
+        if e.callee == TYPE_OBJECT:
+            (arg,) = e.args
+            assert isinstance(arg, Name)
+            return f"(&{BuiltinType[arg.name].value})"
+        a, b = (self.expr_text(x) for x in e.args)
+        if e.callee in rop_layouts.ORDERED:
+            ctype = rop_layouts.ORDERED[e.callee]
+            return f"(({ctype})({a}) < ({ctype})({b}))"
+        return f"({a} {'==' if e.callee == 'arith.Eq' else '!='} {b})"
+
+    def lower_store_field(self, s: Let) -> None:
+        """obj.StoreField: a member write; an owner word yields the owner it
+        displaces"""
+        assert isinstance(s.value, Call)
+        base, ref, v = s.value.args
+        assert isinstance(ref, FieldRef)
+        f = self.program.layouts.field(ref.layout, ref.field)
+        assert f is not None
+        lvalue = self.field_lvalue(ref, base)
+        kind = rop_layouts.element_kind(f.kind, ref.index is not None)
+        value = self.expr(v)
+        if isinstance(kind, WordKind) and kind.owned:
+            if f.mutability is Mutability.atomic:
+                raise Unsupported(f"{self.arm.name}: an atomic owner word {ref.path}")
+            self.declare(self.local(s.name), "PyValue")
+            self.emit(f"{s.name} = {lvalue};")
+            self.emit(f"{lvalue} = {value};")
+            return
+        if f.mutability is Mutability.atomic:
+            macro = rop_layouts.atomic_macro(kind, "STORE")
+            if macro is None:
+                raise Unsupported(f"{self.arm.name}: no relaxed store of {ref.path}")
+            self.emit(f"{macro}({lvalue}, {value});")
+            return
+        self.emit(f"{lvalue} = {value};")
+
     def call_expr(self, e: Call) -> str:
+        if e.callee in rop_layouts.FIELD_OPS:
+            return self.field_op_expr(e)
         if e.callee == "frame.Use":
             (arg,) = e.args
             assert isinstance(arg, Name)
@@ -1209,7 +1487,7 @@ class ArmLowerer:
         assert not self.pending_closes, self.arm.name
         for b in self.blocks.values():
             for p in b.params:
-                t = c_type(p.type)
+                t = c_type(p.type, self.program.layouts)
                 if t is not None:
                     self.declare(self.local(p.name), t)
         self.resolve_publish()
@@ -1447,7 +1725,8 @@ class ArmLowerer:
         # An acquire() takes the owner on its own path only
         self.acquired = set(self.acquired_in[label])
         for i, s in enumerate(block.stmts):
-            self.current_facts = facts_at(self.program, self.facts_in[label], block, i)
+            self.current_facts = facts_at(self.program, self.facts_in[label], block, i,
+                                          self.info.tests)
             self.lower_stmt(s)
         self.lower_term(block, label)
 
@@ -1465,7 +1744,10 @@ class ArmLowerer:
             raise Unsupported(f"{self.arm.name}: statement {s}")
 
     def lower_let(self, s: Let) -> None:
-        t = c_type(s.type)
+        if isinstance(s.value, Call) and s.value.callee == STORE_FIELD:
+            self.lower_store_field(s)
+            return
+        t = c_type(s.type, self.program.layouts)
         if isinstance(s.value, Call):
             x = self.program.externs.get(s.value.callee)
             if x is not None and x.contract.effect_set & ESCAPING_CALL:
@@ -1651,11 +1933,11 @@ class ArmLowerer:
              force: bool = False) -> None:
         params = self.blocks[target.label].params
         values = list(payload) + [self.expr(a) for a in target.args]
-        pairs = [(p, v) for p, v in zip(params, values) if c_type(p.type) is not None]
+        pairs = [(p, v) for p, v in zip(params, values) if c_type(p.type, self.program.layouts) is not None]
         if len(pairs) > 1:
             temps = []
             for p, v in pairs:
-                tmp = self.new_temp(c_type(p.type), "arg")
+                tmp = self.new_temp(c_type(p.type, self.program.layouts), "arg")
                 self.emit(f"{indent}{tmp} = {v};")
                 temps.append(tmp)
             pairs = [(p, tmp) for (p, _), tmp in zip(pairs, temps)]
@@ -1686,7 +1968,7 @@ class ArmLowerer:
         for i, o in enumerate(conv.outcomes):
             if CSource.out in o.payload:
                 out_type = cases[i].params[o.payload.index(CSource.out)].type
-                out = self.new_temp(c_type(out_type), "out")
+                out = self.new_temp(c_type(out_type, self.program.layouts), "out")
                 break
         if out is not None:
             args.append(f"&{out}")
@@ -1737,7 +2019,7 @@ class ArmLowerer:
         payload_case = next((c for c in cases if c.params), None)
         out = None
         if payload_case is not None:
-            out = self.new_temp(c_type(payload_case.params[0].type), "out")
+            out = self.new_temp(c_type(payload_case.params[0].type, self.program.layouts), "out")
             args.append(f"&{out}")
         if row_reads_pc(x):
             self.escape(row_sets_pc(x))

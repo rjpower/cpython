@@ -13,11 +13,15 @@ with test_tools.imports_under_tool("cases_generator"):
     import rop_syntax
     import rop_verify
 
+# The declared layouts, which a fixture's feedback clauses and field
+# operations name
+LAYOUTS = rop_syntax.parse_file(rop_check.ROP_DIR / "lib" / "layouts.rop")
+
 ROP_DIR = Path(test_tools.basepath) / "Python" / "register_ops"
 
 
 def verify_source(src: str, filename: str = "base.rop") -> list[tuple[int, int, str, str]]:
-    program = rop_check.check([rop_syntax.parse(src, filename)])
+    program = rop_check.check([rop_syntax.parse(src, filename), LAYOUTS])
     assert not program.diagnostics, [str(d) for d in program.diagnostics]
     return [(d.span.line, d.span.column, d.definition, d.message)
             for d in rop_verify.verify(program)]
@@ -89,7 +93,7 @@ extern primitive val.AsObj(%v: B)
 extern helper @slot_recipe(%f: Fb<Binary>)
   cases(hit(%r: Recipe<Binary>), absent())
   effects(reads)
-  feedback(read(entry.kind))
+  feedback(read(entry.descr))
   pending;
 
 extern primitive val.Version(%o: Obj, %r: Recipe<Binary>)
@@ -316,7 +320,7 @@ arm py.F.Int inline
 
 arm py.F.Slot inline
   effects(reads, writes, allocates, releases on (dst))
-  feedback(read(entry.kind))
+  feedback(read(entry.descr))
   exits(next, miss)
 {
 ^entry:
@@ -535,9 +539,9 @@ VERIFY_CASES = [
          (324, 3, 'F.Generic', 'again: exit again follows call.Leaf @scribble at base.rop:323: the ticket is not fresh'),
      ]),
     ('feedback undeclared',
-     '  feedback(read(entry.kind))\n  exits(next, miss)',
+     '  feedback(read(entry.descr))\n  exits(next, miss)',
      '  feedback()\n  exits(next, miss)', [
-         (298, 3, 'F.Slot', 'feedback: call.Leaf @slot_recipe may read entry.kind, which feedback() does not declare'),
+         (298, 3, 'F.Slot', 'feedback: call.Leaf @slot_recipe may read entry.descr, which feedback() does not declare'),
      ]),
     ('family exits',
      'exits(branch, raise, enter);',
@@ -1270,7 +1274,7 @@ arm py.G.Vacant inline select(absent)
 
 
 def language_diagnostics(src: str) -> list[tuple[int, int, str, str]]:
-    program = rop_check.check([rop_syntax.parse(src, "t.rop")])
+    program = rop_check.check([rop_syntax.parse(src, "t.rop"), LAYOUTS])
     found = list(program.diagnostics)
     if not found:
         found = rop_verify.verify(program)
@@ -1632,7 +1636,7 @@ TRANSFER_CASES = [
 
 
 def transfer_diagnostics(src: str) -> list[tuple[int, int, str, str]]:
-    program = rop_check.check([rop_syntax.parse(src, "t.rop")])
+    program = rop_check.check([rop_syntax.parse(src, "t.rop"), LAYOUTS])
     found = program.diagnostics + rop_verify.verify(program)
     return [(d.span.line, d.span.column, d.definition, d.message) for d in found]
 
@@ -1675,7 +1679,7 @@ class VerifyTests(unittest.TestCase):
 
     def test_diagnostic_format(self):
         src = VERIFY_BASE.replace("  %b = own.Move k : O", "  %b = own.Move h : O", 1)
-        program = rop_check.check([rop_syntax.parse(src, "core.rop")])
+        program = rop_check.check([rop_syntax.parse(src, "core.rop"), LAYOUTS])
         self.assertEqual([str(d) for d in rop_verify.verify(program)], [
             "core.rop:210:17: val.TakeBoth: ownership: h is used after the move at "
             "core.rop:209 vacated it"])
@@ -2088,7 +2092,7 @@ class CompletionTests(unittest.TestCase):
                 self.assertEqual(sorted(found), sorted(expected))
 
     def test_completions_are_not_word_arms(self):
-        program = rop_check.check([rop_syntax.parse(COMPLETE, "t.rop")])
+        program = rop_check.check([rop_syntax.parse(COMPLETE, "t.rop"), LAYOUTS])
         self.assertEqual(set(program.completions), {"S.Complete"})
         self.assertNotIn("S.Complete", program.arms)
 

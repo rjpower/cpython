@@ -137,147 +137,40 @@ class Schema(enum.Enum):
     Super = "Super"
 
 
-# The fields of each schema's entry, beyond the header's `counter`.  A
-# `feedback(read(entry.f))` clause names one of them.  F2 owns their C
-# layout; this list is what definitions may name.
-SCHEMA_FIELDS: dict[Schema, tuple[str, ...]] = {
-    Schema.Binary: ("kind", "descr"),
-    Schema.Attr: ("kind", "type_version", "offset", "shape", "keys_version", "index",
-                  "descr", "rows", "class_value", "shape_to"),
-    Schema.Global: ("globals_version", "builtins_version", "index"),
-    Schema.Truth: ("kind", "type_version"),
-    Schema.Compare: ("kind",),
-    Schema.Contains: ("kind", "type_version"),
-    Schema.Item: ("kind", "type_version", "func_version"),
-    Schema.Unpack: ("kind", "length"),
-    Schema.Iter: ("kind", "type_version", "func_version"),
-    Schema.Send: ("kind", "func_version"),
-    Schema.Call: ("kind", "func_version", "type_version", "argcount", "convention",
-                  "plan", "callee", "target", "count"),
-    Schema.Super: ("kind", "type_version"),
-}
-
-# Every feedback site has these; `entry` covers `counter` and every field.
+# Every feedback site has these; `entry` covers `counter` and every field
+# of the schema's entry layout (`layout ... entry(S)`, lib/layouts.rop).
 FEEDBACK_ROOTS = ("counter", "entry", "handler")
 
 
-# The C layout of the schemas: the one place that states which C member and
-# C type hold each field.  The C structs stay hand-written (they are shared
-# with the stack handlers and the specialiser); the generator checks each
-# member's type with a static assert (rop_generator.write_layout_checks), and
-# a reader takes the member's offset from C (`&fb->member`), never from here.
-
-@dataclass(frozen=True, slots=True)
-class CField:
-    """A field held by one C member (a path such as `h.poly`) of one C type,
-    or by none yet (member None): a template that reads it is refused"""
-    member: str | None
-    ctype: str = ""
-    # Other C members that name the same storage for this field, which C
-    # code also reads it by
-    aliases: tuple[str, ...] = ()
+class Mutability(enum.Enum):
+    """Who writes a layout field: `init` only while the object is
+    unpublished, `mutable` its owner, `atomic` other threads too (relaxed
+    atomic loads and stores in the free-threaded build)"""
+    init = "init"
+    mutable = "mutable"
+    atomic = "atomic"
 
 
-@dataclass(frozen=True, slots=True)
-class CUnion:
-    """Fields that one C union holds: an entry holds the one its installing
-    arm wrote, so an arm reads at most one of them.  `members` are all the
-    union's C members, which the static checks place at one offset; C code
-    spells the storage by any of them."""
-    fields: tuple[str, ...]
-    members: tuple[str, ...]
+class Keeps(enum.Enum):
+    """A property that every write of a field preserves, which keeps the
+    facts that test it.  `static`: the field never moves to or from a static
+    type object (`__class__` assignment moves an object only between
+    compatible heap types)."""
+    static = "static"
 
 
-@dataclass(frozen=True, slots=True)
-class CLayout:
-    struct: str
-    fields: dict[str, CField]
-    unions: tuple[CUnion, ...] = ()
-
-    def union_of(self, field: str) -> CUnion | None:
-        return next((u for u in self.unions if field in u.fields), None)
-
-    def field_of_member(self, member: str) -> str | None:
-        "The schema field that C code reads by this member, if any"
-        for name, f in self.fields.items():
-            if member == f.member or member in f.aliases:
-                return name
-        return None
+class DeallocKind(enum.Enum):
+    """A layout's destructor class (jit.md §2.3)"""
+    leaf = "leaf"
+    owns = "owns"
+    custom = "custom"
 
 
-_NONE = CField(None)
-_U32 = "uint32_t"
-
-FB_LAYOUT: dict[Schema, CLayout] = {
-    Schema.Binary: CLayout("_PyFbBinary", {
-        "kind": _NONE, "descr": CField("descr", "const void *")}),
-    Schema.Attr: CLayout("_PyFbAttr", {
-        "kind": CField("read_kind", _U32),
-        "type_version": CField("type_version", _U32),
-        "offset": CField("offset", _U32),
-        "shape": CField("shape", _U32),
-        "keys_version": CField("dict_version", _U32, aliases=("class_version",)),
-        "index": CField("index", _U32),
-        "descr": CField("descr", "PyObject *"),
-        "rows": CField("h.poly", _U32),
-        "class_value": CField("class_value", "_PyValueGuarded"),
-        "shape_to": CField("shape_to", _U32)},
-        unions=(
-            # A module's keys version, a class's version or a shape index
-            CUnion(("keys_version", "shape"),
-                   ("dict_version", "func_version", "class_version", "shape")),
-            CUnion(("offset", "index"), ("index", "offset", "hint", "dictoffset")),
-            CUnion(("descr", "shape_to"), ("descr", "fget", "getattribute", "shape_to")))),
-    # The super sites record nothing but the counter: the guards read the
-    # operands
-    Schema.Super: CLayout("_PyFbUnary", {"kind": _NONE, "type_version": _NONE}),
-    Schema.Global: CLayout("_PyFbGlobal", {
-        "globals_version": CField("globals_version", _U32),
-        "builtins_version": CField("builtins_version", _U32),
-        "index": CField("index", _U32)}),
-    Schema.Truth: CLayout("_PyFbUnary", {
-        "kind": _NONE, "type_version": CField("type_version", _U32)}),
-    Schema.Compare: CLayout("_PyFbCompare", {"kind": CField("kind", _U32)}),
-    Schema.Contains: CLayout("_PyFbContains", {
-        "kind": CField("kind", _U32),
-        "type_version": CField("type_version", _U32)}),
-    Schema.Unpack: CLayout("_PyFbUnary", {"kind": _NONE, "length": _NONE}),
-    # The item sites share the binary entry; their evidence is the type
-    # versions that it records
-    Schema.Item: CLayout("_PyFbBinary", {
-        "kind": _NONE, "type_version": _NONE, "func_version": _NONE}),
-    Schema.Iter: CLayout("_PyFbUnary", {
-        "kind": _NONE, "type_version": _NONE, "func_version": _NONE}),
-    Schema.Call: CLayout("_PyFbCall", {
-        "kind": _NONE, "func_version": CField("func_version", _U32),
-        "type_version": CField("type_version", _U32),
-        "argcount": _NONE, "convention": _NONE,
-        "plan": CField("plan", "_PyBindPlan"),
-        "callee": CField("callee", "_PyFbCallee"),
-        # What the generic arms saw called (_PyFbCallTarget)
-        "target": CField("seen.key", _U32),
-        "count": CField("seen.count", _U32)},
-        # A general call's plan, or an exact call's callee
-        unions=(CUnion(("plan", "callee"), ("plan", "callee")),)),
-}
-
-# A recipe (Recipe<S>): the fields that an admission row copies out of an
-# entry together, as the rows' C struct holds them.  A template keeps a
-# recipe in registers, one value per field.
-RECIPE_LAYOUT: dict[Schema, CLayout] = {
-    Schema.Attr: CLayout("_PyAttrRecipe", {
-        "type_version": CField("type_version", _U32),
-        "aux": CField("aux", _U32),
-        "offset": CField("offset", _U32),
-        "read_kind": CField("read_kind", _U32),
-        "shape_to": CField("shape_to", _U32),
-        "values_layout": CField("values_layout", "bool"),
-        "class_value": CField("class_value", "_PyValueGuarded")}),
-    Schema.Global: CLayout("_PyGlobalRecipe", {
-        "globals_version": CField("globals_version", _U32),
-        "builtins_version": CField("builtins_version", _U32),
-        "index": CField("index", _U32)}),
-}
+class LayoutRole(enum.Enum):
+    """What a layout with a schema describes: a feedback entry (`Fb<S>`) or
+    a recipe copied out of one (`Recipe<S>`)"""
+    entry = "entry"
+    recipe = "recipe"
 
 
 class AccessMode(enum.Enum):

@@ -17,8 +17,8 @@ from typing import TypeVar
 import lexer
 from lexer import Token
 from rop_print import is_home
-from rop_catalog import (AccessMode, BuiltinType, DebtKind, Effect, ExcRole, Fact,
-                         FrameRole,
+from rop_catalog import (AccessMode, BuiltinType, DeallocKind, DebtKind, Effect, ExcRole, Fact,
+                         FrameRole, Keeps, LayoutRole, Mutability,
                          Handle, MonitoringEvent, PcRole, Region, RowKind, Scalar, Schema, Select,
                          SchemaCtor, Wrap)
 from rop_model import (LOCALS, RESULT_CASE, Access, Advance, Arm, Over, Binding, Block, BoolLit, Branch, Call,
@@ -29,7 +29,9 @@ from rop_model import (LOCALS, RESULT_CASE, Access, Advance, Arm, Over, Binding,
                        Param, PairType, Point, Publish, Result, Returns, RopError,
                        ScalarType, SchemaType, SchemaVar, SourceFile, SpanLit,
                        SrcSpan, Stmt, Target, Term, Type, WrapType, BRANCH_FALSE,
-                       BRANCH_TRUE, MISS)
+                       BRANCH_TRUE, MISS, ArrayKind, Dealloc, FactDecl, FieldRef, FieldType,
+                       InlineKind, Layout, LayoutField, LayoutRef, LayoutType, PtrKind,
+                       WordKind)
 
 ID = "ID"
 NUM = "NUM"
@@ -41,10 +43,12 @@ PUNCT = {
     lexer.LPAREN: "(", lexer.RPAREN: ")", lexer.LBRACKET: "[", lexer.RBRACKET: "]",
     lexer.LBRACE: "{", lexer.RBRACE: "}", lexer.COMMA: ",", lexer.PERIOD: ".",
     lexer.SEMI: ";", lexer.COLON: ":", lexer.ARROW: "->", lexer.EQUALS: "=",
-    lexer.LT: "<", lexer.GT: ">", lexer.MOD: "%", lexer.XOR: "^",
+    lexer.LT: "<", lexer.GT: ">", lexer.MOD: "%", lexer.XOR: "^", lexer.TIMES: "*",
 }
 DIALECTS = frozenset(("val", "arith", "obj", "own", "frame", "fb", "call", "cf"))
 PY = "py"
+# The field operations, whose second operand is a field (`L.f[%i]`)
+FIELD_OPS = frozenset(("obj.LoadField", "obj.StoreField"))
 # Operations that control the graph or publish: statements without a result
 CONTROL = ("cf.", "frame.Publish", "frame.Enter")
 # Operators that close type argument lists, split into one-character tokens
@@ -329,8 +333,12 @@ class Parser:
             return self.macro()
         if word == "extern":
             return self.extern()
+        if word == "layout":
+            return self.layout()
+        if word == "fact":
+            return self.fact_decl()
         raise self.error(f"expected a declaration (enum, family, point, arm, macro, "
-                         f"extern), found '{word or 'end of file'}'")
+                         f"extern, layout, fact), found '{word or 'end of file'}'")
 
     def enum_decl(self) -> EnumDecl:
         start = self.take()
@@ -449,12 +457,128 @@ class Parser:
         params = self.params(schemas)
         result = self.result(schemas)
         contract = self.contract(exits=False, schemas=schemas)
+        test = self.test_clause()
         if self.accept("pending"):
             self.expect(";")
             graph = None
         else:
             graph = self.graph(schemas)
-        return Macro(name.text, schemas, params, result, contract, graph, start.span)
+        return Macro(name.text, schemas, params, result, contract, graph, start.span,
+                     test=test)
+
+    def test_clause(self) -> tuple[FactUse, ...]:
+        if not self.accept("test"):
+            return ()
+        self.expect("(")
+        return self.nonempty(")", self.fact)
+
+    # Layouts and fact definitions
+
+    def layout(self) -> Layout:
+        start = self.take()
+        name = self.ident("a layout name")
+        self.where = name.text
+        parent = self.ident("a parent layout").text if self.accept(":") else None
+        self.expect("c")
+        ctype = self.ident("a C struct").text
+        exact = schema = role = dealloc = None
+        if self.accept("exact"):
+            self.expect("(")
+            exact = self.builtin_type()
+            self.expect(")")
+        if self.peek("entry") or self.peek("recipe"):
+            role, _ = self.enum_word(LayoutRole, "a layout role")
+            self.expect("(")
+            schema, _ = self.enum_word(Schema, "a schema")
+            self.expect(")")
+        if self.peek("dealloc"):
+            dealloc = self.dealloc()
+        self.expect("{")
+        fields: list[LayoutField] = []
+        while not self.peek("}"):
+            cm = self.take_comments()
+            fields.append(replace(self.layout_field(), comments=cm))
+        self.expect("}")
+        return Layout(name.text, parent, ctype, tuple(fields), exact, schema, role, dealloc,
+                      start.span)
+
+    def builtin_type(self) -> BuiltinType:
+        name = self.ident("a builtin type")
+        if name.text not in BuiltinType.__members__:
+            known = ", ".join(BuiltinType.__members__)
+            raise self.error(f"'{name.text}' is not a builtin type (one of: {known})", name)
+        return BuiltinType[name.text]
+
+    def dealloc(self) -> Dealloc:
+        tok = self.expect("dealloc")
+        kind, _ = self.enum_word(DeallocKind, "a destructor class")
+        if kind is DeallocKind.owns:
+            return Dealloc(kind, self.names(), None, tok.span)
+        if kind is DeallocKind.custom:
+            self.expect("(")
+            symbol = self.ident("a C destructor").text
+            self.expect(")")
+            return Dealloc(kind, (), symbol, tok.span)
+        return Dealloc(kind, (), None, tok.span)
+
+    def layout_field(self) -> LayoutField:
+        name = self.ident("a field name")
+        self.expect(":")
+        kind = self.field_type()
+        mutability, _ = self.enum_word(Mutability, "a mutability")
+        keeps: tuple[Keeps, ...] = ()
+        if self.accept("keeps"):
+            self.expect("(")
+            keeps = self.nonempty(")", lambda: self.enum_word(Keeps, "a kept property")[0])
+        self.expect("c")
+        member = self.qname().text
+        aliases: tuple[str, ...] = ()
+        if self.accept("alias"):
+            aliases = self.names()
+        self.expect(";")
+        return LayoutField(name.text, kind, mutability, member, aliases, keeps, name.span)
+
+    def field_type(self) -> FieldType:
+        tok = self.ident("a field kind")
+        word = tok.text
+        if word in ("V", "B"):
+            return WordKind(word == "V")
+        if word in Scalar.__members__:
+            return ScalarType(Scalar[word])
+        if word == "Own":
+            self.expect("<")
+            inner = self.field_type()
+            self.expect(">")
+            if not isinstance(inner, PtrKind) or inner.own:
+                raise self.error("Own<...> takes a Ptr<...>", tok)
+            return replace(inner, own=True)
+        if word in ("Ptr", "Inline"):
+            self.expect("<")
+            if self.peek("Array"):
+                self.take()
+                self.expect("<")
+                element = self.field_type()
+                self.expect(">")
+                if not isinstance(element, (ScalarType, WordKind)):
+                    raise self.error("an array holds scalars or value words", tok)
+                to: LayoutRef | ArrayKind = ArrayKind(element)
+            else:
+                to = LayoutRef(self.ident("a layout").text)
+            self.expect(">")
+            return PtrKind(to) if word == "Ptr" else InlineKind(to)
+        raise self.error(f"'{word}' is not a field kind (a scalar, V, B, Ptr<...>, "
+                         "Own<Ptr<...>> or Inline<...>)", tok)
+
+    def fact_decl(self) -> FactDecl:
+        start = self.take()
+        fact, tok = self.enum_word(Fact, "a fact")
+        self.where = f"fact {tok.text}"
+        type_params: tuple[str, ...] = ()
+        if self.accept("<"):
+            type_params = self.nonempty(">", lambda: self.ident("a type parameter").text)
+        params = self.params()
+        graph = self.graph()
+        return FactDecl(fact, type_params, params, graph, start.span)
 
     def extern(self) -> Extern:
         start = self.take()
@@ -598,10 +722,22 @@ class Parser:
 
     def effect(self) -> EffectDecl:
         effect, tok = self.enum_word(Effect, "an effect")
+        fields: tuple[str, ...] = ()
+        if self.accept("("):
+            fields = self.nonempty(")", self.alias_class)
         on: tuple[str, ...] = ()
         if self.accept("on"):
             on = self.names()
-        return EffectDecl(effect, on, tok.span)
+        return EffectDecl(effect, on, tok.span, fields)
+
+    def alias_class(self) -> str:
+        """`L.f` or `L.*`"""
+        layout = self.ident("a layout")
+        self.expect(".")
+        if self.accept("*"):
+            return f"{layout.text}.*"
+        return f"{layout.text}.{self.ident('a field').text}"
+
 
     def access(self) -> Access:
         mode, tok = self.enum_word(AccessMode, "a feedback access")
@@ -637,6 +773,11 @@ class Parser:
         word = tok.text
         if word in Scalar.__members__:
             return ScalarType(Scalar[word])
+        if word == "Obj" and self.peek("<"):
+            self.take()
+            layout = self.ident("a layout")
+            self.expect(">")
+            return LayoutType(layout.text)
         if word in Handle.__members__:
             return HandleType(Handle[word])
         if word in Wrap.__members__:
@@ -737,7 +878,25 @@ class Parser:
             return tok, row.text, self.args()
         if dialect == "call":
             raise self.error("the only operation of dialect call is call.Leaf", name)
+        if name.text in FIELD_OPS:
+            args: list[Expr] = [self.expr()]
+            self.expect(",")
+            args.append(self.field_ref())
+            while self.accept(","):
+                args.append(self.expr())
+            return tok, name.text, tuple(args)
         return tok, name.text, self.operands()
+
+    def field_ref(self) -> FieldRef:
+        tok = self.tok
+        layout = self.ident("a layout")
+        self.expect(".")
+        field = self.ident("a field")
+        index: Expr | None = None
+        if self.accept("["):
+            index = self.expr()
+            self.expect("]")
+        return FieldRef(layout.text, field.text, index, tok.span)
 
     def item(self, schemas: tuple[str, ...]):
         tok = self.tok

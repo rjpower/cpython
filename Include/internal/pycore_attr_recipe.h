@@ -426,12 +426,6 @@ _PyAttr_AdmittedRecipe(const _PyFbAttr *fb, PyObject *name, _PyAttrRecipe *out)
     return true;
 }
 
-static inline bool
-_PyAttr_IsModule(PyObject *o)
-{
-    return PyModule_CheckExact(o);
-}
-
 /* The module's entry at the recipe's index while its keys have the recipe's
    version; NULL (absent) otherwise */
 static inline PyValueBorrow

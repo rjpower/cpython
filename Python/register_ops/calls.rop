@@ -52,7 +52,7 @@ extern helper @function_version(%fn: B, %f: Fb<Call>)
   c _PyRop_FunctionVersion as bool
   evidence(
     review: "P4. ceval.c: fn is an object, exactly a function, whose func_version is the site's"
-            "(_CHECK_FUNCTION_VERSION).",
+            "(_CHECK_FUNCTION_VERSION). Establishes exact<function>(fn).",
     contract: "Reads the word, the type and func_version; no memory, no failure.");
 
 // What a generic call site calls (`entry.target`, `entry.count`): the key of
@@ -139,7 +139,7 @@ extern helper @method_version(%fn: B, %f: Fb<Call>)
   c _PyRop_MethodVersion as bool
   evidence(
     review: "P4. ceval.c: fn is exactly a bound method whose im_func is a function with the site's"
-            "func_version (_CHECK_METHOD_VERSION).",
+            "func_version (_CHECK_METHOD_VERSION). Establishes exact<method>(fn).",
     contract: "Reads the word, the method and its function; no memory, no failure.");
 
 extern helper @no_weakrefs(%fn: B)

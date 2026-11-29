@@ -18,6 +18,10 @@ with test_tools.imports_under_tool("cases_generator"):
     import rop_syntax
     import rop_verify
 
+# The declared layouts, which a fixture's feedback clauses and field
+# operations name
+LAYOUTS = rop_syntax.parse_file(rop_check.ROP_DIR / "lib" / "layouts.rop")
+
 from rop_model import EdgeLabel, Freq, Resume
 
 SPECULATE = """\
@@ -101,7 +105,7 @@ arm py.S.Generic shared
 
 
 def checked(src: str) -> rop_check.Program:
-    program = rop_check.check([rop_syntax.parse(src, "s.rop")])
+    program = rop_check.check([rop_syntax.parse(src, "s.rop"), LAYOUTS])
     assert not program.diagnostics, [str(d) for d in program.diagnostics]
     return program
 
@@ -152,7 +156,7 @@ class SyntaxTests(unittest.TestCase):
 
     def test_one_likely_edge(self):
         src = SPECULATE.replace("-> ^Probe, miss", "-> likely ^Probe, likely ^Miss")
-        program = rop_check.check([rop_syntax.parse(src, "s.rop")])
+        program = rop_check.check([rop_syntax.parse(src, "s.rop"), LAYOUTS])
         self.assertEqual([d.message for d in program.diagnostics],
                          ["cf.Branch at s.rop:49 has more than one likely edge (true, false)"])
 

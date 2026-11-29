@@ -1,0 +1,175 @@
+// Layouts (jit.md §3.1): the fields that bodies and fact definitions read
+// and write, each bound to the C member that holds it.  The C structs stay
+// hand-written; generated_rop_inline.h asserts each member's size (and its
+// type where the kind fixes it) and the offsets of aliased members
+// (rop_generator.write_layout_checks).  A field is declared when a body, a
+// fact definition or the layout's `owns(...)` needs it.
+
+// Every object: plain `Obj` proves this layout
+layout Object c PyObject {
+  // __class__ assignment writes it, only between compatible heap types
+  type: Ptr<Type> mutable keeps(static) c ob_type;
+}
+
+layout Type : Object c PyTypeObject exact(type) dealloc custom(type_dealloc) {
+  // Written by PyType_Modified (a leaf), from any thread
+  version: U32 atomic c tp_version_tag;
+}
+
+layout HeapType : Type c PyHeapTypeObject dealloc custom(type_dealloc) {
+}
+
+layout InlineValues c _dictvalues {
+}
+
+layout Dict : Object c PyDictObject exact(dict) dealloc custom(dict_dealloc) {
+}
+
+layout DictKeys c PyDictKeysObject dealloc custom(free_keys_object) {
+}
+
+// Resized and reallocated under the list's lock; readers without it load
+// relaxed in the free-threaded build (PyList_GET_SIZE)
+layout List : Object c PyListObject exact(list) dealloc owns(items) {
+  size: Size atomic c ob_base.ob_size;
+  items: Ptr<Array<V>> atomic c ob_item;
+}
+
+layout Tuple : Object c PyTupleObject exact(tuple) dealloc owns(items) {
+  size: Size init c ob_base.ob_size;
+  items: Inline<Array<V>> init c ob_item;
+}
+
+layout ListIter : Object c _PyListIterObject exact(list_iterator) dealloc owns(seq) {
+  seq: Own<Ptr<List>> mutable c it_seq;
+}
+
+layout TupleIter : Object c _PyTupleIterObject exact(tuple_iterator) dealloc owns(seq) {
+  seq: Own<Ptr<Tuple>> mutable c it_seq;
+}
+
+layout RangeIter : Object c _PyRangeIterObject exact(range_iterator) dealloc leaf {
+}
+
+layout Cell : Object c PyCellObject exact(cell) dealloc owns(ref) {
+  ref: V mutable c ob_ref;
+}
+
+layout Function : Object c PyFunctionObject exact(function) dealloc custom(func_dealloc) {
+  version: U32 mutable c func_version;
+}
+
+layout Method : Object c PyMethodObject exact(method) dealloc owns(func, self) {
+  func: Own<Ptr<Object>> init c im_func;
+  self: V init c im_self;
+}
+
+layout Code : Object c PyCodeObject exact(code) dealloc custom(code_dealloc) {
+}
+
+layout Frame c _PyInterpreterFrame dealloc custom(_PyFrame_ClearExceptCode) {
+}
+
+layout Thread c PyThreadState {
+}
+
+// Feedback entries (Fb<S>) and recipes (Recipe<S>): an arm reads them with
+// fb.Load, and a row's feedback(...) clause names their fields.  Aliased
+// members share one storage: an entry holds the one its installing arm
+// wrote, so an arm reads at most one of them.
+
+// Opaque C values held in entries
+layout Raw c void {
+}
+
+layout ValueGuarded c _PyValueGuarded {
+}
+
+layout BindPlan c _PyBindPlan {
+}
+
+layout Callee c _PyFbCallee {
+}
+
+layout BinaryEntry c _PyFbBinary entry(Binary) {
+  descr: Ptr<Raw> mutable c descr;
+}
+
+layout AttrEntry c _PyFbAttr entry(Attr) {
+  kind: U32 mutable c read_kind;
+  type_version: U32 mutable c type_version;
+  // A module's keys version, a class's version or a shape index
+  keys_version: U32 mutable c dict_version alias(func_version, class_version, shape);
+  shape: U32 mutable c shape;
+  offset: U32 mutable c offset alias(index, hint, dictoffset);
+  index: U32 mutable c index;
+  descr: Ptr<Object> mutable c descr alias(fget, getattribute, shape_to);
+  shape_to: U32 mutable c shape_to;
+  rows: U32 mutable c h.poly;
+  class_value: Inline<ValueGuarded> mutable c class_value;
+}
+
+// The super sites record nothing but the counter: the guards read the
+// operands
+layout SuperEntry c _PyFbUnary entry(Super) {
+}
+
+layout GlobalEntry c _PyFbGlobal entry(Global) {
+  globals_version: U32 mutable c globals_version;
+  builtins_version: U32 mutable c builtins_version;
+  index: U32 mutable c index;
+}
+
+layout TruthEntry c _PyFbUnary entry(Truth) {
+  type_version: U32 mutable c type_version;
+}
+
+layout CompareEntry c _PyFbCompare entry(Compare) {
+  kind: U32 mutable c kind;
+}
+
+layout ContainsEntry c _PyFbContains entry(Contains) {
+  kind: U32 mutable c kind;
+  type_version: U32 mutable c type_version;
+}
+
+layout UnpackEntry c _PyFbUnary entry(Unpack) {
+}
+
+// The item sites share the binary entry; their evidence is the type
+// versions that it records
+layout ItemEntry c _PyFbBinary entry(Item) {
+}
+
+layout IterEntry c _PyFbUnary entry(Iter) {
+}
+
+layout CallEntry c _PyFbCall entry(Call) {
+  func_version: U32 mutable c func_version;
+  type_version: U32 mutable c type_version;
+  // A general call's plan, or an exact call's callee
+  plan: Inline<BindPlan> mutable c plan alias(callee);
+  callee: Inline<Callee> mutable c callee;
+  // What the generic arms saw called (_PyFbCallTarget)
+  target: U32 mutable c seen.key;
+  count: U32 mutable c seen.count;
+}
+
+// A recipe: the fields that an admission row copies out of an entry
+// together, as the rows' C struct holds them.  A template keeps a recipe
+// in registers, one value per field.
+layout AttrRecipe c _PyAttrRecipe recipe(Attr) {
+  type_version: U32 init c type_version;
+  aux: U32 init c aux;
+  offset: U32 init c offset;
+  read_kind: U32 init c read_kind;
+  shape_to: U32 init c shape_to;
+  values_layout: Bool init c values_layout;
+  class_value: Inline<ValueGuarded> init c class_value;
+}
+
+layout GlobalRecipe c _PyGlobalRecipe recipe(Global) {
+  globals_version: U32 init c globals_version;
+  builtins_version: U32 init c builtins_version;
+  index: U32 init c index;
+}

@@ -19,6 +19,16 @@ extern primitive val.IntScaled(%v: B)
     review: "Reviewed G0c2. pycore_value.h: the word shifted left by Py_INT_SHIFT.",
     contract: "Inline int required (asserted); pure bit arithmetic.");
 
+// An inline int as an index
+extern primitive val.IntIndex(%k: B)
+  -> Size
+  effects()
+  requires(inline_int(k))
+  c _PyRop_IntIndex as scalar
+  evidence(
+    review: "pycore_value.h: PyValue_InlineInt64 of an inline int.",
+    contract: "Bit arithmetic on the word: no memory, no failure.");
+
 // An operand of an admitted pair, decoded once for the compute that follows
 extern primitive val.AsDouble(%v: B)
   -> F64

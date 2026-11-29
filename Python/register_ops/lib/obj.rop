@@ -1,48 +1,90 @@
 // Text rows
 
-extern primitive obj.BothExactStr(%a: B, %b: B)
+macro obj.BothExactStr(%a: B, %b: B)
   -> Bool
-  effects()
+  effects(reads(Object.type))
+  feedback()
   test(exact<str>(a), exact<str>(b))
-  c _PyRop_BothExactStr as bool
-  evidence(
-    review: "Reviewed P2. pycore_rop_rows.h: both words are objects of exact type str.",
-    contract: "Reads the two type words: no memory, no failure, no callback.");
+{
+^entry:
+  %a_str = obj.ExactStr %a : Bool
+  cf.Branch %a_str -> ^First, ^No
+^First:
+  %b_str = obj.ExactStr %b : Bool
+  cf.Exit %b_str
+^No:
+  cf.Exit false
+}
 
 // guard_current_nonzero_type_version: the object's type has the recipe's
 // live nonzero version
-extern primitive obj.InstanceVersion(%o: Obj, %r: Recipe<Attr>)
+macro obj.InstanceVersion(%o: Obj, %r: Recipe<Attr>)
   -> Bool
-  effects(reads)
+  effects(reads(Object.type, Type.version))
+  feedback()
   test(type_version(o, r))
-  c _PyAttr_InstanceVersion as bool
-  evidence(
-    review: "pycore_attr_recipe.h: the type's version tag equals the recipe's, a relaxed load.",
-    contract: "One load of the type, no memory write, no callee.");
+{
+^entry:
+  %type = obj.LoadField %o, Object.type : Obj<Type>
+  %version = obj.LoadField %type, Type.version : U32
+  %want = fb.Load %r, type_version : U32
+  %same = arith.Eq %version, %want : Bool
+  cf.Exit %same
+}
 
-extern primitive obj.ExactTuple(%v: B)
+macro obj.ExactTuple(%v: B)
   -> Bool
-  effects()
+  effects(reads(Object.type))
+  feedback()
   test(exact<tuple>(v))
-  c _PyRop_ExactTuple as bool
-  evidence(
-    review: "Reviewed IT. The old _GUARD_ELEMENT_TUPLE: PyTuple_CheckExact.",
-    contract: "Reads the word and the type: no memory, no failure.");
+{
+^entry:
+  %is_object = val.IsObject %v : Bool
+  cf.Branch %is_object -> ^Object, ^No
+^Object:
+  %o = val.AsObject %v : Obj
+  %type = obj.LoadField %o, Object.type : Obj<Type>
+  %of = obj.TypeObject tuple : Obj<Type>
+  %exact = arith.Eq %type, %of : Bool
+  cf.Exit %exact
+^No:
+  cf.Exit false
+}
 
-extern primitive obj.ExactList(%v: B)
+macro obj.ExactList(%v: B)
   -> Bool
-  effects()
+  effects(reads(Object.type))
+  feedback()
   test(exact<list>(v))
-  c _PyRop_ExactList as bool
-  evidence(
-    review: "Reviewed P5. bytecodes.c _GUARD_TOS_LIST: PyList_CheckExact.",
-    contract: "Reads the word and the type: no memory, no failure.");
+{
+^entry:
+  %is_object = val.IsObject %v : Bool
+  cf.Branch %is_object -> ^Object, ^No
+^Object:
+  %o = val.AsObject %v : Obj
+  %type = obj.LoadField %o, Object.type : Obj<Type>
+  %of = obj.TypeObject list : Obj<Type>
+  %exact = arith.Eq %type, %of : Bool
+  cf.Exit %exact
+^No:
+  cf.Exit false
+}
 
-extern primitive obj.ExactStr(%v: B)
+macro obj.ExactStr(%v: B)
   -> Bool
-  effects()
+  effects(reads(Object.type))
+  feedback()
   test(exact<str>(v))
-  c _PyRop_ExactStr as bool
-  evidence(
-    review: "Reviewed P5. bytecodes.c _GUARD_TOS_UNICODE: PyUnicode_CheckExact.",
-    contract: "Reads the word and the type: no memory, no failure.");
+{
+^entry:
+  %is_object = val.IsObject %v : Bool
+  cf.Branch %is_object -> ^Object, ^No
+^Object:
+  %o = val.AsObject %v : Obj
+  %type = obj.LoadField %o, Object.type : Obj<Type>
+  %of = obj.TypeObject str : Obj<Type>
+  %exact = arith.Eq %type, %of : Bool
+  cf.Exit %exact
+^No:
+  cf.Exit false
+}

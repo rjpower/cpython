@@ -5,3 +5,12 @@ extern primitive arith.SameBool(%a: Bool, %b: Bool)
   evidence(
     review: "Reviewed P5. POP_JUMP_IF_NONE jumps when the test is its sense.",
     contract: "A comparison of two bools: no memory, no failure.");
+
+// An index from the end of a sequence of size n made one from the front
+extern primitive arith.FoldFromEnd(%i: Size, %n: Size)
+  -> Size
+  effects()
+  c _PyRop_FoldFromEnd as scalar
+  evidence(
+    review: "The old FROM_END index guard: i < 0 ? i + n : i.",
+    contract: "Arithmetic on two sizes: no memory, no failure.");

@@ -19,7 +19,8 @@ from collections.abc import Iterable
 from rop_catalog import Handle, LINEAR_HANDLES, LINEAR_SCHEMA_CTORS, READ_ONLY_EFFECTS
 from rop_model import (Advance, Arm, Extern, Macro, Returns, SourceFile, Binding, Block, Branch, Call, CallTerm, Each, Edge, Exit,
                        Expr, Goto, Graph, Guard, HandleType, Let, Name, PairType, Publish,
-                       SpanLit, Stmt, Target, Term, Type, WrapType, SchemaType, retarget)
+                       SpanLit, Stmt, Target, Term, Type, WrapType, SchemaType, retarget,
+                       FieldRef)
 
 O = HandleType(Handle.O)
 
@@ -44,6 +45,8 @@ def expr_names(e: Expr) -> list[str]:
         return [n for a in e.args for n in expr_names(a)]
     if isinstance(e, SpanLit):
         return [n for a in e.items for n in expr_names(a)]
+    if isinstance(e, FieldRef) and e.index is not None:
+        return expr_names(e.index)
     return []
 
 
@@ -54,6 +57,8 @@ def subst_expr(e: Expr, values: dict[str, Expr]) -> Expr:
         return replace(e, args=tuple(subst_expr(a, values) for a in e.args))
     if isinstance(e, SpanLit):
         return replace(e, items=tuple(subst_expr(a, values) for a in e.items))
+    if isinstance(e, FieldRef) and e.index is not None:
+        return replace(e, index=subst_expr(e.index, values))
     return e
 
 

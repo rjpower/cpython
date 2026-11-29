@@ -41,7 +41,7 @@ extern primitive val.ExactBool(%v: B)
   test(exact<bool>(v))
   c PyValue_BoolCheck as bool
   evidence(
-    review: "Reviewed P5. bytecodes.c _GUARD_TOS_BOOL: PyValue_BoolCheck.",
+    review: "Reviewed P5. bytecodes.c _GUARD_TOS_BOOL: PyValue_BoolCheck. Establishes exact<bool>(v).",
     contract: "A comparison of the word and the type: no memory, no failure.");
 
 extern primitive val.BoolIsTrue(%v: B)
@@ -59,7 +59,7 @@ extern primitive val.ExactNone(%v: B)
   test(exact<NoneType>(v))
   c PyValue_IsNone as bool
   evidence(
-    review: "Reviewed P5. bytecodes.c _TO_BOOL_NONE and _IS_NONE: PyValue_IsNone.",
+    review: "Reviewed P5. bytecodes.c _TO_BOOL_NONE and _IS_NONE: PyValue_IsNone. Establishes exact<NoneType>(v).",
     contract: "A comparison of the word with None: no memory, no failure.");
 
 extern primitive val.NotNone(%v: B)
@@ -77,7 +77,7 @@ extern primitive obj.ExactInt(%v: B)
   c _PyRop_ExactInt as bool
   evidence(
     review: "Reviewed P5. bytecodes.c _GUARD_TOS_EXACT_INT: an inline int, or an object of exact"
-            "type int.",
+            "type int. Establishes exact<int>(v), of an inline int by its encoding.",
     contract: "Reads the word and, for an object, its type: no memory, no failure.");
 
 extern primitive val.IntNonzero(%v: B)

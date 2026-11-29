@@ -351,14 +351,25 @@ extern primitive val.InlineIntKey(%k: B)
     review: "Reviewed IT. pycore_value.h: the word is an inline int.",
     contract: "A comparison of the word: no memory, no failure, no callback.");
 
-extern primitive obj.ExactSlice(%v: B)
+// slice has no subclasses: PySlice_Check is exact
+macro obj.ExactSlice(%v: B)
   -> Bool
-  effects()
+  effects(reads(Object.type))
+  feedback()
   test(exact<slice>(v))
-  c _PyRop_ExactSlice as bool
-  evidence(
-    review: "Reviewed IT. The old _GUARD_TOS_SLICE: a slice object.",
-    contract: "Reads the word and the type: no memory, no failure.");
+{
+^entry:
+  %is_object = val.IsObject %v : Bool
+  cf.Branch %is_object -> ^Object, ^No
+^Object:
+  %o = val.AsObject %v : Obj
+  %type = obj.LoadField %o, Object.type : Obj<Type>
+  %of = obj.TypeObject slice : Obj<Type>
+  %exact = arith.Eq %type, %of : Bool
+  cf.Exit %exact
+^No:
+  cf.Exit false
+}
 
 // An exact str that is compact ASCII (claims the type; the row that reads it
 // relies on the layout)
@@ -368,30 +379,51 @@ extern primitive obj.CompactAsciiStr(%v: B)
   test(exact<str>(v))
   c _PyRop_CompactAsciiStr as bool
   evidence(
-    review: "Reviewed IT. The old _GUARD_NOS_COMPACT_ASCII.",
+    review: "Reviewed IT. The old _GUARD_NOS_COMPACT_ASCII. Establishes exact<str>(v).",
     contract: "Reads the type and the string's state: no memory, no failure.");
 
 // Index tests: the fact is in_bounds(k, v).  A list index folds from the
 // end; a tuple's and a str's must be nonnegative.
-extern primitive obj.ListInBounds(%v: B, %k: B)
+macro obj.ListInBounds(%v: B, %k: B)
   -> Bool
-  effects(reads)
+  effects(reads(List.size))
+  feedback()
   requires(exact<list>(v), inline_int(k))
   test(in_bounds(k, v))
-  c _PyRop_ListInBounds as bool
-  evidence(
-    review: "Reviewed IT. The old IR_GUARD_ELEMENT_INDEX(FROM_END).",
-    contract: "Reads the list's size: no memory, no failure, no callback.");
+{
+^entry:
+  %l = obj.As %v, List : Obj<List>
+  %size = obj.LoadField %l, List.size : Size
+  %index = val.IntIndex %k : Size
+  %folded = arith.FoldFromEnd %index, %size : Size
+  %negative = arith.Lt %folded, 0 : Bool
+  cf.Branch %negative -> ^Out, ^Front
+^Front:
+  %in = arith.Lt %folded, %size : Bool
+  cf.Exit %in
+^Out:
+  cf.Exit false
+}
 
-extern primitive obj.TupleInBounds(%v: B, %k: B)
+macro obj.TupleInBounds(%v: B, %k: B)
   -> Bool
-  effects(reads)
+  effects(reads(Tuple.size))
+  feedback()
   requires(exact<tuple>(v), inline_int(k))
   test(in_bounds(k, v))
-  c _PyRop_TupleInBounds as bool
-  evidence(
-    review: "Reviewed IT. The old IR_GUARD_ELEMENT_INDEX(NONNEGATIVE).",
-    contract: "Reads the tuple's size: no memory, no failure, no callback.");
+{
+^entry:
+  %t = obj.As %v, Tuple : Obj<Tuple>
+  %size = obj.LoadField %t, Tuple.size : Size
+  %index = val.IntIndex %k : Size
+  %negative = arith.Lt %index, 0 : Bool
+  cf.Branch %negative -> ^Out, ^Front
+^Front:
+  %in = arith.Lt %index, %size : Bool
+  cf.Exit %in
+^Out:
+  cf.Exit false
+}
 
 extern primitive obj.StrInBounds(%v: B, %k: B)
   -> Bool
@@ -400,7 +432,7 @@ extern primitive obj.StrInBounds(%v: B, %k: B)
   test(in_bounds(k, v))
   c _PyRop_StrInBounds as bool
   evidence(
-    review: "Reviewed IT. The old _BINARY_OP_SUBSCR_STR_INT bounds test.",
+    review: "Reviewed IT. The old _BINARY_OP_SUBSCR_STR_INT bounds test. Establishes in_bounds(k, v) over the length, which no layout field holds.",
     contract: "Reads the string's length: no memory, no failure, no callback.");
 
 extern primitive obj.ListItem(%v: B, %k: B)

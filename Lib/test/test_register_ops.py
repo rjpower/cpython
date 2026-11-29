@@ -17,6 +17,10 @@ with test_tools.imports_under_tool("cases_generator"):
     import stack_ops
     from rop_model import RopError
 
+# The declared layouts, which a fixture's feedback clauses and field
+# operations name
+LAYOUTS = rop_syntax.parse_file(rop_check.ROP_DIR / "lib" / "layouts.rop")
+
 ROP_DIR = Path(test_tools.basepath) / "Python" / "register_ops"
 
 
@@ -215,7 +219,7 @@ arm py.F.A shared
          "builtin_function, method_descriptor, classmethod, property, cell, code, "
          "generator, coroutine, async_generator, type, module, super, object)"),
         ("frobnicate", 1, 1, "expected a declaration (enum, family, point, arm, macro, "
-         "extern), found 'frobnicate'"),
+         "extern, layout, fact), found 'frobnicate'"),
     ]
 
     def test_syntax_errors(self):
@@ -300,7 +304,7 @@ arm py.F.A inline
 
 arm py.F.G shared
   effects(reads, writes)
-  feedback(read(entry.kind))
+  feedback(read(entry.descr))
   exits(next, again)
 {
 ^entry:
@@ -360,15 +364,15 @@ CHECK_CASES = [
      'arm py.H.A ', [
          (50, 1, "arm H.A does not name a family's arm (Family.Arm)"),
      ]),
-    ('fbfield', 'read(entry.kind)',
-     'read(entry.knd)', [
-         (72, 12, 'read(entry.knd): the schema has no field knd (fields: descr, kind)'),
+    ('fbfield', 'read(entry.descr)',
+     'read(entry.dscr)', [
+         (72, 12, 'read(entry.dscr): the schema has no field dscr (fields: descr)'),
      ]),
     ('fieldkind', 'fb: Fb<Binary>)\n',
      'fb: Name)\n', [
          (3, 1, "exit again needs a feedback operand: its ticket is over the family's schema"),
          (52, 12, 'read(counter): no feedback operand'),
-         (72, 12, 'read(entry.kind): no feedback operand'),
+         (72, 12, 'read(entry.descr): no feedback operand'),
          (76, 13, 'val.Adapt: argument f is Fb<Binary>; fb is Name'),
      ]),
     ('role', 'defs(dst);\n\npoint py.F.Failed',
@@ -586,7 +590,7 @@ CHECK_CASES = [
 
 
 def check_source(src: str) -> list[tuple[int, str]]:
-    program = rop_check.check([rop_syntax.parse(src, "base.rop")])
+    program = rop_check.check([rop_syntax.parse(src, "base.rop"), LAYOUTS])
     return [(d.span.line, d.span.column, d.message) for d in program.diagnostics]
 
 
@@ -834,7 +838,7 @@ class CheckTests(unittest.TestCase):
 
     def test_diagnostic_format(self):
         src = CHECK_BASE.replace(", err ^Failed\n", "\n", 1)
-        program = rop_check.check([rop_syntax.parse(src, "add.rop")])
+        program = rop_check.check([rop_syntax.parse(src, "add.rop"), LAYOUTS])
         self.assertIn("add.rop:62:3: F.A: call.Leaf @box at add.rop:62 has no edge for err",
                       [str(d) for d in program.diagnostics])
 
@@ -961,7 +965,7 @@ arm py.F.A inline
     def test_targets_and_typed_facts(self):
         for src, expected in self.MORE_CASES:
             with self.subTest(src):
-                program = rop_check.check([rop_syntax.parse(src, "t.rop")])
+                program = rop_check.check([rop_syntax.parse(src, "t.rop"), LAYOUTS])
                 self.assertEqual([(d.span.line, d.span.column, d.message)
                                   for d in program.diagnostics], expected)
 
@@ -974,7 +978,7 @@ arm py.F.A inline
             rop_check.SchemaCtor.Candidate, rop_check.Schema.Binary)))
 
     def test_graph_info(self):
-        program = rop_check.check([rop_syntax.parse(CHECK_BASE, "base.rop")])
+        program = rop_check.check([rop_syntax.parse(CHECK_BASE, "base.rop"), LAYOUTS])
         info = program.graphs["F.G"]
         self.assertEqual(info.order, ("entry", "Retry", "Loop", "After", "Body"))
         self.assertEqual(info.idom["Body"], "Loop")
@@ -1036,7 +1040,7 @@ family py.F(d: Dst, r: Enum<R>, k: Bool, f: Fb<Binary>)
 family py.F(d: Dst, r: Enum<R>, k: Bool, f: Fb<Binary>)
   exits(next);
 """)
-        program = rop_check.check([rop_syntax.parse(src, "t.rop")])
+        program = rop_check.check([rop_syntax.parse(src, "t.rop"), LAYOUTS])
         self.assertEqual(program.diagnostics, ())
         r, k = program.encodings["F"].placements[1:3]
         self.assertEqual((r.shift, r.bits, r.shared), (0, 3, True))
@@ -1045,7 +1049,7 @@ family py.F(d: Dst, r: Enum<R>, k: Bool, f: Fb<Binary>)
     def test_derived_encoding(self):
         for src, words, expected in self.ENCODINGS:
             with self.subTest(src):
-                program = rop_check.check([rop_syntax.parse(src, "t.rop")])
+                program = rop_check.check([rop_syntax.parse(src, "t.rop"), LAYOUTS])
                 self.assertEqual(program.diagnostics, ())
                 encoding = program.encodings["F"]
                 self.assertEqual(encoding.words, words)

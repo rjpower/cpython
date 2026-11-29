@@ -650,5 +650,185 @@ class TakeRangeTests(unittest.TestCase):
             self.program, rop_model.Each(loop.index, loop.lo, loop.hi, loop.body[:2])))
 
 
+LOCKED = """\
+family py.X(x: Src, y: Src)
+  exits(next) generic(Any);
+
+point py.X.Done(current, next_head, clear) keep() spent(x, y) defs();
+
+macro obj.TestSwapFirst(%v: B, %x: B)
+  cases(hit(%old: O), absent())
+  effects(reads(List.size, List.items), writes(List.items))
+  feedback()
+  requires(obj.IsExact(v, list))
+  locked(v) else absent
+{
+^entry:
+  %l = obj.As %v, List : Obj<List>
+  %size = obj.LoadField %l, List.size : Size
+  %empty = arith.Eq %size, 0 : Bool
+  cf.Branch %empty -> ^Out, ^Store
+^Store:
+  %new = own.Dup %x : O
+  %old = obj.StoreField %l, List.items[0], %new : O
+  cf.Exit hit(%old)
+^Out:
+  cf.Exit absent
+}
+
+arm py.X.Any shared
+  effects(reads(Object.type, List.size, List.items), writes, releases)
+  feedback()
+  exits(next)
+{
+^entry:
+  %v = frame.Use x : B
+  %exact_list = obj.ExactList %v : Bool
+  cf.Branch %exact_list -> ^List, ^Done
+^List:
+  %w = frame.Use y : B
+  obj.TestSwapFirst %v, %w -> hit ^Stored, absent ^Done
+^Stored(%old: O):
+  frame.Publish {} retire [owned %old, spent x, spent y] at py.X.Done
+  cf.Exit next
+^Done:
+  frame.Publish {} retire [spent x, spent y] at py.X.Done
+  cf.Exit next
+}
+"""
+
+LOCK_LIB = [rop_syntax.parse_file(rop_check.ROP_DIR / "lib" / f"{name}.rop")
+            for name in ("facts", "val", "arith", "obj", "thread")]
+
+RUN_ROW = """
+extern helper @test_run(%v: B)
+  -> Unit
+  effects(runs_python)
+  c TEST_RUN as unit
+  evidence(
+    review: "r",
+    contract: "c");
+"""
+
+INNER = """
+macro obj.TestInner(%v: B)
+  cases(done(), busy())
+  effects(writes)
+  feedback()
+  locked(v) else busy
+{
+^entry:
+  cf.Exit done
+}
+"""
+
+
+def locked_program(src: str) -> rop_check.Program:
+    return rop_check.check([rop_syntax.parse(src, "x.rop"), LAYOUTS, *LOCK_LIB])
+
+
+def locked_messages(src: str) -> list[str]:
+    return [d.message for d in locked_program(src).diagnostics]
+
+
+class LockedTests(unittest.TestCase):
+    """`locked(p) else CASE` on a macro with cases: its body runs in p's
+    critical section, and a lock not taken leaves through CASE"""
+
+    def test_round_trip(self):
+        self.assertEqual(rop_print.print_file(rop_syntax.parse(LOCKED, "x.rop")), LOCKED)
+
+    def test_verified(self):
+        program = locked_program(LOCKED)
+        self.assertEqual([str(d) for d in program.diagnostics], [])
+        self.assertEqual([str(d) for d in rop_verify.verify(program)], [])
+
+    def test_c(self):
+        c = lowered(locked_program(LOCKED), "X.Any")
+        lock = "test_swap_first1_held = LOCK_OBJECT(PyValue_AsKnownObjectBorrow(v));"
+        self.assertIn(lock, c)
+        # The lock not taken goes to the else case's block, with nothing done
+        self.assertIn("if (Py_UNLIKELY(!(test_swap_first1_held))) {\n"
+                      "    goto rop_X_Any_Done;", c)
+        # Each exit of the body unlocks, the store's before the close of
+        # the displaced owner
+        self.assertEqual(c.count("UNLOCK_OBJECT(PyValue_AsKnownObjectBorrow(v));"), 2)
+        self.assertLess(c.index("UNLOCK_OBJECT", c.index("ob_item)[0] = ")),
+                        c.index("ROP_TAIL_CLOSE(old"))
+        self.assertLess(c.index(lock), c.index("test_swap_first1_size = "))
+
+    def check_refused(self, src: str, message: str):
+        self.assertIn(message, locked_messages(src))
+
+    def test_no_parameter(self):
+        self.check_refused(LOCKED.replace("locked(v)", "locked(w)"),
+                           "locked(w): no parameter %w")
+
+    def test_not_an_object(self):
+        src = LOCKED.replace("%x: B)\n  cases", "%x: B, %n: Size)\n  cases").replace(
+            "locked(v)", "locked(n)")
+        self.check_refused(src, "locked(n): the lock is an object's, and %n is Size")
+
+    def test_not_a_macro_with_cases(self):
+        src = LOCKED + """
+macro obj.TestValue(%v: B)
+  -> Bool
+  effects()
+  feedback()
+  locked(v) else absent
+{
+^entry:
+  cf.Exit true
+}
+"""
+        self.check_refused(src, "locked(...) is a clause of a macro with cases")
+
+    def test_else_is_a_case(self):
+        self.check_refused(LOCKED.replace("else absent", "else gone"),
+                           "locked(...) else gone: no case gone")
+
+    def test_else_case_has_no_values(self):
+        self.check_refused(LOCKED.replace("else absent", "else hit"),
+                           "locked(...) else hit: the case taken when the lock is not "
+                           "has no values")
+
+    def test_no_c_function(self):
+        self.check_refused(LOCKED.replace("else absent\n", "else absent\n  c _PyTest_Swap\n"),
+                           "locked(...): a locked macro has no C function; its uses "
+                           "take the lock")
+
+    def test_no_check(self):
+        src = LOCKED.replace("  cf.Branch %empty -> ^Out, ^Store",
+                             "  %full = arith.Ne %size, 0 : Bool\n  cf.Check %full\n"
+                             "  cf.Branch %empty -> ^Out, ^Store")
+        self.check_refused(src, "cf.Check in a locked macro: a miss would leave with the "
+                           "lock held; branch to a case")
+
+    def test_no_miss(self):
+        src = LOCKED.replace("cf.Branch %empty -> ^Out, ^Store",
+                             "cf.Branch %empty -> miss, ^Store")
+        self.check_refused(src, "a miss in a locked macro would leave with the lock held; "
+                           "branch to a case")
+
+    def test_no_python(self):
+        src = RUN_ROW + LOCKED.replace("  %new = own.Dup %x : O",
+                                       "  call.Leaf @test_run(%v) : Unit\n"
+                                       "  %new = own.Dup %x : O")
+        self.check_refused(src, "call.Leaf @test_run in a locked macro (runs_python): the body "
+                           "runs while the lock is held")
+
+    def test_no_close(self):
+        src = LOCKED.replace("  cf.Exit absent\n}", "  %spare = own.Dup %x : O\n"
+                             "  own.Close %spare\n  cf.Exit absent\n}")
+        self.check_refused(src, "own.Close in a locked macro: a deallocation can run "
+                           "Python; close after the use")
+
+    def test_one_lock_at_a_time(self):
+        src = INNER + LOCKED.replace("  cf.Branch %empty -> ^Out, ^Store",
+                                     "  obj.TestInner %v -> done ^Inner, busy ^Out\n"
+                                     "^Inner:\n  cf.Branch %empty -> ^Out, ^Store")
+        self.check_refused(src, "obj.TestInner in a locked macro: one lock at a time")
+
+
 if __name__ == "__main__":
     unittest.main()

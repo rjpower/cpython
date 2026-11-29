@@ -717,6 +717,17 @@ class Macro:
     # `c SYMBOL`: runtime C calls the macro too, as the C function SYMBOL
     # that the generator emits (pycore_rop_macros.h); arms still expand it
     c_symbol: str | None = None
+    # `locked(p) else CASE`: the body runs in object p's critical section
+    # (free-threaded); a use whose lock is not taken leaves through CASE
+    locked: "Locked | None" = None
+
+
+@dataclass(frozen=True, slots=True)
+class Locked:
+    """`locked(p) else CASE` of a macro with cases (jit.md §3.7)"""
+    param: str
+    busy: str
+    span: SrcSpan = _span()
 
 
 @dataclass(frozen=True, slots=True)

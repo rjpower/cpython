@@ -600,6 +600,9 @@ def check(files: Iterable[SourceFile]) -> Program:
     for fam in c.families.values():
         check_selection(c, fam)
     check_macro_recursion(c)
+    for m in c.macros.values():
+        if m.locked is not None:
+            check_locked(c, m)
     for decls in c.layouts.facts.values():
         for d in decls:
             check_fact_decl(c, d)
@@ -1449,6 +1452,86 @@ def check_macro(c: Checker, m: Macro) -> None:
             if b.outline:
                 c.report(b.span, m.name, f"{b.label} outline: a macro's blocks are "
                          "its consumers'; outline the consumer's block")
+
+
+# What a critical section must not do: LOCK_OBJECT is a try-lock that the
+# thread holds until the body's exit, so the body neither leaves the
+# instruction nor lets anything run that could wait for the lock
+LOCKED_FORBIDDEN = frozenset((Effect.runs_python, Effect.polls, Effect.switches_frame,
+                              Effect.releases, Effect.allocates, Effect.raises))
+
+
+def check_locked(c: Checker, m: Macro) -> None:
+    """`locked(p) else CASE` (jit.md §3.7): p is an object parameter, CASE
+    a case with no values, and the body is straight-line work on fields
+    with branches and cases only"""
+    assert m.locked is not None
+    lk = m.locked
+    param = next((p for p in m.params if p.name == lk.param), None)
+    if param is None:
+        c.report(lk.span, m.name, f"locked({lk.param}): no parameter %{lk.param}")
+    elif not (isinstance(param.type, LayoutType)
+              or param.type in (HandleType(Handle.B), HandleType(Handle.O))):
+        c.report(lk.span, m.name, f"locked({lk.param}): the lock is an object's, and "
+                 f"%{lk.param} is {type_text(param.type)}")
+    if not isinstance(m.result, Cases):
+        c.report(lk.span, m.name, "locked(...) is a clause of a macro with cases")
+    else:
+        busy = next((k for k in m.result.cases if k.name == lk.busy), None)
+        if busy is None:
+            c.report(lk.span, m.name, f"locked(...) else {lk.busy}: no case {lk.busy}")
+        elif busy.params:
+            c.report(lk.span, m.name, f"locked(...) else {lk.busy}: the case taken when "
+                     "the lock is not has no values")
+    if m.c_symbol is not None:
+        c.report(lk.span, m.name, "locked(...): a locked macro has no C function; "
+                 "its uses take the lock")
+    # The macros the body expands, whose blocks run under the lock too
+    bodies, work = [], [m.name]
+    while work:
+        name = work.pop()
+        if name in bodies:
+            continue
+        bodies.append(name)
+        work.extend(sorted(c.callees.get(name, ())))
+    for name in bodies:
+        if c.macros[name].graph is not None:
+            check_locked_body(c, m, c.macros[name].graph)
+
+
+def check_locked_body(c: Checker, m: Macro, graph: Graph) -> None:
+    for b in graph.blocks:
+        for s in flat_stmts(b.stmts):
+            if isinstance(s, Guard):
+                c.report(s.span, m.name, "cf.Check in a locked macro: a miss would leave "
+                         "with the lock held; branch to a case")
+            elif isinstance(s, Let) and isinstance(s.value, Call):
+                check_locked_call(c, m, s.value.callee, s.span)
+        t = b.term
+        if isinstance(t, CallTerm):
+            check_locked_call(c, m, t.callee, t.span)
+        for e in term_edges(t):
+            if e.miss:
+                c.report(e.span, m.name, "a miss in a locked macro would leave with the "
+                         "lock held; branch to a case")
+
+
+def check_locked_call(c: Checker, m: Macro, callee: str, span: SrcSpan) -> None:
+    if callee == "own.Close":
+        c.report(span, m.name, "own.Close in a locked macro: a deallocation can run "
+                 "Python; close after the use")
+        return
+    target = c.externs.get(callee) or c.macros.get(callee)
+    if target is None:
+        return
+    bad = target.contract.effect_set & LOCKED_FORBIDDEN
+    if bad:
+        c.report(span, m.name, f"{op_label(callee)} in a locked macro "
+                 f"({', '.join(sorted(x.value for x in bad))}): the body runs while "
+                 "the lock is held")
+    if isinstance(target, Macro) and target.locked is not None and target is not m:
+        c.report(span, m.name, f"{op_label(callee)} in a locked macro: one lock at "
+                 "a time")
 
 
 def check_fact_decl(c: Checker, d: FactDecl) -> None:

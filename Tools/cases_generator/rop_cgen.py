@@ -29,7 +29,7 @@ from rop_model import (Arm, EnumType, BoolLit, Branch, Binding, Block, Call, Cal
                        Returns, WrapType, Freq, term_edges, FieldRef,
                        InlineKind, LayoutRef, LayoutType, PtrKind, WordKind, Macro, Term,
                        DISCARD, RESULT_CASE)
-from rop_expand import (Facts, FlatGraph, Unsupported, arm_facts, edges_of, facts_at, flatten,
+from rop_expand import (LOCK, UNLOCK, Facts, FlatGraph, Unsupported, arm_facts, edges_of, facts_at, flatten,
                         successors, value_macro)
 import rop_layouts
 from rop_layouts import (AS, COMPARES, FB_LOAD, INIT_FIELD, LOAD_FIELD, MAKE_RECIPE, STORE_FIELD,
@@ -899,8 +899,10 @@ class ArmLowerer:
                 return HandleType(Handle.B)
             if e.callee in ("own.Dup", "own.Take"):
                 return HandleType(Handle.O)
-            if e.callee == "own.Close":
+            if e.callee in ("own.Close", UNLOCK):
                 return ScalarType(Scalar.Unit)
+            if e.callee == LOCK:
+                return ScalarType(Scalar.Bool)
             if e.callee == "fb.Candidate":
                 return None
             if e.callee == "val.Count":
@@ -1137,6 +1139,14 @@ class ArmLowerer:
             return SchemaType(SchemaCtor.Recipe, lays.by_name[ref.layout].schema)
         return None
 
+    def object_text(self, e: Expr) -> str:
+        """The object pointer of a value that is an object: a layout view
+        is one already"""
+        text = self.expr_text(e)
+        if self.type_of(e) in (HandleType(Handle.B), HandleType(Handle.O)):
+            return f"PyValue_AsKnownObjectBorrow({text})"
+        return text
+
     def field_op_expr(self, e: Call) -> str:
         """A field load (a member read; a relaxed atomic one for an
         `atomic` or `shared` field), a typed view (a cast), a feedback load, a static type
@@ -1182,10 +1192,7 @@ class ArmLowerer:
             base, target = e.args
             assert isinstance(target, Name)
             ctype = lays.by_name[target.name].ctype
-            text = self.expr_text(base)
-            if self.type_of(base) in (HandleType(Handle.B), HandleType(Handle.O)):
-                text = f"PyValue_AsKnownObjectBorrow({text})"
-            return f"(({ctype} *)({text}))"
+            return f"(({ctype} *)({self.object_text(base)}))"
         if e.callee == FB_LOAD:
             base, name = e.args
             assert isinstance(name, Name)
@@ -1235,7 +1242,13 @@ class ArmLowerer:
         kind = rop_layouts.element_kind(f.kind, ref.index is not None)
         value = self.expr(v)
         if isinstance(kind, WordKind) and kind.owned:
-            if f.mutability in (Mutability.atomic, Mutability.shared, Mutability.acquire):
+            if f.mutability is Mutability.atomic and ref.index is not None:
+                # The array pointer is the atomic field; its elements are
+                # written plainly, as the list's own stores do
+                member = self.field_lvalue(replace(ref, index=None), base)
+                lvalue = (f"{rop_layouts.atomic_macro(f.kind, 'LOAD')}({member})"
+                          f"[{self.expr_text(ref.index)}]")
+            elif f.mutability in (Mutability.atomic, Mutability.shared, Mutability.acquire):
                 raise Unsupported(f"{self.arm.name}: an atomic owner word {ref.path}")
             if isinstance(v, Nat) and v.value == 0:
                 value = "PyValue_NULL"
@@ -1305,6 +1318,11 @@ class ArmLowerer:
         if e.callee == "own.Dup":
             (arg,) = e.args
             return f"PyValue_DUP({self.expr_text(arg)})"
+        if e.callee in (LOCK, UNLOCK):
+            # The object's try-lock (free-threaded; 1 and nothing with the GIL)
+            (arg,) = e.args
+            return (f"{'LOCK_OBJECT' if e.callee == LOCK else 'UNLOCK_OBJECT'}"
+                    f"({self.object_text(arg)})")
         if e.callee == "own.Close":
             # A close drains the finalizers its zero path queued
             (arg,) = e.args

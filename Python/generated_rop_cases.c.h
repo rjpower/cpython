@@ -21339,22 +21339,30 @@ IR_OUTLINED_FN(Cold_SetItem_ListIndex_TLT_setitem_at_origin1_Failed) {
     bool list_in_bounds3_negative;
     PyValue *const home_value = &IR_SLOT(IR_C(ir_word));
     PyValueBorrow w;
-    PyValue out1;
-    PyValue own_obj = PyValue_NULL;
-    PyValue own_value = PyValue_NULL;
-    bool list_in_bounds3_in;
+    bool list_exchange_locked4_held;
+    PyListObject * list_exchange_locked4_l;
+    size_t list_exchange_locked4_size;
+    size_t list_exchange_locked4_index;
+    size_t list_exchange_locked4_folded;
+    bool list_exchange_locked4_negative;
     PyValueBorrow a0;
     PyValueBorrow a1;
     PyValueBorrow a2;
-    int ret2;
-    _PyRopSrcs srcs3;
+    int ret1;
+    PyValue own_obj = PyValue_NULL;
+    PyValue own_value = PyValue_NULL;
+    bool list_in_bounds3_in;
+    bool list_exchange_locked4_in;
+    PyValue list_exchange_locked4_new;
+    PyValue list_exchange_locked4_old;
+    _PyRopSrcs srcs2;
     PyValue old;
     bool exact_list_r1;
     bool list_in_bounds_r2;
     goto rop_SetItem_ListIndex_TLT_setitem_at_origin1_Failed;
     rop_SetItem_ListIndex_TLT_setitem_at_origin1_Failed:
-    srcs3 = (_PyRopSrcs){frame, 3, {1, 0, 0}, {home_key, home_obj, home_value}};
-    _PyRop_RetireFailedCall(&srcs3);
+    srcs2 = (_PyRopSrcs){frame, 3, {1, 0, 0}, {home_key, home_obj, home_value}};
+    _PyRop_RetireFailedCall(&srcs2);
     PROCESS_ERROR_AT(RAISE, 175, this_instr);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_SetItem_ListIndex_TLT_setitem_at_origin1_Failed)
@@ -21384,15 +21392,23 @@ IR_OUTLINED_JIT_ENTRY(Cold_SetItem_ListIndex_TLT_setitem_at_origin1_Failed)
             bool list_in_bounds3_negative;
             PyValue *const home_value = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow w;
-            PyValue out1;
-            PyValue own_obj = PyValue_NULL;
-            PyValue own_value = PyValue_NULL;
-            bool list_in_bounds3_in;
+            bool list_exchange_locked4_held;
+            PyListObject * list_exchange_locked4_l;
+            size_t list_exchange_locked4_size;
+            size_t list_exchange_locked4_index;
+            size_t list_exchange_locked4_folded;
+            bool list_exchange_locked4_negative;
             PyValueBorrow a0;
             PyValueBorrow a1;
             PyValueBorrow a2;
-            int ret2;
-            _PyRopSrcs srcs3;
+            int ret1;
+            PyValue own_obj = PyValue_NULL;
+            PyValue own_value = PyValue_NULL;
+            bool list_in_bounds3_in;
+            bool list_exchange_locked4_in;
+            PyValue list_exchange_locked4_new;
+            PyValue list_exchange_locked4_old;
+            _PyRopSrcs srcs2;
             PyValue old;
             bool exact_list_r1;
             bool list_in_bounds_r2;
@@ -21432,33 +21448,46 @@ IR_OUTLINED_JIT_ENTRY(Cold_SetItem_ListIndex_TLT_setitem_at_origin1_Failed)
                 JUMP_TO_PREDICTED(SetItem_Generic);
             }
             w = PyValue_Borrow(IR_HOME_LOAD(home_value, C, 0));
-            if (!_PyRop_ListExchangeLocked(l, i, w, &out1)) {
+            list_exchange_locked4_held = LOCK_OBJECT(PyValue_AsKnownObjectBorrow(l));
+            if (Py_UNLIKELY(!(list_exchange_locked4_held))) {
                 goto rop_SetItem_ListIndex_TLT_Slow;
             }
-            old = out1;
+            list_exchange_locked4_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(l)));
+            list_exchange_locked4_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_exchange_locked4_l))->ob_base.ob_size);
+            list_exchange_locked4_index = _PyRop_IntIndex(i);
+            list_exchange_locked4_folded = _PyRop_FoldFromEnd(list_exchange_locked4_index, list_exchange_locked4_size);
+            list_exchange_locked4_negative = ((int64_t)(list_exchange_locked4_folded) < (int64_t)(0));
+            if (list_exchange_locked4_negative) {
+                goto rop_SetItem_ListIndex_TLT_list_exchange_locked4_Out;
+            }
+            goto rop_SetItem_ListIndex_TLT_list_exchange_locked4_Front;
+            rop_SetItem_ListIndex_TLT_list_exchange_locked4_Out:
+            UNLOCK_OBJECT(PyValue_AsKnownObjectBorrow(l));
+            rop_SetItem_ListIndex_TLT_Slow:
+            a0 = PyValue_Borrow(IR_HOME_LOAD(home_obj, A, 0));
+            a1 = PyValue_Borrow(IR_HOME_LOAD(home_key, B, 0));
+            a2 = PyValue_Borrow(IR_HOME_LOAD(home_value, C, 0));
+            IR_PUBLISH_IP();
+            IR_STUB_ESCAPE();
+            ret1 = _PyRop_SetItem(a0, a1, a2);
+            if (Py_UNLIKELY(ret1 < 0)) {
+                goto rop_SetItem_ListIndex_TLT_setitem_at_origin1_Failed;
+            }
             own_obj = IR_HOME_TAKE(home_obj, A, 0);
             own_value = IR_HOME_TAKE(home_value, C, 0);
-            ROP_TAIL_CLOSE(old, rop_SetItem_ListIndex_TLT_Tail0_0);
-            ROP_TAIL_CLOSE(own_obj, rop_SetItem_ListIndex_TLT_Tail0_1);
-            ROP_TAIL_CLOSE(own_value, rop_SetItem_ListIndex_TLT_Tail0_2);
+            ROP_TAIL_CLOSE(own_obj, rop_SetItem_ListIndex_TLT_Tail0_0);
+            ROP_TAIL_CLOSE(own_value, rop_SetItem_ListIndex_TLT_Tail0_1);
+            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_SetItem_ListIndex_TLT_Tail0_0:
-            IR_PUBLISH_IP();
-            ROP_TAIL_PARK_FIRST(old);
+            ROP_TAIL_PARK_FIRST(own_obj);
             goto rop_SetItem_ListIndex_TLT_Tail0_Rest1;
             rop_SetItem_ListIndex_TLT_Tail0_1:
-            IR_PUBLISH_IP();
-            ROP_TAIL_PARK_FIRST(own_obj);
-            goto rop_SetItem_ListIndex_TLT_Tail0_Rest2;
-            rop_SetItem_ListIndex_TLT_Tail0_2:
-            IR_PUBLISH_IP();
             ROP_TAIL_PARK_FIRST(own_value);
-            goto rop_SetItem_ListIndex_TLT_Tail0_Rest3;
+            goto rop_SetItem_ListIndex_TLT_Tail0_Rest2;
             rop_SetItem_ListIndex_TLT_Tail0_Rest1:
-            ROP_TAIL_PARK(own_obj);
-            rop_SetItem_ListIndex_TLT_Tail0_Rest2:
             ROP_TAIL_PARK(own_value);
-            rop_SetItem_ListIndex_TLT_Tail0_Rest3:
+            rop_SetItem_ListIndex_TLT_Tail0_Rest2:
             ROP_TAIL_DISPATCH();
             rop_SetItem_ListIndex_TLT_exact_list2_No:
             exact_list_r1 = false;
@@ -21467,31 +21496,42 @@ IR_OUTLINED_JIT_ENTRY(Cold_SetItem_ListIndex_TLT_setitem_at_origin1_Failed)
             list_in_bounds3_in = ((int64_t)(list_in_bounds3_folded) < (int64_t)(list_in_bounds3_size));
             list_in_bounds_r2 = list_in_bounds3_in;
             goto rop_SetItem_ListIndex_TLT_list_in_bounds3_rest;
-            rop_SetItem_ListIndex_TLT_Slow:
-            a0 = PyValue_Borrow(IR_HOME_LOAD(home_obj, A, 0));
-            a1 = PyValue_Borrow(IR_HOME_LOAD(home_key, B, 0));
-            a2 = PyValue_Borrow(IR_HOME_LOAD(home_value, C, 0));
-            IR_PUBLISH_IP();
-            IR_STUB_ESCAPE();
-            ret2 = _PyRop_SetItem(a0, a1, a2);
-            if (Py_UNLIKELY(ret2 < 0)) {
-                goto rop_SetItem_ListIndex_TLT_setitem_at_origin1_Failed;
+            rop_SetItem_ListIndex_TLT_list_exchange_locked4_Front:
+            list_exchange_locked4_in = ((int64_t)(list_exchange_locked4_folded) < (int64_t)(list_exchange_locked4_size));
+            if (list_exchange_locked4_in) {
+                goto rop_SetItem_ListIndex_TLT_list_exchange_locked4_Store;
             }
+            goto rop_SetItem_ListIndex_TLT_list_exchange_locked4_Out;
+            rop_SetItem_ListIndex_TLT_list_exchange_locked4_Store:
+            list_exchange_locked4_new = PyValue_DUP(w);
+            list_exchange_locked4_old = FT_ATOMIC_LOAD_PTR_RELAXED(((PyListObject *)(list_exchange_locked4_l))->ob_item)[list_exchange_locked4_folded];
+            FT_ATOMIC_LOAD_PTR_RELAXED(((PyListObject *)(list_exchange_locked4_l))->ob_item)[list_exchange_locked4_folded] = list_exchange_locked4_new;
+            _PyValue_CheckHome(FT_ATOMIC_LOAD_PTR_RELAXED(((PyListObject *)(list_exchange_locked4_l))->ob_item)[list_exchange_locked4_folded]);
+            UNLOCK_OBJECT(PyValue_AsKnownObjectBorrow(l));
+            old = list_exchange_locked4_old;
             own_obj = IR_HOME_TAKE(home_obj, A, 0);
             own_value = IR_HOME_TAKE(home_value, C, 0);
-            ROP_TAIL_CLOSE(own_obj, rop_SetItem_ListIndex_TLT_Tail1_0);
-            ROP_TAIL_CLOSE(own_value, rop_SetItem_ListIndex_TLT_Tail1_1);
-            ROP_EXIT_DRAIN();
+            ROP_TAIL_CLOSE(old, rop_SetItem_ListIndex_TLT_Tail1_0);
+            ROP_TAIL_CLOSE(own_obj, rop_SetItem_ListIndex_TLT_Tail1_1);
+            ROP_TAIL_CLOSE(own_value, rop_SetItem_ListIndex_TLT_Tail1_2);
             DISPATCH();
             rop_SetItem_ListIndex_TLT_Tail1_0:
-            ROP_TAIL_PARK_FIRST(own_obj);
+            IR_PUBLISH_IP();
+            ROP_TAIL_PARK_FIRST(old);
             goto rop_SetItem_ListIndex_TLT_Tail1_Rest1;
             rop_SetItem_ListIndex_TLT_Tail1_1:
-            ROP_TAIL_PARK_FIRST(own_value);
+            IR_PUBLISH_IP();
+            ROP_TAIL_PARK_FIRST(own_obj);
             goto rop_SetItem_ListIndex_TLT_Tail1_Rest2;
+            rop_SetItem_ListIndex_TLT_Tail1_2:
+            IR_PUBLISH_IP();
+            ROP_TAIL_PARK_FIRST(own_value);
+            goto rop_SetItem_ListIndex_TLT_Tail1_Rest3;
             rop_SetItem_ListIndex_TLT_Tail1_Rest1:
-            ROP_TAIL_PARK(own_value);
+            ROP_TAIL_PARK(own_obj);
             rop_SetItem_ListIndex_TLT_Tail1_Rest2:
+            ROP_TAIL_PARK(own_value);
+            rop_SetItem_ListIndex_TLT_Tail1_Rest3:
             ROP_TAIL_DISPATCH();
             rop_SetItem_ListIndex_TLT_setitem_at_origin1_Failed:
             IR_OUTLINE_GOTO(Cold_SetItem_ListIndex_TLT_setitem_at_origin1_Failed);
@@ -21524,22 +21564,30 @@ IR_OUTLINED_FN(Cold_SetItem_ListIndex_TTT_setitem_at_origin1_Failed) {
     bool list_in_bounds3_negative;
     PyValue *const home_value = &IR_SLOT(IR_C(ir_word));
     PyValueBorrow w;
-    PyValue out1;
-    PyValue own_obj = PyValue_NULL;
-    PyValue own_value = PyValue_NULL;
-    bool list_in_bounds3_in;
+    bool list_exchange_locked4_held;
+    PyListObject * list_exchange_locked4_l;
+    size_t list_exchange_locked4_size;
+    size_t list_exchange_locked4_index;
+    size_t list_exchange_locked4_folded;
+    bool list_exchange_locked4_negative;
     PyValueBorrow a0;
     PyValueBorrow a1;
     PyValueBorrow a2;
-    int ret2;
-    _PyRopSrcs srcs3;
+    int ret1;
+    PyValue own_obj = PyValue_NULL;
+    PyValue own_value = PyValue_NULL;
+    bool list_in_bounds3_in;
+    bool list_exchange_locked4_in;
+    PyValue list_exchange_locked4_new;
+    PyValue list_exchange_locked4_old;
+    _PyRopSrcs srcs2;
     PyValue old;
     bool exact_list_r1;
     bool list_in_bounds_r2;
     goto rop_SetItem_ListIndex_TTT_setitem_at_origin1_Failed;
     rop_SetItem_ListIndex_TTT_setitem_at_origin1_Failed:
-    srcs3 = (_PyRopSrcs){frame, 3, {0, 0, 0}, {home_key, home_obj, home_value}};
-    _PyRop_RetireFailedCall(&srcs3);
+    srcs2 = (_PyRopSrcs){frame, 3, {0, 0, 0}, {home_key, home_obj, home_value}};
+    _PyRop_RetireFailedCall(&srcs2);
     PROCESS_ERROR_AT(RAISE, 175, this_instr);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_SetItem_ListIndex_TTT_setitem_at_origin1_Failed)
@@ -21569,15 +21617,23 @@ IR_OUTLINED_JIT_ENTRY(Cold_SetItem_ListIndex_TTT_setitem_at_origin1_Failed)
             bool list_in_bounds3_negative;
             PyValue *const home_value = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow w;
-            PyValue out1;
-            PyValue own_obj = PyValue_NULL;
-            PyValue own_value = PyValue_NULL;
-            bool list_in_bounds3_in;
+            bool list_exchange_locked4_held;
+            PyListObject * list_exchange_locked4_l;
+            size_t list_exchange_locked4_size;
+            size_t list_exchange_locked4_index;
+            size_t list_exchange_locked4_folded;
+            bool list_exchange_locked4_negative;
             PyValueBorrow a0;
             PyValueBorrow a1;
             PyValueBorrow a2;
-            int ret2;
-            _PyRopSrcs srcs3;
+            int ret1;
+            PyValue own_obj = PyValue_NULL;
+            PyValue own_value = PyValue_NULL;
+            bool list_in_bounds3_in;
+            bool list_exchange_locked4_in;
+            PyValue list_exchange_locked4_new;
+            PyValue list_exchange_locked4_old;
+            _PyRopSrcs srcs2;
             PyValue old;
             bool exact_list_r1;
             bool list_in_bounds_r2;
@@ -21617,34 +21673,47 @@ IR_OUTLINED_JIT_ENTRY(Cold_SetItem_ListIndex_TTT_setitem_at_origin1_Failed)
                 JUMP_TO_PREDICTED(SetItem_Generic);
             }
             w = PyValue_Borrow(IR_HOME_LOAD(home_value, C, 0));
-            if (!_PyRop_ListExchangeLocked(l, i, w, &out1)) {
+            list_exchange_locked4_held = LOCK_OBJECT(PyValue_AsKnownObjectBorrow(l));
+            if (Py_UNLIKELY(!(list_exchange_locked4_held))) {
                 goto rop_SetItem_ListIndex_TTT_Slow;
             }
-            old = out1;
+            list_exchange_locked4_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(l)));
+            list_exchange_locked4_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_exchange_locked4_l))->ob_base.ob_size);
+            list_exchange_locked4_index = _PyRop_IntIndex(i);
+            list_exchange_locked4_folded = _PyRop_FoldFromEnd(list_exchange_locked4_index, list_exchange_locked4_size);
+            list_exchange_locked4_negative = ((int64_t)(list_exchange_locked4_folded) < (int64_t)(0));
+            if (list_exchange_locked4_negative) {
+                goto rop_SetItem_ListIndex_TTT_list_exchange_locked4_Out;
+            }
+            goto rop_SetItem_ListIndex_TTT_list_exchange_locked4_Front;
+            rop_SetItem_ListIndex_TTT_list_exchange_locked4_Out:
+            UNLOCK_OBJECT(PyValue_AsKnownObjectBorrow(l));
+            rop_SetItem_ListIndex_TTT_Slow:
+            a0 = PyValue_Borrow(IR_HOME_LOAD(home_obj, A, 0));
+            a1 = PyValue_Borrow(IR_HOME_LOAD(home_key, B, 0));
+            a2 = PyValue_Borrow(IR_HOME_LOAD(home_value, C, 0));
+            IR_PUBLISH_IP();
+            IR_STUB_ESCAPE();
+            ret1 = _PyRop_SetItem(a0, a1, a2);
+            if (Py_UNLIKELY(ret1 < 0)) {
+                goto rop_SetItem_ListIndex_TTT_setitem_at_origin1_Failed;
+            }
             own_obj = IR_HOME_TAKE(home_obj, A, 0);
             IR_HOME_WRITE(home_key, B, 0, PyValue_NULL);
             own_value = IR_HOME_TAKE(home_value, C, 0);
-            ROP_TAIL_CLOSE(old, rop_SetItem_ListIndex_TTT_Tail0_0);
-            ROP_TAIL_CLOSE(own_obj, rop_SetItem_ListIndex_TTT_Tail0_1);
-            ROP_TAIL_CLOSE(own_value, rop_SetItem_ListIndex_TTT_Tail0_2);
+            ROP_TAIL_CLOSE(own_obj, rop_SetItem_ListIndex_TTT_Tail0_0);
+            ROP_TAIL_CLOSE(own_value, rop_SetItem_ListIndex_TTT_Tail0_1);
+            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_SetItem_ListIndex_TTT_Tail0_0:
-            IR_PUBLISH_IP();
-            ROP_TAIL_PARK_FIRST(old);
+            ROP_TAIL_PARK_FIRST(own_obj);
             goto rop_SetItem_ListIndex_TTT_Tail0_Rest1;
             rop_SetItem_ListIndex_TTT_Tail0_1:
-            IR_PUBLISH_IP();
-            ROP_TAIL_PARK_FIRST(own_obj);
-            goto rop_SetItem_ListIndex_TTT_Tail0_Rest2;
-            rop_SetItem_ListIndex_TTT_Tail0_2:
-            IR_PUBLISH_IP();
             ROP_TAIL_PARK_FIRST(own_value);
-            goto rop_SetItem_ListIndex_TTT_Tail0_Rest3;
+            goto rop_SetItem_ListIndex_TTT_Tail0_Rest2;
             rop_SetItem_ListIndex_TTT_Tail0_Rest1:
-            ROP_TAIL_PARK(own_obj);
-            rop_SetItem_ListIndex_TTT_Tail0_Rest2:
             ROP_TAIL_PARK(own_value);
-            rop_SetItem_ListIndex_TTT_Tail0_Rest3:
+            rop_SetItem_ListIndex_TTT_Tail0_Rest2:
             ROP_TAIL_DISPATCH();
             rop_SetItem_ListIndex_TTT_exact_list2_No:
             exact_list_r1 = false;
@@ -21653,32 +21722,43 @@ IR_OUTLINED_JIT_ENTRY(Cold_SetItem_ListIndex_TTT_setitem_at_origin1_Failed)
             list_in_bounds3_in = ((int64_t)(list_in_bounds3_folded) < (int64_t)(list_in_bounds3_size));
             list_in_bounds_r2 = list_in_bounds3_in;
             goto rop_SetItem_ListIndex_TTT_list_in_bounds3_rest;
-            rop_SetItem_ListIndex_TTT_Slow:
-            a0 = PyValue_Borrow(IR_HOME_LOAD(home_obj, A, 0));
-            a1 = PyValue_Borrow(IR_HOME_LOAD(home_key, B, 0));
-            a2 = PyValue_Borrow(IR_HOME_LOAD(home_value, C, 0));
-            IR_PUBLISH_IP();
-            IR_STUB_ESCAPE();
-            ret2 = _PyRop_SetItem(a0, a1, a2);
-            if (Py_UNLIKELY(ret2 < 0)) {
-                goto rop_SetItem_ListIndex_TTT_setitem_at_origin1_Failed;
+            rop_SetItem_ListIndex_TTT_list_exchange_locked4_Front:
+            list_exchange_locked4_in = ((int64_t)(list_exchange_locked4_folded) < (int64_t)(list_exchange_locked4_size));
+            if (list_exchange_locked4_in) {
+                goto rop_SetItem_ListIndex_TTT_list_exchange_locked4_Store;
             }
+            goto rop_SetItem_ListIndex_TTT_list_exchange_locked4_Out;
+            rop_SetItem_ListIndex_TTT_list_exchange_locked4_Store:
+            list_exchange_locked4_new = PyValue_DUP(w);
+            list_exchange_locked4_old = FT_ATOMIC_LOAD_PTR_RELAXED(((PyListObject *)(list_exchange_locked4_l))->ob_item)[list_exchange_locked4_folded];
+            FT_ATOMIC_LOAD_PTR_RELAXED(((PyListObject *)(list_exchange_locked4_l))->ob_item)[list_exchange_locked4_folded] = list_exchange_locked4_new;
+            _PyValue_CheckHome(FT_ATOMIC_LOAD_PTR_RELAXED(((PyListObject *)(list_exchange_locked4_l))->ob_item)[list_exchange_locked4_folded]);
+            UNLOCK_OBJECT(PyValue_AsKnownObjectBorrow(l));
+            old = list_exchange_locked4_old;
             own_obj = IR_HOME_TAKE(home_obj, A, 0);
             IR_HOME_WRITE(home_key, B, 0, PyValue_NULL);
             own_value = IR_HOME_TAKE(home_value, C, 0);
-            ROP_TAIL_CLOSE(own_obj, rop_SetItem_ListIndex_TTT_Tail1_0);
-            ROP_TAIL_CLOSE(own_value, rop_SetItem_ListIndex_TTT_Tail1_1);
-            ROP_EXIT_DRAIN();
+            ROP_TAIL_CLOSE(old, rop_SetItem_ListIndex_TTT_Tail1_0);
+            ROP_TAIL_CLOSE(own_obj, rop_SetItem_ListIndex_TTT_Tail1_1);
+            ROP_TAIL_CLOSE(own_value, rop_SetItem_ListIndex_TTT_Tail1_2);
             DISPATCH();
             rop_SetItem_ListIndex_TTT_Tail1_0:
-            ROP_TAIL_PARK_FIRST(own_obj);
+            IR_PUBLISH_IP();
+            ROP_TAIL_PARK_FIRST(old);
             goto rop_SetItem_ListIndex_TTT_Tail1_Rest1;
             rop_SetItem_ListIndex_TTT_Tail1_1:
-            ROP_TAIL_PARK_FIRST(own_value);
+            IR_PUBLISH_IP();
+            ROP_TAIL_PARK_FIRST(own_obj);
             goto rop_SetItem_ListIndex_TTT_Tail1_Rest2;
+            rop_SetItem_ListIndex_TTT_Tail1_2:
+            IR_PUBLISH_IP();
+            ROP_TAIL_PARK_FIRST(own_value);
+            goto rop_SetItem_ListIndex_TTT_Tail1_Rest3;
             rop_SetItem_ListIndex_TTT_Tail1_Rest1:
-            ROP_TAIL_PARK(own_value);
+            ROP_TAIL_PARK(own_obj);
             rop_SetItem_ListIndex_TTT_Tail1_Rest2:
+            ROP_TAIL_PARK(own_value);
+            rop_SetItem_ListIndex_TTT_Tail1_Rest3:
             ROP_TAIL_DISPATCH();
             rop_SetItem_ListIndex_TTT_setitem_at_origin1_Failed:
             IR_OUTLINE_GOTO(Cold_SetItem_ListIndex_TTT_setitem_at_origin1_Failed);
@@ -21711,22 +21791,30 @@ IR_OUTLINED_FN(Cold_SetItem_ListIndex_setitem_at_origin1_Failed) {
     bool list_in_bounds3_negative;
     PyValue *const home_value = &IR_SLOT(IR_C(ir_word));
     PyValueBorrow w;
-    PyValue out1;
-    PyValue own_obj = PyValue_NULL;
-    PyValue own_value = PyValue_NULL;
-    bool list_in_bounds3_in;
+    bool list_exchange_locked4_held;
+    PyListObject * list_exchange_locked4_l;
+    size_t list_exchange_locked4_size;
+    size_t list_exchange_locked4_index;
+    size_t list_exchange_locked4_folded;
+    bool list_exchange_locked4_negative;
     PyValueBorrow a0;
     PyValueBorrow a1;
     PyValueBorrow a2;
-    int ret2;
-    _PyRopSrcs srcs3;
+    int ret1;
+    PyValue own_obj = PyValue_NULL;
+    PyValue own_value = PyValue_NULL;
+    bool list_in_bounds3_in;
+    bool list_exchange_locked4_in;
+    PyValue list_exchange_locked4_new;
+    PyValue list_exchange_locked4_old;
+    _PyRopSrcs srcs2;
     PyValue old;
     bool exact_list_r1;
     bool list_in_bounds_r2;
     goto rop_SetItem_ListIndex_setitem_at_origin1_Failed;
     rop_SetItem_ListIndex_setitem_at_origin1_Failed:
-    srcs3 = (_PyRopSrcs){frame, 3, {!!(ir_word & IR_F_LOCAL_B), !!(ir_word & IR_F_LOCAL_A), !!(ir_word & IR_F_LOCAL_C)}, {home_key, home_obj, home_value}};
-    _PyRop_RetireFailedCall(&srcs3);
+    srcs2 = (_PyRopSrcs){frame, 3, {!!(ir_word & IR_F_LOCAL_B), !!(ir_word & IR_F_LOCAL_A), !!(ir_word & IR_F_LOCAL_C)}, {home_key, home_obj, home_value}};
+    _PyRop_RetireFailedCall(&srcs2);
     PROCESS_ERROR_AT(RAISE, 175, this_instr);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_SetItem_ListIndex_setitem_at_origin1_Failed)
@@ -21756,15 +21844,23 @@ IR_OUTLINED_JIT_ENTRY(Cold_SetItem_ListIndex_setitem_at_origin1_Failed)
             bool list_in_bounds3_negative;
             PyValue *const home_value = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow w;
-            PyValue out1;
-            PyValue own_obj = PyValue_NULL;
-            PyValue own_value = PyValue_NULL;
-            bool list_in_bounds3_in;
+            bool list_exchange_locked4_held;
+            PyListObject * list_exchange_locked4_l;
+            size_t list_exchange_locked4_size;
+            size_t list_exchange_locked4_index;
+            size_t list_exchange_locked4_folded;
+            bool list_exchange_locked4_negative;
             PyValueBorrow a0;
             PyValueBorrow a1;
             PyValueBorrow a2;
-            int ret2;
-            _PyRopSrcs srcs3;
+            int ret1;
+            PyValue own_obj = PyValue_NULL;
+            PyValue own_value = PyValue_NULL;
+            bool list_in_bounds3_in;
+            bool list_exchange_locked4_in;
+            PyValue list_exchange_locked4_new;
+            PyValue list_exchange_locked4_old;
+            _PyRopSrcs srcs2;
             PyValue old;
             bool exact_list_r1;
             bool list_in_bounds_r2;
@@ -21803,56 +21899,29 @@ IR_OUTLINED_JIT_ENTRY(Cold_SetItem_ListIndex_setitem_at_origin1_Failed)
                 JUMP_TO_PREDICTED(SetItem_Generic);
             }
             w = PyValue_Borrow(IR_HOME_LOAD(home_value, C, 0));
-            if (!_PyRop_ListExchangeLocked(l, i, w, &out1)) {
+            list_exchange_locked4_held = LOCK_OBJECT(PyValue_AsKnownObjectBorrow(l));
+            if (Py_UNLIKELY(!(list_exchange_locked4_held))) {
                 goto rop_SetItem_ListIndex_Slow;
             }
-            old = out1;
-            if (!(ir_word & IR_F_LOCAL_A)) {
-                own_obj = IR_HOME_TAKE(home_obj, A, 0);
+            list_exchange_locked4_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(l)));
+            list_exchange_locked4_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_exchange_locked4_l))->ob_base.ob_size);
+            list_exchange_locked4_index = _PyRop_IntIndex(i);
+            list_exchange_locked4_folded = _PyRop_FoldFromEnd(list_exchange_locked4_index, list_exchange_locked4_size);
+            list_exchange_locked4_negative = ((int64_t)(list_exchange_locked4_folded) < (int64_t)(0));
+            if (list_exchange_locked4_negative) {
+                goto rop_SetItem_ListIndex_list_exchange_locked4_Out;
             }
-            if (!(ir_word & IR_F_LOCAL_B)) {
-                IR_HOME_WRITE(home_key, B, 0, PyValue_NULL);
-            }
-            if (!(ir_word & IR_F_LOCAL_C)) {
-                own_value = IR_HOME_TAKE(home_value, C, 0);
-            }
-            ROP_TAIL_CLOSE(old, rop_SetItem_ListIndex_Tail0_0);
-            ROP_TAIL_CLOSE(own_obj, rop_SetItem_ListIndex_Tail0_1);
-            ROP_TAIL_CLOSE(own_value, rop_SetItem_ListIndex_Tail0_2);
-            DISPATCH();
-            rop_SetItem_ListIndex_Tail0_0:
-            IR_PUBLISH_IP();
-            ROP_TAIL_PARK_FIRST(old);
-            goto rop_SetItem_ListIndex_Tail0_Rest1;
-            rop_SetItem_ListIndex_Tail0_1:
-            IR_PUBLISH_IP();
-            ROP_TAIL_PARK_FIRST(own_obj);
-            goto rop_SetItem_ListIndex_Tail0_Rest2;
-            rop_SetItem_ListIndex_Tail0_2:
-            IR_PUBLISH_IP();
-            ROP_TAIL_PARK_FIRST(own_value);
-            goto rop_SetItem_ListIndex_Tail0_Rest3;
-            rop_SetItem_ListIndex_Tail0_Rest1:
-            ROP_TAIL_PARK(own_obj);
-            rop_SetItem_ListIndex_Tail0_Rest2:
-            ROP_TAIL_PARK(own_value);
-            rop_SetItem_ListIndex_Tail0_Rest3:
-            ROP_TAIL_DISPATCH();
-            rop_SetItem_ListIndex_exact_list2_No:
-            exact_list_r1 = false;
-            goto rop_SetItem_ListIndex_exact_list2_rest;
-            rop_SetItem_ListIndex_list_in_bounds3_Front:
-            list_in_bounds3_in = ((int64_t)(list_in_bounds3_folded) < (int64_t)(list_in_bounds3_size));
-            list_in_bounds_r2 = list_in_bounds3_in;
-            goto rop_SetItem_ListIndex_list_in_bounds3_rest;
+            goto rop_SetItem_ListIndex_list_exchange_locked4_Front;
+            rop_SetItem_ListIndex_list_exchange_locked4_Out:
+            UNLOCK_OBJECT(PyValue_AsKnownObjectBorrow(l));
             rop_SetItem_ListIndex_Slow:
             a0 = PyValue_Borrow(IR_HOME_LOAD(home_obj, A, 0));
             a1 = PyValue_Borrow(IR_HOME_LOAD(home_key, B, 0));
             a2 = PyValue_Borrow(IR_HOME_LOAD(home_value, C, 0));
             IR_PUBLISH_IP();
             IR_STUB_ESCAPE();
-            ret2 = _PyRop_SetItem(a0, a1, a2);
-            if (Py_UNLIKELY(ret2 < 0)) {
+            ret1 = _PyRop_SetItem(a0, a1, a2);
+            if (Py_UNLIKELY(ret1 < 0)) {
                 goto rop_SetItem_ListIndex_setitem_at_origin1_Failed;
             }
             if (!(ir_word & IR_F_LOCAL_A)) {
@@ -21864,19 +21933,70 @@ IR_OUTLINED_JIT_ENTRY(Cold_SetItem_ListIndex_setitem_at_origin1_Failed)
             if (!(ir_word & IR_F_LOCAL_C)) {
                 own_value = IR_HOME_TAKE(home_value, C, 0);
             }
-            ROP_TAIL_CLOSE(own_obj, rop_SetItem_ListIndex_Tail1_0);
-            ROP_TAIL_CLOSE(own_value, rop_SetItem_ListIndex_Tail1_1);
+            ROP_TAIL_CLOSE(own_obj, rop_SetItem_ListIndex_Tail0_0);
+            ROP_TAIL_CLOSE(own_value, rop_SetItem_ListIndex_Tail0_1);
             ROP_EXIT_DRAIN();
             DISPATCH();
-            rop_SetItem_ListIndex_Tail1_0:
+            rop_SetItem_ListIndex_Tail0_0:
             ROP_TAIL_PARK_FIRST(own_obj);
+            goto rop_SetItem_ListIndex_Tail0_Rest1;
+            rop_SetItem_ListIndex_Tail0_1:
+            ROP_TAIL_PARK_FIRST(own_value);
+            goto rop_SetItem_ListIndex_Tail0_Rest2;
+            rop_SetItem_ListIndex_Tail0_Rest1:
+            ROP_TAIL_PARK(own_value);
+            rop_SetItem_ListIndex_Tail0_Rest2:
+            ROP_TAIL_DISPATCH();
+            rop_SetItem_ListIndex_exact_list2_No:
+            exact_list_r1 = false;
+            goto rop_SetItem_ListIndex_exact_list2_rest;
+            rop_SetItem_ListIndex_list_in_bounds3_Front:
+            list_in_bounds3_in = ((int64_t)(list_in_bounds3_folded) < (int64_t)(list_in_bounds3_size));
+            list_in_bounds_r2 = list_in_bounds3_in;
+            goto rop_SetItem_ListIndex_list_in_bounds3_rest;
+            rop_SetItem_ListIndex_list_exchange_locked4_Front:
+            list_exchange_locked4_in = ((int64_t)(list_exchange_locked4_folded) < (int64_t)(list_exchange_locked4_size));
+            if (list_exchange_locked4_in) {
+                goto rop_SetItem_ListIndex_list_exchange_locked4_Store;
+            }
+            goto rop_SetItem_ListIndex_list_exchange_locked4_Out;
+            rop_SetItem_ListIndex_list_exchange_locked4_Store:
+            list_exchange_locked4_new = PyValue_DUP(w);
+            list_exchange_locked4_old = FT_ATOMIC_LOAD_PTR_RELAXED(((PyListObject *)(list_exchange_locked4_l))->ob_item)[list_exchange_locked4_folded];
+            FT_ATOMIC_LOAD_PTR_RELAXED(((PyListObject *)(list_exchange_locked4_l))->ob_item)[list_exchange_locked4_folded] = list_exchange_locked4_new;
+            _PyValue_CheckHome(FT_ATOMIC_LOAD_PTR_RELAXED(((PyListObject *)(list_exchange_locked4_l))->ob_item)[list_exchange_locked4_folded]);
+            UNLOCK_OBJECT(PyValue_AsKnownObjectBorrow(l));
+            old = list_exchange_locked4_old;
+            if (!(ir_word & IR_F_LOCAL_A)) {
+                own_obj = IR_HOME_TAKE(home_obj, A, 0);
+            }
+            if (!(ir_word & IR_F_LOCAL_B)) {
+                IR_HOME_WRITE(home_key, B, 0, PyValue_NULL);
+            }
+            if (!(ir_word & IR_F_LOCAL_C)) {
+                own_value = IR_HOME_TAKE(home_value, C, 0);
+            }
+            ROP_TAIL_CLOSE(old, rop_SetItem_ListIndex_Tail1_0);
+            ROP_TAIL_CLOSE(own_obj, rop_SetItem_ListIndex_Tail1_1);
+            ROP_TAIL_CLOSE(own_value, rop_SetItem_ListIndex_Tail1_2);
+            DISPATCH();
+            rop_SetItem_ListIndex_Tail1_0:
+            IR_PUBLISH_IP();
+            ROP_TAIL_PARK_FIRST(old);
             goto rop_SetItem_ListIndex_Tail1_Rest1;
             rop_SetItem_ListIndex_Tail1_1:
-            ROP_TAIL_PARK_FIRST(own_value);
+            IR_PUBLISH_IP();
+            ROP_TAIL_PARK_FIRST(own_obj);
             goto rop_SetItem_ListIndex_Tail1_Rest2;
+            rop_SetItem_ListIndex_Tail1_2:
+            IR_PUBLISH_IP();
+            ROP_TAIL_PARK_FIRST(own_value);
+            goto rop_SetItem_ListIndex_Tail1_Rest3;
             rop_SetItem_ListIndex_Tail1_Rest1:
-            ROP_TAIL_PARK(own_value);
+            ROP_TAIL_PARK(own_obj);
             rop_SetItem_ListIndex_Tail1_Rest2:
+            ROP_TAIL_PARK(own_value);
+            rop_SetItem_ListIndex_Tail1_Rest3:
             ROP_TAIL_DISPATCH();
             rop_SetItem_ListIndex_setitem_at_origin1_Failed:
             IR_OUTLINE_GOTO(Cold_SetItem_ListIndex_setitem_at_origin1_Failed);

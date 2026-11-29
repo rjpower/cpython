@@ -225,10 +225,11 @@ ENCODING_FILES = (
     "Python/pyvalue.c",
     # The JIT, which emits tag tests (Python/jit_*.c, Python/jit_x86.h).
     "Python/jit_",
-    # The tracing JIT's backend, which emits them as well, and boxes its
-    # values at exits (Python/trace_*.c), and the out-of-line copies of the
-    # rows it calls, which return words as integers.
-    "Python/trace_",
+    # The tracing JIT's emitter, which emits them as well, and its exits,
+    # which box values into homes; and the out-of-line copies of the rows it
+    # calls, which return words as integers.
+    "Python/trace_x64.c",
+    "Python/trace_exit.c",
     "Python/generated_trace_ops.c.h",
     # The out-of-process readers, which get the layout through
     # _Py_DebugOffsets.

@@ -1731,12 +1731,20 @@ PyThreadState_Clear(PyThreadState *tstate)
 
     /* Drain the finalizer queue (pycore_finalizer_queue.h) on the thread that
        clears: a thread state cleared by another thread hands its entries to
-       that thread. */
+       that thread.  Each clear below that releases user objects drains what
+       it queued before the next clear, as upstream ran those finalizers
+       inside the clear: they see the context and hooks that upstream's
+       would. */
     PyThreadState *current = current_fast_get();
     if (tstate != current) {
         _PyFinalizerQueue_Adopt(current, tstate);
     }
     _PyFinalizerQueue_Drain(current);
+#define CLEAR_AND_DRAIN(op) \
+    do { \
+        Py_CLEAR(op); \
+        _PyFinalizerQueue_DrainPending(current); \
+    } while (0)
 
     /* Don't clear tstate->pyframe: it is a borrowed reference */
 
@@ -1744,18 +1752,18 @@ PyThreadState_Clear(PyThreadState *tstate)
     _PyBorrowStack_ReleaseAll(tstate);
 
     Py_CLEAR(tstate->threading_local_key);
-    Py_CLEAR(tstate->threading_local_sentinel);
+    CLEAR_AND_DRAIN(tstate->threading_local_sentinel);
 
-    Py_CLEAR(((_PyThreadStateImpl *)tstate)->asyncio_running_loop);
-    Py_CLEAR(((_PyThreadStateImpl *)tstate)->asyncio_running_task);
+    CLEAR_AND_DRAIN(((_PyThreadStateImpl *)tstate)->asyncio_running_loop);
+    CLEAR_AND_DRAIN(((_PyThreadStateImpl *)tstate)->asyncio_running_task);
 
 
-    Py_CLEAR(tstate->dict);
-    Py_CLEAR(tstate->async_exc);
+    CLEAR_AND_DRAIN(tstate->dict);
+    CLEAR_AND_DRAIN(tstate->async_exc);
 
-    Py_CLEAR(tstate->current_exception);
+    CLEAR_AND_DRAIN(tstate->current_exception);
 
-    Py_CLEAR(tstate->exc_state.exc_value);
+    CLEAR_AND_DRAIN(tstate->exc_state.exc_value);
 
     /* The stack of exception states should contain just this thread. */
     if (verbose && tstate->exc_info != &tstate->exc_state) {
@@ -1774,16 +1782,14 @@ PyThreadState_Clear(PyThreadState *tstate)
         ((_PyThreadStateImpl *)tstate)->value_tracefunc = NULL;
     }
 
-    Py_CLEAR(tstate->c_profileobj);
-    Py_CLEAR(tstate->c_traceobj);
+    CLEAR_AND_DRAIN(tstate->c_profileobj);
+    CLEAR_AND_DRAIN(tstate->c_traceobj);
 
-    Py_CLEAR(tstate->async_gen_firstiter);
-    Py_CLEAR(tstate->async_gen_finalizer);
+    CLEAR_AND_DRAIN(tstate->async_gen_firstiter);
+    CLEAR_AND_DRAIN(tstate->async_gen_finalizer);
 
-    Py_CLEAR(tstate->context);
-
-    // The finalizers of what the clears above released
-    _PyFinalizerQueue_Drain(current);
+    CLEAR_AND_DRAIN(tstate->context);
+#undef CLEAR_AND_DRAIN
 
     // Finalizers above may resolve imports and create this set.
     Py_CLEAR(((_PyThreadStateImpl *)tstate)->lazy_imports);
@@ -1809,6 +1815,10 @@ PyThreadState_Clear(PyThreadState *tstate)
 
     // Remove ourself from the biased reference counting table of threads.
     _Py_brc_remove_thread(tstate);
+
+    // The merges above may have released objects: run what they queued,
+    // as upstream ran it inside the merge.
+    _PyFinalizerQueue_Drain(current);
 
     // Release our thread-local copies of the bytecode for reuse by another
     // thread

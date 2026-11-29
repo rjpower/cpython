@@ -776,8 +776,10 @@ Overlapped_dealloc(PyObject *op)
                     PyExc_RuntimeError,
                     "%R still has pending operation at "
                     "deallocation, the process may crash", self);
-                PyErr_FormatUnraisable("Exception ignored while deallocating "
-                                       "overlapped operation %R", self);
+                /* Queued: Python never runs inside a release */
+                _PyErr_FormatUnraisableDeferred(
+                    "Exception ignored while deallocating "
+                    "overlapped operation %R", self);
         }
     }
 

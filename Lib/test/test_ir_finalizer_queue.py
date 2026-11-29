@@ -437,6 +437,12 @@ class ThreadTests(TestCase):
         self.assertEqual(seen, [("thread", firstiter)])
 
 
+    def test_adopted_entries(self):
+        # A thread state cleared by another thread hands on its waiting
+        # entries, a call(NULL, NULL) too, but not one that runs
+        self.assertEqual(_testinternalcapi.finalizer_queue_adopt(), (1, 0))
+
+
 class ReleaseTests(TestCase):
     """Deallocators that would run Python queue it.  The probes are C
     callables: a Python function's start polls, which would drain the queue
@@ -485,22 +491,23 @@ class ReleaseTests(TestCase):
     def test_legacy_tp_del_resurrection(self):
         _testcapi = import_helper.import_module("_testcapi")
         kept = []
+        resurrect = [True]
 
         @_testcapi.with_tp_del
         class Legacy:
             def __tp_del__(self):
-                if not kept:
+                if resurrect:
                     kept.append(self)
 
         obj = Legacy()
         del obj
         self.assertEqual(len(kept), 1)
-        # Resurrected once, it runs again when it dies again, as upstream
+        # Resurrected, it runs again when it dies again, as upstream
         kept.clear()
         self.assertEqual(len(kept), 1)
+        resurrect.clear()
         kept.clear()
-        kept.append(None)
-        gc.collect()
+        self.assertEqual(kept, [])
 
     def test_io_base_dealloc_keeps_the_type_count(self):
         import _io

@@ -100,9 +100,10 @@ run_entry(PyThreadState *tstate, _PyFinalizerEntry *e)
     Py_UNREACHABLE();
 }
 
-/* Run one entry where it was made: the thread has no thread state (no
- * finalize entry is made then), or its queue cannot grow.  This is
- * upstream's timing, inside the release. */
+/* Run one entry where it was made: the thread has no thread state, or its
+ * queue cannot grow.  This is upstream's timing, inside the release.  No
+ * finalize entry is made then: PyObject_CallFinalizerFromDealloc()
+ * finalizes the upstream way instead. */
 static void
 run_inline(PyThreadState *tstate, _PyFinalizerEntry *e)
 {
@@ -141,41 +142,48 @@ push(PyThreadState *tstate, _PyFinalizerEntry e)
         run_inline(tstate, &e);
         return;
     }
+    e.state = _PyFinalizer_WAITING;
     q->items[q->length++] = e;
     if (q->count++ == 0) {
         _Py_set_eval_breaker_bit(tstate, _PY_FINALIZERS_PENDING_BIT);
     }
 }
 
-void
+int
 _PyFinalizerQueue_PushDying(PyThreadState *tstate, PyObject *op)
 {
     assert(Py_REFCNT(op) == 0);
     assert(Py_TYPE(op)->tp_finalize != NULL);
+    _PyFinalizerQueue *q = queue_of(tstate);
+    if (q->length == q->size && grow(q) < 0) {
+        return -1;
+    }
     _PyObject_ResurrectStart(op);
-    push(tstate, (_PyFinalizerEntry){_PyFinalizer_FINALIZE, NULL, op, NULL});
+    push(tstate, (_PyFinalizerEntry){.kind = _PyFinalizer_FINALIZE, .a = op});
+    return 0;
 }
 
 void
 _PyFinalizerQueue_PushFinalize(PyThreadState *tstate, PyObject *op)
 {
-    push(tstate, (_PyFinalizerEntry){_PyFinalizer_FINALIZE, NULL,
-                                     Py_NewRef(op), NULL});
+    push(tstate, (_PyFinalizerEntry){.kind = _PyFinalizer_FINALIZE,
+                                     .a = Py_NewRef(op)});
 }
 
 void
 _PyFinalizerQueue_PushCallback(PyThreadState *tstate, PyObject *ref,
                                PyObject *callback)
 {
-    push(tstate, (_PyFinalizerEntry){_PyFinalizer_CALLBACK, NULL,
-                                     ref, callback});
+    push(tstate, (_PyFinalizerEntry){.kind = _PyFinalizer_CALLBACK,
+                                     .a = ref, .b = callback});
 }
 
 void
 _PyFinalizerQueue_PushCall(PyThreadState *tstate, _PyFinalizerCall fn,
                            PyObject *a, PyObject *b)
 {
-    push(tstate, (_PyFinalizerEntry){_PyFinalizer_CALL, fn, a, b});
+    push(tstate, (_PyFinalizerEntry){.kind = _PyFinalizer_CALL, .fn = fn,
+                                     .a = a, .b = b});
 }
 
 /* The call of a queued unraisable report: exc is the exception, msg the
@@ -227,11 +235,13 @@ _PyFinalizerQueue_Drain(PyThreadState *tstate)
              * it while it runs, for the tracing verifier, and is emptied
              * when its references are gone. */
             _PyFinalizerEntry e = q->items[i];
+            q->items[i].state = _PyFinalizer_RUNNING;
             q->floor = q->length;
             q->count = 0;
             run_entry(tstate, &e);
             q->items[i].a = NULL;
             q->items[i].b = NULL;
+            q->items[i].state = _PyFinalizer_DONE;
         }
         q->length = start;
         q->floor = start;
@@ -259,13 +269,13 @@ _PyFinalizerQueue_Visit(PyThreadState *tstate, visitproc visit, void *arg)
     return 0;
 }
 
-void
-_PyFinalizerQueue_Adopt(PyThreadState *tstate, PyThreadState *other)
+/* A running entry belongs to the drain that runs it, which other's thread
+ * stopped in: it is not run again, and keeps its references. */
+static void
+move_waiting(PyThreadState *tstate, _PyFinalizerQueue *from)
 {
-    assert(tstate != other);
-    _PyFinalizerQueue *from = queue_of(other);
     for (Py_ssize_t i = 0; i < from->length; i++) {
-        if (from->items[i].a != NULL || from->items[i].b != NULL) {
+        if (from->items[i].state == _PyFinalizer_WAITING) {
             push(tstate, from->items[i]);
         }
     }
@@ -273,9 +283,59 @@ _PyFinalizerQueue_Adopt(PyThreadState *tstate, PyThreadState *other)
 }
 
 void
+_PyFinalizerQueue_Adopt(PyThreadState *tstate, PyThreadState *other)
+{
+    assert(tstate != other);
+    move_waiting(tstate, queue_of(other));
+}
+
+/* The pending call that runs the entries a freed thread state handed to the
+ * interpreter: they join the queue of the thread that runs it, which drains
+ * after its pending calls (_Py_HandlePending()) */
+static int
+run_handed_entries(void *arg)
+{
+    _PyFinalizerQueue *from = arg;
+    move_waiting(_PyThreadState_GET(), from);
+    PyMem_RawFree(from->items);
+    PyMem_RawFree(from);
+    return 0;
+}
+
+void
 _PyFinalizerQueue_Free(PyThreadState *tstate)
 {
     _PyFinalizerQueue *q = queue_of(tstate);
+    bool waiting = false;
+    for (Py_ssize_t i = 0; i < q->length; i++) {
+        waiting |= q->items[i].state == _PyFinalizer_WAITING;
+    }
+    if (waiting) {
+        /* Queued after the last drain of PyThreadState_Clear(): the thread
+         * that frees tstate runs them, or else the interpreter's next
+         * pending call does */
+        PyThreadState *current = _PyThreadState_GET();
+        if (current != NULL && current != tstate &&
+            current->interp == tstate->interp)
+        {
+            move_waiting(current, q);
+        }
+        else {
+            _PyFinalizerQueue *handed = PyMem_RawMalloc(sizeof(*handed));
+            if (handed != NULL) {
+                *handed = *q;
+                if (_PyEval_AddPendingCall(tstate->interp, run_handed_entries,
+                                           handed, 0) == _Py_ADD_PENDING_SUCCESS)
+                {
+                    q->items = NULL;
+                }
+                else {
+                    PyMem_RawFree(handed);
+                }
+            }
+            /* Without memory the entries keep their references for good */
+        }
+    }
     PyMem_RawFree(q->items);
     q->items = NULL;
     q->count = q->length = q->floor = q->size = 0;

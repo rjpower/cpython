@@ -188,8 +188,10 @@ overlapped_dealloc(PyObject *op)
             PyErr_SetString(PyExc_PythonFinalizationError,
                             "I/O operations still in flight while destroying "
                             "Overlapped object, the process may crash");
-            PyErr_FormatUnraisable("Exception ignored while deallocating "
-                                   "overlapped operation %R", self);
+            /* Queued: Python never runs inside a release */
+            _PyErr_FormatUnraisableDeferred(
+                "Exception ignored while deallocating "
+                "overlapped operation %R", self);
         }
         else {
             /* The operation is still pending, but the process is

@@ -626,20 +626,22 @@ PyObject_CallFinalizerFromDealloc(PyObject *self)
                           : _PyFinalizerQueue_IsReleasing(tstate, self)) {
         return 0;
     }
-    if (tstate == NULL) {
-        /* No thread to queue on: run the finalizer here, as upstream did */
-        _PyObject_ResurrectStart(self);
-        PyObject_CallFinalizer(self);
-        if (_PyObject_ResurrectEnd(self)) {
+    if (tstate != NULL) {
+        _PyObject_ASSERT(self,
+                        (!_PyType_IS_GC(tp) || _PyObject_GC_IS_TRACKED(self)));
+        if (_PyFinalizerQueue_PushDying(tstate, self) == 0) {
             return -1;
         }
-        return 0;
     }
-
-    _PyObject_ASSERT(self,
-                    (!_PyType_IS_GC(tp) || _PyObject_GC_IS_TRACKED(self)));
-    _PyFinalizerQueue_PushDying(tstate, self);
-    return -1;
+    /* No thread to queue on, or no memory to queue: run the finalizer here,
+     * as upstream does.  Not resurrected, the object goes on deallocating
+     * (0); resurrected, it lives (-1). */
+    _PyObject_ResurrectStart(self);
+    PyObject_CallFinalizer(self);
+    if (_PyObject_ResurrectEnd(self)) {
+        return -1;
+    }
+    return 0;
 }
 
 int

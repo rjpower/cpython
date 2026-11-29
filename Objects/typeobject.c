@@ -12,6 +12,7 @@
 #include "pycore_descrobject.h"   // _PyMember_GetOffset()
 #include "pycore_dict.h"          // _PyDict_KeysSize()
 #include "pycore_function.h"      // _PyFunction_GetVersionForCurrentState()
+#include "pycore_finalizer_queue.h" // _PyFinalizerQueue_PushCall()
 #include "pycore_genobject.h"      // _PyGen_SetStopIterationValue()
 #include "pycore_gc_trace.h"      // _PyGC_TraceRegisterStaticType()
 #include "pycore_interpframe.h"   // _PyInterpreterFrame
@@ -3010,6 +3011,48 @@ subtype_clear(PyObject *self)
     return status;
 }
 
+/* The object whose legacy tp_del its call entry ran, and whose release by
+ * the entry deallocates it next: that deallocation goes on */
+static _Py_thread_local PyObject *legacy_del_ran;
+
+/* The call entry of a legacy tp_del, which runs on an object whose count is
+ * zero.  The entry holds one count, which it lends back around the call.
+ * Unless tp_del resurrected the object, the entry's release then
+ * deallocates it again, and the deallocator goes on (queue_legacy_del()). */
+static void
+call_legacy_del(PyObject *self, PyObject *Py_UNUSED(unused))
+{
+    assert(Py_REFCNT(self) == 1);
+    Py_SET_REFCNT(self, 0);
+    Py_TYPE(self)->tp_del(self);
+    if (Py_REFCNT(self) == 0) {
+        legacy_del_ran = self;
+    }
+    Py_SET_REFCNT(self, Py_REFCNT(self) + 1);
+}
+
+/* Python never runs inside a release (pycore_finalizer_queue.h): queue the
+ * legacy tp_del of self, a dying object, as a call entry that holds it, and
+ * return 1; the caller returns from the deallocator as after a resurrection.
+ * 0 when the entry ran tp_del and is releasing self: the deallocation goes
+ * on.  With no thread state the caller runs tp_del here, as upstream does
+ * (-1). */
+static int
+queue_legacy_del(PyObject *self)
+{
+    if (legacy_del_ran == self) {
+        legacy_del_ran = NULL;
+        return 0;
+    }
+    PyThreadState *tstate = _PyThreadState_GET();
+    if (tstate == NULL) {
+        return -1;
+    }
+    _PyObject_ResurrectStart(self);
+    _PyFinalizerQueue_PushCall(tstate, call_legacy_del, self, NULL);
+    return 1;
+}
+
 static void
 subtype_dealloc(PyObject *self)
 {
@@ -3034,9 +3077,15 @@ subtype_dealloc(PyObject *self)
                 return;
         }
         if (type->tp_del) {
-            type->tp_del(self);
-            if (Py_REFCNT(self) > 0) {
+            int queued = queue_legacy_del(self);
+            if (queued > 0) {
                 return;
+            }
+            if (queued < 0) {
+                type->tp_del(self);
+                if (Py_REFCNT(self) > 0) {
+                    return;
+                }
             }
         }
 
@@ -3111,10 +3160,17 @@ subtype_dealloc(PyObject *self)
 
     if (type->tp_del) {
         _PyObject_GC_TRACK(self);
-        type->tp_del(self);
-        if (Py_REFCNT(self) > 0) {
-            /* Resurrected */
+        int queued = queue_legacy_del(self);
+        if (queued > 0) {
+            /* Held by its entry, as if resurrected */
             return;
+        }
+        if (queued < 0) {
+            type->tp_del(self);
+            if (Py_REFCNT(self) > 0) {
+                /* Resurrected */
+                return;
+            }
         }
         _PyObject_GC_UNTRACK(self);
     }

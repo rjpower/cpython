@@ -6,6 +6,7 @@
 #include "clinic/watchers.c.h"
 
 #define Py_BUILD_CORE
+#include "pycore_finalizer_queue.h" // _PyFinalizerQueue_PushCall()
 #include "pycore_function.h"      // FUNC_MAX_WATCHERS
 #include "pycore_interp_structs.h" // CODE_MAX_WATCHERS
 #include "pycore_context.h"       // CONTEXT_MAX_WATCHERS
@@ -479,32 +480,31 @@ allocate_too_many_code_watchers(PyObject *self, PyObject *Py_UNUSED(args))
 static PyObject *pyfunc_watchers[NUM_TEST_FUNC_WATCHERS];
 static int func_watcher_ids[NUM_TEST_FUNC_WATCHERS] = {-1, -1};
 
-static PyObject *
-get_id(PyObject *obj)
+/* The queued call of a Python watcher: watcher(*args) */
+static void
+call_queued_watcher(PyObject *watcher, PyObject *args)
 {
-    PyObject *builtins = PyEval_GetBuiltins();  // borrowed ref.
-    if (builtins == NULL) {
-        return NULL;
-    }
-    PyObject *id_str = PyUnicode_FromString("id");
-    if (id_str == NULL) {
-        return NULL;
-    }
-    PyObject *id_func = PyObject_GetItem(builtins, id_str);
-    Py_DECREF(id_str);
-    if (id_func == NULL) {
-        return NULL;
-    }
-    PyObject *stack[] = {obj};
-    PyObject *id = PyObject_Vectorcall(id_func, stack, 1, NULL);
-    Py_DECREF(id_func);
-    return id;
+    PyObject *res = PyObject_Call(watcher, args, NULL);
+    Py_XDECREF(res);
 }
 
 static int
 call_pyfunc_watcher(PyObject *watcher, PyFunction_WatchEvent event,
                     PyFunctionObject *func, PyObject *new_value)
 {
+    if (event == PyFunction_EVENT_DESTROY) {
+        /* Don't expose a function that's about to be destroyed to managed
+         * code, and run no Python inside its release: the call is queued
+         * (pycore_finalizer_queue.h) */
+        PyObject *args = Py_BuildValue("(iNO)", (int)event,
+                                       PyLong_FromVoidPtr(func), Py_None);
+        if (args == NULL) {
+            return -1;
+        }
+        _PyFinalizerQueue_PushCall(PyThreadState_Get(), call_queued_watcher,
+                                   Py_NewRef(watcher), args);
+        return 0;
+    }
     PyObject *event_obj = PyLong_FromLong(event);
     if (event_obj == NULL) {
         return -1;
@@ -513,20 +513,7 @@ call_pyfunc_watcher(PyObject *watcher, PyFunction_WatchEvent event,
         new_value = Py_None;
     }
     Py_INCREF(new_value);
-    PyObject *func_or_id = NULL;
-    if (event == PyFunction_EVENT_DESTROY) {
-        /* Don't expose a function that's about to be destroyed to managed code */
-        func_or_id = get_id((PyObject *) func);
-        if (func_or_id == NULL) {
-            Py_DECREF(event_obj);
-            Py_DECREF(new_value);
-            return -1;
-        }
-    }
-    else {
-        Py_INCREF(func);
-        func_or_id = (PyObject *) func;
-    }
+    PyObject *func_or_id = Py_NewRef(func);
     PyObject *stack[] = {event_obj, func_or_id, new_value};
     PyObject *res = PyObject_Vectorcall(watcher, stack, 3, NULL);
     int st = (res == NULL) ? -1 : 0;

@@ -159,11 +159,7 @@ macro frame.PushExact(%t: Thread, %f: Frame, fn: Src, a: Args, %fb: Fb<Call>)
   obj.InitField %c, Frame.frame_obj, 0
   %first = obj.LoadField %ce, Callee.first : U8
   %count = obj.LoadField %ce, Callee.operands : U16
-  cf.Each %k = 0 to %count {
-    %j = arith.Add %first, %k : Size
-    %arg = own.Take a[%j] : O
-    obj.InitField %c, Frame.slots[%k], %arg
-  }
+  own.TakeRange %c, Frame.slots[0], a[%first], %count
   call.Leaf @frame_exec_init(%c, %ce) : Unit
   cf.Exit %c
 }
@@ -259,12 +255,7 @@ macro frame.PushBoundExact(%t: Thread, %f: Frame, fn: Src, a: Args, %fb: Fb<Call
   call.Leaf @release_callable(%f, fn, a) : Unit
   %first = obj.LoadField %ce, Callee.first : U8
   %count = obj.LoadField %ce, Callee.operands : U16
-  cf.Each %k = 0 to %count {
-    %j = arith.Add %first, %k : Size
-    %arg = own.Take a[%j] : O
-    %d = arith.Add %k, 1 : Size
-    obj.InitField %c, Frame.slots[%d], %arg
-  }
+  own.TakeRange %c, Frame.slots[1], a[%first], %count
   call.Leaf @frame_exec_init(%c, %ce) : Unit
   cf.Exit %c
 }

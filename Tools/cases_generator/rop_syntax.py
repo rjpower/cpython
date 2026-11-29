@@ -64,7 +64,7 @@ E = TypeVar("E", bound=enum.Enum)
 
 # The concrete syntax that the parser reads and rop_print writes.
 # Operations written with no result type: they yield Unit
-NO_RESULT_OPS = frozenset(("obj.InitField", "own.Close"))
+NO_RESULT_OPS = frozenset(("obj.InitField", "own.Close", "own.TakeRange"))
 HOME_HANDLES = frozenset((Handle.Src, Handle.Dst, Handle.Local, Handle.Cell, Handle.Free,
                           Handle.Part, Handle.Args, Handle.IterPair, Handle.SendWindow))
 
@@ -994,14 +994,19 @@ class Parser:
             return tok, row.text, self.args()
         if dialect == "call":
             raise self.error("the only operation of dialect call is call.Leaf", name)
-        if name.text == "own.Take":
-            # `own.Take a[%j]`: element j of a span operand
-            span = self.expr()
-            if self.accept("["):
-                index = self.expr()
-                self.expect("]")
-                return tok, name.text, (span, index)
-            return tok, name.text, (span,)
+        if name.text == "own.TakeRange":
+            # `own.TakeRange %o, L.f[%d], a[%first], %n`
+            args = [self.expr()]
+            self.expect(",")
+            args.append(self.field_ref())
+            self.expect(",")
+            args.append(self.expr())
+            self.expect("[")
+            args.append(self.expr())
+            self.expect("]")
+            self.expect(",")
+            args.append(self.expr())
+            return tok, name.text, tuple(args)
         if name.text == "fb.MakeRecipe":
             # `fb.MakeRecipe {L.f = %v, ...}`: field and value pairs
             self.expect("{")

@@ -39,10 +39,7 @@ macro obj.BuildTuple(items: Span<Src>)
   %t = obj.Allocate Tuple, %n : O
   %tv = obj.As %t, Tuple : Obj<Tuple>
   %size = obj.LoadField %tv, Tuple.size : Size
-  cf.Each %k = 0 to %size {
-    %x = own.Take items[%k] : O
-    obj.InitField %tv, Tuple.items[%k], %x
-  }
+  own.TakeRange %tv, Tuple.items[0], items[0], %size
   call.Leaf @tuple_track(%tv) : Unit
   cf.Exit %t
 }

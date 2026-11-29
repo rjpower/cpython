@@ -184,6 +184,10 @@ PRIMITIVES = {p.name: p for p in (
     Primitive("own.Close", (O,), UNIT),
 )}
 TAKE = "own.Take"
+# own.TakeRange %o, L.f[%d], a[%first], %n: the owners of a[first ..
+# first + n - 1] move into elements d .. d + n - 1 of the array field L.f of
+# an unescaped allocation (rop_verify.take_range)
+TAKE_RANGE = "own.TakeRange"
 # frame.Use x : Maybe<B> and own.Take x : Maybe<O> read or take a home that
 # may be vacant
 MAYBE_HOME_OPS = frozenset(("frame.Use", TAKE))
@@ -2576,8 +2580,8 @@ def type_of_call(c: Checker, scope: Scope, e: Call, block: str, i: int,
             c.report(e.span, scope.definition, f"count({expr_text(e.args[0])}): "
                      f"{type_text(t)} is not a Span")
         return SIZE
-    if e.callee == TAKE and len(e.args) == 2:
-        return type_of_indexed_take(c, scope, e, block, i)
+    if e.callee == TAKE_RANGE:
+        return type_of_take_range(c, scope, e, block, i)
     if e.callee == FRAME_ALLOCATE:
         if len(e.args) != 2:
             c.report(e.span, scope.definition, f"{e.callee} takes 2 operands, not "
@@ -2616,17 +2620,45 @@ def type_of_call(c: Checker, scope: Scope, e: Call, block: str, i: int,
     return substitute(callee.result.type, binding)
 
 
-def type_of_indexed_take(c: Checker, scope: Scope, e: Call, block: str, i: int
-                         ) -> Type | None:
-    """`own.Take a[%j]`: the owner of element j of a span operand, which the
-    macro spends (rop_verify checks where it may stand)"""
-    span, index = e.args
+def type_of_take_range(c: Checker, scope: Scope, e: Call, block: str, i: int
+                       ) -> Type | None:
+    """`own.TakeRange %o, L.f[%d], a[%first], %n`: o proves layout L, whose
+    field f is an array of value words; a is an Args or Span<Src> operand;
+    the start indices and the count are integers"""
+    d = scope.definition
+    if len(e.args) != 5:
+        c.report(e.span, d, f"{TAKE_RANGE} takes 5 operands, not {len(e.args)}")
+        return UNIT
+    base, ref, span, first, n = e.args
+    assert isinstance(ref, FieldRef)
+    have = type_of(c, scope, base, None, block, i)
+    f = c.layouts.field(ref.layout, ref.field)
+    if f is None:
+        c.report(ref.span, d, f"{TAKE_RANGE} {ref.path}: no field {ref.path}")
+    else:
+        if have is not None and not c.layouts.proves(have, ref.layout):
+            c.report(ref.span, d, f"{TAKE_RANGE} {expr_text(base)}, {ref.path}: "
+                     f"{expr_text(base)} is {type_text(have)}, which does not prove "
+                     f"layout {ref.layout}")
+        kind = rop_layouts.element_kind(f.kind, True)
+        if not (rop_layouts.access_type(f.kind, True) is not None
+                and isinstance(kind, WordKind) and kind.owned):
+            c.report(ref.span, d, f"{TAKE_RANGE} {ref.path}: not an array of value words")
     t = operand_type(scope, span.name) if isinstance(span, Name) else None
     if t is None or not (is_args(t) or is_span_of(t, SRC)):
-        c.report(e.span, scope.definition, f"{TAKE} {expr_text(span)}[...]: "
-                 f"{expr_text(span)} is not an Args or Span<Src> operand")
-    expect(c, scope, index, SIZE, block, i)
-    return O
+        c.report(e.span, d, f"{TAKE_RANGE} {expr_text(span)}[...]: {expr_text(span)} "
+                 "is not an Args or Span<Src> operand")
+    for x in (ref.index, first, n):
+        if x is None:
+            c.report(ref.span, d, f"{TAKE_RANGE} {ref.path}: the first element is "
+                     f"{ref.path}[%d]")
+            continue
+        it = (expect(c, scope, x, SIZE, block, i) if isinstance(x, Nat)
+              else type_of(c, scope, x, None, block, i))
+        if it is not None and it not in INDEX_TYPES:
+            c.report(x.span, d, f"{expr_text(x)} is {type_text(it)}, expected Size or an "
+                     "unsigned scalar")
+    return UNIT
 
 
 def check_args(c: Checker, scope: Scope, callee: str, params: tuple[Param, ...],

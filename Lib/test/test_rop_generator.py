@@ -552,8 +552,8 @@ class ColdRegionTests(unittest.TestCase):
         self.assertNotIn("_PyRop_FunctionVersion(", "\n".join(arm))
 
     def test_exact_pushes_move_their_operands(self):
-        # The arg loops of the exact pushes are operand range moves, which
-        # read each operand word once; the function of an exact-function
+        # The exact pushes move their arguments by own.TakeRange, which
+        # reads each operand word once; the function of an exact-function
         # call, proven an object by obj.FunctionVersion, moves its count
         # into the frame untested, while a bound method's function is not
         # proven an object there
@@ -566,7 +566,6 @@ class ColdRegionTests(unittest.TestCase):
                                 r"_first\), \(int\)\(\1_count\), &\(\(_PyInterpreterFrame \*\)"
                                 r"\(\1_c\)\)->base\[0\]\);")
         self.assertRegex(exact, r"_PyValue_ObjectOwnerSteal\(push_exact\d+_func\)")
-        self.assertNotIn("_PyRop_TakeOperand(", text)
         self.assertRegex(text, r"PyValue_AsKnownObjectSteal\(push_bound_exact\d+_func\)")
 
     def test_deliver_closes_the_old_value_before_the_return(self):

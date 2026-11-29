@@ -21,7 +21,7 @@ from rop_print import exit_label
 from rop_catalog import (CONVENTIONS, ENVIRONMENT_C, AccessMode, LayoutRole, CReturn, RowKind,
                          CSource, CTest, DebtKind, Effect, FieldKind, Handle, Scalar, Schema, SchemaCtor,
                          PcRole, Slot, Wrap)
-from rop_check import COLD_EXITS, FRAME_ALLOCATE, GraphInfo, Program, enum_c_name, enum_of_member, expand_debts, fixed_locals, expand_group, group_part_decls, group_parts, is_args
+from rop_check import COLD_EXITS, FRAME_ALLOCATE, TAKE_RANGE, GraphInfo, Program, enum_c_name, enum_of_member, expand_debts, fixed_locals, expand_group, group_part_decls, group_parts, is_args
 from rop_model import (GuardedKind, Arm, EnumType, BoolLit, Branch, Binding, Block, Call, CallTerm,
                        flat_stmts, successors,
                        Cases, Debt, Each, Edge, Exit, Operand, Extern, Goto, Guard,
@@ -553,59 +553,6 @@ class ColdRegion:
     live: list[tuple[str, str]]             # (C type, local) of each value
     body: list[str]
     hot: bool = False
-
-
-@dataclass(frozen=True)
-class TakeRange:
-    """A cf.Each that moves operand a[k + first] of an argument descriptor
-    into element k + dest of a value-word array field of base"""
-    span: str
-    first: Operand | None
-    base: Operand
-    ref: FieldRef
-    dest: Operand | None
-
-
-def take_range(program: Program, s: Each) -> TakeRange | None:
-    """The move loop `%j = arith.Add %first, %k; %x = own.Take a[%j];
-    obj.InitField %c, L.f[%k + d], %x`, each Add optional, or None.  Such a
-    loop is the operands' range move, which reads each operand word once
-    instead of decoding operand j each time (loop idiom recognition)."""
-    inner = {b.name for b in s.body if isinstance(b, Let)}
-    offsets: dict[str, Operand | None] = {s.index: None}
-    take: tuple[str, str, Operand | None] | None = None   # x, a, first
-    for b in s.body:
-        if not isinstance(b, Let) or not isinstance(b.value, Call):
-            return None
-        c = b.value
-        if c.callee == "arith.Add" and len(c.args) == 2:
-            x, y = c.args
-            if isinstance(y, Name) and y.name == s.index:
-                x, y = y, x
-            if not (isinstance(x, Name) and x.name == s.index) or (
-                    isinstance(y, Name) and y.name in inner):
-                return None
-            offsets[b.name] = y
-        elif c.callee == "own.Take" and len(c.args) == 2 and take is None:
-            a, j = c.args
-            if not (isinstance(a, Name) and isinstance(j, Name) and j.name in offsets):
-                return None
-            take = (b.name, a.name, offsets[j.name])
-        elif c.callee == INIT_FIELD and take is not None and b is s.body[-1]:
-            base, ref, v = c.args
-            if not (isinstance(ref, FieldRef) and isinstance(ref.index, Name)
-                    and ref.index.name in offsets
-                    and isinstance(v, Name) and v.name == take[0]):
-                return None
-            f = program.layouts.field(ref.layout, ref.field)
-            assert f is not None
-            kind = rop_layouts.element_kind(f.kind, True)
-            if not (isinstance(kind, WordKind) and kind.owned):
-                return None
-            return TakeRange(take[1], take[2], base, ref, offsets[ref.index.name])
-        else:
-            return None
-    return None
 
 
 class ArmLowerer:
@@ -1336,15 +1283,6 @@ class ArmLowerer:
             # A close drains the finalizers its zero path queued
             (arg,) = e.args
             return f"_PyValue_XCloseDraining({self.expr_text(arg)})"
-        if e.callee == "own.Take" and len(e.args) == 2:
-            # own.Take a[k]: operand k of an argument descriptor
-            span, index = e.args
-            assert isinstance(span, Name)
-            if not self.is_vector(span.name):
-                raise Unsupported(f"{self.arm.name}: own.Take of an element of "
-                                  f"{span.name}, which is not an Args operand")
-            return (f"_PyRop_TakeOperand(frame, {self.operand_value(span.name)}, "
-                    f"{self.expr_text(index)})")
         if e.callee == "own.Take":
             # The owner of a dying source: a local keeps its binding, so the
             # instruction takes a count of its own; a temporary gives its own
@@ -1698,13 +1636,6 @@ class ArmLowerer:
         """cf.Each: a C loop over the index; the bounds are values read
         before it (rop_verify.check_bound)"""
         lo, hi = self.expr(s.lo), self.expr(s.hi)
-        move = take_range(self.program, s)
-        if move is not None and self.is_vector(move.span):
-            self.lower_take_range(move, lo, hi)
-            return
-        if move is not None and self.is_span_operand(move.span):
-            self.lower_take_span(move, lo, hi)
-            return
         k = self.local(s.index)
         self.declare(k, "Py_ssize_t")
         self.emit(f"for ({k} = {lo}; {k} < (Py_ssize_t)({hi}); {k}++) {{")
@@ -1719,37 +1650,27 @@ class ArmLowerer:
         self.at = (label, path)
         self.emit("}")
 
-    def lower_take_range(self, move: "TakeRange", lo: str, hi: str) -> None:
-        """A loop that moves a[first + k] into consecutive elements of an
-        array field: the owners of the operands, read one operand word per
-        IR_OPERANDS_PER_WORD operands (_PyRop_TakeRange)"""
-        def plus(offset: Operand | None) -> str:
-            if offset is None:
-                return lo
-            text = self.expr(offset)
-            return text if lo == "0" else f"({text}) + ({lo})"
-        dest = self.field_lvalue(replace(move.ref, index=None), move.base)
-        count = f"(int)({hi})" if lo == "0" else f"(int)({hi}) - (int)({lo})"
-        self.emit(f"_PyRop_TakeRange(frame, {self.operand_value(move.span)}, "
-                  f"(int)({plus(move.first)}), {count}, "
-                  f"&{dest}[{plus(move.dest)}]);")
-
-    def lower_take_span(self, move: "TakeRange", lo: str, hi: str) -> None:
-        """The same move from a span operand: its homes, from element
-        first + lo, each taken as own.Take takes it (_PyEval_rop_take_items)"""
-        span = self.span(move.span)[1:]
-        offset = " + ".join(x for x in (
-            None if move.first is None else f"(int)({self.expr(move.first)})",
-            None if lo == "0" else f"(int)({lo})") if x)
-        if offset:
-            self.emit(f"{span}.first += {offset};")
-        count = f"(int)({hi})" if lo == "0" else f"(int)({hi}) - (int)({lo})"
-        self.emit(f"assert({count} <= {span}.count);")
-        self.emit(f"{span}.count = {count};")
-        dest = self.field_lvalue(replace(move.ref, index=None), move.base)
-        at = lo if move.dest is None else (
-            self.expr(move.dest) if lo == "0" else f"({self.expr(move.dest)}) + ({lo})")
-        self.emit(f"_PyEval_rop_take_items(&{span}, &{dest}[{at}]);")
+    def lower_take_range(self, s: Let) -> None:
+        """own.TakeRange: the owners of an Args operand's range, read one
+        operand word per IR_OPERANDS_PER_WORD operands (_PyRop_TakeRange),
+        or of a span's homes from its element first (_PyEval_rop_take_items)"""
+        base, ref, span, first, n = s.value.args
+        assert isinstance(ref, FieldRef) and isinstance(span, Name)
+        dest = f"&{self.field_lvalue(replace(ref, index=None), base)}[{self.expr(ref.index)}]"
+        count = f"(int)({self.expr(n)})"
+        if self.is_vector(span.name):
+            self.emit(f"_PyRop_TakeRange(frame, {self.operand_value(span.name)}, "
+                      f"(int)({self.expr(first)}), {count}, {dest});")
+            return
+        if not self.is_span_operand(span.name):
+            raise Unsupported(f"{self.arm.name}: {TAKE_RANGE} of {span.name}, which is "
+                              "neither an Args nor a span operand")
+        geometry = self.span(span.name)[1:]
+        if not (isinstance(first, Nat) and first.value == 0):
+            self.emit(f"{geometry}.first += (int)({self.expr(first)});")
+        self.emit(f"assert({count} <= {geometry}.count);")
+        self.emit(f"{geometry}.count = {count};")
+        self.emit(f"_PyEval_rop_take_items(&{geometry}, {dest});")
 
     def lower_let(self, s: Let) -> None:
         if s.value.callee == STORE_FIELD:
@@ -1757,6 +1678,9 @@ class ArmLowerer:
             return
         if s.value.callee == INIT_FIELD:
             self.lower_init_field(s)
+            return
+        if s.value.callee == TAKE_RANGE:
+            self.lower_take_range(s)
             return
         t = c_type(s.type, self.program.layouts)
         x = self.program.externs.get(s.value.callee)

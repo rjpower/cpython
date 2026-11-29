@@ -600,13 +600,11 @@ VERIFY_CASES = [
          (356, 3, 'H.Cont', 'points: raise at H.Kept: x is acquired by own.Take x at base.rop:351 with k outstanding; a point carries no owner, so discharge it first'),
          (356, 3, 'H.Cont', 'ownership: cf.Raise leaves k (made by own.Take x at base.rop:351) unaccounted'),
      ]),
-    ('loop token',
+    ('loop reentry',
      '    %j = arith.Add %i, 1 : Size',
-     '    %k = own.Take s[%i] : O', [
-         (255, 3, 'val.WalkAll', 'each: cf.Each %i: k (made by own.Take s[i] at base.rop:257) is live at the end of the iteration'),
-         (257, 5, 'val.WalkAll', 'effects: own.Take s[i] may writes, which effects() does not declare'),
-         (257, 5, 'val.WalkAll', 'ownership: own.Take s[i]: an indexed take is in a macro that declares spends(s)'),
-         (259, 3, 'val.WalkAll', 'ownership: cf.Exit done: s is spent by own.Take s[i] at base.rop:257, which spends() does not declare'),
+     '    call.Leaf @close_one() : Unit', [
+         (257, 5, 'val.WalkAll', 'each: call.Leaf @close_one in a cf.Each body: releases; a loop body does not reenter'),
+         (257, 5, 'val.WalkAll', 'effects: call.Leaf @close_one may releases (a release that may drain the finalizer queue), which effects() does not declare'),
      ]),
     ('spends undeclared',
      '  feedback()\n  spends(s)\n{\n^entry:\n  %r = val.RetireFailed',

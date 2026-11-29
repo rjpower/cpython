@@ -130,10 +130,7 @@ macro frame.Push(%t: Thread, %f: Frame, fn: Src, a: Args, %fb: Fb<Call>)
   %code = call.Leaf @code_of(%func) : O
   obj.InitField %c, Frame.executable, %code
   obj.InitField %c, Frame.previous, %f
-  cf.Each %k = 0 to %n {
-    %arg = own.Take a[%k] : O
-    obj.InitField %c, Frame.slots[%k], %arg
-  }
+  own.TakeRange %c, Frame.slots[0], a[0], %n
   cf.Exit %c
 }
 
@@ -403,7 +400,7 @@ class AllocateTests(unittest.TestCase):
                           "  evidence(\n    review: \"r\",\n    contract: \"c\");\n\n"
                           "extern helper @code_of")
         self.assertIn(
-            (53, 3, "allocation: cf.Exit result: c (made by frame.Allocate t, n at "
+            (50, 3, "allocation: cf.Exit result: c (made by frame.Allocate t, n at "
                     "a.rop:45) escapes with Frame.executable unset"),
             alloc_diagnostics(src))
 
@@ -439,7 +436,7 @@ class AllocateTests(unittest.TestCase):
         self.assertEqual(alloc_diagnostics(src), [
             (50, 3, "allocation: obj.InitField c, Frame.previous, f: c is not an "
                     "unescaped allocation"),
-            (53, 5, "allocation: obj.InitField c, Frame.slots[k], arg: c is not an "
+            (51, 3, "allocation: own.TakeRange c, Frame.slots[0], a[...]: c is not an "
                     "unescaped allocation"),
         ])
 
@@ -650,37 +647,45 @@ class ConstantTests(unittest.TestCase):
 
 
 class TakeRangeTests(unittest.TestCase):
-    """A cf.Each that moves a[first + k] into an owner-word array field is
-    the operands' range move (rop_cgen.take_range)"""
+    """own.TakeRange: the declared range move of the exact pushes and the
+    tuple display, and the verifier's rule for it"""
 
     @classmethod
     def setUpClass(cls):
         cls.program = rop_verify.load(rop_check.source_files())
 
-    def loop(self, macro: str) -> rop_model.Each:
+    def moves(self, macro: str) -> list[rop_model.Call]:
         graph = self.program.macros[macro].graph
-        return next(s for b in graph.blocks for s in b.stmts
-                    if isinstance(s, rop_model.Each))
+        return [s.value for b in graph.blocks for s in b.stmts
+                if isinstance(s, rop_model.Let) and s.value.callee == "own.TakeRange"]
 
-    def test_exact_pushes(self):
-        for macro, dest in [("frame.PushExact", None), ("frame.PushBoundExact", 1)]:
+    def test_the_macros_say_the_move(self):
+        for macro, dest, span, first in [("frame.PushExact", 0, "a", "first"),
+                                         ("frame.PushBoundExact", 1, "a", "first"),
+                                         ("obj.BuildTuple", 0, "items", 0)]:
             with self.subTest(macro):
-                move = rop_cgen.take_range(self.program, self.loop(macro))
-                self.assertIsNotNone(move)
-                self.assertEqual((move.span, move.first.name, move.ref.path),
-                                 ("a", "first", "Frame.slots"))
-                self.assertEqual(getattr(move.dest, "value", None), dest)
+                (move,) = self.moves(macro)
+                _, ref, a, start, _ = move.args
+                self.assertEqual((ref.index.value, a.name), (dest, span))
+                self.assertEqual(getattr(start, "name", getattr(start, "value", None)), first)
 
-    def test_other_bodies_stay_loops(self):
-        loop = self.loop("frame.PushExact")
-        # A body that does more than the move, or moves into a scalar array
-        extra = rop_model.Let("x", loop.body[1].type, rop_model.Call(
-            "own.Dup", (rop_model.Name("arg"),)))
-        self.assertIsNone(rop_cgen.take_range(
-            self.program, rop_model.Each(loop.index, loop.lo, loop.hi,
-                                         loop.body[:2] + (extra,) + loop.body[2:])))
-        self.assertIsNone(rop_cgen.take_range(
-            self.program, rop_model.Each(loop.index, loop.lo, loop.hi, loop.body[:2])))
+    def test_round_trip(self):
+        text = "own.TakeRange %c, Frame.slots[1], a[%first], %count"
+        self.assertIn(text, rop_print.print_file(
+            rop_syntax.parse_file(rop_check.ROP_DIR / "calls.rop")))
+
+    def test_a_moved_source_is_refused(self):
+        line = "  own.TakeRange %tv, Tuple.items[0], items[0], %size\n"
+        found = edited_messages(("displays.rop", line, line + line))
+        self.assertTrue(any("own.TakeRange tv, Tuple.items[0], items[...]: items is spent "
+                            "by own.TakeRange" in m for m in found), found)
+
+    def test_only_a_spending_macro_moves(self):
+        found = edited_messages(("displays.rop",
+                                 "  feedback()\n  spends(items)\n  ensures(result.obj.IsExact",
+                                 "  feedback()\n  ensures(result.obj.IsExact"))
+        self.assertTrue(any("a range move is in a macro that declares spends(items)" in m
+                            for m in found), found)
 
 
 LOCKED = """\
@@ -883,10 +888,7 @@ def edited_messages(*edits: tuple[str, str, str]) -> list[str]:
 
 TUPLE_ALLOC = "alloc(_PyRop_TupleAlloc sets(size))"
 BUILD_LOOP = """  %size = obj.LoadField %tv, Tuple.size : Size
-  cf.Each %k = 0 to %size {
-    %x = own.Take items[%k] : O
-    obj.InitField %tv, Tuple.items[%k], %x
-  }
+  own.TakeRange %tv, Tuple.items[0], items[0], %size
 """
 
 
@@ -1014,7 +1016,7 @@ class AllocatorSetsTests(unittest.TestCase):
 
     def test_set_again(self):
         found = edited_messages(("displays.rop", BUILD_LOOP, BUILD_LOOP.replace(
-            "  cf.Each", "  obj.InitField %tv, Tuple.size, %size\n  cf.Each")))
+            "  own.TakeRange", "  obj.InitField %tv, Tuple.size, %size\n  own.TakeRange")))
         self.assertTrue(any(m.endswith("is already set") and "Tuple.size" in m
                             for m in found), found)
 
@@ -1025,14 +1027,14 @@ class AllocatorSetsTests(unittest.TestCase):
                                        "alloc(_PyRop_TupleAlloc sets(items))")))
 
     def test_spending_macro_allocates_first(self):
-        # A take before the allocation leaves the implicit failure with the
+        # A take before an allocation leaves the implicit failure with the
         # span spent, which the caller's failure point would keep
         found = edited_messages(("displays.rop",
                                  "  %t = obj.Allocate Tuple, %n : O\n",
-                                 "  cf.Each %j = 0 to 1 {\n"
-                                 "    %y = own.Take items[%j] : O\n"
-                                 "    own.Close %y\n"
-                                 "  }\n"
+                                 "  %early = obj.Allocate Tuple, %n : O\n"
+                                 "  %ev = obj.As %early, Tuple : Obj<Tuple>\n"
+                                 "  own.TakeRange %ev, Tuple.items[0], items[0], %n\n"
+                                 "  own.Close %early\n"
                                  "  %t = obj.Allocate Tuple, %n : O\n"))
         self.assertTrue(any("a macro that spends(items) allocates before it takes any "
                             "of it" in m for m in found), found)

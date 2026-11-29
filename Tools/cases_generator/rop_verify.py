@@ -41,6 +41,7 @@ from rop_facts import FactT, GraphFacts, Point as FactPoint, PointFacts, fact_te
 from rop_catalog import (AccessMode, BuiltinType, DebtKind, Effect, ExcRole,
                          FrameRole, Handle, Mutability, PcRole, Region, SchemaCtor, Wrap)
 from rop_check import (COLD_EXITS, CONVENTIONS, CANDIDATE, COUNT, FRAME_ALLOCATE, ROP_DIR,
+                       TAKE_RANGE,
                        UNWRAP, source_files, Program, feedback_schemas,
                        is_source, result_cases)
 import rop_check
@@ -1046,30 +1047,34 @@ def value(w: Walk, st: State, e: Operand | Call, want: Type | None = None,
     return call_value(w, st, e, name)
 
 
-INDEXED_TAKE = "own.Take "
-
-
-def indexed_take(w: Walk, st: State, e: Call, vid: str) -> None:
-    """`own.Take a[%j]`: in a cf.Each body of a macro that spends a, which
-    covers each element once by its reviewed contract.  The span is spent
-    by the first such take; each element's owner is a token of the body."""
-    span, index = e.args
-    value(w, st, index)
-    what = f"{INDEXED_TAKE}{expr_text(span)}[{expr_text(index)}]"
-    assert isinstance(span, Name)
+def take_range(w: Walk, st: State, e: Call) -> None:
+    """`own.TakeRange %o, L.f[%d], a[%first], %n`: in a macro that spends
+    a, whose reviewed contract covers the range; it spends a, so a later
+    take, use or move of a is refused.  The owners move into elements of an
+    unescaped allocation, which hold nothing yet; the count is a bound by
+    the cf.Each rule, as the trace lowering is a loop over it."""
+    base, ref, span, first, n = e.args
+    assert isinstance(span, Name) and isinstance(ref, FieldRef)
+    o = value(w, st, base)
+    for x in (ref.index, first, n):
+        value(w, st, x)
+    what = f"{TAKE_RANGE} {expr_text(base)}, {expr_text(ref)}, {span.name}[...]"
     if w.macro is None or span.name not in w.contract.spends:
-        w.report(e.span, Rule.ownership, f"{what}: an indexed take is in a macro that "
+        w.report(e.span, Rule.ownership, f"{what}: a range move is in a macro that "
                  f"declares spends({span.name})")
-    if w.loops == 0:
-        w.report(e.span, Rule.ownership, f"{what}: an indexed take is in a cf.Each body")
+    if o is None or st.canonical(o) not in st.fresh:
+        w.report(e.span, Rule.allocation, f"{what}: {expr_text(base)} is not an "
+                 "unescaped allocation")
+    unstable = unstable_bound(w, n, set())
+    if unstable is not None:
+        w.report(e.span, Rule.each, f"{what}: the count {expr_text(n)} is {unstable}")
     set_action(w, st, e.span, what, adaptation=False)
     use_effect(w, st, Effect.writes, e.span, what)
     h = st.homes.get(span.name)
-    if h is not None and not h.what.startswith(INDEXED_TAKE):
+    if h is not None:
         if h.state is not Home.intact:
             w.report(e.span, Rule.ownership, f"{what}: {span.name} is {h.text()}")
         st.homes[span.name] = HomeState(Home.spent, e.span, what)
-    st.live[vid] = Token(e.span, what, span.name)
 
 
 def require_present(w: Walk, st: State, e: Operand, span: SrcSpan, what: str) -> None:
@@ -1107,8 +1112,8 @@ def call_value(w: Walk, st: State, e: Call, name: str | None) -> str | None:
         st.live[vid] = Token(e.span, f"own.Dup {expr_text(arg)}")
         copy_facts(w, st, src, vid)
         return vid
-    if e.callee == "own.Take" and len(e.args) == 2:
-        indexed_take(w, st, e, vid)
+    if e.callee == TAKE_RANGE:
+        take_range(w, st, e)
         return vid
     if e.callee == "own.Take":
         (arg,) = e.args
@@ -2056,7 +2061,7 @@ def do_each(w: Walk, st: State, s: Each) -> None:
             w.report(s.span, Rule.each, f"cf.Each %{s.index}: {display(n)}, made before "
                      f"the loop, is consumed by {where(body.gone[n])}, once per iteration")
     for h, hs in sorted(body.homes.items()):
-        if st.homes.get(h) != hs and not hs.what.startswith(INDEXED_TAKE):
+        if st.homes.get(h) != hs:
             w.report(s.span, Rule.each, f"cf.Each %{s.index}: home {h} is {hs.text()} "
                      "in the body, once per iteration")
     for n, fr in sorted(body.fresh.items()):

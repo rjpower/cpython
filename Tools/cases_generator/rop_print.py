@@ -155,8 +155,9 @@ def op_text(c: Call, sc: Scope) -> str:
         args = [c.args[0].name]
     if "." not in c.callee:
         return f"call.Leaf @{c.callee}({', '.join(args)})"
-    if c.callee == "own.Take" and len(args) == 2:
-        return f"own.Take {args[0]}[{args[1]}]"
+    if c.callee == "own.TakeRange":
+        o, dest, a, first, n = args
+        return f"own.TakeRange {o}, {dest}, {a}[{first}], {n}"
     if c.callee == "fb.MakeRecipe":
         pairs = (f"{args[i]} = {args[i + 1]}" for i in range(0, len(args), 2))
         return f"fb.MakeRecipe {{{', '.join(pairs)}}}"

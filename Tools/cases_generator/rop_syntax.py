@@ -510,6 +510,11 @@ class Parser:
             self.expect("(")
             schema, _ = self.enum_word(Schema, "a schema")
             self.expect(")")
+        view = None
+        if self.accept("view"):
+            self.expect("(")
+            view, _ = self.fact_word()
+            self.expect(")")
         if self.peek("dealloc"):
             dealloc = self.dealloc()
         alloc = None
@@ -524,7 +529,7 @@ class Parser:
             fields.append(replace(self.layout_field(), comments=cm))
         self.expect("}")
         return Layout(name.text, parent, ctype, tuple(fields), exact, schema, role, dealloc,
-                      start.span, alloc=alloc)
+                      start.span, alloc=alloc, view=view)
 
     def builtin_type(self) -> BuiltinType:
         name = self.ident("a builtin type")
@@ -559,8 +564,22 @@ class Parser:
         aliases: tuple[str, ...] = ()
         if self.accept("alias"):
             aliases = self.names()
+        cast, invariant = None, ""
+        if self.accept("cast"):
+            # `cast(L, "invariant")`: the member is a pointer to L's struct
+            self.expect("(")
+            cast = self.ident("a layout").text
+            self.expect(",")
+            if self.tok.kind != STR:
+                raise self.error("expected the invariant that the cast relies on, a string")
+            parts = []
+            while self.tok.kind == STR:
+                parts.append(self.take().text)
+            invariant = " ".join(parts)
+            self.expect(")")
         self.expect(";")
-        return LayoutField(name.text, kind, mutability, member, aliases, keeps, name.span)
+        return LayoutField(name.text, kind, mutability, member, aliases, keeps, name.span,
+                           cast=cast, invariant=invariant)
 
     def field_type(self) -> FieldType:
         tok = self.ident("a field kind")

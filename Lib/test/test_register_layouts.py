@@ -510,6 +510,88 @@ class NarrowScalarTests(unittest.TestCase):
         self.assertIn("g is Obj<Gen>, expected Obj<Coro>", lib_messages(bad))
 
 
+# A heap type's cached __iter__: obj.As HeapType under obj.IsHeapType (the
+# layout's view), an acquire load and a field cast
+HEAP = GEN.replace("py.G", "py.H").replace("arm py.H.Claim", "arm py.H.Unused").split(
+    "arm py.H.Unused")[0] + """\
+arm py.H.Cached shared
+  effects(reads(Object.type, Type.flags, HeapType.iter, Function.version), writes,
+      releases on (dst))
+  feedback()
+  exits(next, miss)
+{
+^entry:
+  %v = frame.Use x : B
+  %is_object = val.IsObject %v : Bool
+  cf.Check %is_object
+  %o = val.AsObject %v : Obj
+  %type = obj.LoadField %o, Object.type : Obj<Type>
+  %is_heap_type = obj.IsHeapType %type : Bool
+  cf.Check %is_heap_type
+  %heap = obj.As %type, HeapType : Obj<HeapType>
+  %iter = obj.LoadField %heap, HeapType.iter : Obj<Function>
+  %cached = arith.Ne %iter, 0 : Bool
+  cf.Check %cached
+  %version = obj.LoadField %iter, Function.version : U32
+  %some = arith.Ne %version, 0 : Bool
+  cf.Check %some
+  %z = own.Dup %v : O
+  frame.Publish {dst = %z} retire [spent x, old dst] at py.H.Done
+  cf.Exit next
+}
+"""
+
+
+class AcquireCastViewTests(unittest.TestCase):
+    def refused(self, layout: str, expected: str):
+        self.assertTrue(any(expected in m for m in messages(layout)), messages(layout))
+
+    def test_verified(self):
+        self.assertEqual(verified(HEAP), [])
+
+    def test_c(self):
+        program = lib_program(HEAP)
+        p = rop_generator.lower_all(program, rop_generator.number_arms(program))
+        text = "\n".join(p.lowered["H.Cached"].body)
+        self.assertIn("heap = ((PyHeapTypeObject *)(type));", text)
+        self.assertIn("iter = ((PyFunctionObject *)(FT_ATOMIC_LOAD_PTR_ACQUIRE("
+                      "((PyHeapTypeObject *)(heap))->_spec_cache.iter)));", text)
+
+    def test_a_cast_binds_the_member_type(self):
+        checks = "\n".join(rop_layouts.layout_checks(rop_check.check([LAYOUTS]).layouts))
+        self.assertIn("static_assert(_Generic(((PyHeapTypeObject *)0)->_spec_cache.iter, "
+                      "PyObject *: 1, const PyObject *: 1, default: 0),", checks)
+
+    def test_as_without_the_view_fact(self):
+        bad = HEAP.replace("  %is_heap_type = obj.IsHeapType %type : Bool\n"
+                           "  cf.Check %is_heap_type\n", "")
+        self.assertIn("facts: obj.As type, HeapType requires obj.IsHeapType(type), which no "
+                      "dominating fact proves", verified(bad))
+
+    def test_acquire_needs_an_ordered_access(self):
+        self.refused("layout L : Object c PyCellObject {\n  x: U32 acquire c ob_ref;\n}\n",
+                     "an acquire field is a pointer or a Size")
+        self.refused("layout L : Object c PyCellObject {\n  x: V acquire c ob_ref;\n}\n",
+                     "an acquire field is a pointer or a Size")
+
+    def test_a_cast_widens_to_an_ancestor(self):
+        self.refused("layout L : Object c PyCellObject {\n"
+                     "  x: Ptr<Function> mutable c ob_ref cast(Tuple, \"i\");\n}\n",
+                     "cast(Tuple, ...): Tuple is not an ancestor of Function")
+        self.refused("layout L : Object c PyCellObject {\n"
+                     "  x: U32 mutable c ob_ref cast(Object, \"i\");\n}\n",
+                     "cast(...) is of a Ptr<L> field")
+
+    def test_a_cast_states_its_invariant(self):
+        self.refused("layout L : Object c PyCellObject {\n"
+                     "  x: Ptr<Function> mutable c ob_ref cast(Object, \" \");\n}\n",
+                     "states the invariant it relies on")
+
+    def test_a_view_narrows_a_parent_by_a_defined_fact(self):
+        self.refused("layout L c PyHeapTypeObject view(obj.IsHeapType) {\n}\n",
+                     "a view narrows a parent layout")
+
+
 class HomeCheckTests(unittest.TestCase):
     def test_a_store_of_an_owner_word_is_checked(self):
         program = rop_check.load(sorted((ROOT / "Python" / "register_ops").rglob("*.rop")))

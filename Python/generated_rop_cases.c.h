@@ -4155,7 +4155,7 @@ IR_OUTLINED_FN(Out_GetItem_Generic_Framed);
 #endif
 
 #ifndef IR_JIT_STENCILS
-IR_OUTLINED_FN(Cold_GetItem_Generic_adapt_before_use_getitem5_Sample);
+IR_OUTLINED_FN(Cold_GetItem_Generic_adapt_before_use_getitem7_Sample);
 #endif
 
 #ifndef IR_JIT_STENCILS
@@ -4174,28 +4174,45 @@ IR_OUTLINED_FN(Out_GetItem_Generic_Framed) {
     next_instr += 1;
     PyValue *const home_obj = &IR_SLOT(IR_B(ir_word));
     PyValueBorrow get_item_frame_claimable2_o;
-    PyInterpreterState * default_eval_frame4_interp;
-    void * default_eval_frame4_hook;
-    bool default_eval_frame4_unhooked;
-    int32_t recursion_budget3_left;
-    bool recursion_budget3_enough;
-    bool get_item_frame_claimable2_ready;
+    PyInterpreterState * default_eval_frame6_interp;
+    void * default_eval_frame6_hook;
+    bool default_eval_frame6_unhooked;
+    int32_t recursion_budget5_left;
+    bool recursion_budget5_enough;
+    PyObject * get_item_frame_ready3_obj;
+    PyTypeObject * get_item_frame_ready3_type;
+    uint64_t is_heap_type4_flags;
+    uint64_t is_heap_type4_heap;
+    bool is_heap_type4_is_heap;
+    PyHeapTypeObject * get_item_frame_ready3_heap;
+    PyFunctionObject * get_item_frame_ready3_getitem;
+    bool get_item_frame_ready3_cached;
+    uint32_t get_item_frame_ready3_version;
+    uint32_t get_item_frame_ready3_want;
+    bool get_item_frame_ready3_current;
+    PyCodeObject * get_item_frame_ready3_code;
+    int32_t get_item_frame_ready3_framesize;
+    void * get_item_frame_ready3_top;
+    void * get_item_frame_ready3_limit;
+    size_t get_item_frame_ready3_bytes;
+    size_t get_item_frame_ready3_room;
+    bool get_item_frame_ready3_fits;
     PyValue *const home_key = &IR_SLOT(IR_C(ir_word));
     _PyInterpreterFrame * c;
     int ret1;
-    int adapt_before_use_getitem5_c1;
+    int adapt_before_use_getitem7_c1;
     int ret2;
-    int adapt_before_use_getitem5_cgi;
+    int adapt_before_use_getitem7_cgi;
     int ret3;
-    int adapt_before_use_getitem5_c6;
+    int adapt_before_use_getitem7_c6;
     int ret4;
-    int adapt_before_use_getitem5_c5;
+    int adapt_before_use_getitem7_c5;
     int ret5;
-    int adapt_before_use_getitem5_c4;
+    int adapt_before_use_getitem7_c4;
     int ret6;
-    int adapt_before_use_getitem5_c3;
+    int adapt_before_use_getitem7_c3;
     int ret7;
-    int adapt_before_use_getitem5_c2;
+    int adapt_before_use_getitem7_c2;
     int ret8;
     PyValueBorrow a0;
     PyValueBorrow a1;
@@ -4208,8 +4225,10 @@ IR_OUTLINED_FN(Out_GetItem_Generic_Framed) {
     PyValue z;
     PyValue getitem_at_origin1_value;
     bool getitem_frame_claimable;
-    bool recursion_budget_r1;
-    bool default_eval_frame_r2;
+    bool get_item_frame_claimable2_ready;
+    bool is_heap_type_r1;
+    bool recursion_budget_r2;
+    bool default_eval_frame_r3;
     goto rop_GetItem_Generic_Framed;
     rop_GetItem_Generic_Framed:
     IR_PUBLISH_IP();
@@ -4222,8 +4241,8 @@ IR_OUTLINED_HOT_JIT_ENTRY(Out_GetItem_Generic_Framed)
 #endif
 
 #ifndef IR_JIT_STENCILS
-IR_OUTLINED_FN(Cold_GetItem_Generic_adapt_before_use_getitem5_Sample) {
-    // GetItem.Generic: the cold region from rop_GetItem_Generic_adapt_before_use_getitem5_Sample
+IR_OUTLINED_FN(Cold_GetItem_Generic_adapt_before_use_getitem7_Sample) {
+    // GetItem.Generic: the cold region from rop_GetItem_Generic_adapt_before_use_getitem7_Sample
     int opcode = ROP_HANDLER_GetItem_Generic;
     (void)opcode;
     _PyIRWord *const this_instr = next_instr;
@@ -4231,28 +4250,45 @@ IR_OUTLINED_FN(Cold_GetItem_Generic_adapt_before_use_getitem5_Sample) {
     next_instr += 1;
     PyValue *const home_obj = &IR_SLOT(IR_B(ir_word));
     PyValueBorrow get_item_frame_claimable2_o;
-    PyInterpreterState * default_eval_frame4_interp;
-    void * default_eval_frame4_hook;
-    bool default_eval_frame4_unhooked;
-    int32_t recursion_budget3_left;
-    bool recursion_budget3_enough;
-    bool get_item_frame_claimable2_ready;
+    PyInterpreterState * default_eval_frame6_interp;
+    void * default_eval_frame6_hook;
+    bool default_eval_frame6_unhooked;
+    int32_t recursion_budget5_left;
+    bool recursion_budget5_enough;
+    PyObject * get_item_frame_ready3_obj;
+    PyTypeObject * get_item_frame_ready3_type;
+    uint64_t is_heap_type4_flags;
+    uint64_t is_heap_type4_heap;
+    bool is_heap_type4_is_heap;
+    PyHeapTypeObject * get_item_frame_ready3_heap;
+    PyFunctionObject * get_item_frame_ready3_getitem;
+    bool get_item_frame_ready3_cached;
+    uint32_t get_item_frame_ready3_version;
+    uint32_t get_item_frame_ready3_want;
+    bool get_item_frame_ready3_current;
+    PyCodeObject * get_item_frame_ready3_code;
+    int32_t get_item_frame_ready3_framesize;
+    void * get_item_frame_ready3_top;
+    void * get_item_frame_ready3_limit;
+    size_t get_item_frame_ready3_bytes;
+    size_t get_item_frame_ready3_room;
+    bool get_item_frame_ready3_fits;
     PyValue *const home_key = &IR_SLOT(IR_C(ir_word));
     _PyInterpreterFrame * c;
     int ret1;
-    int adapt_before_use_getitem5_c1;
+    int adapt_before_use_getitem7_c1;
     int ret2;
-    int adapt_before_use_getitem5_cgi;
+    int adapt_before_use_getitem7_cgi;
     int ret3;
-    int adapt_before_use_getitem5_c6;
+    int adapt_before_use_getitem7_c6;
     int ret4;
-    int adapt_before_use_getitem5_c5;
+    int adapt_before_use_getitem7_c5;
     int ret5;
-    int adapt_before_use_getitem5_c4;
+    int adapt_before_use_getitem7_c4;
     int ret6;
-    int adapt_before_use_getitem5_c3;
+    int adapt_before_use_getitem7_c3;
     int ret7;
-    int adapt_before_use_getitem5_c2;
+    int adapt_before_use_getitem7_c2;
     int ret8;
     PyValueBorrow a0;
     PyValueBorrow a1;
@@ -4265,30 +4301,72 @@ IR_OUTLINED_FN(Cold_GetItem_Generic_adapt_before_use_getitem5_Sample) {
     PyValue z;
     PyValue getitem_at_origin1_value;
     bool getitem_frame_claimable;
-    bool recursion_budget_r1;
-    bool default_eval_frame_r2;
-    goto rop_GetItem_Generic_adapt_before_use_getitem5_Sample;
-    rop_GetItem_Generic_adapt_before_use_getitem5_Run:
+    bool get_item_frame_claimable2_ready;
+    bool is_heap_type_r1;
+    bool recursion_budget_r2;
+    bool default_eval_frame_r3;
+    goto rop_GetItem_Generic_adapt_before_use_getitem7_Sample;
+    rop_GetItem_Generic_adapt_before_use_getitem7_Run:
     rop_GetItem_Generic_Run:
     get_item_frame_claimable2_o = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
-    default_eval_frame4_interp = ((PyThreadState *)(tstate))->interp;
-    default_eval_frame4_hook = ((PyInterpreterState *)(default_eval_frame4_interp))->eval_frame;
-    default_eval_frame4_unhooked = (default_eval_frame4_hook == 0);
-    default_eval_frame_r2 = default_eval_frame4_unhooked;
-    if (default_eval_frame_r2) {
+    default_eval_frame6_interp = ((PyThreadState *)(tstate))->interp;
+    default_eval_frame6_hook = ((PyInterpreterState *)(default_eval_frame6_interp))->eval_frame;
+    default_eval_frame6_unhooked = (default_eval_frame6_hook == 0);
+    default_eval_frame_r3 = default_eval_frame6_unhooked;
+    if (default_eval_frame_r3) {
         goto rop_GetItem_Generic_get_item_frame_claimable2_Budget;
     }
     goto rop_GetItem_Generic_get_item_frame_claimable2_No;
     rop_GetItem_Generic_get_item_frame_claimable2_Budget:
-    recursion_budget3_left = ((PyThreadState *)(tstate))->py_recursion_remaining;
-    recursion_budget3_enough = ((int64_t)(1) < (int64_t)(recursion_budget3_left));
-    recursion_budget_r1 = recursion_budget3_enough;
-    if (recursion_budget_r1) {
+    recursion_budget5_left = ((PyThreadState *)(tstate))->py_recursion_remaining;
+    recursion_budget5_enough = ((int64_t)(1) < (int64_t)(recursion_budget5_left));
+    recursion_budget_r2 = recursion_budget5_enough;
+    if (recursion_budget_r2) {
         goto rop_GetItem_Generic_get_item_frame_claimable2_Ready;
     }
     goto rop_GetItem_Generic_get_item_frame_claimable2_No;
     rop_GetItem_Generic_get_item_frame_claimable2_Ready:
-    get_item_frame_claimable2_ready = _PyRop_GetItemFrameReady(tstate, get_item_frame_claimable2_o);
+    if (PyValue_IsPointerSpace(get_item_frame_claimable2_o)) {
+        goto rop_GetItem_Generic_get_item_frame_ready3_Object;
+    }
+    goto rop_GetItem_Generic_get_item_frame_ready3_No;
+    rop_GetItem_Generic_get_item_frame_ready3_Object:
+    get_item_frame_ready3_obj = PyValue_AsKnownObjectBorrow(get_item_frame_claimable2_o);
+    get_item_frame_ready3_type = ((PyObject *)(get_item_frame_ready3_obj))->ob_type;
+    is_heap_type4_flags = FT_ATOMIC_LOAD_UINT64_RELAXED(((PyTypeObject *)(get_item_frame_ready3_type))->tp_flags);
+    is_heap_type4_heap = ((uint64_t)(is_heap_type4_flags) & (uint64_t)(((uint64_t)(Py_TPFLAGS_HEAPTYPE))));
+    is_heap_type4_is_heap = (is_heap_type4_heap != 0);
+    is_heap_type_r1 = is_heap_type4_is_heap;
+    if (is_heap_type_r1) {
+        goto rop_GetItem_Generic_get_item_frame_ready3_Heap;
+    }
+    goto rop_GetItem_Generic_get_item_frame_ready3_No;
+    rop_GetItem_Generic_get_item_frame_ready3_Heap:
+    get_item_frame_ready3_heap = ((PyHeapTypeObject *)(get_item_frame_ready3_type));
+    get_item_frame_ready3_getitem = ((PyFunctionObject *)(FT_ATOMIC_LOAD_PTR_ACQUIRE(((PyHeapTypeObject *)(get_item_frame_ready3_heap))->_spec_cache.getitem)));
+    get_item_frame_ready3_cached = (get_item_frame_ready3_getitem != 0);
+    if (get_item_frame_ready3_cached) {
+        goto rop_GetItem_Generic_get_item_frame_ready3_Cached;
+    }
+    goto rop_GetItem_Generic_get_item_frame_ready3_No;
+    rop_GetItem_Generic_get_item_frame_ready3_Cached:
+    get_item_frame_ready3_version = ((PyFunctionObject *)(get_item_frame_ready3_getitem))->func_version;
+    get_item_frame_ready3_want = FT_ATOMIC_LOAD_UINT32_RELAXED(((PyHeapTypeObject *)(get_item_frame_ready3_heap))->_spec_cache.getitem_version);
+    get_item_frame_ready3_current = (get_item_frame_ready3_version == get_item_frame_ready3_want);
+    if (get_item_frame_ready3_current) {
+        goto rop_GetItem_Generic_get_item_frame_ready3_Current;
+    }
+    goto rop_GetItem_Generic_get_item_frame_ready3_No;
+    rop_GetItem_Generic_get_item_frame_ready3_Current:
+    get_item_frame_ready3_code = ((PyCodeObject *)(((PyFunctionObject *)(get_item_frame_ready3_getitem))->func_code));
+    get_item_frame_ready3_framesize = ((PyCodeObject *)(get_item_frame_ready3_code))->co_framesize;
+    get_item_frame_ready3_top = ((PyThreadState *)(tstate))->datastack_top;
+    get_item_frame_ready3_limit = ((PyThreadState *)(tstate))->datastack_limit;
+    get_item_frame_ready3_bytes = ((size_t)(get_item_frame_ready3_framesize) << (size_t)(3));
+    get_item_frame_ready3_room = ((size_t)(get_item_frame_ready3_limit) - (size_t)(get_item_frame_ready3_top));
+    get_item_frame_ready3_fits = ((uint64_t)(get_item_frame_ready3_bytes) < (uint64_t)(get_item_frame_ready3_room));
+    get_item_frame_claimable2_ready = get_item_frame_ready3_fits;
+    rop_GetItem_Generic_get_item_frame_ready3_rest:
     getitem_frame_claimable = get_item_frame_claimable2_ready;
     rop_GetItem_Generic_get_item_frame_claimable2_rest:
     if (getitem_frame_claimable) {
@@ -4297,106 +4375,109 @@ IR_OUTLINED_FN(Cold_GetItem_Generic_adapt_before_use_getitem5_Sample) {
     goto rop_GetItem_Generic_Lookup;
     rop_GetItem_Generic_Framed:
     IR_OUTLINE_HOT_GOTO(Out_GetItem_Generic_Framed);
-    rop_GetItem_Generic_adapt_before_use_getitem5_Sample:
+    rop_GetItem_Generic_adapt_before_use_getitem7_Sample:
     ret1 = _PyRop_ClassifyGetItem(((_PyFbBinary *)IR_FB(IR_D(ir_word))), PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0)), PyValue_Borrow(IR_HOME_LOAD(home_key, C, 0)));
     if (ret1 == 1) {
-        goto rop_GetItem_Generic_adapt_before_use_getitem5_TupleIndex;
+        goto rop_GetItem_Generic_adapt_before_use_getitem7_TupleIndex;
     }
     if (ret1 == 2) {
-        goto rop_GetItem_Generic_adapt_before_use_getitem5_Ascii;
+        goto rop_GetItem_Generic_adapt_before_use_getitem7_Ascii;
     }
     if (ret1 == 3) {
-        goto rop_GetItem_Generic_adapt_before_use_getitem5_UnicodeChar;
+        goto rop_GetItem_Generic_adapt_before_use_getitem7_UnicodeChar;
     }
     if (ret1 == 4) {
-        goto rop_GetItem_Generic_adapt_before_use_getitem5_Dict;
+        goto rop_GetItem_Generic_adapt_before_use_getitem7_Dict;
     }
     if (ret1 == 5) {
-        goto rop_GetItem_Generic_adapt_before_use_getitem5_ListSlice;
+        goto rop_GetItem_Generic_adapt_before_use_getitem7_ListSlice;
     }
     if (ret1 == 6) {
-        goto rop_GetItem_Generic_adapt_before_use_getitem5_Getitem;
+        goto rop_GetItem_Generic_adapt_before_use_getitem7_Getitem;
     }
     if (ret1 == 7) {
-        goto rop_GetItem_Generic_adapt_before_use_getitem5_Other;
+        goto rop_GetItem_Generic_adapt_before_use_getitem7_Other;
     }
-    adapt_before_use_getitem5_c1 = ROP_HANDLER_GetItem_ListIndex;
-    ret2 = _PyRop_Install(this_instr, &((_PyFbBinary *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_getitem5_c1);
+    adapt_before_use_getitem7_c1 = ROP_HANDLER_GetItem_ListIndex;
+    ret2 = _PyRop_Install(this_instr, &((_PyFbBinary *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_getitem7_c1);
     if (ret2 == 0) {
-        goto rop_GetItem_Generic_adapt_before_use_getitem5_Run;
+        goto rop_GetItem_Generic_adapt_before_use_getitem7_Run;
     }
     if (ret2 < 0) {
-        goto rop_GetItem_Generic_adapt_before_use_getitem5_Run;
+        goto rop_GetItem_Generic_adapt_before_use_getitem7_Run;
     }
-    rop_GetItem_Generic_adapt_before_use_getitem5_Changed:
+    rop_GetItem_Generic_adapt_before_use_getitem7_Changed:
     next_instr = this_instr;
     DISPATCH_SAME_OPARG();
-    rop_GetItem_Generic_adapt_before_use_getitem5_Other:
+    rop_GetItem_Generic_adapt_before_use_getitem7_Other:
     _PyRop_Backoff(&((_PyFbBinary *)IR_FB(IR_D(ir_word)))->h);
     goto rop_GetItem_Generic_Run;
-    rop_GetItem_Generic_adapt_before_use_getitem5_Getitem:
-    adapt_before_use_getitem5_cgi = ROP_HANDLER_GetItem_Getitem;
-    ret3 = _PyRop_Install(this_instr, &((_PyFbBinary *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_getitem5_cgi);
+    rop_GetItem_Generic_adapt_before_use_getitem7_Getitem:
+    adapt_before_use_getitem7_cgi = ROP_HANDLER_GetItem_Getitem;
+    ret3 = _PyRop_Install(this_instr, &((_PyFbBinary *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_getitem7_cgi);
     if (Py_UNLIKELY(ret3 > 0)) {
-        goto rop_GetItem_Generic_adapt_before_use_getitem5_Changed;
+        goto rop_GetItem_Generic_adapt_before_use_getitem7_Changed;
     }
     if (ret3 == 0) {
-        goto rop_GetItem_Generic_adapt_before_use_getitem5_Run;
+        goto rop_GetItem_Generic_adapt_before_use_getitem7_Run;
     }
-    goto rop_GetItem_Generic_adapt_before_use_getitem5_Run;
-    rop_GetItem_Generic_adapt_before_use_getitem5_ListSlice:
-    adapt_before_use_getitem5_c6 = ROP_HANDLER_GetItem_ListSlice;
-    ret4 = _PyRop_Install(this_instr, &((_PyFbBinary *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_getitem5_c6);
+    goto rop_GetItem_Generic_adapt_before_use_getitem7_Run;
+    rop_GetItem_Generic_adapt_before_use_getitem7_ListSlice:
+    adapt_before_use_getitem7_c6 = ROP_HANDLER_GetItem_ListSlice;
+    ret4 = _PyRop_Install(this_instr, &((_PyFbBinary *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_getitem7_c6);
     if (Py_UNLIKELY(ret4 > 0)) {
-        goto rop_GetItem_Generic_adapt_before_use_getitem5_Changed;
+        goto rop_GetItem_Generic_adapt_before_use_getitem7_Changed;
     }
     if (ret4 == 0) {
-        goto rop_GetItem_Generic_adapt_before_use_getitem5_Run;
+        goto rop_GetItem_Generic_adapt_before_use_getitem7_Run;
     }
-    goto rop_GetItem_Generic_adapt_before_use_getitem5_Run;
-    rop_GetItem_Generic_adapt_before_use_getitem5_Dict:
-    adapt_before_use_getitem5_c5 = ROP_HANDLER_GetItem_Dict;
-    ret5 = _PyRop_Install(this_instr, &((_PyFbBinary *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_getitem5_c5);
+    goto rop_GetItem_Generic_adapt_before_use_getitem7_Run;
+    rop_GetItem_Generic_adapt_before_use_getitem7_Dict:
+    adapt_before_use_getitem7_c5 = ROP_HANDLER_GetItem_Dict;
+    ret5 = _PyRop_Install(this_instr, &((_PyFbBinary *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_getitem7_c5);
     if (Py_UNLIKELY(ret5 > 0)) {
-        goto rop_GetItem_Generic_adapt_before_use_getitem5_Changed;
+        goto rop_GetItem_Generic_adapt_before_use_getitem7_Changed;
     }
     if (ret5 == 0) {
-        goto rop_GetItem_Generic_adapt_before_use_getitem5_Run;
+        goto rop_GetItem_Generic_adapt_before_use_getitem7_Run;
     }
-    goto rop_GetItem_Generic_adapt_before_use_getitem5_Run;
-    rop_GetItem_Generic_adapt_before_use_getitem5_UnicodeChar:
-    adapt_before_use_getitem5_c4 = ROP_HANDLER_GetItem_UnicodeAsciiChar;
-    ret6 = _PyRop_Install(this_instr, &((_PyFbBinary *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_getitem5_c4);
+    goto rop_GetItem_Generic_adapt_before_use_getitem7_Run;
+    rop_GetItem_Generic_adapt_before_use_getitem7_UnicodeChar:
+    adapt_before_use_getitem7_c4 = ROP_HANDLER_GetItem_UnicodeAsciiChar;
+    ret6 = _PyRop_Install(this_instr, &((_PyFbBinary *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_getitem7_c4);
     if (Py_UNLIKELY(ret6 > 0)) {
-        goto rop_GetItem_Generic_adapt_before_use_getitem5_Changed;
+        goto rop_GetItem_Generic_adapt_before_use_getitem7_Changed;
     }
     if (ret6 == 0) {
-        goto rop_GetItem_Generic_adapt_before_use_getitem5_Run;
+        goto rop_GetItem_Generic_adapt_before_use_getitem7_Run;
     }
-    goto rop_GetItem_Generic_adapt_before_use_getitem5_Run;
-    rop_GetItem_Generic_adapt_before_use_getitem5_Ascii:
-    adapt_before_use_getitem5_c3 = ROP_HANDLER_GetItem_Ascii;
-    ret7 = _PyRop_Install(this_instr, &((_PyFbBinary *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_getitem5_c3);
+    goto rop_GetItem_Generic_adapt_before_use_getitem7_Run;
+    rop_GetItem_Generic_adapt_before_use_getitem7_Ascii:
+    adapt_before_use_getitem7_c3 = ROP_HANDLER_GetItem_Ascii;
+    ret7 = _PyRop_Install(this_instr, &((_PyFbBinary *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_getitem7_c3);
     if (Py_UNLIKELY(ret7 > 0)) {
-        goto rop_GetItem_Generic_adapt_before_use_getitem5_Changed;
+        goto rop_GetItem_Generic_adapt_before_use_getitem7_Changed;
     }
     if (ret7 == 0) {
-        goto rop_GetItem_Generic_adapt_before_use_getitem5_Run;
+        goto rop_GetItem_Generic_adapt_before_use_getitem7_Run;
     }
-    goto rop_GetItem_Generic_adapt_before_use_getitem5_Run;
-    rop_GetItem_Generic_adapt_before_use_getitem5_TupleIndex:
-    adapt_before_use_getitem5_c2 = ROP_HANDLER_GetItem_TupleIndex;
-    ret8 = _PyRop_Install(this_instr, &((_PyFbBinary *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_getitem5_c2);
+    goto rop_GetItem_Generic_adapt_before_use_getitem7_Run;
+    rop_GetItem_Generic_adapt_before_use_getitem7_TupleIndex:
+    adapt_before_use_getitem7_c2 = ROP_HANDLER_GetItem_TupleIndex;
+    ret8 = _PyRop_Install(this_instr, &((_PyFbBinary *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_getitem7_c2);
     if (Py_UNLIKELY(ret8 > 0)) {
-        goto rop_GetItem_Generic_adapt_before_use_getitem5_Changed;
+        goto rop_GetItem_Generic_adapt_before_use_getitem7_Changed;
     }
     if (ret8 == 0) {
-        goto rop_GetItem_Generic_adapt_before_use_getitem5_Run;
+        goto rop_GetItem_Generic_adapt_before_use_getitem7_Run;
     }
-    goto rop_GetItem_Generic_adapt_before_use_getitem5_Run;
+    goto rop_GetItem_Generic_adapt_before_use_getitem7_Run;
     rop_GetItem_Generic_get_item_frame_claimable2_No:
     getitem_frame_claimable = false;
     goto rop_GetItem_Generic_get_item_frame_claimable2_rest;
+    rop_GetItem_Generic_get_item_frame_ready3_No:
+    get_item_frame_claimable2_ready = false;
+    goto rop_GetItem_Generic_get_item_frame_ready3_rest;
     rop_GetItem_Generic_Lookup:
     a0 = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
     a1 = PyValue_Borrow(IR_HOME_LOAD(home_key, C, 0));
@@ -4440,7 +4521,7 @@ IR_OUTLINED_FN(Cold_GetItem_Generic_adapt_before_use_getitem5_Sample) {
     rop_GetItem_Generic_getitem_at_origin1_Failed:
     IR_OUTLINE_GOTO(Cold_GetItem_Generic_getitem_at_origin1_Failed);
 }
-IR_OUTLINED_JIT_ENTRY(Cold_GetItem_Generic_adapt_before_use_getitem5_Sample)
+IR_OUTLINED_JIT_ENTRY(Cold_GetItem_Generic_adapt_before_use_getitem7_Sample)
 #endif
 
 #ifndef IR_JIT_STENCILS
@@ -4453,28 +4534,45 @@ IR_OUTLINED_FN(Cold_GetItem_Generic_getitem_at_origin1_Failed) {
     next_instr += 1;
     PyValue *const home_obj = &IR_SLOT(IR_B(ir_word));
     PyValueBorrow get_item_frame_claimable2_o;
-    PyInterpreterState * default_eval_frame4_interp;
-    void * default_eval_frame4_hook;
-    bool default_eval_frame4_unhooked;
-    int32_t recursion_budget3_left;
-    bool recursion_budget3_enough;
-    bool get_item_frame_claimable2_ready;
+    PyInterpreterState * default_eval_frame6_interp;
+    void * default_eval_frame6_hook;
+    bool default_eval_frame6_unhooked;
+    int32_t recursion_budget5_left;
+    bool recursion_budget5_enough;
+    PyObject * get_item_frame_ready3_obj;
+    PyTypeObject * get_item_frame_ready3_type;
+    uint64_t is_heap_type4_flags;
+    uint64_t is_heap_type4_heap;
+    bool is_heap_type4_is_heap;
+    PyHeapTypeObject * get_item_frame_ready3_heap;
+    PyFunctionObject * get_item_frame_ready3_getitem;
+    bool get_item_frame_ready3_cached;
+    uint32_t get_item_frame_ready3_version;
+    uint32_t get_item_frame_ready3_want;
+    bool get_item_frame_ready3_current;
+    PyCodeObject * get_item_frame_ready3_code;
+    int32_t get_item_frame_ready3_framesize;
+    void * get_item_frame_ready3_top;
+    void * get_item_frame_ready3_limit;
+    size_t get_item_frame_ready3_bytes;
+    size_t get_item_frame_ready3_room;
+    bool get_item_frame_ready3_fits;
     PyValue *const home_key = &IR_SLOT(IR_C(ir_word));
     _PyInterpreterFrame * c;
     int ret1;
-    int adapt_before_use_getitem5_c1;
+    int adapt_before_use_getitem7_c1;
     int ret2;
-    int adapt_before_use_getitem5_cgi;
+    int adapt_before_use_getitem7_cgi;
     int ret3;
-    int adapt_before_use_getitem5_c6;
+    int adapt_before_use_getitem7_c6;
     int ret4;
-    int adapt_before_use_getitem5_c5;
+    int adapt_before_use_getitem7_c5;
     int ret5;
-    int adapt_before_use_getitem5_c4;
+    int adapt_before_use_getitem7_c4;
     int ret6;
-    int adapt_before_use_getitem5_c3;
+    int adapt_before_use_getitem7_c3;
     int ret7;
-    int adapt_before_use_getitem5_c2;
+    int adapt_before_use_getitem7_c2;
     int ret8;
     PyValueBorrow a0;
     PyValueBorrow a1;
@@ -4487,8 +4585,10 @@ IR_OUTLINED_FN(Cold_GetItem_Generic_getitem_at_origin1_Failed) {
     PyValue z;
     PyValue getitem_at_origin1_value;
     bool getitem_frame_claimable;
-    bool recursion_budget_r1;
-    bool default_eval_frame_r2;
+    bool get_item_frame_claimable2_ready;
+    bool is_heap_type_r1;
+    bool recursion_budget_r2;
+    bool default_eval_frame_r3;
     goto rop_GetItem_Generic_getitem_at_origin1_Failed;
     rop_GetItem_Generic_getitem_at_origin1_Failed:
     srcs10 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_C), !!(ir_word & IR_F_LOCAL_B)}, {home_key, home_obj}};
@@ -4509,28 +4609,45 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetItem_Generic_getitem_at_origin1_Failed)
             INSTRUCTION_STATS(ROP_HANDLER_GetItem_Generic);
             PyValue *const home_obj = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow get_item_frame_claimable2_o;
-            PyInterpreterState * default_eval_frame4_interp;
-            void * default_eval_frame4_hook;
-            bool default_eval_frame4_unhooked;
-            int32_t recursion_budget3_left;
-            bool recursion_budget3_enough;
-            bool get_item_frame_claimable2_ready;
+            PyInterpreterState * default_eval_frame6_interp;
+            void * default_eval_frame6_hook;
+            bool default_eval_frame6_unhooked;
+            int32_t recursion_budget5_left;
+            bool recursion_budget5_enough;
+            PyObject * get_item_frame_ready3_obj;
+            PyTypeObject * get_item_frame_ready3_type;
+            uint64_t is_heap_type4_flags;
+            uint64_t is_heap_type4_heap;
+            bool is_heap_type4_is_heap;
+            PyHeapTypeObject * get_item_frame_ready3_heap;
+            PyFunctionObject * get_item_frame_ready3_getitem;
+            bool get_item_frame_ready3_cached;
+            uint32_t get_item_frame_ready3_version;
+            uint32_t get_item_frame_ready3_want;
+            bool get_item_frame_ready3_current;
+            PyCodeObject * get_item_frame_ready3_code;
+            int32_t get_item_frame_ready3_framesize;
+            void * get_item_frame_ready3_top;
+            void * get_item_frame_ready3_limit;
+            size_t get_item_frame_ready3_bytes;
+            size_t get_item_frame_ready3_room;
+            bool get_item_frame_ready3_fits;
             PyValue *const home_key = &IR_SLOT(IR_C(ir_word));
             _PyInterpreterFrame * c;
             int ret1;
-            int adapt_before_use_getitem5_c1;
+            int adapt_before_use_getitem7_c1;
             int ret2;
-            int adapt_before_use_getitem5_cgi;
+            int adapt_before_use_getitem7_cgi;
             int ret3;
-            int adapt_before_use_getitem5_c6;
+            int adapt_before_use_getitem7_c6;
             int ret4;
-            int adapt_before_use_getitem5_c5;
+            int adapt_before_use_getitem7_c5;
             int ret5;
-            int adapt_before_use_getitem5_c4;
+            int adapt_before_use_getitem7_c4;
             int ret6;
-            int adapt_before_use_getitem5_c3;
+            int adapt_before_use_getitem7_c3;
             int ret7;
-            int adapt_before_use_getitem5_c2;
+            int adapt_before_use_getitem7_c2;
             int ret8;
             PyValueBorrow a0;
             PyValueBorrow a1;
@@ -4543,30 +4660,72 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetItem_Generic_getitem_at_origin1_Failed)
             PyValue z;
             PyValue getitem_at_origin1_value;
             bool getitem_frame_claimable;
-            bool recursion_budget_r1;
-            bool default_eval_frame_r2;
+            bool get_item_frame_claimable2_ready;
+            bool is_heap_type_r1;
+            bool recursion_budget_r2;
+            bool default_eval_frame_r3;
             if (Py_UNLIKELY(!_PyFb_TickQuiet(&((_PyFbBinary *)IR_FB(IR_D(ir_word)))->h))) {
-                goto rop_GetItem_Generic_adapt_before_use_getitem5_Sample;
+                goto rop_GetItem_Generic_adapt_before_use_getitem7_Sample;
             }
             get_item_frame_claimable2_o = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
-            default_eval_frame4_interp = ((PyThreadState *)(tstate))->interp;
-            default_eval_frame4_hook = ((PyInterpreterState *)(default_eval_frame4_interp))->eval_frame;
-            default_eval_frame4_unhooked = (default_eval_frame4_hook == 0);
-            default_eval_frame_r2 = default_eval_frame4_unhooked;
-            if (default_eval_frame_r2) {
+            default_eval_frame6_interp = ((PyThreadState *)(tstate))->interp;
+            default_eval_frame6_hook = ((PyInterpreterState *)(default_eval_frame6_interp))->eval_frame;
+            default_eval_frame6_unhooked = (default_eval_frame6_hook == 0);
+            default_eval_frame_r3 = default_eval_frame6_unhooked;
+            if (default_eval_frame_r3) {
                 goto rop_GetItem_Generic_get_item_frame_claimable2_Budget;
             }
             goto rop_GetItem_Generic_get_item_frame_claimable2_No;
             rop_GetItem_Generic_get_item_frame_claimable2_Budget:
-            recursion_budget3_left = ((PyThreadState *)(tstate))->py_recursion_remaining;
-            recursion_budget3_enough = ((int64_t)(1) < (int64_t)(recursion_budget3_left));
-            recursion_budget_r1 = recursion_budget3_enough;
-            if (recursion_budget_r1) {
+            recursion_budget5_left = ((PyThreadState *)(tstate))->py_recursion_remaining;
+            recursion_budget5_enough = ((int64_t)(1) < (int64_t)(recursion_budget5_left));
+            recursion_budget_r2 = recursion_budget5_enough;
+            if (recursion_budget_r2) {
                 goto rop_GetItem_Generic_get_item_frame_claimable2_Ready;
             }
             goto rop_GetItem_Generic_get_item_frame_claimable2_No;
             rop_GetItem_Generic_get_item_frame_claimable2_Ready:
-            get_item_frame_claimable2_ready = _PyRop_GetItemFrameReady(tstate, get_item_frame_claimable2_o);
+            if (PyValue_IsPointerSpace(get_item_frame_claimable2_o)) {
+                goto rop_GetItem_Generic_get_item_frame_ready3_Object;
+            }
+            goto rop_GetItem_Generic_get_item_frame_ready3_No;
+            rop_GetItem_Generic_get_item_frame_ready3_Object:
+            get_item_frame_ready3_obj = PyValue_AsKnownObjectBorrow(get_item_frame_claimable2_o);
+            get_item_frame_ready3_type = ((PyObject *)(get_item_frame_ready3_obj))->ob_type;
+            is_heap_type4_flags = FT_ATOMIC_LOAD_UINT64_RELAXED(((PyTypeObject *)(get_item_frame_ready3_type))->tp_flags);
+            is_heap_type4_heap = ((uint64_t)(is_heap_type4_flags) & (uint64_t)(((uint64_t)(Py_TPFLAGS_HEAPTYPE))));
+            is_heap_type4_is_heap = (is_heap_type4_heap != 0);
+            is_heap_type_r1 = is_heap_type4_is_heap;
+            if (is_heap_type_r1) {
+                goto rop_GetItem_Generic_get_item_frame_ready3_Heap;
+            }
+            goto rop_GetItem_Generic_get_item_frame_ready3_No;
+            rop_GetItem_Generic_get_item_frame_ready3_Heap:
+            get_item_frame_ready3_heap = ((PyHeapTypeObject *)(get_item_frame_ready3_type));
+            get_item_frame_ready3_getitem = ((PyFunctionObject *)(FT_ATOMIC_LOAD_PTR_ACQUIRE(((PyHeapTypeObject *)(get_item_frame_ready3_heap))->_spec_cache.getitem)));
+            get_item_frame_ready3_cached = (get_item_frame_ready3_getitem != 0);
+            if (get_item_frame_ready3_cached) {
+                goto rop_GetItem_Generic_get_item_frame_ready3_Cached;
+            }
+            goto rop_GetItem_Generic_get_item_frame_ready3_No;
+            rop_GetItem_Generic_get_item_frame_ready3_Cached:
+            get_item_frame_ready3_version = ((PyFunctionObject *)(get_item_frame_ready3_getitem))->func_version;
+            get_item_frame_ready3_want = FT_ATOMIC_LOAD_UINT32_RELAXED(((PyHeapTypeObject *)(get_item_frame_ready3_heap))->_spec_cache.getitem_version);
+            get_item_frame_ready3_current = (get_item_frame_ready3_version == get_item_frame_ready3_want);
+            if (get_item_frame_ready3_current) {
+                goto rop_GetItem_Generic_get_item_frame_ready3_Current;
+            }
+            goto rop_GetItem_Generic_get_item_frame_ready3_No;
+            rop_GetItem_Generic_get_item_frame_ready3_Current:
+            get_item_frame_ready3_code = ((PyCodeObject *)(((PyFunctionObject *)(get_item_frame_ready3_getitem))->func_code));
+            get_item_frame_ready3_framesize = ((PyCodeObject *)(get_item_frame_ready3_code))->co_framesize;
+            get_item_frame_ready3_top = ((PyThreadState *)(tstate))->datastack_top;
+            get_item_frame_ready3_limit = ((PyThreadState *)(tstate))->datastack_limit;
+            get_item_frame_ready3_bytes = ((size_t)(get_item_frame_ready3_framesize) << (size_t)(3));
+            get_item_frame_ready3_room = ((size_t)(get_item_frame_ready3_limit) - (size_t)(get_item_frame_ready3_top));
+            get_item_frame_ready3_fits = ((uint64_t)(get_item_frame_ready3_bytes) < (uint64_t)(get_item_frame_ready3_room));
+            get_item_frame_claimable2_ready = get_item_frame_ready3_fits;
+            rop_GetItem_Generic_get_item_frame_ready3_rest:
             getitem_frame_claimable = get_item_frame_claimable2_ready;
             rop_GetItem_Generic_get_item_frame_claimable2_rest:
             if (getitem_frame_claimable) {
@@ -4575,11 +4734,14 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetItem_Generic_getitem_at_origin1_Failed)
             goto rop_GetItem_Generic_Lookup;
             rop_GetItem_Generic_Framed:
             IR_OUTLINE_HOT_GOTO(Out_GetItem_Generic_Framed);
-            rop_GetItem_Generic_adapt_before_use_getitem5_Sample:
-            IR_OUTLINE_GOTO(Cold_GetItem_Generic_adapt_before_use_getitem5_Sample);
+            rop_GetItem_Generic_adapt_before_use_getitem7_Sample:
+            IR_OUTLINE_GOTO(Cold_GetItem_Generic_adapt_before_use_getitem7_Sample);
             rop_GetItem_Generic_get_item_frame_claimable2_No:
             getitem_frame_claimable = false;
             goto rop_GetItem_Generic_get_item_frame_claimable2_rest;
+            rop_GetItem_Generic_get_item_frame_ready3_No:
+            get_item_frame_claimable2_ready = false;
+            goto rop_GetItem_Generic_get_item_frame_ready3_rest;
             rop_GetItem_Generic_Lookup:
             a0 = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
             a1 = PyValue_Borrow(IR_HOME_LOAD(home_key, C, 0));
@@ -19413,9 +19575,30 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetMethod_ClassMethod_builtin_metaclass1_No)
             void * default_eval_frame1_hook;
             bool default_eval_frame1_unhooked;
             PyValue *const home_obj = &IR_SLOT(IR_B(ir_word));
+            PyValueBorrow get_item_frame_ready2_o;
+            PyObject * get_item_frame_ready2_obj;
+            PyTypeObject * get_item_frame_ready2_type;
+            uint64_t is_heap_type3_flags;
+            uint64_t is_heap_type3_heap;
+            bool is_heap_type3_is_heap;
+            PyHeapTypeObject * get_item_frame_ready2_heap;
+            PyFunctionObject * get_item_frame_ready2_getitem;
+            bool get_item_frame_ready2_cached;
+            uint32_t get_item_frame_ready2_version;
+            uint32_t get_item_frame_ready2_want;
+            bool get_item_frame_ready2_current;
+            PyCodeObject * get_item_frame_ready2_code;
+            int32_t get_item_frame_ready2_framesize;
+            void * get_item_frame_ready2_top;
+            void * get_item_frame_ready2_limit;
+            size_t get_item_frame_ready2_bytes;
+            size_t get_item_frame_ready2_room;
+            bool get_item_frame_ready2_fits;
             PyValue *const home_key = &IR_SLOT(IR_C(ir_word));
             _PyInterpreterFrame * c;
             bool default_eval_frame_r1;
+            bool get_item_frame_ready_r2;
+            bool is_heap_type_r3;
             default_eval_frame1_interp = ((PyThreadState *)(tstate))->interp;
             default_eval_frame1_hook = ((PyInterpreterState *)(default_eval_frame1_interp))->eval_frame;
             default_eval_frame1_unhooked = (default_eval_frame1_hook == 0);
@@ -19423,12 +19606,57 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetMethod_ClassMethod_builtin_metaclass1_No)
             if (Py_UNLIKELY(!(default_eval_frame_r1))) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
-            if (Py_UNLIKELY(!_PyRop_GetItemFrameReady(tstate, PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0))))) {
+            get_item_frame_ready2_o = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
+            if (PyValue_IsPointerSpace(get_item_frame_ready2_o)) {
+                goto rop_GetItem_Getitem_get_item_frame_ready2_Object;
+            }
+            goto rop_GetItem_Getitem_get_item_frame_ready2_No;
+            rop_GetItem_Getitem_get_item_frame_ready2_Object:
+            get_item_frame_ready2_obj = PyValue_AsKnownObjectBorrow(get_item_frame_ready2_o);
+            get_item_frame_ready2_type = ((PyObject *)(get_item_frame_ready2_obj))->ob_type;
+            is_heap_type3_flags = FT_ATOMIC_LOAD_UINT64_RELAXED(((PyTypeObject *)(get_item_frame_ready2_type))->tp_flags);
+            is_heap_type3_heap = ((uint64_t)(is_heap_type3_flags) & (uint64_t)(((uint64_t)(Py_TPFLAGS_HEAPTYPE))));
+            is_heap_type3_is_heap = (is_heap_type3_heap != 0);
+            is_heap_type_r3 = is_heap_type3_is_heap;
+            if (is_heap_type_r3) {
+                goto rop_GetItem_Getitem_get_item_frame_ready2_Heap;
+            }
+            goto rop_GetItem_Getitem_get_item_frame_ready2_No;
+            rop_GetItem_Getitem_get_item_frame_ready2_Heap:
+            get_item_frame_ready2_heap = ((PyHeapTypeObject *)(get_item_frame_ready2_type));
+            get_item_frame_ready2_getitem = ((PyFunctionObject *)(FT_ATOMIC_LOAD_PTR_ACQUIRE(((PyHeapTypeObject *)(get_item_frame_ready2_heap))->_spec_cache.getitem)));
+            get_item_frame_ready2_cached = (get_item_frame_ready2_getitem != 0);
+            if (get_item_frame_ready2_cached) {
+                goto rop_GetItem_Getitem_get_item_frame_ready2_Cached;
+            }
+            goto rop_GetItem_Getitem_get_item_frame_ready2_No;
+            rop_GetItem_Getitem_get_item_frame_ready2_Cached:
+            get_item_frame_ready2_version = ((PyFunctionObject *)(get_item_frame_ready2_getitem))->func_version;
+            get_item_frame_ready2_want = FT_ATOMIC_LOAD_UINT32_RELAXED(((PyHeapTypeObject *)(get_item_frame_ready2_heap))->_spec_cache.getitem_version);
+            get_item_frame_ready2_current = (get_item_frame_ready2_version == get_item_frame_ready2_want);
+            if (get_item_frame_ready2_current) {
+                goto rop_GetItem_Getitem_get_item_frame_ready2_Current;
+            }
+            goto rop_GetItem_Getitem_get_item_frame_ready2_No;
+            rop_GetItem_Getitem_get_item_frame_ready2_Current:
+            get_item_frame_ready2_code = ((PyCodeObject *)(((PyFunctionObject *)(get_item_frame_ready2_getitem))->func_code));
+            get_item_frame_ready2_framesize = ((PyCodeObject *)(get_item_frame_ready2_code))->co_framesize;
+            get_item_frame_ready2_top = ((PyThreadState *)(tstate))->datastack_top;
+            get_item_frame_ready2_limit = ((PyThreadState *)(tstate))->datastack_limit;
+            get_item_frame_ready2_bytes = ((size_t)(get_item_frame_ready2_framesize) << (size_t)(3));
+            get_item_frame_ready2_room = ((size_t)(get_item_frame_ready2_limit) - (size_t)(get_item_frame_ready2_top));
+            get_item_frame_ready2_fits = ((uint64_t)(get_item_frame_ready2_bytes) < (uint64_t)(get_item_frame_ready2_room));
+            get_item_frame_ready_r2 = get_item_frame_ready2_fits;
+            rop_GetItem_Getitem_get_item_frame_ready2_rest:
+            if (Py_UNLIKELY(!(get_item_frame_ready_r2))) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
             IR_PUBLISH_IP();
             c = _PyRop_PushGetItem(tstate, frame, this_instr, home_obj, home_key);
             ROP_ENTER(c, IR_A(ir_word));
+            rop_GetItem_Getitem_get_item_frame_ready2_No:
+            get_item_frame_ready_r2 = false;
+            goto rop_GetItem_Getitem_get_item_frame_ready2_rest;
         }
 
 #ifndef IR_JIT_STENCILS
@@ -21863,6 +22091,17 @@ IR_OUTLINED_FN(Cold_IterOpen_GenMethod_Failed) {
     PyInterpreterState * default_eval_frame1_interp;
     void * default_eval_frame1_hook;
     bool default_eval_frame1_unhooked;
+    PyObject * iter_gen_method2_o;
+    PyTypeObject * iter_gen_method2_type;
+    uint64_t is_heap_type3_flags;
+    uint64_t is_heap_type3_heap;
+    bool is_heap_type3_is_heap;
+    PyHeapTypeObject * iter_gen_method2_heap;
+    PyFunctionObject * iter_gen_method2_iter;
+    bool iter_gen_method2_cached;
+    uint32_t iter_gen_method2_version;
+    uint32_t iter_gen_method2_want;
+    bool iter_gen_method2_current;
     PyValue ret1;
     PyValue own_source = PyValue_NULL;
     PyValue old_pair_receiver;
@@ -21872,6 +22111,8 @@ IR_OUTLINED_FN(Cold_IterOpen_GenMethod_Failed) {
     _PyRopSrcs srcs2;
     PyValue g;
     bool default_eval_frame_r1;
+    bool iter_gen_method_r2;
+    bool is_heap_type_r3;
     goto rop_IterOpen_GenMethod_Failed;
     rop_IterOpen_GenMethod_Failed:
     srcs2 = (_PyRopSrcs){frame, 1, {!!(ir_word & IR_F_LOCAL_B)}, {home_source}};
@@ -21895,6 +22136,17 @@ IR_OUTLINED_JIT_ENTRY(Cold_IterOpen_GenMethod_Failed)
             PyInterpreterState * default_eval_frame1_interp;
             void * default_eval_frame1_hook;
             bool default_eval_frame1_unhooked;
+            PyObject * iter_gen_method2_o;
+            PyTypeObject * iter_gen_method2_type;
+            uint64_t is_heap_type3_flags;
+            uint64_t is_heap_type3_heap;
+            bool is_heap_type3_is_heap;
+            PyHeapTypeObject * iter_gen_method2_heap;
+            PyFunctionObject * iter_gen_method2_iter;
+            bool iter_gen_method2_cached;
+            uint32_t iter_gen_method2_version;
+            uint32_t iter_gen_method2_want;
+            bool iter_gen_method2_current;
             PyValue ret1;
             PyValue own_source = PyValue_NULL;
             PyValue old_pair_receiver;
@@ -21904,6 +22156,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_IterOpen_GenMethod_Failed)
             _PyRopSrcs srcs2;
             PyValue g;
             bool default_eval_frame_r1;
+            bool iter_gen_method_r2;
+            bool is_heap_type_r3;
             v = PyValue_Borrow(IR_HOME_LOAD(home_source, B, 0));
             default_eval_frame1_interp = ((PyThreadState *)(tstate))->interp;
             default_eval_frame1_hook = ((PyInterpreterState *)(default_eval_frame1_interp))->eval_frame;
@@ -21912,7 +22166,36 @@ IR_OUTLINED_JIT_ENTRY(Cold_IterOpen_GenMethod_Failed)
             if (Py_UNLIKELY(!(default_eval_frame_r1))) {
                 JUMP_TO_PREDICTED(IterOpen_Generic);
             }
-            if (Py_UNLIKELY(!_PyRop_IterGenMethod(v))) {
+            if (PyValue_IsPointerSpace(v)) {
+                goto rop_IterOpen_GenMethod_iter_gen_method2_Object;
+            }
+            goto rop_IterOpen_GenMethod_iter_gen_method2_No;
+            rop_IterOpen_GenMethod_iter_gen_method2_Object:
+            iter_gen_method2_o = PyValue_AsKnownObjectBorrow(v);
+            iter_gen_method2_type = ((PyObject *)(iter_gen_method2_o))->ob_type;
+            is_heap_type3_flags = FT_ATOMIC_LOAD_UINT64_RELAXED(((PyTypeObject *)(iter_gen_method2_type))->tp_flags);
+            is_heap_type3_heap = ((uint64_t)(is_heap_type3_flags) & (uint64_t)(((uint64_t)(Py_TPFLAGS_HEAPTYPE))));
+            is_heap_type3_is_heap = (is_heap_type3_heap != 0);
+            is_heap_type_r3 = is_heap_type3_is_heap;
+            if (is_heap_type_r3) {
+                goto rop_IterOpen_GenMethod_iter_gen_method2_Heap;
+            }
+            goto rop_IterOpen_GenMethod_iter_gen_method2_No;
+            rop_IterOpen_GenMethod_iter_gen_method2_Heap:
+            iter_gen_method2_heap = ((PyHeapTypeObject *)(iter_gen_method2_type));
+            iter_gen_method2_iter = ((PyFunctionObject *)(FT_ATOMIC_LOAD_PTR_ACQUIRE(((PyHeapTypeObject *)(iter_gen_method2_heap))->_spec_cache.iter)));
+            iter_gen_method2_cached = (iter_gen_method2_iter != 0);
+            if (iter_gen_method2_cached) {
+                goto rop_IterOpen_GenMethod_iter_gen_method2_Cached;
+            }
+            goto rop_IterOpen_GenMethod_iter_gen_method2_No;
+            rop_IterOpen_GenMethod_iter_gen_method2_Cached:
+            iter_gen_method2_version = ((PyFunctionObject *)(iter_gen_method2_iter))->func_version;
+            iter_gen_method2_want = FT_ATOMIC_LOAD_UINT32_RELAXED(((PyHeapTypeObject *)(iter_gen_method2_heap))->_spec_cache.iter_version);
+            iter_gen_method2_current = (iter_gen_method2_version == iter_gen_method2_want);
+            iter_gen_method_r2 = iter_gen_method2_current;
+            rop_IterOpen_GenMethod_iter_gen_method2_rest:
+            if (Py_UNLIKELY(!(iter_gen_method_r2))) {
                 JUMP_TO_PREDICTED(IterOpen_Generic);
             }
             IR_PUBLISH_IP();
@@ -21950,6 +22233,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_IterOpen_GenMethod_Failed)
             ROP_TAIL_PARK(old_pair_cursor);
             rop_IterOpen_GenMethod_Tail0_Rest3:
             ROP_TAIL_DISPATCH();
+            rop_IterOpen_GenMethod_iter_gen_method2_No:
+            iter_gen_method_r2 = false;
+            goto rop_IterOpen_GenMethod_iter_gen_method2_rest;
             rop_IterOpen_GenMethod_Failed:
             IR_OUTLINE_GOTO(Cold_IterOpen_GenMethod_Failed);
         }

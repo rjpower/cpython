@@ -2698,9 +2698,9 @@ def type_of_field_op(c: Checker, scope: Scope, e: Call, block: str, i: int, oute
         if lay is None:
             c.report(target.span, d, f"{e.callee}: {expr_text(target)} is not a layout")
             return None
-        if lay.exact is None:
-            c.report(target.span, d, f"{e.callee} {lay.name}: no exact type proves layout "
-                     f"{lay.name} (exact(...))")
+        if lay.exact is None and lay.view is None:
+            c.report(target.span, d, f"{e.callee} {lay.name}: no exact type or view fact "
+                     f"proves layout {lay.name} (exact(...), view(...))")
         if have is not None and have not in (B, O, T(Handle.Obj)) and not isinstance(
                 have, LayoutType):
             c.report(e.span, d, f"{e.callee}: {expr_text(e.args[0])} is "

@@ -1425,28 +1425,6 @@ _PyRop_HasIternextValue(PyValueBorrow v)
         && _PyType_VALUE_SLOT(Py_TYPE(PyValue_AsKnownObjectBorrow(v)), iternext) != NULL;
 }
 
-/* IterOpen.GenMethod's guard: the type's cached __iter__ function, a
- * generator function of one argument, is at the version the cache holds */
-static inline bool
-_PyRop_IterGenMethod(PyValueBorrow v)
-{
-    if (!_PyRop_IsObject(v)) {
-        return false;
-    }
-    PyTypeObject *tp = Py_TYPE(PyValue_AsKnownObjectBorrow(v));
-    if (!PyType_HasFeature(tp, Py_TPFLAGS_HEAPTYPE)) {
-        return false;
-    }
-    PyHeapTypeObject *ht = (PyHeapTypeObject *)tp;
-    PyObject *iter_o = FT_ATOMIC_LOAD_PTR_ACQUIRE(ht->_spec_cache.iter);
-    if (iter_o == NULL) {
-        return false;
-    }
-    assert(PyFunction_Check(iter_o));
-    return ((PyFunctionObject *)iter_o)->func_version ==
-           FT_ATOMIC_LOAD_UINT32_RELAXED(ht->_spec_cache.iter_version);
-}
-
 Py_NO_INLINE _PyStatusValue
 _PyRop_IndexedStep(PyValueBorrow iter, PyValueBorrow cursor, PyValue *next);
 
@@ -3568,14 +3546,6 @@ _PyRop_CachedGetItem(PyValueBorrow owner)
         return NULL;
     }
     return getitem;
-}
-
-static inline bool
-_PyRop_GetItemFrameReady(PyThreadState *tstate, PyValueBorrow owner)
-{
-    PyFunctionObject *getitem = _PyRop_CachedGetItem(owner);
-    return getitem != NULL && _PyThreadState_HasStackSpace(
-        tstate, ((PyCodeObject *)getitem->func_code)->co_framesize);
 }
 
 static inline _PyInterpreterFrame *

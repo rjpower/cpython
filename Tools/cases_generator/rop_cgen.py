@@ -1168,6 +1168,15 @@ class ArmLowerer:
                 if access is None or ref.index is not None:
                     raise Unsupported(f"{self.arm.name}: no relaxed load of {ref.path}")
                 lvalue = f"{access}(&{lvalue})"
+            elif f.mutability is Mutability.acquire:
+                macro = rop_layouts.atomic_macro(kind, "LOAD", "ACQUIRE")
+                if macro is None or ref.index is not None:
+                    raise Unsupported(f"{self.arm.name}: no acquire load of {ref.path}")
+                lvalue = f"{macro}({lvalue})"
+            if f.cast is not None:
+                # The member points to an ancestor's struct; the invariant of
+                # the cast clause makes it the field's
+                lvalue = f"(({rop_layouts.ctype_of(lays, kind)})({lvalue}))"
             return f"PyValue_Borrow({lvalue})" if isinstance(kind, WordKind) else lvalue
         if e.callee == AS:
             base, target = e.args
@@ -1226,7 +1235,7 @@ class ArmLowerer:
         kind = rop_layouts.element_kind(f.kind, ref.index is not None)
         value = self.expr(v)
         if isinstance(kind, WordKind) and kind.owned:
-            if f.mutability in (Mutability.atomic, Mutability.shared):
+            if f.mutability in (Mutability.atomic, Mutability.shared, Mutability.acquire):
                 raise Unsupported(f"{self.arm.name}: an atomic owner word {ref.path}")
             if isinstance(v, Nat) and v.value == 0:
                 value = "PyValue_NULL"
@@ -1247,6 +1256,12 @@ class ArmLowerer:
             if access is None or ref.index is not None:
                 raise Unsupported(f"{self.arm.name}: no relaxed store of {ref.path}")
             self.emit(f"{access}(&{lvalue}, {value});")
+            return
+        if f.mutability is Mutability.acquire:
+            macro = rop_layouts.atomic_macro(kind, "STORE", "RELEASE")
+            if macro is None or ref.index is not None:
+                raise Unsupported(f"{self.arm.name}: no release store of {ref.path}")
+            self.emit(f"{macro}({lvalue}, {value});")
             return
         self.emit(f"{lvalue} = {value};")
 
@@ -1269,7 +1284,8 @@ class ArmLowerer:
                 value = f"_PyValue_ObjectOwnerSteal({value})"
             elif kind.own:
                 value = f"PyValue_AsKnownObjectSteal({value})"
-            value = f"({rop_layouts.ctype_of(self.program.layouts, kind)})({value})"
+            stored = PtrKind(LayoutRef(f.cast)) if f.cast is not None else kind
+            value = f"({rop_layouts.ctype_of(self.program.layouts, stored)})({value})"
         lvalue = self.field_lvalue(ref, base)
         self.emit(f"{lvalue} = {value};")
         if isinstance(kind, WordKind) and kind.owned:

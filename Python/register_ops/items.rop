@@ -175,14 +175,44 @@ macro frame.StoreSliceAtOrigin(%a0: B, %a1: B, %a2: B, %a3: B)
 // A heap type whose __getitem__ is a simple Python function of two arguments,
 // which the type caches under its version (BINARY_OP_SUBSCR_GETITEM): the
 // function runs in a frame of the subscripting activation
-extern helper @getitem_frame_ready(%t: Thread, %o: B)
+// (bytecodes.c _BINARY_OP_SUBSCR_CHECK_FUNC, _PyThreadState_HasStackSpace)
+macro obj.GetItemFrameReady(%t: Thread, %o: B)
   -> Bool
-  effects(reads)
-  c _PyRop_GetItemFrameReady as bool
-  evidence(
-    review: "bytecodes.c _BINARY_OP_SUBSCR_CHECK_FUNC: a heap type whose cached __getitem__ has"
-            "the cached version, and the thread has frame space for its frame.",
-    contract: "Reads the container's type, the function and its code; no memory, no failure.");
+  effects(reads(Object.type, Type.flags, HeapType.getitem, HeapType.getitem_version,
+      Function.version, Function.code, Code.framesize, Thread.datastack_top,
+      Thread.datastack_limit))
+  feedback()
+{
+^entry:
+  %is_object = val.IsObject %o : Bool
+  cf.Branch %is_object -> ^Object, ^No
+^Object:
+  %obj = val.AsObject %o : Obj
+  %type = obj.LoadField %obj, Object.type : Obj<Type>
+  %is_heap_type = obj.IsHeapType %type : Bool
+  cf.Branch %is_heap_type -> ^Heap, ^No
+^Heap:
+  %heap = obj.As %type, HeapType : Obj<HeapType>
+  %getitem = obj.LoadField %heap, HeapType.getitem : Obj<Function>
+  %cached = arith.Ne %getitem, 0 : Bool
+  cf.Branch %cached -> ^Cached, ^No
+^Cached:
+  %version = obj.LoadField %getitem, Function.version : U32
+  %want = obj.LoadField %heap, HeapType.getitem_version : U32
+  %current = arith.Eq %version, %want : Bool
+  cf.Branch %current -> ^Current, ^No
+^Current:
+  %code = obj.LoadField %getitem, Function.code : Obj<Code>
+  %framesize = obj.LoadField %code, Code.framesize : I32
+  %top = obj.LoadField %t, Thread.datastack_top : Obj<Raw>
+  %limit = obj.LoadField %t, Thread.datastack_limit : Obj<Raw>
+  %bytes = arith.Shl %framesize, 3 : Size
+  %room = arith.Sub %limit, %top : Size
+  %fits = arith.LtU %bytes, %room : Bool
+  cf.Exit %fits
+^No:
+  cf.Exit false
+}
 
 // The guards of GetItem.Getitem: no PEP 523 hook, a unit of the recursion
 // budget, and a frame for the cached __getitem__
@@ -198,7 +228,7 @@ macro obj.GetItemFrameClaimable(%t: Thread, %o: B)
   %recursion_budget = frame.RecursionBudget %t : Bool
   cf.Branch %recursion_budget -> ^Ready, ^No
 ^Ready:
-  %ready = call.Leaf @getitem_frame_ready(%t, %o) : Bool
+  %ready = obj.GetItemFrameReady %t, %o : Bool
   cf.Exit %ready
 ^No:
   cf.Exit false
@@ -223,8 +253,8 @@ arm py.GetItem.Getitem split
   %default_eval_frame = frame.DefaultEvalFrame %thread : Bool
   cf.Check %default_eval_frame
   %obj_v = frame.Use obj : B
-  %getitem_frame_ready = call.Leaf @getitem_frame_ready(%thread, %obj_v) : Bool
-  cf.Check %getitem_frame_ready
+  %get_item_frame_ready = obj.GetItemFrameReady %thread, %obj_v : Bool
+  cf.Check %get_item_frame_ready
   %c = call.Leaf @push_getitem(%thread, %frame, %site, obj, key) : NewFrame
   frame.Enter %c resume py.GetItem.Returned
 }

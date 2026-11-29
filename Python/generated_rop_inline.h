@@ -18,6 +18,22 @@ static_assert(_Generic(((PyTypeObject *)0)->tp_flags, uint64_t: 1, default: 0),
               "layout Type.flags: PyTypeObject.tp_flags is not uint64_t");
 static_assert(sizeof(((PyTypeObject *)0)->_tp_iteritem) == sizeof(void *),
               "layout Type.iteritem: PyTypeObject._tp_iteritem is a pointer");
+static_assert(sizeof(((PyHeapTypeObject *)0)->_spec_cache.getitem) == sizeof(PyObject *),
+              "layout HeapType.getitem: PyHeapTypeObject._spec_cache.getitem is not the size of PyObject *");
+static_assert(_Generic(((PyHeapTypeObject *)0)->_spec_cache.getitem, PyObject *: 1, const PyObject *: 1, default: 0),
+              "layout HeapType.getitem: PyHeapTypeObject._spec_cache.getitem is not PyObject *");
+static_assert(sizeof(((PyHeapTypeObject *)0)->_spec_cache.getitem_version) == sizeof(uint32_t),
+              "layout HeapType.getitem_version: PyHeapTypeObject._spec_cache.getitem_version is not the size of uint32_t");
+static_assert(_Generic(((PyHeapTypeObject *)0)->_spec_cache.getitem_version, uint32_t: 1, default: 0),
+              "layout HeapType.getitem_version: PyHeapTypeObject._spec_cache.getitem_version is not uint32_t");
+static_assert(sizeof(((PyHeapTypeObject *)0)->_spec_cache.iter) == sizeof(PyObject *),
+              "layout HeapType.iter: PyHeapTypeObject._spec_cache.iter is not the size of PyObject *");
+static_assert(_Generic(((PyHeapTypeObject *)0)->_spec_cache.iter, PyObject *: 1, const PyObject *: 1, default: 0),
+              "layout HeapType.iter: PyHeapTypeObject._spec_cache.iter is not PyObject *");
+static_assert(sizeof(((PyHeapTypeObject *)0)->_spec_cache.iter_version) == sizeof(uint32_t),
+              "layout HeapType.iter_version: PyHeapTypeObject._spec_cache.iter_version is not the size of uint32_t");
+static_assert(_Generic(((PyHeapTypeObject *)0)->_spec_cache.iter_version, uint32_t: 1, default: 0),
+              "layout HeapType.iter_version: PyHeapTypeObject._spec_cache.iter_version is not uint32_t");
 static_assert(sizeof(((PyListObject *)0)->ob_base.ob_size) == sizeof(Py_ssize_t),
               "layout List.size: PyListObject.ob_base.ob_size is not the size of Py_ssize_t");
 static_assert(_Generic(((PyListObject *)0)->ob_base.ob_size, Py_ssize_t: 1, default: 0),
@@ -60,6 +76,10 @@ static_assert(sizeof(((PyFunctionObject *)0)->func_version) == sizeof(uint32_t),
               "layout Function.version: PyFunctionObject.func_version is not the size of uint32_t");
 static_assert(_Generic(((PyFunctionObject *)0)->func_version, uint32_t: 1, default: 0),
               "layout Function.version: PyFunctionObject.func_version is not uint32_t");
+static_assert(sizeof(((PyFunctionObject *)0)->func_code) == sizeof(PyObject *),
+              "layout Function.code: PyFunctionObject.func_code is not the size of PyObject *");
+static_assert(_Generic(((PyFunctionObject *)0)->func_code, PyObject *: 1, const PyObject *: 1, default: 0),
+              "layout Function.code: PyFunctionObject.func_code is not PyObject *");
 static_assert(sizeof(((PyMethodObject *)0)->im_func) == sizeof(PyObject *),
               "layout Method.func: PyMethodObject.im_func is not the size of PyObject *");
 static_assert(_Generic(((PyMethodObject *)0)->im_func, PyObject *: 1, const PyObject *: 1, default: 0),
@@ -76,6 +96,10 @@ static_assert(sizeof(((PyGenObject *)0)->gi_frame_state) == sizeof(int8_t),
               "layout Gen.frame_state: PyGenObject.gi_frame_state is not the size of int8_t");
 static_assert(_Generic(((PyGenObject *)0)->gi_frame_state, int8_t: 1, default: 0),
               "layout Gen.frame_state: PyGenObject.gi_frame_state is not int8_t");
+static_assert(sizeof(((PyCodeObject *)0)->co_framesize) == sizeof(int32_t),
+              "layout Code.framesize: PyCodeObject.co_framesize is not the size of int32_t");
+static_assert(_Generic(((PyCodeObject *)0)->co_framesize, int32_t: 1, default: 0),
+              "layout Code.framesize: PyCodeObject.co_framesize is not int32_t");
 static_assert(sizeof(((_PyInterpreterFrame *)0)->f_executable) == sizeof(PyCodeObject *),
               "layout Frame.executable: _PyInterpreterFrame.f_executable is not the size of PyCodeObject *");
 static_assert(_Generic(((_PyInterpreterFrame *)0)->f_executable, PyCodeObject *: 1, const PyCodeObject *: 1, default: 0),

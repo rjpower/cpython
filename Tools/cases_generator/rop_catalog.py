@@ -149,11 +149,15 @@ class Mutability(enum.Enum):
     unpublished, `mutable` its owner, `atomic` other threads too (relaxed
     atomic loads and stores in the free-threaded build), `shared` other
     threads and signal handlers in every build (relaxed atomic access in
-    every build)"""
+    every build), `acquire` other threads that publish with the store"""
     init = "init"
     mutable = "mutable"
     atomic = "atomic"
     shared = "shared"
+    # Other threads write it and publish what it points to with the store:
+    # acquire loads and release stores in the free-threaded build, plain
+    # accesses in the GIL build
+    acquire = "acquire"
 
 
 class Keeps(enum.Enum):
@@ -410,6 +414,9 @@ class Fact(enum.Enum):
     in_bounds = "in_bounds"
     type_version = "type_version"
     has_values = "has_values"
+    # obj.IsHeapType(t): type t has the heap-type flag, so it is a
+    # PyHeapTypeObject (layout HeapType's view)
+    heap_type = "heap_type"
     tagged_index = "tagged_index"
     # frame.Space(t, fb): thread t's arena holds the frame of call entry fb's
     # callee (frame.Allocate)
@@ -453,6 +460,7 @@ FACT_TEST = {
     Fact.type_version: "obj.TypeIs",
     Fact.in_bounds: "obj.InBounds",
     Fact.has_values: "obj.HasValues",
+    Fact.heap_type: "obj.IsHeapType",
     Fact.object: "val.IsObject",
     Fact.nonnull: "val.IsNonNull",
     Fact.present: "val.Present",

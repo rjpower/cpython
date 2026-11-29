@@ -565,6 +565,8 @@ def _layout(d: Layout) -> list[str]:
     head = f"layout {d.name}" + (f" : {d.parent}" if d.parent else "") + f" c {d.ctype}"
     if d.exact is not None:
         head += f" exact({d.exact.name})"
+    if d.view is not None:
+        head += f" view({d.view.spelling})"
     if d.role is not None:
         head += f" {d.role.value}({d.schema.value})"
     if d.dealloc is not None:
@@ -578,9 +580,35 @@ def _layout(d: Layout) -> list[str]:
         lines.extend(_comments(f.comments, 2))
         keeps = f" keeps{_names(tuple(k.value for k in f.keeps))}" if f.keeps else ""
         alias = f" alias{_names(f.aliases)}" if f.aliases else ""
-        lines.append(f"  {f.name}: {field_type_text(f.kind)} {f.mutability.value}{keeps} "
-                     f"c {f.member}{alias};")
+        head = f"  {f.name}: {field_type_text(f.kind)} {f.mutability.value}{keeps} c {f.member}{alias}"
+        if f.cast is None:
+            lines.append(head + ";")
+            continue
+        cast = f" cast({f.cast}, \"{f.invariant}\");"
+        if len(head) + len(cast) <= WIDTH:
+            lines.append(head + cast)
+        else:
+            lines.append(head)
+            lines.extend(_wrap_cast(f.cast, f.invariant))
     return lines + ["}"]
+
+
+def _wrap_cast(layout: str, invariant: str) -> list[str]:
+    """`cast(L, "words" "more words");` on lines of its own, under its field"""
+    head = f"      cast({layout}, "
+    pad = " " * len(head)
+    chunks: list[str] = []
+    cur = ""
+    for w in invariant.split(" "):
+        if cur and len(pad) + len(cur) + 1 + len(w) + 4 > WIDTH:
+            chunks.append(cur)
+            cur = w
+        else:
+            cur = f"{cur} {w}" if cur else w
+    chunks.append(cur)
+    lines = [(head if i == 0 else pad) + f'"{c}"' for i, c in enumerate(chunks)]
+    lines[-1] += ");"
+    return lines
 
 
 def _evidence(key: str, text: str) -> list[str]:

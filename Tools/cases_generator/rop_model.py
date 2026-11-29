@@ -810,6 +810,10 @@ class LayoutField:
     keeps: tuple[Keeps, ...] = ()
     span: SrcSpan = _span()
     comments: tuple[str, ...] = field(default=(), compare=False, repr=False)
+    # `cast(L, "invariant")`: the C member points to the struct of layout L,
+    # an ancestor of the field's; the invariant guarantees the narrower one
+    cast: str | None = None
+    invariant: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -840,6 +844,9 @@ class Layout:
     # `alloc(SYM)`: the C allocator of obj.Allocate, `PyValue SYM(Py_ssize_t)`,
     # which returns PyValue_NULL with MemoryError set
     alloc: str | None = None
+    # `view(F)`: the fact F of a value of the parent layout proves this one
+    # (obj.As), as `exact(T)` does with obj.IsExact
+    view: Fact | None = None
 
 
 @dataclass(frozen=True, slots=True)

@@ -77,3 +77,13 @@ fact frame.Space(%t: Thread, %fb: Fb<Call>) {
   %fits = arith.LtU %bytes, %room : Bool
   cf.Exit %fits
 }
+
+// Type t has the heap-type flag: type_new made it, a PyHeapTypeObject
+fact obj.IsHeapType(%t: Obj<Type>) {
+^entry:
+  %flags = obj.LoadField %t, Type.flags : U64
+  %heap_type_flag = obj.HeapTypeFlag : U64
+  %heap = arith.And %flags, %heap_type_flag : U64
+  %is_heap = arith.Ne %heap, 0 : Bool
+  cf.Exit %is_heap
+}

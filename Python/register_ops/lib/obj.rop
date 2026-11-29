@@ -254,3 +254,17 @@ macro obj.GenMayClaim(%g: Obj<Gen>)
   %claimable = arith.Lt %state, %bound : Bool
   cf.Exit %claimable
 }
+
+macro obj.IsHeapType(%t: Obj<Type>)
+  -> Bool
+  effects(reads(Type.flags))
+  feedback()
+  test(obj.IsHeapType(t))
+{
+^entry:
+  %flags = obj.LoadField %t, Type.flags : U64
+  %heap_type_flag = obj.HeapTypeFlag : U64
+  %heap = arith.And %flags, %heap_type_flag : U64
+  %is_heap = arith.Ne %heap, 0 : Bool
+  cf.Exit %is_heap
+}

@@ -42,7 +42,28 @@ shared native-call site. Startup is 79.0M instructions for `-I -S -c pass`
 (golden86 37.5M): the cost of first-call lowering, which the user accepts.
 The full suites show known failures only.
 
-**Active: rir90, 2026-11-24**
+**Active: ir91, the JIT design's preparation work, 2026-11-28.** The user
+approved the [JIT design](design/jit.md) and asked for all of its
+preparation (§8.1, the DSL on JIT-visible primitives; §8.2, the runtime
+model) before any tracing work, then a golden checkpoint if the
+interpreter and the default `on` mode are within a few percent of the
+golden (otherwise fix the regressions first).  Frame-locals writes park
+the old value (not read-only); the finalizer queue goes ahead.  A unit
+designs the source layout first, so new code does not grow god files.
+- Base `pyjit/golden` `1b22f7f63c7`; integration branch `pyjit/ir91`
+  (worktree `BASE/worktrees/ir91`, builds `BASE/ir91-*`); evidence, plan,
+  unit rules and unit table in `E59/ir91` (`plan.md`, `common.md`,
+  `int/agents.tsv`, `coordinator.md`).
+- Units: FL (source layout, design), SS (bodies in namespaced SSA), RJ
+  (refuse caller jumps), CF (generic-site call feedback), PK (parked
+  frame-locals writes, then the call anchors go) are running; then FQ
+  (finalizer queue), SC (speculation construct), AF (implicit allocation
+  failure), LF (layouts and field operations), AE (allocation, bounded
+  loops, hot visible helpers), VH (remaining visible helpers), RE
+  (reference evaluator), DC (documentation) and the layout moves.
+- Tracing units (§8.3) wait for the checkpoint.
+
+**Closed: rir90, 2026-11-24 to 2026-11-28**
 ([plan](design/proposals/rir90.md)). The user decided that semantics move
 from the stack uops to a register instruction set designed as V8 would
 design one:

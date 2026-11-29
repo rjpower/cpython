@@ -27,7 +27,8 @@ families before the compilers:
    from the interpreter's own arms, one form per arm; every word boundary
    is an interpreter state, so it needs no deoptimization.
 3. **The DSL on JIT-visible primitives, then a tracing JIT** (designed:
-   [JIT design](design/jit.md), waiting for the user's direction).  The
+   [JIT design](design/jit.md); its preparation, §8.1 and §8.2, is round
+   ir91, then a golden checkpoint, then the tracing units).  The
    families gain declared object layouts, field loads and stores,
    allocation, bounded loops and one speculation construct, so a type
    check or a list step is loads, stores and guards that every tier can

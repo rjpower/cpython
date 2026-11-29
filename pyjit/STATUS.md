@@ -54,7 +54,7 @@ designs the source layout first, so new code does not grow god files.
   (worktree `BASE/worktrees/ir91`, builds `BASE/ir91-*`); evidence, plan,
   unit rules and unit table in `E59/ir91` (`plan.md`, `common.md`,
   `int/agents.tsv`, `coordinator.md`).
-- Landed in `pyjit/ir91` (`c5e913978e1`, pushed):
+- Landed in `pyjit/ir91` (`8ddfec25959`, pushed):
   - the source layout (FL's design);
   - debuggers refuse to jump a caller with a call in flight, and the
     redirect machinery is gone (RJ);
@@ -92,7 +92,22 @@ designs the source layout first, so new code does not grow god files.
   - named C constants, `I8` scalars, acquire fields, field casts, view
     layouts, macros that run under an object's lock (`locked(v) else`),
     allocator-set fields; eight more helpers become macros, among them
-    `Build.Tuple` and the locked list store (VX1).
+    `Build.Tuple` and the locked list store (VX1);
+  - inline-values, slot, dict-keys and managed-dict views, a type view
+    fact, guarded words, locked slot stores and possibly vacant homes; 25
+    more helpers become macros, and dynamic instructions stay within 0.15%
+    (VX2);
+  - a reference evaluator runs arms from the checked program against the
+    build, through a generated table of every leaf: 124 arms covered with
+    no mismatches (RE);
+  - a release that may drain the finalizer queue is a reentry for the
+    verifier, and non-draining releases say `releases(nodrain)` with
+    evidence; this fixes a return that read its head before a draining
+    close (a fatal error when a finalizer turned tracing off), exit drains
+    that preceded pending closes, and specialized attribute stores that
+    never drained (FX).
+- Early full suites at `c5e913978e1` pass on release `always`, assert
+  `off` and clang `on`.
 - A whole-round review (one Opus unit; codex was at its usage limit) is in
   loom artifact `ir91-review`.  It found three drain-order defects in rows
   and the generator, runtime defects in frame parking, thread-state clear
@@ -100,20 +115,16 @@ designs the source layout first, so new code does not grow god files.
   nested model under the SSA text, a second fact engine without kills, a
   recognised loop idiom, facts declared twice, and 76 primitives that bind
   opaque C.  Each is assigned to a fix unit before the checkpoint.
-- The reference evaluator runs arms from the checked program against the
-  build: 124 arms covered with no mismatches (RE; merge staged on
-  `pyjit/ir91-stage` while the early full suites hold the integration
-  tree).
 - Early timing at `ad1c1f08d79` (all-29, two rounds, CPU 15): the
   interpreter runs 0.989 of the golden's time and the default `on` mode
   0.991 warm (1.023 cold). json_loads is 10% slower with equal
   instructions (layout); the join re-measures it.
-- Running: VX2 (views, type facts, vacant homes, locked stores), FX (the
-  drain-order fixes and a verifier rule that a draining release is a
-  reentry), early full suites.  Then FR (runtime fixes), FM (one flat
-  model, the verifier's facts in the lowering, a declared range move), the
-  layout moves, the `leaf` declaration, the second documentation pass, and
-  the checkpoint: full suites and timing against the golden.
+- Running: FR (runtime fixes: frame parking, thread-state clear, the jump
+  setter, the queue's out-of-memory path, free-threaded protocols) and FM
+  (one flat model, the verifier's facts in the lowering, facts from one
+  source, a declared range move).  Then the layout moves, the `leaf`
+  declaration, the second documentation pass, and the checkpoint: full
+  suites and timing against the golden.
 - Tracing units (§8.3) wait for the checkpoint.
 
 **Closed: rir90, 2026-11-24 to 2026-11-28**

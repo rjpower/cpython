@@ -6440,6 +6440,9 @@ module_exec(PyObject *module)
     if (_PyTestInternalCapi_Init_JitMemory(module) < 0) {
         return 1;
     }
+    if (_PyTestInternalCapi_Init_TraceBackend(module) < 0) {
+        return 1;
+    }
     if (_PyTestInternalCapi_Init_TraceRecord(module) < 0) {
         return 1;
     }

@@ -40,7 +40,9 @@ trace_mode_named(const char *value)
     if (strcmp(value, "on") == 0) {
         return _PyTRACE_ON;
     }
-    if (strcmp(value, "always") == 0) {
+    /* The backend's stress modes (_PyTrace_StressMode()) trace as always */
+    if (strcmp(value, "always") == 0 || strcmp(value, "exits") == 0 ||
+        strcmp(value, "deopt") == 0) {
         return _PyTRACE_ALWAYS;
     }
     return -1;
@@ -62,7 +64,7 @@ _PyTrace_InitInterpreter(PyInterpreterState *interp)
         }
         mode = trace_mode_named(value);
         if (mode < 0) {
-            return _PyStatus_ERR("-X trace: expected off, on or always");
+            return _PyStatus_ERR("-X trace: expected off, on, always, exits or deopt");
         }
     }
     else {
@@ -70,7 +72,7 @@ _PyTrace_InitInterpreter(PyInterpreterState *interp)
         if (env != NULL) {
             mode = trace_mode_named(env);
             if (mode < 0) {
-                return _PyStatus_ERR("PYTHON_TRACE: expected off, on or always");
+                return _PyStatus_ERR("PYTHON_TRACE: expected off, on, always, exits or deopt");
             }
         }
     }

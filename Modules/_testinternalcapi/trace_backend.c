@@ -1,0 +1,590 @@
+/* Hooks for Lib/test/test_trace_backend.py: the trace IR, its verifier and
+   the backend (Python/trace_ir.c, Python/trace_x64.c, Python/trace_exit.c).
+
+   A trace is given as a list of instructions and a list of snapshots, each a
+   dict:
+
+     instruction: {"op": "arith.Add", "args": (0, 1), "imm": 0, "snap": -1,
+                   "field": "List.items", "rep": "word", "kind": "int",
+                   "own": "owned", "keeper": 2}
+     snapshot:    {"kind": "before" | "at" | "raise", "word": 7,
+                   "raise_entry": 0, "homes": ((slot, value[, depth]), ...),
+                   "releases": (value, ...)}
+
+   Every key but "op" may be left out. */
+
+#include "parts.h"
+
+#include "pycore_code.h"            // _PyCode_GetExec()
+#include "pycore_jit.h"
+#include "pycore_jit_memory.h"
+#include "pycore_trace.h"
+#include "pycore_value.h"           // PyValue_AsObject()
+
+#ifdef _PY_JIT_SUPPORTED
+
+static int
+name_index(PyObject *value, const char *const *names, const char *what)
+{
+    const char *s = PyUnicode_AsUTF8(value);
+    if (s == NULL) {
+        return -1;
+    }
+    for (int i = 0; names[i] != NULL; i++) {
+        if (strcmp(names[i], s) == 0) {
+            return i;
+        }
+    }
+    PyErr_Format(PyExc_ValueError, "unknown %s %R", what, value);
+    return -1;
+}
+
+static const char *const REPS[] = {
+    "none", "word", "ptr", "i64", "bool", "scaled", "size", "f64", NULL};
+static const char *const KINDS[] = {
+    "any", "int", "float", "index", "object", "immortal", NULL};
+static const char *const OWNS[] = {
+    "none", "owned", "borrowed", "uncounted", NULL};
+static const char *const SNAPS[] = {"before", "at", "raise", NULL};
+
+/* item key of dict d as a C long, or dflt when absent */
+static int
+dict_long(PyObject *d, const char *key, long dflt, long *out)
+{
+    PyObject *v;
+    if (PyDict_GetItemStringRef(d, key, &v) < 0) {
+        return -1;
+    }
+    if (v == NULL) {
+        *out = dflt;
+        return 0;
+    }
+    *out = PyLong_AsLong(v);
+    Py_DECREF(v);
+    return *out == -1 && PyErr_Occurred() ? -1 : 0;
+}
+
+static int
+dict_name(PyObject *d, const char *key, const char *const *names, int dflt, int *out)
+{
+    PyObject *v;
+    if (PyDict_GetItemStringRef(d, key, &v) < 0) {
+        return -1;
+    }
+    if (v == NULL) {
+        *out = dflt;
+        return 0;
+    }
+    *out = name_index(v, names, key);
+    Py_DECREF(v);
+    return *out < 0 ? -1 : 0;
+}
+
+/* A sequence of ints as refs, at most cap of them */
+static Py_ssize_t
+refs_of(PyObject *seq, _PyTraceRef *refs, Py_ssize_t cap)
+{
+    Py_ssize_t n = PySequence_Size(seq);
+    if (n < 0) {
+        return -1;
+    }
+    if (n > cap) {
+        PyErr_SetString(PyExc_ValueError, "too many values");
+        return -1;
+    }
+    for (Py_ssize_t i = 0; i < n; i++) {
+        PyObject *item = PySequence_GetItem(seq, i);
+        if (item == NULL) {
+            return -1;
+        }
+        long v = PyLong_AsLong(item);
+        Py_DECREF(item);
+        if (v == -1 && PyErr_Occurred()) {
+            return -1;
+        }
+        refs[i] = (_PyTraceRef)v;
+    }
+    return n;
+}
+
+static int
+add_snapshot(_PyTraceIR *ir, PyObject *d)
+{
+    int kind;
+    long word, raise_entry;
+    if (dict_name(d, "kind", SNAPS, _PyTRACE_SNAP_BEFORE, &kind) < 0 ||
+        dict_long(d, "word", 0, &word) < 0 ||
+        dict_long(d, "raise_entry", 0, &raise_entry) < 0) {
+        return -1;
+    }
+    _PyTraceHome homes[256];
+    _PyTraceRef releases[256];
+    Py_ssize_t nhomes = 0, nreleases = 0;
+    PyObject *v;
+    if (PyDict_GetItemStringRef(d, "homes", &v) < 0) {
+        return -1;
+    }
+    if (v != NULL) {
+        nhomes = PySequence_Size(v);
+        if (nhomes < 0 || nhomes > (Py_ssize_t)Py_ARRAY_LENGTH(homes)) {
+            Py_DECREF(v);
+            if (!PyErr_Occurred()) {
+                PyErr_SetString(PyExc_ValueError, "too many homes");
+            }
+            return -1;
+        }
+        for (Py_ssize_t i = 0; i < nhomes; i++) {
+            int slot, value, depth = 0;
+            PyObject *pair = PySequence_GetItem(v, i);
+            if (pair == NULL || !PyArg_ParseTuple(pair, "ii|i", &slot, &value, &depth)) {
+                Py_XDECREF(pair);
+                Py_DECREF(v);
+                return -1;
+            }
+            Py_DECREF(pair);
+            homes[i] = (_PyTraceHome){(uint16_t)slot, (uint8_t)depth, (_PyTraceRef)value};
+        }
+        Py_DECREF(v);
+    }
+    if (PyDict_GetItemStringRef(d, "releases", &v) < 0) {
+        return -1;
+    }
+    if (v != NULL) {
+        nreleases = refs_of(v, releases, Py_ARRAY_LENGTH(releases));
+        Py_DECREF(v);
+        if (nreleases < 0) {
+            return -1;
+        }
+    }
+    _PyTraceIR_Snapshot(ir, (_PyTraceSnapKind)kind, (uint32_t)word, (uint32_t)raise_entry,
+                        homes, (uint32_t)nhomes, releases, (uint32_t)nreleases);
+    return ir->error ? -1 : 0;
+}
+
+static int
+add_instruction(_PyTraceIR *ir, PyObject *d)
+{
+    PyObject *v;
+    if (PyDict_GetItemStringRef(d, "op", &v) <= 0) {
+        if (!PyErr_Occurred()) {
+            PyErr_SetString(PyExc_KeyError, "op");
+        }
+        return -1;
+    }
+    const char *name = PyUnicode_AsUTF8(v);
+    int op = name == NULL ? -1 : _PyTrace_OpNamed(name);
+    if (op < 0) {
+        if (!PyErr_Occurred()) {
+            PyErr_Format(PyExc_ValueError, "no trace op %R", v);
+        }
+        Py_DECREF(v);
+        return -1;
+    }
+    Py_DECREF(v);
+    _PyTraceIns ins = {.op = (uint16_t)op, .snap = _PyTRACE_NO_SNAP,
+                       .keeper = _PyTRACE_NO_REF};
+    long snap, keeper;
+    int rep, kind, own;
+    PyObject *imm;
+    if (dict_long(d, "snap", -1, &snap) < 0 || dict_long(d, "keeper", -1, &keeper) < 0 ||
+        dict_name(d, "rep", REPS, 0, &rep) < 0 || dict_name(d, "kind", KINDS, 0, &kind) < 0 ||
+        dict_name(d, "own", OWNS, 0, &own) < 0) {
+        return -1;
+    }
+    if (PyDict_GetItemStringRef(d, "imm", &imm) < 0) {
+        return -1;
+    }
+    if (imm != NULL) {
+        /* An int, or a float for a double constant */
+        if (PyFloat_Check(imm)) {
+            double dv = PyFloat_AS_DOUBLE(imm);
+            memcpy(&ins.imm, &dv, sizeof(dv));
+        }
+        else {
+            ins.imm = (int64_t)PyLong_AsUnsignedLongLongMask(imm);
+            if (PyErr_Occurred()) {
+                PyErr_Clear();
+                ins.imm = PyLong_AsLongLong(imm);
+            }
+        }
+        Py_DECREF(imm);
+        if (PyErr_Occurred()) {
+            return -1;
+        }
+    }
+    if (snap >= 0) {
+        ins.snap = (uint16_t)snap;
+    }
+    if (keeper >= 0) {
+        ins.keeper = (_PyTraceRef)keeper;
+    }
+    ins.rep = (uint8_t)rep;
+    ins.kind = (uint8_t)kind;
+    ins.own = (uint8_t)own;
+    if (PyDict_GetItemStringRef(d, "field", &v) < 0) {
+        return -1;
+    }
+    if (v != NULL) {
+        const char *fname = PyUnicode_AsUTF8(v);
+        int field = fname == NULL ? -1 : _PyTrace_FieldNamed(fname);
+        if (field < 0) {
+            if (!PyErr_Occurred()) {
+                PyErr_Format(PyExc_ValueError, "no field %R", v);
+            }
+            Py_DECREF(v);
+            return -1;
+        }
+        Py_DECREF(v);
+        ins.field = (uint16_t)field;
+    }
+    _PyTraceRef args[16];
+    Py_ssize_t nargs = 0;
+    if (PyDict_GetItemStringRef(d, "args", &v) < 0) {
+        return -1;
+    }
+    if (v != NULL) {
+        nargs = refs_of(v, args, Py_ARRAY_LENGTH(args));
+        Py_DECREF(v);
+        if (nargs < 0) {
+            return -1;
+        }
+    }
+    ins.nargs = (uint8_t)nargs;
+    _PyTraceIR_Emit(ir, &ins, args);
+    return ir->error ? -1 : 0;
+}
+
+static _PyTraceIR *
+build(PyObject *instructions, PyObject *snapshots, int kernel)
+{
+    _PyTraceIR *ir = _PyTraceIR_New(kernel);
+    if (ir == NULL) {
+        PyErr_NoMemory();
+        return NULL;
+    }
+    PyObject *items[2] = {snapshots, instructions};
+    for (int part = 0; part < 2; part++) {
+        Py_ssize_t n = PySequence_Size(items[part]);
+        if (n < 0) {
+            goto fail;
+        }
+        for (Py_ssize_t i = 0; i < n; i++) {
+            PyObject *d = PySequence_GetItem(items[part], i);
+            if (d == NULL) {
+                goto fail;
+            }
+            int rc = part == 0 ? add_snapshot(ir, d) : add_instruction(ir, d);
+            Py_DECREF(d);
+            if (rc < 0) {
+                if (!PyErr_Occurred()) {
+                    PyErr_SetString(PyExc_ValueError, "the trace does not build");
+                }
+                goto fail;
+            }
+        }
+    }
+    return ir;
+fail:
+    _PyTraceIR_Free(ir);
+    return NULL;
+}
+
+/* trace_verify(instructions, snapshots, kernel) -> None, or the verifier's
+   message */
+static PyObject *
+trace_verify(PyObject *module, PyObject *args)
+{
+    PyObject *instructions, *snapshots;
+    int kernel;
+    if (!PyArg_ParseTuple(args, "OOp", &instructions, &snapshots, &kernel)) {
+        return NULL;
+    }
+    _PyTraceIR *ir = build(instructions, snapshots, kernel);
+    if (ir == NULL) {
+        return NULL;
+    }
+    char msg[256];
+    int rc = _PyTraceIR_Verify(ir, msg, sizeof(msg));
+    _PyTraceIR_Free(ir);
+    if (rc == 0) {
+        Py_RETURN_NONE;
+    }
+    return PyUnicode_FromString(msg);
+}
+
+#define CAPSULE "_PyCompiledTrace"
+
+static void
+free_capsule(PyObject *capsule)
+{
+    _PyCompiledTrace_Free(PyCapsule_GetPointer(capsule, CAPSULE));
+}
+
+/* trace_compile(instructions, snapshots, code=None, anchor=0) -> trace: a
+   kernel when code is None, else a trace of code's frames */
+static PyObject *
+trace_compile(PyObject *module, PyObject *args)
+{
+    PyObject *instructions, *snapshots, *code = Py_None;
+    unsigned int anchor = 0;
+    if (!PyArg_ParseTuple(args, "OO|OI", &instructions, &snapshots, &code, &anchor)) {
+        return NULL;
+    }
+    if (code != Py_None && !PyCode_Check(code)) {
+        PyErr_SetString(PyExc_TypeError, "expected a code object or None");
+        return NULL;
+    }
+    if (code != Py_None && _PyCode_GetExec((PyCodeObject *)code) == NULL) {
+        return NULL;
+    }
+    _PyTraceIR *ir = build(instructions, snapshots, code == Py_None);
+    if (ir == NULL) {
+        return NULL;
+    }
+    _PyCompiledTrace *trace = _PyTrace_Compile(
+        ir, code == Py_None ? NULL : (PyCodeObject *)code, anchor);
+    _PyTraceIR_Free(ir);
+    if (trace == NULL) {
+        return NULL;
+    }
+    PyObject *capsule = PyCapsule_New(trace, CAPSULE, free_capsule);
+    if (capsule == NULL) {
+        _PyCompiledTrace_Free(trace);
+    }
+    return capsule;
+}
+
+static _PyCompiledTrace *
+trace_of(PyObject *capsule)
+{
+    return PyCapsule_GetPointer(capsule, CAPSULE);
+}
+
+/* trace_kernel_run(kernel, inputs) -> (status, outputs, exception): status
+   0 for a trace.Return, else the number of the exit taken plus one; the
+   exception a row raised, or None */
+static PyObject *
+trace_kernel_run(PyObject *module, PyObject *args)
+{
+    PyObject *capsule, *inputs;
+    if (!PyArg_ParseTuple(args, "OO", &capsule, &inputs)) {
+        return NULL;
+    }
+    _PyCompiledTrace *trace = trace_of(capsule);
+    if (trace == NULL) {
+        return NULL;
+    }
+    if (!trace->kernel) {
+        PyErr_SetString(PyExc_ValueError, "not a kernel");
+        return NULL;
+    }
+    uint64_t in[16] = {0}, out[16] = {0};
+    Py_ssize_t n = PySequence_Size(inputs);
+    if (n < 0) {
+        return NULL;
+    }
+    for (Py_ssize_t i = 0; i < n && i < 16; i++) {
+        PyObject *item = PySequence_GetItem(inputs, i);
+        if (item == NULL) {
+            return NULL;
+        }
+        if (PyFloat_Check(item)) {
+            double d = PyFloat_AsDouble(item);
+            memcpy(&in[i], &d, sizeof(d));
+        }
+        else {
+            in[i] = PyLong_AsUnsignedLongLongMask(item);
+        }
+        Py_DECREF(item);
+    }
+    if (PyErr_Occurred()) {
+        return NULL;
+    }
+    int (*fn)(const uint64_t *, uint64_t *) =
+        (int (*)(const uint64_t *, uint64_t *))trace->base.entry;
+    int status = fn(in, out);
+    /* A row that raised: its exception is the caller's to see */
+    PyObject *exc = PyErr_GetRaisedException();
+    if (exc == NULL) {
+        exc = Py_NewRef(Py_None);
+    }
+    PyObject *outputs = PyTuple_New(16);
+    if (outputs == NULL) {
+        Py_DECREF(exc);
+        return NULL;
+    }
+    for (int i = 0; i < 16; i++) {
+        PyTuple_SET_ITEM(outputs, i, PyLong_FromUnsignedLongLong(out[i]));
+    }
+    return Py_BuildValue("(iNN)", status, outputs, exc);
+}
+
+/* trace_run(trace, func, jump, args) -> (result, entered): compile func's
+   code in the baseline JIT, make the next run of the backward jump at word
+   jump enter the trace, and call func(*args) */
+static PyObject *
+trace_run(PyObject *module, PyObject *args)
+{
+    PyObject *capsule, *func, *call_args;
+    unsigned int jump;
+    if (!PyArg_ParseTuple(args, "OOIO!", &capsule, &func, &jump, &PyTuple_Type, &call_args)) {
+        return NULL;
+    }
+    _PyCompiledTrace *trace = trace_of(capsule);
+    if (trace == NULL) {
+        return NULL;
+    }
+    if (!PyFunction_Check(func)) {
+        PyErr_SetString(PyExc_TypeError, "expected a function");
+        return NULL;
+    }
+    PyCodeObject *code = (PyCodeObject *)PyFunction_GET_CODE(func);
+    if (!_PyJit_IsAvailable()) {
+        PyErr_SetString(PyExc_RuntimeError, "the JIT cannot run");
+        return NULL;
+    }
+    _PyJitUnit *unit = _PyJit_Compile(code);
+    if (unit == NULL) {
+        PyErr_SetString(PyExc_RuntimeError, "the function does not compile");
+        return NULL;
+    }
+    if (_PyTrace_TestArm(trace, unit, jump) < 0) {
+        PyErr_SetString(PyExc_RuntimeError, "the jump's copy cannot be armed");
+        return NULL;
+    }
+    PyObject *result = PyObject_Call(func, call_args, NULL);
+    int entered = _PyTrace_TestDisarm();
+    if (result == NULL) {
+        return NULL;
+    }
+    return Py_BuildValue("(Ni)", result, entered);
+}
+
+/* trace_code_info(trace) -> dict of the compiled trace */
+static PyObject *
+trace_code_info(PyObject *module, PyObject *capsule)
+{
+    _PyCompiledTrace *trace = trace_of(capsule);
+    if (trace == NULL) {
+        return NULL;
+    }
+    PyObject *counts = PyList_New(trace->nexits);
+    if (counts == NULL) {
+        return NULL;
+    }
+    for (uint32_t e = 0; e < trace->nexits; e++) {
+        PyList_SET_ITEM(counts, e, PyLong_FromUnsignedLongLong(trace->exits[e].count));
+    }
+    return Py_BuildValue(
+        "{s:s,s:K,s:K,s:I,s:N,s:i,s:i}",
+        "name", trace->name,
+        "entry", (unsigned long long)(uintptr_t)trace->base.entry,
+        "size", (unsigned long long)trace->code.size,
+        "frame_size", trace->frame_size,
+        "exits", counts,
+        "stress", (int)trace->stress,
+        "kernel", (int)trace->kernel);
+}
+
+/* trace_op(name) -> (lowering, test_only, args reps, case reps, effects), or
+   None for no such op */
+static PyObject *
+trace_op(PyObject *module, PyObject *arg)
+{
+    const char *name = PyUnicode_AsUTF8(arg);
+    if (name == NULL) {
+        return NULL;
+    }
+    int op = _PyTrace_OpNamed(name);
+    if (op < 0) {
+        Py_RETURN_NONE;
+    }
+    const _PyTraceOpInfo *info = &_PyTrace_Ops[op];
+    PyObject *reps = PyTuple_New(info->nargs);
+    PyObject *cases = PyTuple_New(info->ncases);
+    if (reps == NULL || cases == NULL) {
+        Py_XDECREF(reps);
+        Py_XDECREF(cases);
+        return NULL;
+    }
+    for (int i = 0; i < info->nargs; i++) {
+        PyTuple_SET_ITEM(reps, i, PyUnicode_FromString(REPS[info->args[i]] ? REPS[info->args[i]] : "any"));
+    }
+    for (int i = 0; i < info->ncases; i++) {
+        PyTuple_SET_ITEM(cases, i, PyUnicode_FromString(info->cases[i] <= _PyTRACE_REP_F64 ? REPS[info->cases[i]] : "any"));
+    }
+    static const char *const LOWERINGS[] = {"none", "machine", "call"};
+    return Py_BuildValue("(siNNi)", LOWERINGS[info->lowering], (int)info->test_only,
+                         reps, cases, (int)info->effects);
+}
+
+/* trace_field(name) -> (offset, size, shape, rep, signed, owned), or None */
+static PyObject *
+trace_field(PyObject *module, PyObject *arg)
+{
+    const char *name = PyUnicode_AsUTF8(arg);
+    if (name == NULL) {
+        return NULL;
+    }
+    int field = _PyTrace_FieldNamed(name);
+    if (field < 0) {
+        Py_RETURN_NONE;
+    }
+    const _PyTraceFieldInfo *f = &_PyTrace_Fields[field];
+    static const char *const SHAPES[] = {"scalar", "inline", "pointed"};
+    return Py_BuildValue("(iisNii)", (int)f->offset, (int)f->size, SHAPES[f->shape],
+                         PyUnicode_FromString(f->rep <= _PyTRACE_REP_F64 ? REPS[f->rep] : "any"),
+                         (int)f->is_signed, (int)f->owned);
+}
+
+/* trace_take_word(word) -> the object of an owned word, whose count the
+   caller takes */
+static PyObject *
+trace_take_word(PyObject *module, PyObject *arg)
+{
+    uint64_t bits = PyLong_AsUnsignedLongLongMask(arg);
+    if (bits == (uint64_t)-1 && PyErr_Occurred()) {
+        return NULL;
+    }
+    PyValue v = {bits};
+    PyObject *obj = PyValue_AsObject(v);
+    PyValue_XCLOSE(v);
+    return obj;
+}
+
+/* trace_stress_mode() -> the stress mode's name */
+static PyObject *
+trace_stress_mode(PyObject *module, PyObject *Py_UNUSED(ignored))
+{
+    static const char *const MODES[] = {"off", "exits", "deopt"};
+    return PyUnicode_FromString(MODES[_PyTrace_StressMode()]);
+}
+
+static PyMethodDef test_methods[] = {
+    {"trace_verify", trace_verify, METH_VARARGS},
+    {"trace_compile", trace_compile, METH_VARARGS},
+    {"trace_kernel_run", trace_kernel_run, METH_VARARGS},
+    {"trace_run", trace_run, METH_VARARGS},
+    {"trace_code_info", trace_code_info, METH_O},
+    {"trace_op", trace_op, METH_O},
+    {"trace_field", trace_field, METH_O},
+    {"trace_take_word", trace_take_word, METH_O},
+    {"trace_stress_mode", trace_stress_mode, METH_NOARGS},
+    {NULL},
+};
+
+int
+_PyTestInternalCapi_Init_TraceBackend(PyObject *module)
+{
+    return PyModule_AddFunctions(module, test_methods);
+}
+
+#else
+
+int
+_PyTestInternalCapi_Init_TraceBackend(PyObject *module)
+{
+    return 0;
+}
+
+#endif  // _PY_JIT_SUPPORTED

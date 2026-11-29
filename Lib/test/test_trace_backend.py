@@ -1,0 +1,902 @@
+"""Tests of the tracing JIT's backend: the trace IR and its verifier
+(Python/trace_ir.c), the x86-64 emitter (Python/trace_x64.c) and the exits
+(Python/trace_exit.c).
+
+Traces are built by hand through _testinternalcapi (trace_compile).  A
+kernel is the frameless test form, int fn(in, out), with trace.Arg,
+trace.Result and trace.Return; a frame trace is entered from a function's
+backward jump in its baseline unit (trace_run) and leaves through its exits
+into the evaluator or, under PYTHON_JIT=always, the unit.
+"""
+
+import itertools
+import math
+import os
+import random
+import sys
+import textwrap
+import unittest
+
+from test import support, test_tools
+from test.support import import_helper, script_helper
+
+capi = import_helper.import_module("_testinternalcapi")
+if not hasattr(capi, "trace_compile") or capi.jit_memory_info() is None:
+    raise unittest.SkipTest("the tracing JIT is not available")
+test_tools.skip_if_missing("cases_generator")
+with test_tools.imports_under_tool("cases_generator"):
+    import rop_check
+    import rop_differential
+    import rop_eval
+    import rop_trace_ops
+    from rop_catalog import Scalar
+    from rop_eval import Cases
+    from rop_model import HandleType, ScalarType, WrapType
+
+PROGRAM = rop_check.load(sorted(rop_check.ROP_DIR.rglob("*.rop")))
+HARNESS = rop_differential.Harness(capi, PROGRAM)
+K = HARNESS.cx.k
+SHIFT = K("Py_INT_SHIFT")
+MASK = (1 << 64) - 1
+INT51 = 1 << 50
+
+
+def I(op, *args, **kw):
+    "One instruction"
+    return dict(op=op, args=args, **kw)
+
+
+def s64(w):
+    w &= MASK
+    return w - (1 << 64) if w >> 63 else w
+
+
+def kernel(ins, snaps=()):
+    return capi.trace_compile(ins, list(snaps))
+
+
+def run_kernel(trace, *inputs):
+    status, outputs, exc = capi.trace_kernel_run(trace, list(inputs))
+    return status, outputs, exc
+
+
+def f64(bits):
+    import struct
+    return struct.unpack("<d", struct.pack("<Q", bits & MASK))[0]
+
+
+class GeneratorTests(unittest.TestCase):
+    def test_machine_names_only_defined_ops(self):
+        self.assertEqual(rop_trace_ops.check(PROGRAM), [])
+
+    def test_kernel_ops_are_test_only(self):
+        for name in ("trace.Arg", "trace.Result", "trace.Return"):
+            with self.subTest(op=name):
+                self.assertEqual(capi.trace_op(name)[1], 1)
+        self.assertEqual(capi.trace_op("trace.Guard")[1], 0)
+
+    def test_table_matches_the_generator(self):
+        entries, _, _ = rop_trace_ops.table(PROGRAM)
+        for e in entries:
+            with self.subTest(op=e.name):
+                info = capi.trace_op(e.name)
+                self.assertIsNotNone(info)
+                self.assertEqual(info[0], e.lowering.name.lower())
+
+
+class VerifierTests(unittest.TestCase):
+    def refuse(self, ins, snaps=(), kernel=True):
+        msg = capi.trace_verify(ins, list(snaps), kernel)
+        self.assertIsNotNone(msg)
+        return msg
+
+    def test_accepts_a_loop(self):
+        self.assertIsNone(capi.trace_verify(INT_LOOP, [dict(word=0)], True))
+
+    def test_refuses_a_call_that_runs_python_or_polls(self):
+        """trace.Flush is not lowered, so no row that runs Python or polls is
+        called out of line: the dirty homes would be read"""
+        refused = 0
+        for name, x in sorted(PROGRAM.externs.items()):
+            info = capi.trace_op(name if "." in name else f"leaf.{name}")
+            if info is None or info[0] != "call" or not info[4] & (32 | 64):
+                continue
+            nargs = len(info[2])
+            args = [I("trace.Const", imm=0, rep=r if r != "any" else "i64")
+                    for r in info[2]]
+            ins = args + [I(f"leaf.{name}" if "." not in name else name,
+                            *range(nargs), snap=0),
+                          I("trace.Return")]
+            with self.subTest(row=name):
+                msg = self.refuse(ins, [dict(word=0)])
+                self.assertRegex(msg, "runs Python|polls")
+            refused += 1
+        self.assertGreater(refused, 10)
+
+    def test_refuses_kernel_ops_in_a_frame_trace(self):
+        ins = [I("trace.Arg", imm=0, rep="i64"), I("trace.Return")]
+        self.assertIsNone(capi.trace_verify(ins, [], True))
+        self.assertIn("test-only", self.refuse(ins, kernel=False))
+        def f():
+            pass
+        with self.assertRaisesRegex(ValueError, "test-only"):
+            capi.trace_compile(ins, [], f.__code__, 0)
+
+    def test_refuses_frame_ops_in_a_kernel(self):
+        for op in ("trace.Frame", "trace.Thread"):
+            with self.subTest(op=op):
+                self.assertIn("needs a frame", self.refuse([I(op), I("trace.Return")]))
+
+    def test_refuses_a_home_of_an_inlined_frame(self):
+        def f():
+            pass
+        ins = [I("trace.Const", imm=S, rep="scaled"), I("trace.Exit", snap=0)]
+        snaps = [dict(word=0, homes=[(0, 0, 1)])]
+        with self.assertRaisesRegex(ValueError, "inlined frame"):
+            capi.trace_compile(ins, snaps, f.__code__, 0)
+        snaps = [dict(word=0, homes=[(0, 0)])]
+        capi.trace_compile(ins, snaps, f.__code__, 0)
+
+    def test_refuses_a_close_of_a_borrow(self):
+        ins = [I("trace.Arg", imm=0, rep="word", own="owned"),
+               I("trace.Arg", imm=1, rep="word", own="borrowed", keeper=0),
+               I("own.Close", 1, snap=0),
+               I("trace.Return")]
+        self.assertIn("borrow", self.refuse(ins, [dict(word=0)]))
+
+    def test_refuses_a_guard_without_a_snapshot(self):
+        ins = [I("trace.Const", imm=1, rep="bool"), I("trace.Guard", 0),
+               I("trace.Return")]
+        self.refuse(ins)
+
+    def test_refuses_an_operand_defined_later(self):
+        ins = [I("arith.Add", 1, 1), I("trace.Const", imm=1), I("trace.Return")]
+        self.refuse(ins)
+
+    def test_too_many_instructions(self):
+        "A value is 16 bits: a trace of more than 65,535 instructions fails"
+        ins = [I("trace.Const", imm=0)] * 65_536 + [I("trace.Return")]
+        with self.assertRaises(ValueError):
+            capi.trace_compile(ins, [])
+
+
+# A counted loop: out[0] = sum(range(in[0]))
+INT_LOOP = [
+    I("trace.Arg", imm=0, rep="i64"),          # 0 n
+    I("trace.Const", imm=0, rep="i64"),        # 1
+    I("trace.Const", imm=1, rep="i64"),        # 2
+    I("trace.Loop"),                           # 3
+    I("trace.Phi", 1, 9),                      # 4 i
+    I("trace.Phi", 1, 10),                     # 5 total
+    I("trace.Result", 5, imm=0),               # 6
+    I("arith.Lt", 4, 0),                       # 7
+    I("trace.Guard", 7, snap=0),               # 8
+    I("arith.Add", 4, 2),                      # 9
+    I("arith.Add", 5, 4),                      # 10
+]
+
+
+class KernelTests(unittest.TestCase):
+    def test_counted_int_loop(self):
+        t = kernel(INT_LOOP, [dict(word=0)])
+        for n in (0, 1, 2, 7, 1000):
+            status, out, _ = run_kernel(t, n)
+            self.assertEqual(status, 1)         # exit 0
+            self.assertEqual(out[0], sum(range(n)))
+
+    def test_doubles_in_xmm(self):
+        "A loop carrying a double: out[0] = x added n times, as bits"
+        ins = [
+            I("trace.Arg", imm=0, rep="i64"),          # 0 n
+            I("trace.Arg", imm=1, rep="f64"),          # 1 x
+            I("trace.Const", imm=0.0, rep="f64"),      # 2
+            I("trace.Const", imm=0, rep="i64"),        # 3
+            I("trace.Const", imm=1, rep="i64"),        # 4
+            I("trace.Loop"),                           # 5
+            I("trace.Phi", 3, 11),                     # 6 i
+            I("trace.Phi", 2, 12),                     # 7 acc
+            I("trace.Result", 7, imm=0),               # 8
+            I("arith.Lt", 6, 0),                       # 9
+            I("trace.Guard", 9, snap=0),               # 10
+            I("arith.Add", 6, 4),                      # 11
+            I("arith.AddDoubles", 7, 1),               # 12
+        ]
+        t = kernel(ins, [dict(word=0)])
+        for n, x in ((0, 1.5), (3, 0.25), (100, -2.5), (10, math.inf)):
+            want = 0.0
+            for _ in range(n):
+                want += x
+            status, out, _ = run_kernel(t, n, x)
+            self.assertEqual(status, 1)
+            self.assertEqual(f64(out[0]), want)
+
+    def test_list_items_with_dup_and_close(self):
+        """A loop over a list's items: each item is loaded, duplicated and
+        closed again; out[0] counts the items that are the marker"""
+        marker = object()
+        items = [marker, 1, marker, "x", 2.5, marker, None] * 5
+        before = sys.getrefcount(marker)
+        ins = [
+            I("trace.Arg", imm=0, rep="ptr"),                     # 0 list
+            I("trace.Arg", imm=1, rep="word", kind="object",
+              own="borrowed", keeper=0),                           # 1 marker
+            I("obj.LoadField", 0, field="List.size"),             # 2 size
+            I("trace.Const", imm=0, rep="size"),                  # 3
+            I("trace.Const", imm=1, rep="size"),                  # 4
+            I("trace.Loop"),                                      # 5
+            I("trace.Phi", 3, 15),                                # 6 i
+            I("trace.Phi", 3, 16),                                # 7 count
+            I("trace.Result", 7, imm=0),                          # 8
+            I("arith.Lt", 6, 2),                                  # 9
+            I("trace.Guard", 9, snap=0),                          # 10
+            I("obj.LoadField", 0, 6, field="List.items",
+              own="borrowed", keeper=0),                           # 11 item
+            I("own.Dup", 11, own="owned"),                        # 12
+            I("val.Same", 12, 1),                                 # 13
+            I("own.Close", 12, snap=0),                           # 14
+            I("arith.Add", 6, 4),                                 # 15
+            I("arith.Add", 7, 13),                                # 16
+        ]
+        t = kernel(ins, [dict(word=0)])
+        for _ in range(3):
+            status, out, _ = run_kernel(t, id(items), HARNESS.object_word(marker))
+            self.assertEqual(status, 1)
+            self.assertEqual(out[0], items.count(marker))
+        self.assertEqual(sys.getrefcount(marker), before)
+
+    def test_leaf_called_out_of_line(self):
+        """A loop calling a row's C function, leaf.box_i64, which allocates;
+        the loop's values stay live across the call, and own.Close of the
+        new int deallocates it through the close's cold path"""
+        ins = [
+            I("trace.Arg", imm=0, rep="i64"),                      # 0 n
+            I("trace.Const", imm=0, rep="i64"),                    # 1
+            I("trace.Const", imm=1, rep="i64"),                    # 2
+            I("trace.Const", imm=2**60, rep="i64"),                # 3
+            I("trace.Loop"),                                       # 4
+            I("trace.Phi", 1, 13),                                 # 5 i
+            I("trace.Phi", 1, 14),                                 # 6 count
+            I("trace.Result", 6, imm=0),                           # 7
+            I("arith.Lt", 5, 0),                                   # 8
+            I("trace.Guard", 8, snap=0),                           # 9
+            I("arith.Add", 5, 3),                                  # 10
+            I("leaf.box_i64", 10, imm=0, snap=0, own="owned",
+              kind="object"),                                      # 11
+            I("own.Close", 11, snap=0),                            # 12
+            I("arith.Add", 5, 2),                                  # 13
+            I("arith.Add", 6, 2),                                  # 14
+        ]
+        t = kernel(ins, [dict(word=0)])
+        run_kernel(t, 100)
+        blocks = sys.getallocatedblocks()
+        for n in (0, 1, 1000):
+            status, out, exc = run_kernel(t, n)
+            self.assertEqual((status, out[0], exc), (1, n, None))
+        self.assertLess(abs(sys.getallocatedblocks() - blocks), 20)
+
+
+class AllocationTests(unittest.TestCase):
+    """More values than registers: spills, cycles of the backedge's moves,
+    and values live across calls"""
+
+    def test_gpr_rotation(self):
+        "14 integers rotate each iteration: a cycle of moves through spills"
+        m = 14
+        ins = [I("trace.Arg", imm=k, rep="i64") for k in range(m)]   # 0..13
+        ins += [I("trace.Arg", imm=m, rep="i64"),                     # 14 n
+                I("trace.Const", imm=0, rep="i64"),                   # 15
+                I("trace.Const", imm=1, rep="i64"),                   # 16
+                I("trace.Loop")]                                      # 17
+        phis = list(range(18, 18 + m))
+        counter = 18 + m
+        ins += [I("trace.Phi", k, phis[(k + 1) % m]) for k in range(m)]
+        inc = counter + 3 + m
+        ins += [I("trace.Phi", 15, inc)]
+        ins += [I("trace.Result", phis[k], imm=k) for k in range(m)]
+        ins += [I("arith.Lt", counter, 14), I("trace.Guard", len(ins), snap=0),
+                I("arith.Add", counter, 16)]
+        self.assertEqual(ins[inc]["op"], "arith.Add")
+        t = kernel(ins, [dict(word=0)])
+        args = [1000 + 7 * k for k in range(m)]
+        for n in (0, 1, 5, 14, 33):
+            status, out, _ = run_kernel(t, *args, n)
+            self.assertEqual(status, 1)
+            self.assertEqual(list(out[:m]), [args[(k + n) % m] for k in range(m)])
+
+    def test_doubles_live_across_calls(self):
+        """15 doubles rotate while each iteration calls a row's C function:
+        every double crosses the call, so none keeps a register"""
+        m = 15
+        op = HARNESS.cx.enum("Numeric", "NB_MULTIPLY")
+        ins = [I("trace.Arg", imm=k, rep="f64") for k in range(m)]   # 0..14
+        ins += [I("trace.Const", imm=0.5, rep="f64"),                 # 15 acc0
+                I("trace.Const", imm=0, rep="i64"),                   # 16
+                I("trace.Const", imm=1, rep="i64"),                   # 17
+                I("trace.Const", imm=op, rep="i64"),                  # 18
+                I("trace.Const", imm=3, rep="i64"),                   # 19 n
+                I("trace.Loop")]                                      # 20
+        phis = list(range(21, 21 + m))
+        acc, counter = 21 + m, 22 + m
+        call, inc = counter + 1 + m + 3, counter + 1 + m + 4
+        ins += [I("trace.Phi", k, phis[(k + 1) % m]) for k in range(m)]
+        ins += [I("trace.Phi", 15, call), I("trace.Phi", 16, inc)]
+        ins += [I("trace.Result", phis[k], imm=k) for k in range(m)]
+        ins += [I("trace.Result", acc, imm=m),
+                I("arith.Lt", counter, 19),
+                I("trace.Guard", counter + 1 + m + 1, snap=0),
+                I("leaf.float_value", 18, acc, phis[0]),
+                I("arith.Add", counter, 17)]
+        self.assertEqual(ins[call]["op"], "leaf.float_value")
+        t = kernel(ins, [dict(word=0)])
+        args = [1.5 * k - 4 for k in range(m)]
+        status, out, _ = run_kernel(t, *args)
+        self.assertEqual(status, 1)
+        n = 3
+        self.assertEqual([f64(w) for w in out[:m]], [args[(k + n) % m] for k in range(m)])
+        x = PROGRAM.externs["float_value"]
+        want = 0.5
+        for k in range(n):
+            want = HARNESS.leaves.call(x, [op, want, args[k]])[1][0]
+        self.assertNotEqual(want, 0.5)
+        self.assertEqual(f64(out[m]), want)
+
+
+class FieldTests(unittest.TestCase):
+    """Every declared field's offset and size is the build's, and obj.LoadField
+    and obj.StoreField reach it with its width and signedness"""
+
+    PATTERN = 0x8899AABBCCDDEEFF
+    VALUE = 0x1122334455667788
+
+    def fields(self):
+        for path in sorted(HARNESS.build.offsets):
+            info = capi.trace_field(path)
+            if info is not None:
+                yield path, info
+
+    def test_offsets_are_the_builds(self):
+        n = 0
+        for path, (offset, size, shape, rep, signed, owned) in self.fields():
+            with self.subTest(field=path):
+                self.assertEqual(offset, HARNESS.build.offsets[path])
+                if shape == "scalar":
+                    self.assertEqual(size, HARNESS.build.sizes[path])
+            n += 1
+        self.assertGreater(n, 50)
+
+    @staticmethod
+    def extend(v, size, signed):
+        v &= (1 << 8 * size) - 1
+        if signed and v >> (8 * size - 1):
+            v -= 1 << 8 * size
+        return v & MASK
+
+    def test_scalar_loads_and_stores(self):
+        import ctypes
+        checked = 0
+        for path, (offset, size, shape, rep, signed, owned) in self.fields():
+            if shape != "scalar" or rep in ("f64", "any", "none"):
+                continue
+            buf = ctypes.create_string_buffer(offset + 24)
+            base = ctypes.addressof(buf)
+            pattern = self.PATTERN & ((1 << 8 * size) - 1)
+            buf[offset:offset + size] = pattern.to_bytes(size, "little")
+            load = kernel([I("trace.Arg", imm=0, rep="ptr"),
+                           I("obj.LoadField", 0, field=path),
+                           I("trace.Result", 1, imm=0),
+                           I("trace.Return")])
+            with self.subTest(field=path, op="load"):
+                self.assertEqual(run_kernel(load, base)[1][0],
+                                 self.extend(pattern, size, signed))
+            store = [I("trace.Arg", imm=0, rep="ptr"),
+                     I("trace.Arg", imm=1, rep=rep),
+                     I("obj.StoreField", 0, 1, field=path)]
+            if owned:
+                store.append(I("trace.Result", 2, imm=0))
+            store.append(I("trace.Return"))
+            status, out, _ = run_kernel(kernel(store), base, self.VALUE)
+            with self.subTest(field=path, op="store"):
+                value = self.VALUE & ((1 << 8 * size) - 1)
+                self.assertEqual(buf[offset:offset + size], value.to_bytes(size, "little"))
+                self.assertEqual(buf[offset + size:offset + size + 8], bytes(8))
+                if owned:
+                    self.assertEqual(out[0], pattern)
+            checked += 1
+        self.assertGreater(checked, 40)
+
+    def test_array_elements(self):
+        "A pointed array's and an inline array's elements, by constant and by index"
+        import ctypes
+        checked = 0
+        for path, (offset, size, shape, rep, signed, owned) in self.fields():
+            if shape == "scalar" or rep in ("f64", "any", "none") or size not in (1, 2, 4, 8):
+                continue
+            elems = ctypes.create_string_buffer(8 * size + 8)
+            obj = ctypes.create_string_buffer(offset + 8 * size + 8)
+            array = ctypes.addressof(elems) if shape == "pointed" else ctypes.addressof(obj) + offset
+            if shape == "pointed":
+                obj[offset:offset + 8] = array.to_bytes(8, "little")
+            data = (ctypes.c_char * (8 * size)).from_address(array)
+            for i in range(8):
+                data[i * size:(i + 1) * size] = ((0x80 + i) * 0x0101010101010101 & (
+                    (1 << 8 * size) - 1)).to_bytes(size, "little")
+            ins = [I("trace.Arg", imm=0, rep="ptr"),
+                   I("trace.Arg", imm=1, rep="size"),
+                   I("obj.LoadField", 0, field=path, imm=3),
+                   I("obj.LoadField", 0, 1, field=path),
+                   I("obj.LoadField", 0, field=path, imm=-1),
+                   I("trace.Result", 2, imm=0),
+                   I("trace.Result", 3, imm=1),
+                   I("trace.Result", 4, imm=2),
+                   I("obj.StoreField", 0, 1, 2, field=path),
+                   I("trace.Return")]
+            status, out, _ = run_kernel(kernel(ins), ctypes.addressof(obj), 5)
+            elem = lambda i: self.extend((0x80 + i) * 0x0101010101010101, size, signed)
+            with self.subTest(field=path):
+                self.assertEqual(out[0], elem(3))
+                self.assertEqual(out[1], elem(5))
+                self.assertEqual(out[2], array)
+                # Element 5 now holds element 3's value
+                self.assertEqual(data[5 * size:6 * size], data[3 * size:4 * size])
+            checked += 1
+        self.assertGreater(checked, 2)
+
+
+def is_tagged_index(w):
+    return 0 <= w - K("Py_INDEX_BASE") < 1 << 48
+
+
+# Preconditions that a row's C function asserts and its declaration does not
+# state as requires
+UNDECLARED = {"val.UntagIndex": is_tagged_index}
+
+
+def raw_word(t, v):
+    "The word of a pool value of type t, as the kernel's input"
+    if isinstance(t, ScalarType) and t.scalar is Scalar.F64:
+        return float(v)
+    return int(v) & MASK
+
+
+class LoweringTests(unittest.TestCase):
+    """Every machine lowering, and the out-of-line path, against the row's C
+    function in the build on the reference evaluator's pools"""
+
+    def words(self):
+        keep = self.keep = []
+
+        def obj(o):
+            keep.append(o)
+            return HARNESS.object_word(o)
+
+        rng = random.Random(5)
+        return [
+            0, *(HARNESS.int_word(i) for i in (0, 1, -1, 5, 2**49, -2**50)),
+            *(HARNESS.float_word(f) for f in (0.0, -0.0, 1.5, 1e300, math.inf)),
+            obj([1]), obj((1,)), obj("s"), obj(2**70), obj(math.nan), obj(None),
+            obj(True), obj(False), obj({}), obj(object()),
+            *((rng.getrandbits(48) | 0xFFF3 << 48) for _ in range(3)),
+            *(K("Py_INDEX_BASE") | (i & ((1 << 48) - 1)) for i in (0, 1, 5, 2**40, -1)),
+        ]
+
+    def pool(self, t, words):
+        if isinstance(t, WrapType):
+            return words
+        if isinstance(t, HandleType):
+            return [w for w in words if w]
+        if not isinstance(t, ScalarType):
+            return None
+        return {
+            Scalar.Bool: [False, True],
+            Scalar.F64: [0.0, -0.0, 1.5, -2.5, 1e300, math.inf, math.nan],
+            Scalar.Scaled51: [i << SHIFT for i in (0, 1, -1, 5, 2**49, -2**50,
+                                                   INT51 - 1, -INT51)],
+            Scalar.Size: [-1, 0, 1, 5, 2**40],
+            Scalar.I64: [0, 1, -1, 5, 2**62, -2**63],
+        }.get(t.scalar)
+
+    def kernel_for(self, name, x, case):
+        info = capi.trace_op(name)
+        reps = [r if r != "any" else "i64" for r in info[2]]
+        ins = [I("trace.Arg", imm=k, rep=r) for k, r in enumerate(reps)]
+        n = len(ins)
+        ins.append(I(name, *range(n), imm=case, snap=0))
+        payload = info[3][case]
+        if payload != "none":
+            ins.append(I("trace.Result", n, imm=0))
+        ins.append(I("trace.Return"))
+        return kernel(ins, [dict(word=0)])
+
+    def check_row(self, name, x, cases_to_follow):
+        words = self.words()
+        wired = [p for p in x.params if not rop_eval.is_unwired(p.type)]
+        pools = [self.pool(p.type, words) for p in wired]
+        if any(p is None for p in pools):
+            return False
+        traces = {c: self.kernel_for(name, x, c) for c in cases_to_follow}
+        checked = 0
+        for args in itertools.product(*pools):
+            if not rop_eval.requires_hold(HARNESS.cx, x, list(args)):
+                continue
+            if name in UNDECLARED and not UNDECLARED[name](*args):
+                continue
+            want = HARNESS.leaves.call(x, list(args))
+            capi.rop_take_exception()
+            inputs = [raw_word(p.type, a) for p, a in zip(wired, args)]
+            for c, t in traces.items():
+                status, out, exc = run_kernel(t, *inputs)
+                if isinstance(x.result, Cases):
+                    case = x.result.cases[c]
+                    followed = want[0] == case.name
+                    with self.subTest(row=name, args=args, case=case.name):
+                        self.assertEqual(status == 0, followed, (want, status))
+                        if followed and case.params:
+                            self.compare(case.params[0].type, want[1][0], out[0])
+                else:
+                    with self.subTest(row=name, args=args):
+                        self.assertEqual(status, 0)
+                        self.compare(x.result.type, want[1][0], out[0])
+            checked += 1
+        self.assertGreater(checked, 0, name)
+        return True
+
+    def compare(self, t, want, word):
+        "The C function's payload and the trace's, an object by its value"
+        if (isinstance(t, HandleType) and t.handle.name == "O"
+                and 0 < want < 1 << 48 and 0 < word < 1 << 48):
+            want, got = capi.trace_take_word(want), capi.trace_take_word(word)
+        else:
+            got = rop_eval.from_word(t, word)
+        self.assertTrue(LoweringTests.same(want, got), f"C {want!r}, trace {got!r}")
+
+    @staticmethod
+    def same(a, b):
+        if isinstance(a, float) and isinstance(b, float):
+            return a == b and math.copysign(1, a) == math.copysign(1, b) or (
+                math.isnan(a) and math.isnan(b))
+        return a == b
+
+    def test_machine_lowerings(self):
+        checked = []
+        for name in sorted(rop_trace_ops.MACHINE):
+            x = PROGRAM.externs.get(name)
+            if x is None or not HARNESS.leaves.has(x):
+                continue
+            with self.subTest(op=name):
+                self.assertTrue(self.check_row(name, x, [0]), name)
+            checked.append(name)
+        # Every val and arith row the backend lowers in machine code
+        self.assertGreaterEqual(len(checked), 18, checked)
+
+    def test_out_of_line_rows(self):
+        "The out-of-line path, following each case of rows with cases"
+        checked = []
+        for row in ("box_i64", "box_float", "is_none", "float_operands",
+                    "val.IntOutsideInline"):
+            x = PROGRAM.externs[row]
+            ncases = len(x.result.cases) if isinstance(x.result, Cases) else 1
+            name = row if "." in row else f"leaf.{row}"
+            with self.subTest(row=row):
+                if self.check_row(name, x, range(ncases)):
+                    checked.append(row)
+        self.assertEqual(len(checked), 5, checked)
+
+    def test_unfollowed_owner_is_dropped(self):
+        """A row that takes a case the trace does not follow leaves through
+        the guard, and the exit closes that case's owner"""
+        ins = [I("trace.Arg", imm=0, rep="i64"),
+               I("leaf.box_i64", 0, imm=1, snap=0),
+               I("trace.Return")]
+        t = kernel(ins, [dict(word=0)])
+        run_kernel(t, 2**62)
+        blocks = sys.getallocatedblocks()
+        for _ in range(1000):
+            self.assertEqual(run_kernel(t, 2**62)[0], 1)
+        self.assertLess(abs(sys.getallocatedblocks() - blocks), 20)
+
+    def binary(self, op, a, b, const):
+        ins = [I("trace.Arg", imm=0, rep="i64")]
+        if const:
+            ins.append(I("trace.Const", imm=b, rep="i64"))
+        else:
+            ins.append(I("trace.Arg", imm=1, rep="i64"))
+        ins += [I(op, 0, 1), I("trace.Result", 2, imm=0), I("trace.Return")]
+        status, out, _ = run_kernel(kernel(ins), a, b)
+        self.assertEqual(status, 0)
+        return out[0]
+
+    def test_builtin_arithmetic(self):
+        models = {
+            "arith.Add": lambda a, b: a + b,
+            "arith.Sub": lambda a, b: a - b,
+            "arith.Mul": lambda a, b: a * b,
+            "arith.And": lambda a, b: a & b,
+            "arith.Or": lambda a, b: a | b,
+            "arith.Shl": lambda a, b: a << (b & 63),
+            "arith.Shr": lambda a, b: a >> (b & 63),
+            "arith.Eq": lambda a, b: int(a == b),
+            "arith.Ne": lambda a, b: int(a != b),
+            "arith.Lt": lambda a, b: int(a < b),
+            "arith.LtU": lambda a, b: int((a & MASK) < (b & MASK)),
+        }
+        values = [0, 1, -1, 3, 13, 63, 2**31 - 1, -2**31, 2**40 + 5, -2**63, 2**63 - 1]
+        for op, model in models.items():
+            for a in values:
+                for b in values:
+                    if op in ("arith.Shl", "arith.Shr") and not 0 <= b < 64:
+                        continue
+                    for const in (False, True):
+                        with self.subTest(op=op, a=a, b=b, const=const):
+                            self.assertEqual(self.binary(op, a, b, const),
+                                             model(a, b) & MASK)
+
+
+# Frame traces.  h's loop counts i up to n; the trace enters at the backward
+# jump, runs the loop, and its exits write i and a, which the function
+# returns.
+def h(n, obj, x):
+    i = 0
+    a = None
+    while i < n:
+        i += 1
+    return i, a
+
+
+def words_of(func):
+    for _ in range(3):
+        func(3, None, 1.0)
+    words = [w[0] for w in capi.get_ir(func.__code__, True)]
+    head = next(k for k, w in enumerate(words) if w.startswith("TestBranch."))
+    add = next(k for k, w in enumerate(words) if w.startswith("Binary."))
+    jump = next(k for k, w in enumerate(words) if w.startswith("Jump."))
+    return head, add, jump
+
+
+SLOT = {name: k for k, name in enumerate(h.__code__.co_varnames)}
+S = 1 << SHIFT
+
+
+def loop_trace(a_ins, a_home="home"):
+    """The instructions and snapshots of h's loop, with a_ins computing the
+    value a before the trace's first guard (its last instruction is a);
+    a_home "home" homes it at every exit, "release" closes it there"""
+    head, add, jump = words_of(h)
+    ins = [
+        I("trace.Frame"),                                                  # 0
+        I("obj.LoadField", 0, field="Frame.slots", imm=SLOT["i"], kind="int",
+          own="uncounted"),                                                # 1
+        I("obj.LoadField", 0, field="Frame.slots", imm=SLOT["n"], kind="int",
+          own="uncounted"),                                                # 2
+    ]
+    ins += a_ins                    # numbered from 3; snapshot 4 has no homes
+    a = len(ins) - 1 if a_ins else None
+    b = len(ins)
+    ins += [
+        I("val.BothInlineInt", 1, 2),                                      # b
+        I("trace.Guard", b, snap=0),
+        I("val.IntScaled", 1),                                             # b + 2
+        I("val.IntScaled", 2),                                             # b + 3
+        I("trace.Const", imm=S, rep="scaled"),                             # b + 4
+    ]
+    loop = len(ins)
+    phi, lt, guard, inc, poll = loop + 1, loop + 2, loop + 3, loop + 4, loop + 5
+    ins += [
+        I("trace.Loop"),
+        I("trace.Phi", b + 2, inc),
+        I("arith.Lt", phi, b + 3),
+        I("trace.Guard", lt, snap=1),
+        I("arith.AddChecked", phi, b + 4, imm=0, snap=2),
+        I("trace.PollGuard", snap=3),
+    ]
+
+    def snap(word, i):
+        d = dict(kind="before", word=word, homes=[] if i is None else [(SLOT["i"], i)])
+        if a is not None and a_home == "home":
+            d["homes"].append((SLOT["a"], a))
+        elif a is not None and a_home == "release":
+            d["releases"] = [a]
+        return d
+    snaps = [snap(head, None), snap(head, phi), snap(add, phi), snap(jump, inc),
+             dict(kind="before", word=head)]
+    return ins, snaps, head, jump
+
+
+class FrameTraceTests(unittest.TestCase):
+    def run_h(self, a_ins, a_home="home", n=10, obj=None, x=1.0):
+        ins, snaps, head, jump = loop_trace(a_ins, a_home)
+        t = capi.trace_compile(ins, snaps, h.__code__, head)
+        result, entered = capi.trace_run(t, h, jump, (n, obj, x))
+        self.assertEqual(entered, 1)
+        return result, t
+
+    def test_counted_loop(self):
+        for n in (1, 2, 10, 1000):
+            with self.subTest(n=n):
+                result, t = self.run_h([], n=n)
+                self.assertEqual(result, (n, None))
+                self.assertEqual(sum(capi.trace_code_info(t)["exits"]), 1)
+
+    def test_inline_int_home(self):
+        result, _ = self.run_h([I("trace.Const", imm=-7 * S, rep="scaled")])
+        self.assertEqual(result, (10, -7))
+
+    def test_double_boxed_back(self):
+        x_slot = SLOT["x"]
+        result, _ = self.run_h([
+            I("obj.LoadField", 0, field="Frame.slots", imm=x_slot, kind="float",
+              own="uncounted"),
+            I("val.AsDouble", 3),
+            I("arith.AddDoubles", 4, 4),
+        ], x=1.25)
+        self.assertEqual(result, (10, 2.5))
+
+    def test_computed_nan(self):
+        "inf - inf at an exit is a float NaN, boxed as the float rows box it"
+        result, _ = self.run_h([
+            I("trace.Const", imm=math.inf, rep="f64"),
+            I("trace.Const", imm=-math.inf, rep="f64"),
+            I("arith.AddDoubles", 3, 4),
+        ])
+        self.assertEqual(result[0], 10)
+        self.assertIs(type(result[1]), float)
+        self.assertTrue(math.isnan(result[1]))
+
+    def test_borrowed_object_duplicated(self):
+        obj = object()
+        before = sys.getrefcount(obj)
+        result, _ = self.run_h([
+            I("obj.LoadField", 0, field="Frame.slots", imm=SLOT["obj"],
+              own="borrowed", keeper=0),
+        ], obj=obj)
+        self.assertIs(result[1], obj)
+        del result
+        self.assertEqual(sys.getrefcount(obj), before)
+
+    def test_owned_stored(self):
+        result, t = self.run_h([
+            I("trace.Const", imm=2**62, rep="i64"),
+            I("leaf.box_i64", 3, imm=0, snap=4, own="owned", kind="object"),
+        ])
+        # A stress mode may take the call's exit (exit 0), before the int
+        # exists
+        boxed = capi.trace_code_info(t)["exits"][0] == 0
+        self.assertEqual(result, (10, 2**62 if boxed else None))
+
+    def test_release_closed(self):
+        "An owner the interpreter state does not hold is closed at the exit"
+        result, _ = self.run_h([
+            I("trace.Const", imm=2**62, rep="i64"),
+            I("leaf.box_i64", 3, imm=0, snap=4, own="owned", kind="object"),
+        ], a_home="release")
+        self.assertEqual(result, (10, None))
+
+    def test_raise_exit(self):
+        """A row that raises leaves through a raise exit: the exception is set
+        and the function's handler runs"""
+        def g(n, bad):
+            i = 0
+            try:
+                while i < n:
+                    i += 1
+            except TypeError as e:
+                return "caught", i, str(e)
+            return i
+        for _ in range(3):
+            g(3, 5)
+        words = [w[0] for w in capi.get_ir(g.__code__, True)]
+        head = next(k for k, w in enumerate(words) if w.startswith("TestBranch."))
+        jump = next(k for k, w in enumerate(words) if w.startswith("Jump."))
+        add = next(k for k, w in enumerate(words) if w.startswith("Binary."))
+        slot = {name: k for k, name in enumerate(g.__code__.co_varnames)}
+        ins = [
+            I("trace.Thread"),                                             # 0
+            I("trace.Frame"),                                              # 1
+            I("obj.LoadField", 1, field="Frame.slots", imm=-1),            # 2
+            I("trace.Const", imm=8 * slot["bad"], rep="i64"),              # 3
+            I("obj.AddressAt", 2, 3),                                      # 4
+            I("trace.Const", imm=S * 42, rep="scaled"),                    # 5
+            I("leaf.check_except_type", 0, 4, imm=0, snap=0),              # 6
+            I("trace.Return"),
+        ]
+        snaps = [dict(kind="raise", word=add, homes=[(slot["i"], 5)])]
+        # A frame trace ends in a loop or an exit
+        ins[-1] = I("trace.Exit", snap=1)
+        snaps.append(dict(kind="before", word=head))
+        t = capi.trace_compile(ins, snaps, g.__code__, head)
+        result, entered = capi.trace_run(t, g, jump, (10, 5))
+        self.assertEqual(entered, 1)
+        self.assertEqual(result[:2], ("caught", 42))
+        self.assertIn("BaseException", result[2])
+        self.assertEqual(capi.trace_code_info(t)["exits"], [1, 0])
+
+
+class PerfMapTests(unittest.TestCase):
+    @unittest.skipUnless(sys.platform.startswith("linux"), "perf maps are Linux files")
+    def test_perf_map_lists_the_trace(self):
+        code = textwrap.dedent("""
+            import os, _testinternalcapi as c
+            def I(op, *args, **kw):
+                return dict(op=op, args=args, **kw)
+            def f():
+                pass
+            ins = [I("trace.Frame"), I("trace.Exit", snap=0)]
+            t = c.trace_compile(ins, [dict(word=0)], f.__code__, 0)
+            path = f"/tmp/perf-{os.getpid()}.map"
+            with open(path) as fp:
+                names = [line.split(" ", 2)[2].strip() for line in fp]
+            os.unlink(path)
+            print(any(n.startswith("py::trace:f:") for n in names))
+        """)
+        _, out, _ = script_helper.assert_python_ok("-X", "perf", "-c", code)
+        self.assertEqual(out.decode().strip(), "True")
+
+
+class UnwindTests(unittest.TestCase):
+    def test_fault_unwinds_through_the_trace(self):
+        """faulthandler's C stack trace goes from a fault inside a trace,
+        through the trace's frame, down to the program's entry"""
+        code = textwrap.dedent("""
+            import faulthandler, _testinternalcapi as c
+            faulthandler.enable()
+            def I(op, *args, **kw):
+                return dict(op=op, args=args, **kw)
+            ins = [I("trace.Arg", imm=0, rep="ptr"),
+                   I("obj.LoadField", 0, field="Object.type"),
+                   I("trace.Result", 1, imm=0),
+                   I("trace.Return")]
+            t = c.trace_compile(ins, [])
+            c.trace_kernel_run(t, [8])
+        """)
+        with support.SuppressCrashReport():
+            _, _, err = script_helper.assert_python_failure("-c", code)
+        lines = err.decode().splitlines()
+        trace = [k for k, line in enumerate(lines) if "'<unknown>'" in line]
+        self.assertTrue(trace, err)
+        self.assertTrue(any("Py_BytesMain" in line for line in lines[trace[0] + 1:]),
+                        err)
+
+
+class ModeTests(unittest.TestCase):
+    """The frame traces give the same results under PYTHON_JIT=always, where
+    the exits go to the baseline unit, and under the stress modes, where every
+    exit happens"""
+
+    def run_tests(self, **env):
+        code = ("import unittest, test.test_trace_backend as m; "
+                "unittest.main(module=m, defaultTest=['FrameTraceTests', "
+                "'KernelTests'], exit=True, verbosity=0)")
+        script_helper.assert_python_ok("-c", code, **env)
+
+    def test_jit_always(self):
+        self.run_tests(PYTHON_JIT="always")
+
+    def test_stress_exits(self):
+        self.run_tests(PYTHON_TRACE="exits")
+
+    def test_stress_deopt(self):
+        self.run_tests(PYTHON_TRACE="deopt", PYTHON_JIT="always")
+
+    def test_stress_modes_force_exits(self):
+        code = textwrap.dedent("""
+            import _testinternalcapi as c, test.test_trace_backend as m
+            seen = set()
+            for n in range(2, 40):
+                ins, snaps, head, jump = m.loop_trace([])
+                t = c.trace_compile(ins, snaps, m.h.__code__, head)
+                assert c.trace_run(t, m.h, jump, (n, None, 1.0))[0] == (n, None)
+                exits = c.trace_code_info(t)["exits"]
+                seen.update(k for k, v in enumerate(exits) if v)
+            print(c.trace_stress_mode(), sorted(seen))
+        """)
+        for mode in ("exits", "deopt"):
+            with self.subTest(mode=mode):
+                _, out, _ = script_helper.assert_python_ok(
+                    "-c", code, PYTHON_TRACE=mode)
+                name, seen = out.decode().split(" ", 1)
+                self.assertEqual(name, mode)
+                # Exits other than the loop's end and the guard before it
+                self.assertNotEqual(eval(seen), [1])
+
+
+if __name__ == "__main__":
+    unittest.main()

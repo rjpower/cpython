@@ -111,7 +111,7 @@ _PyJit_IsAvailable(void)
 /* The baseline JIT's word copies: the interpreter's arms, compiled once more
  * as stencils (Python/jit_stencils.c, Tools/jit/stencils.py) */
 #include "ceval_tail.h"             // _PyEval_JitDispatch() and the other exits
-#include "generated_jit_stencils.h" // _PyJit_Stencils, the support image
+#include "pycore_jit_support.h"     // _PyJit_StencilTable, the support image
 
 static_assert(_PyJIT_EXIT_KINDS <= Py_ARRAY_LENGTH(((struct _ceval_state *)0)->jit_exits),
               "interp->ceval.jit_exits holds every exit kind");
@@ -153,163 +153,9 @@ static_target(const _PyIRWord *words, uint32_t i)
 int
 _PyJit_GenericOf(int handler)
 {
-    int generic = _PyJit_Stencils[handler].generic;
+    int generic = _PyJit_StencilTable[handler].generic;
     /* A word that the family's generic arm names runs that arm */
     return generic >= 0 ? generic : handler;
-}
-
-/* The call or jump rel32 whose field is at p: e8, e9 or 0f 8x before it */
-static int
-is_branch_at(const uint8_t *p)
-{
-    return p[-1] == 0xE8 || p[-1] == 0xE9 || (p[-2] == 0x0F && (p[-1] & 0xF0) == 0x80);
-}
-
-/* Write hole h of a part copied to base, bound to S.  Returns -1 if a rel32
- * does not reach or an immediate does not fit. */
-static int
-patch(uint8_t *base, const _PyJitHole *h, uintptr_t S)
-{
-    uint8_t *at = base + h->offset;
-    int64_t value;
-    switch (h->patch) {
-        case _PyJit_PATCH_REL32:
-            value = (int64_t)(S - (uintptr_t)at) + h->addend;
-            if (value != (int32_t)value) {
-                return -1;
-            }
-            break;
-        case _PyJit_PATCH_VALUE32:
-            value = (int32_t)(uint32_t)(S + (uintptr_t)(intptr_t)h->addend - (uintptr_t)at);
-            break;
-        case _PyJit_PATCH_IMM32:
-            value = (int64_t)S;
-            if (value != (int32_t)value) {
-                return -1;
-            }
-            break;
-        case _PyJit_PATCH_HOME32:
-            value = (int64_t)S * (int64_t)sizeof(PyValue) + h->addend;
-            if (value != (int32_t)value) {
-                return -1;
-            }
-            break;
-        case _PyJit_PATCH_ABS64: {
-            uint64_t v = (uint64_t)S + (uint64_t)(int64_t)h->addend;
-            memcpy(at, &v, sizeof(v));
-            return 0;
-        }
-        default:
-            Py_UNREACHABLE();
-    }
-    int32_t v32 = (int32_t)value;
-    memcpy(at, &v32, sizeof(v32));
-    return 0;
-}
-
-/* The support image of the stencils, copied once per process into the JIT's
- * region (support_init()), so that every copy reaches it by rel32, and the
- * thread-local offsets of the TPOFF holes */
-static struct {
-    PyMutex lock;
-    int state;                      // 0 not tried, 1 ready, -1 failed
-    _PyJitCode code;
-    _PyJitUnwindEntry unwind;
-    intptr_t tpoff[_PyJit_STENCIL_TLS_COUNT + 1];
-} support;
-
-/* The thread pointer, which the TPOFF holes count from */
-static uintptr_t
-thread_pointer(void)
-{
-    uintptr_t tp;
-    __asm__("mov %%fs:0, %0" : "=r"(tp));
-    return tp;
-}
-
-/* The address of PLT entry of symbol, or 0 if the image has none */
-static uintptr_t
-plt_entry(uint16_t symbol)
-{
-    int32_t at = _PyJit_StencilPlt[symbol];
-    return at < 0 ? 0 : (uintptr_t)support.code.start + (uintptr_t)at;
-}
-
-/* Bind an EXTERN hole of a part at base: the symbol, or for a call or a jump
- * that does not reach it, the symbol's PLT entry.  Returns -1 if neither
- * reaches; *via_plt counts the PLT's uses. */
-static int
-patch_extern(uint8_t *base, const _PyJitHole *h, uint64_t *via_plt)
-{
-    uintptr_t S = (uintptr_t)_PyJit_StencilSymbols[h->symbol];
-    if (patch(base, h, S) == 0) {
-        return 0;
-    }
-    uintptr_t plt = plt_entry(h->symbol);
-    if (h->patch != _PyJit_PATCH_REL32 || plt == 0 || !is_branch_at(base + h->offset)) {
-        return -1;
-    }
-    (*via_plt)++;
-    return patch(base, h, plt);
-}
-
-/* One part's rows of call frame information, from the stencil's own, at
- * offset base of the code, up to limit bytes of it (a trimmed copy).  Each
- * part's rows start from the CIE's rule; the registers that the parts
- * before left saved are restored first.  saved is the set of those, by
- * DWARF number. */
-static void
-part_rows(_PyJitUnwind *u, size_t *at, uint32_t *saved, size_t base,
-          const _PyJitPart *part, uint32_t limit)
-{
-    if (part->ncfa == 0) {
-        return;
-    }
-    assert(base >= *at);
-    _PyJitUnwind_Advance(u, (uint32_t)(base - *at));
-    *at = base;
-    for (unsigned reg = 0; reg < 32; reg++) {
-        /* The return address's rule is the CIE's, which the part restates */
-        if (reg != DWRF_REG_RA && (*saved & (1u << reg))) {
-            _PyJitUnwind_Restore(u, reg);
-        }
-    }
-    *saved = 0;
-    for (uint16_t k = 0; k < part->ncfa; k++) {
-        const _PyJitCfaOp *op = &part->cfa[k];
-        if (op->pc >= limit) {
-            break;
-        }
-        _PyJitUnwind_Advance(u, (uint32_t)(base + op->pc - *at));
-        *at = base + op->pc;
-        switch (op->op) {
-            case DWRF_CFA_def_cfa:
-                _PyJitUnwind_DefCfa(u, op->reg, (uint32_t)op->value);
-                break;
-            case DWRF_CFA_def_cfa_register:
-                _PyJitUnwind_DefCfaRegister(u, op->reg);
-                break;
-            case DWRF_CFA_def_cfa_offset:
-                _PyJitUnwind_DefCfaOffset(u, (uint32_t)op->value);
-                break;
-            case DWRF_CFA_offset:
-                _PyJitUnwind_Offset(u, op->reg, (uint32_t)(-op->value / 8));
-                *saved |= 1u << op->reg;
-                break;
-            case DWRF_CFA_restore:
-                _PyJitUnwind_Restore(u, op->reg);
-                *saved &= ~(1u << op->reg);
-                break;
-            case 0x0A:
-                _PyJitUnwind_RememberState(u);
-                break;
-            case 0x0B:
-                _PyJitUnwind_RestoreState(u);
-                break;
-            default:
-                Py_UNREACHABLE();
-        }
-    }
 }
 
 /* A stub's rows at offset base: the CIE's rule, which holds at every
@@ -327,86 +173,6 @@ stub_rows(_PyJitUnwind *u, size_t *at, uint32_t *saved, size_t base)
     }
     *saved = 0;
     _PyJitUnwind_DefCfa(u, DWRF_REG_SP, 8);
-}
-
-/* The bytes of a frame for parts with ncfa ops in all */
-static size_t
-frame_bound(size_t nparts, size_t ncfa)
-{
-    return 128 + nparts * 24 + ncfa * 16;
-}
-
-static int
-support_init_locked(void)
-{
-    const _PyJitPart *part = &_PyJit_SupportPart;
-    size_t frame_offset = _Py_SIZE_ROUND_UP(part->size, 8);
-    size_t bound = frame_bound(1, part->ncfa);
-    uint8_t *frame = PyMem_RawMalloc(bound);
-    if (frame == NULL) {
-        return -1;
-    }
-    _PyJitUnwind u;
-    size_t at = 0;
-    uint32_t saved = 0;
-    _PyJitUnwind_Begin(&u, frame, part->size);
-    part_rows(&u, &at, &saved, 0, part, part->size);
-    _PyJitUnwind_End(&u);
-    size_t frame_size = _PyJitUnwind_Terminate(&u);
-    assert(frame_size <= bound);
-    if (_PyJitMemory_Alloc(frame_offset + frame_size, &support.code) < 0) {
-        PyMem_RawFree(frame);
-        return -1;
-    }
-    uint8_t *base = support.code.start;
-    memcpy(base, part->bytes, part->size);
-    memcpy(base + frame_offset, frame, frame_size);
-    PyMem_RawFree(frame);
-    uintptr_t tp = thread_pointer();
-    for (int i = 0; i < _PyJit_STENCIL_TLS_COUNT; i++) {
-        support.tpoff[i] = (intptr_t)((uintptr_t)_PyJit_StencilTls(i) - tp);
-    }
-    uint64_t via_plt = 0;
-    for (int k = 0; k < _PyJit_SUPPORT_HOLES; k++) {
-        const _PyJitHole *h = &_PyJit_SupportHoles[k];
-        int rc;
-        if (h->kind == _PyJit_HOLE_EXTERN) {
-            rc = patch_extern(base, h, &via_plt);
-        }
-        else if (h->kind == _PyJit_HOLE_SUPPORT) {
-            /* A load of a GOT slot of the image itself (clang's support
-             * functions keep some) */
-            rc = patch(base, h, (uintptr_t)base);
-        }
-        else {
-            assert(h->kind == _PyJit_HOLE_TPOFF);
-            rc = patch(base, h, (uintptr_t)support.tpoff[h->symbol]);
-        }
-        if (rc < 0) {
-            _PyJitMemory_Free(&support.code);
-            return -1;
-        }
-    }
-    if (_PyJitMemory_Seal(&support.code) < 0) {
-        _PyJitMemory_Free(&support.code);
-        return -1;
-    }
-    _PyJitUnwind_Register(&support.unwind, &support.code, frame_offset,
-                          "py::jit:support");
-    return 0;
-}
-
-/* Copy the support image, once per process; returns 0 when it is there */
-static int
-support_init(void)
-{
-    PyMutex_Lock(&support.lock);
-    if (support.state == 0) {
-        support.state = support_init_locked() == 0 ? 1 : -1;
-    }
-    int ok = support.state;
-    PyMutex_Unlock(&support.lock);
-    return ok > 0 ? 0 : -1;
 }
 
 /* Where one copy of a stencil goes in the unit */
@@ -485,7 +251,7 @@ copy_of(const _PyJitCompiler *c, int64_t j)
  * (Python/ceval_evaluator.h), each of which closes the departure window.
  * Both copies of a word bind alike, but for MISS: the word's copy misses to
  * its generic copy if it has one.  Returns 0 for a hole that
- * patch_extern() binds. */
+ * _PyJit_PatchExtern() binds. */
 static uintptr_t
 bind_hole(const _PyJitCompiler *c, uint32_t i, const placement *pl,
           const _PyJitHole *h)
@@ -521,13 +287,13 @@ bind_hole(const _PyJitCompiler *c, uint32_t i, const placement *pl,
         case _PyJit_HOLE_CLOSE_DISPATCH: return (uintptr_t)_PyEval_JitCloseDispatch;
         case _PyJit_HOLE_GEN_RETURN: return (uintptr_t)_PyEval_JitGenReturn;
         case _PyJit_HOLE_EXTERN: return 0;
-        case _PyJit_HOLE_TPOFF: return (uintptr_t)support.tpoff[h->symbol];
+        case _PyJit_HOLE_TPOFF: return (uintptr_t)_PyJitSupport_Tpoff(h->symbol);
         case _PyJit_HOLE_PART: {
             uint32_t at = h->target == _PyJit_PART_HOT ? pl->hot
                         : h->target == _PyJit_PART_COLD ? pl->cold : pl->data;
             return (uintptr_t)(c->base + at);
         }
-        case _PyJit_HOLE_SUPPORT: return (uintptr_t)support.code.start;
+        case _PyJit_HOLE_SUPPORT: return _PyJitSupport_Base();
     }
     Py_UNREACHABLE();
 }
@@ -551,8 +317,8 @@ copy_word(_PyJitCompiler *c, uint32_t i, const placement *pl)
             continue;       // the left-out jump to the next copy
         }
         int rc = h->kind == _PyJit_HOLE_EXTERN
-            ? patch_extern(at[h->part], h, &c->via_plt)
-            : patch(at[h->part], h, bind_hole(c, i, pl, h));
+            ? _PyJit_PatchExtern(at[h->part], h, &c->via_plt)
+            : _PyJit_PatchHole(at[h->part], h, bind_hole(c, i, pl, h));
         if (rc < 0) {
             return -1;
         }
@@ -633,7 +399,7 @@ mark_stale(_PyJitUnit *unit)
 static const uint8_t ENDBR64[4] = {0xF3, 0x0F, 0x1E, 0xFA};
 
 /* The bytes of a jmp at at to target, which every unit reaches by rel32
- * (patch()) */
+ * (_PyJit_PatchHole()) */
 static void
 jmp_to(uint8_t jmp[5], const uint8_t *at, const void *target)
 {
@@ -726,7 +492,7 @@ word_has_missed(PyCodeObject *code, _PyCodeExec *exec, uint32_t i)
 {
     int handler = IR_HANDLER(exec->words[i]);
     int generic = _PyJit_GenericOf(handler);
-    if (generic == handler || _PyJit_Stencils[generic].name == NULL) {
+    if (generic == handler || _PyJit_StencilTable[generic].name == NULL) {
         return NULL;
     }
     _PyFbHeader *h = _PyIR_InstrFeedback(code, exec, &exec->words[i]);
@@ -735,7 +501,7 @@ word_has_missed(PyCodeObject *code, _PyCodeExec *exec, uint32_t i)
     }
     int missed = h->state == FB_POLY || h->state == FB_MEGA || h->jit_missed ||
         h->counter.value_and_backoff != adaptive_counter_cooldown().value_and_backoff;
-    return missed ? &_PyJit_Stencils[generic] : NULL;
+    return missed ? &_PyJit_StencilTable[generic] : NULL;
 }
 
 /* A compiled copy of the word at instr missed.  The word's entry records it
@@ -939,7 +705,7 @@ emit_unit(_PyJitCompiler *c, _PyJitUnit *unit)
     size_t hot = 0, ncfa = 0, nparts = 0;
     for (uint32_t i = 0; i < nwords; i += _PyIR_WordLength(words[i])) {
         word_copy *wc = &c->copies[i];
-        const _PyJitStencil *st = &_PyJit_Stencils[IR_HANDLER(words[i])];
+        const _PyJitStencil *st = &_PyJit_StencilTable[IR_HANDLER(words[i])];
         if (st->name == NULL) {
             /* A declared gap: holes and entries that name the word go to
              * the evaluator, which runs it */
@@ -957,7 +723,7 @@ emit_unit(_PyJitCompiler *c, _PyJitUnit *unit)
         wc->copy.stencil = st;
         wc->copy.hot_size = st->parts[_PyJit_PART_HOT].size;
         uint32_t next = i + (uint32_t)_PyIR_WordLength(words[i]);
-        if (next < nwords && _PyJit_Stencils[IR_HANDLER(words[next])].name != NULL &&
+        if (next < nwords && _PyJit_StencilTable[IR_HANDLER(words[next])].name != NULL &&
             ends_in_continue(st))
         {
             wc->copy.hot_size -= 5;
@@ -1018,7 +784,7 @@ emit_unit(_PyJitCompiler *c, _PyJitUnit *unit)
 
     /* The unwind info: every part's own rows, at its place, in the order of
      * the layout */
-    size_t bound = frame_bound(nparts, ncfa);
+    size_t bound = _PyJit_FrameBound(nparts, ncfa);
     uint8_t *frame = PyMem_RawMalloc(bound);
     if (frame == NULL) {
         return 0;
@@ -1041,10 +807,10 @@ emit_unit(_PyJitCompiler *c, _PyJitUnit *unit)
             }
             const _PyJitPart *part = &pl->stencil->parts[p];
             if (p == _PyJit_PART_HOT) {
-                part_rows(&u, &at, &saved, pl->hot, part, pl->hot_size);
+                _PyJit_PartRows(&u, &at, &saved, pl->hot, part, pl->hot_size);
             }
             else {
-                part_rows(&u, &at, &saved, pl->cold, part, part->size);
+                _PyJit_PartRows(&u, &at, &saved, pl->cold, part, part->size);
             }
         }
     }
@@ -1165,7 +931,7 @@ compile(PyCodeObject *code, _PyCodeExec *exec, _PyInterpreterFrame *evaluating)
     if (interp->ceval.jit_dead != NULL) {
         reclaim(interp, evaluating);
     }
-    if (support_init() < 0) {
+    if (_PyJitSupport_Init() < 0) {
         /* No code memory, or the support image does not reach: no unit
          * will compile */
         never_again(exec);
@@ -1279,7 +1045,7 @@ loop_body_bytes(PyCodeObject *code, _PyCodeExec *exec)
         for (uint32_t k = i; k < next && k <= nwords; k++) {
             before[k] = hot;
         }
-        const _PyJitStencil *st = &_PyJit_Stencils[IR_HANDLER(words[i])];
+        const _PyJitStencil *st = &_PyJit_StencilTable[IR_HANDLER(words[i])];
         if (st->name != NULL) {
             hot += word_has_run(code, exec, i)
                    ? st->parts[_PyJit_PART_HOT].size : STUB_SIZE;

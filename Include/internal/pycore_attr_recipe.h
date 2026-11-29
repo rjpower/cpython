@@ -142,12 +142,6 @@ _PyAttr_PolyMethod(const _PyInterpreterFrame *frame, const _PyFbAttr *fb,
     return true;
 }
 
-static inline PyValueBorrow
-_PyAttr_BorrowMethod(_PyAttrRecipe r)
-{
-    return _PyValueGuarded_Load(r.class_value);
-}
-
 static inline bool
 _PyAttr_InstanceVersion(PyObject *o, _PyAttrRecipe r)
 {

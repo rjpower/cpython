@@ -422,6 +422,56 @@ class ViewTests(unittest.TestCase):
                       "MANAGED_DICT_OFFSET + (r).offset))", text)
 
 
+# The recipe's guarded word as a borrow, duplicated before anything can
+# reenter; @run stands for a row that runs Python
+GUARDED = """\
+extern helper @run()
+  -> Unit
+  effects(runs_python)
+  c RUN as unit
+  evidence(
+    review: "r",
+    contract: "c");
+
+macro obj.TestCached(%r: Recipe<Attr>)
+  -> O
+  effects(runs_python)
+  feedback()
+  c _PyTest_Cached
+{
+^entry:
+  %cached = fb.Load %r, class_value : B
+  %value = own.Dup %cached : O
+  call.Leaf @run() : Unit
+  cf.Exit %value
+}
+"""
+
+
+class GuardedWordTests(unittest.TestCase):
+    """The G kind: a recipe's guarded word loads as a borrow that dies at
+    reentry"""
+
+    def test_a_guarded_word_loads_as_a_borrow(self):
+        self.assertEqual(verified(GUARDED), [])
+
+    def test_the_borrow_dies_at_reentry(self):
+        src = GUARDED.replace(
+            "  %value = own.Dup %cached : O\n  call.Leaf @run() : Unit\n",
+            "  call.Leaf @run() : Unit\n  %value = own.Dup %cached : O\n")
+        found = verified(src)
+        self.assertTrue(any("cached" in m and "@run" in m for m in found), found)
+
+    def test_c(self):
+        src = GUARDED.replace("  call.Leaf @run() : Unit\n", "").replace(
+            "effects(runs_python)\n  feedback()", "effects()\n  feedback()")
+        self.assertIn("cached = _PyValueGuarded_Load((r).class_value);", view_c(src))
+
+    def test_the_member_is_a_guarded_word(self):
+        checks = "\n".join(rop_layouts.layout_checks(rop_check.check([LAYOUTS]).layouts))
+        self.assertIn("_Generic(((_PyAttrRecipe *)0)->class_value, _PyValueGuarded: 1", checks)
+
+
 class FeedbackEntryTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

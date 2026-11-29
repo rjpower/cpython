@@ -30,7 +30,7 @@ from rop_catalog import (HEAD_FLAG_ENUMS, CONVENTIONS, ENVIRONMENT, Convention, 
                          WIDEST_IMMEDIATE, DebtKind,
                          Effect, ExcRole, ExitKind, Fact, FieldKind, FrameRole, Handle, PcRole,
                          Region, RowKind, Scalar, Schema, SchemaCtor, Select, Slot, Wrap)
-from rop_model import (LOCALS, RESULT_CASE, Arm, flat_stmts, Binding, Block, BoolLit, Branch, Call,
+from rop_model import (GuardedKind, LOCALS, RESULT_CASE, Arm, flat_stmts, Binding, Block, BoolLit, Branch, Call,
                        CallTerm, Cases, Contract, Debt, Decl, Diagnostic, Each, Edge, Encoding,
                        EnumDecl, Placement,
                        EnumType, Exit, Expr, Extern, FactUse, Family, Goto, Graph,
@@ -2428,8 +2428,11 @@ def type_of_make_recipe(c: Checker, scope: Scope, e: Call, block: str, i: int
         if f.name in seen:
             c.report(ref.span, d, f"{e.callee}: {ref.path} is set twice")
         seen.add(f.name)
+        # A guarded word is copied from the entry's, through its pointer
         want = (LayoutType(f.kind.of.name) if isinstance(f.kind, InlineKind)
-                and isinstance(f.kind.of, LayoutRef) else rop_layouts.init_type(f.kind))
+                and isinstance(f.kind.of, LayoutRef)
+                else LayoutType("ValueGuarded") if isinstance(f.kind, GuardedKind)
+                else rop_layouts.init_type(f.kind))
         if want is not None:
             expect(c, scope, v, want, block, i, outer=False)
     return SchemaType(SchemaCtor.Recipe, lay.schema)

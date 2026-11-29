@@ -22,7 +22,7 @@ from rop_catalog import (CONVENTIONS, ENVIRONMENT_C, AccessMode, LayoutRole, CRe
                          CSource, CTest, DebtKind, Effect, FieldKind, Handle, Scalar, Schema, SchemaCtor,
                          PcRole, Slot, Wrap)
 from rop_check import COLD_EXITS, FRAME_ALLOCATE, GraphInfo, Program, enum_c_name, enum_of_member, expand_debts, fixed_locals, expand_group, group_part_decls, group_parts, is_args
-from rop_model import (Arm, EnumType, BoolLit, Branch, Binding, Block, Call, CallTerm,
+from rop_model import (GuardedKind, Arm, EnumType, BoolLit, Branch, Binding, Block, Call, CallTerm,
                        Cases, Debt, Each, Edge, Exit, Expr, Extern, Goto, Guard,
                        HandleType, Let, Name, Nat, Null, Placement, Publish,
                        ScalarType, SchemaType, SchemaVar, SpanLit, Target, Type,
@@ -1203,6 +1203,8 @@ class ArmLowerer:
             assert f is not None
             arrow = "->" if t.ctor is SchemaCtor.Fb else "."
             text = f"({self.expr_text(base)}){arrow}{f.member}"
+            if isinstance(f.kind, GuardedKind):
+                return f"_PyValueGuarded_Load({text})"
             return f"(&{text})" if isinstance(f.kind, InlineKind) else text
         if e.callee == TYPE_OBJECT:
             (arg,) = e.args
@@ -1219,7 +1221,7 @@ class ArmLowerer:
                 assert f is not None
                 text = self.expr_text(v)
                 members.append(f".{f.member} = " + (f"*({text})" if isinstance(
-                    f.kind, InlineKind) else text))
+                    f.kind, (InlineKind, GuardedKind)) else text))
             return f"(({lays.by_name[ref.layout].ctype}){{{', '.join(members)}}})"
         if e.callee in rop_layouts.ARITH:
             return self.arith_expr(e, None)

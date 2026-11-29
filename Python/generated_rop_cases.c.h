@@ -18644,6 +18644,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             PyValue *const home_obj = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow v;
             PyObject * o;
+            PyValueBorrow cached;
             PyValue result;
             PyValue own_obj = PyValue_NULL;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
@@ -18669,7 +18670,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             if (Py_UNLIKELY(!_PyAttr_ClassCurrent(o, r))) {
                 JUMP_TO_PREDICTED(GetAttr_Generic);
             }
-            result = PyValue_DUP(_PyAttr_BorrowMethod(r));
+            cached = _PyValueGuarded_Load((r).class_value);
+            result = PyValue_DUP(cached);
             own_obj = IR_HOME_TAKE(home_obj, B, 0);
             assert(PyValue_IsNull(*home_dst));
             IR_HOME_WRITE(home_dst, A, 0, result);
@@ -18704,6 +18706,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             PyValue *const home_obj = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow v;
             PyObject * o;
+            PyValueBorrow cached;
             PyValue result;
             PyValue own_obj = PyValue_NULL;
             PyValue old_dst;
@@ -18729,7 +18732,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             if (Py_UNLIKELY(!_PyAttr_ClassCurrent(o, r))) {
                 JUMP_TO_PREDICTED(GetAttr_Generic);
             }
-            result = PyValue_DUP(_PyAttr_BorrowMethod(r));
+            cached = _PyValueGuarded_Load((r).class_value);
+            result = PyValue_DUP(cached);
             if (!(ir_word & IR_F_LOCAL_B)) {
                 own_obj = IR_HOME_TAKE(home_obj, B, 0);
             }
@@ -18783,6 +18787,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             PyDictValues * valid_inline_values2_iv;
             uint8_t valid_inline_values2_valid;
             bool valid_inline_values2_nonzero;
+            PyValueBorrow cached;
             PyValue result;
             PyValue own_obj = PyValue_NULL;
             PyValue old_dst;
@@ -18831,7 +18836,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             if (Py_UNLIKELY(!(valid_inline_values_r2))) {
                 JUMP_TO_PREDICTED(GetAttr_Generic);
             }
-            result = PyValue_DUP(_PyAttr_BorrowMethod(r));
+            cached = _PyValueGuarded_Load((r).class_value);
+            result = PyValue_DUP(cached);
             if (!(ir_word & IR_F_LOCAL_B)) {
                 own_obj = IR_HOME_TAKE(home_obj, B, 0);
             }
@@ -18884,6 +18890,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             uint32_t instance_version1_version;
             uint32_t instance_version1_want;
             bool instance_version1_same;
+            PyValueBorrow cached;
             PyValue result;
             PyValue own_obj = PyValue_NULL;
             PyValue old_dst;
@@ -18915,7 +18922,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             if (Py_UNLIKELY(!(instance_version_r1))) {
                 JUMP_TO_PREDICTED(GetAttr_Generic);
             }
-            result = PyValue_DUP(_PyAttr_BorrowMethod(r));
+            cached = _PyValueGuarded_Load((r).class_value);
+            result = PyValue_DUP(cached);
             if (!(ir_word & IR_F_LOCAL_B)) {
                 own_obj = IR_HOME_TAKE(home_obj, B, 0);
             }
@@ -18965,6 +18973,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             PyDictValues * valid_inline_values2_iv;
             uint8_t valid_inline_values2_valid;
             bool valid_inline_values2_nonzero;
+            PyValueBorrow cached;
             PyValue method;
             PyValue receiver;
             PyValue *const home_callable = &IR_SLOT(IR_A(ir_word));
@@ -19010,7 +19019,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             if (Py_UNLIKELY(!(valid_inline_values_r2))) {
                 JUMP_TO_PREDICTED(GetMethod_Generic);
             }
-            method = PyValue_DUP(_PyAttr_BorrowMethod(r));
+            cached = _PyValueGuarded_Load((r).class_value);
+            method = PyValue_DUP(cached);
             receiver = PyValue_DUP(IR_HOME_LOAD(home_obj, C, 0));
             assert(PyValue_IsNull(*home_callable));
             assert(PyValue_IsNull(*home_self_dst));
@@ -19050,6 +19060,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             PyDictValues * valid_inline_values2_iv;
             uint8_t valid_inline_values2_valid;
             bool valid_inline_values2_nonzero;
+            PyValueBorrow cached;
             PyValue method;
             PyValue receiver;
             PyValue old_callable;
@@ -19096,7 +19107,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             if (Py_UNLIKELY(!(valid_inline_values_r2))) {
                 JUMP_TO_PREDICTED(GetMethod_Generic);
             }
-            method = PyValue_DUP(_PyAttr_BorrowMethod(r));
+            cached = _PyValueGuarded_Load((r).class_value);
+            method = PyValue_DUP(cached);
             receiver = ((ir_word & IR_F_LOCAL_C) ? PyValue_DUP(IR_HOME_LOAD(home_obj, C, 0)) : IR_HOME_TAKE(home_obj, C, 0));
             old_callable = IR_HOME_LOAD(home_callable, A, 0);
             old_self_dst = IR_HOME_LOAD(home_self_dst, B, 0);
@@ -19239,6 +19251,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             PyDictValues * valid_inline_values2_iv;
             uint8_t valid_inline_values2_valid;
             bool valid_inline_values2_nonzero;
+            PyValueBorrow cached;
             PyValue method;
             PyValue receiver;
             PyValue *const home_callable = &IR_SLOT(IR_A(ir_word));
@@ -19281,7 +19294,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             if (Py_UNLIKELY(!(receiver_valid_r1))) {
                 JUMP_TO_PREDICTED(GetMethod_Generic);
             }
-            method = PyValue_DUP(_PyAttr_BorrowMethod(r));
+            cached = _PyValueGuarded_Load((r).class_value);
+            method = PyValue_DUP(cached);
             receiver = PyValue_DUP(IR_HOME_LOAD(home_obj, C, 0));
             assert(PyValue_IsNull(*home_callable));
             assert(PyValue_IsNull(*home_self_dst));
@@ -19316,6 +19330,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             PyDictValues * valid_inline_values2_iv;
             uint8_t valid_inline_values2_valid;
             bool valid_inline_values2_nonzero;
+            PyValueBorrow cached;
             PyValue method;
             PyValue receiver;
             PyValue old_callable;
@@ -19359,7 +19374,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             if (Py_UNLIKELY(!(receiver_valid_r1))) {
                 JUMP_TO_PREDICTED(GetMethod_Generic);
             }
-            method = PyValue_DUP(_PyAttr_BorrowMethod(r));
+            cached = _PyValueGuarded_Load((r).class_value);
+            method = PyValue_DUP(cached);
             receiver = ((ir_word & IR_F_LOCAL_C) ? PyValue_DUP(IR_HOME_LOAD(home_obj, C, 0)) : IR_HOME_TAKE(home_obj, C, 0));
             old_callable = IR_HOME_LOAD(home_callable, A, 0);
             old_self_dst = IR_HOME_LOAD(home_self_dst, B, 0);
@@ -19412,6 +19428,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             uint32_t instance_version1_version;
             uint32_t instance_version1_want;
             bool instance_version1_same;
+            PyValueBorrow cached;
             PyValue method;
             PyValue receiver;
             PyValue *const home_callable = &IR_SLOT(IR_A(ir_word));
@@ -19444,7 +19461,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             if (Py_UNLIKELY(!(instance_version_r1))) {
                 JUMP_TO_PREDICTED(GetMethod_Generic);
             }
-            method = PyValue_DUP(_PyAttr_BorrowMethod(r));
+            cached = _PyValueGuarded_Load((r).class_value);
+            method = PyValue_DUP(cached);
             receiver = PyValue_DUP(IR_HOME_LOAD(home_obj, C, 0));
             assert(PyValue_IsNull(*home_callable));
             assert(PyValue_IsNull(*home_self_dst));
@@ -19481,6 +19499,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             uint32_t instance_version1_version;
             uint32_t instance_version1_want;
             bool instance_version1_same;
+            PyValueBorrow cached;
             PyValue method;
             PyValue receiver;
             PyValue old_callable;
@@ -19514,7 +19533,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             if (Py_UNLIKELY(!(instance_version_r1))) {
                 JUMP_TO_PREDICTED(GetMethod_Generic);
             }
-            method = PyValue_DUP(_PyAttr_BorrowMethod(r));
+            cached = _PyValueGuarded_Load((r).class_value);
+            method = PyValue_DUP(cached);
             receiver = ((ir_word & IR_F_LOCAL_C) ? PyValue_DUP(IR_HOME_LOAD(home_obj, C, 0)) : IR_HOME_TAKE(home_obj, C, 0));
             old_callable = IR_HOME_LOAD(home_callable, A, 0);
             old_self_dst = IR_HOME_LOAD(home_self_dst, B, 0);
@@ -19567,6 +19587,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             bool instance_version1_same;
             PyObject * lazy_dict_absent2_d;
             bool lazy_dict_absent2_absent;
+            PyValueBorrow cached;
             PyValue method;
             PyValue receiver;
             PyValue old_callable;
@@ -19607,7 +19628,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             if (Py_UNLIKELY(!(lazy_dict_absent_r2))) {
                 JUMP_TO_PREDICTED(GetMethod_Generic);
             }
-            method = PyValue_DUP(_PyAttr_BorrowMethod(r));
+            cached = _PyValueGuarded_Load((r).class_value);
+            method = PyValue_DUP(cached);
             receiver = ((ir_word & IR_F_LOCAL_C) ? PyValue_DUP(IR_HOME_LOAD(home_obj, C, 0)) : IR_HOME_TAKE(home_obj, C, 0));
             old_callable = IR_HOME_LOAD(home_callable, A, 0);
             old_self_dst = IR_HOME_LOAD(home_self_dst, B, 0);

@@ -230,7 +230,8 @@ layout AttrRecipe c _PyAttrRecipe recipe(Attr) {
   read_kind: U32 init c read_kind;
   shape_to: U32 init c shape_to;
   values_layout: Bool init c values_layout;
-  class_value: Inline<ValueGuarded> init c class_value;
+  // The cached method or class value, alive while the recipe's guards hold
+  class_value: G init c class_value;
 }
 
 layout GlobalRecipe c _PyGlobalRecipe recipe(Global) {

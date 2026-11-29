@@ -42,7 +42,7 @@ from rop_check import (COLD_EXITS, CONVENTIONS, CANDIDATE, COUNT, FRAME_ALLOCATE
                        UNWRAP, source_files, Program, feedback_schemas,
                        is_linear, is_source, result_cases)
 import rop_check
-from rop_model import (RESULT_CASE, Arm, Binding, Block, BoolLit, Branch, Call,
+from rop_model import (GuardedKind, RESULT_CASE, Arm, Binding, Block, BoolLit, Branch, Call,
                        EffectDecl,
                        CallTerm, Cases, Contract, Diagnostic, Each, Exit, Expr, Extern,
                        FactUse, Family, Goto, Guard, HandleType, Let, Macro, Name, Nat,
@@ -1255,8 +1255,31 @@ def field_op(w: Walk, st: State, e: Call, vid: str) -> None:
                      "r) and fb.ValuesRecipe(r) of one recipe r, which no dominating fact "
                      "proves")
     elif e.callee == FB_LOAD:
+        t = name_type(w, e.args[0].name) if isinstance(e.args[0], Name) else None
+        lay = lays.of_schema_type(t) if isinstance(t, SchemaType) else None
+        f = lays.field(lay.name, e.args[1].name) if lay and isinstance(e.args[1], Name) else None
+        if f is not None and isinstance(f.kind, GuardedKind):
+            # A guarded word: alive while the guards that admitted the recipe
+            # hold, which reentry may undo
+            st.refs[vid] = Ref(RefKind.control, e.span, what)
         if args[0] is not None and args[0] in w.fb and isinstance(e.args[1], Name):
             w.feedback.append((AccessMode.read, f"entry.{e.args[1].name}", e.span, what))
+
+
+def name_type(w: Walk, name: str) -> Type | None:
+    """The declared type of a value: a let's, a block parameter's or a
+    macro parameter's"""
+    if name in w.lets:
+        return w.lets[name].type
+    for b in w.blocks.values():
+        for p in b.params:
+            if p.name == name:
+                return p.type
+    if w.macro is not None:
+        for p in w.macro.params:
+            if p.name == name:
+                return p.type
+    return w.operands.get(name)
 
 
 # What obj.InlineValues reads: the object's type and its basic size

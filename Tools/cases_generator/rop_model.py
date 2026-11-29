@@ -792,8 +792,14 @@ class InlineKind:
     of: LayoutRef | ArrayKind
 
 
+@dataclass(frozen=True, slots=True)
+class GuardedKind:
+    """`G`: a guarded word (_PyValueGuarded), non-owning metadata that a
+    version guard keeps alive; a load is a borrow that dies at reentry"""
+
+
 # A Head field (HandleType Head) holds an instruction head of this image
-FieldType = Union[ScalarType, WordKind, PtrKind, InlineKind, HandleType]
+FieldType = Union[ScalarType, WordKind, PtrKind, InlineKind, HandleType, GuardedKind]
 
 
 @dataclass(frozen=True, slots=True)

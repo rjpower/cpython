@@ -25,7 +25,7 @@ from rop_model import (RESULT_CASE, ArrayKind, BoolLit, Branch, Call, Exit,
                        Expr, FactDecl, FieldRef, FieldType, Goto, Graph, HandleType,
                        InlineKind, Layout, LayoutField, LayoutRef, LayoutType, Let, Macro,
                        Name, Nat, PtrKind, ScalarType, SchemaType, SrcSpan, Type, WordKind,
-                       WrapType)
+                       WrapType, GuardedKind)
 
 # The root layout: every object (plain `Obj`) proves it
 OBJECT = "Object"
@@ -273,6 +273,8 @@ def access_type(kind: FieldType, indexed: bool) -> Type | None:
         return None
     if isinstance(kind, WordKind):
         return element_type(kind)
+    if isinstance(kind, GuardedKind):
+        return HandleType(Handle.B)
     return kind
 
 
@@ -352,6 +354,8 @@ def ctype_of(layouts: Layouts, kind: FieldType | ArrayKind | LayoutRef) -> str:
     if isinstance(kind, HandleType):
         assert kind.handle is Handle.Head
         return "_PyInstr *"
+    if isinstance(kind, GuardedKind):
+        return "_PyValueGuarded"
     if isinstance(kind, WordKind):
         return "PyValue"
     if isinstance(kind, LayoutRef):

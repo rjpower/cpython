@@ -371,7 +371,8 @@ def check_families(program: Program, broken: set[str]) -> list[Diagnostic]:
     """A miss reaches the family's generic arm on unchanged state: the
     generic arm must take every exit but miss that its specialized arms
     take, and must not miss itself (the restart check of each miss is in
-    the walk)."""
+    the walk).  An observer arm is run by the observing evaluator for every
+    word, never by a miss, so its exits (a callback's redirect) are its own."""
     out = []
     for fam in program.families.values():
         generics = generic_arms(program, fam.name)
@@ -384,7 +385,7 @@ def check_families(program: Program, broken: set[str]) -> list[Diagnostic]:
             continue
         generic = generics[0]
         for arm in program.arms_of(fam.name):
-            if arm is generic or arm.name in broken:
+            if arm is generic or arm.name in broken or arm.observes:
                 continue
             extra = [e for e in arm.contract.exits
                      if e != "miss" and e not in generic.contract.exits]

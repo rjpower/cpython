@@ -1,5 +1,5 @@
 /* The generator transfer steps (rule 13), for the transfers that are not
- * plain: a callback, a hook, a monitor or a pending redirect must observe
+ * plain: a callback, a hook or a monitor must observe
  * them.  The plain transfers run in the evaluator, in the VM routine
  * gen_return (Python/ceval_routines.h).  A step takes the value that it transfers
  * as the word of its call, and returns the frame and next word to run, or no
@@ -19,7 +19,7 @@ GEN_STEP(GEN_REDIRECT_EFFECT);
 
 GEN_STEP(GEN_REDIRECT_EFFECT)
 {
-    generator_publish_redirected(tstate, frame, generator_payload(ir_word));
+    _PyFrame_PublishReturnSlot(frame, generator_payload(ir_word));
     frame = tstate->current_frame;
     next_instr = frame->instr_ptr;
     LLTRACE_RESUME_FRAME();

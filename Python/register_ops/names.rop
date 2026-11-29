@@ -12,7 +12,7 @@ point GlobalRead.Done(current, next_head, clear) keep() spent() defs(dst);
 // namespace runs Python (__getitem__), and a lazy import value is reified,
 // so a debugger's jump can move the frame while it runs.
 macro global_at_origin(n:Name)
-  cases(ok(z:O), err(e:Err), redirected(r:Route))
+  cases(ok(z:O), err(e:Err))
   effects(runs_python, raises, releases)
   feedback()
 {
@@ -22,15 +22,7 @@ macro global_at_origin(n:Name)
       err -> Failed();
     }
   Check(value:O):
-    call redirect_status(frame) {
-      running -> Done(value);
-      redirected -> Moved(value);
-    }
-  Done(kept:O):
-    exit ok(kept);
-  Moved(r:Route, dropped:O):
-    let _:Unit = discard_result(dropped);
-    exit redirected(r);
+    exit ok(value);
   Failed(e:Err):
     exit err(e);
 }
@@ -149,7 +141,7 @@ macro adapt_before_use_global(f:Fb<Global>, n:Name)
 arm GlobalRead.Generic shared
   effects(runs_python, raises, releases on (dst))
   feedback(read(entry), write(entry), write(handler))
-  exits(next, again, raise, redirect)
+  exits(next, again, raise)
 {
   entry():
     call adapt_before_use_global(fb, name) {
@@ -162,15 +154,12 @@ arm GlobalRead.Generic shared
     call global_at_origin(name) {
       ok -> Result();
       err -> Failed();
-      redirected -> Gone();
     }
   Result(z:O):
     publish [dst = z] retire [old(dst)] at GlobalRead.Done;
     exit next();
   Failed(e:Err):
     exit raise(GlobalRead.Failed, e);
-  Gone(route:Route):
-    exit redirect(route);
 }
 
 arm GlobalRead.Module inline over(locals: T; rest) entry(module)

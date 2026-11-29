@@ -541,12 +541,12 @@ macro bad(s:Span<O>) cases(done()) effects(releases) feedback() {
     ]),
     ('h04 completion at redirect', """\
 extern helper eat(s:Src) -> Unit effects(writes, releases) spends(s) pending;
-extern helper redirect_status(f:Frame) cases(running(), redirected(r:Route)) effects(reads) pending;
+extern helper frame_moved(f:Frame) cases(running(), redirected(r:Route)) effects(reads) pending;
 family F(x:Src) exits(next, redirect);
 arm F.Bad split effects(reads, writes, releases) feedback() exits(next, redirect) {
   entry():
     let _:Unit = eat(x);
-    call redirect_status(frame) {
+    call frame_moved(frame) {
       running -> Next();
       redirected -> Gone();
     }

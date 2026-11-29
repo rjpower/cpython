@@ -827,14 +827,14 @@ extern helper retire_frame_empty(t:Thread, d:DeadFrame) -> Unit
     contract: "As retire_frame, over the fixed slots only.");
 
 // The value goes to the caller's return slot; the head where the caller
-// goes on, which a pending redirect may have moved
+// goes on
 extern helper deliver(c:Frame, v:O) -> Head
   effects(writes, releases)
   c _PyRop_Deliver as pointer inline
   evidence(
     review: "P4. ceval.c: _PyFrame_SetReturnValue, then the caller's return_pc.",
     contract: "The slot's old value is released after the write, as STORE_FAST"
-              "does; a redirect completes first (_PyFrame_SetReturnValueRare).");
+              "does; no state other than the slot changes.");
 
 // A generator frame's return: the generator's consumer completes and goes
 // on at its head, or a redirect moved it, or the completion raised in the

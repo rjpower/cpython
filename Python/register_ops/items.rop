@@ -99,7 +99,7 @@ extern helper slice_from_parts(parts:Span<Src>)
 // Each macro runs its row once on the anchored operands.  A redirect that
 // won while Python ran discharges the result that was not committed.
 macro getitem_at_origin(a:Anchors)
-  cases(ok(z:O), err(e:Err), redirected(r:Route))
+  cases(ok(z:O), err(e:Err))
   effects(runs_python, raises, releases)
   feedback()
   borrows(a)
@@ -110,21 +110,13 @@ macro getitem_at_origin(a:Anchors)
       err -> Failed();
     }
   Check(value:O):
-    call redirect_status(frame) {
-      running -> Done(value);
-      redirected -> Moved(value);
-    }
-  Done(kept:O):
-    exit ok(kept);
-  Moved(r:Route, dropped:O):
-    let _:Unit = discard_result(dropped);
-    exit redirected(r);
+    exit ok(value);
   Failed(e:Err):
     exit err(e);
 }
 
 macro binary_slice_at_origin(a:Anchors)
-  cases(ok(z:O), err(e:Err), redirected(r:Route))
+  cases(ok(z:O), err(e:Err))
   effects(runs_python, raises, releases)
   feedback()
   borrows(a)
@@ -135,21 +127,13 @@ macro binary_slice_at_origin(a:Anchors)
       err -> Failed();
     }
   Check(value:O):
-    call redirect_status(frame) {
-      running -> Done(value);
-      redirected -> Moved(value);
-    }
-  Done(kept:O):
-    exit ok(kept);
-  Moved(r:Route, dropped:O):
-    let _:Unit = discard_result(dropped);
-    exit redirected(r);
+    exit ok(value);
   Failed(e:Err):
     exit err(e);
 }
 
 macro setitem_at_origin(a:Anchors)
-  cases(ok(), err(e:Err), redirected(r:Route))
+  cases(ok(), err(e:Err))
   effects(runs_python, raises)
   feedback()
   borrows(a)
@@ -160,20 +144,13 @@ macro setitem_at_origin(a:Anchors)
       err -> Failed();
     }
   Check():
-    call redirect_status(frame) {
-      running -> Done();
-      redirected -> Moved();
-    }
-  Done():
     exit ok();
-  Moved(r:Route):
-    exit redirected(r);
   Failed(e:Err):
     exit err(e);
 }
 
 macro delitem_at_origin(a:Anchors)
-  cases(ok(), err(e:Err), redirected(r:Route))
+  cases(ok(), err(e:Err))
   effects(runs_python, raises)
   feedback()
   borrows(a)
@@ -184,20 +161,13 @@ macro delitem_at_origin(a:Anchors)
       err -> Failed();
     }
   Check():
-    call redirect_status(frame) {
-      running -> Done();
-      redirected -> Moved();
-    }
-  Done():
     exit ok();
-  Moved(r:Route):
-    exit redirected(r);
   Failed(e:Err):
     exit err(e);
 }
 
 macro store_slice_at_origin(a:Anchors)
-  cases(ok(), err(e:Err), redirected(r:Route))
+  cases(ok(), err(e:Err))
   effects(runs_python, raises)
   feedback()
   borrows(a)
@@ -208,14 +178,7 @@ macro store_slice_at_origin(a:Anchors)
       err -> Failed();
     }
   Check():
-    call redirect_status(frame) {
-      running -> Done();
-      redirected -> Moved();
-    }
-  Done():
     exit ok();
-  Moved(r:Route):
-    exit redirected(r);
   Failed(e:Err):
     exit err(e);
 }
@@ -260,7 +223,7 @@ arm GetItem.Getitem split
 arm GetItem.Generic split
   effects(runs_python, reads, writes, raises, releases on (dst), switches_frame)
   feedback(read(entry), write(entry), write(handler))
-  exits(next, again, enter, raise, redirect)
+  exits(next, again, enter, raise)
 {
   entry():
     call adapt_before_use_getitem(fb, obj, key) {
@@ -281,7 +244,6 @@ arm GetItem.Generic split
     call getitem_at_origin(a) {
       ok -> Result();
       err -> Failed();
-      redirected -> Gone();
     }
   Result(z:O):
     publish [dst = z] retire [roots(a), spent(key), spent(obj), old(dst)] at GetItem.Done;
@@ -289,15 +251,12 @@ arm GetItem.Generic split
   Failed(e:Err):
     let saved:Err = retire_failed_call(a, [key, obj], e);
     exit raise(GetItem.Failed, saved);
-  Gone(route:Route):
-    let current_route:Route = retire_abandoned(a, route);
-    exit redirect(current_route);
 }
 
 arm SetItem.Generic shared
   effects(runs_python, raises)
   feedback(read(entry), write(entry), write(handler))
-  exits(next, again, raise, redirect)
+  exits(next, again, raise)
 {
   entry():
     call adapt_before_use_setitem(fb, obj, key) {
@@ -311,7 +270,6 @@ arm SetItem.Generic shared
     call setitem_at_origin(a) {
       ok -> Result();
       err -> Failed();
-      redirected -> Gone();
     }
   Result():
     publish [] retire [roots(a), spent(key), spent(obj), spent(value)] at SetItem.Done;
@@ -319,22 +277,18 @@ arm SetItem.Generic shared
   Failed(e:Err):
     let saved:Err = retire_failed_call(a, [key, obj, value], e);
     exit raise(SetItem.Failed, saved);
-  Gone(route:Route):
-    let current_route:Route = retire_abandoned(a, route);
-    exit redirect(current_route);
 }
 
 arm DelItem.Generic shared
   effects(runs_python, raises)
   feedback()
-  exits(next, raise, redirect)
+  exits(next, raise)
 {
   entry():
     let a:Anchors = anchor_for_call([obj, key]);
     call delitem_at_origin(a) {
       ok -> Result();
       err -> Failed();
-      redirected -> Gone();
     }
   Result():
     publish [] retire [roots(a), spent(key), spent(obj)] at DelItem.Done;
@@ -342,22 +296,18 @@ arm DelItem.Generic shared
   Failed(e:Err):
     let saved:Err = retire_failed_call(a, [key, obj], e);
     exit raise(DelItem.Failed, saved);
-  Gone(route:Route):
-    let current_route:Route = retire_abandoned(a, route);
-    exit redirect(current_route);
 }
 
 arm SliceRead.Generic shared
   effects(runs_python, raises, releases on (dst))
   feedback()
-  exits(next, raise, redirect)
+  exits(next, raise)
 {
   entry():
     let a:Anchors = anchor_for_call([obj, start, stop]);
     call binary_slice_at_origin(a) {
       ok -> Result();
       err -> Failed();
-      redirected -> Gone();
     }
   Result(z:O):
     publish [dst = z] retire [roots(a), spent(stop), spent(start), spent(obj), old(dst)] at SliceRead.Done;
@@ -365,22 +315,18 @@ arm SliceRead.Generic shared
   Failed(e:Err):
     let saved:Err = retire_failed_call(a, [stop, start, obj], e);
     exit raise(SliceRead.Failed, saved);
-  Gone(route:Route):
-    let current_route:Route = retire_abandoned(a, route);
-    exit redirect(current_route);
 }
 
 arm SliceWrite.Generic shared
   effects(runs_python, raises)
   feedback()
-  exits(next, raise, redirect)
+  exits(next, raise)
 {
   entry():
     let a:Anchors = anchor_for_call([obj, start, stop, value]);
     call store_slice_at_origin(a) {
       ok -> Result();
       err -> Failed();
-      redirected -> Gone();
     }
   Result():
     publish [] retire [roots(a), spent(stop), spent(start), spent(obj), spent(value)] at SliceWrite.Done;
@@ -388,9 +334,6 @@ arm SliceWrite.Generic shared
   Failed(e:Err):
     let saved:Err = retire_failed_call(a, [stop, start, obj, value], e);
     exit raise(SliceWrite.Failed, saved);
-  Gone(route:Route):
-    let current_route:Route = retire_abandoned(a, route);
-    exit redirect(current_route);
 }
 
 arm BuildSlice.Generic shared
@@ -568,7 +511,7 @@ extern helper dict_store(v:B, k:B, x:B)
               "Callbacks: __hash__, __eq__ of keys.");
 
 macro list_slice_at_origin(a:Anchors)
-  cases(ok(z:O), err(e:Err), redirected(r:Route))
+  cases(ok(z:O), err(e:Err))
   effects(runs_python, raises, releases)
   feedback()
   borrows(a)
@@ -579,21 +522,13 @@ macro list_slice_at_origin(a:Anchors)
       err -> Failed();
     }
   Check(value:O):
-    call redirect_status(frame) {
-      running -> Done(value);
-      redirected -> Moved(value);
-    }
-  Done(kept:O):
-    exit ok(kept);
-  Moved(r:Route, dropped:O):
-    let _:Unit = discard_result(dropped);
-    exit redirected(r);
+    exit ok(value);
   Failed(e:Err):
     exit err(e);
 }
 
 macro dict_store_at_origin(a:Anchors)
-  cases(ok(), err(e:Err), redirected(r:Route))
+  cases(ok(), err(e:Err))
   effects(runs_python, raises)
   feedback()
   borrows(a)
@@ -604,14 +539,7 @@ macro dict_store_at_origin(a:Anchors)
       err -> Failed();
     }
   Check():
-    call redirect_status(frame) {
-      running -> Done();
-      redirected -> Moved();
-    }
-  Done():
     exit ok();
-  Moved(r:Route):
-    exit redirected(r);
   Failed(e:Err):
     exit err(e);
 }
@@ -831,7 +759,7 @@ arm GetItem.UnicodeAsciiChar inline entry(unicode_char)
 arm GetItem.ListSlice shared over(locals: TTT; rest) entry(list_slice)
   effects(runs_python, raises, releases on (dst))
   feedback()
-  exits(next, miss, raise, redirect)
+  exits(next, miss, raise)
 {
   entry():
     let l:B = use(obj);
@@ -842,7 +770,6 @@ arm GetItem.ListSlice shared over(locals: TTT; rest) entry(list_slice)
     call list_slice_at_origin(a) {
       ok -> Result();
       err -> Failed();
-      redirected -> Gone();
     }
   Result(z:O):
     publish [dst = z] retire [roots(a), spent(key), spent(obj), old(dst)] at GetItem.Done;
@@ -850,15 +777,12 @@ arm GetItem.ListSlice shared over(locals: TTT; rest) entry(list_slice)
   Failed(e:Err):
     let saved:Err = retire_failed_call(a, [key, obj], e);
     exit raise(GetItem.Failed, saved);
-  Gone(route:Route):
-    let current_route:Route = retire_abandoned(a, route);
-    exit redirect(current_route);
 }
 
 arm GetItem.Dict inline over(locals: TTL, TTT; rest) entry(dict)
   effects(runs_python, raises, writes, releases on (dst))
   feedback()
-  exits(next, miss, raise, redirect)
+  exits(next, miss, raise)
 {
   entry():
     let l:B = use(obj);
@@ -876,7 +800,6 @@ arm GetItem.Dict inline over(locals: TTL, TTT; rest) entry(dict)
     call getitem_at_origin(a) {
       ok -> Result();
       err -> Failed();
-      redirected -> Gone();
     }
   Result(z:O):
     publish [dst = z] retire [roots(a), spent(key), spent(obj), old(dst)] at GetItem.Done;
@@ -884,15 +807,12 @@ arm GetItem.Dict inline over(locals: TTL, TTT; rest) entry(dict)
   Failed(e:Err):
     let saved:Err = retire_failed_call(a, [key, obj], e);
     exit raise(GetItem.Failed, saved);
-  Gone(route:Route):
-    let current_route:Route = retire_abandoned(a, route);
-    exit redirect(current_route);
 }
 
 arm SetItem.ListIndex inline over(locals: TLT, TTT; rest) entry(list_index)
   effects(reads, writes, releases, runs_python, raises)
   feedback()
-  exits(next, miss, raise, redirect)
+  exits(next, miss, raise)
 {
   entry():
     let l:B = use(obj);
@@ -913,7 +833,6 @@ arm SetItem.ListIndex inline over(locals: TLT, TTT; rest) entry(list_index)
     call setitem_at_origin(a) {
       ok -> Slowed();
       err -> Failed();
-      redirected -> Gone();
     }
   Slowed():
     publish [] retire [roots(a), spent(key), spent(obj), spent(value)] at SetItem.Done;
@@ -921,15 +840,12 @@ arm SetItem.ListIndex inline over(locals: TLT, TTT; rest) entry(list_index)
   Failed(e:Err):
     let saved:Err = retire_failed_call(a, [key, obj, value], e);
     exit raise(SetItem.Failed, saved);
-  Gone(route:Route):
-    let current_route:Route = retire_abandoned(a, route);
-    exit redirect(current_route);
 }
 
 arm SetItem.Dict inline entry(dict)
   effects(runs_python, raises)
   feedback()
-  exits(next, miss, raise, redirect)
+  exits(next, miss, raise)
 {
   entry():
     let l:B = use(obj);
@@ -938,7 +854,6 @@ arm SetItem.Dict inline entry(dict)
     call dict_store_at_origin(a) {
       ok -> Result();
       err -> Failed();
-      redirected -> Gone();
     }
   Result():
     publish [] retire [roots(a), spent(key), spent(obj), spent(value)] at SetItem.Done;
@@ -946,7 +861,4 @@ arm SetItem.Dict inline entry(dict)
   Failed(e:Err):
     let saved:Err = retire_failed_call(a, [key, obj, value], e);
     exit raise(SetItem.Failed, saved);
-  Gone(route:Route):
-    let current_route:Route = retire_abandoned(a, route);
-    exit redirect(current_route);
 }

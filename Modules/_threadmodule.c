@@ -8,7 +8,7 @@
 #include "Python.h"
 #include "pycore_dict.h"          // PyDict_DelValue()
 #include "pycore_fileutils.h"     // _PyFile_Flush
-#include "pycore_gc_trace.h"      // _PyGC_AddRoot()
+#include "pycore_gc_verify.h"      // _PyGC_AddRoot()
 #include "pycore_interp.h"        // _PyInterpreterState.threads.count
 #include "pycore_lock.h"
 #include "pycore_long_value.h"    // _PyValue_AsLong()

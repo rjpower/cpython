@@ -1,4 +1,4 @@
-"""Tests for the tracing verifier (Python/gc_trace.c).
+"""Tests for the tracing verifier (Python/gc_verify.c).
 
 After a full collection the verifier marks everything reachable from the
 roots and reports each live object that it did not reach: a "hole", a

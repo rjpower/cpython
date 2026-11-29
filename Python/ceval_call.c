@@ -1,0 +1,2155 @@
+/* The call protocol: binding, frame push for calls, native calls, eval_vector and
+ * frame clear and pop (declared in ceval_call.h) */
+
+#include "ceval_shared.h"
+
+
+/* The pass for a call of at most IR_OPERANDS_PER_WORD operands, whose owners
+ * are in a fixed array: no variable-length array, so no stack check. */
+static Py_NO_INLINE void
+call_release_small(PyValue *slots, const _PyIRWord *head, _PyIRWord word,
+                   int operands, uint32_t dst)
+{
+    PyValue owners[IR_OPERANDS_PER_WORD + 1];
+    call_release_owners(slots, head, word, operands, dst, owners);
+}
+
+/* The pass for a longer call.  The operands and the callable are at most
+ * IR_FIELD_MAX + 1. */
+static Py_NO_INLINE void
+call_release_wide(PyValue *slots, const _PyIRWord *head, _PyIRWord word,
+                  int operands, uint32_t dst)
+{
+    PyValue owners[operands + 1];
+    call_release_owners(slots, head, word, operands, dst, owners);
+}
+
+/* The pass that call_release_pass() owes, and the one for a longer call:
+ * the handlers call this one entry. */
+Py_NO_INLINE void
+_PyEval_call_release_rest(PyValue *slots, const _PyIRWord *head, _PyIRWord word,
+                  int operands, uint32_t dst)
+{
+    if (operands > IR_OPERANDS_PER_WORD) {
+        call_release_wide(slots, head, word, operands, dst);
+        return;
+    }
+    call_release_small(slots, head, word, operands, dst);
+}
+
+/* call_publish out of line, for the error edges of a handler that publishes
+ * its result before the periodic check: one copy of the loop instead of one
+ * per handler. */
+static Py_NO_INLINE PyValue
+call_publish_cold(_PyInterpreterFrame *frame, const _PyIRWord *head,
+                  _PyIRWord word, PyValue result, int operands)
+{
+    return call_publish(frame, head, word, result, operands);
+}
+
+Py_NO_INLINE PyAPI_FUNC(PyValue)
+_PyEval_call_vector(PyThreadState *tstate, _PyInterpreterFrame *frame,
+            const _PyIRWord *head, PyValue callable)
+{
+    return call_vector_impl(tstate, frame, head, callable, PyValue_NULL, 0);
+}
+
+/* The same for any count, across the operand words after head: count
+ * operands from operand first on, four to a word. */
+Py_NO_INLINE PyAPI_FUNC(void)
+_PyEval_call_take_loop(PyValue *slots, const _PyIRWord *head, int first, int count,
+               PyValue *dest)
+{
+    int w = first / IR_OPERANDS_PER_WORD;
+    int s = first % IR_OPERANDS_PER_WORD;
+    for (; count > 0; w++, s = 0) {
+        int n = IR_OPERANDS_PER_WORD - s;
+        if (n > count) {
+            n = count;
+        }
+        _PyIRWord ops = head[1 + w];
+        call_take_fields(slots, ops >> (16 + 12 * s),
+                         (unsigned int)(ops >> (9 + s)), n, dest);
+        dest += n;
+        count -= n;
+    }
+}
+
+/* The operands of the call at head that are still in their homes after a
+ * failure, and the callable, are closed with the exception set aside */
+Py_NO_INLINE void
+_PyEval_rop_call_retire_operands(_PyInterpreterFrame *frame, const _PyIRWord *head)
+{
+    PyObject *exc = PyErr_GetRaisedException();
+    _PyIRWord word = head[0];
+    _PyEval_call_release_rest(_PyFrame_Slots(frame), head, word,
+                      _PyIR_CallSlotOperands(word), UINT32_MAX);
+    PyErr_SetRaisedException(exc);
+}
+
+Py_NO_INLINE _PyInterpreterFrame *
+_PyRop_PushInit(PyThreadState *tstate, _PyInterpreterFrame *frame, PyValue *fn,
+                _PyInstr *head)
+{
+    assert(fn == &_PyFrame_Slots(frame)[IR_B(head[0])]);
+    _PyInterpreterFrame *child = _PyEval_CreateInitFrame(
+        tstate, frame, head, *fn, call_return_pc(head));
+    if (child == NULL) {
+        _PyEval_rop_call_retire_operands(frame, head);
+        return NULL;
+    }
+    // _PyEval_CreateInitFrame took the cleanup frame's recursion budget
+    assert(child->previous->previous == frame);
+    return child;
+}
+
+/* Closes the temporary operands of the call at head, all but the home kept,
+ * which the call's result now holds.  Every home is cleared before the first
+ * value is closed, so no finalizer finds an operand still in the frame
+ * (handlers81 rule 5); the values close in reverse order. */
+Py_NO_INLINE void
+_PyRop_SpendArgs(_PyInterpreterFrame *frame, const _PyIRWord *head,
+                 const PyValue *kept)
+{
+    PyValue *slots = _PyFrame_Slots(frame);
+    int operands = _PyIR_CallSlotOperands(head[0]);
+    PyValue owners[operands + 1];
+    int taken = 0;
+    for (int w = 1, left = operands; left > 0;
+         w++, left -= IR_OPERANDS_PER_WORD)
+    {
+        _PyIRWord ops = head[w];
+        uint64_t homes = ops >> 16;
+        int count = Py_MIN(left, IR_OPERANDS_PER_WORD);
+        for (int k = 0; k < count; k++, homes >>= 12) {
+            PyValue *home = &slots[homes & IR_FIELD_MAX];
+            if (home != kept && !(ops & (IR_F_LOCAL_A << k))) {
+                owners[taken++] = _PyFrame_TakeHome(frame, home);
+            }
+        }
+    }
+    while (taken > 0) {
+        _PyValue_XCloseDraining(owners[--taken]);
+    }
+}
+
+static PyValue _PyRop_CallNativeObserved(PyThreadState *tstate,
+                                         _PyInterpreterFrame *frame,
+                                         _PyInstr *site, PyValue *fn,
+                                         const _PyIRWord *head);
+
+/* The prologue of the code of a generator, coroutine or async generator that
+ * _PyGen_NewCall() made and whose arguments are bound, which the first send
+ * does not run: a cell for each cell variable (an argument moves into its
+ * cell) and, for a generator expression, the iterator of its argument.  The
+ * free variables are already in the frame.  0, or -1 with an exception set;
+ * the caller then discards the object (_PyGen_DiscardCall), which still owns
+ * the arguments. */
+Py_NO_INLINE int
+_PyEval_gen_prologue_run(PyThreadState *tstate, PyGenObject *gen, PyCodeObject *code)
+{
+    _PyInterpreterFrame *frame = &gen->gi_iframe;
+    int ncell = code->co_ncellvars;
+    const char *kinds = PyBytes_AS_STRING(code->co_localspluskinds);
+    for (int i = 0; ncell > 0; i++) {
+        if (!(kinds[i] & CO_FAST_CELL)) {
+            continue;
+        }
+        ncell--;
+        // The slot holds the argument, or nothing for a cell variable
+        PyObject *cell = PyCell_NewValue(frame->base[i]);
+        if (cell == NULL) {
+            return -1;
+        }
+        PyValue argument = frame->base[i];
+        frame->base[i] = PyValue_FromObjectSteal(cell);
+        PyValue_XCLOSE(argument);
+    }
+    _PyCodeExec *exec = code->_co_exec;
+    if (exec->first_traceable > 1) {
+        /* A generator expression: its code begins with RESUME, a bound
+         * LocalRead of the argument and GET_ITER, or AsyncIterOpen, before its
+         * RETURN_GENERATOR, and nothing executes them.  The iterator, and for GET_ITER the
+         * index, are the first two slots of the stack, where the loop reads
+         * them: iter() of the outermost iterable runs here, at creation, as
+         * the language requires, and the code takes any iterable as its
+         * argument.  Its errors are those of the call. */
+        PyValue *stack = frame->base + exec->nfixed;
+        if (IR_HANDLER(exec->words[1]) == ROP_HANDLER_AsyncIterOpen_Open) {
+            // The register instruction reads the argument itself
+            assert(IR_A(exec->words[1]) == exec->nfixed);
+            stack[0] = _PyEval_GetAIter(tstate, PyValue_DUP(frame->base[0]));
+        }
+        else {
+            // A word of IterOpen, whichever arm the site has adapted to: the
+            // argument is its source and its pair is the first two slots of
+            // the stack
+            assert(IR_A(exec->words[1]) == exec->nfixed);
+            assert(IR_B(exec->words[1]) == 0);
+            _PyStatusValue opened = _PyRop_OpenIter(
+                frame, PyValue_Borrow(frame->base[0]), ROP_ITERMODE_ORDINARY_ITER);
+            stack[0] = opened.value;
+            stack[1] = opened.status == 1 ? PyValue_TagIndex(0) : PyValue_NULL;
+        }
+        if (PyValue_IsNull(stack[0])) {
+            return -1;
+        }
+    }
+    return 0;
+}
+
+/* The generator of the iterable's cached __iter__ function, made at once
+ * with the iterable (a new owner of it) as its argument.  NULL, with the
+ * exception set, if the generator or its prologue failed; the iterable is
+ * not touched. */
+Py_NO_INLINE PyAPI_FUNC(PyValue)
+_PyRop_NewIterGenerator(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                        PyValueBorrow iterable)
+{
+    PyHeapTypeObject *ht =
+        (PyHeapTypeObject *)Py_TYPE(PyValue_AsKnownObjectBorrow(iterable));
+    PyFunctionObject *func = (PyFunctionObject *)ht->_spec_cache.iter;
+    PyGenObject *gen = _PyGen_NewCall(
+        tstate, PyValue_DUP(PyValue_FromObjectBorrow((PyObject *)func)),
+        NULL, (PyCodeObject *)func->func_code, frame);
+    if (gen == NULL) {
+        return PyValue_NULL;
+    }
+    gen->gi_iframe.base[0] = PyValue_DUP(iterable);
+    if (gen_prologue(tstate, gen, (PyCodeObject *)func->func_code) < 0) {
+        _PyGen_DiscardCall(gen);
+        return PyValue_NULL;
+    }
+    return PyValue_FromObjectSteal((PyObject *)gen);
+}
+
+Py_NO_INLINE PyAPI_FUNC(PyValue)
+_PyRop_NewGenerator(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                    PyValue *fn, const _PyIRWord *head)
+{
+    assert(fn == &_PyFrame_Slots(frame)[IR_B(head[0])]);
+    PyValue generator = call_new_generator(tstate, frame, head, head[0], *fn,
+                                           rop_call_self_state(frame, head));
+    if (PyValue_IsNull(generator)) {
+        _PyEval_rop_call_retire_operands(frame, head);
+    }
+    return generator;
+}
+
+static _PyNativeCallPublication
+native_call_publication(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                        _PyInstr *next)
+{
+    _PyCodeExec *exec = _PyFrame_GetCode(frame)->_co_exec;
+    assert(exec != NULL && frame->ir_words == exec->words);
+    return (_PyNativeCallPublication){
+        tstate, frame, _PyFrame_GetCode(frame),
+        frame->instr_ptr - exec->words, next - exec->words,
+    };
+}
+
+/* These callbacks only publish homes and the already-selected logical PC.
+ * The original input owners have moved to caller-local c/s before publication. */
+static void
+native_call_publish_pc(void *opaque)
+{
+    _PyNativeCallPublication *state = opaque;
+    _PyInterpreterFrame *frame = state->frame;
+    assert(state->tstate->current_frame == frame);
+    assert(_PyFrame_GetCode(frame) == state->code);
+    _PyCodeExec *exec = state->code->_co_exec;
+    assert(exec != NULL && state->current_word >= 0 &&
+           state->current_word < exec->nwords);
+    assert(frame->ir_words == exec->words);
+    frame->instr_ptr = exec->words + state->current_word;
+}
+
+static int
+native_call_finish(_PyNativeCallPublication *state, _PyNativeScope *scope,
+                   PyValue *argument, PyValue *callable, _PyInstr *next)
+{
+    _PyNativeScope_End(scope);
+    if (argument != NULL) {
+        PyValue_CLEAR(*argument);
+        PyValue_CLEAR(*callable);
+    }
+    _PyInterpreterFrame *frame = state->frame;
+    if (state->tstate->current_frame != frame ||
+        _PyFrame_GetCode(frame) != state->code) {
+        _PyEval_value_revalidation_error("native cleanup changed the active frame");
+        return -1;
+    }
+    /* As in value_operation_refresh, the executing copy is fixed. */
+    assert(instrumentation_is_current(state->tstate, state->code));
+    _PyCodeExec *exec = state->code->_co_exec;
+    if (exec == NULL ||
+        state->current_word < 0 || state->current_word >= exec->nwords ||
+        state->next_word < 0 || state->next_word > exec->nwords) {
+        /* Keep a pending call error. */
+        if (!PyErr_Occurred()) {
+            PyErr_SetString(PyExc_SystemError, "native cleanup changed executing words");
+        }
+        return -1;
+    }
+    assert(frame->ir_words == exec->words);
+    assert(next == exec->words + state->next_word);
+    (void)next;
+    frame->instr_ptr = exec->words + state->current_word;
+    return 0;
+}
+
+/* CALL_BUILTIN_O's native call, out of line (spec 3.5, R-c): the scope, its
+ * result and the publication record are addressed by the runtime API and by
+ * the publish callbacks, so they live in this function's own frame, not the
+ * handler's.  arg is the home of the call's argument, which stays where it is
+ * and is read in place.  Returns the result, which the handler publishes to
+ * the call's dst, or PyValue_NULL with the error set. */
+static Py_NO_INLINE PyValue
+native_call_builtin_o(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                      _PyInstr *next, PyValue callable, PyValue *arg)
+{
+    PyObject *callable_o = PyValue_AsKnownObjectBorrow(callable);
+    _PyNativeScope scope;
+    PyValue pending = PyValue_NULL;
+    _PyNativeCallPublication publication = native_call_publication(
+        tstate, frame, next);
+    int status = _PyNativeScope_Begin(
+        &scope, tstate, arg, 1, 1, PyValue_NULL, NULL);
+    if (status == 0) {
+        status = _PyCFunction_CallScoped(&scope, callable_o, &scope.result);
+    }
+    if (status < 0) {
+        _PyNativeResult_Abort(&scope.result, native_call_publish_pc, &publication);
+        (void)native_call_finish(&publication, &scope, NULL, NULL, next);
+        return PyValue_NULL;
+    }
+    _PyNativeResult_Publish(&scope.result, &pending,
+                            native_call_publish_pc, &publication);
+    if (native_call_finish(&publication, &scope, NULL, NULL, next) < 0) {
+        PyValue_XCLOSE(pending);
+        return PyValue_NULL;
+    }
+    return pending;
+}
+
+/* Call.BuiltinO's native call: the argument stays in its home and is read
+ * in place; the call's next word is the publication's */
+PyAPI_FUNC(PyValue)
+_PyRop_CallBuiltinO(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                    PyValue *fn, const _PyIRWord *head)
+{
+    PyValue *arg = &_PyFrame_Slots(frame)[
+        _PyIR_CallOperand(head, rop_call_first(frame, head))];
+    return native_call_builtin_o(tstate, frame, (_PyInstr *)head + _PyIR_WordLength(head[0]),
+                                 *fn, arg);
+}
+
+static void
+format_missing(PyThreadState *tstate, const char *kind,
+               PyCodeObject *co, PyObject *names, PyObject *qualname)
+{
+    int err;
+    Py_ssize_t len = PyList_GET_SIZE(names);
+    PyObject *name_str, *comma, *tail, *tmp;
+
+    assert(PyList_CheckExact(names));
+    assert(len >= 1);
+    /* Deal with the joys of natural language. */
+    switch (len) {
+    case 1:
+        name_str = PyValue_AsKnownObjectBorrow(PyList_GET_VALUE(names, 0));
+        Py_INCREF(name_str);
+        break;
+    case 2:
+        name_str = PyUnicode_FromFormat("%U and %U",
+                                        PyValue_AsKnownObjectBorrow(PyList_GET_VALUE(names, len - 2)),
+                                        PyValue_AsKnownObjectBorrow(PyList_GET_VALUE(names, len - 1)));
+        break;
+    default:
+        tail = PyUnicode_FromFormat(", %U, and %U",
+                                    PyValue_AsKnownObjectBorrow(PyList_GET_VALUE(names, len - 2)),
+                                    PyValue_AsKnownObjectBorrow(PyList_GET_VALUE(names, len - 1)));
+        if (tail == NULL)
+            return;
+        /* Chop off the last two objects in the list. This shouldn't actually
+           fail, but we can't be too careful. */
+        err = PyList_SetSlice(names, len - 2, len, NULL);
+        if (err == -1) {
+            Py_DECREF(tail);
+            return;
+        }
+        /* Stitch everything up into a nice comma-separated list. */
+        comma = PyUnicode_FromString(", ");
+        if (comma == NULL) {
+            Py_DECREF(tail);
+            return;
+        }
+        tmp = PyUnicode_Join(comma, names);
+        Py_DECREF(comma);
+        if (tmp == NULL) {
+            Py_DECREF(tail);
+            return;
+        }
+        name_str = PyUnicode_Concat(tmp, tail);
+        Py_DECREF(tmp);
+        Py_DECREF(tail);
+        break;
+    }
+    if (name_str == NULL)
+        return;
+    _PyErr_Format(tstate, PyExc_TypeError,
+                  "%U() missing %zd required %s argument%s: %U",
+                  qualname,
+                  len,
+                  kind,
+                  len == 1 ? "" : "s",
+                  name_str);
+    Py_DECREF(name_str);
+}
+
+static void
+missing_arguments(PyThreadState *tstate, PyCodeObject *co,
+                  Py_ssize_t missing, Py_ssize_t defcount,
+                  PyValue *localsplus, PyObject *qualname)
+{
+    Py_ssize_t i, j = 0;
+    Py_ssize_t start, end;
+    int positional = (defcount != -1);
+    const char *kind = positional ? "positional" : "keyword-only";
+    PyObject *missing_names;
+
+    /* Compute the names of the arguments that are missing. */
+    missing_names = PyList_New(missing);
+    if (missing_names == NULL)
+        return;
+    if (positional) {
+        start = 0;
+        end = co->co_argcount - defcount;
+    }
+    else {
+        start = co->co_argcount;
+        end = start + co->co_kwonlyargcount;
+    }
+    for (i = start; i < end; i++) {
+        if (PyValue_IsNull(localsplus[i])) {
+            PyObject *raw = _PyTuple_GET_OBJECT(co->co_localsplusnames, i);
+            PyObject *name = _PyValue_Repr(PyValue_FromObjectBorrow(raw));
+            if (name == NULL) {
+                Py_DECREF(missing_names);
+                return;
+            }
+            PyList_SET_VALUE(missing_names, j++, PyValue_PrepareOwned(name));
+        }
+    }
+    assert(j == missing);
+    format_missing(tstate, kind, co, missing_names, qualname);
+    Py_DECREF(missing_names);
+}
+
+static void
+too_many_positional(PyThreadState *tstate, PyCodeObject *co,
+                    Py_ssize_t given, PyObject *defaults,
+                    PyValue *localsplus, PyObject *qualname,
+                    int should_suggest_missing_self)
+{
+    int plural;
+    Py_ssize_t kwonly_given = 0;
+    Py_ssize_t i;
+    PyObject *sig, *kwonly_sig;
+    const char *self_hint = "";
+    Py_ssize_t co_argcount = co->co_argcount;
+
+    assert((co->co_flags & CO_VARARGS) == 0);
+    /* Count missing keyword-only args. */
+    for (i = co_argcount; i < co_argcount + co->co_kwonlyargcount; i++) {
+        if (!PyValue_IsNull(localsplus[i])) {
+            kwonly_given++;
+        }
+    }
+    Py_ssize_t defcount = defaults == NULL ? 0 : PyTuple_GET_SIZE(defaults);
+    if (defcount) {
+        Py_ssize_t atleast = co_argcount - defcount;
+        plural = 1;
+        sig = PyUnicode_FromFormat("from %zd to %zd", atleast, co_argcount);
+    }
+    else {
+        plural = (co_argcount != 1);
+        sig = PyUnicode_FromFormat("%zd", co_argcount);
+    }
+    if (sig == NULL)
+        return;
+    if (kwonly_given) {
+        const char *format = " positional argument%s (and %zd keyword-only argument%s)";
+        kwonly_sig = PyUnicode_FromFormat(format,
+                                          given != 1 ? "s" : "",
+                                          kwonly_given,
+                                          kwonly_given != 1 ? "s" : "");
+        if (kwonly_sig == NULL) {
+            Py_DECREF(sig);
+            return;
+        }
+    }
+    else {
+        /* This will not fail. */
+        kwonly_sig = Py_GetConstant(Py_CONSTANT_EMPTY_STR);
+        assert(kwonly_sig != NULL);
+    }
+    if (should_suggest_missing_self) {
+        self_hint = ". Did you forget the 'self' parameter "
+                    "in the function definition?";
+    }
+    _PyErr_Format(tstate, PyExc_TypeError,
+                  "%U() takes %U positional argument%s but %zd%U %s given%s",
+                  qualname,
+                  sig,
+                  plural ? "s" : "",
+                  given,
+                  kwonly_sig,
+                  given == 1 && !kwonly_given ? "was" : "were",
+                  self_hint
+                );
+    Py_DECREF(sig);
+    Py_DECREF(kwonly_sig);
+}
+
+static int
+suggest_missing_self(PyFunctionObject *func, PyCodeObject *co,
+                     PyObject *first_argument, Py_ssize_t argcount)
+{
+    /* Missing self shows up as exactly one extra positional argument. */
+    if ((co->co_argcount + 1) != argcount) {
+        return 0;
+    }
+
+    if (first_argument == NULL || PyType_Check(first_argument)) {
+        /* When first arg is NULL, it's not really about self.
+           If it's a type object, then it's a classmethod. */
+        return 0;
+    }
+
+    if (co->co_argcount > 0) {
+        PyObject *first_parameter_name = _PyTuple_GET_OBJECT(co->co_localsplusnames, 0);
+        /* If the receiver parameter is already declared, another hint would be misleading. */
+        if (PyUnicode_CompareWithASCIIString(first_parameter_name, "self") == 0 ||
+            PyUnicode_CompareWithASCIIString(first_parameter_name, "cls") == 0)
+        {
+            return 0;
+        }
+    }
+    /* If the current function matches on the type, it's likely worth adding the hint. */
+    PyTypeObject *self_cls = Py_TYPE(first_argument);
+    PyObject *possibly_current_function = _PyType_LookupRef(self_cls, co->co_name);
+    int res = possibly_current_function == (PyObject *)func;
+    Py_XDECREF(possibly_current_function);
+    return res;
+}
+
+static int
+positional_only_passed_as_keyword(PyThreadState *tstate, PyCodeObject *co,
+                                  Py_ssize_t kwcount, PyObject* kwnames,
+                                  PyFunctionObject *func)
+{
+    int posonly_conflicts = 0;
+    PyObject* posonly_names = PyList_New(0);
+    if (posonly_names == NULL) {
+        goto fail;
+    }
+    for(int k=0; k < co->co_posonlyargcount; k++){
+        PyObject* posonly_name = _PyTuple_GET_OBJECT(co->co_localsplusnames, k);
+
+        for (int k2=0; k2<kwcount; k2++){
+            /* Compare the pointers first and fallback to PyObject_RichCompareBool*/
+            PyValueBorrow kwvalue = PyTuple_GET_VALUE(kwnames, k2);
+            if (!PyValue_IsObject(kwvalue)) {
+                continue;
+            }
+            PyObject* kwname = PyValue_AsKnownObjectBorrow(kwvalue);
+            if (kwname == posonly_name){
+                if(_PyList_AppendValue((PyListObject *)posonly_names, PyValue_FromObjectBorrow(kwname)) != 0) {
+                    goto fail;
+                }
+                posonly_conflicts++;
+                continue;
+            }
+
+            int cmp = _PyValue_RichCompareBool(PyValue_FromObjectBorrow(posonly_name), PyValue_FromObjectBorrow(kwname), Py_EQ);
+
+            if ( cmp > 0) {
+                if(_PyList_AppendValue((PyListObject *)posonly_names, PyValue_FromObjectBorrow(kwname)) != 0) {
+                    goto fail;
+                }
+                posonly_conflicts++;
+            } else if (cmp < 0) {
+                goto fail;
+            }
+
+        }
+    }
+    if (posonly_conflicts) {
+        PyObject* comma = PyUnicode_FromString(", ");
+        if (comma == NULL) {
+            goto fail;
+        }
+        PyObject* error_names = PyUnicode_Join(comma, posonly_names);
+        Py_DECREF(comma);
+        if (error_names == NULL) {
+            goto fail;
+        }
+        _PyErr_Format(tstate, PyExc_TypeError,
+                      "%U() got some positional-only arguments passed"
+                      " as keyword arguments: '%U'",
+                      FT_ATOMIC_LOAD_PTR_ACQUIRE(func->func_qualname),
+                      error_names);
+        Py_DECREF(error_names);
+        goto fail;
+    }
+
+    Py_DECREF(posonly_names);
+    return 0;
+
+fail:
+    Py_XDECREF(posonly_names);
+    return 1;
+
+}
+
+static int
+initialize_locals(PyThreadState *tstate, PyFunctionObject *func, PyCodeObject *co,
+    PyValue *localsplus, PyValue const *args,
+    Py_ssize_t argcount, PyObject *kwnames)
+{
+    const Py_ssize_t total_args = co->co_argcount + co->co_kwonlyargcount;
+    /* Create a dictionary for keyword parameters (**kwags) */
+    PyObject *kwdict;
+    Py_ssize_t i;
+    PyObject *first_argument = NULL;
+    if (co->co_flags & CO_VARKEYWORDS) {
+        kwdict = PyDict_New();
+        if (kwdict == NULL) {
+            goto fail_pre_positional;
+        }
+        i = total_args;
+        if (co->co_flags & CO_VARARGS) {
+            i++;
+        }
+        assert(PyValue_IsNull(localsplus[i]));
+        localsplus[i] = PyValue_FromObjectSteal(kwdict);
+    }
+    else {
+        kwdict = NULL;
+    }
+
+    /* For the missing self hint, which an int or float never gets: its type
+       has no Python methods. */
+    if (argcount > co->co_argcount && !(co->co_flags & CO_VARARGS)
+        && !PyValue_IsInline(args[0]))
+    {
+        first_argument = PyValue_AsPyObjectNew(args[0]);
+    }
+
+    /* Copy all positional arguments into local variables */
+    Py_ssize_t j, n;
+    if (argcount > co->co_argcount) {
+        n = co->co_argcount;
+    }
+    else {
+        n = argcount;
+    }
+    for (j = 0; j < n; j++) {
+        assert(PyValue_IsNull(localsplus[j]));
+        localsplus[j] = args[j];
+        _PyValue_CheckHome(localsplus[j]);
+    }
+
+    /* Pack other positional arguments into the *args argument */
+    if (co->co_flags & CO_VARARGS) {
+        PyObject *u = NULL;
+        if (argcount == n) {
+            u = (PyObject *)&_Py_SINGLETON(tuple_empty);
+        }
+        else {
+            u = _PyTuple_FromValueStealOnSuccess(args + n, argcount - n);
+            if (u == NULL) {
+                for (Py_ssize_t i = n; i < argcount; i++) {
+                    PyValue_CLOSE(args[i]);
+                }
+            }
+        }
+        if (u == NULL) {
+            goto fail_post_positional;
+        }
+        assert(PyValue_IsNull(localsplus[total_args]));
+        localsplus[total_args] = PyValue_FromObjectSteal(u);
+    }
+    else if (argcount > n) {
+        /* Too many positional args. Error is reported later */
+        for (j = n; j < argcount; j++) {
+            PyValue_CLOSE(args[j]);
+        }
+    }
+
+    /* Handle keyword arguments */
+    if (kwnames != NULL) {
+        Py_ssize_t kwcount = PyTuple_GET_SIZE(kwnames);
+        for (i = 0; i < kwcount; i++) {
+            PyValue *co_varnames;
+            PyValueBorrow keyword_value = PyTuple_GET_VALUE(kwnames, i);
+            PyObject *keyword = PyValue_IsObject(keyword_value)
+                ? PyValue_AsKnownObjectBorrow(keyword_value) : NULL;
+            // a move: closed or stored below
+            PyValue value_value = args[i+argcount];
+            Py_ssize_t j;
+
+            if (keyword == NULL || !PyUnicode_Check(keyword)) {
+                _PyErr_Format(tstate, PyExc_TypeError,
+                              "%U() keywords must be strings",
+                              FT_ATOMIC_LOAD_PTR_ACQUIRE(func->func_qualname));
+                goto kw_fail;
+            }
+
+            /* Speed hack: do raw pointer compares. As names are
+            normally interned this should almost always hit. */
+            co_varnames = ((PyTupleObject *)(co->co_localsplusnames))->ob_item;
+            for (j = co->co_posonlyargcount; j < total_args; j++) {
+                PyObject *varname = PyValue_AsKnownObjectBorrow(co_varnames[j]);
+                if (varname == keyword) {
+                    goto kw_found;
+                }
+            }
+
+            /* Slow fallback, just in case */
+            for (j = co->co_posonlyargcount; j < total_args; j++) {
+                PyObject *varname = PyValue_AsKnownObjectBorrow(co_varnames[j]);
+                int cmp = _PyValue_RichCompareBool(PyValue_FromObjectBorrow(keyword), PyValue_FromObjectBorrow(varname), Py_EQ);
+                if (cmp > 0) {
+                    goto kw_found;
+                }
+                else if (cmp < 0) {
+                    goto kw_fail;
+                }
+            }
+
+            assert(j >= total_args);
+            if (kwdict == NULL) {
+
+                if (co->co_posonlyargcount
+                    && positional_only_passed_as_keyword(tstate, co,
+                                                        kwcount, kwnames,
+                                                        func))
+                {
+                    goto kw_fail;
+                }
+
+                PyObject* suggestion_keyword = NULL;
+                if (total_args > co->co_posonlyargcount) {
+                    PyObject* possible_keywords = PyList_New(total_args - co->co_posonlyargcount);
+
+                    if (!possible_keywords) {
+                        PyErr_Clear();
+                    } else {
+                        for (Py_ssize_t k = co->co_posonlyargcount; k < total_args; k++) {
+                            PyList_SET_VALUE(possible_keywords, k - co->co_posonlyargcount,
+                                             PyValue_XDUP(co_varnames[k]));
+                        }
+
+                        suggestion_keyword = _Py_CalculateSuggestions(possible_keywords, keyword);
+                        Py_DECREF(possible_keywords);
+                    }
+                }
+
+                PyObject *qualname = FT_ATOMIC_LOAD_PTR_ACQUIRE(func->func_qualname);
+                if (suggestion_keyword) {
+                    _PyErr_Format(tstate, PyExc_TypeError,
+                                "%U() got an unexpected keyword argument '%S'. Did you mean '%S'?",
+                                qualname, keyword, suggestion_keyword);
+                    Py_DECREF(suggestion_keyword);
+                } else {
+                    _PyErr_Format(tstate, PyExc_TypeError,
+                                "%U() got an unexpected keyword argument '%S'",
+                                qualname, keyword);
+                }
+
+                goto kw_fail;
+            }
+
+            int err = _PyDict_SetValue((PyDictObject *)kwdict, PyValue_FromObjectBorrow(keyword),
+                                      value_value);
+            if (err == -1) {
+                goto kw_fail;
+            }
+            PyValue_CLOSE(value_value);
+            continue;
+
+        kw_fail:
+            for (;i < kwcount; i++) {
+                PyValue_CLOSE(args[i+argcount]);
+            }
+            goto fail_post_args;
+
+        kw_found:
+            if (!PyValue_IsNull(localsplus[j])) {
+                _PyErr_Format(tstate, PyExc_TypeError,
+                              "%U() got multiple values for argument '%S'",
+                              FT_ATOMIC_LOAD_PTR_ACQUIRE(func->func_qualname),
+                              keyword);
+                goto kw_fail;
+            }
+            localsplus[j] = value_value;
+            _PyValue_CheckHome(localsplus[j]);
+        }
+    }
+
+    /* Check the number of positional arguments */
+    if ((argcount > co->co_argcount) && !(co->co_flags & CO_VARARGS)) {
+        int missing_self_hint = suggest_missing_self(func, co, first_argument, argcount);
+        too_many_positional(tstate, co, argcount, func->func_defaults, localsplus,
+                            FT_ATOMIC_LOAD_PTR_ACQUIRE(func->func_qualname),
+                            missing_self_hint);
+        goto fail_post_args;
+    }
+
+    /* Add missing positional arguments (copy default values from defs) */
+    if (argcount < co->co_argcount) {
+        Py_ssize_t defcount = func->func_defaults == NULL ? 0 : PyTuple_GET_SIZE(func->func_defaults);
+        Py_ssize_t m = co->co_argcount - defcount;
+        Py_ssize_t missing = 0;
+        for (i = argcount; i < m; i++) {
+            if (PyValue_IsNull(localsplus[i])) {
+                missing++;
+            }
+        }
+        if (missing) {
+            missing_arguments(tstate, co, missing, defcount, localsplus,
+                              FT_ATOMIC_LOAD_PTR_ACQUIRE(func->func_qualname));
+            goto fail_post_args;
+        }
+        if (n > m)
+            i = n - m;
+        else
+            i = 0;
+        if (defcount) {
+            PyValue *defs = _PyTuple_ITEMS(func->func_defaults);
+            for (; i < defcount; i++) {
+                if (PyValue_IsNull(localsplus[m+i])) {
+                    localsplus[m+i] = PyValue_XDUP(defs[i]);
+                    _PyValue_CheckHome(localsplus[m+i]);
+                }
+            }
+        }
+    }
+
+    /* Add missing keyword arguments (copy default values from kwdefs) */
+    if (co->co_kwonlyargcount > 0) {
+        Py_ssize_t missing = 0;
+        for (i = co->co_argcount; i < total_args; i++) {
+            if (!PyValue_IsNull(localsplus[i]))
+                continue;
+            PyObject *varname = _PyTuple_GET_OBJECT(co->co_localsplusnames, i);
+            if (func->func_kwdefaults != NULL) {
+                /* A stored key's __eq__ can replace __kwdefaults__; the
+                 * lookup borrows its dictionary, so pin it here. */
+                PyObject *kwdefs = Py_NewRef(func->func_kwdefaults);
+                PyValue def;
+                /* Public entry: PyEval_EvalCodeEx() stores its kwdefs
+                 * argument unchecked, and a non-dict raises SystemError. */
+                int found = PyDict_GetValue(kwdefs,
+                                            PyValue_FromObjectBorrow(varname),
+                                            &def);
+                Py_DECREF(kwdefs);
+                if (found < 0) {
+                    goto fail_post_args;
+                }
+                if (found > 0) {
+                    localsplus[i] = def;
+                    continue;
+                }
+            }
+            missing++;
+        }
+        if (missing) {
+            missing_arguments(tstate, co, missing, -1, localsplus,
+                              FT_ATOMIC_LOAD_PTR_ACQUIRE(func->func_qualname));
+            goto fail_post_args;
+        }
+    }
+    Py_XDECREF(first_argument);
+    return 0;
+
+fail_pre_positional:
+    for (j = 0; j < argcount; j++) {
+        PyValue_CLOSE(args[j]);
+    }
+    /* fall through */
+fail_post_positional:
+    if (kwnames) {
+        Py_ssize_t kwcount = PyTuple_GET_SIZE(kwnames);
+        for (j = argcount; j < argcount+kwcount; j++) {
+            PyValue_CLOSE(args[j]);
+        }
+    }
+    /* fall through */
+fail_post_args:
+    Py_XDECREF(first_argument);
+    return -1;
+}
+
+static PyValue
+clear_thread_frame(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                   PyValue result)
+{
+    return retire_thread_frame(tstate, frame, result,
+                               (int)_PyFrame_Exec(frame)->nfixed);
+}
+
+static PyValue
+clear_gen_frame(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                PyValue result)
+{
+    assert(frame->owner == FRAME_OWNED_BY_GENERATOR);
+    PyGenObject *gen = _PyGen_GetGeneratorFromFrame(frame);
+    FT_ATOMIC_STORE_INT8_RELEASE(gen->gi_frame_state, FRAME_CLEARED);
+    assert(tstate->exc_info == &gen->gi_exc_state);
+    tstate->exc_info = gen->gi_exc_state.previous_item;
+    gen->gi_exc_state.previous_item = NULL;
+    frame->previous = NULL;
+    assert(frame->frame_obj == NULL || frame->frame_obj->f_frame == frame);
+    _PyFrame_ClearGenerator(gen, _PyFrame_NumSlots(frame));
+    // No escaping call may follow this store before evaluator return.
+    ((_PyThreadStateImpl *)tstate)->generator_return_kind = GENERATOR_RETURN;
+    return result;
+}
+
+void
+_PyEval_clear_error_frame(PyThreadState *tstate, _PyInterpreterFrame *frame)
+{
+    _PyThreadState_UpdateLastProfiledFrame(tstate, frame, tstate->current_frame);
+    if (frame->owner == FRAME_OWNED_BY_THREAD) {
+        (void)clear_thread_frame(tstate, frame, PyValue_NULL);
+        return;
+    }
+    assert(frame->owner == FRAME_OWNED_BY_GENERATOR);
+    PyGenObject *gen = _PyGen_GetGeneratorFromFrame(frame);
+    FT_ATOMIC_STORE_INT8_RELEASE(gen->gi_frame_state, FRAME_CLEARED);
+    assert(tstate->exc_info == &gen->gi_exc_state);
+    tstate->exc_info = gen->gi_exc_state.previous_item;
+    gen->gi_exc_state.previous_item = NULL;
+    frame->previous = NULL;
+    _PyFrame_ClearGenerator(gen, (int)_PyFrame_Exec(frame)->nfixed);
+    ((_PyThreadStateImpl *)tstate)->generator_return_kind = GENERATOR_RETURN;
+}
+
+PyValue
+_PyEval_frame_clear_and_pop(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                    PyValue result)
+{
+    // By this point, tstate->current_frame is already set to the parent frame.
+    _PyThreadState_UpdateLastProfiledFrame(tstate, frame, tstate->current_frame);
+    if (frame->owner == FRAME_OWNED_BY_THREAD) {
+        return clear_thread_frame(tstate, frame, result);
+    }
+    return clear_gen_frame(tstate, frame, result);
+}
+
+PyValue
+_PyEval_FrameClearAndPopWithResult(PyThreadState *tstate,
+                                  _PyInterpreterFrame *frame, PyValue result)
+{
+    assert(!PyValue_IsNull(result));
+    return _PyEval_frame_clear_and_pop(tstate, frame, result);
+}
+
+Py_NO_INLINE PyValue
+_PyEval_FrameClearAndPopGeneralWithResult(PyThreadState *tstate,
+                                         _PyInterpreterFrame *frame,
+                                         PyValue result)
+{
+    assert(!PyValue_IsNull(result));
+    if (frame->owner != FRAME_OWNED_BY_THREAD) {
+        return _PyEval_frame_clear_and_pop(tstate, frame, result);
+    }
+    _PyThreadState_UpdateLastProfiledFrame(tstate, frame, tstate->current_frame);
+    return retire_thread_frame(tstate, frame, result, _PyFrame_NumSlots(frame));
+}
+
+void
+_PyEval_FrameClearAndPop(PyThreadState *tstate, _PyInterpreterFrame *frame)
+{
+    (void)_PyEval_frame_clear_and_pop(tstate, frame, PyValue_NULL);
+}
+
+static void
+bound_close_arguments(PyObject *locals, PyValue *args, size_t argcount,
+                      PyObject *kwnames)
+{
+    Py_XDECREF(locals);
+    size_t total = argcount +
+        (kwnames == NULL ? 0 : (size_t)PyTuple_GET_SIZE(kwnames));
+    for (size_t i = 0; i < total; i++) {
+        PyValue_CLOSE(args[i]);
+    }
+}
+
+/* The generator of a call of the generator function func with the given
+ * arguments: the object is created first, the arguments are bound into its
+ * frame and then its prologue runs.  Consumes func, locals and the arguments
+ * on both outcomes. */
+static PyGenObject *
+eval_new_generator(PyThreadState *tstate, PyValue func, PyObject *locals,
+                   PyValue *args, size_t argcount, PyObject *kwnames,
+                   PyCodeObject *code)
+{
+    PyFunctionObject *func_obj =
+        (PyFunctionObject *)PyValue_AsKnownObjectBorrow(func);
+    CALL_STAT_INC(frames_pushed);
+    PyGenObject *gen = _PyGen_NewCall(tstate, func, locals, code,
+                                      tstate->current_frame);
+    if (gen == NULL) {
+        bound_close_arguments(NULL, args, argcount, kwnames);
+        return NULL;
+    }
+    if (initialize_locals(tstate, func_obj, code, gen->gi_iframe.base, args,
+                          argcount, kwnames))
+    {
+        _PyGen_DiscardCall(gen);
+        return NULL;
+    }
+    if (gen_prologue(tstate, gen, code) < 0) {
+        _PyGen_DiscardCall(gen);
+        return NULL;
+    }
+    return gen;
+}
+
+/* The binding of every call of a Python function that has no plan of its
+ * own: code is independently pinned through preparation and binding.
+ * Consumes func, locals and args, but never reselects the function's mutable
+ * code.  A generator function's call creates its generator here, the one
+ * place that does for the calls that bind generally. */
+static _PyBound
+eval_frame_push_and_init_code(PyThreadState *tstate, PyValue func,
+                        PyObject *locals, PyValue *args,
+                        size_t argcount, PyObject *kwnames,
+                        _PyInterpreterFrame *previous, PyCodeObject *code)
+{
+    PyFunctionObject *func_obj = (PyFunctionObject *)PyValue_AsKnownObjectBorrow(func);
+    CALL_STAT_INC(frames_pushed);
+    if (_PyCode_GetExec(code) == NULL) {
+        goto fail;
+    }
+    if (code_creates_generator(code)) {
+        return (_PyBound){NULL, eval_new_generator(
+            tstate, func, locals, args, argcount, kwnames, code)};
+    }
+    _PyInterpreterFrame *frame = _PyThreadState_PushFrame(tstate, code->co_framesize);
+    if (frame == NULL) {
+        PyErr_NoMemory();
+        goto fail;
+    }
+    _PyFrame_Initialize(tstate, frame, func, locals, code, frame->base, previous);
+    _PyFrame_CopyFreeVars(frame, code);
+    if (initialize_locals(tstate, func_obj, code, frame->base, args, argcount, kwnames)) {
+        assert(frame->owner == FRAME_OWNED_BY_THREAD);
+        _PyThreadState_UpdateLastProfiledFrame(tstate, frame, tstate->current_frame);
+        (void)clear_thread_frame(tstate, frame, PyValue_NULL);
+        return (_PyBound){NULL, NULL};
+    }
+    return (_PyBound){frame, NULL};
+fail:
+    /* Consume the references */
+    PyValue_CLOSE(func);
+    bound_close_arguments(locals, args, argcount, kwnames);
+    return (_PyBound){NULL, NULL};
+}
+
+static _PyBound
+eval_frame_push_and_init_ex_code(PyThreadState *tstate, PyValue func,
+    PyObject *locals, Py_ssize_t nargs, PyObject *callargs, PyObject *kwargs,
+    _PyInterpreterFrame *previous, PyCodeObject *code)
+{
+    bool has_dict = (kwargs != NULL && PyDict_GET_SIZE(kwargs) > 0);
+    PyObject *kwnames = NULL;
+    PyValue *newargs = NULL;
+    PyObject *const *object_array = NULL;
+    PyValue stack_array[8] = {0};
+    Py_ssize_t total = nargs;
+    _PyBound bound = {NULL, NULL};
+    /* The positional objects for _PyStack_UnpackDict() live in this scope. */
+    _PyBorrowMark mark = _PyBorrowScope_Enter(tstate);
+    if (has_dict) {
+        PyObject *const *positionals = _PyBorrow_TupleItems(callargs, nargs);
+        if (positionals == NULL) {
+            goto fail_func;
+        }
+        object_array = _PyStack_UnpackDict(tstate, positionals, nargs, kwargs, &kwnames);
+        if (object_array == NULL) {
+            goto fail_func;
+        }
+        total += PyTuple_GET_SIZE(kwnames);
+    }
+    if (total <= (Py_ssize_t)Py_ARRAY_LENGTH(stack_array)) {
+        newargs = stack_array;
+    }
+    else {
+        newargs = PyMem_Malloc(sizeof(PyValue) * total);
+        if (newargs == NULL) {
+            PyErr_NoMemory();
+            goto fail_func;
+        }
+    }
+    /* Object views stay owned until the complete new frame is published.
+     * Never overlay object pointers with value bits in the same array. */
+    for (Py_ssize_t i = 0; i < total; i++) {
+        PyValueBorrow borrowed = has_dict ? PyValue_FromObjectBorrow(object_array[i])
+                                    : PyTuple_GET_VALUE(callargs, i);
+        newargs[i] = PyValue_XDUP(borrowed);
+    }
+    bound = eval_frame_push_and_init_code(
+        tstate, func, locals,
+        newargs, nargs, kwnames, previous, code
+    );
+    goto done;
+fail_func:
+    PyValue_CLOSE(func);
+    Py_XDECREF(locals);
+done:
+    if (object_array != NULL) {
+        _PyStack_UnpackDict_Free(object_array, nargs, kwnames);
+    }
+    _PyBorrowScope_Exit(tstate, mark);
+    if (newargs != NULL && newargs != stack_array) {
+        PyMem_Free(newargs);
+    }
+    Py_DECREF(callargs);
+    Py_XDECREF(kwargs);
+    return bound;
+}
+
+/* Retire the shim when binding the __init__ frame failed. Its self owner
+ * closes with the raised exception set aside. */
+static void
+clear_init_shim(PyThreadState *tstate, _PyInterpreterFrame *shim)
+{
+    PyObject *error = _PyErr_GetRaisedException(tstate);
+    _PyFrame_ClearTemporaries(shim, 0);
+    _PyEval_FrameClearAndPop(tstate, shim);
+    /* Deallocators preserve the raised-exception state they entered with.
+     * Thus restoring the saved error below cannot close a new exception. */
+    assert(!_PyErr_Occurred(tstate));
+    _PyErr_SetRaisedException(tstate, error);
+}
+
+static Py_NO_INLINE _PyInterpreterFrame *
+create_init_frame_slow(PyThreadState *tstate, _PyInterpreterFrame *caller,
+                       PyValue *window, int nargs, int destination,
+                       _PyInstr *next)
+{
+    PyCodeObject *shim_code = (PyCodeObject *)&_Py_InitCleanup;
+    CALL_STAT_INC(frames_pushed);
+    _PyInterpreterFrame *shim = _PyThreadState_PushFrame(
+        tstate, shim_code->co_framesize);
+    if (shim == NULL) {
+        PyErr_NoMemory();
+        return NULL;
+    }
+    _PyFrame_InitializeTrampoline(shim, shim_code, 1, caller);
+    shim->base[0] = PyValue_DUP(window[1]);
+
+    PyValue small[8];
+    int argcount = nargs + 1;
+    PyValue *arguments = small;
+    if (argcount > (int)Py_ARRAY_LENGTH(small)) {
+        arguments = PyMem_Malloc(sizeof(PyValue) * argcount);
+        if (arguments == NULL) {
+            PyErr_NoMemory();
+            clear_init_shim(tstate, shim);
+            /* No input moved: the caller's error unwind still owns them. */
+            return NULL;
+        }
+    }
+    PyValue function = window[0];
+    PyFunctionObject *func = (PyFunctionObject *)PyValue_AsKnownObjectBorrow(function);
+    PyCodeObject *code = (PyCodeObject *)Py_NewRef(func->func_code);
+    window[0] = PyValue_NULL;
+    for (int i = 0; i < argcount; i++) {
+        arguments[i] = window[i + 1];
+        window[i + 1] = PyValue_NULL;
+    }
+    _PyBound bound = eval_frame_push_and_init_code(
+        tstate, function, NULL, arguments, argcount, NULL, shim, code);
+    /* The binder consumed every argument on both outcomes. */
+    if (arguments != small) {
+        PyMem_Free(arguments);
+    }
+    Py_DECREF(code);
+    _PyInterpreterFrame *child = bound.frame;
+    if (bound.gen != NULL) {
+        /* A generator function as __init__ returns its object, and the
+         * shim's check of the result would reject it. */
+        PyTypeObject *result_type = Py_TYPE(bound.gen);
+        Py_DECREF(bound.gen);
+        PyErr_Format(PyExc_TypeError,
+                     "__init__() should return None, not '%.200s'",
+                     result_type->tp_name);
+        clear_init_shim(tstate, shim);
+        return NULL;
+    }
+    if (child == NULL) {
+        clear_init_shim(tstate, shim);
+        return NULL;
+    }
+    caller->return_slot = (uint16_t)destination;
+    caller->return_pc = next;
+    tstate->py_recursion_remaining--;
+    return child;
+}
+
+/* Reuse the ordinary typed initializer and exact positional mover. All
+ * callback-capable binding stays in the outlined continuation above. */
+static Py_NO_INLINE _PyInterpreterFrame *
+create_init_frame(PyThreadState *tstate, _PyInterpreterFrame *caller,
+                  PyValue *window, int nargs, int destination,
+                  _PyInstr *next)
+{
+    PyFunctionObject *func = (PyFunctionObject *)PyValue_AsKnownObjectBorrow(window[0]);
+    PyCodeObject *code = (PyCodeObject *)func->func_code;
+    assert(func->vectorcall == _PyFunction_Vectorcall);
+    if (!(code->co_flags & CO_OPTIMIZED) || code_creates_generator(code) ||
+        (code->co_flags & (CO_VARARGS | CO_VARKEYWORDS)) ||
+        code->co_kwonlyargcount || code->co_argcount != nargs + 1 ||
+        code->_co_exec == NULL ||
+        !_PyThreadState_HasStackSpace(tstate,
+            code->co_framesize + _Py_InitCleanup.co_framesize))
+    {
+        return create_init_frame_slow(
+            tstate, caller, window, nargs, destination, next);
+    }
+    _PyInterpreterFrame *shim = _PyFrame_PushTrampolineUnchecked(
+        tstate, (PyCodeObject *)&_Py_InitCleanup, 1, caller);
+    shim->base[0] = PyValue_DUP(window[1]);
+    PyValue function = window[0];
+    window[0] = PyValue_NULL;
+    _PyInterpreterFrame *child = _PyFrame_PushUnchecked(tstate, function, shim);
+    _PyFrame_MoveArgs(child, window + 1, nargs + 1);
+    caller->return_slot = (uint16_t)destination;
+    caller->return_pc = next;
+    tstate->py_recursion_remaining--;
+    return child;
+}
+
+/* The frame of a class's __init__ that the operands do not fill directly
+ * (a defaulted or variadic __init__, or too little stack): the operands are
+ * gathered with init and self into a window that create_init_frame binds
+ * from. */
+static Py_NO_INLINE _PyInterpreterFrame *
+create_init_frame_window(PyThreadState *tstate, _PyInterpreterFrame *caller,
+                         _PyInstr *current, PyValue init, PyValue self,
+                         _PyInstr *next, _PyIRWord word, int first, int nargs)
+{
+    PyValue small[8];
+    PyValue *window = small;
+    if (nargs + 2 > (int)Py_ARRAY_LENGTH(small)) {
+        window = PyMem_Malloc(sizeof(PyValue) * (nargs + 2));
+        if (window == NULL) {
+            PyErr_NoMemory();
+            PyValue_CLOSE(init);
+            PyValue_CLOSE(self);
+            return NULL;
+        }
+    }
+    window[0] = init;
+    window[1] = self;
+    for (int k = 0; k < nargs; k++) {
+        window[2 + k] = call_operand_take(caller, current, first + k);
+    }
+    _PyInterpreterFrame *child = create_init_frame(
+        tstate, caller, window, nargs, (int)IR_A(word), next);
+    if (child != NULL) {
+        call_release_callable(caller, word);
+    }
+    else {
+        for (int k = nargs + 2; k-- > 0;) {
+            PyValue_CLEAR(window[k]);
+        }
+    }
+    if (window != small) {
+        PyMem_Free(window);
+    }
+    return child;
+}
+
+/* The frame of a class's __init__ for CALL_ALLOC_AND_ENTER_INIT, called with
+ * the call at current, whose callable operand is the class: the guards
+ * (_CHECK_OBJECT, _CHECK_INIT_FUNCTION) checked the class and its cached
+ * __init__, which the helper counts, and it allocates the instance.  The
+ * operands fill the arguments after the instance: a temporary moves, a local
+ * is counted, and the class operand is released.  On failure it has closed
+ * what it took and the error is set; the caller's unwind clears the homes
+ * that remain, the class among them. */
+_PyInterpreterFrame *
+_PyEval_CreateInitFrame(PyThreadState *tstate, _PyInterpreterFrame *caller,
+                        _PyInstr *current, PyValue callable, _PyInstr *next)
+{
+    PyTypeObject *tp = (PyTypeObject *)PyValue_AsKnownObjectBorrow(callable);
+    PyFunctionObject *init_func = (PyFunctionObject *)FT_ATOMIC_LOAD_PTR_ACQUIRE(
+        ((PyHeapTypeObject *)tp)->_spec_cache.init);
+    // Counted first: the allocation may collect, and a finalizer may
+    // replace the class's __init__
+    PyValue init = PyValue_DUP(PyValue_FromObjectBorrow(init_func));
+    PyObject *self_o = PyType_GenericAlloc(tp, 0);
+    if (self_o == NULL) {
+        PyValue_CLOSE(init);
+        return NULL;
+    }
+    PyValue self = PyValue_FromObjectSteal(self_o);
+    _PyIRWord word = FT_ATOMIC_LOAD_UINT64_RELAXED(*current);
+    /* The class call has no self: its operand list starts with the slot of a
+     * self that was NULL at run time, which is not an argument. */
+    int first = (word & IR_F_NO_SELF) ? 0 : 1;
+    int nargs = (int)IR_C(word) - first;
+    PyCodeObject *init_code = (PyCodeObject *)init_func->func_code;
+    if ((init_code->co_flags & CO_OPTIMIZED) &&
+        !code_creates_generator(init_code) &&
+        !(init_code->co_flags & (CO_VARARGS | CO_VARKEYWORDS)) &&
+        !init_code->co_kwonlyargcount && init_code->co_argcount == nargs + 1 &&
+        init_code->_co_exec != NULL &&
+        _PyThreadState_HasStackSpace(tstate,
+            init_code->co_framesize + _Py_InitCleanup.co_framesize))
+    {
+        /* The arguments fill the child straight from the operands: the
+         * receiver is its first, a temporary moves and a local is counted. */
+        PyValue *slots = _PyFrame_Slots(caller);
+        _PyInterpreterFrame *shim = _PyFrame_PushTrampolineUnchecked(
+            tstate, (PyCodeObject *)&_Py_InitCleanup, 1, caller);
+        shim->base[0] = PyValue_DUP(self);
+        _PyInterpreterFrame *child = _PyFrame_PushUnchecked(tstate, init, shim);
+        child->base[0] = self;
+        call_take_operands(slots, current, first, nargs, child->base + 1);
+        call_release_callable(caller, word);
+        caller->return_slot = (uint16_t)IR_A(word);
+        caller->return_pc = next;
+        tstate->py_recursion_remaining--;
+        return child;
+    }
+    return create_init_frame_window(tstate, caller, current, init, self, next,
+                                    word, first, nargs);
+}
+
+/* The CALL event, before the call runs.  The callback can run Python. */
+_Py_COLD_FUNCTION int
+_PyEval_call_monitor(PyThreadState *tstate, _PyInterpreterFrame *frame,
+             _PyInstr *head, PyValue callable, PyValue first)
+{
+    int status = _Py_call_instrumentation_2args(
+        tstate, PY_MONITORING_EVENT_CALL, frame, head, callable,
+        PyValue_IsNull(first) ? borrowed_word(&_PyInstrumentation_MISSING)
+                              : first);
+    if (call_refresh(tstate, frame, head) < 0) {
+        return -1;
+    }
+    return status < 0 ? -1 : 0;
+}
+
+/* The C_RETURN or C_RAISE event of a call that ran native code.  failed: the
+ * call raised.  Returns whether it failed, which a callback that raises in
+ * C_RETURN makes true. */
+static _Py_COLD_FUNCTION int
+call_monitor_result(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                    _PyInstr *head, PyValue callable, PyValue first,
+                    int failed)
+{
+    PyValue argument = PyValue_IsNull(first)
+        ? borrowed_word(&_PyInstrumentation_MISSING) : first;
+    if (failed) {
+        _Py_call_instrumentation_exc2(
+            tstate, PY_MONITORING_EVENT_C_RAISE, frame, head, callable,
+            argument);
+        return 1;
+    }
+    return _Py_call_instrumentation_2args(
+        tstate, PY_MONITORING_EVENT_C_RETURN, frame, head, callable,
+        argument) < 0;
+}
+
+/* Release what the binding below prepared before it pushed anything: the
+ * __kwdefaults__ values that kwonly_mask names, and the *args tuple. */
+Py_NO_INLINE void
+_PyEval_call_bind_discard(PyValue *kwdefaults, unsigned int kwonly_mask,
+                  PyObject *extras, PyObject *kwargs)
+{
+    for (unsigned int bits = kwonly_mask; bits; bits &= bits - 1) {
+        PyValue_XCLOSE(kwdefaults[__builtin_ctz(bits)]);
+    }
+    Py_XDECREF(extras);
+    Py_XDECREF(kwargs);
+}
+
+/* The keyword-only parameters that no keyword fills (kwonly_mask) take their
+ * __kwdefaults__ entry, each looked up as an owner in kwdefaults.  The
+ * dictionary is mutable: it is read here, as long as a lookup cannot run
+ * Python (an exact dict whose keys are all str).  Returns 0, with nothing
+ * held, for anything else, and for a missing entry, which the general binder
+ * reports.  The rare shapes of the binding live in the noinline functions
+ * here, so that the common call carries none of their state. */
+Py_NO_INLINE int
+_PyEval_call_bind_kwdefaults(PyFunctionObject *func, PyCodeObject *code,
+                     unsigned int kwonly_mask, PyValue *kwdefaults)
+{
+    PyObject *kwdefs = func->func_kwdefaults;
+    if (kwdefs == NULL || !PyDict_CheckExact(kwdefs) ||
+        !DK_IS_UNICODE(((PyDictObject *)kwdefs)->ma_keys)) {
+        return 0;
+    }
+    int argcount = code->co_argcount;
+    for (unsigned int bits = kwonly_mask; bits; bits &= bits - 1) {
+        int j = __builtin_ctz(bits);
+        /* Parameter names are interned, and their hash is cached. */
+        PyObject *name = _PyTuple_GET_OBJECT(code->co_localsplusnames,
+                                             argcount + j);
+        if (PyUnstable_Unicode_GET_CACHED_HASH(name) == -1 ||
+            !_PyDict_GetUnicodeValue((PyDictObject *)kwdefs, name,
+                                     &kwdefaults[j])) {
+            _PyEval_call_bind_discard(kwdefaults, bits ^ kwonly_mask, NULL, NULL);
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* The *args tuple of the extra positional arguments (filled is how many
+ * the named parameters take).  The operands stay in their homes; it has
+ * counts of its own.  NULL with the error set on failure. */
+Py_NO_INLINE PyObject *
+_PyEval_call_bind_extras(PyValue *slots, _PyInstr *head, PyObject *tuple, int skip,
+                 int filled, int lead, int extras)
+{
+    PyValue gathered[CALL_BIND_EXTRAS_MAX];
+    for (int i = 0; i < extras; i++) {
+        gathered[i] = tuple != NULL
+            ? _PyTuple_ITEMS(tuple)[filled + i - lead]
+            : slots[_PyIR_CallOperand(head, skip + filled + i - lead)];
+    }
+    return _PyTuple_FromValueArray(gathered, extras);
+}
+
+/* The **kwargs dictionary of the keywords that the plan routes to it
+ * (destinations is NULL for a call without keywords); the dictionary takes
+ * counts of its own, and the operands stay in their homes.  NULL with the
+ * error set on failure. */
+Py_NO_INLINE PyObject *
+_PyEval_call_bind_kwargs(_PyInterpreterFrame *frame, PyValue *slots, _PyInstr *head,
+                 _PyIRWord word, int skip, int lead, int positional,
+                 int kwcount, const uint16_t *destinations)
+{
+    PyValue keys[_Py_CALL_BIND_KEYWORD_CAPACITY];
+    PyValue values[_Py_CALL_BIND_KEYWORD_CAPACITY];
+    int count = 0;
+    if (kwcount > 0) {
+        PyObject *names = PyValue_AsKnownObjectBorrow(PyTuple_GET_VALUE(
+            _PyFrame_GetCode(frame)->co_consts,
+            _PyIR_CallOperand(head, (int)IR_C(word) - 1)));
+        for (int i = 0; i < kwcount; i++) {
+            if (destinations[i] == _Py_CALL_BIND_TO_KWARGS) {
+                keys[count] = _PyTuple_ITEMS(names)[i];
+                values[count] = slots[_PyIR_CallOperand(
+                    head, skip + positional + i - lead)];
+                count++;
+            }
+        }
+    }
+    return _PyDict_FromValueItems(keys, 1, values, 1, count);
+}
+
+/* Move the operands that the child's named parameters do not take: those of
+ * the *args tuple (the tuple has counts of its own, so they are released)
+ * and the keywords, to their parameters or, for **kwargs, released. */
+Py_NO_INLINE void
+_PyEval_call_bind_take_rest(PyValue *slots, _PyInstr *head, int skip, int lead,
+                    int filled, int extras, int positional, int kwcount,
+                    const uint16_t *destinations, PyValue *base)
+{
+    PyValue taken[CALL_BIND_EXTRAS_MAX];
+    call_take_operands(slots, head, skip + filled - lead, extras, taken);
+    for (int i = 0; i < extras; i++) {
+        PyValue_CLOSE(taken[i]);
+    }
+    for (int i = 0; i < kwcount; i++) {
+        PyValue value;
+        int slot = destinations[i];
+        call_take_operands(slots, head, skip + positional - lead + i, 1,
+                           slot == _Py_CALL_BIND_TO_KWARGS ? &value : &base[slot]);
+        if (slot == _Py_CALL_BIND_TO_KWARGS) {
+            PyValue_CLOSE(value);
+        }
+    }
+}
+
+/* Decide where each item of dict goes, for a call of code whose first
+ * filled parameters positional arguments fill.  Returns 0, having changed
+ * nothing, when the generic binder must take the call: a dict that is not
+ * exact, too many items, a key that is not an exact str (comparing it
+ * could run Python), a name that two arguments give, and a name that no
+ * parameter has when there is no **kwargs: it reports each error with its
+ * message.  Parameter names are interned, so most keys match by identity;
+ * the rest are compared as strings, which runs nothing. */
+static Py_NO_INLINE int
+call_bind_dict_destinations(PyCodeObject *code, int filled, PyObject *dict,
+                            _CallDict *items)
+{
+    if (!PyDict_CheckExact(dict) ||
+        PyDict_GET_SIZE(dict) > CALL_BIND_DICT_MAX) {
+        return 0;
+    }
+    int total = code->co_argcount + code->co_kwonlyargcount;
+    int first = code->co_posonlyargcount;
+    PyObject *names = code->co_localsplusnames;
+    int count = 0;
+    Py_ssize_t position = 0;
+    PyValueBorrow key, value;
+    while (_PyDict_NextBorrowed(dict, &position, &key, &value)) {
+        if (!PyValue_IsObject(key)) {
+            return 0;
+        }
+        PyObject *name = PyValue_AsKnownObjectBorrow(key);
+        if (!PyUnicode_CheckExact(name)) {
+            return 0;
+        }
+        int slot = first;
+        while (slot < total && _PyTuple_GET_OBJECT(names, slot) != name) {
+            slot++;
+        }
+        if (slot == total) {
+            for (slot = first; slot < total; slot++) {
+                if (_PyUnicode_Equal(_PyTuple_GET_OBJECT(names, slot), name)) {
+                    break;
+                }
+            }
+        }
+        if (slot == total) {
+            if (!(code->co_flags & CO_VARKEYWORDS)) {
+                return 0;
+            }
+            slot = _Py_CALL_BIND_TO_KWARGS;
+        }
+        else if (slot < filled) {
+            return 0;
+        }
+        items->dests[count] = (uint16_t)slot;
+        items->keys[count] = key;
+        items->values[count] = value;
+        count++;
+    }
+    items->count = count;
+    return 1;
+}
+
+/* The **kwargs dictionary of the items that no parameter takes. */
+Py_NO_INLINE PyObject *
+_PyEval_call_bind_dict_kwargs(const _CallDict *items)
+{
+    PyValue keys[CALL_BIND_DICT_MAX];
+    PyValue values[CALL_BIND_DICT_MAX];
+    int count = 0;
+    for (int i = 0; i < items->count; i++) {
+        if (items->dests[i] == _Py_CALL_BIND_TO_KWARGS) {
+            keys[count] = _PyIR_AdoptTemp(items->keys[i]);
+            values[count] = _PyIR_AdoptTemp(items->values[i]);
+            count++;
+        }
+    }
+    return _PyDict_FromValueItems(keys, 1, values, 1, count);
+}
+
+/* The call is done and its result is the object that it created, a
+ * generator that has taken the operands: store it in the destination and
+ * release the callable and whatever operands the call still holds. */
+Py_NO_INLINE _PyCallResult
+_PyEval_call_publish_object(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                    _PyInstr *head, _PyIRWord word, PyGenObject *gen,
+                    int operands)
+{
+    PyValue displaced = call_publish(
+        frame, head, word, PyValue_FromObjectSteal((PyObject *)gen), operands);
+    PyValue_XCLOSE(displaced);
+    /* Releasing the operands can run a finalizer. */
+    return (_PyCallResult){call_refresh(tstate, frame, head), NULL};
+}
+
+/* The bindings, each decided at compile time: the call's operands (receiver
+ * is the self of an expanded bound method, else NULL; a CALL_KW's plan
+ * names its keywords), and the items of the tuple of a CALL_FUNCTION_EX.  A
+ * simple plan binds in the straight line of a function of its own, which
+ * calls nothing. */
+static Py_NO_INLINE _PyCallResult
+call_bind_general(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                  _PyInstr *head, PyValue callable, PyValue receiver,
+                  const _PyBindPlan *plan)
+{
+    return call_bind_core(tstate, frame, head, callable, receiver, plan, NULL, NULL, 0);
+}
+
+static Py_NO_INLINE _PyCallResult
+call_bind_simple(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                 _PyInstr *head, PyValue callable, PyValue receiver,
+                 const _PyBindPlan *plan)
+{
+    return call_bind_core(tstate, frame, head, callable, receiver, plan, NULL, NULL, 1);
+}
+
+/* Both bindings are tail calls from here: with call_bind_core inlined into
+ * this function the compiler gave it a frame before the test, which cost a
+ * general plan (a callee with *args or **kwargs) the prologue and epilogue. */
+Py_NO_INLINE _PyCallResult
+_PyEval_call_bind_positional(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                     _PyInstr *head, PyValue callable, PyValue receiver,
+                     const _PyBindPlan *plan)
+{
+    if (plan->flags & _Py_CALL_BIND_GENERAL) {
+        return call_bind_general(tstate, frame, head, callable, receiver, plan);
+    }
+    return call_bind_simple(tstate, frame, head, callable, receiver, plan);
+}
+
+static Py_NO_INLINE _PyCallResult
+call_bind_tuple(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                _PyInstr *head, PyValue callable, PyValue receiver,
+                PyObject *tuple, const _CallDict *items,
+                const _PyBindPlan *plan)
+{
+    return call_bind_core(tstate, frame, head, callable, receiver, plan,
+                          tuple, items, 0);
+}
+
+/* The frame of any Python function call: the operands are gathered into an
+ * array that eval_frame_push_and_init_code binds from (defaults, *args,
+ * **kwargs, keywords) and consumes on both outcomes, a temporary moving
+ * from its home and a local counted.  The names of a CALL_KW are the
+ * constant that the last operand indexes.  Returns {0, child}, or {-1, NULL}
+ * with the error set and the operands that were not moved in their homes. */
+Py_NO_INLINE _PyCallResult
+_PyEval_call_push_python(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                 _PyInstr *head, PyValue callable, PyValue receiver,
+                 int keywords)
+{
+    _PyIRWord word = FT_ATOMIC_LOAD_UINT64_RELAXED(*head);
+    PyValue *slots = _PyFrame_Slots(frame);
+    int skip = call_skipped_operands(slots, head, word);
+    int lead = !PyValue_IsNull(receiver);
+    int operands = (int)IR_C(word) - keywords;
+    int count = lead + operands - skip;
+    PyValue small[16];
+    PyValue *storage = small;
+    if (count > (int)Py_ARRAY_LENGTH(small)) {
+        storage = PyMem_Malloc((size_t)count * sizeof(PyValue));
+        if (storage == NULL) {
+            PyErr_NoMemory();
+            return (_PyCallResult){-1, NULL};
+        }
+    }
+    PyFunctionObject *func = (PyFunctionObject *)PyValue_AsKnownObjectBorrow(callable);
+    /* The code is pinned across the binding, which the function's mutable
+     * code could outlive. */
+    PyCodeObject *code = (PyCodeObject *)Py_NewRef(func->func_code);
+    PyObject *locals = code->co_flags & CO_OPTIMIZED ? NULL
+        : Py_NewRef(func->func_globals);
+    PyObject *names = NULL;
+    int positional = count;
+    if (keywords) {
+        names = PyValue_AsKnownObjectBorrow(PyTuple_GET_VALUE(
+            _PyFrame_GetCode(frame)->co_consts,
+            _PyIR_CallOperand(head, (int)IR_C(word) - 1)));
+        positional -= (int)PyTuple_GET_SIZE(names);
+    }
+    PyValue function;
+    if (lead || (word & IR_F_LOCAL_B)) {
+        function = PyValue_DUP(callable);
+    }
+    else {
+        function = callable;
+        slots[IR_B(word)] = PyValue_NULL;
+    }
+    if (lead) {
+        storage[0] = PyValue_DUP(receiver);
+    }
+    call_take_operands(slots, head, skip, operands - skip, storage + lead);
+    _PyBound bound = eval_frame_push_and_init_code(
+        tstate, function, locals, storage, (size_t)positional, names, frame,
+        code);
+    if (storage != small) {
+        PyMem_Free(storage);
+    }
+    Py_DECREF(code);
+    if (bound.gen != NULL) {
+        /* The call is done: its object is the result */
+        return _PyEval_call_publish_object(tstate, frame, head, word, bound.gen,
+                                   (int)IR_C(word) - keywords);
+    }
+    _PyInterpreterFrame *child = bound.frame;
+    if (child == NULL) {
+        (void)call_refresh(tstate, frame, head);
+        return (_PyCallResult){-1, NULL};
+    }
+    call_commit(tstate, frame, head, child);
+    if (lead) {
+        call_release_callable(frame, word);
+    }
+    return (_PyCallResult){0, child};
+}
+
+/* The end of an instrumented call to native code: the events of its result.
+ * Out of line, as the events are rare. */
+Py_NO_INLINE _PyCallResult
+_PyEval_call_run_instrumented_result(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                             _PyInstr *head, _PyIRWord word, PyValue callable,
+                             PyValue first, PyValue result, int flags,
+                             int keywords)
+{
+    /* An instrumented call: the callee can run Python, so check the frame
+     * before the event's callback reads it, and again after the callback,
+     * which can run Python too. */
+    int refreshed = call_refresh(tstate, frame, head);
+    int failed = call_monitor_result(tstate, frame, head, callable, first,
+                                     PyValue_IsNull(result) || refreshed < 0);
+    if (!failed && refreshed == 0) {
+        refreshed = call_refresh(tstate, frame, head);
+    }
+    if (failed || refreshed < 0) {
+        PyValue_XCLOSE(result);
+        return (_PyCallResult){-1, NULL};
+    }
+    PyValue displaced = call_publish_cold(frame, head, word, result,
+                                          (int)IR_C(word) - keywords);
+    PyValue_XCLOSE(displaced);
+    /* Releasing the operands can run a finalizer. */
+    int status = call_refresh(tstate, frame, head);
+    if (status == 0 && (flags & CALL_PERIODIC)) {
+        /* Signal handlers and the GC can run Python. */
+        if (check_periodics_at_end(tstate, frame) < 0 ||
+            call_refresh(tstate, frame, head) < 0) {
+            status = -1;
+        }
+    }
+    return (_PyCallResult){status, NULL};
+}
+
+Py_NO_INLINE PyAPI_FUNC(PyValue)
+_PyRop_CallNative(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                  PyValue *fn, const _PyIRWord *head)
+{
+    assert(fn == &_PyFrame_Slots(frame)[IR_B(head[0])]);
+    PyValue receiver;
+    PyValue callable = call_expand_method(*fn, rop_call_self_state(frame, head),
+                                          &receiver);
+    return call_vector_impl(tstate, frame, head, callable, receiver,
+                            rop_call_keywords(head));
+}
+
+Py_NO_INLINE _PyInterpreterFrame *
+_PyRop_PushPython(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                  PyValue *fn, _PyInstr *head)
+{
+    _PyIRWord word = head[0];
+    PyValue receiver;
+    PyValue callable = call_expand_method(*fn, rop_call_self_state(frame, head),
+                                          &receiver);
+    int lead = !PyValue_IsNull(receiver);
+    int skip = call_skipped_operands(_PyFrame_Slots(frame), head, word);
+    PyFunctionObject *func = (PyFunctionObject *)PyValue_AsKnownObjectBorrow(callable);
+    int keywords = rop_call_keywords(head);
+    _PyBindPlan plan;
+    _PyCallResult pushed = {1, NULL};
+    /* A keyword call has no plan here (no site's keyword destinations):
+     * the general binding takes it */
+    if (!keywords &&
+        _PyBindPlan_ForCall(&plan, (PyCodeObject *)func->func_code,
+                            lead + (int)IR_C(word) - skip, skip, lead)) {
+        pushed = _PyEval_call_bind_positional(tstate, frame, head, callable, receiver,
+                                      &plan);
+    }
+    if (pushed.status > 0) {
+        pushed = _PyEval_call_push_python(tstate, frame, head, callable, receiver,
+                                  keywords);
+    }
+    if (pushed.status < 0) {
+        _PyEval_rop_call_retire_operands(frame, head);
+        return NULL;
+    }
+    assert(pushed.child != NULL);
+    return pushed.child;
+}
+
+Py_NO_INLINE _PyInterpreterFrame *
+_PyRop_PushPlan(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                PyValue *fn, _PyInstr *head, const _PyFbCall *fb)
+{
+    assert(fn == &_PyFrame_Slots(frame)[IR_B(head[0])]);
+    _PyCallResult pushed = _PyEval_call_bind_positional(tstate, frame, head, *fn,
+                                                PyValue_NULL, &fb->plan);
+    if (pushed.status > 0) {
+        /* The plan does not fit this call, and the binder changed nothing */
+        return _PyRop_PushPython(tstate, frame, fn, head);
+    }
+    if (pushed.status < 0) {
+        _PyEval_rop_call_retire_operands(frame, head);
+        return NULL;
+    }
+    assert(pushed.child != NULL);
+    return pushed.child;
+}
+
+/* The generator that CallKw.Generator makes: call_bind_core's generator
+ * branch publishes it into the destination, and this takes it back as an
+ * owner for the arm to publish.  A failure after the publication (the release
+ * of the operands) closes it and leaves the destination empty. */
+Py_NO_INLINE PyValue
+_PyRop_PlanGenerator(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                     PyValue *fn, _PyInstr *head, const _PyFbCall *fb)
+{
+    assert(fn == &_PyFrame_Slots(frame)[IR_B(head[0])]);
+    PyValue *dst = &_PyFrame_Slots(frame)[IR_A(head[0])];
+    PyValue before = *dst;
+    _PyCallResult made = _PyEval_call_bind_positional(tstate, frame, head, *fn,
+                                              PyValue_NULL, &fb->plan);
+    /* plan_fits proved every test of the binding: it does not decline */
+    assert(made.status <= 0 && made.child == NULL);
+    PyValue generator = PyValue_NULL;
+    if ((*dst).bits != before.bits) {
+        generator = *dst;
+        *dst = PyValue_NULL;
+    }
+    if (made.status < 0) {
+        PyValue_XCLOSE(generator);
+        if (PyValue_IsNull(generator)) {
+            _PyEval_rop_call_retire_operands(frame, head);
+        }
+        return PyValue_NULL;
+    }
+    return generator;
+}
+
+Py_NO_INLINE int
+_PyRop_CallEvent(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                 _PyInstr *site, PyValue *fn, const _PyIRWord *head)
+{
+    assert(fn == &_PyFrame_Slots(frame)[IR_B(head[0])]);
+    PyValue receiver;
+    PyValue callable = call_expand_method(*fn, rop_call_self_state(frame, head),
+                                          &receiver);
+    PyValue first = call_first_argument(_PyFrame_Slots(frame), head,
+                                        receiver, rop_call_keywords(head));
+    return _PyEval_call_monitor(tstate, frame, site, callable, first);
+}
+
+/* A Python function, which a generator function is, fires no C event: the
+ * old call pushed its frame */
+static Py_NO_INLINE PyValue
+_PyRop_CallNativeObserved(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                          _PyInstr *site, PyValue *fn, const _PyIRWord *head)
+{
+    PyValue receiver;
+    PyValue callable = call_expand_method(*fn, rop_call_self_state(frame, head),
+                                          &receiver);
+    int keywords = rop_call_keywords(head);
+    PyValue first = call_first_argument(_PyFrame_Slots(frame), head,
+                                        receiver, keywords);
+    PyValue result = call_vector_impl(tstate, frame, site, callable, receiver,
+                                      keywords);
+    if (call_is_python_function(tstate, callable)) {
+        return result;
+    }
+    int refreshed = call_refresh(tstate, frame, site);
+    int failed = call_monitor_result(tstate, frame, site, callable, first,
+                                     PyValue_IsNull(result) || refreshed < 0);
+    if (!failed && refreshed == 0) {
+        refreshed = call_refresh(tstate, frame, site);
+    }
+    if (failed || refreshed < 0) {
+        PyValue_XCLOSE(result);
+        return PyValue_NULL;
+    }
+    return result;
+}
+
+/* The positional arguments of a CALL_FUNCTION_EX that are not a tuple, as a
+ * new tuple: the call keeps it, and the operand keeps the iterable until the
+ * call is over.  Preparing it can run Python (__iter__, __getitem__); the
+ * messages of the errors are upstream's. */
+static Py_NO_INLINE PyObject *
+call_args_tuple(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                _PyInstr *head, PyValue callable, PyValue args)
+{
+    PyObject *args_object = PyValue_AsObject(args);
+    if (args_object == NULL) {
+        return NULL;
+    }
+    PyObject *tuple = NULL;
+    PyObject *callable_object = PyValue_AsObject(callable);
+    if (callable_object != NULL &&
+        _Py_Check_ArgsIterable(tstate, callable_object, args_object) >= 0) {
+        tuple = _PyValue_SequenceTuple(PyValue_FromObjectBorrow(args_object));
+    }
+    Py_XDECREF(callable_object);
+    Py_DECREF(args_object);
+    if (call_refresh(tstate, frame, head) < 0) {
+        Py_CLEAR(tuple);
+    }
+    return tuple;
+}
+
+PyValue
+_PyRop_StarTuple(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                 PyValue *fn, _PyInstr *head)
+{
+    PyValue args = _PyFrame_Slots(frame)[_PyIR_CallOperand(head, 0)];
+    if (PyValue_IsObject(args) &&
+        PyTuple_CheckExact(PyValue_AsKnownObjectBorrow(args))) {
+        return PyValue_DUP(args);
+    }
+    PyObject *tuple = call_args_tuple(tstate, frame, head, *fn, args);
+    if (tuple == NULL) {
+        return PyValue_NULL;
+    }
+    return PyValue_FromObjectSteal(tuple);
+}
+
+PyValue
+_PyRop_CallNativeEx(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                    PyValue fo, PyValue ko, PyValue tup, _PyInstr *head)
+{
+    PyValue result = _PyValue_Call(tstate, fo, rop_ex_callargs(tup),
+                                   rop_ex_kwargs(ko));
+    PyValue_XCLOSE(tup);
+    PyValue_XCLOSE(ko);
+    PyValue_XCLOSE(fo);
+    return result;
+}
+
+/* A function or method fires no C event: the Python path pushes its frame */
+PyValue
+_PyRop_CallNativeObservedEx(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                            _PyInstr *site, PyValue fo, PyValue ko, PyValue tup,
+                            _PyInstr *head)
+{
+    PyObject *callargs = rop_ex_callargs(tup);
+    PyValue callable = fo;
+    PyValue first = PyValue_NULL;
+    if (PyTuple_GET_SIZE(callargs)) {
+        first = _PyIR_AdoptTemp(PyTuple_GET_VALUE(callargs, 0));
+    }
+    PyValue result = _PyValue_Call(tstate, callable, callargs,
+                                   rop_ex_kwargs(ko));
+    int refreshed = call_refresh(tstate, frame, site);
+    int failed = PyValue_IsNull(result);
+    if (!(PyValue_IsObject(callable) &&
+          (PyFunction_Check(PyValue_AsKnownObjectBorrow(callable)) ||
+           PyMethod_Check(PyValue_AsKnownObjectBorrow(callable))))) {
+        failed = call_monitor_result(tstate, frame, site, callable, first,
+                                     failed || refreshed < 0);
+        if (!failed && refreshed == 0) {
+            refreshed = call_refresh(tstate, frame, site);
+        }
+    }
+    PyValue_XCLOSE(tup);
+    PyValue_XCLOSE(ko);
+    PyValue_XCLOSE(fo);
+    if (failed || refreshed < 0) {
+        PyValue_XCLOSE(result);
+        return PyValue_NULL;
+    }
+    return result;
+}
+
+static _PyInterpreterFrame *
+rop_push_python_ex(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                   PyValue callable, PyValue ko, PyValue tup, _PyInstr *head,
+                   const _PyFbCall *fb)
+{
+    _PyIRWord word = FT_ATOMIC_LOAD_UINT64_RELAXED(*head);
+    PyObject *callargs = rop_ex_callargs(tup);
+    PyObject *kwargs = rop_ex_kwargs(ko);
+    int operands = _PyIR_CallSlotOperands(word);
+    PyValue receiver;
+    PyValue target = call_expand_method(callable, 0, &receiver);
+    /* The items of the tuple and the dict (an empty one is nothing) bind in
+     * place, after the receiver of a bound method: the child takes counts of
+     * them, and the operands and the tuple are released once it is current.
+     * What the plan does not cover binds below, on one code snapshot. */
+    PyFunctionObject *callee =
+        (PyFunctionObject *)PyValue_AsKnownObjectBorrow(target);
+    PyCodeObject *callee_code = (PyCodeObject *)callee->func_code;
+    int lead = !PyValue_IsNull(receiver);
+    int count = lead + (int)Py_MIN(PyTuple_GET_SIZE(callargs), INT_MAX - 1);
+    _CallDict items;
+    const _CallDict *dict_items = NULL;
+    int plannable = 1;
+    if (kwargs != NULL && PyDict_GET_SIZE(kwargs) > 0) {
+        plannable = call_bind_dict_destinations(
+            callee_code, Py_MIN(count, callee_code->co_argcount), kwargs,
+            &items);
+        dict_items = &items;
+    }
+    /* The site's plan holds for the code and the arity it was made for, and
+     * for a call without items of a dict.  A site past the limit of the
+     * feedback vector shares entry 0, a header alone. */
+    _PyBindPlan plan;
+    const _PyBindPlan *planned = &plan;
+    if (dict_items == NULL && fb->h.kind == FB_CALL &&
+        fb->func_version == callee_code->co_version &&
+        fb->plan.positional == count &&
+        !!(fb->plan.flags & _Py_CALL_BIND_LEAD) == lead &&
+        (fb->plan.flags & _Py_CALL_BIND_VALID))
+    {
+        planned = &fb->plan;
+    }
+    else if (!plannable ||
+        !(dict_items != NULL
+          ? _PyBindPlan_Init(&plan, callee_code, count, 0, lead, items.dests,
+                             items.count)
+          : _PyBindPlan_ForCall(&plan, callee_code, count, 0, lead)))
+    {
+        planned = NULL;
+    }
+    if (planned != NULL) {
+        _PyCallResult pushed = call_bind_tuple(
+            tstate, frame, head, target, receiver, callargs, dict_items,
+            planned);
+        if (pushed.status < 0) {
+            _PyEval_rop_call_retire_operands(frame, head);
+            PyValue_XCLOSE(tup);
+            return NULL;
+        }
+        if (pushed.status == 0) {
+            _PyEval_call_release_rest(_PyFrame_Slots(frame), head, word, operands,
+                              UINT32_MAX);
+            PyValue_XCLOSE(tup);
+            return pushed.child;
+        }
+    }
+    PyCodeObject *code = (PyCodeObject *)Py_NewRef(callee_code);
+    PyObject *locals = code->co_flags & CO_OPTIMIZED ? NULL
+        : Py_NewRef(callee->func_globals);
+    PyValue function = PyValue_DUP(target);
+    Py_ssize_t nargs = PyTuple_GET_SIZE(callargs);
+    /* The binding consumes these on both outcomes */
+    PyObject *owned_args;
+    if (lead) {
+        owned_args = PyTuple_New(nargs + 1);
+        if (owned_args == NULL) {
+            PyValue_XCLOSE(function);
+            Py_XDECREF(locals);
+            Py_DECREF(code);
+            _PyEval_rop_call_retire_operands(frame, head);
+            PyValue_XCLOSE(tup);
+            return NULL;
+        }
+        PyTuple_SET_VALUE(owned_args, 0, PyValue_DUP(receiver));
+        for (Py_ssize_t i = 0; i < nargs; i++) {
+            PyTuple_SET_VALUE(owned_args, i + 1,
+                              PyValue_DUP(PyTuple_GET_VALUE(callargs, i)));
+        }
+        nargs++;
+    }
+    else {
+        owned_args = Py_NewRef(callargs);
+    }
+    PyObject *owned_kwargs = Py_XNewRef(kwargs);
+    _PyBound bound = eval_frame_push_and_init_ex_code(
+        tstate, function, locals, nargs, owned_args, owned_kwargs, frame,
+        code);
+    Py_DECREF(code);
+    /* A generator function takes the native path (python_target) */
+    assert(bound.gen == NULL);
+    _PyInterpreterFrame *child = bound.frame;
+    if (child == NULL) {
+        (void)call_refresh(tstate, frame, head);
+        _PyEval_rop_call_retire_operands(frame, head);
+        PyValue_XCLOSE(tup);
+        return NULL;
+    }
+    call_commit(tstate, frame, head, child);
+    _PyEval_call_release_rest(_PyFrame_Slots(frame), head, word, operands, UINT32_MAX);
+    PyValue_XCLOSE(tup);
+    return child;
+}
+
+_PyInterpreterFrame *
+_PyRop_PushPythonEx(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                    PyValue *fn, PyValue fo, PyValue ko, PyValue tup,
+                    _PyInstr *head, const _PyFbCall *fb)
+{
+    _PyInterpreterFrame *child =
+        rop_push_python_ex(tstate, frame, fo, ko, tup, head, fb);
+    PyValue_XCLOSE(ko);
+    PyValue_XCLOSE(fo);
+    return child;
+}
+
+PyValue
+_PyRop_CallNativeObservedHeld(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                              _PyInstr *site, PyValue *fn, PyValue fo,
+                              const _PyIRWord *head)
+{
+    PyValue result = _PyRop_CallNativeObserved(tstate, frame, site, &fo, head);
+    PyValue_XCLOSE(fo);
+    return result;
+}
+
+/* The entry's binding of a call that does not bind each argument to its own
+ * local (keywords, defaults, *args, **kwargs, a generator function): it
+ * gathers owners of the arguments for the general binder, which consumes
+ * func's and locals' counts too.  The frame is current for the evaluator, or
+ * the call made a generator. */
+Py_NO_INLINE _PyBound
+_PyEval_vector_bind(PyThreadState *tstate, PyFunctionObject *func, PyObject *locals,
+            const void *args, int objects, Py_ssize_t nargs, PyObject *kwnames)
+{
+    Py_ssize_t total = nargs + (kwnames == NULL ? 0 : PyTuple_GET_SIZE(kwnames));
+    PyValue small[8];
+    PyValue *owners = small;
+    if (total > (Py_ssize_t)Py_ARRAY_LENGTH(small)) {
+        owners = PyMem_Malloc(sizeof(PyValue) * (size_t)total);
+        if (owners == NULL) {
+            Py_XDECREF(locals);
+            _PyErr_NoMemory(tstate);
+            return (_PyBound){NULL, NULL};
+        }
+    }
+    for (Py_ssize_t i = 0; i < total; i++) {
+        owners[i] = PyValue_DUP(vector_arg(args, i, objects));
+    }
+    /* The code is pinned across the binding, which the function's mutable
+     * code could outlive. */
+    PyCodeObject *code = (PyCodeObject *)func->func_code;
+    Py_INCREF(code);
+    _PyBound bound = eval_frame_push_and_init_code(
+        tstate, PyValue_DUP(PyValue_FromObjectBorrow(func)), locals, owners,
+        nargs, kwnames, NULL, code);
+    Py_DECREF(code);
+    if (owners != small) {
+        PyMem_Free(owners);
+    }
+    return bound;
+}
+
+/* The value vectorcall of a Python function (func_value_vectorcall). */
+Py_NO_INLINE PyValue
+_PyEval_VectorValue(PyThreadState *tstate, PyObject *func,
+                    const PyValue *args, size_t nargsf, PyObject *kwnames)
+{
+    EVAL_CALL_STAT_INC(EVAL_CALL_FUNCTION_VECTORCALL);
+    PyFunctionObject *function = (PyFunctionObject *)func;
+    return eval_vector(tstate, function, function_locals(function), args, 0,
+                       nargsf, kwnames);
+}
+
+/* The entry of code that runs with its own locals (a module or class body,
+ * exec): its arguments are objects. */
+Py_NO_INLINE PyObject *
+_PyEval_Vector(PyThreadState *tstate, PyFunctionObject *func,
+               PyObject *locals,
+               PyObject* const* args, size_t argcount,
+               PyObject *kwnames)
+{
+    PyValue result = eval_vector(tstate, func, Py_XNewRef(locals), args, 1,
+                                 argcount, kwnames);
+    return _PyValue_THUNK_EXIT(result, BOX_SITE_CALL);
+}

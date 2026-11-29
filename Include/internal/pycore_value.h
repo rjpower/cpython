@@ -1726,6 +1726,42 @@ _PyValueSlot_StoreRelease(PyValue *slot, PyValue value)
     FT_ATOMIC_STORE_UINTPTR_RELEASE(slot->bits, value.bits);
 }
 
+/* LoadAtomic: a load of a slot that another thread may store (a cell's
+   contents, a list's items on the free-threaded build), as upstream's
+   _Py_atomic_load_ptr of the object pointer. */
+static inline PyValueBorrow
+_PyValueSlot_LoadAtomic(const PyValue *slot)
+{
+    return (PyValueBorrow){_Py_atomic_load_uintptr(&slot->bits)};
+}
+
+#ifdef Py_GIL_DISABLED
+/* A count of v, the word just loaded from *src, unless another thread
+ * replaced it meanwhile: upstream's _Py_TryIncrefCompareStackRef
+ * (Include/internal/pycore_object.h) for value words.  A word that keeps no
+ * count on an object needs none. */
+static inline bool
+_Py_TryIncrefCompareValue(PyValue *src, PyValueBorrow v, PyValue *out)
+{
+    if (!PyValue_RefcountOnObject(v)) {
+        *out = PyValue_DUP(v);
+        return true;
+    }
+    PyObject *op = BITS_TO_PTR_MASKED(v);
+    if (!_Py_TryIncrefFast(op)) {
+        if (!_Py_TryIncRefShared(op)) {
+            return false;
+        }
+        if (_Py_atomic_load_uintptr(&src->bits) != v.bits) {
+            Py_DECREF(op);
+            return false;
+        }
+    }
+    *out = (PyValue){.bits = (uintptr_t)op};
+    return true;
+}
+#endif
+
 #ifdef __cplusplus
 }
 #endif

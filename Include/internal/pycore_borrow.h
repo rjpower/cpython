@@ -126,7 +126,7 @@ extern void _PyBorrowStack_ReleaseAll(PyThreadState *tstate);
 extern void _PyBorrowStack_Fini(PyThreadState *tstate);
 
 /* Visit the references that a thread's stack owns (for the GC verifier,
- * Python/gc_trace.c).  The thread state need not be current.  Argument
+ * Python/gc_verify.c).  The thread state need not be current.  Argument
  * vectors are skipped: the frames that own their objects are visited. */
 extern int _PyBorrowStack_Visit(PyThreadState *tstate, visitproc visit,
                                 void *arg);

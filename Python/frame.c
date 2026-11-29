@@ -216,12 +216,11 @@ _PyFrame_ClearExceptCode(_PyInterpreterFrame *frame, int extent)
     PyFrameObject *f = FT_ATOMIC_LOAD_PTR_RELAXED(frame->frame_obj);
     // The owners parked by writes to the frame's locals while it waited: no
     // operation of the frame can read them now.  They close last.
-    PyObject *parked = NULL;
+    _PyFrameParked *parked = NULL;
     if (f != NULL) {
         f->f_line_next = -1;
         FT_ATOMIC_STORE_PTR_RELAXED(frame->frame_obj, NULL);
-        parked = f->f_parked;
-        f->f_parked = NULL;
+        parked = _PyFrame_TakeParked(f);
         if (!_PyObject_IsUniquelyReferenced((PyObject *)f)) {
             // The frame object keeps the locals, but nothing reads the
             // discard slot: release its value, or a traceback would keep a
@@ -234,14 +233,14 @@ _PyFrame_ClearExceptCode(_PyInterpreterFrame *frame, int extent)
             take_ownership(f, frame);
             Py_DECREF(f);
             PyValue_XCLOSE(discarded);
-            Py_XDECREF(parked);
+            _PyFrame_CloseParked(parked);
             return;
         }
         Py_DECREF(f);
     }
     _PyFrame_ClearSlots(frame, extent);
     Py_CLEAR(frame->f_funcobj);
-    Py_XDECREF(parked);
+    _PyFrame_CloseParked(parked);
 }
 
 void

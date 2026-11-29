@@ -1,5 +1,5 @@
 #include "Python.h"
-#include "pycore_gc_trace.h"      // _PyGC_AddRoot()
+#include "pycore_gc_verify.h"      // _PyGC_AddRoot()
 #include "pycore_pyarena.h"       // PyArena
 
 /* A simple arena block structure.

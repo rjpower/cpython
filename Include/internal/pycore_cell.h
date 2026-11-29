@@ -1,6 +1,7 @@
 #ifndef Py_INTERNAL_CELL_H
 #define Py_INTERNAL_CELL_H
 
+#include "pycore_critical_section.h" // Py_BEGIN_CRITICAL_SECTION()
 #include "pycore_value.h"
 
 #ifdef __cplusplus
@@ -20,14 +21,19 @@ PyCell_GET_VALUE(PyObject *op)
 #define PyCell_GET_VALUE(op) PyCell_GET_VALUE(_PyObject_CAST(op))
 
 /* Move/promote value without releasing anything. Detach the moved source
-   before closing the returned previous owner. */
+   before closing the returned previous owner.  As upstream's
+   PyCell_SwapTakeRef: under the cell's critical section, with a release
+   store for the readers that take no lock (_PyCell_GetValue()). */
 static inline PyValue
 _PyCell_SwapValue(PyCellObject *cell, PyValue value)
 {
     assert(PyValue_IsLanguageValue(value) || PyValue_IsNull(value));
-    PyValue previous = cell->ob_ref;  // a move: replaced below
-    cell->ob_ref = value;
-    _PyValue_CheckHome(cell->ob_ref);
+    PyValue previous;
+    Py_BEGIN_CRITICAL_SECTION(cell);
+    previous = cell->ob_ref;  // a move: replaced below
+    _PyValueSlot_StoreRelease(&cell->ob_ref, value);
+    Py_END_CRITICAL_SECTION();
+    _PyValue_CheckHome(value);
     return previous;
 }
 
@@ -47,12 +53,30 @@ PyAPI_FUNC(PyObject *) PyCell_NewValue(PyValueBorrow);
 PyAPI_FUNC(int) PyCell_SetValue(PyObject *, PyValueBorrow);
 #define PyCell_SetValue(OP, V) (PyCell_SetValue)(OP, PyValue_Borrow(V))
 
-/* An independent owner, or NULL for an empty cell without an exception. */
+/* An independent owner, or NULL for an empty cell without an exception.
+   As upstream's _PyCell_GetStackRef: a load and a count that another
+   thread's store did not race, else the read under the cell's critical
+   section (PyCell_GetRef). */
 static inline PyValue
 _PyCell_GetValue(PyCellObject *cell)
 {
+#ifdef Py_GIL_DISABLED
+    PyValueBorrow value = _PyValueSlot_LoadAtomic(&cell->ob_ref);
+    if (PyValue_IsNull(value)) {
+        return PyValue_NULL;
+    }
+    PyValue ref;
+    if (_Py_TryIncrefCompareValue(&cell->ob_ref, value, &ref)) {
+        return ref;
+    }
+    Py_BEGIN_CRITICAL_SECTION(cell);
+    ref = PyValue_XDUP(cell->ob_ref);
+    Py_END_CRITICAL_SECTION();
+    return ref;
+#else
     _PyValue_RecheckHome(cell->ob_ref);
     return PyValue_XDUP(cell->ob_ref);
+#endif
 }
 
 #ifdef __cplusplus

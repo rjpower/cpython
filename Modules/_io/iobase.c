@@ -15,6 +15,7 @@
 #include "Python.h"
 #include "pycore_call.h"          // _PyObject_CallMethod()
 #include "pycore_fileutils.h"           // _PyFile_Flush
+#include "pycore_gc.h"            // _PyGC_FINALIZED()
 #include "pycore_list.h"          // PyList_AppendValue()
 #include "pycore_long.h"          // _PyLong_GetOne()
 #include "pycore_object.h"        // _PyType_HasFeature()
@@ -420,9 +421,13 @@ iobase_dealloc(PyObject *op)
     */
     iobase *self = iobase_CAST(op);
     if (_PyIOBase_finalize(op) < 0) {
-        /* When called from a heap type's dealloc, the type will be
+        /* Queued (pycore_finalizer_queue.h), not yet finalized: the entry's
+           release deallocates the object again, and the instance's type
+           reference goes then.  Resurrected by a finalizer that ran here:
+           when called from a heap type's dealloc, the type will be
            decref'ed on return (see e.g. subtype_dealloc in typeobject.c). */
-        if (_PyType_HasFeature(Py_TYPE(self), Py_TPFLAGS_HEAPTYPE)) {
+        if (_PyGC_FINALIZED(op) &&
+            _PyType_HasFeature(Py_TYPE(self), Py_TPFLAGS_HEAPTYPE)) {
             Py_INCREF(Py_TYPE(self));
         }
         return;

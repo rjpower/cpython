@@ -73,8 +73,19 @@ typedef enum {
     _PyFinalizer_CALL,          // fn(a, b)
 } _PyFinalizerKind;
 
+// An entry waits, runs (a drain copied it out and calls it; it stays in the
+// array, holding its references, until it returns) or is done (its
+// references are gone).  A thread state cleared by another thread hands on
+// only its waiting entries.
+typedef enum {
+    _PyFinalizer_WAITING,
+    _PyFinalizer_RUNNING,
+    _PyFinalizer_DONE,
+} _PyFinalizerState;
+
 typedef struct {
     _PyFinalizerKind kind;
+    _PyFinalizerState state;
     void (*fn)(PyObject *, PyObject *);
     PyObject *a;
     PyObject *b;
@@ -181,7 +192,7 @@ typedef struct _PyThreadStateImpl {
 #ifndef Py_GIL_DISABLED
     // The callee-saved registers and stack pointer of the thread when it
     // last released the GIL, for the tracing verifier's scan of its C stack
-    // (Python/gc_trace.c).  "valid" is cleared when the thread attaches.
+    // (Python/gc_verify.c).  "valid" is cleared when the thread attaches.
     struct {
         uintptr_t regs[24];
         uintptr_t sp;

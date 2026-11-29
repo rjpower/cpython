@@ -3187,7 +3187,7 @@ code_traverse(PyObject *self, visitproc visit, void *arg)
     Py_VISIT(co->co_consts);
 #ifndef Py_GIL_DISABLED
     /* Code objects are not GC objects in the default build, so the cycle
-       collector never calls this; the tracing collector (Python/gc_trace.c)
+       collector never calls this; the tracing collector (Python/gc_verify.c)
        does, and must see every reference that the code object owns. */
     Py_VISIT(co->co_names);
     Py_VISIT(co->co_localsplusnames);

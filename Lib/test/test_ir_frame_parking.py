@@ -1,7 +1,8 @@
 """Writes to a frame's locals through f_locals: a waiting frame parks the old
-owner until it retires and is marked disturbed; a suspended or finished
-frame releases the old value at once."""
+owner until its next poll or its retirement and is marked disturbed; a
+suspended or finished frame releases the old value at once."""
 
+import gc
 import sys
 import threading
 import unittest
@@ -54,15 +55,22 @@ class WaitingFrameTests(unittest.TestCase):
                 self.assertEqual(len(kept), keep_frame)
 
     def test_own_c_call_write_parks(self):
+        # The old value is parked while the frame's own C call runs on (the
+        # probe reads it after the write), and goes at the frame's next poll
         seen = {}
+
+        class Probe(dict):
+            def __getitem__(self, key):
+                if key == "probe":
+                    seen["alive"] = seen["ref"]() is not None
+                return "new"
 
         def run():
             x = Payload("old")
             seen["ref"] = weakref.ref(x)
             frame = sys._getframe()
             _testinternalcapi.iframe_take_disturbed(frame)
-            frame.f_locals.update({"x": "new"})
-            seen["alive"] = seen["ref"]() is not None
+            frame.f_locals.update(Probe(x=None, probe=None))
             seen["disturbed"] = _testinternalcapi.iframe_take_disturbed(frame)
             return x
 
@@ -213,29 +221,88 @@ class WaitingFrameTests(unittest.TestCase):
         self.assertEqual(results["value"], "new")
         self.assertIsNone(results["ref"]())
 
-    def test_running_generator_parks_across_a_yield(self):
+    def test_running_generator_parks(self):
         seen = {}
+
+        def rebind(frame):
+            _testinternalcapi.iframe_take_disturbed(frame)
+            frame.f_locals["x"] = "new"
+            seen["alive"] = seen["ref"]() is not None
+            seen["disturbed"] = _testinternalcapi.iframe_take_disturbed(frame)
 
         def gen():
             x = Payload("old")
             seen["ref"] = weakref.ref(x)
-            frame = sys._getframe()
-            _testinternalcapi.iframe_take_disturbed(frame)
-            frame.f_locals["x"] = "new"
-            seen["disturbed"] = _testinternalcapi.iframe_take_disturbed(frame)
-            del frame
+            rebind(sys._getframe())
             yield x
             yield x
 
         g = gen()
         self.assertEqual(next(g), "new")
+        self.assertTrue(seen["alive"])
         self.assertTrue(seen["disturbed"])
-        self.assertIsNotNone(seen["ref"]())
         self.assertEqual(next(g), "new")
-        self.assertIsNotNone(seen["ref"]())
         with self.assertRaises(StopIteration):
             next(g)
         self.assertIsNone(seen["ref"]())
+
+
+class ParkedSetTests(unittest.TestCase):
+    def test_parked_owners_are_not_a_python_object(self):
+        # The collector sees each parked owner, but no container that a
+        # caller could reach through gc.get_referents() and empty while the
+        # frame's operation still reads the owner
+        seen = {}
+
+        def callee():
+            frame = sys._getframe(1)
+            frame.f_locals["x"] = "new"
+            old = seen["ref"]()
+            referents = gc.get_referents(frame)
+            seen["lists"] = [r for r in referents if type(r) is list]
+            seen["visited"] = any(r is old for r in referents)
+
+        def caller():
+            x = Payload("old")
+            seen["ref"] = weakref.ref(x)
+            callee()
+            return x
+
+        self.assertEqual(caller(), "new")
+        self.assertEqual(seen["lists"], [])
+        self.assertTrue(seen["visited"])
+
+    def test_own_writes_in_a_loop_keep_a_bounded_set(self):
+        # Each displaced owner is released at the frame's next poll: the loop
+        # keeps at most the one its current word parked
+        def run():
+            x = Payload(0)
+            frame = sys._getframe()
+            refs = []
+            for i in range(1, 100):
+                refs.append(weakref.ref(x))
+                frame.f_locals["x"] = Payload(i)
+            return sum(r() is not None for r in refs), x.tag
+
+        self.assertLessEqual(run()[0], 1)
+        self.assertEqual(run()[1], 99)
+
+    def test_rebinding_call_in_a_loop(self):
+        # g(x) rebinds x while the call reads it in place, again and again
+        # at the same word: every value a call read stays alive for its call
+        def rebind(value):
+            sys._getframe(1).f_locals["x"] = Payload(value.tag + 1)
+            return value.tag
+
+        def run():
+            x = Payload(0)
+            tags = []
+            for _ in range(50):
+                tags.append(rebind(x))
+            return tags, x.tag
+
+        for _ in range(_testinternalcapi.SPECIALIZATION_THRESHOLD + 2):
+            self.assertEqual(run(), (list(range(50)), 50))
 
 
 class IdleFrameTests(unittest.TestCase):

@@ -25,7 +25,7 @@ typedef enum {
 #    define MI_PRIM_THREAD_ID   _Py_ThreadId
 #  endif
 // Both collectors visit the blocks of exited threads' abandoned segments:
-// the free-threaded one, and the tracing verifier (Python/gc_trace.c).
+// the free-threaded one, and the tracing verifier (Python/gc_verify.c).
 #  define MI_VISIT_ABANDONED  1
 #  define MI_DEBUG_UNINIT     PYMEM_CLEANBYTE
 #  define MI_DEBUG_FREED      PYMEM_DEADBYTE

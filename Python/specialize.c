@@ -3024,15 +3024,18 @@ _PyRop_RecordCallTargetChange(_PyFbCallTarget *seen, PyValueBorrow fn)
             }
         }
     }
-    // Two different objects are two targets; two closures of one code, not
-    if (seen->key == _PyFbCallKey_NONE) {
-        seen->key = key;
+    // Two different objects are two targets; two closures of one code, not.
+    // Relaxed accesses: threads that run the site race on the hint.
+    uint32_t seen_key = FT_ATOMIC_LOAD_UINT32_RELAXED(seen->key);
+    if (seen_key == _PyFbCallKey_NONE) {
+        FT_ATOMIC_STORE_UINT32_RELAXED(seen->key, key);
     }
-    else if (seen->key != key || key == _PyFbCallKey_OBJECT) {
-        seen->key = _PyFbCallKey_MEGA;
+    else if (seen_key != key || key == _PyFbCallKey_OBJECT) {
+        FT_ATOMIC_STORE_UINT32_RELAXED(seen->key, _PyFbCallKey_MEGA);
     }
-    seen->last = _PyValue_Word(fn);
-    seen->count += seen->count != UINT32_MAX;
+    FT_ATOMIC_STORE_UINTPTR_RELAXED(seen->last, _PyValue_Word(fn));
+    uint32_t count = FT_ATOMIC_LOAD_UINT32_RELAXED(seen->count);
+    FT_ATOMIC_STORE_UINT32_RELAXED(seen->count, count + (count != UINT32_MAX));
 }
 
 int

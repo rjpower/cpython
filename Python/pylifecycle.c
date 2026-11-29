@@ -13,7 +13,7 @@
 #include "pycore_finalizer_queue.h" // _PyFinalizerQueue_Drain()
 #include "pycore_floatobject.h"   // _PyFloat_InitTypes()
 #include "pycore_freelist.h"      // _PyObject_ClearFreeLists()
-#include "pycore_gc_trace.h"      // diagnostic verifier lifetime
+#include "pycore_gc_verify.h"      // diagnostic verifier lifetime
 #include "pycore_global_objects_fini_generated.h"  // _PyStaticObjects_CheckAll()
 #include "pycore_initconfig.h"    // _PyStatus_OK()
 #include "pycore_interpolation.h" // _PyInterpolation_InitTypes()

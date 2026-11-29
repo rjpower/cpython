@@ -630,7 +630,10 @@ dominating_callee(const _PyTraceLog *log)
 {
     int counts[_PyTrace_MAX_CODES] = {0};
     for (int i = 0; i < log->nentries; i++) {
-        counts[log->entries[i].code]++;
+        /* A residual entry names _PyTrace_NO_CODE when the table was full */
+        if (log->entries[i].code < log->ncodes) {
+            counts[log->entries[i].code]++;
+        }
     }
     for (int k = 1; k < log->ncodes; k++) {
         if (2 * counts[k] > log->nentries) {

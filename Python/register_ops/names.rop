@@ -157,7 +157,7 @@ arm py.GlobalRead.Module inline over(locals: T; rest) entry(module)
   exits(next, miss)
 {
 ^entry:
-  call.Leaf @admitted_global_module(%fb) -> hit ^Check, cold absent ^Miss
+  call.Leaf @admitted_global_module(%fb) -> hit ^Check, absent miss
 ^Check(%r: Recipe<Global>):
   %globals_current = frame.GlobalsCurrent %frame, %r : Bool
   cf.Check %globals_current
@@ -168,8 +168,6 @@ arm py.GlobalRead.Module inline over(locals: T; rest) entry(module)
   %result = own.Dup %unwrap : O
   frame.Publish {dst = %result} retire [old dst] at py.GlobalRead.Done
   cf.Exit next
-^Miss:
-  cf.Miss
 }
 
 arm py.GlobalRead.Builtin inline over(locals: T; rest) entry(builtin)
@@ -178,7 +176,7 @@ arm py.GlobalRead.Builtin inline over(locals: T; rest) entry(builtin)
   exits(next, miss)
 {
 ^entry:
-  call.Leaf @admitted_global_builtin(%fb) -> hit ^Check, cold absent ^Miss
+  call.Leaf @admitted_global_builtin(%fb) -> hit ^Check, absent miss
 ^Check(%r: Recipe<Global>):
   %globals_current = frame.GlobalsCurrent %frame, %r : Bool
   cf.Check %globals_current
@@ -191,6 +189,4 @@ arm py.GlobalRead.Builtin inline over(locals: T; rest) entry(builtin)
   %result = own.Dup %unwrap : O
   frame.Publish {dst = %result} retire [old dst] at py.GlobalRead.Done
   cf.Exit next
-^Miss:
-  cf.Miss
 }

@@ -760,7 +760,11 @@ class CustomEvaluatorTests(unittest.TestCase):
                 self.assertIs(target(payload), payload)
                 self.assertEqual(observations[-1][0], 'replacement')
 
-    def test_probe_cleanup_rejects_reentry_until_all_state_closes(self):
+    def test_probe_cleanup_finalizer_runs_after_all_state_closes(self):
+        # The cleanup releases the last owner of a constant with a finalizer.
+        # The finalizer is queued (pyjit/design/jit.md 2.5) and runs when the
+        # provider has returned, with every probe state closed: its nested
+        # provider run is accepted and runs whole.
         for object_provider in (False, True):
             with self.subTest(object_provider=object_provider):
                 payload = Item()
@@ -798,7 +802,8 @@ class CustomEvaluatorTests(unittest.TestCase):
                     co_consts=target.__code__.co_consts + (Constant(),))
                 self.assertIs(_testinternalcapi.run_staged_provider(
                     target, payload, observe, 'default', object_provider), payload)
-                self.assertEqual(observations, ['staged provider probe is active'])
+                self.assertEqual(observations,
+                                 ['before', 'after', 'accepted during cleanup'])
                 self.assertIs(_testinternalcapi.run_staged_provider(
                     nested_target, payload, lambda phase: None,
                     'return', object_provider), payload)

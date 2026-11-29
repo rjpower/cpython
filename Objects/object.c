@@ -14,6 +14,7 @@
 #include "pycore_critical_section.h" // Py_BEGIN_CRITICAL_SECTION
 #include "pycore_descrobject.h"   // _PyMethodWrapper_Type
 #include "pycore_dict.h"          // _PyObject_MaterializeManagedDict()
+#include "pycore_finalizer_queue.h" // _PyFinalizerQueue_PushDying()
 #include "pycore_floatobject.h"   // _PyFloat_DebugMallocStats()
 #include "pycore_function.h"      // _PyClassMethod_GetFunc()
 #include "pycore_freelist.h"      // _PyObject_ClearFreeLists()
@@ -602,6 +603,11 @@ PyObject_CallFinalizer(PyObject *self)
     }
 }
 
+/* Python never runs inside a release (pycore_finalizer_queue.h): the dying
+ * object is resurrected and queued, and the caller returns from its
+ * deallocator as after a resurrection.  The drain runs the finalizer and
+ * drops the entry's count; the deallocator that runs then goes on, because
+ * the object is marked finalized, or is the one the drain releases. */
 int
 PyObject_CallFinalizerFromDealloc(PyObject *self)
 {
@@ -611,33 +617,29 @@ PyObject_CallFinalizerFromDealloc(PyObject *self)
                                     "on object with a non-zero refcount");
     }
 
-    /* Temporarily resurrect the object. */
-    _PyObject_ResurrectStart(self);
-
-    PyObject_CallFinalizer(self);
-
-    _PyObject_ASSERT_WITH_MSG(self,
-                              Py_REFCNT(self) > 0,
-                              "refcount is too small");
-
-    _PyObject_ASSERT(self,
-                    (!_PyType_IS_GC(Py_TYPE(self))
-                    || _PyObject_GC_IS_TRACKED(self)));
-
-    /* Undo the temporary resurrection; can't use DECREF here, it would
-     * cause a recursive call. */
-    if (_PyObject_ResurrectEnd(self)) {
-        /* tp_finalize resurrected it!
-           gh-130202: Note that the object may still be dead in the free
-           threaded build in some circumstances, so it's not safe to access
-           `self` after this point. For example, the last reference to the
-           resurrected `self` may be held by another thread, which can
-           concurrently deallocate it. */
-        return -1;
+    PyTypeObject *tp = Py_TYPE(self);
+    if (tp->tp_finalize == NULL) {
+        return 0;
+    }
+    PyThreadState *tstate = _PyThreadState_GET();
+    if (_PyType_IS_GC(tp) ? _PyGC_FINALIZED(self)
+                          : _PyFinalizerQueue_IsReleasing(tstate, self)) {
+        return 0;
+    }
+    if (tstate == NULL) {
+        /* No thread to queue on: run the finalizer here, as upstream did */
+        _PyObject_ResurrectStart(self);
+        PyObject_CallFinalizer(self);
+        if (_PyObject_ResurrectEnd(self)) {
+            return -1;
+        }
+        return 0;
     }
 
-    /* this is the normal path out, the caller continues with deallocation. */
-    return 0;
+    _PyObject_ASSERT(self,
+                    (!_PyType_IS_GC(tp) || _PyObject_GC_IS_TRACKED(self)));
+    _PyFinalizerQueue_PushDying(tstate, self);
+    return -1;
 }
 
 int

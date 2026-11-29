@@ -100,6 +100,13 @@ PyAPI_FUNC(void) _Py_NO_RETURN _Py_FatalErrorFunc(
 
 PyAPI_FUNC(void) PyErr_FormatUnraisable(const char *, ...);
 
+/* PyErr_FormatUnraisable() for a deallocator, which must not run Python
+   (sys.unraisablehook): the report is queued on the thread's finalizer
+   queue and runs at its next drain point.  The message is formatted now;
+   the arguments must not make it run Python, as %R of an object with a
+   Python __repr__ would. */
+PyAPI_FUNC(void) _PyErr_FormatUnraisableDeferred(const char *, ...);
+
 PyAPI_DATA(PyObject *) PyExc_PythonFinalizationError;
 
 #define Py_FatalError(message) _Py_FatalErrorFunc(__func__, (message))

@@ -31,6 +31,7 @@ Copyright (C) 1994 Steen Lumholt.
 #  include "pycore_fileutils.h"   // _Py_stat()
 #endif
 
+#include "pycore_finalizer_queue.h" // _PyFinalizerQueue_PushCall()
 #include "pycore_long.h"          // _PyLong_IsNegative()
 #include "pycore_long_value.h"    // _PyValue_AsLongAndOverflow()
 #include "pycore_tuple.h"         // _PyTuple_PackValues()
@@ -3465,6 +3466,21 @@ Tkapp_Traverse(PyObject *op, visitproc visit, void *arg)
     return 0;
 }
 
+/* The warning of a leaked interpreter, which runs Python (the warnings
+ * module): Tkapp_Dealloc() queues it (pycore_finalizer_queue.h) */
+static void
+tkapp_warn_leaked(PyObject *Py_UNUSED(a), PyObject *Py_UNUSED(b))
+{
+    if (PyErr_WarnEx(PyExc_RuntimeWarning,
+                     "the Tcl interpreter is leaked because it was "
+                     "deallocated in a thread other than the one it was "
+                     "created in (see gh-83274)", 1) < 0)
+    {
+        PyErr_FormatUnraisable("Exception ignored while finalizing "
+                               "a Tcl interpreter");
+    }
+}
+
 static void
 Tkapp_Dealloc(PyObject *op)
 {
@@ -3475,14 +3491,8 @@ Tkapp_Dealloc(PyObject *op)
         /* Deleting the interpreter from another thread aborts the process
            ("Tcl_AsyncDelete: async handler deleted by the wrong thread").
            Leak it instead (gh-83274). */
-        if (PyErr_WarnEx(PyExc_RuntimeWarning,
-                         "the Tcl interpreter is leaked because it was "
-                         "deallocated in a thread other than the one it was "
-                         "created in (see gh-83274)", 1) < 0)
-        {
-            PyErr_FormatUnraisable("Exception ignored while finalizing "
-                                   "a Tcl interpreter");
-        }
+        _PyFinalizerQueue_PushCall(PyThreadState_Get(), tkapp_warn_leaked,
+                                   NULL, NULL);
     }
     else {
         ENTER_TCL

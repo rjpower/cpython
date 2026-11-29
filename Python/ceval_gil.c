@@ -1,6 +1,7 @@
 #include "Python.h"
 #include "pycore_borrow.h"        // _PyBorrowScope_Exit()
 #include "pycore_ceval.h"         // _PyEval_SignalReceived()
+#include "pycore_finalizer_queue.h" // _PyFinalizerQueue_Drain()
 #include "pycore_gc.h"            // _Py_RunGC()
 #include "pycore_gc_trace.h"      // _PyGC_TRACE_CAPTURE_THREAD()
 #include "pycore_initconfig.h"    // _PyStatus_OK()
@@ -1405,6 +1406,13 @@ _Py_HandlePending(PyThreadState *tstate)
     if ((breaker & _PY_GC_SCHEDULED_BIT) != 0) {
         _Py_unset_eval_breaker_bit(tstate, _PY_GC_SCHEDULED_BIT);
         _Py_RunGC(tstate);
+    }
+
+    /* Finalizers and weakref callbacks that releases queued
+       (pycore_finalizer_queue.h).  Re-read the breaker: the pending calls may
+       have queued some. */
+    if (_Py_eval_breaker_bit_is_set(tstate, _PY_FINALIZERS_PENDING_BIT)) {
+        _PyFinalizerQueue_Drain(tstate);
     }
 
     /* Borrow entries left by slot code that bytecode called directly, or by

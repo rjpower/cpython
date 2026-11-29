@@ -8230,9 +8230,18 @@ _PyDict_SendEvent(int watcher_bits, PyDict_WatchEvent event,
             if (cb != NULL) {
                 int status = cb(event, (PyObject *)mp, key, value);
                 if (status < 0) {
-                    PyErr_FormatUnraisable(
-                        "Exception ignored in %s watcher callback for <dict at %p>",
-                        dict_event_name(event), mp);
+                    /* A deallocating dict's report is queued: Python never
+                     * runs inside a release (pycore_finalizer_queue.h) */
+                    if (event == PyDict_EVENT_DEALLOCATED) {
+                        _PyErr_FormatUnraisableDeferred(
+                            "Exception ignored in %s watcher callback for <dict at %p>",
+                            dict_event_name(event), mp);
+                    }
+                    else {
+                        PyErr_FormatUnraisable(
+                            "Exception ignored in %s watcher callback for <dict at %p>",
+                            dict_event_name(event), mp);
+                    }
                 }
             }
         }

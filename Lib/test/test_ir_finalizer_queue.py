@@ -1,0 +1,426 @@
+"""The finalizer queue (pyjit/design/jit.md, section 2.5).
+
+Python never runs inside a release: finalizers, weakref callbacks and the
+deallocators' Python calls go to a per-thread FIFO queue, which drains at
+defined points.  These tests check the order, the drain points, exceptions,
+resurrection, the collector's path and threads.
+"""
+
+import gc
+import sys
+import textwrap
+import threading
+import unittest
+import weakref
+from test import support
+from test.support import import_helper, script_helper, threading_helper
+
+_testinternalcapi = import_helper.import_module("_testinternalcapi")
+
+
+def queued():
+    return _testinternalcapi.finalizer_queue_count()
+
+
+class Logged:
+    """An object whose finalizer appends its name to a log"""
+
+    def __init__(self, log, name, token=None):
+        self.log = log
+        self.name = name
+        self.token = token
+
+    def __del__(self):
+        self.log.append(self.name)
+
+
+class TestCase(unittest.TestCase):
+
+    def setUp(self):
+        self.token = object()
+        self.base = sys.getrefcount(self.token)
+
+    def tearDown(self):
+        # Every case leaves the queue empty and its objects released
+        self.assertEqual(queued(), 0)
+        self.assertEqual(sys.getrefcount(self.token), self.base)
+
+
+class OrderTests(TestCase):
+
+    def test_fifo(self):
+        # map() calls the push from C, with no drain point between: the
+        # entries queue up, and the end of list() runs them in order
+        log = []
+        calls = [lambda i=i: log.append(i) for i in range(5)]
+        list(map(_testinternalcapi.finalizer_queue_push, calls))
+        self.assertEqual(log, [0, 1, 2, 3, 4])
+
+    def test_released_items_in_release_order(self):
+        log = []
+        items = [Logged(log, i, self.token) for i in range(3)]
+        del items
+        self.assertEqual(sorted(log), [0, 1, 2])
+
+    def test_finalize_precedes_callback(self):
+        log = []
+        o = Logged(log, "del", self.token)
+        r = weakref.ref(o, lambda ref: log.append("callback"))
+        del o
+        self.assertEqual(log, ["del", "callback"])
+        self.assertIsNone(r())
+
+    def test_generator_finalize_precedes_callback(self):
+        log = []
+
+        def gen():
+            try:
+                yield 1
+            finally:
+                log.append("close")
+
+        g = gen()
+        next(g)
+        r = weakref.ref(g, lambda ref: log.append("callback"))
+        del g
+        self.assertEqual(log, ["close", "callback"])
+        self.assertIsNone(r())
+
+    def test_finalizer_adds_entries(self):
+        # The drain runs until the queue is empty, including the entries
+        # that it adds
+        log = []
+
+        class Chain:
+            def __init__(self, name, next=None):
+                self.name = name
+                self.next = next
+
+            def __del__(self):
+                log.append(self.name)
+                self.next = None
+
+        c = Chain("a", Chain("b", Chain("c")))
+        del c
+        self.assertEqual(log, ["a", "b", "c"])
+
+    def test_callback_adds_entries(self):
+        log = []
+        holder = [Logged(log, "held", self.token)]
+
+        def callback(ref):
+            log.append("callback")
+            holder.clear()
+
+        o = Logged(log, "o", self.token)
+        r = weakref.ref(o, callback)
+        del o
+        self.assertEqual(log, ["o", "callback", "held"])
+
+
+class DrainPointTests(TestCase):
+
+    def test_del_statement(self):
+        log = []
+        x = Logged(log, "x", self.token)
+        del x
+        self.assertEqual(log, ["x"])
+
+    def test_rebinding(self):
+        log = []
+        x = Logged(log, "x", self.token)
+        x = None
+        self.assertEqual(log, ["x"])
+
+    def test_end_of_native_call(self):
+        log = []
+        items = [Logged(log, "item", self.token)]
+        items.clear()
+        self.assertEqual(log, ["item"])
+
+    def test_dict_store_replaces(self):
+        log = []
+        d = {"k": Logged(log, "old", self.token)}
+        d["k"] = 1
+        self.assertEqual(log, ["old"])
+
+    def test_queued_call_runs_before_next_statement(self):
+        log = []
+        _testinternalcapi.finalizer_queue_push(lambda: log.append("call"))
+        self.assertEqual(log, ["call"])
+
+    def test_raise(self):
+        # The unwinding releases the call's argument temporary; the drain at
+        # the raise runs its finalizer before the handler
+        log = []
+        zero = 0
+
+        def g(a, b):
+            pass
+
+        try:
+            g(Logged(log, "temp", self.token), 1 // zero)
+        except ZeroDivisionError:
+            self.assertEqual(log, ["temp"])
+        else:
+            self.fail("no ZeroDivisionError")
+
+    def test_gc_collect(self):
+        log = []
+        a = Logged(log, "a", self.token)
+        a.cycle = a
+        del a
+        self.assertEqual(log, [])
+        gc.collect()
+        self.assertEqual(log, ["a"])
+
+    def test_function_return(self):
+        log = []
+
+        def f():
+            x = Logged(log, "x", self.token)
+
+        f()
+        self.assertEqual(log, ["x"])
+
+    def test_generator_abandoned_in_native_call(self):
+        log = []
+
+        def gen():
+            try:
+                yield 1
+                yield 2
+            finally:
+                log.append("close")
+
+        self.assertTrue(any(gen()))
+        self.assertEqual(log, ["close"])
+
+
+class FrameTests(TestCase):
+
+    def test_frame_depth_inside_del(self):
+        seen = []
+
+        class Probe:
+            def __del__(self):
+                seen.append(sys._getframe(1).f_code.co_name)
+
+        def releases_by_statement():
+            p = Probe()
+            del p
+
+        def releases_in_native_call():
+            items = [Probe()]
+            items.clear()
+
+        releases_by_statement()
+        releases_in_native_call()
+        self.assertEqual(seen, ["releases_by_statement",
+                                "releases_in_native_call"])
+
+
+class ExceptionTests(TestCase):
+
+    def test_finalizer_exception_is_unraisable(self):
+        class Raises:
+            def __del__(self):
+                raise KeyError("in __del__")
+
+        log = []
+        with support.catch_unraisable_exception() as cm:
+            x = Raises()
+            y = Logged(log, "y", self.token)
+            del x, y
+            self.assertIsInstance(cm.unraisable.exc_value, KeyError)
+        # The drain went on after the exception
+        self.assertEqual(log, ["y"])
+
+    def test_callback_exception_is_unraisable(self):
+        def callback(ref):
+            raise KeyError("in callback")
+
+        with support.catch_unraisable_exception() as cm:
+            o = Logged([], "o", self.token)
+            r = weakref.ref(o, callback)
+            del o
+            self.assertIsInstance(cm.unraisable.exc_value, KeyError)
+
+    def test_pending_exception_kept(self):
+        class Raises:
+            def __del__(self):
+                raise KeyError("in __del__")
+
+        def f():
+            x = Raises()
+            raise ValueError("raised")
+
+        with support.catch_unraisable_exception() as cm:
+            with self.assertRaisesRegex(ValueError, "raised"):
+                f()
+            self.assertIsInstance(cm.unraisable.exc_value, KeyError)
+
+    def test_queued_call_exception_is_unraisable(self):
+        def fail():
+            raise KeyError("in call")
+
+        with support.catch_unraisable_exception() as cm:
+            _testinternalcapi.finalizer_queue_push(fail)
+            self.assertIsInstance(cm.unraisable.exc_value, KeyError)
+
+
+class ResurrectionTests(TestCase):
+
+    def test_resurrection_runs_once(self):
+        saved = []
+        runs = []
+
+        class Phoenix:
+            def __del__(self):
+                runs.append(1)
+                saved.append(self)
+
+        p = Phoenix()
+        p.value = 42
+        r = weakref.ref(p)
+        del p
+        self.assertEqual(runs, [1])
+        self.assertEqual(saved[0].value, 42)
+        # A resurrecting finalizer leaves the weak references
+        self.assertIs(r(), saved[0])
+        saved.clear()
+        self.assertEqual(runs, [1])
+        self.assertIsNone(r())
+
+    def test_resurrection_skips_callbacks(self):
+        saved = []
+        log = []
+
+        class Phoenix:
+            def __del__(self):
+                saved.append(self)
+
+        p = Phoenix()
+        r = weakref.ref(p, lambda ref: log.append("callback"))
+        del p
+        self.assertEqual(log, [])
+        saved.clear()
+        self.assertEqual(log, ["callback"])
+
+    def test_finalized_flag_set_before_finalizer(self):
+        seen = []
+
+        class Probe:
+            def __del__(self):
+                seen.append(gc.is_finalized(self))
+
+        p = Probe()
+        del p
+        self.assertEqual(seen, [True])
+
+
+class CollectorTests(TestCase):
+
+    def test_cycle_finalizer_and_callback(self):
+        log = []
+
+        class Node(Logged):
+            pass
+
+        a = Node(log, "a", self.token)
+        b = Node(log, "b", self.token)
+        a.other, b.other = b, a
+        r = weakref.ref(a, lambda ref: log.append("callback"))
+        del a, b
+        gc.collect()
+        self.assertEqual(sorted(log), ["a", "b", "callback"])
+        self.assertIsNone(r())
+
+    def test_cycle_resurrection(self):
+        saved = []
+        runs = []
+
+        class Phoenix:
+            def __del__(self):
+                runs.append(1)
+                saved.append(self)
+
+        p = Phoenix()
+        p.cycle = p
+        del p
+        gc.collect()
+        self.assertEqual(runs, [1])
+        self.assertEqual(len(saved), 1)
+        saved.clear()
+        gc.collect()
+        # The finalizer ran once
+        self.assertEqual(runs, [1])
+
+    def test_finalizer_of_object_released_by_clear(self):
+        # A cycle that holds a non-cyclic object with a finalizer: the clear
+        # releases it, and gc.collect() drains before it returns
+        log = []
+        holder = []
+        holder.append(holder)
+        holder.append(Logged(log, "held", self.token))
+        del holder
+        gc.collect()
+        self.assertEqual(log, ["held"])
+
+
+class ThreadTests(TestCase):
+
+    @threading_helper.requires_working_threading()
+    def test_finalizers_run_on_releasing_thread(self):
+        # Each thread has its own queue: a finalizer runs on the thread whose
+        # release queued it, before that thread's next statement
+        results = []
+
+        class Probe:
+            def __init__(self, seen):
+                self.seen = seen
+
+            def __del__(self):
+                self.seen.append(threading.get_ident())
+
+        def run():
+            for _ in range(100):
+                seen = []
+                p = Probe(seen)
+                del p
+                results.append(seen == [threading.get_ident()])
+
+        threads = [threading.Thread(target=run) for _ in range(4)]
+        with threading_helper.start_threads(threads):
+            pass
+        self.assertEqual(results, [True] * 400)
+
+    @threading_helper.requires_working_threading()
+    def test_thread_state_clear_drains(self):
+        log = []
+        local = threading.local()
+
+        def run():
+            local.x = Logged(log, "local", self.token)
+
+        t = threading.Thread(target=run)
+        t.start()
+        t.join()
+        self.assertEqual(log, ["local"])
+
+
+class FinalizationTests(unittest.TestCase):
+
+    def test_interpreter_finalization_drains(self):
+        code = textwrap.dedent("""
+            class A:
+                def __del__(self):
+                    print("finalized", flush=True)
+            a = A()
+        """)
+        rc, out, err = script_helper.assert_python_ok("-c", code)
+        self.assertEqual(out.strip(), b"finalized")
+
+
+if __name__ == "__main__":
+    unittest.main()

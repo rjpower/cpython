@@ -10,6 +10,7 @@
 #include "pycore_global_recipe.h" // _PyGlobalRecipe
 #include "pycore_descrobject.h"   // _PyGetSet_ValueRead()
 #include "pycore_dict.h"          // PyDict_GetValue()
+#include "pycore_finalizer_queue.h" // _PyFinalizerQueue_DrainPending()
 #include "pycore_function.h"      // FUNC_VERSION_FIRST_VALID
 #include "pycore_jit.h"           // _PyJitUnit
 #include "pycore_interpolation.h" // _PyInterpolation_BuildValue()
@@ -2761,16 +2762,22 @@ _PyEval_frame_clear_and_pop(PyThreadState *tstate, _PyInterpreterFrame *frame,
                     PyValue result);
 
 /* Retire the unlinked frame of a return; the caller holds the result
- * (_PyEval_FrameClearAndPopGeneralWithResult) */
+ * (_PyEval_FrameClearAndPopGeneralWithResult).  The finalizers of the
+ * frame's owners run before the result is delivered (a drain point,
+ * pycore_finalizer_queue.h). */
 static inline Py_ALWAYS_INLINE void
 _PyRop_RetireFrame(PyThreadState *tstate, _PyInterpreterFrame *dying)
 {
     if (dying->owner != FRAME_OWNED_BY_THREAD) {
         (void)_PyEval_frame_clear_and_pop(tstate, dying, PyValue_NULL);
-        return;
     }
-    _PyThreadState_UpdateLastProfiledFrame(tstate, dying, tstate->current_frame);
-    (void)retire_thread_frame(tstate, dying, PyValue_NULL, _PyFrame_NumSlots(dying));
+    else {
+        _PyThreadState_UpdateLastProfiledFrame(tstate, dying,
+                                               tstate->current_frame);
+        (void)retire_thread_frame(tstate, dying, PyValue_NULL,
+                                  _PyFrame_NumSlots(dying));
+    }
+    _PyFinalizerQueue_DrainPending(tstate);
 }
 
 /* Whether a frame that returns is seen by no frame object and is not the
@@ -2797,6 +2804,8 @@ _PyRop_RetireFrameEmpty(PyThreadState *tstate, _PyInterpreterFrame *dying)
     Py_DECREF(dying->f_funcobj);
     Py_DECREF(dying->f_executable);
     _PyThreadState_PopFrame(tstate, dying);
+    /* The finalizers of the locals, before the result is delivered */
+    _PyFinalizerQueue_DrainPending(tstate);
 }
 
 

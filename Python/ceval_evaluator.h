@@ -131,11 +131,13 @@ IR_TAIL_FN(observe_word)
 
 /* Give the values that an arm's tail closes parked (ROP_TAIL_CLOSE,
  * Python/ceval_macros.h), which have no count, their last counts back
- * before any code runs, then close them in close order.  The values leave
- * the activation first, so that the closes, which run code, see none
- * parked.  An arm whose tail closes run every time (SliceWrite.Generic)
- * runs this as often as itself: close_dispatch inlines it, and the copies
- * of the baseline JIT call _PyEval_CloseParked(). */
+ * before any code runs, then close them in close order, and drain the
+ * finalizer queue (pycore_finalizer_queue.h): the zero path of a close is a
+ * drain point, after the arm published its frame.  The values leave the
+ * activation first, so that the finalizers see none parked.  An arm whose
+ * tail closes run every time (SliceWrite.Generic) runs this as often as
+ * itself: close_dispatch inlines it, and the copies of the baseline JIT call
+ * _PyEval_CloseParked(). */
 static inline void
 close_parked(PyThreadState *tstate)
 {
@@ -151,6 +153,7 @@ close_parked(PyThreadState *tstate)
     for (int i = 0; i < n; i++) {
         PyValue_XCLOSE(parked[i]);
     }
+    _PyFinalizerQueue_DrainPending(tstate);
 }
 
 #if !IR_OBSERVING

@@ -3,6 +3,7 @@
 #include "pycore_brc.h"           // struct _brc_thread_state
 #include "pycore_ceval.h"         // _Py_set_eval_breaker_bit()
 #include "pycore_dict.h"          // _PyInlineValuesSize()
+#include "pycore_finalizer_queue.h" // _PyFinalizerQueue_Drain()
 #include "pycore_frame.h"         // FRAME_CLEARED
 #include "pycore_freelist.h"      // _PyObject_ClearFreeLists()
 #include "pycore_genobject.h"     // _PyGen_GetGeneratorFromFrame()
@@ -1609,10 +1610,13 @@ clear_weakrefs(struct collection_state *state)
     }
 }
 
+// Queue the callbacks we decided to honor (pycore_finalizer_queue.h); the
+// drain after finalize_garbage() runs them.  Each entry takes the worklist's
+// reference to its weakref.
 static void
-call_weakref_callbacks(struct collection_state *state)
+queue_weakref_callbacks(struct collection_state *state)
 {
-    // Invoke the callbacks we decided to honor.
+    PyThreadState *tstate = _PyThreadState_GET();
     PyObject *op;
     while ((op = worklist_pop(&state->wrcb_to_call)) != NULL) {
         _PyObject_ASSERT(op, PyWeakref_Check(op));
@@ -1620,18 +1624,7 @@ call_weakref_callbacks(struct collection_state *state)
         PyWeakReference *wr = (PyWeakReference *)op;
         PyObject *callback = wr->wr_callback;
         _PyObject_ASSERT(op, callback != NULL);
-
-        /* copy-paste of weakrefobject.c's handle_callback() */
-        PyObject *temp = PyObject_CallOneArg(callback, (PyObject *)wr);
-        if (temp == NULL) {
-            PyErr_FormatUnraisable("Exception ignored while "
-                                   "calling weakref callback %R", callback);
-        }
-        else {
-            Py_DECREF(temp);
-        }
-
-        Py_DECREF(op);  // drop worklist reference
+        _PyFinalizerQueue_PushCallback(tstate, op, Py_NewRef(callback));
     }
 }
 
@@ -1682,23 +1675,25 @@ debug_cycle(const char *msg, PyObject *op)
                        msg, Py_TYPE(op)->tp_name, op);
 }
 
-/* Run first-time finalizers (if any) on all the objects in collectable.
- * Note that this may remove some (or even all) of the objects from the
- * list, due to refcounts falling to 0.
+/* Queue the first-time finalizers (if any) of the objects in collectable
+ * (pycore_finalizer_queue.h).  A no-op generator finalizer is only marked
+ * done, which is all that may happen with the world stopped.  The caller
+ * drains the queue with the world running.
  */
 static void
 finalize_garbage(struct collection_state *state)
 {
     // NOTE: the unreachable worklist holds a strong reference to the object
     // to prevent it from being deallocated while we are holding on to it.
+    PyThreadState *tstate = _PyThreadState_GET();
     PyObject *op;
     WORKSTACK_FOR_EACH(&state->unreachable, op) {
-        if (!_PyGC_FINALIZED(op)) {
-            destructor finalize = Py_TYPE(op)->tp_finalize;
-            if (finalize != NULL) {
+        if (!_PyGC_FINALIZED(op) && Py_TYPE(op)->tp_finalize != NULL) {
+            if (_PyGen_FinalizerIsNoop(op)) {
                 _PyGC_SET_FINALIZED(op);
-                finalize(op);
-                assert(!_PyErr_Occurred(_PyThreadState_GET()));
+            }
+            else {
+                _PyFinalizerQueue_PushFinalize(tstate, op);
             }
         }
     }
@@ -2145,10 +2140,12 @@ gc_collect_internal(PyInterpreterState *interp, struct collection_state *state, 
         // Deallocate any object from the refcount merge step
         cleanup_worklist(&state->objs_to_decref);
 
-        // Call weakref callbacks and finalizers after unpausing other threads to
-        // avoid potential deadlocks.
-        call_weakref_callbacks(state);
+        // Run weakref callbacks and finalizers after unpausing other threads to
+        // avoid potential deadlocks: they are queued on this thread, and
+        // drained here.
+        queue_weakref_callbacks(state);
         finalize_garbage(state);
+        _PyFinalizerQueue_Drain(_PyThreadState_GET());
 
         _PyEval_StopTheWorld(interp);
         // Handle any objects that may have resurrected after the finalization.
@@ -2182,6 +2179,8 @@ gc_collect_internal(PyInterpreterState *interp, struct collection_state *state, 
     // the reference cycles to be broken. It may also cause some objects
     // to be freed.
     delete_garbage(state);
+    // The finalizers and callbacks of objects that the clears released
+    _PyFinalizerQueue_Drain(_PyThreadState_GET());
 
     // Append objects with legacy finalizers to the "gc.garbage" list.
     handle_legacy_finalizers(state);

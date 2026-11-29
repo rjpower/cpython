@@ -64,6 +64,25 @@ ESCAPING = frozenset({Effect.runs_python, Effect.polls})
 # A call that may release an owner may run a finalizer
 ESCAPING_CALL = ESCAPING | {Effect.releases}
 
+
+# The statements that release owners inline, whose deallocations may queue
+# finalizers (pyjit/design/jit.md 2.5): the arm drains the queue after the
+# last of a run of them (ROP_CLOSE_DRAIN), as close_dispatch does after tail
+# closes, once the publication and every close are done
+INLINE_RELEASES = ("PyValue_XCLOSE(", "_PyRop_SpendArgs(", "_PyRop_CloseSpan(",
+                   "_PyRop_CloseAnchors(", "_PyRop_PublishItems(")
+# The statements that may stand between such a release and the drain
+RELEASE_RUN = INLINE_RELEASES + ("ROP_TAIL_CLOSE(", "IR_STUB_ESCAPE();",
+                                 "if (!(ir_word & ", "    ", "}")
+
+
+def drains(x: Extern) -> bool:
+    """Whether a call of row x ends with a drain of the finalizer queue
+    (ROP_LEAF_DRAIN, pyjit/design/jit.md 2.5): the end of a runs_python
+    leaf is a drain point, so that what the leaf released is finalized
+    before its arm goes on"""
+    return Effect.runs_python in x.contract.effect_set
+
 # Rule HT-R1: the effects after which something may read the frame's pc
 # (a traceback, f_lineno, tracemalloc, a finalizer, the call protocol)
 PC_EFFECTS = frozenset({Effect.allocates, Effect.raises, Effect.releases,
@@ -759,6 +778,8 @@ class ArmLowerer:
         # The closes emitted last, which a dispatching exit takes as its
         # tail closes (lower_tail_closes); any other line emits them first
         self.pending_closes: list[str] = []
+        # An inline release was emitted and no drain has followed it
+        self.released_inline = False
         self.tails = 0
         self.cold: list[ColdRegion] = []
         # A slot-class member arm (`over(locals: ...)`): each locals
@@ -809,9 +830,15 @@ class ArmLowerer:
         if self.pending_closes:
             # A close may deallocate, and a finalizer may read the pc
             self.escape()
+            self.released_inline = True
         self.lines += [f"PyValue_XCLOSE({v});" for v in self.pending_closes]
         self.pending_closes = []
+        if self.released_inline and not line.startswith(RELEASE_RUN):
+            self.lines.append("ROP_CLOSE_DRAIN();")
+            self.released_inline = False
         self.lines.append(line)
+        if line.startswith(INLINE_RELEASES):
+            self.released_inline = True
 
     def close(self, value: str) -> None:
         """Close an owned value: at once, or as a tail close if a
@@ -1496,6 +1523,7 @@ class ArmLowerer:
             self.anchor_scalars(self.local(s.name), s.value.args[0])
             return
         t = c_type(s.type)
+        x = None
         if isinstance(s.value, Call):
             x = self.program.externs.get(s.value.callee)
             if x is not None and x.contract.effect_set & ESCAPING_CALL:
@@ -1506,9 +1534,13 @@ class ArmLowerer:
             if not isinstance(s.value, Call):
                 raise Unsupported(f"{self.arm.name}: let {s.name} has no C type")
             self.emit(f"{text};")
+            if x is not None and drains(x):
+                self.emit("ROP_LEAF_DRAIN();")
             return
         self.declare(self.local(s.name), t)
         self.emit(f"{s.name} = {text};")
+        if isinstance(s.value, Call) and x is not None and drains(x):
+            self.emit("ROP_LEAF_DRAIN();")
 
     def miss(self) -> str:
         generic = self.generic.get(self.arm.family)
@@ -1705,7 +1737,8 @@ class ArmLowerer:
             args.append(f"&{out}")
         # A bool result is tested in place; any other is kept for the tests
         # and the payloads that read it
-        inline = conv.returns is CReturn.bool and len(conv.outcomes) == 2
+        inline = (conv.returns is CReturn.bool and len(conv.outcomes) == 2
+                  and not drains(x))
         ret = f"{self.row_symbol(x)}({', '.join(args)})"
         if x.contract.effect_set & ESCAPING_CALL:
             self.emit("IR_STUB_ESCAPE();")
@@ -1717,6 +1750,8 @@ class ArmLowerer:
             call = ret
             ret = self.new_temp(RETURN_C[conv.returns], "ret")
             self.emit(f"{ret} = {call};")
+        if drains(x):
+            self.emit("ROP_LEAF_DRAIN();")
         ways = []
         for i, outcome in enumerate(conv.outcomes):
             target = edges[outcome.case or cases[i].name].target
@@ -1746,6 +1781,8 @@ class ArmLowerer:
             self.emit("IR_STUB_ESCAPE();")
         ret = self.new_temp("int", "ret")
         self.emit(f"{ret} = {self.row_symbol(x)}({', '.join(args)});")
+        if drains(x):
+            self.emit("ROP_LEAF_DRAIN();")
         edges = {e.case: e.target for e in t.edges}
         ways = [(i, edges[c.name], (out,) if c.params else ()) for i, c in enumerate(cases)]
         ways.sort(key=lambda w: w[1].label == self.next_label)

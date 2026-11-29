@@ -19,6 +19,7 @@
 #include "pycore_context.h"       // _PyContext_NewHamtForTests()
 #include "pycore_dict.h"          // PyDictValues
 #include "pycore_fileutils.h"     // _Py_normpath()
+#include "pycore_finalizer_queue.h" // _PyFinalizerQueue_PushCall()
 #include "pycore_flowgraph.h"     // _PyCompile_OptimizeCfg()
 #include "pycore_frame.h"         // _PyInterpreterFrame
 #include "pycore_function.h"      // _PyFunction_GET_BUILTINS
@@ -206,6 +207,31 @@ get_recursion_depth(PyObject *self, PyObject *Py_UNUSED(args))
     PyThreadState *tstate = _PyThreadState_GET();
 
     return PyLong_FromLong(tstate->py_recursion_limit - tstate->py_recursion_remaining);
+}
+
+
+/* The finalizer queue (pycore_finalizer_queue.h): the count of entries
+ * queued on this thread, and a call entry that calls fn() */
+static PyObject *
+finalizer_queue_count(PyObject *self, PyObject *Py_UNUSED(args))
+{
+    PyThreadState *tstate = _PyThreadState_GET();
+    return PyLong_FromSsize_t(((_PyThreadStateImpl *)tstate)->finalizers.count);
+}
+
+static void
+finalizer_queue_call(PyObject *fn, PyObject *Py_UNUSED(b))
+{
+    PyObject *res = PyObject_CallNoArgs(fn);
+    Py_XDECREF(res);
+}
+
+static PyObject *
+finalizer_queue_push(PyObject *self, PyObject *fn)
+{
+    _PyFinalizerQueue_PushCall(_PyThreadState_GET(), finalizer_queue_call,
+                               Py_NewRef(fn), NULL);
+    Py_RETURN_NONE;
 }
 
 
@@ -5833,6 +5859,8 @@ static PyMethodDef module_functions[] = {
     {"call_with_c_local", call_with_c_local, METH_VARARGS},
     {"get_eval_frame_stats", get_eval_frame_stats, METH_NOARGS, NULL},
     {"get_recursion_depth", get_recursion_depth, METH_NOARGS},
+    {"finalizer_queue_count", finalizer_queue_count, METH_NOARGS},
+    {"finalizer_queue_push", finalizer_queue_push, METH_O},
     {"get_c_recursion_remaining", get_c_recursion_remaining, METH_NOARGS},
     {"get_stack_pointer", get_stack_pointer, METH_NOARGS},
     {"get_stack_margin", get_stack_margin, METH_NOARGS},

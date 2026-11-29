@@ -128,7 +128,7 @@ stmt_dealloc(PyObject *op)
         if (rc != SQLITE_OK) {
             pysqlite_state *state = PyType_GetModuleState(Py_TYPE(op));
             PyErr_SetString(state->InternalError, "cannot finalize statement");
-            PyErr_FormatUnraisable("Exception ignored in stmt_dealloc()");
+            _PyErr_FormatUnraisableDeferred("Exception ignored in stmt_dealloc()");
         }
     }
     tp->tp_free(self);

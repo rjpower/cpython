@@ -44,10 +44,20 @@ notify_func_watchers(PyInterpreterState *interp, PyFunction_WatchEvent event,
             // callback must be non-null if the watcher bit is set
             assert(cb != NULL);
             if (cb(event, func, new_value) < 0) {
-                PyErr_FormatUnraisable(
-                    "Exception ignored in %s watcher callback for function %U at %p",
-                    func_event_name(event),
-                    FT_ATOMIC_LOAD_PTR_ACQUIRE(func->func_qualname), func);
+                /* A destroyed function's report is queued: Python never
+                 * runs inside a release (pycore_finalizer_queue.h) */
+                if (event == PyFunction_EVENT_DESTROY) {
+                    _PyErr_FormatUnraisableDeferred(
+                        "Exception ignored in %s watcher callback for function %U at %p",
+                        func_event_name(event),
+                        FT_ATOMIC_LOAD_PTR_ACQUIRE(func->func_qualname), func);
+                }
+                else {
+                    PyErr_FormatUnraisable(
+                        "Exception ignored in %s watcher callback for function %U at %p",
+                        func_event_name(event),
+                        FT_ATOMIC_LOAD_PTR_ACQUIRE(func->func_qualname), func);
+                }
             }
         }
         i++;

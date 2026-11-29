@@ -55,6 +55,7 @@
 
 #include "Python.h"
 #include "pycore_borrow.h"        // _PyBorrowStack_Visit()
+#include "pycore_finalizer_queue.h" // _PyFinalizerQueue_Visit()
 #include "pycore_gc_trace.h"
 #include "pycore_genobject.h"     // _PyGen_GetGeneratorFromFrame()
 #include "pycore_initconfig.h"    // _PyStatus_ERR()
@@ -1106,6 +1107,10 @@ _PyGC_TraceVisitThreadState(PyThreadState *p, visitproc visit, void *arg)
     Py_VISIT(ts->asyncio_running_task);
     Py_VISIT(ts->lazy_imports);
     int err = _PyBorrowStack_Visit(p, visit, arg);
+    if (err) {
+        return err;
+    }
+    err = _PyFinalizerQueue_Visit(p, visit, arg);
     if (err) {
         return err;
     }

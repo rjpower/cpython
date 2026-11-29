@@ -536,6 +536,7 @@ PYTHON_OBJS=	\
 		Python/structmember.o \
 		Python/symtable.o \
 		Python/sysmodule.o \
+		Python/trace_record.o \
 		Python/thread.o \
 		Python/traceback.o \
 		Python/tracemalloc.o \
@@ -1534,6 +1535,7 @@ PYTHON_HEADERS= \
 		$(srcdir)/Include/internal/pycore_template.h \
 		$(srcdir)/Include/internal/pycore_time.h \
 		$(srcdir)/Include/internal/pycore_token.h \
+		$(srcdir)/Include/internal/pycore_trace.h \
 		$(srcdir)/Include/internal/pycore_traceback.h \
 		$(srcdir)/Include/internal/pycore_tracemalloc.h \
 		$(srcdir)/Include/internal/pycore_tstate.h \

@@ -901,8 +901,10 @@ IR_OUTLINED_FN(Cold_SuperAttr_Generic_adapt_before_use_super1_Sample) {
     span3 = (_PyRopSpan){frame, this_instr, 0, IR_B(ir_word), 0, 0};
     ret4 = _PyRop_ClassifySuper(&span3, this_instr, ((_PyFbUnary *)IR_FB(IR_D(ir_word))));
     if (ret4 == 1) {
+        IR_LOG_CASE(1);
         goto rop_SuperAttr_Generic_adapt_before_use_super1_Other;
     }
+    IR_LOG_CASE(0);
     adapt_before_use_super1_c = ROP_HANDLER_SuperAttr_Builtin;
     ret5 = _PyRop_Install(this_instr, &((_PyFbUnary *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_super1_c);
     if (ret5 == 0) {
@@ -1009,8 +1011,10 @@ IR_OUTLINED_FN(Cold_SuperAttrExplicit_Generic_adapt_before_use_super_explicit1_S
     span3 = (_PyRopSpan){frame, this_instr, 0, IR_B(ir_word), 0, 0};
     ret4 = _PyRop_ClassifySuper(&span3, this_instr, ((_PyFbUnary *)IR_FB(IR_D(ir_word))));
     if (ret4 == 1) {
+        IR_LOG_CASE(1);
         goto rop_SuperAttrExplicit_Generic_adapt_before_use_super_explicit1_Other;
     }
+    IR_LOG_CASE(0);
     adapt_before_use_super_explicit1_c = ROP_HANDLER_SuperAttrExplicit_Builtin;
     ret5 = _PyRop_Install(this_instr, &((_PyFbUnary *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_super_explicit1_c);
     if (ret5 == 0) {
@@ -1137,8 +1141,10 @@ IR_OUTLINED_FN(Cold_SuperMethod_Generic_adapt_before_use_super_method1_Sample) {
     span6 = (_PyRopSpan){frame, this_instr, 0, IR_C(ir_word), 0, 1};
     ret7 = _PyRop_ClassifySuper(&span6, this_instr, ((_PyFbUnary *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff))));
     if (ret7 == 1) {
+        IR_LOG_CASE(1);
         goto rop_SuperMethod_Generic_adapt_before_use_super_method1_Other;
     }
+    IR_LOG_CASE(0);
     adapt_before_use_super_method1_c = ROP_HANDLER_SuperMethod_Builtin;
     ret8 = _PyRop_Install(this_instr, &((_PyFbUnary *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff)))->h, adapt_before_use_super_method1_c);
     if (ret8 == 0) {
@@ -1285,8 +1291,10 @@ IR_OUTLINED_FN(Cold_SuperMethodExplicit_Generic_adapt_before_use_super_method_ex
     span6 = (_PyRopSpan){frame, this_instr, 0, IR_C(ir_word), 0, 1};
     ret7 = _PyRop_ClassifySuper(&span6, this_instr, ((_PyFbUnary *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff))));
     if (ret7 == 1) {
+        IR_LOG_CASE(1);
         goto rop_SuperMethodExplicit_Generic_adapt_before_use_super_method_explicit1_Other;
     }
+    IR_LOG_CASE(0);
     adapt_before_use_super_method_explicit1_c = ROP_HANDLER_SuperMethodExplicit_Builtin;
     ret8 = _PyRop_Install(this_instr, &((_PyFbUnary *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff)))->h, adapt_before_use_super_method_explicit1_c);
     if (ret8 == 0) {
@@ -5229,9 +5237,11 @@ IR_OUTLINED_FN(Cold_IterOpen_Generic_adapt_before_use_iter1_Sample) {
         goto rop_IterOpen_Generic_Failed;
     }
     if (ret1.status > 0) {
+        IR_LOG_CASE(3);
         ir = ret1.value;
         goto rop_IterOpen_Generic_Indexed;
     }
+    IR_LOG_CASE(2);
     pr = ret1.value;
     if (!(ir_word & IR_F_LOCAL_B)) {
         own_source = IR_HOME_TAKE(home_source, B, 0);
@@ -5307,8 +5317,10 @@ IR_OUTLINED_FN(Cold_IterOpen_Generic_adapt_before_use_iter1_Sample) {
     rop_IterOpen_Generic_adapt_before_use_iter1_TryGenMethod:
     adapt_before_use_iter1_v_v3 = PyValue_Borrow(IR_HOME_LOAD(home_source, B, 0));
     if (!_PyRop_ValidateGenMethod(adapt_before_use_iter1_v_v3)) {
+        IR_LOG_CASE(1);
         goto rop_IterOpen_Generic_adapt_before_use_iter1_Backoff;
     }
+    IR_LOG_CASE(0);
     adapt_before_use_iter1_c_gen = ROP_HANDLER_IterOpen_GenMethod;
     ret4 = _PyRop_Install(this_instr, &((_PyFbUnary *)IR_FB(IR_C(ir_word)))->h, adapt_before_use_iter1_c_gen);
     if (Py_UNLIKELY(ret4 > 0)) {
@@ -5444,9 +5456,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_IterOpen_Generic_Failed)
                 goto rop_IterOpen_Generic_Failed;
             }
             if (ret1.status > 0) {
+                IR_LOG_CASE(3);
                 ir = ret1.value;
                 goto rop_IterOpen_Generic_Indexed;
             }
+            IR_LOG_CASE(2);
             pr = ret1.value;
             if (!(ir_word & IR_F_LOCAL_B)) {
                 own_source = IR_HOME_TAKE(home_source, B, 0);
@@ -6145,8 +6159,10 @@ IR_OUTLINED_FN(Cold_Binary_Generic_adapt_before_use_binary3_Sample) {
         goto rop_Binary_Generic_Slots;
     }
     if (ret1 == 1) {
+        IR_LOG_CASE(1);
         goto rop_Binary_Generic_Float;
     }
+    IR_LOG_CASE(0);
     int_scaled = _PyValue_IntScaled(l);
     int_scaled1 = _PyValue_IntScaled(r);
     IR_PUBLISH_IP();
@@ -6678,8 +6694,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Generic_float_result2_NaN)
                 goto rop_Binary_Generic_Slots;
             }
             if (ret1 == 1) {
+                IR_LOG_CASE(1);
                 goto rop_Binary_Generic_Float;
             }
+            IR_LOG_CASE(0);
             int_scaled = _PyValue_IntScaled(l);
             int_scaled1 = _PyValue_IntScaled(r);
             IR_PUBLISH_IP();
@@ -7636,8 +7654,10 @@ IR_OUTLINED_FN(Cold_Compare_Generic_adapt_before_use_compare4_Sample) {
         goto rop_Compare_Generic_compare_test_at_origin2_Failed;
     }
     if (ret1 == 0) {
+        IR_LOG_CASE(1);
         goto rop_Compare_Generic_compare_test_at_origin2_No;
     }
+    IR_LOG_CASE(0);
     compare_test_at_origin2_hit = true;
     rop_Compare_Generic_compare_test_at_origin2_Said:
     if (compare_test_at_origin2_hit) {
@@ -8019,8 +8039,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_Compare_Generic_compare_at_origin1_Failed)
                 goto rop_Compare_Generic_compare_test_at_origin2_Failed;
             }
             if (ret1 == 0) {
+                IR_LOG_CASE(1);
                 goto rop_Compare_Generic_compare_test_at_origin2_No;
             }
+            IR_LOG_CASE(0);
             compare_test_at_origin2_hit = true;
             rop_Compare_Generic_compare_test_at_origin2_Said:
             if (compare_test_at_origin2_hit) {
@@ -8147,8 +8169,10 @@ IR_OUTLINED_FN(Cold_Contains_Generic_adapt_before_use_contains2_Sample) {
         goto rop_Contains_Generic_contains_test_at_origin1_Failed;
     }
     if (ret1 == 0) {
+        IR_LOG_CASE(1);
         goto rop_Contains_Generic_contains_test_at_origin1_No;
     }
+    IR_LOG_CASE(0);
     contains_test_at_origin1_hit = true;
     rop_Contains_Generic_contains_test_at_origin1_Said:
     if (contains_test_at_origin1_hit) {
@@ -8406,8 +8430,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_Contains_Generic_contains_test_at_origin1_Failed)
                 goto rop_Contains_Generic_contains_test_at_origin1_Failed;
             }
             if (ret1 == 0) {
+                IR_LOG_CASE(1);
                 goto rop_Contains_Generic_contains_test_at_origin1_No;
             }
+            IR_LOG_CASE(0);
             contains_test_at_origin1_hit = true;
             rop_Contains_Generic_contains_test_at_origin1_Said:
             if (contains_test_at_origin1_hit) {
@@ -8597,8 +8623,10 @@ IR_OUTLINED_FN(Out_TestBranch_Generic_Run) {
         goto rop_TestBranch_Generic_contains_test_at_origin1_Failed;
     }
     if (ret1 == 0) {
+        IR_LOG_CASE(3);
         goto rop_TestBranch_Generic_contains_test_at_origin1_No;
     }
+    IR_LOG_CASE(2);
     contains_test_at_origin1_hit = true;
     rop_TestBranch_Generic_contains_test_at_origin1_Said:
     if (contains_test_at_origin1_hit) {
@@ -8643,8 +8671,10 @@ IR_OUTLINED_FN(Out_TestBranch_Generic_Run) {
         goto rop_TestBranch_Generic_compare_test_at_origin2_Failed;
     }
     if (ret8 == 0) {
+        IR_LOG_CASE(1);
         goto rop_TestBranch_Generic_compare_test_at_origin2_No;
     }
+    IR_LOG_CASE(0);
     compare_test_at_origin2_hit = true;
     rop_TestBranch_Generic_compare_test_at_origin2_Said:
     if (compare_test_at_origin2_hit) {
@@ -9461,8 +9491,10 @@ IR_OUTLINED_FN(Cold_Truth_Generic_adapt_before_use_truth2_Sample) {
         goto rop_Truth_Generic_truth_at_origin1_Failed;
     }
     if (ret1 == 0) {
+        IR_LOG_CASE(1);
         goto rop_Truth_Generic_truth_at_origin1_No;
     }
+    IR_LOG_CASE(0);
     truth_at_origin1_hit = true;
     rop_Truth_Generic_truth_at_origin1_Said:
     if (truth_at_origin1_hit) {
@@ -9797,8 +9829,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_Truth_Generic_truth_at_origin1_Failed)
                 goto rop_Truth_Generic_truth_at_origin1_Failed;
             }
             if (ret1 == 0) {
+                IR_LOG_CASE(1);
                 goto rop_Truth_Generic_truth_at_origin1_No;
             }
+            IR_LOG_CASE(0);
             truth_at_origin1_hit = true;
             rop_Truth_Generic_truth_at_origin1_Said:
             if (truth_at_origin1_hit) {
@@ -9917,8 +9951,10 @@ IR_OUTLINED_FN(Cold_BranchTruth_Generic_adapt_before_use_branch_truth2_Sample) {
         goto rop_BranchTruth_Generic_truth_at_origin1_Failed;
     }
     if (ret1 == 0) {
+        IR_LOG_CASE(1);
         goto rop_BranchTruth_Generic_truth_at_origin1_No;
     }
+    IR_LOG_CASE(0);
     truth_at_origin1_hit = true;
     rop_BranchTruth_Generic_truth_at_origin1_Said:
     if (truth_at_origin1_hit) {
@@ -10266,8 +10302,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_BranchTruth_Generic_truth_at_origin1_Failed)
                 goto rop_BranchTruth_Generic_truth_at_origin1_Failed;
             }
             if (ret1 == 0) {
+                IR_LOG_CASE(1);
                 goto rop_BranchTruth_Generic_truth_at_origin1_No;
             }
+            IR_LOG_CASE(0);
             truth_at_origin1_hit = true;
             rop_BranchTruth_Generic_truth_at_origin1_Said:
             if (truth_at_origin1_hit) {
@@ -12388,8 +12426,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Hint_setattr_at_origin1_Failed)
             }
             w = PyValue_Borrow(IR_HOME_LOAD(home_value, C, 0));
             if (!_PyRop_StoreHintedLocked(v, _PyRop_NameAt(frame, IR_B(ir_word)), r, w, &out3)) {
+                IR_LOG_CASE(1);
                 goto rop_AttrWrite_Hint_Slow;
             }
+            IR_LOG_CASE(0);
             old = out3;
             if (!(ir_word & IR_F_LOCAL_A)) {
                 own_obj = IR_HOME_TAKE(home_obj, A, 0);
@@ -17912,8 +17952,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_CellMapRead_Lookup_Failed)
                 goto rop_CellMapRead_Lookup_Failed;
             }
             if (ret1.status == 0) {
+                IR_LOG_CASE(1);
                 goto rop_CellMapRead_Lookup_Own;
             }
+            IR_LOG_CASE(0);
             z = ret1.value;
             rop_CellMapRead_Lookup_Done:
             if (!(ir_word & IR_F_LOCAL_B)) {
@@ -23880,8 +23922,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetItem_Dict_TTL_getitem_at_origin1_Failed)
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
             if (!_PyRop_DictFirstProbe(l, i, &out1)) {
+                IR_LOG_CASE(1);
                 goto rop_GetItem_Dict_TTL_Slow;
             }
+            IR_LOG_CASE(0);
             first = out1;
             own_obj = IR_HOME_TAKE(home_obj, B, 0);
             assert(PyValue_IsNull(*home_dst));
@@ -23987,8 +24031,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetItem_Dict_TTT_getitem_at_origin1_Failed)
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
             if (!_PyRop_DictFirstProbe(l, i, &out1)) {
+                IR_LOG_CASE(1);
                 goto rop_GetItem_Dict_TTT_Slow;
             }
+            IR_LOG_CASE(0);
             first = out1;
             own_obj = IR_HOME_TAKE(home_obj, B, 0);
             own_key = IR_HOME_TAKE(home_key, C, 0);
@@ -24114,8 +24160,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetItem_Dict_getitem_at_origin1_Failed)
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
             if (!_PyRop_DictFirstProbe(l, i, &out1)) {
+                IR_LOG_CASE(1);
                 goto rop_GetItem_Dict_Slow;
             }
+            IR_LOG_CASE(0);
             first = out1;
             if (!(ir_word & IR_F_LOCAL_B)) {
                 own_obj = IR_HOME_TAKE(home_obj, B, 0);
@@ -26842,8 +26890,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_NamespaceReadFrom_Mapping_Failed)
                 goto rop_NamespaceReadFrom_Mapping_Failed;
             }
             if (ret1.status == 0) {
+                IR_LOG_CASE(1);
                 goto rop_NamespaceReadFrom_Mapping_Fallback;
             }
+            IR_LOG_CASE(0);
             z = ret1.value;
             rop_NamespaceReadFrom_Mapping_Done:
             if (!(ir_word & IR_F_LOCAL_B)) {
@@ -32400,8 +32450,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_Contains_Set_set_test_at_origin1_Failed)
                 goto rop_Contains_Set_set_test_at_origin1_Failed;
             }
             if (ret1 == 0) {
+                IR_LOG_CASE(1);
                 goto rop_Contains_Set_set_test_at_origin1_No;
             }
+            IR_LOG_CASE(0);
             set_test_at_origin1_hit = true;
             rop_Contains_Set_set_test_at_origin1_Said:
             if (set_test_at_origin1_hit) {
@@ -32527,8 +32579,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_Contains_Dict_dict_test_at_origin1_Failed)
                 goto rop_Contains_Dict_dict_test_at_origin1_Failed;
             }
             if (ret1 == 0) {
+                IR_LOG_CASE(1);
                 goto rop_Contains_Dict_dict_test_at_origin1_No;
             }
+            IR_LOG_CASE(0);
             dict_test_at_origin1_hit = true;
             rop_Contains_Dict_dict_test_at_origin1_Said:
             if (dict_test_at_origin1_hit) {
@@ -33987,8 +34041,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Set_TT_set_test_at_origin1_Failed)
                 goto rop_TestBranch_Set_TT_set_test_at_origin1_Failed;
             }
             if (ret1 == 0) {
+                IR_LOG_CASE(1);
                 goto rop_TestBranch_Set_TT_set_test_at_origin1_No;
             }
+            IR_LOG_CASE(0);
             set_test_at_origin1_hit = true;
             rop_TestBranch_Set_TT_set_test_at_origin1_Said:
             if (set_test_at_origin1_hit) {
@@ -34116,8 +34172,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Set_set_test_at_origin1_Failed)
                 goto rop_TestBranch_Set_set_test_at_origin1_Failed;
             }
             if (ret1 == 0) {
+                IR_LOG_CASE(1);
                 goto rop_TestBranch_Set_set_test_at_origin1_No;
             }
+            IR_LOG_CASE(0);
             set_test_at_origin1_hit = true;
             rop_TestBranch_Set_set_test_at_origin1_Said:
             if (set_test_at_origin1_hit) {
@@ -34253,8 +34311,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Dict_dict_test_at_origin1_Failed)
                 goto rop_TestBranch_Dict_dict_test_at_origin1_Failed;
             }
             if (ret1 == 0) {
+                IR_LOG_CASE(1);
                 goto rop_TestBranch_Dict_dict_test_at_origin1_No;
             }
+            IR_LOG_CASE(0);
             dict_test_at_origin1_hit = true;
             rop_TestBranch_Dict_dict_test_at_origin1_Said:
             if (dict_test_at_origin1_hit) {
@@ -34390,8 +34450,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Sequence_sequence_test_at_origin1_Failed)
                 goto rop_TestBranch_Sequence_sequence_test_at_origin1_Failed;
             }
             if (ret1 == 0) {
+                IR_LOG_CASE(1);
                 goto rop_TestBranch_Sequence_sequence_test_at_origin1_No;
             }
+            IR_LOG_CASE(0);
             sequence_test_at_origin1_hit = true;
             rop_TestBranch_Sequence_sequence_test_at_origin1_Said:
             if (sequence_test_at_origin1_hit) {
@@ -35619,8 +35681,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_Truth_Slot_slot_truth_at_origin2_Failed)
                 goto rop_Truth_Slot_slot_truth_at_origin2_Failed;
             }
             if (ret1 == 0) {
+                IR_LOG_CASE(1);
                 goto rop_Truth_Slot_slot_truth_at_origin2_No;
             }
+            IR_LOG_CASE(0);
             slot_truth_at_origin2_hit = true;
             rop_Truth_Slot_slot_truth_at_origin2_Said:
             if (slot_truth_at_origin2_hit) {
@@ -36616,8 +36680,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin
                 goto rop_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin2_Failed;
             }
             if (ret1 == 0) {
+                IR_LOG_CASE(1);
                 goto rop_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin2_No;
             }
+            IR_LOG_CASE(0);
             slot_truth_at_origin2_hit = true;
             rop_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin2_Said:
             if (slot_truth_at_origin2_hit) {
@@ -36746,8 +36812,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin
                 goto rop_BranchTruth_Slot_BRANCH_IF_TRUE_slot_truth_at_origin2_Failed;
             }
             if (ret1 == 0) {
+                IR_LOG_CASE(1);
                 goto rop_BranchTruth_Slot_BRANCH_IF_TRUE_slot_truth_at_origin2_No;
             }
+            IR_LOG_CASE(0);
             slot_truth_at_origin2_hit = true;
             rop_BranchTruth_Slot_BRANCH_IF_TRUE_slot_truth_at_origin2_Said:
             if (slot_truth_at_origin2_hit) {

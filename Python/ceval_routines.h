@@ -93,6 +93,13 @@ IR_ROUTINE(process_error)
     _PyIRErrorResult ir_error_result = _PyEval_ProcessError(
         tstate, frame, IR_ROUTINE_OPERAND(exit_next),
         IR_ROUTINE_OPERAND(exit_entry));
+#if IR_OBSERVING && _Py_TRACE_RECORDING
+    /* A raise in the recording activation aborts the recording */
+    if (((_PyThreadStateImpl *)tstate)->trace_recording) {
+        _PyTrace_RecordRaise(tstate,
+                             ir_error_result.disposition == _PyIR_ERROR_HANDLED);
+    }
+#endif
     if (ir_error_result.disposition == _PyIR_ERROR_HANDLED) {
         frame = tstate->current_frame;
         next_instr = ir_error_result.next;

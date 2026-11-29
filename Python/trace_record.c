@@ -1,0 +1,653 @@
+/* Trace recording: the path log (pyjit/design/jit.md §6.2).
+ *
+ * Recording is a mode of the observing evaluator.  _PyTrace_StartRecording()
+ * arms the thread's recorder for a loop of one frame and sets the thread's
+ * recording bit; the caller resumes the frame at the loop header in the
+ * observing evaluator, whose dispatch then sends every word to observe_word
+ * and so to _PyTrace_RecordWord().  The recorder writes one entry per word of
+ * the recording activation: the word, its arm, the frame event against the
+ * previous entry, and the facts of the operands that the arm's guards test
+ * (the generated table _PyRop_ArmLog).  Arms append case trails through
+ * IR_LOG_CASE.  Recording ends when the root frame reaches the header again
+ * at depth 0 (a closed log) or at an abort of §6.2's table, and the log goes
+ * to _PyTrace_Recorded().
+ *
+ * The frames of the recording activation stay in the observing evaluator
+ * (_PyEval_SwitchesLoop() reads trace_activation); a nested activation that C
+ * starts has another activation, runs in the normal evaluator unless its code
+ * is observed, and is never recorded. */
+
+#include "Python.h"
+#include "pycore_ceval.h"         // _Py_set_eval_breaker_bit()
+#include "pycore_code.h"          // _PyCode_IsObserved()
+#include "pycore_dict.h"          // PyDictValues
+#include "pycore_initconfig.h"    // _Py_get_xoption()
+#include "pycore_interpframe.h"   // _PyFrame_GetCode()
+#include "pycore_ir.h"            // IR_HANDLER()
+#include "pycore_object.h"        // _PyObject_InlineValues()
+#include "pycore_pyerrors.h"      // _PyErr_GetRaisedException()
+#include "pycore_pystate.h"       // _PyThreadState_GET()
+#include "pycore_rop_metadata.h"  // _PyRop_ArmLog
+#include "pycore_trace.h"
+#include "pycore_tstate.h"        // _PyThreadStateImpl
+#include "pycore_value.h"         // PyValue
+
+#include <stdio.h>
+
+#if _Py_TRACE_RECORDING
+
+static_assert(ROP_LOG_OPERANDS == _PyTrace_FACTS,
+              "the generator logs the operands an entry holds");
+
+/* The recorder of one thread: the frames of the recorded stack and the log */
+typedef struct _PyTraceRecorder {
+    _PyInstr *header;
+    /* The frames entered in place, stack[0] the root, and the code index of
+     * each */
+    _PyInterpreterFrame *stack[_PyTrace_MAX_DEPTH + 1];
+    uint8_t stack_code[_PyTrace_MAX_DEPTH + 1];
+    int depth;
+    /* A residual callee entered from stack[depth] runs unrecorded until
+     * control is back in stack[depth] */
+    int residual;
+    uint8_t residual_code;
+    /* The word that runs was logged: IR_LOG_CASE writes its trail */
+    int logging;
+    /* The instrumentation version (the eval breaker's high bits) at start */
+    uintptr_t version;
+    _PyTraceLog log;
+} _PyTraceRecorder;
+
+static const char *const status_names[_PyTrace_STATUS_COUNT] = {
+    [_PyTrace_RECORDING] = "recording",
+    [_PyTrace_CLOSED] = "closed",
+    [_PyTrace_ABORT_RETURN] = "return",
+    [_PyTrace_ABORT_RAISE] = "raise",
+    [_PyTrace_ABORT_GENERATOR] = "generator",
+    [_PyTrace_ABORT_OBSERVED] = "observed",
+    [_PyTrace_ABORT_LENGTH] = "length",
+    [_PyTrace_ABORT_MONITORING] = "monitoring",
+    [_PyTrace_ABORT_PENDING] = "pending",
+    [_PyTrace_ABORT_CASES] = "cases",
+};
+
+static const char *const event_names[] = {
+    [_PyTrace_EVENT_NONE] = "none",
+    [_PyTrace_EVENT_ENTER] = "enter",
+    [_PyTrace_EVENT_RETURN] = "return",
+    [_PyTrace_EVENT_RESIDUAL] = "residual",
+};
+
+static const char *const tag_names[] = {
+    [_PyTrace_TAG_ABSENT] = "absent",
+    [_PyTrace_TAG_NULL] = "null",
+    [_PyTrace_TAG_INT] = "int",
+    [_PyTrace_TAG_FLOAT] = "float",
+    [_PyTrace_TAG_INDEX] = "index",
+    [_PyTrace_TAG_IMMORTAL] = "immortal",
+    [_PyTrace_TAG_OBJECT] = "object",
+};
+
+const char *
+_PyTrace_StatusName(int status)
+{
+    if (status < 0 || status >= _PyTrace_STATUS_COUNT) {
+        return "?";
+    }
+    return status_names[status];
+}
+
+static void
+release_codes(_PyTraceLog *log)
+{
+    for (int i = 0; i < log->ncodes; i++) {
+        Py_CLEAR(log->codes[i].code);
+    }
+    log->ncodes = 0;
+}
+
+/* The index of code in the log's code table, added with a strong reference
+ * if new; -1 when the table is full */
+static int
+code_index(_PyTraceLog *log, PyCodeObject *code, uint32_t func_version)
+{
+    for (int i = 0; i < log->ncodes; i++) {
+        if (log->codes[i].code == code) {
+            return i;
+        }
+    }
+    if (log->ncodes == _PyTrace_MAX_CODES) {
+        return -1;
+    }
+    log->codes[log->ncodes] = (_PyTraceCode){
+        (PyCodeObject *)Py_NewRef(code), func_version};
+    return log->ncodes++;
+}
+
+static uint32_t
+frame_func_version(_PyInterpreterFrame *frame)
+{
+    PyObject *func = (PyObject *)frame->f_funcobj;
+    if (func == NULL || !PyFunction_Check(func)) {
+        return 0;
+    }
+    return ((PyFunctionObject *)func)->func_version;
+}
+
+int
+_PyTrace_StartRecording(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                        _PyInstr *header)
+{
+    _PyThreadStateImpl *impl = (_PyThreadStateImpl *)tstate;
+    if (impl->trace_recording || frame->owner == FRAME_OWNED_BY_INTERPRETER) {
+        return -1;
+    }
+    PyCodeObject *code = _PyFrame_GetCode(frame);
+    if (_PyCode_IsObserved(code)) {
+        return -1;
+    }
+    _PyTraceRecorder *rec = impl->trace_recorder;
+    if (rec == NULL) {
+        rec = PyMem_RawCalloc(1, sizeof(*rec));
+        if (rec == NULL) {
+            return -1;
+        }
+        impl->trace_recorder = rec;
+    }
+    release_codes(&rec->log);
+    rec->log.status = _PyTrace_RECORDING;
+    rec->log.nentries = 0;
+    rec->log.header = (uint32_t)(header - frame->ir_words);
+    (void)code_index(&rec->log, code, frame_func_version(frame));
+    rec->header = header;
+    rec->stack[0] = frame;
+    rec->stack_code[0] = 0;
+    rec->depth = 0;
+    rec->residual = 0;
+    rec->logging = 0;
+    rec->version = _Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker)
+                   & ~_PY_EVAL_EVENTS_MASK;
+    impl->trace_activation = impl->eval_activation;
+    impl->trace_recording = 1;
+    return 0;
+}
+
+/* Recording ends with status: the bit clears, the log takes its final form
+ * and goes to _PyTrace_Recorded().  A generator frame stays in the observing
+ * evaluator (_PyEval_SwitchesLoop()); the next poll moves it back. */
+static int
+end_recording(PyThreadState *tstate, _PyTraceRecorder *rec, int status)
+{
+    _PyThreadStateImpl *impl = (_PyThreadStateImpl *)tstate;
+    impl->trace_recording = 0;
+    impl->trace_activation = NULL;
+    rec->logging = 0;
+    rec->log.status = status;
+    _PyInterpreterFrame *current = tstate->current_frame;
+    if (current != NULL && current->owner == FRAME_OWNED_BY_GENERATOR) {
+        _Py_set_eval_breaker_bit(tstate, _PY_EVAL_LOOP_SWITCH_BIT);
+    }
+    _PyTrace_Recorded(tstate, &rec->log);
+    return 1;
+}
+
+static uint8_t
+tag_of(PyValue v)
+{
+    if (PyValue_IsNull(v)) {
+        return _PyTrace_TAG_NULL;
+    }
+    if (PyValue_IsInlineInt(v)) {
+        return _PyTrace_TAG_INT;
+    }
+    if (PyValue_IsInlineFloat(v)) {
+        return _PyTrace_TAG_FLOAT;
+    }
+    if (PyValue_IsTaggedIndex(v)) {
+        return _PyTrace_TAG_INDEX;
+    }
+    return (v.bits & Py_TAG_REFCNT) ? _PyTrace_TAG_IMMORTAL : _PyTrace_TAG_OBJECT;
+}
+
+/* The facts of the operands that the arm at word logs (_PyRop_ArmLog) */
+static void
+log_facts(_PyTraceLogEntry *e, _PyInterpreterFrame *frame, const _PyInstr *word)
+{
+    e->nfacts = 0;
+    int handler = e->arm;
+    if (handler < ROP_FIRST_HANDLER || handler >= ROP_FIRST_HANDLER + ROP_NUM_HANDLERS) {
+        return;
+    }
+    const _PyRopArmLog *spec = &_PyRop_ArmLog[handler - ROP_FIRST_HANDLER];
+    int nslots = _PyFrame_NumSlots(frame);
+    for (int i = 0; i < spec->noperands; i++) {
+        const _PyRopLogOperand *op = &spec->operands[i];
+        _PyTraceFact *f = &e->facts[e->nfacts++];
+        *f = (_PyTraceFact){0};
+        f->operand = op->position;
+        uint64_t bits = word[op->offset / 64] >> (op->offset % 64);
+        int slot = (int)(bits & ((UINT64_C(1) << op->bits) - 1));
+        if (slot >= nslots) {
+            /* An optional operand that the word leaves out */
+            f->tag = _PyTrace_TAG_ABSENT;
+            continue;
+        }
+        PyValue v = frame->base[slot];
+        f->tag = tag_of(v);
+        if (f->tag != _PyTrace_TAG_IMMORTAL && f->tag != _PyTrace_TAG_OBJECT) {
+            continue;
+        }
+        PyObject *o = PyValue_AsKnownObjectBorrow(v);
+        PyTypeObject *type = Py_TYPE(o);
+        f->type = (uintptr_t)type;
+        f->type_version = FT_ATOMIC_LOAD_UINT32_RELAXED(type->tp_version_tag);
+        if (op->shape && (type->tp_flags & Py_TPFLAGS_INLINE_VALUES)) {
+            PyDictValues *values = _PyObject_InlineValues(o);
+            if (values->valid) {
+                f->shape = (uint16_t)(values->shape + 1);
+            }
+        }
+    }
+}
+
+/* The frame event of the word at next_instr of frame against the recorded
+ * stack, which it updates.  Returns the status that ends recording, or
+ * _PyTrace_RECORDING with *event and *code set; *code is -1 for a word that
+ * a residual callee runs, which is not logged. */
+static int
+frame_event(_PyTraceRecorder *rec, _PyInterpreterFrame *frame, int *event,
+            int *code)
+{
+    int d = rec->depth;
+    if (frame == rec->stack[d]) {
+        *code = rec->stack_code[d];
+        *event = _PyTrace_EVENT_NONE;
+        if (rec->residual) {
+            rec->residual = 0;
+            *code = rec->residual_code;
+            *event = _PyTrace_EVENT_RESIDUAL;
+        }
+        return _PyTrace_RECORDING;
+    }
+    if (rec->residual) {
+        /* Still in the residual callee, or deeper; a return below the
+         * recorded frame is caught when control reaches a recorded frame */
+        for (int j = d - 1; j >= 0; j--) {
+            if (frame == rec->stack[j]) {
+                return _PyTrace_ABORT_RAISE;
+            }
+        }
+        *code = -1;
+        return _PyTrace_RECORDING;
+    }
+    /* A return of one or more levels */
+    for (int j = d - 1; j >= 0; j--) {
+        if (frame == rec->stack[j]) {
+            rec->depth = j;
+            *code = rec->stack_code[j];
+            *event = _PyTrace_EVENT_RETURN;
+            return _PyTrace_RECORDING;
+        }
+    }
+    /* An entry of one or more levels in place (an __init__ call enters its
+     * cleanup shim and the initializer) */
+    int levels = 0;
+    for (_PyInterpreterFrame *f = frame; f != NULL; f = f->previous) {
+        if (f == rec->stack[d]) {
+            break;
+        }
+        if (f->owner == FRAME_OWNED_BY_INTERPRETER) {
+            levels = -1;
+            break;
+        }
+        levels++;
+    }
+    if (levels <= 0) {
+        /* Below the root: it returned, or yielded */
+        return rec->stack[0]->owner == FRAME_OWNED_BY_GENERATOR
+               ? _PyTrace_ABORT_GENERATOR : _PyTrace_ABORT_RETURN;
+    }
+    if (frame->owner == FRAME_OWNED_BY_GENERATOR) {
+        return _PyTrace_ABORT_GENERATOR;
+    }
+    PyCodeObject *callee = _PyFrame_GetCode(frame);
+    if (_PyCode_IsObserved(callee)) {
+        return _PyTrace_ABORT_OBSERVED;
+    }
+    /* A callee whose code the table has no room for is residual too, and
+     * its entry names no code */
+    int k = code_index(&rec->log, callee, frame_func_version(frame));
+    int recursive = 0;
+    for (int j = 0; j <= d; j++) {
+        if (rec->log.codes[rec->stack_code[j]].code == callee) {
+            recursive = 1;
+        }
+    }
+    if (k < 0 || recursive || d + levels > _PyTrace_MAX_DEPTH) {
+        rec->residual = 1;
+        rec->residual_code = k < 0 ? _PyTrace_NO_CODE : (uint8_t)k;
+        *code = -1;
+        return _PyTrace_RECORDING;
+    }
+    /* The levels between are pushed with the callee's code: only the
+     * deepest frame's words are seen before it returns */
+    _PyInterpreterFrame *f = frame;
+    for (int j = d + levels; j > d; j--) {
+        rec->stack[j] = f;
+        rec->stack_code[j] = (uint8_t)k;
+        f = f->previous;
+    }
+    rec->depth = d + levels;
+    *code = k;
+    *event = _PyTrace_EVENT_ENTER;
+    return _PyTrace_RECORDING;
+}
+
+int
+_PyTrace_RecordWord(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                    _PyInstr *next_instr)
+{
+    _PyThreadStateImpl *impl = (_PyThreadStateImpl *)tstate;
+    if (impl->eval_activation != impl->trace_activation) {
+        return 0;
+    }
+    _PyTraceRecorder *rec = impl->trace_recorder;
+    rec->logging = 0;
+    uintptr_t breaker = _Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker);
+    if ((breaker & ~_PY_EVAL_EVENTS_MASK) != rec->version) {
+        return end_recording(tstate, rec, _PyTrace_ABORT_MONITORING);
+    }
+    if (breaker & (_PY_GIL_DROP_REQUEST_BIT | _PY_SIGNALS_PENDING_BIT |
+                   _PY_EVAL_LOOP_SWITCH_BIT)) {
+        return end_recording(tstate, rec, _PyTrace_ABORT_PENDING);
+    }
+    int event = _PyTrace_EVENT_NONE, code = 0;
+    int status = frame_event(rec, frame, &event, &code);
+    if (status != _PyTrace_RECORDING) {
+        return end_recording(tstate, rec, status);
+    }
+    if (code < 0) {
+        return 0;
+    }
+    _PyTraceLog *log = &rec->log;
+    uint32_t word = (uint32_t)(next_instr - frame->ir_words);
+    if (log->nentries > 0 && rec->depth == 0 && next_instr == rec->header) {
+        log->entries[log->nentries - 1].next = word;
+        return end_recording(tstate, rec, _PyTrace_CLOSED);
+    }
+    if (log->nentries == _PyTrace_MAX_ENTRIES) {
+        return end_recording(tstate, rec, _PyTrace_ABORT_LENGTH);
+    }
+    if (log->nentries > 0) {
+        log->entries[log->nentries - 1].next = word;
+    }
+    _PyTraceLogEntry *e = &log->entries[log->nentries++];
+    e->word = word;
+    e->next = word;
+    e->arm = (uint16_t)IR_HANDLER(*next_instr);
+    e->event = (uint8_t)event;
+    e->code = (uint8_t)code;
+    e->depth = (uint8_t)rec->depth;
+    e->ncases = 0;
+    log_facts(e, frame, next_instr);
+    rec->logging = 1;
+    return 0;
+}
+
+void
+_PyTrace_LogCase(PyThreadState *tstate, int k)
+{
+    _PyThreadStateImpl *impl = (_PyThreadStateImpl *)tstate;
+    _PyTraceRecorder *rec = impl->trace_recorder;
+    if (impl->eval_activation != impl->trace_activation || !rec->logging) {
+        return;
+    }
+    _PyTraceLogEntry *e = &rec->log.entries[rec->log.nentries - 1];
+    if (e->ncases == _PyTrace_CASES) {
+        (void)end_recording(tstate, rec, _PyTrace_ABORT_CASES);
+        return;
+    }
+    e->cases[e->ncases++] = (uint8_t)k;
+}
+
+void
+_PyTrace_RecordRaise(PyThreadState *tstate, int handled)
+{
+    _PyThreadStateImpl *impl = (_PyThreadStateImpl *)tstate;
+    if (impl->eval_activation != impl->trace_activation) {
+        return;
+    }
+    _PyTraceRecorder *rec = impl->trace_recorder;
+    if (handled && rec->residual) {
+        /* Handled inside the residual callee: the recorded frames see no
+         * raise */
+        _PyInterpreterFrame *handler = tstate->current_frame;
+        int recorded = 0;
+        for (int j = 0; j <= rec->depth; j++) {
+            recorded |= handler == rec->stack[j];
+        }
+        if (!recorded) {
+            return;
+        }
+    }
+    (void)end_recording(tstate, rec, _PyTrace_ABORT_RAISE);
+}
+
+void
+_PyTrace_RecordExit(PyThreadState *tstate)
+{
+    _PyThreadStateImpl *impl = (_PyThreadStateImpl *)tstate;
+    if (impl->eval_activation != impl->trace_activation) {
+        return;
+    }
+    _PyTraceRecorder *rec = impl->trace_recorder;
+    (void)end_recording(tstate, rec,
+                        rec->stack[0]->owner == FRAME_OWNED_BY_GENERATOR
+                        ? _PyTrace_ABORT_GENERATOR : _PyTrace_ABORT_RETURN);
+}
+
+/* The test trigger */
+
+void
+_PyTrace_RequestRecording(PyThreadState *tstate)
+{
+    ((_PyThreadStateImpl *)tstate)->trace_request = 1;
+    _Py_set_eval_breaker_bit(tstate, _PY_EVAL_LOOP_SWITCH_BIT);
+}
+
+int
+_PyTrace_ServeRequest(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                      _PyInstr *site, _PyInstr **header)
+{
+    _PyThreadStateImpl *impl = (_PyThreadStateImpl *)tstate;
+    int handler = IR_HANDLER(*site);
+    if (handler == ROP_HANDLER_Jump_Poll || handler == ROP_HANDLER_Jump_Warm) {
+        _PyInstr *target = site + 1 + _PyIR_FormatDistance(_PyIR_FormatOf(handler), *site);
+        if (target <= site) {
+            impl->trace_request = 0;
+            if (_PyTrace_StartRecording(tstate, frame, target) == 0) {
+                *header = target;
+                return 1;
+            }
+        }
+    }
+    /* Not served here: the bit stays set for the next poll, which also
+     * makes any loop switch that the bit stood for */
+    _Py_set_eval_breaker_bit(tstate, _PY_EVAL_LOOP_SWITCH_BIT);
+    return 0;
+}
+
+const _PyTraceLog *
+_PyTrace_LastLog(PyThreadState *tstate)
+{
+    _PyTraceRecorder *rec = ((_PyThreadStateImpl *)tstate)->trace_recorder;
+    if (rec == NULL || rec->log.status == _PyTrace_RECORDING) {
+        return NULL;
+    }
+    return &rec->log;
+}
+
+void
+_PyTrace_ClearThread(PyThreadState *tstate)
+{
+    _PyThreadStateImpl *impl = (_PyThreadStateImpl *)tstate;
+    _PyTraceRecorder *rec = impl->trace_recorder;
+    if (rec == NULL) {
+        return;
+    }
+    impl->trace_recording = 0;
+    impl->trace_request = 0;
+    impl->trace_activation = NULL;
+    impl->trace_recorder = NULL;
+    release_codes(&rec->log);
+    PyMem_RawFree(rec);
+}
+
+/* The text form: one header block, then one line per entry (§4.4's style).
+ * It is the -X trace_log file format and the -X trace_dump output. */
+
+static const char *
+arm_name(int handler)
+{
+    if (handler < ROP_FIRST_HANDLER || handler >= ROP_FIRST_HANDLER + ROP_NUM_HANDLERS) {
+        return "?";
+    }
+    return _PyRop_Arms[handler - ROP_FIRST_HANDLER].name;
+}
+
+static int
+write_code(FILE *out, int i, const _PyTraceCode *c)
+{
+    PyObject *qualname = c->code->co_qualname;
+    PyObject *filename = c->code->co_filename;
+    const char *q = qualname ? PyUnicode_AsUTF8(qualname) : NULL;
+    const char *f = filename ? PyUnicode_AsUTF8(filename) : NULL;
+    if (q == NULL || f == NULL) {
+        PyErr_Clear();
+    }
+    return fprintf(out, "code c%d version %u %p %s %s:%d\n", i,
+                   (unsigned)c->func_version, (void *)c->code,
+                   q ? q : "?", f ? f : "?", c->code->co_firstlineno);
+}
+
+int
+_PyTrace_WriteLog(FILE *out, const _PyTraceLog *log)
+{
+    if (fprintf(out, "pytrace-log 1\nstatus %s header w%u entries %d codes %d\n",
+                _PyTrace_StatusName(log->status), (unsigned)log->header,
+                log->nentries, log->ncodes) < 0) {
+        return -1;
+    }
+    for (int i = 0; i < log->ncodes; i++) {
+        if (write_code(out, i, &log->codes[i]) < 0) {
+            return -1;
+        }
+    }
+    for (int i = 0; i < log->nentries; i++) {
+        const _PyTraceLogEntry *e = &log->entries[i];
+        if (fprintf(out, "e c%u w%u py.%s next=w%u d%u %s", (unsigned)e->code,
+                    (unsigned)e->word, arm_name(e->arm), (unsigned)e->next,
+                    (unsigned)e->depth, event_names[e->event]) < 0) {
+            return -1;
+        }
+        for (int j = 0; j < e->nfacts; j++) {
+            const _PyTraceFact *f = &e->facts[j];
+            int handler = e->arm;
+            const _PyRopFamily *family =
+                &_PyRop_Families[_PyRop_Arms[handler - ROP_FIRST_HANDLER].family];
+            if (fprintf(out, " %s=%s", family->operands[f->operand].name,
+                        tag_names[f->tag]) < 0) {
+                return -1;
+            }
+            if (f->type != 0) {
+                if (fprintf(out, ":%s@%u", ((PyTypeObject *)f->type)->tp_name,
+                            (unsigned)f->type_version) < 0) {
+                    return -1;
+                }
+            }
+            if (f->shape != 0 && fprintf(out, "/%u", (unsigned)(f->shape - 1)) < 0) {
+                return -1;
+            }
+        }
+        if (e->ncases) {
+            if (fprintf(out, " cases=") < 0) {
+                return -1;
+            }
+            for (int j = 0; j < e->ncases; j++) {
+                if (fprintf(out, j ? ",%u" : "%u", (unsigned)e->cases[j]) < 0) {
+                    return -1;
+                }
+            }
+        }
+        if (fputc('\n', out) == EOF) {
+            return -1;
+        }
+    }
+    return 0;
+}
+
+/* The directory of -X trace_log=DIR, or NULL */
+static PyObject *
+trace_log_dir(PyInterpreterState *interp)
+{
+    const wchar_t *option = _Py_get_xoption(&interp->config.xoptions, L"trace_log");
+    if (option == NULL) {
+        return NULL;
+    }
+    const wchar_t *sep = wcschr(option, L'=');
+    if (sep == NULL || sep[1] == L'\0') {
+        return NULL;
+    }
+    return PyUnicode_FromWideChar(sep + 1, -1);
+}
+
+/* The outputs of -X trace_dump and -X trace_log, which keep any pending
+ * exception (a raise ends recording in process_error) */
+static void
+write_outputs(PyThreadState *tstate, const _PyTraceLog *log)
+{
+    PyInterpreterState *interp = tstate->interp;
+    if (_Py_get_xoption(&interp->config.xoptions, L"trace_dump") != NULL) {
+        (void)_PyTrace_WriteLog(stderr, log);
+        fflush(stderr);
+    }
+    PyObject *dir = trace_log_dir(interp);
+    if (dir == NULL) {
+        PyErr_Clear();
+        return;
+    }
+    /* The log's file: DIR/trace-<pid>-<n>.log, n counting the thread's
+     * logs */
+    _PyThreadStateImpl *impl = (_PyThreadStateImpl *)tstate;
+    PyObject *path = PyUnicode_FromFormat("%U/trace-%ld-%lu-%d.log", dir,
+                                          (long)getpid(),
+                                          (unsigned long)tstate->thread_id,
+                                          impl->trace_logs++);
+    Py_DECREF(dir);
+    if (path == NULL) {
+        PyErr_Clear();
+        return;
+    }
+    PyObject *bytes = PyUnicode_EncodeFSDefault(path);
+    Py_DECREF(path);
+    if (bytes == NULL) {
+        PyErr_Clear();
+        return;
+    }
+    FILE *out = fopen(PyBytes_AS_STRING(bytes), "w");
+    if (out != NULL) {
+        (void)_PyTrace_WriteLog(out, log);
+        fclose(out);
+    }
+    Py_DECREF(bytes);
+}
+
+void
+_PyTrace_Recorded(PyThreadState *tstate, const _PyTraceLog *log)
+{
+    PyObject *exc = _PyErr_GetRaisedException(tstate);
+    write_outputs(tstate, log);
+    _PyErr_SetRaisedException(tstate, exc);
+}
+
+#endif  /* _Py_TRACE_RECORDING */

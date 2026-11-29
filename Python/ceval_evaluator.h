@@ -102,14 +102,25 @@ static const _PyIRTailFn ir_tail_table[IR_TARGETS_COUNT] = {
 #pragma GCC diagnostic pop
 
 #if IR_OBSERVING
-/* Monitoring observes the word at next_instr (_PyFrame_Observed()): its
- * LINE and INSTRUCTION events run first, then the word, under its
- * family's observer where a tool listens to it (_PyIR_OBSERVE_EVENTS).
- * The word is read again after the events: a callback may have run the
- * code, which specialises the word, or changed what is observed. */
+/* Monitoring observes the word at next_instr (_PyFrame_Observed()), or the
+ * thread records a trace.  The recorder logs the word first
+ * (Python/trace_record.c); when recording ends at the word, the frame goes
+ * on in the evaluator that it now belongs to.  Then the word's LINE and
+ * INSTRUCTION events run, then the word, under its family's observer where
+ * a tool listens to it (_PyIR_OBSERVE_EVENTS).  The word is read again
+ * after the events: a callback may have run the code, which specialises the
+ * word, or changed what is observed. */
 IR_TAIL_FN(observe_word)
 {
     int opcode;
+#if _Py_TRACE_RECORDING
+    if (((_PyThreadStateImpl *)tstate)->trace_recording &&
+        _PyTrace_RecordWord(tstate, frame, next_instr) &&
+        _PyEval_SwitchesLoop(frame, IR_OBSERVING))
+    {
+        Py_MUSTTAIL return IR_OTHER_EVALUATOR(tstate, frame, next_instr, ir_word);
+    }
+#endif
     uint8_t observed = _PyFrame_Observed(frame, next_instr);
     if (observed & (_PyIR_OBSERVE_LINE | _PyIR_OBSERVE_INSTRUCTION)) {
         int status = _PyEval_LocationEvents(tstate, frame, next_instr);

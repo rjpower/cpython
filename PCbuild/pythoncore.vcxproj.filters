@@ -912,6 +912,9 @@
     <ClInclude Include="..\Include\internal\pycore_token.h">
       <Filter>Include\internal</Filter>
     </ClInclude>
+    <ClInclude Include="..\Include\internal\pycore_trace.h">
+      <Filter>Include\internal</Filter>
+    </ClInclude>
     <ClInclude Include="..\Include\internal\pycore_traceback.h">
       <Filter>Include\internal</Filter>
     </ClInclude>
@@ -1650,6 +1653,9 @@
       <Filter>Python</Filter>
     </ClCompile>
     <ClCompile Include="..\Python\sysmodule.c">
+      <Filter>Python</Filter>
+    </ClCompile>
+    <ClCompile Include="..\Python\trace_record.c">
       <Filter>Python</Filter>
     </ClCompile>
     <ClCompile Include="..\Python\thread.c">

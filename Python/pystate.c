@@ -31,6 +31,7 @@
 #include "pycore_value.h"      // PyValue_AsKnownObjectBorrow()
 #include "pycore_stats.h"         // FT_STAT_WORLD_STOP_INC()
 #include "pycore_time.h"          // _PyTime_Init()
+#include "pycore_trace.h"         // _PyTrace_ClearThread()
 #include "pycore_uniqueid.h"      // _PyObject_FinalizePerThreadRefcounts()
 
 
@@ -1756,6 +1757,9 @@ PyThreadState_Clear(PyThreadState *tstate)
 
     CLEAR_AND_DRAIN(((_PyThreadStateImpl *)tstate)->asyncio_running_loop);
     CLEAR_AND_DRAIN(((_PyThreadStateImpl *)tstate)->asyncio_running_task);
+#if _Py_TRACE_RECORDING
+    _PyTrace_ClearThread(tstate);
+#endif
 
 
     CLEAR_AND_DRAIN(tstate->dict);

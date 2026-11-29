@@ -1484,6 +1484,8 @@ _PyEval_EvalFrameLoop(PyThreadState *tstate, _PyInterpreterFrame *frame, int thr
     /* The handler that returned, Return.External or exit_unwind_notrace,
      * left the entry frame */
     assert(tstate_impl->eval_activation == &activation);
+    /* The recorder ended any recording of this activation at its exit */
+    assert(tstate_impl->trace_activation != &activation);
     tstate_impl->eval_activation = activation.previous;
     goto leave;
 

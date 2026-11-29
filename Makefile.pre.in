@@ -498,6 +498,7 @@ PYTHON_OBJS=	\
 		Python/initconfig.o \
 		Python/jit.o \
 		Python/jit_memory.o \
+		Python/jit_support.o \
 		Python/jit_unwind.o \
 		Python/interpconfig.o \
 		Python/instrumentation.o \
@@ -1465,6 +1466,7 @@ PYTHON_HEADERS= \
 		$(srcdir)/Include/internal/pycore_iterobject.h \
 		$(srcdir)/Include/internal/pycore_jit.h \
 		$(srcdir)/Include/internal/pycore_jit_memory.h \
+		$(srcdir)/Include/internal/pycore_jit_support.h \
 		$(srcdir)/Include/internal/pycore_jit_unwind.h \
 		$(srcdir)/Include/internal/pycore_lazyimportobject.h \
 		$(srcdir)/Include/internal/pycore_list.h \
@@ -3317,7 +3319,7 @@ Python/jit_stencils.o: Python/jit_stencils.c Python/ceval_normal.c \
 Python/generated_jit_stencils.h: Python/jit_stencils.o $(srcdir)/Tools/jit/stencils.py
 	$(PYTHON_FOR_REGEN) $(srcdir)/Tools/jit/stencils.py Python/jit_stencils.o -o $@
 
-Python/jit.o: Python/generated_jit_stencils.h
+Python/jit_support.o: Python/generated_jit_stencils.h
 
 # Run reindent on the library
 .PHONY: reindent

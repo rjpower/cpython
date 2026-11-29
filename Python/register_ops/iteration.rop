@@ -172,7 +172,7 @@ extern helper @stop_iteration_event(%t: Thread, %f: Frame, %at: Site, %receiver:
 extern primitive obj.IterByIndex(%v: B)
   -> Bool
   effects(reads)
-  requires(object(v))
+  requires(val.IsObject(v))
   c _PyRop_IterByIndex as bool
   evidence(
     review: "FI. specialize.c _Py_Specialize_GetIter and _GUARD_ITER_VIRTUAL:"
@@ -183,7 +183,7 @@ extern primitive obj.IterByIndex(%v: B)
 extern primitive obj.IterSelf(%v: B)
   -> Bool
   effects(reads)
-  requires(object(v))
+  requires(val.IsObject(v))
   c _PyRop_IterSelf as bool
   evidence(
     review: "FI. _GUARD_ITERATOR: tp_iter == PyObject_SelfIter.",
@@ -194,20 +194,23 @@ extern primitive obj.IterSelf(%v: B)
 extern primitive obj.ExactListIter(%v: B)
   -> Bool
   effects(reads)
-  test(exact<list>(v))
+  test(obj.IsExact(v, list))
   c _PyRop_ExactListIter as bool
   evidence(
     review: "FI. _ITER_CHECK_LIST (6027eeaedf4): PyList_CheckExact, and under Py_GIL_DISABLED"
-            "_Py_IsOwnedByCurrentThread or _PyObject_GC_IS_SHARED. Establishes exact<list>(v).",
+            "_Py_IsOwnedByCurrentThread or _PyObject_GC_IS_SHARED. Establishes"
+            "obj.IsExact(v, list).",
     contract: "Reads the type and the owner: no memory, no failure.");
 
 extern primitive obj.ExactRangeIter(%v: B)
   -> Bool
   effects(reads)
+  test(obj.IsExact(v, range_iterator))
   c _PyRop_ExactRangeIter as bool
   evidence(
-    review: "FI. _ITER_CHECK_RANGE: the type is range_iterator.",
-    contract: "Reads the type: no memory, no failure.");
+    review: "FI. _ITER_CHECK_RANGE: the type is range_iterator, and under Py_GIL_DISABLED"
+            "_PyObject_IsUniquelyReferenced. Establishes obj.IsExact(v, range_iterator).",
+    contract: "Reads the type and the count: no memory, no failure.");
 
 // The cursor's kind: a tagged index or nothing
 extern primitive val.IsTaggedIndex(%c: B)
@@ -246,34 +249,87 @@ extern primitive obj.HasIternextValue(%v: B)
     contract: "Reads the type's slot: no memory, no failure.");
 
 // The step of an exact list or tuple at its tagged cursor: the item and the
-// next cursor, or the end (None).  The receiver is borrowed and not changed.
-extern helper @list_step(%it: B, %c: B)
+// next cursor, or the end (None).  The receiver is borrowed and not changed;
+// an item within the length of a published list or tuple is never NULL.
+macro obj.ListStep(%it: B, %c: B)
   cases(item(%v: O, %next: O), end(%v: O))
-  effects(reads)
-  requires(exact<list>(it))
-  c _PyRop_ListStep as step_pair
-  evidence(
-    review: "FI. bytecodes.c (6027eeaedf4) _ITER_JUMP_LIST and _ITER_NEXT_LIST.",
-    contract: "item: a new owner of the element and the cursor after it; end: None. No Python.");
+  effects(reads(List.size, List.items))
+  feedback()
+  requires(obj.IsExact(it, list))
+{
+^entry:
+  %l = obj.As %it, List : Obj<List>
+  %i = val.UntagIndex %c : Size
+  %size = obj.LoadField %l, List.size : Size
+  %in = arith.LtU %i, %size : Bool
+  cf.Branch %in -> ^Item, ^End
+^Item:
+  %e = obj.LoadField %l, List.items[%i] : B
+  %v = own.Dup %e : O
+  %j = arith.Add %i, 1 : Size
+  %next = val.TagIndex %j : O
+  cf.Exit item(%v, %next)
+^End:
+  %none = val.None : O
+  cf.Exit end(%none)
+}
 
-extern helper @tuple_step(%it: B, %c: B)
+macro obj.TupleStep(%it: B, %c: B)
   cases(item(%v: O, %next: O), end(%v: O))
-  effects(reads)
-  requires(exact<tuple>(it))
-  c _PyRop_TupleStep as step_pair
-  evidence(
-    review: "FI. bytecodes.c (6027eeaedf4) _ITER_JUMP_TUPLE and _ITER_NEXT_TUPLE.",
-    contract: "item: a new owner of the element and the cursor after it; end: None. No Python.");
+  effects(reads(Tuple.size, Tuple.items))
+  feedback()
+  requires(obj.IsExact(it, tuple))
+{
+^entry:
+  %t = obj.As %it, Tuple : Obj<Tuple>
+  %i = val.UntagIndex %c : Size
+  %size = obj.LoadField %t, Tuple.size : Size
+  %in = arith.LtU %i, %size : Bool
+  cf.Branch %in -> ^Item, ^End
+^Item:
+  %e = obj.LoadField %t, Tuple.items[%i] : B
+  %v = own.Dup %e : O
+  %j = arith.Add %i, 1 : Size
+  %next = val.TagIndex %j : O
+  cf.Exit item(%v, %next)
+^End:
+  %none = val.None : O
+  cf.Exit end(%none)
+}
 
-// The step of a range iterator: the next int (it may be a heap int), or the
-// end.  start and len change before the int is made, as _ITER_NEXT_RANGE did.
-extern helper @range_step(%it: B)
+// The step of a range iterator: the next int (a heap int beyond int51), or
+// the end.  start and len change before the int is made, as
+// _ITER_NEXT_RANGE did.
+macro obj.RangeStep(%it: B)
   cases(item(%v: O), end(%v: O))
-  effects(reads, writes, allocates)
-  c _PyRop_RangeStep as status_value
-  evidence(
-    review: "FI. bytecodes.c (6027eeaedf4) _ITER_JUMP_RANGE and _ITER_NEXT_RANGE.",
-    contract: "item: the int; end: None; err: the int was not made. No Python.");
+  effects(reads(RangeIter.*), writes(RangeIter.start, RangeIter.len), allocates)
+  feedback()
+  requires(obj.IsExact(it, range_iterator))
+{
+^entry:
+  %r = obj.As %it, RangeIter : Obj<RangeIter>
+  %len = obj.LoadField %r, RangeIter.len : I64
+  %more = arith.Lt 0, %len : Bool
+  cf.Branch %more -> ^Step, ^End
+^Step:
+  %value = obj.LoadField %r, RangeIter.start : I64
+  %step = obj.LoadField %r, RangeIter.step : I64
+  %start = arith.Add %value, %step : I64
+  obj.StoreField %r, RangeIter.start, %start : Unit
+  %left = arith.Sub %len, 1 : I64
+  obj.StoreField %r, RangeIter.len, %left : Unit
+  %int_outside_inline = val.IntOutsideInline %value : Bool
+  cf.Branch %int_outside_inline -> cold ^Box, ^Inline
+^Inline:
+  %small = val.FromInlineInt %value : O
+  cf.Exit item(%small)
+^Box:
+  %box_i64 = call.Leaf @box_i64(%value) : O
+  cf.Exit item(%box_i64)
+^End:
+  %none = val.None : O
+  cf.Exit end(%none)
+}
 
 // The step of an index-protocol iterator that is not a list or tuple
 extern helper @indexed_step(%it: B, %c: B)
@@ -527,7 +583,7 @@ arm py.IterOpen.GenMethod split
 {
 ^entry:
   %v = frame.Use source : B
-  %default_eval_frame = call.Leaf @default_eval_frame(%thread) : Bool
+  %default_eval_frame = frame.DefaultEvalFrame %thread : Bool
   cf.Check %default_eval_frame
   %iter_gen_method = call.Leaf @iter_gen_method(%v) : Bool
   cf.Check %iter_gen_method
@@ -553,7 +609,7 @@ arm py.ForIter.List inline
   %exact_list_iter = obj.ExactListIter %r : Bool
   cf.Check %exact_list_iter
   %pair_cursor_v = frame.Use pair.cursor : B
-  call.Leaf @list_step(%r, %pair_cursor_v) -> item ^Item, end ^Exhausted
+  obj.ListStep %r, %pair_cursor_v -> item ^Item, end ^Exhausted
 ^Item(%iv: O, %nc: O):
   frame.Publish {item = %iv, pair.cursor = %nc} retire [old item,
       old pair.cursor] at py.ForIter.Stepped
@@ -573,7 +629,7 @@ arm py.ForIter.Tuple inline
   %exact_tuple = obj.ExactTuple %r : Bool
   cf.Check %exact_tuple
   %pair_cursor_v = frame.Use pair.cursor : B
-  call.Leaf @tuple_step(%r, %pair_cursor_v) -> item ^Item, end ^Exhausted
+  obj.TupleStep %r, %pair_cursor_v -> item ^Item, end ^Exhausted
 ^Item(%iv: O, %nc: O):
   frame.Publish {item = %iv, pair.cursor = %nc} retire [old item,
       old pair.cursor] at py.ForIter.Stepped
@@ -590,11 +646,9 @@ arm py.ForIter.Range inline
 {
 ^entry:
   %r = frame.Use pair.receiver : B
-  %is_object = val.IsObject %r : Bool
-  cf.Check %is_object
   %exact_range_iter = obj.ExactRangeIter %r : Bool
   cf.Check %exact_range_iter
-  call.Leaf @range_step(%r) -> item ^Item, end ^Exhausted
+  obj.RangeStep %r -> item ^Item, end ^Exhausted
 ^Item(%iv: O):
   frame.Publish {item = %iv} retire [old item] at py.ForIter.Advanced
   cf.Exit next

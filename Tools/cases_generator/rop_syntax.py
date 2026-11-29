@@ -16,12 +16,12 @@ from typing import TypeVar
 
 import lexer
 from lexer import Token
-from rop_print import is_home
+from rop_print import NO_RESULT_OPS, is_home
 from rop_catalog import (AccessMode, BuiltinType, DeallocKind, DebtKind, Effect, ExcRole, Fact,
                          FrameRole, Keeps, LayoutRole, Mutability,
                          Handle, MonitoringEvent, PcRole, Region, RowKind, Scalar, Schema, Select,
-                         SchemaCtor, Wrap)
-from rop_model import (LOCALS, RESULT_CASE, Access, Advance, Arm, Over, Binding, Block, BoolLit, Branch, Call,
+                         SchemaCtor, Wrap, FACT_TEST, TEST_FACT)
+from rop_model import (LOCALS, RESULT_CASE, Access, Arm, Over, Binding, Block, BoolLit, Branch, Call,
                        CallTerm, Cases, CaseDecl, CBinding, Contract, Debt, Decl,
                        Diagnostic, Each, EdgeFact, Edge, EffectDecl, EnumDecl, Freq,
                        EnumType, EvidenceItem, Exit, Expr, Extern, FactUse, Family,
@@ -48,7 +48,7 @@ PUNCT = {
 DIALECTS = frozenset(("val", "arith", "obj", "own", "frame", "fb", "call", "cf"))
 PY = "py"
 # The field operations, whose second operand is a field (`L.f[%i]`)
-FIELD_OPS = frozenset(("obj.LoadField", "obj.StoreField"))
+FIELD_OPS = frozenset(("obj.LoadField", "obj.StoreField", "obj.InitField"))
 # Operations that control the graph or publish: statements without a result
 CONTROL = ("cf.", "frame.Publish", "frame.Enter")
 # Operators that close type argument lists, split into one-character tokens
@@ -458,13 +458,14 @@ class Parser:
         result = self.result(schemas)
         contract = self.contract(exits=False, schemas=schemas)
         test = self.test_clause()
+        c_symbol = self.ident("a C function name").text if self.accept("c") else None
         if self.accept("pending"):
             self.expect(";")
             graph = None
         else:
             graph = self.graph(schemas)
         return Macro(name.text, schemas, params, result, contract, graph, start.span,
-                     test=test)
+                     test=test, c_symbol=c_symbol)
 
     def test_clause(self) -> tuple[FactUse, ...]:
         if not self.accept("test"):
@@ -493,6 +494,11 @@ class Parser:
             self.expect(")")
         if self.peek("dealloc"):
             dealloc = self.dealloc()
+        alloc = None
+        if self.accept("alloc"):
+            self.expect("(")
+            alloc = self.ident("a C allocator").text
+            self.expect(")")
         self.expect("{")
         fields: list[LayoutField] = []
         while not self.peek("}"):
@@ -500,7 +506,7 @@ class Parser:
             fields.append(replace(self.layout_field(), comments=cm))
         self.expect("}")
         return Layout(name.text, parent, ctype, tuple(fields), exact, schema, role, dealloc,
-                      start.span)
+                      start.span, alloc=alloc)
 
     def builtin_type(self) -> BuiltinType:
         name = self.ident("a builtin type")
@@ -569,9 +575,25 @@ class Parser:
         raise self.error(f"'{word}' is not a field kind (a scalar, V, B, Ptr<...>, "
                          "Own<Ptr<...>> or Inline<...>)", tok)
 
+    def fact_word(self) -> tuple[Fact, Tok]:
+        """A fact's name: the test that computes it (FACT_TEST), or a
+        context fact's own"""
+        tok = self.qname()
+        fact = TEST_FACT.get(tok.text)
+        if fact is not None:
+            return fact, tok
+        try:
+            fact = Fact(tok.text)
+        except ValueError:
+            known = ", ".join([*TEST_FACT, *(f.value for f in Fact if f not in FACT_TEST)])
+            raise self.error(f"'{tok.text}' is not a fact (one of: {known})", tok) from None
+        if fact in FACT_TEST:
+            raise self.error(f"fact {tok.text} is written {fact.spelling}(...)", tok)
+        return fact, tok
+
     def fact_decl(self) -> FactDecl:
         start = self.take()
-        fact, tok = self.enum_word(Fact, "a fact")
+        fact, tok = self.fact_word()
         self.where = f"fact {tok.text}"
         type_params: tuple[str, ...] = ()
         if self.accept("<"):
@@ -709,6 +731,10 @@ class Parser:
             borrows = self.names()
         if not exits and self.accept("spends"):
             spends = self.names()
+        inits: tuple[str, ...] = ()
+        if exits is None and self.accept("inits"):
+            self.expect("(")
+            inits = self.nonempty(")", self.alias_class)
         requires: tuple[FactUse, ...] = ()
         if self.accept("requires"):
             self.expect("(")
@@ -718,7 +744,7 @@ class Parser:
             self.expect("(")
             ensures = self.comma_list(")", self.edge_fact)
         return Contract(effects, feedback, exit_names, requires, ensures, borrows, spends,
-                        start.span)
+                        start.span, inits)
 
     def effect(self) -> EffectDecl:
         effect, tok = self.enum_word(Effect, "an effect")
@@ -747,19 +773,23 @@ class Parser:
         return Access(mode, field.text, tok.span)
 
     def fact(self) -> FactUse:
-        fact, tok = self.enum_word(Fact, "a fact")
+        """`obj.IsExact(v, T)`, the type argument last; `thread_frame(f)`"""
+        fact, tok = self.fact_word()
+        self.expect("(")
+        args = self.comma_list(")", lambda: self.qname())
         type_arg: BuiltinType | None = None
-        if self.accept("<"):
-            name = self.ident("a builtin type")
+        if fact.typed:
+            if not args:
+                raise self.error(f"{fact.spelling} names a builtin type last: "
+                                 f"{fact.spelling}(v, T)", tok)
+            name = args[-1]
             if name.text not in BuiltinType.__members__:
                 known = ", ".join(BuiltinType.__members__)
                 raise self.error(f"'{name.text}' is not a builtin type (one of: "
                                  f"{known})", name)
             type_arg = BuiltinType[name.text]
-            self.expect(">")
-        self.expect("(")
-        subjects = self.comma_list(")", lambda: self.qname().text)
-        return FactUse(fact, subjects, type_arg, tok.span)
+            args = args[:-1]
+        return FactUse(fact, tuple(a.text for a in args), type_arg, tok.span)
 
     def edge_fact(self) -> EdgeFact:
         edge = self.ident("an exit or case")
@@ -831,7 +861,7 @@ class Parser:
             item_comments = self.take_comments()
             item = self.item(schemas)
             item = replace(item, comments=item_comments)
-            if isinstance(item, (Guard, Let, Publish)):
+            if isinstance(item, (Guard, Let, Publish, Each)):
                 stmts.append(item)
                 continue
             return Block(label.text, params, tuple(stmts), item, label.span, outline, cm)
@@ -878,6 +908,26 @@ class Parser:
             return tok, row.text, self.args()
         if dialect == "call":
             raise self.error("the only operation of dialect call is call.Leaf", name)
+        if name.text == "own.Take":
+            # `own.Take a[%j]`: element j of a span operand
+            span = self.expr()
+            if self.accept("["):
+                index = self.expr()
+                self.expect("]")
+                return tok, name.text, (span, index)
+            return tok, name.text, (span,)
+        if name.text == "fb.MakeRecipe":
+            # `fb.MakeRecipe {L.f = %v, ...}`: field and value pairs
+            self.expect("{")
+            pairs: list[Expr] = []
+            while True:
+                pairs.append(self.field_ref())
+                self.expect("=")
+                pairs.append(self.expr())
+                if not self.accept(","):
+                    break
+            self.expect("}")
+            return tok, name.text, tuple(pairs)
         if name.text in FIELD_OPS:
             args: list[Expr] = [self.expr()]
             self.expect(",")
@@ -915,6 +965,8 @@ class Parser:
         if word.startswith(CONTROL):
             return self.control(word, schemas)
         _, callee, args = self.operation()
+        if callee in NO_RESULT_OPS:
+            return Let("_", ScalarType(Scalar.Unit), Call(callee, args, tok.span), tok.span)
         if self.accept(":"):
             return Let("_", self.type(schemas), Call(callee, args, tok.span), tok.span)
         self.expect("->")
@@ -946,19 +998,25 @@ class Parser:
             self.expect(",")
             return Branch(cond, if_true, self.successor(BRANCH_FALSE), tok.span)
         if word == "cf.Each":
-            over = self.expr()
-            self.expect("limit")
-            limit: int | None = None
-            if not self.accept("length"):
-                limit = self.nat()
-            self.expect("body")
-            self.expect("^")
-            body = self.ident("a block label")
-            self.expect("exhaust")
-            return Each(over, limit, body.text, self.target(), tok.span)
-        if word == "cf.Advance":
-            self.expect("^")
-            return Advance(self.ident("a block label").text, tok.span)
+            self.expect("%")
+            index = self.ident("a value name")
+            self.expect("=")
+            lo = self.expr()
+            self.expect("to")
+            hi = self.expr()
+            self.expect("{")
+            body: list[Stmt] = []
+            while not self.accept("}"):
+                item_comments = self.take_comments()
+                if self.accept("}"):
+                    break
+                start = self.tok
+                item = self.item(schemas)
+                if not isinstance(item, (Let, Each)):
+                    raise self.error("a cf.Each body holds lets and loops only: it has "
+                                     "no exits", start)
+                body.append(replace(item, comments=item_comments))
+            return Each(index.text, lo, hi, tuple(body), tok.span)
         if word == "cf.Miss":
             return Exit("miss", (), tok.span)
         if word == "cf.Raise":

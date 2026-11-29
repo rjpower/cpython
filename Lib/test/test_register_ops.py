@@ -211,13 +211,24 @@ arm py.F.A shared
          "saved_origin, left)"),
         ("extern helper @h() -> Unit effects() c h as value evidence();", 1, 60,
          "expected at least one item"),
-        ("arm py.F.A inline effects() feedback() exits() requires(exact<long>(x)) "
-         "{ ^entry: cf.Exit next }", 1, 63,
+        ("arm py.F.A inline effects() feedback() exits() requires(obj.IsExact(x, long)) "
+         "{ ^entry: cf.Exit next }", 1, 72,
          "'long' is not a builtin type (one of: int, float, complex, bool, NoneType, "
          "str, bytes, bytearray, list, tuple, dict, set, frozenset, range, "
          "range_iterator, list_iterator, tuple_iterator, slice, function, method, "
          "builtin_function, method_descriptor, classmethod, property, cell, code, "
          "generator, coroutine, async_generator, type, module, super, object)"),
+        ("arm py.F.A inline effects() feedback() exits() requires(obj.IsExact()) "
+         "{ ^entry: cf.Exit next }", 1, 57,
+         "obj.IsExact names a builtin type last: obj.IsExact(v, T)"),
+        # A fact is written as the test that computes it
+        ("arm py.F.A inline effects() feedback() exits() requires(exact<int>(x)) "
+         "{ ^entry: cf.Exit next }", 1, 57,
+         "fact exact is written obj.IsExact(...)"),
+        # A loop body is straight-line: it has no exits
+        ("arm py.F.A inline effects() feedback() exits(next) { ^entry:\n"
+         "  cf.Each %k = 0 to 2 {\n    cf.Exit next\n  }\n  cf.Exit next\n}", 3, 5,
+         "a cf.Each body holds lets and loops only: it has no exits"),
         ("frobnicate", 1, 1, "expected a declaration (enum, family, point, arm, macro, "
          "extern, layout, fact), found 'frobnicate'"),
     ]
@@ -245,7 +256,7 @@ point py.F.Failed(current, site, pending) keep(x, y) spent() defs();
 extern primitive val.Test2(%a: B, %b: B)
   -> Bool
   effects()
-  test(inline_int(a), inline_int(b))
+  test(val.IsInlineInt(a), val.IsInlineInt(b))
   pending;
 
 extern primitive val.Scale(%v: B)
@@ -312,10 +323,10 @@ arm py.F.G shared
 ^Retry(%t: Ticket<Binary>):
   cf.Exit again(%t)
 ^Loop:
-  cf.Each [x, y] limit 2 body ^Body exhaust ^After
-^Body(%s: B, %k: Size):
-  call.Leaf @op(MINUS, [x]) : Unit
-  cf.Advance ^Body
+  cf.Each %k = 0 to 2 {
+    call.Leaf @op(MINUS, [x]) : Unit
+  }
+  cf.Goto ^After
 ^After:
   cf.Exit next
 }
@@ -326,7 +337,7 @@ CHECK_CASES = [
      '%o: Enum<Opp>', [
          (32, 20, 'Enum<Opp>: no enum Opp is declared'),
          (60, 17, 'op: argument o is Enum<Opp>; PLUS is Enum<Op>'),
-         (82, 17, 'op: argument o is Enum<Opp>; MINUS is Enum<Op>'),
+         (81, 19, 'op: argument o is Enum<Opp>; MINUS is Enum<Op>'),
      ]),
     ('macro publish', '^Run:\n  cf.Exit run',
      '^Run:\n  frame.Publish {} retire [] at py.F.Done\n  cf.Exit run', [
@@ -379,9 +390,9 @@ CHECK_CASES = [
      'defs(x);\n\npoint py.F.Failed', [
          (6, 1, 'defs(x): operand x is Src, not a defs role'),
      ]),
-    ('arity', 'test(inline_int(a), inline_int(b))',
-     'test(inline_int(a, b))', [
-         (13, 8, 'fact inline_int takes 1 subject, not 2'),
+    ('arity', 'test(val.IsInlineInt(a), val.IsInlineInt(b))',
+     'test(val.IsInlineInt(a, b))', [
+         (13, 8, 'fact val.IsInlineInt takes 1 subject, not 2'),
      ]),
     ('twice', '%r = frame.Use y : B',
      '%l = frame.Use y : B', [
@@ -394,7 +405,7 @@ CHECK_CASES = [
      ]),
     ('dominance', '^After:\n  cf.Exit next',
      '^After:\n  %u = val.Scale %k : Scaled51\n  cf.Exit next', [
-         (85, 19, 'k is used in block After, which block Body (its definition) does not dominate'),
+         (85, 19, 'k is used in block After, outside the cf.Each that defines it'),
          (85, 19, 'val.Scale: argument v is B; k is Size'),
      ]),
     ('gotoarity', '^Done(%z: O):',
@@ -428,21 +439,11 @@ CHECK_CASES = [
     ('cycle', '^After:\n  cf.Exit next',
      '^After:\n  cf.Goto ^Loop', [
          (71, 3, 'declared exit next is not reached'),
-         (85, 3, 'edge After -> Loop closes a cycle; only each/advance may loop'),
+         (85, 3, 'edge After -> Loop closes a cycle; only a cf.Each statement loops'),
      ]),
-    ('advanceout', '^After:\n  cf.Exit next',
-     '^After:\n  cf.Advance ^Body', [
-         (71, 3, 'declared exit next is not reached'),
-         (85, 3, 'cf.Advance ^Body from block After, which is outside the body of Body'),
-     ]),
-    ('intobody', '  cf.Exit again(%t)',
-     '  %u = frame.Use x : B\n  cf.Goto ^Body(%u, 0)', [
-         (71, 3, 'declared exit again is not reached'),
-         (79, 3, 'block Body is the body of the each at base.rop:81; only each and advance enter it'),
-     ]),
-    ('bodyparams', '^Body(%s: B, %k: Size)',
-     '^Body(%s: B, %k: U8)', [
-         (81, 2, 'each body Body takes (B, Size), not (B, U8)'),
+    ('loopbound', 'cf.Each %k = 0 to 2 {',
+     'cf.Each %k = 0 to fb {', [
+         (80, 21, 'cf.Each %k: the bound fb is Fb<Binary>, not an integer'),
      ]),
     ('recursion', '}\n\narm py.F.A inline',
      '}\n\nmacro val.M(%f: Fb<Binary>)\n  cases(run())\n  effects()\n  feedback()\n{\n'
@@ -544,10 +545,6 @@ CHECK_CASES = [
          (48, 18, 'unknown name x'),
          (50, 3, 'cf.Check in a macro, whose exits are its cases'),
      ]),
-    ('eachover', 'cf.Each [x, y] limit',
-     'cf.Each fb limit', [
-         (80, 3, 'cf.Each fb: Fb<Binary> is not a Span or Rows'),
-     ]),
     ('effecton', 'effects(allocates, raises)\n  feedback(read(counter))',
      'effects(allocates on (z), raises)\n  feedback(read(counter))', [
          (51, 11, 'allocates on (z): no operand z'),
@@ -557,7 +554,7 @@ CHECK_CASES = [
          (19, 54, 'evidence why is not one of: review, contract'),
      ]),
     ('testbool', 'val.Scale(%v: B)\n  -> Scaled51\n  effects()\n  pending',
-     'val.Scale(%v: B)\n  -> Scaled51\n  effects()\n  test(inline_int(v))\n  pending', [
+     'val.Scale(%v: B)\n  -> Scaled51\n  effects()\n  test(val.IsInlineInt(v))\n  pending', [
          (16, 1, 'test(...) is the true edge of a -> Bool row'),
      ]),
     ('action_prim', '%scale = val.Scale %l : Scaled51',
@@ -871,21 +868,15 @@ arm py.F.A inline
         ("""extern helper @h(%v: B)
   -> O
   effects()
-  ensures(result.exact(result))
+  ensures(result.val.IsObject(result, int))
   pending;
 """,
-         [(4, 18, "fact exact names a builtin type: exact<T>(...)")]),
+         [(4, 18, "fact val.IsObject takes 1 subject, not 2"),
+          (4, 18, "fact val.IsObject(result, int): no operand int")]),
         ("""extern helper @h(%v: B)
   -> O
   effects()
-  ensures(result.object<int>(result))
-  pending;
-""",
-         [(4, 18, "fact object takes no type argument")]),
-        ("""extern helper @h(%v: B)
-  -> O
-  effects()
-  ensures(result.exact<frozenset>(result))
+  ensures(result.obj.IsExact(result, frozenset))
   pending;
 """, []),
         # An optional owner may bind any destination: its absence leaves the
@@ -982,8 +973,8 @@ arm py.F.A inline
     def test_graph_info(self):
         program = rop_check.check([rop_syntax.parse(CHECK_BASE, "base.rop"), LAYOUTS])
         info = program.graphs["F.G"]
-        self.assertEqual(info.order, ("entry", "Retry", "Loop", "After", "Body"))
-        self.assertEqual(info.idom["Body"], "Loop")
+        self.assertEqual(info.order, ("entry", "Retry", "Loop", "After"))
+        self.assertEqual(info.idom["Loop#each0"], "Loop")
         self.assertEqual(info.preds["After"], ("Loop",))
         self.assertEqual(info.exits_used, {"next", "again"})
         self.assertEqual(rop_print.type_text(info.types["k"]), "Size")

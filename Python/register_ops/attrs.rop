@@ -165,23 +165,37 @@ arm py.AttrWrite.Generic shared
 
 // A shape recipe for a store: the entry holds the type version, the owner's
 // shape and, for an addition, the shape after the store
-extern helper @admitted_store_shape(%f: Fb<Attr>, %n: Name)
-  cases(hit(%r: Recipe<Attr>), absent())
-  effects(reads)
+macro fb.AdmittedStoreShape(%f: Fb<Attr>)
+  cases(hit(%r: Recipe<Attr>), cold absent())
+  effects()
   feedback(read(entry.type_version), read(entry.shape), read(entry.shape_to), read(entry.offset))
-  c _PyAttr_AdmittedStoreShape as bool_out_hit
-  evidence(
-    review: "pycore_attr_recipe.h: the entry is the recipe when it holds a type version and a"
-            "shape.",
-    contract: "Reads the entry only; no callee, no failure.");
+  c _PyAttr_AdmittedStoreShape
+{
+^entry:
+  %shapes_built = obj.ShapesBuilt : Bool
+  cf.Branch %shapes_built -> ^Version, cold ^Absent
+^Version:
+  %tv = fb.Load %f, type_version : U32
+  %live = arith.Ne %tv, 0 : Bool
+  cf.Branch %live -> ^Hit, cold ^Absent
+^Hit:
+  %owner_shape = fb.Load %f, shape : U32
+  %slot = fb.Load %f, offset : U32
+  %next_shape = fb.Load %f, shape_to : U32
+  %r = fb.MakeRecipe {AttrRecipe.type_version = %tv, AttrRecipe.aux = %owner_shape,
+      AttrRecipe.offset = %slot, AttrRecipe.shape_to = %next_shape} : Recipe<Attr>
+  cf.Exit hit(%r)
+^Absent:
+  cf.Exit absent
+}
 
 // The owner has no dictionary, its inline values are valid, and a store
 // that fills a vacant slot has the shape transition to follow
 extern primitive obj.StoreValuesReady(%o: Obj, %r: Recipe<Attr>)
   -> Bool
   effects(reads)
-  requires(type_version(o, r))
-  test(has_values(o))
+  requires(obj.TypeIs(o, r))
+  test(obj.HasValues(o))
   c _PyAttr_StoreValuesReady as bool
   evidence(
     review: "The old _GUARD_DORV_NO_DICT and the transition check of _STORE_ATTR_INSTANCE_VALUE.",
@@ -193,8 +207,8 @@ extern primitive obj.StoreValuesReady(%o: Obj, %r: Recipe<Attr>)
 extern primitive obj.StoreShapeFilled(%o: Obj, %r: Recipe<Attr>)
   -> Bool
   effects(reads)
-  requires(type_version(o, r))
-  test(has_values(o))
+  requires(obj.TypeIs(o, r))
+  test(obj.HasValues(o))
   c _PyAttr_StoreShapeFilled as bool
   evidence(
     review: "shape_current plus a test that the slot holds a value.",
@@ -203,8 +217,8 @@ extern primitive obj.StoreShapeFilled(%o: Obj, %r: Recipe<Attr>)
 extern primitive obj.StoreShapeVacant(%o: Obj, %r: Recipe<Attr>)
   -> Bool
   effects(reads)
-  requires(type_version(o, r))
-  test(has_values(o))
+  requires(obj.TypeIs(o, r))
+  test(obj.HasValues(o))
   c _PyAttr_StoreShapeVacant as bool
   evidence(
     review: "shape_current plus a test that the slot is NULL.",
@@ -216,7 +230,7 @@ extern primitive obj.StoreShapeVacant(%o: Obj, %r: Recipe<Attr>)
 extern primitive obj.HintStoreReady(%o: Obj, %n: Name, %r: Recipe<Attr>)
   -> Bool
   effects(reads)
-  requires(type_version(o, r))
+  requires(obj.TypeIs(o, r))
   c _PyAttr_HintStoreReady as bool
   evidence(
     review: "The guards of the old _STORE_ATTR_WITH_HINT: the dict, the hinted entry's key, a"
@@ -287,7 +301,7 @@ arm py.AttrWrite.Instance inline entry(instance)
   exits(next, miss, raise)
 {
 ^entry:
-  call.Leaf @admitted_instance_slot(%fb, %name) -> hit ^Check, absent miss
+  fb.AdmittedInstanceSlot %fb -> hit ^Check, absent miss
 ^Check(%r: Recipe<Attr>):
   %present_src = call.Leaf @present_src(value) : Bool
   cf.Check %present_src
@@ -323,7 +337,7 @@ arm py.AttrWrite.Shape inline over(locals: TT, LL; rest) entry(shape)
   exits(next, miss)
 {
 ^entry:
-  call.Leaf @admitted_store_shape(%fb, %name) -> hit ^Check, absent miss
+  fb.AdmittedStoreShape %fb -> hit ^Check, absent miss
 ^Check(%r: Recipe<Attr>):
   %present_src = call.Leaf @present_src(value) : Bool
   cf.Check %present_src
@@ -347,7 +361,7 @@ arm py.AttrWrite.ShapeAdd inline over(locals: LL; rest) entry(shape_add)
   exits(next, miss)
 {
 ^entry:
-  call.Leaf @admitted_store_shape(%fb, %name) -> hit ^Check, absent miss
+  fb.AdmittedStoreShape %fb -> hit ^Check, absent miss
 ^Check(%r: Recipe<Attr>):
   %present_src = call.Leaf @present_src(value) : Bool
   cf.Check %present_src
@@ -371,7 +385,7 @@ arm py.AttrWrite.Hint inline entry(hint)
   exits(next, miss, raise)
 {
 ^entry:
-  call.Leaf @admitted_instance_slot(%fb, %name) -> hit ^Check, absent miss
+  fb.AdmittedInstanceSlot %fb -> hit ^Check, absent miss
 ^Check(%r: Recipe<Attr>):
   %present_src = call.Leaf @present_src(value) : Bool
   cf.Check %present_src
@@ -406,7 +420,7 @@ arm py.AttrWrite.Slot inline over(locals: LT, TT; rest) entry(slot)
   exits(next, miss, raise)
 {
 ^entry:
-  call.Leaf @admitted_instance_slot(%fb, %name) -> hit ^Check, absent miss
+  fb.AdmittedInstanceSlot %fb -> hit ^Check, absent miss
 ^Check(%r: Recipe<Attr>):
   %present_src = call.Leaf @present_src(value) : Bool
   cf.Check %present_src

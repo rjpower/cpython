@@ -32,7 +32,7 @@ point py.A.Failed(current, site, pending) keep(x, y) spent() defs();
 extern helper @box(%a: B, %b: B)
   -> O
   effects(allocates)
-  ensures(result.exact<int>(result))
+  ensures(result.obj.IsExact(result, int))
   c BOX as value_or_null
   evidence(
     review: "r",
@@ -60,7 +60,7 @@ arm py.A.Box shared
   effects(writes, allocates, releases on (dst))
   feedback()
   exits(next)
-  ensures(next.exact<int>(dst))
+  ensures(next.obj.IsExact(dst, int))
 {
 ^entry:
   %l = frame.Use x : B
@@ -244,7 +244,7 @@ class RuleTest(unittest.TestCase):
     def test_allocation_only_row_has_one_failure(self):
         self.check("""  -> O
   effects(allocates)
-  ensures(result.exact<int>(result))""", """  cases(ok(%z: O), err(%e: Err))
+  ensures(result.obj.IsExact(result, int))""", """  cases(ok(%z: O), err(%e: Err))
   effects(allocates)""",
                    "box: box is allocation-only: convention value_or_null has 1 "
                    "outcomes besides its failure, and the row declares 2 cases")

@@ -45,32 +45,32 @@ point py.F.Gone(current, site, pending) keep() spent(y, x) defs();
 extern primitive val.Both(%a: B, %b: B)
   -> Bool
   effects()
-  test(inline_int(a), inline_int(b))
+  test(val.IsInlineInt(a), val.IsInlineInt(b))
   pending;
 
 extern primitive val.Scale(%v: B)
   -> Scaled51
   effects()
-  requires(inline_int(v))
+  requires(val.IsInlineInt(v))
   pending;
 
 extern primitive val.Unscale(%s: Scaled51)
   -> O
   effects()
-  ensures(result.inline_int(result))
+  ensures(result.val.IsInlineInt(result))
   pending;
 
 extern primitive val.Add(%a: Scaled51, %b: Scaled51)
   cases(fits(%s: Scaled51), over(%w: I64))
   effects()
-  ensures(over.outside_i51(w))
+  ensures(over.val.IntOutsideInline(w))
   pending;
 
 extern helper @box(%v: I64)
   cases(ok(%z: O), err(%e: Err))
   effects(allocates, raises)
-  requires(outside_i51(v))
-  ensures(ok.exact<int>(z))
+  requires(val.IntOutsideInline(v))
+  ensures(ok.obj.IsExact(z, int))
   pending;
 
 extern helper @op(%a: B, %b: B)
@@ -81,13 +81,13 @@ extern helper @op(%a: B, %b: B)
 extern primitive val.IsObj(%v: B)
   -> Bool
   effects()
-  test(object(v))
+  test(val.IsObject(v))
   pending;
 
 extern primitive val.AsObj(%v: B)
   -> Obj
   effects()
-  requires(object(v))
+  requires(val.IsObject(v))
   pending;
 
 extern helper @slot_recipe(%f: Fb<Binary>)
@@ -99,25 +99,25 @@ extern helper @slot_recipe(%f: Fb<Binary>)
 extern primitive val.Version(%o: Obj, %r: Recipe<Binary>)
   -> Bool
   effects(reads)
-  test(type_version(o, r))
+  test(obj.TypeIs(o, r))
   pending;
 
 extern primitive val.Valid(%o: Obj)
   -> Bool
   effects(reads)
-  test(has_values(o))
+  test(obj.HasValues(o))
   pending;
 
 extern primitive val.Slot(%o: Obj, %r: Recipe<Binary>)
   -> Maybe<B>
   effects(reads)
-  requires(type_version(o, r), has_values(o))
+  requires(obj.TypeIs(o, r), obj.HasValues(o))
   pending;
 
 extern primitive val.Present(%m: Maybe<B>)
   -> Bool
   effects()
-  test(present(m))
+  test(val.Present(m))
   pending;
 
 extern helper @scribble()
@@ -285,10 +285,10 @@ macro val.WalkAll(s: Span<Src>)
   feedback()
 {
 ^entry:
-  cf.Each s limit length body ^Body exhaust ^Done
-^Body(%e: B, %i: Size):
-  cf.Advance ^Body
-^Done:
+  cf.Each %i = 0 to 4 {
+    // one iteration per item
+    %j = arith.Add %i, 1 : Size
+  }
   cf.Exit done
 }
 
@@ -296,7 +296,7 @@ arm py.F.Int inline
   effects(writes, allocates, raises, releases on (dst))
   feedback()
   exits(next, miss, raise)
-  ensures(next.exact<int>(dst))
+  ensures(next.obj.IsExact(dst, int))
 {
 ^entry:
   %l = frame.Use x : B
@@ -430,7 +430,7 @@ VERIFY_CASES = [
     ('miss after dup',
      '  %present = val.Present %item : Bool\n  cf.Check %present\n  %unwrap = val.Unwrap %item : B\n  %z = own.Dup %unwrap : O\n',
      '  %unwrap = val.Unwrap %item : B\n  %z = own.Dup %unwrap : O\n  %present = val.Present %item : Bool\n  cf.Check %present\n', [
-         (305, 3, 'F.Slot', 'facts: unwrap(item) requires present(item), which no dominating fact proves'),
+         (305, 3, 'F.Slot', 'facts: unwrap(item) requires val.Present(item), which no dominating fact proves'),
          (308, 3, 'F.Slot', 'restart: cf.Check val.Present(item) follows own.Dup val.Unwrap(item) at base.rop:306: the word cannot restart'),
      ]),
     ('interior across runs_python',
@@ -479,7 +479,7 @@ VERIFY_CASES = [
     ('unrelated recipes',
      '^Check(%r: Recipe<Binary>):\n  %version = val.Version %o, %r : Bool\n  cf.Check %version\n  %valid = val.Valid %o : Bool\n  cf.Check %valid\n  %item = val.Slot %o, %r : Maybe<B>',
      '^Check(%r: Recipe<Binary>):\n  %version = val.Version %o, %r : Bool\n  cf.Check %version\n  call.Leaf @slot_recipe(fb) -> hit ^Other, cold absent ^Miss\n^Other(%r2: Recipe<Binary>):\n  %valid = val.Valid %o : Bool\n  cf.Check %valid\n  %item = val.Slot %o, %r2 : Maybe<B>', [
-         (306, 3, 'F.Slot', 'facts: val.Slot requires type_version(o, r2), which no dominating fact proves'),
+         (306, 3, 'F.Slot', 'facts: val.Slot requires obj.TypeIs(o, r2), which no dominating fact proves'),
      ]),
     ('duplicate move',
      '  %b = own.Move k : O',
@@ -511,7 +511,7 @@ VERIFY_CASES = [
     ('requires unproven',
      '  %both = val.Both %l, %r : Bool\n  cf.Check %both\n  %a = val.Scale %l : Scaled51\n',
      '  %a = val.Scale %l : Scaled51\n  %both = val.Both %l, %r : Bool\n  cf.Check %both\n', [
-         (271, 3, 'F.Int', 'facts: val.Scale requires inline_int(l), which no dominating fact proves'),
+         (271, 3, 'F.Int', 'facts: val.Scale requires val.IsInlineInt(l), which no dominating fact proves'),
      ]),
     ('two outputs one owner',
      '{p = %o, q = %o2}',
@@ -566,21 +566,21 @@ VERIFY_CASES = [
      ]),
     ('macro ensures',
      'macro val.TakeBoth(h: InOut<O>, k: InOut<O>)\n  cases(ok(%a: O, %b: O))\n  effects(writes)\n  feedback()\n',
-     'macro val.TakeBoth(h: InOut<O>, k: InOut<O>)\n  cases(ok(%a: O, %b: O))\n  effects(writes)\n  feedback()\n  ensures(ok.inline_int(a))\n', [
-         (212, 3, 'val.TakeBoth', 'facts: cf.Exit ok ensures inline_int(a), which no dominating fact proves'),
+     'macro val.TakeBoth(h: InOut<O>, k: InOut<O>)\n  cases(ok(%a: O, %b: O))\n  effects(writes)\n  feedback()\n  ensures(ok.val.IsInlineInt(a))\n', [
+         (212, 3, 'val.TakeBoth', 'facts: cf.Exit ok ensures val.IsInlineInt(a), which no dominating fact proves'),
      ]),
     ('heap kill',
      '  cf.Check %valid\n  %item',
      '  cf.Check %valid\n  call.Leaf @scribble() : Unit\n  %item', [
-         (305, 3, 'F.Slot', 'facts: val.Slot requires type_version(o, r), which no dominating fact proves'),
-         (305, 3, 'F.Slot', 'facts: val.Slot requires has_values(o), which no dominating fact proves'),
+         (305, 3, 'F.Slot', 'facts: val.Slot requires obj.TypeIs(o, r), which no dominating fact proves'),
+         (305, 3, 'F.Slot', 'facts: val.Slot requires obj.HasValues(o), which no dominating fact proves'),
          (305, 21, 'F.Slot', 'borrow: o (heap interior by val.AsObj(...) at base.rop:297) is used after call.Leaf @scribble (writes) at base.rop:304, which can invalidate it'),
          (307, 3, 'F.Slot', 'restart: cf.Check val.Present(item) follows call.Leaf @scribble at base.rop:304: the word cannot restart'),
      ]),
     ('join facts',
-     'ensures(next.exact<int>(dst))',
-     'ensures(next.inline_int(dst))', [
-         (285, 3, 'F.Int', 'facts: cf.Exit next ensures inline_int(dst), which no dominating fact proves'),
+     'ensures(next.obj.IsExact(dst, int))',
+     'ensures(next.val.IsInlineInt(dst))', [
+         (285, 3, 'F.Int', 'facts: cf.Exit next ensures val.IsInlineInt(dst), which no dominating fact proves'),
      ]),
     ('acquired at a point',
      '^entry:\n  call.Leaf @finish(%fb)',
@@ -592,9 +592,12 @@ VERIFY_CASES = [
          (356, 3, 'H.Cont', 'ownership: cf.Raise leaves k (made by own.Take x at base.rop:351) unaccounted'),
      ]),
     ('loop token',
-     '^Body(%e: B, %i: Size):\n  cf.Advance ^Body',
-     '^Body(%e: B, %i: Size):\n  %k = own.Dup %e : O\n  cf.Advance ^Body', [
-         (258, 3, 'val.WalkAll', 'ownership: cf.Advance ^Body: k (made by own.Dup e at base.rop:257) is live at the end of the iteration'),
+     '    %j = arith.Add %i, 1 : Size',
+     '    %k = own.Take s[%i] : O', [
+         (255, 3, 'val.WalkAll', 'each: cf.Each %i: k (made by own.Take s[i] at base.rop:257) is live at the end of the iteration'),
+         (257, 5, 'val.WalkAll', 'effects: own.Take s[i] may writes, which effects() does not declare'),
+         (257, 5, 'val.WalkAll', 'ownership: own.Take s[i]: an indexed take is in a macro that declares spends(s)'),
+         (259, 3, 'val.WalkAll', 'ownership: cf.Exit done: s is spent by own.Take s[i] at base.rop:257, which spends() does not declare'),
      ]),
     ('spends undeclared',
      '  feedback()\n  spends(s)\n{\n^entry:\n  %r = val.RetireFailed',
@@ -607,7 +610,7 @@ VERIFY_CASES = [
      '  cf.Check %both\n  %a = val.Scale %l : Scaled51',
      '  cf.Check %both\n  call.Leaf @reenter() : Unit\n  %x_v = frame.Use x : B\n  %a = val.Scale %x_v : Scaled51', [
          (273, 3, 'F.Int', 'effects: call.Leaf @reenter may runs_python, which effects(writes, allocates, raises, releases on (dst)) does not declare'),
-         (275, 3, 'F.Int', 'facts: val.Scale requires inline_int(frame.Use(x)), which no dominating fact proves'),
+         (275, 3, 'F.Int', 'facts: val.Scale requires val.IsInlineInt(frame.Use(x)), which no dominating fact proves'),
      ]),
     ('publish releases',
      'arm py.Two.Both inline\n  effects(writes, releases on (p, q))',
@@ -623,9 +626,9 @@ VERIFY_CASES = [
          (386, 3, 'Two.Both', 'points: frame.Publish at py.Two.Done: Two.Done lists x in keep, but x is spent by frame.Publish at py.Two.Done at base.rop:386'),
      ]),
     ('arm requires',
-     '  exits(next, miss, raise)\n  ensures(next.exact<int>(dst))',
-     '  exits(next, miss, raise)\n  requires(nonnull(fb))\n  ensures(next.exact<int>(dst))', [
-         (266, 12, 'F.Int', "facts: arm requires nonnull(fb), which nothing before the arm's dispatch establishes"),
+     '  exits(next, miss, raise)\n  ensures(next.obj.IsExact(dst, int))',
+     '  exits(next, miss, raise)\n  requires(val.IsNonNull(fb))\n  ensures(next.obj.IsExact(dst, int))', [
+         (266, 12, 'F.Int', "facts: arm requires val.IsNonNull(fb), which nothing before the arm's dispatch establishes"),
      ]),
     ('entry undeclared',
      '^Chosen:\n  %c = fb.Candidate py.F.Int : Candidate<Binary>\n',
@@ -641,6 +644,14 @@ VERIFY_CASES = [
      '  call.Leaf @box(%w) -> ok ^Finish, cold err ^Failed',
      '  call.Leaf @box(%w) -> ok ^Finish, err ^Failed', [
          (280, 37, 'F.Int', 'speculation: edge err of call.Leaf @box leads only to cold exits (raise); declare it cold'),
+     ]),
+    ('init of an object that others see',
+     '    %j = arith.Add %i, 1 : Size',
+     '    %t = obj.TypeObject tuple : Obj<Type>\n'
+     '    %v = obj.LoadField %t, Type.version : U32\n'
+     '    obj.InitField %t, Type.version, %v', [
+         (258, 5, 'val.WalkAll', 'effects: obj.LoadField t, Type.version may reads Type.version, which effects() does not declare'),
+         (259, 5, 'val.WalkAll', 'allocation: obj.InitField t, Type.version, v: t is not an unescaped allocation'),
      ]),
 ]
 
@@ -665,13 +676,13 @@ LANGUAGE_CASES = [
 extern primitive val.TestInt(%v: B)
   -> Bool
   effects()
-  test(inline_int(v))
+  test(val.IsInlineInt(v))
   pending;
 
 extern primitive val.Scaled(%v: B)
   -> Scaled51
   effects()
-  requires(inline_int(v))
+  requires(val.IsInlineInt(v))
   pending;
 
 extern helper @reenter()
@@ -706,7 +717,7 @@ extern helper @is_present(%m: Maybe<O>)
   -> Bool
   effects()
   borrows(m)
-  test(present(m))
+  test(val.Present(m))
   pending;
 
 extern helper @drop(%o: O)
@@ -739,33 +750,76 @@ macro val.Bad(%m: Maybe<O>)
 """, [
         (29, 3, 'val.Bad', 'ownership: call.Leaf @drop_maybe: m was already consumed by unwrap(m) at t.rop:27'),
     ]),
-    ('h03 each over owners', """\
+    ('h03 each consumes an owner made before it', """\
 extern helper @drop(%o: O)
   -> Unit
   effects(releases)
   pending;
 
-extern helper @drop_all(%s: Span<O>)
-  -> Unit
-  effects(releases)
-  pending;
-
-macro val.Bad(%s: Span<O>)
+macro val.Bad(%o: O)
   cases(done())
   effects(releases)
   feedback()
 {
 ^entry:
-  cf.Each %s limit 4 body ^Body exhaust ^Done
-^Body(%o: O, %i: Size):
-  call.Leaf @drop(%o) : Unit
-  cf.Advance ^Body
-^Done:
-  call.Leaf @drop_all(%s) : Unit
+  cf.Each %i = 0 to 4 {
+    call.Leaf @drop(%o) : Unit
+  }
   cf.Exit done
 }
 """, [
-        (17, 3, 'val.Bad', 'cf.Each s: its items (O) carry obligations; each walks values only'),
+        (12, 3, 'val.Bad', 'each: cf.Each %i: o, made before the loop, is consumed by call.Leaf @drop at t.rop:13, once per iteration'),
+    ]),
+    ('h03 each body owner left live', """\
+macro val.Bad(%v: B)
+  cases(done())
+  effects()
+  feedback()
+{
+^entry:
+  cf.Each %i = 0 to 4 {
+    %d = own.Dup %v : O
+  }
+  cf.Exit done
+}
+""", [
+        (7, 3, 'val.Bad', 'each: cf.Each %i: d (made by own.Dup v at t.rop:8) is live at the end of the iteration'),
+    ]),
+    ('h03 each body runs Python', """\
+extern helper @call_out(%v: B)
+  -> Unit
+  effects(runs_python)
+  pending;
+
+macro val.Bad(%v: B)
+  cases(done())
+  effects(runs_python)
+  feedback()
+{
+^entry:
+  cf.Each %i = 0 to 4 {
+    call.Leaf @call_out(%v) : Unit
+  }
+  cf.Exit done
+}
+""", [
+        (13, 5, 'val.Bad', 'each: call.Leaf @call_out in a cf.Each body: runs_python; a loop body does not reenter'),
+    ]),
+    ('h03 each bound from a mutable field', """\
+macro val.Bad(%l: Obj<List>)
+  cases(done())
+  effects(reads(List.size))
+  feedback()
+{
+^entry:
+  %n = obj.LoadField %l, List.size : Size
+  cf.Each %i = 0 to %n {
+    %j = arith.Add %i, 1 : Size
+  }
+  cf.Exit done
+}
+""", [
+        (8, 3, 'val.Bad', 'each: cf.Each %i = 0 to n: the bound is List.size, a atomic field; it is read from an init field, a feedback field or an immediate'),
     ]),
     ('h04 completion at redirect', """\
 extern helper @eat(s: Src)
@@ -847,7 +901,7 @@ extern helper @note(%f: Fb<Binary>)
 extern primitive val.TestInt(%v: B)
   -> Bool
   effects()
-  test(inline_int(v))
+  test(val.IsInlineInt(v))
   pending;
 
 family py.F(x: Src, fb: Fb<Binary>)
@@ -1112,7 +1166,7 @@ arm py.G.Fast inline
 extern primitive val.Peek(%v: B)
   -> B
   effects()
-  requires(nonnull(v))
+  requires(val.IsNonNull(v))
   pending;
 
 family py.F(dst: Dst, local: Src)
@@ -1131,7 +1185,7 @@ arm py.F.Read inline
   cf.Exit next
 }
 """, [
-        (19, 3, 'F.Read', 'facts: val.Peek requires nonnull(v), which no dominating fact proves'),
+        (19, 3, 'F.Read', 'facts: val.Peek requires val.IsNonNull(v), which no dominating fact proves'),
     ]),
     ('optional operand', """\
 extern helper @eat(s: Src)
@@ -1143,7 +1197,7 @@ extern helper @eat(s: Src)
 extern helper @present_src(x: Maybe<Src>)
   -> Bool
   effects(reads)
-  test(present(x))
+  test(val.Present(x))
   pending;
 
 family py.F(x: Maybe<Src>)
@@ -1164,9 +1218,9 @@ arm py.F.Bad shared
   cf.Exit next
 }
 """, [
-        (24, 3, 'F.Bad', 'facts: frame.Use(x) reads the optional operand x: it requires present(x), which no dominating fact proves'),
-        (25, 3, 'F.Bad', 'facts: own.Take(x) reads the optional operand x: it requires present(x), which no dominating fact proves'),
-        (26, 3, 'F.Bad', 'facts: call.Leaf @eat reads the optional operand x: it requires present(x), which no dominating fact proves'),
+        (24, 3, 'F.Bad', 'facts: frame.Use(x) reads the optional operand x: it requires val.Present(x), which no dominating fact proves'),
+        (25, 3, 'F.Bad', 'facts: own.Take(x) reads the optional operand x: it requires val.Present(x), which no dominating fact proves'),
+        (26, 3, 'F.Bad', 'facts: call.Leaf @eat reads the optional operand x: it requires val.Present(x), which no dominating fact proves'),
     ]),
     ('owners binding values', """\
 extern helper @split(%v: B)
@@ -2354,7 +2408,7 @@ class PilotTests(unittest.TestCase):
              "  %present = val.Present %item : Bool\n"
              "  cf.Check %present\n",
              [f"{dup}:3: GetAttr.Instance: facts: unwrap(item) requires "
-              "present(item), which no dominating fact proves",
+              "val.Present(item), which no dominating fact proves",
               f"{guard_moved}:3: GetAttr.Instance: restart: cf.Check val.Present(item) "
               f"follows own.Dup val.Unwrap(item) at {dup_moved}: the word cannot restart"]),
             ("call.rop", "  spends(s)\n", "",

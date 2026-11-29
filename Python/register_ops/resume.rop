@@ -107,7 +107,7 @@ arm py.Resume.Poll shared select(jit_off)
   %resume_polls = arith.ResumePolls %kind : Bool
   cf.Branch %resume_polls -> ^Due, ^Done
 ^Due:
-  call.Leaf @events_pending(%thread) -> cold pending ^Pending, quiet ^Done
+  frame.EventsPending %thread -> cold pending ^Pending, quiet ^Done
 ^Pending:
   call.Leaf @poll(%thread, %frame, %site) -> ok ^Done, cold moved ^Moved, cold err ^PollFailed
 ^Done:
@@ -138,7 +138,7 @@ arm py.Resume.Warm split select(jit_on)
   %resume_polls = arith.ResumePolls %kind : Bool
   cf.Branch %resume_polls -> ^Due, ^Warm
 ^Due:
-  call.Leaf @events_pending(%thread) -> cold pending ^Pending, quiet ^Warm
+  frame.EventsPending %thread -> cold pending ^Pending, quiet ^Warm
 ^Pending:
   call.Leaf @poll(%thread, %frame, %site) -> ok ^Warm, cold moved ^Moved, cold err ^PollFailed
 ^Warm:
@@ -174,7 +174,7 @@ arm py.Resume.Observed split observes gates
   %resume_polls = arith.ResumePolls %kind : Bool
   cf.Branch %resume_polls -> ^Due, ^Event
 ^Due:
-  call.Leaf @events_pending(%thread) -> cold pending ^Pending, quiet ^Event
+  frame.EventsPending %thread -> cold pending ^Pending, quiet ^Event
 ^Pending:
   call.Leaf @poll(%thread, %frame, %site) -> ok ^Event, cold moved ^Moved, cold err ^PollFailed
 ^Event:

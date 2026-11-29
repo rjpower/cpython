@@ -6,7 +6,7 @@
 #define Py_CEVAL_SHARED_H
 
 #include "ceval.h"
-#include "pycore_attr_recipe.h"   // _PyAttr_AdmittedInstanceSlot()
+#include "pycore_attr_recipe.h"   // _PyAttrRecipe
 #include "pycore_global_recipe.h" // _PyGlobalRecipe
 #include "pycore_descrobject.h"   // _PyGetSet_ValueRead()
 #include "pycore_dict.h"          // PyDict_GetValue()
@@ -18,6 +18,7 @@
 #include "pycore_long.h"
 #include "pycore_long_value.h"    // _PyValue_AsInt()
 #include "pycore_native_scope.h"
+#include "pycore_rop_macros.h"    // _PyRop_RecursionBudget()
 #include "pycore_rop_metadata.h"  // ROP_HANDLER_*
 #include "pycore_rop_rows.h"      // _PyRop_RetireFailedCall()
 #include "pycore_setobject.h"     // PySet_AddValue()
@@ -725,6 +726,22 @@ call_take_fields(PyValue *slots, uint64_t fields, unsigned int locals,
 #undef CALL_TAKE
 }
 
+/* own.Take a[k] of an Args operand (rop_cgen): the owner of operand k of
+ * the call at head; a temporary moves out of its home, a local is counted. */
+static inline Py_ALWAYS_INLINE PyValue
+_PyRop_TakeOperand(_PyInterpreterFrame *frame, const _PyIRWord *head, Py_ssize_t k)
+{
+    _PyIRWord ops = head[1 + k / IR_OPERANDS_PER_WORD];
+    int s = (int)(k % IR_OPERANDS_PER_WORD);
+    PyValue *home = &_PyFrame_Slots(frame)[(ops >> (16 + 12 * s)) & IR_FIELD_MAX];
+    PyValue value = *home;
+    if ((ops >> (9 + s)) & 1) {
+        return PyValue_DUP(value);
+    }
+    *home = PyValue_NULL;
+    return value;
+}
+
 Py_NO_INLINE void
 _PyEval_call_take_loop(PyValue *slots, const _PyIRWord *head, int first, int count,
                PyValue *dest);
@@ -818,58 +835,9 @@ call_fill_exact(PyValue *slots, const _PyIRWord *head, _PyIRWord word,
     call_take_operands(slots, head, skip, (int)IR_C(word) - skip, arguments);
 }
 
-/* Push the frame of the Python function callable for the call at head, whose
- * operands fill its first arguments; with expanded, of the function of the
- * bound method callable, with its receiver first, counted, and the method
- * operand released.  The guards checked the stack space and that the callee
- * takes exactly these arguments.  callee holds the facts of the function's
- * code and of the site: the operands to take, from the first, which follows
- * a self slot that is NULL (a class attribute that is not a method, or the
- * bound-method operand); a temporary moves and a local is counted. */
-static inline Py_ALWAYS_INLINE _PyInterpreterFrame *
-call_push_exact(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                const _PyIRWord *head, _PyIRWord word, PyValue callable,
-                int expanded, const _PyFbCallee *callee)
-{
-    PyValue *slots = _PyFrame_Slots(frame);
-    PyValue function = call_exact_function(slots, word, callable, expanded);
-    _PyInterpreterFrame *pushed = _PyFrame_PushKnownUnchecked(
-        tstate, function, frame, callee->nslots, callee->exec, callee->closure);
-    PyValue *arguments = pushed->base;
-    if (expanded) {
-        PyMethodObject *method =
-            (PyMethodObject *)PyValue_AsKnownObjectBorrow(callable);
-        *arguments++ = PyValue_DUP(method->im_self);
-    }
-    if (callee->operands) {
-        call_take_operands(slots, head, callee->first, callee->operands, arguments);
-    }
-    if (expanded) {
-        call_release_callable(frame, word);
-    }
-    return pushed;
-}
-
 /* The C rows of the Call and Return families (Python/register_ops/calls.rop).
  * An Args operand is the instruction's head, whose word and operand words
  * give the count, the self role and the homes; a Src operand is its home. */
-
-static inline bool
-_PyRop_DefaultEvalFrame(PyThreadState *tstate)
-{
-    return !IS_PEP523_HOOKED(tstate);
-}
-
-static inline bool
-_PyRop_FunctionVersion(PyValueBorrow fn, const _PyFbCall *fb)
-{
-    if (!_PyRop_IsObject(fn)) {
-        return false;
-    }
-    PyObject *object = PyValue_AsKnownObjectBorrow(fn);
-    return PyFunction_Check(object) &&
-        ((PyFunctionObject *)object)->func_version == fb->func_version;
-}
 
 /* The generic call arms record what they call: a repeat of the last
  * callable only counts, a megamorphic site only counts, and everything
@@ -927,62 +895,29 @@ _PyRop_ExactPositional(_PyInterpreterFrame *frame, const _PyIRWord *head,
     return (rop_call_self_state(frame, head) != 0) == fb->callee.self_present;
 }
 
-static inline bool
-_PyRop_FrameSpace(PyThreadState *tstate, const _PyFbCall *fb)
+/* The header fields of a new frame that follow from its function, which
+ * frame.PushExact set, and from its code, whose facts the site's entry holds
+ * (_PyFbCallee): the constant image and the free variables too */
+static inline Py_ALWAYS_INLINE void
+_PyRop_FrameExecInit(_PyInterpreterFrame *child, _PyFbCallee *callee)
 {
-    return _PyThreadState_HasStackSpace(tstate,
-                                        fb->callee.nslots + FRAME_SPECIALS_SIZE);
-}
-
-static inline bool
-_PyRop_RecursionBudget(PyThreadState *tstate)
-{
-    return tstate->py_recursion_remaining > 1;
-}
-
-static inline Py_ALWAYS_INLINE _PyInterpreterFrame *
-_PyRop_PushExact(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                 PyValue *fn, const _PyIRWord *head, const _PyFbCall *fb)
-{
-    _PyIRWord word = head[0];
-    assert(fn == &_PyFrame_Slots(frame)[IR_B(word)]);
-    return call_push_exact(tstate, frame, head, word, *fn, 0, &fb->callee);
+    CALL_STAT_INC(frames_pushed);
+    PyFunctionObject *func = child->f_funcobj;
+    PyCodeObject *code = (PyCodeObject *)func->func_code;
+    assert(callee->nslots == _PyFrame_NumSlotsForCodeObject(code));
+    assert(callee->closure == (code->co_nfreevars != 0));
+    child->f_builtins = func->func_builtins;
+    child->f_globals = func->func_globals;
+    _PyFrame_InitializeExecFields(child, code, callee->exec);
+    if (callee->closure) {
+        _PyFrame_CopyFreeVars(child, code);
+    }
 }
 
 static inline bool
 _PyRop_SelfAbsent(_PyInterpreterFrame *frame, const _PyIRWord *head)
 {
     return rop_call_self_state(frame, head) == 0;
-}
-
-static inline bool
-_PyRop_MethodVersion(PyValueBorrow fn, const _PyFbCall *fb)
-{
-    if (!_PyRop_IsObject(fn)) {
-        return false;
-    }
-    PyObject *object = PyValue_AsKnownObjectBorrow(fn);
-    if (Py_TYPE(object) != &PyMethod_Type) {
-        return false;
-    }
-    PyObject *func = ((PyMethodObject *)object)->im_func;
-    return PyFunction_Check(func) &&
-        ((PyFunctionObject *)func)->func_version == fb->func_version;
-}
-
-static inline bool
-_PyRop_NoWeakrefs(PyValueBorrow fn)
-{
-    return ((PyMethodObject *)PyValue_AsKnownObjectBorrow(fn))->im_weakreflist == NULL;
-}
-
-static inline Py_ALWAYS_INLINE _PyInterpreterFrame *
-_PyRop_PushBoundExact(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                      PyValue *fn, const _PyIRWord *head, const _PyFbCall *fb)
-{
-    _PyIRWord word = head[0];
-    assert(fn == &_PyFrame_Slots(frame)[IR_B(word)]);
-    return call_push_exact(tstate, frame, head, word, *fn, 1, &fb->callee);
 }
 
 static inline bool
@@ -1401,6 +1336,18 @@ _PyRop_TaggedZero(void)
     return PyValue_TagIndex(0);
 }
 
+static inline PyValue
+_PyRop_None(void)
+{
+    return PyValue_None;
+}
+
+static inline bool
+_PyRop_IntOutsideInline(int64_t v)
+{
+    return !_PyValue_IntFitsInline(v);
+}
+
 Py_NO_INLINE _PyStatusValue
 _PyRop_ForIterStep(PyThreadState *tstate, _PyInterpreterFrame *frame,
                    PyValueBorrow iter, PyValueBorrow cursor, PyValue *next);
@@ -1489,56 +1436,6 @@ _PyRop_IterGenMethod(PyValueBorrow v)
     assert(PyFunction_Check(iter_o));
     return ((PyFunctionObject *)iter_o)->func_version ==
            FT_ATOMIC_LOAD_UINT32_RELAXED(ht->_spec_cache.iter_version);
-}
-
-/* One step of an exact list at its tagged cursor: 1 an item (the next cursor
- * in *next), 0 the end, whose value is None */
-static inline _PyStatusValue
-_PyRop_ListStep(PyValueBorrow it, PyValueBorrow cursor, PyValue *next)
-{
-    PyObject *list_o = PyValue_AsKnownObjectBorrow(it);
-    assert(PyList_CheckExact(list_o));
-    intptr_t i = PyValue_UntagIndex(cursor);
-    if ((size_t)i >= (size_t)PyList_GET_SIZE(list_o)) {
-        return (_PyStatusValue){0, PyValue_None};
-    }
-    *next = PyValue_TagIndex(i + 1);
-    return (_PyStatusValue){1, PyValue_DUP(_PyValue_PublishedItem(
-        PyList_GET_VALUE(list_o, i)))};
-}
-
-static inline _PyStatusValue
-_PyRop_TupleStep(PyValueBorrow it, PyValueBorrow cursor, PyValue *next)
-{
-    PyObject *tuple_o = PyValue_AsKnownObjectBorrow(it);
-    assert(PyTuple_CheckExact(tuple_o));
-    intptr_t i = PyValue_UntagIndex(cursor);
-    if ((size_t)i >= (size_t)PyTuple_GET_SIZE(tuple_o)) {
-        return (_PyStatusValue){0, PyValue_None};
-    }
-    *next = PyValue_TagIndex(i + 1);
-    return (_PyStatusValue){1, PyValue_DUP(_PyValue_PublishedItem(
-        PyTuple_GET_VALUE(tuple_o, i)))};
-}
-
-/* A range iterator's step: status 0 the int, 1 the end (None), -1 raised.
- * start and len change before the int is made. */
-static inline _PyStatusValue
-_PyRop_RangeStep(PyValueBorrow it)
-{
-    _PyRangeIterObject *r = (_PyRangeIterObject *)PyValue_AsKnownObjectBorrow(it);
-    assert(Py_TYPE(r) == &PyRangeIter_Type);
-    if (r->len <= 0) {
-        return (_PyStatusValue){1, PyValue_None};
-    }
-    long value = r->start;
-    r->start = value + r->step;
-    r->len--;
-    PyValue next = PyValue_FromInt64(value);
-    if (PyValue_IsNull(next)) {
-        return (_PyStatusValue){-1, PyValue_NULL};
-    }
-    return (_PyStatusValue){0, next};
 }
 
 Py_NO_INLINE _PyStatusValue

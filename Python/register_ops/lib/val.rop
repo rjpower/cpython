@@ -3,7 +3,7 @@
 extern primitive val.BothInlineInt(%a: B, %b: B)
   -> Bool
   effects()
-  test(inline_int(a), inline_int(b))
+  test(val.IsInlineInt(a), val.IsInlineInt(b))
   c PyValue_BothInlineInt as bool
   evidence(
     review: "Reviewed G0c2. pycore_value.h: (a & b) >= Py_INT_BASE on the two words.",
@@ -13,7 +13,7 @@ extern primitive val.BothInlineInt(%a: B, %b: B)
 extern primitive val.IntScaled(%v: B)
   -> Scaled51
   effects()
-  requires(inline_int(v))
+  requires(val.IsInlineInt(v))
   c _PyValue_IntScaled as scalar
   evidence(
     review: "Reviewed G0c2. pycore_value.h: the word shifted left by Py_INT_SHIFT.",
@@ -23,7 +23,7 @@ extern primitive val.IntScaled(%v: B)
 extern primitive val.IntIndex(%k: B)
   -> Size
   effects()
-  requires(inline_int(k))
+  requires(val.IsInlineInt(k))
   c _PyRop_IntIndex as scalar
   evidence(
     review: "pycore_value.h: PyValue_InlineInt64 of an inline int.",
@@ -33,7 +33,7 @@ extern primitive val.IntIndex(%k: B)
 extern primitive val.AsDouble(%v: B)
   -> F64
   effects()
-  requires(inline_number(v))
+  requires(val.IsInlineNumber(v))
   c PyValue_NumberAsDouble as scalar
   evidence(
     review: "TB. pycore_value.h: the inline float's double, or the inline int's value converted to"
@@ -45,7 +45,7 @@ extern primitive val.AsDouble(%v: B)
 extern primitive val.IsObject(%v: B)
   -> Bool
   effects()
-  test(object(v))
+  test(val.IsObject(v))
   c PyValue_IsPointerSpace as bool
   evidence(
     review: "pycore_value.h: bits < Py_PTR_LIMIT. Of PyValue_IsObject's other tests, bits > 2"
@@ -57,16 +57,25 @@ extern primitive val.IsObject(%v: B)
 extern primitive val.AsObject(%v: B)
   -> Obj
   effects()
-  requires(object(v))
+  requires(val.IsObject(v))
   c PyValue_AsKnownObjectBorrow as pointer
   evidence(
     review: "pycore_value.h: the object pointer of a word that holds an object.",
     contract: "Bit arithmetic on the word, no heap access, no count, no failure.");
 
+// The word of an object pointer, borrowed: the view val.AsObject undoes
+extern primitive val.FromObject(%o: Obj<Object>)
+  -> B
+  effects()
+  c PyValue_FromObjectBorrow as borrow
+  evidence(
+    review: "pycore_value.h: PyValue_FromObjectBorrow, the word of a pointer.",
+    contract: "Bit arithmetic, no heap access, no count, no failure.");
+
 extern primitive val.Present(%m: Maybe<B>)
   -> Bool
   effects()
-  test(present(m))
+  test(val.Present(m))
   c _PyValue_BorrowPresent as bool
   evidence(
     review: "pycore_attr_recipe.h: not NULL.",
@@ -77,7 +86,7 @@ extern primitive val.Present(%m: Maybe<B>)
 extern primitive val.FloatWord(%z: F64)
   cases(hit(%v: O), cold absent())
   effects()
-  ensures(hit.exact<float>(v))
+  ensures(hit.obj.IsExact(v, float))
   c _PyValue_FloatWord as bool_out_hit
   evidence(
     review: "J5. pycore_value.h PyValue_FromDouble's path for a double that is not NaN,"
@@ -88,8 +97,54 @@ extern primitive val.FloatWord(%z: F64)
 extern primitive val.TruthObject(%t: Bool, %invert: Bool)
   -> O
   effects()
-  ensures(result.exact<bool>(result))
+  ensures(result.obj.IsExact(result, bool))
   c _PyRop_TruthObject as value
   evidence(
     review: "Reviewed P5. bytecodes.c _TO_BOOL and UNARY_NOT: PyValue_True or False.",
     contract: "True and False are immortal: no count, no memory, no failure.");
+
+// Tagged indices: the cursor of a list or tuple iteration
+
+extern primitive val.UntagIndex(%c: B)
+  -> Size
+  effects()
+  c PyValue_UntagIndex as scalar
+  evidence(
+    review: "pycore_value.h: PyValue_UntagIndex, the index a tagged word holds (asserted).",
+    contract: "Bit arithmetic on the word: no memory, no failure.");
+
+extern primitive val.TagIndex(%i: Size)
+  -> O
+  effects()
+  c PyValue_TagIndex as value
+  evidence(
+    review: "pycore_value.h: PyValue_TagIndex, for -1 <= i < 2**47 (asserted).",
+    contract: "An inline word: no memory, no count, so closing it is a no-op.");
+
+// None, which is immortal
+extern primitive val.None()
+  -> O
+  effects()
+  c _PyRop_None as value
+  evidence(
+    review: "pycore_value.h: PyValue_None.",
+    contract: "No memory, no count, no failure.");
+
+// An int64 as an int: inline within int51, else boxed (box_i64)
+extern primitive val.IntOutsideInline(%v: I64)
+  -> Bool
+  effects()
+  test(val.IntOutsideInline(v))
+  c _PyRop_IntOutsideInline as bool
+  evidence(
+    review: "pycore_value.h: !_PyValue_IntFitsInline(v), the test of PyValue_FromInt64.",
+    contract: "A comparison: no memory, no failure.");
+
+extern primitive val.FromInlineInt(%v: I64)
+  -> O
+  effects()
+  ensures(result.val.IsInlineInt(result))
+  c PyValue_FromInlineInt as value
+  evidence(
+    review: "pycore_value.h: PyValue_FromInlineInt, for v within int51 (asserted).",
+    contract: "An inline word: no memory, no count, no failure.");

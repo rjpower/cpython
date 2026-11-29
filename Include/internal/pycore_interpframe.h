@@ -472,24 +472,14 @@ _PyFrame_ZeroConstSlots(PyValue *dst, int n)
     }
 }
 
-/* _PyFrame_Initialize() given exec, code's executing copy. */
+/* The header fields of a frame that follow from its code and executing
+ * copy, and the constant image: all but the links, the function's fields
+ * and the locals (the register op frame.PushExact sets those itself) */
 static inline Py_ALWAYS_INLINE void
-_PyFrame_InitializeExec(
-    PyThreadState *tstate, _PyInterpreterFrame *frame, PyValue func,
-    PyObject *locals, PyCodeObject *code, const _PyCodeExec *exec,
-    PyValue *base, _PyInterpreterFrame *previous)
+_PyFrame_InitializeExecFields(_PyInterpreterFrame *frame, PyCodeObject *code,
+                              const _PyCodeExec *exec)
 {
-    assert(exec == code->_co_exec);
-    frame->previous = previous;
-    frame->base = base;
-    PyFunctionObject *func_obj = _PyValue_FunctionOwnerSteal(func);
-    frame->f_funcobj = func_obj;
     frame->f_executable = (PyCodeObject *)Py_NewRef(code);
-    frame->f_builtins = func_obj->func_builtins;
-    frame->f_globals = func_obj->func_globals;
-    frame->f_locals = locals;
-    frame->frame_obj = NULL;
-    (void)tstate;
     _PyFrame_InitIRInstrPtrExec(frame, exec);
     frame->return_pc = frame->instr_ptr;
     frame->return_slot = 0;
@@ -503,9 +493,29 @@ _PyFrame_InitializeExec(
 
     // The constant slots, which are NULL: copy the image
     if (exec->nconst) {
-        _PyFrame_CopyConstSlots(base + exec->const_first, exec->const_image,
+        _PyFrame_CopyConstSlots(frame->base + exec->const_first, exec->const_image,
                                 exec->nconst);
     }
+}
+
+/* _PyFrame_Initialize() given exec, code's executing copy. */
+static inline Py_ALWAYS_INLINE void
+_PyFrame_InitializeExec(
+    PyThreadState *tstate, _PyInterpreterFrame *frame, PyValue func,
+    PyObject *locals, PyCodeObject *code, const _PyCodeExec *exec,
+    PyValue *base, _PyInterpreterFrame *previous)
+{
+    assert(exec == code->_co_exec);
+    frame->previous = previous;
+    frame->base = base;
+    PyFunctionObject *func_obj = _PyValue_FunctionOwnerSteal(func);
+    frame->f_funcobj = func_obj;
+    frame->f_builtins = func_obj->func_builtins;
+    frame->f_globals = func_obj->func_globals;
+    frame->f_locals = locals;
+    frame->frame_obj = NULL;
+    (void)tstate;
+    _PyFrame_InitializeExecFields(frame, code, exec);
 }
 
 /* Consumes func and locals. The caller supplies initialized value storage. */
@@ -921,29 +931,6 @@ _PyFrame_PushUnchecked(PyThreadState *tstate, PyValue func, _PyInterpreterFrame 
     _PyFrame_Initialize(tstate, new_frame, func, NULL, code,
                         new_frame->base, previous);
     _PyFrame_CopyFreeVars(new_frame, code);
-    return new_frame;
-}
-
-/* _PyFrame_PushUnchecked() for a function whose code's facts a call site
- * holds (_PyFbCallee): its frame's slots, its executing copy and whether it
- * has free variables. */
-static inline Py_ALWAYS_INLINE _PyInterpreterFrame *
-_PyFrame_PushKnownUnchecked(PyThreadState *tstate, PyValue func,
-                            _PyInterpreterFrame *previous, int nslots,
-                            const _PyCodeExec *exec, bool closure)
-{
-    CALL_STAT_INC(frames_pushed);
-    PyFunctionObject *func_obj =
-        (PyFunctionObject *)_PyValue_AsKnownObjectBorrowPointer(func);
-    PyCodeObject *code = (PyCodeObject *)func_obj->func_code;
-    assert(nslots == _PyFrame_NumSlotsForCodeObject(code));
-    assert(closure == (code->co_nfreevars != 0));
-    _PyInterpreterFrame *new_frame = _PyThreadState_PushFrameUnchecked(tstate, nslots);
-    _PyFrame_InitializeExec(tstate, new_frame, func, NULL, code, exec,
-                            new_frame->base, previous);
-    if (closure) {
-        _PyFrame_CopyFreeVars(new_frame, code);
-    }
     return new_frame;
 }
 

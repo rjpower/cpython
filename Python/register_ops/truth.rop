@@ -38,17 +38,17 @@ point py.BranchNone.Fell(current, next_head, clear) keep() spent(value) defs();
 extern primitive val.ExactBool(%v: B)
   -> Bool
   effects(reads)
-  test(exact<bool>(v))
+  test(obj.IsExact(v, bool))
   c PyValue_BoolCheck as bool
   evidence(
     review: "Reviewed P5. bytecodes.c _GUARD_TOS_BOOL: PyValue_BoolCheck. Establishes"
-            "exact<bool>(v).",
+            "obj.IsExact(v, bool).",
     contract: "A comparison of the word and the type: no memory, no failure.");
 
 extern primitive val.BoolIsTrue(%v: B)
   -> Bool
   effects()
-  requires(exact<bool>(v))
+  requires(obj.IsExact(v, bool))
   c PyValue_IsTrue as bool
   evidence(
     review: "Reviewed P5. bytecodes.c _POP_JUMP_IF_TRUE: PyValue_IsTrue of a bool.",
@@ -57,11 +57,11 @@ extern primitive val.BoolIsTrue(%v: B)
 extern primitive val.ExactNone(%v: B)
   -> Bool
   effects()
-  test(exact<NoneType>(v))
+  test(obj.IsExact(v, NoneType))
   c PyValue_IsNone as bool
   evidence(
     review: "Reviewed P5. bytecodes.c _TO_BOOL_NONE and _IS_NONE: PyValue_IsNone. Establishes"
-            "exact<NoneType>(v).",
+            "obj.IsExact(v, NoneType).",
     contract: "A comparison of the word with None: no memory, no failure.");
 
 extern primitive val.NotNone(%v: B)
@@ -75,35 +75,40 @@ extern primitive val.NotNone(%v: B)
 extern primitive obj.ExactInt(%v: B)
   -> Bool
   effects()
-  test(exact<int>(v))
+  test(obj.IsExact(v, int))
   c _PyRop_ExactInt as bool
   evidence(
     review: "Reviewed P5. bytecodes.c _GUARD_TOS_EXACT_INT: an inline int, or an object of exact"
-            "type int. Establishes exact<int>(v), of an inline int by its encoding.",
+            "type int. Establishes obj.IsExact(v, int), of an inline int by its encoding.",
     contract: "Reads the word and, for an object, its type: no memory, no failure.");
 
 extern primitive val.IntNonzero(%v: B)
   -> Bool
   effects()
-  requires(exact<int>(v))
+  requires(obj.IsExact(v, int))
   c _PyRop_IntNonzero as bool
   evidence(
     review: "Reviewed P5. bytecodes.c _TO_BOOL_INT: inline int != 0, or _PyLong_IsZero.",
     contract: "Reads the word or the object's size tag: no memory, no failure.");
 
-extern primitive obj.ListNonempty(%v: B)
+// _TO_BOOL_LIST: the list's current length is not 0
+macro obj.ListNonempty(%v: B)
   -> Bool
-  effects(reads)
-  requires(exact<list>(v))
-  c _PyRop_ListNonempty as bool
-  evidence(
-    review: "Reviewed P5. bytecodes.c _TO_BOOL_LIST: PyList_GET_SIZE(value) != 0.",
-    contract: "Reads the list's current length: no memory, no failure.");
+  effects(reads(List.size))
+  feedback()
+  requires(obj.IsExact(v, list))
+{
+^entry:
+  %l = obj.As %v, List : Obj<List>
+  %size = obj.LoadField %l, List.size : Size
+  %nonempty = arith.Ne %size, 0 : Bool
+  cf.Exit %nonempty
+}
 
 extern primitive obj.StrNonempty(%v: B)
   -> Bool
   effects()
-  requires(exact<str>(v))
+  requires(obj.IsExact(v, str))
   c _PyRop_StrNonempty as bool
   evidence(
     review: "Reviewed P5. bytecodes.c _TO_BOOL_STR: the empty string is the one object of length"
@@ -185,7 +190,7 @@ extern helper @validate_plain(%f: Fb<Truth>, %v: B)
   cases(hit(), absent())
   effects(reads, writes)
   feedback(write(entry.type_version))
-  requires(object(v))
+  requires(val.IsObject(v))
   c _PyRop_ValidatePlain as bool_cases
   evidence(
     review: "Reviewed P5. specialize.c specialize_truth: a heap type that check_type_always_true"
@@ -196,7 +201,7 @@ extern helper @validate_slot(%f: Fb<Truth>, %v: B)
   cases(hit(), absent())
   effects(reads, writes)
   feedback(write(entry.type_version))
-  requires(object(v))
+  requires(val.IsObject(v))
   c _PyRop_ValidateSlot as bool_cases
   evidence(
     review: "Reviewed P5. specialize.c specialize_truth: type_valid through _PyType_Validate, the"
@@ -397,7 +402,7 @@ arm py.Truth.Bool inline
   effects(reads, writes, releases on (dst))
   feedback()
   exits(next, miss)
-  ensures(next.exact<bool>(dst))
+  ensures(next.obj.IsExact(dst, bool))
 {
 ^entry:
   %v = frame.Use value : B
@@ -415,7 +420,7 @@ arm py.Truth.Int inline
   effects(reads, writes, releases on (dst))
   feedback()
   exits(next, miss)
-  ensures(next.exact<bool>(dst))
+  ensures(next.obj.IsExact(dst, bool))
 {
 ^entry:
   %v = frame.Use value : B
@@ -433,7 +438,7 @@ arm py.Truth.List inline
   effects(reads, writes, releases on (dst))
   feedback()
   exits(next, miss)
-  ensures(next.exact<bool>(dst))
+  ensures(next.obj.IsExact(dst, bool))
 {
 ^entry:
   %v = frame.Use value : B
@@ -451,7 +456,7 @@ arm py.Truth.None inline
   effects(reads, writes, releases on (dst))
   feedback()
   exits(next, miss)
-  ensures(next.exact<bool>(dst))
+  ensures(next.obj.IsExact(dst, bool))
 {
 ^entry:
   %v = frame.Use value : B
@@ -468,7 +473,7 @@ arm py.Truth.Str inline
   effects(reads, writes, releases on (dst))
   feedback()
   exits(next, miss)
-  ensures(next.exact<bool>(dst))
+  ensures(next.obj.IsExact(dst, bool))
 {
 ^entry:
   %v = frame.Use value : B
@@ -486,7 +491,7 @@ arm py.Truth.Plain inline
   effects(reads, writes, releases on (dst))
   feedback(read(entry.type_version))
   exits(next, miss)
-  ensures(next.exact<bool>(dst))
+  ensures(next.obj.IsExact(dst, bool))
 {
 ^entry:
   %v = frame.Use value : B
@@ -504,7 +509,7 @@ arm py.Truth.Slot shared
   effects(reads, runs_python, writes, releases on (dst), raises)
   feedback(read(entry.type_version))
   exits(next, miss, raise)
-  ensures(next.exact<bool>(dst))
+  ensures(next.obj.IsExact(dst, bool))
 {
 ^entry:
   %v = frame.Use value : B
@@ -924,7 +929,7 @@ arm py.Jump.Poll inline select(interruptible, jit_off)
   exits(jump, raise, redirect)
 {
 ^entry:
-  call.Leaf @events_pending(%thread) -> cold pending ^Poll, quiet ^Go
+  frame.EventsPending %thread -> cold pending ^Poll, quiet ^Go
 ^Poll:
   call.Leaf @poll(%thread, %frame, %site) -> ok ^Go, cold moved ^PollSwitched, cold err ^Failed
 ^Go:
@@ -941,7 +946,7 @@ arm py.Jump.Warm split select(interruptible, jit_on)
   exits(jump, raise, redirect)
 {
 ^entry:
-  call.Leaf @events_pending(%thread) -> cold pending ^Poll, quiet ^Go
+  frame.EventsPending %thread -> cold pending ^Poll, quiet ^Go
 ^Poll:
   call.Leaf @poll(%thread, %frame, %site) -> ok ^Go, cold moved ^PollSwitched, cold err ^Failed
 ^Go:
@@ -965,7 +970,7 @@ arm py.Jump.Observed split observes
   %goes_back = frame.GoesBack %site, %target : Bool
   cf.Branch %goes_back -> ^Back, ^Event
 ^Back:
-  call.Leaf @events_pending(%thread) -> cold pending ^Poll, quiet ^Event
+  frame.EventsPending %thread -> cold pending ^Poll, quiet ^Event
 ^Poll:
   call.Leaf @poll(%thread, %frame, %site) ->
       ok ^Event,

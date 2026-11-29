@@ -1,0 +1,52 @@
+// The thread's frame arena and its event bits
+
+// The words of a frame's header (FRAME_SPECIALS_SIZE), which the arena
+// holds below its limit
+extern primitive frame.HeaderWords()
+  -> Size
+  effects()
+  c _PyRop_FrameHeaderWords as scalar
+  evidence(
+    review: "pycore_interpframe.h: FRAME_SPECIALS_SIZE, sizeof(_PyInterpreterFrame) in words.",
+    contract: "A constant: no memory, no failure.");
+
+// The arena holds a frame of the site's callee (_CHECK_STACK_SPACE, the
+// size cached in the entry): frame.Allocate needs no failure edge
+macro frame.Space(%t: Thread, %fb: Fb<Call>)
+  -> Bool
+  effects(reads(Thread.datastack_top, Thread.datastack_limit, Callee.nslots))
+  feedback(read(entry.callee))
+  test(frame.Space(t, fb))
+{
+^entry:
+  %top = obj.LoadField %t, Thread.datastack_top : Obj<Raw>
+  %limit = obj.LoadField %t, Thread.datastack_limit : Obj<Raw>
+  %ce = fb.Load %fb, callee : Obj<Callee>
+  %n = obj.LoadField %ce, Callee.nslots : U16
+  %header = frame.HeaderWords : Size
+  %words = arith.Add %n, %header : Size
+  %bytes = arith.Shl %words, 3 : Size
+  %room = arith.Sub %limit, %top : Size
+  %fits = arith.LtU %bytes, %room : Bool
+  cf.Exit %fits
+}
+
+// The flag test of _CHECK_PERIODIC: an arm polls only when an event bit
+// (_PY_EVAL_EVENTS_MASK, asserted in pycore_rop_rows.h) is set.  An event
+// is rare beside the words that test for one: the poll is cold, out of the
+// arm and its copies, and the hot path makes no call (rule HT-R3)
+macro frame.EventsPending(%t: Thread)
+  cases(cold pending(), quiet())
+  effects(reads(Thread.eval_breaker))
+  feedback()
+{
+^entry:
+  %breaker = obj.LoadField %t, Thread.eval_breaker : U64
+  %events = arith.And %breaker, 1023 : U64
+  %any = arith.Ne %events, 0 : Bool
+  cf.Branch %any -> cold ^Pending, ^Quiet
+^Pending:
+  cf.Exit pending
+^Quiet:
+  cf.Exit quiet
+}

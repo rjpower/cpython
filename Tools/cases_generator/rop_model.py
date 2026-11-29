@@ -10,7 +10,7 @@ equality.  The model has no stack notion: operands have names and types.
 import enum
 from dataclasses import dataclass, field, replace
 from pathlib import PurePath
-from typing import Callable, Union
+from typing import Callable, Iterable, Iterator, Union
 
 from rop_catalog import (AccessMode, BuiltinType, DeallocKind, DebtKind, Effect, ExcRole, Fact,
                          FieldKind, Keeps, LayoutRole, Mutability,
@@ -255,7 +255,7 @@ class FactUse:
 
 @dataclass(frozen=True, slots=True)
 class EdgeFact:
-    """A fact established on one exit or case: `next.exact<int>(dst)`."""
+    """A fact established on one exit or case: `next.obj.IsExact(dst, int)`."""
     edge: str
     fact: FactUse
     span: SrcSpan = _span()
@@ -274,6 +274,9 @@ class Contract:
     borrows: tuple[str, ...] = ()
     spends: tuple[str, ...] = ()
     span: SrcSpan = _span()
+    # The `init` fields (`L.f`) that a leaf sets on the unescaped allocation
+    # it is passed (jit.md §3.9, Layouts): they count as initialised
+    inits: tuple[str, ...] = ()
 
     @property
     def effect_set(self) -> frozenset[Effect]:
@@ -343,7 +346,31 @@ class Publish:
     comments: tuple[str, ...] = field(default=(), compare=False, repr=False)
 
 
-Stmt = Union[Guard, Let, Publish]
+@dataclass(frozen=True, slots=True)
+class Each:
+    """`cf.Each %k = lo to hi { body }`: the body runs once for each k from
+    lo up to hi, which is read before the loop (jit.md §3.4).  The body is
+    straight-line: lets and nested loops, no exits; its names, and k, are
+    local to it."""
+    index: str
+    lo: "Expr"
+    hi: "Expr"
+    body: tuple["Stmt", ...]
+    span: SrcSpan = _span()
+    # `//` comment lines before the node, without their indentation; an empty
+    # string is a blank line.  Comments do not take part in equality.
+    comments: tuple[str, ...] = field(default=(), compare=False, repr=False)
+
+
+Stmt = Union[Guard, Let, Publish, Each]
+
+
+def flat_stmts(stmts: "Iterable[Stmt]") -> "Iterator[Stmt]":
+    """Each statement, and after a cf.Each the statements of its body"""
+    for s in stmts:
+        yield s
+        if isinstance(s, Each):
+            yield from flat_stmts(s.body)
 
 
 @dataclass(frozen=True, slots=True)
@@ -428,30 +455,6 @@ class CallTerm:
 
 
 @dataclass(frozen=True, slots=True)
-class Each:
-    """Bounded iteration: `body` receives (element, index) per element of
-    `over`, whose `advance body` is the sole backedge; `exhaust` follows
-    the last.  `limit` None means the checked length captured at entry."""
-    over: Expr
-    limit: int | None
-    body: str
-    exhaust: Target
-    span: SrcSpan = _span()
-    # `//` comment lines before the node, without their indentation; an empty
-    # string is a blank line.  Comments do not take part in equality.
-    comments: tuple[str, ...] = field(default=(), compare=False, repr=False)
-
-
-@dataclass(frozen=True, slots=True)
-class Advance:
-    body: str
-    span: SrcSpan = _span()
-    # `//` comment lines before the node, without their indentation; an empty
-    # string is a blank line.  Comments do not take part in equality.
-    comments: tuple[str, ...] = field(default=(), compare=False, repr=False)
-
-
-@dataclass(frozen=True, slots=True)
 class Exit:
     """An arm exit constructor, or a macro's case.  `resume` names the
     continuation point of an `enter`: where and with what the caller goes on
@@ -468,7 +471,7 @@ class Exit:
     comments: tuple[str, ...] = field(default=(), compare=False, repr=False)
 
 
-Term = Union[Goto, Branch, CallTerm, Each, Advance, Exit]
+Term = Union[Goto, Branch, CallTerm, Exit]
 
 
 def term_edges(t: Term) -> tuple[Edge, ...]:
@@ -711,6 +714,9 @@ class Macro:
     # A `-> Bool` macro declared `test(...)`: the facts its true result
     # establishes, whose definitions its body must compute (rop_layouts)
     test: tuple["FactUse", ...] = ()
+    # `c SYMBOL`: runtime C calls the macro too, as the C function SYMBOL
+    # that the generator emits (pycore_rop_macros.h); arms still expand it
+    c_symbol: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -813,7 +819,8 @@ class Dealloc:
 class Layout:
     """A declared layout: its parent, C struct, the builtin type whose
     exact fact proves it (`exact(T)`), the feedback schema it describes
-    (`entry(S)`, `recipe(S)`), its destructor class and its fields"""
+    (`entry(S)`, `recipe(S)`), its destructor class, its allocator and its
+    fields"""
     name: str
     parent: str | None
     ctype: str
@@ -824,6 +831,9 @@ class Layout:
     dealloc: Dealloc | None = None
     span: SrcSpan = _span()
     comments: tuple[str, ...] = field(default=(), compare=False, repr=False)
+    # `alloc(SYM)`: the C allocator of obj.Allocate, `PyValue SYM(Py_ssize_t)`,
+    # which returns PyValue_NULL with MemoryError set
+    alloc: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -840,7 +850,7 @@ class FactDecl:
 
     @property
     def name(self) -> str:
-        return self.fact.value
+        return self.fact.spelling
 
 
 Decl = Union[EnumDecl, Family, Point, Arm, Macro, Extern, Layout, FactDecl]

@@ -4,7 +4,7 @@
 extern helper @float_operands(%a: B, %b: B)
   -> Bool
   effects()
-  test(inline_number(a), inline_number(b))
+  test(val.IsInlineNumber(a), val.IsInlineNumber(b))
   c _PyRop_FloatOperands as bool inline
   evidence(
     review: "Reviewed P2. pycore_value.h PyValue_FloatOperandsCheck.",
@@ -13,8 +13,8 @@ extern helper @float_operands(%a: B, %b: B)
 extern helper @concat_text(%a: B, %b: B)
   -> O
   effects(allocates)
-  requires(exact<str>(a), exact<str>(b))
-  ensures(result.exact<str>(result))
+  requires(obj.IsExact(a, str), obj.IsExact(b, str))
+  ensures(result.obj.IsExact(result, str))
   c _PyRop_ConcatText as value_or_null
   evidence(
     review: "Reviewed P2. pycore_rop_rows.h: PyUnicode_Concat, then PyValue_FromNonNumberSteal.",
@@ -48,13 +48,19 @@ extern helper @find_extension(%f: Fb<Binary>, %op: Enum<Numeric>, %a: B, %b: B)
 
 // Admission of a call that enters its callee's frame
 
-extern helper @default_eval_frame(%t: Thread)
+// The interpreter runs frames in this evaluator: no PEP 523 hook
+// (_CHECK_PEP_523)
+macro frame.DefaultEvalFrame(%t: Thread)
   -> Bool
-  effects(reads)
-  c _PyRop_DefaultEvalFrame as bool
-  evidence(
-    review: "P4. ceval.c: !IS_PEP523_HOOKED(tstate), the guard of _CHECK_PEP_523.",
-    contract: "Reads the interpreter's eval_frame hook; no memory, no failure.");
+  effects(reads(Thread.interp, Interp.eval_frame))
+  feedback()
+{
+^entry:
+  %interp = obj.LoadField %t, Thread.interp : Obj<Interp>
+  %hook = obj.LoadField %interp, Interp.eval_frame : Obj<Raw>
+  %unhooked = arith.Eq %hook, 0 : Bool
+  cf.Exit %unhooked
+}
 
 // InitResult
 
@@ -162,17 +168,26 @@ extern helper @restore_exception(%t: Thread, %f: Frame, %at: Site, e: Src)
     contract: "Reads the home; a new reference becomes the pending exception, the displaced"
               "pending exception is released (a finalizer may run).");
 
-// Instance-slot evidence: a recipe for this name on the observed type, read
-// coherently from the site's entry.  Declared ahead of its C body (F2).
-extern helper @admitted_instance_slot(%f: Fb<Attr>, %n: Name)
-  cases(hit(%r: Recipe<Attr>), absent())
-  effects(reads)
-  feedback(read(entry.kind), read(entry.type_version), read(entry.offset))
-  c _PyAttr_AdmittedInstanceSlot as bool_out_hit
-  evidence(
-    review: "pycore_attr_recipe.h: the entry is the recipe when it holds a live type version.",
-    contract: "Reads the entry only; no callee, no failure. The name is the site's own, so the"
-              "entry cannot belong to another name.");
+// Instance-slot evidence: the site's recipe when its entry holds a live type
+// version.  The recipe is copied from the entry, one observation (the
+// classifiers call the same function, c _PyAttr_AdmittedInstanceSlot).
+macro fb.AdmittedInstanceSlot(%f: Fb<Attr>)
+  cases(hit(%r: Recipe<Attr>), cold absent())
+  effects()
+  feedback(read(entry.type_version), read(entry.offset))
+  c _PyAttr_AdmittedInstanceSlot
+{
+^entry:
+  %tv = fb.Load %f, type_version : U32
+  %live = arith.Ne %tv, 0 : Bool
+  cf.Branch %live -> ^Hit, cold ^Absent
+^Hit:
+  %slot = fb.Load %f, offset : U32
+  %r = fb.MakeRecipe {AttrRecipe.type_version = %tv, AttrRecipe.offset = %slot} : Recipe<Attr>
+  cf.Exit hit(%r)
+^Absent:
+  cf.Exit absent
+}
 
 extern helper @discard_maybe_result(%z: Maybe<O>)
   -> Unit
@@ -186,7 +201,7 @@ extern helper @discard_maybe_result(%z: Maybe<O>)
 extern helper @box_float(%z: F64)
   -> O
   effects(allocates)
-  ensures(result.exact<float>(result))
+  ensures(result.obj.IsExact(result, float))
   c PyValue_FromDouble as value_or_null inline
   evidence(
     review: "AR. pycore_value.h PyValue_FromDouble, which allocates only for NaN.",
@@ -205,19 +220,6 @@ extern helper @branch_event(%t: Thread, %f: Frame, %at: Site, %taken: Bool)
             "ceval.c _PyEval_ir_event_edge.",
     contract: "The operand is retired before the call. A callback may raise, or move the frame,"
               "whose return_pc then names the word to run.");
-
-// The flag test of _CHECK_PERIODIC: an arm polls only when it holds.  An
-// event is rare beside the words that test for one: the poll is cold, out
-// of the arm and its copies, and the hot path makes no call (rule HT-R3)
-extern helper @events_pending(%t: Thread)
-  cases(cold pending(), quiet())
-  effects(reads)
-  c _PyRop_EventsPending as bool_cases
-  evidence(
-    review: "TB. ceval_macros.h check_periodics: _Py_EvalBreakerHasEvents, the relaxed load of the"
-            "eval breaker and its _PY_EVAL_EVENTS_MASK test.",
-    contract: "One load of the thread's eval breaker: no memory, no failure, no callback. False"
-              "means check_periodics would do nothing.");
 
 // _CHECK_PERIODIC: signals, the GC and other pending events.  After a
 // monitoring change the frame may move to the other evaluator: the word runs
@@ -245,11 +247,11 @@ extern helper @jit_warm(%target: Head)
     contract: "jit_run drives the unit and returns the frame and word to run.");
 
 // Whether an optional source operand holds a value: its true edge grants
-// present(x), which use, acquire and spends of x require
+// val.Present(x), which use, acquire and spends of x require
 extern helper @present_src(x: Maybe<Src>)
   -> Bool
   effects(reads)
-  test(present(x))
+  test(val.Present(x))
   c _PyRop_SrcPresent as bool
   evidence(
     review: "pycore_rop_rows.h: the word in the operand's home is not NULL.",

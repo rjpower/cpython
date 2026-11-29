@@ -61,16 +61,21 @@ class Rule(enum.Enum):
 
 # The effect lattice: what a declared effect covers, the
 # effects at whose sites heap facts die, and the reentry effects, after
-# which a home may hold another value (a finalizer or Python code can
-# write the frame's locals).
+# which a home may hold another value (Python code can write the frame's
+# locals).  A release is not reentry: it runs no Python, since finalizers
+# and weakref callbacks wait in the thread's finalizer queue
+# (pyjit/design/jit.md 2.5), and a deallocator writes only unreachable
+# objects and weak references, whose fields no fact names.  So borrows of
+# homes and of the heap and computed control values cross a release, and
+# heap facts survive one.  The arm's drain of what it queued comes after
+# its last use of them (close_dispatch, ROP_CLOSE_DRAIN).
 ALL_EFFECTS = frozenset(Effect)
 COVERS = {
     Effect.runs_python: ALL_EFFECTS - {Effect.polls, Effect.switches_frame},
     Effect.polls: ALL_EFFECTS - {Effect.switches_frame},
     Effect.switches_frame: ALL_EFFECTS - {Effect.polls},
 }
-REENTRY = frozenset({Effect.releases, Effect.runs_python, Effect.polls,
-                     Effect.switches_frame})
+REENTRY = frozenset({Effect.runs_python, Effect.polls, Effect.switches_frame})
 KILLS = REENTRY | {Effect.writes}
 # The effects an adaptation row or macro may have before `again`
 ADAPTATION = frozenset({Effect.reads, Effect.writes, Effect.allocates})

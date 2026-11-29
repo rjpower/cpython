@@ -21,7 +21,6 @@ _PyRop_Complete_ForIter_Complete(
     PyValue v;
     v = ir_value;
     rcv = IR_HOME_TAKE(home_pair_receiver, B, 0);
-    IR_STUB_ESCAPE();
     _PyRop_CloseCompletedReceiver(rcv);
     own_pair_cursor = IR_HOME_TAKE(home_pair_cursor, B, 1);
     ROP_TAIL_CLOSE(own_pair_cursor, rop_ForIter_Complete_Tail0_0);
@@ -205,7 +204,6 @@ _PyRop_Complete_Send_CompleteObserved(
     }
     IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
     rop_Send_CompleteObserved_Failed:
-    IR_STUB_ESCAPE();
     a_all3 = (_PyRopAnchors){1, {a_view0}, {a_owned0}};
     srcs4 = (_PyRopSrcs){frame, 0, {}, {}};
     _PyRop_RetireFailedCall(&a_all3, &srcs4);

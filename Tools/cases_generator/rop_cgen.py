@@ -59,10 +59,10 @@ HANDLE_C = {
 # Linear tokens that the generated C does not carry as values
 TOKENS = frozenset({Handle.Err, Handle.Route})
 
-# Effects after which Python may have run: a stub reports ESCAPED
+# Effects after which Python may have run: a stub reports ESCAPED.  A
+# release is not one: its finalizers wait in the queue (pyjit/design/jit.md
+# 2.5)
 ESCAPING = frozenset({Effect.runs_python, Effect.polls})
-# A call that may release an owner may run a finalizer
-ESCAPING_CALL = ESCAPING | {Effect.releases}
 
 
 # The statements that release owners inline, whose deallocations may queue
@@ -74,6 +74,17 @@ INLINE_RELEASES = ("PyValue_XCLOSE(", "_PyRop_SpendArgs(", "_PyRop_CloseSpan(",
 # The statements that may stand between such a release and the drain
 RELEASE_RUN = INLINE_RELEASES + ("ROP_TAIL_CLOSE(", "IR_STUB_ESCAPE();",
                                  "if (!(ir_word & ", "    ", "}")
+# The statements that may follow the drain: the word's exit, or an event or
+# poll that runs Python itself.  The verifier lets borrows and facts cross a
+# release (rop_verify.REENTRY), which holds only while the drain comes after
+# the arm's last use of them.
+AFTER_CLOSE_DRAIN = re.compile(
+    r"(DISPATCH\(\);|IR_OUTLINE_DISPATCH\(\);|IR_REDIRECT\(\);|PROCESS_ERROR_AT\("
+    r"|if \(_PyRop_Polls\(|\w+ = _PyRop_(EndPoll|BranchEvent|SendExitEvent)\()")
+
+
+# The row that is a drain of the finalizer queue (Python/register_ops/calls.rop)
+DRAIN_ROW = "drain_finalizers"
 
 
 def drains(x: Extern) -> bool:
@@ -81,7 +92,7 @@ def drains(x: Extern) -> bool:
     (ROP_LEAF_DRAIN, pyjit/design/jit.md 2.5): the end of a runs_python
     leaf is a drain point, so that what the leaf released is finalized
     before its arm goes on"""
-    return Effect.runs_python in x.contract.effect_set
+    return Effect.runs_python in x.contract.effect_set and x.name != DRAIN_ROW
 
 # Rule HT-R1: the effects after which something may read the frame's pc
 # (a traceback, f_lineno, tracemalloc, a finalizer, the call protocol)
@@ -834,6 +845,9 @@ class ArmLowerer:
         self.lines += [f"PyValue_XCLOSE({v});" for v in self.pending_closes]
         self.pending_closes = []
         if self.released_inline and not line.startswith(RELEASE_RUN):
+            if not AFTER_CLOSE_DRAIN.match(line):
+                raise AssertionError(f"{self.arm.name}: the drain after an inline "
+                                     f"release precedes {line!r}, not the word's exit")
             self.lines.append("ROP_CLOSE_DRAIN();")
             self.released_inline = False
         self.lines.append(line)
@@ -1526,7 +1540,7 @@ class ArmLowerer:
         x = None
         if isinstance(s.value, Call):
             x = self.program.externs.get(s.value.callee)
-            if x is not None and x.contract.effect_set & ESCAPING_CALL:
+            if x is not None and x.contract.effect_set & ESCAPING:
                 self.emit("IR_STUB_ESCAPE();")
         text = self.expr(s.value, s.type)
         if t is None:
@@ -1740,7 +1754,7 @@ class ArmLowerer:
         inline = (conv.returns is CReturn.bool and len(conv.outcomes) == 2
                   and not drains(x))
         ret = f"{self.row_symbol(x)}({', '.join(args)})"
-        if x.contract.effect_set & ESCAPING_CALL:
+        if x.contract.effect_set & ESCAPING:
             self.emit("IR_STUB_ESCAPE();")
         if conv.returns is CReturn.void:
             # The row's one outcome always holds (raised)

@@ -92,7 +92,7 @@ extern helper recursion_budget(t:Thread) -> Bool
 // to it (a temporary moves, a local is counted), at the arena top, whose
 // space frame_space checked
 extern helper push_exact(t:Thread, f:Frame, fn:Src, a:Args, fb:Fb<Call>) -> NewFrame
-  effects(reads, writes, releases)
+  effects(reads, writes)
   feedback(read(entry.callee))
   spends(fn, a)
   requires(exact<function>(fn))
@@ -101,7 +101,8 @@ extern helper push_exact(t:Thread, f:Frame, fn:Src, a:Args, fb:Fb<Call>) -> NewF
     review: "P4. ceval.c: call_push_exact without expansion; the operand homes of"
             "temporaries are cleared.",
     contract: "Infallible: the guards checked the space and the argument count. No"
-              "callback: moves and counts only (releases is the spend of the operands).");
+              "callback: moves and counts only; the spend of the operands releases"
+              "nothing that runs Python, since finalizers wait in the queue.");
 
 // A bound method call: the method's function, with its receiver first
 
@@ -138,7 +139,7 @@ extern helper no_weakrefs(fn:B) -> Bool
 // runs no callback (no_weakrefs) and no finalizer: the child counts both
 // of its parts
 extern helper push_bound_exact(t:Thread, f:Frame, fn:Src, a:Args, fb:Fb<Call>) -> NewFrame
-  effects(reads, writes, releases)
+  effects(reads, writes)
   feedback(read(entry.callee))
   spends(fn, a)
   requires(exact<method>(fn))
@@ -173,14 +174,15 @@ extern helper init_frame_ready(t:Thread, fn:B) -> Bool
 // operands still in their homes are closed with the exception set aside.
 extern helper push_init(t:Thread, f:Frame, fn:Src, a:Args)
   cases(entered(c:NewFrame), err(e:Err))
-  effects(reads, writes, allocates, releases, raises)
+  effects(reads, writes, allocates, raises)
   spends(fn, a)
   c _PyRop_PushInit as pointer_or_raised
   evidence(
     review: "P4. ceval.c: _PyEval_CreateInitFrame (_CREATE_INIT_FRAME), then the"
             "operands it left in their homes on failure (_PyEval_call_release_rest).",
     contract: "The allocation may collect, and a finalizer may run Python before"
-              "anything moves; the cache was counted first.  The child is current"
+              "anything moves; the cache was counted first.  A failure's closes queue"
+              "their finalizers.  The child is current"
               "on return: its previous frame is the cleanup frame.");
 
 // The generator that a call of a generator function creates, with no frame of
@@ -218,7 +220,7 @@ extern helper python_target(t:Thread, f:Frame, fn:Src, a:Args) -> Bool
 // (defaults, *args, **kwargs); the operands move or are counted
 extern helper push_python(t:Thread, f:Frame, fn:Src, a:Args)
   cases(entered(c:NewFrame), err(e:Err))
-  effects(reads, writes, allocates, releases, raises)
+  effects(reads, writes, allocates, raises)
   spends(fn, a)
   c _PyRop_PushPython as pointer_or_raised
   evidence(
@@ -226,8 +228,8 @@ extern helper push_python(t:Thread, f:Frame, fn:Src, a:Args)
             "of the call, else _PyEval_call_push_python; on failure the operands left in"
             "their homes are closed with the exception set aside.",
     contract: "The child is current on return and the method operand of an expanded"
-              "bound method was released with it current, as the old call did; a"
-              "finalizer may run then.  A binding error raises.");
+              "bound method was released with it current, as the old call did; its"
+              "finalizer is queued.  A binding error raises.");
 
 // The vectorcall of a native callee (or of anything call_native is given) on
 // the operands in their homes, which it borrows: a temporary cannot change,
@@ -248,8 +250,8 @@ extern helper retire_failed_args(f:Frame, fn:Src, a:Args, e:Err) -> Err
   evidence(
     review: "P4. ceval.c: _PyEval_call_release_rest over every operand and the callable,"
             "with the pending exception set aside.",
-    contract: "Closes each temporary operand and the callable; a finalizer may run"
-              "Python.  The exception is pending again on return.");
+    contract: "Closes each temporary operand and the callable; their finalizers are"
+              "queued.  The exception is pending again on return.");
 
 // Whether the word polls after its call: a flag of the word, folded where the
 // word is compiled
@@ -801,8 +803,8 @@ extern helper retire_frame(t:Thread, d:DeadFrame) -> Unit
   c _PyRop_RetireFrame as unit inline
   evidence(
     review: "P4. ceval.c: _PyEval_FrameClearAndPopGeneralWithResult without a result.",
-    contract: "Closes every owner of the frame in turn, then pops it; a finalizer may"
-              "run Python, which sees a consistent frame.");
+    contract: "Closes every owner of the frame in turn, then pops it; the finalizers"
+              "are queued, for drain_finalizers.");
 
 // Whether no frame object sees the returning frame and it is not the
 // thread's last profiled frame; the other case, which retire_frame
@@ -817,6 +819,18 @@ extern primitive frame_unobserved(t:Thread, d:DeadFrame)
             "before it retired the frame itself.",
     contract: "Reads the frame and the thread: no memory, no failure.");
 
+// The finalizers that the frame's retirement queued, run with the caller
+// current and before the result is delivered: a finalizer that writes the
+// local the call stores to loses to the store, as when it ran inside the
+// release (pyjit/design/jit.md 2.5)
+extern helper drain_finalizers(t:Thread) -> Unit
+  effects(runs_python)
+  c _PyFinalizerQueue_DrainPending as unit
+  evidence(
+    review: "FQ. pycore_finalizer_queue.h: a drain point of the thread's queue.",
+    contract: "Runs the queued entries in order, if any; keeps the pending exception,"
+              "and an entry's exception goes to the unraisable hook.");
+
 // An unobserved frame (frame_unobserved) whose scratch is vacant: only the
 // locals can own values
 extern helper retire_frame_empty(t:Thread, d:DeadFrame) -> Unit
@@ -824,7 +838,8 @@ extern helper retire_frame_empty(t:Thread, d:DeadFrame) -> Unit
   c _PyRop_RetireFrameEmpty as unit inline
   evidence(
     review: "P4. ceval.c: _PyEval_RetireThreadFrameWithResult without a result.",
-    contract: "As retire_frame, over the fixed slots only.");
+    contract: "As retire_frame, over the fixed slots only, which close in any order:"
+              "nothing sees the frame while they close.");
 
 // The value goes to the caller's return slot; the head where the caller
 // goes on
@@ -1084,6 +1099,7 @@ arm Return.Ordinary split select(thread_frame, live_scratch)
     let caller:Frame = previous_frame(frame);
     let dying:DeadFrame = depart(thread, frame);
     let _:Unit = retire_frame(thread, dying);
+    let _:Unit = drain_finalizers(thread);
     let h:Head = deliver(caller, r);
     publish [] retire [] at Return.Delivered;
     exit return(caller, h);
@@ -1107,9 +1123,11 @@ arm Return.Empty split select(thread_frame, vacant_scratch)
     }
   Plain():
     let _:Unit = retire_frame_empty(thread, dying);
+    let _:Unit = drain_finalizers(thread);
     goto Deliver();
   Observed():
     let _:Unit = retire_frame(thread, dying);
+    let _:Unit = drain_finalizers(thread);
     goto Deliver();
   Deliver():
     let h:Head = deliver(caller, r);
@@ -1200,6 +1218,7 @@ arm Return.Observed split observes
     let caller:Frame = previous_frame(frame);
     let dying:DeadFrame = depart(thread, frame);
     let _:Unit = retire_frame(thread, dying);
+    let _:Unit = drain_finalizers(thread);
     let h:Head = deliver(caller, v);
     publish [] retire [] at Return.Delivered;
     exit return(caller, h);
@@ -1262,7 +1281,7 @@ extern helper python_target_held(t:Thread, f:Frame, fo:O, a:Args) -> Bool
 
 extern helper push_python_held(t:Thread, f:Frame, fn:Src, fo:O, a:Args)
   cases(entered(c:NewFrame), err(e:Err))
-  effects(reads, writes, allocates, releases, raises)
+  effects(reads, writes, allocates, raises)
   spends(fn, a)
   c _PyRop_PushPythonHeld as pointer_or_raised
   evidence(
@@ -1316,7 +1335,7 @@ extern helper star_tuple(t:Thread, f:Frame, fn:Src, a:Args)
 // place; the operands and the tuple are released once it is current
 extern helper push_python_ex(t:Thread, f:Frame, fn:Src, fo:O, ko:O, tup:O, a:Args, fb:Fb<Call>)
   cases(entered(c:NewFrame), err(e:Err))
-  effects(reads, writes, allocates, releases, raises)
+  effects(reads, writes, allocates, raises)
   feedback(read(entry.func_version), read(entry.plan))
   spends(fn, a)
   c _PyRop_PushPythonEx as pointer_or_raised
@@ -1434,7 +1453,7 @@ extern helper plan_fits(t:Thread, f:Frame, fn:B, a:Args, fb:Fb<Call>) -> Bool
 // the plan does not fit binds as push_python does.
 extern helper push_plan(t:Thread, f:Frame, fn:Src, a:Args, fb:Fb<Call>)
   cases(entered(c:NewFrame), err(e:Err))
-  effects(reads, writes, allocates, releases, raises)
+  effects(reads, writes, allocates, raises)
   feedback(read(entry.plan))
   spends(fn, a)
   requires(exact<function>(fn))

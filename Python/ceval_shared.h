@@ -2752,22 +2752,18 @@ _PyEval_frame_clear_and_pop(PyThreadState *tstate, _PyInterpreterFrame *frame,
                     PyValue result);
 
 /* Retire the unlinked frame of a return; the caller holds the result
- * (_PyEval_FrameClearAndPopGeneralWithResult).  The finalizers of the
- * frame's owners run before the result is delivered (a drain point,
- * pycore_finalizer_queue.h). */
+ * (_PyEval_FrameClearAndPopGeneralWithResult).  A release only: the
+ * finalizers of the frame's owners wait in the queue, which the Return arms
+ * drain next (drain_finalizers in Python/register_ops/calls.rop). */
 static inline Py_ALWAYS_INLINE void
 _PyRop_RetireFrame(PyThreadState *tstate, _PyInterpreterFrame *dying)
 {
     if (dying->owner != FRAME_OWNED_BY_THREAD) {
         (void)_PyEval_frame_clear_and_pop(tstate, dying, PyValue_NULL);
+        return;
     }
-    else {
-        _PyThreadState_UpdateLastProfiledFrame(tstate, dying,
-                                               tstate->current_frame);
-        (void)retire_thread_frame(tstate, dying, PyValue_NULL,
-                                  _PyFrame_NumSlots(dying));
-    }
-    _PyFinalizerQueue_DrainPending(tstate);
+    _PyThreadState_UpdateLastProfiledFrame(tstate, dying, tstate->current_frame);
+    (void)retire_thread_frame(tstate, dying, PyValue_NULL, _PyFrame_NumSlots(dying));
 }
 
 /* Whether a frame that returns is seen by no frame object and is not the
@@ -2794,8 +2790,6 @@ _PyRop_RetireFrameEmpty(PyThreadState *tstate, _PyInterpreterFrame *dying)
     Py_DECREF(dying->f_funcobj);
     Py_DECREF(dying->f_executable);
     _PyThreadState_PopFrame(tstate, dying);
-    /* The finalizers of the locals, before the result is delivered */
-    _PyFinalizerQueue_DrainPending(tstate);
 }
 
 

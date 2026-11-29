@@ -255,6 +255,7 @@ arm Two.Both inline
     publish [p = o, q = o2] retire [spent(x), old(p), old(q)] at Two.Done;
     exit next();
 }
+extern helper reenter() -> Unit effects(runs_python) pending;
 """
 
 VERIFY_CASES = [
@@ -287,8 +288,9 @@ VERIFY_CASES = [
      ]),
     ('completion target',
      '  Done(h:Head):\n    exit branch(h);',
-     '  Done(h:Head):\n    let _:Unit = close_one();\n    exit branch(h);', [
-         (197, 17, 'H.Cont', 'control: h (control value by case done of finish at base.rop:192) is used after call close_one (releases) at base.rop:196, which can invalidate it'),
+     '  Done(h:Head):\n    let _:Unit = reenter();\n    exit branch(h);', [
+         (196, 18, 'H.Cont', 'effects: call reenter may runs_python, which effects(reads, raises, releases) does not declare'),
+         (197, 17, 'H.Cont', 'control: h (control value by case done of finish at base.rop:192) is used after call reenter (runs_python) at base.rop:196, which can invalidate it'),
      ]),
     ('join extra owner',
      '  Fits(s:Scaled51):\n    goto Finish(unscale(s));',
@@ -406,11 +408,11 @@ VERIFY_CASES = [
      ]),
     ('heap kill',
      '    guard valid(o) else miss;\n    let item',
-     '    guard valid(o) else miss;\n    let _:Unit = close_one();\n    let item', [
+     '    guard valid(o) else miss;\n    let _:Unit = scribble();\n    let item', [
          (146, 25, 'F.Slot', 'facts: call slot requires type_version(o, r), which no dominating fact proves'),
          (146, 25, 'F.Slot', 'facts: call slot requires has_values(o), which no dominating fact proves'),
-         (146, 30, 'F.Slot', 'borrow: o (heap interior by as_obj(...) at base.rop:137) is used after call close_one (releases) at base.rop:145, which can invalidate it'),
-         (147, 5, 'F.Slot', 'restart: guard present(item) else miss follows call close_one at base.rop:145: the word cannot restart'),
+         (146, 30, 'F.Slot', 'borrow: o (heap interior by as_obj(...) at base.rop:137) is used after call scribble (writes) at base.rop:145, which can invalidate it'),
+         (147, 5, 'F.Slot', 'restart: guard present(item) else miss follows call scribble at base.rop:145: the word cannot restart'),
      ]),
     ('join facts',
      'ensures(next.exact<int>(dst))',
@@ -438,11 +440,12 @@ VERIFY_CASES = [
      ]),
     ('reentry identity',
      '    guard both(l, r) else miss;\n    let a:Scaled51',
-     '    guard both(l, r) else miss;\n    let _:Unit = close_one();\n    let a:Scaled51', [
+     '    guard both(l, r) else miss;\n    let _:Unit = reenter();\n    let a:Scaled51', [
+         (110, 18, 'F.Int', 'effects: call reenter may runs_python, which effects(writes, allocates, raises, releases on (dst)) does not declare'),
          (111, 22, 'F.Int', 'facts: call scale requires inline_int(l), which no dominating fact proves'),
-         (111, 28, 'F.Int', 'borrow: l (read from home by use(x) at base.rop:107) is used after call close_one (releases) at base.rop:110, which can invalidate it'),
+         (111, 28, 'F.Int', 'borrow: l (read from home by use(x) at base.rop:107) is used after call reenter (runs_python) at base.rop:110, which can invalidate it'),
          (112, 22, 'F.Int', 'facts: call scale requires inline_int(r), which no dominating fact proves'),
-         (112, 28, 'F.Int', 'borrow: r (read from home by use(y) at base.rop:108) is used after call close_one (releases) at base.rop:110, which can invalidate it'),
+         (112, 28, 'F.Int', 'borrow: r (read from home by use(y) at base.rop:108) is used after call reenter (runs_python) at base.rop:110, which can invalidate it'),
      ]),
     ('publish releases',
      'arm Two.Both inline\n  effects(writes, releases on (p, q))',
@@ -1131,6 +1134,31 @@ class VerifyTests(unittest.TestCase):
 
     def test_base_is_clean(self):
         self.assertEqual(verify_source(VERIFY_BASE), [])
+
+    # A release runs no Python (the finalizer queue, pyjit/design/jit.md
+    # 2.5): borrows of homes, control values, heap facts and interior
+    # borrows cross it.  Only the restart rule still sees it as an action.
+    RELEASE_CASES = [
+        ('home borrows and their facts',
+         '    guard both(l, r) else miss;\n    let a:Scaled51',
+         '    guard both(l, r) else miss;\n    let _:Unit = close_one();\n    let a:Scaled51',
+         []),
+        ('control value',
+         '  Done(h:Head):\n    exit branch(h);',
+         '  Done(h:Head):\n    let _:Unit = close_one();\n    exit branch(h);',
+         []),
+        ('heap facts and interior borrows',
+         '    guard valid(o) else miss;\n    let item',
+         '    guard valid(o) else miss;\n    let _:Unit = close_one();\n    let item',
+         [(147, 5, 'F.Slot', 'restart: guard present(item) else miss follows call close_one at base.rop:145: the word cannot restart')]),
+    ]
+
+    def test_release_is_not_reentry(self):
+        for name, old, new, expected in self.RELEASE_CASES:
+            with self.subTest(name):
+                self.assertIn(old, VERIFY_BASE)
+                found = verify_source(VERIFY_BASE.replace(old, new, 1))
+                self.assertEqual(sorted(found), sorted(expected))
 
     def test_negative_fixtures(self):
         for name, old, new, expected in VERIFY_CASES:

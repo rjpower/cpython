@@ -11,7 +11,8 @@ goldens are tags (`pyjit-golden-*`).
 
 ## Current worktrees and builds (2026-11-29)
 
-A cleanup on 2026-11-28 removed every inactive worktree, build and branch.
+A cleanup on 2026-11-28 removed every inactive worktree, build and branch;
+on 2026-11-29 ir91's merged unit worktrees, builds and branches went too.
 Unmerged branches survive as `archive/<branch>` tags, local and remote.  The
 retained worktrees and builds below are under `BASE`
 (`/home/power/code/cpython/.worktrees/python-boil-the-ocean/build`):

@@ -288,13 +288,12 @@ arm py.Binary.Extended shared
   %r = frame.Use y : B
   %extension_applies = call.Leaf @extension_applies(%fb, %l, %r) : Bool
   cf.Check %extension_applies
-  %a = call.Leaf @anchor_for_call([x, y]) : Anchors
-  frame.ExtensionAtOrigin %fb, %a -> ok ^Result, err ^Failed
+  frame.ExtensionAtOrigin %fb, %l, %r -> ok ^Result, err ^Failed
 ^Result(%z: O):
-  frame.Publish {dst = %z} retire [roots %a, spent y, spent x, old dst] at py.Binary.Done
+  frame.Publish {dst = %z} retire [spent y, spent x, old dst] at py.Binary.Done
   cf.Exit next
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call(%a, [y, x], %e) : Err
+  %saved = call.Leaf @retire_failed_call([y, x], %e) : Err
   cf.Raise py.Binary.OpFailed, %saved
 }
 
@@ -328,13 +327,14 @@ arm py.Binary.Generic shared
   frame.Publish {dst = %inline_result} retire [spent y, spent x, old dst] at py.Binary.Done
   cf.Exit next
 ^Slots:
-  %a = call.Leaf @anchor_for_call([x, y]) : Anchors
-  frame.BinaryAtOrigin %op, %a -> ok ^Result, err ^Failed
+  %a0 = frame.Use x : B
+  %a1 = frame.Use y : B
+  frame.BinaryAtOrigin %op, %a0, %a1 -> ok ^Result, err ^Failed
 ^Result(%z: O):
-  frame.Publish {dst = %z} retire [roots %a, spent y, spent x, old dst] at py.Binary.Done
+  frame.Publish {dst = %z} retire [spent y, spent x, old dst] at py.Binary.Done
   cf.Exit next
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call(%a, [y, x], %e) : Err
+  %saved = call.Leaf @retire_failed_call([y, x], %e) : Err
   cf.Raise py.Binary.OpFailed, %saved
 }
 
@@ -408,14 +408,12 @@ arm py.AppendText.Text shared
   %r = frame.Use y : B
   %both_exact_str = obj.BothExactStr %l, %r : Bool
   cf.Check %both_exact_str
-  %a = call.Leaf @anchor_for_call([y]) : Anchors
-  %arg = call.Leaf @arg(%a, 0) : B
-  call.Leaf @append_text(x, %arg) -> ok ^Result, err ^Failed
+  call.Leaf @append_text(x, %r) -> ok ^Result, err ^Failed
 ^Result(%z: O):
-  frame.Publish {dst = %z} retire [roots %a, spent y, old dst] at py.AppendText.Done
+  frame.Publish {dst = %z} retire [spent y, old dst] at py.AppendText.Done
   cf.Exit next
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call(%a, [y], %e) : Err
+  %saved = call.Leaf @retire_failed_call([y], %e) : Err
   cf.Raise py.AppendText.Failed, %saved
 }
 
@@ -430,13 +428,14 @@ arm py.AppendText.Generic shared
 ^Retry(%t: Ticket<Binary>):
   cf.Exit again(%t)
 ^Run:
-  %a = call.Leaf @anchor_for_call([x, y]) : Anchors
-  frame.BinaryAtOrigin %op, %a -> ok ^Result, err ^Failed
+  %a0 = frame.Use x : B
+  %a1 = frame.Use y : B
+  frame.BinaryAtOrigin %op, %a0, %a1 -> ok ^Result, err ^Failed
 ^Result(%z: O):
-  frame.Publish {dst = %z} retire [roots %a, spent y, spent x, old dst] at py.AppendText.Done
+  frame.Publish {dst = %z} retire [spent y, spent x, old dst] at py.AppendText.Done
   cf.Exit next
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call(%a, [y, x], %e) : Err
+  %saved = call.Leaf @retire_failed_call([y, x], %e) : Err
   cf.Raise py.AppendText.OpFailed, %saved
 }
 

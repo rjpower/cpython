@@ -108,86 +108,66 @@ extern helper @slice_from_parts(parts: Span<Src>)
     contract: "Two or three parts. The slice takes counts of its own; a finalizer may run when a"
               "temporary closes. The pending error is set aside while it does.");
 
-// Each macro runs its row once on the anchored operands.  A redirect that
-// won while Python ran discharges the result that was not committed.
-macro frame.GetitemAtOrigin(%a: Anchors)
+// Each macro runs its row once on the operands as read before the call
+macro frame.GetitemAtOrigin(%a0: B, %a1: B)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, raises, releases)
   feedback()
-  borrows(a)
 {
 ^entry:
-  %arg = call.Leaf @arg(%a, 0) : B
-  %arg1 = call.Leaf @arg(%a, 1) : B
-  call.Leaf @_PyEval_value_subscript(%arg, %arg1) -> ok ^Check, err ^Failed
+  call.Leaf @_PyEval_value_subscript(%a0, %a1) -> ok ^Check, err ^Failed
 ^Check(%value: O):
   cf.Exit ok(%value)
 ^Failed(%e: Err):
   cf.Exit err(%e)
 }
 
-macro frame.BinarySliceAtOrigin(%a: Anchors)
+macro frame.BinarySliceAtOrigin(%a0: B, %a1: B, %a2: B)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, raises, releases)
   feedback()
-  borrows(a)
 {
 ^entry:
-  %arg = call.Leaf @arg(%a, 0) : B
-  %arg1 = call.Leaf @arg(%a, 1) : B
-  %arg2 = call.Leaf @arg(%a, 2) : B
-  call.Leaf @value_binary_slice(%arg, %arg1, %arg2) -> ok ^Check, err ^Failed
+  call.Leaf @value_binary_slice(%a0, %a1, %a2) -> ok ^Check, err ^Failed
 ^Check(%value: O):
   cf.Exit ok(%value)
 ^Failed(%e: Err):
   cf.Exit err(%e)
 }
 
-macro frame.SetitemAtOrigin(%a: Anchors)
+macro frame.SetitemAtOrigin(%a0: B, %a1: B, %a2: B)
   cases(ok(), err(%e: Err))
   effects(runs_python, raises)
   feedback()
-  borrows(a)
 {
 ^entry:
-  %arg = call.Leaf @arg(%a, 0) : B
-  %arg1 = call.Leaf @arg(%a, 1) : B
-  %arg2 = call.Leaf @arg(%a, 2) : B
-  call.Leaf @value_set_item(%arg, %arg1, %arg2) -> ok ^Check, err ^Failed
+  call.Leaf @value_set_item(%a0, %a1, %a2) -> ok ^Check, err ^Failed
 ^Check:
   cf.Exit ok
 ^Failed(%e: Err):
   cf.Exit err(%e)
 }
 
-macro frame.DelitemAtOrigin(%a: Anchors)
+macro frame.DelitemAtOrigin(%a0: B, %a1: B)
   cases(ok(), err(%e: Err))
   effects(runs_python, raises)
   feedback()
-  borrows(a)
 {
 ^entry:
-  %arg = call.Leaf @arg(%a, 0) : B
-  %arg1 = call.Leaf @arg(%a, 1) : B
-  call.Leaf @value_del_item(%arg, %arg1) -> ok ^Check, err ^Failed
+  call.Leaf @value_del_item(%a0, %a1) -> ok ^Check, err ^Failed
 ^Check:
   cf.Exit ok
 ^Failed(%e: Err):
   cf.Exit err(%e)
 }
 
-macro frame.StoreSliceAtOrigin(%a: Anchors)
+macro frame.StoreSliceAtOrigin(%a0: B, %a1: B, %a2: B, %a3: B)
   cases(ok(), err(%e: Err))
   effects(runs_python, raises)
   feedback()
-  borrows(a)
 {
 ^entry:
-  %arg = call.Leaf @arg(%a, 0) : B
-  %arg1 = call.Leaf @arg(%a, 1) : B
-  %arg2 = call.Leaf @arg(%a, 2) : B
-  %arg3 = call.Leaf @arg(%a, 3) : B
-  call.Leaf @value_store_slice(%arg, %arg1, %arg2, %arg3) -> ok ^Check, err ^Failed
+  call.Leaf @value_store_slice(%a0, %a1, %a2, %a3) -> ok ^Check, err ^Failed
 ^Check:
   cf.Exit ok
 ^Failed(%e: Err):
@@ -259,13 +239,14 @@ arm py.GetItem.Generic split
   %c = call.Leaf @push_getitem(%thread, %frame, %site, obj, key) : NewFrame
   frame.Enter %c resume py.GetItem.Returned
 ^Lookup:
-  %a = call.Leaf @anchor_for_call([obj, key]) : Anchors
-  frame.GetitemAtOrigin %a -> ok ^Result, err ^Failed
+  %a0 = frame.Use obj : B
+  %a1 = frame.Use key : B
+  frame.GetitemAtOrigin %a0, %a1 -> ok ^Result, err ^Failed
 ^Result(%z: O):
-  frame.Publish {dst = %z} retire [roots %a, spent key, spent obj, old dst] at py.GetItem.Done
+  frame.Publish {dst = %z} retire [spent key, spent obj, old dst] at py.GetItem.Done
   cf.Exit next
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call(%a, [key, obj], %e) : Err
+  %saved = call.Leaf @retire_failed_call([key, obj], %e) : Err
   cf.Raise py.GetItem.Failed, %saved
 }
 
@@ -279,13 +260,15 @@ arm py.SetItem.Generic shared
 ^Retry(%t: Ticket<Item>):
   cf.Exit again(%t)
 ^Run:
-  %a = call.Leaf @anchor_for_call([obj, key, value]) : Anchors
-  frame.SetitemAtOrigin %a -> ok ^Result, err ^Failed
+  %a0 = frame.Use obj : B
+  %a1 = frame.Use key : B
+  %a2 = frame.Use value : B
+  frame.SetitemAtOrigin %a0, %a1, %a2 -> ok ^Result, err ^Failed
 ^Result:
-  frame.Publish {} retire [roots %a, spent key, spent obj, spent value] at py.SetItem.Done
+  frame.Publish {} retire [spent key, spent obj, spent value] at py.SetItem.Done
   cf.Exit next
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call(%a, [key, obj, value], %e) : Err
+  %saved = call.Leaf @retire_failed_call([key, obj, value], %e) : Err
   cf.Raise py.SetItem.Failed, %saved
 }
 
@@ -295,13 +278,14 @@ arm py.DelItem.Generic shared
   exits(next, raise)
 {
 ^entry:
-  %a = call.Leaf @anchor_for_call([obj, key]) : Anchors
-  frame.DelitemAtOrigin %a -> ok ^Result, err ^Failed
+  %a0 = frame.Use obj : B
+  %a1 = frame.Use key : B
+  frame.DelitemAtOrigin %a0, %a1 -> ok ^Result, err ^Failed
 ^Result:
-  frame.Publish {} retire [roots %a, spent key, spent obj] at py.DelItem.Done
+  frame.Publish {} retire [spent key, spent obj] at py.DelItem.Done
   cf.Exit next
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call(%a, [key, obj], %e) : Err
+  %saved = call.Leaf @retire_failed_call([key, obj], %e) : Err
   cf.Raise py.DelItem.Failed, %saved
 }
 
@@ -311,14 +295,15 @@ arm py.SliceRead.Generic shared
   exits(next, raise)
 {
 ^entry:
-  %a = call.Leaf @anchor_for_call([obj, start, stop]) : Anchors
-  frame.BinarySliceAtOrigin %a -> ok ^Result, err ^Failed
+  %a0 = frame.Use obj : B
+  %a1 = frame.Use start : B
+  %a2 = frame.Use stop : B
+  frame.BinarySliceAtOrigin %a0, %a1, %a2 -> ok ^Result, err ^Failed
 ^Result(%z: O):
-  frame.Publish {dst = %z} retire [roots %a, spent stop, spent start, spent obj,
-      old dst] at py.SliceRead.Done
+  frame.Publish {dst = %z} retire [spent stop, spent start, spent obj, old dst] at py.SliceRead.Done
   cf.Exit next
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call(%a, [stop, start, obj], %e) : Err
+  %saved = call.Leaf @retire_failed_call([stop, start, obj], %e) : Err
   cf.Raise py.SliceRead.Failed, %saved
 }
 
@@ -328,14 +313,16 @@ arm py.SliceWrite.Generic shared
   exits(next, raise)
 {
 ^entry:
-  %a = call.Leaf @anchor_for_call([obj, start, stop, value]) : Anchors
-  frame.StoreSliceAtOrigin %a -> ok ^Result, err ^Failed
+  %a0 = frame.Use obj : B
+  %a1 = frame.Use start : B
+  %a2 = frame.Use stop : B
+  %a3 = frame.Use value : B
+  frame.StoreSliceAtOrigin %a0, %a1, %a2, %a3 -> ok ^Result, err ^Failed
 ^Result:
-  frame.Publish {} retire [roots %a, spent stop, spent start, spent obj,
-      spent value] at py.SliceWrite.Done
+  frame.Publish {} retire [spent stop, spent start, spent obj, spent value] at py.SliceWrite.Done
   cf.Exit next
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call(%a, [stop, start, obj, value], %e) : Err
+  %saved = call.Leaf @retire_failed_call([stop, start, obj, value], %e) : Err
   cf.Raise py.SliceWrite.Failed, %saved
 }
 
@@ -503,8 +490,8 @@ extern helper @list_slice(%v: B, %s: B)
   evidence(
     review: "Reviewed IT. listobject.c _PyList_SliceSubscript: the bounds may be objects with"
             "__index__.",
-    contract: "Both operands borrowed, a list and a slice, which the arm's guards prove before it"
-              "anchors them. The result is owned, or NULL with an exception set.");
+    contract: "Both operands borrowed, a list and a slice, which the arm's guards prove before the"
+              "call. The result is owned, or NULL with an exception set.");
 
 extern helper @dict_store(%v: B, %k: B, %x: B)
   cases(ok(), err(%e: Err))
@@ -515,33 +502,26 @@ extern helper @dict_store(%v: B, %k: B, %x: B)
     contract: "The operands are borrowed; the dict takes a count of the value. Callbacks:"
               "__hash__, __eq__ of keys.");
 
-macro frame.ListSliceAtOrigin(%a: Anchors)
+macro frame.ListSliceAtOrigin(%a0: B, %a1: B)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, raises, releases)
   feedback()
-  borrows(a)
 {
 ^entry:
-  %arg = call.Leaf @arg(%a, 0) : B
-  %arg1 = call.Leaf @arg(%a, 1) : B
-  call.Leaf @list_slice(%arg, %arg1) -> ok ^Check, err ^Failed
+  call.Leaf @list_slice(%a0, %a1) -> ok ^Check, err ^Failed
 ^Check(%value: O):
   cf.Exit ok(%value)
 ^Failed(%e: Err):
   cf.Exit err(%e)
 }
 
-macro frame.DictStoreAtOrigin(%a: Anchors)
+macro frame.DictStoreAtOrigin(%a0: B, %a1: B, %a2: B)
   cases(ok(), err(%e: Err))
   effects(runs_python, raises)
   feedback()
-  borrows(a)
 {
 ^entry:
-  %arg = call.Leaf @arg(%a, 0) : B
-  %arg1 = call.Leaf @arg(%a, 1) : B
-  %arg2 = call.Leaf @arg(%a, 2) : B
-  call.Leaf @dict_store(%arg, %arg1, %arg2) -> ok ^Check, err ^Failed
+  call.Leaf @dict_store(%a0, %a1, %a2) -> ok ^Check, err ^Failed
 ^Check:
   cf.Exit ok
 ^Failed(%e: Err):
@@ -741,13 +721,12 @@ arm py.GetItem.ListSlice shared over(locals: TTT; rest) entry(list_slice)
   cf.Check %exact_list
   %exact_slice = obj.ExactSlice %s : Bool
   cf.Check %exact_slice
-  %a = call.Leaf @anchor_for_call([obj, key]) : Anchors
-  frame.ListSliceAtOrigin %a -> ok ^Result, err ^Failed
+  frame.ListSliceAtOrigin %l, %s -> ok ^Result, err ^Failed
 ^Result(%z: O):
-  frame.Publish {dst = %z} retire [roots %a, spent key, spent obj, old dst] at py.GetItem.Done
+  frame.Publish {dst = %z} retire [spent key, spent obj, old dst] at py.GetItem.Done
   cf.Exit next
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call(%a, [key, obj], %e) : Err
+  %saved = call.Leaf @retire_failed_call([key, obj], %e) : Err
   cf.Raise py.GetItem.Failed, %saved
 }
 
@@ -766,13 +745,14 @@ arm py.GetItem.Dict inline over(locals: TTL, TTT; rest) entry(dict)
   frame.Publish {dst = %first} retire [spent key, spent obj, old dst] at py.GetItem.Done
   cf.Exit next
 ^Slow:
-  %a = call.Leaf @anchor_for_call([obj, key]) : Anchors
-  frame.GetitemAtOrigin %a -> ok ^Result, err ^Failed
+  %a0 = frame.Use obj : B
+  %a1 = frame.Use key : B
+  frame.GetitemAtOrigin %a0, %a1 -> ok ^Result, err ^Failed
 ^Result(%z: O):
-  frame.Publish {dst = %z} retire [roots %a, spent key, spent obj, old dst] at py.GetItem.Done
+  frame.Publish {dst = %z} retire [spent key, spent obj, old dst] at py.GetItem.Done
   cf.Exit next
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call(%a, [key, obj], %e) : Err
+  %saved = call.Leaf @retire_failed_call([key, obj], %e) : Err
   cf.Raise py.GetItem.Failed, %saved
 }
 
@@ -796,13 +776,15 @@ arm py.SetItem.ListIndex inline over(locals: TLT, TTT; rest) entry(list_index)
   frame.Publish {} retire [owned %old, spent key, spent obj, spent value] at py.SetItem.Done
   cf.Exit next
 ^Slow:
-  %a = call.Leaf @anchor_for_call([obj, key, value]) : Anchors
-  frame.SetitemAtOrigin %a -> ok ^Slowed, err ^Failed
+  %a0 = frame.Use obj : B
+  %a1 = frame.Use key : B
+  %a2 = frame.Use value : B
+  frame.SetitemAtOrigin %a0, %a1, %a2 -> ok ^Slowed, err ^Failed
 ^Slowed:
-  frame.Publish {} retire [roots %a, spent key, spent obj, spent value] at py.SetItem.Done
+  frame.Publish {} retire [spent key, spent obj, spent value] at py.SetItem.Done
   cf.Exit next
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call(%a, [key, obj, value], %e) : Err
+  %saved = call.Leaf @retire_failed_call([key, obj, value], %e) : Err
   cf.Raise py.SetItem.Failed, %saved
 }
 
@@ -815,12 +797,13 @@ arm py.SetItem.Dict inline entry(dict)
   %l = frame.Use obj : B
   %dict_assign_slot = obj.DictAssignSlot %l : Bool
   cf.Check %dict_assign_slot
-  %a = call.Leaf @anchor_for_call([obj, key, value]) : Anchors
-  frame.DictStoreAtOrigin %a -> ok ^Result, err ^Failed
+  %a1 = frame.Use key : B
+  %a2 = frame.Use value : B
+  frame.DictStoreAtOrigin %l, %a1, %a2 -> ok ^Result, err ^Failed
 ^Result:
-  frame.Publish {} retire [roots %a, spent key, spent obj, spent value] at py.SetItem.Done
+  frame.Publish {} retire [spent key, spent obj, spent value] at py.SetItem.Done
   cf.Exit next
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call(%a, [key, obj, value], %e) : Err
+  %saved = call.Leaf @retire_failed_call([key, obj, value], %e) : Err
   cf.Raise py.SetItem.Failed, %saved
 }

@@ -67,6 +67,10 @@ static_assert(_Generic(((_PyFbCall *)0)->plan, _PyBindPlan: 1, default: 0),
               "schema Call.plan: _PyFbCall.plan is not _PyBindPlan");
 static_assert(_Generic(((_PyFbCall *)0)->callee, _PyFbCallee: 1, default: 0),
               "schema Call.callee: _PyFbCall.callee is not _PyFbCallee");
+static_assert(_Generic(((_PyFbCall *)0)->seen.key, uint32_t: 1, default: 0),
+              "schema Call.target: _PyFbCall.seen.key is not uint32_t");
+static_assert(_Generic(((_PyFbCall *)0)->seen.count, uint32_t: 1, default: 0),
+              "schema Call.count: _PyFbCall.seen.count is not uint32_t");
 static_assert(offsetof(_PyFbCall, callee) == offsetof(_PyFbCall, plan),
               "schema Call: _PyFbCall.callee does not share plan's storage");
 static_assert(_Generic(((_PyAttrRecipe *)0)->type_version, uint32_t: 1, default: 0),
@@ -97,6 +101,7 @@ static_assert(_Generic(((_PyGlobalRecipe *)0)->index, uint32_t: 1, default: 0),
 #pragma clang diagnostic push
 #pragma clang diagnostic error "-Wignored-attributes"
 #endif
+static Py_ALWAYS_INLINE void _PyRop_RecordCallTarget(PyValueBorrow, const _PyFbCall *);
 static Py_ALWAYS_INLINE bool _PyRop_ExactPositional(_PyInterpreterFrame *, const _PyIRWord *, const _PyFbCall *);
 static Py_ALWAYS_INLINE _PyInterpreterFrame *_PyRop_PushExact(PyThreadState *, _PyInterpreterFrame *, PyValue *, const _PyIRWord *, const _PyFbCall *);
 static Py_ALWAYS_INLINE _PyInterpreterFrame *_PyRop_PushBoundExact(PyThreadState *, _PyInterpreterFrame *, PyValue *, const _PyIRWord *, const _PyFbCall *);

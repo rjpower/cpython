@@ -25,15 +25,13 @@ extern helper @value_length(%v: B)
     contract: "v is borrowed on every path; the result is a new owner (a box above the inline"
               "range), or NULL with an exception set. A __len__ may run Python.");
 
-macro frame.LengthAtOrigin(%a: Anchors)
+macro frame.LengthAtOrigin(%a0: B)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, raises, releases)
   feedback()
-  borrows(a)
 {
 ^entry:
-  %arg = call.Leaf @arg(%a, 0) : B
-  call.Leaf @value_length(%arg) -> ok ^Check, err ^Failed
+  call.Leaf @value_length(%a0) -> ok ^Check, err ^Failed
 ^Check(%value: O):
   cf.Exit ok(%value)
 ^Failed(%e: Err):
@@ -46,14 +44,13 @@ arm py.Length.Size shared
   exits(next, raise)
 {
 ^entry:
-  %a = call.Leaf @anchor_for_call([value]) : Anchors
-  frame.LengthAtOrigin %a -> ok ^Finish, err ^Failed
+  %a0 = frame.Use value : B
+  frame.LengthAtOrigin %a0 -> ok ^Finish, err ^Failed
 ^Finish(%z: O):
-  frame.Publish {dst = %z} retire [roots %a, old dst] at py.Length.Done
+  frame.Publish {dst = %z} retire [old dst] at py.Length.Done
   cf.Exit next
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call(%a, [], %e) : Err
-  cf.Raise py.Length.Failed, %saved
+  cf.Raise py.Length.Failed, %e
 }
 
 // Pattern: whether the subject's type is a mapping or a sequence.  The
@@ -100,7 +97,8 @@ point py.PatternClass.Failed(current, site, pending) keep() spent(parts) defs();
 
 point py.PatternClass.Done(current, next_head, clear) keep() spent(parts) defs(dst);
 
-extern helper @match_class(%count: U16, %s: B, %c: B, %n: B)
+// The subject, the class and the attribute names, read in their homes
+extern helper @match_class(%count: U16, parts: Span<Src>)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, allocates, raises)
   c _PyRop_MatchClass as value_or_null
@@ -122,37 +120,19 @@ extern helper @retire_sources(s: Span<Src>)
     contract: "Takes each temporary source out of its home and closes it; a local is left. A"
               "finalizer may run Python. It does not fail.");
 
-macro frame.MatchClassAtOrigin(%count: U16, %a: Anchors)
-  cases(ok(%z: O), err(%e: Err))
-  effects(runs_python, raises, releases)
-  feedback()
-  borrows(a)
-{
-^entry:
-  %arg = call.Leaf @arg(%a, 0) : B
-  %arg1 = call.Leaf @arg(%a, 1) : B
-  %arg2 = call.Leaf @arg(%a, 2) : B
-  call.Leaf @match_class(%count, %arg, %arg1, %arg2) -> ok ^Check, err ^Failed
-^Check(%value: O):
-  cf.Exit ok(%value)
-^Failed(%e: Err):
-  cf.Exit err(%e)
-}
-
 arm py.PatternClass.Match shared
   effects(runs_python, writes, allocates, raises, releases on (dst))
   feedback()
   exits(next, raise)
 {
 ^entry:
-  %a = call.Leaf @anchor_for_call(parts) : Anchors
-  frame.MatchClassAtOrigin %count, %a -> ok ^Finish, err ^Failed
+  call.Leaf @match_class(%count, parts) -> ok ^Finish, err ^Failed
 ^Finish(%z: O):
   call.Leaf @retire_sources(parts) : Unit
-  frame.Publish {dst = %z} retire [roots %a, old dst] at py.PatternClass.Done
+  frame.Publish {dst = %z} retire [old dst] at py.PatternClass.Done
   cf.Exit next
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call(%a, parts, %e) : Err
+  %saved = call.Leaf @retire_failed_call(parts, %e) : Err
   cf.Raise py.PatternClass.Failed, %saved
 }
 
@@ -176,16 +156,13 @@ extern helper @match_keys(%s: B, %k: B)
               "subject; the compiler built the keys); the result is a new owner, or NULL with an"
               "exception set. A mapping's get may run Python.");
 
-macro frame.MatchKeysAtOrigin(%a: Anchors)
+macro frame.MatchKeysAtOrigin(%a0: B, %a1: B)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, raises, releases)
   feedback()
-  borrows(a)
 {
 ^entry:
-  %arg = call.Leaf @arg(%a, 0) : B
-  %arg1 = call.Leaf @arg(%a, 1) : B
-  call.Leaf @match_keys(%arg, %arg1) -> ok ^Check, err ^Failed
+  call.Leaf @match_keys(%a0, %a1) -> ok ^Check, err ^Failed
 ^Check(%value: O):
   cf.Exit ok(%value)
 ^Failed(%e: Err):
@@ -198,14 +175,14 @@ arm py.PatternKeys.Match shared
   exits(next, raise)
 {
 ^entry:
-  %a = call.Leaf @anchor_for_call([subject, keys]) : Anchors
-  frame.MatchKeysAtOrigin %a -> ok ^Finish, err ^Failed
+  %a0 = frame.Use subject : B
+  %a1 = frame.Use keys : B
+  frame.MatchKeysAtOrigin %a0, %a1 -> ok ^Finish, err ^Failed
 ^Finish(%z: O):
-  frame.Publish {dst = %z} retire [roots %a, old dst] at py.PatternKeys.Done
+  frame.Publish {dst = %z} retire [old dst] at py.PatternKeys.Done
   cf.Exit next
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call(%a, [], %e) : Err
-  cf.Raise py.PatternKeys.Failed, %saved
+  cf.Raise py.PatternKeys.Failed, %e
 }
 
 // 1E: displays, updates, comprehension insertion, keyword merge, unpack

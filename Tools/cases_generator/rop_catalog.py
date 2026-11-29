@@ -76,7 +76,6 @@ class Handle(enum.Enum):
     # reads and writes, never a local's
     Part = "Part"
     Args = "Args"
-    Anchors = "Anchors"
     Err = "Err"
     Route = "Route"
     Claim = "Claim"
@@ -154,7 +153,7 @@ SCHEMA_FIELDS: dict[Schema, tuple[str, ...]] = {
     Schema.Iter: ("kind", "type_version", "func_version"),
     Schema.Send: ("kind", "func_version"),
     Schema.Call: ("kind", "func_version", "type_version", "argcount", "convention",
-                  "plan", "callee"),
+                  "plan", "callee", "target", "count"),
     Schema.Super: ("kind", "type_version"),
 }
 
@@ -254,7 +253,10 @@ FB_LAYOUT: dict[Schema, CLayout] = {
         "type_version": CField("type_version", _U32),
         "argcount": _NONE, "convention": _NONE,
         "plan": CField("plan", "_PyBindPlan"),
-        "callee": CField("callee", "_PyFbCallee")},
+        "callee": CField("callee", "_PyFbCallee"),
+        # What the generic arms saw called (_PyFbCallTarget)
+        "target": CField("seen.key", _U32),
+        "count": CField("seen.count", _U32)},
         # A general call's plan, or an exact call's callee
         unions=(CUnion(("plan", "callee"), ("plan", "callee")),)),
 }
@@ -357,7 +359,6 @@ class DebtKind(enum.Enum):
     """The linear operands of `publish ... retire [...]`."""
     spent = "spent"
     old = "old"
-    roots = "roots"
     owned = "owned"
 
 
@@ -488,8 +489,7 @@ ENVIRONMENT_C = {
 # Types of which an owner, error or resource must be accounted for: `_`
 # cannot discard them (rule 2), and F1 tracks them as linear tokens.
 LINEAR_HANDLES = frozenset({Handle.O, Handle.Err, Handle.Claim, Handle.Pin,
-                            Handle.Anchors, Handle.NewFrame, Handle.DeadFrame,
-                            Handle.Route})
+                            Handle.NewFrame, Handle.DeadFrame, Handle.Route})
 LINEAR_SCHEMA_CTORS = frozenset({SchemaCtor.Ticket})
 
 
@@ -753,7 +753,7 @@ CONVENTIONS: dict[str, Convention] = {c.name: c for c in (
           single=True),
     _conv("borrow", CReturn.borrow, COutcome(CTest.always, _RES, (_RES,), False),
           single=True),
-    # The result is the C type of the logical handle (Anchors)
+    # The result is the C type of the logical handle (Err)
     _conv("handle", CReturn.handle, COutcome(CTest.always, _RES, (_RES,), False),
           single=True),
     _conv("pointer", CReturn.pointer, COutcome(CTest.always, _RES, (_RES,), False),

@@ -12,6 +12,7 @@ with test_tools.imports_under_tool("cases_generator"):
     import ir_metadata_generator
     import lexer
     import rop_check
+    import rop_model
     import rop_print
     import rop_syntax
     import stack_ops
@@ -22,6 +23,10 @@ with test_tools.imports_under_tool("cases_generator"):
 LAYOUTS = rop_syntax.parse_file(rop_check.ROP_DIR / "lib" / "layouts.rop")
 
 ROP_DIR = Path(test_tools.basepath) / "Python" / "register_ops"
+
+
+def branch_cond(b):
+    return b.term.cond if isinstance(b.term, rop_model.Branch) else None
 
 
 def rop_files() -> list[Path]:
@@ -131,6 +136,26 @@ class ParseTests(unittest.TestCase):
                 text = rop_print.print_file(parsed)
                 self.assertEqual(rop_syntax.parse(text, str(path)), parsed)
                 self.assertEqual(rop_print.print_file(rop_syntax.parse(text, "x")), text)
+
+    def test_checked_bodies_are_the_parsed_bodies(self):
+        # One flat model: the checker keeps every statement as parsed, a let
+        # named like its operation (%is_object = val.IsObject ...) included
+        files = [rop_syntax.parse_file(path) for path in rop_files()]
+        program = rop_check.check(files)
+        parsed = {d.name: d.graph for f in files for d in f.decls
+                  if isinstance(d, rop_model.Macro) and d.graph is not None}
+        self.assertTrue(parsed)
+        # The blocks an allocation's failure edge splits aside, and the
+        # edges' resolved frequencies
+        for name, graph in parsed.items():
+            checked = program.macros[name].graph
+            if len(checked.blocks) != len(graph.blocks):
+                continue
+            with self.subTest(name):
+                self.assertEqual([b.stmts for b in checked.blocks],
+                                 [b.stmts for b in graph.blocks])
+                self.assertEqual([branch_cond(b) for b in checked.blocks],
+                                 [branch_cond(b) for b in graph.blocks])
 
     def test_vector_bindings(self):
         # d[] = s[] and d[] = dup(s[]) bind span operands; d[] = v binds the

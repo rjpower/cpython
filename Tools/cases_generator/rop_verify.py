@@ -40,15 +40,15 @@ from rop_catalog import (AccessMode, BuiltinType, DebtKind, Effect, ExcRole, Fac
                          FrameRole, Handle, Mutability, PcRole, Region, SchemaCtor, Wrap)
 from rop_check import (COLD_EXITS, CONVENTIONS, CANDIDATE, COUNT, FRAME_ALLOCATE, ROP_DIR,
                        UNWRAP, source_files, Program, feedback_schemas,
-                       is_linear, is_source, result_cases)
+                       is_source, result_cases)
 import rop_check
 from rop_model import (GuardedKind, RESULT_CASE, Arm, Binding, Block, BoolLit, Branch, Call,
                        EffectDecl,
-                       CallTerm, Cases, Contract, Diagnostic, Each, Exit, Expr, Extern,
+                       CallTerm, Cases, Contract, Diagnostic, Each, Exit, Operand, Extern,
                        FactUse, Family, Goto, Guard, HandleType, Let, Macro, Name, Nat,
                        Null, Param, Point, Publish, Returns, SchemaType, SpanLit, SrcSpan,
                        Target, Type, WordKind, WrapType, DISCARD, ENTRY, Edge, EdgeLabel, Freq, Graph,
-                       Resume, Stmt, flat_stmts, term_edges, with_edges, ALLOC_FAILED, Debt)
+                       Resume, Stmt, flat_stmts, is_linear, term_edges, with_edges, ALLOC_FAILED, Debt)
 import rop_alloc
 from rop_alloc import ALLOC_PENDING
 from rop_print import effect_text, exit_label, expr_text, op_label, type_text
@@ -250,12 +250,16 @@ class State:
     # which the closes and their drain precede as its tail, and die at the
     # next statement (run_block)
     exit_facts: frozenset[FactT] = frozenset()
+    # The facts that each test value's truth proves (`%t = obj.TypeIs %o,
+    # %r`), as they stood when the test ran: cf.Check %t and cf.Branch %t
+    # grant them, and they die by the same kills as `facts`
+    tests: dict[str, frozenset[FactT]] = field(default_factory=dict)
 
     def copy(self) -> "State":
         return State(dict(self.live), dict(self.gone), dict(self.homes), set(self.facts),
                      dict(self.refs), dict(self.dead), dict(self.alias), self.action,
                      self.commit, self.points, self.published, self.marked, self.pending,
-                     dict(self.fresh), self.exit_facts)
+                     dict(self.fresh), self.exit_facts, dict(self.tests))
 
     def canonical(self, name: str) -> str:
         while name in self.alias:
@@ -951,6 +955,7 @@ def merge(w: Walk, b: Block, edges: list[tuple[str, State]]) -> State:
     for s in states[1:]:
         out.facts &= s.facts
         out.exit_facts &= s.exit_facts
+        out.tests = {k: v & s.tests[k] for k, v in out.tests.items() if k in s.tests}
         out.fresh = {k: v for k, v in out.fresh.items() if s.fresh.get(k) == v}
         out.live = {k: v for k, v in out.live.items() if k in s.live}
         out.gone.update(s.gone)
@@ -1024,9 +1029,10 @@ def check_not_out(w: Walk, name: str, span: SrcSpan) -> None:
                  f"{type_text(w.operands[group])}: the word defines it")
 
 
-def value(w: Walk, st: State, e: Expr, want: Type | None = None,
+def value(w: Walk, st: State, e: Operand | Call, want: Type | None = None,
           name: str | None = None) -> str | None:
-    """Evaluate e: its value identity, or None for a literal."""
+    """Evaluate an operand or a let's operation: its value identity, or None
+    for a literal."""
     if isinstance(e, Name):
         check_alive(w, st, e.name, e.span)
         check_not_out(w, e.name, e.span)
@@ -1076,7 +1082,7 @@ def indexed_take(w: Walk, st: State, e: Call, vid: str) -> None:
     st.live[vid] = Token(e.span, what, span.name)
 
 
-def require_present(w: Walk, st: State, e: Expr, span: SrcSpan, what: str) -> None:
+def require_present(w: Walk, st: State, e: Operand, span: SrcSpan, what: str) -> None:
     """An optional source operand (Maybe<Src>) is read, acquired or spent
     only where val.Present(x) holds: a select item or a test grants it"""
     if not isinstance(e, Name):
@@ -1399,7 +1405,7 @@ CALLEE_SLOTS = "Callee.nslots"
 ARENA_BOUNDS = frozenset(("Thread.datastack_top", "Thread.datastack_limit"))
 
 
-def callee_entry(w: Walk, e: Expr, seen: set[str]) -> str | None:
+def callee_entry(w: Walk, e: Operand | Call, seen: set[str]) -> str | None:
     """The call entry fb when e is `obj.LoadField (fb.Load %fb, callee),
     Callee.nslots`, followed through lets"""
     if isinstance(e, Name):
@@ -1527,8 +1533,10 @@ def kill(w: Walk, st: State, effects: frozenset[Effect], span: SrcSpan, what: st
                 copy_facts(st, canon, n, heap=False)
     if reentry:
         written = None
-    st.facts = {f for f in st.facts if survives(w, f, written)
-                and not (reentry and any(s in homes for s in f.subjects))}
+    def alive(f: FactT) -> bool:
+        return survives(w, f, written) and not (reentry and any(s in homes for s in f.subjects))
+    st.facts = {f for f in st.facts if alive(f)}
+    st.tests = {t: frozenset(f for f in fs if alive(f)) for t, fs in st.tests.items()}
     for n, ref in st.refs.items():
         if n in st.dead:
             continue
@@ -1538,7 +1546,7 @@ def kill(w: Walk, st: State, effects: frozenset[Effect], span: SrcSpan, what: st
             st.dead[n] = why
 
 
-def apply_call(w: Walk, st: State, callee: Callee, exprs: tuple[Expr, ...],
+def apply_call(w: Walk, st: State, callee: Callee, exprs: tuple[Operand, ...],
                args: list[str | None], span: SrcSpan) -> None:
     """A call of a row or macro at its declaration: its requires, the
     borrows it crosses, its parameter modes, its effects, feedback and
@@ -1645,38 +1653,28 @@ def ensure(w: Walk, st: State, callee: Callee, case: str, args: list[str | None]
                           tuple(st.canonical(s) for s in subjects if s is not None)))
 
 
-def condition(w: Walk, st: State, e: Expr) -> tuple[str | None, list[FactT]]:
+def condition(w: Walk, st: State, e: Operand) -> tuple[str | None, list[FactT]]:
     """Evaluate a guard or branch condition: the facts its true edge gains,
-    exactly those of its row's test(...)."""
+    those that the test which computed it proves (State.tests)."""
     vid = value(w, st, e)
-    if not isinstance(e, Call):
+    if not isinstance(e, Name):
         return vid, []
+    return vid, sorted(st.tests.get(e.name, ()), key=FactT.text)
+
+
+def test_facts(w: Walk, st: State, e: Call) -> frozenset[FactT] | None:
+    """The facts a call of a `test` row or macro proves when it is true,
+    of the value identities of its arguments; None for any other call"""
     row = w.program.externs.get(e.callee) or w.program.macros.get(e.callee)
     if row is None or not row.test:
-        return vid, []
+        return None
     names = {p.name: arg for p, arg in zip(row.params, e.args)}
     facts = []
     for f in row.test:
-        subjects = []
-        for s in f.subjects:
-            arg = names.get(s)
-            sub = subject_of(st, arg)
-            if sub is None:
-                break
-            subjects.append(sub)
-        else:
-            facts.append(FactT(f.fact, f.type_arg, tuple(subjects)))
-    return vid, facts
-
-
-def subject_of(st: State, arg: Expr | None) -> str | None:
-    """The value identity a test argument names: a name, or use(x) of a
-    home, whose value is the home's."""
-    if isinstance(arg, Name):
-        return st.canonical(arg.name)
-    if isinstance(arg, Call) and arg.callee == "frame.Use" and isinstance(arg.args[0], Name):
-        return st.canonical(arg.args[0].name)
-    return None
+        args = [names.get(s) for s in f.subjects]
+        if all(isinstance(a, Name) for a in args):
+            facts.append(FactT(f.fact, f.type_arg, tuple(st.canonical(a.name) for a in args)))
+    return frozenset(facts)
 
 
 # Statements
@@ -1692,21 +1690,10 @@ def do_let(w: Walk, st: State, s: Let) -> None:
     if s.name == DISCARD:
         value(w, st, s.value, s.type)
         return
-    if isinstance(s.value, Name):
-        src = value(w, st, s.value)
-        if src is None:
-            return
-        if src in st.live or src in st.gone:
-            tok = take(w, st, src, s.span, f"%{s.name}")
-            if tok is not None:
-                st.live[s.name] = tok
-        st.alias[s.name] = src
-        if src in st.refs:
-            st.refs[s.name] = st.refs[src]
-        if src in st.dead:
-            st.dead[s.name] = st.dead[src]
-        return
     value(w, st, s.value, s.type, s.name)
+    facts = test_facts(w, st, s.value)
+    if facts is not None:
+        st.tests[s.name] = facts
 
 
 def restart_blocker(st: State) -> str | None:
@@ -1888,10 +1875,10 @@ def do_publish(w: Walk, st: State, s: Publish) -> None:
             take(w, st, vid, s.span, what)
     vector_sources: set[str] = set()
     for b in vectors:
-        source = b.value.args[0] if isinstance(b.value, Call) else b.value
+        source = b.value
         assert isinstance(source, Name)
         check_alive(w, st, source.name, source.span)
-        if not isinstance(b.value, Call):
+        if not b.dup:
             # The paired owners move: the sources leave their homes
             vector_sources.add(source.name)
             spend(w, st, source.name, b.span, what)
@@ -2099,7 +2086,7 @@ def check_bound(w: Walk, s: Each) -> None:
                  "a feedback field or an immediate")
 
 
-def unstable_bound(w: Walk, e: Expr, seen: set[str]) -> str | None:
+def unstable_bound(w: Walk, e: Operand | Call, seen: set[str]) -> str | None:
     """Why e may change while the loop runs, or None"""
     if isinstance(e, Nat):
         return None
@@ -2135,15 +2122,13 @@ def unstable_bound(w: Walk, e: Expr, seen: set[str]) -> str | None:
     return f"{expr_text(e)}"
 
 
-def from_feedback(w: Walk, e: Expr) -> bool:
+def from_feedback(w: Walk, e: Operand | Call) -> bool:
     while isinstance(e, Name) and e.name in w.lets:
         e = w.lets[e.name].value
     return isinstance(e, Call) and e.callee == FB_LOAD
 
 
 def check_no_reentry(w: Walk, s: Let) -> None:
-    if not isinstance(s.value, Call):
-        return
     callee = w.program.externs.get(s.value.callee) or w.program.macros.get(s.value.callee)
     if callee is None:
         return

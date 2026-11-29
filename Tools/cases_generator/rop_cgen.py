@@ -23,7 +23,7 @@ from rop_catalog import (CONVENTIONS, ENVIRONMENT_C, AccessMode, LayoutRole, CRe
                          PcRole, Slot, Wrap)
 from rop_check import COLD_EXITS, FRAME_ALLOCATE, GraphInfo, Program, enum_c_name, enum_of_member, expand_debts, fixed_locals, expand_group, group_part_decls, group_parts, is_args
 from rop_model import (GuardedKind, Arm, EnumType, BoolLit, Branch, Binding, Block, Call, CallTerm,
-                       Cases, Debt, Each, Edge, Exit, Expr, Extern, Goto, Guard,
+                       Cases, Debt, Each, Edge, Exit, Operand, Extern, Goto, Guard,
                        HandleType, Let, Name, Nat, Null, Placement, Publish,
                        ScalarType, SchemaType, SchemaVar, SpanLit, Target, Type,
                        Returns, WrapType, Freq, term_edges, FieldRef,
@@ -122,8 +122,7 @@ def leaf_drain_exits(program: Program, blocks) -> LeafDrains | None:
         return x is not None and drains(x)
 
     def let_leaf(b) -> bool:
-        return any(isinstance(st, Let) and isinstance(st.value, Call)
-                   and is_leaf(st.value.callee) for st in b.stmts)
+        return any(isinstance(st, Let) and is_leaf(st.value.callee) for st in b.stmts)
 
     def term_leaf(b) -> bool:
         return isinstance(b.term, CallTerm) and is_leaf(b.term.callee)
@@ -354,7 +353,7 @@ def acquired_on_entry(program: Program, blocks) -> dict[str, frozenset[str]]:
     taken = {
         label: frozenset(
             s.value.args[0].name for s in block.stmts
-            if isinstance(s, Let) and isinstance(s.value, Call) and s.value.callee == "own.Take")
+            if isinstance(s, Let) and s.value.callee == "own.Take")
         for label, block in blocks.items()}
     entry = next(iter(blocks))
     result: dict[str, frozenset[str]] = {entry: frozenset()}
@@ -373,19 +372,11 @@ def acquired_on_entry(program: Program, blocks) -> dict[str, frozenset[str]]:
     return {label: result.get(label, frozenset()) for label in blocks}
 
 
-def expr_calls(program: Program, e) -> bool:
-    """Whether an expression calls a helper row (a C call, or an inline row
+def calls_helper(program: Program, callee: str) -> bool:
+    """Whether an operation calls a helper row (a C call, or an inline row
     that may make one); primitives and language forms do not"""
-    if isinstance(e, Call):
-        x = program.externs.get(e.callee)
-        if x is not None and x.kind is RowKind.helper:
-            return True
-        return any(expr_calls(program, a) for a in e.args)
-    if isinstance(e, (tuple, list)):
-        return any(expr_calls(program, a) for a in e)
-    if isinstance(e, SpanLit):
-        return expr_calls(program, e.items)
-    return False
+    x = program.externs.get(callee)
+    return x is not None and x.kind is RowKind.helper
 
 
 def block_calls(program: Program, block: Block) -> bool:
@@ -394,18 +385,12 @@ def block_calls(program: Program, block: Block) -> bool:
     for st in block.stmts:
         if isinstance(st, Publish):
             return True
-        if isinstance(st, Let) and expr_calls(program, st.value):
-            return True
-        if isinstance(st, Guard) and expr_calls(program, st.cond):
+        if isinstance(st, Let) and calls_helper(program, st.value.callee):
             return True
     t = block.term
     if isinstance(t, CallTerm):
         x = program.externs.get(t.callee)
-        return x is None or x.kind is RowKind.helper or expr_calls(program, t.args)
-    if isinstance(t, Branch):
-        return expr_calls(program, t.cond)
-    if isinstance(t, Exit):
-        return expr_calls(program, t.args)
+        return x is None or x.kind is RowKind.helper
     return False
 
 
@@ -513,26 +498,11 @@ def pending_blockers(program: Program, arm: Arm) -> list[str]:
 
     def walk(graph) -> None:
         for b in graph.blocks:
-            exprs: list[Expr] = []
-            for s in b.stmts:
-                exprs += [s.cond] if isinstance(s, Guard) else \
-                    [s.value] if isinstance(s, Let) else \
-                    [x.value for x in s.bindings] if isinstance(s, Publish) else []
-            t = b.term
-            if isinstance(t, CallTerm):
-                visit(t.callee)
-                exprs += list(t.args)
-            elif isinstance(t, Goto):
-                exprs += list(t.target.args)
-            elif isinstance(t, Branch):
-                exprs.append(t.cond)
-            elif isinstance(t, Exit):
-                exprs += list(t.args)
-            while exprs:
-                e = exprs.pop()
-                if isinstance(e, Call):
-                    visit(e.callee)
-                    exprs += list(e.args)
+            for s in flat_stmts(b.stmts):
+                if isinstance(s, Let):
+                    visit(s.value.callee)
+            if isinstance(b.term, CallTerm):
+                visit(b.term.callee)
 
     def visit(name: str) -> None:
         if name in seen:
@@ -557,8 +527,7 @@ def home_views(flat: FlatGraph) -> dict[str, str]:
     views: dict[str, str] = {}
     for b in flat.blocks.values():
         for s in b.stmts:
-            if (isinstance(s, Let) and isinstance(s.value, Call)
-                    and s.value.callee == "frame.Use"):
+            if isinstance(s, Let) and s.value.callee == "frame.Use":
                 (arg,) = s.value.args
                 assert isinstance(arg, Name)
                 views.setdefault(arg.name, s.name)
@@ -603,10 +572,10 @@ class TakeRange:
     """A cf.Each that moves operand a[k + first] of an argument descriptor
     into element k + dest of a value-word array field of base"""
     span: str
-    first: Expr | None
-    base: Expr
+    first: Operand | None
+    base: Operand
     ref: FieldRef
-    dest: Expr | None
+    dest: Operand | None
 
 
 def take_range(program: Program, s: Each) -> TakeRange | None:
@@ -615,8 +584,8 @@ def take_range(program: Program, s: Each) -> TakeRange | None:
     loop is the operands' range move, which reads each operand word once
     instead of decoding operand j each time (loop idiom recognition)."""
     inner = {b.name for b in s.body if isinstance(b, Let)}
-    offsets: dict[str, Expr | None] = {s.index: None}
-    take: tuple[str, str, Expr | None] | None = None   # x, a, first
+    offsets: dict[str, Operand | None] = {s.index: None}
+    take: tuple[str, str, Operand | None] | None = None   # x, a, first
     for b in s.body:
         if not isinstance(b, Let) or not isinstance(b.value, Call):
             return None
@@ -879,7 +848,7 @@ class ArmLowerer:
 
     # Expressions
 
-    def type_of(self, e: Expr) -> Type:
+    def type_of(self, e: Operand) -> Type:
         if isinstance(e, Name):
             # An enum member has no entry: it is the C constant of its name
             return self.info.types.get(e.name)
@@ -940,7 +909,7 @@ class ArmLowerer:
                 and not is_args(next(x for x in self.family.params
                                      if x.name == operand).type))
 
-    def is_span(self, e: Expr) -> bool:
+    def is_span(self, e: Operand) -> bool:
         return isinstance(e, Name) and self.is_span_operand(e.name)
 
     def span(self, operand: str) -> str:
@@ -993,7 +962,7 @@ class ArmLowerer:
                 out.append(self.expr(a, t))
         return out
 
-    def expr(self, e: Expr, want: Type | None = None) -> str:
+    def expr(self, e: Operand, want: Type | None = None) -> str:
         if isinstance(e, Call) and e.callee in rop_layouts.ARITH:
             return self.arith_expr(e, want)
         if (isinstance(e, Call) and e.callee == "own.Take" and len(e.args) == 1
@@ -1016,7 +985,7 @@ class ArmLowerer:
             return f"(({a}) {op} ({b}))"
         return f"(({ctype})({a}) {op} ({ctype})({b}))"
 
-    def expr_text(self, e: Expr) -> str:
+    def expr_text(self, e: Operand) -> str:
         if isinstance(e, Name):
             if e.name in self.parts:
                 return self.home(e.name)
@@ -1097,7 +1066,7 @@ class ArmLowerer:
                  f"{64 - p.bits})")
         return f"(this_instr + 1 + {field})"
 
-    def field_lvalue(self, ref: FieldRef, base: Expr) -> str:
+    def field_lvalue(self, ref: FieldRef, base: Operand) -> str:
         index = None if ref.index is None else self.expr_text(ref.index)
         return rop_layouts.member_access(self.program.layouts, ref, self.expr_text(base),
                                          index)
@@ -1145,7 +1114,7 @@ class ArmLowerer:
             return SchemaType(SchemaCtor.Recipe, lays.by_name[ref.layout].schema)
         return None
 
-    def object_text(self, e: Expr) -> str:
+    def object_text(self, e: Operand) -> str:
         """The object pointer of a value that is an object: a layout view
         is one already"""
         text = self.expr_text(e)
@@ -1267,7 +1236,6 @@ class ArmLowerer:
     def lower_store_field(self, s: Let) -> None:
         """obj.StoreField: a member write; an owner word yields the owner it
         displaces"""
-        assert isinstance(s.value, Call)
         base, ref, v = s.value.args
         assert isinstance(ref, FieldRef)
         f = self.program.layouts.field(ref.layout, ref.field)
@@ -1322,7 +1290,6 @@ class ArmLowerer:
     def lower_init_field(self, s: Let) -> None:
         """obj.InitField: a plain member write into an allocation that no
         one else sees yet"""
-        assert isinstance(s.value, Call)
         base, ref, v = s.value.args
         assert isinstance(ref, FieldRef)
         f = self.program.layouts.field(ref.layout, ref.field)
@@ -1346,7 +1313,7 @@ class ArmLowerer:
             # The store check of a home (Py_DEBUG only)
             self.emit(f"_PyValue_CheckHome({lvalue});")
 
-    def maybe_take(self, arg: Expr) -> str:
+    def maybe_take(self, arg: Operand) -> str:
         """own.Take x : Maybe<O>: the owner of a home that may be vacant; a
         local keeps its binding and counts it, if it has one"""
         assert isinstance(arg, Name)
@@ -1729,7 +1696,7 @@ class ArmLowerer:
             self.lower_let(s)
         elif isinstance(s, Guard):
             # check_edges: a cold miss when the condition fails
-            self.emit(f"if (Py_UNLIKELY({negate(self.expr(s.cond), s.cond)})) {{")
+            self.emit(f"if (Py_UNLIKELY({negate(self.expr(s.cond))})) {{")
             self.emit(f"    {self.miss()}")
             self.emit("}")
         elif isinstance(s, Publish):
@@ -1754,8 +1721,7 @@ class ArmLowerer:
         self.declare(k, "Py_ssize_t")
         self.emit(f"for ({k} = {lo}; {k} < (Py_ssize_t)({hi}); {k}++) {{")
         for b in s.body:
-            if (isinstance(b, Let) and isinstance(b.value, Call)
-                    and value_macro(self.program, b.value) is not None):
+            if isinstance(b, Let) and value_macro(self.program, b.value) is not None:
                 raise Unsupported(f"{self.arm.name}: the macro {b.value.callee} in a "
                                   "cf.Each body")
             self.lower_stmt(b)
@@ -1765,7 +1731,7 @@ class ArmLowerer:
         """A loop that moves a[first + k] into consecutive elements of an
         array field: the owners of the operands, read one operand word per
         IR_OPERANDS_PER_WORD operands (_PyRop_TakeRange)"""
-        def plus(offset: Expr | None) -> str:
+        def plus(offset: Operand | None) -> str:
             if offset is None:
                 return lo
             text = self.expr(offset)
@@ -1794,30 +1760,26 @@ class ArmLowerer:
         self.emit(f"_PyEval_rop_take_items(&{span}, &{dest}[{at}]);")
 
     def lower_let(self, s: Let) -> None:
-        if isinstance(s.value, Call) and s.value.callee == STORE_FIELD:
+        if s.value.callee == STORE_FIELD:
             self.lower_store_field(s)
             return
-        if isinstance(s.value, Call) and s.value.callee == INIT_FIELD:
+        if s.value.callee == INIT_FIELD:
             self.lower_init_field(s)
             return
         t = c_type(s.type, self.program.layouts)
-        x = None
-        if isinstance(s.value, Call):
-            x = self.program.externs.get(s.value.callee)
-            if x is not None and x.contract.effect_set & ESCAPING:
-                self.emit("IR_STUB_ESCAPE();")
+        x = self.program.externs.get(s.value.callee)
+        if x is not None and x.contract.effect_set & ESCAPING:
+            self.emit("IR_STUB_ESCAPE();")
         text = self.expr(s.value, s.type)
         if t is None:
             # A Unit or a token: the row runs for its effect
-            if not isinstance(s.value, Call):
-                raise Unsupported(f"{self.arm.name}: %{s.name} has no C type")
             self.emit(f"{text};")
             if x is not None and self.leaf_drains(x):
                 self.emit("ROP_LEAF_DRAIN();")
             return
         self.declare(self.local(s.name), t)
         self.emit(f"{s.name} = {text};")
-        if isinstance(s.value, Call) and x is not None and self.leaf_drains(x):
+        if x is not None and self.leaf_drains(x):
             self.emit("ROP_LEAF_DRAIN();")
 
     def leaf_drains(self, x: Extern) -> bool:
@@ -1850,8 +1812,7 @@ class ArmLowerer:
         todo = [start] if start is not None and start in self.drain_exits.after else []
         for label in region - stop:
             b = self.blocks[label]
-            if any(isinstance(st, Let) and isinstance(st.value, Call)
-                   and self.is_leaf(st.value.callee) for st in b.stmts):
+            if any(isinstance(st, Let) and self.is_leaf(st.value.callee) for st in b.stmts):
                 todo.append(label)
             elif isinstance(b.term, CallTerm) and self.is_leaf(b.term.callee):
                 todo.extend(succs[label])
@@ -1901,15 +1862,14 @@ class ArmLowerer:
         # discharges old(d) too; the debts after it close what it read from
         stored = {b.target: b.value.name for b in s.bindings if b.owners}
         vectors = [b for b in s.bindings if b.vector and not b.owners]
-        moved = {b.value.name for b in vectors if isinstance(b.value, Name)}
+        moved = {b.value.name for b in vectors if not b.dup}
         owners: dict[str, str | None] = {}
         for b in vectors:
             # A vector binding's runtime moves the pairs in order: the
             # lowering ordered them so that each destination is vacant
             # (_PyRop_MoveInOrder)
-            if isinstance(b.value, Call):
-                (source,) = b.value.args
-                self.emit(f"_PyRop_CopyHomes({self.span(b.target)}, {self.span(source.name)});")
+            if b.dup:
+                self.emit(f"_PyRop_CopyHomes({self.span(b.target)}, {self.span(b.value.name)});")
             else:
                 self.emit(f"_PyRop_MoveInOrder({self.span(b.target)}, "
                           f"{self.span(b.value.name)});")
@@ -2022,10 +1982,10 @@ class ArmLowerer:
         cond = self.expr(t.cond)
         yes, no = t.if_true, t.if_false
         if is_cold_edge(yes) != is_cold_edge(no):
-            taken, test = (yes, cond) if is_cold_edge(yes) else (no, negate(cond, t.cond))
+            taken, test = (yes, cond) if is_cold_edge(yes) else (no, negate(cond))
             test = f"Py_UNLIKELY({test})"
         elif yes.freq is Freq.likely:
-            taken, test = no, negate(cond, t.cond)
+            taken, test = no, negate(cond)
         else:
             taken, test = yes, cond
         other = no if taken is yes else yes
@@ -2277,9 +2237,9 @@ TAIL_CLOSES = 8
 DELEGATING_FAMILIES = frozenset({"YieldFrom"})
 
 
-def negate(text: str, e: Expr) -> str:
-    """The C negation of a condition's text: a call's without parentheses"""
-    return f"!{text}" if isinstance(e, Call) else f"!({text})"
+def negate(text: str) -> str:
+    """The C negation of a condition's text"""
+    return f"!({text})"
 
 
 @dataclass

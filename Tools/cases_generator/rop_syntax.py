@@ -16,7 +16,6 @@ from typing import TypeVar
 
 import lexer
 from lexer import Token
-from rop_print import NO_RESULT_OPS, is_home
 from rop_catalog import (AccessMode, BuiltinType, DeallocKind, DebtKind, Effect, ExcRole, Fact,
                          FrameRole, Keeps, LayoutRole, Mutability,
                          Handle, MonitoringEvent, PcRole, Region, RowKind, Scalar, Schema, Select,
@@ -24,7 +23,7 @@ from rop_catalog import (AccessMode, BuiltinType, DeallocKind, DebtKind, Effect,
 from rop_model import (GuardedKind, LOCALS, RESULT_CASE, Access, Arm, Over, Binding, Block, BoolLit, Branch, Call,
                        CallTerm, Cases, CaseDecl, CBinding, Contract, Debt, Decl,
                        Diagnostic, Each, EdgeFact, Edge, EffectDecl, EnumDecl, Freq,
-                       EnumType, EvidenceItem, Exit, Expr, Extern, FactUse, Family,
+                       EnumType, EvidenceItem, Exit, Operand, Extern, FactUse, Family,
                        Goto, Graph, Guard, HandleType, Let, Locked, Macro, Name, Nat, Null,
                        Param, PairType, Point, Publish, Result, Returns, RopError,
                        ScalarType, SchemaType, SchemaVar, SourceFile, SpanLit,
@@ -60,6 +59,22 @@ FREQS = frozenset(f.value for f in Freq)
 
 X = TypeVar("X")
 E = TypeVar("E", bound=enum.Enum)
+
+
+# The concrete syntax that the parser reads and rop_print writes.
+# Operations written with no result type: they yield Unit
+NO_RESULT_OPS = frozenset(("obj.InitField", "own.Close"))
+HOME_HANDLES = frozenset((Handle.Src, Handle.Dst, Handle.Local, Handle.Cell, Handle.Free,
+                          Handle.Part, Handle.Args, Handle.IterPair, Handle.SendWindow))
+
+
+def is_home(t: Type) -> bool:
+    """A home operand: written bare, where a value is `%name`"""
+    if isinstance(t, HandleType):
+        return t.handle in HOME_HANDLES
+    if isinstance(t, WrapType):
+        return t.wrap in (Wrap.InOut, Wrap.Out) or is_home(t.arg)
+    return False
 
 
 class Tok:
@@ -960,15 +975,15 @@ class Parser:
             return False
         return True
 
-    def operands(self) -> tuple[Expr, ...]:
-        args: list[Expr] = []
+    def operands(self) -> tuple[Operand, ...]:
+        args: list[Operand] = []
         if self.at_operand():
             args.append(self.expr())
             while self.accept(","):
                 args.append(self.expr())
         return tuple(args)
 
-    def operation(self) -> tuple[Tok, str, tuple[Expr, ...]]:
+    def operation(self) -> tuple[Tok, str, tuple[Operand, ...]]:
         """`dialect.Op operands` or `call.Leaf @row(operands)`: the first
         token, the model's callee name and the operands"""
         tok = self.tok
@@ -993,7 +1008,7 @@ class Parser:
         if name.text == "fb.MakeRecipe":
             # `fb.MakeRecipe {L.f = %v, ...}`: field and value pairs
             self.expect("{")
-            pairs: list[Expr] = []
+            pairs: list[Operand] = []
             while True:
                 pairs.append(self.field_ref())
                 self.expect("=")
@@ -1003,7 +1018,7 @@ class Parser:
             self.expect("}")
             return tok, name.text, tuple(pairs)
         if name.text in FIELD_OPS:
-            args: list[Expr] = [self.expr()]
+            args: list[Operand] = [self.expr()]
             self.expect(",")
             args.append(self.field_ref())
             while self.accept(","):
@@ -1016,7 +1031,7 @@ class Parser:
         layout = self.ident("a layout")
         self.expect(".")
         field = self.ident("a field")
-        index: Expr | None = None
+        index: Operand | None = None
         if self.accept("["):
             index = self.expr()
             self.expect("]")
@@ -1046,7 +1061,7 @@ class Parser:
         self.expect("->")
         return CallTerm(callee, args, self.successors(), tok.span)
 
-    def result_operation(self) -> tuple[Tok, str, tuple[Expr, ...]]:
+    def result_operation(self) -> tuple[Tok, str, tuple[Operand, ...]]:
         if self.at_op() and self.qname_ahead().startswith(CONTROL):
             raise self.error(f"{self.qname_ahead()} has no result")
         return self.operation()
@@ -1139,7 +1154,6 @@ class Parser:
         if self.peek("%"):
             return Binding(target.text, self.expr(), target.span, vector=True, owners=True)
         dup = self.tok.text == "own" and self.peek(".", 1)
-        call_tok = self.tok
         if dup:
             op = self.qname()
             if op.text != "own.Dup":
@@ -1147,10 +1161,8 @@ class Parser:
         source = self.qname()
         self.expect("[")
         self.expect("]")
-        value: Expr = Name(source.text, source.span)
-        if dup:
-            value = Call("own.Dup", (value,), call_tok.span)
-        return Binding(target.text, value, target.span, vector=True)
+        return Binding(target.text, Name(source.text, source.span), target.span, vector=True,
+                       dup=dup)
 
     def debt(self) -> Debt:
         kind, tok = self.enum_word(DebtKind, "a debt")
@@ -1191,11 +1203,11 @@ class Parser:
         label = self.ident("a block label")
         return Target(label.text, self.args() if self.peek("(") else (), label.span)
 
-    def args(self) -> tuple[Expr, ...]:
+    def args(self) -> tuple[Operand, ...]:
         self.expect("(")
         return self.comma_list(")", self.expr)
 
-    def expr(self) -> Expr:
+    def expr(self) -> Operand:
         tok = self.tok
         if tok.kind == NUM:
             return Nat(self.nat(), tok.span)

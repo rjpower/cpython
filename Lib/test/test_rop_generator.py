@@ -1212,7 +1212,8 @@ class GeneratedAddIntTests(unittest.TestCase):
                 self.assertIn("pending", why)
 
     def test_add_int_shape(self):
-        """About 15 statements, one type test, no NULL test on the fitting path"""
+        """About 17 statements (each operation is assigned to a local of its
+        own), one type test, no NULL test on the fitting path"""
         low = self.products.lowered["Add.Int"]
         hot = []
         for line in low.body:
@@ -1221,7 +1222,7 @@ class GeneratedAddIntTests(unittest.TestCase):
             hot.append(line.strip())
         statements = [line for line in hot
                       if line.endswith(";") and not line.startswith("goto")]
-        self.assertLessEqual(len(statements), 17, hot)
+        self.assertLessEqual(len(statements), 19, hot)
         tests = [line for line in hot if "BothInlineInt" in line]
         self.assertEqual(len(tests), 1)
         self.assertFalse(any("IsNull" in line for line in hot))

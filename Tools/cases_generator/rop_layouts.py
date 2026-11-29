@@ -21,8 +21,8 @@ from typing import Union
 
 from rop_catalog import (BuiltinType, DeallocKind, Fact, Handle, Keeps, LayoutRole,
                          Mutability, Scalar, Schema, SchemaCtor, Wrap)
-from rop_model import (RESULT_CASE, ArrayKind, BoolLit, Branch, Call, Exit,
-                       Expr, FactDecl, FieldRef, FieldType, Goto, Graph, HandleType,
+from rop_model import (FB_LOAD, TYPE_OBJECT, RESULT_CASE, ArrayKind, BoolLit, Branch, Call, Exit,
+                       Operand, FactDecl, FieldRef, FieldType, Goto, Graph, HandleType,
                        InlineKind, Layout, LayoutField, LayoutRef, LayoutType, Let, Macro,
                        Name, Nat, PtrKind, ScalarType, SchemaType, SrcSpan, Type, WordKind,
                        WrapType, GuardedKind)
@@ -41,8 +41,6 @@ INIT_FIELD = "obj.InitField"
 # A recipe value from its fields: `fb.MakeRecipe {L.f = %v, ...}`
 MAKE_RECIPE = "fb.MakeRecipe"
 AS = "obj.As"
-FB_LOAD = "fb.Load"
-TYPE_OBJECT = "obj.TypeObject"
 # The inline values behind an object, at its type's basic size: a typed view
 # that a values recipe of the object's type admits
 INLINE_VALUES = "obj.InlineValues"
@@ -570,7 +568,7 @@ class Evaluator:
     # type, or None when the definition is read for its fields
     types: Mapping[str, BuiltinType | None] = field(default_factory=dict)
 
-    def expr(self, e: Expr, env: Mapping[str, Term]) -> Term:
+    def expr(self, e: Operand | Call, env: Mapping[str, Term]) -> Term:
         if isinstance(e, Name):
             if e.name in env:
                 return env[e.name]

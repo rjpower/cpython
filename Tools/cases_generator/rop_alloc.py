@@ -90,7 +90,7 @@ def effective_result(callee: Callee) -> Result:
     result = callee.result
     if not allocation_only(callee.contract):
         return result
-    if any(c.name == ALLOC_FAILED for c in getattr(result, "cases", ())):
+    if isinstance(result, Cases) and any(c.name == ALLOC_FAILED for c in result.cases):
         return result
     span = result.span
     fail = CaseDecl(ALLOC_FAILED, (Param("e", ERR, span),), span, Freq.cold)
@@ -141,9 +141,7 @@ def desugar(graph: Graph, callee_of: Callable[[str], Callee | None], in_macro: b
         block = Block(label, (Param(err, ERR, span),), (), term, span, implicit=True)
         return Edge(ALLOC_FAILED, Target(label, (), span), span, Freq.cold), block
 
-    def alloc_callee(e: object) -> Callee | None:
-        if not isinstance(e, Call):
-            return None
+    def alloc_callee(e: Call) -> Callee | None:
         callee = callee_of(e.callee)
         if callee is None or not allocation_only(callee.contract):
             return None
@@ -158,7 +156,7 @@ def desugar(graph: Graph, callee_of: Callable[[str], Callee | None], in_macro: b
         if split is not None:
             count += 1
             let = b.stmts[split]
-            assert isinstance(let, Let) and isinstance(let.value, Call)
+            assert isinstance(let, Let)
             rest = fresh("Allocated", labels)
             if let.name == DISCARD and let.type != UNIT:
                 errors.append((let.span, f"{let.value.callee} can fail to allocate: "

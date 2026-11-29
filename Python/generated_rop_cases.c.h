@@ -37,28 +37,38 @@ IR_OUTLINED_FN(Cold_Add_Generic_adapt_before_use_add2_Sample) {
     PyValue own_y = PyValue_NULL;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+    PyValueBorrow adapt_before_use_add2_x_v;
+    PyValueBorrow adapt_before_use_add2_y_v;
+    bool adapt_before_use_add2_both_inline_int;
     int adapt_before_use_add2_c;
     int ret2;
+    PyValueBorrow adapt_before_use_add2_x_v1;
+    PyValueBorrow adapt_before_use_add2_y_v1;
+    bool adapt_before_use_add2_float_operands;
     int adapt_before_use_add2_cf;
     int ret3;
-    PyValueBorrow both_exact_str3_a;
-    PyValueBorrow both_exact_str3_b;
+    PyValueBorrow adapt_before_use_add2_x_v2;
+    PyValueBorrow adapt_before_use_add2_y_v2;
+    bool exact_str5_is_object;
     PyObject * exact_str5_o;
     PyTypeObject * exact_str5_type;
     PyTypeObject * exact_str5_of;
     bool exact_str5_exact;
+    bool exact_str4_is_object;
     PyObject * exact_str4_o;
     PyTypeObject * exact_str4_type;
     PyTypeObject * exact_str4_of;
     bool exact_str4_exact;
     int adapt_before_use_add2_ct;
     int ret4;
+    PyValueBorrow adapt_before_use_add2_x_v3;
+    PyValueBorrow adapt_before_use_add2_y_v3;
     int adapt_before_use_add2_ce;
     int ret5;
     _PyRopSrcs srcs6;
     PyValue z;
     PyValue binary_at_origin1_value;
-    bool both_exact_str_r1;
+    bool adapt_before_use_add2_both_exact_str;
     bool both_exact_str3_b_str;
     bool both_exact_str3_a_str;
     goto rop_Add_Generic_adapt_before_use_add2_Sample;
@@ -104,7 +114,10 @@ IR_OUTLINED_FN(Cold_Add_Generic_adapt_before_use_add2_Sample) {
     rop_Add_Generic_Tail0_Rest3:
     ROP_TAIL_DISPATCH();
     rop_Add_Generic_adapt_before_use_add2_Sample:
-    if (PyValue_BothInlineInt(PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0)), PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0)))) {
+    adapt_before_use_add2_x_v = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
+    adapt_before_use_add2_y_v = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
+    adapt_before_use_add2_both_inline_int = PyValue_BothInlineInt(adapt_before_use_add2_x_v, adapt_before_use_add2_y_v);
+    if (adapt_before_use_add2_both_inline_int) {
         goto rop_Add_Generic_adapt_before_use_add2_Chosen;
     }
     goto rop_Add_Generic_adapt_before_use_add2_Other;
@@ -121,7 +134,10 @@ IR_OUTLINED_FN(Cold_Add_Generic_adapt_before_use_add2_Sample) {
     next_instr = this_instr;
     DISPATCH_SAME_OPARG();
     rop_Add_Generic_adapt_before_use_add2_Other:
-    if (_PyRop_FloatOperands(PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0)), PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0)))) {
+    adapt_before_use_add2_x_v1 = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
+    adapt_before_use_add2_y_v1 = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
+    adapt_before_use_add2_float_operands = _PyRop_FloatOperands(adapt_before_use_add2_x_v1, adapt_before_use_add2_y_v1);
+    if (adapt_before_use_add2_float_operands) {
         goto rop_Add_Generic_adapt_before_use_add2_ChosenFloat;
     }
     goto rop_Add_Generic_adapt_before_use_add2_TryText;
@@ -136,14 +152,15 @@ IR_OUTLINED_FN(Cold_Add_Generic_adapt_before_use_add2_Sample) {
     }
     goto rop_Add_Generic_adapt_before_use_add2_Run;
     rop_Add_Generic_adapt_before_use_add2_TryText:
-    both_exact_str3_a = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
-    both_exact_str3_b = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-    if (PyValue_IsPointerSpace(both_exact_str3_a)) {
+    adapt_before_use_add2_x_v2 = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
+    adapt_before_use_add2_y_v2 = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
+    exact_str5_is_object = PyValue_IsPointerSpace(adapt_before_use_add2_x_v2);
+    if (exact_str5_is_object) {
         goto rop_Add_Generic_exact_str5_Object;
     }
     goto rop_Add_Generic_exact_str5_No;
     rop_Add_Generic_exact_str5_Object:
-    exact_str5_o = PyValue_AsKnownObjectBorrow(both_exact_str3_a);
+    exact_str5_o = PyValue_AsKnownObjectBorrow(adapt_before_use_add2_x_v2);
     exact_str5_type = ((PyObject *)(exact_str5_o))->ob_type;
     exact_str5_of = (&PyUnicode_Type);
     exact_str5_exact = (exact_str5_type == exact_str5_of);
@@ -154,20 +171,21 @@ IR_OUTLINED_FN(Cold_Add_Generic_adapt_before_use_add2_Sample) {
     }
     goto rop_Add_Generic_both_exact_str3_No;
     rop_Add_Generic_both_exact_str3_First:
-    if (PyValue_IsPointerSpace(both_exact_str3_b)) {
+    exact_str4_is_object = PyValue_IsPointerSpace(adapt_before_use_add2_y_v2);
+    if (exact_str4_is_object) {
         goto rop_Add_Generic_exact_str4_Object;
     }
     goto rop_Add_Generic_exact_str4_No;
     rop_Add_Generic_exact_str4_Object:
-    exact_str4_o = PyValue_AsKnownObjectBorrow(both_exact_str3_b);
+    exact_str4_o = PyValue_AsKnownObjectBorrow(adapt_before_use_add2_y_v2);
     exact_str4_type = ((PyObject *)(exact_str4_o))->ob_type;
     exact_str4_of = (&PyUnicode_Type);
     exact_str4_exact = (exact_str4_type == exact_str4_of);
     both_exact_str3_b_str = exact_str4_exact;
     rop_Add_Generic_exact_str4_rest:
-    both_exact_str_r1 = both_exact_str3_b_str;
+    adapt_before_use_add2_both_exact_str = both_exact_str3_b_str;
     rop_Add_Generic_both_exact_str3_rest:
-    if (both_exact_str_r1) {
+    if (adapt_before_use_add2_both_exact_str) {
         goto rop_Add_Generic_adapt_before_use_add2_ChosenText;
     }
     goto rop_Add_Generic_adapt_before_use_add2_TryExtended;
@@ -185,13 +203,15 @@ IR_OUTLINED_FN(Cold_Add_Generic_adapt_before_use_add2_Sample) {
     both_exact_str3_a_str = false;
     goto rop_Add_Generic_exact_str5_rest;
     rop_Add_Generic_both_exact_str3_No:
-    both_exact_str_r1 = false;
+    adapt_before_use_add2_both_exact_str = false;
     goto rop_Add_Generic_both_exact_str3_rest;
     rop_Add_Generic_exact_str4_No:
     both_exact_str3_b_str = false;
     goto rop_Add_Generic_exact_str4_rest;
     rop_Add_Generic_adapt_before_use_add2_TryExtended:
-    if (!_PyRop_FindExtension(((_PyFbBinary *)IR_FB(IR_D(ir_word))), ROP_NUMERIC_NB_ADD, PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0)), PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0)))) {
+    adapt_before_use_add2_x_v3 = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
+    adapt_before_use_add2_y_v3 = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
+    if (!_PyRop_FindExtension(((_PyFbBinary *)IR_FB(IR_D(ir_word))), ROP_NUMERIC_NB_ADD, adapt_before_use_add2_x_v3, adapt_before_use_add2_y_v3)) {
         goto rop_Add_Generic_adapt_before_use_add2_NoArm;
     }
     adapt_before_use_add2_ce = ROP_HANDLER_Add_Extended;
@@ -229,28 +249,38 @@ IR_OUTLINED_FN(Cold_Add_Generic_binary_at_origin1_Failed) {
     PyValue own_y = PyValue_NULL;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+    PyValueBorrow adapt_before_use_add2_x_v;
+    PyValueBorrow adapt_before_use_add2_y_v;
+    bool adapt_before_use_add2_both_inline_int;
     int adapt_before_use_add2_c;
     int ret2;
+    PyValueBorrow adapt_before_use_add2_x_v1;
+    PyValueBorrow adapt_before_use_add2_y_v1;
+    bool adapt_before_use_add2_float_operands;
     int adapt_before_use_add2_cf;
     int ret3;
-    PyValueBorrow both_exact_str3_a;
-    PyValueBorrow both_exact_str3_b;
+    PyValueBorrow adapt_before_use_add2_x_v2;
+    PyValueBorrow adapt_before_use_add2_y_v2;
+    bool exact_str5_is_object;
     PyObject * exact_str5_o;
     PyTypeObject * exact_str5_type;
     PyTypeObject * exact_str5_of;
     bool exact_str5_exact;
+    bool exact_str4_is_object;
     PyObject * exact_str4_o;
     PyTypeObject * exact_str4_type;
     PyTypeObject * exact_str4_of;
     bool exact_str4_exact;
     int adapt_before_use_add2_ct;
     int ret4;
+    PyValueBorrow adapt_before_use_add2_x_v3;
+    PyValueBorrow adapt_before_use_add2_y_v3;
     int adapt_before_use_add2_ce;
     int ret5;
     _PyRopSrcs srcs6;
     PyValue z;
     PyValue binary_at_origin1_value;
-    bool both_exact_str_r1;
+    bool adapt_before_use_add2_both_exact_str;
     bool both_exact_str3_b_str;
     bool both_exact_str3_a_str;
     goto rop_Add_Generic_binary_at_origin1_Failed;
@@ -280,28 +310,38 @@ IR_OUTLINED_JIT_ENTRY(Cold_Add_Generic_binary_at_origin1_Failed)
             PyValue own_y = PyValue_NULL;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+            PyValueBorrow adapt_before_use_add2_x_v;
+            PyValueBorrow adapt_before_use_add2_y_v;
+            bool adapt_before_use_add2_both_inline_int;
             int adapt_before_use_add2_c;
             int ret2;
+            PyValueBorrow adapt_before_use_add2_x_v1;
+            PyValueBorrow adapt_before_use_add2_y_v1;
+            bool adapt_before_use_add2_float_operands;
             int adapt_before_use_add2_cf;
             int ret3;
-            PyValueBorrow both_exact_str3_a;
-            PyValueBorrow both_exact_str3_b;
+            PyValueBorrow adapt_before_use_add2_x_v2;
+            PyValueBorrow adapt_before_use_add2_y_v2;
+            bool exact_str5_is_object;
             PyObject * exact_str5_o;
             PyTypeObject * exact_str5_type;
             PyTypeObject * exact_str5_of;
             bool exact_str5_exact;
+            bool exact_str4_is_object;
             PyObject * exact_str4_o;
             PyTypeObject * exact_str4_type;
             PyTypeObject * exact_str4_of;
             bool exact_str4_exact;
             int adapt_before_use_add2_ct;
             int ret4;
+            PyValueBorrow adapt_before_use_add2_x_v3;
+            PyValueBorrow adapt_before_use_add2_y_v3;
             int adapt_before_use_add2_ce;
             int ret5;
             _PyRopSrcs srcs6;
             PyValue z;
             PyValue binary_at_origin1_value;
-            bool both_exact_str_r1;
+            bool adapt_before_use_add2_both_exact_str;
             bool both_exact_str3_b_str;
             bool both_exact_str3_a_str;
             if (Py_UNLIKELY(!_PyFb_TickQuiet(&((_PyFbBinary *)IR_FB(IR_D(ir_word)))->h))) {
@@ -395,6 +435,7 @@ IR_OUTLINED_FN(Out_AttrWrite_Generic_Store) {
     (void)this_instr;
     next_instr += 1;
     PyValue *const home_value = &IR_SLOT(IR_C(ir_word));
+    bool present_src;
     PyValue *const home_obj = &IR_SLOT(IR_A(ir_word));
     PyValueBorrow a0;
     PyValueBorrow a1;
@@ -404,6 +445,7 @@ IR_OUTLINED_FN(Out_AttrWrite_Generic_Store) {
     PyValueBorrow d0;
     int ret2;
     _PyRopSrcs srcs3;
+    PyValueBorrow adapt_before_use_setattr3_o_v;
     _PyAttrRecipe out4;
     int ret5;
     int adapt_before_use_setattr3_cInstance;
@@ -474,6 +516,7 @@ IR_OUTLINED_FN(Out_AttrWrite_Generic_Delete) {
     (void)this_instr;
     next_instr += 1;
     PyValue *const home_value = &IR_SLOT(IR_C(ir_word));
+    bool present_src;
     PyValue *const home_obj = &IR_SLOT(IR_A(ir_word));
     PyValueBorrow a0;
     PyValueBorrow a1;
@@ -483,6 +526,7 @@ IR_OUTLINED_FN(Out_AttrWrite_Generic_Delete) {
     PyValueBorrow d0;
     int ret2;
     _PyRopSrcs srcs3;
+    PyValueBorrow adapt_before_use_setattr3_o_v;
     _PyAttrRecipe out4;
     int ret5;
     int adapt_before_use_setattr3_cInstance;
@@ -539,6 +583,7 @@ IR_OUTLINED_FN(Cold_AttrWrite_Generic_delattr_at_origin1_Failed) {
     (void)this_instr;
     next_instr += 1;
     PyValue *const home_value = &IR_SLOT(IR_C(ir_word));
+    bool present_src;
     PyValue *const home_obj = &IR_SLOT(IR_A(ir_word));
     PyValueBorrow a0;
     PyValueBorrow a1;
@@ -548,6 +593,7 @@ IR_OUTLINED_FN(Cold_AttrWrite_Generic_delattr_at_origin1_Failed) {
     PyValueBorrow d0;
     int ret2;
     _PyRopSrcs srcs3;
+    PyValueBorrow adapt_before_use_setattr3_o_v;
     _PyAttrRecipe out4;
     int ret5;
     int adapt_before_use_setattr3_cInstance;
@@ -584,6 +630,7 @@ IR_OUTLINED_FN(Cold_AttrWrite_Generic_adapt_before_use_setattr3_Sample) {
     (void)this_instr;
     next_instr += 1;
     PyValue *const home_value = &IR_SLOT(IR_C(ir_word));
+    bool present_src;
     PyValue *const home_obj = &IR_SLOT(IR_A(ir_word));
     PyValueBorrow a0;
     PyValueBorrow a1;
@@ -593,6 +640,7 @@ IR_OUTLINED_FN(Cold_AttrWrite_Generic_adapt_before_use_setattr3_Sample) {
     PyValueBorrow d0;
     int ret2;
     _PyRopSrcs srcs3;
+    PyValueBorrow adapt_before_use_setattr3_o_v;
     _PyAttrRecipe out4;
     int ret5;
     int adapt_before_use_setattr3_cInstance;
@@ -622,7 +670,8 @@ IR_OUTLINED_FN(Cold_AttrWrite_Generic_adapt_before_use_setattr3_Sample) {
     }
     IR_OUTLINE_HOT_GOTO(Out_AttrWrite_Generic_Store);
     rop_AttrWrite_Generic_adapt_before_use_setattr3_Sample:
-    ret5 = _PyAttr_ClassifySetAttr(PyValue_Borrow(IR_HOME_LOAD(home_obj, A, 0)), this_instr, ((_PyFbAttr *)IR_FB(IR_D(ir_word))), _PyRop_NameAt(frame, IR_B(ir_word)), &out4);
+    adapt_before_use_setattr3_o_v = PyValue_Borrow(IR_HOME_LOAD(home_obj, A, 0));
+    ret5 = _PyAttr_ClassifySetAttr(adapt_before_use_setattr3_o_v, this_instr, ((_PyFbAttr *)IR_FB(IR_D(ir_word))), _PyRop_NameAt(frame, IR_B(ir_word)), &out4);
     if (ret5 == 1) {
         adapt_before_use_setattr3_rShape = out4;
         goto rop_AttrWrite_Generic_adapt_before_use_setattr3_LShape;
@@ -710,6 +759,7 @@ IR_OUTLINED_FN(Cold_AttrWrite_Generic_setattr_at_origin2_Failed) {
     (void)this_instr;
     next_instr += 1;
     PyValue *const home_value = &IR_SLOT(IR_C(ir_word));
+    bool present_src;
     PyValue *const home_obj = &IR_SLOT(IR_A(ir_word));
     PyValueBorrow a0;
     PyValueBorrow a1;
@@ -719,6 +769,7 @@ IR_OUTLINED_FN(Cold_AttrWrite_Generic_setattr_at_origin2_Failed) {
     PyValueBorrow d0;
     int ret2;
     _PyRopSrcs srcs3;
+    PyValueBorrow adapt_before_use_setattr3_o_v;
     _PyAttrRecipe out4;
     int ret5;
     int adapt_before_use_setattr3_cInstance;
@@ -756,6 +807,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Generic_setattr_at_origin2_Failed)
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_AttrWrite_Generic);
             PyValue *const home_value = &IR_SLOT(IR_C(ir_word));
+            bool present_src;
             PyValue *const home_obj = &IR_SLOT(IR_A(ir_word));
             PyValueBorrow a0;
             PyValueBorrow a1;
@@ -765,6 +817,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Generic_setattr_at_origin2_Failed)
             PyValueBorrow d0;
             int ret2;
             _PyRopSrcs srcs3;
+            PyValueBorrow adapt_before_use_setattr3_o_v;
             _PyAttrRecipe out4;
             int ret5;
             int adapt_before_use_setattr3_cInstance;
@@ -783,7 +836,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Generic_setattr_at_origin2_Failed)
             _PyAttrRecipe adapt_before_use_setattr3_rShapeAdd;
             _PyAttrRecipe adapt_before_use_setattr3_rHint;
             _PyAttrRecipe adapt_before_use_setattr3_rSlot;
-            if (_PyRop_SrcPresent(home_value)) {
+            present_src = _PyRop_SrcPresent(home_value);
+            if (present_src) {
                 goto rop_AttrWrite_Generic_Adapt;
             }
             goto rop_AttrWrite_Generic_Delete;
@@ -1350,7 +1404,10 @@ IR_OUTLINED_FN(Out_Call_Generic_Python) {
     (void)this_instr;
     next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
     PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow fn_v;
+    bool python_target;
     void * ret1;
+    PyValueBorrow adapt_before_use_call1_fn_v;
     int ret2;
     int adapt_before_use_call1_ce;
     int ret3;
@@ -1398,6 +1455,7 @@ IR_OUTLINED_FN(Out_Call_Generic_Python) {
     PyValue own_fn = PyValue_NULL;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+    bool polls;
     int ret25;
     _PyInterpreterFrame * c;
     PyValue z;
@@ -1426,7 +1484,10 @@ IR_OUTLINED_FN(Cold_Call_Generic_adapt_before_use_call1_Sample) {
     (void)this_instr;
     next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
     PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow fn_v;
+    bool python_target;
     void * ret1;
+    PyValueBorrow adapt_before_use_call1_fn_v;
     int ret2;
     int adapt_before_use_call1_ce;
     int ret3;
@@ -1474,6 +1535,7 @@ IR_OUTLINED_FN(Cold_Call_Generic_adapt_before_use_call1_Sample) {
     PyValue own_fn = PyValue_NULL;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+    bool polls;
     int ret25;
     _PyInterpreterFrame * c;
     PyValue z;
@@ -1481,14 +1543,16 @@ IR_OUTLINED_FN(Cold_Call_Generic_adapt_before_use_call1_Sample) {
     rop_Call_Generic_adapt_before_use_call1_Run:
     rop_Call_Generic_Run:
     IR_PUBLISH_IP();
-    if (_PyRop_PythonTarget(tstate, frame, home_fn, this_instr)) {
+    python_target = _PyRop_PythonTarget(tstate, frame, home_fn, this_instr);
+    if (python_target) {
         goto rop_Call_Generic_Python;
     }
     goto rop_Call_Generic_Native;
     rop_Call_Generic_Python:
     IR_OUTLINE_HOT_GOTO(Out_Call_Generic_Python);
     rop_Call_Generic_adapt_before_use_call1_Sample:
-    ret2 = _PyRop_ClassifyCall(this_instr, ((_PyFbCall *)IR_FB(IR_D(ir_word))), PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0)), this_instr);
+    adapt_before_use_call1_fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
+    ret2 = _PyRop_ClassifyCall(this_instr, ((_PyFbCall *)IR_FB(IR_D(ir_word))), adapt_before_use_call1_fn_v, this_instr);
     if (ret2 == 1) {
         goto rop_Call_Generic_adapt_before_use_call1_Bound;
     }
@@ -1782,7 +1846,8 @@ IR_OUTLINED_FN(Cold_Call_Generic_adapt_before_use_call1_Sample) {
     _PyRop_SpendArgs(frame, this_instr, home_dst);
     _PyValue_XCloseDraining(own_fn);
     _PyValue_XCloseDraining(old_dst);
-    if (_PyRop_Polls((((uint32_t)(ir_word) >> 15) & 1u))) {
+    polls = _PyRop_Polls((((uint32_t)(ir_word) >> 15) & 1u));
+    if (polls) {
         goto rop_Call_Generic_Poll;
     }
     goto rop_Call_Generic_Next;
@@ -1818,7 +1883,10 @@ IR_OUTLINED_FN(Cold_Call_Generic_NativeFailed) {
     (void)this_instr;
     next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
     PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow fn_v;
+    bool python_target;
     void * ret1;
+    PyValueBorrow adapt_before_use_call1_fn_v;
     int ret2;
     int adapt_before_use_call1_ce;
     int ret3;
@@ -1866,6 +1934,7 @@ IR_OUTLINED_FN(Cold_Call_Generic_NativeFailed) {
     PyValue own_fn = PyValue_NULL;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+    bool polls;
     int ret25;
     _PyInterpreterFrame * c;
     PyValue z;
@@ -1887,7 +1956,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Generic_NativeFailed)
             next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
             INSTRUCTION_STATS(ROP_HANDLER_Call_Generic);
             PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
+            PyValueBorrow fn_v;
+            bool python_target;
             void * ret1;
+            PyValueBorrow adapt_before_use_call1_fn_v;
             int ret2;
             int adapt_before_use_call1_ce;
             int ret3;
@@ -1935,15 +2007,18 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Generic_NativeFailed)
             PyValue own_fn = PyValue_NULL;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+            bool polls;
             int ret25;
             _PyInterpreterFrame * c;
             PyValue z;
-            _PyRop_RecordCallTarget(PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0)), ((_PyFbCall *)IR_FB(IR_D(ir_word))));
+            fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
+            _PyRop_RecordCallTarget(fn_v, ((_PyFbCall *)IR_FB(IR_D(ir_word))));
             if (Py_UNLIKELY(!_PyFb_TickQuiet(&((_PyFbCall *)IR_FB(IR_D(ir_word)))->h))) {
                 goto rop_Call_Generic_adapt_before_use_call1_Sample;
             }
             IR_PUBLISH_IP();
-            if (_PyRop_PythonTarget(tstate, frame, home_fn, this_instr)) {
+            python_target = _PyRop_PythonTarget(tstate, frame, home_fn, this_instr);
+            if (python_target) {
                 goto rop_Call_Generic_Python;
             }
             goto rop_Call_Generic_Native;
@@ -1967,7 +2042,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Generic_NativeFailed)
             _PyRop_SpendArgs(frame, this_instr, home_dst);
             _PyValue_XCloseDraining(own_fn);
             _PyValue_XCloseDraining(old_dst);
-            if (_PyRop_Polls((((uint32_t)(ir_word) >> 15) & 1u))) {
+            polls = _PyRop_Polls((((uint32_t)(ir_word) >> 15) & 1u));
+            if (polls) {
                 goto rop_Call_Generic_Poll;
             }
             goto rop_Call_Generic_Next;
@@ -2015,7 +2091,10 @@ IR_OUTLINED_FN(Out_CallKw_Generic_Python) {
     (void)this_instr;
     next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
     PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow fn_v;
+    bool python_target;
     void * ret1;
+    PyValueBorrow adapt_before_use_call_kw1_fn_v;
     int ret2;
     int adapt_before_use_call_kw1_cp;
     int ret3;
@@ -2057,7 +2136,10 @@ IR_OUTLINED_FN(Cold_CallKw_Generic_adapt_before_use_call_kw1_Sample) {
     (void)this_instr;
     next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
     PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow fn_v;
+    bool python_target;
     void * ret1;
+    PyValueBorrow adapt_before_use_call_kw1_fn_v;
     int ret2;
     int adapt_before_use_call_kw1_cp;
     int ret3;
@@ -2078,14 +2160,16 @@ IR_OUTLINED_FN(Cold_CallKw_Generic_adapt_before_use_call_kw1_Sample) {
     rop_CallKw_Generic_adapt_before_use_call_kw1_Run:
     rop_CallKw_Generic_Run:
     IR_PUBLISH_IP();
-    if (_PyRop_PythonTarget(tstate, frame, home_fn, this_instr)) {
+    python_target = _PyRop_PythonTarget(tstate, frame, home_fn, this_instr);
+    if (python_target) {
         goto rop_CallKw_Generic_Python;
     }
     goto rop_CallKw_Generic_Native;
     rop_CallKw_Generic_Python:
     IR_OUTLINE_HOT_GOTO(Out_CallKw_Generic_Python);
     rop_CallKw_Generic_adapt_before_use_call_kw1_Sample:
-    ret2 = _PyRop_ClassifyCallKw(this_instr, ((_PyFbCall *)IR_FB(IR_D(ir_word))), PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0)), this_instr);
+    adapt_before_use_call_kw1_fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
+    ret2 = _PyRop_ClassifyCallKw(this_instr, ((_PyFbCall *)IR_FB(IR_D(ir_word))), adapt_before_use_call_kw1_fn_v, this_instr);
     if (ret2 == 1) {
         goto rop_CallKw_Generic_adapt_before_use_call_kw1_Created;
     }
@@ -2188,7 +2272,10 @@ IR_OUTLINED_FN(Cold_CallKw_Generic_NativeFailed) {
     (void)this_instr;
     next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
     PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow fn_v;
+    bool python_target;
     void * ret1;
+    PyValueBorrow adapt_before_use_call_kw1_fn_v;
     int ret2;
     int adapt_before_use_call_kw1_cp;
     int ret3;
@@ -2223,7 +2310,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallKw_Generic_NativeFailed)
             next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
             INSTRUCTION_STATS(ROP_HANDLER_CallKw_Generic);
             PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
+            PyValueBorrow fn_v;
+            bool python_target;
             void * ret1;
+            PyValueBorrow adapt_before_use_call_kw1_fn_v;
             int ret2;
             int adapt_before_use_call_kw1_cp;
             int ret3;
@@ -2240,12 +2330,14 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallKw_Generic_NativeFailed)
             int ret8;
             _PyInterpreterFrame * c;
             PyValue z;
-            _PyRop_RecordCallTarget(PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0)), ((_PyFbCall *)IR_FB(IR_D(ir_word))));
+            fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
+            _PyRop_RecordCallTarget(fn_v, ((_PyFbCall *)IR_FB(IR_D(ir_word))));
             if (Py_UNLIKELY(!_PyFb_TickQuiet(&((_PyFbCall *)IR_FB(IR_D(ir_word)))->h))) {
                 goto rop_CallKw_Generic_adapt_before_use_call_kw1_Sample;
             }
             IR_PUBLISH_IP();
-            if (_PyRop_PythonTarget(tstate, frame, home_fn, this_instr)) {
+            python_target = _PyRop_PythonTarget(tstate, frame, home_fn, this_instr);
+            if (python_target) {
                 goto rop_CallKw_Generic_Python;
             }
             goto rop_CallKw_Generic_Native;
@@ -2314,6 +2406,7 @@ IR_OUTLINED_FN(Cold_CallEx_Generic_adapt_before_use_call_ex1_Sample) {
     (void)this_instr;
     next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
     PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow fn_v;
     PyValue fo;
     PyValue ko;
     PyValue ret1;
@@ -2322,6 +2415,7 @@ IR_OUTLINED_FN(Cold_CallEx_Generic_adapt_before_use_call_ex1_Sample) {
     PyValue arg4;
     PyValue arg5;
     PyValue arg6;
+    bool python_target_held;
     PyValue arg7;
     PyValue arg8;
     PyValue arg9;
@@ -2329,6 +2423,7 @@ IR_OUTLINED_FN(Cold_CallEx_Generic_adapt_before_use_call_ex1_Sample) {
     PyValue arg11;
     PyValue arg12;
     void * ret13;
+    PyValueBorrow adapt_before_use_call_ex1_fn_v;
     int ret14;
     int adapt_before_use_call_ex1_cp;
     int ret15;
@@ -2355,7 +2450,8 @@ IR_OUTLINED_FN(Cold_CallEx_Generic_adapt_before_use_call_ex1_Sample) {
     goto rop_CallEx_Generic_adapt_before_use_call_ex1_Sample;
     rop_CallEx_Generic_adapt_before_use_call_ex1_Run:
     rop_CallEx_Generic_Run:
-    fo = PyValue_DUP(PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0)));
+    fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
+    fo = PyValue_DUP(fn_v);
     IR_PUBLISH_IP();
     ko = _PyRop_HoldKwargs(frame, this_instr);
     IR_STUB_ESCAPE();
@@ -2374,7 +2470,8 @@ IR_OUTLINED_FN(Cold_CallEx_Generic_adapt_before_use_call_ex1_Sample) {
     tup = arg4;
     pfo = arg5;
     pko = arg6;
-    if (_PyRop_PythonTargetHeld(tstate, frame, pfo, this_instr)) {
+    python_target_held = _PyRop_PythonTargetHeld(tstate, frame, pfo, this_instr);
+    if (python_target_held) {
         arg7 = tup;
         arg8 = pfo;
         arg9 = pko;
@@ -2398,7 +2495,8 @@ IR_OUTLINED_FN(Cold_CallEx_Generic_adapt_before_use_call_ex1_Sample) {
     c = ret13;
     ROP_ENTER(c, IR_A(ir_word));
     rop_CallEx_Generic_adapt_before_use_call_ex1_Sample:
-    ret14 = _PyRop_ClassifyCallEx(this_instr, ((_PyFbCall *)IR_FB(IR_D(ir_word))), PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0)), this_instr);
+    adapt_before_use_call_ex1_fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
+    ret14 = _PyRop_ClassifyCallEx(this_instr, ((_PyFbCall *)IR_FB(IR_D(ir_word))), adapt_before_use_call_ex1_fn_v, this_instr);
     if (ret14 == 1) {
         goto rop_CallEx_Generic_adapt_before_use_call_ex1_Native;
     }
@@ -2483,6 +2581,7 @@ IR_OUTLINED_FN(Cold_CallEx_Generic_TupleFailed) {
     (void)this_instr;
     next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
     PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow fn_v;
     PyValue fo;
     PyValue ko;
     PyValue ret1;
@@ -2491,6 +2590,7 @@ IR_OUTLINED_FN(Cold_CallEx_Generic_TupleFailed) {
     PyValue arg4;
     PyValue arg5;
     PyValue arg6;
+    bool python_target_held;
     PyValue arg7;
     PyValue arg8;
     PyValue arg9;
@@ -2498,6 +2598,7 @@ IR_OUTLINED_FN(Cold_CallEx_Generic_TupleFailed) {
     PyValue arg11;
     PyValue arg12;
     void * ret13;
+    PyValueBorrow adapt_before_use_call_ex1_fn_v;
     int ret14;
     int adapt_before_use_call_ex1_cp;
     int ret15;
@@ -2542,6 +2643,7 @@ IR_OUTLINED_FN(Cold_CallEx_Generic_NativeFailed) {
     (void)this_instr;
     next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
     PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow fn_v;
     PyValue fo;
     PyValue ko;
     PyValue ret1;
@@ -2550,6 +2652,7 @@ IR_OUTLINED_FN(Cold_CallEx_Generic_NativeFailed) {
     PyValue arg4;
     PyValue arg5;
     PyValue arg6;
+    bool python_target_held;
     PyValue arg7;
     PyValue arg8;
     PyValue arg9;
@@ -2557,6 +2660,7 @@ IR_OUTLINED_FN(Cold_CallEx_Generic_NativeFailed) {
     PyValue arg11;
     PyValue arg12;
     void * ret13;
+    PyValueBorrow adapt_before_use_call_ex1_fn_v;
     int ret14;
     int adapt_before_use_call_ex1_cp;
     int ret15;
@@ -2598,6 +2702,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallEx_Generic_NativeFailed)
             next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
             INSTRUCTION_STATS(ROP_HANDLER_CallEx_Generic);
             PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
+            PyValueBorrow fn_v;
             PyValue fo;
             PyValue ko;
             PyValue ret1;
@@ -2606,6 +2711,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallEx_Generic_NativeFailed)
             PyValue arg4;
             PyValue arg5;
             PyValue arg6;
+            bool python_target_held;
             PyValue arg7;
             PyValue arg8;
             PyValue arg9;
@@ -2613,6 +2719,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallEx_Generic_NativeFailed)
             PyValue arg11;
             PyValue arg12;
             void * ret13;
+            PyValueBorrow adapt_before_use_call_ex1_fn_v;
             int ret14;
             int adapt_before_use_call_ex1_cp;
             int ret15;
@@ -2639,7 +2746,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallEx_Generic_NativeFailed)
             if (Py_UNLIKELY(!_PyFb_TickQuiet(&((_PyFbCall *)IR_FB(IR_D(ir_word)))->h))) {
                 goto rop_CallEx_Generic_adapt_before_use_call_ex1_Sample;
             }
-            fo = PyValue_DUP(PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0)));
+            fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
+            fo = PyValue_DUP(fn_v);
             IR_PUBLISH_IP();
             ko = _PyRop_HoldKwargs(frame, this_instr);
             IR_STUB_ESCAPE();
@@ -2658,7 +2766,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallEx_Generic_NativeFailed)
             tup = arg4;
             pfo = arg5;
             pko = arg6;
-            if (_PyRop_PythonTargetHeld(tstate, frame, pfo, this_instr)) {
+            python_target_held = _PyRop_PythonTargetHeld(tstate, frame, pfo, this_instr);
+            if (python_target_held) {
                 arg7 = tup;
                 arg8 = pfo;
                 arg9 = pko;
@@ -2727,7 +2836,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallEx_Generic_NativeFailed)
         }
 
 typedef struct __attribute__((__may_alias__)) {
-    size_t adapt_before_use_unpack6_n;
+    size_t count;
 } rop_in_Cold_Unpack_Generic_adapt_before_use_unpack6_Sample;
 static_assert(sizeof(rop_in_Cold_Unpack_Generic_adapt_before_use_unpack6_Sample) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 #ifndef IR_JIT_STENCILS
@@ -2746,10 +2855,11 @@ IR_OUTLINED_FN(Cold_Unpack_Generic_adapt_before_use_unpack6_Sample) {
     _PyIRWord *const this_instr = next_instr;
     (void)this_instr;
     next_instr += 1 + (IR_A(ir_word) + 2) / IR_OPERANDS_PER_WORD;
-    size_t adapt_before_use_unpack6_n;
+    size_t count;
     PyValue *const home_source = &IR_SLOT(IR_B(ir_word));
-    PyValueBorrow unpack_shape1_v;
-    size_t unpack_shape1_n;
+    PyValueBorrow source_v;
+    size_t count1;
+    bool exact_tuple5_is_object;
     PyObject * exact_tuple5_o;
     PyTypeObject * exact_tuple5_type;
     PyTypeObject * exact_tuple5_of;
@@ -2757,9 +2867,12 @@ IR_OUTLINED_FN(Cold_Unpack_Generic_adapt_before_use_unpack6_Sample) {
     PyTupleObject * tuple_has_length4_t;
     size_t tuple_has_length4_size;
     bool tuple_has_length4_same;
+    size_t count2;
+    _PyRopItems tuple_items;
     PyValue own_source = PyValue_NULL;
     _PyRopSpan span1;
-    PyValueBorrow unpack_shape7_v;
+    PyValueBorrow adapt_before_use_unpack6_source_v;
+    bool exact_tuple11_is_object;
     PyObject * exact_tuple11_o;
     PyTypeObject * exact_tuple11_type;
     PyTypeObject * exact_tuple11_of;
@@ -2769,6 +2882,7 @@ IR_OUTLINED_FN(Cold_Unpack_Generic_adapt_before_use_unpack6_Sample) {
     bool tuple_has_length10_same;
     int adapt_before_use_unpack6_ct;
     int ret2;
+    bool exact_list9_is_object;
     PyObject * exact_list9_o;
     PyTypeObject * exact_list9_type;
     PyTypeObject * exact_list9_of;
@@ -2778,6 +2892,7 @@ IR_OUTLINED_FN(Cold_Unpack_Generic_adapt_before_use_unpack6_Sample) {
     bool list_has_length8_same;
     int adapt_before_use_unpack6_cl;
     int ret3;
+    bool exact_list3_is_object;
     PyObject * exact_list3_o;
     PyTypeObject * exact_list3_type;
     PyTypeObject * exact_list3_of;
@@ -2785,54 +2900,59 @@ IR_OUTLINED_FN(Cold_Unpack_Generic_adapt_before_use_unpack6_Sample) {
     PyListObject * list_has_length2_l;
     size_t list_has_length2_size;
     bool list_has_length2_same;
+    size_t count3;
     _PyRopItems out4;
     int ret5;
+    size_t count4;
     _PyRopItems out6;
     int ret7;
     _PyRopItems vals;
-    bool list_has_length_r1;
-    bool exact_list_r2;
-    bool tuple_has_length_r3;
-    bool exact_tuple_r4;
-    bool list_has_length_r5;
-    bool exact_list_r6;
-    bool tuple_has_length_r7;
-    bool exact_tuple_r8;
+    bool unpack_shape1_list_has_length;
+    bool list_has_length2_exact_list;
+    bool unpack_shape1_tuple_has_length;
+    bool tuple_has_length4_exact_tuple;
+    bool unpack_shape7_list_has_length;
+    bool list_has_length8_exact_list;
+    bool unpack_shape7_tuple_has_length;
+    bool tuple_has_length10_exact_tuple;
     { const rop_in_Cold_Unpack_Generic_adapt_before_use_unpack6_Sample *ir_in = IR_OUTLINE_IN(rop_in_Cold_Unpack_Generic_adapt_before_use_unpack6_Sample);
-      adapt_before_use_unpack6_n = ir_in->adapt_before_use_unpack6_n;
+      count = ir_in->count;
     }
     goto rop_Unpack_Generic_adapt_before_use_unpack6_Sample;
     rop_Unpack_Generic_adapt_before_use_unpack6_Run:
     rop_Unpack_Generic_Run:
-    unpack_shape1_v = PyValue_Borrow(IR_HOME_LOAD(home_source, B, 0));
-    unpack_shape1_n = (Py_ssize_t)IR_A(ir_word);
-    if (PyValue_IsPointerSpace(unpack_shape1_v)) {
+    source_v = PyValue_Borrow(IR_HOME_LOAD(home_source, B, 0));
+    count1 = (Py_ssize_t)IR_A(ir_word);
+    exact_tuple5_is_object = PyValue_IsPointerSpace(source_v);
+    if (exact_tuple5_is_object) {
         goto rop_Unpack_Generic_exact_tuple5_Object;
     }
     goto rop_Unpack_Generic_exact_tuple5_No;
     rop_Unpack_Generic_exact_tuple5_Object:
-    exact_tuple5_o = PyValue_AsKnownObjectBorrow(unpack_shape1_v);
+    exact_tuple5_o = PyValue_AsKnownObjectBorrow(source_v);
     exact_tuple5_type = ((PyObject *)(exact_tuple5_o))->ob_type;
     exact_tuple5_of = (&PyTuple_Type);
     exact_tuple5_exact = (exact_tuple5_type == exact_tuple5_of);
-    exact_tuple_r4 = exact_tuple5_exact;
+    tuple_has_length4_exact_tuple = exact_tuple5_exact;
     rop_Unpack_Generic_exact_tuple5_rest:
-    if (exact_tuple_r4) {
+    if (tuple_has_length4_exact_tuple) {
         goto rop_Unpack_Generic_tuple_has_length4_Tuple;
     }
     goto rop_Unpack_Generic_tuple_has_length4_No;
     rop_Unpack_Generic_tuple_has_length4_Tuple:
-    tuple_has_length4_t = ((PyTupleObject *)(PyValue_AsKnownObjectBorrow(unpack_shape1_v)));
+    tuple_has_length4_t = ((PyTupleObject *)(PyValue_AsKnownObjectBorrow(source_v)));
     tuple_has_length4_size = ((PyTupleObject *)(tuple_has_length4_t))->ob_base.ob_size;
-    tuple_has_length4_same = (tuple_has_length4_size == unpack_shape1_n);
-    tuple_has_length_r3 = tuple_has_length4_same;
+    tuple_has_length4_same = (tuple_has_length4_size == count1);
+    unpack_shape1_tuple_has_length = tuple_has_length4_same;
     rop_Unpack_Generic_tuple_has_length4_rest:
-    if (tuple_has_length_r3) {
+    if (unpack_shape1_tuple_has_length) {
         goto rop_Unpack_Generic_unpack_shape1_Tuple;
     }
     goto rop_Unpack_Generic_unpack_shape1_NotTuple;
     rop_Unpack_Generic_unpack_shape1_Tuple:
-    vals = _PyRop_UnpackTuple(home_source, (Py_ssize_t)IR_A(ir_word));
+    count2 = (Py_ssize_t)IR_A(ir_word);
+    tuple_items = _PyRop_UnpackTuple(home_source, count2);
+    vals = tuple_items;
     rop_Unpack_Generic_Finish:
     if (!(ir_word & IR_F_LOCAL_B)) {
         own_source = IR_HOME_TAKE(home_source, B, 0);
@@ -2847,29 +2967,30 @@ IR_OUTLINED_FN(Cold_Unpack_Generic_adapt_before_use_unpack6_Sample) {
     ROP_TAIL_PARK_FIRST(own_source);
     ROP_TAIL_DISPATCH();
     rop_Unpack_Generic_adapt_before_use_unpack6_Sample:
-    unpack_shape7_v = PyValue_Borrow(IR_HOME_LOAD(home_source, B, 0));
-    if (PyValue_IsPointerSpace(unpack_shape7_v)) {
+    adapt_before_use_unpack6_source_v = PyValue_Borrow(IR_HOME_LOAD(home_source, B, 0));
+    exact_tuple11_is_object = PyValue_IsPointerSpace(adapt_before_use_unpack6_source_v);
+    if (exact_tuple11_is_object) {
         goto rop_Unpack_Generic_exact_tuple11_Object;
     }
     goto rop_Unpack_Generic_exact_tuple11_No;
     rop_Unpack_Generic_exact_tuple11_Object:
-    exact_tuple11_o = PyValue_AsKnownObjectBorrow(unpack_shape7_v);
+    exact_tuple11_o = PyValue_AsKnownObjectBorrow(adapt_before_use_unpack6_source_v);
     exact_tuple11_type = ((PyObject *)(exact_tuple11_o))->ob_type;
     exact_tuple11_of = (&PyTuple_Type);
     exact_tuple11_exact = (exact_tuple11_type == exact_tuple11_of);
-    exact_tuple_r8 = exact_tuple11_exact;
+    tuple_has_length10_exact_tuple = exact_tuple11_exact;
     rop_Unpack_Generic_exact_tuple11_rest:
-    if (exact_tuple_r8) {
+    if (tuple_has_length10_exact_tuple) {
         goto rop_Unpack_Generic_tuple_has_length10_Tuple;
     }
     goto rop_Unpack_Generic_tuple_has_length10_No;
     rop_Unpack_Generic_tuple_has_length10_Tuple:
-    tuple_has_length10_t = ((PyTupleObject *)(PyValue_AsKnownObjectBorrow(unpack_shape7_v)));
+    tuple_has_length10_t = ((PyTupleObject *)(PyValue_AsKnownObjectBorrow(adapt_before_use_unpack6_source_v)));
     tuple_has_length10_size = ((PyTupleObject *)(tuple_has_length10_t))->ob_base.ob_size;
-    tuple_has_length10_same = (tuple_has_length10_size == adapt_before_use_unpack6_n);
-    tuple_has_length_r7 = tuple_has_length10_same;
+    tuple_has_length10_same = (tuple_has_length10_size == count);
+    unpack_shape7_tuple_has_length = tuple_has_length10_same;
     rop_Unpack_Generic_tuple_has_length10_rest:
-    if (tuple_has_length_r7) {
+    if (unpack_shape7_tuple_has_length) {
         goto rop_Unpack_Generic_unpack_shape7_Tuple;
     }
     goto rop_Unpack_Generic_unpack_shape7_NotTuple;
@@ -2886,34 +3007,35 @@ IR_OUTLINED_FN(Cold_Unpack_Generic_adapt_before_use_unpack6_Sample) {
     next_instr = this_instr;
     DISPATCH_SAME_OPARG();
     rop_Unpack_Generic_exact_tuple11_No:
-    exact_tuple_r8 = false;
+    tuple_has_length10_exact_tuple = false;
     goto rop_Unpack_Generic_exact_tuple11_rest;
     rop_Unpack_Generic_tuple_has_length10_No:
-    tuple_has_length_r7 = false;
+    unpack_shape7_tuple_has_length = false;
     goto rop_Unpack_Generic_tuple_has_length10_rest;
     rop_Unpack_Generic_unpack_shape7_NotTuple:
-    if (PyValue_IsPointerSpace(unpack_shape7_v)) {
+    exact_list9_is_object = PyValue_IsPointerSpace(adapt_before_use_unpack6_source_v);
+    if (exact_list9_is_object) {
         goto rop_Unpack_Generic_exact_list9_Object;
     }
     goto rop_Unpack_Generic_exact_list9_No;
     rop_Unpack_Generic_exact_list9_Object:
-    exact_list9_o = PyValue_AsKnownObjectBorrow(unpack_shape7_v);
+    exact_list9_o = PyValue_AsKnownObjectBorrow(adapt_before_use_unpack6_source_v);
     exact_list9_type = ((PyObject *)(exact_list9_o))->ob_type;
     exact_list9_of = (&PyList_Type);
     exact_list9_exact = (exact_list9_type == exact_list9_of);
-    exact_list_r6 = exact_list9_exact;
+    list_has_length8_exact_list = exact_list9_exact;
     rop_Unpack_Generic_exact_list9_rest:
-    if (exact_list_r6) {
+    if (list_has_length8_exact_list) {
         goto rop_Unpack_Generic_list_has_length8_List;
     }
     goto rop_Unpack_Generic_list_has_length8_No;
     rop_Unpack_Generic_list_has_length8_List:
-    list_has_length8_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(unpack_shape7_v)));
+    list_has_length8_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(adapt_before_use_unpack6_source_v)));
     list_has_length8_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_has_length8_l))->ob_base.ob_size);
-    list_has_length8_same = (list_has_length8_size == adapt_before_use_unpack6_n);
-    list_has_length_r5 = list_has_length8_same;
+    list_has_length8_same = (list_has_length8_size == count);
+    unpack_shape7_list_has_length = list_has_length8_same;
     rop_Unpack_Generic_list_has_length8_rest:
-    if (Py_UNLIKELY(!(list_has_length_r5))) {
+    if (Py_UNLIKELY(!(unpack_shape7_list_has_length))) {
         goto rop_Unpack_Generic_unpack_shape7_Other;
     }
     adapt_before_use_unpack6_cl = ROP_HANDLER_Unpack_List;
@@ -2926,48 +3048,50 @@ IR_OUTLINED_FN(Cold_Unpack_Generic_adapt_before_use_unpack6_Sample) {
     }
     goto rop_Unpack_Generic_adapt_before_use_unpack6_Run;
     rop_Unpack_Generic_exact_list9_No:
-    exact_list_r6 = false;
+    list_has_length8_exact_list = false;
     goto rop_Unpack_Generic_exact_list9_rest;
     rop_Unpack_Generic_list_has_length8_No:
-    list_has_length_r5 = false;
+    unpack_shape7_list_has_length = false;
     goto rop_Unpack_Generic_list_has_length8_rest;
     rop_Unpack_Generic_unpack_shape7_Other:
     _PyRop_Backoff(&((_PyFbUnary *)IR_FB(IR_C(ir_word)))->h);
     goto rop_Unpack_Generic_Run;
     rop_Unpack_Generic_exact_tuple5_No:
-    exact_tuple_r4 = false;
+    tuple_has_length4_exact_tuple = false;
     goto rop_Unpack_Generic_exact_tuple5_rest;
     rop_Unpack_Generic_tuple_has_length4_No:
-    tuple_has_length_r3 = false;
+    unpack_shape1_tuple_has_length = false;
     goto rop_Unpack_Generic_tuple_has_length4_rest;
     rop_Unpack_Generic_unpack_shape1_NotTuple:
-    if (PyValue_IsPointerSpace(unpack_shape1_v)) {
+    exact_list3_is_object = PyValue_IsPointerSpace(source_v);
+    if (exact_list3_is_object) {
         goto rop_Unpack_Generic_exact_list3_Object;
     }
     goto rop_Unpack_Generic_exact_list3_No;
     rop_Unpack_Generic_exact_list3_Object:
-    exact_list3_o = PyValue_AsKnownObjectBorrow(unpack_shape1_v);
+    exact_list3_o = PyValue_AsKnownObjectBorrow(source_v);
     exact_list3_type = ((PyObject *)(exact_list3_o))->ob_type;
     exact_list3_of = (&PyList_Type);
     exact_list3_exact = (exact_list3_type == exact_list3_of);
-    exact_list_r2 = exact_list3_exact;
+    list_has_length2_exact_list = exact_list3_exact;
     rop_Unpack_Generic_exact_list3_rest:
-    if (exact_list_r2) {
+    if (list_has_length2_exact_list) {
         goto rop_Unpack_Generic_list_has_length2_List;
     }
     goto rop_Unpack_Generic_list_has_length2_No;
     rop_Unpack_Generic_list_has_length2_List:
-    list_has_length2_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(unpack_shape1_v)));
+    list_has_length2_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(source_v)));
     list_has_length2_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_has_length2_l))->ob_base.ob_size);
-    list_has_length2_same = (list_has_length2_size == unpack_shape1_n);
-    list_has_length_r1 = list_has_length2_same;
+    list_has_length2_same = (list_has_length2_size == count1);
+    unpack_shape1_list_has_length = list_has_length2_same;
     rop_Unpack_Generic_list_has_length2_rest:
-    if (Py_UNLIKELY(!(list_has_length_r1))) {
+    if (Py_UNLIKELY(!(unpack_shape1_list_has_length))) {
         goto rop_Unpack_Generic_unpack_shape1_Other;
     }
+    count3 = (Py_ssize_t)IR_A(ir_word);
     IR_PUBLISH_IP();
     IR_STUB_ESCAPE();
-    ret5 = _PyRop_UnpackList(home_source, (Py_ssize_t)IR_A(ir_word), &out4);
+    ret5 = _PyRop_UnpackList(home_source, count3, &out4);
     ROP_LEAF_DRAIN();
     if (ret5 == 0) {
         vals = out4;
@@ -2975,10 +3099,10 @@ IR_OUTLINED_FN(Cold_Unpack_Generic_adapt_before_use_unpack6_Sample) {
     }
     PROCESS_ERROR_AT(RAISE, 202, this_instr);
     rop_Unpack_Generic_exact_list3_No:
-    exact_list_r2 = false;
+    list_has_length2_exact_list = false;
     goto rop_Unpack_Generic_exact_list3_rest;
     rop_Unpack_Generic_list_has_length2_No:
-    list_has_length_r1 = false;
+    unpack_shape1_list_has_length = false;
     goto rop_Unpack_Generic_list_has_length2_rest;
     rop_Unpack_Generic_unpack_shape1_Other:
     IR_OUTLINE_GOTO(Cold_Unpack_Generic_unpack_shape1_Other);
@@ -2994,10 +3118,11 @@ IR_OUTLINED_FN(Cold_Unpack_Generic_unpack_shape1_Other) {
     _PyIRWord *const this_instr = next_instr;
     (void)this_instr;
     next_instr += 1 + (IR_A(ir_word) + 2) / IR_OPERANDS_PER_WORD;
-    size_t adapt_before_use_unpack6_n;
+    size_t count;
     PyValue *const home_source = &IR_SLOT(IR_B(ir_word));
-    PyValueBorrow unpack_shape1_v;
-    size_t unpack_shape1_n;
+    PyValueBorrow source_v;
+    size_t count1;
+    bool exact_tuple5_is_object;
     PyObject * exact_tuple5_o;
     PyTypeObject * exact_tuple5_type;
     PyTypeObject * exact_tuple5_of;
@@ -3005,9 +3130,12 @@ IR_OUTLINED_FN(Cold_Unpack_Generic_unpack_shape1_Other) {
     PyTupleObject * tuple_has_length4_t;
     size_t tuple_has_length4_size;
     bool tuple_has_length4_same;
+    size_t count2;
+    _PyRopItems tuple_items;
     PyValue own_source = PyValue_NULL;
     _PyRopSpan span1;
-    PyValueBorrow unpack_shape7_v;
+    PyValueBorrow adapt_before_use_unpack6_source_v;
+    bool exact_tuple11_is_object;
     PyObject * exact_tuple11_o;
     PyTypeObject * exact_tuple11_type;
     PyTypeObject * exact_tuple11_of;
@@ -3017,6 +3145,7 @@ IR_OUTLINED_FN(Cold_Unpack_Generic_unpack_shape1_Other) {
     bool tuple_has_length10_same;
     int adapt_before_use_unpack6_ct;
     int ret2;
+    bool exact_list9_is_object;
     PyObject * exact_list9_o;
     PyTypeObject * exact_list9_type;
     PyTypeObject * exact_list9_of;
@@ -3026,6 +3155,7 @@ IR_OUTLINED_FN(Cold_Unpack_Generic_unpack_shape1_Other) {
     bool list_has_length8_same;
     int adapt_before_use_unpack6_cl;
     int ret3;
+    bool exact_list3_is_object;
     PyObject * exact_list3_o;
     PyTypeObject * exact_list3_type;
     PyTypeObject * exact_list3_of;
@@ -3033,19 +3163,21 @@ IR_OUTLINED_FN(Cold_Unpack_Generic_unpack_shape1_Other) {
     PyListObject * list_has_length2_l;
     size_t list_has_length2_size;
     bool list_has_length2_same;
+    size_t count3;
     _PyRopItems out4;
     int ret5;
+    size_t count4;
     _PyRopItems out6;
     int ret7;
     _PyRopItems vals;
-    bool list_has_length_r1;
-    bool exact_list_r2;
-    bool tuple_has_length_r3;
-    bool exact_tuple_r4;
-    bool list_has_length_r5;
-    bool exact_list_r6;
-    bool tuple_has_length_r7;
-    bool exact_tuple_r8;
+    bool unpack_shape1_list_has_length;
+    bool list_has_length2_exact_list;
+    bool unpack_shape1_tuple_has_length;
+    bool tuple_has_length4_exact_tuple;
+    bool unpack_shape7_list_has_length;
+    bool list_has_length8_exact_list;
+    bool unpack_shape7_tuple_has_length;
+    bool tuple_has_length10_exact_tuple;
     goto rop_Unpack_Generic_unpack_shape1_Other;
     rop_Unpack_Generic_Finish:
     if (!(ir_word & IR_F_LOCAL_B)) {
@@ -3063,9 +3195,10 @@ IR_OUTLINED_FN(Cold_Unpack_Generic_unpack_shape1_Other) {
     rop_Unpack_Generic_Failed:
     PROCESS_ERROR_AT(RAISE, 202, this_instr);
     rop_Unpack_Generic_unpack_shape1_Other:
+    count4 = (Py_ssize_t)IR_A(ir_word);
     IR_PUBLISH_IP();
     IR_STUB_ESCAPE();
-    ret7 = _PyRop_UnpackIterable(home_source, (Py_ssize_t)IR_A(ir_word), &out6);
+    ret7 = _PyRop_UnpackIterable(home_source, count4, &out6);
     ROP_LEAF_DRAIN();
     if (Py_UNLIKELY(ret7 < 0)) {
         goto rop_Unpack_Generic_Failed;
@@ -3085,10 +3218,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_Unpack_Generic_unpack_shape1_Other)
             IR_PUBLISH_IP_ENTRY();
             next_instr += 1 + (IR_A(ir_word) + 2) / IR_OPERANDS_PER_WORD;
             INSTRUCTION_STATS(ROP_HANDLER_Unpack_Generic);
-            size_t adapt_before_use_unpack6_n;
+            size_t count;
             PyValue *const home_source = &IR_SLOT(IR_B(ir_word));
-            PyValueBorrow unpack_shape1_v;
-            size_t unpack_shape1_n;
+            PyValueBorrow source_v;
+            size_t count1;
+            bool exact_tuple5_is_object;
             PyObject * exact_tuple5_o;
             PyTypeObject * exact_tuple5_type;
             PyTypeObject * exact_tuple5_of;
@@ -3096,9 +3230,12 @@ IR_OUTLINED_JIT_ENTRY(Cold_Unpack_Generic_unpack_shape1_Other)
             PyTupleObject * tuple_has_length4_t;
             size_t tuple_has_length4_size;
             bool tuple_has_length4_same;
+            size_t count2;
+            _PyRopItems tuple_items;
             PyValue own_source = PyValue_NULL;
             _PyRopSpan span1;
-            PyValueBorrow unpack_shape7_v;
+            PyValueBorrow adapt_before_use_unpack6_source_v;
+            bool exact_tuple11_is_object;
             PyObject * exact_tuple11_o;
             PyTypeObject * exact_tuple11_type;
             PyTypeObject * exact_tuple11_of;
@@ -3108,6 +3245,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Unpack_Generic_unpack_shape1_Other)
             bool tuple_has_length10_same;
             int adapt_before_use_unpack6_ct;
             int ret2;
+            bool exact_list9_is_object;
             PyObject * exact_list9_o;
             PyTypeObject * exact_list9_type;
             PyTypeObject * exact_list9_of;
@@ -3117,6 +3255,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Unpack_Generic_unpack_shape1_Other)
             bool list_has_length8_same;
             int adapt_before_use_unpack6_cl;
             int ret3;
+            bool exact_list3_is_object;
             PyObject * exact_list3_o;
             PyTypeObject * exact_list3_type;
             PyTypeObject * exact_list3_of;
@@ -3124,52 +3263,57 @@ IR_OUTLINED_JIT_ENTRY(Cold_Unpack_Generic_unpack_shape1_Other)
             PyListObject * list_has_length2_l;
             size_t list_has_length2_size;
             bool list_has_length2_same;
+            size_t count3;
             _PyRopItems out4;
             int ret5;
+            size_t count4;
             _PyRopItems out6;
             int ret7;
             _PyRopItems vals;
-            bool list_has_length_r1;
-            bool exact_list_r2;
-            bool tuple_has_length_r3;
-            bool exact_tuple_r4;
-            bool list_has_length_r5;
-            bool exact_list_r6;
-            bool tuple_has_length_r7;
-            bool exact_tuple_r8;
-            adapt_before_use_unpack6_n = (Py_ssize_t)IR_A(ir_word);
+            bool unpack_shape1_list_has_length;
+            bool list_has_length2_exact_list;
+            bool unpack_shape1_tuple_has_length;
+            bool tuple_has_length4_exact_tuple;
+            bool unpack_shape7_list_has_length;
+            bool list_has_length8_exact_list;
+            bool unpack_shape7_tuple_has_length;
+            bool tuple_has_length10_exact_tuple;
+            count = (Py_ssize_t)IR_A(ir_word);
             if (Py_UNLIKELY(!_PyFb_TickQuiet(&((_PyFbUnary *)IR_FB(IR_C(ir_word)))->h))) {
                 goto rop_Unpack_Generic_adapt_before_use_unpack6_Sample;
             }
-            unpack_shape1_v = PyValue_Borrow(IR_HOME_LOAD(home_source, B, 0));
-            unpack_shape1_n = (Py_ssize_t)IR_A(ir_word);
-            if (PyValue_IsPointerSpace(unpack_shape1_v)) {
+            source_v = PyValue_Borrow(IR_HOME_LOAD(home_source, B, 0));
+            count1 = (Py_ssize_t)IR_A(ir_word);
+            exact_tuple5_is_object = PyValue_IsPointerSpace(source_v);
+            if (exact_tuple5_is_object) {
                 goto rop_Unpack_Generic_exact_tuple5_Object;
             }
             goto rop_Unpack_Generic_exact_tuple5_No;
             rop_Unpack_Generic_exact_tuple5_Object:
-            exact_tuple5_o = PyValue_AsKnownObjectBorrow(unpack_shape1_v);
+            exact_tuple5_o = PyValue_AsKnownObjectBorrow(source_v);
             exact_tuple5_type = ((PyObject *)(exact_tuple5_o))->ob_type;
             exact_tuple5_of = (&PyTuple_Type);
             exact_tuple5_exact = (exact_tuple5_type == exact_tuple5_of);
-            exact_tuple_r4 = exact_tuple5_exact;
+            tuple_has_length4_exact_tuple = exact_tuple5_exact;
             rop_Unpack_Generic_exact_tuple5_rest:
-            if (exact_tuple_r4) {
+            if (tuple_has_length4_exact_tuple) {
                 goto rop_Unpack_Generic_tuple_has_length4_Tuple;
             }
             goto rop_Unpack_Generic_tuple_has_length4_No;
             rop_Unpack_Generic_tuple_has_length4_Tuple:
-            tuple_has_length4_t = ((PyTupleObject *)(PyValue_AsKnownObjectBorrow(unpack_shape1_v)));
+            tuple_has_length4_t = ((PyTupleObject *)(PyValue_AsKnownObjectBorrow(source_v)));
             tuple_has_length4_size = ((PyTupleObject *)(tuple_has_length4_t))->ob_base.ob_size;
-            tuple_has_length4_same = (tuple_has_length4_size == unpack_shape1_n);
-            tuple_has_length_r3 = tuple_has_length4_same;
+            tuple_has_length4_same = (tuple_has_length4_size == count1);
+            unpack_shape1_tuple_has_length = tuple_has_length4_same;
             rop_Unpack_Generic_tuple_has_length4_rest:
-            if (tuple_has_length_r3) {
+            if (unpack_shape1_tuple_has_length) {
                 goto rop_Unpack_Generic_unpack_shape1_Tuple;
             }
             goto rop_Unpack_Generic_unpack_shape1_NotTuple;
             rop_Unpack_Generic_unpack_shape1_Tuple:
-            vals = _PyRop_UnpackTuple(home_source, (Py_ssize_t)IR_A(ir_word));
+            count2 = (Py_ssize_t)IR_A(ir_word);
+            tuple_items = _PyRop_UnpackTuple(home_source, count2);
+            vals = tuple_items;
             rop_Unpack_Generic_Finish:
             if (!(ir_word & IR_F_LOCAL_B)) {
                 own_source = IR_HOME_TAKE(home_source, B, 0);
@@ -3185,43 +3329,45 @@ IR_OUTLINED_JIT_ENTRY(Cold_Unpack_Generic_unpack_shape1_Other)
             ROP_TAIL_DISPATCH();
             rop_Unpack_Generic_adapt_before_use_unpack6_Sample:
             { rop_in_Cold_Unpack_Generic_adapt_before_use_unpack6_Sample *ir_in = IR_OUTLINE_IN(rop_in_Cold_Unpack_Generic_adapt_before_use_unpack6_Sample);
-              ir_in->adapt_before_use_unpack6_n = adapt_before_use_unpack6_n;
+              ir_in->count = count;
             }
             IR_OUTLINE_GOTO(Cold_Unpack_Generic_adapt_before_use_unpack6_Sample);
             rop_Unpack_Generic_exact_tuple5_No:
-            exact_tuple_r4 = false;
+            tuple_has_length4_exact_tuple = false;
             goto rop_Unpack_Generic_exact_tuple5_rest;
             rop_Unpack_Generic_tuple_has_length4_No:
-            tuple_has_length_r3 = false;
+            unpack_shape1_tuple_has_length = false;
             goto rop_Unpack_Generic_tuple_has_length4_rest;
             rop_Unpack_Generic_unpack_shape1_NotTuple:
-            if (PyValue_IsPointerSpace(unpack_shape1_v)) {
+            exact_list3_is_object = PyValue_IsPointerSpace(source_v);
+            if (exact_list3_is_object) {
                 goto rop_Unpack_Generic_exact_list3_Object;
             }
             goto rop_Unpack_Generic_exact_list3_No;
             rop_Unpack_Generic_exact_list3_Object:
-            exact_list3_o = PyValue_AsKnownObjectBorrow(unpack_shape1_v);
+            exact_list3_o = PyValue_AsKnownObjectBorrow(source_v);
             exact_list3_type = ((PyObject *)(exact_list3_o))->ob_type;
             exact_list3_of = (&PyList_Type);
             exact_list3_exact = (exact_list3_type == exact_list3_of);
-            exact_list_r2 = exact_list3_exact;
+            list_has_length2_exact_list = exact_list3_exact;
             rop_Unpack_Generic_exact_list3_rest:
-            if (exact_list_r2) {
+            if (list_has_length2_exact_list) {
                 goto rop_Unpack_Generic_list_has_length2_List;
             }
             goto rop_Unpack_Generic_list_has_length2_No;
             rop_Unpack_Generic_list_has_length2_List:
-            list_has_length2_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(unpack_shape1_v)));
+            list_has_length2_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(source_v)));
             list_has_length2_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_has_length2_l))->ob_base.ob_size);
-            list_has_length2_same = (list_has_length2_size == unpack_shape1_n);
-            list_has_length_r1 = list_has_length2_same;
+            list_has_length2_same = (list_has_length2_size == count1);
+            unpack_shape1_list_has_length = list_has_length2_same;
             rop_Unpack_Generic_list_has_length2_rest:
-            if (Py_UNLIKELY(!(list_has_length_r1))) {
+            if (Py_UNLIKELY(!(unpack_shape1_list_has_length))) {
                 goto rop_Unpack_Generic_unpack_shape1_Other;
             }
+            count3 = (Py_ssize_t)IR_A(ir_word);
             IR_PUBLISH_IP();
             IR_STUB_ESCAPE();
-            ret5 = _PyRop_UnpackList(home_source, (Py_ssize_t)IR_A(ir_word), &out4);
+            ret5 = _PyRop_UnpackList(home_source, count3, &out4);
             ROP_LEAF_DRAIN();
             if (ret5 == 0) {
                 vals = out4;
@@ -3229,10 +3375,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_Unpack_Generic_unpack_shape1_Other)
             }
             PROCESS_ERROR_AT(RAISE, 202, this_instr);
             rop_Unpack_Generic_exact_list3_No:
-            exact_list_r2 = false;
+            list_has_length2_exact_list = false;
             goto rop_Unpack_Generic_exact_list3_rest;
             rop_Unpack_Generic_list_has_length2_No:
-            list_has_length_r1 = false;
+            unpack_shape1_list_has_length = false;
             goto rop_Unpack_Generic_list_has_length2_rest;
             rop_Unpack_Generic_unpack_shape1_Other:
             IR_OUTLINE_GOTO(Cold_Unpack_Generic_unpack_shape1_Other);
@@ -3261,7 +3407,10 @@ IR_OUTLINED_FN(Out_GetAttr_Generic_Framed) {
     (void)this_instr;
     next_instr += 1;
     PyValue *const home_obj = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow obj_v;
+    bool attr_frame_claimable;
     _PyInterpreterFrame * c;
+    PyValueBorrow adapt_before_use_getattr2_o_v;
     _PyAttrRecipe out1;
     int ret2;
     int adapt_before_use_getattr2_ci;
@@ -3286,6 +3435,7 @@ IR_OUTLINED_FN(Out_GetAttr_Generic_Framed) {
     int ret12;
     int adapt_before_use_getattr2_cLModule;
     int ret13;
+    bool adapt_before_use_getattr2_poly_shape_ready;
     int adapt_before_use_getattr2_cp;
     int ret14;
     int adapt_before_use_getattr2_cm;
@@ -3331,7 +3481,10 @@ IR_OUTLINED_FN(Cold_GetAttr_Generic_adapt_before_use_getattr2_Sample) {
     (void)this_instr;
     next_instr += 1;
     PyValue *const home_obj = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow obj_v;
+    bool attr_frame_claimable;
     _PyInterpreterFrame * c;
+    PyValueBorrow adapt_before_use_getattr2_o_v;
     _PyAttrRecipe out1;
     int ret2;
     int adapt_before_use_getattr2_ci;
@@ -3356,6 +3509,7 @@ IR_OUTLINED_FN(Cold_GetAttr_Generic_adapt_before_use_getattr2_Sample) {
     int ret12;
     int adapt_before_use_getattr2_cLModule;
     int ret13;
+    bool adapt_before_use_getattr2_poly_shape_ready;
     int adapt_before_use_getattr2_cp;
     int ret14;
     int adapt_before_use_getattr2_cm;
@@ -3384,14 +3538,17 @@ IR_OUTLINED_FN(Cold_GetAttr_Generic_adapt_before_use_getattr2_Sample) {
     goto rop_GetAttr_Generic_adapt_before_use_getattr2_Sample;
     rop_GetAttr_Generic_adapt_before_use_getattr2_Run:
     rop_GetAttr_Generic_Run:
-    if (_PyAttr_FrameClaimable(tstate, PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0)), _PyRop_NameAt(frame, IR_C(ir_word)))) {
+    obj_v = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
+    attr_frame_claimable = _PyAttr_FrameClaimable(tstate, obj_v, _PyRop_NameAt(frame, IR_C(ir_word)));
+    if (attr_frame_claimable) {
         goto rop_GetAttr_Generic_Framed;
     }
     goto rop_GetAttr_Generic_Lookup;
     rop_GetAttr_Generic_Framed:
     IR_OUTLINE_HOT_GOTO(Out_GetAttr_Generic_Framed);
     rop_GetAttr_Generic_adapt_before_use_getattr2_Sample:
-    ret2 = _PyAttr_ClassifyGetAttr(PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0)), this_instr, ((_PyFbAttr *)IR_FB(IR_D(ir_word))), _PyRop_NameAt(frame, IR_C(ir_word)), &out1);
+    adapt_before_use_getattr2_o_v = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
+    ret2 = _PyAttr_ClassifyGetAttr(adapt_before_use_getattr2_o_v, this_instr, ((_PyFbAttr *)IR_FB(IR_D(ir_word))), _PyRop_NameAt(frame, IR_C(ir_word)), &out1);
     if (ret2 == 1) {
         adapt_before_use_getattr2_rs = out1;
         goto rop_GetAttr_Generic_adapt_before_use_getattr2_Shape;
@@ -3555,7 +3712,8 @@ IR_OUTLINED_FN(Cold_GetAttr_Generic_adapt_before_use_getattr2_Sample) {
     }
     goto rop_GetAttr_Generic_adapt_before_use_getattr2_Run;
     rop_GetAttr_Generic_adapt_before_use_getattr2_Shape:
-    if (_PyAttr_PolyShapeReady(this_instr, ((_PyFbAttr *)IR_FB(IR_D(ir_word))))) {
+    adapt_before_use_getattr2_poly_shape_ready = _PyAttr_PolyShapeReady(this_instr, ((_PyFbAttr *)IR_FB(IR_D(ir_word))));
+    if (adapt_before_use_getattr2_poly_shape_ready) {
         goto rop_GetAttr_Generic_adapt_before_use_getattr2_Poly;
     }
     adapt_before_use_getattr2_rm = adapt_before_use_getattr2_rs;
@@ -3625,7 +3783,10 @@ IR_OUTLINED_FN(Cold_GetAttr_Generic_getattr_at_origin1_Failed) {
     (void)this_instr;
     next_instr += 1;
     PyValue *const home_obj = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow obj_v;
+    bool attr_frame_claimable;
     _PyInterpreterFrame * c;
+    PyValueBorrow adapt_before_use_getattr2_o_v;
     _PyAttrRecipe out1;
     int ret2;
     int adapt_before_use_getattr2_ci;
@@ -3650,6 +3811,7 @@ IR_OUTLINED_FN(Cold_GetAttr_Generic_getattr_at_origin1_Failed) {
     int ret12;
     int adapt_before_use_getattr2_cLModule;
     int ret13;
+    bool adapt_before_use_getattr2_poly_shape_ready;
     int adapt_before_use_getattr2_cp;
     int ret14;
     int adapt_before_use_getattr2_cm;
@@ -3694,7 +3856,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_Generic_getattr_at_origin1_Failed)
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_GetAttr_Generic);
             PyValue *const home_obj = &IR_SLOT(IR_B(ir_word));
+            PyValueBorrow obj_v;
+            bool attr_frame_claimable;
             _PyInterpreterFrame * c;
+            PyValueBorrow adapt_before_use_getattr2_o_v;
             _PyAttrRecipe out1;
             int ret2;
             int adapt_before_use_getattr2_ci;
@@ -3719,6 +3884,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_Generic_getattr_at_origin1_Failed)
             int ret12;
             int adapt_before_use_getattr2_cLModule;
             int ret13;
+            bool adapt_before_use_getattr2_poly_shape_ready;
             int adapt_before_use_getattr2_cp;
             int ret14;
             int adapt_before_use_getattr2_cm;
@@ -3747,7 +3913,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_Generic_getattr_at_origin1_Failed)
             if (Py_UNLIKELY(!_PyFb_TickQuiet(&((_PyFbAttr *)IR_FB(IR_D(ir_word)))->h))) {
                 goto rop_GetAttr_Generic_adapt_before_use_getattr2_Sample;
             }
-            if (_PyAttr_FrameClaimable(tstate, PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0)), _PyRop_NameAt(frame, IR_C(ir_word)))) {
+            obj_v = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
+            attr_frame_claimable = _PyAttr_FrameClaimable(tstate, obj_v, _PyRop_NameAt(frame, IR_C(ir_word)));
+            if (attr_frame_claimable) {
                 goto rop_GetAttr_Generic_Framed;
             }
             goto rop_GetAttr_Generic_Lookup;
@@ -3818,8 +3986,10 @@ IR_OUTLINED_FN(Cold_GetMethod_Generic_adapt_before_use_getmethod2_Sample) {
     PyValue *const home_callable = &IR_SLOT(IR_A(ir_word));
     PyValue old_self_dst;
     PyValue *const home_self_dst = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow adapt_before_use_getmethod2_o_v;
     _PyAttrRecipe out7;
     int ret8;
+    bool adapt_before_use_getmethod2_poly_method_ready;
     int adapt_before_use_getmethod2_cp;
     int ret9;
     int adapt_before_use_getmethod2_cLModule;
@@ -3828,6 +3998,7 @@ IR_OUTLINED_FN(Cold_GetMethod_Generic_adapt_before_use_getmethod2_Sample) {
     int ret11;
     int adapt_before_use_getmethod2_cLLazyDict;
     int ret12;
+    bool adapt_before_use_getmethod2_poly_method_ready1;
     int adapt_before_use_getmethod2_cLNoDict;
     int ret13;
     int adapt_before_use_getmethod2_cm;
@@ -3892,7 +4063,8 @@ IR_OUTLINED_FN(Cold_GetMethod_Generic_adapt_before_use_getmethod2_Sample) {
     rop_GetMethod_Generic_Tail0_Rest3:
     ROP_TAIL_DISPATCH();
     rop_GetMethod_Generic_adapt_before_use_getmethod2_Sample:
-    ret8 = _PyAttr_ClassifyGetMethod(PyValue_Borrow(IR_HOME_LOAD(home_obj, C, 0)), this_instr, ((_PyFbAttr *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff))), _PyRop_NameAt(frame, IR_D(ir_word)), &out7);
+    adapt_before_use_getmethod2_o_v = PyValue_Borrow(IR_HOME_LOAD(home_obj, C, 0));
+    ret8 = _PyAttr_ClassifyGetMethod(adapt_before_use_getmethod2_o_v, this_instr, ((_PyFbAttr *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff))), _PyRop_NameAt(frame, IR_D(ir_word)), &out7);
     if (ret8 == 1) {
         adapt_before_use_getmethod2_rn = out7;
         goto rop_GetMethod_Generic_adapt_before_use_getmethod2_NoDictCheck;
@@ -3913,7 +4085,8 @@ IR_OUTLINED_FN(Cold_GetMethod_Generic_adapt_before_use_getmethod2_Sample) {
         goto rop_GetMethod_Generic_adapt_before_use_getmethod2_Other;
     }
     adapt_before_use_getmethod2_rr = out7;
-    if (_PyAttr_PolyMethodReady(this_instr, ((_PyFbAttr *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff))))) {
+    adapt_before_use_getmethod2_poly_method_ready = _PyAttr_PolyMethodReady(this_instr, ((_PyFbAttr *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff))));
+    if (adapt_before_use_getmethod2_poly_method_ready) {
         goto rop_GetMethod_Generic_adapt_before_use_getmethod2_Poly;
     }
     adapt_before_use_getmethod2_r = adapt_before_use_getmethod2_rr;
@@ -3964,7 +4137,8 @@ IR_OUTLINED_FN(Cold_GetMethod_Generic_adapt_before_use_getmethod2_Sample) {
     }
     goto rop_GetMethod_Generic_adapt_before_use_getmethod2_Run;
     rop_GetMethod_Generic_adapt_before_use_getmethod2_NoDictCheck:
-    if (_PyAttr_PolyMethodReady(this_instr, ((_PyFbAttr *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff))))) {
+    adapt_before_use_getmethod2_poly_method_ready1 = _PyAttr_PolyMethodReady(this_instr, ((_PyFbAttr *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff))));
+    if (adapt_before_use_getmethod2_poly_method_ready1) {
         goto rop_GetMethod_Generic_adapt_before_use_getmethod2_Poly;
     }
     adapt_before_use_getmethod2_rNoDict = adapt_before_use_getmethod2_rn;
@@ -4014,8 +4188,10 @@ IR_OUTLINED_FN(Cold_GetMethod_Generic_getmethod_at_origin1_Failed) {
     PyValue *const home_callable = &IR_SLOT(IR_A(ir_word));
     PyValue old_self_dst;
     PyValue *const home_self_dst = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow adapt_before_use_getmethod2_o_v;
     _PyAttrRecipe out7;
     int ret8;
+    bool adapt_before_use_getmethod2_poly_method_ready;
     int adapt_before_use_getmethod2_cp;
     int ret9;
     int adapt_before_use_getmethod2_cLModule;
@@ -4024,6 +4200,7 @@ IR_OUTLINED_FN(Cold_GetMethod_Generic_getmethod_at_origin1_Failed) {
     int ret11;
     int adapt_before_use_getmethod2_cLLazyDict;
     int ret12;
+    bool adapt_before_use_getmethod2_poly_method_ready1;
     int adapt_before_use_getmethod2_cLNoDict;
     int ret13;
     int adapt_before_use_getmethod2_cm;
@@ -4071,8 +4248,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetMethod_Generic_getmethod_at_origin1_Failed)
             PyValue *const home_callable = &IR_SLOT(IR_A(ir_word));
             PyValue old_self_dst;
             PyValue *const home_self_dst = &IR_SLOT(IR_B(ir_word));
+            PyValueBorrow adapt_before_use_getmethod2_o_v;
             _PyAttrRecipe out7;
             int ret8;
+            bool adapt_before_use_getmethod2_poly_method_ready;
             int adapt_before_use_getmethod2_cp;
             int ret9;
             int adapt_before_use_getmethod2_cLModule;
@@ -4081,6 +4260,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetMethod_Generic_getmethod_at_origin1_Failed)
             int ret11;
             int adapt_before_use_getmethod2_cLLazyDict;
             int ret12;
+            bool adapt_before_use_getmethod2_poly_method_ready1;
             int adapt_before_use_getmethod2_cLNoDict;
             int ret13;
             int adapt_before_use_getmethod2_cm;
@@ -4173,15 +4353,17 @@ IR_OUTLINED_FN(Out_GetItem_Generic_Framed) {
     (void)this_instr;
     next_instr += 1;
     PyValue *const home_obj = &IR_SLOT(IR_B(ir_word));
-    PyValueBorrow get_item_frame_claimable2_o;
+    PyValueBorrow obj_v;
     PyInterpreterState * default_eval_frame6_interp;
     void * default_eval_frame6_hook;
     bool default_eval_frame6_unhooked;
     int32_t recursion_budget5_left;
     bool recursion_budget5_enough;
+    bool get_item_frame_ready3_is_object;
     PyObject * get_item_frame_ready3_obj;
     PyTypeObject * get_item_frame_ready3_type;
     uint64_t is_heap_type4_flags;
+    uint64_t is_heap_type4_heap_type_flag;
     uint64_t is_heap_type4_heap;
     bool is_heap_type4_is_heap;
     PyHeapTypeObject * get_item_frame_ready3_heap;
@@ -4199,6 +4381,8 @@ IR_OUTLINED_FN(Out_GetItem_Generic_Framed) {
     bool get_item_frame_ready3_fits;
     PyValue *const home_key = &IR_SLOT(IR_C(ir_word));
     _PyInterpreterFrame * c;
+    PyValueBorrow adapt_before_use_getitem7_o_v;
+    PyValueBorrow adapt_before_use_getitem7_k_v;
     int ret1;
     int adapt_before_use_getitem7_c1;
     int ret2;
@@ -4226,9 +4410,9 @@ IR_OUTLINED_FN(Out_GetItem_Generic_Framed) {
     PyValue getitem_at_origin1_value;
     bool getitem_frame_claimable;
     bool get_item_frame_claimable2_ready;
-    bool is_heap_type_r1;
-    bool recursion_budget_r2;
-    bool default_eval_frame_r3;
+    bool get_item_frame_ready3_is_heap_type;
+    bool get_item_frame_claimable2_recursion_budget;
+    bool get_item_frame_claimable2_default_eval_frame;
     goto rop_GetItem_Generic_Framed;
     rop_GetItem_Generic_Framed:
     IR_PUBLISH_IP();
@@ -4249,15 +4433,17 @@ IR_OUTLINED_FN(Cold_GetItem_Generic_adapt_before_use_getitem7_Sample) {
     (void)this_instr;
     next_instr += 1;
     PyValue *const home_obj = &IR_SLOT(IR_B(ir_word));
-    PyValueBorrow get_item_frame_claimable2_o;
+    PyValueBorrow obj_v;
     PyInterpreterState * default_eval_frame6_interp;
     void * default_eval_frame6_hook;
     bool default_eval_frame6_unhooked;
     int32_t recursion_budget5_left;
     bool recursion_budget5_enough;
+    bool get_item_frame_ready3_is_object;
     PyObject * get_item_frame_ready3_obj;
     PyTypeObject * get_item_frame_ready3_type;
     uint64_t is_heap_type4_flags;
+    uint64_t is_heap_type4_heap_type_flag;
     uint64_t is_heap_type4_heap;
     bool is_heap_type4_is_heap;
     PyHeapTypeObject * get_item_frame_ready3_heap;
@@ -4275,6 +4461,8 @@ IR_OUTLINED_FN(Cold_GetItem_Generic_adapt_before_use_getitem7_Sample) {
     bool get_item_frame_ready3_fits;
     PyValue *const home_key = &IR_SLOT(IR_C(ir_word));
     _PyInterpreterFrame * c;
+    PyValueBorrow adapt_before_use_getitem7_o_v;
+    PyValueBorrow adapt_before_use_getitem7_k_v;
     int ret1;
     int adapt_before_use_getitem7_c1;
     int ret2;
@@ -4302,42 +4490,44 @@ IR_OUTLINED_FN(Cold_GetItem_Generic_adapt_before_use_getitem7_Sample) {
     PyValue getitem_at_origin1_value;
     bool getitem_frame_claimable;
     bool get_item_frame_claimable2_ready;
-    bool is_heap_type_r1;
-    bool recursion_budget_r2;
-    bool default_eval_frame_r3;
+    bool get_item_frame_ready3_is_heap_type;
+    bool get_item_frame_claimable2_recursion_budget;
+    bool get_item_frame_claimable2_default_eval_frame;
     goto rop_GetItem_Generic_adapt_before_use_getitem7_Sample;
     rop_GetItem_Generic_adapt_before_use_getitem7_Run:
     rop_GetItem_Generic_Run:
-    get_item_frame_claimable2_o = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
+    obj_v = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
     default_eval_frame6_interp = ((PyThreadState *)(tstate))->interp;
     default_eval_frame6_hook = ((PyInterpreterState *)(default_eval_frame6_interp))->eval_frame;
     default_eval_frame6_unhooked = (default_eval_frame6_hook == 0);
-    default_eval_frame_r3 = default_eval_frame6_unhooked;
-    if (default_eval_frame_r3) {
+    get_item_frame_claimable2_default_eval_frame = default_eval_frame6_unhooked;
+    if (get_item_frame_claimable2_default_eval_frame) {
         goto rop_GetItem_Generic_get_item_frame_claimable2_Budget;
     }
     goto rop_GetItem_Generic_get_item_frame_claimable2_No;
     rop_GetItem_Generic_get_item_frame_claimable2_Budget:
     recursion_budget5_left = ((PyThreadState *)(tstate))->py_recursion_remaining;
     recursion_budget5_enough = ((int64_t)(1) < (int64_t)(recursion_budget5_left));
-    recursion_budget_r2 = recursion_budget5_enough;
-    if (recursion_budget_r2) {
+    get_item_frame_claimable2_recursion_budget = recursion_budget5_enough;
+    if (get_item_frame_claimable2_recursion_budget) {
         goto rop_GetItem_Generic_get_item_frame_claimable2_Ready;
     }
     goto rop_GetItem_Generic_get_item_frame_claimable2_No;
     rop_GetItem_Generic_get_item_frame_claimable2_Ready:
-    if (PyValue_IsPointerSpace(get_item_frame_claimable2_o)) {
+    get_item_frame_ready3_is_object = PyValue_IsPointerSpace(obj_v);
+    if (get_item_frame_ready3_is_object) {
         goto rop_GetItem_Generic_get_item_frame_ready3_Object;
     }
     goto rop_GetItem_Generic_get_item_frame_ready3_No;
     rop_GetItem_Generic_get_item_frame_ready3_Object:
-    get_item_frame_ready3_obj = PyValue_AsKnownObjectBorrow(get_item_frame_claimable2_o);
+    get_item_frame_ready3_obj = PyValue_AsKnownObjectBorrow(obj_v);
     get_item_frame_ready3_type = ((PyObject *)(get_item_frame_ready3_obj))->ob_type;
     is_heap_type4_flags = FT_ATOMIC_LOAD_UINT64_RELAXED(((PyTypeObject *)(get_item_frame_ready3_type))->tp_flags);
-    is_heap_type4_heap = ((uint64_t)(is_heap_type4_flags) & (uint64_t)(((uint64_t)(Py_TPFLAGS_HEAPTYPE))));
+    is_heap_type4_heap_type_flag = ((uint64_t)(Py_TPFLAGS_HEAPTYPE));
+    is_heap_type4_heap = ((uint64_t)(is_heap_type4_flags) & (uint64_t)(is_heap_type4_heap_type_flag));
     is_heap_type4_is_heap = (is_heap_type4_heap != 0);
-    is_heap_type_r1 = is_heap_type4_is_heap;
-    if (is_heap_type_r1) {
+    get_item_frame_ready3_is_heap_type = is_heap_type4_is_heap;
+    if (get_item_frame_ready3_is_heap_type) {
         goto rop_GetItem_Generic_get_item_frame_ready3_Heap;
     }
     goto rop_GetItem_Generic_get_item_frame_ready3_No;
@@ -4376,7 +4566,9 @@ IR_OUTLINED_FN(Cold_GetItem_Generic_adapt_before_use_getitem7_Sample) {
     rop_GetItem_Generic_Framed:
     IR_OUTLINE_HOT_GOTO(Out_GetItem_Generic_Framed);
     rop_GetItem_Generic_adapt_before_use_getitem7_Sample:
-    ret1 = _PyRop_ClassifyGetItem(((_PyFbBinary *)IR_FB(IR_D(ir_word))), PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0)), PyValue_Borrow(IR_HOME_LOAD(home_key, C, 0)));
+    adapt_before_use_getitem7_o_v = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
+    adapt_before_use_getitem7_k_v = PyValue_Borrow(IR_HOME_LOAD(home_key, C, 0));
+    ret1 = _PyRop_ClassifyGetItem(((_PyFbBinary *)IR_FB(IR_D(ir_word))), adapt_before_use_getitem7_o_v, adapt_before_use_getitem7_k_v);
     if (ret1 == 1) {
         goto rop_GetItem_Generic_adapt_before_use_getitem7_TupleIndex;
     }
@@ -4533,15 +4725,17 @@ IR_OUTLINED_FN(Cold_GetItem_Generic_getitem_at_origin1_Failed) {
     (void)this_instr;
     next_instr += 1;
     PyValue *const home_obj = &IR_SLOT(IR_B(ir_word));
-    PyValueBorrow get_item_frame_claimable2_o;
+    PyValueBorrow obj_v;
     PyInterpreterState * default_eval_frame6_interp;
     void * default_eval_frame6_hook;
     bool default_eval_frame6_unhooked;
     int32_t recursion_budget5_left;
     bool recursion_budget5_enough;
+    bool get_item_frame_ready3_is_object;
     PyObject * get_item_frame_ready3_obj;
     PyTypeObject * get_item_frame_ready3_type;
     uint64_t is_heap_type4_flags;
+    uint64_t is_heap_type4_heap_type_flag;
     uint64_t is_heap_type4_heap;
     bool is_heap_type4_is_heap;
     PyHeapTypeObject * get_item_frame_ready3_heap;
@@ -4559,6 +4753,8 @@ IR_OUTLINED_FN(Cold_GetItem_Generic_getitem_at_origin1_Failed) {
     bool get_item_frame_ready3_fits;
     PyValue *const home_key = &IR_SLOT(IR_C(ir_word));
     _PyInterpreterFrame * c;
+    PyValueBorrow adapt_before_use_getitem7_o_v;
+    PyValueBorrow adapt_before_use_getitem7_k_v;
     int ret1;
     int adapt_before_use_getitem7_c1;
     int ret2;
@@ -4586,9 +4782,9 @@ IR_OUTLINED_FN(Cold_GetItem_Generic_getitem_at_origin1_Failed) {
     PyValue getitem_at_origin1_value;
     bool getitem_frame_claimable;
     bool get_item_frame_claimable2_ready;
-    bool is_heap_type_r1;
-    bool recursion_budget_r2;
-    bool default_eval_frame_r3;
+    bool get_item_frame_ready3_is_heap_type;
+    bool get_item_frame_claimable2_recursion_budget;
+    bool get_item_frame_claimable2_default_eval_frame;
     goto rop_GetItem_Generic_getitem_at_origin1_Failed;
     rop_GetItem_Generic_getitem_at_origin1_Failed:
     srcs10 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_C), !!(ir_word & IR_F_LOCAL_B)}, {home_key, home_obj}};
@@ -4608,15 +4804,17 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetItem_Generic_getitem_at_origin1_Failed)
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_GetItem_Generic);
             PyValue *const home_obj = &IR_SLOT(IR_B(ir_word));
-            PyValueBorrow get_item_frame_claimable2_o;
+            PyValueBorrow obj_v;
             PyInterpreterState * default_eval_frame6_interp;
             void * default_eval_frame6_hook;
             bool default_eval_frame6_unhooked;
             int32_t recursion_budget5_left;
             bool recursion_budget5_enough;
+            bool get_item_frame_ready3_is_object;
             PyObject * get_item_frame_ready3_obj;
             PyTypeObject * get_item_frame_ready3_type;
             uint64_t is_heap_type4_flags;
+            uint64_t is_heap_type4_heap_type_flag;
             uint64_t is_heap_type4_heap;
             bool is_heap_type4_is_heap;
             PyHeapTypeObject * get_item_frame_ready3_heap;
@@ -4634,6 +4832,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetItem_Generic_getitem_at_origin1_Failed)
             bool get_item_frame_ready3_fits;
             PyValue *const home_key = &IR_SLOT(IR_C(ir_word));
             _PyInterpreterFrame * c;
+            PyValueBorrow adapt_before_use_getitem7_o_v;
+            PyValueBorrow adapt_before_use_getitem7_k_v;
             int ret1;
             int adapt_before_use_getitem7_c1;
             int ret2;
@@ -4661,42 +4861,44 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetItem_Generic_getitem_at_origin1_Failed)
             PyValue getitem_at_origin1_value;
             bool getitem_frame_claimable;
             bool get_item_frame_claimable2_ready;
-            bool is_heap_type_r1;
-            bool recursion_budget_r2;
-            bool default_eval_frame_r3;
+            bool get_item_frame_ready3_is_heap_type;
+            bool get_item_frame_claimable2_recursion_budget;
+            bool get_item_frame_claimable2_default_eval_frame;
             if (Py_UNLIKELY(!_PyFb_TickQuiet(&((_PyFbBinary *)IR_FB(IR_D(ir_word)))->h))) {
                 goto rop_GetItem_Generic_adapt_before_use_getitem7_Sample;
             }
-            get_item_frame_claimable2_o = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
+            obj_v = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
             default_eval_frame6_interp = ((PyThreadState *)(tstate))->interp;
             default_eval_frame6_hook = ((PyInterpreterState *)(default_eval_frame6_interp))->eval_frame;
             default_eval_frame6_unhooked = (default_eval_frame6_hook == 0);
-            default_eval_frame_r3 = default_eval_frame6_unhooked;
-            if (default_eval_frame_r3) {
+            get_item_frame_claimable2_default_eval_frame = default_eval_frame6_unhooked;
+            if (get_item_frame_claimable2_default_eval_frame) {
                 goto rop_GetItem_Generic_get_item_frame_claimable2_Budget;
             }
             goto rop_GetItem_Generic_get_item_frame_claimable2_No;
             rop_GetItem_Generic_get_item_frame_claimable2_Budget:
             recursion_budget5_left = ((PyThreadState *)(tstate))->py_recursion_remaining;
             recursion_budget5_enough = ((int64_t)(1) < (int64_t)(recursion_budget5_left));
-            recursion_budget_r2 = recursion_budget5_enough;
-            if (recursion_budget_r2) {
+            get_item_frame_claimable2_recursion_budget = recursion_budget5_enough;
+            if (get_item_frame_claimable2_recursion_budget) {
                 goto rop_GetItem_Generic_get_item_frame_claimable2_Ready;
             }
             goto rop_GetItem_Generic_get_item_frame_claimable2_No;
             rop_GetItem_Generic_get_item_frame_claimable2_Ready:
-            if (PyValue_IsPointerSpace(get_item_frame_claimable2_o)) {
+            get_item_frame_ready3_is_object = PyValue_IsPointerSpace(obj_v);
+            if (get_item_frame_ready3_is_object) {
                 goto rop_GetItem_Generic_get_item_frame_ready3_Object;
             }
             goto rop_GetItem_Generic_get_item_frame_ready3_No;
             rop_GetItem_Generic_get_item_frame_ready3_Object:
-            get_item_frame_ready3_obj = PyValue_AsKnownObjectBorrow(get_item_frame_claimable2_o);
+            get_item_frame_ready3_obj = PyValue_AsKnownObjectBorrow(obj_v);
             get_item_frame_ready3_type = ((PyObject *)(get_item_frame_ready3_obj))->ob_type;
             is_heap_type4_flags = FT_ATOMIC_LOAD_UINT64_RELAXED(((PyTypeObject *)(get_item_frame_ready3_type))->tp_flags);
-            is_heap_type4_heap = ((uint64_t)(is_heap_type4_flags) & (uint64_t)(((uint64_t)(Py_TPFLAGS_HEAPTYPE))));
+            is_heap_type4_heap_type_flag = ((uint64_t)(Py_TPFLAGS_HEAPTYPE));
+            is_heap_type4_heap = ((uint64_t)(is_heap_type4_flags) & (uint64_t)(is_heap_type4_heap_type_flag));
             is_heap_type4_is_heap = (is_heap_type4_heap != 0);
-            is_heap_type_r1 = is_heap_type4_is_heap;
-            if (is_heap_type_r1) {
+            get_item_frame_ready3_is_heap_type = is_heap_type4_is_heap;
+            if (get_item_frame_ready3_is_heap_type) {
                 goto rop_GetItem_Generic_get_item_frame_ready3_Heap;
             }
             goto rop_GetItem_Generic_get_item_frame_ready3_No;
@@ -4812,6 +5014,8 @@ IR_OUTLINED_FN(Cold_SetItem_Generic_adapt_before_use_setitem2_Sample) {
     PyValue own_obj = PyValue_NULL;
     PyValue own_key = PyValue_NULL;
     PyValue own_value = PyValue_NULL;
+    PyValueBorrow adapt_before_use_setitem2_o_v;
+    PyValueBorrow adapt_before_use_setitem2_k_v;
     int ret2;
     int adapt_before_use_setitem2_c1;
     int ret3;
@@ -4860,7 +5064,9 @@ IR_OUTLINED_FN(Cold_SetItem_Generic_adapt_before_use_setitem2_Sample) {
     rop_SetItem_Generic_Tail0_Rest3:
     ROP_TAIL_DISPATCH();
     rop_SetItem_Generic_adapt_before_use_setitem2_Sample:
-    ret2 = _PyRop_ClassifySetItem(((_PyFbBinary *)IR_FB(IR_D(ir_word))), PyValue_Borrow(IR_HOME_LOAD(home_obj, A, 0)), PyValue_Borrow(IR_HOME_LOAD(home_key, B, 0)));
+    adapt_before_use_setitem2_o_v = PyValue_Borrow(IR_HOME_LOAD(home_obj, A, 0));
+    adapt_before_use_setitem2_k_v = PyValue_Borrow(IR_HOME_LOAD(home_key, B, 0));
+    ret2 = _PyRop_ClassifySetItem(((_PyFbBinary *)IR_FB(IR_D(ir_word))), adapt_before_use_setitem2_o_v, adapt_before_use_setitem2_k_v);
     if (ret2 == 1) {
         goto rop_SetItem_Generic_adapt_before_use_setitem2_Dict;
     }
@@ -4915,6 +5121,8 @@ IR_OUTLINED_FN(Cold_SetItem_Generic_setitem_at_origin1_Failed) {
     PyValue own_obj = PyValue_NULL;
     PyValue own_key = PyValue_NULL;
     PyValue own_value = PyValue_NULL;
+    PyValueBorrow adapt_before_use_setitem2_o_v;
+    PyValueBorrow adapt_before_use_setitem2_k_v;
     int ret2;
     int adapt_before_use_setitem2_c1;
     int ret3;
@@ -4949,6 +5157,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_SetItem_Generic_setitem_at_origin1_Failed)
             PyValue own_obj = PyValue_NULL;
             PyValue own_key = PyValue_NULL;
             PyValue own_value = PyValue_NULL;
+            PyValueBorrow adapt_before_use_setitem2_o_v;
+            PyValueBorrow adapt_before_use_setitem2_k_v;
             int ret2;
             int adapt_before_use_setitem2_c1;
             int ret3;
@@ -5026,10 +5236,17 @@ IR_OUTLINED_FN(Cold_IterOpen_Generic_adapt_before_use_iter1_Sample) {
     PyValue *const home_pair_receiver = &IR_SLOT(IR_A(ir_word));
     PyValue old_pair_cursor;
     PyValue *const home_pair_cursor = &IR_SLOT((IR_A(ir_word) + 1));
+    PyValueBorrow adapt_before_use_iter1_v_v;
+    bool adapt_before_use_iter1_is_object;
+    PyValueBorrow adapt_before_use_iter1_v_v1;
+    bool adapt_before_use_iter1_iter_by_index;
     int adapt_before_use_iter1_c_indexed;
     int ret2;
+    PyValueBorrow adapt_before_use_iter1_v_v2;
+    bool adapt_before_use_iter1_iter_self;
     int adapt_before_use_iter1_c_self;
     int ret3;
+    PyValueBorrow adapt_before_use_iter1_v_v3;
     int adapt_before_use_iter1_c_gen;
     int ret4;
     _PyRopSrcs srcs5;
@@ -5080,12 +5297,16 @@ IR_OUTLINED_FN(Cold_IterOpen_Generic_adapt_before_use_iter1_Sample) {
     rop_IterOpen_Generic_Tail0_Rest3:
     ROP_TAIL_DISPATCH();
     rop_IterOpen_Generic_adapt_before_use_iter1_Sample:
-    if (PyValue_IsPointerSpace(PyValue_Borrow(IR_HOME_LOAD(home_source, B, 0)))) {
+    adapt_before_use_iter1_v_v = PyValue_Borrow(IR_HOME_LOAD(home_source, B, 0));
+    adapt_before_use_iter1_is_object = PyValue_IsPointerSpace(adapt_before_use_iter1_v_v);
+    if (adapt_before_use_iter1_is_object) {
         goto rop_IterOpen_Generic_adapt_before_use_iter1_TryIndexed;
     }
     goto rop_IterOpen_Generic_adapt_before_use_iter1_Backoff;
     rop_IterOpen_Generic_adapt_before_use_iter1_TryIndexed:
-    if (_PyRop_IterByIndex(PyValue_Borrow(IR_HOME_LOAD(home_source, B, 0)))) {
+    adapt_before_use_iter1_v_v1 = PyValue_Borrow(IR_HOME_LOAD(home_source, B, 0));
+    adapt_before_use_iter1_iter_by_index = _PyRop_IterByIndex(adapt_before_use_iter1_v_v1);
+    if (adapt_before_use_iter1_iter_by_index) {
         goto rop_IterOpen_Generic_adapt_before_use_iter1_PickIndexed;
     }
     goto rop_IterOpen_Generic_adapt_before_use_iter1_TrySelf;
@@ -5102,7 +5323,9 @@ IR_OUTLINED_FN(Cold_IterOpen_Generic_adapt_before_use_iter1_Sample) {
     next_instr = this_instr;
     DISPATCH_SAME_OPARG();
     rop_IterOpen_Generic_adapt_before_use_iter1_TrySelf:
-    if (_PyRop_IterSelf(PyValue_Borrow(IR_HOME_LOAD(home_source, B, 0)))) {
+    adapt_before_use_iter1_v_v2 = PyValue_Borrow(IR_HOME_LOAD(home_source, B, 0));
+    adapt_before_use_iter1_iter_self = _PyRop_IterSelf(adapt_before_use_iter1_v_v2);
+    if (adapt_before_use_iter1_iter_self) {
         goto rop_IterOpen_Generic_adapt_before_use_iter1_PickSelf;
     }
     goto rop_IterOpen_Generic_adapt_before_use_iter1_TryGenMethod;
@@ -5117,7 +5340,8 @@ IR_OUTLINED_FN(Cold_IterOpen_Generic_adapt_before_use_iter1_Sample) {
     }
     goto rop_IterOpen_Generic_adapt_before_use_iter1_Run;
     rop_IterOpen_Generic_adapt_before_use_iter1_TryGenMethod:
-    if (!_PyRop_ValidateGenMethod(PyValue_Borrow(IR_HOME_LOAD(home_source, B, 0)))) {
+    adapt_before_use_iter1_v_v3 = PyValue_Borrow(IR_HOME_LOAD(home_source, B, 0));
+    if (!_PyRop_ValidateGenMethod(adapt_before_use_iter1_v_v3)) {
         goto rop_IterOpen_Generic_adapt_before_use_iter1_Backoff;
     }
     adapt_before_use_iter1_c_gen = ROP_HANDLER_IterOpen_GenMethod;
@@ -5185,10 +5409,17 @@ IR_OUTLINED_FN(Cold_IterOpen_Generic_Failed) {
     PyValue *const home_pair_receiver = &IR_SLOT(IR_A(ir_word));
     PyValue old_pair_cursor;
     PyValue *const home_pair_cursor = &IR_SLOT((IR_A(ir_word) + 1));
+    PyValueBorrow adapt_before_use_iter1_v_v;
+    bool adapt_before_use_iter1_is_object;
+    PyValueBorrow adapt_before_use_iter1_v_v1;
+    bool adapt_before_use_iter1_iter_by_index;
     int adapt_before_use_iter1_c_indexed;
     int ret2;
+    PyValueBorrow adapt_before_use_iter1_v_v2;
+    bool adapt_before_use_iter1_iter_self;
     int adapt_before_use_iter1_c_self;
     int ret3;
+    PyValueBorrow adapt_before_use_iter1_v_v3;
     int adapt_before_use_iter1_c_gen;
     int ret4;
     _PyRopSrcs srcs5;
@@ -5221,10 +5452,17 @@ IR_OUTLINED_JIT_ENTRY(Cold_IterOpen_Generic_Failed)
             PyValue *const home_pair_receiver = &IR_SLOT(IR_A(ir_word));
             PyValue old_pair_cursor;
             PyValue *const home_pair_cursor = &IR_SLOT((IR_A(ir_word) + 1));
+            PyValueBorrow adapt_before_use_iter1_v_v;
+            bool adapt_before_use_iter1_is_object;
+            PyValueBorrow adapt_before_use_iter1_v_v1;
+            bool adapt_before_use_iter1_iter_by_index;
             int adapt_before_use_iter1_c_indexed;
             int ret2;
+            PyValueBorrow adapt_before_use_iter1_v_v2;
+            bool adapt_before_use_iter1_iter_self;
             int adapt_before_use_iter1_c_self;
             int ret3;
+            PyValueBorrow adapt_before_use_iter1_v_v3;
             int adapt_before_use_iter1_c_gen;
             int ret4;
             _PyRopSrcs srcs5;
@@ -5312,8 +5550,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_IterOpen_Generic_Failed)
         }
 
 typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow adapt_before_use_for_iter1_r;
-    PyValueBorrow adapt_before_use_for_iter1_c;
+    PyValueBorrow pair_receiver_v;
+    PyValueBorrow pair_cursor_v;
 } rop_in_Cold_ForIter_Generic_adapt_before_use_for_iter1_Sample;
 static_assert(sizeof(rop_in_Cold_ForIter_Generic_adapt_before_use_for_iter1_Sample) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 #ifndef IR_JIT_STENCILS
@@ -5329,20 +5567,27 @@ IR_OUTLINED_FN(Cold_ForIter_Generic_adapt_before_use_for_iter1_Sample) {
     (void)this_instr;
     next_instr += 1;
     PyValue *const home_pair_receiver = &IR_SLOT(IR_B(ir_word));
-    PyValueBorrow adapt_before_use_for_iter1_r;
+    PyValueBorrow pair_receiver_v;
     PyValue *const home_pair_cursor = &IR_SLOT((IR_B(ir_word) + 1));
-    PyValueBorrow adapt_before_use_for_iter1_c;
+    PyValueBorrow pair_cursor_v;
+    PyValueBorrow pair_receiver_v1;
     bool won;
     PyValueBorrow g;
     _PyInterpreterFrame * c;
+    bool adapt_before_use_for_iter1_is_tagged_index;
+    bool adapt_before_use_for_iter1_exact_list_iter;
     int adapt_before_use_for_iter1_c_list;
     int ret1;
+    bool adapt_before_use_for_iter1_exact_range_iter;
     int adapt_before_use_for_iter1_c_range;
     int ret2;
+    bool adapt_before_use_for_iter1_exact_generator_iter;
     int adapt_before_use_for_iter1_c_gen;
     int ret3;
+    bool adapt_before_use_for_iter1_has_iternext_value;
     int adapt_before_use_for_iter1_c_slot;
     int ret4;
+    bool exact_tuple2_is_object;
     PyObject * exact_tuple2_o;
     PyTypeObject * exact_tuple2_type;
     PyTypeObject * exact_tuple2_of;
@@ -5365,15 +5610,16 @@ IR_OUTLINED_FN(Cold_ForIter_Generic_adapt_before_use_for_iter1_Sample) {
     PyValue iv;
     PyValue nc;
     PyValue ev;
-    bool exact_tuple_r1;
+    bool adapt_before_use_for_iter1_exact_tuple;
     { const rop_in_Cold_ForIter_Generic_adapt_before_use_for_iter1_Sample *ir_in = IR_OUTLINE_IN(rop_in_Cold_ForIter_Generic_adapt_before_use_for_iter1_Sample);
-      adapt_before_use_for_iter1_r = ir_in->adapt_before_use_for_iter1_r;
-      adapt_before_use_for_iter1_c = ir_in->adapt_before_use_for_iter1_c;
+      pair_receiver_v = ir_in->pair_receiver_v;
+      pair_cursor_v = ir_in->pair_cursor_v;
     }
     goto rop_ForIter_Generic_adapt_before_use_for_iter1_Sample;
     rop_ForIter_Generic_adapt_before_use_for_iter1_Run:
     rop_ForIter_Generic_Run:
-    won = _PyRop_ClaimForGenerator(tstate, PyValue_Borrow(IR_HOME_LOAD(home_pair_receiver, B, 0)));
+    pair_receiver_v1 = PyValue_Borrow(IR_HOME_LOAD(home_pair_receiver, B, 0));
+    won = _PyRop_ClaimForGenerator(tstate, pair_receiver_v1);
     if (won) {
         goto rop_ForIter_Generic_Claim;
     }
@@ -5384,12 +5630,14 @@ IR_OUTLINED_FN(Cold_ForIter_Generic_adapt_before_use_for_iter1_Sample) {
     c = _PyRop_EnterForClaimed(tstate, frame, g);
     ROP_ENTER(c, IR_A(ir_word));
     rop_ForIter_Generic_adapt_before_use_for_iter1_Sample:
-    if (_PyRop_CursorIsIndex(adapt_before_use_for_iter1_c)) {
+    adapt_before_use_for_iter1_is_tagged_index = _PyRop_CursorIsIndex(pair_cursor_v);
+    if (adapt_before_use_for_iter1_is_tagged_index) {
         goto rop_ForIter_Generic_adapt_before_use_for_iter1_TryList;
     }
     goto rop_ForIter_Generic_adapt_before_use_for_iter1_TryRange;
     rop_ForIter_Generic_adapt_before_use_for_iter1_TryList:
-    if (_PyRop_ExactListIter(adapt_before_use_for_iter1_r)) {
+    adapt_before_use_for_iter1_exact_list_iter = _PyRop_ExactListIter(pair_receiver_v);
+    if (adapt_before_use_for_iter1_exact_list_iter) {
         goto rop_ForIter_Generic_adapt_before_use_for_iter1_PickList;
     }
     goto rop_ForIter_Generic_adapt_before_use_for_iter1_TryTuple;
@@ -5406,7 +5654,8 @@ IR_OUTLINED_FN(Cold_ForIter_Generic_adapt_before_use_for_iter1_Sample) {
     next_instr = this_instr;
     DISPATCH_SAME_OPARG();
     rop_ForIter_Generic_adapt_before_use_for_iter1_TryRange:
-    if (_PyRop_ExactRangeIter(adapt_before_use_for_iter1_r)) {
+    adapt_before_use_for_iter1_exact_range_iter = _PyRop_ExactRangeIter(pair_receiver_v);
+    if (adapt_before_use_for_iter1_exact_range_iter) {
         goto rop_ForIter_Generic_adapt_before_use_for_iter1_PickRange;
     }
     goto rop_ForIter_Generic_adapt_before_use_for_iter1_TryGen;
@@ -5421,7 +5670,8 @@ IR_OUTLINED_FN(Cold_ForIter_Generic_adapt_before_use_for_iter1_Sample) {
     }
     goto rop_ForIter_Generic_adapt_before_use_for_iter1_Run;
     rop_ForIter_Generic_adapt_before_use_for_iter1_TryGen:
-    if (_PyRop_ExactGeneratorIter(adapt_before_use_for_iter1_r)) {
+    adapt_before_use_for_iter1_exact_generator_iter = _PyRop_ExactGeneratorIter(pair_receiver_v);
+    if (adapt_before_use_for_iter1_exact_generator_iter) {
         goto rop_ForIter_Generic_adapt_before_use_for_iter1_PickGen;
     }
     goto rop_ForIter_Generic_adapt_before_use_for_iter1_TrySlot;
@@ -5436,7 +5686,8 @@ IR_OUTLINED_FN(Cold_ForIter_Generic_adapt_before_use_for_iter1_Sample) {
     }
     goto rop_ForIter_Generic_adapt_before_use_for_iter1_Run;
     rop_ForIter_Generic_adapt_before_use_for_iter1_TrySlot:
-    if (_PyRop_HasIternextValue(adapt_before_use_for_iter1_r)) {
+    adapt_before_use_for_iter1_has_iternext_value = _PyRop_HasIternextValue(pair_receiver_v);
+    if (adapt_before_use_for_iter1_has_iternext_value) {
         goto rop_ForIter_Generic_adapt_before_use_for_iter1_PickSlot;
     }
     goto rop_ForIter_Generic_adapt_before_use_for_iter1_Backoff;
@@ -5454,18 +5705,19 @@ IR_OUTLINED_FN(Cold_ForIter_Generic_adapt_before_use_for_iter1_Sample) {
     _PyRop_Backoff(&((_PyFbUnary *)IR_FB(IR_C(ir_word)))->h);
     goto rop_ForIter_Generic_Run;
     rop_ForIter_Generic_adapt_before_use_for_iter1_TryTuple:
-    if (PyValue_IsPointerSpace(adapt_before_use_for_iter1_r)) {
+    exact_tuple2_is_object = PyValue_IsPointerSpace(pair_receiver_v);
+    if (exact_tuple2_is_object) {
         goto rop_ForIter_Generic_exact_tuple2_Object;
     }
     goto rop_ForIter_Generic_exact_tuple2_No;
     rop_ForIter_Generic_exact_tuple2_Object:
-    exact_tuple2_o = PyValue_AsKnownObjectBorrow(adapt_before_use_for_iter1_r);
+    exact_tuple2_o = PyValue_AsKnownObjectBorrow(pair_receiver_v);
     exact_tuple2_type = ((PyObject *)(exact_tuple2_o))->ob_type;
     exact_tuple2_of = (&PyTuple_Type);
     exact_tuple2_exact = (exact_tuple2_type == exact_tuple2_of);
-    exact_tuple_r1 = exact_tuple2_exact;
+    adapt_before_use_for_iter1_exact_tuple = exact_tuple2_exact;
     rop_ForIter_Generic_exact_tuple2_rest:
-    if (exact_tuple_r1) {
+    if (adapt_before_use_for_iter1_exact_tuple) {
         goto rop_ForIter_Generic_adapt_before_use_for_iter1_PickTuple;
     }
     goto rop_ForIter_Generic_adapt_before_use_for_iter1_PickIndexed;
@@ -5480,7 +5732,7 @@ IR_OUTLINED_FN(Cold_ForIter_Generic_adapt_before_use_for_iter1_Sample) {
     }
     goto rop_ForIter_Generic_adapt_before_use_for_iter1_Run;
     rop_ForIter_Generic_exact_tuple2_No:
-    exact_tuple_r1 = false;
+    adapt_before_use_for_iter1_exact_tuple = false;
     goto rop_ForIter_Generic_exact_tuple2_rest;
     rop_ForIter_Generic_adapt_before_use_for_iter1_PickIndexed:
     adapt_before_use_for_iter1_c_indexed = ROP_HANDLER_ForIter_Indexed;
@@ -5568,20 +5820,27 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Generic_adapt_before_use_for_iter1_Sample)
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_ForIter_Generic);
             PyValue *const home_pair_receiver = &IR_SLOT(IR_B(ir_word));
-            PyValueBorrow adapt_before_use_for_iter1_r;
+            PyValueBorrow pair_receiver_v;
             PyValue *const home_pair_cursor = &IR_SLOT((IR_B(ir_word) + 1));
-            PyValueBorrow adapt_before_use_for_iter1_c;
+            PyValueBorrow pair_cursor_v;
+            PyValueBorrow pair_receiver_v1;
             bool won;
             PyValueBorrow g;
             _PyInterpreterFrame * c;
+            bool adapt_before_use_for_iter1_is_tagged_index;
+            bool adapt_before_use_for_iter1_exact_list_iter;
             int adapt_before_use_for_iter1_c_list;
             int ret1;
+            bool adapt_before_use_for_iter1_exact_range_iter;
             int adapt_before_use_for_iter1_c_range;
             int ret2;
+            bool adapt_before_use_for_iter1_exact_generator_iter;
             int adapt_before_use_for_iter1_c_gen;
             int ret3;
+            bool adapt_before_use_for_iter1_has_iternext_value;
             int adapt_before_use_for_iter1_c_slot;
             int ret4;
+            bool exact_tuple2_is_object;
             PyObject * exact_tuple2_o;
             PyTypeObject * exact_tuple2_type;
             PyTypeObject * exact_tuple2_of;
@@ -5604,13 +5863,14 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Generic_adapt_before_use_for_iter1_Sample)
             PyValue iv;
             PyValue nc;
             PyValue ev;
-            bool exact_tuple_r1;
-            adapt_before_use_for_iter1_r = PyValue_Borrow(IR_HOME_LOAD(home_pair_receiver, B, 0));
-            adapt_before_use_for_iter1_c = PyValue_Borrow(IR_HOME_LOAD(home_pair_cursor, B, 1));
+            bool adapt_before_use_for_iter1_exact_tuple;
+            pair_receiver_v = PyValue_Borrow(IR_HOME_LOAD(home_pair_receiver, B, 0));
+            pair_cursor_v = PyValue_Borrow(IR_HOME_LOAD(home_pair_cursor, B, 1));
             if (Py_UNLIKELY(!_PyFb_TickQuiet(&((_PyFbUnary *)IR_FB(IR_C(ir_word)))->h))) {
                 goto rop_ForIter_Generic_adapt_before_use_for_iter1_Sample;
             }
-            won = _PyRop_ClaimForGenerator(tstate, PyValue_Borrow(IR_HOME_LOAD(home_pair_receiver, B, 0)));
+            pair_receiver_v1 = PyValue_Borrow(IR_HOME_LOAD(home_pair_receiver, B, 0));
+            won = _PyRop_ClaimForGenerator(tstate, pair_receiver_v1);
             if (won) {
                 goto rop_ForIter_Generic_Claim;
             }
@@ -5622,8 +5882,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Generic_adapt_before_use_for_iter1_Sample)
             ROP_ENTER(c, IR_A(ir_word));
             rop_ForIter_Generic_adapt_before_use_for_iter1_Sample:
             { rop_in_Cold_ForIter_Generic_adapt_before_use_for_iter1_Sample *ir_in = IR_OUTLINE_IN(rop_in_Cold_ForIter_Generic_adapt_before_use_for_iter1_Sample);
-              ir_in->adapt_before_use_for_iter1_r = adapt_before_use_for_iter1_r;
-              ir_in->adapt_before_use_for_iter1_c = adapt_before_use_for_iter1_c;
+              ir_in->pair_receiver_v = pair_receiver_v;
+              ir_in->pair_cursor_v = pair_cursor_v;
             }
             IR_OUTLINE_GOTO(Cold_ForIter_Generic_adapt_before_use_for_iter1_Sample);
             rop_ForIter_Generic_Step:
@@ -5837,7 +6097,7 @@ IR_OUTLINED_FN(Cold_Binary_Generic_Slots);
 typedef struct __attribute__((__may_alias__)) {
     PyValue own_x;
     PyValue own_y;
-    double float_result2_v;
+    double float_value;
 } rop_in_Cold_Binary_Generic_float_result2_NaN;
 static_assert(sizeof(rop_in_Cold_Binary_Generic_float_result2_NaN) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 #ifndef IR_JIT_STENCILS
@@ -5857,24 +6117,41 @@ IR_OUTLINED_FN(Cold_Binary_Generic_adapt_before_use_binary3_Sample) {
     PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
     PyValueBorrow r;
     int ret1;
+    int64_t int_scaled;
+    int64_t int_scaled1;
     PyValue ret2;
     PyValue own_x = PyValue_NULL;
     PyValue own_y = PyValue_NULL;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+    PyValueBorrow adapt_before_use_binary3_x_v;
+    PyValueBorrow adapt_before_use_binary3_y_v;
+    PyValueBorrow adapt_before_use_binary3_x_v1;
+    PyValueBorrow adapt_before_use_binary3_y_v1;
+    bool adapt_before_use_binary3_int_binary_applies;
     int adapt_before_use_binary3_c;
     int ret3;
+    PyValueBorrow adapt_before_use_binary3_x_v2;
+    PyValueBorrow adapt_before_use_binary3_y_v2;
+    bool adapt_before_use_binary3_float_binary_applies;
     int adapt_before_use_binary3_cf;
     int ret4;
+    PyValueBorrow adapt_before_use_binary3_x_v3;
+    PyValueBorrow adapt_before_use_binary3_y_v3;
+    bool adapt_before_use_binary3_text_binary_applies;
     int adapt_before_use_binary3_ct;
     int ret5;
+    PyValueBorrow adapt_before_use_binary3_x_v4;
+    PyValueBorrow adapt_before_use_binary3_y_v4;
     int adapt_before_use_binary3_ce;
     int ret6;
     PyValueBorrow a0;
     PyValueBorrow a1;
     PyValue ret7;
     _PyRopSrcs srcs8;
-    double float_result2_v;
+    double as_double;
+    double as_double1;
+    double float_value;
     PyValue out9;
     PyValue ret10;
     PyValue int_binary;
@@ -5896,8 +6173,10 @@ IR_OUTLINED_FN(Cold_Binary_Generic_adapt_before_use_binary3_Sample) {
     if (ret1 == 1) {
         goto rop_Binary_Generic_Float;
     }
+    int_scaled = _PyValue_IntScaled(l);
+    int_scaled1 = _PyValue_IntScaled(r);
     IR_PUBLISH_IP();
-    ret2 = _PyRop_IntBinary((uint32_t)IR_D(ir_word), _PyValue_IntScaled(l), _PyValue_IntScaled(r));
+    ret2 = _PyRop_IntBinary((uint32_t)IR_D(ir_word), int_scaled, int_scaled1);
     if (Py_UNLIKELY(PyValue_IsNull(ret2))) {
         goto rop_Binary_Generic_AllocFailed1;
     }
@@ -5936,8 +6215,13 @@ IR_OUTLINED_FN(Cold_Binary_Generic_adapt_before_use_binary3_Sample) {
     rop_Binary_Generic_Tail0_Rest3:
     ROP_TAIL_DISPATCH();
     rop_Binary_Generic_adapt_before_use_binary3_Sample:
-    _PyRop_RecordOperands(((_PyFbBinary *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff))), PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0)), PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0)));
-    if (_PyRop_IntBinaryApplies((uint32_t)IR_D(ir_word), PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0)), PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0)))) {
+    adapt_before_use_binary3_x_v = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
+    adapt_before_use_binary3_y_v = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
+    _PyRop_RecordOperands(((_PyFbBinary *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff))), adapt_before_use_binary3_x_v, adapt_before_use_binary3_y_v);
+    adapt_before_use_binary3_x_v1 = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
+    adapt_before_use_binary3_y_v1 = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
+    adapt_before_use_binary3_int_binary_applies = _PyRop_IntBinaryApplies((uint32_t)IR_D(ir_word), adapt_before_use_binary3_x_v1, adapt_before_use_binary3_y_v1);
+    if (adapt_before_use_binary3_int_binary_applies) {
         goto rop_Binary_Generic_adapt_before_use_binary3_Chosen;
     }
     goto rop_Binary_Generic_adapt_before_use_binary3_Other;
@@ -5954,7 +6238,10 @@ IR_OUTLINED_FN(Cold_Binary_Generic_adapt_before_use_binary3_Sample) {
     next_instr = this_instr;
     DISPATCH_SAME_OPARG();
     rop_Binary_Generic_adapt_before_use_binary3_Other:
-    if (_PyRop_FloatBinaryApplies((uint32_t)IR_D(ir_word), PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0)), PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0)))) {
+    adapt_before_use_binary3_x_v2 = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
+    adapt_before_use_binary3_y_v2 = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
+    adapt_before_use_binary3_float_binary_applies = _PyRop_FloatBinaryApplies((uint32_t)IR_D(ir_word), adapt_before_use_binary3_x_v2, adapt_before_use_binary3_y_v2);
+    if (adapt_before_use_binary3_float_binary_applies) {
         goto rop_Binary_Generic_adapt_before_use_binary3_ChosenFloat;
     }
     goto rop_Binary_Generic_adapt_before_use_binary3_TryText;
@@ -5969,7 +6256,10 @@ IR_OUTLINED_FN(Cold_Binary_Generic_adapt_before_use_binary3_Sample) {
     }
     goto rop_Binary_Generic_adapt_before_use_binary3_Run;
     rop_Binary_Generic_adapt_before_use_binary3_TryText:
-    if (_PyRop_TextBinaryApplies((uint32_t)IR_D(ir_word), PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0)), PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0)))) {
+    adapt_before_use_binary3_x_v3 = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
+    adapt_before_use_binary3_y_v3 = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
+    adapt_before_use_binary3_text_binary_applies = _PyRop_TextBinaryApplies((uint32_t)IR_D(ir_word), adapt_before_use_binary3_x_v3, adapt_before_use_binary3_y_v3);
+    if (adapt_before_use_binary3_text_binary_applies) {
         goto rop_Binary_Generic_adapt_before_use_binary3_ChosenText;
     }
     goto rop_Binary_Generic_adapt_before_use_binary3_TryExtended;
@@ -5984,7 +6274,9 @@ IR_OUTLINED_FN(Cold_Binary_Generic_adapt_before_use_binary3_Sample) {
     }
     goto rop_Binary_Generic_adapt_before_use_binary3_Run;
     rop_Binary_Generic_adapt_before_use_binary3_TryExtended:
-    if (!_PyRop_FindExtension(((_PyFbBinary *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff))), (uint32_t)IR_D(ir_word), PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0)), PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0)))) {
+    adapt_before_use_binary3_x_v4 = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
+    adapt_before_use_binary3_y_v4 = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
+    if (!_PyRop_FindExtension(((_PyFbBinary *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff))), (uint32_t)IR_D(ir_word), adapt_before_use_binary3_x_v4, adapt_before_use_binary3_y_v4)) {
         goto rop_Binary_Generic_adapt_before_use_binary3_NoArm;
     }
     adapt_before_use_binary3_ce = ROP_HANDLER_Binary_Extended;
@@ -6006,8 +6298,10 @@ IR_OUTLINED_FN(Cold_Binary_Generic_adapt_before_use_binary3_Sample) {
     }
     IR_OUTLINE_GOTO(Cold_Binary_Generic_Slots);
     rop_Binary_Generic_Float:
-    float_result2_v = _PyRop_FloatValue((uint32_t)IR_D(ir_word), PyValue_NumberAsDouble(l), PyValue_NumberAsDouble(r));
-    if (Py_UNLIKELY(!_PyValue_FloatWord(float_result2_v, &out9))) {
+    as_double = PyValue_NumberAsDouble(l);
+    as_double1 = PyValue_NumberAsDouble(r);
+    float_value = _PyRop_FloatValue((uint32_t)IR_D(ir_word), as_double, as_double1);
+    if (Py_UNLIKELY(!_PyValue_FloatWord(float_value, &out9))) {
         goto rop_Binary_Generic_float_result2_NaN;
     }
     float_result2_z = out9;
@@ -6018,7 +6312,7 @@ IR_OUTLINED_FN(Cold_Binary_Generic_adapt_before_use_binary3_Sample) {
     { rop_in_Cold_Binary_Generic_float_result2_NaN *ir_in = IR_OUTLINE_IN(rop_in_Cold_Binary_Generic_float_result2_NaN);
       ir_in->own_x = own_x;
       ir_in->own_y = own_y;
-      ir_in->float_result2_v = float_result2_v;
+      ir_in->float_value = float_value;
     }
     IR_OUTLINE_GOTO(Cold_Binary_Generic_float_result2_NaN);
     rop_Binary_Generic_AllocFailed1:
@@ -6040,24 +6334,41 @@ IR_OUTLINED_FN(Cold_Binary_Generic_Slots) {
     PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
     PyValueBorrow r;
     int ret1;
+    int64_t int_scaled;
+    int64_t int_scaled1;
     PyValue ret2;
     PyValue own_x = PyValue_NULL;
     PyValue own_y = PyValue_NULL;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+    PyValueBorrow adapt_before_use_binary3_x_v;
+    PyValueBorrow adapt_before_use_binary3_y_v;
+    PyValueBorrow adapt_before_use_binary3_x_v1;
+    PyValueBorrow adapt_before_use_binary3_y_v1;
+    bool adapt_before_use_binary3_int_binary_applies;
     int adapt_before_use_binary3_c;
     int ret3;
+    PyValueBorrow adapt_before_use_binary3_x_v2;
+    PyValueBorrow adapt_before_use_binary3_y_v2;
+    bool adapt_before_use_binary3_float_binary_applies;
     int adapt_before_use_binary3_cf;
     int ret4;
+    PyValueBorrow adapt_before_use_binary3_x_v3;
+    PyValueBorrow adapt_before_use_binary3_y_v3;
+    bool adapt_before_use_binary3_text_binary_applies;
     int adapt_before_use_binary3_ct;
     int ret5;
+    PyValueBorrow adapt_before_use_binary3_x_v4;
+    PyValueBorrow adapt_before_use_binary3_y_v4;
     int adapt_before_use_binary3_ce;
     int ret6;
     PyValueBorrow a0;
     PyValueBorrow a1;
     PyValue ret7;
     _PyRopSrcs srcs8;
-    double float_result2_v;
+    double as_double;
+    double as_double1;
+    double float_value;
     PyValue out9;
     PyValue ret10;
     PyValue int_binary;
@@ -6133,24 +6444,41 @@ IR_OUTLINED_FN(Cold_Binary_Generic_float_result2_NaN) {
     PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
     PyValueBorrow r;
     int ret1;
+    int64_t int_scaled;
+    int64_t int_scaled1;
     PyValue ret2;
     PyValue own_x = PyValue_NULL;
     PyValue own_y = PyValue_NULL;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+    PyValueBorrow adapt_before_use_binary3_x_v;
+    PyValueBorrow adapt_before_use_binary3_y_v;
+    PyValueBorrow adapt_before_use_binary3_x_v1;
+    PyValueBorrow adapt_before_use_binary3_y_v1;
+    bool adapt_before_use_binary3_int_binary_applies;
     int adapt_before_use_binary3_c;
     int ret3;
+    PyValueBorrow adapt_before_use_binary3_x_v2;
+    PyValueBorrow adapt_before_use_binary3_y_v2;
+    bool adapt_before_use_binary3_float_binary_applies;
     int adapt_before_use_binary3_cf;
     int ret4;
+    PyValueBorrow adapt_before_use_binary3_x_v3;
+    PyValueBorrow adapt_before_use_binary3_y_v3;
+    bool adapt_before_use_binary3_text_binary_applies;
     int adapt_before_use_binary3_ct;
     int ret5;
+    PyValueBorrow adapt_before_use_binary3_x_v4;
+    PyValueBorrow adapt_before_use_binary3_y_v4;
     int adapt_before_use_binary3_ce;
     int ret6;
     PyValueBorrow a0;
     PyValueBorrow a1;
     PyValue ret7;
     _PyRopSrcs srcs8;
-    double float_result2_v;
+    double as_double;
+    double as_double1;
+    double float_value;
     PyValue out9;
     PyValue ret10;
     PyValue int_binary;
@@ -6163,7 +6491,7 @@ IR_OUTLINED_FN(Cold_Binary_Generic_float_result2_NaN) {
     { const rop_in_Cold_Binary_Generic_float_result2_NaN *ir_in = IR_OUTLINE_IN(rop_in_Cold_Binary_Generic_float_result2_NaN);
       own_x = ir_in->own_x;
       own_y = ir_in->own_y;
-      float_result2_v = ir_in->float_result2_v;
+      float_value = ir_in->float_value;
     }
     goto rop_Binary_Generic_float_result2_NaN;
     rop_Binary_Generic_Inline:
@@ -6204,7 +6532,7 @@ IR_OUTLINED_FN(Cold_Binary_Generic_float_result2_NaN) {
     goto rop_Binary_Generic_Inline;
     rop_Binary_Generic_float_result2_NaN:
     IR_PUBLISH_IP();
-    ret10 = PyValue_FromDouble(float_result2_v);
+    ret10 = PyValue_FromDouble(float_value);
     if (Py_UNLIKELY(PyValue_IsNull(ret10))) {
         goto rop_Binary_Generic_float_result2_AllocFailed1;
     }
@@ -6231,24 +6559,41 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Generic_float_result2_NaN)
             PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow r;
             int ret1;
+            int64_t int_scaled;
+            int64_t int_scaled1;
             PyValue ret2;
             PyValue own_x = PyValue_NULL;
             PyValue own_y = PyValue_NULL;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+            PyValueBorrow adapt_before_use_binary3_x_v;
+            PyValueBorrow adapt_before_use_binary3_y_v;
+            PyValueBorrow adapt_before_use_binary3_x_v1;
+            PyValueBorrow adapt_before_use_binary3_y_v1;
+            bool adapt_before_use_binary3_int_binary_applies;
             int adapt_before_use_binary3_c;
             int ret3;
+            PyValueBorrow adapt_before_use_binary3_x_v2;
+            PyValueBorrow adapt_before_use_binary3_y_v2;
+            bool adapt_before_use_binary3_float_binary_applies;
             int adapt_before_use_binary3_cf;
             int ret4;
+            PyValueBorrow adapt_before_use_binary3_x_v3;
+            PyValueBorrow adapt_before_use_binary3_y_v3;
+            bool adapt_before_use_binary3_text_binary_applies;
             int adapt_before_use_binary3_ct;
             int ret5;
+            PyValueBorrow adapt_before_use_binary3_x_v4;
+            PyValueBorrow adapt_before_use_binary3_y_v4;
             int adapt_before_use_binary3_ce;
             int ret6;
             PyValueBorrow a0;
             PyValueBorrow a1;
             PyValue ret7;
             _PyRopSrcs srcs8;
-            double float_result2_v;
+            double as_double;
+            double as_double1;
+            double float_value;
             PyValue out9;
             PyValue ret10;
             PyValue int_binary;
@@ -6270,8 +6615,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Generic_float_result2_NaN)
             if (ret1 == 1) {
                 goto rop_Binary_Generic_Float;
             }
+            int_scaled = _PyValue_IntScaled(l);
+            int_scaled1 = _PyValue_IntScaled(r);
             IR_PUBLISH_IP();
-            ret2 = _PyRop_IntBinary((uint32_t)IR_D(ir_word), _PyValue_IntScaled(l), _PyValue_IntScaled(r));
+            ret2 = _PyRop_IntBinary((uint32_t)IR_D(ir_word), int_scaled, int_scaled1);
             if (Py_UNLIKELY(PyValue_IsNull(ret2))) {
                 goto rop_Binary_Generic_AllocFailed1;
             }
@@ -6318,8 +6665,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Generic_float_result2_NaN)
             }
             IR_OUTLINE_GOTO(Cold_Binary_Generic_Slots);
             rop_Binary_Generic_Float:
-            float_result2_v = _PyRop_FloatValue((uint32_t)IR_D(ir_word), PyValue_NumberAsDouble(l), PyValue_NumberAsDouble(r));
-            if (Py_UNLIKELY(!_PyValue_FloatWord(float_result2_v, &out9))) {
+            as_double = PyValue_NumberAsDouble(l);
+            as_double1 = PyValue_NumberAsDouble(r);
+            float_value = _PyRop_FloatValue((uint32_t)IR_D(ir_word), as_double, as_double1);
+            if (Py_UNLIKELY(!_PyValue_FloatWord(float_value, &out9))) {
                 goto rop_Binary_Generic_float_result2_NaN;
             }
             float_result2_z = out9;
@@ -6330,7 +6679,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Generic_float_result2_NaN)
             { rop_in_Cold_Binary_Generic_float_result2_NaN *ir_in = IR_OUTLINE_IN(rop_in_Cold_Binary_Generic_float_result2_NaN);
               ir_in->own_x = own_x;
               ir_in->own_y = own_y;
-              ir_in->float_result2_v = float_result2_v;
+              ir_in->float_value = float_value;
             }
             IR_OUTLINE_GOTO(Cold_Binary_Generic_float_result2_NaN);
             rop_Binary_Generic_AllocFailed1:
@@ -6362,12 +6711,25 @@ IR_OUTLINED_FN(Cold_AppendText_Generic_adapt_before_use_append2_Sample) {
     PyValue own_y = PyValue_NULL;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+    PyValueBorrow adapt_before_use_append2_x_v;
+    PyValueBorrow adapt_before_use_append2_y_v;
+    PyValueBorrow adapt_before_use_append2_x_v1;
+    PyValueBorrow adapt_before_use_append2_y_v1;
+    bool adapt_before_use_append2_int_binary_applies;
     int adapt_before_use_append2_c;
     int ret2;
+    PyValueBorrow adapt_before_use_append2_x_v2;
+    PyValueBorrow adapt_before_use_append2_y_v2;
+    bool adapt_before_use_append2_float_binary_applies;
     int adapt_before_use_append2_cf;
     int ret3;
+    PyValueBorrow adapt_before_use_append2_x_v3;
+    PyValueBorrow adapt_before_use_append2_y_v3;
+    bool adapt_before_use_append2_text_binary_applies;
     int adapt_before_use_append2_ct;
     int ret4;
+    PyValueBorrow adapt_before_use_append2_x_v4;
+    PyValueBorrow adapt_before_use_append2_y_v4;
     int adapt_before_use_append2_ce;
     int ret5;
     _PyRopSrcs srcs6;
@@ -6416,8 +6778,13 @@ IR_OUTLINED_FN(Cold_AppendText_Generic_adapt_before_use_append2_Sample) {
     rop_AppendText_Generic_Tail0_Rest3:
     ROP_TAIL_DISPATCH();
     rop_AppendText_Generic_adapt_before_use_append2_Sample:
-    _PyRop_RecordOperands(((_PyFbBinary *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff))), PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0)), PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0)));
-    if (_PyRop_IntBinaryApplies((uint32_t)IR_D(ir_word), PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0)), PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0)))) {
+    adapt_before_use_append2_x_v = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
+    adapt_before_use_append2_y_v = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
+    _PyRop_RecordOperands(((_PyFbBinary *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff))), adapt_before_use_append2_x_v, adapt_before_use_append2_y_v);
+    adapt_before_use_append2_x_v1 = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
+    adapt_before_use_append2_y_v1 = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
+    adapt_before_use_append2_int_binary_applies = _PyRop_IntBinaryApplies((uint32_t)IR_D(ir_word), adapt_before_use_append2_x_v1, adapt_before_use_append2_y_v1);
+    if (adapt_before_use_append2_int_binary_applies) {
         goto rop_AppendText_Generic_adapt_before_use_append2_Chosen;
     }
     goto rop_AppendText_Generic_adapt_before_use_append2_Other;
@@ -6434,7 +6801,10 @@ IR_OUTLINED_FN(Cold_AppendText_Generic_adapt_before_use_append2_Sample) {
     next_instr = this_instr;
     DISPATCH_SAME_OPARG();
     rop_AppendText_Generic_adapt_before_use_append2_Other:
-    if (_PyRop_FloatBinaryApplies((uint32_t)IR_D(ir_word), PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0)), PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0)))) {
+    adapt_before_use_append2_x_v2 = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
+    adapt_before_use_append2_y_v2 = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
+    adapt_before_use_append2_float_binary_applies = _PyRop_FloatBinaryApplies((uint32_t)IR_D(ir_word), adapt_before_use_append2_x_v2, adapt_before_use_append2_y_v2);
+    if (adapt_before_use_append2_float_binary_applies) {
         goto rop_AppendText_Generic_adapt_before_use_append2_ChosenFloat;
     }
     goto rop_AppendText_Generic_adapt_before_use_append2_TryText;
@@ -6449,7 +6819,10 @@ IR_OUTLINED_FN(Cold_AppendText_Generic_adapt_before_use_append2_Sample) {
     }
     goto rop_AppendText_Generic_adapt_before_use_append2_Run;
     rop_AppendText_Generic_adapt_before_use_append2_TryText:
-    if (_PyRop_TextBinaryApplies((uint32_t)IR_D(ir_word), PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0)), PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0)))) {
+    adapt_before_use_append2_x_v3 = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
+    adapt_before_use_append2_y_v3 = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
+    adapt_before_use_append2_text_binary_applies = _PyRop_TextBinaryApplies((uint32_t)IR_D(ir_word), adapt_before_use_append2_x_v3, adapt_before_use_append2_y_v3);
+    if (adapt_before_use_append2_text_binary_applies) {
         goto rop_AppendText_Generic_adapt_before_use_append2_ChosenText;
     }
     goto rop_AppendText_Generic_adapt_before_use_append2_TryExtended;
@@ -6464,7 +6837,9 @@ IR_OUTLINED_FN(Cold_AppendText_Generic_adapt_before_use_append2_Sample) {
     }
     goto rop_AppendText_Generic_adapt_before_use_append2_Run;
     rop_AppendText_Generic_adapt_before_use_append2_TryExtended:
-    if (!_PyRop_FindExtension(((_PyFbBinary *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff))), (uint32_t)IR_D(ir_word), PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0)), PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0)))) {
+    adapt_before_use_append2_x_v4 = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
+    adapt_before_use_append2_y_v4 = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
+    if (!_PyRop_FindExtension(((_PyFbBinary *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff))), (uint32_t)IR_D(ir_word), adapt_before_use_append2_x_v4, adapt_before_use_append2_y_v4)) {
         goto rop_AppendText_Generic_adapt_before_use_append2_NoArm;
     }
     adapt_before_use_append2_ce = ROP_HANDLER_Binary_Extended;
@@ -6502,12 +6877,25 @@ IR_OUTLINED_FN(Cold_AppendText_Generic_binary_at_origin1_Failed) {
     PyValue own_y = PyValue_NULL;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+    PyValueBorrow adapt_before_use_append2_x_v;
+    PyValueBorrow adapt_before_use_append2_y_v;
+    PyValueBorrow adapt_before_use_append2_x_v1;
+    PyValueBorrow adapt_before_use_append2_y_v1;
+    bool adapt_before_use_append2_int_binary_applies;
     int adapt_before_use_append2_c;
     int ret2;
+    PyValueBorrow adapt_before_use_append2_x_v2;
+    PyValueBorrow adapt_before_use_append2_y_v2;
+    bool adapt_before_use_append2_float_binary_applies;
     int adapt_before_use_append2_cf;
     int ret3;
+    PyValueBorrow adapt_before_use_append2_x_v3;
+    PyValueBorrow adapt_before_use_append2_y_v3;
+    bool adapt_before_use_append2_text_binary_applies;
     int adapt_before_use_append2_ct;
     int ret4;
+    PyValueBorrow adapt_before_use_append2_x_v4;
+    PyValueBorrow adapt_before_use_append2_y_v4;
     int adapt_before_use_append2_ce;
     int ret5;
     _PyRopSrcs srcs6;
@@ -6540,12 +6928,25 @@ IR_OUTLINED_JIT_ENTRY(Cold_AppendText_Generic_binary_at_origin1_Failed)
             PyValue own_y = PyValue_NULL;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+            PyValueBorrow adapt_before_use_append2_x_v;
+            PyValueBorrow adapt_before_use_append2_y_v;
+            PyValueBorrow adapt_before_use_append2_x_v1;
+            PyValueBorrow adapt_before_use_append2_y_v1;
+            bool adapt_before_use_append2_int_binary_applies;
             int adapt_before_use_append2_c;
             int ret2;
+            PyValueBorrow adapt_before_use_append2_x_v2;
+            PyValueBorrow adapt_before_use_append2_y_v2;
+            bool adapt_before_use_append2_float_binary_applies;
             int adapt_before_use_append2_cf;
             int ret3;
+            PyValueBorrow adapt_before_use_append2_x_v3;
+            PyValueBorrow adapt_before_use_append2_y_v3;
+            bool adapt_before_use_append2_text_binary_applies;
             int adapt_before_use_append2_ct;
             int ret4;
+            PyValueBorrow adapt_before_use_append2_x_v4;
+            PyValueBorrow adapt_before_use_append2_y_v4;
             int adapt_before_use_append2_ce;
             int ret5;
             _PyRopSrcs srcs6;
@@ -6600,7 +7001,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_AppendText_Generic_binary_at_origin1_Failed)
         }
 
 typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow adapt_before_use_send1_g;
+    PyValueBorrow send_receiver_v;
 } rop_in_Cold_Send_Generic_adapt_before_use_send1_Sample;
 static_assert(sizeof(rop_in_Cold_Send_Generic_adapt_before_use_send1_Sample) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 #ifndef IR_JIT_STENCILS
@@ -6616,23 +7017,28 @@ IR_OUTLINED_FN(Cold_Send_Generic_adapt_before_use_send1_Sample) {
     (void)this_instr;
     next_instr += 1;
     PyValue *const home_send_receiver = &IR_SLOT(IR_B(ir_word));
-    PyValueBorrow adapt_before_use_send1_g;
+    PyValueBorrow send_receiver_v;
     PyValue *const home_send_value = &IR_SLOT((IR_B(ir_word) + 2));
-    PyValueBorrow adapt_before_use_send1_v;
+    PyValueBorrow send_value_v;
     PyValue *const home_send_cursor = &IR_SLOT((IR_B(ir_word) + 1));
-    PyValueBorrow adapt_before_use_send1_c;
+    PyValueBorrow send_cursor_v;
+    PyValueBorrow send_receiver_v1;
+    PyValueBorrow send_value_v1;
     bool won;
     PyValueBorrow g;
     PyValue sent;
     _PyInterpreterFrame * c;
+    bool adapt_before_use_send1_generator_receiver;
     int adapt_before_use_send1_c_gen;
     int ret1;
+    bool has_iter_item3_is_object;
     PyObject * has_iter_item3_o;
     PyTypeObject * has_iter_item3_type;
     void * has_iter_item3_slot;
     bool has_iter_item3_has;
     int adapt_before_use_send1_c_virtual;
     int ret2;
+    bool exact_async_gen_a_send2_is_object;
     PyObject * exact_async_gen_a_send2_o;
     PyTypeObject * exact_async_gen_a_send2_type;
     PyTypeObject * exact_async_gen_a_send2_of;
@@ -6659,12 +7065,14 @@ IR_OUTLINED_FN(Cold_Send_Generic_adapt_before_use_send1_Sample) {
     bool adapt_before_use_send1_is_asend;
     bool adapt_before_use_send1_has_iteritem;
     { const rop_in_Cold_Send_Generic_adapt_before_use_send1_Sample *ir_in = IR_OUTLINE_IN(rop_in_Cold_Send_Generic_adapt_before_use_send1_Sample);
-      adapt_before_use_send1_g = ir_in->adapt_before_use_send1_g;
+      send_receiver_v = ir_in->send_receiver_v;
     }
     goto rop_Send_Generic_adapt_before_use_send1_Sample;
     rop_Send_Generic_adapt_before_use_send1_Run:
     rop_Send_Generic_Run:
-    won = _PyRop_ClaimGenerator(tstate, PyValue_Borrow(IR_HOME_LOAD(home_send_receiver, B, 0)), PyValue_Borrow(IR_HOME_LOAD(home_send_value, B, 2)));
+    send_receiver_v1 = PyValue_Borrow(IR_HOME_LOAD(home_send_receiver, B, 0));
+    send_value_v1 = PyValue_Borrow(IR_HOME_LOAD(home_send_value, B, 2));
+    won = _PyRop_ClaimGenerator(tstate, send_receiver_v1, send_value_v1);
     if (won) {
         goto rop_Send_Generic_Claim;
     }
@@ -6676,7 +7084,8 @@ IR_OUTLINED_FN(Cold_Send_Generic_adapt_before_use_send1_Sample) {
     c = _PyRop_EnterClaimed(tstate, frame, g, sent);
     ROP_ENTER(c, (IR_B(ir_word) + 2));
     rop_Send_Generic_adapt_before_use_send1_Sample:
-    if (_PyRop_GeneratorReceiver(adapt_before_use_send1_g)) {
+    adapt_before_use_send1_generator_receiver = _PyRop_GeneratorReceiver(send_receiver_v);
+    if (adapt_before_use_send1_generator_receiver) {
         goto rop_Send_Generic_adapt_before_use_send1_PickGen;
     }
     goto rop_Send_Generic_adapt_before_use_send1_TryVirtual;
@@ -6693,12 +7102,13 @@ IR_OUTLINED_FN(Cold_Send_Generic_adapt_before_use_send1_Sample) {
     next_instr = this_instr;
     DISPATCH_SAME_OPARG();
     rop_Send_Generic_adapt_before_use_send1_TryVirtual:
-    if (PyValue_IsPointerSpace(adapt_before_use_send1_g)) {
+    has_iter_item3_is_object = PyValue_IsPointerSpace(send_receiver_v);
+    if (has_iter_item3_is_object) {
         goto rop_Send_Generic_has_iter_item3_Object;
     }
     goto rop_Send_Generic_has_iter_item3_No;
     rop_Send_Generic_has_iter_item3_Object:
-    has_iter_item3_o = PyValue_AsKnownObjectBorrow(adapt_before_use_send1_g);
+    has_iter_item3_o = PyValue_AsKnownObjectBorrow(send_receiver_v);
     has_iter_item3_type = ((PyObject *)(has_iter_item3_o))->ob_type;
     has_iter_item3_slot = ((PyTypeObject *)(has_iter_item3_type))->_tp_iteritem;
     has_iter_item3_has = (has_iter_item3_slot != 0);
@@ -6722,12 +7132,13 @@ IR_OUTLINED_FN(Cold_Send_Generic_adapt_before_use_send1_Sample) {
     adapt_before_use_send1_has_iteritem = false;
     goto rop_Send_Generic_has_iter_item3_rest;
     rop_Send_Generic_adapt_before_use_send1_TryAsync:
-    if (PyValue_IsPointerSpace(adapt_before_use_send1_g)) {
+    exact_async_gen_a_send2_is_object = PyValue_IsPointerSpace(send_receiver_v);
+    if (exact_async_gen_a_send2_is_object) {
         goto rop_Send_Generic_exact_async_gen_a_send2_Object;
     }
     goto rop_Send_Generic_exact_async_gen_a_send2_No;
     rop_Send_Generic_exact_async_gen_a_send2_Object:
-    exact_async_gen_a_send2_o = PyValue_AsKnownObjectBorrow(adapt_before_use_send1_g);
+    exact_async_gen_a_send2_o = PyValue_AsKnownObjectBorrow(send_receiver_v);
     exact_async_gen_a_send2_type = ((PyObject *)(exact_async_gen_a_send2_o))->ob_type;
     exact_async_gen_a_send2_of = (&_PyAsyncGenASend_Type);
     exact_async_gen_a_send2_exact = (exact_async_gen_a_send2_type == exact_async_gen_a_send2_of);
@@ -6840,23 +7251,28 @@ IR_OUTLINED_JIT_ENTRY(Cold_Send_Generic_adapt_before_use_send1_Sample)
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_Send_Generic);
             PyValue *const home_send_receiver = &IR_SLOT(IR_B(ir_word));
-            PyValueBorrow adapt_before_use_send1_g;
+            PyValueBorrow send_receiver_v;
             PyValue *const home_send_value = &IR_SLOT((IR_B(ir_word) + 2));
-            PyValueBorrow adapt_before_use_send1_v;
+            PyValueBorrow send_value_v;
             PyValue *const home_send_cursor = &IR_SLOT((IR_B(ir_word) + 1));
-            PyValueBorrow adapt_before_use_send1_c;
+            PyValueBorrow send_cursor_v;
+            PyValueBorrow send_receiver_v1;
+            PyValueBorrow send_value_v1;
             bool won;
             PyValueBorrow g;
             PyValue sent;
             _PyInterpreterFrame * c;
+            bool adapt_before_use_send1_generator_receiver;
             int adapt_before_use_send1_c_gen;
             int ret1;
+            bool has_iter_item3_is_object;
             PyObject * has_iter_item3_o;
             PyTypeObject * has_iter_item3_type;
             void * has_iter_item3_slot;
             bool has_iter_item3_has;
             int adapt_before_use_send1_c_virtual;
             int ret2;
+            bool exact_async_gen_a_send2_is_object;
             PyObject * exact_async_gen_a_send2_o;
             PyTypeObject * exact_async_gen_a_send2_type;
             PyTypeObject * exact_async_gen_a_send2_of;
@@ -6882,13 +7298,15 @@ IR_OUTLINED_JIT_ENTRY(Cold_Send_Generic_adapt_before_use_send1_Sample)
             PyValue rv;
             bool adapt_before_use_send1_is_asend;
             bool adapt_before_use_send1_has_iteritem;
-            adapt_before_use_send1_g = PyValue_Borrow(IR_HOME_LOAD(home_send_receiver, B, 0));
-            adapt_before_use_send1_v = PyValue_Borrow(IR_HOME_LOAD(home_send_value, B, 2));
-            adapt_before_use_send1_c = PyValue_Borrow(IR_HOME_LOAD(home_send_cursor, B, 1));
+            send_receiver_v = PyValue_Borrow(IR_HOME_LOAD(home_send_receiver, B, 0));
+            send_value_v = PyValue_Borrow(IR_HOME_LOAD(home_send_value, B, 2));
+            send_cursor_v = PyValue_Borrow(IR_HOME_LOAD(home_send_cursor, B, 1));
             if (Py_UNLIKELY(!_PyFb_TickQuiet(&((_PyFbUnary *)IR_FB(IR_C(ir_word)))->h))) {
                 goto rop_Send_Generic_adapt_before_use_send1_Sample;
             }
-            won = _PyRop_ClaimGenerator(tstate, PyValue_Borrow(IR_HOME_LOAD(home_send_receiver, B, 0)), PyValue_Borrow(IR_HOME_LOAD(home_send_value, B, 2)));
+            send_receiver_v1 = PyValue_Borrow(IR_HOME_LOAD(home_send_receiver, B, 0));
+            send_value_v1 = PyValue_Borrow(IR_HOME_LOAD(home_send_value, B, 2));
+            won = _PyRop_ClaimGenerator(tstate, send_receiver_v1, send_value_v1);
             if (won) {
                 goto rop_Send_Generic_Claim;
             }
@@ -6901,7 +7319,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Send_Generic_adapt_before_use_send1_Sample)
             ROP_ENTER(c, (IR_B(ir_word) + 2));
             rop_Send_Generic_adapt_before_use_send1_Sample:
             { rop_in_Cold_Send_Generic_adapt_before_use_send1_Sample *ir_in = IR_OUTLINE_IN(rop_in_Cold_Send_Generic_adapt_before_use_send1_Sample);
-              ir_in->adapt_before_use_send1_g = adapt_before_use_send1_g;
+              ir_in->send_receiver_v = send_receiver_v;
             }
             IR_OUTLINE_GOTO(Cold_Send_Generic_adapt_before_use_send1_Sample);
             rop_Send_Generic_Step:
@@ -7003,33 +7421,45 @@ IR_OUTLINED_FN(Cold_Compare_Generic_adapt_before_use_compare3_Sample) {
     PyValueBorrow a0;
     PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
     PyValueBorrow a1;
+    bool compare_at_origin1_result_is_truth;
     int ret1;
+    PyValue compare_at_origin1_truth_object;
     PyValue own_x = PyValue_NULL;
     PyValue own_y = PyValue_NULL;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+    PyValueBorrow adapt_before_use_compare3_x_v;
+    PyValueBorrow adapt_before_use_compare3_y_v;
+    bool adapt_before_use_compare3_both_inline_int;
     int adapt_before_use_compare3_ci;
     int ret2;
+    PyValueBorrow adapt_before_use_compare3_x_v1;
+    PyValueBorrow adapt_before_use_compare3_y_v1;
+    bool adapt_before_use_compare3_both_inline_float;
     int adapt_before_use_compare3_cf;
     int ret3;
-    PyValueBorrow both_exact_str4_a;
-    PyValueBorrow both_exact_str4_b;
+    PyValueBorrow adapt_before_use_compare3_x_v2;
+    PyValueBorrow adapt_before_use_compare3_y_v2;
+    bool exact_str6_is_object;
     PyObject * exact_str6_o;
     PyTypeObject * exact_str6_type;
     PyTypeObject * exact_str6_of;
     bool exact_str6_exact;
+    bool exact_str5_is_object;
     PyObject * exact_str5_o;
     PyTypeObject * exact_str5_type;
     PyTypeObject * exact_str5_of;
     bool exact_str5_exact;
+    bool adapt_before_use_compare3_equality_relation;
     int adapt_before_use_compare3_cs;
     int ret4;
     PyValue ret5;
     _PyRopSrcs srcs6;
+    PyValue compare_at_origin1_truth_object1;
     PyValue z;
     PyValue compare_at_origin1_value;
     bool compare_test_at_origin2_hit;
-    bool both_exact_str_r1;
+    bool adapt_before_use_compare3_both_exact_str;
     bool both_exact_str4_b_str;
     bool both_exact_str4_a_str;
     goto rop_Compare_Generic_adapt_before_use_compare3_Sample;
@@ -7037,7 +7467,8 @@ IR_OUTLINED_FN(Cold_Compare_Generic_adapt_before_use_compare3_Sample) {
     rop_Compare_Generic_Run:
     a0 = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
     a1 = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-    if (_PyRop_ResultIsTruth((((uint32_t)IR_D(ir_word) >> 3) & 0x1))) {
+    compare_at_origin1_result_is_truth = _PyRop_ResultIsTruth((((uint32_t)IR_D(ir_word) >> 3) & 0x1));
+    if (compare_at_origin1_result_is_truth) {
         goto rop_Compare_Generic_compare_at_origin1_Truth;
     }
     goto rop_Compare_Generic_compare_at_origin1_Rich;
@@ -7058,7 +7489,8 @@ IR_OUTLINED_FN(Cold_Compare_Generic_adapt_before_use_compare3_Sample) {
     }
     goto rop_Compare_Generic_compare_test_at_origin2_Not;
     rop_Compare_Generic_compare_test_at_origin2_Is:
-    z = _PyRop_TruthObject(true, false);
+    compare_at_origin1_truth_object = _PyRop_TruthObject(true, false);
+    z = compare_at_origin1_truth_object;
     rop_Compare_Generic_Finish:
     if (!(ir_word & IR_F_LOCAL_B)) {
         own_x = IR_HOME_TAKE(home_x, B, 0);
@@ -7090,7 +7522,10 @@ IR_OUTLINED_FN(Cold_Compare_Generic_adapt_before_use_compare3_Sample) {
     rop_Compare_Generic_Tail0_Rest3:
     ROP_TAIL_DISPATCH();
     rop_Compare_Generic_adapt_before_use_compare3_Sample:
-    if (PyValue_BothInlineInt(PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0)), PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0)))) {
+    adapt_before_use_compare3_x_v = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
+    adapt_before_use_compare3_y_v = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
+    adapt_before_use_compare3_both_inline_int = PyValue_BothInlineInt(adapt_before_use_compare3_x_v, adapt_before_use_compare3_y_v);
+    if (adapt_before_use_compare3_both_inline_int) {
         goto rop_Compare_Generic_adapt_before_use_compare3_ChosenInt;
     }
     goto rop_Compare_Generic_adapt_before_use_compare3_TryFloat;
@@ -7107,7 +7542,10 @@ IR_OUTLINED_FN(Cold_Compare_Generic_adapt_before_use_compare3_Sample) {
     next_instr = this_instr;
     DISPATCH_SAME_OPARG();
     rop_Compare_Generic_adapt_before_use_compare3_TryFloat:
-    if (_PyRop_BothInlineFloat(PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0)), PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0)))) {
+    adapt_before_use_compare3_x_v1 = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
+    adapt_before_use_compare3_y_v1 = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
+    adapt_before_use_compare3_both_inline_float = _PyRop_BothInlineFloat(adapt_before_use_compare3_x_v1, adapt_before_use_compare3_y_v1);
+    if (adapt_before_use_compare3_both_inline_float) {
         goto rop_Compare_Generic_adapt_before_use_compare3_ChosenFloat;
     }
     goto rop_Compare_Generic_adapt_before_use_compare3_TryStr;
@@ -7122,14 +7560,15 @@ IR_OUTLINED_FN(Cold_Compare_Generic_adapt_before_use_compare3_Sample) {
     }
     goto rop_Compare_Generic_adapt_before_use_compare3_Run;
     rop_Compare_Generic_adapt_before_use_compare3_TryStr:
-    both_exact_str4_a = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
-    both_exact_str4_b = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-    if (PyValue_IsPointerSpace(both_exact_str4_a)) {
+    adapt_before_use_compare3_x_v2 = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
+    adapt_before_use_compare3_y_v2 = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
+    exact_str6_is_object = PyValue_IsPointerSpace(adapt_before_use_compare3_x_v2);
+    if (exact_str6_is_object) {
         goto rop_Compare_Generic_exact_str6_Object;
     }
     goto rop_Compare_Generic_exact_str6_No;
     rop_Compare_Generic_exact_str6_Object:
-    exact_str6_o = PyValue_AsKnownObjectBorrow(both_exact_str4_a);
+    exact_str6_o = PyValue_AsKnownObjectBorrow(adapt_before_use_compare3_x_v2);
     exact_str6_type = ((PyObject *)(exact_str6_o))->ob_type;
     exact_str6_of = (&PyUnicode_Type);
     exact_str6_exact = (exact_str6_type == exact_str6_of);
@@ -7140,25 +7579,27 @@ IR_OUTLINED_FN(Cold_Compare_Generic_adapt_before_use_compare3_Sample) {
     }
     goto rop_Compare_Generic_both_exact_str4_No;
     rop_Compare_Generic_both_exact_str4_First:
-    if (PyValue_IsPointerSpace(both_exact_str4_b)) {
+    exact_str5_is_object = PyValue_IsPointerSpace(adapt_before_use_compare3_y_v2);
+    if (exact_str5_is_object) {
         goto rop_Compare_Generic_exact_str5_Object;
     }
     goto rop_Compare_Generic_exact_str5_No;
     rop_Compare_Generic_exact_str5_Object:
-    exact_str5_o = PyValue_AsKnownObjectBorrow(both_exact_str4_b);
+    exact_str5_o = PyValue_AsKnownObjectBorrow(adapt_before_use_compare3_y_v2);
     exact_str5_type = ((PyObject *)(exact_str5_o))->ob_type;
     exact_str5_of = (&PyUnicode_Type);
     exact_str5_exact = (exact_str5_type == exact_str5_of);
     both_exact_str4_b_str = exact_str5_exact;
     rop_Compare_Generic_exact_str5_rest:
-    both_exact_str_r1 = both_exact_str4_b_str;
+    adapt_before_use_compare3_both_exact_str = both_exact_str4_b_str;
     rop_Compare_Generic_both_exact_str4_rest:
-    if (both_exact_str_r1) {
+    if (adapt_before_use_compare3_both_exact_str) {
         goto rop_Compare_Generic_adapt_before_use_compare3_TryEquality;
     }
     goto rop_Compare_Generic_adapt_before_use_compare3_NoArm;
     rop_Compare_Generic_adapt_before_use_compare3_TryEquality:
-    if (_PyRop_EqualityRelation((((uint32_t)IR_D(ir_word) >> 0) & 0x7))) {
+    adapt_before_use_compare3_equality_relation = _PyRop_EqualityRelation((((uint32_t)IR_D(ir_word) >> 0) & 0x7));
+    if (adapt_before_use_compare3_equality_relation) {
         goto rop_Compare_Generic_adapt_before_use_compare3_ChosenStr;
     }
     goto rop_Compare_Generic_adapt_before_use_compare3_NoArm;
@@ -7176,7 +7617,7 @@ IR_OUTLINED_FN(Cold_Compare_Generic_adapt_before_use_compare3_Sample) {
     both_exact_str4_a_str = false;
     goto rop_Compare_Generic_exact_str6_rest;
     rop_Compare_Generic_both_exact_str4_No:
-    both_exact_str_r1 = false;
+    adapt_before_use_compare3_both_exact_str = false;
     goto rop_Compare_Generic_both_exact_str4_rest;
     rop_Compare_Generic_exact_str5_No:
     both_exact_str4_b_str = false;
@@ -7202,7 +7643,8 @@ IR_OUTLINED_FN(Cold_Compare_Generic_adapt_before_use_compare3_Sample) {
     compare_test_at_origin2_hit = false;
     goto rop_Compare_Generic_compare_test_at_origin2_Said;
     rop_Compare_Generic_compare_test_at_origin2_Not:
-    z = _PyRop_TruthObject(false, false);
+    compare_at_origin1_truth_object1 = _PyRop_TruthObject(false, false);
+    z = compare_at_origin1_truth_object1;
     goto rop_Compare_Generic_Finish;
 }
 IR_OUTLINED_JIT_ENTRY(Cold_Compare_Generic_adapt_before_use_compare3_Sample)
@@ -7220,33 +7662,45 @@ IR_OUTLINED_FN(Cold_Compare_Generic_compare_test_at_origin2_Failed) {
     PyValueBorrow a0;
     PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
     PyValueBorrow a1;
+    bool compare_at_origin1_result_is_truth;
     int ret1;
+    PyValue compare_at_origin1_truth_object;
     PyValue own_x = PyValue_NULL;
     PyValue own_y = PyValue_NULL;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+    PyValueBorrow adapt_before_use_compare3_x_v;
+    PyValueBorrow adapt_before_use_compare3_y_v;
+    bool adapt_before_use_compare3_both_inline_int;
     int adapt_before_use_compare3_ci;
     int ret2;
+    PyValueBorrow adapt_before_use_compare3_x_v1;
+    PyValueBorrow adapt_before_use_compare3_y_v1;
+    bool adapt_before_use_compare3_both_inline_float;
     int adapt_before_use_compare3_cf;
     int ret3;
-    PyValueBorrow both_exact_str4_a;
-    PyValueBorrow both_exact_str4_b;
+    PyValueBorrow adapt_before_use_compare3_x_v2;
+    PyValueBorrow adapt_before_use_compare3_y_v2;
+    bool exact_str6_is_object;
     PyObject * exact_str6_o;
     PyTypeObject * exact_str6_type;
     PyTypeObject * exact_str6_of;
     bool exact_str6_exact;
+    bool exact_str5_is_object;
     PyObject * exact_str5_o;
     PyTypeObject * exact_str5_type;
     PyTypeObject * exact_str5_of;
     bool exact_str5_exact;
+    bool adapt_before_use_compare3_equality_relation;
     int adapt_before_use_compare3_cs;
     int ret4;
     PyValue ret5;
     _PyRopSrcs srcs6;
+    PyValue compare_at_origin1_truth_object1;
     PyValue z;
     PyValue compare_at_origin1_value;
     bool compare_test_at_origin2_hit;
-    bool both_exact_str_r1;
+    bool adapt_before_use_compare3_both_exact_str;
     bool both_exact_str4_b_str;
     bool both_exact_str4_a_str;
     goto rop_Compare_Generic_compare_test_at_origin2_Failed;
@@ -7268,33 +7722,45 @@ IR_OUTLINED_FN(Cold_Compare_Generic_compare_at_origin1_Failed) {
     PyValueBorrow a0;
     PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
     PyValueBorrow a1;
+    bool compare_at_origin1_result_is_truth;
     int ret1;
+    PyValue compare_at_origin1_truth_object;
     PyValue own_x = PyValue_NULL;
     PyValue own_y = PyValue_NULL;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+    PyValueBorrow adapt_before_use_compare3_x_v;
+    PyValueBorrow adapt_before_use_compare3_y_v;
+    bool adapt_before_use_compare3_both_inline_int;
     int adapt_before_use_compare3_ci;
     int ret2;
+    PyValueBorrow adapt_before_use_compare3_x_v1;
+    PyValueBorrow adapt_before_use_compare3_y_v1;
+    bool adapt_before_use_compare3_both_inline_float;
     int adapt_before_use_compare3_cf;
     int ret3;
-    PyValueBorrow both_exact_str4_a;
-    PyValueBorrow both_exact_str4_b;
+    PyValueBorrow adapt_before_use_compare3_x_v2;
+    PyValueBorrow adapt_before_use_compare3_y_v2;
+    bool exact_str6_is_object;
     PyObject * exact_str6_o;
     PyTypeObject * exact_str6_type;
     PyTypeObject * exact_str6_of;
     bool exact_str6_exact;
+    bool exact_str5_is_object;
     PyObject * exact_str5_o;
     PyTypeObject * exact_str5_type;
     PyTypeObject * exact_str5_of;
     bool exact_str5_exact;
+    bool adapt_before_use_compare3_equality_relation;
     int adapt_before_use_compare3_cs;
     int ret4;
     PyValue ret5;
     _PyRopSrcs srcs6;
+    PyValue compare_at_origin1_truth_object1;
     PyValue z;
     PyValue compare_at_origin1_value;
     bool compare_test_at_origin2_hit;
-    bool both_exact_str_r1;
+    bool adapt_before_use_compare3_both_exact_str;
     bool both_exact_str4_b_str;
     bool both_exact_str4_a_str;
     goto rop_Compare_Generic_compare_at_origin1_Failed;
@@ -7319,33 +7785,45 @@ IR_OUTLINED_JIT_ENTRY(Cold_Compare_Generic_compare_at_origin1_Failed)
             PyValueBorrow a0;
             PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow a1;
+            bool compare_at_origin1_result_is_truth;
             int ret1;
+            PyValue compare_at_origin1_truth_object;
             PyValue own_x = PyValue_NULL;
             PyValue own_y = PyValue_NULL;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+            PyValueBorrow adapt_before_use_compare3_x_v;
+            PyValueBorrow adapt_before_use_compare3_y_v;
+            bool adapt_before_use_compare3_both_inline_int;
             int adapt_before_use_compare3_ci;
             int ret2;
+            PyValueBorrow adapt_before_use_compare3_x_v1;
+            PyValueBorrow adapt_before_use_compare3_y_v1;
+            bool adapt_before_use_compare3_both_inline_float;
             int adapt_before_use_compare3_cf;
             int ret3;
-            PyValueBorrow both_exact_str4_a;
-            PyValueBorrow both_exact_str4_b;
+            PyValueBorrow adapt_before_use_compare3_x_v2;
+            PyValueBorrow adapt_before_use_compare3_y_v2;
+            bool exact_str6_is_object;
             PyObject * exact_str6_o;
             PyTypeObject * exact_str6_type;
             PyTypeObject * exact_str6_of;
             bool exact_str6_exact;
+            bool exact_str5_is_object;
             PyObject * exact_str5_o;
             PyTypeObject * exact_str5_type;
             PyTypeObject * exact_str5_of;
             bool exact_str5_exact;
+            bool adapt_before_use_compare3_equality_relation;
             int adapt_before_use_compare3_cs;
             int ret4;
             PyValue ret5;
             _PyRopSrcs srcs6;
+            PyValue compare_at_origin1_truth_object1;
             PyValue z;
             PyValue compare_at_origin1_value;
             bool compare_test_at_origin2_hit;
-            bool both_exact_str_r1;
+            bool adapt_before_use_compare3_both_exact_str;
             bool both_exact_str4_b_str;
             bool both_exact_str4_a_str;
             if (Py_UNLIKELY(!_PyFb_TickQuiet(&((_PyFbCompare *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff)))->h))) {
@@ -7353,7 +7831,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Compare_Generic_compare_at_origin1_Failed)
             }
             a0 = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             a1 = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-            if (_PyRop_ResultIsTruth((((uint32_t)IR_D(ir_word) >> 3) & 0x1))) {
+            compare_at_origin1_result_is_truth = _PyRop_ResultIsTruth((((uint32_t)IR_D(ir_word) >> 3) & 0x1));
+            if (compare_at_origin1_result_is_truth) {
                 goto rop_Compare_Generic_compare_at_origin1_Truth;
             }
             goto rop_Compare_Generic_compare_at_origin1_Rich;
@@ -7374,7 +7853,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Compare_Generic_compare_at_origin1_Failed)
             }
             goto rop_Compare_Generic_compare_test_at_origin2_Not;
             rop_Compare_Generic_compare_test_at_origin2_Is:
-            z = _PyRop_TruthObject(true, false);
+            compare_at_origin1_truth_object = _PyRop_TruthObject(true, false);
+            z = compare_at_origin1_truth_object;
             rop_Compare_Generic_Finish:
             if (!(ir_word & IR_F_LOCAL_B)) {
                 own_x = IR_HOME_TAKE(home_x, B, 0);
@@ -7425,7 +7905,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Compare_Generic_compare_at_origin1_Failed)
             compare_test_at_origin2_hit = false;
             goto rop_Compare_Generic_compare_test_at_origin2_Said;
             rop_Compare_Generic_compare_test_at_origin2_Not:
-            z = _PyRop_TruthObject(false, false);
+            compare_at_origin1_truth_object1 = _PyRop_TruthObject(false, false);
+            z = compare_at_origin1_truth_object1;
             goto rop_Compare_Generic_Finish;
         }
 
@@ -7450,11 +7931,13 @@ IR_OUTLINED_FN(Cold_Contains_Generic_adapt_before_use_contains2_Sample) {
     PyValue *const home_container = &IR_SLOT(IR_C(ir_word));
     PyValueBorrow a1;
     int ret1;
+    PyValue truth_object;
     PyValue own_item = PyValue_NULL;
     PyValue own_container = PyValue_NULL;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-    PyValueBorrow classify_contains3_c;
+    PyValueBorrow adapt_before_use_contains2_container_v;
+    bool classify_contains3_is_object;
     PyObject * classify_contains3_o;
     PyTypeObject * classify_contains3_type;
     PyTypeObject * classify_contains3_of_dict;
@@ -7476,6 +7959,7 @@ IR_OUTLINED_FN(Cold_Contains_Generic_adapt_before_use_contains2_Sample) {
     PyTypeObject * classify_contains3_of_list;
     bool classify_contains3_is_list;
     _PyRopSrcs srcs4;
+    PyValue truth_object1;
     PyValue z;
     bool contains_test_at_origin1_hit;
     goto rop_Contains_Generic_adapt_before_use_contains2_Sample;
@@ -7499,7 +7983,8 @@ IR_OUTLINED_FN(Cold_Contains_Generic_adapt_before_use_contains2_Sample) {
     }
     goto rop_Contains_Generic_contains_test_at_origin1_Not;
     rop_Contains_Generic_contains_test_at_origin1_Is:
-    z = _PyRop_TruthObject(true, (uint32_t)IR_D(ir_word));
+    truth_object = _PyRop_TruthObject(true, (uint32_t)IR_D(ir_word));
+    z = truth_object;
     rop_Contains_Generic_Finish:
     if (!(ir_word & IR_F_LOCAL_B)) {
         own_item = IR_HOME_TAKE(home_item, B, 0);
@@ -7531,13 +8016,14 @@ IR_OUTLINED_FN(Cold_Contains_Generic_adapt_before_use_contains2_Sample) {
     rop_Contains_Generic_Tail0_Rest3:
     ROP_TAIL_DISPATCH();
     rop_Contains_Generic_adapt_before_use_contains2_Sample:
-    classify_contains3_c = PyValue_Borrow(IR_HOME_LOAD(home_container, C, 0));
-    if (PyValue_IsPointerSpace(classify_contains3_c)) {
+    adapt_before_use_contains2_container_v = PyValue_Borrow(IR_HOME_LOAD(home_container, C, 0));
+    classify_contains3_is_object = PyValue_IsPointerSpace(adapt_before_use_contains2_container_v);
+    if (classify_contains3_is_object) {
         goto rop_Contains_Generic_classify_contains3_Object;
     }
     goto rop_Contains_Generic_classify_contains3_None;
     rop_Contains_Generic_classify_contains3_Object:
-    classify_contains3_o = PyValue_AsKnownObjectBorrow(classify_contains3_c);
+    classify_contains3_o = PyValue_AsKnownObjectBorrow(adapt_before_use_contains2_container_v);
     classify_contains3_type = ((PyObject *)(classify_contains3_o))->ob_type;
     classify_contains3_of_dict = (&PyDict_Type);
     classify_contains3_is_dict = (classify_contains3_type == classify_contains3_of_dict);
@@ -7631,7 +8117,8 @@ IR_OUTLINED_FN(Cold_Contains_Generic_adapt_before_use_contains2_Sample) {
     contains_test_at_origin1_hit = false;
     goto rop_Contains_Generic_contains_test_at_origin1_Said;
     rop_Contains_Generic_contains_test_at_origin1_Not:
-    z = _PyRop_TruthObject(false, (uint32_t)IR_D(ir_word));
+    truth_object1 = _PyRop_TruthObject(false, (uint32_t)IR_D(ir_word));
+    z = truth_object1;
     goto rop_Contains_Generic_Finish;
 }
 IR_OUTLINED_JIT_ENTRY(Cold_Contains_Generic_adapt_before_use_contains2_Sample)
@@ -7650,11 +8137,13 @@ IR_OUTLINED_FN(Cold_Contains_Generic_contains_test_at_origin1_Failed) {
     PyValue *const home_container = &IR_SLOT(IR_C(ir_word));
     PyValueBorrow a1;
     int ret1;
+    PyValue truth_object;
     PyValue own_item = PyValue_NULL;
     PyValue own_container = PyValue_NULL;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-    PyValueBorrow classify_contains3_c;
+    PyValueBorrow adapt_before_use_contains2_container_v;
+    bool classify_contains3_is_object;
     PyObject * classify_contains3_o;
     PyTypeObject * classify_contains3_type;
     PyTypeObject * classify_contains3_of_dict;
@@ -7676,6 +8165,7 @@ IR_OUTLINED_FN(Cold_Contains_Generic_contains_test_at_origin1_Failed) {
     PyTypeObject * classify_contains3_of_list;
     bool classify_contains3_is_list;
     _PyRopSrcs srcs4;
+    PyValue truth_object1;
     PyValue z;
     bool contains_test_at_origin1_hit;
     goto rop_Contains_Generic_contains_test_at_origin1_Failed;
@@ -7701,11 +8191,13 @@ IR_OUTLINED_JIT_ENTRY(Cold_Contains_Generic_contains_test_at_origin1_Failed)
             PyValue *const home_container = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow a1;
             int ret1;
+            PyValue truth_object;
             PyValue own_item = PyValue_NULL;
             PyValue own_container = PyValue_NULL;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-            PyValueBorrow classify_contains3_c;
+            PyValueBorrow adapt_before_use_contains2_container_v;
+            bool classify_contains3_is_object;
             PyObject * classify_contains3_o;
             PyTypeObject * classify_contains3_type;
             PyTypeObject * classify_contains3_of_dict;
@@ -7727,6 +8219,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Contains_Generic_contains_test_at_origin1_Failed)
             PyTypeObject * classify_contains3_of_list;
             bool classify_contains3_is_list;
             _PyRopSrcs srcs4;
+            PyValue truth_object1;
             PyValue z;
             bool contains_test_at_origin1_hit;
             if (Py_UNLIKELY(!_PyFb_TickQuiet(&((_PyFbContains *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff)))->h))) {
@@ -7750,7 +8243,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Contains_Generic_contains_test_at_origin1_Failed)
             }
             goto rop_Contains_Generic_contains_test_at_origin1_Not;
             rop_Contains_Generic_contains_test_at_origin1_Is:
-            z = _PyRop_TruthObject(true, (uint32_t)IR_D(ir_word));
+            truth_object = _PyRop_TruthObject(true, (uint32_t)IR_D(ir_word));
+            z = truth_object;
             rop_Contains_Generic_Finish:
             if (!(ir_word & IR_F_LOCAL_B)) {
                 own_item = IR_HOME_TAKE(home_item, B, 0);
@@ -7789,7 +8283,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Contains_Generic_contains_test_at_origin1_Failed)
             contains_test_at_origin1_hit = false;
             goto rop_Contains_Generic_contains_test_at_origin1_Said;
             rop_Contains_Generic_contains_test_at_origin1_Not:
-            z = _PyRop_TruthObject(false, (uint32_t)IR_D(ir_word));
+            truth_object1 = _PyRop_TruthObject(false, (uint32_t)IR_D(ir_word));
+            z = truth_object1;
             goto rop_Contains_Generic_Finish;
         }
 
@@ -7829,34 +8324,53 @@ IR_OUTLINED_FN(Out_TestBranch_Generic_Run) {
     _PyIRWord *const this_instr = next_instr;
     (void)this_instr;
     next_instr += 2;
+    bool test_is_identity;
     PyValue *const home_x = &IR_SLOT(IR_A(ir_word));
+    PyValueBorrow x_v;
     PyValue *const home_y = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow y_v;
+    bool same1;
+    bool same_bool;
     PyValue own_x = PyValue_NULL;
     PyValue own_y = PyValue_NULL;
     PyValueBorrow a0;
     PyValueBorrow a1;
+    bool test_is_contains;
     int ret1;
-    PyValueBorrow classify_contains7_c;
+    bool same_bool1;
+    bool adapt_before_use_test3_test_is_contains;
+    PyValueBorrow adapt_before_use_test3_y_v;
+    bool classify_contains7_is_object;
     PyObject * classify_contains7_o;
     PyTypeObject * classify_contains7_type;
     PyTypeObject * classify_contains7_of_dict;
     bool classify_contains7_is_dict;
     int adapt_before_use_test3_cd;
     int ret2;
+    PyValueBorrow adapt_before_use_test3_x_v;
+    PyValueBorrow adapt_before_use_test3_y_v1;
+    bool adapt_before_use_test3_both_inline_int;
     int adapt_before_use_test3_ci;
     int ret3;
+    PyValueBorrow adapt_before_use_test3_x_v1;
+    PyValueBorrow adapt_before_use_test3_y_v2;
+    bool adapt_before_use_test3_both_inline_float;
     int adapt_before_use_test3_cf;
     int ret4;
-    PyValueBorrow both_exact_str4_a;
-    PyValueBorrow both_exact_str4_b;
+    PyValueBorrow adapt_before_use_test3_x_v2;
+    PyValueBorrow adapt_before_use_test3_y_v3;
+    bool exact_str6_is_object;
     PyObject * exact_str6_o;
     PyTypeObject * exact_str6_type;
     PyTypeObject * exact_str6_of;
     bool exact_str6_exact;
+    bool exact_str5_is_object;
     PyObject * exact_str5_o;
     PyTypeObject * exact_str5_type;
     PyTypeObject * exact_str5_of;
     bool exact_str5_exact;
+    uint32_t adapt_before_use_test3_relation_of;
+    bool adapt_before_use_test3_equality_relation;
     int adapt_before_use_test3_cs2;
     int ret5;
     PyTypeObject * classify_contains7_of_frozendict;
@@ -7882,7 +8396,7 @@ IR_OUTLINED_FN(Out_TestBranch_Generic_Run) {
     bool hit;
     bool contains_test_at_origin1_hit;
     bool compare_test_at_origin2_hit;
-    bool both_exact_str_r1;
+    bool adapt_before_use_test3_both_exact_str;
     bool both_exact_str4_b_str;
     bool both_exact_str4_a_str;
     { const rop_in_Out_TestBranch_Generic_Run *ir_in = IR_OUTLINE_IN(rop_in_Out_TestBranch_Generic_Run);
@@ -7893,7 +8407,8 @@ IR_OUTLINED_FN(Out_TestBranch_Generic_Run) {
     rop_TestBranch_Generic_Run:
     a0 = PyValue_Borrow(IR_HOME_LOAD(home_x, A, 0));
     a1 = PyValue_Borrow(IR_HOME_LOAD(home_y, B, 0));
-    if (_PyRop_TestIsContains((((uint32_t)IR_C(ir_word) >> 0) & 0x7))) {
+    test_is_contains = _PyRop_TestIsContains((((uint32_t)IR_C(ir_word) >> 0) & 0x7));
+    if (test_is_contains) {
         goto rop_TestBranch_Generic_RunContains;
     }
     goto rop_TestBranch_Generic_RunCompare;
@@ -7917,7 +8432,8 @@ IR_OUTLINED_FN(Out_TestBranch_Generic_Run) {
     rop_TestBranch_Generic_Yes:
     hit = true;
     rop_TestBranch_Generic_Test:
-    if (_PyRop_SameBool((((uint32_t)IR_C(ir_word) >> 3) & 0x1), hit)) {
+    same_bool1 = _PyRop_SameBool((((uint32_t)IR_C(ir_word) >> 3) & 0x1), hit);
+    if (same_bool1) {
         goto rop_TestBranch_Generic_Taken;
     }
     goto rop_TestBranch_Generic_Fall;
@@ -8012,34 +8528,53 @@ IR_OUTLINED_FN(Cold_TestBranch_Generic_adapt_before_use_test3_Sample) {
     _PyIRWord *const this_instr = next_instr;
     (void)this_instr;
     next_instr += 2;
+    bool test_is_identity;
     PyValue *const home_x = &IR_SLOT(IR_A(ir_word));
+    PyValueBorrow x_v;
     PyValue *const home_y = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow y_v;
+    bool same1;
+    bool same_bool;
     PyValue own_x = PyValue_NULL;
     PyValue own_y = PyValue_NULL;
     PyValueBorrow a0;
     PyValueBorrow a1;
+    bool test_is_contains;
     int ret1;
-    PyValueBorrow classify_contains7_c;
+    bool same_bool1;
+    bool adapt_before_use_test3_test_is_contains;
+    PyValueBorrow adapt_before_use_test3_y_v;
+    bool classify_contains7_is_object;
     PyObject * classify_contains7_o;
     PyTypeObject * classify_contains7_type;
     PyTypeObject * classify_contains7_of_dict;
     bool classify_contains7_is_dict;
     int adapt_before_use_test3_cd;
     int ret2;
+    PyValueBorrow adapt_before_use_test3_x_v;
+    PyValueBorrow adapt_before_use_test3_y_v1;
+    bool adapt_before_use_test3_both_inline_int;
     int adapt_before_use_test3_ci;
     int ret3;
+    PyValueBorrow adapt_before_use_test3_x_v1;
+    PyValueBorrow adapt_before_use_test3_y_v2;
+    bool adapt_before_use_test3_both_inline_float;
     int adapt_before_use_test3_cf;
     int ret4;
-    PyValueBorrow both_exact_str4_a;
-    PyValueBorrow both_exact_str4_b;
+    PyValueBorrow adapt_before_use_test3_x_v2;
+    PyValueBorrow adapt_before_use_test3_y_v3;
+    bool exact_str6_is_object;
     PyObject * exact_str6_o;
     PyTypeObject * exact_str6_type;
     PyTypeObject * exact_str6_of;
     bool exact_str6_exact;
+    bool exact_str5_is_object;
     PyObject * exact_str5_o;
     PyTypeObject * exact_str5_type;
     PyTypeObject * exact_str5_of;
     bool exact_str5_exact;
+    uint32_t adapt_before_use_test3_relation_of;
+    bool adapt_before_use_test3_equality_relation;
     int adapt_before_use_test3_cs2;
     int ret5;
     PyTypeObject * classify_contains7_of_frozendict;
@@ -8065,7 +8600,7 @@ IR_OUTLINED_FN(Cold_TestBranch_Generic_adapt_before_use_test3_Sample) {
     bool hit;
     bool contains_test_at_origin1_hit;
     bool compare_test_at_origin2_hit;
-    bool both_exact_str_r1;
+    bool adapt_before_use_test3_both_exact_str;
     bool both_exact_str4_b_str;
     bool both_exact_str4_a_str;
     { const rop_in_Cold_TestBranch_Generic_adapt_before_use_test3_Sample *ir_in = IR_OUTLINE_IN(rop_in_Cold_TestBranch_Generic_adapt_before_use_test3_Sample);
@@ -8081,18 +8616,20 @@ IR_OUTLINED_FN(Cold_TestBranch_Generic_adapt_before_use_test3_Sample) {
     }
     IR_OUTLINE_HOT_GOTO(Out_TestBranch_Generic_Run);
     rop_TestBranch_Generic_adapt_before_use_test3_Sample:
-    if (_PyRop_TestIsContains((((uint32_t)IR_C(ir_word) >> 0) & 0x7))) {
+    adapt_before_use_test3_test_is_contains = _PyRop_TestIsContains((((uint32_t)IR_C(ir_word) >> 0) & 0x7));
+    if (adapt_before_use_test3_test_is_contains) {
         goto rop_TestBranch_Generic_adapt_before_use_test3_Contained;
     }
     goto rop_TestBranch_Generic_adapt_before_use_test3_Compared;
     rop_TestBranch_Generic_adapt_before_use_test3_Contained:
-    classify_contains7_c = PyValue_Borrow(IR_HOME_LOAD(home_y, B, 0));
-    if (PyValue_IsPointerSpace(classify_contains7_c)) {
+    adapt_before_use_test3_y_v = PyValue_Borrow(IR_HOME_LOAD(home_y, B, 0));
+    classify_contains7_is_object = PyValue_IsPointerSpace(adapt_before_use_test3_y_v);
+    if (classify_contains7_is_object) {
         goto rop_TestBranch_Generic_classify_contains7_Object;
     }
     goto rop_TestBranch_Generic_classify_contains7_None;
     rop_TestBranch_Generic_classify_contains7_Object:
-    classify_contains7_o = PyValue_AsKnownObjectBorrow(classify_contains7_c);
+    classify_contains7_o = PyValue_AsKnownObjectBorrow(adapt_before_use_test3_y_v);
     classify_contains7_type = ((PyObject *)(classify_contains7_o))->ob_type;
     classify_contains7_of_dict = (&PyDict_Type);
     classify_contains7_is_dict = (classify_contains7_type == classify_contains7_of_dict);
@@ -8114,7 +8651,10 @@ IR_OUTLINED_FN(Cold_TestBranch_Generic_adapt_before_use_test3_Sample) {
     next_instr = this_instr;
     DISPATCH_SAME_OPARG();
     rop_TestBranch_Generic_adapt_before_use_test3_Compared:
-    if (PyValue_BothInlineInt(PyValue_Borrow(IR_HOME_LOAD(home_x, A, 0)), PyValue_Borrow(IR_HOME_LOAD(home_y, B, 0)))) {
+    adapt_before_use_test3_x_v = PyValue_Borrow(IR_HOME_LOAD(home_x, A, 0));
+    adapt_before_use_test3_y_v1 = PyValue_Borrow(IR_HOME_LOAD(home_y, B, 0));
+    adapt_before_use_test3_both_inline_int = PyValue_BothInlineInt(adapt_before_use_test3_x_v, adapt_before_use_test3_y_v1);
+    if (adapt_before_use_test3_both_inline_int) {
         goto rop_TestBranch_Generic_adapt_before_use_test3_ChosenInt;
     }
     goto rop_TestBranch_Generic_adapt_before_use_test3_TryFloat;
@@ -8129,7 +8669,10 @@ IR_OUTLINED_FN(Cold_TestBranch_Generic_adapt_before_use_test3_Sample) {
     }
     goto rop_TestBranch_Generic_adapt_before_use_test3_Run;
     rop_TestBranch_Generic_adapt_before_use_test3_TryFloat:
-    if (_PyRop_BothInlineFloat(PyValue_Borrow(IR_HOME_LOAD(home_x, A, 0)), PyValue_Borrow(IR_HOME_LOAD(home_y, B, 0)))) {
+    adapt_before_use_test3_x_v1 = PyValue_Borrow(IR_HOME_LOAD(home_x, A, 0));
+    adapt_before_use_test3_y_v2 = PyValue_Borrow(IR_HOME_LOAD(home_y, B, 0));
+    adapt_before_use_test3_both_inline_float = _PyRop_BothInlineFloat(adapt_before_use_test3_x_v1, adapt_before_use_test3_y_v2);
+    if (adapt_before_use_test3_both_inline_float) {
         goto rop_TestBranch_Generic_adapt_before_use_test3_ChosenFloat;
     }
     goto rop_TestBranch_Generic_adapt_before_use_test3_TryStr;
@@ -8144,14 +8687,15 @@ IR_OUTLINED_FN(Cold_TestBranch_Generic_adapt_before_use_test3_Sample) {
     }
     goto rop_TestBranch_Generic_adapt_before_use_test3_Run;
     rop_TestBranch_Generic_adapt_before_use_test3_TryStr:
-    both_exact_str4_a = PyValue_Borrow(IR_HOME_LOAD(home_x, A, 0));
-    both_exact_str4_b = PyValue_Borrow(IR_HOME_LOAD(home_y, B, 0));
-    if (PyValue_IsPointerSpace(both_exact_str4_a)) {
+    adapt_before_use_test3_x_v2 = PyValue_Borrow(IR_HOME_LOAD(home_x, A, 0));
+    adapt_before_use_test3_y_v3 = PyValue_Borrow(IR_HOME_LOAD(home_y, B, 0));
+    exact_str6_is_object = PyValue_IsPointerSpace(adapt_before_use_test3_x_v2);
+    if (exact_str6_is_object) {
         goto rop_TestBranch_Generic_exact_str6_Object;
     }
     goto rop_TestBranch_Generic_exact_str6_No;
     rop_TestBranch_Generic_exact_str6_Object:
-    exact_str6_o = PyValue_AsKnownObjectBorrow(both_exact_str4_a);
+    exact_str6_o = PyValue_AsKnownObjectBorrow(adapt_before_use_test3_x_v2);
     exact_str6_type = ((PyObject *)(exact_str6_o))->ob_type;
     exact_str6_of = (&PyUnicode_Type);
     exact_str6_exact = (exact_str6_type == exact_str6_of);
@@ -8162,25 +8706,28 @@ IR_OUTLINED_FN(Cold_TestBranch_Generic_adapt_before_use_test3_Sample) {
     }
     goto rop_TestBranch_Generic_both_exact_str4_No;
     rop_TestBranch_Generic_both_exact_str4_First:
-    if (PyValue_IsPointerSpace(both_exact_str4_b)) {
+    exact_str5_is_object = PyValue_IsPointerSpace(adapt_before_use_test3_y_v3);
+    if (exact_str5_is_object) {
         goto rop_TestBranch_Generic_exact_str5_Object;
     }
     goto rop_TestBranch_Generic_exact_str5_No;
     rop_TestBranch_Generic_exact_str5_Object:
-    exact_str5_o = PyValue_AsKnownObjectBorrow(both_exact_str4_b);
+    exact_str5_o = PyValue_AsKnownObjectBorrow(adapt_before_use_test3_y_v3);
     exact_str5_type = ((PyObject *)(exact_str5_o))->ob_type;
     exact_str5_of = (&PyUnicode_Type);
     exact_str5_exact = (exact_str5_type == exact_str5_of);
     both_exact_str4_b_str = exact_str5_exact;
     rop_TestBranch_Generic_exact_str5_rest:
-    both_exact_str_r1 = both_exact_str4_b_str;
+    adapt_before_use_test3_both_exact_str = both_exact_str4_b_str;
     rop_TestBranch_Generic_both_exact_str4_rest:
-    if (both_exact_str_r1) {
+    if (adapt_before_use_test3_both_exact_str) {
         goto rop_TestBranch_Generic_adapt_before_use_test3_TryEquality;
     }
     goto rop_TestBranch_Generic_adapt_before_use_test3_NoArm;
     rop_TestBranch_Generic_adapt_before_use_test3_TryEquality:
-    if (_PyRop_EqualityRelation(_PyRop_RelationOf((((uint32_t)IR_C(ir_word) >> 0) & 0x7)))) {
+    adapt_before_use_test3_relation_of = _PyRop_RelationOf((((uint32_t)IR_C(ir_word) >> 0) & 0x7));
+    adapt_before_use_test3_equality_relation = _PyRop_EqualityRelation(adapt_before_use_test3_relation_of);
+    if (adapt_before_use_test3_equality_relation) {
         goto rop_TestBranch_Generic_adapt_before_use_test3_ChosenStr;
     }
     goto rop_TestBranch_Generic_adapt_before_use_test3_NoArm;
@@ -8198,7 +8745,7 @@ IR_OUTLINED_FN(Cold_TestBranch_Generic_adapt_before_use_test3_Sample) {
     both_exact_str4_a_str = false;
     goto rop_TestBranch_Generic_exact_str6_rest;
     rop_TestBranch_Generic_both_exact_str4_No:
-    both_exact_str_r1 = false;
+    adapt_before_use_test3_both_exact_str = false;
     goto rop_TestBranch_Generic_both_exact_str4_rest;
     rop_TestBranch_Generic_exact_str5_No:
     both_exact_str4_b_str = false;
@@ -8291,34 +8838,53 @@ IR_OUTLINED_FN(Cold_TestBranch_Generic_compare_test_at_origin2_Failed) {
     _PyIRWord *const this_instr = next_instr;
     (void)this_instr;
     next_instr += 2;
+    bool test_is_identity;
     PyValue *const home_x = &IR_SLOT(IR_A(ir_word));
+    PyValueBorrow x_v;
     PyValue *const home_y = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow y_v;
+    bool same1;
+    bool same_bool;
     PyValue own_x = PyValue_NULL;
     PyValue own_y = PyValue_NULL;
     PyValueBorrow a0;
     PyValueBorrow a1;
+    bool test_is_contains;
     int ret1;
-    PyValueBorrow classify_contains7_c;
+    bool same_bool1;
+    bool adapt_before_use_test3_test_is_contains;
+    PyValueBorrow adapt_before_use_test3_y_v;
+    bool classify_contains7_is_object;
     PyObject * classify_contains7_o;
     PyTypeObject * classify_contains7_type;
     PyTypeObject * classify_contains7_of_dict;
     bool classify_contains7_is_dict;
     int adapt_before_use_test3_cd;
     int ret2;
+    PyValueBorrow adapt_before_use_test3_x_v;
+    PyValueBorrow adapt_before_use_test3_y_v1;
+    bool adapt_before_use_test3_both_inline_int;
     int adapt_before_use_test3_ci;
     int ret3;
+    PyValueBorrow adapt_before_use_test3_x_v1;
+    PyValueBorrow adapt_before_use_test3_y_v2;
+    bool adapt_before_use_test3_both_inline_float;
     int adapt_before_use_test3_cf;
     int ret4;
-    PyValueBorrow both_exact_str4_a;
-    PyValueBorrow both_exact_str4_b;
+    PyValueBorrow adapt_before_use_test3_x_v2;
+    PyValueBorrow adapt_before_use_test3_y_v3;
+    bool exact_str6_is_object;
     PyObject * exact_str6_o;
     PyTypeObject * exact_str6_type;
     PyTypeObject * exact_str6_of;
     bool exact_str6_exact;
+    bool exact_str5_is_object;
     PyObject * exact_str5_o;
     PyTypeObject * exact_str5_type;
     PyTypeObject * exact_str5_of;
     bool exact_str5_exact;
+    uint32_t adapt_before_use_test3_relation_of;
+    bool adapt_before_use_test3_equality_relation;
     int adapt_before_use_test3_cs2;
     int ret5;
     PyTypeObject * classify_contains7_of_frozendict;
@@ -8344,7 +8910,7 @@ IR_OUTLINED_FN(Cold_TestBranch_Generic_compare_test_at_origin2_Failed) {
     bool hit;
     bool contains_test_at_origin1_hit;
     bool compare_test_at_origin2_hit;
-    bool both_exact_str_r1;
+    bool adapt_before_use_test3_both_exact_str;
     bool both_exact_str4_b_str;
     bool both_exact_str4_a_str;
     goto rop_TestBranch_Generic_compare_test_at_origin2_Failed;
@@ -8364,34 +8930,53 @@ IR_OUTLINED_FN(Cold_TestBranch_Generic_contains_test_at_origin1_Failed) {
     _PyIRWord *const this_instr = next_instr;
     (void)this_instr;
     next_instr += 2;
+    bool test_is_identity;
     PyValue *const home_x = &IR_SLOT(IR_A(ir_word));
+    PyValueBorrow x_v;
     PyValue *const home_y = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow y_v;
+    bool same1;
+    bool same_bool;
     PyValue own_x = PyValue_NULL;
     PyValue own_y = PyValue_NULL;
     PyValueBorrow a0;
     PyValueBorrow a1;
+    bool test_is_contains;
     int ret1;
-    PyValueBorrow classify_contains7_c;
+    bool same_bool1;
+    bool adapt_before_use_test3_test_is_contains;
+    PyValueBorrow adapt_before_use_test3_y_v;
+    bool classify_contains7_is_object;
     PyObject * classify_contains7_o;
     PyTypeObject * classify_contains7_type;
     PyTypeObject * classify_contains7_of_dict;
     bool classify_contains7_is_dict;
     int adapt_before_use_test3_cd;
     int ret2;
+    PyValueBorrow adapt_before_use_test3_x_v;
+    PyValueBorrow adapt_before_use_test3_y_v1;
+    bool adapt_before_use_test3_both_inline_int;
     int adapt_before_use_test3_ci;
     int ret3;
+    PyValueBorrow adapt_before_use_test3_x_v1;
+    PyValueBorrow adapt_before_use_test3_y_v2;
+    bool adapt_before_use_test3_both_inline_float;
     int adapt_before_use_test3_cf;
     int ret4;
-    PyValueBorrow both_exact_str4_a;
-    PyValueBorrow both_exact_str4_b;
+    PyValueBorrow adapt_before_use_test3_x_v2;
+    PyValueBorrow adapt_before_use_test3_y_v3;
+    bool exact_str6_is_object;
     PyObject * exact_str6_o;
     PyTypeObject * exact_str6_type;
     PyTypeObject * exact_str6_of;
     bool exact_str6_exact;
+    bool exact_str5_is_object;
     PyObject * exact_str5_o;
     PyTypeObject * exact_str5_type;
     PyTypeObject * exact_str5_of;
     bool exact_str5_exact;
+    uint32_t adapt_before_use_test3_relation_of;
+    bool adapt_before_use_test3_equality_relation;
     int adapt_before_use_test3_cs2;
     int ret5;
     PyTypeObject * classify_contains7_of_frozendict;
@@ -8417,7 +9002,7 @@ IR_OUTLINED_FN(Cold_TestBranch_Generic_contains_test_at_origin1_Failed) {
     bool hit;
     bool contains_test_at_origin1_hit;
     bool compare_test_at_origin2_hit;
-    bool both_exact_str_r1;
+    bool adapt_before_use_test3_both_exact_str;
     bool both_exact_str4_b_str;
     bool both_exact_str4_a_str;
     goto rop_TestBranch_Generic_contains_test_at_origin1_Failed;
@@ -8440,34 +9025,53 @@ IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Generic_contains_test_at_origin1_Failed)
             IR_PUBLISH_IP_ENTRY();
             next_instr += 2;
             INSTRUCTION_STATS(ROP_HANDLER_TestBranch_Generic);
+            bool test_is_identity;
             PyValue *const home_x = &IR_SLOT(IR_A(ir_word));
+            PyValueBorrow x_v;
             PyValue *const home_y = &IR_SLOT(IR_B(ir_word));
+            PyValueBorrow y_v;
+            bool same1;
+            bool same_bool;
             PyValue own_x = PyValue_NULL;
             PyValue own_y = PyValue_NULL;
             PyValueBorrow a0;
             PyValueBorrow a1;
+            bool test_is_contains;
             int ret1;
-            PyValueBorrow classify_contains7_c;
+            bool same_bool1;
+            bool adapt_before_use_test3_test_is_contains;
+            PyValueBorrow adapt_before_use_test3_y_v;
+            bool classify_contains7_is_object;
             PyObject * classify_contains7_o;
             PyTypeObject * classify_contains7_type;
             PyTypeObject * classify_contains7_of_dict;
             bool classify_contains7_is_dict;
             int adapt_before_use_test3_cd;
             int ret2;
+            PyValueBorrow adapt_before_use_test3_x_v;
+            PyValueBorrow adapt_before_use_test3_y_v1;
+            bool adapt_before_use_test3_both_inline_int;
             int adapt_before_use_test3_ci;
             int ret3;
+            PyValueBorrow adapt_before_use_test3_x_v1;
+            PyValueBorrow adapt_before_use_test3_y_v2;
+            bool adapt_before_use_test3_both_inline_float;
             int adapt_before_use_test3_cf;
             int ret4;
-            PyValueBorrow both_exact_str4_a;
-            PyValueBorrow both_exact_str4_b;
+            PyValueBorrow adapt_before_use_test3_x_v2;
+            PyValueBorrow adapt_before_use_test3_y_v3;
+            bool exact_str6_is_object;
             PyObject * exact_str6_o;
             PyTypeObject * exact_str6_type;
             PyTypeObject * exact_str6_of;
             bool exact_str6_exact;
+            bool exact_str5_is_object;
             PyObject * exact_str5_o;
             PyTypeObject * exact_str5_type;
             PyTypeObject * exact_str5_of;
             bool exact_str5_exact;
+            uint32_t adapt_before_use_test3_relation_of;
+            bool adapt_before_use_test3_equality_relation;
             int adapt_before_use_test3_cs2;
             int ret5;
             PyTypeObject * classify_contains7_of_frozendict;
@@ -8493,16 +9097,21 @@ IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Generic_contains_test_at_origin1_Failed)
             bool hit;
             bool contains_test_at_origin1_hit;
             bool compare_test_at_origin2_hit;
-            bool both_exact_str_r1;
+            bool adapt_before_use_test3_both_exact_str;
             bool both_exact_str4_b_str;
             bool both_exact_str4_a_str;
-            if (_PyRop_TestIsIdentity((((uint32_t)IR_C(ir_word) >> 0) & 0x7))) {
+            test_is_identity = _PyRop_TestIsIdentity((((uint32_t)IR_C(ir_word) >> 0) & 0x7));
+            if (test_is_identity) {
                 goto rop_TestBranch_Generic_Identical;
             }
             goto rop_TestBranch_Generic_Adapt;
             rop_TestBranch_Generic_Identical:
-            same = PyValue_Is(PyValue_Borrow(IR_HOME_LOAD(home_x, A, 0)), PyValue_Borrow(IR_HOME_LOAD(home_y, B, 0)));
-            if (_PyRop_SameBool((((uint32_t)IR_C(ir_word) >> 3) & 0x1), same)) {
+            x_v = PyValue_Borrow(IR_HOME_LOAD(home_x, A, 0));
+            y_v = PyValue_Borrow(IR_HOME_LOAD(home_y, B, 0));
+            same1 = PyValue_Is(x_v, y_v);
+            same = same1;
+            same_bool = _PyRop_SameBool((((uint32_t)IR_C(ir_word) >> 3) & 0x1), same);
+            if (same_bool) {
                 goto rop_TestBranch_Generic_IdentityTaken;
             }
             goto rop_TestBranch_Generic_IdentityFall;
@@ -8586,38 +9195,53 @@ IR_OUTLINED_FN(Cold_Truth_Generic_adapt_before_use_truth2_Sample) {
     PyValue *const home_value = &IR_SLOT(IR_B(ir_word));
     PyValueBorrow a0;
     int ret1;
+    PyValue truth_object;
     PyValue own_value = PyValue_NULL;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+    PyValueBorrow adapt_before_use_truth2_v_v;
+    PyValueBorrow adapt_before_use_truth2_v_v1;
+    bool adapt_before_use_truth2_exact_bool;
     int adapt_before_use_truth2_c_bool;
     int ret2;
+    PyValueBorrow adapt_before_use_truth2_v_v2;
+    bool adapt_before_use_truth2_exact_int;
     int adapt_before_use_truth2_c_int;
     int ret3;
-    PyValueBorrow exact_list4_v;
+    PyValueBorrow adapt_before_use_truth2_v_v3;
+    bool exact_list4_is_object;
     PyObject * exact_list4_o;
     PyTypeObject * exact_list4_type;
     PyTypeObject * exact_list4_of;
     bool exact_list4_exact;
     int adapt_before_use_truth2_c_list;
     int ret4;
+    PyValueBorrow adapt_before_use_truth2_v_v4;
+    bool adapt_before_use_truth2_exact_none;
     int adapt_before_use_truth2_c_none;
     int ret5;
-    PyValueBorrow exact_str3_v;
+    PyValueBorrow adapt_before_use_truth2_v_v5;
+    bool exact_str3_is_object;
     PyObject * exact_str3_o;
     PyTypeObject * exact_str3_type;
     PyTypeObject * exact_str3_of;
     bool exact_str3_exact;
     int adapt_before_use_truth2_c_str;
     int ret6;
+    PyValueBorrow adapt_before_use_truth2_v_v6;
+    bool adapt_before_use_truth2_is_object;
+    PyValueBorrow adapt_before_use_truth2_v_v7;
     int adapt_before_use_truth2_c_plain;
     int ret7;
+    PyValueBorrow adapt_before_use_truth2_v_v8;
     int adapt_before_use_truth2_c_slot;
     int ret8;
     _PyRopSrcs srcs9;
+    PyValue truth_object1;
     PyValue z;
     bool truth_at_origin1_hit;
-    bool exact_str_r1;
-    bool exact_list_r2;
+    bool adapt_before_use_truth2_exact_str;
+    bool adapt_before_use_truth2_exact_list;
     goto rop_Truth_Generic_adapt_before_use_truth2_Sample;
     rop_Truth_Generic_adapt_before_use_truth2_Run:
     rop_Truth_Generic_Run:
@@ -8638,7 +9262,8 @@ IR_OUTLINED_FN(Cold_Truth_Generic_adapt_before_use_truth2_Sample) {
     }
     goto rop_Truth_Generic_truth_at_origin1_Not;
     rop_Truth_Generic_truth_at_origin1_Is:
-    z = _PyRop_TruthObject(true, (uint32_t)IR_C(ir_word));
+    truth_object = _PyRop_TruthObject(true, (uint32_t)IR_C(ir_word));
+    z = truth_object;
     rop_Truth_Generic_Finish:
     if (!(ir_word & IR_F_LOCAL_B)) {
         own_value = IR_HOME_TAKE(home_value, B, 0);
@@ -8661,8 +9286,11 @@ IR_OUTLINED_FN(Cold_Truth_Generic_adapt_before_use_truth2_Sample) {
     rop_Truth_Generic_Tail0_Rest2:
     ROP_TAIL_DISPATCH();
     rop_Truth_Generic_adapt_before_use_truth2_Sample:
-    _PyRop_BeginTruth(((_PyFbUnary *)IR_FB(IR_D(ir_word))), PyValue_Borrow(IR_HOME_LOAD(home_value, B, 0)));
-    if (PyValue_BoolCheck(PyValue_Borrow(IR_HOME_LOAD(home_value, B, 0)))) {
+    adapt_before_use_truth2_v_v = PyValue_Borrow(IR_HOME_LOAD(home_value, B, 0));
+    _PyRop_BeginTruth(((_PyFbUnary *)IR_FB(IR_D(ir_word))), adapt_before_use_truth2_v_v);
+    adapt_before_use_truth2_v_v1 = PyValue_Borrow(IR_HOME_LOAD(home_value, B, 0));
+    adapt_before_use_truth2_exact_bool = PyValue_BoolCheck(adapt_before_use_truth2_v_v1);
+    if (adapt_before_use_truth2_exact_bool) {
         goto rop_Truth_Generic_adapt_before_use_truth2_PickBool;
     }
     goto rop_Truth_Generic_adapt_before_use_truth2_TryInt;
@@ -8679,7 +9307,9 @@ IR_OUTLINED_FN(Cold_Truth_Generic_adapt_before_use_truth2_Sample) {
     next_instr = this_instr;
     DISPATCH_SAME_OPARG();
     rop_Truth_Generic_adapt_before_use_truth2_TryInt:
-    if (_PyRop_ExactInt(PyValue_Borrow(IR_HOME_LOAD(home_value, B, 0)))) {
+    adapt_before_use_truth2_v_v2 = PyValue_Borrow(IR_HOME_LOAD(home_value, B, 0));
+    adapt_before_use_truth2_exact_int = _PyRop_ExactInt(adapt_before_use_truth2_v_v2);
+    if (adapt_before_use_truth2_exact_int) {
         goto rop_Truth_Generic_adapt_before_use_truth2_PickInt;
     }
     goto rop_Truth_Generic_adapt_before_use_truth2_TryList;
@@ -8694,19 +9324,20 @@ IR_OUTLINED_FN(Cold_Truth_Generic_adapt_before_use_truth2_Sample) {
     }
     goto rop_Truth_Generic_adapt_before_use_truth2_Run;
     rop_Truth_Generic_adapt_before_use_truth2_TryList:
-    exact_list4_v = PyValue_Borrow(IR_HOME_LOAD(home_value, B, 0));
-    if (PyValue_IsPointerSpace(exact_list4_v)) {
+    adapt_before_use_truth2_v_v3 = PyValue_Borrow(IR_HOME_LOAD(home_value, B, 0));
+    exact_list4_is_object = PyValue_IsPointerSpace(adapt_before_use_truth2_v_v3);
+    if (exact_list4_is_object) {
         goto rop_Truth_Generic_exact_list4_Object;
     }
     goto rop_Truth_Generic_exact_list4_No;
     rop_Truth_Generic_exact_list4_Object:
-    exact_list4_o = PyValue_AsKnownObjectBorrow(exact_list4_v);
+    exact_list4_o = PyValue_AsKnownObjectBorrow(adapt_before_use_truth2_v_v3);
     exact_list4_type = ((PyObject *)(exact_list4_o))->ob_type;
     exact_list4_of = (&PyList_Type);
     exact_list4_exact = (exact_list4_type == exact_list4_of);
-    exact_list_r2 = exact_list4_exact;
+    adapt_before_use_truth2_exact_list = exact_list4_exact;
     rop_Truth_Generic_exact_list4_rest:
-    if (exact_list_r2) {
+    if (adapt_before_use_truth2_exact_list) {
         goto rop_Truth_Generic_adapt_before_use_truth2_PickList;
     }
     goto rop_Truth_Generic_adapt_before_use_truth2_TryNone;
@@ -8721,10 +9352,12 @@ IR_OUTLINED_FN(Cold_Truth_Generic_adapt_before_use_truth2_Sample) {
     }
     goto rop_Truth_Generic_adapt_before_use_truth2_Run;
     rop_Truth_Generic_exact_list4_No:
-    exact_list_r2 = false;
+    adapt_before_use_truth2_exact_list = false;
     goto rop_Truth_Generic_exact_list4_rest;
     rop_Truth_Generic_adapt_before_use_truth2_TryNone:
-    if (PyValue_IsNone(PyValue_Borrow(IR_HOME_LOAD(home_value, B, 0)))) {
+    adapt_before_use_truth2_v_v4 = PyValue_Borrow(IR_HOME_LOAD(home_value, B, 0));
+    adapt_before_use_truth2_exact_none = PyValue_IsNone(adapt_before_use_truth2_v_v4);
+    if (adapt_before_use_truth2_exact_none) {
         goto rop_Truth_Generic_adapt_before_use_truth2_PickNone;
     }
     goto rop_Truth_Generic_adapt_before_use_truth2_TryStr;
@@ -8739,19 +9372,20 @@ IR_OUTLINED_FN(Cold_Truth_Generic_adapt_before_use_truth2_Sample) {
     }
     goto rop_Truth_Generic_adapt_before_use_truth2_Run;
     rop_Truth_Generic_adapt_before_use_truth2_TryStr:
-    exact_str3_v = PyValue_Borrow(IR_HOME_LOAD(home_value, B, 0));
-    if (PyValue_IsPointerSpace(exact_str3_v)) {
+    adapt_before_use_truth2_v_v5 = PyValue_Borrow(IR_HOME_LOAD(home_value, B, 0));
+    exact_str3_is_object = PyValue_IsPointerSpace(adapt_before_use_truth2_v_v5);
+    if (exact_str3_is_object) {
         goto rop_Truth_Generic_exact_str3_Object;
     }
     goto rop_Truth_Generic_exact_str3_No;
     rop_Truth_Generic_exact_str3_Object:
-    exact_str3_o = PyValue_AsKnownObjectBorrow(exact_str3_v);
+    exact_str3_o = PyValue_AsKnownObjectBorrow(adapt_before_use_truth2_v_v5);
     exact_str3_type = ((PyObject *)(exact_str3_o))->ob_type;
     exact_str3_of = (&PyUnicode_Type);
     exact_str3_exact = (exact_str3_type == exact_str3_of);
-    exact_str_r1 = exact_str3_exact;
+    adapt_before_use_truth2_exact_str = exact_str3_exact;
     rop_Truth_Generic_exact_str3_rest:
-    if (exact_str_r1) {
+    if (adapt_before_use_truth2_exact_str) {
         goto rop_Truth_Generic_adapt_before_use_truth2_PickStr;
     }
     goto rop_Truth_Generic_adapt_before_use_truth2_TryObject;
@@ -8766,15 +9400,18 @@ IR_OUTLINED_FN(Cold_Truth_Generic_adapt_before_use_truth2_Sample) {
     }
     goto rop_Truth_Generic_adapt_before_use_truth2_Run;
     rop_Truth_Generic_exact_str3_No:
-    exact_str_r1 = false;
+    adapt_before_use_truth2_exact_str = false;
     goto rop_Truth_Generic_exact_str3_rest;
     rop_Truth_Generic_adapt_before_use_truth2_TryObject:
-    if (PyValue_IsPointerSpace(PyValue_Borrow(IR_HOME_LOAD(home_value, B, 0)))) {
+    adapt_before_use_truth2_v_v6 = PyValue_Borrow(IR_HOME_LOAD(home_value, B, 0));
+    adapt_before_use_truth2_is_object = PyValue_IsPointerSpace(adapt_before_use_truth2_v_v6);
+    if (adapt_before_use_truth2_is_object) {
         goto rop_Truth_Generic_adapt_before_use_truth2_TryPlain;
     }
     goto rop_Truth_Generic_adapt_before_use_truth2_Backoff;
     rop_Truth_Generic_adapt_before_use_truth2_TryPlain:
-    if (!_PyRop_ValidatePlain(((_PyFbUnary *)IR_FB(IR_D(ir_word))), PyValue_Borrow(IR_HOME_LOAD(home_value, B, 0)))) {
+    adapt_before_use_truth2_v_v7 = PyValue_Borrow(IR_HOME_LOAD(home_value, B, 0));
+    if (!_PyRop_ValidatePlain(((_PyFbUnary *)IR_FB(IR_D(ir_word))), adapt_before_use_truth2_v_v7)) {
         goto rop_Truth_Generic_adapt_before_use_truth2_TrySlot;
     }
     adapt_before_use_truth2_c_plain = ROP_HANDLER_Truth_Plain;
@@ -8787,7 +9424,8 @@ IR_OUTLINED_FN(Cold_Truth_Generic_adapt_before_use_truth2_Sample) {
     }
     goto rop_Truth_Generic_adapt_before_use_truth2_Run;
     rop_Truth_Generic_adapt_before_use_truth2_TrySlot:
-    if (!_PyRop_ValidateSlot(((_PyFbUnary *)IR_FB(IR_D(ir_word))), PyValue_Borrow(IR_HOME_LOAD(home_value, B, 0)))) {
+    adapt_before_use_truth2_v_v8 = PyValue_Borrow(IR_HOME_LOAD(home_value, B, 0));
+    if (!_PyRop_ValidateSlot(((_PyFbUnary *)IR_FB(IR_D(ir_word))), adapt_before_use_truth2_v_v8)) {
         goto rop_Truth_Generic_adapt_before_use_truth2_Backoff;
     }
     adapt_before_use_truth2_c_slot = ROP_HANDLER_Truth_Slot;
@@ -8808,7 +9446,8 @@ IR_OUTLINED_FN(Cold_Truth_Generic_adapt_before_use_truth2_Sample) {
     truth_at_origin1_hit = false;
     goto rop_Truth_Generic_truth_at_origin1_Said;
     rop_Truth_Generic_truth_at_origin1_Not:
-    z = _PyRop_TruthObject(false, (uint32_t)IR_C(ir_word));
+    truth_object1 = _PyRop_TruthObject(false, (uint32_t)IR_C(ir_word));
+    z = truth_object1;
     goto rop_Truth_Generic_Finish;
 }
 IR_OUTLINED_JIT_ENTRY(Cold_Truth_Generic_adapt_before_use_truth2_Sample)
@@ -8825,38 +9464,53 @@ IR_OUTLINED_FN(Cold_Truth_Generic_truth_at_origin1_Failed) {
     PyValue *const home_value = &IR_SLOT(IR_B(ir_word));
     PyValueBorrow a0;
     int ret1;
+    PyValue truth_object;
     PyValue own_value = PyValue_NULL;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+    PyValueBorrow adapt_before_use_truth2_v_v;
+    PyValueBorrow adapt_before_use_truth2_v_v1;
+    bool adapt_before_use_truth2_exact_bool;
     int adapt_before_use_truth2_c_bool;
     int ret2;
+    PyValueBorrow adapt_before_use_truth2_v_v2;
+    bool adapt_before_use_truth2_exact_int;
     int adapt_before_use_truth2_c_int;
     int ret3;
-    PyValueBorrow exact_list4_v;
+    PyValueBorrow adapt_before_use_truth2_v_v3;
+    bool exact_list4_is_object;
     PyObject * exact_list4_o;
     PyTypeObject * exact_list4_type;
     PyTypeObject * exact_list4_of;
     bool exact_list4_exact;
     int adapt_before_use_truth2_c_list;
     int ret4;
+    PyValueBorrow adapt_before_use_truth2_v_v4;
+    bool adapt_before_use_truth2_exact_none;
     int adapt_before_use_truth2_c_none;
     int ret5;
-    PyValueBorrow exact_str3_v;
+    PyValueBorrow adapt_before_use_truth2_v_v5;
+    bool exact_str3_is_object;
     PyObject * exact_str3_o;
     PyTypeObject * exact_str3_type;
     PyTypeObject * exact_str3_of;
     bool exact_str3_exact;
     int adapt_before_use_truth2_c_str;
     int ret6;
+    PyValueBorrow adapt_before_use_truth2_v_v6;
+    bool adapt_before_use_truth2_is_object;
+    PyValueBorrow adapt_before_use_truth2_v_v7;
     int adapt_before_use_truth2_c_plain;
     int ret7;
+    PyValueBorrow adapt_before_use_truth2_v_v8;
     int adapt_before_use_truth2_c_slot;
     int ret8;
     _PyRopSrcs srcs9;
+    PyValue truth_object1;
     PyValue z;
     bool truth_at_origin1_hit;
-    bool exact_str_r1;
-    bool exact_list_r2;
+    bool adapt_before_use_truth2_exact_str;
+    bool adapt_before_use_truth2_exact_list;
     goto rop_Truth_Generic_truth_at_origin1_Failed;
     rop_Truth_Generic_truth_at_origin1_Failed:
     srcs9 = (_PyRopSrcs){frame, 1, {!!(ir_word & IR_F_LOCAL_B)}, {home_value}};
@@ -8878,38 +9532,53 @@ IR_OUTLINED_JIT_ENTRY(Cold_Truth_Generic_truth_at_origin1_Failed)
             PyValue *const home_value = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow a0;
             int ret1;
+            PyValue truth_object;
             PyValue own_value = PyValue_NULL;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+            PyValueBorrow adapt_before_use_truth2_v_v;
+            PyValueBorrow adapt_before_use_truth2_v_v1;
+            bool adapt_before_use_truth2_exact_bool;
             int adapt_before_use_truth2_c_bool;
             int ret2;
+            PyValueBorrow adapt_before_use_truth2_v_v2;
+            bool adapt_before_use_truth2_exact_int;
             int adapt_before_use_truth2_c_int;
             int ret3;
-            PyValueBorrow exact_list4_v;
+            PyValueBorrow adapt_before_use_truth2_v_v3;
+            bool exact_list4_is_object;
             PyObject * exact_list4_o;
             PyTypeObject * exact_list4_type;
             PyTypeObject * exact_list4_of;
             bool exact_list4_exact;
             int adapt_before_use_truth2_c_list;
             int ret4;
+            PyValueBorrow adapt_before_use_truth2_v_v4;
+            bool adapt_before_use_truth2_exact_none;
             int adapt_before_use_truth2_c_none;
             int ret5;
-            PyValueBorrow exact_str3_v;
+            PyValueBorrow adapt_before_use_truth2_v_v5;
+            bool exact_str3_is_object;
             PyObject * exact_str3_o;
             PyTypeObject * exact_str3_type;
             PyTypeObject * exact_str3_of;
             bool exact_str3_exact;
             int adapt_before_use_truth2_c_str;
             int ret6;
+            PyValueBorrow adapt_before_use_truth2_v_v6;
+            bool adapt_before_use_truth2_is_object;
+            PyValueBorrow adapt_before_use_truth2_v_v7;
             int adapt_before_use_truth2_c_plain;
             int ret7;
+            PyValueBorrow adapt_before_use_truth2_v_v8;
             int adapt_before_use_truth2_c_slot;
             int ret8;
             _PyRopSrcs srcs9;
+            PyValue truth_object1;
             PyValue z;
             bool truth_at_origin1_hit;
-            bool exact_str_r1;
-            bool exact_list_r2;
+            bool adapt_before_use_truth2_exact_str;
+            bool adapt_before_use_truth2_exact_list;
             if (Py_UNLIKELY(!_PyFb_TickQuiet(&((_PyFbUnary *)IR_FB(IR_D(ir_word)))->h))) {
                 goto rop_Truth_Generic_adapt_before_use_truth2_Sample;
             }
@@ -8930,7 +9599,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Truth_Generic_truth_at_origin1_Failed)
             }
             goto rop_Truth_Generic_truth_at_origin1_Not;
             rop_Truth_Generic_truth_at_origin1_Is:
-            z = _PyRop_TruthObject(true, (uint32_t)IR_C(ir_word));
+            truth_object = _PyRop_TruthObject(true, (uint32_t)IR_C(ir_word));
+            z = truth_object;
             rop_Truth_Generic_Finish:
             if (!(ir_word & IR_F_LOCAL_B)) {
                 own_value = IR_HOME_TAKE(home_value, B, 0);
@@ -8960,7 +9630,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Truth_Generic_truth_at_origin1_Failed)
             truth_at_origin1_hit = false;
             goto rop_Truth_Generic_truth_at_origin1_Said;
             rop_Truth_Generic_truth_at_origin1_Not:
-            z = _PyRop_TruthObject(false, (uint32_t)IR_C(ir_word));
+            truth_object1 = _PyRop_TruthObject(false, (uint32_t)IR_C(ir_word));
+            z = truth_object1;
             goto rop_Truth_Generic_Finish;
         }
 
@@ -8980,39 +9651,55 @@ IR_OUTLINED_FN(Cold_BranchTruth_Generic_adapt_before_use_branch_truth2_Sample) {
     _PyIRWord *const this_instr = next_instr;
     (void)this_instr;
     next_instr += 1;
+    bool adapt_before_use_branch_truth2_branch_keeps;
     PyValue *const home_value = &IR_SLOT(IR_A(ir_word));
     PyValueBorrow a0;
     int ret1;
+    bool branch_taken;
+    bool branch_keeps;
+    PyValueBorrow adapt_before_use_branch_truth2_v_v;
+    PyValueBorrow adapt_before_use_branch_truth2_v_v1;
+    bool adapt_before_use_branch_truth2_exact_bool;
     int adapt_before_use_branch_truth2_c_bool;
     int ret2;
+    PyValueBorrow adapt_before_use_branch_truth2_v_v2;
+    bool adapt_before_use_branch_truth2_exact_int;
     int adapt_before_use_branch_truth2_c_int;
     int ret3;
-    PyValueBorrow exact_list4_v;
+    PyValueBorrow adapt_before_use_branch_truth2_v_v3;
+    bool exact_list4_is_object;
     PyObject * exact_list4_o;
     PyTypeObject * exact_list4_type;
     PyTypeObject * exact_list4_of;
     bool exact_list4_exact;
     int adapt_before_use_branch_truth2_c_list;
     int ret4;
+    PyValueBorrow adapt_before_use_branch_truth2_v_v4;
+    bool adapt_before_use_branch_truth2_exact_none;
     int adapt_before_use_branch_truth2_c_none;
     int ret5;
-    PyValueBorrow exact_str3_v;
+    PyValueBorrow adapt_before_use_branch_truth2_v_v5;
+    bool exact_str3_is_object;
     PyObject * exact_str3_o;
     PyTypeObject * exact_str3_type;
     PyTypeObject * exact_str3_of;
     bool exact_str3_exact;
     int adapt_before_use_branch_truth2_c_str;
     int ret6;
+    PyValueBorrow adapt_before_use_branch_truth2_v_v6;
+    bool adapt_before_use_branch_truth2_is_object;
+    PyValueBorrow adapt_before_use_branch_truth2_v_v7;
     int adapt_before_use_branch_truth2_c_plain;
     int ret7;
+    PyValueBorrow adapt_before_use_branch_truth2_v_v8;
     int adapt_before_use_branch_truth2_c_slot;
     int ret8;
     _PyRopSrcs srcs9;
     PyValue own_value = PyValue_NULL;
     bool hit;
     bool truth_at_origin1_hit;
-    bool exact_str_r1;
-    bool exact_list_r2;
+    bool adapt_before_use_branch_truth2_exact_str;
+    bool adapt_before_use_branch_truth2_exact_list;
     goto rop_BranchTruth_Generic_adapt_before_use_branch_truth2_Sample;
     rop_BranchTruth_Generic_adapt_before_use_branch_truth2_Run:
     rop_BranchTruth_Generic_Run:
@@ -9035,12 +9722,14 @@ IR_OUTLINED_FN(Cold_BranchTruth_Generic_adapt_before_use_branch_truth2_Sample) {
     rop_BranchTruth_Generic_truth_at_origin1_Is:
     hit = true;
     rop_BranchTruth_Generic_Test:
-    if (_PyRop_BranchTaken((uint32_t)IR_C(ir_word), hit)) {
+    branch_taken = _PyRop_BranchTaken((uint32_t)IR_C(ir_word), hit);
+    if (branch_taken) {
         goto rop_BranchTruth_Generic_Taken;
     }
     goto rop_BranchTruth_Generic_Fall;
     rop_BranchTruth_Generic_Taken:
-    if (_PyRop_BranchKeeps((uint32_t)IR_C(ir_word))) {
+    branch_keeps = _PyRop_BranchKeeps((uint32_t)IR_C(ir_word));
+    if (branch_keeps) {
         goto rop_BranchTruth_Generic_Kept;
     }
     goto rop_BranchTruth_Generic_Dropped;
@@ -9048,8 +9737,11 @@ IR_OUTLINED_FN(Cold_BranchTruth_Generic_adapt_before_use_branch_truth2_Sample) {
     ROP_EXIT_DRAIN_TO((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
     IR_OUTLINE_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
     rop_BranchTruth_Generic_adapt_before_use_branch_truth2_Sample:
-    _PyRop_BeginTruth(((_PyFbUnary *)IR_FB(IR_B(ir_word))), PyValue_Borrow(IR_HOME_LOAD(home_value, A, 0)));
-    if (PyValue_BoolCheck(PyValue_Borrow(IR_HOME_LOAD(home_value, A, 0)))) {
+    adapt_before_use_branch_truth2_v_v = PyValue_Borrow(IR_HOME_LOAD(home_value, A, 0));
+    _PyRop_BeginTruth(((_PyFbUnary *)IR_FB(IR_B(ir_word))), adapt_before_use_branch_truth2_v_v);
+    adapt_before_use_branch_truth2_v_v1 = PyValue_Borrow(IR_HOME_LOAD(home_value, A, 0));
+    adapt_before_use_branch_truth2_exact_bool = PyValue_BoolCheck(adapt_before_use_branch_truth2_v_v1);
+    if (adapt_before_use_branch_truth2_exact_bool) {
         goto rop_BranchTruth_Generic_adapt_before_use_branch_truth2_PickBool;
     }
     goto rop_BranchTruth_Generic_adapt_before_use_branch_truth2_TryInt;
@@ -9066,7 +9758,9 @@ IR_OUTLINED_FN(Cold_BranchTruth_Generic_adapt_before_use_branch_truth2_Sample) {
     next_instr = this_instr;
     DISPATCH_SAME_OPARG();
     rop_BranchTruth_Generic_adapt_before_use_branch_truth2_TryInt:
-    if (_PyRop_ExactInt(PyValue_Borrow(IR_HOME_LOAD(home_value, A, 0)))) {
+    adapt_before_use_branch_truth2_v_v2 = PyValue_Borrow(IR_HOME_LOAD(home_value, A, 0));
+    adapt_before_use_branch_truth2_exact_int = _PyRop_ExactInt(adapt_before_use_branch_truth2_v_v2);
+    if (adapt_before_use_branch_truth2_exact_int) {
         goto rop_BranchTruth_Generic_adapt_before_use_branch_truth2_PickInt;
     }
     goto rop_BranchTruth_Generic_adapt_before_use_branch_truth2_TryList;
@@ -9081,19 +9775,20 @@ IR_OUTLINED_FN(Cold_BranchTruth_Generic_adapt_before_use_branch_truth2_Sample) {
     }
     goto rop_BranchTruth_Generic_adapt_before_use_branch_truth2_Run;
     rop_BranchTruth_Generic_adapt_before_use_branch_truth2_TryList:
-    exact_list4_v = PyValue_Borrow(IR_HOME_LOAD(home_value, A, 0));
-    if (PyValue_IsPointerSpace(exact_list4_v)) {
+    adapt_before_use_branch_truth2_v_v3 = PyValue_Borrow(IR_HOME_LOAD(home_value, A, 0));
+    exact_list4_is_object = PyValue_IsPointerSpace(adapt_before_use_branch_truth2_v_v3);
+    if (exact_list4_is_object) {
         goto rop_BranchTruth_Generic_exact_list4_Object;
     }
     goto rop_BranchTruth_Generic_exact_list4_No;
     rop_BranchTruth_Generic_exact_list4_Object:
-    exact_list4_o = PyValue_AsKnownObjectBorrow(exact_list4_v);
+    exact_list4_o = PyValue_AsKnownObjectBorrow(adapt_before_use_branch_truth2_v_v3);
     exact_list4_type = ((PyObject *)(exact_list4_o))->ob_type;
     exact_list4_of = (&PyList_Type);
     exact_list4_exact = (exact_list4_type == exact_list4_of);
-    exact_list_r2 = exact_list4_exact;
+    adapt_before_use_branch_truth2_exact_list = exact_list4_exact;
     rop_BranchTruth_Generic_exact_list4_rest:
-    if (exact_list_r2) {
+    if (adapt_before_use_branch_truth2_exact_list) {
         goto rop_BranchTruth_Generic_adapt_before_use_branch_truth2_PickList;
     }
     goto rop_BranchTruth_Generic_adapt_before_use_branch_truth2_TryNone;
@@ -9108,10 +9803,12 @@ IR_OUTLINED_FN(Cold_BranchTruth_Generic_adapt_before_use_branch_truth2_Sample) {
     }
     goto rop_BranchTruth_Generic_adapt_before_use_branch_truth2_Run;
     rop_BranchTruth_Generic_exact_list4_No:
-    exact_list_r2 = false;
+    adapt_before_use_branch_truth2_exact_list = false;
     goto rop_BranchTruth_Generic_exact_list4_rest;
     rop_BranchTruth_Generic_adapt_before_use_branch_truth2_TryNone:
-    if (PyValue_IsNone(PyValue_Borrow(IR_HOME_LOAD(home_value, A, 0)))) {
+    adapt_before_use_branch_truth2_v_v4 = PyValue_Borrow(IR_HOME_LOAD(home_value, A, 0));
+    adapt_before_use_branch_truth2_exact_none = PyValue_IsNone(adapt_before_use_branch_truth2_v_v4);
+    if (adapt_before_use_branch_truth2_exact_none) {
         goto rop_BranchTruth_Generic_adapt_before_use_branch_truth2_PickNone;
     }
     goto rop_BranchTruth_Generic_adapt_before_use_branch_truth2_TryStr;
@@ -9126,19 +9823,20 @@ IR_OUTLINED_FN(Cold_BranchTruth_Generic_adapt_before_use_branch_truth2_Sample) {
     }
     goto rop_BranchTruth_Generic_adapt_before_use_branch_truth2_Run;
     rop_BranchTruth_Generic_adapt_before_use_branch_truth2_TryStr:
-    exact_str3_v = PyValue_Borrow(IR_HOME_LOAD(home_value, A, 0));
-    if (PyValue_IsPointerSpace(exact_str3_v)) {
+    adapt_before_use_branch_truth2_v_v5 = PyValue_Borrow(IR_HOME_LOAD(home_value, A, 0));
+    exact_str3_is_object = PyValue_IsPointerSpace(adapt_before_use_branch_truth2_v_v5);
+    if (exact_str3_is_object) {
         goto rop_BranchTruth_Generic_exact_str3_Object;
     }
     goto rop_BranchTruth_Generic_exact_str3_No;
     rop_BranchTruth_Generic_exact_str3_Object:
-    exact_str3_o = PyValue_AsKnownObjectBorrow(exact_str3_v);
+    exact_str3_o = PyValue_AsKnownObjectBorrow(adapt_before_use_branch_truth2_v_v5);
     exact_str3_type = ((PyObject *)(exact_str3_o))->ob_type;
     exact_str3_of = (&PyUnicode_Type);
     exact_str3_exact = (exact_str3_type == exact_str3_of);
-    exact_str_r1 = exact_str3_exact;
+    adapt_before_use_branch_truth2_exact_str = exact_str3_exact;
     rop_BranchTruth_Generic_exact_str3_rest:
-    if (exact_str_r1) {
+    if (adapt_before_use_branch_truth2_exact_str) {
         goto rop_BranchTruth_Generic_adapt_before_use_branch_truth2_PickStr;
     }
     goto rop_BranchTruth_Generic_adapt_before_use_branch_truth2_TryObject;
@@ -9153,15 +9851,18 @@ IR_OUTLINED_FN(Cold_BranchTruth_Generic_adapt_before_use_branch_truth2_Sample) {
     }
     goto rop_BranchTruth_Generic_adapt_before_use_branch_truth2_Run;
     rop_BranchTruth_Generic_exact_str3_No:
-    exact_str_r1 = false;
+    adapt_before_use_branch_truth2_exact_str = false;
     goto rop_BranchTruth_Generic_exact_str3_rest;
     rop_BranchTruth_Generic_adapt_before_use_branch_truth2_TryObject:
-    if (PyValue_IsPointerSpace(PyValue_Borrow(IR_HOME_LOAD(home_value, A, 0)))) {
+    adapt_before_use_branch_truth2_v_v6 = PyValue_Borrow(IR_HOME_LOAD(home_value, A, 0));
+    adapt_before_use_branch_truth2_is_object = PyValue_IsPointerSpace(adapt_before_use_branch_truth2_v_v6);
+    if (adapt_before_use_branch_truth2_is_object) {
         goto rop_BranchTruth_Generic_adapt_before_use_branch_truth2_TryPlain;
     }
     goto rop_BranchTruth_Generic_adapt_before_use_branch_truth2_Backoff;
     rop_BranchTruth_Generic_adapt_before_use_branch_truth2_TryPlain:
-    if (!_PyRop_ValidatePlain(((_PyFbUnary *)IR_FB(IR_B(ir_word))), PyValue_Borrow(IR_HOME_LOAD(home_value, A, 0)))) {
+    adapt_before_use_branch_truth2_v_v7 = PyValue_Borrow(IR_HOME_LOAD(home_value, A, 0));
+    if (!_PyRop_ValidatePlain(((_PyFbUnary *)IR_FB(IR_B(ir_word))), adapt_before_use_branch_truth2_v_v7)) {
         goto rop_BranchTruth_Generic_adapt_before_use_branch_truth2_TrySlot;
     }
     adapt_before_use_branch_truth2_c_plain = _PyRop_Members_BranchTruth_Plain[(uint32_t)IR_C(ir_word)];
@@ -9174,7 +9875,8 @@ IR_OUTLINED_FN(Cold_BranchTruth_Generic_adapt_before_use_branch_truth2_Sample) {
     }
     goto rop_BranchTruth_Generic_adapt_before_use_branch_truth2_Run;
     rop_BranchTruth_Generic_adapt_before_use_branch_truth2_TrySlot:
-    if (!_PyRop_ValidateSlot(((_PyFbUnary *)IR_FB(IR_B(ir_word))), PyValue_Borrow(IR_HOME_LOAD(home_value, A, 0)))) {
+    adapt_before_use_branch_truth2_v_v8 = PyValue_Borrow(IR_HOME_LOAD(home_value, A, 0));
+    if (!_PyRop_ValidateSlot(((_PyFbUnary *)IR_FB(IR_B(ir_word))), adapt_before_use_branch_truth2_v_v8)) {
         goto rop_BranchTruth_Generic_adapt_before_use_branch_truth2_Backoff;
     }
     adapt_before_use_branch_truth2_c_slot = _PyRop_Members_BranchTruth_Slot[(uint32_t)IR_C(ir_word)];
@@ -9229,39 +9931,55 @@ IR_OUTLINED_FN(Cold_BranchTruth_Generic_truth_at_origin1_Failed) {
     _PyIRWord *const this_instr = next_instr;
     (void)this_instr;
     next_instr += 1;
+    bool adapt_before_use_branch_truth2_branch_keeps;
     PyValue *const home_value = &IR_SLOT(IR_A(ir_word));
     PyValueBorrow a0;
     int ret1;
+    bool branch_taken;
+    bool branch_keeps;
+    PyValueBorrow adapt_before_use_branch_truth2_v_v;
+    PyValueBorrow adapt_before_use_branch_truth2_v_v1;
+    bool adapt_before_use_branch_truth2_exact_bool;
     int adapt_before_use_branch_truth2_c_bool;
     int ret2;
+    PyValueBorrow adapt_before_use_branch_truth2_v_v2;
+    bool adapt_before_use_branch_truth2_exact_int;
     int adapt_before_use_branch_truth2_c_int;
     int ret3;
-    PyValueBorrow exact_list4_v;
+    PyValueBorrow adapt_before_use_branch_truth2_v_v3;
+    bool exact_list4_is_object;
     PyObject * exact_list4_o;
     PyTypeObject * exact_list4_type;
     PyTypeObject * exact_list4_of;
     bool exact_list4_exact;
     int adapt_before_use_branch_truth2_c_list;
     int ret4;
+    PyValueBorrow adapt_before_use_branch_truth2_v_v4;
+    bool adapt_before_use_branch_truth2_exact_none;
     int adapt_before_use_branch_truth2_c_none;
     int ret5;
-    PyValueBorrow exact_str3_v;
+    PyValueBorrow adapt_before_use_branch_truth2_v_v5;
+    bool exact_str3_is_object;
     PyObject * exact_str3_o;
     PyTypeObject * exact_str3_type;
     PyTypeObject * exact_str3_of;
     bool exact_str3_exact;
     int adapt_before_use_branch_truth2_c_str;
     int ret6;
+    PyValueBorrow adapt_before_use_branch_truth2_v_v6;
+    bool adapt_before_use_branch_truth2_is_object;
+    PyValueBorrow adapt_before_use_branch_truth2_v_v7;
     int adapt_before_use_branch_truth2_c_plain;
     int ret7;
+    PyValueBorrow adapt_before_use_branch_truth2_v_v8;
     int adapt_before_use_branch_truth2_c_slot;
     int ret8;
     _PyRopSrcs srcs9;
     PyValue own_value = PyValue_NULL;
     bool hit;
     bool truth_at_origin1_hit;
-    bool exact_str_r1;
-    bool exact_list_r2;
+    bool adapt_before_use_branch_truth2_exact_str;
+    bool adapt_before_use_branch_truth2_exact_list;
     goto rop_BranchTruth_Generic_truth_at_origin1_Failed;
     rop_BranchTruth_Generic_truth_at_origin1_Failed:
     srcs9 = (_PyRopSrcs){frame, 1, {!!(ir_word & IR_F_LOCAL_A)}, {home_value}};
@@ -9280,40 +9998,57 @@ IR_OUTLINED_JIT_ENTRY(Cold_BranchTruth_Generic_truth_at_origin1_Failed)
             IR_PUBLISH_IP_ENTRY();
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_BranchTruth_Generic);
+            bool adapt_before_use_branch_truth2_branch_keeps;
             PyValue *const home_value = &IR_SLOT(IR_A(ir_word));
             PyValueBorrow a0;
             int ret1;
+            bool branch_taken;
+            bool branch_keeps;
+            PyValueBorrow adapt_before_use_branch_truth2_v_v;
+            PyValueBorrow adapt_before_use_branch_truth2_v_v1;
+            bool adapt_before_use_branch_truth2_exact_bool;
             int adapt_before_use_branch_truth2_c_bool;
             int ret2;
+            PyValueBorrow adapt_before_use_branch_truth2_v_v2;
+            bool adapt_before_use_branch_truth2_exact_int;
             int adapt_before_use_branch_truth2_c_int;
             int ret3;
-            PyValueBorrow exact_list4_v;
+            PyValueBorrow adapt_before_use_branch_truth2_v_v3;
+            bool exact_list4_is_object;
             PyObject * exact_list4_o;
             PyTypeObject * exact_list4_type;
             PyTypeObject * exact_list4_of;
             bool exact_list4_exact;
             int adapt_before_use_branch_truth2_c_list;
             int ret4;
+            PyValueBorrow adapt_before_use_branch_truth2_v_v4;
+            bool adapt_before_use_branch_truth2_exact_none;
             int adapt_before_use_branch_truth2_c_none;
             int ret5;
-            PyValueBorrow exact_str3_v;
+            PyValueBorrow adapt_before_use_branch_truth2_v_v5;
+            bool exact_str3_is_object;
             PyObject * exact_str3_o;
             PyTypeObject * exact_str3_type;
             PyTypeObject * exact_str3_of;
             bool exact_str3_exact;
             int adapt_before_use_branch_truth2_c_str;
             int ret6;
+            PyValueBorrow adapt_before_use_branch_truth2_v_v6;
+            bool adapt_before_use_branch_truth2_is_object;
+            PyValueBorrow adapt_before_use_branch_truth2_v_v7;
             int adapt_before_use_branch_truth2_c_plain;
             int ret7;
+            PyValueBorrow adapt_before_use_branch_truth2_v_v8;
             int adapt_before_use_branch_truth2_c_slot;
             int ret8;
             _PyRopSrcs srcs9;
             PyValue own_value = PyValue_NULL;
             bool hit;
             bool truth_at_origin1_hit;
-            bool exact_str_r1;
-            bool exact_list_r2;
-            if (_PyRop_BranchKeeps((uint32_t)IR_C(ir_word))) {
+            bool adapt_before_use_branch_truth2_exact_str;
+            bool adapt_before_use_branch_truth2_exact_list;
+            adapt_before_use_branch_truth2_branch_keeps = _PyRop_BranchKeeps((uint32_t)IR_C(ir_word));
+            if (adapt_before_use_branch_truth2_branch_keeps) {
                 goto rop_BranchTruth_Generic_adapt_before_use_branch_truth2_Run;
             }
             goto rop_BranchTruth_Generic_adapt_before_use_branch_truth2_Tick;
@@ -9337,12 +10072,14 @@ IR_OUTLINED_JIT_ENTRY(Cold_BranchTruth_Generic_truth_at_origin1_Failed)
             rop_BranchTruth_Generic_truth_at_origin1_Is:
             hit = true;
             rop_BranchTruth_Generic_Test:
-            if (_PyRop_BranchTaken((uint32_t)IR_C(ir_word), hit)) {
+            branch_taken = _PyRop_BranchTaken((uint32_t)IR_C(ir_word), hit);
+            if (branch_taken) {
                 goto rop_BranchTruth_Generic_Taken;
             }
             goto rop_BranchTruth_Generic_Fall;
             rop_BranchTruth_Generic_Taken:
-            if (_PyRop_BranchKeeps((uint32_t)IR_C(ir_word))) {
+            branch_keeps = _PyRop_BranchKeeps((uint32_t)IR_C(ir_word));
+            if (branch_keeps) {
                 goto rop_BranchTruth_Generic_Kept;
             }
             goto rop_BranchTruth_Generic_Dropped;
@@ -9404,9 +10141,11 @@ IR_OUTLINED_FN(Cold_Add_Int_TLL_Overflow) {
     PyValueBorrow l;
     PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
     PyValueBorrow r;
+    bool both_inline_int;
     int64_t a;
     int64_t b;
     int64_t out1;
+    PyValue from_int_scaled;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
     PyValue ret2;
     int64_t s;
@@ -9450,9 +10189,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_Add_Int_TLL_Overflow)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow r;
+            bool both_inline_int;
             int64_t a;
             int64_t b;
             int64_t out1;
+            PyValue from_int_scaled;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             PyValue ret2;
             int64_t s;
@@ -9462,7 +10203,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Add_Int_TLL_Overflow)
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) == (IR_F_LOCAL_B | IR_F_LOCAL_C));
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-            if (Py_UNLIKELY(!PyValue_BothInlineInt(l, r))) {
+            both_inline_int = PyValue_BothInlineInt(l, r);
+            if (Py_UNLIKELY(!(both_inline_int))) {
                 JUMP_TO_PREDICTED(Add_Generic);
             }
             a = _PyValue_IntScaled(l);
@@ -9472,7 +10214,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Add_Int_TLL_Overflow)
                 goto rop_Add_Int_TLL_Overflow;
             }
             s = out1;
-            z = _PyValue_FromIntScaled(s);
+            from_int_scaled = _PyValue_FromIntScaled(s);
+            z = from_int_scaled;
             assert(PyValue_IsNull(*home_dst));
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
@@ -9504,9 +10247,11 @@ IR_OUTLINED_FN(Cold_Add_Int_TTL_Overflow) {
     PyValueBorrow l;
     PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
     PyValueBorrow r;
+    bool both_inline_int;
     int64_t a;
     int64_t b;
     int64_t out1;
+    PyValue from_int_scaled;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
     PyValue ret2;
     int64_t s;
@@ -9551,9 +10296,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_Add_Int_TTL_Overflow)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow r;
+            bool both_inline_int;
             int64_t a;
             int64_t b;
             int64_t out1;
+            PyValue from_int_scaled;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             PyValue ret2;
             int64_t s;
@@ -9563,7 +10310,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Add_Int_TTL_Overflow)
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) == (IR_F_LOCAL_C));
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-            if (Py_UNLIKELY(!PyValue_BothInlineInt(l, r))) {
+            both_inline_int = PyValue_BothInlineInt(l, r);
+            if (Py_UNLIKELY(!(both_inline_int))) {
                 JUMP_TO_PREDICTED(Add_Generic);
             }
             a = _PyValue_IntScaled(l);
@@ -9573,7 +10321,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Add_Int_TTL_Overflow)
                 goto rop_Add_Int_TTL_Overflow;
             }
             s = out1;
-            z = _PyValue_FromIntScaled(s);
+            from_int_scaled = _PyValue_FromIntScaled(s);
+            z = from_int_scaled;
             IR_HOME_WRITE(home_x, B, 0, PyValue_NULL);
             assert(PyValue_IsNull(*home_dst));
             IR_HOME_WRITE(home_dst, A, 0, z);
@@ -9606,9 +10355,11 @@ IR_OUTLINED_FN(Cold_Add_Int_Overflow) {
     PyValueBorrow l;
     PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
     PyValueBorrow r;
+    bool both_inline_int;
     int64_t a;
     int64_t b;
     int64_t out1;
+    PyValue from_int_scaled;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
     PyValue ret2;
@@ -9664,9 +10415,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_Add_Int_Overflow)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow r;
+            bool both_inline_int;
             int64_t a;
             int64_t b;
             int64_t out1;
+            PyValue from_int_scaled;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             PyValue ret2;
@@ -9676,7 +10429,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Add_Int_Overflow)
             PyValue z;
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-            if (Py_UNLIKELY(!PyValue_BothInlineInt(l, r))) {
+            both_inline_int = PyValue_BothInlineInt(l, r);
+            if (Py_UNLIKELY(!(both_inline_int))) {
                 JUMP_TO_PREDICTED(Add_Generic);
             }
             a = _PyValue_IntScaled(l);
@@ -9686,7 +10440,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Add_Int_Overflow)
                 goto rop_Add_Int_Overflow;
             }
             s = out1;
-            z = _PyValue_FromIntScaled(s);
+            from_int_scaled = _PyValue_FromIntScaled(s);
+            z = from_int_scaled;
             if (!(ir_word & IR_F_LOCAL_B)) {
                 IR_HOME_WRITE(home_x, B, 0, PyValue_NULL);
             }
@@ -9729,6 +10484,7 @@ IR_OUTLINED_FN(Cold_Add_Float_TTT_NaN) {
     PyValueBorrow l;
     PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
     PyValueBorrow r;
+    bool float_operands;
     double a;
     double b;
     double s;
@@ -9776,6 +10532,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Add_Float_TTT_NaN)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow r;
+            bool float_operands;
             double a;
             double b;
             double s;
@@ -9787,7 +10544,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Add_Float_TTT_NaN)
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) == (0));
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-            if (Py_UNLIKELY(!_PyRop_FloatOperands(l, r))) {
+            float_operands = _PyRop_FloatOperands(l, r);
+            if (Py_UNLIKELY(!(float_operands))) {
                 JUMP_TO_PREDICTED(Add_Generic);
             }
             a = PyValue_NumberAsDouble(l);
@@ -9830,6 +10588,7 @@ IR_OUTLINED_FN(Cold_Add_Float_NaN) {
     PyValueBorrow l;
     PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
     PyValueBorrow r;
+    bool float_operands;
     double a;
     double b;
     double s;
@@ -9887,6 +10646,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Add_Float_NaN)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow r;
+            bool float_operands;
             double a;
             double b;
             double s;
@@ -9898,7 +10658,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Add_Float_NaN)
             PyValue z;
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-            if (Py_UNLIKELY(!_PyRop_FloatOperands(l, r))) {
+            float_operands = _PyRop_FloatOperands(l, r);
+            if (Py_UNLIKELY(!(float_operands))) {
                 JUMP_TO_PREDICTED(Add_Generic);
             }
             a = PyValue_NumberAsDouble(l);
@@ -9943,10 +10704,12 @@ IR_OUTLINED_JIT_ENTRY(Cold_Add_Float_NaN)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow r;
+            bool exact_str3_is_object;
             PyObject * exact_str3_o;
             PyTypeObject * exact_str3_type;
             PyTypeObject * exact_str3_of;
             bool exact_str3_exact;
+            bool exact_str2_is_object;
             PyObject * exact_str2_o;
             PyTypeObject * exact_str2_type;
             PyTypeObject * exact_str2_of;
@@ -9958,12 +10721,13 @@ IR_OUTLINED_JIT_ENTRY(Cold_Add_Float_NaN)
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             PyValue concat_text;
             PyValue z;
-            bool both_exact_str_r1;
+            bool both_exact_str;
             bool both_exact_str1_b_str;
             bool both_exact_str1_a_str;
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-            if (PyValue_IsPointerSpace(l)) {
+            exact_str3_is_object = PyValue_IsPointerSpace(l);
+            if (exact_str3_is_object) {
                 goto rop_Add_Text_exact_str3_Object;
             }
             goto rop_Add_Text_exact_str3_No;
@@ -9979,7 +10743,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Add_Float_NaN)
             }
             goto rop_Add_Text_both_exact_str1_No;
             rop_Add_Text_both_exact_str1_First:
-            if (PyValue_IsPointerSpace(r)) {
+            exact_str2_is_object = PyValue_IsPointerSpace(r);
+            if (exact_str2_is_object) {
                 goto rop_Add_Text_exact_str2_Object;
             }
             goto rop_Add_Text_exact_str2_No;
@@ -9990,9 +10755,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_Add_Float_NaN)
             exact_str2_exact = (exact_str2_type == exact_str2_of);
             both_exact_str1_b_str = exact_str2_exact;
             rop_Add_Text_exact_str2_rest:
-            both_exact_str_r1 = both_exact_str1_b_str;
+            both_exact_str = both_exact_str1_b_str;
             rop_Add_Text_both_exact_str1_rest:
-            if (Py_UNLIKELY(!(both_exact_str_r1))) {
+            if (Py_UNLIKELY(!(both_exact_str))) {
                 JUMP_TO_PREDICTED(Add_Generic);
             }
             IR_PUBLISH_IP();
@@ -10034,7 +10799,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Add_Float_NaN)
             both_exact_str1_a_str = false;
             goto rop_Add_Text_exact_str3_rest;
             rop_Add_Text_both_exact_str1_No:
-            both_exact_str_r1 = false;
+            both_exact_str = false;
             goto rop_Add_Text_both_exact_str1_rest;
             rop_Add_Text_exact_str2_No:
             both_exact_str1_b_str = false;
@@ -10059,6 +10824,7 @@ IR_OUTLINED_FN(Cold_Add_Extended_extension_at_origin1_Failed) {
     PyValueBorrow l;
     PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
     PyValueBorrow r;
+    bool extension_applies;
     PyValue ret1;
     PyValue own_x = PyValue_NULL;
     PyValue own_y = PyValue_NULL;
@@ -10089,6 +10855,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Add_Extended_extension_at_origin1_Failed)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow r;
+            bool extension_applies;
             PyValue ret1;
             PyValue own_x = PyValue_NULL;
             PyValue own_y = PyValue_NULL;
@@ -10099,7 +10866,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Add_Extended_extension_at_origin1_Failed)
             PyValue extension_at_origin1_value;
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-            if (Py_UNLIKELY(!_PyRop_ExtensionApplies(((_PyFbBinary *)IR_FB(IR_D(ir_word))), l, r))) {
+            extension_applies = _PyRop_ExtensionApplies(((_PyFbBinary *)IR_FB(IR_D(ir_word))), l, r);
+            if (Py_UNLIKELY(!(extension_applies))) {
                 JUMP_TO_PREDICTED(Add_Generic);
             }
             IR_PUBLISH_IP();
@@ -10160,8 +10928,10 @@ IR_OUTLINED_FN(Cold_AttrWrite_Instance_setattr_at_origin1_Failed) {
     uint32_t admitted_values_slot13_slot;
     _PyAttrRecipe admitted_values_slot13_r;
     PyValue *const home_value = &IR_SLOT(IR_C(ir_word));
+    bool present_src;
     PyValue *const home_obj = &IR_SLOT(IR_A(ir_word));
     PyValueBorrow v;
+    bool is_object;
     PyObject * o;
     PyTypeObject * instance_version2_type;
     uint32_t instance_version2_version;
@@ -10174,7 +10944,9 @@ IR_OUTLINED_FN(Cold_AttrWrite_Instance_setattr_at_origin1_Failed) {
     PyDictValues * valid_inline_values10_iv;
     uint8_t valid_inline_values10_valid;
     bool valid_inline_values10_nonzero;
+    bool store_values_ready3_shapes_built;
     PyValueBorrow store_values_ready3_item;
+    bool store_values_ready3_present;
     PyValueBorrow w;
     bool store_instance_locked4_held;
     PyObject * store_instance_locked4_o;
@@ -10189,9 +10961,12 @@ IR_OUTLINED_FN(Cold_AttrWrite_Instance_setattr_at_origin1_Failed) {
     PyDictValues * valid_inline_values6_iv;
     uint8_t valid_inline_values6_valid;
     bool valid_inline_values6_nonzero;
+    bool store_values_ready5_shapes_built;
     PyValueBorrow store_values_ready5_item;
+    bool store_values_ready5_present;
     PyValue store_instance_locked4_y;
     PyValue store_instance_locked4_old;
+    bool store_instance_locked4_owner_present;
     PyValue own_obj = PyValue_NULL;
     PyValue own_value = PyValue_NULL;
     bool store_values_ready3_missing;
@@ -10202,16 +10977,16 @@ IR_OUTLINED_FN(Cold_AttrWrite_Instance_setattr_at_origin1_Failed) {
     _PyRopSrcs srcs2;
     _PyAttrRecipe r;
     PyValue old;
-    bool instance_version_r1;
-    bool store_values_ready_r2;
-    bool store_values_ready_r3;
-    bool valid_inline_values_r4;
-    bool is_values_recipe_r5;
-    bool is_values_recipe_r6;
-    bool instance_version_r7;
-    bool valid_inline_values_r8;
-    bool is_values_recipe_r9;
-    bool is_values_recipe_r10;
+    bool instance_version;
+    bool store_values_ready;
+    bool store_instance_locked4_store_values_ready;
+    bool store_values_ready5_valid_inline_values;
+    bool valid_inline_values6_is_values_recipe;
+    bool store_values_ready5_is_values_recipe;
+    bool store_instance_locked4_instance_version;
+    bool store_values_ready3_valid_inline_values;
+    bool valid_inline_values10_is_values_recipe;
+    bool store_values_ready3_is_values_recipe;
     goto rop_AttrWrite_Instance_setattr_at_origin1_Failed;
     rop_AttrWrite_Instance_setattr_at_origin1_Failed:
     srcs2 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_A), !!(ir_word & IR_F_LOCAL_C)}, {home_obj, home_value}};
@@ -10235,8 +11010,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
             uint32_t admitted_values_slot13_slot;
             _PyAttrRecipe admitted_values_slot13_r;
             PyValue *const home_value = &IR_SLOT(IR_C(ir_word));
+            bool present_src;
             PyValue *const home_obj = &IR_SLOT(IR_A(ir_word));
             PyValueBorrow v;
+            bool is_object;
             PyObject * o;
             PyTypeObject * instance_version2_type;
             uint32_t instance_version2_version;
@@ -10249,7 +11026,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
             PyDictValues * valid_inline_values10_iv;
             uint8_t valid_inline_values10_valid;
             bool valid_inline_values10_nonzero;
+            bool store_values_ready3_shapes_built;
             PyValueBorrow store_values_ready3_item;
+            bool store_values_ready3_present;
             PyValueBorrow w;
             bool store_instance_locked4_held;
             PyObject * store_instance_locked4_o;
@@ -10264,9 +11043,12 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
             PyDictValues * valid_inline_values6_iv;
             uint8_t valid_inline_values6_valid;
             bool valid_inline_values6_nonzero;
+            bool store_values_ready5_shapes_built;
             PyValueBorrow store_values_ready5_item;
+            bool store_values_ready5_present;
             PyValue store_instance_locked4_y;
             PyValue store_instance_locked4_old;
+            bool store_instance_locked4_owner_present;
             PyValue own_obj = PyValue_NULL;
             PyValue own_value = PyValue_NULL;
             bool store_values_ready3_missing;
@@ -10277,16 +11059,16 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
             _PyRopSrcs srcs2;
             _PyAttrRecipe r;
             PyValue old;
-            bool instance_version_r1;
-            bool store_values_ready_r2;
-            bool store_values_ready_r3;
-            bool valid_inline_values_r4;
-            bool is_values_recipe_r5;
-            bool is_values_recipe_r6;
-            bool instance_version_r7;
-            bool valid_inline_values_r8;
-            bool is_values_recipe_r9;
-            bool is_values_recipe_r10;
+            bool instance_version;
+            bool store_values_ready;
+            bool store_instance_locked4_store_values_ready;
+            bool store_values_ready5_valid_inline_values;
+            bool valid_inline_values6_is_values_recipe;
+            bool store_values_ready5_is_values_recipe;
+            bool store_instance_locked4_instance_version;
+            bool store_values_ready3_valid_inline_values;
+            bool valid_inline_values10_is_values_recipe;
+            bool store_values_ready3_is_values_recipe;
             admitted_values_slot13_tv = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->type_version;
             admitted_values_slot13_live = (admitted_values_slot13_tv != 0);
             if (Py_UNLIKELY(!(admitted_values_slot13_live))) {
@@ -10295,11 +11077,13 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
             admitted_values_slot13_slot = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->offset;
             admitted_values_slot13_r = ((_PyAttrRecipe){.type_version = admitted_values_slot13_tv, .offset = admitted_values_slot13_slot, .values_layout = true});
             r = admitted_values_slot13_r;
-            if (Py_UNLIKELY(!_PyRop_SrcPresent(home_value))) {
+            present_src = _PyRop_SrcPresent(home_value);
+            if (Py_UNLIKELY(!(present_src))) {
                 JUMP_TO_PREDICTED(AttrWrite_Generic);
             }
             v = PyValue_Borrow(IR_HOME_LOAD(home_obj, A, 0));
-            if (Py_UNLIKELY(!PyValue_IsPointerSpace(v))) {
+            is_object = PyValue_IsPointerSpace(v);
+            if (Py_UNLIKELY(!(is_object))) {
                 JUMP_TO_PREDICTED(AttrWrite_Generic);
             }
             o = PyValue_AsKnownObjectBorrow(v);
@@ -10307,13 +11091,13 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
             instance_version2_version = FT_ATOMIC_LOAD_UINT32_RELAXED(((PyTypeObject *)(instance_version2_type))->tp_version_tag);
             instance_version2_want = (r).type_version;
             instance_version2_same = (instance_version2_version == instance_version2_want);
-            instance_version_r1 = instance_version2_same;
-            if (Py_UNLIKELY(!(instance_version_r1))) {
+            instance_version = instance_version2_same;
+            if (Py_UNLIKELY(!(instance_version))) {
                 JUMP_TO_PREDICTED(AttrWrite_Generic);
             }
             is_values_recipe12_values = (r).values_layout;
-            is_values_recipe_r10 = is_values_recipe12_values;
-            if (is_values_recipe_r10) {
+            store_values_ready3_is_values_recipe = is_values_recipe12_values;
+            if (store_values_ready3_is_values_recipe) {
                 goto rop_AttrWrite_Instance_store_values_ready3_Values;
             }
             goto rop_AttrWrite_Instance_store_values_ready3_No;
@@ -10326,8 +11110,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
             goto rop_AttrWrite_Instance_store_values_ready3_No;
             rop_AttrWrite_Instance_store_values_ready3_NoDict:
             is_values_recipe11_values = (r).values_layout;
-            is_values_recipe_r9 = is_values_recipe11_values;
-            if (is_values_recipe_r9) {
+            valid_inline_values10_is_values_recipe = is_values_recipe11_values;
+            if (valid_inline_values10_is_values_recipe) {
                 goto rop_AttrWrite_Instance_valid_inline_values10_Values;
             }
             goto rop_AttrWrite_Instance_valid_inline_values10_No;
@@ -10335,27 +11119,29 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
             valid_inline_values10_iv = _PyObject_InlineValues((PyObject *)(o));
             valid_inline_values10_valid = FT_ATOMIC_LOAD_UINT8_RELAXED(((PyDictValues *)(valid_inline_values10_iv))->valid);
             valid_inline_values10_nonzero = (valid_inline_values10_valid != 0);
-            valid_inline_values_r8 = valid_inline_values10_nonzero;
+            store_values_ready3_valid_inline_values = valid_inline_values10_nonzero;
             rop_AttrWrite_Instance_valid_inline_values10_rest:
-            if (valid_inline_values_r8) {
+            if (store_values_ready3_valid_inline_values) {
                 goto rop_AttrWrite_Instance_store_values_ready3_Valid;
             }
             goto rop_AttrWrite_Instance_store_values_ready3_No;
             rop_AttrWrite_Instance_store_values_ready3_Valid:
-            if (_PyAttr_ShapesBuilt()) {
+            store_values_ready3_shapes_built = _PyAttr_ShapesBuilt();
+            if (store_values_ready3_shapes_built) {
                 goto rop_AttrWrite_Instance_store_values_ready3_Shapes;
             }
             goto rop_AttrWrite_Instance_store_values_ready3_Yes;
             rop_AttrWrite_Instance_store_values_ready3_Shapes:
             store_values_ready3_item = PyValue_Borrow(*_PyObject_ValueSlot((PyObject *)(o), (r).offset));
-            if (_PyValue_BorrowPresent(store_values_ready3_item)) {
+            store_values_ready3_present = _PyValue_BorrowPresent(store_values_ready3_item);
+            if (store_values_ready3_present) {
                 goto rop_AttrWrite_Instance_store_values_ready3_Yes;
             }
             goto rop_AttrWrite_Instance_store_values_ready3_Vacant;
             rop_AttrWrite_Instance_store_values_ready3_Yes:
-            store_values_ready_r2 = true;
+            store_values_ready = true;
             rop_AttrWrite_Instance_store_values_ready3_rest:
-            if (Py_UNLIKELY(!(store_values_ready_r2))) {
+            if (Py_UNLIKELY(!(store_values_ready))) {
                 JUMP_TO_PREDICTED(AttrWrite_Generic);
             }
             w = PyValue_Borrow(IR_HOME_LOAD(home_value, C, 0));
@@ -10368,15 +11154,15 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
             instance_version9_version = FT_ATOMIC_LOAD_UINT32_RELAXED(((PyTypeObject *)(instance_version9_type))->tp_version_tag);
             instance_version9_want = (r).type_version;
             instance_version9_same = (instance_version9_version == instance_version9_want);
-            instance_version_r7 = instance_version9_same;
-            if (instance_version_r7) {
+            store_instance_locked4_instance_version = instance_version9_same;
+            if (store_instance_locked4_instance_version) {
                 goto rop_AttrWrite_Instance_store_instance_locked4_Current;
             }
             goto rop_AttrWrite_Instance_store_instance_locked4_Out;
             rop_AttrWrite_Instance_store_instance_locked4_Current:
             is_values_recipe8_values = (r).values_layout;
-            is_values_recipe_r6 = is_values_recipe8_values;
-            if (is_values_recipe_r6) {
+            store_values_ready5_is_values_recipe = is_values_recipe8_values;
+            if (store_values_ready5_is_values_recipe) {
                 goto rop_AttrWrite_Instance_store_values_ready5_Values;
             }
             goto rop_AttrWrite_Instance_store_values_ready5_No;
@@ -10389,8 +11175,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
             goto rop_AttrWrite_Instance_store_values_ready5_No;
             rop_AttrWrite_Instance_store_values_ready5_NoDict:
             is_values_recipe7_values = (r).values_layout;
-            is_values_recipe_r5 = is_values_recipe7_values;
-            if (is_values_recipe_r5) {
+            valid_inline_values6_is_values_recipe = is_values_recipe7_values;
+            if (valid_inline_values6_is_values_recipe) {
                 goto rop_AttrWrite_Instance_valid_inline_values6_Values;
             }
             goto rop_AttrWrite_Instance_valid_inline_values6_No;
@@ -10398,34 +11184,37 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
             valid_inline_values6_iv = _PyObject_InlineValues((PyObject *)(store_instance_locked4_o));
             valid_inline_values6_valid = FT_ATOMIC_LOAD_UINT8_RELAXED(((PyDictValues *)(valid_inline_values6_iv))->valid);
             valid_inline_values6_nonzero = (valid_inline_values6_valid != 0);
-            valid_inline_values_r4 = valid_inline_values6_nonzero;
+            store_values_ready5_valid_inline_values = valid_inline_values6_nonzero;
             rop_AttrWrite_Instance_valid_inline_values6_rest:
-            if (valid_inline_values_r4) {
+            if (store_values_ready5_valid_inline_values) {
                 goto rop_AttrWrite_Instance_store_values_ready5_Valid;
             }
             goto rop_AttrWrite_Instance_store_values_ready5_No;
             rop_AttrWrite_Instance_store_values_ready5_Valid:
-            if (_PyAttr_ShapesBuilt()) {
+            store_values_ready5_shapes_built = _PyAttr_ShapesBuilt();
+            if (store_values_ready5_shapes_built) {
                 goto rop_AttrWrite_Instance_store_values_ready5_Shapes;
             }
             goto rop_AttrWrite_Instance_store_values_ready5_Yes;
             rop_AttrWrite_Instance_store_values_ready5_Shapes:
             store_values_ready5_item = PyValue_Borrow(*_PyObject_ValueSlot((PyObject *)(store_instance_locked4_o), (r).offset));
-            if (_PyValue_BorrowPresent(store_values_ready5_item)) {
+            store_values_ready5_present = _PyValue_BorrowPresent(store_values_ready5_item);
+            if (store_values_ready5_present) {
                 goto rop_AttrWrite_Instance_store_values_ready5_Yes;
             }
             goto rop_AttrWrite_Instance_store_values_ready5_Vacant;
             rop_AttrWrite_Instance_store_values_ready5_Yes:
-            store_values_ready_r3 = true;
+            store_instance_locked4_store_values_ready = true;
             rop_AttrWrite_Instance_store_values_ready5_rest:
-            if (store_values_ready_r3) {
+            if (store_instance_locked4_store_values_ready) {
                 goto rop_AttrWrite_Instance_store_instance_locked4_Store;
             }
             goto rop_AttrWrite_Instance_store_instance_locked4_Out;
             rop_AttrWrite_Instance_store_instance_locked4_Store:
             store_instance_locked4_y = PyValue_DUP(w);
             store_instance_locked4_old = _PyValueSlot_Exchange(_PyObject_ValueSlot((PyObject *)(store_instance_locked4_o), (r).offset), store_instance_locked4_y);
-            if (_PyRop_OwnerPresent(store_instance_locked4_old)) {
+            store_instance_locked4_owner_present = _PyRop_OwnerPresent(store_instance_locked4_old);
+            if (store_instance_locked4_owner_present) {
                 goto rop_AttrWrite_Instance_store_instance_locked4_Replaced;
             }
             goto rop_AttrWrite_Instance_store_instance_locked4_Added;
@@ -10464,7 +11253,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
             rop_AttrWrite_Instance_admitted_values_slot13_Absent:
             JUMP_TO_PREDICTED(AttrWrite_Generic);
             rop_AttrWrite_Instance_valid_inline_values10_No:
-            valid_inline_values_r8 = false;
+            store_values_ready3_valid_inline_values = false;
             goto rop_AttrWrite_Instance_valid_inline_values10_rest;
             rop_AttrWrite_Instance_store_values_ready3_Vacant:
             store_values_ready3_missing = _PyAttr_ShapeTransitionMissing(o, r);
@@ -10473,10 +11262,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
             }
             goto rop_AttrWrite_Instance_store_values_ready3_Yes;
             rop_AttrWrite_Instance_store_values_ready3_No:
-            store_values_ready_r2 = false;
+            store_values_ready = false;
             goto rop_AttrWrite_Instance_store_values_ready3_rest;
             rop_AttrWrite_Instance_valid_inline_values6_No:
-            valid_inline_values_r4 = false;
+            store_values_ready5_valid_inline_values = false;
             goto rop_AttrWrite_Instance_valid_inline_values6_rest;
             rop_AttrWrite_Instance_store_values_ready5_Vacant:
             store_values_ready5_missing = _PyAttr_ShapeTransitionMissing(store_instance_locked4_o, r);
@@ -10485,7 +11274,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
             }
             goto rop_AttrWrite_Instance_store_values_ready5_Yes;
             rop_AttrWrite_Instance_store_values_ready5_No:
-            store_values_ready_r3 = false;
+            store_instance_locked4_store_values_ready = false;
             goto rop_AttrWrite_Instance_store_values_ready5_rest;
             rop_AttrWrite_Instance_store_instance_locked4_Out:
             UNLOCK_OBJECT(PyValue_AsKnownObjectBorrow(v));
@@ -10536,6 +11325,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
             IR_PUBLISH_IP_ENTRY();
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_AttrWrite_Shape_TT);
+            bool admitted_store_shape5_shapes_built;
             uint32_t admitted_store_shape5_tv;
             bool admitted_store_shape5_live;
             uint32_t admitted_store_shape5_owner_shape;
@@ -10543,8 +11333,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
             uint32_t admitted_store_shape5_next_shape;
             _PyAttrRecipe admitted_store_shape5_r;
             PyValue *const home_value = &IR_SLOT(IR_C(ir_word));
+            bool present_src;
             PyValue *const home_obj = &IR_SLOT(IR_A(ir_word));
             PyValueBorrow v;
+            bool is_object;
             PyObject * o;
             PyTypeObject * instance_version1_type;
             uint32_t instance_version1_version;
@@ -10557,16 +11349,18 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
             uint32_t shape_current3_want;
             bool shape_current3_same;
             PyValueBorrow store_shape_filled2_item;
+            bool store_shape_filled2_present;
             PyValue x;
             PyValue old;
             PyValue own_obj = PyValue_NULL;
             _PyAttrRecipe r;
-            bool instance_version_r1;
-            bool store_shape_filled_r2;
-            bool shape_current_r3;
-            bool is_values_recipe_r4;
+            bool instance_version;
+            bool store_shape_filled;
+            bool store_shape_filled2_shape_current;
+            bool shape_current3_is_values_recipe;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_C)) == (0));
-            if (Py_UNLIKELY(!_PyAttr_ShapesBuilt())) {
+            admitted_store_shape5_shapes_built = _PyAttr_ShapesBuilt();
+            if (Py_UNLIKELY(!(admitted_store_shape5_shapes_built))) {
                 goto rop_AttrWrite_Shape_TT_admitted_store_shape5_Absent;
             }
             admitted_store_shape5_tv = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->type_version;
@@ -10579,11 +11373,13 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
             admitted_store_shape5_next_shape = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->shape_to;
             admitted_store_shape5_r = ((_PyAttrRecipe){.type_version = admitted_store_shape5_tv, .aux = admitted_store_shape5_owner_shape, .offset = admitted_store_shape5_slot, .shape_to = admitted_store_shape5_next_shape, .values_layout = true});
             r = admitted_store_shape5_r;
-            if (Py_UNLIKELY(!_PyRop_SrcPresent(home_value))) {
+            present_src = _PyRop_SrcPresent(home_value);
+            if (Py_UNLIKELY(!(present_src))) {
                 JUMP_TO_PREDICTED(AttrWrite_Generic);
             }
             v = PyValue_Borrow(IR_HOME_LOAD(home_obj, A, 0));
-            if (Py_UNLIKELY(!PyValue_IsPointerSpace(v))) {
+            is_object = PyValue_IsPointerSpace(v);
+            if (Py_UNLIKELY(!(is_object))) {
                 JUMP_TO_PREDICTED(AttrWrite_Generic);
             }
             o = PyValue_AsKnownObjectBorrow(v);
@@ -10591,13 +11387,13 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
             instance_version1_version = FT_ATOMIC_LOAD_UINT32_RELAXED(((PyTypeObject *)(instance_version1_type))->tp_version_tag);
             instance_version1_want = (r).type_version;
             instance_version1_same = (instance_version1_version == instance_version1_want);
-            instance_version_r1 = instance_version1_same;
-            if (Py_UNLIKELY(!(instance_version_r1))) {
+            instance_version = instance_version1_same;
+            if (Py_UNLIKELY(!(instance_version))) {
                 JUMP_TO_PREDICTED(AttrWrite_Generic);
             }
             is_values_recipe4_values = (r).values_layout;
-            is_values_recipe_r4 = is_values_recipe4_values;
-            if (is_values_recipe_r4) {
+            shape_current3_is_values_recipe = is_values_recipe4_values;
+            if (shape_current3_is_values_recipe) {
                 goto rop_AttrWrite_Shape_TT_shape_current3_Values;
             }
             goto rop_AttrWrite_Shape_TT_shape_current3_No;
@@ -10607,17 +11403,18 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
             shape_current3_current = ((uint32_t)(shape_current3_shape) + (uint32_t)(0));
             shape_current3_want = (r).aux;
             shape_current3_same = (shape_current3_current == shape_current3_want);
-            shape_current_r3 = shape_current3_same;
+            store_shape_filled2_shape_current = shape_current3_same;
             rop_AttrWrite_Shape_TT_shape_current3_rest:
-            if (shape_current_r3) {
+            if (store_shape_filled2_shape_current) {
                 goto rop_AttrWrite_Shape_TT_store_shape_filled2_Shape;
             }
             goto rop_AttrWrite_Shape_TT_store_shape_filled2_No;
             rop_AttrWrite_Shape_TT_store_shape_filled2_Shape:
             store_shape_filled2_item = PyValue_Borrow(*_PyObject_ValueSlot((PyObject *)(o), (r).offset));
-            store_shape_filled_r2 = _PyValue_BorrowPresent(store_shape_filled2_item);
+            store_shape_filled2_present = _PyValue_BorrowPresent(store_shape_filled2_item);
+            store_shape_filled = store_shape_filled2_present;
             rop_AttrWrite_Shape_TT_store_shape_filled2_rest:
-            if (Py_UNLIKELY(!(store_shape_filled_r2))) {
+            if (Py_UNLIKELY(!(store_shape_filled))) {
                 JUMP_TO_PREDICTED(AttrWrite_Generic);
             }
             x = IR_HOME_TAKE(home_value, C, 0);
@@ -10641,10 +11438,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
             rop_AttrWrite_Shape_TT_admitted_store_shape5_Absent:
             JUMP_TO_PREDICTED(AttrWrite_Generic);
             rop_AttrWrite_Shape_TT_shape_current3_No:
-            shape_current_r3 = false;
+            store_shape_filled2_shape_current = false;
             goto rop_AttrWrite_Shape_TT_shape_current3_rest;
             rop_AttrWrite_Shape_TT_store_shape_filled2_No:
-            store_shape_filled_r2 = false;
+            store_shape_filled = false;
             goto rop_AttrWrite_Shape_TT_store_shape_filled2_rest;
         }
 
@@ -10657,6 +11454,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
             IR_PUBLISH_IP_ENTRY();
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_AttrWrite_Shape_LL);
+            bool admitted_store_shape5_shapes_built;
             uint32_t admitted_store_shape5_tv;
             bool admitted_store_shape5_live;
             uint32_t admitted_store_shape5_owner_shape;
@@ -10664,8 +11462,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
             uint32_t admitted_store_shape5_next_shape;
             _PyAttrRecipe admitted_store_shape5_r;
             PyValue *const home_value = &IR_SLOT(IR_C(ir_word));
+            bool present_src;
             PyValue *const home_obj = &IR_SLOT(IR_A(ir_word));
             PyValueBorrow v;
+            bool is_object;
             PyObject * o;
             PyTypeObject * instance_version1_type;
             uint32_t instance_version1_version;
@@ -10678,15 +11478,17 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
             uint32_t shape_current3_want;
             bool shape_current3_same;
             PyValueBorrow store_shape_filled2_item;
+            bool store_shape_filled2_present;
             PyValue x;
             PyValue old;
             _PyAttrRecipe r;
-            bool instance_version_r1;
-            bool store_shape_filled_r2;
-            bool shape_current_r3;
-            bool is_values_recipe_r4;
+            bool instance_version;
+            bool store_shape_filled;
+            bool store_shape_filled2_shape_current;
+            bool shape_current3_is_values_recipe;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_C)) == (IR_F_LOCAL_A | IR_F_LOCAL_C));
-            if (Py_UNLIKELY(!_PyAttr_ShapesBuilt())) {
+            admitted_store_shape5_shapes_built = _PyAttr_ShapesBuilt();
+            if (Py_UNLIKELY(!(admitted_store_shape5_shapes_built))) {
                 goto rop_AttrWrite_Shape_LL_admitted_store_shape5_Absent;
             }
             admitted_store_shape5_tv = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->type_version;
@@ -10699,11 +11501,13 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
             admitted_store_shape5_next_shape = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->shape_to;
             admitted_store_shape5_r = ((_PyAttrRecipe){.type_version = admitted_store_shape5_tv, .aux = admitted_store_shape5_owner_shape, .offset = admitted_store_shape5_slot, .shape_to = admitted_store_shape5_next_shape, .values_layout = true});
             r = admitted_store_shape5_r;
-            if (Py_UNLIKELY(!_PyRop_SrcPresent(home_value))) {
+            present_src = _PyRop_SrcPresent(home_value);
+            if (Py_UNLIKELY(!(present_src))) {
                 JUMP_TO_PREDICTED(AttrWrite_Generic);
             }
             v = PyValue_Borrow(IR_HOME_LOAD(home_obj, A, 0));
-            if (Py_UNLIKELY(!PyValue_IsPointerSpace(v))) {
+            is_object = PyValue_IsPointerSpace(v);
+            if (Py_UNLIKELY(!(is_object))) {
                 JUMP_TO_PREDICTED(AttrWrite_Generic);
             }
             o = PyValue_AsKnownObjectBorrow(v);
@@ -10711,13 +11515,13 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
             instance_version1_version = FT_ATOMIC_LOAD_UINT32_RELAXED(((PyTypeObject *)(instance_version1_type))->tp_version_tag);
             instance_version1_want = (r).type_version;
             instance_version1_same = (instance_version1_version == instance_version1_want);
-            instance_version_r1 = instance_version1_same;
-            if (Py_UNLIKELY(!(instance_version_r1))) {
+            instance_version = instance_version1_same;
+            if (Py_UNLIKELY(!(instance_version))) {
                 JUMP_TO_PREDICTED(AttrWrite_Generic);
             }
             is_values_recipe4_values = (r).values_layout;
-            is_values_recipe_r4 = is_values_recipe4_values;
-            if (is_values_recipe_r4) {
+            shape_current3_is_values_recipe = is_values_recipe4_values;
+            if (shape_current3_is_values_recipe) {
                 goto rop_AttrWrite_Shape_LL_shape_current3_Values;
             }
             goto rop_AttrWrite_Shape_LL_shape_current3_No;
@@ -10727,17 +11531,18 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
             shape_current3_current = ((uint32_t)(shape_current3_shape) + (uint32_t)(0));
             shape_current3_want = (r).aux;
             shape_current3_same = (shape_current3_current == shape_current3_want);
-            shape_current_r3 = shape_current3_same;
+            store_shape_filled2_shape_current = shape_current3_same;
             rop_AttrWrite_Shape_LL_shape_current3_rest:
-            if (shape_current_r3) {
+            if (store_shape_filled2_shape_current) {
                 goto rop_AttrWrite_Shape_LL_store_shape_filled2_Shape;
             }
             goto rop_AttrWrite_Shape_LL_store_shape_filled2_No;
             rop_AttrWrite_Shape_LL_store_shape_filled2_Shape:
             store_shape_filled2_item = PyValue_Borrow(*_PyObject_ValueSlot((PyObject *)(o), (r).offset));
-            store_shape_filled_r2 = _PyValue_BorrowPresent(store_shape_filled2_item);
+            store_shape_filled2_present = _PyValue_BorrowPresent(store_shape_filled2_item);
+            store_shape_filled = store_shape_filled2_present;
             rop_AttrWrite_Shape_LL_store_shape_filled2_rest:
-            if (Py_UNLIKELY(!(store_shape_filled_r2))) {
+            if (Py_UNLIKELY(!(store_shape_filled))) {
                 JUMP_TO_PREDICTED(AttrWrite_Generic);
             }
             x = PyValue_DUP(IR_HOME_LOAD(home_value, C, 0));
@@ -10751,10 +11556,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
             rop_AttrWrite_Shape_LL_admitted_store_shape5_Absent:
             JUMP_TO_PREDICTED(AttrWrite_Generic);
             rop_AttrWrite_Shape_LL_shape_current3_No:
-            shape_current_r3 = false;
+            store_shape_filled2_shape_current = false;
             goto rop_AttrWrite_Shape_LL_shape_current3_rest;
             rop_AttrWrite_Shape_LL_store_shape_filled2_No:
-            store_shape_filled_r2 = false;
+            store_shape_filled = false;
             goto rop_AttrWrite_Shape_LL_store_shape_filled2_rest;
         }
 
@@ -10767,6 +11572,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
             IR_PUBLISH_IP_ENTRY();
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_AttrWrite_Shape);
+            bool admitted_store_shape5_shapes_built;
             uint32_t admitted_store_shape5_tv;
             bool admitted_store_shape5_live;
             uint32_t admitted_store_shape5_owner_shape;
@@ -10774,8 +11580,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
             uint32_t admitted_store_shape5_next_shape;
             _PyAttrRecipe admitted_store_shape5_r;
             PyValue *const home_value = &IR_SLOT(IR_C(ir_word));
+            bool present_src;
             PyValue *const home_obj = &IR_SLOT(IR_A(ir_word));
             PyValueBorrow v;
+            bool is_object;
             PyObject * o;
             PyTypeObject * instance_version1_type;
             uint32_t instance_version1_version;
@@ -10788,15 +11596,17 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
             uint32_t shape_current3_want;
             bool shape_current3_same;
             PyValueBorrow store_shape_filled2_item;
+            bool store_shape_filled2_present;
             PyValue x;
             PyValue old;
             PyValue own_obj = PyValue_NULL;
             _PyAttrRecipe r;
-            bool instance_version_r1;
-            bool store_shape_filled_r2;
-            bool shape_current_r3;
-            bool is_values_recipe_r4;
-            if (Py_UNLIKELY(!_PyAttr_ShapesBuilt())) {
+            bool instance_version;
+            bool store_shape_filled;
+            bool store_shape_filled2_shape_current;
+            bool shape_current3_is_values_recipe;
+            admitted_store_shape5_shapes_built = _PyAttr_ShapesBuilt();
+            if (Py_UNLIKELY(!(admitted_store_shape5_shapes_built))) {
                 goto rop_AttrWrite_Shape_admitted_store_shape5_Absent;
             }
             admitted_store_shape5_tv = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->type_version;
@@ -10809,11 +11619,13 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
             admitted_store_shape5_next_shape = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->shape_to;
             admitted_store_shape5_r = ((_PyAttrRecipe){.type_version = admitted_store_shape5_tv, .aux = admitted_store_shape5_owner_shape, .offset = admitted_store_shape5_slot, .shape_to = admitted_store_shape5_next_shape, .values_layout = true});
             r = admitted_store_shape5_r;
-            if (Py_UNLIKELY(!_PyRop_SrcPresent(home_value))) {
+            present_src = _PyRop_SrcPresent(home_value);
+            if (Py_UNLIKELY(!(present_src))) {
                 JUMP_TO_PREDICTED(AttrWrite_Generic);
             }
             v = PyValue_Borrow(IR_HOME_LOAD(home_obj, A, 0));
-            if (Py_UNLIKELY(!PyValue_IsPointerSpace(v))) {
+            is_object = PyValue_IsPointerSpace(v);
+            if (Py_UNLIKELY(!(is_object))) {
                 JUMP_TO_PREDICTED(AttrWrite_Generic);
             }
             o = PyValue_AsKnownObjectBorrow(v);
@@ -10821,13 +11633,13 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
             instance_version1_version = FT_ATOMIC_LOAD_UINT32_RELAXED(((PyTypeObject *)(instance_version1_type))->tp_version_tag);
             instance_version1_want = (r).type_version;
             instance_version1_same = (instance_version1_version == instance_version1_want);
-            instance_version_r1 = instance_version1_same;
-            if (Py_UNLIKELY(!(instance_version_r1))) {
+            instance_version = instance_version1_same;
+            if (Py_UNLIKELY(!(instance_version))) {
                 JUMP_TO_PREDICTED(AttrWrite_Generic);
             }
             is_values_recipe4_values = (r).values_layout;
-            is_values_recipe_r4 = is_values_recipe4_values;
-            if (is_values_recipe_r4) {
+            shape_current3_is_values_recipe = is_values_recipe4_values;
+            if (shape_current3_is_values_recipe) {
                 goto rop_AttrWrite_Shape_shape_current3_Values;
             }
             goto rop_AttrWrite_Shape_shape_current3_No;
@@ -10837,17 +11649,18 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
             shape_current3_current = ((uint32_t)(shape_current3_shape) + (uint32_t)(0));
             shape_current3_want = (r).aux;
             shape_current3_same = (shape_current3_current == shape_current3_want);
-            shape_current_r3 = shape_current3_same;
+            store_shape_filled2_shape_current = shape_current3_same;
             rop_AttrWrite_Shape_shape_current3_rest:
-            if (shape_current_r3) {
+            if (store_shape_filled2_shape_current) {
                 goto rop_AttrWrite_Shape_store_shape_filled2_Shape;
             }
             goto rop_AttrWrite_Shape_store_shape_filled2_No;
             rop_AttrWrite_Shape_store_shape_filled2_Shape:
             store_shape_filled2_item = PyValue_Borrow(*_PyObject_ValueSlot((PyObject *)(o), (r).offset));
-            store_shape_filled_r2 = _PyValue_BorrowPresent(store_shape_filled2_item);
+            store_shape_filled2_present = _PyValue_BorrowPresent(store_shape_filled2_item);
+            store_shape_filled = store_shape_filled2_present;
             rop_AttrWrite_Shape_store_shape_filled2_rest:
-            if (Py_UNLIKELY(!(store_shape_filled_r2))) {
+            if (Py_UNLIKELY(!(store_shape_filled))) {
                 JUMP_TO_PREDICTED(AttrWrite_Generic);
             }
             x = ((ir_word & IR_F_LOCAL_C) ? PyValue_DUP(IR_HOME_LOAD(home_value, C, 0)) : IR_HOME_TAKE(home_value, C, 0));
@@ -10873,10 +11686,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
             rop_AttrWrite_Shape_admitted_store_shape5_Absent:
             JUMP_TO_PREDICTED(AttrWrite_Generic);
             rop_AttrWrite_Shape_shape_current3_No:
-            shape_current_r3 = false;
+            store_shape_filled2_shape_current = false;
             goto rop_AttrWrite_Shape_shape_current3_rest;
             rop_AttrWrite_Shape_store_shape_filled2_No:
-            store_shape_filled_r2 = false;
+            store_shape_filled = false;
             goto rop_AttrWrite_Shape_store_shape_filled2_rest;
         }
 
@@ -10889,6 +11702,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
             IR_PUBLISH_IP_ENTRY();
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_AttrWrite_ShapeAdd_LL);
+            bool admitted_store_shape5_shapes_built;
             uint32_t admitted_store_shape5_tv;
             bool admitted_store_shape5_live;
             uint32_t admitted_store_shape5_owner_shape;
@@ -10896,8 +11710,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
             uint32_t admitted_store_shape5_next_shape;
             _PyAttrRecipe admitted_store_shape5_r;
             PyValue *const home_value = &IR_SLOT(IR_C(ir_word));
+            bool present_src;
             PyValue *const home_obj = &IR_SLOT(IR_A(ir_word));
             PyValueBorrow v;
+            bool is_object;
             PyObject * o;
             PyTypeObject * instance_version1_type;
             uint32_t instance_version1_version;
@@ -10910,14 +11726,16 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
             uint32_t shape_current3_want;
             bool shape_current3_same;
             PyValueBorrow store_shape_vacant2_item;
+            bool store_shape_vacant2_present;
             PyValue x;
             _PyAttrRecipe r;
-            bool instance_version_r1;
-            bool store_shape_vacant_r2;
-            bool shape_current_r3;
-            bool is_values_recipe_r4;
+            bool instance_version;
+            bool store_shape_vacant;
+            bool store_shape_vacant2_shape_current;
+            bool shape_current3_is_values_recipe;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_C)) == (IR_F_LOCAL_A | IR_F_LOCAL_C));
-            if (Py_UNLIKELY(!_PyAttr_ShapesBuilt())) {
+            admitted_store_shape5_shapes_built = _PyAttr_ShapesBuilt();
+            if (Py_UNLIKELY(!(admitted_store_shape5_shapes_built))) {
                 goto rop_AttrWrite_ShapeAdd_LL_admitted_store_shape5_Absent;
             }
             admitted_store_shape5_tv = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->type_version;
@@ -10930,11 +11748,13 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
             admitted_store_shape5_next_shape = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->shape_to;
             admitted_store_shape5_r = ((_PyAttrRecipe){.type_version = admitted_store_shape5_tv, .aux = admitted_store_shape5_owner_shape, .offset = admitted_store_shape5_slot, .shape_to = admitted_store_shape5_next_shape, .values_layout = true});
             r = admitted_store_shape5_r;
-            if (Py_UNLIKELY(!_PyRop_SrcPresent(home_value))) {
+            present_src = _PyRop_SrcPresent(home_value);
+            if (Py_UNLIKELY(!(present_src))) {
                 JUMP_TO_PREDICTED(AttrWrite_Generic);
             }
             v = PyValue_Borrow(IR_HOME_LOAD(home_obj, A, 0));
-            if (Py_UNLIKELY(!PyValue_IsPointerSpace(v))) {
+            is_object = PyValue_IsPointerSpace(v);
+            if (Py_UNLIKELY(!(is_object))) {
                 JUMP_TO_PREDICTED(AttrWrite_Generic);
             }
             o = PyValue_AsKnownObjectBorrow(v);
@@ -10942,13 +11762,13 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
             instance_version1_version = FT_ATOMIC_LOAD_UINT32_RELAXED(((PyTypeObject *)(instance_version1_type))->tp_version_tag);
             instance_version1_want = (r).type_version;
             instance_version1_same = (instance_version1_version == instance_version1_want);
-            instance_version_r1 = instance_version1_same;
-            if (Py_UNLIKELY(!(instance_version_r1))) {
+            instance_version = instance_version1_same;
+            if (Py_UNLIKELY(!(instance_version))) {
                 JUMP_TO_PREDICTED(AttrWrite_Generic);
             }
             is_values_recipe4_values = (r).values_layout;
-            is_values_recipe_r4 = is_values_recipe4_values;
-            if (is_values_recipe_r4) {
+            shape_current3_is_values_recipe = is_values_recipe4_values;
+            if (shape_current3_is_values_recipe) {
                 goto rop_AttrWrite_ShapeAdd_LL_shape_current3_Values;
             }
             goto rop_AttrWrite_ShapeAdd_LL_shape_current3_No;
@@ -10958,22 +11778,23 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
             shape_current3_current = ((uint32_t)(shape_current3_shape) + (uint32_t)(0));
             shape_current3_want = (r).aux;
             shape_current3_same = (shape_current3_current == shape_current3_want);
-            shape_current_r3 = shape_current3_same;
+            store_shape_vacant2_shape_current = shape_current3_same;
             rop_AttrWrite_ShapeAdd_LL_shape_current3_rest:
-            if (shape_current_r3) {
+            if (store_shape_vacant2_shape_current) {
                 goto rop_AttrWrite_ShapeAdd_LL_store_shape_vacant2_Shape;
             }
             goto rop_AttrWrite_ShapeAdd_LL_store_shape_vacant2_No;
             rop_AttrWrite_ShapeAdd_LL_store_shape_vacant2_Shape:
             store_shape_vacant2_item = PyValue_Borrow(*_PyObject_ValueSlot((PyObject *)(o), (r).offset));
-            if (_PyValue_BorrowPresent(store_shape_vacant2_item)) {
+            store_shape_vacant2_present = _PyValue_BorrowPresent(store_shape_vacant2_item);
+            if (store_shape_vacant2_present) {
                 goto rop_AttrWrite_ShapeAdd_LL_store_shape_vacant2_No;
             }
             goto rop_AttrWrite_ShapeAdd_LL_store_shape_vacant2_Yes;
             rop_AttrWrite_ShapeAdd_LL_store_shape_vacant2_No:
-            store_shape_vacant_r2 = false;
+            store_shape_vacant = false;
             rop_AttrWrite_ShapeAdd_LL_store_shape_vacant2_rest:
-            if (Py_UNLIKELY(!(store_shape_vacant_r2))) {
+            if (Py_UNLIKELY(!(store_shape_vacant))) {
                 JUMP_TO_PREDICTED(AttrWrite_Generic);
             }
             x = PyValue_DUP(IR_HOME_LOAD(home_value, C, 0));
@@ -10983,10 +11804,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
             rop_AttrWrite_ShapeAdd_LL_admitted_store_shape5_Absent:
             JUMP_TO_PREDICTED(AttrWrite_Generic);
             rop_AttrWrite_ShapeAdd_LL_shape_current3_No:
-            shape_current_r3 = false;
+            store_shape_vacant2_shape_current = false;
             goto rop_AttrWrite_ShapeAdd_LL_shape_current3_rest;
             rop_AttrWrite_ShapeAdd_LL_store_shape_vacant2_Yes:
-            store_shape_vacant_r2 = true;
+            store_shape_vacant = true;
             goto rop_AttrWrite_ShapeAdd_LL_store_shape_vacant2_rest;
         }
 
@@ -10999,6 +11820,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
             IR_PUBLISH_IP_ENTRY();
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_AttrWrite_ShapeAdd);
+            bool admitted_store_shape5_shapes_built;
             uint32_t admitted_store_shape5_tv;
             bool admitted_store_shape5_live;
             uint32_t admitted_store_shape5_owner_shape;
@@ -11006,8 +11828,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
             uint32_t admitted_store_shape5_next_shape;
             _PyAttrRecipe admitted_store_shape5_r;
             PyValue *const home_value = &IR_SLOT(IR_C(ir_word));
+            bool present_src;
             PyValue *const home_obj = &IR_SLOT(IR_A(ir_word));
             PyValueBorrow v;
+            bool is_object;
             PyObject * o;
             PyTypeObject * instance_version1_type;
             uint32_t instance_version1_version;
@@ -11020,14 +11844,16 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
             uint32_t shape_current3_want;
             bool shape_current3_same;
             PyValueBorrow store_shape_vacant2_item;
+            bool store_shape_vacant2_present;
             PyValue x;
             PyValue own_obj = PyValue_NULL;
             _PyAttrRecipe r;
-            bool instance_version_r1;
-            bool store_shape_vacant_r2;
-            bool shape_current_r3;
-            bool is_values_recipe_r4;
-            if (Py_UNLIKELY(!_PyAttr_ShapesBuilt())) {
+            bool instance_version;
+            bool store_shape_vacant;
+            bool store_shape_vacant2_shape_current;
+            bool shape_current3_is_values_recipe;
+            admitted_store_shape5_shapes_built = _PyAttr_ShapesBuilt();
+            if (Py_UNLIKELY(!(admitted_store_shape5_shapes_built))) {
                 goto rop_AttrWrite_ShapeAdd_admitted_store_shape5_Absent;
             }
             admitted_store_shape5_tv = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->type_version;
@@ -11040,11 +11866,13 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
             admitted_store_shape5_next_shape = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->shape_to;
             admitted_store_shape5_r = ((_PyAttrRecipe){.type_version = admitted_store_shape5_tv, .aux = admitted_store_shape5_owner_shape, .offset = admitted_store_shape5_slot, .shape_to = admitted_store_shape5_next_shape, .values_layout = true});
             r = admitted_store_shape5_r;
-            if (Py_UNLIKELY(!_PyRop_SrcPresent(home_value))) {
+            present_src = _PyRop_SrcPresent(home_value);
+            if (Py_UNLIKELY(!(present_src))) {
                 JUMP_TO_PREDICTED(AttrWrite_Generic);
             }
             v = PyValue_Borrow(IR_HOME_LOAD(home_obj, A, 0));
-            if (Py_UNLIKELY(!PyValue_IsPointerSpace(v))) {
+            is_object = PyValue_IsPointerSpace(v);
+            if (Py_UNLIKELY(!(is_object))) {
                 JUMP_TO_PREDICTED(AttrWrite_Generic);
             }
             o = PyValue_AsKnownObjectBorrow(v);
@@ -11052,13 +11880,13 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
             instance_version1_version = FT_ATOMIC_LOAD_UINT32_RELAXED(((PyTypeObject *)(instance_version1_type))->tp_version_tag);
             instance_version1_want = (r).type_version;
             instance_version1_same = (instance_version1_version == instance_version1_want);
-            instance_version_r1 = instance_version1_same;
-            if (Py_UNLIKELY(!(instance_version_r1))) {
+            instance_version = instance_version1_same;
+            if (Py_UNLIKELY(!(instance_version))) {
                 JUMP_TO_PREDICTED(AttrWrite_Generic);
             }
             is_values_recipe4_values = (r).values_layout;
-            is_values_recipe_r4 = is_values_recipe4_values;
-            if (is_values_recipe_r4) {
+            shape_current3_is_values_recipe = is_values_recipe4_values;
+            if (shape_current3_is_values_recipe) {
                 goto rop_AttrWrite_ShapeAdd_shape_current3_Values;
             }
             goto rop_AttrWrite_ShapeAdd_shape_current3_No;
@@ -11068,22 +11896,23 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
             shape_current3_current = ((uint32_t)(shape_current3_shape) + (uint32_t)(0));
             shape_current3_want = (r).aux;
             shape_current3_same = (shape_current3_current == shape_current3_want);
-            shape_current_r3 = shape_current3_same;
+            store_shape_vacant2_shape_current = shape_current3_same;
             rop_AttrWrite_ShapeAdd_shape_current3_rest:
-            if (shape_current_r3) {
+            if (store_shape_vacant2_shape_current) {
                 goto rop_AttrWrite_ShapeAdd_store_shape_vacant2_Shape;
             }
             goto rop_AttrWrite_ShapeAdd_store_shape_vacant2_No;
             rop_AttrWrite_ShapeAdd_store_shape_vacant2_Shape:
             store_shape_vacant2_item = PyValue_Borrow(*_PyObject_ValueSlot((PyObject *)(o), (r).offset));
-            if (_PyValue_BorrowPresent(store_shape_vacant2_item)) {
+            store_shape_vacant2_present = _PyValue_BorrowPresent(store_shape_vacant2_item);
+            if (store_shape_vacant2_present) {
                 goto rop_AttrWrite_ShapeAdd_store_shape_vacant2_No;
             }
             goto rop_AttrWrite_ShapeAdd_store_shape_vacant2_Yes;
             rop_AttrWrite_ShapeAdd_store_shape_vacant2_No:
-            store_shape_vacant_r2 = false;
+            store_shape_vacant = false;
             rop_AttrWrite_ShapeAdd_store_shape_vacant2_rest:
-            if (Py_UNLIKELY(!(store_shape_vacant_r2))) {
+            if (Py_UNLIKELY(!(store_shape_vacant))) {
                 JUMP_TO_PREDICTED(AttrWrite_Generic);
             }
             x = ((ir_word & IR_F_LOCAL_C) ? PyValue_DUP(IR_HOME_LOAD(home_value, C, 0)) : IR_HOME_TAKE(home_value, C, 0));
@@ -11101,10 +11930,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
             rop_AttrWrite_ShapeAdd_admitted_store_shape5_Absent:
             JUMP_TO_PREDICTED(AttrWrite_Generic);
             rop_AttrWrite_ShapeAdd_shape_current3_No:
-            shape_current_r3 = false;
+            store_shape_vacant2_shape_current = false;
             goto rop_AttrWrite_ShapeAdd_shape_current3_rest;
             rop_AttrWrite_ShapeAdd_store_shape_vacant2_Yes:
-            store_shape_vacant_r2 = true;
+            store_shape_vacant = true;
             goto rop_AttrWrite_ShapeAdd_store_shape_vacant2_rest;
         }
 
@@ -11125,8 +11954,10 @@ IR_OUTLINED_FN(Cold_AttrWrite_Hint_setattr_at_origin1_Failed) {
     uint32_t admitted_hint_slot8_slot;
     _PyAttrRecipe admitted_hint_slot8_r;
     PyValue *const home_value = &IR_SLOT(IR_C(ir_word));
+    bool present_src;
     PyValue *const home_obj = &IR_SLOT(IR_A(ir_word));
     PyValueBorrow v;
+    bool is_object;
     PyObject * o;
     PyTypeObject * instance_version2_type;
     uint32_t instance_version2_version;
@@ -11153,6 +11984,7 @@ IR_OUTLINED_FN(Cold_AttrWrite_Hint_setattr_at_origin1_Failed) {
     PyDictValues * hinted_slot4_values;
     bool hinted_slot4_split;
     PyValueBorrow hinted_slot4_split_item;
+    bool hinted_slot4_present;
     PyDictValues * arg1;
     uint32_t arg2;
     PyValueBorrow w;
@@ -11160,20 +11992,21 @@ IR_OUTLINED_FN(Cold_AttrWrite_Hint_setattr_at_origin1_Failed) {
     PyValue own_obj = PyValue_NULL;
     PyValue own_value = PyValue_NULL;
     PyValueBorrow hinted_slot4_item;
+    bool hinted_slot4_present2;
     PyValueBorrow a0;
     PyValueBorrow a1;
     int ret4;
     _PyRopSrcs srcs5;
     _PyAttrRecipe r;
     PyValue old;
-    bool instance_version_r1;
+    bool instance_version;
     PyDictValues * hint_store_ready3_values;
     uint32_t hint_store_ready3_i;
     PyDictUnicodeEntry * hint_store_ready3_e;
-    bool hint_store_ready_r2;
-    bool is_unicode_keys_r3;
-    bool has_entry_r4;
-    bool is_managed_dict_recipe_r5;
+    bool hint_store_ready;
+    bool hinted_slot4_is_unicode_keys;
+    bool hinted_slot4_has_entry;
+    bool hint_store_ready3_is_managed_dict_recipe;
     goto rop_AttrWrite_Hint_setattr_at_origin1_Failed;
     rop_AttrWrite_Hint_setattr_at_origin1_Failed:
     srcs5 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_A), !!(ir_word & IR_F_LOCAL_C)}, {home_obj, home_value}};
@@ -11197,8 +12030,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Hint_setattr_at_origin1_Failed)
             uint32_t admitted_hint_slot8_slot;
             _PyAttrRecipe admitted_hint_slot8_r;
             PyValue *const home_value = &IR_SLOT(IR_C(ir_word));
+            bool present_src;
             PyValue *const home_obj = &IR_SLOT(IR_A(ir_word));
             PyValueBorrow v;
+            bool is_object;
             PyObject * o;
             PyTypeObject * instance_version2_type;
             uint32_t instance_version2_version;
@@ -11225,6 +12060,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Hint_setattr_at_origin1_Failed)
             PyDictValues * hinted_slot4_values;
             bool hinted_slot4_split;
             PyValueBorrow hinted_slot4_split_item;
+            bool hinted_slot4_present;
             PyDictValues * arg1;
             uint32_t arg2;
             PyValueBorrow w;
@@ -11232,20 +12068,21 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Hint_setattr_at_origin1_Failed)
             PyValue own_obj = PyValue_NULL;
             PyValue own_value = PyValue_NULL;
             PyValueBorrow hinted_slot4_item;
+            bool hinted_slot4_present2;
             PyValueBorrow a0;
             PyValueBorrow a1;
             int ret4;
             _PyRopSrcs srcs5;
             _PyAttrRecipe r;
             PyValue old;
-            bool instance_version_r1;
+            bool instance_version;
             PyDictValues * hint_store_ready3_values;
             uint32_t hint_store_ready3_i;
             PyDictUnicodeEntry * hint_store_ready3_e;
-            bool hint_store_ready_r2;
-            bool is_unicode_keys_r3;
-            bool has_entry_r4;
-            bool is_managed_dict_recipe_r5;
+            bool hint_store_ready;
+            bool hinted_slot4_is_unicode_keys;
+            bool hinted_slot4_has_entry;
+            bool hint_store_ready3_is_managed_dict_recipe;
             admitted_hint_slot8_tv = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->type_version;
             admitted_hint_slot8_live = (admitted_hint_slot8_tv != 0);
             if (Py_UNLIKELY(!(admitted_hint_slot8_live))) {
@@ -11254,11 +12091,13 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Hint_setattr_at_origin1_Failed)
             admitted_hint_slot8_slot = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->offset;
             admitted_hint_slot8_r = ((_PyAttrRecipe){.type_version = admitted_hint_slot8_tv, .offset = admitted_hint_slot8_slot, .managed_dict = true});
             r = admitted_hint_slot8_r;
-            if (Py_UNLIKELY(!_PyRop_SrcPresent(home_value))) {
+            present_src = _PyRop_SrcPresent(home_value);
+            if (Py_UNLIKELY(!(present_src))) {
                 JUMP_TO_PREDICTED(AttrWrite_Generic);
             }
             v = PyValue_Borrow(IR_HOME_LOAD(home_obj, A, 0));
-            if (Py_UNLIKELY(!PyValue_IsPointerSpace(v))) {
+            is_object = PyValue_IsPointerSpace(v);
+            if (Py_UNLIKELY(!(is_object))) {
                 JUMP_TO_PREDICTED(AttrWrite_Generic);
             }
             o = PyValue_AsKnownObjectBorrow(v);
@@ -11266,13 +12105,13 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Hint_setattr_at_origin1_Failed)
             instance_version2_version = FT_ATOMIC_LOAD_UINT32_RELAXED(((PyTypeObject *)(instance_version2_type))->tp_version_tag);
             instance_version2_want = (r).type_version;
             instance_version2_same = (instance_version2_version == instance_version2_want);
-            instance_version_r1 = instance_version2_same;
-            if (Py_UNLIKELY(!(instance_version_r1))) {
+            instance_version = instance_version2_same;
+            if (Py_UNLIKELY(!(instance_version))) {
                 JUMP_TO_PREDICTED(AttrWrite_Generic);
             }
             is_managed_dict_recipe7_managed = (r).managed_dict;
-            is_managed_dict_recipe_r5 = is_managed_dict_recipe7_managed;
-            if (is_managed_dict_recipe_r5) {
+            hint_store_ready3_is_managed_dict_recipe = is_managed_dict_recipe7_managed;
+            if (hint_store_ready3_is_managed_dict_recipe) {
                 goto rop_AttrWrite_Hint_hint_store_ready3_Managed;
             }
             goto rop_AttrWrite_Hint_hint_store_ready3_No;
@@ -11289,8 +12128,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Hint_setattr_at_origin1_Failed)
             has_entry6_n = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyDictKeysObject *)(hinted_slot4_k))->dk_nentries);
             has_entry6_index = ((size_t)(hinted_slot4_i) + (size_t)(0));
             has_entry6_in = ((uint64_t)(has_entry6_index) < (uint64_t)(has_entry6_n));
-            has_entry_r4 = has_entry6_in;
-            if (has_entry_r4) {
+            hinted_slot4_has_entry = has_entry6_in;
+            if (hinted_slot4_has_entry) {
                 goto rop_AttrWrite_Hint_hinted_slot4_In;
             }
             goto rop_AttrWrite_Hint_hinted_slot4_No;
@@ -11298,8 +12137,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Hint_setattr_at_origin1_Failed)
             is_unicode_keys5_kind = ((PyDictKeysObject *)(hinted_slot4_k))->dk_kind;
             is_unicode_keys5_general = ((uint8_t)(DICT_KEYS_GENERAL));
             is_unicode_keys5_unicode = (is_unicode_keys5_kind != is_unicode_keys5_general);
-            is_unicode_keys_r3 = is_unicode_keys5_unicode;
-            if (is_unicode_keys_r3) {
+            hinted_slot4_is_unicode_keys = is_unicode_keys5_unicode;
+            if (hinted_slot4_is_unicode_keys) {
                 goto rop_AttrWrite_Hint_hinted_slot4_Unicode;
             }
             goto rop_AttrWrite_Hint_hinted_slot4_No;
@@ -11329,7 +12168,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Hint_setattr_at_origin1_Failed)
             goto rop_AttrWrite_Hint_hinted_slot4_Combined;
             rop_AttrWrite_Hint_hinted_slot4_Split:
             hinted_slot4_split_item = PyValue_Borrow(((PyDictValues *)(hinted_slot4_values))->values[hinted_slot4_i]);
-            if (_PyValue_BorrowPresent(hinted_slot4_split_item)) {
+            hinted_slot4_present = _PyValue_BorrowPresent(hinted_slot4_split_item);
+            if (hinted_slot4_present) {
                 goto rop_AttrWrite_Hint_hinted_slot4_SplitFilled;
             }
             goto rop_AttrWrite_Hint_hinted_slot4_No;
@@ -11338,9 +12178,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Hint_setattr_at_origin1_Failed)
             arg2 = hinted_slot4_i;
             hint_store_ready3_values = arg1;
             hint_store_ready3_i = arg2;
-            hint_store_ready_r2 = true;
+            hint_store_ready = true;
             rop_AttrWrite_Hint_hint_store_ready3_rest:
-            if (Py_UNLIKELY(!(hint_store_ready_r2))) {
+            if (Py_UNLIKELY(!(hint_store_ready))) {
                 JUMP_TO_PREDICTED(AttrWrite_Generic);
             }
             w = PyValue_Borrow(IR_HOME_LOAD(home_value, C, 0));
@@ -11380,17 +12220,18 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Hint_setattr_at_origin1_Failed)
             JUMP_TO_PREDICTED(AttrWrite_Generic);
             rop_AttrWrite_Hint_hinted_slot4_Combined:
             hinted_slot4_item = PyValue_Borrow(((PyDictUnicodeEntry *)(hinted_slot4_e))->me_value);
-            if (_PyValue_BorrowPresent(hinted_slot4_item)) {
+            hinted_slot4_present2 = _PyValue_BorrowPresent(hinted_slot4_item);
+            if (hinted_slot4_present2) {
                 goto rop_AttrWrite_Hint_hinted_slot4_CombinedFilled;
             }
             goto rop_AttrWrite_Hint_hinted_slot4_No;
             rop_AttrWrite_Hint_hinted_slot4_CombinedFilled:
             hint_store_ready3_e = hinted_slot4_e;
-            hint_store_ready_r2 = true;
+            hint_store_ready = true;
             goto rop_AttrWrite_Hint_hint_store_ready3_rest;
             rop_AttrWrite_Hint_hinted_slot4_No:
             rop_AttrWrite_Hint_hint_store_ready3_No:
-            hint_store_ready_r2 = false;
+            hint_store_ready = false;
             goto rop_AttrWrite_Hint_hint_store_ready3_rest;
             rop_AttrWrite_Hint_Slow:
             a0 = PyValue_Borrow(IR_HOME_LOAD(home_obj, A, 0));
@@ -11442,8 +12283,10 @@ IR_OUTLINED_FN(Cold_AttrWrite_Slot_LT_setattr_at_origin1_Failed) {
     uint32_t admitted_instance_slot5_slot;
     _PyAttrRecipe admitted_instance_slot5_r;
     PyValue *const home_value = &IR_SLOT(IR_C(ir_word));
+    bool present_src;
     PyValue *const home_obj = &IR_SLOT(IR_A(ir_word));
     PyValueBorrow v;
+    bool is_object;
     PyObject * o;
     PyTypeObject * instance_version2_type;
     uint32_t instance_version2_version;
@@ -11465,8 +12308,8 @@ IR_OUTLINED_FN(Cold_AttrWrite_Slot_LT_setattr_at_origin1_Failed) {
     _PyRopSrcs srcs2;
     _PyAttrRecipe r;
     PyValue old;
-    bool instance_version_r1;
-    bool instance_version_r2;
+    bool instance_version;
+    bool store_member_locked3_instance_version;
     goto rop_AttrWrite_Slot_LT_setattr_at_origin1_Failed;
     rop_AttrWrite_Slot_LT_setattr_at_origin1_Failed:
     srcs2 = (_PyRopSrcs){frame, 2, {1, 0}, {home_obj, home_value}};
@@ -11490,8 +12333,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Slot_LT_setattr_at_origin1_Failed)
             uint32_t admitted_instance_slot5_slot;
             _PyAttrRecipe admitted_instance_slot5_r;
             PyValue *const home_value = &IR_SLOT(IR_C(ir_word));
+            bool present_src;
             PyValue *const home_obj = &IR_SLOT(IR_A(ir_word));
             PyValueBorrow v;
+            bool is_object;
             PyObject * o;
             PyTypeObject * instance_version2_type;
             uint32_t instance_version2_version;
@@ -11513,8 +12358,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Slot_LT_setattr_at_origin1_Failed)
             _PyRopSrcs srcs2;
             _PyAttrRecipe r;
             PyValue old;
-            bool instance_version_r1;
-            bool instance_version_r2;
+            bool instance_version;
+            bool store_member_locked3_instance_version;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_C)) == (IR_F_LOCAL_A));
             admitted_instance_slot5_tv = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->type_version;
             admitted_instance_slot5_live = (admitted_instance_slot5_tv != 0);
@@ -11524,11 +12369,13 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Slot_LT_setattr_at_origin1_Failed)
             admitted_instance_slot5_slot = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->offset;
             admitted_instance_slot5_r = ((_PyAttrRecipe){.type_version = admitted_instance_slot5_tv, .offset = admitted_instance_slot5_slot});
             r = admitted_instance_slot5_r;
-            if (Py_UNLIKELY(!_PyRop_SrcPresent(home_value))) {
+            present_src = _PyRop_SrcPresent(home_value);
+            if (Py_UNLIKELY(!(present_src))) {
                 JUMP_TO_PREDICTED(AttrWrite_Generic);
             }
             v = PyValue_Borrow(IR_HOME_LOAD(home_obj, A, 0));
-            if (Py_UNLIKELY(!PyValue_IsPointerSpace(v))) {
+            is_object = PyValue_IsPointerSpace(v);
+            if (Py_UNLIKELY(!(is_object))) {
                 JUMP_TO_PREDICTED(AttrWrite_Generic);
             }
             o = PyValue_AsKnownObjectBorrow(v);
@@ -11536,8 +12383,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Slot_LT_setattr_at_origin1_Failed)
             instance_version2_version = FT_ATOMIC_LOAD_UINT32_RELAXED(((PyTypeObject *)(instance_version2_type))->tp_version_tag);
             instance_version2_want = (r).type_version;
             instance_version2_same = (instance_version2_version == instance_version2_want);
-            instance_version_r1 = instance_version2_same;
-            if (Py_UNLIKELY(!(instance_version_r1))) {
+            instance_version = instance_version2_same;
+            if (Py_UNLIKELY(!(instance_version))) {
                 JUMP_TO_PREDICTED(AttrWrite_Generic);
             }
             w = PyValue_Borrow(IR_HOME_LOAD(home_value, C, 0));
@@ -11550,8 +12397,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Slot_LT_setattr_at_origin1_Failed)
             instance_version4_version = FT_ATOMIC_LOAD_UINT32_RELAXED(((PyTypeObject *)(instance_version4_type))->tp_version_tag);
             instance_version4_want = (r).type_version;
             instance_version4_same = (instance_version4_version == instance_version4_want);
-            instance_version_r2 = instance_version4_same;
-            if (instance_version_r2) {
+            store_member_locked3_instance_version = instance_version4_same;
+            if (store_member_locked3_instance_version) {
                 goto rop_AttrWrite_Slot_LT_store_member_locked3_Store;
             }
             goto rop_AttrWrite_Slot_LT_store_member_locked3_Out;
@@ -11617,8 +12464,10 @@ IR_OUTLINED_FN(Cold_AttrWrite_Slot_TT_setattr_at_origin1_Failed) {
     uint32_t admitted_instance_slot5_slot;
     _PyAttrRecipe admitted_instance_slot5_r;
     PyValue *const home_value = &IR_SLOT(IR_C(ir_word));
+    bool present_src;
     PyValue *const home_obj = &IR_SLOT(IR_A(ir_word));
     PyValueBorrow v;
+    bool is_object;
     PyObject * o;
     PyTypeObject * instance_version2_type;
     uint32_t instance_version2_version;
@@ -11641,8 +12490,8 @@ IR_OUTLINED_FN(Cold_AttrWrite_Slot_TT_setattr_at_origin1_Failed) {
     _PyRopSrcs srcs2;
     _PyAttrRecipe r;
     PyValue old;
-    bool instance_version_r1;
-    bool instance_version_r2;
+    bool instance_version;
+    bool store_member_locked3_instance_version;
     goto rop_AttrWrite_Slot_TT_setattr_at_origin1_Failed;
     rop_AttrWrite_Slot_TT_setattr_at_origin1_Failed:
     srcs2 = (_PyRopSrcs){frame, 2, {0, 0}, {home_obj, home_value}};
@@ -11666,8 +12515,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Slot_TT_setattr_at_origin1_Failed)
             uint32_t admitted_instance_slot5_slot;
             _PyAttrRecipe admitted_instance_slot5_r;
             PyValue *const home_value = &IR_SLOT(IR_C(ir_word));
+            bool present_src;
             PyValue *const home_obj = &IR_SLOT(IR_A(ir_word));
             PyValueBorrow v;
+            bool is_object;
             PyObject * o;
             PyTypeObject * instance_version2_type;
             uint32_t instance_version2_version;
@@ -11690,8 +12541,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Slot_TT_setattr_at_origin1_Failed)
             _PyRopSrcs srcs2;
             _PyAttrRecipe r;
             PyValue old;
-            bool instance_version_r1;
-            bool instance_version_r2;
+            bool instance_version;
+            bool store_member_locked3_instance_version;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_C)) == (0));
             admitted_instance_slot5_tv = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->type_version;
             admitted_instance_slot5_live = (admitted_instance_slot5_tv != 0);
@@ -11701,11 +12552,13 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Slot_TT_setattr_at_origin1_Failed)
             admitted_instance_slot5_slot = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->offset;
             admitted_instance_slot5_r = ((_PyAttrRecipe){.type_version = admitted_instance_slot5_tv, .offset = admitted_instance_slot5_slot});
             r = admitted_instance_slot5_r;
-            if (Py_UNLIKELY(!_PyRop_SrcPresent(home_value))) {
+            present_src = _PyRop_SrcPresent(home_value);
+            if (Py_UNLIKELY(!(present_src))) {
                 JUMP_TO_PREDICTED(AttrWrite_Generic);
             }
             v = PyValue_Borrow(IR_HOME_LOAD(home_obj, A, 0));
-            if (Py_UNLIKELY(!PyValue_IsPointerSpace(v))) {
+            is_object = PyValue_IsPointerSpace(v);
+            if (Py_UNLIKELY(!(is_object))) {
                 JUMP_TO_PREDICTED(AttrWrite_Generic);
             }
             o = PyValue_AsKnownObjectBorrow(v);
@@ -11713,8 +12566,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Slot_TT_setattr_at_origin1_Failed)
             instance_version2_version = FT_ATOMIC_LOAD_UINT32_RELAXED(((PyTypeObject *)(instance_version2_type))->tp_version_tag);
             instance_version2_want = (r).type_version;
             instance_version2_same = (instance_version2_version == instance_version2_want);
-            instance_version_r1 = instance_version2_same;
-            if (Py_UNLIKELY(!(instance_version_r1))) {
+            instance_version = instance_version2_same;
+            if (Py_UNLIKELY(!(instance_version))) {
                 JUMP_TO_PREDICTED(AttrWrite_Generic);
             }
             w = PyValue_Borrow(IR_HOME_LOAD(home_value, C, 0));
@@ -11727,8 +12580,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Slot_TT_setattr_at_origin1_Failed)
             instance_version4_version = FT_ATOMIC_LOAD_UINT32_RELAXED(((PyTypeObject *)(instance_version4_type))->tp_version_tag);
             instance_version4_want = (r).type_version;
             instance_version4_same = (instance_version4_version == instance_version4_want);
-            instance_version_r2 = instance_version4_same;
-            if (instance_version_r2) {
+            store_member_locked3_instance_version = instance_version4_same;
+            if (store_member_locked3_instance_version) {
                 goto rop_AttrWrite_Slot_TT_store_member_locked3_Store;
             }
             goto rop_AttrWrite_Slot_TT_store_member_locked3_Out;
@@ -11808,8 +12661,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Slot_TT_setattr_at_origin1_Failed)
             uint32_t admitted_instance_slot5_slot;
             _PyAttrRecipe admitted_instance_slot5_r;
             PyValue *const home_value = &IR_SLOT(IR_C(ir_word));
+            bool present_src;
             PyValue *const home_obj = &IR_SLOT(IR_A(ir_word));
             PyValueBorrow v;
+            bool is_object;
             PyObject * o;
             PyTypeObject * instance_version2_type;
             uint32_t instance_version2_version;
@@ -11832,8 +12687,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Slot_TT_setattr_at_origin1_Failed)
             _PyRopSrcs srcs2;
             _PyAttrRecipe r;
             PyValue old;
-            bool instance_version_r1;
-            bool instance_version_r2;
+            bool instance_version;
+            bool store_member_locked3_instance_version;
             admitted_instance_slot5_tv = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->type_version;
             admitted_instance_slot5_live = (admitted_instance_slot5_tv != 0);
             if (Py_UNLIKELY(!(admitted_instance_slot5_live))) {
@@ -11842,11 +12697,13 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Slot_TT_setattr_at_origin1_Failed)
             admitted_instance_slot5_slot = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->offset;
             admitted_instance_slot5_r = ((_PyAttrRecipe){.type_version = admitted_instance_slot5_tv, .offset = admitted_instance_slot5_slot});
             r = admitted_instance_slot5_r;
-            if (Py_UNLIKELY(!_PyRop_SrcPresent(home_value))) {
+            present_src = _PyRop_SrcPresent(home_value);
+            if (Py_UNLIKELY(!(present_src))) {
                 JUMP_TO_PREDICTED(AttrWrite_Generic);
             }
             v = PyValue_Borrow(IR_HOME_LOAD(home_obj, A, 0));
-            if (Py_UNLIKELY(!PyValue_IsPointerSpace(v))) {
+            is_object = PyValue_IsPointerSpace(v);
+            if (Py_UNLIKELY(!(is_object))) {
                 JUMP_TO_PREDICTED(AttrWrite_Generic);
             }
             o = PyValue_AsKnownObjectBorrow(v);
@@ -11854,8 +12711,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Slot_TT_setattr_at_origin1_Failed)
             instance_version2_version = FT_ATOMIC_LOAD_UINT32_RELAXED(((PyTypeObject *)(instance_version2_type))->tp_version_tag);
             instance_version2_want = (r).type_version;
             instance_version2_same = (instance_version2_version == instance_version2_want);
-            instance_version_r1 = instance_version2_same;
-            if (Py_UNLIKELY(!(instance_version_r1))) {
+            instance_version = instance_version2_same;
+            if (Py_UNLIKELY(!(instance_version))) {
                 JUMP_TO_PREDICTED(AttrWrite_Generic);
             }
             w = PyValue_Borrow(IR_HOME_LOAD(home_value, C, 0));
@@ -11868,8 +12725,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Slot_TT_setattr_at_origin1_Failed)
             instance_version4_version = FT_ATOMIC_LOAD_UINT32_RELAXED(((PyTypeObject *)(instance_version4_type))->tp_version_tag);
             instance_version4_want = (r).type_version;
             instance_version4_same = (instance_version4_version == instance_version4_want);
-            instance_version_r2 = instance_version4_same;
-            if (instance_version_r2) {
+            store_member_locked3_instance_version = instance_version4_same;
+            if (store_member_locked3_instance_version) {
                 goto rop_AttrWrite_Slot_store_member_locked3_Store;
             }
             goto rop_AttrWrite_Slot_store_member_locked3_Out;
@@ -11953,13 +12810,15 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Slot_TT_setattr_at_origin1_Failed)
             next_instr += 1 + (IR_B(ir_word) + 3) / IR_OPERANDS_PER_WORD;
             INSTRUCTION_STATS(ROP_HANDLER_SuperAttr_Builtin);
             _PyRopSpan span1;
+            bool super_builtin_ready;
             _PyRopSpan span2;
             PyValue ret3;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             PyValue z;
             span1 = (_PyRopSpan){frame, this_instr, 0, IR_B(ir_word), 0, 0};
-            if (Py_UNLIKELY(!_PyRop_SuperBuiltinReady(&span1))) {
+            super_builtin_ready = _PyRop_SuperBuiltinReady(&span1);
+            if (Py_UNLIKELY(!(super_builtin_ready))) {
                 JUMP_TO_PREDICTED(SuperAttr_Generic);
             }
             span2 = (_PyRopSpan){frame, this_instr, 0, IR_B(ir_word), 0, 0};
@@ -12028,13 +12887,15 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Slot_TT_setattr_at_origin1_Failed)
             next_instr += 1 + (IR_B(ir_word) + 3) / IR_OPERANDS_PER_WORD;
             INSTRUCTION_STATS(ROP_HANDLER_SuperAttrExplicit_Builtin);
             _PyRopSpan span1;
+            bool super_builtin_ready;
             _PyRopSpan span2;
             PyValue ret3;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             PyValue z;
             span1 = (_PyRopSpan){frame, this_instr, 0, IR_B(ir_word), 0, 0};
-            if (Py_UNLIKELY(!_PyRop_SuperBuiltinReady(&span1))) {
+            super_builtin_ready = _PyRop_SuperBuiltinReady(&span1);
+            if (Py_UNLIKELY(!(super_builtin_ready))) {
                 JUMP_TO_PREDICTED(SuperAttrExplicit_Generic);
             }
             span2 = (_PyRopSpan){frame, this_instr, 0, IR_B(ir_word), 0, 0};
@@ -12103,6 +12964,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Slot_TT_setattr_at_origin1_Failed)
             next_instr += 2 + (IR_C(ir_word) + 3) / IR_OPERANDS_PER_WORD;
             INSTRUCTION_STATS(ROP_HANDLER_SuperMethod_Builtin);
             _PyRopSpan span1;
+            bool super_builtin_ready;
             _PyRopSpan span2;
             PyValue out3;
             PyValue ret4;
@@ -12115,7 +12977,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Slot_TT_setattr_at_origin1_Failed)
             PyValue f;
             PyValue s;
             span1 = (_PyRopSpan){frame, this_instr, 0, IR_C(ir_word), 0, 1};
-            if (Py_UNLIKELY(!_PyRop_SuperBuiltinReady(&span1))) {
+            super_builtin_ready = _PyRop_SuperBuiltinReady(&span1);
+            if (Py_UNLIKELY(!(super_builtin_ready))) {
                 JUMP_TO_PREDICTED(SuperMethod_Generic);
             }
             span2 = (_PyRopSpan){frame, this_instr, 0, IR_C(ir_word), 0, 1};
@@ -12218,6 +13081,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Slot_TT_setattr_at_origin1_Failed)
             next_instr += 2 + (IR_C(ir_word) + 3) / IR_OPERANDS_PER_WORD;
             INSTRUCTION_STATS(ROP_HANDLER_SuperMethodExplicit_Builtin);
             _PyRopSpan span1;
+            bool super_builtin_ready;
             _PyRopSpan span2;
             PyValue out3;
             PyValue ret4;
@@ -12230,7 +13094,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Slot_TT_setattr_at_origin1_Failed)
             PyValue f;
             PyValue s;
             span1 = (_PyRopSpan){frame, this_instr, 0, IR_C(ir_word), 0, 1};
-            if (Py_UNLIKELY(!_PyRop_SuperBuiltinReady(&span1))) {
+            super_builtin_ready = _PyRop_SuperBuiltinReady(&span1);
+            if (Py_UNLIKELY(!(super_builtin_ready))) {
                 JUMP_TO_PREDICTED(SuperMethodExplicit_Generic);
             }
             span2 = (_PyRopSpan){frame, this_instr, 0, IR_C(ir_word), 0, 1};
@@ -12455,7 +13320,8 @@ IR_OUTLINED_FN(Out_Call_Exact_entry) {
     void * default_eval_frame1_hook;
     bool default_eval_frame1_unhooked;
     PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
-    PyValueBorrow function_version2_fn;
+    PyValueBorrow fn_v;
+    bool exact_function6_is_object;
     PyObject * exact_function6_o;
     PyTypeObject * exact_function6_type;
     PyTypeObject * exact_function6_of;
@@ -12464,6 +13330,7 @@ IR_OUTLINED_FN(Out_Call_Exact_entry) {
     uint32_t function_version2_version;
     uint32_t function_version2_want;
     bool function_version2_same;
+    bool exact_positional3_has_self;
     PyValueBorrow exact_positional3_self;
     bool exact_positional3_present;
     _PyFbCallee * exact_positional3_ce;
@@ -12485,46 +13352,48 @@ IR_OUTLINED_FN(Out_Call_Exact_entry) {
     _PyInterpreterFrame * push_exact5_c;
     uint8_t push_exact5_first;
     uint16_t push_exact5_count;
-    bool default_eval_frame_r1;
-    bool function_version_r2;
-    bool exact_positional_r3;
-    bool space_r4;
+    bool default_eval_frame;
+    bool function_version;
+    bool exact_positional;
+    bool space;
     _PyInterpreterFrame * c;
-    bool exact_function_r5;
+    bool function_version2_exact_function;
     default_eval_frame1_interp = ((PyThreadState *)(tstate))->interp;
     default_eval_frame1_hook = ((PyInterpreterState *)(default_eval_frame1_interp))->eval_frame;
     default_eval_frame1_unhooked = (default_eval_frame1_hook == 0);
-    default_eval_frame_r1 = default_eval_frame1_unhooked;
-    if (Py_UNLIKELY(!(default_eval_frame_r1))) {
+    default_eval_frame = default_eval_frame1_unhooked;
+    if (Py_UNLIKELY(!(default_eval_frame))) {
         JUMP_TO_PREDICTED(Call_Generic);
     }
-    function_version2_fn = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
-    if (PyValue_IsPointerSpace(function_version2_fn)) {
+    fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
+    exact_function6_is_object = PyValue_IsPointerSpace(fn_v);
+    if (exact_function6_is_object) {
         goto rop_Call_Exact_exact_function6_Object;
     }
     goto rop_Call_Exact_exact_function6_No;
     rop_Call_Exact_exact_function6_Object:
-    exact_function6_o = PyValue_AsKnownObjectBorrow(function_version2_fn);
+    exact_function6_o = PyValue_AsKnownObjectBorrow(fn_v);
     exact_function6_type = ((PyObject *)(exact_function6_o))->ob_type;
     exact_function6_of = (&PyFunction_Type);
     exact_function6_exact = (exact_function6_type == exact_function6_of);
-    exact_function_r5 = exact_function6_exact;
+    function_version2_exact_function = exact_function6_exact;
     rop_Call_Exact_exact_function6_rest:
-    if (exact_function_r5) {
+    if (function_version2_exact_function) {
         goto rop_Call_Exact_function_version2_Function;
     }
     goto rop_Call_Exact_function_version2_No;
     rop_Call_Exact_function_version2_Function:
-    function_version2_func = ((PyFunctionObject *)(PyValue_AsKnownObjectBorrow(function_version2_fn)));
+    function_version2_func = ((PyFunctionObject *)(PyValue_AsKnownObjectBorrow(fn_v)));
     function_version2_version = ((PyFunctionObject *)(function_version2_func))->func_version;
     function_version2_want = (((_PyFbCall *)IR_FB(IR_D(ir_word))))->func_version;
     function_version2_same = (function_version2_version == function_version2_want);
-    function_version_r2 = function_version2_same;
+    function_version = function_version2_same;
     rop_Call_Exact_function_version2_rest:
-    if (Py_UNLIKELY(!(function_version_r2))) {
+    if (Py_UNLIKELY(!(function_version))) {
         JUMP_TO_PREDICTED(Call_Generic);
     }
-    if (_PyRop_CallHasSelf(this_instr)) {
+    exact_positional3_has_self = _PyRop_CallHasSelf(this_instr);
+    if (exact_positional3_has_self) {
         goto rop_Call_Exact_exact_positional3_Self;
     }
     goto rop_Call_Exact_exact_positional3_Fixed;
@@ -12535,9 +13404,9 @@ IR_OUTLINED_FN(Out_Call_Exact_entry) {
     exact_positional3_counted = ((_PyFbCallee *)(exact_positional3_ce))->self_present;
     exact_positional3_wanted = (exact_positional3_counted != 0);
     exact_positional3_same = (exact_positional3_present == exact_positional3_wanted);
-    exact_positional_r3 = exact_positional3_same;
+    exact_positional = exact_positional3_same;
     rop_Call_Exact_exact_positional3_rest:
-    if (Py_UNLIKELY(!(exact_positional_r3))) {
+    if (Py_UNLIKELY(!(exact_positional))) {
         JUMP_TO_PREDICTED(Call_Generic);
     }
     space4_top = ((PyThreadState *)(tstate))->datastack_top;
@@ -12549,8 +13418,8 @@ IR_OUTLINED_FN(Out_Call_Exact_entry) {
     space4_bytes = ((size_t)(space4_words) << (size_t)(3));
     space4_room = ((size_t)(space4_limit) - (size_t)(space4_top));
     space4_fits = ((uint64_t)(space4_bytes) < (uint64_t)(space4_room));
-    space_r4 = space4_fits;
-    if (Py_UNLIKELY(!(space_r4))) {
+    space = space4_fits;
+    if (Py_UNLIKELY(!(space))) {
         JUMP_TO_PREDICTED(Call_Generic);
     }
     push_exact5_ce = (&(((_PyFbCall *)IR_FB(IR_D(ir_word))))->callee);
@@ -12569,13 +13438,13 @@ IR_OUTLINED_FN(Out_Call_Exact_entry) {
     c = push_exact5_c;
     ROP_ENTER(c, IR_A(ir_word));
     rop_Call_Exact_exact_function6_No:
-    exact_function_r5 = false;
+    function_version2_exact_function = false;
     goto rop_Call_Exact_exact_function6_rest;
     rop_Call_Exact_function_version2_No:
-    function_version_r2 = false;
+    function_version = false;
     goto rop_Call_Exact_function_version2_rest;
     rop_Call_Exact_exact_positional3_Fixed:
-    exact_positional_r3 = true;
+    exact_positional = true;
     goto rop_Call_Exact_exact_positional3_rest;
 }
 #undef IR_SHARED_REGION
@@ -12596,7 +13465,8 @@ IR_OUTLINED_HOT_JIT_ENTRY(Out_Call_Exact_entry)
             void * default_eval_frame1_hook;
             bool default_eval_frame1_unhooked;
             PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
-            PyValueBorrow function_version2_fn;
+            PyValueBorrow fn_v;
+            bool exact_function6_is_object;
             PyObject * exact_function6_o;
             PyTypeObject * exact_function6_type;
             PyTypeObject * exact_function6_of;
@@ -12605,6 +13475,7 @@ IR_OUTLINED_HOT_JIT_ENTRY(Out_Call_Exact_entry)
             uint32_t function_version2_version;
             uint32_t function_version2_want;
             bool function_version2_same;
+            bool exact_positional3_has_self;
             PyValueBorrow exact_positional3_self;
             bool exact_positional3_present;
             _PyFbCallee * exact_positional3_ce;
@@ -12626,12 +13497,12 @@ IR_OUTLINED_HOT_JIT_ENTRY(Out_Call_Exact_entry)
             _PyInterpreterFrame * push_exact5_c;
             uint8_t push_exact5_first;
             uint16_t push_exact5_count;
-            bool default_eval_frame_r1;
-            bool function_version_r2;
-            bool exact_positional_r3;
-            bool space_r4;
+            bool default_eval_frame;
+            bool function_version;
+            bool exact_positional;
+            bool space;
             _PyInterpreterFrame * c;
-            bool exact_function_r5;
+            bool function_version2_exact_function;
             IR_OUTLINE_HOT_GOTO(Out_Call_Exact_entry);
         }
 
@@ -12652,9 +13523,12 @@ IR_OUTLINED_FN(Out_Call_BoundExact_entry) {
     PyInterpreterState * default_eval_frame1_interp;
     void * default_eval_frame1_hook;
     bool default_eval_frame1_unhooked;
+    bool self_present9_has_self;
     PyValueBorrow self_present9_self;
+    bool self_present9_present;
     PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
-    PyValueBorrow method_version3_fn;
+    PyValueBorrow fn_v;
+    bool exact_method8_is_object;
     PyObject * exact_method8_o;
     PyTypeObject * exact_method8_type;
     PyTypeObject * exact_method8_of;
@@ -12668,7 +13542,7 @@ IR_OUTLINED_FN(Out_Call_BoundExact_entry) {
     uint32_t method_version3_version;
     uint32_t method_version3_want;
     bool method_version3_same;
-    PyValueBorrow no_weakrefs4_fn;
+    PyValueBorrow fn_v1;
     PyMethodObject * no_weakrefs4_m;
     PyObject * no_weakrefs4_refs;
     bool no_weakrefs4_none;
@@ -12693,64 +13567,67 @@ IR_OUTLINED_FN(Out_Call_BoundExact_entry) {
     _PyInterpreterFrame * push_bound_exact6_c;
     uint8_t push_bound_exact6_first;
     uint16_t push_bound_exact6_count;
-    bool default_eval_frame_r1;
-    bool self_absent_r2;
-    bool method_version_r3;
-    bool no_weakrefs_r4;
-    bool space_r5;
+    bool default_eval_frame;
+    bool self_absent;
+    bool method_version;
+    bool no_weakrefs;
+    bool space;
     _PyInterpreterFrame * c;
-    bool exact_function_object_r6;
-    bool exact_method_r7;
-    bool self_present_r8;
+    bool method_version3_exact_function_object;
+    bool method_version3_exact_method;
+    bool self_absent2_self_present;
     default_eval_frame1_interp = ((PyThreadState *)(tstate))->interp;
     default_eval_frame1_hook = ((PyInterpreterState *)(default_eval_frame1_interp))->eval_frame;
     default_eval_frame1_unhooked = (default_eval_frame1_hook == 0);
-    default_eval_frame_r1 = default_eval_frame1_unhooked;
-    if (Py_UNLIKELY(!(default_eval_frame_r1))) {
+    default_eval_frame = default_eval_frame1_unhooked;
+    if (Py_UNLIKELY(!(default_eval_frame))) {
         JUMP_TO_PREDICTED(Call_Generic);
     }
-    if (_PyRop_CallHasSelf(this_instr)) {
+    self_present9_has_self = _PyRop_CallHasSelf(this_instr);
+    if (self_present9_has_self) {
         goto rop_Call_BoundExact_self_present9_Self;
     }
     goto rop_Call_BoundExact_self_present9_No;
     rop_Call_BoundExact_self_present9_Self:
     self_present9_self = _PyRop_CallSelfOperand(frame, this_instr);
-    self_present_r8 = _PyValue_BorrowPresent(self_present9_self);
+    self_present9_present = _PyValue_BorrowPresent(self_present9_self);
+    self_absent2_self_present = self_present9_present;
     rop_Call_BoundExact_self_present9_rest:
-    if (self_present_r8) {
+    if (self_absent2_self_present) {
         goto rop_Call_BoundExact_self_absent2_Present;
     }
     goto rop_Call_BoundExact_self_absent2_Absent;
     rop_Call_BoundExact_self_absent2_Present:
-    self_absent_r2 = false;
+    self_absent = false;
     rop_Call_BoundExact_self_absent2_rest:
-    if (Py_UNLIKELY(!(self_absent_r2))) {
+    if (Py_UNLIKELY(!(self_absent))) {
         JUMP_TO_PREDICTED(Call_Generic);
     }
-    method_version3_fn = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
-    if (PyValue_IsPointerSpace(method_version3_fn)) {
+    fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
+    exact_method8_is_object = PyValue_IsPointerSpace(fn_v);
+    if (exact_method8_is_object) {
         goto rop_Call_BoundExact_exact_method8_Object;
     }
     goto rop_Call_BoundExact_exact_method8_No;
     rop_Call_BoundExact_exact_method8_Object:
-    exact_method8_o = PyValue_AsKnownObjectBorrow(method_version3_fn);
+    exact_method8_o = PyValue_AsKnownObjectBorrow(fn_v);
     exact_method8_type = ((PyObject *)(exact_method8_o))->ob_type;
     exact_method8_of = (&PyMethod_Type);
     exact_method8_exact = (exact_method8_type == exact_method8_of);
-    exact_method_r7 = exact_method8_exact;
+    method_version3_exact_method = exact_method8_exact;
     rop_Call_BoundExact_exact_method8_rest:
-    if (exact_method_r7) {
+    if (method_version3_exact_method) {
         goto rop_Call_BoundExact_method_version3_Method;
     }
     goto rop_Call_BoundExact_method_version3_No;
     rop_Call_BoundExact_method_version3_Method:
-    method_version3_m = ((PyMethodObject *)(PyValue_AsKnownObjectBorrow(method_version3_fn)));
+    method_version3_m = ((PyMethodObject *)(PyValue_AsKnownObjectBorrow(fn_v)));
     method_version3_callee = ((PyMethodObject *)(method_version3_m))->im_func;
     exact_function_object7_type = ((PyObject *)(method_version3_callee))->ob_type;
     exact_function_object7_of = (&PyFunction_Type);
     exact_function_object7_exact = (exact_function_object7_type == exact_function_object7_of);
-    exact_function_object_r6 = exact_function_object7_exact;
-    if (exact_function_object_r6) {
+    method_version3_exact_function_object = exact_function_object7_exact;
+    if (method_version3_exact_function_object) {
         goto rop_Call_BoundExact_method_version3_Function;
     }
     goto rop_Call_BoundExact_method_version3_No;
@@ -12759,17 +13636,17 @@ IR_OUTLINED_FN(Out_Call_BoundExact_entry) {
     method_version3_version = ((PyFunctionObject *)(method_version3_func))->func_version;
     method_version3_want = (((_PyFbCall *)IR_FB(IR_D(ir_word))))->func_version;
     method_version3_same = (method_version3_version == method_version3_want);
-    method_version_r3 = method_version3_same;
+    method_version = method_version3_same;
     rop_Call_BoundExact_method_version3_rest:
-    if (Py_UNLIKELY(!(method_version_r3))) {
+    if (Py_UNLIKELY(!(method_version))) {
         JUMP_TO_PREDICTED(Call_Generic);
     }
-    no_weakrefs4_fn = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
-    no_weakrefs4_m = ((PyMethodObject *)(PyValue_AsKnownObjectBorrow(no_weakrefs4_fn)));
+    fn_v1 = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
+    no_weakrefs4_m = ((PyMethodObject *)(PyValue_AsKnownObjectBorrow(fn_v1)));
     no_weakrefs4_refs = ((PyMethodObject *)(no_weakrefs4_m))->im_weakreflist;
     no_weakrefs4_none = (no_weakrefs4_refs == 0);
-    no_weakrefs_r4 = no_weakrefs4_none;
-    if (Py_UNLIKELY(!(no_weakrefs_r4))) {
+    no_weakrefs = no_weakrefs4_none;
+    if (Py_UNLIKELY(!(no_weakrefs))) {
         JUMP_TO_PREDICTED(Call_Generic);
     }
     space5_top = ((PyThreadState *)(tstate))->datastack_top;
@@ -12781,8 +13658,8 @@ IR_OUTLINED_FN(Out_Call_BoundExact_entry) {
     space5_bytes = ((size_t)(space5_words) << (size_t)(3));
     space5_room = ((size_t)(space5_limit) - (size_t)(space5_top));
     space5_fits = ((uint64_t)(space5_bytes) < (uint64_t)(space5_room));
-    space_r5 = space5_fits;
-    if (Py_UNLIKELY(!(space_r5))) {
+    space = space5_fits;
+    if (Py_UNLIKELY(!(space))) {
         JUMP_TO_PREDICTED(Call_Generic);
     }
     push_bound_exact6_ce = (&(((_PyFbCall *)IR_FB(IR_D(ir_word))))->callee);
@@ -12810,16 +13687,16 @@ IR_OUTLINED_FN(Out_Call_BoundExact_entry) {
     c = push_bound_exact6_c;
     ROP_ENTER(c, IR_A(ir_word));
     rop_Call_BoundExact_self_present9_No:
-    self_present_r8 = false;
+    self_absent2_self_present = false;
     goto rop_Call_BoundExact_self_present9_rest;
     rop_Call_BoundExact_self_absent2_Absent:
-    self_absent_r2 = true;
+    self_absent = true;
     goto rop_Call_BoundExact_self_absent2_rest;
     rop_Call_BoundExact_exact_method8_No:
-    exact_method_r7 = false;
+    method_version3_exact_method = false;
     goto rop_Call_BoundExact_exact_method8_rest;
     rop_Call_BoundExact_method_version3_No:
-    method_version_r3 = false;
+    method_version = false;
     goto rop_Call_BoundExact_method_version3_rest;
 }
 #undef IR_SHARED_REGION
@@ -12839,9 +13716,12 @@ IR_OUTLINED_HOT_JIT_ENTRY(Out_Call_BoundExact_entry)
             PyInterpreterState * default_eval_frame1_interp;
             void * default_eval_frame1_hook;
             bool default_eval_frame1_unhooked;
+            bool self_present9_has_self;
             PyValueBorrow self_present9_self;
+            bool self_present9_present;
             PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
-            PyValueBorrow method_version3_fn;
+            PyValueBorrow fn_v;
+            bool exact_method8_is_object;
             PyObject * exact_method8_o;
             PyTypeObject * exact_method8_type;
             PyTypeObject * exact_method8_of;
@@ -12855,7 +13735,7 @@ IR_OUTLINED_HOT_JIT_ENTRY(Out_Call_BoundExact_entry)
             uint32_t method_version3_version;
             uint32_t method_version3_want;
             bool method_version3_same;
-            PyValueBorrow no_weakrefs4_fn;
+            PyValueBorrow fn_v1;
             PyMethodObject * no_weakrefs4_m;
             PyObject * no_weakrefs4_refs;
             bool no_weakrefs4_none;
@@ -12880,15 +13760,15 @@ IR_OUTLINED_HOT_JIT_ENTRY(Out_Call_BoundExact_entry)
             _PyInterpreterFrame * push_bound_exact6_c;
             uint8_t push_bound_exact6_first;
             uint16_t push_bound_exact6_count;
-            bool default_eval_frame_r1;
-            bool self_absent_r2;
-            bool method_version_r3;
-            bool no_weakrefs_r4;
-            bool space_r5;
+            bool default_eval_frame;
+            bool self_absent;
+            bool method_version;
+            bool no_weakrefs;
+            bool space;
             _PyInterpreterFrame * c;
-            bool exact_function_object_r6;
-            bool exact_method_r7;
-            bool self_present_r8;
+            bool method_version3_exact_function_object;
+            bool method_version3_exact_method;
+            bool self_absent2_self_present;
             IR_OUTLINE_HOT_GOTO(Out_Call_BoundExact_entry);
         }
 
@@ -12904,56 +13784,65 @@ IR_OUTLINED_HOT_JIT_ENTRY(Out_Call_BoundExact_entry)
             PyInterpreterState * default_eval_frame1_interp;
             void * default_eval_frame1_hook;
             bool default_eval_frame1_unhooked;
+            bool self_present6_has_self;
             PyValueBorrow self_present6_self;
+            bool self_present6_present;
             PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
-            PyValueBorrow class_version3_fn;
+            PyValueBorrow fn_v;
+            bool class_version3_is_object;
             uint32_t class_version3_want;
             bool class_version3_live;
             PyObject * class_version3_o;
             PyTypeObject * is_type5_type;
             uint64_t is_type5_flags;
+            uint64_t is_type5_type_subclass_flag;
             uint64_t is_type5_subclass;
             bool is_type5_is_type;
             PyTypeObject * class_version3_t;
             uint32_t class_version3_version;
             bool class_version3_same;
+            PyValueBorrow fn_v1;
+            bool init_frame_ready;
             int32_t recursion_budget4_left;
             bool recursion_budget4_enough;
             void * ret1;
             _PyInterpreterFrame * c;
-            bool default_eval_frame_r1;
-            bool self_absent_r2;
-            bool class_version_r3;
-            bool recursion_budget_r4;
-            bool is_type_r5;
-            bool self_present_r6;
+            bool default_eval_frame;
+            bool self_absent;
+            bool class_version;
+            bool recursion_budget;
+            bool class_version3_is_type;
+            bool self_absent2_self_present;
             default_eval_frame1_interp = ((PyThreadState *)(tstate))->interp;
             default_eval_frame1_hook = ((PyInterpreterState *)(default_eval_frame1_interp))->eval_frame;
             default_eval_frame1_unhooked = (default_eval_frame1_hook == 0);
-            default_eval_frame_r1 = default_eval_frame1_unhooked;
-            if (Py_UNLIKELY(!(default_eval_frame_r1))) {
+            default_eval_frame = default_eval_frame1_unhooked;
+            if (Py_UNLIKELY(!(default_eval_frame))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
-            if (_PyRop_CallHasSelf(this_instr)) {
+            self_present6_has_self = _PyRop_CallHasSelf(this_instr);
+            if (self_present6_has_self) {
                 goto rop_Call_Init_self_present6_Self;
             }
             goto rop_Call_Init_self_present6_No;
             rop_Call_Init_self_present6_Self:
             self_present6_self = _PyRop_CallSelfOperand(frame, this_instr);
-            self_present_r6 = _PyValue_BorrowPresent(self_present6_self);
+            self_present6_present = _PyValue_BorrowPresent(self_present6_self);
+            self_absent2_self_present = self_present6_present;
             rop_Call_Init_self_present6_rest:
-            if (self_present_r6) {
+            if (self_absent2_self_present) {
                 goto rop_Call_Init_self_absent2_Present;
             }
             goto rop_Call_Init_self_absent2_Absent;
             rop_Call_Init_self_absent2_Present:
-            self_absent_r2 = false;
+            self_absent = false;
             rop_Call_Init_self_absent2_rest:
-            if (Py_UNLIKELY(!(self_absent_r2))) {
+            if (Py_UNLIKELY(!(self_absent))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
-            class_version3_fn = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
-            if (PyValue_IsPointerSpace(class_version3_fn)) {
+            fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
+            class_version3_is_object = PyValue_IsPointerSpace(fn_v);
+            if (class_version3_is_object) {
                 goto rop_Call_Init_class_version3_Object;
             }
             goto rop_Call_Init_class_version3_No;
@@ -12965,13 +13854,14 @@ IR_OUTLINED_HOT_JIT_ENTRY(Out_Call_BoundExact_entry)
             }
             goto rop_Call_Init_class_version3_No;
             rop_Call_Init_class_version3_Live:
-            class_version3_o = PyValue_AsKnownObjectBorrow(class_version3_fn);
+            class_version3_o = PyValue_AsKnownObjectBorrow(fn_v);
             is_type5_type = ((PyObject *)(class_version3_o))->ob_type;
             is_type5_flags = FT_ATOMIC_LOAD_UINT64_RELAXED(((PyTypeObject *)(is_type5_type))->tp_flags);
-            is_type5_subclass = ((uint64_t)(is_type5_flags) & (uint64_t)(((uint64_t)(Py_TPFLAGS_TYPE_SUBCLASS))));
+            is_type5_type_subclass_flag = ((uint64_t)(Py_TPFLAGS_TYPE_SUBCLASS));
+            is_type5_subclass = ((uint64_t)(is_type5_flags) & (uint64_t)(is_type5_type_subclass_flag));
             is_type5_is_type = (is_type5_subclass != 0);
-            is_type_r5 = is_type5_is_type;
-            if (is_type_r5) {
+            class_version3_is_type = is_type5_is_type;
+            if (class_version3_is_type) {
                 goto rop_Call_Init_class_version3_Type;
             }
             goto rop_Call_Init_class_version3_No;
@@ -12979,18 +13869,20 @@ IR_OUTLINED_HOT_JIT_ENTRY(Out_Call_BoundExact_entry)
             class_version3_t = ((PyTypeObject *)(class_version3_o));
             class_version3_version = FT_ATOMIC_LOAD_UINT32_RELAXED(((PyTypeObject *)(class_version3_t))->tp_version_tag);
             class_version3_same = (class_version3_version == class_version3_want);
-            class_version_r3 = class_version3_same;
+            class_version = class_version3_same;
             rop_Call_Init_class_version3_rest:
-            if (Py_UNLIKELY(!(class_version_r3))) {
+            if (Py_UNLIKELY(!(class_version))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
-            if (Py_UNLIKELY(!_PyRop_InitFrameReady(tstate, PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0))))) {
+            fn_v1 = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
+            init_frame_ready = _PyRop_InitFrameReady(tstate, fn_v1);
+            if (Py_UNLIKELY(!(init_frame_ready))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
             recursion_budget4_left = ((PyThreadState *)(tstate))->py_recursion_remaining;
             recursion_budget4_enough = ((int64_t)(1) < (int64_t)(recursion_budget4_left));
-            recursion_budget_r4 = recursion_budget4_enough;
-            if (Py_UNLIKELY(!(recursion_budget_r4))) {
+            recursion_budget = recursion_budget4_enough;
+            if (Py_UNLIKELY(!(recursion_budget))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
             IR_PUBLISH_IP();
@@ -13001,13 +13893,13 @@ IR_OUTLINED_HOT_JIT_ENTRY(Out_Call_BoundExact_entry)
             c = ret1;
             ROP_ENTER(c, IR_A(ir_word));
             rop_Call_Init_self_present6_No:
-            self_present_r6 = false;
+            self_absent2_self_present = false;
             goto rop_Call_Init_self_present6_rest;
             rop_Call_Init_self_absent2_Absent:
-            self_absent_r2 = true;
+            self_absent = true;
             goto rop_Call_Init_self_absent2_rest;
             rop_Call_Init_class_version3_No:
-            class_version_r3 = false;
+            class_version = false;
             goto rop_Call_Init_class_version3_rest;
             rop_Call_Init_Failed:
             PROCESS_ERROR_AT(RAISE, 45, this_instr);
@@ -13026,7 +13918,8 @@ IR_OUTLINED_HOT_JIT_ENTRY(Out_Call_BoundExact_entry)
             void * default_eval_frame1_hook;
             bool default_eval_frame1_unhooked;
             PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
-            PyValueBorrow function_version2_fn;
+            PyValueBorrow fn_v;
+            bool exact_function4_is_object;
             PyObject * exact_function4_o;
             PyTypeObject * exact_function4_type;
             PyTypeObject * exact_function4_of;
@@ -13035,6 +13928,7 @@ IR_OUTLINED_HOT_JIT_ENTRY(Out_Call_BoundExact_entry)
             uint32_t function_version2_version;
             uint32_t function_version2_want;
             bool function_version2_same;
+            bool exact_positional3_has_self;
             PyValueBorrow exact_positional3_self;
             bool exact_positional3_present;
             _PyFbCallee * exact_positional3_ce;
@@ -13045,44 +13939,46 @@ IR_OUTLINED_HOT_JIT_ENTRY(Out_Call_BoundExact_entry)
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             PyValue z;
-            bool default_eval_frame_r1;
-            bool function_version_r2;
-            bool exact_positional_r3;
-            bool exact_function_r4;
+            bool default_eval_frame;
+            bool function_version;
+            bool exact_positional;
+            bool function_version2_exact_function;
             default_eval_frame1_interp = ((PyThreadState *)(tstate))->interp;
             default_eval_frame1_hook = ((PyInterpreterState *)(default_eval_frame1_interp))->eval_frame;
             default_eval_frame1_unhooked = (default_eval_frame1_hook == 0);
-            default_eval_frame_r1 = default_eval_frame1_unhooked;
-            if (Py_UNLIKELY(!(default_eval_frame_r1))) {
+            default_eval_frame = default_eval_frame1_unhooked;
+            if (Py_UNLIKELY(!(default_eval_frame))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
-            function_version2_fn = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
-            if (PyValue_IsPointerSpace(function_version2_fn)) {
+            fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
+            exact_function4_is_object = PyValue_IsPointerSpace(fn_v);
+            if (exact_function4_is_object) {
                 goto rop_Call_Generator_exact_function4_Object;
             }
             goto rop_Call_Generator_exact_function4_No;
             rop_Call_Generator_exact_function4_Object:
-            exact_function4_o = PyValue_AsKnownObjectBorrow(function_version2_fn);
+            exact_function4_o = PyValue_AsKnownObjectBorrow(fn_v);
             exact_function4_type = ((PyObject *)(exact_function4_o))->ob_type;
             exact_function4_of = (&PyFunction_Type);
             exact_function4_exact = (exact_function4_type == exact_function4_of);
-            exact_function_r4 = exact_function4_exact;
+            function_version2_exact_function = exact_function4_exact;
             rop_Call_Generator_exact_function4_rest:
-            if (exact_function_r4) {
+            if (function_version2_exact_function) {
                 goto rop_Call_Generator_function_version2_Function;
             }
             goto rop_Call_Generator_function_version2_No;
             rop_Call_Generator_function_version2_Function:
-            function_version2_func = ((PyFunctionObject *)(PyValue_AsKnownObjectBorrow(function_version2_fn)));
+            function_version2_func = ((PyFunctionObject *)(PyValue_AsKnownObjectBorrow(fn_v)));
             function_version2_version = ((PyFunctionObject *)(function_version2_func))->func_version;
             function_version2_want = (((_PyFbCall *)IR_FB(IR_D(ir_word))))->func_version;
             function_version2_same = (function_version2_version == function_version2_want);
-            function_version_r2 = function_version2_same;
+            function_version = function_version2_same;
             rop_Call_Generator_function_version2_rest:
-            if (Py_UNLIKELY(!(function_version_r2))) {
+            if (Py_UNLIKELY(!(function_version))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
-            if (_PyRop_CallHasSelf(this_instr)) {
+            exact_positional3_has_self = _PyRop_CallHasSelf(this_instr);
+            if (exact_positional3_has_self) {
                 goto rop_Call_Generator_exact_positional3_Self;
             }
             goto rop_Call_Generator_exact_positional3_Fixed;
@@ -13093,9 +13989,9 @@ IR_OUTLINED_HOT_JIT_ENTRY(Out_Call_BoundExact_entry)
             exact_positional3_counted = ((_PyFbCallee *)(exact_positional3_ce))->self_present;
             exact_positional3_wanted = (exact_positional3_counted != 0);
             exact_positional3_same = (exact_positional3_present == exact_positional3_wanted);
-            exact_positional_r3 = exact_positional3_same;
+            exact_positional = exact_positional3_same;
             rop_Call_Generator_exact_positional3_rest:
-            if (Py_UNLIKELY(!(exact_positional_r3))) {
+            if (Py_UNLIKELY(!(exact_positional))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
             IR_PUBLISH_IP();
@@ -13115,13 +14011,13 @@ IR_OUTLINED_HOT_JIT_ENTRY(Out_Call_BoundExact_entry)
             ROP_TAIL_PARK_FIRST(old_dst);
             ROP_TAIL_DISPATCH();
             rop_Call_Generator_exact_function4_No:
-            exact_function_r4 = false;
+            function_version2_exact_function = false;
             goto rop_Call_Generator_exact_function4_rest;
             rop_Call_Generator_function_version2_No:
-            function_version_r2 = false;
+            function_version = false;
             goto rop_Call_Generator_function_version2_rest;
             rop_Call_Generator_exact_positional3_Fixed:
-            exact_positional_r3 = true;
+            exact_positional = true;
             goto rop_Call_Generator_exact_positional3_rest;
             rop_Call_Generator_Failed:
             PROCESS_ERROR_AT(RAISE, 45, this_instr);
@@ -13140,11 +14036,15 @@ IR_OUTLINED_FN(Cold_InitResult_Check_Wrong) {
     (void)this_instr;
     next_instr += 1;
     PyValue *const home_value = &IR_SLOT(IR_A(ir_word));
+    PyValueBorrow value_v;
+    bool is_none;
     PyValue own_value = PyValue_NULL;
+    PyValueBorrow value_v1;
     goto rop_InitResult_Check_Wrong;
     rop_InitResult_Check_Wrong:
+    value_v1 = PyValue_Borrow(IR_HOME_LOAD(home_value, A, 0));
     IR_PUBLISH_IP();
-    _PyRop_InitResultError(PyValue_Borrow(IR_HOME_LOAD(home_value, A, 0)));
+    _PyRop_InitResultError(value_v1);
     PROCESS_ERROR_AT(RAISE, 118, this_instr);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_InitResult_Check_Wrong)
@@ -13160,8 +14060,13 @@ IR_OUTLINED_JIT_ENTRY(Cold_InitResult_Check_Wrong)
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_InitResult_Check);
             PyValue *const home_value = &IR_SLOT(IR_A(ir_word));
+            PyValueBorrow value_v;
+            bool is_none;
             PyValue own_value = PyValue_NULL;
-            if (Py_UNLIKELY(!PyValue_IsNone(PyValue_Borrow(IR_HOME_LOAD(home_value, A, 0))))) {
+            PyValueBorrow value_v1;
+            value_v = PyValue_Borrow(IR_HOME_LOAD(home_value, A, 0));
+            is_none = PyValue_IsNone(value_v);
+            if (Py_UNLIKELY(!(is_none))) {
                 goto rop_InitResult_Check_Wrong;
             }
             if (!(ir_word & IR_F_LOCAL_A)) {
@@ -13194,13 +14099,16 @@ IR_OUTLINED_FN(Cold_Call_Observed_EventFailed) {
     (void)this_instr;
     next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
     PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow fn_v;
     PyValue fo;
     int ret1;
+    bool python_target_held;
     void * ret2;
     PyValue ret3;
     PyValue own_fn = PyValue_NULL;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+    bool polls;
     int ret4;
     PyValue efo;
     PyValue rfo;
@@ -13229,13 +14137,16 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Observed_EventFailed)
             next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
             INSTRUCTION_STATS(ROP_HANDLER_Call_Observed);
             PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
+            PyValueBorrow fn_v;
             PyValue fo;
             int ret1;
+            bool python_target_held;
             void * ret2;
             PyValue ret3;
             PyValue own_fn = PyValue_NULL;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+            bool polls;
             int ret4;
             PyValue efo;
             PyValue rfo;
@@ -13243,7 +14154,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Observed_EventFailed)
             _PyInterpreterFrame * c;
             PyValue nfo;
             PyValue z;
-            fo = PyValue_DUP(PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0)));
+            fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
+            fo = PyValue_DUP(fn_v);
             IR_PUBLISH_IP();
             IR_STUB_ESCAPE();
             ret1 = _PyRop_CallEvent(tstate, frame, this_instr, home_fn, this_instr);
@@ -13253,7 +14165,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Observed_EventFailed)
                 goto rop_Call_Observed_EventFailed;
             }
             rfo = fo;
-            if (_PyRop_PythonTargetHeld(tstate, frame, rfo, this_instr)) {
+            python_target_held = _PyRop_PythonTargetHeld(tstate, frame, rfo, this_instr);
+            if (python_target_held) {
                 pfo = rfo;
                 goto rop_Call_Observed_Python;
             }
@@ -13288,7 +14201,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Observed_EventFailed)
             _PyRop_SpendArgs(frame, this_instr, home_dst);
             _PyValue_XCloseDraining(own_fn);
             _PyValue_XCloseDraining(old_dst);
-            if (_PyRop_Polls((((uint32_t)(ir_word) >> 15) & 1u))) {
+            polls = _PyRop_Polls((((uint32_t)(ir_word) >> 15) & 1u));
+            if (polls) {
                 goto rop_Call_Observed_Poll;
             }
             goto rop_Call_Observed_Next;
@@ -13529,6 +14443,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_Observed)
             PyValue *const home_value = &IR_SLOT(IR_A(ir_word));
             PyValue r;
             PyValue ret1;
+            bool generator_frame;
             _PyInterpreterFrame * gcaller;
             _PyInterpreterFrame * gdying;
             _PyInterpreterFrame * caller;
@@ -13550,7 +14465,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_Observed)
             }
             v = ret1;
             IR_MARK_DEPARTURE();
-            if (_PyRop_GeneratorFrame(frame)) {
+            generator_frame = _PyRop_GeneratorFrame(frame);
+            if (generator_frame) {
                 goto rop_Return_Observed_Generator;
             }
             goto rop_Return_Observed_Thread;
@@ -13603,12 +14519,14 @@ IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_Observed)
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_MaterializeKwargs_Pending);
             PyValue *const home_local = &IR_SLOT(IR_A(ir_word));
+            bool kwargs_pending;
             PyValue ret1;
             PyValue old_local;
             PyValue new_kwargs;
             PyValue z;
             IR_PUBLISH_IP();
-            if (_PyRop_KwargsPending(frame, home_local)) {
+            kwargs_pending = _PyRop_KwargsPending(frame, home_local);
+            if (kwargs_pending) {
                 goto rop_MaterializeKwargs_Pending_Make;
             }
             goto rop_MaterializeKwargs_Pending_Done;
@@ -13646,7 +14564,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_Observed)
             void * default_eval_frame1_hook;
             bool default_eval_frame1_unhooked;
             PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
-            PyValueBorrow function_version2_fn;
+            PyValueBorrow fn_v;
+            bool exact_function3_is_object;
             PyObject * exact_function3_o;
             PyTypeObject * exact_function3_type;
             PyTypeObject * exact_function3_of;
@@ -13657,40 +14576,41 @@ IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_Observed)
             bool function_version2_same;
             void * ret1;
             _PyInterpreterFrame * c;
-            bool default_eval_frame_r1;
-            bool function_version_r2;
-            bool exact_function_r3;
+            bool default_eval_frame;
+            bool function_version;
+            bool function_version2_exact_function;
             default_eval_frame1_interp = ((PyThreadState *)(tstate))->interp;
             default_eval_frame1_hook = ((PyInterpreterState *)(default_eval_frame1_interp))->eval_frame;
             default_eval_frame1_unhooked = (default_eval_frame1_hook == 0);
-            default_eval_frame_r1 = default_eval_frame1_unhooked;
-            if (Py_UNLIKELY(!(default_eval_frame_r1))) {
+            default_eval_frame = default_eval_frame1_unhooked;
+            if (Py_UNLIKELY(!(default_eval_frame))) {
                 JUMP_TO_PREDICTED(CallKw_Generic);
             }
-            function_version2_fn = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
-            if (PyValue_IsPointerSpace(function_version2_fn)) {
+            fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
+            exact_function3_is_object = PyValue_IsPointerSpace(fn_v);
+            if (exact_function3_is_object) {
                 goto rop_CallKw_Plan_exact_function3_Object;
             }
             goto rop_CallKw_Plan_exact_function3_No;
             rop_CallKw_Plan_exact_function3_Object:
-            exact_function3_o = PyValue_AsKnownObjectBorrow(function_version2_fn);
+            exact_function3_o = PyValue_AsKnownObjectBorrow(fn_v);
             exact_function3_type = ((PyObject *)(exact_function3_o))->ob_type;
             exact_function3_of = (&PyFunction_Type);
             exact_function3_exact = (exact_function3_type == exact_function3_of);
-            exact_function_r3 = exact_function3_exact;
+            function_version2_exact_function = exact_function3_exact;
             rop_CallKw_Plan_exact_function3_rest:
-            if (exact_function_r3) {
+            if (function_version2_exact_function) {
                 goto rop_CallKw_Plan_function_version2_Function;
             }
             goto rop_CallKw_Plan_function_version2_No;
             rop_CallKw_Plan_function_version2_Function:
-            function_version2_func = ((PyFunctionObject *)(PyValue_AsKnownObjectBorrow(function_version2_fn)));
+            function_version2_func = ((PyFunctionObject *)(PyValue_AsKnownObjectBorrow(fn_v)));
             function_version2_version = ((PyFunctionObject *)(function_version2_func))->func_version;
             function_version2_want = (((_PyFbCall *)IR_FB(IR_D(ir_word))))->func_version;
             function_version2_same = (function_version2_version == function_version2_want);
-            function_version_r2 = function_version2_same;
+            function_version = function_version2_same;
             rop_CallKw_Plan_function_version2_rest:
-            if (Py_UNLIKELY(!(function_version_r2))) {
+            if (Py_UNLIKELY(!(function_version))) {
                 JUMP_TO_PREDICTED(CallKw_Generic);
             }
             IR_PUBLISH_IP();
@@ -13701,10 +14621,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_Observed)
             c = ret1;
             ROP_ENTER(c, IR_A(ir_word));
             rop_CallKw_Plan_exact_function3_No:
-            exact_function_r3 = false;
+            function_version2_exact_function = false;
             goto rop_CallKw_Plan_exact_function3_rest;
             rop_CallKw_Plan_function_version2_No:
-            function_version_r2 = false;
+            function_version = false;
             goto rop_CallKw_Plan_function_version2_rest;
             rop_CallKw_Plan_Failed:
             PROCESS_ERROR_AT(RAISE, 53, this_instr);
@@ -13723,7 +14643,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_Observed)
             void * default_eval_frame1_hook;
             bool default_eval_frame1_unhooked;
             PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
-            PyValueBorrow function_version2_fn;
+            PyValueBorrow fn_v;
+            bool exact_function3_is_object;
             PyObject * exact_function3_o;
             PyTypeObject * exact_function3_type;
             PyTypeObject * exact_function3_of;
@@ -13734,40 +14655,41 @@ IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_Observed)
             bool function_version2_same;
             void * ret1;
             _PyInterpreterFrame * c;
-            bool default_eval_frame_r1;
-            bool function_version_r2;
-            bool exact_function_r3;
+            bool default_eval_frame;
+            bool function_version;
+            bool function_version2_exact_function;
             default_eval_frame1_interp = ((PyThreadState *)(tstate))->interp;
             default_eval_frame1_hook = ((PyInterpreterState *)(default_eval_frame1_interp))->eval_frame;
             default_eval_frame1_unhooked = (default_eval_frame1_hook == 0);
-            default_eval_frame_r1 = default_eval_frame1_unhooked;
-            if (Py_UNLIKELY(!(default_eval_frame_r1))) {
+            default_eval_frame = default_eval_frame1_unhooked;
+            if (Py_UNLIKELY(!(default_eval_frame))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
-            function_version2_fn = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
-            if (PyValue_IsPointerSpace(function_version2_fn)) {
+            fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
+            exact_function3_is_object = PyValue_IsPointerSpace(fn_v);
+            if (exact_function3_is_object) {
                 goto rop_Call_PyGeneral_exact_function3_Object;
             }
             goto rop_Call_PyGeneral_exact_function3_No;
             rop_Call_PyGeneral_exact_function3_Object:
-            exact_function3_o = PyValue_AsKnownObjectBorrow(function_version2_fn);
+            exact_function3_o = PyValue_AsKnownObjectBorrow(fn_v);
             exact_function3_type = ((PyObject *)(exact_function3_o))->ob_type;
             exact_function3_of = (&PyFunction_Type);
             exact_function3_exact = (exact_function3_type == exact_function3_of);
-            exact_function_r3 = exact_function3_exact;
+            function_version2_exact_function = exact_function3_exact;
             rop_Call_PyGeneral_exact_function3_rest:
-            if (exact_function_r3) {
+            if (function_version2_exact_function) {
                 goto rop_Call_PyGeneral_function_version2_Function;
             }
             goto rop_Call_PyGeneral_function_version2_No;
             rop_Call_PyGeneral_function_version2_Function:
-            function_version2_func = ((PyFunctionObject *)(PyValue_AsKnownObjectBorrow(function_version2_fn)));
+            function_version2_func = ((PyFunctionObject *)(PyValue_AsKnownObjectBorrow(fn_v)));
             function_version2_version = ((PyFunctionObject *)(function_version2_func))->func_version;
             function_version2_want = (((_PyFbCall *)IR_FB(IR_D(ir_word))))->func_version;
             function_version2_same = (function_version2_version == function_version2_want);
-            function_version_r2 = function_version2_same;
+            function_version = function_version2_same;
             rop_Call_PyGeneral_function_version2_rest:
-            if (Py_UNLIKELY(!(function_version_r2))) {
+            if (Py_UNLIKELY(!(function_version))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
             IR_PUBLISH_IP();
@@ -13778,10 +14700,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_Observed)
             c = ret1;
             ROP_ENTER(c, IR_A(ir_word));
             rop_Call_PyGeneral_exact_function3_No:
-            exact_function_r3 = false;
+            function_version2_exact_function = false;
             goto rop_Call_PyGeneral_exact_function3_rest;
             rop_Call_PyGeneral_function_version2_No:
-            function_version_r2 = false;
+            function_version = false;
             goto rop_Call_PyGeneral_function_version2_rest;
             rop_Call_PyGeneral_Failed:
             PROCESS_ERROR_AT(RAISE, 45, this_instr);
@@ -13800,7 +14722,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_Observed)
             void * default_eval_frame1_hook;
             bool default_eval_frame1_unhooked;
             PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
-            PyValueBorrow function_version2_fn;
+            PyValueBorrow fn_v;
+            bool exact_function4_is_object;
             PyObject * exact_function4_o;
             PyTypeObject * exact_function4_type;
             PyTypeObject * exact_function4_of;
@@ -13811,6 +14734,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_Observed)
             bool function_version2_same;
             int32_t recursion_budget3_left;
             bool recursion_budget3_enough;
+            PyValueBorrow fn_v1;
+            bool plan_fits;
             PyValue ret1;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
@@ -13818,51 +14743,54 @@ IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_Observed)
             PyValue own_fn = PyValue_NULL;
             PyValue z;
             PyValue r;
-            bool default_eval_frame_r1;
-            bool function_version_r2;
-            bool recursion_budget_r3;
-            bool exact_function_r4;
+            bool default_eval_frame;
+            bool function_version;
+            bool recursion_budget;
+            bool function_version2_exact_function;
             default_eval_frame1_interp = ((PyThreadState *)(tstate))->interp;
             default_eval_frame1_hook = ((PyInterpreterState *)(default_eval_frame1_interp))->eval_frame;
             default_eval_frame1_unhooked = (default_eval_frame1_hook == 0);
-            default_eval_frame_r1 = default_eval_frame1_unhooked;
-            if (Py_UNLIKELY(!(default_eval_frame_r1))) {
+            default_eval_frame = default_eval_frame1_unhooked;
+            if (Py_UNLIKELY(!(default_eval_frame))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
-            function_version2_fn = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
-            if (PyValue_IsPointerSpace(function_version2_fn)) {
+            fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
+            exact_function4_is_object = PyValue_IsPointerSpace(fn_v);
+            if (exact_function4_is_object) {
                 goto rop_Call_PlanGenerator_exact_function4_Object;
             }
             goto rop_Call_PlanGenerator_exact_function4_No;
             rop_Call_PlanGenerator_exact_function4_Object:
-            exact_function4_o = PyValue_AsKnownObjectBorrow(function_version2_fn);
+            exact_function4_o = PyValue_AsKnownObjectBorrow(fn_v);
             exact_function4_type = ((PyObject *)(exact_function4_o))->ob_type;
             exact_function4_of = (&PyFunction_Type);
             exact_function4_exact = (exact_function4_type == exact_function4_of);
-            exact_function_r4 = exact_function4_exact;
+            function_version2_exact_function = exact_function4_exact;
             rop_Call_PlanGenerator_exact_function4_rest:
-            if (exact_function_r4) {
+            if (function_version2_exact_function) {
                 goto rop_Call_PlanGenerator_function_version2_Function;
             }
             goto rop_Call_PlanGenerator_function_version2_No;
             rop_Call_PlanGenerator_function_version2_Function:
-            function_version2_func = ((PyFunctionObject *)(PyValue_AsKnownObjectBorrow(function_version2_fn)));
+            function_version2_func = ((PyFunctionObject *)(PyValue_AsKnownObjectBorrow(fn_v)));
             function_version2_version = ((PyFunctionObject *)(function_version2_func))->func_version;
             function_version2_want = (((_PyFbCall *)IR_FB(IR_D(ir_word))))->func_version;
             function_version2_same = (function_version2_version == function_version2_want);
-            function_version_r2 = function_version2_same;
+            function_version = function_version2_same;
             rop_Call_PlanGenerator_function_version2_rest:
-            if (Py_UNLIKELY(!(function_version_r2))) {
+            if (Py_UNLIKELY(!(function_version))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
             recursion_budget3_left = ((PyThreadState *)(tstate))->py_recursion_remaining;
             recursion_budget3_enough = ((int64_t)(1) < (int64_t)(recursion_budget3_left));
-            recursion_budget_r3 = recursion_budget3_enough;
-            if (Py_UNLIKELY(!(recursion_budget_r3))) {
+            recursion_budget = recursion_budget3_enough;
+            if (Py_UNLIKELY(!(recursion_budget))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
+            fn_v1 = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
             IR_PUBLISH_IP();
-            if (_PyRop_PlanFits(tstate, frame, PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0)), this_instr, ((_PyFbCall *)IR_FB(IR_D(ir_word))))) {
+            plan_fits = _PyRop_PlanFits(tstate, frame, fn_v1, this_instr, ((_PyFbCall *)IR_FB(IR_D(ir_word))));
+            if (plan_fits) {
                 goto rop_Call_PlanGenerator_Planned;
             }
             goto rop_Call_PlanGenerator_Vector;
@@ -13883,10 +14811,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_Observed)
             ROP_TAIL_PARK_FIRST(old_dst);
             ROP_TAIL_DISPATCH();
             rop_Call_PlanGenerator_exact_function4_No:
-            exact_function_r4 = false;
+            function_version2_exact_function = false;
             goto rop_Call_PlanGenerator_exact_function4_rest;
             rop_Call_PlanGenerator_function_version2_No:
-            function_version_r2 = false;
+            function_version = false;
             goto rop_Call_PlanGenerator_function_version2_rest;
             rop_Call_PlanGenerator_Vector:
             IR_STUB_ESCAPE();
@@ -13934,9 +14862,12 @@ IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_Observed)
             PyInterpreterState * default_eval_frame1_interp;
             void * default_eval_frame1_hook;
             bool default_eval_frame1_unhooked;
+            bool self_present6_has_self;
             PyValueBorrow self_present6_self;
+            bool self_present6_present;
             PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
-            PyValueBorrow method_version3_fn;
+            PyValueBorrow fn_v;
+            bool exact_method5_is_object;
             PyObject * exact_method5_o;
             PyTypeObject * exact_method5_type;
             PyTypeObject * exact_method5_of;
@@ -13950,6 +14881,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_Observed)
             uint32_t method_version3_version;
             uint32_t method_version3_want;
             bool method_version3_same;
+            bool python_target;
             void * ret1;
             PyValue ret2;
             PyValue own_fn = PyValue_NULL;
@@ -13957,61 +14889,64 @@ IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_Observed)
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             _PyInterpreterFrame * c;
             PyValue z;
-            bool default_eval_frame_r1;
-            bool self_absent_r2;
-            bool method_version_r3;
-            bool exact_function_object_r4;
-            bool exact_method_r5;
-            bool self_present_r6;
+            bool default_eval_frame;
+            bool self_absent;
+            bool method_version;
+            bool method_version3_exact_function_object;
+            bool method_version3_exact_method;
+            bool self_absent2_self_present;
             default_eval_frame1_interp = ((PyThreadState *)(tstate))->interp;
             default_eval_frame1_hook = ((PyInterpreterState *)(default_eval_frame1_interp))->eval_frame;
             default_eval_frame1_unhooked = (default_eval_frame1_hook == 0);
-            default_eval_frame_r1 = default_eval_frame1_unhooked;
-            if (Py_UNLIKELY(!(default_eval_frame_r1))) {
+            default_eval_frame = default_eval_frame1_unhooked;
+            if (Py_UNLIKELY(!(default_eval_frame))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
-            if (_PyRop_CallHasSelf(this_instr)) {
+            self_present6_has_self = _PyRop_CallHasSelf(this_instr);
+            if (self_present6_has_self) {
                 goto rop_Call_BoundGeneral_self_present6_Self;
             }
             goto rop_Call_BoundGeneral_self_present6_No;
             rop_Call_BoundGeneral_self_present6_Self:
             self_present6_self = _PyRop_CallSelfOperand(frame, this_instr);
-            self_present_r6 = _PyValue_BorrowPresent(self_present6_self);
+            self_present6_present = _PyValue_BorrowPresent(self_present6_self);
+            self_absent2_self_present = self_present6_present;
             rop_Call_BoundGeneral_self_present6_rest:
-            if (self_present_r6) {
+            if (self_absent2_self_present) {
                 goto rop_Call_BoundGeneral_self_absent2_Present;
             }
             goto rop_Call_BoundGeneral_self_absent2_Absent;
             rop_Call_BoundGeneral_self_absent2_Present:
-            self_absent_r2 = false;
+            self_absent = false;
             rop_Call_BoundGeneral_self_absent2_rest:
-            if (Py_UNLIKELY(!(self_absent_r2))) {
+            if (Py_UNLIKELY(!(self_absent))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
-            method_version3_fn = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
-            if (PyValue_IsPointerSpace(method_version3_fn)) {
+            fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
+            exact_method5_is_object = PyValue_IsPointerSpace(fn_v);
+            if (exact_method5_is_object) {
                 goto rop_Call_BoundGeneral_exact_method5_Object;
             }
             goto rop_Call_BoundGeneral_exact_method5_No;
             rop_Call_BoundGeneral_exact_method5_Object:
-            exact_method5_o = PyValue_AsKnownObjectBorrow(method_version3_fn);
+            exact_method5_o = PyValue_AsKnownObjectBorrow(fn_v);
             exact_method5_type = ((PyObject *)(exact_method5_o))->ob_type;
             exact_method5_of = (&PyMethod_Type);
             exact_method5_exact = (exact_method5_type == exact_method5_of);
-            exact_method_r5 = exact_method5_exact;
+            method_version3_exact_method = exact_method5_exact;
             rop_Call_BoundGeneral_exact_method5_rest:
-            if (exact_method_r5) {
+            if (method_version3_exact_method) {
                 goto rop_Call_BoundGeneral_method_version3_Method;
             }
             goto rop_Call_BoundGeneral_method_version3_No;
             rop_Call_BoundGeneral_method_version3_Method:
-            method_version3_m = ((PyMethodObject *)(PyValue_AsKnownObjectBorrow(method_version3_fn)));
+            method_version3_m = ((PyMethodObject *)(PyValue_AsKnownObjectBorrow(fn_v)));
             method_version3_callee = ((PyMethodObject *)(method_version3_m))->im_func;
             exact_function_object4_type = ((PyObject *)(method_version3_callee))->ob_type;
             exact_function_object4_of = (&PyFunction_Type);
             exact_function_object4_exact = (exact_function_object4_type == exact_function_object4_of);
-            exact_function_object_r4 = exact_function_object4_exact;
-            if (exact_function_object_r4) {
+            method_version3_exact_function_object = exact_function_object4_exact;
+            if (method_version3_exact_function_object) {
                 goto rop_Call_BoundGeneral_method_version3_Function;
             }
             goto rop_Call_BoundGeneral_method_version3_No;
@@ -14020,13 +14955,14 @@ IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_Observed)
             method_version3_version = ((PyFunctionObject *)(method_version3_func))->func_version;
             method_version3_want = (((_PyFbCall *)IR_FB(IR_D(ir_word))))->func_version;
             method_version3_same = (method_version3_version == method_version3_want);
-            method_version_r3 = method_version3_same;
+            method_version = method_version3_same;
             rop_Call_BoundGeneral_method_version3_rest:
-            if (Py_UNLIKELY(!(method_version_r3))) {
+            if (Py_UNLIKELY(!(method_version))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
             IR_PUBLISH_IP();
-            if (_PyRop_PythonTarget(tstate, frame, home_fn, this_instr)) {
+            python_target = _PyRop_PythonTarget(tstate, frame, home_fn, this_instr);
+            if (python_target) {
                 goto rop_Call_BoundGeneral_Python;
             }
             goto rop_Call_BoundGeneral_Created;
@@ -14038,16 +14974,16 @@ IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_Observed)
             c = ret1;
             ROP_ENTER(c, IR_A(ir_word));
             rop_Call_BoundGeneral_self_present6_No:
-            self_present_r6 = false;
+            self_absent2_self_present = false;
             goto rop_Call_BoundGeneral_self_present6_rest;
             rop_Call_BoundGeneral_self_absent2_Absent:
-            self_absent_r2 = true;
+            self_absent = true;
             goto rop_Call_BoundGeneral_self_absent2_rest;
             rop_Call_BoundGeneral_exact_method5_No:
-            exact_method_r5 = false;
+            method_version3_exact_method = false;
             goto rop_Call_BoundGeneral_exact_method5_rest;
             rop_Call_BoundGeneral_method_version3_No:
-            method_version_r3 = false;
+            method_version = false;
             goto rop_Call_BoundGeneral_method_version3_rest;
             rop_Call_BoundGeneral_Created:
             IR_STUB_ESCAPE();
@@ -14092,34 +15028,42 @@ IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_Observed)
             IR_PUBLISH_IP_ENTRY();
             next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
             INSTRUCTION_STATS(ROP_HANDLER_Call_Type1_LT);
+            bool self_present2_has_self;
             PyValueBorrow self_present2_self;
+            bool self_present2_present;
             PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
+            PyValueBorrow fn_v;
+            bool callee_is_type;
             PyValue z;
             PyValue own_fn = PyValue_NULL;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-            bool self_absent_r1;
-            bool self_present_r2;
+            bool self_absent;
+            bool self_absent1_self_present;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B)) == (IR_F_LOCAL_A));
-            if (_PyRop_CallHasSelf(this_instr)) {
+            self_present2_has_self = _PyRop_CallHasSelf(this_instr);
+            if (self_present2_has_self) {
                 goto rop_Call_Type1_LT_self_present2_Self;
             }
             goto rop_Call_Type1_LT_self_present2_No;
             rop_Call_Type1_LT_self_present2_Self:
             self_present2_self = _PyRop_CallSelfOperand(frame, this_instr);
-            self_present_r2 = _PyValue_BorrowPresent(self_present2_self);
+            self_present2_present = _PyValue_BorrowPresent(self_present2_self);
+            self_absent1_self_present = self_present2_present;
             rop_Call_Type1_LT_self_present2_rest:
-            if (self_present_r2) {
+            if (self_absent1_self_present) {
                 goto rop_Call_Type1_LT_self_absent1_Present;
             }
             goto rop_Call_Type1_LT_self_absent1_Absent;
             rop_Call_Type1_LT_self_absent1_Present:
-            self_absent_r1 = false;
+            self_absent = false;
             rop_Call_Type1_LT_self_absent1_rest:
-            if (Py_UNLIKELY(!(self_absent_r1))) {
+            if (Py_UNLIKELY(!(self_absent))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
-            if (Py_UNLIKELY(!_PyRop_CalleeIsType(PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0))))) {
+            fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
+            callee_is_type = _PyRop_CalleeIsType(fn_v);
+            if (Py_UNLIKELY(!(callee_is_type))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
             IR_PUBLISH_IP();
@@ -14143,10 +15087,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_Observed)
             rop_Call_Type1_LT_Tail0_Rest2:
             ROP_TAIL_DISPATCH();
             rop_Call_Type1_LT_self_present2_No:
-            self_present_r2 = false;
+            self_absent1_self_present = false;
             goto rop_Call_Type1_LT_self_present2_rest;
             rop_Call_Type1_LT_self_absent1_Absent:
-            self_absent_r1 = true;
+            self_absent = true;
             goto rop_Call_Type1_LT_self_absent1_rest;
         }
 
@@ -14159,33 +15103,41 @@ IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_Observed)
             IR_PUBLISH_IP_ENTRY();
             next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
             INSTRUCTION_STATS(ROP_HANDLER_Call_Type1);
+            bool self_present2_has_self;
             PyValueBorrow self_present2_self;
+            bool self_present2_present;
             PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
+            PyValueBorrow fn_v;
+            bool callee_is_type;
             PyValue z;
             PyValue own_fn = PyValue_NULL;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-            bool self_absent_r1;
-            bool self_present_r2;
-            if (_PyRop_CallHasSelf(this_instr)) {
+            bool self_absent;
+            bool self_absent1_self_present;
+            self_present2_has_self = _PyRop_CallHasSelf(this_instr);
+            if (self_present2_has_self) {
                 goto rop_Call_Type1_self_present2_Self;
             }
             goto rop_Call_Type1_self_present2_No;
             rop_Call_Type1_self_present2_Self:
             self_present2_self = _PyRop_CallSelfOperand(frame, this_instr);
-            self_present_r2 = _PyValue_BorrowPresent(self_present2_self);
+            self_present2_present = _PyValue_BorrowPresent(self_present2_self);
+            self_absent1_self_present = self_present2_present;
             rop_Call_Type1_self_present2_rest:
-            if (self_present_r2) {
+            if (self_absent1_self_present) {
                 goto rop_Call_Type1_self_absent1_Present;
             }
             goto rop_Call_Type1_self_absent1_Absent;
             rop_Call_Type1_self_absent1_Present:
-            self_absent_r1 = false;
+            self_absent = false;
             rop_Call_Type1_self_absent1_rest:
-            if (Py_UNLIKELY(!(self_absent_r1))) {
+            if (Py_UNLIKELY(!(self_absent))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
-            if (Py_UNLIKELY(!_PyRop_CalleeIsType(PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0))))) {
+            fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
+            callee_is_type = _PyRop_CalleeIsType(fn_v);
+            if (Py_UNLIKELY(!(callee_is_type))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
             IR_PUBLISH_IP();
@@ -14211,10 +15163,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_Observed)
             rop_Call_Type1_Tail0_Rest2:
             ROP_TAIL_DISPATCH();
             rop_Call_Type1_self_present2_No:
-            self_present_r2 = false;
+            self_absent1_self_present = false;
             goto rop_Call_Type1_self_present2_rest;
             rop_Call_Type1_self_absent1_Absent:
-            self_absent_r1 = true;
+            self_absent = true;
             goto rop_Call_Type1_self_absent1_rest;
         }
 
@@ -14230,16 +15182,21 @@ IR_OUTLINED_FN(Cold_Call_Str1_Failed) {
     _PyIRWord *const this_instr = next_instr;
     (void)this_instr;
     next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
+    bool self_present2_has_self;
     PyValueBorrow self_present2_self;
+    bool self_present2_present;
     PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow fn_v;
+    bool callee_is_str;
     PyValue ret1;
     PyValue own_fn = PyValue_NULL;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+    bool polls;
     int ret2;
     PyValue z;
-    bool self_absent_r1;
-    bool self_present_r2;
+    bool self_absent;
+    bool self_absent1_self_present;
     goto rop_Call_Str1_Failed;
     rop_Call_Str1_Failed:
     _PyRop_RetireFailedArgs(frame, home_fn, this_instr);
@@ -14257,35 +15214,44 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             IR_PUBLISH_IP_ENTRY();
             next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
             INSTRUCTION_STATS(ROP_HANDLER_Call_Str1);
+            bool self_present2_has_self;
             PyValueBorrow self_present2_self;
+            bool self_present2_present;
             PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
+            PyValueBorrow fn_v;
+            bool callee_is_str;
             PyValue ret1;
             PyValue own_fn = PyValue_NULL;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+            bool polls;
             int ret2;
             PyValue z;
-            bool self_absent_r1;
-            bool self_present_r2;
-            if (_PyRop_CallHasSelf(this_instr)) {
+            bool self_absent;
+            bool self_absent1_self_present;
+            self_present2_has_self = _PyRop_CallHasSelf(this_instr);
+            if (self_present2_has_self) {
                 goto rop_Call_Str1_self_present2_Self;
             }
             goto rop_Call_Str1_self_present2_No;
             rop_Call_Str1_self_present2_Self:
             self_present2_self = _PyRop_CallSelfOperand(frame, this_instr);
-            self_present_r2 = _PyValue_BorrowPresent(self_present2_self);
+            self_present2_present = _PyValue_BorrowPresent(self_present2_self);
+            self_absent1_self_present = self_present2_present;
             rop_Call_Str1_self_present2_rest:
-            if (self_present_r2) {
+            if (self_absent1_self_present) {
                 goto rop_Call_Str1_self_absent1_Present;
             }
             goto rop_Call_Str1_self_absent1_Absent;
             rop_Call_Str1_self_absent1_Present:
-            self_absent_r1 = false;
+            self_absent = false;
             rop_Call_Str1_self_absent1_rest:
-            if (Py_UNLIKELY(!(self_absent_r1))) {
+            if (Py_UNLIKELY(!(self_absent))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
-            if (Py_UNLIKELY(!_PyRop_CalleeIsStr(PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0))))) {
+            fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
+            callee_is_str = _PyRop_CalleeIsStr(fn_v);
+            if (Py_UNLIKELY(!(callee_is_str))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
             IR_PUBLISH_IP();
@@ -14304,7 +15270,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             _PyRop_SpendArgs(frame, this_instr, home_dst);
             _PyValue_XCloseDraining(own_fn);
             _PyValue_XCloseDraining(old_dst);
-            if (_PyRop_Polls((((uint32_t)(ir_word) >> 15) & 1u))) {
+            polls = _PyRop_Polls((((uint32_t)(ir_word) >> 15) & 1u));
+            if (polls) {
                 goto rop_Call_Str1_Poll;
             }
             goto rop_Call_Str1_Next;
@@ -14321,10 +15288,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             ROP_EXIT_DRAIN();
             DISPATCH();
             rop_Call_Str1_self_present2_No:
-            self_present_r2 = false;
+            self_absent1_self_present = false;
             goto rop_Call_Str1_self_present2_rest;
             rop_Call_Str1_self_absent1_Absent:
-            self_absent_r1 = true;
+            self_absent = true;
             goto rop_Call_Str1_self_absent1_rest;
             rop_Call_Str1_Failed:
             IR_OUTLINE_GOTO(Cold_Call_Str1_Failed);
@@ -14344,35 +15311,44 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             IR_PUBLISH_IP_ENTRY();
             next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
             INSTRUCTION_STATS(ROP_HANDLER_Call_Tuple1);
+            bool self_present2_has_self;
             PyValueBorrow self_present2_self;
+            bool self_present2_present;
             PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
+            PyValueBorrow fn_v;
+            bool callee_is_tuple;
             PyValue ret1;
             PyValue own_fn = PyValue_NULL;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+            bool polls;
             int ret2;
             PyValue z;
-            bool self_absent_r1;
-            bool self_present_r2;
-            if (_PyRop_CallHasSelf(this_instr)) {
+            bool self_absent;
+            bool self_absent1_self_present;
+            self_present2_has_self = _PyRop_CallHasSelf(this_instr);
+            if (self_present2_has_self) {
                 goto rop_Call_Tuple1_self_present2_Self;
             }
             goto rop_Call_Tuple1_self_present2_No;
             rop_Call_Tuple1_self_present2_Self:
             self_present2_self = _PyRop_CallSelfOperand(frame, this_instr);
-            self_present_r2 = _PyValue_BorrowPresent(self_present2_self);
+            self_present2_present = _PyValue_BorrowPresent(self_present2_self);
+            self_absent1_self_present = self_present2_present;
             rop_Call_Tuple1_self_present2_rest:
-            if (self_present_r2) {
+            if (self_absent1_self_present) {
                 goto rop_Call_Tuple1_self_absent1_Present;
             }
             goto rop_Call_Tuple1_self_absent1_Absent;
             rop_Call_Tuple1_self_absent1_Present:
-            self_absent_r1 = false;
+            self_absent = false;
             rop_Call_Tuple1_self_absent1_rest:
-            if (Py_UNLIKELY(!(self_absent_r1))) {
+            if (Py_UNLIKELY(!(self_absent))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
-            if (Py_UNLIKELY(!_PyRop_CalleeIsTuple(PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0))))) {
+            fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
+            callee_is_tuple = _PyRop_CalleeIsTuple(fn_v);
+            if (Py_UNLIKELY(!(callee_is_tuple))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
             IR_PUBLISH_IP();
@@ -14391,7 +15367,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             _PyRop_SpendArgs(frame, this_instr, home_dst);
             _PyValue_XCloseDraining(own_fn);
             _PyValue_XCloseDraining(old_dst);
-            if (_PyRop_Polls((((uint32_t)(ir_word) >> 15) & 1u))) {
+            polls = _PyRop_Polls((((uint32_t)(ir_word) >> 15) & 1u));
+            if (polls) {
                 goto rop_Call_Tuple1_Poll;
             }
             goto rop_Call_Tuple1_Next;
@@ -14408,10 +15385,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             ROP_EXIT_DRAIN();
             DISPATCH();
             rop_Call_Tuple1_self_present2_No:
-            self_present_r2 = false;
+            self_absent1_self_present = false;
             goto rop_Call_Tuple1_self_present2_rest;
             rop_Call_Tuple1_self_absent1_Absent:
-            self_absent_r1 = true;
+            self_absent = true;
             goto rop_Call_Tuple1_self_absent1_rest;
             rop_Call_Tuple1_Failed:
             IR_OUTLINE_GOTO(Cold_Call_Str1_Failed);
@@ -14432,16 +15409,23 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
             INSTRUCTION_STATS(ROP_HANDLER_Call_BuiltinClass);
             PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
+            PyValueBorrow fn_v;
+            bool builtin_class;
+            bool recursion_clear;
             PyValue ret1;
             PyValue own_fn = PyValue_NULL;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+            bool polls;
             int ret2;
             PyValue z;
-            if (Py_UNLIKELY(!_PyRop_BuiltinClass(PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0))))) {
+            fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
+            builtin_class = _PyRop_BuiltinClass(fn_v);
+            if (Py_UNLIKELY(!(builtin_class))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
-            if (Py_UNLIKELY(!_PyRop_RecursionClear(tstate))) {
+            recursion_clear = _PyRop_RecursionClear(tstate);
+            if (Py_UNLIKELY(!(recursion_clear))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
             IR_PUBLISH_IP();
@@ -14460,7 +15444,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             _PyRop_SpendArgs(frame, this_instr, home_dst);
             _PyValue_XCloseDraining(own_fn);
             _PyValue_XCloseDraining(old_dst);
-            if (_PyRop_Polls((((uint32_t)(ir_word) >> 15) & 1u))) {
+            polls = _PyRop_Polls((((uint32_t)(ir_word) >> 15) & 1u));
+            if (polls) {
                 goto rop_Call_BuiltinClass_Poll;
             }
             goto rop_Call_BuiltinClass_Next;
@@ -14495,17 +15480,24 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
             INSTRUCTION_STATS(ROP_HANDLER_Call_BuiltinO);
             PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
+            PyValueBorrow fn_v;
+            bool builtin_o;
+            bool recursion_clear;
             PyValue ret1;
             PyValue own_fn = PyValue_NULL;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+            bool polls;
             int ret2;
             PyValue z;
+            fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
             IR_PUBLISH_IP();
-            if (Py_UNLIKELY(!_PyRop_BuiltinOCallable(frame, PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0)), this_instr))) {
+            builtin_o = _PyRop_BuiltinOCallable(frame, fn_v, this_instr);
+            if (Py_UNLIKELY(!(builtin_o))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
-            if (Py_UNLIKELY(!_PyRop_RecursionClear(tstate))) {
+            recursion_clear = _PyRop_RecursionClear(tstate);
+            if (Py_UNLIKELY(!(recursion_clear))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
             IR_STUB_ESCAPE();
@@ -14523,7 +15515,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             _PyRop_SpendArgs(frame, this_instr, home_dst);
             _PyValue_XCloseDraining(own_fn);
             _PyValue_XCloseDraining(old_dst);
-            if (_PyRop_Polls((((uint32_t)(ir_word) >> 15) & 1u))) {
+            polls = _PyRop_Polls((((uint32_t)(ir_word) >> 15) & 1u));
+            if (polls) {
                 goto rop_Call_BuiltinO_Poll;
             }
             goto rop_Call_BuiltinO_Next;
@@ -14558,18 +15551,25 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
             INSTRUCTION_STATS(ROP_HANDLER_Call_BuiltinFast_LT);
             PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
+            PyValueBorrow fn_v;
+            bool builtin_fast;
+            bool recursion_clear;
             PyValue ret1;
             PyValue own_fn = PyValue_NULL;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+            bool polls;
             int ret2;
             PyValue z;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B)) == (IR_F_LOCAL_A));
+            fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
             IR_PUBLISH_IP();
-            if (Py_UNLIKELY(!_PyRop_BuiltinFastCallable(frame, PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0)), this_instr))) {
+            builtin_fast = _PyRop_BuiltinFastCallable(frame, fn_v, this_instr);
+            if (Py_UNLIKELY(!(builtin_fast))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
-            if (Py_UNLIKELY(!_PyRop_RecursionClear(tstate))) {
+            recursion_clear = _PyRop_RecursionClear(tstate);
+            if (Py_UNLIKELY(!(recursion_clear))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
             IR_STUB_ESCAPE();
@@ -14585,7 +15585,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             _PyRop_SpendArgs(frame, this_instr, home_dst);
             _PyValue_XCloseDraining(own_fn);
             _PyValue_XCloseDraining(old_dst);
-            if (_PyRop_Polls((((uint32_t)(ir_word) >> 15) & 1u))) {
+            polls = _PyRop_Polls((((uint32_t)(ir_word) >> 15) & 1u));
+            if (polls) {
                 goto rop_Call_BuiltinFast_LT_Poll;
             }
             goto rop_Call_BuiltinFast_LT_Next;
@@ -14620,17 +15621,24 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
             INSTRUCTION_STATS(ROP_HANDLER_Call_BuiltinFast_TT);
             PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
+            PyValueBorrow fn_v;
+            bool builtin_fast;
+            bool recursion_clear;
             PyValue ret1;
             PyValue own_fn = PyValue_NULL;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+            bool polls;
             int ret2;
             PyValue z;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B)) == (0));
+            fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
             IR_PUBLISH_IP();
-            if (Py_UNLIKELY(!_PyRop_BuiltinFastCallable(frame, PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0)), this_instr))) {
+            builtin_fast = _PyRop_BuiltinFastCallable(frame, fn_v, this_instr);
+            if (Py_UNLIKELY(!(builtin_fast))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
-            if (Py_UNLIKELY(!_PyRop_RecursionClear(tstate))) {
+            recursion_clear = _PyRop_RecursionClear(tstate);
+            if (Py_UNLIKELY(!(recursion_clear))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
             IR_STUB_ESCAPE();
@@ -14645,7 +15653,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             _PyValue_CheckHome(*home_dst);
             _PyRop_SpendArgs(frame, this_instr, home_dst);
             _PyValue_XCloseDraining(own_fn);
-            if (_PyRop_Polls((((uint32_t)(ir_word) >> 15) & 1u))) {
+            polls = _PyRop_Polls((((uint32_t)(ir_word) >> 15) & 1u));
+            if (polls) {
                 goto rop_Call_BuiltinFast_TT_Poll;
             }
             goto rop_Call_BuiltinFast_TT_Next;
@@ -14680,17 +15689,24 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
             INSTRUCTION_STATS(ROP_HANDLER_Call_BuiltinFast);
             PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
+            PyValueBorrow fn_v;
+            bool builtin_fast;
+            bool recursion_clear;
             PyValue ret1;
             PyValue own_fn = PyValue_NULL;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+            bool polls;
             int ret2;
             PyValue z;
+            fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
             IR_PUBLISH_IP();
-            if (Py_UNLIKELY(!_PyRop_BuiltinFastCallable(frame, PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0)), this_instr))) {
+            builtin_fast = _PyRop_BuiltinFastCallable(frame, fn_v, this_instr);
+            if (Py_UNLIKELY(!(builtin_fast))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
-            if (Py_UNLIKELY(!_PyRop_RecursionClear(tstate))) {
+            recursion_clear = _PyRop_RecursionClear(tstate);
+            if (Py_UNLIKELY(!(recursion_clear))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
             IR_STUB_ESCAPE();
@@ -14708,7 +15724,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             _PyRop_SpendArgs(frame, this_instr, home_dst);
             _PyValue_XCloseDraining(own_fn);
             _PyValue_XCloseDraining(old_dst);
-            if (_PyRop_Polls((((uint32_t)(ir_word) >> 15) & 1u))) {
+            polls = _PyRop_Polls((((uint32_t)(ir_word) >> 15) & 1u));
+            if (polls) {
                 goto rop_Call_BuiltinFast_Poll;
             }
             goto rop_Call_BuiltinFast_Next;
@@ -14743,16 +15760,23 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
             INSTRUCTION_STATS(ROP_HANDLER_Call_BuiltinFastKeywords);
             PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
+            PyValueBorrow fn_v;
+            bool builtin_fast_keywords;
+            bool recursion_clear;
             PyValue ret1;
             PyValue own_fn = PyValue_NULL;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+            bool polls;
             int ret2;
             PyValue z;
-            if (Py_UNLIKELY(!_PyRop_BuiltinFastKeywordsCallable(PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0))))) {
+            fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
+            builtin_fast_keywords = _PyRop_BuiltinFastKeywordsCallable(fn_v);
+            if (Py_UNLIKELY(!(builtin_fast_keywords))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
-            if (Py_UNLIKELY(!_PyRop_RecursionClear(tstate))) {
+            recursion_clear = _PyRop_RecursionClear(tstate);
+            if (Py_UNLIKELY(!(recursion_clear))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
             IR_PUBLISH_IP();
@@ -14771,7 +15795,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             _PyRop_SpendArgs(frame, this_instr, home_dst);
             _PyValue_XCloseDraining(own_fn);
             _PyValue_XCloseDraining(old_dst);
-            if (_PyRop_Polls((((uint32_t)(ir_word) >> 15) & 1u))) {
+            polls = _PyRop_Polls((((uint32_t)(ir_word) >> 15) & 1u));
+            if (polls) {
                 goto rop_Call_BuiltinFastKeywords_Poll;
             }
             goto rop_Call_BuiltinFastKeywords_Next;
@@ -14805,34 +15830,42 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             IR_PUBLISH_IP_ENTRY();
             next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
             INSTRUCTION_STATS(ROP_HANDLER_Call_Len);
+            bool self_present2_has_self;
             PyValueBorrow self_present2_self;
+            bool self_present2_present;
             PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
+            PyValueBorrow fn_v;
+            bool callee_is_len;
             PyValue ret1;
             PyValue own_fn = PyValue_NULL;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             PyValue z;
-            bool self_absent_r1;
-            bool self_present_r2;
-            if (_PyRop_CallHasSelf(this_instr)) {
+            bool self_absent;
+            bool self_absent1_self_present;
+            self_present2_has_self = _PyRop_CallHasSelf(this_instr);
+            if (self_present2_has_self) {
                 goto rop_Call_Len_self_present2_Self;
             }
             goto rop_Call_Len_self_present2_No;
             rop_Call_Len_self_present2_Self:
             self_present2_self = _PyRop_CallSelfOperand(frame, this_instr);
-            self_present_r2 = _PyValue_BorrowPresent(self_present2_self);
+            self_present2_present = _PyValue_BorrowPresent(self_present2_self);
+            self_absent1_self_present = self_present2_present;
             rop_Call_Len_self_present2_rest:
-            if (self_present_r2) {
+            if (self_absent1_self_present) {
                 goto rop_Call_Len_self_absent1_Present;
             }
             goto rop_Call_Len_self_absent1_Absent;
             rop_Call_Len_self_absent1_Present:
-            self_absent_r1 = false;
+            self_absent = false;
             rop_Call_Len_self_absent1_rest:
-            if (Py_UNLIKELY(!(self_absent_r1))) {
+            if (Py_UNLIKELY(!(self_absent))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
-            if (Py_UNLIKELY(!_PyRop_CalleeIsLen(tstate, PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0))))) {
+            fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
+            callee_is_len = _PyRop_CalleeIsLen(tstate, fn_v);
+            if (Py_UNLIKELY(!(callee_is_len))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
             IR_PUBLISH_IP();
@@ -14864,10 +15897,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             rop_Call_Len_Tail0_Rest2:
             ROP_TAIL_DISPATCH();
             rop_Call_Len_self_present2_No:
-            self_present_r2 = false;
+            self_absent1_self_present = false;
             goto rop_Call_Len_self_present2_rest;
             rop_Call_Len_self_absent1_Absent:
-            self_absent_r1 = true;
+            self_absent = true;
             goto rop_Call_Len_self_absent1_rest;
             rop_Call_Len_Failed:
             IR_OUTLINE_GOTO(Cold_Call_Str1_Failed);
@@ -14882,34 +15915,42 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             IR_PUBLISH_IP_ENTRY();
             next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
             INSTRUCTION_STATS(ROP_HANDLER_Call_Isinstance_TT);
+            bool self_present2_has_self;
             PyValueBorrow self_present2_self;
+            bool self_present2_present;
             PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
+            PyValueBorrow fn_v;
+            bool callee_is_isinstance;
             PyValue ret1;
             PyValue own_fn = PyValue_NULL;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             PyValue z;
-            bool self_absent_r1;
-            bool self_present_r2;
+            bool self_absent;
+            bool self_absent1_self_present;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B)) == (0));
-            if (_PyRop_CallHasSelf(this_instr)) {
+            self_present2_has_self = _PyRop_CallHasSelf(this_instr);
+            if (self_present2_has_self) {
                 goto rop_Call_Isinstance_TT_self_present2_Self;
             }
             goto rop_Call_Isinstance_TT_self_present2_No;
             rop_Call_Isinstance_TT_self_present2_Self:
             self_present2_self = _PyRop_CallSelfOperand(frame, this_instr);
-            self_present_r2 = _PyValue_BorrowPresent(self_present2_self);
+            self_present2_present = _PyValue_BorrowPresent(self_present2_self);
+            self_absent1_self_present = self_present2_present;
             rop_Call_Isinstance_TT_self_present2_rest:
-            if (self_present_r2) {
+            if (self_absent1_self_present) {
                 goto rop_Call_Isinstance_TT_self_absent1_Present;
             }
             goto rop_Call_Isinstance_TT_self_absent1_Absent;
             rop_Call_Isinstance_TT_self_absent1_Present:
-            self_absent_r1 = false;
+            self_absent = false;
             rop_Call_Isinstance_TT_self_absent1_rest:
-            if (Py_UNLIKELY(!(self_absent_r1))) {
+            if (Py_UNLIKELY(!(self_absent))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
-            if (Py_UNLIKELY(!_PyRop_CalleeIsIsinstance(tstate, PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0))))) {
+            fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
+            callee_is_isinstance = _PyRop_CalleeIsIsinstance(tstate, fn_v);
+            if (Py_UNLIKELY(!(callee_is_isinstance))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
             IR_PUBLISH_IP();
@@ -14931,10 +15972,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             ROP_TAIL_PARK_FIRST(own_fn);
             ROP_TAIL_DISPATCH();
             rop_Call_Isinstance_TT_self_present2_No:
-            self_present_r2 = false;
+            self_absent1_self_present = false;
             goto rop_Call_Isinstance_TT_self_present2_rest;
             rop_Call_Isinstance_TT_self_absent1_Absent:
-            self_absent_r1 = true;
+            self_absent = true;
             goto rop_Call_Isinstance_TT_self_absent1_rest;
             rop_Call_Isinstance_TT_Failed:
             IR_OUTLINE_GOTO(Cold_Call_Str1_Failed);
@@ -14949,34 +15990,42 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             IR_PUBLISH_IP_ENTRY();
             next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
             INSTRUCTION_STATS(ROP_HANDLER_Call_Isinstance);
+            bool self_present2_has_self;
             PyValueBorrow self_present2_self;
+            bool self_present2_present;
             PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
+            PyValueBorrow fn_v;
+            bool callee_is_isinstance;
             PyValue ret1;
             PyValue own_fn = PyValue_NULL;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             PyValue z;
-            bool self_absent_r1;
-            bool self_present_r2;
-            if (_PyRop_CallHasSelf(this_instr)) {
+            bool self_absent;
+            bool self_absent1_self_present;
+            self_present2_has_self = _PyRop_CallHasSelf(this_instr);
+            if (self_present2_has_self) {
                 goto rop_Call_Isinstance_self_present2_Self;
             }
             goto rop_Call_Isinstance_self_present2_No;
             rop_Call_Isinstance_self_present2_Self:
             self_present2_self = _PyRop_CallSelfOperand(frame, this_instr);
-            self_present_r2 = _PyValue_BorrowPresent(self_present2_self);
+            self_present2_present = _PyValue_BorrowPresent(self_present2_self);
+            self_absent1_self_present = self_present2_present;
             rop_Call_Isinstance_self_present2_rest:
-            if (self_present_r2) {
+            if (self_absent1_self_present) {
                 goto rop_Call_Isinstance_self_absent1_Present;
             }
             goto rop_Call_Isinstance_self_absent1_Absent;
             rop_Call_Isinstance_self_absent1_Present:
-            self_absent_r1 = false;
+            self_absent = false;
             rop_Call_Isinstance_self_absent1_rest:
-            if (Py_UNLIKELY(!(self_absent_r1))) {
+            if (Py_UNLIKELY(!(self_absent))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
-            if (Py_UNLIKELY(!_PyRop_CalleeIsIsinstance(tstate, PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0))))) {
+            fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
+            callee_is_isinstance = _PyRop_CalleeIsIsinstance(tstate, fn_v);
+            if (Py_UNLIKELY(!(callee_is_isinstance))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
             IR_PUBLISH_IP();
@@ -15008,10 +16057,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             rop_Call_Isinstance_Tail0_Rest2:
             ROP_TAIL_DISPATCH();
             rop_Call_Isinstance_self_present2_No:
-            self_present_r2 = false;
+            self_absent1_self_present = false;
             goto rop_Call_Isinstance_self_present2_rest;
             rop_Call_Isinstance_self_absent1_Absent:
-            self_absent_r1 = true;
+            self_absent = true;
             goto rop_Call_Isinstance_self_absent1_rest;
             rop_Call_Isinstance_Failed:
             IR_OUTLINE_GOTO(Cold_Call_Str1_Failed);
@@ -15026,31 +16075,41 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             IR_PUBLISH_IP_ENTRY();
             next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
             INSTRUCTION_STATS(ROP_HANDLER_Call_ListAppend);
+            bool self_present1_has_self;
             PyValueBorrow self_present1_self;
+            bool self_present1_present;
             PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
+            PyValueBorrow fn_v;
+            bool callee_is_list_append;
+            bool list_receiver;
             PyValue ret1;
             PyValue own_fn = PyValue_NULL;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             PyValue call_list_append;
             PyValue z;
-            bool self_present_r1;
-            if (_PyRop_CallHasSelf(this_instr)) {
+            bool self_present;
+            self_present1_has_self = _PyRop_CallHasSelf(this_instr);
+            if (self_present1_has_self) {
                 goto rop_Call_ListAppend_self_present1_Self;
             }
             goto rop_Call_ListAppend_self_present1_No;
             rop_Call_ListAppend_self_present1_Self:
             self_present1_self = _PyRop_CallSelfOperand(frame, this_instr);
-            self_present_r1 = _PyValue_BorrowPresent(self_present1_self);
+            self_present1_present = _PyValue_BorrowPresent(self_present1_self);
+            self_present = self_present1_present;
             rop_Call_ListAppend_self_present1_rest:
-            if (Py_UNLIKELY(!(self_present_r1))) {
+            if (Py_UNLIKELY(!(self_present))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
-            if (Py_UNLIKELY(!_PyRop_CalleeIsListAppend(tstate, PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0))))) {
+            fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
+            callee_is_list_append = _PyRop_CalleeIsListAppend(tstate, fn_v);
+            if (Py_UNLIKELY(!(callee_is_list_append))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
             IR_PUBLISH_IP();
-            if (Py_UNLIKELY(!_PyRop_ListReceiver(frame, this_instr))) {
+            list_receiver = _PyRop_ListReceiver(frame, this_instr);
+            if (Py_UNLIKELY(!(list_receiver))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
             ret1 = _PyRop_CallListAppend(frame, this_instr);
@@ -15080,7 +16139,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             rop_Call_ListAppend_Tail0_Rest2:
             ROP_TAIL_DISPATCH();
             rop_Call_ListAppend_self_present1_No:
-            self_present_r1 = false;
+            self_present = false;
             goto rop_Call_ListAppend_self_present1_rest;
             rop_Call_ListAppend_AllocFailed1:
             PROCESS_ERROR_AT(RAISE, 43, this_instr);
@@ -15096,17 +16155,24 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
             INSTRUCTION_STATS(ROP_HANDLER_Call_DescriptorO);
             PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
+            PyValueBorrow fn_v;
+            bool descriptor_o;
+            bool recursion_clear;
             PyValue ret1;
             PyValue own_fn = PyValue_NULL;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+            bool polls;
             int ret2;
             PyValue z;
+            fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
             IR_PUBLISH_IP();
-            if (Py_UNLIKELY(!_PyRop_DescriptorOCallable(frame, PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0)), this_instr))) {
+            descriptor_o = _PyRop_DescriptorOCallable(frame, fn_v, this_instr);
+            if (Py_UNLIKELY(!(descriptor_o))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
-            if (Py_UNLIKELY(!_PyRop_RecursionClear(tstate))) {
+            recursion_clear = _PyRop_RecursionClear(tstate);
+            if (Py_UNLIKELY(!(recursion_clear))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
             IR_STUB_ESCAPE();
@@ -15124,7 +16190,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             _PyRop_SpendArgs(frame, this_instr, home_dst);
             _PyValue_XCloseDraining(own_fn);
             _PyValue_XCloseDraining(old_dst);
-            if (_PyRop_Polls((((uint32_t)(ir_word) >> 15) & 1u))) {
+            polls = _PyRop_Polls((((uint32_t)(ir_word) >> 15) & 1u));
+            if (polls) {
                 goto rop_Call_DescriptorO_Poll;
             }
             goto rop_Call_DescriptorO_Next;
@@ -15159,17 +16226,24 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
             INSTRUCTION_STATS(ROP_HANDLER_Call_DescriptorFast_TT);
             PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
+            PyValueBorrow fn_v;
+            bool descriptor_fast;
+            bool recursion_clear;
             PyValue ret1;
             PyValue own_fn = PyValue_NULL;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+            bool polls;
             int ret2;
             PyValue z;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B)) == (0));
+            fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
             IR_PUBLISH_IP();
-            if (Py_UNLIKELY(!_PyRop_DescriptorFastCallable(frame, PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0)), this_instr))) {
+            descriptor_fast = _PyRop_DescriptorFastCallable(frame, fn_v, this_instr);
+            if (Py_UNLIKELY(!(descriptor_fast))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
-            if (Py_UNLIKELY(!_PyRop_RecursionClear(tstate))) {
+            recursion_clear = _PyRop_RecursionClear(tstate);
+            if (Py_UNLIKELY(!(recursion_clear))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
             IR_STUB_ESCAPE();
@@ -15184,7 +16258,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             _PyValue_CheckHome(*home_dst);
             _PyRop_SpendArgs(frame, this_instr, home_dst);
             _PyValue_XCloseDraining(own_fn);
-            if (_PyRop_Polls((((uint32_t)(ir_word) >> 15) & 1u))) {
+            polls = _PyRop_Polls((((uint32_t)(ir_word) >> 15) & 1u));
+            if (polls) {
                 goto rop_Call_DescriptorFast_TT_Poll;
             }
             goto rop_Call_DescriptorFast_TT_Next;
@@ -15219,18 +16294,25 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
             INSTRUCTION_STATS(ROP_HANDLER_Call_DescriptorFast_LT);
             PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
+            PyValueBorrow fn_v;
+            bool descriptor_fast;
+            bool recursion_clear;
             PyValue ret1;
             PyValue own_fn = PyValue_NULL;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+            bool polls;
             int ret2;
             PyValue z;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B)) == (IR_F_LOCAL_A));
+            fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
             IR_PUBLISH_IP();
-            if (Py_UNLIKELY(!_PyRop_DescriptorFastCallable(frame, PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0)), this_instr))) {
+            descriptor_fast = _PyRop_DescriptorFastCallable(frame, fn_v, this_instr);
+            if (Py_UNLIKELY(!(descriptor_fast))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
-            if (Py_UNLIKELY(!_PyRop_RecursionClear(tstate))) {
+            recursion_clear = _PyRop_RecursionClear(tstate);
+            if (Py_UNLIKELY(!(recursion_clear))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
             IR_STUB_ESCAPE();
@@ -15246,7 +16328,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             _PyRop_SpendArgs(frame, this_instr, home_dst);
             _PyValue_XCloseDraining(own_fn);
             _PyValue_XCloseDraining(old_dst);
-            if (_PyRop_Polls((((uint32_t)(ir_word) >> 15) & 1u))) {
+            polls = _PyRop_Polls((((uint32_t)(ir_word) >> 15) & 1u));
+            if (polls) {
                 goto rop_Call_DescriptorFast_LT_Poll;
             }
             goto rop_Call_DescriptorFast_LT_Next;
@@ -15281,17 +16364,24 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
             INSTRUCTION_STATS(ROP_HANDLER_Call_DescriptorFast);
             PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
+            PyValueBorrow fn_v;
+            bool descriptor_fast;
+            bool recursion_clear;
             PyValue ret1;
             PyValue own_fn = PyValue_NULL;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+            bool polls;
             int ret2;
             PyValue z;
+            fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
             IR_PUBLISH_IP();
-            if (Py_UNLIKELY(!_PyRop_DescriptorFastCallable(frame, PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0)), this_instr))) {
+            descriptor_fast = _PyRop_DescriptorFastCallable(frame, fn_v, this_instr);
+            if (Py_UNLIKELY(!(descriptor_fast))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
-            if (Py_UNLIKELY(!_PyRop_RecursionClear(tstate))) {
+            recursion_clear = _PyRop_RecursionClear(tstate);
+            if (Py_UNLIKELY(!(recursion_clear))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
             IR_STUB_ESCAPE();
@@ -15309,7 +16399,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             _PyRop_SpendArgs(frame, this_instr, home_dst);
             _PyValue_XCloseDraining(own_fn);
             _PyValue_XCloseDraining(old_dst);
-            if (_PyRop_Polls((((uint32_t)(ir_word) >> 15) & 1u))) {
+            polls = _PyRop_Polls((((uint32_t)(ir_word) >> 15) & 1u));
+            if (polls) {
                 goto rop_Call_DescriptorFast_Poll;
             }
             goto rop_Call_DescriptorFast_Next;
@@ -15344,17 +16435,24 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
             INSTRUCTION_STATS(ROP_HANDLER_Call_DescriptorFastKeywords);
             PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
+            PyValueBorrow fn_v;
+            bool descriptor_fast_keywords;
+            bool recursion_clear;
             PyValue ret1;
             PyValue own_fn = PyValue_NULL;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+            bool polls;
             int ret2;
             PyValue z;
+            fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
             IR_PUBLISH_IP();
-            if (Py_UNLIKELY(!_PyRop_DescriptorFastKeywordsCallable(frame, PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0)), this_instr))) {
+            descriptor_fast_keywords = _PyRop_DescriptorFastKeywordsCallable(frame, fn_v, this_instr);
+            if (Py_UNLIKELY(!(descriptor_fast_keywords))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
-            if (Py_UNLIKELY(!_PyRop_RecursionClear(tstate))) {
+            recursion_clear = _PyRop_RecursionClear(tstate);
+            if (Py_UNLIKELY(!(recursion_clear))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
             IR_STUB_ESCAPE();
@@ -15372,7 +16470,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             _PyRop_SpendArgs(frame, this_instr, home_dst);
             _PyValue_XCloseDraining(own_fn);
             _PyValue_XCloseDraining(old_dst);
-            if (_PyRop_Polls((((uint32_t)(ir_word) >> 15) & 1u))) {
+            polls = _PyRop_Polls((((uint32_t)(ir_word) >> 15) & 1u));
+            if (polls) {
                 goto rop_Call_DescriptorFastKeywords_Poll;
             }
             goto rop_Call_DescriptorFastKeywords_Next;
@@ -15407,17 +16506,24 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
             INSTRUCTION_STATS(ROP_HANDLER_Call_DescriptorNoargs);
             PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
+            PyValueBorrow fn_v;
+            bool descriptor_noargs;
+            bool recursion_clear;
             PyValue ret1;
             PyValue own_fn = PyValue_NULL;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+            bool polls;
             int ret2;
             PyValue z;
+            fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
             IR_PUBLISH_IP();
-            if (Py_UNLIKELY(!_PyRop_DescriptorNoargsCallable(frame, PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0)), this_instr))) {
+            descriptor_noargs = _PyRop_DescriptorNoargsCallable(frame, fn_v, this_instr);
+            if (Py_UNLIKELY(!(descriptor_noargs))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
-            if (Py_UNLIKELY(!_PyRop_RecursionClear(tstate))) {
+            recursion_clear = _PyRop_RecursionClear(tstate);
+            if (Py_UNLIKELY(!(recursion_clear))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
             IR_STUB_ESCAPE();
@@ -15435,7 +16541,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             _PyRop_SpendArgs(frame, this_instr, home_dst);
             _PyValue_XCloseDraining(own_fn);
             _PyValue_XCloseDraining(old_dst);
-            if (_PyRop_Polls((((uint32_t)(ir_word) >> 15) & 1u))) {
+            polls = _PyRop_Polls((((uint32_t)(ir_word) >> 15) & 1u));
+            if (polls) {
                 goto rop_Call_DescriptorNoargs_Poll;
             }
             goto rop_Call_DescriptorNoargs_Next;
@@ -15473,7 +16580,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             void * default_eval_frame1_hook;
             bool default_eval_frame1_unhooked;
             PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
-            PyValueBorrow function_version2_fn;
+            PyValueBorrow fn_v;
+            bool exact_function4_is_object;
             PyObject * exact_function4_o;
             PyTypeObject * exact_function4_type;
             PyTypeObject * exact_function4_of;
@@ -15484,6 +16592,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             bool function_version2_same;
             int32_t recursion_budget3_left;
             bool recursion_budget3_enough;
+            PyValueBorrow fn_v1;
+            bool plan_fits;
             PyValue ret1;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
@@ -15491,51 +16601,54 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             PyValue own_fn = PyValue_NULL;
             PyValue z;
             PyValue r;
-            bool default_eval_frame_r1;
-            bool function_version_r2;
-            bool recursion_budget_r3;
-            bool exact_function_r4;
+            bool default_eval_frame;
+            bool function_version;
+            bool recursion_budget;
+            bool function_version2_exact_function;
             default_eval_frame1_interp = ((PyThreadState *)(tstate))->interp;
             default_eval_frame1_hook = ((PyInterpreterState *)(default_eval_frame1_interp))->eval_frame;
             default_eval_frame1_unhooked = (default_eval_frame1_hook == 0);
-            default_eval_frame_r1 = default_eval_frame1_unhooked;
-            if (Py_UNLIKELY(!(default_eval_frame_r1))) {
+            default_eval_frame = default_eval_frame1_unhooked;
+            if (Py_UNLIKELY(!(default_eval_frame))) {
                 JUMP_TO_PREDICTED(CallKw_Generic);
             }
-            function_version2_fn = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
-            if (PyValue_IsPointerSpace(function_version2_fn)) {
+            fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
+            exact_function4_is_object = PyValue_IsPointerSpace(fn_v);
+            if (exact_function4_is_object) {
                 goto rop_CallKw_Generator_exact_function4_Object;
             }
             goto rop_CallKw_Generator_exact_function4_No;
             rop_CallKw_Generator_exact_function4_Object:
-            exact_function4_o = PyValue_AsKnownObjectBorrow(function_version2_fn);
+            exact_function4_o = PyValue_AsKnownObjectBorrow(fn_v);
             exact_function4_type = ((PyObject *)(exact_function4_o))->ob_type;
             exact_function4_of = (&PyFunction_Type);
             exact_function4_exact = (exact_function4_type == exact_function4_of);
-            exact_function_r4 = exact_function4_exact;
+            function_version2_exact_function = exact_function4_exact;
             rop_CallKw_Generator_exact_function4_rest:
-            if (exact_function_r4) {
+            if (function_version2_exact_function) {
                 goto rop_CallKw_Generator_function_version2_Function;
             }
             goto rop_CallKw_Generator_function_version2_No;
             rop_CallKw_Generator_function_version2_Function:
-            function_version2_func = ((PyFunctionObject *)(PyValue_AsKnownObjectBorrow(function_version2_fn)));
+            function_version2_func = ((PyFunctionObject *)(PyValue_AsKnownObjectBorrow(fn_v)));
             function_version2_version = ((PyFunctionObject *)(function_version2_func))->func_version;
             function_version2_want = (((_PyFbCall *)IR_FB(IR_D(ir_word))))->func_version;
             function_version2_same = (function_version2_version == function_version2_want);
-            function_version_r2 = function_version2_same;
+            function_version = function_version2_same;
             rop_CallKw_Generator_function_version2_rest:
-            if (Py_UNLIKELY(!(function_version_r2))) {
+            if (Py_UNLIKELY(!(function_version))) {
                 JUMP_TO_PREDICTED(CallKw_Generic);
             }
             recursion_budget3_left = ((PyThreadState *)(tstate))->py_recursion_remaining;
             recursion_budget3_enough = ((int64_t)(1) < (int64_t)(recursion_budget3_left));
-            recursion_budget_r3 = recursion_budget3_enough;
-            if (Py_UNLIKELY(!(recursion_budget_r3))) {
+            recursion_budget = recursion_budget3_enough;
+            if (Py_UNLIKELY(!(recursion_budget))) {
                 JUMP_TO_PREDICTED(CallKw_Generic);
             }
+            fn_v1 = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
             IR_PUBLISH_IP();
-            if (_PyRop_PlanFits(tstate, frame, PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0)), this_instr, ((_PyFbCall *)IR_FB(IR_D(ir_word))))) {
+            plan_fits = _PyRop_PlanFits(tstate, frame, fn_v1, this_instr, ((_PyFbCall *)IR_FB(IR_D(ir_word))));
+            if (plan_fits) {
                 goto rop_CallKw_Generator_Planned;
             }
             goto rop_CallKw_Generator_Vector;
@@ -15556,10 +16669,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             ROP_TAIL_PARK_FIRST(old_dst);
             ROP_TAIL_DISPATCH();
             rop_CallKw_Generator_exact_function4_No:
-            exact_function_r4 = false;
+            function_version2_exact_function = false;
             goto rop_CallKw_Generator_exact_function4_rest;
             rop_CallKw_Generator_function_version2_No:
-            function_version_r2 = false;
+            function_version = false;
             goto rop_CallKw_Generator_function_version2_rest;
             rop_CallKw_Generator_Vector:
             IR_STUB_ESCAPE();
@@ -15607,9 +16720,12 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             PyInterpreterState * default_eval_frame1_interp;
             void * default_eval_frame1_hook;
             bool default_eval_frame1_unhooked;
+            bool self_present6_has_self;
             PyValueBorrow self_present6_self;
+            bool self_present6_present;
             PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
-            PyValueBorrow method_version3_fn;
+            PyValueBorrow fn_v;
+            bool exact_method5_is_object;
             PyObject * exact_method5_o;
             PyTypeObject * exact_method5_type;
             PyTypeObject * exact_method5_of;
@@ -15625,61 +16741,64 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             bool method_version3_same;
             void * ret1;
             _PyInterpreterFrame * c;
-            bool default_eval_frame_r1;
-            bool self_absent_r2;
-            bool method_version_r3;
-            bool exact_function_object_r4;
-            bool exact_method_r5;
-            bool self_present_r6;
+            bool default_eval_frame;
+            bool self_absent;
+            bool method_version;
+            bool method_version3_exact_function_object;
+            bool method_version3_exact_method;
+            bool self_absent2_self_present;
             default_eval_frame1_interp = ((PyThreadState *)(tstate))->interp;
             default_eval_frame1_hook = ((PyInterpreterState *)(default_eval_frame1_interp))->eval_frame;
             default_eval_frame1_unhooked = (default_eval_frame1_hook == 0);
-            default_eval_frame_r1 = default_eval_frame1_unhooked;
-            if (Py_UNLIKELY(!(default_eval_frame_r1))) {
+            default_eval_frame = default_eval_frame1_unhooked;
+            if (Py_UNLIKELY(!(default_eval_frame))) {
                 JUMP_TO_PREDICTED(CallKw_Generic);
             }
-            if (_PyRop_CallHasSelf(this_instr)) {
+            self_present6_has_self = _PyRop_CallHasSelf(this_instr);
+            if (self_present6_has_self) {
                 goto rop_CallKw_BoundMethod_self_present6_Self;
             }
             goto rop_CallKw_BoundMethod_self_present6_No;
             rop_CallKw_BoundMethod_self_present6_Self:
             self_present6_self = _PyRop_CallSelfOperand(frame, this_instr);
-            self_present_r6 = _PyValue_BorrowPresent(self_present6_self);
+            self_present6_present = _PyValue_BorrowPresent(self_present6_self);
+            self_absent2_self_present = self_present6_present;
             rop_CallKw_BoundMethod_self_present6_rest:
-            if (self_present_r6) {
+            if (self_absent2_self_present) {
                 goto rop_CallKw_BoundMethod_self_absent2_Present;
             }
             goto rop_CallKw_BoundMethod_self_absent2_Absent;
             rop_CallKw_BoundMethod_self_absent2_Present:
-            self_absent_r2 = false;
+            self_absent = false;
             rop_CallKw_BoundMethod_self_absent2_rest:
-            if (Py_UNLIKELY(!(self_absent_r2))) {
+            if (Py_UNLIKELY(!(self_absent))) {
                 JUMP_TO_PREDICTED(CallKw_Generic);
             }
-            method_version3_fn = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
-            if (PyValue_IsPointerSpace(method_version3_fn)) {
+            fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
+            exact_method5_is_object = PyValue_IsPointerSpace(fn_v);
+            if (exact_method5_is_object) {
                 goto rop_CallKw_BoundMethod_exact_method5_Object;
             }
             goto rop_CallKw_BoundMethod_exact_method5_No;
             rop_CallKw_BoundMethod_exact_method5_Object:
-            exact_method5_o = PyValue_AsKnownObjectBorrow(method_version3_fn);
+            exact_method5_o = PyValue_AsKnownObjectBorrow(fn_v);
             exact_method5_type = ((PyObject *)(exact_method5_o))->ob_type;
             exact_method5_of = (&PyMethod_Type);
             exact_method5_exact = (exact_method5_type == exact_method5_of);
-            exact_method_r5 = exact_method5_exact;
+            method_version3_exact_method = exact_method5_exact;
             rop_CallKw_BoundMethod_exact_method5_rest:
-            if (exact_method_r5) {
+            if (method_version3_exact_method) {
                 goto rop_CallKw_BoundMethod_method_version3_Method;
             }
             goto rop_CallKw_BoundMethod_method_version3_No;
             rop_CallKw_BoundMethod_method_version3_Method:
-            method_version3_m = ((PyMethodObject *)(PyValue_AsKnownObjectBorrow(method_version3_fn)));
+            method_version3_m = ((PyMethodObject *)(PyValue_AsKnownObjectBorrow(fn_v)));
             method_version3_callee = ((PyMethodObject *)(method_version3_m))->im_func;
             exact_function_object4_type = ((PyObject *)(method_version3_callee))->ob_type;
             exact_function_object4_of = (&PyFunction_Type);
             exact_function_object4_exact = (exact_function_object4_type == exact_function_object4_of);
-            exact_function_object_r4 = exact_function_object4_exact;
-            if (exact_function_object_r4) {
+            method_version3_exact_function_object = exact_function_object4_exact;
+            if (method_version3_exact_function_object) {
                 goto rop_CallKw_BoundMethod_method_version3_Function;
             }
             goto rop_CallKw_BoundMethod_method_version3_No;
@@ -15688,9 +16807,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             method_version3_version = ((PyFunctionObject *)(method_version3_func))->func_version;
             method_version3_want = (((_PyFbCall *)IR_FB(IR_D(ir_word))))->func_version;
             method_version3_same = (method_version3_version == method_version3_want);
-            method_version_r3 = method_version3_same;
+            method_version = method_version3_same;
             rop_CallKw_BoundMethod_method_version3_rest:
-            if (Py_UNLIKELY(!(method_version_r3))) {
+            if (Py_UNLIKELY(!(method_version))) {
                 JUMP_TO_PREDICTED(CallKw_Generic);
             }
             IR_PUBLISH_IP();
@@ -15701,16 +16820,16 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             c = ret1;
             ROP_ENTER(c, IR_A(ir_word));
             rop_CallKw_BoundMethod_self_present6_No:
-            self_present_r6 = false;
+            self_absent2_self_present = false;
             goto rop_CallKw_BoundMethod_self_present6_rest;
             rop_CallKw_BoundMethod_self_absent2_Absent:
-            self_absent_r2 = true;
+            self_absent = true;
             goto rop_CallKw_BoundMethod_self_absent2_rest;
             rop_CallKw_BoundMethod_exact_method5_No:
-            exact_method_r5 = false;
+            method_version3_exact_method = false;
             goto rop_CallKw_BoundMethod_exact_method5_rest;
             rop_CallKw_BoundMethod_method_version3_No:
-            method_version_r3 = false;
+            method_version = false;
             goto rop_CallKw_BoundMethod_method_version3_rest;
             rop_CallKw_BoundMethod_Failed:
             PROCESS_ERROR_AT(RAISE, 53, this_instr);
@@ -15726,13 +16845,17 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Str1_Failed)
             next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
             INSTRUCTION_STATS(ROP_HANDLER_CallKw_NonPy);
             PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
+            PyValueBorrow fn_v;
+            bool not_python_callable;
             PyValue ret1;
             PyValue own_fn = PyValue_NULL;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             int ret2;
             PyValue z;
-            if (Py_UNLIKELY(!_PyRop_NotPythonCallable(PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0))))) {
+            fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
+            not_python_callable = _PyRop_NotPythonCallable(fn_v);
+            if (Py_UNLIKELY(!(not_python_callable))) {
                 JUMP_TO_PREDICTED(CallKw_Generic);
             }
             IR_PUBLISH_IP();
@@ -15787,8 +16910,10 @@ IR_OUTLINED_FN(Cold_CallKw_Observed_EventFailed) {
     (void)this_instr;
     next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
     PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow fn_v;
     PyValue fo;
     int ret1;
+    bool python_target_held;
     void * ret2;
     PyValue ret3;
     PyValue own_fn = PyValue_NULL;
@@ -15822,8 +16947,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallKw_Observed_EventFailed)
             next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
             INSTRUCTION_STATS(ROP_HANDLER_CallKw_Observed);
             PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
+            PyValueBorrow fn_v;
             PyValue fo;
             int ret1;
+            bool python_target_held;
             void * ret2;
             PyValue ret3;
             PyValue own_fn = PyValue_NULL;
@@ -15836,7 +16963,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallKw_Observed_EventFailed)
             _PyInterpreterFrame * c;
             PyValue nfo;
             PyValue z;
-            fo = PyValue_DUP(PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0)));
+            fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
+            fo = PyValue_DUP(fn_v);
             IR_PUBLISH_IP();
             IR_STUB_ESCAPE();
             ret1 = _PyRop_CallEvent(tstate, frame, this_instr, home_fn, this_instr);
@@ -15846,7 +16974,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallKw_Observed_EventFailed)
                 goto rop_CallKw_Observed_EventFailed;
             }
             rfo = fo;
-            if (_PyRop_PythonTargetHeld(tstate, frame, rfo, this_instr)) {
+            python_target_held = _PyRop_PythonTargetHeld(tstate, frame, rfo, this_instr);
+            if (python_target_held) {
                 pfo = rfo;
                 goto rop_CallKw_Observed_Python;
             }
@@ -15914,6 +17043,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallKw_Observed_EventFailed)
             void * default_eval_frame1_hook;
             bool default_eval_frame1_unhooked;
             PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
+            PyValueBorrow fn_v;
+            bool py_callable_ex;
+            PyValueBorrow fn_v1;
             PyValue fo;
             PyValue ko;
             PyValue ret1;
@@ -15922,6 +17054,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallKw_Observed_EventFailed)
             PyValue arg4;
             PyValue arg5;
             PyValue arg6;
+            bool python_target_held;
             PyValue arg7;
             PyValue arg8;
             PyValue arg9;
@@ -15947,18 +17080,21 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallKw_Observed_EventFailed)
             PyValue nfo;
             PyValue nko;
             PyValue z;
-            bool default_eval_frame_r1;
+            bool default_eval_frame;
             default_eval_frame1_interp = ((PyThreadState *)(tstate))->interp;
             default_eval_frame1_hook = ((PyInterpreterState *)(default_eval_frame1_interp))->eval_frame;
             default_eval_frame1_unhooked = (default_eval_frame1_hook == 0);
-            default_eval_frame_r1 = default_eval_frame1_unhooked;
-            if (Py_UNLIKELY(!(default_eval_frame_r1))) {
+            default_eval_frame = default_eval_frame1_unhooked;
+            if (Py_UNLIKELY(!(default_eval_frame))) {
                 JUMP_TO_PREDICTED(CallEx_Generic);
             }
-            if (Py_UNLIKELY(!_PyRop_PyCallableEx(PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0))))) {
+            fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
+            py_callable_ex = _PyRop_PyCallableEx(fn_v);
+            if (Py_UNLIKELY(!(py_callable_ex))) {
                 JUMP_TO_PREDICTED(CallEx_Generic);
             }
-            fo = PyValue_DUP(PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0)));
+            fn_v1 = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
+            fo = PyValue_DUP(fn_v1);
             IR_PUBLISH_IP();
             ko = _PyRop_HoldKwargs(frame, this_instr);
             IR_STUB_ESCAPE();
@@ -15977,7 +17113,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallKw_Observed_EventFailed)
             tup = arg4;
             pfo = arg5;
             pko = arg6;
-            if (_PyRop_PythonTargetHeld(tstate, frame, pfo, this_instr)) {
+            python_target_held = _PyRop_PythonTargetHeld(tstate, frame, pfo, this_instr);
+            if (python_target_held) {
                 arg7 = tup;
                 arg8 = pfo;
                 arg9 = pko;
@@ -16053,6 +17190,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallKw_Observed_EventFailed)
             next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
             INSTRUCTION_STATS(ROP_HANDLER_CallEx_NonPy);
             PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
+            PyValueBorrow fn_v;
+            bool not_py_callable_ex;
+            PyValueBorrow fn_v1;
             PyValue fo;
             PyValue ko;
             PyValue ret1;
@@ -16061,6 +17201,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallKw_Observed_EventFailed)
             PyValue arg4;
             PyValue arg5;
             PyValue arg6;
+            bool python_target_held;
             PyValue arg7;
             PyValue arg8;
             PyValue arg9;
@@ -16086,10 +17227,13 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallKw_Observed_EventFailed)
             PyValue nfo;
             PyValue nko;
             PyValue z;
-            if (Py_UNLIKELY(!_PyRop_NotPyCallableEx(PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0))))) {
+            fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
+            not_py_callable_ex = _PyRop_NotPyCallableEx(fn_v);
+            if (Py_UNLIKELY(!(not_py_callable_ex))) {
                 JUMP_TO_PREDICTED(CallEx_Generic);
             }
-            fo = PyValue_DUP(PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0)));
+            fn_v1 = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
+            fo = PyValue_DUP(fn_v1);
             IR_PUBLISH_IP();
             ko = _PyRop_HoldKwargs(frame, this_instr);
             IR_STUB_ESCAPE();
@@ -16108,7 +17252,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallKw_Observed_EventFailed)
             tup = arg4;
             pfo = arg5;
             pko = arg6;
-            if (_PyRop_PythonTargetHeld(tstate, frame, pfo, this_instr)) {
+            python_target_held = _PyRop_PythonTargetHeld(tstate, frame, pfo, this_instr);
+            if (python_target_held) {
                 arg7 = tup;
                 arg8 = pfo;
                 arg9 = pko;
@@ -16192,6 +17337,7 @@ IR_OUTLINED_FN(Cold_CallEx_Observed_EventFailed) {
     (void)this_instr;
     next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
     PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow fn_v;
     PyValue fo;
     PyValue ko;
     PyValue ret1;
@@ -16206,6 +17352,7 @@ IR_OUTLINED_FN(Cold_CallEx_Observed_EventFailed) {
     PyValue arg10;
     PyValue arg11;
     PyValue arg12;
+    bool python_target_held;
     PyValue arg13;
     PyValue arg14;
     PyValue arg15;
@@ -16258,6 +17405,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallEx_Observed_EventFailed)
             next_instr += 1 + ((IR_C(ir_word) + IR_OPERANDS_PER_WORD - 1) / IR_OPERANDS_PER_WORD);
             INSTRUCTION_STATS(ROP_HANDLER_CallEx_Observed);
             PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
+            PyValueBorrow fn_v;
             PyValue fo;
             PyValue ko;
             PyValue ret1;
@@ -16272,6 +17420,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallEx_Observed_EventFailed)
             PyValue arg10;
             PyValue arg11;
             PyValue arg12;
+            bool python_target_held;
             PyValue arg13;
             PyValue arg14;
             PyValue arg15;
@@ -16302,7 +17451,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallEx_Observed_EventFailed)
             PyValue nfo;
             PyValue nko;
             PyValue z;
-            fo = PyValue_DUP(PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0)));
+            fn_v = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
+            fo = PyValue_DUP(fn_v);
             IR_PUBLISH_IP();
             ko = _PyRop_HoldKwargs(frame, this_instr);
             IR_STUB_ESCAPE();
@@ -16337,7 +17487,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallEx_Observed_EventFailed)
             etup = arg10;
             rfo = arg11;
             rko = arg12;
-            if (_PyRop_PythonTargetHeld(tstate, frame, rfo, this_instr)) {
+            python_target_held = _PyRop_PythonTargetHeld(tstate, frame, rfo, this_instr);
+            if (python_target_held) {
                 arg13 = etup;
                 arg14 = rfo;
                 arg15 = rko;
@@ -16458,6 +17609,8 @@ IR_OUTLINED_FN(Cold_CellRead_Get_cell_contents1_Empty) {
     PyValueBorrow cell_contents1_h;
     PyCellObject * cell_contents1_cell;
     PyValueBorrow cell_contents1_item;
+    bool cell_contents1_present;
+    PyValueBorrow cell_contents1_unwrap;
     PyValue cell_contents1_v;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
@@ -16484,6 +17637,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_CellRead_Get_cell_contents1_Empty)
             PyValueBorrow cell_contents1_h;
             PyCellObject * cell_contents1_cell;
             PyValueBorrow cell_contents1_item;
+            bool cell_contents1_present;
+            PyValueBorrow cell_contents1_unwrap;
             PyValue cell_contents1_v;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
@@ -16491,10 +17646,12 @@ IR_OUTLINED_JIT_ENTRY(Cold_CellRead_Get_cell_contents1_Empty)
             cell_contents1_h = PyValue_Borrow(IR_HOME_LOAD(home_cell, B, 0));
             cell_contents1_cell = ((PyCellObject *)(PyValue_AsKnownObjectBorrow(cell_contents1_h)));
             cell_contents1_item = PyValue_Borrow(((PyCellObject *)(cell_contents1_cell))->ob_ref);
-            if (Py_UNLIKELY(!_PyValue_BorrowPresent(cell_contents1_item))) {
+            cell_contents1_present = _PyValue_BorrowPresent(cell_contents1_item);
+            if (Py_UNLIKELY(!(cell_contents1_present))) {
                 goto rop_CellRead_Get_cell_contents1_Empty;
             }
-            cell_contents1_v = PyValue_DUP(cell_contents1_item);
+            cell_contents1_unwrap = cell_contents1_item;
+            cell_contents1_v = PyValue_DUP(cell_contents1_unwrap);
             v = cell_contents1_v;
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, v);
@@ -16535,6 +17692,8 @@ IR_OUTLINED_FN(Cold_CellMapRead_Lookup_cell_contents1_Empty) {
     PyValueBorrow cell_contents1_h;
     PyCellObject * cell_contents1_cell;
     PyValueBorrow cell_contents1_item;
+    bool cell_contents1_present;
+    PyValueBorrow cell_contents1_unwrap;
     PyValue cell_contents1_v;
     _PyRopSrcs srcs2;
     PyValue z;
@@ -16564,6 +17723,8 @@ IR_OUTLINED_FN(Cold_CellMapRead_Lookup_Failed) {
     PyValueBorrow cell_contents1_h;
     PyCellObject * cell_contents1_cell;
     PyValueBorrow cell_contents1_item;
+    bool cell_contents1_present;
+    PyValueBorrow cell_contents1_unwrap;
     PyValue cell_contents1_v;
     _PyRopSrcs srcs2;
     PyValue z;
@@ -16595,6 +17756,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_CellMapRead_Lookup_Failed)
             PyValueBorrow cell_contents1_h;
             PyCellObject * cell_contents1_cell;
             PyValueBorrow cell_contents1_item;
+            bool cell_contents1_present;
+            PyValueBorrow cell_contents1_unwrap;
             PyValue cell_contents1_v;
             _PyRopSrcs srcs2;
             PyValue z;
@@ -16634,10 +17797,12 @@ IR_OUTLINED_JIT_ENTRY(Cold_CellMapRead_Lookup_Failed)
             cell_contents1_h = PyValue_Borrow(IR_HOME_LOAD(home_cell, C, 0));
             cell_contents1_cell = ((PyCellObject *)(PyValue_AsKnownObjectBorrow(cell_contents1_h)));
             cell_contents1_item = PyValue_Borrow(((PyCellObject *)(cell_contents1_cell))->ob_ref);
-            if (Py_UNLIKELY(!_PyValue_BorrowPresent(cell_contents1_item))) {
+            cell_contents1_present = _PyValue_BorrowPresent(cell_contents1_item);
+            if (Py_UNLIKELY(!(cell_contents1_present))) {
                 goto rop_CellMapRead_Lookup_cell_contents1_Empty;
             }
-            cell_contents1_v = PyValue_DUP(cell_contents1_item);
+            cell_contents1_unwrap = cell_contents1_item;
+            cell_contents1_v = PyValue_DUP(cell_contents1_unwrap);
             z = cell_contents1_v;
             goto rop_CellMapRead_Lookup_Done;
             rop_CellMapRead_Lookup_cell_contents1_Empty:
@@ -16661,6 +17826,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_CellMapRead_Lookup_Failed)
             PyValueBorrow cell_exchange1_h;
             PyCellObject * cell_exchange1_cell;
             PyValue cell_exchange1_old;
+            bool cell_exchange1_owner_present;
             PyValue cell_exchange1_previous;
             PyValue old;
             v = ((ir_word & IR_F_LOCAL_B) ? PyValue_DUP(IR_HOME_LOAD(home_value, B, 0)) : IR_HOME_TAKE(home_value, B, 0));
@@ -16669,7 +17835,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_CellMapRead_Lookup_Failed)
             cell_exchange1_old = ((PyCellObject *)(cell_exchange1_cell))->ob_ref;
             ((PyCellObject *)(cell_exchange1_cell))->ob_ref = v;
             _PyValue_CheckHome(((PyCellObject *)(cell_exchange1_cell))->ob_ref);
-            if (_PyRop_OwnerPresent(cell_exchange1_old)) {
+            cell_exchange1_owner_present = _PyRop_OwnerPresent(cell_exchange1_old);
+            if (cell_exchange1_owner_present) {
                 goto rop_CellStore_Set_cell_exchange1_Replaced;
             }
             goto rop_CellStore_Set_cell_exchange1_Filled;
@@ -16702,6 +17869,7 @@ IR_OUTLINED_FN(Cold_CellDelete_Unbind_cell_take1_Empty) {
     PyValueBorrow cell_take1_h;
     PyCellObject * cell_take1_cell;
     PyValue cell_take1_old;
+    bool cell_take1_owner_present;
     PyValue cell_take1_previous;
     PyValue old;
     goto rop_CellDelete_Unbind_cell_take1_Empty;
@@ -16726,6 +17894,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_CellDelete_Unbind_cell_take1_Empty)
             PyValueBorrow cell_take1_h;
             PyCellObject * cell_take1_cell;
             PyValue cell_take1_old;
+            bool cell_take1_owner_present;
             PyValue cell_take1_previous;
             PyValue old;
             cell_take1_h = PyValue_Borrow(IR_HOME_LOAD(home_cell, A, 0));
@@ -16733,7 +17902,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_CellDelete_Unbind_cell_take1_Empty)
             cell_take1_old = ((PyCellObject *)(cell_take1_cell))->ob_ref;
             ((PyCellObject *)(cell_take1_cell))->ob_ref = PyValue_NULL;
             _PyValue_CheckHome(((PyCellObject *)(cell_take1_cell))->ob_ref);
-            if (Py_UNLIKELY(!_PyRop_OwnerPresent(cell_take1_old))) {
+            cell_take1_owner_present = _PyRop_OwnerPresent(cell_take1_old);
+            if (Py_UNLIKELY(!(cell_take1_owner_present))) {
                 goto rop_CellDelete_Unbind_cell_take1_Empty;
             }
             cell_take1_previous = cell_take1_old;
@@ -16761,7 +17931,9 @@ IR_OUTLINED_FN(Cold_CleanupThrow_Generic_Reraise) {
     (void)this_instr;
     next_instr += 1;
     PyValue *const home_exc = &IR_SLOT(IR_C(ir_word));
+    PyValueBorrow exc_v;
     bool m;
+    PyValueBorrow exc_v1;
     PyValue v;
     PyValue own_send_receiver = PyValue_NULL;
     PyValue *const home_send_receiver = &IR_SLOT(IR_B(ir_word));
@@ -16792,7 +17964,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_CleanupThrow_Generic_Reraise)
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_CleanupThrow_Generic);
             PyValue *const home_exc = &IR_SLOT(IR_C(ir_word));
+            PyValueBorrow exc_v;
             bool m;
+            PyValueBorrow exc_v1;
             PyValue v;
             PyValue own_send_receiver = PyValue_NULL;
             PyValue *const home_send_receiver = &IR_SLOT(IR_B(ir_word));
@@ -16803,11 +17977,13 @@ IR_OUTLINED_JIT_ENTRY(Cold_CleanupThrow_Generic_Reraise)
             PyValue own_exc = PyValue_NULL;
             PyValue old_completed;
             PyValue *const home_completed = &IR_SLOT(IR_A(ir_word));
-            m = _PyRop_IsStopIteration(PyValue_Borrow(IR_HOME_LOAD(home_exc, C, 0)));
+            exc_v = PyValue_Borrow(IR_HOME_LOAD(home_exc, C, 0));
+            m = _PyRop_IsStopIteration(exc_v);
             if (Py_UNLIKELY(!(m))) {
                 goto rop_CleanupThrow_Generic_Reraise;
             }
-            v = _PyRop_StopIterationValue(PyValue_Borrow(IR_HOME_LOAD(home_exc, C, 0)));
+            exc_v1 = PyValue_Borrow(IR_HOME_LOAD(home_exc, C, 0));
+            v = _PyRop_StopIterationValue(exc_v1);
             own_send_receiver = IR_HOME_TAKE(home_send_receiver, B, 0);
             own_send_cursor = IR_HOME_TAKE(home_send_cursor, B, 1);
             own_send_value = IR_HOME_TAKE(home_send_value, B, 2);
@@ -16870,6 +18046,7 @@ IR_OUTLINED_FN(Cold_EndAsyncFor_Generic_Reraise) {
     (void)this_instr;
     next_instr += 1;
     PyValue *const home_exc = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow exc_v;
     bool m;
     PyValue own_iter = PyValue_NULL;
     PyValue *const home_iter = &IR_SLOT(IR_A(ir_word));
@@ -16894,11 +18071,13 @@ IR_OUTLINED_JIT_ENTRY(Cold_EndAsyncFor_Generic_Reraise)
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_EndAsyncFor_Generic);
             PyValue *const home_exc = &IR_SLOT(IR_B(ir_word));
+            PyValueBorrow exc_v;
             bool m;
             PyValue own_iter = PyValue_NULL;
             PyValue *const home_iter = &IR_SLOT(IR_A(ir_word));
             PyValue own_exc = PyValue_NULL;
-            m = _PyRop_IsStopAsyncIteration(PyValue_Borrow(IR_HOME_LOAD(home_exc, B, 0)));
+            exc_v = PyValue_Borrow(IR_HOME_LOAD(home_exc, B, 0));
+            m = _PyRop_IsStopAsyncIteration(exc_v);
             if (Py_UNLIKELY(!(m))) {
                 goto rop_EndAsyncFor_Generic_Reraise;
             }
@@ -16941,6 +18120,7 @@ IR_OUTLINED_FN(Cold_EndAsyncFor_Observed_Reraise) {
     next_instr += 1;
     int ret1;
     PyValue *const home_exc = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow exc_v;
     bool m;
     PyValue own_iter = PyValue_NULL;
     PyValue *const home_iter = &IR_SLOT(IR_A(ir_word));
@@ -16965,6 +18145,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_EndAsyncFor_Observed_Reraise)
             INSTRUCTION_STATS(ROP_HANDLER_EndAsyncFor_Observed);
             int ret1;
             PyValue *const home_exc = &IR_SLOT(IR_B(ir_word));
+            PyValueBorrow exc_v;
             bool m;
             PyValue own_iter = PyValue_NULL;
             PyValue *const home_iter = &IR_SLOT(IR_A(ir_word));
@@ -16978,7 +18159,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_EndAsyncFor_Observed_Reraise)
             if (Py_UNLIKELY(ret1 < 0)) {
                 goto rop_EndAsyncFor_Observed_EventFailed;
             }
-            m = _PyRop_IsStopAsyncIteration(PyValue_Borrow(IR_HOME_LOAD(home_exc, B, 0)));
+            exc_v = PyValue_Borrow(IR_HOME_LOAD(home_exc, B, 0));
+            m = _PyRop_IsStopAsyncIteration(exc_v);
             if (Py_UNLIKELY(!(m))) {
                 goto rop_EndAsyncFor_Observed_Reraise;
             }
@@ -17021,6 +18203,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_EndAsyncFor_Observed_Reraise)
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_WithExit_Generic);
             PyValue *const home_self = &IR_SLOT(IR_C(ir_word));
+            bool present_src;
             PyValue *const home_exit_fn = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow a0;
             PyValueBorrow a1;
@@ -17034,7 +18217,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_EndAsyncFor_Observed_Reraise)
             PyValue ret2;
             PyValue z;
             PyValue y;
-            if (_PyRop_SrcPresent(home_self)) {
+            present_src = _PyRop_SrcPresent(home_self);
+            if (present_src) {
                 goto rop_WithExit_Generic_Method;
             }
             goto rop_WithExit_Generic_Bound;
@@ -17479,7 +18663,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_EndAsyncFor_Observed_Reraise)
             INSTRUCTION_STATS(ROP_HANDLER_Unpack_Tuple);
             PyValue *const home_source = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow v;
-            size_t tuple_has_length1_n;
+            size_t count;
+            bool exact_tuple2_is_object;
             PyObject * exact_tuple2_o;
             PyTypeObject * exact_tuple2_type;
             PyTypeObject * exact_tuple2_of;
@@ -17487,14 +18672,16 @@ IR_OUTLINED_JIT_ENTRY(Cold_EndAsyncFor_Observed_Reraise)
             PyTupleObject * tuple_has_length1_t;
             size_t tuple_has_length1_size;
             bool tuple_has_length1_same;
+            size_t count1;
             _PyRopItems vals;
             PyValue own_source = PyValue_NULL;
             _PyRopSpan span1;
-            bool tuple_has_length_r1;
-            bool exact_tuple_r2;
+            bool tuple_has_length;
+            bool tuple_has_length1_exact_tuple;
             v = PyValue_Borrow(IR_HOME_LOAD(home_source, B, 0));
-            tuple_has_length1_n = (Py_ssize_t)IR_A(ir_word);
-            if (PyValue_IsPointerSpace(v)) {
+            count = (Py_ssize_t)IR_A(ir_word);
+            exact_tuple2_is_object = PyValue_IsPointerSpace(v);
+            if (exact_tuple2_is_object) {
                 goto rop_Unpack_Tuple_exact_tuple2_Object;
             }
             goto rop_Unpack_Tuple_exact_tuple2_No;
@@ -17503,22 +18690,23 @@ IR_OUTLINED_JIT_ENTRY(Cold_EndAsyncFor_Observed_Reraise)
             exact_tuple2_type = ((PyObject *)(exact_tuple2_o))->ob_type;
             exact_tuple2_of = (&PyTuple_Type);
             exact_tuple2_exact = (exact_tuple2_type == exact_tuple2_of);
-            exact_tuple_r2 = exact_tuple2_exact;
+            tuple_has_length1_exact_tuple = exact_tuple2_exact;
             rop_Unpack_Tuple_exact_tuple2_rest:
-            if (exact_tuple_r2) {
+            if (tuple_has_length1_exact_tuple) {
                 goto rop_Unpack_Tuple_tuple_has_length1_Tuple;
             }
             goto rop_Unpack_Tuple_tuple_has_length1_No;
             rop_Unpack_Tuple_tuple_has_length1_Tuple:
             tuple_has_length1_t = ((PyTupleObject *)(PyValue_AsKnownObjectBorrow(v)));
             tuple_has_length1_size = ((PyTupleObject *)(tuple_has_length1_t))->ob_base.ob_size;
-            tuple_has_length1_same = (tuple_has_length1_size == tuple_has_length1_n);
-            tuple_has_length_r1 = tuple_has_length1_same;
+            tuple_has_length1_same = (tuple_has_length1_size == count);
+            tuple_has_length = tuple_has_length1_same;
             rop_Unpack_Tuple_tuple_has_length1_rest:
-            if (Py_UNLIKELY(!(tuple_has_length_r1))) {
+            if (Py_UNLIKELY(!(tuple_has_length))) {
                 JUMP_TO_PREDICTED(Unpack_Generic);
             }
-            vals = _PyRop_UnpackTuple(home_source, (Py_ssize_t)IR_A(ir_word));
+            count1 = (Py_ssize_t)IR_A(ir_word);
+            vals = _PyRop_UnpackTuple(home_source, count1);
             if (!(ir_word & IR_F_LOCAL_B)) {
                 own_source = IR_HOME_TAKE(home_source, B, 0);
             }
@@ -17532,10 +18720,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_EndAsyncFor_Observed_Reraise)
             ROP_TAIL_PARK_FIRST(own_source);
             ROP_TAIL_DISPATCH();
             rop_Unpack_Tuple_exact_tuple2_No:
-            exact_tuple_r2 = false;
+            tuple_has_length1_exact_tuple = false;
             goto rop_Unpack_Tuple_exact_tuple2_rest;
             rop_Unpack_Tuple_tuple_has_length1_No:
-            tuple_has_length_r1 = false;
+            tuple_has_length = false;
             goto rop_Unpack_Tuple_tuple_has_length1_rest;
         }
 
@@ -17550,7 +18738,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_EndAsyncFor_Observed_Reraise)
             INSTRUCTION_STATS(ROP_HANDLER_Unpack_List);
             PyValue *const home_source = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow v;
-            size_t list_has_length1_n;
+            size_t count;
+            bool exact_list2_is_object;
             PyObject * exact_list2_o;
             PyTypeObject * exact_list2_type;
             PyTypeObject * exact_list2_of;
@@ -17558,16 +18747,18 @@ IR_OUTLINED_JIT_ENTRY(Cold_EndAsyncFor_Observed_Reraise)
             PyListObject * list_has_length1_l;
             size_t list_has_length1_size;
             bool list_has_length1_same;
+            size_t count1;
             _PyRopItems out1;
             int ret2;
             PyValue own_source = PyValue_NULL;
             _PyRopSpan span3;
             _PyRopItems vals;
-            bool list_has_length_r1;
-            bool exact_list_r2;
+            bool list_has_length;
+            bool list_has_length1_exact_list;
             v = PyValue_Borrow(IR_HOME_LOAD(home_source, B, 0));
-            list_has_length1_n = (Py_ssize_t)IR_A(ir_word);
-            if (PyValue_IsPointerSpace(v)) {
+            count = (Py_ssize_t)IR_A(ir_word);
+            exact_list2_is_object = PyValue_IsPointerSpace(v);
+            if (exact_list2_is_object) {
                 goto rop_Unpack_List_exact_list2_Object;
             }
             goto rop_Unpack_List_exact_list2_No;
@@ -17576,24 +18767,25 @@ IR_OUTLINED_JIT_ENTRY(Cold_EndAsyncFor_Observed_Reraise)
             exact_list2_type = ((PyObject *)(exact_list2_o))->ob_type;
             exact_list2_of = (&PyList_Type);
             exact_list2_exact = (exact_list2_type == exact_list2_of);
-            exact_list_r2 = exact_list2_exact;
+            list_has_length1_exact_list = exact_list2_exact;
             rop_Unpack_List_exact_list2_rest:
-            if (exact_list_r2) {
+            if (list_has_length1_exact_list) {
                 goto rop_Unpack_List_list_has_length1_List;
             }
             goto rop_Unpack_List_list_has_length1_No;
             rop_Unpack_List_list_has_length1_List:
             list_has_length1_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(v)));
             list_has_length1_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_has_length1_l))->ob_base.ob_size);
-            list_has_length1_same = (list_has_length1_size == list_has_length1_n);
-            list_has_length_r1 = list_has_length1_same;
+            list_has_length1_same = (list_has_length1_size == count);
+            list_has_length = list_has_length1_same;
             rop_Unpack_List_list_has_length1_rest:
-            if (Py_UNLIKELY(!(list_has_length_r1))) {
+            if (Py_UNLIKELY(!(list_has_length))) {
                 JUMP_TO_PREDICTED(Unpack_Generic);
             }
+            count1 = (Py_ssize_t)IR_A(ir_word);
             IR_PUBLISH_IP();
             IR_STUB_ESCAPE();
-            ret2 = _PyRop_UnpackList(home_source, (Py_ssize_t)IR_A(ir_word), &out1);
+            ret2 = _PyRop_UnpackList(home_source, count1, &out1);
             if (Py_UNLIKELY(ret2 < 0)) {
                 goto rop_Unpack_List_Failed;
             }
@@ -17611,10 +18803,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_EndAsyncFor_Observed_Reraise)
             ROP_TAIL_PARK_FIRST(own_source);
             ROP_TAIL_DISPATCH();
             rop_Unpack_List_exact_list2_No:
-            exact_list_r2 = false;
+            list_has_length1_exact_list = false;
             goto rop_Unpack_List_exact_list2_rest;
             rop_Unpack_List_list_has_length1_No:
-            list_has_length_r1 = false;
+            list_has_length = false;
             goto rop_Unpack_List_list_has_length1_rest;
             rop_Unpack_List_Failed:
             PROCESS_ERROR_AT(RAISE, 202, this_instr);
@@ -17794,6 +18986,8 @@ IR_OUTLINED_FN(Cold_ExceptMatch_Match_Invalid) {
     PyValue *const home_pattern = &IR_SLOT(IR_C(ir_word));
     int ret1;
     PyValue *const home_exc = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow exc_v;
+    PyValueBorrow pattern_v;
     bool m;
     PyValue r;
     PyValue own_pattern = PyValue_NULL;
@@ -17819,6 +19013,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_ExceptMatch_Match_Invalid)
             PyValue *const home_pattern = &IR_SLOT(IR_C(ir_word));
             int ret1;
             PyValue *const home_exc = &IR_SLOT(IR_B(ir_word));
+            PyValueBorrow exc_v;
+            PyValueBorrow pattern_v;
             bool m;
             PyValue r;
             PyValue own_pattern = PyValue_NULL;
@@ -17829,7 +19025,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_ExceptMatch_Match_Invalid)
             if (Py_UNLIKELY(ret1 < 0)) {
                 goto rop_ExceptMatch_Match_Invalid;
             }
-            m = _PyRop_ExceptionMatches(PyValue_Borrow(IR_HOME_LOAD(home_exc, B, 0)), PyValue_Borrow(IR_HOME_LOAD(home_pattern, C, 0)));
+            exc_v = PyValue_Borrow(IR_HOME_LOAD(home_exc, B, 0));
+            pattern_v = PyValue_Borrow(IR_HOME_LOAD(home_pattern, C, 0));
+            m = _PyRop_ExceptionMatches(exc_v, pattern_v);
             r = _PyRop_TruthObject(m, false);
             if (!(ir_word & IR_F_LOCAL_C)) {
                 own_pattern = IR_HOME_TAKE(home_pattern, C, 0);
@@ -18189,6 +19387,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_ExceptGroupMatch_Split_Invalid)
             _PyAttrRecipe admitted_values_slot4_r;
             PyValue *const home_obj = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow v;
+            bool is_object;
             PyObject * o;
             PyTypeObject * instance_version1_type;
             uint32_t instance_version1_version;
@@ -18199,12 +19398,14 @@ IR_OUTLINED_JIT_ENTRY(Cold_ExceptGroupMatch_Split_Invalid)
             uint8_t valid_inline_values2_valid;
             bool valid_inline_values2_nonzero;
             PyValueBorrow item;
+            bool present;
+            PyValueBorrow unwrap;
             PyValue result;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             _PyAttrRecipe r;
-            bool instance_version_r1;
-            bool valid_inline_values_r2;
-            bool is_values_recipe_r3;
+            bool instance_version;
+            bool valid_inline_values;
+            bool valid_inline_values2_is_values_recipe;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B)) == (IR_F_LOCAL_B));
             admitted_values_slot4_tv = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->type_version;
             admitted_values_slot4_live = (admitted_values_slot4_tv != 0);
@@ -18215,7 +19416,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_ExceptGroupMatch_Split_Invalid)
             admitted_values_slot4_r = ((_PyAttrRecipe){.type_version = admitted_values_slot4_tv, .offset = admitted_values_slot4_slot, .values_layout = true});
             r = admitted_values_slot4_r;
             v = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
-            if (Py_UNLIKELY(!PyValue_IsPointerSpace(v))) {
+            is_object = PyValue_IsPointerSpace(v);
+            if (Py_UNLIKELY(!(is_object))) {
                 JUMP_TO_PREDICTED(GetAttr_Generic);
             }
             o = PyValue_AsKnownObjectBorrow(v);
@@ -18223,13 +19425,13 @@ IR_OUTLINED_JIT_ENTRY(Cold_ExceptGroupMatch_Split_Invalid)
             instance_version1_version = FT_ATOMIC_LOAD_UINT32_RELAXED(((PyTypeObject *)(instance_version1_type))->tp_version_tag);
             instance_version1_want = (r).type_version;
             instance_version1_same = (instance_version1_version == instance_version1_want);
-            instance_version_r1 = instance_version1_same;
-            if (Py_UNLIKELY(!(instance_version_r1))) {
+            instance_version = instance_version1_same;
+            if (Py_UNLIKELY(!(instance_version))) {
                 JUMP_TO_PREDICTED(GetAttr_Generic);
             }
             is_values_recipe3_values = (r).values_layout;
-            is_values_recipe_r3 = is_values_recipe3_values;
-            if (is_values_recipe_r3) {
+            valid_inline_values2_is_values_recipe = is_values_recipe3_values;
+            if (valid_inline_values2_is_values_recipe) {
                 goto rop_GetAttr_Instance_TL_valid_inline_values2_Values;
             }
             goto rop_GetAttr_Instance_TL_valid_inline_values2_No;
@@ -18237,16 +19439,18 @@ IR_OUTLINED_JIT_ENTRY(Cold_ExceptGroupMatch_Split_Invalid)
             valid_inline_values2_iv = _PyObject_InlineValues((PyObject *)(o));
             valid_inline_values2_valid = FT_ATOMIC_LOAD_UINT8_RELAXED(((PyDictValues *)(valid_inline_values2_iv))->valid);
             valid_inline_values2_nonzero = (valid_inline_values2_valid != 0);
-            valid_inline_values_r2 = valid_inline_values2_nonzero;
+            valid_inline_values = valid_inline_values2_nonzero;
             rop_GetAttr_Instance_TL_valid_inline_values2_rest:
-            if (Py_UNLIKELY(!(valid_inline_values_r2))) {
+            if (Py_UNLIKELY(!(valid_inline_values))) {
                 JUMP_TO_PREDICTED(GetAttr_Generic);
             }
             item = PyValue_Borrow(*_PyObject_ValueSlot((PyObject *)(o), (r).offset));
-            if (Py_UNLIKELY(!_PyValue_BorrowPresent(item))) {
+            present = _PyValue_BorrowPresent(item);
+            if (Py_UNLIKELY(!(present))) {
                 JUMP_TO_PREDICTED(GetAttr_Generic);
             }
-            result = PyValue_DUP(item);
+            unwrap = item;
+            result = PyValue_DUP(unwrap);
             assert(PyValue_IsNull(*home_dst));
             IR_HOME_WRITE(home_dst, A, 0, result);
             _PyValue_CheckHome(*home_dst);
@@ -18254,7 +19458,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_ExceptGroupMatch_Split_Invalid)
             rop_GetAttr_Instance_TL_admitted_values_slot4_Absent:
             JUMP_TO_PREDICTED(GetAttr_Generic);
             rop_GetAttr_Instance_TL_valid_inline_values2_No:
-            valid_inline_values_r2 = false;
+            valid_inline_values = false;
             goto rop_GetAttr_Instance_TL_valid_inline_values2_rest;
         }
 
@@ -18273,6 +19477,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_ExceptGroupMatch_Split_Invalid)
             _PyAttrRecipe admitted_values_slot4_r;
             PyValue *const home_obj = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow v;
+            bool is_object;
             PyObject * o;
             PyTypeObject * instance_version1_type;
             uint32_t instance_version1_version;
@@ -18283,14 +19488,16 @@ IR_OUTLINED_JIT_ENTRY(Cold_ExceptGroupMatch_Split_Invalid)
             uint8_t valid_inline_values2_valid;
             bool valid_inline_values2_nonzero;
             PyValueBorrow item;
+            bool present;
+            PyValueBorrow unwrap;
             PyValue result;
             PyValue own_obj = PyValue_NULL;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             _PyAttrRecipe r;
-            bool instance_version_r1;
-            bool valid_inline_values_r2;
-            bool is_values_recipe_r3;
+            bool instance_version;
+            bool valid_inline_values;
+            bool valid_inline_values2_is_values_recipe;
             admitted_values_slot4_tv = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->type_version;
             admitted_values_slot4_live = (admitted_values_slot4_tv != 0);
             if (Py_UNLIKELY(!(admitted_values_slot4_live))) {
@@ -18300,7 +19507,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_ExceptGroupMatch_Split_Invalid)
             admitted_values_slot4_r = ((_PyAttrRecipe){.type_version = admitted_values_slot4_tv, .offset = admitted_values_slot4_slot, .values_layout = true});
             r = admitted_values_slot4_r;
             v = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
-            if (Py_UNLIKELY(!PyValue_IsPointerSpace(v))) {
+            is_object = PyValue_IsPointerSpace(v);
+            if (Py_UNLIKELY(!(is_object))) {
                 JUMP_TO_PREDICTED(GetAttr_Generic);
             }
             o = PyValue_AsKnownObjectBorrow(v);
@@ -18308,13 +19516,13 @@ IR_OUTLINED_JIT_ENTRY(Cold_ExceptGroupMatch_Split_Invalid)
             instance_version1_version = FT_ATOMIC_LOAD_UINT32_RELAXED(((PyTypeObject *)(instance_version1_type))->tp_version_tag);
             instance_version1_want = (r).type_version;
             instance_version1_same = (instance_version1_version == instance_version1_want);
-            instance_version_r1 = instance_version1_same;
-            if (Py_UNLIKELY(!(instance_version_r1))) {
+            instance_version = instance_version1_same;
+            if (Py_UNLIKELY(!(instance_version))) {
                 JUMP_TO_PREDICTED(GetAttr_Generic);
             }
             is_values_recipe3_values = (r).values_layout;
-            is_values_recipe_r3 = is_values_recipe3_values;
-            if (is_values_recipe_r3) {
+            valid_inline_values2_is_values_recipe = is_values_recipe3_values;
+            if (valid_inline_values2_is_values_recipe) {
                 goto rop_GetAttr_Instance_valid_inline_values2_Values;
             }
             goto rop_GetAttr_Instance_valid_inline_values2_No;
@@ -18322,16 +19530,18 @@ IR_OUTLINED_JIT_ENTRY(Cold_ExceptGroupMatch_Split_Invalid)
             valid_inline_values2_iv = _PyObject_InlineValues((PyObject *)(o));
             valid_inline_values2_valid = FT_ATOMIC_LOAD_UINT8_RELAXED(((PyDictValues *)(valid_inline_values2_iv))->valid);
             valid_inline_values2_nonzero = (valid_inline_values2_valid != 0);
-            valid_inline_values_r2 = valid_inline_values2_nonzero;
+            valid_inline_values = valid_inline_values2_nonzero;
             rop_GetAttr_Instance_valid_inline_values2_rest:
-            if (Py_UNLIKELY(!(valid_inline_values_r2))) {
+            if (Py_UNLIKELY(!(valid_inline_values))) {
                 JUMP_TO_PREDICTED(GetAttr_Generic);
             }
             item = PyValue_Borrow(*_PyObject_ValueSlot((PyObject *)(o), (r).offset));
-            if (Py_UNLIKELY(!_PyValue_BorrowPresent(item))) {
+            present = _PyValue_BorrowPresent(item);
+            if (Py_UNLIKELY(!(present))) {
                 JUMP_TO_PREDICTED(GetAttr_Generic);
             }
-            result = PyValue_DUP(item);
+            unwrap = item;
+            result = PyValue_DUP(unwrap);
             if (!(ir_word & IR_F_LOCAL_B)) {
                 own_obj = IR_HOME_TAKE(home_obj, B, 0);
             }
@@ -18356,7 +19566,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_ExceptGroupMatch_Split_Invalid)
             rop_GetAttr_Instance_admitted_values_slot4_Absent:
             JUMP_TO_PREDICTED(GetAttr_Generic);
             rop_GetAttr_Instance_valid_inline_values2_No:
-            valid_inline_values_r2 = false;
+            valid_inline_values = false;
             goto rop_GetAttr_Instance_valid_inline_values2_rest;
         }
 
@@ -18382,6 +19592,7 @@ IR_OUTLINED_FN(Cold_GetAttr_GetSet_getset_at_origin2_Failed) {
     _PyAttrRecipe admitted_recipe3_r;
     PyValue *const home_obj = &IR_SLOT(IR_B(ir_word));
     PyValueBorrow v;
+    bool is_object;
     PyObject * o;
     PyTypeObject * instance_version1_type;
     uint32_t instance_version1_version;
@@ -18394,7 +19605,7 @@ IR_OUTLINED_FN(Cold_GetAttr_GetSet_getset_at_origin2_Failed) {
     _PyRopSrcs srcs2;
     _PyAttrRecipe r;
     PyValue z;
-    bool instance_version_r1;
+    bool instance_version;
     PyValue getset_at_origin2_value;
     goto rop_GetAttr_GetSet_getset_at_origin2_Failed;
     rop_GetAttr_GetSet_getset_at_origin2_Failed:
@@ -18424,6 +19635,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             _PyAttrRecipe admitted_recipe3_r;
             PyValue *const home_obj = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow v;
+            bool is_object;
             PyObject * o;
             PyTypeObject * instance_version1_type;
             uint32_t instance_version1_version;
@@ -18436,7 +19648,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             _PyRopSrcs srcs2;
             _PyAttrRecipe r;
             PyValue z;
-            bool instance_version_r1;
+            bool instance_version;
             PyValue getset_at_origin2_value;
             admitted_recipe3_tv = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->type_version;
             admitted_recipe3_cv = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->dict_version;
@@ -18451,7 +19663,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             admitted_recipe3_r = ((_PyAttrRecipe){.type_version = admitted_recipe3_tv, .aux = admitted_recipe3_cv, .offset = admitted_recipe3_slot, .read_kind = admitted_recipe3_read, .class_value = *(admitted_recipe3_value)});
             r = admitted_recipe3_r;
             v = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
-            if (Py_UNLIKELY(!PyValue_IsPointerSpace(v))) {
+            is_object = PyValue_IsPointerSpace(v);
+            if (Py_UNLIKELY(!(is_object))) {
                 JUMP_TO_PREDICTED(GetAttr_Generic);
             }
             o = PyValue_AsKnownObjectBorrow(v);
@@ -18459,8 +19672,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             instance_version1_version = FT_ATOMIC_LOAD_UINT32_RELAXED(((PyTypeObject *)(instance_version1_type))->tp_version_tag);
             instance_version1_want = (r).type_version;
             instance_version1_same = (instance_version1_version == instance_version1_want);
-            instance_version_r1 = instance_version1_same;
-            if (Py_UNLIKELY(!(instance_version_r1))) {
+            instance_version = instance_version1_same;
+            if (Py_UNLIKELY(!(instance_version))) {
                 JUMP_TO_PREDICTED(GetAttr_Generic);
             }
             IR_PUBLISH_IP();
@@ -18516,6 +19729,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             _PyAttrRecipe admitted_recipe3_r;
             PyValue *const home_obj = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow v;
+            bool is_object;
             PyObject * o;
             PyTypeObject * instance_version1_type;
             uint32_t instance_version1_version;
@@ -18524,10 +19738,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             PyInterpreterState * default_eval_frame2_interp;
             void * default_eval_frame2_hook;
             bool default_eval_frame2_unhooked;
+            bool attr_frame_ready;
             _PyInterpreterFrame * c;
             _PyAttrRecipe r;
-            bool instance_version_r1;
-            bool default_eval_frame_r2;
+            bool instance_version;
+            bool default_eval_frame;
             admitted_recipe3_tv = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->type_version;
             admitted_recipe3_cv = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->dict_version;
             admitted_recipe3_versions = ((uint32_t)(admitted_recipe3_tv) | (uint32_t)(admitted_recipe3_cv));
@@ -18541,7 +19756,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             admitted_recipe3_r = ((_PyAttrRecipe){.type_version = admitted_recipe3_tv, .aux = admitted_recipe3_cv, .offset = admitted_recipe3_slot, .read_kind = admitted_recipe3_read, .class_value = *(admitted_recipe3_value)});
             r = admitted_recipe3_r;
             v = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
-            if (Py_UNLIKELY(!PyValue_IsPointerSpace(v))) {
+            is_object = PyValue_IsPointerSpace(v);
+            if (Py_UNLIKELY(!(is_object))) {
                 JUMP_TO_PREDICTED(GetAttr_Generic);
             }
             o = PyValue_AsKnownObjectBorrow(v);
@@ -18549,18 +19765,19 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             instance_version1_version = FT_ATOMIC_LOAD_UINT32_RELAXED(((PyTypeObject *)(instance_version1_type))->tp_version_tag);
             instance_version1_want = (r).type_version;
             instance_version1_same = (instance_version1_version == instance_version1_want);
-            instance_version_r1 = instance_version1_same;
-            if (Py_UNLIKELY(!(instance_version_r1))) {
+            instance_version = instance_version1_same;
+            if (Py_UNLIKELY(!(instance_version))) {
                 JUMP_TO_PREDICTED(GetAttr_Generic);
             }
             default_eval_frame2_interp = ((PyThreadState *)(tstate))->interp;
             default_eval_frame2_hook = ((PyInterpreterState *)(default_eval_frame2_interp))->eval_frame;
             default_eval_frame2_unhooked = (default_eval_frame2_hook == 0);
-            default_eval_frame_r2 = default_eval_frame2_unhooked;
-            if (Py_UNLIKELY(!(default_eval_frame_r2))) {
+            default_eval_frame = default_eval_frame2_unhooked;
+            if (Py_UNLIKELY(!(default_eval_frame))) {
                 JUMP_TO_PREDICTED(GetAttr_Generic);
             }
-            if (Py_UNLIKELY(!_PyAttr_FrameReady(tstate, r))) {
+            attr_frame_ready = _PyAttr_FrameReady(tstate, r);
+            if (Py_UNLIKELY(!(attr_frame_ready))) {
                 JUMP_TO_PREDICTED(GetAttr_Generic);
             }
             IR_PUBLISH_IP();
@@ -18589,6 +19806,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             _PyAttrRecipe admitted_recipe3_r;
             PyValue *const home_obj = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow v;
+            bool is_object;
             PyObject * o;
             PyTypeObject * instance_version1_type;
             uint32_t instance_version1_version;
@@ -18597,10 +19815,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             PyInterpreterState * default_eval_frame2_interp;
             void * default_eval_frame2_hook;
             bool default_eval_frame2_unhooked;
+            bool attr_frame_ready;
             _PyInterpreterFrame * c;
             _PyAttrRecipe r;
-            bool instance_version_r1;
-            bool default_eval_frame_r2;
+            bool instance_version;
+            bool default_eval_frame;
             admitted_recipe3_tv = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->type_version;
             admitted_recipe3_cv = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->dict_version;
             admitted_recipe3_versions = ((uint32_t)(admitted_recipe3_tv) | (uint32_t)(admitted_recipe3_cv));
@@ -18614,7 +19833,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             admitted_recipe3_r = ((_PyAttrRecipe){.type_version = admitted_recipe3_tv, .aux = admitted_recipe3_cv, .offset = admitted_recipe3_slot, .read_kind = admitted_recipe3_read, .class_value = *(admitted_recipe3_value)});
             r = admitted_recipe3_r;
             v = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
-            if (Py_UNLIKELY(!PyValue_IsPointerSpace(v))) {
+            is_object = PyValue_IsPointerSpace(v);
+            if (Py_UNLIKELY(!(is_object))) {
                 JUMP_TO_PREDICTED(GetAttr_Generic);
             }
             o = PyValue_AsKnownObjectBorrow(v);
@@ -18622,18 +19842,19 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             instance_version1_version = FT_ATOMIC_LOAD_UINT32_RELAXED(((PyTypeObject *)(instance_version1_type))->tp_version_tag);
             instance_version1_want = (r).type_version;
             instance_version1_same = (instance_version1_version == instance_version1_want);
-            instance_version_r1 = instance_version1_same;
-            if (Py_UNLIKELY(!(instance_version_r1))) {
+            instance_version = instance_version1_same;
+            if (Py_UNLIKELY(!(instance_version))) {
                 JUMP_TO_PREDICTED(GetAttr_Generic);
             }
             default_eval_frame2_interp = ((PyThreadState *)(tstate))->interp;
             default_eval_frame2_hook = ((PyInterpreterState *)(default_eval_frame2_interp))->eval_frame;
             default_eval_frame2_unhooked = (default_eval_frame2_hook == 0);
-            default_eval_frame_r2 = default_eval_frame2_unhooked;
-            if (Py_UNLIKELY(!(default_eval_frame_r2))) {
+            default_eval_frame = default_eval_frame2_unhooked;
+            if (Py_UNLIKELY(!(default_eval_frame))) {
                 JUMP_TO_PREDICTED(GetAttr_Generic);
             }
-            if (Py_UNLIKELY(!_PyAttr_FrameReady(tstate, r))) {
+            attr_frame_ready = _PyAttr_FrameReady(tstate, r);
+            if (Py_UNLIKELY(!(attr_frame_ready))) {
                 JUMP_TO_PREDICTED(GetAttr_Generic);
             }
             IR_PUBLISH_IP();
@@ -18652,6 +19873,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             IR_PUBLISH_IP_ENTRY();
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_GetAttr_Shape_TL);
+            bool admitted_shape5_shapes_built;
             uint32_t admitted_shape5_tv;
             bool admitted_shape5_live;
             uint32_t admitted_shape5_read;
@@ -18661,6 +19883,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             _PyAttrRecipe admitted_shape5_r;
             PyValue *const home_obj = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow v;
+            bool is_object;
             PyObject * o;
             PyTypeObject * instance_version1_type;
             uint32_t instance_version1_version;
@@ -18678,12 +19901,13 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             PyValue result;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             _PyAttrRecipe r;
-            bool instance_version_r1;
-            bool shape_current_r2;
-            bool is_shape_read_r3;
-            bool is_values_recipe_r4;
+            bool instance_version;
+            bool shape_current;
+            bool is_shape_read;
+            bool shape_current2_is_values_recipe;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B)) == (IR_F_LOCAL_B));
-            if (Py_UNLIKELY(!_PyAttr_ShapesBuilt())) {
+            admitted_shape5_shapes_built = _PyAttr_ShapesBuilt();
+            if (Py_UNLIKELY(!(admitted_shape5_shapes_built))) {
                 goto rop_GetAttr_Shape_TL_admitted_shape5_Absent;
             }
             admitted_shape5_tv = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->type_version;
@@ -18701,7 +19925,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             admitted_shape5_r = ((_PyAttrRecipe){.type_version = admitted_shape5_tv, .aux = admitted_shape5_owner_shape, .offset = admitted_shape5_slot, .read_kind = admitted_shape5_read, .values_layout = true});
             r = admitted_shape5_r;
             v = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
-            if (Py_UNLIKELY(!PyValue_IsPointerSpace(v))) {
+            is_object = PyValue_IsPointerSpace(v);
+            if (Py_UNLIKELY(!(is_object))) {
                 JUMP_TO_PREDICTED(GetAttr_Generic);
             }
             o = PyValue_AsKnownObjectBorrow(v);
@@ -18709,13 +19934,13 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             instance_version1_version = FT_ATOMIC_LOAD_UINT32_RELAXED(((PyTypeObject *)(instance_version1_type))->tp_version_tag);
             instance_version1_want = (r).type_version;
             instance_version1_same = (instance_version1_version == instance_version1_want);
-            instance_version_r1 = instance_version1_same;
-            if (Py_UNLIKELY(!(instance_version_r1))) {
+            instance_version = instance_version1_same;
+            if (Py_UNLIKELY(!(instance_version))) {
                 JUMP_TO_PREDICTED(GetAttr_Generic);
             }
             is_values_recipe4_values = (r).values_layout;
-            is_values_recipe_r4 = is_values_recipe4_values;
-            if (is_values_recipe_r4) {
+            shape_current2_is_values_recipe = is_values_recipe4_values;
+            if (shape_current2_is_values_recipe) {
                 goto rop_GetAttr_Shape_TL_shape_current2_Values;
             }
             goto rop_GetAttr_Shape_TL_shape_current2_No;
@@ -18725,15 +19950,15 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             shape_current2_current = ((uint32_t)(shape_current2_shape) + (uint32_t)(0));
             shape_current2_want = (r).aux;
             shape_current2_same = (shape_current2_current == shape_current2_want);
-            shape_current_r2 = shape_current2_same;
+            shape_current = shape_current2_same;
             rop_GetAttr_Shape_TL_shape_current2_rest:
-            if (Py_UNLIKELY(!(shape_current_r2))) {
+            if (Py_UNLIKELY(!(shape_current))) {
                 JUMP_TO_PREDICTED(GetAttr_Generic);
             }
             is_shape_read3_read = (r).read_kind;
             is_shape_read3_shape_read = (is_shape_read3_read == ROP_FBREAD_SHAPE);
-            is_shape_read_r3 = is_shape_read3_shape_read;
-            if (Py_UNLIKELY(!(is_shape_read_r3))) {
+            is_shape_read = is_shape_read3_shape_read;
+            if (Py_UNLIKELY(!(is_shape_read))) {
                 JUMP_TO_PREDICTED(GetAttr_Generic);
             }
             filled_slot = PyValue_Borrow(*_PyObject_ValueSlot((PyObject *)(o), (r).offset));
@@ -18745,7 +19970,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             rop_GetAttr_Shape_TL_admitted_shape5_Absent:
             JUMP_TO_PREDICTED(GetAttr_Generic);
             rop_GetAttr_Shape_TL_shape_current2_No:
-            shape_current_r2 = false;
+            shape_current = false;
             goto rop_GetAttr_Shape_TL_shape_current2_rest;
         }
 
@@ -18758,6 +19983,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             IR_PUBLISH_IP_ENTRY();
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_GetAttr_Shape);
+            bool admitted_shape5_shapes_built;
             uint32_t admitted_shape5_tv;
             bool admitted_shape5_live;
             uint32_t admitted_shape5_read;
@@ -18767,6 +19993,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             _PyAttrRecipe admitted_shape5_r;
             PyValue *const home_obj = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow v;
+            bool is_object;
             PyObject * o;
             PyTypeObject * instance_version1_type;
             uint32_t instance_version1_version;
@@ -18786,11 +20013,12 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             _PyAttrRecipe r;
-            bool instance_version_r1;
-            bool shape_current_r2;
-            bool is_shape_read_r3;
-            bool is_values_recipe_r4;
-            if (Py_UNLIKELY(!_PyAttr_ShapesBuilt())) {
+            bool instance_version;
+            bool shape_current;
+            bool is_shape_read;
+            bool shape_current2_is_values_recipe;
+            admitted_shape5_shapes_built = _PyAttr_ShapesBuilt();
+            if (Py_UNLIKELY(!(admitted_shape5_shapes_built))) {
                 goto rop_GetAttr_Shape_admitted_shape5_Absent;
             }
             admitted_shape5_tv = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->type_version;
@@ -18808,7 +20036,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             admitted_shape5_r = ((_PyAttrRecipe){.type_version = admitted_shape5_tv, .aux = admitted_shape5_owner_shape, .offset = admitted_shape5_slot, .read_kind = admitted_shape5_read, .values_layout = true});
             r = admitted_shape5_r;
             v = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
-            if (Py_UNLIKELY(!PyValue_IsPointerSpace(v))) {
+            is_object = PyValue_IsPointerSpace(v);
+            if (Py_UNLIKELY(!(is_object))) {
                 JUMP_TO_PREDICTED(GetAttr_Generic);
             }
             o = PyValue_AsKnownObjectBorrow(v);
@@ -18816,13 +20045,13 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             instance_version1_version = FT_ATOMIC_LOAD_UINT32_RELAXED(((PyTypeObject *)(instance_version1_type))->tp_version_tag);
             instance_version1_want = (r).type_version;
             instance_version1_same = (instance_version1_version == instance_version1_want);
-            instance_version_r1 = instance_version1_same;
-            if (Py_UNLIKELY(!(instance_version_r1))) {
+            instance_version = instance_version1_same;
+            if (Py_UNLIKELY(!(instance_version))) {
                 JUMP_TO_PREDICTED(GetAttr_Generic);
             }
             is_values_recipe4_values = (r).values_layout;
-            is_values_recipe_r4 = is_values_recipe4_values;
-            if (is_values_recipe_r4) {
+            shape_current2_is_values_recipe = is_values_recipe4_values;
+            if (shape_current2_is_values_recipe) {
                 goto rop_GetAttr_Shape_shape_current2_Values;
             }
             goto rop_GetAttr_Shape_shape_current2_No;
@@ -18832,15 +20061,15 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             shape_current2_current = ((uint32_t)(shape_current2_shape) + (uint32_t)(0));
             shape_current2_want = (r).aux;
             shape_current2_same = (shape_current2_current == shape_current2_want);
-            shape_current_r2 = shape_current2_same;
+            shape_current = shape_current2_same;
             rop_GetAttr_Shape_shape_current2_rest:
-            if (Py_UNLIKELY(!(shape_current_r2))) {
+            if (Py_UNLIKELY(!(shape_current))) {
                 JUMP_TO_PREDICTED(GetAttr_Generic);
             }
             is_shape_read3_read = (r).read_kind;
             is_shape_read3_shape_read = (is_shape_read3_read == ROP_FBREAD_SHAPE);
-            is_shape_read_r3 = is_shape_read3_shape_read;
-            if (Py_UNLIKELY(!(is_shape_read_r3))) {
+            is_shape_read = is_shape_read3_shape_read;
+            if (Py_UNLIKELY(!(is_shape_read))) {
                 JUMP_TO_PREDICTED(GetAttr_Generic);
             }
             filled_slot = PyValue_Borrow(*_PyObject_ValueSlot((PyObject *)(o), (r).offset));
@@ -18869,7 +20098,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             rop_GetAttr_Shape_admitted_shape5_Absent:
             JUMP_TO_PREDICTED(GetAttr_Generic);
             rop_GetAttr_Shape_shape_current2_No:
-            shape_current_r2 = false;
+            shape_current = false;
             goto rop_GetAttr_Shape_shape_current2_rest;
         }
 
@@ -18884,6 +20113,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             INSTRUCTION_STATS(ROP_HANDLER_GetAttr_PolyShape_TL);
             PyValue *const home_obj = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow v;
+            bool is_object;
             PyObject * o;
             _PyAttrRecipe out1;
             PyValueBorrow filled_slot;
@@ -18892,7 +20122,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             _PyAttrRecipe r;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B)) == (IR_F_LOCAL_B));
             v = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
-            if (Py_UNLIKELY(!PyValue_IsPointerSpace(v))) {
+            is_object = PyValue_IsPointerSpace(v);
+            if (Py_UNLIKELY(!(is_object))) {
                 JUMP_TO_PREDICTED(GetAttr_Generic);
             }
             o = PyValue_AsKnownObjectBorrow(v);
@@ -18920,6 +20151,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             INSTRUCTION_STATS(ROP_HANDLER_GetAttr_PolyShape);
             PyValue *const home_obj = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow v;
+            bool is_object;
             PyObject * o;
             _PyAttrRecipe out1;
             PyValueBorrow filled_slot;
@@ -18929,7 +20161,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             _PyAttrRecipe r;
             v = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
-            if (Py_UNLIKELY(!PyValue_IsPointerSpace(v))) {
+            is_object = PyValue_IsPointerSpace(v);
+            if (Py_UNLIKELY(!(is_object))) {
                 JUMP_TO_PREDICTED(GetAttr_Generic);
             }
             o = PyValue_AsKnownObjectBorrow(v);
@@ -18980,6 +20213,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             _PyAttrRecipe admitted_recipe7_r;
             PyValue *const home_obj = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow v;
+            bool is_object;
             PyObject * o;
             PyTypeObject * is_module1_type;
             PyTypeObject * is_module1_of;
@@ -18996,6 +20230,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             bool has_entry5_in;
             PyDictUnicodeEntry * entry_value4_e;
             PyValueBorrow entry_value4_value;
+            bool versioned_value3_present;
             PyValueBorrow versioned_value3_value;
             PyValue result;
             PyValue own_obj = PyValue_NULL;
@@ -19003,11 +20238,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             _PyAttrRecipe r;
             PyValueBorrow item;
-            bool is_module_r1;
+            bool is_module;
             PyValueBorrow module_entry2_value;
             PyValueBorrow versioned_value3_item;
-            bool has_entry_r2;
-            bool keys_current_r3;
+            bool versioned_value3_has_entry;
+            bool versioned_value3_keys_current;
             admitted_recipe7_tv = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->type_version;
             admitted_recipe7_cv = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->dict_version;
             admitted_recipe7_versions = ((uint32_t)(admitted_recipe7_tv) | (uint32_t)(admitted_recipe7_cv));
@@ -19021,15 +20256,16 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             admitted_recipe7_r = ((_PyAttrRecipe){.type_version = admitted_recipe7_tv, .aux = admitted_recipe7_cv, .offset = admitted_recipe7_slot, .read_kind = admitted_recipe7_read, .class_value = *(admitted_recipe7_value)});
             r = admitted_recipe7_r;
             v = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
-            if (Py_UNLIKELY(!PyValue_IsPointerSpace(v))) {
+            is_object = PyValue_IsPointerSpace(v);
+            if (Py_UNLIKELY(!(is_object))) {
                 JUMP_TO_PREDICTED(GetAttr_Generic);
             }
             o = PyValue_AsKnownObjectBorrow(v);
             is_module1_type = ((PyObject *)(o))->ob_type;
             is_module1_of = (&PyModule_Type);
             is_module1_exact = (is_module1_type == is_module1_of);
-            is_module_r1 = is_module1_exact;
-            if (Py_UNLIKELY(!(is_module_r1))) {
+            is_module = is_module1_exact;
+            if (Py_UNLIKELY(!(is_module))) {
                 JUMP_TO_PREDICTED(GetAttr_Generic);
             }
             module_entry2_m = ((PyModuleObject *)(o));
@@ -19039,21 +20275,22 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             versioned_value3_k = FT_ATOMIC_LOAD_PTR_ACQUIRE(((PyDictObject *)(module_entry2_d))->ma_keys);
             keys_current6_version = FT_ATOMIC_LOAD_UINT32_RELAXED(((PyDictKeysObject *)(versioned_value3_k))->dk_version);
             keys_current6_same = (keys_current6_version == module_entry2_v);
-            keys_current_r3 = keys_current6_same;
-            if (Py_UNLIKELY(!(keys_current_r3))) {
+            versioned_value3_keys_current = keys_current6_same;
+            if (Py_UNLIKELY(!(versioned_value3_keys_current))) {
                 goto rop_GetAttr_Module_versioned_value3_Absent;
             }
             has_entry5_n = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyDictKeysObject *)(versioned_value3_k))->dk_nentries);
             has_entry5_index = ((size_t)(module_entry2_i) + (size_t)(0));
             has_entry5_in = ((uint64_t)(has_entry5_index) < (uint64_t)(has_entry5_n));
-            has_entry_r2 = has_entry5_in;
-            if (Py_UNLIKELY(!(has_entry_r2))) {
+            versioned_value3_has_entry = has_entry5_in;
+            if (Py_UNLIKELY(!(versioned_value3_has_entry))) {
                 goto rop_GetAttr_Module_versioned_value3_Absent;
             }
             entry_value4_e = (DK_UNICODE_ENTRIES((PyDictKeysObject *)(versioned_value3_k)) + (module_entry2_i));
             entry_value4_value = PyValue_Borrow(((PyDictUnicodeEntry *)(entry_value4_e))->me_value);
             versioned_value3_item = entry_value4_value;
-            if (Py_UNLIKELY(!_PyValue_BorrowPresent(versioned_value3_item))) {
+            versioned_value3_present = _PyValue_BorrowPresent(versioned_value3_item);
+            if (Py_UNLIKELY(!(versioned_value3_present))) {
                 goto rop_GetAttr_Module_versioned_value3_Absent;
             }
             versioned_value3_value = versioned_value3_item;
@@ -19102,6 +20339,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             _PyAttrRecipe admitted_hint_slot6_r;
             PyValue *const home_obj = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow v;
+            bool is_object;
             PyObject * o;
             PyTypeObject * instance_version1_type;
             uint32_t instance_version1_version;
@@ -19123,6 +20361,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             PyObject * hinted_entry2_key;
             bool hinted_entry2_named;
             PyValueBorrow hinted_entry2_item;
+            bool hinted_entry2_present;
             PyValueBorrow hinted_entry2_value;
             PyValue result;
             PyValue own_obj = PyValue_NULL;
@@ -19130,10 +20369,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             _PyAttrRecipe r;
             PyValueBorrow item;
-            bool instance_version_r1;
-            bool is_combined_keys_r2;
-            bool has_entry_r3;
-            bool is_managed_dict_recipe_r4;
+            bool instance_version;
+            bool hinted_entry2_is_combined_keys;
+            bool hinted_entry2_has_entry;
+            bool hinted_entry2_is_managed_dict_recipe;
             admitted_hint_slot6_tv = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->type_version;
             admitted_hint_slot6_live = (admitted_hint_slot6_tv != 0);
             if (Py_UNLIKELY(!(admitted_hint_slot6_live))) {
@@ -19143,7 +20382,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             admitted_hint_slot6_r = ((_PyAttrRecipe){.type_version = admitted_hint_slot6_tv, .offset = admitted_hint_slot6_slot, .managed_dict = true});
             r = admitted_hint_slot6_r;
             v = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
-            if (Py_UNLIKELY(!PyValue_IsPointerSpace(v))) {
+            is_object = PyValue_IsPointerSpace(v);
+            if (Py_UNLIKELY(!(is_object))) {
                 JUMP_TO_PREDICTED(GetAttr_Generic);
             }
             o = PyValue_AsKnownObjectBorrow(v);
@@ -19151,13 +20391,13 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             instance_version1_version = FT_ATOMIC_LOAD_UINT32_RELAXED(((PyTypeObject *)(instance_version1_type))->tp_version_tag);
             instance_version1_want = (r).type_version;
             instance_version1_same = (instance_version1_version == instance_version1_want);
-            instance_version_r1 = instance_version1_same;
-            if (Py_UNLIKELY(!(instance_version_r1))) {
+            instance_version = instance_version1_same;
+            if (Py_UNLIKELY(!(instance_version))) {
                 JUMP_TO_PREDICTED(GetAttr_Generic);
             }
             is_managed_dict_recipe5_managed = (r).managed_dict;
-            is_managed_dict_recipe_r4 = is_managed_dict_recipe5_managed;
-            if (Py_UNLIKELY(!(is_managed_dict_recipe_r4))) {
+            hinted_entry2_is_managed_dict_recipe = is_managed_dict_recipe5_managed;
+            if (Py_UNLIKELY(!(hinted_entry2_is_managed_dict_recipe))) {
                 goto rop_GetAttr_Hint_hinted_entry2_Absent;
             }
             hinted_entry2_d = _PyObject_GetManagedDict((PyObject *)(o));
@@ -19174,15 +20414,15 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             has_entry4_n = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyDictKeysObject *)(hinted_entry2_k))->dk_nentries);
             has_entry4_index = ((size_t)(hinted_entry2_i) + (size_t)(0));
             has_entry4_in = ((uint64_t)(has_entry4_index) < (uint64_t)(has_entry4_n));
-            has_entry_r3 = has_entry4_in;
-            if (Py_UNLIKELY(!(has_entry_r3))) {
+            hinted_entry2_has_entry = has_entry4_in;
+            if (Py_UNLIKELY(!(hinted_entry2_has_entry))) {
                 goto rop_GetAttr_Hint_hinted_entry2_Absent;
             }
             is_combined_keys3_kind = ((PyDictKeysObject *)(hinted_entry2_k))->dk_kind;
             is_combined_keys3_combined_kind = ((uint8_t)(DICT_KEYS_UNICODE));
             is_combined_keys3_combined = (is_combined_keys3_kind == is_combined_keys3_combined_kind);
-            is_combined_keys_r2 = is_combined_keys3_combined;
-            if (Py_UNLIKELY(!(is_combined_keys_r2))) {
+            hinted_entry2_is_combined_keys = is_combined_keys3_combined;
+            if (Py_UNLIKELY(!(hinted_entry2_is_combined_keys))) {
                 goto rop_GetAttr_Hint_hinted_entry2_Absent;
             }
             hinted_entry2_e = (DK_UNICODE_ENTRIES((PyDictKeysObject *)(hinted_entry2_k)) + (hinted_entry2_i));
@@ -19192,7 +20432,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
                 goto rop_GetAttr_Hint_hinted_entry2_Absent;
             }
             hinted_entry2_item = PyValue_Borrow(((PyDictUnicodeEntry *)(hinted_entry2_e))->me_value);
-            if (Py_UNLIKELY(!_PyValue_BorrowPresent(hinted_entry2_item))) {
+            hinted_entry2_present = _PyValue_BorrowPresent(hinted_entry2_item);
+            if (Py_UNLIKELY(!(hinted_entry2_present))) {
                 goto rop_GetAttr_Hint_hinted_entry2_Absent;
             }
             hinted_entry2_value = hinted_entry2_item;
@@ -19244,16 +20485,19 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             _PyAttrRecipe admitted_recipe2_r;
             PyValue *const home_obj = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow v;
+            bool is_object;
             PyObject * o;
             PyTypeObject * instance_version1_type;
             uint32_t instance_version1_version;
             uint32_t instance_version1_want;
             bool instance_version1_same;
             PyValueBorrow item;
+            bool present;
+            PyValueBorrow unwrap;
             PyValue result;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             _PyAttrRecipe r;
-            bool instance_version_r1;
+            bool instance_version;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B)) == (IR_F_LOCAL_B));
             admitted_recipe2_tv = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->type_version;
             admitted_recipe2_cv = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->dict_version;
@@ -19268,7 +20512,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             admitted_recipe2_r = ((_PyAttrRecipe){.type_version = admitted_recipe2_tv, .aux = admitted_recipe2_cv, .offset = admitted_recipe2_slot, .read_kind = admitted_recipe2_read, .class_value = *(admitted_recipe2_value)});
             r = admitted_recipe2_r;
             v = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
-            if (Py_UNLIKELY(!PyValue_IsPointerSpace(v))) {
+            is_object = PyValue_IsPointerSpace(v);
+            if (Py_UNLIKELY(!(is_object))) {
                 JUMP_TO_PREDICTED(GetAttr_Generic);
             }
             o = PyValue_AsKnownObjectBorrow(v);
@@ -19276,15 +20521,17 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             instance_version1_version = FT_ATOMIC_LOAD_UINT32_RELAXED(((PyTypeObject *)(instance_version1_type))->tp_version_tag);
             instance_version1_want = (r).type_version;
             instance_version1_same = (instance_version1_version == instance_version1_want);
-            instance_version_r1 = instance_version1_same;
-            if (Py_UNLIKELY(!(instance_version_r1))) {
+            instance_version = instance_version1_same;
+            if (Py_UNLIKELY(!(instance_version))) {
                 JUMP_TO_PREDICTED(GetAttr_Generic);
             }
             item = PyValue_Borrow(*_PyObject_ValueSlot((PyObject *)(o), (r).offset));
-            if (Py_UNLIKELY(!_PyValue_BorrowPresent(item))) {
+            present = _PyValue_BorrowPresent(item);
+            if (Py_UNLIKELY(!(present))) {
                 JUMP_TO_PREDICTED(GetAttr_Generic);
             }
-            result = PyValue_DUP(item);
+            unwrap = item;
+            result = PyValue_DUP(unwrap);
             assert(PyValue_IsNull(*home_dst));
             IR_HOME_WRITE(home_dst, A, 0, result);
             _PyValue_CheckHome(*home_dst);
@@ -19312,18 +20559,21 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             _PyAttrRecipe admitted_recipe2_r;
             PyValue *const home_obj = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow v;
+            bool is_object;
             PyObject * o;
             PyTypeObject * instance_version1_type;
             uint32_t instance_version1_version;
             uint32_t instance_version1_want;
             bool instance_version1_same;
             PyValueBorrow item;
+            bool present;
+            PyValueBorrow unwrap;
             PyValue result;
             PyValue own_obj = PyValue_NULL;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             _PyAttrRecipe r;
-            bool instance_version_r1;
+            bool instance_version;
             admitted_recipe2_tv = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->type_version;
             admitted_recipe2_cv = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->dict_version;
             admitted_recipe2_versions = ((uint32_t)(admitted_recipe2_tv) | (uint32_t)(admitted_recipe2_cv));
@@ -19337,7 +20587,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             admitted_recipe2_r = ((_PyAttrRecipe){.type_version = admitted_recipe2_tv, .aux = admitted_recipe2_cv, .offset = admitted_recipe2_slot, .read_kind = admitted_recipe2_read, .class_value = *(admitted_recipe2_value)});
             r = admitted_recipe2_r;
             v = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
-            if (Py_UNLIKELY(!PyValue_IsPointerSpace(v))) {
+            is_object = PyValue_IsPointerSpace(v);
+            if (Py_UNLIKELY(!(is_object))) {
                 JUMP_TO_PREDICTED(GetAttr_Generic);
             }
             o = PyValue_AsKnownObjectBorrow(v);
@@ -19345,15 +20596,17 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             instance_version1_version = FT_ATOMIC_LOAD_UINT32_RELAXED(((PyTypeObject *)(instance_version1_type))->tp_version_tag);
             instance_version1_want = (r).type_version;
             instance_version1_same = (instance_version1_version == instance_version1_want);
-            instance_version_r1 = instance_version1_same;
-            if (Py_UNLIKELY(!(instance_version_r1))) {
+            instance_version = instance_version1_same;
+            if (Py_UNLIKELY(!(instance_version))) {
                 JUMP_TO_PREDICTED(GetAttr_Generic);
             }
             item = PyValue_Borrow(*_PyObject_ValueSlot((PyObject *)(o), (r).offset));
-            if (Py_UNLIKELY(!_PyValue_BorrowPresent(item))) {
+            present = _PyValue_BorrowPresent(item);
+            if (Py_UNLIKELY(!(present))) {
                 JUMP_TO_PREDICTED(GetAttr_Generic);
             }
-            result = PyValue_DUP(item);
+            unwrap = item;
+            result = PyValue_DUP(unwrap);
             if (!(ir_word & IR_F_LOCAL_B)) {
                 own_obj = IR_HOME_TAKE(home_obj, B, 0);
             }
@@ -19398,6 +20651,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             _PyAttrRecipe admitted_recipe2_r;
             PyValue *const home_obj = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow v;
+            bool is_object;
             PyObject * o;
             PyTypeObject * instance_version1_type;
             uint32_t instance_version1_version;
@@ -19411,7 +20665,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             _PyAttrRecipe r;
-            bool instance_version_r1;
+            bool instance_version;
             admitted_recipe2_tv = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->type_version;
             admitted_recipe2_cv = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->dict_version;
             admitted_recipe2_versions = ((uint32_t)(admitted_recipe2_tv) | (uint32_t)(admitted_recipe2_cv));
@@ -19425,7 +20679,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             admitted_recipe2_r = ((_PyAttrRecipe){.type_version = admitted_recipe2_tv, .aux = admitted_recipe2_cv, .offset = admitted_recipe2_slot, .read_kind = admitted_recipe2_read, .class_value = *(admitted_recipe2_value)});
             r = admitted_recipe2_r;
             v = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
-            if (Py_UNLIKELY(!PyValue_IsPointerSpace(v))) {
+            is_object = PyValue_IsPointerSpace(v);
+            if (Py_UNLIKELY(!(is_object))) {
                 JUMP_TO_PREDICTED(GetAttr_Generic);
             }
             o = PyValue_AsKnownObjectBorrow(v);
@@ -19433,8 +20688,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             instance_version1_version = FT_ATOMIC_LOAD_UINT32_RELAXED(((PyTypeObject *)(instance_version1_type))->tp_version_tag);
             instance_version1_want = (r).type_version;
             instance_version1_same = (instance_version1_version == instance_version1_want);
-            instance_version_r1 = instance_version1_same;
-            if (Py_UNLIKELY(!(instance_version_r1))) {
+            instance_version = instance_version1_same;
+            if (Py_UNLIKELY(!(instance_version))) {
                 JUMP_TO_PREDICTED(GetAttr_Generic);
             }
             field = (*(PyObject **)((char *)(o) + (r).offset));
@@ -19488,9 +20743,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             _PyAttrRecipe admitted_recipe4_r;
             PyValue *const home_obj = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow v;
+            bool is_object;
             PyObject * o;
             PyTypeObject * is_type3_type;
             uint64_t is_type3_flags;
+            uint64_t is_type3_type_subclass_flag;
             uint64_t is_type3_subclass;
             bool is_type3_is_type;
             PyTypeObject * class_current1_t;
@@ -19508,9 +20765,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             uint32_t instance_version2_want;
             bool instance_version2_same;
             _PyAttrRecipe r;
-            bool class_current_r1;
-            bool instance_version_r2;
-            bool is_type_r3;
+            bool class_current;
+            bool class_current1_instance_version;
+            bool class_current1_is_type;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B)) == (0));
             admitted_recipe4_tv = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->type_version;
             admitted_recipe4_cv = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->dict_version;
@@ -19525,16 +20782,18 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             admitted_recipe4_r = ((_PyAttrRecipe){.type_version = admitted_recipe4_tv, .aux = admitted_recipe4_cv, .offset = admitted_recipe4_slot, .read_kind = admitted_recipe4_read, .class_value = *(admitted_recipe4_value)});
             r = admitted_recipe4_r;
             v = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
-            if (Py_UNLIKELY(!PyValue_IsPointerSpace(v))) {
+            is_object = PyValue_IsPointerSpace(v);
+            if (Py_UNLIKELY(!(is_object))) {
                 JUMP_TO_PREDICTED(GetAttr_Generic);
             }
             o = PyValue_AsKnownObjectBorrow(v);
             is_type3_type = ((PyObject *)(o))->ob_type;
             is_type3_flags = FT_ATOMIC_LOAD_UINT64_RELAXED(((PyTypeObject *)(is_type3_type))->tp_flags);
-            is_type3_subclass = ((uint64_t)(is_type3_flags) & (uint64_t)(((uint64_t)(Py_TPFLAGS_TYPE_SUBCLASS))));
+            is_type3_type_subclass_flag = ((uint64_t)(Py_TPFLAGS_TYPE_SUBCLASS));
+            is_type3_subclass = ((uint64_t)(is_type3_flags) & (uint64_t)(is_type3_type_subclass_flag));
             is_type3_is_type = (is_type3_subclass != 0);
-            is_type_r3 = is_type3_is_type;
-            if (is_type_r3) {
+            class_current1_is_type = is_type3_is_type;
+            if (class_current1_is_type) {
                 goto rop_GetAttr_Class_TT_class_current1_Type;
             }
             goto rop_GetAttr_Class_TT_class_current1_No;
@@ -19555,9 +20814,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             }
             goto rop_GetAttr_Class_TT_class_current1_Metaclass;
             rop_GetAttr_Class_TT_class_current1_Yes:
-            class_current_r1 = true;
+            class_current = true;
             rop_GetAttr_Class_TT_class_current1_rest:
-            if (Py_UNLIKELY(!(class_current_r1))) {
+            if (Py_UNLIKELY(!(class_current))) {
                 JUMP_TO_PREDICTED(GetAttr_Generic);
             }
             cached = _PyValueGuarded_Load((r).class_value);
@@ -19575,15 +20834,15 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             rop_GetAttr_Class_TT_admitted_recipe4_Absent:
             JUMP_TO_PREDICTED(GetAttr_Generic);
             rop_GetAttr_Class_TT_class_current1_No:
-            class_current_r1 = false;
+            class_current = false;
             goto rop_GetAttr_Class_TT_class_current1_rest;
             rop_GetAttr_Class_TT_class_current1_Metaclass:
             instance_version2_type = ((PyObject *)(o))->ob_type;
             instance_version2_version = FT_ATOMIC_LOAD_UINT32_RELAXED(((PyTypeObject *)(instance_version2_type))->tp_version_tag);
             instance_version2_want = (r).type_version;
             instance_version2_same = (instance_version2_version == instance_version2_want);
-            instance_version_r2 = instance_version2_same;
-            class_current_r1 = instance_version_r2;
+            class_current1_instance_version = instance_version2_same;
+            class_current = class_current1_instance_version;
             goto rop_GetAttr_Class_TT_class_current1_rest;
         }
 
@@ -19606,9 +20865,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             _PyAttrRecipe admitted_recipe4_r;
             PyValue *const home_obj = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow v;
+            bool is_object;
             PyObject * o;
             PyTypeObject * is_type3_type;
             uint64_t is_type3_flags;
+            uint64_t is_type3_type_subclass_flag;
             uint64_t is_type3_subclass;
             bool is_type3_is_type;
             PyTypeObject * class_current1_t;
@@ -19627,9 +20888,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             uint32_t instance_version2_want;
             bool instance_version2_same;
             _PyAttrRecipe r;
-            bool class_current_r1;
-            bool instance_version_r2;
-            bool is_type_r3;
+            bool class_current;
+            bool class_current1_instance_version;
+            bool class_current1_is_type;
             admitted_recipe4_tv = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->type_version;
             admitted_recipe4_cv = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->dict_version;
             admitted_recipe4_versions = ((uint32_t)(admitted_recipe4_tv) | (uint32_t)(admitted_recipe4_cv));
@@ -19643,16 +20904,18 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             admitted_recipe4_r = ((_PyAttrRecipe){.type_version = admitted_recipe4_tv, .aux = admitted_recipe4_cv, .offset = admitted_recipe4_slot, .read_kind = admitted_recipe4_read, .class_value = *(admitted_recipe4_value)});
             r = admitted_recipe4_r;
             v = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
-            if (Py_UNLIKELY(!PyValue_IsPointerSpace(v))) {
+            is_object = PyValue_IsPointerSpace(v);
+            if (Py_UNLIKELY(!(is_object))) {
                 JUMP_TO_PREDICTED(GetAttr_Generic);
             }
             o = PyValue_AsKnownObjectBorrow(v);
             is_type3_type = ((PyObject *)(o))->ob_type;
             is_type3_flags = FT_ATOMIC_LOAD_UINT64_RELAXED(((PyTypeObject *)(is_type3_type))->tp_flags);
-            is_type3_subclass = ((uint64_t)(is_type3_flags) & (uint64_t)(((uint64_t)(Py_TPFLAGS_TYPE_SUBCLASS))));
+            is_type3_type_subclass_flag = ((uint64_t)(Py_TPFLAGS_TYPE_SUBCLASS));
+            is_type3_subclass = ((uint64_t)(is_type3_flags) & (uint64_t)(is_type3_type_subclass_flag));
             is_type3_is_type = (is_type3_subclass != 0);
-            is_type_r3 = is_type3_is_type;
-            if (is_type_r3) {
+            class_current1_is_type = is_type3_is_type;
+            if (class_current1_is_type) {
                 goto rop_GetAttr_Class_class_current1_Type;
             }
             goto rop_GetAttr_Class_class_current1_No;
@@ -19673,9 +20936,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             }
             goto rop_GetAttr_Class_class_current1_Metaclass;
             rop_GetAttr_Class_class_current1_Yes:
-            class_current_r1 = true;
+            class_current = true;
             rop_GetAttr_Class_class_current1_rest:
-            if (Py_UNLIKELY(!(class_current_r1))) {
+            if (Py_UNLIKELY(!(class_current))) {
                 JUMP_TO_PREDICTED(GetAttr_Generic);
             }
             cached = _PyValueGuarded_Load((r).class_value);
@@ -19704,15 +20967,15 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             rop_GetAttr_Class_admitted_recipe4_Absent:
             JUMP_TO_PREDICTED(GetAttr_Generic);
             rop_GetAttr_Class_class_current1_No:
-            class_current_r1 = false;
+            class_current = false;
             goto rop_GetAttr_Class_class_current1_rest;
             rop_GetAttr_Class_class_current1_Metaclass:
             instance_version2_type = ((PyObject *)(o))->ob_type;
             instance_version2_version = FT_ATOMIC_LOAD_UINT32_RELAXED(((PyTypeObject *)(instance_version2_type))->tp_version_tag);
             instance_version2_want = (r).type_version;
             instance_version2_same = (instance_version2_version == instance_version2_want);
-            instance_version_r2 = instance_version2_same;
-            class_current_r1 = instance_version_r2;
+            class_current1_instance_version = instance_version2_same;
+            class_current = class_current1_instance_version;
             goto rop_GetAttr_Class_class_current1_rest;
         }
 
@@ -19735,6 +20998,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             _PyAttrRecipe admitted_values_recipe4_r;
             PyValue *const home_obj = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow v;
+            bool is_object;
             PyObject * o;
             PyTypeObject * instance_version1_type;
             uint32_t instance_version1_version;
@@ -19750,9 +21014,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             _PyAttrRecipe r;
-            bool instance_version_r1;
-            bool valid_inline_values_r2;
-            bool is_values_recipe_r3;
+            bool instance_version;
+            bool valid_inline_values;
+            bool valid_inline_values2_is_values_recipe;
             admitted_values_recipe4_tv = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->type_version;
             admitted_values_recipe4_cv = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->dict_version;
             admitted_values_recipe4_versions = ((uint32_t)(admitted_values_recipe4_tv) | (uint32_t)(admitted_values_recipe4_cv));
@@ -19766,7 +21030,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             admitted_values_recipe4_r = ((_PyAttrRecipe){.type_version = admitted_values_recipe4_tv, .aux = admitted_values_recipe4_cv, .offset = admitted_values_recipe4_slot, .read_kind = admitted_values_recipe4_read, .class_value = *(admitted_values_recipe4_value), .values_layout = true});
             r = admitted_values_recipe4_r;
             v = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
-            if (Py_UNLIKELY(!PyValue_IsPointerSpace(v))) {
+            is_object = PyValue_IsPointerSpace(v);
+            if (Py_UNLIKELY(!(is_object))) {
                 JUMP_TO_PREDICTED(GetAttr_Generic);
             }
             o = PyValue_AsKnownObjectBorrow(v);
@@ -19774,13 +21039,13 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             instance_version1_version = FT_ATOMIC_LOAD_UINT32_RELAXED(((PyTypeObject *)(instance_version1_type))->tp_version_tag);
             instance_version1_want = (r).type_version;
             instance_version1_same = (instance_version1_version == instance_version1_want);
-            instance_version_r1 = instance_version1_same;
-            if (Py_UNLIKELY(!(instance_version_r1))) {
+            instance_version = instance_version1_same;
+            if (Py_UNLIKELY(!(instance_version))) {
                 JUMP_TO_PREDICTED(GetAttr_Generic);
             }
             is_values_recipe3_values = (r).values_layout;
-            is_values_recipe_r3 = is_values_recipe3_values;
-            if (is_values_recipe_r3) {
+            valid_inline_values2_is_values_recipe = is_values_recipe3_values;
+            if (valid_inline_values2_is_values_recipe) {
                 goto rop_GetAttr_NonDescriptorValues_valid_inline_values2_Values;
             }
             goto rop_GetAttr_NonDescriptorValues_valid_inline_values2_No;
@@ -19788,9 +21053,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             valid_inline_values2_iv = _PyObject_InlineValues((PyObject *)(o));
             valid_inline_values2_valid = FT_ATOMIC_LOAD_UINT8_RELAXED(((PyDictValues *)(valid_inline_values2_iv))->valid);
             valid_inline_values2_nonzero = (valid_inline_values2_valid != 0);
-            valid_inline_values_r2 = valid_inline_values2_nonzero;
+            valid_inline_values = valid_inline_values2_nonzero;
             rop_GetAttr_NonDescriptorValues_valid_inline_values2_rest:
-            if (Py_UNLIKELY(!(valid_inline_values_r2))) {
+            if (Py_UNLIKELY(!(valid_inline_values))) {
                 JUMP_TO_PREDICTED(GetAttr_Generic);
             }
             cached = _PyValueGuarded_Load((r).class_value);
@@ -19819,7 +21084,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             rop_GetAttr_NonDescriptorValues_admitted_values_recipe4_Absent:
             JUMP_TO_PREDICTED(GetAttr_Generic);
             rop_GetAttr_NonDescriptorValues_valid_inline_values2_No:
-            valid_inline_values_r2 = false;
+            valid_inline_values = false;
             goto rop_GetAttr_NonDescriptorValues_valid_inline_values2_rest;
         }
 
@@ -19842,6 +21107,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             _PyAttrRecipe admitted_recipe2_r;
             PyValue *const home_obj = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow v;
+            bool is_object;
             PyObject * o;
             PyTypeObject * instance_version1_type;
             uint32_t instance_version1_version;
@@ -19853,7 +21119,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             _PyAttrRecipe r;
-            bool instance_version_r1;
+            bool instance_version;
             admitted_recipe2_tv = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->type_version;
             admitted_recipe2_cv = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->dict_version;
             admitted_recipe2_versions = ((uint32_t)(admitted_recipe2_tv) | (uint32_t)(admitted_recipe2_cv));
@@ -19867,7 +21133,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             admitted_recipe2_r = ((_PyAttrRecipe){.type_version = admitted_recipe2_tv, .aux = admitted_recipe2_cv, .offset = admitted_recipe2_slot, .read_kind = admitted_recipe2_read, .class_value = *(admitted_recipe2_value)});
             r = admitted_recipe2_r;
             v = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
-            if (Py_UNLIKELY(!PyValue_IsPointerSpace(v))) {
+            is_object = PyValue_IsPointerSpace(v);
+            if (Py_UNLIKELY(!(is_object))) {
                 JUMP_TO_PREDICTED(GetAttr_Generic);
             }
             o = PyValue_AsKnownObjectBorrow(v);
@@ -19875,8 +21142,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             instance_version1_version = FT_ATOMIC_LOAD_UINT32_RELAXED(((PyTypeObject *)(instance_version1_type))->tp_version_tag);
             instance_version1_want = (r).type_version;
             instance_version1_same = (instance_version1_version == instance_version1_want);
-            instance_version_r1 = instance_version1_same;
-            if (Py_UNLIKELY(!(instance_version_r1))) {
+            instance_version = instance_version1_same;
+            if (Py_UNLIKELY(!(instance_version))) {
                 JUMP_TO_PREDICTED(GetAttr_Generic);
             }
             cached = _PyValueGuarded_Load((r).class_value);
@@ -19921,6 +21188,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             _PyAttrRecipe admitted_method4_r;
             PyValue *const home_obj = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow v;
+            bool is_object;
             PyObject * o;
             PyTypeObject * instance_version1_type;
             uint32_t instance_version1_version;
@@ -19936,9 +21204,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             PyValue *const home_callable = &IR_SLOT(IR_A(ir_word));
             PyValue *const home_self_dst = &IR_SLOT(IR_B(ir_word));
             _PyAttrRecipe r;
-            bool instance_version_r1;
-            bool valid_inline_values_r2;
-            bool is_values_recipe_r3;
+            bool instance_version;
+            bool valid_inline_values;
+            bool valid_inline_values2_is_values_recipe;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) == (IR_F_LOCAL_C));
             admitted_method4_tv = (((_PyFbAttr *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff))))->type_version;
             admitted_method4_live = (admitted_method4_tv != 0);
@@ -19949,7 +21217,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             admitted_method4_r = ((_PyAttrRecipe){.type_version = admitted_method4_tv, .values_layout = true, .class_value = *(admitted_method4_value)});
             r = admitted_method4_r;
             v = PyValue_Borrow(IR_HOME_LOAD(home_obj, C, 0));
-            if (Py_UNLIKELY(!PyValue_IsPointerSpace(v))) {
+            is_object = PyValue_IsPointerSpace(v);
+            if (Py_UNLIKELY(!(is_object))) {
                 JUMP_TO_PREDICTED(GetMethod_Generic);
             }
             o = PyValue_AsKnownObjectBorrow(v);
@@ -19957,13 +21226,13 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             instance_version1_version = FT_ATOMIC_LOAD_UINT32_RELAXED(((PyTypeObject *)(instance_version1_type))->tp_version_tag);
             instance_version1_want = (r).type_version;
             instance_version1_same = (instance_version1_version == instance_version1_want);
-            instance_version_r1 = instance_version1_same;
-            if (Py_UNLIKELY(!(instance_version_r1))) {
+            instance_version = instance_version1_same;
+            if (Py_UNLIKELY(!(instance_version))) {
                 JUMP_TO_PREDICTED(GetMethod_Generic);
             }
             is_values_recipe3_values = (r).values_layout;
-            is_values_recipe_r3 = is_values_recipe3_values;
-            if (is_values_recipe_r3) {
+            valid_inline_values2_is_values_recipe = is_values_recipe3_values;
+            if (valid_inline_values2_is_values_recipe) {
                 goto rop_GetMethod_MethodValues_TTL_valid_inline_values2_Values;
             }
             goto rop_GetMethod_MethodValues_TTL_valid_inline_values2_No;
@@ -19971,9 +21240,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             valid_inline_values2_iv = _PyObject_InlineValues((PyObject *)(o));
             valid_inline_values2_valid = FT_ATOMIC_LOAD_UINT8_RELAXED(((PyDictValues *)(valid_inline_values2_iv))->valid);
             valid_inline_values2_nonzero = (valid_inline_values2_valid != 0);
-            valid_inline_values_r2 = valid_inline_values2_nonzero;
+            valid_inline_values = valid_inline_values2_nonzero;
             rop_GetMethod_MethodValues_TTL_valid_inline_values2_rest:
-            if (Py_UNLIKELY(!(valid_inline_values_r2))) {
+            if (Py_UNLIKELY(!(valid_inline_values))) {
                 JUMP_TO_PREDICTED(GetMethod_Generic);
             }
             cached = _PyValueGuarded_Load((r).class_value);
@@ -19989,7 +21258,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             rop_GetMethod_MethodValues_TTL_admitted_method4_Absent:
             JUMP_TO_PREDICTED(GetMethod_Generic);
             rop_GetMethod_MethodValues_TTL_valid_inline_values2_No:
-            valid_inline_values_r2 = false;
+            valid_inline_values = false;
             goto rop_GetMethod_MethodValues_TTL_valid_inline_values2_rest;
         }
 
@@ -20008,6 +21277,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             _PyAttrRecipe admitted_method4_r;
             PyValue *const home_obj = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow v;
+            bool is_object;
             PyObject * o;
             PyTypeObject * instance_version1_type;
             uint32_t instance_version1_version;
@@ -20025,9 +21295,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             PyValue old_self_dst;
             PyValue *const home_self_dst = &IR_SLOT(IR_B(ir_word));
             _PyAttrRecipe r;
-            bool instance_version_r1;
-            bool valid_inline_values_r2;
-            bool is_values_recipe_r3;
+            bool instance_version;
+            bool valid_inline_values;
+            bool valid_inline_values2_is_values_recipe;
             admitted_method4_tv = (((_PyFbAttr *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff))))->type_version;
             admitted_method4_live = (admitted_method4_tv != 0);
             if (Py_UNLIKELY(!(admitted_method4_live))) {
@@ -20037,7 +21307,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             admitted_method4_r = ((_PyAttrRecipe){.type_version = admitted_method4_tv, .values_layout = true, .class_value = *(admitted_method4_value)});
             r = admitted_method4_r;
             v = PyValue_Borrow(IR_HOME_LOAD(home_obj, C, 0));
-            if (Py_UNLIKELY(!PyValue_IsPointerSpace(v))) {
+            is_object = PyValue_IsPointerSpace(v);
+            if (Py_UNLIKELY(!(is_object))) {
                 JUMP_TO_PREDICTED(GetMethod_Generic);
             }
             o = PyValue_AsKnownObjectBorrow(v);
@@ -20045,13 +21316,13 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             instance_version1_version = FT_ATOMIC_LOAD_UINT32_RELAXED(((PyTypeObject *)(instance_version1_type))->tp_version_tag);
             instance_version1_want = (r).type_version;
             instance_version1_same = (instance_version1_version == instance_version1_want);
-            instance_version_r1 = instance_version1_same;
-            if (Py_UNLIKELY(!(instance_version_r1))) {
+            instance_version = instance_version1_same;
+            if (Py_UNLIKELY(!(instance_version))) {
                 JUMP_TO_PREDICTED(GetMethod_Generic);
             }
             is_values_recipe3_values = (r).values_layout;
-            is_values_recipe_r3 = is_values_recipe3_values;
-            if (is_values_recipe_r3) {
+            valid_inline_values2_is_values_recipe = is_values_recipe3_values;
+            if (valid_inline_values2_is_values_recipe) {
                 goto rop_GetMethod_MethodValues_valid_inline_values2_Values;
             }
             goto rop_GetMethod_MethodValues_valid_inline_values2_No;
@@ -20059,9 +21330,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             valid_inline_values2_iv = _PyObject_InlineValues((PyObject *)(o));
             valid_inline_values2_valid = FT_ATOMIC_LOAD_UINT8_RELAXED(((PyDictValues *)(valid_inline_values2_iv))->valid);
             valid_inline_values2_nonzero = (valid_inline_values2_valid != 0);
-            valid_inline_values_r2 = valid_inline_values2_nonzero;
+            valid_inline_values = valid_inline_values2_nonzero;
             rop_GetMethod_MethodValues_valid_inline_values2_rest:
-            if (Py_UNLIKELY(!(valid_inline_values_r2))) {
+            if (Py_UNLIKELY(!(valid_inline_values))) {
                 JUMP_TO_PREDICTED(GetMethod_Generic);
             }
             cached = _PyValueGuarded_Load((r).class_value);
@@ -20091,7 +21362,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             rop_GetMethod_MethodValues_admitted_method4_Absent:
             JUMP_TO_PREDICTED(GetMethod_Generic);
             rop_GetMethod_MethodValues_valid_inline_values2_No:
-            valid_inline_values_r2 = false;
+            valid_inline_values = false;
             goto rop_GetMethod_MethodValues_valid_inline_values2_rest;
         }
 
@@ -20114,6 +21385,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             _PyAttrRecipe admitted_recipe7_r;
             PyValue *const home_obj = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow v;
+            bool is_object;
             PyObject * o;
             PyTypeObject * is_module1_type;
             PyTypeObject * is_module1_of;
@@ -20130,6 +21402,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             bool has_entry5_in;
             PyDictUnicodeEntry * entry_value4_e;
             PyValueBorrow entry_value4_value;
+            bool versioned_value3_present;
             PyValueBorrow versioned_value3_value;
             PyValue method;
             PyValue own_obj = PyValue_NULL;
@@ -20139,11 +21412,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             PyValue *const home_self_dst = &IR_SLOT(IR_B(ir_word));
             _PyAttrRecipe r;
             PyValueBorrow item;
-            bool is_module_r1;
+            bool is_module;
             PyValueBorrow module_entry2_value;
             PyValueBorrow versioned_value3_item;
-            bool has_entry_r2;
-            bool keys_current_r3;
+            bool versioned_value3_has_entry;
+            bool versioned_value3_keys_current;
             admitted_recipe7_tv = (((_PyFbAttr *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff))))->type_version;
             admitted_recipe7_cv = (((_PyFbAttr *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff))))->dict_version;
             admitted_recipe7_versions = ((uint32_t)(admitted_recipe7_tv) | (uint32_t)(admitted_recipe7_cv));
@@ -20157,15 +21430,16 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             admitted_recipe7_r = ((_PyAttrRecipe){.type_version = admitted_recipe7_tv, .aux = admitted_recipe7_cv, .offset = admitted_recipe7_slot, .read_kind = admitted_recipe7_read, .class_value = *(admitted_recipe7_value)});
             r = admitted_recipe7_r;
             v = PyValue_Borrow(IR_HOME_LOAD(home_obj, C, 0));
-            if (Py_UNLIKELY(!PyValue_IsPointerSpace(v))) {
+            is_object = PyValue_IsPointerSpace(v);
+            if (Py_UNLIKELY(!(is_object))) {
                 JUMP_TO_PREDICTED(GetMethod_Generic);
             }
             o = PyValue_AsKnownObjectBorrow(v);
             is_module1_type = ((PyObject *)(o))->ob_type;
             is_module1_of = (&PyModule_Type);
             is_module1_exact = (is_module1_type == is_module1_of);
-            is_module_r1 = is_module1_exact;
-            if (Py_UNLIKELY(!(is_module_r1))) {
+            is_module = is_module1_exact;
+            if (Py_UNLIKELY(!(is_module))) {
                 JUMP_TO_PREDICTED(GetMethod_Generic);
             }
             module_entry2_m = ((PyModuleObject *)(o));
@@ -20175,21 +21449,22 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             versioned_value3_k = FT_ATOMIC_LOAD_PTR_ACQUIRE(((PyDictObject *)(module_entry2_d))->ma_keys);
             keys_current6_version = FT_ATOMIC_LOAD_UINT32_RELAXED(((PyDictKeysObject *)(versioned_value3_k))->dk_version);
             keys_current6_same = (keys_current6_version == module_entry2_v);
-            keys_current_r3 = keys_current6_same;
-            if (Py_UNLIKELY(!(keys_current_r3))) {
+            versioned_value3_keys_current = keys_current6_same;
+            if (Py_UNLIKELY(!(versioned_value3_keys_current))) {
                 goto rop_GetMethod_Module_versioned_value3_Absent;
             }
             has_entry5_n = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyDictKeysObject *)(versioned_value3_k))->dk_nentries);
             has_entry5_index = ((size_t)(module_entry2_i) + (size_t)(0));
             has_entry5_in = ((uint64_t)(has_entry5_index) < (uint64_t)(has_entry5_n));
-            has_entry_r2 = has_entry5_in;
-            if (Py_UNLIKELY(!(has_entry_r2))) {
+            versioned_value3_has_entry = has_entry5_in;
+            if (Py_UNLIKELY(!(versioned_value3_has_entry))) {
                 goto rop_GetMethod_Module_versioned_value3_Absent;
             }
             entry_value4_e = (DK_UNICODE_ENTRIES((PyDictKeysObject *)(versioned_value3_k)) + (module_entry2_i));
             entry_value4_value = PyValue_Borrow(((PyDictUnicodeEntry *)(entry_value4_e))->me_value);
             versioned_value3_item = entry_value4_value;
-            if (Py_UNLIKELY(!_PyValue_BorrowPresent(versioned_value3_item))) {
+            versioned_value3_present = _PyValue_BorrowPresent(versioned_value3_item);
+            if (Py_UNLIKELY(!(versioned_value3_present))) {
                 goto rop_GetMethod_Module_versioned_value3_Absent;
             }
             versioned_value3_value = versioned_value3_item;
@@ -20243,6 +21518,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             INSTRUCTION_STATS(ROP_HANDLER_GetMethod_PolyMethod_TTL);
             PyValue *const home_obj = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow v;
+            bool is_object;
             PyObject * o;
             _PyAttrRecipe out1;
             bool receiver_valid1_values_layout;
@@ -20256,12 +21532,13 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             PyValue *const home_callable = &IR_SLOT(IR_A(ir_word));
             PyValue *const home_self_dst = &IR_SLOT(IR_B(ir_word));
             _PyAttrRecipe r;
-            bool receiver_valid_r1;
+            bool receiver_valid;
             bool receiver_valid1_valid;
-            bool is_values_recipe_r2;
+            bool valid_inline_values2_is_values_recipe;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) == (IR_F_LOCAL_C));
             v = PyValue_Borrow(IR_HOME_LOAD(home_obj, C, 0));
-            if (Py_UNLIKELY(!PyValue_IsPointerSpace(v))) {
+            is_object = PyValue_IsPointerSpace(v);
+            if (Py_UNLIKELY(!(is_object))) {
                 JUMP_TO_PREDICTED(GetMethod_Generic);
             }
             o = PyValue_AsKnownObjectBorrow(v);
@@ -20277,8 +21554,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             goto rop_GetMethod_PolyMethod_TTL_receiver_valid1_Yes;
             rop_GetMethod_PolyMethod_TTL_receiver_valid1_Check:
             is_values_recipe3_values = (r).values_layout;
-            is_values_recipe_r2 = is_values_recipe3_values;
-            if (is_values_recipe_r2) {
+            valid_inline_values2_is_values_recipe = is_values_recipe3_values;
+            if (valid_inline_values2_is_values_recipe) {
                 goto rop_GetMethod_PolyMethod_TTL_valid_inline_values2_Values;
             }
             goto rop_GetMethod_PolyMethod_TTL_valid_inline_values2_No;
@@ -20288,9 +21565,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             valid_inline_values2_nonzero = (valid_inline_values2_valid != 0);
             receiver_valid1_valid = valid_inline_values2_nonzero;
             rop_GetMethod_PolyMethod_TTL_valid_inline_values2_rest:
-            receiver_valid_r1 = receiver_valid1_valid;
+            receiver_valid = receiver_valid1_valid;
             rop_GetMethod_PolyMethod_TTL_receiver_valid1_rest:
-            if (Py_UNLIKELY(!(receiver_valid_r1))) {
+            if (Py_UNLIKELY(!(receiver_valid))) {
                 JUMP_TO_PREDICTED(GetMethod_Generic);
             }
             cached = _PyValueGuarded_Load((r).class_value);
@@ -20304,7 +21581,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             _PyValue_CheckHome(*home_self_dst);
             DISPATCH();
             rop_GetMethod_PolyMethod_TTL_receiver_valid1_Yes:
-            receiver_valid_r1 = true;
+            receiver_valid = true;
             goto rop_GetMethod_PolyMethod_TTL_receiver_valid1_rest;
             rop_GetMethod_PolyMethod_TTL_valid_inline_values2_No:
             receiver_valid1_valid = false;
@@ -20322,6 +21599,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             INSTRUCTION_STATS(ROP_HANDLER_GetMethod_PolyMethod);
             PyValue *const home_obj = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow v;
+            bool is_object;
             PyObject * o;
             _PyAttrRecipe out1;
             bool receiver_valid1_values_layout;
@@ -20337,11 +21615,12 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             PyValue old_self_dst;
             PyValue *const home_self_dst = &IR_SLOT(IR_B(ir_word));
             _PyAttrRecipe r;
-            bool receiver_valid_r1;
+            bool receiver_valid;
             bool receiver_valid1_valid;
-            bool is_values_recipe_r2;
+            bool valid_inline_values2_is_values_recipe;
             v = PyValue_Borrow(IR_HOME_LOAD(home_obj, C, 0));
-            if (Py_UNLIKELY(!PyValue_IsPointerSpace(v))) {
+            is_object = PyValue_IsPointerSpace(v);
+            if (Py_UNLIKELY(!(is_object))) {
                 JUMP_TO_PREDICTED(GetMethod_Generic);
             }
             o = PyValue_AsKnownObjectBorrow(v);
@@ -20357,8 +21636,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             goto rop_GetMethod_PolyMethod_receiver_valid1_Yes;
             rop_GetMethod_PolyMethod_receiver_valid1_Check:
             is_values_recipe3_values = (r).values_layout;
-            is_values_recipe_r2 = is_values_recipe3_values;
-            if (is_values_recipe_r2) {
+            valid_inline_values2_is_values_recipe = is_values_recipe3_values;
+            if (valid_inline_values2_is_values_recipe) {
                 goto rop_GetMethod_PolyMethod_valid_inline_values2_Values;
             }
             goto rop_GetMethod_PolyMethod_valid_inline_values2_No;
@@ -20368,9 +21647,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             valid_inline_values2_nonzero = (valid_inline_values2_valid != 0);
             receiver_valid1_valid = valid_inline_values2_nonzero;
             rop_GetMethod_PolyMethod_valid_inline_values2_rest:
-            receiver_valid_r1 = receiver_valid1_valid;
+            receiver_valid = receiver_valid1_valid;
             rop_GetMethod_PolyMethod_receiver_valid1_rest:
-            if (Py_UNLIKELY(!(receiver_valid_r1))) {
+            if (Py_UNLIKELY(!(receiver_valid))) {
                 JUMP_TO_PREDICTED(GetMethod_Generic);
             }
             cached = _PyValueGuarded_Load((r).class_value);
@@ -20396,7 +21675,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             rop_GetMethod_PolyMethod_Tail0_Rest2:
             ROP_TAIL_DISPATCH();
             rop_GetMethod_PolyMethod_receiver_valid1_Yes:
-            receiver_valid_r1 = true;
+            receiver_valid = true;
             goto rop_GetMethod_PolyMethod_receiver_valid1_rest;
             rop_GetMethod_PolyMethod_valid_inline_values2_No:
             receiver_valid1_valid = false;
@@ -20422,6 +21701,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             _PyAttrRecipe admitted_recipe2_r;
             PyValue *const home_obj = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow v;
+            bool is_object;
             PyObject * o;
             PyTypeObject * instance_version1_type;
             uint32_t instance_version1_version;
@@ -20433,7 +21713,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             PyValue *const home_callable = &IR_SLOT(IR_A(ir_word));
             PyValue *const home_self_dst = &IR_SLOT(IR_B(ir_word));
             _PyAttrRecipe r;
-            bool instance_version_r1;
+            bool instance_version;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) == (IR_F_LOCAL_C));
             admitted_recipe2_tv = (((_PyFbAttr *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff))))->type_version;
             admitted_recipe2_cv = (((_PyFbAttr *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff))))->dict_version;
@@ -20448,7 +21728,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             admitted_recipe2_r = ((_PyAttrRecipe){.type_version = admitted_recipe2_tv, .aux = admitted_recipe2_cv, .offset = admitted_recipe2_slot, .read_kind = admitted_recipe2_read, .class_value = *(admitted_recipe2_value)});
             r = admitted_recipe2_r;
             v = PyValue_Borrow(IR_HOME_LOAD(home_obj, C, 0));
-            if (Py_UNLIKELY(!PyValue_IsPointerSpace(v))) {
+            is_object = PyValue_IsPointerSpace(v);
+            if (Py_UNLIKELY(!(is_object))) {
                 JUMP_TO_PREDICTED(GetMethod_Generic);
             }
             o = PyValue_AsKnownObjectBorrow(v);
@@ -20456,8 +21737,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             instance_version1_version = FT_ATOMIC_LOAD_UINT32_RELAXED(((PyTypeObject *)(instance_version1_type))->tp_version_tag);
             instance_version1_want = (r).type_version;
             instance_version1_same = (instance_version1_version == instance_version1_want);
-            instance_version_r1 = instance_version1_same;
-            if (Py_UNLIKELY(!(instance_version_r1))) {
+            instance_version = instance_version1_same;
+            if (Py_UNLIKELY(!(instance_version))) {
                 JUMP_TO_PREDICTED(GetMethod_Generic);
             }
             cached = _PyValueGuarded_Load((r).class_value);
@@ -20493,6 +21774,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             _PyAttrRecipe admitted_recipe2_r;
             PyValue *const home_obj = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow v;
+            bool is_object;
             PyObject * o;
             PyTypeObject * instance_version1_type;
             uint32_t instance_version1_version;
@@ -20506,7 +21788,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             PyValue old_self_dst;
             PyValue *const home_self_dst = &IR_SLOT(IR_B(ir_word));
             _PyAttrRecipe r;
-            bool instance_version_r1;
+            bool instance_version;
             admitted_recipe2_tv = (((_PyFbAttr *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff))))->type_version;
             admitted_recipe2_cv = (((_PyFbAttr *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff))))->dict_version;
             admitted_recipe2_versions = ((uint32_t)(admitted_recipe2_tv) | (uint32_t)(admitted_recipe2_cv));
@@ -20520,7 +21802,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             admitted_recipe2_r = ((_PyAttrRecipe){.type_version = admitted_recipe2_tv, .aux = admitted_recipe2_cv, .offset = admitted_recipe2_slot, .read_kind = admitted_recipe2_read, .class_value = *(admitted_recipe2_value)});
             r = admitted_recipe2_r;
             v = PyValue_Borrow(IR_HOME_LOAD(home_obj, C, 0));
-            if (Py_UNLIKELY(!PyValue_IsPointerSpace(v))) {
+            is_object = PyValue_IsPointerSpace(v);
+            if (Py_UNLIKELY(!(is_object))) {
                 JUMP_TO_PREDICTED(GetMethod_Generic);
             }
             o = PyValue_AsKnownObjectBorrow(v);
@@ -20528,8 +21811,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             instance_version1_version = FT_ATOMIC_LOAD_UINT32_RELAXED(((PyTypeObject *)(instance_version1_type))->tp_version_tag);
             instance_version1_want = (r).type_version;
             instance_version1_same = (instance_version1_version == instance_version1_want);
-            instance_version_r1 = instance_version1_same;
-            if (Py_UNLIKELY(!(instance_version_r1))) {
+            instance_version = instance_version1_same;
+            if (Py_UNLIKELY(!(instance_version))) {
                 JUMP_TO_PREDICTED(GetMethod_Generic);
             }
             cached = _PyValueGuarded_Load((r).class_value);
@@ -20579,6 +21862,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             _PyAttrRecipe admitted_recipe3_r;
             PyValue *const home_obj = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow v;
+            bool is_object;
             PyObject * o;
             PyTypeObject * instance_version1_type;
             uint32_t instance_version1_version;
@@ -20594,8 +21878,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             PyValue old_self_dst;
             PyValue *const home_self_dst = &IR_SLOT(IR_B(ir_word));
             _PyAttrRecipe r;
-            bool instance_version_r1;
-            bool lazy_dict_absent_r2;
+            bool instance_version;
+            bool lazy_dict_absent;
             admitted_recipe3_tv = (((_PyFbAttr *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff))))->type_version;
             admitted_recipe3_cv = (((_PyFbAttr *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff))))->dict_version;
             admitted_recipe3_versions = ((uint32_t)(admitted_recipe3_tv) | (uint32_t)(admitted_recipe3_cv));
@@ -20609,7 +21893,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             admitted_recipe3_r = ((_PyAttrRecipe){.type_version = admitted_recipe3_tv, .aux = admitted_recipe3_cv, .offset = admitted_recipe3_slot, .read_kind = admitted_recipe3_read, .class_value = *(admitted_recipe3_value)});
             r = admitted_recipe3_r;
             v = PyValue_Borrow(IR_HOME_LOAD(home_obj, C, 0));
-            if (Py_UNLIKELY(!PyValue_IsPointerSpace(v))) {
+            is_object = PyValue_IsPointerSpace(v);
+            if (Py_UNLIKELY(!(is_object))) {
                 JUMP_TO_PREDICTED(GetMethod_Generic);
             }
             o = PyValue_AsKnownObjectBorrow(v);
@@ -20617,14 +21902,14 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             instance_version1_version = FT_ATOMIC_LOAD_UINT32_RELAXED(((PyTypeObject *)(instance_version1_type))->tp_version_tag);
             instance_version1_want = (r).type_version;
             instance_version1_same = (instance_version1_version == instance_version1_want);
-            instance_version_r1 = instance_version1_same;
-            if (Py_UNLIKELY(!(instance_version_r1))) {
+            instance_version = instance_version1_same;
+            if (Py_UNLIKELY(!(instance_version))) {
                 JUMP_TO_PREDICTED(GetMethod_Generic);
             }
             lazy_dict_absent2_d = FT_ATOMIC_LOAD_PTR_ACQUIRE(*(PyObject **)((char *)(o) + MANAGED_DICT_OFFSET + (r).offset));
             lazy_dict_absent2_absent = (lazy_dict_absent2_d == 0);
-            lazy_dict_absent_r2 = lazy_dict_absent2_absent;
-            if (Py_UNLIKELY(!(lazy_dict_absent_r2))) {
+            lazy_dict_absent = lazy_dict_absent2_absent;
+            if (Py_UNLIKELY(!(lazy_dict_absent))) {
                 JUMP_TO_PREDICTED(GetMethod_Generic);
             }
             cached = _PyValueGuarded_Load((r).class_value);
@@ -20682,6 +21967,7 @@ IR_OUTLINED_FN(Cold_GetMethod_ClassMethod_builtin_metaclass1_No) {
     _PyAttrRecipe admitted_recipe5_r;
     PyValue *const home_obj = &IR_SLOT(IR_C(ir_word));
     PyValueBorrow v;
+    bool is_object;
     PyObject * o;
     bool builtin_metaclass1_gil;
     PyTypeObject * builtin_metaclass1_type;
@@ -20689,6 +21975,7 @@ IR_OUTLINED_FN(Cold_GetMethod_ClassMethod_builtin_metaclass1_No) {
     bool builtin_metaclass1_exact;
     PyTypeObject * is_type4_type;
     uint64_t is_type4_flags;
+    uint64_t is_type4_type_subclass_flag;
     uint64_t is_type4_subclass;
     bool is_type4_is_type;
     PyTypeObject * class_current2_t;
@@ -20698,6 +21985,8 @@ IR_OUTLINED_FN(Cold_GetMethod_ClassMethod_builtin_metaclass1_No) {
     uint32_t class_current2_meta;
     bool class_current2_any;
     PyValueBorrow target;
+    bool present;
+    PyValueBorrow unwrap;
     PyValue method;
     PyValue receiver;
     PyValue old_callable;
@@ -20709,25 +21998,26 @@ IR_OUTLINED_FN(Cold_GetMethod_ClassMethod_builtin_metaclass1_No) {
     uint32_t instance_version3_want;
     bool instance_version3_same;
     _PyAttrRecipe r;
-    bool builtin_metaclass_r1;
-    bool class_current_r2;
-    bool instance_version_r3;
-    bool is_type_r4;
+    bool builtin_metaclass;
+    bool class_current;
+    bool class_current2_instance_version;
+    bool class_current2_is_type;
     { const rop_in_Cold_GetMethod_ClassMethod_builtin_metaclass1_No *ir_in = IR_OUTLINE_IN(rop_in_Cold_GetMethod_ClassMethod_builtin_metaclass1_No);
       o = ir_in->o;
       r = ir_in->r;
     }
     goto rop_GetMethod_ClassMethod_builtin_metaclass1_No;
     rop_GetMethod_ClassMethod_builtin_metaclass1_rest:
-    if (Py_UNLIKELY(!(builtin_metaclass_r1))) {
+    if (Py_UNLIKELY(!(builtin_metaclass))) {
         JUMP_TO_PREDICTED(GetMethod_Generic);
     }
     is_type4_type = ((PyObject *)(o))->ob_type;
     is_type4_flags = FT_ATOMIC_LOAD_UINT64_RELAXED(((PyTypeObject *)(is_type4_type))->tp_flags);
-    is_type4_subclass = ((uint64_t)(is_type4_flags) & (uint64_t)(((uint64_t)(Py_TPFLAGS_TYPE_SUBCLASS))));
+    is_type4_type_subclass_flag = ((uint64_t)(Py_TPFLAGS_TYPE_SUBCLASS));
+    is_type4_subclass = ((uint64_t)(is_type4_flags) & (uint64_t)(is_type4_type_subclass_flag));
     is_type4_is_type = (is_type4_subclass != 0);
-    is_type_r4 = is_type4_is_type;
-    if (is_type_r4) {
+    class_current2_is_type = is_type4_is_type;
+    if (class_current2_is_type) {
         goto rop_GetMethod_ClassMethod_class_current2_Type;
     }
     goto rop_GetMethod_ClassMethod_class_current2_No;
@@ -20748,16 +22038,18 @@ IR_OUTLINED_FN(Cold_GetMethod_ClassMethod_builtin_metaclass1_No) {
     }
     goto rop_GetMethod_ClassMethod_class_current2_Metaclass;
     rop_GetMethod_ClassMethod_class_current2_Yes:
-    class_current_r2 = true;
+    class_current = true;
     rop_GetMethod_ClassMethod_class_current2_rest:
-    if (Py_UNLIKELY(!(class_current_r2))) {
+    if (Py_UNLIKELY(!(class_current))) {
         JUMP_TO_PREDICTED(GetMethod_Generic);
     }
     target = _PyAttr_ClassMethodFunction(r);
-    if (Py_UNLIKELY(!_PyValue_BorrowPresent(target))) {
+    present = _PyValue_BorrowPresent(target);
+    if (Py_UNLIKELY(!(present))) {
         JUMP_TO_PREDICTED(GetMethod_Generic);
     }
-    method = PyValue_DUP(target);
+    unwrap = target;
+    method = PyValue_DUP(unwrap);
     receiver = ((ir_word & IR_F_LOCAL_C) ? PyValue_DUP(IR_HOME_LOAD(home_obj, C, 0)) : IR_HOME_TAKE(home_obj, C, 0));
     old_callable = IR_HOME_LOAD(home_callable, A, 0);
     old_self_dst = IR_HOME_LOAD(home_self_dst, B, 0);
@@ -20781,18 +22073,18 @@ IR_OUTLINED_FN(Cold_GetMethod_ClassMethod_builtin_metaclass1_No) {
     rop_GetMethod_ClassMethod_Tail0_Rest2:
     ROP_TAIL_DISPATCH();
     rop_GetMethod_ClassMethod_builtin_metaclass1_No:
-    builtin_metaclass_r1 = false;
+    builtin_metaclass = false;
     goto rop_GetMethod_ClassMethod_builtin_metaclass1_rest;
     rop_GetMethod_ClassMethod_class_current2_No:
-    class_current_r2 = false;
+    class_current = false;
     goto rop_GetMethod_ClassMethod_class_current2_rest;
     rop_GetMethod_ClassMethod_class_current2_Metaclass:
     instance_version3_type = ((PyObject *)(o))->ob_type;
     instance_version3_version = FT_ATOMIC_LOAD_UINT32_RELAXED(((PyTypeObject *)(instance_version3_type))->tp_version_tag);
     instance_version3_want = (r).type_version;
     instance_version3_same = (instance_version3_version == instance_version3_want);
-    instance_version_r3 = instance_version3_same;
-    class_current_r2 = instance_version_r3;
+    class_current2_instance_version = instance_version3_same;
+    class_current = class_current2_instance_version;
     goto rop_GetMethod_ClassMethod_class_current2_rest;
 }
 IR_OUTLINED_JIT_ENTRY(Cold_GetMethod_ClassMethod_builtin_metaclass1_No)
@@ -20817,6 +22109,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetMethod_ClassMethod_builtin_metaclass1_No)
             _PyAttrRecipe admitted_recipe5_r;
             PyValue *const home_obj = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow v;
+            bool is_object;
             PyObject * o;
             bool builtin_metaclass1_gil;
             PyTypeObject * builtin_metaclass1_type;
@@ -20824,6 +22117,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetMethod_ClassMethod_builtin_metaclass1_No)
             bool builtin_metaclass1_exact;
             PyTypeObject * is_type4_type;
             uint64_t is_type4_flags;
+            uint64_t is_type4_type_subclass_flag;
             uint64_t is_type4_subclass;
             bool is_type4_is_type;
             PyTypeObject * class_current2_t;
@@ -20833,6 +22127,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetMethod_ClassMethod_builtin_metaclass1_No)
             uint32_t class_current2_meta;
             bool class_current2_any;
             PyValueBorrow target;
+            bool present;
+            PyValueBorrow unwrap;
             PyValue method;
             PyValue receiver;
             PyValue old_callable;
@@ -20844,10 +22140,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetMethod_ClassMethod_builtin_metaclass1_No)
             uint32_t instance_version3_want;
             bool instance_version3_same;
             _PyAttrRecipe r;
-            bool builtin_metaclass_r1;
-            bool class_current_r2;
-            bool instance_version_r3;
-            bool is_type_r4;
+            bool builtin_metaclass;
+            bool class_current;
+            bool class_current2_instance_version;
+            bool class_current2_is_type;
             admitted_recipe5_tv = (((_PyFbAttr *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff))))->type_version;
             admitted_recipe5_cv = (((_PyFbAttr *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff))))->dict_version;
             admitted_recipe5_versions = ((uint32_t)(admitted_recipe5_tv) | (uint32_t)(admitted_recipe5_cv));
@@ -20861,7 +22157,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetMethod_ClassMethod_builtin_metaclass1_No)
             admitted_recipe5_r = ((_PyAttrRecipe){.type_version = admitted_recipe5_tv, .aux = admitted_recipe5_cv, .offset = admitted_recipe5_slot, .read_kind = admitted_recipe5_read, .class_value = *(admitted_recipe5_value)});
             r = admitted_recipe5_r;
             v = PyValue_Borrow(IR_HOME_LOAD(home_obj, C, 0));
-            if (Py_UNLIKELY(!PyValue_IsPointerSpace(v))) {
+            is_object = PyValue_IsPointerSpace(v);
+            if (Py_UNLIKELY(!(is_object))) {
                 JUMP_TO_PREDICTED(GetMethod_Generic);
             }
             o = PyValue_AsKnownObjectBorrow(v);
@@ -20872,16 +22169,17 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetMethod_ClassMethod_builtin_metaclass1_No)
             builtin_metaclass1_type = ((PyObject *)(o))->ob_type;
             builtin_metaclass1_of = (&PyType_Type);
             builtin_metaclass1_exact = (builtin_metaclass1_type == builtin_metaclass1_of);
-            builtin_metaclass_r1 = builtin_metaclass1_exact;
-            if (Py_UNLIKELY(!(builtin_metaclass_r1))) {
+            builtin_metaclass = builtin_metaclass1_exact;
+            if (Py_UNLIKELY(!(builtin_metaclass))) {
                 JUMP_TO_PREDICTED(GetMethod_Generic);
             }
             is_type4_type = ((PyObject *)(o))->ob_type;
             is_type4_flags = FT_ATOMIC_LOAD_UINT64_RELAXED(((PyTypeObject *)(is_type4_type))->tp_flags);
-            is_type4_subclass = ((uint64_t)(is_type4_flags) & (uint64_t)(((uint64_t)(Py_TPFLAGS_TYPE_SUBCLASS))));
+            is_type4_type_subclass_flag = ((uint64_t)(Py_TPFLAGS_TYPE_SUBCLASS));
+            is_type4_subclass = ((uint64_t)(is_type4_flags) & (uint64_t)(is_type4_type_subclass_flag));
             is_type4_is_type = (is_type4_subclass != 0);
-            is_type_r4 = is_type4_is_type;
-            if (is_type_r4) {
+            class_current2_is_type = is_type4_is_type;
+            if (class_current2_is_type) {
                 goto rop_GetMethod_ClassMethod_class_current2_Type;
             }
             goto rop_GetMethod_ClassMethod_class_current2_No;
@@ -20902,16 +22200,18 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetMethod_ClassMethod_builtin_metaclass1_No)
             }
             goto rop_GetMethod_ClassMethod_class_current2_Metaclass;
             rop_GetMethod_ClassMethod_class_current2_Yes:
-            class_current_r2 = true;
+            class_current = true;
             rop_GetMethod_ClassMethod_class_current2_rest:
-            if (Py_UNLIKELY(!(class_current_r2))) {
+            if (Py_UNLIKELY(!(class_current))) {
                 JUMP_TO_PREDICTED(GetMethod_Generic);
             }
             target = _PyAttr_ClassMethodFunction(r);
-            if (Py_UNLIKELY(!_PyValue_BorrowPresent(target))) {
+            present = _PyValue_BorrowPresent(target);
+            if (Py_UNLIKELY(!(present))) {
                 JUMP_TO_PREDICTED(GetMethod_Generic);
             }
-            method = PyValue_DUP(target);
+            unwrap = target;
+            method = PyValue_DUP(unwrap);
             receiver = ((ir_word & IR_F_LOCAL_C) ? PyValue_DUP(IR_HOME_LOAD(home_obj, C, 0)) : IR_HOME_TAKE(home_obj, C, 0));
             old_callable = IR_HOME_LOAD(home_callable, A, 0);
             old_self_dst = IR_HOME_LOAD(home_self_dst, B, 0);
@@ -20943,15 +22243,15 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetMethod_ClassMethod_builtin_metaclass1_No)
             }
             IR_OUTLINE_GOTO(Cold_GetMethod_ClassMethod_builtin_metaclass1_No);
             rop_GetMethod_ClassMethod_class_current2_No:
-            class_current_r2 = false;
+            class_current = false;
             goto rop_GetMethod_ClassMethod_class_current2_rest;
             rop_GetMethod_ClassMethod_class_current2_Metaclass:
             instance_version3_type = ((PyObject *)(o))->ob_type;
             instance_version3_version = FT_ATOMIC_LOAD_UINT32_RELAXED(((PyTypeObject *)(instance_version3_type))->tp_version_tag);
             instance_version3_want = (r).type_version;
             instance_version3_same = (instance_version3_version == instance_version3_want);
-            instance_version_r3 = instance_version3_same;
-            class_current_r2 = instance_version_r3;
+            class_current2_instance_version = instance_version3_same;
+            class_current = class_current2_instance_version;
             goto rop_GetMethod_ClassMethod_class_current2_rest;
         }
 
@@ -20968,10 +22268,12 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetMethod_ClassMethod_builtin_metaclass1_No)
             void * default_eval_frame1_hook;
             bool default_eval_frame1_unhooked;
             PyValue *const home_obj = &IR_SLOT(IR_B(ir_word));
-            PyValueBorrow get_item_frame_ready2_o;
+            PyValueBorrow obj_v;
+            bool get_item_frame_ready2_is_object;
             PyObject * get_item_frame_ready2_obj;
             PyTypeObject * get_item_frame_ready2_type;
             uint64_t is_heap_type3_flags;
+            uint64_t is_heap_type3_heap_type_flag;
             uint64_t is_heap_type3_heap;
             bool is_heap_type3_is_heap;
             PyHeapTypeObject * get_item_frame_ready2_heap;
@@ -20989,29 +22291,31 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetMethod_ClassMethod_builtin_metaclass1_No)
             bool get_item_frame_ready2_fits;
             PyValue *const home_key = &IR_SLOT(IR_C(ir_word));
             _PyInterpreterFrame * c;
-            bool default_eval_frame_r1;
-            bool get_item_frame_ready_r2;
-            bool is_heap_type_r3;
+            bool default_eval_frame;
+            bool get_item_frame_ready;
+            bool get_item_frame_ready2_is_heap_type;
             default_eval_frame1_interp = ((PyThreadState *)(tstate))->interp;
             default_eval_frame1_hook = ((PyInterpreterState *)(default_eval_frame1_interp))->eval_frame;
             default_eval_frame1_unhooked = (default_eval_frame1_hook == 0);
-            default_eval_frame_r1 = default_eval_frame1_unhooked;
-            if (Py_UNLIKELY(!(default_eval_frame_r1))) {
+            default_eval_frame = default_eval_frame1_unhooked;
+            if (Py_UNLIKELY(!(default_eval_frame))) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
-            get_item_frame_ready2_o = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
-            if (PyValue_IsPointerSpace(get_item_frame_ready2_o)) {
+            obj_v = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
+            get_item_frame_ready2_is_object = PyValue_IsPointerSpace(obj_v);
+            if (get_item_frame_ready2_is_object) {
                 goto rop_GetItem_Getitem_get_item_frame_ready2_Object;
             }
             goto rop_GetItem_Getitem_get_item_frame_ready2_No;
             rop_GetItem_Getitem_get_item_frame_ready2_Object:
-            get_item_frame_ready2_obj = PyValue_AsKnownObjectBorrow(get_item_frame_ready2_o);
+            get_item_frame_ready2_obj = PyValue_AsKnownObjectBorrow(obj_v);
             get_item_frame_ready2_type = ((PyObject *)(get_item_frame_ready2_obj))->ob_type;
             is_heap_type3_flags = FT_ATOMIC_LOAD_UINT64_RELAXED(((PyTypeObject *)(get_item_frame_ready2_type))->tp_flags);
-            is_heap_type3_heap = ((uint64_t)(is_heap_type3_flags) & (uint64_t)(((uint64_t)(Py_TPFLAGS_HEAPTYPE))));
+            is_heap_type3_heap_type_flag = ((uint64_t)(Py_TPFLAGS_HEAPTYPE));
+            is_heap_type3_heap = ((uint64_t)(is_heap_type3_flags) & (uint64_t)(is_heap_type3_heap_type_flag));
             is_heap_type3_is_heap = (is_heap_type3_heap != 0);
-            is_heap_type_r3 = is_heap_type3_is_heap;
-            if (is_heap_type_r3) {
+            get_item_frame_ready2_is_heap_type = is_heap_type3_is_heap;
+            if (get_item_frame_ready2_is_heap_type) {
                 goto rop_GetItem_Getitem_get_item_frame_ready2_Heap;
             }
             goto rop_GetItem_Getitem_get_item_frame_ready2_No;
@@ -21039,16 +22343,16 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetMethod_ClassMethod_builtin_metaclass1_No)
             get_item_frame_ready2_bytes = ((size_t)(get_item_frame_ready2_framesize) << (size_t)(3));
             get_item_frame_ready2_room = ((size_t)(get_item_frame_ready2_limit) - (size_t)(get_item_frame_ready2_top));
             get_item_frame_ready2_fits = ((uint64_t)(get_item_frame_ready2_bytes) < (uint64_t)(get_item_frame_ready2_room));
-            get_item_frame_ready_r2 = get_item_frame_ready2_fits;
+            get_item_frame_ready = get_item_frame_ready2_fits;
             rop_GetItem_Getitem_get_item_frame_ready2_rest:
-            if (Py_UNLIKELY(!(get_item_frame_ready_r2))) {
+            if (Py_UNLIKELY(!(get_item_frame_ready))) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
             IR_PUBLISH_IP();
             c = _PyRop_PushGetItem(tstate, frame, this_instr, home_obj, home_key);
             ROP_ENTER(c, IR_A(ir_word));
             rop_GetItem_Getitem_get_item_frame_ready2_No:
-            get_item_frame_ready_r2 = false;
+            get_item_frame_ready = false;
             goto rop_GetItem_Getitem_get_item_frame_ready2_rest;
         }
 
@@ -21401,10 +22705,12 @@ IR_OUTLINED_JIT_ENTRY(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed)
             PyValueBorrow l;
             PyValue *const home_key = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow i;
+            bool exact_list1_is_object;
             PyObject * exact_list1_o;
             PyTypeObject * exact_list1_type;
             PyTypeObject * exact_list1_of;
             bool exact_list1_exact;
+            bool inline_int_key;
             PyListObject * list_in_bounds2_l;
             size_t list_in_bounds2_size;
             size_t list_in_bounds2_index;
@@ -21414,12 +22720,13 @@ IR_OUTLINED_JIT_ENTRY(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed)
             PyValue result;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             bool list_in_bounds2_in;
-            bool exact_list_r1;
-            bool list_in_bounds_r2;
+            bool exact_list;
+            bool list_in_bounds;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) == (IR_F_LOCAL_B | IR_F_LOCAL_C));
             l = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
             i = PyValue_Borrow(IR_HOME_LOAD(home_key, C, 0));
-            if (PyValue_IsPointerSpace(l)) {
+            exact_list1_is_object = PyValue_IsPointerSpace(l);
+            if (exact_list1_is_object) {
                 goto rop_GetItem_ListIndex_TLL_exact_list1_Object;
             }
             goto rop_GetItem_ListIndex_TLL_exact_list1_No;
@@ -21428,12 +22735,13 @@ IR_OUTLINED_JIT_ENTRY(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed)
             exact_list1_type = ((PyObject *)(exact_list1_o))->ob_type;
             exact_list1_of = (&PyList_Type);
             exact_list1_exact = (exact_list1_type == exact_list1_of);
-            exact_list_r1 = exact_list1_exact;
+            exact_list = exact_list1_exact;
             rop_GetItem_ListIndex_TLL_exact_list1_rest:
-            if (Py_UNLIKELY(!(exact_list_r1))) {
+            if (Py_UNLIKELY(!(exact_list))) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
-            if (Py_UNLIKELY(!PyValue_IsInlineInt(i))) {
+            inline_int_key = PyValue_IsInlineInt(i);
+            if (Py_UNLIKELY(!(inline_int_key))) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
             list_in_bounds2_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(l)));
@@ -21446,9 +22754,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed)
             }
             goto rop_GetItem_ListIndex_TLL_list_in_bounds2_Front;
             rop_GetItem_ListIndex_TLL_list_in_bounds2_Out:
-            list_in_bounds_r2 = false;
+            list_in_bounds = false;
             rop_GetItem_ListIndex_TLL_list_in_bounds2_rest:
-            if (Py_UNLIKELY(!(list_in_bounds_r2))) {
+            if (Py_UNLIKELY(!(list_in_bounds))) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
             item = _PyRop_ListItem(l, i);
@@ -21458,11 +22766,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed)
             _PyValue_CheckHome(*home_dst);
             DISPATCH();
             rop_GetItem_ListIndex_TLL_exact_list1_No:
-            exact_list_r1 = false;
+            exact_list = false;
             goto rop_GetItem_ListIndex_TLL_exact_list1_rest;
             rop_GetItem_ListIndex_TLL_list_in_bounds2_Front:
             list_in_bounds2_in = ((int64_t)(list_in_bounds2_folded) < (int64_t)(list_in_bounds2_size));
-            list_in_bounds_r2 = list_in_bounds2_in;
+            list_in_bounds = list_in_bounds2_in;
             goto rop_GetItem_ListIndex_TLL_list_in_bounds2_rest;
         }
 
@@ -21479,10 +22787,12 @@ IR_OUTLINED_JIT_ENTRY(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed)
             PyValueBorrow l;
             PyValue *const home_key = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow i;
+            bool exact_list1_is_object;
             PyObject * exact_list1_o;
             PyTypeObject * exact_list1_type;
             PyTypeObject * exact_list1_of;
             bool exact_list1_exact;
+            bool inline_int_key;
             PyListObject * list_in_bounds2_l;
             size_t list_in_bounds2_size;
             size_t list_in_bounds2_index;
@@ -21493,12 +22803,13 @@ IR_OUTLINED_JIT_ENTRY(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed)
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             bool list_in_bounds2_in;
-            bool exact_list_r1;
-            bool list_in_bounds_r2;
+            bool exact_list;
+            bool list_in_bounds;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) == (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C));
             l = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
             i = PyValue_Borrow(IR_HOME_LOAD(home_key, C, 0));
-            if (PyValue_IsPointerSpace(l)) {
+            exact_list1_is_object = PyValue_IsPointerSpace(l);
+            if (exact_list1_is_object) {
                 goto rop_GetItem_ListIndex_LLL_exact_list1_Object;
             }
             goto rop_GetItem_ListIndex_LLL_exact_list1_No;
@@ -21507,12 +22818,13 @@ IR_OUTLINED_JIT_ENTRY(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed)
             exact_list1_type = ((PyObject *)(exact_list1_o))->ob_type;
             exact_list1_of = (&PyList_Type);
             exact_list1_exact = (exact_list1_type == exact_list1_of);
-            exact_list_r1 = exact_list1_exact;
+            exact_list = exact_list1_exact;
             rop_GetItem_ListIndex_LLL_exact_list1_rest:
-            if (Py_UNLIKELY(!(exact_list_r1))) {
+            if (Py_UNLIKELY(!(exact_list))) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
-            if (Py_UNLIKELY(!PyValue_IsInlineInt(i))) {
+            inline_int_key = PyValue_IsInlineInt(i);
+            if (Py_UNLIKELY(!(inline_int_key))) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
             list_in_bounds2_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(l)));
@@ -21525,9 +22837,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed)
             }
             goto rop_GetItem_ListIndex_LLL_list_in_bounds2_Front;
             rop_GetItem_ListIndex_LLL_list_in_bounds2_Out:
-            list_in_bounds_r2 = false;
+            list_in_bounds = false;
             rop_GetItem_ListIndex_LLL_list_in_bounds2_rest:
-            if (Py_UNLIKELY(!(list_in_bounds_r2))) {
+            if (Py_UNLIKELY(!(list_in_bounds))) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
             item = _PyRop_ListItem(l, i);
@@ -21542,11 +22854,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed)
             ROP_TAIL_PARK_FIRST(old_dst);
             ROP_TAIL_DISPATCH();
             rop_GetItem_ListIndex_LLL_exact_list1_No:
-            exact_list_r1 = false;
+            exact_list = false;
             goto rop_GetItem_ListIndex_LLL_exact_list1_rest;
             rop_GetItem_ListIndex_LLL_list_in_bounds2_Front:
             list_in_bounds2_in = ((int64_t)(list_in_bounds2_folded) < (int64_t)(list_in_bounds2_size));
-            list_in_bounds_r2 = list_in_bounds2_in;
+            list_in_bounds = list_in_bounds2_in;
             goto rop_GetItem_ListIndex_LLL_list_in_bounds2_rest;
         }
 
@@ -21563,10 +22875,12 @@ IR_OUTLINED_JIT_ENTRY(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed)
             PyValueBorrow l;
             PyValue *const home_key = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow i;
+            bool exact_list1_is_object;
             PyObject * exact_list1_o;
             PyTypeObject * exact_list1_type;
             PyTypeObject * exact_list1_of;
             bool exact_list1_exact;
+            bool inline_int_key;
             PyListObject * list_in_bounds2_l;
             size_t list_in_bounds2_size;
             size_t list_in_bounds2_index;
@@ -21578,11 +22892,12 @@ IR_OUTLINED_JIT_ENTRY(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed)
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             bool list_in_bounds2_in;
-            bool exact_list_r1;
-            bool list_in_bounds_r2;
+            bool exact_list;
+            bool list_in_bounds;
             l = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
             i = PyValue_Borrow(IR_HOME_LOAD(home_key, C, 0));
-            if (PyValue_IsPointerSpace(l)) {
+            exact_list1_is_object = PyValue_IsPointerSpace(l);
+            if (exact_list1_is_object) {
                 goto rop_GetItem_ListIndex_exact_list1_Object;
             }
             goto rop_GetItem_ListIndex_exact_list1_No;
@@ -21591,12 +22906,13 @@ IR_OUTLINED_JIT_ENTRY(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed)
             exact_list1_type = ((PyObject *)(exact_list1_o))->ob_type;
             exact_list1_of = (&PyList_Type);
             exact_list1_exact = (exact_list1_type == exact_list1_of);
-            exact_list_r1 = exact_list1_exact;
+            exact_list = exact_list1_exact;
             rop_GetItem_ListIndex_exact_list1_rest:
-            if (Py_UNLIKELY(!(exact_list_r1))) {
+            if (Py_UNLIKELY(!(exact_list))) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
-            if (Py_UNLIKELY(!PyValue_IsInlineInt(i))) {
+            inline_int_key = PyValue_IsInlineInt(i);
+            if (Py_UNLIKELY(!(inline_int_key))) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
             list_in_bounds2_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(l)));
@@ -21609,9 +22925,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed)
             }
             goto rop_GetItem_ListIndex_list_in_bounds2_Front;
             rop_GetItem_ListIndex_list_in_bounds2_Out:
-            list_in_bounds_r2 = false;
+            list_in_bounds = false;
             rop_GetItem_ListIndex_list_in_bounds2_rest:
-            if (Py_UNLIKELY(!(list_in_bounds_r2))) {
+            if (Py_UNLIKELY(!(list_in_bounds))) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
             item = _PyRop_ListItem(l, i);
@@ -21641,11 +22957,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed)
             rop_GetItem_ListIndex_Tail0_Rest2:
             ROP_TAIL_DISPATCH();
             rop_GetItem_ListIndex_exact_list1_No:
-            exact_list_r1 = false;
+            exact_list = false;
             goto rop_GetItem_ListIndex_exact_list1_rest;
             rop_GetItem_ListIndex_list_in_bounds2_Front:
             list_in_bounds2_in = ((int64_t)(list_in_bounds2_folded) < (int64_t)(list_in_bounds2_size));
-            list_in_bounds_r2 = list_in_bounds2_in;
+            list_in_bounds = list_in_bounds2_in;
             goto rop_GetItem_ListIndex_list_in_bounds2_rest;
         }
 
@@ -21662,10 +22978,12 @@ IR_OUTLINED_JIT_ENTRY(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed)
             PyValueBorrow l;
             PyValue *const home_key = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow i;
+            bool exact_tuple1_is_object;
             PyObject * exact_tuple1_o;
             PyTypeObject * exact_tuple1_type;
             PyTypeObject * exact_tuple1_of;
             bool exact_tuple1_exact;
+            bool inline_int_key;
             PyTupleObject * tuple_in_bounds2_t;
             size_t tuple_in_bounds2_size;
             size_t tuple_in_bounds2_index;
@@ -21675,12 +22993,13 @@ IR_OUTLINED_JIT_ENTRY(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed)
             PyValue own_obj = PyValue_NULL;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             bool tuple_in_bounds2_in;
-            bool exact_tuple_r1;
-            bool tuple_in_bounds_r2;
+            bool exact_tuple;
+            bool tuple_in_bounds;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) == (IR_F_LOCAL_C));
             l = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
             i = PyValue_Borrow(IR_HOME_LOAD(home_key, C, 0));
-            if (PyValue_IsPointerSpace(l)) {
+            exact_tuple1_is_object = PyValue_IsPointerSpace(l);
+            if (exact_tuple1_is_object) {
                 goto rop_GetItem_TupleIndex_TTL_exact_tuple1_Object;
             }
             goto rop_GetItem_TupleIndex_TTL_exact_tuple1_No;
@@ -21689,12 +23008,13 @@ IR_OUTLINED_JIT_ENTRY(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed)
             exact_tuple1_type = ((PyObject *)(exact_tuple1_o))->ob_type;
             exact_tuple1_of = (&PyTuple_Type);
             exact_tuple1_exact = (exact_tuple1_type == exact_tuple1_of);
-            exact_tuple_r1 = exact_tuple1_exact;
+            exact_tuple = exact_tuple1_exact;
             rop_GetItem_TupleIndex_TTL_exact_tuple1_rest:
-            if (Py_UNLIKELY(!(exact_tuple_r1))) {
+            if (Py_UNLIKELY(!(exact_tuple))) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
-            if (Py_UNLIKELY(!PyValue_IsInlineInt(i))) {
+            inline_int_key = PyValue_IsInlineInt(i);
+            if (Py_UNLIKELY(!(inline_int_key))) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
             tuple_in_bounds2_t = ((PyTupleObject *)(PyValue_AsKnownObjectBorrow(l)));
@@ -21706,9 +23026,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed)
             }
             goto rop_GetItem_TupleIndex_TTL_tuple_in_bounds2_Front;
             rop_GetItem_TupleIndex_TTL_tuple_in_bounds2_Out:
-            tuple_in_bounds_r2 = false;
+            tuple_in_bounds = false;
             rop_GetItem_TupleIndex_TTL_tuple_in_bounds2_rest:
-            if (Py_UNLIKELY(!(tuple_in_bounds_r2))) {
+            if (Py_UNLIKELY(!(tuple_in_bounds))) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
             item = _PyRop_TupleItem(l, i);
@@ -21724,11 +23044,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed)
             ROP_TAIL_PARK_FIRST(own_obj);
             ROP_TAIL_DISPATCH();
             rop_GetItem_TupleIndex_TTL_exact_tuple1_No:
-            exact_tuple_r1 = false;
+            exact_tuple = false;
             goto rop_GetItem_TupleIndex_TTL_exact_tuple1_rest;
             rop_GetItem_TupleIndex_TTL_tuple_in_bounds2_Front:
             tuple_in_bounds2_in = ((int64_t)(tuple_in_bounds2_index) < (int64_t)(tuple_in_bounds2_size));
-            tuple_in_bounds_r2 = tuple_in_bounds2_in;
+            tuple_in_bounds = tuple_in_bounds2_in;
             goto rop_GetItem_TupleIndex_TTL_tuple_in_bounds2_rest;
         }
 
@@ -21745,10 +23065,12 @@ IR_OUTLINED_JIT_ENTRY(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed)
             PyValueBorrow l;
             PyValue *const home_key = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow i;
+            bool exact_tuple1_is_object;
             PyObject * exact_tuple1_o;
             PyTypeObject * exact_tuple1_type;
             PyTypeObject * exact_tuple1_of;
             bool exact_tuple1_exact;
+            bool inline_int_key;
             PyTupleObject * tuple_in_bounds2_t;
             size_t tuple_in_bounds2_size;
             size_t tuple_in_bounds2_index;
@@ -21757,12 +23079,13 @@ IR_OUTLINED_JIT_ENTRY(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed)
             PyValue result;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             bool tuple_in_bounds2_in;
-            bool exact_tuple_r1;
-            bool tuple_in_bounds_r2;
+            bool exact_tuple;
+            bool tuple_in_bounds;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) == (IR_F_LOCAL_B | IR_F_LOCAL_C));
             l = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
             i = PyValue_Borrow(IR_HOME_LOAD(home_key, C, 0));
-            if (PyValue_IsPointerSpace(l)) {
+            exact_tuple1_is_object = PyValue_IsPointerSpace(l);
+            if (exact_tuple1_is_object) {
                 goto rop_GetItem_TupleIndex_TLL_exact_tuple1_Object;
             }
             goto rop_GetItem_TupleIndex_TLL_exact_tuple1_No;
@@ -21771,12 +23094,13 @@ IR_OUTLINED_JIT_ENTRY(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed)
             exact_tuple1_type = ((PyObject *)(exact_tuple1_o))->ob_type;
             exact_tuple1_of = (&PyTuple_Type);
             exact_tuple1_exact = (exact_tuple1_type == exact_tuple1_of);
-            exact_tuple_r1 = exact_tuple1_exact;
+            exact_tuple = exact_tuple1_exact;
             rop_GetItem_TupleIndex_TLL_exact_tuple1_rest:
-            if (Py_UNLIKELY(!(exact_tuple_r1))) {
+            if (Py_UNLIKELY(!(exact_tuple))) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
-            if (Py_UNLIKELY(!PyValue_IsInlineInt(i))) {
+            inline_int_key = PyValue_IsInlineInt(i);
+            if (Py_UNLIKELY(!(inline_int_key))) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
             tuple_in_bounds2_t = ((PyTupleObject *)(PyValue_AsKnownObjectBorrow(l)));
@@ -21788,9 +23112,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed)
             }
             goto rop_GetItem_TupleIndex_TLL_tuple_in_bounds2_Front;
             rop_GetItem_TupleIndex_TLL_tuple_in_bounds2_Out:
-            tuple_in_bounds_r2 = false;
+            tuple_in_bounds = false;
             rop_GetItem_TupleIndex_TLL_tuple_in_bounds2_rest:
-            if (Py_UNLIKELY(!(tuple_in_bounds_r2))) {
+            if (Py_UNLIKELY(!(tuple_in_bounds))) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
             item = _PyRop_TupleItem(l, i);
@@ -21800,11 +23124,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed)
             _PyValue_CheckHome(*home_dst);
             DISPATCH();
             rop_GetItem_TupleIndex_TLL_exact_tuple1_No:
-            exact_tuple_r1 = false;
+            exact_tuple = false;
             goto rop_GetItem_TupleIndex_TLL_exact_tuple1_rest;
             rop_GetItem_TupleIndex_TLL_tuple_in_bounds2_Front:
             tuple_in_bounds2_in = ((int64_t)(tuple_in_bounds2_index) < (int64_t)(tuple_in_bounds2_size));
-            tuple_in_bounds_r2 = tuple_in_bounds2_in;
+            tuple_in_bounds = tuple_in_bounds2_in;
             goto rop_GetItem_TupleIndex_TLL_tuple_in_bounds2_rest;
         }
 
@@ -21821,10 +23145,12 @@ IR_OUTLINED_JIT_ENTRY(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed)
             PyValueBorrow l;
             PyValue *const home_key = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow i;
+            bool exact_tuple1_is_object;
             PyObject * exact_tuple1_o;
             PyTypeObject * exact_tuple1_type;
             PyTypeObject * exact_tuple1_of;
             bool exact_tuple1_exact;
+            bool inline_int_key;
             PyTupleObject * tuple_in_bounds2_t;
             size_t tuple_in_bounds2_size;
             size_t tuple_in_bounds2_index;
@@ -21835,11 +23161,12 @@ IR_OUTLINED_JIT_ENTRY(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed)
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             bool tuple_in_bounds2_in;
-            bool exact_tuple_r1;
-            bool tuple_in_bounds_r2;
+            bool exact_tuple;
+            bool tuple_in_bounds;
             l = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
             i = PyValue_Borrow(IR_HOME_LOAD(home_key, C, 0));
-            if (PyValue_IsPointerSpace(l)) {
+            exact_tuple1_is_object = PyValue_IsPointerSpace(l);
+            if (exact_tuple1_is_object) {
                 goto rop_GetItem_TupleIndex_exact_tuple1_Object;
             }
             goto rop_GetItem_TupleIndex_exact_tuple1_No;
@@ -21848,12 +23175,13 @@ IR_OUTLINED_JIT_ENTRY(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed)
             exact_tuple1_type = ((PyObject *)(exact_tuple1_o))->ob_type;
             exact_tuple1_of = (&PyTuple_Type);
             exact_tuple1_exact = (exact_tuple1_type == exact_tuple1_of);
-            exact_tuple_r1 = exact_tuple1_exact;
+            exact_tuple = exact_tuple1_exact;
             rop_GetItem_TupleIndex_exact_tuple1_rest:
-            if (Py_UNLIKELY(!(exact_tuple_r1))) {
+            if (Py_UNLIKELY(!(exact_tuple))) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
-            if (Py_UNLIKELY(!PyValue_IsInlineInt(i))) {
+            inline_int_key = PyValue_IsInlineInt(i);
+            if (Py_UNLIKELY(!(inline_int_key))) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
             tuple_in_bounds2_t = ((PyTupleObject *)(PyValue_AsKnownObjectBorrow(l)));
@@ -21865,9 +23193,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed)
             }
             goto rop_GetItem_TupleIndex_tuple_in_bounds2_Front;
             rop_GetItem_TupleIndex_tuple_in_bounds2_Out:
-            tuple_in_bounds_r2 = false;
+            tuple_in_bounds = false;
             rop_GetItem_TupleIndex_tuple_in_bounds2_rest:
-            if (Py_UNLIKELY(!(tuple_in_bounds_r2))) {
+            if (Py_UNLIKELY(!(tuple_in_bounds))) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
             item = _PyRop_TupleItem(l, i);
@@ -21897,11 +23225,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed)
             rop_GetItem_TupleIndex_Tail0_Rest2:
             ROP_TAIL_DISPATCH();
             rop_GetItem_TupleIndex_exact_tuple1_No:
-            exact_tuple_r1 = false;
+            exact_tuple = false;
             goto rop_GetItem_TupleIndex_exact_tuple1_rest;
             rop_GetItem_TupleIndex_tuple_in_bounds2_Front:
             tuple_in_bounds2_in = ((int64_t)(tuple_in_bounds2_index) < (int64_t)(tuple_in_bounds2_size));
-            tuple_in_bounds_r2 = tuple_in_bounds2_in;
+            tuple_in_bounds = tuple_in_bounds2_in;
             goto rop_GetItem_TupleIndex_tuple_in_bounds2_rest;
         }
 
@@ -21918,6 +23246,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed)
             PyValueBorrow l;
             PyValue *const home_key = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow i;
+            bool compact_ascii_str;
+            bool inline_int_key;
+            bool str_in_bounds;
             PyValueBorrow item;
             PyValue result;
             PyValue own_obj = PyValue_NULL;
@@ -21925,13 +23256,16 @@ IR_OUTLINED_JIT_ENTRY(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed)
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             l = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
             i = PyValue_Borrow(IR_HOME_LOAD(home_key, C, 0));
-            if (Py_UNLIKELY(!_PyRop_CompactAsciiStr(l))) {
+            compact_ascii_str = _PyRop_CompactAsciiStr(l);
+            if (Py_UNLIKELY(!(compact_ascii_str))) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
-            if (Py_UNLIKELY(!PyValue_IsInlineInt(i))) {
+            inline_int_key = PyValue_IsInlineInt(i);
+            if (Py_UNLIKELY(!(inline_int_key))) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
-            if (Py_UNLIKELY(!_PyRop_StrInBounds(l, i))) {
+            str_in_bounds = _PyRop_StrInBounds(l, i);
+            if (Py_UNLIKELY(!(str_in_bounds))) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
             item = _PyRop_AsciiChar(l, i);
@@ -21975,19 +23309,25 @@ IR_OUTLINED_JIT_ENTRY(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed)
             PyValueBorrow l;
             PyValue *const home_key = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow i;
+            bool exact_str1_is_object;
             PyObject * exact_str1_o;
             PyTypeObject * exact_str1_type;
             PyTypeObject * exact_str1_of;
             bool exact_str1_exact;
+            bool inline_int_key;
+            bool str_in_bounds;
             PyValueBorrow item;
+            bool present;
+            PyValueBorrow unwrap;
             PyValue result;
             PyValue own_obj = PyValue_NULL;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-            bool exact_str_r1;
+            bool exact_str;
             l = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
             i = PyValue_Borrow(IR_HOME_LOAD(home_key, C, 0));
-            if (PyValue_IsPointerSpace(l)) {
+            exact_str1_is_object = PyValue_IsPointerSpace(l);
+            if (exact_str1_is_object) {
                 goto rop_GetItem_UnicodeAsciiChar_exact_str1_Object;
             }
             goto rop_GetItem_UnicodeAsciiChar_exact_str1_No;
@@ -21996,22 +23336,26 @@ IR_OUTLINED_JIT_ENTRY(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed)
             exact_str1_type = ((PyObject *)(exact_str1_o))->ob_type;
             exact_str1_of = (&PyUnicode_Type);
             exact_str1_exact = (exact_str1_type == exact_str1_of);
-            exact_str_r1 = exact_str1_exact;
+            exact_str = exact_str1_exact;
             rop_GetItem_UnicodeAsciiChar_exact_str1_rest:
-            if (Py_UNLIKELY(!(exact_str_r1))) {
+            if (Py_UNLIKELY(!(exact_str))) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
-            if (Py_UNLIKELY(!PyValue_IsInlineInt(i))) {
+            inline_int_key = PyValue_IsInlineInt(i);
+            if (Py_UNLIKELY(!(inline_int_key))) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
-            if (Py_UNLIKELY(!_PyRop_StrInBounds(l, i))) {
+            str_in_bounds = _PyRop_StrInBounds(l, i);
+            if (Py_UNLIKELY(!(str_in_bounds))) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
             item = _PyRop_UnicodeAsciiChar(l, i);
-            if (Py_UNLIKELY(!_PyValue_BorrowPresent(item))) {
+            present = _PyValue_BorrowPresent(item);
+            if (Py_UNLIKELY(!(present))) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
-            result = PyValue_DUP(item);
+            unwrap = item;
+            result = PyValue_DUP(unwrap);
             if (!(ir_word & IR_F_LOCAL_B)) {
                 own_obj = IR_HOME_TAKE(home_obj, B, 0);
             }
@@ -22037,7 +23381,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed)
             rop_GetItem_UnicodeAsciiChar_Tail0_Rest2:
             ROP_TAIL_DISPATCH();
             rop_GetItem_UnicodeAsciiChar_exact_str1_No:
-            exact_str_r1 = false;
+            exact_str = false;
             goto rop_GetItem_UnicodeAsciiChar_exact_str1_rest;
         }
 
@@ -22057,10 +23401,12 @@ IR_OUTLINED_FN(Cold_GetItem_ListSlice_TTT_list_slice_at_origin3_Failed) {
     PyValueBorrow l;
     PyValue *const home_key = &IR_SLOT(IR_C(ir_word));
     PyValueBorrow s;
+    bool exact_list1_is_object;
     PyObject * exact_list1_o;
     PyTypeObject * exact_list1_type;
     PyTypeObject * exact_list1_of;
     bool exact_list1_exact;
+    bool exact_slice2_is_object;
     PyObject * exact_slice2_o;
     PyTypeObject * exact_slice2_type;
     PyTypeObject * exact_slice2_of;
@@ -22071,8 +23417,8 @@ IR_OUTLINED_FN(Cold_GetItem_ListSlice_TTT_list_slice_at_origin3_Failed) {
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
     _PyRopSrcs srcs2;
     PyValue z;
-    bool exact_list_r1;
-    bool exact_slice_r2;
+    bool exact_list;
+    bool exact_slice;
     PyValue list_slice_at_origin3_value;
     goto rop_GetItem_ListSlice_TTT_list_slice_at_origin3_Failed;
     rop_GetItem_ListSlice_TTT_list_slice_at_origin3_Failed:
@@ -22096,10 +23442,12 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetItem_ListSlice_TTT_list_slice_at_origin3_Failed)
             PyValueBorrow l;
             PyValue *const home_key = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow s;
+            bool exact_list1_is_object;
             PyObject * exact_list1_o;
             PyTypeObject * exact_list1_type;
             PyTypeObject * exact_list1_of;
             bool exact_list1_exact;
+            bool exact_slice2_is_object;
             PyObject * exact_slice2_o;
             PyTypeObject * exact_slice2_type;
             PyTypeObject * exact_slice2_of;
@@ -22110,13 +23458,14 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetItem_ListSlice_TTT_list_slice_at_origin3_Failed)
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             _PyRopSrcs srcs2;
             PyValue z;
-            bool exact_list_r1;
-            bool exact_slice_r2;
+            bool exact_list;
+            bool exact_slice;
             PyValue list_slice_at_origin3_value;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) == (0));
             l = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
             s = PyValue_Borrow(IR_HOME_LOAD(home_key, C, 0));
-            if (PyValue_IsPointerSpace(l)) {
+            exact_list1_is_object = PyValue_IsPointerSpace(l);
+            if (exact_list1_is_object) {
                 goto rop_GetItem_ListSlice_TTT_exact_list1_Object;
             }
             goto rop_GetItem_ListSlice_TTT_exact_list1_No;
@@ -22125,12 +23474,13 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetItem_ListSlice_TTT_list_slice_at_origin3_Failed)
             exact_list1_type = ((PyObject *)(exact_list1_o))->ob_type;
             exact_list1_of = (&PyList_Type);
             exact_list1_exact = (exact_list1_type == exact_list1_of);
-            exact_list_r1 = exact_list1_exact;
+            exact_list = exact_list1_exact;
             rop_GetItem_ListSlice_TTT_exact_list1_rest:
-            if (Py_UNLIKELY(!(exact_list_r1))) {
+            if (Py_UNLIKELY(!(exact_list))) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
-            if (PyValue_IsPointerSpace(s)) {
+            exact_slice2_is_object = PyValue_IsPointerSpace(s);
+            if (exact_slice2_is_object) {
                 goto rop_GetItem_ListSlice_TTT_exact_slice2_Object;
             }
             goto rop_GetItem_ListSlice_TTT_exact_slice2_No;
@@ -22139,9 +23489,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetItem_ListSlice_TTT_list_slice_at_origin3_Failed)
             exact_slice2_type = ((PyObject *)(exact_slice2_o))->ob_type;
             exact_slice2_of = (&PySlice_Type);
             exact_slice2_exact = (exact_slice2_type == exact_slice2_of);
-            exact_slice_r2 = exact_slice2_exact;
+            exact_slice = exact_slice2_exact;
             rop_GetItem_ListSlice_TTT_exact_slice2_rest:
-            if (Py_UNLIKELY(!(exact_slice_r2))) {
+            if (Py_UNLIKELY(!(exact_slice))) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
             IR_PUBLISH_IP();
@@ -22172,10 +23522,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetItem_ListSlice_TTT_list_slice_at_origin3_Failed)
             rop_GetItem_ListSlice_TTT_Tail0_Rest2:
             ROP_TAIL_DISPATCH();
             rop_GetItem_ListSlice_TTT_exact_list1_No:
-            exact_list_r1 = false;
+            exact_list = false;
             goto rop_GetItem_ListSlice_TTT_exact_list1_rest;
             rop_GetItem_ListSlice_TTT_exact_slice2_No:
-            exact_slice_r2 = false;
+            exact_slice = false;
             goto rop_GetItem_ListSlice_TTT_exact_slice2_rest;
             rop_GetItem_ListSlice_TTT_list_slice_at_origin3_Failed:
             IR_OUTLINE_GOTO(Cold_GetItem_ListSlice_TTT_list_slice_at_origin3_Failed);
@@ -22197,10 +23547,12 @@ IR_OUTLINED_FN(Cold_GetItem_ListSlice_list_slice_at_origin3_Failed) {
     PyValueBorrow l;
     PyValue *const home_key = &IR_SLOT(IR_C(ir_word));
     PyValueBorrow s;
+    bool exact_list1_is_object;
     PyObject * exact_list1_o;
     PyTypeObject * exact_list1_type;
     PyTypeObject * exact_list1_of;
     bool exact_list1_exact;
+    bool exact_slice2_is_object;
     PyObject * exact_slice2_o;
     PyTypeObject * exact_slice2_type;
     PyTypeObject * exact_slice2_of;
@@ -22212,8 +23564,8 @@ IR_OUTLINED_FN(Cold_GetItem_ListSlice_list_slice_at_origin3_Failed) {
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
     _PyRopSrcs srcs2;
     PyValue z;
-    bool exact_list_r1;
-    bool exact_slice_r2;
+    bool exact_list;
+    bool exact_slice;
     PyValue list_slice_at_origin3_value;
     goto rop_GetItem_ListSlice_list_slice_at_origin3_Failed;
     rop_GetItem_ListSlice_list_slice_at_origin3_Failed:
@@ -22237,10 +23589,12 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetItem_ListSlice_list_slice_at_origin3_Failed)
             PyValueBorrow l;
             PyValue *const home_key = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow s;
+            bool exact_list1_is_object;
             PyObject * exact_list1_o;
             PyTypeObject * exact_list1_type;
             PyTypeObject * exact_list1_of;
             bool exact_list1_exact;
+            bool exact_slice2_is_object;
             PyObject * exact_slice2_o;
             PyTypeObject * exact_slice2_type;
             PyTypeObject * exact_slice2_of;
@@ -22252,12 +23606,13 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetItem_ListSlice_list_slice_at_origin3_Failed)
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             _PyRopSrcs srcs2;
             PyValue z;
-            bool exact_list_r1;
-            bool exact_slice_r2;
+            bool exact_list;
+            bool exact_slice;
             PyValue list_slice_at_origin3_value;
             l = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
             s = PyValue_Borrow(IR_HOME_LOAD(home_key, C, 0));
-            if (PyValue_IsPointerSpace(l)) {
+            exact_list1_is_object = PyValue_IsPointerSpace(l);
+            if (exact_list1_is_object) {
                 goto rop_GetItem_ListSlice_exact_list1_Object;
             }
             goto rop_GetItem_ListSlice_exact_list1_No;
@@ -22266,12 +23621,13 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetItem_ListSlice_list_slice_at_origin3_Failed)
             exact_list1_type = ((PyObject *)(exact_list1_o))->ob_type;
             exact_list1_of = (&PyList_Type);
             exact_list1_exact = (exact_list1_type == exact_list1_of);
-            exact_list_r1 = exact_list1_exact;
+            exact_list = exact_list1_exact;
             rop_GetItem_ListSlice_exact_list1_rest:
-            if (Py_UNLIKELY(!(exact_list_r1))) {
+            if (Py_UNLIKELY(!(exact_list))) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
-            if (PyValue_IsPointerSpace(s)) {
+            exact_slice2_is_object = PyValue_IsPointerSpace(s);
+            if (exact_slice2_is_object) {
                 goto rop_GetItem_ListSlice_exact_slice2_Object;
             }
             goto rop_GetItem_ListSlice_exact_slice2_No;
@@ -22280,9 +23636,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetItem_ListSlice_list_slice_at_origin3_Failed)
             exact_slice2_type = ((PyObject *)(exact_slice2_o))->ob_type;
             exact_slice2_of = (&PySlice_Type);
             exact_slice2_exact = (exact_slice2_type == exact_slice2_of);
-            exact_slice_r2 = exact_slice2_exact;
+            exact_slice = exact_slice2_exact;
             rop_GetItem_ListSlice_exact_slice2_rest:
-            if (Py_UNLIKELY(!(exact_slice_r2))) {
+            if (Py_UNLIKELY(!(exact_slice))) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
             IR_PUBLISH_IP();
@@ -22323,10 +23679,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetItem_ListSlice_list_slice_at_origin3_Failed)
             rop_GetItem_ListSlice_Tail0_Rest3:
             ROP_TAIL_DISPATCH();
             rop_GetItem_ListSlice_exact_list1_No:
-            exact_list_r1 = false;
+            exact_list = false;
             goto rop_GetItem_ListSlice_exact_list1_rest;
             rop_GetItem_ListSlice_exact_slice2_No:
-            exact_slice_r2 = false;
+            exact_slice = false;
             goto rop_GetItem_ListSlice_exact_slice2_rest;
             rop_GetItem_ListSlice_list_slice_at_origin3_Failed:
             IR_OUTLINE_GOTO(Cold_GetItem_ListSlice_list_slice_at_origin3_Failed);
@@ -22348,6 +23704,7 @@ IR_OUTLINED_FN(Cold_GetItem_Dict_TTL_getitem_at_origin1_Failed) {
     PyValueBorrow l;
     PyValue *const home_key = &IR_SLOT(IR_C(ir_word));
     PyValueBorrow i;
+    bool dict_subscript_slot;
     PyValue out1;
     PyValue own_obj = PyValue_NULL;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
@@ -22380,6 +23737,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetItem_Dict_TTL_getitem_at_origin1_Failed)
             PyValueBorrow l;
             PyValue *const home_key = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow i;
+            bool dict_subscript_slot;
             PyValue out1;
             PyValue own_obj = PyValue_NULL;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
@@ -22393,7 +23751,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetItem_Dict_TTL_getitem_at_origin1_Failed)
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) == (IR_F_LOCAL_C));
             l = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
             i = PyValue_Borrow(IR_HOME_LOAD(home_key, C, 0));
-            if (Py_UNLIKELY(!_PyRop_DictSubscriptSlot(l))) {
+            dict_subscript_slot = _PyRop_DictSubscriptSlot(l);
+            if (Py_UNLIKELY(!(dict_subscript_slot))) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
             if (!_PyRop_DictFirstProbe(l, i, &out1)) {
@@ -22451,6 +23810,7 @@ IR_OUTLINED_FN(Cold_GetItem_Dict_TTT_getitem_at_origin1_Failed) {
     PyValueBorrow l;
     PyValue *const home_key = &IR_SLOT(IR_C(ir_word));
     PyValueBorrow i;
+    bool dict_subscript_slot;
     PyValue out1;
     PyValue own_obj = PyValue_NULL;
     PyValue own_key = PyValue_NULL;
@@ -22484,6 +23844,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetItem_Dict_TTT_getitem_at_origin1_Failed)
             PyValueBorrow l;
             PyValue *const home_key = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow i;
+            bool dict_subscript_slot;
             PyValue out1;
             PyValue own_obj = PyValue_NULL;
             PyValue own_key = PyValue_NULL;
@@ -22498,7 +23859,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetItem_Dict_TTT_getitem_at_origin1_Failed)
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) == (0));
             l = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
             i = PyValue_Borrow(IR_HOME_LOAD(home_key, C, 0));
-            if (Py_UNLIKELY(!_PyRop_DictSubscriptSlot(l))) {
+            dict_subscript_slot = _PyRop_DictSubscriptSlot(l);
+            if (Py_UNLIKELY(!(dict_subscript_slot))) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
             if (!_PyRop_DictFirstProbe(l, i, &out1)) {
@@ -22575,6 +23937,7 @@ IR_OUTLINED_FN(Cold_GetItem_Dict_getitem_at_origin1_Failed) {
     PyValueBorrow l;
     PyValue *const home_key = &IR_SLOT(IR_C(ir_word));
     PyValueBorrow i;
+    bool dict_subscript_slot;
     PyValue out1;
     PyValue own_obj = PyValue_NULL;
     PyValue own_key = PyValue_NULL;
@@ -22609,6 +23972,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetItem_Dict_getitem_at_origin1_Failed)
             PyValueBorrow l;
             PyValue *const home_key = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow i;
+            bool dict_subscript_slot;
             PyValue out1;
             PyValue own_obj = PyValue_NULL;
             PyValue own_key = PyValue_NULL;
@@ -22623,7 +23987,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetItem_Dict_getitem_at_origin1_Failed)
             PyValue getitem_at_origin1_value;
             l = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
             i = PyValue_Borrow(IR_HOME_LOAD(home_key, C, 0));
-            if (Py_UNLIKELY(!_PyRop_DictSubscriptSlot(l))) {
+            dict_subscript_slot = _PyRop_DictSubscriptSlot(l);
+            if (Py_UNLIKELY(!(dict_subscript_slot))) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
             if (!_PyRop_DictFirstProbe(l, i, &out1)) {
@@ -22721,10 +24086,12 @@ IR_OUTLINED_FN(Cold_SetItem_ListIndex_TLT_setitem_at_origin1_Failed) {
     PyValueBorrow l;
     PyValue *const home_key = &IR_SLOT(IR_B(ir_word));
     PyValueBorrow i;
+    bool exact_list2_is_object;
     PyObject * exact_list2_o;
     PyTypeObject * exact_list2_type;
     PyTypeObject * exact_list2_of;
     bool exact_list2_exact;
+    bool inline_int_key;
     PyListObject * list_in_bounds3_l;
     size_t list_in_bounds3_size;
     size_t list_in_bounds3_index;
@@ -22750,8 +24117,8 @@ IR_OUTLINED_FN(Cold_SetItem_ListIndex_TLT_setitem_at_origin1_Failed) {
     PyValue list_exchange_locked4_old;
     _PyRopSrcs srcs2;
     PyValue old;
-    bool exact_list_r1;
-    bool list_in_bounds_r2;
+    bool exact_list;
+    bool list_in_bounds;
     goto rop_SetItem_ListIndex_TLT_setitem_at_origin1_Failed;
     rop_SetItem_ListIndex_TLT_setitem_at_origin1_Failed:
     srcs2 = (_PyRopSrcs){frame, 3, {1, 0, 0}, {home_key, home_obj, home_value}};
@@ -22774,10 +24141,12 @@ IR_OUTLINED_JIT_ENTRY(Cold_SetItem_ListIndex_TLT_setitem_at_origin1_Failed)
             PyValueBorrow l;
             PyValue *const home_key = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow i;
+            bool exact_list2_is_object;
             PyObject * exact_list2_o;
             PyTypeObject * exact_list2_type;
             PyTypeObject * exact_list2_of;
             bool exact_list2_exact;
+            bool inline_int_key;
             PyListObject * list_in_bounds3_l;
             size_t list_in_bounds3_size;
             size_t list_in_bounds3_index;
@@ -22803,12 +24172,13 @@ IR_OUTLINED_JIT_ENTRY(Cold_SetItem_ListIndex_TLT_setitem_at_origin1_Failed)
             PyValue list_exchange_locked4_old;
             _PyRopSrcs srcs2;
             PyValue old;
-            bool exact_list_r1;
-            bool list_in_bounds_r2;
+            bool exact_list;
+            bool list_in_bounds;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) == (IR_F_LOCAL_B));
             l = PyValue_Borrow(IR_HOME_LOAD(home_obj, A, 0));
             i = PyValue_Borrow(IR_HOME_LOAD(home_key, B, 0));
-            if (PyValue_IsPointerSpace(l)) {
+            exact_list2_is_object = PyValue_IsPointerSpace(l);
+            if (exact_list2_is_object) {
                 goto rop_SetItem_ListIndex_TLT_exact_list2_Object;
             }
             goto rop_SetItem_ListIndex_TLT_exact_list2_No;
@@ -22817,12 +24187,13 @@ IR_OUTLINED_JIT_ENTRY(Cold_SetItem_ListIndex_TLT_setitem_at_origin1_Failed)
             exact_list2_type = ((PyObject *)(exact_list2_o))->ob_type;
             exact_list2_of = (&PyList_Type);
             exact_list2_exact = (exact_list2_type == exact_list2_of);
-            exact_list_r1 = exact_list2_exact;
+            exact_list = exact_list2_exact;
             rop_SetItem_ListIndex_TLT_exact_list2_rest:
-            if (Py_UNLIKELY(!(exact_list_r1))) {
+            if (Py_UNLIKELY(!(exact_list))) {
                 JUMP_TO_PREDICTED(SetItem_Generic);
             }
-            if (Py_UNLIKELY(!PyValue_IsInlineInt(i))) {
+            inline_int_key = PyValue_IsInlineInt(i);
+            if (Py_UNLIKELY(!(inline_int_key))) {
                 JUMP_TO_PREDICTED(SetItem_Generic);
             }
             list_in_bounds3_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(l)));
@@ -22835,9 +24206,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_SetItem_ListIndex_TLT_setitem_at_origin1_Failed)
             }
             goto rop_SetItem_ListIndex_TLT_list_in_bounds3_Front;
             rop_SetItem_ListIndex_TLT_list_in_bounds3_Out:
-            list_in_bounds_r2 = false;
+            list_in_bounds = false;
             rop_SetItem_ListIndex_TLT_list_in_bounds3_rest:
-            if (Py_UNLIKELY(!(list_in_bounds_r2))) {
+            if (Py_UNLIKELY(!(list_in_bounds))) {
                 JUMP_TO_PREDICTED(SetItem_Generic);
             }
             w = PyValue_Borrow(IR_HOME_LOAD(home_value, C, 0));
@@ -22883,11 +24254,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_SetItem_ListIndex_TLT_setitem_at_origin1_Failed)
             rop_SetItem_ListIndex_TLT_Tail0_Rest2:
             ROP_TAIL_DISPATCH();
             rop_SetItem_ListIndex_TLT_exact_list2_No:
-            exact_list_r1 = false;
+            exact_list = false;
             goto rop_SetItem_ListIndex_TLT_exact_list2_rest;
             rop_SetItem_ListIndex_TLT_list_in_bounds3_Front:
             list_in_bounds3_in = ((int64_t)(list_in_bounds3_folded) < (int64_t)(list_in_bounds3_size));
-            list_in_bounds_r2 = list_in_bounds3_in;
+            list_in_bounds = list_in_bounds3_in;
             goto rop_SetItem_ListIndex_TLT_list_in_bounds3_rest;
             rop_SetItem_ListIndex_TLT_list_exchange_locked4_Front:
             list_exchange_locked4_in = ((int64_t)(list_exchange_locked4_folded) < (int64_t)(list_exchange_locked4_size));
@@ -22946,10 +24317,12 @@ IR_OUTLINED_FN(Cold_SetItem_ListIndex_TTT_setitem_at_origin1_Failed) {
     PyValueBorrow l;
     PyValue *const home_key = &IR_SLOT(IR_B(ir_word));
     PyValueBorrow i;
+    bool exact_list2_is_object;
     PyObject * exact_list2_o;
     PyTypeObject * exact_list2_type;
     PyTypeObject * exact_list2_of;
     bool exact_list2_exact;
+    bool inline_int_key;
     PyListObject * list_in_bounds3_l;
     size_t list_in_bounds3_size;
     size_t list_in_bounds3_index;
@@ -22975,8 +24348,8 @@ IR_OUTLINED_FN(Cold_SetItem_ListIndex_TTT_setitem_at_origin1_Failed) {
     PyValue list_exchange_locked4_old;
     _PyRopSrcs srcs2;
     PyValue old;
-    bool exact_list_r1;
-    bool list_in_bounds_r2;
+    bool exact_list;
+    bool list_in_bounds;
     goto rop_SetItem_ListIndex_TTT_setitem_at_origin1_Failed;
     rop_SetItem_ListIndex_TTT_setitem_at_origin1_Failed:
     srcs2 = (_PyRopSrcs){frame, 3, {0, 0, 0}, {home_key, home_obj, home_value}};
@@ -22999,10 +24372,12 @@ IR_OUTLINED_JIT_ENTRY(Cold_SetItem_ListIndex_TTT_setitem_at_origin1_Failed)
             PyValueBorrow l;
             PyValue *const home_key = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow i;
+            bool exact_list2_is_object;
             PyObject * exact_list2_o;
             PyTypeObject * exact_list2_type;
             PyTypeObject * exact_list2_of;
             bool exact_list2_exact;
+            bool inline_int_key;
             PyListObject * list_in_bounds3_l;
             size_t list_in_bounds3_size;
             size_t list_in_bounds3_index;
@@ -23028,12 +24403,13 @@ IR_OUTLINED_JIT_ENTRY(Cold_SetItem_ListIndex_TTT_setitem_at_origin1_Failed)
             PyValue list_exchange_locked4_old;
             _PyRopSrcs srcs2;
             PyValue old;
-            bool exact_list_r1;
-            bool list_in_bounds_r2;
+            bool exact_list;
+            bool list_in_bounds;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) == (0));
             l = PyValue_Borrow(IR_HOME_LOAD(home_obj, A, 0));
             i = PyValue_Borrow(IR_HOME_LOAD(home_key, B, 0));
-            if (PyValue_IsPointerSpace(l)) {
+            exact_list2_is_object = PyValue_IsPointerSpace(l);
+            if (exact_list2_is_object) {
                 goto rop_SetItem_ListIndex_TTT_exact_list2_Object;
             }
             goto rop_SetItem_ListIndex_TTT_exact_list2_No;
@@ -23042,12 +24418,13 @@ IR_OUTLINED_JIT_ENTRY(Cold_SetItem_ListIndex_TTT_setitem_at_origin1_Failed)
             exact_list2_type = ((PyObject *)(exact_list2_o))->ob_type;
             exact_list2_of = (&PyList_Type);
             exact_list2_exact = (exact_list2_type == exact_list2_of);
-            exact_list_r1 = exact_list2_exact;
+            exact_list = exact_list2_exact;
             rop_SetItem_ListIndex_TTT_exact_list2_rest:
-            if (Py_UNLIKELY(!(exact_list_r1))) {
+            if (Py_UNLIKELY(!(exact_list))) {
                 JUMP_TO_PREDICTED(SetItem_Generic);
             }
-            if (Py_UNLIKELY(!PyValue_IsInlineInt(i))) {
+            inline_int_key = PyValue_IsInlineInt(i);
+            if (Py_UNLIKELY(!(inline_int_key))) {
                 JUMP_TO_PREDICTED(SetItem_Generic);
             }
             list_in_bounds3_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(l)));
@@ -23060,9 +24437,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_SetItem_ListIndex_TTT_setitem_at_origin1_Failed)
             }
             goto rop_SetItem_ListIndex_TTT_list_in_bounds3_Front;
             rop_SetItem_ListIndex_TTT_list_in_bounds3_Out:
-            list_in_bounds_r2 = false;
+            list_in_bounds = false;
             rop_SetItem_ListIndex_TTT_list_in_bounds3_rest:
-            if (Py_UNLIKELY(!(list_in_bounds_r2))) {
+            if (Py_UNLIKELY(!(list_in_bounds))) {
                 JUMP_TO_PREDICTED(SetItem_Generic);
             }
             w = PyValue_Borrow(IR_HOME_LOAD(home_value, C, 0));
@@ -23109,11 +24486,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_SetItem_ListIndex_TTT_setitem_at_origin1_Failed)
             rop_SetItem_ListIndex_TTT_Tail0_Rest2:
             ROP_TAIL_DISPATCH();
             rop_SetItem_ListIndex_TTT_exact_list2_No:
-            exact_list_r1 = false;
+            exact_list = false;
             goto rop_SetItem_ListIndex_TTT_exact_list2_rest;
             rop_SetItem_ListIndex_TTT_list_in_bounds3_Front:
             list_in_bounds3_in = ((int64_t)(list_in_bounds3_folded) < (int64_t)(list_in_bounds3_size));
-            list_in_bounds_r2 = list_in_bounds3_in;
+            list_in_bounds = list_in_bounds3_in;
             goto rop_SetItem_ListIndex_TTT_list_in_bounds3_rest;
             rop_SetItem_ListIndex_TTT_list_exchange_locked4_Front:
             list_exchange_locked4_in = ((int64_t)(list_exchange_locked4_folded) < (int64_t)(list_exchange_locked4_size));
@@ -23173,10 +24550,12 @@ IR_OUTLINED_FN(Cold_SetItem_ListIndex_setitem_at_origin1_Failed) {
     PyValueBorrow l;
     PyValue *const home_key = &IR_SLOT(IR_B(ir_word));
     PyValueBorrow i;
+    bool exact_list2_is_object;
     PyObject * exact_list2_o;
     PyTypeObject * exact_list2_type;
     PyTypeObject * exact_list2_of;
     bool exact_list2_exact;
+    bool inline_int_key;
     PyListObject * list_in_bounds3_l;
     size_t list_in_bounds3_size;
     size_t list_in_bounds3_index;
@@ -23202,8 +24581,8 @@ IR_OUTLINED_FN(Cold_SetItem_ListIndex_setitem_at_origin1_Failed) {
     PyValue list_exchange_locked4_old;
     _PyRopSrcs srcs2;
     PyValue old;
-    bool exact_list_r1;
-    bool list_in_bounds_r2;
+    bool exact_list;
+    bool list_in_bounds;
     goto rop_SetItem_ListIndex_setitem_at_origin1_Failed;
     rop_SetItem_ListIndex_setitem_at_origin1_Failed:
     srcs2 = (_PyRopSrcs){frame, 3, {!!(ir_word & IR_F_LOCAL_B), !!(ir_word & IR_F_LOCAL_A), !!(ir_word & IR_F_LOCAL_C)}, {home_key, home_obj, home_value}};
@@ -23226,10 +24605,12 @@ IR_OUTLINED_JIT_ENTRY(Cold_SetItem_ListIndex_setitem_at_origin1_Failed)
             PyValueBorrow l;
             PyValue *const home_key = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow i;
+            bool exact_list2_is_object;
             PyObject * exact_list2_o;
             PyTypeObject * exact_list2_type;
             PyTypeObject * exact_list2_of;
             bool exact_list2_exact;
+            bool inline_int_key;
             PyListObject * list_in_bounds3_l;
             size_t list_in_bounds3_size;
             size_t list_in_bounds3_index;
@@ -23255,11 +24636,12 @@ IR_OUTLINED_JIT_ENTRY(Cold_SetItem_ListIndex_setitem_at_origin1_Failed)
             PyValue list_exchange_locked4_old;
             _PyRopSrcs srcs2;
             PyValue old;
-            bool exact_list_r1;
-            bool list_in_bounds_r2;
+            bool exact_list;
+            bool list_in_bounds;
             l = PyValue_Borrow(IR_HOME_LOAD(home_obj, A, 0));
             i = PyValue_Borrow(IR_HOME_LOAD(home_key, B, 0));
-            if (PyValue_IsPointerSpace(l)) {
+            exact_list2_is_object = PyValue_IsPointerSpace(l);
+            if (exact_list2_is_object) {
                 goto rop_SetItem_ListIndex_exact_list2_Object;
             }
             goto rop_SetItem_ListIndex_exact_list2_No;
@@ -23268,12 +24650,13 @@ IR_OUTLINED_JIT_ENTRY(Cold_SetItem_ListIndex_setitem_at_origin1_Failed)
             exact_list2_type = ((PyObject *)(exact_list2_o))->ob_type;
             exact_list2_of = (&PyList_Type);
             exact_list2_exact = (exact_list2_type == exact_list2_of);
-            exact_list_r1 = exact_list2_exact;
+            exact_list = exact_list2_exact;
             rop_SetItem_ListIndex_exact_list2_rest:
-            if (Py_UNLIKELY(!(exact_list_r1))) {
+            if (Py_UNLIKELY(!(exact_list))) {
                 JUMP_TO_PREDICTED(SetItem_Generic);
             }
-            if (Py_UNLIKELY(!PyValue_IsInlineInt(i))) {
+            inline_int_key = PyValue_IsInlineInt(i);
+            if (Py_UNLIKELY(!(inline_int_key))) {
                 JUMP_TO_PREDICTED(SetItem_Generic);
             }
             list_in_bounds3_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(l)));
@@ -23286,9 +24669,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_SetItem_ListIndex_setitem_at_origin1_Failed)
             }
             goto rop_SetItem_ListIndex_list_in_bounds3_Front;
             rop_SetItem_ListIndex_list_in_bounds3_Out:
-            list_in_bounds_r2 = false;
+            list_in_bounds = false;
             rop_SetItem_ListIndex_list_in_bounds3_rest:
-            if (Py_UNLIKELY(!(list_in_bounds_r2))) {
+            if (Py_UNLIKELY(!(list_in_bounds))) {
                 JUMP_TO_PREDICTED(SetItem_Generic);
             }
             w = PyValue_Borrow(IR_HOME_LOAD(home_value, C, 0));
@@ -23341,11 +24724,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_SetItem_ListIndex_setitem_at_origin1_Failed)
             rop_SetItem_ListIndex_Tail0_Rest2:
             ROP_TAIL_DISPATCH();
             rop_SetItem_ListIndex_exact_list2_No:
-            exact_list_r1 = false;
+            exact_list = false;
             goto rop_SetItem_ListIndex_exact_list2_rest;
             rop_SetItem_ListIndex_list_in_bounds3_Front:
             list_in_bounds3_in = ((int64_t)(list_in_bounds3_folded) < (int64_t)(list_in_bounds3_size));
-            list_in_bounds_r2 = list_in_bounds3_in;
+            list_in_bounds = list_in_bounds3_in;
             goto rop_SetItem_ListIndex_list_in_bounds3_rest;
             rop_SetItem_ListIndex_list_exchange_locked4_Front:
             list_exchange_locked4_in = ((int64_t)(list_exchange_locked4_folded) < (int64_t)(list_exchange_locked4_size));
@@ -23409,6 +24792,7 @@ IR_OUTLINED_FN(Cold_SetItem_Dict_dict_store_at_origin1_Failed) {
     next_instr += 1;
     PyValue *const home_obj = &IR_SLOT(IR_A(ir_word));
     PyValueBorrow l;
+    bool dict_assign_slot;
     PyValue *const home_key = &IR_SLOT(IR_B(ir_word));
     PyValueBorrow a1;
     PyValue *const home_value = &IR_SLOT(IR_C(ir_word));
@@ -23438,6 +24822,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_SetItem_Dict_dict_store_at_origin1_Failed)
             INSTRUCTION_STATS(ROP_HANDLER_SetItem_Dict);
             PyValue *const home_obj = &IR_SLOT(IR_A(ir_word));
             PyValueBorrow l;
+            bool dict_assign_slot;
             PyValue *const home_key = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow a1;
             PyValue *const home_value = &IR_SLOT(IR_C(ir_word));
@@ -23448,7 +24833,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_SetItem_Dict_dict_store_at_origin1_Failed)
             PyValue own_value = PyValue_NULL;
             _PyRopSrcs srcs2;
             l = PyValue_Borrow(IR_HOME_LOAD(home_obj, A, 0));
-            if (Py_UNLIKELY(!_PyRop_DictAssignSlot(l))) {
+            dict_assign_slot = _PyRop_DictAssignSlot(l);
+            if (Py_UNLIKELY(!(dict_assign_slot))) {
                 JUMP_TO_PREDICTED(SetItem_Generic);
             }
             a1 = PyValue_Borrow(IR_HOME_LOAD(home_key, B, 0));
@@ -23503,16 +24889,20 @@ IR_OUTLINED_JIT_ENTRY(Cold_SetItem_Dict_dict_store_at_origin1_Failed)
             INSTRUCTION_STATS(ROP_HANDLER_IterOpen_Self);
             PyValue *const home_source = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow v;
+            bool is_object;
+            bool iter_self;
             PyValue moved;
             PyValue old_pair_receiver;
             PyValue *const home_pair_receiver = &IR_SLOT(IR_A(ir_word));
             PyValue old_pair_cursor;
             PyValue *const home_pair_cursor = &IR_SLOT((IR_A(ir_word) + 1));
             v = PyValue_Borrow(IR_HOME_LOAD(home_source, B, 0));
-            if (Py_UNLIKELY(!PyValue_IsPointerSpace(v))) {
+            is_object = PyValue_IsPointerSpace(v);
+            if (Py_UNLIKELY(!(is_object))) {
                 JUMP_TO_PREDICTED(IterOpen_Generic);
             }
-            if (Py_UNLIKELY(!_PyRop_IterSelf(v))) {
+            iter_self = _PyRop_IterSelf(v);
+            if (Py_UNLIKELY(!(iter_self))) {
                 JUMP_TO_PREDICTED(IterOpen_Generic);
             }
             moved = ((ir_word & IR_F_LOCAL_B) ? PyValue_DUP(IR_HOME_LOAD(home_source, B, 0)) : IR_HOME_TAKE(home_source, B, 0));
@@ -23549,6 +24939,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_SetItem_Dict_dict_store_at_origin1_Failed)
             INSTRUCTION_STATS(ROP_HANDLER_IterOpen_Indexed);
             PyValue *const home_source = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow v;
+            bool is_object;
+            bool iter_by_index;
             PyValue z;
             PyValue moved;
             PyValue old_pair_receiver;
@@ -23556,10 +24948,12 @@ IR_OUTLINED_JIT_ENTRY(Cold_SetItem_Dict_dict_store_at_origin1_Failed)
             PyValue old_pair_cursor;
             PyValue *const home_pair_cursor = &IR_SLOT((IR_A(ir_word) + 1));
             v = PyValue_Borrow(IR_HOME_LOAD(home_source, B, 0));
-            if (Py_UNLIKELY(!PyValue_IsPointerSpace(v))) {
+            is_object = PyValue_IsPointerSpace(v);
+            if (Py_UNLIKELY(!(is_object))) {
                 JUMP_TO_PREDICTED(IterOpen_Generic);
             }
-            if (Py_UNLIKELY(!_PyRop_IterByIndex(v))) {
+            iter_by_index = _PyRop_IterByIndex(v);
+            if (Py_UNLIKELY(!(iter_by_index))) {
                 JUMP_TO_PREDICTED(IterOpen_Generic);
             }
             z = PyValue_TagIndex(0);
@@ -23604,9 +24998,11 @@ IR_OUTLINED_FN(Cold_IterOpen_GenMethod_Failed) {
     PyInterpreterState * default_eval_frame1_interp;
     void * default_eval_frame1_hook;
     bool default_eval_frame1_unhooked;
+    bool iter_gen_method2_is_object;
     PyObject * iter_gen_method2_o;
     PyTypeObject * iter_gen_method2_type;
     uint64_t is_heap_type3_flags;
+    uint64_t is_heap_type3_heap_type_flag;
     uint64_t is_heap_type3_heap;
     bool is_heap_type3_is_heap;
     PyHeapTypeObject * iter_gen_method2_heap;
@@ -23623,9 +25019,9 @@ IR_OUTLINED_FN(Cold_IterOpen_GenMethod_Failed) {
     PyValue *const home_pair_cursor = &IR_SLOT((IR_A(ir_word) + 1));
     _PyRopSrcs srcs2;
     PyValue g;
-    bool default_eval_frame_r1;
-    bool iter_gen_method_r2;
-    bool is_heap_type_r3;
+    bool default_eval_frame;
+    bool iter_gen_method;
+    bool iter_gen_method2_is_heap_type;
     goto rop_IterOpen_GenMethod_Failed;
     rop_IterOpen_GenMethod_Failed:
     srcs2 = (_PyRopSrcs){frame, 1, {!!(ir_word & IR_F_LOCAL_B)}, {home_source}};
@@ -23649,9 +25045,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_IterOpen_GenMethod_Failed)
             PyInterpreterState * default_eval_frame1_interp;
             void * default_eval_frame1_hook;
             bool default_eval_frame1_unhooked;
+            bool iter_gen_method2_is_object;
             PyObject * iter_gen_method2_o;
             PyTypeObject * iter_gen_method2_type;
             uint64_t is_heap_type3_flags;
+            uint64_t is_heap_type3_heap_type_flag;
             uint64_t is_heap_type3_heap;
             bool is_heap_type3_is_heap;
             PyHeapTypeObject * iter_gen_method2_heap;
@@ -23668,18 +25066,19 @@ IR_OUTLINED_JIT_ENTRY(Cold_IterOpen_GenMethod_Failed)
             PyValue *const home_pair_cursor = &IR_SLOT((IR_A(ir_word) + 1));
             _PyRopSrcs srcs2;
             PyValue g;
-            bool default_eval_frame_r1;
-            bool iter_gen_method_r2;
-            bool is_heap_type_r3;
+            bool default_eval_frame;
+            bool iter_gen_method;
+            bool iter_gen_method2_is_heap_type;
             v = PyValue_Borrow(IR_HOME_LOAD(home_source, B, 0));
             default_eval_frame1_interp = ((PyThreadState *)(tstate))->interp;
             default_eval_frame1_hook = ((PyInterpreterState *)(default_eval_frame1_interp))->eval_frame;
             default_eval_frame1_unhooked = (default_eval_frame1_hook == 0);
-            default_eval_frame_r1 = default_eval_frame1_unhooked;
-            if (Py_UNLIKELY(!(default_eval_frame_r1))) {
+            default_eval_frame = default_eval_frame1_unhooked;
+            if (Py_UNLIKELY(!(default_eval_frame))) {
                 JUMP_TO_PREDICTED(IterOpen_Generic);
             }
-            if (PyValue_IsPointerSpace(v)) {
+            iter_gen_method2_is_object = PyValue_IsPointerSpace(v);
+            if (iter_gen_method2_is_object) {
                 goto rop_IterOpen_GenMethod_iter_gen_method2_Object;
             }
             goto rop_IterOpen_GenMethod_iter_gen_method2_No;
@@ -23687,10 +25086,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_IterOpen_GenMethod_Failed)
             iter_gen_method2_o = PyValue_AsKnownObjectBorrow(v);
             iter_gen_method2_type = ((PyObject *)(iter_gen_method2_o))->ob_type;
             is_heap_type3_flags = FT_ATOMIC_LOAD_UINT64_RELAXED(((PyTypeObject *)(iter_gen_method2_type))->tp_flags);
-            is_heap_type3_heap = ((uint64_t)(is_heap_type3_flags) & (uint64_t)(((uint64_t)(Py_TPFLAGS_HEAPTYPE))));
+            is_heap_type3_heap_type_flag = ((uint64_t)(Py_TPFLAGS_HEAPTYPE));
+            is_heap_type3_heap = ((uint64_t)(is_heap_type3_flags) & (uint64_t)(is_heap_type3_heap_type_flag));
             is_heap_type3_is_heap = (is_heap_type3_heap != 0);
-            is_heap_type_r3 = is_heap_type3_is_heap;
-            if (is_heap_type_r3) {
+            iter_gen_method2_is_heap_type = is_heap_type3_is_heap;
+            if (iter_gen_method2_is_heap_type) {
                 goto rop_IterOpen_GenMethod_iter_gen_method2_Heap;
             }
             goto rop_IterOpen_GenMethod_iter_gen_method2_No;
@@ -23706,9 +25106,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_IterOpen_GenMethod_Failed)
             iter_gen_method2_version = ((PyFunctionObject *)(iter_gen_method2_iter))->func_version;
             iter_gen_method2_want = FT_ATOMIC_LOAD_UINT32_RELAXED(((PyHeapTypeObject *)(iter_gen_method2_heap))->_spec_cache.iter_version);
             iter_gen_method2_current = (iter_gen_method2_version == iter_gen_method2_want);
-            iter_gen_method_r2 = iter_gen_method2_current;
+            iter_gen_method = iter_gen_method2_current;
             rop_IterOpen_GenMethod_iter_gen_method2_rest:
-            if (Py_UNLIKELY(!(iter_gen_method_r2))) {
+            if (Py_UNLIKELY(!(iter_gen_method))) {
                 JUMP_TO_PREDICTED(IterOpen_Generic);
             }
             IR_PUBLISH_IP();
@@ -23747,7 +25147,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_IterOpen_GenMethod_Failed)
             rop_IterOpen_GenMethod_Tail0_Rest3:
             ROP_TAIL_DISPATCH();
             rop_IterOpen_GenMethod_iter_gen_method2_No:
-            iter_gen_method_r2 = false;
+            iter_gen_method = false;
             goto rop_IterOpen_GenMethod_iter_gen_method2_rest;
             rop_IterOpen_GenMethod_Failed:
             IR_OUTLINE_GOTO(Cold_IterOpen_GenMethod_Failed);
@@ -23764,8 +25164,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_IterOpen_GenMethod_Failed)
             INSTRUCTION_STATS(ROP_HANDLER_ForIter_List);
             PyValue *const home_pair_receiver = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow r;
+            bool exact_list_iter;
             PyValue *const home_pair_cursor = &IR_SLOT((IR_B(ir_word) + 1));
-            PyValueBorrow list_step1_c;
+            PyValueBorrow pair_cursor_v;
             PyListObject * list_step1_l;
             size_t list_step1_i;
             size_t list_step1_size;
@@ -23779,18 +25180,20 @@ IR_OUTLINED_JIT_ENTRY(Cold_IterOpen_GenMethod_Failed)
             PyValue old_item;
             PyValue *const home_item = &IR_SLOT(IR_A(ir_word));
             PyValue old_pair_cursor;
+            PyValue list_step1_none;
             PyValue own_pair_receiver = PyValue_NULL;
             PyValue own_pair_cursor = PyValue_NULL;
             PyValue iv;
             PyValue nc;
             PyValue ev;
             r = PyValue_Borrow(IR_HOME_LOAD(home_pair_receiver, B, 0));
-            if (Py_UNLIKELY(!_PyRop_ExactListIter(r))) {
+            exact_list_iter = _PyRop_ExactListIter(r);
+            if (Py_UNLIKELY(!(exact_list_iter))) {
                 JUMP_TO_PREDICTED(ForIter_Generic);
             }
-            list_step1_c = PyValue_Borrow(IR_HOME_LOAD(home_pair_cursor, B, 1));
+            pair_cursor_v = PyValue_Borrow(IR_HOME_LOAD(home_pair_cursor, B, 1));
             list_step1_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(r)));
-            list_step1_i = PyValue_UntagIndex(list_step1_c);
+            list_step1_i = PyValue_UntagIndex(pair_cursor_v);
             list_step1_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_step1_l))->ob_base.ob_size);
             list_step1_in = ((uint64_t)(list_step1_i) < (uint64_t)(list_step1_size));
             if (list_step1_in) {
@@ -23828,7 +25231,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_IterOpen_GenMethod_Failed)
             rop_ForIter_List_Tail0_Rest2:
             ROP_TAIL_DISPATCH();
             rop_ForIter_List_list_step1_End:
-            ev = _PyRop_None();
+            list_step1_none = _PyRop_None();
+            ev = list_step1_none;
             own_pair_receiver = IR_HOME_TAKE(home_pair_receiver, B, 0);
             own_pair_cursor = IR_HOME_TAKE(home_pair_cursor, B, 1);
             ROP_TAIL_CLOSE(own_pair_receiver, rop_ForIter_List_Tail1_0);
@@ -23866,12 +25270,13 @@ IR_OUTLINED_JIT_ENTRY(Cold_IterOpen_GenMethod_Failed)
             INSTRUCTION_STATS(ROP_HANDLER_ForIter_Tuple);
             PyValue *const home_pair_receiver = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow r;
+            bool exact_tuple1_is_object;
             PyObject * exact_tuple1_o;
             PyTypeObject * exact_tuple1_type;
             PyTypeObject * exact_tuple1_of;
             bool exact_tuple1_exact;
             PyValue *const home_pair_cursor = &IR_SLOT((IR_B(ir_word) + 1));
-            PyValueBorrow tuple_step2_c;
+            PyValueBorrow pair_cursor_v;
             PyTupleObject * tuple_step2_t;
             size_t tuple_step2_i;
             size_t tuple_step2_size;
@@ -23885,14 +25290,16 @@ IR_OUTLINED_JIT_ENTRY(Cold_IterOpen_GenMethod_Failed)
             PyValue old_item;
             PyValue *const home_item = &IR_SLOT(IR_A(ir_word));
             PyValue old_pair_cursor;
+            PyValue tuple_step2_none;
             PyValue own_pair_receiver = PyValue_NULL;
             PyValue own_pair_cursor = PyValue_NULL;
             PyValue iv;
             PyValue nc;
             PyValue ev;
-            bool exact_tuple_r1;
+            bool exact_tuple;
             r = PyValue_Borrow(IR_HOME_LOAD(home_pair_receiver, B, 0));
-            if (PyValue_IsPointerSpace(r)) {
+            exact_tuple1_is_object = PyValue_IsPointerSpace(r);
+            if (exact_tuple1_is_object) {
                 goto rop_ForIter_Tuple_exact_tuple1_Object;
             }
             goto rop_ForIter_Tuple_exact_tuple1_No;
@@ -23901,14 +25308,14 @@ IR_OUTLINED_JIT_ENTRY(Cold_IterOpen_GenMethod_Failed)
             exact_tuple1_type = ((PyObject *)(exact_tuple1_o))->ob_type;
             exact_tuple1_of = (&PyTuple_Type);
             exact_tuple1_exact = (exact_tuple1_type == exact_tuple1_of);
-            exact_tuple_r1 = exact_tuple1_exact;
+            exact_tuple = exact_tuple1_exact;
             rop_ForIter_Tuple_exact_tuple1_rest:
-            if (Py_UNLIKELY(!(exact_tuple_r1))) {
+            if (Py_UNLIKELY(!(exact_tuple))) {
                 JUMP_TO_PREDICTED(ForIter_Generic);
             }
-            tuple_step2_c = PyValue_Borrow(IR_HOME_LOAD(home_pair_cursor, B, 1));
+            pair_cursor_v = PyValue_Borrow(IR_HOME_LOAD(home_pair_cursor, B, 1));
             tuple_step2_t = ((PyTupleObject *)(PyValue_AsKnownObjectBorrow(r)));
-            tuple_step2_i = PyValue_UntagIndex(tuple_step2_c);
+            tuple_step2_i = PyValue_UntagIndex(pair_cursor_v);
             tuple_step2_size = ((PyTupleObject *)(tuple_step2_t))->ob_base.ob_size;
             tuple_step2_in = ((uint64_t)(tuple_step2_i) < (uint64_t)(tuple_step2_size));
             if (tuple_step2_in) {
@@ -23946,10 +25353,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_IterOpen_GenMethod_Failed)
             rop_ForIter_Tuple_Tail0_Rest2:
             ROP_TAIL_DISPATCH();
             rop_ForIter_Tuple_exact_tuple1_No:
-            exact_tuple_r1 = false;
+            exact_tuple = false;
             goto rop_ForIter_Tuple_exact_tuple1_rest;
             rop_ForIter_Tuple_tuple_step2_End:
-            ev = _PyRop_None();
+            tuple_step2_none = _PyRop_None();
+            ev = tuple_step2_none;
             own_pair_receiver = IR_HOME_TAKE(home_pair_receiver, B, 0);
             own_pair_cursor = IR_HOME_TAKE(home_pair_cursor, B, 1);
             ROP_TAIL_CLOSE(own_pair_receiver, rop_ForIter_Tuple_Tail1_0);
@@ -23994,6 +25402,7 @@ IR_OUTLINED_FN(Cold_ForIter_Range_range_step1_Box) {
     next_instr += 1;
     PyValue *const home_pair_receiver = &IR_SLOT(IR_B(ir_word));
     PyValueBorrow r;
+    bool exact_range_iter;
     _PyRangeIterObject * range_step1_r;
     int64_t range_step1_len;
     bool range_step1_more;
@@ -24001,9 +25410,11 @@ IR_OUTLINED_FN(Cold_ForIter_Range_range_step1_Box) {
     int64_t range_step1_step;
     int64_t range_step1_start;
     int64_t range_step1_left;
+    bool range_step1_int_outside_inline;
     PyValue range_step1_small;
     PyValue old_item;
     PyValue *const home_item = &IR_SLOT(IR_A(ir_word));
+    PyValue range_step1_none;
     PyValue own_pair_receiver = PyValue_NULL;
     PyValue own_pair_cursor = PyValue_NULL;
     PyValue *const home_pair_cursor = &IR_SLOT((IR_B(ir_word) + 1));
@@ -24051,6 +25462,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Range_range_step1_Box)
             INSTRUCTION_STATS(ROP_HANDLER_ForIter_Range);
             PyValue *const home_pair_receiver = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow r;
+            bool exact_range_iter;
             _PyRangeIterObject * range_step1_r;
             int64_t range_step1_len;
             bool range_step1_more;
@@ -24058,9 +25470,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Range_range_step1_Box)
             int64_t range_step1_step;
             int64_t range_step1_start;
             int64_t range_step1_left;
+            bool range_step1_int_outside_inline;
             PyValue range_step1_small;
             PyValue old_item;
             PyValue *const home_item = &IR_SLOT(IR_A(ir_word));
+            PyValue range_step1_none;
             PyValue own_pair_receiver = PyValue_NULL;
             PyValue own_pair_cursor = PyValue_NULL;
             PyValue *const home_pair_cursor = &IR_SLOT((IR_B(ir_word) + 1));
@@ -24069,7 +25483,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Range_range_step1_Box)
             PyValue ev;
             PyValue range_step1_box_i64;
             r = PyValue_Borrow(IR_HOME_LOAD(home_pair_receiver, B, 0));
-            if (Py_UNLIKELY(!_PyRop_ExactRangeIter(r))) {
+            exact_range_iter = _PyRop_ExactRangeIter(r);
+            if (Py_UNLIKELY(!(exact_range_iter))) {
                 JUMP_TO_PREDICTED(ForIter_Generic);
             }
             range_step1_r = ((_PyRangeIterObject *)(PyValue_AsKnownObjectBorrow(r)));
@@ -24086,7 +25501,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Range_range_step1_Box)
             ((_PyRangeIterObject *)(range_step1_r))->start = range_step1_start;
             range_step1_left = ((int64_t)(range_step1_len) - (int64_t)(1));
             ((_PyRangeIterObject *)(range_step1_r))->len = range_step1_left;
-            if (Py_UNLIKELY(_PyRop_IntOutsideInline(range_step1_value))) {
+            range_step1_int_outside_inline = _PyRop_IntOutsideInline(range_step1_value);
+            if (Py_UNLIKELY(range_step1_int_outside_inline)) {
                 goto rop_ForIter_Range_range_step1_Box;
             }
             range_step1_small = PyValue_FromInlineInt(range_step1_value);
@@ -24101,7 +25517,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Range_range_step1_Box)
             ROP_TAIL_PARK_FIRST(old_item);
             ROP_TAIL_DISPATCH();
             rop_ForIter_Range_range_step1_End:
-            ev = _PyRop_None();
+            range_step1_none = _PyRop_None();
+            ev = range_step1_none;
             own_pair_receiver = IR_HOME_TAKE(home_pair_receiver, B, 0);
             own_pair_cursor = IR_HOME_TAKE(home_pair_cursor, B, 1);
             ROP_TAIL_CLOSE(own_pair_receiver, rop_ForIter_Range_Tail1_0);
@@ -24143,6 +25560,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Range_range_step1_Box)
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_ForIter_Indexed);
             PyValue *const home_pair_cursor = &IR_SLOT((IR_B(ir_word) + 1));
+            PyValueBorrow pair_cursor_v;
+            bool is_tagged_index;
             PyValue *const home_pair_receiver = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow a0;
             PyValueBorrow a1;
@@ -24158,7 +25577,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Range_range_step1_Box)
             PyValue iv;
             PyValue nc;
             PyValue ev;
-            if (Py_UNLIKELY(!_PyRop_CursorIsIndex(PyValue_Borrow(IR_HOME_LOAD(home_pair_cursor, B, 1))))) {
+            pair_cursor_v = PyValue_Borrow(IR_HOME_LOAD(home_pair_cursor, B, 1));
+            is_tagged_index = _PyRop_CursorIsIndex(pair_cursor_v);
+            if (Py_UNLIKELY(!(is_tagged_index))) {
                 JUMP_TO_PREDICTED(ForIter_Generic);
             }
             a0 = PyValue_Borrow(IR_HOME_LOAD(home_pair_receiver, B, 0));
@@ -24239,11 +25660,14 @@ IR_OUTLINED_FN(Out_ForIter_Gen_entry) {
     (void)this_instr;
     next_instr += 1;
     PyValue *const home_pair_cursor = &IR_SLOT((IR_B(ir_word) + 1));
+    PyValueBorrow pair_cursor_v;
+    bool cursor_is_vacant;
     PyValue *const home_pair_receiver = &IR_SLOT(IR_B(ir_word));
-    PyValueBorrow claimable_for_generator1_g;
+    PyValueBorrow pair_receiver_v;
     PyInterpreterState * default_eval_frame4_interp;
     void * default_eval_frame4_hook;
     bool default_eval_frame4_unhooked;
+    bool exact_generator3_is_object;
     PyObject * exact_generator3_o;
     PyTypeObject * exact_generator3_type;
     PyTypeObject * exact_generator3_of;
@@ -24252,63 +25676,68 @@ IR_OUTLINED_FN(Out_ForIter_Gen_entry) {
     int8_t gen_may_claim2_state;
     int8_t gen_may_claim2_bound;
     bool gen_may_claim2_claimable;
+    PyValueBorrow pair_receiver_v1;
     void * ret1;
     _PyInterpreterFrame * c;
-    bool claimable_for_generator_r1;
+    bool claimable_for_generator;
     bool claimable_for_generator1_may_claim;
-    bool exact_generator_r2;
-    bool default_eval_frame_r3;
-    if (Py_UNLIKELY(!_PyRop_CursorIsVacant(PyValue_Borrow(IR_HOME_LOAD(home_pair_cursor, B, 1))))) {
+    bool claimable_for_generator1_exact_generator;
+    bool claimable_for_generator1_default_eval_frame;
+    pair_cursor_v = PyValue_Borrow(IR_HOME_LOAD(home_pair_cursor, B, 1));
+    cursor_is_vacant = _PyRop_CursorIsVacant(pair_cursor_v);
+    if (Py_UNLIKELY(!(cursor_is_vacant))) {
         JUMP_TO_PREDICTED(ForIter_Generic);
     }
-    claimable_for_generator1_g = PyValue_Borrow(IR_HOME_LOAD(home_pair_receiver, B, 0));
+    pair_receiver_v = PyValue_Borrow(IR_HOME_LOAD(home_pair_receiver, B, 0));
     default_eval_frame4_interp = ((PyThreadState *)(tstate))->interp;
     default_eval_frame4_hook = ((PyInterpreterState *)(default_eval_frame4_interp))->eval_frame;
     default_eval_frame4_unhooked = (default_eval_frame4_hook == 0);
-    default_eval_frame_r3 = default_eval_frame4_unhooked;
-    if (default_eval_frame_r3) {
+    claimable_for_generator1_default_eval_frame = default_eval_frame4_unhooked;
+    if (claimable_for_generator1_default_eval_frame) {
         goto rop_ForIter_Gen_claimable_for_generator1_Receiver;
     }
     goto rop_ForIter_Gen_claimable_for_generator1_No;
     rop_ForIter_Gen_claimable_for_generator1_Receiver:
-    if (PyValue_IsPointerSpace(claimable_for_generator1_g)) {
+    exact_generator3_is_object = PyValue_IsPointerSpace(pair_receiver_v);
+    if (exact_generator3_is_object) {
         goto rop_ForIter_Gen_exact_generator3_Object;
     }
     goto rop_ForIter_Gen_exact_generator3_No;
     rop_ForIter_Gen_exact_generator3_Object:
-    exact_generator3_o = PyValue_AsKnownObjectBorrow(claimable_for_generator1_g);
+    exact_generator3_o = PyValue_AsKnownObjectBorrow(pair_receiver_v);
     exact_generator3_type = ((PyObject *)(exact_generator3_o))->ob_type;
     exact_generator3_of = (&PyGen_Type);
     exact_generator3_exact = (exact_generator3_type == exact_generator3_of);
-    exact_generator_r2 = exact_generator3_exact;
+    claimable_for_generator1_exact_generator = exact_generator3_exact;
     rop_ForIter_Gen_exact_generator3_rest:
-    if (exact_generator_r2) {
+    if (claimable_for_generator1_exact_generator) {
         goto rop_ForIter_Gen_claimable_for_generator1_State;
     }
     goto rop_ForIter_Gen_claimable_for_generator1_No;
     rop_ForIter_Gen_claimable_for_generator1_State:
-    claimable_for_generator1_gen = ((PyGenObject *)(PyValue_AsKnownObjectBorrow(claimable_for_generator1_g)));
+    claimable_for_generator1_gen = ((PyGenObject *)(PyValue_AsKnownObjectBorrow(pair_receiver_v)));
     gen_may_claim2_state = FT_ATOMIC_LOAD_INT8_RELAXED(((PyGenObject *)(claimable_for_generator1_gen))->gi_frame_state);
     gen_may_claim2_bound = ((int8_t)(_PyGen_CLAIM_BOUND));
     gen_may_claim2_claimable = ((int64_t)(gen_may_claim2_state) < (int64_t)(gen_may_claim2_bound));
     claimable_for_generator1_may_claim = gen_may_claim2_claimable;
-    claimable_for_generator_r1 = claimable_for_generator1_may_claim;
+    claimable_for_generator = claimable_for_generator1_may_claim;
     rop_ForIter_Gen_claimable_for_generator1_rest:
-    if (Py_UNLIKELY(!(claimable_for_generator_r1))) {
+    if (Py_UNLIKELY(!(claimable_for_generator))) {
         JUMP_TO_PREDICTED(ForIter_Generic);
     }
+    pair_receiver_v1 = PyValue_Borrow(IR_HOME_LOAD(home_pair_receiver, B, 0));
     IR_PUBLISH_IP();
-    ret1 = _PyRop_EnterForGenerator(tstate, frame, PyValue_Borrow(IR_HOME_LOAD(home_pair_receiver, B, 0)));
+    ret1 = _PyRop_EnterForGenerator(tstate, frame, pair_receiver_v1);
     if (Py_UNLIKELY(ret1 == NULL)) {
         goto rop_ForIter_Gen_Failed;
     }
     c = ret1;
     ROP_ENTER(c, IR_A(ir_word));
     rop_ForIter_Gen_exact_generator3_No:
-    exact_generator_r2 = false;
+    claimable_for_generator1_exact_generator = false;
     goto rop_ForIter_Gen_exact_generator3_rest;
     rop_ForIter_Gen_claimable_for_generator1_No:
-    claimable_for_generator_r1 = false;
+    claimable_for_generator = false;
     goto rop_ForIter_Gen_claimable_for_generator1_rest;
     rop_ForIter_Gen_Failed:
     PROCESS_ERROR_AT(RAISE, 91, this_instr);
@@ -24328,11 +25757,14 @@ IR_OUTLINED_HOT_JIT_ENTRY(Out_ForIter_Gen_entry)
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_ForIter_Gen);
             PyValue *const home_pair_cursor = &IR_SLOT((IR_B(ir_word) + 1));
+            PyValueBorrow pair_cursor_v;
+            bool cursor_is_vacant;
             PyValue *const home_pair_receiver = &IR_SLOT(IR_B(ir_word));
-            PyValueBorrow claimable_for_generator1_g;
+            PyValueBorrow pair_receiver_v;
             PyInterpreterState * default_eval_frame4_interp;
             void * default_eval_frame4_hook;
             bool default_eval_frame4_unhooked;
+            bool exact_generator3_is_object;
             PyObject * exact_generator3_o;
             PyTypeObject * exact_generator3_type;
             PyTypeObject * exact_generator3_of;
@@ -24341,12 +25773,13 @@ IR_OUTLINED_HOT_JIT_ENTRY(Out_ForIter_Gen_entry)
             int8_t gen_may_claim2_state;
             int8_t gen_may_claim2_bound;
             bool gen_may_claim2_claimable;
+            PyValueBorrow pair_receiver_v1;
             void * ret1;
             _PyInterpreterFrame * c;
-            bool claimable_for_generator_r1;
+            bool claimable_for_generator;
             bool claimable_for_generator1_may_claim;
-            bool exact_generator_r2;
-            bool default_eval_frame_r3;
+            bool claimable_for_generator1_exact_generator;
+            bool claimable_for_generator1_default_eval_frame;
             IR_OUTLINE_HOT_GOTO(Out_ForIter_Gen_entry);
         }
 
@@ -24360,7 +25793,13 @@ IR_OUTLINED_HOT_JIT_ENTRY(Out_ForIter_Gen_entry)
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_ForIter_Slot);
             PyValue *const home_pair_cursor = &IR_SLOT((IR_B(ir_word) + 1));
+            PyValueBorrow pair_cursor_v;
+            bool cursor_is_vacant;
             PyValue *const home_pair_receiver = &IR_SLOT(IR_B(ir_word));
+            PyValueBorrow pair_receiver_v;
+            bool is_object;
+            PyValueBorrow pair_receiver_v1;
+            bool has_iternext_value;
             PyValueBorrow a0;
             _PyStatusValue ret1;
             PyValue old_item;
@@ -24369,13 +25808,19 @@ IR_OUTLINED_HOT_JIT_ENTRY(Out_ForIter_Gen_entry)
             PyValue own_pair_cursor = PyValue_NULL;
             PyValue iv;
             PyValue ev;
-            if (Py_UNLIKELY(!_PyRop_CursorIsVacant(PyValue_Borrow(IR_HOME_LOAD(home_pair_cursor, B, 1))))) {
+            pair_cursor_v = PyValue_Borrow(IR_HOME_LOAD(home_pair_cursor, B, 1));
+            cursor_is_vacant = _PyRop_CursorIsVacant(pair_cursor_v);
+            if (Py_UNLIKELY(!(cursor_is_vacant))) {
                 JUMP_TO_PREDICTED(ForIter_Generic);
             }
-            if (Py_UNLIKELY(!PyValue_IsPointerSpace(PyValue_Borrow(IR_HOME_LOAD(home_pair_receiver, B, 0))))) {
+            pair_receiver_v = PyValue_Borrow(IR_HOME_LOAD(home_pair_receiver, B, 0));
+            is_object = PyValue_IsPointerSpace(pair_receiver_v);
+            if (Py_UNLIKELY(!(is_object))) {
                 JUMP_TO_PREDICTED(ForIter_Generic);
             }
-            if (Py_UNLIKELY(!_PyRop_HasIternextValue(PyValue_Borrow(IR_HOME_LOAD(home_pair_receiver, B, 0))))) {
+            pair_receiver_v1 = PyValue_Borrow(IR_HOME_LOAD(home_pair_receiver, B, 0));
+            has_iternext_value = _PyRop_HasIternextValue(pair_receiver_v1);
+            if (Py_UNLIKELY(!(has_iternext_value))) {
                 JUMP_TO_PREDICTED(ForIter_Generic);
             }
             a0 = PyValue_Borrow(IR_HOME_LOAD(home_pair_receiver, B, 0));
@@ -24698,6 +26143,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Observed_StopMoved)
             bool has_entry4_in;
             PyDictUnicodeEntry * entry_value3_e;
             PyValueBorrow entry_value3_value;
+            bool versioned_value2_present;
             PyValueBorrow versioned_value2_value;
             PyValue result;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
@@ -24705,8 +26151,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Observed_StopMoved)
             PyValueBorrow item;
             PyValueBorrow global_slot1_value;
             PyValueBorrow versioned_value2_item;
-            bool has_entry_r1;
-            bool keys_current_r2;
+            bool versioned_value2_has_entry;
+            bool versioned_value2_keys_current;
             assert((ir_word & (IR_F_LOCAL_A)) == (0));
             admitted_global_module6_gv = (((_PyFbGlobal *)IR_FB(IR_C(ir_word))))->globals_version;
             admitted_global_module6_live = (admitted_global_module6_gv != 0);
@@ -24722,21 +26168,22 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Observed_StopMoved)
             versioned_value2_k = FT_ATOMIC_LOAD_PTR_ACQUIRE(((PyDictObject *)(global_slot1_globals))->ma_keys);
             keys_current5_version = FT_ATOMIC_LOAD_UINT32_RELAXED(((PyDictKeysObject *)(versioned_value2_k))->dk_version);
             keys_current5_same = (keys_current5_version == global_slot1_v);
-            keys_current_r2 = keys_current5_same;
-            if (Py_UNLIKELY(!(keys_current_r2))) {
+            versioned_value2_keys_current = keys_current5_same;
+            if (Py_UNLIKELY(!(versioned_value2_keys_current))) {
                 goto rop_GlobalRead_Module_T_versioned_value2_Absent;
             }
             has_entry4_n = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyDictKeysObject *)(versioned_value2_k))->dk_nentries);
             has_entry4_index = ((size_t)(global_slot1_i) + (size_t)(0));
             has_entry4_in = ((uint64_t)(has_entry4_index) < (uint64_t)(has_entry4_n));
-            has_entry_r1 = has_entry4_in;
-            if (Py_UNLIKELY(!(has_entry_r1))) {
+            versioned_value2_has_entry = has_entry4_in;
+            if (Py_UNLIKELY(!(versioned_value2_has_entry))) {
                 goto rop_GlobalRead_Module_T_versioned_value2_Absent;
             }
             entry_value3_e = (DK_UNICODE_ENTRIES((PyDictKeysObject *)(versioned_value2_k)) + (global_slot1_i));
             entry_value3_value = PyValue_Borrow(((PyDictUnicodeEntry *)(entry_value3_e))->me_value);
             versioned_value2_item = entry_value3_value;
-            if (Py_UNLIKELY(!_PyValue_BorrowPresent(versioned_value2_item))) {
+            versioned_value2_present = _PyValue_BorrowPresent(versioned_value2_item);
+            if (Py_UNLIKELY(!(versioned_value2_present))) {
                 goto rop_GlobalRead_Module_T_versioned_value2_Absent;
             }
             versioned_value2_value = versioned_value2_item;
@@ -24777,6 +26224,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Observed_StopMoved)
             bool has_entry4_in;
             PyDictUnicodeEntry * entry_value3_e;
             PyValueBorrow entry_value3_value;
+            bool versioned_value2_present;
             PyValueBorrow versioned_value2_value;
             PyValue result;
             PyValue old_dst;
@@ -24785,8 +26233,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Observed_StopMoved)
             PyValueBorrow item;
             PyValueBorrow global_slot1_value;
             PyValueBorrow versioned_value2_item;
-            bool has_entry_r1;
-            bool keys_current_r2;
+            bool versioned_value2_has_entry;
+            bool versioned_value2_keys_current;
             admitted_global_module6_gv = (((_PyFbGlobal *)IR_FB(IR_C(ir_word))))->globals_version;
             admitted_global_module6_live = (admitted_global_module6_gv != 0);
             if (Py_UNLIKELY(!(admitted_global_module6_live))) {
@@ -24801,21 +26249,22 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Observed_StopMoved)
             versioned_value2_k = FT_ATOMIC_LOAD_PTR_ACQUIRE(((PyDictObject *)(global_slot1_globals))->ma_keys);
             keys_current5_version = FT_ATOMIC_LOAD_UINT32_RELAXED(((PyDictKeysObject *)(versioned_value2_k))->dk_version);
             keys_current5_same = (keys_current5_version == global_slot1_v);
-            keys_current_r2 = keys_current5_same;
-            if (Py_UNLIKELY(!(keys_current_r2))) {
+            versioned_value2_keys_current = keys_current5_same;
+            if (Py_UNLIKELY(!(versioned_value2_keys_current))) {
                 goto rop_GlobalRead_Module_versioned_value2_Absent;
             }
             has_entry4_n = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyDictKeysObject *)(versioned_value2_k))->dk_nentries);
             has_entry4_index = ((size_t)(global_slot1_i) + (size_t)(0));
             has_entry4_in = ((uint64_t)(has_entry4_index) < (uint64_t)(has_entry4_n));
-            has_entry_r1 = has_entry4_in;
-            if (Py_UNLIKELY(!(has_entry_r1))) {
+            versioned_value2_has_entry = has_entry4_in;
+            if (Py_UNLIKELY(!(versioned_value2_has_entry))) {
                 goto rop_GlobalRead_Module_versioned_value2_Absent;
             }
             entry_value3_e = (DK_UNICODE_ENTRIES((PyDictKeysObject *)(versioned_value2_k)) + (global_slot1_i));
             entry_value3_value = PyValue_Borrow(((PyDictUnicodeEntry *)(entry_value3_e))->me_value);
             versioned_value2_item = entry_value3_value;
-            if (Py_UNLIKELY(!_PyValue_BorrowPresent(versioned_value2_item))) {
+            versioned_value2_present = _PyValue_BorrowPresent(versioned_value2_item);
+            if (Py_UNLIKELY(!(versioned_value2_present))) {
                 goto rop_GlobalRead_Module_versioned_value2_Absent;
             }
             versioned_value2_value = versioned_value2_item;
@@ -24872,18 +26321,19 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Observed_StopMoved)
             bool has_entry5_in;
             PyDictUnicodeEntry * entry_value4_e;
             PyValueBorrow entry_value4_value;
+            bool versioned_value3_present;
             PyValueBorrow versioned_value3_value;
             PyValue result;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             _PyGlobalRecipe r;
             PyValueBorrow item;
-            bool globals_current_r1;
+            bool globals_current;
             PyValueBorrow builtin_slot2_value;
             PyValueBorrow versioned_value3_item;
-            bool has_entry_r2;
-            bool keys_current_r3;
-            bool exact_dict_object_r4;
-            bool keys_current_r5;
+            bool versioned_value3_has_entry;
+            bool versioned_value3_keys_current;
+            bool builtin_slot2_exact_dict_object;
+            bool globals_current1_keys_current;
             assert((ir_word & (IR_F_LOCAL_A)) == (0));
             admitted_global_builtin9_gv = (((_PyFbGlobal *)IR_FB(IR_C(ir_word))))->globals_version;
             admitted_global_builtin9_live = (admitted_global_builtin9_gv != 0);
@@ -24903,17 +26353,17 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Observed_StopMoved)
             globals_current1_v = (r).globals_version;
             keys_current8_version = FT_ATOMIC_LOAD_UINT32_RELAXED(((PyDictKeysObject *)(globals_current1_k))->dk_version);
             keys_current8_same = (keys_current8_version == globals_current1_v);
-            keys_current_r5 = keys_current8_same;
-            globals_current_r1 = keys_current_r5;
-            if (Py_UNLIKELY(!(globals_current_r1))) {
+            globals_current1_keys_current = keys_current8_same;
+            globals_current = globals_current1_keys_current;
+            if (Py_UNLIKELY(!(globals_current))) {
                 JUMP_TO_PREDICTED(GlobalRead_Generic);
             }
             builtin_slot2_builtins = ((_PyInterpreterFrame *)(frame))->f_builtins;
             exact_dict_object7_type = ((PyObject *)(builtin_slot2_builtins))->ob_type;
             exact_dict_object7_of = (&PyDict_Type);
             exact_dict_object7_exact = (exact_dict_object7_type == exact_dict_object7_of);
-            exact_dict_object_r4 = exact_dict_object7_exact;
-            if (Py_UNLIKELY(!(exact_dict_object_r4))) {
+            builtin_slot2_exact_dict_object = exact_dict_object7_exact;
+            if (Py_UNLIKELY(!(builtin_slot2_exact_dict_object))) {
                 goto rop_GlobalRead_Builtin_T_builtin_slot2_Absent;
             }
             builtin_slot2_d = ((PyDictObject *)(builtin_slot2_builtins));
@@ -24922,21 +26372,22 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Observed_StopMoved)
             versioned_value3_k = FT_ATOMIC_LOAD_PTR_ACQUIRE(((PyDictObject *)(builtin_slot2_d))->ma_keys);
             keys_current6_version = FT_ATOMIC_LOAD_UINT32_RELAXED(((PyDictKeysObject *)(versioned_value3_k))->dk_version);
             keys_current6_same = (keys_current6_version == builtin_slot2_v);
-            keys_current_r3 = keys_current6_same;
-            if (Py_UNLIKELY(!(keys_current_r3))) {
+            versioned_value3_keys_current = keys_current6_same;
+            if (Py_UNLIKELY(!(versioned_value3_keys_current))) {
                 goto rop_GlobalRead_Builtin_T_versioned_value3_Absent;
             }
             has_entry5_n = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyDictKeysObject *)(versioned_value3_k))->dk_nentries);
             has_entry5_index = ((size_t)(builtin_slot2_i) + (size_t)(0));
             has_entry5_in = ((uint64_t)(has_entry5_index) < (uint64_t)(has_entry5_n));
-            has_entry_r2 = has_entry5_in;
-            if (Py_UNLIKELY(!(has_entry_r2))) {
+            versioned_value3_has_entry = has_entry5_in;
+            if (Py_UNLIKELY(!(versioned_value3_has_entry))) {
                 goto rop_GlobalRead_Builtin_T_versioned_value3_Absent;
             }
             entry_value4_e = (DK_UNICODE_ENTRIES((PyDictKeysObject *)(versioned_value3_k)) + (builtin_slot2_i));
             entry_value4_value = PyValue_Borrow(((PyDictUnicodeEntry *)(entry_value4_e))->me_value);
             versioned_value3_item = entry_value4_value;
-            if (Py_UNLIKELY(!_PyValue_BorrowPresent(versioned_value3_item))) {
+            versioned_value3_present = _PyValue_BorrowPresent(versioned_value3_item);
+            if (Py_UNLIKELY(!(versioned_value3_present))) {
                 goto rop_GlobalRead_Builtin_T_versioned_value3_Absent;
             }
             versioned_value3_value = versioned_value3_item;
@@ -24989,19 +26440,20 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Observed_StopMoved)
             bool has_entry5_in;
             PyDictUnicodeEntry * entry_value4_e;
             PyValueBorrow entry_value4_value;
+            bool versioned_value3_present;
             PyValueBorrow versioned_value3_value;
             PyValue result;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             _PyGlobalRecipe r;
             PyValueBorrow item;
-            bool globals_current_r1;
+            bool globals_current;
             PyValueBorrow builtin_slot2_value;
             PyValueBorrow versioned_value3_item;
-            bool has_entry_r2;
-            bool keys_current_r3;
-            bool exact_dict_object_r4;
-            bool keys_current_r5;
+            bool versioned_value3_has_entry;
+            bool versioned_value3_keys_current;
+            bool builtin_slot2_exact_dict_object;
+            bool globals_current1_keys_current;
             admitted_global_builtin9_gv = (((_PyFbGlobal *)IR_FB(IR_C(ir_word))))->globals_version;
             admitted_global_builtin9_live = (admitted_global_builtin9_gv != 0);
             if (Py_UNLIKELY(!(admitted_global_builtin9_live))) {
@@ -25020,17 +26472,17 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Observed_StopMoved)
             globals_current1_v = (r).globals_version;
             keys_current8_version = FT_ATOMIC_LOAD_UINT32_RELAXED(((PyDictKeysObject *)(globals_current1_k))->dk_version);
             keys_current8_same = (keys_current8_version == globals_current1_v);
-            keys_current_r5 = keys_current8_same;
-            globals_current_r1 = keys_current_r5;
-            if (Py_UNLIKELY(!(globals_current_r1))) {
+            globals_current1_keys_current = keys_current8_same;
+            globals_current = globals_current1_keys_current;
+            if (Py_UNLIKELY(!(globals_current))) {
                 JUMP_TO_PREDICTED(GlobalRead_Generic);
             }
             builtin_slot2_builtins = ((_PyInterpreterFrame *)(frame))->f_builtins;
             exact_dict_object7_type = ((PyObject *)(builtin_slot2_builtins))->ob_type;
             exact_dict_object7_of = (&PyDict_Type);
             exact_dict_object7_exact = (exact_dict_object7_type == exact_dict_object7_of);
-            exact_dict_object_r4 = exact_dict_object7_exact;
-            if (Py_UNLIKELY(!(exact_dict_object_r4))) {
+            builtin_slot2_exact_dict_object = exact_dict_object7_exact;
+            if (Py_UNLIKELY(!(builtin_slot2_exact_dict_object))) {
                 goto rop_GlobalRead_Builtin_builtin_slot2_Absent;
             }
             builtin_slot2_d = ((PyDictObject *)(builtin_slot2_builtins));
@@ -25039,21 +26491,22 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Observed_StopMoved)
             versioned_value3_k = FT_ATOMIC_LOAD_PTR_ACQUIRE(((PyDictObject *)(builtin_slot2_d))->ma_keys);
             keys_current6_version = FT_ATOMIC_LOAD_UINT32_RELAXED(((PyDictKeysObject *)(versioned_value3_k))->dk_version);
             keys_current6_same = (keys_current6_version == builtin_slot2_v);
-            keys_current_r3 = keys_current6_same;
-            if (Py_UNLIKELY(!(keys_current_r3))) {
+            versioned_value3_keys_current = keys_current6_same;
+            if (Py_UNLIKELY(!(versioned_value3_keys_current))) {
                 goto rop_GlobalRead_Builtin_versioned_value3_Absent;
             }
             has_entry5_n = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyDictKeysObject *)(versioned_value3_k))->dk_nentries);
             has_entry5_index = ((size_t)(builtin_slot2_i) + (size_t)(0));
             has_entry5_in = ((uint64_t)(has_entry5_index) < (uint64_t)(has_entry5_n));
-            has_entry_r2 = has_entry5_in;
-            if (Py_UNLIKELY(!(has_entry_r2))) {
+            versioned_value3_has_entry = has_entry5_in;
+            if (Py_UNLIKELY(!(versioned_value3_has_entry))) {
                 goto rop_GlobalRead_Builtin_versioned_value3_Absent;
             }
             entry_value4_e = (DK_UNICODE_ENTRIES((PyDictKeysObject *)(versioned_value3_k)) + (builtin_slot2_i));
             entry_value4_value = PyValue_Borrow(((PyDictUnicodeEntry *)(entry_value4_e))->me_value);
             versioned_value3_item = entry_value4_value;
-            if (Py_UNLIKELY(!_PyValue_BorrowPresent(versioned_value3_item))) {
+            versioned_value3_present = _PyValue_BorrowPresent(versioned_value3_item);
+            if (Py_UNLIKELY(!(versioned_value3_present))) {
                 goto rop_GlobalRead_Builtin_versioned_value3_Absent;
             }
             versioned_value3_value = versioned_value3_item;
@@ -25308,10 +26761,12 @@ IR_OUTLINED_JIT_ENTRY(Cold_NamespaceReadFrom_Mapping_Failed)
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_NamespaceWrite_Name);
             PyValue *const home_value = &IR_SLOT(IR_C(ir_word));
+            bool present_src;
             PyValue v;
             int ret1;
             int ret2;
-            if (_PyRop_SrcPresent(home_value)) {
+            present_src = _PyRop_SrcPresent(home_value);
+            if (present_src) {
                 goto rop_NamespaceWrite_Name_Store;
             }
             goto rop_NamespaceWrite_Name_Delete;
@@ -25350,10 +26805,12 @@ IR_OUTLINED_JIT_ENTRY(Cold_NamespaceReadFrom_Mapping_Failed)
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_NamespaceWrite_Global);
             PyValue *const home_value = &IR_SLOT(IR_C(ir_word));
+            bool present_src;
             PyValue v;
             int ret1;
             int ret2;
-            if (_PyRop_SrcPresent(home_value)) {
+            present_src = _PyRop_SrcPresent(home_value);
+            if (present_src) {
                 goto rop_NamespaceWrite_Global_Store;
             }
             goto rop_NamespaceWrite_Global_Delete;
@@ -25531,12 +26988,14 @@ IR_OUTLINED_JIT_ENTRY(Cold_NamespaceReadFrom_Mapping_Failed)
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_ImportFrom_From);
             PyValue *const home_module = &IR_SLOT(IR_B(ir_word));
+            PyValueBorrow module_v;
             PyValue m;
             PyValue ret1;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             PyValue z;
-            m = PyValue_DUP(PyValue_Borrow(IR_HOME_LOAD(home_module, B, 0)));
+            module_v = PyValue_Borrow(IR_HOME_LOAD(home_module, B, 0));
+            m = PyValue_DUP(module_v);
             IR_PUBLISH_IP();
             IR_STUB_ESCAPE();
             ret1 = _PyRop_ImportFrom(tstate, frame, m, ((uint32_t)IR_C(ir_word) | ((uint32_t)IR_D(ir_word) << 12)));
@@ -25606,8 +27065,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_NamespaceReadFrom_Mapping_Failed)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow r;
+            bool both_inline_int;
             int64_t a;
             int64_t b;
+            bool int_op_admits;
             PyValue ret1;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
@@ -25616,12 +27077,14 @@ IR_OUTLINED_JIT_ENTRY(Cold_NamespaceReadFrom_Mapping_Failed)
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) == (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C));
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-            if (Py_UNLIKELY(!PyValue_BothInlineInt(l, r))) {
+            both_inline_int = PyValue_BothInlineInt(l, r);
+            if (Py_UNLIKELY(!(both_inline_int))) {
                 JUMP_TO_PREDICTED(Binary_Generic);
             }
             a = _PyValue_IntScaled(l);
             b = _PyValue_IntScaled(r);
-            if (Py_UNLIKELY(!_PyRop_IntOpAdmits(ROP_NUMERIC_NB_INPLACE_ADD, b))) {
+            int_op_admits = _PyRop_IntOpAdmits(ROP_NUMERIC_NB_INPLACE_ADD, b);
+            if (Py_UNLIKELY(!(int_op_admits))) {
                 JUMP_TO_PREDICTED(Binary_Generic);
             }
             IR_PUBLISH_IP();
@@ -25656,8 +27119,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_NamespaceReadFrom_Mapping_Failed)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow r;
+            bool both_inline_int;
             int64_t a;
             int64_t b;
+            bool int_op_admits;
             PyValue ret1;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
@@ -25665,12 +27130,14 @@ IR_OUTLINED_JIT_ENTRY(Cold_NamespaceReadFrom_Mapping_Failed)
             PyValue z;
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-            if (Py_UNLIKELY(!PyValue_BothInlineInt(l, r))) {
+            both_inline_int = PyValue_BothInlineInt(l, r);
+            if (Py_UNLIKELY(!(both_inline_int))) {
                 JUMP_TO_PREDICTED(Binary_Generic);
             }
             a = _PyValue_IntScaled(l);
             b = _PyValue_IntScaled(r);
-            if (Py_UNLIKELY(!_PyRop_IntOpAdmits(ROP_NUMERIC_NB_INPLACE_ADD, b))) {
+            int_op_admits = _PyRop_IntOpAdmits(ROP_NUMERIC_NB_INPLACE_ADD, b);
+            if (Py_UNLIKELY(!(int_op_admits))) {
                 JUMP_TO_PREDICTED(Binary_Generic);
             }
             IR_PUBLISH_IP();
@@ -25711,8 +27178,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_NamespaceReadFrom_Mapping_Failed)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow r;
+            bool both_inline_int;
             int64_t a;
             int64_t b;
+            bool int_op_admits;
             PyValue ret1;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             PyValue int_binary;
@@ -25720,12 +27189,14 @@ IR_OUTLINED_JIT_ENTRY(Cold_NamespaceReadFrom_Mapping_Failed)
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) == (IR_F_LOCAL_B | IR_F_LOCAL_C));
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-            if (Py_UNLIKELY(!PyValue_BothInlineInt(l, r))) {
+            both_inline_int = PyValue_BothInlineInt(l, r);
+            if (Py_UNLIKELY(!(both_inline_int))) {
                 JUMP_TO_PREDICTED(Binary_Generic);
             }
             a = _PyValue_IntScaled(l);
             b = _PyValue_IntScaled(r);
-            if (Py_UNLIKELY(!_PyRop_IntOpAdmits(ROP_NUMERIC_NB_SUBTRACT, b))) {
+            int_op_admits = _PyRop_IntOpAdmits(ROP_NUMERIC_NB_SUBTRACT, b);
+            if (Py_UNLIKELY(!(int_op_admits))) {
                 JUMP_TO_PREDICTED(Binary_Generic);
             }
             IR_PUBLISH_IP();
@@ -25756,8 +27227,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_NamespaceReadFrom_Mapping_Failed)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow r;
+            bool both_inline_int;
             int64_t a;
             int64_t b;
+            bool int_op_admits;
             PyValue ret1;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
@@ -25765,12 +27238,14 @@ IR_OUTLINED_JIT_ENTRY(Cold_NamespaceReadFrom_Mapping_Failed)
             PyValue z;
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-            if (Py_UNLIKELY(!PyValue_BothInlineInt(l, r))) {
+            both_inline_int = PyValue_BothInlineInt(l, r);
+            if (Py_UNLIKELY(!(both_inline_int))) {
                 JUMP_TO_PREDICTED(Binary_Generic);
             }
             a = _PyValue_IntScaled(l);
             b = _PyValue_IntScaled(r);
-            if (Py_UNLIKELY(!_PyRop_IntOpAdmits(ROP_NUMERIC_NB_SUBTRACT, b))) {
+            int_op_admits = _PyRop_IntOpAdmits(ROP_NUMERIC_NB_SUBTRACT, b);
+            if (Py_UNLIKELY(!(int_op_admits))) {
                 JUMP_TO_PREDICTED(Binary_Generic);
             }
             IR_PUBLISH_IP();
@@ -25811,8 +27286,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_NamespaceReadFrom_Mapping_Failed)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow r;
+            bool both_inline_int;
             int64_t a;
             int64_t b;
+            bool int_op_admits;
             PyValue ret1;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             PyValue int_binary;
@@ -25820,12 +27297,14 @@ IR_OUTLINED_JIT_ENTRY(Cold_NamespaceReadFrom_Mapping_Failed)
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) == (IR_F_LOCAL_C));
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-            if (Py_UNLIKELY(!PyValue_BothInlineInt(l, r))) {
+            both_inline_int = PyValue_BothInlineInt(l, r);
+            if (Py_UNLIKELY(!(both_inline_int))) {
                 JUMP_TO_PREDICTED(Binary_Generic);
             }
             a = _PyValue_IntScaled(l);
             b = _PyValue_IntScaled(r);
-            if (Py_UNLIKELY(!_PyRop_IntOpAdmits(ROP_NUMERIC_NB_INPLACE_SUBTRACT, b))) {
+            int_op_admits = _PyRop_IntOpAdmits(ROP_NUMERIC_NB_INPLACE_SUBTRACT, b);
+            if (Py_UNLIKELY(!(int_op_admits))) {
                 JUMP_TO_PREDICTED(Binary_Generic);
             }
             IR_PUBLISH_IP();
@@ -25857,8 +27336,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_NamespaceReadFrom_Mapping_Failed)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow r;
+            bool both_inline_int;
             int64_t a;
             int64_t b;
+            bool int_op_admits;
             PyValue ret1;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
@@ -25866,12 +27347,14 @@ IR_OUTLINED_JIT_ENTRY(Cold_NamespaceReadFrom_Mapping_Failed)
             PyValue z;
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-            if (Py_UNLIKELY(!PyValue_BothInlineInt(l, r))) {
+            both_inline_int = PyValue_BothInlineInt(l, r);
+            if (Py_UNLIKELY(!(both_inline_int))) {
                 JUMP_TO_PREDICTED(Binary_Generic);
             }
             a = _PyValue_IntScaled(l);
             b = _PyValue_IntScaled(r);
-            if (Py_UNLIKELY(!_PyRop_IntOpAdmits(ROP_NUMERIC_NB_INPLACE_SUBTRACT, b))) {
+            int_op_admits = _PyRop_IntOpAdmits(ROP_NUMERIC_NB_INPLACE_SUBTRACT, b);
+            if (Py_UNLIKELY(!(int_op_admits))) {
                 JUMP_TO_PREDICTED(Binary_Generic);
             }
             IR_PUBLISH_IP();
@@ -25912,8 +27395,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_NamespaceReadFrom_Mapping_Failed)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow r;
+            bool both_inline_int;
             int64_t a;
             int64_t b;
+            bool int_op_admits;
             PyValue ret1;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             PyValue int_binary;
@@ -25921,12 +27406,14 @@ IR_OUTLINED_JIT_ENTRY(Cold_NamespaceReadFrom_Mapping_Failed)
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) == (0));
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-            if (Py_UNLIKELY(!PyValue_BothInlineInt(l, r))) {
+            both_inline_int = PyValue_BothInlineInt(l, r);
+            if (Py_UNLIKELY(!(both_inline_int))) {
                 JUMP_TO_PREDICTED(Binary_Generic);
             }
             a = _PyValue_IntScaled(l);
             b = _PyValue_IntScaled(r);
-            if (Py_UNLIKELY(!_PyRop_IntOpAdmits(ROP_NUMERIC_NB_MULTIPLY, b))) {
+            int_op_admits = _PyRop_IntOpAdmits(ROP_NUMERIC_NB_MULTIPLY, b);
+            if (Py_UNLIKELY(!(int_op_admits))) {
                 JUMP_TO_PREDICTED(Binary_Generic);
             }
             IR_PUBLISH_IP();
@@ -25959,8 +27446,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_NamespaceReadFrom_Mapping_Failed)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow r;
+            bool both_inline_int;
             int64_t a;
             int64_t b;
+            bool int_op_admits;
             PyValue ret1;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
@@ -25968,12 +27457,14 @@ IR_OUTLINED_JIT_ENTRY(Cold_NamespaceReadFrom_Mapping_Failed)
             PyValue z;
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-            if (Py_UNLIKELY(!PyValue_BothInlineInt(l, r))) {
+            both_inline_int = PyValue_BothInlineInt(l, r);
+            if (Py_UNLIKELY(!(both_inline_int))) {
                 JUMP_TO_PREDICTED(Binary_Generic);
             }
             a = _PyValue_IntScaled(l);
             b = _PyValue_IntScaled(r);
-            if (Py_UNLIKELY(!_PyRop_IntOpAdmits(ROP_NUMERIC_NB_MULTIPLY, b))) {
+            int_op_admits = _PyRop_IntOpAdmits(ROP_NUMERIC_NB_MULTIPLY, b);
+            if (Py_UNLIKELY(!(int_op_admits))) {
                 JUMP_TO_PREDICTED(Binary_Generic);
             }
             IR_PUBLISH_IP();
@@ -26014,8 +27505,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_NamespaceReadFrom_Mapping_Failed)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow r;
+            bool both_inline_int;
             int64_t a;
             int64_t b;
+            bool int_op_admits;
             PyValue ret1;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
@@ -26023,12 +27516,14 @@ IR_OUTLINED_JIT_ENTRY(Cold_NamespaceReadFrom_Mapping_Failed)
             PyValue z;
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-            if (Py_UNLIKELY(!PyValue_BothInlineInt(l, r))) {
+            both_inline_int = PyValue_BothInlineInt(l, r);
+            if (Py_UNLIKELY(!(both_inline_int))) {
                 JUMP_TO_PREDICTED(Binary_Generic);
             }
             a = _PyValue_IntScaled(l);
             b = _PyValue_IntScaled(r);
-            if (Py_UNLIKELY(!_PyRop_IntOpAdmits(ROP_NUMERIC_NB_INPLACE_MULTIPLY, b))) {
+            int_op_admits = _PyRop_IntOpAdmits(ROP_NUMERIC_NB_INPLACE_MULTIPLY, b);
+            if (Py_UNLIKELY(!(int_op_admits))) {
                 JUMP_TO_PREDICTED(Binary_Generic);
             }
             IR_PUBLISH_IP();
@@ -26069,8 +27564,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_NamespaceReadFrom_Mapping_Failed)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow r;
+            bool both_inline_int;
             int64_t a;
             int64_t b;
+            bool int_op_admits;
             PyValue ret1;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
@@ -26078,12 +27575,14 @@ IR_OUTLINED_JIT_ENTRY(Cold_NamespaceReadFrom_Mapping_Failed)
             PyValue z;
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-            if (Py_UNLIKELY(!PyValue_BothInlineInt(l, r))) {
+            both_inline_int = PyValue_BothInlineInt(l, r);
+            if (Py_UNLIKELY(!(both_inline_int))) {
                 JUMP_TO_PREDICTED(Binary_Generic);
             }
             a = _PyValue_IntScaled(l);
             b = _PyValue_IntScaled(r);
-            if (Py_UNLIKELY(!_PyRop_IntOpAdmits(ROP_NUMERIC_NB_FLOOR_DIVIDE, b))) {
+            int_op_admits = _PyRop_IntOpAdmits(ROP_NUMERIC_NB_FLOOR_DIVIDE, b);
+            if (Py_UNLIKELY(!(int_op_admits))) {
                 JUMP_TO_PREDICTED(Binary_Generic);
             }
             IR_PUBLISH_IP();
@@ -26124,8 +27623,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_NamespaceReadFrom_Mapping_Failed)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow r;
+            bool both_inline_int;
             int64_t a;
             int64_t b;
+            bool int_op_admits;
             PyValue ret1;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
@@ -26133,12 +27634,14 @@ IR_OUTLINED_JIT_ENTRY(Cold_NamespaceReadFrom_Mapping_Failed)
             PyValue z;
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-            if (Py_UNLIKELY(!PyValue_BothInlineInt(l, r))) {
+            both_inline_int = PyValue_BothInlineInt(l, r);
+            if (Py_UNLIKELY(!(both_inline_int))) {
                 JUMP_TO_PREDICTED(Binary_Generic);
             }
             a = _PyValue_IntScaled(l);
             b = _PyValue_IntScaled(r);
-            if (Py_UNLIKELY(!_PyRop_IntOpAdmits(ROP_NUMERIC_NB_REMAINDER, b))) {
+            int_op_admits = _PyRop_IntOpAdmits(ROP_NUMERIC_NB_REMAINDER, b);
+            if (Py_UNLIKELY(!(int_op_admits))) {
                 JUMP_TO_PREDICTED(Binary_Generic);
             }
             IR_PUBLISH_IP();
@@ -26179,8 +27682,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_NamespaceReadFrom_Mapping_Failed)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow r;
+            bool both_inline_int;
             int64_t a;
             int64_t b;
+            bool int_op_admits;
             PyValue ret1;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
@@ -26188,12 +27693,14 @@ IR_OUTLINED_JIT_ENTRY(Cold_NamespaceReadFrom_Mapping_Failed)
             PyValue z;
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-            if (Py_UNLIKELY(!PyValue_BothInlineInt(l, r))) {
+            both_inline_int = PyValue_BothInlineInt(l, r);
+            if (Py_UNLIKELY(!(both_inline_int))) {
                 JUMP_TO_PREDICTED(Binary_Generic);
             }
             a = _PyValue_IntScaled(l);
             b = _PyValue_IntScaled(r);
-            if (Py_UNLIKELY(!_PyRop_IntOpAdmits(ROP_NUMERIC_NB_AND, b))) {
+            int_op_admits = _PyRop_IntOpAdmits(ROP_NUMERIC_NB_AND, b);
+            if (Py_UNLIKELY(!(int_op_admits))) {
                 JUMP_TO_PREDICTED(Binary_Generic);
             }
             IR_PUBLISH_IP();
@@ -26234,8 +27741,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_NamespaceReadFrom_Mapping_Failed)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow r;
+            bool both_inline_int;
             int64_t a;
             int64_t b;
+            bool int_op_admits;
             PyValue ret1;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
@@ -26243,12 +27752,14 @@ IR_OUTLINED_JIT_ENTRY(Cold_NamespaceReadFrom_Mapping_Failed)
             PyValue z;
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-            if (Py_UNLIKELY(!PyValue_BothInlineInt(l, r))) {
+            both_inline_int = PyValue_BothInlineInt(l, r);
+            if (Py_UNLIKELY(!(both_inline_int))) {
                 JUMP_TO_PREDICTED(Binary_Generic);
             }
             a = _PyValue_IntScaled(l);
             b = _PyValue_IntScaled(r);
-            if (Py_UNLIKELY(!_PyRop_IntOpAdmits(ROP_NUMERIC_NB_OR, b))) {
+            int_op_admits = _PyRop_IntOpAdmits(ROP_NUMERIC_NB_OR, b);
+            if (Py_UNLIKELY(!(int_op_admits))) {
                 JUMP_TO_PREDICTED(Binary_Generic);
             }
             IR_PUBLISH_IP();
@@ -26289,8 +27800,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_NamespaceReadFrom_Mapping_Failed)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow r;
+            bool both_inline_int;
             int64_t a;
             int64_t b;
+            bool int_op_admits;
             PyValue ret1;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
@@ -26298,12 +27811,14 @@ IR_OUTLINED_JIT_ENTRY(Cold_NamespaceReadFrom_Mapping_Failed)
             PyValue z;
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-            if (Py_UNLIKELY(!PyValue_BothInlineInt(l, r))) {
+            both_inline_int = PyValue_BothInlineInt(l, r);
+            if (Py_UNLIKELY(!(both_inline_int))) {
                 JUMP_TO_PREDICTED(Binary_Generic);
             }
             a = _PyValue_IntScaled(l);
             b = _PyValue_IntScaled(r);
-            if (Py_UNLIKELY(!_PyRop_IntOpAdmits(ROP_NUMERIC_NB_XOR, b))) {
+            int_op_admits = _PyRop_IntOpAdmits(ROP_NUMERIC_NB_XOR, b);
+            if (Py_UNLIKELY(!(int_op_admits))) {
                 JUMP_TO_PREDICTED(Binary_Generic);
             }
             IR_PUBLISH_IP();
@@ -26344,8 +27859,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_NamespaceReadFrom_Mapping_Failed)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow r;
+            bool both_inline_int;
             int64_t a;
             int64_t b;
+            bool int_op_admits;
             PyValue ret1;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
@@ -26353,12 +27870,14 @@ IR_OUTLINED_JIT_ENTRY(Cold_NamespaceReadFrom_Mapping_Failed)
             PyValue z;
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-            if (Py_UNLIKELY(!PyValue_BothInlineInt(l, r))) {
+            both_inline_int = PyValue_BothInlineInt(l, r);
+            if (Py_UNLIKELY(!(both_inline_int))) {
                 JUMP_TO_PREDICTED(Binary_Generic);
             }
             a = _PyValue_IntScaled(l);
             b = _PyValue_IntScaled(r);
-            if (Py_UNLIKELY(!_PyRop_IntOpAdmits(ROP_NUMERIC_NB_LSHIFT, b))) {
+            int_op_admits = _PyRop_IntOpAdmits(ROP_NUMERIC_NB_LSHIFT, b);
+            if (Py_UNLIKELY(!(int_op_admits))) {
                 JUMP_TO_PREDICTED(Binary_Generic);
             }
             IR_PUBLISH_IP();
@@ -26399,8 +27918,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_NamespaceReadFrom_Mapping_Failed)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow r;
+            bool both_inline_int;
             int64_t a;
             int64_t b;
+            bool int_op_admits;
             PyValue ret1;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
@@ -26408,12 +27929,14 @@ IR_OUTLINED_JIT_ENTRY(Cold_NamespaceReadFrom_Mapping_Failed)
             PyValue z;
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-            if (Py_UNLIKELY(!PyValue_BothInlineInt(l, r))) {
+            both_inline_int = PyValue_BothInlineInt(l, r);
+            if (Py_UNLIKELY(!(both_inline_int))) {
                 JUMP_TO_PREDICTED(Binary_Generic);
             }
             a = _PyValue_IntScaled(l);
             b = _PyValue_IntScaled(r);
-            if (Py_UNLIKELY(!_PyRop_IntOpAdmits(ROP_NUMERIC_NB_RSHIFT, b))) {
+            int_op_admits = _PyRop_IntOpAdmits(ROP_NUMERIC_NB_RSHIFT, b);
+            if (Py_UNLIKELY(!(int_op_admits))) {
                 JUMP_TO_PREDICTED(Binary_Generic);
             }
             IR_PUBLISH_IP();
@@ -26454,8 +27977,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_NamespaceReadFrom_Mapping_Failed)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow r;
+            bool both_inline_int;
             int64_t a;
             int64_t b;
+            bool int_op_admits;
             PyValue ret1;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
@@ -26463,12 +27988,14 @@ IR_OUTLINED_JIT_ENTRY(Cold_NamespaceReadFrom_Mapping_Failed)
             PyValue z;
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-            if (Py_UNLIKELY(!PyValue_BothInlineInt(l, r))) {
+            both_inline_int = PyValue_BothInlineInt(l, r);
+            if (Py_UNLIKELY(!(both_inline_int))) {
                 JUMP_TO_PREDICTED(Binary_Generic);
             }
             a = _PyValue_IntScaled(l);
             b = _PyValue_IntScaled(r);
-            if (Py_UNLIKELY(!_PyRop_IntOpAdmits((uint32_t)IR_D(ir_word), b))) {
+            int_op_admits = _PyRop_IntOpAdmits((uint32_t)IR_D(ir_word), b);
+            if (Py_UNLIKELY(!(int_op_admits))) {
                 JUMP_TO_PREDICTED(Binary_Generic);
             }
             IR_PUBLISH_IP();
@@ -26516,9 +28043,11 @@ IR_OUTLINED_FN(Cold_Binary_Float_NB_INPLACE_ADD_TTT_float_result1_NaN) {
     PyValueBorrow l;
     PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
     PyValueBorrow r;
+    bool float_operands;
     double a;
     double b;
     double v;
+    bool float_op_admits;
     PyValue out1;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
     PyValue ret2;
@@ -26567,9 +28096,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Float_NB_INPLACE_ADD_TTT_float_result1_NaN)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow r;
+            bool float_operands;
             double a;
             double b;
             double v;
+            bool float_op_admits;
             PyValue out1;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             PyValue ret2;
@@ -26580,13 +28111,15 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Float_NB_INPLACE_ADD_TTT_float_result1_NaN)
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) == (0));
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-            if (Py_UNLIKELY(!_PyRop_FloatOperands(l, r))) {
+            float_operands = _PyRop_FloatOperands(l, r);
+            if (Py_UNLIKELY(!(float_operands))) {
                 JUMP_TO_PREDICTED(Binary_Generic);
             }
             a = PyValue_NumberAsDouble(l);
             b = PyValue_NumberAsDouble(r);
             v = _PyRop_FloatValue(ROP_NUMERIC_NB_INPLACE_ADD, a, b);
-            if (Py_UNLIKELY(!_PyRop_FloatOpAdmits(ROP_NUMERIC_NB_INPLACE_ADD, a, b, v))) {
+            float_op_admits = _PyRop_FloatOpAdmits(ROP_NUMERIC_NB_INPLACE_ADD, a, b, v);
+            if (Py_UNLIKELY(!(float_op_admits))) {
                 JUMP_TO_PREDICTED(Binary_Generic);
             }
             if (Py_UNLIKELY(!_PyValue_FloatWord(v, &out1))) {
@@ -26628,9 +28161,11 @@ IR_OUTLINED_FN(Cold_Binary_Float_NB_INPLACE_ADD_LTT_float_result1_NaN) {
     PyValueBorrow l;
     PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
     PyValueBorrow r;
+    bool float_operands;
     double a;
     double b;
     double v;
+    bool float_op_admits;
     PyValue out1;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
@@ -26685,9 +28220,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Float_NB_INPLACE_ADD_LTT_float_result1_NaN)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow r;
+            bool float_operands;
             double a;
             double b;
             double v;
+            bool float_op_admits;
             PyValue out1;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
@@ -26699,13 +28236,15 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Float_NB_INPLACE_ADD_LTT_float_result1_NaN)
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) == (IR_F_LOCAL_A));
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-            if (Py_UNLIKELY(!_PyRop_FloatOperands(l, r))) {
+            float_operands = _PyRop_FloatOperands(l, r);
+            if (Py_UNLIKELY(!(float_operands))) {
                 JUMP_TO_PREDICTED(Binary_Generic);
             }
             a = PyValue_NumberAsDouble(l);
             b = PyValue_NumberAsDouble(r);
             v = _PyRop_FloatValue(ROP_NUMERIC_NB_INPLACE_ADD, a, b);
-            if (Py_UNLIKELY(!_PyRop_FloatOpAdmits(ROP_NUMERIC_NB_INPLACE_ADD, a, b, v))) {
+            float_op_admits = _PyRop_FloatOpAdmits(ROP_NUMERIC_NB_INPLACE_ADD, a, b, v);
+            if (Py_UNLIKELY(!(float_op_admits))) {
                 JUMP_TO_PREDICTED(Binary_Generic);
             }
             if (Py_UNLIKELY(!_PyValue_FloatWord(v, &out1))) {
@@ -26752,9 +28291,11 @@ IR_OUTLINED_FN(Cold_Binary_Float_NB_INPLACE_ADD_float_result1_NaN) {
     PyValueBorrow l;
     PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
     PyValueBorrow r;
+    bool float_operands;
     double a;
     double b;
     double v;
+    bool float_op_admits;
     PyValue out1;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
@@ -26813,9 +28354,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Float_NB_INPLACE_ADD_float_result1_NaN)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow r;
+            bool float_operands;
             double a;
             double b;
             double v;
+            bool float_op_admits;
             PyValue out1;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
@@ -26826,13 +28369,15 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Float_NB_INPLACE_ADD_float_result1_NaN)
             PyValue float_result1_z;
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-            if (Py_UNLIKELY(!_PyRop_FloatOperands(l, r))) {
+            float_operands = _PyRop_FloatOperands(l, r);
+            if (Py_UNLIKELY(!(float_operands))) {
                 JUMP_TO_PREDICTED(Binary_Generic);
             }
             a = PyValue_NumberAsDouble(l);
             b = PyValue_NumberAsDouble(r);
             v = _PyRop_FloatValue(ROP_NUMERIC_NB_INPLACE_ADD, a, b);
-            if (Py_UNLIKELY(!_PyRop_FloatOpAdmits(ROP_NUMERIC_NB_INPLACE_ADD, a, b, v))) {
+            float_op_admits = _PyRop_FloatOpAdmits(ROP_NUMERIC_NB_INPLACE_ADD, a, b, v);
+            if (Py_UNLIKELY(!(float_op_admits))) {
                 JUMP_TO_PREDICTED(Binary_Generic);
             }
             if (Py_UNLIKELY(!_PyValue_FloatWord(v, &out1))) {
@@ -26876,9 +28421,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Float_NB_INPLACE_ADD_float_result1_NaN)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow r;
+            bool float_operands;
             double a;
             double b;
             double v;
+            bool float_op_admits;
             PyValue out1;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             PyValue ret2;
@@ -26889,13 +28436,15 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Float_NB_INPLACE_ADD_float_result1_NaN)
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) == (0));
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-            if (Py_UNLIKELY(!_PyRop_FloatOperands(l, r))) {
+            float_operands = _PyRop_FloatOperands(l, r);
+            if (Py_UNLIKELY(!(float_operands))) {
                 JUMP_TO_PREDICTED(Binary_Generic);
             }
             a = PyValue_NumberAsDouble(l);
             b = PyValue_NumberAsDouble(r);
             v = _PyRop_FloatValue(ROP_NUMERIC_NB_SUBTRACT, a, b);
-            if (Py_UNLIKELY(!_PyRop_FloatOpAdmits(ROP_NUMERIC_NB_SUBTRACT, a, b, v))) {
+            float_op_admits = _PyRop_FloatOpAdmits(ROP_NUMERIC_NB_SUBTRACT, a, b, v);
+            if (Py_UNLIKELY(!(float_op_admits))) {
                 JUMP_TO_PREDICTED(Binary_Generic);
             }
             if (Py_UNLIKELY(!_PyValue_FloatWord(v, &out1))) {
@@ -26937,9 +28486,11 @@ IR_OUTLINED_FN(Cold_Binary_Float_NB_SUBTRACT_LLL_float_result1_NaN) {
     PyValueBorrow l;
     PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
     PyValueBorrow r;
+    bool float_operands;
     double a;
     double b;
     double v;
+    bool float_op_admits;
     PyValue out1;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
@@ -26992,9 +28543,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Float_NB_SUBTRACT_LLL_float_result1_NaN)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow r;
+            bool float_operands;
             double a;
             double b;
             double v;
+            bool float_op_admits;
             PyValue out1;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
@@ -27006,13 +28559,15 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Float_NB_SUBTRACT_LLL_float_result1_NaN)
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) == (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C));
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-            if (Py_UNLIKELY(!_PyRop_FloatOperands(l, r))) {
+            float_operands = _PyRop_FloatOperands(l, r);
+            if (Py_UNLIKELY(!(float_operands))) {
                 JUMP_TO_PREDICTED(Binary_Generic);
             }
             a = PyValue_NumberAsDouble(l);
             b = PyValue_NumberAsDouble(r);
             v = _PyRop_FloatValue(ROP_NUMERIC_NB_SUBTRACT, a, b);
-            if (Py_UNLIKELY(!_PyRop_FloatOpAdmits(ROP_NUMERIC_NB_SUBTRACT, a, b, v))) {
+            float_op_admits = _PyRop_FloatOpAdmits(ROP_NUMERIC_NB_SUBTRACT, a, b, v);
+            if (Py_UNLIKELY(!(float_op_admits))) {
                 JUMP_TO_PREDICTED(Binary_Generic);
             }
             if (Py_UNLIKELY(!_PyValue_FloatWord(v, &out1))) {
@@ -27050,9 +28605,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Float_NB_SUBTRACT_LLL_float_result1_NaN)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow r;
+            bool float_operands;
             double a;
             double b;
             double v;
+            bool float_op_admits;
             PyValue out1;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
@@ -27063,13 +28620,15 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Float_NB_SUBTRACT_LLL_float_result1_NaN)
             PyValue float_result1_z;
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-            if (Py_UNLIKELY(!_PyRop_FloatOperands(l, r))) {
+            float_operands = _PyRop_FloatOperands(l, r);
+            if (Py_UNLIKELY(!(float_operands))) {
                 JUMP_TO_PREDICTED(Binary_Generic);
             }
             a = PyValue_NumberAsDouble(l);
             b = PyValue_NumberAsDouble(r);
             v = _PyRop_FloatValue(ROP_NUMERIC_NB_SUBTRACT, a, b);
-            if (Py_UNLIKELY(!_PyRop_FloatOpAdmits(ROP_NUMERIC_NB_SUBTRACT, a, b, v))) {
+            float_op_admits = _PyRop_FloatOpAdmits(ROP_NUMERIC_NB_SUBTRACT, a, b, v);
+            if (Py_UNLIKELY(!(float_op_admits))) {
                 JUMP_TO_PREDICTED(Binary_Generic);
             }
             if (Py_UNLIKELY(!_PyValue_FloatWord(v, &out1))) {
@@ -27113,9 +28672,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Float_NB_SUBTRACT_LLL_float_result1_NaN)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow r;
+            bool float_operands;
             double a;
             double b;
             double v;
+            bool float_op_admits;
             PyValue out1;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
@@ -27126,13 +28687,15 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Float_NB_SUBTRACT_LLL_float_result1_NaN)
             PyValue float_result1_z;
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-            if (Py_UNLIKELY(!_PyRop_FloatOperands(l, r))) {
+            float_operands = _PyRop_FloatOperands(l, r);
+            if (Py_UNLIKELY(!(float_operands))) {
                 JUMP_TO_PREDICTED(Binary_Generic);
             }
             a = PyValue_NumberAsDouble(l);
             b = PyValue_NumberAsDouble(r);
             v = _PyRop_FloatValue(ROP_NUMERIC_NB_INPLACE_SUBTRACT, a, b);
-            if (Py_UNLIKELY(!_PyRop_FloatOpAdmits(ROP_NUMERIC_NB_INPLACE_SUBTRACT, a, b, v))) {
+            float_op_admits = _PyRop_FloatOpAdmits(ROP_NUMERIC_NB_INPLACE_SUBTRACT, a, b, v);
+            if (Py_UNLIKELY(!(float_op_admits))) {
                 JUMP_TO_PREDICTED(Binary_Generic);
             }
             if (Py_UNLIKELY(!_PyValue_FloatWord(v, &out1))) {
@@ -27183,9 +28746,11 @@ IR_OUTLINED_FN(Cold_Binary_Float_NB_MULTIPLY_TLL_float_result1_NaN) {
     PyValueBorrow l;
     PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
     PyValueBorrow r;
+    bool float_operands;
     double a;
     double b;
     double v;
+    bool float_op_admits;
     PyValue out1;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
     PyValue ret2;
@@ -27232,9 +28797,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Float_NB_MULTIPLY_TLL_float_result1_NaN)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow r;
+            bool float_operands;
             double a;
             double b;
             double v;
+            bool float_op_admits;
             PyValue out1;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             PyValue ret2;
@@ -27245,13 +28812,15 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Float_NB_MULTIPLY_TLL_float_result1_NaN)
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) == (IR_F_LOCAL_B | IR_F_LOCAL_C));
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-            if (Py_UNLIKELY(!_PyRop_FloatOperands(l, r))) {
+            float_operands = _PyRop_FloatOperands(l, r);
+            if (Py_UNLIKELY(!(float_operands))) {
                 JUMP_TO_PREDICTED(Binary_Generic);
             }
             a = PyValue_NumberAsDouble(l);
             b = PyValue_NumberAsDouble(r);
             v = _PyRop_FloatValue(ROP_NUMERIC_NB_MULTIPLY, a, b);
-            if (Py_UNLIKELY(!_PyRop_FloatOpAdmits(ROP_NUMERIC_NB_MULTIPLY, a, b, v))) {
+            float_op_admits = _PyRop_FloatOpAdmits(ROP_NUMERIC_NB_MULTIPLY, a, b, v);
+            if (Py_UNLIKELY(!(float_op_admits))) {
                 JUMP_TO_PREDICTED(Binary_Generic);
             }
             if (Py_UNLIKELY(!_PyValue_FloatWord(v, &out1))) {
@@ -27284,9 +28853,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Float_NB_MULTIPLY_TLL_float_result1_NaN)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow r;
+            bool float_operands;
             double a;
             double b;
             double v;
+            bool float_op_admits;
             PyValue out1;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             PyValue ret2;
@@ -27297,13 +28868,15 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Float_NB_MULTIPLY_TLL_float_result1_NaN)
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) == (0));
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-            if (Py_UNLIKELY(!_PyRop_FloatOperands(l, r))) {
+            float_operands = _PyRop_FloatOperands(l, r);
+            if (Py_UNLIKELY(!(float_operands))) {
                 JUMP_TO_PREDICTED(Binary_Generic);
             }
             a = PyValue_NumberAsDouble(l);
             b = PyValue_NumberAsDouble(r);
             v = _PyRop_FloatValue(ROP_NUMERIC_NB_MULTIPLY, a, b);
-            if (Py_UNLIKELY(!_PyRop_FloatOpAdmits(ROP_NUMERIC_NB_MULTIPLY, a, b, v))) {
+            float_op_admits = _PyRop_FloatOpAdmits(ROP_NUMERIC_NB_MULTIPLY, a, b, v);
+            if (Py_UNLIKELY(!(float_op_admits))) {
                 JUMP_TO_PREDICTED(Binary_Generic);
             }
             if (Py_UNLIKELY(!_PyValue_FloatWord(v, &out1))) {
@@ -27345,9 +28918,11 @@ IR_OUTLINED_FN(Cold_Binary_Float_NB_MULTIPLY_TTL_float_result1_NaN) {
     PyValueBorrow l;
     PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
     PyValueBorrow r;
+    bool float_operands;
     double a;
     double b;
     double v;
+    bool float_op_admits;
     PyValue out1;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
     PyValue ret2;
@@ -27395,9 +28970,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Float_NB_MULTIPLY_TTL_float_result1_NaN)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow r;
+            bool float_operands;
             double a;
             double b;
             double v;
+            bool float_op_admits;
             PyValue out1;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             PyValue ret2;
@@ -27408,13 +28985,15 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Float_NB_MULTIPLY_TTL_float_result1_NaN)
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) == (IR_F_LOCAL_C));
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-            if (Py_UNLIKELY(!_PyRop_FloatOperands(l, r))) {
+            float_operands = _PyRop_FloatOperands(l, r);
+            if (Py_UNLIKELY(!(float_operands))) {
                 JUMP_TO_PREDICTED(Binary_Generic);
             }
             a = PyValue_NumberAsDouble(l);
             b = PyValue_NumberAsDouble(r);
             v = _PyRop_FloatValue(ROP_NUMERIC_NB_MULTIPLY, a, b);
-            if (Py_UNLIKELY(!_PyRop_FloatOpAdmits(ROP_NUMERIC_NB_MULTIPLY, a, b, v))) {
+            float_op_admits = _PyRop_FloatOpAdmits(ROP_NUMERIC_NB_MULTIPLY, a, b, v);
+            if (Py_UNLIKELY(!(float_op_admits))) {
                 JUMP_TO_PREDICTED(Binary_Generic);
             }
             if (Py_UNLIKELY(!_PyValue_FloatWord(v, &out1))) {
@@ -27448,9 +29027,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Float_NB_MULTIPLY_TTL_float_result1_NaN)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow r;
+            bool float_operands;
             double a;
             double b;
             double v;
+            bool float_op_admits;
             PyValue out1;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
@@ -27461,13 +29042,15 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Float_NB_MULTIPLY_TTL_float_result1_NaN)
             PyValue float_result1_z;
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-            if (Py_UNLIKELY(!_PyRop_FloatOperands(l, r))) {
+            float_operands = _PyRop_FloatOperands(l, r);
+            if (Py_UNLIKELY(!(float_operands))) {
                 JUMP_TO_PREDICTED(Binary_Generic);
             }
             a = PyValue_NumberAsDouble(l);
             b = PyValue_NumberAsDouble(r);
             v = _PyRop_FloatValue(ROP_NUMERIC_NB_MULTIPLY, a, b);
-            if (Py_UNLIKELY(!_PyRop_FloatOpAdmits(ROP_NUMERIC_NB_MULTIPLY, a, b, v))) {
+            float_op_admits = _PyRop_FloatOpAdmits(ROP_NUMERIC_NB_MULTIPLY, a, b, v);
+            if (Py_UNLIKELY(!(float_op_admits))) {
                 JUMP_TO_PREDICTED(Binary_Generic);
             }
             if (Py_UNLIKELY(!_PyValue_FloatWord(v, &out1))) {
@@ -27511,9 +29094,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Float_NB_MULTIPLY_TTL_float_result1_NaN)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow r;
+            bool float_operands;
             double a;
             double b;
             double v;
+            bool float_op_admits;
             PyValue out1;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
@@ -27524,13 +29109,15 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Float_NB_MULTIPLY_TTL_float_result1_NaN)
             PyValue float_result1_z;
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-            if (Py_UNLIKELY(!_PyRop_FloatOperands(l, r))) {
+            float_operands = _PyRop_FloatOperands(l, r);
+            if (Py_UNLIKELY(!(float_operands))) {
                 JUMP_TO_PREDICTED(Binary_Generic);
             }
             a = PyValue_NumberAsDouble(l);
             b = PyValue_NumberAsDouble(r);
             v = _PyRop_FloatValue(ROP_NUMERIC_NB_INPLACE_MULTIPLY, a, b);
-            if (Py_UNLIKELY(!_PyRop_FloatOpAdmits(ROP_NUMERIC_NB_INPLACE_MULTIPLY, a, b, v))) {
+            float_op_admits = _PyRop_FloatOpAdmits(ROP_NUMERIC_NB_INPLACE_MULTIPLY, a, b, v);
+            if (Py_UNLIKELY(!(float_op_admits))) {
                 JUMP_TO_PREDICTED(Binary_Generic);
             }
             if (Py_UNLIKELY(!_PyValue_FloatWord(v, &out1))) {
@@ -27581,9 +29168,11 @@ IR_OUTLINED_FN(Cold_Binary_Float_NB_TRUE_DIVIDE_TLT_float_result1_NaN) {
     PyValueBorrow l;
     PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
     PyValueBorrow r;
+    bool float_operands;
     double a;
     double b;
     double v;
+    bool float_op_admits;
     PyValue out1;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
     PyValue ret2;
@@ -27631,9 +29220,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Float_NB_TRUE_DIVIDE_TLT_float_result1_NaN)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow r;
+            bool float_operands;
             double a;
             double b;
             double v;
+            bool float_op_admits;
             PyValue out1;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             PyValue ret2;
@@ -27644,13 +29235,15 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Float_NB_TRUE_DIVIDE_TLT_float_result1_NaN)
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) == (IR_F_LOCAL_B));
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-            if (Py_UNLIKELY(!_PyRop_FloatOperands(l, r))) {
+            float_operands = _PyRop_FloatOperands(l, r);
+            if (Py_UNLIKELY(!(float_operands))) {
                 JUMP_TO_PREDICTED(Binary_Generic);
             }
             a = PyValue_NumberAsDouble(l);
             b = PyValue_NumberAsDouble(r);
             v = _PyRop_FloatValue(ROP_NUMERIC_NB_TRUE_DIVIDE, a, b);
-            if (Py_UNLIKELY(!_PyRop_FloatOpAdmits(ROP_NUMERIC_NB_TRUE_DIVIDE, a, b, v))) {
+            float_op_admits = _PyRop_FloatOpAdmits(ROP_NUMERIC_NB_TRUE_DIVIDE, a, b, v);
+            if (Py_UNLIKELY(!(float_op_admits))) {
                 JUMP_TO_PREDICTED(Binary_Generic);
             }
             if (Py_UNLIKELY(!_PyValue_FloatWord(v, &out1))) {
@@ -27684,9 +29277,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Float_NB_TRUE_DIVIDE_TLT_float_result1_NaN)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow r;
+            bool float_operands;
             double a;
             double b;
             double v;
+            bool float_op_admits;
             PyValue out1;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
@@ -27697,13 +29292,15 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Float_NB_TRUE_DIVIDE_TLT_float_result1_NaN)
             PyValue float_result1_z;
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-            if (Py_UNLIKELY(!_PyRop_FloatOperands(l, r))) {
+            float_operands = _PyRop_FloatOperands(l, r);
+            if (Py_UNLIKELY(!(float_operands))) {
                 JUMP_TO_PREDICTED(Binary_Generic);
             }
             a = PyValue_NumberAsDouble(l);
             b = PyValue_NumberAsDouble(r);
             v = _PyRop_FloatValue(ROP_NUMERIC_NB_TRUE_DIVIDE, a, b);
-            if (Py_UNLIKELY(!_PyRop_FloatOpAdmits(ROP_NUMERIC_NB_TRUE_DIVIDE, a, b, v))) {
+            float_op_admits = _PyRop_FloatOpAdmits(ROP_NUMERIC_NB_TRUE_DIVIDE, a, b, v);
+            if (Py_UNLIKELY(!(float_op_admits))) {
                 JUMP_TO_PREDICTED(Binary_Generic);
             }
             if (Py_UNLIKELY(!_PyValue_FloatWord(v, &out1))) {
@@ -27747,9 +29344,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Float_NB_TRUE_DIVIDE_TLT_float_result1_NaN)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow r;
+            bool float_operands;
             double a;
             double b;
             double v;
+            bool float_op_admits;
             PyValue out1;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
@@ -27760,13 +29359,15 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Float_NB_TRUE_DIVIDE_TLT_float_result1_NaN)
             PyValue float_result1_z;
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-            if (Py_UNLIKELY(!_PyRop_FloatOperands(l, r))) {
+            float_operands = _PyRop_FloatOperands(l, r);
+            if (Py_UNLIKELY(!(float_operands))) {
                 JUMP_TO_PREDICTED(Binary_Generic);
             }
             a = PyValue_NumberAsDouble(l);
             b = PyValue_NumberAsDouble(r);
             v = _PyRop_FloatValue(ROP_NUMERIC_NB_INPLACE_TRUE_DIVIDE, a, b);
-            if (Py_UNLIKELY(!_PyRop_FloatOpAdmits(ROP_NUMERIC_NB_INPLACE_TRUE_DIVIDE, a, b, v))) {
+            float_op_admits = _PyRop_FloatOpAdmits(ROP_NUMERIC_NB_INPLACE_TRUE_DIVIDE, a, b, v);
+            if (Py_UNLIKELY(!(float_op_admits))) {
                 JUMP_TO_PREDICTED(Binary_Generic);
             }
             if (Py_UNLIKELY(!_PyValue_FloatWord(v, &out1))) {
@@ -27810,9 +29411,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Float_NB_TRUE_DIVIDE_TLT_float_result1_NaN)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow r;
+            bool float_operands;
             double a;
             double b;
             double v;
+            bool float_op_admits;
             PyValue out1;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
@@ -27823,13 +29426,15 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Float_NB_TRUE_DIVIDE_TLT_float_result1_NaN)
             PyValue float_result1_z;
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-            if (Py_UNLIKELY(!_PyRop_FloatOperands(l, r))) {
+            float_operands = _PyRop_FloatOperands(l, r);
+            if (Py_UNLIKELY(!(float_operands))) {
                 JUMP_TO_PREDICTED(Binary_Generic);
             }
             a = PyValue_NumberAsDouble(l);
             b = PyValue_NumberAsDouble(r);
             v = _PyRop_FloatValue(ROP_NUMERIC_NB_POWER, a, b);
-            if (Py_UNLIKELY(!_PyRop_FloatOpAdmits(ROP_NUMERIC_NB_POWER, a, b, v))) {
+            float_op_admits = _PyRop_FloatOpAdmits(ROP_NUMERIC_NB_POWER, a, b, v);
+            if (Py_UNLIKELY(!(float_op_admits))) {
                 JUMP_TO_PREDICTED(Binary_Generic);
             }
             if (Py_UNLIKELY(!_PyValue_FloatWord(v, &out1))) {
@@ -27873,9 +29478,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Float_NB_TRUE_DIVIDE_TLT_float_result1_NaN)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow r;
+            bool float_operands;
             double a;
             double b;
             double v;
+            bool float_op_admits;
             PyValue out1;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
@@ -27886,13 +29493,15 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Float_NB_TRUE_DIVIDE_TLT_float_result1_NaN)
             PyValue float_result1_z;
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-            if (Py_UNLIKELY(!_PyRop_FloatOperands(l, r))) {
+            float_operands = _PyRop_FloatOperands(l, r);
+            if (Py_UNLIKELY(!(float_operands))) {
                 JUMP_TO_PREDICTED(Binary_Generic);
             }
             a = PyValue_NumberAsDouble(l);
             b = PyValue_NumberAsDouble(r);
             v = _PyRop_FloatValue(ROP_NUMERIC_NB_INPLACE_POWER, a, b);
-            if (Py_UNLIKELY(!_PyRop_FloatOpAdmits(ROP_NUMERIC_NB_INPLACE_POWER, a, b, v))) {
+            float_op_admits = _PyRop_FloatOpAdmits(ROP_NUMERIC_NB_INPLACE_POWER, a, b, v);
+            if (Py_UNLIKELY(!(float_op_admits))) {
                 JUMP_TO_PREDICTED(Binary_Generic);
             }
             if (Py_UNLIKELY(!_PyValue_FloatWord(v, &out1))) {
@@ -27936,6 +29545,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Float_NB_TRUE_DIVIDE_TLT_float_result1_NaN)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow r;
+            bool text_binary_applies;
             PyValue ret1;
             PyValue own_x = PyValue_NULL;
             PyValue own_y = PyValue_NULL;
@@ -27945,7 +29555,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Float_NB_TRUE_DIVIDE_TLT_float_result1_NaN)
             PyValue z;
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-            if (Py_UNLIKELY(!_PyRop_TextBinaryApplies((uint32_t)IR_D(ir_word), l, r))) {
+            text_binary_applies = _PyRop_TextBinaryApplies((uint32_t)IR_D(ir_word), l, r);
+            if (Py_UNLIKELY(!(text_binary_applies))) {
                 JUMP_TO_PREDICTED(Binary_Generic);
             }
             IR_PUBLISH_IP();
@@ -28003,6 +29614,7 @@ IR_OUTLINED_FN(Cold_Binary_Extended_extension_at_origin1_Failed) {
     PyValueBorrow l;
     PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
     PyValueBorrow r;
+    bool extension_applies;
     PyValue ret1;
     PyValue own_x = PyValue_NULL;
     PyValue own_y = PyValue_NULL;
@@ -28033,6 +29645,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Extended_extension_at_origin1_Failed)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow r;
+            bool extension_applies;
             PyValue ret1;
             PyValue own_x = PyValue_NULL;
             PyValue own_y = PyValue_NULL;
@@ -28043,7 +29656,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Extended_extension_at_origin1_Failed)
             PyValue extension_at_origin1_value;
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-            if (Py_UNLIKELY(!_PyRop_ExtensionApplies(((_PyFbBinary *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff))), l, r))) {
+            extension_applies = _PyRop_ExtensionApplies(((_PyFbBinary *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff))), l, r);
+            if (Py_UNLIKELY(!(extension_applies))) {
                 JUMP_TO_PREDICTED(Binary_Generic);
             }
             IR_PUBLISH_IP();
@@ -28139,10 +29753,12 @@ IR_OUTLINED_FN(Cold_AppendText_Text_Failed) {
     PyValueBorrow l;
     PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
     PyValueBorrow r;
+    bool exact_str3_is_object;
     PyObject * exact_str3_o;
     PyTypeObject * exact_str3_type;
     PyTypeObject * exact_str3_of;
     bool exact_str3_exact;
+    bool exact_str2_is_object;
     PyObject * exact_str2_o;
     PyTypeObject * exact_str2_type;
     PyTypeObject * exact_str2_of;
@@ -28153,7 +29769,7 @@ IR_OUTLINED_FN(Cold_AppendText_Text_Failed) {
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
     _PyRopSrcs srcs2;
     PyValue z;
-    bool both_exact_str_r1;
+    bool both_exact_str;
     bool both_exact_str1_b_str;
     bool both_exact_str1_a_str;
     goto rop_AppendText_Text_Failed;
@@ -28178,10 +29794,12 @@ IR_OUTLINED_JIT_ENTRY(Cold_AppendText_Text_Failed)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow r;
+            bool exact_str3_is_object;
             PyObject * exact_str3_o;
             PyTypeObject * exact_str3_type;
             PyTypeObject * exact_str3_of;
             bool exact_str3_exact;
+            bool exact_str2_is_object;
             PyObject * exact_str2_o;
             PyTypeObject * exact_str2_type;
             PyTypeObject * exact_str2_of;
@@ -28192,12 +29810,13 @@ IR_OUTLINED_JIT_ENTRY(Cold_AppendText_Text_Failed)
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             _PyRopSrcs srcs2;
             PyValue z;
-            bool both_exact_str_r1;
+            bool both_exact_str;
             bool both_exact_str1_b_str;
             bool both_exact_str1_a_str;
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-            if (PyValue_IsPointerSpace(l)) {
+            exact_str3_is_object = PyValue_IsPointerSpace(l);
+            if (exact_str3_is_object) {
                 goto rop_AppendText_Text_exact_str3_Object;
             }
             goto rop_AppendText_Text_exact_str3_No;
@@ -28213,7 +29832,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_AppendText_Text_Failed)
             }
             goto rop_AppendText_Text_both_exact_str1_No;
             rop_AppendText_Text_both_exact_str1_First:
-            if (PyValue_IsPointerSpace(r)) {
+            exact_str2_is_object = PyValue_IsPointerSpace(r);
+            if (exact_str2_is_object) {
                 goto rop_AppendText_Text_exact_str2_Object;
             }
             goto rop_AppendText_Text_exact_str2_No;
@@ -28224,9 +29844,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_AppendText_Text_Failed)
             exact_str2_exact = (exact_str2_type == exact_str2_of);
             both_exact_str1_b_str = exact_str2_exact;
             rop_AppendText_Text_exact_str2_rest:
-            both_exact_str_r1 = both_exact_str1_b_str;
+            both_exact_str = both_exact_str1_b_str;
             rop_AppendText_Text_both_exact_str1_rest:
-            if (Py_UNLIKELY(!(both_exact_str_r1))) {
+            if (Py_UNLIKELY(!(both_exact_str))) {
                 JUMP_TO_PREDICTED(AppendText_Generic);
             }
             IR_PUBLISH_IP();
@@ -28260,7 +29880,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_AppendText_Text_Failed)
             both_exact_str1_a_str = false;
             goto rop_AppendText_Text_exact_str3_rest;
             rop_AppendText_Text_both_exact_str1_No:
-            both_exact_str_r1 = false;
+            both_exact_str = false;
             goto rop_AppendText_Text_both_exact_str1_rest;
             rop_AppendText_Text_exact_str2_No:
             both_exact_str1_b_str = false;
@@ -28318,11 +29938,15 @@ IR_OUTLINED_JIT_ENTRY(Cold_AppendText_Text_Failed)
             INSTRUCTION_STATS(ROP_HANDLER_Pattern_Flag);
             PyValue *const home_subject = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow v;
+            bool type_has_flag;
+            PyValue truth_object;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             PyValue z;
             v = PyValue_Borrow(IR_HOME_LOAD(home_subject, B, 0));
-            z = _PyRop_TruthObject(_PyRop_TypeHasFlag((uint32_t)IR_C(ir_word), v), false);
+            type_has_flag = _PyRop_TypeHasFlag((uint32_t)IR_C(ir_word), v);
+            truth_object = _PyRop_TruthObject(type_has_flag, false);
+            z = truth_object;
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
@@ -28454,6 +30078,8 @@ IR_OUTLINED_FN(Cold_Resume_Poll_events_pending1_Pending) {
     _PyIRWord *const this_instr = next_instr;
     (void)this_instr;
     next_instr += 1;
+    bool instrumentation_current;
+    bool resume_polls;
     uint64_t events_pending1_breaker;
     uint64_t events_pending1_events;
     bool events_pending1_any;
@@ -28489,17 +30115,21 @@ IR_OUTLINED_JIT_ENTRY(Cold_Resume_Poll_events_pending1_Pending)
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_Resume_Poll);
+            bool instrumentation_current;
+            bool resume_polls;
             uint64_t events_pending1_breaker;
             uint64_t events_pending1_events;
             bool events_pending1_any;
             int ret1;
             int ret2;
-            if (_PyRop_InstrumentationCurrent(tstate, frame)) {
+            instrumentation_current = _PyRop_InstrumentationCurrent(tstate, frame);
+            if (instrumentation_current) {
                 goto rop_Resume_Poll_Current;
             }
             goto rop_Resume_Poll_Stale;
             rop_Resume_Poll_Current:
-            if (_PyRop_ResumePolls((((uint32_t)IR_A(ir_word) >> 0) & 0x7))) {
+            resume_polls = _PyRop_ResumePolls((((uint32_t)IR_A(ir_word) >> 0) & 0x7));
+            if (resume_polls) {
                 goto rop_Resume_Poll_Due;
             }
             goto rop_Resume_Poll_Done;
@@ -28542,6 +30172,8 @@ IR_OUTLINED_FN(Cold_Resume_Warm_events_pending1_Pending) {
     _PyIRWord *const this_instr = next_instr;
     (void)this_instr;
     next_instr += 1;
+    bool instrumentation_current;
+    bool resume_polls;
     uint64_t events_pending1_breaker;
     uint64_t events_pending1_events;
     bool events_pending1_any;
@@ -28577,18 +30209,22 @@ IR_OUTLINED_JIT_ENTRY(Cold_Resume_Warm_events_pending1_Pending)
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_Resume_Warm);
+            bool instrumentation_current;
+            bool resume_polls;
             uint64_t events_pending1_breaker;
             uint64_t events_pending1_events;
             bool events_pending1_any;
             int ret1;
             int ret2;
             _PyInstr * h;
-            if (_PyRop_InstrumentationCurrent(tstate, frame)) {
+            instrumentation_current = _PyRop_InstrumentationCurrent(tstate, frame);
+            if (instrumentation_current) {
                 goto rop_Resume_Warm_Current;
             }
             goto rop_Resume_Warm_Stale;
             rop_Resume_Warm_Current:
-            if (_PyRop_ResumePolls((((uint32_t)IR_A(ir_word) >> 0) & 0x7))) {
+            resume_polls = _PyRop_ResumePolls((((uint32_t)IR_A(ir_word) >> 0) & 0x7));
+            if (resume_polls) {
                 goto rop_Resume_Warm_Due;
             }
             goto rop_Resume_Warm_Warm;
@@ -28630,6 +30266,8 @@ IR_OUTLINED_FN(Cold_Resume_Observed_events_pending1_Pending) {
     _PyIRWord *const this_instr = next_instr;
     (void)this_instr;
     next_instr += 1;
+    bool observing_current;
+    bool resume_polls;
     uint64_t events_pending1_breaker;
     uint64_t events_pending1_events;
     bool events_pending1_any;
@@ -28676,18 +30314,22 @@ IR_OUTLINED_JIT_ENTRY(Cold_Resume_Observed_events_pending1_Pending)
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_Resume_Observed);
+            bool observing_current;
+            bool resume_polls;
             uint64_t events_pending1_breaker;
             uint64_t events_pending1_events;
             bool events_pending1_any;
             int ret1;
             int ret2;
             int ret3;
-            if (_PyRop_ObservingCurrent(tstate, frame)) {
+            observing_current = _PyRop_ObservingCurrent(tstate, frame);
+            if (observing_current) {
                 goto rop_Resume_Observed_Current;
             }
             goto rop_Resume_Observed_Stale;
             rop_Resume_Observed_Current:
-            if (_PyRop_ResumePolls((((uint32_t)IR_A(ir_word) >> 0) & 0x7))) {
+            resume_polls = _PyRop_ResumePolls((((uint32_t)IR_A(ir_word) >> 0) & 0x7));
+            if (resume_polls) {
                 goto rop_Resume_Observed_Due;
             }
             goto rop_Resume_Observed_Event;
@@ -28739,7 +30381,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Resume_Observed_events_pending1_Pending)
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_Awaitable_Await);
             PyValue *const home_source = &IR_SLOT(IR_B(ir_word));
-            PyValueBorrow awaitable_transfers1_v;
+            PyValueBorrow source_v;
+            bool exact_coroutine2_is_object;
             PyObject * exact_coroutine2_o;
             PyTypeObject * exact_coroutine2_type;
             PyTypeObject * exact_coroutine2_of;
@@ -28756,26 +30399,27 @@ IR_OUTLINED_JIT_ENTRY(Cold_Resume_Observed_events_pending1_Pending)
             PyValue xo;
             PyValue ret1;
             PyValue z;
-            bool awaitable_transfers_r1;
-            bool exact_coroutine_r2;
-            awaitable_transfers1_v = PyValue_Borrow(IR_HOME_LOAD(home_source, B, 0));
-            if (PyValue_IsPointerSpace(awaitable_transfers1_v)) {
+            bool awaitable_transfers;
+            bool awaitable_transfers1_exact_coroutine;
+            source_v = PyValue_Borrow(IR_HOME_LOAD(home_source, B, 0));
+            exact_coroutine2_is_object = PyValue_IsPointerSpace(source_v);
+            if (exact_coroutine2_is_object) {
                 goto rop_Awaitable_Await_exact_coroutine2_Object;
             }
             goto rop_Awaitable_Await_exact_coroutine2_No;
             rop_Awaitable_Await_exact_coroutine2_Object:
-            exact_coroutine2_o = PyValue_AsKnownObjectBorrow(awaitable_transfers1_v);
+            exact_coroutine2_o = PyValue_AsKnownObjectBorrow(source_v);
             exact_coroutine2_type = ((PyObject *)(exact_coroutine2_o))->ob_type;
             exact_coroutine2_of = (&PyCoro_Type);
             exact_coroutine2_exact = (exact_coroutine2_type == exact_coroutine2_of);
-            exact_coroutine_r2 = exact_coroutine2_exact;
+            awaitable_transfers1_exact_coroutine = exact_coroutine2_exact;
             rop_Awaitable_Await_exact_coroutine2_rest:
-            if (exact_coroutine_r2) {
+            if (awaitable_transfers1_exact_coroutine) {
                 goto rop_Awaitable_Await_awaitable_transfers1_Coroutine;
             }
             goto rop_Awaitable_Await_awaitable_transfers1_No;
             rop_Awaitable_Await_awaitable_transfers1_Coroutine:
-            awaitable_transfers1_coro = ((PyCoroObject *)(PyValue_AsKnownObjectBorrow(awaitable_transfers1_v)));
+            awaitable_transfers1_coro = ((PyCoroObject *)(PyValue_AsKnownObjectBorrow(source_v)));
             awaitable_transfers1_state = FT_ATOMIC_LOAD_INT8_RELAXED(((PyGenObject *)(awaitable_transfers1_coro))->gi_frame_state);
             awaitable_transfers1_yield_from = ((int8_t)(FRAME_SUSPENDED_YIELD_FROM));
             awaitable_transfers1_delegating = (awaitable_transfers1_state == awaitable_transfers1_yield_from);
@@ -28784,9 +30428,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_Resume_Observed_events_pending1_Pending)
             }
             goto rop_Awaitable_Await_awaitable_transfers1_Unlocked;
             rop_Awaitable_Await_awaitable_transfers1_No:
-            awaitable_transfers_r1 = false;
+            awaitable_transfers = false;
             rop_Awaitable_Await_awaitable_transfers1_rest:
-            if (awaitable_transfers_r1) {
+            if (awaitable_transfers) {
                 goto rop_Awaitable_Await_Transfer;
             }
             goto rop_Awaitable_Await_Protocol;
@@ -28802,7 +30446,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Resume_Observed_events_pending1_Pending)
             ROP_TAIL_PARK_FIRST(old_dst);
             ROP_TAIL_DISPATCH();
             rop_Awaitable_Await_exact_coroutine2_No:
-            exact_coroutine_r2 = false;
+            awaitable_transfers1_exact_coroutine = false;
             goto rop_Awaitable_Await_exact_coroutine2_rest;
             rop_Awaitable_Await_awaitable_transfers1_Unlocked:
             awaitable_transfers1_yield_from_locked = ((int8_t)(FRAME_SUSPENDED_YIELD_FROM_LOCKED));
@@ -28810,7 +30454,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Resume_Observed_events_pending1_Pending)
             if (awaitable_transfers1_delegating_locked) {
                 goto rop_Awaitable_Await_awaitable_transfers1_No;
             }
-            awaitable_transfers_r1 = true;
+            awaitable_transfers = true;
             goto rop_Awaitable_Await_awaitable_transfers1_rest;
             rop_Awaitable_Await_Protocol:
             xo = ((ir_word & IR_F_LOCAL_B) ? PyValue_DUP(IR_HOME_LOAD(home_source, B, 0)) : IR_HOME_TAKE(home_source, B, 0));
@@ -29061,12 +30705,13 @@ IR_OUTLINED_FN(Out_Send_Gen_entry) {
     (void)this_instr;
     next_instr += 1;
     PyValue *const home_send_receiver = &IR_SLOT(IR_B(ir_word));
-    PyValueBorrow claimable_generator1_g;
+    PyValueBorrow send_receiver_v;
     PyValue *const home_send_value = &IR_SLOT((IR_B(ir_word) + 2));
-    PyValueBorrow claimable_generator1_v;
+    PyValueBorrow send_value_v;
     PyInterpreterState * default_eval_frame5_interp;
     void * default_eval_frame5_hook;
     bool default_eval_frame5_unhooked;
+    bool exact_generator4_is_object;
     PyObject * exact_generator4_o;
     PyTypeObject * exact_generator4_type;
     PyTypeObject * exact_generator4_of;
@@ -29082,6 +30727,7 @@ IR_OUTLINED_FN(Out_Send_Gen_entry) {
     PyValueBorrow g;
     PyValue sent;
     void * ret1;
+    bool exact_coroutine3_is_object;
     PyObject * exact_coroutine3_o;
     PyTypeObject * exact_coroutine3_type;
     PyTypeObject * exact_coroutine3_of;
@@ -29089,39 +30735,40 @@ IR_OUTLINED_FN(Out_Send_Gen_entry) {
     PyCoroObject * claimable_generator1_coro;
     _PyInterpreterFrame * c;
     PyGenObject * claimable_generator1_s;
-    bool claimable_generator_r1;
+    bool claimable_generator;
     bool claimable_generator1_may_claim;
-    bool exact_coroutine_r2;
-    bool exact_generator_r3;
-    bool default_eval_frame_r4;
-    claimable_generator1_g = PyValue_Borrow(IR_HOME_LOAD(home_send_receiver, B, 0));
-    claimable_generator1_v = PyValue_Borrow(IR_HOME_LOAD(home_send_value, B, 2));
+    bool claimable_generator1_exact_coroutine;
+    bool claimable_generator1_exact_generator;
+    bool claimable_generator1_default_eval_frame;
+    send_receiver_v = PyValue_Borrow(IR_HOME_LOAD(home_send_receiver, B, 0));
+    send_value_v = PyValue_Borrow(IR_HOME_LOAD(home_send_value, B, 2));
     default_eval_frame5_interp = ((PyThreadState *)(tstate))->interp;
     default_eval_frame5_hook = ((PyInterpreterState *)(default_eval_frame5_interp))->eval_frame;
     default_eval_frame5_unhooked = (default_eval_frame5_hook == 0);
-    default_eval_frame_r4 = default_eval_frame5_unhooked;
-    if (default_eval_frame_r4) {
+    claimable_generator1_default_eval_frame = default_eval_frame5_unhooked;
+    if (claimable_generator1_default_eval_frame) {
         goto rop_Send_Gen_claimable_generator1_Receiver;
     }
     goto rop_Send_Gen_claimable_generator1_No;
     rop_Send_Gen_claimable_generator1_Receiver:
-    if (PyValue_IsPointerSpace(claimable_generator1_g)) {
+    exact_generator4_is_object = PyValue_IsPointerSpace(send_receiver_v);
+    if (exact_generator4_is_object) {
         goto rop_Send_Gen_exact_generator4_Object;
     }
     goto rop_Send_Gen_exact_generator4_No;
     rop_Send_Gen_exact_generator4_Object:
-    exact_generator4_o = PyValue_AsKnownObjectBorrow(claimable_generator1_g);
+    exact_generator4_o = PyValue_AsKnownObjectBorrow(send_receiver_v);
     exact_generator4_type = ((PyObject *)(exact_generator4_o))->ob_type;
     exact_generator4_of = (&PyGen_Type);
     exact_generator4_exact = (exact_generator4_type == exact_generator4_of);
-    exact_generator_r3 = exact_generator4_exact;
+    claimable_generator1_exact_generator = exact_generator4_exact;
     rop_Send_Gen_exact_generator4_rest:
-    if (exact_generator_r3) {
+    if (claimable_generator1_exact_generator) {
         goto rop_Send_Gen_claimable_generator1_Generator;
     }
     goto rop_Send_Gen_claimable_generator1_Other;
     rop_Send_Gen_claimable_generator1_Generator:
-    claimable_generator1_gen = ((PyGenObject *)(PyValue_AsKnownObjectBorrow(claimable_generator1_g)));
+    claimable_generator1_gen = ((PyGenObject *)(PyValue_AsKnownObjectBorrow(send_receiver_v)));
     claimable_generator1_s = claimable_generator1_gen;
     rop_Send_Gen_claimable_generator1_State:
     claimable_generator1_state = FT_ATOMIC_LOAD_INT8_RELAXED(((PyGenObject *)(claimable_generator1_s))->gi_frame_state);
@@ -29132,7 +30779,7 @@ IR_OUTLINED_FN(Out_Send_Gen_entry) {
     }
     goto rop_Send_Gen_claimable_generator1_Claim;
     rop_Send_Gen_claimable_generator1_Created:
-    claimable_generator1_none = PyValue_IsNone(claimable_generator1_v);
+    claimable_generator1_none = PyValue_IsNone(send_value_v);
     if (claimable_generator1_none) {
         goto rop_Send_Gen_claimable_generator1_Claim;
     }
@@ -29142,9 +30789,9 @@ IR_OUTLINED_FN(Out_Send_Gen_entry) {
     gen_may_claim2_bound = ((int8_t)(_PyGen_CLAIM_BOUND));
     gen_may_claim2_claimable = ((int64_t)(gen_may_claim2_state) < (int64_t)(gen_may_claim2_bound));
     claimable_generator1_may_claim = gen_may_claim2_claimable;
-    claimable_generator_r1 = claimable_generator1_may_claim;
+    claimable_generator = claimable_generator1_may_claim;
     rop_Send_Gen_claimable_generator1_rest:
-    if (Py_UNLIKELY(!(claimable_generator_r1))) {
+    if (Py_UNLIKELY(!(claimable_generator))) {
         JUMP_TO_PREDICTED(Send_Generic);
     }
     g = PyValue_Borrow(IR_HOME_LOAD(home_send_receiver, B, 0));
@@ -29157,33 +30804,34 @@ IR_OUTLINED_FN(Out_Send_Gen_entry) {
     c = ret1;
     ROP_ENTER(c, (IR_B(ir_word) + 2));
     rop_Send_Gen_exact_generator4_No:
-    exact_generator_r3 = false;
+    claimable_generator1_exact_generator = false;
     goto rop_Send_Gen_exact_generator4_rest;
     rop_Send_Gen_claimable_generator1_Other:
-    if (PyValue_IsPointerSpace(claimable_generator1_g)) {
+    exact_coroutine3_is_object = PyValue_IsPointerSpace(send_receiver_v);
+    if (exact_coroutine3_is_object) {
         goto rop_Send_Gen_exact_coroutine3_Object;
     }
     goto rop_Send_Gen_exact_coroutine3_No;
     rop_Send_Gen_exact_coroutine3_Object:
-    exact_coroutine3_o = PyValue_AsKnownObjectBorrow(claimable_generator1_g);
+    exact_coroutine3_o = PyValue_AsKnownObjectBorrow(send_receiver_v);
     exact_coroutine3_type = ((PyObject *)(exact_coroutine3_o))->ob_type;
     exact_coroutine3_of = (&PyCoro_Type);
     exact_coroutine3_exact = (exact_coroutine3_type == exact_coroutine3_of);
-    exact_coroutine_r2 = exact_coroutine3_exact;
+    claimable_generator1_exact_coroutine = exact_coroutine3_exact;
     rop_Send_Gen_exact_coroutine3_rest:
-    if (exact_coroutine_r2) {
+    if (claimable_generator1_exact_coroutine) {
         goto rop_Send_Gen_claimable_generator1_Coroutine;
     }
     goto rop_Send_Gen_claimable_generator1_No;
     rop_Send_Gen_claimable_generator1_Coroutine:
-    claimable_generator1_coro = ((PyCoroObject *)(PyValue_AsKnownObjectBorrow(claimable_generator1_g)));
+    claimable_generator1_coro = ((PyCoroObject *)(PyValue_AsKnownObjectBorrow(send_receiver_v)));
     claimable_generator1_s = ((PyGenObject *)(claimable_generator1_coro));
     goto rop_Send_Gen_claimable_generator1_State;
     rop_Send_Gen_exact_coroutine3_No:
-    exact_coroutine_r2 = false;
+    claimable_generator1_exact_coroutine = false;
     goto rop_Send_Gen_exact_coroutine3_rest;
     rop_Send_Gen_claimable_generator1_No:
-    claimable_generator_r1 = false;
+    claimable_generator = false;
     goto rop_Send_Gen_claimable_generator1_rest;
     rop_Send_Gen_EnterFailed:
     PROCESS_ERROR_AT(RAISE, 169, this_instr);
@@ -29203,12 +30851,13 @@ IR_OUTLINED_HOT_JIT_ENTRY(Out_Send_Gen_entry)
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_Send_Gen);
             PyValue *const home_send_receiver = &IR_SLOT(IR_B(ir_word));
-            PyValueBorrow claimable_generator1_g;
+            PyValueBorrow send_receiver_v;
             PyValue *const home_send_value = &IR_SLOT((IR_B(ir_word) + 2));
-            PyValueBorrow claimable_generator1_v;
+            PyValueBorrow send_value_v;
             PyInterpreterState * default_eval_frame5_interp;
             void * default_eval_frame5_hook;
             bool default_eval_frame5_unhooked;
+            bool exact_generator4_is_object;
             PyObject * exact_generator4_o;
             PyTypeObject * exact_generator4_type;
             PyTypeObject * exact_generator4_of;
@@ -29224,6 +30873,7 @@ IR_OUTLINED_HOT_JIT_ENTRY(Out_Send_Gen_entry)
             PyValueBorrow g;
             PyValue sent;
             void * ret1;
+            bool exact_coroutine3_is_object;
             PyObject * exact_coroutine3_o;
             PyTypeObject * exact_coroutine3_type;
             PyTypeObject * exact_coroutine3_of;
@@ -29231,11 +30881,11 @@ IR_OUTLINED_HOT_JIT_ENTRY(Out_Send_Gen_entry)
             PyCoroObject * claimable_generator1_coro;
             _PyInterpreterFrame * c;
             PyGenObject * claimable_generator1_s;
-            bool claimable_generator_r1;
+            bool claimable_generator;
             bool claimable_generator1_may_claim;
-            bool exact_coroutine_r2;
-            bool exact_generator_r3;
-            bool default_eval_frame_r4;
+            bool claimable_generator1_exact_coroutine;
+            bool claimable_generator1_exact_generator;
+            bool claimable_generator1_default_eval_frame;
             IR_OUTLINE_HOT_GOTO(Out_Send_Gen_entry);
         }
 
@@ -29249,8 +30899,11 @@ IR_OUTLINED_HOT_JIT_ENTRY(Out_Send_Gen_entry)
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_Send_Virtual);
             PyValue *const home_send_value = &IR_SLOT((IR_B(ir_word) + 2));
+            PyValueBorrow send_value_v;
+            bool is_none;
             PyValue *const home_send_cursor = &IR_SLOT((IR_B(ir_word) + 1));
             PyValueBorrow cursor;
+            bool present;
             PyValue *const home_send_receiver = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow a0;
             PyValueBorrow a1;
@@ -29268,11 +30921,14 @@ IR_OUTLINED_HOT_JIT_ENTRY(Out_Send_Gen_entry)
             PyValue y;
             PyValue nc;
             PyValue rv;
-            if (Py_UNLIKELY(!PyValue_IsNone(PyValue_Borrow(IR_HOME_LOAD(home_send_value, B, 2))))) {
+            send_value_v = PyValue_Borrow(IR_HOME_LOAD(home_send_value, B, 2));
+            is_none = PyValue_IsNone(send_value_v);
+            if (Py_UNLIKELY(!(is_none))) {
                 JUMP_TO_PREDICTED(Send_Generic);
             }
             cursor = PyValue_Borrow(IR_HOME_LOAD(home_send_cursor, B, 1));
-            if (Py_UNLIKELY(!_PyValue_BorrowPresent(cursor))) {
+            present = _PyValue_BorrowPresent(cursor);
+            if (Py_UNLIKELY(!(present))) {
                 JUMP_TO_PREDICTED(Send_Generic);
             }
             a0 = PyValue_Borrow(IR_HOME_LOAD(home_send_receiver, B, 0));
@@ -29358,7 +31014,8 @@ IR_OUTLINED_HOT_JIT_ENTRY(Out_Send_Gen_entry)
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_Send_AsyncGen);
             PyValue *const home_send_receiver = &IR_SLOT(IR_B(ir_word));
-            PyValueBorrow exact_async_gen_a_send1_v;
+            PyValueBorrow send_receiver_v;
+            bool exact_async_gen_a_send1_is_object;
             PyObject * exact_async_gen_a_send1_o;
             PyTypeObject * exact_async_gen_a_send1_type;
             PyTypeObject * exact_async_gen_a_send1_of;
@@ -29383,13 +31040,14 @@ IR_OUTLINED_HOT_JIT_ENTRY(Out_Send_Gen_entry)
             PyValue nc;
             PyValue rv;
             bool is_asend;
-            exact_async_gen_a_send1_v = PyValue_Borrow(IR_HOME_LOAD(home_send_receiver, B, 0));
-            if (PyValue_IsPointerSpace(exact_async_gen_a_send1_v)) {
+            send_receiver_v = PyValue_Borrow(IR_HOME_LOAD(home_send_receiver, B, 0));
+            exact_async_gen_a_send1_is_object = PyValue_IsPointerSpace(send_receiver_v);
+            if (exact_async_gen_a_send1_is_object) {
                 goto rop_Send_AsyncGen_exact_async_gen_a_send1_Object;
             }
             goto rop_Send_AsyncGen_exact_async_gen_a_send1_No;
             rop_Send_AsyncGen_exact_async_gen_a_send1_Object:
-            exact_async_gen_a_send1_o = PyValue_AsKnownObjectBorrow(exact_async_gen_a_send1_v);
+            exact_async_gen_a_send1_o = PyValue_AsKnownObjectBorrow(send_receiver_v);
             exact_async_gen_a_send1_type = ((PyObject *)(exact_async_gen_a_send1_o))->ob_type;
             exact_async_gen_a_send1_of = (&_PyAsyncGenASend_Type);
             exact_async_gen_a_send1_exact = (exact_async_gen_a_send1_type == exact_async_gen_a_send1_of);
@@ -29488,7 +31146,9 @@ IR_OUTLINED_FN(Cold_Send_Observed_Moved) {
     (void)this_instr;
     next_instr += 1;
     PyValue *const home_send_receiver = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow send_receiver_v;
     PyValue *const home_send_value = &IR_SLOT((IR_B(ir_word) + 2));
+    PyValueBorrow send_value_v;
     bool won;
     PyValueBorrow g;
     PyValue sent;
@@ -29538,7 +31198,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_Send_Observed_Moved)
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_Send_Observed);
             PyValue *const home_send_receiver = &IR_SLOT(IR_B(ir_word));
+            PyValueBorrow send_receiver_v;
             PyValue *const home_send_value = &IR_SLOT((IR_B(ir_word) + 2));
+            PyValueBorrow send_value_v;
             bool won;
             PyValueBorrow g;
             PyValue sent;
@@ -29564,7 +31226,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_Send_Observed_Moved)
             PyValue nc;
             PyValue rv;
             PyValue w;
-            won = _PyRop_ClaimGenerator(tstate, PyValue_Borrow(IR_HOME_LOAD(home_send_receiver, B, 0)), PyValue_Borrow(IR_HOME_LOAD(home_send_value, B, 2)));
+            send_receiver_v = PyValue_Borrow(IR_HOME_LOAD(home_send_receiver, B, 0));
+            send_value_v = PyValue_Borrow(IR_HOME_LOAD(home_send_value, B, 2));
+            won = _PyRop_ClaimGenerator(tstate, send_receiver_v, send_value_v);
             if (won) {
                 goto rop_Send_Observed_Claim;
             }
@@ -29669,15 +31333,25 @@ IR_OUTLINED_JIT_ENTRY(Cold_Send_Observed_Moved)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow r;
+            bool both_inline_int;
+            int64_t int_scaled;
+            int64_t int_scaled1;
+            bool compare_scaled;
+            PyValue truth_object;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             PyValue z;
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-            if (Py_UNLIKELY(!PyValue_BothInlineInt(l, r))) {
+            both_inline_int = PyValue_BothInlineInt(l, r);
+            if (Py_UNLIKELY(!(both_inline_int))) {
                 JUMP_TO_PREDICTED(Compare_Generic);
             }
-            z = _PyRop_TruthObject(_PyRop_CompareScaled(ROP_RELATION_LT, _PyValue_IntScaled(l), _PyValue_IntScaled(r)), false);
+            int_scaled = _PyValue_IntScaled(l);
+            int_scaled1 = _PyValue_IntScaled(r);
+            compare_scaled = _PyRop_CompareScaled(ROP_RELATION_LT, int_scaled, int_scaled1);
+            truth_object = _PyRop_TruthObject(compare_scaled, false);
+            z = truth_object;
             if (!(ir_word & IR_F_LOCAL_B)) {
                 IR_HOME_WRITE(home_x, B, 0, PyValue_NULL);
             }
@@ -29708,15 +31382,25 @@ IR_OUTLINED_JIT_ENTRY(Cold_Send_Observed_Moved)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow r;
+            bool both_inline_int;
+            int64_t int_scaled;
+            int64_t int_scaled1;
+            bool compare_scaled;
+            PyValue truth_object;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             PyValue z;
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-            if (Py_UNLIKELY(!PyValue_BothInlineInt(l, r))) {
+            both_inline_int = PyValue_BothInlineInt(l, r);
+            if (Py_UNLIKELY(!(both_inline_int))) {
                 JUMP_TO_PREDICTED(Compare_Generic);
             }
-            z = _PyRop_TruthObject(_PyRop_CompareScaled(ROP_RELATION_LE, _PyValue_IntScaled(l), _PyValue_IntScaled(r)), false);
+            int_scaled = _PyValue_IntScaled(l);
+            int_scaled1 = _PyValue_IntScaled(r);
+            compare_scaled = _PyRop_CompareScaled(ROP_RELATION_LE, int_scaled, int_scaled1);
+            truth_object = _PyRop_TruthObject(compare_scaled, false);
+            z = truth_object;
             if (!(ir_word & IR_F_LOCAL_B)) {
                 IR_HOME_WRITE(home_x, B, 0, PyValue_NULL);
             }
@@ -29747,15 +31431,25 @@ IR_OUTLINED_JIT_ENTRY(Cold_Send_Observed_Moved)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow r;
+            bool both_inline_int;
+            int64_t int_scaled;
+            int64_t int_scaled1;
+            bool compare_scaled;
+            PyValue truth_object;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             PyValue z;
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-            if (Py_UNLIKELY(!PyValue_BothInlineInt(l, r))) {
+            both_inline_int = PyValue_BothInlineInt(l, r);
+            if (Py_UNLIKELY(!(both_inline_int))) {
                 JUMP_TO_PREDICTED(Compare_Generic);
             }
-            z = _PyRop_TruthObject(_PyRop_CompareScaled(ROP_RELATION_EQ, _PyValue_IntScaled(l), _PyValue_IntScaled(r)), false);
+            int_scaled = _PyValue_IntScaled(l);
+            int_scaled1 = _PyValue_IntScaled(r);
+            compare_scaled = _PyRop_CompareScaled(ROP_RELATION_EQ, int_scaled, int_scaled1);
+            truth_object = _PyRop_TruthObject(compare_scaled, false);
+            z = truth_object;
             if (!(ir_word & IR_F_LOCAL_B)) {
                 IR_HOME_WRITE(home_x, B, 0, PyValue_NULL);
             }
@@ -29786,15 +31480,25 @@ IR_OUTLINED_JIT_ENTRY(Cold_Send_Observed_Moved)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow r;
+            bool both_inline_int;
+            int64_t int_scaled;
+            int64_t int_scaled1;
+            bool compare_scaled;
+            PyValue truth_object;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             PyValue z;
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-            if (Py_UNLIKELY(!PyValue_BothInlineInt(l, r))) {
+            both_inline_int = PyValue_BothInlineInt(l, r);
+            if (Py_UNLIKELY(!(both_inline_int))) {
                 JUMP_TO_PREDICTED(Compare_Generic);
             }
-            z = _PyRop_TruthObject(_PyRop_CompareScaled(ROP_RELATION_NE, _PyValue_IntScaled(l), _PyValue_IntScaled(r)), false);
+            int_scaled = _PyValue_IntScaled(l);
+            int_scaled1 = _PyValue_IntScaled(r);
+            compare_scaled = _PyRop_CompareScaled(ROP_RELATION_NE, int_scaled, int_scaled1);
+            truth_object = _PyRop_TruthObject(compare_scaled, false);
+            z = truth_object;
             if (!(ir_word & IR_F_LOCAL_B)) {
                 IR_HOME_WRITE(home_x, B, 0, PyValue_NULL);
             }
@@ -29825,15 +31529,25 @@ IR_OUTLINED_JIT_ENTRY(Cold_Send_Observed_Moved)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow r;
+            bool both_inline_int;
+            int64_t int_scaled;
+            int64_t int_scaled1;
+            bool compare_scaled;
+            PyValue truth_object;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             PyValue z;
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-            if (Py_UNLIKELY(!PyValue_BothInlineInt(l, r))) {
+            both_inline_int = PyValue_BothInlineInt(l, r);
+            if (Py_UNLIKELY(!(both_inline_int))) {
                 JUMP_TO_PREDICTED(Compare_Generic);
             }
-            z = _PyRop_TruthObject(_PyRop_CompareScaled(ROP_RELATION_GT, _PyValue_IntScaled(l), _PyValue_IntScaled(r)), false);
+            int_scaled = _PyValue_IntScaled(l);
+            int_scaled1 = _PyValue_IntScaled(r);
+            compare_scaled = _PyRop_CompareScaled(ROP_RELATION_GT, int_scaled, int_scaled1);
+            truth_object = _PyRop_TruthObject(compare_scaled, false);
+            z = truth_object;
             if (!(ir_word & IR_F_LOCAL_B)) {
                 IR_HOME_WRITE(home_x, B, 0, PyValue_NULL);
             }
@@ -29864,15 +31578,25 @@ IR_OUTLINED_JIT_ENTRY(Cold_Send_Observed_Moved)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow r;
+            bool both_inline_int;
+            int64_t int_scaled;
+            int64_t int_scaled1;
+            bool compare_scaled;
+            PyValue truth_object;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             PyValue z;
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-            if (Py_UNLIKELY(!PyValue_BothInlineInt(l, r))) {
+            both_inline_int = PyValue_BothInlineInt(l, r);
+            if (Py_UNLIKELY(!(both_inline_int))) {
                 JUMP_TO_PREDICTED(Compare_Generic);
             }
-            z = _PyRop_TruthObject(_PyRop_CompareScaled(ROP_RELATION_GE, _PyValue_IntScaled(l), _PyValue_IntScaled(r)), false);
+            int_scaled = _PyValue_IntScaled(l);
+            int_scaled1 = _PyValue_IntScaled(r);
+            compare_scaled = _PyRop_CompareScaled(ROP_RELATION_GE, int_scaled, int_scaled1);
+            truth_object = _PyRop_TruthObject(compare_scaled, false);
+            z = truth_object;
             if (!(ir_word & IR_F_LOCAL_B)) {
                 IR_HOME_WRITE(home_x, B, 0, PyValue_NULL);
             }
@@ -29903,15 +31627,21 @@ IR_OUTLINED_JIT_ENTRY(Cold_Send_Observed_Moved)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow r;
+            bool both_inline_float;
+            bool compare_floats;
+            PyValue truth_object;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             PyValue z;
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-            if (Py_UNLIKELY(!_PyRop_BothInlineFloat(l, r))) {
+            both_inline_float = _PyRop_BothInlineFloat(l, r);
+            if (Py_UNLIKELY(!(both_inline_float))) {
                 JUMP_TO_PREDICTED(Compare_Generic);
             }
-            z = _PyRop_TruthObject(_PyRop_CompareFloats(ROP_RELATION_LT, l, r), false);
+            compare_floats = _PyRop_CompareFloats(ROP_RELATION_LT, l, r);
+            truth_object = _PyRop_TruthObject(compare_floats, false);
+            z = truth_object;
             if (!(ir_word & IR_F_LOCAL_B)) {
                 IR_HOME_WRITE(home_x, B, 0, PyValue_NULL);
             }
@@ -29942,15 +31672,21 @@ IR_OUTLINED_JIT_ENTRY(Cold_Send_Observed_Moved)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow r;
+            bool both_inline_float;
+            bool compare_floats;
+            PyValue truth_object;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             PyValue z;
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-            if (Py_UNLIKELY(!_PyRop_BothInlineFloat(l, r))) {
+            both_inline_float = _PyRop_BothInlineFloat(l, r);
+            if (Py_UNLIKELY(!(both_inline_float))) {
                 JUMP_TO_PREDICTED(Compare_Generic);
             }
-            z = _PyRop_TruthObject(_PyRop_CompareFloats(ROP_RELATION_LE, l, r), false);
+            compare_floats = _PyRop_CompareFloats(ROP_RELATION_LE, l, r);
+            truth_object = _PyRop_TruthObject(compare_floats, false);
+            z = truth_object;
             if (!(ir_word & IR_F_LOCAL_B)) {
                 IR_HOME_WRITE(home_x, B, 0, PyValue_NULL);
             }
@@ -29981,15 +31717,21 @@ IR_OUTLINED_JIT_ENTRY(Cold_Send_Observed_Moved)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow r;
+            bool both_inline_float;
+            bool compare_floats;
+            PyValue truth_object;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             PyValue z;
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-            if (Py_UNLIKELY(!_PyRop_BothInlineFloat(l, r))) {
+            both_inline_float = _PyRop_BothInlineFloat(l, r);
+            if (Py_UNLIKELY(!(both_inline_float))) {
                 JUMP_TO_PREDICTED(Compare_Generic);
             }
-            z = _PyRop_TruthObject(_PyRop_CompareFloats(ROP_RELATION_EQ, l, r), false);
+            compare_floats = _PyRop_CompareFloats(ROP_RELATION_EQ, l, r);
+            truth_object = _PyRop_TruthObject(compare_floats, false);
+            z = truth_object;
             if (!(ir_word & IR_F_LOCAL_B)) {
                 IR_HOME_WRITE(home_x, B, 0, PyValue_NULL);
             }
@@ -30020,15 +31762,21 @@ IR_OUTLINED_JIT_ENTRY(Cold_Send_Observed_Moved)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow r;
+            bool both_inline_float;
+            bool compare_floats;
+            PyValue truth_object;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             PyValue z;
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-            if (Py_UNLIKELY(!_PyRop_BothInlineFloat(l, r))) {
+            both_inline_float = _PyRop_BothInlineFloat(l, r);
+            if (Py_UNLIKELY(!(both_inline_float))) {
                 JUMP_TO_PREDICTED(Compare_Generic);
             }
-            z = _PyRop_TruthObject(_PyRop_CompareFloats(ROP_RELATION_NE, l, r), false);
+            compare_floats = _PyRop_CompareFloats(ROP_RELATION_NE, l, r);
+            truth_object = _PyRop_TruthObject(compare_floats, false);
+            z = truth_object;
             if (!(ir_word & IR_F_LOCAL_B)) {
                 IR_HOME_WRITE(home_x, B, 0, PyValue_NULL);
             }
@@ -30059,15 +31807,21 @@ IR_OUTLINED_JIT_ENTRY(Cold_Send_Observed_Moved)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow r;
+            bool both_inline_float;
+            bool compare_floats;
+            PyValue truth_object;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             PyValue z;
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-            if (Py_UNLIKELY(!_PyRop_BothInlineFloat(l, r))) {
+            both_inline_float = _PyRop_BothInlineFloat(l, r);
+            if (Py_UNLIKELY(!(both_inline_float))) {
                 JUMP_TO_PREDICTED(Compare_Generic);
             }
-            z = _PyRop_TruthObject(_PyRop_CompareFloats(ROP_RELATION_GT, l, r), false);
+            compare_floats = _PyRop_CompareFloats(ROP_RELATION_GT, l, r);
+            truth_object = _PyRop_TruthObject(compare_floats, false);
+            z = truth_object;
             if (!(ir_word & IR_F_LOCAL_B)) {
                 IR_HOME_WRITE(home_x, B, 0, PyValue_NULL);
             }
@@ -30098,15 +31852,21 @@ IR_OUTLINED_JIT_ENTRY(Cold_Send_Observed_Moved)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow r;
+            bool both_inline_float;
+            bool compare_floats;
+            PyValue truth_object;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             PyValue z;
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-            if (Py_UNLIKELY(!_PyRop_BothInlineFloat(l, r))) {
+            both_inline_float = _PyRop_BothInlineFloat(l, r);
+            if (Py_UNLIKELY(!(both_inline_float))) {
                 JUMP_TO_PREDICTED(Compare_Generic);
             }
-            z = _PyRop_TruthObject(_PyRop_CompareFloats(ROP_RELATION_GE, l, r), false);
+            compare_floats = _PyRop_CompareFloats(ROP_RELATION_GE, l, r);
+            truth_object = _PyRop_TruthObject(compare_floats, false);
+            z = truth_object;
             if (!(ir_word & IR_F_LOCAL_B)) {
                 IR_HOME_WRITE(home_x, B, 0, PyValue_NULL);
             }
@@ -30137,25 +31897,30 @@ IR_OUTLINED_JIT_ENTRY(Cold_Send_Observed_Moved)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow r;
+            bool exact_str3_is_object;
             PyObject * exact_str3_o;
             PyTypeObject * exact_str3_type;
             PyTypeObject * exact_str3_of;
             bool exact_str3_exact;
+            bool exact_str2_is_object;
             PyObject * exact_str2_o;
             PyTypeObject * exact_str2_type;
             PyTypeObject * exact_str2_of;
             bool exact_str2_exact;
+            bool equal_strings;
+            PyValue truth_object;
             PyValue own_x = PyValue_NULL;
             PyValue own_y = PyValue_NULL;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             PyValue z;
-            bool both_exact_str_r1;
+            bool both_exact_str;
             bool both_exact_str1_b_str;
             bool both_exact_str1_a_str;
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-            if (PyValue_IsPointerSpace(l)) {
+            exact_str3_is_object = PyValue_IsPointerSpace(l);
+            if (exact_str3_is_object) {
                 goto rop_Compare_Str_EQ_exact_str3_Object;
             }
             goto rop_Compare_Str_EQ_exact_str3_No;
@@ -30171,7 +31936,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Send_Observed_Moved)
             }
             goto rop_Compare_Str_EQ_both_exact_str1_No;
             rop_Compare_Str_EQ_both_exact_str1_First:
-            if (PyValue_IsPointerSpace(r)) {
+            exact_str2_is_object = PyValue_IsPointerSpace(r);
+            if (exact_str2_is_object) {
                 goto rop_Compare_Str_EQ_exact_str2_Object;
             }
             goto rop_Compare_Str_EQ_exact_str2_No;
@@ -30182,12 +31948,14 @@ IR_OUTLINED_JIT_ENTRY(Cold_Send_Observed_Moved)
             exact_str2_exact = (exact_str2_type == exact_str2_of);
             both_exact_str1_b_str = exact_str2_exact;
             rop_Compare_Str_EQ_exact_str2_rest:
-            both_exact_str_r1 = both_exact_str1_b_str;
+            both_exact_str = both_exact_str1_b_str;
             rop_Compare_Str_EQ_both_exact_str1_rest:
-            if (Py_UNLIKELY(!(both_exact_str_r1))) {
+            if (Py_UNLIKELY(!(both_exact_str))) {
                 JUMP_TO_PREDICTED(Compare_Generic);
             }
-            z = _PyRop_TruthObject(_PyRop_EqualStrings(ROP_RELATION_EQ, l, r), false);
+            equal_strings = _PyRop_EqualStrings(ROP_RELATION_EQ, l, r);
+            truth_object = _PyRop_TruthObject(equal_strings, false);
+            z = truth_object;
             if (!(ir_word & IR_F_LOCAL_B)) {
                 own_x = IR_HOME_TAKE(home_x, B, 0);
             }
@@ -30223,7 +31991,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Send_Observed_Moved)
             both_exact_str1_a_str = false;
             goto rop_Compare_Str_EQ_exact_str3_rest;
             rop_Compare_Str_EQ_both_exact_str1_No:
-            both_exact_str_r1 = false;
+            both_exact_str = false;
             goto rop_Compare_Str_EQ_both_exact_str1_rest;
             rop_Compare_Str_EQ_exact_str2_No:
             both_exact_str1_b_str = false;
@@ -30243,25 +32011,30 @@ IR_OUTLINED_JIT_ENTRY(Cold_Send_Observed_Moved)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow r;
+            bool exact_str3_is_object;
             PyObject * exact_str3_o;
             PyTypeObject * exact_str3_type;
             PyTypeObject * exact_str3_of;
             bool exact_str3_exact;
+            bool exact_str2_is_object;
             PyObject * exact_str2_o;
             PyTypeObject * exact_str2_type;
             PyTypeObject * exact_str2_of;
             bool exact_str2_exact;
+            bool equal_strings;
+            PyValue truth_object;
             PyValue own_x = PyValue_NULL;
             PyValue own_y = PyValue_NULL;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             PyValue z;
-            bool both_exact_str_r1;
+            bool both_exact_str;
             bool both_exact_str1_b_str;
             bool both_exact_str1_a_str;
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-            if (PyValue_IsPointerSpace(l)) {
+            exact_str3_is_object = PyValue_IsPointerSpace(l);
+            if (exact_str3_is_object) {
                 goto rop_Compare_Str_NE_exact_str3_Object;
             }
             goto rop_Compare_Str_NE_exact_str3_No;
@@ -30277,7 +32050,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Send_Observed_Moved)
             }
             goto rop_Compare_Str_NE_both_exact_str1_No;
             rop_Compare_Str_NE_both_exact_str1_First:
-            if (PyValue_IsPointerSpace(r)) {
+            exact_str2_is_object = PyValue_IsPointerSpace(r);
+            if (exact_str2_is_object) {
                 goto rop_Compare_Str_NE_exact_str2_Object;
             }
             goto rop_Compare_Str_NE_exact_str2_No;
@@ -30288,12 +32062,14 @@ IR_OUTLINED_JIT_ENTRY(Cold_Send_Observed_Moved)
             exact_str2_exact = (exact_str2_type == exact_str2_of);
             both_exact_str1_b_str = exact_str2_exact;
             rop_Compare_Str_NE_exact_str2_rest:
-            both_exact_str_r1 = both_exact_str1_b_str;
+            both_exact_str = both_exact_str1_b_str;
             rop_Compare_Str_NE_both_exact_str1_rest:
-            if (Py_UNLIKELY(!(both_exact_str_r1))) {
+            if (Py_UNLIKELY(!(both_exact_str))) {
                 JUMP_TO_PREDICTED(Compare_Generic);
             }
-            z = _PyRop_TruthObject(_PyRop_EqualStrings(ROP_RELATION_NE, l, r), false);
+            equal_strings = _PyRop_EqualStrings(ROP_RELATION_NE, l, r);
+            truth_object = _PyRop_TruthObject(equal_strings, false);
+            z = truth_object;
             if (!(ir_word & IR_F_LOCAL_B)) {
                 own_x = IR_HOME_TAKE(home_x, B, 0);
             }
@@ -30329,7 +32105,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Send_Observed_Moved)
             both_exact_str1_a_str = false;
             goto rop_Compare_Str_NE_exact_str3_rest;
             rop_Compare_Str_NE_both_exact_str1_No:
-            both_exact_str_r1 = false;
+            both_exact_str = false;
             goto rop_Compare_Str_NE_both_exact_str1_rest;
             rop_Compare_Str_NE_exact_str2_No:
             both_exact_str1_b_str = false;
@@ -30349,6 +32125,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Send_Observed_Moved)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow r;
+            bool same;
+            PyValue truth_object;
             PyValue own_x = PyValue_NULL;
             PyValue own_y = PyValue_NULL;
             PyValue old_dst;
@@ -30356,7 +32134,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_Send_Observed_Moved)
             PyValue z;
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-            z = _PyRop_TruthObject(PyValue_Is(l, r), (uint32_t)IR_D(ir_word));
+            same = PyValue_Is(l, r);
+            truth_object = _PyRop_TruthObject(same, (uint32_t)IR_D(ir_word));
+            z = truth_object;
             if (!(ir_word & IR_F_LOCAL_B)) {
                 own_x = IR_HOME_TAKE(home_x, B, 0);
             }
@@ -30403,15 +32183,19 @@ IR_OUTLINED_FN(Cold_Contains_Set_set_test_at_origin1_Failed) {
     (void)this_instr;
     next_instr += 2;
     PyValue *const home_container = &IR_SLOT(IR_C(ir_word));
+    PyValueBorrow container_v;
+    bool exact_any_set;
     PyValue *const home_item = &IR_SLOT(IR_B(ir_word));
     PyValueBorrow a0;
     PyValueBorrow a1;
     int ret1;
+    PyValue truth_object;
     PyValue own_item = PyValue_NULL;
     PyValue own_container = PyValue_NULL;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
     _PyRopSrcs srcs2;
+    PyValue truth_object1;
     PyValue z;
     bool set_test_at_origin1_hit;
     goto rop_Contains_Set_set_test_at_origin1_Failed;
@@ -30433,18 +32217,24 @@ IR_OUTLINED_JIT_ENTRY(Cold_Contains_Set_set_test_at_origin1_Failed)
             next_instr += 2;
             INSTRUCTION_STATS(ROP_HANDLER_Contains_Set);
             PyValue *const home_container = &IR_SLOT(IR_C(ir_word));
+            PyValueBorrow container_v;
+            bool exact_any_set;
             PyValue *const home_item = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow a0;
             PyValueBorrow a1;
             int ret1;
+            PyValue truth_object;
             PyValue own_item = PyValue_NULL;
             PyValue own_container = PyValue_NULL;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             _PyRopSrcs srcs2;
+            PyValue truth_object1;
             PyValue z;
             bool set_test_at_origin1_hit;
-            if (Py_UNLIKELY(!_PyRop_ExactAnySet(PyValue_Borrow(IR_HOME_LOAD(home_container, C, 0))))) {
+            container_v = PyValue_Borrow(IR_HOME_LOAD(home_container, C, 0));
+            exact_any_set = _PyRop_ExactAnySet(container_v);
+            if (Py_UNLIKELY(!(exact_any_set))) {
                 JUMP_TO_PREDICTED(Contains_Generic);
             }
             a0 = PyValue_Borrow(IR_HOME_LOAD(home_item, B, 0));
@@ -30465,7 +32255,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Contains_Set_set_test_at_origin1_Failed)
             }
             goto rop_Contains_Set_set_test_at_origin1_Not;
             rop_Contains_Set_set_test_at_origin1_Is:
-            z = _PyRop_TruthObject(true, (uint32_t)IR_D(ir_word));
+            truth_object = _PyRop_TruthObject(true, (uint32_t)IR_D(ir_word));
+            z = truth_object;
             rop_Contains_Set_Finish:
             if (!(ir_word & IR_F_LOCAL_B)) {
                 own_item = IR_HOME_TAKE(home_item, B, 0);
@@ -30502,7 +32293,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Contains_Set_set_test_at_origin1_Failed)
             set_test_at_origin1_hit = false;
             goto rop_Contains_Set_set_test_at_origin1_Said;
             rop_Contains_Set_set_test_at_origin1_Not:
-            z = _PyRop_TruthObject(false, (uint32_t)IR_D(ir_word));
+            truth_object1 = _PyRop_TruthObject(false, (uint32_t)IR_D(ir_word));
+            z = truth_object1;
             goto rop_Contains_Set_Finish;
         }
 
@@ -30519,15 +32311,19 @@ IR_OUTLINED_FN(Cold_Contains_Dict_dict_test_at_origin1_Failed) {
     (void)this_instr;
     next_instr += 2;
     PyValue *const home_container = &IR_SLOT(IR_C(ir_word));
+    PyValueBorrow container_v;
+    bool exact_any_dict;
     PyValue *const home_item = &IR_SLOT(IR_B(ir_word));
     PyValueBorrow a0;
     PyValueBorrow a1;
     int ret1;
+    PyValue truth_object;
     PyValue own_item = PyValue_NULL;
     PyValue own_container = PyValue_NULL;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
     _PyRopSrcs srcs2;
+    PyValue truth_object1;
     PyValue z;
     bool dict_test_at_origin1_hit;
     goto rop_Contains_Dict_dict_test_at_origin1_Failed;
@@ -30549,18 +32345,24 @@ IR_OUTLINED_JIT_ENTRY(Cold_Contains_Dict_dict_test_at_origin1_Failed)
             next_instr += 2;
             INSTRUCTION_STATS(ROP_HANDLER_Contains_Dict);
             PyValue *const home_container = &IR_SLOT(IR_C(ir_word));
+            PyValueBorrow container_v;
+            bool exact_any_dict;
             PyValue *const home_item = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow a0;
             PyValueBorrow a1;
             int ret1;
+            PyValue truth_object;
             PyValue own_item = PyValue_NULL;
             PyValue own_container = PyValue_NULL;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             _PyRopSrcs srcs2;
+            PyValue truth_object1;
             PyValue z;
             bool dict_test_at_origin1_hit;
-            if (Py_UNLIKELY(!_PyRop_ExactAnyDict(PyValue_Borrow(IR_HOME_LOAD(home_container, C, 0))))) {
+            container_v = PyValue_Borrow(IR_HOME_LOAD(home_container, C, 0));
+            exact_any_dict = _PyRop_ExactAnyDict(container_v);
+            if (Py_UNLIKELY(!(exact_any_dict))) {
                 JUMP_TO_PREDICTED(Contains_Generic);
             }
             a0 = PyValue_Borrow(IR_HOME_LOAD(home_item, B, 0));
@@ -30581,7 +32383,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Contains_Dict_dict_test_at_origin1_Failed)
             }
             goto rop_Contains_Dict_dict_test_at_origin1_Not;
             rop_Contains_Dict_dict_test_at_origin1_Is:
-            z = _PyRop_TruthObject(true, (uint32_t)IR_D(ir_word));
+            truth_object = _PyRop_TruthObject(true, (uint32_t)IR_D(ir_word));
+            z = truth_object;
             rop_Contains_Dict_Finish:
             if (!(ir_word & IR_F_LOCAL_B)) {
                 own_item = IR_HOME_TAKE(home_item, B, 0);
@@ -30618,7 +32421,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Contains_Dict_dict_test_at_origin1_Failed)
             dict_test_at_origin1_hit = false;
             goto rop_Contains_Dict_dict_test_at_origin1_Said;
             rop_Contains_Dict_dict_test_at_origin1_Not:
-            z = _PyRop_TruthObject(false, (uint32_t)IR_D(ir_word));
+            truth_object1 = _PyRop_TruthObject(false, (uint32_t)IR_D(ir_word));
+            z = truth_object1;
             goto rop_Contains_Dict_Finish;
         }
 
@@ -30635,14 +32439,18 @@ IR_OUTLINED_JIT_ENTRY(Cold_Contains_Dict_dict_test_at_origin1_Failed)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow r;
+            bool same;
+            bool same_bool;
             PyValue own_x = PyValue_NULL;
             PyValue own_y = PyValue_NULL;
             bool hit;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B)) == (0));
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, A, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, B, 0));
-            hit = PyValue_Is(l, r);
-            if (_PyRop_SameBool((((uint32_t)IR_C(ir_word) >> 3) & 0x1), hit)) {
+            same = PyValue_Is(l, r);
+            hit = same;
+            same_bool = _PyRop_SameBool((((uint32_t)IR_C(ir_word) >> 3) & 0x1), hit);
+            if (same_bool) {
                 goto rop_TestBranch_Identity_TT_Taken;
             }
             goto rop_TestBranch_Identity_TT_Fall;
@@ -30697,13 +32505,17 @@ IR_OUTLINED_JIT_ENTRY(Cold_Contains_Dict_dict_test_at_origin1_Failed)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow r;
+            bool same;
+            bool same_bool;
             PyValue own_x = PyValue_NULL;
             PyValue own_y = PyValue_NULL;
             bool hit;
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, A, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, B, 0));
-            hit = PyValue_Is(l, r);
-            if (_PyRop_SameBool((((uint32_t)IR_C(ir_word) >> 3) & 0x1), hit)) {
+            same = PyValue_Is(l, r);
+            hit = same;
+            same_bool = _PyRop_SameBool((((uint32_t)IR_C(ir_word) >> 3) & 0x1), hit);
+            if (same_bool) {
                 goto rop_TestBranch_Identity_Taken;
             }
             goto rop_TestBranch_Identity_Fall;
@@ -30766,14 +32578,26 @@ IR_OUTLINED_JIT_ENTRY(Cold_Contains_Dict_dict_test_at_origin1_Failed)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow r;
+            bool both_inline_int;
+            uint32_t relation_of;
+            int64_t int_scaled;
+            int64_t int_scaled1;
+            bool compare_scaled;
+            bool same_bool;
             bool hit;
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, A, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, B, 0));
-            if (Py_UNLIKELY(!PyValue_BothInlineInt(l, r))) {
+            both_inline_int = PyValue_BothInlineInt(l, r);
+            if (Py_UNLIKELY(!(both_inline_int))) {
                 JUMP_TO_PREDICTED(TestBranch_Generic);
             }
-            hit = _PyRop_CompareScaled(_PyRop_RelationOf(ROP_BRANCHTEST_TEST_LT), _PyValue_IntScaled(l), _PyValue_IntScaled(r));
-            if (_PyRop_SameBool((((uint32_t)IR_C(ir_word) >> 3) & 0x1), hit)) {
+            relation_of = _PyRop_RelationOf(ROP_BRANCHTEST_TEST_LT);
+            int_scaled = _PyValue_IntScaled(l);
+            int_scaled1 = _PyValue_IntScaled(r);
+            compare_scaled = _PyRop_CompareScaled(relation_of, int_scaled, int_scaled1);
+            hit = compare_scaled;
+            same_bool = _PyRop_SameBool((((uint32_t)IR_C(ir_word) >> 3) & 0x1), hit);
+            if (same_bool) {
                 goto rop_TestBranch_Int_TEST_LT_Taken;
             }
             goto rop_TestBranch_Int_TEST_LT_Fall;
@@ -30808,15 +32632,27 @@ IR_OUTLINED_JIT_ENTRY(Cold_Contains_Dict_dict_test_at_origin1_Failed)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow r;
+            bool both_inline_int;
+            uint32_t relation_of;
+            int64_t int_scaled;
+            int64_t int_scaled1;
+            bool compare_scaled;
+            bool same_bool;
             bool hit;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B)) == (IR_F_LOCAL_A | IR_F_LOCAL_B));
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, A, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, B, 0));
-            if (Py_UNLIKELY(!PyValue_BothInlineInt(l, r))) {
+            both_inline_int = PyValue_BothInlineInt(l, r);
+            if (Py_UNLIKELY(!(both_inline_int))) {
                 JUMP_TO_PREDICTED(TestBranch_Generic);
             }
-            hit = _PyRop_CompareScaled(_PyRop_RelationOf(ROP_BRANCHTEST_TEST_LE), _PyValue_IntScaled(l), _PyValue_IntScaled(r));
-            if (_PyRop_SameBool((((uint32_t)IR_C(ir_word) >> 3) & 0x1), hit)) {
+            relation_of = _PyRop_RelationOf(ROP_BRANCHTEST_TEST_LE);
+            int_scaled = _PyValue_IntScaled(l);
+            int_scaled1 = _PyValue_IntScaled(r);
+            compare_scaled = _PyRop_CompareScaled(relation_of, int_scaled, int_scaled1);
+            hit = compare_scaled;
+            same_bool = _PyRop_SameBool((((uint32_t)IR_C(ir_word) >> 3) & 0x1), hit);
+            if (same_bool) {
                 goto rop_TestBranch_Int_TEST_LE_LL_Taken;
             }
             goto rop_TestBranch_Int_TEST_LE_LL_Fall;
@@ -30839,14 +32675,26 @@ IR_OUTLINED_JIT_ENTRY(Cold_Contains_Dict_dict_test_at_origin1_Failed)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow r;
+            bool both_inline_int;
+            uint32_t relation_of;
+            int64_t int_scaled;
+            int64_t int_scaled1;
+            bool compare_scaled;
+            bool same_bool;
             bool hit;
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, A, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, B, 0));
-            if (Py_UNLIKELY(!PyValue_BothInlineInt(l, r))) {
+            both_inline_int = PyValue_BothInlineInt(l, r);
+            if (Py_UNLIKELY(!(both_inline_int))) {
                 JUMP_TO_PREDICTED(TestBranch_Generic);
             }
-            hit = _PyRop_CompareScaled(_PyRop_RelationOf(ROP_BRANCHTEST_TEST_LE), _PyValue_IntScaled(l), _PyValue_IntScaled(r));
-            if (_PyRop_SameBool((((uint32_t)IR_C(ir_word) >> 3) & 0x1), hit)) {
+            relation_of = _PyRop_RelationOf(ROP_BRANCHTEST_TEST_LE);
+            int_scaled = _PyValue_IntScaled(l);
+            int_scaled1 = _PyValue_IntScaled(r);
+            compare_scaled = _PyRop_CompareScaled(relation_of, int_scaled, int_scaled1);
+            hit = compare_scaled;
+            same_bool = _PyRop_SameBool((((uint32_t)IR_C(ir_word) >> 3) & 0x1), hit);
+            if (same_bool) {
                 goto rop_TestBranch_Int_TEST_LE_Taken;
             }
             goto rop_TestBranch_Int_TEST_LE_Fall;
@@ -30881,15 +32729,27 @@ IR_OUTLINED_JIT_ENTRY(Cold_Contains_Dict_dict_test_at_origin1_Failed)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow r;
+            bool both_inline_int;
+            uint32_t relation_of;
+            int64_t int_scaled;
+            int64_t int_scaled1;
+            bool compare_scaled;
+            bool same_bool;
             bool hit;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B)) == (0));
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, A, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, B, 0));
-            if (Py_UNLIKELY(!PyValue_BothInlineInt(l, r))) {
+            both_inline_int = PyValue_BothInlineInt(l, r);
+            if (Py_UNLIKELY(!(both_inline_int))) {
                 JUMP_TO_PREDICTED(TestBranch_Generic);
             }
-            hit = _PyRop_CompareScaled(_PyRop_RelationOf(ROP_BRANCHTEST_TEST_EQ), _PyValue_IntScaled(l), _PyValue_IntScaled(r));
-            if (_PyRop_SameBool((((uint32_t)IR_C(ir_word) >> 3) & 0x1), hit)) {
+            relation_of = _PyRop_RelationOf(ROP_BRANCHTEST_TEST_EQ);
+            int_scaled = _PyValue_IntScaled(l);
+            int_scaled1 = _PyValue_IntScaled(r);
+            compare_scaled = _PyRop_CompareScaled(relation_of, int_scaled, int_scaled1);
+            hit = compare_scaled;
+            same_bool = _PyRop_SameBool((((uint32_t)IR_C(ir_word) >> 3) & 0x1), hit);
+            if (same_bool) {
                 goto rop_TestBranch_Int_TEST_EQ_TT_Taken;
             }
             goto rop_TestBranch_Int_TEST_EQ_TT_Fall;
@@ -30916,14 +32776,26 @@ IR_OUTLINED_JIT_ENTRY(Cold_Contains_Dict_dict_test_at_origin1_Failed)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow r;
+            bool both_inline_int;
+            uint32_t relation_of;
+            int64_t int_scaled;
+            int64_t int_scaled1;
+            bool compare_scaled;
+            bool same_bool;
             bool hit;
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, A, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, B, 0));
-            if (Py_UNLIKELY(!PyValue_BothInlineInt(l, r))) {
+            both_inline_int = PyValue_BothInlineInt(l, r);
+            if (Py_UNLIKELY(!(both_inline_int))) {
                 JUMP_TO_PREDICTED(TestBranch_Generic);
             }
-            hit = _PyRop_CompareScaled(_PyRop_RelationOf(ROP_BRANCHTEST_TEST_EQ), _PyValue_IntScaled(l), _PyValue_IntScaled(r));
-            if (_PyRop_SameBool((((uint32_t)IR_C(ir_word) >> 3) & 0x1), hit)) {
+            relation_of = _PyRop_RelationOf(ROP_BRANCHTEST_TEST_EQ);
+            int_scaled = _PyValue_IntScaled(l);
+            int_scaled1 = _PyValue_IntScaled(r);
+            compare_scaled = _PyRop_CompareScaled(relation_of, int_scaled, int_scaled1);
+            hit = compare_scaled;
+            same_bool = _PyRop_SameBool((((uint32_t)IR_C(ir_word) >> 3) & 0x1), hit);
+            if (same_bool) {
                 goto rop_TestBranch_Int_TEST_EQ_Taken;
             }
             goto rop_TestBranch_Int_TEST_EQ_Fall;
@@ -30958,15 +32830,27 @@ IR_OUTLINED_JIT_ENTRY(Cold_Contains_Dict_dict_test_at_origin1_Failed)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow r;
+            bool both_inline_int;
+            uint32_t relation_of;
+            int64_t int_scaled;
+            int64_t int_scaled1;
+            bool compare_scaled;
+            bool same_bool;
             bool hit;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B)) == (IR_F_LOCAL_A | IR_F_LOCAL_B));
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, A, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, B, 0));
-            if (Py_UNLIKELY(!PyValue_BothInlineInt(l, r))) {
+            both_inline_int = PyValue_BothInlineInt(l, r);
+            if (Py_UNLIKELY(!(both_inline_int))) {
                 JUMP_TO_PREDICTED(TestBranch_Generic);
             }
-            hit = _PyRop_CompareScaled(_PyRop_RelationOf(ROP_BRANCHTEST_TEST_NE), _PyValue_IntScaled(l), _PyValue_IntScaled(r));
-            if (_PyRop_SameBool((((uint32_t)IR_C(ir_word) >> 3) & 0x1), hit)) {
+            relation_of = _PyRop_RelationOf(ROP_BRANCHTEST_TEST_NE);
+            int_scaled = _PyValue_IntScaled(l);
+            int_scaled1 = _PyValue_IntScaled(r);
+            compare_scaled = _PyRop_CompareScaled(relation_of, int_scaled, int_scaled1);
+            hit = compare_scaled;
+            same_bool = _PyRop_SameBool((((uint32_t)IR_C(ir_word) >> 3) & 0x1), hit);
+            if (same_bool) {
                 goto rop_TestBranch_Int_TEST_NE_LL_Taken;
             }
             goto rop_TestBranch_Int_TEST_NE_LL_Fall;
@@ -30989,15 +32873,27 @@ IR_OUTLINED_JIT_ENTRY(Cold_Contains_Dict_dict_test_at_origin1_Failed)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow r;
+            bool both_inline_int;
+            uint32_t relation_of;
+            int64_t int_scaled;
+            int64_t int_scaled1;
+            bool compare_scaled;
+            bool same_bool;
             bool hit;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B)) == (0));
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, A, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, B, 0));
-            if (Py_UNLIKELY(!PyValue_BothInlineInt(l, r))) {
+            both_inline_int = PyValue_BothInlineInt(l, r);
+            if (Py_UNLIKELY(!(both_inline_int))) {
                 JUMP_TO_PREDICTED(TestBranch_Generic);
             }
-            hit = _PyRop_CompareScaled(_PyRop_RelationOf(ROP_BRANCHTEST_TEST_NE), _PyValue_IntScaled(l), _PyValue_IntScaled(r));
-            if (_PyRop_SameBool((((uint32_t)IR_C(ir_word) >> 3) & 0x1), hit)) {
+            relation_of = _PyRop_RelationOf(ROP_BRANCHTEST_TEST_NE);
+            int_scaled = _PyValue_IntScaled(l);
+            int_scaled1 = _PyValue_IntScaled(r);
+            compare_scaled = _PyRop_CompareScaled(relation_of, int_scaled, int_scaled1);
+            hit = compare_scaled;
+            same_bool = _PyRop_SameBool((((uint32_t)IR_C(ir_word) >> 3) & 0x1), hit);
+            if (same_bool) {
                 goto rop_TestBranch_Int_TEST_NE_TT_Taken;
             }
             goto rop_TestBranch_Int_TEST_NE_TT_Fall;
@@ -31024,15 +32920,27 @@ IR_OUTLINED_JIT_ENTRY(Cold_Contains_Dict_dict_test_at_origin1_Failed)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow r;
+            bool both_inline_int;
+            uint32_t relation_of;
+            int64_t int_scaled;
+            int64_t int_scaled1;
+            bool compare_scaled;
+            bool same_bool;
             bool hit;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B)) == (IR_F_LOCAL_B));
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, A, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, B, 0));
-            if (Py_UNLIKELY(!PyValue_BothInlineInt(l, r))) {
+            both_inline_int = PyValue_BothInlineInt(l, r);
+            if (Py_UNLIKELY(!(both_inline_int))) {
                 JUMP_TO_PREDICTED(TestBranch_Generic);
             }
-            hit = _PyRop_CompareScaled(_PyRop_RelationOf(ROP_BRANCHTEST_TEST_NE), _PyValue_IntScaled(l), _PyValue_IntScaled(r));
-            if (_PyRop_SameBool((((uint32_t)IR_C(ir_word) >> 3) & 0x1), hit)) {
+            relation_of = _PyRop_RelationOf(ROP_BRANCHTEST_TEST_NE);
+            int_scaled = _PyValue_IntScaled(l);
+            int_scaled1 = _PyValue_IntScaled(r);
+            compare_scaled = _PyRop_CompareScaled(relation_of, int_scaled, int_scaled1);
+            hit = compare_scaled;
+            same_bool = _PyRop_SameBool((((uint32_t)IR_C(ir_word) >> 3) & 0x1), hit);
+            if (same_bool) {
                 goto rop_TestBranch_Int_TEST_NE_TL_Taken;
             }
             goto rop_TestBranch_Int_TEST_NE_TL_Fall;
@@ -31057,14 +32965,26 @@ IR_OUTLINED_JIT_ENTRY(Cold_Contains_Dict_dict_test_at_origin1_Failed)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow r;
+            bool both_inline_int;
+            uint32_t relation_of;
+            int64_t int_scaled;
+            int64_t int_scaled1;
+            bool compare_scaled;
+            bool same_bool;
             bool hit;
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, A, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, B, 0));
-            if (Py_UNLIKELY(!PyValue_BothInlineInt(l, r))) {
+            both_inline_int = PyValue_BothInlineInt(l, r);
+            if (Py_UNLIKELY(!(both_inline_int))) {
                 JUMP_TO_PREDICTED(TestBranch_Generic);
             }
-            hit = _PyRop_CompareScaled(_PyRop_RelationOf(ROP_BRANCHTEST_TEST_NE), _PyValue_IntScaled(l), _PyValue_IntScaled(r));
-            if (_PyRop_SameBool((((uint32_t)IR_C(ir_word) >> 3) & 0x1), hit)) {
+            relation_of = _PyRop_RelationOf(ROP_BRANCHTEST_TEST_NE);
+            int_scaled = _PyValue_IntScaled(l);
+            int_scaled1 = _PyValue_IntScaled(r);
+            compare_scaled = _PyRop_CompareScaled(relation_of, int_scaled, int_scaled1);
+            hit = compare_scaled;
+            same_bool = _PyRop_SameBool((((uint32_t)IR_C(ir_word) >> 3) & 0x1), hit);
+            if (same_bool) {
                 goto rop_TestBranch_Int_TEST_NE_Taken;
             }
             goto rop_TestBranch_Int_TEST_NE_Fall;
@@ -31099,15 +33019,27 @@ IR_OUTLINED_JIT_ENTRY(Cold_Contains_Dict_dict_test_at_origin1_Failed)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow r;
+            bool both_inline_int;
+            uint32_t relation_of;
+            int64_t int_scaled;
+            int64_t int_scaled1;
+            bool compare_scaled;
+            bool same_bool;
             bool hit;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B)) == (IR_F_LOCAL_B));
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, A, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, B, 0));
-            if (Py_UNLIKELY(!PyValue_BothInlineInt(l, r))) {
+            both_inline_int = PyValue_BothInlineInt(l, r);
+            if (Py_UNLIKELY(!(both_inline_int))) {
                 JUMP_TO_PREDICTED(TestBranch_Generic);
             }
-            hit = _PyRop_CompareScaled(_PyRop_RelationOf(ROP_BRANCHTEST_TEST_GT), _PyValue_IntScaled(l), _PyValue_IntScaled(r));
-            if (_PyRop_SameBool((((uint32_t)IR_C(ir_word) >> 3) & 0x1), hit)) {
+            relation_of = _PyRop_RelationOf(ROP_BRANCHTEST_TEST_GT);
+            int_scaled = _PyValue_IntScaled(l);
+            int_scaled1 = _PyValue_IntScaled(r);
+            compare_scaled = _PyRop_CompareScaled(relation_of, int_scaled, int_scaled1);
+            hit = compare_scaled;
+            same_bool = _PyRop_SameBool((((uint32_t)IR_C(ir_word) >> 3) & 0x1), hit);
+            if (same_bool) {
                 goto rop_TestBranch_Int_TEST_GT_TL_Taken;
             }
             goto rop_TestBranch_Int_TEST_GT_TL_Fall;
@@ -31132,15 +33064,27 @@ IR_OUTLINED_JIT_ENTRY(Cold_Contains_Dict_dict_test_at_origin1_Failed)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow r;
+            bool both_inline_int;
+            uint32_t relation_of;
+            int64_t int_scaled;
+            int64_t int_scaled1;
+            bool compare_scaled;
+            bool same_bool;
             bool hit;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B)) == (IR_F_LOCAL_A | IR_F_LOCAL_B));
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, A, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, B, 0));
-            if (Py_UNLIKELY(!PyValue_BothInlineInt(l, r))) {
+            both_inline_int = PyValue_BothInlineInt(l, r);
+            if (Py_UNLIKELY(!(both_inline_int))) {
                 JUMP_TO_PREDICTED(TestBranch_Generic);
             }
-            hit = _PyRop_CompareScaled(_PyRop_RelationOf(ROP_BRANCHTEST_TEST_GT), _PyValue_IntScaled(l), _PyValue_IntScaled(r));
-            if (_PyRop_SameBool((((uint32_t)IR_C(ir_word) >> 3) & 0x1), hit)) {
+            relation_of = _PyRop_RelationOf(ROP_BRANCHTEST_TEST_GT);
+            int_scaled = _PyValue_IntScaled(l);
+            int_scaled1 = _PyValue_IntScaled(r);
+            compare_scaled = _PyRop_CompareScaled(relation_of, int_scaled, int_scaled1);
+            hit = compare_scaled;
+            same_bool = _PyRop_SameBool((((uint32_t)IR_C(ir_word) >> 3) & 0x1), hit);
+            if (same_bool) {
                 goto rop_TestBranch_Int_TEST_GT_LL_Taken;
             }
             goto rop_TestBranch_Int_TEST_GT_LL_Fall;
@@ -31163,14 +33107,26 @@ IR_OUTLINED_JIT_ENTRY(Cold_Contains_Dict_dict_test_at_origin1_Failed)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow r;
+            bool both_inline_int;
+            uint32_t relation_of;
+            int64_t int_scaled;
+            int64_t int_scaled1;
+            bool compare_scaled;
+            bool same_bool;
             bool hit;
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, A, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, B, 0));
-            if (Py_UNLIKELY(!PyValue_BothInlineInt(l, r))) {
+            both_inline_int = PyValue_BothInlineInt(l, r);
+            if (Py_UNLIKELY(!(both_inline_int))) {
                 JUMP_TO_PREDICTED(TestBranch_Generic);
             }
-            hit = _PyRop_CompareScaled(_PyRop_RelationOf(ROP_BRANCHTEST_TEST_GT), _PyValue_IntScaled(l), _PyValue_IntScaled(r));
-            if (_PyRop_SameBool((((uint32_t)IR_C(ir_word) >> 3) & 0x1), hit)) {
+            relation_of = _PyRop_RelationOf(ROP_BRANCHTEST_TEST_GT);
+            int_scaled = _PyValue_IntScaled(l);
+            int_scaled1 = _PyValue_IntScaled(r);
+            compare_scaled = _PyRop_CompareScaled(relation_of, int_scaled, int_scaled1);
+            hit = compare_scaled;
+            same_bool = _PyRop_SameBool((((uint32_t)IR_C(ir_word) >> 3) & 0x1), hit);
+            if (same_bool) {
                 goto rop_TestBranch_Int_TEST_GT_Taken;
             }
             goto rop_TestBranch_Int_TEST_GT_Fall;
@@ -31205,14 +33161,26 @@ IR_OUTLINED_JIT_ENTRY(Cold_Contains_Dict_dict_test_at_origin1_Failed)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow r;
+            bool both_inline_int;
+            uint32_t relation_of;
+            int64_t int_scaled;
+            int64_t int_scaled1;
+            bool compare_scaled;
+            bool same_bool;
             bool hit;
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, A, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, B, 0));
-            if (Py_UNLIKELY(!PyValue_BothInlineInt(l, r))) {
+            both_inline_int = PyValue_BothInlineInt(l, r);
+            if (Py_UNLIKELY(!(both_inline_int))) {
                 JUMP_TO_PREDICTED(TestBranch_Generic);
             }
-            hit = _PyRop_CompareScaled(_PyRop_RelationOf(ROP_BRANCHTEST_TEST_GE), _PyValue_IntScaled(l), _PyValue_IntScaled(r));
-            if (_PyRop_SameBool((((uint32_t)IR_C(ir_word) >> 3) & 0x1), hit)) {
+            relation_of = _PyRop_RelationOf(ROP_BRANCHTEST_TEST_GE);
+            int_scaled = _PyValue_IntScaled(l);
+            int_scaled1 = _PyValue_IntScaled(r);
+            compare_scaled = _PyRop_CompareScaled(relation_of, int_scaled, int_scaled1);
+            hit = compare_scaled;
+            same_bool = _PyRop_SameBool((((uint32_t)IR_C(ir_word) >> 3) & 0x1), hit);
+            if (same_bool) {
                 goto rop_TestBranch_Int_TEST_GE_Taken;
             }
             goto rop_TestBranch_Int_TEST_GE_Fall;
@@ -31247,14 +33215,22 @@ IR_OUTLINED_JIT_ENTRY(Cold_Contains_Dict_dict_test_at_origin1_Failed)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow r;
+            bool both_inline_float;
+            uint32_t relation_of;
+            bool compare_floats;
+            bool same_bool;
             bool hit;
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, A, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, B, 0));
-            if (Py_UNLIKELY(!_PyRop_BothInlineFloat(l, r))) {
+            both_inline_float = _PyRop_BothInlineFloat(l, r);
+            if (Py_UNLIKELY(!(both_inline_float))) {
                 JUMP_TO_PREDICTED(TestBranch_Generic);
             }
-            hit = _PyRop_CompareFloats(_PyRop_RelationOf(ROP_BRANCHTEST_TEST_LT), l, r);
-            if (_PyRop_SameBool((((uint32_t)IR_C(ir_word) >> 3) & 0x1), hit)) {
+            relation_of = _PyRop_RelationOf(ROP_BRANCHTEST_TEST_LT);
+            compare_floats = _PyRop_CompareFloats(relation_of, l, r);
+            hit = compare_floats;
+            same_bool = _PyRop_SameBool((((uint32_t)IR_C(ir_word) >> 3) & 0x1), hit);
+            if (same_bool) {
                 goto rop_TestBranch_Float_TEST_LT_Taken;
             }
             goto rop_TestBranch_Float_TEST_LT_Fall;
@@ -31289,14 +33265,22 @@ IR_OUTLINED_JIT_ENTRY(Cold_Contains_Dict_dict_test_at_origin1_Failed)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow r;
+            bool both_inline_float;
+            uint32_t relation_of;
+            bool compare_floats;
+            bool same_bool;
             bool hit;
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, A, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, B, 0));
-            if (Py_UNLIKELY(!_PyRop_BothInlineFloat(l, r))) {
+            both_inline_float = _PyRop_BothInlineFloat(l, r);
+            if (Py_UNLIKELY(!(both_inline_float))) {
                 JUMP_TO_PREDICTED(TestBranch_Generic);
             }
-            hit = _PyRop_CompareFloats(_PyRop_RelationOf(ROP_BRANCHTEST_TEST_LE), l, r);
-            if (_PyRop_SameBool((((uint32_t)IR_C(ir_word) >> 3) & 0x1), hit)) {
+            relation_of = _PyRop_RelationOf(ROP_BRANCHTEST_TEST_LE);
+            compare_floats = _PyRop_CompareFloats(relation_of, l, r);
+            hit = compare_floats;
+            same_bool = _PyRop_SameBool((((uint32_t)IR_C(ir_word) >> 3) & 0x1), hit);
+            if (same_bool) {
                 goto rop_TestBranch_Float_TEST_LE_Taken;
             }
             goto rop_TestBranch_Float_TEST_LE_Fall;
@@ -31331,14 +33315,22 @@ IR_OUTLINED_JIT_ENTRY(Cold_Contains_Dict_dict_test_at_origin1_Failed)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow r;
+            bool both_inline_float;
+            uint32_t relation_of;
+            bool compare_floats;
+            bool same_bool;
             bool hit;
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, A, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, B, 0));
-            if (Py_UNLIKELY(!_PyRop_BothInlineFloat(l, r))) {
+            both_inline_float = _PyRop_BothInlineFloat(l, r);
+            if (Py_UNLIKELY(!(both_inline_float))) {
                 JUMP_TO_PREDICTED(TestBranch_Generic);
             }
-            hit = _PyRop_CompareFloats(_PyRop_RelationOf(ROP_BRANCHTEST_TEST_EQ), l, r);
-            if (_PyRop_SameBool((((uint32_t)IR_C(ir_word) >> 3) & 0x1), hit)) {
+            relation_of = _PyRop_RelationOf(ROP_BRANCHTEST_TEST_EQ);
+            compare_floats = _PyRop_CompareFloats(relation_of, l, r);
+            hit = compare_floats;
+            same_bool = _PyRop_SameBool((((uint32_t)IR_C(ir_word) >> 3) & 0x1), hit);
+            if (same_bool) {
                 goto rop_TestBranch_Float_TEST_EQ_Taken;
             }
             goto rop_TestBranch_Float_TEST_EQ_Fall;
@@ -31373,14 +33365,22 @@ IR_OUTLINED_JIT_ENTRY(Cold_Contains_Dict_dict_test_at_origin1_Failed)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow r;
+            bool both_inline_float;
+            uint32_t relation_of;
+            bool compare_floats;
+            bool same_bool;
             bool hit;
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, A, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, B, 0));
-            if (Py_UNLIKELY(!_PyRop_BothInlineFloat(l, r))) {
+            both_inline_float = _PyRop_BothInlineFloat(l, r);
+            if (Py_UNLIKELY(!(both_inline_float))) {
                 JUMP_TO_PREDICTED(TestBranch_Generic);
             }
-            hit = _PyRop_CompareFloats(_PyRop_RelationOf(ROP_BRANCHTEST_TEST_NE), l, r);
-            if (_PyRop_SameBool((((uint32_t)IR_C(ir_word) >> 3) & 0x1), hit)) {
+            relation_of = _PyRop_RelationOf(ROP_BRANCHTEST_TEST_NE);
+            compare_floats = _PyRop_CompareFloats(relation_of, l, r);
+            hit = compare_floats;
+            same_bool = _PyRop_SameBool((((uint32_t)IR_C(ir_word) >> 3) & 0x1), hit);
+            if (same_bool) {
                 goto rop_TestBranch_Float_TEST_NE_Taken;
             }
             goto rop_TestBranch_Float_TEST_NE_Fall;
@@ -31415,14 +33415,22 @@ IR_OUTLINED_JIT_ENTRY(Cold_Contains_Dict_dict_test_at_origin1_Failed)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow r;
+            bool both_inline_float;
+            uint32_t relation_of;
+            bool compare_floats;
+            bool same_bool;
             bool hit;
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, A, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, B, 0));
-            if (Py_UNLIKELY(!_PyRop_BothInlineFloat(l, r))) {
+            both_inline_float = _PyRop_BothInlineFloat(l, r);
+            if (Py_UNLIKELY(!(both_inline_float))) {
                 JUMP_TO_PREDICTED(TestBranch_Generic);
             }
-            hit = _PyRop_CompareFloats(_PyRop_RelationOf(ROP_BRANCHTEST_TEST_GT), l, r);
-            if (_PyRop_SameBool((((uint32_t)IR_C(ir_word) >> 3) & 0x1), hit)) {
+            relation_of = _PyRop_RelationOf(ROP_BRANCHTEST_TEST_GT);
+            compare_floats = _PyRop_CompareFloats(relation_of, l, r);
+            hit = compare_floats;
+            same_bool = _PyRop_SameBool((((uint32_t)IR_C(ir_word) >> 3) & 0x1), hit);
+            if (same_bool) {
                 goto rop_TestBranch_Float_TEST_GT_Taken;
             }
             goto rop_TestBranch_Float_TEST_GT_Fall;
@@ -31457,14 +33465,22 @@ IR_OUTLINED_JIT_ENTRY(Cold_Contains_Dict_dict_test_at_origin1_Failed)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow r;
+            bool both_inline_float;
+            uint32_t relation_of;
+            bool compare_floats;
+            bool same_bool;
             bool hit;
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, A, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, B, 0));
-            if (Py_UNLIKELY(!_PyRop_BothInlineFloat(l, r))) {
+            both_inline_float = _PyRop_BothInlineFloat(l, r);
+            if (Py_UNLIKELY(!(both_inline_float))) {
                 JUMP_TO_PREDICTED(TestBranch_Generic);
             }
-            hit = _PyRop_CompareFloats(_PyRop_RelationOf(ROP_BRANCHTEST_TEST_GE), l, r);
-            if (_PyRop_SameBool((((uint32_t)IR_C(ir_word) >> 3) & 0x1), hit)) {
+            relation_of = _PyRop_RelationOf(ROP_BRANCHTEST_TEST_GE);
+            compare_floats = _PyRop_CompareFloats(relation_of, l, r);
+            hit = compare_floats;
+            same_bool = _PyRop_SameBool((((uint32_t)IR_C(ir_word) >> 3) & 0x1), hit);
+            if (same_bool) {
                 goto rop_TestBranch_Float_TEST_GE_Taken;
             }
             goto rop_TestBranch_Float_TEST_GE_Fall;
@@ -31499,23 +33515,29 @@ IR_OUTLINED_JIT_ENTRY(Cold_Contains_Dict_dict_test_at_origin1_Failed)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow r;
+            bool exact_str3_is_object;
             PyObject * exact_str3_o;
             PyTypeObject * exact_str3_type;
             PyTypeObject * exact_str3_of;
             bool exact_str3_exact;
+            bool exact_str2_is_object;
             PyObject * exact_str2_o;
             PyTypeObject * exact_str2_type;
             PyTypeObject * exact_str2_of;
             bool exact_str2_exact;
+            uint32_t relation_of;
+            bool equal_strings;
+            bool same_bool;
             PyValue own_x = PyValue_NULL;
             PyValue own_y = PyValue_NULL;
             bool hit;
-            bool both_exact_str_r1;
+            bool both_exact_str;
             bool both_exact_str1_b_str;
             bool both_exact_str1_a_str;
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, A, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, B, 0));
-            if (PyValue_IsPointerSpace(l)) {
+            exact_str3_is_object = PyValue_IsPointerSpace(l);
+            if (exact_str3_is_object) {
                 goto rop_TestBranch_Str_TEST_EQ_exact_str3_Object;
             }
             goto rop_TestBranch_Str_TEST_EQ_exact_str3_No;
@@ -31531,7 +33553,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Contains_Dict_dict_test_at_origin1_Failed)
             }
             goto rop_TestBranch_Str_TEST_EQ_both_exact_str1_No;
             rop_TestBranch_Str_TEST_EQ_both_exact_str1_First:
-            if (PyValue_IsPointerSpace(r)) {
+            exact_str2_is_object = PyValue_IsPointerSpace(r);
+            if (exact_str2_is_object) {
                 goto rop_TestBranch_Str_TEST_EQ_exact_str2_Object;
             }
             goto rop_TestBranch_Str_TEST_EQ_exact_str2_No;
@@ -31542,13 +33565,16 @@ IR_OUTLINED_JIT_ENTRY(Cold_Contains_Dict_dict_test_at_origin1_Failed)
             exact_str2_exact = (exact_str2_type == exact_str2_of);
             both_exact_str1_b_str = exact_str2_exact;
             rop_TestBranch_Str_TEST_EQ_exact_str2_rest:
-            both_exact_str_r1 = both_exact_str1_b_str;
+            both_exact_str = both_exact_str1_b_str;
             rop_TestBranch_Str_TEST_EQ_both_exact_str1_rest:
-            if (Py_UNLIKELY(!(both_exact_str_r1))) {
+            if (Py_UNLIKELY(!(both_exact_str))) {
                 JUMP_TO_PREDICTED(TestBranch_Generic);
             }
-            hit = _PyRop_EqualStrings(_PyRop_RelationOf(ROP_BRANCHTEST_TEST_EQ), l, r);
-            if (_PyRop_SameBool((((uint32_t)IR_C(ir_word) >> 3) & 0x1), hit)) {
+            relation_of = _PyRop_RelationOf(ROP_BRANCHTEST_TEST_EQ);
+            equal_strings = _PyRop_EqualStrings(relation_of, l, r);
+            hit = equal_strings;
+            same_bool = _PyRop_SameBool((((uint32_t)IR_C(ir_word) >> 3) & 0x1), hit);
+            if (same_bool) {
                 goto rop_TestBranch_Str_TEST_EQ_Taken;
             }
             goto rop_TestBranch_Str_TEST_EQ_Fall;
@@ -31578,7 +33604,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Contains_Dict_dict_test_at_origin1_Failed)
             both_exact_str1_a_str = false;
             goto rop_TestBranch_Str_TEST_EQ_exact_str3_rest;
             rop_TestBranch_Str_TEST_EQ_both_exact_str1_No:
-            both_exact_str_r1 = false;
+            both_exact_str = false;
             goto rop_TestBranch_Str_TEST_EQ_both_exact_str1_rest;
             rop_TestBranch_Str_TEST_EQ_exact_str2_No:
             both_exact_str1_b_str = false;
@@ -31620,23 +33646,29 @@ IR_OUTLINED_JIT_ENTRY(Cold_Contains_Dict_dict_test_at_origin1_Failed)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow r;
+            bool exact_str3_is_object;
             PyObject * exact_str3_o;
             PyTypeObject * exact_str3_type;
             PyTypeObject * exact_str3_of;
             bool exact_str3_exact;
+            bool exact_str2_is_object;
             PyObject * exact_str2_o;
             PyTypeObject * exact_str2_type;
             PyTypeObject * exact_str2_of;
             bool exact_str2_exact;
+            uint32_t relation_of;
+            bool equal_strings;
+            bool same_bool;
             PyValue own_x = PyValue_NULL;
             PyValue own_y = PyValue_NULL;
             bool hit;
-            bool both_exact_str_r1;
+            bool both_exact_str;
             bool both_exact_str1_b_str;
             bool both_exact_str1_a_str;
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, A, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, B, 0));
-            if (PyValue_IsPointerSpace(l)) {
+            exact_str3_is_object = PyValue_IsPointerSpace(l);
+            if (exact_str3_is_object) {
                 goto rop_TestBranch_Str_TEST_NE_exact_str3_Object;
             }
             goto rop_TestBranch_Str_TEST_NE_exact_str3_No;
@@ -31652,7 +33684,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Contains_Dict_dict_test_at_origin1_Failed)
             }
             goto rop_TestBranch_Str_TEST_NE_both_exact_str1_No;
             rop_TestBranch_Str_TEST_NE_both_exact_str1_First:
-            if (PyValue_IsPointerSpace(r)) {
+            exact_str2_is_object = PyValue_IsPointerSpace(r);
+            if (exact_str2_is_object) {
                 goto rop_TestBranch_Str_TEST_NE_exact_str2_Object;
             }
             goto rop_TestBranch_Str_TEST_NE_exact_str2_No;
@@ -31663,13 +33696,16 @@ IR_OUTLINED_JIT_ENTRY(Cold_Contains_Dict_dict_test_at_origin1_Failed)
             exact_str2_exact = (exact_str2_type == exact_str2_of);
             both_exact_str1_b_str = exact_str2_exact;
             rop_TestBranch_Str_TEST_NE_exact_str2_rest:
-            both_exact_str_r1 = both_exact_str1_b_str;
+            both_exact_str = both_exact_str1_b_str;
             rop_TestBranch_Str_TEST_NE_both_exact_str1_rest:
-            if (Py_UNLIKELY(!(both_exact_str_r1))) {
+            if (Py_UNLIKELY(!(both_exact_str))) {
                 JUMP_TO_PREDICTED(TestBranch_Generic);
             }
-            hit = _PyRop_EqualStrings(_PyRop_RelationOf(ROP_BRANCHTEST_TEST_NE), l, r);
-            if (_PyRop_SameBool((((uint32_t)IR_C(ir_word) >> 3) & 0x1), hit)) {
+            relation_of = _PyRop_RelationOf(ROP_BRANCHTEST_TEST_NE);
+            equal_strings = _PyRop_EqualStrings(relation_of, l, r);
+            hit = equal_strings;
+            same_bool = _PyRop_SameBool((((uint32_t)IR_C(ir_word) >> 3) & 0x1), hit);
+            if (same_bool) {
                 goto rop_TestBranch_Str_TEST_NE_Taken;
             }
             goto rop_TestBranch_Str_TEST_NE_Fall;
@@ -31699,7 +33735,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Contains_Dict_dict_test_at_origin1_Failed)
             both_exact_str1_a_str = false;
             goto rop_TestBranch_Str_TEST_NE_exact_str3_rest;
             rop_TestBranch_Str_TEST_NE_both_exact_str1_No:
-            both_exact_str_r1 = false;
+            both_exact_str = false;
             goto rop_TestBranch_Str_TEST_NE_both_exact_str1_rest;
             rop_TestBranch_Str_TEST_NE_exact_str2_No:
             both_exact_str1_b_str = false;
@@ -31741,10 +33777,13 @@ IR_OUTLINED_FN(Cold_TestBranch_Set_TT_set_test_at_origin1_Failed) {
     (void)this_instr;
     next_instr += 2;
     PyValue *const home_y = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow y_v;
+    bool exact_any_set;
     PyValue *const home_x = &IR_SLOT(IR_A(ir_word));
     PyValueBorrow a0;
     PyValueBorrow a1;
     int ret1;
+    bool same_bool;
     PyValue own_x = PyValue_NULL;
     PyValue own_y = PyValue_NULL;
     _PyRopSrcs srcs2;
@@ -31769,17 +33808,22 @@ IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Set_TT_set_test_at_origin1_Failed)
             next_instr += 2;
             INSTRUCTION_STATS(ROP_HANDLER_TestBranch_Set_TT);
             PyValue *const home_y = &IR_SLOT(IR_B(ir_word));
+            PyValueBorrow y_v;
+            bool exact_any_set;
             PyValue *const home_x = &IR_SLOT(IR_A(ir_word));
             PyValueBorrow a0;
             PyValueBorrow a1;
             int ret1;
+            bool same_bool;
             PyValue own_x = PyValue_NULL;
             PyValue own_y = PyValue_NULL;
             _PyRopSrcs srcs2;
             bool hit;
             bool set_test_at_origin1_hit;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B)) == (0));
-            if (Py_UNLIKELY(!_PyRop_ExactAnySet(PyValue_Borrow(IR_HOME_LOAD(home_y, B, 0))))) {
+            y_v = PyValue_Borrow(IR_HOME_LOAD(home_y, B, 0));
+            exact_any_set = _PyRop_ExactAnySet(y_v);
+            if (Py_UNLIKELY(!(exact_any_set))) {
                 JUMP_TO_PREDICTED(TestBranch_Generic);
             }
             a0 = PyValue_Borrow(IR_HOME_LOAD(home_x, A, 0));
@@ -31802,7 +33846,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Set_TT_set_test_at_origin1_Failed)
             rop_TestBranch_Set_TT_set_test_at_origin1_Is:
             hit = true;
             rop_TestBranch_Set_TT_Test:
-            if (_PyRop_SameBool((((uint32_t)IR_C(ir_word) >> 3) & 0x1), hit)) {
+            same_bool = _PyRop_SameBool((((uint32_t)IR_C(ir_word) >> 3) & 0x1), hit);
+            if (same_bool) {
                 goto rop_TestBranch_Set_TT_Taken;
             }
             goto rop_TestBranch_Set_TT_Fall;
@@ -31863,10 +33908,13 @@ IR_OUTLINED_FN(Cold_TestBranch_Set_set_test_at_origin1_Failed) {
     (void)this_instr;
     next_instr += 2;
     PyValue *const home_y = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow y_v;
+    bool exact_any_set;
     PyValue *const home_x = &IR_SLOT(IR_A(ir_word));
     PyValueBorrow a0;
     PyValueBorrow a1;
     int ret1;
+    bool same_bool;
     PyValue own_x = PyValue_NULL;
     PyValue own_y = PyValue_NULL;
     _PyRopSrcs srcs2;
@@ -31891,16 +33939,21 @@ IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Set_set_test_at_origin1_Failed)
             next_instr += 2;
             INSTRUCTION_STATS(ROP_HANDLER_TestBranch_Set);
             PyValue *const home_y = &IR_SLOT(IR_B(ir_word));
+            PyValueBorrow y_v;
+            bool exact_any_set;
             PyValue *const home_x = &IR_SLOT(IR_A(ir_word));
             PyValueBorrow a0;
             PyValueBorrow a1;
             int ret1;
+            bool same_bool;
             PyValue own_x = PyValue_NULL;
             PyValue own_y = PyValue_NULL;
             _PyRopSrcs srcs2;
             bool hit;
             bool set_test_at_origin1_hit;
-            if (Py_UNLIKELY(!_PyRop_ExactAnySet(PyValue_Borrow(IR_HOME_LOAD(home_y, B, 0))))) {
+            y_v = PyValue_Borrow(IR_HOME_LOAD(home_y, B, 0));
+            exact_any_set = _PyRop_ExactAnySet(y_v);
+            if (Py_UNLIKELY(!(exact_any_set))) {
                 JUMP_TO_PREDICTED(TestBranch_Generic);
             }
             a0 = PyValue_Borrow(IR_HOME_LOAD(home_x, A, 0));
@@ -31923,7 +33976,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Set_set_test_at_origin1_Failed)
             rop_TestBranch_Set_set_test_at_origin1_Is:
             hit = true;
             rop_TestBranch_Set_Test:
-            if (_PyRop_SameBool((((uint32_t)IR_C(ir_word) >> 3) & 0x1), hit)) {
+            same_bool = _PyRop_SameBool((((uint32_t)IR_C(ir_word) >> 3) & 0x1), hit);
+            if (same_bool) {
                 goto rop_TestBranch_Set_Taken;
             }
             goto rop_TestBranch_Set_Fall;
@@ -31992,10 +34046,13 @@ IR_OUTLINED_FN(Cold_TestBranch_Dict_dict_test_at_origin1_Failed) {
     (void)this_instr;
     next_instr += 2;
     PyValue *const home_y = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow y_v;
+    bool exact_any_dict;
     PyValue *const home_x = &IR_SLOT(IR_A(ir_word));
     PyValueBorrow a0;
     PyValueBorrow a1;
     int ret1;
+    bool same_bool;
     PyValue own_x = PyValue_NULL;
     PyValue own_y = PyValue_NULL;
     _PyRopSrcs srcs2;
@@ -32020,16 +34077,21 @@ IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Dict_dict_test_at_origin1_Failed)
             next_instr += 2;
             INSTRUCTION_STATS(ROP_HANDLER_TestBranch_Dict);
             PyValue *const home_y = &IR_SLOT(IR_B(ir_word));
+            PyValueBorrow y_v;
+            bool exact_any_dict;
             PyValue *const home_x = &IR_SLOT(IR_A(ir_word));
             PyValueBorrow a0;
             PyValueBorrow a1;
             int ret1;
+            bool same_bool;
             PyValue own_x = PyValue_NULL;
             PyValue own_y = PyValue_NULL;
             _PyRopSrcs srcs2;
             bool hit;
             bool dict_test_at_origin1_hit;
-            if (Py_UNLIKELY(!_PyRop_ExactAnyDict(PyValue_Borrow(IR_HOME_LOAD(home_y, B, 0))))) {
+            y_v = PyValue_Borrow(IR_HOME_LOAD(home_y, B, 0));
+            exact_any_dict = _PyRop_ExactAnyDict(y_v);
+            if (Py_UNLIKELY(!(exact_any_dict))) {
                 JUMP_TO_PREDICTED(TestBranch_Generic);
             }
             a0 = PyValue_Borrow(IR_HOME_LOAD(home_x, A, 0));
@@ -32052,7 +34114,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Dict_dict_test_at_origin1_Failed)
             rop_TestBranch_Dict_dict_test_at_origin1_Is:
             hit = true;
             rop_TestBranch_Dict_Test:
-            if (_PyRop_SameBool((((uint32_t)IR_C(ir_word) >> 3) & 0x1), hit)) {
+            same_bool = _PyRop_SameBool((((uint32_t)IR_C(ir_word) >> 3) & 0x1), hit);
+            if (same_bool) {
                 goto rop_TestBranch_Dict_Taken;
             }
             goto rop_TestBranch_Dict_Fall;
@@ -32121,10 +34184,13 @@ IR_OUTLINED_FN(Cold_TestBranch_Sequence_sequence_test_at_origin1_Failed) {
     (void)this_instr;
     next_instr += 2;
     PyValue *const home_y = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow y_v;
+    bool exact_sequence;
     PyValue *const home_x = &IR_SLOT(IR_A(ir_word));
     PyValueBorrow a0;
     PyValueBorrow a1;
     int ret1;
+    bool same_bool;
     PyValue own_x = PyValue_NULL;
     PyValue own_y = PyValue_NULL;
     _PyRopSrcs srcs2;
@@ -32149,16 +34215,21 @@ IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Sequence_sequence_test_at_origin1_Failed)
             next_instr += 2;
             INSTRUCTION_STATS(ROP_HANDLER_TestBranch_Sequence);
             PyValue *const home_y = &IR_SLOT(IR_B(ir_word));
+            PyValueBorrow y_v;
+            bool exact_sequence;
             PyValue *const home_x = &IR_SLOT(IR_A(ir_word));
             PyValueBorrow a0;
             PyValueBorrow a1;
             int ret1;
+            bool same_bool;
             PyValue own_x = PyValue_NULL;
             PyValue own_y = PyValue_NULL;
             _PyRopSrcs srcs2;
             bool hit;
             bool sequence_test_at_origin1_hit;
-            if (Py_UNLIKELY(!_PyRop_ExactSequence(PyValue_Borrow(IR_HOME_LOAD(home_y, B, 0))))) {
+            y_v = PyValue_Borrow(IR_HOME_LOAD(home_y, B, 0));
+            exact_sequence = _PyRop_ExactSequence(y_v);
+            if (Py_UNLIKELY(!(exact_sequence))) {
                 JUMP_TO_PREDICTED(TestBranch_Generic);
             }
             a0 = PyValue_Borrow(IR_HOME_LOAD(home_x, A, 0));
@@ -32181,7 +34252,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Sequence_sequence_test_at_origin1_Failed)
             rop_TestBranch_Sequence_sequence_test_at_origin1_Is:
             hit = true;
             rop_TestBranch_Sequence_Test:
-            if (_PyRop_SameBool((((uint32_t)IR_C(ir_word) >> 3) & 0x1), hit)) {
+            same_bool = _PyRop_SameBool((((uint32_t)IR_C(ir_word) >> 3) & 0x1), hit);
+            if (same_bool) {
                 goto rop_TestBranch_Sequence_Taken;
             }
             goto rop_TestBranch_Sequence_Fall;
@@ -32253,14 +34325,21 @@ IR_OUTLINED_FN(Cold_TestBranch_Observed_compare_test_at_origin2_Failed) {
     _PyIRWord *const this_instr = next_instr;
     (void)this_instr;
     next_instr += 2;
+    bool test_is_identity;
     PyValue *const home_x = &IR_SLOT(IR_A(ir_word));
+    PyValueBorrow x_v;
     PyValue *const home_y = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow y_v;
+    bool same1;
+    bool same_bool;
     PyValue own_x = PyValue_NULL;
     PyValue own_y = PyValue_NULL;
     int ret1;
     PyValueBorrow a0;
     PyValueBorrow a1;
+    bool test_is_contains;
     int ret2;
+    bool same_bool1;
     int ret3;
     uint32_t rel;
     int ret4;
@@ -32288,14 +34367,21 @@ IR_OUTLINED_FN(Cold_TestBranch_Observed_contains_test_at_origin1_Failed) {
     _PyIRWord *const this_instr = next_instr;
     (void)this_instr;
     next_instr += 2;
+    bool test_is_identity;
     PyValue *const home_x = &IR_SLOT(IR_A(ir_word));
+    PyValueBorrow x_v;
     PyValue *const home_y = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow y_v;
+    bool same1;
+    bool same_bool;
     PyValue own_x = PyValue_NULL;
     PyValue own_y = PyValue_NULL;
     int ret1;
     PyValueBorrow a0;
     PyValueBorrow a1;
+    bool test_is_contains;
     int ret2;
+    bool same_bool1;
     int ret3;
     uint32_t rel;
     int ret4;
@@ -32326,14 +34412,21 @@ IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Observed_contains_test_at_origin1_Failed)
             IR_PUBLISH_IP_ENTRY();
             next_instr += 2;
             INSTRUCTION_STATS(ROP_HANDLER_TestBranch_Observed);
+            bool test_is_identity;
             PyValue *const home_x = &IR_SLOT(IR_A(ir_word));
+            PyValueBorrow x_v;
             PyValue *const home_y = &IR_SLOT(IR_B(ir_word));
+            PyValueBorrow y_v;
+            bool same1;
+            bool same_bool;
             PyValue own_x = PyValue_NULL;
             PyValue own_y = PyValue_NULL;
             int ret1;
             PyValueBorrow a0;
             PyValueBorrow a1;
+            bool test_is_contains;
             int ret2;
+            bool same_bool1;
             int ret3;
             uint32_t rel;
             int ret4;
@@ -32344,13 +34437,18 @@ IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Observed_contains_test_at_origin1_Failed)
             bool hit;
             bool contains_test_at_origin1_hit;
             bool compare_test_at_origin2_hit;
-            if (_PyRop_TestIsIdentity((((uint32_t)IR_C(ir_word) >> 0) & 0x7))) {
+            test_is_identity = _PyRop_TestIsIdentity((((uint32_t)IR_C(ir_word) >> 0) & 0x7));
+            if (test_is_identity) {
                 goto rop_TestBranch_Observed_Identical;
             }
             goto rop_TestBranch_Observed_Anchor;
             rop_TestBranch_Observed_Identical:
-            same = PyValue_Is(PyValue_Borrow(IR_HOME_LOAD(home_x, A, 0)), PyValue_Borrow(IR_HOME_LOAD(home_y, B, 0)));
-            if (_PyRop_SameBool((((uint32_t)IR_C(ir_word) >> 3) & 0x1), same)) {
+            x_v = PyValue_Borrow(IR_HOME_LOAD(home_x, A, 0));
+            y_v = PyValue_Borrow(IR_HOME_LOAD(home_y, B, 0));
+            same1 = PyValue_Is(x_v, y_v);
+            same = same1;
+            same_bool = _PyRop_SameBool((((uint32_t)IR_C(ir_word) >> 3) & 0x1), same);
+            if (same_bool) {
                 goto rop_TestBranch_Observed_IdentityTaken;
             }
             goto rop_TestBranch_Observed_IdentityFall;
@@ -32377,7 +34475,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Observed_contains_test_at_origin1_Failed)
             rop_TestBranch_Observed_Anchor:
             a0 = PyValue_Borrow(IR_HOME_LOAD(home_x, A, 0));
             a1 = PyValue_Borrow(IR_HOME_LOAD(home_y, B, 0));
-            if (_PyRop_TestIsContains((((uint32_t)IR_C(ir_word) >> 0) & 0x7))) {
+            test_is_contains = _PyRop_TestIsContains((((uint32_t)IR_C(ir_word) >> 0) & 0x7));
+            if (test_is_contains) {
                 goto rop_TestBranch_Observed_RunContains;
             }
             goto rop_TestBranch_Observed_RunCompare;
@@ -32401,7 +34500,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Observed_contains_test_at_origin1_Failed)
             rop_TestBranch_Observed_Yes:
             hit = true;
             rop_TestBranch_Observed_Test:
-            if (_PyRop_SameBool((((uint32_t)IR_C(ir_word) >> 3) & 0x1), hit)) {
+            same_bool1 = _PyRop_SameBool((((uint32_t)IR_C(ir_word) >> 3) & 0x1), hit);
+            if (same_bool1) {
                 goto rop_TestBranch_Observed_Taken;
             }
             goto rop_TestBranch_Observed_Fall;
@@ -32885,14 +34985,20 @@ IR_OUTLINED_JIT_ENTRY(Cold_FormatSpec_Value_format_value_at_origin1_Failed)
             INSTRUCTION_STATS(ROP_HANDLER_Truth_Bool);
             PyValue *const home_value = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow v;
+            bool exact_bool;
+            bool bool_is_true;
+            PyValue truth_object;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             PyValue z;
             v = PyValue_Borrow(IR_HOME_LOAD(home_value, B, 0));
-            if (Py_UNLIKELY(!PyValue_BoolCheck(v))) {
+            exact_bool = PyValue_BoolCheck(v);
+            if (Py_UNLIKELY(!(exact_bool))) {
                 JUMP_TO_PREDICTED(Truth_Generic);
             }
-            z = _PyRop_TruthObject(PyValue_IsTrue(v), (uint32_t)IR_C(ir_word));
+            bool_is_true = PyValue_IsTrue(v);
+            truth_object = _PyRop_TruthObject(bool_is_true, (uint32_t)IR_C(ir_word));
+            z = truth_object;
             if (!(ir_word & IR_F_LOCAL_B)) {
                 IR_HOME_WRITE(home_value, B, 0, PyValue_NULL);
             }
@@ -32918,15 +35024,21 @@ IR_OUTLINED_JIT_ENTRY(Cold_FormatSpec_Value_format_value_at_origin1_Failed)
             INSTRUCTION_STATS(ROP_HANDLER_Truth_Int);
             PyValue *const home_value = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow v;
+            bool exact_int;
+            bool int_nonzero;
+            PyValue truth_object;
             PyValue own_value = PyValue_NULL;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             PyValue z;
             v = PyValue_Borrow(IR_HOME_LOAD(home_value, B, 0));
-            if (Py_UNLIKELY(!_PyRop_ExactInt(v))) {
+            exact_int = _PyRop_ExactInt(v);
+            if (Py_UNLIKELY(!(exact_int))) {
                 JUMP_TO_PREDICTED(Truth_Generic);
             }
-            z = _PyRop_TruthObject(_PyRop_IntNonzero(v), (uint32_t)IR_C(ir_word));
+            int_nonzero = _PyRop_IntNonzero(v);
+            truth_object = _PyRop_TruthObject(int_nonzero, (uint32_t)IR_C(ir_word));
+            z = truth_object;
             if (!(ir_word & IR_F_LOCAL_B)) {
                 own_value = IR_HOME_TAKE(home_value, B, 0);
             }
@@ -32961,6 +35073,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_FormatSpec_Value_format_value_at_origin1_Failed)
             INSTRUCTION_STATS(ROP_HANDLER_Truth_List);
             PyValue *const home_value = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow v;
+            bool exact_list1_is_object;
             PyObject * exact_list1_o;
             PyTypeObject * exact_list1_type;
             PyTypeObject * exact_list1_of;
@@ -32968,14 +35081,16 @@ IR_OUTLINED_JIT_ENTRY(Cold_FormatSpec_Value_format_value_at_origin1_Failed)
             PyListObject * list_nonempty2_l;
             size_t list_nonempty2_size;
             bool list_nonempty2_nonempty;
+            PyValue truth_object;
             PyValue own_value = PyValue_NULL;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             PyValue z;
-            bool exact_list_r1;
-            bool list_nonempty_r2;
+            bool exact_list;
+            bool list_nonempty;
             v = PyValue_Borrow(IR_HOME_LOAD(home_value, B, 0));
-            if (PyValue_IsPointerSpace(v)) {
+            exact_list1_is_object = PyValue_IsPointerSpace(v);
+            if (exact_list1_is_object) {
                 goto rop_Truth_List_exact_list1_Object;
             }
             goto rop_Truth_List_exact_list1_No;
@@ -32984,16 +35099,17 @@ IR_OUTLINED_JIT_ENTRY(Cold_FormatSpec_Value_format_value_at_origin1_Failed)
             exact_list1_type = ((PyObject *)(exact_list1_o))->ob_type;
             exact_list1_of = (&PyList_Type);
             exact_list1_exact = (exact_list1_type == exact_list1_of);
-            exact_list_r1 = exact_list1_exact;
+            exact_list = exact_list1_exact;
             rop_Truth_List_exact_list1_rest:
-            if (Py_UNLIKELY(!(exact_list_r1))) {
+            if (Py_UNLIKELY(!(exact_list))) {
                 JUMP_TO_PREDICTED(Truth_Generic);
             }
             list_nonempty2_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(v)));
             list_nonempty2_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_nonempty2_l))->ob_base.ob_size);
             list_nonempty2_nonempty = (list_nonempty2_size != 0);
-            list_nonempty_r2 = list_nonempty2_nonempty;
-            z = _PyRop_TruthObject(list_nonempty_r2, (uint32_t)IR_C(ir_word));
+            list_nonempty = list_nonempty2_nonempty;
+            truth_object = _PyRop_TruthObject(list_nonempty, (uint32_t)IR_C(ir_word));
+            z = truth_object;
             if (!(ir_word & IR_F_LOCAL_B)) {
                 own_value = IR_HOME_TAKE(home_value, B, 0);
             }
@@ -33016,7 +35132,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_FormatSpec_Value_format_value_at_origin1_Failed)
             rop_Truth_List_Tail0_Rest2:
             ROP_TAIL_DISPATCH();
             rop_Truth_List_exact_list1_No:
-            exact_list_r1 = false;
+            exact_list = false;
             goto rop_Truth_List_exact_list1_rest;
         }
 
@@ -33031,14 +35147,18 @@ IR_OUTLINED_JIT_ENTRY(Cold_FormatSpec_Value_format_value_at_origin1_Failed)
             INSTRUCTION_STATS(ROP_HANDLER_Truth_None);
             PyValue *const home_value = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow v;
+            bool exact_none;
+            PyValue truth_object;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             PyValue z;
             v = PyValue_Borrow(IR_HOME_LOAD(home_value, B, 0));
-            if (Py_UNLIKELY(!PyValue_IsNone(v))) {
+            exact_none = PyValue_IsNone(v);
+            if (Py_UNLIKELY(!(exact_none))) {
                 JUMP_TO_PREDICTED(Truth_Generic);
             }
-            z = _PyRop_TruthObject(false, (uint32_t)IR_C(ir_word));
+            truth_object = _PyRop_TruthObject(false, (uint32_t)IR_C(ir_word));
+            z = truth_object;
             if (!(ir_word & IR_F_LOCAL_B)) {
                 IR_HOME_WRITE(home_value, B, 0, PyValue_NULL);
             }
@@ -33064,17 +35184,21 @@ IR_OUTLINED_JIT_ENTRY(Cold_FormatSpec_Value_format_value_at_origin1_Failed)
             INSTRUCTION_STATS(ROP_HANDLER_Truth_Str);
             PyValue *const home_value = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow v;
+            bool exact_str1_is_object;
             PyObject * exact_str1_o;
             PyTypeObject * exact_str1_type;
             PyTypeObject * exact_str1_of;
             bool exact_str1_exact;
+            bool str_nonempty;
+            PyValue truth_object;
             PyValue own_value = PyValue_NULL;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             PyValue z;
-            bool exact_str_r1;
+            bool exact_str;
             v = PyValue_Borrow(IR_HOME_LOAD(home_value, B, 0));
-            if (PyValue_IsPointerSpace(v)) {
+            exact_str1_is_object = PyValue_IsPointerSpace(v);
+            if (exact_str1_is_object) {
                 goto rop_Truth_Str_exact_str1_Object;
             }
             goto rop_Truth_Str_exact_str1_No;
@@ -33083,12 +35207,14 @@ IR_OUTLINED_JIT_ENTRY(Cold_FormatSpec_Value_format_value_at_origin1_Failed)
             exact_str1_type = ((PyObject *)(exact_str1_o))->ob_type;
             exact_str1_of = (&PyUnicode_Type);
             exact_str1_exact = (exact_str1_type == exact_str1_of);
-            exact_str_r1 = exact_str1_exact;
+            exact_str = exact_str1_exact;
             rop_Truth_Str_exact_str1_rest:
-            if (Py_UNLIKELY(!(exact_str_r1))) {
+            if (Py_UNLIKELY(!(exact_str))) {
                 JUMP_TO_PREDICTED(Truth_Generic);
             }
-            z = _PyRop_TruthObject(_PyRop_StrNonempty(v), (uint32_t)IR_C(ir_word));
+            str_nonempty = _PyRop_StrNonempty(v);
+            truth_object = _PyRop_TruthObject(str_nonempty, (uint32_t)IR_C(ir_word));
+            z = truth_object;
             if (!(ir_word & IR_F_LOCAL_B)) {
                 own_value = IR_HOME_TAKE(home_value, B, 0);
             }
@@ -33111,7 +35237,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_FormatSpec_Value_format_value_at_origin1_Failed)
             rop_Truth_Str_Tail0_Rest2:
             ROP_TAIL_DISPATCH();
             rop_Truth_Str_exact_str1_No:
-            exact_str_r1 = false;
+            exact_str = false;
             goto rop_Truth_Str_exact_str1_rest;
         }
 
@@ -33127,9 +35253,12 @@ IR_OUTLINED_JIT_ENTRY(Cold_FormatSpec_Value_format_value_at_origin1_Failed)
             PyValue *const home_value = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow v;
             bool none_or_plain1_none;
+            bool not_none;
+            PyValue truth_object;
             PyValue own_value = PyValue_NULL;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+            bool none_or_plain1_is_object;
             PyObject * none_or_plain1_o;
             uint32_t has_entry_version2_want;
             bool has_entry_version2_set;
@@ -33138,10 +35267,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_FormatSpec_Value_format_value_at_origin1_Failed)
             bool has_entry_version2_same;
             PyTypeObject * none_or_plain1_type;
             uint64_t none_or_plain1_flags;
+            uint64_t none_or_plain1_heap_type_flag;
             uint64_t none_or_plain1_heap;
             bool none_or_plain1_is_heap;
             PyValue z;
-            bool none_or_plain_r1;
+            bool none_or_plain;
             bool none_or_plain1_versioned;
             v = PyValue_Borrow(IR_HOME_LOAD(home_value, B, 0));
             none_or_plain1_none = PyValue_IsNone(v);
@@ -33150,12 +35280,14 @@ IR_OUTLINED_JIT_ENTRY(Cold_FormatSpec_Value_format_value_at_origin1_Failed)
             }
             goto rop_Truth_Plain_none_or_plain1_Other;
             rop_Truth_Plain_none_or_plain1_Yes:
-            none_or_plain_r1 = true;
+            none_or_plain = true;
             rop_Truth_Plain_none_or_plain1_rest:
-            if (Py_UNLIKELY(!(none_or_plain_r1))) {
+            if (Py_UNLIKELY(!(none_or_plain))) {
                 JUMP_TO_PREDICTED(Truth_Generic);
             }
-            z = _PyRop_TruthObject(_PyRop_NotNone(v), (uint32_t)IR_C(ir_word));
+            not_none = _PyRop_NotNone(v);
+            truth_object = _PyRop_TruthObject(not_none, (uint32_t)IR_C(ir_word));
+            z = truth_object;
             if (!(ir_word & IR_F_LOCAL_B)) {
                 own_value = IR_HOME_TAKE(home_value, B, 0);
             }
@@ -33178,7 +35310,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_FormatSpec_Value_format_value_at_origin1_Failed)
             rop_Truth_Plain_Tail0_Rest2:
             ROP_TAIL_DISPATCH();
             rop_Truth_Plain_none_or_plain1_Other:
-            if (PyValue_IsPointerSpace(v)) {
+            none_or_plain1_is_object = PyValue_IsPointerSpace(v);
+            if (none_or_plain1_is_object) {
                 goto rop_Truth_Plain_none_or_plain1_Object;
             }
             goto rop_Truth_Plain_none_or_plain1_No;
@@ -33203,15 +35336,16 @@ IR_OUTLINED_JIT_ENTRY(Cold_FormatSpec_Value_format_value_at_origin1_Failed)
             rop_Truth_Plain_none_or_plain1_Flags:
             none_or_plain1_type = ((PyObject *)(none_or_plain1_o))->ob_type;
             none_or_plain1_flags = FT_ATOMIC_LOAD_UINT64_RELAXED(((PyTypeObject *)(none_or_plain1_type))->tp_flags);
-            none_or_plain1_heap = ((uint64_t)(none_or_plain1_flags) & (uint64_t)(((uint64_t)(Py_TPFLAGS_HEAPTYPE))));
+            none_or_plain1_heap_type_flag = ((uint64_t)(Py_TPFLAGS_HEAPTYPE));
+            none_or_plain1_heap = ((uint64_t)(none_or_plain1_flags) & (uint64_t)(none_or_plain1_heap_type_flag));
             none_or_plain1_is_heap = (none_or_plain1_heap != 0);
-            none_or_plain_r1 = none_or_plain1_is_heap;
+            none_or_plain = none_or_plain1_is_heap;
             goto rop_Truth_Plain_none_or_plain1_rest;
             rop_Truth_Plain_has_entry_version2_No:
             none_or_plain1_versioned = false;
             goto rop_Truth_Plain_has_entry_version2_rest;
             rop_Truth_Plain_none_or_plain1_No:
-            none_or_plain_r1 = false;
+            none_or_plain = false;
             goto rop_Truth_Plain_none_or_plain1_rest;
         }
 
@@ -33229,6 +35363,8 @@ IR_OUTLINED_FN(Cold_Truth_Slot_slot_truth_at_origin2_Failed) {
     next_instr += 1;
     PyValue *const home_value = &IR_SLOT(IR_B(ir_word));
     PyValueBorrow v;
+    bool is_object;
+    bool slot_applies1_is_object;
     PyObject * slot_applies1_o;
     uint32_t has_entry_version3_want;
     bool has_entry_version3_set;
@@ -33237,14 +35373,16 @@ IR_OUTLINED_FN(Cold_Truth_Slot_slot_truth_at_origin2_Failed) {
     bool has_entry_version3_same;
     bool slot_applies1_none;
     int ret1;
+    PyValue truth_object;
     PyValue own_value = PyValue_NULL;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
     bool slot_applies1_bool;
     bool slot_applies1_other;
     _PyRopSrcs srcs2;
+    PyValue truth_object1;
     PyValue z;
-    bool slot_applies_r1;
+    bool slot_applies;
     bool slot_truth_at_origin2_hit;
     bool slot_applies1_versioned;
     goto rop_Truth_Slot_slot_truth_at_origin2_Failed;
@@ -33267,6 +35405,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Truth_Slot_slot_truth_at_origin2_Failed)
             INSTRUCTION_STATS(ROP_HANDLER_Truth_Slot);
             PyValue *const home_value = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow v;
+            bool is_object;
+            bool slot_applies1_is_object;
             PyObject * slot_applies1_o;
             uint32_t has_entry_version3_want;
             bool has_entry_version3_set;
@@ -33275,21 +35415,25 @@ IR_OUTLINED_JIT_ENTRY(Cold_Truth_Slot_slot_truth_at_origin2_Failed)
             bool has_entry_version3_same;
             bool slot_applies1_none;
             int ret1;
+            PyValue truth_object;
             PyValue own_value = PyValue_NULL;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             bool slot_applies1_bool;
             bool slot_applies1_other;
             _PyRopSrcs srcs2;
+            PyValue truth_object1;
             PyValue z;
-            bool slot_applies_r1;
+            bool slot_applies;
             bool slot_truth_at_origin2_hit;
             bool slot_applies1_versioned;
             v = PyValue_Borrow(IR_HOME_LOAD(home_value, B, 0));
-            if (Py_UNLIKELY(!PyValue_IsPointerSpace(v))) {
+            is_object = PyValue_IsPointerSpace(v);
+            if (Py_UNLIKELY(!(is_object))) {
                 JUMP_TO_PREDICTED(Truth_Generic);
             }
-            if (PyValue_IsPointerSpace(v)) {
+            slot_applies1_is_object = PyValue_IsPointerSpace(v);
+            if (slot_applies1_is_object) {
                 goto rop_Truth_Slot_slot_applies1_Object;
             }
             goto rop_Truth_Slot_slot_applies1_No;
@@ -33318,9 +35462,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_Truth_Slot_slot_truth_at_origin2_Failed)
             }
             goto rop_Truth_Slot_slot_applies1_NotBool;
             rop_Truth_Slot_slot_applies1_No:
-            slot_applies_r1 = false;
+            slot_applies = false;
             rop_Truth_Slot_slot_applies1_rest:
-            if (Py_UNLIKELY(!(slot_applies_r1))) {
+            if (Py_UNLIKELY(!(slot_applies))) {
                 JUMP_TO_PREDICTED(Truth_Generic);
             }
             IR_PUBLISH_IP();
@@ -33339,7 +35483,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Truth_Slot_slot_truth_at_origin2_Failed)
             }
             goto rop_Truth_Slot_slot_truth_at_origin2_Not;
             rop_Truth_Slot_slot_truth_at_origin2_Is:
-            z = _PyRop_TruthObject(true, (uint32_t)IR_C(ir_word));
+            truth_object = _PyRop_TruthObject(true, (uint32_t)IR_C(ir_word));
+            z = truth_object;
             rop_Truth_Slot_Finish:
             if (!(ir_word & IR_F_LOCAL_B)) {
                 own_value = IR_HOME_TAKE(home_value, B, 0);
@@ -33367,7 +35512,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Truth_Slot_slot_truth_at_origin2_Failed)
             rop_Truth_Slot_slot_applies1_NotBool:
             slot_applies1_bool = PyValue_BoolCheck(v);
             slot_applies1_other = (slot_applies1_bool == false);
-            slot_applies_r1 = slot_applies1_other;
+            slot_applies = slot_applies1_other;
             goto rop_Truth_Slot_slot_applies1_rest;
             rop_Truth_Slot_slot_truth_at_origin2_Failed:
             IR_OUTLINE_GOTO(Cold_Truth_Slot_slot_truth_at_origin2_Failed);
@@ -33375,7 +35520,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Truth_Slot_slot_truth_at_origin2_Failed)
             slot_truth_at_origin2_hit = false;
             goto rop_Truth_Slot_slot_truth_at_origin2_Said;
             rop_Truth_Slot_slot_truth_at_origin2_Not:
-            z = _PyRop_TruthObject(false, (uint32_t)IR_C(ir_word));
+            truth_object1 = _PyRop_TruthObject(false, (uint32_t)IR_C(ir_word));
+            z = truth_object1;
             goto rop_Truth_Slot_Finish;
         }
 
@@ -33390,14 +35536,20 @@ IR_OUTLINED_JIT_ENTRY(Cold_Truth_Slot_slot_truth_at_origin2_Failed)
             INSTRUCTION_STATS(ROP_HANDLER_BranchTruth_Bool_BRANCH_IF_FALSE_T);
             PyValue *const home_value = &IR_SLOT(IR_A(ir_word));
             PyValueBorrow v;
+            bool exact_bool;
+            bool bool_is_true;
+            bool branch_taken;
             bool hit;
             assert((ir_word & (IR_F_LOCAL_A)) == (0));
             v = PyValue_Borrow(IR_HOME_LOAD(home_value, A, 0));
-            if (Py_UNLIKELY(!PyValue_BoolCheck(v))) {
+            exact_bool = PyValue_BoolCheck(v);
+            if (Py_UNLIKELY(!(exact_bool))) {
                 JUMP_TO_PREDICTED(BranchTruth_Generic);
             }
-            hit = PyValue_IsTrue(v);
-            if (_PyRop_BranchTaken(ROP_BRANCHMODE_BRANCH_IF_FALSE, hit)) {
+            bool_is_true = PyValue_IsTrue(v);
+            hit = bool_is_true;
+            branch_taken = _PyRop_BranchTaken(ROP_BRANCHMODE_BRANCH_IF_FALSE, hit);
+            if (branch_taken) {
                 goto rop_BranchTruth_Bool_BRANCH_IF_FALSE_T_Taken;
             }
             goto rop_BranchTruth_Bool_BRANCH_IF_FALSE_T_Fall;
@@ -33420,13 +35572,19 @@ IR_OUTLINED_JIT_ENTRY(Cold_Truth_Slot_slot_truth_at_origin2_Failed)
             INSTRUCTION_STATS(ROP_HANDLER_BranchTruth_Bool_BRANCH_IF_FALSE);
             PyValue *const home_value = &IR_SLOT(IR_A(ir_word));
             PyValueBorrow v;
+            bool exact_bool;
+            bool bool_is_true;
+            bool branch_taken;
             bool hit;
             v = PyValue_Borrow(IR_HOME_LOAD(home_value, A, 0));
-            if (Py_UNLIKELY(!PyValue_BoolCheck(v))) {
+            exact_bool = PyValue_BoolCheck(v);
+            if (Py_UNLIKELY(!(exact_bool))) {
                 JUMP_TO_PREDICTED(BranchTruth_Generic);
             }
-            hit = PyValue_IsTrue(v);
-            if (_PyRop_BranchTaken(ROP_BRANCHMODE_BRANCH_IF_FALSE, hit)) {
+            bool_is_true = PyValue_IsTrue(v);
+            hit = bool_is_true;
+            branch_taken = _PyRop_BranchTaken(ROP_BRANCHMODE_BRANCH_IF_FALSE, hit);
+            if (branch_taken) {
                 goto rop_BranchTruth_Bool_BRANCH_IF_FALSE_Taken;
             }
             goto rop_BranchTruth_Bool_BRANCH_IF_FALSE_Fall;
@@ -33453,13 +35611,19 @@ IR_OUTLINED_JIT_ENTRY(Cold_Truth_Slot_slot_truth_at_origin2_Failed)
             INSTRUCTION_STATS(ROP_HANDLER_BranchTruth_Bool_BRANCH_IF_TRUE);
             PyValue *const home_value = &IR_SLOT(IR_A(ir_word));
             PyValueBorrow v;
+            bool exact_bool;
+            bool bool_is_true;
+            bool branch_taken;
             bool hit;
             v = PyValue_Borrow(IR_HOME_LOAD(home_value, A, 0));
-            if (Py_UNLIKELY(!PyValue_BoolCheck(v))) {
+            exact_bool = PyValue_BoolCheck(v);
+            if (Py_UNLIKELY(!(exact_bool))) {
                 JUMP_TO_PREDICTED(BranchTruth_Generic);
             }
-            hit = PyValue_IsTrue(v);
-            if (_PyRop_BranchTaken(ROP_BRANCHMODE_BRANCH_IF_TRUE, hit)) {
+            bool_is_true = PyValue_IsTrue(v);
+            hit = bool_is_true;
+            branch_taken = _PyRop_BranchTaken(ROP_BRANCHMODE_BRANCH_IF_TRUE, hit);
+            if (branch_taken) {
                 goto rop_BranchTruth_Bool_BRANCH_IF_TRUE_Taken;
             }
             goto rop_BranchTruth_Bool_BRANCH_IF_TRUE_Fall;
@@ -33486,14 +35650,20 @@ IR_OUTLINED_JIT_ENTRY(Cold_Truth_Slot_slot_truth_at_origin2_Failed)
             INSTRUCTION_STATS(ROP_HANDLER_BranchTruth_Int_BRANCH_IF_FALSE_L);
             PyValue *const home_value = &IR_SLOT(IR_A(ir_word));
             PyValueBorrow v;
+            bool exact_int;
+            bool int_nonzero;
+            bool branch_taken;
             bool hit;
             assert((ir_word & (IR_F_LOCAL_A)) == (IR_F_LOCAL_A));
             v = PyValue_Borrow(IR_HOME_LOAD(home_value, A, 0));
-            if (Py_UNLIKELY(!_PyRop_ExactInt(v))) {
+            exact_int = _PyRop_ExactInt(v);
+            if (Py_UNLIKELY(!(exact_int))) {
                 JUMP_TO_PREDICTED(BranchTruth_Generic);
             }
-            hit = _PyRop_IntNonzero(v);
-            if (_PyRop_BranchTaken(ROP_BRANCHMODE_BRANCH_IF_FALSE, hit)) {
+            int_nonzero = _PyRop_IntNonzero(v);
+            hit = int_nonzero;
+            branch_taken = _PyRop_BranchTaken(ROP_BRANCHMODE_BRANCH_IF_FALSE, hit);
+            if (branch_taken) {
                 goto rop_BranchTruth_Int_BRANCH_IF_FALSE_L_Taken;
             }
             goto rop_BranchTruth_Int_BRANCH_IF_FALSE_L_Fall;
@@ -33514,14 +35684,20 @@ IR_OUTLINED_JIT_ENTRY(Cold_Truth_Slot_slot_truth_at_origin2_Failed)
             INSTRUCTION_STATS(ROP_HANDLER_BranchTruth_Int_BRANCH_IF_FALSE);
             PyValue *const home_value = &IR_SLOT(IR_A(ir_word));
             PyValueBorrow v;
+            bool exact_int;
+            bool int_nonzero;
+            bool branch_taken;
             PyValue own_value = PyValue_NULL;
             bool hit;
             v = PyValue_Borrow(IR_HOME_LOAD(home_value, A, 0));
-            if (Py_UNLIKELY(!_PyRop_ExactInt(v))) {
+            exact_int = _PyRop_ExactInt(v);
+            if (Py_UNLIKELY(!(exact_int))) {
                 JUMP_TO_PREDICTED(BranchTruth_Generic);
             }
-            hit = _PyRop_IntNonzero(v);
-            if (_PyRop_BranchTaken(ROP_BRANCHMODE_BRANCH_IF_FALSE, hit)) {
+            int_nonzero = _PyRop_IntNonzero(v);
+            hit = int_nonzero;
+            branch_taken = _PyRop_BranchTaken(ROP_BRANCHMODE_BRANCH_IF_FALSE, hit);
+            if (branch_taken) {
                 goto rop_BranchTruth_Int_BRANCH_IF_FALSE_Taken;
             }
             goto rop_BranchTruth_Int_BRANCH_IF_FALSE_Fall;
@@ -33558,14 +35734,20 @@ IR_OUTLINED_JIT_ENTRY(Cold_Truth_Slot_slot_truth_at_origin2_Failed)
             INSTRUCTION_STATS(ROP_HANDLER_BranchTruth_Int_BRANCH_IF_TRUE);
             PyValue *const home_value = &IR_SLOT(IR_A(ir_word));
             PyValueBorrow v;
+            bool exact_int;
+            bool int_nonzero;
+            bool branch_taken;
             PyValue own_value = PyValue_NULL;
             bool hit;
             v = PyValue_Borrow(IR_HOME_LOAD(home_value, A, 0));
-            if (Py_UNLIKELY(!_PyRop_ExactInt(v))) {
+            exact_int = _PyRop_ExactInt(v);
+            if (Py_UNLIKELY(!(exact_int))) {
                 JUMP_TO_PREDICTED(BranchTruth_Generic);
             }
-            hit = _PyRop_IntNonzero(v);
-            if (_PyRop_BranchTaken(ROP_BRANCHMODE_BRANCH_IF_TRUE, hit)) {
+            int_nonzero = _PyRop_IntNonzero(v);
+            hit = int_nonzero;
+            branch_taken = _PyRop_BranchTaken(ROP_BRANCHMODE_BRANCH_IF_TRUE, hit);
+            if (branch_taken) {
                 goto rop_BranchTruth_Int_BRANCH_IF_TRUE_Taken;
             }
             goto rop_BranchTruth_Int_BRANCH_IF_TRUE_Fall;
@@ -33602,6 +35784,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Truth_Slot_slot_truth_at_origin2_Failed)
             INSTRUCTION_STATS(ROP_HANDLER_BranchTruth_List_BRANCH_IF_FALSE);
             PyValue *const home_value = &IR_SLOT(IR_A(ir_word));
             PyValueBorrow v;
+            bool exact_list1_is_object;
             PyObject * exact_list1_o;
             PyTypeObject * exact_list1_type;
             PyTypeObject * exact_list1_of;
@@ -33609,12 +35792,14 @@ IR_OUTLINED_JIT_ENTRY(Cold_Truth_Slot_slot_truth_at_origin2_Failed)
             PyListObject * list_nonempty2_l;
             size_t list_nonempty2_size;
             bool list_nonempty2_nonempty;
+            bool branch_taken;
             PyValue own_value = PyValue_NULL;
             bool hit;
-            bool exact_list_r1;
-            bool list_nonempty_r2;
+            bool exact_list;
+            bool list_nonempty;
             v = PyValue_Borrow(IR_HOME_LOAD(home_value, A, 0));
-            if (PyValue_IsPointerSpace(v)) {
+            exact_list1_is_object = PyValue_IsPointerSpace(v);
+            if (exact_list1_is_object) {
                 goto rop_BranchTruth_List_BRANCH_IF_FALSE_exact_list1_Object;
             }
             goto rop_BranchTruth_List_BRANCH_IF_FALSE_exact_list1_No;
@@ -33623,17 +35808,18 @@ IR_OUTLINED_JIT_ENTRY(Cold_Truth_Slot_slot_truth_at_origin2_Failed)
             exact_list1_type = ((PyObject *)(exact_list1_o))->ob_type;
             exact_list1_of = (&PyList_Type);
             exact_list1_exact = (exact_list1_type == exact_list1_of);
-            exact_list_r1 = exact_list1_exact;
+            exact_list = exact_list1_exact;
             rop_BranchTruth_List_BRANCH_IF_FALSE_exact_list1_rest:
-            if (Py_UNLIKELY(!(exact_list_r1))) {
+            if (Py_UNLIKELY(!(exact_list))) {
                 JUMP_TO_PREDICTED(BranchTruth_Generic);
             }
             list_nonempty2_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(v)));
             list_nonempty2_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_nonempty2_l))->ob_base.ob_size);
             list_nonempty2_nonempty = (list_nonempty2_size != 0);
-            list_nonempty_r2 = list_nonempty2_nonempty;
-            hit = list_nonempty_r2;
-            if (_PyRop_BranchTaken(ROP_BRANCHMODE_BRANCH_IF_FALSE, hit)) {
+            list_nonempty = list_nonempty2_nonempty;
+            hit = list_nonempty;
+            branch_taken = _PyRop_BranchTaken(ROP_BRANCHMODE_BRANCH_IF_FALSE, hit);
+            if (branch_taken) {
                 goto rop_BranchTruth_List_BRANCH_IF_FALSE_Taken;
             }
             goto rop_BranchTruth_List_BRANCH_IF_FALSE_Fall;
@@ -33648,7 +35834,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Truth_Slot_slot_truth_at_origin2_Failed)
             ROP_TAIL_PARK_FIRST(own_value);
             ROP_TAIL_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             rop_BranchTruth_List_BRANCH_IF_FALSE_exact_list1_No:
-            exact_list_r1 = false;
+            exact_list = false;
             goto rop_BranchTruth_List_BRANCH_IF_FALSE_exact_list1_rest;
             rop_BranchTruth_List_BRANCH_IF_FALSE_Fall:
             if (!(ir_word & IR_F_LOCAL_A)) {
@@ -33673,6 +35859,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Truth_Slot_slot_truth_at_origin2_Failed)
             INSTRUCTION_STATS(ROP_HANDLER_BranchTruth_List_BRANCH_IF_TRUE);
             PyValue *const home_value = &IR_SLOT(IR_A(ir_word));
             PyValueBorrow v;
+            bool exact_list1_is_object;
             PyObject * exact_list1_o;
             PyTypeObject * exact_list1_type;
             PyTypeObject * exact_list1_of;
@@ -33680,12 +35867,14 @@ IR_OUTLINED_JIT_ENTRY(Cold_Truth_Slot_slot_truth_at_origin2_Failed)
             PyListObject * list_nonempty2_l;
             size_t list_nonempty2_size;
             bool list_nonempty2_nonempty;
+            bool branch_taken;
             PyValue own_value = PyValue_NULL;
             bool hit;
-            bool exact_list_r1;
-            bool list_nonempty_r2;
+            bool exact_list;
+            bool list_nonempty;
             v = PyValue_Borrow(IR_HOME_LOAD(home_value, A, 0));
-            if (PyValue_IsPointerSpace(v)) {
+            exact_list1_is_object = PyValue_IsPointerSpace(v);
+            if (exact_list1_is_object) {
                 goto rop_BranchTruth_List_BRANCH_IF_TRUE_exact_list1_Object;
             }
             goto rop_BranchTruth_List_BRANCH_IF_TRUE_exact_list1_No;
@@ -33694,17 +35883,18 @@ IR_OUTLINED_JIT_ENTRY(Cold_Truth_Slot_slot_truth_at_origin2_Failed)
             exact_list1_type = ((PyObject *)(exact_list1_o))->ob_type;
             exact_list1_of = (&PyList_Type);
             exact_list1_exact = (exact_list1_type == exact_list1_of);
-            exact_list_r1 = exact_list1_exact;
+            exact_list = exact_list1_exact;
             rop_BranchTruth_List_BRANCH_IF_TRUE_exact_list1_rest:
-            if (Py_UNLIKELY(!(exact_list_r1))) {
+            if (Py_UNLIKELY(!(exact_list))) {
                 JUMP_TO_PREDICTED(BranchTruth_Generic);
             }
             list_nonempty2_l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(v)));
             list_nonempty2_size = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(list_nonempty2_l))->ob_base.ob_size);
             list_nonempty2_nonempty = (list_nonempty2_size != 0);
-            list_nonempty_r2 = list_nonempty2_nonempty;
-            hit = list_nonempty_r2;
-            if (_PyRop_BranchTaken(ROP_BRANCHMODE_BRANCH_IF_TRUE, hit)) {
+            list_nonempty = list_nonempty2_nonempty;
+            hit = list_nonempty;
+            branch_taken = _PyRop_BranchTaken(ROP_BRANCHMODE_BRANCH_IF_TRUE, hit);
+            if (branch_taken) {
                 goto rop_BranchTruth_List_BRANCH_IF_TRUE_Taken;
             }
             goto rop_BranchTruth_List_BRANCH_IF_TRUE_Fall;
@@ -33719,7 +35909,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Truth_Slot_slot_truth_at_origin2_Failed)
             ROP_TAIL_PARK_FIRST(own_value);
             ROP_TAIL_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             rop_BranchTruth_List_BRANCH_IF_TRUE_exact_list1_No:
-            exact_list_r1 = false;
+            exact_list = false;
             goto rop_BranchTruth_List_BRANCH_IF_TRUE_exact_list1_rest;
             rop_BranchTruth_List_BRANCH_IF_TRUE_Fall:
             if (!(ir_word & IR_F_LOCAL_A)) {
@@ -33744,13 +35934,17 @@ IR_OUTLINED_JIT_ENTRY(Cold_Truth_Slot_slot_truth_at_origin2_Failed)
             INSTRUCTION_STATS(ROP_HANDLER_BranchTruth_None_BRANCH_IF_FALSE);
             PyValue *const home_value = &IR_SLOT(IR_A(ir_word));
             PyValueBorrow v;
+            bool exact_none;
+            bool branch_taken;
             bool hit;
             v = PyValue_Borrow(IR_HOME_LOAD(home_value, A, 0));
-            if (Py_UNLIKELY(!PyValue_IsNone(v))) {
+            exact_none = PyValue_IsNone(v);
+            if (Py_UNLIKELY(!(exact_none))) {
                 JUMP_TO_PREDICTED(BranchTruth_Generic);
             }
             hit = false;
-            if (_PyRop_BranchTaken(ROP_BRANCHMODE_BRANCH_IF_FALSE, hit)) {
+            branch_taken = _PyRop_BranchTaken(ROP_BRANCHMODE_BRANCH_IF_FALSE, hit);
+            if (branch_taken) {
                 goto rop_BranchTruth_None_BRANCH_IF_FALSE_Taken;
             }
             goto rop_BranchTruth_None_BRANCH_IF_FALSE_Fall;
@@ -33777,13 +35971,17 @@ IR_OUTLINED_JIT_ENTRY(Cold_Truth_Slot_slot_truth_at_origin2_Failed)
             INSTRUCTION_STATS(ROP_HANDLER_BranchTruth_None_BRANCH_IF_TRUE);
             PyValue *const home_value = &IR_SLOT(IR_A(ir_word));
             PyValueBorrow v;
+            bool exact_none;
+            bool branch_taken;
             bool hit;
             v = PyValue_Borrow(IR_HOME_LOAD(home_value, A, 0));
-            if (Py_UNLIKELY(!PyValue_IsNone(v))) {
+            exact_none = PyValue_IsNone(v);
+            if (Py_UNLIKELY(!(exact_none))) {
                 JUMP_TO_PREDICTED(BranchTruth_Generic);
             }
             hit = false;
-            if (_PyRop_BranchTaken(ROP_BRANCHMODE_BRANCH_IF_TRUE, hit)) {
+            branch_taken = _PyRop_BranchTaken(ROP_BRANCHMODE_BRANCH_IF_TRUE, hit);
+            if (branch_taken) {
                 goto rop_BranchTruth_None_BRANCH_IF_TRUE_Taken;
             }
             goto rop_BranchTruth_None_BRANCH_IF_TRUE_Fall;
@@ -33810,15 +36008,19 @@ IR_OUTLINED_JIT_ENTRY(Cold_Truth_Slot_slot_truth_at_origin2_Failed)
             INSTRUCTION_STATS(ROP_HANDLER_BranchTruth_Str_BRANCH_IF_FALSE);
             PyValue *const home_value = &IR_SLOT(IR_A(ir_word));
             PyValueBorrow v;
+            bool exact_str1_is_object;
             PyObject * exact_str1_o;
             PyTypeObject * exact_str1_type;
             PyTypeObject * exact_str1_of;
             bool exact_str1_exact;
+            bool str_nonempty;
+            bool branch_taken;
             PyValue own_value = PyValue_NULL;
             bool hit;
-            bool exact_str_r1;
+            bool exact_str;
             v = PyValue_Borrow(IR_HOME_LOAD(home_value, A, 0));
-            if (PyValue_IsPointerSpace(v)) {
+            exact_str1_is_object = PyValue_IsPointerSpace(v);
+            if (exact_str1_is_object) {
                 goto rop_BranchTruth_Str_BRANCH_IF_FALSE_exact_str1_Object;
             }
             goto rop_BranchTruth_Str_BRANCH_IF_FALSE_exact_str1_No;
@@ -33827,13 +36029,15 @@ IR_OUTLINED_JIT_ENTRY(Cold_Truth_Slot_slot_truth_at_origin2_Failed)
             exact_str1_type = ((PyObject *)(exact_str1_o))->ob_type;
             exact_str1_of = (&PyUnicode_Type);
             exact_str1_exact = (exact_str1_type == exact_str1_of);
-            exact_str_r1 = exact_str1_exact;
+            exact_str = exact_str1_exact;
             rop_BranchTruth_Str_BRANCH_IF_FALSE_exact_str1_rest:
-            if (Py_UNLIKELY(!(exact_str_r1))) {
+            if (Py_UNLIKELY(!(exact_str))) {
                 JUMP_TO_PREDICTED(BranchTruth_Generic);
             }
-            hit = _PyRop_StrNonempty(v);
-            if (_PyRop_BranchTaken(ROP_BRANCHMODE_BRANCH_IF_FALSE, hit)) {
+            str_nonempty = _PyRop_StrNonempty(v);
+            hit = str_nonempty;
+            branch_taken = _PyRop_BranchTaken(ROP_BRANCHMODE_BRANCH_IF_FALSE, hit);
+            if (branch_taken) {
                 goto rop_BranchTruth_Str_BRANCH_IF_FALSE_Taken;
             }
             goto rop_BranchTruth_Str_BRANCH_IF_FALSE_Fall;
@@ -33848,7 +36052,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Truth_Slot_slot_truth_at_origin2_Failed)
             ROP_TAIL_PARK_FIRST(own_value);
             ROP_TAIL_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             rop_BranchTruth_Str_BRANCH_IF_FALSE_exact_str1_No:
-            exact_str_r1 = false;
+            exact_str = false;
             goto rop_BranchTruth_Str_BRANCH_IF_FALSE_exact_str1_rest;
             rop_BranchTruth_Str_BRANCH_IF_FALSE_Fall:
             if (!(ir_word & IR_F_LOCAL_A)) {
@@ -33873,15 +36077,19 @@ IR_OUTLINED_JIT_ENTRY(Cold_Truth_Slot_slot_truth_at_origin2_Failed)
             INSTRUCTION_STATS(ROP_HANDLER_BranchTruth_Str_BRANCH_IF_TRUE);
             PyValue *const home_value = &IR_SLOT(IR_A(ir_word));
             PyValueBorrow v;
+            bool exact_str1_is_object;
             PyObject * exact_str1_o;
             PyTypeObject * exact_str1_type;
             PyTypeObject * exact_str1_of;
             bool exact_str1_exact;
+            bool str_nonempty;
+            bool branch_taken;
             PyValue own_value = PyValue_NULL;
             bool hit;
-            bool exact_str_r1;
+            bool exact_str;
             v = PyValue_Borrow(IR_HOME_LOAD(home_value, A, 0));
-            if (PyValue_IsPointerSpace(v)) {
+            exact_str1_is_object = PyValue_IsPointerSpace(v);
+            if (exact_str1_is_object) {
                 goto rop_BranchTruth_Str_BRANCH_IF_TRUE_exact_str1_Object;
             }
             goto rop_BranchTruth_Str_BRANCH_IF_TRUE_exact_str1_No;
@@ -33890,13 +36098,15 @@ IR_OUTLINED_JIT_ENTRY(Cold_Truth_Slot_slot_truth_at_origin2_Failed)
             exact_str1_type = ((PyObject *)(exact_str1_o))->ob_type;
             exact_str1_of = (&PyUnicode_Type);
             exact_str1_exact = (exact_str1_type == exact_str1_of);
-            exact_str_r1 = exact_str1_exact;
+            exact_str = exact_str1_exact;
             rop_BranchTruth_Str_BRANCH_IF_TRUE_exact_str1_rest:
-            if (Py_UNLIKELY(!(exact_str_r1))) {
+            if (Py_UNLIKELY(!(exact_str))) {
                 JUMP_TO_PREDICTED(BranchTruth_Generic);
             }
-            hit = _PyRop_StrNonempty(v);
-            if (_PyRop_BranchTaken(ROP_BRANCHMODE_BRANCH_IF_TRUE, hit)) {
+            str_nonempty = _PyRop_StrNonempty(v);
+            hit = str_nonempty;
+            branch_taken = _PyRop_BranchTaken(ROP_BRANCHMODE_BRANCH_IF_TRUE, hit);
+            if (branch_taken) {
                 goto rop_BranchTruth_Str_BRANCH_IF_TRUE_Taken;
             }
             goto rop_BranchTruth_Str_BRANCH_IF_TRUE_Fall;
@@ -33911,7 +36121,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Truth_Slot_slot_truth_at_origin2_Failed)
             ROP_TAIL_PARK_FIRST(own_value);
             ROP_TAIL_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             rop_BranchTruth_Str_BRANCH_IF_TRUE_exact_str1_No:
-            exact_str_r1 = false;
+            exact_str = false;
             goto rop_BranchTruth_Str_BRANCH_IF_TRUE_exact_str1_rest;
             rop_BranchTruth_Str_BRANCH_IF_TRUE_Fall:
             if (!(ir_word & IR_F_LOCAL_A)) {
@@ -33937,7 +36147,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_Truth_Slot_slot_truth_at_origin2_Failed)
             PyValue *const home_value = &IR_SLOT(IR_A(ir_word));
             PyValueBorrow v;
             bool none_or_plain1_none;
+            bool not_none;
+            bool branch_taken;
             PyValue own_value = PyValue_NULL;
+            bool none_or_plain1_is_object;
             PyObject * none_or_plain1_o;
             uint32_t has_entry_version2_want;
             bool has_entry_version2_set;
@@ -33946,10 +36159,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_Truth_Slot_slot_truth_at_origin2_Failed)
             bool has_entry_version2_same;
             PyTypeObject * none_or_plain1_type;
             uint64_t none_or_plain1_flags;
+            uint64_t none_or_plain1_heap_type_flag;
             uint64_t none_or_plain1_heap;
             bool none_or_plain1_is_heap;
             bool hit;
-            bool none_or_plain_r1;
+            bool none_or_plain;
             bool none_or_plain1_versioned;
             v = PyValue_Borrow(IR_HOME_LOAD(home_value, A, 0));
             none_or_plain1_none = PyValue_IsNone(v);
@@ -33958,13 +36172,15 @@ IR_OUTLINED_JIT_ENTRY(Cold_Truth_Slot_slot_truth_at_origin2_Failed)
             }
             goto rop_BranchTruth_Plain_BRANCH_IF_FALSE_none_or_plain1_Other;
             rop_BranchTruth_Plain_BRANCH_IF_FALSE_none_or_plain1_Yes:
-            none_or_plain_r1 = true;
+            none_or_plain = true;
             rop_BranchTruth_Plain_BRANCH_IF_FALSE_none_or_plain1_rest:
-            if (Py_UNLIKELY(!(none_or_plain_r1))) {
+            if (Py_UNLIKELY(!(none_or_plain))) {
                 JUMP_TO_PREDICTED(BranchTruth_Generic);
             }
-            hit = _PyRop_NotNone(v);
-            if (_PyRop_BranchTaken(ROP_BRANCHMODE_BRANCH_IF_FALSE, hit)) {
+            not_none = _PyRop_NotNone(v);
+            hit = not_none;
+            branch_taken = _PyRop_BranchTaken(ROP_BRANCHMODE_BRANCH_IF_FALSE, hit);
+            if (branch_taken) {
                 goto rop_BranchTruth_Plain_BRANCH_IF_FALSE_Taken;
             }
             goto rop_BranchTruth_Plain_BRANCH_IF_FALSE_Fall;
@@ -33979,7 +36195,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Truth_Slot_slot_truth_at_origin2_Failed)
             ROP_TAIL_PARK_FIRST(own_value);
             ROP_TAIL_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             rop_BranchTruth_Plain_BRANCH_IF_FALSE_none_or_plain1_Other:
-            if (PyValue_IsPointerSpace(v)) {
+            none_or_plain1_is_object = PyValue_IsPointerSpace(v);
+            if (none_or_plain1_is_object) {
                 goto rop_BranchTruth_Plain_BRANCH_IF_FALSE_none_or_plain1_Object;
             }
             goto rop_BranchTruth_Plain_BRANCH_IF_FALSE_none_or_plain1_No;
@@ -34004,15 +36221,16 @@ IR_OUTLINED_JIT_ENTRY(Cold_Truth_Slot_slot_truth_at_origin2_Failed)
             rop_BranchTruth_Plain_BRANCH_IF_FALSE_none_or_plain1_Flags:
             none_or_plain1_type = ((PyObject *)(none_or_plain1_o))->ob_type;
             none_or_plain1_flags = FT_ATOMIC_LOAD_UINT64_RELAXED(((PyTypeObject *)(none_or_plain1_type))->tp_flags);
-            none_or_plain1_heap = ((uint64_t)(none_or_plain1_flags) & (uint64_t)(((uint64_t)(Py_TPFLAGS_HEAPTYPE))));
+            none_or_plain1_heap_type_flag = ((uint64_t)(Py_TPFLAGS_HEAPTYPE));
+            none_or_plain1_heap = ((uint64_t)(none_or_plain1_flags) & (uint64_t)(none_or_plain1_heap_type_flag));
             none_or_plain1_is_heap = (none_or_plain1_heap != 0);
-            none_or_plain_r1 = none_or_plain1_is_heap;
+            none_or_plain = none_or_plain1_is_heap;
             goto rop_BranchTruth_Plain_BRANCH_IF_FALSE_none_or_plain1_rest;
             rop_BranchTruth_Plain_BRANCH_IF_FALSE_has_entry_version2_No:
             none_or_plain1_versioned = false;
             goto rop_BranchTruth_Plain_BRANCH_IF_FALSE_has_entry_version2_rest;
             rop_BranchTruth_Plain_BRANCH_IF_FALSE_none_or_plain1_No:
-            none_or_plain_r1 = false;
+            none_or_plain = false;
             goto rop_BranchTruth_Plain_BRANCH_IF_FALSE_none_or_plain1_rest;
             rop_BranchTruth_Plain_BRANCH_IF_FALSE_Fall:
             if (!(ir_word & IR_F_LOCAL_A)) {
@@ -34038,7 +36256,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_Truth_Slot_slot_truth_at_origin2_Failed)
             PyValue *const home_value = &IR_SLOT(IR_A(ir_word));
             PyValueBorrow v;
             bool none_or_plain1_none;
+            bool not_none;
+            bool branch_taken;
             PyValue own_value = PyValue_NULL;
+            bool none_or_plain1_is_object;
             PyObject * none_or_plain1_o;
             uint32_t has_entry_version2_want;
             bool has_entry_version2_set;
@@ -34047,10 +36268,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_Truth_Slot_slot_truth_at_origin2_Failed)
             bool has_entry_version2_same;
             PyTypeObject * none_or_plain1_type;
             uint64_t none_or_plain1_flags;
+            uint64_t none_or_plain1_heap_type_flag;
             uint64_t none_or_plain1_heap;
             bool none_or_plain1_is_heap;
             bool hit;
-            bool none_or_plain_r1;
+            bool none_or_plain;
             bool none_or_plain1_versioned;
             v = PyValue_Borrow(IR_HOME_LOAD(home_value, A, 0));
             none_or_plain1_none = PyValue_IsNone(v);
@@ -34059,13 +36281,15 @@ IR_OUTLINED_JIT_ENTRY(Cold_Truth_Slot_slot_truth_at_origin2_Failed)
             }
             goto rop_BranchTruth_Plain_BRANCH_IF_TRUE_none_or_plain1_Other;
             rop_BranchTruth_Plain_BRANCH_IF_TRUE_none_or_plain1_Yes:
-            none_or_plain_r1 = true;
+            none_or_plain = true;
             rop_BranchTruth_Plain_BRANCH_IF_TRUE_none_or_plain1_rest:
-            if (Py_UNLIKELY(!(none_or_plain_r1))) {
+            if (Py_UNLIKELY(!(none_or_plain))) {
                 JUMP_TO_PREDICTED(BranchTruth_Generic);
             }
-            hit = _PyRop_NotNone(v);
-            if (_PyRop_BranchTaken(ROP_BRANCHMODE_BRANCH_IF_TRUE, hit)) {
+            not_none = _PyRop_NotNone(v);
+            hit = not_none;
+            branch_taken = _PyRop_BranchTaken(ROP_BRANCHMODE_BRANCH_IF_TRUE, hit);
+            if (branch_taken) {
                 goto rop_BranchTruth_Plain_BRANCH_IF_TRUE_Taken;
             }
             goto rop_BranchTruth_Plain_BRANCH_IF_TRUE_Fall;
@@ -34080,7 +36304,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Truth_Slot_slot_truth_at_origin2_Failed)
             ROP_TAIL_PARK_FIRST(own_value);
             ROP_TAIL_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             rop_BranchTruth_Plain_BRANCH_IF_TRUE_none_or_plain1_Other:
-            if (PyValue_IsPointerSpace(v)) {
+            none_or_plain1_is_object = PyValue_IsPointerSpace(v);
+            if (none_or_plain1_is_object) {
                 goto rop_BranchTruth_Plain_BRANCH_IF_TRUE_none_or_plain1_Object;
             }
             goto rop_BranchTruth_Plain_BRANCH_IF_TRUE_none_or_plain1_No;
@@ -34105,15 +36330,16 @@ IR_OUTLINED_JIT_ENTRY(Cold_Truth_Slot_slot_truth_at_origin2_Failed)
             rop_BranchTruth_Plain_BRANCH_IF_TRUE_none_or_plain1_Flags:
             none_or_plain1_type = ((PyObject *)(none_or_plain1_o))->ob_type;
             none_or_plain1_flags = FT_ATOMIC_LOAD_UINT64_RELAXED(((PyTypeObject *)(none_or_plain1_type))->tp_flags);
-            none_or_plain1_heap = ((uint64_t)(none_or_plain1_flags) & (uint64_t)(((uint64_t)(Py_TPFLAGS_HEAPTYPE))));
+            none_or_plain1_heap_type_flag = ((uint64_t)(Py_TPFLAGS_HEAPTYPE));
+            none_or_plain1_heap = ((uint64_t)(none_or_plain1_flags) & (uint64_t)(none_or_plain1_heap_type_flag));
             none_or_plain1_is_heap = (none_or_plain1_heap != 0);
-            none_or_plain_r1 = none_or_plain1_is_heap;
+            none_or_plain = none_or_plain1_is_heap;
             goto rop_BranchTruth_Plain_BRANCH_IF_TRUE_none_or_plain1_rest;
             rop_BranchTruth_Plain_BRANCH_IF_TRUE_has_entry_version2_No:
             none_or_plain1_versioned = false;
             goto rop_BranchTruth_Plain_BRANCH_IF_TRUE_has_entry_version2_rest;
             rop_BranchTruth_Plain_BRANCH_IF_TRUE_none_or_plain1_No:
-            none_or_plain_r1 = false;
+            none_or_plain = false;
             goto rop_BranchTruth_Plain_BRANCH_IF_TRUE_none_or_plain1_rest;
             rop_BranchTruth_Plain_BRANCH_IF_TRUE_Fall:
             if (!(ir_word & IR_F_LOCAL_A)) {
@@ -34141,6 +36367,8 @@ IR_OUTLINED_FN(Cold_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin2_Faile
     next_instr += 1;
     PyValue *const home_value = &IR_SLOT(IR_A(ir_word));
     PyValueBorrow v;
+    bool is_object;
+    bool slot_applies1_is_object;
     PyObject * slot_applies1_o;
     uint32_t has_entry_version3_want;
     bool has_entry_version3_set;
@@ -34149,12 +36377,13 @@ IR_OUTLINED_FN(Cold_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin2_Faile
     bool has_entry_version3_same;
     bool slot_applies1_none;
     int ret1;
+    bool branch_taken;
     PyValue own_value = PyValue_NULL;
     bool slot_applies1_bool;
     bool slot_applies1_other;
     _PyRopSrcs srcs2;
     bool hit;
-    bool slot_applies_r1;
+    bool slot_applies;
     bool slot_truth_at_origin2_hit;
     bool slot_applies1_versioned;
     goto rop_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin2_Failed;
@@ -34177,6 +36406,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin
             INSTRUCTION_STATS(ROP_HANDLER_BranchTruth_Slot_BRANCH_IF_FALSE);
             PyValue *const home_value = &IR_SLOT(IR_A(ir_word));
             PyValueBorrow v;
+            bool is_object;
+            bool slot_applies1_is_object;
             PyObject * slot_applies1_o;
             uint32_t has_entry_version3_want;
             bool has_entry_version3_set;
@@ -34185,19 +36416,22 @@ IR_OUTLINED_JIT_ENTRY(Cold_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin
             bool has_entry_version3_same;
             bool slot_applies1_none;
             int ret1;
+            bool branch_taken;
             PyValue own_value = PyValue_NULL;
             bool slot_applies1_bool;
             bool slot_applies1_other;
             _PyRopSrcs srcs2;
             bool hit;
-            bool slot_applies_r1;
+            bool slot_applies;
             bool slot_truth_at_origin2_hit;
             bool slot_applies1_versioned;
             v = PyValue_Borrow(IR_HOME_LOAD(home_value, A, 0));
-            if (Py_UNLIKELY(!PyValue_IsPointerSpace(v))) {
+            is_object = PyValue_IsPointerSpace(v);
+            if (Py_UNLIKELY(!(is_object))) {
                 JUMP_TO_PREDICTED(BranchTruth_Generic);
             }
-            if (PyValue_IsPointerSpace(v)) {
+            slot_applies1_is_object = PyValue_IsPointerSpace(v);
+            if (slot_applies1_is_object) {
                 goto rop_BranchTruth_Slot_BRANCH_IF_FALSE_slot_applies1_Object;
             }
             goto rop_BranchTruth_Slot_BRANCH_IF_FALSE_slot_applies1_No;
@@ -34226,9 +36460,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin
             }
             goto rop_BranchTruth_Slot_BRANCH_IF_FALSE_slot_applies1_NotBool;
             rop_BranchTruth_Slot_BRANCH_IF_FALSE_slot_applies1_No:
-            slot_applies_r1 = false;
+            slot_applies = false;
             rop_BranchTruth_Slot_BRANCH_IF_FALSE_slot_applies1_rest:
-            if (Py_UNLIKELY(!(slot_applies_r1))) {
+            if (Py_UNLIKELY(!(slot_applies))) {
                 JUMP_TO_PREDICTED(BranchTruth_Generic);
             }
             IR_PUBLISH_IP();
@@ -34249,7 +36483,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin
             rop_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin2_Is:
             hit = true;
             rop_BranchTruth_Slot_BRANCH_IF_FALSE_Test:
-            if (_PyRop_BranchTaken(ROP_BRANCHMODE_BRANCH_IF_FALSE, hit)) {
+            branch_taken = _PyRop_BranchTaken(ROP_BRANCHMODE_BRANCH_IF_FALSE, hit);
+            if (branch_taken) {
                 goto rop_BranchTruth_Slot_BRANCH_IF_FALSE_Taken;
             }
             goto rop_BranchTruth_Slot_BRANCH_IF_FALSE_Fall;
@@ -34269,7 +36504,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin
             rop_BranchTruth_Slot_BRANCH_IF_FALSE_slot_applies1_NotBool:
             slot_applies1_bool = PyValue_BoolCheck(v);
             slot_applies1_other = (slot_applies1_bool == false);
-            slot_applies_r1 = slot_applies1_other;
+            slot_applies = slot_applies1_other;
             goto rop_BranchTruth_Slot_BRANCH_IF_FALSE_slot_applies1_rest;
             rop_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin2_Failed:
             IR_OUTLINE_GOTO(Cold_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin2_Failed);
@@ -34302,6 +36537,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin
             INSTRUCTION_STATS(ROP_HANDLER_BranchTruth_Slot_BRANCH_IF_TRUE);
             PyValue *const home_value = &IR_SLOT(IR_A(ir_word));
             PyValueBorrow v;
+            bool is_object;
+            bool slot_applies1_is_object;
             PyObject * slot_applies1_o;
             uint32_t has_entry_version3_want;
             bool has_entry_version3_set;
@@ -34310,19 +36547,22 @@ IR_OUTLINED_JIT_ENTRY(Cold_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin
             bool has_entry_version3_same;
             bool slot_applies1_none;
             int ret1;
+            bool branch_taken;
             PyValue own_value = PyValue_NULL;
             bool slot_applies1_bool;
             bool slot_applies1_other;
             _PyRopSrcs srcs2;
             bool hit;
-            bool slot_applies_r1;
+            bool slot_applies;
             bool slot_truth_at_origin2_hit;
             bool slot_applies1_versioned;
             v = PyValue_Borrow(IR_HOME_LOAD(home_value, A, 0));
-            if (Py_UNLIKELY(!PyValue_IsPointerSpace(v))) {
+            is_object = PyValue_IsPointerSpace(v);
+            if (Py_UNLIKELY(!(is_object))) {
                 JUMP_TO_PREDICTED(BranchTruth_Generic);
             }
-            if (PyValue_IsPointerSpace(v)) {
+            slot_applies1_is_object = PyValue_IsPointerSpace(v);
+            if (slot_applies1_is_object) {
                 goto rop_BranchTruth_Slot_BRANCH_IF_TRUE_slot_applies1_Object;
             }
             goto rop_BranchTruth_Slot_BRANCH_IF_TRUE_slot_applies1_No;
@@ -34351,9 +36591,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin
             }
             goto rop_BranchTruth_Slot_BRANCH_IF_TRUE_slot_applies1_NotBool;
             rop_BranchTruth_Slot_BRANCH_IF_TRUE_slot_applies1_No:
-            slot_applies_r1 = false;
+            slot_applies = false;
             rop_BranchTruth_Slot_BRANCH_IF_TRUE_slot_applies1_rest:
-            if (Py_UNLIKELY(!(slot_applies_r1))) {
+            if (Py_UNLIKELY(!(slot_applies))) {
                 JUMP_TO_PREDICTED(BranchTruth_Generic);
             }
             IR_PUBLISH_IP();
@@ -34374,7 +36614,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin
             rop_BranchTruth_Slot_BRANCH_IF_TRUE_slot_truth_at_origin2_Is:
             hit = true;
             rop_BranchTruth_Slot_BRANCH_IF_TRUE_Test:
-            if (_PyRop_BranchTaken(ROP_BRANCHMODE_BRANCH_IF_TRUE, hit)) {
+            branch_taken = _PyRop_BranchTaken(ROP_BRANCHMODE_BRANCH_IF_TRUE, hit);
+            if (branch_taken) {
                 goto rop_BranchTruth_Slot_BRANCH_IF_TRUE_Taken;
             }
             goto rop_BranchTruth_Slot_BRANCH_IF_TRUE_Fall;
@@ -34394,7 +36635,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin
             rop_BranchTruth_Slot_BRANCH_IF_TRUE_slot_applies1_NotBool:
             slot_applies1_bool = PyValue_BoolCheck(v);
             slot_applies1_other = (slot_applies1_bool == false);
-            slot_applies_r1 = slot_applies1_other;
+            slot_applies = slot_applies1_other;
             goto rop_BranchTruth_Slot_BRANCH_IF_TRUE_slot_applies1_rest;
             rop_BranchTruth_Slot_BRANCH_IF_TRUE_slot_truth_at_origin2_Failed:
             IR_OUTLINE_GOTO(Cold_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin2_Failed);
@@ -34427,11 +36668,15 @@ IR_OUTLINED_JIT_ENTRY(Cold_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin
             INSTRUCTION_STATS(ROP_HANDLER_BranchNone_Test_L);
             PyValue *const home_value = &IR_SLOT(IR_A(ir_word));
             PyValueBorrow v;
+            bool exact_none;
+            bool same_bool;
             bool hit;
             assert((ir_word & (IR_F_LOCAL_A)) == (IR_F_LOCAL_A));
             v = PyValue_Borrow(IR_HOME_LOAD(home_value, A, 0));
-            hit = PyValue_IsNone(v);
-            if (_PyRop_SameBool((uint32_t)IR_B(ir_word), hit)) {
+            exact_none = PyValue_IsNone(v);
+            hit = exact_none;
+            same_bool = _PyRop_SameBool((uint32_t)IR_B(ir_word), hit);
+            if (same_bool) {
                 goto rop_BranchNone_Test_L_Taken;
             }
             goto rop_BranchNone_Test_L_Fall;
@@ -34452,11 +36697,15 @@ IR_OUTLINED_JIT_ENTRY(Cold_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin
             INSTRUCTION_STATS(ROP_HANDLER_BranchNone_Test);
             PyValue *const home_value = &IR_SLOT(IR_A(ir_word));
             PyValueBorrow v;
+            bool exact_none;
+            bool same_bool;
             PyValue own_value = PyValue_NULL;
             bool hit;
             v = PyValue_Borrow(IR_HOME_LOAD(home_value, A, 0));
-            hit = PyValue_IsNone(v);
-            if (_PyRop_SameBool((uint32_t)IR_B(ir_word), hit)) {
+            exact_none = PyValue_IsNone(v);
+            hit = exact_none;
+            same_bool = _PyRop_SameBool((uint32_t)IR_B(ir_word), hit);
+            if (same_bool) {
                 goto rop_BranchNone_Test_Taken;
             }
             goto rop_BranchNone_Test_Fall;
@@ -34497,6 +36746,8 @@ IR_OUTLINED_FN(Cold_BranchTruth_Observed_truth_at_origin1_Failed) {
     PyValue *const home_value = &IR_SLOT(IR_A(ir_word));
     PyValueBorrow a0;
     int ret1;
+    bool branch_taken;
+    bool branch_keeps;
     int ret2;
     _PyRopSrcs srcs3;
     PyValue own_value = PyValue_NULL;
@@ -34525,6 +36776,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_BranchTruth_Observed_truth_at_origin1_Failed)
             PyValue *const home_value = &IR_SLOT(IR_A(ir_word));
             PyValueBorrow a0;
             int ret1;
+            bool branch_taken;
+            bool branch_keeps;
             int ret2;
             _PyRopSrcs srcs3;
             PyValue own_value = PyValue_NULL;
@@ -34551,12 +36804,14 @@ IR_OUTLINED_JIT_ENTRY(Cold_BranchTruth_Observed_truth_at_origin1_Failed)
             rop_BranchTruth_Observed_truth_at_origin1_Is:
             hit = true;
             rop_BranchTruth_Observed_Test:
-            if (_PyRop_BranchTaken((uint32_t)IR_C(ir_word), hit)) {
+            branch_taken = _PyRop_BranchTaken((uint32_t)IR_C(ir_word), hit);
+            if (branch_taken) {
                 goto rop_BranchTruth_Observed_Taken;
             }
             goto rop_BranchTruth_Observed_Fall;
             rop_BranchTruth_Observed_Taken:
-            if (_PyRop_BranchKeeps((uint32_t)IR_C(ir_word))) {
+            branch_keeps = _PyRop_BranchKeeps((uint32_t)IR_C(ir_word));
+            if (branch_keeps) {
                 goto rop_BranchTruth_Observed_Kept;
             }
             goto rop_BranchTruth_Observed_Dropped;
@@ -34632,13 +36887,17 @@ IR_OUTLINED_JIT_ENTRY(Cold_BranchTruth_Observed_truth_at_origin1_Failed)
             INSTRUCTION_STATS(ROP_HANDLER_BranchNone_Observed);
             PyValue *const home_value = &IR_SLOT(IR_A(ir_word));
             PyValueBorrow v;
+            bool exact_none;
+            bool same_bool;
             PyValue own_value = PyValue_NULL;
             int ret1;
             int ret2;
             bool hit;
             v = PyValue_Borrow(IR_HOME_LOAD(home_value, A, 0));
-            hit = PyValue_IsNone(v);
-            if (_PyRop_SameBool((uint32_t)IR_B(ir_word), hit)) {
+            exact_none = PyValue_IsNone(v);
+            hit = exact_none;
+            same_bool = _PyRop_SameBool((uint32_t)IR_B(ir_word), hit);
+            if (same_bool) {
                 goto rop_BranchNone_Observed_Taken;
             }
             goto rop_BranchNone_Observed_Fall;
@@ -34840,6 +37099,7 @@ IR_OUTLINED_FN(Cold_Jump_Observed_events_pending1_Pending) {
     _PyIRWord *const this_instr = next_instr;
     (void)this_instr;
     next_instr += 1;
+    bool goes_back;
     uint64_t events_pending1_breaker;
     uint64_t events_pending1_events;
     bool events_pending1_any;
@@ -34888,12 +37148,14 @@ IR_OUTLINED_JIT_ENTRY(Cold_Jump_Observed_events_pending1_Pending)
             frame->instr_ptr = next_instr;
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_Jump_Observed);
+            bool goes_back;
             uint64_t events_pending1_breaker;
             uint64_t events_pending1_events;
             bool events_pending1_any;
             int ret1;
             int ret2;
-            if (_PyRop_GoesBack(this_instr, (this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 24), 40)))) {
+            goes_back = _PyRop_GoesBack(this_instr, (this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 24), 40)));
+            if (goes_back) {
                 goto rop_Jump_Observed_Back;
             }
             goto rop_Jump_Observed_Event;
@@ -35078,10 +37340,12 @@ IR_OUTLINED_JIT_ENTRY(Cold_Jump_Observed_events_pending1_Pending)
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_LocalRead_Bound_TL);
             PyValue *const home_local = &IR_SLOT(IR_B(ir_word));
+            PyValueBorrow local_v;
             PyValue v;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B)) == (IR_F_LOCAL_B));
-            v = PyValue_DUP(PyValue_Borrow(IR_HOME_LOAD(home_local, B, 0)));
+            local_v = PyValue_Borrow(IR_HOME_LOAD(home_local, B, 0));
+            v = PyValue_DUP(local_v);
             assert(PyValue_IsNull(*home_dst));
             IR_HOME_WRITE(home_dst, A, 0, v);
             _PyValue_CheckHome(*home_dst);
@@ -35098,10 +37362,12 @@ IR_OUTLINED_JIT_ENTRY(Cold_Jump_Observed_events_pending1_Pending)
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_LocalRead_Bound);
             PyValue *const home_local = &IR_SLOT(IR_B(ir_word));
+            PyValueBorrow local_v;
             PyValue v;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-            v = PyValue_DUP(PyValue_Borrow(IR_HOME_LOAD(home_local, B, 0)));
+            local_v = PyValue_Borrow(IR_HOME_LOAD(home_local, B, 0));
+            v = PyValue_DUP(local_v);
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, v);
             _PyValue_CheckHome(*home_dst);
@@ -35127,6 +37393,8 @@ IR_OUTLINED_FN(Cold_LocalRead_Checked_Unbound) {
     next_instr += 1;
     PyValue *const home_local = &IR_SLOT(IR_B(ir_word));
     PyValueBorrow m;
+    bool present;
+    PyValueBorrow unwrap;
     PyValue v;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
@@ -35150,14 +37418,18 @@ IR_OUTLINED_JIT_ENTRY(Cold_LocalRead_Checked_Unbound)
             INSTRUCTION_STATS(ROP_HANDLER_LocalRead_Checked);
             PyValue *const home_local = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow m;
+            bool present;
+            PyValueBorrow unwrap;
             PyValue v;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             m = PyValue_Borrow(IR_HOME_LOAD(home_local, B, 0));
-            if (Py_UNLIKELY(!_PyValue_BorrowPresent(m))) {
+            present = _PyValue_BorrowPresent(m);
+            if (Py_UNLIKELY(!(present))) {
                 goto rop_LocalRead_Checked_Unbound;
             }
-            v = PyValue_DUP(m);
+            unwrap = m;
+            v = PyValue_DUP(unwrap);
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, v);
             _PyValue_CheckHome(*home_dst);

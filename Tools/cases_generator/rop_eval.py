@@ -33,7 +33,7 @@ import rop_expand
 import rop_layouts
 from rop_catalog import CONVENTIONS, BuiltinType, DebtKind, Fact, RowKind, Scalar, SchemaCtor
 from rop_check import Program, enum_of_member, fixed_locals
-from rop_model import (DISCARD, Branch, BoolLit, Call, CallTerm, Cases, Exit, Expr, Extern,
+from rop_model import (DISCARD, Branch, BoolLit, Call, CallTerm, Cases, Exit, Operand, Extern,
                        FieldRef, Goto, Guard, HandleType, InlineKind, Let, Name, Nat, Null, Publish,
                        PtrKind, ScalarType, SchemaType, SpanLit, WordKind)
 
@@ -504,7 +504,7 @@ class Interpreter:
             raise NotModelled(f"{x.name}: pending, no C body")
         return self.leaves.call(x, args)
 
-    def eval(self, e: Expr):
+    def eval(self, e: Operand | Call):
         if isinstance(e, (Nat, BoolLit)):
             return e.value
         if isinstance(e, Null):

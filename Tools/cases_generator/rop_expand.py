@@ -15,10 +15,10 @@ from rop_catalog import BuiltinType, Fact, Scalar, UNCOUNTED_FACTS
 from rop_check import Program
 from rop_model import (BRANCH_FALSE, BRANCH_TRUE, Arm, Block, Branch, Call, CallTerm, Cases,
                        DISCARD, Each, Edge, Exit,
-                       Expr, FieldRef, Freq, Goto, Guard, Let, MISS, Macro, Name, Param, Publish,
-                       RESULT_CASE, Returns, ScalarType, SpanLit, Target, Type, flat_stmts,
-                       retarget, term_edges)
-from rop_layouts import FB_LOAD, TYPE_OBJECT
+                       Operand, FieldRef, Freq, Goto, Guard, Let, MISS, Macro, Name, Param, Publish,
+                       RESULT_CASE, Returns, ScalarType, SpanLit, Stmt, Target, Term, Type,
+                       flat_stmts, rename_operand, rename_stmt, rename_target, rename_term,
+                       retarget, successors, term_edges)
 
 
 # The critical section of a locked macro's use (`locked(p) else CASE`):
@@ -90,24 +90,6 @@ def c_name(op: str) -> str:
     return re.sub(r"(?<!^)(?=[A-Z])", "_", op.rsplit(".", 1)[-1]).lower()
 
 
-def rename_expr(e: Expr, names: Mapping[str, Expr]) -> Expr:
-    if isinstance(e, Name):
-        return names.get(e.name, e)
-    if isinstance(e, Call) and e.callee == FB_LOAD:
-        # The second operand names a field of the entry, not a value
-        return Call(e.callee, (rename_expr(e.args[0], names), *e.args[1:]), e.span)
-    if isinstance(e, Call) and e.callee == TYPE_OBJECT:
-        # The operand names a builtin type, not a value
-        return e
-    if isinstance(e, Call):
-        return Call(e.callee, tuple(rename_expr(a, names) for a in e.args), e.span)
-    if isinstance(e, SpanLit):
-        return SpanLit(tuple(rename_expr(a, names) for a in e.items), e.span)
-    if isinstance(e, FieldRef) and e.index is not None:
-        return replace(e, index=rename_expr(e.index, names))
-    return e
-
-
 def macro_locals(macro: Macro) -> set[str]:
     """The names a macro's graph defines: block parameters, lets and loop
     indices, which an expansion prefixes"""
@@ -122,99 +104,61 @@ def macro_locals(macro: Macro) -> set[str]:
     return local
 
 
-def rename_stmt(st: Let | Each, prefix: str, names: Mapping[str, Expr]) -> Let | Each:
-    """A let or loop of a macro, in its expansion: defined names prefixed,
-    parameters replaced by the call's arguments"""
-    if isinstance(st, Let):
-        return Let(st.name if st.name == DISCARD else prefix + st.name, st.type,
-                   rename_expr(st.value, names), st.span)
-    return Each(prefix + st.index, rename_expr(st.lo, names), rename_expr(st.hi, names),
-                tuple(rename_stmt(b, prefix, names) for b in st.body), st.span)
-
-
-def value_macro(program: Program, e: Expr) -> Macro | None:
-    """The `-> T` macro with a graph that a call expression calls"""
-    if not isinstance(e, Call):
-        return None
+def value_macro(program: Program, e: Call) -> Macro | None:
+    """The `-> T` macro with a graph that an operation calls"""
     m = program.macros.get(e.callee)
     if m is None or m.graph is None or not isinstance(m.result, Returns):
         return None
     return m
 
 
-class Hoister:
-    """Takes each call of a `-> T` macro out of the expression it is nested
-    in, into a let of its own before the node, in evaluation order (the
-    reverse of rop_ssa's fold), so that flatten expands it in place"""
+@dataclass
+class Instance:
+    """One expansion of a macro: its prefix, and the operand that each of
+    its names stands for in the caller (a parameter its argument, a local
+    name the prefixed name)"""
+    macro: Macro
+    prefix: str
+    names: dict[str, Operand]
 
-    def __init__(self, program: Program, types: dict[str, Type]) -> None:
-        self.program = program
-        self.types = types
-        self.count = 0
-        self.lets: list[Let] = []
+    def label(self, label: str) -> str:
+        return self.prefix + label
 
-    def expr(self, e: Expr, outer: bool = False) -> Expr:
-        if isinstance(e, Call):
-            e = replace(e, args=tuple(self.expr(a) for a in e.args))
-            m = value_macro(self.program, e)
-            if m is None or outer:
-                return e
-            self.count += 1
-            name = f"{c_name(m.name)}_r{self.count}"
-            assert isinstance(m.result, Returns)
-            self.types[name] = m.result.type
-            self.lets.append(Let(name, m.result.type, e, e.span))
-            return Name(name, e.span)
-        if isinstance(e, SpanLit):
-            return replace(e, items=tuple(self.expr(a) for a in e.items))
-        return e
+    def stmt(self, st: Stmt) -> Stmt:
+        return rename_stmt(st, self.names, lambda n: self.prefix + n)
 
-    def target(self, t: Target) -> Target:
-        return replace(t, args=tuple(self.expr(a) for a in t.args))
-
-    def block(self, b: Block) -> Block:
-        stmts: list = []
-        for st in b.stmts:
-            self.lets = []
-            if isinstance(st, Let):
-                st = replace(st, value=self.expr(st.value, outer=True))
-            elif isinstance(st, Guard):
-                st = replace(st, cond=self.expr(st.cond))
-            stmts += self.lets + [st]
-        self.lets = []
-        t = b.term
+    def term(self, t: Term) -> Term:
+        """A terminator other than an exit, its targets the instance's"""
+        t = rename_term(t, self.names)
         if isinstance(t, Goto):
-            t = replace(t, target=self.target(t.target))
-        elif isinstance(t, Branch):
-            t = retarget(replace(t, cond=self.expr(t.cond)), self.target)
-        elif isinstance(t, CallTerm):
-            t = retarget(replace(t, args=tuple(self.expr(a) for a in t.args)), self.target)
-        elif isinstance(t, Exit):
-            t = replace(t, args=tuple(self.expr(a) for a in t.args))
-        stmts += self.lets
-        return replace(b, stmts=tuple(stmts), term=t)
+            return replace(t, target=replace(t.target, label=self.label(t.target.label)))
+        return retarget(t, lambda x: replace(x, label=self.label(x.label)))
 
 
-def successors(term) -> list[str]:
-    if isinstance(term, Goto):
-        return [term.target.label]
-    if isinstance(term, (Branch, CallTerm)):
-        return [e.target.label for e in term_edges(term) if e.target is not None]
-    return []
+def instantiate(program: Program, macro: Macro, call: Call, types: dict[str, Type],
+                instance: int) -> Instance:
+    """Bind a use of a macro: its parameters to the call's operands, its
+    names to prefixed ones, whose types join the flat graph's"""
+    prefix = f"{c_name(macro.name)}{instance}_"
+    local = macro_locals(macro)
+    info = program.graphs[macro.name]
+    names: dict[str, Operand] = {n: Name(prefix + n) for n in local}
+    names.update(zip((p.name for p in macro.params), call.args))
+    for n in local:
+        types[prefix + n] = info.types[n]
+    return Instance(macro, prefix, names)
 
 
-def flatten(program: Program, arm: Arm) -> FlatGraph:
+def flatten(program: Program, arm: Arm | Macro) -> FlatGraph:
     blocks: dict[str, Block] = {b.label: b for b in arm.graph.blocks}
     types: dict[str, Type] = dict(program.graphs[arm.name].types)
     work = list(blocks)
     instances = 0
     cold_gotos: set[str] = set()
     tests: dict[str, Call] = {}
-    hoister = Hoister(program, types)
     while work:
         label = work.pop()
-        block = hoister.block(blocks[label])
-        blocks[label] = block
+        block = blocks[label]
         split = next((i for i, st in enumerate(block.stmts) if isinstance(st, Let)
                       and value_macro(program, st.value) is not None), None)
         if split is not None:
@@ -226,76 +170,47 @@ def flatten(program: Program, arm: Arm) -> FlatGraph:
         if macro is None or macro.graph is None:
             continue
         instances += 1
-        prefix = f"{c_name(macro.name)}{instances}_"
-        info = program.graphs[macro.name]
-        own = {b.label for b in macro.graph.blocks}
-        local = macro_locals(macro)
-        names: dict[str, Expr] = {n: Name(prefix + n) for n in local}
-        binds: list[Let] = []
-        for p, a in zip(macro.params, term.args):
-            if isinstance(a, (Name, SpanLit)):
-                names[p.name] = a
-            else:
-                names[p.name] = Name(prefix + p.name)
-                binds.append(Let(prefix + p.name, p.type, a))
-                types[prefix + p.name] = p.type
-        for n in local:
-            types[prefix + n] = info.types[n]
+        inst = instantiate(program, macro, Call(term.callee, term.args, term.span), types,
+                           instances)
         edges = {e.case: e for e in term.edges}
-        lock = None if macro.locked is None else names[macro.locked.param]
-
-        def target(t: Target, extra: tuple[Expr, ...] = ()) -> Target:
-            return Target(prefix + t.label,
-                          extra + tuple(rename_expr(a, names) for a in t.args))
-
+        lock = None if macro.locked is None else inst.names[macro.locked.param]
         for mb in macro.graph.blocks:
             stmts = []
             for st in mb.stmts:
-                if isinstance(st, Guard):
-                    stmts.append(Guard(rename_expr(st.cond, names)))
-                elif isinstance(st, Publish):
+                if isinstance(st, Publish):
                     raise Unsupported(f"{macro.name}: frame.Publish in a macro")
-                else:
-                    stmts.append(rename_stmt(st, prefix, names))
+                stmts.append(inst.stmt(st))
             t = mb.term
             if isinstance(t, Exit) and lock is not None:
                 stmts.append(Let(DISCARD, UNIT_T, Call(UNLOCK, (lock,))))
             if isinstance(t, Exit):
-                payload = tuple(rename_expr(a, names) for a in t.args)
+                payload = tuple(rename_operand(a, inst.names) for a in t.args)
                 out = edges[t.kind]
                 if out.target is None:
                     new = Exit(MISS, ())
                 else:
                     new = Goto(Target(out.target.label, payload + out.target.args))
                     if out.freq is Freq.cold:
-                        cold_gotos.add(prefix + mb.label)
-            elif isinstance(t, Goto):
-                new = Goto(target(t.target))
-            elif isinstance(t, Branch):
-                new = retarget(Branch(rename_expr(t.cond, names), t.if_true, t.if_false),
-                               target)
-            elif isinstance(t, CallTerm):
-                new = retarget(CallTerm(t.callee,
-                                        tuple(rename_expr(a, names) for a in t.args),
-                                        t.edges), target)
+                        cold_gotos.add(inst.label(mb.label))
+            elif isinstance(t, (Goto, Branch, CallTerm)):
+                new = inst.term(t)
             else:
                 raise Unsupported(f"{macro.name}: {type(t).__name__} in a macro")
-            params = tuple(Param(prefix + p.name, p.type) for p in mb.params)
-            first = binds if mb.label == "entry" and lock is None else []
-            blocks[prefix + mb.label] = Block(prefix + mb.label, params,
-                                              tuple(first + stmts), new)
-            work.append(prefix + mb.label)
-        start = prefix + "entry"
+            params = tuple(Param(inst.label(p.name), p.type) for p in mb.params)
+            blocks[inst.label(mb.label)] = Block(inst.label(mb.label), params, tuple(stmts),
+                                                 new)
+            work.append(inst.label(mb.label))
+        start = inst.label("entry")
         if lock is not None:
             # The lock block: a lock not taken leaves through the else case
             # with nothing done
             busy = edges[macro.locked.busy]
-            held = prefix + "held"
+            held = inst.label("held")
             types[held] = BOOL_T
-            start = prefix + "lock"
-            blocks[start] = Block(start, (), tuple(binds) + (
+            start = inst.label("lock")
+            blocks[start] = Block(start, (), (
                 Let(held, BOOL_T, Call(LOCK, (lock,))),), Branch(
-                Name(held), Edge(BRANCH_TRUE, Target(prefix + "entry", ()), freq=Freq.normal),
+                Name(held), Edge(BRANCH_TRUE, Target(inst.label("entry"), ()), freq=Freq.normal),
                 replace(busy, case=BRANCH_FALSE, freq=Freq.cold)))
             work.append(start)
         blocks[label] = Block(label, block.params, block.stmts,
@@ -315,10 +230,13 @@ def flatten(program: Program, arm: Arm) -> FlatGraph:
     views: dict[str, set[str]] = {}
     for b in blocks.values():
         for st in b.stmts:
-            if (isinstance(st, Let) and isinstance(st.value, Call)
-                    and st.value.callee == "frame.Use"
-                    and isinstance(st.value.args[0], Name)):
+            if not isinstance(st, Let):
+                continue
+            if st.value.callee == "frame.Use" and isinstance(st.value.args[0], Name):
                 views.setdefault(st.value.args[0].name, set()).add(st.name)
+            row = program.externs.get(st.value.callee) or program.macros.get(st.value.callee)
+            if row is not None and row.test:
+                tests[st.name] = st.value
     return FlatGraph(blocks, types, tuple(reversed(post)), frozenset(cold_gotos), tests,
                      {k: frozenset(v) for k, v in views.items()})
 
@@ -332,59 +250,35 @@ def expand_value_macro(program: Program, blocks: dict[str, Block], types: dict[s
     rest of the block"""
     block = blocks[label]
     let = block.stmts[split]
-    assert isinstance(let, Let) and isinstance(let.value, Call)
+    assert isinstance(let, Let)
     call = let.value
     macro = value_macro(program, call)
     assert macro is not None and macro.graph is not None
-    prefix = f"{c_name(macro.name)}{instance}_"
-    rest = prefix + "rest"
+    inst = instantiate(program, macro, call, types, instance)
+    rest = inst.label("rest")
     if macro.test:
         tests[let.name] = call
-    info = program.graphs[macro.name]
-    local = macro_locals(macro)
-    names: dict[str, Expr] = {n: Name(prefix + n) for n in local}
-    binds: list[Let] = []
-    for p, a in zip(macro.params, call.args):
-        if isinstance(a, (Name, SpanLit)):
-            names[p.name] = a
-        else:
-            names[p.name] = Name(prefix + p.name)
-            binds.append(Let(prefix + p.name, p.type, a))
-            types[prefix + p.name] = p.type
-    for n in local:
-        types[prefix + n] = info.types[n]
-
-    def target(t: Target) -> Target:
-        return Target(prefix + t.label, tuple(rename_expr(a, names) for a in t.args))
-
     for mb in macro.graph.blocks:
         stmts = []
         for st in mb.stmts:
             if not isinstance(st, (Let, Each)):
                 raise Unsupported(f"{macro.name}: {type(st).__name__} in a -> T macro")
-            stmts.append(rename_stmt(st, prefix, names))
+            stmts.append(inst.stmt(st))
         t = mb.term
         if isinstance(t, Exit) and t.kind == RESULT_CASE:
-            new = Goto(Target(rest, tuple(rename_expr(a, names) for a in t.args)))
-        elif isinstance(t, Goto):
-            new = Goto(target(t.target))
-        elif isinstance(t, Branch):
-            new = retarget(Branch(rename_expr(t.cond, names), t.if_true, t.if_false),
-                           target)
-        elif isinstance(t, CallTerm):
-            new = retarget(CallTerm(t.callee, tuple(rename_expr(a, names) for a in t.args),
-                                    t.edges), target)
+            new = Goto(Target(rest, tuple(rename_operand(a, inst.names) for a in t.args)))
+        elif isinstance(t, (Goto, Branch, CallTerm)):
+            new = inst.term(t)
         else:
             raise Unsupported(f"{macro.name}: {type(t).__name__} in a -> T macro")
-        first = binds if mb.label == "entry" else []
-        params = tuple(Param(prefix + p.name, p.type) for p in mb.params)
-        blocks[prefix + mb.label] = Block(prefix + mb.label, params, tuple(first + stmts), new)
-        work.append(prefix + mb.label)
+        params = tuple(Param(inst.label(p.name), p.type) for p in mb.params)
+        blocks[inst.label(mb.label)] = Block(inst.label(mb.label), params, tuple(stmts), new)
+        work.append(inst.label(mb.label))
     blocks[rest] = Block(rest, (Param(let.name, let.type),), block.stmts[split + 1:],
                          block.term)
     work.append(rest)
     blocks[label] = Block(label, block.params, block.stmts[:split],
-                          Goto(Target(prefix + "entry", ())), block.span, block.outline)
+                          Goto(Target(inst.label("entry"), ())), block.span, block.outline)
 
 
 # Facts known on entry to each block, by a forward pass over the blocks in
@@ -445,7 +339,7 @@ def add_stmt_facts(program: Program, known: dict, s: object, flat: FlatGraph) ->
         known[s.name] = fs
 
 
-def arg_facts(program: Program, e: Expr, known: Mapping[str, frozenset]) -> frozenset:
+def arg_facts(program: Program, e: Operand, known: Mapping[str, frozenset]) -> frozenset:
     if isinstance(e, Name):
         return known.get(e.name, frozenset())
     if isinstance(e, Call):
@@ -456,7 +350,7 @@ def arg_facts(program: Program, e: Expr, known: Mapping[str, frozenset]) -> froz
     return frozenset()
 
 
-def add_test_facts(program: Program, known: dict, cond: Expr,
+def add_test_facts(program: Program, known: dict, cond: Operand,
                    tests: Mapping[str, Call]) -> None:
     if isinstance(cond, Name) and cond.name in tests:
         cond = tests[cond.name]

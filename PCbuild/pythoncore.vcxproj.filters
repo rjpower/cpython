@@ -678,6 +678,9 @@
     <ClInclude Include="..\Include\internal\pycore_frame.h">
       <Filter>Include\internal</Filter>
     </ClInclude>
+    <ClInclude Include="..\Include\internal\pycore_frame_jump.h">
+      <Filter>Include\internal</Filter>
+    </ClInclude>
     <ClInclude Include="..\Include\internal\pycore_freelist.h">
       <Filter>Include\internal</Filter>
     </ClInclude>
@@ -1266,6 +1269,9 @@
       <Filter>Objects</Filter>
     </ClCompile>
     <ClCompile Include="..\Objects\floatobject.c">
+      <Filter>Objects</Filter>
+    </ClCompile>
+    <ClCompile Include="..\Objects\frame_jump.c">
       <Filter>Objects</Filter>
     </ClCompile>
     <ClCompile Include="..\Objects\frameobject.c">

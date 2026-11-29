@@ -192,6 +192,11 @@ typedef struct _PyTraceIR {
     uint32_t nhomes, homes_cap;
     _PyTraceRef *releases;
     uint32_t nreleases, releases_cap;
+    /* Each instruction's location, ir->loc when it was emitted: what the
+     * builder makes of it is its own (the log compiler's entry and macro
+     * instance, for its dumps); 0 by default */
+    uint32_t *locs;
+    uint32_t locs_cap, loc;
     /* The frameless form that tests compile: int fn(const uint64_t *in,
      * uint64_t *out), with trace.Arg, trace.Result and trace.Return */
     int kernel;

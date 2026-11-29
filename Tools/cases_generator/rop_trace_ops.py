@@ -12,7 +12,8 @@ dialect, a closed catalog here.  It writes two products:
   includes: a descriptor per op (operand and result representations, the
   cases' payload representations, effects, lowering), a descriptor per
   field (offset, width, signedness, shape), and the out-of-line copy of
-  each row that the backend calls: a SysV function of the row's C
+  each row, MACHINE rows included (the backend calls the others; the log
+  compiler folds and evaluates through all of them): a SysV function of the row's C
   parameters that makes the row's C call and returns `{case, payload}`
   (`_PyTraceRet`, in rax:rdx).
 
@@ -351,11 +352,10 @@ def table(program: Program) -> tuple[list[Entry], list[RowCopy], list[str]]:
             refused.append(f"{name}: {e}")
             entries.append(Entry(name, (), (Rep.NONE,), effects, Lowering.NONE))
             continue
-        if name in MACHINE:
-            entries.append(Entry(name, copy.args, copy.cases, effects, Lowering.MACHINE,
-                                 owned=copy.owned))
-            continue
-        entries.append(Entry(name, copy.args, copy.cases, effects, Lowering.CALL,
+        # A row lowered to machine code keeps its copy: the log compiler
+        # folds constant operands and evaluates templates through it
+        lowering = Lowering.MACHINE if name in MACHINE else Lowering.CALL
+        entries.append(Entry(name, copy.args, copy.cases, effects, lowering,
                              copy=len(copies), owned=copy.owned))
         copies.append(copy)
     return entries, copies, refused

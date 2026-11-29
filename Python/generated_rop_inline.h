@@ -100,6 +100,10 @@ static_assert(sizeof(((PyCodeObject *)0)->co_framesize) == sizeof(int32_t),
               "layout Code.framesize: PyCodeObject.co_framesize is not the size of int32_t");
 static_assert(_Generic(((PyCodeObject *)0)->co_framesize, int32_t: 1, default: 0),
               "layout Code.framesize: PyCodeObject.co_framesize is not int32_t");
+static_assert(sizeof(((PyCodeObject *)0)->co_consts) == sizeof(PyObject *),
+              "layout Code.consts: PyCodeObject.co_consts is not the size of PyObject *");
+static_assert(_Generic(((PyCodeObject *)0)->co_consts, PyObject *: 1, const PyObject *: 1, default: 0),
+              "layout Code.consts: PyCodeObject.co_consts is not PyObject *");
 static_assert(sizeof(((_PyInterpreterFrame *)0)->f_executable) == sizeof(PyCodeObject *),
               "layout Frame.executable: _PyInterpreterFrame.f_executable is not the size of PyCodeObject *");
 static_assert(_Generic(((_PyInterpreterFrame *)0)->f_executable, PyCodeObject *: 1, const PyCodeObject *: 1, default: 0),

@@ -101,6 +101,8 @@ layout Coro : Gen c PyCoroObject exact(coroutine) dealloc custom(gen_dealloc) {
 layout Code : Object c PyCodeObject exact(code) dealloc custom(code_dealloc) {
   // The words of a frame of the code
   framesize: I32 init c co_framesize;
+  consts: Ptr<Tuple> init c co_consts
+      cast(Object, "codeobject.c: co_consts is always a tuple (_PyCode_Validate)");
 }
 
 layout Frame c _PyInterpreterFrame dealloc custom(_PyFrame_ClearExceptCode) {

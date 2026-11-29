@@ -697,15 +697,6 @@ _PyRop_TextBinaryApplies(uint32_t op, PyValueBorrow a, PyValueBorrow b)
 
 /* The rows of the constants and locals (Python/register_ops/values.rop).
  * A home operand is passed as the address of its home. */
-static inline PyValue
-_PyRop_CodeConstant(_PyInterpreterFrame *frame, uint32_t i)
-{
-    PyValueBorrow c = _PyValue_CodeConstant(
-        PyTuple_GET_VALUE(_PyFrame_GetCode(frame)->co_consts, i));
-    assert(!PyValue_IsNull(c));
-    return PyValue_DUP(c);
-}
-
 static inline PyValueBorrow
 _PyRop_LocalView(PyValue *home)
 {

@@ -28,6 +28,7 @@ import ir_arms
 import rop_check
 import rop_eval_table
 import rop_record
+import rop_templates
 import rop_verify
 import rop_layouts
 from rop_layouts import Layouts
@@ -1216,6 +1217,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--stencil-decls", help="the declarations of the JIT's stencils")
     parser.add_argument("--eval-table", help="the reference evaluator's table of the build")
     parser.add_argument("--macros", help="the macros that runtime C calls")
+    parser.add_argument("--trace-templates", help="the tracing JIT's templates")
     parser.add_argument("sources", nargs="*", type=Path)
     args = parser.parse_args(argv)
     paths = args.sources or source_files()
@@ -1241,6 +1243,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.eval_table:
         with open(args.eval_table, "w") as out:
             rop_eval_table.write_eval_table(out, program, sources)
+    if args.trace_templates:
+        with open(args.trace_templates, "w") as out:
+            rop_templates.write_templates(out, products, sources)
     return 0
 
 

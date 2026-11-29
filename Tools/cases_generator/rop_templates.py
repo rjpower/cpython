@@ -1,0 +1,1314 @@
+"""The tracing JIT's templates (pyjit/design/jit.md §6.3).
+
+A template is an arm's body with its visible macros expanded
+(`rop_expand.flatten`, the C lowering's own expansion), written as read-only
+data that `Python/trace_compile.c` walks: once with abstract values to
+compile a trace from a path log, once with concrete words to evaluate the
+arm (the template evaluation mode, jit.md §7).  `write_templates` writes
+`Python/generated_trace_templates.h`.
+
+Each op names the trace op it stands for by the backend's op and field ids
+(`rop_trace_ops`), so that the walker emits the op as written: the trace
+lowering of a body op is the op itself, except for `frame.Use`, `own.Take`,
+`frame.Publish` and the `cf` terminators (jit.md 4.3), which become codes
+of the walker's own, and the typed views (`obj.InlineValues`, the slot
+views), whose trace lowering is the field operations their declarations in
+`rop_layouts` state.
+
+The generator also checks the log contract (§6.3): every case edge of a
+traceable arm's hot paths is settled by folding, by its frequency, by a
+case trail, by the log's edge, or by the logged facts.  An arm that fails it
+is not traceable, and the recorder aborts at its word.
+"""
+
+from __future__ import annotations
+
+import enum
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from typing import TextIO
+
+import rop_check
+import rop_layouts
+import rop_record
+import rop_trace_ops
+from generators_common import write_header
+from rop_catalog import (AccessMode, BuiltinType, DebtKind, Effect, FieldKind, Handle, Wrap,
+                         RowKind, Scalar, SchemaCtor, Select)
+from rop_cgen import ArmLowerer, Unsupported, c_type
+from rop_check import Program, expand_debts, expand_group
+from rop_expand import FlatGraph, c_name
+from rop_facts import (IS_EXACT, IS_INLINE_FLOAT, IS_INLINE_INT, IS_INLINE_NUMBER, IS_OBJECT,
+                       IS_TAGGED_INDEX, PRESENT)
+from rop_model import (ALLOC_FAILED, DISCARD, RESULT_CASE, Arm, Block, BoolLit, Branch, Call, CallTerm,
+                       Cases, Each, Edge, Exit, FieldRef, Freq, GuardedKind, Goto, Guard,
+                       HandleType, InlineKind, Let, Macro, Name, Nat, Null, Operand, Publish,
+                       Resume, ScalarType, SchemaType, Target, Type, WrapType, successors,
+                       term_edges)
+
+
+class Code(enum.IntEnum):
+    """What a template op does (_PyTRACE_TPL_*)"""
+    OP = 0          # a body op by its op id: emitted as written
+    CONST = 1       # dst = a constant of the pool (args[0])
+    VIEW = 2        # dst = args[0], a typed view of it
+    USE = 3         # dst = the value of home aux (frame.Use)
+    TAKE = 4        # dst = the owner of home aux (own.Take): a count of its own for a local
+    FB_LOAD = 5     # dst = field aux of the entry or recipe args[0] (fb.Load)
+    RECIPE = 6      # dst = a record of (field id, value) pairs (fb.MakeRecipe)
+    HOME_WRITE = 7  # home aux = args[0], dirty
+    HOME_TAKE = 8   # dst = the owner in temporary home aux, which is cleared
+    HOME_CLEAR = 9  # temporary home aux is cleared (an uncounted value)
+    HOME_OLD = 10   # dst = the value in home aux, before a write
+    CLOSE = 11      # own.Close args[0]: a retired owner of the publish
+    POINT = 12      # the publish's homes are written: closes after it are at its point
+    UNSUPPORTED = 13  # compilation fails if it reaches this op: aux is the reason
+    # Terminators
+    CHECK = 16      # cf.Check args[0]: continue, else restart (a guard before the word)
+    BRANCH = 17     # cf.Branch args[0]: edges aux (true), aux + 1 (false)
+    CASES = 18      # an op with cases: op, args; edges aux .. aux + nedges - 1 in case order
+    GOTO = 19       # edge aux
+    EXIT = 20       # the word ends: aux 0 next, 1 a target exit (args[0]), 2 any other
+    MISS = 21       # cf.Miss: restart in the generic arm
+
+
+class Arg(enum.IntEnum):
+    """An operand of a template op (_PyTRACE_TPLARG_*)"""
+    VALUE = 0       # a value of the template
+    CONST = 1       # a constant of the shared pool
+    IMM = 2         # an immediate family operand, decoded from the word
+    TARGET = 3      # a target family operand: the word it names
+    FB = 4          # the word's feedback entry
+    THREAD = 5
+    FRAME = 6
+    SITE = 7        # the word's address
+    NULL = 8
+    NOINDEX = 9     # a field op of an array field without an index: the member itself
+
+
+class Exits(enum.IntFlag):
+    """The arm exits an edge reaches"""
+    NEXT = 1
+    TARGET = 2
+    MISS = 4
+    OTHER = 8
+
+
+class Fact(enum.IntEnum):
+    """The facts whose truth a log entry's operand facts decide
+    (_PyTRACE_TPLFACT_*)"""
+    INLINE_INT = 1
+    INLINE_FLOAT = 2
+    INLINE_NUMBER = 3
+    OBJECT = 4
+    TAGGED_INDEX = 5
+    PRESENT = 6
+    EXACT = 7
+
+
+FACTS = {IS_INLINE_INT: Fact.INLINE_INT, IS_INLINE_FLOAT: Fact.INLINE_FLOAT,
+         IS_INLINE_NUMBER: Fact.INLINE_NUMBER, IS_OBJECT: Fact.OBJECT,
+         IS_TAGGED_INDEX: Fact.TAGGED_INDEX, PRESENT: Fact.PRESENT, IS_EXACT: Fact.EXACT}
+
+# The facts that a kind guard at a home's first read establishes, by the
+# logged tag class (_PyTrace_TAG_*): the guard is the row whose `test`
+# facts are exactly that fact of each of its operands
+KIND_GUARD_FACTS = (("INT", IS_INLINE_INT), ("FLOAT", IS_INLINE_FLOAT),
+                    ("INDEX", IS_TAGGED_INDEX), ("OBJECT", IS_OBJECT))
+
+FREQ = {Freq.normal: 0, Freq.likely: 1, Freq.cold: 2}
+NO_BLOCK = 0xFFFF
+NO_TRAIL = 0xFF
+NO_VALUE = 0xFFFF
+OPERAND_KINDS = ("HOME", "IMM", "FLAG", "TARGET", "FB")
+
+# The byte offset of InlineValues.values in its C struct: a slot view's word
+# at byte offset k of an object is element 0 of the values of a struct that
+# starts k - VALUES_OFFSET bytes in (rop_layouts.SLOT_VIEWS)
+VALUES_FIELD = ("InlineValues", "values")
+
+
+class Untraceable(Exception):
+    """Why an arm has no template"""
+
+
+@dataclass
+class Op:
+    code: Code
+    op: str | None = None        # the op id's C name
+    dst: int = NO_VALUE
+    args: list[tuple[Arg, int]] = field(default_factory=list)
+    aux: str | int = 0           # a field id's C name, a home, an edge, a string
+    flags: int = 0
+    rep: str = "NONE"
+    loc: int = 0
+    consume: int = 0             # OP: the operands whose owner the op takes (an O param)
+
+
+@dataclass
+class TplEdge:
+    block: int
+    args: list[tuple[Arg, int]]
+    freq: int
+    resume: int                  # 0 restartable, 1 post-action
+    trail: int
+    exits: int
+    implicit: bool = False       # the generated allocation-failure edge
+
+
+@dataclass
+class TplBlock:
+    label: str
+    params: list[int]
+    ops: list[Op]
+
+
+@dataclass
+class Operand:
+    """A family operand that the template reads, decoded from the word"""
+    kind: str                    # HOME, IMM, FLAG, TARGET, FB
+    position: int                # its position in the family's placements
+    offset: int                  # bit offset of its field in the word image
+    bits: int
+    part: int = 0                # a group projection's place after the slot
+    local: int = 0               # HOME: 1 a local, 2 a temporary, 0 the word's flag says
+    flag: int = 0                # HOME with local 0: the IR_F_LOCAL_* bit's number
+
+
+@dataclass
+class Template:
+    arm: str
+    handler: str
+    traceable: bool = False
+    reason: str = ""
+    backedge: bool = False       # a backward jump that polls (select(interruptible))
+    size: int = 0                # the words of the instruction, 0 if it has a payload
+    calls: bool = False          # it calls a row that runs Python or switches frames
+    blocks: list[TplBlock] = field(default_factory=list)
+    edges: list[TplEdge] = field(default_factory=list)
+    reps: list[str] = field(default_factory=list)
+    owned: list[int] = field(default_factory=list)
+    kinds: list[int] = field(default_factory=list)     # _PyTraceKind a row ensures
+    operands: list[Operand] = field(default_factory=list)
+    locs: list[tuple[str, int]] = field(default_factory=list)   # (chain, parent loc)
+    candidates: list[str] = field(default_factory=list)          # handler C names
+
+
+class Pool:
+    """The constants and strings that templates share"""
+
+    def __init__(self) -> None:
+        self.consts: dict[str, int] = {}
+        self.strings: dict[str, int] = {"": 0}
+
+    def const(self, expr: str) -> int:
+        return self.consts.setdefault(expr, len(self.consts))
+
+    def string(self, s: str) -> int:
+        return self.strings.setdefault(s, len(self.strings))
+
+
+def is_owner(t: Type | None) -> bool:
+    return t == HandleType(Handle.O) or t == WrapType(Wrap.Maybe, HandleType(Handle.O))
+
+
+# The kind (_PyTraceKind) of a value that a row's `ensures` fact states
+ENSURED_KINDS = {IS_INLINE_INT: 1, IS_INLINE_FLOAT: 2, IS_TAGGED_INDEX: 3, IS_OBJECT: 4}
+
+
+def result_kinds(x) -> dict[str, int]:
+    """The kind of each case's payload (RESULT_CASE: the result) that the
+    row's `ensures` facts state"""
+    out = {}
+    payload = {}
+    if isinstance(x.result, Cases):
+        for c in x.result.cases:
+            if len(c.params) == 1:
+                payload[c.name] = c.params[0].name
+    for ef in x.contract.ensures:
+        f = ef.fact
+        if f.fact not in ENSURED_KINDS or len(f.subjects) != 1:
+            continue
+        if ef.edge == RESULT_CASE and f.subjects[0] == "result" or \
+                payload.get(ef.edge) == f.subjects[0]:
+            out[ef.edge] = ENSURED_KINDS[f.fact]
+    return out
+
+
+def is_adaptation(macro: Macro | None) -> str | None:
+    """The case an adaptation macro leaves by when it changes nothing: a
+    macro that writes the word's feedback, with one case that is not cold
+    and has no payload.  Adaptation is never compiled (jit.md §6.3)."""
+    if macro is None or not isinstance(macro.result, Cases):
+        return None
+    if not any(a.mode is AccessMode.write for a in macro.contract.feedback):
+        return None
+    quiet = [c for c in macro.result.cases if c.freq is not Freq.cold and not c.params]
+    return quiet[0].name if len(quiet) == 1 else None
+
+
+def adaptation_gotos(program: Program, fg: FlatGraph) -> dict[str, Target]:
+    """For each flat block that enters an adaptation macro's expansion, the
+    target that the macro's quiet case leads to"""
+    out: dict[str, Target] = {}
+    for label, b in fg.blocks.items():
+        if not isinstance(b.term, Goto):
+            continue
+        to = b.term.target.label
+        o, mine = fg.origin.get(to), fg.origin.get(label)
+        if o is None or not o.chain or o.label != "entry":
+            continue
+        if mine is not None and mine.chain == o.chain:
+            continue
+        name, prefix = o.chain[-1]
+        case = is_adaptation(program.macros.get(name))
+        if case is None or to != prefix + "entry":
+            continue
+        macro = program.macros[name]
+        quiet = next(mb for mb in macro.graph.blocks
+                     if isinstance(mb.term, Exit) and mb.term.kind == case)
+        t = fg.blocks[prefix + quiet.label].term
+        assert isinstance(t, Goto)
+        out[label] = t.target
+    return out
+
+
+class Builder:
+    def __init__(self, products, table: Mapping[str, rop_trace_ops.Entry], pool: Pool,
+                 arm: Arm) -> None:
+        self.program: Program = products.program
+        self.table = table
+        self.pool = pool
+        self.arm = arm
+        generic = {f: c_name(a) if a else None for f, a in products.generic.items()}
+        self.low = ArmLowerer(self.program, arm, products.numbers, products.points, generic)
+        self.fg = self.low.info
+        self.tpl = Template(arm.name, f"ROP_HANDLER_{arm.name.replace('.', '_')}")
+        self.values: dict[str, int] = {}
+        self.operand_index: dict[tuple, int] = {}
+        self.loc_index: dict[tuple, int] = {(): 0}
+        self.tpl.locs.append(("", 0))
+        self.trails = self.low.trails
+        self.redirect = adaptation_gotos(self.program, self.fg)
+        self.block_index: dict[str, int] = {}
+
+    # Values and operands
+
+    def value(self, name: str, t: Type | None) -> int:
+        if name in self.values:
+            return self.values[name]
+        k = len(self.tpl.reps)
+        self.values[name] = k
+        self.tpl.reps.append(self.rep_of(t))
+        self.tpl.owned.append(int(is_owner(t)))
+        self.tpl.kinds.append(0)
+        return k
+
+    def temp(self, rep: str) -> int:
+        k = len(self.tpl.reps)
+        self.tpl.reps.append(rep)
+        self.tpl.owned.append(0)
+        self.tpl.kinds.append(0)
+        return k
+
+    def rep_of(self, t: Type | None) -> str:
+        if t is None:
+            return "NONE"
+        if isinstance(t, ScalarType) and t.scalar is Scalar.Unit:
+            return "NONE"
+        if isinstance(t, SchemaType):
+            return "NONE"
+        try:
+            return rop_trace_ops.type_rep(t, c_type(t, self.program.layouts)).name
+        except (Unsupported, KeyError, AssertionError):
+            return "NONE"
+
+    def operand(self, name: str) -> int:
+        """The index of a family operand (or a group projection) in the
+        template's operand table"""
+        group, part = self.low.parts.get(name, (name, 0))
+        p = self.low.placements[group]
+        position = list(self.low.placements).index(group)
+        key = (group, part)
+        if key in self.operand_index:
+            return self.operand_index[key]
+        if p.kind is FieldKind.home:
+            kind = "HOME"
+        elif p.kind is FieldKind.imm:
+            kind = "IMM"
+        elif p.kind is FieldKind.flag:
+            kind = "FLAG"
+        elif p.kind is FieldKind.target:
+            kind = "TARGET"
+        elif p.kind is FieldKind.feedback:
+            kind = "FB"
+        else:
+            raise Untraceable(f"the operand {name} is a {p.kind.value} field")
+        if p.kind is FieldKind.flag:
+            offset, bits = p.shift, 1
+        else:
+            if not p.slots:
+                raise Untraceable(f"the operand {name} has no field")
+            offset, bits = p.slots[0].offset + p.shift, p.bits
+        local, flag = 0, 0
+        if kind == "HOME":
+            fixed = self.low.is_local(name)
+            if fixed is not None:
+                local = 1 if fixed else 2
+            else:
+                flag = {"A": 9, "B": 10, "C": 11, "D": 12}[self.low.slot(group).name]
+        self.operand_index[key] = len(self.tpl.operands)
+        self.tpl.operands.append(Operand(kind, position, offset, bits, part, local, flag))
+        return self.operand_index[key]
+
+    def const(self, expr: str) -> tuple[Arg, int]:
+        return (Arg.CONST, self.pool.const(expr))
+
+    def arg(self, e: Operand) -> tuple[Arg, int]:
+        if isinstance(e, Nat):
+            return self.const(str(e.value))
+        if isinstance(e, BoolLit):
+            return self.const("1" if e.value else "0")
+        if isinstance(e, Null):
+            return (Arg.NULL, 0)
+        if not isinstance(e, Name):
+            raise Untraceable(f"the operand {e}")
+        n = e.name
+        if n in self.values:
+            return (Arg.VALUE, self.values[n])
+        if n in self.fg.types and n not in self.low.placements and n not in self.low.parts \
+                and n not in ("thread", "frame", "site"):
+            # A value defined later in block order: number it now
+            return (Arg.VALUE, self.value(n, self.fg.types[n]))
+        if n == "thread":
+            return (Arg.THREAD, 0)
+        if n == "frame":
+            return (Arg.FRAME, 0)
+        if n == "site":
+            return (Arg.SITE, 0)
+        if n in self.low.parts:
+            raise Untraceable(f"a row reads the home {n} by address")
+        if n in self.low.placements:
+            p = self.low.placements[n]
+            if p.kind is FieldKind.home:
+                raise Untraceable(f"a row reads the home {n} by address")
+            if p.kind in (FieldKind.imm, FieldKind.flag):
+                text = self.low.expr_text(e)
+                if "ir_word" not in text and "this_instr" not in text:
+                    return self.const(f"(int64_t)({text})")
+                return (Arg.IMM, self.operand(n))
+            if p.kind is FieldKind.target:
+                return (Arg.TARGET, self.operand(n))
+            if p.kind is FieldKind.feedback:
+                self.operand(n)
+                return (Arg.FB, 0)
+            raise Untraceable(f"the operand {n} is a {p.kind.value} field")
+        # An enum member or a named constant: the C lowering's text
+        return self.const(f"(int64_t)({self.low.expr_text(e)})")
+
+    def loc(self, label: str) -> int:
+        o = self.fg.origin.get(label)
+        chain = o.chain if o is not None else ()
+        if chain in self.loc_index:
+            return self.loc_index[chain]
+        parent = self.loc_index.get(chain[:-1])
+        if parent is None:
+            parent = self.loc_for(chain[:-1])
+        return self.loc_for(chain)
+
+    def loc_for(self, chain: tuple) -> int:
+        if chain in self.loc_index:
+            return self.loc_index[chain]
+        parent = self.loc_for(chain[:-1])
+        k = len(self.tpl.locs)
+        self.loc_index[chain] = k
+        self.tpl.locs.append((" > ".join(name for name, _ in chain), parent))
+        return k
+
+    def unsupported(self, why: str) -> Op:
+        return Op(Code.UNSUPPORTED, aux=self.pool.string(why))
+
+    # Statements
+
+    def lower_let(self, s: Let) -> list[Op]:
+        c = s.value
+        callee, args = c.callee, c.args
+        dst = NO_VALUE if s.name == DISCARD else self.value(s.name, s.type)
+        rep = self.rep_of(s.type)
+        if callee == "frame.Use":
+            return [Op(Code.USE, dst=dst, aux=self.operand(args[0].name), rep=rep)]
+        if callee == rop_check.TAKE:
+            return [Op(Code.TAKE, dst=dst, aux=self.operand(args[0].name), rep=rep)]
+        if callee in ("own.Dup", "own.Close"):
+            return [Op(Code.OP, rop_trace_ops.op_id(callee), dst, [self.arg(args[0])], rep=rep,
+                       consume=int(callee == "own.Close"))]
+        if callee in (rop_layouts.LOAD_FIELD, rop_layouts.STORE_FIELD, rop_layouts.INIT_FIELD):
+            ref = args[1]
+            assert isinstance(ref, FieldRef)
+            index = self.arg(ref.index) if ref.index is not None else (Arg.NOINDEX, 0)
+            ops = [self.arg(args[0]), index] + [self.arg(a) for a in args[2:]]
+            return [Op(Code.OP, rop_trace_ops.op_id(callee), dst, ops,
+                       rop_trace_ops.field_id(ref.layout, ref.field), rep=rep)]
+        if callee in rop_layouts.ARITH or callee in rop_layouts.COMPARES:
+            return [Op(Code.OP, rop_trace_ops.op_id(callee), dst,
+                       [self.arg(a) for a in args], rep=rep)]
+        if callee in (rop_layouts.AS, "val.Unwrap"):
+            return [Op(Code.VIEW, dst=dst, args=[self.arg(args[0])], rep=rep)]
+        if callee == rop_layouts.FB_LOAD:
+            return [self.fb_load(s, dst, rep)]
+        if callee == rop_layouts.MAKE_RECIPE:
+            pairs = []
+            for r, v in zip(args[0::2], args[1::2]):
+                assert isinstance(r, FieldRef)
+                pairs.append(self.const(rop_trace_ops.field_id(r.layout, r.field)))
+                pairs.append(self.arg(v))
+            return [Op(Code.RECIPE, dst=dst, args=pairs)]
+        if callee == rop_layouts.TYPE_OBJECT:
+            return [Op(Code.CONST, dst=dst, args=[self.const(
+                f"(int64_t)(uintptr_t)&{BuiltinType[args[0].name].value}")], rep=rep)]
+        if callee == rop_layouts.INLINE_VALUES:
+            return self.inline_values(args[0], dst)
+        if callee in rop_layouts.SLOT_VIEWS:
+            return self.slot_view(callee, args, dst, rep)
+        if callee in rop_layouts.SLOT_STORES:
+            return self.slot_store(callee, args, dst, rep)
+        if callee == "obj.Lock":
+            # The critical section is the free-threaded build's: with the GIL
+            # the lock is always taken (jit.md §6.12)
+            return [Op(Code.CONST, dst=dst, args=[self.const("1")], rep=rep)]
+        if callee == "obj.Unlock":
+            return []
+        x = self.program.externs.get(callee)
+        if x is None:
+            return [self.unsupported(f"{callee} has no trace lowering")]
+        if x.kind is RowKind.constant:
+            return [Op(Code.CONST, dst=dst, args=[self.const(f"(int64_t)({x.c.symbol})")],
+                       rep=rep)]
+        return [self.row_op(Code.OP, x, args, dst, rep)]
+
+    def row_op(self, code: Code, x, args, dst: int, rep: str) -> Op:
+        name = rop_trace_ops.row_op_name(x)
+        entry = self.table.get(name)
+        if entry is None or entry.lowering is rop_trace_ops.Lowering.NONE:
+            return self.unsupported(f"{name} has no lowering")
+        effects = x.contract.effect_set
+        if effects & {Effect.runs_python, Effect.switches_frame}:
+            # The recorder logs such a word's callee as frame events (§6.6)
+            self.tpl.calls = True
+        if effects & {Effect.runs_python, Effect.polls, Effect.switches_frame}:
+            return self.unsupported(f"{name} runs Python (trace.Flush is not lowered)")
+        wired = {p.name for p in rop_trace_ops.wired_params(x)}
+        ops = []
+        consume = 0
+        try:
+            for p, a in zip(x.params, args):
+                if p.name in wired:
+                    if is_owner(p.type) and p.name not in x.contract.borrows:
+                        consume |= 1 << len(ops)
+                    ops.append(self.arg(a))
+        except Untraceable as e:
+            return self.unsupported(str(e))
+        if dst != NO_VALUE:
+            self.tpl.kinds[dst] = result_kinds(x).get(RESULT_CASE, 0)
+        return Op(code, rop_trace_ops.op_id(name), dst, ops, rep=rep, consume=consume)
+
+    def fb_load(self, s: Let, dst: int, rep: str) -> Op:
+        base, name = s.value.args
+        t = self.low.type_of(base)
+        lay = self.program.layouts.of_schema_type(t) if isinstance(t, SchemaType) else None
+        if lay is None:
+            return self.unsupported(f"fb.Load of {t}")
+        f = self.program.layouts.field(lay.name, name.name)
+        if isinstance(f.kind, (GuardedKind, InlineKind)):
+            return self.unsupported(f"fb.Load of {lay.name}.{f.name}, a {type(f.kind).__name__}")
+        return Op(Code.FB_LOAD, dst=dst, args=[self.arg(base)],
+                  aux=rop_trace_ops.field_id(lay.name, f.name), rep=rep)
+
+    def inline_values(self, base: Operand, dst: int) -> list[Op]:
+        """obj.InlineValues %o: the object's address plus its type's basic
+        size, as _PyObject_InlineValues computes it (jit.md 4.3)"""
+        t, n = self.temp("PTR"), self.temp("SIZE")
+        o = self.arg(base)
+        return [
+            Op(Code.OP, rop_trace_ops.op_id(rop_layouts.LOAD_FIELD), t, [o, (Arg.NOINDEX, 0)],
+               rop_trace_ops.field_id("Object", "type"), rep="PTR"),
+            Op(Code.OP, rop_trace_ops.op_id(rop_layouts.LOAD_FIELD), n, [(Arg.VALUE, t),
+               (Arg.NOINDEX, 0)], rop_trace_ops.field_id("Type", "basicsize"), rep="SIZE"),
+            Op(Code.OP, rop_trace_ops.op_id("obj.AddressAt"), dst, [o, (Arg.VALUE, n)],
+               rep="PTR"),
+        ]
+
+    def slot_address(self, base: Operand, recipe: Operand) -> tuple[list[Op], int]:
+        """The address of a struct whose InlineValues.values[0] is the
+        object's word at the recipe's byte offset (_PyObject_ValueSlot)"""
+        off, at, addr = self.temp("I64"), self.temp("I64"), self.temp("PTR")
+        r = self.arg(recipe)
+        t = self.low.type_of(recipe)
+        lay = self.program.layouts.of_schema_type(t)
+        ops = [
+            Op(Code.FB_LOAD, dst=off, args=[r], aux=rop_trace_ops.field_id(lay.name, "offset"),
+               rep="I64"),
+            Op(Code.OP, rop_trace_ops.op_id("arith.Sub"), at, [(Arg.VALUE, off), self.const(
+                "(int64_t)offsetof(PyDictValues, values)")], rep="I64"),
+            Op(Code.OP, rop_trace_ops.op_id("obj.AddressAt"), addr, [self.arg(base),
+               (Arg.VALUE, at)], rep="PTR"),
+        ]
+        return ops, addr
+
+    def slot_view(self, callee: str, args, dst: int, rep: str) -> list[Op]:
+        view = rop_layouts.SLOT_VIEWS[callee]
+        if view.c != rop_layouts._WORD:
+            return [self.unsupported(f"{callee} has no trace lowering")]
+        ops, addr = self.slot_address(args[0], args[1])
+        ops.append(Op(Code.OP, rop_trace_ops.op_id(rop_layouts.LOAD_FIELD), dst,
+                      [(Arg.VALUE, addr), self.const("0")],
+                      rop_trace_ops.field_id(*VALUES_FIELD), rep="WORD"))
+        return ops
+
+    def slot_store(self, callee: str, args, dst: int, rep: str) -> list[Op]:
+        ops, addr = self.slot_address(args[0], args[1])
+        ops.append(Op(Code.OP, rop_trace_ops.op_id(rop_layouts.STORE_FIELD), dst,
+                      [(Arg.VALUE, addr), self.const("0"), self.arg(args[2])],
+                      rop_trace_ops.field_id(*VALUES_FIELD), rep="WORD"))
+        return ops
+
+    def lower_publish(self, s: Publish, label: str, index: int) -> list[Op]:
+        """frame.Publish by the rules of rop_cgen.lower_publish: spent
+        temporaries are taken (or cleared, if uncounted), the old values of
+        written homes are read, the homes are written, then the retired
+        owners close in the debts' order"""
+        low = self.low
+        operands = {p.name: p.type for p in low.family.params}
+        s_debts = expand_debts(s.debts, operands)
+        if any(b.vector or b.owners for b in s.bindings):
+            return [self.unsupported("a publish of vectors or spans")]
+        facts = self.fg.facts_at((label, (index,)))
+        order = [h for name in low.placements for h in expand_group(name, operands)]
+        spent = sorted((d for d in s_debts if d.kind is DebtKind.spent),
+                       key=lambda d: order.index(d.subject))
+        ops: list[Op] = []
+        owners: dict[str, int | None] = {}
+        for d in spent:
+            if low.is_span_operand(d.subject) or low.is_vector(d.subject):
+                return [self.unsupported("a publish that spends a span or arguments")]
+            if d.subject in low.acquired:
+                owners[d.subject] = None
+                continue
+            if low.is_local(d.subject):
+                owners[d.subject] = None
+                continue
+            h = self.operand(d.subject)
+            if facts.uncounted(d.subject):
+                owners[d.subject] = None
+                ops.append(Op(Code.HOME_CLEAR, aux=h))
+                continue
+            k = self.temp("WORD")
+            self.tpl.owned[k] = 1
+            owners[d.subject] = k
+            ops.append(Op(Code.HOME_TAKE, dst=k, aux=h, rep="WORD"))
+        olds: dict[str, int] = {}
+        for d in s_debts:
+            if d.kind is not DebtKind.old or low.is_vacant(d.subject):
+                continue
+            k = self.temp("WORD")
+            self.tpl.owned[k] = 1
+            olds[d.subject] = k
+            ops.append(Op(Code.HOME_OLD, dst=k, aux=self.operand(d.subject), rep="WORD"))
+        for b in s.bindings:
+            v = (Arg.NULL, 0) if isinstance(b.value, Null) else self.arg(b.value)
+            ops.append(Op(Code.HOME_WRITE, args=[v], aux=self.operand(b.target)))
+        ops.append(Op(Code.POINT, aux=self.pool.string(s.point)))
+        for d in s_debts:
+            if d.kind is DebtKind.owned:
+                ops.append(Op(Code.CLOSE, args=[self.arg(Name(d.subject))]))
+            elif d.kind is DebtKind.spent and owners.get(d.subject) is not None:
+                ops.append(Op(Code.CLOSE, args=[(Arg.VALUE, owners[d.subject])]))
+            elif d.kind is DebtKind.old and d.subject in olds:
+                ops.append(Op(Code.CLOSE, args=[(Arg.VALUE, olds[d.subject])]))
+        return ops
+
+    # Terminators
+
+    def edge(self, e: Edge, payload: int = 0, implicit: bool = False) -> int:
+        if e.target is None:
+            block, args = NO_BLOCK, []
+        else:
+            block = self.block_index[e.target.label]
+            args = [self.arg(a) for a in e.target.args]
+        resume = 1 if e.label is not None and e.label.resume is Resume.post_action else 0
+        trail = self.trails.get((self.cur, e.case), NO_TRAIL)
+        freq = FREQ[e.freq or Freq.normal]
+        if e.target is not None and e.target.label in self.fg.cold_gotos:
+            freq = FREQ[Freq.cold]
+        k = len(self.tpl.edges)
+        self.tpl.edges.append(TplEdge(block, args, freq, resume, trail,
+                                      int(self.exits_of(e)), implicit))
+        return k
+
+    def goto_edge(self, t: Target) -> int:
+        k = len(self.tpl.edges)
+        self.tpl.edges.append(TplEdge(self.block_index[t.label], [self.arg(a) for a in t.args],
+                                      0, 0, NO_TRAIL, 0))
+        return k
+
+    def exits_of(self, e: Edge) -> Exits:
+        if e.target is None:
+            return Exits.MISS
+        out = Exits(0)
+        seen, todo = set(), [e.target.label]
+        while todo:
+            lab = todo.pop()
+            if lab in seen:
+                continue
+            seen.add(lab)
+            t = self.term_of(lab)
+            if isinstance(t, Exit):
+                out |= self.exit_kind(t)[0]
+            for x in term_edges(t):
+                if x.target is None:
+                    out |= Exits.MISS
+            todo.extend(successors(t))
+        return out
+
+    def term_of(self, label: str):
+        t = self.fg.blocks[label].term
+        if label in self.redirect:
+            return Goto(self.redirect[label])
+        return t
+
+    def exit_kind(self, t: Exit) -> tuple[Exits, int]:
+        if t.kind == "next":
+            return Exits.NEXT, 0
+        if t.kind == rop_model_miss():
+            return Exits.MISS, 0
+        if (len(t.args) == 1 and isinstance(t.args[0], Name)
+                and t.args[0].name in self.low.placements
+                and self.low.placements[t.args[0].name].kind is FieldKind.target):
+            return Exits.TARGET, 1
+        return Exits.OTHER, 2
+
+    def lower_term(self, label: str) -> list[Op]:
+        t = self.term_of(label)
+        if isinstance(t, Goto):
+            return [Op(Code.GOTO, aux=self.goto_edge(t.target))]
+        if isinstance(t, Branch):
+            a = self.edge(t.if_true)
+            self.edge(t.if_false)
+            return [Op(Code.BRANCH, args=[self.arg(t.cond)], aux=a)]
+        if isinstance(t, CallTerm):
+            x = self.program.externs.get(t.callee)
+            if x is None:
+                return [self.unsupported(f"{t.callee} has no row")]
+            op = self.row_op(Code.CASES, x, t.args, NO_VALUE, "NONE")
+            if op.code is Code.UNSUPPORTED:
+                return [op]
+            edges = {e.case: e for e in t.edges}
+            names = ([c.name for c in x.result.cases] if isinstance(x.result, Cases)
+                     else [rop_model_result()])
+            first = len(self.tpl.edges)
+            kinds = result_kinds(x)
+            for n in names:
+                self.edge(edges[n], implicit=n == ALLOC_FAILED)
+                e = edges[n]
+                if e.target is not None and n in kinds:
+                    b = self.tpl.blocks[self.block_index[e.target.label]]
+                    if len(b.params) > len(e.target.args):
+                        self.tpl.kinds[b.params[0]] = kinds[n]
+            if ALLOC_FAILED in edges and ALLOC_FAILED not in names:
+                self.edge(edges[ALLOC_FAILED], implicit=True)
+            op.aux = first
+            op.flags = len(self.tpl.edges) - first
+            return [op]
+        if isinstance(t, Exit):
+            if t.kind == rop_model_miss():
+                return [Op(Code.MISS)]
+            kind, aux = self.exit_kind(t)
+            args = [self.arg(t.args[0])] if aux == 1 else []
+            op = Op(Code.EXIT, args=args, aux=aux)
+            if aux == 2:
+                op.flags = self.pool.string(f"the exit {t.kind}")
+            return [op]
+        return [self.unsupported(f"the terminator {type(t).__name__}")]
+
+    # The template
+
+    def build(self) -> Template:
+        tpl = self.tpl
+        labels = self.reachable()
+        for i, label in enumerate(labels):
+            self.block_index[label] = i
+        for label in labels:
+            b = self.fg.blocks[label]
+            params = [self.value(p.name, p.type) for p in b.params]
+            tpl.blocks.append(TplBlock(label, params, []))
+        for label in labels:
+            self.cur = label
+            b = self.fg.blocks[label]
+            loc = self.loc(label)
+            ops: list[Op] = []
+            for i, st in enumerate(b.stmts):
+                try:
+                    if isinstance(st, Let):
+                        new = self.lower_let(st)
+                    elif isinstance(st, Guard):
+                        new = [Op(Code.CHECK, args=[self.arg(st.cond)])]
+                    elif isinstance(st, Publish):
+                        new = self.lower_publish(st, label, i)
+                    elif isinstance(st, Each):
+                        new = [self.unsupported("cf.Each")]
+                    else:
+                        new = [self.unsupported(type(st).__name__)]
+                except (Untraceable, Unsupported) as e:
+                    new = [self.unsupported(str(e))]
+                for op in new:
+                    op.loc = loc
+                ops.extend(new)
+                if new and new[-1].code is Code.CHECK:
+                    pass
+            try:
+                term = self.lower_term(label)
+            except (Untraceable, Unsupported) as e:
+                term = [self.unsupported(str(e))]
+            for op in term:
+                op.loc = loc
+            ops.extend(term)
+            tpl.blocks[self.block_index[label]].ops = ops
+        return tpl
+
+    def reachable(self) -> list[str]:
+        seen: set[str] = set()
+        out: list[str] = []
+        todo = ["entry"]
+        while todo:
+            lab = todo.pop()
+            if lab in seen:
+                continue
+            seen.add(lab)
+            out.append(lab)
+            todo.extend(reversed(successors(self.term_of(lab))))
+        order = {lab: i for i, lab in enumerate(self.fg.order)}
+        return sorted(out, key=lambda lab: order.get(lab, len(order)))
+
+
+def rop_model_miss() -> str:
+    from rop_model import MISS
+    return MISS
+
+
+def rop_model_result() -> str:
+    from rop_model import RESULT_CASE
+    return RESULT_CASE
+
+
+# Traceability and the log contract
+
+def hot_blocks(tpl: Template) -> list[int]:
+    """The blocks reachable from the entry along edges that are neither
+    cold nor a miss"""
+    seen, todo = set(), [0]
+    while todo:
+        b = todo.pop()
+        if b in seen or b == NO_BLOCK:
+            continue
+        seen.add(b)
+        term = tpl.blocks[b].ops[-1]
+        for e in term_edges_of(tpl, term):
+            if e.freq != FREQ[Freq.cold] and e.block != NO_BLOCK:
+                todo.append(e.block)
+    return sorted(seen)
+
+
+def term_edges_of(tpl: Template, op: Op) -> list[TplEdge]:
+    if op.code is Code.GOTO:
+        return [tpl.edges[op.aux]]
+    if op.code is Code.BRANCH:
+        return tpl.edges[op.aux:op.aux + 2]
+    if op.code is Code.CASES:
+        return tpl.edges[op.aux:op.aux + op.flags]
+    return []
+
+
+@dataclass
+class ContractInput:
+    program: Program
+    logged: frozenset[int]            # the positions of the logged operands
+    tests: Mapping[str, tuple]        # op id -> its test facts
+    pure: frozenset[str]              # op ids that fold on constants
+
+
+def static_values(tpl: Template, inp: ContractInput) -> set[int]:
+    """The values that depend only on constants, immediates and feedback:
+    folding settles a branch on one of them"""
+    static: set[int] = set()
+
+    def is_static(a: tuple[Arg, int]) -> bool:
+        kind, k = a
+        if kind is Arg.VALUE:
+            return k in static
+        return kind in (Arg.CONST, Arg.IMM, Arg.TARGET, Arg.FB, Arg.NULL, Arg.NOINDEX)
+
+    changed = True
+    while changed:
+        changed = False
+        for b in tpl.blocks:
+            for op in b.ops:
+                if op.dst == NO_VALUE or op.dst in static:
+                    continue
+                ok = False
+                if op.code in (Code.CONST, Code.VIEW, Code.RECIPE, Code.FB_LOAD):
+                    ok = all(is_static(a) for a in op.args)
+                elif op.code is Code.OP and op.op in inp.pure:
+                    ok = all(is_static(a) for a in op.args)
+                if ok:
+                    static.add(op.dst)
+                    changed = True
+        for bi, b in enumerate(tpl.blocks):
+            for i, p in enumerate(b.params):
+                if p in static:
+                    continue
+                ins = incoming(tpl, bi, i)
+                if ins and all(is_static(a) for _, a in ins):
+                    static.add(p)
+                    changed = True
+    return static
+
+
+def incoming(tpl: Template, block: int, index: int) -> list[tuple[TplEdge, tuple[Arg, int]]]:
+    out = []
+    for b in tpl.blocks:
+        term = b.ops[-1]
+        for e in term_edges_of(tpl, term):
+            if e.block != block:
+                continue
+            npayload = len(tpl.blocks[block].params) - len(e.args)
+            if index < npayload:
+                out.append((e, (Arg.VALUE, -1)))
+            else:
+                out.append((e, e.args[index - npayload]))
+    return out
+
+
+def roots(tpl: Template) -> dict[int, int]:
+    """The home operand each value is a use or a view of"""
+    out: dict[int, int] = {}
+    changed = True
+    while changed:
+        changed = False
+        for b in tpl.blocks:
+            for op in b.ops:
+                if op.dst == NO_VALUE or op.dst in out:
+                    continue
+                if op.code is Code.USE:
+                    out[op.dst] = tpl.operands[op.aux].position
+                    changed = True
+                elif op.code is Code.VIEW or (op.code is Code.OP and op.op == rop_trace_ops.op_id(
+                        "val.AsObject")):
+                    a = op.args[0]
+                    if a[0] is Arg.VALUE and a[1] in out:
+                        out[op.dst] = out[a[1]]
+                        changed = True
+    return out
+
+
+def definitions(tpl: Template) -> dict[int, Op]:
+    return {op.dst: op for b in tpl.blocks for op in b.ops if op.dst != NO_VALUE}
+
+
+def check_contract(tpl: Template, inp: ContractInput) -> str | None:
+    """Why a case edge of the template's hot paths is not settled, or None"""
+    static = static_values(tpl, inp)
+    root = roots(tpl)
+    defs = definitions(tpl)
+    for b in hot_blocks(tpl):
+        term = tpl.blocks[b].ops[-1]
+        if term.code not in (Code.BRANCH, Code.CASES):
+            continue
+        edges = term_edges_of(tpl, term)
+        live = [e for e in edges if e.freq != FREQ[Freq.cold] and e.block != NO_BLOCK
+                and not e.implicit]
+        if len(live) < 2:
+            continue
+        if term.code is Code.BRANCH and term.args[0][0] is not Arg.VALUE:
+            continue
+        if term.code is Code.BRANCH and term.args[0][1] in static:
+            continue
+        if term.code is Code.CASES and term.op in inp.pure and all(
+                a[0] is not Arg.VALUE or a[1] in static for a in term.args):
+            continue
+        if all(e.trail != NO_TRAIL for e in live):
+            continue
+        sets = [e.exits & ~int(Exits.MISS) for e in live]
+        if all(s and s & t == 0 for i, s in enumerate(sets) for t in sets[i + 1:]):
+            continue
+        cond = defs.get(term.args[0][1]) if term.code is Code.BRANCH else term
+        if cond is not None and cond.code in (Code.OP, Code.CASES) and cond.op in inp.tests:
+            facts = inp.tests[cond.op]
+            subjects = [cond.args[i] for _, i, _ in facts if i < len(cond.args)]
+            if facts and all(a[0] is Arg.VALUE and root.get(a[1]) in inp.logged
+                             for a in subjects):
+                continue
+        where = tpl.blocks[b].label
+        return f"the case edge at ^{where} is not settled by the log"
+    return None
+
+
+def check_traceable(tpl: Template, inp: ContractInput, strings: Mapping[int, str]) -> str | None:
+    for b in hot_blocks(tpl):
+        for op in tpl.blocks[b].ops:
+            if op.code is Code.UNSUPPORTED:
+                return strings[op.aux]
+            if op.code is Code.EXIT and op.aux == 2:
+                return strings[op.flags]
+        term = tpl.blocks[b].ops[-1]
+        for e in term_edges_of(tpl, term):
+            if e.freq == FREQ[Freq.cold] and e.resume and not e.implicit and e.block != NO_BLOCK:
+                return (f"a cold post-action edge at ^{tpl.blocks[b].label} needs an "
+                        "out-of-line path")
+    return check_contract(tpl, inp)
+
+
+# Inputs from the declarations
+
+def test_facts(program: Program, table) -> dict[str, tuple]:
+    """For each row declared `test(...)`, its facts that a log decides:
+    (fact, the operand position among the copy's operands, the type's C
+    expression or None)"""
+    out: dict[str, tuple] = {}
+    for x in program.externs.values():
+        if not x.test or x.kind is RowKind.constant:
+            continue
+        name = rop_trace_ops.row_op_name(x)
+        if name not in table:
+            continue
+        wired = [p.name for p in rop_trace_ops.wired_params(x)]
+        facts = []
+        for f in x.test:
+            if f.fact not in FACTS or len(f.subjects) != 1 or f.subjects[0] not in wired:
+                facts = []
+                break
+            ty = f"(int64_t)(uintptr_t)&{f.type_arg.value}" if f.type_arg is not None else None
+            facts.append((FACTS[f.fact], wired.index(f.subjects[0]), ty))
+        if facts:
+            out[rop_trace_ops.op_id(name)] = tuple(facts)
+    return out
+
+
+def pure_ops(program: Program, table) -> frozenset[str]:
+    """The ops that fold when every operand is a constant: no effects
+    (jit.md 3.7's pure rule; a pure leaf that allocates does not fold)"""
+    out = {rop_trace_ops.op_id(n) for n in (*rop_layouts.ARITH, *rop_layouts.COMPARES,
+                                              "obj.AddressAt")}
+    for x in program.externs.values():
+        if x.kind is RowKind.constant:
+            continue
+        name = rop_trace_ops.row_op_name(x)
+        if name in table and not x.contract.effect_set and not x.contract.feedback:
+            if x.kind is not RowKind.leaf or x.pure:
+                out.add(rop_trace_ops.op_id(name))
+    return frozenset(out)
+
+
+def kind_guards(program: Program, table) -> dict[str, tuple[str, int]]:
+    """The row a kind guard uses for each tag class, and its arity"""
+    out = {}
+    for tag, fact in KIND_GUARD_FACTS:
+        best = None
+        for x in program.externs.values():
+            name = rop_trace_ops.row_op_name(x)
+            if (not x.test or name not in table
+                    or table[name].lowering is not rop_trace_ops.Lowering.MACHINE):
+                continue
+            wired = [p.name for p in rop_trace_ops.wired_params(x)]
+            if sorted(f.subjects[0] for f in x.test if f.fact == fact) != sorted(wired) or \
+                    any(f.fact != fact for f in x.test):
+                continue
+            if best is None or len(wired) < best[1]:
+                best = (rop_trace_ops.op_id(name), len(wired))
+        # A tag class with no such row is not guarded at a first read
+        out[tag] = best or ("0", 0)
+    return out
+
+
+def candidates(program: Program, arm: Arm) -> list[str]:
+    """The arms a generic arm's adaptation admits, in its order
+    (`fb.Candidate` in block order of the adaptation macro's body)"""
+    fam = program.families[arm.family]
+    if fam.generic is None or arm.name != f"{arm.family}.{fam.generic}":
+        return []
+    out: list[str] = []
+    for b in arm.graph.blocks:
+        t = b.term
+        macro = program.macros.get(t.callee) if isinstance(t, CallTerm) else None
+        if macro is None or is_adaptation(macro) is None:
+            continue
+        for mb in macro.graph.blocks:
+            for st in mb.stmts:
+                if (isinstance(st, Let) and st.value.callee == rop_check.CANDIDATE
+                        and isinstance(st.value.args[0], Name)):
+                    name = st.value.args[0].name.removeprefix("py.")
+                    if name not in out:
+                        out.append(name)
+    return out
+
+
+def candidate_arms(program: Program, generic: Arm, lowered) -> list[str]:
+    """The member arms of each candidate for a generic word: every arm that
+    the candidate's name stands for (its `over` members and slot classes)"""
+    out = []
+    for c in candidates(program, generic):
+        for name, arm in program.arms.items():
+            if name in lowered and (name == c or name.startswith(c + "_")):
+                out.append(name)
+    return out
+
+
+def build_all(products) -> tuple[list[Template], Pool, dict]:
+    program: Program = products.program
+    entries, _, _ = rop_trace_ops.table(program)
+    table = {e.name: e for e in entries}
+    pool = Pool()
+    tests = test_facts(program, table)
+    pure = pure_ops(program, table)
+    out: list[Template] = []
+    for name in products.lowered:
+        arm = program.arms[name]
+        b = Builder(products, table, pool, arm)
+        tpl = b.build()
+        tpl.backedge = Select.interruptible in arm.select
+        low = products.lowered[name]
+        tpl.size = 1 + low.words if low.payload is None and low.spans is None else 0
+        logged = frozenset(o.position for o in rop_record.logged_operands(program, arm))
+        if arm.observes or arm.completion is not None:
+            tpl.reason = "an observer or completion arm"
+        elif tpl.backedge:
+            # A loop's backedge closes the trace: its poll is trace.PollGuard
+            # and its counter belongs to the copy (jit.md §6.4, §6.12), so
+            # its template is not expanded
+            tpl.reason = ""
+        else:
+            strings = {v: k for k, v in pool.strings.items()}
+            why = check_traceable(tpl, ContractInput(program, logged, tests, pure), strings)
+            tpl.reason = why or ""
+        tpl.traceable = not tpl.reason
+        tpl.candidates = [f"ROP_HANDLER_{c.replace('.', '_')}"
+                          for c in candidate_arms(program, arm, products.lowered)]
+        out.append(tpl)
+    info = {"tests": tests, "pure": pure, "kind_guards": kind_guards(program, table)}
+    return out, pool, info
+
+
+# The product
+
+def arg_text(a: tuple[Arg, int]) -> str:
+    return f"{{{int(a[0])}, {a[1]}}}"
+
+
+TYPES = """\
+/* The template of an arm (jit.md §6.3): its blocks of ops in the order
+ * rop_expand.flatten gives, its edges and its values.  Indices of ops,
+ * args, edges, blocks, params, values, operands, locs and candidates are
+ * relative to the template's first of each. */
+typedef struct {
+    uint16_t op;            // _PyTraceOpId of OP and CASES
+    uint8_t code;           // _PyTRACE_TPL_*
+    uint8_t nargs;
+    uint16_t flags;         // CASES: its edges; EXIT other: the string naming it
+    uint8_t rep;            // _PyTraceRep of dst
+    uint8_t consume;        // OP, CASES: the operands whose owner the op takes
+    uint16_t dst;           // the value defined, or _PyTRACE_TPL_NO_VALUE
+    uint16_t args;
+    uint16_t aux;           // a field, a home operand, an edge, a string, an exit kind
+    uint16_t loc;
+} _PyTraceTplOp;
+
+typedef struct {
+    uint8_t kind;           // _PyTRACE_TPLARG_*
+    uint8_t pad;
+    uint16_t index;
+} _PyTraceTplArg;
+
+typedef struct {
+    uint16_t block;         // or _PyTRACE_TPL_NO_BLOCK: the generic arm (a miss)
+    uint16_t args;          // the target's params after the payload
+    uint8_t nargs;
+    uint8_t freq;           // 0 normal, 1 likely, 2 cold
+    uint8_t resume;         // 0 restartable, 1 post-action
+    uint8_t trail;          // the case trail's number, or _PyTRACE_TPL_NO_TRAIL
+    uint8_t exits;          // _PyTRACE_TPLEXIT_* that the edge reaches
+    uint8_t implicit;       // the generated allocation-failure edge
+} _PyTraceTplEdge;
+
+typedef struct {
+    uint16_t ops, nops;
+    uint16_t params, nparams;
+} _PyTraceTplBlock;
+
+typedef struct {
+    uint8_t kind;           // _PyTRACE_TPLOPD_*
+    uint8_t position;       // in the family's placements
+    uint16_t offset;        // bit offset of its field in the word image
+    uint8_t bits;
+    uint8_t part;           // a group projection's slot after the field's
+    uint8_t local;          // a home: 1 a local, 2 a temporary, 0 the word's flag says
+    uint8_t flag;           // the IR_F_LOCAL_* bit's number when local is 0
+} _PyTraceTplOperand;
+
+/* A value of a template (tpl_values): its _PyTraceRep, whether it is an
+ * owner, and the _PyTraceKind its row ensures */
+#define _PyTRACE_TPLV_REP(v) ((v) & 15)
+#define _PyTRACE_TPLV_OWNED(v) (((v) >> 4) & 1)
+#define _PyTRACE_TPLV_KIND(v) ((v) >> 5)
+
+typedef struct {
+    uint16_t chain;         // the string of the macro chain, outermost first
+    uint16_t parent;
+} _PyTraceTplLoc;
+
+typedef struct {
+    const char *name;
+    uint8_t traceable;
+    uint8_t backedge;
+    uint8_t calls;          // it calls a row that runs Python or switches frames
+    uint16_t reason;        // the string saying why it is not traceable
+    uint16_t size;          // words of the instruction, 0 if variable
+    uint16_t nblocks, nvalues, noperands, ncands;
+    uint32_t ops, args, edges, blocks, params, values, operands, locs, cands;
+} _PyTraceTpl;
+
+typedef struct {
+    uint16_t op;
+    uint8_t nfacts;
+    struct {
+        uint8_t fact;       // _PyTRACE_TPLFACT_*
+        uint8_t arg;        // the operand it is of
+        int16_t type;       // EXACT: the constant of the type, else -1
+    } facts[_PyTRACE_TPL_MAX_FACTS];
+} _PyTraceTplTest;
+"""
+
+
+def write_enum(out: TextIO, prefix: str, members) -> None:
+    out.write("enum {\n")
+    for m in members:
+        out.write(f"    {prefix}{m.name} = {int(m.value)},\n")
+    out.write("};\n\n")
+
+
+def write_templates(out: TextIO, products, sources: list[str]) -> None:
+    write_header(__file__, sources, out)
+    tpls, pool, info = build_all(products)
+    tests = info["tests"]
+    # The type constants of the tests join the pool before it is written
+    test_rows = [
+        f"{{{op}, {len(facts)}, {{" + ", ".join(
+            f"{{{int(f)}, {i}, {pool.const(ty) if ty else -1}}}" for f, i, ty in facts) + "}}"
+        for op, facts in sorted(tests.items())]
+    ops, args, edges, blocks, params, values, operands, locs, cands = ([] for _ in range(9))
+    heads = []
+    for t in tpls:
+        head = {"ops": len(ops), "args": len(args), "edges": len(edges), "blocks": len(blocks),
+                "params": len(params), "values": len(values), "operands": len(operands),
+                "locs": len(locs), "cands": len(cands)}
+        heads.append((t, head))
+        cands.extend(t.candidates)
+        # Only a traceable arm's template is walked (an arm that is not
+        # aborts the recording at its word)
+        if not t.traceable or t.backedge:
+            continue
+        for e in t.edges:
+            first = len(args) - head["args"]
+            args.extend(e.args)
+            edges.append(f"{{{e.block}, {first}, {len(e.args)}, {e.freq}, {e.resume}, "
+                         f"{e.trail}, {e.exits}, {int(e.implicit)}}}")
+        for b in t.blocks:
+            first_op = len(ops) - head["ops"]
+            first_param = len(params) - head["params"]
+            params.extend(b.params)
+            for op in b.ops:
+                first = len(args) - head["args"]
+                args.extend(op.args)
+                ops.append(f"{{{op.op or 0}, {int(op.code)}, {len(op.args)}, {op.flags}, "
+                           f"_PyTRACE_REP_{op.rep}, {op.consume}, {op.dst}, {first}, "
+                           f"{op.aux}, {op.loc}}}")
+            blocks.append(f"{{{first_op}, {len(b.ops)}, {first_param}, {len(b.params)}}}")
+        for rep, owned, kind in zip(t.reps, t.owned, t.kinds):
+            values.append(f"_PyTRACE_REP_{rep} | {owned << 4} | {kind << 5}")
+        for o in t.operands:
+            operands.append(f"{{_PyTRACE_TPLOPD_{o.kind}, {o.position}, {o.offset}, {o.bits}, "
+                            f"{o.part}, {o.local}, {o.flag}}}")
+        for chain, parent in t.locs:
+            locs.append(f"{{{pool.string(chain)}, {parent}}}")
+    out.write("\n/* The templates of the arms (Tools/cases_generator/rop_templates.py) */\n\n")
+    write_enum(out, "_PyTRACE_TPL_", Code)
+    write_enum(out, "_PyTRACE_TPLARG_", Arg)
+    write_enum(out, "_PyTRACE_TPLEXIT_", Exits)
+    write_enum(out, "_PyTRACE_TPLFACT_", Fact)
+    out.write("enum {\n" + "".join(f"    _PyTRACE_TPLOPD_{k} = {i},\n" for i, k in
+                                   enumerate(OPERAND_KINDS)) + "};\n\n")
+    out.write(f"#define _PyTRACE_TPL_NO_VALUE {NO_VALUE:#x}\n"
+              f"#define _PyTRACE_TPL_NO_BLOCK {NO_BLOCK:#x}\n"
+              f"#define _PyTRACE_TPL_NO_TRAIL {NO_TRAIL:#x}\n"
+              f"#define _PyTRACE_TPL_MAX_FACTS {max(len(f) for f in tests.values())}\n")
+    walked = [t for t in tpls if t.traceable and not t.backedge]
+    out.write(f"#define _PyTRACE_TPL_MAX_VALUES {max(len(t.reps) for t in walked)}\n"
+              f"#define _PyTRACE_TPL_MAX_OPERANDS {max(len(t.operands) for t in walked)}\n\n")
+    out.write(TYPES)
+    out.write(f"\n#define _PyTRACE_TPL_NCONSTS {max(1, len(pool.consts))}\n")
+    # Only the constants that a walked template or a test names: the others
+    # need headers that the compiler does not include
+    used = {a[1] for a in args if a[0] is Arg.CONST}
+    used |= {pool.consts[ty] for facts in tests.values() for _, _, ty in facts if ty}
+    out.write("static void\ntpl_init_consts(int64_t *c)\n{\n")
+    for expr, k in pool.consts.items():
+        if k in used:
+            out.write(f"    c[{k}] = (int64_t)({expr});\n")
+    out.write("}\n\n")
+    out.write("static const char *const tpl_strings[] = {\n")
+    for s in pool.strings:
+        out.write(f'    "{s}",\n')
+    out.write("};\n\n")
+
+    def table_of(ctype: str, name: str, rows: list[str]) -> None:
+        out.write(f"static const {ctype} {name}[] = {{\n")
+        for r in rows or ["{0}"]:
+            out.write(f"    {r},\n")
+        out.write("};\n\n")
+
+    table_of("_PyTraceTplOp", "tpl_ops", ops)
+    table_of("_PyTraceTplArg", "tpl_args", [arg_text(a) for a in args])
+    table_of("_PyTraceTplEdge", "tpl_edges", edges)
+    table_of("_PyTraceTplBlock", "tpl_blocks", blocks)
+    table_of("uint16_t", "tpl_params", [str(p) for p in params])
+    table_of("uint16_t", "tpl_values", values)
+    table_of("_PyTraceTplOperand", "tpl_operands", operands)
+    table_of("_PyTraceTplLoc", "tpl_locs", locs)
+    table_of("uint16_t", "tpl_candidates", cands)
+    out.write("static const _PyTraceTpl tpl_templates[ROP_NUM_ARMS] = {\n")
+    for t, h in heads:
+        walked = t.traceable and not t.backedge
+        out.write(f"    [{t.handler} - ROP_FIRST_HANDLER] = {{\"{t.arm}\", {int(t.traceable)}, "
+                  f"{int(t.backedge)}, {int(t.calls)}, {pool.string(t.reason)}, {t.size}, "
+                  f"{len(t.blocks) if walked else 0}, {len(t.reps) if walked else 0}, "
+                  f"{len(t.operands) if walked else 0}, {len(t.candidates)}, "
+                  f"{h['ops']}, {h['args']}, {h['edges']}, {h['blocks']}, {h['params']}, "
+                  f"{h['values']}, {h['operands']}, {h['locs']}, {h['cands']}}},\n")
+    out.write("};\n\n")
+    out.write("/* The facts of each row declared `test(...)` that a log decides */\n")
+    table_of("_PyTraceTplTest", "tpl_tests", test_rows)
+    out.write(f"#define _PyTRACE_TPL_NTESTS {len(tests)}\n\n")
+    out.write("/* The ops that fold when every operand is a constant */\n")
+    table_of("uint16_t", "tpl_pure", sorted(info["pure"]))
+    out.write(f"#define _PyTRACE_TPL_NPURE {len(info['pure'])}\n\n")
+    out.write("/* The kind guard of each tag class: the row and its arity */\n")
+    for tag, (op, n) in info["kind_guards"].items():
+        out.write(f"#define _PyTRACE_TPL_GUARD_{tag} {op}\n"
+                  f"#define _PyTRACE_TPL_GUARD_{tag}_ARGS {n}\n")
+    n = sum(t.traceable for t in tpls)
+    out.write(f"\n/* {n} of {len(tpls)} arms are traceable */\n")
+    out.write(f"#define _PyTRACE_TPL_TRACEABLE {n}\n")
+
+
+def traceable_table(products) -> list[tuple[str, bool, str]]:
+    """(arm, traceable, reason) of each lowered arm, for the metadata"""
+    tpls, _, _ = build_all(products)
+    return [(t.arm, t.traceable, t.reason) for t in tpls]

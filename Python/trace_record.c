@@ -29,6 +29,7 @@
 #include "pycore_pystate.h"       // _PyThreadState_GET()
 #include "pycore_rop_metadata.h"  // _PyRop_ArmLog
 #include "pycore_trace.h"
+#include "pycore_trace_ir.h"       // _PyTraceIR_Free()
 #include "pycore_tstate.h"        // _PyThreadStateImpl
 #include "pycore_value.h"         // PyValue
 
@@ -69,6 +70,7 @@ static const char *const status_names[_PyTrace_STATUS_COUNT] = {
     [_PyTrace_ABORT_MONITORING] = "monitoring",
     [_PyTrace_ABORT_PENDING] = "pending",
     [_PyTrace_ABORT_CASES] = "cases",
+    [_PyTrace_ABORT_TEMPLATE] = "template",
 };
 
 static const char *const event_names[] = {
@@ -378,13 +380,17 @@ _PyTrace_RecordWord(PyThreadState *tstate, _PyInterpreterFrame *frame,
     if (log->nentries == _PyTrace_MAX_ENTRIES) {
         return end_recording(tstate, rec, _PyTrace_ABORT_LENGTH);
     }
+    int arm = IR_HANDLER(*next_instr);
+    if (!_PyTrace_Recordable(arm)) {
+        return end_recording(tstate, rec, _PyTrace_ABORT_TEMPLATE);
+    }
     if (log->nentries > 0) {
         log->entries[log->nentries - 1].next = word;
     }
     _PyTraceLogEntry *e = &log->entries[log->nentries++];
     e->word = word;
     e->next = word;
-    e->arm = (uint16_t)IR_HANDLER(*next_instr);
+    e->arm = (uint16_t)arm;
     e->event = (uint8_t)event;
     e->code = (uint8_t)code;
     e->depth = (uint8_t)rec->depth;
@@ -601,14 +607,36 @@ trace_log_dir(PyInterpreterState *interp)
     return PyUnicode_FromWideChar(sep + 1, -1);
 }
 
+/* -X trace_dump's trace: what a closed log compiles to, or why it does not
+ * (Python/trace_compile.c) */
+static void
+write_trace(PyThreadState *tstate, const _PyTraceLog *log, int full)
+{
+#ifdef _PY_JIT_SUPPORTED
+    if (log->status != _PyTrace_CLOSED) {
+        return;
+    }
+    char why[256];
+    struct _PyTraceIR *ir = _PyTrace_CompileLog(tstate, log, why, sizeof(why));
+    if (ir == NULL) {
+        fprintf(stderr, "pytrace-trace refused: %s\n", why);
+        return;
+    }
+    (void)_PyTrace_WriteTrace(stderr, log, ir, full);
+    _PyTraceIR_Free(ir);
+#endif
+}
+
 /* The outputs of -X trace_dump and -X trace_log, which keep any pending
  * exception (a raise ends recording in process_error) */
 static void
 write_outputs(PyThreadState *tstate, const _PyTraceLog *log)
 {
     PyInterpreterState *interp = tstate->interp;
-    if (_Py_get_xoption(&interp->config.xoptions, L"trace_dump") != NULL) {
+    const wchar_t *dump = _Py_get_xoption(&interp->config.xoptions, L"trace_dump");
+    if (dump != NULL) {
         (void)_PyTrace_WriteLog(stderr, log);
+        write_trace(tstate, log, wcscmp(dump, L"trace_dump=full") == 0);
         fflush(stderr);
     }
     PyObject *dir = trace_log_dir(interp);

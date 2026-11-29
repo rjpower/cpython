@@ -292,6 +292,7 @@ typedef enum {
     _PyTrace_ABORT_MONITORING,  /* the instrumentation version moved */
     _PyTrace_ABORT_PENDING,     /* a GIL drop request, a signal or a loop switch */
     _PyTrace_ABORT_CASES,       /* more than _PyTrace_CASES case writes in a word */
+    _PyTrace_ABORT_TEMPLATE,    /* a word whose arm has no traceable template */
     _PyTrace_STATUS_COUNT,
 } _PyTraceStatus;
 
@@ -373,6 +374,38 @@ PyAPI_FUNC(int) _PyTrace_WriteLog(FILE *out, const _PyTraceLog *log);
 
 /* Free the thread's recorder (PyThreadState_Clear) */
 extern void _PyTrace_ClearThread(PyThreadState *tstate);
+
+/* Compilation from the log (§6.3, Python/trace_compile.c).  Each logged
+ * word's template, generated from its arm's .rop body
+ * (Python/generated_trace_templates.h), is expanded with abstract values;
+ * every edge the log did not take becomes a guard.  A loop's homes are
+ * loaded and their kinds guarded before trace.Loop, and each home the loop
+ * writes is carried by a phi whose entry value takes the home's count. */
+
+/* Whether the recorder logs a word that handler runs: its template is
+ * traceable, it is a generic arm with candidates, or it calls Python, whose
+ * frames the recorder logs as events.  Recording aborts at any other word
+ * (_PyTrace_ABORT_TEMPLATE). */
+PyAPI_FUNC(int) _PyTrace_Recordable(int handler);
+
+#ifdef _PY_JIT_SUPPORTED
+struct _PyTraceIR;
+
+/* Why handler's arm is not traceable ("" if it is) */
+PyAPI_FUNC(const char *) _PyTrace_TemplateReason(int handler);
+
+/* Compile a closed log of a loop with no frame events into a verified
+ * trace, or return NULL with the cause in why (no exception is set) */
+PyAPI_FUNC(struct _PyTraceIR *) _PyTrace_CompileLog(PyThreadState *tstate,
+                                                    const _PyTraceLog *log,
+                                                    char *why, size_t size);
+
+/* Write the trace compiled from log: collapsed, one line per log entry
+ * with the instructions it gave, or full, one line per instruction with
+ * its macro chain (-X trace_dump, -X trace_dump=full) */
+PyAPI_FUNC(int) _PyTrace_WriteTrace(FILE *out, const _PyTraceLog *log,
+                                    const struct _PyTraceIR *ir, int full);
+#endif
 
 #ifdef __cplusplus
 }

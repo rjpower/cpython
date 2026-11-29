@@ -537,6 +537,7 @@ PYTHON_OBJS=	\
 		Python/structmember.o \
 		Python/symtable.o \
 		Python/sysmodule.o \
+		Python/trace_compile.o \
 		Python/trace_record.o \
 		Python/thread.o \
 		Python/traceback.o \
@@ -2262,7 +2263,8 @@ regen-rop:
 	    --metadata $(srcdir)/Include/internal/pycore_rop_metadata.h.new \
 	    --stencil-decls $(srcdir)/Python/generated_jit_stencil_decls.h.new \
 	    --macros $(srcdir)/Include/internal/pycore_rop_macros.h.new \
-	    --eval-table $(srcdir)/Modules/_testinternalcapi/rop_eval_table.c.h.new
+	    --eval-table $(srcdir)/Modules/_testinternalcapi/rop_eval_table.c.h.new \
+	    --trace-templates $(srcdir)/Python/generated_trace_templates.h.new
 	$(UPDATE_FILE) --create $(srcdir)/Python/generated_rop_cases.c.h $(srcdir)/Python/generated_rop_cases.c.h.new
 	$(UPDATE_FILE) --create $(srcdir)/Python/generated_rop_completions.c.h $(srcdir)/Python/generated_rop_completions.c.h.new
 	$(UPDATE_FILE) --create $(srcdir)/Python/generated_rop_inline.h $(srcdir)/Python/generated_rop_inline.h.new
@@ -2271,6 +2273,7 @@ regen-rop:
 	$(UPDATE_FILE) --create $(srcdir)/Python/generated_jit_stencil_decls.h $(srcdir)/Python/generated_jit_stencil_decls.h.new
 	$(UPDATE_FILE) --create $(srcdir)/Modules/_testinternalcapi/rop_eval_table.c.h $(srcdir)/Modules/_testinternalcapi/rop_eval_table.c.h.new
 	$(UPDATE_FILE) --create $(srcdir)/Include/internal/pycore_rop_macros.h $(srcdir)/Include/internal/pycore_rop_macros.h.new
+	$(UPDATE_FILE) --create $(srcdir)/Python/generated_trace_templates.h $(srcdir)/Python/generated_trace_templates.h.new
 
 .PHONY: regen-ir-metadata
 regen-ir-metadata:
@@ -3321,6 +3324,8 @@ Python/generated_jit_stencils.h: Python/jit_stencils.o $(srcdir)/Tools/jit/stenc
 	$(PYTHON_FOR_REGEN) $(srcdir)/Tools/jit/stencils.py Python/jit_stencils.o -o $@
 
 Python/jit.o: Python/generated_jit_stencils.h
+
+Python/trace_compile.o: $(srcdir)/Python/generated_trace_templates.h
 
 # Run reindent on the library
 .PHONY: reindent

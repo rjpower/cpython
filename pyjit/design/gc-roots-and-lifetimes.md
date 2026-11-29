@@ -51,6 +51,6 @@ release protocols. A call-local handle cannot silently become a persistent root.
 ## Diagnostics
 
 Use refcount, traversal, cycle, reentry and applicable sanitizer tests for this
-runtime. `Python/gc_trace.c` can provide RC verification, but it does not make
+runtime. `Python/gc_verify.c` can provide RC verification, but it does not make
 tracing the freeing collector. Retired tracing counters, conservative stack
 scans and zero-unwind gates are not universal RC admission requirements.

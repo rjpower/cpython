@@ -1,194 +1,226 @@
-# Handler and observer contract
+# Handlers, points and observation
 
-The active [interpreter](interpreter.md), [IR](register-ir.md) and
-[frame ABI](call-and-frame-lifetimes.md) share one owning-home model. This page
-describes the durable execution and observation contract. [Status](../STATUS.md)
-identifies the selected runtime and its qualification limits. Release phases
-implement RC; they do not impose an immediate-finalization guarantee on Python
-programs.
+This page states the contract of handlers and of observation on this
+runtime: how a word reaches its arm, the two compiled evaluators, the points
+and resume labels at which an arm leaves, and what an observer sees.
+[jit.md](jit.md) gives the design (§3.5 speculation, §3.8 points, §5 the
+tiers); [register IR](register-ir.md) gives the words and the body form;
+[calls and frames](call-and-frame-lifetimes.md) gives the frame and its
+homes. [Status](../STATUS.md) owns qualification.
 
-## Generated execution contract
+## Handlers
 
-`Python/bytecodes.c` defines semantic operations. The cases generators emit
-handlers, operand layouts and effects; `Python/ceval.c` enters their musttail
-dispatch domain. Pristine code is compiler-produced register IR. Execution
-patches handler identities for specialization and observation without another
-stack-bytecode compiler. GC, debugger, feedback, statistics, disassembly and
-remote readers must cover the actual handler domain.
+A word's low bits name a handler, an arm `py.Family.Arm` that the generator
+prints from `Python/register_ops/*.rop`. Dispatch is a tail call through a
+static table with `(tstate, frame, next_instr, word)` in registers
+(jit.md §5.3). Specialization patches the handler field of the executing
+copy and never the operands; monitoring rewrites no word.
 
-| Contract | Meaning |
+An arm declares the exits it may take. Each family declares the exits its
+arms may use and the monitoring events its words fire (`events(...)`).
+
+| Exit | The arm leaves by |
 | --- | --- |
-| Field roles and extents | Encoded operands and frontend stack shape |
-| Through prefix | Values remain in the same physical homes, not fresh definitions |
-| output_kind | Actual register/window/first-result publication, or semantic outcome |
-| result_phase | Checked first-result publication before input retirement |
-| observer_outcome | Generated per-edge fact for a declared committed terminal callback |
-| Effects | Conservative raises, escape, frame switch, suspension, polling and other capabilities |
-| Events | Monitoring capabilities of the semantic handler or its wrapper |
+| `next` | a tail call to the following word |
+| `branch`, `jump` | a tail call to the word its target operand names |
+| `miss` | the family's generic arm, with the word untouched (restartable) |
+| `again` | the word runs again under the arm that adaptation installed |
+| `raise` | the exception is set, then `process_error` runs at the raise point |
+| `unwind` | an exception already reported propagates: no traceback entry, no RAISE event |
+| `enter`, `return`, `yield`, `exit` | a frame transfer: the callee's first word, the caller's return head, the consumer, or the activation's end |
+| `redirect` | the word at `frame->return_pc`, which a callback or a monitoring change set |
 
-Fold capability does not identify every output home. An ignored A on a window
-producer cannot create an owner; a first window result moved to A does not move
-its variable tail. Likewise, full frontend window reads can include untouched
-holes; explicit source fields may point outside that window. Cold consumers
-share ReadsHome/DefinesHome/NullableInputs and per-edge Outcome rather than
-reconstruct these facts from one extent or guessed opcode range.
-NullableHome checks every actual aliased read: a nullable deletion value cannot
-authorize a required receiver to be NULL in the same physical cell.
+A handler starts with every home holding a valid `PyValue` or NULL. Before
+it runs code it does not own, it publishes through `frame.Publish`, which
+writes the homes and then closes the retired owners, so the frame is
+coherent when a close reaches zero. A close that reaches zero leaves through
+`close_dispatch`, which drains the finalizer queue, and an arm that ran a
+`runs_python` leaf leaves through `drain_dispatch` when entries are queued
+(jit.md §2.5).
 
-Suspension metadata recognizes actual generator-state writes, not a comparison
-against a child's FRAME_CREATED state. SEND can push/resume a Python child
-without suspending its own generator. Static provider or ownership refinements
-inherit only facts their actual path establishes.
+## Points and resume labels
 
-## Publication, release and callbacks
+Every normal and raise edge of an arm ends at a declared point,
+`py.Family.Name`. A point states the frame role, the pc role, the exception
+role, and the kept, spent and defined operands of the family. The generator
+numbers the points into `_PyRop_Points`; the number is the checkpoint that
+`process_error` receives with the raise's origin, so the unwinder knows
+which homes the word had published (`_PyEval_ProcessError`). From the same
+points the generator derives each family's home states on each normal edge:
+untouched, vacated, defined, or unknown where arms disagree.
 
-A handler starts from valid canonical homes. Before an opaque callback it
-publishes the actual frame, PC, executable, exception state and committed owner
-phase. Detached inputs are NULL; an unpublished result remains an explicit C
-owner. Decline paths preserve the generic path's inputs. Post-commit errors
-retire the actual phase rather than replay a call or restore fictitious owners.
+`frame.Enter %c resume P` is a resume label. The caller's `return_pc` holds
+the word to continue at and `return_slot` the home for the result, and P
+names the caller's state when the child returns. `frame.Deliver` stores the
+result into `return_slot`, closes the displaced owner, which may drain, and
+only then reads `return_pc`, because a finalizer can change the caller's
+tracing and with it the return head.
 
-The specialized reader retirement markers publish a temporary result before
-receiver retirement. A folded local instead keeps the result owned in C until
-successful retirement/refresh, then replaces the current local and retires its
-actual displaced owner. A failure closes the C owner and preserves observer
-mutations. The checked first-output phase is narrower than whole-handler purity
-or a general error root map. See [reader publication](call-and-frame-lifetimes.md#first-output-publication-phase).
+An edge is restartable or post-action (jit.md §3.5). A `miss` is
+restartable, so a second evaluator or a JIT can resume before the word. A
+post-action edge ends at a point, which is the only place a tier can leave.
 
-Semantic FOR_ITER/SEND/THROW completion distinguishes PRE receiver observation
-from POST committed-window observation. Destination definitions differ by edge.
-One helper owns the held result and detached inputs through callbacks, publishes
-the selected real continuation before closes, and honors later redirects.
-Ordinary CALL return remains inline. Implicit StopIteration completion and real
-error reporting must each produce their appropriate single monitoring event.
+## The two evaluators
 
-Declared terminal providers publish output homes and the saved continuation
-before their callback. The actual PC remains the semantic owner site during
-observation; the selected PC is published before deferred closes. Inputs and
-displaced local owners remain in C until the callback decision, then close with
-its error preserved. The generated edge fact
-describes the physical result and the unavailable old input owner separately;
-a fresh value or explicit NULL at an aliased home cannot restore that old owner.
-The constructor checks the declared source-callback POST recipe and both compute
-PRE and committed POST for an ordinary exception handler. A terminal fact does
-not claim whole-handler purity or authorize a debugger transfer.
+One template, `Python/ceval_evaluator.h`, is compiled twice.
 
-The positive marker takes reported source, physical next, event and an explicit
-owner-edge literal. Its edge/destination proof drives both metadata and runtime;
-public event direction is not ownership authority. POP_ITER owns fallthrough
-while reporting BRANCH_RIGHT from a prior source; unconditional JUMP owns taken.
-Both use their actual word for owner and exception state. No-output committed
-transfers define no result. Deferred iterator retirement and backward polling
-remain on their respective sides of the terminal barrier.
+| Evaluator | Unit | Dispatch table | Runs |
+| --- | --- | --- | --- |
+| Normal | `ceval_normal.c` (`IR_OBSERVING 0`) | `IR_TARGETS` | code that no tool observes |
+| Observing | `ceval_observing.c` (`IR_OBSERVING 1`) | `IR_OBSERVING_TARGETS` | code that a tool observes |
 
-## Executable position and source context
+The normal evaluator has no monitoring: its words pay no test. A code
+object is marked observed (`_PyCode_OBSERVED_MARK`) while a tool listens at
+some word, and its executing copy holds one byte per word, `observe`, which
+monitoring writes and the observing evaluator reads. Monitoring never
+rewrites a word, so the words keep their specialization.
 
-`f_lasti`, branch targets, disassembly and INSTRUCTION events use compact real
-word offsets. Eliminated source-only spans are immutable edge records in the
-normalized co_linetable envelope. LINE callbacks temporarily expose their
-source span through the observed frame object. Source-only records add LINE
-context within the single executable-offset domain. Shared cleanup words still
-present in this increment are an unfinished inventory.
+| Bit | Meaning |
+| --- | --- |
+| `_PyIR_OBSERVE_LINE` | a LINE event fires before the word |
+| `_PyIR_OBSERVE_INSTRUCTION` | an INSTRUCTION event fires before the word |
+| `_PyIR_OBSERVE_EVENTS` | the family's observer runs in place of the word's arm |
 
-RESUME owns entry synchronization and PY_START/PY_RESUME ordering. Source
-records may describe its outgoing body edge; a source-only landing at RESUME
-is invalid. Compiler-generated initial input disposal carries no source origin.
-The constructor checks this barrier before admitting code.
+Before each word the observing evaluator (`observe_word`) reads the bits.
+`_PyEval_LocationEvents` runs LINE and then INSTRUCTION. Then the word is
+read again, because a callback may have run the code, which specializes
+it. If `_PyIR_OBSERVE_EVENTS` is set, the handler is
+`_PyIR_ObservingHandler[handler]`, the family's observer; otherwise it is
+the arm itself.
+
+**Observers.** A family with events has one observer arm, declared
+`arm py.Family.Observed split observes`. It performs the word as the
+family's `Generic` arm does, with no adaptation (it has no `miss` or
+`again` exit), and fires the family's events through leaves such as
+`call_event`, `return_event`, `branch_event` and `stop_iteration_event`.
+Each event leaf has a `moved` case, which takes the `redirect` exit, and an
+error case, which raises at the family's event point. An observer that
+`gates` (`py.Resume.Observed`) runs for every word of its family, because it
+keeps the frame in the right evaluator. Observers are not part of a
+generator chain.
+
+**Which evaluator a frame runs in.** A frame runs in the evaluator that its
+code's observed mark asks for, and moves at the switch word.
+- `_PyEval_SwitchesLoop` decides: observed code runs in the observing
+  evaluator, other code in the normal one. A generator frame does not leave
+  the observing evaluator, because its return completes in its consumer in
+  the evaluator it ran in.
+- The switch word has the handler id `IR_H_SWITCH`. The frame's `return_pc`
+  becomes `_PyEval_SwitchWord`, and the thread keeps the real word in
+  `eval_switches`. Either evaluator's `switch_loop` handler removes the
+  entry and tail-calls the other evaluator's entry at the real word.
+- A `Resume` word that finds its code's instrumentation stale re-instruments
+  it and switches the frame, so the word runs again in the right evaluator.
+- A monitoring change runs with the world stopped and rewrites each waiting
+  caller's `return_pc` to the switch word (`_PyEval_RedirectFrames`), so the
+  caller resumes in the right evaluator when its child returns.
+- The baseline JIT never holds observed code: monitoring retires the code's
+  unit before the walk (jit.md §5.2).
 
 ```mermaid
 flowchart TD
-    edge[Observed semantic transition] --> records[Match immutable source edge records]
-    records --> display[Publish source cursor and line for callback]
-    display --> callback[LINE callback]
-    callback -->|success| landing[Cold expected landing and line handoff]
-    callback -->|redirect| redirect[Invalidate handoff and commit actual target]
-    callback -->|error| recipe[Activation-local source exception recipe]
-    landing --> consume[Detach at matching PC and monitoring epoch]
-    consume --> line[Continue real landing LINE handling]
-    recipe --> unwind[Existing exception and owner unwind]
+    word[Word at next_instr] --> mode{Evaluator}
+    mode -->|normal| arm[Arm]
+    mode -->|observing| bits[observe bits of the word]
+    bits -->|LINE, INSTRUCTION| loc[Location events, PRE]
+    loc -->|redirect| redirect[Word at return_pc]
+    loc -->|error| error[process_error]
+    loc --> events
+    bits --> events{EVENTS bit}
+    events -->|set| observer[Family observer]
+    events -->|clear| arm
+    observer -->|moved| redirect
+    arm --> next[Exit: next, branch, enter, raise]
+    observer --> next
 ```
 
-An evaluator activation owns its pending source-error frame/record. Nested C
-entry, including finalizers and instrumentation callbacks, links a fresh
-activation and restores the parent on exit. The error recipe therefore survives
-a nested error during outer result retirement. Frame-object allocation failure
-can still record it. The optional frame-object source cursor supplies display
-and traceback state; it is not the only copy of handler selection.
+## What an observer sees
 
-The activation also holds a synchronous observer record for the actual frame,
-site, edge, phase, event and redirect generation. Callback entry saves and
-replaces that record; exit restores it before closing a callback result.
-Unsupported callbacks have no transfer authority. Nested activation lookup
-requires the actual frame and event; a changed generation invalidates the old
-outcome, so only a separately proved fresh PRE landing can authorize a jump.
+An event has a phase, and the phase says what state the callback finds.
 
-Source delivery carries an immediate physical continuation and a publication
-contract. Shared completion POST, declared terminal providers and completed
-landing wrappers can supply SOURCE_POST; unproved legacy inline hooks supply
-UNSUPPORTED while preserving event delivery, display and error routing. Source
-`record.to` is the normalized landing, not necessarily that immediate pointer.
-Only the exact assembler relaxation shape may relate them.
+| Event | Fired by | Phase | State during the callback |
+| --- | --- | --- | --- |
+| LINE, INSTRUCTION | the evaluator, before the word | PRE | the word has not run; every input is in its home; `instr_ptr` is the word |
+| PY_START, PY_RESUME | the Resume observer, after instrumentation and the poll | PRE | the frame has started; a move leaves the word to run at `return_pc` |
+| CALL | the Call, CallKw and CallEx observers | PRE | operands in their homes; the callable is counted by the arm; the callee has not been entered |
+| C_RETURN, C_RAISE | the native-call leaf | around the callee | the result is held by the leaf, not yet published |
+| PY_RETURN | the Return observer | PRE | the value is held by the arm and given back by the event leaf |
+| BRANCH_LEFT, BRANCH_RIGHT, JUMP | the branch, jump and iteration observers | POST, committed | the word's output homes are published, `return_pc` is the successor, and `instr_ptr` the word |
+| STOP_ITERATION | the ForIter observer | before retirement | the iterator pair is still owned; BRANCH_RIGHT follows after it retires |
 
-A separate cold frame-object record carries expected real LINE landing,
-previous source line and monitoring epoch. Public f_lineno remains display/cache
-state. Actual LINE mask, tool-identity or restart changes invalidate the old
-handoff; unrelated INSTRUCTION changes preserve it. Consumption is
-one-shot and occurs before callbacks. A stale configuration gets a fresh
-landing event without retroactively replaying completed source events. Exact
-assembler relaxation adapters normalize LINE landings while helper words retain
-real INSTRUCTION callbacks. Exception selection, debugger redirection and frame
-clear invalidate the record before callback-capable retirement.
+- A PRE callback sees the state of the generic route, whatever arm the word
+  has. A POST callback sees the word's effect committed: the arm publishes
+  first and fires after, so a callback never sees a half-published word.
+- A callback runs with `tstate->tracing` raised and `what_event` set, and
+  `observed_frame` names the frame whose event it is; the callback's own
+  frames are not suspended children of that frame.
+- A source-only LINE event (a statement whose words the compiler removed)
+  comes from the code's position records, after the committed branch that
+  leaves the previous line. The frame object exposes the record's span for
+  the callback.
+- An event the arm cannot give a phase for is delivered as `UNSUPPORTED`:
+  the callback runs, with display and error routing, and has no authority
+  to move the frame.
 
-Tool reuse is checked against the code's last successfully instrumented global
-version, even when SetLocalEvents has refreshed its local version field. Reused
-LINE bits pass through both removal and addition so old DISABLE decisions do
-not transfer to a new identity. Callback replacement alone retains the existing
-no-automatic-restart policy: later selected events use the new callback; an
-explicit restart re-enables disabled events.
+**Observer scopes.** While a callback runs, the activation holds one
+`_PyIRObserverSpec`: the frame, the site, the physical successor, the frame
+object's redirect generation, the event, the phase (`PRE_WORD`,
+`POST_COMMITTED`, `SOURCE_POST`, `STEP_READY`, `YIELD_READY` or
+`UNSUPPORTED`) and the edge. A nested activation links a fresh scope and
+restores the outer one on exit. The scope is the only authority for a
+transfer from inside the callback; the event bits alone give none.
 
-Debugger intent has its own cold frame-object generation. A successful setter
-commit advances it even when the selected physical word is unchanged. Source,
-jump and semantic-completion callback transactions compare both PC and generation
-before returning a cached continuation or restoring source context. If a callback
-commits a redirect and then raises, attribution uses the committed real PC;
-otherwise the original source exception recipe remains valid. Frame-object
-creation and public line-cache reads do not advance the generation. Ordinary
-dispatch does not check it.
+**Redirects.** A callback moves its frame by assigning `f_lineno`. The
+observer detects a move by a changed `instr_ptr` or a changed redirect
+generation; the generation advances at every successful setter commit, even
+when the word does not change. The arm then takes the `redirect` exit, and
+the word at `return_pc` runs. If the callback raises after a committed move,
+the raise attributes to the committed word.
 
-An identity request checks the actual phase as well as the resolved source line.
-It requires the current real LINE wrapper to describe that line, the observed
-frame itself and no source/error, suspended or pending-child phase.
-It preserves every owner and exception link, including protected regions,
-and keeps the current PC while committing redirect generation. An earlier word
-sharing the line does not make identity restart a scope or expression.
-Other protected transfers still need
-their own context and owner proof.
+**Errors.** A callback that raises takes the family's event point, with the
+owners the point names released. An error inside a source callback
+copies the resolved exception recipe to the activation, which the unwinder
+consumes once for the matching frame.
 
-## Boundaries and open work
+## Debugger transfers
 
-Specialization guards receiver behavior, representation, type/shape version,
-provider and descriptor precedence as needed. Opaque hooks and misses retain the
-generic route. Names alone do not prove allocation-free or non-reentrant work;
-canonical transfer requires an actual producer chain. Future method/tracing
-JIT recovery maps remain separate from these baseline contracts.
+`frame.f_lineno = n` is the debugger's transfer; the design is in
+jit.md §2.7. `frame_lineno_set_impl` (`Objects/frameobject.c`) admits a jump
+only from an event that allows one, and applies these rules:
+- A running frame that is not this thread's observed frame has a call in
+  flight or runs on another thread: the jump is refused with "can't jump
+  during a call". This refusal comes before the setter resolves the
+  frame's switch word (`_PyEval_SwitchResolve`). A later refusal leaves the
+  switch word resolved, which is harmless: resolving sets the loop-switch
+  bit, so the frame switches at its next poll.
+- The setter reads the scope of the running callback
+  (`_PyEval_GetObserverContext`) and classifies the stop:
 
-Debugger owner recipes remain bounded: NULL requirements and actual iterator
-generation must be proved before admitting a target. Remote layout is versioned
-and target-described; remote/GDB active source-cursor display is a separate
-consumer port still pending. Current setter authority covers bounded PRE
-restoration, exact real LINE identity, certified owner-neutral committed JUMP
-and bounded non-neutral committed outcomes. PRE and neutral JUMP borrow exact
-site rows. The non-neutral view copies context, saved-binding and origin rows,
-applies the selected normal transfer, and cuts consumed input origins without
-treating replacement values as their old owners. Token-creating transfers are
-excluded before that projection can change shared analysis state.
+  | Stop | Meaning |
+  | --- | --- |
+  | `PRE_WORD` | a real LINE event at the word that is about to run; the frame state is the word's inputs |
+  | `COMMITTED_NEUTRAL` | a JUMP event on an unconditional jump that touches no home |
+  | `COMMITTED` | another committed edge whose homes the word's points describe |
+  | `OTHER` | anything else: the callback has no authority to move the frame |
 
-Every committed view validates the exact scope, actual site, selected edge,
-physical successor and redirect generation. Non-neutral cancellation requires
-inherited context, empty stopped and target saved-binding state and a real target
-with no incoming scratch-owner requirement. It has no PRE survivor or source-only
-fallback.
-Warning reproof binds fresh rows; a changed generation can use only a separately
-proved fresh PRE landing. Existing PRE and strict neutral FOR/caught recipes
-retain their checks. SOURCE_POST and yield transfers need their own stopped-state
-proof. Broad repair and parity remain open.
+  A scope is valid only for its own frame, site, event and generation, and
+  only for the frame that the thread observes.
+- The setter's analysis (`_PyFrameJump_Analyze`) computes, for each word,
+  the homes that hold values or owners and the protected regions that
+  apply. A jump whose target needs a home or a context that the stopped
+  state does not provide is refused. Locals that the target needs and the
+  stopped state has moved are restored from the plan
+  (`_PyFrameJumpPlan`).
+- A successful commit advances the frame's redirect generation, so a
+  callback transaction that compares the generation sees the move.
+
+## Boundaries
+
+- The tracing JIT records in the observing evaluator and leaves observed
+  code uncompiled (jit.md §6.1, §6.2); it adds no observation contract.
+- Observation is a mode of execution, not an instruction property
+  ([lifetimes](lifetimes-and-language-semantics.md#observation-and-re-entry)).
+  The normal path pays nothing for it.
+- The [debugger transfer model](debugger-frame-transfers.md) is a sealed
+  historical document: it describes the earlier plans and proofs, not this
+  runtime.

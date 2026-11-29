@@ -29,11 +29,27 @@ A code object holds pristine eight-byte IR words and feedback initialization.
 and feedback vector. Running frames own the code and retain pointers into that
 allocation. Specialization and instrumentation patch handler fields.
 
-`Python/bytecodes.c` and the cases generators produce one `_TAIL_CALL_*` handler
-domain, dispatch metadata and observer contracts. `Python/ceval.c` enters the
-first handler; handlers transfer with GCC musttail dispatch. Execution consumes
+The `.rop` families in `Python/register_ops` generate the arms
+(`generated_rop_cases.c.h`), their metadata and the dispatch tables.
+Handlers transfer with musttail tail calls (jit.md §5.3). Execution consumes
 register homes directly, without a runtime stack-bytecode translation stage.
 IR registers are physical memory homes, not machine registers or optimizing SSA.
+
+| File | Holds |
+| --- | --- |
+| `Python/ceval_evaluator.h` | the evaluator template: the dispatch tables, the switch word, the drain and close exits |
+| `Python/ceval_normal.c`, `ceval_observing.c` | the template compiled twice, without and with monitoring ([observer contract](handler-and-observer-contract.md)) |
+| `Python/ceval.c` | the driver `ir_evaluate`, upstream's evaluation API, `_PyEval_ProcessError`, the switch and redirect code |
+| `Python/ceval_call.h`, `ceval_call.c` | the call protocol: operand release, binding, frame push and retire for calls, `eval_vector`, native calls, generator creation for calls |
+| `Python/ceval_leaves.h`, `ceval_leaves.c` | the `_PyRop_*` and `_PyAttr_*` bodies of the leaf rows, in the order of the `.rop` files that name them |
+| `Python/ceval_shared.h` | includes, row types and the glue the files share |
+| `Python/ceval_steps.c` | out-of-line steps and the completion arms of `gen_return` |
+| `Python/gc_verify.c` | the mark phase of the tracing collector, run as a verifier after a full collection |
+
+The reference evaluator (`Tools/cases_generator/rop_eval.py` with
+`rop_eval_table.py`) runs the same arms in Python against the build, through
+`Modules/_testinternalcapi/rop_eval.c`, and `rop_differential.py` compares
+the two on generated operands (`Lib/test/test_rop_eval.py`).
 
 ```mermaid
 flowchart TD

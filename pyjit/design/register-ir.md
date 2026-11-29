@@ -1,6 +1,6 @@
 # Register IR: contract of the runtime
 
-This page states the contracts of the register IR on `pyjit/ir91`: the
+This page states the contracts of the register IR: the
 executable words, the form in which operations are written, and what the
 generator checks. [jit.md](jit.md) gives the design and its reasons; this
 page does not repeat them. [Status](../STATUS.md) owns qualification and
@@ -117,37 +117,72 @@ in jit.md §3.5.
 ## Layouts, field operations and facts
 
 `lib/layouts.rop` declares the object, frame and feedback layouts that
-bodies read. Each field names its kind (`V`, `B`, `Ptr<L>`,
-`Own<Ptr<L>>`, arrays or scalars), its mutability (`init`, `mutable`,
-`atomic`, `keeps(static)`) and its C member. A layout declares its C
-type, an `exact(T)` type object, and a destructor class: `leaf`,
-`owns(f, ...)` or `custom(SYM)`.
+bodies read. Each field names its kind, its mutability and its C member;
+jit.md §3.1 lists the kinds (`V`, `B`, `Maybe<V>`, `Maybe<B>`, `Head`,
+pointers, inline tails, the guarded word and the scalars, including the
+narrow `U8`, `U16` and `I8`) and the mutabilities (`init`, `mutable`,
+`atomic`, `shared`, `acquire`), with `keeps(static)`, `alias(...)` and the
+cast clause. A layout declares its C type, an `exact(T)` type object, a
+`view(F)` fact that also admits `obj.As`, an `alloc(SYM sets(...))`
+allocator, and a destructor class: `leaf`, `owns(f, ...)` or `custom(SYM)`.
+`lib/obj.rop` declares named C constants (`const obj.HeapTypeFlag: U64 c
+Py_TPFLAGS_HEAPTYPE = 512;`): a use is an operation with no operands, and
+the generated header asserts that the C value equals the declared one.
 
 The C structs stay hand-written. `generated_rop_inline.h` asserts each
 member's size, its C type where the kind fixes it, and the offsets of
-aliased members. `rop_check` refuses duplicate or inherited fields, parent
-cycles, an `owns(...)` list that is not exactly the owned fields, and more
-than one layout for an exact type.
+aliased members, and a debug build checks the home of each owner-word store
+(`_PyValue_CheckHome`). `rop_check` refuses duplicate or inherited fields,
+parent cycles, an `owns(...)` list that is not exactly the owned fields,
+and more than one layout for an exact type.
 
 | Op | Contract |
 | --- | --- |
 | `obj.LoadField %o, L.f[%i]` | a member read; an `atomic` field is a relaxed atomic load in the free-threaded build; a `V` field gives an interior borrow |
-| `obj.StoreField %o, L.f[%i], %v` | a member store with effect `writes(L.f)`; a `V` field returns the old owner; an `init` field is refused |
+| `obj.StoreField %o, L.f[%i], %v` | a member store with effect `writes(L.f)`; a `V` field returns the old owner, and a `Maybe<V>` field takes an owner or `0` and returns `Maybe<O>`; an `init` field is refused; a store into an element of an atomic array pointer is a release store |
+| `obj.InitField %o, L.f[%i], %v` | a store to an `init` or `mutable` field of a fresh allocation, before it escapes |
 | `obj.As %v, L` | a typed view that requires a fact mapping to `L` |
 | `obj.TypeObject T` | the address of the static type object |
 | `fb.Load %f, field` | a read of the feedback entry or recipe |
-| `arith.Eq`, `Ne`, `Lt`, `LtU` | integer compares; `Lt` is signed |
+| `arith.Eq`, `Ne`, `Lt`, `LtU` | integer compares; `Lt` is signed and `LtU` unsigned; a pointer field compared with `0` is the null test |
 
 Alias classes are fields. `reads(L.f)` and `writes(L.*)` name them; a bare
 `reads` or `writes` means every field.
 
-`lib/facts.rop` defines each fact once, as a predicate over fields:
-`exact<T>(v)`, `type_version(o, r)` and `in_bounds(k, v)`, which jit.md
-§3.2 names `obj.IsExact`, `obj.TypeIs` and `obj.InBounds`. A fact's kill
-set is the fields its definition reads, less a `keeps(static)` field. A
-write whose field set meets the kill set ends the fact, and so do a bare
-write and any reentry. A `test` macro's body must compute one definition,
+`lib/facts.rop` defines each fact once, as a predicate over fields, named
+by the test that computes it: `obj.IsExact(v, T)`, `obj.TypeIs(o, r)`,
+`obj.InBounds(k, v)`, `obj.HasValues(o)`, `obj.ShapeIs(o, r)` and the tag
+tests (`val.IsInlineInt`). A definition keeps its type parameters in its
+head (`fact obj.IsExact<T>(%v: B)`). A fact's kill set is the fields its
+definition reads, less a `keeps(static)` field that the definition compares
+with a static type object. A write whose field set meets the kill set ends
+the fact, and so do a bare write, any reentry, and a release that may drain
+the finalizer queue. A `test` macro's body must compute one definition,
 and a leaf that establishes a fact names it in its evidence.
+
+Cells are a `Maybe<V>` field. `obj.CellGet`, `obj.CellSwap` and
+`obj.CellEmpty` follow `pycore_cell.h`; `obj.CellContents`, `CellExchange`
+and `CellTake` are macros over them. A load of `Cell.ref` gives
+`Maybe<B>`, and `val.OwnerPresent` tests a `Maybe<O>`.
+
+## Ownership statements and releases
+
+`own.Dup`, `own.Take` and `own.Close` are primitive statements. `own.Close
+%v` consumes the owner and declares `releases`; its C lowering is
+`_PyValue_XCloseDraining`, which drains the finalizer queue where the count
+reaches zero (jit.md §2.5). A frame home or a field may be vacant:
+`frame.Use x` and `own.Take x` give `Maybe<B>` and `Maybe<O>` for a home
+that may be NULL, and `val.Present` consumes the `Maybe`.
+
+- A release that may drain is a reentry for the verifier: its kills apply
+  to the statements after it. A row or macro whose contract says
+  `releases` without `(nodrain)` drains.
+- `releases(nodrain)` declares a release whose evidence shows that no
+  finalizer or weakref callback is reachable from its deallocations. A
+  `nodrain` macro over an `own.Close` is refused.
+- A `cf.Each` body has no draining release. `frame.Publish` closes its
+  retired owners after it writes the homes, so the frame is coherent when
+  a close reaches zero.
 
 ## Implicit allocation failure
 
@@ -173,6 +208,12 @@ convention:
   implicit.
 - An arm whose only raise paths are implicit declares neither `raises` nor
   the exit `raise`; the generator refuses it if it does.
+- `obj.Allocate L` is a use of an allocation-only row that the generator
+  synthesises from the layout's `alloc(SYM sets(...))` clause; the fields it
+  names are set by the allocator, and every other init field is unset until
+  `obj.InitField`. `frame.Allocate` needs a dominating `frame.Space`.
+  A macro that spends an operand and allocates allocates before its first
+  take of it, so the failure leaves the operand in its home.
 
 ## Words and operands
 
@@ -255,6 +296,17 @@ rules:
   ([feedback](call-and-frame-lifetimes.md#generic-site-call-feedback)).
 - Specialized arms that miss run the generic arm on the same entry. A
   respecialization rewrites every field but `seen`.
+- A call arm moves its operands into the callee's frame with a `cf.Each`
+  over the argument descriptor whose body only moves `own.Take a[first + k]`
+  into the owner-word array of the new frame. The C lowering recognises
+  that shape and calls `_PyRop_TakeRange`, which reads one operand word per
+  four operands (jit.md §3.4).
+- `frame.Deliver` is a macro: it stores the result into the caller's return
+  slot, closes the displaced owner with `own.Close`, and only then reads
+  `Frame.return_pc`, because a finalizer the close drains can change the
+  caller's tracing and so its return head. The call-word tests
+  `frame.SelfPresent`, `frame.SelfAbsent` and `frame.ExactPositional` are
+  macros over the primitives `frame.HasSelf` and `frame.SelfOperand`.
 
 ## Semantic completion
 

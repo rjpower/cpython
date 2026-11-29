@@ -30,12 +30,13 @@ the queue's order, not weakened to hide a failure.
 
 | Topic | Choice | Contract |
 | --- | --- | --- |
-| Release | Python never runs inside a release. A deallocation is decrement, cascade and free | [finalizer queue](call-and-frame-lifetimes.md#finalizer-queue-and-drain-points) |
-| `__del__`, weakref callbacks, `tp_finalize` | queued in FIFO order; run at the next drain point of the thread that released the object | same |
+| Release | Python never runs inside a release. A deallocation is decrement, cascade and free; the one exception is a queue that has no memory for an entry, where the finalizer runs the upstream way | [finalizer queue](call-and-frame-lifetimes.md#finalizer-queue-and-drain-points) |
+| `__del__`, weakref callbacks, `tp_finalize`, legacy `tp_del` | queued in FIFO order; run at the next drain point of the thread that released the object | same |
 | Finalizer count | at most once per object; a resurrecting finalizer keeps the object and its weak references | same |
 | Cyclic collection | runs at polls and `gc.collect()`; its finalizers and callbacks drain in the same pass | same |
-| Writes to a waiting frame's locals | the in-flight operation keeps its operand; the old owner is parked until the frame retires | [frame locals](call-and-frame-lifetimes.md#frame-locals) |
-| Debugger jump of a caller | refused with "can't jump during a call" | [refused jumps](call-and-frame-lifetimes.md#refused-caller-jumps) |
+| Writes to a waiting frame's locals | the in-flight operation keeps its operand; the old owner is parked and closed at the frame's next poll or when it retires | [frame locals](call-and-frame-lifetimes.md#frame-locals) |
+| Debugger jump of a caller, or of another thread's running frame | refused with "can't jump during a call" | [refused jumps](call-and-frame-lifetimes.md#refused-caller-jumps) |
+| Thread-state clear | drains after each clear that releases user objects, in upstream's order | [drain points](call-and-frame-lifetimes.md#finalizer-queue-and-drain-points) |
 | Allocation failure | `MemoryError` from whatever allocation fails next, at a generated point | [register IR](register-ir.md#implicit-allocation-failure) |
 
 The drain point at a word keeps the timing that tests read: `del x` then an
@@ -76,7 +77,9 @@ finalizer at that word.
 When the runtime releases an owner, the release runs no Python, so the
 frame needs no coherent state for it. Python runs at a drain point, a
 poll, or a call, and the frame, `instr_ptr`, homes and exception state
-are coherent there. The return path holds its result in C across the
+are coherent there. The verifier treats a release that may drain as a
+reentry: what follows it assumes no borrow, `Head` value or heap fact of
+the arm survives (jit.md §2.5). The return path holds its result in C across the
 callee's retirement and then publishes or discards it; that protocol is
 this runtime's, not a language rule. A change to it defines its own safe
 transition and the behaviour that differs.

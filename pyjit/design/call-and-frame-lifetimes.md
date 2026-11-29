@@ -1,7 +1,7 @@
 # Calls, frame homes and lifetimes
 
 This page states the contracts of frame ownership, calls, finalization
-and frame-locals writes on `pyjit/ir91`. [jit.md](jit.md) gives the design
+and frame-locals writes. [jit.md](jit.md) gives the design
 and its reasons (§2.2, §2.5-§2.7); each section below states a contract
 once and links there. [Register IR](register-ir.md) owns words and body
 form, [lifetimes and language semantics](lifetimes-and-language-semantics.md)
@@ -85,11 +85,29 @@ generic arm on the same entry. A plan binds only what it fully fits:
   name; an equal but non-identical name takes the generic provider.
 
 A frame push and the switch into the callee are one function that the arm
-and every compiled copy tail-call (`frame.Enter %c resume P`). The caller's
-`return_slot` and `return_pc` give the result's recipient and a real
-continuation word. A return takes the result's owner out of its home
-(`own.Take`), retires the frame, drains finalizers, then delivers the
-result to the caller's recipient (`py.Return.*`).
+and every compiled copy tail-call (`frame.Enter %c resume P`). The exact
+pushes are macros (`frame.PushExact`, `frame.PushBoundExact`) over
+`frame.Allocate`, which needs a dominating `frame.Space`, and `obj.InitField`.
+The caller's `return_slot` and `return_pc` give the result's recipient and a
+real continuation word. A return takes the result's owner out of its home
+(`own.Take`), retires the frame, and delivers the result with the macro
+`frame.Deliver`: it stores the result into the caller's `return_slot`,
+closes the displaced owner with `own.Close`, which drains the finalizer
+queue where the count reaches zero, and then reads `return_pc`, because a
+finalizer can change the caller's tracing and with it the return head.
+
+- **Operand moves.** An exact push moves operand `first + k` of the call
+  window into callee local `k + d` with a `cf.Each` that the C lowering
+  recognises and emits as `_PyRop_TakeRange`: one operand-word read per four
+  operands, the four takes unrolled.
+- **Call-word tests.** `frame.SelfPresent`, `frame.SelfAbsent` and
+  `frame.ExactPositional` are macros over `frame.HasSelf`, a test of the
+  call word, and `frame.SelfOperand`, which gives `Maybe<B>`.
+- **Bound methods.** `frame.PushBoundExact` duplicates the method's function
+  and receiver, then `@release_callable` closes the temporary method with
+  `releases(nodrain)`: the method has no weakrefs and the callee counts its
+  function and receiver, so no finalizer runs. A local method stays in its
+  home, uncounted.
 
 | Resource | Before the commit | After it |
 | --- | --- | --- |
@@ -134,6 +152,17 @@ and a consumer guards at its site, as every specialized arm does. A
 respecialization keeps `seen`. A site of Python functions specializes after
 about two calls, so the generic arms see only those calls.
 
+## Cells
+
+A cell is an object whose `ref` field is a `Maybe<V>`: a vacant cell is
+NULL. A read counts the contents without a lock when no store raced and
+takes the cell's critical section otherwise; a store takes the section and
+publishes with a release store (`obj.CellGet`, `obj.CellSwap`,
+`obj.CellEmpty`, after `pycore_cell.h`). The macros `obj.CellContents`,
+`obj.CellExchange` and `obj.CellTake` give the arms the contents as an
+owner, or the previous contents of a store. No free-threaded build has
+compiled this protocol (jit.md §7).
+
 ## Generator entry
 
 Creating a generator or coroutine moves the frame into its object. A
@@ -159,21 +188,36 @@ waiting on a call, suspended or finished (jit.md §2.6).
 
 | Frame state | A write to a home |
 | --- | --- |
-| waiting on a call (thread-owned, or an executing generator) | stores the new value, appends the old owner to the frame object's `f_parked` list (made on the first park), and sets `disturbed` |
+| waiting on a call (thread-owned, or an executing generator) | stores the new value, parks the old owner in the frame object's owner array, sets `disturbed` and the eval-breaker bit `_PY_FRAME_PARKED_BIT` |
 | suspended, not started or finished | stores the new value and closes the old owner at once; no `disturbed` |
 
 - `frame_write_home` in `Objects/frameobject.c` is the one writer. Every
   `FrameLocalsProxy` write (setitem, update, `|=`, `exec` into `f_locals`,
   setdefault, delete, pop), from the frame's own C calls or from another
   thread, takes it.
-- `_PyFrame_ClearExceptCode` detaches the list and closes it last, after
-  the frame's own homes. A frame with a frame object takes that out-of-line
-  retire already, so the normal path pays nothing.
+- Parked owners are a private array (`_PyFrameParked`, `pycore_frame.h`),
+  not a Python object: `gc.get_referents(frame)` does not show it, and
+  `tp_traverse` visits each owner. The array is created, grown and detached
+  under the frame object's critical section.
+- The frame closes its parked owners at its next poll: `_Py_HandlePending`
+  sees `_PY_FRAME_PARKED_BIT`, closes the current frame's owners between
+  two words (`_PyFrame_TakeParked`, `_PyFrame_CloseParked`) and drains. A
+  frame that retires closes them too, last, after its own homes
+  (`_PyFrame_ClearExceptCode`, `tp_clear`, dealloc). A frame with a frame
+  object takes that out-of-line retire already, so the normal path pays
+  nothing.
+- A bound per home per word would be unsound. A new run of the same word
+  borrows in place the value that the previous write installed, as in a
+  loop over `g(x)` where `g` rebinds `x`; closing the earlier owner would
+  free a value that the in-flight call reads. A callee that rewrites a
+  caller's local in a loop still grows the caller's set until the caller
+  polls or retires.
 - The in-flight operation keeps the operand it read; the next read sees the
   new value.
-- `disturbed` is a byte of its own, set with a relaxed atomic store and
-  read and cleared by `_PyFrame_TakeDisturbed` (a relaxed load, then an
-  exchange only if set). The interpreter never reads it; compiled code
+- `disturbed` is a byte of its own, set with a release store (after the
+  park) and read and cleared by `_PyFrame_TakeDisturbed` (a relaxed load,
+  then an exchange only if set). Upstream has no counterpart; no
+  free-threaded build has run it (jit.md §7). The interpreter never reads it; compiled code
   that keeps homes in registers tests it after each call that can run
   Python and clears it when it rereads the homes.
 - `frame.f_lineno = n` writes homes directly with no call in flight; it
@@ -182,9 +226,11 @@ waiting on a call, suspended or finished (jit.md §2.6).
 ## Refused caller jumps
 
 The `f_lineno` setter (`Objects/frameobject.c`, `frame_jump.c`) refuses a
-frame that is not the innermost observed frame: it raises `ValueError`
-"can't jump during a call". A frame with a call in flight has a callee
-that is running or has not yet returned to it. The setter still jumps the
+running frame that is not the innermost observed frame of the calling
+thread: it raises `ValueError` "can't jump during a call". A frame with a
+call in flight has a callee that is running or has not yet returned to it,
+and a frame that runs on another thread is the same case. The refusal comes
+before the setter resolves the frame's switch word. The setter still jumps the
 observed frame with callers above it, and it still jumps a suspended
 generator.
 
@@ -205,7 +251,7 @@ that calls Python push an entry onto the current thread's queue
 | --- | --- | --- |
 | finalize(object) | `PyObject_CallFinalizerFromDealloc` (the object is resurrected, count held by the entry); the collector | `tp_finalize`, at most once |
 | callback(ref, fn) | `PyObject_ClearWeakRefs`; the collector | `fn(ref)` |
-| call(fn, a, b) | deallocators of `unicode`, curses, sqlite and `_tkinter`; type, code, function and dict watchers that run Python | `fn(a, b)` |
+| call(fn, a, b) | deallocators of `unicode`, curses, sqlite and `_tkinter`; type, code, function and dict watchers that run Python; legacy `tp_del` (the entry holds the object, and a thread-local marker lets its release continue the dealloc) | `fn(a, b)` |
 
 Entries run in FIFO order, and an object's finalize entry precedes its
 callbacks. A drain runs until the queue is empty, saves and restores the
@@ -219,14 +265,25 @@ unraisable hook.
 | exit after a `runs_python` leaf | `ROP_EXIT_DRAIN`: one compare and branch on the next, branch, jump and redirect exits that every path reaches through a leaf; it tail-calls `drain_dispatch`, which drains and dispatches |
 | a leaf that rejoins the hot path, and arms that enter, return, yield or transfer | where the leaf returns |
 | poll | a push sets `_PY_FINALIZERS_PENDING_BIT`; the next backedge or function start drains |
-| explicit | `gc.collect()`, `PyThreadState_Clear`, interpreter finalization |
+| explicit | `gc.collect()`, interpreter finalization, and `PyThreadState_Clear`, which drains after each clear that releases user objects, in upstream's order, and after the free-threaded `_Py_brc_remove_thread` |
 | collector | `finalize_garbage` and the weakref pass drain in the pass, before the resurrection check |
 
-The verifier treats a release as outside reentry, and the drain comes
-after the arm's last use of any borrow. `Return.Ordinary` drains before it
-delivers its result, so a finalizer sees a coherent caller frame. The
-free-threaded build gives each thread its own queue, drained by the thread
-whose decrement reached zero.
+A release that may drain is a reentry for the verifier: its kills apply
+after it, so an arm reads what it needs before it releases. A release whose
+contract drains nothing says `releases(nodrain)` with evidence (jit.md
+§2.5). `Return.Ordinary` delivers through `frame.Deliver`, which drains
+before the caller goes on, so a finalizer sees a coherent caller frame.
+
+- **Without memory** for an entry, `_PyFinalizerQueue_PushDying` reserves
+  its slot before it resurrects the object and reports failure;
+  `PyObject_CallFinalizerFromDealloc` then finalizes the upstream way,
+  inside the release.
+- **Entries have a state**: waiting, running, done. Freeing a thread's
+  queue hands its waiting entries to the freeing thread's queue or, failing
+  that, to the interpreter as a pending call, and never frees a queue that
+  still holds entries. A running entry is not pushed again.
+- The free-threaded build gives each thread its own queue, drained by the
+  thread whose decrement reached zero.
 
 ## Semantic iteration, delegation and input resume
 

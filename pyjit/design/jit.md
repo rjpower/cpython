@@ -139,11 +139,13 @@ an allocation (§2.4).
 
 **The rule.**  Allocation failure is a property of allocation, not of
 the operation that allocates.
-- `obj.Allocate`, and every leaf declared `allocates`, carries an **implicit
-  cold failure edge**.  The generator derives the edge's raise point
-  from the ownership state at the allocation site:
+- `obj.Allocate`, and every allocation-only row (one declared `allocates`
+  that raises nothing else), carries an **implicit cold failure edge**.
+  The generator derives the edge's raise point from the ownership state
+  at the allocation site, and names it `py.F.AllocFailed`, or
+  `py.F.AllocFailedSpent<Names>` when the arm has taken operands:
   - nothing is published;
-  - the word's operands stay in their homes;
+  - the word's operands stay in their homes, and taken ones are spent;
   - owned values the arm holds are released;
   - the error is `MemoryError`, set by the allocator.
 - Arms never write `raises` or a failure block for allocation.  They
@@ -183,8 +185,8 @@ raise exit traced back to the row whose error edge feeds it):
 
 Frame pushes that grow the arena and builders that hash (`@build_set`,
 `@build_map`) mix allocation failure with semantic errors.  They keep
-their declared error edges, and their allocation edge becomes implicit.
-The method is in Appendix A.6.
+one declared error edge, which carries both kinds of failure.  Only an
+allocation-only row gets the implicit edge.  The method is in Appendix A.6.
 
 **Alternatives considered.**
 - *V8's rule* *(memory)*: fixed-size allocations are infallible and out
@@ -229,9 +231,14 @@ either:
   - the `PyErr_FormatUnraisable` calls in `unicode_dealloc`, curses and
     sqlite statements;
   - `_tkinter`'s warning;
-  - the dict, function, code and type watchers that run Python.
+  - the dict, function, code and type watchers that run Python;
+  - legacy `tp_del`, through a call entry that holds the object.
 
   Watchers written in C that run no Python keep running inline.
+- **Without memory for the queue**, the push fails and the object
+  finalizes the upstream way: it is resurrected, `tp_finalize` runs
+  inside the release, and the dealloc goes on.  Nothing is freed inside
+  the push.  This path is reachable only when an allocation fails.
 
 **Ordering.**
 - Entries run in FIFO order, which is the order in which counts reached
@@ -251,7 +258,7 @@ either:
 | `process_error` | all | every raise, after the frame is published | none on the normal path |
 | After a `runs_python` leaf | interpreter, baseline | the arm's exits that every path reaches through such a leaf test the queue and tail-call `drain_dispatch`, which drains and dispatches; a leaf whose path rejoins the hot path, and arms that leave by entering, returning, yielding or a transfer row, drain where the leaf returns | one compare and one branch at each such exit; a drain placed mid-arm stops the C compiler keeping paths apart, so the exit is the place |
 | Polls | all | pushing an entry sets an eval-breaker bit; the next backedge or function start drains | none: polls already test the eval breaker |
-| `gc.collect()`, `PyThreadState_Clear`, interpreter finalization | all | explicit | none |
+| `gc.collect()`, `PyThreadState_Clear`, interpreter finalization | all | explicit; thread-state clear drains after each clear that releases user objects, in upstream's order | none |
 | A trace's `own.Close` | tracing | the zero path calls the C deallocator, then tests the queue; if something was queued, the trace exits at the word's point, and the interpreter drains in `close_dispatch` | none: only on the zero path |
 
 The drain at the word keeps finalizer timing where tests read it:
@@ -288,12 +295,29 @@ the finalizer stored the object somewhere, the object lives on.
   and runs at that thread's drain points.
 - A stop-the-world collection pushes onto the collecting thread's queue,
   and drains after the world restarts.
+- Freeing a thread's queue never drops an entry that is waiting: it hands
+  the entry to the freeing thread's queue or, failing that, to the
+  interpreter as a pending call.  An entry that is running is not pushed
+  again.
 
 **What the verifier assumes.**
-- A release is not reentry: `releases` is outside the reentry set.
-- A borrow of a home may cross a release.
-- Heap facts survive a release, because a deallocator writes only
-  unreachable objects and weakref objects, whose fields no fact names.
+- **A release that may drain is a reentry.**  A release whose zero path
+  drains the queue (`own.Close`, `frame.Publish`'s retired owners, a row
+  or macro whose contract says `releases` without `nodrain`) runs Python
+  where it reaches zero.  What follows it sees the reentry kills: `Head`
+  values, interior borrows, heap facts and facts about values in homes
+  die; a borrow passed to a draining callee is refused; a draining
+  release in a `cf.Each` body is refused.  The kills apply after the
+  release, not before, so an arm reads what it needs first.  The facts of
+  published values live until the exit that follows.
+- **A release that drains nothing** says `releases(nodrain)`, and its
+  evidence names why: a transitive reading of its C shows that no
+  deallocation it can reach holds a finalizer or a callback.  An interior
+  borrow or a computed control value crosses it, and heap facts survive,
+  because a deallocator writes only unreachable objects and weakref
+  objects, whose fields no fact names.  A `nodrain` macro over an
+  `own.Close` is refused, and so is `nodrain` beside `runs_python`.
+- A borrow of a home may cross a release (§2.6).
 - `frame.RetireEmpty` closes locals in any order, with no need to clear
   each slot first.
 
@@ -323,8 +347,10 @@ the finalizer stored the object somewhere, the object lives on.
 - *Drain at polls only*: too late for the 28 tests that read a
   finalizer's effect right after a C call, and for frame-depth checks.
 - *Running finalizers inline, with a reentry check after each release in
-  the JIT*: every release becomes a potential reentry point, which
-  forbids borrows across closes and costs a check in compiled code.
+  the JIT*: a finalizer would run at the release, mid-arm, so every
+  release would be a reentry at an arbitrary place, which forbids borrows
+  across closes and costs a check in compiled code.  Here the drain runs
+  where the arm leaves, which the verifier knows.
 
 ### 2.6 Frame locals
 
@@ -334,10 +360,23 @@ the finalizer stored the object somewhere, the object lives on.
   `update`, `setdefault`, `pop` and `|=`) always come from C code.  So
   their target frame is waiting on a call, suspended, or finished.
 - **A waiting frame**: the write stores the new value, moves the old
-  owner onto the frame object's *parked* list, and sets the frame's
-  `disturbed` bit.  Parked owners are closed when the frame retires.  A
-  frame with a frame object already takes the out-of-line retire, so this
-  costs nothing on the normal path.
+  owner into the frame's *parked* owners, and sets the frame's
+  `disturbed` bit.  A frame with a frame object already takes the
+  out-of-line retire, so this costs nothing on the normal path.
+- **Parked owners** live in a private owner array of the frame object,
+  not in a Python object, so `gc.get_referents` does not show them; the
+  collector's traversal visits each owner.  The array grows and detaches
+  under the frame object's critical section.  A park sets an
+  eval-breaker bit, and the frame closes its parked owners at its next
+  poll, between two words, or when it retires.  So a loop that writes
+  `f_locals` does not grow the set without bound.
+- **Bounding parked owners per home per word is unsound.**  A callee that
+  rebinds `x` through `f_locals` in `g(x)`, run in a loop, makes the next
+  run of the same word borrow in place the value that the previous write
+  installed.  Closing that value at the second park would free a value
+  the in-flight call still reads.  A callee that rewrites a caller's
+  local in a loop still grows the caller's set until the caller polls or
+  retires.
 - **A suspended or finished frame** has no operation in flight, and the
   old value is released at once.
 - Every frame-local writer takes this path, including the `PyFrame_*` C
@@ -366,7 +405,12 @@ that was already running when tracing started.
 ### 2.7 Debugger jumps
 
 A jump (`frame.f_lineno = n`) of a frame with a call in flight is
-refused with "can't jump during a call", as upstream does.  So a waiting
+refused with "can't jump during a call", as upstream does.  The setter
+refuses a running frame that is not this thread's observed frame (a call
+in flight, or another thread's frame) before it resolves the frame's
+switch word (§5.2).  A later refusal leaves the switch word resolved,
+which is harmless: resolving sets the loop-switch bit, so the frame
+switches at its next poll.  So a waiting
 caller's continuation changes only through the monitoring walk.  That
 walk rewrites a waiting caller's `return_pc` to the switch word when
 monitoring changes, so that the caller resumes in the right evaluator.
@@ -405,18 +449,18 @@ reference evaluator's input from them.
 
 ```
 layout Object c PyObject {
-  type: Ptr<Type> mutable c ob_type;            // __class__ assignment writes it
+  type: Ptr<Type> mutable keeps(static) c ob_type;   // __class__ assignment writes it
 }
-layout Type : Object c PyTypeObject {
+layout Type : Object c PyTypeObject exact(type) view(obj.IsType) {
   version: U32 mutable c tp_version_tag;        // written only by PyType_Modified (a leaf)
   basicsize: Size init c tp_basicsize;
-  flags: U64 mutable c tp_flags;
+  flags: U64 atomic c tp_flags;
 }
 layout List : Object c PyListObject dealloc owns(items) {
   size: Size mutable c ob_base.ob_size;
   items: Ptr<Array<V>> mutable c ob_item;
 }
-layout Tuple : Object c PyTupleObject dealloc owns(items) {
+layout Tuple : Object c PyTupleObject dealloc owns(items) alloc(_PyRop_TupleAlloc sets(size)) {
   size: Size init c ob_base.ob_size;
   items: Inline<Array<V>, size> init c ob_item;
 }
@@ -440,11 +484,47 @@ layout Frame c _PyInterpreterFrame dealloc custom(_PyFrame_Retire) {
 ```
 
 - **What a field states**:
-  - its kind: `V` (an owned value word), `B` (borrowed), `Ptr<L>`,
-    `Own<Ptr<L>>`, or a scalar;
+  - its kind (below);
   - its mutability: `init` (written only while the object is
-    unpublished), `mutable`, or `atomic` (written by other threads);
-  - its C member.
+    unpublished), `mutable` (its owner writes it), `atomic` (other
+    threads write it: relaxed atomics in the free-threaded build),
+    `shared` (other threads or signal handlers write it: relaxed atomics
+    in every build, as `Thread.eval_breaker`), or `acquire` (a pointer or
+    `Size` that another thread publishes its pointee with: acquire loads
+    and release stores in the free-threaded build);
+  - `keeps(static)`, for a field that facts compare with a static
+    object (§3.2);
+  - its C member, and optionally `alias(m, ...)` for members that share
+    its storage, and a cast clause.
+- **Kinds.**
+
+  | Kind | Meaning |
+  |---|---|
+  | `V`, `B` | an owned or a borrowed value word; a load of `V` gives an interior borrow |
+  | `Maybe<V>`, `Maybe<B>` | the same, or vacant (NULL): a load gives `Maybe<B>`, a store takes an owner or `0` and gives `Maybe<O>`, and `val.Present` or `val.OwnerPresent` test it |
+  | `Head` | an instruction head of the code's image (`Frame.return_pc`): a control value that dies at reentry |
+  | `Ptr<L>`, `Own<Ptr<L>>`, `Ptr<Array<K>>` | a pointer; the struct owns the pointee for `Own` |
+  | `Inline<Array<K>>`, `Inline<L>` | a tail or a struct held by value |
+  | `G` (a guarded word, `_PyValueGuarded`) | metadata that a version guard keeps alive: a load is a borrow that dies at reentry, and the word is not storable |
+  | scalars | `Bool`, `U8`, `U16`, `U32`, `U64`, `I8`, `I32`, `I64`, `F64`, `Size`; an array index may be a narrower unsigned scalar |
+
+- **Cast clause.**  `cast(L, "invariant")` on a `Ptr<L'>` field binds a
+  C member that points to the struct of an ancestor layout `L`.  The
+  invariant, a non-empty reason, says why the narrower layout holds; the
+  load is wrapped in a C cast.
+- **Views.**  `exact(T)` names the type object whose exactness proves a
+  layout.  `view(F)` names a second fact that admits `obj.As` to the
+  layout: `HeapType` is admitted by `obj.IsHeapType`, and `Type` by the
+  type-subclass flag of its type, `obj.IsType`.  `obj.InlineValues` and the
+  slot and dict-keys loads are views whose facts a recipe or a keys kind
+  supplies.
+- **Allocators.**  `alloc(SYM)` names the C allocator of a layout, and
+  `sets(f, ...)` the init fields it sets itself.  Every other init field
+  is unset after allocation (§3.3).
+- **Named C constants.**  `const obj.HeapTypeFlag: U64 c
+  Py_TPFLAGS_HEAPTYPE = 512;` declares a constant of a bool or integer
+  type.  A use takes no operands.  The `= N` clause adds a static assert
+  that the C value is `N`.  An `extern` constant is refused.
 - **Feedback entries and recipes** are layouts in the same form.
 - **Strings, sets and the dict's hash-table internals** stay behind
   leaves.
@@ -461,7 +541,8 @@ layout Frame c _PyInterpreterFrame dealloc custom(_PyFrame_Retire) {
   - Reference counts are not fields.  Only `own.Dup` and `own.Close`
     touch them.
 - **A fact is named by the test that establishes it**, and defined once
-  as a predicate over fields:
+  as a predicate over fields in `lib/facts.rop`.  A definition keeps its
+  type parameters in its head (`fact obj.IsExact<T>(%v: B)`):
 
   | Fact | Definition |
   |---|---|
@@ -476,10 +557,18 @@ layout Frame c _PyInterpreterFrame dealloc custom(_PyFrame_Retire) {
   evidence must name the fact.
 - **A fact's kill set follows from its definition.**  `obj.TypeIs(o, r)`
   dies at writes of `Object.type` or `Type.version`, so a store to
-  `List.items` does not kill it.
+  `List.items` does not kill it.  A field declared `keeps(static)` is
+  left out of the kill set where a definition compares it with a static
+  type object: `Object.type` is only rewritten by `__class__`
+  assignment, and `obj.IsExact(v, list)` compares it with the address of
+  `list`.
 - **Alias classes are fields.**  `reads(...)` and `writes(...)` name
   fields or whole layouts (`writes(List.*)`).  A bare `reads` or
   `writes` means all fields, which suits coarse leaves.
+- **Field writes and compares.**  `obj.InitField` also sets a `mutable`
+  field of a fresh allocation.  A pointer field compared with `0` is the
+  null test; an ordered compare of pointers is refused.  `arith.Lt` is
+  signed and `arith.LtU` unsigned.
 
 ### 3.3 Allocation
 
@@ -492,9 +581,18 @@ obj.InitField %t, Tuple.items[1], %b
 
 - `obj.Allocate L, %n` allocates; `obj.InitField` sets each `init` field
   exactly once before the object escapes.
-- It has the effect `allocates(L)` and the implicit cold failure edge of
-  §2.4.  `frame.Allocate` places a frame on the thread's arena, where a
-  dominating `frame.Space` check makes it infallible.
+- `obj.Allocate` is a use of an allocation-only row that the generator
+  synthesises from the layout's `alloc(SYM)` clause.  It has the effect
+  `allocates(L)` and the implicit cold failure edge of §2.4.  In a macro
+  the edge leaves by `alloc_failed`, and the macro holds no owner across
+  it.  A macro that spends an operand allocates before its first take of
+  that operand, so the failure leaves the operand in its home.
+- `alloc(SYM sets(f, ...))` names the init fields the allocator sets
+  itself: Tuple's allocator sets `size`.  A field not named is unset after
+  allocation, and setting a named field again is refused.  An allocation
+  that escapes with an unset init field is reported.
+- `frame.Allocate` places a frame on the thread's arena.  It requires a
+  dominating `frame.Space` fact, which makes it infallible.
 - The result is an owned value that has not escaped until it is stored
   or published.  Allocation sinking (§6.8) works on `obj.Allocate` and
   `frame.Allocate` with their `obj.InitField`s.
@@ -556,14 +654,19 @@ Effects come from a closed set:
 - `reads(F...)` and `writes(F...)`: fields as alias classes;
 - `allocates(L)`: implies the failure edge;
 - `raises(E...)`: semantic exceptions only;
-- `releases on (x)`: an `own.Close` whose zero path calls a deallocator;
+- `releases on (x)`: an `own.Close` whose zero path calls a deallocator
+  and may drain the finalizer queue;
+- `releases(nodrain)`: a release whose evidence states that it drains
+  nothing (§2.5);
 - `runs_python`: implies all reads, all writes, `allocates` and
   `raises`;
 - `polls`;
 - `switches_frame`.
 
-Reentry is `runs_python`, `polls` and `switches_frame`.  `releases` and
-`allocates` are not reentry (§2.5, §2.8).
+Reentry is `runs_python`, `polls` and `switches_frame`, and a release
+that may drain the finalizer queue: the verifier applies the reentry
+kills after it (§2.5).  `releases(nodrain)` and `allocates` are not
+reentry (§2.5, §2.8).
 
 ### 3.7 Visible helpers and opaque leaves
 
@@ -596,7 +699,16 @@ The visible rows touch these layouts (number of rows): Thread 34, Frame
 `cf.Each`, 6 need `obj.Allocate` besides frame pushes, and 30 call
 leaves.
 
-The `*Locked` rows use `obj.Locked %o { ... }`.
+**Locked macros.**  The `*Locked` rows are macros with a clause
+`locked(v) else <case>`, after `test` and before `c`:
+- `v` is an object parameter, and the named case exists and has no
+  values.
+- The expansion takes the critical section of `v` (nothing in the GIL
+  build) and leaves it before each exit.  Where the lock is not taken, the
+  macro leaves by the `else` case.
+- The body, with its expansions, has no `cf.Check` or miss edge, calls
+  nothing that runs Python, polls, switches frames, releases, allocates or
+  raises, has no `own.Close` and holds no other locked macro.
 
 ### 3.8 Points and ownership
 
@@ -621,13 +733,13 @@ The `*Locked` rows use `obj.Locked %o { ... }`.
 | Area | Rule |
 |---|---|
 | Restart | No `miss` after an action, with an owner outstanding, or with a home changed. |
-| Ownership | Every owned value is published, spent or retired exactly once on every path.  An interior borrow is not used after a write to its field.  A home borrow may cross a release and a `runs_python` call, because writers park the old owner (§2.6). |
-| Layouts | Every field binds a C member, checked by static assert with its offset taken from C.  `init` fields are set only by `obj.InitField` before the object escapes, or by leaves whose contract names them.  `dealloc leaf` requires no `V` and no `Own` field; `owns(...)` lists exactly the owned fields. |
+| Ownership | Every owned value is published, spent or retired exactly once on every path.  An interior borrow is not used after a write to its field, or after a release that may drain (§2.5).  A home borrow may cross a release and a `runs_python` call, because writers park the old owner (§2.6). |
+| Layouts | Every field binds a C member, checked by static assert with its offset taken from C.  `init` fields are set only by `obj.InitField` before the object escapes, or by leaves whose contract names them.  `dealloc leaf` requires no `V` and no `Own` field; `owns(...)` lists exactly the owned fields.  A `Maybe` value is refused where a value is wanted until `val.Present` consumes it.  A `Head` or guarded word is never stored.  A cast needs a non-empty invariant, and `obj.As` to a view layout needs the view's fact. |
 | Field access | An `obj.LoadField` or `obj.StoreField` names a field of the layout that the operand's type proves. |
 | Facts | A `test` macro's body computes its fact's definition.  Kills are derived from the fields in the definition. |
-| Allocation | Every `init` field is set exactly once, and every `V` initialiser is owned.  The failure edge's raise point is generated from the ownership state. |
+| Allocation | Every `init` field is set exactly once or named by the allocator's `sets(...)`, and every `V` initialiser is owned.  The failure edge's raise point is generated from the ownership state.  `frame.Allocate` needs a dominating `frame.Space`. |
 | Speculation | Every edge is labelled restartable or post-action.  A `miss` is restartable. |
-| Effects | A macro's effects are the union of its body's.  A leaf's are declared and reviewed.  `runs_python` covers reads, writes, allocation and raising. |
+| Effects | A macro's effects are the union of its body's.  A leaf's are declared and reviewed.  `runs_python` covers reads, writes, allocation and raising.  `releases(nodrain)` is refused beside `runs_python`, on a binding, and on a macro over an `own.Close`. |
 | `cf.Each` | The bound is read before the loop; the body has no exits or reentry, and its ownership balances. |
 | Form | One op per statement; every op is named with its dialect; every result has a type. |
 | Traces | §6.7 adds the log contract and the inlining rule. |
@@ -999,7 +1111,7 @@ opaque call is visible at its site.
 | `arith.AddChecked %a, %b -> fits ^A(%s), cold overflow ^B(%w)`, and `SubChecked`, `MulChecked` | `_PyValue_AddCheckedScaled` (`__builtin_add_overflow`) | identity; `add`, `jo` to a guard |
 | `arith.Add`, `Sub`, `Mul`, `And`, `Or`, `Shl` | C operators | identity; one instruction |
 | `arith.AddF`, `SubF`, `MulF`, `DivF` | C operators on `double` | identity; `addsd` and its kind |
-| `arith.Eq`, `Ne`, `Lt`, `LtU`, `CmpF` | C compares | identity; `cmp` or `ucomisd`, fused into the guard or branch |
+| `arith.Eq`, `Ne`, `Lt`, `LtU`, `CmpF` | C compares; `Lt` is signed, `LtU` unsigned | identity; `cmp` or `ucomisd`, fused into the guard or branch |
 
 `obj`: layouts, fields and allocation (§3.1-§3.3).
 
@@ -1012,7 +1124,7 @@ opaque call is visible at its site.
 | `obj.InlineValues %o : Obj<InlineValues>` (a macro) | `obj.LoadField %o, Object.type`, `obj.LoadField Type.basicsize`, `obj.AddressAt`: what `_PyObject_InlineValues` computes | expanded.  Under `obj.TypeIs(o, v)` both loads fold: a valid version tag names one type, and `Type.basicsize` is an `init` field, so the result is `obj.AddressAt %o, k` with that type's constant `k` |
 | `obj.Allocate L, %n : O` | the layout's allocator, with the implicit cold failure edge (§2.4) | identity; an out-of-line call and a null test; removable by sinking |
 | `obj.InitField %o, L.f[%i], %v` | a member write before the object escapes | identity; `mov` |
-| `obj.Locked %o { ... }` | a critical section in the free-threaded build, nothing in the GIL build | not traced (§6.12) |
+| `obj.Lock %v`, `obj.Unlock %v` (emitted by the expansion of a `locked(v) else <case>` macro, §3.7) | a critical section in the free-threaded build, nothing in the GIL build | not traced (§6.12) |
 | macros: `obj.TypeIs`, `obj.ShapeIs`, `obj.IsExact`, `obj.FunctionVersion`, `obj.ListStep`, `obj.TupleStep`, `obj.RangeStep`, ... | expanded | expanded; printed collapsed (§4.4) |
 
 `own`: reference counts.
@@ -1020,7 +1132,7 @@ opaque call is visible at its site.
 | Op | C lowering | Trace and machine |
 |---|---|---|
 | `own.Dup %v : O` | `PyValue_Dup`: increment if counted | identity; a tag test and an increment, removed for uncounted kinds |
-| `own.Close %v` | decrement; at zero, the deallocator | identity; decrement, and at zero a cold call to the C deallocator and the finalizer-queue test (§6.5) |
+| `own.Close %v` | a primitive statement that consumes the owner and declares `releases`: decrement, and at zero the deallocator, with the drain of the finalizer queue (`_PyValue_XCloseDraining`) | identity; decrement, and at zero a cold call to the C deallocator and the finalizer-queue test (§6.5) |
 | `own.Take %h : O` | nothing: it moves the owner out of a home | nothing; the slot map records the move |
 
 `frame`: homes, publishing, frames.
@@ -1852,13 +1964,13 @@ opaque operator calls, until the operator arms enter frames in place
   The arguments of §6.5 (homes change only through parked writes; heap
   facts die at calls) assume another thread runs only when this one
   drops the GIL inside a call.  The templates keep every arm's
-  `obj.Locked` regions, because they are the arms.
+  `locked(...)` macros, because they are the arms.
 
 ## 7. Validation
 
 | Check | What it catches | When |
 |---|---|---|
-| Reference evaluator against the build: every arm on generated operands (every tag class, objects of each layout) | an arm or macro that disagrees with its C | every DSL change |
+| Reference evaluator against the build (`rop_eval.py`, `rop_differential.py`, `test_rop_eval`): every arm on generated operands (every tag class, objects of each layout) | an arm or macro that disagrees with its C | every DSL change |
 | Template evaluation mode against the interpreter arm, every traceable arm: the trace lowering of each body against its C lowering | a template that disagrees with its arm | every generator change |
 | Each op's `x64` lowering against its C lowering on generated values | a wrong machine lowering | every backend change |
 | Log replay with perturbation (edges flipped, kinds changed) | compiler errors on paths not seen | every compiler change |
@@ -1874,6 +1986,14 @@ opaque operator calls, until the operator arms enter frames in place
 The smoke set gates each unit, and the full suites gate each join, with
 the regrtest timeouts of the standing rules.  Timing is recorded, not
 gated.
+
+**Free-threaded protocols are not yet checked.**  The tree states the
+free-threaded rules for list items, cells, the `disturbed` byte, parked
+owners, `locked(...)` macros and the call-target `seen` counter.  They are
+ports from upstream (`_PyList_GetItemRef`, `_PyCell_GetStackRef`,
+`_Py_TryIncrefCompareStackRef`: try-increfs, and relaxed or release stores
+as in `_STORE_SUBSCR_LIST_INT`), written by reading.  No free-threaded
+build compiles or runs them.
 
 ## 8. Next steps
 

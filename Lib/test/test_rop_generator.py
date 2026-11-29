@@ -48,7 +48,7 @@ point py.F.Done(current, next_head, clear) keep() spent(x) defs(dst);
 extern primitive val.IsInt(%v: B)
   -> Bool
   effects()
-  test(inline_int(v))
+  test(val.IsInlineInt(v))
   c PyValue_IsInlineInt as bool
   evidence(
     review: "r",
@@ -85,8 +85,8 @@ arm py.F.Any shared
 
 
 # SHARED with a guard whose fact leaves the value counted
-COUNTED = SHARED.replace("test(inline_int(v))\n  c PyValue_IsInlineInt",
-                         "test(object(v))\n  c PyValue_IsObject")
+COUNTED = SHARED.replace("test(val.IsInlineInt(v))\n  c PyValue_IsInlineInt",
+                         "test(val.IsObject(v))\n  c PyValue_IsObject")
 
 
 # An arm rop_check accepts and rop_verify refuses: the owner it acquires
@@ -108,9 +108,9 @@ arm py.Leak.Owner split
 
 
 INLINE = SHARED.replace(
-    "extern primitive val.IsInt(%v: B)\n  -> Bool\n  effects()\n  test(inline_int(v))\n"
+    "extern primitive val.IsInt(%v: B)\n  -> Bool\n  effects()\n  test(val.IsInlineInt(v))\n"
     "  c PyValue_IsInlineInt as bool\n",
-    "extern helper @is_int(%v: B)\n  -> Bool\n  effects()\n  test(inline_int(v))\n"
+    "extern helper @is_int(%v: B)\n  -> Bool\n  effects()\n  test(val.IsInlineInt(v))\n"
     "  c PyValue_IsInlineInt as bool inline\n").replace(
     "%is_int = val.IsInt %v : Bool", "%is_int = call.Leaf @is_int(%v) : Bool")
 
@@ -401,7 +401,7 @@ WRAPPED = """\
 extern primitive val.IsInt(%v: B)
   -> Bool
   effects()
-  test(inline_int(v))
+  test(val.IsInlineInt(v))
   c PyValue_IsInlineInt as bool
   evidence(
     review: "r",
@@ -594,6 +594,9 @@ class ColdRegionTests(unittest.TestCase):
         sub = "\n".join(self.p.lowered["Binary.Float_NB_SUBTRACT_TTT"].body)
         self.assertEqual(self.p.lowered["Binary.Float_NB_SUBTRACT_TTT"].cold, [])
         self.assertIn("IR_OUTLINE_GOTO(Cold_Binary_Float_NB_INPLACE_ADD_TTT_float_result1_NaN);", sub)
+        # CallEx.Py declares locals of its guards that CallEx.NonPy has not;
+        # the regions use none of them, so the two arms share them
+        self.assertEqual(self.p.lowered["CallEx.NonPy"].cold, [])
 
     def test_a_completion_keeps_its_cold_regions(self):
         for name, low in self.p.completions.items():

@@ -61,82 +61,13 @@ extern int _PyAttr_ClassifySetAttr(PyValueBorrow owner, _PyInstr *site,
 extern bool _PyAttr_PolyShapeReady(_PyInstr *site, const _PyFbAttr *fb);
 extern bool _PyAttr_PolyMethodReady(_PyInstr *site, const _PyFbAttr *fb);
 
-/* The site's recipe when its entry holds a live type version */
+/* Whether the build guards instance attributes on shapes (obj.ShapesBuilt) */
 static inline bool
-_PyAttr_AdmittedInstanceSlot(const _PyFbAttr *fb, PyObject *name,
-                             _PyAttrRecipe *out)
+_PyAttr_ShapesBuilt(void)
 {
-    (void)name;
-    if (fb->type_version == 0) {
-        return false;
-    }
-    out->type_version = fb->type_version;
-    out->offset = fb->offset;
-    out->aux = 0;
-    out->read_kind = 0;
-    out->values_layout = false;
-    return true;
-}
-
-/* The site's recipe when it names a method of a type with a live version.
-   The entry's read_kind is not used by methods. */
-static inline bool
-_PyAttr_AdmittedMethod(const _PyFbAttr *fb, PyObject *name, _PyAttrRecipe *out)
-{
-    (void)name;
-    if (fb->type_version == 0) {
-        return false;
-    }
-    out->type_version = fb->type_version;
-    out->offset = 0;
-    out->aux = 0;
-    out->read_kind = 0;
-    out->values_layout = true;
-    out->class_value = fb->class_value;
-    return true;
-}
-
-/* The site's recipe for a shape read: the entry holds the type version and
-   the shape of the owners it was nominated on */
-static inline bool
-_PyAttr_AdmittedShape(const _PyFbAttr *fb, PyObject *name, _PyAttrRecipe *out)
-{
-    (void)name;
 #ifdef Py_SHAPES
-    if (fb->type_version == 0 || fb->read_kind != _Py_FB_READ_SHAPE) {
-        return false;
-    }
-    out->type_version = fb->type_version;
-    out->aux = fb->shape;
-    out->offset = fb->offset;
-    out->read_kind = _Py_FB_READ_SHAPE;
-    out->values_layout = false;
     return true;
 #else
-    (void)fb; (void)out;
-    return false;
-#endif
-}
-
-/* The site's recipe for a store under a shape: the entry holds the type
-   version and the owner's shape, and for an addition the shape after it */
-static inline bool
-_PyAttr_AdmittedStoreShape(const _PyFbAttr *fb, PyObject *name, _PyAttrRecipe *out)
-{
-    (void)name;
-#ifdef Py_SHAPES
-    if (fb->type_version == 0) {
-        return false;
-    }
-    out->type_version = fb->type_version;
-    out->aux = fb->shape;
-    out->offset = fb->offset;
-    out->shape_to = fb->shape_to;
-    out->read_kind = 0;
-    out->values_layout = false;
-    return true;
-#else
-    (void)fb; (void)out;
     return false;
 #endif
 }
@@ -405,25 +336,6 @@ _PyAttr_StoreMemberSlot(PyValueBorrow owner, _PyAttrRecipe r, PyValue x,
     PyValue previous = _PyValueSlot_Exchange(_PyObject_ValueSlot(o, r.offset), x);
     *old = previous;
     return !PyValue_IsNull(previous);
-}
-
-/* The recipe of an entry that an arm of the lookups installed: every field
-   of the entry's payload, copied together.  An entry that holds neither a
-   type version nor a class or keys version was cleared. */
-static inline bool
-_PyAttr_AdmittedRecipe(const _PyFbAttr *fb, PyObject *name, _PyAttrRecipe *out)
-{
-    (void)name;
-    if (fb->type_version == 0 && fb->class_version == 0) {
-        return false;
-    }
-    out->type_version = fb->type_version;
-    out->aux = fb->class_version;
-    out->offset = fb->offset;
-    out->read_kind = fb->read_kind;
-    out->values_layout = false;
-    out->class_value = fb->class_value;
-    return true;
 }
 
 /* The module's entry at the recipe's index while its keys have the recipe's

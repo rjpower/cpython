@@ -16,6 +16,7 @@ unknown, so the assembler cannot select it.
 
 import argparse
 import enum
+import re
 import sys
 from collections.abc import Mapping
 import dataclasses
@@ -32,7 +33,7 @@ from rop_layouts import Layouts
 from generators_common import root_relative_path, write_header
 from handler_table import first_arm, handler_ids
 from rop_cgen import (ColdRegion, Lowering, Unsupported, inline_rows, lower_arm,
-                      pending_blockers, row_signature)
+                      macro_functions, pending_blockers, row_signature)
 from rop_catalog import (SELECT_DIMENSIONS, Effect, FieldKind,
                          Handle, Select, Slot, Wrap)
 from rop_check import Program, enum_c_name, select_dimension, source_files
@@ -184,7 +185,8 @@ def cold_region_inputs(c: ColdRegion) -> list[str]:
     return out
 
 
-def cold_region_text(arm: Arm, low: Lowering, c: ColdRegion) -> list[str]:
+def cold_region_text(arm: Arm, low: Lowering, c: ColdRegion,
+                     decls: list[str] | None = None) -> list[str]:
     """An outlined region of an arm (rop_cgen.ArmLowerer.outline_cold): the
     arm tail-calls it with this_instr as next_instr.  The evaluators compile
     the function (IR_OUTLINED_FN), and the normal one an entry for the
@@ -200,7 +202,7 @@ def cold_region_text(arm: Arm, low: Lowering, c: ColdRegion) -> list[str]:
     body = [f"// {arm.name}: the {'' if c.hot else 'cold '}region from {c.head}"]
     body += PROLOGUE.format(handler=handler(arm.name), advance=advance_text(arm, low),
                             save_ip="").splitlines()[:-1]
-    body += low.decls
+    body += low.decls if decls is None else decls
     if c.live:
         body.append(f"{{ const rop_in_{c.name} *ir_in = IR_OUTLINE_IN(rop_in_{c.name});")
         body += [f"  {n} = ir_in->{n};" for _, n in c.live]
@@ -216,6 +218,21 @@ def cold_region_text(arm: Arm, low: Lowering, c: ColdRegion) -> list[str]:
     return out
 
 
+DECLARED = re.compile(r"(\w+)(?: = [^;]*)?;$")
+
+
+def region_decls(decls: list[str], c: ColdRegion) -> list[str]:
+    """The arm's declarations that a region uses: the others do not change
+    what the region does, so arms that differ only there share it"""
+    words = set(re.findall(r"\w+", "\n".join(c.body))) | {n for _, n in c.live}
+    out = []
+    for line in decls:
+        m = DECLARED.search(line)
+        if m is None or m.group(1) in words:
+            out.append(line)
+    return out
+
+
 def share_cold_regions(program: Program, lowered: Mapping[str, Lowering]) -> None:
     """Arms whose outlined regions are the same text, but for the arm's
     labels and handler id (which nothing in a region reads before it sets
@@ -226,7 +243,8 @@ def share_cold_regions(program: Program, lowered: Mapping[str, Lowering]) -> Non
         own = f"rop_{c_name(name)}_"
         kept, renames = [], {}
         for c in low.cold:
-            text = cold_region_inputs(c) + cold_region_text(arm, low, c)[:-2]
+            text = cold_region_inputs(c) + cold_region_text(
+                arm, low, c, region_decls(low.decls, c))[:-2]
             key = "\n".join(line.replace(c.name, "NAME").replace(own, "rop_ARM_")
                             for line in text if "int opcode = " not in line
                             and "// " not in line)
@@ -328,6 +346,29 @@ def write_inline_declarations(out: TextIO, p: Products, sources: list[str]) -> N
         sep = "" if ret.endswith("*") else " "
         out.write(f"static Py_ALWAYS_INLINE {ret}{sep}{x.c.symbol}({', '.join(params)});\n")
     out.write("#ifdef __clang__\n#pragma clang diagnostic pop\n#endif\n")
+
+
+# The headers that declare the C types of the macros runtime C calls
+MACRO_INCLUDES = ("pycore_attr_recipe.h", "pycore_global_recipe.h")
+
+
+def write_macros(out: TextIO, p: Products, sources: list[str]) -> None:
+    """The macros declared `c SYMBOL` as C functions, for the runtime C that
+    calls them (the classifiers); the arms expand the macros themselves"""
+    write_header(__file__, sources, out)
+    out.write("\n#ifndef Py_INTERNAL_ROP_MACROS_H\n#define Py_INTERNAL_ROP_MACROS_H\n\n"
+              "#ifndef Py_BUILD_CORE\n#  error \"this header requires Py_BUILD_CORE "
+              "define\"\n#endif\n\n")
+    for h in MACRO_INCLUDES:
+        out.write(f'#include "{h}"\n')
+    out.write("\n")
+    try:
+        lines = macro_functions(p.program)
+    except Unsupported as e:
+        raise GenerateError(str(e)) from e
+    for line in lines:
+        out.write(line + "\n")
+    out.write("#endif /* !Py_INTERNAL_ROP_MACROS_H */\n")
 
 
 def emitted_arm_ids(p: Products) -> dict[int, ir_arms.ArmEntry]:
@@ -1128,6 +1169,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--metadata", help="the metadata header")
     parser.add_argument("--stencil-decls", help="the declarations of the JIT's stencils")
     parser.add_argument("--eval-table", help="the reference evaluator's table of the build")
+    parser.add_argument("--macros", help="the macros that runtime C calls")
     parser.add_argument("sources", nargs="*", type=Path)
     args = parser.parse_args(argv)
     paths = args.sources or source_files()
@@ -1144,7 +1186,8 @@ def main(argv: list[str] | None = None) -> int:
                            ("inline", write_inline_declarations),
                            ("targets", write_targets),
                            ("metadata", write_metadata),
-                           ("stencil_decls", write_stencil_decls)):
+                           ("stencil_decls", write_stencil_decls),
+                           ("macros", write_macros)):
         target = getattr(args, option)
         if target:
             with open(target, "w") as out:

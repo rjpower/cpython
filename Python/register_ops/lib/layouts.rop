@@ -48,7 +48,11 @@ layout TupleIter : Object c _PyTupleIterObject exact(tuple_iterator) dealloc own
   seq: Own<Ptr<Tuple>> mutable c it_seq;
 }
 
+// The thread that steps it is its only user (obj.ExactRangeIter)
 layout RangeIter : Object c _PyRangeIterObject exact(range_iterator) dealloc leaf {
+  start: I64 mutable c start;
+  step: I64 init c step;
+  len: I64 mutable c len;
 }
 
 layout Cell : Object c PyCellObject exact(cell) dealloc owns(ref) {
@@ -62,15 +66,39 @@ layout Function : Object c PyFunctionObject exact(function) dealloc custom(func_
 layout Method : Object c PyMethodObject exact(method) dealloc owns(func, self) {
   func: Own<Ptr<Object>> init c im_func;
   self: V init c im_self;
+  weakrefs: Ptr<Object> mutable c im_weakreflist;
 }
 
 layout Code : Object c PyCodeObject exact(code) dealloc custom(code_dealloc) {
 }
 
 layout Frame c _PyInterpreterFrame dealloc custom(_PyFrame_ClearExceptCode) {
+  executable: Own<Ptr<Code>> init c f_executable;
+  previous: Ptr<Frame> mutable c previous;
+  // frame.Allocate places them on the arena
+  slots: Ptr<Array<V>> mutable c base;
+  funcobj: Own<Ptr<Function>> init c f_funcobj;
+  // Borrowed from the function, which the frame counts
+  globals: Ptr<Object> init c f_globals;
+  builtins: Ptr<Object> init c f_builtins;
+  locals: Own<Ptr<Object>> mutable c f_locals;
+  frame_obj: Ptr<Raw> mutable c frame_obj;
 }
 
 layout Thread c PyThreadState {
+  interp: Ptr<Interp> init c interp;
+  // The arena: frames above top, headers below limit
+  datastack_top: Ptr<Raw> mutable c datastack_top;
+  datastack_limit: Ptr<Raw> mutable c datastack_limit;
+  // Signals, other threads and the GC set its event bits
+  eval_breaker: U64 shared c eval_breaker;
+  // Python calls take a unit on frame start and return it on frame exit
+  recursion_remaining: I32 mutable c py_recursion_remaining;
+}
+
+layout Interp c PyInterpreterState {
+  // The PEP 523 hook: NULL runs frames in this evaluator
+  eval_frame: Ptr<Raw> mutable c eval_frame;
 }
 
 // Feedback entries (Fb<S>) and recipes (Recipe<S>): an arm reads them with
@@ -89,6 +117,10 @@ layout BindPlan c _PyBindPlan {
 }
 
 layout Callee c _PyFbCallee {
+  nslots: U16 mutable c nslots;
+  // The callee takes this many operands, from this one (1: past a NULL self)
+  operands: U16 mutable c operands;
+  first: U8 mutable c first;
 }
 
 layout BinaryEntry c _PyFbBinary entry(Binary) {

@@ -31,32 +31,6 @@ extern int _PyGlobal_Classify(_PyInterpreterFrame *frame, _PyInstr *site,
                               const _PyFbGlobal *fb, PyObject *name,
                               _PyGlobalRecipe *recipe);
 
-/* The site's recipe when its entry names a module-level binding */
-static inline bool
-_PyGlobal_AdmittedModule(const _PyFbGlobal *fb, _PyGlobalRecipe *out)
-{
-    if (fb->globals_version == 0) {
-        return false;
-    }
-    out->globals_version = fb->globals_version;
-    out->builtins_version = 0;
-    out->index = fb->index;
-    return true;
-}
-
-/* ... and a builtin one, which needs both versions */
-static inline bool
-_PyGlobal_AdmittedBuiltin(const _PyFbGlobal *fb, _PyGlobalRecipe *out)
-{
-    if (fb->globals_version == 0 || fb->builtins_version == 0) {
-        return false;
-    }
-    out->globals_version = fb->globals_version;
-    out->builtins_version = fb->builtins_version;
-    out->index = fb->index;
-    return true;
-}
-
 /* Globals are always a dict in a word that these rows reach: a word of
    another namespace has another keys object, whose version differs */
 static inline PyDictKeysObject *

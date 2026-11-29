@@ -50,23 +50,47 @@ extern helper @classify_global(%fr: Frame, %at: Site, %f: Fb<Global>, %n: Name)
               "the dictionaries. No Python runs: the lookups are by index.");
 
 // The site's recipe when its entry holds the evidence of the arm
-extern helper @admitted_global_module(%f: Fb<Global>)
-  cases(hit(%r: Recipe<Global>), absent())
-  effects(reads)
+macro fb.AdmittedGlobalModule(%f: Fb<Global>)
+  cases(hit(%r: Recipe<Global>), cold absent())
+  effects()
   feedback(read(entry.globals_version), read(entry.index))
-  c _PyGlobal_AdmittedModule as bool_out_hit
-  evidence(
-    review: "pycore_global_recipe.h: the entry is the recipe when it holds a globals keys version.",
-    contract: "Reads the entry only; no callee, no failure.");
+  c _PyGlobal_AdmittedModule
+{
+^entry:
+  %gv = fb.Load %f, globals_version : U32
+  %live = arith.Ne %gv, 0 : Bool
+  cf.Branch %live -> ^Hit, cold ^Absent
+^Hit:
+  %entry_index = fb.Load %f, index : U32
+  %r = fb.MakeRecipe {GlobalRecipe.globals_version = %gv,
+      GlobalRecipe.index = %entry_index} : Recipe<Global>
+  cf.Exit hit(%r)
+^Absent:
+  cf.Exit absent
+}
 
-extern helper @admitted_global_builtin(%f: Fb<Global>)
-  cases(hit(%r: Recipe<Global>), absent())
-  effects(reads)
+macro fb.AdmittedGlobalBuiltin(%f: Fb<Global>)
+  cases(hit(%r: Recipe<Global>), cold absent())
+  effects()
   feedback(read(entry.globals_version), read(entry.builtins_version), read(entry.index))
-  c _PyGlobal_AdmittedBuiltin as bool_out_hit
-  evidence(
-    review: "pycore_global_recipe.h: the entry is the recipe when it holds both keys versions.",
-    contract: "Reads the entry only; no callee, no failure.");
+  c _PyGlobal_AdmittedBuiltin
+{
+^entry:
+  %gv = fb.Load %f, globals_version : U32
+  %live = arith.Ne %gv, 0 : Bool
+  cf.Branch %live -> ^Builtins, cold ^Absent
+^Builtins:
+  %bv = fb.Load %f, builtins_version : U32
+  %both = arith.Ne %bv, 0 : Bool
+  cf.Branch %both -> ^Hit, cold ^Absent
+^Hit:
+  %entry_index = fb.Load %f, index : U32
+  %r = fb.MakeRecipe {GlobalRecipe.globals_version = %gv, GlobalRecipe.builtins_version = %bv,
+      GlobalRecipe.index = %entry_index} : Recipe<Global>
+  cf.Exit hit(%r)
+^Absent:
+  cf.Exit absent
+}
 
 // Guards and slot reads of the inline arms.  The frame's globals are a
 // dict whenever a keys version matches; builtins can be any object.
@@ -157,7 +181,7 @@ arm py.GlobalRead.Module inline over(locals: T; rest) entry(module)
   exits(next, miss)
 {
 ^entry:
-  call.Leaf @admitted_global_module(%fb) -> hit ^Check, absent miss
+  fb.AdmittedGlobalModule %fb -> hit ^Check, absent miss
 ^Check(%r: Recipe<Global>):
   %globals_current = frame.GlobalsCurrent %frame, %r : Bool
   cf.Check %globals_current
@@ -176,7 +200,7 @@ arm py.GlobalRead.Builtin inline over(locals: T; rest) entry(builtin)
   exits(next, miss)
 {
 ^entry:
-  call.Leaf @admitted_global_builtin(%fb) -> hit ^Check, absent miss
+  fb.AdmittedGlobalBuiltin %fb -> hit ^Check, absent miss
 ^Check(%r: Recipe<Global>):
   %globals_current = frame.GlobalsCurrent %frame, %r : Bool
   cf.Check %globals_current

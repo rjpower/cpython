@@ -18,7 +18,7 @@ point py.Length.Done(current, next_head, clear) keep(value) spent() defs(dst);
 extern helper @value_length(%v: B)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, allocates, raises)
-  ensures(ok.exact<int>(z))
+  ensures(ok.obj.IsExact(z, int))
   c _PyRop_ValueLength as value_or_null
   evidence(
     review: "ceval.c _PyRop_ValueLength: _PyValue_Size, then PyValue_FromInt64, as GET_LEN did.",
@@ -74,7 +74,7 @@ arm py.Pattern.Flag inline
   effects(reads, writes, releases on (dst))
   feedback()
   exits(next)
-  ensures(next.exact<bool>(dst))
+  ensures(next.obj.IsExact(dst, bool))
 {
 ^entry:
   %v = frame.Use subject : B

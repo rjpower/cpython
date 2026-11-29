@@ -25,7 +25,7 @@ LAYOUTS_ROP = rop_check.ROP_DIR / "lib" / "layouts.rop"
 LAYOUTS = rop_syntax.parse_file(LAYOUTS_ROP)
 # The fact definitions and the rows and test macros they and the fixtures use
 FACT_LIB = [rop_syntax.parse_file(rop_check.ROP_DIR / "lib" / f"{name}.rop")
-            for name in ("facts", "val", "arith", "obj")]
+            for name in ("facts", "val", "arith", "obj", "thread")]
 ROOT = Path(test_tools.basepath)
 
 
@@ -48,7 +48,7 @@ point py.F.Done(current, next_head, clear) keep() spent(x) defs(dst);
 extern primitive obj.IsList(%v: B)
   -> Bool
   effects(reads)
-  test(exact<list>(v))
+  test(obj.IsExact(v, list))
   c PyList_CheckExact as bool
   evidence(
     review: "r",
@@ -206,7 +206,7 @@ class FieldOperationTests(unittest.TestCase):
         program = check(unguarded)
         self.assertEqual(program.diagnostics, ())
         failures = rop_verify.verify(program)
-        self.assertTrue(any("requires exact<list>(v)" in str(f) for f in failures), failures)
+        self.assertTrue(any("requires obj.IsExact(v, list)" in str(f) for f in failures), failures)
 
     def test_the_c_of_a_load_and_a_store(self):
         program = check(SIZE_ARM)
@@ -216,6 +216,47 @@ class FieldOperationTests(unittest.TestCase):
                       "n = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(l))->ob_base.ob_size);\n"
                       "FT_ATOMIC_STORE_SSIZE_RELAXED(((PyListObject *)(l))->ob_base.ob_size, n);\n",
                       text)
+
+    def test_a_pointer_against_0_is_the_null_test(self):
+        program = check(UNHOOKED)
+        self.assertEqual(program.diagnostics, ())
+        self.assertEqual(rop_verify.verify(program), ())
+        text = "\n".join(rop_cgen.macro_functions(program))
+        self.assertIn("unhooked = (hook == 0);", text)
+
+    def test_a_shared_field_is_read_atomically_in_every_build(self):
+        src = UNHOOKED.replace("frame.Unhooked", "frame.Breaker").replace(
+            "Thread.interp, Interp.eval_frame", "Thread.eval_breaker").replace(
+            "_PyTest_Unhooked", "_PyTest_Breaker")
+        src = src[:src.index("^entry:")] + (
+            "^entry:\n"
+            "  %b = obj.LoadField %t, Thread.eval_breaker : U64\n"
+            "  %set = arith.Ne %b, 0 : Bool\n"
+            "  cf.Exit %set\n}\n")
+        text = "\n".join(rop_cgen.macro_functions(check(src)))
+        self.assertIn("b = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(t))->eval_breaker);",
+                      text)
+
+    def test_a_pointer_is_not_ordered_against_0(self):
+        self.assertEqual(messages(UNHOOKED.replace("arith.Eq", "arith.Lt")),
+                         ["arith.Lt compares scalars"])
+
+
+# A pointer member tested for NULL
+UNHOOKED = """\
+macro frame.Unhooked(%t: Thread)
+  -> Bool
+  effects(reads(Thread.interp, Interp.eval_frame))
+  feedback()
+  c _PyTest_Unhooked
+{
+^entry:
+  %interp = obj.LoadField %t, Thread.interp : Obj<Interp>
+  %hook = obj.LoadField %interp, Interp.eval_frame : Obj<Raw>
+  %unhooked = arith.Eq %hook, 0 : Bool
+  cf.Exit %unhooked
+}
+"""
 
 
 class FeedbackEntryTests(unittest.TestCase):
@@ -254,7 +295,7 @@ point py.F.Done(current, next_head, clear) keep() spent(y, x) defs(dst);
 extern primitive val.IsInt(%v: B)
   -> Bool
   effects()
-  test(inline_int(v))
+  test(val.IsInlineInt(v))
   c PyValue_IsInlineInt as bool
   evidence(
     review: "r",
@@ -264,8 +305,8 @@ macro obj.ListInBounds(%v: B, %k: B)
   -> Bool
   effects(reads(List.size))
   feedback()
-  requires(exact<list>(v), inline_int(k))
-  test(in_bounds(k, v))
+  requires(obj.IsExact(v, list), val.IsInlineInt(k))
+  test(obj.InBounds(k, v))
 {
 ^entry:
   %l = obj.As %v, List : Obj<List>
@@ -292,7 +333,7 @@ extern helper @poke()
 extern primitive obj.ListItem(%v: B, %k: B)
   -> B
   effects(reads)
-  requires(exact<list>(v), in_bounds(k, v))
+  requires(obj.IsExact(v, list), obj.InBounds(k, v))
   c _PyRop_ListItem as borrow
   evidence(
     review: "r",
@@ -327,8 +368,8 @@ IN_BOUNDS_LEAF = """\
 extern primitive obj.ListInBounds(%v: B, %k: B)
   -> Bool
   effects(reads)
-  requires(exact<list>(v), inline_int(k))
-  test(in_bounds(k, v))
+  requires(obj.IsExact(v, list), val.IsInlineInt(k))
+  test(obj.InBounds(k, v))
   c _PyRop_ListInBounds as bool
   evidence(
     review: "r",
@@ -369,13 +410,13 @@ class FactTests(unittest.TestCase):
                 found = verified(ITEM.replace("effects(writes(Function.version))",
                                               f"effects({effect})"))
                 self.assertEqual(len(found), 1, found)
-                self.assertIn("in_bounds(i, l)", found[0])
+                self.assertIn("obj.InBounds(i, l)", found[0])
 
     def test_a_test_macro_computes_its_definition(self):
         wrong = ITEM.replace("%in = arith.Lt %folded, %size : Bool",
                              "%in = arith.Lt %index, %size : Bool")
         found = verified(wrong)
-        self.assertTrue(any("does not compute in_bounds(k, v)" in m for m in found), found)
+        self.assertTrue(any("does not compute obj.InBounds(k, v)" in m for m in found), found)
 
     def test_a_test_macro_may_test_more(self):
         more = ITEM.replace("^Front:\n  %in = arith.Lt %folded, %size : Bool\n  cf.Exit %in\n",
@@ -392,9 +433,9 @@ class FactTests(unittest.TestCase):
         leaf = ITEM.replace(IN_BOUNDS_MACRO, IN_BOUNDS_LEAF)
         found = verified(leaf)
         self.assertEqual(len(found), 1, found)
-        self.assertIn("establishes in_bounds(k, v), which is defined over fields", found[0])
+        self.assertIn("establishes obj.InBounds(k, v), which is defined over fields", found[0])
         named = leaf.replace('review: "r",\n    contract: "c");\n\nextern helper @poke',
-                             'review: "Establishes in_bounds(k, v).",\n'
+                             'review: "Establishes obj.InBounds(k, v).",\n'
                              '    contract: "c");\n\nextern helper @poke')
         self.assertEqual(verified(named), [])
 

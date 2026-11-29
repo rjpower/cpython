@@ -2,6 +2,9 @@
 // this site's name and an admitted lookup path; the duplicate precedes any
 // release of the receiver.
 
+// The read kinds of an attribute entry (_Py_FB_READ_*): 0 is a plain read
+enum FbRead(PLAIN, SHAPE);
+
 family py.GetAttr(dst: Dst, obj: Src, name: Name, fb: Fb<Attr>)
   exits(next, miss, again, enter, raise, redirect) generic(Generic) hot;
 
@@ -16,7 +19,7 @@ point py.GetAttr.Returned(caller, next_head, clear) keep() spent(obj) defs(dst);
 extern primitive obj.ValidInlineValues(%o: Obj)
   -> Bool
   effects(reads)
-  test(has_values(o))
+  test(obj.HasValues(o))
   c _PyAttr_ValidInlineValues as bool
   evidence(
     review: "pycore_attr_recipe.h: the valid byte of the inline values, an atomic load.",
@@ -26,7 +29,7 @@ extern primitive obj.ValidInlineValues(%o: Obj)
 extern primitive obj.BorrowValueSlot(%o: Obj, %r: Recipe<Attr>)
   -> Maybe<B>
   effects(reads)
-  requires(type_version(o, r), has_values(o))
+  requires(obj.TypeIs(o, r), obj.HasValues(o))
   c _PyAttr_BorrowValueSlot as borrow
   evidence(
     review: "pycore_attr_recipe.h: the word at the recipe's offset in the values, as a borrow.",
@@ -38,7 +41,7 @@ arm py.GetAttr.Instance inline over(locals: TL; rest) entry(instance)
   exits(next, miss)
 {
 ^entry:
-  call.Leaf @admitted_instance_slot(%fb, %name) -> hit ^Check, absent miss
+  fb.AdmittedInstanceSlot %fb -> hit ^Check, absent miss
 ^Check(%r: Recipe<Attr>):
   %v = frame.Use obj : B
   %is_object = val.IsObject %v : Bool
@@ -223,7 +226,7 @@ arm py.GetAttr.GetSet inline entry(getset)
   exits(next, miss, raise)
 {
 ^entry:
-  call.Leaf @admitted_recipe(%fb, %name) -> hit ^Check, absent miss
+  fb.AdmittedRecipe %fb -> hit ^Check, absent miss
 ^Check(%r: Recipe<Attr>):
   %v = frame.Use obj : B
   %is_object = val.IsObject %v : Bool
@@ -281,7 +284,7 @@ arm py.GetAttr.Property split entry(property)
   exits(enter, miss)
 {
 ^entry:
-  call.Leaf @admitted_recipe(%fb, %name) -> hit ^Check, absent miss
+  fb.AdmittedRecipe %fb -> hit ^Check, absent miss
 ^Check(%r: Recipe<Attr>):
   %v = frame.Use obj : B
   %is_object = val.IsObject %v : Bool
@@ -289,7 +292,7 @@ arm py.GetAttr.Property split entry(property)
   %o = val.AsObject %v : Obj
   %instance_version = obj.InstanceVersion %o, %r : Bool
   cf.Check %instance_version
-  %default_eval_frame = call.Leaf @default_eval_frame(%thread) : Bool
+  %default_eval_frame = frame.DefaultEvalFrame %thread : Bool
   cf.Check %default_eval_frame
   %attr_frame_ready = call.Leaf @attr_frame_ready(%thread, %r) : Bool
   cf.Check %attr_frame_ready
@@ -303,7 +306,7 @@ arm py.GetAttr.GetattributeOverridden split entry(getattribute_overridden)
   exits(enter, miss)
 {
 ^entry:
-  call.Leaf @admitted_recipe(%fb, %name) -> hit ^Check, absent miss
+  fb.AdmittedRecipe %fb -> hit ^Check, absent miss
 ^Check(%r: Recipe<Attr>):
   %v = frame.Use obj : B
   %is_object = val.IsObject %v : Bool
@@ -311,7 +314,7 @@ arm py.GetAttr.GetattributeOverridden split entry(getattribute_overridden)
   %o = val.AsObject %v : Obj
   %instance_version = obj.InstanceVersion %o, %r : Bool
   cf.Check %instance_version
-  %default_eval_frame = call.Leaf @default_eval_frame(%thread) : Bool
+  %default_eval_frame = frame.DefaultEvalFrame %thread : Bool
   cf.Check %default_eval_frame
   %attr_frame_ready = call.Leaf @attr_frame_ready(%thread, %r) : Bool
   cf.Check %attr_frame_ready
@@ -375,22 +378,40 @@ arm py.GetAttr.Generic split
 }
 
 // Shape evidence: the site's recipe when it holds a shape read
-extern helper @admitted_shape(%f: Fb<Attr>, %n: Name)
-  cases(hit(%r: Recipe<Attr>), absent())
-  effects(reads)
+macro fb.AdmittedShape(%f: Fb<Attr>)
+  cases(hit(%r: Recipe<Attr>), cold absent())
+  effects()
   feedback(read(entry.kind), read(entry.type_version), read(entry.shape), read(entry.offset))
-  c _PyAttr_AdmittedShape as bool_out_hit
-  evidence(
-    review: "pycore_attr_recipe.h: the entry is the recipe when its read kind is a shape read.",
-    contract: "Reads the entry only; no callee, no failure.");
+  c _PyAttr_AdmittedShape
+{
+^entry:
+  %shapes_built = obj.ShapesBuilt : Bool
+  cf.Branch %shapes_built -> ^Version, cold ^Absent
+^Version:
+  %tv = fb.Load %f, type_version : U32
+  %live = arith.Ne %tv, 0 : Bool
+  cf.Branch %live -> ^Kind, cold ^Absent
+^Kind:
+  %read = fb.Load %f, kind : U32
+  %shape_read = arith.Eq %read, FbRead.SHAPE : Bool
+  cf.Branch %shape_read -> ^Hit, cold ^Absent
+^Hit:
+  %owner_shape = fb.Load %f, shape : U32
+  %slot = fb.Load %f, offset : U32
+  %r = fb.MakeRecipe {AttrRecipe.type_version = %tv, AttrRecipe.aux = %owner_shape,
+      AttrRecipe.offset = %slot, AttrRecipe.read_kind = %read} : Recipe<Attr>
+  cf.Exit hit(%r)
+^Absent:
+  cf.Exit absent
+}
 
 // The owner's shape is the recipe's.  An owner has a shape only while it has
 // valid inline values, and a shape names the slots that are filled.
 extern primitive obj.ShapeCurrent(%o: Obj, %r: Recipe<Attr>)
   -> Bool
   effects(reads)
-  requires(type_version(o, r))
-  test(has_values(o))
+  requires(obj.TypeIs(o, r))
+  test(obj.HasValues(o))
   c _PyAttr_ShapeCurrent as bool
   evidence(
     review: "pycore_attr_recipe.h: the shape byte of the inline values equals the recipe's.",
@@ -401,7 +422,7 @@ extern primitive obj.ShapeCurrent(%o: Obj, %r: Recipe<Attr>)
 extern primitive obj.BorrowShapeSlot(%o: Obj, %r: Recipe<Attr>)
   -> B
   effects(reads)
-  requires(type_version(o, r), has_values(o))
+  requires(obj.TypeIs(o, r), obj.HasValues(o))
   c _PyAttr_BorrowValueSlotFilled as borrow
   evidence(
     review: "pycore_attr_recipe.h: the word at the recipe's offset; asserted not NULL.",
@@ -413,7 +434,7 @@ extern helper @poly_shape(%fr: Frame, %f: Fb<Attr>, %o: Obj)
   cases(hit(%r: Recipe<Attr>), absent())
   effects(reads)
   feedback(read(entry.rows))
-  ensures(hit.type_version(o, r), hit.has_values(o))
+  ensures(hit.obj.TypeIs(o, r), hit.obj.HasValues(o))
   c _PyAttr_PolyShape as bool_out_hit
   evidence(
     review: "pycore_attr_recipe.h: the row of the owner's version whose shape is the owner's.",
@@ -426,7 +447,7 @@ arm py.GetAttr.Shape inline over(locals: TL; rest) entry(shape)
   exits(next, miss)
 {
 ^entry:
-  call.Leaf @admitted_shape(%fb, %name) -> hit ^Check, absent miss
+  fb.AdmittedShape %fb -> hit ^Check, absent miss
 ^Check(%r: Recipe<Attr>):
   %v = frame.Use obj : B
   %is_object = val.IsObject %v : Bool
@@ -462,23 +483,39 @@ arm py.GetAttr.PolyShape inline over(locals: TL; rest)
 }
 
 // Further lookup paths.  Each arm reads the recipe its site's entry holds
-// and guards every correlated fact before it duplicates the result.
+// and guards every correlated fact before it duplicates the result.  An
+// entry that holds neither a type version nor a class or keys version was
+// cleared.
 
-extern helper @admitted_recipe(%f: Fb<Attr>, %n: Name)
-  cases(hit(%r: Recipe<Attr>), absent())
-  effects(reads)
+macro fb.AdmittedRecipe(%f: Fb<Attr>)
+  cases(hit(%r: Recipe<Attr>), cold absent())
+  effects()
   feedback(read(entry.kind), read(entry.type_version), read(entry.keys_version), read(entry.offset), read(entry.class_value))
-  c _PyAttr_AdmittedRecipe as bool_out_hit
-  evidence(
-    review: "pycore_attr_recipe.h: the entry is the recipe when it holds a type, class or keys"
-            "version.",
-    contract: "Reads the entry only; no callee, no failure.");
+  c _PyAttr_AdmittedRecipe
+{
+^entry:
+  %tv = fb.Load %f, type_version : U32
+  %cv = fb.Load %f, keys_version : U32
+  %versions = arith.Or %tv, %cv : U32
+  %live = arith.Ne %versions, 0 : Bool
+  cf.Branch %live -> ^Hit, cold ^Absent
+^Hit:
+  %slot = fb.Load %f, offset : U32
+  %read = fb.Load %f, kind : U32
+  %value = fb.Load %f, class_value : Obj<ValueGuarded>
+  %r = fb.MakeRecipe {AttrRecipe.type_version = %tv, AttrRecipe.aux = %cv,
+      AttrRecipe.offset = %slot, AttrRecipe.read_kind = %read,
+      AttrRecipe.class_value = %value} : Recipe<Attr>
+  cf.Exit hit(%r)
+^Absent:
+  cf.Exit absent
+}
 
 macro obj.IsModule(%o: Obj)
   -> Bool
   effects(reads(Object.type))
   feedback()
-  test(exact<module>(o))
+  test(obj.IsExact(o, module))
 {
 ^entry:
   %type = obj.LoadField %o, Object.type : Obj<Type>
@@ -491,7 +528,7 @@ macro obj.IsModule(%o: Obj)
 extern primitive obj.ModuleEntry(%o: Obj, %r: Recipe<Attr>)
   -> Maybe<B>
   effects(reads)
-  requires(exact<module>(o))
+  requires(obj.IsExact(o, module))
   c _PyAttr_ModuleEntry as borrow
   evidence(
     review: "pycore_attr_recipe.h: keys version, entry count and value of the module's dictionary.",
@@ -501,7 +538,7 @@ extern primitive obj.ModuleEntry(%o: Obj, %r: Recipe<Attr>)
 extern primitive obj.HintedEntry(%o: Obj, %n: Name, %r: Recipe<Attr>)
   -> Maybe<B>
   effects(reads)
-  requires(type_version(o, r))
+  requires(obj.TypeIs(o, r))
   c _PyAttr_HintedEntry as borrow
   evidence(
     review: "pycore_attr_recipe.h: the managed dict's combined keys at the hint, key identity.",
@@ -511,7 +548,7 @@ extern primitive obj.HintedEntry(%o: Obj, %n: Name, %r: Recipe<Attr>)
 extern primitive obj.BorrowMemberSlot(%o: Obj, %r: Recipe<Attr>)
   -> Maybe<B>
   effects(reads)
-  requires(type_version(o, r))
+  requires(obj.TypeIs(o, r))
   c _PyAttr_BorrowValueSlot as borrow
   evidence(
     review: "pycore_attr_recipe.h: the word at the recipe's offset in the owner.",
@@ -520,7 +557,7 @@ extern primitive obj.BorrowMemberSlot(%o: Obj, %r: Recipe<Attr>)
 extern primitive obj.BorrowPointerSlot(%o: Obj, %r: Recipe<Attr>)
   -> Maybe<B>
   effects(reads)
-  requires(type_version(o, r))
+  requires(obj.TypeIs(o, r))
   c _PyAttr_BorrowPointerSlot as borrow
   evidence(
     review: "pycore_attr_recipe.h: a PyObject * field of the owner as an object word.",
@@ -547,7 +584,7 @@ extern primitive obj.BuiltinMetaclass(%o: Obj)
 extern primitive obj.LazyDictAbsent(%o: Obj, %r: Recipe<Attr>)
   -> Bool
   effects(reads)
-  requires(type_version(o, r))
+  requires(obj.TypeIs(o, r))
   c _PyAttr_LazyDictAbsent as bool
   evidence(
     review: "pycore_attr_recipe.h: the dictionary slot at the recipe's offset holds NULL.",
@@ -567,7 +604,7 @@ arm py.GetAttr.Module inline entry(module)
   exits(next, miss)
 {
 ^entry:
-  call.Leaf @admitted_recipe(%fb, %name) -> hit ^Check, absent miss
+  fb.AdmittedRecipe %fb -> hit ^Check, absent miss
 ^Check(%r: Recipe<Attr>):
   %v = frame.Use obj : B
   %is_object = val.IsObject %v : Bool
@@ -590,7 +627,7 @@ arm py.GetAttr.Hint inline entry(hint)
   exits(next, miss)
 {
 ^entry:
-  call.Leaf @admitted_recipe(%fb, %name) -> hit ^Check, absent miss
+  fb.AdmittedRecipe %fb -> hit ^Check, absent miss
 ^Check(%r: Recipe<Attr>):
   %v = frame.Use obj : B
   %is_object = val.IsObject %v : Bool
@@ -613,7 +650,7 @@ arm py.GetAttr.ValueSlot inline over(locals: TL; rest) entry(value_slot)
   exits(next, miss)
 {
 ^entry:
-  call.Leaf @admitted_recipe(%fb, %name) -> hit ^Check, absent miss
+  fb.AdmittedRecipe %fb -> hit ^Check, absent miss
 ^Check(%r: Recipe<Attr>):
   %v = frame.Use obj : B
   %is_object = val.IsObject %v : Bool
@@ -636,7 +673,7 @@ arm py.GetAttr.PointerSlot inline entry(pointer_slot)
   exits(next, miss)
 {
 ^entry:
-  call.Leaf @admitted_recipe(%fb, %name) -> hit ^Check, absent miss
+  fb.AdmittedRecipe %fb -> hit ^Check, absent miss
 ^Check(%r: Recipe<Attr>):
   %v = frame.Use obj : B
   %is_object = val.IsObject %v : Bool
@@ -659,7 +696,7 @@ arm py.GetAttr.Class inline over(locals: TT; rest) entry(class_)
   exits(next, miss)
 {
 ^entry:
-  call.Leaf @admitted_recipe(%fb, %name) -> hit ^Check, absent miss
+  fb.AdmittedRecipe %fb -> hit ^Check, absent miss
 ^Check(%r: Recipe<Attr>):
   %v = frame.Use obj : B
   %is_object = val.IsObject %v : Bool
@@ -680,7 +717,7 @@ arm py.GetAttr.NonDescriptorValues inline entry(nondescriptor_values)
   exits(next, miss)
 {
 ^entry:
-  call.Leaf @admitted_recipe(%fb, %name) -> hit ^Check, absent miss
+  fb.AdmittedRecipe %fb -> hit ^Check, absent miss
 ^Check(%r: Recipe<Attr>):
   %v = frame.Use obj : B
   %is_object = val.IsObject %v : Bool
@@ -702,7 +739,7 @@ arm py.GetAttr.NonDescriptorNoDict inline entry(nondescriptor_no_dict)
   exits(next, miss)
 {
 ^entry:
-  call.Leaf @admitted_recipe(%fb, %name) -> hit ^Check, absent miss
+  fb.AdmittedRecipe %fb -> hit ^Check, absent miss
 ^Check(%r: Recipe<Attr>):
   %v = frame.Use obj : B
   %is_object = val.IsObject %v : Bool
@@ -728,15 +765,24 @@ point py.GetMethod.Done(current, next_head, clear) keep() spent(obj) defs(callab
 
 // Method evidence: the site's recipe when it names an unshadowed method of
 // the observed type
-extern helper @admitted_method(%f: Fb<Attr>, %n: Name)
-  cases(hit(%r: Recipe<Attr>), absent())
-  effects(reads)
+macro fb.AdmittedMethod(%f: Fb<Attr>)
+  cases(hit(%r: Recipe<Attr>), cold absent())
+  effects()
   feedback(read(entry.type_version), read(entry.class_value))
-  c _PyAttr_AdmittedMethod as bool_out_hit
-  evidence(
-    review: "pycore_attr_recipe.h: the entry is the recipe when it holds a live type version and a"
-            "method.",
-    contract: "Reads the entry only; no callee, no failure.");
+  c _PyAttr_AdmittedMethod
+{
+^entry:
+  %tv = fb.Load %f, type_version : U32
+  %live = arith.Ne %tv, 0 : Bool
+  cf.Branch %live -> ^Hit, cold ^Absent
+^Hit:
+  %value = fb.Load %f, class_value : Obj<ValueGuarded>
+  %r = fb.MakeRecipe {AttrRecipe.type_version = %tv, AttrRecipe.values_layout = true,
+      AttrRecipe.class_value = %value} : Recipe<Attr>
+  cf.Exit hit(%r)
+^Absent:
+  cf.Exit absent
+}
 
 // The method object the recipe caches, under its guard
 extern primitive obj.ReceiverValid(%o: Obj, %r: Recipe<Attr>)
@@ -751,7 +797,7 @@ extern helper @poly_method(%fr: Frame, %f: Fb<Attr>, %o: Obj)
   cases(hit(%r: Recipe<Attr>), absent())
   effects(reads)
   feedback(read(entry.rows))
-  ensures(hit.type_version(o, r))
+  ensures(hit.obj.TypeIs(o, r))
   c _PyAttr_PolyMethod as bool_out_hit
   evidence(
     review: "pycore_attr_recipe.h: the row of the owner's type version in the site's poly table.",
@@ -865,7 +911,7 @@ arm py.GetMethod.MethodValues inline over(locals: TTL; rest) entry(method_values
   exits(next, miss)
 {
 ^entry:
-  call.Leaf @admitted_method(%fb, %name) -> hit ^Check, absent miss
+  fb.AdmittedMethod %fb -> hit ^Check, absent miss
 ^Check(%r: Recipe<Attr>):
   %v = frame.Use obj : B
   %is_object = val.IsObject %v : Bool
@@ -912,7 +958,7 @@ arm py.GetMethod.Module inline entry(module)
   exits(next, miss)
 {
 ^entry:
-  call.Leaf @admitted_recipe(%fb, %name) -> hit ^Check, absent miss
+  fb.AdmittedRecipe %fb -> hit ^Check, absent miss
 ^Check(%r: Recipe<Attr>):
   %v = frame.Use obj : B
   %is_object = val.IsObject %v : Bool
@@ -960,7 +1006,7 @@ arm py.GetMethod.NoDict inline over(locals: TTL; rest) entry(no_dict)
   exits(next, miss)
 {
 ^entry:
-  call.Leaf @admitted_recipe(%fb, %name) -> hit ^Check, absent miss
+  fb.AdmittedRecipe %fb -> hit ^Check, absent miss
 ^Check(%r: Recipe<Attr>):
   %v = frame.Use obj : B
   %is_object = val.IsObject %v : Bool
@@ -983,7 +1029,7 @@ arm py.GetMethod.LazyDict inline entry(lazy_dict)
   exits(next, miss)
 {
 ^entry:
-  call.Leaf @admitted_recipe(%fb, %name) -> hit ^Check, absent miss
+  fb.AdmittedRecipe %fb -> hit ^Check, absent miss
 ^Check(%r: Recipe<Attr>):
   %v = frame.Use obj : B
   %is_object = val.IsObject %v : Bool
@@ -1008,7 +1054,7 @@ arm py.GetMethod.ClassMethod inline entry(classmethod)
   exits(next, miss)
 {
 ^entry:
-  call.Leaf @admitted_recipe(%fb, %name) -> hit ^Check, absent miss
+  fb.AdmittedRecipe %fb -> hit ^Check, absent miss
 ^Check(%r: Recipe<Attr>):
   %v = frame.Use obj : B
   %is_object = val.IsObject %v : Bool

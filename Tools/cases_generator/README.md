@@ -12,10 +12,14 @@ What's currently here:
   its checker and the declared catalogs
 - `rop_eval.py`, `rop_eval_table.py`: the reference evaluator, a graph
   interpreter checked against the build, and the C tables it reads
+- `rop_expand.py`: macro expansion and fact propagation over checked arm
+  graphs, shared by the C lowering, the templates and the evaluator
 - `rop_cgen.py`: lowering of the checked definitions to C
 - `rop_generator.py`: writes the interpreter cases, the completion arms of
-  `gen_return`, the dispatch tables, the stencil declarations, and
-  `Include/internal/pycore_rop_metadata.h`
+  `gen_return`, the dispatch tables, the stencil declarations,
+  `Include/internal/pycore_rop_metadata.h`, and
+  `Include/internal/pycore_rop_macros.h`, the macros declared `c SYMBOL` as
+  C functions for the runtime C that calls them
 - `ir_metadata_generator.py`: writes the handler formats and other tables of
   the register IR to `Include/internal/pycore_ir_metadata.h`
 - `regcfg_metadata_generator.py`: writes the translator's rows of the stack

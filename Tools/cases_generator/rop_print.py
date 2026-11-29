@@ -10,8 +10,8 @@ import re
 from dataclasses import dataclass, field, replace
 from typing import Iterable
 
-from rop_catalog import ENVIRONMENT, Handle, Scalar, Wrap
-from rop_model import (RESULT_CASE, Advance, Arm, Binding, BoolLit, Branch, Call, CallTerm,
+from rop_catalog import ENVIRONMENT, Handle, Scalar, Wrap, fact_text
+from rop_model import (RESULT_CASE, Arm, flat_stmts, Binding, BoolLit, Branch, Call, CallTerm,
                        Contract, Decl, Diagnostic, Each, Edge, EffectDecl, Freq, MISS, EnumDecl, EnumType,
                        Exit, Expr, Extern, FactUse, Family, Goto, Graph, Guard, HandleType,
                        Let, Macro, NOWHERE, Name, Nat, Null, PairType, Param, Point, Publish,
@@ -22,6 +22,8 @@ from rop_model import (RESULT_CASE, Advance, Arm, Binding, BoolLit, Branch, Call
 from rop_ssa import temp_hint
 
 WIDTH = 100
+# Operations written with no result type: they yield Unit
+NO_RESULT_OPS = frozenset(("obj.InitField", "own.Close"))
 PY = "py."
 HOME_HANDLES = frozenset((Handle.Src, Handle.Dst, Handle.Local, Handle.Cell, Handle.Free,
                           Handle.Part, Handle.Args, Handle.IterPair, Handle.SendWindow))
@@ -184,6 +186,11 @@ def op_text(c: Call, sc: Scope) -> str:
     args = [operand_text(a, sc) for a in c.args]
     if "." not in c.callee:
         return f"call.Leaf @{c.callee}({', '.join(args)})"
+    if c.callee == "own.Take" and len(args) == 2:
+        return f"own.Take {args[0]}[{args[1]}]"
+    if c.callee == "fb.MakeRecipe":
+        pairs = (f"{args[i]} = {args[i + 1]}" for i in range(0, len(args), 2))
+        return f"fb.MakeRecipe {{{', '.join(pairs)}}}"
     return c.callee + (" " + ", ".join(args) if args else "")
 
 
@@ -224,8 +231,7 @@ def _schemas(schemas: tuple[str, ...]) -> str:
 
 
 def _fact(f: FactUse) -> str:
-    type_arg = f"<{f.type_arg.name}>" if f.type_arg else ""
-    return f"{f.fact.value}{type_arg}({', '.join(f.subjects)})"
+    return fact_text(f.fact, f.type_arg, f.subjects)
 
 
 def _result(r: Result) -> str:
@@ -259,6 +265,8 @@ def _contract(c: Contract, feedback: bool, exits: bool) -> list[str]:
         lines.append(f"  borrows{_names(c.borrows)}")
     if c.spends:
         lines.append(f"  spends{_names(c.spends)}")
+    if c.inits:
+        lines.append(f"  inits{_names(c.inits)}")
     if c.requires:
         lines.append(f"  requires({', '.join(_fact(f) for f in c.requires)})")
     if c.ensures:
@@ -298,6 +306,8 @@ class GraphPrinter:
         self.sc = sc
         self.is_arm = is_arm
         self.lines: list[str] = []
+        # The indentation of statements: deeper inside a cf.Each body
+        self.indent = 2
 
     def operand(self, e: Expr) -> Expr:
         sc = self.sc
@@ -325,12 +335,22 @@ class GraphPrinter:
             raise fail(sc.definition, f"let {s.name}: only an operation can be bound")
         c = replace(s.value, args=tuple(self.operand(a) for a in s.value.args))
         head = "" if s.name == "_" else f"%{s.name} = "
-        self.lines.extend(_wrap(head, f"{op_text(c, sc)} : {type_text(s.type)}", 2))
+        typed = "" if c.callee in NO_RESULT_OPS else f" : {type_text(s.type)}"
+        self.lines.extend(_wrap(head, f"{op_text(c, sc)}{typed}", self.indent))
 
     def stmt(self, s: Stmt) -> None:
-        self.lines.extend(_comments(s.comments, 2))
+        self.lines.extend(_comments(s.comments, self.indent))
         if isinstance(s, Let):
             self.emit_let(s)
+        elif isinstance(s, Each):
+            pad = " " * self.indent
+            self.lines.append(f"{pad}cf.Each %{s.index} = {operand_text(s.lo, self.sc)} to "
+                              f"{operand_text(s.hi, self.sc)} {{")
+            self.indent += 2
+            for b in s.body:
+                self.stmt(b)
+            self.indent -= 2
+            self.lines.append(f"{pad}}}")
         elif isinstance(s, Guard):
             cond = self.operand(s.cond)
             self.lines.append(f"  cf.Check {operand_text(cond, self.sc)}")
@@ -377,13 +397,6 @@ class GraphPrinter:
                 cases.append((word + e.case,
                               _successor(replace(self.edge(e), freq=None), sc, default)))
             self.lines.extend(_cases(op_text(c, sc), cases, 2))
-        elif isinstance(t, Each):
-            over = operand_text(self.operand(t.over), sc)
-            limit = "length" if t.limit is None else str(t.limit)
-            self.lines.append(f"  cf.Each {over} limit {limit} body ^{t.body} exhaust "
-                              f"{_target(self.target(t.exhaust), sc)}")
-        elif isinstance(t, Advance):
-            self.lines.append(f"  cf.Advance ^{t.body}")
         else:
             assert isinstance(t, Exit)
             self.exit(t)
@@ -415,11 +428,15 @@ class GraphPrinter:
                 sc.used.add(p.name)
                 sc.values.add(p.name)
                 sc.types[p.name] = p.type
-            for s in b.stmts:
+            for s in flat_stmts(b.stmts):
                 if isinstance(s, Let):
                     sc.used.add(s.name)
                     sc.values.add(s.name)
                     sc.types[s.name] = s.type
+                elif isinstance(s, Each):
+                    sc.used.add(s.index)
+                    sc.values.add(s.index)
+                    sc.types[s.index] = ScalarType(Scalar.Size)
         out = ["{"]
         for b in g.blocks:
             self.lines = []
@@ -490,13 +507,15 @@ def _decl_body(d: Decl, sigs: Signatures) -> list[str]:
                 f"  {_result(d.result)}"] + _contract(d.contract, True, False)
         if d.test:
             head.append(f"  test({', '.join(_fact(f) for f in d.test)})")
+        if d.c_symbol is not None:
+            head.append(f"  c {d.c_symbol}")
         if d.graph is None:
             return head + ["  pending;"]
         return head + _graph_lines(d.name, sigs, d.params, d.graph, False)
     if isinstance(d, Layout):
         return _layout(d)
     if isinstance(d, FactDecl):
-        return ([f"fact {d.fact.value}{_schemas(d.type_params)}{_params(d.params)}"]
+        return ([f"fact {d.fact.spelling}{_schemas(d.type_params)}{_params(d.params)}"]
                 + _graph_lines(d.name, sigs, d.params, d.graph, False))
     assert isinstance(d, Extern)
     name = d.name if "." in d.name else "@" + d.name
@@ -542,6 +561,8 @@ def _layout(d: Layout) -> list[str]:
         a = d.dealloc
         head += f" dealloc {a.kind.value}" + (_names(a.fields) if a.fields else "") + (
             f"({a.symbol})" if a.symbol else "")
+    if d.alloc is not None:
+        head += f" alloc({d.alloc})"
     lines = [head + " {"]
     for f in d.fields:
         lines.extend(_comments(f.comments, 2))

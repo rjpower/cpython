@@ -107,7 +107,9 @@ class InlineRowBinaryTests(unittest.TestCase):
         cls.calls = interpreter_code(cls.text)
 
     def test_the_declared_rows_are_declared(self):
-        self.assertIn("_PyRop_PushExact", self.symbols)
+        # Rows become macros over time, so check only that the policy has
+        # rows to apply to; the test below would pass on an empty list
+        self.assertTrue(self.symbols)
 
     def test_the_interpreter_calls_no_declared_row(self):
         for symbol in self.symbols:

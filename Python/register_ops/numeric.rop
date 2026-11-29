@@ -30,7 +30,7 @@ point py.Unary.Done(current, next_head, clear) keep() spent(value) defs(dst);
 extern primitive val.IntBinaryApplies(%op: Enum<Numeric>, %a: B, %b: B)
   -> Bool
   effects()
-  test(inline_int(a), inline_int(b))
+  test(val.IsInlineInt(a), val.IsInlineInt(b))
   c _PyRop_IntBinaryApplies as bool
   evidence(
     review: "Reviewed BN. pycore_rop_rows.h: both words inline ints, and the operator defined for"
@@ -50,7 +50,7 @@ extern primitive arith.IntOpAdmits(%op: Enum<Numeric>, %b: Scaled51)
 extern helper @int_binary(%op: Enum<Numeric>, %a: Scaled51, %b: Scaled51)
   -> O
   effects(allocates)
-  ensures(result.exact<int>(result))
+  ensures(result.obj.IsExact(result, int))
   c _PyRop_IntBinary as value_or_null
   evidence(
     review: "Reviewed BN. pycore_rop_rows.h: the old _BINARY_OP_*_INT uops, on scaled values where"
@@ -63,7 +63,7 @@ extern helper @int_binary(%op: Enum<Numeric>, %a: Scaled51, %b: Scaled51)
 extern primitive val.FloatBinaryApplies(%op: Enum<Numeric>, %a: B, %b: B)
   -> Bool
   effects()
-  test(inline_number(a), inline_number(b))
+  test(val.IsInlineNumber(a), val.IsInlineNumber(b))
   c _PyRop_FloatBinaryApplies as bool
   evidence(
     review: "Reviewed BN; AR adds power. pycore_rop_rows.h: the float operand pair, and an"
@@ -104,7 +104,8 @@ extern primitive arith.FloatOpAdmits(%op: Enum<Numeric>, %a: F64, %b: F64, %z: F
 extern primitive val.BinaryInlineKind(%op: Enum<Numeric>, %a: B, %b: B)
   cases(int(), float(), cold other())
   effects()
-  ensures(int.inline_int(a), int.inline_int(b), float.inline_number(a), float.inline_number(b))
+  ensures(int.val.IsInlineInt(a), int.val.IsInlineInt(b), float.val.IsInlineNumber(a),
+      float.val.IsInlineNumber(b))
   c _PyRop_BinaryInlineKind as case_index
   evidence(
     review: "JC. pycore_rop_rows.h: _PyRop_IntBinaryApplies, then the float operand pair with"
@@ -116,7 +117,7 @@ macro obj.FloatResult(%v: F64)
   -> O
   effects(allocates)
   feedback()
-  ensures(result.exact<float>(result))
+  ensures(result.obj.IsExact(result, float))
 {
 ^entry:
   val.FloatWord %v -> hit ^Done, cold absent ^NaN
@@ -132,11 +133,11 @@ macro obj.FloatResult(%v: F64)
 extern primitive obj.TextBinaryApplies(%op: Enum<Numeric>, %a: B, %b: B)
   -> Bool
   effects()
-  test(exact<str>(a), exact<str>(b))
+  test(obj.IsExact(a, str), obj.IsExact(b, str))
   c _PyRop_TextBinaryApplies as bool
   evidence(
     review: "Reviewed BN. pycore_rop_rows.h: the in-place add, and both words objects of exact"
-            "type str. Establishes exact<str>(a) and exact<str>(b).",
+            "type str. Establishes obj.IsExact(a, str) and obj.IsExact(b, str).",
     contract: "Reads the type words and the operator: no memory, no failure, no callback.");
 
 // Records the operand types of the sampled pair as type versions, and clears
@@ -210,7 +211,7 @@ arm py.Binary.Int shared over(op: NB_INPLACE_ADD, NB_SUBTRACT, NB_INPLACE_SUBTRA
   effects(writes, allocates, releases on (dst))
   feedback()
   exits(next, miss)
-  ensures(next.exact<int>(dst))
+  ensures(next.obj.IsExact(dst, int))
 {
 ^entry:
   %l = frame.Use x : B
@@ -234,7 +235,7 @@ arm py.Binary.Float shared over(op: NB_INPLACE_ADD, NB_SUBTRACT, NB_INPLACE_SUBT
   effects(writes, allocates, releases on (dst))
   feedback()
   exits(next, miss)
-  ensures(next.exact<float>(dst))
+  ensures(next.obj.IsExact(dst, float))
 {
 ^entry:
   %l = frame.Use x : B
@@ -257,7 +258,7 @@ arm py.Binary.Text shared
   effects(writes, allocates, releases on (dst))
   feedback()
   exits(next, miss)
-  ensures(next.exact<str>(dst))
+  ensures(next.obj.IsExact(dst, str))
 {
 ^entry:
   %l = frame.Use x : B
@@ -382,7 +383,7 @@ extern helper @append_text(x: Src, %r: B)
   cases(ok(%z: O), err(%e: Err))
   effects(reads, writes, allocates, raises, runs_python)
   spends(x)
-  ensures(ok.exact<str>(z))
+  ensures(ok.obj.IsExact(z, str))
   c _PyRop_AppendText as value_or_null
   evidence(
     review: "Reviewed BN. ceval.c: the old _BINARY_OP_INPLACE_ADD_UNICODE, whose left operand is"
@@ -395,7 +396,7 @@ arm py.AppendText.Text shared
   effects(reads, writes, allocates, raises, runs_python, releases on (dst))
   feedback()
   exits(next, miss, raise)
-  ensures(next.exact<str>(dst))
+  ensures(next.obj.IsExact(dst, str))
 {
 ^entry:
   %l = frame.Use x : B

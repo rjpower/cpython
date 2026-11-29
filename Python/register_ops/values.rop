@@ -19,7 +19,7 @@ extern helper @code_constant(%fr: Frame, %i: U16)
 extern helper @small_int(%i: U16)
   -> O
   effects()
-  ensures(result.inline_int(result))
+  ensures(result.val.IsInlineInt(result))
   c _PyRop_SmallInt as value
   evidence(
     review: "pycore_rop_rows.h: the inline int i (LOAD_SMALL_INT's oparg).",
@@ -50,7 +50,7 @@ arm py.Const.Small inline select(small)
   effects(writes, releases on (dst))
   feedback()
   exits(next)
-  ensures(next.inline_int(dst))
+  ensures(next.val.IsInlineInt(dst))
 {
 ^entry:
   %v = call.Leaf @small_int(%index) : O

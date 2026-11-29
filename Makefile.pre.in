@@ -1457,6 +1457,7 @@ PYTHON_HEADERS= \
 		$(srcdir)/Include/internal/pycore_ir_outcomes.h \
 		$(srcdir)/Include/internal/pycore_ir_source.h \
 		$(srcdir)/Include/internal/pycore_regcfg_metadata.h \
+		$(srcdir)/Include/internal/pycore_rop_macros.h \
 		$(srcdir)/Include/internal/pycore_rop_metadata.h \
 		$(srcdir)/Include/internal/pycore_rop_rows.h \
 		$(srcdir)/Include/internal/pycore_iterobject.h \
@@ -2255,6 +2256,7 @@ regen-rop:
 	    --targets $(srcdir)/Python/ir_targets.h.new \
 	    --metadata $(srcdir)/Include/internal/pycore_rop_metadata.h.new \
 	    --stencil-decls $(srcdir)/Python/generated_jit_stencil_decls.h.new \
+	    --macros $(srcdir)/Include/internal/pycore_rop_macros.h.new \
 	    --eval-table $(srcdir)/Modules/_testinternalcapi/rop_eval_table.c.h.new
 	$(UPDATE_FILE) --create $(srcdir)/Python/generated_rop_cases.c.h $(srcdir)/Python/generated_rop_cases.c.h.new
 	$(UPDATE_FILE) --create $(srcdir)/Python/generated_rop_completions.c.h $(srcdir)/Python/generated_rop_completions.c.h.new
@@ -2263,6 +2265,7 @@ regen-rop:
 	$(UPDATE_FILE) --create $(srcdir)/Include/internal/pycore_rop_metadata.h $(srcdir)/Include/internal/pycore_rop_metadata.h.new
 	$(UPDATE_FILE) --create $(srcdir)/Python/generated_jit_stencil_decls.h $(srcdir)/Python/generated_jit_stencil_decls.h.new
 	$(UPDATE_FILE) --create $(srcdir)/Modules/_testinternalcapi/rop_eval_table.c.h $(srcdir)/Modules/_testinternalcapi/rop_eval_table.c.h.new
+	$(UPDATE_FILE) --create $(srcdir)/Include/internal/pycore_rop_macros.h $(srcdir)/Include/internal/pycore_rop_macros.h.new
 
 .PHONY: regen-ir-metadata
 regen-ir-metadata:

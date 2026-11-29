@@ -8,40 +8,17 @@ family py.Const(dst: Dst, index: U16)
 
 point py.Const.Done(current, next_head, clear) keep() spent() defs(dst);
 
-extern helper @code_constant(%fr: Frame, %i: U16)
-  -> O
-  effects(reads)
-  c _PyRop_CodeConstant as value
-  evidence(
-    review: "pycore_rop_rows.h: a new owner of the code object's constant i.",
-    contract: "The index is in range (the compiler's). A count, no memory, no Python, no failure.");
-
-extern helper @small_int(%i: U16)
-  -> O
-  effects()
-  ensures(result.val.IsInlineInt(result))
-  c _PyRop_SmallInt as value
-  evidence(
-    review: "pycore_rop_rows.h: the inline int i (LOAD_SMALL_INT's oparg).",
-    contract: "Bit arithmetic: no memory, no count, no failure.");
-
-extern helper @common_constant(%i: U16)
-  -> O
-  effects(reads)
-  c _PyRop_CommonConstant as value
-  evidence(
-    review: "pycore_rop_rows.h: a new owner of _PyInterpreterState's common constant i"
-            "(LOAD_COMMON_CONSTANT's oparg).",
-    contract: "The index is in range. A count of an immortal object: no memory, no Python, no"
-              "failure.");
-
 arm py.Const.Pool inline select(pool) over(locals: T; rest)
   effects(reads, writes, releases on (dst))
   feedback()
   exits(next)
 {
 ^entry:
-  %v = call.Leaf @code_constant(%frame, %index) : O
+  %code = obj.LoadField %frame, Frame.executable : Obj<Code>
+  %consts = obj.LoadField %code, Code.consts : Obj<Tuple>
+  %i = arith.Add %index, 0 : Size
+  %c = obj.LoadField %consts, Tuple.items[%i] : B
+  %v = own.Dup %c : O
   frame.Publish {dst = %v} retire [old dst] at py.Const.Done
   cf.Exit next
 }
@@ -53,7 +30,8 @@ arm py.Const.Small inline select(small)
   ensures(next.val.IsInlineInt(dst))
 {
 ^entry:
-  %v = call.Leaf @small_int(%index) : O
+  %n = arith.Add %index, 0 : I64
+  %v = val.FromInlineInt %n : O
   frame.Publish {dst = %v} retire [old dst] at py.Const.Done
   cf.Exit next
 }
@@ -64,7 +42,10 @@ arm py.Const.Common inline select(common) over(locals: T; rest)
   exits(next)
 {
 ^entry:
-  %v = call.Leaf @common_constant(%index) : O
+  %interp = obj.LoadField %thread, Thread.interp : Obj<Interp>
+  %i = arith.Add %index, 0 : Size
+  %c = obj.LoadField %interp, Interp.common_consts[%i] : B
+  %v = own.Dup %c : O
   frame.Publish {dst = %v} retire [old dst] at py.Const.Done
   cf.Exit next
 }

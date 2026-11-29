@@ -70,6 +70,8 @@ layout Method : Object c PyMethodObject exact(method) dealloc owns(func, self) {
 }
 
 layout Code : Object c PyCodeObject exact(code) dealloc custom(code_dealloc) {
+  // The tuple of the code's constants
+  consts: Ptr<Tuple> init c co_consts;
 }
 
 layout Frame c _PyInterpreterFrame dealloc custom(_PyFrame_ClearExceptCode) {
@@ -97,6 +99,8 @@ layout Thread c PyThreadState {
 }
 
 layout Interp c PyInterpreterState {
+  // The interpreter's roots for LOAD_COMMON_CONSTANT, immortal and set at start
+  common_consts: Inline<Array<B>> init c common_consts;
   // The PEP 523 hook: NULL runs frames in this evaluator
   eval_frame: Ptr<Raw> mutable c eval_frame;
 }

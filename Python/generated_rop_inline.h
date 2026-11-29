@@ -66,6 +66,10 @@ static_assert(sizeof(((PyMethodObject *)0)->im_weakreflist) == sizeof(PyObject *
               "layout Method.weakrefs: PyMethodObject.im_weakreflist is not the size of PyObject *");
 static_assert(_Generic(((PyMethodObject *)0)->im_weakreflist, PyObject *: 1, const PyObject *: 1, default: 0),
               "layout Method.weakrefs: PyMethodObject.im_weakreflist is not PyObject *");
+static_assert(sizeof(((PyCodeObject *)0)->co_consts) == sizeof(PyTupleObject *),
+              "layout Code.consts: PyCodeObject.co_consts is not the size of PyTupleObject *");
+static_assert(_Generic(((PyCodeObject *)0)->co_consts, PyTupleObject *: 1, const PyTupleObject *: 1, default: 0),
+              "layout Code.consts: PyCodeObject.co_consts is not PyTupleObject *");
 static_assert(sizeof(((_PyInterpreterFrame *)0)->f_executable) == sizeof(PyCodeObject *),
               "layout Frame.executable: _PyInterpreterFrame.f_executable is not the size of PyCodeObject *");
 static_assert(_Generic(((_PyInterpreterFrame *)0)->f_executable, PyCodeObject *: 1, const PyCodeObject *: 1, default: 0),
@@ -112,6 +116,8 @@ static_assert(sizeof(((PyThreadState *)0)->py_recursion_remaining) == sizeof(int
               "layout Thread.recursion_remaining: PyThreadState.py_recursion_remaining is not the size of int32_t");
 static_assert(_Generic(((PyThreadState *)0)->py_recursion_remaining, int32_t: 1, default: 0),
               "layout Thread.recursion_remaining: PyThreadState.py_recursion_remaining is not int32_t");
+static_assert(sizeof(((PyInterpreterState *)0)->common_consts[0]) == sizeof(PyValue),
+              "layout Interp.common_consts: PyInterpreterState.common_consts holds PyValue elements");
 static_assert(sizeof(((PyInterpreterState *)0)->eval_frame) == sizeof(void *),
               "layout Interp.eval_frame: PyInterpreterState.eval_frame is a pointer");
 static_assert(sizeof(((_PyFbCallee *)0)->nslots) == sizeof(uint16_t),

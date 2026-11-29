@@ -54,7 +54,7 @@ designs the source layout first, so new code does not grow god files.
   (worktree `BASE/worktrees/ir91`, builds `BASE/ir91-*`); evidence, plan,
   unit rules and unit table in `E59/ir91` (`plan.md`, `common.md`,
   `int/agents.tsv`, `coordinator.md`).
-- Landed in `pyjit/ir91` (`ad1c1f08d79`, pushed):
+- Landed in `pyjit/ir91` (`c5e913978e1`, pushed):
   - the source layout (FL's design);
   - debuggers refuse to jump a caller with a call in flight, and the
     redirect machinery is gone (RJ);
@@ -88,15 +88,32 @@ designs the source layout first, so new code does not grow god files.
     within 0.5% (JIT off, five benchmarks);
   - 18 more helpers become macros (VH, three groups), with a `Maybe<V>`
     field kind for cells; about 45 more wait for constructs the language
-    lacks.
+    lacks;
+  - named C constants, `I8` scalars, acquire fields, field casts, view
+    layouts, macros that run under an object's lock (`locked(v) else`),
+    allocator-set fields; eight more helpers become macros, among them
+    `Build.Tuple` and the locked list store (VX1).
+- A whole-round review (one Opus unit; codex was at its usage limit) is in
+  loom artifact `ir91-review`.  It found three drain-order defects in rows
+  and the generator, runtime defects in frame parking, thread-state clear
+  and the jump setter, free-threaded protocol gaps, and design debts: a
+  nested model under the SSA text, a second fact engine without kills, a
+  recognised loop idiom, facts declared twice, and 76 primitives that bind
+  opaque C.  Each is assigned to a fix unit before the checkpoint.
+- The reference evaluator runs arms from the checked program against the
+  build: 124 arms covered with no mismatches (RE; merge staged on
+  `pyjit/ir91-stage` while the early full suites hold the integration
+  tree).
 - Early timing at `ad1c1f08d79` (all-29, two rounds, CPU 15): the
   interpreter runs 0.989 of the golden's time and the default `on` mode
   0.991 warm (1.023 cold). json_loads is 10% slower with equal
   instructions (layout); the join re-measures it.
-- Running: VX1 and VX2 (the constructs those helpers need, then the rows),
-  RE (reference evaluator). Then the layout moves, the `leaf` declaration
-  for the remaining helpers, the second documentation pass, and the
-  checkpoint: full suites and timing against the golden.
+- Running: VX2 (views, type facts, vacant homes, locked stores), FX (the
+  drain-order fixes and a verifier rule that a draining release is a
+  reentry), early full suites.  Then FR (runtime fixes), FM (one flat
+  model, the verifier's facts in the lowering, a declared range move), the
+  layout moves, the `leaf` declaration, the second documentation pass, and
+  the checkpoint: full suites and timing against the golden.
 - Tracing units (§8.3) wait for the checkpoint.
 
 **Closed: rir90, 2026-11-24 to 2026-11-28**

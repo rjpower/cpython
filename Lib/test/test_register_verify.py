@@ -267,12 +267,7 @@ VERIFY_CASES = [
     ('interior across runs_python',
      '    call call_at(a) {',
      '    let w:B = peek(use(x));\n    call op3(w, w) {', [
-         (168, 5, 'F.Generic', 'borrow: w (heap interior by peek(...) at base.rop:167) crosses call op3 (runs_python), which can invalidate it; pass an anchor the call cannot invalidate'),
-     ]),
-    ('home borrow across runs_python',
-     '    call call_at(a) {',
-     '    let w:B = use(x);\n    call op3(w, w) {', [
-         (168, 5, 'F.Generic', 'borrow: w (read from home by use(x) at base.rop:167) crosses call op3 (runs_python), which can invalidate it; pass an anchor the call cannot invalidate'),
+         (168, 5, 'F.Generic', 'borrow: w (heap interior by peek(...) at base.rop:167) crosses call op3 (runs_python), which can invalidate it; pass an owner'),
      ]),
     ('partial span',
      '    let _:Unit = drop_all(part);\n',
@@ -436,13 +431,12 @@ VERIFY_CASES = [
      '-> Err effects(writes, releases) feedback()\n{', [
          (89, 5, 'retire_all', 'ownership: exit result: s is spent by call retire_failed at base.rop:88, which spends() does not declare'),
      ]),
+    # The home may hold another value after reentry: a read after it has
+    # none of the facts of the read before (VERIFY_ACCEPTED)
     ('reentry identity',
-     '    guard both(l, r) else miss;\n    let a:Scaled51',
-     '    guard both(l, r) else miss;\n    let _:Unit = close_one();\n    let a:Scaled51', [
-         (111, 22, 'F.Int', 'facts: call scale requires inline_int(l), which no dominating fact proves'),
-         (111, 28, 'F.Int', 'borrow: l (read from home by use(x) at base.rop:107) is used after call close_one (releases) at base.rop:110, which can invalidate it'),
-         (112, 22, 'F.Int', 'facts: call scale requires inline_int(r), which no dominating fact proves'),
-         (112, 28, 'F.Int', 'borrow: r (read from home by use(y) at base.rop:108) is used after call close_one (releases) at base.rop:110, which can invalidate it'),
+     '    let a:Scaled51 = scale(l);',
+     '    let _:Unit = close_one();\n    let a:Scaled51 = scale(use(x));', [
+         (111, 22, 'F.Int', 'facts: call scale requires inline_int(use(x)), which no dominating fact proves'),
      ]),
     ('publish releases',
      'arm Two.Both inline\n  effects(writes, releases on (p, q))',
@@ -474,6 +468,18 @@ VERIFY_CASES = [
          (89, 5, 'retire_all', 'ownership: exit result: spends(s) is declared, but s is intact'),
      ]),
 
+]
+
+# Variants of VERIFY_BASE the checker accepts: (name, old, new)
+VERIFY_ACCEPTED = [
+    # A write to a waiting frame's local parks the old owner, so a value
+    # read from a home stays alive across reentry, with its facts
+    ('home borrow across runs_python',
+     '    call call_at(a) {',
+     '    let w:B = use(x);\n    call op3(w, w) {'),
+    ('reentry keeps the value read',
+     '    guard both(l, r) else miss;\n    let a:Scaled51',
+     '    guard both(l, r) else miss;\n    let _:Unit = close_one();\n    let a:Scaled51'),
 ]
 
 
@@ -555,7 +561,7 @@ arm F.Bad split effects(reads, writes, releases) feedback() exits(next, redirect
     ]),
     ('h05 span of borrows', """\
 extern helper call_all(s:Span<B>) -> Unit effects(runs_python) pending;
-extern helper call_one(b:B) -> Unit effects(runs_python) pending;
+extern helper call_one(b:B) -> Unit effects(runs_python, switches_frame) pending;
 family F(x:Src) exits(next);
 arm F.Bad split effects(runs_python) feedback() exits(next) {
   entry():
@@ -563,15 +569,14 @@ arm F.Bad split effects(runs_python) feedback() exits(next) {
     let _:Unit = call_all([v]);
     exit next();
 }
-arm F.Refused split effects(runs_python) feedback() exits(next) {
+arm F.Refused split effects(runs_python, switches_frame) feedback() exits(next) {
   entry():
     let v:B = use(x);
     let _:Unit = call_one(v);
     exit next();
 }
 """, [
-        (7, 18, 'F.Bad', 'borrow: v (read from home by use(x) at t.rop:6) crosses call call_all (runs_python), which can invalidate it; pass an anchor the call cannot invalidate'),
-        (13, 18, 'F.Refused', 'borrow: v (read from home by use(x) at t.rop:12) crosses call call_one (runs_python), which can invalidate it; pass an anchor the call cannot invalidate'),
+        (13, 18, 'F.Refused', 'borrow: v (read from home by use(x) at t.rop:12) crosses call call_one (switches_frame), which can invalidate it; pass an owner'),
     ]),
     ('h06 feedback write writes', """\
 extern helper note(f:Fb<Binary>) -> Unit effects(reads) feedback(write(entry)) pending;
@@ -1139,6 +1144,12 @@ class VerifyTests(unittest.TestCase):
                 found = verify_source(VERIFY_BASE.replace(old, new, 1))
                 self.assertTrue(expected)
                 self.assertEqual(sorted(found), sorted(expected))
+
+    def test_accepted_variants(self):
+        for name, old, new in VERIFY_ACCEPTED:
+            with self.subTest(name):
+                self.assertIn(old, VERIFY_BASE)
+                self.assertEqual(verify_source(VERIFY_BASE.replace(old, new, 1)), [])
 
     def test_every_rule_has_a_fixture(self):
         rules = {message.split(":")[0] for _, _, _, diags in VERIFY_CASES

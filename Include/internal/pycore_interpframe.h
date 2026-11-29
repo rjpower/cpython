@@ -557,9 +557,10 @@ _PyFrame_GetLocalsArray(_PyInterpreterFrame *frame)
 static inline bool
 _PyFrame_TakeDisturbed(_PyInterpreterFrame *frame)
 {
-    bool disturbed = frame->disturbed;
-    frame->disturbed = 0;
-    return disturbed;
+    if (_Py_atomic_load_uint8_relaxed(&frame->disturbed) == 0) {
+        return false;
+    }
+    return _Py_atomic_exchange_uint8(&frame->disturbed, 0) != 0;
 }
 
 /* Determine whether a frame is incomplete.

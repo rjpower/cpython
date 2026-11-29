@@ -38,7 +38,7 @@ arm py.GetAttr.Instance inline over(locals: TL; rest) entry(instance)
   exits(next, miss)
 {
 ^entry:
-  call.Leaf @admitted_instance_slot(%fb, %name) -> hit ^Check, cold absent ^Miss
+  call.Leaf @admitted_instance_slot(%fb, %name) -> hit ^Check, absent miss
 ^Check(%r: Recipe<Attr>):
   %v = frame.Use obj : B
   %is_object = val.IsObject %v : Bool
@@ -55,8 +55,6 @@ arm py.GetAttr.Instance inline over(locals: TL; rest) entry(instance)
   %result = own.Dup %unwrap : O
   frame.Publish {dst = %result} retire [spent obj, old dst] at py.GetAttr.Done
   cf.Exit next
-^Miss:
-  cf.Miss
 }
 
 // Python lookup: _PyValue_GetAttr on the receiver, like binary_at_origin
@@ -225,7 +223,7 @@ arm py.GetAttr.GetSet inline entry(getset)
   exits(next, miss, raise)
 {
 ^entry:
-  call.Leaf @admitted_recipe(%fb, %name) -> hit ^Check, cold absent ^Miss
+  call.Leaf @admitted_recipe(%fb, %name) -> hit ^Check, absent miss
 ^Check(%r: Recipe<Attr>):
   %v = frame.Use obj : B
   %is_object = val.IsObject %v : Bool
@@ -240,8 +238,6 @@ arm py.GetAttr.GetSet inline entry(getset)
 ^Failed(%e: Err):
   %saved = call.Leaf @retire_failed_call([obj], %e) : Err
   cf.Raise py.GetAttr.Failed, %saved
-^Miss:
-  cf.Miss
 }
 
 // The getter of a property or an overridden __getattribute__ runs in a frame
@@ -285,7 +281,7 @@ arm py.GetAttr.Property split entry(property)
   exits(enter, miss)
 {
 ^entry:
-  call.Leaf @admitted_recipe(%fb, %name) -> hit ^Check, cold absent ^Miss
+  call.Leaf @admitted_recipe(%fb, %name) -> hit ^Check, absent miss
 ^Check(%r: Recipe<Attr>):
   %v = frame.Use obj : B
   %is_object = val.IsObject %v : Bool
@@ -299,8 +295,6 @@ arm py.GetAttr.Property split entry(property)
   cf.Check %attr_frame_ready
   %c = call.Leaf @push_property(%thread, %frame, %site, obj, %r) : NewFrame
   frame.Enter %c resume py.GetAttr.Returned
-^Miss:
-  cf.Miss
 }
 
 arm py.GetAttr.GetattributeOverridden split entry(getattribute_overridden)
@@ -309,7 +303,7 @@ arm py.GetAttr.GetattributeOverridden split entry(getattribute_overridden)
   exits(enter, miss)
 {
 ^entry:
-  call.Leaf @admitted_recipe(%fb, %name) -> hit ^Check, cold absent ^Miss
+  call.Leaf @admitted_recipe(%fb, %name) -> hit ^Check, absent miss
 ^Check(%r: Recipe<Attr>):
   %v = frame.Use obj : B
   %is_object = val.IsObject %v : Bool
@@ -323,8 +317,6 @@ arm py.GetAttr.GetattributeOverridden split entry(getattribute_overridden)
   cf.Check %attr_frame_ready
   %c = call.Leaf @push_getattribute(%thread, %frame, %site, obj, %name, %r) : NewFrame
   frame.Enter %c resume py.GetAttr.Returned
-^Miss:
-  cf.Miss
 }
 
 // What Generic runs in a frame of this activation: the owner's type has a
@@ -434,7 +426,7 @@ arm py.GetAttr.Shape inline over(locals: TL; rest) entry(shape)
   exits(next, miss)
 {
 ^entry:
-  call.Leaf @admitted_shape(%fb, %name) -> hit ^Check, cold absent ^Miss
+  call.Leaf @admitted_shape(%fb, %name) -> hit ^Check, absent miss
 ^Check(%r: Recipe<Attr>):
   %v = frame.Use obj : B
   %is_object = val.IsObject %v : Bool
@@ -448,8 +440,6 @@ arm py.GetAttr.Shape inline over(locals: TL; rest) entry(shape)
   %result = own.Dup %borrow_shape_slot : O
   frame.Publish {dst = %result} retire [spent obj, old dst] at py.GetAttr.Done
   cf.Exit next
-^Miss:
-  cf.Miss
 }
 
 // Two to four compatible recipes of one site: the row of the owner's type
@@ -463,14 +453,12 @@ arm py.GetAttr.PolyShape inline over(locals: TL; rest)
   %is_object = val.IsObject %v : Bool
   cf.Check %is_object
   %o = val.AsObject %v : Obj
-  call.Leaf @poly_shape(%frame, %fb, %o) -> hit ^Read, cold absent ^Miss
+  call.Leaf @poly_shape(%frame, %fb, %o) -> hit ^Read, absent miss
 ^Read(%r: Recipe<Attr>):
   %borrow_shape_slot = obj.BorrowShapeSlot %o, %r : B
   %result = own.Dup %borrow_shape_slot : O
   frame.Publish {dst = %result} retire [spent obj, old dst] at py.GetAttr.Done
   cf.Exit next
-^Miss:
-  cf.Miss
 }
 
 // Further lookup paths.  Each arm reads the recipe its site's entry holds
@@ -575,7 +563,7 @@ arm py.GetAttr.Module inline entry(module)
   exits(next, miss)
 {
 ^entry:
-  call.Leaf @admitted_recipe(%fb, %name) -> hit ^Check, cold absent ^Miss
+  call.Leaf @admitted_recipe(%fb, %name) -> hit ^Check, absent miss
 ^Check(%r: Recipe<Attr>):
   %v = frame.Use obj : B
   %is_object = val.IsObject %v : Bool
@@ -590,8 +578,6 @@ arm py.GetAttr.Module inline entry(module)
   %result = own.Dup %unwrap : O
   frame.Publish {dst = %result} retire [spent obj, old dst] at py.GetAttr.Done
   cf.Exit next
-^Miss:
-  cf.Miss
 }
 
 arm py.GetAttr.Hint inline entry(hint)
@@ -600,7 +586,7 @@ arm py.GetAttr.Hint inline entry(hint)
   exits(next, miss)
 {
 ^entry:
-  call.Leaf @admitted_recipe(%fb, %name) -> hit ^Check, cold absent ^Miss
+  call.Leaf @admitted_recipe(%fb, %name) -> hit ^Check, absent miss
 ^Check(%r: Recipe<Attr>):
   %v = frame.Use obj : B
   %is_object = val.IsObject %v : Bool
@@ -615,8 +601,6 @@ arm py.GetAttr.Hint inline entry(hint)
   %result = own.Dup %unwrap : O
   frame.Publish {dst = %result} retire [spent obj, old dst] at py.GetAttr.Done
   cf.Exit next
-^Miss:
-  cf.Miss
 }
 
 arm py.GetAttr.ValueSlot inline over(locals: TL; rest) entry(value_slot)
@@ -625,7 +609,7 @@ arm py.GetAttr.ValueSlot inline over(locals: TL; rest) entry(value_slot)
   exits(next, miss)
 {
 ^entry:
-  call.Leaf @admitted_recipe(%fb, %name) -> hit ^Check, cold absent ^Miss
+  call.Leaf @admitted_recipe(%fb, %name) -> hit ^Check, absent miss
 ^Check(%r: Recipe<Attr>):
   %v = frame.Use obj : B
   %is_object = val.IsObject %v : Bool
@@ -640,8 +624,6 @@ arm py.GetAttr.ValueSlot inline over(locals: TL; rest) entry(value_slot)
   %result = own.Dup %unwrap : O
   frame.Publish {dst = %result} retire [spent obj, old dst] at py.GetAttr.Done
   cf.Exit next
-^Miss:
-  cf.Miss
 }
 
 arm py.GetAttr.PointerSlot inline entry(pointer_slot)
@@ -650,7 +632,7 @@ arm py.GetAttr.PointerSlot inline entry(pointer_slot)
   exits(next, miss)
 {
 ^entry:
-  call.Leaf @admitted_recipe(%fb, %name) -> hit ^Check, cold absent ^Miss
+  call.Leaf @admitted_recipe(%fb, %name) -> hit ^Check, absent miss
 ^Check(%r: Recipe<Attr>):
   %v = frame.Use obj : B
   %is_object = val.IsObject %v : Bool
@@ -665,8 +647,6 @@ arm py.GetAttr.PointerSlot inline entry(pointer_slot)
   %result = own.Dup %unwrap : O
   frame.Publish {dst = %result} retire [spent obj, old dst] at py.GetAttr.Done
   cf.Exit next
-^Miss:
-  cf.Miss
 }
 
 arm py.GetAttr.Class inline over(locals: TT; rest) entry(class_)
@@ -675,7 +655,7 @@ arm py.GetAttr.Class inline over(locals: TT; rest) entry(class_)
   exits(next, miss)
 {
 ^entry:
-  call.Leaf @admitted_recipe(%fb, %name) -> hit ^Check, cold absent ^Miss
+  call.Leaf @admitted_recipe(%fb, %name) -> hit ^Check, absent miss
 ^Check(%r: Recipe<Attr>):
   %v = frame.Use obj : B
   %is_object = val.IsObject %v : Bool
@@ -687,8 +667,6 @@ arm py.GetAttr.Class inline over(locals: TT; rest) entry(class_)
   %result = own.Dup %borrow_cached_value : O
   frame.Publish {dst = %result} retire [spent obj, old dst] at py.GetAttr.Done
   cf.Exit next
-^Miss:
-  cf.Miss
 }
 
 // A class value that is not a descriptor, under an unshadowed layout
@@ -698,7 +676,7 @@ arm py.GetAttr.NonDescriptorValues inline entry(nondescriptor_values)
   exits(next, miss)
 {
 ^entry:
-  call.Leaf @admitted_recipe(%fb, %name) -> hit ^Check, cold absent ^Miss
+  call.Leaf @admitted_recipe(%fb, %name) -> hit ^Check, absent miss
 ^Check(%r: Recipe<Attr>):
   %v = frame.Use obj : B
   %is_object = val.IsObject %v : Bool
@@ -712,8 +690,6 @@ arm py.GetAttr.NonDescriptorValues inline entry(nondescriptor_values)
   %result = own.Dup %borrow_cached_value : O
   frame.Publish {dst = %result} retire [spent obj, old dst] at py.GetAttr.Done
   cf.Exit next
-^Miss:
-  cf.Miss
 }
 
 arm py.GetAttr.NonDescriptorNoDict inline entry(nondescriptor_no_dict)
@@ -722,7 +698,7 @@ arm py.GetAttr.NonDescriptorNoDict inline entry(nondescriptor_no_dict)
   exits(next, miss)
 {
 ^entry:
-  call.Leaf @admitted_recipe(%fb, %name) -> hit ^Check, cold absent ^Miss
+  call.Leaf @admitted_recipe(%fb, %name) -> hit ^Check, absent miss
 ^Check(%r: Recipe<Attr>):
   %v = frame.Use obj : B
   %is_object = val.IsObject %v : Bool
@@ -734,8 +710,6 @@ arm py.GetAttr.NonDescriptorNoDict inline entry(nondescriptor_no_dict)
   %result = own.Dup %borrow_cached_value : O
   frame.Publish {dst = %result} retire [spent obj, old dst] at py.GetAttr.Done
   cf.Exit next
-^Miss:
-  cf.Miss
 }
 
 // GetMethod: the method form of attribute lookup.  It publishes the callable
@@ -887,7 +861,7 @@ arm py.GetMethod.MethodValues inline over(locals: TTL; rest) entry(method_values
   exits(next, miss)
 {
 ^entry:
-  call.Leaf @admitted_method(%fb, %name) -> hit ^Check, cold absent ^Miss
+  call.Leaf @admitted_method(%fb, %name) -> hit ^Check, absent miss
 ^Check(%r: Recipe<Attr>):
   %v = frame.Use obj : B
   %is_object = val.IsObject %v : Bool
@@ -903,8 +877,6 @@ arm py.GetMethod.MethodValues inline over(locals: TTL; rest) entry(method_values
   frame.Publish {callable = %method, self_dst = %receiver} retire [spent obj, old callable,
       old self_dst] at py.GetMethod.Done
   cf.Exit next
-^Miss:
-  cf.Miss
 }
 
 arm py.GetMethod.Generic shared
@@ -936,7 +908,7 @@ arm py.GetMethod.Module inline entry(module)
   exits(next, miss)
 {
 ^entry:
-  call.Leaf @admitted_recipe(%fb, %name) -> hit ^Check, cold absent ^Miss
+  call.Leaf @admitted_recipe(%fb, %name) -> hit ^Check, absent miss
 ^Check(%r: Recipe<Attr>):
   %v = frame.Use obj : B
   %is_object = val.IsObject %v : Bool
@@ -952,8 +924,6 @@ arm py.GetMethod.Module inline entry(module)
   frame.Publish {callable = %method, self_dst = null} retire [spent obj, old callable,
       old self_dst] at py.GetMethod.Done
   cf.Exit next
-^Miss:
-  cf.Miss
 }
 
 // Two to four method rows of one site: the row of the receiver's type, with
@@ -968,7 +938,7 @@ arm py.GetMethod.PolyMethod inline over(locals: TTL; rest)
   %is_object = val.IsObject %v : Bool
   cf.Check %is_object
   %o = val.AsObject %v : Obj
-  call.Leaf @poly_method(%frame, %fb, %o) -> hit ^Check, cold absent ^Miss
+  call.Leaf @poly_method(%frame, %fb, %o) -> hit ^Check, absent miss
 ^Check(%r: Recipe<Attr>):
   %receiver_valid = obj.ReceiverValid %o, %r : Bool
   cf.Check %receiver_valid
@@ -978,8 +948,6 @@ arm py.GetMethod.PolyMethod inline over(locals: TTL; rest)
   frame.Publish {callable = %method, self_dst = %receiver} retire [spent obj, old callable,
       old self_dst] at py.GetMethod.Done
   cf.Exit next
-^Miss:
-  cf.Miss
 }
 
 arm py.GetMethod.NoDict inline over(locals: TTL; rest) entry(no_dict)
@@ -988,7 +956,7 @@ arm py.GetMethod.NoDict inline over(locals: TTL; rest) entry(no_dict)
   exits(next, miss)
 {
 ^entry:
-  call.Leaf @admitted_recipe(%fb, %name) -> hit ^Check, cold absent ^Miss
+  call.Leaf @admitted_recipe(%fb, %name) -> hit ^Check, absent miss
 ^Check(%r: Recipe<Attr>):
   %v = frame.Use obj : B
   %is_object = val.IsObject %v : Bool
@@ -1002,8 +970,6 @@ arm py.GetMethod.NoDict inline over(locals: TTL; rest) entry(no_dict)
   frame.Publish {callable = %method, self_dst = %receiver} retire [spent obj, old callable,
       old self_dst] at py.GetMethod.Done
   cf.Exit next
-^Miss:
-  cf.Miss
 }
 
 // A receiver with a dictionary slot that has no dictionary yet
@@ -1013,7 +979,7 @@ arm py.GetMethod.LazyDict inline entry(lazy_dict)
   exits(next, miss)
 {
 ^entry:
-  call.Leaf @admitted_recipe(%fb, %name) -> hit ^Check, cold absent ^Miss
+  call.Leaf @admitted_recipe(%fb, %name) -> hit ^Check, absent miss
 ^Check(%r: Recipe<Attr>):
   %v = frame.Use obj : B
   %is_object = val.IsObject %v : Bool
@@ -1029,8 +995,6 @@ arm py.GetMethod.LazyDict inline entry(lazy_dict)
   frame.Publish {callable = %method, self_dst = %receiver} retire [spent obj, old callable,
       old self_dst] at py.GetMethod.Done
   cf.Exit next
-^Miss:
-  cf.Miss
 }
 
 // A class receiver: the wrapped function of a classmethod, with the class as self
@@ -1040,7 +1004,7 @@ arm py.GetMethod.ClassMethod inline entry(classmethod)
   exits(next, miss)
 {
 ^entry:
-  call.Leaf @admitted_recipe(%fb, %name) -> hit ^Check, cold absent ^Miss
+  call.Leaf @admitted_recipe(%fb, %name) -> hit ^Check, absent miss
 ^Check(%r: Recipe<Attr>):
   %v = frame.Use obj : B
   %is_object = val.IsObject %v : Bool
@@ -1059,6 +1023,4 @@ arm py.GetMethod.ClassMethod inline entry(classmethod)
   frame.Publish {callable = %method, self_dst = %receiver} retire [spent obj, old callable,
       old self_dst] at py.GetMethod.Done
   cf.Exit next
-^Miss:
-  cf.Miss
 }

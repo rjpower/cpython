@@ -287,7 +287,7 @@ arm py.AttrWrite.Instance inline entry(instance)
   exits(next, miss, raise)
 {
 ^entry:
-  call.Leaf @admitted_instance_slot(%fb, %name) -> hit ^Check, cold absent ^Miss
+  call.Leaf @admitted_instance_slot(%fb, %name) -> hit ^Check, absent miss
 ^Check(%r: Recipe<Attr>):
   %present_src = call.Leaf @present_src(value) : Bool
   cf.Check %present_src
@@ -305,8 +305,6 @@ arm py.AttrWrite.Instance inline entry(instance)
   call.Leaf @discard_maybe_result(%old) : Unit
   frame.Publish {} retire [spent obj, spent value] at py.AttrWrite.Done
   cf.Exit next
-^Miss:
-  cf.Miss
 ^Slow:
   %a0 = frame.Use obj : B
   %a1 = frame.Use value : B
@@ -325,7 +323,7 @@ arm py.AttrWrite.Shape inline over(locals: TT, LL; rest) entry(shape)
   exits(next, miss)
 {
 ^entry:
-  call.Leaf @admitted_store_shape(%fb, %name) -> hit ^Check, cold absent ^Miss
+  call.Leaf @admitted_store_shape(%fb, %name) -> hit ^Check, absent miss
 ^Check(%r: Recipe<Attr>):
   %present_src = call.Leaf @present_src(value) : Bool
   cf.Check %present_src
@@ -341,8 +339,6 @@ arm py.AttrWrite.Shape inline over(locals: TT, LL; rest) entry(shape)
   %old = call.Leaf @store_shape_slot(%v, %r, %x) : O
   frame.Publish {} retire [owned %old, spent obj, spent value] at py.AttrWrite.Done
   cf.Exit next
-^Miss:
-  cf.Miss
 }
 
 arm py.AttrWrite.ShapeAdd inline over(locals: LL; rest) entry(shape_add)
@@ -351,7 +347,7 @@ arm py.AttrWrite.ShapeAdd inline over(locals: LL; rest) entry(shape_add)
   exits(next, miss)
 {
 ^entry:
-  call.Leaf @admitted_store_shape(%fb, %name) -> hit ^Check, cold absent ^Miss
+  call.Leaf @admitted_store_shape(%fb, %name) -> hit ^Check, absent miss
 ^Check(%r: Recipe<Attr>):
   %present_src = call.Leaf @present_src(value) : Bool
   cf.Check %present_src
@@ -367,8 +363,6 @@ arm py.AttrWrite.ShapeAdd inline over(locals: LL; rest) entry(shape_add)
   call.Leaf @store_shape_add(%v, %r, %x) : Unit
   frame.Publish {} retire [spent obj, spent value] at py.AttrWrite.Done
   cf.Exit next
-^Miss:
-  cf.Miss
 }
 
 arm py.AttrWrite.Hint inline entry(hint)
@@ -377,7 +371,7 @@ arm py.AttrWrite.Hint inline entry(hint)
   exits(next, miss, raise)
 {
 ^entry:
-  call.Leaf @admitted_instance_slot(%fb, %name) -> hit ^Check, cold absent ^Miss
+  call.Leaf @admitted_instance_slot(%fb, %name) -> hit ^Check, absent miss
 ^Check(%r: Recipe<Attr>):
   %present_src = call.Leaf @present_src(value) : Bool
   cf.Check %present_src
@@ -394,8 +388,6 @@ arm py.AttrWrite.Hint inline entry(hint)
 ^Stored(%old: O):
   frame.Publish {} retire [owned %old, spent obj, spent value] at py.AttrWrite.Done
   cf.Exit next
-^Miss:
-  cf.Miss
 ^Slow:
   %a0 = frame.Use obj : B
   %a1 = frame.Use value : B
@@ -414,7 +406,7 @@ arm py.AttrWrite.Slot inline over(locals: LT, TT; rest) entry(slot)
   exits(next, miss, raise)
 {
 ^entry:
-  call.Leaf @admitted_instance_slot(%fb, %name) -> hit ^Check, cold absent ^Miss
+  call.Leaf @admitted_instance_slot(%fb, %name) -> hit ^Check, absent miss
 ^Check(%r: Recipe<Attr>):
   %present_src = call.Leaf @present_src(value) : Bool
   cf.Check %present_src
@@ -430,8 +422,6 @@ arm py.AttrWrite.Slot inline over(locals: LT, TT; rest) entry(slot)
   call.Leaf @discard_maybe_result(%old) : Unit
   frame.Publish {} retire [spent obj, spent value] at py.AttrWrite.Done
   cf.Exit next
-^Miss:
-  cf.Miss
 ^Slow:
   %a0 = frame.Use obj : B
   %a1 = frame.Use value : B

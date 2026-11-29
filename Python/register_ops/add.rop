@@ -46,7 +46,7 @@ extern helper @box_i64(%v: I64)
     contract: "NULL with MemoryError set only if the allocation fails. The argument is outside the"
               "inline range (asserted), so the result is a new boxed int. No finalizer, no Python.");
 
-extern helper @_PyEval_value_binary_op(%op: Enum<Numeric>, %a: B, %b: B)
+extern helper @binary_op_value(%op: Enum<Numeric>, %a: B, %b: B)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, raises)
   c _PyEval_value_binary_op as value_or_null

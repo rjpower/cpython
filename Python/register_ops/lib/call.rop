@@ -140,15 +140,6 @@ extern helper @retire_failed_call(s: Span<Src>, %e: Err)
     contract: "Takes each temporary source out of its home in the order listed and closes it. The"
               "exception that was pending is pending again on return. A finalizer may run Python.");
 
-// Closes a result that was not committed
-extern helper @discard_result(%z: O)
-  -> Unit
-  effects(releases)
-  c _PyRop_DiscardResult as unit
-  evidence(
-    review: "Reviewed P2. pycore_rop_rows.h: PyValue_XCLOSE of the owner.",
-    contract: "Takes the owner. A finalizer may run Python. It does not fail.");
-
 extern helper @list_append(list: Src, %item: O)
   cases(ok(), err(%e: Err))
   effects(writes, allocates, raises, releases, runs_python)

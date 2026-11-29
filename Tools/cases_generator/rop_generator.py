@@ -27,6 +27,7 @@ from typing import TextIO
 import ir_arms
 import rop_check
 import rop_eval_table
+import rop_trace_ops
 import rop_verify
 import rop_layouts
 from rop_layouts import Layouts
@@ -1181,6 +1182,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--stencil-decls", help="the declarations of the JIT's stencils")
     parser.add_argument("--eval-table", help="the reference evaluator's table of the build")
     parser.add_argument("--macros", help="the macros that runtime C calls")
+    parser.add_argument("--trace-ops", help="the tracing JIT's op and field ids")
+    parser.add_argument("--trace-table", help="the tracing JIT's op table and row copies")
     parser.add_argument("sources", nargs="*", type=Path)
     args = parser.parse_args(argv)
     paths = args.sources or source_files()
@@ -1206,6 +1209,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.eval_table:
         with open(args.eval_table, "w") as out:
             rop_eval_table.write_eval_table(out, program, sources)
+    for target, writer in ((args.trace_ops, rop_trace_ops.write_header),
+                           (args.trace_table, rop_trace_ops.write_table)):
+        if target:
+            with open(target, "w") as out:
+                writer(out, program, sources)
     return 0
 
 

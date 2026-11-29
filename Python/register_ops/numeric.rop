@@ -321,7 +321,7 @@ arm Binary.Text shared
 arm Binary.Extended shared
   effects(runs_python, writes, allocates, raises, releases on (dst))
   feedback(read(entry.descr))
-  exits(next, miss, raise, redirect)
+  exits(next, miss, raise)
 {
   entry():
     let l:B = use(x);
@@ -331,7 +331,6 @@ arm Binary.Extended shared
     call extension_at_origin(fb, a) {
       ok -> Result();
       err -> Failed();
-      redirected -> Gone();
     }
   Result(z:O):
     publish [dst = z] retire [roots(a), spent(y), spent(x), old(dst)] at Binary.Done;
@@ -339,9 +338,6 @@ arm Binary.Extended shared
   Failed(e:Err):
     let saved:Err = retire_failed_call(a, [y, x], e);
     exit raise(Binary.OpFailed, saved);
-  Gone(route:Route):
-    let current_route:Route = retire_abandoned(a, route);
-    exit redirect(current_route);
 }
 
 // Inline int and float pairs run as in Binary.Int and Binary.Float, with the
@@ -349,7 +345,7 @@ arm Binary.Extended shared
 arm Binary.Generic shared
   effects(runs_python, writes, allocates, raises, releases on (dst))
   feedback(read(entry), write(entry), write(handler))
-  exits(next, again, raise, redirect)
+  exits(next, again, raise)
 {
   entry():
     call adapt_before_use_binary(fb, x, y, op) {
@@ -386,7 +382,6 @@ arm Binary.Generic shared
     call binary_at_origin(op, a) {
       ok -> Result();
       err -> Failed();
-      redirected -> Gone();
     }
   Result(z:O):
     publish [dst = z] retire [roots(a), spent(y), spent(x), old(dst)] at Binary.Done;
@@ -394,9 +389,6 @@ arm Binary.Generic shared
   Failed(e:Err):
     let saved:Err = retire_failed_call(a, [y, x], e);
     exit raise(Binary.OpFailed, saved);
-  Gone(route:Route):
-    let current_route:Route = retire_abandoned(a, route);
-    exit redirect(current_route);
 }
 
 // Negation, inversion and unary plus: the operand is consumed.  Inline ints
@@ -487,7 +479,7 @@ arm AppendText.Text shared
 arm AppendText.Generic shared
   effects(runs_python, raises, releases on (dst))
   feedback(read(entry), write(entry), write(handler))
-  exits(next, again, raise, redirect)
+  exits(next, again, raise)
 {
   entry():
     call adapt_before_use_append(fb, x, y, op) {
@@ -501,7 +493,6 @@ arm AppendText.Generic shared
     call binary_at_origin(op, a) {
       ok -> Result();
       err -> Failed();
-      redirected -> Gone();
     }
   Result(z:O):
     publish [dst = z] retire [roots(a), spent(y), spent(x), old(dst)] at AppendText.Done;
@@ -509,9 +500,6 @@ arm AppendText.Generic shared
   Failed(e:Err):
     let saved:Err = retire_failed_call(a, [y, x], e);
     exit raise(AppendText.OpFailed, saved);
-  Gone(route:Route):
-    let current_route:Route = retire_abandoned(a, route);
-    exit redirect(current_route);
 }
 
 // Binary's adaptation, with the in-place append for the text case: the

@@ -64,7 +64,6 @@ struct _PyInterpreterFrame {
     char owner;
     uint8_t visited:1;
     uint8_t external:1; /* Set when the frame was pushed by something other than the VM */
-    uint8_t pending_redirect:1; /* Commit a debugger continuation after child retirement */
 #ifdef Py_DEBUG
     uint8_t lltrace:5;
 #endif

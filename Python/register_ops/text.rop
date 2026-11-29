@@ -114,7 +114,7 @@ extern helper convert_value(kind:Enum<ConvertKind>, v:B)
     contract: "v is borrowed on every path; the result is a new owner, or NULL with an exception set. A __str__ or __repr__ may run Python.");
 
 macro convert_at_origin(kind:Enum<ConvertKind>, a:Anchors)
-  cases(ok(z:O), err(e:Err), redirected(r:Route))
+  cases(ok(z:O), err(e:Err))
   effects(runs_python, raises, releases)
   feedback()
   borrows(a)
@@ -125,15 +125,7 @@ macro convert_at_origin(kind:Enum<ConvertKind>, a:Anchors)
       err -> Failed();
     }
   Check(value:O):
-    call redirect_status(frame) {
-      running -> Done(value);
-      redirected -> Moved(value);
-    }
-  Done(kept:O):
-    exit ok(kept);
-  Moved(r:Route, dropped:O):
-    let _:Unit = discard_result(dropped);
-    exit redirected(r);
+    exit ok(value);
   Failed(e:Err):
     exit err(e);
 }
@@ -141,14 +133,13 @@ macro convert_at_origin(kind:Enum<ConvertKind>, a:Anchors)
 arm Convert.Text shared
   effects(runs_python, writes, allocates, raises, releases on (dst))
   feedback()
-  exits(next, raise, redirect)
+  exits(next, raise)
 {
   entry():
     let a:Anchors = anchor_for_call([value]);
     call convert_at_origin(kind, a) {
       ok -> Finish();
       err -> Failed();
-      redirected -> Gone();
     }
   Finish(z:O):
     publish [dst = z] retire [roots(a), spent(value), old(dst)] at Convert.Done;
@@ -156,9 +147,6 @@ arm Convert.Text shared
   Failed(e:Err):
     let saved:Err = retire_failed_call(a, [value], e);
     exit raise(Convert.Failed, saved);
-  Gone(route:Route):
-    let current_route:Route = retire_abandoned(a, route);
-    exit redirect(current_route);
 }
 
 // Format: format(value) or format(value, spec).  An exact str formats as
@@ -194,7 +182,7 @@ extern helper format_value(v:B, s:B)
     contract: "Both are borrowed on every path; the result is a new owner, or NULL with an exception set. A __format__ may run Python.");
 
 macro format_plain_at_origin(a:Anchors)
-  cases(ok(z:O), err(e:Err), redirected(r:Route))
+  cases(ok(z:O), err(e:Err))
   effects(runs_python, raises, releases)
   feedback()
   borrows(a)
@@ -205,21 +193,13 @@ macro format_plain_at_origin(a:Anchors)
       err -> Failed();
     }
   Check(value:O):
-    call redirect_status(frame) {
-      running -> Done(value);
-      redirected -> Moved(value);
-    }
-  Done(kept:O):
-    exit ok(kept);
-  Moved(r:Route, dropped:O):
-    let _:Unit = discard_result(dropped);
-    exit redirected(r);
+    exit ok(value);
   Failed(e:Err):
     exit err(e);
 }
 
 macro format_value_at_origin(a:Anchors)
-  cases(ok(z:O), err(e:Err), redirected(r:Route))
+  cases(ok(z:O), err(e:Err))
   effects(runs_python, raises, releases)
   feedback()
   borrows(a)
@@ -230,15 +210,7 @@ macro format_value_at_origin(a:Anchors)
       err -> Failed();
     }
   Check(value:O):
-    call redirect_status(frame) {
-      running -> Done(value);
-      redirected -> Moved(value);
-    }
-  Done(kept:O):
-    exit ok(kept);
-  Moved(r:Route, dropped:O):
-    let _:Unit = discard_result(dropped);
-    exit redirected(r);
+    exit ok(value);
   Failed(e:Err):
     exit err(e);
 }
@@ -246,14 +218,13 @@ macro format_value_at_origin(a:Anchors)
 arm Format.Simple shared
   effects(runs_python, writes, allocates, raises, releases on (dst))
   feedback()
-  exits(next, raise, redirect)
+  exits(next, raise)
 {
   entry():
     let a:Anchors = anchor_for_call([value]);
     call format_plain_at_origin(a) {
       ok -> Finish();
       err -> Failed();
-      redirected -> Gone();
     }
   Finish(z:O):
     publish [dst = z] retire [roots(a), spent(value), old(dst)] at Format.Done;
@@ -261,22 +232,18 @@ arm Format.Simple shared
   Failed(e:Err):
     let saved:Err = retire_failed_call(a, [value], e);
     exit raise(Format.Failed, saved);
-  Gone(route:Route):
-    let current_route:Route = retire_abandoned(a, route);
-    exit redirect(current_route);
 }
 
 arm FormatSpec.Value shared
   effects(runs_python, writes, allocates, raises, releases on (dst))
   feedback()
-  exits(next, raise, redirect)
+  exits(next, raise)
 {
   entry():
     let a:Anchors = anchor_for_call([value, spec]);
     call format_value_at_origin(a) {
       ok -> Finish();
       err -> Failed();
-      redirected -> Gone();
     }
   Finish(z:O):
     publish [dst = z] retire [roots(a), spent(spec), spent(value), old(dst)] at FormatSpec.Done;
@@ -284,7 +251,4 @@ arm FormatSpec.Value shared
   Failed(e:Err):
     let saved:Err = retire_failed_call(a, [spec, value], e);
     exit raise(FormatSpec.Failed, saved);
-  Gone(route:Route):
-    let current_route:Route = retire_abandoned(a, route);
-    exit redirect(current_route);
 }

@@ -30,29 +30,6 @@ _PyFrame_ClearUpper(PyValue *begin, PyValue *end)
     _PyFrame_ClearRange(begin, end);
 }
 
-void
-_PyFrame_CompleteRedirect(_PyInterpreterFrame *frame)
-{
-    assert(frame->pending_redirect);
-    assert(frame->return_slot == _PyFrame_DiscardSlot(frame));
-    /* The child has retired its overlap. Publish the new state before
-     * closing remaining scratch owners, whose finalizers can inspect it. */
-    frame->pending_redirect = 0;
-    frame->instr_ptr = frame->return_pc;
-    _PyEval_InvalidateSourceErrors(_PyThreadState_GET(), frame);
-    _PyFrame_ClearTemporaries(frame, (int)_PyFrame_Exec(frame)->nfixed);
-}
-
-int
-_PyFrame_SetReturnValueRare(_PyInterpreterFrame *f, PyValue v)
-{
-    if (f->pending_redirect) {
-        _PyFrame_CompleteRedirect(f);
-    }
-    _PyFrame_PublishReturnSlot(f, v);
-    return 1;
-}
-
 
 int
 _PyFrame_Traverse(_PyInterpreterFrame *frame, visitproc visit, void *arg)

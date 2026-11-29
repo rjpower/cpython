@@ -227,7 +227,7 @@ extern helper validate_slot(f:Fb<Truth>, v:B)
 // Calls the generic test once on the anchored operand and checks the frame
 // on return, as binary_at_origin does
 macro truth_at_origin(a:Anchors)
-  cases(yes(), no(), err(e:Err), redirected(r:Route))
+  cases(yes(), no(), err(e:Err))
   effects(runs_python, raises)
   feedback()
   borrows(a)
@@ -239,29 +239,21 @@ macro truth_at_origin(a:Anchors)
       err -> Failed();
     }
   Yes():
-    call redirect_status(frame) {
-      running -> Said(true);
-      redirected -> Moved();
-    }
+    goto Said(true);
   No():
-    call redirect_status(frame) {
-      running -> Said(false);
-      redirected -> Moved();
-    }
+    goto Said(false);
   Said(hit:Bool):
     branch hit -> Is(), Not();
   Is():
     exit yes();
   Not():
     exit no();
-  Moved(r:Route):
-    exit redirected(r);
   Failed(e:Err):
     exit err(e);
 }
 
 macro slot_truth_at_origin(a:Anchors)
-  cases(yes(), no(), err(e:Err), redirected(r:Route))
+  cases(yes(), no(), err(e:Err))
   effects(runs_python, raises)
   feedback()
   borrows(a)
@@ -273,23 +265,15 @@ macro slot_truth_at_origin(a:Anchors)
       err -> Failed();
     }
   Yes():
-    call redirect_status(frame) {
-      running -> Said(true);
-      redirected -> Moved();
-    }
+    goto Said(true);
   No():
-    call redirect_status(frame) {
-      running -> Said(false);
-      redirected -> Moved();
-    }
+    goto Said(false);
   Said(hit:Bool):
     branch hit -> Is(), Not();
   Is():
     exit yes();
   Not():
     exit no();
-  Moved(r:Route):
-    exit redirected(r);
   Failed(e:Err):
     exit err(e);
 }
@@ -577,7 +561,7 @@ arm Truth.Plain inline
 arm Truth.Slot shared
   effects(reads, runs_python, writes, releases on (dst), raises)
   feedback(read(entry.type_version))
-  exits(next, miss, raise, redirect)
+  exits(next, miss, raise)
   ensures(next.exact<bool>(dst))
 {
   entry():
@@ -589,7 +573,6 @@ arm Truth.Slot shared
       yes -> Yes();
       no -> No();
       err -> Failed();
-      redirected -> Gone();
     }
   Yes():
     goto Finish(truth_object(true, invert));
@@ -601,15 +584,12 @@ arm Truth.Slot shared
   Failed(e:Err):
     let saved:Err = retire_failed_call(a, [value], e);
     exit raise(Truth.Failed, saved);
-  Gone(route:Route):
-    let current_route:Route = retire_abandoned(a, route);
-    exit redirect(current_route);
 }
 
 arm Truth.Generic shared
   effects(reads, runs_python, writes, releases on (dst), raises)
   feedback(read(entry), write(entry), write(handler))
-  exits(next, again, raise, redirect)
+  exits(next, again, raise)
 {
   entry():
     call adapt_before_use_truth(fb, value) {
@@ -624,7 +604,6 @@ arm Truth.Generic shared
       yes -> Yes();
       no -> No();
       err -> Failed();
-      redirected -> Gone();
     }
   Yes():
     goto Finish(truth_object(true, invert));
@@ -636,9 +615,6 @@ arm Truth.Generic shared
   Failed(e:Err):
     let saved:Err = retire_failed_call(a, [value], e);
     exit raise(Truth.Failed, saved);
-  Gone(route:Route):
-    let current_route:Route = retire_abandoned(a, route);
-    exit redirect(current_route);
 }
 
 
@@ -761,7 +737,7 @@ arm BranchTruth.Plain inline over(mode: BRANCH_IF_FALSE, BRANCH_IF_TRUE)
 arm BranchTruth.Slot shared over(mode: BRANCH_IF_FALSE, BRANCH_IF_TRUE)
   effects(reads, runs_python, writes, releases, raises)
   feedback(read(entry.type_version))
-  exits(next, branch, miss, raise, redirect)
+  exits(next, branch, miss, raise)
 {
   entry():
     let v:B = use(value);
@@ -772,7 +748,6 @@ arm BranchTruth.Slot shared over(mode: BRANCH_IF_FALSE, BRANCH_IF_TRUE)
       yes -> Yes();
       no -> No();
       err -> Failed();
-      redirected -> Gone();
     }
   Yes():
     goto Test(true);
@@ -789,15 +764,12 @@ arm BranchTruth.Slot shared over(mode: BRANCH_IF_FALSE, BRANCH_IF_TRUE)
   Failed(e:Err):
     let saved:Err = retire_failed_call(a, [value], e);
     exit raise(BranchTruth.Failed, saved);
-  Gone(route:Route):
-    let current_route:Route = retire_abandoned(a, route);
-    exit redirect(current_route);
 }
 
 arm BranchTruth.Generic shared
   effects(reads, runs_python, writes, releases, raises)
   feedback(read(entry), write(entry), write(handler))
-  exits(next, branch, again, raise, redirect)
+  exits(next, branch, again, raise)
 {
   entry():
     call adapt_before_use_branch_truth(fb, value, mode) {
@@ -812,7 +784,6 @@ arm BranchTruth.Generic shared
       yes -> Yes();
       no -> No();
       err -> Failed();
-      redirected -> Gone();
     }
   Yes():
     goto Test(true);
@@ -834,9 +805,6 @@ arm BranchTruth.Generic shared
   Failed(e:Err):
     let saved:Err = retire_failed_call(a, [value], e);
     exit raise(BranchTruth.Failed, saved);
-  Gone(route:Route):
-    let current_route:Route = retire_abandoned(a, route);
-    exit redirect(current_route);
 }
 
 // BranchNone: an identity test with None, in either sense
@@ -874,7 +842,6 @@ arm BranchTruth.Observed split observes
       yes -> Yes();
       no -> No();
       err -> Failed();
-      redirected -> Gone();
     }
   Yes():
     goto Test(true);
@@ -922,9 +889,6 @@ arm BranchTruth.Observed split observes
   Failed(e:Err):
     let saved:Err = retire_failed_call(a, [value], e);
     exit raise(BranchTruth.Failed, saved);
-  Gone(route:Route):
-    let current_route:Route = retire_abandoned(a, route);
-    exit redirect(current_route);
 }
 
 arm BranchNone.Observed split observes

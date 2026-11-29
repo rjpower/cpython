@@ -68,12 +68,7 @@ _PyEval_ir_event_edge(PyThreadState *tstate, _PyInterpreterFrame *frame,
         return _PyIR_RAISED; \
     } while (0)
 #define IR_BRANCH(TARGET) return _PyIR_BRANCH
-#define IR_REDIRECT() do { \
-        if (frame->pending_redirect) { \
-            _PyFrame_CompleteRedirect(frame); \
-        } \
-        return _PyIR_REDIRECT; \
-    } while (0)
+#define IR_REDIRECT() return _PyIR_REDIRECT
 /* A tail close happens where it stands; the parking blocks are never entered */
 #define ROP_TAIL_CLOSE(V, COLD) \
     do { \

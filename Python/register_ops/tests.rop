@@ -217,7 +217,7 @@ extern helper value_contains(c:B, item:B)
 // that no callback moved the frame, and answers as the row does.
 
 macro compare_test_at_origin(relation:Enum<Relation>, a:Anchors)
-  cases(yes(), no(), err(e:Err), redirected(r:Route))
+  cases(yes(), no(), err(e:Err))
   effects(runs_python, raises)
   feedback()
   borrows(a)
@@ -229,23 +229,15 @@ macro compare_test_at_origin(relation:Enum<Relation>, a:Anchors)
       err -> Failed();
     }
   Yes():
-    call redirect_status(frame) {
-      running -> Said(true);
-      redirected -> Moved();
-    }
+    goto Said(true);
   No():
-    call redirect_status(frame) {
-      running -> Said(false);
-      redirected -> Moved();
-    }
+    goto Said(false);
   Said(hit:Bool):
     branch hit -> Is(), Not();
   Is():
     exit yes();
   Not():
     exit no();
-  Moved(r:Route):
-    exit redirected(r);
   Failed(e:Err):
     exit err(e);
 }
@@ -253,7 +245,7 @@ macro compare_test_at_origin(relation:Enum<Relation>, a:Anchors)
 // The comparison's value: the rich result, or its bool
 macro compare_at_origin(relation:Enum<Relation>, result:Enum<CompareResult>,
                         a:Anchors)
-  cases(ok(z:O), err(e:Err), redirected(r:Route))
+  cases(ok(z:O), err(e:Err))
   effects(runs_python, raises, releases)
   feedback()
   borrows(a)
@@ -266,34 +258,23 @@ macro compare_at_origin(relation:Enum<Relation>, result:Enum<CompareResult>,
       err -> Failed();
     }
   Check(value:O):
-    call redirect_status(frame) {
-      running -> Done(value);
-      redirected -> Moved(value);
-    }
-  Done(kept:O):
-    exit ok(kept);
-  Moved(r:Route, dropped:O):
-    let _:Unit = discard_result(dropped);
-    exit redirected(r);
+    exit ok(value);
   Truth():
     call compare_test_at_origin(relation, a) {
       yes -> Yes();
       no -> No();
       err -> Failed();
-      redirected -> TruthMoved();
     }
   Yes():
     exit ok(truth_object(true, false));
   No():
     exit ok(truth_object(false, false));
-  TruthMoved(tr:Route):
-    exit redirected(tr);
   Failed(e:Err):
     exit err(e);
 }
 
 macro set_test_at_origin(a:Anchors)
-  cases(yes(), no(), err(e:Err), redirected(r:Route))
+  cases(yes(), no(), err(e:Err))
   effects(runs_python, raises)
   feedback()
   borrows(a)
@@ -305,29 +286,21 @@ macro set_test_at_origin(a:Anchors)
       err -> Failed();
     }
   Yes():
-    call redirect_status(frame) {
-      running -> Said(true);
-      redirected -> Moved();
-    }
+    goto Said(true);
   No():
-    call redirect_status(frame) {
-      running -> Said(false);
-      redirected -> Moved();
-    }
+    goto Said(false);
   Said(hit:Bool):
     branch hit -> Is(), Not();
   Is():
     exit yes();
   Not():
     exit no();
-  Moved(r:Route):
-    exit redirected(r);
   Failed(e:Err):
     exit err(e);
 }
 
 macro dict_test_at_origin(a:Anchors)
-  cases(yes(), no(), err(e:Err), redirected(r:Route))
+  cases(yes(), no(), err(e:Err))
   effects(runs_python, raises)
   feedback()
   borrows(a)
@@ -339,29 +312,21 @@ macro dict_test_at_origin(a:Anchors)
       err -> Failed();
     }
   Yes():
-    call redirect_status(frame) {
-      running -> Said(true);
-      redirected -> Moved();
-    }
+    goto Said(true);
   No():
-    call redirect_status(frame) {
-      running -> Said(false);
-      redirected -> Moved();
-    }
+    goto Said(false);
   Said(hit:Bool):
     branch hit -> Is(), Not();
   Is():
     exit yes();
   Not():
     exit no();
-  Moved(r:Route):
-    exit redirected(r);
   Failed(e:Err):
     exit err(e);
 }
 
 macro sequence_test_at_origin(a:Anchors)
-  cases(yes(), no(), err(e:Err), redirected(r:Route))
+  cases(yes(), no(), err(e:Err))
   effects(runs_python, raises)
   feedback()
   borrows(a)
@@ -373,29 +338,21 @@ macro sequence_test_at_origin(a:Anchors)
       err -> Failed();
     }
   Yes():
-    call redirect_status(frame) {
-      running -> Said(true);
-      redirected -> Moved();
-    }
+    goto Said(true);
   No():
-    call redirect_status(frame) {
-      running -> Said(false);
-      redirected -> Moved();
-    }
+    goto Said(false);
   Said(hit:Bool):
     branch hit -> Is(), Not();
   Is():
     exit yes();
   Not():
     exit no();
-  Moved(r:Route):
-    exit redirected(r);
   Failed(e:Err):
     exit err(e);
 }
 
 macro contains_test_at_origin(a:Anchors)
-  cases(yes(), no(), err(e:Err), redirected(r:Route))
+  cases(yes(), no(), err(e:Err))
   effects(runs_python, raises)
   feedback()
   borrows(a)
@@ -407,23 +364,15 @@ macro contains_test_at_origin(a:Anchors)
       err -> Failed();
     }
   Yes():
-    call redirect_status(frame) {
-      running -> Said(true);
-      redirected -> Moved();
-    }
+    goto Said(true);
   No():
-    call redirect_status(frame) {
-      running -> Said(false);
-      redirected -> Moved();
-    }
+    goto Said(false);
   Said(hit:Bool):
     branch hit -> Is(), Not();
   Is():
     exit yes();
   Not():
     exit no();
-  Moved(r:Route):
-    exit redirected(r);
   Failed(e:Err):
     exit err(e);
 }
@@ -662,7 +611,7 @@ arm Compare.Str shared over(relation: EQ, NE)
 arm Compare.Generic shared
   effects(reads, runs_python, writes, releases on (dst), raises)
   feedback(read(entry), write(entry), write(handler))
-  exits(next, again, raise, redirect)
+  exits(next, again, raise)
 {
   entry():
     call adapt_before_use_compare(fb, x, y, relation) {
@@ -676,7 +625,6 @@ arm Compare.Generic shared
     call compare_at_origin(relation, result, a) {
       ok -> Finish();
       err -> Failed();
-      redirected -> Gone();
     }
   Finish(z:O):
     publish [dst = z] retire [roots(a), spent(y), spent(x), old(dst)] at Compare.Done;
@@ -684,9 +632,6 @@ arm Compare.Generic shared
   Failed(e:Err):
     let saved:Err = retire_failed_call(a, [y, x], e);
     exit raise(Compare.Failed, saved);
-  Gone(route:Route):
-    let current_route:Route = retire_abandoned(a, route);
-    exit redirect(current_route);
 }
 
 // Identity
@@ -710,7 +655,7 @@ arm Identity.Test inline
 arm Contains.Set shared
   effects(reads, runs_python, writes, releases on (dst), raises)
   feedback()
-  exits(next, miss, raise, redirect)
+  exits(next, miss, raise)
 {
   entry():
     guard exact_any_set(use(container)) else miss;
@@ -719,7 +664,6 @@ arm Contains.Set shared
       yes -> Yes();
       no -> No();
       err -> Failed();
-      redirected -> Gone();
     }
   Yes():
     goto Finish(truth_object(true, sense));
@@ -731,15 +675,12 @@ arm Contains.Set shared
   Failed(e:Err):
     let saved:Err = retire_failed_call(a, [container, item], e);
     exit raise(Contains.Failed, saved);
-  Gone(route:Route):
-    let current_route:Route = retire_abandoned(a, route);
-    exit redirect(current_route);
 }
 
 arm Contains.Dict shared
   effects(reads, runs_python, writes, releases on (dst), raises)
   feedback()
-  exits(next, miss, raise, redirect)
+  exits(next, miss, raise)
 {
   entry():
     guard exact_any_dict(use(container)) else miss;
@@ -748,7 +689,6 @@ arm Contains.Dict shared
       yes -> Yes();
       no -> No();
       err -> Failed();
-      redirected -> Gone();
     }
   Yes():
     goto Finish(truth_object(true, sense));
@@ -760,15 +700,12 @@ arm Contains.Dict shared
   Failed(e:Err):
     let saved:Err = retire_failed_call(a, [container, item], e);
     exit raise(Contains.Failed, saved);
-  Gone(route:Route):
-    let current_route:Route = retire_abandoned(a, route);
-    exit redirect(current_route);
 }
 
 arm Contains.Generic shared
   effects(reads, runs_python, writes, releases on (dst), raises)
   feedback(read(entry), write(entry), write(handler))
-  exits(next, again, raise, redirect)
+  exits(next, again, raise)
 {
   entry():
     call adapt_before_use_contains(fb, item, container) {
@@ -783,7 +720,6 @@ arm Contains.Generic shared
       yes -> Yes();
       no -> No();
       err -> Failed();
-      redirected -> Gone();
     }
   Yes():
     goto Finish(truth_object(true, sense));
@@ -795,9 +731,6 @@ arm Contains.Generic shared
   Failed(e:Err):
     let saved:Err = retire_failed_call(a, [container, item], e);
     exit raise(Contains.Failed, saved);
-  Gone(route:Route):
-    let current_route:Route = retire_abandoned(a, route);
-    exit redirect(current_route);
 }
 
 // TestBranch: the same tests, then the edge
@@ -890,7 +823,7 @@ arm TestBranch.Str shared over(test: TEST_EQ, TEST_NE)
 arm TestBranch.Set shared over(locals: TT; rest)
   effects(reads, runs_python, writes, releases, raises)
   feedback()
-  exits(next, branch, miss, raise, redirect)
+  exits(next, branch, miss, raise)
 {
   entry():
     guard exact_any_set(use(y)) else miss;
@@ -899,7 +832,6 @@ arm TestBranch.Set shared over(locals: TT; rest)
       yes -> Yes();
       no -> No();
       err -> Failed();
-      redirected -> Gone();
     }
   Yes():
     goto Test(true);
@@ -916,15 +848,12 @@ arm TestBranch.Set shared over(locals: TT; rest)
   Failed(e:Err):
     let saved:Err = retire_failed_call(a, [y, x], e);
     exit raise(TestBranch.Failed, saved);
-  Gone(route:Route):
-    let current_route:Route = retire_abandoned(a, route);
-    exit redirect(current_route);
 }
 
 arm TestBranch.Dict shared
   effects(reads, runs_python, writes, releases, raises)
   feedback()
-  exits(next, branch, miss, raise, redirect)
+  exits(next, branch, miss, raise)
 {
   entry():
     guard exact_any_dict(use(y)) else miss;
@@ -933,7 +862,6 @@ arm TestBranch.Dict shared
       yes -> Yes();
       no -> No();
       err -> Failed();
-      redirected -> Gone();
     }
   Yes():
     goto Test(true);
@@ -950,15 +878,12 @@ arm TestBranch.Dict shared
   Failed(e:Err):
     let saved:Err = retire_failed_call(a, [y, x], e);
     exit raise(TestBranch.Failed, saved);
-  Gone(route:Route):
-    let current_route:Route = retire_abandoned(a, route);
-    exit redirect(current_route);
 }
 
 arm TestBranch.Sequence shared
   effects(reads, runs_python, writes, releases, raises)
   feedback()
-  exits(next, branch, miss, raise, redirect)
+  exits(next, branch, miss, raise)
 {
   entry():
     guard exact_sequence(use(y)) else miss;
@@ -967,7 +892,6 @@ arm TestBranch.Sequence shared
       yes -> Yes();
       no -> No();
       err -> Failed();
-      redirected -> Gone();
     }
   Yes():
     goto Test(true);
@@ -984,15 +908,12 @@ arm TestBranch.Sequence shared
   Failed(e:Err):
     let saved:Err = retire_failed_call(a, [y, x], e);
     exit raise(TestBranch.Failed, saved);
-  Gone(route:Route):
-    let current_route:Route = retire_abandoned(a, route);
-    exit redirect(current_route);
 }
 
 arm TestBranch.Generic shared
   effects(reads, runs_python, writes, releases, raises)
   feedback(read(entry), write(entry), write(handler))
-  exits(next, branch, again, raise, redirect)
+  exits(next, branch, again, raise)
 {
   entry():
     branch test_is_identity(test) -> Identical(), Adapt();
@@ -1024,14 +945,12 @@ arm TestBranch.Generic shared
       yes -> Yes();
       no -> No();
       err -> Failed();
-      redirected -> Gone();
     }
   RunContains():
     call contains_test_at_origin(a) {
       yes -> Yes();
       no -> No();
       err -> Failed();
-      redirected -> Gone();
     }
   Yes():
     goto Test(true);
@@ -1048,9 +967,6 @@ arm TestBranch.Generic shared
   Failed(e:Err):
     let saved:Err = retire_failed_call(a, [y, x], e);
     exit raise(TestBranch.Failed, saved);
-  Gone(route:Route):
-    let current_route:Route = retire_abandoned(a, route);
-    exit redirect(current_route);
 }
 
 // The observed wrapper: the generic test of any kind, the retirement of the
@@ -1098,14 +1014,12 @@ arm TestBranch.Observed split observes
       yes -> Yes();
       no -> No();
       err -> Failed();
-      redirected -> Gone();
     }
   RunContains():
     call contains_test_at_origin(a) {
       yes -> Yes();
       no -> No();
       err -> Failed();
-      redirected -> Gone();
     }
   Yes():
     goto Test(true);
@@ -1138,7 +1052,4 @@ arm TestBranch.Observed split observes
   Failed(e:Err):
     let saved:Err = retire_failed_call(a, [y, x], e);
     exit raise(TestBranch.Failed, saved);
-  Gone(route:Route):
-    let current_route:Route = retire_abandoned(a, route);
-    exit redirect(current_route);
 }

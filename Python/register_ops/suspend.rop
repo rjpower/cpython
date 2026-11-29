@@ -292,7 +292,7 @@ extern helper enter_generator(t:Thread, f:Frame, g:B, v:O)
   evidence(
     review: "ceval_shared.h _PyRop_EnterGenerator and _PyRop_EnterChain: IR_ENTER_GENERATOR's"
             "links, gen_claim (the claim of gen_may_claim's guard, a compare-and-swap"
-            "free-threaded), golden87's gen_resume loop and _PyFrame_SetResumeValue.",
+            "free-threaded), golden87's gen_resume loop and _PyFrame_SetReturnValue.",
     contract: "The receiver is claimed (FRAME_EXECUTING). The frame returned is the deepest"
               "of the chain that starts at the receiver's frame, whose previous is f; each"
               "level above it has its recursion debit, instr_ptr at its Send, return_slot"
@@ -454,7 +454,7 @@ macro adapt_before_use_send(f:Fb<Iter>, g:B, v:B, c:B)
 arm Send.Generic split
   effects(reads, writes, allocates, runs_python, raises, releases on (completed), switches_frame)
   feedback(read(entry), write(entry), write(handler))
-  exits(next, branch, enter, raise, redirect, again)
+  exits(next, branch, enter, raise, again)
 {
   entry():
     call adapt_before_use_send(fb, use(send.receiver), use(send.value), use(send.cursor)) {
@@ -479,30 +479,11 @@ arm Send.Generic split
       err -> Failed();
     }
   Yielded(y:O, nc:O):
-    call redirect_status(frame) {
-      running -> Stepped();
-      redirected -> YieldGone();
-    }
-  Stepped():
     publish [send.cursor = nc, send.value = y] retire [roots(a), old(send.cursor), old(send.value)] at Send.Stepped;
     exit next();
-  YieldGone(yr:Route):
-    let _:Unit = discard_result(y);
-    let _:Unit = discard_result(nc);
-    let yield_route:Route = retire_abandoned(a, yr);
-    exit redirect(yield_route);
   Done(rv:O):
-    call redirect_status(frame) {
-      running -> Finished();
-      redirected -> DoneGone();
-    }
-  Finished():
     publish [completed = rv] retire [roots(a), spent(send), old(completed)] at Send.Completed;
     exit branch(done);
-  DoneGone(dr:Route):
-    let _:Unit = discard_result(rv);
-    let done_route:Route = retire_abandoned(a, dr);
-    exit redirect(done_route);
   Failed(e:Err):
     let saved:Err = retire_failed_call(a, [], e);
     exit raise(Send.Failed, saved);

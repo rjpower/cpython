@@ -24,17 +24,17 @@ _PyAttr_AdmittedStoreShape(const _PyFbAttr *f, _PyAttrRecipe *out)
     uint32_t next_shape;
     _PyAttrRecipe r;
     shapes_built = _PyAttr_ShapesBuilt();
-    if (shapes_built) {
-        goto L_Version;
+    if (Py_UNLIKELY(!(shapes_built))) {
+        goto L_Absent;
     }
-    goto L_Absent;
+    goto L_Version;
     L_Version:
     tv = (f)->type_version;
     live = (tv != 0);
-    if (live) {
-        goto L_Hit;
+    if (Py_UNLIKELY(!(live))) {
+        goto L_Absent;
     }
-    goto L_Absent;
+    goto L_Hit;
     L_Absent:
     return false;
     L_Hit:
@@ -77,6 +77,8 @@ _PyAttr_HintStoreReady(PyObject *o, PyObject *n, _PyAttrRecipe r)
     const PyDictUnicodeEntry * e;
     PyValueBorrow hinted_slot1_split_item;
     bool hinted_slot1_present;
+    PyDictValues * arg1;
+    uint32_t arg2;
     const PyDictValues * values;
     uint32_t i;
     goto L_is_managed_dict_recipe4_entry;
@@ -178,8 +180,10 @@ _PyAttr_HintStoreReady(PyObject *o, PyObject *n, _PyAttrRecipe r)
     L_No:
     return false;
     L_hinted_slot1_SplitFilled:
-    values = hinted_slot1_values;
-    i = hinted_slot1_i;
+    arg1 = hinted_slot1_values;
+    arg2 = hinted_slot1_i;
+    values = arg1;
+    i = arg2;
     goto L_Split;
     L_Split:
     (void)values;
@@ -209,24 +213,24 @@ _PyAttr_AdmittedShape(const _PyFbAttr *f, _PyAttrRecipe *out)
     uint32_t slot;
     _PyAttrRecipe r;
     shapes_built = _PyAttr_ShapesBuilt();
-    if (shapes_built) {
-        goto L_Version;
+    if (Py_UNLIKELY(!(shapes_built))) {
+        goto L_Absent;
     }
-    goto L_Absent;
+    goto L_Version;
     L_Version:
     tv = (f)->type_version;
     live = (tv != 0);
-    if (live) {
-        goto L_Kind;
+    if (Py_UNLIKELY(!(live))) {
+        goto L_Absent;
     }
-    goto L_Absent;
+    goto L_Kind;
     L_Kind:
     read = (f)->read_kind;
     shape_read = (read == ROP_FBREAD_SHAPE);
-    if (shape_read) {
-        goto L_Hit;
+    if (Py_UNLIKELY(!(shape_read))) {
+        goto L_Absent;
     }
-    goto L_Absent;
+    goto L_Hit;
     L_Absent:
     return false;
     L_Hit:
@@ -252,10 +256,10 @@ _PyAttr_AdmittedRecipe(const _PyFbAttr *f, _PyAttrRecipe *out)
     cv = (f)->dict_version;
     versions = ((uint32_t)(tv) | (uint32_t)(cv));
     live = (versions != 0);
-    if (live) {
-        goto L_Hit;
+    if (Py_UNLIKELY(!(live))) {
+        goto L_Absent;
     }
-    goto L_Absent;
+    goto L_Hit;
     L_Absent:
     return false;
     L_Hit:
@@ -276,10 +280,10 @@ _PyAttr_AdmittedMethod(const _PyFbAttr *f, _PyAttrRecipe *out)
     _PyAttrRecipe r;
     tv = (f)->type_version;
     live = (tv != 0);
-    if (live) {
-        goto L_Hit;
+    if (Py_UNLIKELY(!(live))) {
+        goto L_Absent;
     }
-    goto L_Absent;
+    goto L_Hit;
     L_Absent:
     return false;
     L_Hit:
@@ -298,10 +302,10 @@ _PyAttr_AdmittedInstanceSlot(const _PyFbAttr *f, _PyAttrRecipe *out)
     _PyAttrRecipe r;
     tv = (f)->type_version;
     live = (tv != 0);
-    if (live) {
-        goto L_Hit;
+    if (Py_UNLIKELY(!(live))) {
+        goto L_Absent;
     }
-    goto L_Absent;
+    goto L_Hit;
     L_Absent:
     return false;
     L_Hit:
@@ -320,10 +324,10 @@ _PyGlobal_AdmittedModule(const _PyFbGlobal *f, _PyGlobalRecipe *out)
     _PyGlobalRecipe r;
     gv = (f)->globals_version;
     live = (gv != 0);
-    if (live) {
-        goto L_Hit;
+    if (Py_UNLIKELY(!(live))) {
+        goto L_Absent;
     }
-    goto L_Absent;
+    goto L_Hit;
     L_Absent:
     return false;
     L_Hit:
@@ -344,17 +348,17 @@ _PyGlobal_AdmittedBuiltin(const _PyFbGlobal *f, _PyGlobalRecipe *out)
     _PyGlobalRecipe r;
     gv = (f)->globals_version;
     live = (gv != 0);
-    if (live) {
-        goto L_Builtins;
+    if (Py_UNLIKELY(!(live))) {
+        goto L_Absent;
     }
-    goto L_Absent;
+    goto L_Builtins;
     L_Builtins:
     bv = (f)->builtins_version;
     both = (bv != 0);
-    if (both) {
-        goto L_Hit;
+    if (Py_UNLIKELY(!(both))) {
+        goto L_Absent;
     }
-    goto L_Absent;
+    goto L_Hit;
     L_Absent:
     return false;
     L_Hit:

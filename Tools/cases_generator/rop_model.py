@@ -10,7 +10,7 @@ equality.  The model has no stack notion: operands have names and types.
 import enum
 from dataclasses import dataclass, field, replace
 from pathlib import PurePath
-from typing import Callable, Iterable, Iterator, Mapping, Union
+from typing import Callable, Container, Iterable, Iterator, Mapping, Union
 
 from rop_catalog import (AccessMode, BuiltinType, DeallocKind, DebtKind, Effect, ExcRole,
                          FieldKind, Keeps, LayoutRole, LINEAR_HANDLES, LINEAR_SCHEMA_CTORS,
@@ -524,6 +524,22 @@ def successors(t: Term) -> list[str]:
     if isinstance(t, Goto):
         return [t.target.label]
     return [e.target.label for e in term_edges(t) if e.target is not None]
+
+
+def reachable(starts: Iterable[str], next_of: Callable[[str], Iterable[str]],
+              stop: Container[str] = frozenset()) -> set[str]:
+    """The labels reached from starts by next_of, not going on past a label
+    in stop"""
+    seen: set[str] = set()
+    todo = list(starts)
+    while todo:
+        label = todo.pop()
+        if label in seen:
+            continue
+        seen.add(label)
+        if label not in stop:
+            todo.extend(next_of(label))
+    return seen
 
 
 def with_edges(t: Term, edges: tuple[Edge, ...]) -> Term:

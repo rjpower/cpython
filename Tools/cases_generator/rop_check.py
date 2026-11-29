@@ -1310,7 +1310,7 @@ def check_extern(c: Checker, x: Extern) -> None:
 
 
 def check_declared_cases(c: Checker, definition: str, result: Result) -> None:
-    for case in getattr(result, "cases", ()):
+    for case in result.cases if isinstance(result, Cases) else ():
         if case.name == ALLOC_FAILED:
             c.report(case.span, definition, f"case {ALLOC_FAILED} is the generated "
                      "failure of an allocation-only row or macro; declare allocates")

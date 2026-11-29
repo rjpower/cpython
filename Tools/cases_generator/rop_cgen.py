@@ -23,8 +23,8 @@ from rop_catalog import (CONVENTIONS, ENVIRONMENT_C, AccessMode, LayoutRole, CRe
                          PcRole, Slot, Wrap)
 from rop_check import COLD_EXITS, FRAME_ALLOCATE, TAKE_RANGE, GraphInfo, Program, enum_c_name, enum_of_member, expand_debts, fixed_locals, expand_group, group_part_decls, group_parts, is_args
 from rop_model import (GuardedKind, Arm, EnumType, BoolLit, Branch, Binding, Block, Call, CallTerm,
-                       flat_stmts, successors,
-                       Cases, Debt, Each, Edge, Exit, Operand, Extern, Goto, Guard,
+                       flat_stmts, reachable, successors,
+                       Cases, Debt, Each, Edge, Encoding, Exit, Family, Operand, Extern, Goto, Guard,
                        HandleType, Let, Name, Nat, Null, Placement, Publish,
                        ScalarType, SchemaType, SchemaVar, SpanLit, Target, Type,
                        Returns, WrapType, Freq, term_edges, FieldRef,
@@ -129,14 +129,7 @@ def leaf_drain_exits(program: Program, blocks) -> LeafDrains | None:
         return isinstance(b.term, CallTerm) and is_leaf(b.term.callee)
 
     def reach(starts: list[str]) -> set[str]:
-        seen: set[str] = set()
-        todo = list(starts)
-        while todo:
-            label = todo.pop()
-            if label not in seen:
-                seen.add(label)
-                todo.extend(successors(blocks[label].term))
-        return seen
+        return reachable(starts, lambda label: successors(blocks[label].term))
 
     def reached_from(label: str) -> set[str]:
         b = blocks[label]
@@ -152,22 +145,22 @@ def leaf_drain_exits(program: Program, blocks) -> LeafDrains | None:
         if isinstance(t, CallTerm) and is_transfer(program, t.callee):
             return None
     # must: every path from the entry into the block passed a leaf
-    reachable = reach(["entry"])
+    live = reach(["entry"])
     preds: dict[str, list[str]] = {label: [] for label in blocks}
-    for label in reachable:
+    for label in live:
         for s_ in successors(blocks[label].term):
             preds[s_].append(label)
-    must = {label: label != "entry" for label in reachable}
+    must = {label: label != "entry" for label in live}
     changed = True
     while changed:
         changed = False
-        for label in reachable - {"entry"}:
+        for label in live - {"entry"}:
             m = all(must[p] or let_leaf(blocks[p]) or term_leaf(blocks[p])
                     for p in preds[label])
             if m != must[label]:
                 must[label], changed = m, True
     exits = frozenset(
-        label for label in after & reachable
+        label for label in after & live
         if isinstance(blocks[label].term, Exit)
         and blocks[label].term.kind in EXIT_DRAINS
         and (must[label] or let_leaf(blocks[label])))
@@ -556,7 +549,7 @@ class ColdRegion:
 
 
 class ArmLowerer:
-    def __init__(self, program: Program, arm: Arm, numbers: Mapping[str, int],
+    def __init__(self, program: Program, arm: Arm | Macro, numbers: Mapping[str, int],
                  points: Mapping[str, int], generic: Mapping[str, str | None],
                  outline_cold: bool = True) -> None:
         self.program = program
@@ -569,18 +562,25 @@ class ArmLowerer:
         self.outline_cold_regions = outline_cold
         self.arm = arm
         self.info: FlatGraph = flatten(program, arm)
-        self.family = program.families[arm.family]
-        self.enc = program.encodings[arm.family]
-        self.placements: dict[str, Placement] = {
-            p.operand: p for p in self.enc.placements}
+        self.family: Family | None = None
+        self.enc: Encoding | None = None
+        self.placements: dict[str, Placement] = {}
         # A home group's projections: g.p is the home at g's field plus i
-        self.parts: dict[str, tuple[str, int]] = {
-            f"{p.name}.{q}": (p.name, i)
-            for p in self.family.params for i, q in enumerate(group_parts(p.type))}
+        self.parts: dict[str, tuple[str, int]] = {}
         # The projections whose declared type admits a tagged index
-        self.index_parts: set[str] = {
-            f"{p.name}.{q.name}" for p in self.family.params
-            for q in group_part_decls(p.type) if q.index}
+        self.index_parts: set[str] = set()
+        # A slot-class member arm (`over(locals: ...)`): each locals
+        # operand's class, a constant, True for a local
+        self.fixed_local: dict[str, bool] = {}
+        if isinstance(arm, Arm):
+            self.family = program.families[arm.family]
+            self.enc = program.encodings[arm.family]
+            self.placements = {p.operand: p for p in self.enc.placements}
+            self.parts = {f"{p.name}.{q}": (p.name, i) for p in self.family.params
+                          for i, q in enumerate(group_parts(p.type))}
+            self.index_parts = {f"{p.name}.{q.name}" for p in self.family.params
+                                for q in group_part_decls(p.type) if q.index}
+            self.fixed_local = fixed_locals(program, arm)
         self.points = points
         self.generic = generic
         self.prefix = "rop_" + arm.name.replace(".", "_")
@@ -605,9 +605,6 @@ class ArmLowerer:
         self.drain_marked = False
         self.tails = 0
         self.cold: list[ColdRegion] = []
-        # A slot-class member arm (`over(locals: ...)`): each locals
-        # operand's class, a constant, True for a local
-        self.fixed_local: dict[str, bool] = fixed_locals(program, arm)
         # Rule HT-R1: the block being lowered, the blocks with an escape
         # point, and whether the arm publishes its pc on entry instead
         self.cur_label: str | None = None
@@ -1465,16 +1462,7 @@ class ArmLowerer:
         heads = self.cold_heads
 
         def reach(start: str, stop: set[str]) -> set[str]:
-            seen: set[str] = set()
-            todo = [start]
-            while todo:
-                label = todo.pop()
-                if label in seen:
-                    continue
-                seen.add(label)
-                if label not in stop:
-                    todo.extend(succs[label])
-            return seen
+            return reachable([start], succs.__getitem__, stop)
 
         def text(label: str) -> list[str]:
             start, end = spans[label]
@@ -2236,28 +2224,10 @@ class MacroFunction(ArmLowerer):
     absent() returns whether it hit, with r in *out."""
 
     def __init__(self, program: Program, macro: Macro) -> None:
-        # The arm lowerer's expression methods, without a family's encoding
-        self.program = program
-        self.arm = macro
-        self.info = flatten(program, macro)
-        self.blocks = dict(self.info.blocks)
-        self.family = None
-        self.placements = {}
-        self.parts = {}
-        self.index_parts = set()
-        self.fixed_local = {}
-        self.homes = {}
-        self.lines = []
-        self.decls = []
-        self.decl_list = []
-        self.declared = set()
-        self.temp = 0
-        self.pending_closes = []
-        self.drain_marked = False
-        self.cur_label = None
-        self.escaped = set()
-        self.sets_pc = set()
-        self.acquired = set()
+        super().__init__(program, macro, {}, {}, {}, outline_cold=False)
+        self.prefix = "L"
+        # The C type of the hit case's value, returned through *out
+        self.hit: str | None = None
 
     def function(self) -> list[str]:
         m = self.arm
@@ -2277,17 +2247,16 @@ class MacroFunction(ArmLowerer):
             params.append(f"{ctype}{'' if ctype.endswith('*') else ' '}{p.name}")
         if isinstance(m.result, Returns):
             ret = c_type(m.result.type, lays)
-            hit = None
         else:
             cases = {k.name: k.params for k in m.result.cases}
             if set(cases) != {"hit", "absent"} or len(cases["hit"]) != 1 or cases["absent"]:
                 raise Unsupported(f"{m.name}: a C function has the cases hit(%r) and "
                                   "absent()")
-            ret, hit = "bool", c_type(cases["hit"][0].type, lays)
-            params.append(f"{hit} *out")
+            ret, self.hit = "bool", c_type(cases["hit"][0].type, lays)
+            params.append(f"{self.hit} *out")
         for label in self.info.order:
             b = self.blocks[label]
-            self.lines.append(f"L_{label}:")
+            self.lines.append(f"{self.label(label)}:")
             for p in b.params:
                 ctype = c_type(p.type, lays)
                 if isinstance(p.type, LayoutType):
@@ -2304,29 +2273,23 @@ class MacroFunction(ArmLowerer):
                     ctype = f"const {ctype}"
                 self.declare(self.local(st.name), ctype)
                 self.emit(f"{st.name} = {self.expr(st.value, st.type)};")
-            self.lower_function_term(b.term, hit is not None)
+            self.lower_term(b, label)
         return ([f"static inline {ret}", f"{m.c_symbol}({', '.join(params)})", "{"]
                 + [f"    {d}" for d in self.decls]
                 + [f"    {line}" for line in self.drop_unused_labels(self.lines)] + ["}"])
 
-    def lower_function_term(self, t: Term, out: bool) -> None:
-        def goto(target: Target) -> str:
-            for p, a in zip(self.blocks[target.label].params, target.args):
-                self.emit(f"{p.name} = {self.expr(a, p.type)};")
-            return f"goto L_{target.label};"
-        if isinstance(t, Goto):
-            self.emit(goto(t.target))
-        elif isinstance(t, Branch):
-            self.emit(f"if ({self.expr(t.cond)}) {{")
-            self.emit("    " + goto(t.if_true.target))
-            self.emit("}")
-            self.emit(goto(t.if_false.target))
-        elif isinstance(t, Exit) and not out and t.kind == RESULT_CASE:
+    def lower_call(self, t: CallTerm) -> None:
+        raise Unsupported(f"{self.arm.name}: {t.callee} in a C function, which has no frame")
+
+    def lower_exit(self, t: Exit) -> None:
+        """A `-> T` macro returns its result; hit(%r) returns true with r in
+        *out, absent() returns false"""
+        if self.hit is None and t.kind == RESULT_CASE:
             self.emit(f"return {self.expr(t.args[0])};")
-        elif isinstance(t, Exit) and out and t.kind == "hit":
+        elif self.hit is not None and t.kind == "hit":
             self.emit(f"*out = {self.expr(t.args[0])};")
             self.emit("return true;")
-        elif isinstance(t, Exit) and out and t.kind == "absent":
+        elif self.hit is not None and t.kind == "absent":
             self.emit("return false;")
         else:
             raise Unsupported(f"{self.arm.name}: {t} in a C function")

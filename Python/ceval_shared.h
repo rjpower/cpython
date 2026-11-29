@@ -2204,15 +2204,6 @@ _PyRop_StageIterable(PyValue *source_home, int before, int after,
 PyObject *
 _PyRop_StageList(PyValue *source_home, Py_ssize_t n);
 
-bool
-_PyRop_TupleHasLength(PyValueBorrow v, Py_ssize_t n);
-
-bool
-_PyRop_ListHasLength(PyValueBorrow v, Py_ssize_t n);
-
-int
-_PyRop_ClassifyUnpack(PyValueBorrow v, Py_ssize_t n);
-
 Py_NO_INLINE _PyIRErrorResult
 _PyEval_ProcessError(PyThreadState *tstate, _PyInterpreterFrame *frame,
                      _PyInstr *origin, uint32_t entry);

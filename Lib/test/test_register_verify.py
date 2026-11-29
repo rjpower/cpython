@@ -136,7 +136,7 @@ extern helper @alloc()
   effects(allocates)
   pending;
 
-extern helper @drop_anchors(%a: Anchors)
+extern helper @unpin(%a: Pin)
   -> Unit
   effects(releases)
   pending;
@@ -183,27 +183,26 @@ extern helper @new_frame()
   effects(allocates, raises)
   pending;
 
-macro val.Anchor(s: Span<Src>)
-  -> Anchors
+macro val.Pin(s: Span<Src>)
+  -> Pin
   effects()
   feedback()
   pending;
 
-macro val.CallAt(%a: Anchors)
+macro val.CallAt(%a: B)
   cases(ok(%z: O), err(%e: Err), redirected(%r: Route))
   effects(runs_python, raises)
   feedback()
-  borrows(a)
   pending;
 
-macro val.RetireFailed(%a: Anchors, s: Span<Src>, %e: Err)
+macro val.RetireFailed(s: Span<Src>, %e: Err)
   -> Err
   effects(writes, releases)
   feedback()
   spends(s)
   pending;
 
-macro val.RetireGone(%a: Anchors, %r: Route)
+macro val.RetireGone(%r: Route)
   -> Route
   effects(releases)
   feedback()
@@ -255,7 +254,7 @@ macro val.FillOrRaise(%n: Size)
   cf.Exit err(%e)
 }
 
-macro val.KeepAnchor(%a: Anchors)
+macro val.KeepPin(%a: Pin)
   cases(done())
   effects(releases)
   feedback()
@@ -265,14 +264,14 @@ macro val.KeepAnchor(%a: Anchors)
   cf.Exit done
 }
 
-macro val.RetireAll(%a: Anchors, s: Span<Src>, %e: Err)
+macro val.RetireAll(s: Span<Src>, %e: Err)
   -> Err
   effects(writes, releases)
   feedback()
   spends(s)
 {
 ^entry:
-  %r = val.RetireFailed %a, s, %e : Err
+  %r = val.RetireFailed s, %e : Err
   cf.Exit %r
 }
 
@@ -352,16 +351,16 @@ arm py.F.Generic shared
 ^Retry(%t: Ticket<Binary>):
   cf.Exit again(%t)
 ^Run:
-  %a = val.Anchor [x, y] : Anchors
-  val.CallAt %a -> ok ^Result, err ^Failed, redirected ^Moved
+  %l = frame.Use x : B
+  val.CallAt %l -> ok ^Result, err ^Failed, redirected ^Moved
 ^Result(%z: O):
-  frame.Publish {dst = %z} retire [roots %a, spent y, spent x, old dst] at py.F.Done
+  frame.Publish {dst = %z} retire [spent y, spent x, old dst] at py.F.Done
   cf.Exit next
 ^Failed(%e: Err):
-  %saved = val.RetireFailed %a, [y, x], %e : Err
+  %saved = val.RetireFailed [y, x], %e : Err
   cf.Raise py.F.Gone, %saved
 ^Moved(%route: Route):
-  %now = val.RetireGone %a, %route : Route
+  %now = val.RetireGone %route : Route
   cf.Exit redirect(%now)
 }
 
@@ -422,217 +421,223 @@ VERIFY_CASES = [
     ('miss after dup',
      '  %present = val.Present %item : Bool\n  cf.Check %present\n  %unwrap = val.Unwrap %item : B\n  %z = own.Dup %unwrap : O\n',
      '  %unwrap = val.Unwrap %item : B\n  %z = own.Dup %unwrap : O\n  %present = val.Present %item : Bool\n  cf.Check %present\n', [
-         (306, 3, 'F.Slot', 'facts: unwrap(item) requires present(item), which no dominating fact proves'),
-         (309, 3, 'F.Slot', 'restart: cf.Check val.Present(item) follows own.Dup val.Unwrap(item) at base.rop:307: the word cannot restart'),
+         (305, 3, 'F.Slot', 'facts: unwrap(item) requires present(item), which no dominating fact proves'),
+         (308, 3, 'F.Slot', 'restart: cf.Check val.Present(item) follows own.Dup val.Unwrap(item) at base.rop:306: the word cannot restart'),
      ]),
     ('interior across runs_python',
-     '  val.CallAt %a -> ok ^Result',
+     '  %l = frame.Use x : B\n  val.CallAt %l -> ok ^Result',
      '  %xv = frame.Use x : B\n  %w = val.Peek %xv : B\n  call.Leaf @op3(%w, %w) -> ok ^Result', [
-         (329, 3, 'F.Generic', 'borrow: w (heap interior by val.Peek(...) at base.rop:328) crosses call.Leaf @op3 (runs_python), which can invalidate it; pass an anchor the call cannot invalidate'),
-     ]),
-    ('home borrow across runs_python',
-     '  val.CallAt %a -> ok ^Result',
-     '  %w = frame.Use x : B\n  call.Leaf @op3(%w, %w) -> ok ^Result', [
-         (328, 3, 'F.Generic', 'borrow: w (read from home by use(x) at base.rop:327) crosses call.Leaf @op3 (runs_python), which can invalidate it; pass an anchor the call cannot invalidate'),
+         (327, 3, 'F.Generic', 'borrow: w (heap interior by val.Peek(...) at base.rop:326) crosses call.Leaf @op3 (runs_python), which can invalidate it; pass an owner'),
      ]),
     ('partial span',
      '  call.Leaf @drop_all(%part) : Unit\n',
      '', [
-         (225, 3, 'val.FillOrRaise', 'ownership: cf.Exit err leaves part (made by case err of fill at base.rop:221) unaccounted'),
+         (224, 3, 'val.FillOrRaise', 'ownership: cf.Exit err leaves part (made by case err of fill at base.rop:220) unaccounted'),
      ]),
     ('enter before spending',
      '  frame.Publish {} retire [spent y, spent x] at py.H.Back\n  frame.Enter %f resume py.H.Back',
      '  frame.Enter %f resume py.H.Back', [
-         (369, 3, 'H.Enter', 'points: exit enter resume H.Back: H.Back lists x in spent, but x is intact'),
-         (369, 3, 'H.Enter', 'points: exit enter resume H.Back: H.Back lists y in spent, but y is intact'),
+         (368, 3, 'H.Enter', 'points: exit enter resume H.Back: H.Back lists x in spent, but x is intact'),
+         (368, 3, 'H.Enter', 'points: exit enter resume H.Back: H.Back lists y in spent, but y is intact'),
      ]),
     ('completion target',
      '^Done(%h: Head):\n  cf.Exit branch(%h)',
      '^Done(%h: Head):\n  call.Leaf @close_one() : Unit\n  cf.Exit branch(%h)', [
-         (355, 19, 'H.Cont', 'control: h (control value by case done of finish at base.rop:352) is used after call.Leaf @close_one (releases) at base.rop:354, which can invalidate it'),
+         (354, 19, 'H.Cont', 'control: h (control value by case done of finish at base.rop:351) is used after call.Leaf @close_one (releases) at base.rop:353, which can invalidate it'),
      ]),
     ('join extra owner',
      '^Fits(%s: Scaled51):\n  %unscale',
-     '^Fits(%s: Scaled51):\n  %k = val.Anchor [x, y] : Anchors\n  %unscale', [
-         (285, 2, 'F.Int', 'ownership: k (made by val.Anchor(...) at base.rop:278) is live on the edge from Fits to Finish, which cannot see it: it is never discharged'),
+     '^Fits(%s: Scaled51):\n  %k = val.Pin [x, y] : Pin\n  %unscale', [
+         (284, 2, 'F.Int', 'ownership: k (made by val.Pin(...) at base.rop:277) is live on the edge from Fits to Finish, which cannot see it: it is never discharged'),
      ]),
     ('join owners',
      '  cf.Check %both\n  %a = val.Scale %l : Scaled51\n  %b = val.Scale %r : Scaled51\n  val.Add %a, %b -> fits ^Fits, over ^Over\n^Fits(%s: Scaled51):\n',
-     '  cf.Check %both\n  %k = val.Anchor [x, y] : Anchors\n  %a = val.Scale %l : Scaled51\n  %b = val.Scale %r : Scaled51\n  val.Add %a, %b -> fits ^Fits, over ^Over\n^Fits(%s: Scaled51):\n  call.Leaf @drop_anchors(%k) : Unit\n', [
-         (285, 3, 'F.Int', 'ownership: cf.Raise leaves k (made by val.Anchor(...) at base.rop:274) unaccounted'),
-         (286, 2, 'F.Int', 'join: at Finish, k is live from Over but consumed by call.Leaf @drop_anchors at base.rop:279 from Fits: incompatible owners'),
+     '  cf.Check %both\n  %k = val.Pin [x, y] : Pin\n  %a = val.Scale %l : Scaled51\n  %b = val.Scale %r : Scaled51\n  val.Add %a, %b -> fits ^Fits, over ^Over\n^Fits(%s: Scaled51):\n  call.Leaf @unpin(%k) : Unit\n', [
+         (284, 3, 'F.Int', 'ownership: cf.Raise leaves k (made by val.Pin(...) at base.rop:273) unaccounted'),
+         (285, 2, 'F.Int', 'join: at Finish, k is live from Over but consumed by call.Leaf @unpin at base.rop:278 from Fits: incompatible owners'),
      ]),
     ('guard after action',
      '  %present = val.Present %item : Bool\n',
      '  call.Leaf @alloc() : Unit\n  %present = val.Present %item : Bool\n', [
-         (308, 3, 'F.Slot', 'restart: cf.Check val.Present(item) follows call.Leaf @alloc at base.rop:306: the word cannot restart'),
+         (307, 3, 'F.Slot', 'restart: cf.Check val.Present(item) follows call.Leaf @alloc at base.rop:305: the word cannot restart'),
      ]),
     ('stale interior',
      '  cf.Check %present\n',
      '  cf.Check %present\n  call.Leaf @scribble() : Unit\n', [
-         (309, 25, 'F.Slot', 'borrow: item (heap interior by val.Slot(...) at base.rop:305) is used after call.Leaf @scribble (writes) at base.rop:308, which can invalidate it'),
+         (308, 25, 'F.Slot', 'borrow: item (heap interior by val.Slot(...) at base.rop:304) is used after call.Leaf @scribble (writes) at base.rop:307, which can invalidate it'),
      ]),
     ('unrelated recipes',
      '^Check(%r: Recipe<Binary>):\n  %version = val.Version %o, %r : Bool\n  cf.Check %version\n  %valid = val.Valid %o : Bool\n  cf.Check %valid\n  %item = val.Slot %o, %r : Maybe<B>',
      '^Check(%r: Recipe<Binary>):\n  %version = val.Version %o, %r : Bool\n  cf.Check %version\n  call.Leaf @slot_recipe(fb) -> hit ^Other, absent ^Miss\n^Other(%r2: Recipe<Binary>):\n  %valid = val.Valid %o : Bool\n  cf.Check %valid\n  %item = val.Slot %o, %r2 : Maybe<B>', [
-         (307, 3, 'F.Slot', 'facts: val.Slot requires type_version(o, r2), which no dominating fact proves'),
+         (306, 3, 'F.Slot', 'facts: val.Slot requires type_version(o, r2), which no dominating fact proves'),
      ]),
     ('duplicate move',
      '  %b = own.Move k : O',
      '  %b = own.Move h : O', [
-         (211, 17, 'val.TakeBoth', 'ownership: h is used after the move at base.rop:210 vacated it'),
+         (210, 17, 'val.TakeBoth', 'ownership: h is used after the move at base.rop:209 vacated it'),
      ]),
     ('again without ticket',
      '^Retry(%t: Ticket<Binary>):\n  cf.Exit again(%t)',
      '^Retry(%t: Ticket<Binary>):\n  call.Leaf @commit(%t) : Unit\n  cf.Exit again(%t)', [
-         (325, 3, 'F.Generic', 'again: exit again(t) has no fresh ticket: t was consumed by call.Leaf @commit at base.rop:324'),
-         (325, 3, 'F.Generic', 'again: exit again follows call.Leaf @commit at base.rop:324: the ticket is not fresh'),
+         (324, 3, 'F.Generic', 'again: exit again(t) has no fresh ticket: t was consumed by call.Leaf @commit at base.rop:323'),
+         (324, 3, 'F.Generic', 'again: exit again follows call.Leaf @commit at base.rop:323: the ticket is not fresh'),
      ]),
     ('token unaccounted',
      '^Failed(%e: Err):\n  cf.Raise py.F.Kept, %e\n^Finish',
      '^Failed(%e: Err):\n  %x_v = frame.Use x : B\n  %extra = own.Dup %x_v : O\n  cf.Raise py.F.Kept, %e\n^Finish', [
-         (285, 3, 'F.Int', 'ownership: cf.Raise leaves extra (made by own.Dup frame.Use(x) at base.rop:284) unaccounted'),
+         (284, 3, 'F.Int', 'ownership: cf.Raise leaves extra (made by own.Dup frame.Use(x) at base.rop:283) unaccounted'),
      ]),
     ('point keep',
      '  cf.Raise py.F.Kept, %e\n^Finish',
      '  cf.Raise py.F.Gone, %e\n^Finish', [
-         (283, 3, 'F.Int', 'points: raise at F.Gone: F.Gone lists x in spent, but x is intact'),
-         (283, 3, 'F.Int', 'points: raise at F.Gone: F.Gone lists y in spent, but y is intact'),
+         (282, 3, 'F.Int', 'points: raise at F.Gone: F.Gone lists x in spent, but x is intact'),
+         (282, 3, 'F.Int', 'points: raise at F.Gone: F.Gone lists y in spent, but y is intact'),
      ]),
     ('undeclared effect',
      '  effects(writes, allocates, raises, releases on (dst))\n  feedback()\n  exits(next, miss, raise)',
      '  effects(writes, raises, releases on (dst))\n  feedback()\n  exits(next, miss, raise)', [
-         (281, 3, 'F.Int', 'effects: call.Leaf @box may allocates, which effects(writes, raises, releases on (dst)) does not declare'),
+         (280, 3, 'F.Int', 'effects: call.Leaf @box may allocates, which effects(writes, raises, releases on (dst)) does not declare'),
      ]),
     ('requires unproven',
      '  %both = val.Both %l, %r : Bool\n  cf.Check %both\n  %a = val.Scale %l : Scaled51\n',
      '  %a = val.Scale %l : Scaled51\n  %both = val.Both %l, %r : Bool\n  cf.Check %both\n', [
-         (272, 3, 'F.Int', 'facts: val.Scale requires inline_int(l), which no dominating fact proves'),
+         (271, 3, 'F.Int', 'facts: val.Scale requires inline_int(l), which no dominating fact proves'),
      ]),
     ('two outputs one owner',
      '{p = %o, q = %o2}',
      '{p = %o, q = %o}', [
-         (387, 26, 'Two.Both', 'publish: p and q both take o: two outputs need two owners'),
-         (388, 3, 'Two.Both', 'ownership: cf.Exit next leaves o2 (made by own.Dup v at base.rop:386) unaccounted'),
+         (386, 26, 'Two.Both', 'publish: p and q both take o: two outputs need two owners'),
+         (387, 3, 'Two.Both', 'ownership: cf.Exit next leaves o2 (made by own.Dup v at base.rop:385) unaccounted'),
      ]),
     ('old missing',
      'old p, old q]',
      'old p]', [
-         (387, 3, 'Two.Both', 'publish: q is bound but its displaced owner is not retired: add old(q)'),
+         (386, 3, 'Two.Both', 'publish: q is bound but its displaced owner is not retired: add old(q)'),
      ]),
     ('old twice',
      'old p, old q]',
      'old p, old q, old q]', [
-         (387, 66, 'Two.Both', 'publish: old(q) is retired twice: one home has one displaced owner'),
+         (386, 66, 'Two.Both', 'publish: old(q) is retired twice: one home has one displaced owner'),
      ]),
     ('use after spent',
      'at py.Two.Done\n',
      'at py.Two.Done\n  %w = frame.Use x : B\n', [
-         (388, 18, 'Two.Both', 'ownership: x is used after it was spent by frame.Publish at py.Two.Done at base.rop:387'),
+         (387, 18, 'Two.Both', 'ownership: x is used after it was spent by frame.Publish at py.Two.Done at base.rop:386'),
      ]),
     ('spent twice',
      'retire [spent x, old p',
      'retire [spent x, spent x, old p', [
-         (387, 52, 'Two.Both', 'publish: spent(x) is retired twice: a repeated operand makes one claim on its temporary'),
+         (386, 52, 'Two.Both', 'publish: spent(x) is retired twice: a repeated operand makes one claim on its temporary'),
      ]),
     ('again not fresh',
      '^Retry(%t: Ticket<Binary>):\n  cf.Exit again(%t)',
      '^Retry(%t: Ticket<Binary>):\n  call.Leaf @scribble() : Unit\n  cf.Exit again(%t)', [
-         (325, 3, 'F.Generic', 'again: exit again follows call.Leaf @scribble at base.rop:324: the ticket is not fresh'),
+         (324, 3, 'F.Generic', 'again: exit again follows call.Leaf @scribble at base.rop:323: the ticket is not fresh'),
      ]),
     ('feedback undeclared',
      '  feedback(read(entry.kind))\n  exits(next, miss)',
      '  feedback()\n  exits(next, miss)', [
-         (299, 3, 'F.Slot', 'feedback: call.Leaf @slot_recipe may read entry.kind, which feedback() does not declare'),
+         (298, 3, 'F.Slot', 'feedback: call.Leaf @slot_recipe may read entry.kind, which feedback() does not declare'),
      ]),
     ('family exits',
      'exits(branch, raise, enter);',
      'exits(branch, raise, enter) generic(Cont);', [
-         (360, 3, 'H.Enter', 'family: exits enter of H.Enter are not exits of the generic arm H.Cont'),
+         (359, 3, 'H.Enter', 'family: exits enter of H.Enter are not exits of the generic arm H.Cont'),
      ]),
     ('acquire twice',
      '  %o = own.Dup %v : O\n  %o2 = own.Dup %v : O',
      '  %o = own.Take x : O\n  %o2 = own.Take x : O', [
-         (386, 3, 'Two.Both', 'ownership: own.Take x: x was already acquired at base.rop:385; a dying source has one owner'),
+         (385, 3, 'Two.Both', 'ownership: own.Take x: x was already acquired at base.rop:384; a dying source has one owner'),
      ]),
     ('borrowed consumed',
      '^entry:\n  cf.Exit done\n}',
-     '^entry:\n  call.Leaf @drop_anchors(%a) : Unit\n  cf.Exit done\n}', [
-         (236, 3, 'val.KeepAnchor', 'ownership: call.Leaf @drop_anchors: a is borrowed from the caller (borrows); the macro cannot consume it'),
+     '^entry:\n  call.Leaf @unpin(%a) : Unit\n  cf.Exit done\n}', [
+         (235, 3, 'val.KeepPin', 'ownership: call.Leaf @unpin: a is borrowed from the caller (borrows); the macro cannot consume it'),
      ]),
     ('macro ensures',
      'macro val.TakeBoth(h: InOut<O>, k: InOut<O>)\n  cases(ok(%a: O, %b: O))\n  effects(writes)\n  feedback()\n',
      'macro val.TakeBoth(h: InOut<O>, k: InOut<O>)\n  cases(ok(%a: O, %b: O))\n  effects(writes)\n  feedback()\n  ensures(ok.inline_int(a))\n', [
-         (213, 3, 'val.TakeBoth', 'facts: cf.Exit ok ensures inline_int(a), which no dominating fact proves'),
+         (212, 3, 'val.TakeBoth', 'facts: cf.Exit ok ensures inline_int(a), which no dominating fact proves'),
      ]),
     ('heap kill',
      '  cf.Check %valid\n  %item',
      '  cf.Check %valid\n  call.Leaf @close_one() : Unit\n  %item', [
-         (306, 3, 'F.Slot', 'facts: val.Slot requires type_version(o, r), which no dominating fact proves'),
-         (306, 3, 'F.Slot', 'facts: val.Slot requires has_values(o), which no dominating fact proves'),
-         (306, 21, 'F.Slot', 'borrow: o (heap interior by val.AsObj(...) at base.rop:298) is used after call.Leaf @close_one (releases) at base.rop:305, which can invalidate it'),
-         (308, 3, 'F.Slot', 'restart: cf.Check val.Present(item) follows call.Leaf @close_one at base.rop:305: the word cannot restart'),
+         (305, 3, 'F.Slot', 'facts: val.Slot requires type_version(o, r), which no dominating fact proves'),
+         (305, 3, 'F.Slot', 'facts: val.Slot requires has_values(o), which no dominating fact proves'),
+         (305, 21, 'F.Slot', 'borrow: o (heap interior by val.AsObj(...) at base.rop:297) is used after call.Leaf @close_one (releases) at base.rop:304, which can invalidate it'),
+         (307, 3, 'F.Slot', 'restart: cf.Check val.Present(item) follows call.Leaf @close_one at base.rop:304: the word cannot restart'),
      ]),
     ('join facts',
      'ensures(next.exact<int>(dst))',
      'ensures(next.inline_int(dst))', [
-         (286, 3, 'F.Int', 'facts: cf.Exit next ensures inline_int(dst), which no dominating fact proves'),
+         (285, 3, 'F.Int', 'facts: cf.Exit next ensures inline_int(dst), which no dominating fact proves'),
      ]),
     ('acquired at a point',
      '^entry:\n  call.Leaf @finish(%fb)',
      '^entry:\n  %k = own.Take x : O\n  call.Leaf @finish(%fb)', [
-         (352, 3, 'H.Cont', 'effects: own.Take x may writes, which effects(reads, raises, releases) does not declare'),
-         (355, 3, 'H.Cont', 'points: cf.Exit branch: x is acquired by own.Take x at base.rop:352, but no publish names a point for it'),
-         (355, 3, 'H.Cont', 'ownership: cf.Exit branch leaves k (made by own.Take x at base.rop:352) unaccounted'),
-         (357, 3, 'H.Cont', 'points: raise at H.Kept: x is acquired by own.Take x at base.rop:352 with k outstanding; a point carries no owner, so discharge it first'),
-         (357, 3, 'H.Cont', 'ownership: cf.Raise leaves k (made by own.Take x at base.rop:352) unaccounted'),
+         (351, 3, 'H.Cont', 'effects: own.Take x may writes, which effects(reads, raises, releases) does not declare'),
+         (354, 3, 'H.Cont', 'points: cf.Exit branch: x is acquired by own.Take x at base.rop:351, but no publish names a point for it'),
+         (354, 3, 'H.Cont', 'ownership: cf.Exit branch leaves k (made by own.Take x at base.rop:351) unaccounted'),
+         (356, 3, 'H.Cont', 'points: raise at H.Kept: x is acquired by own.Take x at base.rop:351 with k outstanding; a point carries no owner, so discharge it first'),
+         (356, 3, 'H.Cont', 'ownership: cf.Raise leaves k (made by own.Take x at base.rop:351) unaccounted'),
      ]),
     ('loop token',
      '^Body(%e: B, %i: Size):\n  cf.Advance ^Body',
      '^Body(%e: B, %i: Size):\n  %k = own.Dup %e : O\n  cf.Advance ^Body', [
-         (259, 3, 'val.WalkAll', 'ownership: cf.Advance ^Body: k (made by own.Dup e at base.rop:258) is live at the end of the iteration'),
+         (258, 3, 'val.WalkAll', 'ownership: cf.Advance ^Body: k (made by own.Dup e at base.rop:257) is live at the end of the iteration'),
      ]),
     ('spends undeclared',
      '  feedback()\n  spends(s)\n{\n^entry:\n  %r = val.RetireFailed',
      '  feedback()\n{\n^entry:\n  %r = val.RetireFailed', [
-         (246, 3, 'val.RetireAll', 'ownership: cf.Exit result: s is spent by val.RetireFailed at base.rop:245, which spends() does not declare'),
+         (245, 3, 'val.RetireAll', 'ownership: cf.Exit result: s is spent by val.RetireFailed at base.rop:244, which spends() does not declare'),
      ]),
+    # The home may hold another value after reentry: a read after it has
+    # none of the facts of the read before (VERIFY_ACCEPTED)
     ('reentry identity',
      '  cf.Check %both\n  %a = val.Scale %l : Scaled51',
-     '  cf.Check %both\n  call.Leaf @close_one() : Unit\n  %a = val.Scale %l : Scaled51', [
-         (275, 3, 'F.Int', 'facts: val.Scale requires inline_int(l), which no dominating fact proves'),
-         (275, 19, 'F.Int', 'borrow: l (read from home by use(x) at base.rop:270) is used after call.Leaf @close_one (releases) at base.rop:274, which can invalidate it'),
-         (276, 3, 'F.Int', 'facts: val.Scale requires inline_int(r), which no dominating fact proves'),
-         (276, 19, 'F.Int', 'borrow: r (read from home by use(y) at base.rop:271) is used after call.Leaf @close_one (releases) at base.rop:274, which can invalidate it'),
+     '  cf.Check %both\n  call.Leaf @close_one() : Unit\n  %x_v = frame.Use x : B\n  %a = val.Scale %x_v : Scaled51', [
+         (275, 3, 'F.Int', 'facts: val.Scale requires inline_int(frame.Use(x)), which no dominating fact proves'),
      ]),
     ('publish releases',
      'arm py.Two.Both inline\n  effects(writes, releases on (p, q))',
      'arm py.Two.Both inline\n  effects(writes)', [
-         (387, 3, 'Two.Both', 'effects: frame.Publish at py.Two.Done (spent(x)) may releases, which effects(writes) does not declare'),
-         (387, 52, 'Two.Both', "effects: frame.Publish at py.Two.Done: old(p) releases the binding p displaces when it names a local's home, which may run Python: declare releases on (p)"),
-         (387, 59, 'Two.Both', "effects: frame.Publish at py.Two.Done: old(q) releases the binding q displaces when it names a local's home, which may run Python: declare releases on (q)"),
+         (386, 3, 'Two.Both', 'effects: frame.Publish at py.Two.Done (spent(x)) may releases, which effects(writes) does not declare'),
+         (386, 52, 'Two.Both', "effects: frame.Publish at py.Two.Done: old(p) releases the binding p displaces when it names a local's home, which may run Python: declare releases on (p)"),
+         (386, 59, 'Two.Both', "effects: frame.Publish at py.Two.Done: old(q) releases the binding q displaces when it names a local's home, which may run Python: declare releases on (q)"),
      ]),
     ('publish point',
      'point py.Two.Done(current, next_head, clear) keep() spent(x) defs(p, q)',
      'point py.Two.Done(current, next_head, clear) keep(x) spent() defs(p)', [
-         (387, 3, 'Two.Both', 'points: frame.Publish at py.Two.Done: Two.Done does not list q in defs, but q is defined by frame.Publish at py.Two.Done at base.rop:387'),
-         (387, 3, 'Two.Both', 'points: frame.Publish at py.Two.Done: Two.Done lists x in keep, but x is spent by frame.Publish at py.Two.Done at base.rop:387'),
+         (386, 3, 'Two.Both', 'points: frame.Publish at py.Two.Done: Two.Done does not list q in defs, but q is defined by frame.Publish at py.Two.Done at base.rop:386'),
+         (386, 3, 'Two.Both', 'points: frame.Publish at py.Two.Done: Two.Done lists x in keep, but x is spent by frame.Publish at py.Two.Done at base.rop:386'),
      ]),
     ('arm requires',
      '  exits(next, miss, raise)\n  ensures(next.exact<int>(dst))',
      '  exits(next, miss, raise)\n  requires(nonnull(fb))\n  ensures(next.exact<int>(dst))', [
-         (267, 12, 'F.Int', "facts: arm requires nonnull(fb), which nothing before the arm's dispatch establishes"),
+         (266, 12, 'F.Int', "facts: arm requires nonnull(fb), which nothing before the arm's dispatch establishes"),
      ]),
     ('entry undeclared',
      '^Chosen:\n  %c = fb.Candidate py.F.Int : Candidate<Binary>\n',
      '^Chosen:\n  call.Leaf @slot_recipe(%f) -> hit ^Hit, absent ^Run\n^Hit(%r: Recipe<Binary>):\n  %c = fb.Candidate py.F.Slot, %r : Candidate<Binary>\n', [
-         (198, 3, 'val.Adapt', 'entry: candidate(F.Slot, r): F.Slot is installed with a recipe but declares no entry(...)'),
+         (197, 3, 'val.Adapt', 'entry: candidate(F.Slot, r): F.Slot is installed with a recipe but declares no entry(...)'),
      ]),
     ('spends unmet',
-     '  %r = val.RetireFailed %a, s, %e : Err\n  cf.Exit %r',
-     '  call.Leaf @drop_anchors(%a) : Unit\n  cf.Exit %e', [
-         (247, 3, 'val.RetireAll', 'ownership: cf.Exit result: spends(s) is declared, but s is intact'),
+     '  %r = val.RetireFailed s, %e : Err\n  cf.Exit %r',
+     '  call.Leaf @close_one() : Unit\n  cf.Exit %e', [
+         (246, 3, 'val.RetireAll', 'ownership: cf.Exit result: spends(s) is declared, but s is intact'),
      ]),
+]
+
+# Variants of VERIFY_BASE the checker accepts: (name, old, new)
+VERIFY_ACCEPTED = [
+    # A write to a waiting frame's local parks the old owner, so a value
+    # read from a home stays alive across reentry, with its facts
+    ('home borrow across runs_python',
+     '  %l = frame.Use x : B\n  val.CallAt %l -> ok ^Result',
+     '  %w = frame.Use x : B\n  call.Leaf @op3(%w, %w) -> ok ^Result'),
+    ('reentry keeps the value read',
+     '  cf.Check %both\n  %a = val.Scale %l : Scaled51',
+     '  cf.Check %both\n  call.Leaf @close_one() : Unit\n  %a = val.Scale %l : Scaled51'),
 ]
 
 
@@ -786,7 +791,7 @@ extern helper @call_all(%s: Span<B>)
 
 extern helper @call_one(%b: B)
   -> Unit
-  effects(runs_python)
+  effects(runs_python, switches_frame)
   pending;
 
 family py.F(x: Src)
@@ -804,7 +809,7 @@ arm py.F.Bad split
 }
 
 arm py.F.Refused split
-  effects(runs_python)
+  effects(runs_python, switches_frame)
   feedback()
   exits(next)
 {
@@ -814,8 +819,7 @@ arm py.F.Refused split
   cf.Exit next
 }
 """, [
-        (21, 3, 'F.Bad', 'borrow: v (read from home by use(x) at t.rop:20) crosses call.Leaf @call_all (runs_python), which can invalidate it; pass an anchor the call cannot invalidate'),
-        (32, 3, 'F.Refused', 'borrow: v (read from home by use(x) at t.rop:31) crosses call.Leaf @call_one (runs_python), which can invalidate it; pass an anchor the call cannot invalidate'),
+        (32, 3, 'F.Refused', 'borrow: v (read from home by use(x) at t.rop:31) crosses call.Leaf @call_one (switches_frame), which can invalidate it; pass an owner'),
     ]),
     ('h06 feedback write writes', """\
 extern helper @note(%f: Fb<Binary>)
@@ -1285,7 +1289,7 @@ class LanguageTests(unittest.TestCase):
         self.assertEqual(verify_source(src), [])
         src = src.replace("entry(hit)", "entry(absent)", 1)
         self.assertEqual(verify_source(src), [
-            (198, 3, 'val.Adapt', 'entry: candidate(F.Slot, r): F.Slot reads entry(absent), '
+            (197, 3, 'val.Adapt', 'entry: candidate(F.Slot, r): F.Slot reads entry(absent), '
              'but the recipe is the payload of case hit')])
 
     def test_select_grants_its_fact(self):
@@ -1413,40 +1417,6 @@ extern helper @check(%f: Fb<Binary>)
   pending;
 """
 
-
-# A borrow projected from an anchor lives as long as the anchor token
-ANCHORED = VERIFY_BASE + """\
-extern helper @arg(%a: Anchors, %i: Size)
-  -> B
-  effects(reads)
-  borrows(a)
-  pending;
-
-macro val.AnchoredAcross(%a: Anchors)
-  cases(done())
-  effects(writes, reads)
-  feedback()
-  borrows(a)
-{
-^entry:
-  %w = call.Leaf @arg(%a, 0) : B
-  call.Leaf @scribble() : Unit
-  %v = val.Peek %w : B
-  cf.Exit done
-}
-
-macro val.AnchoredAfterClose(%a: Anchors)
-  cases(done())
-  effects(releases, reads)
-  feedback()
-{
-^entry:
-  %w = call.Leaf @arg(%a, 0) : B
-  call.Leaf @drop_anchors(%a) : Unit
-  %v = val.Peek %w : B
-  cf.Exit done
-}
-"""
 
 
 # Frame transfers: a call that enters its child and resumes at a point, and
@@ -1676,14 +1646,6 @@ class TransferTests(unittest.TestCase):
 
 
 class VerifyTests(unittest.TestCase):
-    def test_anchored_borrow(self):
-        found = verify_source(ANCHORED)
-        self.assertEqual(len(found), 1, found)
-        (line, column, definition, message) = found[0]
-        self.assertEqual(definition, "val.AnchoredAfterClose")
-        self.assertTrue(message.startswith("borrow: w (anchored borrow by arg(...)"),
-                        message)
-
     def test_base_is_clean(self):
         self.assertEqual(verify_source(VERIFY_BASE), [])
 
@@ -1695,6 +1657,12 @@ class VerifyTests(unittest.TestCase):
                 self.assertTrue(expected)
                 self.assertEqual(sorted(found), sorted(expected))
 
+    def test_accepted_variants(self):
+        for name, old, new in VERIFY_ACCEPTED:
+            with self.subTest(name):
+                self.assertIn(old, VERIFY_BASE)
+                self.assertEqual(verify_source(VERIFY_BASE.replace(old, new, 1)), [])
+
     def test_every_rule_has_a_fixture(self):
         rules = {message.split(":")[0] for _, _, _, diags in VERIFY_CASES
                  for _, _, _, message in diags}
@@ -1704,8 +1672,8 @@ class VerifyTests(unittest.TestCase):
         src = VERIFY_BASE.replace("  %b = own.Move k : O", "  %b = own.Move h : O", 1)
         program = rop_check.check([rop_syntax.parse(src, "core.rop")])
         self.assertEqual([str(d) for d in rop_verify.verify(program)], [
-            "core.rop:211:17: val.TakeBoth: ownership: h is used after the move at "
-            "core.rop:210 vacated it"])
+            "core.rop:210:17: val.TakeBoth: ownership: h is used after the move at "
+            "core.rop:209 vacated it"])
 
     def test_a_point_carries_no_owner(self):
         self.assertEqual(verify_source(HELD), [

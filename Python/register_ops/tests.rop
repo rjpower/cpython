@@ -228,19 +228,16 @@ extern helper @value_contains(%c: B, %item: B)
     review: "Reviewed CP. bytecodes.c _CONTAINS_OP: _PyValue_Contains(right, left).",
     contract: "Both operands borrowed on every path. Callbacks: arbitrary Python.");
 
-// The test macros.  Each calls its row once on the anchored operands, checks
-// that no callback moved the frame, and answers as the row does.
+// The test macros.  Each calls its row once on the operands as read before
+// the call, and answers as the row does.
 
-macro frame.CompareTestAtOrigin(%relation: Enum<Relation>, %a: Anchors)
+macro frame.CompareTestAtOrigin(%relation: Enum<Relation>, %a0: B, %a1: B)
   cases(yes(), no(), err(%e: Err))
   effects(runs_python, raises)
   feedback()
-  borrows(a)
 {
 ^entry:
-  %arg = call.Leaf @arg(%a, 0) : B
-  %arg1 = call.Leaf @arg(%a, 1) : B
-  call.Leaf @value_compare_truth(%relation, %arg, %arg1) -> yes ^Yes, no ^No, err ^Failed
+  call.Leaf @value_compare_truth(%relation, %a0, %a1) -> yes ^Yes, no ^No, err ^Failed
 ^Yes:
   cf.Goto ^Said(true)
 ^No:
@@ -256,23 +253,20 @@ macro frame.CompareTestAtOrigin(%relation: Enum<Relation>, %a: Anchors)
 }
 
 // The comparison's value: the rich result, or its bool
-macro frame.CompareAtOrigin(%relation: Enum<Relation>, %result: Enum<CompareResult>, %a: Anchors)
+macro frame.CompareAtOrigin(%relation: Enum<Relation>, %result: Enum<CompareResult>, %a0: B, %a1: B)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, raises, releases)
   feedback()
-  borrows(a)
 {
 ^entry:
   %result_is_truth = arith.ResultIsTruth %result : Bool
   cf.Branch %result_is_truth -> ^Truth, ^Rich
 ^Rich:
-  %arg = call.Leaf @arg(%a, 0) : B
-  %arg1 = call.Leaf @arg(%a, 1) : B
-  call.Leaf @value_compare(%relation, %arg, %arg1) -> ok ^Check, err ^Failed
+  call.Leaf @value_compare(%relation, %a0, %a1) -> ok ^Check, err ^Failed
 ^Check(%value: O):
   cf.Exit ok(%value)
 ^Truth:
-  frame.CompareTestAtOrigin %relation, %a -> yes ^Yes, no ^No, err ^Failed
+  frame.CompareTestAtOrigin %relation, %a0, %a1 -> yes ^Yes, no ^No, err ^Failed
 ^Yes:
   %truth_object = val.TruthObject true, false : O
   cf.Exit ok(%truth_object)
@@ -283,16 +277,13 @@ macro frame.CompareAtOrigin(%relation: Enum<Relation>, %result: Enum<CompareResu
   cf.Exit err(%e)
 }
 
-macro frame.SetTestAtOrigin(%a: Anchors)
+macro frame.SetTestAtOrigin(%a0: B, %a1: B)
   cases(yes(), no(), err(%e: Err))
   effects(runs_python, raises)
   feedback()
-  borrows(a)
 {
 ^entry:
-  %arg = call.Leaf @arg(%a, 1) : B
-  %arg1 = call.Leaf @arg(%a, 0) : B
-  call.Leaf @set_contains(%arg, %arg1) -> yes ^Yes, no ^No, err ^Failed
+  call.Leaf @set_contains(%a1, %a0) -> yes ^Yes, no ^No, err ^Failed
 ^Yes:
   cf.Goto ^Said(true)
 ^No:
@@ -307,16 +298,13 @@ macro frame.SetTestAtOrigin(%a: Anchors)
   cf.Exit err(%e)
 }
 
-macro frame.DictTestAtOrigin(%a: Anchors)
+macro frame.DictTestAtOrigin(%a0: B, %a1: B)
   cases(yes(), no(), err(%e: Err))
   effects(runs_python, raises)
   feedback()
-  borrows(a)
 {
 ^entry:
-  %arg = call.Leaf @arg(%a, 1) : B
-  %arg1 = call.Leaf @arg(%a, 0) : B
-  call.Leaf @dict_contains(%arg, %arg1) -> yes ^Yes, no ^No, err ^Failed
+  call.Leaf @dict_contains(%a1, %a0) -> yes ^Yes, no ^No, err ^Failed
 ^Yes:
   cf.Goto ^Said(true)
 ^No:
@@ -331,16 +319,13 @@ macro frame.DictTestAtOrigin(%a: Anchors)
   cf.Exit err(%e)
 }
 
-macro frame.SequenceTestAtOrigin(%a: Anchors)
+macro frame.SequenceTestAtOrigin(%a0: B, %a1: B)
   cases(yes(), no(), err(%e: Err))
   effects(runs_python, raises)
   feedback()
-  borrows(a)
 {
 ^entry:
-  %arg = call.Leaf @arg(%a, 1) : B
-  %arg1 = call.Leaf @arg(%a, 0) : B
-  call.Leaf @sequence_contains(%arg, %arg1) -> yes ^Yes, no ^No, err ^Failed
+  call.Leaf @sequence_contains(%a1, %a0) -> yes ^Yes, no ^No, err ^Failed
 ^Yes:
   cf.Goto ^Said(true)
 ^No:
@@ -355,16 +340,13 @@ macro frame.SequenceTestAtOrigin(%a: Anchors)
   cf.Exit err(%e)
 }
 
-macro frame.ContainsTestAtOrigin(%a: Anchors)
+macro frame.ContainsTestAtOrigin(%a0: B, %a1: B)
   cases(yes(), no(), err(%e: Err))
   effects(runs_python, raises)
   feedback()
-  borrows(a)
 {
 ^entry:
-  %arg = call.Leaf @arg(%a, 1) : B
-  %arg1 = call.Leaf @arg(%a, 0) : B
-  call.Leaf @value_contains(%arg, %arg1) -> yes ^Yes, no ^No, err ^Failed
+  call.Leaf @value_contains(%a1, %a0) -> yes ^Yes, no ^No, err ^Failed
 ^Yes:
   cf.Goto ^Said(true)
 ^No:
@@ -600,13 +582,14 @@ arm py.Compare.Generic shared
 ^Retry(%tk: Ticket<Compare>):
   cf.Exit again(%tk)
 ^Run:
-  %a = call.Leaf @anchor_for_call([x, y]) : Anchors
-  frame.CompareAtOrigin %relation, %result, %a -> ok ^Finish, err ^Failed
+  %a0 = frame.Use x : B
+  %a1 = frame.Use y : B
+  frame.CompareAtOrigin %relation, %result, %a0, %a1 -> ok ^Finish, err ^Failed
 ^Finish(%z: O):
-  frame.Publish {dst = %z} retire [roots %a, spent y, spent x, old dst] at py.Compare.Done
+  frame.Publish {dst = %z} retire [spent y, spent x, old dst] at py.Compare.Done
   cf.Exit next
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call(%a, [y, x], %e) : Err
+  %saved = call.Leaf @retire_failed_call([y, x], %e) : Err
   cf.Raise py.Compare.Failed, %saved
 }
 
@@ -639,8 +622,9 @@ arm py.Contains.Set shared
   %container_v = frame.Use container : B
   %exact_any_set = obj.ExactAnySet %container_v : Bool
   cf.Check %exact_any_set
-  %a = call.Leaf @anchor_for_call([item, container]) : Anchors
-  frame.SetTestAtOrigin %a -> yes ^Yes, no ^No, err ^Failed
+  %a0 = frame.Use item : B
+  %a1 = frame.Use container : B
+  frame.SetTestAtOrigin %a0, %a1 -> yes ^Yes, no ^No, err ^Failed
 ^Yes:
   %truth_object = val.TruthObject true, %sense : O
   cf.Goto ^Finish(%truth_object)
@@ -648,11 +632,10 @@ arm py.Contains.Set shared
   %truth_object1 = val.TruthObject false, %sense : O
   cf.Goto ^Finish(%truth_object1)
 ^Finish(%z: O):
-  frame.Publish {dst = %z} retire [roots %a, spent container, spent item,
-      old dst] at py.Contains.Done
+  frame.Publish {dst = %z} retire [spent container, spent item, old dst] at py.Contains.Done
   cf.Exit next
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call(%a, [container, item], %e) : Err
+  %saved = call.Leaf @retire_failed_call([container, item], %e) : Err
   cf.Raise py.Contains.Failed, %saved
 }
 
@@ -665,8 +648,9 @@ arm py.Contains.Dict shared
   %container_v = frame.Use container : B
   %exact_any_dict = obj.ExactAnyDict %container_v : Bool
   cf.Check %exact_any_dict
-  %a = call.Leaf @anchor_for_call([item, container]) : Anchors
-  frame.DictTestAtOrigin %a -> yes ^Yes, no ^No, err ^Failed
+  %a0 = frame.Use item : B
+  %a1 = frame.Use container : B
+  frame.DictTestAtOrigin %a0, %a1 -> yes ^Yes, no ^No, err ^Failed
 ^Yes:
   %truth_object = val.TruthObject true, %sense : O
   cf.Goto ^Finish(%truth_object)
@@ -674,11 +658,10 @@ arm py.Contains.Dict shared
   %truth_object1 = val.TruthObject false, %sense : O
   cf.Goto ^Finish(%truth_object1)
 ^Finish(%z: O):
-  frame.Publish {dst = %z} retire [roots %a, spent container, spent item,
-      old dst] at py.Contains.Done
+  frame.Publish {dst = %z} retire [spent container, spent item, old dst] at py.Contains.Done
   cf.Exit next
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call(%a, [container, item], %e) : Err
+  %saved = call.Leaf @retire_failed_call([container, item], %e) : Err
   cf.Raise py.Contains.Failed, %saved
 }
 
@@ -692,8 +675,9 @@ arm py.Contains.Generic shared
 ^Retry(%tk: Ticket<Contains>):
   cf.Exit again(%tk)
 ^Run:
-  %a = call.Leaf @anchor_for_call([item, container]) : Anchors
-  frame.ContainsTestAtOrigin %a -> yes ^Yes, no ^No, err ^Failed
+  %a0 = frame.Use item : B
+  %a1 = frame.Use container : B
+  frame.ContainsTestAtOrigin %a0, %a1 -> yes ^Yes, no ^No, err ^Failed
 ^Yes:
   %truth_object = val.TruthObject true, %sense : O
   cf.Goto ^Finish(%truth_object)
@@ -701,11 +685,10 @@ arm py.Contains.Generic shared
   %truth_object1 = val.TruthObject false, %sense : O
   cf.Goto ^Finish(%truth_object1)
 ^Finish(%z: O):
-  frame.Publish {dst = %z} retire [roots %a, spent container, spent item,
-      old dst] at py.Contains.Done
+  frame.Publish {dst = %z} retire [spent container, spent item, old dst] at py.Contains.Done
   cf.Exit next
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call(%a, [container, item], %e) : Err
+  %saved = call.Leaf @retire_failed_call([container, item], %e) : Err
   cf.Raise py.Contains.Failed, %saved
 }
 
@@ -818,8 +801,9 @@ arm py.TestBranch.Set shared over(locals: TT; rest)
   %y_v = frame.Use y : B
   %exact_any_set = obj.ExactAnySet %y_v : Bool
   cf.Check %exact_any_set
-  %a = call.Leaf @anchor_for_call([x, y]) : Anchors
-  frame.SetTestAtOrigin %a -> yes ^Yes, no ^No, err ^Failed
+  %a0 = frame.Use x : B
+  %a1 = frame.Use y : B
+  frame.SetTestAtOrigin %a0, %a1 -> yes ^Yes, no ^No, err ^Failed
 ^Yes:
   cf.Goto ^Test(true)
 ^No:
@@ -828,13 +812,13 @@ arm py.TestBranch.Set shared over(locals: TT; rest)
   %same_bool = arith.SameBool %sense, %hit : Bool
   cf.Branch %same_bool -> ^Taken, ^Fall
 ^Taken:
-  frame.Publish {} retire [roots %a, spent y, spent x] at py.TestBranch.Jumped
+  frame.Publish {} retire [spent y, spent x] at py.TestBranch.Jumped
   cf.Exit branch(%target)
 ^Fall:
-  frame.Publish {} retire [roots %a, spent y, spent x] at py.TestBranch.Fell
+  frame.Publish {} retire [spent y, spent x] at py.TestBranch.Fell
   cf.Exit next
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call(%a, [y, x], %e) : Err
+  %saved = call.Leaf @retire_failed_call([y, x], %e) : Err
   cf.Raise py.TestBranch.Failed, %saved
 }
 
@@ -847,8 +831,9 @@ arm py.TestBranch.Dict shared
   %y_v = frame.Use y : B
   %exact_any_dict = obj.ExactAnyDict %y_v : Bool
   cf.Check %exact_any_dict
-  %a = call.Leaf @anchor_for_call([x, y]) : Anchors
-  frame.DictTestAtOrigin %a -> yes ^Yes, no ^No, err ^Failed
+  %a0 = frame.Use x : B
+  %a1 = frame.Use y : B
+  frame.DictTestAtOrigin %a0, %a1 -> yes ^Yes, no ^No, err ^Failed
 ^Yes:
   cf.Goto ^Test(true)
 ^No:
@@ -857,13 +842,13 @@ arm py.TestBranch.Dict shared
   %same_bool = arith.SameBool %sense, %hit : Bool
   cf.Branch %same_bool -> ^Taken, ^Fall
 ^Taken:
-  frame.Publish {} retire [roots %a, spent y, spent x] at py.TestBranch.Jumped
+  frame.Publish {} retire [spent y, spent x] at py.TestBranch.Jumped
   cf.Exit branch(%target)
 ^Fall:
-  frame.Publish {} retire [roots %a, spent y, spent x] at py.TestBranch.Fell
+  frame.Publish {} retire [spent y, spent x] at py.TestBranch.Fell
   cf.Exit next
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call(%a, [y, x], %e) : Err
+  %saved = call.Leaf @retire_failed_call([y, x], %e) : Err
   cf.Raise py.TestBranch.Failed, %saved
 }
 
@@ -876,8 +861,9 @@ arm py.TestBranch.Sequence shared
   %y_v = frame.Use y : B
   %exact_sequence = obj.ExactSequence %y_v : Bool
   cf.Check %exact_sequence
-  %a = call.Leaf @anchor_for_call([x, y]) : Anchors
-  frame.SequenceTestAtOrigin %a -> yes ^Yes, no ^No, err ^Failed
+  %a0 = frame.Use x : B
+  %a1 = frame.Use y : B
+  frame.SequenceTestAtOrigin %a0, %a1 -> yes ^Yes, no ^No, err ^Failed
 ^Yes:
   cf.Goto ^Test(true)
 ^No:
@@ -886,13 +872,13 @@ arm py.TestBranch.Sequence shared
   %same_bool = arith.SameBool %sense, %hit : Bool
   cf.Branch %same_bool -> ^Taken, ^Fall
 ^Taken:
-  frame.Publish {} retire [roots %a, spent y, spent x] at py.TestBranch.Jumped
+  frame.Publish {} retire [spent y, spent x] at py.TestBranch.Jumped
   cf.Exit branch(%target)
 ^Fall:
-  frame.Publish {} retire [roots %a, spent y, spent x] at py.TestBranch.Fell
+  frame.Publish {} retire [spent y, spent x] at py.TestBranch.Fell
   cf.Exit next
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call(%a, [y, x], %e) : Err
+  %saved = call.Leaf @retire_failed_call([y, x], %e) : Err
   cf.Raise py.TestBranch.Failed, %saved
 }
 
@@ -925,14 +911,15 @@ arm py.TestBranch.Generic shared
 // The test, its releases and both exits: one function, which every
 // compiled copy tail-calls and which rejoins the frame's unit
 ^Run outline:
-  %a = call.Leaf @anchor_for_call([x, y]) : Anchors
+  %a0 = frame.Use x : B
+  %a1 = frame.Use y : B
   %test_is_contains = arith.TestIsContains %test : Bool
   cf.Branch %test_is_contains -> ^RunContains, ^RunCompare
 ^RunCompare:
   %rel = arith.RelationOf %test : Enum<Relation>
-  frame.CompareTestAtOrigin %rel, %a -> yes ^Yes, no ^No, err ^Failed
+  frame.CompareTestAtOrigin %rel, %a0, %a1 -> yes ^Yes, no ^No, err ^Failed
 ^RunContains:
-  frame.ContainsTestAtOrigin %a -> yes ^Yes, no ^No, err ^Failed
+  frame.ContainsTestAtOrigin %a0, %a1 -> yes ^Yes, no ^No, err ^Failed
 ^Yes:
   cf.Goto ^Test(true)
 ^No:
@@ -941,13 +928,13 @@ arm py.TestBranch.Generic shared
   %same_bool1 = arith.SameBool %sense, %hit : Bool
   cf.Branch %same_bool1 -> ^Taken, ^Fall
 ^Taken:
-  frame.Publish {} retire [roots %a, spent y, spent x] at py.TestBranch.Jumped
+  frame.Publish {} retire [spent y, spent x] at py.TestBranch.Jumped
   cf.Exit branch(%target)
 ^Fall:
-  frame.Publish {} retire [roots %a, spent y, spent x] at py.TestBranch.Fell
+  frame.Publish {} retire [spent y, spent x] at py.TestBranch.Fell
   cf.Exit next
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call(%a, [y, x], %e) : Err
+  %saved = call.Leaf @retire_failed_call([y, x], %e) : Err
   cf.Raise py.TestBranch.Failed, %saved
 }
 
@@ -991,14 +978,15 @@ arm py.TestBranch.Observed split observes
 ^IdentityEventFailed(%ie: Err):
   cf.Raise py.TestBranch.Event, %ie
 ^Anchor:
-  %a = call.Leaf @anchor_for_call([x, y]) : Anchors
+  %a0 = frame.Use x : B
+  %a1 = frame.Use y : B
   %test_is_contains = arith.TestIsContains %test : Bool
   cf.Branch %test_is_contains -> ^RunContains, ^RunCompare
 ^RunCompare:
   %rel = arith.RelationOf %test : Enum<Relation>
-  frame.CompareTestAtOrigin %rel, %a -> yes ^Yes, no ^No, err ^Failed
+  frame.CompareTestAtOrigin %rel, %a0, %a1 -> yes ^Yes, no ^No, err ^Failed
 ^RunContains:
-  frame.ContainsTestAtOrigin %a -> yes ^Yes, no ^No, err ^Failed
+  frame.ContainsTestAtOrigin %a0, %a1 -> yes ^Yes, no ^No, err ^Failed
 ^Yes:
   cf.Goto ^Test(true)
 ^No:
@@ -1007,12 +995,12 @@ arm py.TestBranch.Observed split observes
   %same_bool1 = arith.SameBool %sense, %hit : Bool
   cf.Branch %same_bool1 -> ^Taken, ^Fall
 ^Taken:
-  frame.Publish {} retire [roots %a, spent y, spent x] at py.TestBranch.Jumped
+  frame.Publish {} retire [spent y, spent x] at py.TestBranch.Jumped
   call.Leaf @branch_event(%thread, %frame, %site, true) -> ok ^Jump, moved ^Moved, err ^EventFailed
 ^Jump:
   cf.Exit branch(%target)
 ^Fall:
-  frame.Publish {} retire [roots %a, spent y, spent x] at py.TestBranch.Fell
+  frame.Publish {} retire [spent y, spent x] at py.TestBranch.Fell
   call.Leaf @branch_event(%thread, %frame, %site, false) -> ok ^Next, moved ^Moved, err ^EventFailed
 ^Next:
   cf.Exit next
@@ -1021,6 +1009,6 @@ arm py.TestBranch.Observed split observes
 ^EventFailed(%ee: Err):
   cf.Raise py.TestBranch.Event, %ee
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call(%a, [y, x], %e) : Err
+  %saved = call.Leaf @retire_failed_call([y, x], %e) : Err
   cf.Raise py.TestBranch.Failed, %saved
 }

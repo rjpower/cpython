@@ -18,7 +18,7 @@
 #include "pycore_long_value.h"    // _PyValue_AsInt()
 #include "pycore_native_scope.h"
 #include "pycore_rop_metadata.h"  // ROP_HANDLER_*
-#include "pycore_rop_rows.h"      // _PyRop_AnchorForCall()
+#include "pycore_rop_rows.h"      // _PyRop_RetireFailedCall()
 #include "pycore_setobject.h"     // PySet_AddValue()
 #include "pycore_tuple.h"         // _PyTuple_PackValues()
 #include "pycore_template.h"      // _PyTemplate_Build()
@@ -152,8 +152,7 @@ int
 _PyRop_TypeHasFlag(int kind, PyValueBorrow v);
 
 PyValue
-_PyRop_MatchClass(int count, PyValueBorrow subject, PyValueBorrow type,
-                  PyValueBorrow names);
+_PyRop_MatchClass(int count, const _PyRopSpan *parts);
 
 PyValue
 _PyRop_MatchKeys(PyValueBorrow subject, PyValueBorrow keys);

@@ -5,7 +5,7 @@ this module shows that each arm and each macro with a graph is correct by
 its own declarations.  It walks the typed blocks of F0's Program in reverse
 postorder with an abstract state:
 
-- linear owner tokens (owners, errors, anchors, routes, tickets, ...), kept
+- linear owner tokens (owners, errors, routes, tickets, ...), kept
   apart from value identities and from the state of the operand homes;
 - borrowed references and control values, with what invalidates them;
 - facts, closed under their implications, with heap kills;
@@ -46,7 +46,7 @@ class Rule(enum.Enum):
     """The rule a diagnostic enforces; its value prefixes the message."""
     ownership = "ownership"       # linear tokens, homes, moves
     publish = "publish"           # parallel publication and its debts
-    borrow = "borrow"             # borrowed references and anchors
+    borrow = "borrow"             # borrowed references
     control = "control"           # frame transfers and completion targets
     points = "points"             # checkpoint state at raise and publish
     restart = "restart"           # guard before action, miss
@@ -72,6 +72,12 @@ COVERS = {
 REENTRY = frozenset({Effect.releases, Effect.runs_python, Effect.polls,
                      Effect.switches_frame})
 KILLS = REENTRY | {Effect.writes}
+# The effects after which a borrow read from a home is no longer valid.
+# Reentry alone does not end it: Python reaches a waiting frame's homes only
+# through f_locals, whose writes park the old owner on the frame object until
+# the frame retires, so the value read stays alive (the home may hold another
+# value).  Leaving the frame does end it.
+HOME_KILLS = frozenset({Effect.switches_frame})
 # The effects an adaptation row or macro may have before `again`
 ADAPTATION = frozenset({Effect.reads, Effect.writes, Effect.allocates})
 
@@ -127,10 +133,9 @@ def implied(f: FactT) -> set[FactT]:
 
 
 class RefKind(enum.Enum):
-    home = "read from home"           # use(x): dies at reentry
+    home = "read from home"           # use(x): dies when the frame is left
     interior = "heap interior"        # a row's result: dies at any heap kill
     control = "control value"         # a computed head or frame: dies at reentry
-    anchored = "anchored borrow"      # arg(anchors, i): lives while the anchors do
 
 
 @dataclass(frozen=True, slots=True)
@@ -138,7 +143,6 @@ class Ref:
     kind: RefKind
     span: SrcSpan
     what: str
-    anchor: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -693,9 +697,6 @@ def take(w: Walk, st: State, vid: str, span: SrcSpan, by: str) -> Token | None:
         return None
     del st.live[vid]
     st.gone[vid] = (span, by)
-    for n, ref in st.refs.items():
-        if ref.anchor == vid:
-            st.dead[n] = (span, by)
     return token
 
 
@@ -838,13 +839,7 @@ def call_value(w: Walk, st: State, e: Call, name: str | None) -> str | None:
     if is_linear(t):
         st.live[vid] = Token(e.span, f"{e.callee}(...)")
     kind = ref_kind(t)
-    anchor = next((a for p, a in zip(callee.params, args)
-                   if p.name in callee.contract.borrows
-                   and handle_of(p.type) == Handle.Anchors), None)
-    if kind is not None and anchor is not None:
-        # A borrow projected from an anchor lives as long as the anchor token
-        st.refs[vid] = Ref(RefKind.anchored, e.span, f"{e.callee}(...)", anchor)
-    elif kind is not None:
+    if kind is not None:
         st.refs[vid] = Ref(kind, e.span, f"{e.callee}(...)")
     ensure(w, st, callee, RESULT_CASE, args, [vid])
     return vid
@@ -871,23 +866,33 @@ def use_effect(w: Walk, st: State, e: Effect, span: SrcSpan, what: str) -> None:
 
 
 def kill(st: State, effects: frozenset[Effect], span: SrcSpan, what: str) -> None:
-    """Heap facts and interior borrows die at a heap kill; borrows of a
-    home, computed control values and the facts of values left in homes
-    die at reentry."""
+    """Heap facts and interior borrows die at a heap kill; computed control
+    values and the facts of values left in homes die at reentry; borrows of
+    a home die when the frame is left.  A borrow of a home that survives
+    reentry keeps the value facts of what it read, apart from the home,
+    which may now hold another value."""
     killing = effects & KILLS
     if not killing:
         return
     why = (span, f"{what} ({', '.join(sorted(e.value for e in killing))})")
     reentry = bool(effects & REENTRY)
     homes = {h.removesuffix("/dst") for h in st.homes}
+    if reentry and not effects & HOME_KILLS:
+        for n, ref in st.refs.items():
+            if ref.kind != RefKind.home or n in st.dead or n not in st.alias:
+                continue
+            canon = st.canonical(n)
+            if canon in homes:
+                del st.alias[n]
+                copy_facts(st, canon, n, heap=False)
     st.facts = {f for f in st.facts if f.fact not in HEAP_FACTS
                 and not (reentry and any(s in homes for s in f.subjects))}
     for n, ref in st.refs.items():
         if n in st.dead:
             continue
-        if ref.kind == RefKind.anchored:
-            continue
-        if ref.kind == RefKind.interior or reentry:
+        if (ref.kind == RefKind.interior
+                or (ref.kind == RefKind.home and effects & HOME_KILLS)
+                or (ref.kind == RefKind.control and reentry)):
             st.dead[n] = why
 
 
@@ -923,13 +928,13 @@ def apply_call(w: Walk, st: State, callee: Callee, exprs: tuple[Expr, ...],
         ref = st.refs.get(a)
         if ref is None or a in st.dead:
             continue
-        if (ref.kind == RefKind.home and effects & REENTRY) or (
+        if (ref.kind == RefKind.home and effects & HOME_KILLS) or (
                 ref.kind == RefKind.interior and effects & KILLS):
             killing = sorted(e.value for e in effects & (
-                REENTRY if ref.kind == RefKind.home else KILLS))
+                HOME_KILLS if ref.kind == RefKind.home else KILLS))
             w.report(span, Rule.borrow, f"{display(a)} ({ref.kind.value} by {ref.what} "
                      f"at {ref.span}) crosses {what} ({', '.join(killing)}), which can "
-                     "invalidate it; pass an anchor the call cannot invalidate")
+                     "invalidate it; pass an owner")
     for p, a in zip(callee.params, args):
         if a is None or not is_linear(p.type):
             continue
@@ -1156,7 +1161,7 @@ def do_publish(w: Walk, st: State, s: Publish) -> None:
                 # A Local's binding, read as a source, is the displaced owner
                 # old() releases: its source half is spent
                 spend(w, st, subject, span, what)
-        elif kind in (DebtKind.roots, DebtKind.owned):
+        elif kind == DebtKind.owned:
             check_alive(w, st, subject, span)
             take(w, st, subject, span, f"{kind.value}({subject}) in {what}")
             releases.append(f"{kind.value}({subject})")

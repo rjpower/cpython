@@ -56,8 +56,8 @@ point py.IterClose.Done(current, next_head, clear) keep() spent(pair) defs();
 point py.IterClose.Event(current, site, pending) keep() spent(pair) defs();
 
 // GET_ITER's open: the iterator of the source, and whether it is indexed
-// (a tagged cursor) or not (no cursor).  The source is borrowed, from the
-// anchor of the call; the iterator is a new owner, which for a source that
+// (a tagged cursor) or not (no cursor).  The source is borrowed from its
+// home; the iterator is a new owner, which for a source that
 // is its own iterator, or is indexed, is a second owner of the source.
 extern helper @open_iter(%f: Frame, %s: B, %mode: Enum<IterMode>)
   cases(plain(%r: O), indexed(%r: O), err(%e: Err))
@@ -431,20 +431,19 @@ arm py.IterOpen.Generic shared
 ^Retry(%tk: Ticket<Iter>):
   cf.Exit again(%tk)
 ^Run:
-  %a = call.Leaf @anchor_for_call([source]) : Anchors
-  %arg = call.Leaf @arg(%a, 0) : B
-  call.Leaf @open_iter(%frame, %arg, %mode) -> plain ^Plain, indexed ^Indexed, err ^Failed
+  %a0 = frame.Use source : B
+  call.Leaf @open_iter(%frame, %a0, %mode) -> plain ^Plain, indexed ^Indexed, err ^Failed
 ^Plain(%pr: O):
-  frame.Publish {pair.receiver = %pr, pair.cursor = null} retire [roots %a, spent source,
-      old pair.receiver, old pair.cursor] at py.IterOpen.Done
+  frame.Publish {pair.receiver = %pr, pair.cursor = null} retire [spent source, old pair.receiver,
+      old pair.cursor] at py.IterOpen.Done
   cf.Exit next
 ^Indexed(%ir: O):
   %z = call.Leaf @tagged_zero() : O
-  frame.Publish {pair.receiver = %ir, pair.cursor = %z} retire [roots %a, spent source,
-      old pair.receiver, old pair.cursor] at py.IterOpen.Done
+  frame.Publish {pair.receiver = %ir, pair.cursor = %z} retire [spent source, old pair.receiver,
+      old pair.cursor] at py.IterOpen.Done
   cf.Exit next
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call(%a, [source], %e) : Err
+  %saved = call.Leaf @retire_failed_call([source], %e) : Err
   cf.Raise py.IterOpen.Failed, %saved
 }
 
@@ -468,20 +467,18 @@ arm py.ForIter.Generic split
   %c = call.Leaf @enter_for_claimed(%thread, %frame, %g) : NewFrame
   frame.Enter %c resume py.ForIter.Entered complete py.ForIter.Complete
 ^Step:
-  %a = call.Leaf @anchor_for_call([pair.receiver, pair.cursor]) : Anchors
-  %arg = call.Leaf @arg(%a, 0) : B
-  %arg1 = call.Leaf @arg(%a, 1) : B
-  call.Leaf @generic_step(%thread, %frame, %arg, %arg1) -> item ^Item, end ^Exhausted, err ^Failed
+  %a0 = frame.Use pair.receiver : B
+  %a1 = frame.Use pair.cursor : B
+  call.Leaf @generic_step(%thread, %frame, %a0, %a1) -> item ^Item, end ^Exhausted, err ^Failed
 ^Item(%iv: O, %nc: O):
-  frame.Publish {item = %iv, pair.cursor = %nc} retire [roots %a, old item,
+  frame.Publish {item = %iv, pair.cursor = %nc} retire [old item,
       old pair.cursor] at py.ForIter.Stepped
   cf.Exit next
 ^Exhausted(%ev: O):
-  frame.Publish {} retire [roots %a, spent pair, owned %ev] at py.ForIter.Exhausted
+  frame.Publish {} retire [spent pair, owned %ev] at py.ForIter.Exhausted
   cf.Exit branch(%done)
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call(%a, [], %e) : Err
-  cf.Raise py.ForIter.Failed, %saved
+  cf.Raise py.ForIter.Failed, %e
 }
 
 // The source is its own iterator, or iterates by index: the source is the
@@ -534,15 +531,13 @@ arm py.IterOpen.GenMethod split
   cf.Check %default_eval_frame
   %iter_gen_method = call.Leaf @iter_gen_method(%v) : Bool
   cf.Check %iter_gen_method
-  %a = call.Leaf @anchor_for_call([source]) : Anchors
-  %arg = call.Leaf @arg(%a, 0) : B
-  call.Leaf @new_iter_generator(%thread, %frame, %arg) -> ok ^Made, err ^Failed
+  call.Leaf @new_iter_generator(%thread, %frame, %v) -> ok ^Made, err ^Failed
 ^Made(%g: O):
-  frame.Publish {pair.receiver = %g, pair.cursor = null} retire [roots %a, spent source,
-      old pair.receiver, old pair.cursor] at py.IterOpen.Done
+  frame.Publish {pair.receiver = %g, pair.cursor = null} retire [spent source, old pair.receiver,
+      old pair.cursor] at py.IterOpen.Done
   cf.Exit next
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call(%a, [source], %e) : Err
+  %saved = call.Leaf @retire_failed_call([source], %e) : Err
   cf.Raise py.IterOpen.Failed, %saved
 }
 
@@ -620,20 +615,18 @@ arm py.ForIter.Indexed split
   %pair_cursor_v = frame.Use pair.cursor : B
   %is_tagged_index = val.IsTaggedIndex %pair_cursor_v : Bool
   cf.Check %is_tagged_index
-  %a = call.Leaf @anchor_for_call([pair.receiver, pair.cursor]) : Anchors
-  %arg = call.Leaf @arg(%a, 0) : B
-  %arg1 = call.Leaf @arg(%a, 1) : B
-  call.Leaf @indexed_step(%arg, %arg1) -> item ^Item, end ^Exhausted, err ^Failed
+  %a0 = frame.Use pair.receiver : B
+  %a1 = frame.Use pair.cursor : B
+  call.Leaf @indexed_step(%a0, %a1) -> item ^Item, end ^Exhausted, err ^Failed
 ^Item(%iv: O, %nc: O):
-  frame.Publish {item = %iv, pair.cursor = %nc} retire [roots %a, old item,
+  frame.Publish {item = %iv, pair.cursor = %nc} retire [old item,
       old pair.cursor] at py.ForIter.Stepped
   cf.Exit next
 ^Exhausted(%ev: O):
-  frame.Publish {} retire [roots %a, spent pair, owned %ev] at py.ForIter.Exhausted
+  frame.Publish {} retire [spent pair, owned %ev] at py.ForIter.Exhausted
   cf.Exit branch(%done)
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call(%a, [], %e) : Err
-  cf.Raise py.ForIter.Failed, %saved
+  cf.Raise py.ForIter.Failed, %e
 }
 
 // FOR_ITER_GEN: a generator receiver, entered in place with None sent.  Its
@@ -705,18 +698,16 @@ arm py.ForIter.Slot split
   %pair_receiver_v1 = frame.Use pair.receiver : B
   %has_iternext_value = obj.HasIternextValue %pair_receiver_v1 : Bool
   cf.Check %has_iternext_value
-  %a = call.Leaf @anchor_for_call([pair.receiver]) : Anchors
-  %arg = call.Leaf @arg(%a, 0) : B
-  call.Leaf @slot_step(%thread, %frame, %arg) -> item ^Item, end ^Exhausted, err ^Failed
+  %a0 = frame.Use pair.receiver : B
+  call.Leaf @slot_step(%thread, %frame, %a0) -> item ^Item, end ^Exhausted, err ^Failed
 ^Item(%iv: O):
-  frame.Publish {item = %iv} retire [roots %a, old item] at py.ForIter.Advanced
+  frame.Publish {item = %iv} retire [old item] at py.ForIter.Advanced
   cf.Exit next
 ^Exhausted(%ev: O):
-  frame.Publish {} retire [roots %a, spent pair, owned %ev] at py.ForIter.Exhausted
+  frame.Publish {} retire [spent pair, owned %ev] at py.ForIter.Exhausted
   cf.Exit branch(%done)
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call(%a, [], %e) : Err
-  cf.Raise py.ForIter.Failed, %saved
+  cf.Raise py.ForIter.Failed, %e
 }
 
 // The observed wrapper of every ForIter arm: the step as Generic makes it,
@@ -728,12 +719,11 @@ arm py.ForIter.Observed split observes
   exits(next, branch, raise, redirect)
 {
 ^entry:
-  %a = call.Leaf @anchor_for_call([pair.receiver, pair.cursor]) : Anchors
-  %arg = call.Leaf @arg(%a, 0) : B
-  %arg1 = call.Leaf @arg(%a, 1) : B
-  call.Leaf @generic_step(%thread, %frame, %arg, %arg1) -> item ^Item, end ^Exhausted, err ^Failed
+  %a0 = frame.Use pair.receiver : B
+  %a1 = frame.Use pair.cursor : B
+  call.Leaf @generic_step(%thread, %frame, %a0, %a1) -> item ^Item, end ^Exhausted, err ^Failed
 ^Item(%iv: O, %nc: O):
-  frame.Publish {item = %iv, pair.cursor = %nc} retire [roots %a, old item,
+  frame.Publish {item = %iv, pair.cursor = %nc} retire [old item,
       old pair.cursor] at py.ForIter.Stepped
   call.Leaf @branch_event(%thread, %frame, %site, false) ->
       ok ^Next,
@@ -746,16 +736,14 @@ arm py.ForIter.Observed split observes
 ^StepEventFailed(%se: Err):
   cf.Raise py.ForIter.StepEvent, %se
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call(%a, [], %e) : Err
-  cf.Raise py.ForIter.Failed, %saved
+  cf.Raise py.ForIter.Failed, %e
 ^Exhausted(%ev: O):
-  %arg2 = call.Leaf @arg(%a, 0) : B
-  call.Leaf @stop_iteration_event(%thread, %frame, %site, %arg2, %ev) ->
+  call.Leaf @stop_iteration_event(%thread, %frame, %site, %a0, %ev) ->
       ok ^Retire,
       moved ^StopMoved,
       err ^StopFailed
 ^Retire:
-  frame.Publish {} retire [roots %a, spent pair] at py.ForIter.Exhausted
+  frame.Publish {} retire [spent pair] at py.ForIter.Exhausted
   call.Leaf @branch_event(%thread, %frame, %site, true) ->
       ok ^Exit,
       moved ^ExitMoved,
@@ -767,10 +755,10 @@ arm py.ForIter.Observed split observes
 ^ExitEventFailed(%xe: Err):
   cf.Raise py.ForIter.ExitEvent, %xe
 ^StopMoved(%sr: Route):
-  frame.Publish {} retire [roots %a] at py.ForIter.Closed
+  frame.Publish {} retire [] at py.ForIter.Closed
   cf.Exit redirect(%sr)
 ^StopFailed(%sf: Err):
-  frame.Publish {} retire [roots %a] at py.ForIter.Closed
+  frame.Publish {} retire [] at py.ForIter.Closed
   cf.Raise py.ForIter.Closed, %sf
 }
 
@@ -810,14 +798,13 @@ arm py.ForIter.CompleteObserved completion(py.ForIter.Entered) split observes
   exits(branch, raise, redirect)
 {
 ^entry(%v: O):
-  %a = call.Leaf @anchor_for_call([pair.receiver]) : Anchors
-  %arg = call.Leaf @arg(%a, 0) : B
-  call.Leaf @stop_iteration_event(%thread, %frame, %site, %arg, %v) ->
+  %a0 = frame.Use pair.receiver : B
+  call.Leaf @stop_iteration_event(%thread, %frame, %site, %a0, %v) ->
       ok ^Retire,
       moved ^StopMoved,
       err ^StopFailed
 ^Retire:
-  frame.Publish {} retire [roots %a, spent pair] at py.ForIter.Exhausted
+  frame.Publish {} retire [spent pair] at py.ForIter.Exhausted
   call.Leaf @branch_event(%thread, %frame, %site, true) ->
       ok ^Exit,
       moved ^ExitMoved,
@@ -829,9 +816,9 @@ arm py.ForIter.CompleteObserved completion(py.ForIter.Entered) split observes
 ^ExitEventFailed(%xe: Err):
   cf.Raise py.ForIter.ExitEvent, %xe
 ^StopMoved(%sr: Route):
-  frame.Publish {} retire [roots %a] at py.ForIter.Closed
+  frame.Publish {} retire [] at py.ForIter.Closed
   cf.Exit redirect(%sr)
 ^StopFailed(%sf: Err):
-  frame.Publish {} retire [roots %a] at py.ForIter.Closed
+  frame.Publish {} retire [] at py.ForIter.Closed
   cf.Raise py.ForIter.Closed, %sf
 }

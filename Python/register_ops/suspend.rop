@@ -466,24 +466,19 @@ arm py.Send.Generic split
   %c = call.Leaf @enter_claimed(%thread, %frame, %g, %sent) : NewFrame
   frame.Enter %c resume py.Send.Yielded complete py.Send.Complete
 ^Step:
-  %a = call.Leaf @anchor_for_call([send.receiver, send.cursor, send.value]) : Anchors
-  %arg = call.Leaf @arg(%a, 0) : B
-  %arg1 = call.Leaf @arg(%a, 1) : B
-  %arg2 = call.Leaf @arg(%a, 2) : B
-  call.Leaf @send_step(%thread, %frame, %arg, %arg1, %arg2) ->
-      yielded ^Yielded,
-      done ^Done,
-      err ^Failed
+  %a0 = frame.Use send.receiver : B
+  %a1 = frame.Use send.cursor : B
+  %a2 = frame.Use send.value : B
+  call.Leaf @send_step(%thread, %frame, %a0, %a1, %a2) -> yielded ^Yielded, done ^Done, err ^Failed
 ^Yielded(%y: O, %nc: O):
-  frame.Publish {send.cursor = %nc, send.value = %y} retire [roots %a, old send.cursor,
+  frame.Publish {send.cursor = %nc, send.value = %y} retire [old send.cursor,
       old send.value] at py.Send.Stepped
   cf.Exit next
 ^Done(%rv: O):
-  frame.Publish {completed = %rv} retire [roots %a, spent send, old completed] at py.Send.Completed
+  frame.Publish {completed = %rv} retire [spent send, old completed] at py.Send.Completed
   cf.Exit branch(%done)
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call(%a, [], %e) : Err
-  cf.Raise py.Send.Failed, %saved
+  cf.Raise py.Send.Failed, %e
 }
 
 // SEND_GEN: a generator or coroutine that is created or suspended, entered
@@ -522,20 +517,18 @@ arm py.Send.Virtual split
   %send_cursor_v = frame.Use send.cursor : B
   %cursor_present = call.Leaf @cursor_present(%send_cursor_v) : Bool
   cf.Check %cursor_present
-  %a = call.Leaf @anchor_for_call([send.receiver, send.cursor]) : Anchors
-  %arg = call.Leaf @arg(%a, 0) : B
-  %arg1 = call.Leaf @arg(%a, 1) : B
-  call.Leaf @send_virtual(%arg, %arg1) -> yielded ^Yielded, done ^Done, err ^Failed
+  %a0 = frame.Use send.receiver : B
+  %a1 = frame.Use send.cursor : B
+  call.Leaf @send_virtual(%a0, %a1) -> yielded ^Yielded, done ^Done, err ^Failed
 ^Yielded(%y: O, %nc: O):
-  frame.Publish {send.cursor = %nc, send.value = %y} retire [roots %a, old send.cursor,
+  frame.Publish {send.cursor = %nc, send.value = %y} retire [old send.cursor,
       old send.value] at py.Send.Stepped
   cf.Exit next
 ^Done(%rv: O):
-  frame.Publish {completed = %rv} retire [roots %a, spent send, old completed] at py.Send.Completed
+  frame.Publish {completed = %rv} retire [spent send, old completed] at py.Send.Completed
   cf.Exit branch(%done)
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call(%a, [], %e) : Err
-  cf.Raise py.Send.Failed, %saved
+  cf.Raise py.Send.Failed, %e
 }
 
 // SEND_ASYNC_GEN: the awaitable of an asynchronous generator's asend
@@ -548,24 +541,19 @@ arm py.Send.AsyncGen split
   %send_receiver_v = frame.Use send.receiver : B
   %is_asend = call.Leaf @is_asend(%send_receiver_v) : Bool
   cf.Check %is_asend
-  %a = call.Leaf @anchor_for_call([send.receiver, send.cursor, send.value]) : Anchors
-  %arg = call.Leaf @arg(%a, 0) : B
-  %arg1 = call.Leaf @arg(%a, 1) : B
-  %arg2 = call.Leaf @arg(%a, 2) : B
-  call.Leaf @send_step(%thread, %frame, %arg, %arg1, %arg2) ->
-      yielded ^Yielded,
-      done ^Done,
-      err ^Failed
+  %a0 = frame.Use send.receiver : B
+  %a1 = frame.Use send.cursor : B
+  %a2 = frame.Use send.value : B
+  call.Leaf @send_step(%thread, %frame, %a0, %a1, %a2) -> yielded ^Yielded, done ^Done, err ^Failed
 ^Yielded(%y: O, %nc: O):
-  frame.Publish {send.cursor = %nc, send.value = %y} retire [roots %a, old send.cursor,
+  frame.Publish {send.cursor = %nc, send.value = %y} retire [old send.cursor,
       old send.value] at py.Send.Stepped
   cf.Exit next
 ^Done(%rv: O):
-  frame.Publish {completed = %rv} retire [roots %a, spent send, old completed] at py.Send.Completed
+  frame.Publish {completed = %rv} retire [spent send, old completed] at py.Send.Completed
   cf.Exit branch(%done)
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call(%a, [], %e) : Err
-  cf.Raise py.Send.Failed, %saved
+  cf.Raise py.Send.Failed, %e
 }
 
 // The completion of the generator that Send.Generic entered: its value is
@@ -599,35 +587,28 @@ arm py.Send.Observed split observes
   %c = call.Leaf @enter_claimed(%thread, %frame, %g, %sent) : NewFrame
   frame.Enter %c resume py.Send.Yielded complete py.Send.Complete
 ^Step:
-  %a = call.Leaf @anchor_for_call([send.receiver, send.cursor, send.value]) : Anchors
-  %arg = call.Leaf @arg(%a, 0) : B
-  %arg1 = call.Leaf @arg(%a, 1) : B
-  %arg2 = call.Leaf @arg(%a, 2) : B
-  call.Leaf @send_step(%thread, %frame, %arg, %arg1, %arg2) ->
-      yielded ^Yielded,
-      done ^Done,
-      err ^Failed
+  %a0 = frame.Use send.receiver : B
+  %a1 = frame.Use send.cursor : B
+  %a2 = frame.Use send.value : B
+  call.Leaf @send_step(%thread, %frame, %a0, %a1, %a2) -> yielded ^Yielded, done ^Done, err ^Failed
 ^Yielded(%y: O, %nc: O):
-  frame.Publish {send.cursor = %nc, send.value = %y} retire [roots %a, old send.cursor,
+  frame.Publish {send.cursor = %nc, send.value = %y} retire [old send.cursor,
       old send.value] at py.Send.Stepped
   cf.Exit next
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call(%a, [], %e) : Err
-  cf.Raise py.Send.Failed, %saved
+  cf.Raise py.Send.Failed, %e
 ^Done(%rv: O):
-  %arg3 = call.Leaf @arg(%a, 0) : B
-  call.Leaf @send_stop_event(%thread, %frame, %site, %arg3, %rv) ->
+  call.Leaf @send_stop_event(%thread, %frame, %site, %a0, %rv) ->
       ok ^Commit,
       moved ^Moved,
       err ^StopFailed
 ^StopFailed(%se: Err):
-  %sfail = call.Leaf @retire_failed_call(%a, [], %se) : Err
-  cf.Raise py.Send.Failed, %sfail
+  cf.Raise py.Send.Failed, %se
 ^Moved(%mr: Route):
-  frame.Publish {} retire [roots %a, spent send] at py.Send.Abandoned
+  frame.Publish {} retire [spent send] at py.Send.Abandoned
   cf.Exit redirect(%mr)
 ^Commit(%w: O):
-  frame.Publish {completed = %w} retire [roots %a, spent send, old completed] at py.Send.Completed
+  frame.Publish {completed = %w} retire [spent send, old completed] at py.Send.Completed
   call.Leaf @send_exit_event(%thread, %frame, %site) -> ok ^Exit, moved ^ExitMoved, err ^ExitFailed
 ^Exit:
   cf.Exit branch(%done)
@@ -643,20 +624,18 @@ arm py.Send.CompleteObserved completion(py.Send.Yielded) split observes
   exits(branch, raise, redirect)
 {
 ^entry(%v: O):
-  %a = call.Leaf @anchor_for_call([send.receiver]) : Anchors
-  %arg = call.Leaf @arg(%a, 0) : B
-  call.Leaf @send_stop_event(%thread, %frame, %site, %arg, %v) ->
+  %a0 = frame.Use send.receiver : B
+  call.Leaf @send_stop_event(%thread, %frame, %site, %a0, %v) ->
       ok ^Commit,
       moved ^Moved,
       err ^Failed
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call(%a, [], %e) : Err
-  cf.Raise py.Send.Closed, %saved
+  cf.Raise py.Send.Closed, %e
 ^Moved(%mr: Route):
-  frame.Publish {} retire [roots %a] at py.Send.Closed
+  frame.Publish {} retire [] at py.Send.Closed
   cf.Exit redirect(%mr)
 ^Commit(%w: O):
-  frame.Publish {completed = %w} retire [roots %a, spent send.receiver, spent send.cursor,
+  frame.Publish {completed = %w} retire [spent send.receiver, spent send.cursor,
       old completed] at py.Send.Completed
   call.Leaf @send_exit_event(%thread, %frame, %site) -> ok ^Exit, moved ^ExitMoved, err ^ExitFailed
 ^Exit:

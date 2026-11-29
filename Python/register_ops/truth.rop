@@ -201,17 +201,14 @@ extern helper @validate_slot(%f: Fb<Truth>, %v: B)
             "last case.",
     contract: "No Python. May assign a type version. hit: the entry holds it.");
 
-// Calls the generic test once on the anchored operand and checks the frame
-// on return, as binary_at_origin does
-macro frame.TruthAtOrigin(%a: Anchors)
+// Calls the generic test once on the operand, as binary_at_origin does
+macro frame.TruthAtOrigin(%a0: B)
   cases(yes(), no(), err(%e: Err))
   effects(runs_python, raises)
   feedback()
-  borrows(a)
 {
 ^entry:
-  %arg = call.Leaf @arg(%a, 0) : B
-  call.Leaf @value_truth(%arg) -> yes ^Yes, no ^No, err ^Failed
+  call.Leaf @value_truth(%a0) -> yes ^Yes, no ^No, err ^Failed
 ^Yes:
   cf.Goto ^Said(true)
 ^No:
@@ -226,15 +223,13 @@ macro frame.TruthAtOrigin(%a: Anchors)
   cf.Exit err(%e)
 }
 
-macro frame.SlotTruthAtOrigin(%a: Anchors)
+macro frame.SlotTruthAtOrigin(%a0: B)
   cases(yes(), no(), err(%e: Err))
   effects(runs_python, raises)
   feedback()
-  borrows(a)
 {
 ^entry:
-  %arg = call.Leaf @arg(%a, 0) : B
-  call.Leaf @slot_truth(%arg) -> yes ^Yes, no ^No, err ^Failed
+  call.Leaf @slot_truth(%a0) -> yes ^Yes, no ^No, err ^Failed
 ^Yes:
   cf.Goto ^Said(true)
 ^No:
@@ -515,8 +510,7 @@ arm py.Truth.Slot shared
   cf.Check %is_object
   %slot_applies = call.Leaf @slot_applies(%fb, %v) : Bool
   cf.Check %slot_applies
-  %a = call.Leaf @anchor_for_call([value]) : Anchors
-  frame.SlotTruthAtOrigin %a -> yes ^Yes, no ^No, err ^Failed
+  frame.SlotTruthAtOrigin %v -> yes ^Yes, no ^No, err ^Failed
 ^Yes:
   %truth_object = val.TruthObject true, %invert : O
   cf.Goto ^Finish(%truth_object)
@@ -524,10 +518,10 @@ arm py.Truth.Slot shared
   %truth_object1 = val.TruthObject false, %invert : O
   cf.Goto ^Finish(%truth_object1)
 ^Finish(%z: O):
-  frame.Publish {dst = %z} retire [roots %a, spent value, old dst] at py.Truth.Done
+  frame.Publish {dst = %z} retire [spent value, old dst] at py.Truth.Done
   cf.Exit next
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call(%a, [value], %e) : Err
+  %saved = call.Leaf @retire_failed_call([value], %e) : Err
   cf.Raise py.Truth.Failed, %saved
 }
 
@@ -541,8 +535,8 @@ arm py.Truth.Generic shared
 ^Retry(%tk: Ticket<Truth>):
   cf.Exit again(%tk)
 ^Run:
-  %a = call.Leaf @anchor_for_call([value]) : Anchors
-  frame.TruthAtOrigin %a -> yes ^Yes, no ^No, err ^Failed
+  %a0 = frame.Use value : B
+  frame.TruthAtOrigin %a0 -> yes ^Yes, no ^No, err ^Failed
 ^Yes:
   %truth_object = val.TruthObject true, %invert : O
   cf.Goto ^Finish(%truth_object)
@@ -550,10 +544,10 @@ arm py.Truth.Generic shared
   %truth_object1 = val.TruthObject false, %invert : O
   cf.Goto ^Finish(%truth_object1)
 ^Finish(%z: O):
-  frame.Publish {dst = %z} retire [roots %a, spent value, old dst] at py.Truth.Done
+  frame.Publish {dst = %z} retire [spent value, old dst] at py.Truth.Done
   cf.Exit next
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call(%a, [value], %e) : Err
+  %saved = call.Leaf @retire_failed_call([value], %e) : Err
   cf.Raise py.Truth.Failed, %saved
 }
 
@@ -699,8 +693,7 @@ arm py.BranchTruth.Slot shared over(mode: BRANCH_IF_FALSE, BRANCH_IF_TRUE)
   cf.Check %is_object
   %slot_applies = call.Leaf @slot_applies(%fb, %v) : Bool
   cf.Check %slot_applies
-  %a = call.Leaf @anchor_for_call([value]) : Anchors
-  frame.SlotTruthAtOrigin %a -> yes ^Yes, no ^No, err ^Failed
+  frame.SlotTruthAtOrigin %v -> yes ^Yes, no ^No, err ^Failed
 ^Yes:
   cf.Goto ^Test(true)
 ^No:
@@ -709,13 +702,13 @@ arm py.BranchTruth.Slot shared over(mode: BRANCH_IF_FALSE, BRANCH_IF_TRUE)
   %branch_taken = arith.BranchTaken %mode, %hit : Bool
   cf.Branch %branch_taken -> ^Taken, ^Fall
 ^Taken:
-  frame.Publish {} retire [roots %a, spent value] at py.BranchTruth.Jumped
+  frame.Publish {} retire [spent value] at py.BranchTruth.Jumped
   cf.Exit branch(%target)
 ^Fall:
-  frame.Publish {} retire [roots %a, spent value] at py.BranchTruth.Fell
+  frame.Publish {} retire [spent value] at py.BranchTruth.Fell
   cf.Exit next
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call(%a, [value], %e) : Err
+  %saved = call.Leaf @retire_failed_call([value], %e) : Err
   cf.Raise py.BranchTruth.Failed, %saved
 }
 
@@ -729,8 +722,8 @@ arm py.BranchTruth.Generic shared
 ^Retry(%tk: Ticket<Truth>):
   cf.Exit again(%tk)
 ^Run:
-  %a = call.Leaf @anchor_for_call([value]) : Anchors
-  frame.TruthAtOrigin %a -> yes ^Yes, no ^No, err ^Failed
+  %a0 = frame.Use value : B
+  frame.TruthAtOrigin %a0 -> yes ^Yes, no ^No, err ^Failed
 ^Yes:
   cf.Goto ^Test(true)
 ^No:
@@ -742,16 +735,16 @@ arm py.BranchTruth.Generic shared
   %branch_keeps = arith.BranchKeeps %mode : Bool
   cf.Branch %branch_keeps -> ^Kept, ^Dropped
 ^Kept:
-  frame.Publish {} retire [roots %a] at py.BranchTruth.Kept
+  frame.Publish {} retire [] at py.BranchTruth.Kept
   cf.Exit branch(%target)
 ^Dropped:
-  frame.Publish {} retire [roots %a, spent value] at py.BranchTruth.Jumped
+  frame.Publish {} retire [spent value] at py.BranchTruth.Jumped
   cf.Exit branch(%target)
 ^Fall:
-  frame.Publish {} retire [roots %a, spent value] at py.BranchTruth.Fell
+  frame.Publish {} retire [spent value] at py.BranchTruth.Fell
   cf.Exit next
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call(%a, [value], %e) : Err
+  %saved = call.Leaf @retire_failed_call([value], %e) : Err
   cf.Raise py.BranchTruth.Failed, %saved
 }
 
@@ -786,8 +779,8 @@ arm py.BranchTruth.Observed split observes
   exits(next, branch, raise, redirect)
 {
 ^entry:
-  %a = call.Leaf @anchor_for_call([value]) : Anchors
-  frame.TruthAtOrigin %a -> yes ^Yes, no ^No, err ^Failed
+  %a0 = frame.Use value : B
+  frame.TruthAtOrigin %a0 -> yes ^Yes, no ^No, err ^Failed
 ^Yes:
   cf.Goto ^Test(true)
 ^No:
@@ -799,7 +792,7 @@ arm py.BranchTruth.Observed split observes
   %branch_keeps = arith.BranchKeeps %mode : Bool
   cf.Branch %branch_keeps -> ^Kept, ^Dropped
 ^Kept:
-  frame.Publish {} retire [roots %a] at py.BranchTruth.Kept
+  frame.Publish {} retire [] at py.BranchTruth.Kept
   call.Leaf @branch_event(%thread, %frame, %site, true) ->
       ok ^KeptJump,
       moved ^KeptMoved,
@@ -811,12 +804,12 @@ arm py.BranchTruth.Observed split observes
 ^KeptEventFailed(%kee: Err):
   cf.Raise py.BranchTruth.KeptEvent, %kee
 ^Dropped:
-  frame.Publish {} retire [roots %a, spent value] at py.BranchTruth.Jumped
+  frame.Publish {} retire [spent value] at py.BranchTruth.Jumped
   call.Leaf @branch_event(%thread, %frame, %site, true) -> ok ^Jump, moved ^Moved, err ^EventFailed
 ^Jump:
   cf.Exit branch(%target)
 ^Fall:
-  frame.Publish {} retire [roots %a, spent value] at py.BranchTruth.Fell
+  frame.Publish {} retire [spent value] at py.BranchTruth.Fell
   call.Leaf @branch_event(%thread, %frame, %site, false) -> ok ^Next, moved ^Moved, err ^EventFailed
 ^Next:
   cf.Exit next
@@ -825,7 +818,7 @@ arm py.BranchTruth.Observed split observes
 ^EventFailed(%ee: Err):
   cf.Raise py.BranchTruth.Event, %ee
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call(%a, [value], %e) : Err
+  %saved = call.Leaf @retire_failed_call([value], %e) : Err
   cf.Raise py.BranchTruth.Failed, %saved
 }
 

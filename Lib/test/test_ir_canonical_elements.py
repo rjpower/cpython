@@ -49,7 +49,11 @@ class CanonicalElementRuntimeTests(unittest.TestCase):
             self.assertIs(read(Override(values), 0), values[-1])
             self.assertEqual(calls, [0])
 
-    def test_temporary_anchor_finalizer_observes_published_result(self):
+    def test_temporary_finalizer_writes_the_waiting_frame(self):
+        # The container's finalizer runs when the arm retires the
+        # temporary: it sees the published result, and its write to a
+        # local of the frame, which waits on the operation, marks the
+        # frame disturbed
         import _testinternalcapi
 
         def read(factory):
@@ -70,9 +74,11 @@ class CanonicalElementRuntimeTests(unittest.TestCase):
                 if frame is None:
                     events.append(("missing frame",))
                     return
+                _testinternalcapi.iframe_take_disturbed(frame)
                 frame.f_locals["mutable"] = 42
+                disturbed = _testinternalcapi.iframe_take_disturbed(frame)
                 gc.collect()
-                events.append(tuple(_testinternalcapi.gc_verify()))
+                events.append((tuple(_testinternalcapi.gc_verify()), disturbed))
 
         for kind in (list, tuple):
             def factory():
@@ -83,7 +89,7 @@ class CanonicalElementRuntimeTests(unittest.TestCase):
                 self.assertEqual(mutable, 42)
             events.clear()
             result, mutable = read(factory)
-            self.assertEqual(events, [()])
+            self.assertEqual(events, [((), True)])
             self.assertEqual(mutable, 42)
             reference = weakref.ref(result)
             self.assertIs(reference(), result)

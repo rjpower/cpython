@@ -572,14 +572,33 @@ extern primitive obj.ClassCurrent(%o: Obj, %r: Recipe<Attr>)
             "recipe's metaclass version when it has one.",
     contract: "Loads of two version tags.");
 
-extern primitive obj.BuiltinMetaclass(%o: Obj)
+// Whether the build has the global interpreter lock: the metaclass test is
+// not made without it
+extern primitive obj.GilBuilt()
   -> Bool
-  effects(reads)
-  c _PyAttr_BuiltinMetaclass as bool
+  effects()
+  c _PyAttr_GilBuilt as bool
   evidence(
-    review: "pycore_attr_recipe.h: the owner's type is exactly type; false on a free-threaded"
-            "build.",
-    contract: "One load of the type.");
+    review: "pycore_attr_recipe.h: Py_GIL_DISABLED, a constant of the build.",
+    contract: "A constant: no memory, no failure.");
+
+// The owner's type is exactly type
+macro obj.BuiltinMetaclass(%o: Obj)
+  -> Bool
+  effects(reads(Object.type))
+  feedback()
+{
+^entry:
+  %gil = obj.GilBuilt : Bool
+  cf.Branch %gil -> ^Gil, cold ^No
+^Gil:
+  %owner_type = obj.LoadField %o, Object.type : Obj<Type>
+  %of = obj.TypeObject type : Obj<Type>
+  %exact = arith.Eq %owner_type, %of : Bool
+  cf.Exit %exact
+^No:
+  cf.Exit false
+}
 
 extern primitive obj.LazyDictAbsent(%o: Obj, %r: Recipe<Attr>)
   -> Bool
@@ -785,13 +804,22 @@ macro fb.AdmittedMethod(%f: Fb<Attr>)
 }
 
 // The method object the recipe caches, under its guard
-extern primitive obj.ReceiverValid(%o: Obj, %r: Recipe<Attr>)
+// A method row that was observed on an inline-values receiver also needs
+// this receiver's values to be valid
+macro obj.ReceiverValid(%o: Obj, %r: Recipe<Attr>)
   -> Bool
   effects(reads)
-  c _PyAttr_ValidReceiver as bool
-  evidence(
-    review: "pycore_attr_recipe.h: a values-layout row needs the receiver's inline values valid.",
-    contract: "One load of the valid byte, only for a values-layout recipe.");
+  feedback()
+{
+^entry:
+  %values_layout = fb.Load %r, values_layout : Bool
+  cf.Branch %values_layout -> ^Check, ^Yes
+^Check:
+  %valid = obj.ValidInlineValues %o : Bool
+  cf.Exit %valid
+^Yes:
+  cf.Exit true
+}
 
 extern helper @poly_method(%fr: Frame, %f: Fb<Attr>, %o: Obj)
   cases(hit(%r: Recipe<Attr>), absent())

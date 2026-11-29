@@ -2092,8 +2092,8 @@ PyValue
 _PyRop_LoadName(PyThreadState *tstate, _PyInterpreterFrame *frame,
                 uint32_t index);
 
-PyValue
-_PyRop_LoadLocals(PyThreadState *tstate, _PyInterpreterFrame *frame);
+void
+_PyRop_NoLocals(PyThreadState *tstate);
 
 PyValue
 _PyRop_LoadBuildClass(PyThreadState *tstate, _PyInterpreterFrame *frame);

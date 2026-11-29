@@ -17766,11 +17766,14 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             PyValueBorrow v;
             PyObject * o;
             _PyAttrRecipe out1;
+            bool receiver_valid1_values_layout;
+            bool receiver_valid1_valid;
             PyValue method;
             PyValue receiver;
             PyValue *const home_callable = &IR_SLOT(IR_A(ir_word));
             PyValue *const home_self_dst = &IR_SLOT(IR_B(ir_word));
             _PyAttrRecipe r;
+            bool receiver_valid_r1;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) == (IR_F_LOCAL_C));
             v = PyValue_Borrow(IR_HOME_LOAD(home_obj, C, 0));
             if (Py_UNLIKELY(!PyValue_IsPointerSpace(v))) {
@@ -17782,7 +17785,16 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
                 JUMP_TO_PREDICTED(GetMethod_Generic);
             }
             r = out1;
-            if (Py_UNLIKELY(!_PyAttr_ValidReceiver(o, r))) {
+            receiver_valid1_values_layout = (r).values_layout;
+            if (receiver_valid1_values_layout) {
+                goto rop_GetMethod_PolyMethod_TTL_receiver_valid1_Check;
+            }
+            goto rop_GetMethod_PolyMethod_TTL_receiver_valid1_Yes;
+            rop_GetMethod_PolyMethod_TTL_receiver_valid1_Check:
+            receiver_valid1_valid = _PyAttr_ValidInlineValues(o);
+            receiver_valid_r1 = receiver_valid1_valid;
+            rop_GetMethod_PolyMethod_TTL_receiver_valid1_rest:
+            if (Py_UNLIKELY(!(receiver_valid_r1))) {
                 JUMP_TO_PREDICTED(GetMethod_Generic);
             }
             method = PyValue_DUP(_PyAttr_BorrowMethod(r));
@@ -17794,6 +17806,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             IR_HOME_WRITE(home_self_dst, B, 0, receiver);
             _PyValue_CheckHome(*home_self_dst);
             DISPATCH();
+            rop_GetMethod_PolyMethod_TTL_receiver_valid1_Yes:
+            receiver_valid_r1 = true;
+            goto rop_GetMethod_PolyMethod_TTL_receiver_valid1_rest;
         }
 
         TARGET(GetMethod_PolyMethod) {
@@ -17809,6 +17824,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             PyValueBorrow v;
             PyObject * o;
             _PyAttrRecipe out1;
+            bool receiver_valid1_values_layout;
+            bool receiver_valid1_valid;
             PyValue method;
             PyValue receiver;
             PyValue old_callable;
@@ -17816,6 +17833,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             PyValue old_self_dst;
             PyValue *const home_self_dst = &IR_SLOT(IR_B(ir_word));
             _PyAttrRecipe r;
+            bool receiver_valid_r1;
             v = PyValue_Borrow(IR_HOME_LOAD(home_obj, C, 0));
             if (Py_UNLIKELY(!PyValue_IsPointerSpace(v))) {
                 JUMP_TO_PREDICTED(GetMethod_Generic);
@@ -17826,7 +17844,16 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
                 JUMP_TO_PREDICTED(GetMethod_Generic);
             }
             r = out1;
-            if (Py_UNLIKELY(!_PyAttr_ValidReceiver(o, r))) {
+            receiver_valid1_values_layout = (r).values_layout;
+            if (receiver_valid1_values_layout) {
+                goto rop_GetMethod_PolyMethod_receiver_valid1_Check;
+            }
+            goto rop_GetMethod_PolyMethod_receiver_valid1_Yes;
+            rop_GetMethod_PolyMethod_receiver_valid1_Check:
+            receiver_valid1_valid = _PyAttr_ValidInlineValues(o);
+            receiver_valid_r1 = receiver_valid1_valid;
+            rop_GetMethod_PolyMethod_receiver_valid1_rest:
+            if (Py_UNLIKELY(!(receiver_valid_r1))) {
                 JUMP_TO_PREDICTED(GetMethod_Generic);
             }
             method = PyValue_DUP(_PyAttr_BorrowMethod(r));
@@ -17850,6 +17877,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             ROP_TAIL_PARK(old_self_dst);
             rop_GetMethod_PolyMethod_Tail0_Rest2:
             ROP_TAIL_DISPATCH();
+            rop_GetMethod_PolyMethod_receiver_valid1_Yes:
+            receiver_valid_r1 = true;
+            goto rop_GetMethod_PolyMethod_receiver_valid1_rest;
         }
 
         TARGET(GetMethod_NoDict_TTL) {
@@ -18092,6 +18122,93 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             JUMP_TO_PREDICTED(GetMethod_Generic);
         }
 
+typedef struct __attribute__((__may_alias__)) {
+    PyObject * o;
+    _PyAttrRecipe r;
+} rop_in_Cold_GetMethod_ClassMethod_builtin_metaclass1_No;
+static_assert(sizeof(rop_in_Cold_GetMethod_ClassMethod_builtin_metaclass1_No) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
+#ifndef IR_JIT_STENCILS
+IR_OUTLINED_FN(Cold_GetMethod_ClassMethod_builtin_metaclass1_No);
+#endif
+
+#ifndef IR_JIT_STENCILS
+IR_OUTLINED_FN(Cold_GetMethod_ClassMethod_builtin_metaclass1_No) {
+    // GetMethod.ClassMethod: the cold region from rop_GetMethod_ClassMethod_builtin_metaclass1_No
+    int opcode = ROP_HANDLER_GetMethod_ClassMethod;
+    (void)opcode;
+    _PyIRWord *const this_instr = next_instr;
+    (void)this_instr;
+    next_instr += 2;
+    uint32_t admitted_recipe2_tv;
+    uint32_t admitted_recipe2_cv;
+    uint32_t admitted_recipe2_versions;
+    bool admitted_recipe2_live;
+    uint32_t admitted_recipe2_slot;
+    uint32_t admitted_recipe2_read;
+    _PyValueGuarded * admitted_recipe2_value;
+    _PyAttrRecipe admitted_recipe2_r;
+    PyValue *const home_obj = &IR_SLOT(IR_C(ir_word));
+    PyValueBorrow v;
+    PyObject * o;
+    bool builtin_metaclass1_gil;
+    PyTypeObject * builtin_metaclass1_owner_type;
+    PyTypeObject * builtin_metaclass1_of;
+    bool builtin_metaclass1_exact;
+    PyValueBorrow target;
+    PyValue method;
+    PyValue receiver;
+    PyValue old_callable;
+    PyValue *const home_callable = &IR_SLOT(IR_A(ir_word));
+    PyValue old_self_dst;
+    PyValue *const home_self_dst = &IR_SLOT(IR_B(ir_word));
+    _PyAttrRecipe r;
+    bool builtin_metaclass_r1;
+    { const rop_in_Cold_GetMethod_ClassMethod_builtin_metaclass1_No *ir_in = IR_OUTLINE_IN(rop_in_Cold_GetMethod_ClassMethod_builtin_metaclass1_No);
+      o = ir_in->o;
+      r = ir_in->r;
+    }
+    goto rop_GetMethod_ClassMethod_builtin_metaclass1_No;
+    rop_GetMethod_ClassMethod_builtin_metaclass1_rest:
+    if (Py_UNLIKELY(!(builtin_metaclass_r1))) {
+        JUMP_TO_PREDICTED(GetMethod_Generic);
+    }
+    if (Py_UNLIKELY(!_PyAttr_ClassCurrent(o, r))) {
+        JUMP_TO_PREDICTED(GetMethod_Generic);
+    }
+    target = _PyAttr_ClassMethodFunction(r);
+    if (Py_UNLIKELY(!_PyValue_BorrowPresent(target))) {
+        JUMP_TO_PREDICTED(GetMethod_Generic);
+    }
+    method = PyValue_DUP(target);
+    receiver = ((ir_word & IR_F_LOCAL_C) ? PyValue_DUP(IR_HOME_LOAD(home_obj, C, 0)) : IR_HOME_TAKE(home_obj, C, 0));
+    old_callable = IR_HOME_LOAD(home_callable, A, 0);
+    old_self_dst = IR_HOME_LOAD(home_self_dst, B, 0);
+    IR_HOME_WRITE(home_callable, A, 0, method);
+    _PyValue_CheckHome(*home_callable);
+    IR_HOME_WRITE(home_self_dst, B, 0, receiver);
+    _PyValue_CheckHome(*home_self_dst);
+    ROP_TAIL_CLOSE(old_callable, rop_GetMethod_ClassMethod_Tail0_0);
+    ROP_TAIL_CLOSE(old_self_dst, rop_GetMethod_ClassMethod_Tail0_1);
+    IR_OUTLINE_DISPATCH();
+    rop_GetMethod_ClassMethod_Tail0_0:
+    IR_PUBLISH_IP();
+    ROP_TAIL_PARK_FIRST(old_callable);
+    goto rop_GetMethod_ClassMethod_Tail0_Rest1;
+    rop_GetMethod_ClassMethod_Tail0_1:
+    IR_PUBLISH_IP();
+    ROP_TAIL_PARK_FIRST(old_self_dst);
+    goto rop_GetMethod_ClassMethod_Tail0_Rest2;
+    rop_GetMethod_ClassMethod_Tail0_Rest1:
+    ROP_TAIL_PARK(old_self_dst);
+    rop_GetMethod_ClassMethod_Tail0_Rest2:
+    ROP_TAIL_DISPATCH();
+    rop_GetMethod_ClassMethod_builtin_metaclass1_No:
+    builtin_metaclass_r1 = false;
+    goto rop_GetMethod_ClassMethod_builtin_metaclass1_rest;
+}
+IR_OUTLINED_JIT_ENTRY(Cold_GetMethod_ClassMethod_builtin_metaclass1_No)
+#endif
+
         TARGET(GetMethod_ClassMethod) {
             // GetMethod.ClassMethod (inline)
             int opcode = ROP_HANDLER_GetMethod_ClassMethod;
@@ -18101,17 +18218,21 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             IR_PUBLISH_IP_ENTRY();
             next_instr += 2;
             INSTRUCTION_STATS(ROP_HANDLER_GetMethod_ClassMethod);
-            uint32_t admitted_recipe1_tv;
-            uint32_t admitted_recipe1_cv;
-            uint32_t admitted_recipe1_versions;
-            bool admitted_recipe1_live;
-            uint32_t admitted_recipe1_slot;
-            uint32_t admitted_recipe1_read;
-            _PyValueGuarded * admitted_recipe1_value;
-            _PyAttrRecipe admitted_recipe1_r;
+            uint32_t admitted_recipe2_tv;
+            uint32_t admitted_recipe2_cv;
+            uint32_t admitted_recipe2_versions;
+            bool admitted_recipe2_live;
+            uint32_t admitted_recipe2_slot;
+            uint32_t admitted_recipe2_read;
+            _PyValueGuarded * admitted_recipe2_value;
+            _PyAttrRecipe admitted_recipe2_r;
             PyValue *const home_obj = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow v;
             PyObject * o;
+            bool builtin_metaclass1_gil;
+            PyTypeObject * builtin_metaclass1_owner_type;
+            PyTypeObject * builtin_metaclass1_of;
+            bool builtin_metaclass1_exact;
             PyValueBorrow target;
             PyValue method;
             PyValue receiver;
@@ -18120,24 +18241,33 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             PyValue old_self_dst;
             PyValue *const home_self_dst = &IR_SLOT(IR_B(ir_word));
             _PyAttrRecipe r;
-            admitted_recipe1_tv = (((_PyFbAttr *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff))))->type_version;
-            admitted_recipe1_cv = (((_PyFbAttr *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff))))->dict_version;
-            admitted_recipe1_versions = ((uint32_t)(admitted_recipe1_tv) | (uint32_t)(admitted_recipe1_cv));
-            admitted_recipe1_live = (admitted_recipe1_versions != 0);
-            if (Py_UNLIKELY(!(admitted_recipe1_live))) {
-                goto rop_GetMethod_ClassMethod_admitted_recipe1_Absent;
+            bool builtin_metaclass_r1;
+            admitted_recipe2_tv = (((_PyFbAttr *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff))))->type_version;
+            admitted_recipe2_cv = (((_PyFbAttr *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff))))->dict_version;
+            admitted_recipe2_versions = ((uint32_t)(admitted_recipe2_tv) | (uint32_t)(admitted_recipe2_cv));
+            admitted_recipe2_live = (admitted_recipe2_versions != 0);
+            if (Py_UNLIKELY(!(admitted_recipe2_live))) {
+                goto rop_GetMethod_ClassMethod_admitted_recipe2_Absent;
             }
-            admitted_recipe1_slot = (((_PyFbAttr *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff))))->offset;
-            admitted_recipe1_read = (((_PyFbAttr *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff))))->read_kind;
-            admitted_recipe1_value = (&(((_PyFbAttr *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff))))->class_value);
-            admitted_recipe1_r = ((_PyAttrRecipe){.type_version = admitted_recipe1_tv, .aux = admitted_recipe1_cv, .offset = admitted_recipe1_slot, .read_kind = admitted_recipe1_read, .class_value = *(admitted_recipe1_value)});
-            r = admitted_recipe1_r;
+            admitted_recipe2_slot = (((_PyFbAttr *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff))))->offset;
+            admitted_recipe2_read = (((_PyFbAttr *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff))))->read_kind;
+            admitted_recipe2_value = (&(((_PyFbAttr *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff))))->class_value);
+            admitted_recipe2_r = ((_PyAttrRecipe){.type_version = admitted_recipe2_tv, .aux = admitted_recipe2_cv, .offset = admitted_recipe2_slot, .read_kind = admitted_recipe2_read, .class_value = *(admitted_recipe2_value)});
+            r = admitted_recipe2_r;
             v = PyValue_Borrow(IR_HOME_LOAD(home_obj, C, 0));
             if (Py_UNLIKELY(!PyValue_IsPointerSpace(v))) {
                 JUMP_TO_PREDICTED(GetMethod_Generic);
             }
             o = PyValue_AsKnownObjectBorrow(v);
-            if (Py_UNLIKELY(!_PyAttr_BuiltinMetaclass(o))) {
+            builtin_metaclass1_gil = _PyAttr_GilBuilt();
+            if (Py_UNLIKELY(!(builtin_metaclass1_gil))) {
+                goto rop_GetMethod_ClassMethod_builtin_metaclass1_No;
+            }
+            builtin_metaclass1_owner_type = ((PyObject *)(o))->ob_type;
+            builtin_metaclass1_of = (&PyType_Type);
+            builtin_metaclass1_exact = (builtin_metaclass1_owner_type == builtin_metaclass1_of);
+            builtin_metaclass_r1 = builtin_metaclass1_exact;
+            if (Py_UNLIKELY(!(builtin_metaclass_r1))) {
                 JUMP_TO_PREDICTED(GetMethod_Generic);
             }
             if (Py_UNLIKELY(!_PyAttr_ClassCurrent(o, r))) {
@@ -18170,8 +18300,14 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             ROP_TAIL_PARK(old_self_dst);
             rop_GetMethod_ClassMethod_Tail0_Rest2:
             ROP_TAIL_DISPATCH();
-            rop_GetMethod_ClassMethod_admitted_recipe1_Absent:
+            rop_GetMethod_ClassMethod_admitted_recipe2_Absent:
             JUMP_TO_PREDICTED(GetMethod_Generic);
+            rop_GetMethod_ClassMethod_builtin_metaclass1_No:
+            { rop_in_Cold_GetMethod_ClassMethod_builtin_metaclass1_No *ir_in = IR_OUTLINE_IN(rop_in_Cold_GetMethod_ClassMethod_builtin_metaclass1_No);
+              ir_in->o = o;
+              ir_in->r = r;
+            }
+            IR_OUTLINE_GOTO(Cold_GetMethod_ClassMethod_builtin_metaclass1_No);
         }
 
         TARGET(GetItem_Getitem) {
@@ -21809,6 +21945,34 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Observed_StopMoved)
             PROCESS_ERROR_AT(RAISE, 142, this_instr);
         }
 
+#ifndef IR_JIT_STENCILS
+IR_OUTLINED_FN(Cold_NamespaceRead_Locals_load_locals1_Missing);
+#endif
+
+#ifndef IR_JIT_STENCILS
+IR_OUTLINED_FN(Cold_NamespaceRead_Locals_load_locals1_Missing) {
+    // NamespaceRead.Locals: the cold region from rop_NamespaceRead_Locals_load_locals1_Missing
+    int opcode = ROP_HANDLER_NamespaceRead_Locals;
+    (void)opcode;
+    _PyIRWord *const this_instr = next_instr;
+    (void)this_instr;
+    next_instr += 1;
+    PyObject * load_locals1_l;
+    bool load_locals1_have;
+    PyValueBorrow load_locals1_w;
+    PyValue load_locals1_z;
+    PyValue old_dst;
+    PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+    PyValue z;
+    goto rop_NamespaceRead_Locals_load_locals1_Missing;
+    rop_NamespaceRead_Locals_load_locals1_Missing:
+    IR_PUBLISH_IP();
+    _PyRop_NoLocals(tstate);
+    PROCESS_ERROR_AT(RAISE, 142, this_instr);
+}
+IR_OUTLINED_JIT_ENTRY(Cold_NamespaceRead_Locals_load_locals1_Missing)
+#endif
+
         TARGET(NamespaceRead_Locals) {
             // NamespaceRead.Locals (shared)
             int opcode = ROP_HANDLER_NamespaceRead_Locals;
@@ -21818,26 +21982,32 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Observed_StopMoved)
             IR_PUBLISH_IP_ENTRY();
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_NamespaceRead_Locals);
-            PyValue ret1;
+            PyObject * load_locals1_l;
+            bool load_locals1_have;
+            PyValueBorrow load_locals1_w;
+            PyValue load_locals1_z;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             PyValue z;
-            IR_PUBLISH_IP();
-            ret1 = _PyRop_LoadLocals(tstate, frame);
-            if (Py_UNLIKELY(PyValue_IsNull(ret1))) {
-                goto rop_NamespaceRead_Locals_Failed;
+            load_locals1_l = ((_PyInterpreterFrame *)(frame))->f_locals;
+            load_locals1_have = (load_locals1_l != 0);
+            if (Py_UNLIKELY(!(load_locals1_have))) {
+                goto rop_NamespaceRead_Locals_load_locals1_Missing;
             }
-            z = ret1;
+            load_locals1_w = PyValue_FromObjectBorrow(load_locals1_l);
+            load_locals1_z = PyValue_DUP(load_locals1_w);
+            z = load_locals1_z;
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
             ROP_TAIL_CLOSE(old_dst, rop_NamespaceRead_Locals_Tail0_0);
             DISPATCH();
             rop_NamespaceRead_Locals_Tail0_0:
+            IR_PUBLISH_IP();
             ROP_TAIL_PARK_FIRST(old_dst);
             ROP_TAIL_DISPATCH();
-            rop_NamespaceRead_Locals_Failed:
-            PROCESS_ERROR_AT(RAISE, 142, this_instr);
+            rop_NamespaceRead_Locals_load_locals1_Missing:
+            IR_OUTLINE_GOTO(Cold_NamespaceRead_Locals_load_locals1_Missing);
         }
 
         TARGET(NamespaceRead_BuildClass) {

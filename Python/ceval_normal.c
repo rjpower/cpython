@@ -261,15 +261,10 @@ _PyRop_LoadName(PyThreadState *tstate, _PyInterpreterFrame *frame,
     return _PyEval_LoadName(tstate, frame, _PyRop_NameAt(frame, index));
 }
 
-PyValue
-_PyRop_LoadLocals(PyThreadState *tstate, _PyInterpreterFrame *frame)
+void
+_PyRop_NoLocals(PyThreadState *tstate)
 {
-    PyObject *l = frame->f_locals;
-    if (l == NULL) {
-        _PyErr_SetString(tstate, PyExc_SystemError, "no locals found");
-        return PyValue_NULL;
-    }
-    return PyValue_DUP(PyValue_FromObjectBorrow(l));
+    _PyErr_SetString(tstate, PyExc_SystemError, "no locals found");
 }
 
 PyValue

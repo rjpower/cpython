@@ -184,27 +184,19 @@ _PyAttr_HintedSlot(PyObject *o, _PyAttrRecipe r)
     return dict->ma_values == NULL ? &ep->me_value : &dict->ma_values->values[r.offset];
 }
 
-/* true with the previous owner when the slot was filled; false when it was
-   vacant, which adds the attribute: insertion order and shape follow */
-static inline bool
-_PyAttr_StoreInstanceValue(PyValueBorrow owner, _PyAttrRecipe r, PyValue x,
-                           PyValue *old)
+/* After obj.StoreInstanceLocked filled a vacant slot: the slot joins the
+   insertion order, and under shapes the owner follows its transition */
+static inline void
+_PyAttr_AppendValuesSlot(PyValueBorrow owner, _PyAttrRecipe r)
 {
     PyObject *o = PyValue_AsKnownObjectBorrow(owner);
-    PyValue *slot = _PyObject_ValueSlot(o, r.offset);
-    PyValue previous = _PyValueSlot_Exchange(slot, x);
-    if (!PyValue_IsNull(previous)) {
-        *old = previous;
-        return true;
-    }
     PyDictValues *values = _PyObject_InlineValues(o);
-    Py_ssize_t index = slot - values->values;
+    Py_ssize_t index = _PyObject_ValueSlot(o, r.offset) - values->values;
     _PyDictValues_AddToInsertionOrder(values, index);
 #ifdef Py_SHAPES
     _PyDictValues_SetShape(values,
         _PyShape_FindTransition(Py_TYPE(o), values->shape, index));
 #endif
-    return false;
 }
 
 /* The slot that obj.FillSlot filled joins the insertion order, and the owner
@@ -224,17 +216,6 @@ _PyAttr_StoreHinted(PyValueBorrow owner, _PyAttrRecipe r, PyValueBorrow x)
 {
     PyObject *o = PyValue_AsKnownObjectBorrow(owner);
     return _PyValueSlot_ExchangeFilled(_PyAttr_HintedSlot(o, r), PyValue_DUP(x));
-}
-
-/* A member slot: true with the previous owner when it held one */
-static inline bool
-_PyAttr_StoreMemberSlot(PyValueBorrow owner, _PyAttrRecipe r, PyValue x,
-                        PyValue *old)
-{
-    PyObject *o = PyValue_AsKnownObjectBorrow(owner);
-    PyValue previous = _PyValueSlot_Exchange(_PyObject_ValueSlot(o, r.offset), x);
-    *old = previous;
-    return !PyValue_IsNull(previous);
 }
 
 /* Free-threaded: a dictionary that another thread owns is read without its

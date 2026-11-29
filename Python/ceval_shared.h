@@ -2294,46 +2294,6 @@ _PyRop_DictFirstProbe(PyValueBorrow v, PyValueBorrow k, PyValue *out)
     return true;
 }
 
-/* The old STORE_ATTR_INSTANCE_VALUE: lock the owner, check the type version
-   and the inline values again, store.  true with the previous owner, which
-   is NULL when the store added the attribute. */
-static inline bool
-_PyRop_StoreInstanceLocked(PyValueBorrow owner, _PyAttrRecipe r,
-                            PyValueBorrow x, PyValue *old)
-{
-    PyObject *o = PyValue_AsKnownObjectBorrow(owner);
-    if (!LOCK_OBJECT(o)) {
-        return false;
-    }
-    if (!_PyAttr_InstanceVersion(o, r) || !_PyAttr_StoreValuesReady(o, r)) {
-        UNLOCK_OBJECT(o);
-        return false;
-    }
-    *old = PyValue_NULL;
-    _PyAttr_StoreInstanceValue(owner, r, PyValue_DUP(x), old);
-    UNLOCK_OBJECT(o);
-    return true;
-}
-
-/* The old STORE_ATTR_SLOT: lock the owner, check the type version again,
-   store.  true with the previous owner, which is NULL for a vacant slot. */
-static inline bool
-_PyRop_StoreMemberLocked(PyValueBorrow owner, _PyAttrRecipe r,
-                          PyValueBorrow x, PyValue *old)
-{
-    PyObject *o = PyValue_AsKnownObjectBorrow(owner);
-    if (!LOCK_OBJECT(o)) {
-        return false;
-    }
-    if (!_PyAttr_InstanceVersion(o, r)) {
-        UNLOCK_OBJECT(o);
-        return false;
-    }
-    _PyAttr_StoreMemberSlot(owner, r, PyValue_DUP(x), old);
-    UNLOCK_OBJECT(o);
-    return true;
-}
-
 /* The old STORE_ATTR_WITH_HINT: lock the managed dictionary, check the
    hinted entry again, store.  true with the previous owner, never NULL. */
 static inline bool

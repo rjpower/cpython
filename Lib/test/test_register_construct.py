@@ -858,6 +858,102 @@ BUILD_LOOP = """  %size = obj.LoadField %tv, Tuple.size : Size
 """
 
 
+# A member slot stored under the owner's lock, with the type version checked
+# again under it; the old owner, if any, retires in the publish
+LOCKED_SLOT = """\
+family py.X(x: Src, y: Src, fb: Fb<Attr>)
+  exits(next) generic(Any);
+
+point py.X.Done(current, next_head, clear) keep() spent(x, y) defs();
+
+macro obj.TestStoreMember(%v: B, %r: Recipe<Attr>, %x: B)
+  cases(hit(%old: Maybe<O>), absent())
+  effects(reads, writes)
+  feedback()
+  requires(val.IsObject(v))
+  locked(v) else absent
+{
+^entry:
+  %o = val.AsObject %v : Obj
+  %instance_version = obj.InstanceVersion %o, %r : Bool
+  cf.Branch %instance_version -> ^Store, ^Out
+^Store:
+  %y = own.Dup %x : O
+  %old = obj.StoreMemberSlot %o, %r, %y : Maybe<O>
+  cf.Exit hit(%old)
+^Out:
+  cf.Exit absent
+}
+
+extern helper @test_discard(%z: Maybe<O>)
+  -> Unit
+  effects(releases)
+  c TEST_DISCARD as unit
+  evidence(
+    review: "r",
+    contract: "c");
+
+arm py.X.Any shared
+  effects(reads, writes, releases)
+  feedback(read(entry.type_version), read(entry.offset))
+  exits(next)
+{
+^entry:
+  %tv = fb.Load %fb, type_version : U32
+  %slot = fb.Load %fb, offset : U32
+  %r = fb.MakeRecipe {AttrRecipe.type_version = %tv, AttrRecipe.offset = %slot} : Recipe<Attr>
+  %v = frame.Use x : B
+  %is_object = val.IsObject %v : Bool
+  cf.Branch %is_object -> ^Object, ^Done
+^Object:
+  %w = frame.Use y : B
+  obj.TestStoreMember %v, %r, %w -> hit ^Stored, absent ^Done
+^Stored(%old: Maybe<O>):
+  call.Leaf @test_discard(%old) : Unit
+  frame.Publish {} retire [spent x, spent y] at py.X.Done
+  cf.Exit next
+^Done:
+  frame.Publish {} retire [spent x, spent y] at py.X.Done
+  cf.Exit next
+}
+"""
+
+
+class LockedSlotTests(unittest.TestCase):
+    """Slot stores in a locked macro: the facts each store needs hold under
+    the lock, and the old owner leaves it as a result"""
+
+    def test_verified(self):
+        program = locked_program(LOCKED_SLOT)
+        self.assertEqual([str(d) for d in program.diagnostics], [])
+        self.assertEqual([str(d) for d in rop_verify.verify(program)], [])
+
+    def test_the_type_version_is_checked_under_the_lock(self):
+        src = LOCKED_SLOT.replace("cf.Branch %instance_version -> ^Store, ^Out",
+                                  "cf.Branch %instance_version -> ^Out, ^Store")
+        found = [d.message for d in rop_verify.verify(locked_program(src))]
+        self.assertTrue(any("obj.StoreMemberSlot o, r, y requires obj.TypeIs(o, r)" in m
+                            for m in found), found)
+
+    def test_an_inline_value_needs_valid_values(self):
+        src = LOCKED_SLOT.replace("obj.StoreMemberSlot", "obj.StoreValueSlot")
+        found = [d.message for d in rop_verify.verify(locked_program(src))]
+        self.assertTrue(any("obj.StoreValueSlot o, r, y requires obj.HasValues(o)" in m
+                            for m in found), found)
+
+    def test_the_old_owner_is_owed(self):
+        src = LOCKED_SLOT.replace("  call.Leaf @test_discard(%old) : Unit\n", "")
+        found = [d.message for d in rop_verify.verify(locked_program(src))]
+        self.assertTrue(any("leaves old (made by case hit of obj.TestStoreMember" in m
+                            for m in found), found)
+
+    def test_c(self):
+        c = lowered(locked_program(LOCKED_SLOT), "X.Any")
+        self.assertIn("LOCK_OBJECT(PyValue_AsKnownObjectBorrow(v))", c)
+        self.assertIn("_PyValueSlot_Exchange(_PyObject_ValueSlot((PyObject *)(", c)
+        self.assertIn("UNLOCK_OBJECT(PyValue_AsKnownObjectBorrow(v));", c)
+
+
 class AllocatorSetsTests(unittest.TestCase):
     """`alloc(SYM sets(f))`: the allocator sets init field f from its size;
     Build.Tuple allocates a Tuple and moves its items in (a span operand's

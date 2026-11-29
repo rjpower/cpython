@@ -52,7 +52,7 @@ from rop_model import (GuardedKind, RESULT_CASE, Arm, Binding, Block, BoolLit, B
 import rop_alloc
 from rop_alloc import ALLOC_PENDING
 from rop_print import effect_text, exit_label, expr_text, op_label, type_text
-from rop_model import FieldRef, LayoutType
+from rop_model import FieldRef, LayoutType, ScalarType
 import rop_layouts
 from rop_layouts import (AS, COMPARES, FB_LOAD, INIT_FIELD, INLINE_VALUES, LOAD_FIELD,
                          STORE_FIELD, TYPE_OBJECT)
@@ -1283,8 +1283,8 @@ def field_op(w: Walk, st: State, e: Call, vid: str) -> None:
         v = args[2]
         if v is not None and (v in st.live or v in st.gone):
             take(w, st, v, e.span, what)
-        if store.result == HandleType(Handle.O):
-            # The filled slot's old owner comes back to the writer
+        if not isinstance(store.result, ScalarType):
+            # The slot's old owner, if any, comes back to the writer
             st.live[vid] = Token(e.span, f"the old owner of the slot at {expr_text(e.args[1])}")
         kill(w, st, frozenset({Effect.writes}), e.span, what, written)
     elif e.callee == rop_layouts.UNICODE_ENTRY:

@@ -2413,7 +2413,12 @@ class MacroFunction(ArmLowerer):
             b = self.blocks[label]
             self.lines.append(f"L_{label}:")
             for p in b.params:
-                self.declare(p.name, c_type(p.type, lays))
+                ctype = c_type(p.type, lays)
+                if isinstance(p.type, LayoutType):
+                    ctype = f"const {ctype}"
+                self.declare(p.name, ctype)
+                # A case's value that the block does not read
+                self.emit(f"(void){p.name};")
             for st in b.stmts:
                 if not isinstance(st, Let) or st.name == DISCARD:
                     raise Unsupported(f"{m.name}: {st} in a C function")

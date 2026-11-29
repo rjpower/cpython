@@ -45,121 +45,43 @@ _PyAttr_AdmittedStoreShape(const _PyFbAttr *f, _PyAttrRecipe *out)
 }
 
 static inline bool
-_PyAttr_StoreValuesReady(PyObject *o, _PyAttrRecipe r)
-{
-    bool is_values_recipe3_values;
-    bool is_values_recipe_r3;
-    const PyDictObject * d;
-    bool no_dict;
-    bool is_values_recipe2_values;
-    bool is_values_recipe_r2;
-    const PyDictValues * valid_inline_values1_iv;
-    uint8_t valid_inline_values1_valid;
-    bool valid_inline_values1_nonzero;
-    bool valid_inline_values_r1;
-    PyValueBorrow item;
-    bool missing;
-    goto L_is_values_recipe3_entry;
-    L_is_values_recipe3_entry:
-    is_values_recipe3_values = (r).values_layout;
-    is_values_recipe_r3 = is_values_recipe3_values;
-    goto L_is_values_recipe3_rest;
-    L_is_values_recipe3_rest:
-    if (is_values_recipe_r3) {
-        goto L_Values;
-    }
-    goto L_No;
-    L_Values:
-    d = _PyObject_GetManagedDict((PyObject *)(o));
-    no_dict = (d == 0);
-    if (no_dict) {
-        goto L_NoDict;
-    }
-    goto L_No;
-    L_NoDict:
-    goto L_valid_inline_values1_entry;
-    L_valid_inline_values1_entry:
-    goto L_is_values_recipe2_entry;
-    L_is_values_recipe2_entry:
-    is_values_recipe2_values = (r).values_layout;
-    is_values_recipe_r2 = is_values_recipe2_values;
-    goto L_is_values_recipe2_rest;
-    L_is_values_recipe2_rest:
-    if (is_values_recipe_r2) {
-        goto L_valid_inline_values1_Values;
-    }
-    goto L_valid_inline_values1_No;
-    L_valid_inline_values1_No:
-    valid_inline_values_r1 = false;
-    goto L_valid_inline_values1_rest;
-    L_valid_inline_values1_Values:
-    valid_inline_values1_iv = _PyObject_InlineValues((PyObject *)(o));
-    valid_inline_values1_valid = FT_ATOMIC_LOAD_UINT8_RELAXED(((PyDictValues *)(valid_inline_values1_iv))->valid);
-    valid_inline_values1_nonzero = (valid_inline_values1_valid != 0);
-    valid_inline_values_r1 = valid_inline_values1_nonzero;
-    goto L_valid_inline_values1_rest;
-    L_valid_inline_values1_rest:
-    if (valid_inline_values_r1) {
-        goto L_Valid;
-    }
-    goto L_No;
-    L_Valid:
-    if (_PyAttr_ShapesBuilt()) {
-        goto L_Shapes;
-    }
-    goto L_Yes;
-    L_Shapes:
-    item = PyValue_Borrow(*_PyObject_ValueSlot((PyObject *)(o), (r).offset));
-    if (_PyValue_BorrowPresent(item)) {
-        goto L_Yes;
-    }
-    goto L_Vacant;
-    L_Vacant:
-    missing = _PyAttr_ShapeTransitionMissing(o, r);
-    if (missing) {
-        goto L_No;
-    }
-    goto L_Yes;
-    L_No:
-    return false;
-    L_Yes:
-    return true;
-}
-
-static inline bool
 _PyAttr_HintStoreReady(PyObject *o, PyObject *n, _PyAttrRecipe r)
 {
-    bool is_managed_dict_recipe3_managed;
+    bool is_managed_dict_recipe4_managed;
     bool is_managed_dict_recipe_r3;
     const PyDictObject * d;
     bool has_dict;
-    const PyDictKeysObject * k;
-    uint32_t i;
-    size_t has_entry2_n;
-    size_t has_entry2_index;
-    bool has_entry2_in;
+    const PyDictKeysObject * hinted_slot1_k;
+    uint32_t hinted_slot1_i;
+    size_t has_entry3_n;
+    size_t has_entry3_index;
+    bool has_entry3_in;
     bool has_entry_r2;
-    uint8_t is_unicode_keys1_kind;
-    uint8_t is_unicode_keys1_general;
-    bool is_unicode_keys1_unicode;
+    uint8_t is_unicode_keys2_kind;
+    uint8_t is_unicode_keys2_general;
+    bool is_unicode_keys2_unicode;
     bool is_unicode_keys_r1;
+    const PyDictUnicodeEntry * hinted_slot1_e;
+    const PyObject * hinted_slot1_key;
+    bool hinted_slot1_named;
+    uint64_t hinted_slot1_tag;
+    uint64_t hinted_slot1_mask;
+    uint64_t hinted_slot1_watched;
+    bool hinted_slot1_unwatched;
+    const PyDictValues * hinted_slot1_values;
+    bool hinted_slot1_split;
+    PyValueBorrow hinted_slot1_item;
     const PyDictUnicodeEntry * e;
-    const PyObject * key;
-    bool named;
+    PyValueBorrow hinted_slot1_split_item;
     const PyDictValues * values;
-    bool split;
-    PyValueBorrow item;
-    PyValueBorrow split_item;
-    uint64_t tag;
-    uint64_t mask;
-    uint64_t watched;
-    bool unwatched;
-    goto L_is_managed_dict_recipe3_entry;
-    L_is_managed_dict_recipe3_entry:
-    is_managed_dict_recipe3_managed = (r).managed_dict;
-    is_managed_dict_recipe_r3 = is_managed_dict_recipe3_managed;
-    goto L_is_managed_dict_recipe3_rest;
-    L_is_managed_dict_recipe3_rest:
+    uint32_t i;
+    goto L_is_managed_dict_recipe4_entry;
+    L_is_managed_dict_recipe4_entry:
+    is_managed_dict_recipe4_managed = (r).managed_dict;
+    is_managed_dict_recipe_r3 = is_managed_dict_recipe4_managed;
+    goto L_is_managed_dict_recipe4_rest;
+    L_is_managed_dict_recipe4_rest:
+    (void)is_managed_dict_recipe_r3;
     if (is_managed_dict_recipe_r3) {
         goto L_Managed;
     }
@@ -172,68 +94,91 @@ _PyAttr_HintStoreReady(PyObject *o, PyObject *n, _PyAttrRecipe r)
     }
     goto L_No;
     L_Dict:
-    k = FT_ATOMIC_LOAD_PTR_ACQUIRE(((PyDictObject *)(d))->ma_keys);
-    i = (r).offset;
-    goto L_has_entry2_entry;
-    L_has_entry2_entry:
-    has_entry2_n = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyDictKeysObject *)(k))->dk_nentries);
-    has_entry2_index = ((size_t)(i) + (size_t)(0));
-    has_entry2_in = ((uint64_t)(has_entry2_index) < (uint64_t)(has_entry2_n));
-    has_entry_r2 = has_entry2_in;
-    goto L_has_entry2_rest;
-    L_has_entry2_rest:
+    goto L_hinted_slot1_entry;
+    L_hinted_slot1_entry:
+    hinted_slot1_k = FT_ATOMIC_LOAD_PTR_ACQUIRE(((PyDictObject *)(d))->ma_keys);
+    hinted_slot1_i = (r).offset;
+    goto L_has_entry3_entry;
+    L_has_entry3_entry:
+    has_entry3_n = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyDictKeysObject *)(hinted_slot1_k))->dk_nentries);
+    has_entry3_index = ((size_t)(hinted_slot1_i) + (size_t)(0));
+    has_entry3_in = ((uint64_t)(has_entry3_index) < (uint64_t)(has_entry3_n));
+    has_entry_r2 = has_entry3_in;
+    goto L_has_entry3_rest;
+    L_has_entry3_rest:
+    (void)has_entry_r2;
     if (has_entry_r2) {
-        goto L_In;
+        goto L_hinted_slot1_In;
     }
-    goto L_No;
-    L_In:
-    goto L_is_unicode_keys1_entry;
-    L_is_unicode_keys1_entry:
-    is_unicode_keys1_kind = ((PyDictKeysObject *)(k))->dk_kind;
-    is_unicode_keys1_general = ((uint8_t)(DICT_KEYS_GENERAL));
-    is_unicode_keys1_unicode = (is_unicode_keys1_kind != is_unicode_keys1_general);
-    is_unicode_keys_r1 = is_unicode_keys1_unicode;
-    goto L_is_unicode_keys1_rest;
-    L_is_unicode_keys1_rest:
+    goto L_hinted_slot1_No;
+    L_hinted_slot1_In:
+    goto L_is_unicode_keys2_entry;
+    L_is_unicode_keys2_entry:
+    is_unicode_keys2_kind = ((PyDictKeysObject *)(hinted_slot1_k))->dk_kind;
+    is_unicode_keys2_general = ((uint8_t)(DICT_KEYS_GENERAL));
+    is_unicode_keys2_unicode = (is_unicode_keys2_kind != is_unicode_keys2_general);
+    is_unicode_keys_r1 = is_unicode_keys2_unicode;
+    goto L_is_unicode_keys2_rest;
+    L_is_unicode_keys2_rest:
+    (void)is_unicode_keys_r1;
     if (is_unicode_keys_r1) {
-        goto L_Unicode;
+        goto L_hinted_slot1_Unicode;
     }
-    goto L_No;
-    L_Unicode:
-    e = (DK_UNICODE_ENTRIES((PyDictKeysObject *)(k)) + (i));
-    key = FT_ATOMIC_LOAD_PTR_RELAXED(((PyDictUnicodeEntry *)(e))->me_key);
-    named = (key == n);
-    if (named) {
-        goto L_Named;
+    goto L_hinted_slot1_No;
+    L_hinted_slot1_Unicode:
+    hinted_slot1_e = (DK_UNICODE_ENTRIES((PyDictKeysObject *)(hinted_slot1_k)) + (hinted_slot1_i));
+    hinted_slot1_key = FT_ATOMIC_LOAD_PTR_RELAXED(((PyDictUnicodeEntry *)(hinted_slot1_e))->me_key);
+    hinted_slot1_named = (hinted_slot1_key == n);
+    if (hinted_slot1_named) {
+        goto L_hinted_slot1_Named;
     }
-    goto L_No;
-    L_Named:
-    values = ((PyDictObject *)(d))->ma_values;
-    split = (values != 0);
-    if (split) {
-        goto L_Split;
+    goto L_hinted_slot1_No;
+    L_hinted_slot1_Named:
+    hinted_slot1_tag = ((PyDictObject *)(d))->_ma_watcher_tag;
+    hinted_slot1_mask = ((uint64_t)(DICT_WATCHER_MASK));
+    hinted_slot1_watched = ((uint64_t)(hinted_slot1_tag) & (uint64_t)(hinted_slot1_mask));
+    hinted_slot1_unwatched = (hinted_slot1_watched == 0);
+    if (hinted_slot1_unwatched) {
+        goto L_hinted_slot1_Unwatched;
     }
+    goto L_hinted_slot1_No;
+    L_hinted_slot1_Unwatched:
+    hinted_slot1_values = ((PyDictObject *)(d))->ma_values;
+    hinted_slot1_split = (hinted_slot1_values != 0);
+    if (hinted_slot1_split) {
+        goto L_hinted_slot1_Split;
+    }
+    goto L_hinted_slot1_Combined;
+    L_hinted_slot1_Combined:
+    hinted_slot1_item = PyValue_Borrow(((PyDictUnicodeEntry *)(hinted_slot1_e))->me_value);
+    if (_PyValue_BorrowPresent(hinted_slot1_item)) {
+        goto L_hinted_slot1_CombinedFilled;
+    }
+    goto L_hinted_slot1_No;
+    L_hinted_slot1_CombinedFilled:
+    e = hinted_slot1_e;
     goto L_Combined;
     L_Combined:
-    item = PyValue_Borrow(((PyDictUnicodeEntry *)(e))->me_value);
-    if (_PyValue_BorrowPresent(item)) {
-        goto L_Filled;
+    (void)e;
+    return true;
+    L_hinted_slot1_Split:
+    hinted_slot1_split_item = PyValue_Borrow(((PyDictValues *)(hinted_slot1_values))->values[hinted_slot1_i]);
+    if (_PyValue_BorrowPresent(hinted_slot1_split_item)) {
+        goto L_hinted_slot1_SplitFilled;
     }
-    goto L_No;
-    L_Split:
-    split_item = PyValue_Borrow(((PyDictValues *)(values))->values[i]);
-    if (_PyValue_BorrowPresent(split_item)) {
-        goto L_Filled;
-    }
+    goto L_hinted_slot1_No;
+    L_hinted_slot1_No:
     goto L_No;
     L_No:
     return false;
-    L_Filled:
-    tag = ((PyDictObject *)(d))->_ma_watcher_tag;
-    mask = ((uint64_t)(DICT_WATCHER_MASK));
-    watched = ((uint64_t)(tag) & (uint64_t)(mask));
-    unwatched = (watched == 0);
-    return unwatched;
+    L_hinted_slot1_SplitFilled:
+    values = hinted_slot1_values;
+    i = hinted_slot1_i;
+    goto L_Split;
+    L_Split:
+    (void)values;
+    (void)i;
+    return true;
 }
 
 static inline bool

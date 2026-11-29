@@ -115,6 +115,12 @@ SLOT_STORES = {
     # A vacant inline value
     "obj.FillSlot": SlotStore(ScalarType(Scalar.Unit), (
         _TYPE_IS, (Fact.slot_vacant, ("o", "r"))), f"_PyValueSlot_Fill({_SLOT}, {{x}})"),
+    # An inline value, filled or not: the old owner, if any, comes back
+    "obj.StoreValueSlot": SlotStore(WrapType(Wrap.Maybe, HandleType(Handle.O)), (
+        _TYPE_IS, (Fact.has_values, ("o",))), f"_PyValueSlot_Exchange({_SLOT}, {{x}})"),
+    # A __slots__ member, filled or not
+    "obj.StoreMemberSlot": SlotStore(WrapType(Wrap.Maybe, HandleType(Handle.O)), (
+        _TYPE_IS,), f"_PyValueSlot_Exchange({_SLOT}, {{x}})"),
 }
 
 FIELD_OPS = (frozenset((LOAD_FIELD, STORE_FIELD, INIT_FIELD, MAKE_RECIPE, AS, FB_LOAD,

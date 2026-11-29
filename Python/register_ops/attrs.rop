@@ -204,14 +204,13 @@ extern primitive obj.ShapeTransitionMissing(%o: Obj, %r: Recipe<Attr>)
 
 // The owner has no dictionary, its inline values are valid, and a store
 // that fills a vacant slot has the shape transition to follow.
-// @store_instance_locked checks it again under the owner's lock.
+// obj.StoreInstanceLocked checks it again under the owner's lock.
 macro obj.StoreValuesReady(%o: Obj, %r: Recipe<Attr>)
   -> Bool
   effects(reads)
   feedback()
   requires(obj.TypeIs(o, r))
   test(obj.HasValues(o))
-  c _PyAttr_StoreValuesReady
 {
 ^entry:
   %is_values_recipe = fb.IsValuesRecipe %r : Bool
@@ -282,9 +281,58 @@ macro obj.StoreShapeVacant(%o: Obj, %r: Recipe<Attr>)
   cf.Exit false
 }
 
-// The managed dictionary has an entry at the recipe's hint whose key is the
-// name and which holds a value, in split or combined keys, and the dictionary
-// has no watchers (their notification may run Python, which Generic runs).
+// The slot of the entry of dictionary d at the recipe's hint, when its key is
+// the name and it holds a value, in split or combined keys, and d has no
+// watchers (their notification may run Python, which Generic runs): the
+// split table's values and the index, or the combined table's entry
+macro obj.HintedSlot(%d: Obj<Dict>, %n: Name, %r: Recipe<Attr>)
+  cases(split(%values: Obj<InlineValues>, %i: U32), combined(%e: Obj<UnicodeEntry>), absent())
+  effects(reads(Dict.keys, Dict.values, Dict.watcher_tag, DictKeys.nentries, DictKeys.kind,
+                DictKeys.index_bytes, UnicodeEntry.key, UnicodeEntry.value, InlineValues.values))
+  feedback()
+{
+^entry:
+  %k = obj.LoadField %d, Dict.keys : Obj<DictKeys>
+  %i = fb.Load %r, offset : U32
+  %has_entry = obj.HasEntry %k, %i : Bool
+  cf.Branch %has_entry -> ^In, ^No
+^In:
+  %is_unicode_keys = obj.IsUnicodeKeys %k : Bool
+  cf.Branch %is_unicode_keys -> ^Unicode, ^No
+^Unicode:
+  %e = obj.UnicodeEntry %k, %i : Obj<UnicodeEntry>
+  %key = obj.LoadField %e, UnicodeEntry.key : Obj<Object>
+  %named = arith.Eq %key, %n : Bool
+  cf.Branch %named -> ^Named, ^No
+^Named:
+  %tag = obj.LoadField %d, Dict.watcher_tag : U64
+  %mask = obj.DictWatcherMask : U64
+  %watched = arith.And %tag, %mask : U64
+  %unwatched = arith.Eq %watched, 0 : Bool
+  cf.Branch %unwatched -> ^Unwatched, ^No
+^Unwatched:
+  // A split table keeps its values, such as an object's inline values,
+  // apart from its keys
+  %values = obj.LoadField %d, Dict.values : Obj<InlineValues>
+  %split = arith.Ne %values, 0 : Bool
+  cf.Branch %split -> ^Split, ^Combined
+^Split:
+  %split_item = obj.LoadField %values, InlineValues.values[%i] : Maybe<B>
+  %present = val.Present %split_item : Bool
+  cf.Branch %present -> ^SplitFilled, ^No
+^SplitFilled:
+  cf.Exit split(%values, %i)
+^Combined:
+  %item = obj.LoadField %e, UnicodeEntry.value : Maybe<B>
+  %present2 = val.Present %item : Bool
+  cf.Branch %present2 -> ^CombinedFilled, ^No
+^CombinedFilled:
+  cf.Exit combined(%e)
+^No:
+  cf.Exit absent
+}
+
+// The managed dictionary has a hinted slot (obj.HintedSlot).
 // @store_hinted_locked checks it again under the dictionary's lock.
 macro obj.HintStoreReady(%o: Obj, %n: Name, %r: Recipe<Attr>)
   -> Bool
@@ -303,38 +351,11 @@ macro obj.HintStoreReady(%o: Obj, %n: Name, %r: Recipe<Attr>)
   %has_dict = arith.Ne %d, 0 : Bool
   cf.Branch %has_dict -> ^Dict, ^No
 ^Dict:
-  %k = obj.LoadField %d, Dict.keys : Obj<DictKeys>
-  %i = fb.Load %r, offset : U32
-  %has_entry = obj.HasEntry %k, %i : Bool
-  cf.Branch %has_entry -> ^In, ^No
-^In:
-  %is_unicode_keys = obj.IsUnicodeKeys %k : Bool
-  cf.Branch %is_unicode_keys -> ^Unicode, ^No
-^Unicode:
-  %e = obj.UnicodeEntry %k, %i : Obj<UnicodeEntry>
-  %key = obj.LoadField %e, UnicodeEntry.key : Obj<Object>
-  %named = arith.Eq %key, %n : Bool
-  cf.Branch %named -> ^Named, ^No
-^Named:
-  // A split table keeps its values, such as an object's inline values,
-  // apart from its keys
-  %values = obj.LoadField %d, Dict.values : Obj<InlineValues>
-  %split = arith.Ne %values, 0 : Bool
-  cf.Branch %split -> ^Split, ^Combined
-^Split:
-  %split_item = obj.LoadField %values, InlineValues.values[%i] : Maybe<B>
-  %present = val.Present %split_item : Bool
-  cf.Branch %present -> ^Filled, ^No
-^Combined:
-  %item = obj.LoadField %e, UnicodeEntry.value : Maybe<B>
-  %present2 = val.Present %item : Bool
-  cf.Branch %present2 -> ^Filled, ^No
-^Filled:
-  %tag = obj.LoadField %d, Dict.watcher_tag : U64
-  %mask = obj.DictWatcherMask : U64
-  %watched = arith.And %tag, %mask : U64
-  %unwatched = arith.Eq %watched, 0 : Bool
-  cf.Exit %unwatched
+  obj.HintedSlot %d, %n, %r -> split ^Split, combined ^Combined, absent ^No
+^Split(%values: Obj<InlineValues>, %i: U32):
+  cf.Exit true
+^Combined(%e: Obj<UnicodeEntry>):
+  cf.Exit true
 ^No:
   cf.Exit false
 }
@@ -346,29 +367,70 @@ macro obj.HintStoreReady(%o: Obj, %n: Name, %r: Recipe<Attr>)
 // failed under it; nothing changed and x was not counted, so the arm runs
 // the generic store.  The previous owner is absent when the store added the
 // attribute.
-extern helper @store_instance_locked(%v: B, %r: Recipe<Attr>, %x: B)
+macro obj.StoreInstanceLocked(%v: B, %r: Recipe<Attr>, %x: B)
   cases(hit(%old: Maybe<O>), absent())
   effects(reads, writes)
-  c _PyRop_StoreInstanceLocked as bool_out_hit
+  feedback()
+  requires(val.IsObject(v))
+  locked(v) else absent
+{
+^entry:
+  %o = val.AsObject %v : Obj
+  %instance_version = obj.InstanceVersion %o, %r : Bool
+  cf.Branch %instance_version -> ^Current, ^Out
+^Current:
+  %store_values_ready = obj.StoreValuesReady %o, %r : Bool
+  cf.Branch %store_values_ready -> ^Store, ^Out
+^Store:
+  %y = own.Dup %x : O
+  %old = obj.StoreValueSlot %o, %r, %y : Maybe<O>
+  %owner_present = val.OwnerPresent %old : Bool
+  cf.Branch %owner_present -> ^Replaced, ^Added
+^Replaced:
+  cf.Exit hit(%old)
+^Added:
+  call.Leaf @append_values_slot(%v, %r) : Unit
+  cf.Exit hit(%old)
+^Out:
+  cf.Exit absent
+}
+
+// A store that filled a vacant inline value: the slot joins the insertion
+// order, and under shapes the owner follows the transition that
+// obj.StoreValuesReady found
+extern helper @append_values_slot(%v: B, %r: Recipe<Attr>)
+  -> Unit
+  effects(reads, writes)
+  c _PyAttr_AppendValuesSlot as unit
   evidence(
-    review: "The old STORE_ATTR_INSTANCE_VALUE: LOCK_OBJECT, _GUARD_TYPE_VERSION_LOCKED and"
-            "_GUARD_DORV_NO_DICT under the lock, the swap of the slot, AddToInsertionOrder and the"
-            "shape transition of a vacant one, UNLOCK_OBJECT.",
-    contract: "The owner and x are borrowed; a hit counts x. Nothing runs: no Python, no failure."
-              "The previous owner is the caller's to close.");
+    review: "The old STORE_ATTR_INSTANCE_VALUE after the store of a vacant slot:"
+            "_PyDictValues_AddToInsertionOrder and the shape transition.",
+    contract: "Writes the owner's insertion order, its size and its shape. No memory, no"
+              "callback.");
 
 // A member slot of the owner
-extern helper @store_member_locked(%v: B, %r: Recipe<Attr>, %x: B)
+macro obj.StoreMemberLocked(%v: B, %r: Recipe<Attr>, %x: B)
   cases(hit(%old: Maybe<O>), absent())
   effects(reads, writes)
-  c _PyRop_StoreMemberLocked as bool_out_hit
-  evidence(
-    review: "The old STORE_ATTR_SLOT: LOCK_OBJECT of the owner, the swap of the member,"
-            "UNLOCK_OBJECT, with the type version checked again under the lock.",
-    contract: "The owner and x are borrowed; a hit counts x. Nothing runs: no Python, no failure."
-              "The previous owner is the caller's to close.");
+  feedback()
+  requires(val.IsObject(v))
+  locked(v) else absent
+{
+^entry:
+  %o = val.AsObject %v : Obj
+  %instance_version = obj.InstanceVersion %o, %r : Bool
+  cf.Branch %instance_version -> ^Store, ^Out
+^Store:
+  %y = own.Dup %x : O
+  %old = obj.StoreMemberSlot %o, %r, %y : Maybe<O>
+  cf.Exit hit(%old)
+^Out:
+  cf.Exit absent
+}
 
-// The hinted entry of the managed dictionary
+// The hinted entry of the managed dictionary.  The lock is the dictionary's,
+// which the owner holds: a borrow of it cannot cross the store's writes into
+// a locked macro, so the row stays C.
 extern helper @store_hinted_locked(%v: B, %n: Name, %r: Recipe<Attr>, %x: B)
   cases(hit(%old: O), absent())
   effects(reads, writes)
@@ -412,7 +474,7 @@ arm py.AttrWrite.Instance inline entry(instance)
   %store_values_ready = obj.StoreValuesReady %o, %r : Bool
   cf.Check %store_values_ready
   %w = frame.Use value : B
-  call.Leaf @store_instance_locked(%v, %r, %w) -> hit ^Stored, absent ^Slow
+  obj.StoreInstanceLocked %v, %r, %w -> hit ^Stored, absent ^Slow
 ^Stored(%old: Maybe<O>):
   call.Leaf @discard_maybe_result(%old) : Unit
   frame.Publish {} retire [spent obj, spent value] at py.AttrWrite.Done
@@ -530,7 +592,7 @@ arm py.AttrWrite.Slot inline over(locals: LT, TT; rest) entry(slot)
   %instance_version = obj.InstanceVersion %o, %r : Bool
   cf.Check %instance_version
   %w = frame.Use value : B
-  call.Leaf @store_member_locked(%v, %r, %w) -> hit ^Stored, absent ^Slow
+  obj.StoreMemberLocked %v, %r, %w -> hit ^Stored, absent ^Slow
 ^Stored(%old: Maybe<O>):
   call.Leaf @discard_maybe_result(%old) : Unit
   frame.Publish {} retire [spent obj, spent value] at py.AttrWrite.Done

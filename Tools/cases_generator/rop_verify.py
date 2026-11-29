@@ -67,8 +67,9 @@ class Rule(enum.Enum):
 # (pyjit/design/jit.md 2.5), and a deallocator writes only unreachable
 # objects and weak references, whose fields no fact names.  So borrows of
 # homes and of the heap and computed control values cross a release, and
-# heap facts survive one.  The arm's drain of what it queued comes after
-# its last use of them (close_dispatch, ROP_CLOSE_DRAIN).
+# heap facts survive one.  The drain of what the arm queued comes after
+# its last use of them: on a close's zero path (_PyValue_XCloseDraining(),
+# close_dispatch) and at the arm's exit (drain_dispatch).
 ALL_EFFECTS = frozenset(Effect)
 COVERS = {
     Effect.runs_python: ALL_EFFECTS - {Effect.polls, Effect.switches_frame},

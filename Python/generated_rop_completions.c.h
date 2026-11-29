@@ -72,11 +72,10 @@ _PyRop_Complete_ForIter_CompleteObserved(
     }
     own_pair_receiver = IR_HOME_TAKE(home_pair_receiver, B, 0);
     own_pair_cursor = IR_HOME_TAKE(home_pair_cursor, B, 1);
-    PyValue_XCLOSE(a_owned0);
-    PyValue_XCLOSE(own_pair_receiver);
-    PyValue_XCLOSE(own_pair_cursor);
+    _PyValue_XCloseDraining(a_owned0);
+    _PyValue_XCloseDraining(own_pair_receiver);
+    _PyValue_XCloseDraining(own_pair_cursor);
     IR_STUB_ESCAPE();
-    ROP_CLOSE_DRAIN();
     ret2 = _PyRop_BranchEvent(tstate, frame, this_instr, true);
     ROP_LEAF_DRAIN();
     if (ret2 > 0) {
@@ -87,12 +86,10 @@ _PyRop_Complete_ForIter_CompleteObserved(
     }
     IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
     rop_ForIter_CompleteObserved_StopFailed:
-    PyValue_XCLOSE(a_owned0);
-    ROP_CLOSE_DRAIN();
+    _PyValue_XCloseDraining(a_owned0);
     PROCESS_ERROR_AT(RAISE, 81, this_instr);
     rop_ForIter_CompleteObserved_StopMoved:
-    PyValue_XCLOSE(a_owned0);
-    ROP_CLOSE_DRAIN();
+    _PyValue_XCloseDraining(a_owned0);
     IR_REDIRECT();
     rop_ForIter_CompleteObserved_ExitEventFailed:
     PROCESS_ERROR_AT(RAISE, 84, this_instr);
@@ -188,12 +185,11 @@ _PyRop_Complete_Send_CompleteObserved(
     old_completed = IR_HOME_LOAD(home_completed, A, 0);
     IR_HOME_WRITE(home_completed, A, 0, w);
     _PyValue_CheckHome(*home_completed);
-    PyValue_XCLOSE(a_owned0);
-    PyValue_XCLOSE(own_send_receiver);
-    PyValue_XCLOSE(own_send_cursor);
-    PyValue_XCLOSE(old_completed);
+    _PyValue_XCloseDraining(a_owned0);
+    _PyValue_XCloseDraining(own_send_receiver);
+    _PyValue_XCloseDraining(own_send_cursor);
+    _PyValue_XCloseDraining(old_completed);
     IR_STUB_ESCAPE();
-    ROP_CLOSE_DRAIN();
     ret2 = _PyRop_SendExitEvent(tstate, frame, this_instr);
     ROP_LEAF_DRAIN();
     if (ret2 > 0) {
@@ -209,8 +205,7 @@ _PyRop_Complete_Send_CompleteObserved(
     _PyRop_RetireFailedCall(&a_all3, &srcs4);
     PROCESS_ERROR_AT(RAISE, 163, this_instr);
     rop_Send_CompleteObserved_Moved:
-    PyValue_XCLOSE(a_owned0);
-    ROP_CLOSE_DRAIN();
+    _PyValue_XCloseDraining(a_owned0);
     IR_REDIRECT();
     rop_Send_CompleteObserved_ExitFailed:
     PROCESS_ERROR_AT(RAISE, 165, this_instr);

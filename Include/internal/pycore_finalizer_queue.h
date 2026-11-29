@@ -13,9 +13,10 @@
  *                       deallocator that would have called it directly.
  *
  * Entries run in FIFO order at the drain points: the zero path of an arm's
- * tail closes (close_dispatch), process_error, the end of a runs_python
- * leaf, polls (a push sets _PY_FINALIZERS_PENDING_BIT), gc.collect() and the
- * collector's finalization pass, PyThreadState_Clear and interpreter
+ * closes (close_dispatch, _PyValue_XCloseDraining()), process_error, the
+ * exit of an arm after a runs_python leaf (drain_dispatch), polls (a push
+ * sets _PY_FINALIZERS_PENDING_BIT), gc.collect() and the collector's
+ * finalization pass, PyThreadState_Clear and interpreter
  * finalization.  A drain runs until the queue is empty, including entries
  * that it adds; it keeps the thread's pending exception, and an exception
  * raised by an entry goes to the unraisable hook.
@@ -32,7 +33,9 @@ extern "C" {
 #  error "this header requires Py_BUILD_CORE define"
 #endif
 
+#include "pycore_pystate.h"       // _PyThreadState_GET()
 #include "pycore_tstate.h"        // _PyThreadStateImpl, _PyFinalizerQueue
+#include "pycore_value.h"         // PyValue
 
 /* The deferred C function of a call entry.  It runs with no exception set
  * and may leave one, which the drain reports as unraisable.  It does not
@@ -70,16 +73,70 @@ _PyFinalizerQueue_IsReleasing(PyThreadState *tstate, PyObject *op)
            ((_PyThreadStateImpl *)tstate)->finalizers.releasing == op;
 }
 
-/* Run the entries of tstate's queue until it is empty. */
-PyAPI_FUNC(void) _PyFinalizerQueue_Drain(PyThreadState *tstate);
+/* Run the entries of tstate's queue until it is empty.  Cold: the drain
+ * points call it only when something is queued. */
+PyAPI_FUNC(void) _PyFinalizerQueue_Drain(PyThreadState *tstate) _Py_COLD_FUNCTION;
 
-/* A drain point: drain if anything is queued.  One load and one branch. */
+/* Whether tstate's queue has entries to run */
+static inline bool
+_PyFinalizerQueue_Pending(PyThreadState *tstate)
+{
+    return ((_PyThreadStateImpl *)tstate)->finalizers.count != 0;
+}
+
+/* A drain point: drain if anything is queued.  One load and one branch,
+ * not taken on the normal path, to the cold call. */
 static inline void
 _PyFinalizerQueue_DrainPending(PyThreadState *tstate)
 {
-    if (((_PyThreadStateImpl *)tstate)->finalizers.count != 0) {
+    if (Py_UNLIKELY(_PyFinalizerQueue_Pending(tstate))) {
         _PyFinalizerQueue_Drain(tstate);
     }
+}
+
+/* The zero path of a draining close: deallocate op, then drain what that
+ * queued.  Out of line and cold. */
+extern void _PyFinalizerQueue_DeallocDrain(PyObject *op) _Py_COLD_FUNCTION;
+
+/* Close an owner where the evaluator may drain: the end of an arm, once
+ * the publication is done and nothing borrowed is used again (the release
+ * run that Tools/cases_generator/rop_cgen.py emits, and the rows it calls
+ * there).  The drain is on the zero path only: the normal path is
+ * PyValue_XCLOSE()'s decrement and test.  A debug or free-threaded build,
+ * whose decrement has no such path, tests the queue after the close. */
+static inline Py_ALWAYS_INLINE void
+_PyValue_XCloseDraining(PyValue ref)
+{
+#if defined(Py_GIL_DISABLED) || defined(Py_REF_DEBUG)
+    PyValue_XCLOSE(ref);
+    _PyFinalizerQueue_DrainPending(_PyThreadState_GET());
+#else
+    if (PyValue_RefcountOnObject(ref)) {
+        PyObject *op = BITS_TO_PTR(ref);
+        assert(!_Py_IsStaticImmortal(op));
+        _Py_DECREF_STAT_INC();
+        if (Py_UNLIKELY(--op->ob_refcnt == 0)) {
+            _PyFinalizerQueue_DeallocDrain(op);
+        }
+    }
+#endif
+}
+
+/* The same for an object reference that may be NULL */
+static inline Py_ALWAYS_INLINE void
+_PyObject_XDecRefDraining(PyObject *op)
+{
+#if defined(Py_GIL_DISABLED) || defined(Py_REF_DEBUG)
+    Py_XDECREF(op);
+    _PyFinalizerQueue_DrainPending(_PyThreadState_GET());
+#else
+    if (op != NULL && !_Py_IsImmortal(op)) {
+        _Py_DECREF_STAT_INC();
+        if (Py_UNLIKELY(--op->ob_refcnt == 0)) {
+            _PyFinalizerQueue_DeallocDrain(op);
+        }
+    }
+#endif
 }
 
 /* Visit the references of tstate's entries, including the one that runs:

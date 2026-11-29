@@ -770,7 +770,9 @@ extern helper @retire_frame_empty(%t: Thread, %d: DeadFrame)
   evidence(
     review: "P4. ceval.c: _PyEval_RetireThreadFrameWithResult without a result.",
     contract: "As retire_frame, over the fixed slots only, which close in any order: nothing sees"
-              "the frame while they close.");
+              "the frame while they close.  An owner that would lose its last count sends the"
+              "rest out of line, which pops the frame and then drains the finalizer queue, as"
+              "close_dispatch does after tail closes: the normal path pays nothing for it.");
 
 // The value goes to the caller's return slot; the head where the caller
 // goes on
@@ -1052,7 +1054,6 @@ arm py.Return.Empty split select(thread_frame, vacant_scratch)
   frame.Unobserved %thread, %dying -> plain ^Plain, cold observed ^Observed
 ^Plain:
   call.Leaf @retire_frame_empty(%thread, %dying) : Unit
-  call.Leaf @drain_finalizers(%thread) : Unit
   cf.Goto ^Deliver
 ^Observed:
   call.Leaf @retire_frame(%thread, %dying) : Unit

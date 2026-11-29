@@ -1174,7 +1174,7 @@ _PyRop_SpendArgs(_PyInterpreterFrame *frame, const _PyIRWord *head,
         }
     }
     while (taken > 0) {
-        PyValue_XCLOSE(owners[--taken]);
+        _PyValue_XCloseDraining(owners[--taken]);
     }
 }
 
@@ -2294,7 +2294,7 @@ _PyRop_CloseSpan(const _PyRopSpan *s)
         taken[i] = _PyFrame_TakeHome(s->frame, &s->frame->base[slot]);
     }
     for (int i = 0; i < s->count; i++) {
-        PyValue_XCLOSE(taken[i]);
+        _PyValue_XCloseDraining(taken[i]);
     }
 }
 
@@ -2630,6 +2630,20 @@ _PyRop_PublishItemsRest(_PyInterpreterFrame *frame, const _PyIRWord *head,
         PyValue_XCLOSE(park[p]);
     }
     Py_XDECREF(hold);
+    /* The publish is done: the finalizers of what it displaced run */
+    _PyFinalizerQueue_DrainPending(_PyThreadState_GET());
+}
+
+Py_NO_INLINE void
+_PyRop_RetireFrameEmptyRest(PyThreadState *tstate, _PyInterpreterFrame *dying)
+{
+    /* The slots already closed are NULL, and so is the function if it was
+     * closed */
+    _PyFrame_ClearFixedSlots(dying);
+    Py_XDECREF(dying->f_funcobj);
+    Py_DECREF(dying->f_executable);
+    _PyThreadState_PopFrame(tstate, dying);
+    _PyFinalizerQueue_DrainPending(tstate);
 }
 
 /* All descriptors are local to this reached cold scope; no successful handler

@@ -66,20 +66,20 @@ TOKENS = frozenset({Handle.Err, Handle.Route})
 ESCAPING = frozenset({Effect.runs_python, Effect.polls})
 
 
-# The statements that release owners inline, whose deallocations may queue
-# finalizers (pyjit/design/jit.md 2.5): the arm drains the queue after the
-# last of a run of them (ROP_CLOSE_DRAIN), as close_dispatch does after tail
-# closes, once the publication and every close are done
-INLINE_RELEASES = ("PyValue_XCLOSE(", "_PyRop_SpendArgs(", "_PyRop_CloseSpan(",
+# The statements that release owners inline.  Their closes drain the
+# finalizer queue on the zero path (_PyValue_XCloseDraining(),
+# pycore_finalizer_queue.h), as close_dispatch does after tail closes: the
+# normal path pays nothing (pyjit/design/jit.md 2.5)
+INLINE_RELEASES = ("_PyValue_XCloseDraining(", "_PyRop_SpendArgs(", "_PyRop_CloseSpan(",
                    "_PyRop_CloseAnchors(", "_PyRop_PublishItems(")
-# The statements that may stand between such a release and the drain
+# The statements that may stand in a run of such releases
 RELEASE_RUN = INLINE_RELEASES + ("ROP_TAIL_CLOSE(", "IR_STUB_ESCAPE();",
-                                 "if (!(ir_word & ", "    ", "}")
-# The statements that may follow the drain: the word's exit, or an event or
-# poll that runs Python itself.  The verifier lets borrows and facts cross a
-# release (rop_verify.REENTRY), which holds only while the drain comes after
-# the arm's last use of them.
-AFTER_CLOSE_DRAIN = re.compile(
+                                 "ROP_EXIT_DRAIN", "if (!(ir_word & ", "    ", "}")
+# The statements that may end a run of releases: the word's exit, or an
+# event or poll that runs Python itself.  The verifier lets borrows and facts
+# cross a release (rop_verify.REENTRY), which holds only while a drain
+# comes after the arm's last use of them: a run is the end of its arm.
+AFTER_RELEASE_RUN = re.compile(
     r"(DISPATCH\(\);|IR_OUTLINE_DISPATCH\(\);|IR_REDIRECT\(\);|PROCESS_ERROR_AT\("
     r"|if \(_PyRop_Polls\(|\w+ = _PyRop_(EndPoll|BranchEvent|SendExitEvent)\()")
 
@@ -89,11 +89,53 @@ DRAIN_ROW = "drain_finalizers"
 
 
 def drains(x: Extern) -> bool:
-    """Whether a call of row x ends with a drain of the finalizer queue
-    (ROP_LEAF_DRAIN, pyjit/design/jit.md 2.5): the end of a runs_python
-    leaf is a drain point, so that what the leaf released is finalized
-    before its arm goes on"""
+    """Whether a call of row x is followed by a drain of the finalizer
+    queue (pyjit/design/jit.md 2.5): a runs_python leaf is a drain point, so
+    that what the leaf released is finalized at its word"""
     return Effect.runs_python in x.contract.effect_set and x.name != DRAIN_ROW
+
+
+# The exits that drain the queue for the leaves before them
+# (ROP_EXIT_DRAIN), and those that need no drain of their own:
+# process_error drains
+EXIT_DRAINS = frozenset({"next", "branch", "jump", "redirect"})
+ERROR_EXITS = frozenset({"raise", "unwind"})
+
+
+def leaf_drain_exits(program: Program, blocks) -> set[str] | None:
+    """The blocks whose exit may follow a runs_python leaf.  The leaf's
+    drain moves to those exits, where it is a test and a tail call to
+    drain_dispatch (ROP_EXIT_DRAIN) on the way out, instead of a call in
+    the middle of the arm, after which the compiler merges the paths it
+    would keep apart.  Only C runs between the leaf and the exit: the
+    arm's outcome tests, closes and publication.  None if such a block
+    leaves by another exit or a transfer row: the arm then drains right
+    after each leaf (ROP_LEAF_DRAIN)."""
+    def is_leaf(callee: str) -> bool:
+        x = program.externs.get(callee)
+        return x is not None and drains(x)
+
+    after: set[str] = set()
+    todo: list[str] = []
+    for label, b in blocks.items():
+        if any(isinstance(s, Let) and isinstance(s.value, Call)
+               and is_leaf(s.value.callee) for s in b.stmts):
+            after.add(label)
+            todo.extend(successors(b.term))
+        elif isinstance(b.term, CallTerm) and is_leaf(b.term.callee):
+            todo.extend(successors(b.term))
+    while todo:
+        label = todo.pop()
+        if label not in after:
+            after.add(label)
+            todo.extend(successors(blocks[label].term))
+    for label in after:
+        t = blocks[label].term
+        if isinstance(t, Exit) and t.kind not in EXIT_DRAINS | ERROR_EXITS:
+            return None
+        if isinstance(t, CallTerm) and is_transfer(program, t.callee):
+            return None
+    return after
 
 # Rule HT-R1: the effects after which something may read the frame's pc
 # (a traceback, f_lineno, tracemalloc, a finalizer, the call protocol)
@@ -758,6 +800,10 @@ class ArmLowerer:
                  points: Mapping[str, int], generic: Mapping[str, str | None],
                  outline_cold: bool = True) -> None:
         self.program = program
+        # An arm of the evaluator drains for its leaves at its exits; a
+        # completion, whose exits return to gen_return, after each leaf
+        self.drain_at_exits = outline_cold
+        self.drain_exits: set[str] | None = None
         # An arm of the evaluator outlines its cold regions; a completion,
         # which returns to its caller, keeps them
         self.outline_cold_regions = outline_cold
@@ -849,13 +895,12 @@ class ArmLowerer:
             # A close may deallocate, and a finalizer may read the pc
             self.escape()
             self.released_inline = True
-        self.lines += [f"PyValue_XCLOSE({v});" for v in self.pending_closes]
+        self.lines += [f"_PyValue_XCloseDraining({v});" for v in self.pending_closes]
         self.pending_closes = []
         if self.released_inline and not line.startswith(RELEASE_RUN):
-            if not AFTER_CLOSE_DRAIN.match(line):
-                raise AssertionError(f"{self.arm.name}: the drain after an inline "
-                                     f"release precedes {line!r}, not the word's exit")
-            self.lines.append("ROP_CLOSE_DRAIN();")
+            if not AFTER_RELEASE_RUN.match(line):
+                raise AssertionError(f"{self.arm.name}: an inline release, which "
+                                     f"may drain, precedes {line!r}, not the word's exit")
             self.released_inline = False
         self.lines.append(line)
         if line.startswith(INLINE_RELEASES):
@@ -1274,6 +1319,8 @@ class ArmLowerer:
             if isinstance(b.term, CallTerm) and is_transfer(self.program, b.term.callee)
             for e in b.term.edges}
         self.acquired_in = acquired_on_entry(self.program, self.blocks)
+        if self.drain_at_exits:
+            self.drain_exits = leaf_drain_exits(self.program, self.blocks)
         self.anchors = {
             st.name: len(st.value.args[0].items)
             for b in self.blocks.values() for st in b.stmts if is_span_anchor(st)}
@@ -1555,13 +1602,25 @@ class ArmLowerer:
             if not isinstance(s.value, Call):
                 raise Unsupported(f"{self.arm.name}: %{s.name} has no C type")
             self.emit(f"{text};")
-            if x is not None and drains(x):
+            if x is not None and self.leaf_drains(x):
                 self.emit("ROP_LEAF_DRAIN();")
             return
         self.declare(self.local(s.name), t)
         self.emit(f"{s.name} = {text};")
-        if isinstance(s.value, Call) and x is not None and drains(x):
+        if isinstance(s.value, Call) and x is not None and self.leaf_drains(x):
             self.emit("ROP_LEAF_DRAIN();")
+
+    def leaf_drains(self, x: Extern) -> bool:
+        """Whether a call of row x drains the queue where it returns,
+        not at the arm's exits (leaf_drain_exits)"""
+        return drains(x) and self.drain_exits is None
+
+    def exit_drain(self, target: str | None = None) -> None:
+        """The drain at an exit that may follow a runs_python leaf"""
+        if self.drain_exits is None or self.cur_label not in self.drain_exits:
+            return
+        self.emit("ROP_EXIT_DRAIN();" if target is None
+                  else f"ROP_EXIT_DRAIN_TO({target});")
 
     def miss(self) -> str:
         generic = self.generic.get(self.arm.family)
@@ -1759,7 +1818,7 @@ class ArmLowerer:
         # A bool result is tested in place; any other is kept for the tests
         # and the payloads that read it
         inline = (conv.returns is CReturn.bool and len(conv.outcomes) == 2
-                  and not drains(x))
+                  and not self.leaf_drains(x))
         ret = f"{self.row_symbol(x)}({', '.join(args)})"
         if x.contract.effect_set & ESCAPING:
             self.emit("IR_STUB_ESCAPE();")
@@ -1771,7 +1830,7 @@ class ArmLowerer:
             call = ret
             ret = self.new_temp(RETURN_C[conv.returns], "ret")
             self.emit(f"{ret} = {call};")
-        if drains(x):
+        if self.leaf_drains(x):
             self.emit("ROP_LEAF_DRAIN();")
         ways = []
         for i, outcome in enumerate(conv.outcomes):
@@ -1802,7 +1861,7 @@ class ArmLowerer:
             self.emit("IR_STUB_ESCAPE();")
         ret = self.new_temp("int", "ret")
         self.emit(f"{ret} = {self.row_symbol(x)}({', '.join(args)});")
-        if drains(x):
+        if self.leaf_drains(x):
             self.emit("ROP_LEAF_DRAIN();")
         edges = {e.case: e.target for e in t.edges}
         ways = [(i, edges[c.name], (out,) if c.params else ()) for i, c in enumerate(cases)]
@@ -1820,17 +1879,21 @@ class ArmLowerer:
         if t.kind in ("next", "branch", "jump") and self.pending_closes:
             self.lower_tail_closes(t)
         elif t.kind == "next":
+            self.exit_drain()
             self.emit("DISPATCH();")
         elif t.kind == "miss":
             self.emit(self.miss())
         elif t.kind == "redirect":
+            self.exit_drain("frame->return_pc")
             self.emit("IR_REDIRECT();")
         elif t.kind in ("branch", "jump"):
             # The target is the family's operand: the word's static target.
             # A stub reports BRANCH and leaves the target to its caller.
             (target,) = t.args
             assert isinstance(target, Name)
-            self.emit(f"IR_BRANCH({self.operand_value(target.name)});")
+            value = self.operand_value(target.name)
+            self.exit_drain(value)
+            self.emit(f"IR_BRANCH({value});")
         elif t.kind == "again":
             # The word runs again, under the handler it now names
             self.emit("next_instr = this_instr;")
@@ -1875,12 +1938,14 @@ class ArmLowerer:
         for k, v in enumerate(closes):
             self.emit(f"ROP_TAIL_CLOSE({v}, {tail}_{k});")
         if t.kind == "next":
+            self.exit_drain()
             self.emit("DISPATCH();")
             leave = "ROP_TAIL_DISPATCH();"
         else:
             (target,) = t.args
             assert isinstance(target, Name)
             value = self.operand_value(target.name)
+            self.exit_drain(value)
             self.emit(f"IR_BRANCH({value});")
             leave = f"ROP_TAIL_BRANCH({value});"
         # Cold block k parks close k's value, then runs the later closes

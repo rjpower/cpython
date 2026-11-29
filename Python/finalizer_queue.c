@@ -241,6 +241,13 @@ _PyFinalizerQueue_Drain(PyThreadState *tstate)
     _Py_unset_eval_breaker_bit(tstate, _PY_FINALIZERS_PENDING_BIT);
 }
 
+void
+_PyFinalizerQueue_DeallocDrain(PyObject *op)
+{
+    _Py_Dealloc(op);
+    _PyFinalizerQueue_DrainPending(_PyThreadState_GET());
+}
+
 int
 _PyFinalizerQueue_Visit(PyThreadState *tstate, visitproc visit, void *arg)
 {

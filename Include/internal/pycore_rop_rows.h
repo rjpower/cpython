@@ -12,6 +12,7 @@ extern "C" {
 #include "pycore_ceval.h"         // _PyEval_LoadGlobalValue()
 #include "pycore_code.h"          // _PyBinaryOp_ExtendDescr()
 #include "pycore_feedback.h"      // _PyFbBinary
+#include "pycore_finalizer_queue.h" // _PyValue_XCloseDraining()
 #include "pycore_interpframe.h"   // _PyFrame_TakeHome()
 #include "pycore_list.h"          // _PyList_ITEMS()
 #include "pycore_value.h"         // PyValue
@@ -269,6 +270,41 @@ _PyValue_RestoreLast(PyValue ref)
     op->ob_refcnt = 1;
 }
 
+/* _PyValue_DropNoDealloc() and _PyValue_RestoreLast() for an object
+ * reference */
+static inline Py_ALWAYS_INLINE bool
+_PyObject_DropNoDealloc(PyObject *op)
+{
+#ifdef Py_GIL_DISABLED
+    Py_DECREF(op);
+    return false;
+#else
+    if (_Py_IsImmortal(op)) {
+        return false;
+    }
+#ifdef Py_REF_DEBUG
+    if (op->ob_refcnt <= 0) {
+        _Py_NegativeRefcount(__FILE__, __LINE__, op);
+    }
+#endif
+    if (Py_UNLIKELY(--op->ob_refcnt == 0)) {
+        return true;
+    }
+#ifdef Py_REF_DEBUG
+    _Py_DECREF_DecRefTotal();
+#endif
+    _Py_DECREF_STAT_INC();
+    return false;
+#endif
+}
+
+static inline void
+_PyObject_RestoreLast(PyObject *op)
+{
+    assert(op->ob_refcnt == 0);
+    op->ob_refcnt = 1;
+}
+
 /* The rest of a publish whose element i displaced last, a value that
  * _PyValue_DropNoDealloc() left with no count; it takes the hold (in
  * ceval.c).  The span's fields and the items come as scalars, so the arm
@@ -340,7 +376,7 @@ _PyRop_PublishItems(const _PyRopSpan *d, _PyRopItems *v)
             return;
         }
     }
-    Py_XDECREF(v->hold);
+    _PyObject_XDecRefDraining(v->hold);
     v->hold = NULL;
 }
 
@@ -375,7 +411,7 @@ _PyRop_CloseAnchors(_PyRopAnchors *a)
     for (int i = 0; i < a->n; i++) {
         PyValue owner = a->owned[i];
         a->owned[i] = PyValue_NULL;
-        PyValue_XCLOSE(owner);
+        _PyValue_XCloseDraining(owner);
     }
 }
 

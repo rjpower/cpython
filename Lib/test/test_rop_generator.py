@@ -27,7 +27,7 @@ ROOT = Path(test_tools.basepath)
 
 
 def products() -> "rop_generator.Products":
-    program = rop_check.load(sorted((ROOT / "Python" / "register_ops").glob("*.rop")))
+    program = rop_check.load(sorted((ROOT / "Python" / "register_ops").rglob("*.rop")))
     assert not program.diagnostics
     numbers = rop_generator.number_arms(program)
     return rop_generator.lower_all(program, numbers)
@@ -664,7 +664,7 @@ class HomeStateTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.program = rop_verify.load(
-            sorted((ROOT / "Python" / "register_ops").glob("*.rop")))
+            sorted((ROOT / "Python" / "register_ops").rglob("*.rop")))
         assert not cls.program.diagnostics
 
     def states(self, family):
@@ -1275,8 +1275,7 @@ class GeneratedAddIntTests(unittest.TestCase):
                               rop_generator.write_stencil_decls)):
             import io
             out = io.StringIO()
-            sources = sorted(f"Python/register_ops/{p.name}"
-                             for p in (ROOT / "Python" / "register_ops").glob("*.rop"))
+            sources = sorted(str(p.relative_to(ROOT)) for p in rop_check.source_files())
             writer(out, self.products, sources)
             self.assertEqual((ROOT / name).read_text(), out.getvalue(), name)
 

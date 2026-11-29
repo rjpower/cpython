@@ -1,3 +1,5 @@
+enum PatternKind(Mapping, Sequence);
+
 // Length and pattern matching (batch 1H).  GET_LEN and MATCH_KEYS leave
 // their sources where they are; MATCH_CLASS spends its three.  A match op
 // puts its result in a register as before: a bool for the two type tests,
@@ -229,3 +231,7 @@ arm py.PatternKeys.Match shared
   %current_route = call.Leaf @retire_abandoned(%a, %route) : Route
   cf.Exit redirect(%current_route)
 }
+
+// 1E: displays, updates, comprehension insertion, keyword merge, unpack
+
+// 1F: namespaces, cells, globals, annotations, import

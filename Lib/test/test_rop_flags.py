@@ -236,13 +236,15 @@ class ReleaseDeclarationTests(unittest.TestCase):
         # An arm that releases a Local operand's old binding may run its
         # finalizer, and says so (rop_verify's per-class release rule)
         with tempfile.TemporaryDirectory() as d:
-            for path in rop_check.ROP_DIR.glob("*.rop"):
+            for path in rop_check.source_files():
                 text = path.read_text()
                 if path.name == "values.rop":
                     text = text.replace("releases on (local), runs_python)",
                                         "releases on (local))", 1)
-                (Path(d) / path.name).write_text(text)
-            checked = rop_verify.load(sorted(Path(d).glob("*.rop")))
+                target = Path(d) / path.relative_to(rop_check.ROP_DIR)
+                target.parent.mkdir(exist_ok=True)
+                target.write_text(text)
+            checked = rop_verify.load(rop_check.source_files(Path(d)))
         self.assertEqual(len(checked.diagnostics), 1)
         self.assertIn("(old(local) closes a local's binding) may runs_python",
                       checked.diagnostics[0].message)

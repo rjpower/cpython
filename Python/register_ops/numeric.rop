@@ -1,3 +1,10 @@
+// Shared declarations of the register instruction definitions: enums,
+// value tests, the adaptation rows and the call-boundary macros that more
+// than one family uses.
+
+// The numeric operations of `Add` and `Binary` (Include/opcode.h's NB_*)
+enum Numeric(NB_ADD, NB_AND, NB_FLOOR_DIVIDE, NB_LSHIFT, NB_MATRIX_MULTIPLY, NB_MULTIPLY, NB_REMAINDER, NB_OR, NB_POWER, NB_RSHIFT, NB_SUBTRACT, NB_TRUE_DIVIDE, NB_XOR, NB_INPLACE_ADD, NB_INPLACE_AND, NB_INPLACE_FLOOR_DIVIDE, NB_INPLACE_LSHIFT, NB_INPLACE_MATRIX_MULTIPLY, NB_INPLACE_MULTIPLY, NB_INPLACE_REMAINDER, NB_INPLACE_OR, NB_INPLACE_POWER, NB_INPLACE_RSHIFT, NB_INPLACE_SUBTRACT, NB_INPLACE_TRUE_DIVIDE, NB_INPLACE_XOR);
+
 // Binary and Unary: the numeric operations other than ordinary addition (Add,
 // add.rop) and subscript (GetItem, items.rop), and the unary protocols.
 
@@ -91,28 +98,6 @@ extern primitive arith.FloatOpAdmits(%op: Enum<Numeric>, %a: F64, %b: F64, %z: F
     review: "TB; AR adds power. pycore_rop_rows.h: floatobject.c float_div's zero test and"
             "float_pow's cases.",
     contract: "Reads the operator and the doubles: no memory, no failure.");
-
-// The word of a float that is not NaN, which holds the double and owns no
-// count (hit); NaN, which only a box holds, is cold (absent, box_float)
-extern primitive val.FloatWord(%z: F64)
-  cases(hit(%v: O), cold absent())
-  effects()
-  ensures(hit.exact<float>(v))
-  c _PyValue_FloatWord as bool_out_hit
-  evidence(
-    review: "J5. pycore_value.h PyValue_FromDouble's path for a double that is not NaN,"
-            "PyValue_FromDoubleNotNaN.",
-    contract: "Reads the double: no memory, no failure.");
-
-// The float of an admitted result, boxed only when it is NaN
-extern helper @box_float(%z: F64)
-  cases(ok(%v: O), err(%e: Err))
-  effects(allocates, raises)
-  ensures(ok.exact<float>(v))
-  c PyValue_FromDouble as value_or_null inline
-  evidence(
-    review: "AR. pycore_value.h PyValue_FromDouble, which allocates only for NaN.",
-    contract: "NULL with MemoryError only if the NaN box fails. No finalizer, no Python.");
 
 // The pairs that the generic arm computes inline, as Binary.Int and
 // Binary.Float do: two inline ints the operator admits; a float pair whose

@@ -21,7 +21,7 @@ ROP_DIR = Path(test_tools.basepath) / "Python" / "register_ops"
 
 
 def rop_files() -> list[Path]:
-    return sorted(ROP_DIR.glob("*.rop"))
+    return sorted(ROP_DIR.rglob("*.rop"))
 
 
 def lex_error(src: str) -> RopError:

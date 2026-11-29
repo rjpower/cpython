@@ -2201,7 +2201,7 @@ class YieldTests(unittest.TestCase):
 
 
 def rop_files() -> list[Path]:
-    return sorted(ROP_DIR.glob("*.rop"))
+    return sorted(ROP_DIR.rglob("*.rop"))
 
 
 def at(filename: str, text: str, column: int | None = None, nth: int = 0,
@@ -2341,7 +2341,7 @@ class PilotTests(unittest.TestCase):
               "present(item), which no dominating fact proves",
               f"{guard_moved}:3: GetAttr.Instance: restart: cf.Check val.Present(item) "
               f"follows own.Dup val.Unwrap(item) at {dup_moved}: the word cannot restart"]),
-            ("core.rop", "  spends(s)\n", "",
+            ("call.rop", "  spends(s)\n", "",
              # Without its spends(s), the macro leaves the sources the point
              # declares spent
              [f"{raise_ext}: Add.Extended: points: raise at Add.OpFailed: Add.OpFailed "

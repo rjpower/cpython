@@ -1,14 +1,3 @@
-// Family interfaces of Appendix A, "Values, control, arithmetic, and
-// lookup" (Add is in add.rop, GetAttr in getattr.rop).  Arms come with
-// their batches.  Every instruction has the implicit `site`; no family
-// takes its origin as an operand.
-
-enum PollMode(POLL, NO_POLL);
-
-// The four conditional jumps of the old bytecode: the sense of the test and
-// whether the jump edge keeps the tested owner (JUMP_IF_x_OR_POP)
-enum BranchMode(BRANCH_IF_FALSE, BRANCH_IF_TRUE, BRANCH_KEEP_IF_FALSE, BRANCH_KEEP_IF_TRUE);
-
 // P1: constants, local bindings, saved locals, residual moves, origins
 
 // The arm is the kind of constant, chosen by the lowering: Pool, the
@@ -99,17 +88,6 @@ extern helper @local_view(x: Src)
   evidence(
     review: "pycore_rop_rows.h: the word in the local's home.",
     contract: "One load: no memory, no count, no failure.");
-
-// Whether an optional source operand holds a value: its true edge grants
-// present(x), which use, acquire and spends of x require
-extern helper @present_src(x: Maybe<Src>)
-  -> Bool
-  effects(reads)
-  test(present(x))
-  c _PyRop_SrcPresent as bool
-  evidence(
-    review: "pycore_rop_rows.h: the word in the operand's home is not NULL.",
-    contract: "One load and a comparison: no count, no failure.");
 
 extern helper @unbound_local(%fr: Frame, x: Src)
   cases(err(%e: Err))
@@ -340,22 +318,3 @@ arm py.Retire.Close shared
   frame.Publish {} retire [spent srcs] at py.Retire.Done
   cf.Exit next
 }
-
-// P5: truth, jumps, conditional retention, None branches
-
-family py.Truth(dst: Dst, value: Src, invert: Bool, fb: Fb<Truth>)
-  exits(next, raise, miss, again, redirect) generic(Generic);
-
-// Covers backward jumps, so its target is far.  The arm says whether it
-// polls: Direct is JUMP_FORWARD and the jumps that must not poll, Poll is
-// JUMP_BACKWARD, Warm is JUMP_BACKWARD with the JIT's warm-up event
-family py.Jump(target: FarHead)
-  exits(jump, raise, redirect, exit) events(JUMP) hot;
-
-// The operands are in the order of the old conditional jump words: the
-// value in A, the entry in B, the mode in C and the target in D
-family py.BranchTruth(value: Src, fb: Fb<Truth>, mode: Enum<BranchMode>, target: NearHead)
-  exits(next, branch, raise, miss, again, redirect) generic(Generic) events(BRANCH_LEFT, BRANCH_RIGHT) hot;
-
-family py.BranchNone(value: Src, sense: Bool, target: NearHead)
-  exits(next, branch, raise, redirect) events(BRANCH_LEFT, BRANCH_RIGHT);

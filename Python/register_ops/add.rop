@@ -9,27 +9,6 @@ point py.Add.OpFailed(current, site, pending) keep() spent(y, x) defs();
 
 point py.Add.Done(current, next_head, clear) keep() spent(y, x) defs(dst);
 
-// Integer rows
-
-extern primitive val.BothInlineInt(%a: B, %b: B)
-  -> Bool
-  effects()
-  test(inline_int(a), inline_int(b))
-  c PyValue_BothInlineInt as bool
-  evidence(
-    review: "Reviewed G0c2. pycore_value.h: (a & b) >= Py_INT_BASE on the two words.",
-    contract: "No memory, no failure, no callback; true exactly when both words are inline ints"
-              "(the AND has the top Py_INT_SHIFT bits set only if both do).");
-
-extern primitive val.IntScaled(%v: B)
-  -> Scaled51
-  effects()
-  requires(inline_int(v))
-  c _PyValue_IntScaled as scalar
-  evidence(
-    review: "Reviewed G0c2. pycore_value.h: the word shifted left by Py_INT_SHIFT.",
-    contract: "Inline int required (asserted); pure bit arithmetic.");
-
 extern primitive val.FromIntScaled(%s: Scaled51)
   -> O
   effects()
@@ -77,53 +56,6 @@ extern helper @_PyEval_value_binary_op(%op: Enum<Numeric>, %a: B, %b: B)
     contract: "Both operands borrowed on every path; the result owned, or NULL with an exception"
               "set. Callbacks: arbitrary Python.");
 
-// Calls _PyEval_value_binary_op once on the anchored operands.  A redirect that
-// won while Python ran discharges the result that was not committed and
-// hands the route back.
-macro frame.BinaryAtOrigin(%op: Enum<Numeric>, %a: Anchors)
-  cases(ok(%z: O), err(%e: Err), redirected(%r: Route))
-  effects(runs_python, raises, releases)
-  feedback()
-  borrows(a)
-{
-^entry:
-  %arg = call.Leaf @arg(%a, 0) : B
-  %arg1 = call.Leaf @arg(%a, 1) : B
-  call.Leaf @_PyEval_value_binary_op(%op, %arg, %arg1) -> ok ^Check, err ^Failed
-^Check(%value: O):
-  call.Leaf @redirect_status(%frame) -> running ^Done(%value), redirected ^Moved(%value)
-^Done(%kept: O):
-  cf.Exit ok(%kept)
-^Moved(%r: Route, %dropped: O):
-  call.Leaf @discard_result(%dropped) : Unit
-  cf.Exit redirected(%r)
-^Failed(%e: Err):
-  cf.Exit err(%e)
-}
-
-// Float rows (the admitted pair is two inline floats, or an inline float and
-// an inline int)
-
-extern helper @float_operands(%a: B, %b: B)
-  -> Bool
-  effects()
-  test(inline_number(a), inline_number(b))
-  c _PyRop_FloatOperands as bool inline
-  evidence(
-    review: "Reviewed P2. pycore_value.h PyValue_FloatOperandsCheck.",
-    contract: "A comparison of the two words: no memory, no failure, no callback.");
-
-// An operand of an admitted pair, decoded once for the compute that follows
-extern primitive val.AsDouble(%v: B)
-  -> F64
-  effects()
-  requires(inline_number(v))
-  c PyValue_NumberAsDouble as scalar
-  evidence(
-    review: "TB. pycore_value.h: the inline float's double, or the inline int's value converted to"
-            "double.",
-    contract: "Reads the word: no memory, no failure, no callback.");
-
 // The sum of an admitted pair's doubles, which float_word or, for NaN,
 // box_float makes a float
 extern primitive arith.AddDoubles(%a: F64, %b: F64)
@@ -133,40 +65,6 @@ extern primitive arith.AddDoubles(%a: F64, %b: F64)
   evidence(
     review: "J5. pycore_rop_rows.h: C's + on the doubles, as floatobject.c's float_add.",
     contract: "Arithmetic on doubles: no memory, no failure.");
-
-// Text rows
-
-extern primitive obj.BothExactStr(%a: B, %b: B)
-  -> Bool
-  effects()
-  test(exact<str>(a), exact<str>(b))
-  c _PyRop_BothExactStr as bool
-  evidence(
-    review: "Reviewed P2. pycore_rop_rows.h: both words are objects of exact type str.",
-    contract: "Reads the two type words: no memory, no failure, no callback.");
-
-extern helper @concat_text(%a: B, %b: B)
-  cases(ok(%z: O), err(%e: Err))
-  effects(allocates, raises)
-  requires(exact<str>(a), exact<str>(b))
-  ensures(ok.exact<str>(z))
-  c _PyRop_ConcatText as value_or_null
-  evidence(
-    review: "Reviewed P2. pycore_rop_rows.h: PyUnicode_Concat, then PyValue_FromNonNumberSteal.",
-    contract: "Both operands exact str, borrowed. NULL with the exception set if the allocation"
-              "fails or the result is too long. No finalizer, no Python.");
-
-// Extended rows: a descriptor of two exact types and an action, in the entry
-
-extern helper @extension_applies(%f: Fb<Binary>, %a: B, %b: B)
-  -> Bool
-  effects(reads)
-  feedback(read(entry.descr))
-  c _PyRop_ExtensionApplies as bool
-  evidence(
-    review: "Reviewed P2. pycore_rop_rows.h: the old _BINARY_OP_EXTEND guards.",
-    contract: "True when both operands are objects of the descriptor's two exact types. Reads"
-              "only. A descriptor is present on an entry that selected this arm; none gives false.");
 
 extern helper @run_extension(%f: Fb<Binary>, %a: B, %b: B)
   cases(ok(%z: O), err(%e: Err))
@@ -179,42 +77,6 @@ extern helper @run_extension(%f: Fb<Binary>, %a: B, %b: B)
     contract: "The operands are borrowed on every path; the result is owned, or NULL with an"
               "exception set. The action is a concatenation: it may allocate and run a collector's"
               "finalizers.");
-
-// Records the descriptor's action once on the anchored operands, as
-// binary_at_origin does for the generic operation.
-macro frame.ExtensionAtOrigin(%f: Fb<Binary>, %a: Anchors)
-  cases(ok(%z: O), err(%e: Err), redirected(%r: Route))
-  effects(runs_python, raises, releases)
-  feedback(read(entry.descr))
-  borrows(a)
-{
-^entry:
-  %arg = call.Leaf @arg(%a, 0) : B
-  %arg1 = call.Leaf @arg(%a, 1) : B
-  call.Leaf @run_extension(%f, %arg, %arg1) -> ok ^Check, err ^Failed
-^Check(%value: O):
-  call.Leaf @redirect_status(%frame) -> running ^Done(%value), redirected ^Moved(%value)
-^Done(%kept: O):
-  cf.Exit ok(%kept)
-^Moved(%r: Route, %dropped: O):
-  call.Leaf @discard_result(%dropped) : Unit
-  cf.Exit redirected(%r)
-^Failed(%e: Err):
-  cf.Exit err(%e)
-}
-
-// Adaptation policy (addendum section 2)
-// Finds the registered descriptor for two exact types and stores it in the
-// entry: hit when one matches.
-extern helper @find_extension(%f: Fb<Binary>, %op: Enum<Numeric>, %a: B, %b: B)
-  cases(hit(), absent())
-  effects(reads, writes)
-  feedback(write(entry.descr))
-  c _PyRop_FindExtension as bool_cases
-  evidence(
-    review: "Reviewed P2 and BN. specialize.c binary_op_extended_specialization for the operator.",
-    contract: "No memory, no Python, no failure. Writes the entry's descriptor, or clears it when"
-              "none matches.");
 
 macro fb.AdaptBeforeUseAdd(%f: Fb<Binary>, x: Src, y: Src)
   cases(run(), changed(%t: Ticket<Binary>))

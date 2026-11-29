@@ -1,3 +1,8 @@
+// Family interfaces of Appendix A, "Data, bindings, constructors, and
+// matching".  Arms come with their batches.
+
+enum ConvertKind(STR, REPR, ASCII);
+
 // 1G: text.  BuildText joins the pieces of an f-string and builds the
 // interpolation and template objects; Convert applies a conversion flag;
 // Format applies format().  The arm is chosen by the lowering (`select`).

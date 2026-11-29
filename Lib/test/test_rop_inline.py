@@ -27,7 +27,7 @@ ROOT = Path(test_tools.basepath)
 
 
 def inline_symbols() -> list[str]:
-    program = rop_check.load(sorted((ROOT / "Python" / "register_ops").glob("*.rop")))
+    program = rop_check.load(sorted((ROOT / "Python" / "register_ops").rglob("*.rop")))
     assert not program.diagnostics
     return [x.c.symbol for x in rop_cgen.inline_rows(program)]
 
@@ -167,7 +167,7 @@ class EvaluatorLayoutTests(unittest.TestCase):
             cls.addr.setdefault(m.group(2), int(m.group(1), 16))
         if "ir_tail_Call_Exact" not in cls.addr:
             raise unittest.SkipTest("the interpreter's functions are not in this executable's symbols")
-        program = rop_check.load(sorted((ROOT / "Python" / "register_ops").glob("*.rop")))
+        program = rop_check.load(sorted((ROOT / "Python" / "register_ops").rglob("*.rop")))
         assert not program.diagnostics
         cls.hot, cls.rest = [], []
         for name, arm in program.arms.items():

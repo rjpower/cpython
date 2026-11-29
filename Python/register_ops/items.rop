@@ -401,15 +401,6 @@ extern primitive val.InlineIntKey(%k: B)
     review: "Reviewed IT. pycore_value.h: the word is an inline int.",
     contract: "A comparison of the word: no memory, no failure, no callback.");
 
-extern primitive obj.ExactTuple(%v: B)
-  -> Bool
-  effects()
-  test(exact<tuple>(v))
-  c _PyRop_ExactTuple as bool
-  evidence(
-    review: "Reviewed IT. The old _GUARD_ELEMENT_TUPLE: PyTuple_CheckExact.",
-    contract: "Reads the word and the type: no memory, no failure.");
-
 extern primitive obj.ExactSlice(%v: B)
   -> Bool
   effects()

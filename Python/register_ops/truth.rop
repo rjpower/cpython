@@ -1,3 +1,7 @@
+// The four conditional jumps of the old bytecode: the sense of the test and
+// whether the jump edge keeps the tested owner (JUMP_IF_x_OR_POP)
+enum BranchMode(BRANCH_IF_FALSE, BRANCH_IF_TRUE, BRANCH_KEEP_IF_FALSE, BRANCH_KEEP_IF_TRUE);
+
 // Truth, BranchTruth and BranchNone (Appendix A, batch P5): the truth of a
 // value as a bool (TO_BOOL, UNARY_NOT) and as a branch.  Every test of an
 // arm is a row; BranchTruth's arms differ from Truth's in the terminal only.
@@ -85,15 +89,6 @@ extern primitive val.IntNonzero(%v: B)
     review: "Reviewed P5. bytecodes.c _TO_BOOL_INT: inline int != 0, or _PyLong_IsZero.",
     contract: "Reads the word or the object's size tag: no memory, no failure.");
 
-extern primitive obj.ExactList(%v: B)
-  -> Bool
-  effects()
-  test(exact<list>(v))
-  c _PyRop_ExactList as bool
-  evidence(
-    review: "Reviewed P5. bytecodes.c _GUARD_TOS_LIST: PyList_CheckExact.",
-    contract: "Reads the word and the type: no memory, no failure.");
-
 extern primitive obj.ListNonempty(%v: B)
   -> Bool
   effects(reads)
@@ -102,15 +97,6 @@ extern primitive obj.ListNonempty(%v: B)
   evidence(
     review: "Reviewed P5. bytecodes.c _TO_BOOL_LIST: PyList_GET_SIZE(value) != 0.",
     contract: "Reads the list's current length: no memory, no failure.");
-
-extern primitive obj.ExactStr(%v: B)
-  -> Bool
-  effects()
-  test(exact<str>(v))
-  c _PyRop_ExactStr as bool
-  evidence(
-    review: "Reviewed P5. bytecodes.c _GUARD_TOS_UNICODE: PyUnicode_CheckExact.",
-    contract: "Reads the word and the type: no memory, no failure.");
 
 extern primitive obj.StrNonempty(%v: B)
   -> Bool
@@ -161,16 +147,6 @@ extern helper @slot_truth(%v: B)
     review: "Reviewed P5. bytecodes.c _TO_BOOL_SLOT: _PyValue_IsTrueSlow.",
     contract: "The operand is an object, borrowed on every path. Callbacks: the type's slot.");
 
-// The bool object that a test makes: the test's result, inverted when asked
-extern primitive val.TruthObject(%t: Bool, %invert: Bool)
-  -> O
-  effects()
-  ensures(result.exact<bool>(result))
-  c _PyRop_TruthObject as value
-  evidence(
-    review: "Reviewed P5. bytecodes.c _TO_BOOL and UNARY_NOT: PyValue_True or False.",
-    contract: "True and False are immortal: no count, no memory, no failure.");
-
 // A branch: whether the test sends control to the target, and whether the
 // jump edge leaves the owner in its home
 extern primitive arith.BranchTaken(%mode: Enum<BranchMode>, %t: Bool)
@@ -188,28 +164,6 @@ extern primitive arith.BranchKeeps(%mode: Enum<BranchMode>)
   evidence(
     review: "Reviewed P5. JUMP_IF_x_OR_POP keeps the owner where it jumps.",
     contract: "A function of the immediate: no memory, no failure.");
-
-extern primitive arith.SameBool(%a: Bool, %b: Bool)
-  -> Bool
-  effects()
-  c _PyRop_SameBool as bool
-  evidence(
-    review: "Reviewed P5. POP_JUMP_IF_NONE jumps when the test is its sense.",
-    contract: "A comparison of two bools: no memory, no failure.");
-
-// The branch event of an observed word: BRANCH_RIGHT where the jump is
-// taken, BRANCH_LEFT where it falls through.  The callbacks run Python,
-// may fail, and may move the frame.
-extern helper @branch_event(%t: Thread, %f: Frame, %at: Site, %taken: Bool)
-  cases(ok(), moved(%r: Route), err(%e: Err))
-  effects(runs_python, raises)
-  requires(instrumented(at))
-  c _PyRop_BranchEvent as int_redirect
-  evidence(
-    review: "Reviewed P5. bytecodes.c _INSTRUMENTED_POP_JUMP_IF_x: IR_OBSERVE_COMMITTED_BRANCH,"
-            "ceval.c _PyEval_ir_event_edge.",
-    contract: "The operand is retired before the call. A callback may raise, or move the frame,"
-              "whose return_pc then names the word to run.");
 
 // Adaptation (addendum section 2)
 
@@ -931,44 +885,6 @@ point py.Jump.PollFailed(current, site, pending) keep() spent() defs();
 
 point py.Jump.EventFailed(current, site, pending) keep() spent() defs();
 
-// The flag test of _CHECK_PERIODIC: an arm polls only when it holds.  An
-// event is rare beside the words that test for one: the poll is cold, out
-// of the arm and its copies, and the hot path makes no call (rule HT-R3)
-extern helper @events_pending(%t: Thread)
-  cases(cold pending(), quiet())
-  effects(reads)
-  c _PyRop_EventsPending as bool_cases
-  evidence(
-    review: "TB. ceval_macros.h check_periodics: _Py_EvalBreakerHasEvents, the relaxed load of the"
-            "eval breaker and its _PY_EVAL_EVENTS_MASK test.",
-    contract: "One load of the thread's eval breaker: no memory, no failure, no callback. False"
-              "means check_periodics would do nothing.");
-
-// _CHECK_PERIODIC: signals, the GC and other pending events.  After a
-// monitoring change the frame may move to the other evaluator: the word runs
-// again there (the route is the switch word).
-extern helper @poll(%t: Thread, %f: Frame, %at: Site)
-  cases(ok(), moved(%r: Route), err(%e: Err))
-  effects(runs_python, raises, polls)
-  c _PyRop_Poll as int_redirect
-  evidence(
-    review: "Reviewed P5. bytecodes.c _CHECK_PERIODIC: check_periodics.",
-    contract: "A signal handler or a finalizer may run Python and raise.");
-
-// IR_JIT_EVENT(): the code's warm-up event.  With a unit it runs the frame
-// natively and the frame goes on where the unit stopped (redirect);
-// otherwise the jump goes on at its target.  The forms and stubs run no
-// event.  A transfer row: the callee performs the exit.
-extern helper @jit_warm(%target: Head)
-  cases(jump(%h: Head), redirect(%r: Route))
-  effects(runs_python)
-  requires(jit_on(thread))
-  c ROP_JIT_WARM as transfer
-  evidence(
-    review: "Reviewed P5. bytecodes.c _JIT_EVENT after JUMP_BACKWARD_NO_INTERRUPT: IR_JIT_EVENT"
-            "with the target as next_instr, ceval_macros.h.",
-    contract: "jit_run drives the unit and returns the frame and word to run.");
-
 // The word's JUMP event, which a callback may raise from or move the frame
 extern helper @jump_event(%t: Thread, %f: Frame, %at: Site)
   cases(ok(), moved(%r: Route), err(%e: Err))
@@ -1077,3 +993,22 @@ arm py.Jump.Observed split observes
 ^PollSwitched(%ps: Route):
   cf.Exit redirect(%ps)
 }
+
+// P5: truth, jumps, conditional retention, None branches
+
+family py.Truth(dst: Dst, value: Src, invert: Bool, fb: Fb<Truth>)
+  exits(next, raise, miss, again, redirect) generic(Generic);
+
+// Covers backward jumps, so its target is far.  The arm says whether it
+// polls: Direct is JUMP_FORWARD and the jumps that must not poll, Poll is
+// JUMP_BACKWARD, Warm is JUMP_BACKWARD with the JIT's warm-up event
+family py.Jump(target: FarHead)
+  exits(jump, raise, redirect, exit) events(JUMP) hot;
+
+// The operands are in the order of the old conditional jump words: the
+// value in A, the entry in B, the mode in C and the target in D
+family py.BranchTruth(value: Src, fb: Fb<Truth>, mode: Enum<BranchMode>, target: NearHead)
+  exits(next, branch, raise, miss, again, redirect) generic(Generic) events(BRANCH_LEFT, BRANCH_RIGHT) hot;
+
+family py.BranchNone(value: Src, sense: Bool, target: NearHead)
+  exits(next, branch, raise, redirect) events(BRANCH_LEFT, BRANCH_RIGHT);

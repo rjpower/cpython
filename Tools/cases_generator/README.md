@@ -1,7 +1,7 @@
 # Tooling to generate the interpreter
 
 The interpreter's behavior is defined by the register instruction arms in
-`Python/register_ops/*.rop`. The stack ops that `co_code` and `.pyc` files
+`Python/register_ops/**/*.rop`. The stack ops that `co_code` and `.pyc` files
 hold are data, in `stack_ops.py`: transport that the translator lowers to
 register instructions.
 

@@ -1,0 +1,48 @@
+// Text rows
+
+extern primitive obj.BothExactStr(%a: B, %b: B)
+  -> Bool
+  effects()
+  test(exact<str>(a), exact<str>(b))
+  c _PyRop_BothExactStr as bool
+  evidence(
+    review: "Reviewed P2. pycore_rop_rows.h: both words are objects of exact type str.",
+    contract: "Reads the two type words: no memory, no failure, no callback.");
+
+// guard_current_nonzero_type_version: the object's type has the recipe's
+// live nonzero version
+extern primitive obj.InstanceVersion(%o: Obj, %r: Recipe<Attr>)
+  -> Bool
+  effects(reads)
+  test(type_version(o, r))
+  c _PyAttr_InstanceVersion as bool
+  evidence(
+    review: "pycore_attr_recipe.h: the type's version tag equals the recipe's, a relaxed load.",
+    contract: "One load of the type, no memory write, no callee.");
+
+extern primitive obj.ExactTuple(%v: B)
+  -> Bool
+  effects()
+  test(exact<tuple>(v))
+  c _PyRop_ExactTuple as bool
+  evidence(
+    review: "Reviewed IT. The old _GUARD_ELEMENT_TUPLE: PyTuple_CheckExact.",
+    contract: "Reads the word and the type: no memory, no failure.");
+
+extern primitive obj.ExactList(%v: B)
+  -> Bool
+  effects()
+  test(exact<list>(v))
+  c _PyRop_ExactList as bool
+  evidence(
+    review: "Reviewed P5. bytecodes.c _GUARD_TOS_LIST: PyList_CheckExact.",
+    contract: "Reads the word and the type: no memory, no failure.");
+
+extern primitive obj.ExactStr(%v: B)
+  -> Bool
+  effects()
+  test(exact<str>(v))
+  c _PyRop_ExactStr as bool
+  evidence(
+    review: "Reviewed P5. bytecodes.c _GUARD_TOS_UNICODE: PyUnicode_CheckExact.",
+    contract: "Reads the word and the type: no memory, no failure.");

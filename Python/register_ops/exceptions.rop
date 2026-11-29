@@ -67,18 +67,6 @@ point py.Reraise.Raised(current, site, pending) keep(lasti) spent(exc) defs();
 
 point py.Reraise.Origin(current, saved_origin, pending) keep(lasti) spent(exc) defs();
 
-// The pending exception becomes a new reference to the exception in its home,
-// then the RERAISE event fires; always leaves the word with it pending.  The
-// owner of the home stays with the arm.
-extern helper @restore_exception(%t: Thread, %f: Frame, %at: Site, e: Src)
-  cases(err(%x: Err))
-  effects(runs_python, raises)
-  c _PyRop_RestoreException as raised
-  evidence(
-    review: "the former RERAISE: _PyErr_SetRaisedException, then monitor_reraise.",
-    contract: "Reads the home; a new reference becomes the pending exception, the displaced"
-              "pending exception is released (a finalizer may run).");
-
 // The word of the origin: frame->instr_ptr names it, as RERAISE n sets it
 // before it fires its event
 extern helper @set_origin(%f: Frame, x: Src)

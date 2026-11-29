@@ -44,16 +44,6 @@ point py.InitResult.Done(current, next_head, clear) keep() spent(value) defs();
 
 point py.InitResult.Wrong(current, site, pending) keep(value) spent() defs();
 
-// Admission of a call that enters its callee's frame
-
-extern helper @default_eval_frame(%t: Thread)
-  -> Bool
-  effects(reads)
-  c _PyRop_DefaultEvalFrame as bool
-  evidence(
-    review: "P4. ceval.c: !IS_PEP523_HOOKED(tstate), the guard of _CHECK_PEP_523.",
-    contract: "Reads the interpreter's eval_frame hook; no memory, no failure.");
-
 extern helper @function_version(%fn: B, %f: Fb<Call>)
   -> Bool
   effects(reads)
@@ -303,18 +293,6 @@ extern helper @call_event(%t: Thread, %f: Frame, %at: Site, fn: Src, a: Args)
     review: "P4. ceval.c: _PyEval_call_monitor with call_first_argument, as call_run does for"
             "CALL_INSTRUMENTED.",
     contract: "The callback may run Python and raise; the operands stay in their homes.");
-
-// call_native, then for a callee that is not a Python function its C_RETURN
-// or C_RAISE event; a callback that raises in C_RETURN fails the call
-extern helper @call_native_observed(%t: Thread, %f: Frame, %at: Site, fn: Src, a: Args)
-  cases(ok(%z: O), err(%e: Err))
-  effects(runs_python, raises)
-  c _PyRop_CallNativeObserved as value_or_null
-  evidence(
-    review: "P4. ceval.c: call_vector_impl, then _PyEval_call_run_instrumented_result's events"
-            "(call_monitor_result); a generator function, a Python function, fires none, as the"
-            "old Python path did not.",
-    contract: "Borrows every operand; the result is a new owner, closed if a callback raises.");
 
 // The PY_RETURN event with the value held
 extern helper @return_event(%t: Thread, %f: Frame, %at: Site, %v: O)
@@ -721,16 +699,6 @@ macro fb.AdaptBeforeUseCall(%f: Fb<Call>, fn: Src, a: Args)
   cf.Exit run
 }
 
-// InitResult
-
-extern helper @is_none(%v: B)
-  -> Bool
-  effects()
-  c PyValue_IsNone as bool
-  evidence(
-    review: "P4. pycore_value.h: the word is None's.",
-    contract: "A comparison of the word; no memory, no failure.");
-
 extern helper @init_result_error(%v: B)
   cases(err(%e: Err))
   effects(allocates, raises)
@@ -738,20 +706,6 @@ extern helper @init_result_error(%v: B)
   evidence(
     review: "P4. bytecodes.c EXIT_INIT_CHECK: the TypeError and its message.",
     contract: "Sets the exception; formats the type's name, runs no Python.");
-
-// Return
-
-// Compiled code may still run in the departing frame's unit after the frame
-// drops its code: the mark keeps the unit until the thread's next frame
-// switch (Python/jit.c, _PyJit_Reclaim())
-extern helper @mark_departure()
-  -> Unit
-  effects(writes)
-  c IR_MARK_DEPARTURE as unit
-  evidence(
-    review: "J1. ceval_macros.h: nothing in the evaluator, which runs in no unit; the thread's"
-            "jit_departing flag in the forms.",
-    contract: "Sets the thread's departure flag: releases nothing, runs no Python.");
 
 extern helper @previous_frame(%f: Frame)
   -> Frame
@@ -2382,4 +2336,3 @@ arm py.CallEx.Observed split observes
 // 2C: async iteration, await, send, yield
 
 // Send is in suspend.rop
-

@@ -12,29 +12,6 @@ point py.GetAttr.Done(current, next_head, clear) keep() spent(obj) defs(dst);
 // The getter, entered in place, has returned: its value takes the destination
 point py.GetAttr.Returned(caller, next_head, clear) keep() spent(obj) defs(dst);
 
-// Instance-slot evidence: a recipe for this name on the observed type, read
-// coherently from the site's entry.  Declared ahead of its C body (F2).
-extern helper @admitted_instance_slot(%f: Fb<Attr>, %n: Name)
-  cases(hit(%r: Recipe<Attr>), absent())
-  effects(reads)
-  feedback(read(entry.kind), read(entry.type_version), read(entry.offset))
-  c _PyAttr_AdmittedInstanceSlot as bool_out_hit
-  evidence(
-    review: "pycore_attr_recipe.h: the entry is the recipe when it holds a live type version.",
-    contract: "Reads the entry only; no callee, no failure. The name is the site's own, so the"
-              "entry cannot belong to another name.");
-
-// guard_current_nonzero_type_version: the object's type has the recipe's
-// live nonzero version
-extern primitive obj.InstanceVersion(%o: Obj, %r: Recipe<Attr>)
-  -> Bool
-  effects(reads)
-  test(type_version(o, r))
-  c _PyAttr_InstanceVersion as bool
-  evidence(
-    review: "pycore_attr_recipe.h: the type's version tag equals the recipe's, a relaxed load.",
-    contract: "One load of the type, no memory write, no callee.");
-
 // guard_managed_inline_values_valid
 extern primitive obj.ValidInlineValues(%o: Obj)
   -> Bool
@@ -863,14 +840,6 @@ extern helper @value_getmethod(%v: B, %n: Name)
             "method.",
     contract: "The receiver is borrowed; the callable owned and the self owned or absent, or NULL"
               "with an exception set. Callbacks: arbitrary Python.");
-
-extern helper @discard_maybe_result(%z: Maybe<O>)
-  -> Unit
-  effects(releases)
-  c _PyRop_DiscardMaybe as unit
-  evidence(
-    review: "pycore_attr_recipe.h: PyValue_XCLOSE of an optional owner.",
-    contract: "Takes the owner if there is one. A finalizer may run Python. It does not fail.");
 
 extern helper @classify_getmethod(%v: B, %at: Site, %f: Fb<Attr>, %n: Name)
   cases(method_values(%r: Recipe<Attr>), no_dict(%r: Recipe<Attr>), lazy_dict(%r: Recipe<Attr>), classmethod(%r: Recipe<Attr>), module(%r: Recipe<Attr>), none())

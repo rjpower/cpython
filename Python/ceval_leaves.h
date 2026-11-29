@@ -26,19 +26,6 @@ _PyRop_HandlePoll(PyThreadState *tstate, _PyInterpreterFrame *frame,
 {
     if (_Py_eval_breaker_bit_is_set(tstate, _PY_EVAL_LOOP_SWITCH_BIT)) {
         _Py_unset_eval_breaker_bit(tstate, _PY_EVAL_LOOP_SWITCH_BIT);
-#if _Py_TRACE_RECORDING
-        /* Test only: a recording request (_PyTrace_RequestRecording(),
-         * pycore_trace.h), until the trace manager's counter starts
-         * recordings.  A backward jump starts recording at its target; any
-         * other poll leaves the request and the bit for the next one. */
-        if (((_PyThreadStateImpl *)tstate)->trace_request) {
-            _PyInstr *header;
-            if (_PyTrace_ServeRequest(tstate, frame, real, &header)) {
-                return _PyEval_SwitchAt(tstate, frame, header);
-            }
-            return _Py_HandlePending(tstate);
-        }
-#endif
         if (!_PyEval_SwitchSkips(frame)) {
             return _PyEval_SwitchAt(tstate, frame, real);
         }

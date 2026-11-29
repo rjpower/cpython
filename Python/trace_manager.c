@@ -15,9 +15,74 @@
 #include <string.h>
 #include <wchar.h>
 
-#ifdef _PY_JIT_SUPPORTED
+/* PYTHON_TRACE and -X trace */
 
-#include "ceval_tail.h"             // Py_IR_TAIL_PARAMS
+static int
+trace_mode_named(const char *value)
+{
+    static const struct {
+        const char *name;
+        _PyTraceMode mode;
+    } modes[] = {
+        {"off", _PyTRACE_OFF},
+        {"on", _PyTRACE_ON},
+        {"always", _PyTRACE_ALWAYS},
+        {"exits", _PyTRACE_EXITS},
+        {"deopt", _PyTRACE_DEOPT},
+    };
+    for (size_t i = 0; i < Py_ARRAY_LENGTH(modes); i++) {
+        if (strcmp(value, modes[i].name) == 0) {
+            return modes[i].mode;
+        }
+    }
+    return -1;
+}
+
+PyStatus
+_PyTrace_ReadMode(const PyConfig *config, _PyTraceMode *mode)
+{
+    *mode = _PyTRACE_OFF;
+    const wchar_t *option = _Py_get_xoption(&config->xoptions, L"trace");
+    if (option != NULL) {
+        const wchar_t *sep = wcschr(option, L'=');
+        char value[8] = "";
+        if (sep != NULL && wcslen(sep + 1) < sizeof(value)) {
+            for (size_t i = 0; sep[1 + i] != L'\0'; i++) {
+                value[i] = sep[1 + i] < 128 ? (char)sep[1 + i] : '?';
+            }
+        }
+        int named = trace_mode_named(value);
+        if (named < 0) {
+            return _PyStatus_ERR("-X trace: expected off, on, always, exits or deopt");
+        }
+        *mode = (_PyTraceMode)named;
+        return _PyStatus_OK();
+    }
+    const char *env = _Py_GetEnv(config->use_environment, "PYTHON_TRACE");
+    if (env != NULL) {
+        int named = trace_mode_named(env);
+        if (named < 0) {
+            return _PyStatus_ERR("PYTHON_TRACE: expected off, on, always, exits or deopt");
+        }
+        *mode = (_PyTraceMode)named;
+    }
+    return _PyStatus_OK();
+}
+
+_PyTraceMode
+_PyTrace_RequestedMode(void)
+{
+    static int mode = -1;
+    if (mode < 0) {
+        _PyTraceMode read;
+        mode = _PyStatus_EXCEPTION(_PyTrace_ReadMode(&_PyInterpreterState_GET()->config,
+                                                     &read))
+               ? _PyTRACE_OFF : read;
+    }
+    return (_PyTraceMode)mode;
+}
+
+#ifdef _PY_JIT_SUPPORTED
 
 #define NBUCKETS_INITIAL    16
 
@@ -29,52 +94,13 @@ manager_of(PyInterpreterState *interp)
     return mgr;
 }
 
-/* PYTHON_TRACE and -X trace */
-
-static int
-trace_mode_named(const char *value)
-{
-    if (strcmp(value, "off") == 0) {
-        return _PyTRACE_OFF;
-    }
-    if (strcmp(value, "on") == 0) {
-        return _PyTRACE_ON;
-    }
-    /* The backend's stress modes (_PyTrace_StressMode()) trace as always */
-    if (strcmp(value, "always") == 0 || strcmp(value, "exits") == 0 ||
-        strcmp(value, "deopt") == 0) {
-        return _PyTRACE_ALWAYS;
-    }
-    return -1;
-}
-
 PyStatus
 _PyTrace_InitInterpreter(PyInterpreterState *interp)
 {
-    const PyConfig *config = &interp->config;
-    int mode = _PyTRACE_OFF;
-    const wchar_t *option = _Py_get_xoption(&config->xoptions, L"trace");
-    if (option != NULL) {
-        const wchar_t *sep = wcschr(option, L'=');
-        char value[8] = "";
-        if (sep != NULL && wcslen(sep + 1) < sizeof(value)) {
-            for (size_t i = 0; sep[1 + i] != L'\0'; i++) {
-                value[i] = sep[1 + i] < 128 ? (char)sep[1 + i] : '?';
-            }
-        }
-        mode = trace_mode_named(value);
-        if (mode < 0) {
-            return _PyStatus_ERR("-X trace: expected off, on, always, exits or deopt");
-        }
-    }
-    else {
-        const char *env = _Py_GetEnv(config->use_environment, "PYTHON_TRACE");
-        if (env != NULL) {
-            mode = trace_mode_named(env);
-            if (mode < 0) {
-                return _PyStatus_ERR("PYTHON_TRACE: expected off, on, always, exits or deopt");
-            }
-        }
+    _PyTraceMode mode;
+    PyStatus status = _PyTrace_ReadMode(&interp->config, &mode);
+    if (_PyStatus_EXCEPTION(status)) {
+        return status;
     }
     if (interp->ceval.jit == _PyJIT_OFF) {
         mode = _PyTRACE_OFF;
@@ -84,8 +110,8 @@ _PyTrace_InitInterpreter(PyInterpreterState *interp)
         return _PyStatus_NO_MEMORY();
     }
     mgr->mode = mode;
-    mgr->t_loop = mode == _PyTRACE_ALWAYS ? 1 : _PyTRACE_T_LOOP;
-    mgr->t_side = mode == _PyTRACE_ALWAYS ? 1 : _PyTRACE_T_SIDE;
+    mgr->t_loop = mode >= _PyTRACE_ALWAYS ? 1 : _PyTRACE_T_LOOP;
+    mgr->t_side = mode >= _PyTRACE_ALWAYS ? 1 : _PyTRACE_T_SIDE;
     mgr->rng = 0x9E3779B9u;
     interp->ceval.trace = mgr;
     return _PyStatus_OK();
@@ -318,11 +344,12 @@ penalised(_PyTraceManager *mgr, int32_t threshold)
 
 void
 _PyTrace_Abort(PyInterpreterState *interp, _PyTraceEntry *entry,
-               _PyTraceAbort cause, _PyCodeExec *residual)
+               _PyTraceStatus cause, _PyCodeExec *residual)
 {
     _PyTraceManager *mgr = manager_of(interp);
     assert(entry->trace == NULL);
-    (void)cause;
+    assert(cause > _PyTrace_CLOSED && cause < _PyTrace_STATUS_COUNT);
+    mgr->aborts[cause]++;
     if (residual != NULL) {
         residual->trace_flags |= _PyTRACE_F_RESIDUAL;
     }
@@ -375,7 +402,6 @@ _PyTrace_Hot(PyThreadState *tstate, _PyInterpreterFrame *frame, _PyInstr *target
              _PyTraceSlot *slot, _PyTrace **trace)
 {
     PyInterpreterState *interp = tstate->interp;
-    _PyTraceManager *mgr = manager_of(interp);
     _PyTraceEntry *entry = _PyTrace_Lookup(interp, _PyFrame_Exec(frame), slot->word);
     if (entry == NULL || entry->site.slot != slot) {
         /* PYTHON_TRACE=off, or the copy of a superseded unit that a frame
@@ -385,12 +411,12 @@ _PyTrace_Hot(PyThreadState *tstate, _PyInterpreterFrame *frame, _PyInstr *target
     }
     switch ((_PyTraceState)entry->state) {
         case _PyTRACE_COUNTING:
-            if (mgr->start != NULL && mgr->start(tstate, frame, target, entry)) {
+            if (_PyTrace_StartRecording(tstate, frame, target, slot->word) == 0) {
                 entry->state = _PyTRACE_RECORDING;
                 arm(entry, armed_count(entry));
                 return _PyTRACE_RECORD;
             }
-            _PyTrace_Abort(interp, entry, _PyTRACE_ABORT_DECLINED, NULL);
+            _PyTrace_Abort(interp, entry, _PyTrace_ABORT_DECLINED, NULL);
             return _PyTRACE_RESUME;
         case _PyTRACE_COMPILED:
             /* The slot ran out while the trace is linked (it counts
@@ -579,30 +605,6 @@ _PyTrace_FiniInterpreter(PyInterpreterState *interp)
     }
     PyMem_RawFree(mgr);
     interp->ceval.trace = NULL;
-}
-
-/* The null trace: counts its entries and goes on at the backedge's target,
- * as an exit does (_PyEval_JitDispatch() enters the unit's copy if the code
- * has one, else the evaluator).  Tests install it until the backend lands. */
-static uint64_t null_entries;
-
-static Py_IR_TAIL_CC PyValue
-_PyTrace_NullEntry(Py_IR_TAIL_PARAMS)
-{
-    null_entries++;
-    __attribute__((musttail)) return _PyEval_JitDispatch(tstate, frame, next_instr, ir_word);
-}
-
-const void *
-_PyTrace_NullEntryFn(void)
-{
-    return (const void *)_PyTrace_NullEntry;
-}
-
-uint64_t
-_PyTrace_NullEntries(void)
-{
-    return null_entries;
 }
 
 #else  // !_PY_JIT_SUPPORTED

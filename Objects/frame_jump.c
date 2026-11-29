@@ -9,6 +9,7 @@
 #include "pycore_dict.h"          // _PyDict_LoadBuiltinsFromGlobals()
 #include "pycore_descrobject.h"   // _Py_VALUE_GETTER()
 #include "pycore_frame.h"         // PyFrameObject
+#include "pycore_frame_jump.h"    // _PyFrameJump_Plan()
 #include "pycore_function.h"      // _PyFunction_FromConstructor()
 #include "pycore_genobject.h"     // _PyGen_GetGeneratorFromFrame()
 #include "pycore_interpframe.h"   // _PyFrame_GetLocalsArray()

@@ -936,18 +936,6 @@ _PyRop_FrameExecInit(_PyInterpreterFrame *child, _PyFbCallee *callee)
 }
 
 static inline bool
-_PyRop_ClassVersion(PyValueBorrow fn, const _PyFbCall *fb)
-{
-    if (!_PyRop_IsObject(fn) || fb->type_version == 0) {
-        return false;
-    }
-    PyObject *object = PyValue_AsKnownObjectBorrow(fn);
-    return PyType_Check(object) &&
-        FT_ATOMIC_LOAD_UINT32_RELAXED(((PyTypeObject *)object)->tp_version_tag) ==
-            fb->type_version;
-}
-
-static inline bool
 _PyRop_InitFrameReady(PyThreadState *tstate, PyValueBorrow fn)
 {
     PyHeapTypeObject *cls = (PyHeapTypeObject *)PyValue_AsKnownObjectBorrow(fn);

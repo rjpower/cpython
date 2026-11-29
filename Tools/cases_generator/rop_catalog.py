@@ -423,6 +423,9 @@ class Fact(enum.Enum):
     # obj.IsHeapType(t): type t has the heap-type flag, so it is a
     # PyHeapTypeObject (layout HeapType's view)
     heap_type = "heap_type"
+    # obj.IsType(o): o is a type, or an instance of a metaclass (layout
+    # Type's view)
+    is_type = "is_type"
     # fb.ManagedDictRecipe(r): recipe r was recorded on a type with a managed
     # dictionary
     managed_dict_recipe = "managed_dict_recipe"
@@ -481,6 +484,7 @@ FACT_TEST = {
     Fact.shape_read: "fb.ShapeRead",
     Fact.shape_is: "obj.ShapeIs",
     Fact.heap_type: "obj.IsHeapType",
+    Fact.is_type: "obj.IsType",
     Fact.managed_dict_recipe: "fb.ManagedDictRecipe",
     Fact.unicode_keys: "obj.UnicodeKeys",
     Fact.combined_keys: "obj.CombinedKeys",

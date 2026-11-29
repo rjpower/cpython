@@ -172,3 +172,14 @@ fact obj.EntryIn(%k: Obj<DictKeys>, %i: U32) {
   %in = arith.LtU %index, %n : Bool
   cf.Exit %in
 }
+
+// o is a type: its type has the type-subclass flag (PyType_Check)
+fact obj.IsType(%o: Obj) {
+^entry:
+  %type = obj.LoadField %o, Object.type : Obj<Type>
+  %flags = obj.LoadField %type, Type.flags : U64
+  %type_subclass_flag = obj.TypeSubclassFlag : U64
+  %subclass = arith.And %flags, %type_subclass_flag : U64
+  %is_type = arith.Ne %subclass, 0 : Bool
+  cf.Exit %is_type
+}

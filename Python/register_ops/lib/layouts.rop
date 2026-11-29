@@ -11,7 +11,9 @@ layout Object c PyObject {
   type: Ptr<Type> mutable keeps(static) c ob_type;
 }
 
-layout Type : Object c PyTypeObject exact(type) dealloc custom(type_dealloc) {
+// A type: exactly type, or an instance of a metaclass, which obj.IsType
+// (the type-subclass flag of its type) proves
+layout Type : Object c PyTypeObject exact(type) view(obj.IsType) dealloc custom(type_dealloc) {
   // Written by PyType_Modified (a leaf), from any thread
   version: U32 atomic c tp_version_tag;
   // Py_TPFLAGS_*: set when the type is created or readied

@@ -570,14 +570,34 @@ macro obj.HintedEntry(%o: Obj, %n: Name, %r: Recipe<Attr>)
   cf.Exit absent
 }
 
-extern primitive obj.ClassCurrent(%o: Obj, %r: Recipe<Attr>)
+// The owner is a class of the recipe's own version (aux), whose metaclass
+// has the recipe's type version when the nomination recorded one
+macro obj.ClassCurrent(%o: Obj, %r: Recipe<Attr>)
   -> Bool
-  effects(reads)
-  c _PyAttr_ClassCurrent as bool
-  evidence(
-    review: "pycore_attr_recipe.h: the owner is a class of the recipe's version, under the"
-            "recipe's metaclass version when it has one.",
-    contract: "Loads of two version tags.");
+  effects(reads(Object.type, Type.flags, Type.version))
+  feedback()
+{
+^entry:
+  %is_type = obj.IsType %o : Bool
+  cf.Branch %is_type -> ^Type, ^No
+^Type:
+  %t = obj.As %o, Type : Obj<Type>
+  %version = obj.LoadField %t, Type.version : U32
+  %want = fb.Load %r, aux : U32
+  %same = arith.Eq %version, %want : Bool
+  cf.Branch %same -> ^Class, ^No
+^Class:
+  %meta = fb.Load %r, type_version : U32
+  %any = arith.Eq %meta, 0 : Bool
+  cf.Branch %any -> ^Yes, ^Metaclass
+^Metaclass:
+  %instance_version = obj.InstanceVersion %o, %r : Bool
+  cf.Exit %instance_version
+^Yes:
+  cf.Exit true
+^No:
+  cf.Exit false
+}
 
 // Whether the build has the global interpreter lock: the metaclass test is
 // not made without it

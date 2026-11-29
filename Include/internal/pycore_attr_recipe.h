@@ -266,22 +266,6 @@ _PyDict_ReadableUnlocked(PyDictObject *dict)
 #endif
 }
 
-/* The owner is a class with the recipe's own version, and a metaclass with
-   the recipe's version when the nomination required one */
-static inline bool
-_PyAttr_ClassCurrent(PyObject *o, _PyAttrRecipe r)
-{
-    if (!PyType_Check(o)) {
-        return false;
-    }
-    assert(r.aux != 0);
-    if (FT_ATOMIC_LOAD_UINT_RELAXED(((PyTypeObject *)o)->tp_version_tag) != r.aux) {
-        return false;
-    }
-    return r.type_version == 0
-        || FT_ATOMIC_LOAD_UINT_RELAXED(Py_TYPE(o)->tp_version_tag) == r.type_version;
-}
-
 /* Whether the build has the global interpreter lock (the constant
  * obj.GilBuilt) */
 #ifdef Py_GIL_DISABLED

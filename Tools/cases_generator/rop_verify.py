@@ -1232,11 +1232,15 @@ def field_op(w: Walk, st: State, e: Call, vid: str) -> None:
             if src in st.dead:
                 st.dead[vid] = st.dead[src]
             if lay is not None and (lay.exact is not None or lay.view is not None):
-                fact, type_arg = ((Fact.exact, lay.exact) if lay.exact is not None
-                                  else (lay.view, None))
-                need = FactT(fact, type_arg, (st.canonical(src),))
-                if not st.has(need):
-                    shown = fact_text(fact, type_arg, (expr_text(e.args[0]),))
+                # The exact type proves the layout, and so does its view
+                # fact, which also admits subtypes laid out as the struct
+                needs = ([FactT(Fact.exact, lay.exact, (st.canonical(src),))]
+                         if lay.exact is not None else [])
+                if lay.view is not None:
+                    needs.append(FactT(lay.view, None, (st.canonical(src),)))
+                if not any(st.has(need) for need in needs):
+                    shown = " or ".join(fact_text(n.fact, n.type_arg, (expr_text(e.args[0]),))
+                                        for n in needs)
                     w.report(e.span, Rule.facts, f"{what} requires {shown}, which no "
                              "dominating fact proves")
     elif e.callee in rop_layouts.SLOT_VIEWS:

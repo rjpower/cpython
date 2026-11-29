@@ -12474,16 +12474,29 @@ IR_OUTLINED_HOT_JIT_ENTRY(Out_Call_BoundExact_entry)
             PyInterpreterState * default_eval_frame1_interp;
             void * default_eval_frame1_hook;
             bool default_eval_frame1_unhooked;
-            PyValueBorrow self_present4_self;
+            PyValueBorrow self_present6_self;
             PyValue *const home_fn = &IR_SLOT(IR_B(ir_word));
-            int32_t recursion_budget3_left;
-            bool recursion_budget3_enough;
+            PyValueBorrow class_version3_fn;
+            uint32_t class_version3_want;
+            bool class_version3_live;
+            PyObject * class_version3_o;
+            PyTypeObject * is_type5_type;
+            uint64_t is_type5_flags;
+            uint64_t is_type5_subclass;
+            bool is_type5_is_type;
+            PyTypeObject * class_version3_t;
+            uint32_t class_version3_version;
+            bool class_version3_same;
+            int32_t recursion_budget4_left;
+            bool recursion_budget4_enough;
             void * ret1;
             _PyInterpreterFrame * c;
             bool default_eval_frame_r1;
             bool self_absent_r2;
-            bool recursion_budget_r3;
-            bool self_present_r4;
+            bool class_version_r3;
+            bool recursion_budget_r4;
+            bool is_type_r5;
+            bool self_present_r6;
             default_eval_frame1_interp = ((PyThreadState *)(tstate))->interp;
             default_eval_frame1_hook = ((PyInterpreterState *)(default_eval_frame1_interp))->eval_frame;
             default_eval_frame1_unhooked = (default_eval_frame1_hook == 0);
@@ -12492,14 +12505,14 @@ IR_OUTLINED_HOT_JIT_ENTRY(Out_Call_BoundExact_entry)
                 JUMP_TO_PREDICTED(Call_Generic);
             }
             if (_PyRop_CallHasSelf(this_instr)) {
-                goto rop_Call_Init_self_present4_Self;
+                goto rop_Call_Init_self_present6_Self;
             }
-            goto rop_Call_Init_self_present4_No;
-            rop_Call_Init_self_present4_Self:
-            self_present4_self = _PyRop_CallSelfOperand(frame, this_instr);
-            self_present_r4 = _PyValue_BorrowPresent(self_present4_self);
-            rop_Call_Init_self_present4_rest:
-            if (self_present_r4) {
+            goto rop_Call_Init_self_present6_No;
+            rop_Call_Init_self_present6_Self:
+            self_present6_self = _PyRop_CallSelfOperand(frame, this_instr);
+            self_present_r6 = _PyValue_BorrowPresent(self_present6_self);
+            rop_Call_Init_self_present6_rest:
+            if (self_present_r6) {
                 goto rop_Call_Init_self_absent2_Present;
             }
             goto rop_Call_Init_self_absent2_Absent;
@@ -12509,16 +12522,45 @@ IR_OUTLINED_HOT_JIT_ENTRY(Out_Call_BoundExact_entry)
             if (Py_UNLIKELY(!(self_absent_r2))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
-            if (Py_UNLIKELY(!_PyRop_ClassVersion(PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0)), ((_PyFbCall *)IR_FB(IR_D(ir_word)))))) {
+            class_version3_fn = PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0));
+            if (PyValue_IsPointerSpace(class_version3_fn)) {
+                goto rop_Call_Init_class_version3_Object;
+            }
+            goto rop_Call_Init_class_version3_No;
+            rop_Call_Init_class_version3_Object:
+            class_version3_want = (((_PyFbCall *)IR_FB(IR_D(ir_word))))->type_version;
+            class_version3_live = (class_version3_want != 0);
+            if (class_version3_live) {
+                goto rop_Call_Init_class_version3_Live;
+            }
+            goto rop_Call_Init_class_version3_No;
+            rop_Call_Init_class_version3_Live:
+            class_version3_o = PyValue_AsKnownObjectBorrow(class_version3_fn);
+            is_type5_type = ((PyObject *)(class_version3_o))->ob_type;
+            is_type5_flags = FT_ATOMIC_LOAD_UINT64_RELAXED(((PyTypeObject *)(is_type5_type))->tp_flags);
+            is_type5_subclass = ((uint64_t)(is_type5_flags) & (uint64_t)(((uint64_t)(Py_TPFLAGS_TYPE_SUBCLASS))));
+            is_type5_is_type = (is_type5_subclass != 0);
+            is_type_r5 = is_type5_is_type;
+            if (is_type_r5) {
+                goto rop_Call_Init_class_version3_Type;
+            }
+            goto rop_Call_Init_class_version3_No;
+            rop_Call_Init_class_version3_Type:
+            class_version3_t = ((PyTypeObject *)(class_version3_o));
+            class_version3_version = FT_ATOMIC_LOAD_UINT32_RELAXED(((PyTypeObject *)(class_version3_t))->tp_version_tag);
+            class_version3_same = (class_version3_version == class_version3_want);
+            class_version_r3 = class_version3_same;
+            rop_Call_Init_class_version3_rest:
+            if (Py_UNLIKELY(!(class_version_r3))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
             if (Py_UNLIKELY(!_PyRop_InitFrameReady(tstate, PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0))))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
-            recursion_budget3_left = ((PyThreadState *)(tstate))->py_recursion_remaining;
-            recursion_budget3_enough = ((int64_t)(1) < (int64_t)(recursion_budget3_left));
-            recursion_budget_r3 = recursion_budget3_enough;
-            if (Py_UNLIKELY(!(recursion_budget_r3))) {
+            recursion_budget4_left = ((PyThreadState *)(tstate))->py_recursion_remaining;
+            recursion_budget4_enough = ((int64_t)(1) < (int64_t)(recursion_budget4_left));
+            recursion_budget_r4 = recursion_budget4_enough;
+            if (Py_UNLIKELY(!(recursion_budget_r4))) {
                 JUMP_TO_PREDICTED(Call_Generic);
             }
             IR_PUBLISH_IP();
@@ -12528,12 +12570,15 @@ IR_OUTLINED_HOT_JIT_ENTRY(Out_Call_BoundExact_entry)
             }
             c = ret1;
             ROP_ENTER(c, IR_A(ir_word));
-            rop_Call_Init_self_present4_No:
-            self_present_r4 = false;
-            goto rop_Call_Init_self_present4_rest;
+            rop_Call_Init_self_present6_No:
+            self_present_r6 = false;
+            goto rop_Call_Init_self_present6_rest;
             rop_Call_Init_self_absent2_Absent:
             self_absent_r2 = true;
             goto rop_Call_Init_self_absent2_rest;
+            rop_Call_Init_class_version3_No:
+            class_version_r3 = false;
+            goto rop_Call_Init_class_version3_rest;
             rop_Call_Init_Failed:
             PROCESS_ERROR_AT(RAISE, 44, this_instr);
         }
@@ -18991,41 +19036,86 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             IR_PUBLISH_IP_ENTRY();
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_GetAttr_Class_TT);
-            uint32_t admitted_recipe1_tv;
-            uint32_t admitted_recipe1_cv;
-            uint32_t admitted_recipe1_versions;
-            bool admitted_recipe1_live;
-            uint32_t admitted_recipe1_slot;
-            uint32_t admitted_recipe1_read;
-            _PyValueGuarded * admitted_recipe1_value;
-            _PyAttrRecipe admitted_recipe1_r;
+            uint32_t admitted_recipe4_tv;
+            uint32_t admitted_recipe4_cv;
+            uint32_t admitted_recipe4_versions;
+            bool admitted_recipe4_live;
+            uint32_t admitted_recipe4_slot;
+            uint32_t admitted_recipe4_read;
+            _PyValueGuarded * admitted_recipe4_value;
+            _PyAttrRecipe admitted_recipe4_r;
             PyValue *const home_obj = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow v;
             PyObject * o;
+            PyTypeObject * is_type3_type;
+            uint64_t is_type3_flags;
+            uint64_t is_type3_subclass;
+            bool is_type3_is_type;
+            PyTypeObject * class_current1_t;
+            uint32_t class_current1_version;
+            uint32_t class_current1_want;
+            bool class_current1_same;
+            uint32_t class_current1_meta;
+            bool class_current1_any;
             PyValueBorrow cached;
             PyValue result;
             PyValue own_obj = PyValue_NULL;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+            PyTypeObject * instance_version2_type;
+            uint32_t instance_version2_version;
+            uint32_t instance_version2_want;
+            bool instance_version2_same;
             _PyAttrRecipe r;
+            bool class_current_r1;
+            bool instance_version_r2;
+            bool is_type_r3;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B)) == (0));
-            admitted_recipe1_tv = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->type_version;
-            admitted_recipe1_cv = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->dict_version;
-            admitted_recipe1_versions = ((uint32_t)(admitted_recipe1_tv) | (uint32_t)(admitted_recipe1_cv));
-            admitted_recipe1_live = (admitted_recipe1_versions != 0);
-            if (Py_UNLIKELY(!(admitted_recipe1_live))) {
-                goto rop_GetAttr_Class_TT_admitted_recipe1_Absent;
+            admitted_recipe4_tv = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->type_version;
+            admitted_recipe4_cv = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->dict_version;
+            admitted_recipe4_versions = ((uint32_t)(admitted_recipe4_tv) | (uint32_t)(admitted_recipe4_cv));
+            admitted_recipe4_live = (admitted_recipe4_versions != 0);
+            if (Py_UNLIKELY(!(admitted_recipe4_live))) {
+                goto rop_GetAttr_Class_TT_admitted_recipe4_Absent;
             }
-            admitted_recipe1_slot = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->offset;
-            admitted_recipe1_read = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->read_kind;
-            admitted_recipe1_value = (&(((_PyFbAttr *)IR_FB(IR_D(ir_word))))->class_value);
-            admitted_recipe1_r = ((_PyAttrRecipe){.type_version = admitted_recipe1_tv, .aux = admitted_recipe1_cv, .offset = admitted_recipe1_slot, .read_kind = admitted_recipe1_read, .class_value = *(admitted_recipe1_value)});
-            r = admitted_recipe1_r;
+            admitted_recipe4_slot = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->offset;
+            admitted_recipe4_read = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->read_kind;
+            admitted_recipe4_value = (&(((_PyFbAttr *)IR_FB(IR_D(ir_word))))->class_value);
+            admitted_recipe4_r = ((_PyAttrRecipe){.type_version = admitted_recipe4_tv, .aux = admitted_recipe4_cv, .offset = admitted_recipe4_slot, .read_kind = admitted_recipe4_read, .class_value = *(admitted_recipe4_value)});
+            r = admitted_recipe4_r;
             v = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
             if (Py_UNLIKELY(!PyValue_IsPointerSpace(v))) {
                 JUMP_TO_PREDICTED(GetAttr_Generic);
             }
             o = PyValue_AsKnownObjectBorrow(v);
-            if (Py_UNLIKELY(!_PyAttr_ClassCurrent(o, r))) {
+            is_type3_type = ((PyObject *)(o))->ob_type;
+            is_type3_flags = FT_ATOMIC_LOAD_UINT64_RELAXED(((PyTypeObject *)(is_type3_type))->tp_flags);
+            is_type3_subclass = ((uint64_t)(is_type3_flags) & (uint64_t)(((uint64_t)(Py_TPFLAGS_TYPE_SUBCLASS))));
+            is_type3_is_type = (is_type3_subclass != 0);
+            is_type_r3 = is_type3_is_type;
+            if (is_type_r3) {
+                goto rop_GetAttr_Class_TT_class_current1_Type;
+            }
+            goto rop_GetAttr_Class_TT_class_current1_No;
+            rop_GetAttr_Class_TT_class_current1_Type:
+            class_current1_t = ((PyTypeObject *)(o));
+            class_current1_version = FT_ATOMIC_LOAD_UINT32_RELAXED(((PyTypeObject *)(class_current1_t))->tp_version_tag);
+            class_current1_want = (r).aux;
+            class_current1_same = (class_current1_version == class_current1_want);
+            if (class_current1_same) {
+                goto rop_GetAttr_Class_TT_class_current1_Class;
+            }
+            goto rop_GetAttr_Class_TT_class_current1_No;
+            rop_GetAttr_Class_TT_class_current1_Class:
+            class_current1_meta = (r).type_version;
+            class_current1_any = (class_current1_meta == 0);
+            if (class_current1_any) {
+                goto rop_GetAttr_Class_TT_class_current1_Yes;
+            }
+            goto rop_GetAttr_Class_TT_class_current1_Metaclass;
+            rop_GetAttr_Class_TT_class_current1_Yes:
+            class_current_r1 = true;
+            rop_GetAttr_Class_TT_class_current1_rest:
+            if (Py_UNLIKELY(!(class_current_r1))) {
                 JUMP_TO_PREDICTED(GetAttr_Generic);
             }
             cached = _PyValueGuarded_Load((r).class_value);
@@ -19040,8 +19130,19 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             IR_PUBLISH_IP();
             ROP_TAIL_PARK_FIRST(own_obj);
             ROP_TAIL_DISPATCH();
-            rop_GetAttr_Class_TT_admitted_recipe1_Absent:
+            rop_GetAttr_Class_TT_admitted_recipe4_Absent:
             JUMP_TO_PREDICTED(GetAttr_Generic);
+            rop_GetAttr_Class_TT_class_current1_No:
+            class_current_r1 = false;
+            goto rop_GetAttr_Class_TT_class_current1_rest;
+            rop_GetAttr_Class_TT_class_current1_Metaclass:
+            instance_version2_type = ((PyObject *)(o))->ob_type;
+            instance_version2_version = FT_ATOMIC_LOAD_UINT32_RELAXED(((PyTypeObject *)(instance_version2_type))->tp_version_tag);
+            instance_version2_want = (r).type_version;
+            instance_version2_same = (instance_version2_version == instance_version2_want);
+            instance_version_r2 = instance_version2_same;
+            class_current_r1 = instance_version_r2;
+            goto rop_GetAttr_Class_TT_class_current1_rest;
         }
 
         TARGET(GetAttr_Class) {
@@ -19053,41 +19154,86 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             IR_PUBLISH_IP_ENTRY();
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_GetAttr_Class);
-            uint32_t admitted_recipe1_tv;
-            uint32_t admitted_recipe1_cv;
-            uint32_t admitted_recipe1_versions;
-            bool admitted_recipe1_live;
-            uint32_t admitted_recipe1_slot;
-            uint32_t admitted_recipe1_read;
-            _PyValueGuarded * admitted_recipe1_value;
-            _PyAttrRecipe admitted_recipe1_r;
+            uint32_t admitted_recipe4_tv;
+            uint32_t admitted_recipe4_cv;
+            uint32_t admitted_recipe4_versions;
+            bool admitted_recipe4_live;
+            uint32_t admitted_recipe4_slot;
+            uint32_t admitted_recipe4_read;
+            _PyValueGuarded * admitted_recipe4_value;
+            _PyAttrRecipe admitted_recipe4_r;
             PyValue *const home_obj = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow v;
             PyObject * o;
+            PyTypeObject * is_type3_type;
+            uint64_t is_type3_flags;
+            uint64_t is_type3_subclass;
+            bool is_type3_is_type;
+            PyTypeObject * class_current1_t;
+            uint32_t class_current1_version;
+            uint32_t class_current1_want;
+            bool class_current1_same;
+            uint32_t class_current1_meta;
+            bool class_current1_any;
             PyValueBorrow cached;
             PyValue result;
             PyValue own_obj = PyValue_NULL;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
+            PyTypeObject * instance_version2_type;
+            uint32_t instance_version2_version;
+            uint32_t instance_version2_want;
+            bool instance_version2_same;
             _PyAttrRecipe r;
-            admitted_recipe1_tv = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->type_version;
-            admitted_recipe1_cv = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->dict_version;
-            admitted_recipe1_versions = ((uint32_t)(admitted_recipe1_tv) | (uint32_t)(admitted_recipe1_cv));
-            admitted_recipe1_live = (admitted_recipe1_versions != 0);
-            if (Py_UNLIKELY(!(admitted_recipe1_live))) {
-                goto rop_GetAttr_Class_admitted_recipe1_Absent;
+            bool class_current_r1;
+            bool instance_version_r2;
+            bool is_type_r3;
+            admitted_recipe4_tv = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->type_version;
+            admitted_recipe4_cv = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->dict_version;
+            admitted_recipe4_versions = ((uint32_t)(admitted_recipe4_tv) | (uint32_t)(admitted_recipe4_cv));
+            admitted_recipe4_live = (admitted_recipe4_versions != 0);
+            if (Py_UNLIKELY(!(admitted_recipe4_live))) {
+                goto rop_GetAttr_Class_admitted_recipe4_Absent;
             }
-            admitted_recipe1_slot = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->offset;
-            admitted_recipe1_read = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->read_kind;
-            admitted_recipe1_value = (&(((_PyFbAttr *)IR_FB(IR_D(ir_word))))->class_value);
-            admitted_recipe1_r = ((_PyAttrRecipe){.type_version = admitted_recipe1_tv, .aux = admitted_recipe1_cv, .offset = admitted_recipe1_slot, .read_kind = admitted_recipe1_read, .class_value = *(admitted_recipe1_value)});
-            r = admitted_recipe1_r;
+            admitted_recipe4_slot = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->offset;
+            admitted_recipe4_read = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->read_kind;
+            admitted_recipe4_value = (&(((_PyFbAttr *)IR_FB(IR_D(ir_word))))->class_value);
+            admitted_recipe4_r = ((_PyAttrRecipe){.type_version = admitted_recipe4_tv, .aux = admitted_recipe4_cv, .offset = admitted_recipe4_slot, .read_kind = admitted_recipe4_read, .class_value = *(admitted_recipe4_value)});
+            r = admitted_recipe4_r;
             v = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
             if (Py_UNLIKELY(!PyValue_IsPointerSpace(v))) {
                 JUMP_TO_PREDICTED(GetAttr_Generic);
             }
             o = PyValue_AsKnownObjectBorrow(v);
-            if (Py_UNLIKELY(!_PyAttr_ClassCurrent(o, r))) {
+            is_type3_type = ((PyObject *)(o))->ob_type;
+            is_type3_flags = FT_ATOMIC_LOAD_UINT64_RELAXED(((PyTypeObject *)(is_type3_type))->tp_flags);
+            is_type3_subclass = ((uint64_t)(is_type3_flags) & (uint64_t)(((uint64_t)(Py_TPFLAGS_TYPE_SUBCLASS))));
+            is_type3_is_type = (is_type3_subclass != 0);
+            is_type_r3 = is_type3_is_type;
+            if (is_type_r3) {
+                goto rop_GetAttr_Class_class_current1_Type;
+            }
+            goto rop_GetAttr_Class_class_current1_No;
+            rop_GetAttr_Class_class_current1_Type:
+            class_current1_t = ((PyTypeObject *)(o));
+            class_current1_version = FT_ATOMIC_LOAD_UINT32_RELAXED(((PyTypeObject *)(class_current1_t))->tp_version_tag);
+            class_current1_want = (r).aux;
+            class_current1_same = (class_current1_version == class_current1_want);
+            if (class_current1_same) {
+                goto rop_GetAttr_Class_class_current1_Class;
+            }
+            goto rop_GetAttr_Class_class_current1_No;
+            rop_GetAttr_Class_class_current1_Class:
+            class_current1_meta = (r).type_version;
+            class_current1_any = (class_current1_meta == 0);
+            if (class_current1_any) {
+                goto rop_GetAttr_Class_class_current1_Yes;
+            }
+            goto rop_GetAttr_Class_class_current1_Metaclass;
+            rop_GetAttr_Class_class_current1_Yes:
+            class_current_r1 = true;
+            rop_GetAttr_Class_class_current1_rest:
+            if (Py_UNLIKELY(!(class_current_r1))) {
                 JUMP_TO_PREDICTED(GetAttr_Generic);
             }
             cached = _PyValueGuarded_Load((r).class_value);
@@ -19113,8 +19259,19 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             ROP_TAIL_PARK(old_dst);
             rop_GetAttr_Class_Tail0_Rest2:
             ROP_TAIL_DISPATCH();
-            rop_GetAttr_Class_admitted_recipe1_Absent:
+            rop_GetAttr_Class_admitted_recipe4_Absent:
             JUMP_TO_PREDICTED(GetAttr_Generic);
+            rop_GetAttr_Class_class_current1_No:
+            class_current_r1 = false;
+            goto rop_GetAttr_Class_class_current1_rest;
+            rop_GetAttr_Class_class_current1_Metaclass:
+            instance_version2_type = ((PyObject *)(o))->ob_type;
+            instance_version2_version = FT_ATOMIC_LOAD_UINT32_RELAXED(((PyTypeObject *)(instance_version2_type))->tp_version_tag);
+            instance_version2_want = (r).type_version;
+            instance_version2_same = (instance_version2_version == instance_version2_want);
+            instance_version_r2 = instance_version2_same;
+            class_current_r1 = instance_version_r2;
+            goto rop_GetAttr_Class_class_current1_rest;
         }
 
         TARGET(GetAttr_NonDescriptorValues) {
@@ -20073,14 +20230,14 @@ IR_OUTLINED_FN(Cold_GetMethod_ClassMethod_builtin_metaclass1_No) {
     _PyIRWord *const this_instr = next_instr;
     (void)this_instr;
     next_instr += 2;
-    uint32_t admitted_recipe2_tv;
-    uint32_t admitted_recipe2_cv;
-    uint32_t admitted_recipe2_versions;
-    bool admitted_recipe2_live;
-    uint32_t admitted_recipe2_slot;
-    uint32_t admitted_recipe2_read;
-    _PyValueGuarded * admitted_recipe2_value;
-    _PyAttrRecipe admitted_recipe2_r;
+    uint32_t admitted_recipe5_tv;
+    uint32_t admitted_recipe5_cv;
+    uint32_t admitted_recipe5_versions;
+    bool admitted_recipe5_live;
+    uint32_t admitted_recipe5_slot;
+    uint32_t admitted_recipe5_read;
+    _PyValueGuarded * admitted_recipe5_value;
+    _PyAttrRecipe admitted_recipe5_r;
     PyValue *const home_obj = &IR_SLOT(IR_C(ir_word));
     PyValueBorrow v;
     PyObject * o;
@@ -20088,6 +20245,16 @@ IR_OUTLINED_FN(Cold_GetMethod_ClassMethod_builtin_metaclass1_No) {
     PyTypeObject * builtin_metaclass1_type;
     PyTypeObject * builtin_metaclass1_of;
     bool builtin_metaclass1_exact;
+    PyTypeObject * is_type4_type;
+    uint64_t is_type4_flags;
+    uint64_t is_type4_subclass;
+    bool is_type4_is_type;
+    PyTypeObject * class_current2_t;
+    uint32_t class_current2_version;
+    uint32_t class_current2_want;
+    bool class_current2_same;
+    uint32_t class_current2_meta;
+    bool class_current2_any;
     PyValueBorrow target;
     PyValue method;
     PyValue receiver;
@@ -20095,8 +20262,15 @@ IR_OUTLINED_FN(Cold_GetMethod_ClassMethod_builtin_metaclass1_No) {
     PyValue *const home_callable = &IR_SLOT(IR_A(ir_word));
     PyValue old_self_dst;
     PyValue *const home_self_dst = &IR_SLOT(IR_B(ir_word));
+    PyTypeObject * instance_version3_type;
+    uint32_t instance_version3_version;
+    uint32_t instance_version3_want;
+    bool instance_version3_same;
     _PyAttrRecipe r;
     bool builtin_metaclass_r1;
+    bool class_current_r2;
+    bool instance_version_r3;
+    bool is_type_r4;
     { const rop_in_Cold_GetMethod_ClassMethod_builtin_metaclass1_No *ir_in = IR_OUTLINE_IN(rop_in_Cold_GetMethod_ClassMethod_builtin_metaclass1_No);
       o = ir_in->o;
       r = ir_in->r;
@@ -20106,7 +20280,35 @@ IR_OUTLINED_FN(Cold_GetMethod_ClassMethod_builtin_metaclass1_No) {
     if (Py_UNLIKELY(!(builtin_metaclass_r1))) {
         JUMP_TO_PREDICTED(GetMethod_Generic);
     }
-    if (Py_UNLIKELY(!_PyAttr_ClassCurrent(o, r))) {
+    is_type4_type = ((PyObject *)(o))->ob_type;
+    is_type4_flags = FT_ATOMIC_LOAD_UINT64_RELAXED(((PyTypeObject *)(is_type4_type))->tp_flags);
+    is_type4_subclass = ((uint64_t)(is_type4_flags) & (uint64_t)(((uint64_t)(Py_TPFLAGS_TYPE_SUBCLASS))));
+    is_type4_is_type = (is_type4_subclass != 0);
+    is_type_r4 = is_type4_is_type;
+    if (is_type_r4) {
+        goto rop_GetMethod_ClassMethod_class_current2_Type;
+    }
+    goto rop_GetMethod_ClassMethod_class_current2_No;
+    rop_GetMethod_ClassMethod_class_current2_Type:
+    class_current2_t = ((PyTypeObject *)(o));
+    class_current2_version = FT_ATOMIC_LOAD_UINT32_RELAXED(((PyTypeObject *)(class_current2_t))->tp_version_tag);
+    class_current2_want = (r).aux;
+    class_current2_same = (class_current2_version == class_current2_want);
+    if (class_current2_same) {
+        goto rop_GetMethod_ClassMethod_class_current2_Class;
+    }
+    goto rop_GetMethod_ClassMethod_class_current2_No;
+    rop_GetMethod_ClassMethod_class_current2_Class:
+    class_current2_meta = (r).type_version;
+    class_current2_any = (class_current2_meta == 0);
+    if (class_current2_any) {
+        goto rop_GetMethod_ClassMethod_class_current2_Yes;
+    }
+    goto rop_GetMethod_ClassMethod_class_current2_Metaclass;
+    rop_GetMethod_ClassMethod_class_current2_Yes:
+    class_current_r2 = true;
+    rop_GetMethod_ClassMethod_class_current2_rest:
+    if (Py_UNLIKELY(!(class_current_r2))) {
         JUMP_TO_PREDICTED(GetMethod_Generic);
     }
     target = _PyAttr_ClassMethodFunction(r);
@@ -20139,6 +20341,17 @@ IR_OUTLINED_FN(Cold_GetMethod_ClassMethod_builtin_metaclass1_No) {
     rop_GetMethod_ClassMethod_builtin_metaclass1_No:
     builtin_metaclass_r1 = false;
     goto rop_GetMethod_ClassMethod_builtin_metaclass1_rest;
+    rop_GetMethod_ClassMethod_class_current2_No:
+    class_current_r2 = false;
+    goto rop_GetMethod_ClassMethod_class_current2_rest;
+    rop_GetMethod_ClassMethod_class_current2_Metaclass:
+    instance_version3_type = ((PyObject *)(o))->ob_type;
+    instance_version3_version = FT_ATOMIC_LOAD_UINT32_RELAXED(((PyTypeObject *)(instance_version3_type))->tp_version_tag);
+    instance_version3_want = (r).type_version;
+    instance_version3_same = (instance_version3_version == instance_version3_want);
+    instance_version_r3 = instance_version3_same;
+    class_current_r2 = instance_version_r3;
+    goto rop_GetMethod_ClassMethod_class_current2_rest;
 }
 IR_OUTLINED_JIT_ENTRY(Cold_GetMethod_ClassMethod_builtin_metaclass1_No)
 #endif
@@ -20152,14 +20365,14 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetMethod_ClassMethod_builtin_metaclass1_No)
             IR_PUBLISH_IP_ENTRY();
             next_instr += 2;
             INSTRUCTION_STATS(ROP_HANDLER_GetMethod_ClassMethod);
-            uint32_t admitted_recipe2_tv;
-            uint32_t admitted_recipe2_cv;
-            uint32_t admitted_recipe2_versions;
-            bool admitted_recipe2_live;
-            uint32_t admitted_recipe2_slot;
-            uint32_t admitted_recipe2_read;
-            _PyValueGuarded * admitted_recipe2_value;
-            _PyAttrRecipe admitted_recipe2_r;
+            uint32_t admitted_recipe5_tv;
+            uint32_t admitted_recipe5_cv;
+            uint32_t admitted_recipe5_versions;
+            bool admitted_recipe5_live;
+            uint32_t admitted_recipe5_slot;
+            uint32_t admitted_recipe5_read;
+            _PyValueGuarded * admitted_recipe5_value;
+            _PyAttrRecipe admitted_recipe5_r;
             PyValue *const home_obj = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow v;
             PyObject * o;
@@ -20167,6 +20380,16 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetMethod_ClassMethod_builtin_metaclass1_No)
             PyTypeObject * builtin_metaclass1_type;
             PyTypeObject * builtin_metaclass1_of;
             bool builtin_metaclass1_exact;
+            PyTypeObject * is_type4_type;
+            uint64_t is_type4_flags;
+            uint64_t is_type4_subclass;
+            bool is_type4_is_type;
+            PyTypeObject * class_current2_t;
+            uint32_t class_current2_version;
+            uint32_t class_current2_want;
+            bool class_current2_same;
+            uint32_t class_current2_meta;
+            bool class_current2_any;
             PyValueBorrow target;
             PyValue method;
             PyValue receiver;
@@ -20174,20 +20397,27 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetMethod_ClassMethod_builtin_metaclass1_No)
             PyValue *const home_callable = &IR_SLOT(IR_A(ir_word));
             PyValue old_self_dst;
             PyValue *const home_self_dst = &IR_SLOT(IR_B(ir_word));
+            PyTypeObject * instance_version3_type;
+            uint32_t instance_version3_version;
+            uint32_t instance_version3_want;
+            bool instance_version3_same;
             _PyAttrRecipe r;
             bool builtin_metaclass_r1;
-            admitted_recipe2_tv = (((_PyFbAttr *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff))))->type_version;
-            admitted_recipe2_cv = (((_PyFbAttr *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff))))->dict_version;
-            admitted_recipe2_versions = ((uint32_t)(admitted_recipe2_tv) | (uint32_t)(admitted_recipe2_cv));
-            admitted_recipe2_live = (admitted_recipe2_versions != 0);
-            if (Py_UNLIKELY(!(admitted_recipe2_live))) {
-                goto rop_GetMethod_ClassMethod_admitted_recipe2_Absent;
+            bool class_current_r2;
+            bool instance_version_r3;
+            bool is_type_r4;
+            admitted_recipe5_tv = (((_PyFbAttr *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff))))->type_version;
+            admitted_recipe5_cv = (((_PyFbAttr *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff))))->dict_version;
+            admitted_recipe5_versions = ((uint32_t)(admitted_recipe5_tv) | (uint32_t)(admitted_recipe5_cv));
+            admitted_recipe5_live = (admitted_recipe5_versions != 0);
+            if (Py_UNLIKELY(!(admitted_recipe5_live))) {
+                goto rop_GetMethod_ClassMethod_admitted_recipe5_Absent;
             }
-            admitted_recipe2_slot = (((_PyFbAttr *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff))))->offset;
-            admitted_recipe2_read = (((_PyFbAttr *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff))))->read_kind;
-            admitted_recipe2_value = (&(((_PyFbAttr *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff))))->class_value);
-            admitted_recipe2_r = ((_PyAttrRecipe){.type_version = admitted_recipe2_tv, .aux = admitted_recipe2_cv, .offset = admitted_recipe2_slot, .read_kind = admitted_recipe2_read, .class_value = *(admitted_recipe2_value)});
-            r = admitted_recipe2_r;
+            admitted_recipe5_slot = (((_PyFbAttr *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff))))->offset;
+            admitted_recipe5_read = (((_PyFbAttr *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff))))->read_kind;
+            admitted_recipe5_value = (&(((_PyFbAttr *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff))))->class_value);
+            admitted_recipe5_r = ((_PyAttrRecipe){.type_version = admitted_recipe5_tv, .aux = admitted_recipe5_cv, .offset = admitted_recipe5_slot, .read_kind = admitted_recipe5_read, .class_value = *(admitted_recipe5_value)});
+            r = admitted_recipe5_r;
             v = PyValue_Borrow(IR_HOME_LOAD(home_obj, C, 0));
             if (Py_UNLIKELY(!PyValue_IsPointerSpace(v))) {
                 JUMP_TO_PREDICTED(GetMethod_Generic);
@@ -20204,7 +20434,35 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetMethod_ClassMethod_builtin_metaclass1_No)
             if (Py_UNLIKELY(!(builtin_metaclass_r1))) {
                 JUMP_TO_PREDICTED(GetMethod_Generic);
             }
-            if (Py_UNLIKELY(!_PyAttr_ClassCurrent(o, r))) {
+            is_type4_type = ((PyObject *)(o))->ob_type;
+            is_type4_flags = FT_ATOMIC_LOAD_UINT64_RELAXED(((PyTypeObject *)(is_type4_type))->tp_flags);
+            is_type4_subclass = ((uint64_t)(is_type4_flags) & (uint64_t)(((uint64_t)(Py_TPFLAGS_TYPE_SUBCLASS))));
+            is_type4_is_type = (is_type4_subclass != 0);
+            is_type_r4 = is_type4_is_type;
+            if (is_type_r4) {
+                goto rop_GetMethod_ClassMethod_class_current2_Type;
+            }
+            goto rop_GetMethod_ClassMethod_class_current2_No;
+            rop_GetMethod_ClassMethod_class_current2_Type:
+            class_current2_t = ((PyTypeObject *)(o));
+            class_current2_version = FT_ATOMIC_LOAD_UINT32_RELAXED(((PyTypeObject *)(class_current2_t))->tp_version_tag);
+            class_current2_want = (r).aux;
+            class_current2_same = (class_current2_version == class_current2_want);
+            if (class_current2_same) {
+                goto rop_GetMethod_ClassMethod_class_current2_Class;
+            }
+            goto rop_GetMethod_ClassMethod_class_current2_No;
+            rop_GetMethod_ClassMethod_class_current2_Class:
+            class_current2_meta = (r).type_version;
+            class_current2_any = (class_current2_meta == 0);
+            if (class_current2_any) {
+                goto rop_GetMethod_ClassMethod_class_current2_Yes;
+            }
+            goto rop_GetMethod_ClassMethod_class_current2_Metaclass;
+            rop_GetMethod_ClassMethod_class_current2_Yes:
+            class_current_r2 = true;
+            rop_GetMethod_ClassMethod_class_current2_rest:
+            if (Py_UNLIKELY(!(class_current_r2))) {
                 JUMP_TO_PREDICTED(GetMethod_Generic);
             }
             target = _PyAttr_ClassMethodFunction(r);
@@ -20234,7 +20492,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetMethod_ClassMethod_builtin_metaclass1_No)
             ROP_TAIL_PARK(old_self_dst);
             rop_GetMethod_ClassMethod_Tail0_Rest2:
             ROP_TAIL_DISPATCH();
-            rop_GetMethod_ClassMethod_admitted_recipe2_Absent:
+            rop_GetMethod_ClassMethod_admitted_recipe5_Absent:
             JUMP_TO_PREDICTED(GetMethod_Generic);
             rop_GetMethod_ClassMethod_builtin_metaclass1_No:
             { rop_in_Cold_GetMethod_ClassMethod_builtin_metaclass1_No *ir_in = IR_OUTLINE_IN(rop_in_Cold_GetMethod_ClassMethod_builtin_metaclass1_No);
@@ -20242,6 +20500,17 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetMethod_ClassMethod_builtin_metaclass1_No)
               ir_in->r = r;
             }
             IR_OUTLINE_GOTO(Cold_GetMethod_ClassMethod_builtin_metaclass1_No);
+            rop_GetMethod_ClassMethod_class_current2_No:
+            class_current_r2 = false;
+            goto rop_GetMethod_ClassMethod_class_current2_rest;
+            rop_GetMethod_ClassMethod_class_current2_Metaclass:
+            instance_version3_type = ((PyObject *)(o))->ob_type;
+            instance_version3_version = FT_ATOMIC_LOAD_UINT32_RELAXED(((PyTypeObject *)(instance_version3_type))->tp_version_tag);
+            instance_version3_want = (r).type_version;
+            instance_version3_same = (instance_version3_version == instance_version3_want);
+            instance_version_r3 = instance_version3_same;
+            class_current_r2 = instance_version_r3;
+            goto rop_GetMethod_ClassMethod_class_current2_rest;
         }
 
         TARGET(GetItem_Getitem) {

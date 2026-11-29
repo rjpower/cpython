@@ -535,6 +535,48 @@ class DictViewTests(unittest.TestCase):
         self.assertIn("(key == n)", text)
 
 
+# A class's own version: obj.IsType proves the Type layout for a metaclass
+# instance as well as for an exact type
+TYPE_READ = """\
+macro obj.TestClass(%o: Obj, %want: U32)
+  -> Bool
+  effects(reads)
+  feedback()
+  c _PyTest_Class
+{
+^entry:
+  %is_type = obj.IsType %o : Bool
+  cf.Branch %is_type -> ^Type, ^No
+^Type:
+  %t = obj.As %o, Type : Obj<Type>
+  %version = obj.LoadField %t, Type.version : U32
+  %same = arith.Eq %version, %want : Bool
+  cf.Exit %same
+^No:
+  cf.Exit false
+}
+"""
+
+
+class TypeViewTests(unittest.TestCase):
+    """Layout Type's view fact obj.IsType beside its exact type"""
+
+    def test_verified(self):
+        self.assertEqual(verified(TYPE_READ), [])
+
+    def test_as_needs_the_exact_type_or_the_view(self):
+        src = TYPE_READ.replace("cf.Branch %is_type -> ^Type, ^No",
+                                "cf.Branch %is_type -> ^No, ^Type")
+        self.assertIn("facts: obj.As o, Type requires obj.IsExact(o, type) or obj.IsType(o), "
+                      "which no dominating fact proves", verified(src))
+
+    def test_c(self):
+        text = view_c(TYPE_READ)
+        self.assertIn("((uint64_t)(Py_TPFLAGS_TYPE_SUBCLASS))", text)
+        self.assertIn("FT_ATOMIC_LOAD_UINT32_RELAXED(", text)
+        self.assertIn("->tp_version_tag", text)
+
+
 # The recipe's guarded word as a borrow, duplicated before anything can
 # reenter; @run stands for a row that runs Python
 GUARDED = """\

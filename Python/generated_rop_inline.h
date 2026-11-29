@@ -402,6 +402,8 @@ static_assert(_Generic(((_PyGlobalRecipe *)0)->index, uint32_t: 1, default: 0),
 /* The constants with one value in every build (`const ... = N`) */
 static_assert((Py_TPFLAGS_HEAPTYPE) == 512,
               "const obj.HeapTypeFlag: Py_TPFLAGS_HEAPTYPE is not 512");
+static_assert((Py_TPFLAGS_TYPE_SUBCLASS) == 2147483648,
+              "const obj.TypeSubclassFlag: Py_TPFLAGS_TYPE_SUBCLASS is not 2147483648");
 static_assert((DICT_KEYS_GENERAL) == 0,
               "const obj.DictKeysGeneral: DICT_KEYS_GENERAL is not 0");
 static_assert((DICT_KEYS_UNICODE) == 1,

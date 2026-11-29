@@ -2,6 +2,8 @@
 
 // Py_TPFLAGS_HEAPTYPE: Type.flags of a type that type_new made
 const obj.HeapTypeFlag: U64 c Py_TPFLAGS_HEAPTYPE = 512;
+// Py_TPFLAGS_TYPE_SUBCLASS: Type.flags of type and of every metaclass
+const obj.TypeSubclassFlag: U64 c Py_TPFLAGS_TYPE_SUBCLASS = 2147483648;
 
 // The kinds of a keys object (DictKeys.kind)
 const obj.DictKeysGeneral: U8 c DICT_KEYS_GENERAL = 0;
@@ -332,4 +334,19 @@ macro obj.IsHeapType(%t: Obj<Type>)
   %heap = arith.And %flags, %heap_type_flag : U64
   %is_heap = arith.Ne %heap, 0 : Bool
   cf.Exit %is_heap
+}
+
+macro obj.IsType(%o: Obj)
+  -> Bool
+  effects(reads(Object.type, Type.flags))
+  feedback()
+  test(obj.IsType(o))
+{
+^entry:
+  %type = obj.LoadField %o, Object.type : Obj<Type>
+  %flags = obj.LoadField %type, Type.flags : U64
+  %type_subclass_flag = obj.TypeSubclassFlag : U64
+  %subclass = arith.And %flags, %type_subclass_flag : U64
+  %is_type = arith.Ne %subclass, 0 : Bool
+  cf.Exit %is_type
 }

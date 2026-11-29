@@ -235,9 +235,9 @@ def check_layouts(layouts: Layouts, report: Callable[[SrcSpan, str, str], None])
             if OBJECT not in chain:
                 report(lay.span, name, f"layout {name} exact({lay.exact.name}): an exact "
                        f"type proves an object layout; {name} does not descend from Object")
-        if lay.view is not None and (lay.parent is None or lay.exact is not None):
+        if lay.view is not None and lay.parent is None:
             report(lay.span, name, f"layout {name} view({lay.view.spelling}): a view "
-                   "narrows a parent layout that no exact type proves")
+                   "narrows a parent layout")
         if lay.role is not None:
             assert lay.schema is not None
             key = (lay.schema, lay.role)

@@ -759,6 +759,16 @@ call_take_operands(PyValue *slots, const _PyIRWord *head, int first, int count,
     _PyEval_call_take_loop(slots, head, first, count, dest);
 }
 
+/* A cf.Each that moves operands first .. first + count - 1 of the call at
+ * head into dest (rop_cgen.take_range): the owners, as own.Take a[k] takes
+ * each, read one operand word per IR_OPERANDS_PER_WORD operands. */
+static inline Py_ALWAYS_INLINE void
+_PyRop_TakeRange(_PyInterpreterFrame *frame, const _PyIRWord *head, int first, int count,
+                 PyValue *dest)
+{
+    call_take_operands(_PyFrame_Slots(frame), head, first, count, dest);
+}
+
 /* Release the callable operand of a call, a temporary that the call owns. */
 static inline void
 call_release_callable(_PyInterpreterFrame *frame, _PyIRWord word)
@@ -769,6 +779,16 @@ call_release_callable(_PyInterpreterFrame *frame, _PyIRWord word)
         *home = PyValue_NULL;
         PyValue_XCLOSE(owner);
     }
+}
+
+/* @release_callable (Python/register_ops/calls.rop): fn is the callable's
+ * home, IR_B of the call at head */
+static inline Py_ALWAYS_INLINE void
+_PyRop_ReleaseCallable(_PyInterpreterFrame *frame, PyValue *fn, const _PyIRWord *head)
+{
+    assert(fn == &_PyFrame_Slots(frame)[IR_B(head[0])]);
+    (void)fn;
+    call_release_callable(frame, head[0]);
 }
 
 /* The plain return, certified RETURN_VALUE_EMPTY: retire a thread frame whose
@@ -869,6 +889,20 @@ rop_call_self_state(_PyInterpreterFrame *frame, const _PyIRWord *head)
     return PyValue_IsNull(self) ? 0 : CALL_SELF_PRESENT;
 }
 
+/* frame.HasSelf and frame.SelfOperand (Python/register_ops/lib/call.rop) */
+static inline Py_ALWAYS_INLINE bool
+_PyRop_CallHasSelf(const _PyIRWord *head)
+{
+    return _PyIR_CallHasSelf(head[0]);
+}
+
+static inline Py_ALWAYS_INLINE PyValueBorrow
+_PyRop_CallSelfOperand(_PyInterpreterFrame *frame, const _PyIRWord *head)
+{
+    assert(_PyIR_CallHasSelf(head[0]));
+    return PyValue_Borrow(_PyFrame_Slots(frame)[_PyIR_CallOperand(head, 0)]);
+}
+
 /* The number of arguments the callee receives: the operands, less a self
  * that is NULL at run time */
 static inline int
@@ -880,19 +914,6 @@ rop_call_argcount(_PyInterpreterFrame *frame, const _PyIRWord *head)
         n--;
     }
     return n;
-}
-
-/* Classification checked co_argcount, which the version fixes, against the
- * word's operands, with the self operand present or not (_PyFbCallee): of
- * the count, only that presence varies at run time. */
-static inline Py_ALWAYS_INLINE bool
-_PyRop_ExactPositional(_PyInterpreterFrame *frame, const _PyIRWord *head,
-                       const _PyFbCall *fb)
-{
-    if (!_PyIR_CallHasSelf(head[0])) {
-        return true;
-    }
-    return (rop_call_self_state(frame, head) != 0) == fb->callee.self_present;
 }
 
 /* The header fields of a new frame that follow from its function, which
@@ -912,12 +933,6 @@ _PyRop_FrameExecInit(_PyInterpreterFrame *child, _PyFbCallee *callee)
     if (callee->closure) {
         _PyFrame_CopyFreeVars(child, code);
     }
-}
-
-static inline bool
-_PyRop_SelfAbsent(_PyInterpreterFrame *frame, const _PyIRWord *head)
-{
-    return rop_call_self_state(frame, head) == 0;
 }
 
 static inline bool
@@ -1558,22 +1573,6 @@ static inline void _PyRop_RetireFrame(PyThreadState *tstate,
                                       _PyInterpreterFrame *dying);
 static inline void _PyRop_RetireFrameEmpty(PyThreadState *tstate,
                                            _PyInterpreterFrame *dying);
-
-/* The value goes to the caller's return slot (_PyFrame_SetReturnValue());
- * the close of what the slot held drains on its zero path, so that its
- * finalizers run before the caller goes on */
-static inline Py_ALWAYS_INLINE _PyInstr *
-_PyRop_Deliver(_PyInterpreterFrame *caller, PyValue v)
-{
-    assert(_PyValue_IsHome(v));
-    assert(caller->owner == FRAME_OWNED_BY_INTERPRETER ||
-           caller->return_slot < _PyFrame_NumSlots(caller));
-    PyValue old = caller->base[caller->return_slot];
-    caller->base[caller->return_slot] = v;
-    _PyValue_CheckHome(v);
-    _PyValue_XCloseDraining(old);
-    return caller->return_pc;
-}
 
 static inline void
 _PyRop_LeaveActivation(PyThreadState *tstate, _PyInterpreterFrame *frame)
@@ -3269,12 +3268,6 @@ static inline int
 rop_call_oparg(const _PyIRWord *head)
 {
     return (int)IR_C(head[0]) - _PyIR_CallHasSelf(head[0]);
-}
-
-static inline bool
-_PyRop_SelfPresent(_PyInterpreterFrame *frame, const _PyIRWord *head)
-{
-    return rop_call_self_state(frame, head) != 0;
 }
 
 static inline bool

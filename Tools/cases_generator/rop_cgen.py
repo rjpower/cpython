@@ -79,12 +79,16 @@ INLINE_RELEASES = ("_PyValue_XCloseDraining(", "_PyRop_SpendArgs(", "_PyRop_Clos
 # The statements that may stand in a run of such releases
 RELEASE_RUN = INLINE_RELEASES + ("ROP_TAIL_CLOSE(", "IR_STUB_ESCAPE();",
                                  "ROP_EXIT_DRAIN", "if (!(ir_word & ", "    ", "}")
+# A copy of one C local to another, which a macro's result makes on its way
+# to the exit, and the label of the macro's rest use nothing that a release
+# can invalidate: they may stand in a run too
+RELEASE_RUN_COPY = re.compile(r"\s*(\w+ = \w+;|\w+:)$")
 # The statements that may end a run of releases: the word's exit, or an
 # event or poll that runs Python itself.  The verifier lets borrows and facts
 # cross a release (rop_verify.REENTRY), which holds only while a drain
 # comes after the arm's last use of them: a run is the end of its arm.
 AFTER_RELEASE_RUN = re.compile(
-    r"(DISPATCH\(\);|IR_OUTLINE_DISPATCH\(\);|IR_REDIRECT\(\);|PROCESS_ERROR_AT\("
+    r"(DISPATCH\(\);|IR_OUTLINE_DISPATCH\(\);|IR_REDIRECT\(\);|ROP_RETURN\(|PROCESS_ERROR_AT\("
     r"|if \(_PyRop_Polls\(|\w+ = _PyRop_(EndPoll|BranchEvent|SendExitEvent)\()")
 
 
@@ -604,6 +608,59 @@ class ColdRegion:
     hot: bool = False
 
 
+@dataclass(frozen=True)
+class TakeRange:
+    """A cf.Each that moves operand a[k + first] of an argument descriptor
+    into element k + dest of a value-word array field of base"""
+    span: str
+    first: Expr | None
+    base: Expr
+    ref: FieldRef
+    dest: Expr | None
+
+
+def take_range(program: Program, s: Each) -> TakeRange | None:
+    """The move loop `%j = arith.Add %first, %k; %x = own.Take a[%j];
+    obj.InitField %c, L.f[%k + d], %x`, each Add optional, or None.  Such a
+    loop is the operands' range move, which reads each operand word once
+    instead of decoding operand j each time (loop idiom recognition)."""
+    inner = {b.name for b in s.body if isinstance(b, Let)}
+    offsets: dict[str, Expr | None] = {s.index: None}
+    take: tuple[str, str, Expr | None] | None = None   # x, a, first
+    for b in s.body:
+        if not isinstance(b, Let) or not isinstance(b.value, Call):
+            return None
+        c = b.value
+        if c.callee == "arith.Add" and len(c.args) == 2:
+            x, y = c.args
+            if isinstance(y, Name) and y.name == s.index:
+                x, y = y, x
+            if not (isinstance(x, Name) and x.name == s.index) or (
+                    isinstance(y, Name) and y.name in inner):
+                return None
+            offsets[b.name] = y
+        elif c.callee == "own.Take" and len(c.args) == 2 and take is None:
+            a, j = c.args
+            if not (isinstance(a, Name) and isinstance(j, Name) and j.name in offsets):
+                return None
+            take = (b.name, a.name, offsets[j.name])
+        elif c.callee == INIT_FIELD and take is not None and b is s.body[-1]:
+            base, ref, v = c.args
+            if not (isinstance(ref, FieldRef) and isinstance(ref.index, Name)
+                    and ref.index.name in offsets
+                    and isinstance(v, Name) and v.name == take[0]):
+                return None
+            f = program.layouts.field(ref.layout, ref.field)
+            assert f is not None
+            kind = rop_layouts.element_kind(f.kind, True)
+            if not (isinstance(kind, WordKind) and kind.owned):
+                return None
+            return TakeRange(take[1], take[2], base, ref, offsets[ref.index.name])
+        else:
+            return None
+    return None
+
+
 class ArmLowerer:
     def __init__(self, program: Program, arm: Arm, numbers: Mapping[str, int],
                  points: Mapping[str, int], generic: Mapping[str, str | None],
@@ -704,7 +761,8 @@ class ArmLowerer:
             self.released_inline = True
         self.lines += [f"_PyValue_XCloseDraining({v});" for v in self.pending_closes]
         self.pending_closes = []
-        if self.released_inline and not line.startswith(RELEASE_RUN):
+        if self.released_inline and not (line.startswith(RELEASE_RUN)
+                                         or RELEASE_RUN_COPY.match(line)):
             if not AFTER_RELEASE_RUN.match(line):
                 raise AssertionError(f"{self.arm.name}: an inline release, which "
                                      f"may drain, precedes {line!r}, not the word's exit")
@@ -841,6 +899,8 @@ class ArmLowerer:
                 return HandleType(Handle.B)
             if e.callee in ("own.Dup", "own.Take"):
                 return HandleType(Handle.O)
+            if e.callee == "own.Close":
+                return ScalarType(Scalar.Unit)
             if e.callee == "fb.Candidate":
                 return None
             if e.callee == "val.Count":
@@ -1201,8 +1261,11 @@ class ArmLowerer:
         if isinstance(kind, PtrKind) and isinstance(v, Nat):
             value = "NULL"
         elif isinstance(kind, PtrKind):
-            if kind.own:
-                # The owner's count moves into the pointer
+            if kind.own and isinstance(v, Name) and self.current_facts.is_object(v.name):
+                # The owner's count moves into the pointer; an owner that is
+                # proven an object needs no test of its word
+                value = f"_PyValue_ObjectOwnerSteal({value})"
+            elif kind.own:
                 value = f"PyValue_AsKnownObjectSteal({value})"
             value = f"({rop_layouts.ctype_of(self.program.layouts, kind)})({value})"
         self.emit(f"{self.field_lvalue(ref, base)} = {value};")
@@ -1220,6 +1283,10 @@ class ArmLowerer:
         if e.callee == "own.Dup":
             (arg,) = e.args
             return f"PyValue_DUP({self.expr_text(arg)})"
+        if e.callee == "own.Close":
+            # A close drains the finalizers its zero path queued
+            (arg,) = e.args
+            return f"_PyValue_XCloseDraining({self.expr_text(arg)})"
         if e.callee == "own.Take" and len(e.args) == 2:
             # own.Take a[k]: operand k of an argument descriptor
             span, index = e.args
@@ -1558,7 +1625,7 @@ class ArmLowerer:
         self.acquired = set(self.acquired_in[label])
         for i, s in enumerate(block.stmts):
             self.current_facts = facts_at(self.program, self.facts_in[label], block, i,
-                                          self.info.tests)
+                                          self.info)
             self.lower_stmt(s)
         self.lower_term(block, label)
 
@@ -1580,9 +1647,13 @@ class ArmLowerer:
     def lower_each(self, s: Each) -> None:
         """cf.Each: a C loop over the index; the bounds are values read
         before it (rop_verify.check_bound)"""
+        lo, hi = self.expr(s.lo), self.expr(s.hi)
+        move = take_range(self.program, s)
+        if move is not None and self.is_vector(move.span):
+            self.lower_take_range(move, lo, hi)
+            return
         k = self.local(s.index)
         self.declare(k, "Py_ssize_t")
-        lo, hi = self.expr(s.lo), self.expr(s.hi)
         self.emit(f"for ({k} = {lo}; {k} < (Py_ssize_t)({hi}); {k}++) {{")
         for b in s.body:
             if (isinstance(b, Let) and isinstance(b.value, Call)
@@ -1591,6 +1662,21 @@ class ArmLowerer:
                                   "cf.Each body")
             self.lower_stmt(b)
         self.emit("}")
+
+    def lower_take_range(self, move: "TakeRange", lo: str, hi: str) -> None:
+        """A loop that moves a[first + k] into consecutive elements of an
+        array field: the owners of the operands, read one operand word per
+        IR_OPERANDS_PER_WORD operands (_PyRop_TakeRange)"""
+        def plus(offset: Expr | None) -> str:
+            if offset is None:
+                return lo
+            text = self.expr(offset)
+            return text if lo == "0" else f"({text}) + ({lo})"
+        dest = self.field_lvalue(replace(move.ref, index=None), move.base)
+        count = f"(int)({hi})" if lo == "0" else f"(int)({hi}) - (int)({lo})"
+        self.emit(f"_PyRop_TakeRange(frame, {self.operand_value(move.span)}, "
+                  f"(int)({plus(move.first)}), {count}, "
+                  f"&{dest}[{plus(move.dest)}]);")
 
     def lower_let(self, s: Let) -> None:
         if isinstance(s.value, Call) and s.value.callee == STORE_FIELD:

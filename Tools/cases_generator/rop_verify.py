@@ -1987,11 +1987,16 @@ def do_status_call(w: Walk, st: State, t: CallTerm, label: str,
     callee = w.program.externs.get(t.callee) or w.program.macros.get(t.callee)
     assert callee is not None and isinstance(callee.result, Cases)
     args = [value(w, st, a) for a in t.args]
+    homes = dict(st.homes)
     apply_call(w, st, callee, t.args, args, t.span)
     cases = {c.name: c for c in callee.result.cases}
     for index, edge in enumerate(t.edges):
         case = cases[edge.case]
         out = st.copy()
+        if edge.case == ALLOC_FAILED and isinstance(callee, Macro):
+            # A spending macro's allocation fails before its first take
+            # (macro_exit): its sources are still in their homes
+            out.homes.update((n, h) for n, h in homes.items() if n in out.homes)
         payload: list[tuple[str, Type]] = []
         for p in case.params:
             vid = w.temp(edge.span, f"{edge.case}.{p.name}")
@@ -2006,7 +2011,8 @@ def do_status_call(w: Walk, st: State, t: CallTerm, label: str,
         lay = allocated_layout(w.program, t.callee)
         if lay is not None and edge.case == RESULT_CASE:
             (vid, _), = payload
-            out.fresh[vid] = Fresh(lay, t.span, f"obj.Allocate {lay}")
+            out.fresh[vid] = Fresh(lay, t.span, f"obj.Allocate {lay}",
+                                   rop_layouts.allocator_sets(w.program.layouts, lay))
         label_edge(w, out, (label, index), edge, op_label(t.callee))
         if edge.target is not None:
             flow(w, out, edge.target, payload, incoming, label)
@@ -2393,7 +2399,13 @@ def macro_exit(w: Walk, st: State, t: Exit, args: list[str | None]) -> None:
             w.report(t.span, Rule.ownership, f"{what}: borrowed {n} was consumed by "
                      f"{where(st.gone[n])}")
     for h, hs in sorted(st.homes.items()):
-        if h in w.contract.spends:
+        if h in w.contract.spends and t.kind == ALLOC_FAILED:
+            # The implicit failure spends nothing: the caller's failure point
+            # keeps the sources (derive_alloc_points)
+            if hs.state is not Home.intact:
+                w.report(t.span, Rule.ownership, f"{what}: {h} is {hs.text()}; a macro "
+                         f"that spends({h}) allocates before it takes any of it")
+        elif h in w.contract.spends:
             # A dying source the macro took the owner of is spent for its caller
             if hs.state not in (Home.spent, Home.acquired):
                 w.report(t.span, Rule.ownership, f"{what}: spends({h}) is declared, "

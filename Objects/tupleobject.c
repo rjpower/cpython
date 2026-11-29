@@ -620,6 +620,31 @@ _PyTuple_FromValueStealOnSuccess(const PyValue *src, Py_ssize_t n)
     return (PyObject *)tuple;
 }
 
+/* layouts.rop, layout Tuple alloc(_PyRop_TupleAlloc sets(size)): a tuple
+ * of n items, untracked, whose items the caller sets before anything else
+ * sees it (obj.InitField); the empty tuple for n == 0.  PyValue_NULL with
+ * MemoryError set on failure. */
+PyValue
+_PyRop_TupleAlloc(Py_ssize_t n)
+{
+    PyObject *tuple = n == 0 ? tuple_get_empty() : (PyObject *)tuple_alloc(n);
+    return tuple == NULL ? PyValue_NULL : PyValue_FromObjectSteal(tuple);
+}
+
+/* @tuple_track: a tuple that _PyRop_TupleAlloc made, filled, is tracked
+ * when an item may be, as _PyTuple_FromValueStealOnSuccess decides */
+void
+_PyRop_TupleTrack(PyTupleObject *tuple)
+{
+    for (Py_ssize_t i = 0; i < Py_SIZE(tuple); i++) {
+        _PyValue_CheckHome(tuple->ob_item[i]);
+        if (maybe_tracked(tuple->ob_item[i])) {
+            _PyObject_GC_TRACK(tuple);
+            return;
+        }
+    }
+}
+
 PyObject *
 _PyTuple_FromArraySteal(PyObject *const *src, Py_ssize_t n)
 {

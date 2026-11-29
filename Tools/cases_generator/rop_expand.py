@@ -11,13 +11,21 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 
-from rop_catalog import BuiltinType, Fact, UNCOUNTED_FACTS
+from rop_catalog import BuiltinType, Fact, Scalar, UNCOUNTED_FACTS
 from rop_check import Program
-from rop_model import (Arm, Block, Branch, Call, CallTerm, Cases, DISCARD, Each, Exit,
+from rop_model import (BRANCH_FALSE, BRANCH_TRUE, Arm, Block, Branch, Call, CallTerm, Cases,
+                       DISCARD, Each, Edge, Exit,
                        Expr, FieldRef, Freq, Goto, Guard, Let, MISS, Macro, Name, Param, Publish,
-                       RESULT_CASE, Returns, SpanLit, Target, Type, flat_stmts, retarget,
-                       term_edges)
+                       RESULT_CASE, Returns, ScalarType, SpanLit, Target, Type, flat_stmts,
+                       retarget, term_edges)
 from rop_layouts import FB_LOAD, TYPE_OBJECT
+
+
+# The critical section of a locked macro's use (`locked(p) else CASE`):
+# `%held = obj.Lock %p : Bool` before the body, whose false edge leaves
+# through CASE, and `obj.Unlock %p : Unit` before each of the body's exits
+LOCK, UNLOCK = "obj.Lock", "obj.Unlock"
+BOOL_T, UNIT_T = ScalarType(Scalar.Bool), ScalarType(Scalar.Unit)
 
 
 class Unsupported(Exception):
@@ -234,6 +242,7 @@ def flatten(program: Program, arm: Arm) -> FlatGraph:
         for n in local:
             types[prefix + n] = info.types[n]
         edges = {e.case: e for e in term.edges}
+        lock = None if macro.locked is None else names[macro.locked.param]
 
         def target(t: Target, extra: tuple[Expr, ...] = ()) -> Target:
             return Target(prefix + t.label,
@@ -249,6 +258,8 @@ def flatten(program: Program, arm: Arm) -> FlatGraph:
                 else:
                     stmts.append(rename_stmt(st, prefix, names))
             t = mb.term
+            if isinstance(t, Exit) and lock is not None:
+                stmts.append(Let(DISCARD, UNIT_T, Call(UNLOCK, (lock,))))
             if isinstance(t, Exit):
                 payload = tuple(rename_expr(a, names) for a in t.args)
                 out = edges[t.kind]
@@ -270,13 +281,25 @@ def flatten(program: Program, arm: Arm) -> FlatGraph:
             else:
                 raise Unsupported(f"{macro.name}: {type(t).__name__} in a macro")
             params = tuple(Param(prefix + p.name, p.type) for p in mb.params)
-            first = binds if mb.label == "entry" else []
+            first = binds if mb.label == "entry" and lock is None else []
             blocks[prefix + mb.label] = Block(prefix + mb.label, params,
                                               tuple(first + stmts), new)
             work.append(prefix + mb.label)
+        start = prefix + "entry"
+        if lock is not None:
+            # The lock block: a lock not taken leaves through the else case
+            # with nothing done
+            busy = edges[macro.locked.busy]
+            held = prefix + "held"
+            types[held] = BOOL_T
+            start = prefix + "lock"
+            blocks[start] = Block(start, (), tuple(binds) + (
+                Let(held, BOOL_T, Call(LOCK, (lock,))),), Branch(
+                Name(held), Edge(BRANCH_TRUE, Target(prefix + "entry", ()), freq=Freq.normal),
+                replace(busy, case=BRANCH_FALSE, freq=Freq.cold)))
+            work.append(start)
         blocks[label] = Block(label, block.params, block.stmts,
-                              Goto(Target(prefix + "entry", ())), block.span,
-                              block.outline)
+                              Goto(Target(start, ())), block.span, block.outline)
     seen: set[str] = set()
     post: list[str] = []
 

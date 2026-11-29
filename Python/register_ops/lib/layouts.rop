@@ -102,7 +102,7 @@ layout List : Object c PyListObject exact(list) dealloc owns(items) {
   items: Ptr<Array<V>> atomic c ob_item;
 }
 
-layout Tuple : Object c PyTupleObject exact(tuple) dealloc owns(items) {
+layout Tuple : Object c PyTupleObject exact(tuple) dealloc owns(items) alloc(_PyRop_TupleAlloc sets(size)) {
   size: Size init c ob_base.ob_size;
   items: Inline<Array<V>> init c ob_item;
 }

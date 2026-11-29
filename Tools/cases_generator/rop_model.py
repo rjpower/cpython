@@ -717,6 +717,17 @@ class Macro:
     # `c SYMBOL`: runtime C calls the macro too, as the C function SYMBOL
     # that the generator emits (pycore_rop_macros.h); arms still expand it
     c_symbol: str | None = None
+    # `locked(p) else CASE`: the body runs in object p's critical section
+    # (free-threaded); a use whose lock is not taken leaves through CASE
+    locked: "Locked | None" = None
+
+
+@dataclass(frozen=True, slots=True)
+class Locked:
+    """`locked(p) else CASE` of a macro with cases (jit.md §3.7)"""
+    param: str
+    busy: str
+    span: SrcSpan = _span()
 
 
 @dataclass(frozen=True, slots=True)
@@ -850,6 +861,9 @@ class Layout:
     # `alloc(SYM)`: the C allocator of obj.Allocate, `PyValue SYM(Py_ssize_t)`,
     # which returns PyValue_NULL with MemoryError set
     alloc: str | None = None
+    # `alloc(SYM sets(f, ...))`: the init fields that the allocator sets
+    # from its size argument (the size of a variable-size object)
+    alloc_sets: tuple[str, ...] = ()
     # `view(F)`: the fact F of a value of the parent layout proves this one
     # (obj.As), as `exact(T)` does with obj.IsExact
     view: Fact | None = None

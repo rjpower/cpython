@@ -510,6 +510,8 @@ def _decl_body(d: Decl, sigs: Signatures) -> list[str]:
                 f"  {_result(d.result)}"] + _contract(d.contract, True, False)
         if d.test:
             head.append(f"  test({', '.join(_fact(f) for f in d.test)})")
+        if d.locked is not None:
+            head.append(f"  locked({d.locked.param}) else {d.locked.busy}")
         if d.c_symbol is not None:
             head.append(f"  c {d.c_symbol}")
         if d.graph is None:
@@ -576,7 +578,8 @@ def _layout(d: Layout) -> list[str]:
         head += f" dealloc {a.kind.value}" + (_names(a.fields) if a.fields else "") + (
             f"({a.symbol})" if a.symbol else "")
     if d.alloc is not None:
-        head += f" alloc({d.alloc})"
+        sets = f" sets({', '.join(d.alloc_sets)})" if d.alloc_sets else ""
+        head += f" alloc({d.alloc}{sets})"
     lines = [head + " {"]
     for f in d.fields:
         lines.extend(_comments(f.comments, 2))

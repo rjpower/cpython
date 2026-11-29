@@ -474,33 +474,6 @@ _PyRop_StageList(PyValue *source_home, Py_ssize_t n)
     return copy;
 }
 
-bool
-_PyRop_TupleHasLength(PyValueBorrow v, Py_ssize_t n)
-{
-    return (PyValue_IsObject)(v)
-           && PyTuple_CheckExact(PyValue_AsKnownObjectBorrow(v))
-           && PyTuple_GET_SIZE(PyValue_AsKnownObjectBorrow(v)) == n;
-}
-
-bool
-_PyRop_ListHasLength(PyValueBorrow v, Py_ssize_t n)
-{
-    return (PyValue_IsObject)(v)
-           && PyList_CheckExact(PyValue_AsKnownObjectBorrow(v))
-           && PyList_GET_SIZE(PyValue_AsKnownObjectBorrow(v)) == n;
-}
-
-/* The case of classify_unpack: 0 an exact tuple of n items, 1 an exact list
- * of n items, 2 any other */
-int
-_PyRop_ClassifyUnpack(PyValueBorrow v, Py_ssize_t n)
-{
-    if (_PyRop_TupleHasLength(v, n)) {
-        return 0;
-    }
-    return _PyRop_ListHasLength(v, n) ? 1 : 2;
-}
-
 PyValue
 _PyRop_HoldKwargs(_PyInterpreterFrame *frame, const _PyIRWord *head)
 {

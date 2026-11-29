@@ -894,6 +894,17 @@ collector's path.  The first step is the DSL refactor onto JIT-visible
 primitives, starting with the speculation construct.  It waits for the
 user's go.
 
+**The JIT design names its IR levels, 2026-11-28** ([design](design/jit.md)
+§4).  Every operation carries an MLIR-style dialect: `stack` bytecode is
+transport only; `py` instructions (`py.GetAttr.Shape`) are what every tier
+runs; the body dialects (`val`, `arith`, `obj`, `own`, `frame`, `fb`,
+`call`, `cf`) are what arm bodies are written in and what traces are made
+of; `trace` and `x64` belong to the tracing JIT.  Bodies are written one
+op per statement in SSA form, the trace IR's own text form, and each
+primitive op states its C lowering and its trace lowering.  §4.4 lowers
+`py.GetAttr.Shape`'s body to its trace line by line.  The source change
+is §8's first item: scripted, with the generated C unchanged.
+
 **Closed: regions89, 2026-11-24**
 ([record](issues/register-semantics59/regions89.md)): declared operation
 contracts (V8-style declarations, verified, replacing inference) and shared

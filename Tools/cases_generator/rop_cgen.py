@@ -17,6 +17,7 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 
+from rop_print import exit_label
 from rop_catalog import (CONVENTIONS, ENVIRONMENT_C, FB_LAYOUT, RECIPE_LAYOUT, CReturn, RowKind,
                          CSource, CTest, DebtKind, Effect, Fact, FieldKind, Handle, Scalar, Schema, SchemaCtor,
                          PcRole, Slot, UNCOUNTED_FACTS, Wrap)
@@ -250,6 +251,12 @@ class FlatGraph:
     order: tuple[str, ...]
 
 
+def c_name(op: str) -> str:
+    """The C identifier part of an operation name: `fb.AdaptBeforeUseAdd` is
+    `adapt_before_use_add`"""
+    return re.sub(r"(?<!^)(?=[A-Z])", "_", op.rsplit(".", 1)[-1]).lower()
+
+
 def rename_expr(e: Expr, names: Mapping[str, Expr]) -> Expr:
     if isinstance(e, Name):
         return names.get(e.name, e)
@@ -285,7 +292,7 @@ def flatten(program: Program, arm: Arm) -> FlatGraph:
         if macro is None or macro.graph is None:
             continue
         instances += 1
-        prefix = f"{macro.name}{instances}_"
+        prefix = f"{c_name(macro.name)}{instances}_"
         info = program.graphs[macro.name]
         own = {b.label for b in macro.graph.blocks}
         local = {p.name for b in macro.graph.blocks for p in b.params}
@@ -318,7 +325,7 @@ def flatten(program: Program, arm: Arm) -> FlatGraph:
                 elif isinstance(st, Guard):
                     stmts.append(Guard(rename_expr(st.cond, names)))
                 else:
-                    raise Unsupported(f"{macro.name}: a publish in a macro")
+                    raise Unsupported(f"{macro.name}: frame.Publish in a macro")
             t = mb.term
             if isinstance(t, Exit):
                 payload = tuple(rename_expr(a, names) for a in t.args)
@@ -458,7 +465,7 @@ def acquired_on_entry(program: Program, blocks) -> dict[str, frozenset[str]]:
     taken = {
         label: frozenset(
             s.value.args[0].name for s in block.stmts
-            if isinstance(s, Let) and isinstance(s.value, Call) and s.value.callee == "acquire")
+            if isinstance(s, Let) and isinstance(s.value, Call) and s.value.callee == "own.Take")
         for label, block in blocks.items()}
     entry = next(iter(blocks))
     result: dict[str, frozenset[str]] = {entry: frozenset()}
@@ -473,7 +480,7 @@ def acquired_on_entry(program: Program, blocks) -> dict[str, frozenset[str]]:
                 result[key] = out
                 work.append(key)
             elif known != out:
-                raise Unsupported(f"acquire() on some paths into {key} only")
+                raise Unsupported(f"own.Take on some paths into {key} only")
     return {label: result.get(label, frozenset()) for label in blocks}
 
 
@@ -676,7 +683,7 @@ def home_views(flat: FlatGraph) -> dict[str, str]:
     for b in flat.blocks.values():
         for s in b.stmts:
             if (isinstance(s, Let) and isinstance(s.value, Call)
-                    and s.value.callee == "use"):
+                    and s.value.callee == "frame.Use"):
                 (arg,) = s.value.args
                 assert isinstance(arg, Name)
                 views.setdefault(arg.name, s.name)
@@ -937,13 +944,13 @@ class ArmLowerer:
         if isinstance(e, BoolLit):
             return ScalarType(Scalar.Bool)
         if isinstance(e, Call):
-            if e.callee == "use":
+            if e.callee == "frame.Use":
                 return HandleType(Handle.B)
-            if e.callee in ("dup", "acquire"):
+            if e.callee in ("own.Dup", "own.Take"):
                 return HandleType(Handle.O)
-            if e.callee == "candidate":
+            if e.callee == "fb.Candidate":
                 return None
-            if e.callee == "count":
+            if e.callee == "val.Count":
                 return ScalarType(Scalar.Size)
             x = self.program.externs.get(e.callee)
             if x is not None and not isinstance(x.result, Cases):
@@ -1156,14 +1163,14 @@ class ArmLowerer:
         return f"(this_instr + 1 + {field})"
 
     def call_expr(self, e: Call) -> str:
-        if e.callee == "use":
+        if e.callee == "frame.Use":
             (arg,) = e.args
             assert isinstance(arg, Name)
             return f"PyValue_Borrow({self.home_load(arg.name)})"
-        if e.callee == "dup":
+        if e.callee == "own.Dup":
             (arg,) = e.args
             return f"PyValue_DUP({self.expr_text(arg)})"
-        if e.callee == "acquire":
+        if e.callee == "own.Take":
             # The owner of a dying source: a local keeps its binding, so the
             # instruction takes a count of its own; a temporary gives its own
             (arg,) = e.args
@@ -1174,16 +1181,16 @@ class ArmLowerer:
             if fixed is not None:
                 return f"PyValue_DUP({load})" if fixed else take
             return f"({self.flag_test(arg.name)} ? PyValue_DUP({load}) : {take})"
-        if e.callee == "unwrap":
+        if e.callee == "val.Unwrap":
             (arg,) = e.args
             return self.expr_text(arg)
-        if e.callee == "count":
+        if e.callee == "val.Count":
             (arg,) = e.args
             assert isinstance(arg, Name)
             if self.is_span(arg):
                 return f"(Py_ssize_t){self.field(arg.name)}"
             return f"{arg.name}.count"
-        if e.callee == "candidate":
+        if e.callee == "fb.Candidate":
             arm = e.args[0]
             assert isinstance(arm, Name)
             members = self.program.member_sets.get(arm.name)
@@ -1504,7 +1511,7 @@ class ArmLowerer:
         if t is None:
             # A Unit or a token: the row runs for its effect
             if not isinstance(s.value, Call):
-                raise Unsupported(f"{self.arm.name}: let {s.name} has no C type")
+                raise Unsupported(f"{self.arm.name}: %{s.name} has no C type")
             self.emit(f"{text};")
             return
         self.declare(self.local(s.name), t)
@@ -1656,7 +1663,7 @@ class ArmLowerer:
         elif isinstance(t, Exit):
             self.lower_exit(t)
         elif isinstance(t, (Each, Advance)):
-            raise Unsupported(f"{self.arm.name}: each/advance is not lowered yet")
+            raise Unsupported(f"{self.arm.name}: cf.Each and cf.Advance are not lowered yet")
 
     def jump(self, target: Target, payload: tuple[str, ...] = (), indent: str = "",
              force: bool = False) -> None:
@@ -1796,7 +1803,7 @@ class ArmLowerer:
         elif t.kind == "exit":
             self.emit(f"IR_EXIT({self.expr(t.args[0])});")
         else:
-            raise Unsupported(f"{self.arm.name}: exit {t.kind} is not lowered yet")
+            raise Unsupported(f"{self.arm.name}: {exit_label(t.kind)} is not lowered yet")
 
     def lower_tail_closes(self, t: Exit) -> None:
         """Rule LR 1: the closes before a dispatching exit leave the arm

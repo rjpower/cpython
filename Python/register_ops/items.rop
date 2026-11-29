@@ -2,81 +2,93 @@
 // family is entered on its Generic arm, which runs the protocol through the
 // call-boundary macros.
 
-family GetItem(dst:Dst, obj:Src, key:Src, fb:Fb<Item>)
+family py.GetItem(dst: Dst, obj: Src, key: Src, fb: Fb<Item>)
   exits(next, enter, raise, redirect, miss, again) generic(Generic) hot;
 
-family SetItem(obj:Src, key:Src, value:Src, fb:Fb<Item>)
+family py.SetItem(obj: Src, key: Src, value: Src, fb: Fb<Item>)
   exits(next, raise, redirect, miss, again) generic(Generic) hot;
 
-family DelItem(obj:Src, key:Src)
+family py.DelItem(obj: Src, key: Src)
   exits(next, raise, redirect);
 
-family SliceRead(dst:Dst, obj:Src, start:Src, stop:Src)
+family py.SliceRead(dst: Dst, obj: Src, start: Src, stop: Src)
   exits(next, raise, redirect);
 
-family SliceWrite(obj:Src, start:Src, stop:Src, value:Src)
+family py.SliceWrite(obj: Src, start: Src, stop: Src, value: Src)
   exits(next, raise, redirect);
 
-family BuildSlice(dst:Dst, parts:Span<Src>)
+family py.BuildSlice(dst: Dst, parts: Span<Src>)
   exits(next, raise);
 
 // The sources close later operand first, as the old handlers' DECREF_INPUTS
-point GetItem.Failed(current, site, pending) keep() spent(key, obj) defs();
-point GetItem.Done(current, next_head, clear) keep() spent(key, obj) defs(dst);
+point py.GetItem.Failed(current, site, pending) keep() spent(key, obj) defs();
+
+point py.GetItem.Done(current, next_head, clear) keep() spent(key, obj) defs(dst);
+
 // The __getitem__ frame, entered in place, has returned: its value takes the destination
-point GetItem.Returned(caller, next_head, clear) keep() spent(key, obj) defs(dst);
-point SetItem.Failed(current, site, pending) keep() spent(key, obj, value) defs();
-point SetItem.Done(current, next_head, clear) keep() spent(key, obj, value) defs();
-point DelItem.Failed(current, site, pending) keep() spent(key, obj) defs();
-point DelItem.Done(current, next_head, clear) keep() spent(key, obj) defs();
-point SliceRead.Failed(current, site, pending) keep() spent(stop, start, obj) defs();
-point SliceRead.Done(current, next_head, clear) keep() spent(stop, start, obj) defs(dst);
-point SliceWrite.Failed(current, site, pending) keep() spent(stop, start, obj, value) defs();
-point SliceWrite.Done(current, next_head, clear) keep() spent(stop, start, obj, value) defs();
-point BuildSlice.Failed(current, site, pending) keep() spent(parts) defs();
-point BuildSlice.Done(current, next_head, clear) keep() spent(parts) defs(dst);
+point py.GetItem.Returned(caller, next_head, clear) keep() spent(key, obj) defs(dst);
+
+point py.SetItem.Failed(current, site, pending) keep() spent(key, obj, value) defs();
+
+point py.SetItem.Done(current, next_head, clear) keep() spent(key, obj, value) defs();
+
+point py.DelItem.Failed(current, site, pending) keep() spent(key, obj) defs();
+
+point py.DelItem.Done(current, next_head, clear) keep() spent(key, obj) defs();
+
+point py.SliceRead.Failed(current, site, pending) keep() spent(stop, start, obj) defs();
+
+point py.SliceRead.Done(current, next_head, clear) keep() spent(stop, start, obj) defs(dst);
+
+point py.SliceWrite.Failed(current, site, pending) keep() spent(stop, start, obj, value) defs();
+
+point py.SliceWrite.Done(current, next_head, clear) keep() spent(stop, start, obj, value) defs();
+
+point py.BuildSlice.Failed(current, site, pending) keep() spent(parts) defs();
+
+point py.BuildSlice.Done(current, next_head, clear) keep() spent(parts) defs(dst);
 
 // The protocol rows.  Every operand is borrowed on every path.
 
-extern helper _PyEval_value_subscript(c:B, k:B)
-  cases(ok(z:O), err(e:Err))
+extern helper @_PyEval_value_subscript(%c: B, %k: B)
+  cases(ok(%z: O), err(%e: Err))
   effects(runs_python, raises)
   c _PyRop_Subscript as value_or_null
   evidence(
-    review: "Reviewed IT. ceval.c _PyEval_value_subscript: an exact dict, an exact list or"
-            "tuple with an inline index, else _PyValue_GetItem.",
-    contract: "Both operands borrowed; the result owned, or NULL with an exception"
-              "set. Callbacks: __getitem__, __hash__, __eq__, __index__.");
+    review: "Reviewed IT. ceval.c _PyEval_value_subscript: an exact dict, an exact list or tuple"
+            "with an inline index, else _PyValue_GetItem.",
+    contract: "Both operands borrowed; the result owned, or NULL with an exception set. Callbacks:"
+              "__getitem__, __hash__, __eq__, __index__.");
 
-extern helper value_set_item(c:B, k:B, v:B)
-  cases(ok(), err(e:Err))
+extern helper @value_set_item(%c: B, %k: B, %v: B)
+  cases(ok(), err(%e: Err))
   effects(runs_python, raises)
   c _PyRop_SetItem as int_zero_ok
   evidence(
     review: "Reviewed IT. abstract.c _PyValue_SetItem: mp_ass_subscript or sq_ass_item.",
-    contract: "The operands are borrowed; the container takes its own count of the"
-              "value. Callbacks: __setitem__, __hash__, __eq__, __index__.");
+    contract: "The operands are borrowed; the container takes its own count of the value."
+              "Callbacks: __setitem__, __hash__, __eq__, __index__.");
 
-extern helper value_del_item(c:B, k:B)
-  cases(ok(), err(e:Err))
+extern helper @value_del_item(%c: B, %k: B)
+  cases(ok(), err(%e: Err))
   effects(runs_python, raises)
   c _PyRop_DelItem as int_zero_ok
   evidence(
     review: "Reviewed IT. abstract.c _PyValue_DelItem.",
     contract: "The operands are borrowed. Callbacks: __delitem__, __hash__, __eq__.");
 
-extern helper value_binary_slice(c:B, a:B, b:B)
-  cases(ok(z:O), err(e:Err))
+extern helper @value_binary_slice(%c: B, %a: B, %b: B)
+  cases(ok(%z: O), err(%e: Err))
   effects(runs_python, raises)
   c _PyRop_BinarySlice as value_or_null
   evidence(
-    review: "Reviewed IT. ceval.c _PyEval_BinarySlice: inline bounds slice a list,"
-            "tuple or str without a slice object; others go through _PyValue_GetItem.",
-    contract: "The operands are borrowed; the result owned, or NULL with an exception"
-              "set. Callbacks: __getitem__, __index__.");
+    review: "Reviewed IT. ceval.c _PyEval_BinarySlice: inline bounds slice a list, tuple or str"
+            "without a slice object; others go through _PyValue_GetItem.",
+    contract: "The operands are borrowed; the result owned, or NULL with an exception set."
+              "Callbacks: __getitem__, __index__.");
 
-extern helper value_store_slice(c:B, a:B, b:B, v:B)
-  cases(ok(), err(e:Err))
+extern helper @value_store_slice(%c: B, %a: B, %b: B, %v: B)
+  cases(ok(), err(%e: Err))
   effects(runs_python, raises)
   c _PyRop_StoreSlice as int_zero_ok
   evidence(
@@ -85,334 +97,303 @@ extern helper value_store_slice(c:B, a:B, b:B, v:B)
 
 // The slice of two or three parts; each temporary part is taken out of its
 // home and closed on every path, a local is left as it is.
-extern helper slice_from_parts(parts:Span<Src>)
-  cases(ok(z:O), err(e:Err))
+extern helper @slice_from_parts(parts: Span<Src>)
+  cases(ok(%z: O), err(%e: Err))
   effects(allocates, writes, releases, runs_python, raises)
   spends(parts)
   c _PyRop_SliceFromParts as value_or_null
   evidence(
-    review: "Reviewed IT. sliceobject.c _PySlice_FromValues, then the closes of"
-            "the old BUILD_SLICE's DECREF_INPUTS, before the error is raised.",
-    contract: "Two or three parts. The slice takes counts of its own; a finalizer may"
-              "run when a temporary closes. The pending error is set aside while it does.");
+    review: "Reviewed IT. sliceobject.c _PySlice_FromValues, then the closes of the old"
+            "BUILD_SLICE's DECREF_INPUTS, before the error is raised.",
+    contract: "Two or three parts. The slice takes counts of its own; a finalizer may run when a"
+              "temporary closes. The pending error is set aside while it does.");
 
 // Each macro runs its row once on the anchored operands.  A redirect that
 // won while Python ran discharges the result that was not committed.
-macro getitem_at_origin(a:Anchors)
-  cases(ok(z:O), err(e:Err), redirected(r:Route))
+macro frame.GetitemAtOrigin(%a: Anchors)
+  cases(ok(%z: O), err(%e: Err), redirected(%r: Route))
   effects(runs_python, raises, releases)
   feedback()
   borrows(a)
 {
-  entry():
-    call _PyEval_value_subscript(arg(a, 0), arg(a, 1)) {
-      ok -> Check();
-      err -> Failed();
-    }
-  Check(value:O):
-    call redirect_status(frame) {
-      running -> Done(value);
-      redirected -> Moved(value);
-    }
-  Done(kept:O):
-    exit ok(kept);
-  Moved(r:Route, dropped:O):
-    let _:Unit = discard_result(dropped);
-    exit redirected(r);
-  Failed(e:Err):
-    exit err(e);
+^entry:
+  %arg = call.Leaf @arg(%a, 0) : B
+  %arg1 = call.Leaf @arg(%a, 1) : B
+  call.Leaf @_PyEval_value_subscript(%arg, %arg1) -> ok ^Check, err ^Failed
+^Check(%value: O):
+  call.Leaf @redirect_status(%frame) -> running ^Done(%value), redirected ^Moved(%value)
+^Done(%kept: O):
+  cf.Exit ok(%kept)
+^Moved(%r: Route, %dropped: O):
+  call.Leaf @discard_result(%dropped) : Unit
+  cf.Exit redirected(%r)
+^Failed(%e: Err):
+  cf.Exit err(%e)
 }
 
-macro binary_slice_at_origin(a:Anchors)
-  cases(ok(z:O), err(e:Err), redirected(r:Route))
+macro frame.BinarySliceAtOrigin(%a: Anchors)
+  cases(ok(%z: O), err(%e: Err), redirected(%r: Route))
   effects(runs_python, raises, releases)
   feedback()
   borrows(a)
 {
-  entry():
-    call value_binary_slice(arg(a, 0), arg(a, 1), arg(a, 2)) {
-      ok -> Check();
-      err -> Failed();
-    }
-  Check(value:O):
-    call redirect_status(frame) {
-      running -> Done(value);
-      redirected -> Moved(value);
-    }
-  Done(kept:O):
-    exit ok(kept);
-  Moved(r:Route, dropped:O):
-    let _:Unit = discard_result(dropped);
-    exit redirected(r);
-  Failed(e:Err):
-    exit err(e);
+^entry:
+  %arg = call.Leaf @arg(%a, 0) : B
+  %arg1 = call.Leaf @arg(%a, 1) : B
+  %arg2 = call.Leaf @arg(%a, 2) : B
+  call.Leaf @value_binary_slice(%arg, %arg1, %arg2) -> ok ^Check, err ^Failed
+^Check(%value: O):
+  call.Leaf @redirect_status(%frame) -> running ^Done(%value), redirected ^Moved(%value)
+^Done(%kept: O):
+  cf.Exit ok(%kept)
+^Moved(%r: Route, %dropped: O):
+  call.Leaf @discard_result(%dropped) : Unit
+  cf.Exit redirected(%r)
+^Failed(%e: Err):
+  cf.Exit err(%e)
 }
 
-macro setitem_at_origin(a:Anchors)
-  cases(ok(), err(e:Err), redirected(r:Route))
+macro frame.SetitemAtOrigin(%a: Anchors)
+  cases(ok(), err(%e: Err), redirected(%r: Route))
   effects(runs_python, raises)
   feedback()
   borrows(a)
 {
-  entry():
-    call value_set_item(arg(a, 0), arg(a, 1), arg(a, 2)) {
-      ok -> Check();
-      err -> Failed();
-    }
-  Check():
-    call redirect_status(frame) {
-      running -> Done();
-      redirected -> Moved();
-    }
-  Done():
-    exit ok();
-  Moved(r:Route):
-    exit redirected(r);
-  Failed(e:Err):
-    exit err(e);
+^entry:
+  %arg = call.Leaf @arg(%a, 0) : B
+  %arg1 = call.Leaf @arg(%a, 1) : B
+  %arg2 = call.Leaf @arg(%a, 2) : B
+  call.Leaf @value_set_item(%arg, %arg1, %arg2) -> ok ^Check, err ^Failed
+^Check:
+  call.Leaf @redirect_status(%frame) -> running ^Done, redirected ^Moved
+^Done:
+  cf.Exit ok
+^Moved(%r: Route):
+  cf.Exit redirected(%r)
+^Failed(%e: Err):
+  cf.Exit err(%e)
 }
 
-macro delitem_at_origin(a:Anchors)
-  cases(ok(), err(e:Err), redirected(r:Route))
+macro frame.DelitemAtOrigin(%a: Anchors)
+  cases(ok(), err(%e: Err), redirected(%r: Route))
   effects(runs_python, raises)
   feedback()
   borrows(a)
 {
-  entry():
-    call value_del_item(arg(a, 0), arg(a, 1)) {
-      ok -> Check();
-      err -> Failed();
-    }
-  Check():
-    call redirect_status(frame) {
-      running -> Done();
-      redirected -> Moved();
-    }
-  Done():
-    exit ok();
-  Moved(r:Route):
-    exit redirected(r);
-  Failed(e:Err):
-    exit err(e);
+^entry:
+  %arg = call.Leaf @arg(%a, 0) : B
+  %arg1 = call.Leaf @arg(%a, 1) : B
+  call.Leaf @value_del_item(%arg, %arg1) -> ok ^Check, err ^Failed
+^Check:
+  call.Leaf @redirect_status(%frame) -> running ^Done, redirected ^Moved
+^Done:
+  cf.Exit ok
+^Moved(%r: Route):
+  cf.Exit redirected(%r)
+^Failed(%e: Err):
+  cf.Exit err(%e)
 }
 
-macro store_slice_at_origin(a:Anchors)
-  cases(ok(), err(e:Err), redirected(r:Route))
+macro frame.StoreSliceAtOrigin(%a: Anchors)
+  cases(ok(), err(%e: Err), redirected(%r: Route))
   effects(runs_python, raises)
   feedback()
   borrows(a)
 {
-  entry():
-    call value_store_slice(arg(a, 0), arg(a, 1), arg(a, 2), arg(a, 3)) {
-      ok -> Check();
-      err -> Failed();
-    }
-  Check():
-    call redirect_status(frame) {
-      running -> Done();
-      redirected -> Moved();
-    }
-  Done():
-    exit ok();
-  Moved(r:Route):
-    exit redirected(r);
-  Failed(e:Err):
-    exit err(e);
+^entry:
+  %arg = call.Leaf @arg(%a, 0) : B
+  %arg1 = call.Leaf @arg(%a, 1) : B
+  %arg2 = call.Leaf @arg(%a, 2) : B
+  %arg3 = call.Leaf @arg(%a, 3) : B
+  call.Leaf @value_store_slice(%arg, %arg1, %arg2, %arg3) -> ok ^Check, err ^Failed
+^Check:
+  call.Leaf @redirect_status(%frame) -> running ^Done, redirected ^Moved
+^Done:
+  cf.Exit ok
+^Moved(%r: Route):
+  cf.Exit redirected(%r)
+^Failed(%e: Err):
+  cf.Exit err(%e)
 }
 
 // A heap type whose __getitem__ is a simple Python function of two arguments,
 // which the type caches under its version (BINARY_OP_SUBSCR_GETITEM): the
 // function runs in a frame of the subscripting activation
-extern helper getitem_frame_ready(t:Thread, o:B) -> Bool
+extern helper @getitem_frame_ready(%t: Thread, %o: B)
+  -> Bool
   effects(reads)
   c _PyRop_GetItemFrameReady as bool
   evidence(
-    review: "bytecodes.c _BINARY_OP_SUBSCR_CHECK_FUNC: a heap type whose cached __getitem__ has the cached version, and the thread has frame space for its frame.",
+    review: "bytecodes.c _BINARY_OP_SUBSCR_CHECK_FUNC: a heap type whose cached __getitem__ has"
+            "the cached version, and the thread has frame space for its frame.",
     contract: "Reads the container's type, the function and its code; no memory, no failure.");
 
-extern helper getitem_frame_claimable(t:Thread, o:B) -> Bool
+extern helper @getitem_frame_claimable(%t: Thread, %o: B)
+  -> Bool
   effects(reads)
   c _PyRop_GetItemFrameClaimable as bool
   evidence(
-    review: "bytecodes.c: _CHECK_PEP_523, _BINARY_OP_SUBSCR_CHECK_FUNC and the recursion budget, as GetItem.Getitem guards.",
+    review: "bytecodes.c: _CHECK_PEP_523, _BINARY_OP_SUBSCR_CHECK_FUNC and the recursion budget,"
+            "as GetItem.Getitem guards.",
     contract: "Reads the container's type, the function and its code; no memory, no failure.");
 
-extern helper push_getitem(t:Thread, f:Frame, at:Site, o:Src, k:Src) -> NewFrame
+extern helper @push_getitem(%t: Thread, %f: Frame, %at: Site, o: Src, k: Src)
+  -> NewFrame
   effects(reads, writes, releases)
   spends(o, k)
   c _PyRop_PushGetItem as pointer
   evidence(
-    review: "bytecodes.c _BINARY_OP_SUBSCR_INIT_CALL: the frame of the cached __getitem__, with the container and the subscript moved into its first two slots.",
+    review: "bytecodes.c _BINARY_OP_SUBSCR_INIT_CALL: the frame of the cached __getitem__, with"
+            "the container and the subscript moved into its first two slots.",
     contract: "Infallible after the guards. A local operand is counted.");
 
-arm GetItem.Getitem split
+arm py.GetItem.Getitem split
   effects(runs_python, reads, writes, releases, switches_frame)
   feedback()
   exits(enter, miss)
 {
-  entry():
-    guard default_eval_frame(thread) else miss;
-    guard getitem_frame_ready(thread, use(obj)) else miss;
-    let c:NewFrame = push_getitem(thread, frame, site, obj, key);
-    exit enter(c) resume GetItem.Returned;
+^entry:
+  %default_eval_frame = call.Leaf @default_eval_frame(%thread) : Bool
+  cf.Check %default_eval_frame
+  %obj_v = frame.Use obj : B
+  %getitem_frame_ready = call.Leaf @getitem_frame_ready(%thread, %obj_v) : Bool
+  cf.Check %getitem_frame_ready
+  %c = call.Leaf @push_getitem(%thread, %frame, %site, obj, key) : NewFrame
+  frame.Enter %c resume py.GetItem.Returned
 }
 
-arm GetItem.Generic split
+arm py.GetItem.Generic split
   effects(runs_python, reads, writes, raises, releases on (dst), switches_frame)
   feedback(read(entry), write(entry), write(handler))
   exits(next, again, enter, raise, redirect)
 {
-  entry():
-    call adapt_before_use_getitem(fb, obj, key) {
-      run -> Run();
-      changed -> Retry();
-    }
-  Retry(t:Ticket<Item>):
-    exit again(t);
-  Run():
-    branch getitem_frame_claimable(thread, use(obj)) -> Framed(), Lookup();
-  // The new frame and the switch into __getitem__: one function, as
-  // Call.Generic's Python callee
-  Framed() outline:
-    let c:NewFrame = push_getitem(thread, frame, site, obj, key);
-    exit enter(c) resume GetItem.Returned;
-  Lookup():
-    let a:Anchors = anchor_for_call([obj, key]);
-    call getitem_at_origin(a) {
-      ok -> Result();
-      err -> Failed();
-      redirected -> Gone();
-    }
-  Result(z:O):
-    publish [dst = z] retire [roots(a), spent(key), spent(obj), old(dst)] at GetItem.Done;
-    exit next();
-  Failed(e:Err):
-    let saved:Err = retire_failed_call(a, [key, obj], e);
-    exit raise(GetItem.Failed, saved);
-  Gone(route:Route):
-    let current_route:Route = retire_abandoned(a, route);
-    exit redirect(current_route);
+^entry:
+  fb.AdaptBeforeUseGetitem %fb, obj, key -> run ^Run, changed ^Retry
+^Retry(%t: Ticket<Item>):
+  cf.Exit again(%t)
+^Run:
+  %obj_v = frame.Use obj : B
+  %getitem_frame_claimable = call.Leaf @getitem_frame_claimable(%thread, %obj_v) : Bool
+  cf.Branch %getitem_frame_claimable -> ^Framed, ^Lookup
+// The new frame and the switch into __getitem__: one function, as
+// Call.Generic's Python callee
+^Framed outline:
+  %c = call.Leaf @push_getitem(%thread, %frame, %site, obj, key) : NewFrame
+  frame.Enter %c resume py.GetItem.Returned
+^Lookup:
+  %a = call.Leaf @anchor_for_call([obj, key]) : Anchors
+  frame.GetitemAtOrigin %a -> ok ^Result, err ^Failed, redirected ^Gone
+^Result(%z: O):
+  frame.Publish {dst = %z} retire [roots %a, spent key, spent obj, old dst] at py.GetItem.Done
+  cf.Exit next
+^Failed(%e: Err):
+  %saved = call.Leaf @retire_failed_call(%a, [key, obj], %e) : Err
+  cf.Raise py.GetItem.Failed, %saved
+^Gone(%route: Route):
+  %current_route = call.Leaf @retire_abandoned(%a, %route) : Route
+  cf.Exit redirect(%current_route)
 }
 
-arm SetItem.Generic shared
+arm py.SetItem.Generic shared
   effects(runs_python, raises)
   feedback(read(entry), write(entry), write(handler))
   exits(next, again, raise, redirect)
 {
-  entry():
-    call adapt_before_use_setitem(fb, obj, key) {
-      run -> Run();
-      changed -> Retry();
-    }
-  Retry(t:Ticket<Item>):
-    exit again(t);
-  Run():
-    let a:Anchors = anchor_for_call([obj, key, value]);
-    call setitem_at_origin(a) {
-      ok -> Result();
-      err -> Failed();
-      redirected -> Gone();
-    }
-  Result():
-    publish [] retire [roots(a), spent(key), spent(obj), spent(value)] at SetItem.Done;
-    exit next();
-  Failed(e:Err):
-    let saved:Err = retire_failed_call(a, [key, obj, value], e);
-    exit raise(SetItem.Failed, saved);
-  Gone(route:Route):
-    let current_route:Route = retire_abandoned(a, route);
-    exit redirect(current_route);
+^entry:
+  fb.AdaptBeforeUseSetitem %fb, obj, key -> run ^Run, changed ^Retry
+^Retry(%t: Ticket<Item>):
+  cf.Exit again(%t)
+^Run:
+  %a = call.Leaf @anchor_for_call([obj, key, value]) : Anchors
+  frame.SetitemAtOrigin %a -> ok ^Result, err ^Failed, redirected ^Gone
+^Result:
+  frame.Publish {} retire [roots %a, spent key, spent obj, spent value] at py.SetItem.Done
+  cf.Exit next
+^Failed(%e: Err):
+  %saved = call.Leaf @retire_failed_call(%a, [key, obj, value], %e) : Err
+  cf.Raise py.SetItem.Failed, %saved
+^Gone(%route: Route):
+  %current_route = call.Leaf @retire_abandoned(%a, %route) : Route
+  cf.Exit redirect(%current_route)
 }
 
-arm DelItem.Generic shared
+arm py.DelItem.Generic shared
   effects(runs_python, raises)
   feedback()
   exits(next, raise, redirect)
 {
-  entry():
-    let a:Anchors = anchor_for_call([obj, key]);
-    call delitem_at_origin(a) {
-      ok -> Result();
-      err -> Failed();
-      redirected -> Gone();
-    }
-  Result():
-    publish [] retire [roots(a), spent(key), spent(obj)] at DelItem.Done;
-    exit next();
-  Failed(e:Err):
-    let saved:Err = retire_failed_call(a, [key, obj], e);
-    exit raise(DelItem.Failed, saved);
-  Gone(route:Route):
-    let current_route:Route = retire_abandoned(a, route);
-    exit redirect(current_route);
+^entry:
+  %a = call.Leaf @anchor_for_call([obj, key]) : Anchors
+  frame.DelitemAtOrigin %a -> ok ^Result, err ^Failed, redirected ^Gone
+^Result:
+  frame.Publish {} retire [roots %a, spent key, spent obj] at py.DelItem.Done
+  cf.Exit next
+^Failed(%e: Err):
+  %saved = call.Leaf @retire_failed_call(%a, [key, obj], %e) : Err
+  cf.Raise py.DelItem.Failed, %saved
+^Gone(%route: Route):
+  %current_route = call.Leaf @retire_abandoned(%a, %route) : Route
+  cf.Exit redirect(%current_route)
 }
 
-arm SliceRead.Generic shared
+arm py.SliceRead.Generic shared
   effects(runs_python, raises, releases on (dst))
   feedback()
   exits(next, raise, redirect)
 {
-  entry():
-    let a:Anchors = anchor_for_call([obj, start, stop]);
-    call binary_slice_at_origin(a) {
-      ok -> Result();
-      err -> Failed();
-      redirected -> Gone();
-    }
-  Result(z:O):
-    publish [dst = z] retire [roots(a), spent(stop), spent(start), spent(obj), old(dst)] at SliceRead.Done;
-    exit next();
-  Failed(e:Err):
-    let saved:Err = retire_failed_call(a, [stop, start, obj], e);
-    exit raise(SliceRead.Failed, saved);
-  Gone(route:Route):
-    let current_route:Route = retire_abandoned(a, route);
-    exit redirect(current_route);
+^entry:
+  %a = call.Leaf @anchor_for_call([obj, start, stop]) : Anchors
+  frame.BinarySliceAtOrigin %a -> ok ^Result, err ^Failed, redirected ^Gone
+^Result(%z: O):
+  frame.Publish {dst = %z} retire [roots %a, spent stop, spent start, spent obj,
+      old dst] at py.SliceRead.Done
+  cf.Exit next
+^Failed(%e: Err):
+  %saved = call.Leaf @retire_failed_call(%a, [stop, start, obj], %e) : Err
+  cf.Raise py.SliceRead.Failed, %saved
+^Gone(%route: Route):
+  %current_route = call.Leaf @retire_abandoned(%a, %route) : Route
+  cf.Exit redirect(%current_route)
 }
 
-arm SliceWrite.Generic shared
+arm py.SliceWrite.Generic shared
   effects(runs_python, raises)
   feedback()
   exits(next, raise, redirect)
 {
-  entry():
-    let a:Anchors = anchor_for_call([obj, start, stop, value]);
-    call store_slice_at_origin(a) {
-      ok -> Result();
-      err -> Failed();
-      redirected -> Gone();
-    }
-  Result():
-    publish [] retire [roots(a), spent(stop), spent(start), spent(obj), spent(value)] at SliceWrite.Done;
-    exit next();
-  Failed(e:Err):
-    let saved:Err = retire_failed_call(a, [stop, start, obj, value], e);
-    exit raise(SliceWrite.Failed, saved);
-  Gone(route:Route):
-    let current_route:Route = retire_abandoned(a, route);
-    exit redirect(current_route);
+^entry:
+  %a = call.Leaf @anchor_for_call([obj, start, stop, value]) : Anchors
+  frame.StoreSliceAtOrigin %a -> ok ^Result, err ^Failed, redirected ^Gone
+^Result:
+  frame.Publish {} retire [roots %a, spent stop, spent start, spent obj,
+      spent value] at py.SliceWrite.Done
+  cf.Exit next
+^Failed(%e: Err):
+  %saved = call.Leaf @retire_failed_call(%a, [stop, start, obj, value], %e) : Err
+  cf.Raise py.SliceWrite.Failed, %saved
+^Gone(%route: Route):
+  %current_route = call.Leaf @retire_abandoned(%a, %route) : Route
+  cf.Exit redirect(%current_route)
 }
 
-arm BuildSlice.Generic shared
+arm py.BuildSlice.Generic shared
   effects(allocates, writes, runs_python, raises, releases on (dst))
   feedback()
   exits(next, raise)
 {
-  entry():
-    call slice_from_parts(parts) {
-      ok -> Result();
-      err -> Failed();
-    }
-  Result(z:O):
-    publish [dst = z] retire [old(dst)] at BuildSlice.Done;
-    exit next();
-  Failed(e:Err):
-    exit raise(BuildSlice.Failed, e);
+^entry:
+  call.Leaf @slice_from_parts(parts) -> ok ^Result, err ^Failed
+^Result(%z: O):
+  frame.Publish {dst = %z} retire [old dst] at py.BuildSlice.Done
+  cf.Exit next
+^Failed(%e: Err):
+  cf.Raise py.BuildSlice.Failed, %e
 }
 
 // Tests and reads of the admitted kinds
 
-extern primitive inline_int_key(k:B) -> Bool
+extern primitive val.InlineIntKey(%k: B)
+  -> Bool
   effects()
   test(inline_int(k))
   c PyValue_IsInlineInt as bool
@@ -420,7 +401,8 @@ extern primitive inline_int_key(k:B) -> Bool
     review: "Reviewed IT. pycore_value.h: the word is an inline int.",
     contract: "A comparison of the word: no memory, no failure, no callback.");
 
-extern primitive exact_tuple(v:B) -> Bool
+extern primitive obj.ExactTuple(%v: B)
+  -> Bool
   effects()
   test(exact<tuple>(v))
   c _PyRop_ExactTuple as bool
@@ -428,7 +410,8 @@ extern primitive exact_tuple(v:B) -> Bool
     review: "Reviewed IT. The old _GUARD_ELEMENT_TUPLE: PyTuple_CheckExact.",
     contract: "Reads the word and the type: no memory, no failure.");
 
-extern primitive exact_slice(v:B) -> Bool
+extern primitive obj.ExactSlice(%v: B)
+  -> Bool
   effects()
   test(exact<slice>(v))
   c _PyRop_ExactSlice as bool
@@ -438,7 +421,8 @@ extern primitive exact_slice(v:B) -> Bool
 
 // An exact str that is compact ASCII (claims the type; the row that reads it
 // relies on the layout)
-extern primitive compact_ascii_str(v:B) -> Bool
+extern primitive obj.CompactAsciiStr(%v: B)
+  -> Bool
   effects(reads)
   test(exact<str>(v))
   c _PyRop_CompactAsciiStr as bool
@@ -448,7 +432,8 @@ extern primitive compact_ascii_str(v:B) -> Bool
 
 // Index tests: the fact is in_bounds(k, v).  A list index folds from the
 // end; a tuple's and a str's must be nonnegative.
-extern primitive list_in_bounds(v:B, k:B) -> Bool
+extern primitive obj.ListInBounds(%v: B, %k: B)
+  -> Bool
   effects(reads)
   requires(exact<list>(v), inline_int(k))
   test(in_bounds(k, v))
@@ -457,7 +442,8 @@ extern primitive list_in_bounds(v:B, k:B) -> Bool
     review: "Reviewed IT. The old IR_GUARD_ELEMENT_INDEX(FROM_END).",
     contract: "Reads the list's size: no memory, no failure, no callback.");
 
-extern primitive tuple_in_bounds(v:B, k:B) -> Bool
+extern primitive obj.TupleInBounds(%v: B, %k: B)
+  -> Bool
   effects(reads)
   requires(exact<tuple>(v), inline_int(k))
   test(in_bounds(k, v))
@@ -466,7 +452,8 @@ extern primitive tuple_in_bounds(v:B, k:B) -> Bool
     review: "Reviewed IT. The old IR_GUARD_ELEMENT_INDEX(NONNEGATIVE).",
     contract: "Reads the tuple's size: no memory, no failure, no callback.");
 
-extern primitive str_in_bounds(v:B, k:B) -> Bool
+extern primitive obj.StrInBounds(%v: B, %k: B)
+  -> Bool
   effects(reads)
   requires(exact<str>(v), inline_int(k))
   test(in_bounds(k, v))
@@ -475,7 +462,8 @@ extern primitive str_in_bounds(v:B, k:B) -> Bool
     review: "Reviewed IT. The old _BINARY_OP_SUBSCR_STR_INT bounds test.",
     contract: "Reads the string's length: no memory, no failure, no callback.");
 
-extern primitive list_item(v:B, k:B) -> B
+extern primitive obj.ListItem(%v: B, %k: B)
+  -> B
   effects(reads)
   requires(exact<list>(v), in_bounds(k, v))
   c _PyRop_ListItem as borrow
@@ -483,7 +471,8 @@ extern primitive list_item(v:B, k:B) -> B
     review: "Reviewed IT. The old IR_DUP_CANONICAL_ELEMENT, without the count.",
     contract: "The element as a borrow: the list is held by the word's operand.");
 
-extern primitive tuple_item(v:B, k:B) -> B
+extern primitive obj.TupleItem(%v: B, %k: B)
+  -> B
   effects(reads)
   requires(exact<tuple>(v), in_bounds(k, v))
   c _PyRop_TupleItem as borrow
@@ -492,32 +481,36 @@ extern primitive tuple_item(v:B, k:B) -> B
     contract: "The element as a borrow: the tuple is held by the word's operand.");
 
 // The cached one-character string of an ASCII character
-extern primitive ascii_char(v:B, k:B) -> B
+extern primitive obj.AsciiChar(%v: B, %k: B)
+  -> B
   effects(reads)
   requires(exact<str>(v), in_bounds(k, v))
   c _PyRop_AsciiChar as borrow
   evidence(
-    review: "Reviewed IT. The old _BINARY_OP_SUBSCR_STR_INT: the singleton for"
-            "the byte, which the compact ASCII guard proved below 128.",
+    review: "Reviewed IT. The old _BINARY_OP_SUBSCR_STR_INT: the singleton for the byte, which the"
+            "compact ASCII guard proved below 128.",
     contract: "An immortal singleton, a borrow with no count.");
 
-extern primitive unicode_ascii_char(v:B, k:B) -> Maybe<B>
+extern primitive obj.UnicodeAsciiChar(%v: B, %k: B)
+  -> Maybe<B>
   effects(reads)
   requires(exact<str>(v), in_bounds(k, v))
   c _PyRop_UnicodeAsciiChar as borrow
   evidence(
-    review: "Reviewed IT. The old _BINARY_OP_SUBSCR_USTR_INT: absent for a"
-            "character that is not ASCII.",
+    review: "Reviewed IT. The old _BINARY_OP_SUBSCR_USTR_INT: absent for a character that is not"
+            "ASCII.",
     contract: "An immortal singleton or NULL: no memory, no failure.");
 
-extern primitive dict_subscript_slot(v:B) -> Bool
+extern primitive obj.DictSubscriptSlot(%v: B)
+  -> Bool
   effects(reads)
   c _PyRop_DictSubscriptSlot as bool
   evidence(
     review: "Reviewed IT. The old _GUARD_NOS_DICT_SUBSCRIPT: mp_subscript is dict's.",
     contract: "Reads the type's slots: no memory, no failure.");
 
-extern primitive dict_assign_slot(v:B) -> Bool
+extern primitive obj.DictAssignSlot(%v: B)
+  -> Bool
   effects(reads)
   c _PyRop_DictAssignSlot as bool
   evidence(
@@ -525,428 +518,376 @@ extern primitive dict_assign_slot(v:B) -> Bool
     contract: "Reads the type's slots: no memory, no failure.");
 
 // The first probe of an exact dict by an inline int, which runs no Python
-extern helper dict_first_probe(v:B, k:B)
-  cases(hit(z:O), absent())
+extern helper @dict_first_probe(%v: B, %k: B)
+  cases(hit(%z: O), absent())
   effects(reads, writes)
   c _PyRop_DictFirstProbe as bool_out_hit
   evidence(
     review: "Reviewed IT. dictobject.c _PyDict_TryGetFirstProbeValue.",
-    contract: "A hit gives a new owner of the value; declining leaves everything"
-              "as it was. No hash or equality callback.");
+    contract: "A hit gives a new owner of the value; declining leaves everything as it was. No"
+              "hash or equality callback.");
 
 // Stores a value into a list slot under the list's lock, as the old
 // _STORE_SUBSCR_LIST_INT did: lock, check the bounds again, swap the item, unlock.
 // absent: the lock was not taken or the index is out of bounds under it;
 // nothing changed and x was not counted, so the arm runs the generic store.
-extern helper list_exchange_locked(v:B, k:B, x:B)
-  cases(hit(old:O), absent())
+extern helper @list_exchange_locked(%v: B, %k: B, %x: B)
+  cases(hit(%old: O), absent())
   effects(reads, writes)
   requires(exact<list>(v), inline_int(k))
   c _PyRop_ListExchangeLocked as bool_out_hit
   evidence(
-    review: "The old _STORE_SUBSCR_LIST_INT: LOCK_OBJECT, the swap of the slot, UNLOCK_OBJECT before the close; the bounds are checked again under the lock.",
-    contract: "The list, the index and x are borrowed; a hit counts x and returns the old item, which is never NULL. No callback.");
+    review: "The old _STORE_SUBSCR_LIST_INT: LOCK_OBJECT, the swap of the slot, UNLOCK_OBJECT"
+            "before the close; the bounds are checked again under the lock.",
+    contract: "The list, the index and x are borrowed; a hit counts x and returns the old item,"
+              "which is never NULL. No callback.");
 
-extern helper list_slice(v:B, s:B)
-  cases(ok(z:O), err(e:Err))
+extern helper @list_slice(%v: B, %s: B)
+  cases(ok(%z: O), err(%e: Err))
   effects(runs_python, raises)
   c _PyRop_ListSlice as value_or_null
   evidence(
-    review: "Reviewed IT. listobject.c _PyList_SliceSubscript: the bounds may be"
-            "objects with __index__.",
-    contract: "Both operands borrowed, a list and a slice, which the arm's guards"
-              "prove before it anchors them. The result is owned, or NULL with an"
-              "exception set.");
+    review: "Reviewed IT. listobject.c _PyList_SliceSubscript: the bounds may be objects with"
+            "__index__.",
+    contract: "Both operands borrowed, a list and a slice, which the arm's guards prove before it"
+              "anchors them. The result is owned, or NULL with an exception set.");
 
-extern helper dict_store(v:B, k:B, x:B)
-  cases(ok(), err(e:Err))
+extern helper @dict_store(%v: B, %k: B, %x: B)
+  cases(ok(), err(%e: Err))
   effects(runs_python, raises)
   c _PyRop_DictStore as int_zero_ok
   evidence(
     review: "Reviewed IT. The old _STORE_SUBSCR_DICT: _PyDict_SetValue.",
-    contract: "The operands are borrowed; the dict takes a count of the value."
-              "Callbacks: __hash__, __eq__ of keys.");
+    contract: "The operands are borrowed; the dict takes a count of the value. Callbacks:"
+              "__hash__, __eq__ of keys.");
 
-macro list_slice_at_origin(a:Anchors)
-  cases(ok(z:O), err(e:Err), redirected(r:Route))
+macro frame.ListSliceAtOrigin(%a: Anchors)
+  cases(ok(%z: O), err(%e: Err), redirected(%r: Route))
   effects(runs_python, raises, releases)
   feedback()
   borrows(a)
 {
-  entry():
-    call list_slice(arg(a, 0), arg(a, 1)) {
-      ok -> Check();
-      err -> Failed();
-    }
-  Check(value:O):
-    call redirect_status(frame) {
-      running -> Done(value);
-      redirected -> Moved(value);
-    }
-  Done(kept:O):
-    exit ok(kept);
-  Moved(r:Route, dropped:O):
-    let _:Unit = discard_result(dropped);
-    exit redirected(r);
-  Failed(e:Err):
-    exit err(e);
+^entry:
+  %arg = call.Leaf @arg(%a, 0) : B
+  %arg1 = call.Leaf @arg(%a, 1) : B
+  call.Leaf @list_slice(%arg, %arg1) -> ok ^Check, err ^Failed
+^Check(%value: O):
+  call.Leaf @redirect_status(%frame) -> running ^Done(%value), redirected ^Moved(%value)
+^Done(%kept: O):
+  cf.Exit ok(%kept)
+^Moved(%r: Route, %dropped: O):
+  call.Leaf @discard_result(%dropped) : Unit
+  cf.Exit redirected(%r)
+^Failed(%e: Err):
+  cf.Exit err(%e)
 }
 
-macro dict_store_at_origin(a:Anchors)
-  cases(ok(), err(e:Err), redirected(r:Route))
+macro frame.DictStoreAtOrigin(%a: Anchors)
+  cases(ok(), err(%e: Err), redirected(%r: Route))
   effects(runs_python, raises)
   feedback()
   borrows(a)
 {
-  entry():
-    call dict_store(arg(a, 0), arg(a, 1), arg(a, 2)) {
-      ok -> Check();
-      err -> Failed();
-    }
-  Check():
-    call redirect_status(frame) {
-      running -> Done();
-      redirected -> Moved();
-    }
-  Done():
-    exit ok();
-  Moved(r:Route):
-    exit redirected(r);
-  Failed(e:Err):
-    exit err(e);
+^entry:
+  %arg = call.Leaf @arg(%a, 0) : B
+  %arg1 = call.Leaf @arg(%a, 1) : B
+  %arg2 = call.Leaf @arg(%a, 2) : B
+  call.Leaf @dict_store(%arg, %arg1, %arg2) -> ok ^Check, err ^Failed
+^Check:
+  call.Leaf @redirect_status(%frame) -> running ^Done, redirected ^Moved
+^Done:
+  cf.Exit ok
+^Moved(%r: Route):
+  cf.Exit redirected(%r)
+^Failed(%e: Err):
+  cf.Exit err(%e)
 }
 
 // Adaptation (specialize.c): the evidence is the old nomination, collected
-extern helper classify_getitem(f:Fb<Item>, v:B, k:B)
-  cases(list_index(), tuple_index(), ascii(), unicode_char(), dict(), list_slice(),
-        getitem(), none())
+extern helper @classify_getitem(%f: Fb<Item>, %v: B, %k: B)
+  cases(list_index(), tuple_index(), ascii(), unicode_char(), dict(), list_slice(), getitem(), none())
   effects(reads, writes, allocates)
   feedback(read(entry), write(entry))
   c _PyRop_ClassifyGetItem as case_index
   evidence(
-    review: "Reviewed IT. specialize.c: the NB_SUBSCR case of the old"
-            "specialize_binary_op, its nomination collected as classify_call does.",
-    contract: "Writes the site's entry (the operand type versions) and sets no handler."
-              "No Python runs.");
+    review: "Reviewed IT. specialize.c: the NB_SUBSCR case of the old specialize_binary_op, its"
+            "nomination collected as classify_call does.",
+    contract: "Writes the site's entry (the operand type versions) and sets no handler. No Python"
+              "runs.");
 
-extern helper classify_setitem(f:Fb<Item>, v:B, k:B)
+extern helper @classify_setitem(%f: Fb<Item>, %v: B, %k: B)
   cases(list_index(), dict(), none())
   effects(reads, writes, allocates)
   feedback(read(entry), write(entry))
   c _PyRop_ClassifySetItem as case_index
   evidence(
-    review: "Reviewed IT. specialize.c: the old _Py_Specialize_StoreSubscr,"
-            "collected.",
+    review: "Reviewed IT. specialize.c: the old _Py_Specialize_StoreSubscr, collected.",
     contract: "Writes the site's entry and sets no handler. No Python runs.");
 
-macro adapt_before_use_getitem(f:Fb<Item>, o:Src, k:Src)
-  cases(run(), changed(t:Ticket<Item>))
+macro fb.AdaptBeforeUseGetitem(%f: Fb<Item>, o: Src, k: Src)
+  cases(run(), changed(%t: Ticket<Item>))
   effects(reads, writes, allocates)
   feedback(read(entry), write(entry), write(handler))
 {
-  entry():
-    call tick(f) {
-      quiet -> Run();
-      due -> Sample();
-    }
-  Sample():
-    call classify_getitem(f, use(o), use(k)) {
-      list_index -> ListIndex();
-      tuple_index -> TupleIndex();
-      ascii -> Ascii();
-      unicode_char -> UnicodeChar();
-      dict -> Dict();
-      list_slice -> ListSlice();
-      getitem -> Getitem();
-      none -> Other();
-    }
-  Getitem():
-    let cgi:Candidate<Item> = candidate(GetItem.Getitem);
-    call install(site, f, cgi) {
-      changed -> Changed();
-      same -> Run();
-      blocked -> Run();
-    }
-  ListIndex():
-    let c1:Candidate<Item> = candidate(GetItem.ListIndex);
-    call install(site, f, c1) {
-      changed -> Changed();
-      same -> Run();
-      blocked -> Run();
-    }
-  TupleIndex():
-    let c2:Candidate<Item> = candidate(GetItem.TupleIndex);
-    call install(site, f, c2) {
-      changed -> Changed();
-      same -> Run();
-      blocked -> Run();
-    }
-  Ascii():
-    let c3:Candidate<Item> = candidate(GetItem.Ascii);
-    call install(site, f, c3) {
-      changed -> Changed();
-      same -> Run();
-      blocked -> Run();
-    }
-  UnicodeChar():
-    let c4:Candidate<Item> = candidate(GetItem.UnicodeAsciiChar);
-    call install(site, f, c4) {
-      changed -> Changed();
-      same -> Run();
-      blocked -> Run();
-    }
-  Dict():
-    let c5:Candidate<Item> = candidate(GetItem.Dict);
-    call install(site, f, c5) {
-      changed -> Changed();
-      same -> Run();
-      blocked -> Run();
-    }
-  ListSlice():
-    let c6:Candidate<Item> = candidate(GetItem.ListSlice);
-    call install(site, f, c6) {
-      changed -> Changed();
-      same -> Run();
-      blocked -> Run();
-    }
-  Other():
-    let _:Unit = backoff(f);
-    exit run();
-  Changed(t:Ticket<Item>):
-    exit changed(t);
-  Run():
-    exit run();
+^entry:
+  call.Leaf @tick(%f) -> quiet ^Run, cold due ^Sample
+^Sample:
+  %o_v = frame.Use o : B
+  %k_v = frame.Use k : B
+  call.Leaf @classify_getitem(%f, %o_v, %k_v) ->
+      list_index ^ListIndex,
+      tuple_index ^TupleIndex,
+      ascii ^Ascii,
+      unicode_char ^UnicodeChar,
+      dict ^Dict,
+      list_slice ^ListSlice,
+      getitem ^Getitem,
+      none ^Other
+^Getitem:
+  %cgi = fb.Candidate py.GetItem.Getitem : Candidate<Item>
+  call.Leaf @install(%site, %f, %cgi) -> changed ^Changed, same ^Run, blocked ^Run
+^ListIndex:
+  %c1 = fb.Candidate py.GetItem.ListIndex : Candidate<Item>
+  call.Leaf @install(%site, %f, %c1) -> changed ^Changed, same ^Run, blocked ^Run
+^TupleIndex:
+  %c2 = fb.Candidate py.GetItem.TupleIndex : Candidate<Item>
+  call.Leaf @install(%site, %f, %c2) -> changed ^Changed, same ^Run, blocked ^Run
+^Ascii:
+  %c3 = fb.Candidate py.GetItem.Ascii : Candidate<Item>
+  call.Leaf @install(%site, %f, %c3) -> changed ^Changed, same ^Run, blocked ^Run
+^UnicodeChar:
+  %c4 = fb.Candidate py.GetItem.UnicodeAsciiChar : Candidate<Item>
+  call.Leaf @install(%site, %f, %c4) -> changed ^Changed, same ^Run, blocked ^Run
+^Dict:
+  %c5 = fb.Candidate py.GetItem.Dict : Candidate<Item>
+  call.Leaf @install(%site, %f, %c5) -> changed ^Changed, same ^Run, blocked ^Run
+^ListSlice:
+  %c6 = fb.Candidate py.GetItem.ListSlice : Candidate<Item>
+  call.Leaf @install(%site, %f, %c6) -> changed ^Changed, same ^Run, blocked ^Run
+^Other:
+  call.Leaf @backoff(%f) : Unit
+  cf.Exit run
+^Changed(%t: Ticket<Item>):
+  cf.Exit changed(%t)
+^Run:
+  cf.Exit run
 }
 
-macro adapt_before_use_setitem(f:Fb<Item>, o:Src, k:Src)
-  cases(run(), changed(t:Ticket<Item>))
+macro fb.AdaptBeforeUseSetitem(%f: Fb<Item>, o: Src, k: Src)
+  cases(run(), changed(%t: Ticket<Item>))
   effects(reads, writes, allocates)
   feedback(read(entry), write(entry), write(handler))
 {
-  entry():
-    call tick(f) {
-      quiet -> Run();
-      due -> Sample();
-    }
-  Sample():
-    call classify_setitem(f, use(o), use(k)) {
-      list_index -> ListIndex();
-      dict -> Dict();
-      none -> Other();
-    }
-  ListIndex():
-    let c1:Candidate<Item> = candidate(SetItem.ListIndex);
-    call install(site, f, c1) {
-      changed -> Changed();
-      same -> Run();
-      blocked -> Run();
-    }
-  Dict():
-    let c2:Candidate<Item> = candidate(SetItem.Dict);
-    call install(site, f, c2) {
-      changed -> Changed();
-      same -> Run();
-      blocked -> Run();
-    }
-  Other():
-    let _:Unit = backoff(f);
-    exit run();
-  Changed(t:Ticket<Item>):
-    exit changed(t);
-  Run():
-    exit run();
+^entry:
+  call.Leaf @tick(%f) -> quiet ^Run, cold due ^Sample
+^Sample:
+  %o_v = frame.Use o : B
+  %k_v = frame.Use k : B
+  call.Leaf @classify_setitem(%f, %o_v, %k_v) -> list_index ^ListIndex, dict ^Dict, none ^Other
+^ListIndex:
+  %c1 = fb.Candidate py.SetItem.ListIndex : Candidate<Item>
+  call.Leaf @install(%site, %f, %c1) -> changed ^Changed, same ^Run, blocked ^Run
+^Dict:
+  %c2 = fb.Candidate py.SetItem.Dict : Candidate<Item>
+  call.Leaf @install(%site, %f, %c2) -> changed ^Changed, same ^Run, blocked ^Run
+^Other:
+  call.Leaf @backoff(%f) : Unit
+  cf.Exit run
+^Changed(%t: Ticket<Item>):
+  cf.Exit changed(%t)
+^Run:
+  cf.Exit run
 }
 
 // Arms
 
-arm GetItem.ListIndex inline over(locals: TLL, LLL; rest) entry(list_index)
+arm py.GetItem.ListIndex inline over(locals: TLL, LLL; rest) entry(list_index)
   effects(reads, writes, releases on (dst))
   feedback()
   exits(next, miss)
 {
-  entry():
-    let l:B = use(obj);
-    let i:B = use(key);
-    guard exact_list(l) else miss;
-    guard inline_int_key(i) else miss;
-    guard list_in_bounds(l, i) else miss;
-    let item:B = list_item(l, i);
-    let result:O = dup(item);
-    publish [dst = result] retire [spent(key), spent(obj), old(dst)] at GetItem.Done;
-    exit next();
+^entry:
+  %l = frame.Use obj : B
+  %i = frame.Use key : B
+  %exact_list = obj.ExactList %l : Bool
+  cf.Check %exact_list
+  %inline_int_key = val.InlineIntKey %i : Bool
+  cf.Check %inline_int_key
+  %list_in_bounds = obj.ListInBounds %l, %i : Bool
+  cf.Check %list_in_bounds
+  %item = obj.ListItem %l, %i : B
+  %result = own.Dup %item : O
+  frame.Publish {dst = %result} retire [spent key, spent obj, old dst] at py.GetItem.Done
+  cf.Exit next
 }
 
-arm GetItem.TupleIndex inline over(locals: TTL, TLL; rest) entry(tuple_index)
+arm py.GetItem.TupleIndex inline over(locals: TTL, TLL; rest) entry(tuple_index)
   effects(reads, writes, releases on (dst))
   feedback()
   exits(next, miss)
 {
-  entry():
-    let l:B = use(obj);
-    let i:B = use(key);
-    guard exact_tuple(l) else miss;
-    guard inline_int_key(i) else miss;
-    guard tuple_in_bounds(l, i) else miss;
-    let item:B = tuple_item(l, i);
-    let result:O = dup(item);
-    publish [dst = result] retire [spent(key), spent(obj), old(dst)] at GetItem.Done;
-    exit next();
+^entry:
+  %l = frame.Use obj : B
+  %i = frame.Use key : B
+  %exact_tuple = obj.ExactTuple %l : Bool
+  cf.Check %exact_tuple
+  %inline_int_key = val.InlineIntKey %i : Bool
+  cf.Check %inline_int_key
+  %tuple_in_bounds = obj.TupleInBounds %l, %i : Bool
+  cf.Check %tuple_in_bounds
+  %item = obj.TupleItem %l, %i : B
+  %result = own.Dup %item : O
+  frame.Publish {dst = %result} retire [spent key, spent obj, old dst] at py.GetItem.Done
+  cf.Exit next
 }
 
-arm GetItem.Ascii inline entry(ascii)
+arm py.GetItem.Ascii inline entry(ascii)
   effects(reads, writes, releases on (dst))
   feedback()
   exits(next, miss)
 {
-  entry():
-    let l:B = use(obj);
-    let i:B = use(key);
-    guard compact_ascii_str(l) else miss;
-    guard inline_int_key(i) else miss;
-    guard str_in_bounds(l, i) else miss;
-    let item:B = ascii_char(l, i);
-    let result:O = dup(item);
-    publish [dst = result] retire [spent(key), spent(obj), old(dst)] at GetItem.Done;
-    exit next();
+^entry:
+  %l = frame.Use obj : B
+  %i = frame.Use key : B
+  %compact_ascii_str = obj.CompactAsciiStr %l : Bool
+  cf.Check %compact_ascii_str
+  %inline_int_key = val.InlineIntKey %i : Bool
+  cf.Check %inline_int_key
+  %str_in_bounds = obj.StrInBounds %l, %i : Bool
+  cf.Check %str_in_bounds
+  %item = obj.AsciiChar %l, %i : B
+  %result = own.Dup %item : O
+  frame.Publish {dst = %result} retire [spent key, spent obj, old dst] at py.GetItem.Done
+  cf.Exit next
 }
 
-arm GetItem.UnicodeAsciiChar inline entry(unicode_char)
+arm py.GetItem.UnicodeAsciiChar inline entry(unicode_char)
   effects(reads, writes, releases on (dst))
   feedback()
   exits(next, miss)
 {
-  entry():
-    let l:B = use(obj);
-    let i:B = use(key);
-    guard exact_str(l) else miss;
-    guard inline_int_key(i) else miss;
-    guard str_in_bounds(l, i) else miss;
-    let item:Maybe<B> = unicode_ascii_char(l, i);
-    guard present(item) else miss;
-    let result:O = dup(unwrap(item));
-    publish [dst = result] retire [spent(key), spent(obj), old(dst)] at GetItem.Done;
-    exit next();
+^entry:
+  %l = frame.Use obj : B
+  %i = frame.Use key : B
+  %exact_str = obj.ExactStr %l : Bool
+  cf.Check %exact_str
+  %inline_int_key = val.InlineIntKey %i : Bool
+  cf.Check %inline_int_key
+  %str_in_bounds = obj.StrInBounds %l, %i : Bool
+  cf.Check %str_in_bounds
+  %item = obj.UnicodeAsciiChar %l, %i : Maybe<B>
+  %present = val.Present %item : Bool
+  cf.Check %present
+  %unwrap = val.Unwrap %item : B
+  %result = own.Dup %unwrap : O
+  frame.Publish {dst = %result} retire [spent key, spent obj, old dst] at py.GetItem.Done
+  cf.Exit next
 }
 
-arm GetItem.ListSlice shared over(locals: TTT; rest) entry(list_slice)
+arm py.GetItem.ListSlice shared over(locals: TTT; rest) entry(list_slice)
   effects(runs_python, raises, releases on (dst))
   feedback()
   exits(next, miss, raise, redirect)
 {
-  entry():
-    let l:B = use(obj);
-    let s:B = use(key);
-    guard exact_list(l) else miss;
-    guard exact_slice(s) else miss;
-    let a:Anchors = anchor_for_call([obj, key]);
-    call list_slice_at_origin(a) {
-      ok -> Result();
-      err -> Failed();
-      redirected -> Gone();
-    }
-  Result(z:O):
-    publish [dst = z] retire [roots(a), spent(key), spent(obj), old(dst)] at GetItem.Done;
-    exit next();
-  Failed(e:Err):
-    let saved:Err = retire_failed_call(a, [key, obj], e);
-    exit raise(GetItem.Failed, saved);
-  Gone(route:Route):
-    let current_route:Route = retire_abandoned(a, route);
-    exit redirect(current_route);
+^entry:
+  %l = frame.Use obj : B
+  %s = frame.Use key : B
+  %exact_list = obj.ExactList %l : Bool
+  cf.Check %exact_list
+  %exact_slice = obj.ExactSlice %s : Bool
+  cf.Check %exact_slice
+  %a = call.Leaf @anchor_for_call([obj, key]) : Anchors
+  frame.ListSliceAtOrigin %a -> ok ^Result, err ^Failed, redirected ^Gone
+^Result(%z: O):
+  frame.Publish {dst = %z} retire [roots %a, spent key, spent obj, old dst] at py.GetItem.Done
+  cf.Exit next
+^Failed(%e: Err):
+  %saved = call.Leaf @retire_failed_call(%a, [key, obj], %e) : Err
+  cf.Raise py.GetItem.Failed, %saved
+^Gone(%route: Route):
+  %current_route = call.Leaf @retire_abandoned(%a, %route) : Route
+  cf.Exit redirect(%current_route)
 }
 
-arm GetItem.Dict inline over(locals: TTL, TTT; rest) entry(dict)
+arm py.GetItem.Dict inline over(locals: TTL, TTT; rest) entry(dict)
   effects(runs_python, raises, writes, releases on (dst))
   feedback()
   exits(next, miss, raise, redirect)
 {
-  entry():
-    let l:B = use(obj);
-    let i:B = use(key);
-    guard dict_subscript_slot(l) else miss;
-    call dict_first_probe(l, i) {
-      hit -> Hit();
-      absent -> Slow();
-    }
-  Hit(first:O):
-    publish [dst = first] retire [spent(key), spent(obj), old(dst)] at GetItem.Done;
-    exit next();
-  Slow():
-    let a:Anchors = anchor_for_call([obj, key]);
-    call getitem_at_origin(a) {
-      ok -> Result();
-      err -> Failed();
-      redirected -> Gone();
-    }
-  Result(z:O):
-    publish [dst = z] retire [roots(a), spent(key), spent(obj), old(dst)] at GetItem.Done;
-    exit next();
-  Failed(e:Err):
-    let saved:Err = retire_failed_call(a, [key, obj], e);
-    exit raise(GetItem.Failed, saved);
-  Gone(route:Route):
-    let current_route:Route = retire_abandoned(a, route);
-    exit redirect(current_route);
+^entry:
+  %l = frame.Use obj : B
+  %i = frame.Use key : B
+  %dict_subscript_slot = obj.DictSubscriptSlot %l : Bool
+  cf.Check %dict_subscript_slot
+  call.Leaf @dict_first_probe(%l, %i) -> hit ^Hit, absent ^Slow
+^Hit(%first: O):
+  frame.Publish {dst = %first} retire [spent key, spent obj, old dst] at py.GetItem.Done
+  cf.Exit next
+^Slow:
+  %a = call.Leaf @anchor_for_call([obj, key]) : Anchors
+  frame.GetitemAtOrigin %a -> ok ^Result, err ^Failed, redirected ^Gone
+^Result(%z: O):
+  frame.Publish {dst = %z} retire [roots %a, spent key, spent obj, old dst] at py.GetItem.Done
+  cf.Exit next
+^Failed(%e: Err):
+  %saved = call.Leaf @retire_failed_call(%a, [key, obj], %e) : Err
+  cf.Raise py.GetItem.Failed, %saved
+^Gone(%route: Route):
+  %current_route = call.Leaf @retire_abandoned(%a, %route) : Route
+  cf.Exit redirect(%current_route)
 }
 
-arm SetItem.ListIndex inline over(locals: TLT, TTT; rest) entry(list_index)
+arm py.SetItem.ListIndex inline over(locals: TLT, TTT; rest) entry(list_index)
   effects(reads, writes, releases, runs_python, raises)
   feedback()
   exits(next, miss, raise, redirect)
 {
-  entry():
-    let l:B = use(obj);
-    let i:B = use(key);
-    guard exact_list(l) else miss;
-    guard inline_int_key(i) else miss;
-    guard list_in_bounds(l, i) else miss;
-    let w:B = use(value);
-    call list_exchange_locked(l, i, w) {
-      hit -> Stored();
-      absent -> Slow();
-    }
-  Stored(old:O):
-    publish [] retire [owned(old), spent(key), spent(obj), spent(value)] at SetItem.Done;
-    exit next();
-  Slow():
-    let a:Anchors = anchor_for_call([obj, key, value]);
-    call setitem_at_origin(a) {
-      ok -> Slowed();
-      err -> Failed();
-      redirected -> Gone();
-    }
-  Slowed():
-    publish [] retire [roots(a), spent(key), spent(obj), spent(value)] at SetItem.Done;
-    exit next();
-  Failed(e:Err):
-    let saved:Err = retire_failed_call(a, [key, obj, value], e);
-    exit raise(SetItem.Failed, saved);
-  Gone(route:Route):
-    let current_route:Route = retire_abandoned(a, route);
-    exit redirect(current_route);
+^entry:
+  %l = frame.Use obj : B
+  %i = frame.Use key : B
+  %exact_list = obj.ExactList %l : Bool
+  cf.Check %exact_list
+  %inline_int_key = val.InlineIntKey %i : Bool
+  cf.Check %inline_int_key
+  %list_in_bounds = obj.ListInBounds %l, %i : Bool
+  cf.Check %list_in_bounds
+  %w = frame.Use value : B
+  call.Leaf @list_exchange_locked(%l, %i, %w) -> hit ^Stored, absent ^Slow
+^Stored(%old: O):
+  frame.Publish {} retire [owned %old, spent key, spent obj, spent value] at py.SetItem.Done
+  cf.Exit next
+^Slow:
+  %a = call.Leaf @anchor_for_call([obj, key, value]) : Anchors
+  frame.SetitemAtOrigin %a -> ok ^Slowed, err ^Failed, redirected ^Gone
+^Slowed:
+  frame.Publish {} retire [roots %a, spent key, spent obj, spent value] at py.SetItem.Done
+  cf.Exit next
+^Failed(%e: Err):
+  %saved = call.Leaf @retire_failed_call(%a, [key, obj, value], %e) : Err
+  cf.Raise py.SetItem.Failed, %saved
+^Gone(%route: Route):
+  %current_route = call.Leaf @retire_abandoned(%a, %route) : Route
+  cf.Exit redirect(%current_route)
 }
 
-arm SetItem.Dict inline entry(dict)
+arm py.SetItem.Dict inline entry(dict)
   effects(runs_python, raises)
   feedback()
   exits(next, miss, raise, redirect)
 {
-  entry():
-    let l:B = use(obj);
-    guard dict_assign_slot(l) else miss;
-    let a:Anchors = anchor_for_call([obj, key, value]);
-    call dict_store_at_origin(a) {
-      ok -> Result();
-      err -> Failed();
-      redirected -> Gone();
-    }
-  Result():
-    publish [] retire [roots(a), spent(key), spent(obj), spent(value)] at SetItem.Done;
-    exit next();
-  Failed(e:Err):
-    let saved:Err = retire_failed_call(a, [key, obj, value], e);
-    exit raise(SetItem.Failed, saved);
-  Gone(route:Route):
-    let current_route:Route = retire_abandoned(a, route);
-    exit redirect(current_route);
+^entry:
+  %l = frame.Use obj : B
+  %dict_assign_slot = obj.DictAssignSlot %l : Bool
+  cf.Check %dict_assign_slot
+  %a = call.Leaf @anchor_for_call([obj, key, value]) : Anchors
+  frame.DictStoreAtOrigin %a -> ok ^Result, err ^Failed, redirected ^Gone
+^Result:
+  frame.Publish {} retire [roots %a, spent key, spent obj, spent value] at py.SetItem.Done
+  cf.Exit next
+^Failed(%e: Err):
+  %saved = call.Leaf @retire_failed_call(%a, [key, obj, value], %e) : Err
+  cf.Raise py.SetItem.Failed, %saved
+^Gone(%route: Route):
+  %current_route = call.Leaf @retire_abandoned(%a, %route) : Route
+  cf.Exit redirect(%current_route)
 }

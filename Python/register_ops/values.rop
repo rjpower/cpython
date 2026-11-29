@@ -4,6 +4,7 @@
 // takes its origin as an operand.
 
 enum PollMode(POLL, NO_POLL);
+
 // The four conditional jumps of the old bytecode: the sense of the test and
 // whether the jump edge keeps the tested owner (JUMP_IF_x_OR_POP)
 enum BranchMode(BRANCH_IF_FALSE, BRANCH_IF_TRUE, BRANCH_KEEP_IF_FALSE, BRANCH_KEEP_IF_TRUE);
@@ -13,20 +14,21 @@ enum BranchMode(BRANCH_IF_FALSE, BRANCH_IF_TRUE, BRANCH_KEEP_IF_FALSE, BRANCH_KE
 // The arm is the kind of constant, chosen by the lowering: Pool, the
 // code's constant `index`; Small, the immediate int `index`; Common, the
 // interpreter root `index`
-family Const(dst:Dst, index:U16)
+family py.Const(dst: Dst, index: U16)
   exits(next);
 
-point Const.Done(current, next_head, clear) keep() spent() defs(dst);
+point py.Const.Done(current, next_head, clear) keep() spent() defs(dst);
 
-extern helper code_constant(fr:Frame, i:U16) -> O
+extern helper @code_constant(%fr: Frame, %i: U16)
+  -> O
   effects(reads)
   c _PyRop_CodeConstant as value
   evidence(
     review: "pycore_rop_rows.h: a new owner of the code object's constant i.",
-    contract: "The index is in range (the compiler's). A count, no memory, no Python,"
-              "no failure.");
+    contract: "The index is in range (the compiler's). A count, no memory, no Python, no failure.");
 
-extern helper small_int(i:U16) -> O
+extern helper @small_int(%i: U16)
+  -> O
   effects()
   ensures(result.inline_int(result))
   c _PyRop_SmallInt as value
@@ -34,61 +36,64 @@ extern helper small_int(i:U16) -> O
     review: "pycore_rop_rows.h: the inline int i (LOAD_SMALL_INT's oparg).",
     contract: "Bit arithmetic: no memory, no count, no failure.");
 
-extern helper common_constant(i:U16) -> O
+extern helper @common_constant(%i: U16)
+  -> O
   effects(reads)
   c _PyRop_CommonConstant as value
   evidence(
-    review: "pycore_rop_rows.h: a new owner of _PyInterpreterState's common"
-            "constant i (LOAD_COMMON_CONSTANT's oparg).",
-    contract: "The index is in range. A count of an immortal object: no memory, no"
-              "Python, no failure.");
+    review: "pycore_rop_rows.h: a new owner of _PyInterpreterState's common constant i"
+            "(LOAD_COMMON_CONSTANT's oparg).",
+    contract: "The index is in range. A count of an immortal object: no memory, no Python, no"
+              "failure.");
 
-arm Const.Pool inline select(pool) over(locals: T; rest)
+arm py.Const.Pool inline select(pool) over(locals: T; rest)
   effects(reads, writes, releases on (dst))
   feedback()
   exits(next)
 {
-  entry():
-    let v:O = code_constant(frame, index);
-    publish [dst = v] retire [old(dst)] at Const.Done;
-    exit next();
+^entry:
+  %v = call.Leaf @code_constant(%frame, %index) : O
+  frame.Publish {dst = %v} retire [old dst] at py.Const.Done
+  cf.Exit next
 }
 
-arm Const.Small inline select(small)
+arm py.Const.Small inline select(small)
   effects(writes, releases on (dst))
   feedback()
   exits(next)
   ensures(next.inline_int(dst))
 {
-  entry():
-    let v:O = small_int(index);
-    publish [dst = v] retire [old(dst)] at Const.Done;
-    exit next();
+^entry:
+  %v = call.Leaf @small_int(%index) : O
+  frame.Publish {dst = %v} retire [old dst] at py.Const.Done
+  cf.Exit next
 }
 
-arm Const.Common inline select(common) over(locals: T; rest)
+arm py.Const.Common inline select(common) over(locals: T; rest)
   effects(reads, writes, releases on (dst))
   feedback()
   exits(next)
 {
-  entry():
-    let v:O = common_constant(index);
-    publish [dst = v] retire [old(dst)] at Const.Done;
-    exit next();
+^entry:
+  %v = call.Leaf @common_constant(%index) : O
+  frame.Publish {dst = %v} retire [old dst] at py.Const.Done
+  cf.Exit next
 }
 
 // Locals are homes: a read's source and a write's destination name the
 // local's slot, as any operand may.
 // A local's binding.  Bound: the compiler proved the local bound.  Checked:
 // it may be unbound, which raises UnboundLocalError.
-family LocalRead(dst:Dst, local:Src)
+family py.LocalRead(dst: Dst, local: Src)
   exits(next, raise) hot;
 
-point LocalRead.Unbound(current, site, pending) keep(local) spent() defs();
-point LocalRead.Done(current, next_head, clear) keep(local) spent() defs(dst);
+point py.LocalRead.Unbound(current, site, pending) keep(local) spent() defs();
+
+point py.LocalRead.Done(current, next_head, clear) keep(local) spent() defs(dst);
 
 // The local's binding, absent when it is unbound
-extern helper local_view(x:Src) -> Maybe<B>
+extern helper @local_view(x: Src)
+  -> Maybe<B>
   effects(reads)
   c _PyRop_LocalView as borrow
   evidence(
@@ -97,7 +102,8 @@ extern helper local_view(x:Src) -> Maybe<B>
 
 // Whether an optional source operand holds a value: its true edge grants
 // present(x), which use, acquire and spends of x require
-extern helper present_src(x:Maybe<Src>) -> Bool
+extern helper @present_src(x: Maybe<Src>)
+  -> Bool
   effects(reads)
   test(present(x))
   c _PyRop_SrcPresent as bool
@@ -105,151 +111,152 @@ extern helper present_src(x:Maybe<Src>) -> Bool
     review: "pycore_rop_rows.h: the word in the operand's home is not NULL.",
     contract: "One load and a comparison: no count, no failure.");
 
-extern helper unbound_local(fr:Frame, x:Src)
-  cases(err(e:Err))
+extern helper @unbound_local(%fr: Frame, x: Src)
+  cases(err(%e: Err))
   effects(allocates, raises)
   c _PyRop_UnboundLocal as raised
   evidence(
-    review: "pycore_rop_rows.h: _PyEval_FormatExcCheckArg(UnboundLocalError) with"
-            "the local's name, as LOAD_FAST_CHECK and DELETE_FAST raise it.",
+    review: "pycore_rop_rows.h: _PyEval_FormatExcCheckArg(UnboundLocalError) with the local's"
+            "name, as LOAD_FAST_CHECK and DELETE_FAST raise it.",
     contract: "Always sets the exception. It allocates the message; no Python.");
 
-arm LocalRead.Bound inline select(bound) over(locals: TL; rest)
+arm py.LocalRead.Bound inline select(bound) over(locals: TL; rest)
   effects(reads, writes, releases on (dst))
   feedback()
   exits(next)
 {
-  entry():
-    let v:O = dup(use(local));
-    publish [dst = v] retire [old(dst)] at LocalRead.Done;
-    exit next();
+^entry:
+  %local_v = frame.Use local : B
+  %v = own.Dup %local_v : O
+  frame.Publish {dst = %v} retire [old dst] at py.LocalRead.Done
+  cf.Exit next
 }
 
-arm LocalRead.Checked shared select(checked)
+arm py.LocalRead.Checked shared select(checked)
   effects(reads, writes, allocates, raises, releases on (dst))
   feedback()
   exits(next, raise)
 {
-  entry():
-    let m:Maybe<B> = local_view(local);
-    branch present(m) -> Bound(), Unbound();
-  Bound():
-    let v:O = dup(unwrap(m));
-    publish [dst = v] retire [old(dst)] at LocalRead.Done;
-    exit next();
-  Unbound():
-    call unbound_local(frame, local) {
-      err -> Failed();
-    }
-  Failed(e:Err):
-    exit raise(LocalRead.Unbound, e);
+^entry:
+  %m = call.Leaf @local_view(local) : Maybe<B>
+  %present = val.Present %m : Bool
+  cf.Branch %present -> ^Bound, ^Unbound
+^Bound:
+  %unwrap = val.Unwrap %m : B
+  %v = own.Dup %unwrap : O
+  frame.Publish {dst = %v} retire [old dst] at py.LocalRead.Done
+  cf.Exit next
+^Unbound:
+  call.Leaf @unbound_local(%frame, local) -> err ^Failed
+^Failed(%e: Err):
+  cf.Raise py.LocalRead.Unbound, %e
 }
 
 // A store.  Store: the value is present.  Restore: the value is a binding
 // that SaveLocal took, which may be absent.
-family LocalWrite(local:Local, value:Src)
+family py.LocalWrite(local: Local, value: Src)
   exits(next) hot;
 
-point LocalWrite.Done(current, next_head, clear) keep() spent(value, local) defs(local);
+point py.LocalWrite.Done(current, next_head, clear) keep() spent(value, local) defs(local);
 
 // The saved binding in the value's home, absent or not, taken out of it:
 // the home is left vacant
-extern helper restore_local(v:Src) -> Maybe<O>
+extern helper @restore_local(v: Src)
+  -> Maybe<O>
   effects(reads, writes)
   spends(v)
   c _PyRop_RestoreLocal as value
   evidence(
-    review: "pycore_rop_rows.h: LOAD_FAST_AND_CLEAR's restore takes the saved"
-            "binding out of its temporary.",
-    contract: "The value's home is a temporary. Its owner or absence moves out and"
-              "the home is left vacant. No count, no Python, no failure.");
+    review: "pycore_rop_rows.h: LOAD_FAST_AND_CLEAR's restore takes the saved binding out of its"
+            "temporary.",
+    contract: "The value's home is a temporary. Its owner or absence moves out and the home is"
+              "left vacant. No count, no Python, no failure.");
 
-arm LocalWrite.Store inline select(store)
+arm py.LocalWrite.Store inline select(store)
   effects(reads, writes, releases on (local), runs_python)
   feedback()
   exits(next)
 {
-  entry():
-    let v:O = acquire(value);
-    publish [local = v] retire [spent(value), old(local)] at LocalWrite.Done;
-    exit next();
+^entry:
+  %v = own.Take value : O
+  frame.Publish {local = %v} retire [spent value, old local] at py.LocalWrite.Done
+  cf.Exit next
 }
 
-arm LocalWrite.Restore shared select(restore)
+arm py.LocalWrite.Restore shared select(restore)
   effects(reads, writes, releases on (local), runs_python)
   feedback()
   exits(next)
 {
-  entry():
-    let v:Maybe<O> = restore_local(value);
-    publish [local = v] retire [old(local)] at LocalWrite.Done;
-    exit next();
+^entry:
+  %v = call.Leaf @restore_local(value) : Maybe<O>
+  frame.Publish {local = %v} retire [old local] at py.LocalWrite.Done
+  cf.Exit next
 }
 
 // The comprehension's saved binding: the local's owner, or its absence,
 // goes to dst, and the local is left vacant
-family SaveLocal(dst:Dst, local:Src)
+family py.SaveLocal(dst: Dst, local: Src)
   exits(next);
 
-point SaveLocal.Done(current, next_head, clear) keep() spent(local) defs(dst);
+point py.SaveLocal.Done(current, next_head, clear) keep() spent(local) defs(dst);
 
 // The local's binding, absent or not, taken out of its home: the local is
 // left vacant
-extern helper save_local(x:Src) -> Maybe<O>
+extern helper @save_local(x: Src)
+  -> Maybe<O>
   effects(reads, writes)
   spends(x)
   c _PyRop_SaveLocal as value
   evidence(
     review: "pycore_rop_rows.h: LOAD_FAST_AND_CLEAR's take.",
-    contract: "The local's owner or absence moves out and the local is left vacant."
-              "No count, no Python, no failure.");
+    contract: "The local's owner or absence moves out and the local is left vacant. No count, no"
+              "Python, no failure.");
 
-arm SaveLocal.Take shared
+arm py.SaveLocal.Take shared
   effects(reads, writes, releases on (dst))
   feedback()
   exits(next)
 {
-  entry():
-    let v:Maybe<O> = save_local(local);
-    publish [dst = v] retire [old(dst)] at SaveLocal.Done;
-    exit next();
+^entry:
+  %v = call.Leaf @save_local(local) : Maybe<O>
+  frame.Publish {dst = %v} retire [old dst] at py.SaveLocal.Done
+  cf.Exit next
 }
 
 // The local is read for its binding and written vacant
-family LocalDelete(local:Local)
+family py.LocalDelete(local: Local)
   exits(next, raise);
 
-point LocalDelete.Unbound(current, site, pending) keep() spent(local) defs();
-point LocalDelete.Done(current, next_head, clear) keep() spent(local) defs(local);
+point py.LocalDelete.Unbound(current, site, pending) keep() spent(local) defs();
+
+point py.LocalDelete.Done(current, next_head, clear) keep() spent(local) defs(local);
 
 // The local's binding taken out of its home, or UnboundLocalError when it
 // is unbound (the home was vacant and stays so)
-extern helper delete_local(fr:Frame, x:Local)
-  cases(ok(old:O), err(e:Err))
+extern helper @delete_local(%fr: Frame, x: Local)
+  cases(ok(%old: O), err(%e: Err))
   effects(reads, writes, allocates, raises)
   spends(x)
   c _PyRop_DeleteLocal as value_or_null
   evidence(
-    review: "pycore_rop_rows.h: DELETE_FAST: the binding is taken out of the home;"
-            "an unbound local raises UnboundLocalError.",
-    contract: "The owner, or NULL with the exception set when the local is unbound."
-              "It allocates the message; no Python.");
+    review: "pycore_rop_rows.h: DELETE_FAST: the binding is taken out of the home; an unbound"
+            "local raises UnboundLocalError.",
+    contract: "The owner, or NULL with the exception set when the local is unbound. It allocates"
+              "the message; no Python.");
 
-arm LocalDelete.Checked shared
+arm py.LocalDelete.Checked shared
   effects(reads, writes, allocates, raises, releases on (local), runs_python)
   feedback()
   exits(next, raise)
 {
-  entry():
-    call delete_local(frame, local) {
-      ok -> Done();
-      err -> Failed();
-    }
-  Done(old:O):
-    publish [local = null] retire [old(local), owned(old)] at LocalDelete.Done;
-    exit next();
-  Failed(e:Err):
-    exit raise(LocalDelete.Unbound, e);
+^entry:
+  call.Leaf @delete_local(%frame, local) -> ok ^Done, err ^Failed
+^Done(%old: O):
+  frame.Publish {local = null} retire [old local, owned %old] at py.LocalDelete.Done
+  cf.Exit next
+^Failed(%e: Err):
+  cf.Raise py.LocalDelete.Unbound, %e
 }
 
 // A parallel assignment of homes: what translation could not make a
@@ -257,102 +264,98 @@ arm LocalDelete.Checked shared
 // retirement at its own origin).  The arm is the mode, chosen by the
 // lowering through its `select`.  Element i of `srcs` goes to element i of
 // `dsts`.
-family Move(dsts:Span<Dst>, srcs:Span<Src>)
+family py.Move(dsts: Span<Dst>, srcs: Span<Src>)
   exits(next);
 
-point Move.Done(current, next_head, clear) keep() spent(srcs) defs(dsts);
-point Move.Copied(current, next_head, clear) keep(srcs) spent() defs(dsts);
+point py.Move.Done(current, next_head, clear) keep() spent(srcs) defs(dsts);
+
+point py.Move.Copied(current, next_head, clear) keep(srcs) spent() defs(dsts);
 
 // Every source's owner goes to its destination.  The lowering orders the
 // pairs (_PyRegCfg resolution): a destination is vacant when its pair runs,
 // because the pair that reads it as a source has run before.  A cycle of
 // pairs is a Rotate word instead.
-arm Move.Transfer shared select(transfer)
+arm py.Move.Transfer shared select(transfer)
   effects(reads, writes)
   feedback()
   exits(next)
 {
-  entry():
-    publish [dsts[] = srcs[]] retire [] at Move.Done;
-    exit next();
+^entry:
+  frame.Publish {dsts[] = srcs[]} retire [] at py.Move.Done
+  cf.Exit next
 }
 
 // Each destination takes a second owner of its source, which keeps its own
-arm Move.Copy shared select(copy)
+arm py.Move.Copy shared select(copy)
   effects(reads, writes)
   feedback()
   exits(next)
 {
-  entry():
-    publish [dsts[] = dup(srcs[])] retire [] at Move.Copied;
-    exit next();
+^entry:
+  frame.Publish {dsts[] = own.Dup srcs[]} retire [] at py.Move.Copied
+  cf.Exit next
 }
 
 // The owners of a cycle of homes turn one place: home i + 1 takes home i's
 // owner, and home 0 takes the last home's.  The lowering splits a parallel
 // move's cycles out of its Move word, so no solver runs here.
-family Rotate(homes:Span<Src>)
-  exits(next)
-  vacant(homes);
+family py.Rotate(homes: Span<Src>)
+  exits(next) vacant(homes);
 
-point Rotate.Done(current, next_head, clear) keep(homes) spent() defs();
+point py.Rotate.Done(current, next_head, clear) keep(homes) spent() defs();
 
-extern helper rotate_homes(f:Frame, homes:Span<Src>) -> Unit
+extern helper @rotate_homes(%f: Frame, homes: Span<Src>)
+  -> Unit
   effects(reads, writes)
   c _PyRop_RotateHomes as unit
   evidence(
     review: "ceval.c: _PyRop_RotateHomes.",
-    contract: "The last home's owner is held in a C local while the others move"
-              "up one place; every home is written. No count, no Python, no failure.");
+    contract: "The last home's owner is held in a C local while the others move up one place;"
+              "every home is written. No count, no Python, no failure.");
 
-arm Rotate.Cycle shared
+arm py.Rotate.Cycle shared
   effects(reads, writes)
   feedback()
   exits(next)
 {
-  entry():
-    let _:Unit = rotate_homes(frame, homes);
-    publish [] retire [] at Rotate.Done;
-    exit next();
+^entry:
+  call.Leaf @rotate_homes(%frame, homes) : Unit
+  frame.Publish {} retire [] at py.Rotate.Done
+  cf.Exit next
 }
 
 // POP_TOP's retirement: the sources are closed, in order, after every home
 // is cleared.  It moves nothing, so it has no destinations.
-family Retire(srcs:Span<Src>)
-  exits(next)
-  vacant(srcs);
+family py.Retire(srcs: Span<Src>)
+  exits(next) vacant(srcs);
 
-point Retire.Done(current, next_head, clear) keep() spent(srcs) defs();
+point py.Retire.Done(current, next_head, clear) keep() spent(srcs) defs();
 
-arm Retire.Close shared
+arm py.Retire.Close shared
   effects(reads, writes, releases, runs_python)
   feedback()
   exits(next)
 {
-  entry():
-    publish [] retire [spent(srcs)] at Retire.Done;
-    exit next();
+^entry:
+  frame.Publish {} retire [spent srcs] at py.Retire.Done
+  cf.Exit next
 }
 
 // P5: truth, jumps, conditional retention, None branches
 
-family Truth(dst:Dst, value:Src, invert:Bool, fb:Fb<Truth>)
+family py.Truth(dst: Dst, value: Src, invert: Bool, fb: Fb<Truth>)
   exits(next, raise, miss, again, redirect) generic(Generic);
 
 // Covers backward jumps, so its target is far.  The arm says whether it
 // polls: Direct is JUMP_FORWARD and the jumps that must not poll, Poll is
 // JUMP_BACKWARD, Warm is JUMP_BACKWARD with the JIT's warm-up event
-family Jump(target:FarHead)
-  exits(jump, raise, redirect, exit)
-  events(JUMP) hot;
+family py.Jump(target: FarHead)
+  exits(jump, raise, redirect, exit) events(JUMP) hot;
 
 // The operands are in the order of the old conditional jump words: the
 // value in A, the entry in B, the mode in C and the target in D
-family BranchTruth(value:Src, fb:Fb<Truth>, mode:Enum<BranchMode>, target:NearHead)
-  exits(next, branch, raise, miss, again, redirect) generic(Generic)
-  events(BRANCH_LEFT, BRANCH_RIGHT) hot;
+family py.BranchTruth(value: Src, fb: Fb<Truth>, mode: Enum<BranchMode>, target: NearHead)
+  exits(next, branch, raise, miss, again, redirect) generic(Generic) events(BRANCH_LEFT, BRANCH_RIGHT) hot;
 
-family BranchNone(value:Src, sense:Bool, target:NearHead)
-  exits(next, branch, raise, redirect)
-  events(BRANCH_LEFT, BRANCH_RIGHT);
-
+family py.BranchNone(value: Src, sense: Bool, target: NearHead)
+  exits(next, branch, raise, redirect) events(BRANCH_LEFT, BRANCH_RIGHT);

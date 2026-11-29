@@ -542,3 +542,66 @@ class TakeRangeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# A home that may be vacant: its word as Maybe<B>, and its owner, or nothing,
+# taken into the destination (LocalWrite.Restore, SaveLocal)
+VACANT_READ = """\
+macro frame.TestBound(x: Src)
+  -> Bool
+  effects(reads)
+  feedback()
+{
+^entry:
+  %m = frame.Use x : Maybe<B>
+  %present = val.Present %m : Bool
+  cf.Exit %present
+}
+"""
+
+VACANT_TAKE = """\
+family py.V(dst: Dst, x: Src)
+  exits(next) generic(Take);
+
+point py.V.Done(current, next_head, clear) keep() spent(x) defs(dst);
+
+arm py.V.Take shared
+  effects(reads, writes, releases on (dst))
+  feedback()
+  exits(next)
+{
+^entry:
+  %v = own.Take x : Maybe<O>
+  frame.Publish {dst = %v} retire [spent x, old dst] at py.V.Done
+  cf.Exit next
+}
+"""
+
+
+VAL = rop_syntax.parse_file(rop_check.ROP_DIR / "lib" / "val.rop")
+
+
+class VacantHomeTests(unittest.TestCase):
+    def test_verified(self):
+        program = rop_check.check([rop_syntax.parse(VACANT_READ, "v.rop"), LAYOUTS, VAL])
+        self.assertEqual([str(d) for d in program.diagnostics], [])
+        self.assertEqual([d.message for d in rop_verify.verify(program)], [])
+        self.assertEqual(diagnostics(VACANT_TAKE), [])
+
+    def test_a_maybe_word_is_not_a_value(self):
+        src = VACANT_READ.replace(
+            "  %present = val.Present %m : Bool\n  cf.Exit %present\n",
+            "  %v = own.Dup %m : O\n  cf.Exit true\n")
+        program = rop_check.check([rop_syntax.parse(src, "v.rop"), LAYOUTS, VAL])
+        self.assertIn("m is Maybe<B>, expected B", [d.message for d in program.diagnostics])
+
+    def test_a_maybe_owner_is_published_or_retired(self):
+        src = VACANT_TAKE.replace("frame.Publish {dst = %v} retire [spent x, old dst]",
+                                  "frame.Publish {} retire [spent x]").replace(
+            "defs(dst)", "defs()")
+        self.assertTrue(any("own.Take x" in m for _, _, m in diagnostics(src)),
+                        diagnostics(src))
+
+    def test_c(self):
+        text = lowered(checked(VACANT_TAKE), "V.Take")
+        self.assertIn("PyValue_XDUP(", text)

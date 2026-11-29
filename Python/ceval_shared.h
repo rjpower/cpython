@@ -2037,12 +2037,6 @@ _PyRop_CloseCompletedReceiver(PyValue receiver)
     _PyValue_XCloseDraining(receiver);
 }
 
-static inline bool
-_PyRop_CursorPresent(PyValueBorrow cursor)
-{
-    return !PyValue_IsNull(cursor);
-}
-
 Py_NO_INLINE _PyStatusValue
 _PyRop_SendVirtual(PyValueBorrow receiver, PyValueBorrow cursor, PyValue *next);
 

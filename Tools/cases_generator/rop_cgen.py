@@ -1001,6 +1001,9 @@ class ArmLowerer:
     def expr(self, e: Expr, want: Type | None = None) -> str:
         if isinstance(e, Call) and e.callee in rop_layouts.ARITH:
             return self.arith_expr(e, want)
+        if (isinstance(e, Call) and e.callee == "own.Take" and len(e.args) == 1
+                and want == WrapType(Wrap.Maybe, HandleType(Handle.O))):
+            return self.maybe_take(e.args[0])
         text = self.expr_text(e)
         if want is None:
             return text
@@ -1286,6 +1289,17 @@ class ArmLowerer:
                 value = f"PyValue_AsKnownObjectSteal({value})"
             value = f"({rop_layouts.ctype_of(self.program.layouts, kind)})({value})"
         self.emit(f"{self.field_lvalue(ref, base)} = {value};")
+
+    def maybe_take(self, arg: Expr) -> str:
+        """own.Take x : Maybe<O>: the owner of a home that may be vacant; a
+        local keeps its binding and counts it, if it has one"""
+        assert isinstance(arg, Name)
+        load, take = self.home_load(arg.name), self.home_take(arg.name)
+        self.acquired.add(arg.name)
+        fixed = self.is_local(arg.name)
+        if fixed is not None:
+            return f"PyValue_XDUP({load})" if fixed else take
+        return f"({self.flag_test(arg.name)} ? PyValue_XDUP({load}) : {take})"
 
     def call_expr(self, e: Call) -> str:
         if e.callee in rop_layouts.FIELD_OPS:

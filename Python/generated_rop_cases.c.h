@@ -27433,6 +27433,7 @@ IR_OUTLINED_HOT_JIT_ENTRY(Out_Send_Gen_entry)
             INSTRUCTION_STATS(ROP_HANDLER_Send_Virtual);
             PyValue *const home_send_value = &IR_SLOT((IR_B(ir_word) + 2));
             PyValue *const home_send_cursor = &IR_SLOT((IR_B(ir_word) + 1));
+            PyValueBorrow cursor;
             PyValue *const home_send_receiver = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow a0;
             PyValueBorrow a1;
@@ -27453,7 +27454,8 @@ IR_OUTLINED_HOT_JIT_ENTRY(Out_Send_Gen_entry)
             if (Py_UNLIKELY(!PyValue_IsNone(PyValue_Borrow(IR_HOME_LOAD(home_send_value, B, 2))))) {
                 JUMP_TO_PREDICTED(Send_Generic);
             }
-            if (Py_UNLIKELY(!_PyRop_CursorPresent(PyValue_Borrow(IR_HOME_LOAD(home_send_cursor, B, 1))))) {
+            cursor = PyValue_Borrow(IR_HOME_LOAD(home_send_cursor, B, 1));
+            if (Py_UNLIKELY(!_PyValue_BorrowPresent(cursor))) {
                 JUMP_TO_PREDICTED(Send_Generic);
             }
             a0 = PyValue_Borrow(IR_HOME_LOAD(home_send_receiver, B, 0));
@@ -33315,7 +33317,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_LocalRead_Checked_Unbound)
             PyValue v;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-            m = _PyRop_LocalView(home_local);
+            m = PyValue_Borrow(IR_HOME_LOAD(home_local, B, 0));
             if (Py_UNLIKELY(!_PyValue_BorrowPresent(m))) {
                 goto rop_LocalRead_Checked_Unbound;
             }
@@ -33371,7 +33373,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_LocalRead_Checked_Unbound)
             PyValue v;
             PyValue old_local;
             PyValue *const home_local = &IR_SLOT(IR_A(ir_word));
-            v = _PyRop_RestoreLocal(home_value);
+            v = ((ir_word & IR_F_LOCAL_B) ? PyValue_XDUP(IR_HOME_LOAD(home_value, B, 0)) : IR_HOME_TAKE(home_value, B, 0));
             old_local = IR_HOME_LOAD(home_local, A, 0);
             IR_HOME_WRITE(home_local, A, 0, v);
             _PyValue_CheckHome(*home_local);

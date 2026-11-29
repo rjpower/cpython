@@ -180,6 +180,9 @@ PRIMITIVES = {p.name: p for p in (
     Primitive("own.Close", (O,), UNIT, True),
 )}
 TAKE = "own.Take"
+# frame.Use x : Maybe<B> and own.Take x : Maybe<O> read or take a home that
+# may be vacant
+MAYBE_HOME_OPS = frozenset(("frame.Use", TAKE))
 # unwrap(Maybe<T>) -> T, given `present` (F1); candidate(Family.Arm[, recipe]);
 # count(Span<T>) -> Size, the number of items, which neither reads nor
 # spends them
@@ -2401,7 +2404,7 @@ def type_of(c: Checker, scope: Scope, e: Expr, want: Type | None, block: str, i:
         for item in items:
             expect(c, scope, item, element, block, i, outer=False)
         return WrapType(Wrap.Span, element)
-    return type_of_call(c, scope, e, block, i, outer)
+    return type_of_call(c, scope, e, block, i, outer, want)
 
 
 def type_of_make_recipe(c: Checker, scope: Scope, e: Call, block: str, i: int
@@ -2466,7 +2469,8 @@ def type_of_arith(c: Checker, scope: Scope, e: Call, want: Type | None, block: s
     return result or SIZE
 
 
-def type_of_call(c: Checker, scope: Scope, e: Call, block: str, i: int, outer: bool
+def type_of_call(c: Checker, scope: Scope, e: Call, block: str, i: int, outer: bool,
+                 want: Type | None = None
                  ) -> Type | None:
     if e.callee == UNWRAP:
         if len(e.args) != 1:
@@ -2520,6 +2524,9 @@ def type_of_call(c: Checker, scope: Scope, e: Call, block: str, i: int, outer: b
             return prim.result
         for arg, need in zip(e.args, prim.params):
             expect(c, scope, arg, need, block, i, outer=False)
+        if e.callee in MAYBE_HOME_OPS and want == WrapType(Wrap.Maybe, prim.result):
+            # A home that may be vacant: its word or owner, or nothing
+            return want
         return prim.result
     callee = c.externs.get(e.callee) or c.macros.get(e.callee)
     if callee is None:

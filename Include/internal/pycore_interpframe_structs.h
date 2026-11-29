@@ -65,6 +65,12 @@ struct _PyInterpreterFrame {
     uint8_t visited:1;
     uint8_t external:1; /* Set when the frame was pushed by something other than the VM */
     uint8_t pending_redirect:1; /* Commit a debugger continuation after child retirement */
+    /* Set when a write through the frame-locals proxy changes a home while
+     * the frame waits on an operation (its old owner is parked on the frame
+     * object).  The interpreter never reads it; compiled code that keeps
+     * homes in registers across a call tests it after the call, and clears
+     * it when it rereads the homes. */
+    uint8_t disturbed:1;
 #ifdef Py_DEBUG
     uint8_t lltrace:5;
 #endif

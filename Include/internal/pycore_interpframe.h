@@ -420,6 +420,7 @@ _PyFrame_CopyHeader(_PyInterpreterFrame *src, _PyInterpreterFrame *dest)
      * publishes its exact site/phase. */
     // visited is GC bookkeeping for the current stack walk, not frame state.
     dest->visited = 0;
+    dest->disturbed = src->disturbed;
 #ifdef Py_DEBUG
     dest->lltrace = src->lltrace;
 #endif
@@ -522,6 +523,7 @@ _PyFrame_InitializeExec(
     frame->pending_redirect = 0;
     frame->owner = FRAME_OWNED_BY_THREAD;
     frame->visited = 0;
+    frame->disturbed = 0;
 #ifdef Py_DEBUG
     frame->lltrace = 0;
 #endif
@@ -575,6 +577,16 @@ static inline PyValue*
 _PyFrame_GetLocalsArray(_PyInterpreterFrame *frame)
 {
     return frame->base;
+}
+
+/* Whether a write through f_locals changed a home since the bit was last
+ * taken; the bit is cleared.  Code that rereads the homes takes it. */
+static inline bool
+_PyFrame_TakeDisturbed(_PyInterpreterFrame *frame)
+{
+    bool disturbed = frame->disturbed;
+    frame->disturbed = 0;
+    return disturbed;
 }
 
 /* Determine whether a frame is incomplete.
@@ -982,6 +994,7 @@ _PyFrame_InitializeTrampoline(_PyInterpreterFrame *frame, PyCodeObject *code,
     (void)_PyFrame_InitIRInstrPtr(frame, code);
     frame->owner = FRAME_OWNED_BY_THREAD;
     frame->visited = 0;
+    frame->disturbed = 0;
 #ifdef Py_DEBUG
     frame->lltrace = 0;
 #endif

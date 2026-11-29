@@ -576,6 +576,7 @@ OBJECT_OBJS=	\
 		Objects/genobject.o \
 		Objects/fileobject.o \
 		Objects/floatobject.o \
+		Objects/frame_jump.o \
 		Objects/frameobject.o \
 		Objects/funcobject.o \
 		Objects/interpolationobject.o \

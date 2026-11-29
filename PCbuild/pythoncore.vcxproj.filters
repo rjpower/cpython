@@ -1268,6 +1268,9 @@
     <ClCompile Include="..\Objects\floatobject.c">
       <Filter>Objects</Filter>
     </ClCompile>
+    <ClCompile Include="..\Objects\frame_jump.c">
+      <Filter>Objects</Filter>
+    </ClCompile>
     <ClCompile Include="..\Objects\frameobject.c">
       <Filter>Objects</Filter>
     </ClCompile>

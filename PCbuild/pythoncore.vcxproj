@@ -551,6 +551,7 @@
     <ClCompile Include="..\Objects\exceptions.c" />
     <ClCompile Include="..\Objects\fileobject.c" />
     <ClCompile Include="..\Objects\floatobject.c" />
+    <ClCompile Include="..\Objects\frame_jump.c" />
     <ClCompile Include="..\Objects\frameobject.c" />
     <ClCompile Include="..\Objects\funcobject.c" />
     <ClCompile Include="..\Objects\genericaliasobject.c" />

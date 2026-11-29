@@ -294,7 +294,6 @@ typedef enum {
     _PyTrace_ABORT_MONITORING,  /* the instrumentation version moved */
     _PyTrace_ABORT_PENDING,     /* a GIL drop request, a signal or a loop switch */
     _PyTrace_ABORT_CASES,       /* more than _PyTrace_CASES case writes in a word */
-    _PyTrace_ABORT_TEMPLATE,    /* a word whose arm has no traceable template */
     _PyTrace_STATUS_COUNT,
 } _PyTraceStatus;
 
@@ -384,17 +383,13 @@ extern void _PyTrace_ClearThread(PyThreadState *tstate);
  * loaded and their kinds guarded before trace.Loop, and each home the loop
  * writes is carried by a phi whose entry value takes the home's count. */
 
-/* Whether the recorder logs a word that handler runs: its template is
- * traceable, it is a generic arm with candidates, or it calls Python, whose
- * frames the recorder logs as events.  Recording aborts at any other word
- * (_PyTrace_ABORT_TEMPLATE). */
-PyAPI_FUNC(int) _PyTrace_Recordable(int handler);
-
 #ifdef _PY_JIT_SUPPORTED
 struct _PyTraceIR;
 
-/* Why handler's arm is not traceable ("" if it is) */
-PyAPI_FUNC(const char *) _PyTrace_TemplateReason(int handler);
+/* Why handler's arm is not traceable ("" if it is); *calls is whether it
+ * calls a row that runs Python or enters a frame, which the recorder logs as
+ * frame events.  A log holding a word of an untraceable arm is refused. */
+PyAPI_FUNC(const char *) _PyTrace_TemplateReason(int handler, int *calls);
 
 /* Compile a closed log of a loop with no frame events into a verified
  * trace, or return NULL with the cause in why (no exception is set) */
@@ -549,6 +544,14 @@ PyAPI_FUNC(void) _PyTrace_DropPayload(int64_t index, uint64_t payload, uint32_t 
  * where their machine form would not keep the total */
 PyAPI_FUNC(void) _PyTrace_RefDup(uint64_t word);
 PyAPI_FUNC(int) _PyTrace_RefClose(uint64_t word);
+/* The words of the log compiler's evaluation mode (_PyTrace_EvalTemplate),
+ * which holds values as the out-of-line copies take them: a home's word,
+ * read or taken, a word written to a home, and a known object's address */
+PyAPI_FUNC(uint64_t) _PyTrace_HomeWord(const PyValue *home);
+PyAPI_FUNC(uint64_t) _PyTrace_TakeHomeWord(struct _PyInterpreterFrame *frame, PyValue *home);
+PyAPI_FUNC(void) _PyTrace_WriteHomeWord(struct _PyInterpreterFrame *frame, PyValue *home,
+                                        uint64_t word);
+PyAPI_FUNC(uint64_t) _PyTrace_ObjectOfWord(uint64_t word);
 
 /* ---- Test entry ------------------------------------------------------- */
 

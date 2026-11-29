@@ -464,6 +464,8 @@ class Builder:
                 f"(int64_t)(uintptr_t)&{BuiltinType[args[0].name].value}")], rep=rep)]
         if callee == rop_layouts.INLINE_VALUES:
             return self.inline_values(args[0], dst)
+        if callee == rop_layouts.UNICODE_ENTRY:
+            return self.unicode_entry(args[0], args[1], dst)
         if callee in rop_layouts.SLOT_VIEWS:
             return self.slot_view(callee, args, dst, rep)
         if callee in rop_layouts.SLOT_STORES:
@@ -488,9 +490,6 @@ class Builder:
         if entry is None or entry.lowering is rop_trace_ops.Lowering.NONE:
             return self.unsupported(f"{name} has no lowering")
         effects = x.contract.effect_set
-        if effects & {Effect.runs_python, Effect.switches_frame}:
-            # The recorder logs such a word's callee as frame events (§6.6)
-            self.tpl.calls = True
         if effects & {Effect.runs_python, Effect.polls, Effect.switches_frame}:
             return self.unsupported(f"{name} runs Python (trace.Flush is not lowered)")
         wired = {p.name for p in rop_trace_ops.wired_params(x)}
@@ -519,6 +518,27 @@ class Builder:
             return self.unsupported(f"fb.Load of {lay.name}.{f.name}, a {type(f.kind).__name__}")
         return Op(Code.FB_LOAD, dst=dst, args=[self.arg(base)],
                   aux=rop_trace_ops.field_id(lay.name, f.name), rep=rep)
+
+    def unicode_entry(self, keys: Operand, index: Operand, dst: int) -> list[Op]:
+        """obj.UnicodeEntry %k, %i: entry i after the keys' index table, as
+        DK_UNICODE_ENTRIES computes it"""
+        log2, table, at, scaled, off = (self.temp("I64") for _ in range(5))
+        k = self.arg(keys)
+
+        def arith(name, dst, a, b):
+            return Op(Code.OP, rop_trace_ops.op_id(name), dst, [a, b], rep="I64")
+        return [
+            Op(Code.OP, rop_trace_ops.op_id(rop_layouts.LOAD_FIELD), log2, [k, (Arg.NOINDEX, 0)],
+               rop_trace_ops.field_id("DictKeys", "index_bytes"), rep="I64"),
+            arith("arith.Shl", table, self.const("1"), (Arg.VALUE, log2)),
+            arith("arith.Add", at, (Arg.VALUE, table),
+                  self.const("(int64_t)offsetof(PyDictKeysObject, dk_indices)")),
+            arith("arith.Mul", scaled, self.arg(index),
+                  self.const("(int64_t)sizeof(PyDictUnicodeEntry)")),
+            arith("arith.Add", off, (Arg.VALUE, at), (Arg.VALUE, scaled)),
+            Op(Code.OP, rop_trace_ops.op_id("obj.AddressAt"), dst, [k, (Arg.VALUE, off)],
+               rep="PTR"),
+        ]
 
     def inline_values(self, base: Operand, dst: int) -> list[Op]:
         """obj.InlineValues %o: the object's address plus its type's basic
@@ -750,6 +770,21 @@ class Builder:
         labels = self.reachable()
         for i, label in enumerate(labels):
             self.block_index[label] = i
+        # Whether the arm calls Python, whatever else stops its template:
+        # the recorder logs such a word's callee as frame events (§6.6)
+        for label in labels:
+            names = [st.value.callee for st in self.fg.blocks[label].stmts if isinstance(st, Let)]
+            t = self.term_of(label)
+            if isinstance(t, CallTerm):
+                names.append(t.callee)
+            for name in names:
+                if name == rop_check.FRAME_ALLOCATE:
+                    # The callee's frame, which the word enters
+                    tpl.calls = True
+                x = self.program.externs.get(name)
+                if x is not None and x.contract.effect_set & {Effect.runs_python,
+                                                              Effect.switches_frame}:
+                    tpl.calls = True
         for label in labels:
             b = self.fg.blocks[label]
             params = [self.value(p.name, p.type) for p in b.params]
@@ -1080,7 +1115,7 @@ def build_all(products) -> tuple[list[Template], Pool, dict]:
 # The product
 
 def arg_text(a: tuple[Arg, int]) -> str:
-    return f"{{{int(a[0])}, {a[1]}}}"
+    return f"{{{int(a[0])}, 0, {a[1]}}}"
 
 
 TYPES = """\
@@ -1218,6 +1253,8 @@ def write_templates(out: TextIO, products, sources: list[str]) -> None:
         for o in t.operands:
             operands.append(f"{{_PyTRACE_TPLOPD_{o.kind}, {o.position}, {o.offset}, {o.bits}, "
                             f"{o.part}, {o.local}, {o.flag}}}")
+        # A trace instruction's location holds the macro instance in 12 bits
+        assert len(t.locs) <= 1 << 12, t.arm
         for chain, parent in t.locs:
             locs.append(f"{{{pool.string(chain)}, {parent}}}")
     out.write("\n/* The templates of the arms (Tools/cases_generator/rop_templates.py) */\n\n")
@@ -1246,6 +1283,9 @@ def write_templates(out: TextIO, products, sources: list[str]) -> None:
         if k in used:
             out.write(f"    c[{k}] = (int64_t)({expr});\n")
     out.write("}\n\n")
+    for t in tpls:
+        # The reasons join the strings before they are written
+        pool.string(t.reason)
     out.write("static const char *const tpl_strings[] = {\n")
     for s in pool.strings:
         out.write(f'    "{s}",\n')

@@ -9,6 +9,7 @@ instruction with the macro chain it came from.
 """
 
 import re
+import sys
 import unittest
 
 from test import support, test_tools
@@ -172,7 +173,7 @@ class SimpleLoopTests(unittest.TestCase):
         # list_step macro
         self.assertGreater(len(full["trace"].splitlines()),
                            len(out["trace"].splitlines()))
-        self.assertRegex(full["trace"], r"py\.ForIter\.List: \([^)]*list_step")
+        self.assertRegex(full["trace"], r"py\.ForIter\.List: \(obj\.ListStep\) .*arith\.LtU")
 
     def test_loop_carried_homes_are_phis(self):
         _, _, out, _ = compiled(int_counter, 20)
@@ -192,7 +193,9 @@ class SettledCaseTests(unittest.TestCase):
         dump = out["trace"]
         self.assertIsNotNone(dump, out["why"])
         self.assertTrue(any("val.BothInlineInt" in i for i in preamble(dump)))
-        self.assertFalse(any("val.BothInlineInt" in i for i in loop_body(dump)))
+        # The backedge guards the kinds the phis carry; no arm tests a tag
+        arms = [ins for head, body in lines_of(dump)[:-1] if head != "entry" for ins in body]
+        self.assertFalse(any("val.BothInlineInt" in i for i in arms), dump)
 
     def test_type_and_shape_guards_by_recipe(self):
         _, _, out, _ = compiled(attribute_read, 20, Point(3))
@@ -237,12 +240,13 @@ class SettledCaseTests(unittest.TestCase):
         # The add overflows the inline range in the recorded iteration: the
         # next entry's tag class of the destination is an object's
         def overflowing(n):
-            total = 2**50 - 20
+            total = 0
             step = 3
             for i in range(n):
                 if i == 5:
                     request()
-                    total = 2**50 - 2
+                    # The largest inline ints are below 2**50 - 2
+                    total = 2**50 - 4
                 total = total + step
                 total = total + 0
             return total
@@ -264,6 +268,32 @@ class SettledCaseTests(unittest.TestCase):
         out = compile_last()
         self.assertIsNone(out["trace"])
         self.assertIn("frame events", out["why"])
+
+
+class GenericArmTests(unittest.TestCase):
+    def test_generic_arm_expands_the_admitted_candidate(self):
+        # The add first runs in the recorded iteration, as Add.Generic; the
+        # logged facts (both inline ints) admit Add.Int, whose tag test
+        # folds against the guarded kinds
+        def late_site(n, step):
+            total = 0
+            for i in range(n):
+                if i == 5:
+                    request()
+                if i >= 6:
+                    total = total + step
+            return total
+        self.assertEqual(late_site(20, 2), 28)
+        arms = [e["arm"] for e in last_log()["entries"]]
+        self.assertIn("Add.Generic", arms)
+        out = compile_last()
+        self.assertIsNotNone(out["trace"], out["why"])
+        line = next(body for head, body in lines_of(out["trace"])
+                    if "py.Add.Generic" in head)
+        head = next(h for h, _ in lines_of(out["trace"]) if "py.Add.Generic" in h)
+        self.assertIn("as Add.Int", head)
+        self.assertTrue(any("arith.AddChecked" in i for i in line))
+        self.assertFalse(any("val.BothInlineInt" in i for i in line))
 
 
 class EvalModeTests(unittest.TestCase):
@@ -312,14 +342,82 @@ class EvalModeTests(unittest.TestCase):
                 print(f"  {len(names)}: {reason}: {', '.join(names[:6])}")
 
 
+def last_item(items):
+    k = 0
+    for x in items:
+        if k == 5:
+            request()
+        k += 1
+    return x
+
+
+@unittest.skipUnless(hasattr(_testinternalcapi, "trace_compile_run"), "no backend")
+class EndToEndTests(unittest.TestCase):
+    """The compiled log through the backend: the next run of the loop's
+    backward jump enters the trace (_PyTrace_TestArm)"""
+
+    def run_trace(self, fn, *args):
+        # The calls specialise the words before the loop, which the unit
+        # then runs up to the backward jump; each records the loop again
+        for _ in range(3):
+            fn(*args)
+        try:
+            return _testinternalcapi.trace_compile_run(fn, args)
+        except RuntimeError as e:
+            if "JIT cannot run" in str(e):
+                self.skipTest(str(e))
+            raise
+
+    def test_loops_give_the_interpreters_result(self):
+        for fn, args, expected in LOOPS:
+            with self.subTest(fn=fn.__name__):
+                result, entered = self.run_trace(fn, *args)
+                self.assertTrue(entered)
+                self.assertEqual(result, expected)
+
+    def test_exit_before_the_first_write_keeps_the_homes_count(self):
+        # x is carried by a phi whose entry value takes the home's count.
+        # Entered after the first item, the trace exits at ForIter.List's
+        # bound test, before the word writes x: the exit stores the entry
+        # value back, and the home keeps its one count.
+        items = [object() for _ in range(20)]
+        for _ in range(3):
+            last_item(items)
+        obj = object()
+        before = sys.getrefcount(obj)
+        result, entered = _testinternalcapi.trace_compile_run(last_item, ([obj],))
+        self.assertTrue(entered)
+        self.assertIs(result, obj)
+        del result
+        self.assertEqual(sys.getrefcount(obj), before)
+
+
 class TemplateTests(unittest.TestCase):
     def test_template_info(self):
-        self.assertEqual(template_info("Add.Int_TLL"),
-                         {"recordable": True, "reason": ""})
-        info = template_info("Call.Py")
-        self.assertTrue(info["recordable"])
+        self.assertEqual(template_info("Add.Int_TLL"), {"calls": False, "reason": ""})
+        # A call is recorded as frame events; its own template is not
+        # traceable
+        info = template_info("Call.Exact")
+        self.assertTrue(info["calls"])
+        self.assertNotEqual(info["reason"], "")
+        info = template_info("Return.Ordinary")
+        self.assertTrue(info["calls"])
         self.assertIn("runs Python", info["reason"])
+        # Global reads view the keys' entries
+        self.assertEqual(template_info("GlobalRead.Module")["reason"], "")
 
+    def test_untraceable_word_is_refused_with_its_reason(self):
+        def building(n):
+            for i in range(n):
+                if i == 5:
+                    request()
+                t = (i, i)
+            return t
+        building(20)
+        self.assertEqual(last_log()["status"], "closed")
+        out = compile_last()
+        self.assertIsNone(out["trace"])
+        self.assertIn("the arm is not traceable", out["why"])
 
 if __name__ == "__main__":
     unittest.main()

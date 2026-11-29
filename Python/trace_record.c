@@ -70,7 +70,6 @@ static const char *const status_names[_PyTrace_STATUS_COUNT] = {
     [_PyTrace_ABORT_MONITORING] = "monitoring",
     [_PyTrace_ABORT_PENDING] = "pending",
     [_PyTrace_ABORT_CASES] = "cases",
-    [_PyTrace_ABORT_TEMPLATE] = "template",
 };
 
 static const char *const event_names[] = {
@@ -380,17 +379,13 @@ _PyTrace_RecordWord(PyThreadState *tstate, _PyInterpreterFrame *frame,
     if (log->nentries == _PyTrace_MAX_ENTRIES) {
         return end_recording(tstate, rec, _PyTrace_ABORT_LENGTH);
     }
-    int arm = IR_HANDLER(*next_instr);
-    if (!_PyTrace_Recordable(arm)) {
-        return end_recording(tstate, rec, _PyTrace_ABORT_TEMPLATE);
-    }
     if (log->nentries > 0) {
         log->entries[log->nentries - 1].next = word;
     }
     _PyTraceLogEntry *e = &log->entries[log->nentries++];
     e->word = word;
     e->next = word;
-    e->arm = (uint16_t)arm;
+    e->arm = (uint16_t)IR_HANDLER(*next_instr);
     e->event = (uint8_t)event;
     e->code = (uint8_t)code;
     e->depth = (uint8_t)rec->depth;

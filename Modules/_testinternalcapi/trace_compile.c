@@ -3,6 +3,8 @@
 
 #include "parts.h"
 
+#include "pycore_code.h"          // _PyCode_GetExec()
+#include "pycore_jit.h"           // _PyJit_Compile()
 #include "pycore_rop_metadata.h"  // _PyRop_Arms
 #include "pycore_trace.h"
 #include "pycore_trace_ir.h"
@@ -25,7 +27,7 @@ handler_named(PyObject *name)
     return -1;
 }
 
-/* trace_template_info(arm) -> {"recordable", "reason"}: reason is "" for a
+/* trace_template_info(arm) -> {"calls", "reason"}: reason is "" for a
    traceable template */
 static PyObject *
 trace_template_info(PyObject *module, PyObject *name)
@@ -34,9 +36,10 @@ trace_template_info(PyObject *module, PyObject *name)
     if (handler < 0) {
         return NULL;
     }
-    return Py_BuildValue("{s:O,s:s}",
-                         "recordable", _PyTrace_Recordable(handler) ? Py_True : Py_False,
-                         "reason", _PyTrace_TemplateReason(handler));
+    int calls;
+    const char *reason = _PyTrace_TemplateReason(handler, &calls);
+    return Py_BuildValue("{s:O,s:s}", "calls", calls ? Py_True : Py_False,
+                         "reason", reason);
 }
 
 /* The text that write(out) writes to a temporary file */
@@ -112,9 +115,64 @@ trace_compile_last(PyObject *module, PyObject *args)
     return Py_BuildValue("{s:N,s:s,s:I}", "trace", text, "why", "", "instructions", nins);
 }
 
+/* trace_compile_run(func, args) -> (result, entered): compile the thread's
+   last log, which a loop of func's code recorded, through the backend; make
+   the next run of the loop's backward jump enter the trace once and call
+   func(*args) */
+static PyObject *
+trace_compile_run(PyObject *module, PyObject *args)
+{
+    PyObject *func, *call_args;
+    if (!PyArg_ParseTuple(args, "O!O!", &PyFunction_Type, &func, &PyTuple_Type, &call_args)) {
+        return NULL;
+    }
+    PyThreadState *tstate = PyThreadState_Get();
+    const _PyTraceLog *log = _PyTrace_LastLog(tstate);
+    PyCodeObject *code = (PyCodeObject *)PyFunction_GET_CODE(func);
+    if (log == NULL || log->ncodes < 1 || log->codes[0].code != code) {
+        PyErr_SetString(PyExc_ValueError, "the last log is not of func's code");
+        return NULL;
+    }
+    if (!_PyJit_IsAvailable()) {
+        PyErr_SetString(PyExc_RuntimeError, "the JIT cannot run");
+        return NULL;
+    }
+    char why[256];
+    _PyTraceIR *ir = _PyTrace_CompileLog(tstate, log, why, sizeof(why));
+    if (ir == NULL) {
+        PyErr_Format(PyExc_RuntimeError, "refused: %s", why);
+        return NULL;
+    }
+    uint32_t jump = log->entries[log->nentries - 1].word;
+    _PyCompiledTrace *trace = _PyTrace_Compile(ir, code, log->header);
+    _PyTraceIR_Free(ir);
+    if (trace == NULL) {
+        return NULL;
+    }
+    PyObject *result = NULL;
+    _PyJitUnit *unit = _PyJit_Compile(code);
+    if (unit == NULL) {
+        PyErr_SetString(PyExc_RuntimeError, "the function does not compile");
+    }
+    else if (_PyTrace_TestArm(trace, unit, jump) < 0) {
+        PyErr_SetString(PyExc_RuntimeError, "the jump's copy cannot be armed");
+    }
+    else {
+        result = PyObject_Call(func, call_args, NULL);
+        int entered = _PyTrace_TestDisarm();
+        if (result != NULL) {
+            result = Py_BuildValue("(Ni)", result, entered);
+        }
+    }
+    /* No frame runs the trace once func has returned */
+    _PyCompiledTrace_Free(trace);
+    return result;
+}
+
 static PyMethodDef trace_compile_methods[] = {
     {"trace_template_info", trace_template_info, METH_O},
     {"trace_compile_last", trace_compile_last, METH_VARARGS},
+    {"trace_compile_run", trace_compile_run, METH_VARARGS},
     {NULL},
 };
 

@@ -772,10 +772,17 @@ class TraceTemplateTests(unittest.TestCase):
         observers = [t for t in self.tpls.values()
                      if t.reason == "an observer or completion arm"]
         self.assertTrue(observers)
-        # A call that runs Python is logged as frame events, not compiled
+        # A call that runs Python is logged as frame events, not compiled:
+        # a traceable template that names such a row is a backedge, whose
+        # poll is trace.PollGuard, or holds the row on a path it refuses
         calls = [t for t in self.tpls.values() if t.calls]
-        self.assertTrue(calls)
-        self.assertTrue(all(not t.traceable for t in calls))
+        self.assertFalse(self.tpls["Call.Exact"].traceable)
+        self.assertTrue(self.tpls["Call.Exact"].calls)
+        for t in calls:
+            if t.traceable and not t.backedge:
+                with self.subTest(arm=t.arm):
+                    self.assertTrue(any(op.code is rop_templates.Code.UNSUPPORTED
+                                        for b in t.blocks for op in b.ops))
 
     def test_backedge_is_not_expanded(self):
         # Its poll is trace.PollGuard and its counter is the copy's

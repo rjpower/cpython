@@ -32,7 +32,7 @@
 #include "pycore_ceval.h"         // template constants
 #include "pycore_code.h"
 #include "pycore_dict.h"          // PyDictValues
-#include "pycore_finalizer_queue.h" // _PyValue_XCloseDraining()
+#include "pycore_finalizer_queue.h" // _PyFinalizerQueue_DrainPending()
 #include "pycore_interpframe.h"   // _PyFrame_NumSlotsForCodeObject()
 #include "pycore_ir.h"            // _PyIR_FbEntry()
 #include "pycore_object.h"
@@ -59,19 +59,23 @@ template_of(int handler)
     return &tpl_templates[handler - ROP_FIRST_HANDLER];
 }
 
-int
-_PyTrace_Recordable(int handler)
-{
-    const _PyTraceTpl *t = template_of(handler);
-    return t != NULL && (t->traceable || t->ncands > 0 || t->calls);
-}
-
 const char *
-_PyTrace_TemplateReason(int handler)
+_PyTrace_TemplateReason(int handler, int *calls)
 {
     const _PyTraceTpl *t = template_of(handler);
+    *calls = t != NULL && t->calls;
     return t == NULL ? "no arm" : tpl_strings[t->reason];
 }
+
+/* An instruction's location (_PyTraceIR.locs): its log entry, the template
+ * expanded there (a generic arm's candidate) and the macro instance in it */
+#define LOC(k, tpl, l) \
+    (((uint32_t)(k) << 21) | ((uint32_t)((tpl) - tpl_templates) << 12) | (uint32_t)(l))
+#define LOC_ENTRY(loc) ((int)((loc) >> 21))
+#define LOC_TEMPLATE(loc) (&tpl_templates[((loc) >> 12) & 0x1FF])
+#define LOC_MACRO(loc) ((int)((loc) & 0xFFF))
+static_assert(_PyTrace_MAX_ENTRIES <= 1 << 11 && ROP_NUM_ARMS <= 1 << 9,
+              "a location holds an entry and a template");
 
 #define TPL_OP(t, i) (&tpl_ops[(t)->ops + (i)])
 #define TPL_ARG(t, op, i) (&tpl_args[(t)->args + (op)->args + (i)])
@@ -234,12 +238,6 @@ static int64_t
 const_value(compiler *c, _PyTraceRef r)
 {
     return c->ir->ins[r].imm;
-}
-
-static int
-is_int_rep(uint8_t rep)
-{
-    return rep == _PyTRACE_REP_I64 || rep == _PyTRACE_REP_SIZE || rep == _PyTRACE_REP_BOOL;
 }
 
 static uint32_t
@@ -771,14 +769,18 @@ read_home(compiler *c, int i)
             (void)refuse(c, "slot %d was not loaded before the loop", slot);
             return _PyTRACE_NO_REF;
         }
-        /* The first walk loads a home where the iteration first reads it */
+        /* The first walk loads a home where the iteration first reads it,
+           as an owner: which homes the second walk carries in owned phis
+           is what this walk finds out */
         if (!c->written[slot]) {
             c->read_first[slot] = 1;
-            if (c->tag[slot] == 0) {
+            /* A fact is of an operand's first home: a group's later
+               parts have no logged tag */
+            if (c->tag[slot] == 0 && o->part == 0) {
                 c->tag[slot] = (uint8_t)logged_tag(c, o->position);
             }
         }
-        c->home[slot] = load_home(c, slot, c->tag[slot], 0);
+        c->home[slot] = load_home(c, slot, c->tag[slot], 1);
     }
     return c->home[slot];
 }
@@ -1421,7 +1423,8 @@ check_destinations(compiler *c)
         }
         for (int j = 0; j < t->noperands; j++) {
             const _PyTraceTplOperand *o = TPL_OPERAND(t, j);
-            if (o->kind != _PyTRACE_TPLOPD_HOME || o->position != next->facts[i].operand) {
+            if (o->kind != _PyTRACE_TPLOPD_HOME || o->part != 0 ||
+                o->position != next->facts[i].operand) {
                 continue;
             }
             int slot = (int)(field_bits(w, o->offset, o->bits) + o->part);
@@ -1457,7 +1460,7 @@ expand_word(compiler *c)
         int next = -1;
         for (int i = 0; i < b->nops && next < 0; i++) {
             const _PyTraceTplOp *op = TPL_OP(t, b->ops + i);
-            c->ir->loc = ((uint32_t)c->k << 16) | op->loc;
+            c->ir->loc = LOC(c->k, c->tpl, op->loc);
             int status = 0;
             switch (op->code) {
                 case _PyTRACE_TPL_OP:
@@ -1558,7 +1561,8 @@ expand_word(compiler *c)
                     if (failed(c)) {
                         return -1;
                     }
-                    if (!uncounted(c, r) && c->ir->ins[r].own != _PyTRACE_OWN_OWNED) {
+                    if (!uncounted(c, r) &&
+                        c->ir->ins[r].own != _PyTRACE_OWN_OWNED) {
                         status = refuse(c, "a write of a home the trace does not own");
                         break;
                     }
@@ -1843,7 +1847,7 @@ walk(compiler *c)
         if (c->tpl == NULL) {
             return -1;
         }
-        c->ir->loc = (uint32_t)c->k << 16;
+        c->ir->loc = LOC(c->k, c->tpl, 0);
         int status = c->tpl->backedge ? expand_backedge(c, c->k == log->nentries - 1)
                                       : expand_word(c);
         if (status < 0) {
@@ -2156,6 +2160,16 @@ eval_args(evaluator *e, const _PyTraceTplOp *op, uint64_t *args, int64_t *index)
 }
 
 /* Op op on args, or -1 with no copy to call: *index the case taken */
+/* Close an owner where the arm drains: its finalizers run before the word
+ * goes on */
+static void
+eval_close(evaluator *e, uint64_t word)
+{
+    if (_PyTrace_RefClose(word)) {
+        _PyFinalizerQueue_DrainPending(e->tstate);
+    }
+}
+
 static int
 eval_row(evaluator *e, const _PyTraceTplOp *op, const uint64_t *args, int n, int64_t field_index,
          int64_t *index, uint64_t *out)
@@ -2170,13 +2184,12 @@ eval_row(evaluator *e, const _PyTraceTplOp *op, const uint64_t *args, int n, int
         case _PyTRACE_OP_obj_AddressAt:
             *out = args[0] + args[1];
             return 0;
-        case _PyTRACE_OP_own_Dup: {
-            PyValue v = {args[0]};
-            *out = PyValue_DUP(v).bits;
+        case _PyTRACE_OP_own_Dup:
+            _PyTrace_RefDup(args[0]);
+            *out = args[0];
             return 0;
-        }
         case _PyTRACE_OP_own_Close:
-            _PyValue_XCloseDraining((PyValue){args[0]});
+            eval_close(e, args[0]);
             return 0;
     }
     int64_t v;
@@ -2286,20 +2299,20 @@ _PyTrace_EvalTemplate(PyThreadState *tstate, _PyInterpreterFrame *frame, uint32_
                     if (op->rep == _PyTRACE_REP_PTR && a->kind == _PyTRACE_TPLARG_VALUE &&
                         _PyTRACE_TPLV_REP(TPL_VALUE(t, a->index)) == _PyTRACE_REP_WORD) {
                         /* A layout's view of an object's word is its pointer */
-                        out = (uint64_t)(uintptr_t)PyValue_AsKnownObjectBorrow(
-                            PyValue_Borrow((PyValue){out}));
+                        out = _PyTrace_ObjectOfWord(out);
                     }
                     break;
                 }
                 case _PyTRACE_TPL_USE:
-                    out = eval_home(e, op->aux)->bits;
+                    out = _PyTrace_HomeWord(eval_home(e, op->aux));
                     break;
                 case _PyTRACE_TPL_TAKE:
                     if (e->opd_local[op->aux]) {
-                        out = PyValue_DUP(*eval_home(e, op->aux)).bits;
+                        out = _PyTrace_HomeWord(eval_home(e, op->aux));
+                        _PyTrace_RefDup(out);
                     }
                     else {
-                        out = _PyFrame_TakeHome(frame, eval_home(e, op->aux)).bits;
+                        out = _PyTrace_TakeHomeWord(frame, eval_home(e, op->aux));
                     }
                     break;
                 case _PyTRACE_TPL_FB_LOAD: {
@@ -2334,12 +2347,12 @@ _PyTrace_EvalTemplate(PyThreadState *tstate, _PyInterpreterFrame *frame, uint32_
                     break;
                 }
                 case _PyTRACE_TPL_HOME_WRITE:
-                    _PyFrame_WriteHome(frame, eval_home(e, op->aux),
-                                       (PyValue){eval_arg(e, TPL_ARG(t, op, 0))});
+                    _PyTrace_WriteHomeWord(frame, eval_home(e, op->aux),
+                                           eval_arg(e, TPL_ARG(t, op, 0)));
                     break;
                 case _PyTRACE_TPL_HOME_TAKE:
                     if (!e->opd_local[op->aux]) {
-                        out = _PyFrame_TakeHome(frame, eval_home(e, op->aux)).bits;
+                        out = _PyTrace_TakeHomeWord(frame, eval_home(e, op->aux));
                     }
                     break;
                 case _PyTRACE_TPL_HOME_CLEAR:
@@ -2348,12 +2361,12 @@ _PyTrace_EvalTemplate(PyThreadState *tstate, _PyInterpreterFrame *frame, uint32_
                     }
                     break;
                 case _PyTRACE_TPL_HOME_OLD:
-                    out = eval_home(e, op->aux)->bits;
+                    out = _PyTrace_HomeWord(eval_home(e, op->aux));
                     break;
                 case _PyTRACE_TPL_POINT:
                     break;
                 case _PyTRACE_TPL_CLOSE:
-                    _PyValue_XCloseDraining((PyValue){eval_arg(e, TPL_ARG(t, op, 0))});
+                    eval_close(e, eval_arg(e, TPL_ARG(t, op, 0)));
                     break;
                 case _PyTRACE_TPL_UNSUPPORTED:
                     return eval_refuse(e, "%s", tpl_strings[op->aux]);
@@ -2463,13 +2476,9 @@ write_ins(FILE *out, const _PyTraceIR *ir, uint32_t k)
 
 /* The macro chain of template location loc of handler's template */
 static const char *
-loc_chain(int handler, int loc)
+loc_chain(const _PyTraceTpl *t, int loc)
 {
-    const _PyTraceTpl *t = template_of(handler);
-    if (t == NULL || loc == 0) {
-        return "";
-    }
-    return tpl_strings[tpl_locs[t->locs + loc].chain];
+    return loc == 0 ? "" : tpl_strings[tpl_locs[t->locs + loc].chain];
 }
 
 int
@@ -2490,7 +2499,8 @@ _PyTrace_WriteTrace(FILE *out, const _PyTraceLog *log, const _PyTraceIR *ir, int
     }
     for (uint32_t k = 0; k < ir->nins; k++) {
         uint32_t loc = ir->locs != NULL ? ir->locs[k] : 0;
-        int e = (int)(loc >> 16), l = (int)(loc & 0xFFFF);
+        int e = LOC_ENTRY(loc), l = LOC_MACRO(loc);
+        const _PyTraceTpl *t = LOC_TEMPLATE(loc);
         if (k <= loop || ir->ins[k].op == _PyTRACE_OP_trace_Phi) {
             e = -1;
         }
@@ -2505,11 +2515,14 @@ _PyTrace_WriteTrace(FILE *out, const _PyTraceLog *log, const _PyTraceIR *ir, int
             }
             else {
                 const _PyTraceLogEntry *le = &log->entries[e];
-                if (fprintf(out, "  e%d w%u py.%s:", e, (unsigned)le->word,
-                            _PyRop_Arms[le->arm - ROP_FIRST_HANDLER].name) < 0) {
+                const char *arm = _PyRop_Arms[le->arm - ROP_FIRST_HANDLER].name;
+                /* A generic arm expands the candidate the facts admit */
+                int as = strcmp(t->name, arm) != 0;
+                if (fprintf(out, "  e%d w%u py.%s%s%s:", e, (unsigned)le->word, arm,
+                            as ? " as " : "", as ? t->name : "") < 0) {
                     return -1;
                 }
-                if (full && l && fprintf(out, " (%s)", loc_chain(le->arm, l)) < 0) {
+                if (full && l && fprintf(out, " (%s)", loc_chain(t, l)) < 0) {
                     return -1;
                 }
             }
@@ -2523,15 +2536,6 @@ _PyTrace_WriteTrace(FILE *out, const _PyTraceLog *log, const _PyTraceIR *ir, int
         }
     }
     return fputc('\n', out) == EOF ? -1 : 0;
-}
-
-#else  /* !(_Py_TRACE_RECORDING && _PY_JIT_SUPPORTED) */
-
-int
-_PyTrace_Recordable(int handler)
-{
-    (void)handler;
-    return 1;
 }
 
 #endif

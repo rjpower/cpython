@@ -54,13 +54,24 @@ designs the source layout first, so new code does not grow god files.
   (worktree `BASE/worktrees/ir91`, builds `BASE/ir91-*`); evidence, plan,
   unit rules and unit table in `E59/ir91` (`plan.md`, `common.md`,
   `int/agents.tsv`, `coordinator.md`).
-- Units: FL (source layout, design), SS (bodies in namespaced SSA), RJ
-  (refuse caller jumps), CF (generic-site call feedback), PK (parked
-  frame-locals writes, then the call anchors go) are running; then FQ
-  (finalizer queue), SC (speculation construct), AF (implicit allocation
-  failure), LF (layouts and field operations), AE (allocation, bounded
-  loops, hot visible helpers), VH (remaining visible helpers), RE
-  (reference evaluator), DC (documentation) and the layout moves.
+- Landed in `pyjit/ir91` (`f75830cd380`, pushed):
+  - the source layout (FL's design);
+  - debuggers refuse to jump a caller with a call in flight, and the
+    redirect machinery is gone (RJ);
+  - frame-locals writes park the old owner and set a `disturbed` bit (PK);
+  - the f_lineno jump analysis moves to `Objects/frame_jump.c` (MV);
+  - `.rop` bodies are written in namespaced SSA, and shared rows move to
+    `register_ops/lib` (SS);
+  - generic call sites record their callable and a count (CF);
+  - the call anchors are gone, and home borrows cross `runs_python`, polls
+    and releases (PK): interpreter arms shrink by about 9,800 instructions;
+    dynamic instructions per loop fall 0.4-0.8%, with deltablue up 0.2%.
+- Running: FQ (finalizer queue; its drain is being reduced to one load and
+  branch on the normal path) and SC (speculation construct). Then AF
+  (implicit allocation failure), LF (layouts and field operations), AE
+  (allocation, bounded loops, hot visible helpers), VH (remaining visible
+  helpers), RE (reference evaluator), DC (documentation), a cleanup unit
+  and the last layout moves.
 - Tracing units (§8.3) wait for the checkpoint.
 
 **Closed: rir90, 2026-11-24 to 2026-11-28**

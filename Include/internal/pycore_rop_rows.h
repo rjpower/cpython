@@ -515,8 +515,8 @@ _PyRop_IntBinaryApplies(uint32_t op, PyValueBorrow a, PyValueBorrow b)
  * (Python/ceval.c), as V8's generic builtins are shared, so that neither the
  * interpreter's arm nor each compiled copy of it carries the switch and its
  * jump table.  The arm's kind guards stay inline. */
-extern PyValue _PyRop_IntBinaryAny(uint32_t op, int64_t a, int64_t b);
-extern double _PyRop_FloatValueAny(uint32_t op, double x, double y);
+PyAPI_FUNC(PyValue) _PyRop_IntBinaryAny(uint32_t op, int64_t a, int64_t b);
+PyAPI_FUNC(double) _PyRop_FloatValueAny(uint32_t op, double x, double y);
 
 /* The result of an admitted pair: inline unless it leaves the int51 range,
  * where it is boxed.  Python's // rounds towards minus infinity and % takes
@@ -805,18 +805,18 @@ _PyRop_CellTake(PyValue *home, PyValue *old)
 void _PyRop_UnboundCell(_PyInterpreterFrame *frame, PyValue *home);
 /* The binding taken out of the local into a new cell, or NULL with the
  * exception set (the binding is closed) */
-PyValue _PyRop_MakeCell(_PyInterpreterFrame *frame, PyValue *home);
-PyValue _PyRop_GetAwaitable(PyValue x, uint32_t origin);
-PyValue _PyRop_GetANext(PyValue *aiter_home);
+PyAPI_FUNC(PyValue) _PyRop_MakeCell(_PyInterpreterFrame *frame, PyValue *home);
+PyAPI_FUNC(PyValue) _PyRop_GetAwaitable(PyValue x, uint32_t origin);
+PyAPI_FUNC(PyValue) _PyRop_GetANext(PyValue *aiter_home);
 PyAPI_FUNC(_PyStatusValue) _PyRop_LoadFromDictCell(
     PyThreadState *, _PyInterpreterFrame *, PyValueBorrow, PyValue *);
 
 /* Python/ceval.c: UnboundLocalError for the local in home */
-void _PyRop_UnboundLocal(_PyInterpreterFrame *frame, PyValue *home);
+PyAPI_FUNC(void) _PyRop_UnboundLocal(_PyInterpreterFrame *frame, PyValue *home);
 /* The local's binding taken out of its home, or NULL with UnboundLocalError
  * set when it is unbound */
-PyValue _PyRop_DeleteLocal(_PyInterpreterFrame *frame, PyValue *home);
-PyValue _PyRop_AppendText(PyValue *home, PyValueBorrow right);
+PyAPI_FUNC(PyValue) _PyRop_DeleteLocal(_PyInterpreterFrame *frame, PyValue *home);
+PyAPI_FUNC(PyValue) _PyRop_AppendText(PyValue *home, PyValueBorrow right);
 
 
 /* The name at index in the code's co_names: every name operand of an arm
@@ -1121,16 +1121,16 @@ _PyRop_ClassifyContains(PyValueBorrow c)
 }
 
 /* Python/specialize.c: the adaptation rows */
-bool _PyRop_FindExtension(_PyFbBinary *fb, uint32_t op, PyValueBorrow a, PyValueBorrow b);
+PyAPI_FUNC(bool) _PyRop_FindExtension(_PyFbBinary *fb, uint32_t op, PyValueBorrow a, PyValueBorrow b);
 void _PyRop_Backoff(_PyFbHeader *fb);
-void _PyRop_RecordOperands(_PyFbBinary *fb, PyValueBorrow a, PyValueBorrow b);
+PyAPI_FUNC(void) _PyRop_RecordOperands(_PyFbBinary *fb, PyValueBorrow a, PyValueBorrow b);
 int _PyRop_Install(_PyInstr *site, _PyFbHeader *fb, int handler);
-void _PyRop_BeginTruth(_PyFbUnary *fb, PyValueBorrow v);
-bool _PyRop_ValidatePlain(_PyFbUnary *fb, PyValueBorrow v);
-bool _PyRop_ValidateGenMethod(PyValueBorrow v);
-bool _PyRop_ValidateSlot(_PyFbUnary *fb, PyValueBorrow v);
-int _PyRop_ClassifyGetItem(_PyFbBinary *fb, PyValueBorrow v, PyValueBorrow k);
-int _PyRop_ClassifySetItem(_PyFbBinary *fb, PyValueBorrow v, PyValueBorrow k);
+PyAPI_FUNC(void) _PyRop_BeginTruth(_PyFbUnary *fb, PyValueBorrow v);
+PyAPI_FUNC(bool) _PyRop_ValidatePlain(_PyFbUnary *fb, PyValueBorrow v);
+PyAPI_FUNC(bool) _PyRop_ValidateGenMethod(PyValueBorrow v);
+PyAPI_FUNC(bool) _PyRop_ValidateSlot(_PyFbUnary *fb, PyValueBorrow v);
+PyAPI_FUNC(int) _PyRop_ClassifyGetItem(_PyFbBinary *fb, PyValueBorrow v, PyValueBorrow k);
+PyAPI_FUNC(int) _PyRop_ClassifySetItem(_PyFbBinary *fb, PyValueBorrow v, PyValueBorrow k);
 int _PyRop_ClassifyCall(_PyInstr *site, _PyFbCall *fb, PyValueBorrow fn,
                         const _PyIRWord *head);
 int _PyRop_ClassifyCallKw(_PyInstr *site, _PyFbCall *fb, PyValueBorrow fn,

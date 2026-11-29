@@ -16,7 +16,7 @@ extern int _PyType_IsGenericCallPair(PyTypeObject *type);
 
 /* tp_iter of a type whose __iter__ is a Python function (or None, or falls
  * back to __getitem__). */
-extern PyObject *_PyType_SlotIter(PyObject *);
+PyAPI_FUNC(PyObject *) _PyType_SlotIter(PyObject *);
 
 /* Whether iterating an instance of type indexes it through _tp_iteritem. A
  * subtype inherits _tp_iteritem with its base's tp_iter; defining __iter__

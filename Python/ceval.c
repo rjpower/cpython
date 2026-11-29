@@ -1092,7 +1092,7 @@ call_publish_cold(_PyInterpreterFrame *frame, const _PyIRWord *head,
     return call_publish(frame, head, word, result, operands);
 }
 
-Py_NO_INLINE PyValue
+Py_NO_INLINE PyAPI_FUNC(PyValue)
 _PyEval_call_vector(PyThreadState *tstate, _PyInterpreterFrame *frame,
             const _PyIRWord *head, PyValue callable)
 {
@@ -1101,7 +1101,7 @@ _PyEval_call_vector(PyThreadState *tstate, _PyInterpreterFrame *frame,
 
 /* The same for any count, across the operand words after head: count
  * operands from operand first on, four to a word. */
-Py_NO_INLINE void
+Py_NO_INLINE PyAPI_FUNC(void)
 _PyEval_call_take_loop(PyValue *slots, const _PyIRWord *head, int first, int count,
                PyValue *dest)
 {
@@ -1311,7 +1311,7 @@ _PyRop_SuperLookupBuiltinMethod(const _PyRopSpan *parts, PyObject *name,
  * unbound and closes when the method is bound.  A missing method raises the
  * protocol's TypeError, naming the asynchronous protocol when the type has
  * it. */
-Py_NO_INLINE PyValue
+Py_NO_INLINE PyAPI_FUNC(PyValue)
 _PyRop_LookupSpecial(PyValueBorrow obj, int which, PyValue *self)
 {
     PyThreadState *tstate = _PyThreadState_GET();
@@ -1337,7 +1337,7 @@ _PyRop_LookupSpecial(PyValueBorrow obj, int which, PyValue *self)
     return method;
 }
 
-Py_NO_INLINE void
+Py_NO_INLINE PyAPI_FUNC(void)
 _PyRop_InitResultError(PyValueBorrow value)
 {
     PyErr_Format(PyExc_TypeError,
@@ -1365,7 +1365,7 @@ _PyRop_BranchEvent(PyThreadState *tstate, _PyInterpreterFrame *frame,
 /* IterOpen's open: 0 plain (an iterator, no cursor), 1 indexed (a second
  * owner of the source with a tagged cursor), -1 raised.  The source is
  * borrowed. */
-Py_NO_INLINE _PyStatusValue
+Py_NO_INLINE PyAPI_FUNC(_PyStatusValue)
 _PyRop_OpenIter(_PyInterpreterFrame *frame, PyValueBorrow source, uint32_t mode)
 {
     (void)frame;
@@ -1384,7 +1384,7 @@ _PyRop_OpenIter(_PyInterpreterFrame *frame, PyValueBorrow source, uint32_t mode)
 }
 
 /* One step: 1 an item (its cursor in *next), 0 the end, -1 raised */
-Py_NO_INLINE _PyStatusValue
+Py_NO_INLINE PyAPI_FUNC(_PyStatusValue)
 _PyRop_ForIterStep(PyThreadState *tstate, _PyInterpreterFrame *frame,
                    PyValueBorrow iter, PyValueBorrow cursor, PyValue *next)
 {
@@ -1406,7 +1406,7 @@ _PyRop_ForIterStep(PyThreadState *tstate, _PyInterpreterFrame *frame,
 
 /* The tagged branch of the generic step: 1 an item (the next cursor in
  * *next), 0 the end, -1 raised */
-Py_NO_INLINE _PyStatusValue
+Py_NO_INLINE PyAPI_FUNC(_PyStatusValue)
 _PyRop_IndexedStep(PyValueBorrow iter, PyValueBorrow cursor, PyValue *next)
 {
     PyObject *iter_o = PyValue_AsKnownObjectBorrow(iter);
@@ -1422,7 +1422,7 @@ _PyRop_IndexedStep(PyValueBorrow iter, PyValueBorrow cursor, PyValue *next)
 
 /* The value-slot branch of the generic step: status 0 the item, 1 the
  * completion value, -1 raised; a StopIteration is the end */
-Py_NO_INLINE _PyStatusValue
+Py_NO_INLINE PyAPI_FUNC(_PyStatusValue)
 _PyRop_SlotStep(PyThreadState *tstate, _PyInterpreterFrame *frame,
                 PyValueBorrow iter)
 {
@@ -1833,7 +1833,7 @@ _PyEval_gen_prologue_run(PyThreadState *tstate, PyGenObject *gen, PyCodeObject *
  * with the iterable (a new owner of it) as its argument.  NULL, with the
  * exception set, if the generator or its prologue failed; the iterable is
  * not touched. */
-Py_NO_INLINE PyValue
+Py_NO_INLINE PyAPI_FUNC(PyValue)
 _PyRop_NewIterGenerator(PyThreadState *tstate, _PyInterpreterFrame *frame,
                         PyValueBorrow iterable)
 {
@@ -1854,7 +1854,7 @@ _PyRop_NewIterGenerator(PyThreadState *tstate, _PyInterpreterFrame *frame,
     return PyValue_FromObjectSteal((PyObject *)gen);
 }
 
-Py_NO_INLINE PyValue
+Py_NO_INLINE PyAPI_FUNC(PyValue)
 _PyRop_NewGenerator(PyThreadState *tstate, _PyInterpreterFrame *frame,
                     PyValue *fn, const _PyIRWord *head)
 {
@@ -1965,7 +1965,7 @@ native_call_builtin_o(PyThreadState *tstate, _PyInterpreterFrame *frame,
 
 /* Call.BuiltinO's native call: the argument stays in its home and is read
  * in place; the call's next word is the publication's */
-PyValue
+PyAPI_FUNC(PyValue)
 _PyRop_CallBuiltinO(PyThreadState *tstate, _PyInterpreterFrame *frame,
                     PyValue *fn, const _PyIRWord *head)
 {
@@ -2070,7 +2070,7 @@ _PyRop_UnboundCell(_PyInterpreterFrame *frame, PyValue *home)
 /* Send.Generic: the claim of the old generic _SEND.  A receiver that is not
  * claimable, or that another thread has claimed or is reading (its state is
  * SUSPENDED_YIELD_FROM_LOCKED), is stepped by _PyValue_Send, which waits. */
-Py_NO_INLINE bool
+Py_NO_INLINE PyAPI_FUNC(bool)
 _PyRop_ClaimGenerator(PyThreadState *tstate, PyValueBorrow receiver,
                       PyValueBorrow sent)
 {
@@ -2090,7 +2090,7 @@ _PyRop_ClaimGenerator(PyThreadState *tstate, PyValueBorrow receiver,
 }
 
 /* Link the generator that _PyRop_ClaimGenerator claimed */
-Py_NO_INLINE _PyInterpreterFrame *
+Py_NO_INLINE PyAPI_FUNC(_PyInterpreterFrame *)
 _PyRop_EnterClaimed(PyThreadState *tstate, _PyInterpreterFrame *frame,
                     PyValueBorrow receiver, PyValue sent)
 {
@@ -2101,7 +2101,7 @@ _PyRop_EnterClaimed(PyThreadState *tstate, _PyInterpreterFrame *frame,
 /* Send.Virtual: the next item of an index-protocol receiver, the step of
  * the old _SEND_VIRTUAL.  1 yielded (the next cursor in *next), 0 returned
  * (None), -1 raised. */
-Py_NO_INLINE _PyStatusValue
+Py_NO_INLINE PyAPI_FUNC(_PyStatusValue)
 _PyRop_SendVirtual(PyValueBorrow receiver, PyValueBorrow cursor, PyValue *next)
 {
     PyObject *iter = PyValue_AsKnownObjectBorrow(receiver);
@@ -2120,7 +2120,7 @@ _PyRop_SendVirtual(PyValueBorrow receiver, PyValueBorrow cursor, PyValue *next)
 /* One step of a receiver that is not entered: the cursor's next item for a
  * None sent to an index-protocol receiver, else what the receiver's send
  * returns.  1 yielded (the next cursor in *next), 0 returned, -1 raised. */
-Py_NO_INLINE _PyStatusValue
+Py_NO_INLINE PyAPI_FUNC(_PyStatusValue)
 _PyRop_SendStep(PyThreadState *tstate, _PyInterpreterFrame *frame,
                 PyValueBorrow receiver, PyValueBorrow cursor,
                 PyValueBorrow sent, PyValue *next)
@@ -4435,7 +4435,7 @@ _PyEval_call_run_instrumented_result(PyThreadState *tstate, _PyInterpreterFrame 
     return (_PyCallResult){status, NULL};
 }
 
-Py_NO_INLINE PyValue
+Py_NO_INLINE PyAPI_FUNC(PyValue)
 _PyRop_CallNative(PyThreadState *tstate, _PyInterpreterFrame *frame,
                   PyValue *fn, const _PyIRWord *head)
 {

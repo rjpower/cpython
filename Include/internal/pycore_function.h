@@ -56,7 +56,7 @@ static inline PyObject* _PyFunction_GET_BUILTINS(PyObject *func) {
 /* Get the callable wrapped by a classmethod.
    Returns a borrowed reference.
    The caller must ensure 'cm' is a classmethod object. */
-extern PyObject *_PyClassMethod_GetFunc(PyObject *cm);
+PyAPI_FUNC(PyObject *) _PyClassMethod_GetFunc(PyObject *cm);
 
 /* Get the callable wrapped by a staticmethod.
    Returns a borrowed reference.

@@ -1249,7 +1249,28 @@ def check_result(c: Checker, result: Result, definition: str,
         check_params(c, case.params, definition, (p.name for p in params))
 
 
+def check_constant(c: Checker, x: Extern) -> None:
+    """A `const`: a Bool or integer scalar; a fixed value fits its type"""
+    assert isinstance(x.result, Returns) and x.c is not None
+    t = x.result.type
+    if not (isinstance(t, ScalarType) and (t.scalar in INTEGERS or t == BOOL)):
+        c.report(x.span, x.name, f"const {x.name}: {type_text(t)} is not Bool or an "
+                 "integer")
+        return
+    v = x.c.value
+    if v is None:
+        return
+    bits = t.scalar.bits
+    signed = t.scalar in SIGNED
+    lo, hi = (-(1 << (bits - 1)), (1 << (bits - 1)) - 1) if signed else (0, (1 << bits) - 1)
+    if not lo <= v <= hi:
+        c.report(x.c.span, x.name, f"const {x.name}: {v} does not fit {type_text(t)}")
+
+
 def check_extern(c: Checker, x: Extern) -> None:
+    if x.kind is RowKind.constant:
+        check_constant(c, x)
+        return
     check_params(c, x.params, x.name)
     check_result(c, x.result, x.name, x.params)
     check_contract(c, x.contract, x.name, x.params, result_cases(x.result), False)
@@ -2328,6 +2349,9 @@ def expect(c: Checker, scope: Scope, e: Expr, want: Type, block: str, i: int,
     if want == SRC and have == T(Handle.Cell):
         # A cell home is a source home that holds a cell object
         return
+    if isinstance(want, LayoutType) and c.layouts.proves(have, want.layout):
+        # A pointer to a layout is a pointer to each of its ancestors
+        return
     if have is not None and have != want:
         c.report(e.span, scope.definition, f"{expr_text(e)} is {type_text(have)}, "
                  f"expected {type_text(want)}")
@@ -2379,7 +2403,7 @@ def type_of(c: Checker, scope: Scope, e: Expr, want: Type | None, block: str, i:
             c.report(e.span, scope.definition, f"number {e.value} needs a numeric "
                      "context")
             return None
-        bits = want.scalar.bits
+        bits = want.scalar.bits - (want.scalar in SIGNED and want.scalar is not Scalar.Size)
         if e.value >= 2 ** bits:
             c.report(e.span, scope.definition, f"{e.value} does not fit "
                      f"{type_text(want)}")
@@ -2441,8 +2465,9 @@ def type_of_make_recipe(c: Checker, scope: Scope, e: Call, block: str, i: int
     return SchemaType(SchemaCtor.Recipe, lay.schema)
 
 
-INTEGERS = frozenset((Scalar.U8, Scalar.U16, Scalar.U32, Scalar.U64, Scalar.I32, Scalar.I64,
-                      Scalar.Size))
+INTEGERS = frozenset((Scalar.U8, Scalar.U16, Scalar.U32, Scalar.U64, Scalar.I8, Scalar.I32,
+                      Scalar.I64, Scalar.Size))
+SIGNED = frozenset((Scalar.I8, Scalar.I32, Scalar.I64, Scalar.Size))
 
 
 def type_of_arith(c: Checker, scope: Scope, e: Call, want: Type | None, block: str, i: int
@@ -2683,9 +2708,9 @@ def type_of_field_op(c: Checker, scope: Scope, e: Call, block: str, i: int, oute
         if lay is None:
             c.report(target.span, d, f"{e.callee}: {expr_text(target)} is not a layout")
             return None
-        if lay.exact is None:
-            c.report(target.span, d, f"{e.callee} {lay.name}: no exact type proves layout "
-                     f"{lay.name} (exact(...))")
+        if lay.exact is None and lay.view is None:
+            c.report(target.span, d, f"{e.callee} {lay.name}: no exact type or view fact "
+                     f"proves layout {lay.name} (exact(...), view(...))")
         if have is not None and have not in (B, O, T(Handle.Obj)) and not isinstance(
                 have, LayoutType):
             c.report(e.span, d, f"{e.callee}: {expr_text(e.args[0])} is "

@@ -33,7 +33,7 @@ from generators_common import root_relative_path, write_header
 from handler_table import first_arm, handler_ids
 from rop_cgen import (ColdRegion, Lowering, Unsupported, inline_rows, lower_arm,
                       macro_functions, pending_blockers, row_signature)
-from rop_catalog import (SELECT_DIMENSIONS, Effect, FieldKind,
+from rop_catalog import (SELECT_DIMENSIONS, Effect, FieldKind, RowKind,
                          Handle, Select, Slot, Wrap)
 from rop_check import Program, enum_c_name, select_dimension, source_files
 from rop_model import Arm, Encoding, HandleType, Param, WrapType
@@ -318,6 +318,16 @@ def write_layout_checks(out: TextIO, layouts: Layouts) -> None:
         out.write(line + "\n")
 
 
+def write_constant_checks(out: TextIO, program: Program) -> None:
+    """Each `const` with a value in every build equals its C expression"""
+    out.write("\n/* The constants with one value in every build (`const ... = N`) */\n")
+    for x in program.externs.values():
+        if x.kind is RowKind.constant and x.c is not None and x.c.value is not None:
+            out.write(f"static_assert(({x.c.symbol}) == {x.c.value},\n"
+                      f"              \"const {x.name}: {x.c.symbol} is not "
+                      f"{x.c.value}\");\n")
+
+
 def write_inline_declarations(out: TextIO, p: Products, sources: list[str]) -> None:
     """The declaration of each row declared `inline`, which the C body,
     defined once in the runtime (Python/ceval_shared.h), must match: clang
@@ -329,6 +339,7 @@ def write_inline_declarations(out: TextIO, p: Products, sources: list[str]) -> N
     write_header(__file__, sources, out)
     out.write("\n")
     write_layout_checks(out, p.program.layouts)
+    write_constant_checks(out, p.program)
     out.write("\n/* Rows declared inline: always inlined into every arm that calls them.\n"
               " * Each definition carries Py_ALWAYS_INLINE: clang ignores the attribute\n"
               " * when it only follows the definition, which is an error here. */\n"

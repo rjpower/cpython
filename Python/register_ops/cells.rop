@@ -42,17 +42,6 @@ arm py.CellMake.Wrap shared
   cf.Exit next
 }
 
-// Whether the owner that a cell's swap returned is not NULL
-extern primitive val.OwnerPresent(%m: Maybe<O>)
-  -> Bool
-  effects()
-  borrows(m)
-  test(val.Present(m))
-  c _PyRop_OwnerPresent as bool
-  evidence(
-    review: "pycore_rop_rows.h _PyRop_OwnerPresent: not NULL.",
-    contract: "A comparison of the word: no memory, no callee.");
-
 // The contents of the cell in a home: a new owner, absent when it is empty
 macro obj.CellContents(c: Cell)
   cases(hit(%v: O), cold absent())

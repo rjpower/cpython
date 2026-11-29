@@ -22,6 +22,22 @@ static_assert(_Generic(((PyTypeObject *)0)->tp_basicsize, Py_ssize_t: 1, default
               "layout Type.basicsize: PyTypeObject.tp_basicsize is not Py_ssize_t");
 static_assert(sizeof(((PyTypeObject *)0)->_tp_iteritem) == sizeof(void *),
               "layout Type.iteritem: PyTypeObject._tp_iteritem is a pointer");
+static_assert(sizeof(((PyHeapTypeObject *)0)->_spec_cache.getitem) == sizeof(PyObject *),
+              "layout HeapType.getitem: PyHeapTypeObject._spec_cache.getitem is not the size of PyObject *");
+static_assert(_Generic(((PyHeapTypeObject *)0)->_spec_cache.getitem, PyObject *: 1, const PyObject *: 1, default: 0),
+              "layout HeapType.getitem: PyHeapTypeObject._spec_cache.getitem is not PyObject *");
+static_assert(sizeof(((PyHeapTypeObject *)0)->_spec_cache.getitem_version) == sizeof(uint32_t),
+              "layout HeapType.getitem_version: PyHeapTypeObject._spec_cache.getitem_version is not the size of uint32_t");
+static_assert(_Generic(((PyHeapTypeObject *)0)->_spec_cache.getitem_version, uint32_t: 1, default: 0),
+              "layout HeapType.getitem_version: PyHeapTypeObject._spec_cache.getitem_version is not uint32_t");
+static_assert(sizeof(((PyHeapTypeObject *)0)->_spec_cache.iter) == sizeof(PyObject *),
+              "layout HeapType.iter: PyHeapTypeObject._spec_cache.iter is not the size of PyObject *");
+static_assert(_Generic(((PyHeapTypeObject *)0)->_spec_cache.iter, PyObject *: 1, const PyObject *: 1, default: 0),
+              "layout HeapType.iter: PyHeapTypeObject._spec_cache.iter is not PyObject *");
+static_assert(sizeof(((PyHeapTypeObject *)0)->_spec_cache.iter_version) == sizeof(uint32_t),
+              "layout HeapType.iter_version: PyHeapTypeObject._spec_cache.iter_version is not the size of uint32_t");
+static_assert(_Generic(((PyHeapTypeObject *)0)->_spec_cache.iter_version, uint32_t: 1, default: 0),
+              "layout HeapType.iter_version: PyHeapTypeObject._spec_cache.iter_version is not uint32_t");
 static_assert(sizeof(((PyDictValues *)0)->capacity) == sizeof(uint8_t),
               "layout InlineValues.capacity: PyDictValues.capacity is not the size of uint8_t");
 static_assert(_Generic(((PyDictValues *)0)->capacity, uint8_t: 1, default: 0),
@@ -82,6 +98,10 @@ static_assert(sizeof(((PyFunctionObject *)0)->func_version) == sizeof(uint32_t),
               "layout Function.version: PyFunctionObject.func_version is not the size of uint32_t");
 static_assert(_Generic(((PyFunctionObject *)0)->func_version, uint32_t: 1, default: 0),
               "layout Function.version: PyFunctionObject.func_version is not uint32_t");
+static_assert(sizeof(((PyFunctionObject *)0)->func_code) == sizeof(PyObject *),
+              "layout Function.code: PyFunctionObject.func_code is not the size of PyObject *");
+static_assert(_Generic(((PyFunctionObject *)0)->func_code, PyObject *: 1, const PyObject *: 1, default: 0),
+              "layout Function.code: PyFunctionObject.func_code is not PyObject *");
 static_assert(sizeof(((PyMethodObject *)0)->im_func) == sizeof(PyObject *),
               "layout Method.func: PyMethodObject.im_func is not the size of PyObject *");
 static_assert(_Generic(((PyMethodObject *)0)->im_func, PyObject *: 1, const PyObject *: 1, default: 0),
@@ -94,6 +114,18 @@ static_assert(sizeof(((PyMethodObject *)0)->im_weakreflist) == sizeof(PyObject *
               "layout Method.weakrefs: PyMethodObject.im_weakreflist is not the size of PyObject *");
 static_assert(_Generic(((PyMethodObject *)0)->im_weakreflist, PyObject *: 1, const PyObject *: 1, default: 0),
               "layout Method.weakrefs: PyMethodObject.im_weakreflist is not PyObject *");
+static_assert(sizeof(((PyGenObject *)0)->gi_frame_state) == sizeof(int8_t),
+              "layout Gen.frame_state: PyGenObject.gi_frame_state is not the size of int8_t");
+static_assert(_Generic(((PyGenObject *)0)->gi_frame_state, int8_t: 1, default: 0),
+              "layout Gen.frame_state: PyGenObject.gi_frame_state is not int8_t");
+static_assert(sizeof(((PyCodeObject *)0)->co_framesize) == sizeof(int32_t),
+              "layout Code.framesize: PyCodeObject.co_framesize is not the size of int32_t");
+static_assert(_Generic(((PyCodeObject *)0)->co_framesize, int32_t: 1, default: 0),
+              "layout Code.framesize: PyCodeObject.co_framesize is not int32_t");
+static_assert(sizeof(((PyCodeObject *)0)->co_consts) == sizeof(PyObject *),
+              "layout Code.consts: PyCodeObject.co_consts is not the size of PyObject *");
+static_assert(_Generic(((PyCodeObject *)0)->co_consts, PyObject *: 1, const PyObject *: 1, default: 0),
+              "layout Code.consts: PyCodeObject.co_consts is not PyObject *");
 static_assert(sizeof(((_PyInterpreterFrame *)0)->f_executable) == sizeof(PyCodeObject *),
               "layout Frame.executable: _PyInterpreterFrame.f_executable is not the size of PyCodeObject *");
 static_assert(_Generic(((_PyInterpreterFrame *)0)->f_executable, PyCodeObject *: 1, const PyCodeObject *: 1, default: 0),
@@ -323,6 +355,16 @@ static_assert(sizeof(((_PyGlobalRecipe *)0)->index) == sizeof(uint32_t),
 static_assert(_Generic(((_PyGlobalRecipe *)0)->index, uint32_t: 1, default: 0),
               "layout GlobalRecipe.index: _PyGlobalRecipe.index is not uint32_t");
 
+/* The constants with one value in every build (`const ... = N`) */
+static_assert((Py_TPFLAGS_HEAPTYPE) == 512,
+              "const obj.HeapTypeFlag: Py_TPFLAGS_HEAPTYPE is not 512");
+static_assert((FRAME_CREATED) == 0,
+              "const obj.FrameCreated: FRAME_CREATED is not 0");
+static_assert((FRAME_SUSPENDED_YIELD_FROM) == 2,
+              "const obj.FrameSuspendedYieldFrom: FRAME_SUSPENDED_YIELD_FROM is not 2");
+static_assert((FRAME_SUSPENDED_YIELD_FROM_LOCKED) == 3,
+              "const obj.FrameSuspendedYieldFromLocked: FRAME_SUSPENDED_YIELD_FROM_LOCKED is not 3");
+
 /* Rows declared inline: always inlined into every arm that calls them.
  * Each definition carries Py_ALWAYS_INLINE: clang ignores the attribute
  * when it only follows the definition, which is an error here. */
@@ -343,7 +385,6 @@ static Py_ALWAYS_INLINE int _PyRop_UnpackIterable(PyValue *, size_t, _PyRopItems
 static Py_ALWAYS_INLINE _PyRopItems _PyRop_UnpackTuple(PyValue *, size_t);
 static Py_ALWAYS_INLINE int _PyRop_UnpackList(PyValue *, size_t, _PyRopItems *);
 static Py_ALWAYS_INLINE int _PyRop_UnpackStar(PyValue *, uint16_t, _PyRopItems *);
-static Py_ALWAYS_INLINE bool _PyRop_ClaimableForGenerator(PyThreadState *, PyValueBorrow);
 static Py_ALWAYS_INLINE bool _PyRop_FloatOperands(PyValueBorrow, PyValueBorrow);
 static Py_ALWAYS_INLINE PyValue PyValue_FromDouble(double);
 #ifdef __clang__

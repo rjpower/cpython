@@ -537,13 +537,7 @@ extern primitive obj.ClassCurrent(%o: Obj, %r: Recipe<Attr>)
 
 // Whether the build has the global interpreter lock: the metaclass test is
 // not made without it
-extern primitive obj.GilBuilt()
-  -> Bool
-  effects()
-  c _PyAttr_GilBuilt as bool
-  evidence(
-    review: "pycore_attr_recipe.h: Py_GIL_DISABLED, a constant of the build.",
-    contract: "A constant: no memory, no failure.");
+const obj.GilBuilt: Bool c _PyAttr_GIL_BUILT;
 
 // The owner's type is exactly type
 macro obj.BuiltinMetaclass(%o: Obj)
@@ -555,9 +549,9 @@ macro obj.BuiltinMetaclass(%o: Obj)
   %gil = obj.GilBuilt : Bool
   cf.Branch %gil -> ^Gil, cold ^No
 ^Gil:
-  %owner_type = obj.LoadField %o, Object.type : Obj<Type>
+  %type = obj.LoadField %o, Object.type : Obj<Type>
   %of = obj.TypeObject type : Obj<Type>
-  %exact = arith.Eq %owner_type, %of : Bool
+  %exact = arith.Eq %type, %of : Bool
   cf.Exit %exact
 ^No:
   cf.Exit false

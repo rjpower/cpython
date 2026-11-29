@@ -693,6 +693,15 @@ gen_try_set_executing(PyGenObject *gen)
     return false;
 }
 
+/* The frame states below it can be claimed: created or suspended, and
+ * free-threaded, not locked by a thread that reads the delegation (the
+ * constant obj.GenClaimBound) */
+#ifdef Py_GIL_DISABLED
+#  define _PyGen_CLAIM_BOUND FRAME_SUSPENDED_YIELD_FROM_LOCKED
+#else
+#  define _PyGen_CLAIM_BOUND FRAME_EXECUTING
+#endif
+
 /* Whether a specialized send or loop step can claim gen for the frame that
  * it pushes: gen is created or suspended, and no other thread holds it.  A
  * read, for the handler's guard; gen_claim() then claims it. */
@@ -700,12 +709,10 @@ static inline bool
 gen_may_claim(PyGenObject *gen)
 {
     int8_t frame_state = FT_ATOMIC_LOAD_INT8_RELAXED(gen->gi_frame_state);
-#ifdef Py_GIL_DISABLED
-    return frame_state < FRAME_SUSPENDED_YIELD_FROM_LOCKED;
-#else
+#ifndef Py_GIL_DISABLED
     assert(frame_state != FRAME_SUSPENDED_YIELD_FROM_LOCKED);
-    return frame_state < FRAME_EXECUTING;
 #endif
+    return frame_state < _PyGen_CLAIM_BOUND;
 }
 
 /* Claim gen, which gen_may_claim() accepted.  With the GIL the claim is a
@@ -852,24 +859,6 @@ _PyIR_CloseWindow(PyValue *window, int n)
  * that instr_ptr points into. */
 #define IR_CHECK_BLOCK() \
     assert(frame->ir_words == _PyFrame_Exec(frame)->words)
-
-/* This is the callback-free identity arm of _PyEval_GetAwaitable. The other
- * states and custom __await__ implementations keep its ordinary error path. */
-static inline bool
-coro_awaitable_can_transfer(PyValueBorrow value)
-{
-    if (!PyValue_IsObject(value)) {
-        return false;
-    }
-    PyObject *object = PyValue_AsKnownObjectBorrow(value);
-    if (!PyCoro_CheckExact(object)) {
-        return false;
-    }
-    int8_t state = FT_ATOMIC_LOAD_INT8_RELAXED(
-        ((PyCoroObject *)object)->cr_frame_state);
-    return state != FRAME_SUSPENDED_YIELD_FROM &&
-           state != FRAME_SUSPENDED_YIELD_FROM_LOCKED;
-}
 
 /* The feedback entry at index F.  Entry 0 (field IR_FB_SHARED), the header
  * that the sites without an entry of their own share, never triggers: its

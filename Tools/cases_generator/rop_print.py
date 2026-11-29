@@ -10,7 +10,7 @@ import re
 from dataclasses import dataclass, field, replace
 from typing import Iterable
 
-from rop_catalog import ENVIRONMENT, Handle, Scalar, Wrap, fact_text
+from rop_catalog import ENVIRONMENT, Handle, RowKind, Scalar, Wrap, fact_text
 from rop_model import (RESULT_CASE, Arm, flat_stmts, Binding, BoolLit, Branch, Call, CallTerm,
                        Contract, Decl, Diagnostic, Each, Edge, EffectDecl, Freq, MISS, EnumDecl, EnumType,
                        Exit, Expr, Extern, FactUse, Family, Goto, Graph, Guard, HandleType,
@@ -184,6 +184,9 @@ def result_type(c: Call, sc: Scope) -> Type:
 def op_text(c: Call, sc: Scope) -> str:
     """`OP a, b` or `call.Leaf @row(a, b)`, every operand a name or literal"""
     args = [operand_text(a, sc) for a in c.args]
+    if c.callee == "obj.TypeObject" and isinstance(c.args[0], Name):
+        # The operand names a builtin type, never a value
+        args = [c.args[0].name]
     if "." not in c.callee:
         return f"call.Leaf @{c.callee}({', '.join(args)})"
     if c.callee == "own.Take" and len(args) == 2:
@@ -518,6 +521,10 @@ def _decl_body(d: Decl, sigs: Signatures) -> list[str]:
         return ([f"fact {d.fact.spelling}{_schemas(d.type_params)}{_params(d.params)}"]
                 + _graph_lines(d.name, sigs, d.params, d.graph, False))
     assert isinstance(d, Extern)
+    if d.kind is RowKind.constant:
+        assert d.c is not None and isinstance(d.result, Returns)
+        value = "" if d.c.value is None else f" = {d.c.value}"
+        return [f"const {d.name}: {type_text(d.result.type)} c {d.c.symbol}{value};"]
     name = d.name if "." in d.name else "@" + d.name
     lines = [f"extern {d.kind.value} {name}{_schemas(d.schema_params)}"
              f"{_params(d.params)}", f"  {_result(d.result)}"]
@@ -560,6 +567,8 @@ def _layout(d: Layout) -> list[str]:
     head = f"layout {d.name}" + (f" : {d.parent}" if d.parent else "") + f" c {d.ctype}"
     if d.exact is not None:
         head += f" exact({d.exact.name})"
+    if d.view is not None:
+        head += f" view({d.view.spelling})"
     if d.role is not None:
         head += f" {d.role.value}({d.schema.value})"
     if d.dealloc is not None:
@@ -573,9 +582,35 @@ def _layout(d: Layout) -> list[str]:
         lines.extend(_comments(f.comments, 2))
         keeps = f" keeps{_names(tuple(k.value for k in f.keeps))}" if f.keeps else ""
         alias = f" alias{_names(f.aliases)}" if f.aliases else ""
-        lines.append(f"  {f.name}: {field_type_text(f.kind)} {f.mutability.value}{keeps} "
-                     f"c {f.member}{alias};")
+        head = f"  {f.name}: {field_type_text(f.kind)} {f.mutability.value}{keeps} c {f.member}{alias}"
+        if f.cast is None:
+            lines.append(head + ";")
+            continue
+        cast = f" cast({f.cast}, \"{f.invariant}\");"
+        if len(head) + len(cast) <= WIDTH:
+            lines.append(head + cast)
+        else:
+            lines.append(head)
+            lines.extend(_wrap_cast(f.cast, f.invariant))
     return lines + ["}"]
+
+
+def _wrap_cast(layout: str, invariant: str) -> list[str]:
+    """`cast(L, "words" "more words");` on lines of its own, under its field"""
+    head = f"      cast({layout}, "
+    pad = " " * len(head)
+    chunks: list[str] = []
+    cur = ""
+    for w in invariant.split(" "):
+        if cur and len(pad) + len(cur) + 1 + len(w) + 4 > WIDTH:
+            chunks.append(cur)
+            cur = w
+        else:
+            cur = f"{cur} {w}" if cur else w
+    chunks.append(cur)
+    lines = [(head if i == 0 else pad) + f'"{c}"' for i, c in enumerate(chunks)]
+    lines[-1] += ");"
+    return lines
 
 
 def _evidence(key: str, text: str) -> list[str]:

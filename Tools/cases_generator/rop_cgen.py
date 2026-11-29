@@ -40,7 +40,7 @@ from rop_catalog import BuiltinType, Mutability
 
 SCALAR_C = {
     Scalar.Bool: "bool", Scalar.U8: "uint8_t", Scalar.U16: "uint16_t",
-    Scalar.U32: "uint32_t", Scalar.U64: "uint64_t", Scalar.I32: "int32_t",
+    Scalar.U32: "uint32_t", Scalar.U64: "uint64_t", Scalar.I8: "int8_t", Scalar.I32: "int32_t",
     Scalar.I64: "int64_t", Scalar.F64: "double", Scalar.I51: "int64_t",
     Scalar.Scaled51: "int64_t", Scalar.Size: "size_t",
 }
@@ -220,7 +220,7 @@ def row_reads_pc(x: Extern) -> bool:
     """Rule HT-R1: whether a call of row x is an escape point: it has an
     effect after which the frame's pc may be read, or it may set the pc.  A
     primitive is pure by its contract."""
-    if x.kind is RowKind.primitive:
+    if x.kind is not RowKind.helper:
         return False
     return bool(x.contract.effect_set & PC_EFFECTS) or row_sets_pc(x)
 
@@ -388,7 +388,7 @@ def expr_calls(program: Program, e) -> bool:
     that may make one); primitives and language forms do not"""
     if isinstance(e, Call):
         x = program.externs.get(e.callee)
-        if x is not None and x.kind is not RowKind.primitive:
+        if x is not None and x.kind is RowKind.helper:
             return True
         return any(expr_calls(program, a) for a in e.args)
     if isinstance(e, (tuple, list)):
@@ -411,7 +411,7 @@ def block_calls(program: Program, block: Block) -> bool:
     t = block.term
     if isinstance(t, CallTerm):
         x = program.externs.get(t.callee)
-        return x is None or x.kind is not RowKind.primitive or expr_calls(program, t.args)
+        return x is None or x.kind is RowKind.helper or expr_calls(program, t.args)
     if isinstance(t, Branch):
         return expr_calls(program, t.cond)
     if isinstance(t, Exit):
@@ -1175,6 +1175,15 @@ class ArmLowerer:
                 if access is None or ref.index is not None:
                     raise Unsupported(f"{self.arm.name}: no relaxed load of {ref.path}")
                 lvalue = f"{access}(&{lvalue})"
+            elif f.mutability is Mutability.acquire:
+                macro = rop_layouts.atomic_macro(kind, "LOAD", "ACQUIRE")
+                if macro is None or ref.index is not None:
+                    raise Unsupported(f"{self.arm.name}: no acquire load of {ref.path}")
+                lvalue = f"{macro}({lvalue})"
+            if f.cast is not None:
+                # The member points to an ancestor's struct; the invariant of
+                # the cast clause makes it the field's
+                lvalue = f"(({rop_layouts.ctype_of(lays, kind)})({lvalue}))"
             return f"PyValue_Borrow({lvalue})" if isinstance(kind, WordKind) else lvalue
         if e.callee == AS:
             base, target = e.args
@@ -1246,13 +1255,15 @@ class ArmLowerer:
         kind = rop_layouts.element_kind(f.kind, ref.index is not None)
         value = self.expr(v)
         if isinstance(kind, WordKind) and kind.owned:
-            if f.mutability in (Mutability.atomic, Mutability.shared):
+            if f.mutability in (Mutability.atomic, Mutability.shared, Mutability.acquire):
                 raise Unsupported(f"{self.arm.name}: an atomic owner word {ref.path}")
             if isinstance(v, Nat) and v.value == 0:
                 value = "PyValue_NULL"
             self.declare(self.local(s.name), "PyValue")
             self.emit(f"{s.name} = {lvalue};")
             self.emit(f"{lvalue} = {value};")
+            # The store check of a home (Py_DEBUG only)
+            self.emit(f"_PyValue_CheckHome({lvalue});")
             return
         if f.mutability is Mutability.atomic:
             macro = rop_layouts.atomic_macro(kind, "STORE")
@@ -1265,6 +1276,12 @@ class ArmLowerer:
             if access is None or ref.index is not None:
                 raise Unsupported(f"{self.arm.name}: no relaxed store of {ref.path}")
             self.emit(f"{access}(&{lvalue}, {value});")
+            return
+        if f.mutability is Mutability.acquire:
+            macro = rop_layouts.atomic_macro(kind, "STORE", "RELEASE")
+            if macro is None or ref.index is not None:
+                raise Unsupported(f"{self.arm.name}: no release store of {ref.path}")
+            self.emit(f"{macro}({lvalue}, {value});")
             return
         self.emit(f"{lvalue} = {value};")
 
@@ -1287,8 +1304,13 @@ class ArmLowerer:
                 value = f"_PyValue_ObjectOwnerSteal({value})"
             elif kind.own:
                 value = f"PyValue_AsKnownObjectSteal({value})"
-            value = f"({rop_layouts.ctype_of(self.program.layouts, kind)})({value})"
-        self.emit(f"{self.field_lvalue(ref, base)} = {value};")
+            stored = PtrKind(LayoutRef(f.cast)) if f.cast is not None else kind
+            value = f"({rop_layouts.ctype_of(self.program.layouts, stored)})({value})"
+        lvalue = self.field_lvalue(ref, base)
+        self.emit(f"{lvalue} = {value};")
+        if isinstance(kind, WordKind) and kind.owned:
+            # The store check of a home (Py_DEBUG only)
+            self.emit(f"_PyValue_CheckHome({lvalue});")
 
     def maybe_take(self, arg: Expr) -> str:
         """own.Take x : Maybe<O>: the owner of a home that may be vacant; a
@@ -1365,6 +1387,9 @@ class ArmLowerer:
         x = self.program.externs.get(e.callee)
         if x is None or x.c is None:
             raise Unsupported(f"{self.arm.name}: {e.callee} has no C body (pending)")
+        if x.kind is RowKind.constant:
+            assert isinstance(x.result, Returns)
+            return f"(({c_type(x.result.type, self.program.layouts)})({x.c.symbol}))"
         conv = CONVENTIONS[x.c.convention]
         if not conv.single:
             raise Unsupported(f"{self.arm.name}: {e.callee} has cases; use a call")
@@ -1960,6 +1985,12 @@ class ArmLowerer:
              force: bool = False) -> None:
         params = self.blocks[target.label].params
         values = list(payload) + [self.expr(a) for a in target.args]
+        lays = self.program.layouts
+        for k, (p, a) in enumerate(zip(params[len(payload):], target.args), len(payload)):
+            # A pointer to a descendant layout passes as a pointer to the
+            # ancestor the parameter names
+            if isinstance(p.type, LayoutType) and self.type_of(a) != p.type:
+                values[k] = f"(({c_type(p.type, lays)})({values[k]}))"
         pairs = [(p, v) for p, v in zip(params, values) if c_type(p.type, self.program.layouts) is not None]
         if len(pairs) > 1:
             temps = []

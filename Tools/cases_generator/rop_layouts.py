@@ -214,6 +214,13 @@ def check_layouts(layouts: Layouts, report: Callable[[SrcSpan, str, str], None])
                                                 and f.kind.to == LayoutRef("Type")):
                 report(f.span, name, f"field {name}.{f.name}: keeps(static) is of a "
                        "Ptr<Type> field")
+            if f.mutability is Mutability.acquire and (
+                    atomic_macro(f.kind, "LOAD", "ACQUIRE") is None
+                    or atomic_macro(f.kind, "STORE", "RELEASE") is None):
+                report(f.span, name, f"field {name}.{f.name}: an acquire field is a pointer "
+                       "or a Size, which have acquire loads and release stores")
+            if f.cast is not None:
+                check_cast(layouts, name, f, report)
         if lay.exact is not None:
             if lay.exact in exacts:
                 report(lay.span, name, f"exact({lay.exact.name}) is {exacts[lay.exact]}'s")
@@ -221,6 +228,9 @@ def check_layouts(layouts: Layouts, report: Callable[[SrcSpan, str, str], None])
             if OBJECT not in chain:
                 report(lay.span, name, f"layout {name} exact({lay.exact.name}): an exact "
                        f"type proves an object layout; {name} does not descend from Object")
+        if lay.view is not None and (lay.parent is None or lay.exact is not None):
+            report(lay.span, name, f"layout {name} view({lay.view.spelling}): a view "
+                   "narrows a parent layout that no exact type proves")
         if lay.role is not None:
             assert lay.schema is not None
             key = (lay.schema, lay.role)
@@ -232,6 +242,22 @@ def check_layouts(layouts: Layouts, report: Callable[[SrcSpan, str, str], None])
                 report(lay.span, name, f"feedback layout {name} has no parent and no "
                        "destructor")
         check_dealloc(lay, report)
+
+
+def check_cast(layouts: Layouts, name: str, f: LayoutField,
+               report: Callable[[SrcSpan, str, str], None]) -> None:
+    """`cast(L, "...")`: a typed pointer whose layout descends from L, and
+    the invariant that makes the narrower type true"""
+    to = f.kind.to if isinstance(f.kind, PtrKind) else None
+    if not isinstance(to, LayoutRef):
+        report(f.span, name, f"field {name}.{f.name}: cast(...) is of a Ptr<L> field")
+        return
+    if f.cast == to.name or f.cast not in layouts.ancestors(to.name):
+        report(f.span, name, f"field {name}.{f.name}: cast({f.cast}, ...): {f.cast} is not "
+               f"an ancestor of {to.name}")
+    if not f.invariant.strip():
+        report(f.span, name, f"field {name}.{f.name}: cast({f.cast}, ...) states the "
+               "invariant it relies on")
 
 
 def check_dealloc(lay: Layout, report: Callable[[SrcSpan, str, str], None]) -> None:
@@ -335,7 +361,7 @@ def required_inits(layouts: Layouts, layout: str) -> list[str]:
 
 SCALAR_CTYPE = {
     Scalar.Bool: "bool", Scalar.U8: "uint8_t", Scalar.U16: "uint16_t",
-    Scalar.U32: "uint32_t", Scalar.U64: "uint64_t", Scalar.I32: "int32_t",
+    Scalar.U32: "uint32_t", Scalar.U64: "uint64_t", Scalar.I8: "int8_t", Scalar.I32: "int32_t",
     Scalar.I64: "int64_t", Scalar.F64: "double", Scalar.Size: "Py_ssize_t",
 }
 
@@ -343,7 +369,7 @@ SCALAR_CTYPE = {
 # (pycore_pyatomic_ft_wrappers.h): plain accesses in the GIL build
 ATOMIC_WIDTH = {
     Scalar.U8: "UINT8", Scalar.U16: "UINT16", Scalar.U32: "UINT32",
-    Scalar.U64: "UINT64", Scalar.Size: "SSIZE", Scalar.I64: "INT64",
+    Scalar.U64: "UINT64", Scalar.Size: "SSIZE", Scalar.I64: "INT64", Scalar.I8: "INT8",
 }
 
 
@@ -387,14 +413,26 @@ def shared_access(kind: FieldType, op: str) -> str | None:
     return None
 
 
-def atomic_macro(kind: FieldType, op: str) -> str | None:
+# The widths with an acquire load or a release store wrapper
+# (pycore_pyatomic_ft_wrappers.h), by operation
+ORDERED_WIDTHS = {
+    ("LOAD", "ACQUIRE"): frozenset(("PTR", "SSIZE", "UINT64")),
+    ("STORE", "RELEASE"): frozenset(("PTR", "SSIZE", "INT8", "UINT8")),
+}
+
+
+def atomic_macro(kind: FieldType, op: str, order: str = "RELAXED") -> str | None:
     """`FT_ATOMIC_LOAD_UINT32_RELAXED` and its kind, or None for a kind
-    with no relaxed access of its width"""
+    with no access of that width and order"""
     if isinstance(kind, PtrKind):
-        return f"FT_ATOMIC_{op}_PTR_RELAXED"
-    if isinstance(kind, ScalarType) and kind.scalar in ATOMIC_WIDTH:
-        return f"FT_ATOMIC_{op}_{ATOMIC_WIDTH[kind.scalar]}_RELAXED"
-    return None
+        width = "PTR"
+    elif isinstance(kind, ScalarType) and kind.scalar in ATOMIC_WIDTH:
+        width = ATOMIC_WIDTH[kind.scalar]
+    else:
+        return None
+    if order != "RELAXED" and width not in ORDERED_WIDTHS[op, order]:
+        return None
+    return f"FT_ATOMIC_{op}_{width}_{order}"
 
 
 def layout_checks(layouts: Layouts) -> list[str]:
@@ -412,7 +450,8 @@ def layout_checks(layouts: Layouts) -> list[str]:
                 out.append(f"static_assert(sizeof({member}[0]) == sizeof({ctype}),\n"
                            f"              \"{where} holds {ctype} elements\");")
                 continue
-            ctype = ctype_of(layouts, f.kind)
+            ctype = (ctype_of(layouts, PtrKind(LayoutRef(f.cast))) if f.cast is not None
+                     else ctype_of(layouts, f.kind))
             if ctype.startswith("void"):
                 out.append(f"static_assert(sizeof({member}) == sizeof(void *),\n"
                            f"              \"{where} is a pointer\");")

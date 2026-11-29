@@ -1947,6 +1947,12 @@ always available. Unless explicitly noted otherwise, all variables are read-only
    If there is any error occurred in the trace function, it will be unset, just
    like ``settrace(None)`` is called.
 
+   .. impl-detail::
+      A trace function can set :attr:`~frame.f_lineno` only on the frame
+      that it was called for.  Setting it on a caller, which is waiting for
+      a call to return, raises :exc:`ValueError` ("can't jump during a
+      call").
+
    .. note::
       Tracing is disabled while calling the trace function (e.g. a function set by
       :func:`!settrace`). For recursive tracing see :func:`call_tracing`.

@@ -506,5 +506,39 @@ class EachTests(unittest.TestCase):
                          "a cf.Each body holds lets and loops only: it has no exits")
 
 
+class TakeRangeTests(unittest.TestCase):
+    """A cf.Each that moves a[first + k] into an owner-word array field is
+    the operands' range move (rop_cgen.take_range)"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.program = rop_verify.load(rop_check.source_files())
+
+    def loop(self, macro: str) -> rop_model.Each:
+        graph = self.program.macros[macro].graph
+        return next(s for b in graph.blocks for s in b.stmts
+                    if isinstance(s, rop_model.Each))
+
+    def test_exact_pushes(self):
+        for macro, dest in [("frame.PushExact", None), ("frame.PushBoundExact", 1)]:
+            with self.subTest(macro):
+                move = rop_cgen.take_range(self.program, self.loop(macro))
+                self.assertIsNotNone(move)
+                self.assertEqual((move.span, move.first.name, move.ref.path),
+                                 ("a", "first", "Frame.slots"))
+                self.assertEqual(getattr(move.dest, "value", None), dest)
+
+    def test_other_bodies_stay_loops(self):
+        loop = self.loop("frame.PushExact")
+        # A body that does more than the move, or moves into a scalar array
+        extra = rop_model.Let("x", loop.body[1].type, rop_model.Call(
+            "own.Dup", (rop_model.Name("arg"),)))
+        self.assertIsNone(rop_cgen.take_range(
+            self.program, rop_model.Each(loop.index, loop.lo, loop.hi,
+                                         loop.body[:2] + (extra,) + loop.body[2:])))
+        self.assertIsNone(rop_cgen.take_range(
+            self.program, rop_model.Each(loop.index, loop.lo, loop.hi, loop.body[:2])))
+
+
 if __name__ == "__main__":
     unittest.main()

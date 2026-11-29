@@ -760,8 +760,10 @@ class Extern:
 
 @dataclass(frozen=True, slots=True)
 class WordKind:
-    """A value word: `V` holds an owner, `B` a borrow"""
+    """A value word: `V` holds an owner, `B` a borrow; `Maybe<V>` and
+    `Maybe<B>` may also hold nothing (NULL)"""
     owned: bool
+    optional: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -790,7 +792,8 @@ class InlineKind:
     of: LayoutRef | ArrayKind
 
 
-FieldType = Union[ScalarType, WordKind, PtrKind, InlineKind]
+# A Head field (HandleType Head) holds an instruction head of this image
+FieldType = Union[ScalarType, WordKind, PtrKind, InlineKind, HandleType]
 
 
 @dataclass(frozen=True, slots=True)

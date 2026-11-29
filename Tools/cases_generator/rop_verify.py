@@ -47,7 +47,7 @@ from rop_model import (RESULT_CASE, Arm, Binding, Block, BoolLit, Branch, Call,
                        CallTerm, Cases, Contract, Diagnostic, Each, Exit, Expr, Extern,
                        FactUse, Family, Goto, Guard, HandleType, Let, Macro, Name, Nat,
                        Null, Param, Point, Publish, Returns, SchemaType, SpanLit, SrcSpan,
-                       Target, Type, WrapType, DISCARD, ENTRY, Edge, EdgeLabel, Freq, Graph,
+                       Target, Type, WordKind, WrapType, DISCARD, ENTRY, Edge, EdgeLabel, Freq, Graph,
                        Resume, Stmt, flat_stmts, term_edges, with_edges, ALLOC_FAILED, Debt)
 import rop_alloc
 from rop_alloc import ALLOC_PENDING
@@ -179,6 +179,8 @@ class Token:
     what: str
     source: str | None = None
     borrowed: bool = False
+    # A Maybe that a present test found empty: nothing is owed
+    absent: bool = False
 
 
 class Home(enum.Enum):
@@ -809,9 +811,13 @@ def run_block(w: Walk, b: Block, st: State,
     elif isinstance(t, Branch):
         _, facts = condition(w, st, t.cond)
         yes = st.copy()
+        no = st.copy()
         for f in facts:
             yes.add_fact(f)
-        for i, (e, out) in enumerate(((t.if_true, yes), (t.if_false, st.copy()))):
+            tok = no.live.get(f.subjects[0]) if f.fact == Fact.present else None
+            if tok is not None:
+                no.live[f.subjects[0]] = replace(tok, absent=True)
+        for i, (e, out) in enumerate(((t.if_true, yes), (t.if_false, no))):
             label_edge(w, out, (b.label, i), e, "cf.Branch")
             if e.target is not None:
                 flow(w, out, e.target, [], incoming, b.label)
@@ -1076,6 +1082,9 @@ def call_value(w: Walk, st: State, e: Call, name: str | None) -> str | None:
         if src is not None:
             st.alias[vid] = src
             st.refs[vid] = Ref(RefKind.home, e.span, f"use({src})")
+            if w.operands.get(src) == HandleType(Handle.Cell):
+                # A cell home holds a cell object (MAKE_CELL or frame entry put it there)
+                st.add_fact(FactT(Fact.exact, BuiltinType.cell, (st.canonical(src),)))
         return vid
     if e.callee == "own.Dup":
         (arg,) = e.args
@@ -1101,6 +1110,16 @@ def call_value(w: Walk, st: State, e: Call, name: str | None) -> str | None:
             elif h.state == Home.intact:
                 st.homes[src] = HomeState(Home.acquired, e.span, f"own.Take {src}")
         st.live[vid] = Token(e.span, f"own.Take {expr_text(arg)}", src)
+        return vid
+    if e.callee == "own.Close":
+        (arg,) = e.args
+        src = value(w, st, arg)
+        what = f"own.Close {expr_text(arg)}"
+        set_action(w, st, e.span, what, adaptation=False)
+        use_effect(w, st, Effect.releases, e.span, what)
+        if src is not None:
+            take(w, st, src, e.span, what)
+        kill(w, st, frozenset({Effect.releases}), e.span, what)
         return vid
     if e.callee == "own.Move":
         (arg,) = e.args
@@ -1169,7 +1188,10 @@ def field_op(w: Walk, st: State, e: Call, vid: str) -> None:
         use_effect(w, st, Effect.reads, e.span, what, frozenset((ref.path,)))
         f = lays.field(ref.layout, ref.field)
         t = rop_layouts.access_type(f.kind, ref.index is not None) if f else None
-        if t is not None and ref_kind(t) is not None or isinstance(t, LayoutType):
+        if t is not None and ref_kind(t) is RefKind.control:
+            # A head of the code image: it dies at reentry, as any control value
+            st.refs[vid] = Ref(RefKind.control, e.span, what)
+        elif t is not None and ref_kind(t) is not None or isinstance(t, LayoutType):
             # A borrow of what the field holds: it dies when the field is written
             st.refs[vid] = Ref(RefKind.interior, e.span, what)
     elif e.callee == INIT_FIELD:
@@ -1186,6 +1208,9 @@ def field_op(w: Walk, st: State, e: Call, vid: str) -> None:
         if v is not None and (v in st.live or v in st.gone):
             take(w, st, v, e.span, what)
             # An owner word's old owner comes back to the writer
+            st.live[vid] = Token(e.span, f"the old owner of {ref.path}")
+        elif isinstance(e.args[2], Nat):
+            # 0 empties an optional owner word, whose old owner comes back
             st.live[vid] = Token(e.span, f"the old owner of {ref.path}")
         kill(w, st, frozenset({Effect.writes}), e.span, what, written)
     elif e.callee == AS:
@@ -2060,7 +2085,7 @@ def do_exit(w: Walk, st: State, t: Exit, transfer: bool = False) -> None:
     if kind in DEPARTING_EXITS:
         check_marked(w, st, t.span, what)
     for n, tok in sorted(st.live.items()):
-        if n in accounted:
+        if n in accounted or tok.absent:
             continue
         w.report(t.span, Rule.ownership, f"{what} leaves {display(n)} (made by "
                  f"{tok.what} at {tok.span}) unaccounted")
@@ -2235,7 +2260,7 @@ def macro_exit(w: Walk, st: State, t: Exit, args: list[str | None]) -> None:
         if a is not None and is_linear(p.type):
             take(w, st, a, t.span, what)
     for n, tok in sorted(st.live.items()):
-        if tok.borrowed:
+        if tok.borrowed or tok.absent:
             continue
         w.report(t.span, Rule.ownership, f"{what} leaves {display(n)} (made by "
                  f"{tok.what} at {tok.span}) unaccounted")

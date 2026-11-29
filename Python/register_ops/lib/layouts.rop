@@ -14,6 +14,11 @@ layout Object c PyObject {
 layout Type : Object c PyTypeObject exact(type) dealloc custom(type_dealloc) {
   // Written by PyType_Modified (a leaf), from any thread
   version: U32 atomic c tp_version_tag;
+  // Py_TPFLAGS_*: set when the type is created or readied
+  flags: U64 atomic c tp_flags;
+  // The type indexes its instances through it (a subtype inherits it with
+  // tp_iter)
+  iteritem: Ptr<Raw> mutable c _tp_iteritem;
 }
 
 layout HeapType : Type c PyHeapTypeObject dealloc custom(type_dealloc) {
@@ -56,7 +61,7 @@ layout RangeIter : Object c _PyRangeIterObject exact(range_iterator) dealloc lea
 }
 
 layout Cell : Object c PyCellObject exact(cell) dealloc owns(ref) {
-  ref: V mutable c ob_ref;
+  ref: Maybe<V> mutable c ob_ref;
 }
 
 layout Function : Object c PyFunctionObject exact(function) dealloc custom(func_dealloc) {
@@ -83,6 +88,9 @@ layout Frame c _PyInterpreterFrame dealloc custom(_PyFrame_ClearExceptCode) {
   builtins: Ptr<Object> init c f_builtins;
   locals: Own<Ptr<Object>> mutable c f_locals;
   frame_obj: Ptr<Raw> mutable c frame_obj;
+  // Where a callee's result goes, and the head where the frame goes on
+  return_slot: U16 mutable c return_slot;
+  return_pc: Head mutable c return_pc;
 }
 
 layout Thread c PyThreadState {
@@ -97,6 +105,8 @@ layout Thread c PyThreadState {
 }
 
 layout Interp c PyInterpreterState {
+  // The interpreter's roots for LOAD_COMMON_CONSTANT, immortal and set at start
+  common_consts: Inline<Array<B>> init c common_consts;
   // The PEP 523 hook: NULL runs frames in this evaluator
   eval_frame: Ptr<Raw> mutable c eval_frame;
 }
@@ -121,6 +131,8 @@ layout Callee c _PyFbCallee {
   // The callee takes this many operands, from this one (1: past a NULL self)
   operands: U16 mutable c operands;
   first: U8 mutable c first;
+  // Classification counted a self operand that is present at run time
+  self_present: U8 mutable c self_present;
 }
 
 layout BinaryEntry c _PyFbBinary entry(Binary) {

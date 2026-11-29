@@ -20,11 +20,12 @@ from dataclasses import dataclass, field
 from typing import Union
 
 from rop_catalog import (BuiltinType, DeallocKind, Fact, Handle, Keeps, LayoutRole,
-                         Mutability, Scalar, Schema, SchemaCtor)
+                         Mutability, Scalar, Schema, SchemaCtor, Wrap)
 from rop_model import (RESULT_CASE, ArrayKind, BoolLit, Branch, Call, Exit,
                        Expr, FactDecl, FieldRef, FieldType, Goto, Graph, HandleType,
                        InlineKind, Layout, LayoutField, LayoutRef, LayoutType, Let, Macro,
-                       Name, Nat, PtrKind, ScalarType, SchemaType, SrcSpan, Type, WordKind)
+                       Name, Nat, PtrKind, ScalarType, SchemaType, SrcSpan, Type, WordKind,
+                       WrapType)
 
 # The root layout: every object (plain `Obj`) proves it
 OBJECT = "Object"
@@ -229,12 +230,15 @@ def access_type(kind: FieldType, indexed: bool) -> Type | None:
     if indexed:
         return None
     if isinstance(kind, WordKind):
-        return HandleType(Handle.B)
+        return element_type(kind)
     return kind
 
 
 def element_type(e: ScalarType | WordKind) -> Type:
-    return HandleType(Handle.B) if isinstance(e, WordKind) else e
+    if isinstance(e, WordKind):
+        b = HandleType(Handle.B)
+        return WrapType(Wrap.Maybe, b) if e.optional else b
+    return e
 
 
 def element_kind(kind: FieldType, indexed: bool) -> FieldType:
@@ -252,9 +256,11 @@ def store_types(kind: FieldType) -> tuple[Type, Type] | None:
     element of this kind: an owner word takes an owner and yields the old
     one; a borrow or scalar yields nothing"""
     if isinstance(kind, WordKind):
-        return ((HandleType(Handle.O), HandleType(Handle.O)) if kind.owned
-                else (HandleType(Handle.B), ScalarType(Scalar.Unit)))
-    if isinstance(kind, ScalarType):
+        if not kind.owned:
+            return HandleType(Handle.B), ScalarType(Scalar.Unit)
+        o = HandleType(Handle.O)
+        return o, WrapType(Wrap.Maybe, o) if kind.optional else o
+    if isinstance(kind, (ScalarType, HandleType)):
         return kind, ScalarType(Scalar.Unit)
     return None
 
@@ -267,7 +273,7 @@ def init_type(kind: FieldType) -> Type | None:
         return HandleType(Handle.O) if kind.owned else HandleType(Handle.B)
     if isinstance(kind, PtrKind) and isinstance(kind.to, LayoutRef):
         return HandleType(Handle.O) if kind.own else LayoutType(kind.to.name)
-    if isinstance(kind, ScalarType):
+    if isinstance(kind, (ScalarType, HandleType)):
         return kind
     return None
 
@@ -301,6 +307,9 @@ def ctype_of(layouts: Layouts, kind: FieldType | ArrayKind | LayoutRef) -> str:
     """The C type a member of this kind has"""
     if isinstance(kind, ScalarType):
         return SCALAR_CTYPE[kind.scalar]
+    if isinstance(kind, HandleType):
+        assert kind.handle is Handle.Head
+        return "_PyInstr *"
     if isinstance(kind, WordKind):
         return "PyValue"
     if isinstance(kind, LayoutRef):

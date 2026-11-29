@@ -1820,7 +1820,7 @@ _PyEval_gen_prologue_run(PyThreadState *tstate, PyGenObject *gen, PyCodeObject *
             _PyStatusValue opened = _PyRop_OpenIter(
                 frame, PyValue_Borrow(frame->base[0]), ROP_ITERMODE_ORDINARY_ITER);
             stack[0] = opened.value;
-            stack[1] = opened.status == 1 ? _PyRop_TaggedZero() : PyValue_NULL;
+            stack[1] = opened.status == 1 ? PyValue_TagIndex(0) : PyValue_NULL;
         }
         if (PyValue_IsNull(stack[0])) {
             return -1;

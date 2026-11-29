@@ -153,9 +153,6 @@ typedef struct {
 PyAPI_FUNC(PyObject *) _PyRop_StageIterable(PyValue *source, int before,
                                              int after, Py_ssize_t count);
 PyAPI_FUNC(PyObject *) _PyRop_StageList(PyValue *source, Py_ssize_t n);
-PyAPI_FUNC(int) _PyRop_ClassifyUnpack(PyValueBorrow v, Py_ssize_t n);
-PyAPI_FUNC(bool) _PyRop_TupleHasLength(PyValueBorrow v, Py_ssize_t n);
-PyAPI_FUNC(bool) _PyRop_ListHasLength(PyValueBorrow v, Py_ssize_t n);
 
 /* The items of the exact tuple of n items in the source home (Unpack.Tuple).
  * A span longer than a park holds a count: a park's closes may close a
@@ -716,22 +713,6 @@ _PyRop_CodeConstant(_PyInterpreterFrame *frame, uint32_t i)
     return PyValue_DUP(c);
 }
 
-static inline PyValue
-_PyRop_SmallInt(uint32_t i)
-{
-    assert(i < _PY_NSMALLPOSINTS);
-    return PyValue_FromInlineInt((int)i);
-}
-
-static inline PyValue
-_PyRop_CommonConstant(uint32_t i)
-{
-    assert(i < NUM_COMMON_CONSTANTS);
-    PyValueBorrow c = _PyValue_CommonConstant(
-        _PyInterpreterState_GET()->common_consts[i]);
-    return PyValue_DUP(c);
-}
-
 static inline PyValueBorrow
 _PyRop_LocalView(PyValue *home)
 {
@@ -765,41 +746,11 @@ _PyRop_SaveLocal(PyValue *local)
     return saved;
 }
 
-/* The rows of the cell families (Python/register_ops/cells.rop).  A Cell
- * operand's home holds a cell object, which MAKE_CELL or frame entry put
- * there before any instruction reads it. */
-static inline PyCellObject *
-_PyRop_CellIn(PyValue *home)
-{
-    PyObject *cell = PyValue_AsKnownObjectBorrow(PyValue_Borrow(*home));
-    assert(PyCell_Check(cell));
-    return (PyCellObject *)cell;
-}
-
-/* The contents of the cell as a new owner; false when it is empty */
+/* The rows of the cell families (Python/register_ops/cells.rop) */
 static inline bool
-_PyRop_CellContents(PyValue *home, PyValue *out)
+_PyRop_OwnerPresent(PyValue v)
 {
-    PyValue v = _PyCell_GetValue(_PyRop_CellIn(home));
-    *out = v;
     return !PyValue_IsNull(v);
-}
-
-/* v moves into the cell; false when it was empty, else the previous owner
- * comes out for the caller to close */
-static inline bool
-_PyRop_CellExchange(PyValue *home, PyValue v, PyValue *old)
-{
-    PyValue previous = _PyCell_SwapValue(_PyRop_CellIn(home), v);
-    *old = previous;
-    return !PyValue_IsNull(previous);
-}
-
-/* The cell emptied; false when it was already empty */
-static inline bool
-_PyRop_CellTake(PyValue *home, PyValue *old)
-{
-    return _PyRop_CellExchange(home, PyValue_NULL, old);
 }
 
 /* Python/ceval.c: the error of an empty cell */
@@ -909,37 +860,9 @@ _PyRop_StrNonempty(PyValueBorrow v)
     return PyUnicode_GET_LENGTH(PyValue_AsKnownObjectBorrow(v)) != 0;
 }
 
-/* An object whose type has the version the entry holds (an entry that
- * holds none matches nothing) */
-static inline bool
-_PyRop_HasEntryVersion(const _PyFbUnary *fb, PyValueBorrow v)
-{
-    if (!_PyRop_IsObject(v) || fb->type_version == 0) {
-        return false;
-    }
-    PyTypeObject *tp = Py_TYPE(PyValue_AsKnownObjectBorrow(v));
-    return FT_ATOMIC_LOAD_UINT_RELAXED(tp->tp_version_tag) == fb->type_version;
-}
-
-/* A word's call may be to a stub that its code was compiled with, after the
- * word was adapted to another arm: the entry then holds that arm's type
- * version, so these guards test the kind of value as well as the version. */
-static inline bool
-_PyRop_NoneOrPlain(const _PyFbUnary *fb, PyValueBorrow v)
-{
-    if (PyValue_IsNone(v)) {
-        return true;
-    }
-    return _PyRop_HasEntryVersion(fb, v)
-        && PyType_HasFeature(Py_TYPE(PyValue_AsKnownObjectBorrow(v)), Py_TPFLAGS_HEAPTYPE);
-}
-
-static inline bool
-_PyRop_SlotApplies(const _PyFbUnary *fb, PyValueBorrow v)
-{
-    return _PyRop_HasEntryVersion(fb, v) && !PyValue_IsNone(v)
-        && !PyValue_BoolCheck(v);
-}
+/* fb.NoneOrPlain (Python/register_ops/truth.rop) tests the heap-type flag by
+ * its value */
+static_assert(Py_TPFLAGS_HEAPTYPE == 512, "fb.NoneOrPlain tests bit 9 of tp_flags");
 
 /* The truth of any value, and of an object whose type's slots decide */
 static inline int
@@ -1100,19 +1023,6 @@ static inline int
 _PyRop_ValueContains(PyValueBorrow c, PyValueBorrow item)
 {
     return _PyValue_Contains(c, item);
-}
-
-/* The case of cases(set, dict, sequence, none) */
-static inline int
-_PyRop_ClassifyContains(PyValueBorrow c)
-{
-    if (_PyRop_ExactAnyDict(c)) {
-        return 1;
-    }
-    if (_PyRop_ExactAnySet(c)) {
-        return 0;
-    }
-    return _PyRop_ExactSequence(c) ? 2 : 3;
 }
 
 /* Python/specialize.c: the adaptation rows */

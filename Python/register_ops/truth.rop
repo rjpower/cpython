@@ -37,7 +37,7 @@ point py.BranchNone.Fell(current, next_head, clear) keep() spent(value) defs();
 
 extern primitive val.ExactBool(%v: B)
   -> Bool
-  effects(reads)
+  effects(reads(Object.type))
   test(obj.IsExact(v, bool))
   c PyValue_BoolCheck as bool
   evidence(
@@ -115,26 +115,81 @@ extern primitive obj.StrNonempty(%v: B)
             "0.",
     contract: "Compares the object with the empty string: no memory, no failure.");
 
+// The object's type has the version that the entry holds (none matches an
+// entry that holds none).  A word's call may be to a stub that its code was
+// compiled with, after the word was adapted to another arm: the entry then
+// holds that arm's type version, so the guards below test the kind of value
+// as well as the version.
+macro fb.HasEntryVersion(%f: Fb<Truth>, %o: Obj)
+  -> Bool
+  effects(reads(Object.type, Type.version))
+  feedback(read(entry.type_version))
+{
+^entry:
+  %want = fb.Load %f, type_version : U32
+  %set = arith.Ne %want, 0 : Bool
+  cf.Branch %set -> ^Compare, ^No
+^Compare:
+  %type = obj.LoadField %o, Object.type : Obj<Type>
+  %version = obj.LoadField %type, Type.version : U32
+  %same = arith.Eq %version, %want : Bool
+  cf.Exit %same
+^No:
+  cf.Exit false
+}
+
 // None, or an instance of the heap type whose version the entry holds and
 // whose type has no __bool__ or __len__: None is false, the instance true
-extern helper @none_or_plain(%f: Fb<Truth>, %v: B)
+macro fb.NoneOrPlain(%f: Fb<Truth>, %v: B)
   -> Bool
-  effects(reads)
+  effects(reads(Object.type, Type.version, Type.flags))
   feedback(read(entry.type_version))
-  c _PyRop_NoneOrPlain as bool
-  evidence(
-    review: "Reviewed P5. bytecodes.c _GUARD_NONE_OR_TYPE_VERSION.",
-    contract: "Reads the word, the type and its version tag: no memory, no failure.");
+{
+^entry:
+  %none = val.ExactNone %v : Bool
+  cf.Branch %none -> ^Yes, ^Other
+^Yes:
+  cf.Exit true
+^Other:
+  %is_object = val.IsObject %v : Bool
+  cf.Branch %is_object -> ^Object, ^No
+^Object:
+  %o = val.AsObject %v : Obj
+  %versioned = fb.HasEntryVersion %f, %o : Bool
+  cf.Branch %versioned -> ^Flags, ^No
+^Flags:
+  %type = obj.LoadField %o, Object.type : Obj<Type>
+  %flags = obj.LoadField %type, Type.flags : U64
+  %heap = arith.And %flags, 512 : U64
+  %is_heap = arith.Ne %heap, 0 : Bool
+  cf.Exit %is_heap
+^No:
+  cf.Exit false
+}
 
 // An object whose type has the entry's version, whose slots decide
-extern helper @slot_applies(%f: Fb<Truth>, %v: B)
+macro fb.SlotApplies(%f: Fb<Truth>, %v: B)
   -> Bool
-  effects(reads)
+  effects(reads(Object.type, Type.version))
   feedback(read(entry.type_version))
-  c _PyRop_SlotApplies as bool
-  evidence(
-    review: "Reviewed P5. bytecodes.c _GUARD_TYPE_VERSION before _TO_BOOL_SLOT.",
-    contract: "Reads the word, the type and its version tag: no memory, no failure.");
+{
+^entry:
+  %is_object = val.IsObject %v : Bool
+  cf.Branch %is_object -> ^Object, ^No
+^Object:
+  %o = val.AsObject %v : Obj
+  %versioned = fb.HasEntryVersion %f, %o : Bool
+  cf.Branch %versioned -> ^NotNone, ^No
+^NotNone:
+  %none = val.ExactNone %v : Bool
+  cf.Branch %none -> ^No, ^NotBool
+^NotBool:
+  %bool = val.ExactBool %v : Bool
+  %other = arith.Eq %bool, false : Bool
+  cf.Exit %other
+^No:
+  cf.Exit false
+}
 
 // The truth of any value: yes, no, or the exception
 extern helper @value_truth(%v: B)
@@ -495,7 +550,7 @@ arm py.Truth.Plain inline
 {
 ^entry:
   %v = frame.Use value : B
-  %none_or_plain = call.Leaf @none_or_plain(%fb, %v) : Bool
+  %none_or_plain = fb.NoneOrPlain %fb, %v : Bool
   cf.Check %none_or_plain
   %not_none = val.NotNone %v : Bool
   %truth_object = val.TruthObject %not_none, %invert : O
@@ -515,7 +570,7 @@ arm py.Truth.Slot shared
   %v = frame.Use value : B
   %is_object = val.IsObject %v : Bool
   cf.Check %is_object
-  %slot_applies = call.Leaf @slot_applies(%fb, %v) : Bool
+  %slot_applies = fb.SlotApplies %fb, %v : Bool
   cf.Check %slot_applies
   frame.SlotTruthAtOrigin %v -> yes ^Yes, no ^No, cold err ^Failed
 ^Yes:
@@ -674,7 +729,7 @@ arm py.BranchTruth.Plain inline over(mode: BRANCH_IF_FALSE, BRANCH_IF_TRUE)
 {
 ^entry:
   %v = frame.Use value : B
-  %none_or_plain = call.Leaf @none_or_plain(%fb, %v) : Bool
+  %none_or_plain = fb.NoneOrPlain %fb, %v : Bool
   cf.Check %none_or_plain
   %not_none = val.NotNone %v : Bool
   cf.Goto ^Test(%not_none)
@@ -698,7 +753,7 @@ arm py.BranchTruth.Slot shared over(mode: BRANCH_IF_FALSE, BRANCH_IF_TRUE)
   %v = frame.Use value : B
   %is_object = val.IsObject %v : Bool
   cf.Check %is_object
-  %slot_applies = call.Leaf @slot_applies(%fb, %v) : Bool
+  %slot_applies = fb.SlotApplies %fb, %v : Bool
   cf.Check %slot_applies
   frame.SlotTruthAtOrigin %v -> yes ^Yes, no ^No, cold err ^Failed
 ^Yes:

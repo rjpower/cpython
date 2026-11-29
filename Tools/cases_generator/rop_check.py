@@ -37,7 +37,7 @@ from rop_model import (LOCALS, RESULT_CASE, Arm, flat_stmts, Binding, Block, Boo
                        Guard, HandleType, Let, Macro, Name, Nat, Null, PairType, Param,
                        Point, Publish, Result, Returns, RopError, ScalarType,
                        SchemaRef, SchemaType, SchemaVar, SourceFile, SpanLit, SrcSpan,
-                       Stmt, Target, Term, Type, WrapType, DISCARD, ENTRY, NOWHERE, Freq,
+                       Stmt, Target, Term, Type, WordKind, WrapType, DISCARD, ENTRY, NOWHERE, Freq,
                        retarget, term_edges, with_edges, FactDecl, FieldRef, Layout,
                        LayoutType, EffectDecl, InlineKind, LayoutRef, PtrKind, ALLOC_FAILED)
 import rop_layouts
@@ -67,6 +67,8 @@ def S(s: Scalar) -> ScalarType:
 
 
 BOOL, UNIT, SIZE = S(Scalar.Bool), S(Scalar.Unit), S(Scalar.Size)
+INDEX_TYPES = frozenset(S(x) for x in (Scalar.Size, Scalar.U8, Scalar.U16, Scalar.U32,
+                                       Scalar.U64))
 SRC, DST, B, O = T(Handle.Src), T(Handle.Dst), T(Handle.B), T(Handle.O)
 
 # The payload types of each arm exit.  None stands for the family's own
@@ -173,6 +175,9 @@ PRIMITIVES = {p.name: p for p in (
     Primitive("own.Dup", (B,), O, True),
     Primitive("own.Move", (WrapType(Wrap.InOut, O),), O, True),
     Primitive("own.Take", (SRC,), O, True),
+    # own.Close %v: the owner's decrement; at zero the deallocator, and a
+    # drain of the finalizers it queued (jit.md §6.5)
+    Primitive("own.Close", (O,), UNIT, True),
 )}
 TAKE = "own.Take"
 # unwrap(Maybe<T>) -> T, given `present` (F1); candidate(Family.Arm[, recipe]);
@@ -2317,6 +2322,9 @@ def expect(c: Checker, scope: Scope, e: Expr, want: Type, block: str, i: int,
     if want == SRC and have == PART:
         # A projection is a source home the instruction also writes
         return
+    if want == SRC and have == T(Handle.Cell):
+        # A cell home is a source home that holds a cell object
+        return
     if have is not None and have != want:
         c.report(e.span, scope.definition, f"{expr_text(e)} is {type_text(have)}, "
                  f"expected {type_text(want)}")
@@ -2600,7 +2608,14 @@ def type_of_field_op(c: Checker, scope: Scope, e: Call, block: str, i: int, oute
                      f"layout {ref.layout}")
         indexed = ref.index is not None
         if indexed:
-            expect(c, scope, ref.index, SIZE, block, i, outer=False)
+            # An index is a Size, or a narrower unsigned scalar that widens
+            # to one (a U16 slot number)
+            it = (expect(c, scope, ref.index, SIZE, block, i, outer=False)
+                  if isinstance(ref.index, Nat)
+                  else type_of(c, scope, ref.index, None, block, i, outer=False))
+            if it is not None and it not in INDEX_TYPES:
+                c.report(ref.index.span, d, f"{expr_text(ref.index)} is {type_text(it)}, "
+                         "expected Size or an unsigned scalar")
         if not store:
             t = rop_layouts.access_type(f.kind, indexed)
             if t is None:
@@ -2640,6 +2655,11 @@ def type_of_field_op(c: Checker, scope: Scope, e: Call, block: str, i: int, oute
             c.report(ref.span, d, f"{e.callee} {ref.path}: only a value word or a "
                      "scalar is stored")
             return None
+        kind = rop_layouts.element_kind(f.kind, indexed)
+        if (isinstance(kind, WordKind) and kind.optional and isinstance(e.args[2], Nat)
+                and e.args[2].value == 0):
+            # 0 empties an optional word (NULL)
+            return kinds[1]
         expect(c, scope, e.args[2], kinds[0], block, i, outer=False)
         return kinds[1]
     if e.callee == MAKE_RECIPE:

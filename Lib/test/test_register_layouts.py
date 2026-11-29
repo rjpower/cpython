@@ -259,6 +259,55 @@ macro frame.Unhooked(%t: Thread)
 """
 
 
+# A cell's contents swapped for an owner: the old contents may be NULL
+CELL_SWAP = """\
+extern primitive val.OwnerPresent(%m: Maybe<O>)
+  -> Bool
+  effects()
+  borrows(m)
+  test(val.Present(m))
+  c _PyTest_OwnerPresent as bool
+  evidence(
+    review: "r",
+    contract: "c");
+
+macro obj.Swap(c: Cell, %v: O)
+  cases(hit(%old: O), absent())
+  effects(reads(Cell.ref), writes(Cell.ref))
+  feedback()
+{
+^entry:
+  %h = frame.Use c : B
+  %cell = obj.As %h, Cell : Obj<Cell>
+  %old = obj.StoreField %cell, Cell.ref, %v : Maybe<O>
+  %owner_present = val.OwnerPresent %old : Bool
+  cf.Branch %owner_present -> ^Replaced, ^Filled
+^Replaced:
+  %previous = val.Unwrap %old : O
+  cf.Exit hit(%previous)
+^Filled:
+  cf.Exit absent
+}
+"""
+
+
+class OptionalWordTests(unittest.TestCase):
+    def test_a_maybe_word_swaps_and_its_absence_owes_nothing(self):
+        self.assertEqual(verified(CELL_SWAP), [])
+
+    def test_0_empties_a_maybe_word(self):
+        take = CELL_SWAP.replace("macro obj.Swap(c: Cell, %v: O)", "macro obj.Take(c: Cell)").replace(
+            "Cell.ref, %v : Maybe<O>", "Cell.ref, 0 : Maybe<O>")
+        self.assertEqual(verified(take), [])
+
+    def test_0_is_not_stored_in_a_plain_owner_word(self):
+        # Method.func is an owner word that is never NULL
+        bad = CELL_SWAP.replace("Cell.ref, %v", "Method.func, 0").replace(
+            "Obj<Cell>", "Obj<Method>").replace("%h, Cell", "%h, Method")
+        self.assertTrue(any("number 0" in m or "Method.func" in m for m in messages(bad)),
+                        messages(bad))
+
+
 class FeedbackEntryTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

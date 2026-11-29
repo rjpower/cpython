@@ -261,15 +261,10 @@ _PyRop_LoadName(PyThreadState *tstate, _PyInterpreterFrame *frame,
     return _PyEval_LoadName(tstate, frame, _PyRop_NameAt(frame, index));
 }
 
-PyValue
-_PyRop_LoadLocals(PyThreadState *tstate, _PyInterpreterFrame *frame)
+void
+_PyRop_NoLocals(PyThreadState *tstate)
 {
-    PyObject *l = frame->f_locals;
-    if (l == NULL) {
-        _PyErr_SetString(tstate, PyExc_SystemError, "no locals found");
-        return PyValue_NULL;
-    }
-    return PyValue_DUP(PyValue_FromObjectBorrow(l));
+    _PyErr_SetString(tstate, PyExc_SystemError, "no locals found");
 }
 
 PyValue
@@ -472,33 +467,6 @@ _PyRop_StageList(PyValue *source_home, Py_ssize_t n)
         return _PyRop_StageIterable(source_home, (int)n, -1, n);
     }
     return copy;
-}
-
-bool
-_PyRop_TupleHasLength(PyValueBorrow v, Py_ssize_t n)
-{
-    return (PyValue_IsObject)(v)
-           && PyTuple_CheckExact(PyValue_AsKnownObjectBorrow(v))
-           && PyTuple_GET_SIZE(PyValue_AsKnownObjectBorrow(v)) == n;
-}
-
-bool
-_PyRop_ListHasLength(PyValueBorrow v, Py_ssize_t n)
-{
-    return (PyValue_IsObject)(v)
-           && PyList_CheckExact(PyValue_AsKnownObjectBorrow(v))
-           && PyList_GET_SIZE(PyValue_AsKnownObjectBorrow(v)) == n;
-}
-
-/* The case of classify_unpack: 0 an exact tuple of n items, 1 an exact list
- * of n items, 2 any other */
-int
-_PyRop_ClassifyUnpack(PyValueBorrow v, Py_ssize_t n)
-{
-    if (_PyRop_TupleHasLength(v, n)) {
-        return 0;
-    }
-    return _PyRop_ListHasLength(v, n) ? 1 : 2;
 }
 
 PyValue

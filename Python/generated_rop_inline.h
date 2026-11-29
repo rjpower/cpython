@@ -12,6 +12,12 @@ static_assert(sizeof(((PyTypeObject *)0)->tp_version_tag) == sizeof(uint32_t),
               "layout Type.version: PyTypeObject.tp_version_tag is not the size of uint32_t");
 static_assert(_Generic(((PyTypeObject *)0)->tp_version_tag, uint32_t: 1, default: 0),
               "layout Type.version: PyTypeObject.tp_version_tag is not uint32_t");
+static_assert(sizeof(((PyTypeObject *)0)->tp_flags) == sizeof(uint64_t),
+              "layout Type.flags: PyTypeObject.tp_flags is not the size of uint64_t");
+static_assert(_Generic(((PyTypeObject *)0)->tp_flags, uint64_t: 1, default: 0),
+              "layout Type.flags: PyTypeObject.tp_flags is not uint64_t");
+static_assert(sizeof(((PyTypeObject *)0)->_tp_iteritem) == sizeof(void *),
+              "layout Type.iteritem: PyTypeObject._tp_iteritem is a pointer");
 static_assert(sizeof(((PyListObject *)0)->ob_base.ob_size) == sizeof(Py_ssize_t),
               "layout List.size: PyListObject.ob_base.ob_size is not the size of Py_ssize_t");
 static_assert(_Generic(((PyListObject *)0)->ob_base.ob_size, Py_ssize_t: 1, default: 0),
@@ -96,6 +102,14 @@ static_assert(_Generic(((_PyInterpreterFrame *)0)->f_locals, PyObject *: 1, cons
               "layout Frame.locals: _PyInterpreterFrame.f_locals is not PyObject *");
 static_assert(sizeof(((_PyInterpreterFrame *)0)->frame_obj) == sizeof(void *),
               "layout Frame.frame_obj: _PyInterpreterFrame.frame_obj is a pointer");
+static_assert(sizeof(((_PyInterpreterFrame *)0)->return_slot) == sizeof(uint16_t),
+              "layout Frame.return_slot: _PyInterpreterFrame.return_slot is not the size of uint16_t");
+static_assert(_Generic(((_PyInterpreterFrame *)0)->return_slot, uint16_t: 1, default: 0),
+              "layout Frame.return_slot: _PyInterpreterFrame.return_slot is not uint16_t");
+static_assert(sizeof(((_PyInterpreterFrame *)0)->return_pc) == sizeof(_PyInstr *),
+              "layout Frame.return_pc: _PyInterpreterFrame.return_pc is not the size of _PyInstr *");
+static_assert(_Generic(((_PyInterpreterFrame *)0)->return_pc, _PyInstr *: 1, default: 0),
+              "layout Frame.return_pc: _PyInterpreterFrame.return_pc is not _PyInstr *");
 static_assert(sizeof(((PyThreadState *)0)->interp) == sizeof(PyInterpreterState *),
               "layout Thread.interp: PyThreadState.interp is not the size of PyInterpreterState *");
 static_assert(_Generic(((PyThreadState *)0)->interp, PyInterpreterState *: 1, const PyInterpreterState *: 1, default: 0),
@@ -112,6 +126,8 @@ static_assert(sizeof(((PyThreadState *)0)->py_recursion_remaining) == sizeof(int
               "layout Thread.recursion_remaining: PyThreadState.py_recursion_remaining is not the size of int32_t");
 static_assert(_Generic(((PyThreadState *)0)->py_recursion_remaining, int32_t: 1, default: 0),
               "layout Thread.recursion_remaining: PyThreadState.py_recursion_remaining is not int32_t");
+static_assert(sizeof(((PyInterpreterState *)0)->common_consts[0]) == sizeof(PyValue),
+              "layout Interp.common_consts: PyInterpreterState.common_consts holds PyValue elements");
 static_assert(sizeof(((PyInterpreterState *)0)->eval_frame) == sizeof(void *),
               "layout Interp.eval_frame: PyInterpreterState.eval_frame is a pointer");
 static_assert(sizeof(((_PyFbCallee *)0)->nslots) == sizeof(uint16_t),
@@ -126,6 +142,10 @@ static_assert(sizeof(((_PyFbCallee *)0)->first) == sizeof(uint8_t),
               "layout Callee.first: _PyFbCallee.first is not the size of uint8_t");
 static_assert(_Generic(((_PyFbCallee *)0)->first, uint8_t: 1, default: 0),
               "layout Callee.first: _PyFbCallee.first is not uint8_t");
+static_assert(sizeof(((_PyFbCallee *)0)->self_present) == sizeof(uint8_t),
+              "layout Callee.self_present: _PyFbCallee.self_present is not the size of uint8_t");
+static_assert(_Generic(((_PyFbCallee *)0)->self_present, uint8_t: 1, default: 0),
+              "layout Callee.self_present: _PyFbCallee.self_present is not uint8_t");
 static_assert(sizeof(((_PyFbBinary *)0)->descr) == sizeof(void *),
               "layout BinaryEntry.descr: _PyFbBinary.descr is a pointer");
 static_assert(sizeof(((_PyFbAttr *)0)->read_kind) == sizeof(uint32_t),
@@ -289,11 +309,10 @@ static_assert(_Generic(((_PyGlobalRecipe *)0)->index, uint32_t: 1, default: 0),
 #pragma clang diagnostic error "-Wignored-attributes"
 #endif
 static Py_ALWAYS_INLINE void _PyRop_RecordCallTarget(PyValueBorrow, _PyFbCall *);
-static Py_ALWAYS_INLINE bool _PyRop_ExactPositional(_PyInterpreterFrame *, const _PyIRWord *, const _PyFbCall *);
 static Py_ALWAYS_INLINE void _PyRop_FrameExecInit(_PyInterpreterFrame *, _PyFbCallee *);
+static Py_ALWAYS_INLINE void _PyRop_ReleaseCallable(_PyInterpreterFrame *, PyValue *, const _PyIRWord *);
 static Py_ALWAYS_INLINE void _PyRop_RetireFrame(PyThreadState *, _PyInterpreterFrame *);
 static Py_ALWAYS_INLINE void _PyRop_RetireFrameEmpty(PyThreadState *, _PyInterpreterFrame *);
-static Py_ALWAYS_INLINE _PyInstr *_PyRop_Deliver(_PyInterpreterFrame *, PyValue);
 static Py_ALWAYS_INLINE bool _PyRop_PlanFits(PyThreadState *, _PyInterpreterFrame *, PyValueBorrow, const _PyIRWord *, const _PyFbCall *);
 static Py_ALWAYS_INLINE bool _PyRop_NotPythonCallable(PyValueBorrow);
 static Py_ALWAYS_INLINE bool _PyRop_PyCallableEx(PyValueBorrow);

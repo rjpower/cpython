@@ -122,6 +122,21 @@ class VerifierTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "test-only"):
             capi.trace_compile(ins, [], f.__code__, 0)
 
+    def test_refuses_frame_ops_in_a_kernel(self):
+        for op in ("trace.Frame", "trace.Thread"):
+            with self.subTest(op=op):
+                self.assertIn("needs a frame", self.refuse([I(op), I("trace.Return")]))
+
+    def test_refuses_a_home_of_an_inlined_frame(self):
+        def f():
+            pass
+        ins = [I("trace.Const", imm=S, rep="scaled"), I("trace.Exit", snap=0)]
+        snaps = [dict(word=0, homes=[(0, 0, 1)])]
+        with self.assertRaisesRegex(ValueError, "inlined frame"):
+            capi.trace_compile(ins, snaps, f.__code__, 0)
+        snaps = [dict(word=0, homes=[(0, 0)])]
+        capi.trace_compile(ins, snaps, f.__code__, 0)
+
     def test_refuses_a_close_of_a_borrow(self):
         ins = [I("trace.Arg", imm=0, rep="word", own="owned"),
                I("trace.Arg", imm=1, rep="word", own="borrowed", keeper=0),
@@ -258,6 +273,173 @@ class KernelTests(unittest.TestCase):
             status, out, exc = run_kernel(t, n)
             self.assertEqual((status, out[0], exc), (1, n, None))
         self.assertLess(abs(sys.getallocatedblocks() - blocks), 20)
+
+
+class AllocationTests(unittest.TestCase):
+    """More values than registers: spills, cycles of the backedge's moves,
+    and values live across calls"""
+
+    def test_gpr_rotation(self):
+        "14 integers rotate each iteration: a cycle of moves through spills"
+        m = 14
+        ins = [I("trace.Arg", imm=k, rep="i64") for k in range(m)]   # 0..13
+        ins += [I("trace.Arg", imm=m, rep="i64"),                     # 14 n
+                I("trace.Const", imm=0, rep="i64"),                   # 15
+                I("trace.Const", imm=1, rep="i64"),                   # 16
+                I("trace.Loop")]                                      # 17
+        phis = list(range(18, 18 + m))
+        counter = 18 + m
+        ins += [I("trace.Phi", k, phis[(k + 1) % m]) for k in range(m)]
+        inc = counter + 3 + m
+        ins += [I("trace.Phi", 15, inc)]
+        ins += [I("trace.Result", phis[k], imm=k) for k in range(m)]
+        ins += [I("arith.Lt", counter, 14), I("trace.Guard", len(ins), snap=0),
+                I("arith.Add", counter, 16)]
+        self.assertEqual(ins[inc]["op"], "arith.Add")
+        t = kernel(ins, [dict(word=0)])
+        args = [1000 + 7 * k for k in range(m)]
+        for n in (0, 1, 5, 14, 33):
+            status, out, _ = run_kernel(t, *args, n)
+            self.assertEqual(status, 1)
+            self.assertEqual(list(out[:m]), [args[(k + n) % m] for k in range(m)])
+
+    def test_doubles_live_across_calls(self):
+        """15 doubles rotate while each iteration calls a row's C function:
+        every double crosses the call, so none keeps a register"""
+        m = 15
+        op = HARNESS.cx.enum("Numeric", "NB_MULTIPLY")
+        ins = [I("trace.Arg", imm=k, rep="f64") for k in range(m)]   # 0..14
+        ins += [I("trace.Const", imm=0.5, rep="f64"),                 # 15 acc0
+                I("trace.Const", imm=0, rep="i64"),                   # 16
+                I("trace.Const", imm=1, rep="i64"),                   # 17
+                I("trace.Const", imm=op, rep="i64"),                  # 18
+                I("trace.Const", imm=3, rep="i64"),                   # 19 n
+                I("trace.Loop")]                                      # 20
+        phis = list(range(21, 21 + m))
+        acc, counter = 21 + m, 22 + m
+        call, inc = counter + 1 + m + 3, counter + 1 + m + 4
+        ins += [I("trace.Phi", k, phis[(k + 1) % m]) for k in range(m)]
+        ins += [I("trace.Phi", 15, call), I("trace.Phi", 16, inc)]
+        ins += [I("trace.Result", phis[k], imm=k) for k in range(m)]
+        ins += [I("trace.Result", acc, imm=m),
+                I("arith.Lt", counter, 19),
+                I("trace.Guard", counter + 1 + m + 1, snap=0),
+                I("leaf.float_value", 18, acc, phis[0]),
+                I("arith.Add", counter, 17)]
+        self.assertEqual(ins[call]["op"], "leaf.float_value")
+        t = kernel(ins, [dict(word=0)])
+        args = [1.5 * k - 4 for k in range(m)]
+        status, out, _ = run_kernel(t, *args)
+        self.assertEqual(status, 1)
+        n = 3
+        self.assertEqual([f64(w) for w in out[:m]], [args[(k + n) % m] for k in range(m)])
+        x = PROGRAM.externs["float_value"]
+        want = 0.5
+        for k in range(n):
+            want = HARNESS.leaves.call(x, [op, want, args[k]])[1][0]
+        self.assertNotEqual(want, 0.5)
+        self.assertEqual(f64(out[m]), want)
+
+
+class FieldTests(unittest.TestCase):
+    """Every declared field's offset and size is the build's, and obj.LoadField
+    and obj.StoreField reach it with its width and signedness"""
+
+    PATTERN = 0x8899AABBCCDDEEFF
+    VALUE = 0x1122334455667788
+
+    def fields(self):
+        for path in sorted(HARNESS.build.offsets):
+            info = capi.trace_field(path)
+            if info is not None:
+                yield path, info
+
+    def test_offsets_are_the_builds(self):
+        n = 0
+        for path, (offset, size, shape, rep, signed, owned) in self.fields():
+            with self.subTest(field=path):
+                self.assertEqual(offset, HARNESS.build.offsets[path])
+                if shape == "scalar":
+                    self.assertEqual(size, HARNESS.build.sizes[path])
+            n += 1
+        self.assertGreater(n, 50)
+
+    @staticmethod
+    def extend(v, size, signed):
+        v &= (1 << 8 * size) - 1
+        if signed and v >> (8 * size - 1):
+            v -= 1 << 8 * size
+        return v & MASK
+
+    def test_scalar_loads_and_stores(self):
+        import ctypes
+        checked = 0
+        for path, (offset, size, shape, rep, signed, owned) in self.fields():
+            if shape != "scalar" or rep in ("f64", "any", "none"):
+                continue
+            buf = ctypes.create_string_buffer(offset + 24)
+            base = ctypes.addressof(buf)
+            pattern = self.PATTERN & ((1 << 8 * size) - 1)
+            buf[offset:offset + size] = pattern.to_bytes(size, "little")
+            load = kernel([I("trace.Arg", imm=0, rep="ptr"),
+                           I("obj.LoadField", 0, field=path),
+                           I("trace.Result", 1, imm=0),
+                           I("trace.Return")])
+            with self.subTest(field=path, op="load"):
+                self.assertEqual(run_kernel(load, base)[1][0],
+                                 self.extend(pattern, size, signed))
+            store = [I("trace.Arg", imm=0, rep="ptr"),
+                     I("trace.Arg", imm=1, rep=rep),
+                     I("obj.StoreField", 0, 1, field=path)]
+            if owned:
+                store.append(I("trace.Result", 2, imm=0))
+            store.append(I("trace.Return"))
+            status, out, _ = run_kernel(kernel(store), base, self.VALUE)
+            with self.subTest(field=path, op="store"):
+                value = self.VALUE & ((1 << 8 * size) - 1)
+                self.assertEqual(buf[offset:offset + size], value.to_bytes(size, "little"))
+                self.assertEqual(buf[offset + size:offset + size + 8], bytes(8))
+                if owned:
+                    self.assertEqual(out[0], pattern)
+            checked += 1
+        self.assertGreater(checked, 40)
+
+    def test_array_elements(self):
+        "A pointed array's and an inline array's elements, by constant and by index"
+        import ctypes
+        checked = 0
+        for path, (offset, size, shape, rep, signed, owned) in self.fields():
+            if shape == "scalar" or rep in ("f64", "any", "none") or size not in (1, 2, 4, 8):
+                continue
+            elems = ctypes.create_string_buffer(8 * size + 8)
+            obj = ctypes.create_string_buffer(offset + 8 * size + 8)
+            array = ctypes.addressof(elems) if shape == "pointed" else ctypes.addressof(obj) + offset
+            if shape == "pointed":
+                obj[offset:offset + 8] = array.to_bytes(8, "little")
+            data = (ctypes.c_char * (8 * size)).from_address(array)
+            for i in range(8):
+                data[i * size:(i + 1) * size] = ((0x80 + i) * 0x0101010101010101 & (
+                    (1 << 8 * size) - 1)).to_bytes(size, "little")
+            ins = [I("trace.Arg", imm=0, rep="ptr"),
+                   I("trace.Arg", imm=1, rep="size"),
+                   I("obj.LoadField", 0, field=path, imm=3),
+                   I("obj.LoadField", 0, 1, field=path),
+                   I("obj.LoadField", 0, field=path, imm=-1),
+                   I("trace.Result", 2, imm=0),
+                   I("trace.Result", 3, imm=1),
+                   I("trace.Result", 4, imm=2),
+                   I("obj.StoreField", 0, 1, 2, field=path),
+                   I("trace.Return")]
+            status, out, _ = run_kernel(kernel(ins), ctypes.addressof(obj), 5)
+            elem = lambda i: self.extend((0x80 + i) * 0x0101010101010101, size, signed)
+            with self.subTest(field=path):
+                self.assertEqual(out[0], elem(3))
+                self.assertEqual(out[1], elem(5))
+                self.assertEqual(out[2], array)
+                # Element 5 now holds element 3's value
+                self.assertEqual(data[5 * size:6 * size], data[3 * size:4 * size])
+            checked += 1
+        self.assertGreater(checked, 2)
 
 
 def is_tagged_index(w):

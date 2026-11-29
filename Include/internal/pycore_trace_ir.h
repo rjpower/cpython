@@ -166,7 +166,7 @@ typedef enum {
 
 typedef struct {
     uint16_t slot;          // the home's index in the frame's slots
-    uint8_t depth;          // the inlined frame (0: the root's)
+    uint8_t depth;          // the inlined frame (0: the root's, the only one exits write)
     _PyTraceRef value;      // its value: rep, kind and own say how to store it
 } _PyTraceHome;
 
@@ -224,7 +224,8 @@ _PyTraceIR_Args(const _PyTraceIR *ir, const _PyTraceIns *ins)
 /* Check the trace's structure against the op table: operand counts and
  * reps, phis right after the loop, snapshots and their values defined
  * before use, borrowed homes with live keepers, no close of a borrow, no
- * call of a row that runs Python or polls, no kernel op in a frame trace.
+ * call of a row that runs Python or polls, no kernel op in a frame trace
+ * and no op that needs a frame in a kernel.
  * Returns 0, or -1 with a message in msg. */
 PyAPI_FUNC(int) _PyTraceIR_Verify(const _PyTraceIR *ir, char *msg, size_t size);
 

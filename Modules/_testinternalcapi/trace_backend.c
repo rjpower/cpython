@@ -8,7 +8,7 @@
                    "field": "List.items", "rep": "word", "kind": "int",
                    "own": "owned", "keeper": 2}
      snapshot:    {"kind": "before" | "at" | "raise", "word": 7,
-                   "raise_entry": 0, "homes": ((slot, value), ...),
+                   "raise_entry": 0, "homes": ((slot, value[, depth]), ...),
                    "releases": (value, ...)}
 
    Every key but "op" may be left out. */
@@ -134,15 +134,15 @@ add_snapshot(_PyTraceIR *ir, PyObject *d)
             return -1;
         }
         for (Py_ssize_t i = 0; i < nhomes; i++) {
-            int slot, value;
+            int slot, value, depth = 0;
             PyObject *pair = PySequence_GetItem(v, i);
-            if (pair == NULL || !PyArg_ParseTuple(pair, "ii", &slot, &value)) {
+            if (pair == NULL || !PyArg_ParseTuple(pair, "ii|i", &slot, &value, &depth)) {
                 Py_XDECREF(pair);
                 Py_DECREF(v);
                 return -1;
             }
             Py_DECREF(pair);
-            homes[i] = (_PyTraceHome){(uint16_t)slot, 0, (_PyTraceRef)value};
+            homes[i] = (_PyTraceHome){(uint16_t)slot, (uint8_t)depth, (_PyTraceRef)value};
         }
         Py_DECREF(v);
     }
@@ -518,6 +518,25 @@ trace_op(PyObject *module, PyObject *arg)
                          reps, cases, (int)info->effects);
 }
 
+/* trace_field(name) -> (offset, size, shape, rep, signed, owned), or None */
+static PyObject *
+trace_field(PyObject *module, PyObject *arg)
+{
+    const char *name = PyUnicode_AsUTF8(arg);
+    if (name == NULL) {
+        return NULL;
+    }
+    int field = _PyTrace_FieldNamed(name);
+    if (field < 0) {
+        Py_RETURN_NONE;
+    }
+    const _PyTraceFieldInfo *f = &_PyTrace_Fields[field];
+    static const char *const SHAPES[] = {"scalar", "inline", "pointed"};
+    return Py_BuildValue("(iisNii)", (int)f->offset, (int)f->size, SHAPES[f->shape],
+                         PyUnicode_FromString(f->rep <= _PyTRACE_REP_F64 ? REPS[f->rep] : "any"),
+                         (int)f->is_signed, (int)f->owned);
+}
+
 /* trace_take_word(word) -> the object of an owned word, whose count the
    caller takes */
 static PyObject *
@@ -548,6 +567,7 @@ static PyMethodDef test_methods[] = {
     {"trace_run", trace_run, METH_VARARGS},
     {"trace_info", trace_info, METH_O},
     {"trace_op", trace_op, METH_O},
+    {"trace_field", trace_field, METH_O},
     {"trace_take_word", trace_take_word, METH_O},
     {"trace_stress_mode", trace_stress_mode, METH_NOARGS},
     {NULL},

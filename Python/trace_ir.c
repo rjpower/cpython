@@ -244,6 +244,12 @@ _PyTraceIR_Verify(const _PyTraceIR *ir, char *msg, size_t size)
         if (info->test_only && !ir->kernel) {
             return fail(msg, size, "%%%u: %s is test-only, an op of the kernel form", k, info->name);
         }
+        if (ir->kernel && (ins->op == _PyTRACE_OP_trace_Thread ||
+                           ins->op == _PyTRACE_OP_trace_Frame ||
+                           ins->op == _PyTRACE_OP_trace_PollGuard)) {
+            return fail(msg, size, "%%%u: %s needs a frame, which a kernel has not", k,
+                        info->name);
+        }
         int field_op = ins->op == _PyTRACE_OP_obj_LoadField ||
                        ins->op == _PyTRACE_OP_obj_StoreField ||
                        ins->op == _PyTRACE_OP_obj_InitField;

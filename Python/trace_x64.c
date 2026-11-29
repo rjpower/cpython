@@ -1092,16 +1092,18 @@ lower_store_field(compiler *c, _PyTraceRef k, const _PyTraceIns *ins, const _PyT
     if (has_result(ins)) {
         /* The old owner, before the store */
         _PyTraceLoc l = c->loc[k];
-        int old = l.where == _PyTRACE_LOC_GPR ? l.reg : RAX;
-        if (l.where != _PyTRACE_LOC_GPR) {
-            /* r10 and r11 are taken: park rax in the exit state */
-            store(c, RAX, RSP, NO_INDEX, 1, (int32_t)c->state_off, 8);
+        int spilled = l.where != _PyTRACE_LOC_GPR;
+        /* r10 and r11 are taken: a spilled result goes through a register
+         * other than the value's, parked in the exit state meanwhile */
+        int old = !spilled ? l.reg : rv == RAX ? RCX : RAX;
+        if (spilled) {
+            store(c, old, RSP, NO_INDEX, 1, (int32_t)c->state_off, 8);
         }
         load(c, old, R10, NO_INDEX, 1, 0, 8, 0);
         store(c, rv, R10, NO_INDEX, 1, 0, a.width);
-        if (l.where != _PyTRACE_LOC_GPR) {
-            store(c, RAX, RSP, NO_INDEX, 1, spill_disp(l.spill), 8);
-            load(c, RAX, RSP, NO_INDEX, 1, (int32_t)c->state_off, 8, 0);
+        if (spilled) {
+            store(c, old, RSP, NO_INDEX, 1, spill_disp(l.spill), 8);
+            load(c, old, RSP, NO_INDEX, 1, (int32_t)c->state_off, 8, 0);
         }
         return;
     }
@@ -2031,6 +2033,11 @@ _PyTrace_Compile(const _PyTraceIR *ir, PyCodeObject *root, uint32_t anchor)
     c.uses = PyMem_RawCalloc(n, sizeof(uint16_t));
     if (c.loc == NULL || c.end == NULL || c.uses == NULL) {
         compile_error(&c, "out of memory");
+    }
+    for (uint32_t h = 0; h < ir->nhomes && !c.failed; h++) {
+        if (ir->homes[h].depth != 0) {
+            compile_error(&c, "a home of an inlined frame: exits write the root frame's only");
+        }
     }
     if (!c.failed) {
         intervals(&c);

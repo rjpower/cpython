@@ -863,7 +863,7 @@ call_fill_exact(PyValue *slots, const _PyIRWord *head, _PyIRWord word,
  * callable only counts, a megamorphic site only counts, and everything
  * else is out of line.  The shared entry has no fields of its own to
  * write. */
-static inline void
+static inline Py_ALWAYS_INLINE void
 _PyRop_RecordCallTarget(PyValueBorrow fn, _PyFbCall *entry)
 {
     _PyFbCallTarget *seen = &entry->seen;
@@ -2609,7 +2609,7 @@ _PyRop_CloseSlotDraining(PyValue *p)
  * before the result is delivered (_PyValue_XCloseDraining(),
  * pycore_finalizer_queue.h): the normal path is the closes' decrements and
  * tests, as with no queue. */
-static inline void
+static inline Py_ALWAYS_INLINE void
 _PyRop_RetireFrameEmpty(PyThreadState *tstate, _PyInterpreterFrame *dying)
 {
     assert(dying->owner == FRAME_OWNED_BY_THREAD);

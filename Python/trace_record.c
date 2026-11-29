@@ -206,7 +206,7 @@ tag_of(PyValue v)
     if (PyValue_IsTaggedIndex(v)) {
         return _PyTrace_TAG_INDEX;
     }
-    return (v.bits & Py_TAG_REFCNT) ? _PyTrace_TAG_IMMORTAL : _PyTrace_TAG_OBJECT;
+    return _PyValue_PointerOwnsCount(v) ? _PyTrace_TAG_OBJECT : _PyTrace_TAG_IMMORTAL;
 }
 
 /* The facts of the operands that the arm at word logs (_PyRop_ArmLog) */

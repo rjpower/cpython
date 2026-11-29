@@ -1331,12 +1331,6 @@ Py_NO_INLINE _PyStatusValue
 _PyRop_OpenIter(_PyInterpreterFrame *frame, PyValueBorrow source, uint32_t mode);
 
 static inline PyValue
-_PyRop_TaggedZero(void)
-{
-    return PyValue_TagIndex(0);
-}
-
-static inline PyValue
 _PyRop_None(void)
 {
     return PyValue_None;

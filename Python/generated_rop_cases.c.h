@@ -4885,7 +4885,7 @@ IR_OUTLINED_FN(Cold_IterOpen_Generic_adapt_before_use_iter1_Sample) {
     rop_IterOpen_Generic_Failed:
     IR_OUTLINE_GOTO(Cold_IterOpen_Generic_Failed);
     rop_IterOpen_Generic_Indexed:
-    z = _PyRop_TaggedZero();
+    z = PyValue_TagIndex(0);
     if (!(ir_word & IR_F_LOCAL_B)) {
         own_source = IR_HOME_TAKE(home_source, B, 0);
     }
@@ -5029,7 +5029,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_IterOpen_Generic_Failed)
             rop_IterOpen_Generic_Failed:
             IR_OUTLINE_GOTO(Cold_IterOpen_Generic_Failed);
             rop_IterOpen_Generic_Indexed:
-            z = _PyRop_TaggedZero();
+            z = PyValue_TagIndex(0);
             if (!(ir_word & IR_F_LOCAL_B)) {
                 own_source = IR_HOME_TAKE(home_source, B, 0);
             }
@@ -20904,7 +20904,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_SetItem_Dict_dict_store_at_origin1_Failed)
             if (Py_UNLIKELY(!_PyRop_IterByIndex(v))) {
                 JUMP_TO_PREDICTED(IterOpen_Generic);
             }
-            z = _PyRop_TaggedZero();
+            z = PyValue_TagIndex(0);
             moved = ((ir_word & IR_F_LOCAL_B) ? PyValue_DUP(IR_HOME_LOAD(home_source, B, 0)) : IR_HOME_TAKE(home_source, B, 0));
             old_pair_receiver = IR_HOME_LOAD(home_pair_receiver, A, 0);
             old_pair_cursor = IR_HOME_LOAD(home_pair_cursor, A, 1);

@@ -490,14 +490,18 @@ extern primitive obj.ListItemRef(%v: B, %k: B)
     contract: "The list is held by the word's operand. Hit: the item owned. Absent only in the"
               "free-threaded build, for a lost race: nothing held. No memory, no callback.");
 
-extern primitive obj.TupleItem(%v: B, %k: B)
+macro obj.TupleItem(%v: B, %k: B)
   -> B
-  effects(reads)
-  requires(obj.IsExact(v, tuple), obj.InBounds(k, v))
-  c _PyRop_TupleItem as borrow
-  evidence(
-    review: "Reviewed IT. The old IR_DUP_CANONICAL_ELEMENT, without the count.",
-    contract: "The element as a borrow: the tuple is held by the word's operand.");
+  effects(reads(Tuple.items))
+  feedback()
+  requires(obj.IsExact(v, tuple), val.IsInlineInt(k), obj.InBounds(k, v))
+{
+^entry:
+  %t = obj.As %v, Tuple : Obj<Tuple>
+  %i = val.IntIndex %k : Size
+  %item = obj.LoadField %t, Tuple.items[%i] : B
+  cf.Exit %item
+}
 
 // The cached one-character string of an ASCII character
 extern primitive obj.AsciiChar(%v: B, %k: B)

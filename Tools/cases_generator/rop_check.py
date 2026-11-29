@@ -2893,8 +2893,11 @@ def type_of_field_op(c: Checker, scope: Scope, e: Call, block: str, i: int
     # An enum member compares with an integer field as its C constant
     member = {type(first), type(second)} == {EnumType, ScalarType} and all(
         t.scalar in INTEGERS for t in (first, second) if isinstance(t, ScalarType))
+    # Two members of one enum compare by identity; order is not declared
+    same_enum = isinstance(first, EnumType) and first == second and (
+        e.callee not in rop_layouts.ORDERED)
     if first is not None and second is not None and not pointers and not member and (
-            first != second or not isinstance(first, ScalarType)):
+            not same_enum) and (first != second or not isinstance(first, ScalarType)):
         c.report(e.span, d, f"{e.callee}: {type_text(first)} and {type_text(second)} "
                  "are not two scalars of one type or two pointers")
     if pointers and e.callee in rop_layouts.ORDERED:

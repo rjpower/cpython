@@ -49,21 +49,25 @@ point py.TestBranch.Event(current, site, pending) keep() spent(y, x) defs();
 
 // Tests of the word's own immediates: they fold into a template
 
-extern primitive arith.TestIsIdentity(%t: Enum<BranchTest>)
+macro arith.TestIsIdentity(%t: Enum<BranchTest>)
   -> Bool
   effects()
-  c _PyRop_TestIsIdentity as bool
-  evidence(
-    review: "Reviewed CP. The word's test is IDENTITY.",
-    contract: "A function of the immediate: no memory, no failure.");
+  feedback()
+{
+^entry:
+  %is_identity = arith.Eq %t, BranchTest.IDENTITY : Bool
+  cf.Exit %is_identity
+}
 
-extern primitive arith.TestIsContains(%t: Enum<BranchTest>)
+macro arith.TestIsContains(%t: Enum<BranchTest>)
   -> Bool
   effects()
-  c _PyRop_TestIsContains as bool
-  evidence(
-    review: "Reviewed CP. The word's test is CONTAINS.",
-    contract: "A function of the immediate: no memory, no failure.");
+  feedback()
+{
+^entry:
+  %is_contains = arith.Eq %t, BranchTest.CONTAINS : Bool
+  cf.Exit %is_contains
+}
 
 // The relation of a compare test; any other test gives LT, which no arm
 // that asks for a relation reads from such a word
@@ -75,21 +79,30 @@ extern primitive arith.RelationOf(%t: Enum<BranchTest>)
     review: "Reviewed CP. TEST_LT to TEST_GE are LT to GE.",
     contract: "A function of the immediate: no memory, no failure.");
 
-extern primitive arith.ResultIsTruth(%r: Enum<CompareResult>)
+macro arith.ResultIsTruth(%r: Enum<CompareResult>)
   -> Bool
   effects()
-  c _PyRop_ResultIsTruth as bool
-  evidence(
-    review: "Reviewed CP. COMPARE_OP's oparg bit 16 converts the result to a bool.",
-    contract: "A function of the immediate: no memory, no failure.");
+  feedback()
+{
+^entry:
+  %is_truth = arith.Eq %r, CompareResult.TRUTH : Bool
+  cf.Exit %is_truth
+}
 
-extern primitive arith.EqualityRelation(%r: Enum<Relation>)
+macro arith.EqualityRelation(%r: Enum<Relation>)
   -> Bool
   effects()
-  c _PyRop_EqualityRelation as bool
-  evidence(
-    review: "Reviewed CP. specialize.c: COMPARE_OP_STR admits EQ and NE only.",
-    contract: "A function of the immediate: no memory, no failure.");
+  feedback()
+{
+^entry:
+  %is_eq = arith.Eq %r, Relation.EQ : Bool
+  cf.Branch %is_eq -> ^Yes, ^Other
+^Other:
+  %is_ne = arith.Eq %r, Relation.NE : Bool
+  cf.Exit %is_ne
+^Yes:
+  cf.Exit true
+}
 
 // Identity
 

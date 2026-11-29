@@ -404,14 +404,15 @@ leaf @retire_failed_args(%f: Frame, fn: Src, a: Args, %e: Err)
 
 // Whether the word polls after its call: a flag of the word, folded where the
 // word is compiled
-extern primitive arith.Polls(%i: Enum<Interrupt>)
+macro arith.Polls(%i: Enum<Interrupt>)
   -> Bool
   effects()
-  c _PyRop_Polls as bool
-  evidence(
-    review: "ceval.c: the word's interrupt flag is INTERRUPTIBLE, as `with` skips the poll after"
-            "its __enter__ and __exit__ lookups' call.",
-    contract: "A comparison of an immediate: no memory, no failure.");
+  feedback()
+{
+^entry:
+  %polls = arith.Eq %i, Interrupt.INTERRUPTIBLE : Bool
+  cf.Exit %polls
+}
 
 // The poll after a call returns (CALL_PERIODIC): signals and the GC.  After
 // a monitoring change the frame may move to the other evaluator, where it

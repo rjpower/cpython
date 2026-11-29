@@ -27,7 +27,7 @@ point py.Unary.Done(current, next_head, clear) keep() spent(value) defs(dst);
 // Int rows: two inline ints and an operator the pair admits (a zero divisor
 // or a negative shift count goes to the generic arm, which raises)
 
-extern primitive val.IntBinaryApplies(%op: Enum<Numeric>, %a: B, %b: B)
+pure leaf @int_binary_applies(%op: Enum<Numeric>, %a: B, %b: B)
   -> Bool
   effects()
   test(val.IsInlineInt(a), val.IsInlineInt(b))
@@ -130,15 +130,21 @@ macro obj.FloatResult(%v: F64)
 
 // Text rows: the in-place add of two exact strings
 
-extern primitive obj.TextBinaryApplies(%op: Enum<Numeric>, %a: B, %b: B)
+macro obj.TextBinaryApplies(%op: Enum<Numeric>, %a: B, %b: B)
   -> Bool
-  effects()
+  effects(reads(Object.type))
+  feedback()
   test(obj.IsExact(a, str), obj.IsExact(b, str))
-  c _PyRop_TextBinaryApplies as bool
-  evidence(
-    review: "Reviewed BN. pycore_rop_rows.h: the in-place add, and both words objects of exact"
-            "type str. Establishes obj.IsExact(a, str) and obj.IsExact(b, str).",
-    contract: "Reads the type words and the operator: no memory, no failure, no callback.");
+{
+^entry:
+  %is_add = arith.Eq %op, Numeric.NB_INPLACE_ADD : Bool
+  cf.Branch %is_add -> ^Text, ^No
+^Text:
+  %both_str = obj.BothExactStr %a, %b : Bool
+  cf.Exit %both_str
+^No:
+  cf.Exit false
+}
 
 // Records the operand types of the sampled pair as type versions, and clears
 // the rest of the entry.  Evidence only: every arm guards what it relies on.
@@ -167,7 +173,7 @@ macro fb.AdaptBeforeUseBinary(%f: Fb<Binary>, x: Src, y: Src, %op: Enum<Numeric>
   call.Leaf @record_operands(%f, %x_v, %y_v) : Unit
   %x_v1 = frame.Use x : B
   %y_v1 = frame.Use y : B
-  %int_binary_applies = val.IntBinaryApplies %op, %x_v1, %y_v1 : Bool
+  %int_binary_applies = call.Leaf @int_binary_applies(%op, %x_v1, %y_v1) : Bool
   cf.Branch %int_binary_applies -> ^Chosen, ^Other
 ^Chosen:
   %c = fb.Candidate py.Binary.Int : Candidate<Binary>
@@ -255,7 +261,7 @@ arm py.Binary.Float shared over(op: NB_INPLACE_ADD, NB_SUBTRACT, NB_INPLACE_SUBT
 }
 
 arm py.Binary.Text shared
-  effects(writes, allocates, releases on (dst))
+  effects(reads(Object.type), writes, allocates, releases on (dst))
   feedback()
   exits(next, miss)
   ensures(next.obj.IsExact(dst, str))
@@ -449,7 +455,7 @@ macro fb.AdaptBeforeUseAppend(%f: Fb<Binary>, x: Src, y: Src, %op: Enum<Numeric>
   call.Leaf @record_operands(%f, %x_v, %y_v) : Unit
   %x_v1 = frame.Use x : B
   %y_v1 = frame.Use y : B
-  %int_binary_applies = val.IntBinaryApplies %op, %x_v1, %y_v1 : Bool
+  %int_binary_applies = call.Leaf @int_binary_applies(%op, %x_v1, %y_v1) : Bool
   cf.Branch %int_binary_applies -> ^Chosen, ^Other
 ^Chosen:
   %c = fb.Candidate py.Binary.Int : Candidate<Binary>

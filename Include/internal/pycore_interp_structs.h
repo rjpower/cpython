@@ -320,7 +320,7 @@ struct _gc_runtime_state {
     PyGC_Head *generation0;
 #endif
 
-    /* The tracing verifier (Python/gc_trace.c): when to run it, and its
+    /* The tracing verifier (Python/gc_verify.c): when to run it, and its
        registered static types and last results. */
     int trace_mode;
     struct _gc_trace_state *trace;

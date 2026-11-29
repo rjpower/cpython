@@ -1,5 +1,5 @@
-#ifndef Py_INTERNAL_GC_TRACE_H
-#define Py_INTERNAL_GC_TRACE_H
+#ifndef Py_INTERNAL_GC_VERIFY_H
+#define Py_INTERNAL_GC_VERIFY_H
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -16,7 +16,7 @@ extern "C" {
  * everything reachable from the roots, then reports every object with a
  * nonzero, mortal reference count that it did not reach: a "hole", a
  * reference that the tracing collector of step 5 would miss.  Nothing is
- * freed.  See Python/gc_trace.c. */
+ * freed.  See Python/gc_verify.c. */
 
 /* Verification modes (GCState.trace_mode) */
 #define _PyGC_TRACE_OFF       0
@@ -145,4 +145,4 @@ PyAPI_FUNC(void) _PyGC_TraceCaptureThread(void);
 #ifdef __cplusplus
 }
 #endif
-#endif /* !Py_INTERNAL_GC_TRACE_H */
+#endif /* !Py_INTERNAL_GC_VERIFY_H */

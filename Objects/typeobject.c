@@ -14,7 +14,7 @@
 #include "pycore_function.h"      // _PyFunction_GetVersionForCurrentState()
 #include "pycore_finalizer_queue.h" // _PyFinalizerQueue_PushCall()
 #include "pycore_genobject.h"      // _PyGen_SetStopIterationValue()
-#include "pycore_gc_trace.h"      // _PyGC_TraceRegisterStaticType()
+#include "pycore_gc_verify.h"      // _PyGC_TraceRegisterStaticType()
 #include "pycore_interpframe.h"   // _PyInterpreterFrame
 #include "pycore_list.h"          // PyList_GET_VALUE(), PyList_AppendValue()
 #include "pycore_long.h"          // _PyLong_IsNegative(), _PyLong_GetOne()

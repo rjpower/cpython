@@ -595,8 +595,8 @@ _PyEval_call_vector(PyThreadState *tstate, _PyInterpreterFrame *frame,
  * to the end of the call's operand list, copied to a C array that the callee
  * borrows for the call.  The copy is made before the callee runs, so the
  * callee sees the operands as they stood at entry (the old value of a local
- * that the callee rebinds through its frame's proxy stays alive in
- * f_overwritten_fast_locals, and a temporary cannot change).  The handler
+ * that the callee rebinds through its frame's proxy is parked on the frame
+ * object, and a temporary cannot change).  The handler
  * publishes the result and releases the temporaries, as after _PyEval_call_vector().
  *
  * A callee written against the value API (METH_VALUE) is called through its

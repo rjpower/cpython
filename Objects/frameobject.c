@@ -272,31 +272,53 @@ framelocalsproxy_getitem(PyObject *self, PyObject *key)
     return NULL;
 }
 
-static int
-add_overwritten_fast_local(PyFrameObject *frame, PyObject *obj)
+/* Whether a frame has an operation in flight: it is on a thread's frame
+ * chain (its own C call, a callee's or another thread's write), or it is a
+ * running generator.  A created or suspended generator and a finished frame
+ * have none: a suspension ends every borrow an operation held. */
+static bool
+frame_is_waiting(_PyInterpreterFrame *frame)
 {
-    Py_ssize_t new_size;
-    if (frame->f_overwritten_fast_locals == NULL) {
-        new_size = 1;
+    if (frame->owner == FRAME_OWNED_BY_THREAD) {
+        return true;
     }
-    else {
-        Py_ssize_t size = PyTuple_Size(frame->f_overwritten_fast_locals);
-        if (size == -1) {
+    if (frame->owner == FRAME_OWNED_BY_GENERATOR) {
+        PyGenObject *gen = _PyGen_GetGeneratorFromFrame(frame);
+        return FT_ATOMIC_LOAD_INT8_RELAXED(gen->gi_frame_state) == FRAME_EXECUTING;
+    }
+    assert(frame->owner == FRAME_OWNED_BY_FRAME_OBJECT);
+    return false;
+}
+
+/* Replace the value of the home at *home.  A waiting frame's operation may
+ * still read the old value, so its owner is parked on the frame object until
+ * the frame retires, and the frame is marked disturbed; otherwise the old
+ * value is released at once.  On failure (no memory to park) nothing changes. */
+static int
+frame_write_home(PyFrameObject *f, PyValue *home, PyObject *value)
+{
+    PyValue old = *home;
+    bool waiting = frame_is_waiting(f->f_frame);
+    if (waiting && PyValue_IsObject(old)
+        && !_Py_IsImmortal(PyValue_AsKnownObjectBorrow(old)))
+    {
+        if (f->f_parked == NULL) {
+            f->f_parked = PyList_New(0);
+            if (f->f_parked == NULL) {
+                return -1;
+            }
+        }
+        if (PyList_AppendValue(f->f_parked, old) < 0) {
             return -1;
         }
-        new_size = size + 1;
     }
-    PyObject *new_tuple = PyTuple_New(new_size);
-    if (new_tuple == NULL) {
-        return -1;
+    *home = PyValue_XDUP(PyValue_FromObjectBorrow(value));
+    if (waiting) {
+        f->f_frame->disturbed = 1;
     }
-    for (Py_ssize_t i = 0; i < new_size - 1; i++) {
-        PyTuple_SET_VALUE(new_tuple, i, PyValue_XDUP(
-            PyTuple_GET_VALUE(frame->f_overwritten_fast_locals, i)));
-    }
-    PyTuple_SET_VALUE(new_tuple, new_size - 1,
-                     PyValue_XDUP(PyValue_FromObjectBorrow(obj)));
-    Py_XSETREF(frame->f_overwritten_fast_locals, new_tuple);
+    /* Parked: not the last count.  Otherwise the home's write is done before
+     * a finalizer can look at the frame. */
+    PyValue_XCLOSE(old);
     return 0;
 }
 
@@ -336,22 +358,11 @@ framelocalsproxy_setitem(PyObject *self, PyObject *key, PyObject *value)
             PyValue replacement = value == NULL ? PyValue_NULL :
                 PyValue_XDUP(PyValue_FromObjectBorrow(value));
             _PyCell_SetValue((PyCellObject *)cell, replacement);
-        } else if (PyValue_IsInline(oldvalue)) {
-            // An inline value holds no reference to keep alive.
-            fast[i] = PyValue_XDUP(PyValue_FromObjectBorrow(value));
-        } else if (value != PyValue_AsKnownObjectBorrow(oldvalue)) {
-            PyObject *old_obj = PyValue_AsKnownObjectBorrow(fast[i]);
-            if (old_obj != NULL && !_Py_IsImmortal(old_obj)) {
-                if (add_overwritten_fast_local(frame, old_obj) < 0) {
-                    return -1;
-                }
-                // f_overwritten_fast_locals now keeps old_obj alive until the
-                // frame dies, so LOAD_FAST_BORROW references to it elsewhere
-                // on the stack stay valid after the slot's own reference goes.
-                _Py_value_allow_borrows_outlive_close(fast[i]);
-                PyValue_CLOSE(fast[i]);
+        } else if (PyValue_IsInline(oldvalue)
+                   || value != PyValue_AsKnownObjectBorrow(oldvalue)) {
+            if (frame_write_home(frame, &fast[i], value) < 0) {
+                return -1;
             }
-            fast[i] = PyValue_XDUP(PyValue_FromObjectBorrow(value));
         }
         return 0;
     }
@@ -4003,13 +4014,13 @@ frame_dealloc(PyObject *op)
      * callback; the untracked object's fields are not conservative roots. */
     PyObject *observers[] = {
         (PyObject *)f->f_back, f->f_trace, f->f_extra_locals,
-        f->f_locals_cache, f->f_overwritten_fast_locals,
+        f->f_locals_cache, f->f_parked,
     };
     f->f_back = NULL;
     f->f_trace = NULL;
     f->f_extra_locals = NULL;
     f->f_locals_cache = NULL;
-    f->f_overwritten_fast_locals = NULL;
+    f->f_parked = NULL;
 
     /* GH-106092: If f->f_frame was on the stack and we reached the maximum
      * nesting depth for deallocations, the trashcan may have delayed this
@@ -4038,7 +4049,7 @@ frame_traverse(PyObject *op, visitproc visit, void *arg)
     Py_VISIT(f->f_trace);
     Py_VISIT(f->f_extra_locals);
     Py_VISIT(f->f_locals_cache);
-    Py_VISIT(f->f_overwritten_fast_locals);
+    Py_VISIT(f->f_parked);
     if (f->f_frame->owner != FRAME_OWNED_BY_FRAME_OBJECT) {
         return 0;
     }
@@ -4054,7 +4065,7 @@ frame_tp_clear(PyObject *op)
     Py_CLEAR(f->f_trace);
     Py_CLEAR(f->f_extra_locals);
     Py_CLEAR(f->f_locals_cache);
-    Py_CLEAR(f->f_overwritten_fast_locals);
+    Py_CLEAR(f->f_parked);
 
     _PyFrame_ClearLocals(f->f_frame);
     return 0;
@@ -4201,7 +4212,7 @@ _PyFrame_New_NoTrack(PyCodeObject *code)
     f->f_lineno_generation = 0;
     f->f_extra_locals = NULL;
     f->f_locals_cache = NULL;
-    f->f_overwritten_fast_locals = NULL;
+    f->f_parked = NULL;
     f->f_weakreflist = NULL;
     return f;
 }

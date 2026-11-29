@@ -72,10 +72,6 @@ static_assert(sizeof(((PyMethodObject *)0)->im_weakreflist) == sizeof(PyObject *
               "layout Method.weakrefs: PyMethodObject.im_weakreflist is not the size of PyObject *");
 static_assert(_Generic(((PyMethodObject *)0)->im_weakreflist, PyObject *: 1, const PyObject *: 1, default: 0),
               "layout Method.weakrefs: PyMethodObject.im_weakreflist is not PyObject *");
-static_assert(sizeof(((PyCodeObject *)0)->co_consts) == sizeof(PyTupleObject *),
-              "layout Code.consts: PyCodeObject.co_consts is not the size of PyTupleObject *");
-static_assert(_Generic(((PyCodeObject *)0)->co_consts, PyTupleObject *: 1, const PyTupleObject *: 1, default: 0),
-              "layout Code.consts: PyCodeObject.co_consts is not PyTupleObject *");
 static_assert(sizeof(((_PyInterpreterFrame *)0)->f_executable) == sizeof(PyCodeObject *),
               "layout Frame.executable: _PyInterpreterFrame.f_executable is not the size of PyCodeObject *");
 static_assert(_Generic(((_PyInterpreterFrame *)0)->f_executable, PyCodeObject *: 1, const PyCodeObject *: 1, default: 0),

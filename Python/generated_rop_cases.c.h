@@ -31659,18 +31659,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_Jump_Observed_events_pending1_Pending)
             IR_PUBLISH_IP_ENTRY();
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_Const_Pool_T);
-            PyCodeObject * code;
-            PyTupleObject * consts;
-            size_t i;
-            PyValueBorrow c;
             PyValue v;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             assert((ir_word & (IR_F_LOCAL_A)) == (0));
-            code = ((_PyInterpreterFrame *)(frame))->f_executable;
-            consts = ((PyCodeObject *)(code))->co_consts;
-            i = ((size_t)(((uint32_t)IR_B(ir_word) | ((uint32_t)IR_C(ir_word) << 12))) + (size_t)(0));
-            c = PyValue_Borrow(((PyTupleObject *)(consts))->ob_item[i]);
-            v = PyValue_DUP(c);
+            IR_PUBLISH_IP();
+            v = _PyRop_CodeConstant(frame, ((uint32_t)IR_B(ir_word) | ((uint32_t)IR_C(ir_word) << 12)));
             assert(PyValue_IsNull(*home_dst));
             IR_HOME_WRITE(home_dst, A, 0, v);
             _PyValue_CheckHome(*home_dst);
@@ -31686,25 +31679,17 @@ IR_OUTLINED_JIT_ENTRY(Cold_Jump_Observed_events_pending1_Pending)
             IR_PUBLISH_IP_ENTRY();
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_Const_Pool);
-            PyCodeObject * code;
-            PyTupleObject * consts;
-            size_t i;
-            PyValueBorrow c;
             PyValue v;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-            code = ((_PyInterpreterFrame *)(frame))->f_executable;
-            consts = ((PyCodeObject *)(code))->co_consts;
-            i = ((size_t)(((uint32_t)IR_B(ir_word) | ((uint32_t)IR_C(ir_word) << 12))) + (size_t)(0));
-            c = PyValue_Borrow(((PyTupleObject *)(consts))->ob_item[i]);
-            v = PyValue_DUP(c);
+            IR_PUBLISH_IP();
+            v = _PyRop_CodeConstant(frame, ((uint32_t)IR_B(ir_word) | ((uint32_t)IR_C(ir_word) << 12)));
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, v);
             _PyValue_CheckHome(*home_dst);
             ROP_TAIL_CLOSE(old_dst, rop_Const_Pool_Tail0_0);
             DISPATCH();
             rop_Const_Pool_Tail0_0:
-            IR_PUBLISH_IP();
             ROP_TAIL_PARK_FIRST(old_dst);
             ROP_TAIL_DISPATCH();
         }

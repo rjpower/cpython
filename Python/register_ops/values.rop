@@ -8,17 +8,23 @@ family py.Const(dst: Dst, index: U16)
 
 point py.Const.Done(current, next_head, clear) keep() spent() defs(dst);
 
+// Stays a leaf: Code.consts needs a typed Ptr<Tuple> over co_consts, which the
+// code object declares as a PyObject *
+extern helper @code_constant(%fr: Frame, %i: U16)
+  -> O
+  effects(reads)
+  c _PyRop_CodeConstant as value
+  evidence(
+    review: "pycore_rop_rows.h: a new owner of the code object's constant i.",
+    contract: "The index is in range (the compiler's). A count, no memory, no Python, no failure.");
+
 arm py.Const.Pool inline select(pool) over(locals: T; rest)
   effects(reads, writes, releases on (dst))
   feedback()
   exits(next)
 {
 ^entry:
-  %code = obj.LoadField %frame, Frame.executable : Obj<Code>
-  %consts = obj.LoadField %code, Code.consts : Obj<Tuple>
-  %i = arith.Add %index, 0 : Size
-  %c = obj.LoadField %consts, Tuple.items[%i] : B
-  %v = own.Dup %c : O
+  %v = call.Leaf @code_constant(%frame, %index) : O
   frame.Publish {dst = %v} retire [old dst] at py.Const.Done
   cf.Exit next
 }

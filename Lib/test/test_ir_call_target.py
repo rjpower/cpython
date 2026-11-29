@@ -24,7 +24,9 @@ def make_closure(n):
     return inner
 
 
-# Each site is called a few times, before its counter specialises it
+# Each site is called a few times, before its counter specialises it.  The
+# tests keep every callable alive: the site compares the last callable's
+# word, and a new object at a freed one's address would count as a repeat.
 class CallTargetTests(unittest.TestCase):
     def test_one_target(self):
         def one(f):
@@ -53,8 +55,9 @@ class CallTargetTests(unittest.TestCase):
     def test_closures_of_one_code_are_one_target(self):
         def closures(f):
             return f(1)
-        closures(make_closure(1))
-        closures(make_closure(2))
+        a, b = make_closure(1), make_closure(2)
+        closures(a)
+        closures(b)
         kind, count = call_target(closures)
         self.assertEqual(kind[0], "version")
         self.assertEqual(count, 2)
@@ -62,18 +65,20 @@ class CallTargetTests(unittest.TestCase):
     def test_functions_of_different_code_are_two_targets(self):
         def functions(f):
             return f(1)
-        functions(make_closure(1))
-        functions(lambda x: x)
+        a, b = make_closure(1), lambda x: x
+        functions(a)
+        functions(b)
         self.assertEqual(call_target(functions), ("mega", 2))
 
     def test_keyword_site(self):
         def keywords(f):
             return f(x=1)
-        keywords(make_closure(1))
-        keywords(make_closure(2))
+        a, b, c = make_closure(1), make_closure(2), Callable()
+        keywords(a)
+        keywords(b)
         kind, count = call_target(keywords, "CallKw")
         self.assertEqual((kind[0], count), ("version", 2))
-        keywords(Callable())
+        keywords(c)
         self.assertEqual(call_target(keywords, "CallKw"), ("mega", 3))
 
 

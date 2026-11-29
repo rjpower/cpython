@@ -57,10 +57,11 @@ extern helper function_version(fn:B, f:Fb<Call>) -> Bool
             "is the site's (_CHECK_FUNCTION_VERSION).",
     contract: "Reads the word, the type and func_version; no memory, no failure.");
 
-// What a generic call site calls (`entry.target`, `entry.count`): the
-// function version of a Python function, else the callable's address, with
-// a saturating count and a megamorphic mark for a second target.  The entry
-// holds no reference; the address is compared, never dereferenced.
+// What a generic call site calls (`entry.target`, `entry.count`): the key of
+// the target (a function version, so closures of one code are one target,
+// else object or megamorphic) with a saturating count.  A repeat of the last
+// callable only counts; the key is worked out of line.  The entry holds no
+// reference; the last callable's address is compared, never dereferenced.
 extern helper record_call_target(fn:B, f:Fb<Call>) -> Unit
   effects(writes)
   feedback(write(entry.target), write(entry.count))

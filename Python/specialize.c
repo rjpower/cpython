@@ -3011,14 +3011,26 @@ call_record_operands(_PyFbCall *fb, int nargs, int self_slot, int self_present)
 }
 
 void
-_PyRop_RecordCallTargetChange(_PyFbCallTarget *seen, uintptr_t id)
+_PyRop_RecordCallTargetChange(_PyFbCallTarget *seen, PyValueBorrow fn)
 {
-    if (seen->target == 0) {
-        seen->target = id;
+    uint32_t key = _PyFbCallKey_OBJECT;
+    if (PyValue_IsPointerSpace(fn)) {
+        PyObject *object = PyValue_AsKnownObjectBorrow(fn);
+        if (PyFunction_Check(object)) {
+            uint32_t version = ((PyFunctionObject *)object)->func_version;
+            if (version >= FUNC_VERSION_FIRST_VALID) {
+                key = version;
+            }
+        }
     }
-    else {
-        seen->target = _PyFbCallTarget_MEGA;
+    // Two different objects are two targets; two closures of one code, not
+    if (seen->key == _PyFbCallKey_NONE) {
+        seen->key = key;
     }
+    else if (seen->key != key || key == _PyFbCallKey_OBJECT) {
+        seen->key = _PyFbCallKey_MEGA;
+    }
+    seen->last = fn.bits & ~Py_TAG_REFCNT;
     seen->count += seen->count != UINT32_MAX;
 }
 

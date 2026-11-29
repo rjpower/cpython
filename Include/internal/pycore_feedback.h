@@ -230,23 +230,27 @@ static_assert(sizeof(_PyFbCallee) == sizeof(_PyBindPlan),
  * site, kept apart from the fields above: a specialised arm that misses runs
  * the generic arm on the same entry and still needs them.
  *
- * target is 0 (nothing seen yet), _PyFbCallTarget_MEGA (two different
- * targets were seen), the function version of a Python function that has
- * one, tagged by _PyFbCallTarget_VERSION_TAG so that two closures of one code
- * count as one target, or else the address of the callable.  An address is
- * only ever compared, never dereferenced, and the entry holds no reference:
- * the callable may be freed and its address reused, which makes the entry
- * name a target that is not the one it saw.  The entry is a hint, so a
- * consumer guards what it relies on (the function version, the type) at the
- * site, as every specialised arm does.  count saturates. */
+ * last is the callable that the site called most recently, as its masked
+ * value bits.  The arms test only that, and count a repeat: the target is
+ * unchanged.  key names the target and is worked out of line when last
+ * differs: _PyFbCallKey_NONE (nothing seen), the function version of a Python
+ * function that has one (so two closures of one code are one target),
+ * _PyFbCallKey_OBJECT (any other callable, which last then identifies), or
+ * _PyFbCallKey_MEGA (a second, different target was seen).  count saturates.
+ *
+ * The entry holds no reference.  last is only compared, never dereferenced,
+ * and the callable may be freed and its address reused, so the entry is a
+ * hint: a consumer guards what it relies on (the function version, the
+ * type) at the site, as every specialised arm does. */
 typedef struct {
-    uintptr_t target;
+    uintptr_t last;
+    uint32_t key;
     uint32_t count;
-    uint32_t _pad;
 } _PyFbCallTarget;
 
-#define _PyFbCallTarget_MEGA ((uintptr_t)2)
-#define _PyFbCallTarget_VERSION_TAG ((uintptr_t)1)
+#define _PyFbCallKey_NONE 0
+#define _PyFbCallKey_OBJECT 1
+#define _PyFbCallKey_MEGA UINT32_MAX    // a function version never reaches it
 
 typedef struct {
     _PyFbHeader h;
@@ -263,8 +267,8 @@ typedef struct {
     _PyFbCallTarget seen;           // the generic arms' record; kept by a respecialisation
 } _PyFbCall;
 
-// The first target of a site, or a different one (Python/specialize.c)
-extern void _PyRop_RecordCallTargetChange(_PyFbCallTarget *seen, uintptr_t id);
+// The callable differs from `last`: record its key and make it `last` (Python/specialize.c)
+extern void _PyRop_RecordCallTargetChange(_PyFbCallTarget *seen, PyValueBorrow fn);
 
 // The part of the entry that a specialiser rewrites: all but `seen`
 #define _PyFbCall_SPECIALISED_SIZE \

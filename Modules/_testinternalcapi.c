@@ -1843,7 +1843,7 @@ get_feedback(PyObject *self, PyObject *args)
 
 /* What the generic call arms recorded at the call word at word index I of
  * CODE (_PyFbCallTarget), as (target, count): target is 0 (nothing seen),
- * "mega", ("version", n) for a function version, or ("object", address). */
+ * "mega", ("version", n) for a function version, or ("object", address of the last call). */
 static PyObject *
 get_call_target(PyObject *self, PyObject *args)
 {
@@ -1869,18 +1869,17 @@ get_call_target(PyObject *self, PyObject *args)
         Py_RETURN_NONE;
     }
     _PyFbCallTarget *seen = &((_PyFbCall *)h)->seen;
-    if (seen->target == 0) {
+    if (seen->key == _PyFbCallKey_NONE) {
         return Py_BuildValue("(OI)", Py_None, seen->count);
     }
-    if (seen->target == _PyFbCallTarget_MEGA) {
+    if (seen->key == _PyFbCallKey_MEGA) {
         return Py_BuildValue("(sI)", "mega", seen->count);
     }
-    if (seen->target & _PyFbCallTarget_VERSION_TAG) {
-        return Py_BuildValue("((sK)I)", "version",
-                             (unsigned long long)(seen->target >> 1), seen->count);
+    if (seen->key == _PyFbCallKey_OBJECT) {
+        return Py_BuildValue("((sK)I)", "object",
+                             (unsigned long long)seen->last, seen->count);
     }
-    return Py_BuildValue("((sK)I)", "object",
-                         (unsigned long long)seen->target, seen->count);
+    return Py_BuildValue("((sI)I)", "version", seen->key, seen->count);
 }
 
 /* The register IR of CODE, lowered if the code has not run, as a tuple: the

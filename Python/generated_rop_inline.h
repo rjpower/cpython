@@ -67,8 +67,8 @@ static_assert(_Generic(((_PyFbCall *)0)->plan, _PyBindPlan: 1, default: 0),
               "schema Call.plan: _PyFbCall.plan is not _PyBindPlan");
 static_assert(_Generic(((_PyFbCall *)0)->callee, _PyFbCallee: 1, default: 0),
               "schema Call.callee: _PyFbCall.callee is not _PyFbCallee");
-static_assert(_Generic(((_PyFbCall *)0)->seen.target, uintptr_t: 1, default: 0),
-              "schema Call.target: _PyFbCall.seen.target is not uintptr_t");
+static_assert(_Generic(((_PyFbCall *)0)->seen.key, uint32_t: 1, default: 0),
+              "schema Call.target: _PyFbCall.seen.key is not uint32_t");
 static_assert(_Generic(((_PyFbCall *)0)->seen.count, uint32_t: 1, default: 0),
               "schema Call.count: _PyFbCall.seen.count is not uint32_t");
 static_assert(offsetof(_PyFbCall, callee) == offsetof(_PyFbCall, plan),

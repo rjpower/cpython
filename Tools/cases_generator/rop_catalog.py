@@ -256,7 +256,7 @@ FB_LAYOUT: dict[Schema, CLayout] = {
         "plan": CField("plan", "_PyBindPlan"),
         "callee": CField("callee", "_PyFbCallee"),
         # What the generic arms saw called (_PyFbCallTarget)
-        "target": CField("seen.target", "uintptr_t"),
+        "target": CField("seen.key", _U32),
         "count": CField("seen.count", _U32)},
         # A general call's plan, or an exact call's callee
         unions=(CUnion(("plan", "callee"), ("plan", "callee")),)),

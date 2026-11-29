@@ -20,7 +20,7 @@ point py.Raise.Reraised(current, site, pending) keep() spent(args) defs();
 // made and raised (a number is no exception or cause: TypeError).  The
 // operands are spent on every outcome.  Only a bare raise returns 0: the
 // exception is then pending and its RERAISE event is not yet fired.
-extern helper @raise_args(%t: Thread, args: Span<Src>)
+leaf @raise_args(%t: Thread, args: Span<Src>)
   cases(reraised(), err(%e: Err))
   effects(allocates, writes, releases, runs_python, raises)
   spends(args)
@@ -33,7 +33,7 @@ extern helper @raise_args(%t: Thread, args: Span<Src>)
 
 // The RERAISE event for the pending exception; the exception stays pending.
 // A callback's failure supersedes it and is not reported.
-extern helper @reraise_pending(%t: Thread, %f: Frame, %at: Site)
+leaf @reraise_pending(%t: Thread, %f: Frame, %at: Site)
   cases(err(%x: Err))
   effects(runs_python, raises)
   c _PyRop_ReraisePending as raised
@@ -69,7 +69,7 @@ point py.Reraise.Origin(current, saved_origin, pending) keep(lasti) spent(exc) d
 
 // The word of the origin: frame->instr_ptr names it, as RERAISE n sets it
 // before it fires its event
-extern helper @set_origin(%f: Frame, x: Src)
+leaf @set_origin(%f: Frame, x: Src)
   -> Unit
   effects(writes)
   c _PyRop_SetOrigin as unit
@@ -79,13 +79,13 @@ extern helper @set_origin(%f: Frame, x: Src)
               "it alone. No failure, no callback.");
 
 // Closes the owner of one operand with the pending exception set aside
-extern helper @retire_failed_operand(%f: Frame, x: Src, %e: Err)
+leaf @retire_failed_operand(%f: Frame, x: Src, %e: Err)
   -> Err
   effects(writes, releases(nodrain))
   spends(x)
   c _PyRop_RetireFailedOperand as handle
   evidence(
-    review: "ceval.c: _PyRop_RetireFailedArgs for one operand.",
+    review: "ceval_call.h: _PyRop_RetireFailedArgs for one operand.",
     contract: "Takes the home and closes it. The exception is pending"
               "again on return."
               "Drains nothing: its closes queue finalizers for a later drain point.");
@@ -125,7 +125,7 @@ point py.ExceptEnter.Done(current, next_head, handled) keep() spent(exc) defs(pr
 
 // The previous handled exception, taken out of the thread's exception state
 // (None when there is none), and a new reference to `x` installed
-extern helper @swap_handled(%t: Thread, x: Src)
+leaf @swap_handled(%t: Thread, x: Src)
   -> O
   effects(reads, writes)
   c _PyRop_SwapHandled as value
@@ -154,7 +154,7 @@ point py.ExceptLeave.Done(current, next_head, handled) keep() spent(saved) defs(
 
 // The saved exception moves into the exception state (None clears it); the
 // exception it displaces is released
-extern helper @restore_handled(%t: Thread, %x: O)
+leaf @restore_handled(%t: Thread, %x: O)
   -> Unit
   effects(reads, writes, releases, runs_python)
   c _PyRop_RestoreHandled as unit
@@ -184,7 +184,7 @@ point py.ExceptMatch.Done(current, next_head, clear) keep(exc) spent(pattern) de
 point py.ExceptMatch.Invalid(current, site, pending) keep(exc) spent(pattern) defs();
 
 // A number or a non-class in the pattern is a TypeError
-extern helper @check_except_type(%t: Thread, x: Src)
+leaf @check_except_type(%t: Thread, x: Src)
   cases(ok(), err(%e: Err))
   effects(reads, allocates, raises)
   c _PyRop_CheckExceptType as int_zero_ok
@@ -192,7 +192,7 @@ extern helper @check_except_type(%t: Thread, x: Src)
     review: "ceval.c _PyEval_CheckExceptTypeValidValue.",
     contract: "Reads the pattern's home; TypeError, no Python.");
 
-extern helper @exception_matches(%e: B, %p: B)
+leaf @exception_matches(%e: B, %p: B)
   -> Bool
   effects(reads)
   c _PyRop_ExceptionMatches as bool
@@ -231,7 +231,7 @@ point py.ExceptGroupMatch.Done(current, next_head, handled) keep() spent(exc, pa
 
 point py.ExceptGroupMatch.Failed(current, site, pending) keep() spent(exc, pattern) defs();
 
-extern helper @check_except_star_type(%t: Thread, x: Src)
+leaf @check_except_star_type(%t: Thread, x: Src)
   cases(ok(), err(%e: Err))
   effects(reads, allocates, raises)
   c _PyRop_CheckExceptStarType as int_zero_ok
@@ -242,7 +242,7 @@ extern helper @check_except_star_type(%t: Thread, x: Src)
 // The split: the match and the rest, both new owners.  A match that is not
 // None becomes the handled exception.  The exception and the pattern are
 // closed on both outcomes.
-extern helper @group_match(%t: Thread, %f: Frame, exc: Src, pattern: Src)
+leaf @group_match(%t: Thread, %f: Frame, exc: Src, pattern: Src)
   cases(ok(%match: O, %rest: O), err(%e: Err))
   effects(reads, writes, releases, runs_python, raises)
   spends(exc, pattern)

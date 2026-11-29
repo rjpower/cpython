@@ -331,7 +331,7 @@ def write_constant_checks(out: TextIO, program: Program) -> None:
 
 def write_inline_declarations(out: TextIO, p: Products, sources: list[str]) -> None:
     """The declaration of each row declared `inline`, which the C body,
-    defined once in the runtime (Python/ceval_shared.h), must match: clang
+    defined once in the runtime (Python/ceval_call.h, ceval_leaves.h), must match: clang
     takes always_inline only from a declaration before the definition, so
     the definition carries Py_ALWAYS_INLINE and this redeclaration checks
     it (an attribute that comes too late fails the clang build).  Every
@@ -1130,7 +1130,7 @@ def write_selectors(out: TextIO, prog: Program) -> None:
 
 def write_chain_roles(out: TextIO, prog: Program) -> None:
     """The arm of each delegation chain role (`chain(...)`), as a test of a
-    handler id: the chain entry and the suspension (Python/ceval_shared.h)
+    handler id: the chain entry and the suspension (Python/ceval_leaves.h)
     read the roles here, not handler names"""
     out.write("/* The arms of the delegation chain's roles (`chain(...)`): the word\n"
               " * before a resume head that resumes at its loop's Send, and the Send\n"

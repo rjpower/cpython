@@ -223,7 +223,7 @@ macro obj.ExactMethod(%v: B)
 
 // Whether the build guards instance attributes on shapes (--with-shapes):
 // without it no entry holds a shape recipe
-extern primitive obj.ShapesBuilt()
+pure leaf @shapes_built()
   -> Bool
   effects()
   c _PyAttr_ShapesBuilt as bool

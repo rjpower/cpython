@@ -719,7 +719,7 @@ class TypeViewTests(unittest.TestCase):
 # The recipe's guarded word as a borrow, duplicated before anything can
 # reenter; @run stands for a row that runs Python
 GUARDED = """\
-extern helper @run()
+leaf @run()
   -> Unit
   effects(runs_python)
   c RUN as unit
@@ -829,7 +829,7 @@ macro obj.ListInBounds(%v: B, %k: B)
   cf.Exit false
 }
 
-extern helper @poke()
+leaf @poke()
   -> Unit
   effects(writes(Function.version))
   c _poke as unit
@@ -868,7 +868,7 @@ arm py.F.Item shared
 }
 """
 
-IN_BOUNDS_MACRO = ITEM[ITEM.index("macro obj.ListInBounds"):ITEM.index("extern helper @poke")]
+IN_BOUNDS_MACRO = ITEM[ITEM.index("macro obj.ListInBounds"):ITEM.index("leaf @poke")]
 
 # The in-bounds test as a leaf
 IN_BOUNDS_LEAF = """\
@@ -1142,10 +1142,37 @@ class FactTests(unittest.TestCase):
         found = verified(leaf)
         self.assertEqual(len(found), 1, found)
         self.assertIn("establishes obj.InBounds(k, v), which is defined over fields", found[0])
-        named = leaf.replace('review: "r",\n    contract: "c");\n\nextern helper @poke',
+        named = leaf.replace('review: "r",\n    contract: "c");\n\nleaf @poke',
                              'review: "Establishes obj.InBounds(k, v).",\n'
-                             '    contract: "c");\n\nextern helper @poke')
+                             '    contract: "c");\n\nleaf @poke')
         self.assertEqual(verified(named), [])
+
+class PureLeafTests(unittest.TestCase):
+    def pure(self, effects: str, feedback: str = "") -> list[str]:
+        return messages(f"pure leaf @p(%v: B)\n  -> Unit\n  effects({effects})\n"
+                        f"{feedback}  pending;\n")
+
+    def test_allowed(self):
+        self.assertEqual(self.pure(""), [])
+        self.assertEqual(self.pure("allocates"), [])
+        self.assertEqual(self.pure("reads(Type.basicsize)"), [])
+
+    def test_refused_effects(self):
+        for effect in ("runs_python", "polls", "switches_frame", "releases", "writes"):
+            with self.subTest(effect=effect):
+                self.assertTrue(any(f"a pure leaf cannot declare {effect}" in m
+                                    for m in self.pure(effect)))
+
+    def test_refused_reads(self):
+        for reads in ("reads", "reads(Type.*)", "reads(Type.version)"):
+            with self.subTest(reads=reads):
+                self.assertTrue(any("a pure leaf reads init fields only" in m
+                                    for m in self.pure(reads)))
+
+    def test_refused_feedback_write(self):
+        self.assertTrue(any("a pure leaf cannot write feedback" in m
+                            for m in self.pure("", "  feedback(write(counter))\n")))
+
 
 if __name__ == "__main__":
     unittest.main()

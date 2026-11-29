@@ -42,7 +42,7 @@ extern primitive frame.ObservingCurrent(%t: Thread, %f: Frame)
 
 // Whether the kind of resume point polls: not the delegation loops or a
 // generator expression's start
-extern primitive arith.ResumePolls(%kind: Enum<ResumeKind>)
+pure leaf @resume_polls(%kind: Enum<ResumeKind>)
   -> Bool
   effects()
   c _PyRop_ResumePolls as bool
@@ -56,7 +56,7 @@ extern primitive arith.ResumePolls(%kind: Enum<ResumeKind>)
 // instruments here.  If the code is observed, the frame goes on in the
 // observing evaluator, where the word runs again: the redirect names the
 // switch word (Python/ceval_evaluator.h).
-extern helper @instrument_if_stale(%t: Thread, %f: Frame, %at: Site)
+leaf @instrument_if_stale(%t: Thread, %f: Frame, %at: Site)
   cases(ok(), moved(%r: Route), err(%e: Err))
   effects(runs_python, raises, writes)
   c _PyRop_InstrumentIfStale as int_redirect
@@ -69,7 +69,7 @@ extern helper @instrument_if_stale(%t: Thread, %f: Frame, %at: Site)
 
 // The same for the observing evaluator, which a code object without the
 // observed mark leaves
-extern helper @observe_if_stale(%t: Thread, %f: Frame, %at: Site)
+leaf @observe_if_stale(%t: Thread, %f: Frame, %at: Site)
   cases(ok(), moved(%r: Route), err(%e: Err))
   effects(runs_python, raises, writes)
   c _PyRop_ObserveIfStale as int_redirect
@@ -78,7 +78,7 @@ extern helper @observe_if_stale(%t: Thread, %f: Frame, %at: Site)
     contract: "As instrument_if_stale. A positive status names the switch word in return_pc.");
 
 // The PY_START event of a frame's start, the PY_RESUME of any other resume
-extern helper @resume_event(%t: Thread, %f: Frame, %at: Site, %kind: Enum<ResumeKind>)
+leaf @resume_event(%t: Thread, %f: Frame, %at: Site, %kind: Enum<ResumeKind>)
   cases(ok(), moved(%r: Route), err(%e: Err))
   effects(runs_python, raises)
   requires(instrumented(at))
@@ -104,7 +104,7 @@ arm py.Resume.Poll shared select(jit_off)
       cold moved ^Moved,
       cold err ^InstrumentFailed
 ^Current:
-  %resume_polls = arith.ResumePolls %kind : Bool
+  %resume_polls = call.Leaf @resume_polls(%kind) : Bool
   cf.Branch %resume_polls -> ^Due, ^Done
 ^Due:
   frame.EventsPending %thread -> cold pending ^Pending, quiet ^Done
@@ -135,7 +135,7 @@ arm py.Resume.Warm split select(jit_on)
       cold moved ^Moved,
       cold err ^InstrumentFailed
 ^Current:
-  %resume_polls = arith.ResumePolls %kind : Bool
+  %resume_polls = call.Leaf @resume_polls(%kind) : Bool
   cf.Branch %resume_polls -> ^Due, ^Warm
 ^Due:
   frame.EventsPending %thread -> cold pending ^Pending, quiet ^Warm
@@ -171,7 +171,7 @@ arm py.Resume.Observed split observes gates
       cold moved ^Moved,
       cold err ^InstrumentFailed
 ^Current:
-  %resume_polls = arith.ResumePolls %kind : Bool
+  %resume_polls = call.Leaf @resume_polls(%kind) : Bool
   cf.Branch %resume_polls -> ^Due, ^Event
 ^Due:
   frame.EventsPending %thread -> cold pending ^Pending, quiet ^Event

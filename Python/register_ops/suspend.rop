@@ -39,7 +39,7 @@ macro obj.AwaitableTransfers(%v: B)
 }
 
 // The iterator of an object that is not such a coroutine, by __await__
-extern helper @get_awaitable(%x: O, %origin: Enum<AwaitOrigin>)
+leaf @get_awaitable(%x: O, %origin: Enum<AwaitOrigin>)
   cases(ok(%z: O), err(%e: Err))
   effects(allocates, writes, releases, runs_python, raises)
   c _PyRop_GetAwaitable as value_or_null
@@ -79,12 +79,12 @@ point py.AsyncIterOpen.Done(current, next_head, clear) keep() spent(source) defs
 
 point py.AsyncIterOpen.Failed(current, site, pending) keep() spent(source) defs();
 
-extern helper @get_aiter(%t: Thread, %x: O)
+leaf @get_aiter(%t: Thread, %x: O)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, raises)
   c _PyEval_GetAIter as value_or_null
   evidence(
-    review: "ceval.c _PyEval_GetAIter, as GET_AITER called it.",
+    review: "ceval_normal.c _PyEval_GetAIter, as GET_AITER called it.",
     contract: "x is consumed on both cases. The result is a new owner, or NULL with the exception"
               "set. Callbacks: __aiter__.");
 
@@ -111,7 +111,7 @@ point py.AsyncIterNext.Done(current, next_head, clear) keep(aiter) spent() defs(
 
 point py.AsyncIterNext.Failed(current, site, pending) keep(aiter) spent() defs();
 
-extern helper @get_anext(aiter: Src)
+leaf @get_anext(aiter: Src)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, raises)
   c _PyRop_GetANext as value_or_null
@@ -163,13 +163,13 @@ point py.YieldFrom.EventFailed(current, site, pending) keep(value) spent() defs(
 // The PY_YIELD event of an observed yield, which fires before the generator
 // suspends.  A callback may raise, or move the frame, whose return_pc then
 // names the word to run.  The value stays in its home.
-extern helper @yield_event(%t: Thread, %f: Frame, %at: Site, v: Src)
+leaf @yield_event(%t: Thread, %f: Frame, %at: Site, v: Src)
   cases(ok(), moved(%r: Route), err(%e: Err))
   effects(runs_python, raises)
   requires(instrumented(at))
   c _PyRop_YieldEvent as int_redirect
   evidence(
-    review: "ceval.c _PyRop_YieldEvent: bytecodes.c _YIELD_VALUE_EVENT, the"
+    review: "ceval_leaves.c _PyRop_YieldEvent: bytecodes.c _YIELD_VALUE_EVENT, the"
             "_Py_call_instrumentation_arg call and the instr_ptr redirect test.",
     contract: "Reads the home and holds a count of its value across the call, which runs Python. A"
               "callback may raise or move the frame. Nothing is spent.");
@@ -327,13 +327,13 @@ macro obj.ClaimableGenerator(%t: Thread, %g: B, %v: B)
 // receiver; the frame returned is the deepest.  The free-threaded build
 // enters one level per word, as golden87's generator_thread_is_plain decided
 // (another thread can claim a receiver between the guard and the claim).
-extern helper @enter_generator(%t: Thread, %f: Frame, %g: B, %v: O)
+leaf @enter_generator(%t: Thread, %f: Frame, %g: B, %v: O)
   cases(entered(%c: NewFrame), err(%e: Err))
   effects(reads, writes, raises)
   ensures(entered.generator_frame(c))
   c _PyRop_EnterGenerator as pointer_or_raised
   evidence(
-    review: "ceval_shared.h _PyRop_EnterGenerator and _PyRop_EnterChain: IR_ENTER_GENERATOR's"
+    review: "ceval_leaves.h _PyRop_EnterGenerator and _PyRop_EnterChain: IR_ENTER_GENERATOR's"
             "links, gen_claim (the claim of gen_may_claim's guard, a compare-and-swap"
             "free-threaded), golden87's gen_resume loop and _PyFrame_SetReturnValue.",
     contract: "The receiver is claimed (FRAME_EXECUTING). The frame returned is the deepest of the"
@@ -348,56 +348,56 @@ extern helper @enter_generator(%t: Thread, %f: Frame, %g: B, %v: O)
 // gen_try_set_executing.  A receiver that is not claimed, because it is of
 // another kind or another thread has it, is stepped, which waits for a
 // generator that is being read.
-extern helper @claim_generator(%t: Thread, %g: B, %v: B)
+leaf @claim_generator(%t: Thread, %g: B, %v: B)
   -> Bool
   effects(reads, writes)
   c _PyRop_ClaimGenerator as bool
   evidence(
-    review: "ceval.c _PyRop_ClaimGenerator: the condition of bytecodes.c _SEND that entered a"
+    review: "ceval_leaves.c _PyRop_ClaimGenerator: the condition of bytecodes.c _SEND that entered a"
             "generator, gen_try_set_executing included.",
     contract: "True: the receiver is claimed (FRAME_EXECUTING). False: nothing changed.");
 
 // Link the frame of a generator that claim_generator claimed
-extern helper @enter_claimed(%t: Thread, %f: Frame, %g: B, %v: O)
+leaf @enter_claimed(%t: Thread, %f: Frame, %g: B, %v: O)
   -> NewFrame
   effects(reads, writes)
   ensures(result.generator_frame(result))
   c _PyRop_EnterClaimed as pointer
   evidence(
-    review: "ceval.c _PyRop_EnterClaimed: the links of IR_ENTER_GENERATOR.",
+    review: "ceval_leaves.c _PyRop_EnterClaimed: the links of IR_ENTER_GENERATOR.",
     contract: "The receiver's frame is returned, whose previous is f. The exception chain of the"
               "generator hangs off tstate->exc_info. v is its resume value.");
 
 // What a Send arm is specialized on (specialize.c: the old _Py_Specialize_Send)
-extern helper @generator_receiver(%g: B)
+leaf @generator_receiver(%g: B)
   -> Bool
   effects(reads)
   c _PyRop_GeneratorReceiver as bool
   evidence(
-    review: "ceval.c _PyRop_GeneratorReceiver: _Py_Specialize_Send's generator case.",
+    review: "ceval_leaves.h _PyRop_GeneratorReceiver: _Py_Specialize_Send's generator case.",
     contract: "Reads the receiver's type and whether specialization is enabled.");
 
 
 // The step of an index-protocol receiver with a tagged cursor: the old
 // _SEND_VIRTUAL
-extern helper @send_virtual(%recv: B, %cur: B)
+leaf @send_virtual(%recv: B, %cur: B)
   cases(yielded(%y: O, %next: O), done(%rv: O), err(%e: Err))
   effects(allocates, runs_python, raises)
   c _PyRop_SendVirtual as step_out
   evidence(
-    review: "ceval.c _PyRop_SendVirtual: bytecodes.c _SEND_VIRTUAL.",
+    review: "ceval_leaves.c _PyRop_SendVirtual: bytecodes.c _SEND_VIRTUAL.",
     contract: "yielded: a new owner of the item and the next cursor; done: None; err: set. The"
               "receiver and the cursor are borrowed.");
 
 // One step of a receiver that the evaluator does not enter: the cursor's
 // next item, or what the receiver's send returns.  The sent value and the
 // receiver are borrowed; the cursor is read, not taken.
-extern helper @send_step(%t: Thread, %f: Frame, %recv: B, %cur: B, %sent: B)
+leaf @send_step(%t: Thread, %f: Frame, %recv: B, %cur: B, %sent: B)
   cases(yielded(%y: O, %next: O), done(%rv: O), err(%e: Err))
   effects(allocates, runs_python, raises)
   c _PyRop_SendStep as step_out
   evidence(
-    review: "ceval.c _PyRop_SendStep: the cursor step and _PyValue_Send of bytecodes.c _SEND.",
+    review: "ceval_leaves.c _PyRop_SendStep: the cursor step and _PyValue_Send of bytecodes.c _SEND.",
     contract: "yielded: a new owner of the yielded value and the next cursor, the receiver and the"
               "sent value unchanged in their homes. done: a new owner of the return value. err:"
               "the exception is set.");
@@ -405,13 +405,13 @@ extern helper @send_step(%t: Thread, %f: Frame, %recv: B, %cur: B, %sent: B)
 // The STOP_ITERATION event of a generator or coroutine receiver, before the
 // operands are retired.  The value is the word's completion value: it is given
 // back on ok and closed on the other cases.
-extern helper @send_stop_event(%t: Thread, %f: Frame, %at: Site, %recv: B, %val: O)
+leaf @send_stop_event(%t: Thread, %f: Frame, %at: Site, %recv: B, %val: O)
   cases(ok(%w: O), moved(%mr: Route), err(%e: Err))
   effects(runs_python, raises, releases)
   requires(instrumented(at))
   c _PyRop_SendStopEvent as value_redirect
   evidence(
-    review: "ceval.c _PyRop_SendStopEvent: instrumentation.c _PyIR_ObserveStopIteration, phase 0"
+    review: "ceval_leaves.c _PyRop_SendStopEvent: instrumentation.c _PyIR_ObserveStopIteration, phase 0"
             "of the old complete_step_impl.",
     contract: "The receiver is borrowed. The value is taken: returned on ok, closed on moved and"
               "err. The callbacks run Python and may raise or move the frame. A receiver of"
@@ -419,13 +419,13 @@ extern helper @send_stop_event(%t: Thread, %f: Frame, %at: Site, %recv: B, %val:
 
 // The BRANCH_LEFT event and the line events of the exit, after the operands are
 // retired: phase 1 of the old complete_step_impl
-extern helper @send_exit_event(%t: Thread, %f: Frame, %at: Site)
+leaf @send_exit_event(%t: Thread, %f: Frame, %at: Site)
   cases(ok(), moved(%r: Route), err(%e: Err))
   effects(runs_python, raises)
   requires(instrumented(at))
   c _PyRop_SendExitEvent as int_redirect
   evidence(
-    review: "ceval.c _PyRop_SendExitEvent: instrumentation.c _PyIR_ObserveStep, phase 1.",
+    review: "ceval_leaves.c _PyRop_SendExitEvent: instrumentation.c _PyIR_ObserveStep, phase 1.",
     contract: "The operands are retired and the completion value is in its home. A callback may"
               "raise or move the frame, whose return_pc then names the word to run.");
 

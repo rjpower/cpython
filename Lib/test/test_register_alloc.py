@@ -31,7 +31,7 @@ point py.A.Done(current, next_head, clear) keep() spent(y, x) defs(dst);
 
 point py.A.Failed(current, site, pending) keep(x, y) spent() defs();
 
-extern helper @box(%a: B, %b: B)
+leaf @box(%a: B, %b: B)
   -> O
   effects(allocates)
   ensures(result.obj.IsExact(result, int))
@@ -40,7 +40,7 @@ extern helper @box(%a: B, %b: B)
     review: "r",
     contract: "c");
 
-extern helper @hash(%a: B, %b: B)
+leaf @hash(%a: B, %b: B)
   cases(ok(%z: O), err(%e: Err))
   effects(allocates, raises)
   c HASH as value_or_null

@@ -70,7 +70,7 @@ macro obj.FunctionVersion(%fn: B, %f: Fb<Call>)
 // else object or megamorphic) with a saturating count.  A repeat of the last
 // callable only counts; the key is worked out of line.  The entry holds no
 // reference; the last callable's address is compared, never dereferenced.
-extern helper @record_call_target(%fn: B, %f: Fb<Call>)
+leaf @record_call_target(%fn: B, %f: Fb<Call>)
   -> Unit
   effects(writes)
   feedback(write(entry.target), write(entry.count))
@@ -108,7 +108,7 @@ macro frame.ExactPositional(%f: Frame, a: Args, %fb: Fb<Call>)
 }
 
 // More than one unit of the thread's budget is left
-// (_CHECK_RECURSION_REMAINING); the frame-claim tests in ceval_shared.h call
+// (_CHECK_RECURSION_REMAINING); the frame-claim tests in ceval_leaves.h call
 // it too
 macro frame.RecursionBudget(%t: Thread)
   -> Bool
@@ -125,7 +125,7 @@ macro frame.RecursionBudget(%t: Thread)
 // The header fields of a frame that follow from its function and code,
 // with the constant image and the free variables: everything but the
 // links, the function and the arguments, which the macro sets
-extern helper @frame_exec_init(%c: NewFrame, %ce: Obj<Callee>)
+leaf @frame_exec_init(%c: NewFrame, %ce: Obj<Callee>)
   -> Unit
   effects(writes(Frame.executable, Frame.globals, Frame.builtins))
   borrows(c)
@@ -267,13 +267,13 @@ macro frame.PushBoundExact(%t: Thread, %f: Frame, fn: Src, a: Args, %fb: Fb<Call
 
 // The method operand, spent: a temporary's owner leaves its home and is
 // closed, a local keeps its binding and its count
-extern helper @release_callable(%f: Frame, fn: Src, a: Args)
+leaf @release_callable(%f: Frame, fn: Src, a: Args)
   -> Unit
   effects(writes(Frame.slots), releases(nodrain))
   spends(fn)
   c _PyRop_ReleaseCallable as unit inline
   evidence(
-    review: "P4. ceval.c call_release_callable: the bound-method operand's release, by the"
+    review: "P4. ceval_call.h call_release_callable: the bound-method operand's release, by the"
             "call word's local flag.",
     contract: "Takes the home of a temporary and closes it. The method has no weak references"
               "and the child counts its function and receiver: no callback runs, and nothing"
@@ -307,7 +307,7 @@ macro obj.ClassVersion(%fn: B, %f: Fb<Call>)
   cf.Exit false
 }
 
-extern helper @init_frame_ready(%t: Thread, %fn: B)
+leaf @init_frame_ready(%t: Thread, %fn: B)
   -> Bool
   effects(reads)
   c _PyRop_InitFrameReady as bool
@@ -320,13 +320,13 @@ extern helper @init_frame_ready(%t: Thread, %fn: B)
 // The instance, then the cleanup frame (InitResult.Check, Return) and the
 // __init__ frame above it; the class operand is released.  On failure the
 // operands still in their homes are closed with the exception set aside.
-extern helper @push_init(%t: Thread, %f: Frame, fn: Src, a: Args)
+leaf @push_init(%t: Thread, %f: Frame, fn: Src, a: Args)
   cases(entered(%c: NewFrame), err(%e: Err))
   effects(reads, writes, allocates, raises)
   spends(fn, a)
   c _PyRop_PushInit as pointer_or_raised
   evidence(
-    review: "P4. ceval.c: _PyEval_CreateInitFrame (_CREATE_INIT_FRAME), then the operands it left"
+    review: "P4. ceval_call.c: _PyEval_CreateInitFrame (_CREATE_INIT_FRAME), then the operands it left"
             "in their homes on failure (_PyEval_call_release_rest).",
     contract: "The allocation may collect, and a finalizer may run Python before anything moves;"
               "the cache was counted first.  A failure's closes queue their finalizers.  The child"
@@ -337,14 +337,14 @@ extern helper @push_init(%t: Thread, %f: Frame, fn: Src, a: Args)
 // that the first send does not run (cells, a generator expression's iterator)
 // runs here.  On failure the operands left in their homes are closed with the
 // exception set aside.
-extern helper @new_generator(%t: Thread, %f: Frame, fn: Src, a: Args)
+leaf @new_generator(%t: Thread, %f: Frame, fn: Src, a: Args)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, writes, allocates, releases, raises)
   spends(fn, a)
   requires(obj.IsExact(fn, function))
   c _PyRop_NewGenerator as value_or_null
   evidence(
-    review: "P4. ceval.c: call_new_generator, the old CALL_PY_GENERATOR's _CALL_PY_GENERATOR; the"
+    review: "P4. ceval_call.h: call_new_generator, the old CALL_PY_GENERATOR's _CALL_PY_GENERATOR; the"
             "operands the call did not move are closed.",
     contract: "Moves the function and the operands into the new object's frame; the result is a"
               "new owner.  A prologue's iter() may run Python.");
@@ -355,24 +355,24 @@ extern helper @new_generator(%t: Thread, %f: Frame, fn: Src, a: Args)
 // frame the call pushes: PEP 523 is not hooked, the function is called
 // through _PyFunction_Vectorcall and its code does not create a generator
 // (a generator function is called through vectorcall)
-extern helper @python_target(%t: Thread, %f: Frame, fn: Src, a: Args)
+leaf @python_target(%t: Thread, %f: Frame, fn: Src, a: Args)
   -> Bool
   effects(reads)
   c _PyRop_PythonTarget as bool
   evidence(
-    review: "P4. ceval.c: call_expand_method and call_is_python_function, as call_run decides, and"
+    review: "P4. ceval_call.h: call_expand_method and call_is_python_function, as call_run decides, and"
             "code_creates_generator.",
     contract: "Reads the callable and the code; no memory, no failure.");
 
 // The child frame of a Python call, bound by the call's plan or generally
 // (defaults, *args, **kwargs); the operands move or are counted
-extern helper @push_python(%t: Thread, %f: Frame, fn: Src, a: Args)
+leaf @push_python(%t: Thread, %f: Frame, fn: Src, a: Args)
   cases(entered(%c: NewFrame), err(%e: Err))
   effects(reads, writes, allocates, raises)
   spends(fn, a)
   c _PyRop_PushPython as pointer_or_raised
   evidence(
-    review: "P4. ceval.c: call_run's Python path: _PyEval_call_bind_positional with a plan of the"
+    review: "P4. ceval_call.h: call_run's Python path: _PyEval_call_bind_positional with a plan of the"
             "call, else _PyEval_call_push_python; on failure the operands left in their homes are"
             "closed with the exception set aside.",
     contract: "The child is current on return and the method operand of an expanded bound method"
@@ -382,21 +382,21 @@ extern helper @push_python(%t: Thread, %f: Frame, fn: Src, a: Args)
 // The vectorcall of a native callee (or of anything call_native is given) on
 // the operands in their homes, which it borrows: a temporary cannot change,
 // and a write to a local parks its old value on the frame object
-extern helper @call_native(%t: Thread, %f: Frame, fn: Src, a: Args)
+leaf @call_native(%t: Thread, %f: Frame, fn: Src, a: Args)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, raises)
   c _PyRop_CallNative as value_or_null
   evidence(
-    review: "P4. ceval.c: call_vector_impl after call_expand_method, as call_run's native path.",
+    review: "P4. ceval_call.h: call_vector_impl after call_expand_method, as call_run's native path.",
     contract: "Borrows every operand for the call; the result is a new owner.");
 
-extern helper @retire_failed_args(%f: Frame, fn: Src, a: Args, %e: Err)
+leaf @retire_failed_args(%f: Frame, fn: Src, a: Args, %e: Err)
   -> Err
   effects(writes, releases(nodrain))
   spends(fn, a)
   c _PyRop_RetireFailedArgs as handle
   evidence(
-    review: "P4. ceval.c: _PyEval_call_release_rest over every operand and the callable, with the"
+    review: "P4. ceval_call.c: _PyEval_call_release_rest over every operand and the callable, with the"
             "pending exception set aside.",
     contract: "Closes each temporary operand and the callable; their finalizers are queued.  The"
               "exception is pending again on return."
@@ -404,19 +404,20 @@ extern helper @retire_failed_args(%f: Frame, fn: Src, a: Args, %e: Err)
 
 // Whether the word polls after its call: a flag of the word, folded where the
 // word is compiled
-extern primitive arith.Polls(%i: Enum<Interrupt>)
+macro arith.Polls(%i: Enum<Interrupt>)
   -> Bool
   effects()
-  c _PyRop_Polls as bool
-  evidence(
-    review: "ceval.c: the word's interrupt flag is INTERRUPTIBLE, as `with` skips the poll after"
-            "its __enter__ and __exit__ lookups' call.",
-    contract: "A comparison of an immediate: no memory, no failure.");
+  feedback()
+{
+^entry:
+  %polls = arith.Eq %i, Interrupt.INTERRUPTIBLE : Bool
+  cf.Exit %polls
+}
 
 // The poll after a call returns (CALL_PERIODIC): signals and the GC.  After
 // a monitoring change the frame may move to the other evaluator, where it
 // goes on at the next word (the route is the switch word).
-extern helper @end_poll(%t: Thread, %f: Frame, %to: Head)
+leaf @end_poll(%t: Thread, %f: Frame, %to: Head)
   cases(ok(), moved(%r: Route), err(%e: Err))
   effects(runs_python, raises, polls)
   c _PyRop_EndPoll as int_redirect
@@ -428,18 +429,18 @@ extern helper @end_poll(%t: Thread, %f: Frame, %to: Head)
 
 // The CALL event, with the callable and the first argument (self first),
 // before the call runs
-extern helper @call_event(%t: Thread, %f: Frame, %at: Site, fn: Src, a: Args)
+leaf @call_event(%t: Thread, %f: Frame, %at: Site, fn: Src, a: Args)
   cases(ok(), err(%e: Err))
   effects(runs_python, raises)
   requires(instrumented(at))
   c _PyRop_CallEvent as int_zero_ok
   evidence(
-    review: "P4. ceval.c: _PyEval_call_monitor with call_first_argument, as call_run does for"
+    review: "P4. ceval_call.c: _PyEval_call_monitor with call_first_argument, as call_run does for"
             "CALL_INSTRUMENTED.",
     contract: "The callback may run Python and raise; the operands stay in their homes.");
 
 // The PY_RETURN event with the value held
-extern helper @return_event(%t: Thread, %f: Frame, %at: Site, %v: O)
+leaf @return_event(%t: Thread, %f: Frame, %at: Site, %v: O)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, raises, releases)
   requires(instrumented(at))
@@ -448,7 +449,7 @@ extern helper @return_event(%t: Thread, %f: Frame, %at: Site, %v: O)
     review: "P4. bytecodes.c: _RETURN_VALUE_EVENT.",
     contract: "Takes the value and gives it back; if the callback raises the value is closed.");
 
-extern helper @generator_frame(%f: Frame)
+leaf @generator_frame(%f: Frame)
   -> Bool
   effects(reads)
   c _PyRop_GeneratorFrame as bool
@@ -458,7 +459,7 @@ extern helper @generator_frame(%f: Frame)
 
 // Adaptation evidence (specialize.c): the call specializer in collecting
 // mode fills the site's entry and answers with the arm the call stands for
-extern helper @classify_call(%at: Site, %f: Fb<Call>, %fn: B, a: Args)
+leaf @classify_call(%at: Site, %f: Fb<Call>, %fn: B, a: Args)
   cases(exact(), bound_exact(), init(), generator(), plan(), plan_generator(), bound_general(), type_1(), str_1(), tuple_1(), builtin_class(), builtin_o(), builtin_fast(), builtin_fast_keywords(), len(), isinstance(), list_append(), descriptor_o(), descriptor_fast(), descriptor_fast_keywords(), descriptor_noargs(), other())
   effects(reads, writes)
   feedback(read(entry), write(entry))
@@ -494,7 +495,7 @@ macro frame.SelfPresent(%f: Frame, a: Args)
   cf.Exit false
 }
 
-extern helper @recursion_clear(%t: Thread)
+leaf @recursion_clear(%t: Thread)
   -> Bool
   effects(reads)
   c _PyRop_RecursionClear as bool
@@ -503,7 +504,7 @@ extern helper @recursion_clear(%t: Thread)
             "(_CHECK_RECURSION_LIMIT, which exits when _Py_ReachedRecursionLimit).",
     contract: "Reads the callable, the type and the operand homes; no memory, no failure.");
 
-extern helper @callee_is_type(%fn: B)
+leaf @callee_is_type(%fn: B)
   -> Bool
   effects(reads)
   c _PyRop_CalleeIsType as bool
@@ -511,7 +512,7 @@ extern helper @callee_is_type(%fn: B)
     review: "Item 4. ceval.c: the callable is the type `type` (_GUARD_CALLABLE_TYPE_1).",
     contract: "Reads the callable, the type and the operand homes; no memory, no failure.");
 
-extern helper @callee_is_str(%fn: B)
+leaf @callee_is_str(%fn: B)
   -> Bool
   effects(reads)
   c _PyRop_CalleeIsStr as bool
@@ -519,7 +520,7 @@ extern helper @callee_is_str(%fn: B)
     review: "Item 4. ceval.c: the callable is the type `str` (_GUARD_CALLABLE_STR_1).",
     contract: "Reads the callable, the type and the operand homes; no memory, no failure.");
 
-extern helper @callee_is_tuple(%fn: B)
+leaf @callee_is_tuple(%fn: B)
   -> Bool
   effects(reads)
   c _PyRop_CalleeIsTuple as bool
@@ -527,7 +528,7 @@ extern helper @callee_is_tuple(%fn: B)
     review: "Item 4. ceval.c: the callable is the type `tuple` (_GUARD_CALLABLE_TUPLE_1).",
     contract: "Reads the callable, the type and the operand homes; no memory, no failure.");
 
-extern helper @callee_is_len(%t: Thread, %fn: B)
+leaf @callee_is_len(%t: Thread, %fn: B)
   -> Bool
   effects(reads)
   c _PyRop_CalleeIsLen as bool
@@ -536,7 +537,7 @@ extern helper @callee_is_len(%t: Thread, %fn: B)
             "(_GUARD_CALLABLE_LEN).",
     contract: "Reads the callable, the type and the operand homes; no memory, no failure.");
 
-extern helper @callee_is_isinstance(%t: Thread, %fn: B)
+leaf @callee_is_isinstance(%t: Thread, %fn: B)
   -> Bool
   effects(reads)
   c _PyRop_CalleeIsIsinstance as bool
@@ -545,7 +546,7 @@ extern helper @callee_is_isinstance(%t: Thread, %fn: B)
             "(_GUARD_CALLABLE_ISINSTANCE).",
     contract: "Reads the callable, the type and the operand homes; no memory, no failure.");
 
-extern helper @callee_is_list_append(%t: Thread, %fn: B)
+leaf @callee_is_list_append(%t: Thread, %fn: B)
   -> Bool
   effects(reads)
   c _PyRop_CalleeIsListAppend as bool
@@ -554,7 +555,7 @@ extern helper @callee_is_list_append(%t: Thread, %fn: B)
             "cached list.append.",
     contract: "Reads the callable and the cache; no memory, no failure.");
 
-extern helper @builtin_class(%fn: B)
+leaf @builtin_class(%fn: B)
   -> Bool
   effects(reads)
   c _PyRop_BuiltinClass as bool
@@ -563,7 +564,7 @@ extern helper @builtin_class(%fn: B)
             "(_GUARD_CALLABLE_BUILTIN_CLASS).",
     contract: "Reads the callable, the type and the operand homes; no memory, no failure.");
 
-extern helper @builtin_o(%f: Frame, %fn: B, a: Args)
+leaf @builtin_o(%f: Frame, %fn: B, a: Args)
   -> Bool
   effects(reads)
   c _PyRop_BuiltinOCallable as bool
@@ -572,7 +573,7 @@ extern helper @builtin_o(%f: Frame, %fn: B, a: Args)
             "argument (_GUARD_CALLABLE_BUILTIN_O).",
     contract: "Reads the callable, the type and the operand homes; no memory, no failure.");
 
-extern helper @builtin_fast(%f: Frame, %fn: B, a: Args)
+leaf @builtin_fast(%f: Frame, %fn: B, a: Args)
   -> Bool
   effects(reads)
   c _PyRop_BuiltinFastCallable as bool
@@ -581,7 +582,7 @@ extern helper @builtin_fast(%f: Frame, %fn: B, a: Args)
             "whose fixed arity the call fits (_GUARD_CALLABLE_BUILTIN_FAST).",
     contract: "Reads the callable, the type and the operand homes; no memory, no failure.");
 
-extern helper @builtin_fast_keywords(%fn: B)
+leaf @builtin_fast_keywords(%fn: B)
   -> Bool
   effects(reads)
   c _PyRop_BuiltinFastKeywordsCallable as bool
@@ -590,7 +591,7 @@ extern helper @builtin_fast_keywords(%fn: B)
             "METH_VALUE | METH_KEYWORDS function (_GUARD_CALLABLE_BUILTIN_FAST_WITH_KEYWORDS).",
     contract: "Reads the callable, the type and the operand homes; no memory, no failure.");
 
-extern helper @descriptor_o(%f: Frame, %fn: B, a: Args)
+leaf @descriptor_o(%f: Frame, %fn: B, a: Args)
   -> Bool
   effects(reads)
   c _PyRop_DescriptorOCallable as bool
@@ -600,7 +601,7 @@ extern helper @descriptor_o(%f: Frame, %fn: B, a: Args)
             "type (_GUARD_CALLABLE_METHOD_DESCRIPTOR_O).",
     contract: "Reads the callable, the type and the operand homes; no memory, no failure.");
 
-extern helper @descriptor_noargs(%f: Frame, %fn: B, a: Args)
+leaf @descriptor_noargs(%f: Frame, %fn: B, a: Args)
   -> Bool
   effects(reads)
   c _PyRop_DescriptorNoargsCallable as bool
@@ -610,7 +611,7 @@ extern helper @descriptor_noargs(%f: Frame, %fn: B, a: Args)
             "(_GUARD_CALLABLE_METHOD_DESCRIPTOR_NOARGS).",
     contract: "Reads the callable, the type and the operand homes; no memory, no failure.");
 
-extern helper @descriptor_fast(%f: Frame, %fn: B, a: Args)
+leaf @descriptor_fast(%f: Frame, %fn: B, a: Args)
   -> Bool
   effects(reads)
   c _PyRop_DescriptorFastCallable as bool
@@ -620,7 +621,7 @@ extern helper @descriptor_fast(%f: Frame, %fn: B, a: Args)
             "(_GUARD_CALLABLE_METHOD_DESCRIPTOR_FAST).",
     contract: "Reads the callable, the type and the operand homes; no memory, no failure.");
 
-extern helper @descriptor_fast_keywords(%f: Frame, %fn: B, a: Args)
+leaf @descriptor_fast_keywords(%f: Frame, %fn: B, a: Args)
   -> Bool
   effects(reads)
   c _PyRop_DescriptorFastKeywordsCallable as bool
@@ -631,7 +632,7 @@ extern helper @descriptor_fast_keywords(%f: Frame, %fn: B, a: Args)
     contract: "Reads the callable, the type and the operand homes; no memory, no failure.");
 
 // The receiver of list.append is an exact list (_GUARD_NOS_LIST)
-extern helper @list_receiver(%f: Frame, a: Args)
+leaf @list_receiver(%f: Frame, a: Args)
   -> Bool
   effects(reads)
   c _PyRop_ListReceiver as bool
@@ -639,7 +640,7 @@ extern helper @list_receiver(%f: Frame, a: Args)
     review: "Item 4. ceval.c: _GUARD_NOS_LIST.",
     contract: "Reads the receiver's home and type; no memory, no failure.");
 
-extern helper @call_type_1(%f: Frame, a: Args)
+leaf @call_type_1(%f: Frame, a: Args)
   -> O
   effects()
   c _PyRop_CallType1 as value
@@ -647,7 +648,7 @@ extern helper @call_type_1(%f: Frame, a: Args)
     review: "Item 4. ceval.c: _CALL_TYPE_1.",
     contract: "The result is a new owner of the argument's type. No Python, no failure.");
 
-extern helper @call_str_1(%f: Frame, a: Args)
+leaf @call_str_1(%f: Frame, a: Args)
   cases(ok(%z: O), err(%e: Err))
   effects(allocates, runs_python, raises)
   c _PyRop_CallStr1 as value_or_null
@@ -655,7 +656,7 @@ extern helper @call_str_1(%f: Frame, a: Args)
     review: "Item 4. ceval.c: _CALL_STR_1.",
     contract: "The argument is borrowed; the result is a new owner. Callbacks: __str__, __repr__.");
 
-extern helper @call_tuple_1(%f: Frame, a: Args)
+leaf @call_tuple_1(%f: Frame, a: Args)
   cases(ok(%z: O), err(%e: Err))
   effects(allocates, runs_python, raises)
   c _PyRop_CallTuple1 as value_or_null
@@ -663,7 +664,7 @@ extern helper @call_tuple_1(%f: Frame, a: Args)
     review: "Item 4. ceval.c: _CALL_TUPLE_1.",
     contract: "The argument is borrowed; the result is a new owner. Callbacks: __iter__, __next__.");
 
-extern helper @call_len(%f: Frame, a: Args)
+leaf @call_len(%f: Frame, a: Args)
   cases(ok(%z: O), err(%e: Err))
   effects(allocates, runs_python, raises)
   c _PyRop_CallLen as value_or_null
@@ -672,7 +673,7 @@ extern helper @call_len(%f: Frame, a: Args)
     contract: "The argument is borrowed; the result is a new owner, inline when it fits."
               "Callbacks: __len__.");
 
-extern helper @call_isinstance(%f: Frame, a: Args)
+leaf @call_isinstance(%f: Frame, a: Args)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, raises)
   c _PyRop_CallIsinstance as value_or_null
@@ -681,7 +682,7 @@ extern helper @call_isinstance(%f: Frame, a: Args)
     contract: "The instance and the class are borrowed; the result is True or False. Callbacks:"
               "__instancecheck__, __class__.");
 
-extern helper @call_list_append(%f: Frame, a: Args)
+leaf @call_list_append(%f: Frame, a: Args)
   -> O
   effects(allocates, writes)
   c _PyRop_CallListAppend as value_or_null
@@ -691,7 +692,7 @@ extern helper @call_list_append(%f: Frame, a: Args)
               "publishes its result; the list's lock is held across the append. The result is"
               "None.");
 
-extern helper @call_builtin_o(%t: Thread, %f: Frame, fn: Src, a: Args)
+leaf @call_builtin_o(%t: Thread, %f: Frame, fn: Src, a: Args)
   cases(ok(%z: O), err(%e: Err))
   effects(allocates, runs_python, raises)
   c _PyRop_CallBuiltinO as value_or_null
@@ -700,7 +701,7 @@ extern helper @call_builtin_o(%t: Thread, %f: Frame, fn: Src, a: Args)
             "place.",
     contract: "Borrows the argument for the call; the result is a new owner.");
 
-extern helper @call_builtin_values(%t: Thread, %f: Frame, fn: Src, a: Args)
+leaf @call_builtin_values(%t: Thread, %f: Frame, fn: Src, a: Args)
   cases(ok(%z: O), err(%e: Err))
   effects(allocates, runs_python, raises)
   c _PyRop_CallBuiltinValues as value_or_null
@@ -709,7 +710,7 @@ extern helper @call_builtin_values(%t: Thread, %f: Frame, fn: Src, a: Args)
             "call_builtin_values.",
     contract: "Borrows every operand for the call; the result is a new owner.");
 
-extern helper @call_class_values(%t: Thread, %f: Frame, fn: Src, a: Args)
+leaf @call_class_values(%t: Thread, %f: Frame, fn: Src, a: Args)
   cases(ok(%z: O), err(%e: Err))
   effects(allocates, runs_python, raises)
   c _PyRop_CallClassValues as value_or_null
@@ -717,7 +718,7 @@ extern helper @call_class_values(%t: Thread, %f: Frame, fn: Src, a: Args)
     review: "Item 4. ceval.c: _CALL_BUILTIN_CLASS, call_class_values.",
     contract: "Borrows every operand for the call; the result is a new owner.");
 
-extern helper @call_descriptor_values(%t: Thread, %f: Frame, fn: Src, a: Args)
+leaf @call_descriptor_values(%t: Thread, %f: Frame, fn: Src, a: Args)
   cases(ok(%z: O), err(%e: Err))
   effects(allocates, runs_python, raises)
   c _PyRop_CallDescriptorValues as value_or_null
@@ -726,7 +727,7 @@ extern helper @call_descriptor_values(%t: Thread, %f: Frame, fn: Src, a: Args)
             "call_descriptor_values.",
     contract: "Borrows every operand for the call; the result is a new owner.");
 
-extern helper @call_descriptor_o(%t: Thread, %f: Frame, fn: Src, a: Args)
+leaf @call_descriptor_o(%t: Thread, %f: Frame, fn: Src, a: Args)
   cases(ok(%z: O), err(%e: Err))
   effects(allocates, runs_python, raises)
   c _PyRop_CallDescriptorO as value_or_null
@@ -734,7 +735,7 @@ extern helper @call_descriptor_o(%t: Thread, %f: Frame, fn: Src, a: Args)
     review: "Item 4. ceval.c: _CALL_METHOD_DESCRIPTOR_O.",
     contract: "Borrows the receiver and the argument; the result is a new owner.");
 
-extern helper @call_descriptor_noargs(%t: Thread, %f: Frame, fn: Src, a: Args)
+leaf @call_descriptor_noargs(%t: Thread, %f: Frame, fn: Src, a: Args)
   cases(ok(%z: O), err(%e: Err))
   effects(allocates, runs_python, raises)
   c _PyRop_CallDescriptorNoargs as value_or_null
@@ -855,7 +856,7 @@ macro fb.AdaptBeforeUseCall(%f: Fb<Call>, fn: Src, a: Args)
   cf.Exit run
 }
 
-extern helper @init_result_error(%v: B)
+leaf @init_result_error(%v: B)
   cases(err(%e: Err))
   effects(allocates, raises)
   c _PyRop_InitResultError as raised
@@ -863,7 +864,7 @@ extern helper @init_result_error(%v: B)
     review: "P4. bytecodes.c EXIT_INIT_CHECK: the TypeError and its message.",
     contract: "Sets the exception; formats the type's name, runs no Python.");
 
-extern helper @previous_frame(%f: Frame)
+leaf @previous_frame(%f: Frame)
   -> Frame
   effects(reads)
   c _PyRop_PreviousFrame as pointer
@@ -872,7 +873,7 @@ extern helper @previous_frame(%f: Frame)
     contract: "A read; no failure.");
 
 // The frame leaves the recursion budget and the thread's frame chain
-extern helper @depart(%t: Thread, %f: Frame)
+leaf @depart(%t: Thread, %f: Frame)
   -> DeadFrame
   effects(writes)
   c _PyRop_Depart as pointer
@@ -881,12 +882,12 @@ extern helper @depart(%t: Thread, %f: Frame)
             "previous (GH-99729: unlink before clearing).",
     contract: "Writes the thread state; no failure, no callback.");
 
-extern helper @retire_frame(%t: Thread, %d: DeadFrame)
+leaf @retire_frame(%t: Thread, %d: DeadFrame)
   -> Unit
   effects(releases(nodrain))
   c _PyRop_RetireFrame as unit inline
   evidence(
-    review: "P4. ceval.c: _PyEval_FrameClearAndPopGeneralWithResult without a result.",
+    review: "P4. ceval_call.c: _PyEval_FrameClearAndPopGeneralWithResult without a result.",
     contract: "Closes every owner of the frame in turn, then pops it; the finalizers are queued,"
               "for drain_finalizers."
               "Drains nothing: its closes queue finalizers for a later drain point.");
@@ -900,7 +901,7 @@ extern primitive frame.Unobserved(%t: Thread, %d: DeadFrame)
   borrows(d)
   c _PyRop_FrameUnobserved as bool_cases
   evidence(
-    review: "J5. ceval_shared.h: the test that _PyRop_RetireFrameEmpty made before it retired the"
+    review: "J5. ceval_call.h: the test that _PyRop_RetireFrameEmpty made before it retired the"
             "frame itself.",
     contract: "Reads the frame and the thread: no memory, no failure.");
 
@@ -908,7 +909,7 @@ extern primitive frame.Unobserved(%t: Thread, %d: DeadFrame)
 // current and before the result is delivered: a finalizer that writes the
 // local the call stores to loses to the store, as when it ran inside the
 // release (pyjit/design/jit.md 2.5)
-extern helper @drain_finalizers(%t: Thread)
+leaf @drain_finalizers(%t: Thread)
   -> Unit
   effects(runs_python)
   c _PyFinalizerQueue_DrainPending as unit
@@ -919,12 +920,12 @@ extern helper @drain_finalizers(%t: Thread)
 
 // An unobserved frame (frame_unobserved) whose scratch is vacant: only the
 // locals can own values
-extern helper @retire_frame_empty(%t: Thread, %d: DeadFrame)
+leaf @retire_frame_empty(%t: Thread, %d: DeadFrame)
   -> Unit
   effects(releases)
   c _PyRop_RetireFrameEmpty as unit inline
   evidence(
-    review: "P4. ceval.c: _PyEval_RetireThreadFrameWithResult without a result.",
+    review: "P4. ceval_call.h: _PyEval_RetireThreadFrameWithResult without a result.",
     contract: "As retire_frame, over the fixed slots only, which close in any order: nothing sees"
               "the frame while they close.  A close that deallocates drains the finalizer queue"
               "there, with the caller current, as an arm's inline close does"
@@ -954,7 +955,7 @@ macro frame.Deliver(%c: Frame, %v: O)
 // on at its head, or a redirect moved it, or the completion raised in the
 // consumer.  An interpreter-owned consumer goes on at its trampoline word.
 // A transfer row: the callee performs the exit.
-extern helper @generator_return(%c: Frame, %v: O, %d: DeadFrame)
+leaf @generator_return(%c: Frame, %v: O, %d: DeadFrame)
   cases(return(%f: Frame, %h: Head), redirect(%r: Route), raise(%e: Err))
   effects(runs_python, writes, releases, raises, switches_frame)
   c ROP_GEN_RETURN as transfer
@@ -966,7 +967,7 @@ extern helper @generator_return(%c: Frame, %v: O, %d: DeadFrame)
 // generator_return for a frame whose scratch is vacant (the lowering test of
 // Return.Empty): only its locals can own values, and its retirement clears
 // those (IR_GEN_RETURN's EMPTY), as golden87's RETURN_VALUE_EMPTY did
-extern helper @generator_return_empty(%c: Frame, %v: O, %d: DeadFrame)
+leaf @generator_return_empty(%c: Frame, %v: O, %d: DeadFrame)
   cases(return(%f: Frame, %h: Head), redirect(%r: Route), raise(%e: Err))
   effects(runs_python, writes, releases, raises, switches_frame)
   c ROP_GEN_RETURN_EMPTY as transfer
@@ -977,7 +978,7 @@ extern helper @generator_return_empty(%c: Frame, %v: O, %d: DeadFrame)
               "the scratch is vacant.");
 
 // The evaluator's entry frame: the value leaves the activation
-extern helper @leave_activation(%t: Thread, %f: Frame)
+leaf @leave_activation(%t: Thread, %f: Frame)
   -> Unit
   effects(writes)
   requires(entry_frame(f))
@@ -1376,43 +1377,43 @@ point py.MaterializeKwargs.Done(current, next_head, clear) keep() spent(local) d
 // evaluation order is the language's, and a callback may rebind the local that
 // the callable was read from
 
-extern helper @python_target_held(%t: Thread, %f: Frame, %fo: O, a: Args)
+leaf @python_target_held(%t: Thread, %f: Frame, %fo: O, a: Args)
   -> Bool
   effects(reads)
   borrows(fo)
   c _PyRop_PythonTargetHeld as bool
   evidence(
-    review: "2A. ceval.c: _PyRop_PythonTarget on the held callable.",
+    review: "2A. ceval_call.h: _PyRop_PythonTarget on the held callable.",
     contract: "Reads the callable and the code; no memory, no failure.");
 
-extern helper @push_python_held(%t: Thread, %f: Frame, fn: Src, %fo: O, a: Args)
+leaf @push_python_held(%t: Thread, %f: Frame, fn: Src, %fo: O, a: Args)
   cases(entered(%c: NewFrame), err(%e: Err))
   effects(reads, writes, allocates, raises)
   spends(fn, a)
   c _PyRop_PushPythonHeld as pointer_or_raised
   evidence(
-    review: "2A. ceval.c: _PyRop_PushPython on the held callable.",
+    review: "2A. ceval_call.c: _PyRop_PushPython on the held callable.",
     contract: "As push_python; takes the held callable on both cases.");
 
-extern helper @call_native_observed_held(%t: Thread, %f: Frame, %at: Site, fn: Src, %fo: O, a: Args)
+leaf @call_native_observed_held(%t: Thread, %f: Frame, %at: Site, fn: Src, %fo: O, a: Args)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, raises)
   c _PyRop_CallNativeObservedHeld as value_or_null
   evidence(
-    review: "2A. ceval.c: _PyRop_CallNativeObserved on the held callable.",
+    review: "2A. ceval_call.c: _PyRop_CallNativeObserved on the held callable.",
     contract: "As call_native_observed; takes the held callable on both cases.");
 
-extern helper @retire_failed_held(%f: Frame, fn: Src, %fo: O, a: Args, %e: Err)
+leaf @retire_failed_held(%f: Frame, fn: Src, %fo: O, a: Args, %e: Err)
   -> Err
   effects(writes, releases(nodrain))
   spends(fn, a)
   c _PyRop_RetireFailedHeld as handle
   evidence(
-    review: "2A. ceval.c: _PyRop_RetireFailedArgs, and the held callable closed.",
+    review: "2A. ceval_call.h: _PyRop_RetireFailedArgs, and the held callable closed.",
     contract: "As retire_failed_args; closes the held callable."
               "Drains nothing: its closes queue finalizers for a later drain point.");
 
-extern helper @hold_kwargs(%f: Frame, a: Args)
+leaf @hold_kwargs(%f: Frame, a: Args)
   -> O
   effects(reads)
   c _PyRop_HoldKwargs as value
@@ -1420,13 +1421,13 @@ extern helper @hold_kwargs(%f: Frame, a: Args)
     review: "2A. ceval.c: the kwargs dict of the call, which call_run_ex read first.",
     contract: "A new owner of the dict, or none if the word has no kwargs operand; a count.");
 
-extern helper @retire_failed_held_ex(%f: Frame, fn: Src, %fo: O, %ko: O, a: Args, %e: Err)
+leaf @retire_failed_held_ex(%f: Frame, fn: Src, %fo: O, %ko: O, a: Args, %e: Err)
   -> Err
   effects(writes, releases(nodrain))
   spends(fn, a)
   c _PyRop_RetireFailedHeldEx as handle
   evidence(
-    review: "2A. ceval.c: _PyRop_RetireFailedArgs, and the held callable and kwargs closed.",
+    review: "2A. ceval_call.h: _PyRop_RetireFailedArgs, and the held callable and kwargs closed.",
     contract: "As retire_failed_args; closes the held callable and kwargs."
               "Drains nothing: its closes queue finalizers for a later drain point.");
 
@@ -1434,17 +1435,17 @@ extern helper @retire_failed_held_ex(%f: Frame, fn: Src, %fo: O, %ko: O, a: Args
 
 // The positional arguments as an exact tuple, owned by the call: a count of
 // the tuple the operand is, or a new tuple of the iterable
-extern helper @star_tuple(%t: Thread, %f: Frame, fn: Src, a: Args)
+leaf @star_tuple(%t: Thread, %f: Frame, fn: Src, a: Args)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, allocates, raises)
   c _PyRop_StarTuple as value_or_null
   evidence(
-    review: "2A. ceval.c: call_args_tuple (_MAKE_CALLARGS_A_TUPLE), once per call.",
+    review: "2A. ceval_call.c: call_args_tuple (_MAKE_CALLARGS_A_TUPLE), once per call.",
     contract: "Borrows the operands; may run __iter__ and __getitem__.");
 
 // The child frame of a Python callee: the tuple and the kwargs dict bind in
 // place; the operands and the tuple are released once it is current
-extern helper @push_python_ex(%t: Thread, %f: Frame, fn: Src, %fo: O, %ko: O, %tup: O, a: Args, %fb: Fb<Call>)
+leaf @push_python_ex(%t: Thread, %f: Frame, fn: Src, %fo: O, %ko: O, %tup: O, a: Args, %fb: Fb<Call>)
   cases(entered(%c: NewFrame), err(%e: Err))
   effects(reads, writes, allocates, raises)
   feedback(read(entry.func_version), read(entry.plan))
@@ -1457,7 +1458,7 @@ extern helper @push_python_ex(%t: Thread, %f: Frame, fn: Src, %fo: O, %ko: O, %t
               "the operands are closed with the exception set aside.  The operands stay in their"
               "homes while the binding runs.");
 
-extern helper @call_native_ex(%t: Thread, %f: Frame, %fo: O, %ko: O, %tup: O, a: Args)
+leaf @call_native_ex(%t: Thread, %f: Frame, %fo: O, %ko: O, %tup: O, a: Args)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, raises, releases)
   c _PyRop_CallNativeEx as value_or_null
@@ -1468,7 +1469,7 @@ extern helper @call_native_ex(%t: Thread, %f: Frame, %fo: O, %ko: O, %tup: O, a:
 
 // The CALL event of an expanded call: the callable and the first argument of
 // the tuple.  Takes the tuple and gives it back; closes it if the callback raises.
-extern helper @call_event_ex(%t: Thread, %f: Frame, %at: Site, %fo: O, %tup: O, a: Args)
+leaf @call_event_ex(%t: Thread, %f: Frame, %at: Site, %fo: O, %tup: O, a: Args)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, raises, releases)
   borrows(fo)
@@ -1478,7 +1479,7 @@ extern helper @call_event_ex(%t: Thread, %f: Frame, %at: Site, %fo: O, %tup: O, 
     review: "2A. ceval.c: call_run_ex's _PyEval_call_monitor.",
     contract: "The callback may run Python and raise; the held callable stays held.");
 
-extern helper @call_native_observed_ex(%t: Thread, %f: Frame, %at: Site, %fo: O, %ko: O, %tup: O, a: Args)
+leaf @call_native_observed_ex(%t: Thread, %f: Frame, %at: Site, %fo: O, %ko: O, %tup: O, a: Args)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, raises, releases)
   requires(instrumented(at))
@@ -1491,7 +1492,7 @@ extern helper @call_native_observed_ex(%t: Thread, %f: Frame, %at: Site, %fo: O,
 
 // MaterializeKwargs rows
 
-extern helper @kwargs_pending(%f: Frame, x: Local)
+leaf @kwargs_pending(%f: Frame, x: Local)
   -> Bool
   effects(reads)
   c _PyRop_KwargsPending as bool
@@ -1500,7 +1501,7 @@ extern helper @kwargs_pending(%f: Frame, x: Local)
     contract: "A read of the frame; no memory, no failure.");
 
 // The dict that the pending binding stands for; the pending state is cleared
-extern helper @new_kwargs(%f: Frame, x: Local)
+leaf @new_kwargs(%f: Frame, x: Local)
   -> O
   effects(allocates, writes)
   c _PyRop_NewKwargs as value_or_null
@@ -1530,7 +1531,7 @@ arm py.MaterializeKwargs.Pending split
 
 // Adaptation evidence (specialize.c): whether the keyword names of the call
 // have a binding plan for the function, which this writes in the site's entry
-extern helper @classify_call_kw(%at: Site, %f: Fb<Call>, %fn: B, a: Args)
+leaf @classify_call_kw(%at: Site, %f: Fb<Call>, %fn: B, a: Args)
   cases(plan(), generator(), bound(), nonpy(), other())
   effects(reads, writes)
   feedback(read(entry), write(entry))
@@ -1546,7 +1547,7 @@ extern helper @classify_call_kw(%at: Site, %f: Fb<Call>, %fn: B, a: Args)
 // Every test of the binding that precedes a change: the plan holds for this
 // call's self slot, the arena has room, the function's defaults and
 // keyword-only defaults are there
-extern helper @plan_fits(%t: Thread, %f: Frame, %fn: B, a: Args, %fb: Fb<Call>)
+leaf @plan_fits(%t: Thread, %f: Frame, %fn: B, a: Args, %fb: Fb<Call>)
   -> Bool
   effects(reads)
   feedback(read(entry.plan))
@@ -1559,7 +1560,7 @@ extern helper @plan_fits(%t: Thread, %f: Frame, %fn: B, a: Args, %fb: Fb<Call>)
 // The child frame of a call that the plan binds: the function and the
 // operands move to it (a temporary moves, a local is counted).  A call that
 // the plan does not fit binds as push_python does.
-extern helper @push_plan(%t: Thread, %f: Frame, fn: Src, a: Args, %fb: Fb<Call>)
+leaf @push_plan(%t: Thread, %f: Frame, fn: Src, a: Args, %fb: Fb<Call>)
   cases(entered(%c: NewFrame), err(%e: Err))
   effects(reads, writes, allocates, raises)
   feedback(read(entry.plan))
@@ -1567,14 +1568,14 @@ extern helper @push_plan(%t: Thread, %f: Frame, fn: Src, a: Args, %fb: Fb<Call>)
   requires(obj.IsExact(fn, function))
   c _PyRop_PushPlan as pointer_or_raised
   evidence(
-    review: "2A. ceval.c: _PyEval_call_bind_positional with the site's plan; on its decline, which"
+    review: "2A. ceval_call.c: _PyEval_call_bind_positional with the site's plan; on its decline, which"
             "precedes any change, _PyRop_PushPython.",
     contract: "The binder's tests decide: a decline changes nothing and the call binds generally. "
               "The **kwargs dict and the *args tuple allocate, and a failure closes the operands"
               "with the exception set aside.");
 
 // The callable is neither a function nor a bound method: CallKw.NonPy
-extern helper @not_python_callable(%fn: B)
+leaf @not_python_callable(%fn: B)
   -> Bool
   effects(reads)
   c _PyRop_NotPythonCallable as bool inline
@@ -1584,7 +1585,7 @@ extern helper @not_python_callable(%fn: B)
 
 // The generator that a call of a generator function creates, its arguments
 // bound by the site's plan and its prologue run; the operands are spent
-extern helper @plan_generator(%t: Thread, %f: Frame, fn: Src, a: Args, %fb: Fb<Call>)
+leaf @plan_generator(%t: Thread, %f: Frame, fn: Src, a: Args, %fb: Fb<Call>)
   cases(ok(%z: O), err(%e: Err))
   effects(reads, writes, allocates, releases, raises, runs_python)
   feedback(read(entry.plan))
@@ -1592,7 +1593,7 @@ extern helper @plan_generator(%t: Thread, %f: Frame, fn: Src, a: Args, %fb: Fb<C
   requires(obj.IsExact(fn, function))
   c _PyRop_PlanGenerator as value_or_null
   evidence(
-    review: "2A. ceval.c: call_bind_core's generator branch (_PyGen_NewCall, the binding,"
+    review: "2A. ceval_call.h: call_bind_core's generator branch (_PyGen_NewCall, the binding,"
             "gen_prologue), with the result handed back as an owner instead of published.",
     contract: "plan_fits proved every test.  The operands are closed on both cases; a failure"
               "leaves the destination as it was.");
@@ -2315,7 +2316,7 @@ arm py.CallKw.Observed split observes
 }
 
 // The callable of a CallEx is a function with the standard vectorcall
-extern helper @py_callable_ex(%fn: B)
+leaf @py_callable_ex(%fn: B)
   -> Bool
   effects(reads)
   c _PyRop_PyCallableEx as bool inline
@@ -2323,7 +2324,7 @@ extern helper @py_callable_ex(%fn: B)
     review: "2A. bytecodes.c: _CHECK_IS_PY_CALLABLE_EX.",
     contract: "Reads the word, the type and the vectorcall; no memory, no failure.");
 
-extern helper @not_py_callable_ex(%fn: B)
+leaf @not_py_callable_ex(%fn: B)
   -> Bool
   effects(reads)
   c _PyRop_NotPyCallableEx as bool inline
@@ -2334,7 +2335,7 @@ extern helper @not_py_callable_ex(%fn: B)
 // Adaptation evidence (specialize.c): the arm that the expanded call of fn
 // stands for, with the binding plan of the arity and the code that the site
 // sees in the site's entry
-extern helper @classify_call_ex(%at: Site, %f: Fb<Call>, %fn: B, a: Args)
+leaf @classify_call_ex(%at: Site, %f: Fb<Call>, %fn: B, a: Args)
   cases(py(), nonpy(), other())
   effects(reads, writes)
   feedback(read(entry), write(entry))

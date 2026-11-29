@@ -33,7 +33,7 @@ extern primitive arith.AddChecked(%a: Scaled51, %b: Scaled51)
     contract: "Pure: no memory, no failure. false: *out is the scaled sum. true: *out is the exact"
               "sum of the two int51 values, which lies outside int51.");
 
-extern helper @box_i64(%v: I64)
+pure leaf @box_i64(%v: I64)
   -> O
   effects(allocates)
   requires(val.IntOutsideInline(v))
@@ -44,7 +44,7 @@ extern helper @box_i64(%v: I64)
     contract: "NULL with MemoryError set only if the allocation fails. The argument is outside the"
               "inline range (asserted), so the result is a new boxed int. No finalizer, no Python.");
 
-extern helper @binary_op_value(%op: Enum<Numeric>, %a: B, %b: B)
+leaf @binary_op_value(%op: Enum<Numeric>, %a: B, %b: B)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, raises)
   c _PyEval_value_binary_op as value_or_null
@@ -64,7 +64,7 @@ extern primitive arith.AddDoubles(%a: F64, %b: F64)
     review: "J5. pycore_rop_rows.h: C's + on the doubles, as floatobject.c's float_add.",
     contract: "Arithmetic on doubles: no memory, no failure.");
 
-extern helper @run_extension(%f: Fb<Binary>, %a: B, %b: B)
+leaf @run_extension(%f: Fb<Binary>, %a: B, %b: B)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, raises)
   feedback(read(entry.descr))

@@ -15,13 +15,13 @@ point py.Length.Failed(current, site, pending) keep(value) spent() defs();
 
 point py.Length.Done(current, next_head, clear) keep(value) spent() defs(dst);
 
-extern helper @value_length(%v: B)
+leaf @value_length(%v: B)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, allocates, raises)
   ensures(ok.obj.IsExact(z, int))
   c _PyRop_ValueLength as value_or_null
   evidence(
-    review: "ceval.c _PyRop_ValueLength: _PyValue_Size, then PyValue_FromInt64, as GET_LEN did.",
+    review: "ceval_normal.c _PyRop_ValueLength: _PyValue_Size, then PyValue_FromInt64, as GET_LEN did.",
     contract: "v is borrowed on every path; the result is a new owner (a box above the inline"
               "range), or NULL with an exception set. A __len__ may run Python.");
 
@@ -61,12 +61,12 @@ family py.Pattern(dst: Dst, subject: Src, kind: Enum<PatternKind>)
 
 point py.Pattern.Done(current, next_head, clear) keep(subject) spent() defs(dst);
 
-extern primitive obj.TypeHasFlag(%kind: Enum<PatternKind>, %v: B)
+leaf @type_has_flag(%kind: Enum<PatternKind>, %v: B)
   -> Bool
   effects(reads)
   c _PyRop_TypeHasFlag as bool
   evidence(
-    review: "ceval.c _PyRop_TypeHasFlag: the type's Py_TPFLAGS_MAPPING or Py_TPFLAGS_SEQUENCE, as"
+    review: "ceval_normal.c _PyRop_TypeHasFlag: the type's Py_TPFLAGS_MAPPING or Py_TPFLAGS_SEQUENCE, as"
             "MATCH_MAPPING and MATCH_SEQUENCE tested.",
     contract: "A read of the type of the word: no memory, no failure.");
 
@@ -78,7 +78,7 @@ arm py.Pattern.Flag inline
 {
 ^entry:
   %v = frame.Use subject : B
-  %type_has_flag = obj.TypeHasFlag %kind, %v : Bool
+  %type_has_flag = call.Leaf @type_has_flag(%kind, %v) : Bool
   %truth_object = val.TruthObject %type_has_flag, false : O
   cf.Goto ^Finish(%truth_object)
 ^Finish(%z: O):
@@ -98,19 +98,19 @@ point py.PatternClass.Failed(current, site, pending) keep() spent(parts) defs();
 point py.PatternClass.Done(current, next_head, clear) keep() spent(parts) defs(dst);
 
 // The subject, the class and the attribute names, read in their homes
-extern helper @match_class(%count: U16, parts: Span<Src>)
+leaf @match_class(%count: U16, parts: Span<Src>)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, allocates, raises)
   c _PyRop_MatchClass as value_or_null
   evidence(
-    review: "ceval.c _PyRop_MatchClass: _PyEval_MatchClass; the tuple of attributes, or None when"
+    review: "ceval_normal.c _PyRop_MatchClass: _PyEval_MatchClass; the tuple of attributes, or None when"
             "it is NULL without an exception, as MATCH_CLASS did.",
     contract: "All three are borrowed on every path; the result is a new owner, or NULL with an"
               "exception set. A type check or a property may run Python.");
 
 // The sources of a span, retired where the call is over: each temporary is
 // taken out of its home and closed, in the order listed
-extern helper @retire_sources(s: Span<Src>)
+leaf @retire_sources(s: Span<Src>)
   -> Unit
   effects(writes, releases(nodrain))
   spends(s)
@@ -147,12 +147,12 @@ point py.PatternKeys.Failed(current, site, pending) keep(subject, keys) spent() 
 
 point py.PatternKeys.Done(current, next_head, clear) keep(subject, keys) spent() defs(dst);
 
-extern helper @match_keys(%s: B, %k: B)
+leaf @match_keys(%s: B, %k: B)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, allocates, raises)
   c _PyRop_MatchKeys as value_or_null
   evidence(
-    review: "ceval.c _PyRop_MatchKeys: _PyEval_MatchKeys on the two objects, as MATCH_KEYS did.",
+    review: "ceval_normal.c _PyRop_MatchKeys: _PyEval_MatchKeys on the two objects, as MATCH_KEYS did.",
     contract: "Both are borrowed on every path and are objects (MATCH_MAPPING accepted the"
               "subject; the compiler built the keys); the result is a new owner, or NULL with an"
               "exception set. A mapping's get may run Python.");

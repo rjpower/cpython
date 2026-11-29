@@ -59,7 +59,7 @@ point py.IterClose.Event(current, site, pending) keep() spent(pair) defs();
 // (a tagged cursor) or not (no cursor).  The source is borrowed from its
 // home; the iterator is a new owner, which for a source that
 // is its own iterator, or is indexed, is a second owner of the source.
-extern helper @open_iter(%f: Frame, %s: B, %mode: Enum<IterMode>)
+leaf @open_iter(%f: Frame, %s: B, %mode: Enum<IterMode>)
   cases(plain(%r: O), indexed(%r: O), err(%e: Err))
   effects(allocates, runs_python, raises)
   c _PyRop_OpenIter as status_value
@@ -75,12 +75,12 @@ extern helper @open_iter(%f: Frame, %s: B, %mode: Enum<IterMode>)
 // StopIteration is the end (and is reported to monitoring as RAISE).  The
 // cursor is read, not taken: it stays in its home until the arm publishes
 // the next one.
-extern helper @generic_step(%t: Thread, %f: Frame, %it: B, %c: B)
+leaf @generic_step(%t: Thread, %f: Frame, %it: B, %c: B)
   cases(item(%v: O, %next: O), end(%v: O), err(%e: Err))
   effects(allocates, runs_python, raises)
   c _PyRop_ForIterStep as step_out
   evidence(
-    review: "FI. ceval.c: _PyForIter_VirtualIteratorNextInline and _PyForIter_StopIsExhaustion, as"
+    review: "FI. ceval_shared.h: _PyForIter_VirtualIteratorNextInline and _PyForIter_StopIsExhaustion, as"
             "_FOR_ITER used them.",
     contract: "item: a new owner of the item and the next cursor (a tagged index or NULL), the"
               "iterator unchanged in its home. end: a new owner of the completion value. err: the"
@@ -113,7 +113,7 @@ macro obj.ClaimableForGenerator(%t: Thread, %g: B)
 // that is the ValueError of an executing generator.  A chain entry, as
 // enter_generator (Python/register_ops/suspend.rop) is, with None sent; the
 // free-threaded build enters one level, for enter_generator's reason.
-extern helper @enter_for_generator(%t: Thread, %f: Frame, %g: B)
+leaf @enter_for_generator(%t: Thread, %f: Frame, %g: B)
   cases(entered(%c: NewFrame), err(%e: Err))
   effects(reads, writes, raises)
   ensures(entered.generator_frame(c))
@@ -131,7 +131,7 @@ extern helper @enter_for_generator(%t: Thread, %f: Frame, %g: B)
 // gen_try_set_executing.  A receiver that is not claimed, because it is of
 // another kind or another thread has it, is stepped, which reports a
 // generator that is running.
-extern helper @claim_for_generator(%t: Thread, %g: B)
+leaf @claim_for_generator(%t: Thread, %g: B)
   -> Bool
   effects(reads, writes)
   c _PyRop_ClaimForGenerator as bool
@@ -141,20 +141,20 @@ extern helper @claim_for_generator(%t: Thread, %g: B)
     contract: "True: the receiver is claimed (FRAME_EXECUTING). False: nothing changed.");
 
 // Link the frame of a generator that claim_for_generator claimed
-extern helper @enter_for_claimed(%t: Thread, %f: Frame, %g: B)
+leaf @enter_for_claimed(%t: Thread, %f: Frame, %g: B)
   -> NewFrame
   effects(reads, writes)
   ensures(result.generator_frame(result))
   c _PyRop_EnterForClaimed as pointer
   evidence(
-    review: "FI. ceval.c _PyRop_EnterClaimed: the links of IR_ENTER_GENERATOR, with None for the"
+    review: "FI. ceval_leaves.c _PyRop_EnterClaimed: the links of IR_ENTER_GENERATOR, with None for the"
             "resume value.",
     contract: "The receiver's frame is returned, whose previous is f. The exception chain of the"
               "generator hangs off tstate->exc_info.");
 
 // The STOP_ITERATION event of a generator or coroutine receiver, before the
 // loop is retired.  A receiver of another kind reports nothing.
-extern helper @stop_iteration_event(%t: Thread, %f: Frame, %at: Site, %receiver: B, %v: O)
+leaf @stop_iteration_event(%t: Thread, %f: Frame, %at: Site, %receiver: B, %v: O)
   cases(ok(), moved(%r: Route), err(%e: Err))
   effects(runs_python, raises, releases)
   requires(instrumented(at))
@@ -169,7 +169,7 @@ extern helper @stop_iteration_event(%t: Thread, %f: Frame, %at: Site, %receiver:
 // type and the cursor's kind decide the arm.
 
 // Whether the type of an object iterates by index (a tagged cursor)
-extern primitive obj.IterByIndex(%v: B)
+leaf @iter_by_index(%v: B)
   -> Bool
   effects(reads)
   requires(val.IsObject(v))
@@ -180,7 +180,7 @@ extern primitive obj.IterByIndex(%v: B)
     contract: "Reads the type's slots: no memory, no failure.");
 
 // Whether the type is its own iterator
-extern primitive obj.IterSelf(%v: B)
+leaf @iter_self(%v: B)
   -> Bool
   effects(reads)
   requires(val.IsObject(v))
@@ -191,7 +191,7 @@ extern primitive obj.IterSelf(%v: B)
 
 // An exact list that this thread may step: with free threading, one that it
 // owns or that is shared (_ITER_CHECK_LIST); otherwise any exact list
-extern primitive obj.ExactListIter(%v: B)
+leaf @exact_list_iter(%v: B)
   -> Bool
   effects(reads)
   test(obj.IsExact(v, list))
@@ -202,7 +202,7 @@ extern primitive obj.ExactListIter(%v: B)
             "obj.IsExact(v, list).",
     contract: "Reads the type and the owner: no memory, no failure.");
 
-extern primitive obj.ExactRangeIter(%v: B)
+leaf @exact_range_iter(%v: B)
   -> Bool
   effects(reads)
   test(obj.IsExact(v, range_iterator))
@@ -221,7 +221,7 @@ extern primitive val.CursorIsVacant(%c: B)
     contract: "A comparison of the word: no memory, no failure.");
 
 // Whether the receiver is exactly a generator, while specialization is enabled
-extern primitive obj.ExactGeneratorIter(%v: B)
+leaf @exact_generator_iter(%v: B)
   -> Bool
   effects(reads)
   c _PyRop_ExactGeneratorIter as bool
@@ -231,7 +231,7 @@ extern primitive obj.ExactGeneratorIter(%v: B)
     contract: "Reads the type: no memory, no failure.");
 
 // Whether the type has the iternext value slot
-extern primitive obj.HasIternextValue(%v: B)
+leaf @has_iternext_value(%v: B)
   -> Bool
   effects(reads)
   c _PyRop_HasIternextValue as bool
@@ -243,13 +243,13 @@ extern primitive obj.HasIternextValue(%v: B)
 // Free-threaded: a load and a count that no other thread's store raced,
 // else absent (upstream's _PyList_GetItemRefNoLock under _ITER_NEXT_LIST,
 // whose negative result deopts)
-extern primitive obj.ListStepItem(%it: B, %i: Size)
+leaf @list_step_item(%it: B, %i: Size)
   cases(hit(%v: O), cold absent())
   effects(reads(List.size, List.items))
   requires(obj.IsExact(it, list))
   c _PyRop_ListStepItem as bool_out_hit
   evidence(
-    review: "ceval_shared.h _PyRop_ListStepItem: the item word and its count; free-threaded,"
+    review: "ceval_leaves.h _PyRop_ListStepItem: the item word and its count; free-threaded,"
             "_Py_TryIncrefCompareValue within the size.",
     contract: "The list is borrowed. Hit: the item owned. Absent only in the free-threaded build,"
               "for a lost race: nothing held. No memory, no callback.");
@@ -271,7 +271,7 @@ macro obj.ListStep(%it: B, %c: B)
   %in = arith.LtU %i, %size : Bool
   cf.Branch %in -> ^Item, ^End
 ^Item:
-  obj.ListStepItem %it, %i -> hit ^Got, cold absent ^Raced
+  call.Leaf @list_step_item(%it, %i) -> hit ^Got, cold absent ^Raced
 ^Got(%v: O):
   %j = arith.Add %i, 1 : Size
   %next = val.TagIndex %j : O
@@ -341,7 +341,7 @@ macro obj.RangeStep(%it: B)
 }
 
 // The step of an index-protocol iterator that is not a list or tuple
-extern helper @indexed_step(%it: B, %c: B)
+leaf @indexed_step(%it: B, %c: B)
   cases(item(%v: O, %next: O), end(%v: O), err(%e: Err))
   effects(allocates, runs_python, raises)
   c _PyRop_IndexedStep as step_out
@@ -351,7 +351,7 @@ extern helper @indexed_step(%it: B, %c: B)
 
 // The step of an iterator with the iternext value slot, or the generic
 // iterator step; a StopIteration is the end
-extern helper @slot_step(%t: Thread, %f: Frame, %it: B)
+leaf @slot_step(%t: Thread, %f: Frame, %it: B)
   cases(item(%v: O), end(%v: O), err(%e: Err))
   effects(allocates, runs_python, raises)
   c _PyRop_SlotStep as status_value
@@ -391,7 +391,7 @@ macro obj.IterGenMethod(%v: B)
   cf.Exit false
 }
 
-extern helper @validate_gen_method(%v: B)
+leaf @validate_gen_method(%v: B)
   cases(hit(), absent())
   effects(reads, writes)
   c _PyRop_ValidateGenMethod as bool_cases
@@ -402,7 +402,7 @@ extern helper @validate_gen_method(%v: B)
 
 // The generator for the source: the source is borrowed and the generator's
 // frame holds a new owner of it; a failed prologue discards the generator
-extern helper @new_iter_generator(%t: Thread, %f: Frame, %s: B)
+leaf @new_iter_generator(%t: Thread, %f: Frame, %s: B)
   cases(ok(%g: O), err(%e: Err))
   effects(allocates, runs_python, raises)
   c _PyRop_NewIterGenerator as value_or_null
@@ -427,11 +427,11 @@ macro fb.AdaptBeforeUseIter(%f: Fb<Iter>, v: Src)
   cf.Branch %is_object -> ^TryIndexed, ^Backoff
 ^TryIndexed:
   %v_v1 = frame.Use v : B
-  %iter_by_index = obj.IterByIndex %v_v1 : Bool
+  %iter_by_index = call.Leaf @iter_by_index(%v_v1) : Bool
   cf.Branch %iter_by_index -> ^PickIndexed, ^TrySelf
 ^TrySelf:
   %v_v2 = frame.Use v : B
-  %iter_self = obj.IterSelf %v_v2 : Bool
+  %iter_self = call.Leaf @iter_self(%v_v2) : Bool
   cf.Branch %iter_self -> ^PickSelf, ^TryGenMethod
 ^TryGenMethod:
   %v_v3 = frame.Use v : B
@@ -467,19 +467,19 @@ macro fb.AdaptBeforeUseForIter(%f: Fb<Iter>, %r: B, %c: B)
   %is_tagged_index = val.IsTaggedIndex %c : Bool
   cf.Branch %is_tagged_index -> ^TryList, ^TryRange
 ^TryList:
-  %exact_list_iter = obj.ExactListIter %r : Bool
+  %exact_list_iter = call.Leaf @exact_list_iter(%r) : Bool
   cf.Branch %exact_list_iter -> ^PickList, ^TryTuple
 ^TryTuple:
   %exact_tuple = obj.ExactTuple %r : Bool
   cf.Branch %exact_tuple -> ^PickTuple, ^PickIndexed
 ^TryRange:
-  %exact_range_iter = obj.ExactRangeIter %r : Bool
+  %exact_range_iter = call.Leaf @exact_range_iter(%r) : Bool
   cf.Branch %exact_range_iter -> ^PickRange, ^TryGen
 ^TryGen:
-  %exact_generator_iter = obj.ExactGeneratorIter %r : Bool
+  %exact_generator_iter = call.Leaf @exact_generator_iter(%r) : Bool
   cf.Branch %exact_generator_iter -> ^PickGen, ^TrySlot
 ^TrySlot:
-  %has_iternext_value = obj.HasIternextValue %r : Bool
+  %has_iternext_value = call.Leaf @has_iternext_value(%r) : Bool
   cf.Branch %has_iternext_value -> ^PickSlot, ^Backoff
 ^PickList:
   %c_list = fb.Candidate py.ForIter.List : Candidate<Iter>
@@ -580,7 +580,7 @@ arm py.IterOpen.Self inline
   %v = frame.Use source : B
   %is_object = val.IsObject %v : Bool
   cf.Check %is_object
-  %iter_self = obj.IterSelf %v : Bool
+  %iter_self = call.Leaf @iter_self(%v) : Bool
   cf.Check %iter_self
   %moved = own.Take source : O
   frame.Publish {pair.receiver = %moved, pair.cursor = null} retire [spent source,
@@ -597,7 +597,7 @@ arm py.IterOpen.Indexed inline
   %v = frame.Use source : B
   %is_object = val.IsObject %v : Bool
   cf.Check %is_object
-  %iter_by_index = obj.IterByIndex %v : Bool
+  %iter_by_index = call.Leaf @iter_by_index(%v) : Bool
   cf.Check %iter_by_index
   // The cursor of a receiver that iterates by index starts at the first item
   %z = val.TagIndex 0 : O
@@ -639,7 +639,7 @@ arm py.ForIter.List inline
 {
 ^entry:
   %r = frame.Use pair.receiver : B
-  %exact_list_iter = obj.ExactListIter %r : Bool
+  %exact_list_iter = call.Leaf @exact_list_iter(%r) : Bool
   cf.Check %exact_list_iter
   %pair_cursor_v = frame.Use pair.cursor : B
   obj.ListStep %r, %pair_cursor_v -> item ^Item, end ^Exhausted, cold raced ^Raced
@@ -681,7 +681,7 @@ arm py.ForIter.Range inline
 {
 ^entry:
   %r = frame.Use pair.receiver : B
-  %exact_range_iter = obj.ExactRangeIter %r : Bool
+  %exact_range_iter = call.Leaf @exact_range_iter(%r) : Bool
   cf.Check %exact_range_iter
   obj.RangeStep %r -> item ^Item, end ^Exhausted
 ^Item(%iv: O):
@@ -746,12 +746,12 @@ arm py.ForIter.Gen split
 // cleared: when the loop holds its last count, it is freed without its
 // finalizer, which has nothing left to do (_PyGen_TryCloseClearedNoReentry),
 // as golden87's gen_return closed it; otherwise it is closed
-extern helper @close_completed_receiver(%r: O)
+leaf @close_completed_receiver(%r: O)
   -> Unit
   effects(releases)
   c _PyRop_CloseCompletedReceiver as unit
   evidence(
-    review: "ceval_shared.h _PyRop_CloseCompletedReceiver: golden87 ceval.c"
+    review: "ceval_leaves.h _PyRop_CloseCompletedReceiver: golden87 ceval.c"
             "gen_try_close_completed, then PyValue_XCLOSE.",
     contract: "Consumes r. A cleared plain generator with no other count is freed with no"
               "callback; anything else is closed.  A deallocation drains what it queued (its"
@@ -786,7 +786,7 @@ arm py.ForIter.Slot split
   %is_object = val.IsObject %pair_receiver_v : Bool
   cf.Check %is_object
   %pair_receiver_v1 = frame.Use pair.receiver : B
-  %has_iternext_value = obj.HasIternextValue %pair_receiver_v1 : Bool
+  %has_iternext_value = call.Leaf @has_iternext_value(%pair_receiver_v1) : Bool
   cf.Check %has_iternext_value
   %a0 = frame.Use pair.receiver : B
   call.Leaf @slot_step(%thread, %frame, %a0) -> item ^Item, end ^Exhausted, cold err ^Failed

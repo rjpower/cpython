@@ -22,39 +22,39 @@ point py.BuildText.Failed(current, site, pending) keep() spent(parts) defs();
 
 point py.BuildText.Done(current, next_head, clear) keep() spent(parts) defs(dst);
 
-extern helper @join_text(parts: Span<Src>)
+leaf @join_text(parts: Span<Src>)
   -> O
   effects(writes, allocates, releases(nodrain))
   spends(parts)
   ensures(result.obj.IsExact(result, str))
   c _PyRop_JoinText as value_or_null
   evidence(
-    review: "ceval.c _PyRop_JoinText: each piece's owner is taken out of its home (a local's gets"
+    review: "ceval_leaves.c _PyRop_JoinText: each piece's owner is taken out of its home (a local's gets"
             "a count of its own), then _PyUnicode_JoinArray over the objects, as"
             "_Py_BuildString_ValueSteal did.",
     contract: "Every piece is spent on every outcome and closed after the join, which may queue a"
               "finalizer. NULL with an exception set when a piece is not a str or memory runs out."
               "Drains nothing: its closes queue finalizers for a later drain point.");
 
-extern helper @build_interpolation(parts: Span<Src>, %flags: U8)
+leaf @build_interpolation(parts: Span<Src>, %flags: U8)
   cases(ok(%z: O), err(%e: Err))
   effects(writes, allocates, raises, releases, runs_python)
   spends(parts)
   c _PyRop_BuildInterpolation as value_or_null
   evidence(
-    review: "ceval.c _PyRop_BuildInterpolation: the owners of the parts, then"
+    review: "ceval_leaves.c _PyRop_BuildInterpolation: the owners of the parts, then"
             "_PyInterpolation_BuildValue(value, str, flags >> 2, format or the empty string), as"
             "BUILD_INTERPOLATION did.",
     contract: "Every part is spent on every outcome. The value may be an inline number: the"
               "interpolation holds its box. NULL with an exception set on failure.");
 
-extern helper @build_template(parts: Span<Src>)
+leaf @build_template(parts: Span<Src>)
   cases(ok(%z: O), err(%e: Err))
   effects(writes, allocates, raises, releases, runs_python)
   spends(parts)
   c _PyRop_BuildTemplate as value_or_null
   evidence(
-    review: "ceval.c _PyRop_BuildTemplate: the owners of the two tuples, then _PyTemplate_Build,"
+    review: "ceval_leaves.c _PyRop_BuildTemplate: the owners of the two tuples, then _PyTemplate_Build,"
             "as BUILD_TEMPLATE did.",
     contract: "Both parts are spent on every outcome; both are tuples the compiler built"
               "(asserted). NULL with an exception set on failure.");
@@ -110,13 +110,13 @@ point py.Convert.Failed(current, site, pending) keep() spent(value) defs();
 
 point py.Convert.Done(current, next_head, clear) keep() spent(value) defs(dst);
 
-extern helper @convert_value(%kind: Enum<ConvertKind>, %v: B)
+leaf @convert_value(%kind: Enum<ConvertKind>, %v: B)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, allocates, raises)
   ensures(ok.obj.IsExact(z, str))
   c _PyRop_ConvertValue as value_or_null
   evidence(
-    review: "ceval.c _PyRop_ConvertValue: _PyValue_Str, _PyValue_Repr or _PyValue_ASCII by kind,"
+    review: "ceval_normal.c _PyRop_ConvertValue: _PyValue_Str, _PyValue_Repr or _PyValue_ASCII by kind,"
             "as CONVERT_VALUE did.",
     contract: "v is borrowed on every path; the result is a new owner, or NULL with an exception"
               "set. A __str__ or __repr__ may run Python.");
@@ -167,24 +167,24 @@ point py.FormatSpec.Failed(current, site, pending) keep() spent(value, spec) def
 
 point py.FormatSpec.Done(current, next_head, clear) keep() spent(value, spec) defs(dst);
 
-extern helper @format_plain(%v: B)
+leaf @format_plain(%v: B)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, allocates, raises)
   ensures(ok.obj.IsExact(z, str))
   c _PyRop_FormatPlain as value_or_null
   evidence(
-    review: "ceval.c _PyRop_FormatPlain: _PyValue_Str for a value that is not an object,"
+    review: "ceval_normal.c _PyRop_FormatPlain: _PyValue_Str for a value that is not an object,"
             "_PyValue_Format(v, NULL) otherwise, as FORMAT_SIMPLE did.",
     contract: "v is borrowed on every path; the result is a new owner, or NULL with an exception"
               "set. A __format__ may run Python.");
 
-extern helper @format_value(%v: B, %s: B)
+leaf @format_value(%v: B, %s: B)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, allocates, raises)
   ensures(ok.obj.IsExact(z, str))
   c _PyRop_FormatValue as value_or_null
   evidence(
-    review: "ceval.c _PyRop_FormatValue: _PyValue_Format(v, s), as FORMAT_WITH_SPEC did.",
+    review: "ceval_normal.c _PyRop_FormatValue: _PyValue_Format(v, s), as FORMAT_WITH_SPEC did.",
     contract: "Both are borrowed on every path; the result is a new owner, or NULL with an"
               "exception set. A __format__ may run Python.");
 

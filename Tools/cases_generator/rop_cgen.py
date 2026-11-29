@@ -195,7 +195,7 @@ def row_reads_pc(x: Extern) -> bool:
     """Rule HT-R1: whether a call of row x is an escape point: it has an
     effect after which the frame's pc may be read, or it may set the pc.  A
     primitive is pure by its contract."""
-    if x.kind is not RowKind.helper:
+    if x.kind is not RowKind.leaf:
         return False
     return bool(x.contract.effect_set & PC_EFFECTS) or row_sets_pc(x)
 
@@ -360,25 +360,25 @@ def acquired_on_entry(program: Program, blocks) -> dict[str, frozenset[str]]:
     return {label: result.get(label, frozenset()) for label in blocks}
 
 
-def calls_helper(program: Program, callee: str) -> bool:
-    """Whether an operation calls a helper row (a C call, or an inline row
+def calls_leaf(program: Program, callee: str) -> bool:
+    """Whether an operation calls a leaf row (a C call, or an inline row
     that may make one); primitives and language forms do not"""
     x = program.externs.get(callee)
-    return x is not None and x.kind is RowKind.helper
+    return x is not None and x.kind is RowKind.leaf
 
 
 def block_calls(program: Program, block: Block) -> bool:
     """Whether a block may make a call before its terminator leaves it: a
-    helper row, or a publication, whose retirements may deallocate"""
+    leaf row, or a publication, whose retirements may deallocate"""
     for st in block.stmts:
         if isinstance(st, Publish):
             return True
-        if isinstance(st, Let) and calls_helper(program, st.value.callee):
+        if isinstance(st, Let) and calls_leaf(program, st.value.callee):
             return True
     t = block.term
     if isinstance(t, CallTerm):
         x = program.externs.get(t.callee)
-        return x is None or x.kind is RowKind.helper
+        return x is None or x.kind is RowKind.leaf
     return False
 
 

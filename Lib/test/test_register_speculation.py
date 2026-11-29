@@ -43,7 +43,7 @@ extern primitive val.IsObj(%v: B)
     review: "r",
     contract: "c");
 
-extern helper @probe(%f: Fb<Binary>)
+leaf @probe(%f: Fb<Binary>)
   cases(hit(), cold absent())
   effects(reads)
   c PROBE as bool_cases
@@ -51,7 +51,7 @@ extern helper @probe(%f: Fb<Binary>)
     review: "r",
     contract: "c");
 
-extern helper @scribble()
+leaf @scribble()
   -> Unit
   effects(writes)
   c SCRIBBLE as unit
@@ -59,7 +59,7 @@ extern helper @scribble()
     review: "r",
     contract: "c");
 
-extern helper @box(%v: B)
+leaf @box(%v: B)
   cases(ok(%z: O), err(%e: Err))
   effects(allocates, raises)
   c BOX as value_or_null

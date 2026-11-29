@@ -25,12 +25,12 @@ macro frame.GlobalAtOrigin(%n: Name)
   cf.Exit err(%e)
 }
 
-extern helper @load_global(%f: Frame, %n: Name)
+leaf @load_global(%f: Frame, %n: Name)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, raises)
   c _PyRop_LoadGlobal as value_or_null
   evidence(
-    review: "ceval.c: value_load_global; _PyEval_LoadGlobalValue on the frame's globals and"
+    review: "ceval_normal.c: value_load_global; _PyEval_LoadGlobalValue on the frame's globals and"
             "builtins.",
     contract: "Both namespaces are borrowed; the result is owned, or NULL with an exception set"
               "(NameError on a miss). A non-dict namespace and a lazy import run Python.");
@@ -38,7 +38,7 @@ extern helper @load_global(%f: Frame, %n: Name)
 // Evidence (specialize.c): the site's name in the frame's globals and
 // builtins.  The case is the arm that the name calls for; the recipe is the
 // entry the classification wrote.
-extern helper @classify_global(%fr: Frame, %at: Site, %f: Fb<Global>, %n: Name)
+leaf @classify_global(%fr: Frame, %at: Site, %f: Fb<Global>, %n: Name)
   cases(module(%r: Recipe<Global>), builtin(%r: Recipe<Global>), none())
   effects(reads, writes)
   feedback(read(entry), write(entry))

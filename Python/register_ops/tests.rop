@@ -49,25 +49,29 @@ point py.TestBranch.Event(current, site, pending) keep() spent(y, x) defs();
 
 // Tests of the word's own immediates: they fold into a template
 
-extern primitive arith.TestIsIdentity(%t: Enum<BranchTest>)
+macro arith.TestIsIdentity(%t: Enum<BranchTest>)
   -> Bool
   effects()
-  c _PyRop_TestIsIdentity as bool
-  evidence(
-    review: "Reviewed CP. The word's test is IDENTITY.",
-    contract: "A function of the immediate: no memory, no failure.");
+  feedback()
+{
+^entry:
+  %is_identity = arith.Eq %t, BranchTest.IDENTITY : Bool
+  cf.Exit %is_identity
+}
 
-extern primitive arith.TestIsContains(%t: Enum<BranchTest>)
+macro arith.TestIsContains(%t: Enum<BranchTest>)
   -> Bool
   effects()
-  c _PyRop_TestIsContains as bool
-  evidence(
-    review: "Reviewed CP. The word's test is CONTAINS.",
-    contract: "A function of the immediate: no memory, no failure.");
+  feedback()
+{
+^entry:
+  %is_contains = arith.Eq %t, BranchTest.CONTAINS : Bool
+  cf.Exit %is_contains
+}
 
 // The relation of a compare test; any other test gives LT, which no arm
 // that asks for a relation reads from such a word
-extern primitive arith.RelationOf(%t: Enum<BranchTest>)
+pure leaf @relation_of(%t: Enum<BranchTest>)
   -> Enum<Relation>
   effects()
   c _PyRop_RelationOf as scalar
@@ -75,21 +79,30 @@ extern primitive arith.RelationOf(%t: Enum<BranchTest>)
     review: "Reviewed CP. TEST_LT to TEST_GE are LT to GE.",
     contract: "A function of the immediate: no memory, no failure.");
 
-extern primitive arith.ResultIsTruth(%r: Enum<CompareResult>)
+macro arith.ResultIsTruth(%r: Enum<CompareResult>)
   -> Bool
   effects()
-  c _PyRop_ResultIsTruth as bool
-  evidence(
-    review: "Reviewed CP. COMPARE_OP's oparg bit 16 converts the result to a bool.",
-    contract: "A function of the immediate: no memory, no failure.");
+  feedback()
+{
+^entry:
+  %is_truth = arith.Eq %r, CompareResult.TRUTH : Bool
+  cf.Exit %is_truth
+}
 
-extern primitive arith.EqualityRelation(%r: Enum<Relation>)
+macro arith.EqualityRelation(%r: Enum<Relation>)
   -> Bool
   effects()
-  c _PyRop_EqualityRelation as bool
-  evidence(
-    review: "Reviewed CP. specialize.c: COMPARE_OP_STR admits EQ and NE only.",
-    contract: "A function of the immediate: no memory, no failure.");
+  feedback()
+{
+^entry:
+  %is_eq = arith.Eq %r, Relation.EQ : Bool
+  cf.Branch %is_eq -> ^Yes, ^Other
+^Other:
+  %is_ne = arith.Eq %r, Relation.NE : Bool
+  cf.Exit %is_ne
+^Yes:
+  cf.Exit true
+}
 
 // Identity
 
@@ -104,7 +117,7 @@ extern primitive val.Same(%a: B, %b: B)
 
 // Compare: the relation of two admitted pairs
 
-extern primitive arith.CompareScaled(%r: Enum<Relation>, %a: Scaled51, %b: Scaled51)
+pure leaf @compare_scaled(%r: Enum<Relation>, %a: Scaled51, %b: Scaled51)
   -> Bool
   effects()
   c _PyRop_CompareScaled as bool
@@ -112,7 +125,7 @@ extern primitive arith.CompareScaled(%r: Enum<Relation>, %a: Scaled51, %b: Scale
     review: "Reviewed CP. bytecodes.c _COMPARE_OP_INT: scaled values compare as the values do.",
     contract: "Pure arithmetic on two int64 values.");
 
-extern primitive arith.CompareFloats(%r: Enum<Relation>, %a: B, %b: B)
+pure leaf @compare_floats(%r: Enum<Relation>, %a: B, %b: B)
   -> Bool
   effects()
   requires(val.IsInlineFloat(a), val.IsInlineFloat(b))
@@ -122,7 +135,7 @@ extern primitive arith.CompareFloats(%r: Enum<Relation>, %a: B, %b: B)
             "when either is NaN.",
     contract: "Reads two inline floats: no memory, no failure.");
 
-extern primitive obj.EqualStrings(%r: Enum<Relation>, %a: B, %b: B)
+leaf @equal_strings(%r: Enum<Relation>, %a: B, %b: B)
   -> Bool
   effects(reads)
   requires(obj.IsExact(a, str), obj.IsExact(b, str))
@@ -133,7 +146,7 @@ extern primitive obj.EqualStrings(%r: Enum<Relation>, %a: B, %b: B)
               "no callback.");
 
 // The rich comparison of any two values: the object it returns
-extern helper @value_compare(%r: Enum<Relation>, %a: B, %b: B)
+leaf @value_compare(%r: Enum<Relation>, %a: B, %b: B)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, raises)
   c _PyRop_RichCompare as value_or_null
@@ -144,7 +157,7 @@ extern helper @value_compare(%r: Enum<Relation>, %a: B, %b: B)
 
 // The rich comparison converted to a truth value; the object it returns is
 // closed inside, before its conversion's error is raised, as _COMPARE_OP did
-extern helper @value_compare_truth(%r: Enum<Relation>, %a: B, %b: B)
+leaf @value_compare_truth(%r: Enum<Relation>, %a: B, %b: B)
   cases(yes(), no(), err(%e: Err))
   effects(runs_python, raises)
   c _PyRop_CompareTruth as int_truth
@@ -156,7 +169,7 @@ extern helper @value_compare_truth(%r: Enum<Relation>, %a: B, %b: B)
 
 // Contains: the container's kind and its test
 
-extern primitive obj.ExactAnySet(%c: B)
+leaf @exact_any_set(%c: B)
   -> Bool
   effects(reads)
   c _PyRop_ExactAnySet as bool
@@ -164,7 +177,7 @@ extern primitive obj.ExactAnySet(%c: B)
     review: "Reviewed CP. bytecodes.c _GUARD_TOS_ANY_SET: PyAnySet_CheckExact.",
     contract: "Reads the word and the type: no memory, no failure.");
 
-extern primitive obj.ExactAnyDict(%c: B)
+leaf @exact_any_dict(%c: B)
   -> Bool
   effects(reads)
   c _PyRop_ExactAnyDict as bool
@@ -172,7 +185,7 @@ extern primitive obj.ExactAnyDict(%c: B)
     review: "Reviewed CP. bytecodes.c _GUARD_TOS_ANY_DICT: PyAnyDict_CheckExact.",
     contract: "Reads the word and the type: no memory, no failure.");
 
-extern primitive obj.ExactSequence(%c: B)
+leaf @exact_sequence(%c: B)
   -> Bool
   effects(reads)
   c _PyRop_ExactSequence as bool
@@ -182,7 +195,7 @@ extern primitive obj.ExactSequence(%c: B)
 
 // The membership tests; each reports yes, no or the exception.  The
 // container is the first parameter, as in the C functions.
-extern helper @set_contains(%c: B, %item: B)
+leaf @set_contains(%c: B, %item: B)
   cases(yes(), no(), err(%e: Err))
   effects(runs_python, raises)
   c _PyRop_SetContains as int_truth
@@ -191,7 +204,7 @@ extern helper @set_contains(%c: B, %item: B)
     contract: "The container is an exact set or frozenset (asserted), both borrowed. Callbacks:"
               "the item's __hash__ and __eq__.");
 
-extern helper @dict_contains(%c: B, %item: B)
+leaf @dict_contains(%c: B, %item: B)
   cases(yes(), no(), err(%e: Err))
   effects(runs_python, raises)
   c _PyRop_DictContains as int_truth
@@ -200,7 +213,7 @@ extern helper @dict_contains(%c: B, %item: B)
     contract: "The container is an exact dict (asserted), both borrowed. Callbacks: the item's"
               "__hash__ and __eq__.");
 
-extern helper @sequence_contains(%c: B, %item: B)
+leaf @sequence_contains(%c: B, %item: B)
   cases(yes(), no(), err(%e: Err))
   effects(runs_python, raises)
   c _PyRop_SequenceContains as int_truth
@@ -210,7 +223,7 @@ extern helper @sequence_contains(%c: B, %item: B)
     contract: "The container is an exact str, tuple or list (asserted), both borrowed. Callbacks:"
               "the items' __eq__.");
 
-extern helper @value_contains(%c: B, %item: B)
+leaf @value_contains(%c: B, %item: B)
   cases(yes(), no(), err(%e: Err))
   effects(runs_python, raises)
   c _PyRop_ValueContains as int_truth
@@ -532,7 +545,7 @@ macro fb.AdaptBeforeUseTest(%f: Fb<Compare>, x: Src, y: Src, %test: Enum<BranchT
   %both_exact_str = obj.BothExactStr %x_v2, %y_v3 : Bool
   cf.Branch %both_exact_str -> ^TryEquality, ^NoArm
 ^TryEquality:
-  %relation_of = arith.RelationOf %test : Enum<Relation>
+  %relation_of = call.Leaf @relation_of(%test) : Enum<Relation>
   %equality_relation = arith.EqualityRelation %relation_of : Bool
   cf.Branch %equality_relation -> ^ChosenStr, ^NoArm
 ^ChosenStr:
@@ -563,7 +576,7 @@ arm py.Compare.Int shared over(relation: LT, LE, EQ, NE, GT, GE)
   cf.Check %both_inline_int
   %int_scaled = val.IntScaled %l : Scaled51
   %int_scaled1 = val.IntScaled %r : Scaled51
-  %compare_scaled = arith.CompareScaled %relation, %int_scaled, %int_scaled1 : Bool
+  %compare_scaled = call.Leaf @compare_scaled(%relation, %int_scaled, %int_scaled1) : Bool
   %truth_object = val.TruthObject %compare_scaled, false : O
   cf.Goto ^Finish(%truth_object)
 ^Finish(%z: O):
@@ -582,7 +595,7 @@ arm py.Compare.Float shared over(relation: LT, LE, EQ, NE, GT, GE)
   %r = frame.Use y : B
   %both_inline_float = val.BothInlineFloat %l, %r : Bool
   cf.Check %both_inline_float
-  %compare_floats = arith.CompareFloats %relation, %l, %r : Bool
+  %compare_floats = call.Leaf @compare_floats(%relation, %l, %r) : Bool
   %truth_object = val.TruthObject %compare_floats, false : O
   cf.Goto ^Finish(%truth_object)
 ^Finish(%z: O):
@@ -602,7 +615,7 @@ arm py.Compare.Str shared over(relation: EQ, NE)
   %r = frame.Use y : B
   %both_exact_str = obj.BothExactStr %l, %r : Bool
   cf.Check %both_exact_str
-  %equal_strings = obj.EqualStrings %relation, %l, %r : Bool
+  %equal_strings = call.Leaf @equal_strings(%relation, %l, %r) : Bool
   %truth_object = val.TruthObject %equal_strings, false : O
   cf.Goto ^Finish(%truth_object)
 ^Finish(%z: O):
@@ -658,7 +671,7 @@ arm py.Contains.Set shared
 {
 ^entry:
   %container_v = frame.Use container : B
-  %exact_any_set = obj.ExactAnySet %container_v : Bool
+  %exact_any_set = call.Leaf @exact_any_set(%container_v) : Bool
   cf.Check %exact_any_set
   %a0 = frame.Use item : B
   %a1 = frame.Use container : B
@@ -684,7 +697,7 @@ arm py.Contains.Dict shared
 {
 ^entry:
   %container_v = frame.Use container : B
-  %exact_any_dict = obj.ExactAnyDict %container_v : Bool
+  %exact_any_dict = call.Leaf @exact_any_dict(%container_v) : Bool
   cf.Check %exact_any_dict
   %a0 = frame.Use item : B
   %a1 = frame.Use container : B
@@ -765,10 +778,10 @@ arm py.TestBranch.Int shared over(test: TEST_LT, TEST_LE, TEST_EQ, TEST_NE, TEST
   %r = frame.Use y : B
   %both_inline_int = val.BothInlineInt %l, %r : Bool
   cf.Check %both_inline_int
-  %relation_of = arith.RelationOf %test : Enum<Relation>
+  %relation_of = call.Leaf @relation_of(%test) : Enum<Relation>
   %int_scaled = val.IntScaled %l : Scaled51
   %int_scaled1 = val.IntScaled %r : Scaled51
-  %compare_scaled = arith.CompareScaled %relation_of, %int_scaled, %int_scaled1 : Bool
+  %compare_scaled = call.Leaf @compare_scaled(%relation_of, %int_scaled, %int_scaled1) : Bool
   cf.Goto ^Test(%compare_scaled)
 ^Test(%hit: Bool):
   %same_bool = arith.SameBool %sense, %hit : Bool
@@ -791,8 +804,8 @@ arm py.TestBranch.Float shared over(test: TEST_LT, TEST_LE, TEST_EQ, TEST_NE, TE
   %r = frame.Use y : B
   %both_inline_float = val.BothInlineFloat %l, %r : Bool
   cf.Check %both_inline_float
-  %relation_of = arith.RelationOf %test : Enum<Relation>
-  %compare_floats = arith.CompareFloats %relation_of, %l, %r : Bool
+  %relation_of = call.Leaf @relation_of(%test) : Enum<Relation>
+  %compare_floats = call.Leaf @compare_floats(%relation_of, %l, %r) : Bool
   cf.Goto ^Test(%compare_floats)
 ^Test(%hit: Bool):
   %same_bool = arith.SameBool %sense, %hit : Bool
@@ -816,8 +829,8 @@ arm py.TestBranch.Str shared over(test: TEST_EQ, TEST_NE)
   %r = frame.Use y : B
   %both_exact_str = obj.BothExactStr %l, %r : Bool
   cf.Check %both_exact_str
-  %relation_of = arith.RelationOf %test : Enum<Relation>
-  %equal_strings = obj.EqualStrings %relation_of, %l, %r : Bool
+  %relation_of = call.Leaf @relation_of(%test) : Enum<Relation>
+  %equal_strings = call.Leaf @equal_strings(%relation_of, %l, %r) : Bool
   cf.Goto ^Test(%equal_strings)
 ^Test(%hit: Bool):
   %same_bool = arith.SameBool %sense, %hit : Bool
@@ -837,7 +850,7 @@ arm py.TestBranch.Set shared over(locals: TT; rest)
 {
 ^entry:
   %y_v = frame.Use y : B
-  %exact_any_set = obj.ExactAnySet %y_v : Bool
+  %exact_any_set = call.Leaf @exact_any_set(%y_v) : Bool
   cf.Check %exact_any_set
   %a0 = frame.Use x : B
   %a1 = frame.Use y : B
@@ -867,7 +880,7 @@ arm py.TestBranch.Dict shared
 {
 ^entry:
   %y_v = frame.Use y : B
-  %exact_any_dict = obj.ExactAnyDict %y_v : Bool
+  %exact_any_dict = call.Leaf @exact_any_dict(%y_v) : Bool
   cf.Check %exact_any_dict
   %a0 = frame.Use x : B
   %a1 = frame.Use y : B
@@ -897,7 +910,7 @@ arm py.TestBranch.Sequence shared
 {
 ^entry:
   %y_v = frame.Use y : B
-  %exact_sequence = obj.ExactSequence %y_v : Bool
+  %exact_sequence = call.Leaf @exact_sequence(%y_v) : Bool
   cf.Check %exact_sequence
   %a0 = frame.Use x : B
   %a1 = frame.Use y : B
@@ -954,7 +967,7 @@ arm py.TestBranch.Generic shared
   %test_is_contains = arith.TestIsContains %test : Bool
   cf.Branch %test_is_contains -> ^RunContains, ^RunCompare
 ^RunCompare:
-  %rel = arith.RelationOf %test : Enum<Relation>
+  %rel = call.Leaf @relation_of(%test) : Enum<Relation>
   frame.CompareTestAtOrigin %rel, %a0, %a1 -> yes ^Yes, no ^No, cold err ^Failed
 ^RunContains:
   frame.ContainsTestAtOrigin %a0, %a1 -> yes ^Yes, no ^No, cold err ^Failed
@@ -1021,7 +1034,7 @@ arm py.TestBranch.Observed split observes
   %test_is_contains = arith.TestIsContains %test : Bool
   cf.Branch %test_is_contains -> ^RunContains, ^RunCompare
 ^RunCompare:
-  %rel = arith.RelationOf %test : Enum<Relation>
+  %rel = call.Leaf @relation_of(%test) : Enum<Relation>
   frame.CompareTestAtOrigin %rel, %a0, %a1 -> yes ^Yes, no ^No, cold err ^Failed
 ^RunContains:
   frame.ContainsTestAtOrigin %a0, %a1 -> yes ^Yes, no ^No, cold err ^Failed

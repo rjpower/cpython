@@ -97,7 +97,7 @@ macro obj.VersionedValue(%d: Obj<Dict>, %v: U32, %i: U32)
 // Free-threaded: whether this thread may read the dictionary without its
 // lock (it owns it, or the dictionary is shared, so its keys are freed
 // through QSBR); always with the GIL
-extern primitive obj.DictReadableUnlocked(%d: Obj<Dict>)
+leaf @dict_readable_unlocked(%d: Obj<Dict>)
   -> Bool
   effects()
   c _PyDict_ReadableUnlocked as bool

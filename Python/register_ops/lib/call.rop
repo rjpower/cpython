@@ -1,7 +1,7 @@
 // Float rows (the admitted pair is two inline floats, or an inline float and
 // an inline int)
 
-extern helper @float_operands(%a: B, %b: B)
+leaf @float_operands(%a: B, %b: B)
   -> Bool
   effects()
   test(val.IsInlineNumber(a), val.IsInlineNumber(b))
@@ -10,7 +10,7 @@ extern helper @float_operands(%a: B, %b: B)
     review: "Reviewed P2. pycore_value.h PyValue_FloatOperandsCheck.",
     contract: "A comparison of the two words: no memory, no failure, no callback.");
 
-extern helper @concat_text(%a: B, %b: B)
+leaf @concat_text(%a: B, %b: B)
   -> O
   effects(allocates)
   requires(obj.IsExact(a, str), obj.IsExact(b, str))
@@ -23,7 +23,7 @@ extern helper @concat_text(%a: B, %b: B)
 
 // Extended rows: a descriptor of two exact types and an action, in the entry
 
-extern helper @extension_applies(%f: Fb<Binary>, %a: B, %b: B)
+leaf @extension_applies(%f: Fb<Binary>, %a: B, %b: B)
   -> Bool
   effects(reads)
   feedback(read(entry.descr))
@@ -36,7 +36,7 @@ extern helper @extension_applies(%f: Fb<Binary>, %a: B, %b: B)
 // Adaptation policy (addendum section 2)
 // Finds the registered descriptor for two exact types and stores it in the
 // entry: hit when one matches.
-extern helper @find_extension(%f: Fb<Binary>, %op: Enum<Numeric>, %a: B, %b: B)
+leaf @find_extension(%f: Fb<Binary>, %op: Enum<Numeric>, %a: B, %b: B)
   cases(hit(), absent())
   effects(reads, writes)
   feedback(write(entry.descr))
@@ -64,7 +64,7 @@ macro frame.DefaultEvalFrame(%t: Thread)
 
 // InitResult
 
-extern helper @is_none(%v: B)
+leaf @is_none(%v: B)
   -> Bool
   effects()
   c PyValue_IsNone as bool
@@ -77,7 +77,7 @@ extern helper @is_none(%v: B)
 // Compiled code may still run in the departing frame's unit after the frame
 // drops its code: the mark keeps the unit until the thread's next frame
 // switch (Python/jit.c, _PyJit_Reclaim())
-extern helper @mark_departure()
+leaf @mark_departure()
   -> Unit
   effects(writes)
   c IR_MARK_DEPARTURE as unit
@@ -92,7 +92,7 @@ extern helper @mark_departure()
 // True (quiet) when the counter has not triggered, and then advances it; a
 // shared or absent entry never triggers and is not written.  The sample
 // runs once per backoff interval: its path is cold, out of the arm's copies.
-extern helper @tick<K>(%f: Fb<K>)
+leaf @tick<K>(%f: Fb<K>)
   cases(quiet(), cold due())
   effects(reads, writes)
   feedback(read(counter), write(counter))
@@ -104,7 +104,7 @@ extern helper @tick<K>(%f: Fb<K>)
               "was left as it was; the shared header's counter is unreachable, so it is always"
               "quiet and never written.");
 
-extern helper @backoff<K>(%f: Fb<K>)
+leaf @backoff<K>(%f: Fb<K>)
   -> Unit
   effects(writes)
   feedback(write(counter))
@@ -118,7 +118,7 @@ extern helper @backoff<K>(%f: Fb<K>)
 // it in the entry; `changed` carries the proof that the word now selects a
 // different arm.  A shared entry, a lost race with instrumentation and a
 // word that already selects the arm give blocked or same.
-extern helper @install<K>(%at: Site, %f: Fb<K>, %c: Candidate<K>)
+leaf @install<K>(%at: Site, %f: Fb<K>, %c: Candidate<K>)
   cases(changed(%t: Ticket<K>), same(), blocked())
   effects(reads, writes)
   feedback(read(entry), write(entry), write(handler))
@@ -135,7 +135,7 @@ extern helper @install<K>(%at: Site, %f: Fb<K>, %c: Candidate<K>)
 // call runs parks the old value on the frame object, and a temporary cannot
 // change.
 
-extern helper @retire_failed_call(s: Span<Src>, %e: Err)
+leaf @retire_failed_call(s: Span<Src>, %e: Err)
   -> Err
   effects(writes, releases(nodrain))
   spends(s)
@@ -147,12 +147,12 @@ extern helper @retire_failed_call(s: Span<Src>, %e: Err)
               "exception that was pending is pending again on return."
               "Drains nothing: its closes queue finalizers for a later drain point.");
 
-extern helper @list_append(list: Src, %item: O)
+leaf @list_append(list: Src, %item: O)
   -> Unit
   effects(writes, allocates, releases(nodrain))
   c _PyRop_ListAppend as int_zero_ok
   evidence(
-    review: "ceval.c _PyRop_ListAppend: _PyList_AppendTakeValueInline: the store is in line while"
+    review: "ceval_normal.c _PyRop_ListAppend: _PyList_AppendTakeValueInline: the store is in line while"
             "the list has room. The container is the word's home.",
     contract: "The item is taken on every outcome. The container is read and kept. Growth may"
               "allocate; a finalizer may be queued when a failed append closes the item."
@@ -161,7 +161,7 @@ extern helper @list_append(list: Src, %item: O)
 // The pending exception becomes a new reference to the exception in its home,
 // then the RERAISE event fires; always leaves the word with it pending.  The
 // owner of the home stays with the arm.
-extern helper @restore_exception(%t: Thread, %f: Frame, %at: Site, e: Src)
+leaf @restore_exception(%t: Thread, %f: Frame, %at: Site, e: Src)
   cases(err(%x: Err))
   effects(runs_python, raises)
   c _PyRop_RestoreException as raised
@@ -233,7 +233,7 @@ macro fb.AdmittedHintSlot(%f: Fb<Attr>)
 }
 
 // The float of an admitted result, boxed only when it is NaN
-extern helper @box_float(%z: F64)
+leaf @box_float(%z: F64)
   -> O
   effects(allocates)
   ensures(result.obj.IsExact(result, float))
@@ -245,21 +245,21 @@ extern helper @box_float(%z: F64)
 // The branch event of an observed word: BRANCH_RIGHT where the jump is
 // taken, BRANCH_LEFT where it falls through.  The callbacks run Python,
 // may fail, and may move the frame.
-extern helper @branch_event(%t: Thread, %f: Frame, %at: Site, %taken: Bool)
+leaf @branch_event(%t: Thread, %f: Frame, %at: Site, %taken: Bool)
   cases(ok(), moved(%r: Route), err(%e: Err))
   effects(runs_python, raises)
   requires(instrumented(at))
   c _PyRop_BranchEvent as int_redirect
   evidence(
     review: "Reviewed P5. bytecodes.c _INSTRUMENTED_POP_JUMP_IF_x: IR_OBSERVE_COMMITTED_BRANCH,"
-            "ceval.c _PyEval_ir_event_edge.",
+            "ceval_steps.c _PyEval_ir_event_edge.",
     contract: "The operand is retired before the call. A callback may raise, or move the frame,"
               "whose return_pc then names the word to run.");
 
 // _CHECK_PERIODIC: signals, the GC and other pending events.  After a
 // monitoring change the frame may move to the other evaluator: the word runs
 // again there (the route is the switch word).
-extern helper @poll(%t: Thread, %f: Frame, %at: Site)
+leaf @poll(%t: Thread, %f: Frame, %at: Site)
   cases(ok(), moved(%r: Route), err(%e: Err))
   effects(runs_python, raises, polls)
   c _PyRop_Poll as int_redirect
@@ -271,7 +271,7 @@ extern helper @poll(%t: Thread, %f: Frame, %at: Site)
 // natively and the frame goes on where the unit stopped (redirect);
 // otherwise the jump goes on at its target.  The forms and stubs run no
 // event.  A transfer row: the callee performs the exit.
-extern helper @jit_warm(%target: Head)
+leaf @jit_warm(%target: Head)
   cases(jump(%h: Head), redirect(%r: Route))
   effects(runs_python)
   requires(jit_on(thread))
@@ -283,7 +283,7 @@ extern helper @jit_warm(%target: Head)
 
 // Whether an optional source operand holds a value: its true edge grants
 // val.Present(x), which use, acquire and spends of x require
-extern helper @present_src(x: Maybe<Src>)
+leaf @present_src(x: Maybe<Src>)
   -> Bool
   effects(reads)
   test(val.Present(x))
@@ -309,5 +309,5 @@ extern primitive frame.SelfOperand(%f: Frame, a: Args)
   effects(reads)
   c _PyRop_CallSelfOperand as borrow
   evidence(
-    review: "ceval_shared.h rop_call_self_state: the home of _PyIR_CallOperand(head, 0).",
+    review: "ceval_call.h rop_call_self_state: the home of _PyIR_CallOperand(head, 0).",
     contract: "A read of the home; NULL is a legal value of the type.");

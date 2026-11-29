@@ -109,7 +109,7 @@ arm py.Leak.Owner split
 INLINE = SHARED.replace(
     "extern primitive val.IsInt(%v: B)\n  -> Bool\n  effects()\n  test(val.IsInlineInt(v))\n"
     "  c PyValue_IsInlineInt as bool\n",
-    "extern helper @is_int(%v: B)\n  -> Bool\n  effects()\n  test(val.IsInlineInt(v))\n"
+    "leaf @is_int(%v: B)\n  -> Bool\n  effects()\n  test(val.IsInlineInt(v))\n"
     "  c PyValue_IsInlineInt as bool inline\n").replace(
     "%is_int = val.IsInt %v : Bool", "%is_int = call.Leaf @is_int(%v) : Bool")
 
@@ -346,7 +346,7 @@ family py.U(exc: Src)
 
 point py.U.Raised(current, site, pending) keep(exc) spent() defs();
 
-extern helper @restore(%t: Thread, e: Src)
+leaf @restore(%t: Thread, e: Src)
   cases(err(%x: Err))
   effects(runs_python, raises)
   c RESTORE as raised
@@ -373,7 +373,7 @@ family py.F(dsts: Span<Dst>, x: Src)
 
 point py.F.Done(current, next_head, clear) keep(x) spent() defs(dsts);
 
-extern helper @split(%v: B, %n: Size)
+leaf @split(%v: B, %n: Size)
   -> Span<O>
   effects()
   c _PyRop_Split as handle
@@ -978,7 +978,7 @@ ENVIRONMENT = """\
 family py.F(dst: Dst, x: Src)
   exits(next, miss) generic(Any);
 
-extern helper @probe(%t: Thread, %f: Frame, %s: Site, %h: Head)
+leaf @probe(%t: Thread, %f: Frame, %s: Site, %h: Head)
   -> Bool
   effects(reads)
   c probe_c as bool
@@ -1147,7 +1147,7 @@ INDEXED = """\
 family py.F(dst: Dst, x: Src, fb: Fb<Attr>)
   exits(next, miss);
 
-extern helper @classify(%v: B, %f: Fb<Attr>)
+leaf @classify(%v: B, %f: Fb<Attr>)
   cases(first(%r: Recipe<Attr>), second(), none())
   effects(reads)
   c classify_c as case_index

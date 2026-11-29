@@ -22,7 +22,7 @@ point py.Function.Done(current, next_head, clear) keep() spent(code, fields) def
 // of `present` installed in order.  The row closes the code and every
 // attribute on both outcomes; on failure the pending exception is set aside
 // around the closes.  Watchers can run Python.
-extern helper @function_make(%f: Frame, %code: O, fields: Span<Src>, %present: U8)
+leaf @function_make(%f: Frame, %code: O, fields: Span<Src>, %present: U8)
   -> O
   effects(allocates, writes, releases(nodrain))
   spends(fields)
@@ -76,7 +76,7 @@ point py.IntrinsicPair.Failed(current, site, pending) keep() spent(x, y) defs();
 // LIST_TO_TUPLE and BUILD_FROZENSET (the compiler's uniquely referenced
 // temporary), TYPEVAR, PARAMSPEC, TYPEVARTUPLE, SUBSCRIPT_GENERIC (imports
 // typing), TYPEALIAS
-extern helper @intrinsic_unary(%t: Thread, %id: Enum<IntrinsicId>, %x: O)
+leaf @intrinsic_unary(%t: Thread, %id: Enum<IntrinsicId>, %x: O)
   cases(ok(%z: O), err(%e: Err))
   effects(allocates, writes, releases, runs_python, raises)
   c _PyRop_IntrinsicUnary as value_or_null
@@ -87,7 +87,7 @@ extern helper @intrinsic_unary(%t: Thread, %id: Enum<IntrinsicId>, %x: O)
 
 // IMPORT_STAR: the frame's locals mapping gains the names of the module (or of
 // its __all__); the only intrinsic that writes a namespace
-extern helper @intrinsic_import_star(%t: Thread, %x: O)
+leaf @intrinsic_import_star(%t: Thread, %x: O)
   cases(ok(%z: O), err(%e: Err))
   effects(allocates, writes, releases, runs_python, raises)
   c _PyRop_IntrinsicImportStar as value_or_null
@@ -99,7 +99,7 @@ extern helper @intrinsic_import_star(%t: Thread, %x: O)
 
 // STOPITERATION_ERROR: in a generator's cleanup, a StopIteration becomes a
 // RuntimeError that has it as cause and context
-extern helper @intrinsic_stopiteration(%t: Thread, %x: O)
+leaf @intrinsic_stopiteration(%t: Thread, %x: O)
   cases(ok(%z: O), err(%e: Err))
   effects(allocates, writes, releases, runs_python, raises)
   c _PyRop_IntrinsicStopIteration as value_or_null
@@ -111,7 +111,7 @@ extern helper @intrinsic_stopiteration(%t: Thread, %x: O)
 // PREP_RERAISE_STAR and MATCH_CLASS_ISINSTANCE run Python;
 // SET_FUNCTION_TYPE_PARAMS, SET_TYPEPARAM_DEFAULT and
 // ADD_CONDITIONAL_ANNOTATION write their first object
-extern helper @intrinsic_binary(%t: Thread, %id: Enum<IntrinsicId>, %x: O, %y: O)
+leaf @intrinsic_binary(%t: Thread, %id: Enum<IntrinsicId>, %x: O, %y: O)
   cases(ok(%z: O), err(%e: Err))
   effects(allocates, writes, releases, runs_python, raises)
   c _PyRop_IntrinsicBinary as value_or_null
@@ -120,7 +120,7 @@ extern helper @intrinsic_binary(%t: Thread, %id: Enum<IntrinsicId>, %x: O, %y: O
     contract: "x is the first operand, the function's first argument.");
 
 // GETATTR (owner, name) and SETATTR (value or the vacancy, (owner, name) tuple)
-extern helper @intrinsic_attr(%t: Thread, %id: Enum<IntrinsicId>, %x: O, %y: O)
+leaf @intrinsic_attr(%t: Thread, %id: Enum<IntrinsicId>, %x: O, %y: O)
   cases(ok(%z: O), err(%e: Err))
   effects(allocates, writes, releases, runs_python, raises)
   c _PyRop_IntrinsicAttr as value_or_null

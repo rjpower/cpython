@@ -26,7 +26,7 @@ extern helper @value_length(%v: B)
               "range), or NULL with an exception set. A __len__ may run Python.");
 
 macro frame.LengthAtOrigin(%a: Anchors)
-  cases(ok(%z: O), err(%e: Err), redirected(%r: Route))
+  cases(ok(%z: O), err(%e: Err))
   effects(runs_python, raises, releases)
   feedback()
   borrows(a)
@@ -35,12 +35,7 @@ macro frame.LengthAtOrigin(%a: Anchors)
   %arg = call.Leaf @arg(%a, 0) : B
   call.Leaf @value_length(%arg) -> ok ^Check, err ^Failed
 ^Check(%value: O):
-  call.Leaf @redirect_status(%frame) -> running ^Done(%value), redirected ^Moved(%value)
-^Done(%kept: O):
-  cf.Exit ok(%kept)
-^Moved(%r: Route, %dropped: O):
-  call.Leaf @discard_result(%dropped) : Unit
-  cf.Exit redirected(%r)
+  cf.Exit ok(%value)
 ^Failed(%e: Err):
   cf.Exit err(%e)
 }
@@ -48,20 +43,17 @@ macro frame.LengthAtOrigin(%a: Anchors)
 arm py.Length.Size shared
   effects(runs_python, writes, allocates, raises, releases on (dst))
   feedback()
-  exits(next, raise, redirect)
+  exits(next, raise)
 {
 ^entry:
   %a = call.Leaf @anchor_for_call([value]) : Anchors
-  frame.LengthAtOrigin %a -> ok ^Finish, err ^Failed, redirected ^Gone
+  frame.LengthAtOrigin %a -> ok ^Finish, err ^Failed
 ^Finish(%z: O):
   frame.Publish {dst = %z} retire [roots %a, old dst] at py.Length.Done
   cf.Exit next
 ^Failed(%e: Err):
   %saved = call.Leaf @retire_failed_call(%a, [], %e) : Err
   cf.Raise py.Length.Failed, %saved
-^Gone(%route: Route):
-  %current_route = call.Leaf @retire_abandoned(%a, %route) : Route
-  cf.Exit redirect(%current_route)
 }
 
 // Pattern: whether the subject's type is a mapping or a sequence.  The
@@ -131,7 +123,7 @@ extern helper @retire_sources(s: Span<Src>)
               "finalizer may run Python. It does not fail.");
 
 macro frame.MatchClassAtOrigin(%count: U16, %a: Anchors)
-  cases(ok(%z: O), err(%e: Err), redirected(%r: Route))
+  cases(ok(%z: O), err(%e: Err))
   effects(runs_python, raises, releases)
   feedback()
   borrows(a)
@@ -142,12 +134,7 @@ macro frame.MatchClassAtOrigin(%count: U16, %a: Anchors)
   %arg2 = call.Leaf @arg(%a, 2) : B
   call.Leaf @match_class(%count, %arg, %arg1, %arg2) -> ok ^Check, err ^Failed
 ^Check(%value: O):
-  call.Leaf @redirect_status(%frame) -> running ^Done(%value), redirected ^Moved(%value)
-^Done(%kept: O):
-  cf.Exit ok(%kept)
-^Moved(%r: Route, %dropped: O):
-  call.Leaf @discard_result(%dropped) : Unit
-  cf.Exit redirected(%r)
+  cf.Exit ok(%value)
 ^Failed(%e: Err):
   cf.Exit err(%e)
 }
@@ -155,11 +142,11 @@ macro frame.MatchClassAtOrigin(%count: U16, %a: Anchors)
 arm py.PatternClass.Match shared
   effects(runs_python, writes, allocates, raises, releases on (dst))
   feedback()
-  exits(next, raise, redirect)
+  exits(next, raise)
 {
 ^entry:
   %a = call.Leaf @anchor_for_call(parts) : Anchors
-  frame.MatchClassAtOrigin %count, %a -> ok ^Finish, err ^Failed, redirected ^Gone
+  frame.MatchClassAtOrigin %count, %a -> ok ^Finish, err ^Failed
 ^Finish(%z: O):
   call.Leaf @retire_sources(parts) : Unit
   frame.Publish {dst = %z} retire [roots %a, old dst] at py.PatternClass.Done
@@ -167,9 +154,6 @@ arm py.PatternClass.Match shared
 ^Failed(%e: Err):
   %saved = call.Leaf @retire_failed_call(%a, parts, %e) : Err
   cf.Raise py.PatternClass.Failed, %saved
-^Gone(%route: Route):
-  %current_route = call.Leaf @retire_abandoned(%a, %route) : Route
-  cf.Exit redirect(%current_route)
 }
 
 // PatternKeys: the values of a mapping pattern's keys as a tuple, or None.
@@ -193,7 +177,7 @@ extern helper @match_keys(%s: B, %k: B)
               "exception set. A mapping's get may run Python.");
 
 macro frame.MatchKeysAtOrigin(%a: Anchors)
-  cases(ok(%z: O), err(%e: Err), redirected(%r: Route))
+  cases(ok(%z: O), err(%e: Err))
   effects(runs_python, raises, releases)
   feedback()
   borrows(a)
@@ -203,12 +187,7 @@ macro frame.MatchKeysAtOrigin(%a: Anchors)
   %arg1 = call.Leaf @arg(%a, 1) : B
   call.Leaf @match_keys(%arg, %arg1) -> ok ^Check, err ^Failed
 ^Check(%value: O):
-  call.Leaf @redirect_status(%frame) -> running ^Done(%value), redirected ^Moved(%value)
-^Done(%kept: O):
-  cf.Exit ok(%kept)
-^Moved(%r: Route, %dropped: O):
-  call.Leaf @discard_result(%dropped) : Unit
-  cf.Exit redirected(%r)
+  cf.Exit ok(%value)
 ^Failed(%e: Err):
   cf.Exit err(%e)
 }
@@ -216,20 +195,17 @@ macro frame.MatchKeysAtOrigin(%a: Anchors)
 arm py.PatternKeys.Match shared
   effects(runs_python, writes, allocates, raises, releases on (dst))
   feedback()
-  exits(next, raise, redirect)
+  exits(next, raise)
 {
 ^entry:
   %a = call.Leaf @anchor_for_call([subject, keys]) : Anchors
-  frame.MatchKeysAtOrigin %a -> ok ^Finish, err ^Failed, redirected ^Gone
+  frame.MatchKeysAtOrigin %a -> ok ^Finish, err ^Failed
 ^Finish(%z: O):
   frame.Publish {dst = %z} retire [roots %a, old dst] at py.PatternKeys.Done
   cf.Exit next
 ^Failed(%e: Err):
   %saved = call.Leaf @retire_failed_call(%a, [], %e) : Err
   cf.Raise py.PatternKeys.Failed, %saved
-^Gone(%route: Route):
-  %current_route = call.Leaf @retire_abandoned(%a, %route) : Route
-  cf.Exit redirect(%current_route)
 }
 
 // 1E: displays, updates, comprehension insertion, keyword merge, unpack

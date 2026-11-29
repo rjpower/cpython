@@ -13,19 +13,14 @@ point py.GlobalRead.Done(current, next_head, clear) keep() spent() defs(dst);
 // namespace runs Python (__getitem__), and a lazy import value is reified,
 // so a debugger's jump can move the frame while it runs.
 macro frame.GlobalAtOrigin(%n: Name)
-  cases(ok(%z: O), err(%e: Err), redirected(%r: Route))
+  cases(ok(%z: O), err(%e: Err))
   effects(runs_python, raises, releases)
   feedback()
 {
 ^entry:
   call.Leaf @load_global(%frame, %n) -> ok ^Check, err ^Failed
 ^Check(%value: O):
-  call.Leaf @redirect_status(%frame) -> running ^Done(%value), redirected ^Moved(%value)
-^Done(%kept: O):
-  cf.Exit ok(%kept)
-^Moved(%r: Route, %dropped: O):
-  call.Leaf @discard_result(%dropped) : Unit
-  cf.Exit redirected(%r)
+  cf.Exit ok(%value)
 ^Failed(%e: Err):
   cf.Exit err(%e)
 }
@@ -141,21 +136,19 @@ macro fb.AdaptBeforeUseGlobal(%f: Fb<Global>, %n: Name)
 arm py.GlobalRead.Generic shared
   effects(runs_python, raises, releases on (dst))
   feedback(read(entry), write(entry), write(handler))
-  exits(next, again, raise, redirect)
+  exits(next, again, raise)
 {
 ^entry:
   fb.AdaptBeforeUseGlobal %fb, %name -> run ^Run, changed ^Retry
 ^Retry(%t: Ticket<Global>):
   cf.Exit again(%t)
 ^Run:
-  frame.GlobalAtOrigin %name -> ok ^Result, err ^Failed, redirected ^Gone
+  frame.GlobalAtOrigin %name -> ok ^Result, err ^Failed
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [old dst] at py.GlobalRead.Done
   cf.Exit next
 ^Failed(%e: Err):
   cf.Raise py.GlobalRead.Failed, %e
-^Gone(%route: Route):
-  cf.Exit redirect(%route)
 }
 
 arm py.GlobalRead.Module inline over(locals: T; rest) entry(module)

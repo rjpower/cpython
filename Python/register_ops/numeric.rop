@@ -281,7 +281,7 @@ arm py.Binary.Text shared
 arm py.Binary.Extended shared
   effects(runs_python, writes, allocates, raises, releases on (dst))
   feedback(read(entry.descr))
-  exits(next, miss, raise, redirect)
+  exits(next, miss, raise)
 {
 ^entry:
   %l = frame.Use x : B
@@ -289,16 +289,13 @@ arm py.Binary.Extended shared
   %extension_applies = call.Leaf @extension_applies(%fb, %l, %r) : Bool
   cf.Check %extension_applies
   %a = call.Leaf @anchor_for_call([x, y]) : Anchors
-  frame.ExtensionAtOrigin %fb, %a -> ok ^Result, err ^Failed, redirected ^Gone
+  frame.ExtensionAtOrigin %fb, %a -> ok ^Result, err ^Failed
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [roots %a, spent y, spent x, old dst] at py.Binary.Done
   cf.Exit next
 ^Failed(%e: Err):
   %saved = call.Leaf @retire_failed_call(%a, [y, x], %e) : Err
   cf.Raise py.Binary.OpFailed, %saved
-^Gone(%route: Route):
-  %current_route = call.Leaf @retire_abandoned(%a, %route) : Route
-  cf.Exit redirect(%current_route)
 }
 
 // Inline int and float pairs run as in Binary.Int and Binary.Float, with the
@@ -306,7 +303,7 @@ arm py.Binary.Extended shared
 arm py.Binary.Generic shared
   effects(runs_python, writes, allocates, raises, releases on (dst))
   feedback(read(entry), write(entry), write(handler))
-  exits(next, again, raise, redirect)
+  exits(next, again, raise)
 {
 ^entry:
   fb.AdaptBeforeUseBinary %fb, x, y, %op -> run ^Run, changed ^Retry
@@ -332,16 +329,13 @@ arm py.Binary.Generic shared
   cf.Exit next
 ^Slots:
   %a = call.Leaf @anchor_for_call([x, y]) : Anchors
-  frame.BinaryAtOrigin %op, %a -> ok ^Result, err ^Failed, redirected ^Gone
+  frame.BinaryAtOrigin %op, %a -> ok ^Result, err ^Failed
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [roots %a, spent y, spent x, old dst] at py.Binary.Done
   cf.Exit next
 ^Failed(%e: Err):
   %saved = call.Leaf @retire_failed_call(%a, [y, x], %e) : Err
   cf.Raise py.Binary.OpFailed, %saved
-^Gone(%route: Route):
-  %current_route = call.Leaf @retire_abandoned(%a, %route) : Route
-  cf.Exit redirect(%current_route)
 }
 
 // Negation, inversion and unary plus: the operand is consumed.  Inline ints
@@ -429,7 +423,7 @@ arm py.AppendText.Text shared
 arm py.AppendText.Generic shared
   effects(runs_python, raises, releases on (dst))
   feedback(read(entry), write(entry), write(handler))
-  exits(next, again, raise, redirect)
+  exits(next, again, raise)
 {
 ^entry:
   fb.AdaptBeforeUseAppend %fb, x, y, %op -> run ^Run, changed ^Retry
@@ -437,16 +431,13 @@ arm py.AppendText.Generic shared
   cf.Exit again(%t)
 ^Run:
   %a = call.Leaf @anchor_for_call([x, y]) : Anchors
-  frame.BinaryAtOrigin %op, %a -> ok ^Result, err ^Failed, redirected ^Gone
+  frame.BinaryAtOrigin %op, %a -> ok ^Result, err ^Failed
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [roots %a, spent y, spent x, old dst] at py.AppendText.Done
   cf.Exit next
 ^Failed(%e: Err):
   %saved = call.Leaf @retire_failed_call(%a, [y, x], %e) : Err
   cf.Raise py.AppendText.OpFailed, %saved
-^Gone(%route: Route):
-  %current_route = call.Leaf @retire_abandoned(%a, %route) : Route
-  cf.Exit redirect(%current_route)
 }
 
 // Binary's adaptation, with the in-place append for the text case: the

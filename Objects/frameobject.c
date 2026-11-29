@@ -272,31 +272,53 @@ framelocalsproxy_getitem(PyObject *self, PyObject *key)
     return NULL;
 }
 
-static int
-add_overwritten_fast_local(PyFrameObject *frame, PyObject *obj)
+/* Whether a frame has an operation in flight: it is on a thread's frame
+ * chain (its own C call, a callee's or another thread's write), or it is a
+ * running generator.  A created or suspended generator and a finished frame
+ * have none: a suspension ends every borrow an operation held. */
+static bool
+frame_is_waiting(_PyInterpreterFrame *frame)
 {
-    Py_ssize_t new_size;
-    if (frame->f_overwritten_fast_locals == NULL) {
-        new_size = 1;
+    if (frame->owner == FRAME_OWNED_BY_THREAD) {
+        return true;
     }
-    else {
-        Py_ssize_t size = PyTuple_Size(frame->f_overwritten_fast_locals);
-        if (size == -1) {
+    if (frame->owner == FRAME_OWNED_BY_GENERATOR) {
+        PyGenObject *gen = _PyGen_GetGeneratorFromFrame(frame);
+        return FT_ATOMIC_LOAD_INT8_RELAXED(gen->gi_frame_state) == FRAME_EXECUTING;
+    }
+    assert(frame->owner == FRAME_OWNED_BY_FRAME_OBJECT);
+    return false;
+}
+
+/* Replace the value of the home at *home.  A waiting frame's operation may
+ * still read the old value, so its owner is parked on the frame object until
+ * the frame retires, and the frame is marked disturbed; otherwise the old
+ * value is released at once.  On failure (no memory to park) nothing changes. */
+static int
+frame_write_home(PyFrameObject *f, PyValue *home, PyObject *value)
+{
+    PyValue old = *home;
+    bool waiting = frame_is_waiting(f->f_frame);
+    if (waiting && PyValue_IsObject(old)
+        && !_Py_IsImmortal(PyValue_AsKnownObjectBorrow(old)))
+    {
+        if (f->f_parked == NULL) {
+            f->f_parked = PyList_New(0);
+            if (f->f_parked == NULL) {
+                return -1;
+            }
+        }
+        if (PyList_AppendValue(f->f_parked, old) < 0) {
             return -1;
         }
-        new_size = size + 1;
     }
-    PyObject *new_tuple = PyTuple_New(new_size);
-    if (new_tuple == NULL) {
-        return -1;
+    *home = PyValue_XDUP(PyValue_FromObjectBorrow(value));
+    if (waiting) {
+        f->f_frame->disturbed = 1;
     }
-    for (Py_ssize_t i = 0; i < new_size - 1; i++) {
-        PyTuple_SET_VALUE(new_tuple, i, PyValue_XDUP(
-            PyTuple_GET_VALUE(frame->f_overwritten_fast_locals, i)));
-    }
-    PyTuple_SET_VALUE(new_tuple, new_size - 1,
-                     PyValue_XDUP(PyValue_FromObjectBorrow(obj)));
-    Py_XSETREF(frame->f_overwritten_fast_locals, new_tuple);
+    /* Parked: not the last count.  Otherwise the home's write is done before
+     * a finalizer can look at the frame. */
+    PyValue_XCLOSE(old);
     return 0;
 }
 
@@ -336,22 +358,11 @@ framelocalsproxy_setitem(PyObject *self, PyObject *key, PyObject *value)
             PyValue replacement = value == NULL ? PyValue_NULL :
                 PyValue_XDUP(PyValue_FromObjectBorrow(value));
             _PyCell_SetValue((PyCellObject *)cell, replacement);
-        } else if (PyValue_IsInline(oldvalue)) {
-            // An inline value holds no reference to keep alive.
-            fast[i] = PyValue_XDUP(PyValue_FromObjectBorrow(value));
-        } else if (value != PyValue_AsKnownObjectBorrow(oldvalue)) {
-            PyObject *old_obj = PyValue_AsKnownObjectBorrow(fast[i]);
-            if (old_obj != NULL && !_Py_IsImmortal(old_obj)) {
-                if (add_overwritten_fast_local(frame, old_obj) < 0) {
-                    return -1;
-                }
-                // f_overwritten_fast_locals now keeps old_obj alive until the
-                // frame dies, so LOAD_FAST_BORROW references to it elsewhere
-                // on the stack stay valid after the slot's own reference goes.
-                _Py_value_allow_borrows_outlive_close(fast[i]);
-                PyValue_CLOSE(fast[i]);
+        } else if (PyValue_IsInline(oldvalue)
+                   || value != PyValue_AsKnownObjectBorrow(oldvalue)) {
+            if (frame_write_home(frame, &fast[i], value) < 0) {
+                return -1;
             }
-            fast[i] = PyValue_XDUP(PyValue_FromObjectBorrow(value));
         }
         return 0;
     }
@@ -1488,7 +1499,7 @@ register_neutral_jump_word(_PyIRWord word)
  * bits alone authorize neither a PRE view nor a committed edge. */
 static RegisterStoppedState
 register_stopped_state(PyFrameObject *self, int current, int what_event,
-                       bool pending_call, _PyInterpreterFrame *observed)
+                       _PyInterpreterFrame *observed)
 {
     RegisterStoppedState phase = {.kind = REGISTER_RESUME_OTHER, .pc = current};
     _PyInterpreterFrame *frame = self->f_frame;
@@ -1520,7 +1531,6 @@ register_stopped_state(PyFrameObject *self, int current, int what_event,
                       (original_pre || committed_pre);
     bool fresh_committed_landing = committed && committed_pre;
     if ((line_phase || fresh_committed_landing) && observed == frame &&
-        !pending_call && !frame->pending_redirect &&
         self->f_source_event < 0 && self->f_source_event_error < 0 &&
         current >= 0 && current < _PyCode_IRSize(_PyFrame_GetCode(frame)) &&
         frame->instr_ptr == _PyFrame_InstrAt(frame, current) &&
@@ -1529,7 +1539,7 @@ register_stopped_state(PyFrameObject *self, int current, int what_event,
         phase.kind = REGISTER_RESUME_PRE_WORD;
     }
     else if (neutral_jump && what_event == PY_MONITORING_EVENT_JUMP &&
-             observed == frame && !pending_call && !frame->pending_redirect &&
+             observed == frame &&
              self->f_source_event < 0 && self->f_source_event_error < 0 &&
              context.generation == self->f_lineno_generation &&
              frame->instr_ptr == context.site && frame->return_pc == context.next &&
@@ -1538,8 +1548,8 @@ register_stopped_state(PyFrameObject *self, int current, int what_event,
     {
         phase.kind = REGISTER_RESUME_COMMITTED_NEUTRAL;
     }
-    else if (committed && observed == frame && !pending_call &&
-             !frame->pending_redirect && self->f_source_event < 0 &&
+    else if (committed && observed == frame  &&
+             self->f_source_event < 0 &&
              self->f_source_event_error < 0 &&
              context.generation == self->f_lineno_generation &&
              frame->instr_ptr == context.site && frame->return_pc == context.next &&
@@ -1902,7 +1912,7 @@ register_resume_transport_needs(const _PyIRWord *word, int outcome, int lane,
  * The strict lane omits NULL inputs only under the whole-code invariant.
  * Optional lanes retain pathwise NULL expectations for the bounded PRE Plan. */
 static unsigned char *
-register_resume_liveness(_PyInterpreterFrame *frame, bool allow_null,
+register_resume_liveness(_PyInterpreterFrame *frame,
                           RegisterResumeAnalysis *analysis)
 {
     PyCodeObject *code = _PyFrame_GetCode(frame);
@@ -1938,74 +1948,72 @@ register_resume_liveness(_PyInterpreterFrame *frame, bool allow_null,
      * boundary writer anywhere in this code, including transport writes.
      * CALL's private binding phase is excluded by the setter event gate;
      * active child overlap uses the separate, stricter analysis below. */
-    if (allow_null) {
-        memset(null_home, 1, (size_t)nt);
-        for (int i = 0; i < n; i += _PyCode_InstrLength(code, i)) {
-            _PyIRWord word = _PyCode_IRWords(code)[i];
-            const _PyIRFormat *fmt = _PyIR_FormatOf(IR_HANDLER(word));
-            const _PyIRWord *wp = &_PyCode_IRWords(code)[i];
-            uint32_t fields[] = {IR_A(word), IR_B(word), IR_C(word), IR_D(word)};
-            for (int f = 0; f < 4; f++) {
-                if (fmt->roles[f] == _PyIR_ROLE_CELL && fields[f] >= (uint32_t)nl) {
-                    PyErr_SetString(PyExc_ValueError,
-                                    "jump requires valid named-local operands");
-                    goto error;
-                }
-            }
-            _PyIRHomes view;
-            _PyIR_WordHomes(word, &view);
-            int window = _PyIR_HomeGroup(&view);
-            for (int j = 0; j < nt; j++) {
-                int home = nl + j;
-                bool written = _PyIR_HomeWritten(&view, home);
-                if (_PyIR_IsMoveWord(word)) {
-                    written |= _PyIR_MoveGives(wp, home) >= 0 ||
-                               _PyIR_MoveReads(wp, home);
-                }
-                else if (fmt->operands == _PyIR_OPERANDS_SPANS) {
-                    // The span's sources leave their homes vacant
-                    written |= _PyIR_SpanReadsHome(wp, home);
-                }
-                /* A frame switch other than a call (a send, a return) may
-                 * reuse the scratch tail from its group up. */
-                if ((fmt->effects & _PyIR_PUSHES_FRAME) &&
-                    !_PyIR_CALL_SHAPED(fmt->operands))
-                {
-                    written |= window < 0 || home >= window;
-                }
-                if (written) {
-                    null_home[j] = 0;
-                }
+    memset(null_home, 1, (size_t)nt);
+    for (int i = 0; i < n; i += _PyCode_InstrLength(code, i)) {
+        _PyIRWord word = _PyCode_IRWords(code)[i];
+        const _PyIRFormat *fmt = _PyIR_FormatOf(IR_HANDLER(word));
+        const _PyIRWord *wp = &_PyCode_IRWords(code)[i];
+        uint32_t fields[] = {IR_A(word), IR_B(word), IR_C(word), IR_D(word)};
+        for (int f = 0; f < 4; f++) {
+            if (fmt->roles[f] == _PyIR_ROLE_CELL && fields[f] >= (uint32_t)nl) {
+                PyErr_SetString(PyExc_ValueError,
+                                "jump requires valid named-local operands");
+                goto error;
             }
         }
-        /* EH payload writes are real writers too. A home untouched by normal
-         * words may still hold an exception or lasti on a protected path. */
-        for (int i = 0; i < n; i++) {
-            _PyIRExceptionEntry handler = analysis->handlers[i];
-            if (handler.target >= 0) {
-                null_home[handler.slot - nl] = 0;
-                if (handler.lasti) {
-                    null_home[handler.slot - nl - 1] = 0;
-                }
-                register_recipe_writes(code, handler.recipe, nl, null_home);
-            }
-        }
-        for (uint32_t r = 0; r < analysis->nsource; r++) {
-            _PyIRRecoveryEvent event = analysis->source_events[r];
-            if (event.handler >= 0) {
-                null_home[event.exc_slot - nl] = 0;
-                if (event.lasti) {
-                    null_home[event.exc_slot - nl - 1] = 0;
-                }
-                register_recipe_writes(code, event.recipe, nl, null_home);
-            }
-        }
-        /* These facts describe boundary states, never an active child's
-         * aliased argument cells. Validate the actual source snapshot too. */
+        _PyIRHomes view;
+        _PyIR_WordHomes(word, &view);
+        int window = _PyIR_HomeGroup(&view);
         for (int j = 0; j < nt; j++) {
-            if (null_home[j] && !PyValue_IsNull(frame->base[nl + j])) {
+            int home = nl + j;
+            bool written = _PyIR_HomeWritten(&view, home);
+            if (_PyIR_IsMoveWord(word)) {
+                written |= _PyIR_MoveGives(wp, home) >= 0 ||
+                           _PyIR_MoveReads(wp, home);
+            }
+            else if (fmt->operands == _PyIR_OPERANDS_SPANS) {
+                // The span's sources leave their homes vacant
+                written |= _PyIR_SpanReadsHome(wp, home);
+            }
+            /* A frame switch other than a call (a send, a return) may
+             * reuse the scratch tail from its group up. */
+            if ((fmt->effects & _PyIR_PUSHES_FRAME) &&
+                !_PyIR_CALL_SHAPED(fmt->operands))
+            {
+                written |= window < 0 || home >= window;
+            }
+            if (written) {
                 null_home[j] = 0;
             }
+        }
+    }
+    /* EH payload writes are real writers too. A home untouched by normal
+     * words may still hold an exception or lasti on a protected path. */
+    for (int i = 0; i < n; i++) {
+        _PyIRExceptionEntry handler = analysis->handlers[i];
+        if (handler.target >= 0) {
+            null_home[handler.slot - nl] = 0;
+            if (handler.lasti) {
+                null_home[handler.slot - nl - 1] = 0;
+            }
+            register_recipe_writes(code, handler.recipe, nl, null_home);
+        }
+    }
+    for (uint32_t r = 0; r < analysis->nsource; r++) {
+        _PyIRRecoveryEvent event = analysis->source_events[r];
+        if (event.handler >= 0) {
+            null_home[event.exc_slot - nl] = 0;
+            if (event.lasti) {
+                null_home[event.exc_slot - nl - 1] = 0;
+            }
+            register_recipe_writes(code, event.recipe, nl, null_home);
+        }
+    }
+    /* These facts describe boundary states, never an active child's
+     * aliased argument cells. Validate the actual source snapshot too. */
+    for (int j = 0; j < nt; j++) {
+        if (null_home[j] && !PyValue_IsNull(frame->base[nl + j])) {
+            null_home[j] = 0;
         }
     }
     analysis->required = live;
@@ -2438,7 +2446,7 @@ register_stopped_state_bind(PyFrameObject *self, RegisterResumeAnalysis *analysi
     _PyInterpreterFrame *frame = self->f_frame;
     PyThreadState *tstate = PyThreadState_GET();
     RegisterStoppedState fresh = register_stopped_state(
-        self, pc, tstate->what_event, false,
+        self, pc, tstate->what_event,
         ((_PyThreadStateImpl *)tstate)->observed_frame);
     if (fresh.kind != phase->kind || fresh.scope.site != phase->scope.site ||
         fresh.scope.next != phase->scope.next ||
@@ -2675,7 +2683,7 @@ register_resume_contexts(PyCodeObject *code, RegisterResumeAnalysis *analysis)
 }
 
 static int
-register_resume_analyze(_PyInterpreterFrame *frame, bool allow_null, bool path_null,
+register_resume_analyze(_PyInterpreterFrame *frame, bool path_null,
                         RegisterResumeAnalysis *analysis)
 {
     PyCodeObject *code = _PyFrame_GetCode(frame);
@@ -2712,7 +2720,7 @@ register_resume_analyze(_PyInterpreterFrame *frame, bool allow_null, bool path_n
     {
         goto error;
     }
-    analysis->safe = register_resume_liveness(frame, allow_null, analysis);
+    analysis->safe = register_resume_liveness(frame, analysis);
     if (analysis->safe == NULL || register_resume_contexts(code, analysis) < 0) {
         goto error;
     }
@@ -3263,7 +3271,7 @@ register_saved_locals_plan(_PyInterpreterFrame *frame, int target,
 
 static int
 register_resume_plan(_PyInterpreterFrame *frame, int current, int target,
-                     RegisterResumeAnalysis *analysis, bool allow_anchor,
+                     RegisterResumeAnalysis *analysis,
                      RegisterStoppedState phase, RegisterResumePlan *plan)
 {
     bool committed = phase.kind == REGISTER_RESUME_COMMITTED_NEUTRAL ||
@@ -3318,7 +3326,7 @@ register_resume_plan(_PyInterpreterFrame *frame, int current, int target,
         }
     }
     int restored = register_saved_locals_plan(frame, target, analysis, phase,
-                                             can_cancel && allow_anchor, plan);
+                                             can_cancel, plan);
     if (restored <= 0) {
         return restored;
     }
@@ -3332,7 +3340,7 @@ register_resume_plan(_PyInterpreterFrame *frame, int current, int target,
         /* The existing FOR dynamic-phase proof has ordinary edges only.
          * Keep that adapter bounded until its own exceptional survival proof
          * is extended; empty inherited recipes already include EH liveness. */
-        bool ordinary_anchor = allow_anchor && _PyIRSemantic_Stored(
+        bool ordinary_anchor = _PyIRSemantic_Stored(
             _PyFrame_GetCode(frame)).exceptions_size == 0;
         int result = register_resume_recipe(frame, current, target, analysis->safe,
                                              analysis->required, ordinary_anchor, &pair);
@@ -3345,7 +3353,7 @@ register_resume_plan(_PyInterpreterFrame *frame, int current, int target,
         return result;
     }
     bool forward = target > current;
-    if (!allow_anchor || target == current) {
+    if (target == current) {
         return 0;
     }
     if (forward) {
@@ -3586,7 +3594,7 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
     int real_current = _PyFrame_InstrOffset(frame_at_line, frame_at_line->instr_ptr);
     _PyThreadStateImpl *line_tstate = (_PyThreadStateImpl *)PyThreadState_GET();
     RegisterStoppedState identity_phase = register_stopped_state(
-        self, real_current, what_event, false, line_tstate->observed_frame);
+        self, real_current, what_event, line_tstate->observed_frame);
     if (!is_suspended && identity_phase.kind == REGISTER_RESUME_PRE_WORD &&
         PyCode_Addr2Line(code, _PyCode_WordOffset(code, real_current)) == new_lineno)
     {
@@ -3614,47 +3622,25 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
     RegisterResumeAnalysis analysis = {0};
     RegisterResumePlan plan = {0};
     int current = _PyFrame_InstrOffset(self->f_frame, self->f_frame->instr_ptr);
-    bool pending_call = false;
     _PyInterpreterFrame *observed =
         ((_PyThreadStateImpl *)PyThreadState_GET())->observed_frame;
-    _PyInterpreterFrame *child = observed;
+    /* A frame that is not the innermost observed frame has a call in flight:
+     * its callee is running or has not yet returned to it. As upstream, the
+     * jump is refused; a waiting caller's continuation changes only through
+     * the monitoring walk. */
     if (observed != self->f_frame) {
-        while (child != NULL && child->previous != self->f_frame) {
-            child = child->previous;
-        }
-        if (child == NULL) {
-            PyMem_Free(lines);
-            PyErr_SetString(PyExc_ValueError, "frame is not an active observer ancestor");
-            return -1;
-        }
+        PyMem_Free(lines);
+        PyErr_SetString(PyExc_ValueError, "can't jump during a call");
+        return -1;
     }
-    else {
-        child = NULL;
-    }
-    if (child != NULL) {
-        int family = _PyIR_HandlerFamily[_PyCode_InstrHandler(code, current)];
-        if (child->external || _PyIRSemantic_Stored(code).exceptions_size ||
-            self->f_frame->return_slot != _PyFrame_DiscardSlot(self->f_frame) ||
-            (family != IR_FAMILY_Call && family != IR_FAMILY_CallKw))
-        {
-            PyMem_Free(lines);
-            PyErr_SetString(PyExc_ValueError,
-                            "jump requires an unsupported active call recipe");
-            return -1;
-        }
-        /* The child consumed the argument window. Its successful completion,
-         * rather than the consumed CALL input state, is the source state. */
-        current = _PyFrame_InstrOffset(self->f_frame, self->f_frame->return_pc);
-        pending_call = true;
-    }
-    if (!pending_call && self->f_source_event >= 0) {
+    if (self->f_source_event >= 0) {
         _PyIRObservationEvent event;
         _PyIRObservation_Event(&source, (uint32_t)self->f_source_event, &event);
         current = event.to;
     }
     RegisterStoppedState phase = register_stopped_state(self, current, what_event,
-                                                       pending_call, observed);
-    if (register_resume_analyze(self->f_frame, !pending_call,
+                                                       observed);
+    if (register_resume_analyze(self->f_frame,
                               phase.kind == REGISTER_RESUME_PRE_WORD, &analysis) < 0) {
         PyMem_Free(lines);
         return -1;
@@ -3683,7 +3669,7 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
     /* A source callback observes a post-operation edge. Require its actual
      * context to agree with the selected landing's derived context; merging
      * at event.to alone cannot establish the stopped phase. */
-    if (!pending_call && self->f_source_event >= 0) {
+    if (self->f_source_event >= 0) {
         _PyIRObservationEvent event;
         _PyIRObservation_Event(&source, (uint32_t)self->f_source_event, &event);
         int *origins = PyMem_New(int, Py_MAX(analysis.nt, 1));
@@ -3731,7 +3717,7 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
                 continue;
             }
             recipe = register_resume_plan(self->f_frame, current, i, &analysis,
-                                          !pending_call, phase, &plan);
+                                          phase, &plan);
             if (recipe != 0) {
                 if (recipe > 0) {
                     best_addr = i;
@@ -3746,7 +3732,7 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
             _PyIRObservation_Event(&source, j, &event);
             if (event.line == new_lineno && event.handler < 0) {
                 recipe = register_resume_plan(self->f_frame, current, event.to,
-                                              &analysis, !pending_call,
+                                              &analysis,
                                               source_phase,
                                               &plan);
                 if (recipe > 0) {
@@ -3787,7 +3773,6 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
     _PyInstr *before_return = frame->return_pc;
     int before_event = self->f_source_event;
     uint64_t before_generation = self->f_lineno_generation;
-    int before_pending = frame->pending_redirect;
     if (unbound) {
         const char *e = "assigning None to %d unbound local%s";
         const char *s = (unbound == 1) ? "" : "s";
@@ -3801,13 +3786,12 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
         if (self->f_frame != frame || frame->instr_ptr != before_pc ||
             frame->return_pc != before_return ||
             self->f_source_event != before_event ||
-            self->f_lineno_generation != before_generation ||
-            frame->pending_redirect != before_pending)
+            self->f_lineno_generation != before_generation)
         {
             register_resume_plan_clear(&plan);
             return 0;
         }
-        if (register_resume_analyze(frame, !pending_call,
+        if (register_resume_analyze(frame,
                                     selected_phase.kind == REGISTER_RESUME_PRE_WORD,
                                     &analysis) < 0) {
             register_resume_plan_clear(&plan);
@@ -3818,7 +3802,7 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
             _PyThreadStateImpl *impl = (_PyThreadStateImpl *)PyThreadState_GET();
             RegisterStoppedState fresh = register_stopped_state(
                 self, current, PyThreadState_GET()->what_event,
-                pending_call, impl->observed_frame);
+                impl->observed_frame);
             phase_valid = fresh.kind == selected_phase.kind && fresh.pc == current;
             selected_phase = fresh;
         }
@@ -3837,7 +3821,7 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
          * cancellation authority merely because preparation called Python. */
         int valid = phase_valid
             ? register_resume_plan(frame, current, best_addr, &analysis,
-                                   !pending_call, selected_phase, &plan)
+                                   selected_phase, &plan)
             : 0;
         register_resume_analysis_clear(&analysis);
         if (valid < 0) {
@@ -3854,21 +3838,19 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
     int nslots = code->co_framesize - FRAME_SPECIALS_SIZE;
     PyValue *retired = NULL;
     PyValue *restored_values = NULL;
-    if (!pending_call) {
-        size_t count = (size_t)(nslots - _PyCode_IRFixed(code)) + plan.nrestores;
-        if (count > SIZE_MAX / sizeof(PyValue)) {
-            register_resume_plan_clear(&plan);
-            PyErr_NoMemory();
-            return -1;
-        }
-        retired = PyMem_New(PyValue, Py_MAX(count, 1));
-        restored_values = PyMem_Calloc((size_t)Py_MAX(plan.nrestores, 1), sizeof(PyValue));
-        if (retired == NULL || restored_values == NULL) {
-            PyMem_Free(retired); PyMem_Free(restored_values);
-            register_resume_plan_clear(&plan);
-            PyErr_NoMemory();
-            return -1;
-        }
+    size_t count = (size_t)(nslots - _PyCode_IRFixed(code)) + plan.nrestores;
+    if (count > SIZE_MAX / sizeof(PyValue)) {
+        register_resume_plan_clear(&plan);
+        PyErr_NoMemory();
+        return -1;
+    }
+    retired = PyMem_New(PyValue, Py_MAX(count, 1));
+    restored_values = PyMem_Calloc((size_t)Py_MAX(plan.nrestores, 1), sizeof(PyValue));
+    if (retired == NULL || restored_values == NULL) {
+        PyMem_Free(retired); PyMem_Free(restored_values);
+        register_resume_plan_clear(&plan);
+        PyErr_NoMemory();
+        return -1;
     }
     /* No callback is possible between the final proof and the commit. */
     int nretired = 0;
@@ -3879,13 +3861,11 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
         retired[nretired++] = frame->base[action.local];
         frame->base[action.local] = PyValue_NULL;
     }
-    if (!pending_call) {
-        int fixed = _PyCode_IRFixed(code);
-        for (int slot = fixed; slot < nslots; slot++) {
-            if (!register_plan_has(&plan, slot - fixed)) {
-                retired[nretired++] = frame->base[slot];
-                frame->base[slot] = PyValue_NULL;
-            }
+    int fixed = _PyCode_IRFixed(code);
+    for (int slot = fixed; slot < nslots; slot++) {
+        if (!register_plan_has(&plan, slot - fixed)) {
+            retired[nretired++] = frame->base[slot];
+            frame->base[slot] = PyValue_NULL;
         }
     }
     for (int i = 0; i < code->co_nlocalsplus; i++) {
@@ -3909,10 +3889,6 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
     self->f_frame->return_pc = _PyFrame_InstrAt(self->f_frame, best_addr);
     self->f_source_event = -1;
     self->f_source_event_error = -1;
-    if (pending_call) {
-        self->f_frame->pending_redirect = 1;
-        return 0;
-    }
     self->f_frame->instr_ptr = self->f_frame->return_pc;
     _PyEval_InvalidateSourceErrors(PyThreadState_GET(), self->f_frame);
     /* All surplus owners are detached before the first callback. A nested
@@ -4038,13 +4014,13 @@ frame_dealloc(PyObject *op)
      * callback; the untracked object's fields are not conservative roots. */
     PyObject *observers[] = {
         (PyObject *)f->f_back, f->f_trace, f->f_extra_locals,
-        f->f_locals_cache, f->f_overwritten_fast_locals,
+        f->f_locals_cache, f->f_parked,
     };
     f->f_back = NULL;
     f->f_trace = NULL;
     f->f_extra_locals = NULL;
     f->f_locals_cache = NULL;
-    f->f_overwritten_fast_locals = NULL;
+    f->f_parked = NULL;
 
     /* GH-106092: If f->f_frame was on the stack and we reached the maximum
      * nesting depth for deallocations, the trashcan may have delayed this
@@ -4073,7 +4049,7 @@ frame_traverse(PyObject *op, visitproc visit, void *arg)
     Py_VISIT(f->f_trace);
     Py_VISIT(f->f_extra_locals);
     Py_VISIT(f->f_locals_cache);
-    Py_VISIT(f->f_overwritten_fast_locals);
+    Py_VISIT(f->f_parked);
     if (f->f_frame->owner != FRAME_OWNED_BY_FRAME_OBJECT) {
         return 0;
     }
@@ -4089,7 +4065,7 @@ frame_tp_clear(PyObject *op)
     Py_CLEAR(f->f_trace);
     Py_CLEAR(f->f_extra_locals);
     Py_CLEAR(f->f_locals_cache);
-    Py_CLEAR(f->f_overwritten_fast_locals);
+    Py_CLEAR(f->f_parked);
 
     _PyFrame_ClearLocals(f->f_frame);
     return 0;
@@ -4236,7 +4212,7 @@ _PyFrame_New_NoTrack(PyCodeObject *code)
     f->f_lineno_generation = 0;
     f->f_extra_locals = NULL;
     f->f_locals_cache = NULL;
-    f->f_overwritten_fast_locals = NULL;
+    f->f_parked = NULL;
     f->f_weakreflist = NULL;
     return f;
 }

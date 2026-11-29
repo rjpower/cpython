@@ -122,7 +122,7 @@ extern helper @convert_value(%kind: Enum<ConvertKind>, %v: B)
               "set. A __str__ or __repr__ may run Python.");
 
 macro frame.ConvertAtOrigin(%kind: Enum<ConvertKind>, %a: Anchors)
-  cases(ok(%z: O), err(%e: Err), redirected(%r: Route))
+  cases(ok(%z: O), err(%e: Err))
   effects(runs_python, raises, releases)
   feedback()
   borrows(a)
@@ -131,12 +131,7 @@ macro frame.ConvertAtOrigin(%kind: Enum<ConvertKind>, %a: Anchors)
   %arg = call.Leaf @arg(%a, 0) : B
   call.Leaf @convert_value(%kind, %arg) -> ok ^Check, err ^Failed
 ^Check(%value: O):
-  call.Leaf @redirect_status(%frame) -> running ^Done(%value), redirected ^Moved(%value)
-^Done(%kept: O):
-  cf.Exit ok(%kept)
-^Moved(%r: Route, %dropped: O):
-  call.Leaf @discard_result(%dropped) : Unit
-  cf.Exit redirected(%r)
+  cf.Exit ok(%value)
 ^Failed(%e: Err):
   cf.Exit err(%e)
 }
@@ -144,20 +139,17 @@ macro frame.ConvertAtOrigin(%kind: Enum<ConvertKind>, %a: Anchors)
 arm py.Convert.Text shared
   effects(runs_python, writes, allocates, raises, releases on (dst))
   feedback()
-  exits(next, raise, redirect)
+  exits(next, raise)
 {
 ^entry:
   %a = call.Leaf @anchor_for_call([value]) : Anchors
-  frame.ConvertAtOrigin %kind, %a -> ok ^Finish, err ^Failed, redirected ^Gone
+  frame.ConvertAtOrigin %kind, %a -> ok ^Finish, err ^Failed
 ^Finish(%z: O):
   frame.Publish {dst = %z} retire [roots %a, spent value, old dst] at py.Convert.Done
   cf.Exit next
 ^Failed(%e: Err):
   %saved = call.Leaf @retire_failed_call(%a, [value], %e) : Err
   cf.Raise py.Convert.Failed, %saved
-^Gone(%route: Route):
-  %current_route = call.Leaf @retire_abandoned(%a, %route) : Route
-  cf.Exit redirect(%current_route)
 }
 
 // Format: format(value) or format(value, spec).  An exact str formats as
@@ -199,7 +191,7 @@ extern helper @format_value(%v: B, %s: B)
               "exception set. A __format__ may run Python.");
 
 macro frame.FormatPlainAtOrigin(%a: Anchors)
-  cases(ok(%z: O), err(%e: Err), redirected(%r: Route))
+  cases(ok(%z: O), err(%e: Err))
   effects(runs_python, raises, releases)
   feedback()
   borrows(a)
@@ -208,18 +200,13 @@ macro frame.FormatPlainAtOrigin(%a: Anchors)
   %arg = call.Leaf @arg(%a, 0) : B
   call.Leaf @format_plain(%arg) -> ok ^Check, err ^Failed
 ^Check(%value: O):
-  call.Leaf @redirect_status(%frame) -> running ^Done(%value), redirected ^Moved(%value)
-^Done(%kept: O):
-  cf.Exit ok(%kept)
-^Moved(%r: Route, %dropped: O):
-  call.Leaf @discard_result(%dropped) : Unit
-  cf.Exit redirected(%r)
+  cf.Exit ok(%value)
 ^Failed(%e: Err):
   cf.Exit err(%e)
 }
 
 macro frame.FormatValueAtOrigin(%a: Anchors)
-  cases(ok(%z: O), err(%e: Err), redirected(%r: Route))
+  cases(ok(%z: O), err(%e: Err))
   effects(runs_python, raises, releases)
   feedback()
   borrows(a)
@@ -229,12 +216,7 @@ macro frame.FormatValueAtOrigin(%a: Anchors)
   %arg1 = call.Leaf @arg(%a, 1) : B
   call.Leaf @format_value(%arg, %arg1) -> ok ^Check, err ^Failed
 ^Check(%value: O):
-  call.Leaf @redirect_status(%frame) -> running ^Done(%value), redirected ^Moved(%value)
-^Done(%kept: O):
-  cf.Exit ok(%kept)
-^Moved(%r: Route, %dropped: O):
-  call.Leaf @discard_result(%dropped) : Unit
-  cf.Exit redirected(%r)
+  cf.Exit ok(%value)
 ^Failed(%e: Err):
   cf.Exit err(%e)
 }
@@ -242,37 +224,31 @@ macro frame.FormatValueAtOrigin(%a: Anchors)
 arm py.Format.Simple shared
   effects(runs_python, writes, allocates, raises, releases on (dst))
   feedback()
-  exits(next, raise, redirect)
+  exits(next, raise)
 {
 ^entry:
   %a = call.Leaf @anchor_for_call([value]) : Anchors
-  frame.FormatPlainAtOrigin %a -> ok ^Finish, err ^Failed, redirected ^Gone
+  frame.FormatPlainAtOrigin %a -> ok ^Finish, err ^Failed
 ^Finish(%z: O):
   frame.Publish {dst = %z} retire [roots %a, spent value, old dst] at py.Format.Done
   cf.Exit next
 ^Failed(%e: Err):
   %saved = call.Leaf @retire_failed_call(%a, [value], %e) : Err
   cf.Raise py.Format.Failed, %saved
-^Gone(%route: Route):
-  %current_route = call.Leaf @retire_abandoned(%a, %route) : Route
-  cf.Exit redirect(%current_route)
 }
 
 arm py.FormatSpec.Value shared
   effects(runs_python, writes, allocates, raises, releases on (dst))
   feedback()
-  exits(next, raise, redirect)
+  exits(next, raise)
 {
 ^entry:
   %a = call.Leaf @anchor_for_call([value, spec]) : Anchors
-  frame.FormatValueAtOrigin %a -> ok ^Finish, err ^Failed, redirected ^Gone
+  frame.FormatValueAtOrigin %a -> ok ^Finish, err ^Failed
 ^Finish(%z: O):
   frame.Publish {dst = %z} retire [roots %a, spent spec, spent value, old dst] at py.FormatSpec.Done
   cf.Exit next
 ^Failed(%e: Err):
   %saved = call.Leaf @retire_failed_call(%a, [spec, value], %e) : Err
   cf.Raise py.FormatSpec.Failed, %saved
-^Gone(%route: Route):
-  %current_route = call.Leaf @retire_abandoned(%a, %route) : Route
-  cf.Exit redirect(%current_route)
 }

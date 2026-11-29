@@ -111,7 +111,7 @@ extern helper @slice_from_parts(parts: Span<Src>)
 // Each macro runs its row once on the anchored operands.  A redirect that
 // won while Python ran discharges the result that was not committed.
 macro frame.GetitemAtOrigin(%a: Anchors)
-  cases(ok(%z: O), err(%e: Err), redirected(%r: Route))
+  cases(ok(%z: O), err(%e: Err))
   effects(runs_python, raises, releases)
   feedback()
   borrows(a)
@@ -121,18 +121,13 @@ macro frame.GetitemAtOrigin(%a: Anchors)
   %arg1 = call.Leaf @arg(%a, 1) : B
   call.Leaf @_PyEval_value_subscript(%arg, %arg1) -> ok ^Check, err ^Failed
 ^Check(%value: O):
-  call.Leaf @redirect_status(%frame) -> running ^Done(%value), redirected ^Moved(%value)
-^Done(%kept: O):
-  cf.Exit ok(%kept)
-^Moved(%r: Route, %dropped: O):
-  call.Leaf @discard_result(%dropped) : Unit
-  cf.Exit redirected(%r)
+  cf.Exit ok(%value)
 ^Failed(%e: Err):
   cf.Exit err(%e)
 }
 
 macro frame.BinarySliceAtOrigin(%a: Anchors)
-  cases(ok(%z: O), err(%e: Err), redirected(%r: Route))
+  cases(ok(%z: O), err(%e: Err))
   effects(runs_python, raises, releases)
   feedback()
   borrows(a)
@@ -143,18 +138,13 @@ macro frame.BinarySliceAtOrigin(%a: Anchors)
   %arg2 = call.Leaf @arg(%a, 2) : B
   call.Leaf @value_binary_slice(%arg, %arg1, %arg2) -> ok ^Check, err ^Failed
 ^Check(%value: O):
-  call.Leaf @redirect_status(%frame) -> running ^Done(%value), redirected ^Moved(%value)
-^Done(%kept: O):
-  cf.Exit ok(%kept)
-^Moved(%r: Route, %dropped: O):
-  call.Leaf @discard_result(%dropped) : Unit
-  cf.Exit redirected(%r)
+  cf.Exit ok(%value)
 ^Failed(%e: Err):
   cf.Exit err(%e)
 }
 
 macro frame.SetitemAtOrigin(%a: Anchors)
-  cases(ok(), err(%e: Err), redirected(%r: Route))
+  cases(ok(), err(%e: Err))
   effects(runs_python, raises)
   feedback()
   borrows(a)
@@ -165,17 +155,13 @@ macro frame.SetitemAtOrigin(%a: Anchors)
   %arg2 = call.Leaf @arg(%a, 2) : B
   call.Leaf @value_set_item(%arg, %arg1, %arg2) -> ok ^Check, err ^Failed
 ^Check:
-  call.Leaf @redirect_status(%frame) -> running ^Done, redirected ^Moved
-^Done:
   cf.Exit ok
-^Moved(%r: Route):
-  cf.Exit redirected(%r)
 ^Failed(%e: Err):
   cf.Exit err(%e)
 }
 
 macro frame.DelitemAtOrigin(%a: Anchors)
-  cases(ok(), err(%e: Err), redirected(%r: Route))
+  cases(ok(), err(%e: Err))
   effects(runs_python, raises)
   feedback()
   borrows(a)
@@ -185,17 +171,13 @@ macro frame.DelitemAtOrigin(%a: Anchors)
   %arg1 = call.Leaf @arg(%a, 1) : B
   call.Leaf @value_del_item(%arg, %arg1) -> ok ^Check, err ^Failed
 ^Check:
-  call.Leaf @redirect_status(%frame) -> running ^Done, redirected ^Moved
-^Done:
   cf.Exit ok
-^Moved(%r: Route):
-  cf.Exit redirected(%r)
 ^Failed(%e: Err):
   cf.Exit err(%e)
 }
 
 macro frame.StoreSliceAtOrigin(%a: Anchors)
-  cases(ok(), err(%e: Err), redirected(%r: Route))
+  cases(ok(), err(%e: Err))
   effects(runs_python, raises)
   feedback()
   borrows(a)
@@ -207,11 +189,7 @@ macro frame.StoreSliceAtOrigin(%a: Anchors)
   %arg3 = call.Leaf @arg(%a, 3) : B
   call.Leaf @value_store_slice(%arg, %arg1, %arg2, %arg3) -> ok ^Check, err ^Failed
 ^Check:
-  call.Leaf @redirect_status(%frame) -> running ^Done, redirected ^Moved
-^Done:
   cf.Exit ok
-^Moved(%r: Route):
-  cf.Exit redirected(%r)
 ^Failed(%e: Err):
   cf.Exit err(%e)
 }
@@ -265,7 +243,7 @@ arm py.GetItem.Getitem split
 arm py.GetItem.Generic split
   effects(runs_python, reads, writes, raises, releases on (dst), switches_frame)
   feedback(read(entry), write(entry), write(handler))
-  exits(next, again, enter, raise, redirect)
+  exits(next, again, enter, raise)
 {
 ^entry:
   fb.AdaptBeforeUseGetitem %fb, obj, key -> run ^Run, changed ^Retry
@@ -282,22 +260,19 @@ arm py.GetItem.Generic split
   frame.Enter %c resume py.GetItem.Returned
 ^Lookup:
   %a = call.Leaf @anchor_for_call([obj, key]) : Anchors
-  frame.GetitemAtOrigin %a -> ok ^Result, err ^Failed, redirected ^Gone
+  frame.GetitemAtOrigin %a -> ok ^Result, err ^Failed
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [roots %a, spent key, spent obj, old dst] at py.GetItem.Done
   cf.Exit next
 ^Failed(%e: Err):
   %saved = call.Leaf @retire_failed_call(%a, [key, obj], %e) : Err
   cf.Raise py.GetItem.Failed, %saved
-^Gone(%route: Route):
-  %current_route = call.Leaf @retire_abandoned(%a, %route) : Route
-  cf.Exit redirect(%current_route)
 }
 
 arm py.SetItem.Generic shared
   effects(runs_python, raises)
   feedback(read(entry), write(entry), write(handler))
-  exits(next, again, raise, redirect)
+  exits(next, again, raise)
 {
 ^entry:
   fb.AdaptBeforeUseSetitem %fb, obj, key -> run ^Run, changed ^Retry
@@ -305,45 +280,39 @@ arm py.SetItem.Generic shared
   cf.Exit again(%t)
 ^Run:
   %a = call.Leaf @anchor_for_call([obj, key, value]) : Anchors
-  frame.SetitemAtOrigin %a -> ok ^Result, err ^Failed, redirected ^Gone
+  frame.SetitemAtOrigin %a -> ok ^Result, err ^Failed
 ^Result:
   frame.Publish {} retire [roots %a, spent key, spent obj, spent value] at py.SetItem.Done
   cf.Exit next
 ^Failed(%e: Err):
   %saved = call.Leaf @retire_failed_call(%a, [key, obj, value], %e) : Err
   cf.Raise py.SetItem.Failed, %saved
-^Gone(%route: Route):
-  %current_route = call.Leaf @retire_abandoned(%a, %route) : Route
-  cf.Exit redirect(%current_route)
 }
 
 arm py.DelItem.Generic shared
   effects(runs_python, raises)
   feedback()
-  exits(next, raise, redirect)
+  exits(next, raise)
 {
 ^entry:
   %a = call.Leaf @anchor_for_call([obj, key]) : Anchors
-  frame.DelitemAtOrigin %a -> ok ^Result, err ^Failed, redirected ^Gone
+  frame.DelitemAtOrigin %a -> ok ^Result, err ^Failed
 ^Result:
   frame.Publish {} retire [roots %a, spent key, spent obj] at py.DelItem.Done
   cf.Exit next
 ^Failed(%e: Err):
   %saved = call.Leaf @retire_failed_call(%a, [key, obj], %e) : Err
   cf.Raise py.DelItem.Failed, %saved
-^Gone(%route: Route):
-  %current_route = call.Leaf @retire_abandoned(%a, %route) : Route
-  cf.Exit redirect(%current_route)
 }
 
 arm py.SliceRead.Generic shared
   effects(runs_python, raises, releases on (dst))
   feedback()
-  exits(next, raise, redirect)
+  exits(next, raise)
 {
 ^entry:
   %a = call.Leaf @anchor_for_call([obj, start, stop]) : Anchors
-  frame.BinarySliceAtOrigin %a -> ok ^Result, err ^Failed, redirected ^Gone
+  frame.BinarySliceAtOrigin %a -> ok ^Result, err ^Failed
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [roots %a, spent stop, spent start, spent obj,
       old dst] at py.SliceRead.Done
@@ -351,19 +320,16 @@ arm py.SliceRead.Generic shared
 ^Failed(%e: Err):
   %saved = call.Leaf @retire_failed_call(%a, [stop, start, obj], %e) : Err
   cf.Raise py.SliceRead.Failed, %saved
-^Gone(%route: Route):
-  %current_route = call.Leaf @retire_abandoned(%a, %route) : Route
-  cf.Exit redirect(%current_route)
 }
 
 arm py.SliceWrite.Generic shared
   effects(runs_python, raises)
   feedback()
-  exits(next, raise, redirect)
+  exits(next, raise)
 {
 ^entry:
   %a = call.Leaf @anchor_for_call([obj, start, stop, value]) : Anchors
-  frame.StoreSliceAtOrigin %a -> ok ^Result, err ^Failed, redirected ^Gone
+  frame.StoreSliceAtOrigin %a -> ok ^Result, err ^Failed
 ^Result:
   frame.Publish {} retire [roots %a, spent stop, spent start, spent obj,
       spent value] at py.SliceWrite.Done
@@ -371,9 +337,6 @@ arm py.SliceWrite.Generic shared
 ^Failed(%e: Err):
   %saved = call.Leaf @retire_failed_call(%a, [stop, start, obj, value], %e) : Err
   cf.Raise py.SliceWrite.Failed, %saved
-^Gone(%route: Route):
-  %current_route = call.Leaf @retire_abandoned(%a, %route) : Route
-  cf.Exit redirect(%current_route)
 }
 
 arm py.BuildSlice.Generic shared
@@ -553,7 +516,7 @@ extern helper @dict_store(%v: B, %k: B, %x: B)
               "__hash__, __eq__ of keys.");
 
 macro frame.ListSliceAtOrigin(%a: Anchors)
-  cases(ok(%z: O), err(%e: Err), redirected(%r: Route))
+  cases(ok(%z: O), err(%e: Err))
   effects(runs_python, raises, releases)
   feedback()
   borrows(a)
@@ -563,18 +526,13 @@ macro frame.ListSliceAtOrigin(%a: Anchors)
   %arg1 = call.Leaf @arg(%a, 1) : B
   call.Leaf @list_slice(%arg, %arg1) -> ok ^Check, err ^Failed
 ^Check(%value: O):
-  call.Leaf @redirect_status(%frame) -> running ^Done(%value), redirected ^Moved(%value)
-^Done(%kept: O):
-  cf.Exit ok(%kept)
-^Moved(%r: Route, %dropped: O):
-  call.Leaf @discard_result(%dropped) : Unit
-  cf.Exit redirected(%r)
+  cf.Exit ok(%value)
 ^Failed(%e: Err):
   cf.Exit err(%e)
 }
 
 macro frame.DictStoreAtOrigin(%a: Anchors)
-  cases(ok(), err(%e: Err), redirected(%r: Route))
+  cases(ok(), err(%e: Err))
   effects(runs_python, raises)
   feedback()
   borrows(a)
@@ -585,11 +543,7 @@ macro frame.DictStoreAtOrigin(%a: Anchors)
   %arg2 = call.Leaf @arg(%a, 2) : B
   call.Leaf @dict_store(%arg, %arg1, %arg2) -> ok ^Check, err ^Failed
 ^Check:
-  call.Leaf @redirect_status(%frame) -> running ^Done, redirected ^Moved
-^Done:
   cf.Exit ok
-^Moved(%r: Route):
-  cf.Exit redirected(%r)
 ^Failed(%e: Err):
   cf.Exit err(%e)
 }
@@ -778,7 +732,7 @@ arm py.GetItem.UnicodeAsciiChar inline entry(unicode_char)
 arm py.GetItem.ListSlice shared over(locals: TTT; rest) entry(list_slice)
   effects(runs_python, raises, releases on (dst))
   feedback()
-  exits(next, miss, raise, redirect)
+  exits(next, miss, raise)
 {
 ^entry:
   %l = frame.Use obj : B
@@ -788,22 +742,19 @@ arm py.GetItem.ListSlice shared over(locals: TTT; rest) entry(list_slice)
   %exact_slice = obj.ExactSlice %s : Bool
   cf.Check %exact_slice
   %a = call.Leaf @anchor_for_call([obj, key]) : Anchors
-  frame.ListSliceAtOrigin %a -> ok ^Result, err ^Failed, redirected ^Gone
+  frame.ListSliceAtOrigin %a -> ok ^Result, err ^Failed
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [roots %a, spent key, spent obj, old dst] at py.GetItem.Done
   cf.Exit next
 ^Failed(%e: Err):
   %saved = call.Leaf @retire_failed_call(%a, [key, obj], %e) : Err
   cf.Raise py.GetItem.Failed, %saved
-^Gone(%route: Route):
-  %current_route = call.Leaf @retire_abandoned(%a, %route) : Route
-  cf.Exit redirect(%current_route)
 }
 
 arm py.GetItem.Dict inline over(locals: TTL, TTT; rest) entry(dict)
   effects(runs_python, raises, writes, releases on (dst))
   feedback()
-  exits(next, miss, raise, redirect)
+  exits(next, miss, raise)
 {
 ^entry:
   %l = frame.Use obj : B
@@ -816,22 +767,19 @@ arm py.GetItem.Dict inline over(locals: TTL, TTT; rest) entry(dict)
   cf.Exit next
 ^Slow:
   %a = call.Leaf @anchor_for_call([obj, key]) : Anchors
-  frame.GetitemAtOrigin %a -> ok ^Result, err ^Failed, redirected ^Gone
+  frame.GetitemAtOrigin %a -> ok ^Result, err ^Failed
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [roots %a, spent key, spent obj, old dst] at py.GetItem.Done
   cf.Exit next
 ^Failed(%e: Err):
   %saved = call.Leaf @retire_failed_call(%a, [key, obj], %e) : Err
   cf.Raise py.GetItem.Failed, %saved
-^Gone(%route: Route):
-  %current_route = call.Leaf @retire_abandoned(%a, %route) : Route
-  cf.Exit redirect(%current_route)
 }
 
 arm py.SetItem.ListIndex inline over(locals: TLT, TTT; rest) entry(list_index)
   effects(reads, writes, releases, runs_python, raises)
   feedback()
-  exits(next, miss, raise, redirect)
+  exits(next, miss, raise)
 {
 ^entry:
   %l = frame.Use obj : B
@@ -849,36 +797,30 @@ arm py.SetItem.ListIndex inline over(locals: TLT, TTT; rest) entry(list_index)
   cf.Exit next
 ^Slow:
   %a = call.Leaf @anchor_for_call([obj, key, value]) : Anchors
-  frame.SetitemAtOrigin %a -> ok ^Slowed, err ^Failed, redirected ^Gone
+  frame.SetitemAtOrigin %a -> ok ^Slowed, err ^Failed
 ^Slowed:
   frame.Publish {} retire [roots %a, spent key, spent obj, spent value] at py.SetItem.Done
   cf.Exit next
 ^Failed(%e: Err):
   %saved = call.Leaf @retire_failed_call(%a, [key, obj, value], %e) : Err
   cf.Raise py.SetItem.Failed, %saved
-^Gone(%route: Route):
-  %current_route = call.Leaf @retire_abandoned(%a, %route) : Route
-  cf.Exit redirect(%current_route)
 }
 
 arm py.SetItem.Dict inline entry(dict)
   effects(runs_python, raises)
   feedback()
-  exits(next, miss, raise, redirect)
+  exits(next, miss, raise)
 {
 ^entry:
   %l = frame.Use obj : B
   %dict_assign_slot = obj.DictAssignSlot %l : Bool
   cf.Check %dict_assign_slot
   %a = call.Leaf @anchor_for_call([obj, key, value]) : Anchors
-  frame.DictStoreAtOrigin %a -> ok ^Result, err ^Failed, redirected ^Gone
+  frame.DictStoreAtOrigin %a -> ok ^Result, err ^Failed
 ^Result:
   frame.Publish {} retire [roots %a, spent key, spent obj, spent value] at py.SetItem.Done
   cf.Exit next
 ^Failed(%e: Err):
   %saved = call.Leaf @retire_failed_call(%a, [key, obj, value], %e) : Err
   cf.Raise py.SetItem.Failed, %saved
-^Gone(%route: Route):
-  %current_route = call.Leaf @retire_abandoned(%a, %route) : Route
-  cf.Exit redirect(%current_route)
 }

@@ -2,7 +2,7 @@
 // won while Python ran discharges the result that was not committed and
 // hands the route back.
 macro frame.BinaryAtOrigin(%op: Enum<Numeric>, %a: Anchors)
-  cases(ok(%z: O), err(%e: Err), redirected(%r: Route))
+  cases(ok(%z: O), err(%e: Err))
   effects(runs_python, raises, releases)
   feedback()
   borrows(a)
@@ -12,12 +12,7 @@ macro frame.BinaryAtOrigin(%op: Enum<Numeric>, %a: Anchors)
   %arg1 = call.Leaf @arg(%a, 1) : B
   call.Leaf @_PyEval_value_binary_op(%op, %arg, %arg1) -> ok ^Check, err ^Failed
 ^Check(%value: O):
-  call.Leaf @redirect_status(%frame) -> running ^Done(%value), redirected ^Moved(%value)
-^Done(%kept: O):
-  cf.Exit ok(%kept)
-^Moved(%r: Route, %dropped: O):
-  call.Leaf @discard_result(%dropped) : Unit
-  cf.Exit redirected(%r)
+  cf.Exit ok(%value)
 ^Failed(%e: Err):
   cf.Exit err(%e)
 }
@@ -25,7 +20,7 @@ macro frame.BinaryAtOrigin(%op: Enum<Numeric>, %a: Anchors)
 // Records the descriptor's action once on the anchored operands, as
 // binary_at_origin does for the generic operation.
 macro frame.ExtensionAtOrigin(%f: Fb<Binary>, %a: Anchors)
-  cases(ok(%z: O), err(%e: Err), redirected(%r: Route))
+  cases(ok(%z: O), err(%e: Err))
   effects(runs_python, raises, releases)
   feedback(read(entry.descr))
   borrows(a)
@@ -35,12 +30,7 @@ macro frame.ExtensionAtOrigin(%f: Fb<Binary>, %a: Anchors)
   %arg1 = call.Leaf @arg(%a, 1) : B
   call.Leaf @run_extension(%f, %arg, %arg1) -> ok ^Check, err ^Failed
 ^Check(%value: O):
-  call.Leaf @redirect_status(%frame) -> running ^Done(%value), redirected ^Moved(%value)
-^Done(%kept: O):
-  cf.Exit ok(%kept)
-^Moved(%r: Route, %dropped: O):
-  call.Leaf @discard_result(%dropped) : Unit
-  cf.Exit redirected(%r)
+  cf.Exit ok(%value)
 ^Failed(%e: Err):
   cf.Exit err(%e)
 }

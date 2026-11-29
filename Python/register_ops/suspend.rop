@@ -288,7 +288,7 @@ extern helper @enter_generator(%t: Thread, %f: Frame, %g: B, %v: O)
   evidence(
     review: "ceval_shared.h _PyRop_EnterGenerator and _PyRop_EnterChain: IR_ENTER_GENERATOR's"
             "links, gen_claim (the claim of gen_may_claim's guard, a compare-and-swap"
-            "free-threaded), golden87's gen_resume loop and _PyFrame_SetResumeValue.",
+            "free-threaded), golden87's gen_resume loop and _PyFrame_SetReturnValue.",
     contract: "The receiver is claimed (FRAME_EXECUTING). The frame returned is the deepest of the"
               "chain that starts at the receiver's frame, whose previous is f; each level above it"
               "has its recursion debit, instr_ptr at its Send, return_slot the Send's value home"
@@ -444,7 +444,7 @@ macro fb.AdaptBeforeUseSend(%f: Fb<Iter>, %g: B, %v: B, %c: B)
 arm py.Send.Generic split
   effects(reads, writes, allocates, runs_python, raises, releases on (completed), switches_frame)
   feedback(read(entry), write(entry), write(handler))
-  exits(next, branch, enter, raise, redirect, again)
+  exits(next, branch, enter, raise, again)
 {
 ^entry:
   %send_receiver_v = frame.Use send.receiver : B
@@ -475,25 +475,12 @@ arm py.Send.Generic split
       done ^Done,
       err ^Failed
 ^Yielded(%y: O, %nc: O):
-  call.Leaf @redirect_status(%frame) -> running ^Stepped, redirected ^YieldGone
-^Stepped:
   frame.Publish {send.cursor = %nc, send.value = %y} retire [roots %a, old send.cursor,
       old send.value] at py.Send.Stepped
   cf.Exit next
-^YieldGone(%yr: Route):
-  call.Leaf @discard_result(%y) : Unit
-  call.Leaf @discard_result(%nc) : Unit
-  %yield_route = call.Leaf @retire_abandoned(%a, %yr) : Route
-  cf.Exit redirect(%yield_route)
 ^Done(%rv: O):
-  call.Leaf @redirect_status(%frame) -> running ^Finished, redirected ^DoneGone
-^Finished:
   frame.Publish {completed = %rv} retire [roots %a, spent send, old completed] at py.Send.Completed
   cf.Exit branch(%done)
-^DoneGone(%dr: Route):
-  call.Leaf @discard_result(%rv) : Unit
-  %done_route = call.Leaf @retire_abandoned(%a, %dr) : Route
-  cf.Exit redirect(%done_route)
 ^Failed(%e: Err):
   %saved = call.Leaf @retire_failed_call(%a, [], %e) : Err
   cf.Raise py.Send.Failed, %saved

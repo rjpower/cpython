@@ -753,7 +753,7 @@ extern helper @eat(s: Src)
   spends(s)
   pending;
 
-extern helper @redirect_status(%f: Frame)
+extern helper @frame_moved(%f: Frame)
   cases(running(), redirected(%r: Route))
   effects(reads)
   pending;
@@ -768,7 +768,7 @@ arm py.F.Bad split
 {
 ^entry:
   call.Leaf @eat(x) : Unit
-  call.Leaf @redirect_status(%frame) -> running ^Next, redirected ^Gone
+  call.Leaf @frame_moved(%frame) -> running ^Next, redirected ^Gone
 ^Next:
   cf.Exit next
 ^Gone(%r: Route):

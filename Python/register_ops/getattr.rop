@@ -63,7 +63,7 @@ arm py.GetAttr.Instance inline over(locals: TL; rest) entry(instance)
 // frame checked on return like binary_at_origin.  Body with the shared
 // call-boundary macros.
 macro frame.GetattrAtOrigin(%n: Name, %a: Anchors)
-  cases(ok(%z: O), err(%e: Err), redirected(%r: Route))
+  cases(ok(%z: O), err(%e: Err))
   effects(runs_python, raises, releases)
   feedback()
   borrows(a)
@@ -72,12 +72,7 @@ macro frame.GetattrAtOrigin(%n: Name, %a: Anchors)
   %arg = call.Leaf @arg(%a, 0) : B
   call.Leaf @value_getattr(%arg, %n) -> ok ^Check, err ^Failed
 ^Check(%value: O):
-  call.Leaf @redirect_status(%frame) -> running ^Done(%value), redirected ^Moved(%value)
-^Done(%kept: O):
-  cf.Exit ok(%kept)
-^Moved(%r: Route, %dropped: O):
-  call.Leaf @discard_result(%dropped) : Unit
-  cf.Exit redirected(%r)
+  cf.Exit ok(%value)
 ^Failed(%e: Err):
   cf.Exit err(%e)
 }
@@ -199,7 +194,7 @@ macro fb.AdaptBeforeUseGetattr(%f: Fb<Attr>, o: Src, %n: Name)
 // version.  The getter runs Python, so the call is anchored like Generic's;
 // a miss before it leaves the word to Generic.
 macro frame.GetsetAtOrigin(%recipe: Recipe<Attr>, %a: Anchors)
-  cases(ok(%z: O), err(%e: Err), redirected(%r: Route))
+  cases(ok(%z: O), err(%e: Err))
   effects(runs_python, raises, releases)
   feedback()
   borrows(a)
@@ -208,12 +203,7 @@ macro frame.GetsetAtOrigin(%recipe: Recipe<Attr>, %a: Anchors)
   %arg = call.Leaf @arg(%a, 0) : B
   call.Leaf @value_getset_read(%recipe, %arg) -> ok ^Check, err ^Failed
 ^Check(%value: O):
-  call.Leaf @redirect_status(%frame) -> running ^Done(%value), redirected ^Moved(%value)
-^Done(%kept: O):
-  cf.Exit ok(%kept)
-^Moved(%r: Route, %dropped: O):
-  call.Leaf @discard_result(%dropped) : Unit
-  cf.Exit redirected(%r)
+  cf.Exit ok(%value)
 ^Failed(%e: Err):
   cf.Exit err(%e)
 }
@@ -232,7 +222,7 @@ extern helper @value_getset_read(%recipe: Recipe<Attr>, %v: B)
 arm py.GetAttr.GetSet inline entry(getset)
   effects(runs_python, raises, releases on (dst))
   feedback(read(entry))
-  exits(next, miss, raise, redirect)
+  exits(next, miss, raise)
 {
 ^entry:
   call.Leaf @admitted_recipe(%fb, %name) -> hit ^Check, absent ^Miss
@@ -244,16 +234,13 @@ arm py.GetAttr.GetSet inline entry(getset)
   %instance_version = obj.InstanceVersion %o, %r : Bool
   cf.Check %instance_version
   %a = call.Leaf @anchor_for_call([obj]) : Anchors
-  frame.GetsetAtOrigin %r, %a -> ok ^Result, err ^Failed, redirected ^Gone
+  frame.GetsetAtOrigin %r, %a -> ok ^Result, err ^Failed
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [roots %a, spent obj, old dst] at py.GetAttr.Done
   cf.Exit next
 ^Failed(%e: Err):
   %saved = call.Leaf @retire_failed_call(%a, [obj], %e) : Err
   cf.Raise py.GetAttr.Failed, %saved
-^Gone(%route: Route):
-  %current_route = call.Leaf @retire_abandoned(%a, %route) : Route
-  cf.Exit redirect(%current_route)
 ^Miss:
   cf.Miss
 }
@@ -370,7 +357,7 @@ extern helper @push_attr_frame(%t: Thread, %f: Frame, %at: Site, o: Src, %n: Nam
 arm py.GetAttr.Generic split
   effects(runs_python, reads, writes, raises, releases on (dst), switches_frame)
   feedback(read(entry), write(entry), write(handler))
-  exits(next, again, enter, raise, redirect)
+  exits(next, again, enter, raise)
 {
 ^entry:
   fb.AdaptBeforeUseGetattr %fb, obj, %name -> run ^Run, changed ^Retry
@@ -387,16 +374,13 @@ arm py.GetAttr.Generic split
   frame.Enter %c resume py.GetAttr.Returned
 ^Lookup:
   %a = call.Leaf @anchor_for_call([obj]) : Anchors
-  frame.GetattrAtOrigin %name, %a -> ok ^Result, err ^Failed, redirected ^Gone
+  frame.GetattrAtOrigin %name, %a -> ok ^Result, err ^Failed
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [roots %a, spent obj, old dst] at py.GetAttr.Done
   cf.Exit next
 ^Failed(%e: Err):
   %saved = call.Leaf @retire_failed_call(%a, [obj], %e) : Err
   cf.Raise py.GetAttr.Failed, %saved
-^Gone(%route: Route):
-  %current_route = call.Leaf @retire_abandoned(%a, %route) : Route
-  cf.Exit redirect(%current_route)
 }
 
 // Shape evidence: the site's recipe when it holds a shape read
@@ -807,7 +791,7 @@ extern primitive obj.BorrowCachedValue(%r: Recipe<Attr>)
 // _PyValue_GetMethod on the receiver the anchors hold: the callable and
 // either the receiver (an unbound method) or an absent self
 macro frame.GetmethodAtOrigin(%n: Name, %a: Anchors)
-  cases(ok(%f: O, %s: Maybe<O>), err(%e: Err), redirected(%r: Route))
+  cases(ok(%f: O, %s: Maybe<O>), err(%e: Err))
   effects(runs_python, raises, releases)
   feedback()
   borrows(a)
@@ -816,15 +800,7 @@ macro frame.GetmethodAtOrigin(%n: Name, %a: Anchors)
   %arg = call.Leaf @arg(%a, 0) : B
   call.Leaf @value_getmethod(%arg, %n) -> ok ^Check, err ^Failed
 ^Check(%callable: O, %receiver: Maybe<O>):
-  call.Leaf @redirect_status(%frame) ->
-      running ^Done(%callable, %receiver),
-      redirected ^Moved(%callable, %receiver)
-^Done(%kept: O, %self_kept: Maybe<O>):
-  cf.Exit ok(%kept, %self_kept)
-^Moved(%r: Route, %dropped: O, %self_dropped: Maybe<O>):
-  call.Leaf @discard_result(%dropped) : Unit
-  call.Leaf @discard_maybe_result(%self_dropped) : Unit
-  cf.Exit redirected(%r)
+  cf.Exit ok(%callable, %receiver)
 ^Failed(%e: Err):
   cf.Exit err(%e)
 }
@@ -937,7 +913,7 @@ arm py.GetMethod.MethodValues inline over(locals: TTL; rest) entry(method_values
 arm py.GetMethod.Generic shared
   effects(runs_python, raises, releases on (callable, self_dst))
   feedback(read(entry), write(entry), write(handler))
-  exits(next, again, raise, redirect)
+  exits(next, again, raise)
 {
 ^entry:
   fb.AdaptBeforeUseGetmethod %fb, obj, %name -> run ^Run, changed ^Retry
@@ -945,7 +921,7 @@ arm py.GetMethod.Generic shared
   cf.Exit again(%t)
 ^Run:
   %a = call.Leaf @anchor_for_call([obj]) : Anchors
-  frame.GetmethodAtOrigin %name, %a -> ok ^Result, err ^Failed, redirected ^Gone
+  frame.GetmethodAtOrigin %name, %a -> ok ^Result, err ^Failed
 ^Result(%f: O, %s: Maybe<O>):
   frame.Publish {callable = %f, self_dst = %s} retire [roots %a, spent obj, old callable,
       old self_dst] at py.GetMethod.Done
@@ -953,9 +929,6 @@ arm py.GetMethod.Generic shared
 ^Failed(%e: Err):
   %saved = call.Leaf @retire_failed_call(%a, [obj], %e) : Err
   cf.Raise py.GetMethod.Failed, %saved
-^Gone(%route: Route):
-  %current_route = call.Leaf @retire_abandoned(%a, %route) : Route
-  cf.Exit redirect(%current_route)
 }
 
 // A module receiver (LOAD_ATTR_MODULE with the method bit): the attribute is

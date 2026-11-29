@@ -200,7 +200,7 @@ arm py.Add.Text shared
 arm py.Add.Extended shared
   effects(runs_python, writes, allocates, raises, releases on (dst))
   feedback(read(entry.descr))
-  exits(next, miss, raise, redirect)
+  exits(next, miss, raise)
 {
 ^entry:
   %l = frame.Use x : B
@@ -208,22 +208,19 @@ arm py.Add.Extended shared
   %extension_applies = call.Leaf @extension_applies(%fb, %l, %r) : Bool
   cf.Check %extension_applies
   %a = call.Leaf @anchor_for_call([x, y]) : Anchors
-  frame.ExtensionAtOrigin %fb, %a -> ok ^Result, err ^Failed, redirected ^Gone
+  frame.ExtensionAtOrigin %fb, %a -> ok ^Result, err ^Failed
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [roots %a, spent y, spent x, old dst] at py.Add.Done
   cf.Exit next
 ^Failed(%e: Err):
   %saved = call.Leaf @retire_failed_call(%a, [y, x], %e) : Err
   cf.Raise py.Add.OpFailed, %saved
-^Gone(%route: Route):
-  %current_route = call.Leaf @retire_abandoned(%a, %route) : Route
-  cf.Exit redirect(%current_route)
 }
 
 arm py.Add.Generic shared
   effects(runs_python, raises, releases on (dst))
   feedback(read(entry), write(entry), write(handler))
-  exits(next, again, raise, redirect)
+  exits(next, again, raise)
 {
 ^entry:
   fb.AdaptBeforeUseAdd %fb, x, y -> run ^Run, changed ^Retry
@@ -231,14 +228,11 @@ arm py.Add.Generic shared
   cf.Exit again(%t)
 ^Run:
   %a = call.Leaf @anchor_for_call([x, y]) : Anchors
-  frame.BinaryAtOrigin NB_ADD, %a -> ok ^Result, err ^Failed, redirected ^Gone
+  frame.BinaryAtOrigin NB_ADD, %a -> ok ^Result, err ^Failed
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [roots %a, spent y, spent x, old dst] at py.Add.Done
   cf.Exit next
 ^Failed(%e: Err):
   %saved = call.Leaf @retire_failed_call(%a, [y, x], %e) : Err
   cf.Raise py.Add.OpFailed, %saved
-^Gone(%route: Route):
-  %current_route = call.Leaf @retire_abandoned(%a, %route) : Route
-  cf.Exit redirect(%current_route)
 }

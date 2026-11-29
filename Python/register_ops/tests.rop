@@ -232,7 +232,7 @@ extern helper @value_contains(%c: B, %item: B)
 // that no callback moved the frame, and answers as the row does.
 
 macro frame.CompareTestAtOrigin(%relation: Enum<Relation>, %a: Anchors)
-  cases(yes(), no(), err(%e: Err), redirected(%r: Route))
+  cases(yes(), no(), err(%e: Err))
   effects(runs_python, raises)
   feedback()
   borrows(a)
@@ -242,24 +242,22 @@ macro frame.CompareTestAtOrigin(%relation: Enum<Relation>, %a: Anchors)
   %arg1 = call.Leaf @arg(%a, 1) : B
   call.Leaf @value_compare_truth(%relation, %arg, %arg1) -> yes ^Yes, no ^No, err ^Failed
 ^Yes:
-  call.Leaf @redirect_status(%frame) -> running ^Said(true), redirected ^Moved
+  cf.Goto ^Said(true)
 ^No:
-  call.Leaf @redirect_status(%frame) -> running ^Said(false), redirected ^Moved
+  cf.Goto ^Said(false)
 ^Said(%hit: Bool):
   cf.Branch %hit -> ^Is, ^Not
 ^Is:
   cf.Exit yes
 ^Not:
   cf.Exit no
-^Moved(%r: Route):
-  cf.Exit redirected(%r)
 ^Failed(%e: Err):
   cf.Exit err(%e)
 }
 
 // The comparison's value: the rich result, or its bool
 macro frame.CompareAtOrigin(%relation: Enum<Relation>, %result: Enum<CompareResult>, %a: Anchors)
-  cases(ok(%z: O), err(%e: Err), redirected(%r: Route))
+  cases(ok(%z: O), err(%e: Err))
   effects(runs_python, raises, releases)
   feedback()
   borrows(a)
@@ -272,28 +270,21 @@ macro frame.CompareAtOrigin(%relation: Enum<Relation>, %result: Enum<CompareResu
   %arg1 = call.Leaf @arg(%a, 1) : B
   call.Leaf @value_compare(%relation, %arg, %arg1) -> ok ^Check, err ^Failed
 ^Check(%value: O):
-  call.Leaf @redirect_status(%frame) -> running ^Done(%value), redirected ^Moved(%value)
-^Done(%kept: O):
-  cf.Exit ok(%kept)
-^Moved(%r: Route, %dropped: O):
-  call.Leaf @discard_result(%dropped) : Unit
-  cf.Exit redirected(%r)
+  cf.Exit ok(%value)
 ^Truth:
-  frame.CompareTestAtOrigin %relation, %a -> yes ^Yes, no ^No, err ^Failed, redirected ^TruthMoved
+  frame.CompareTestAtOrigin %relation, %a -> yes ^Yes, no ^No, err ^Failed
 ^Yes:
   %truth_object = val.TruthObject true, false : O
   cf.Exit ok(%truth_object)
 ^No:
   %truth_object1 = val.TruthObject false, false : O
   cf.Exit ok(%truth_object1)
-^TruthMoved(%tr: Route):
-  cf.Exit redirected(%tr)
 ^Failed(%e: Err):
   cf.Exit err(%e)
 }
 
 macro frame.SetTestAtOrigin(%a: Anchors)
-  cases(yes(), no(), err(%e: Err), redirected(%r: Route))
+  cases(yes(), no(), err(%e: Err))
   effects(runs_python, raises)
   feedback()
   borrows(a)
@@ -303,23 +294,21 @@ macro frame.SetTestAtOrigin(%a: Anchors)
   %arg1 = call.Leaf @arg(%a, 0) : B
   call.Leaf @set_contains(%arg, %arg1) -> yes ^Yes, no ^No, err ^Failed
 ^Yes:
-  call.Leaf @redirect_status(%frame) -> running ^Said(true), redirected ^Moved
+  cf.Goto ^Said(true)
 ^No:
-  call.Leaf @redirect_status(%frame) -> running ^Said(false), redirected ^Moved
+  cf.Goto ^Said(false)
 ^Said(%hit: Bool):
   cf.Branch %hit -> ^Is, ^Not
 ^Is:
   cf.Exit yes
 ^Not:
   cf.Exit no
-^Moved(%r: Route):
-  cf.Exit redirected(%r)
 ^Failed(%e: Err):
   cf.Exit err(%e)
 }
 
 macro frame.DictTestAtOrigin(%a: Anchors)
-  cases(yes(), no(), err(%e: Err), redirected(%r: Route))
+  cases(yes(), no(), err(%e: Err))
   effects(runs_python, raises)
   feedback()
   borrows(a)
@@ -329,23 +318,21 @@ macro frame.DictTestAtOrigin(%a: Anchors)
   %arg1 = call.Leaf @arg(%a, 0) : B
   call.Leaf @dict_contains(%arg, %arg1) -> yes ^Yes, no ^No, err ^Failed
 ^Yes:
-  call.Leaf @redirect_status(%frame) -> running ^Said(true), redirected ^Moved
+  cf.Goto ^Said(true)
 ^No:
-  call.Leaf @redirect_status(%frame) -> running ^Said(false), redirected ^Moved
+  cf.Goto ^Said(false)
 ^Said(%hit: Bool):
   cf.Branch %hit -> ^Is, ^Not
 ^Is:
   cf.Exit yes
 ^Not:
   cf.Exit no
-^Moved(%r: Route):
-  cf.Exit redirected(%r)
 ^Failed(%e: Err):
   cf.Exit err(%e)
 }
 
 macro frame.SequenceTestAtOrigin(%a: Anchors)
-  cases(yes(), no(), err(%e: Err), redirected(%r: Route))
+  cases(yes(), no(), err(%e: Err))
   effects(runs_python, raises)
   feedback()
   borrows(a)
@@ -355,23 +342,21 @@ macro frame.SequenceTestAtOrigin(%a: Anchors)
   %arg1 = call.Leaf @arg(%a, 0) : B
   call.Leaf @sequence_contains(%arg, %arg1) -> yes ^Yes, no ^No, err ^Failed
 ^Yes:
-  call.Leaf @redirect_status(%frame) -> running ^Said(true), redirected ^Moved
+  cf.Goto ^Said(true)
 ^No:
-  call.Leaf @redirect_status(%frame) -> running ^Said(false), redirected ^Moved
+  cf.Goto ^Said(false)
 ^Said(%hit: Bool):
   cf.Branch %hit -> ^Is, ^Not
 ^Is:
   cf.Exit yes
 ^Not:
   cf.Exit no
-^Moved(%r: Route):
-  cf.Exit redirected(%r)
 ^Failed(%e: Err):
   cf.Exit err(%e)
 }
 
 macro frame.ContainsTestAtOrigin(%a: Anchors)
-  cases(yes(), no(), err(%e: Err), redirected(%r: Route))
+  cases(yes(), no(), err(%e: Err))
   effects(runs_python, raises)
   feedback()
   borrows(a)
@@ -381,17 +366,15 @@ macro frame.ContainsTestAtOrigin(%a: Anchors)
   %arg1 = call.Leaf @arg(%a, 0) : B
   call.Leaf @value_contains(%arg, %arg1) -> yes ^Yes, no ^No, err ^Failed
 ^Yes:
-  call.Leaf @redirect_status(%frame) -> running ^Said(true), redirected ^Moved
+  cf.Goto ^Said(true)
 ^No:
-  call.Leaf @redirect_status(%frame) -> running ^Said(false), redirected ^Moved
+  cf.Goto ^Said(false)
 ^Said(%hit: Bool):
   cf.Branch %hit -> ^Is, ^Not
 ^Is:
   cf.Exit yes
 ^Not:
   cf.Exit no
-^Moved(%r: Route):
-  cf.Exit redirected(%r)
 ^Failed(%e: Err):
   cf.Exit err(%e)
 }
@@ -610,7 +593,7 @@ arm py.Compare.Str shared over(relation: EQ, NE)
 arm py.Compare.Generic shared
   effects(reads, runs_python, writes, releases on (dst), raises)
   feedback(read(entry), write(entry), write(handler))
-  exits(next, again, raise, redirect)
+  exits(next, again, raise)
 {
 ^entry:
   fb.AdaptBeforeUseCompare %fb, x, y, %relation -> run ^Run, changed ^Retry
@@ -618,16 +601,13 @@ arm py.Compare.Generic shared
   cf.Exit again(%tk)
 ^Run:
   %a = call.Leaf @anchor_for_call([x, y]) : Anchors
-  frame.CompareAtOrigin %relation, %result, %a -> ok ^Finish, err ^Failed, redirected ^Gone
+  frame.CompareAtOrigin %relation, %result, %a -> ok ^Finish, err ^Failed
 ^Finish(%z: O):
   frame.Publish {dst = %z} retire [roots %a, spent y, spent x, old dst] at py.Compare.Done
   cf.Exit next
 ^Failed(%e: Err):
   %saved = call.Leaf @retire_failed_call(%a, [y, x], %e) : Err
   cf.Raise py.Compare.Failed, %saved
-^Gone(%route: Route):
-  %current_route = call.Leaf @retire_abandoned(%a, %route) : Route
-  cf.Exit redirect(%current_route)
 }
 
 // Identity
@@ -653,14 +633,14 @@ arm py.Identity.Test inline
 arm py.Contains.Set shared
   effects(reads, runs_python, writes, releases on (dst), raises)
   feedback()
-  exits(next, miss, raise, redirect)
+  exits(next, miss, raise)
 {
 ^entry:
   %container_v = frame.Use container : B
   %exact_any_set = obj.ExactAnySet %container_v : Bool
   cf.Check %exact_any_set
   %a = call.Leaf @anchor_for_call([item, container]) : Anchors
-  frame.SetTestAtOrigin %a -> yes ^Yes, no ^No, err ^Failed, redirected ^Gone
+  frame.SetTestAtOrigin %a -> yes ^Yes, no ^No, err ^Failed
 ^Yes:
   %truth_object = val.TruthObject true, %sense : O
   cf.Goto ^Finish(%truth_object)
@@ -674,22 +654,19 @@ arm py.Contains.Set shared
 ^Failed(%e: Err):
   %saved = call.Leaf @retire_failed_call(%a, [container, item], %e) : Err
   cf.Raise py.Contains.Failed, %saved
-^Gone(%route: Route):
-  %current_route = call.Leaf @retire_abandoned(%a, %route) : Route
-  cf.Exit redirect(%current_route)
 }
 
 arm py.Contains.Dict shared
   effects(reads, runs_python, writes, releases on (dst), raises)
   feedback()
-  exits(next, miss, raise, redirect)
+  exits(next, miss, raise)
 {
 ^entry:
   %container_v = frame.Use container : B
   %exact_any_dict = obj.ExactAnyDict %container_v : Bool
   cf.Check %exact_any_dict
   %a = call.Leaf @anchor_for_call([item, container]) : Anchors
-  frame.DictTestAtOrigin %a -> yes ^Yes, no ^No, err ^Failed, redirected ^Gone
+  frame.DictTestAtOrigin %a -> yes ^Yes, no ^No, err ^Failed
 ^Yes:
   %truth_object = val.TruthObject true, %sense : O
   cf.Goto ^Finish(%truth_object)
@@ -703,15 +680,12 @@ arm py.Contains.Dict shared
 ^Failed(%e: Err):
   %saved = call.Leaf @retire_failed_call(%a, [container, item], %e) : Err
   cf.Raise py.Contains.Failed, %saved
-^Gone(%route: Route):
-  %current_route = call.Leaf @retire_abandoned(%a, %route) : Route
-  cf.Exit redirect(%current_route)
 }
 
 arm py.Contains.Generic shared
   effects(reads, runs_python, writes, releases on (dst), raises)
   feedback(read(entry), write(entry), write(handler))
-  exits(next, again, raise, redirect)
+  exits(next, again, raise)
 {
 ^entry:
   fb.AdaptBeforeUseContains %fb, item, container -> run ^Run, changed ^Retry
@@ -719,7 +693,7 @@ arm py.Contains.Generic shared
   cf.Exit again(%tk)
 ^Run:
   %a = call.Leaf @anchor_for_call([item, container]) : Anchors
-  frame.ContainsTestAtOrigin %a -> yes ^Yes, no ^No, err ^Failed, redirected ^Gone
+  frame.ContainsTestAtOrigin %a -> yes ^Yes, no ^No, err ^Failed
 ^Yes:
   %truth_object = val.TruthObject true, %sense : O
   cf.Goto ^Finish(%truth_object)
@@ -733,9 +707,6 @@ arm py.Contains.Generic shared
 ^Failed(%e: Err):
   %saved = call.Leaf @retire_failed_call(%a, [container, item], %e) : Err
   cf.Raise py.Contains.Failed, %saved
-^Gone(%route: Route):
-  %current_route = call.Leaf @retire_abandoned(%a, %route) : Route
-  cf.Exit redirect(%current_route)
 }
 
 // TestBranch: the same tests, then the edge
@@ -841,14 +812,14 @@ arm py.TestBranch.Str shared over(test: TEST_EQ, TEST_NE)
 arm py.TestBranch.Set shared over(locals: TT; rest)
   effects(reads, runs_python, writes, releases, raises)
   feedback()
-  exits(next, branch, miss, raise, redirect)
+  exits(next, branch, miss, raise)
 {
 ^entry:
   %y_v = frame.Use y : B
   %exact_any_set = obj.ExactAnySet %y_v : Bool
   cf.Check %exact_any_set
   %a = call.Leaf @anchor_for_call([x, y]) : Anchors
-  frame.SetTestAtOrigin %a -> yes ^Yes, no ^No, err ^Failed, redirected ^Gone
+  frame.SetTestAtOrigin %a -> yes ^Yes, no ^No, err ^Failed
 ^Yes:
   cf.Goto ^Test(true)
 ^No:
@@ -865,22 +836,19 @@ arm py.TestBranch.Set shared over(locals: TT; rest)
 ^Failed(%e: Err):
   %saved = call.Leaf @retire_failed_call(%a, [y, x], %e) : Err
   cf.Raise py.TestBranch.Failed, %saved
-^Gone(%route: Route):
-  %current_route = call.Leaf @retire_abandoned(%a, %route) : Route
-  cf.Exit redirect(%current_route)
 }
 
 arm py.TestBranch.Dict shared
   effects(reads, runs_python, writes, releases, raises)
   feedback()
-  exits(next, branch, miss, raise, redirect)
+  exits(next, branch, miss, raise)
 {
 ^entry:
   %y_v = frame.Use y : B
   %exact_any_dict = obj.ExactAnyDict %y_v : Bool
   cf.Check %exact_any_dict
   %a = call.Leaf @anchor_for_call([x, y]) : Anchors
-  frame.DictTestAtOrigin %a -> yes ^Yes, no ^No, err ^Failed, redirected ^Gone
+  frame.DictTestAtOrigin %a -> yes ^Yes, no ^No, err ^Failed
 ^Yes:
   cf.Goto ^Test(true)
 ^No:
@@ -897,22 +865,19 @@ arm py.TestBranch.Dict shared
 ^Failed(%e: Err):
   %saved = call.Leaf @retire_failed_call(%a, [y, x], %e) : Err
   cf.Raise py.TestBranch.Failed, %saved
-^Gone(%route: Route):
-  %current_route = call.Leaf @retire_abandoned(%a, %route) : Route
-  cf.Exit redirect(%current_route)
 }
 
 arm py.TestBranch.Sequence shared
   effects(reads, runs_python, writes, releases, raises)
   feedback()
-  exits(next, branch, miss, raise, redirect)
+  exits(next, branch, miss, raise)
 {
 ^entry:
   %y_v = frame.Use y : B
   %exact_sequence = obj.ExactSequence %y_v : Bool
   cf.Check %exact_sequence
   %a = call.Leaf @anchor_for_call([x, y]) : Anchors
-  frame.SequenceTestAtOrigin %a -> yes ^Yes, no ^No, err ^Failed, redirected ^Gone
+  frame.SequenceTestAtOrigin %a -> yes ^Yes, no ^No, err ^Failed
 ^Yes:
   cf.Goto ^Test(true)
 ^No:
@@ -929,15 +894,12 @@ arm py.TestBranch.Sequence shared
 ^Failed(%e: Err):
   %saved = call.Leaf @retire_failed_call(%a, [y, x], %e) : Err
   cf.Raise py.TestBranch.Failed, %saved
-^Gone(%route: Route):
-  %current_route = call.Leaf @retire_abandoned(%a, %route) : Route
-  cf.Exit redirect(%current_route)
 }
 
 arm py.TestBranch.Generic shared
   effects(reads, runs_python, writes, releases, raises)
   feedback(read(entry), write(entry), write(handler))
-  exits(next, branch, again, raise, redirect)
+  exits(next, branch, again, raise)
 {
 ^entry:
   %test_is_identity = arith.TestIsIdentity %test : Bool
@@ -968,9 +930,9 @@ arm py.TestBranch.Generic shared
   cf.Branch %test_is_contains -> ^RunContains, ^RunCompare
 ^RunCompare:
   %rel = arith.RelationOf %test : Enum<Relation>
-  frame.CompareTestAtOrigin %rel, %a -> yes ^Yes, no ^No, err ^Failed, redirected ^Gone
+  frame.CompareTestAtOrigin %rel, %a -> yes ^Yes, no ^No, err ^Failed
 ^RunContains:
-  frame.ContainsTestAtOrigin %a -> yes ^Yes, no ^No, err ^Failed, redirected ^Gone
+  frame.ContainsTestAtOrigin %a -> yes ^Yes, no ^No, err ^Failed
 ^Yes:
   cf.Goto ^Test(true)
 ^No:
@@ -987,9 +949,6 @@ arm py.TestBranch.Generic shared
 ^Failed(%e: Err):
   %saved = call.Leaf @retire_failed_call(%a, [y, x], %e) : Err
   cf.Raise py.TestBranch.Failed, %saved
-^Gone(%route: Route):
-  %current_route = call.Leaf @retire_abandoned(%a, %route) : Route
-  cf.Exit redirect(%current_route)
 }
 
 // The observed wrapper: the generic test of any kind, the retirement of the
@@ -1037,9 +996,9 @@ arm py.TestBranch.Observed split observes
   cf.Branch %test_is_contains -> ^RunContains, ^RunCompare
 ^RunCompare:
   %rel = arith.RelationOf %test : Enum<Relation>
-  frame.CompareTestAtOrigin %rel, %a -> yes ^Yes, no ^No, err ^Failed, redirected ^Gone
+  frame.CompareTestAtOrigin %rel, %a -> yes ^Yes, no ^No, err ^Failed
 ^RunContains:
-  frame.ContainsTestAtOrigin %a -> yes ^Yes, no ^No, err ^Failed, redirected ^Gone
+  frame.ContainsTestAtOrigin %a -> yes ^Yes, no ^No, err ^Failed
 ^Yes:
   cf.Goto ^Test(true)
 ^No:
@@ -1064,7 +1023,4 @@ arm py.TestBranch.Observed split observes
 ^Failed(%e: Err):
   %saved = call.Leaf @retire_failed_call(%a, [y, x], %e) : Err
   cf.Raise py.TestBranch.Failed, %saved
-^Gone(%route: Route):
-  %current_route = call.Leaf @retire_abandoned(%a, %route) : Route
-  cf.Exit redirect(%current_route)
 }

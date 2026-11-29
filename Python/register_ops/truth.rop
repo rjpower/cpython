@@ -204,7 +204,7 @@ extern helper @validate_slot(%f: Fb<Truth>, %v: B)
 // Calls the generic test once on the anchored operand and checks the frame
 // on return, as binary_at_origin does
 macro frame.TruthAtOrigin(%a: Anchors)
-  cases(yes(), no(), err(%e: Err), redirected(%r: Route))
+  cases(yes(), no(), err(%e: Err))
   effects(runs_python, raises)
   feedback()
   borrows(a)
@@ -213,23 +213,21 @@ macro frame.TruthAtOrigin(%a: Anchors)
   %arg = call.Leaf @arg(%a, 0) : B
   call.Leaf @value_truth(%arg) -> yes ^Yes, no ^No, err ^Failed
 ^Yes:
-  call.Leaf @redirect_status(%frame) -> running ^Said(true), redirected ^Moved
+  cf.Goto ^Said(true)
 ^No:
-  call.Leaf @redirect_status(%frame) -> running ^Said(false), redirected ^Moved
+  cf.Goto ^Said(false)
 ^Said(%hit: Bool):
   cf.Branch %hit -> ^Is, ^Not
 ^Is:
   cf.Exit yes
 ^Not:
   cf.Exit no
-^Moved(%r: Route):
-  cf.Exit redirected(%r)
 ^Failed(%e: Err):
   cf.Exit err(%e)
 }
 
 macro frame.SlotTruthAtOrigin(%a: Anchors)
-  cases(yes(), no(), err(%e: Err), redirected(%r: Route))
+  cases(yes(), no(), err(%e: Err))
   effects(runs_python, raises)
   feedback()
   borrows(a)
@@ -238,17 +236,15 @@ macro frame.SlotTruthAtOrigin(%a: Anchors)
   %arg = call.Leaf @arg(%a, 0) : B
   call.Leaf @slot_truth(%arg) -> yes ^Yes, no ^No, err ^Failed
 ^Yes:
-  call.Leaf @redirect_status(%frame) -> running ^Said(true), redirected ^Moved
+  cf.Goto ^Said(true)
 ^No:
-  call.Leaf @redirect_status(%frame) -> running ^Said(false), redirected ^Moved
+  cf.Goto ^Said(false)
 ^Said(%hit: Bool):
   cf.Branch %hit -> ^Is, ^Not
 ^Is:
   cf.Exit yes
 ^Not:
   cf.Exit no
-^Moved(%r: Route):
-  cf.Exit redirected(%r)
 ^Failed(%e: Err):
   cf.Exit err(%e)
 }
@@ -510,7 +506,7 @@ arm py.Truth.Plain inline
 arm py.Truth.Slot shared
   effects(reads, runs_python, writes, releases on (dst), raises)
   feedback(read(entry.type_version))
-  exits(next, miss, raise, redirect)
+  exits(next, miss, raise)
   ensures(next.exact<bool>(dst))
 {
 ^entry:
@@ -520,7 +516,7 @@ arm py.Truth.Slot shared
   %slot_applies = call.Leaf @slot_applies(%fb, %v) : Bool
   cf.Check %slot_applies
   %a = call.Leaf @anchor_for_call([value]) : Anchors
-  frame.SlotTruthAtOrigin %a -> yes ^Yes, no ^No, err ^Failed, redirected ^Gone
+  frame.SlotTruthAtOrigin %a -> yes ^Yes, no ^No, err ^Failed
 ^Yes:
   %truth_object = val.TruthObject true, %invert : O
   cf.Goto ^Finish(%truth_object)
@@ -533,15 +529,12 @@ arm py.Truth.Slot shared
 ^Failed(%e: Err):
   %saved = call.Leaf @retire_failed_call(%a, [value], %e) : Err
   cf.Raise py.Truth.Failed, %saved
-^Gone(%route: Route):
-  %current_route = call.Leaf @retire_abandoned(%a, %route) : Route
-  cf.Exit redirect(%current_route)
 }
 
 arm py.Truth.Generic shared
   effects(reads, runs_python, writes, releases on (dst), raises)
   feedback(read(entry), write(entry), write(handler))
-  exits(next, again, raise, redirect)
+  exits(next, again, raise)
 {
 ^entry:
   fb.AdaptBeforeUseTruth %fb, value -> run ^Run, changed ^Retry
@@ -549,7 +542,7 @@ arm py.Truth.Generic shared
   cf.Exit again(%tk)
 ^Run:
   %a = call.Leaf @anchor_for_call([value]) : Anchors
-  frame.TruthAtOrigin %a -> yes ^Yes, no ^No, err ^Failed, redirected ^Gone
+  frame.TruthAtOrigin %a -> yes ^Yes, no ^No, err ^Failed
 ^Yes:
   %truth_object = val.TruthObject true, %invert : O
   cf.Goto ^Finish(%truth_object)
@@ -562,9 +555,6 @@ arm py.Truth.Generic shared
 ^Failed(%e: Err):
   %saved = call.Leaf @retire_failed_call(%a, [value], %e) : Err
   cf.Raise py.Truth.Failed, %saved
-^Gone(%route: Route):
-  %current_route = call.Leaf @retire_abandoned(%a, %route) : Route
-  cf.Exit redirect(%current_route)
 }
 
 arm py.BranchTruth.Bool inline over(mode: BRANCH_IF_FALSE, BRANCH_IF_TRUE) over(locals: BRANCH_IF_FALSE.T; rest)
@@ -701,7 +691,7 @@ arm py.BranchTruth.Plain inline over(mode: BRANCH_IF_FALSE, BRANCH_IF_TRUE)
 arm py.BranchTruth.Slot shared over(mode: BRANCH_IF_FALSE, BRANCH_IF_TRUE)
   effects(reads, runs_python, writes, releases, raises)
   feedback(read(entry.type_version))
-  exits(next, branch, miss, raise, redirect)
+  exits(next, branch, miss, raise)
 {
 ^entry:
   %v = frame.Use value : B
@@ -710,7 +700,7 @@ arm py.BranchTruth.Slot shared over(mode: BRANCH_IF_FALSE, BRANCH_IF_TRUE)
   %slot_applies = call.Leaf @slot_applies(%fb, %v) : Bool
   cf.Check %slot_applies
   %a = call.Leaf @anchor_for_call([value]) : Anchors
-  frame.SlotTruthAtOrigin %a -> yes ^Yes, no ^No, err ^Failed, redirected ^Gone
+  frame.SlotTruthAtOrigin %a -> yes ^Yes, no ^No, err ^Failed
 ^Yes:
   cf.Goto ^Test(true)
 ^No:
@@ -727,15 +717,12 @@ arm py.BranchTruth.Slot shared over(mode: BRANCH_IF_FALSE, BRANCH_IF_TRUE)
 ^Failed(%e: Err):
   %saved = call.Leaf @retire_failed_call(%a, [value], %e) : Err
   cf.Raise py.BranchTruth.Failed, %saved
-^Gone(%route: Route):
-  %current_route = call.Leaf @retire_abandoned(%a, %route) : Route
-  cf.Exit redirect(%current_route)
 }
 
 arm py.BranchTruth.Generic shared
   effects(reads, runs_python, writes, releases, raises)
   feedback(read(entry), write(entry), write(handler))
-  exits(next, branch, again, raise, redirect)
+  exits(next, branch, again, raise)
 {
 ^entry:
   fb.AdaptBeforeUseBranchTruth %fb, value, %mode -> run ^Run, changed ^Retry
@@ -743,7 +730,7 @@ arm py.BranchTruth.Generic shared
   cf.Exit again(%tk)
 ^Run:
   %a = call.Leaf @anchor_for_call([value]) : Anchors
-  frame.TruthAtOrigin %a -> yes ^Yes, no ^No, err ^Failed, redirected ^Gone
+  frame.TruthAtOrigin %a -> yes ^Yes, no ^No, err ^Failed
 ^Yes:
   cf.Goto ^Test(true)
 ^No:
@@ -766,9 +753,6 @@ arm py.BranchTruth.Generic shared
 ^Failed(%e: Err):
   %saved = call.Leaf @retire_failed_call(%a, [value], %e) : Err
   cf.Raise py.BranchTruth.Failed, %saved
-^Gone(%route: Route):
-  %current_route = call.Leaf @retire_abandoned(%a, %route) : Route
-  cf.Exit redirect(%current_route)
 }
 
 // BranchNone: an identity test with None, in either sense
@@ -803,7 +787,7 @@ arm py.BranchTruth.Observed split observes
 {
 ^entry:
   %a = call.Leaf @anchor_for_call([value]) : Anchors
-  frame.TruthAtOrigin %a -> yes ^Yes, no ^No, err ^Failed, redirected ^Gone
+  frame.TruthAtOrigin %a -> yes ^Yes, no ^No, err ^Failed
 ^Yes:
   cf.Goto ^Test(true)
 ^No:
@@ -843,9 +827,6 @@ arm py.BranchTruth.Observed split observes
 ^Failed(%e: Err):
   %saved = call.Leaf @retire_failed_call(%a, [value], %e) : Err
   cf.Raise py.BranchTruth.Failed, %saved
-^Gone(%route: Route):
-  %current_route = call.Leaf @retire_abandoned(%a, %route) : Route
-  cf.Exit redirect(%current_route)
 }
 
 arm py.BranchNone.Observed split observes

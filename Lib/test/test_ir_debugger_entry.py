@@ -108,16 +108,18 @@ class DebuggerEntryTests(unittest.TestCase):
             sys._debugger_entry(None, callback)
         self.assertEqual(called, [])
 
-    def test_callee_redirects_its_caller(self):
-        # A callee redirects its caller, a strict ancestor whose pending
-        # call left its handler through `enter`: the caller resumes at the
-        # target when the callee returns, not in the rest of the call's word.
-        # Under the JIT off and always (the caller compiled)
+    def test_callee_cannot_redirect_its_caller(self):
+        # A callee that jumps its caller, a strict ancestor with a call in
+        # flight, is refused; the caller resumes after the call, under the
+        # JIT off and always (the caller compiled)
         source = textwrap.dedent('''
             import sys
             def callee(target):
                 def callback(frame):
-                    frame.f_lineno = target
+                    try:
+                        frame.f_lineno = target
+                    except ValueError as e:
+                        print(e)
                 sys._debugger_entry(sys._getframe(1), callback)
             def caller(y):
                 x = 1
@@ -133,15 +135,20 @@ class DebuggerEntryTests(unittest.TestCase):
         for mode in modes:
             with self.subTest(jit=mode):
                 result = script_helper.assert_python_ok("-X", f"jit={mode}", "-c", source)
-                self.assertEqual(result.out.decode().split(), ["1", "1", "1"])
+                self.assertEqual(result.out.decode().splitlines(),
+                                 ["can't jump during a call", "99"] * 3)
 
-    def test_pending_ignored_call_jump(self):
+    def test_jump_during_entry_call_is_refused(self):
         for backend in ('settrace', 'monitoring'):
             with self.subTest(backend=backend):
+                refused = []
                 class Debugger(bdb.Bdb):
-                    def user_opcode(self, frame):
-                        frame.f_lineno = first + 4
-                        self.set_continue()
+                    def user_opcode(inner, frame):
+                        with self.assertRaisesRegex(ValueError,
+                                                    "can't jump during a call"):
+                            frame.f_lineno = first + 4
+                        refused.append(True)
+                        inner.set_continue()
                 debugger = Debugger(backend=backend)
                 def target():
                     x = 1
@@ -151,10 +158,48 @@ class DebuggerEntryTests(unittest.TestCase):
                 first = target.__code__.co_firstlineno
                 previous = sys.gettrace()
                 try:
-                    self.assertEqual(target(), 1)
+                    self.assertEqual(target(), 99)
                 finally:
                     debugger.stop_trace()
                     sys.settrace(previous)
+                self.assertEqual(refused, [True])
+
+    def test_own_frame_jump_with_callers_up_the_chain(self):
+        # A trace function that jumps the frame it traces, which has callers
+        # waiting in calls, still jumps
+        source = textwrap.dedent('''
+            import sys
+            def tracer(frame, event, arg):
+                if event == "line" and frame.f_code.co_name == "inner":
+                    if frame.f_lineno == inner.__code__.co_firstlineno + 2:
+                        frame.f_lineno = inner.__code__.co_firstlineno + 3
+                return tracer
+            def inner():
+                x = 5
+                x = 7
+                return x
+            def middle():
+                return inner()
+            def outer():
+                return middle()
+            sys.settrace(tracer)
+            print(outer())
+            sys.settrace(None)
+        ''')
+        for mode in ("off", "always") if sys._jit.is_available() else ("off",):
+            with self.subTest(jit=mode):
+                result = script_helper.assert_python_ok("-X", f"jit={mode}", "-c", source)
+                self.assertEqual(result.out.decode().split(), ["5"])
+
+    def test_suspended_generator_jump_is_not_refused_as_a_call(self):
+        def gen():
+            yield 1
+            yield 2
+        g = gen()
+        next(g)
+        with self.assertRaises(ValueError) as caught:
+            g.gi_frame.f_lineno = gen.__code__.co_firstlineno + 2
+        self.assertNotIn("during a call", str(caught.exception))
 
     def test_used_result_inspection_does_not_authorize_jump(self):
         for backend in ('settrace', 'monitoring'):
@@ -163,7 +208,7 @@ class DebuggerEntryTests(unittest.TestCase):
                 class Debugger(bdb.Bdb):
                     def user_opcode(inner, frame):
                         self.assertEqual(frame.f_locals['x'], 1)
-                        with self.assertRaisesRegex(ValueError, 'active call recipe'):
+                        with self.assertRaisesRegex(ValueError, "can't jump during a call"):
                             frame.f_lineno = first + 4
                         refused.append(True)
                         inner.set_continue()

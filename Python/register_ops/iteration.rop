@@ -451,7 +451,7 @@ arm py.IterOpen.Generic shared
 arm py.ForIter.Generic split
   effects(reads, writes, allocates, runs_python, raises, releases on (item), switches_frame)
   feedback(read(entry), write(entry), write(handler))
-  exits(next, branch, enter, raise, again, redirect)
+  exits(next, branch, enter, raise, again)
 {
 ^entry:
   %pair_receiver_v = frame.Use pair.receiver : B
@@ -473,25 +473,12 @@ arm py.ForIter.Generic split
   %arg1 = call.Leaf @arg(%a, 1) : B
   call.Leaf @generic_step(%thread, %frame, %arg, %arg1) -> item ^Item, end ^Exhausted, err ^Failed
 ^Item(%iv: O, %nc: O):
-  call.Leaf @redirect_status(%frame) -> running ^Stepped, redirected ^ItemGone
-^Stepped:
   frame.Publish {item = %iv, pair.cursor = %nc} retire [roots %a, old item,
       old pair.cursor] at py.ForIter.Stepped
   cf.Exit next
-^ItemGone(%ir: Route):
-  call.Leaf @discard_result(%iv) : Unit
-  call.Leaf @discard_result(%nc) : Unit
-  %item_route = call.Leaf @retire_abandoned(%a, %ir) : Route
-  cf.Exit redirect(%item_route)
 ^Exhausted(%ev: O):
-  call.Leaf @redirect_status(%frame) -> running ^Finished, redirected ^EndGone
-^Finished:
   frame.Publish {} retire [roots %a, spent pair, owned %ev] at py.ForIter.Exhausted
   cf.Exit branch(%done)
-^EndGone(%er: Route):
-  call.Leaf @discard_result(%ev) : Unit
-  %current_route = call.Leaf @retire_abandoned(%a, %er) : Route
-  cf.Exit redirect(%current_route)
 ^Failed(%e: Err):
   %saved = call.Leaf @retire_failed_call(%a, [], %e) : Err
   cf.Raise py.ForIter.Failed, %saved

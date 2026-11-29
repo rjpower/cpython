@@ -60,7 +60,7 @@ class DefinitionTests(unittest.TestCase):
             # __getattribute__, so it completes in the evaluator, not in a stub
             self.assertEqual(generic.region.name,
                              "split" if family == "GetAttr" else "shared")
-            self.assertLessEqual({"next", "raise", "again", "redirect"},
+            self.assertLessEqual({"next", "raise", "again"},
                                  set(generic.contract.exits))
 
     def test_only_the_call_boundary_is_pending_for_generics(self):

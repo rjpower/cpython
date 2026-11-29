@@ -555,9 +555,6 @@ PyAPI_FUNC(PyValue) _PyValue_BoxInlineValue(PyValueBorrow ref _PyBox_AT_PARAM);
 PyAPI_FUNC(uintptr_t) _PyObject_ValueIdentity(PyObject *op);
 
 
-// Ownership discipline is explicit; no separate debug payload format exists.
-#define _Py_value_allow_borrows_outlive_close(ref) ((void)(ref))
-
 /* Wrap a pointer in a stack ref.
  * The resulting stack reference is not safe and should only be used
  * in the interpreter to pass values from one uop to another.

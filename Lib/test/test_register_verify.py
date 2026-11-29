@@ -285,10 +285,10 @@ macro val.WalkAll(s: Span<Src>)
   feedback()
 {
 ^entry:
-  cf.Each s limit length body ^Body exhaust ^Done
-^Body(%e: B, %i: Size):
-  cf.Advance ^Body
-^Done:
+  cf.Each %i = 0 to 4 {
+    // one iteration per item
+    %j = arith.Add %i, 1 : Size
+  }
   cf.Exit done
 }
 
@@ -592,9 +592,12 @@ VERIFY_CASES = [
          (356, 3, 'H.Cont', 'ownership: cf.Raise leaves k (made by own.Take x at base.rop:351) unaccounted'),
      ]),
     ('loop token',
-     '^Body(%e: B, %i: Size):\n  cf.Advance ^Body',
-     '^Body(%e: B, %i: Size):\n  %k = own.Dup %e : O\n  cf.Advance ^Body', [
-         (258, 3, 'val.WalkAll', 'ownership: cf.Advance ^Body: k (made by own.Dup e at base.rop:257) is live at the end of the iteration'),
+     '    %j = arith.Add %i, 1 : Size',
+     '    %k = own.Take s[%i] : O', [
+         (255, 3, 'val.WalkAll', 'each: cf.Each %i: k (made by own.Take s[i] at base.rop:257) is live at the end of the iteration'),
+         (257, 5, 'val.WalkAll', 'effects: own.Take s[i] may writes, which effects() does not declare'),
+         (257, 5, 'val.WalkAll', 'ownership: own.Take s[i]: an indexed take is in a macro that declares spends(s)'),
+         (259, 3, 'val.WalkAll', 'ownership: cf.Exit done: s is spent by own.Take s[i] at base.rop:257, which spends() does not declare'),
      ]),
     ('spends undeclared',
      '  feedback()\n  spends(s)\n{\n^entry:\n  %r = val.RetireFailed',
@@ -739,33 +742,76 @@ macro val.Bad(%m: Maybe<O>)
 """, [
         (29, 3, 'val.Bad', 'ownership: call.Leaf @drop_maybe: m was already consumed by unwrap(m) at t.rop:27'),
     ]),
-    ('h03 each over owners', """\
+    ('h03 each consumes an owner made before it', """\
 extern helper @drop(%o: O)
   -> Unit
   effects(releases)
   pending;
 
-extern helper @drop_all(%s: Span<O>)
-  -> Unit
-  effects(releases)
-  pending;
-
-macro val.Bad(%s: Span<O>)
+macro val.Bad(%o: O)
   cases(done())
   effects(releases)
   feedback()
 {
 ^entry:
-  cf.Each %s limit 4 body ^Body exhaust ^Done
-^Body(%o: O, %i: Size):
-  call.Leaf @drop(%o) : Unit
-  cf.Advance ^Body
-^Done:
-  call.Leaf @drop_all(%s) : Unit
+  cf.Each %i = 0 to 4 {
+    call.Leaf @drop(%o) : Unit
+  }
   cf.Exit done
 }
 """, [
-        (17, 3, 'val.Bad', 'cf.Each s: its items (O) carry obligations; each walks values only'),
+        (12, 3, 'val.Bad', 'each: cf.Each %i: o, made before the loop, is consumed by call.Leaf @drop at t.rop:13, once per iteration'),
+    ]),
+    ('h03 each body owner left live', """\
+macro val.Bad(%v: B)
+  cases(done())
+  effects()
+  feedback()
+{
+^entry:
+  cf.Each %i = 0 to 4 {
+    %d = own.Dup %v : O
+  }
+  cf.Exit done
+}
+""", [
+        (7, 3, 'val.Bad', 'each: cf.Each %i: d (made by own.Dup v at t.rop:8) is live at the end of the iteration'),
+    ]),
+    ('h03 each body runs Python', """\
+extern helper @call_out(%v: B)
+  -> Unit
+  effects(runs_python)
+  pending;
+
+macro val.Bad(%v: B)
+  cases(done())
+  effects(runs_python)
+  feedback()
+{
+^entry:
+  cf.Each %i = 0 to 4 {
+    call.Leaf @call_out(%v) : Unit
+  }
+  cf.Exit done
+}
+""", [
+        (13, 5, 'val.Bad', 'each: call.Leaf @call_out in a cf.Each body: runs_python; a loop body does not reenter'),
+    ]),
+    ('h03 each bound from a mutable field', """\
+macro val.Bad(%l: Obj<List>)
+  cases(done())
+  effects(reads(List.size))
+  feedback()
+{
+^entry:
+  %n = obj.LoadField %l, List.size : Size
+  cf.Each %i = 0 to %n {
+    %j = arith.Add %i, 1 : Size
+  }
+  cf.Exit done
+}
+""", [
+        (8, 3, 'val.Bad', 'each: cf.Each %i = 0 to n: the bound is List.size, a atomic field; it is read from an init field, a feedback field or an immediate'),
     ]),
     ('h04 completion at redirect', """\
 extern helper @eat(s: Src)

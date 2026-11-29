@@ -38,7 +38,11 @@ TYPE_OBJECT = "obj.TypeObject"
 # The ordered compares of two scalars, by the C type they compare as
 ORDERED = {"arith.Lt": "int64_t", "arith.LtU": "uint64_t"}
 COMPARES = frozenset(("arith.Eq", "arith.Ne", *ORDERED))
-FIELD_OPS = frozenset((LOAD_FIELD, STORE_FIELD, AS, FB_LOAD, TYPE_OBJECT)) | COMPARES
+# The integer operations of two scalars, by their C operator; the result has
+# the let's type, to which both operands convert
+ARITH = {"arith.Add": "+", "arith.Sub": "-", "arith.Mul": "*", "arith.And": "&",
+         "arith.Or": "|", "arith.Shl": "<<", "arith.Shr": ">>"}
+FIELD_OPS = frozenset((LOAD_FIELD, STORE_FIELD, AS, FB_LOAD, TYPE_OBJECT)) | COMPARES | frozenset(ARITH)
 # The typed views: no operation, the value's own identity.  `val.AsObject`
 # is a row of lib/val.rop (the untyped view of a word as an object).
 VIEWS = frozenset((AS, "val.AsObject"))

@@ -17,7 +17,7 @@ import re
 from collections.abc import Iterable
 
 from rop_catalog import Handle, LINEAR_HANDLES, LINEAR_SCHEMA_CTORS, READ_ONLY_EFFECTS
-from rop_model import (Advance, Arm, Extern, Macro, Returns, SourceFile, Binding, Block, Branch, Call, CallTerm, Each, Edge, Exit,
+from rop_model import (Arm, Extern, Macro, Returns, SourceFile, Binding, Block, Branch, Call, CallTerm, Each, Edge, Exit,
                        Expr, Goto, Graph, Guard, HandleType, Let, Name, PairType, Publish,
                        SpanLit, Stmt, Target, Term, Type, WrapType, SchemaType, retarget,
                        FieldRef)
@@ -98,7 +98,8 @@ def node_names(x: Stmt | Term) -> list[str]:
         return ([n for a in x.args for n in expr_names(a)]
                 + [n for e in x.edges for n in _target_names(e.target)])
     if isinstance(x, Each):
-        return expr_names(x.over) + _target_names(x.exhaust)
+        return (expr_names(x.lo) + expr_names(x.hi)
+                + [n for st in x.body for n in node_names(st)])
     if isinstance(x, Exit):
         return [n for a in x.args for n in expr_names(a)]
     return []
@@ -122,8 +123,8 @@ def subst_node(x: Stmt | Term, values: dict[str, Expr]):
         return retarget(replace(x, args=tuple(subst_expr(a, values) for a in x.args)),
                         lambda t: _subst_target(t, values))
     if isinstance(x, Each):
-        return replace(x, over=subst_expr(x.over, values),
-                       exhaust=_subst_target(x.exhaust, values))
+        return replace(x, lo=subst_expr(x.lo, values), hi=subst_expr(x.hi, values),
+                       body=tuple(subst_node(st, values) for st in x.body))
     if isinstance(x, Exit):
         return replace(x, args=tuple(subst_expr(a, values) for a in x.args))
     return x
@@ -181,7 +182,7 @@ def inline_block(b: Block, uses: dict[str, int], foldable: frozenset[str]) -> Bl
     last = len(b.stmts)
     term = b.term
     for i, x in enumerate([*b.stmts, b.term]):
-        if stack and not isinstance(x, Publish):
+        if stack and not isinstance(x, (Publish, Each)):
             held = {s.name for s in stack}
             want = [n for n in node_names(x) if n in held]
             k = len(want)
@@ -199,6 +200,10 @@ def inline_block(b: Block, uses: dict[str, int], foldable: frozenset[str]) -> Bl
             continue
         out.extend(stack)
         stack.clear()
+        if isinstance(x, Each):
+            # A loop's body folds on its own: nothing folds across its bounds
+            body = Block("", (), x.body, Exit("", ()))
+            x = replace(x, body=inline_block(body, uses, foldable).stmts)
         if i < last:
             out.append(x)
         else:

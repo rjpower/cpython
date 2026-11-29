@@ -30,7 +30,7 @@ from rop_catalog import (HEAD_FLAG_ENUMS, CONVENTIONS, ENVIRONMENT, Convention, 
                          WIDEST_IMMEDIATE, DebtKind,
                          Effect, ExcRole, ExitKind, Fact, FieldKind, FrameRole, Handle, PcRole,
                          Region, RowKind, Scalar, Schema, SchemaCtor, Select, Slot, Wrap)
-from rop_model import (LOCALS, RESULT_CASE, Advance, Arm, Binding, Block, BoolLit, Branch, Call,
+from rop_model import (LOCALS, RESULT_CASE, Arm, flat_stmts, Binding, Block, BoolLit, Branch, Call,
                        CallTerm, Cases, Contract, Debt, Decl, Diagnostic, Each, Edge, Encoding,
                        EnumDecl, Placement,
                        EnumType, Exit, Expr, Extern, FactUse, Family, Goto, Graph,
@@ -172,6 +172,7 @@ PRIMITIVES = {p.name: p for p in (
     Primitive("own.Move", (WrapType(Wrap.InOut, O),), O, True),
     Primitive("own.Take", (SRC,), O, True),
 )}
+TAKE = "own.Take"
 # unwrap(Maybe<T>) -> T, given `present` (F1); candidate(Family.Arm[, recipe]);
 # count(Span<T>) -> Size, the number of items, which neither reads nor
 # spends them
@@ -888,6 +889,10 @@ def substitute_stmt(st, operand: str, member: Name):
         return replace(st, cond=substitute_expr(st.cond, operand, member))
     if isinstance(st, Let):
         return replace(st, value=substitute_expr(st.value, operand, member))
+    if isinstance(st, Each):
+        return replace(st, lo=substitute_expr(st.lo, operand, member),
+                       hi=substitute_expr(st.hi, operand, member),
+                       body=tuple(substitute_stmt(b, operand, member) for b in st.body))
     assert isinstance(st, Publish)
     return replace(st, bindings=tuple(replace(b, value=substitute_expr(b.value, operand, member))
                                       for b in st.bindings))
@@ -903,9 +908,6 @@ def substitute_term(t: Term, operand: str, member: Name) -> Term:
         return retarget(replace(t, args=tuple(substitute_expr(a, operand, member)
                                               for a in t.args)),
                         lambda x: substitute_target(x, operand, member))
-    if isinstance(t, Each):
-        return replace(t, over=substitute_expr(t.over, operand, member),
-                       exhaust=substitute_target(t.exhaust, operand, member))
     if isinstance(t, Exit):
         return replace(t, args=tuple(substitute_expr(a, operand, member) for a in t.args))
     return t
@@ -1318,7 +1320,7 @@ def check_fact_decl(c: Checker, d: FactDecl) -> None:
               Contract((EffectDecl(Effect.reads),)), d.graph, d.span)
     check_graph(c, where, d.graph, d.params, None, m, frozenset(d.type_params))
     for b in d.graph.blocks:
-        for s in b.stmts:
+        for s in flat_stmts(b.stmts):
             if isinstance(s, Let) and isinstance(s.value, Call):
                 check_pure(c, where, s.value)
         if isinstance(b.term, (Branch, Goto)) or (isinstance(b.term, Exit)
@@ -1355,7 +1357,7 @@ def arm_callees(a: Arm) -> set[str]:
     """The rows and macros that the arm calls, by status call or in a let"""
     callees = {t.callee for t in arm_terms(a) if isinstance(t, CallTerm)}
     for b in a.graph.blocks:
-        for s in b.stmts:
+        for s in flat_stmts(b.stmts):
             if isinstance(s, Let) and isinstance(s.value, Call):
                 callees.add(s.value.callee)
     return callees
@@ -1591,10 +1593,6 @@ def successors(b: Block) -> list[tuple[str, bool]]:
         return [(t.target.label, False)]
     if isinstance(t, (Branch, CallTerm)):
         return [(e.target.label, False) for e in term_edges(t) if e.target is not None]
-    if isinstance(t, Each):
-        return [(t.body, False), (t.exhaust.label, False)]
-    if isinstance(t, Advance):
-        return [(t.body, True)]
     return []
 
 
@@ -1663,27 +1661,12 @@ def graph_shape(c: Checker, scope: Scope, graph: Graph
                 ) -> tuple[list[str], dict[str, list[str]]]:
     """Reverse postorder of the reachable blocks without backedges, and
     their predecessors.  Reports unknown labels, cycles other than
-    each/advance and unreachable blocks."""
+    and unreachable blocks; a loop is a cf.Each statement."""
     blocks = scope.blocks
-    bodies: dict[str, Each] = {}
     for b in graph.blocks:
-        if isinstance(b.term, Each):
-            if b.term.body in bodies:
-                c.report(b.term.span, scope.definition, f"block {b.term.body} is the "
-                         "body of two each loops")
-            bodies[b.term.body] = b.term
-    for b in graph.blocks:
-        for label, back in successors(b):
+        for label, _ in successors(b):
             if label not in blocks:
                 c.report(b.term.span, scope.definition, f"no block {label}")
-            elif label in bodies and not back and not (
-                    isinstance(b.term, Each) and b.term.body == label):
-                c.report(b.term.span, scope.definition, f"block {label} is the body of "
-                         f"the each at {bodies[label].span}; only each and advance "
-                         "enter it")
-        if isinstance(b.term, Advance) and b.term.body not in bodies:
-            c.report(b.term.span, scope.definition, f"cf.Advance ^{b.term.body}: "
-                     f"{b.term.body} is not the body of an each")
     order: list[str] = []
     preds: dict[str, list[str]] = {}
     state: dict[str, int] = {}          # 1 on the DFS stack, 2 done
@@ -1696,8 +1679,8 @@ def graph_shape(c: Checker, scope: Scope, graph: Graph
             preds.setdefault(succ, []).append(label)
             if state.get(succ) == 1:
                 c.report(blocks[label].term.span, scope.definition,
-                         f"edge {label} -> {succ} closes a cycle; only each/advance "
-                         "may loop")
+                         f"edge {label} -> {succ} closes a cycle; only a cf.Each "
+                         "statement loops")
             elif succ not in state:
                 visit(succ)
         state[label] = 2
@@ -1779,6 +1762,8 @@ def define_block(c: Checker, scope: Scope, b: Block) -> None:
         if isinstance(s, Let):
             check_type(c, s.type, s.span, scope.definition)
             define(c, scope, s.name, s.type, b.label, i, s.span)
+        elif isinstance(s, Each):
+            define_each(c, scope, s, b.label, i)
 
 
 def check_block(c: Checker, scope: Scope, b: Block) -> None:
@@ -1793,13 +1778,19 @@ def check_block(c: Checker, scope: Scope, b: Block) -> None:
             scope.used_exits.add("miss")
             expect(c, scope, s.cond, BOOL, b.label, i, outer=False)
         elif isinstance(s, Let):
-            if s.name == DISCARD and not (isinstance(s.type, ScalarType)):
-                c.report(s.span, scope.definition, f"_ discards only Unit or a scalar, "
-                         f"not {type_text(s.type)}")
-            expect(c, scope, s.value, s.type, b.label, i, outer=True)
+            check_let(c, scope, s, b.label, i)
+        elif isinstance(s, Each):
+            check_each(c, scope, s, b.label, i)
         else:
             check_publish(c, scope, s, b.label, i)
     check_term(c, scope, b, len(b.stmts))
+
+
+def check_let(c: Checker, scope: Scope, s: Let, block: str, i: int) -> None:
+    if s.name == DISCARD and not (isinstance(s.type, ScalarType)):
+        c.report(s.span, scope.definition, f"_ discards only Unit or a scalar, "
+                 f"not {type_text(s.type)}")
+    expect(c, scope, s.value, s.type, block, i, outer=True)
 
 
 def check_publish(c: Checker, scope: Scope, s: Publish, block: str, i: int) -> None:
@@ -1960,12 +1951,6 @@ def check_term(c: Checker, scope: Scope, b: Block, i: int) -> None:
         check_likely(c, scope, t)
     elif isinstance(t, CallTerm):
         check_status_call(c, scope, t, b.label, i)
-    elif isinstance(t, Each):
-        check_each(c, scope, t, b.label, i)
-    elif isinstance(t, Advance):
-        if t.body in scope.blocks and not dominates(scope.idom, t.body, b.label):
-            c.report(t.span, scope.definition, f"cf.Advance ^{t.body} from block {b.label}, "
-                     f"which is outside the body of {t.body}")
     else:
         check_exit(c, scope, t, b.label, i)
 
@@ -2064,46 +2049,40 @@ def check_transfer_edge(c: Checker, scope: Scope, t: CallTerm, e: Edge,
                  f"`cf.Exit {kind}(...)` of the case's payload")
 
 
-def element_type(t: Type) -> Type | None:
-    if isinstance(t, WrapType) and t.wrap == Wrap.Span:
-        return t.arg
-    if isinstance(t, SchemaType) and t.ctor == SchemaCtor.Rows:
-        return SchemaType(SchemaCtor.Recipe, t.schema)
-    return None
+def each_label(block: str, i: int) -> str:
+    """The scope of the body of the cf.Each that is statement i of a block:
+    its names are defined there, dominated by the block, and not visible
+    after the loop"""
+    return f"{block}#each{i}"
 
 
-def check_each(c: Checker, scope: Scope, t: Each, block: str, i: int) -> None:
-    over = type_of(c, scope, t.over, None, block, i, outer=False)
-    element = None if over is None else element_type(over)
-    if over is not None and element is None:
-        c.report(t.span, scope.definition, f"cf.Each {expr_text(t.over)}: "
-                 f"{type_text(over)} is not a Span or Rows")
-    if element is not None and field_kind(element) is FieldKind.home:
-        if is_source(element):
-            # The body gets each source's value, borrowed: a block takes
-            # values, never homes
-            element = B
+def define_each(c: Checker, scope: Scope, s: Each, block: str, i: int) -> None:
+    body = each_label(block, i)
+    scope.idom[body] = block
+    define(c, scope, s.index, SIZE, body, OPERAND, s.span)
+    for j, st in enumerate(s.body):
+        if isinstance(st, Let):
+            check_type(c, st.type, st.span, scope.definition)
+            define(c, scope, st.name, st.type, body, j, st.span)
+        elif isinstance(st, Each):
+            define_each(c, scope, st, body, j)
+
+
+def check_each(c: Checker, scope: Scope, s: Each, block: str, i: int) -> None:
+    """The bounds are Size values or immediates, read in the block; the
+    body's statements are checked in the loop's own scope"""
+    for bound in (s.lo, s.hi):
+        t = type_of(c, scope, bound, SIZE, block, i, outer=False)
+        if t is not None and not (isinstance(t, ScalarType) and t.scalar in INTEGERS):
+            c.report(bound.span, scope.definition, f"cf.Each %{s.index}: the bound "
+                     f"{expr_text(bound)} is {type_text(t)}, not an integer")
+    body = each_label(block, i)
+    for j, st in enumerate(s.body):
+        if isinstance(st, Let):
+            check_let(c, scope, st, body, j)
         else:
-            c.report(t.span, scope.definition, f"cf.Each {expr_text(t.over)}: "
-                     f"its items are {type_text(element)} homes; only publish "
-                     "writes homes")
-            element = None
-    if element is not None and is_linear(element):
-        # The body would take each item's obligation while the span keeps
-        # them all; no declaration says which discharges it
-        c.report(t.span, scope.definition, f"cf.Each {expr_text(t.over)}: its items "
-                 f"({type_text(element)}) carry obligations; each walks values only")
-    if t.limit is not None and t.limit < 1:
-        c.report(t.span, scope.definition, "each limit is at least 1")
-    body = scope.blocks.get(t.body)
-    if body is not None and element is not None:
-        want = (element, SIZE)
-        have = tuple(p.type for p in body.params)
-        if have != want:
-            c.report(body.span, scope.definition, f"each body {t.body} takes "
-                     f"({type_text(element)}, Size), not "
-                     f"({', '.join(type_text(x) for x in have)})")
-    check_target(c, scope, t.exhaust, (), block, i, "exhaust")
+            assert isinstance(st, Each)
+            check_each(c, scope, st, body, j)
 
 
 def check_exit(c: Checker, scope: Scope, t: Exit, block: str, i: int) -> None:
@@ -2223,8 +2202,12 @@ def resolve_name(c: Checker, scope: Scope, e: Name, block: str, i: int) -> Type 
                 c.report(e.span, scope.definition, f"{e.name} is used before its let "
                          f"in block {block}")
             elif where != block and not dominates(scope.idom, where, block):
-                c.report(e.span, scope.definition, f"{e.name} is used in block {block}, "
-                         f"which block {where} (its definition) does not dominate")
+                if "#each" in where:
+                    c.report(e.span, scope.definition, f"{e.name} is used in block "
+                             f"{block.split('#')[0]}, outside the cf.Each that defines it")
+                else:
+                    c.report(e.span, scope.definition, f"{e.name} is used in block {block}, "
+                             f"which block {where} (its definition) does not dominate")
         return scope.types[e.name]
     enum, _, member = e.name.rpartition(".")
     if enum and enum in c.enums and member in c.enums[enum].members:
@@ -2262,6 +2245,8 @@ def type_of(c: Checker, scope: Scope, e: Expr, want: Type | None, block: str, i:
             c.report(e.span, scope.definition, f"{e.value} does not fit "
                      f"{type_text(want)}")
         return want
+    if isinstance(e, Call) and e.callee in rop_layouts.ARITH:
+        return type_of_arith(c, scope, e, want, block, i)
     if isinstance(e, FieldRef):
         c.report(e.span, scope.definition, f"field {e.path} is an operand of "
                  "obj.LoadField and obj.StoreField only")
@@ -2281,6 +2266,29 @@ def type_of(c: Checker, scope: Scope, e: Expr, want: Type | None, block: str, i:
             expect(c, scope, item, element, block, i, outer=False)
         return WrapType(Wrap.Span, element)
     return type_of_call(c, scope, e, block, i, outer)
+
+
+INTEGERS = frozenset((Scalar.U8, Scalar.U16, Scalar.U32, Scalar.U64, Scalar.I32, Scalar.I64,
+                      Scalar.Size))
+
+
+def type_of_arith(c: Checker, scope: Scope, e: Call, want: Type | None, block: str, i: int
+                  ) -> Type | None:
+    """arith.Add and the other integer operations: two integer scalars or
+    immediates; the result has the type the let wants, else the first
+    operand's"""
+    if len(e.args) != 2:
+        c.report(e.span, scope.definition, f"{e.callee} takes 2 operands, not {len(e.args)}")
+        return None
+    result = want if isinstance(want, ScalarType) and want.scalar in INTEGERS else None
+    for a in e.args:
+        t = type_of(c, scope, a, result or SIZE, block, i, outer=False)
+        if t is not None and not (isinstance(t, ScalarType) and t.scalar in INTEGERS):
+            c.report(a.span, scope.definition, f"{e.callee}: {expr_text(a)} is "
+                     f"{type_text(t)}, not an integer")
+        elif result is None and t is not None and not isinstance(a, Nat):
+            result = t
+    return result or SIZE
 
 
 def type_of_call(c: Checker, scope: Scope, e: Call, block: str, i: int, outer: bool
@@ -2310,6 +2318,8 @@ def type_of_call(c: Checker, scope: Scope, e: Call, block: str, i: int, outer: b
             c.report(e.span, scope.definition, f"count({expr_text(e.args[0])}): "
                      f"{type_text(t)} is not a Span")
         return SIZE
+    if e.callee == TAKE and len(e.args) == 2:
+        return type_of_indexed_take(c, scope, e, block, i, outer)
     prim = PRIMITIVES.get(e.callee)
     if prim is not None:
         if prim.action and not outer:
@@ -2339,6 +2349,22 @@ def type_of_call(c: Checker, scope: Scope, e: Call, block: str, i: int, outer: b
                  "only the outermost expression of a let")
     binding = check_args(c, scope, e.callee, callee.params, e.args, e.span, block, i)
     return substitute(callee.result.type, binding)
+
+
+def type_of_indexed_take(c: Checker, scope: Scope, e: Call, block: str, i: int, outer: bool
+                         ) -> Type | None:
+    """`own.Take a[%j]`: the owner of element j of a span operand, which the
+    macro spends (rop_verify checks where it may stand)"""
+    span, index = e.args
+    if not outer:
+        c.report(e.span, scope.definition, f"{TAKE} is an action: only the outermost "
+                 "expression of a let")
+    t = operand_type(scope, span.name) if isinstance(span, Name) else None
+    if t is None or not (is_args(t) or is_span_of(t, SRC)):
+        c.report(e.span, scope.definition, f"{TAKE} {expr_text(span)}[...]: "
+                 f"{expr_text(span)} is not an Args or Span<Src> operand")
+    expect(c, scope, index, SIZE, block, i, outer=False)
+    return O
 
 
 def check_args(c: Checker, scope: Scope, callee: str, params: tuple[Param, ...],

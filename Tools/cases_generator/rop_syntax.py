@@ -16,12 +16,12 @@ from typing import TypeVar
 
 import lexer
 from lexer import Token
-from rop_print import is_home
+from rop_print import NO_RESULT_OPS, is_home
 from rop_catalog import (AccessMode, BuiltinType, DeallocKind, DebtKind, Effect, ExcRole, Fact,
                          FrameRole, Keeps, LayoutRole, Mutability,
                          Handle, MonitoringEvent, PcRole, Region, RowKind, Scalar, Schema, Select,
                          SchemaCtor, Wrap)
-from rop_model import (LOCALS, RESULT_CASE, Access, Advance, Arm, Over, Binding, Block, BoolLit, Branch, Call,
+from rop_model import (LOCALS, RESULT_CASE, Access, Arm, Over, Binding, Block, BoolLit, Branch, Call,
                        CallTerm, Cases, CaseDecl, CBinding, Contract, Debt, Decl,
                        Diagnostic, Each, EdgeFact, Edge, EffectDecl, EnumDecl, Freq,
                        EnumType, EvidenceItem, Exit, Expr, Extern, FactUse, Family,
@@ -48,7 +48,7 @@ PUNCT = {
 DIALECTS = frozenset(("val", "arith", "obj", "own", "frame", "fb", "call", "cf"))
 PY = "py"
 # The field operations, whose second operand is a field (`L.f[%i]`)
-FIELD_OPS = frozenset(("obj.LoadField", "obj.StoreField"))
+FIELD_OPS = frozenset(("obj.LoadField", "obj.StoreField", "obj.InitField"))
 # Operations that control the graph or publish: statements without a result
 CONTROL = ("cf.", "frame.Publish", "frame.Enter")
 # Operators that close type argument lists, split into one-character tokens
@@ -831,7 +831,7 @@ class Parser:
             item_comments = self.take_comments()
             item = self.item(schemas)
             item = replace(item, comments=item_comments)
-            if isinstance(item, (Guard, Let, Publish)):
+            if isinstance(item, (Guard, Let, Publish, Each)):
                 stmts.append(item)
                 continue
             return Block(label.text, params, tuple(stmts), item, label.span, outline, cm)
@@ -878,6 +878,14 @@ class Parser:
             return tok, row.text, self.args()
         if dialect == "call":
             raise self.error("the only operation of dialect call is call.Leaf", name)
+        if name.text == "own.Take":
+            # `own.Take a[%j]`: element j of a span operand
+            span = self.expr()
+            if self.accept("["):
+                index = self.expr()
+                self.expect("]")
+                return tok, name.text, (span, index)
+            return tok, name.text, (span,)
         if name.text in FIELD_OPS:
             args: list[Expr] = [self.expr()]
             self.expect(",")
@@ -915,6 +923,8 @@ class Parser:
         if word.startswith(CONTROL):
             return self.control(word, schemas)
         _, callee, args = self.operation()
+        if callee in NO_RESULT_OPS:
+            return Let("_", ScalarType(Scalar.Unit), Call(callee, args, tok.span), tok.span)
         if self.accept(":"):
             return Let("_", self.type(schemas), Call(callee, args, tok.span), tok.span)
         self.expect("->")
@@ -946,19 +956,25 @@ class Parser:
             self.expect(",")
             return Branch(cond, if_true, self.successor(BRANCH_FALSE), tok.span)
         if word == "cf.Each":
-            over = self.expr()
-            self.expect("limit")
-            limit: int | None = None
-            if not self.accept("length"):
-                limit = self.nat()
-            self.expect("body")
-            self.expect("^")
-            body = self.ident("a block label")
-            self.expect("exhaust")
-            return Each(over, limit, body.text, self.target(), tok.span)
-        if word == "cf.Advance":
-            self.expect("^")
-            return Advance(self.ident("a block label").text, tok.span)
+            self.expect("%")
+            index = self.ident("a value name")
+            self.expect("=")
+            lo = self.expr()
+            self.expect("to")
+            hi = self.expr()
+            self.expect("{")
+            body: list[Stmt] = []
+            while not self.accept("}"):
+                item_comments = self.take_comments()
+                if self.accept("}"):
+                    break
+                start = self.tok
+                item = self.item(schemas)
+                if not isinstance(item, (Let, Each)):
+                    raise self.error("a cf.Each body holds lets and loops only: it has "
+                                     "no exits", start)
+                body.append(replace(item, comments=item_comments))
+            return Each(index.text, lo, hi, tuple(body), tok.span)
         if word == "cf.Miss":
             return Exit("miss", (), tok.span)
         if word == "cf.Raise":

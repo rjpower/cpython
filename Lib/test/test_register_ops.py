@@ -218,6 +218,10 @@ arm py.F.A shared
          "range_iterator, list_iterator, tuple_iterator, slice, function, method, "
          "builtin_function, method_descriptor, classmethod, property, cell, code, "
          "generator, coroutine, async_generator, type, module, super, object)"),
+        # A loop body is straight-line: it has no exits
+        ("arm py.F.A inline effects() feedback() exits(next) { ^entry:\n"
+         "  cf.Each %k = 0 to 2 {\n    cf.Exit next\n  }\n  cf.Exit next\n}", 3, 5,
+         "a cf.Each body holds lets and loops only: it has no exits"),
         ("frobnicate", 1, 1, "expected a declaration (enum, family, point, arm, macro, "
          "extern, layout, fact), found 'frobnicate'"),
     ]
@@ -312,10 +316,10 @@ arm py.F.G shared
 ^Retry(%t: Ticket<Binary>):
   cf.Exit again(%t)
 ^Loop:
-  cf.Each [x, y] limit 2 body ^Body exhaust ^After
-^Body(%s: B, %k: Size):
-  call.Leaf @op(MINUS, [x]) : Unit
-  cf.Advance ^Body
+  cf.Each %k = 0 to 2 {
+    call.Leaf @op(MINUS, [x]) : Unit
+  }
+  cf.Goto ^After
 ^After:
   cf.Exit next
 }
@@ -326,7 +330,7 @@ CHECK_CASES = [
      '%o: Enum<Opp>', [
          (32, 20, 'Enum<Opp>: no enum Opp is declared'),
          (60, 17, 'op: argument o is Enum<Opp>; PLUS is Enum<Op>'),
-         (82, 17, 'op: argument o is Enum<Opp>; MINUS is Enum<Op>'),
+         (81, 19, 'op: argument o is Enum<Opp>; MINUS is Enum<Op>'),
      ]),
     ('macro publish', '^Run:\n  cf.Exit run',
      '^Run:\n  frame.Publish {} retire [] at py.F.Done\n  cf.Exit run', [
@@ -394,7 +398,7 @@ CHECK_CASES = [
      ]),
     ('dominance', '^After:\n  cf.Exit next',
      '^After:\n  %u = val.Scale %k : Scaled51\n  cf.Exit next', [
-         (85, 19, 'k is used in block After, which block Body (its definition) does not dominate'),
+         (85, 19, 'k is used in block After, outside the cf.Each that defines it'),
          (85, 19, 'val.Scale: argument v is B; k is Size'),
      ]),
     ('gotoarity', '^Done(%z: O):',
@@ -428,21 +432,11 @@ CHECK_CASES = [
     ('cycle', '^After:\n  cf.Exit next',
      '^After:\n  cf.Goto ^Loop', [
          (71, 3, 'declared exit next is not reached'),
-         (85, 3, 'edge After -> Loop closes a cycle; only each/advance may loop'),
+         (85, 3, 'edge After -> Loop closes a cycle; only a cf.Each statement loops'),
      ]),
-    ('advanceout', '^After:\n  cf.Exit next',
-     '^After:\n  cf.Advance ^Body', [
-         (71, 3, 'declared exit next is not reached'),
-         (85, 3, 'cf.Advance ^Body from block After, which is outside the body of Body'),
-     ]),
-    ('intobody', '  cf.Exit again(%t)',
-     '  %u = frame.Use x : B\n  cf.Goto ^Body(%u, 0)', [
-         (71, 3, 'declared exit again is not reached'),
-         (79, 3, 'block Body is the body of the each at base.rop:81; only each and advance enter it'),
-     ]),
-    ('bodyparams', '^Body(%s: B, %k: Size)',
-     '^Body(%s: B, %k: U8)', [
-         (81, 2, 'each body Body takes (B, Size), not (B, U8)'),
+    ('loopbound', 'cf.Each %k = 0 to 2 {',
+     'cf.Each %k = 0 to fb {', [
+         (80, 21, 'cf.Each %k: the bound fb is Fb<Binary>, not an integer'),
      ]),
     ('recursion', '}\n\narm py.F.A inline',
      '}\n\nmacro val.M(%f: Fb<Binary>)\n  cases(run())\n  effects()\n  feedback()\n{\n'
@@ -541,10 +535,6 @@ CHECK_CASES = [
          (47, 18, 'unknown name x'),
          (48, 18, 'unknown name x'),
          (50, 3, 'cf.Check in a macro, whose exits are its cases'),
-     ]),
-    ('eachover', 'cf.Each [x, y] limit',
-     'cf.Each fb limit', [
-         (80, 3, 'cf.Each fb: Fb<Binary> is not a Span or Rows'),
      ]),
     ('effecton', 'effects(allocates, raises)\n  feedback(read(counter))',
      'effects(allocates on (z), raises)\n  feedback(read(counter))', [
@@ -980,8 +970,8 @@ arm py.F.A inline
     def test_graph_info(self):
         program = rop_check.check([rop_syntax.parse(CHECK_BASE, "base.rop"), LAYOUTS])
         info = program.graphs["F.G"]
-        self.assertEqual(info.order, ("entry", "Retry", "Loop", "After", "Body"))
-        self.assertEqual(info.idom["Body"], "Loop")
+        self.assertEqual(info.order, ("entry", "Retry", "Loop", "After"))
+        self.assertEqual(info.idom["Loop#each0"], "Loop")
         self.assertEqual(info.preds["After"], ("Loop",))
         self.assertEqual(info.exits_used, {"next", "again"})
         self.assertEqual(rop_print.type_text(info.types["k"]), "Size")

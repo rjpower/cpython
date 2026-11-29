@@ -14,8 +14,9 @@ from dataclasses import dataclass, field, replace
 from rop_catalog import Fact, UNCOUNTED_FACTS
 from rop_check import Program
 from rop_model import (Arm, Block, Branch, Call, CallTerm, Cases, DISCARD, Each, Exit,
-                       Expr, FieldRef, Freq, Goto, Guard, Let, MISS, Macro, Name, Param,
-                       RESULT_CASE, Returns, SpanLit, Target, Type, retarget, term_edges)
+                       Expr, FieldRef, Freq, Goto, Guard, Let, MISS, Macro, Name, Param, Publish,
+                       RESULT_CASE, Returns, SpanLit, Target, Type, flat_stmts, retarget,
+                       term_edges)
 
 
 class Unsupported(Exception):
@@ -81,6 +82,30 @@ def rename_expr(e: Expr, names: Mapping[str, Expr]) -> Expr:
     if isinstance(e, FieldRef) and e.index is not None:
         return replace(e, index=rename_expr(e.index, names))
     return e
+
+
+def macro_locals(macro: Macro) -> set[str]:
+    """The names a macro's graph defines: block parameters, lets and loop
+    indices, which an expansion prefixes"""
+    assert macro.graph is not None
+    local = {p.name for b in macro.graph.blocks for p in b.params}
+    for b in macro.graph.blocks:
+        for st in flat_stmts(b.stmts):
+            if isinstance(st, Let) and st.name != DISCARD:
+                local.add(st.name)
+            elif isinstance(st, Each):
+                local.add(st.index)
+    return local
+
+
+def rename_stmt(st: Let | Each, prefix: str, names: Mapping[str, Expr]) -> Let | Each:
+    """A let or loop of a macro, in its expansion: defined names prefixed,
+    parameters replaced by the call's arguments"""
+    if isinstance(st, Let):
+        return Let(st.name if st.name == DISCARD else prefix + st.name, st.type,
+                   rename_expr(st.value, names), st.span)
+    return Each(prefix + st.index, rename_expr(st.lo, names), rename_expr(st.hi, names),
+                tuple(rename_stmt(b, prefix, names) for b in st.body), st.span)
 
 
 def value_macro(program: Program, e: Expr) -> Macro | None:
@@ -151,8 +176,6 @@ def successors(term) -> list[str]:
         return [term.target.label]
     if isinstance(term, (Branch, CallTerm)):
         return [e.target.label for e in term_edges(term) if e.target is not None]
-    if isinstance(term, Each):
-        return [term.body, term.exhaust.label]
     return []
 
 
@@ -182,9 +205,7 @@ def flatten(program: Program, arm: Arm) -> FlatGraph:
         prefix = f"{c_name(macro.name)}{instances}_"
         info = program.graphs[macro.name]
         own = {b.label for b in macro.graph.blocks}
-        local = {p.name for b in macro.graph.blocks for p in b.params}
-        local |= {st.name for b in macro.graph.blocks for st in b.stmts
-                  if isinstance(st, Let) and st.name != DISCARD}
+        local = macro_locals(macro)
         names: dict[str, Expr] = {n: Name(prefix + n) for n in local}
         binds: list[Let] = []
         for p, a in zip(macro.params, term.args):
@@ -205,14 +226,12 @@ def flatten(program: Program, arm: Arm) -> FlatGraph:
         for mb in macro.graph.blocks:
             stmts = []
             for st in mb.stmts:
-                if isinstance(st, Let):
-                    stmts.append(Let(st.name if st.name == DISCARD else prefix + st.name,
-                                     st.type,
-                                     rename_expr(st.value, names)))
-                elif isinstance(st, Guard):
+                if isinstance(st, Guard):
                     stmts.append(Guard(rename_expr(st.cond, names)))
-                else:
+                elif isinstance(st, Publish):
                     raise Unsupported(f"{macro.name}: frame.Publish in a macro")
+                else:
+                    stmts.append(rename_stmt(st, prefix, names))
             t = mb.term
             if isinstance(t, Exit):
                 payload = tuple(rename_expr(a, names) for a in t.args)
@@ -275,9 +294,7 @@ def expand_value_macro(program: Program, blocks: dict[str, Block], types: dict[s
     if macro.test:
         tests[let.name] = call
     info = program.graphs[macro.name]
-    local = {p.name for b in macro.graph.blocks for p in b.params}
-    local |= {st.name for b in macro.graph.blocks for st in b.stmts
-              if isinstance(st, Let) and st.name != DISCARD}
+    local = macro_locals(macro)
     names: dict[str, Expr] = {n: Name(prefix + n) for n in local}
     binds: list[Let] = []
     for p, a in zip(macro.params, call.args):
@@ -296,10 +313,9 @@ def expand_value_macro(program: Program, blocks: dict[str, Block], types: dict[s
     for mb in macro.graph.blocks:
         stmts = []
         for st in mb.stmts:
-            if not isinstance(st, Let):
+            if not isinstance(st, (Let, Each)):
                 raise Unsupported(f"{macro.name}: {type(st).__name__} in a -> T macro")
-            stmts.append(Let(st.name if st.name == DISCARD else prefix + st.name,
-                             st.type, rename_expr(st.value, names)))
+            stmts.append(rename_stmt(st, prefix, names))
         t = mb.term
         if isinstance(t, Exit) and t.kind == RESULT_CASE:
             new = Goto(Target(rest, tuple(rename_expr(a, names) for a in t.args)))

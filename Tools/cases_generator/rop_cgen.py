@@ -22,14 +22,14 @@ from rop_catalog import (CONVENTIONS, ENVIRONMENT_C, AccessMode, LayoutRole, CRe
                          CSource, CTest, DebtKind, Effect, FieldKind, Handle, Scalar, Schema, SchemaCtor,
                          PcRole, Slot, Wrap)
 from rop_check import COLD_EXITS, GraphInfo, Program, enum_c_name, enum_of_member, expand_debts, fixed_locals, expand_group, group_part_decls, group_parts, is_args
-from rop_model import (Advance, Arm, EnumType, BoolLit, Branch, Binding, Block, Call, CallTerm,
+from rop_model import (Arm, EnumType, BoolLit, Branch, Binding, Block, Call, CallTerm,
                        Cases, Debt, Each, Edge, Exit, Expr, Extern, Goto, Guard,
                        HandleType, Let, Name, Nat, Null, Placement, Publish,
                        ScalarType, SchemaType, SchemaVar, SpanLit, Target, Type,
                        Returns, WrapType, Freq, term_edges, FieldRef,
                        InlineKind, LayoutRef, LayoutType, WordKind)
 from rop_expand import (Facts, FlatGraph, Unsupported, arm_facts, edges_of, facts_at, flatten,
-                        successors)
+                        successors, value_macro)
 import rop_layouts
 from rop_layouts import (AS, COMPARES, FB_LOAD, LOAD_FIELD, STORE_FIELD, TYPE_OBJECT,
                          Layouts)
@@ -931,6 +931,8 @@ class ArmLowerer:
         return out
 
     def expr(self, e: Expr, want: Type | None = None) -> str:
+        if isinstance(e, Call) and e.callee in rop_layouts.ARITH:
+            return self.arith_expr(e, want)
         text = self.expr_text(e)
         if want is None:
             return text
@@ -938,6 +940,15 @@ class ArmLowerer:
         if have == HandleType(Handle.O) and want == HandleType(Handle.B):
             return f"PyValue_Borrow({text})"
         return text
+
+    def arith_expr(self, e: Call, want: Type | None) -> str:
+        """An integer operation in the C type of its result"""
+        ctype = c_type(want, self.program.layouts) if want is not None else None
+        a, b = (self.expr_text(x) for x in e.args)
+        op = rop_layouts.ARITH[e.callee]
+        if ctype is None:
+            return f"(({a}) {op} ({b}))"
+        return f"(({ctype})({a}) {op} ({ctype})({b}))"
 
     def expr_text(self, e: Expr) -> str:
         if isinstance(e, Name):
@@ -1048,6 +1059,8 @@ class ArmLowerer:
             return LayoutType("Type")
         if e.callee in COMPARES:
             return ScalarType(Scalar.Bool)
+        if e.callee in rop_layouts.ARITH:
+            return ScalarType(Scalar.Size)
         return None
 
     def field_op_expr(self, e: Call) -> str:
@@ -1094,6 +1107,8 @@ class ArmLowerer:
             (arg,) = e.args
             assert isinstance(arg, Name)
             return f"(&{BuiltinType[arg.name].value})"
+        if e.callee in rop_layouts.ARITH:
+            return self.arith_expr(e, None)
         a, b = (self.expr_text(x) for x in e.args)
         if e.callee in rop_layouts.ORDERED:
             ctype = rop_layouts.ORDERED[e.callee]
@@ -1479,8 +1494,25 @@ class ArmLowerer:
             self.emit("}")
         elif isinstance(s, Publish):
             self.lower_publish(s)
+        elif isinstance(s, Each):
+            self.lower_each(s)
         else:
             raise Unsupported(f"{self.arm.name}: statement {s}")
+
+    def lower_each(self, s: Each) -> None:
+        """cf.Each: a C loop over the index; the bounds are values read
+        before it (rop_verify.check_bound)"""
+        k = self.local(s.index)
+        self.declare(k, "Py_ssize_t")
+        lo, hi = self.expr(s.lo), self.expr(s.hi)
+        self.emit(f"for ({k} = {lo}; {k} < (Py_ssize_t)({hi}); {k}++) {{")
+        for b in s.body:
+            if (isinstance(b, Let) and isinstance(b.value, Call)
+                    and value_macro(self.program, b.value) is not None):
+                raise Unsupported(f"{self.arm.name}: the macro {b.value.callee} in a "
+                                  "cf.Each body")
+            self.lower_stmt(b)
+        self.emit("}")
 
     def lower_let(self, s: Let) -> None:
         if isinstance(s.value, Call) and s.value.callee == STORE_FIELD:
@@ -1698,8 +1730,6 @@ class ArmLowerer:
             self.lower_call(t)
         elif isinstance(t, Exit):
             self.lower_exit(t)
-        elif isinstance(t, (Each, Advance)):
-            raise Unsupported(f"{self.arm.name}: cf.Each and cf.Advance are not lowered yet")
 
     def lower_branch(self, t: Branch) -> None:
         """The edge in the `if` is a cold one, under Py_UNLIKELY, when the

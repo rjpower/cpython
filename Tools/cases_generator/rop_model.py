@@ -10,7 +10,7 @@ equality.  The model has no stack notion: operands have names and types.
 import enum
 from dataclasses import dataclass, field, replace
 from pathlib import PurePath
-from typing import Callable, Union
+from typing import Callable, Iterable, Iterator, Union
 
 from rop_catalog import (AccessMode, BuiltinType, DeallocKind, DebtKind, Effect, ExcRole, Fact,
                          FieldKind, Keeps, LayoutRole, Mutability,
@@ -337,7 +337,31 @@ class Publish:
     comments: tuple[str, ...] = field(default=(), compare=False, repr=False)
 
 
-Stmt = Union[Guard, Let, Publish]
+@dataclass(frozen=True, slots=True)
+class Each:
+    """`cf.Each %k = lo to hi { body }`: the body runs once for each k from
+    lo up to hi, which is read before the loop (jit.md §3.4).  The body is
+    straight-line: lets and nested loops, no exits; its names, and k, are
+    local to it."""
+    index: str
+    lo: "Expr"
+    hi: "Expr"
+    body: tuple["Stmt", ...]
+    span: SrcSpan = _span()
+    # `//` comment lines before the node, without their indentation; an empty
+    # string is a blank line.  Comments do not take part in equality.
+    comments: tuple[str, ...] = field(default=(), compare=False, repr=False)
+
+
+Stmt = Union[Guard, Let, Publish, Each]
+
+
+def flat_stmts(stmts: "Iterable[Stmt]") -> "Iterator[Stmt]":
+    """Each statement, and after a cf.Each the statements of its body"""
+    for s in stmts:
+        yield s
+        if isinstance(s, Each):
+            yield from flat_stmts(s.body)
 
 
 @dataclass(frozen=True, slots=True)
@@ -422,30 +446,6 @@ class CallTerm:
 
 
 @dataclass(frozen=True, slots=True)
-class Each:
-    """Bounded iteration: `body` receives (element, index) per element of
-    `over`, whose `advance body` is the sole backedge; `exhaust` follows
-    the last.  `limit` None means the checked length captured at entry."""
-    over: Expr
-    limit: int | None
-    body: str
-    exhaust: Target
-    span: SrcSpan = _span()
-    # `//` comment lines before the node, without their indentation; an empty
-    # string is a blank line.  Comments do not take part in equality.
-    comments: tuple[str, ...] = field(default=(), compare=False, repr=False)
-
-
-@dataclass(frozen=True, slots=True)
-class Advance:
-    body: str
-    span: SrcSpan = _span()
-    # `//` comment lines before the node, without their indentation; an empty
-    # string is a blank line.  Comments do not take part in equality.
-    comments: tuple[str, ...] = field(default=(), compare=False, repr=False)
-
-
-@dataclass(frozen=True, slots=True)
 class Exit:
     """An arm exit constructor, or a macro's case.  `resume` names the
     continuation point of an `enter`: where and with what the caller goes on
@@ -462,7 +462,7 @@ class Exit:
     comments: tuple[str, ...] = field(default=(), compare=False, repr=False)
 
 
-Term = Union[Goto, Branch, CallTerm, Each, Advance, Exit]
+Term = Union[Goto, Branch, CallTerm, Exit]
 
 
 def term_edges(t: Term) -> tuple[Edge, ...]:

@@ -37,17 +37,17 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from rop_catalog import (AccessMode, BuiltinType, DebtKind, Effect, Fact,
-                         FrameRole, Handle, Region, SchemaCtor, Wrap)
+                         FrameRole, Handle, Mutability, Region, SchemaCtor, Wrap)
 from rop_check import (COLD_EXITS, CONVENTIONS, CANDIDATE, COUNT, ROP_DIR, UNWRAP, source_files, Program, feedback_schemas,
                        is_linear, is_source, result_cases)
 import rop_check
-from rop_model import (RESULT_CASE, Advance, Arm, Binding, Block, BoolLit, Branch, Call,
+from rop_model import (RESULT_CASE, Arm, Binding, Block, BoolLit, Branch, Call,
                        EffectDecl,
                        CallTerm, Cases, Contract, Diagnostic, Each, Exit, Expr, Extern,
                        FactUse, Family, Goto, Guard, HandleType, Let, Macro, Name, Nat,
                        Null, Param, Point, Publish, Returns, SchemaType, SpanLit, SrcSpan,
                        Target, Type, WrapType, DISCARD, ENTRY, Edge, EdgeLabel, Freq, Graph,
-                       Resume, term_edges, with_edges)
+                       Resume, Stmt, flat_stmts, term_edges, with_edges)
 from rop_print import effect_text, exit_label, expr_text, op_label, type_text
 from rop_model import FieldRef, LayoutType
 import rop_layouts
@@ -70,6 +70,7 @@ class Rule(enum.Enum):
     family = "family"             # family conformance
     entry = "entry"               # the entry kind a candidate's arm reads
     speculation = "speculation"   # edges that lead only to cold exits are cold
+    each = "each"                 # bounded loops: the bound, reentry, balance
 
 
 # The effect lattice: what a declared effect covers, the
@@ -284,6 +285,12 @@ class Walk:
     # The kill set of each fact, derived from its definitions (None: a fact
     # with no definition, which dies at every heap kill)
     kill_sets: dict[Fact, frozenset[str] | None] = field(default_factory=dict)
+    # Every let of the graph, loop bodies included, and the loop indices: a
+    # loop bound is traced through them (check_bound)
+    lets: dict[str, Let] = field(default_factory=dict)
+    loop_index: frozenset[str] = frozenset()
+    # The depth of cf.Each bodies the walk is in
+    loops: int = 0
 
     def kills_of(self, fact: Fact) -> frozenset[str] | None:
         if fact not in self.kill_sets:
@@ -531,6 +538,9 @@ def check_graph(program: Program, name: str, arm: Arm | None, macro: Macro | Non
     homes = rop_check.home_params(params)
     w = Walk(program, name, blocks, info.order, info.idom, family, macro, contract,
              {p.name: p.type for p in params + homes}, defblock)
+    flat = [st for b in graph.blocks for st in flat_stmts(b.stmts)]
+    w.lets = {st.name: st for st in flat if isinstance(st, Let) and st.name != DISCARD}
+    w.loop_index = frozenset(st.index for st in flat if isinstance(st, Each))
     w.transfers = frozenset(e.target.label for b in graph.blocks
                             if isinstance(b.term, CallTerm) and is_transfer(program, b.term.callee)
                             for e in b.term.edges)
@@ -608,47 +618,39 @@ def completion_state(w: Walk, st: State, arm: Arm) -> None:
 # The walk
 
 def walk(w: Walk, start: State) -> None:
-    """Blocks in reverse postorder; each/advance loops are iterated until
-    the states entering their bodies are stable, and the diagnostics of
-    the last pass are kept."""
-    back: dict[str, list[tuple[str, State]]] = {}
-    for _ in range(4):
-        w.diags.clear()
-        w.fresh = 0
-        w.effects.clear()
-        w.feedback.clear()
-        w.labels.clear()
-        w.reached.clear()
-        incoming: dict[str, list[tuple[str, State]]] = {ENTRY: [("", start)]}
-        new_back: dict[str, list[tuple[str, State]]] = {}
-        for label in w.order:
-            block = w.blocks[label]
-            edges = incoming.get(label, [])
-            loop = back.get(label, [])
-            if not edges:
-                continue
-            st = merge(w, block, edges, loop)
-            run_block(w, block, st, incoming, new_back, back)
-        if signature(new_back) == signature(back):
-            return
-        back = new_back
+    """Blocks in reverse postorder: the graphs are acyclic (a loop is a
+    cf.Each statement, do_each)"""
+    w.diags.clear()
+    w.fresh = 0
+    w.effects.clear()
+    w.feedback.clear()
+    w.labels.clear()
+    w.reached.clear()
+    incoming: dict[str, list[tuple[str, State]]] = {ENTRY: [("", start)]}
+    for label in w.order:
+        block = w.blocks[label]
+        edges = incoming.get(label, [])
+        if not edges:
+            continue
+        st = merge(w, block, edges)
+        run_block(w, block, st, incoming)
 
 
-def signature(back: Mapping[str, list[tuple[str, State]]]) -> object:
-    return {k: [(p, s.signature()) for p, s in v] for k, v in back.items()}
+def run_stmt(w: Walk, st: State, s: Stmt) -> None:
+    if isinstance(s, Guard):
+        do_guard(w, st, s)
+    elif isinstance(s, Let):
+        do_let(w, st, s)
+    elif isinstance(s, Each):
+        do_each(w, st, s)
+    else:
+        do_publish(w, st, s)
 
 
 def run_block(w: Walk, b: Block, st: State,
-              incoming: dict[str, list[tuple[str, State]]],
-              new_back: dict[str, list[tuple[str, State]]],
-              back: Mapping[str, list[tuple[str, State]]]) -> None:
+              incoming: dict[str, list[tuple[str, State]]]) -> None:
     for s in b.stmts:
-        if isinstance(s, Guard):
-            do_guard(w, st, s)
-        elif isinstance(s, Let):
-            do_let(w, st, s)
-        else:
-            do_publish(w, st, s)
+        run_stmt(w, st, s)
     t = b.term
     if isinstance(t, Goto):
         flow(w, st.copy(), t.target, [], incoming, b.label)
@@ -663,11 +665,6 @@ def run_block(w: Walk, b: Block, st: State,
                 flow(w, out, e.target, [], incoming, b.label)
     elif isinstance(t, CallTerm):
         do_status_call(w, st, t, b.label, incoming)
-    elif isinstance(t, Each):
-        do_each(w, st, t, b.label, incoming, back)
-    elif isinstance(t, Advance):
-        check_loop_tokens(w, st, t)
-        new_back.setdefault(t.body, []).append((b.label, st.copy()))
     else:
         do_exit(w, st, t, b.label in w.transfers)
 
@@ -732,31 +729,28 @@ def visible(w: Walk, name: str, label: str) -> bool:
     return dominates(w, d, label)
 
 
-def merge(w: Walk, b: Block, edges: list[tuple[str, State]],
-          loop: list[tuple[str, State]]) -> State:
+def merge(w: Walk, b: Block, edges: list[tuple[str, State]]) -> State:
     """The state entering b: facts intersect; owner and home states must
     agree on every incoming edge."""
     label = b.label
     params = {p.name for p in b.params}
-    states = [s for _, s in edges] + [s for _, s in loop]
+    states = [s for _, s in edges]
     names = set().union(*(s.live.keys() | s.gone.keys() for s in states))
     for n in sorted(names):
         d = w.defblock.get(n)
         if n in params or (d is not None and dominates(w, label, d)):
-            # A parameter, or a value of the loop the back edge closes: the
-            # advance reports it
             continue
         if not visible(w, n, label):
-            for src, s in edges + loop:
+            for src, s in edges:
                 if n in s.live:
                     tok = s.live[n]
                     w.report(b.span, Rule.ownership, f"{n} (made by {tok.what} at "
                              f"{tok.span}) is live on the edge from {src} to {label}, "
                              f"which cannot see it: it is never discharged")
             continue
-        live = [(src, s) for src, s in edges + loop if n in s.live]
+        live = [(src, s) for src, s in edges if n in s.live]
         if live and len(live) != len(states):
-            dead = next((src, s) for src, s in edges + loop if n not in s.live)
+            dead = next((src, s) for src, s in edges if n not in s.live)
             how = dead[1].gone.get(n)
             w.report(b.span, Rule.join, f"at {label}, {n} is live from {live[0][0]} but "
                      f"{'consumed by ' + where(how) if how else 'absent'} from {dead[0]}: "
@@ -766,7 +760,7 @@ def merge(w: Walk, b: Block, edges: list[tuple[str, State]],
         seen = {s.homes.get(h, HomeState(Home.untouched)).state for s in states}
         if len(seen) > 1:
             texts = "; ".join(f"{s.homes[h].text()} from {src}"
-                              for src, s in edges + loop if h in s.homes)
+                              for src, s in edges if h in s.homes)
             w.report(b.span, Rule.join, f"at {label}, home {h.removesuffix('/dst')} "
                      f"differs: {texts}")
     first = states[0]
@@ -790,14 +784,6 @@ def merge(w: Walk, b: Block, edges: list[tuple[str, State]],
         if k not in params and not visible(w, k, label):
             del out.live[k]
     return out
-
-
-def check_loop_tokens(w: Walk, st: State, t: Advance) -> None:
-    for n, tok in st.live.items():
-        d = w.defblock.get(n)
-        if d is not None and dominates(w, t.body, d):
-            w.report(t.span, Rule.ownership, f"cf.Advance ^{t.body}: {n} (made by "
-                     f"{tok.what} at {tok.span}) is live at the end of the iteration")
 
 
 # Values
@@ -877,6 +863,32 @@ def value(w: Walk, st: State, e: Expr, want: Type | None = None,
     return call_value(w, st, e, name)
 
 
+INDEXED_TAKE = "own.Take "
+
+
+def indexed_take(w: Walk, st: State, e: Call, vid: str) -> None:
+    """`own.Take a[%j]`: in a cf.Each body of a macro that spends a, which
+    covers each element once by its reviewed contract.  The span is spent
+    by the first such take; each element's owner is a token of the body."""
+    span, index = e.args
+    value(w, st, index)
+    what = f"{INDEXED_TAKE}{expr_text(span)}[{expr_text(index)}]"
+    assert isinstance(span, Name)
+    if w.macro is None or span.name not in w.contract.spends:
+        w.report(e.span, Rule.ownership, f"{what}: an indexed take is in a macro that "
+                 f"declares spends({span.name})")
+    if w.loops == 0:
+        w.report(e.span, Rule.ownership, f"{what}: an indexed take is in a cf.Each body")
+    set_action(w, st, e.span, what, adaptation=False)
+    use_effect(w, st, Effect.writes, e.span, what)
+    h = st.homes.get(span.name)
+    if h is not None and not h.what.startswith(INDEXED_TAKE):
+        if h.state is not Home.intact:
+            w.report(e.span, Rule.ownership, f"{what}: {span.name} is {h.text()}")
+        st.homes[span.name] = HomeState(Home.spent, e.span, what)
+    st.live[vid] = Token(e.span, what, span.name)
+
+
 def require_present(w: Walk, st: State, e: Expr, span: SrcSpan, what: str) -> None:
     """An optional source operand (Maybe<Src>) is read, acquired or spent
     only where present(x) holds: a select item or a test grants it"""
@@ -907,6 +919,9 @@ def call_value(w: Walk, st: State, e: Call, name: str | None) -> str | None:
         set_action(w, st, e.span, f"own.Dup {expr_text(arg)}", adaptation=False)
         st.live[vid] = Token(e.span, f"own.Dup {expr_text(arg)}")
         copy_facts(st, src, vid)
+        return vid
+    if e.callee == "own.Take" and len(e.args) == 2:
+        indexed_take(w, st, e, vid)
         return vid
     if e.callee == "own.Take":
         (arg,) = e.args
@@ -1567,27 +1582,99 @@ def do_status_call(w: Walk, st: State, t: CallTerm, label: str,
             flow(w, out, edge.target, payload, incoming, label)
 
 
-def do_each(w: Walk, st: State, t: Each, label: str,
-            incoming: dict[str, list[tuple[str, State]]],
-            back: Mapping[str, list[tuple[str, State]]]) -> None:
-    value(w, st, t.over)
-    body = w.blocks.get(t.body)
-    if body is not None:
-        into = st.copy()
-        payload = [(w.temp(t.span, p.name), p.type) for p in body.params]
-        for vid, typ in payload:
-            kind = ref_kind(typ)
-            if kind is not None:
-                into.refs[vid] = Ref(kind, t.span, f"cf.Each {expr_text(t.over)}")
-        flow(w, into, Target(t.body, (), t.span), payload, incoming, label)
-    # The exhaust edge follows the last iteration as well as an empty span
-    out = st.copy()
-    for _, s in back.get(t.body, []):
-        out.facts &= s.facts
-        out.dead.update(s.dead)
-        out.action = out.action or s.action
-        out.commit = out.commit or s.commit
-    flow(w, out, t.exhaust, [], incoming, label)
+def do_each(w: Walk, st: State, s: Each) -> None:
+    """A bounded loop (jit.md §3.4): the bound is read before the loop, the
+    body neither exits (by construction) nor reenters, and its ownership
+    balances, so one walk of the body stands for every iteration.  Facts
+    the body learns stay in it; its writes kill facts after it."""
+    value(w, st, s.lo)
+    value(w, st, s.hi)
+    check_bound(w, s)
+    body = st.copy()
+    w.loops += 1
+    for b in s.body:
+        if isinstance(b, Let):
+            check_no_reentry(w, b)
+        run_stmt(w, body, b)
+    w.loops -= 1
+    for n, tok in sorted(body.live.items()):
+        if n not in st.live:
+            w.report(s.span, Rule.each, f"cf.Each %{s.index}: {display(n)} (made by "
+                     f"{tok.what} at {tok.span}) is live at the end of the iteration")
+    for n in sorted(st.live):
+        if n not in body.live and n in body.gone:
+            w.report(s.span, Rule.each, f"cf.Each %{s.index}: {display(n)}, made before "
+                     f"the loop, is consumed by {where(body.gone[n])}, once per iteration")
+    for h, hs in sorted(body.homes.items()):
+        if st.homes.get(h) != hs and not hs.what.startswith(INDEXED_TAKE):
+            w.report(s.span, Rule.each, f"cf.Each %{s.index}: home {h} is {hs.text()} "
+                     "in the body, once per iteration")
+    st.live = {n: tok for n, tok in st.live.items() if n in body.live}
+    st.gone.update(body.gone)
+    st.homes = body.homes
+    st.facts &= body.facts
+    st.dead.update(body.dead)
+    st.action = st.action or body.action
+    st.commit = st.commit or body.commit
+
+
+# A loop bound is read before the loop: from feedback, an init field or an
+# immediate, or computed from such values
+BOUND_ARITH = frozenset(("arith.Add", "arith.Sub", "arith.Mul", "arith.Shl"))
+
+
+def check_bound(w: Walk, s: Each) -> None:
+    why = unstable_bound(w, s.hi, set())
+    if why is not None:
+        w.report(s.span, Rule.each, f"cf.Each %{s.index} = {expr_text(s.lo)} to "
+                 f"{expr_text(s.hi)}: the bound is {why}; it is read from an init field, "
+                 "a feedback field or an immediate")
+
+
+def unstable_bound(w: Walk, e: Expr, seen: set[str]) -> str | None:
+    """Why e may change while the loop runs, or None"""
+    if isinstance(e, Nat):
+        return None
+    if isinstance(e, Name):
+        if e.name in seen:
+            return None
+        seen.add(e.name)
+        let = w.lets.get(e.name)
+        if let is None:
+            return f"{e.name}, which no let defines" if e.name not in w.loop_index \
+                else None
+        return unstable_bound(w, let.value, seen)
+    if isinstance(e, Call):
+        if e.callee == FB_LOAD:
+            return None
+        if e.callee == LOAD_FIELD:
+            ref = e.args[1]
+            assert isinstance(ref, FieldRef)
+            f = w.program.layouts.field(ref.layout, ref.field)
+            if f is not None and f.mutability is not Mutability.init:
+                return f"{ref.path}, a {f.mutability.value} field"
+            return None
+        if e.callee in BOUND_ARITH:
+            for a in e.args:
+                why = unstable_bound(w, a, seen)
+                if why is not None:
+                    return why
+            return None
+        return f"the result of {op_label(e.callee)}"
+    return f"{expr_text(e)}"
+
+
+def check_no_reentry(w: Walk, s: Let) -> None:
+    if not isinstance(s.value, Call):
+        return
+    callee = w.program.externs.get(s.value.callee) or w.program.macros.get(s.value.callee)
+    if callee is None:
+        return
+    bad = callee.contract.effect_set & REENTRY
+    if bad:
+        w.report(s.span, Rule.each, f"{op_label(s.value.callee)} in a cf.Each body: "
+                 f"{', '.join(sorted(e.value for e in bad))}; a loop body does not "
+                 "reenter")
 
 
 # Exits

@@ -12,7 +12,7 @@ from typing import Iterable
 
 from rop_catalog import ENVIRONMENT, Handle, Scalar, Wrap
 from rop_model import (RESULT_CASE, Advance, Arm, Binding, BoolLit, Branch, Call, CallTerm,
-                       Contract, Decl, Diagnostic, Each, EffectDecl, EnumDecl, EnumType,
+                       Contract, Decl, Diagnostic, Each, Edge, EffectDecl, Freq, MISS, EnumDecl, EnumType,
                        Exit, Expr, Extern, FactUse, Family, Goto, Graph, Guard, HandleType,
                        Let, Macro, NOWHERE, Name, Nat, Null, PairType, Param, Point, Publish,
                        Result, Returns, RopError, ScalarType, SchemaType, SchemaVar,
@@ -53,9 +53,10 @@ def is_home(t: Type) -> bool:
 @dataclass
 class Signatures:
     """What the printer needs of declarations that a file may not hold:
-    result types of rows, cold cases, instruction names, families."""
+    result types of rows, the default frequencies of cases, instruction
+    names, families."""
     results: dict[str, Type] = field(default_factory=dict)
-    cold: dict[str, frozenset[str]] = field(default_factory=dict)
+    freqs: dict[str, dict[str, Freq]] = field(default_factory=dict)
     instrs: set[str] = field(default_factory=set)
     families: dict[str, Family] = field(default_factory=dict)
 
@@ -65,7 +66,7 @@ class Signatures:
                 if isinstance(d.result, Returns):
                     self.results[d.name] = d.result.type
                 else:
-                    self.cold[d.name] = frozenset(c.name for c in d.result.cases if c.cold)
+                    self.freqs[d.name] = {c.name: c.freq for c in d.result.cases}
             elif isinstance(d, (Arm, Point)):
                 self.instrs.add(d.name)
             elif isinstance(d, Family):
@@ -221,8 +222,16 @@ def _fact(f: FactUse) -> str:
 def _result(r: Result) -> str:
     if isinstance(r, Returns):
         return f"-> {type_text(r.type)}"
-    return "cases(" + ", ".join(f"{'cold ' if c.cold else ''}{c.name}{_params(c.params)}"
+    return "cases(" + ", ".join(_freq_word(c.freq, Freq.normal) + c.name + _params(c.params)
                                 for c in r.cases) + ")"
+
+
+def _freq_word(f: Freq | None, default: Freq) -> str:
+    """The frequency word of an edge or case: none when unwritten, or for
+    normal where normal is the default"""
+    if f is None or (f is Freq.normal and default is Freq.normal):
+        return ""
+    return f"{f.value} "
 
 
 def effect_text(e: EffectDecl) -> str:
@@ -253,6 +262,13 @@ def _contract(c: Contract, feedback: bool, exits: bool) -> list[str]:
 def _target(t: Target, sc: Scope) -> str:
     args = ", ".join(operand_text(a, sc) for a in t.args)
     return f"^{t.label}" + (f"({args})" if args else "")
+
+
+def _successor(e: Edge, sc: Scope, default: Freq) -> str:
+    """An edge's frequency word and target: `cold ^B(%x)` or `miss`"""
+    if e.target is None:
+        return MISS
+    return _freq_word(e.freq, default) + _target(e.target, sc)
 
 
 def _cases(head: str, cases: list[tuple[str, str]], indent: int) -> list[str]:
@@ -289,6 +305,9 @@ class GraphPrinter:
 
     def target(self, t: Target) -> Target:
         return replace(t, args=tuple(self.operand(a) for a in t.args))
+
+    def edge(self, e: Edge) -> Edge:
+        return e if e.target is None else replace(e, target=self.target(e.target))
 
     def emit_let(self, s: Let) -> None:
         sc = self.sc
@@ -333,16 +352,20 @@ class GraphPrinter:
             self.lines.append(f"  cf.Goto {_target(self.target(t.target), sc)}")
         elif isinstance(t, Branch):
             cond = self.operand(t.cond)
-            a, b = self.target(t.if_true), self.target(t.if_false)
+            a, b = (_successor(self.edge(e), sc, Freq.normal) for e in (t.if_true, t.if_false))
             head = f"  cf.Branch {operand_text(cond, sc)} ->"
-            one = f"{head} {_target(a, sc)}, {_target(b, sc)}"
+            one = f"{head} {a}, {b}"
             self.lines.extend([one] if len(one) <= WIDTH else
-                              [head, f"      {_target(a, sc)},", f"      {_target(b, sc)}"])
+                              [head, f"      {a},", f"      {b}"])
         elif isinstance(t, CallTerm):
             c = Call(t.callee, tuple(self.operand(a) for a in t.args))
-            cold = sc.sigs.cold.get(t.callee, frozenset())
-            cases = [(("cold " if e.case in cold else "") + e.case,
-                      _target(self.target(e.target), sc)) for e in t.edges]
+            defaults = sc.sigs.freqs.get(t.callee, {})
+            cases = []
+            for e in t.edges:
+                default = defaults.get(e.case, Freq.normal)
+                word = "" if e.target is None else _freq_word(e.freq, default)
+                cases.append((word + e.case,
+                              _successor(replace(self.edge(e), freq=None), sc, default)))
             self.lines.extend(_cases(op_text(c, sc), cases, 2))
         elif isinstance(t, Each):
             over = operand_text(self.operand(t.over), sc)

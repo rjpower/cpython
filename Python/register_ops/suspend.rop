@@ -47,7 +47,7 @@ arm py.Awaitable.Await shared
   cf.Exit next
 ^Protocol:
   %xo = own.Take source : O
-  call.Leaf @get_awaitable(%xo, %origin) -> ok ^Done, err ^Failed
+  call.Leaf @get_awaitable(%xo, %origin) -> ok ^Done, cold err ^Failed
 ^Done(%z: O):
   frame.Publish {dst = %z} retire [old dst] at py.Awaitable.Done
   cf.Exit next
@@ -79,7 +79,7 @@ arm py.AsyncIterOpen.Open shared
 {
 ^entry:
   %xo = own.Take source : O
-  call.Leaf @get_aiter(%thread, %xo) -> ok ^Done, err ^Failed
+  call.Leaf @get_aiter(%thread, %xo) -> ok ^Done, cold err ^Failed
 ^Done(%z: O):
   frame.Publish {dst = %z} retire [old dst] at py.AsyncIterOpen.Done
   cf.Exit next
@@ -111,7 +111,7 @@ arm py.AsyncIterNext.Next shared
   exits(next, raise)
 {
 ^entry:
-  call.Leaf @get_anext(aiter) -> ok ^Done, err ^Failed
+  call.Leaf @get_anext(aiter) -> ok ^Done, cold err ^Failed
 ^Done(%z: O):
   frame.Publish {dst = %z} retire [old dst] at py.AsyncIterNext.Done
   cf.Exit next
@@ -193,7 +193,10 @@ arm py.Yield.Observed split observes
   exits(yield, raise, redirect)
 {
 ^entry:
-  call.Leaf @yield_event(%thread, %frame, %site, value) -> ok ^Go, moved ^Moved, err ^Failed
+  call.Leaf @yield_event(%thread, %frame, %site, value) ->
+      ok ^Go,
+      cold moved ^Moved,
+      cold err ^Failed
 ^Failed(%e: Err):
   cf.Raise py.Yield.EventFailed, %e
 ^Moved(%r: Route):
@@ -210,7 +213,10 @@ arm py.YieldFrom.Observed split observes
   exits(yield, raise, redirect)
 {
 ^entry:
-  call.Leaf @yield_event(%thread, %frame, %site, value) -> ok ^Go, moved ^Moved, err ^Failed
+  call.Leaf @yield_event(%thread, %frame, %site, value) ->
+      ok ^Go,
+      cold moved ^Moved,
+      cold err ^Failed
 ^Failed(%e: Err):
   cf.Raise py.YieldFrom.EventFailed, %e
 ^Moved(%r: Route):
@@ -408,7 +414,7 @@ extern helper @send_exit_event(%t: Thread, %f: Frame, %at: Site)
 // Adaptation evidence: the sampled receiver chooses the arm that the old
 // _Py_Specialize_Send chose: SEND_GEN, SEND_VIRTUAL or SEND_ASYNC_GEN
 macro fb.AdaptBeforeUseSend(%f: Fb<Iter>, %g: B, %v: B, %c: B)
-  cases(run(), changed(%tk: Ticket<Iter>))
+  cases(run(), cold changed(%tk: Ticket<Iter>))
   effects(reads, writes, allocates)
   feedback(read(entry), write(entry), write(handler))
 {
@@ -425,13 +431,13 @@ macro fb.AdaptBeforeUseSend(%f: Fb<Iter>, %g: B, %v: B, %c: B)
   cf.Branch %is_asend -> ^PickAsync, ^Backoff
 ^PickGen:
   %c_gen = fb.Candidate py.Send.Gen : Candidate<Iter>
-  call.Leaf @install(%site, %f, %c_gen) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %c_gen) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^PickVirtual:
   %c_virtual = fb.Candidate py.Send.Virtual : Candidate<Iter>
-  call.Leaf @install(%site, %f, %c_virtual) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %c_virtual) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^PickAsync:
   %c_async = fb.Candidate py.Send.AsyncGen : Candidate<Iter>
-  call.Leaf @install(%site, %f, %c_async) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %c_async) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^Backoff:
   call.Leaf @backoff(%f) : Unit
   cf.Exit run
@@ -452,7 +458,7 @@ arm py.Send.Generic split
   %send_cursor_v = frame.Use send.cursor : B
   fb.AdaptBeforeUseSend %fb, %send_receiver_v, %send_value_v, %send_cursor_v ->
       run ^Run,
-      changed ^Retry
+      cold changed ^Retry
 ^Retry(%tk: Ticket<Iter>):
   cf.Exit again(%tk)
 ^Run:
@@ -469,7 +475,10 @@ arm py.Send.Generic split
   %a0 = frame.Use send.receiver : B
   %a1 = frame.Use send.cursor : B
   %a2 = frame.Use send.value : B
-  call.Leaf @send_step(%thread, %frame, %a0, %a1, %a2) -> yielded ^Yielded, done ^Done, err ^Failed
+  call.Leaf @send_step(%thread, %frame, %a0, %a1, %a2) ->
+      yielded ^Yielded,
+      done ^Done,
+      cold err ^Failed
 ^Yielded(%y: O, %nc: O):
   frame.Publish {send.cursor = %nc, send.value = %y} retire [old send.cursor,
       old send.value] at py.Send.Stepped
@@ -497,7 +506,7 @@ arm py.Send.Gen split chain(send)
   cf.Check %claimable_generator
   %g = frame.Use send.receiver : B
   %sent = own.Take send.value : O
-  call.Leaf @enter_generator(%thread, %frame, %g, %sent) -> entered ^Enter, err ^EnterFailed
+  call.Leaf @enter_generator(%thread, %frame, %g, %sent) -> entered ^Enter, cold err ^EnterFailed
 ^Enter(%c: NewFrame):
   frame.Enter %c resume py.Send.Yielded complete py.Send.Complete
 ^EnterFailed(%ee: Err):
@@ -519,7 +528,7 @@ arm py.Send.Virtual split
   cf.Check %cursor_present
   %a0 = frame.Use send.receiver : B
   %a1 = frame.Use send.cursor : B
-  call.Leaf @send_virtual(%a0, %a1) -> yielded ^Yielded, done ^Done, err ^Failed
+  call.Leaf @send_virtual(%a0, %a1) -> yielded ^Yielded, done ^Done, cold err ^Failed
 ^Yielded(%y: O, %nc: O):
   frame.Publish {send.cursor = %nc, send.value = %y} retire [old send.cursor,
       old send.value] at py.Send.Stepped
@@ -544,7 +553,10 @@ arm py.Send.AsyncGen split
   %a0 = frame.Use send.receiver : B
   %a1 = frame.Use send.cursor : B
   %a2 = frame.Use send.value : B
-  call.Leaf @send_step(%thread, %frame, %a0, %a1, %a2) -> yielded ^Yielded, done ^Done, err ^Failed
+  call.Leaf @send_step(%thread, %frame, %a0, %a1, %a2) ->
+      yielded ^Yielded,
+      done ^Done,
+      cold err ^Failed
 ^Yielded(%y: O, %nc: O):
   frame.Publish {send.cursor = %nc, send.value = %y} retire [old send.cursor,
       old send.value] at py.Send.Stepped
@@ -590,7 +602,10 @@ arm py.Send.Observed split observes
   %a0 = frame.Use send.receiver : B
   %a1 = frame.Use send.cursor : B
   %a2 = frame.Use send.value : B
-  call.Leaf @send_step(%thread, %frame, %a0, %a1, %a2) -> yielded ^Yielded, done ^Done, err ^Failed
+  call.Leaf @send_step(%thread, %frame, %a0, %a1, %a2) ->
+      yielded ^Yielded,
+      done ^Done,
+      cold err ^Failed
 ^Yielded(%y: O, %nc: O):
   frame.Publish {send.cursor = %nc, send.value = %y} retire [old send.cursor,
       old send.value] at py.Send.Stepped
@@ -600,8 +615,8 @@ arm py.Send.Observed split observes
 ^Done(%rv: O):
   call.Leaf @send_stop_event(%thread, %frame, %site, %a0, %rv) ->
       ok ^Commit,
-      moved ^Moved,
-      err ^StopFailed
+      cold moved ^Moved,
+      cold err ^StopFailed
 ^StopFailed(%se: Err):
   cf.Raise py.Send.Failed, %se
 ^Moved(%mr: Route):
@@ -609,7 +624,10 @@ arm py.Send.Observed split observes
   cf.Exit redirect(%mr)
 ^Commit(%w: O):
   frame.Publish {completed = %w} retire [spent send, old completed] at py.Send.Completed
-  call.Leaf @send_exit_event(%thread, %frame, %site) -> ok ^Exit, moved ^ExitMoved, err ^ExitFailed
+  call.Leaf @send_exit_event(%thread, %frame, %site) ->
+      ok ^Exit,
+      cold moved ^ExitMoved,
+      cold err ^ExitFailed
 ^Exit:
   cf.Exit branch(%done)
 ^ExitMoved(%xr: Route):
@@ -627,8 +645,8 @@ arm py.Send.CompleteObserved completion(py.Send.Yielded) split observes
   %a0 = frame.Use send.receiver : B
   call.Leaf @send_stop_event(%thread, %frame, %site, %a0, %v) ->
       ok ^Commit,
-      moved ^Moved,
-      err ^Failed
+      cold moved ^Moved,
+      cold err ^Failed
 ^Failed(%e: Err):
   cf.Raise py.Send.Closed, %e
 ^Moved(%mr: Route):
@@ -637,7 +655,10 @@ arm py.Send.CompleteObserved completion(py.Send.Yielded) split observes
 ^Commit(%w: O):
   frame.Publish {completed = %w} retire [spent send.receiver, spent send.cursor,
       old completed] at py.Send.Completed
-  call.Leaf @send_exit_event(%thread, %frame, %site) -> ok ^Exit, moved ^ExitMoved, err ^ExitFailed
+  call.Leaf @send_exit_event(%thread, %frame, %site) ->
+      ok ^Exit,
+      cold moved ^ExitMoved,
+      cold err ^ExitFailed
 ^Exit:
   cf.Exit branch(%done)
 ^ExitMoved(%xr: Route):

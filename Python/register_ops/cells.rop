@@ -37,7 +37,7 @@ arm py.CellMake.Wrap shared
   exits(next, raise)
 {
 ^entry:
-  call.Leaf @make_cell(%frame, local) -> ok ^Made, err ^Failed
+  call.Leaf @make_cell(%frame, local) -> ok ^Made, cold err ^Failed
 ^Made(%c: O):
   frame.Publish {local = %c} retire [old local] at py.CellMake.Done
   cf.Exit next
@@ -80,7 +80,7 @@ arm py.CellRead.Get inline
   exits(next, raise)
 {
 ^entry:
-  call.Leaf @cell_contents(cell) -> hit ^Full, absent ^Empty
+  call.Leaf @cell_contents(cell) -> hit ^Full, cold absent ^Empty
 ^Full(%v: O):
   frame.Publish {dst = %v} retire [old dst] at py.CellRead.Done
   cf.Exit next
@@ -121,9 +121,9 @@ arm py.CellMapRead.Lookup shared
   call.Leaf @load_from_dict_cell(%thread, %frame, %a0, cell) ->
       found ^Done,
       missing ^Own,
-      err ^Failed
+      cold err ^Failed
 ^Own:
-  call.Leaf @cell_contents(cell) -> hit ^Done, absent ^Empty
+  call.Leaf @cell_contents(cell) -> hit ^Done, cold absent ^Empty
 ^Empty:
   call.Leaf @unbound_cell(%frame, cell) -> err ^Failed
 ^Done(%z: O):
@@ -191,7 +191,7 @@ arm py.CellDelete.Unbind shared
   exits(next, raise)
 {
 ^entry:
-  call.Leaf @cell_take(cell) -> hit ^Taken, absent ^Empty
+  call.Leaf @cell_take(cell) -> hit ^Taken, cold absent ^Empty
 ^Taken(%old: O):
   frame.Publish {} retire [owned %old] at py.CellDelete.Done
   cf.Exit next

@@ -10,7 +10,13 @@ postorder with an abstract state:
 - borrowed references and control values, with what invalidates them;
 - facts, closed under their implications, with heap kills;
 - the first action and the last published point, for restartability and
-  the checkpoints.
+  the checkpoints;
+- the post-action edges taken with no action since, for the point each
+  edge's paths reach.
+
+It labels every edge of a cf.Branch or case terminator restartable or
+post-action (label_edge), and requires cold on an edge that leads only to
+cold exits (check_cold_edges).
 
 Rows and macros are taken at their declarations, pending or not.  The
 checker refuses a declaration that the graph does not satisfy; it never
@@ -18,8 +24,9 @@ infers, extends or grants an effect, fact, exit or permission.
 
 `verify(program)` returns the diagnostics; `load(paths)` parses, runs the
 structural checks and then this checker over the definitions that passed
-them, and records the point in force at each arm's normal edges
-(`Program.exit_points`).  The rules and their fixtures are in R/f1/checker.md.
+them, records the point in force at each arm's normal edges
+(`Program.exit_points`) and returns the graphs with their edges' labels.
+The rules and their fixtures are in R/f1/checker.md.
 """
 
 import argparse
@@ -31,14 +38,15 @@ from pathlib import Path
 
 from rop_catalog import (AccessMode, BuiltinType, DebtKind, Effect, Fact,
                          FrameRole, Handle, Region, SchemaCtor, Wrap)
-from rop_check import (CONVENTIONS, CANDIDATE, COUNT, ROP_DIR, UNWRAP, source_files, Program, feedback_schemas,
+from rop_check import (COLD_EXITS, CONVENTIONS, CANDIDATE, COUNT, ROP_DIR, UNWRAP, source_files, Program, feedback_schemas,
                        is_linear, is_source, result_cases)
 import rop_check
 from rop_model import (RESULT_CASE, Advance, Arm, Binding, Block, BoolLit, Branch, Call,
                        CallTerm, Cases, Contract, Diagnostic, Each, Exit, Expr, Extern,
                        FactUse, Family, Goto, Guard, HandleType, Let, Macro, Name, Nat,
                        Null, Param, Point, Publish, Returns, SchemaType, SpanLit, SrcSpan,
-                       Target, Type, WrapType, DISCARD, ENTRY)
+                       Target, Type, WrapType, DISCARD, ENTRY, Edge, EdgeLabel, Freq, Graph,
+                       Resume, term_edges, with_edges)
 from rop_print import effect_text, exit_label, expr_text, op_label, type_text
 
 
@@ -57,6 +65,7 @@ class Rule(enum.Enum):
     feedback = "feedback"         # feedback coverage
     family = "family"             # family conformance
     entry = "entry"               # the entry kind a candidate's arm reads
+    speculation = "speculation"   # edges that lead only to cold exits are cold
 
 
 # The effect lattice: what a declared effect covers, the
@@ -196,11 +205,14 @@ class State:
     # The homes as the last publish left them, checked against its point
     published: frozenset[tuple[str, HomeState]] | None = None
     marked: Event | None = None        # mark_departure on this path
+    # The post-action edges this path took with no action since
+    # (label_edge, reach_point)
+    pending: frozenset["EdgeKey"] = frozenset()
 
     def copy(self) -> "State":
         return State(dict(self.live), dict(self.gone), dict(self.homes), set(self.facts),
                      dict(self.refs), dict(self.dead), dict(self.alias), self.action,
-                     self.commit, self.points, self.published, self.marked)
+                     self.commit, self.points, self.published, self.marked, self.pending)
 
     def canonical(self, name: str) -> str:
         while name in self.alias:
@@ -220,6 +232,12 @@ class State:
 
 
 Callee = Extern | Macro
+
+# An edge of a graph: its block and its index among the block's term_edges
+EdgeKey = tuple[str, int]
+# What a path from a post-action edge reaches first: a point's name, or
+# None for an action or an exit without a point
+NO_POINT = None
 
 
 @dataclass
@@ -246,6 +264,10 @@ class Walk:
     # (edge, point) at each normal exit: EDGE_NEXT or EDGE_TAKEN, and the
     # point whose homes the word leaves there (None: no publish)
     exit_points: set[tuple[int, str | None]] = field(default_factory=set)
+    # The label of each edge, and what the paths from each post-action edge
+    # reach (label_edge, reach_point)
+    labels: dict[EdgeKey, Resume] = field(default_factory=dict)
+    reached: dict[EdgeKey, set[str | None]] = field(default_factory=dict)
 
     def report(self, span: SrcSpan, rule: Rule, message: str) -> None:
         key = (span, f"{span.line}:{span.column}:{rule.value}: {message}")
@@ -323,18 +345,20 @@ EDGE_OF_EXIT = {"next": EDGE_NEXT, "enter": EDGE_NEXT, "yield": EDGE_NEXT,
 
 
 def verify(program: Program, exit_points: dict[str, frozenset[tuple[int, str | None]]]
-           | None = None) -> tuple[Diagnostic, ...]:
+           | None = None, labelled: dict[str, Graph] | None = None
+           ) -> tuple[Diagnostic, ...]:
     """The checker's diagnostics for every arm and macro graph whose
     definition passed the structural checks; `exit_points` receives each
-    arm's (edge, point) pairs."""
+    arm's (edge, point) pairs, and `labelled` each graph with its edges'
+    labels."""
     broken = {d.definition for d in program.diagnostics}
     out: list[Diagnostic] = []
     for name, macro in program.macros.items():
         if macro.graph is not None and name not in broken and name in program.graphs:
-            out += check_graph(program, name, None, macro)
+            out += check_graph(program, name, None, macro, labelled=labelled)
     for name, arm in [*program.arms.items(), *program.completions.items()]:
         if name not in broken and name in program.graphs:
-            out += check_graph(program, name, arm, None, exit_points)
+            out += check_graph(program, name, arm, None, exit_points, labelled)
     out += check_families(program, broken)
     return tuple(sorted(rop_check.without_member_repeats(out, program.locals_sets),
                         key=rop_check.diagnostic_order))
@@ -344,10 +368,21 @@ def load(paths: Iterable[Path]) -> Program:
     """Parse, check structure, then verify."""
     program = rop_check.load(paths)
     exit_points: dict[str, frozenset[tuple[int, str | None]]] = {}
-    found = verify(program, exit_points)
+    labelled: dict[str, Graph] = {}
+    found = verify(program, exit_points, labelled)
     return replace(program, diagnostics=tuple(sorted(
         program.diagnostics + found, key=rop_check.diagnostic_order)),
-        exit_points=exit_points)
+        exit_points=exit_points, **with_labels(program, labelled))
+
+
+def with_labels(program: Program, labelled: Mapping[str, Graph]) -> dict[str, dict]:
+    """The program's arm, completion and macro tables with the labelled
+    graphs in place"""
+    def table(t: Mapping) -> dict:
+        return {n: replace(d, graph=labelled[n]) if n in labelled else d
+                for n, d in t.items()}
+    return {"arms": table(program.arms), "completions": table(program.completions),
+            "macros": table(program.macros)}
 
 
 def generic_arms(program: Program, family: str) -> list[Arm]:
@@ -395,8 +430,8 @@ def check_families(program: Program, broken: set[str]) -> list[Diagnostic]:
 
 
 def check_graph(program: Program, name: str, arm: Arm | None, macro: Macro | None,
-                exit_points: dict[str, frozenset[tuple[int, str | None]]] | None = None
-                ) -> list[Diagnostic]:
+                exit_points: dict[str, frozenset[tuple[int, str | None]]] | None = None,
+                labelled: dict[str, Graph] | None = None) -> list[Diagnostic]:
     info = program.graphs[name]
     if arm is not None:
         family = program.families[arm.family]
@@ -420,6 +455,9 @@ def check_graph(program: Program, name: str, arm: Arm | None, macro: Macro | Non
                             if isinstance(b.term, CallTerm) and is_transfer(program, b.term.callee)
                             for e in b.term.edges)
     walk(w, entry_state(w, homes))
+    check_cold_edges(w)
+    if labelled is not None:
+        labelled[name] = label_graph(w, graph)
     if arm is not None:
         for f in contract.requires:
             w.report(f.span, Rule.facts, f"arm requires "
@@ -499,6 +537,8 @@ def walk(w: Walk, start: State) -> None:
         w.fresh = 0
         w.effects.clear()
         w.feedback.clear()
+        w.labels.clear()
+        w.reached.clear()
         incoming: dict[str, list[tuple[str, State]]] = {ENTRY: [("", start)]}
         new_back: dict[str, list[tuple[str, State]]] = {}
         for label in w.order:
@@ -537,8 +577,10 @@ def run_block(w: Walk, b: Block, st: State,
         yes = st.copy()
         for f in facts:
             yes.add_fact(f)
-        flow(w, yes, t.if_true, [], incoming, b.label)
-        flow(w, st.copy(), t.if_false, [], incoming, b.label)
+        for i, (e, out) in enumerate(((t.if_true, yes), (t.if_false, st.copy()))):
+            label_edge(w, out, (b.label, i), e, "cf.Branch")
+            if e.target is not None:
+                flow(w, out, e.target, [], incoming, b.label)
     elif isinstance(t, CallTerm):
         do_status_call(w, st, t, b.label, incoming)
     elif isinstance(t, Each):
@@ -661,6 +703,7 @@ def merge(w: Walk, b: Block, edges: list[tuple[str, State]],
         out.points = out.points | s.points if out.points and s.points else frozenset()
         if out.published != s.published:
             out.published = None
+        out.pending |= s.pending
         if s.marked is None:
             out.marked = None
     for k in list(out.live):
@@ -777,14 +820,14 @@ def call_value(w: Walk, st: State, e: Call, name: str | None) -> str | None:
     if e.callee == "own.Dup":
         (arg,) = e.args
         src = value(w, st, arg)
-        set_action(st, e.span, f"own.Dup {expr_text(arg)}", adaptation=False)
+        set_action(w, st, e.span, f"own.Dup {expr_text(arg)}", adaptation=False)
         st.live[vid] = Token(e.span, f"own.Dup {expr_text(arg)}")
         copy_facts(st, src, vid)
         return vid
     if e.callee == "own.Take":
         (arg,) = e.args
         src = value(w, st, arg)
-        set_action(st, e.span, f"own.Take {expr_text(arg)}", adaptation=False)
+        set_action(w, st, e.span, f"own.Take {expr_text(arg)}", adaptation=False)
         # A temporary's owner leaves its home
         use_effect(w, st, Effect.writes, e.span, f"own.Take {expr_text(arg)}")
         if src is not None and src in st.homes:
@@ -799,7 +842,7 @@ def call_value(w: Walk, st: State, e: Call, name: str | None) -> str | None:
     if e.callee == "own.Move":
         (arg,) = e.args
         src = value(w, st, arg)
-        set_action(st, e.span, f"move({expr_text(arg)})", adaptation=False)
+        set_action(w, st, e.span, f"move({expr_text(arg)})", adaptation=False)
         use_effect(w, st, Effect.writes, e.span, f"move({expr_text(arg)})")
         if src is not None and src in st.homes and st.homes[src].state == Home.full:
             st.homes[src] = HomeState(Home.vacant, e.span, f"move({src})")
@@ -854,7 +897,8 @@ def copy_facts(st: State, src: str | None, dst: str, heap: bool = True) -> None:
             st.facts.add(FactT(f.fact, f.type_arg, (dst,)))
 
 
-def set_action(st: State, span: SrcSpan, what: str, adaptation: bool) -> None:
+def set_action(w: Walk, st: State, span: SrcSpan, what: str, adaptation: bool) -> None:
+    reach_point(w, st, NO_POINT)
     if st.action is None:
         st.action = (span, what)
     if not adaptation and st.commit is None:
@@ -957,7 +1001,7 @@ def apply_call(w: Walk, st: State, callee: Callee, exprs: tuple[Expr, ...],
         st.marked = (span, what)
     if effects - {Effect.reads}:
         adapt = is_feedback_write(c) and effects <= ADAPTATION
-        set_action(st, span, what, adaptation=adapt)
+        set_action(w, st, span, what, adaptation=adapt)
     # A feedback argument is the definition's own entry however it was
     # passed (an alias, a block parameter): the type says so, not the name
     if any(isinstance(p.type, SchemaType) and p.type.ctor == SchemaCtor.Fb
@@ -1060,23 +1104,127 @@ def do_let(w: Walk, st: State, s: Let) -> None:
     value(w, st, s.value, s.type, s.name)
 
 
-def check_restart(w: Walk, st: State, span: SrcSpan, what: str) -> None:
-    """A miss restarts the word in the generic arm: the original operands
-    untouched, no obligation outstanding, nothing language-visible done."""
+def restart_blocker(st: State) -> str | None:
+    """Why the word cannot restart in this state, or None if it can: the
+    original operands untouched, no obligation outstanding, nothing
+    language-visible done"""
     if st.action is not None:
-        w.report(span, Rule.restart, f"{what} follows {where(st.action)}: the word "
-                 "cannot restart")
-        return
+        return f"follows {where(st.action)}"
     for n, tok in st.live.items():
         if not tok.borrowed and tok.what != "the caller":
-            w.report(span, Rule.restart, f"{what} with {n} outstanding (made by "
-                     f"{tok.what} at {tok.span}): the word cannot restart")
-            return
+            return f"with {n} outstanding (made by {tok.what} at {tok.span})"
     for h, hs in st.homes.items():
         if hs.state not in (Home.intact, Home.untouched, Home.full):
-            w.report(span, Rule.restart, f"{what} after {h.removesuffix('/dst')} was "
-                     f"{hs.text()}: the word cannot restart")
-            return
+            return f"after {h.removesuffix('/dst')} was {hs.text()}"
+    return None
+
+
+def check_restart(w: Walk, st: State, span: SrcSpan, what: str) -> None:
+    """A miss restarts the word in the generic arm"""
+    why = restart_blocker(st)
+    if why is not None:
+        w.report(span, Rule.restart, f"{what} {why}: the word cannot restart")
+
+
+# Speculation edges (JIT design §3.5)
+
+def label_edge(w: Walk, st: State, key: EdgeKey, e: Edge, op: str) -> None:
+    """Label an edge by the state it carries: restartable, or post-action,
+    whose paths reach_point follows.  A miss edge must be restartable."""
+    if e.target is None:
+        check_restart(w, st, e.span, f"edge {e.case} of {op} -> miss")
+    resume = Resume.restartable if restart_blocker(st) is None else Resume.post_action
+    w.labels[key] = resume
+    st.pending = st.pending - {key}
+    if resume is Resume.post_action and e.target is not None:
+        w.reached.setdefault(key, set())
+        st.pending = st.pending | {key}
+
+
+def reach_point(w: Walk, st: State, point: str | None) -> None:
+    """The paths of the pending post-action edges reach a declared point
+    (a publish or a raise), or NO_POINT: an action, or an exit without one"""
+    for key in st.pending:
+        w.reached[key].add(point)
+    st.pending = frozenset()
+
+
+def label_graph(w: Walk, g: Graph) -> Graph:
+    """The graph with the walk's label on each edge it reached.  A post-action
+    edge has a point when every path from it reaches that one point first."""
+    def label(key: EdgeKey, e: Edge) -> Edge:
+        resume = w.labels.get(key)
+        if resume is None:
+            return e
+        point = None
+        if resume is Resume.post_action:
+            reached = w.reached.get(key, set())
+            if len(reached) == 1:
+                (point,) = reached
+        return replace(e, label=EdgeLabel(resume, point))
+    return replace(g, blocks=tuple(
+        replace(b, term=with_edges(b.term, tuple(label((b.label, i), e)
+                                                 for i, e in enumerate(term_edges(b.term)))))
+        for b in g.blocks))
+
+
+def cold_cases(m: Macro) -> dict[str, bool]:
+    """Whether each case of a macro is cold by its declaration"""
+    if not isinstance(m.result, Cases):
+        return {}
+    return {c.name: c.freq is Freq.cold for c in m.result.cases}
+
+
+def cold_exit_kinds(w: Walk) -> dict[str, frozenset[str]]:
+    """The blocks from which every path ends in a cold exit (COLD_EXITS),
+    or in a macro in a case declared cold, with the kinds of those exits.
+    A transfer row's callee performs its exits."""
+    succ: dict[str, list[str] | None] = {}
+    kinds: dict[str, frozenset[str]] = {}
+    for label, b in w.blocks.items():
+        t = b.term
+        succ[label] = None
+        if isinstance(t, Exit):
+            if w.macro is not None:
+                if cold_cases(w.macro).get(t.kind):
+                    kinds[label] = frozenset({f"cold case {t.kind}"})
+            elif label not in w.transfers and t.kind in COLD_EXITS:
+                kinds[label] = frozenset({t.kind})
+        elif isinstance(t, Goto):
+            succ[label] = [t.target.label]
+        elif isinstance(t, (Branch, CallTerm)) and not (
+                isinstance(t, CallTerm) and is_transfer(w.program, t.callee)):
+            succ[label] = [e.target.label for e in term_edges(t) if e.target is not None]
+            if any(e.target is None for e in term_edges(t)):
+                kinds[label] = frozenset({"miss"})
+    cold = {label: k for label, k in kinds.items() if not succ[label]}
+    changed = True
+    while changed:
+        changed = False
+        for label, ss in succ.items():
+            if label in cold or not ss or not all(x in cold for x in ss):
+                continue
+            cold[label] = frozenset().union(kinds.get(label, frozenset()),
+                                            *(cold[x] for x in ss))
+            changed = True
+    return cold
+
+
+def check_cold_edges(w: Walk) -> None:
+    """Rule speculation: an edge whose every path ends in a cold exit,
+    out of a block with a path that does not, is declared cold"""
+    cold = cold_exit_kinds(w)
+    for label, b in w.blocks.items():
+        t = b.term
+        if label in cold or (isinstance(t, CallTerm) and is_transfer(w.program, t.callee)):
+            continue
+        for e in term_edges(t):
+            if e.target is None or e.freq is Freq.cold or e.target.label not in cold:
+                continue
+            op = op_label(t.callee) if isinstance(t, CallTerm) else "cf.Branch"
+            kinds = ", ".join(sorted(cold[e.target.label]))
+            w.report(e.span, Rule.speculation, f"edge {e.case} of {op} leads only to cold "
+                     f"exits ({kinds}); declare it cold")
 
 
 def do_publish(w: Walk, st: State, s: Publish) -> None:
@@ -1165,7 +1313,8 @@ def do_publish(w: Walk, st: State, s: Publish) -> None:
             check_alive(w, st, subject, span)
             take(w, st, subject, span, f"{kind.value}({subject}) in {what}")
             releases.append(f"{kind.value}({subject})")
-    set_action(st, s.span, what, adaptation=False)
+    reach_point(w, st, s.point)
+    set_action(w, st, s.span, what, adaptation=False)
     effects: frozenset[Effect] = frozenset()
     if s.bindings or spents:
         effects |= {Effect.writes}
@@ -1248,7 +1397,7 @@ def do_status_call(w: Walk, st: State, t: CallTerm, label: str,
     args = [value(w, st, a) for a in t.args]
     apply_call(w, st, callee, t.args, args, t.span)
     cases = {c.name: c for c in callee.result.cases}
-    for edge in t.edges:
+    for index, edge in enumerate(t.edges):
         case = cases[edge.case]
         out = st.copy()
         payload: list[tuple[str, Type]] = []
@@ -1262,7 +1411,9 @@ def do_status_call(w: Walk, st: State, t: CallTerm, label: str,
             w.origin[vid] = edge.case
             payload.append((vid, p.type))
         ensure(w, out, callee, edge.case, args, [v for v, _ in payload])
-        flow(w, out, edge.target, payload, incoming, label)
+        label_edge(w, out, (label, index), edge, op_label(t.callee))
+        if edge.target is not None:
+            flow(w, out, edge.target, payload, incoming, label)
 
 
 def do_each(w: Walk, st: State, t: Each, label: str,
@@ -1294,6 +1445,9 @@ def do_exit(w: Walk, st: State, t: Exit, transfer: bool = False) -> None:
     """An exit; `transfer`: a transfer row's callee performs it, leaving the
     frame for return, redirect and exit, whose homes then die with it."""
     args = [value(w, st, a) for a in t.args]
+    point = t.args[0].name if t.kind in ("raise", "unwind") and isinstance(t.args[0], Name) \
+        else NO_POINT
+    reach_point(w, st, point)
     if w.macro is not None:
         macro_exit(w, st, t, args)
         return
@@ -1568,14 +1722,39 @@ def check_coverage(w: Walk) -> None:
                      f"feedback({fshown}) does not declare")
 
 
+def edge_lines(program: Program) -> list[str]:
+    """One line per edge of each cf.Branch and case terminator, by
+    definition and block: `Add.Int entry: arith.AddChecked overflow ->
+    ^Overflow cold restartable`"""
+    lines = []
+    tables = (program.macros, program.arms, program.completions)
+    for name, d in sorted((n, d) for t in tables for n, d in t.items()):
+        if d.graph is None:
+            continue
+        for b in d.graph.blocks:
+            op = (op_label(b.term.callee) if isinstance(b.term, CallTerm)
+                  else "cf.Branch")
+            for e in term_edges(b.term):
+                target = "miss" if e.target is None else f"^{e.target.label}"
+                freq = e.freq.value if e.freq is not None else "unresolved"
+                label = e.label.text() if e.label is not None else "unreached"
+                lines.append(f"{name} {b.label}: {op} {e.case} -> {target} {freq} {label}")
+    return lines
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("files", nargs="*", type=Path)
+    parser.add_argument("--edges", action="store_true",
+                        help="print every speculation edge with its frequency and label")
     args = parser.parse_args(argv)
     files = args.files or source_files()
     program = load(files)
     for d in program.diagnostics:
         print(d, file=sys.stderr)
+    if args.edges:
+        for line in edge_lines(program):
+            print(line)
     if not program.diagnostics:
         print(f"{len(program.arms)} arms and "
               f"{sum(m.graph is not None for m in program.macros.values())} macros "

@@ -33,7 +33,7 @@ arm py.Build.Tuple shared select(tuple)
   ensures(next.exact<tuple>(dst))
 {
 ^entry:
-  call.Leaf @build_tuple(items) -> ok ^Finish, err ^Failed
+  call.Leaf @build_tuple(items) -> ok ^Finish, cold err ^Failed
 ^Failed(%e: Err):
   cf.Raise py.Build.Failed, %e
 ^Finish(%z: O):
@@ -60,7 +60,7 @@ arm py.Build.List shared select(list)
   ensures(next.exact<list>(dst))
 {
 ^entry:
-  call.Leaf @build_list(items) -> ok ^Finish, err ^Failed
+  call.Leaf @build_list(items) -> ok ^Finish, cold err ^Failed
 ^Failed(%e: Err):
   cf.Raise py.Build.Failed, %e
 ^Finish(%z: O):
@@ -88,7 +88,7 @@ arm py.Build.Set shared select(set)
   ensures(next.exact<set>(dst))
 {
 ^entry:
-  call.Leaf @build_set(items) -> ok ^Finish, err ^Failed
+  call.Leaf @build_set(items) -> ok ^Finish, cold err ^Failed
 ^Failed(%e: Err):
   cf.Raise py.Build.Failed, %e
 ^Finish(%z: O):
@@ -116,7 +116,7 @@ arm py.Build.Map shared select(map)
   ensures(next.exact<dict>(dst))
 {
 ^entry:
-  call.Leaf @build_map(items) -> ok ^Finish, err ^Failed
+  call.Leaf @build_map(items) -> ok ^Finish, cold err ^Failed
 ^Failed(%e: Err):
   cf.Raise py.Build.Failed, %e
 ^Finish(%z: O):
@@ -147,7 +147,7 @@ arm py.AddElement.Append shared select(append) over(locals: TT; rest)
 {
 ^entry:
   %v = own.Take item : O
-  call.Leaf @list_append(container, %v) -> ok ^Finish, err ^Failed
+  call.Leaf @list_append(container, %v) -> ok ^Finish, cold err ^Failed
 ^Failed(%e: Err):
   cf.Raise py.AddElement.Failed, %e
 ^Finish:
@@ -162,7 +162,7 @@ arm py.AddElement.Add shared select(add)
 {
 ^entry:
   %v = own.Take item : O
-  call.Leaf @set_add(container, %v) -> ok ^Finish, err ^Failed
+  call.Leaf @set_add(container, %v) -> ok ^Finish, cold err ^Failed
 ^Failed(%e: Err):
   cf.Raise py.AddElement.Failed, %e
 ^Finish:
@@ -194,7 +194,7 @@ arm py.AddEntry.Put shared
 ^entry:
   %k = own.Take key : O
   %v = own.Take value : O
-  call.Leaf @dict_put(container, %k, %v) -> ok ^Finish, err ^Failed
+  call.Leaf @dict_put(container, %k, %v) -> ok ^Finish, cold err ^Failed
 ^Failed(%e: Err):
   cf.Raise py.AddEntry.Failed, %e
 ^Finish:
@@ -245,7 +245,7 @@ arm py.UpdateContainer.Extend shared select(extend)
   exits(next, raise)
 {
 ^entry:
-  call.Leaf @list_extend(container, source) -> ok ^Finish, err ^Failed
+  call.Leaf @list_extend(container, source) -> ok ^Finish, cold err ^Failed
 ^Failed(%e: Err):
   cf.Raise py.UpdateContainer.Failed, %e
 ^Finish:
@@ -259,7 +259,7 @@ arm py.UpdateContainer.Union shared select(union)
   exits(next, raise)
 {
 ^entry:
-  call.Leaf @set_union(container, source) -> ok ^Finish, err ^Failed
+  call.Leaf @set_union(container, source) -> ok ^Finish, cold err ^Failed
 ^Failed(%e: Err):
   cf.Raise py.UpdateContainer.Failed, %e
 ^Finish:
@@ -273,7 +273,7 @@ arm py.UpdateContainer.Overlay shared select(overlay)
   exits(next, raise)
 {
 ^entry:
-  call.Leaf @dict_overlay(container, source) -> ok ^Finish, err ^Failed
+  call.Leaf @dict_overlay(container, source) -> ok ^Finish, cold err ^Failed
 ^Failed(%e: Err):
   cf.Raise py.UpdateContainer.Failed, %e
 ^Finish:
@@ -305,7 +305,7 @@ arm py.MergeKeywords.Merge shared
   exits(next, raise)
 {
 ^entry:
-  call.Leaf @merge_unique(fn, dict, source) -> ok ^Finish, err ^Failed
+  call.Leaf @merge_unique(fn, dict, source) -> ok ^Finish, cold err ^Failed
 ^Failed(%e: Err):
   cf.Raise py.MergeKeywords.Failed, %e
 ^Finish:
@@ -398,7 +398,7 @@ extern helper @classify_unpack(%v: B, %n: Size)
     contract: "Reads the type and length. No Python, no failure.");
 
 macro fb.AdaptBeforeUseUnpack(%f: Fb<Unpack>, source: Src, %n: Size)
-  cases(run(), changed(%t: Ticket<Unpack>))
+  cases(run(), cold changed(%t: Ticket<Unpack>))
   effects(reads, writes, allocates)
   feedback(read(entry), write(entry), write(handler))
 {
@@ -412,10 +412,10 @@ macro fb.AdaptBeforeUseUnpack(%f: Fb<Unpack>, source: Src, %n: Size)
       cold other ^NoArm
 ^ChosenTuple:
   %ct = fb.Candidate py.Unpack.Tuple : Candidate<Unpack>
-  call.Leaf @install(%site, %f, %ct) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %ct) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^ChosenList:
   %cl = fb.Candidate py.Unpack.List : Candidate<Unpack>
-  call.Leaf @install(%site, %f, %cl) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %cl) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^NoArm:
   call.Leaf @backoff(%f) : Unit
   cf.Exit run
@@ -432,7 +432,7 @@ arm py.Unpack.Generic shared
 {
 ^entry:
   %count = val.Count dsts : Size
-  fb.AdaptBeforeUseUnpack %fb, source, %count -> run ^Run, changed ^Retry
+  fb.AdaptBeforeUseUnpack %fb, source, %count -> run ^Run, cold changed ^Retry
 ^Retry(%t: Ticket<Unpack>):
   cf.Exit again(%t)
 ^Run:
@@ -445,10 +445,10 @@ arm py.Unpack.Generic shared
   cf.Goto ^Finish(%tuple_items)
 ^List:
   %count3 = val.Count dsts : Size
-  call.Leaf @list_items(source, %count3) -> ok ^Finish, err ^Failed
+  call.Leaf @list_items(source, %count3) -> ok ^Finish, cold err ^Failed
 ^Iterable:
   %count4 = val.Count dsts : Size
-  call.Leaf @unpack_iterable(source, %count4) -> ok ^Finish, err ^Failed
+  call.Leaf @unpack_iterable(source, %count4) -> ok ^Finish, cold err ^Failed
 ^Failed(%e: Err):
   cf.Raise py.Unpack.Failed, %e
 ^Finish(%vals: Span<O>):
@@ -483,7 +483,7 @@ arm py.Unpack.List shared entry(list)
   %list_has_length = call.Leaf @list_has_length(%v, %count) : Bool
   cf.Check %list_has_length
   %count1 = val.Count dsts : Size
-  call.Leaf @list_items(source, %count1) -> ok ^Finish, err ^Failed
+  call.Leaf @list_items(source, %count1) -> ok ^Finish, cold err ^Failed
 ^Failed(%e: Err):
   cf.Raise py.Unpack.Failed, %e
 ^Finish(%vals: Span<O>):
@@ -516,7 +516,7 @@ arm py.UnpackStar.Iterable shared
   exits(next, raise)
 {
 ^entry:
-  call.Leaf @unpack_star(source, %shape) -> ok ^Finish, err ^Failed
+  call.Leaf @unpack_star(source, %shape) -> ok ^Finish, cold err ^Failed
 ^Failed(%e: Err):
   cf.Raise py.UnpackStar.Failed, %e
 ^Finish(%vals: Span<O>):

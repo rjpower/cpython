@@ -65,7 +65,7 @@ arm py.BuildText.Join shared select(join)
   ensures(next.exact<str>(dst))
 {
 ^entry:
-  call.Leaf @join_text(parts) -> ok ^Finish, err ^Failed
+  call.Leaf @join_text(parts) -> ok ^Finish, cold err ^Failed
 ^Failed(%e: Err):
   cf.Raise py.BuildText.Failed, %e
 ^Finish(%z: O):
@@ -79,7 +79,7 @@ arm py.BuildText.Interpolation shared select(interpolation)
   exits(next, raise)
 {
 ^entry:
-  call.Leaf @build_interpolation(parts, %flags) -> ok ^Finish, err ^Failed
+  call.Leaf @build_interpolation(parts, %flags) -> ok ^Finish, cold err ^Failed
 ^Failed(%e: Err):
   cf.Raise py.BuildText.Failed, %e
 ^Finish(%z: O):
@@ -93,7 +93,7 @@ arm py.BuildText.Template shared select(template)
   exits(next, raise)
 {
 ^entry:
-  call.Leaf @build_template(parts) -> ok ^Finish, err ^Failed
+  call.Leaf @build_template(parts) -> ok ^Finish, cold err ^Failed
 ^Failed(%e: Err):
   cf.Raise py.BuildText.Failed, %e
 ^Finish(%z: O):
@@ -122,12 +122,12 @@ extern helper @convert_value(%kind: Enum<ConvertKind>, %v: B)
               "set. A __str__ or __repr__ may run Python.");
 
 macro frame.ConvertAtOrigin(%kind: Enum<ConvertKind>, %a0: B)
-  cases(ok(%z: O), err(%e: Err))
+  cases(ok(%z: O), cold err(%e: Err))
   effects(runs_python, raises, releases)
   feedback()
 {
 ^entry:
-  call.Leaf @convert_value(%kind, %a0) -> ok ^Check, err ^Failed
+  call.Leaf @convert_value(%kind, %a0) -> ok ^Check, cold err ^Failed
 ^Check(%value: O):
   cf.Exit ok(%value)
 ^Failed(%e: Err):
@@ -141,7 +141,7 @@ arm py.Convert.Text shared
 {
 ^entry:
   %a0 = frame.Use value : B
-  frame.ConvertAtOrigin %kind, %a0 -> ok ^Finish, err ^Failed
+  frame.ConvertAtOrigin %kind, %a0 -> ok ^Finish, cold err ^Failed
 ^Finish(%z: O):
   frame.Publish {dst = %z} retire [spent value, old dst] at py.Convert.Done
   cf.Exit next
@@ -189,12 +189,12 @@ extern helper @format_value(%v: B, %s: B)
               "exception set. A __format__ may run Python.");
 
 macro frame.FormatPlainAtOrigin(%a0: B)
-  cases(ok(%z: O), err(%e: Err))
+  cases(ok(%z: O), cold err(%e: Err))
   effects(runs_python, raises, releases)
   feedback()
 {
 ^entry:
-  call.Leaf @format_plain(%a0) -> ok ^Check, err ^Failed
+  call.Leaf @format_plain(%a0) -> ok ^Check, cold err ^Failed
 ^Check(%value: O):
   cf.Exit ok(%value)
 ^Failed(%e: Err):
@@ -202,12 +202,12 @@ macro frame.FormatPlainAtOrigin(%a0: B)
 }
 
 macro frame.FormatValueAtOrigin(%a0: B, %a1: B)
-  cases(ok(%z: O), err(%e: Err))
+  cases(ok(%z: O), cold err(%e: Err))
   effects(runs_python, raises, releases)
   feedback()
 {
 ^entry:
-  call.Leaf @format_value(%a0, %a1) -> ok ^Check, err ^Failed
+  call.Leaf @format_value(%a0, %a1) -> ok ^Check, cold err ^Failed
 ^Check(%value: O):
   cf.Exit ok(%value)
 ^Failed(%e: Err):
@@ -221,7 +221,7 @@ arm py.Format.Simple shared
 {
 ^entry:
   %a0 = frame.Use value : B
-  frame.FormatPlainAtOrigin %a0 -> ok ^Finish, err ^Failed
+  frame.FormatPlainAtOrigin %a0 -> ok ^Finish, cold err ^Failed
 ^Finish(%z: O):
   frame.Publish {dst = %z} retire [spent value, old dst] at py.Format.Done
   cf.Exit next
@@ -238,7 +238,7 @@ arm py.FormatSpec.Value shared
 ^entry:
   %a0 = frame.Use value : B
   %a1 = frame.Use spec : B
-  frame.FormatValueAtOrigin %a0, %a1 -> ok ^Finish, err ^Failed
+  frame.FormatValueAtOrigin %a0, %a1 -> ok ^Finish, cold err ^Failed
 ^Finish(%z: O):
   frame.Publish {dst = %z} retire [spent spec, spent value, old dst] at py.FormatSpec.Done
   cf.Exit next

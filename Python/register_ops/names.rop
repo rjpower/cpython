@@ -13,12 +13,12 @@ point py.GlobalRead.Done(current, next_head, clear) keep() spent() defs(dst);
 // namespace runs Python (__getitem__), and a lazy import value is reified,
 // so a debugger's jump can move the frame while it runs.
 macro frame.GlobalAtOrigin(%n: Name)
-  cases(ok(%z: O), err(%e: Err))
+  cases(ok(%z: O), cold err(%e: Err))
   effects(runs_python, raises, releases)
   feedback()
 {
 ^entry:
-  call.Leaf @load_global(%frame, %n) -> ok ^Check, err ^Failed
+  call.Leaf @load_global(%frame, %n) -> ok ^Check, cold err ^Failed
 ^Check(%value: O):
   cf.Exit ok(%value)
 ^Failed(%e: Err):
@@ -107,7 +107,7 @@ extern primitive frame.BuiltinSlot(%fr: Frame, %r: Recipe<Global>)
 // Adaptation policy (addendum section 2): sample when the counter is due,
 // nominate by evidence.
 macro fb.AdaptBeforeUseGlobal(%f: Fb<Global>, %n: Name)
-  cases(run(), changed(%t: Ticket<Global>))
+  cases(run(), cold changed(%t: Ticket<Global>))
   effects(reads, writes, allocates)
   feedback(read(entry), write(entry), write(handler))
 {
@@ -120,10 +120,10 @@ macro fb.AdaptBeforeUseGlobal(%f: Fb<Global>, %n: Name)
       none ^Other
 ^LModule(%rModule: Recipe<Global>):
   %cModule = fb.Candidate py.GlobalRead.Module, %rModule : Candidate<Global>
-  call.Leaf @install(%site, %f, %cModule) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %cModule) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^LBuiltin(%rBuiltin: Recipe<Global>):
   %cBuiltin = fb.Candidate py.GlobalRead.Builtin, %rBuiltin : Candidate<Global>
-  call.Leaf @install(%site, %f, %cBuiltin) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %cBuiltin) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^Other:
   call.Leaf @backoff(%f) : Unit
   cf.Exit run
@@ -139,11 +139,11 @@ arm py.GlobalRead.Generic shared
   exits(next, again, raise)
 {
 ^entry:
-  fb.AdaptBeforeUseGlobal %fb, %name -> run ^Run, changed ^Retry
+  fb.AdaptBeforeUseGlobal %fb, %name -> run ^Run, cold changed ^Retry
 ^Retry(%t: Ticket<Global>):
   cf.Exit again(%t)
 ^Run:
-  frame.GlobalAtOrigin %name -> ok ^Result, err ^Failed
+  frame.GlobalAtOrigin %name -> ok ^Result, cold err ^Failed
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [old dst] at py.GlobalRead.Done
   cf.Exit next
@@ -157,7 +157,7 @@ arm py.GlobalRead.Module inline over(locals: T; rest) entry(module)
   exits(next, miss)
 {
 ^entry:
-  call.Leaf @admitted_global_module(%fb) -> hit ^Check, absent ^Miss
+  call.Leaf @admitted_global_module(%fb) -> hit ^Check, cold absent ^Miss
 ^Check(%r: Recipe<Global>):
   %globals_current = frame.GlobalsCurrent %frame, %r : Bool
   cf.Check %globals_current
@@ -178,7 +178,7 @@ arm py.GlobalRead.Builtin inline over(locals: T; rest) entry(builtin)
   exits(next, miss)
 {
 ^entry:
-  call.Leaf @admitted_global_builtin(%fb) -> hit ^Check, absent ^Miss
+  call.Leaf @admitted_global_builtin(%fb) -> hit ^Check, cold absent ^Miss
 ^Check(%r: Recipe<Global>):
   %globals_current = frame.GlobalsCurrent %frame, %r : Bool
   cf.Check %globals_current

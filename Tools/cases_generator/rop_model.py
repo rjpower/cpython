@@ -7,9 +7,10 @@ graph, so a value's name identifies it.  Source spans do not take part in
 equality.  The model has no stack notion: operands have names and types.
 """
 
-from dataclasses import dataclass, field
+import enum
+from dataclasses import dataclass, field, replace
 from pathlib import PurePath
-from typing import Union
+from typing import Callable, Union
 
 from rop_catalog import (AccessMode, BuiltinType, DebtKind, Effect, ExcRole, Fact,
                          FieldKind,
@@ -160,15 +161,22 @@ class Param:
     span: SrcSpan = _span()
 
 
+class Freq(enum.Enum):
+    """How often a successor is taken: `likely` falls through, `cold` runs
+    out of line (rop_cgen.cold_blocks), normal is unwritten."""
+    likely = "likely"
+    normal = "normal"
+    cold = "cold"
+
+
 @dataclass(frozen=True, slots=True)
 class CaseDecl:
-    """A named outcome of a row or macro, and its payload.  A `cold` case
-    is rare: an arm runs the blocks it leads to out of line (rule J5-R2,
-    rop_cgen.cold_case_heads)."""
+    """A named outcome of a row or macro, its payload, and the frequency
+    an edge of it has unless the edge says otherwise."""
     name: str
     params: tuple[Param, ...]
     span: SrcSpan = _span()
-    cold: bool = False
+    freq: Freq = Freq.normal
 
 
 @dataclass(frozen=True, slots=True)
@@ -246,7 +254,8 @@ class Contract:
 
 @dataclass(frozen=True, slots=True)
 class Guard:
-    """`guard cond else miss;`"""
+    """`cf.Check %t`: the named form of `cf.Branch %t -> ^next, miss`, whose
+    `^next` is the rest of the block (check_edges)."""
     cond: Expr
     span: SrcSpan = _span()
     # `//` comment lines before the node, without their indentation; an empty
@@ -324,23 +333,56 @@ class Goto:
     comments: tuple[str, ...] = field(default=(), compare=False, repr=False)
 
 
+class Resume(enum.Enum):
+    """Where a JIT resumes the word when an edge is not followed (§3.5 of
+    the JIT design): before the word, or after what it did."""
+    restartable = "restartable"   # no action, no outstanding owner, no home changed
+    post_action = "post-action"
+
+
 @dataclass(frozen=True, slots=True)
-class Branch:
-    cond: Expr
-    if_true: Target
-    if_false: Target
-    span: SrcSpan = _span()
-    # `//` comment lines before the node, without their indentation; an empty
-    # string is a blank line.  Comments do not take part in equality.
-    comments: tuple[str, ...] = field(default=(), compare=False, repr=False)
+class EdgeLabel:
+    """The verifier's label of an edge (rop_verify.label_edge): its resume
+    class, and for a post-action cold edge the declared point (a publish's
+    or a raise's) that every path from it reaches with no further action."""
+    resume: Resume
+    point: str | None = None
+
+    def text(self) -> str:
+        return self.resume.value + (f" at {self.point}" if self.point else "")
 
 
 @dataclass(frozen=True, slots=True)
 class Edge:
-    """`case -> Target(args);`: the case's payload is prepended to args."""
+    """A successor of a terminator: `[freq] case ^Target(args)` or `[freq]
+    case miss`; a `cf.Branch` edge has case `true` or `false`.  A case's
+    payload is prepended to args.  `freq` None is unwritten until
+    rop_check resolves it to the case's default (normal for cf.Branch);
+    `label` is the verifier's.  A miss edge is cold."""
     case: str
-    target: Target
+    target: Target | None           # None: miss, a restart in the generic arm
     span: SrcSpan = _span()
+    freq: Freq | None = None
+    label: EdgeLabel | None = field(default=None, compare=False)
+
+    @property
+    def miss(self) -> bool:
+        return self.target is None
+
+
+BRANCH_TRUE, BRANCH_FALSE = "true", "false"
+MISS = "miss"
+
+
+@dataclass(frozen=True, slots=True)
+class Branch:
+    cond: Expr
+    if_true: Edge
+    if_false: Edge
+    span: SrcSpan = _span()
+    # `//` comment lines before the node, without their indentation; an empty
+    # string is a blank line.  Comments do not take part in equality.
+    comments: tuple[str, ...] = field(default=(), compare=False, repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -397,6 +439,40 @@ class Exit:
 
 
 Term = Union[Goto, Branch, CallTerm, Each, Advance, Exit]
+
+
+def term_edges(t: Term) -> tuple[Edge, ...]:
+    """The successors of a speculation: a cf.Branch's or a case
+    terminator's edges; none for any other terminator"""
+    if isinstance(t, Branch):
+        return (t.if_true, t.if_false)
+    if isinstance(t, CallTerm):
+        return t.edges
+    return ()
+
+
+def with_edges(t: Term, edges: tuple[Edge, ...]) -> Term:
+    """t with its edges (term_edges) replaced, in order"""
+    if isinstance(t, Branch):
+        return replace(t, if_true=edges[0], if_false=edges[1])
+    if isinstance(t, CallTerm):
+        return replace(t, edges=edges)
+    assert not edges
+    return t
+
+
+def retarget(t: Term, f: Callable[[Target], Target]) -> Term:
+    """t with f applied to the target of each of its edges (term_edges)
+    that is not a miss"""
+    return with_edges(t, tuple(e if e.target is None else replace(e, target=f(e.target))
+                               for e in term_edges(t)))
+
+
+def check_edges(g: Guard, cont: Target) -> tuple[Edge, Edge]:
+    """The edges of `cf.Check`: those of `cf.Branch %t -> ^cont, miss`,
+    where cont is the rest of the block"""
+    return (Edge(BRANCH_TRUE, cont, g.span, Freq.normal),
+            Edge(BRANCH_FALSE, None, g.span, Freq.cold))
 
 
 @dataclass(frozen=True, slots=True)

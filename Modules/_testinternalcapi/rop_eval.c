@@ -21,6 +21,7 @@
 #include "pycore_range.h"
 #include "pycore_rop_metadata.h"
 #include "pycore_rop_rows.h"
+#include "pycore_trace.h"          // _PyTrace_EvalTemplate()
 #include "pycore_tuple.h"
 #include "pycore_value.h"
 #include "../../Python/ceval_shared.h"
@@ -269,12 +270,14 @@ list_item(PyObject *list, Py_ssize_t i)
 
 #define ROP_FB_BYTES (((size_t)IR_FB_SHARED) << IR_FB_UNIT_SHIFT)
 
-/* rop_run(func, words, slots, fb) -> (0, word) when the frame returns, with
- * the reference of an object word passed on, or (1, exception) when it
- * raises.  words are the code, slots a list of (index, word) for the frame's
- * homes and fb a list of (field, bytes) written at the feedback entries. */
+/* What runs first in the frame of run_words(): 0 to go on in the evaluator
+ * at frame->instr_ptr, or -1 to return *result (a reference) once the frame
+ * has run to its end */
+typedef int (*first_step)(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                          _PyCodeExec *copy, void *arg, PyObject **result);
+
 static PyObject *
-rop_run(PyObject *Py_UNUSED(module), PyObject *args)
+run_words(PyObject *args, first_step first, void *arg)
 {
     PyObject *func, *words, *slots, *fb;
     if (!PyArg_ParseTuple(args, "O!O!O!O!", &PyFunction_Type, &func, &PyList_Type, &words,
@@ -339,7 +342,18 @@ rop_run(PyObject *Py_UNUSED(module), PyObject *args)
         }
         frame->base[index].bits = word;
     }
+    PyObject *instead = NULL;
+    if (first != NULL && first(tstate, frame, copy, arg, &instead) < 0) {
+        frame->instr_ptr = copy->words + nw - 1;
+    }
     PyValue r = _PyEval_EvalFrameValue(tstate, frame, 0);
+    if (instead != NULL) {
+        PyValue_XCLOSE(r);
+        PyErr_Clear();
+        code->_co_exec = orig;
+        result = instead;
+        goto done;
+    }
     PyObject *exc = NULL;
     if (r.bits == 0) {
         exc = PyErr_GetRaisedException();
@@ -360,11 +374,54 @@ done:
     return result;
 }
 
+/* rop_run(func, words, slots, fb) -> (0, word) when the frame returns, with
+ * the reference of an object word passed on, or (1, exception) when it
+ * raises.  words are the code, slots a list of (index, word) for the frame's
+ * homes and fb a list of (field, bytes) written at the feedback entries. */
+static PyObject *
+rop_run(PyObject *Py_UNUSED(module), PyObject *args)
+{
+    return run_words(args, NULL, NULL);
+}
+
+#if _Py_TRACE_RECORDING && defined(_PY_JIT_SUPPORTED)
+/* The template's evaluation mode runs word 0 (Python/trace_compile.c); the
+ * evaluator goes on where it left, or runs the generic arm on the word */
+static int
+template_step(PyThreadState *tstate, _PyInterpreterFrame *frame, _PyCodeExec *copy,
+              void *Py_UNUSED(arg), PyObject **result)
+{
+    uint32_t next = 0;
+    char why[256];
+    int r = _PyTrace_EvalTemplate(tstate, frame, 0, &next, why, sizeof(why));
+    if (r < 0) {
+        *result = Py_BuildValue("(is)", 2, why);
+        return -1;
+    }
+    /* A guard that fails exits before the word, which has no effect yet: the
+       interpreter runs the word itself */
+    frame->instr_ptr = copy->words + (r == 1 ? 0 : next);
+    return 0;
+}
+
+/* trace_template_run(func, words, slots, fb) -> rop_run()'s result, with
+ * word 0 run by its arm's template, or (2, why) when the template cannot run
+ * it */
+static PyObject *
+trace_template_run(PyObject *Py_UNUSED(module), PyObject *args)
+{
+    return run_words(args, template_step, NULL);
+}
+#endif
+
 static PyMethodDef test_methods[] = {
     {"rop_arms", rop_arms, METH_NOARGS},
     {"rop_die_quietly", rop_die_quietly, METH_NOARGS},
     {"rop_shape", rop_shape, METH_O},
     {"rop_run", rop_run, METH_VARARGS},
+#if _Py_TRACE_RECORDING && defined(_PY_JIT_SUPPORTED)
+    {"trace_template_run", trace_template_run, METH_VARARGS},
+#endif
     {"rop_build", rop_build, METH_NOARGS},
     {"rop_leaf_names", rop_leaf_names, METH_NOARGS},
     {"rop_leaf", rop_leaf, METH_VARARGS},

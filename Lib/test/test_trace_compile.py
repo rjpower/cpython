@@ -11,6 +11,7 @@ instruction with the macro chain it came from.
 import re
 import unittest
 
+from test import support, test_tools
 from test.support import import_helper
 
 _testinternalcapi = import_helper.import_module("_testinternalcapi")
@@ -263,6 +264,52 @@ class SettledCaseTests(unittest.TestCase):
         out = compile_last()
         self.assertIsNone(out["trace"])
         self.assertIn("frame events", out["why"])
+
+
+class EvalModeTests(unittest.TestCase):
+    """The evaluation mode runs a word by its template (Python/trace_compile.c)
+    on the reference evaluator's cases: the template's exits, homes,
+    exception and counts are the interpreter's."""
+
+    @classmethod
+    def setUpClass(cls):
+        with test_tools.imports_under_tool("cases_generator"):
+            import rop_check
+            import rop_differential
+        cls.differential = rop_differential
+        program = rop_check.load(sorted(rop_check.ROP_DIR.rglob("*.rop")))
+        cls.harness = rop_differential.Harness(_testinternalcapi, program)
+        cls.traceable = [arm for arm in program.arms
+                         if template_info(arm)["reason"] == ""]
+
+    def check(self, arms, count):
+        reports = [self.differential.sweep_template(self.harness, arm, count)
+                   for arm in arms]
+        for r in reports:
+            if r.status == "mismatch":
+                with self.subTest(arm=r.arm):
+                    self.fail("\n".join(r.mismatches[:3]))
+        return reports
+
+    def test_representative_templates_agree_with_the_interpreter(self):
+        arms = ["Add.Int_TLL", "Add.Float", "Compare.Int_LT",
+                "TestBranch.Int_TEST_LT", "Length.Size", "Const.Small"]
+        for r in self.check([a for a in arms if a in self.traceable], 4):
+            self.assertEqual(r.status, "covered", (r.arm, r.reason))
+
+    @support.requires_resource("cpu")
+    def test_every_traceable_template_agrees_with_the_interpreter(self):
+        reports = self.check(self.traceable, 4)
+        covered = [r for r in reports if r.status == "covered"]
+        self.assertGreater(len(covered), 0)
+        if support.verbose:
+            uncovered = {}
+            for r in reports:
+                if r.status == "uncovered":
+                    uncovered.setdefault(r.reason, []).append(r.arm)
+            print(f"\n{len(covered)}/{len(reports)} traceable templates covered")
+            for reason, names in sorted(uncovered.items(), key=lambda x: -len(x[1])):
+                print(f"  {len(names)}: {reason}: {', '.join(names[:6])}")
 
 
 class TemplateTests(unittest.TestCase):

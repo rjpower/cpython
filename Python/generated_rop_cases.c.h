@@ -14499,29 +14499,32 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallEx_Observed_EventFailed)
         }
 
 #ifndef IR_JIT_STENCILS
-IR_OUTLINED_FN(Cold_CellRead_Get_Empty);
+IR_OUTLINED_FN(Cold_CellRead_Get_cell_contents1_Empty);
 #endif
 
 #ifndef IR_JIT_STENCILS
-IR_OUTLINED_FN(Cold_CellRead_Get_Empty) {
-    // CellRead.Get: the cold region from rop_CellRead_Get_Empty
+IR_OUTLINED_FN(Cold_CellRead_Get_cell_contents1_Empty) {
+    // CellRead.Get: the cold region from rop_CellRead_Get_cell_contents1_Empty
     int opcode = ROP_HANDLER_CellRead_Get;
     (void)opcode;
     _PyIRWord *const this_instr = next_instr;
     (void)this_instr;
     next_instr += 1;
     PyValue *const home_cell = &IR_SLOT(IR_B(ir_word));
-    PyValue out1;
+    PyValueBorrow cell_contents1_h;
+    PyCellObject * cell_contents1_cell;
+    PyValueBorrow cell_contents1_item;
+    PyValue cell_contents1_v;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
     PyValue v;
-    goto rop_CellRead_Get_Empty;
-    rop_CellRead_Get_Empty:
+    goto rop_CellRead_Get_cell_contents1_Empty;
+    rop_CellRead_Get_cell_contents1_Empty:
     IR_PUBLISH_IP();
     _PyRop_UnboundCell(frame, home_cell);
     PROCESS_ERROR_AT(RAISE, 62, this_instr);
 }
-IR_OUTLINED_JIT_ENTRY(Cold_CellRead_Get_Empty)
+IR_OUTLINED_JIT_ENTRY(Cold_CellRead_Get_cell_contents1_Empty)
 #endif
 
         TARGET(CellRead_Get) {
@@ -14534,14 +14537,21 @@ IR_OUTLINED_JIT_ENTRY(Cold_CellRead_Get_Empty)
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_CellRead_Get);
             PyValue *const home_cell = &IR_SLOT(IR_B(ir_word));
-            PyValue out1;
+            PyValueBorrow cell_contents1_h;
+            PyCellObject * cell_contents1_cell;
+            PyValueBorrow cell_contents1_item;
+            PyValue cell_contents1_v;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             PyValue v;
-            if (Py_UNLIKELY(!_PyRop_CellContents(home_cell, &out1))) {
-                goto rop_CellRead_Get_Empty;
+            cell_contents1_h = PyValue_Borrow(IR_HOME_LOAD(home_cell, B, 0));
+            cell_contents1_cell = ((PyCellObject *)(PyValue_AsKnownObjectBorrow(cell_contents1_h)));
+            cell_contents1_item = PyValue_Borrow(((PyCellObject *)(cell_contents1_cell))->ob_ref);
+            if (Py_UNLIKELY(!_PyValue_BorrowPresent(cell_contents1_item))) {
+                goto rop_CellRead_Get_cell_contents1_Empty;
             }
-            v = out1;
+            cell_contents1_v = PyValue_DUP(cell_contents1_item);
+            v = cell_contents1_v;
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, v);
             _PyValue_CheckHome(*home_dst);
@@ -14551,12 +14561,12 @@ IR_OUTLINED_JIT_ENTRY(Cold_CellRead_Get_Empty)
             IR_PUBLISH_IP();
             ROP_TAIL_PARK_FIRST(old_dst);
             ROP_TAIL_DISPATCH();
-            rop_CellRead_Get_Empty:
-            IR_OUTLINE_GOTO(Cold_CellRead_Get_Empty);
+            rop_CellRead_Get_cell_contents1_Empty:
+            IR_OUTLINE_GOTO(Cold_CellRead_Get_cell_contents1_Empty);
         }
 
 #ifndef IR_JIT_STENCILS
-IR_OUTLINED_FN(Cold_CellMapRead_Lookup_Empty);
+IR_OUTLINED_FN(Cold_CellMapRead_Lookup_cell_contents1_Empty);
 #endif
 
 #ifndef IR_JIT_STENCILS
@@ -14564,8 +14574,8 @@ IR_OUTLINED_FN(Cold_CellMapRead_Lookup_Failed);
 #endif
 
 #ifndef IR_JIT_STENCILS
-IR_OUTLINED_FN(Cold_CellMapRead_Lookup_Empty) {
-    // CellMapRead.Lookup: the cold region from rop_CellMapRead_Lookup_Empty
+IR_OUTLINED_FN(Cold_CellMapRead_Lookup_cell_contents1_Empty) {
+    // CellMapRead.Lookup: the cold region from rop_CellMapRead_Lookup_cell_contents1_Empty
     int opcode = ROP_HANDLER_CellMapRead_Lookup;
     (void)opcode;
     _PyIRWord *const this_instr = next_instr;
@@ -14578,15 +14588,18 @@ IR_OUTLINED_FN(Cold_CellMapRead_Lookup_Empty) {
     PyValue own_mapping = PyValue_NULL;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-    PyValue out2;
-    _PyRopSrcs srcs3;
+    PyValueBorrow cell_contents1_h;
+    PyCellObject * cell_contents1_cell;
+    PyValueBorrow cell_contents1_item;
+    PyValue cell_contents1_v;
+    _PyRopSrcs srcs2;
     PyValue z;
-    goto rop_CellMapRead_Lookup_Empty;
-    rop_CellMapRead_Lookup_Empty:
+    goto rop_CellMapRead_Lookup_cell_contents1_Empty;
+    rop_CellMapRead_Lookup_cell_contents1_Empty:
     _PyRop_UnboundCell(frame, home_cell);
     IR_OUTLINE_GOTO(Cold_CellMapRead_Lookup_Failed);
 }
-IR_OUTLINED_JIT_ENTRY(Cold_CellMapRead_Lookup_Empty)
+IR_OUTLINED_JIT_ENTRY(Cold_CellMapRead_Lookup_cell_contents1_Empty)
 #endif
 
 #ifndef IR_JIT_STENCILS
@@ -14604,13 +14617,16 @@ IR_OUTLINED_FN(Cold_CellMapRead_Lookup_Failed) {
     PyValue own_mapping = PyValue_NULL;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-    PyValue out2;
-    _PyRopSrcs srcs3;
+    PyValueBorrow cell_contents1_h;
+    PyCellObject * cell_contents1_cell;
+    PyValueBorrow cell_contents1_item;
+    PyValue cell_contents1_v;
+    _PyRopSrcs srcs2;
     PyValue z;
     goto rop_CellMapRead_Lookup_Failed;
     rop_CellMapRead_Lookup_Failed:
-    srcs3 = (_PyRopSrcs){frame, 1, {!!(ir_word & IR_F_LOCAL_B)}, {home_mapping}};
-    _PyRop_RetireFailedCall(&srcs3);
+    srcs2 = (_PyRopSrcs){frame, 1, {!!(ir_word & IR_F_LOCAL_B)}, {home_mapping}};
+    _PyRop_RetireFailedCall(&srcs2);
     PROCESS_ERROR_AT(RAISE, 60, this_instr);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_CellMapRead_Lookup_Failed)
@@ -14632,8 +14648,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_CellMapRead_Lookup_Failed)
             PyValue own_mapping = PyValue_NULL;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-            PyValue out2;
-            _PyRopSrcs srcs3;
+            PyValueBorrow cell_contents1_h;
+            PyCellObject * cell_contents1_cell;
+            PyValueBorrow cell_contents1_item;
+            PyValue cell_contents1_v;
+            _PyRopSrcs srcs2;
             PyValue z;
             a0 = PyValue_Borrow(IR_HOME_LOAD(home_mapping, B, 0));
             IR_PUBLISH_IP();
@@ -14668,11 +14687,17 @@ IR_OUTLINED_JIT_ENTRY(Cold_CellMapRead_Lookup_Failed)
             rop_CellMapRead_Lookup_Tail0_Rest2:
             ROP_TAIL_DISPATCH();
             rop_CellMapRead_Lookup_Own:
-            if (_PyRop_CellContents(home_cell, &out2)) {
-                z = out2;
-                goto rop_CellMapRead_Lookup_Done;
+            cell_contents1_h = PyValue_Borrow(IR_HOME_LOAD(home_cell, C, 0));
+            cell_contents1_cell = ((PyCellObject *)(PyValue_AsKnownObjectBorrow(cell_contents1_h)));
+            cell_contents1_item = PyValue_Borrow(((PyCellObject *)(cell_contents1_cell))->ob_ref);
+            if (Py_UNLIKELY(!_PyValue_BorrowPresent(cell_contents1_item))) {
+                goto rop_CellMapRead_Lookup_cell_contents1_Empty;
             }
-            IR_OUTLINE_GOTO(Cold_CellMapRead_Lookup_Empty);
+            cell_contents1_v = PyValue_DUP(cell_contents1_item);
+            z = cell_contents1_v;
+            goto rop_CellMapRead_Lookup_Done;
+            rop_CellMapRead_Lookup_cell_contents1_Empty:
+            IR_OUTLINE_GOTO(Cold_CellMapRead_Lookup_cell_contents1_Empty);
             rop_CellMapRead_Lookup_Failed:
             IR_OUTLINE_GOTO(Cold_CellMapRead_Lookup_Failed);
         }
@@ -14689,45 +14714,58 @@ IR_OUTLINED_JIT_ENTRY(Cold_CellMapRead_Lookup_Failed)
             PyValue *const home_value = &IR_SLOT(IR_B(ir_word));
             PyValue v;
             PyValue *const home_cell = &IR_SLOT(IR_A(ir_word));
-            PyValue out1;
+            PyValueBorrow cell_exchange1_h;
+            PyCellObject * cell_exchange1_cell;
+            PyValue cell_exchange1_old;
+            PyValue cell_exchange1_previous;
             PyValue old;
             v = ((ir_word & IR_F_LOCAL_B) ? PyValue_DUP(IR_HOME_LOAD(home_value, B, 0)) : IR_HOME_TAKE(home_value, B, 0));
-            if (!_PyRop_CellExchange(home_cell, v, &out1)) {
-                goto rop_CellStore_Set_Filled;
+            cell_exchange1_h = PyValue_Borrow(IR_HOME_LOAD(home_cell, A, 0));
+            cell_exchange1_cell = ((PyCellObject *)(PyValue_AsKnownObjectBorrow(cell_exchange1_h)));
+            cell_exchange1_old = ((PyCellObject *)(cell_exchange1_cell))->ob_ref;
+            ((PyCellObject *)(cell_exchange1_cell))->ob_ref = v;
+            if (_PyRop_OwnerPresent(cell_exchange1_old)) {
+                goto rop_CellStore_Set_cell_exchange1_Replaced;
             }
-            old = out1;
+            goto rop_CellStore_Set_cell_exchange1_Filled;
+            rop_CellStore_Set_cell_exchange1_Replaced:
+            cell_exchange1_previous = cell_exchange1_old;
+            old = cell_exchange1_previous;
             ROP_TAIL_CLOSE(old, rop_CellStore_Set_Tail0_0);
             DISPATCH();
             rop_CellStore_Set_Tail0_0:
             IR_PUBLISH_IP();
             ROP_TAIL_PARK_FIRST(old);
             ROP_TAIL_DISPATCH();
-            rop_CellStore_Set_Filled:
+            rop_CellStore_Set_cell_exchange1_Filled:
             DISPATCH();
         }
 
 #ifndef IR_JIT_STENCILS
-IR_OUTLINED_FN(Cold_CellDelete_Unbind_Empty);
+IR_OUTLINED_FN(Cold_CellDelete_Unbind_cell_take1_Empty);
 #endif
 
 #ifndef IR_JIT_STENCILS
-IR_OUTLINED_FN(Cold_CellDelete_Unbind_Empty) {
-    // CellDelete.Unbind: the cold region from rop_CellDelete_Unbind_Empty
+IR_OUTLINED_FN(Cold_CellDelete_Unbind_cell_take1_Empty) {
+    // CellDelete.Unbind: the cold region from rop_CellDelete_Unbind_cell_take1_Empty
     int opcode = ROP_HANDLER_CellDelete_Unbind;
     (void)opcode;
     _PyIRWord *const this_instr = next_instr;
     (void)this_instr;
     next_instr += 1;
     PyValue *const home_cell = &IR_SLOT(IR_A(ir_word));
-    PyValue out1;
+    PyValueBorrow cell_take1_h;
+    PyCellObject * cell_take1_cell;
+    PyValue cell_take1_old;
+    PyValue cell_take1_previous;
     PyValue old;
-    goto rop_CellDelete_Unbind_Empty;
-    rop_CellDelete_Unbind_Empty:
+    goto rop_CellDelete_Unbind_cell_take1_Empty;
+    rop_CellDelete_Unbind_cell_take1_Empty:
     IR_PUBLISH_IP();
     _PyRop_UnboundCell(frame, home_cell);
     PROCESS_ERROR_AT(RAISE, 56, this_instr);
 }
-IR_OUTLINED_JIT_ENTRY(Cold_CellDelete_Unbind_Empty)
+IR_OUTLINED_JIT_ENTRY(Cold_CellDelete_Unbind_cell_take1_Empty)
 #endif
 
         TARGET(CellDelete_Unbind) {
@@ -14740,20 +14778,28 @@ IR_OUTLINED_JIT_ENTRY(Cold_CellDelete_Unbind_Empty)
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_CellDelete_Unbind);
             PyValue *const home_cell = &IR_SLOT(IR_A(ir_word));
-            PyValue out1;
+            PyValueBorrow cell_take1_h;
+            PyCellObject * cell_take1_cell;
+            PyValue cell_take1_old;
+            PyValue cell_take1_previous;
             PyValue old;
-            if (Py_UNLIKELY(!_PyRop_CellTake(home_cell, &out1))) {
-                goto rop_CellDelete_Unbind_Empty;
+            cell_take1_h = PyValue_Borrow(IR_HOME_LOAD(home_cell, A, 0));
+            cell_take1_cell = ((PyCellObject *)(PyValue_AsKnownObjectBorrow(cell_take1_h)));
+            cell_take1_old = ((PyCellObject *)(cell_take1_cell))->ob_ref;
+            ((PyCellObject *)(cell_take1_cell))->ob_ref = PyValue_NULL;
+            if (Py_UNLIKELY(!_PyRop_OwnerPresent(cell_take1_old))) {
+                goto rop_CellDelete_Unbind_cell_take1_Empty;
             }
-            old = out1;
+            cell_take1_previous = cell_take1_old;
+            old = cell_take1_previous;
             ROP_TAIL_CLOSE(old, rop_CellDelete_Unbind_Tail0_0);
             DISPATCH();
             rop_CellDelete_Unbind_Tail0_0:
             IR_PUBLISH_IP();
             ROP_TAIL_PARK_FIRST(old);
             ROP_TAIL_DISPATCH();
-            rop_CellDelete_Unbind_Empty:
-            IR_OUTLINE_GOTO(Cold_CellDelete_Unbind_Empty);
+            rop_CellDelete_Unbind_cell_take1_Empty:
+            IR_OUTLINE_GOTO(Cold_CellDelete_Unbind_cell_take1_Empty);
         }
 
 #ifndef IR_JIT_STENCILS

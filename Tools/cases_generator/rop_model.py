@@ -760,8 +760,10 @@ class Extern:
 
 @dataclass(frozen=True, slots=True)
 class WordKind:
-    """A value word: `V` holds an owner, `B` a borrow"""
+    """A value word: `V` holds an owner, `B` a borrow; `Maybe<V>` and
+    `Maybe<B>` may also hold nothing (NULL)"""
     owned: bool
+    optional: bool = False
 
 
 @dataclass(frozen=True, slots=True)

@@ -551,6 +551,13 @@ class Parser:
             return WordKind(word == "V")
         if word in Scalar.__members__:
             return ScalarType(Scalar[word])
+        if word == "Maybe":
+            self.expect("<")
+            inner = self.ident("V or B").text
+            self.expect(">")
+            if inner not in ("V", "B"):
+                raise self.error("Maybe<...> of a field takes V or B", tok)
+            return WordKind(inner == "V", optional=True)
         if word == "Own":
             self.expect("<")
             inner = self.field_type()

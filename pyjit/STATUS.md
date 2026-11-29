@@ -54,7 +54,7 @@ designs the source layout first, so new code does not grow god files.
   (worktree `BASE/worktrees/ir91`, builds `BASE/ir91-*`); evidence, plan,
   unit rules and unit table in `E59/ir91` (`plan.md`, `common.md`,
   `int/agents.tsv`, `coordinator.md`).
-- Landed in `pyjit/ir91` (`5a6b9cb1937`, pushed):
+- Landed in `pyjit/ir91` (`8062010213c`, pushed):
   - the source layout (FL's design);
   - debuggers refuse to jump a caller with a call in flight, and the
     redirect machinery is gone (RJ);
@@ -76,11 +76,20 @@ designs the source layout first, so new code does not grow god files.
   - the finalizer queue: Python never runs inside a release, and finalizers
     drain at defined points; hot arms pay one compare and branch at drained
     exits; dynamic instructions per run within +0.3% (FQ); full suites
-    green on release `on` and assert `off` and `always`.
-- Running: AE (allocation, bounded loops, hot visible helpers), RE
-  (reference evaluator), DC (documentation, first pass). Then VH (remaining
-  visible helpers), the last layout moves, the second documentation pass,
-  and the checkpoint: full suites and timing against the golden.
+    green on release `on` and assert `off` and `always`;
+  - the contract documents and the language reference describe this
+    runtime (DC, first pass);
+  - `obj.Allocate`, `obj.InitField`, `frame.Allocate` and the bounded loop
+    `cf.Each`; 20 hot helpers become macros over layouts (iteration steps,
+    feedback readers, boolean checks, exact frame pushes) and their C goes;
+    facts are written as the tests that compute them (AE). The exact pushes'
+    argument loop costs 2.2-2.5% more instructions on richards and
+    deltablue; its lowering is being fixed.
+- Running: AE (the argument loop's lowering, the rest of the frame family),
+  VH in three groups (the remaining visible helpers), RE (reference
+  evaluator). Then the `leaf` declaration for the remaining helpers, the
+  last layout moves, the second documentation pass, and the checkpoint:
+  full suites and timing against the golden.
 - Tracing units (§8.3) wait for the checkpoint.
 
 **Closed: rir90, 2026-11-24 to 2026-11-28**

@@ -36,7 +36,7 @@ macro frame.EventsPending(%t: Thread)
 {
 ^entry:
   %breaker = obj.LoadField %t, Thread.eval_breaker : U64
-  %events = arith.And %breaker, 1023 : U64
+  %events = arith.And %breaker, 2047 : U64
   %any = arith.Ne %events, 0 : Bool
   cf.Branch %any -> cold ^Pending, ^Quiet
 ^Pending:

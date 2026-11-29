@@ -2219,9 +2219,8 @@ sys__debugger_entry_impl(PyObject *module, PyObject *frame,
 {
     PyThreadState *tstate = _PyThreadState_GET();
     _PyInterpreterFrame *entry = tstate->current_frame;
-    /* The executing native CALL has held inputs: it cannot authorize an
-     * ordinary boundary recipe for its own Python frame. Only strict active
-     * ancestors retain the real pending-child/overlap contract. */
+    /* The frame must be a strict active ancestor of the caller of this
+     * function, whose own frame has this call in flight */
     _PyInterpreterFrame *ancestor = entry ? entry->previous : NULL;
     while (ancestor != NULL && ancestor->frame_obj != (PyFrameObject *)frame) {
         ancestor = ancestor->previous;

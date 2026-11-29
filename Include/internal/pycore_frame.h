@@ -36,11 +36,12 @@ struct _frame {
        PyEval_GetLocals requires a borrowed reference so the actual reference
        is stored here */
     PyObject *f_locals_cache;
-    /* The parked owners: a list of the old values of homes that a write
-     * through f_locals replaced while the frame waited on an operation, or
-     * NULL.  The operation in flight may still read them; they are closed
-     * when the frame retires (_PyFrame_ClearExceptCode()). */
-    PyObject *f_parked;
+    /* The parked owners: the old values of homes that a write through
+     * f_locals replaced while the frame waited on an operation, or NULL.
+     * The operation in flight may still read them.  Private to the frame
+     * object (the collector visits each owner); closed at the frame's next
+     * poll or when it retires. */
+    struct _PyFrameParked *f_parked;
     PyObject *f_weakreflist;    /* List of weak references */
     /* The frame data, if this frame object owns the frame */
     PyObject *_f_frame_data[1];
@@ -48,6 +49,26 @@ struct _frame {
 
 // Exported for external JIT support
 PyAPI_FUNC(PyFrameObject *) _PyFrame_New_NoTrack(PyCodeObject *code);
+
+/* A frame object's parked owners: an array of strong references, grown
+ * under the frame object's critical section (pyjit/design/jit.md, section
+ * 2.6). */
+typedef struct _PyFrameParked {
+    Py_ssize_t length;
+    Py_ssize_t size;
+    PyObject *items[1];
+} _PyFrameParked;
+
+/* Detach the parked owners of f, or NULL.  Nothing parked before can be read
+ * once the frame retires, or polls: a poll is between the frame's words. */
+extern _PyFrameParked *_PyFrame_TakeParked(PyFrameObject *f);
+
+/* Close the owners of a detached array and free it (NULL is a no-op) */
+extern void _PyFrame_CloseParked(_PyFrameParked *parked);
+
+/* The poll's part (_Py_HandlePending()): close the parked owners of the
+ * thread's current frame, which has no operation in flight there */
+extern void _PyFrame_ClosePolledParked(PyThreadState *tstate);
 
 
 /* other API */

@@ -6,7 +6,9 @@ defined points.  These tests check the order, the drain points, exceptions,
 resurrection, the collector's path and threads.
 """
 
+import functools
 import gc
+import io
 import sys
 import textwrap
 import threading
@@ -407,6 +409,109 @@ class ThreadTests(TestCase):
         t.start()
         t.join()
         self.assertEqual(log, ["local"])
+
+
+    @threading_helper.requires_working_threading()
+    def test_thread_state_clear_finalizes_before_context_and_hooks(self):
+        # As upstream: what the thread's locals release is finalized while
+        # its context and async generator hooks are still set
+        import _thread
+        import contextvars
+        var = contextvars.ContextVar("var")
+        seen = []
+        local = threading.local()
+
+        def firstiter(agen):
+            pass
+
+        class Probe:
+            def __del__(self):
+                seen.append((var.get(None), sys.get_asyncgen_hooks().firstiter))
+
+        def run():
+            var.set("thread")
+            sys.set_asyncgen_hooks(firstiter=firstiter)
+            local.probe = Probe()
+
+        _thread.start_joinable_thread(run).join()
+        self.assertEqual(seen, [("thread", firstiter)])
+
+
+class ReleaseTests(TestCase):
+    """Deallocators that would run Python queue it.  The probes are C
+    callables: a Python function's start polls, which would drain the queue
+    inside the release and hide the order."""
+
+    def test_function_watcher_destroy_is_queued(self):
+        # Run inside the release, the watcher would see the function still
+        # alive (resurrected for the notification); queued, it runs once the
+        # function is freed
+        _testcapi = import_helper.import_module("_testcapi")
+        seen = []
+
+        def f():
+            pass
+        f_id = id(f)
+        ref = weakref.ref(f)
+
+        def watcher(event, func, new_value):
+            if event == _testcapi.PYFUNC_EVENT_DESTROY and func == f_id:
+                seen.append(ref() is None)
+
+        wid = _testcapi.add_func_watcher(watcher)
+        try:
+            del f
+        finally:
+            _testcapi.clear_func_watcher(wid)
+        self.assertEqual(seen, [True])
+
+    def test_legacy_tp_del_is_queued(self):
+        _testcapi = import_helper.import_module("_testcapi")
+        out = io.StringIO()
+
+        class Logged:
+            def __del__(self):
+                out.write("logged\n")
+
+        @_testcapi.with_tp_del
+        class Legacy:
+            __tp_del__ = functools.partial(print, "legacy", file=out)
+
+        items = [Legacy(), Logged()]
+        del items
+        self.assertEqual([line.split()[0] for line in out.getvalue().splitlines()],
+                         ["logged", "legacy"])
+
+    def test_legacy_tp_del_resurrection(self):
+        _testcapi = import_helper.import_module("_testcapi")
+        kept = []
+
+        @_testcapi.with_tp_del
+        class Legacy:
+            def __tp_del__(self):
+                if not kept:
+                    kept.append(self)
+
+        obj = Legacy()
+        del obj
+        self.assertEqual(len(kept), 1)
+        # Resurrected once, it runs again when it dies again, as upstream
+        kept.clear()
+        self.assertEqual(len(kept), 1)
+        kept.clear()
+        kept.append(None)
+        gc.collect()
+
+    def test_io_base_dealloc_keeps_the_type_count(self):
+        import _io
+        for cls in (_io._IOBase, _io._RawIOBase, _io._BufferedIOBase,
+                    _io._TextIOBase):
+            with self.subTest(cls=cls.__name__):
+                before = sys.getrefcount(cls)
+                for _ in range(100):
+                    obj = cls()
+                    del obj
+                self.assertEqual(sys.getrefcount(cls), before)
 
 
 class FinalizationTests(unittest.TestCase):

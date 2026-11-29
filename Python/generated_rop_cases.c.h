@@ -28476,7 +28476,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Resume_Poll_events_pending1_Pending)
             goto rop_Resume_Poll_Done;
             rop_Resume_Poll_Due:
             events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
-            events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(1023));
+            events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
             events_pending1_any = (events_pending1_events != 0);
             if (Py_UNLIKELY(events_pending1_any)) {
                 goto rop_Resume_Poll_events_pending1_Pending;
@@ -28565,7 +28565,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Resume_Warm_events_pending1_Pending)
             goto rop_Resume_Warm_Warm;
             rop_Resume_Warm_Due:
             events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
-            events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(1023));
+            events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
             events_pending1_any = (events_pending1_events != 0);
             if (Py_UNLIKELY(events_pending1_any)) {
                 goto rop_Resume_Warm_events_pending1_Pending;
@@ -28664,7 +28664,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Resume_Observed_events_pending1_Pending)
             goto rop_Resume_Observed_Event;
             rop_Resume_Observed_Due:
             events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
-            events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(1023));
+            events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
             events_pending1_any = (events_pending1_events != 0);
             if (Py_UNLIKELY(events_pending1_any)) {
                 goto rop_Resume_Observed_events_pending1_Pending;
@@ -34727,7 +34727,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Jump_Poll_events_pending1_Pending)
             bool events_pending1_any;
             int ret1;
             events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
-            events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(1023));
+            events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
             events_pending1_any = (events_pending1_events != 0);
             if (Py_UNLIKELY(events_pending1_any)) {
                 goto rop_Jump_Poll_events_pending1_Pending;
@@ -34789,7 +34789,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Jump_Warm_events_pending1_Pending)
             int ret1;
             _PyInstr * h;
             events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
-            events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(1023));
+            events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
             events_pending1_any = (events_pending1_events != 0);
             if (Py_UNLIKELY(events_pending1_any)) {
                 goto rop_Jump_Warm_events_pending1_Pending;
@@ -34870,7 +34870,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Jump_Observed_events_pending1_Pending)
             goto rop_Jump_Observed_Event;
             rop_Jump_Observed_Back:
             events_pending1_breaker = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(tstate))->eval_breaker);
-            events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(1023));
+            events_pending1_events = ((uint64_t)(events_pending1_breaker) & (uint64_t)(2047));
             events_pending1_any = (events_pending1_events != 0);
             if (Py_UNLIKELY(events_pending1_any)) {
                 goto rop_Jump_Observed_events_pending1_Pending;

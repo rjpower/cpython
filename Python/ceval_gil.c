@@ -2,6 +2,7 @@
 #include "pycore_borrow.h"        // _PyBorrowScope_Exit()
 #include "pycore_ceval.h"         // _PyEval_SignalReceived()
 #include "pycore_finalizer_queue.h" // _PyFinalizerQueue_Drain()
+#include "pycore_frame.h"         // _PyFrame_ClosePolledParked()
 #include "pycore_gc.h"            // _Py_RunGC()
 #include "pycore_gc_trace.h"      // _PyGC_TRACE_CAPTURE_THREAD()
 #include "pycore_initconfig.h"    // _PyStatus_OK()
@@ -1406,6 +1407,14 @@ _Py_HandlePending(PyThreadState *tstate)
     if ((breaker & _PY_GC_SCHEDULED_BIT) != 0) {
         _Py_unset_eval_breaker_bit(tstate, _PY_GC_SCHEDULED_BIT);
         _Py_RunGC(tstate);
+    }
+
+    /* Owners parked on the polling frame by writes through f_locals: the
+       frame is between its words, so no operation of it reads them.  Before
+       the drain, which runs the finalizers their release queues. */
+    if (_Py_eval_breaker_bit_is_set(tstate, _PY_FRAME_PARKED_BIT)) {
+        _Py_unset_eval_breaker_bit(tstate, _PY_FRAME_PARKED_BIT);
+        _PyFrame_ClosePolledParked(tstate);
     }
 
     /* Finalizers and weakref callbacks that releases queued

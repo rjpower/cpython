@@ -291,10 +291,77 @@ frame_is_waiting(_PyInterpreterFrame *frame)
     return false;
 }
 
+/* Append old, a strong reference, to the parked owners of f.  Writers on
+ * other threads park on the same frame, so the array changes under the frame
+ * object's critical section. */
+static int
+frame_park(PyFrameObject *f, PyObject *old)
+{
+    int res = 0;
+    Py_BEGIN_CRITICAL_SECTION(f);
+    _PyFrameParked *parked = f->f_parked;
+    Py_ssize_t length = parked == NULL ? 0 : parked->length;
+    if (parked == NULL || length == parked->size) {
+        Py_ssize_t size = parked == NULL ? 4 : parked->size * 2;
+        _PyFrameParked *grown = PyMem_Realloc(
+            parked, offsetof(_PyFrameParked, items) + size * sizeof(PyObject *));
+        if (grown == NULL) {
+            res = -1;
+        }
+        else {
+            grown->length = length;
+            grown->size = size;
+            f->f_parked = parked = grown;
+        }
+    }
+    if (res == 0) {
+        parked->items[parked->length++] = old;
+    }
+    Py_END_CRITICAL_SECTION();
+    return res;
+}
+
+_PyFrameParked *
+_PyFrame_TakeParked(PyFrameObject *f)
+{
+    _PyFrameParked *parked;
+    Py_BEGIN_CRITICAL_SECTION(f);
+    parked = f->f_parked;
+    f->f_parked = NULL;
+    Py_END_CRITICAL_SECTION();
+    return parked;
+}
+
+void
+_PyFrame_CloseParked(_PyFrameParked *parked)
+{
+    if (parked == NULL) {
+        return;
+    }
+    for (Py_ssize_t i = 0; i < parked->length; i++) {
+        Py_DECREF(parked->items[i]);
+    }
+    PyMem_Free(parked);
+}
+
+void
+_PyFrame_ClosePolledParked(PyThreadState *tstate)
+{
+    _PyInterpreterFrame *frame = tstate->current_frame;
+    if (frame == NULL || frame->owner >= FRAME_OWNED_BY_INTERPRETER) {
+        return;
+    }
+    PyFrameObject *f = FT_ATOMIC_LOAD_PTR_RELAXED(frame->frame_obj);
+    if (f != NULL && FT_ATOMIC_LOAD_PTR_RELAXED(f->f_parked) != NULL) {
+        _PyFrame_CloseParked(_PyFrame_TakeParked(f));
+    }
+}
+
 /* Replace the value of the home at *home.  A waiting frame's operation may
- * still read the old value, so its owner is parked on the frame object until
- * the frame retires, and the frame is marked disturbed; otherwise the old
- * value is released at once.  On failure (no memory to park) nothing changes. */
+ * still read the old value, so its owner is parked on the frame object, and
+ * the frame is marked disturbed; otherwise the old value is released at
+ * once.  The frame's next poll, which is between its words, closes what it
+ * parked.  On failure (no memory to park) nothing changes. */
 static int
 frame_write_home(PyFrameObject *f, PyValue *home, PyObject *value)
 {
@@ -303,22 +370,21 @@ frame_write_home(PyFrameObject *f, PyValue *home, PyObject *value)
     if (waiting && PyValue_IsObject(old)
         && !_Py_IsImmortal(PyValue_AsKnownObjectBorrow(old)))
     {
-        if (f->f_parked == NULL) {
-            f->f_parked = PyList_New(0);
-            if (f->f_parked == NULL) {
-                return -1;
-            }
-        }
-        if (PyList_AppendValue(f->f_parked, old) < 0) {
+        if (frame_park(f, PyValue_AsKnownObjectBorrow(old)) < 0) {
+            PyErr_NoMemory();
             return -1;
         }
+        /* The park holds the home's count */
+        old = PyValue_NULL;
+        _Py_set_eval_breaker_bit(_PyThreadState_GET(), _PY_FRAME_PARKED_BIT);
     }
     *home = PyValue_XDUP(PyValue_FromObjectBorrow(value));
     if (waiting) {
-        _Py_atomic_store_uint8_relaxed(&f->f_frame->disturbed, 1);
+        /* After the home store: compiled code that sees the bit rereads
+         * the home */
+        _Py_atomic_store_uint8_release(&f->f_frame->disturbed, 1);
     }
-    /* Parked: not the last count.  Otherwise the home's write is done before
-     * a finalizer can look at the frame. */
+    /* The home's write is done before a finalizer can look at the frame */
     PyValue_XCLOSE(old);
     return 0;
 }
@@ -1432,17 +1498,24 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
     }
 
     bool is_suspended = frame_is_suspended(self);
-    /* The jump reads and writes the frame's resume point, which a monitoring
-     * change may have sent to the switch word */
-    if (!is_suspended) {
-        _PyEval_SwitchResolve(PyThreadState_GET(), self->f_frame);
-    }
     /* Event eligibility permits a request; the phase and owner proofs below
      * still decide whether this particular transfer can be performed. */
     int what_event = PyThreadState_GET()->what_event;
     if (what_event < 0) {
         PyErr_Format(PyExc_ValueError,
                     "f_lineno can only be set in a trace function");
+        return -1;
+    }
+    _PyThreadStateImpl *line_tstate = (_PyThreadStateImpl *)PyThreadState_GET();
+    _PyInterpreterFrame *observed = line_tstate->observed_frame;
+    /* A running frame that is not the innermost observed frame of this
+     * thread has a call in flight, or runs on another thread: its callee is
+     * running or has not yet returned to it.  As upstream, the jump is
+     * refused; a waiting caller's continuation changes only through the
+     * monitoring walk.  Every refusal comes before the switch is resolved
+     * below. */
+    if (!is_suspended && observed != self->f_frame) {
+        PyErr_SetString(PyExc_ValueError, "can't jump during a call");
         return -1;
     }
     switch (what_event) {
@@ -1453,7 +1526,6 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
         case PY_MONITORING_EVENT_BRANCH_RIGHT:
         case PY_MONITORING_EVENT_LINE:
         case PY_MONITORING_EVENT_PY_YIELD:
-        case _PY_DEBUGGER_ENTRY_EVENT:
             /* Setting f_lineno is allowed for the above events */
             break;
         case PY_MONITORING_EVENT_PY_START:
@@ -1534,15 +1606,21 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
         return -1;
     }
 
+    /* The refusals are done.  The jump reads and writes the frame's resume
+     * point, which a monitoring change may have sent to the switch word of
+     * this thread. */
+    if (!is_suspended) {
+        _PyEval_SwitchResolve((PyThreadState *)line_tstate, self->f_frame);
+    }
+
     /* Repeating the actual real-LINE phase needs no reconstruction, even
      * inside a protected region. Source-only callbacks publish a predecessor
      * and can carry another EH recipe, so logical offset equality is not this
      * proof. Keep every owner and the handled-exception link unchanged. */
     _PyInterpreterFrame *frame_at_line = self->f_frame;
     int real_current = _PyFrame_InstrOffset(frame_at_line, frame_at_line->instr_ptr);
-    _PyThreadStateImpl *line_tstate = (_PyThreadStateImpl *)PyThreadState_GET();
     _PyFrameJumpStoppedState identity_phase = _PyFrameJump_StoppedState(
-        self, real_current, what_event, line_tstate->observed_frame);
+        self, real_current, what_event, observed);
     if (!is_suspended && identity_phase.kind == _PY_FRAME_JUMP_PRE_WORD &&
         PyCode_Addr2Line(code, _PyCode_WordOffset(code, real_current)) == new_lineno)
     {
@@ -1570,17 +1648,7 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
     _PyFrameJumpAnalysis analysis = {0};
     _PyFrameJumpPlan plan = {0};
     int current = _PyFrame_InstrOffset(self->f_frame, self->f_frame->instr_ptr);
-    _PyInterpreterFrame *observed =
-        ((_PyThreadStateImpl *)PyThreadState_GET())->observed_frame;
-    /* A frame that is not the innermost observed frame has a call in flight:
-     * its callee is running or has not yet returned to it. As upstream, the
-     * jump is refused; a waiting caller's continuation changes only through
-     * the monitoring walk. */
-    if (observed != self->f_frame) {
-        PyMem_Free(lines);
-        PyErr_SetString(PyExc_ValueError, "can't jump during a call");
-        return -1;
-    }
+    assert(observed == self->f_frame);
     if (self->f_source_event >= 0) {
         _PyIRObservationEvent event;
         _PyIRObservation_Event(&source, (uint32_t)self->f_source_event, &event);
@@ -1829,8 +1897,7 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
     }
     PyMem_Free(restored_values);
     _PyFrameJump_PlanClear(&plan);
-    /* Commit the continuation before any closing callback. A suspended
-     * caller's overlap remains untouched until its child retires. */
+    /* Commit the continuation before any closing callback */
     self->f_lineno_generation++;
     self->f_lineno = 0;
     self->f_line_next = -1;
@@ -1962,12 +2029,13 @@ frame_dealloc(PyObject *op)
      * callback; the untracked object's fields are not conservative roots. */
     PyObject *observers[] = {
         (PyObject *)f->f_back, f->f_trace, f->f_extra_locals,
-        f->f_locals_cache, f->f_parked,
+        f->f_locals_cache,
     };
     f->f_back = NULL;
     f->f_trace = NULL;
     f->f_extra_locals = NULL;
     f->f_locals_cache = NULL;
+    _PyFrameParked *parked = f->f_parked;
     f->f_parked = NULL;
 
     /* GH-106092: If f->f_frame was on the stack and we reached the maximum
@@ -1986,6 +2054,7 @@ frame_dealloc(PyObject *op)
             Py_CLEAR(observers[i]);
         }
     }
+    _PyFrame_CloseParked(parked);
     PyObject_GC_Del(f);
 }
 
@@ -1997,7 +2066,11 @@ frame_traverse(PyObject *op, visitproc visit, void *arg)
     Py_VISIT(f->f_trace);
     Py_VISIT(f->f_extra_locals);
     Py_VISIT(f->f_locals_cache);
-    Py_VISIT(f->f_parked);
+    if (f->f_parked != NULL) {
+        for (Py_ssize_t i = 0; i < f->f_parked->length; i++) {
+            Py_VISIT(f->f_parked->items[i]);
+        }
+    }
     if (f->f_frame->owner != FRAME_OWNED_BY_FRAME_OBJECT) {
         return 0;
     }
@@ -2013,7 +2086,7 @@ frame_tp_clear(PyObject *op)
     Py_CLEAR(f->f_trace);
     Py_CLEAR(f->f_extra_locals);
     Py_CLEAR(f->f_locals_cache);
-    Py_CLEAR(f->f_parked);
+    _PyFrame_CloseParked(_PyFrame_TakeParked(f));
 
     _PyFrame_ClearLocals(f->f_frame);
     return 0;

@@ -1,6 +1,6 @@
 /* The register-IR analysis behind a debugger jump (f_lineno assignment).
  * frame_lineno_set_impl in frameobject.c selects the target line and calls
- * the _PyFrameJump_* entry points declared in pycore_frame.h. */
+ * the _PyFrameJump_* entry points declared in pycore_frame_jump.h. */
 
 #include "Python.h"
 #include "pycore_cell.h"          // _PyCell_GetValue()

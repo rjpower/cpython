@@ -188,22 +188,38 @@ class ArmTests(unittest.TestCase):
             except rop_differential.Uncovered:
                 continue
             try:
-                HARNESS.run_eval(cases[0])
+                # In a child: an input outside the arm's contract may end in a fatal error
+                rop_differential.in_child(lambda: HARNESS.run_eval(cases[0]), capi)
             except rop_eval.NotModelled as e:
                 self.assertTrue(str(e), arm)
             except Exception as e:
                 names.append(f"{arm}: {type(e).__name__}: {e}")
         self.assertEqual(names, [])
 
+    def check_arms(self, arms, count):
+        reports = [rop_differential.sweep_arm(HARNESS, arm, count) for arm in arms]
+        for r in reports:
+            if r.status == "mismatch":
+                with self.subTest(arm=r.arm):
+                    self.fail("\n".join(r.mismatches[:3]))
+        return reports
+
+    def test_representative_arms_agree_with_the_build(self):
+        "Arithmetic, comparison, branch, truth, text and container arms, each with hits and misses"
+        arms = ["Add.Int", "Add.Int_TLL", "Add.Float", "Binary.Int_NB_XOR",
+                "Binary.Float_NB_TRUE_DIVIDE", "Compare.Int_LT", "Compare.Float_EQ",
+                "TestBranch.Int_TEST_LT", "TestBranch.Identity", "BranchTruth.List_BRANCH_IF_TRUE",
+                "Truth.None", "Length.Size", "Unary.Generic", "Const.Small", "LocalRead.Checked"]
+        reports = self.check_arms(arms, 6)
+        for r in reports:
+            self.assertEqual(r.status, "covered", (r.arm, r.reason))
+            self.assertGreater(r.hits, 0, r.arm)
+
+    @support.requires_resource("cpu")
     def test_arms_agree_with_the_build(self):
         "Every arm that the differential covers takes the same exit, with the same homes, exception and counts"
-        reports = [rop_differential.sweep_arm(HARNESS, arm, 4) for arm in PROGRAM.arms]
-        bad = [r for r in reports if r.status == "mismatch"]
-        for r in bad:
-            with self.subTest(arm=r.arm):
-                self.fail("\n".join(r.mismatches[:3]))
-        covered = [r for r in reports if r.status == "covered"]
-        self.assertGreater(len(covered), 100)
+        reports = self.check_arms(PROGRAM.arms, 4)
+        self.assertGreater(len([r for r in reports if r.status == "covered"]), 100)
 
 
 if __name__ == "__main__":

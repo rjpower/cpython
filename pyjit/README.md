@@ -16,9 +16,9 @@ moved semantics to register families, a typed language that generates the
 tail-calling interpreter and the copy-and-patch baseline JIT's stencils.
 The method JIT's basic fixes are done and selected as `pyjit/golden` at
 `1b22f7f63c7`.  In its default mode it runs 0.982 of golden87's time and
-0.969 of its own interpreter's ([status](STATUS.md)).  Next is the
-[v0 tracing JIT](design/proposals/tracing-v0.md), designed and waiting for
-the user's direction.
+0.969 of its own interpreter's ([status](STATUS.md)).  Next are the DSL
+refactor onto JIT-visible primitives and the tracing JIT, both in the
+[JIT design](design/jit.md) and waiting for the user's direction.
 
 **Earlier (2026-11-23):** [regions89](issues/register-semantics59/regions89.md):
 every handler, stub, helper and primitive carries declared contracts that

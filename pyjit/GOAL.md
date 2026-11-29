@@ -26,19 +26,23 @@ families before the compilers:
 2. **A baseline method JIT** (done: the selected runtime).  Copy-and-patch
    from the interpreter's own arms, one form per arm; every word boundary
    is an interpreter state, so it needs no deoptimization.
-3. **A tracing JIT** (designed: [tracing v0](design/proposals/tracing-v0.md),
-   waiting for the user's direction).  A recording evaluator expands each
-   arm from a template generated from its family, builds SSA from the
-   declared guards, facts and effects, and exits through the frame slots to
-   baseline code or the interpreter.  It shares the baseline's code memory
-   and entries.  An optimizing method tier waits for evidence that traces
-   leave a gap.
+3. **The DSL on JIT-visible primitives, then a tracing JIT** (designed:
+   [JIT design](design/jit.md), waiting for the user's direction).  The
+   families gain declared object layouts, field loads and stores,
+   allocation, bounded loops and one speculation construct, so a type
+   check or a list step is loads, stores and guards that every tier can
+   optimize.  Python never runs inside a release: finalizers go to a
+   per-thread queue.  The observing evaluator records a hot loop as a path
+   log; the trace is compiled afterwards from the arms' templates to SSA
+   over field operations, and exits through the frame slots to baseline
+   code or the interpreter.  An optimizing method tier waits for evidence
+   that traces leave a gap.
 
 The register families (`Python/register_ops/*.rop`) are the one statement
 of what an operation does.  The interpreter's arms, the baseline's
-stencils and the tracer's templates are generated from them.  Hand-written
-machine lowering is limited to a closed set of value primitives, each
-tested against its C definition.
+stencils, the tracer's templates and a reference evaluator are generated
+from them.  Hand-written machine lowering is limited to a closed set of
+value primitives, each tested against its C definition.
 
 ## Standing decisions
 

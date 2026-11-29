@@ -830,7 +830,7 @@ first pass that overlapped the suites is kept and not used):
   3 of 29 kernels.
 
 **TV, the v0 tracing JIT, design done 2026-11-28**
-([design](design/proposals/tracing-v0.md); loom artifact
+([design](https://github.com/rjpower/cpython/blob/bccf595591d/pyjit/design/proposals/tracing-v0.md); loom artifact
 `tracing-v0-design`).  The design rests on five decisions:
 - a recording evaluator, compiled a third time from the evaluator source,
   which expands each arm from a trace template that the generator prints
@@ -846,7 +846,7 @@ The user reviewed rev 2 and asked for a reflection on the DSL and IR before
 building tracing on them.
 
 **DR, the DSL and IR an advanced JIT needs, design done 2026-11-28**
-([design](design/proposals/dsl-ir.md); loom artifact `dsl-ir-design`).
+([design](https://github.com/rjpower/cpython/blob/a89e0eb7d06/pyjit/design/proposals/dsl-ir.md); loom artifact `dsl-ir-design`).
 Tracing's workarounds came from three facts:
 - a release could run Python;
 - a callee could rewrite a running frame's locals;
@@ -865,7 +865,7 @@ The design fixes each at the source:
 The parsed `.rop` language stays, extended, with a Python reference
 evaluator.  Migration is units M1-M11.
 
-**Tracing v0 rev 3** ([design](design/proposals/tracing-v0.md)) builds on
+**Tracing v0 rev 3** ([design](https://github.com/rjpower/cpython/blob/8d82353dbe7/pyjit/design/proposals/tracing-v0.md)) builds on
 DR:
 - recording is a path log written by the observing evaluator, as
   upstream's gh-139109 does;
@@ -879,6 +879,20 @@ Its units T1-T8 are ordered on DR's migration.  T1-T4 can start now.
 Both designs wait for the user's decisions: `f_locals` option P or R,
 refusing debugger jumps of waiting callers, the finalizer queue, and the
 start of M1-M11 and T1-T4.
+
+**The JIT design, one document, 2026-11-28** ([design](design/jit.md);
+loom artifact `jit-design`).  At the user's request the two designs above
+became one present-tense design of the runtime model, the DSL, the IR, the
+tiers and the tracing JIT, with ordered next steps (its §8).  It replaces
+`proposals/tracing-v0.md` and `proposals/dsl-ir.md`.  Allocation failure
+is now implicit: every allocation carries a generated cold edge that
+raises `MemoryError`, and arms declare only semantic exceptions.  This
+removes 15 of 242 raise edges, 6 of 103 raise points and the `raises` of
+14 arms, `Add.Int` among them.  The finalizer queue is specified
+concretely: its entries, hooks, ordering, drain points, exceptions and the
+collector's path.  The first step is the DSL refactor onto JIT-visible
+primitives, starting with the speculation construct.  It waits for the
+user's go.
 
 **Closed: regions89, 2026-11-24**
 ([record](issues/register-semantics59/regions89.md)): declared operation

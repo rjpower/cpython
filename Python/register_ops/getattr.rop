@@ -243,7 +243,7 @@ leaf @push_property(%t: Thread, %f: Frame, %at: Site, o: Src, %r: Recipe<Attr>)
             "its first slot.",
     contract: "Infallible: the guards checked the version and the frame space. A local owner is"
               "counted."
-              "No deallocation: the owner moves or is counted, and the frame push takes the"
+              "No deallocation: the owner moves or is counted, and the new frame takes the"
               "function's count; no finalizer or weakref callback is reachable.");
 
 leaf @push_getattribute(%t: Thread, %f: Frame, %at: Site, o: Src, %n: Name, %r: Recipe<Attr>)
@@ -256,7 +256,7 @@ leaf @push_getattribute(%t: Thread, %f: Frame, %at: Site, o: Src, %n: Name, %r: 
             "with the owner and the name as its arguments.",
     contract: "Infallible: the guards checked the version and the frame space. A local owner is"
               "counted."
-              "No deallocation: the owner moves or is counted, and the frame push takes the"
+              "No deallocation: the owner moves or is counted, and the new frame takes the"
               "function's count; no finalizer or weakref callback is reachable.");
 
 arm py.GetAttr.Property split entry(property)
@@ -328,7 +328,7 @@ leaf @push_attr_frame(%t: Thread, %f: Frame, %at: Site, o: Src, %n: Name)
             "enter theirs.",
     contract: "Infallible after attr_frame_claimable with no Python run between. A local owner is"
               "counted."
-              "No deallocation: the owner moves or is counted, and the frame push takes the"
+              "No deallocation: the owner moves or is counted, and the new frame takes the"
               "function's count; no finalizer or weakref callback is reachable.");
 
 arm py.GetAttr.Generic split

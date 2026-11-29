@@ -904,7 +904,7 @@ class FeedbackLayoutTest(unittest.TestCase):
         total = int.from_bytes(IRCode(code).co_fbinit[:4], sys.byteorder) & 0xFFFF
         position = 2
         sizes = {"UNARY": (24,), "BINARY": (32,), "ATTR": (48,),
-                 "GLOBAL": (32,), "CALL": (40,), "BRANCH": (16, 24),
+                 "GLOBAL": (32,), "CALL": (56,), "BRANCH": (16, 24),
                  "COMPARE": (24,), "CONTAINS": (24,)}
         for kind, unit, arg, units in entries[1:]:
             self.assertEqual(unit + total, position)

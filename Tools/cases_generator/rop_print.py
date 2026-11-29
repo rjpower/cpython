@@ -263,6 +263,8 @@ def _contract(c: Contract, feedback: bool, exits: bool) -> list[str]:
         lines.append(f"  borrows{_names(c.borrows)}")
     if c.spends:
         lines.append(f"  spends{_names(c.spends)}")
+    if c.inits:
+        lines.append(f"  inits{_names(c.inits)}")
     if c.requires:
         lines.append(f"  requires({', '.join(_fact(f) for f in c.requires)})")
     if c.ensures:

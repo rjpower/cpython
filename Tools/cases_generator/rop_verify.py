@@ -38,7 +38,8 @@ from pathlib import Path
 
 from rop_catalog import (AccessMode, BuiltinType, DebtKind, Effect, Fact,
                          FrameRole, Handle, Mutability, Region, SchemaCtor, Wrap)
-from rop_check import (COLD_EXITS, CONVENTIONS, CANDIDATE, COUNT, ROP_DIR, UNWRAP, source_files, Program, feedback_schemas,
+from rop_check import (COLD_EXITS, CONVENTIONS, CANDIDATE, COUNT, FRAME_ALLOCATE, ROP_DIR,
+                       UNWRAP, source_files, Program, feedback_schemas,
                        is_linear, is_source, result_cases)
 import rop_check
 from rop_model import (RESULT_CASE, Arm, Binding, Block, BoolLit, Branch, Call,
@@ -51,7 +52,8 @@ from rop_model import (RESULT_CASE, Arm, Binding, Block, BoolLit, Branch, Call,
 from rop_print import effect_text, exit_label, expr_text, op_label, type_text
 from rop_model import FieldRef, LayoutType
 import rop_layouts
-from rop_layouts import AS, COMPARES, FB_LOAD, LOAD_FIELD, STORE_FIELD, TYPE_OBJECT
+from rop_layouts import (AS, COMPARES, FB_LOAD, INIT_FIELD, LOAD_FIELD, STORE_FIELD,
+                         TYPE_OBJECT)
 
 
 class Rule(enum.Enum):
@@ -71,6 +73,7 @@ class Rule(enum.Enum):
     entry = "entry"               # the entry kind a candidate's arm reads
     speculation = "speculation"   # edges that lead only to cold exits are cold
     each = "each"                 # bounded loops: the bound, reentry, balance
+    allocation = "allocation"     # init fields of unescaped allocations
 
 
 # The effect lattice: what a declared effect covers, the
@@ -202,6 +205,16 @@ class HomeState:
 Event = tuple[SrcSpan, str]
 
 
+@dataclass(frozen=True, slots=True)
+class Fresh:
+    """An unescaped allocation of a layout: no one else can see it, and the
+    `init` fields set so far"""
+    layout: str
+    span: SrcSpan
+    what: str
+    inits: frozenset[str] = frozenset()
+
+
 @dataclass
 class State:
     live: dict[str, Token] = field(default_factory=dict)
@@ -220,11 +233,13 @@ class State:
     # The post-action edges this path took with no action since
     # (label_edge, reach_point)
     pending: frozenset["EdgeKey"] = frozenset()
+    fresh: dict[str, Fresh] = field(default_factory=dict)
 
     def copy(self) -> "State":
         return State(dict(self.live), dict(self.gone), dict(self.homes), set(self.facts),
                      dict(self.refs), dict(self.dead), dict(self.alias), self.action,
-                     self.commit, self.points, self.published, self.marked, self.pending)
+                     self.commit, self.points, self.published, self.marked, self.pending,
+                     dict(self.fresh))
 
     def canonical(self, name: str) -> str:
         while name in self.alias:
@@ -240,7 +255,7 @@ class State:
     def signature(self) -> tuple[object, ...]:
         return (frozenset(self.live), frozenset(self.gone), frozenset(self.homes.items()),
                 frozenset(self.facts), frozenset(self.dead), self.points,
-                self.marked is not None)
+                self.marked is not None, frozenset(self.fresh.items()))
 
 
 Callee = Extern | Macro
@@ -763,10 +778,18 @@ def merge(w: Walk, b: Block, edges: list[tuple[str, State]]) -> State:
                               for src, s in edges if h in s.homes)
             w.report(b.span, Rule.join, f"at {label}, home {h.removesuffix('/dst')} "
                      f"differs: {texts}")
+    for n in sorted(set().union(*(s.fresh.keys() for s in states))):
+        sets = {s.fresh[n].inits for s in states if n in s.fresh}
+        if len(sets) > 1:
+            texts = "; ".join(f"{', '.join(sorted(s.fresh[n].inits)) or 'none'} from {src}"
+                              for src, s in edges if n in s.fresh)
+            w.report(b.span, Rule.allocation, f"at {label}, the init fields set on "
+                     f"{display(n)} differ: {texts}")
     first = states[0]
     out = first.copy()
     for s in states[1:]:
         out.facts &= s.facts
+        out.fresh = {k: v for k, v in out.fresh.items() if s.fresh.get(k) == v}
         out.live = {k: v for k, v in out.live.items() if k in s.live}
         out.gone.update(s.gone)
         out.refs.update(s.refs)
@@ -856,6 +879,8 @@ def value(w: Walk, st: State, e: Expr, want: Type | None = None,
         vid = name or w.temp(e.span, "span")
         for item in e.items:
             iv = value(w, st, item)
+            if iv is not None:
+                escape(w, st, iv, item.span, f"[...] at {e.span}")
             if iv is not None and (iv in st.live or iv in st.gone):
                 take(w, st, iv, item.span, f"[...] at {e.span}")
                 st.live.setdefault(vid, Token(e.span, "a [...] of owners"))
@@ -950,6 +975,9 @@ def call_value(w: Walk, st: State, e: Call, name: str | None) -> str | None:
     if e.callee == COUNT:
         # The count is read from the word or the span's header: no token
         return vid
+    if e.callee == FRAME_ALLOCATE:
+        frame_allocate(w, st, e, vid)
+        return vid
     if e.callee == UNWRAP:
         (arg,) = e.args
         src = value(w, st, arg)
@@ -1005,10 +1033,14 @@ def field_op(w: Walk, st: State, e: Call, vid: str) -> None:
         if t is not None and ref_kind(t) is not None or isinstance(t, LayoutType):
             # A borrow of what the field holds: it dies when the field is written
             st.refs[vid] = Ref(RefKind.interior, e.span, what)
+    elif e.callee == INIT_FIELD:
+        init_field(w, st, e, args, what)
     elif e.callee == STORE_FIELD:
         ref = e.args[1]
         assert isinstance(ref, FieldRef)
         written = frozenset((ref.path,))
+        if args[2] is not None:
+            escape(w, st, args[2], e.span, what)
         set_action(w, st, e.span, what, adaptation=False)
         use_effect(w, st, Effect.writes, e.span, what, written)
         v = args[2]
@@ -1036,6 +1068,102 @@ def field_op(w: Walk, st: State, e: Call, vid: str) -> None:
     elif e.callee == FB_LOAD:
         if args[0] is not None and args[0] in w.fb and isinstance(e.args[1], Name):
             w.feedback.append((AccessMode.read, f"entry.{e.args[1].name}", e.span, what))
+
+
+# Allocations (jit.md §3.3)
+
+def frame_allocate(w: Walk, st: State, e: Call, vid: str) -> None:
+    """`frame.Allocate %t, %n`: the frame of the callee whose slot count n
+    is, on the arena of t, where a dominating has_space(t, fb) proved the
+    room for that callee's frame; no failure edge.  It writes the arena's
+    bounds and leaves an unescaped frame."""
+    t, _ = (value(w, st, a) for a in e.args)
+    what = f"{e.callee} {', '.join(expr_text(a) for a in e.args)}"
+    fb = callee_entry(w, e.args[1], set())
+    if fb is None:
+        w.report(e.span, Rule.allocation, f"{what}: {expr_text(e.args[1])} is not the "
+                 "nslots of a call entry's callee (obj.LoadField of fb.Load %fb, callee)")
+    elif t is not None and not st.has(FactT(Fact.has_space, None,
+                                             (st.canonical(t), st.canonical(fb)))):
+        w.report(e.span, Rule.facts, f"{what} requires has_space({expr_text(e.args[0])}, "
+                 f"{fb}), which no dominating fact proves")
+    written = ARENA_BOUNDS
+    set_action(w, st, e.span, what, adaptation=False)
+    use_effect(w, st, Effect.writes, e.span, what, written)
+    kill(w, st, frozenset({Effect.writes}), e.span, what, written)
+    st.live[vid] = Token(e.span, what)
+    st.fresh[vid] = Fresh("Frame", e.span, what)
+
+
+CALLEE_SLOTS = "Callee.nslots"
+ARENA_BOUNDS = frozenset(("Thread.datastack_top", "Thread.datastack_limit"))
+
+
+def callee_entry(w: Walk, e: Expr, seen: set[str]) -> str | None:
+    """The call entry fb when e is `obj.LoadField (fb.Load %fb, callee),
+    Callee.nslots`, followed through lets"""
+    if isinstance(e, Name):
+        let = w.lets.get(e.name)
+        if let is None or e.name in seen:
+            return None
+        seen.add(e.name)
+        return callee_entry(w, let.value, seen)
+    if not (isinstance(e, Call) and e.callee == LOAD_FIELD
+            and isinstance(e.args[1], FieldRef) and e.args[1].path == CALLEE_SLOTS):
+        return None
+    base = e.args[0]
+    while isinstance(base, Name) and base.name in w.lets:
+        base = w.lets[base.name].value
+    if (isinstance(base, Call) and base.callee == FB_LOAD and isinstance(base.args[0], Name)
+            and isinstance(base.args[1], Name) and base.args[1].name == "callee"):
+        return base.args[0].name
+    return None
+
+
+def init_field(w: Walk, st: State, e: Call, args: list[str | None], what: str) -> None:
+    """`obj.InitField %o, L.f, %v`: a store into an allocation that no one
+    else sees, which holds nothing yet: no old value, no effect, no kill.
+    An owner initialiser moves into the field; an unescaped one escapes."""
+    o, v = args[0], args[2]
+    ref = e.args[1]
+    assert isinstance(ref, FieldRef)
+    if o is None or o not in st.fresh:
+        w.report(e.span, Rule.allocation, f"{what}: {expr_text(e.args[0])} is not an "
+                 "unescaped allocation")
+    elif ref.index is None:
+        set_inits(w, st, o, (ref.path,), e.span, what)
+    if v is None:
+        return
+    f = w.program.layouts.field(ref.layout, ref.field)
+    kind = rop_layouts.element_kind(f.kind, ref.index is not None) if f else None
+    if kind is not None and rop_layouts.init_type(kind) == HandleType(Handle.O):
+        take(w, st, v, e.span, what)
+    escape(w, st, v, e.span, what)
+
+
+def set_inits(w: Walk, st: State, vid: str, paths: Iterable[str], span: SrcSpan,
+              what: str) -> None:
+    fr = st.fresh[vid]
+    lays = w.program.layouts
+    mine = frozenset(f"{a}.{p.partition('.')[2]}" for p in paths
+                     for a in lays.ancestors(fr.layout) if p.partition(".")[0] == a)
+    for p in sorted(mine & fr.inits):
+        w.report(span, Rule.allocation, f"{what}: {p} of {display(vid)} (made by "
+                 f"{fr.what} at {fr.span}) is already set")
+    st.fresh[vid] = replace(fr, inits=fr.inits | mine)
+
+
+def escape(w: Walk, st: State, vid: str, span: SrcSpan, how: str) -> None:
+    """An unescaped allocation leaves the definition's sight: every init
+    field it needs is set"""
+    fr = st.fresh.pop(vid, None)
+    if fr is None:
+        return
+    lays = w.program.layouts
+    missing = [p for p in rop_layouts.required_inits(lays, fr.layout) if p not in fr.inits]
+    if missing:
+        w.report(span, Rule.allocation, f"{how}: {display(vid)} (made by {fr.what} at "
+                 f"{fr.span}) escapes with {', '.join(missing)} unset")
 
 
 def copy_facts(st: State, src: str | None, dst: str, heap: bool = True) -> None:
@@ -1145,6 +1273,12 @@ def apply_call(w: Walk, st: State, callee: Callee, exprs: tuple[Expr, ...],
             w.report(span, Rule.borrow, f"{display(a)} ({ref.kind.value} by {ref.what} "
                      f"at {ref.span}) crosses {what} ({', '.join(killing)}), which can "
                      "invalidate it; pass an owner")
+    for a in args:
+        if a is not None and a in st.fresh:
+            if c.inits:
+                set_inits(w, st, a, c.inits, span, what)
+            else:
+                escape(w, st, a, span, what)
     for p, a in zip(callee.params, args):
         if a is None or not is_linear(p.type):
             continue
@@ -1413,6 +1547,7 @@ def do_publish(w: Walk, st: State, s: Publish) -> None:
         vid = value(w, st, b.value)
         if vid is None:
             continue
+        escape(w, st, vid, b.span, f"frame.Publish {{{b.target} = ...}}")
         bound[b.target] = vid
         if vid in owners:
             w.report(b.span, Rule.publish, f"{owners[vid]} and {b.target} both take "
@@ -1609,6 +1744,12 @@ def do_each(w: Walk, st: State, s: Each) -> None:
         if st.homes.get(h) != hs and not hs.what.startswith(INDEXED_TAKE):
             w.report(s.span, Rule.each, f"cf.Each %{s.index}: home {h} is {hs.text()} "
                      "in the body, once per iteration")
+    for n, fr in sorted(body.fresh.items()):
+        if n in st.fresh and fr.inits != st.fresh[n].inits:
+            w.report(s.span, Rule.each, f"cf.Each %{s.index}: "
+                     f"{', '.join(sorted(fr.inits - st.fresh[n].inits))} of {display(n)} "
+                     "is set in the body, once per iteration")
+    st.fresh = body.fresh
     st.live = {n: tok for n, tok in st.live.items() if n in body.live}
     st.gone.update(body.gone)
     st.homes = body.homes
@@ -1651,6 +1792,9 @@ def unstable_bound(w: Walk, e: Expr, seen: set[str]) -> str | None:
             ref = e.args[1]
             assert isinstance(ref, FieldRef)
             f = w.program.layouts.field(ref.layout, ref.field)
+            if from_feedback(w, e.args[0]):
+                # A member of an entry's inline struct: feedback
+                return None
             if f is not None and f.mutability is not Mutability.init:
                 return f"{ref.path}, a {f.mutability.value} field"
             return None
@@ -1662,6 +1806,12 @@ def unstable_bound(w: Walk, e: Expr, seen: set[str]) -> str | None:
             return None
         return f"the result of {op_label(e.callee)}"
     return f"{expr_text(e)}"
+
+
+def from_feedback(w: Walk, e: Expr) -> bool:
+    while isinstance(e, Name) and e.name in w.lets:
+        e = w.lets[e.name].value
+    return isinstance(e, Call) and e.callee == FB_LOAD
 
 
 def check_no_reentry(w: Walk, s: Let) -> None:
@@ -1683,6 +1833,9 @@ def do_exit(w: Walk, st: State, t: Exit, transfer: bool = False) -> None:
     """An exit; `transfer`: a transfer row's callee performs it, leaving the
     frame for return, redirect and exit, whose homes then die with it."""
     args = [value(w, st, a) for a in t.args]
+    for a in args:
+        if a is not None:
+            escape(w, st, a, t.span, exit_label(t.kind))
     point = t.args[0].name if t.kind in ("raise", "unwind") and isinstance(t.args[0], Name) \
         else NO_POINT
     reach_point(w, st, point)
@@ -1931,7 +2084,8 @@ def macro_exit(w: Walk, st: State, t: Exit, args: list[str | None]) -> None:
                      f"{where(st.gone[n])}")
     for h, hs in sorted(st.homes.items()):
         if h in w.contract.spends:
-            if hs.state != Home.spent:
+            # A dying source the macro took the owner of is spent for its caller
+            if hs.state not in (Home.spent, Home.acquired):
                 w.report(t.span, Rule.ownership, f"{what}: spends({h}) is declared, "
                          f"but {h} is {hs.text()}")
         elif hs.state == Home.spent:

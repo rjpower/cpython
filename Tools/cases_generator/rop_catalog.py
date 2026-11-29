@@ -403,6 +403,9 @@ class Fact(enum.Enum):
     type_version = "type_version"
     has_values = "has_values"
     tagged_index = "tagged_index"
+    # has_space(t, fb): thread t's arena holds the frame of call entry fb's
+    # callee (frame.Allocate)
+    has_space = "has_space"
     # Facts of the execution context that select evidence states
     # (SELECT_FACTS) and rows require
     thread_frame = "thread_frame"
@@ -425,7 +428,7 @@ class Fact(enum.Enum):
 
 # in_bounds(i, o): index i is within o's length; type_version(o, r): o's
 # type has the version recipe r names
-FACT_ARITY = {Fact.in_bounds: 2, Fact.type_version: 2}
+FACT_ARITY = {Fact.in_bounds: 2, Fact.type_version: 2, Fact.has_space: 2}
 # exact<T>(v): v's type is exactly the builtin type T
 FACT_TYPED = frozenset({Fact.exact})
 

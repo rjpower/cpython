@@ -28,10 +28,15 @@ from rop_model import (RESULT_CASE, ArrayKind, BoolLit, Branch, Call, Exit,
 
 # The root layout: every object (plain `Obj`) proves it
 OBJECT = "Object"
+# The layouts that the handles of the C structs they point to prove
+HANDLE_LAYOUTS = {Handle.Obj: OBJECT, Handle.Frame: "Frame", Handle.NewFrame: "Frame",
+                  Handle.DeadFrame: "Frame", Handle.Thread: "Thread"}
 
 # The built-in field operations (jit.md §4.3)
 LOAD_FIELD = "obj.LoadField"
 STORE_FIELD = "obj.StoreField"
+# The store into a field of an unescaped allocation, which holds nothing yet
+INIT_FIELD = "obj.InitField"
 AS = "obj.As"
 FB_LOAD = "fb.Load"
 TYPE_OBJECT = "obj.TypeObject"
@@ -42,7 +47,8 @@ COMPARES = frozenset(("arith.Eq", "arith.Ne", *ORDERED))
 # the let's type, to which both operands convert
 ARITH = {"arith.Add": "+", "arith.Sub": "-", "arith.Mul": "*", "arith.And": "&",
          "arith.Or": "|", "arith.Shl": "<<", "arith.Shr": ">>"}
-FIELD_OPS = frozenset((LOAD_FIELD, STORE_FIELD, AS, FB_LOAD, TYPE_OBJECT)) | COMPARES | frozenset(ARITH)
+FIELD_OPS = (frozenset((LOAD_FIELD, STORE_FIELD, INIT_FIELD, AS, FB_LOAD, TYPE_OBJECT))
+             | COMPARES | frozenset(ARITH))
 # The typed views: no operation, the value's own identity.  `val.AsObject`
 # is a row of lib/val.rop (the untyped view of a word as an object).
 VIEWS = frozenset((AS, "val.AsObject"))
@@ -77,8 +83,8 @@ class Layouts:
 
     def proves(self, t: Type | None, layout: str) -> bool:
         """Whether a value of type t is a pointer to a struct of layout"""
-        if t == HandleType(Handle.Obj):
-            return layout == OBJECT
+        if isinstance(t, HandleType):
+            return HANDLE_LAYOUTS.get(t.handle) == layout
         return isinstance(t, LayoutType) and layout in self.ancestors(t.layout)
 
     def role(self, schema: Schema, role: LayoutRole) -> Layout | None:
@@ -248,6 +254,28 @@ def store_types(kind: FieldType) -> tuple[Type, Type] | None:
     if isinstance(kind, ScalarType):
         return kind, ScalarType(Scalar.Unit)
     return None
+
+
+def init_type(kind: FieldType) -> Type | None:
+    """The value an obj.InitField of an element of this kind takes: an
+    owner for an owner word or an owning pointer, a borrow for a borrowed
+    word, the pointer for a typed pointer, the scalar for a scalar"""
+    if isinstance(kind, WordKind):
+        return HandleType(Handle.O) if kind.owned else HandleType(Handle.B)
+    if isinstance(kind, PtrKind) and isinstance(kind.to, LayoutRef):
+        return HandleType(Handle.O) if kind.own else LayoutType(kind.to.name)
+    if isinstance(kind, ScalarType):
+        return kind
+    return None
+
+
+def required_inits(layouts: Layouts, layout: str) -> list[str]:
+    """The `init` fields an allocation of layout sets before it escapes,
+    its ancestors' included: each one that obj.InitField sets whole (an
+    array is set by element, and not counted)"""
+    return [f"{name}.{f.name}" for name in reversed(layouts.ancestors(layout))
+            for f in layouts.by_name[name].fields
+            if f.mutability is Mutability.init and init_type(f.kind) is not None]
 
 
 # C binding

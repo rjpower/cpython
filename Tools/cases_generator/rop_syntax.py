@@ -709,6 +709,10 @@ class Parser:
             borrows = self.names()
         if not exits and self.accept("spends"):
             spends = self.names()
+        inits: tuple[str, ...] = ()
+        if exits is None and self.accept("inits"):
+            self.expect("(")
+            inits = self.nonempty(")", self.alias_class)
         requires: tuple[FactUse, ...] = ()
         if self.accept("requires"):
             self.expect("(")
@@ -718,7 +722,7 @@ class Parser:
             self.expect("(")
             ensures = self.comma_list(")", self.edge_fact)
         return Contract(effects, feedback, exit_names, requires, ensures, borrows, spends,
-                        start.span)
+                        start.span, inits)
 
     def effect(self) -> EffectDecl:
         effect, tok = self.enum_word(Effect, "an effect")

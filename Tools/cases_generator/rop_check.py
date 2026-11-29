@@ -41,8 +41,8 @@ from rop_model import (LOCALS, RESULT_CASE, Arm, flat_stmts, Binding, Block, Boo
                        retarget, term_edges, with_edges, FactDecl, FieldRef, Layout,
                        LayoutType, EffectDecl)
 import rop_layouts
-from rop_layouts import (AS, COMPARES, FB_LOAD, LOAD_FIELD, STORE_FIELD, TYPE_OBJECT,
-                         FIELD_OPS, Layouts)
+from rop_layouts import (AS, COMPARES, FB_LOAD, INIT_FIELD, LOAD_FIELD, STORE_FIELD,
+                         TYPE_OBJECT, FIELD_OPS, Layouts)
 from rop_print import exit_label, expr_text, op_label, type_text
 from rop_ssa import inline_files
 import rop_syntax
@@ -179,7 +179,10 @@ TAKE = "own.Take"
 UNWRAP = "val.Unwrap"
 CANDIDATE = "fb.Candidate"
 COUNT = "val.Count"
-SPECIAL_PRIMITIVES = frozenset((UNWRAP, CANDIDATE, COUNT))
+# frame.Allocate %t, %n: a frame of n slots on thread t's arena, whose
+# space a dominating frame.Space proved (rop_verify)
+FRAME_ALLOCATE = "frame.Allocate"
+SPECIAL_PRIMITIVES = frozenset((UNWRAP, CANDIDATE, COUNT, FRAME_ALLOCATE))
 
 
 @dataclass(frozen=True, slots=True)
@@ -1333,7 +1336,7 @@ def check_pure(c: Checker, where: str, e: Call) -> None:
     """A fact definition reads: field loads, feedback loads, compares and
     the rows and macros that only read"""
     if e.callee in FIELD_OPS:
-        if e.callee == STORE_FIELD:
+        if e.callee in (STORE_FIELD, INIT_FIELD):
             c.report(e.span, where, f"{e.callee} in a fact definition, which only reads")
         return
     callee = c.externs.get(e.callee) or c.macros.get(e.callee)
@@ -2249,7 +2252,7 @@ def type_of(c: Checker, scope: Scope, e: Expr, want: Type | None, block: str, i:
         return type_of_arith(c, scope, e, want, block, i)
     if isinstance(e, FieldRef):
         c.report(e.span, scope.definition, f"field {e.path} is an operand of "
-                 "obj.LoadField and obj.StoreField only")
+                 "obj.LoadField, obj.StoreField and obj.InitField only")
         return None
     if isinstance(e, SpanLit):
         element = want.arg if isinstance(want, WrapType) and want.wrap == Wrap.Span else None
@@ -2276,10 +2279,15 @@ def type_of_arith(c: Checker, scope: Scope, e: Call, want: Type | None, block: s
                   ) -> Type | None:
     """arith.Add and the other integer operations: two integer scalars or
     immediates; the result has the type the let wants, else the first
-    operand's"""
+    operand's.  arith.Sub of two pointers is their distance in bytes."""
     if len(e.args) != 2:
         c.report(e.span, scope.definition, f"{e.callee} takes 2 operands, not {len(e.args)}")
         return None
+    if e.callee == "arith.Sub" and all(isinstance(a, Name) and isinstance(
+            scope.types.get(a.name), LayoutType) for a in e.args):
+        for a in e.args:
+            type_of(c, scope, a, None, block, i, outer=False)
+        return want if isinstance(want, ScalarType) and want.scalar in INTEGERS else SIZE
     result = want if isinstance(want, ScalarType) and want.scalar in INTEGERS else None
     for a in e.args:
         t = type_of(c, scope, a, result or SIZE, block, i, outer=False)
@@ -2320,6 +2328,20 @@ def type_of_call(c: Checker, scope: Scope, e: Call, block: str, i: int, outer: b
         return SIZE
     if e.callee == TAKE and len(e.args) == 2:
         return type_of_indexed_take(c, scope, e, block, i, outer)
+    if e.callee == FRAME_ALLOCATE:
+        if not outer:
+            c.report(e.span, scope.definition, f"{e.callee} is an action: only the "
+                     "outermost expression of a let")
+        if len(e.args) != 2:
+            c.report(e.span, scope.definition, f"{e.callee} takes 2 operands, not "
+                     f"{len(e.args)}")
+            return T(Handle.NewFrame)
+        expect(c, scope, e.args[0], T(Handle.Thread), block, i, outer=False)
+        n = type_of(c, scope, e.args[1], SIZE, block, i, outer=False)
+        if n is not None and not (isinstance(n, ScalarType) and n.scalar in INTEGERS):
+            c.report(e.args[1].span, scope.definition, f"{e.callee}: "
+                     f"{expr_text(e.args[1])} is {type_text(n)}, not an integer")
+        return T(Handle.NewFrame)
     prim = PRIMITIVES.get(e.callee)
     if prim is not None:
         if prim.action and not outer:
@@ -2400,8 +2422,8 @@ def type_of_field_op(c: Checker, scope: Scope, e: Call, block: str, i: int, oute
             return False
         return True
 
-    if e.callee in (LOAD_FIELD, STORE_FIELD):
-        store = e.callee == STORE_FIELD
+    if e.callee in (LOAD_FIELD, STORE_FIELD, INIT_FIELD):
+        store = e.callee != LOAD_FIELD
         if not arity(3 if store else 2):
             return None
         if store and not outer:
@@ -2430,12 +2452,30 @@ def type_of_field_op(c: Checker, scope: Scope, e: Call, block: str, i: int, oute
                          + ("an array field is read by element, L.f[%i]" if not indexed
                             else f"{ref.path} is not an array"))
             return t
-        if f.mutability is Mutability.init:
+        if f.mutability is Mutability.init and e.callee == STORE_FIELD:
             c.report(ref.span, d, f"{e.callee} {ref.path}: an init field is set only "
-                     "before the object escapes")
+                     "before the object escapes, by obj.InitField")
         if indexed and rop_layouts.access_type(f.kind, True) is None:
             c.report(ref.span, d, f"{e.callee} {expr_text(ref)}: {ref.path} is not an array")
             return None
+        if e.callee == INIT_FIELD:
+            kind = rop_layouts.element_kind(f.kind, indexed)
+            want = rop_layouts.init_type(kind)
+            if want is None:
+                c.report(ref.span, d, f"{e.callee} {expr_text(ref)}: "
+                         + ("an array field is set by element, L.f[%i]"
+                            if rop_layouts.access_type(f.kind, False) is None
+                            else "only a value word, a pointer or a scalar is set"))
+                return None
+            if isinstance(want, LayoutType):
+                # A pointer field takes any value that proves its layout
+                have = type_of(c, scope, e.args[2], None, block, i, outer=False)
+                if have is not None and not lays.proves(have, want.layout):
+                    c.report(e.args[2].span, d, f"{expr_text(e.args[2])} is "
+                             f"{type_text(have)}, which does not prove layout {want.layout}")
+                return UNIT
+            expect(c, scope, e.args[2], want, block, i, outer=False)
+            return UNIT
         kinds = rop_layouts.store_types(rop_layouts.element_kind(f.kind, indexed))
         if kinds is None:
             c.report(ref.span, d, f"{e.callee} {ref.path}: only a value word or a "

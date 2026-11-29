@@ -268,6 +268,9 @@ class Contract:
     borrows: tuple[str, ...] = ()
     spends: tuple[str, ...] = ()
     span: SrcSpan = _span()
+    # The `init` fields (`L.f`) that a leaf sets on the unescaped allocation
+    # it is passed (jit.md §3.9, Layouts): they count as initialised
+    inits: tuple[str, ...] = ()
 
     @property
     def effect_set(self) -> frozenset[Effect]:

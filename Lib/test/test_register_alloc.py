@@ -1,7 +1,8 @@
 """Tests of the bounded loop and the allocation constructs of the register
 instruction definitions (pyjit/design/jit.md §3.3, §3.4): `cf.Each` as a
 structured statement, its bound, reentry and balance rules (rop_verify)
-and its C loop (rop_cgen)."""
+and its C loop (rop_cgen); `frame.Allocate` and `obj.InitField`, the
+init fields of an unescaped allocation and their C."""
 
 import unittest
 
@@ -68,6 +69,229 @@ def lowered(program: rop_check.Program, arm: str) -> str:
     p = rop_generator.lower_all(program, rop_generator.number_arms(program))
     low = p.lowered[arm]
     return "\n".join(low.body + [line for c in low.cold for line in c.body])
+
+
+# The fields the allocation fixture reads, added to the real layouts
+FRAME_LAYOUTS = (rop_check.ROP_DIR / "lib" / "layouts.rop").read_text().replace(
+    "layout Frame c _PyInterpreterFrame dealloc custom(_PyFrame_ClearExceptCode) {\n}",
+    "layout Frame c _PyInterpreterFrame dealloc custom(_PyFrame_ClearExceptCode) {\n"
+    "  slots: Ptr<Array<V>> mutable c base;\n"
+    "  executable: Own<Ptr<Code>> init c f_executable;\n"
+    "  previous: Ptr<Frame> mutable c previous;\n"
+    "}").replace(
+    "layout Thread c PyThreadState {\n}",
+    "layout Thread c PyThreadState {\n"
+    "  datastack_top: Ptr<Raw> mutable c datastack_top;\n"
+    "  datastack_limit: Ptr<Raw> mutable c datastack_limit;\n"
+    "}").replace(
+    "layout Callee c _PyFbCallee {\n}",
+    "layout Callee c _PyFbCallee {\n"
+    "  nslots: U16 mutable c nslots;\n"
+    "}")
+
+ALLOC = """\
+family py.C(dst: Dst, fn: Src, args: Args, fb: Fb<Call>)
+  exits(next, miss) generic(Gen);
+
+point py.C.Next(current, next_head, clear) keep(fn, args) spent() defs();
+
+point py.C.Done(current, next_head, clear) keep() spent(fn, args) defs();
+
+// The arena of t holds the frame of fb's callee
+fact has_space(%t: Thread, %fb: Fb<Call>)
+{
+^entry:
+  %top = obj.LoadField %t, Thread.datastack_top : Obj<Raw>
+  %limit = obj.LoadField %t, Thread.datastack_limit : Obj<Raw>
+  %ce = fb.Load %fb, callee : Obj<Callee>
+  %n = obj.LoadField %ce, Callee.nslots : U16
+  %room = arith.Sub %limit, %top : Size
+  %bytes = arith.Shl %n, 3 : Size
+  %fits = arith.LtU %bytes, %room : Bool
+  cf.Exit %fits
+}
+
+macro frame.Space(%t: Thread, %fb: Fb<Call>)
+  -> Bool
+  effects(reads)
+  feedback(read(entry.callee))
+  test(has_space(t, fb))
+{
+^entry:
+  %top = obj.LoadField %t, Thread.datastack_top : Obj<Raw>
+  %limit = obj.LoadField %t, Thread.datastack_limit : Obj<Raw>
+  %ce = fb.Load %fb, callee : Obj<Callee>
+  %n = obj.LoadField %ce, Callee.nslots : U16
+  %room = arith.Sub %limit, %top : Size
+  %bytes = arith.Shl %n, 3 : Size
+  %fits = arith.LtU %bytes, %room : Bool
+  cf.Exit %fits
+}
+
+extern helper @code_of(%v: O)
+  -> O
+  effects(reads)
+  c CODE_OF as value
+  evidence(
+    review: "r",
+    contract: "c");
+
+extern helper @init_header(%c: NewFrame, %f: Frame)
+  -> Unit
+  effects(writes)
+  borrows(c)
+  inits(Frame.executable)
+  c INIT_HEADER as unit
+  evidence(
+    review: "r",
+    contract: "c");
+
+macro frame.Push(%t: Thread, %f: Frame, fn: Src, a: Args, %fb: Fb<Call>)
+  -> NewFrame
+  effects(reads, writes)
+  feedback(read(entry.callee))
+  spends(fn, a)
+  requires(has_space(t, fb))
+{
+^entry:
+  %ce = fb.Load %fb, callee : Obj<Callee>
+  %n = obj.LoadField %ce, Callee.nslots : U16
+  %func = own.Take fn : O
+  %c = frame.Allocate %t, %n : NewFrame
+  %code = call.Leaf @code_of(%func) : O
+  obj.InitField %c, Frame.executable, %code
+  obj.InitField %c, Frame.previous, %f
+  cf.Each %k = 0 to %n {
+    %arg = own.Take a[%k] : O
+    obj.InitField %c, Frame.slots[%k], %arg
+  }
+  cf.Exit %c
+}
+
+extern helper @run_frame(%c: NewFrame)
+  -> Unit
+  effects(writes)
+  c RUN_FRAME as unit
+  evidence(
+    review: "r",
+    contract: "c");
+
+arm py.C.Gen shared
+  effects()
+  feedback()
+  exits(next)
+{
+^entry:
+  frame.Publish {} retire [] at py.C.Next
+  cf.Exit next
+}
+
+arm py.C.Push shared
+  effects(reads, writes)
+  feedback(read(entry.callee))
+  exits(next, miss)
+{
+^entry:
+  %space = frame.Space %thread, %fb : Bool
+  cf.Check %space
+  %c = frame.Push %thread, %frame, fn, args, %fb : NewFrame
+  call.Leaf @run_frame(%c) : Unit
+  frame.Publish {} retire [] at py.C.Done
+  cf.Exit next
+}
+"""
+
+
+def alloc_program(src: str) -> rop_check.Program:
+    layouts = rop_syntax.parse(FRAME_LAYOUTS, "layouts.rop")
+    program = rop_check.check([rop_syntax.parse(src, "a.rop"), layouts])
+    assert not program.diagnostics, [str(d) for d in program.diagnostics]
+    return program
+
+
+def alloc_diagnostics(src: str) -> list[tuple[int, int, str]]:
+    return [(d.span.line, d.span.column, d.message)
+            for d in rop_verify.verify(alloc_program(src))]
+
+
+class AllocateTests(unittest.TestCase):
+    def test_round_trip(self):
+        self.assertEqual(rop_print.print_file(rop_syntax.parse(ALLOC, "a.rop")), ALLOC)
+
+    def test_verified(self):
+        self.assertEqual(alloc_diagnostics(ALLOC), [])
+
+    def test_c(self):
+        c = lowered(alloc_program(ALLOC), "C.Push")
+        self.assertIn("_PyThreadState_PushFrameUnchecked(tstate, (int)(", c)
+        self.assertIn("->f_executable = ", c)
+        self.assertIn("->previous = (_PyInterpreterFrame *)(frame);", c)
+        self.assertIn("->base[", c)
+
+    def test_init_twice(self):
+        src = ALLOC.replace("  obj.InitField %c, Frame.executable, %code\n",
+                            "  obj.InitField %c, Frame.executable, %code\n"
+                            "  call.Leaf @init_header(%c, %f) : Unit\n")
+        self.assertEqual(alloc_diagnostics(src), [
+            (71, 3, "allocation: call.Leaf @init_header: Frame.executable of c (made by "
+                    "frame.Allocate t, n at a.rop:68) is already set"),
+        ])
+
+    def test_init_unset(self):
+        src = ALLOC.replace("  obj.InitField %c, Frame.executable, %code\n",
+                            "  call.Leaf @drop(%code) : Unit\n")
+        src = src.replace("extern helper @code_of", "extern helper @drop(%v: O)\n"
+                          "  -> Unit\n  effects(releases)\n  c DROP as unit\n"
+                          "  evidence(\n    review: \"r\",\n    contract: \"c\");\n\n"
+                          "extern helper @code_of")
+        self.assertIn(
+            (84, 3, "allocation: cf.Exit result: c (made by frame.Allocate t, n at "
+                    "a.rop:76) escapes with Frame.executable unset"),
+            alloc_diagnostics(src))
+
+    def test_init_from_a_leaf(self):
+        src = ALLOC.replace("  obj.InitField %c, Frame.executable, %code\n",
+                            "  call.Leaf @init_header(%c, %f) : Unit\n"
+                            "  obj.InitField %c, Frame.slots[0], %code\n")
+        self.assertEqual(alloc_diagnostics(src), [])
+
+    def test_no_space(self):
+        src = ALLOC.replace("  requires(has_space(t, fb))\n", "")
+        self.assertEqual(alloc_diagnostics(src), [
+            (67, 3, "facts: frame.Allocate t, n requires has_space(t, fb), which no "
+                    "dominating fact proves"),
+        ])
+
+    def test_size_not_the_callee(self):
+        src = ALLOC.replace("frame.Allocate %t, %n", "frame.Allocate %t, 4")
+        self.assertEqual(alloc_diagnostics(src), [
+            (68, 3, "allocation: frame.Allocate t, 4: 4 is not the nslots of a call "
+                    "entry's callee (obj.LoadField of fb.Load %fb, callee)"),
+        ])
+
+    def test_init_after_escape(self):
+        src = ALLOC.replace("  obj.InitField %c, Frame.previous, %f\n",
+                            "  call.Leaf @publish_frame(%c) : Unit\n"
+                            "  obj.InitField %c, Frame.previous, %f\n")
+        src = src.replace("extern helper @code_of", "extern helper @publish_frame(%c: NewFrame)\n"
+                          "  -> Unit\n  effects(writes)\n  borrows(c)\n"
+                          "  c PUBLISH as unit\n"
+                          "  evidence(\n    review: \"r\",\n    contract: \"c\");\n\n"
+                          "extern helper @code_of")
+        self.assertEqual(alloc_diagnostics(src), [
+            (81, 3, "allocation: obj.InitField c, Frame.previous, f: c is not an "
+                    "unescaped allocation"),
+            (84, 5, "allocation: obj.InitField c, Frame.slots[k], arg: c is not an "
+                    "unescaped allocation"),
+        ])
+
+    def test_borrowed_initialiser(self):
+        src = ALLOC.replace("  obj.InitField %c, Frame.executable, %code\n",
+                            "  %b = frame.Use fn : B\n  obj.InitField %c, Frame.slots[0], %b\n"
+                            "  obj.InitField %c, Frame.executable, %code\n")
+        program = rop_check.check([rop_syntax.parse(src, "a.rop"),
+                                   rop_syntax.parse(FRAME_LAYOUTS, "layouts.rop")])
+        self.assertEqual([d.message for d in program.diagnostics], ["b is B, expected O"])
 
 
 class EachTests(unittest.TestCase):

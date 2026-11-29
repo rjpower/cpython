@@ -725,6 +725,22 @@ call_take_fields(PyValue *slots, uint64_t fields, unsigned int locals,
 #undef CALL_TAKE
 }
 
+/* own.Take a[k] of an Args operand (rop_cgen): the owner of operand k of
+ * the call at head; a temporary moves out of its home, a local is counted. */
+static inline Py_ALWAYS_INLINE PyValue
+_PyRop_TakeOperand(_PyInterpreterFrame *frame, const _PyIRWord *head, Py_ssize_t k)
+{
+    _PyIRWord ops = head[1 + k / IR_OPERANDS_PER_WORD];
+    int s = (int)(k % IR_OPERANDS_PER_WORD);
+    PyValue *home = &_PyFrame_Slots(frame)[(ops >> (16 + 12 * s)) & IR_FIELD_MAX];
+    PyValue value = *home;
+    if ((ops >> (9 + s)) & 1) {
+        return PyValue_DUP(value);
+    }
+    *home = PyValue_NULL;
+    return value;
+}
+
 Py_NO_INLINE void
 _PyEval_call_take_loop(PyValue *slots, const _PyIRWord *head, int first, int count,
                PyValue *dest);

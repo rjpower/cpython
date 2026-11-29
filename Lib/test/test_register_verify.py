@@ -645,6 +645,14 @@ VERIFY_CASES = [
      '  call.Leaf @box(%w) -> ok ^Finish, err ^Failed', [
          (280, 37, 'F.Int', 'speculation: edge err of call.Leaf @box leads only to cold exits (raise); declare it cold'),
      ]),
+    ('init of an object that others see',
+     '    %j = arith.Add %i, 1 : Size',
+     '    %t = obj.TypeObject tuple : Obj<Type>\n'
+     '    %v = obj.LoadField %t, Type.version : U32\n'
+     '    obj.InitField %t, Type.version, %v', [
+         (258, 5, 'val.WalkAll', 'effects: obj.LoadField t, Type.version may reads Type.version, which effects() does not declare'),
+         (259, 5, 'val.WalkAll', 'allocation: obj.InitField t, Type.version, v: t is not an unescaped allocation'),
+     ]),
 ]
 
 # Variants of VERIFY_BASE the checker accepts: (name, old, new)

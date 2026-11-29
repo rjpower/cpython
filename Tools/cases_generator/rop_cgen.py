@@ -21,17 +21,17 @@ from rop_print import exit_label
 from rop_catalog import (CONVENTIONS, ENVIRONMENT_C, AccessMode, LayoutRole, CReturn, RowKind,
                          CSource, CTest, DebtKind, Effect, FieldKind, Handle, Scalar, Schema, SchemaCtor,
                          PcRole, Slot, Wrap)
-from rop_check import COLD_EXITS, GraphInfo, Program, enum_c_name, enum_of_member, expand_debts, fixed_locals, expand_group, group_part_decls, group_parts, is_args
+from rop_check import COLD_EXITS, FRAME_ALLOCATE, GraphInfo, Program, enum_c_name, enum_of_member, expand_debts, fixed_locals, expand_group, group_part_decls, group_parts, is_args
 from rop_model import (Arm, EnumType, BoolLit, Branch, Binding, Block, Call, CallTerm,
                        Cases, Debt, Each, Edge, Exit, Expr, Extern, Goto, Guard,
                        HandleType, Let, Name, Nat, Null, Placement, Publish,
                        ScalarType, SchemaType, SchemaVar, SpanLit, Target, Type,
                        Returns, WrapType, Freq, term_edges, FieldRef,
-                       InlineKind, LayoutRef, LayoutType, WordKind)
+                       InlineKind, LayoutRef, LayoutType, PtrKind, WordKind)
 from rop_expand import (Facts, FlatGraph, Unsupported, arm_facts, edges_of, facts_at, flatten,
                         successors, value_macro)
 import rop_layouts
-from rop_layouts import (AS, COMPARES, FB_LOAD, LOAD_FIELD, STORE_FIELD, TYPE_OBJECT,
+from rop_layouts import (AS, COMPARES, FB_LOAD, INIT_FIELD, LOAD_FIELD, STORE_FIELD, TYPE_OBJECT,
                          Layouts)
 from rop_catalog import BuiltinType, Mutability
 
@@ -843,6 +843,8 @@ class ArmLowerer:
                 return None
             if e.callee == "val.Count":
                 return ScalarType(Scalar.Size)
+            if e.callee == FRAME_ALLOCATE:
+                return HandleType(Handle.NewFrame)
             if e.callee in rop_layouts.FIELD_OPS:
                 return self.field_op_type(e)
             x = self.program.externs.get(e.callee)
@@ -1061,6 +1063,8 @@ class ArmLowerer:
             return ScalarType(Scalar.Bool)
         if e.callee in rop_layouts.ARITH:
             return ScalarType(Scalar.Size)
+        if e.callee == INIT_FIELD:
+            return ScalarType(Scalar.Unit)
         return None
 
     def field_op_expr(self, e: Call) -> str:
@@ -1141,9 +1145,29 @@ class ArmLowerer:
             return
         self.emit(f"{lvalue} = {value};")
 
+    def lower_init_field(self, s: Let) -> None:
+        """obj.InitField: a plain member write into an allocation that no
+        one else sees yet"""
+        assert isinstance(s.value, Call)
+        base, ref, v = s.value.args
+        assert isinstance(ref, FieldRef)
+        f = self.program.layouts.field(ref.layout, ref.field)
+        assert f is not None
+        kind = rop_layouts.element_kind(f.kind, ref.index is not None)
+        value = self.expr(v)
+        if isinstance(kind, PtrKind):
+            if kind.own:
+                # The owner's count moves into the pointer
+                value = f"PyValue_AsKnownObjectSteal({value})"
+            value = f"({rop_layouts.ctype_of(self.program.layouts, kind)})({value})"
+        self.emit(f"{self.field_lvalue(ref, base)} = {value};")
+
     def call_expr(self, e: Call) -> str:
         if e.callee in rop_layouts.FIELD_OPS:
             return self.field_op_expr(e)
+        if e.callee == FRAME_ALLOCATE:
+            t, n = (self.expr_text(a) for a in e.args)
+            return f"_PyThreadState_PushFrameUnchecked({t}, (int)({n}))"
         if e.callee == "frame.Use":
             (arg,) = e.args
             assert isinstance(arg, Name)
@@ -1151,6 +1175,15 @@ class ArmLowerer:
         if e.callee == "own.Dup":
             (arg,) = e.args
             return f"PyValue_DUP({self.expr_text(arg)})"
+        if e.callee == "own.Take" and len(e.args) == 2:
+            # own.Take a[k]: operand k of an argument descriptor
+            span, index = e.args
+            assert isinstance(span, Name)
+            if not self.is_vector(span.name):
+                raise Unsupported(f"{self.arm.name}: own.Take of an element of "
+                                  f"{span.name}, which is not an Args operand")
+            return (f"_PyRop_TakeOperand(frame, {self.operand_value(span.name)}, "
+                    f"{self.expr_text(index)})")
         if e.callee == "own.Take":
             # The owner of a dying source: a local keeps its binding, so the
             # instruction takes a count of its own; a temporary gives its own
@@ -1517,6 +1550,9 @@ class ArmLowerer:
     def lower_let(self, s: Let) -> None:
         if isinstance(s.value, Call) and s.value.callee == STORE_FIELD:
             self.lower_store_field(s)
+            return
+        if isinstance(s.value, Call) and s.value.callee == INIT_FIELD:
+            self.lower_init_field(s)
             return
         t = c_type(s.type, self.program.layouts)
         x = None

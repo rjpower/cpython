@@ -184,14 +184,25 @@ extern helper @getitem_frame_ready(%t: Thread, %o: B)
             "the cached version, and the thread has frame space for its frame.",
     contract: "Reads the container's type, the function and its code; no memory, no failure.");
 
-extern helper @getitem_frame_claimable(%t: Thread, %o: B)
+// The guards of GetItem.Getitem: no PEP 523 hook, a unit of the recursion
+// budget, and a frame for the cached __getitem__
+macro obj.GetItemFrameClaimable(%t: Thread, %o: B)
   -> Bool
   effects(reads)
-  c _PyRop_GetItemFrameClaimable as bool
-  evidence(
-    review: "bytecodes.c: _CHECK_PEP_523, _BINARY_OP_SUBSCR_CHECK_FUNC and the recursion budget,"
-            "as GetItem.Getitem guards.",
-    contract: "Reads the container's type, the function and its code; no memory, no failure.");
+  feedback()
+{
+^entry:
+  %default_eval_frame = frame.DefaultEvalFrame %t : Bool
+  cf.Branch %default_eval_frame -> ^Budget, ^No
+^Budget:
+  %recursion_budget = frame.RecursionBudget %t : Bool
+  cf.Branch %recursion_budget -> ^Ready, ^No
+^Ready:
+  %ready = call.Leaf @getitem_frame_ready(%t, %o) : Bool
+  cf.Exit %ready
+^No:
+  cf.Exit false
+}
 
 extern helper @push_getitem(%t: Thread, %f: Frame, %at: Site, o: Src, k: Src)
   -> NewFrame
@@ -229,7 +240,7 @@ arm py.GetItem.Generic split
   cf.Exit again(%t)
 ^Run:
   %obj_v = frame.Use obj : B
-  %getitem_frame_claimable = call.Leaf @getitem_frame_claimable(%thread, %obj_v) : Bool
+  %getitem_frame_claimable = obj.GetItemFrameClaimable %thread, %obj_v : Bool
   cf.Branch %getitem_frame_claimable -> ^Framed, ^Lookup
 // The new frame and the switch into __getitem__: one function, as
 // Call.Generic's Python callee

@@ -70,15 +70,6 @@ extern helper @open_iter(%f: Frame, %s: B, %mode: Enum<IterMode>)
               "(the coroutine refusal, a type with no __iter__). The iterator is a new owner."
               "plain: no cursor; indexed: a tagged 0.");
 
-// The cursor of a receiver that iterates by index starts at the first item
-extern helper @tagged_zero()
-  -> O
-  effects()
-  c _PyRop_TaggedZero as value
-  evidence(
-    review: "FI. pycore_value.h: PyValue_TagIndex(0), an inline value.",
-    contract: "No memory, no owner: closing it is a no-op.");
-
 // One step of the iterator: an item and the cursor that follows it, the
 // completion value (None or a generator's return value), or an error.  A
 // StopIteration is the end (and is reported to monitoring as RAISE).  The
@@ -494,7 +485,8 @@ arm py.IterOpen.Generic shared
       old pair.cursor] at py.IterOpen.Done
   cf.Exit next
 ^Indexed(%ir: O):
-  %z = call.Leaf @tagged_zero() : O
+  // The cursor of a receiver that iterates by index starts at the first item
+  %z = val.TagIndex 0 : O
   frame.Publish {pair.receiver = %ir, pair.cursor = %z} retire [spent source, old pair.receiver,
       old pair.cursor] at py.IterOpen.Done
   cf.Exit next
@@ -567,7 +559,8 @@ arm py.IterOpen.Indexed inline
   cf.Check %is_object
   %iter_by_index = obj.IterByIndex %v : Bool
   cf.Check %iter_by_index
-  %z = call.Leaf @tagged_zero() : O
+  // The cursor of a receiver that iterates by index starts at the first item
+  %z = val.TagIndex 0 : O
   %moved = own.Take source : O
   frame.Publish {pair.receiver = %moved, pair.cursor = %z} retire [spent source, old pair.receiver,
       old pair.cursor] at py.IterOpen.Done

@@ -337,23 +337,43 @@ extern helper @unpack_iterable(source: Src, %n: Size)
               "exception is set and nothing is made. Iterating the source runs Python.");
 
 // The guards of the specialized arms: an exact tuple or list of n items
-extern helper @tuple_has_length(%v: B, %n: Size)
+// (the old _GUARD_TOS_TUPLE and the length test of _UNPACK_SEQUENCE_TUPLE)
+macro obj.TupleHasLength(%v: B, %n: Size)
   -> Bool
-  effects(reads)
-  c _PyRop_TupleHasLength as bool
-  evidence(
-    review: "ceval.c _PyRop_TupleHasLength: the old _GUARD_TOS_TUPLE and the length test of"
-            "_UNPACK_SEQUENCE_TUPLE.",
-    contract: "Reads the type and the size. True for an object that is an exact tuple of n items.");
+  effects(reads(Object.type, Tuple.size))
+  feedback()
+  test(obj.IsExact(v, tuple))
+{
+^entry:
+  %exact_tuple = obj.ExactTuple %v : Bool
+  cf.Branch %exact_tuple -> ^Tuple, ^No
+^Tuple:
+  %t = obj.As %v, Tuple : Obj<Tuple>
+  %size = obj.LoadField %t, Tuple.size : Size
+  %same = arith.Eq %size, %n : Bool
+  cf.Exit %same
+^No:
+  cf.Exit false
+}
 
-extern helper @list_has_length(%v: B, %n: Size)
+// (the old _GUARD_TOS_LIST and the length test of _UNPACK_SEQUENCE_LIST)
+macro obj.ListHasLength(%v: B, %n: Size)
   -> Bool
-  effects(reads)
-  c _PyRop_ListHasLength as bool
-  evidence(
-    review: "ceval.c _PyRop_ListHasLength: the old _GUARD_TOS_LIST and the length test of"
-            "_UNPACK_SEQUENCE_LIST.",
-    contract: "Reads the type and the size. True for an object that is an exact list of n items.");
+  effects(reads(Object.type, List.size))
+  feedback()
+  test(obj.IsExact(v, list))
+{
+^entry:
+  %exact_list = obj.ExactList %v : Bool
+  cf.Branch %exact_list -> ^List, ^No
+^List:
+  %l = obj.As %v, List : Obj<List>
+  %size = obj.LoadField %l, List.size : Size
+  %same = arith.Eq %size, %n : Bool
+  cf.Exit %same
+^No:
+  cf.Exit false
+}
 
 // The items, in target order.  The list's length is checked again in the
 // critical section that reads it; a list that changed since the guard goes
@@ -386,13 +406,24 @@ extern helper @list_items(source: Src, %n: Size)
 // The specializer's evidence: an inline int or an exact tuple or list of
 // another length is not nominated.  The generic arm unpacks the first two as
 // Unpack.Tuple and Unpack.List do; any other iterable is its cold path.
-extern helper @classify_unpack(%v: B, %n: Size)
+macro obj.UnpackShape(%v: B, %n: Size)
   cases(tuple(), list(), cold other())
-  effects(reads)
-  c _PyRop_ClassifyUnpack as case_index
-  evidence(
-    review: "ceval.c _PyRop_ClassifyUnpack: the old _Py_Specialize_UnpackSequence's refusals.",
-    contract: "Reads the type and length. No Python, no failure.");
+  effects(reads(Object.type, Tuple.size, List.size))
+  feedback()
+{
+^entry:
+  %tuple_has_length = obj.TupleHasLength %v, %n : Bool
+  cf.Branch %tuple_has_length -> ^Tuple, ^NotTuple
+^Tuple:
+  cf.Exit tuple
+^NotTuple:
+  %list_has_length = obj.ListHasLength %v, %n : Bool
+  cf.Branch %list_has_length -> ^List, cold ^Other
+^List:
+  cf.Exit list
+^Other:
+  cf.Exit other
+}
 
 macro fb.AdaptBeforeUseUnpack(%f: Fb<Unpack>, source: Src, %n: Size)
   cases(run(), cold changed(%t: Ticket<Unpack>))
@@ -403,7 +434,7 @@ macro fb.AdaptBeforeUseUnpack(%f: Fb<Unpack>, source: Src, %n: Size)
   call.Leaf @tick(%f) -> quiet ^Run, cold due ^Sample
 ^Sample:
   %source_v = frame.Use source : B
-  call.Leaf @classify_unpack(%source_v, %n) ->
+  obj.UnpackShape %source_v, %n ->
       tuple ^ChosenTuple,
       list ^ChosenList,
       cold other ^NoArm
@@ -435,7 +466,7 @@ arm py.Unpack.Generic shared
 ^Run:
   %source_v = frame.Use source : B
   %count1 = val.Count dsts : Size
-  call.Leaf @classify_unpack(%source_v, %count1) -> tuple ^Tuple, list ^List, cold other ^Iterable
+  obj.UnpackShape %source_v, %count1 -> tuple ^Tuple, list ^List, cold other ^Iterable
 ^Tuple:
   %count2 = val.Count dsts : Size
   %tuple_items = call.Leaf @tuple_items(source, %count2) : Span<O>
@@ -461,7 +492,7 @@ arm py.Unpack.Tuple shared entry(tuple)
 ^entry:
   %v = frame.Use source : B
   %count = val.Count dsts : Size
-  %tuple_has_length = call.Leaf @tuple_has_length(%v, %count) : Bool
+  %tuple_has_length = obj.TupleHasLength %v, %count : Bool
   cf.Check %tuple_has_length
   %count1 = val.Count dsts : Size
   %vals = call.Leaf @tuple_items(source, %count1) : Span<O>
@@ -477,7 +508,7 @@ arm py.Unpack.List shared entry(list)
 ^entry:
   %v = frame.Use source : B
   %count = val.Count dsts : Size
-  %list_has_length = call.Leaf @list_has_length(%v, %count) : Bool
+  %list_has_length = obj.ListHasLength %v, %count : Bool
   cf.Check %list_has_length
   %count1 = val.Count dsts : Size
   call.Leaf @list_items(source, %count1) -> ok ^Finish, cold err ^Failed

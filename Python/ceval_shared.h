@@ -1331,12 +1331,6 @@ Py_NO_INLINE _PyStatusValue
 _PyRop_OpenIter(_PyInterpreterFrame *frame, PyValueBorrow source, uint32_t mode);
 
 static inline PyValue
-_PyRop_TaggedZero(void)
-{
-    return PyValue_TagIndex(0);
-}
-
-static inline PyValue
 _PyRop_None(void)
 {
     return PyValue_None;
@@ -2203,15 +2197,6 @@ _PyRop_StageIterable(PyValue *source_home, int before, int after,
 
 PyObject *
 _PyRop_StageList(PyValue *source_home, Py_ssize_t n);
-
-bool
-_PyRop_TupleHasLength(PyValueBorrow v, Py_ssize_t n);
-
-bool
-_PyRop_ListHasLength(PyValueBorrow v, Py_ssize_t n);
-
-int
-_PyRop_ClassifyUnpack(PyValueBorrow v, Py_ssize_t n);
 
 Py_NO_INLINE _PyIRErrorResult
 _PyEval_ProcessError(PyThreadState *tstate, _PyInterpreterFrame *frame,
@@ -3629,13 +3614,6 @@ _PyRop_GetItemFrameReady(PyThreadState *tstate, PyValueBorrow owner)
     PyFunctionObject *getitem = _PyRop_CachedGetItem(owner);
     return getitem != NULL && _PyThreadState_HasStackSpace(
         tstate, ((PyCodeObject *)getitem->func_code)->co_framesize);
-}
-
-static inline bool
-_PyRop_GetItemFrameClaimable(PyThreadState *tstate, PyValueBorrow owner)
-{
-    return !IS_PEP523_HOOKED(tstate) && _PyRop_RecursionBudget(tstate) &&
-        _PyRop_GetItemFrameReady(tstate, owner);
 }
 
 static inline _PyInterpreterFrame *

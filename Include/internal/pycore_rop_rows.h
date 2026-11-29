@@ -153,9 +153,6 @@ typedef struct {
 PyAPI_FUNC(PyObject *) _PyRop_StageIterable(PyValue *source, int before,
                                              int after, Py_ssize_t count);
 PyAPI_FUNC(PyObject *) _PyRop_StageList(PyValue *source, Py_ssize_t n);
-PyAPI_FUNC(int) _PyRop_ClassifyUnpack(PyValueBorrow v, Py_ssize_t n);
-PyAPI_FUNC(bool) _PyRop_TupleHasLength(PyValueBorrow v, Py_ssize_t n);
-PyAPI_FUNC(bool) _PyRop_ListHasLength(PyValueBorrow v, Py_ssize_t n);
 
 /* The items of the exact tuple of n items in the source home (Unpack.Tuple).
  * A span longer than a park holds a count: a park's closes may close a

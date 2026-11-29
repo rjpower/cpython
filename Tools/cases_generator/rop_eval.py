@@ -554,7 +554,7 @@ class Interpreter:
         members = self.program.member_sets.get(name)
         if members is None:
             return self.handlers[name]
-        return self.handlers[members.arms[self.ws.imms[members.operand]]]
+        return self.handlers[members.arms.get(self.ws.imms[members.operand], members.rest)]
 
     def field_op(self, e: Call):
         cx = self.cx

@@ -339,6 +339,9 @@ class Harness:
                     outcome = interp.run(program.arms[generic], ws)
                 except NotModelled as e:
                     unverified = f"after a miss: {e}"
+        if not unverified and outcome.exit not in SIMPLE_EXITS:
+            # The build's word goes on somewhere that the harness's sentinels do not catch
+            unverified = f"the exit {outcome.exit}"
         result = Result(outcome.exit, unverified=unverified, missed=missed)
         if outcome.exit == "raise":
             exc = self.capi.rop_take_exception()
@@ -384,6 +387,8 @@ def in_child(fn, capi):
         capi.rop_die_quietly()
         devnull = os.open(os.devnull, os.O_WRONLY)
         os.dup2(devnull, 2)
+        # An arm that waits for something that no one sends ends here
+        signal.alarm(10)
         try:
             data = pickle.dumps(fn())
             os.write(w, data)
@@ -429,9 +434,6 @@ def operand_plan(program: Program, arm_name: str):
     family = arm_name.split(".")[0]
     enc = program.encodings[family]
     fam = program.families[family]
-    extra = set(arm.contract.exits) - SIMPLE_EXITS
-    if extra:
-        raise Uncovered(f"exits {', '.join(sorted(extra))}")
     types = {p.name: p.type for p in fam.params}
     plan = []
     for pl in enc.placements:

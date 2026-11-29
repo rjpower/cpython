@@ -81,13 +81,14 @@ extern helper @set_origin(%f: Frame, x: Src)
 // Closes the owner of one operand with the pending exception set aside
 extern helper @retire_failed_operand(%f: Frame, x: Src, %e: Err)
   -> Err
-  effects(writes, releases)
+  effects(writes, releases(nodrain))
   spends(x)
   c _PyRop_RetireFailedOperand as handle
   evidence(
     review: "ceval.c: _PyRop_RetireFailedArgs for one operand.",
-    contract: "Takes the home and closes it; a finalizer may run Python. The exception is pending"
-              "again on return.");
+    contract: "Takes the home and closes it. The exception is pending"
+              "again on return."
+              "Drains nothing: its closes queue finalizers for a later drain point.");
 
 arm py.Reraise.Plain split select(absent)
   effects(writes, releases, runs_python, raises)

@@ -81,15 +81,16 @@ class Rule(enum.Enum):
 # The effect lattice: what a declared effect covers, the
 # effects at whose sites heap facts die, and the reentry effects, after
 # which a home may hold another value (Python code can write the frame's
-# locals).  A release is not reentry: it runs no Python, since finalizers
-# and weakref callbacks wait in the thread's finalizer queue
-# (pyjit/design/jit.md 2.5), and a deallocator writes only unreachable
-# objects and weak references, whose fields no fact names.  So interior
-# borrows and computed control values cross a release, and heap facts
-# survive one (borrows of homes: HOME_KILLS).  The drain of what the arm
-# queued comes after its last use of them: on a close's zero path
-# (_PyValue_XCloseDraining(), close_dispatch) and at the arm's exit
-# (drain_dispatch).
+# locals).  A deallocation runs no Python: finalizers and weakref callbacks
+# wait in the thread's finalizer queue (pyjit/design/jit.md 2.5).  But a
+# release may drain the queue where it reaches zero (own.Close,
+# frame.Publish's retired owners, the rows that close with
+# _PyValue_XCloseDraining()), and a drain runs Python: what follows such
+# a release sees a reentry, by the same kills (kill(drains=True)).  Only a
+# `releases(nodrain)` row, whose evidence states that it drains nothing,
+# is not one: interior borrows and computed control values cross it, and
+# heap facts survive it, since a deallocator writes only unreachable
+# objects and weak references, whose fields no fact names.
 ALL_EFFECTS = frozenset(Effect)
 COVERS = {
     Effect.runs_python: ALL_EFFECTS - {Effect.polls, Effect.switches_frame},
@@ -244,12 +245,17 @@ class State:
     # (label_edge, reach_point)
     pending: frozenset["EdgeKey"] = frozenset()
     fresh: dict[str, Fresh] = field(default_factory=dict)
+    # The facts of the values a publish wrote, when the owners it retired
+    # may drain the finalizer queue: they hold at the exit that follows,
+    # which the closes and their drain precede as its tail, and die at the
+    # next statement (run_block)
+    exit_facts: frozenset[FactT] = frozenset()
 
     def copy(self) -> "State":
         return State(dict(self.live), dict(self.gone), dict(self.homes), set(self.facts),
                      dict(self.refs), dict(self.dead), dict(self.alias), self.action,
                      self.commit, self.points, self.published, self.marked, self.pending,
-                     dict(self.fresh))
+                     dict(self.fresh), self.exit_facts)
 
     def canonical(self, name: str) -> str:
         while name in self.alias:
@@ -260,12 +266,12 @@ class State:
         self.facts |= implied(f)
 
     def has(self, f: FactT) -> bool:
-        return f in self.facts
+        return f in self.facts or f in self.exit_facts
 
     def signature(self) -> tuple[object, ...]:
         return (frozenset(self.live), frozenset(self.gone), frozenset(self.homes.items()),
                 frozenset(self.facts), frozenset(self.dead), self.points,
-                self.marked is not None, frozenset(self.fresh.items()))
+                self.marked is not None, frozenset(self.fresh.items()), self.exit_facts)
 
 
 Callee = Extern | Macro
@@ -291,8 +297,9 @@ class Walk:
     operands: dict[str, Type]
     defblock: dict[str, str]
     diags: dict[tuple[SrcSpan, str], Diagnostic] = field(default_factory=dict)
-    # (effect, the alias classes it touches or None for every field, where, what)
-    effects: list[tuple[Effect, frozenset[str] | None, SrcSpan, str]] = field(
+    # (effect, the alias classes it touches or None for every field, where,
+    # what, whether it is a release that drains nothing)
+    effects: list[tuple[Effect, frozenset[str] | None, SrcSpan, str, bool]] = field(
         default_factory=list)
     feedback: list[tuple[AccessMode, str, SrcSpan, str]] = field(default_factory=list)
     fresh: int = 0
@@ -382,12 +389,13 @@ def covered(declared: frozenset[Effect], e: Effect) -> bool:
 
 
 def fields_covered(declared: tuple[EffectDecl, ...], e: Effect,
-                   fields: frozenset[str] | None) -> bool:
+                   fields: frozenset[str] | None, nodrain: bool = False) -> bool:
     """Whether an effect on the alias classes `fields` (None: every field)
     is declared: by a bare effect, an effect that covers it, or the same
-    effect naming those fields or their layouts"""
-    if any((d.effect == e and not d.fields) or e in COVERS.get(d.effect, ())
-           for d in declared):
+    effect naming those fields or their layouts.  A release that may drain
+    is not covered by `releases(nodrain)`."""
+    if any((d.effect == e and not d.fields and (nodrain or not d.nodrain))
+           or e in COVERS.get(d.effect, ()) for d in declared):
         return True
     if fields is None:
         return False
@@ -811,6 +819,7 @@ def run_stmt(w: Walk, st: State, s: Stmt) -> None:
 def run_block(w: Walk, b: Block, st: State,
               incoming: dict[str, list[tuple[str, State]]]) -> None:
     for s in b.stmts:
+        st.exit_facts = frozenset()
         run_stmt(w, st, s)
     t = b.term
     if isinstance(t, Goto):
@@ -941,6 +950,7 @@ def merge(w: Walk, b: Block, edges: list[tuple[str, State]]) -> State:
     out = first.copy()
     for s in states[1:]:
         out.facts &= s.facts
+        out.exit_facts &= s.exit_facts
         out.fresh = {k: v for k, v in out.fresh.items() if s.fresh.get(k) == v}
         out.live = {k: v for k, v in out.live.items() if k in s.live}
         out.gone.update(s.gone)
@@ -1126,7 +1136,7 @@ def call_value(w: Walk, st: State, e: Call, name: str | None) -> str | None:
         use_effect(w, st, Effect.releases, e.span, what)
         if src is not None:
             take(w, st, src, e.span, what)
-        kill(w, st, frozenset({Effect.releases}), e.span, what)
+        kill(w, st, frozenset({Effect.releases}), e.span, what, drains=True)
         return vid
     if e.callee == "own.Move":
         (arg,) = e.args
@@ -1475,8 +1485,8 @@ def set_action(w: Walk, st: State, span: SrcSpan, what: str, adaptation: bool) -
 
 
 def use_effect(w: Walk, st: State, e: Effect, span: SrcSpan, what: str,
-               fields: frozenset[str] | None = None) -> None:
-    w.effects.append((e, fields, span, what))
+               fields: frozenset[str] | None = None, nodrain: bool = False) -> None:
+    w.effects.append((e, fields, span, what, nodrain))
 
 
 def survives(w: Walk, f: FactT, written: frozenset[str] | None) -> bool:
@@ -1490,19 +1500,22 @@ def survives(w: Walk, f: FactT, written: frozenset[str] | None) -> bool:
 
 
 def kill(w: Walk, st: State, effects: frozenset[Effect], span: SrcSpan, what: str,
-         written: frozenset[str] | None = None) -> None:
+         written: frozenset[str] | None = None, drains: bool = False) -> None:
     """Interior borrows die at a heap kill, and facts at a write of the
     fields they are defined over (`written`: the alias classes of a
     `writes`, None for every field; reentry writes every field); computed
-    control values and the facts of values left in homes die at reentry;
-    borrows of a home die when the frame is left.  A borrow of a home that
-    survives reentry keeps the value facts of what it read, apart from the
-    home, which may now hold another value."""
-    killing = effects & KILLS
+    control values and the facts of values left in homes die at reentry,
+    and at a release that may drain the finalizer queue (`drains`), which
+    runs Python; borrows of a home die when the frame is left.  A borrow of
+    a home that survives reentry keeps the value facts of what it read,
+    apart from the home, which may now hold another value."""
+    killing = {e.value for e in effects & KILLS}
+    if drains:
+        killing.add("releases, which may drain")
     if not killing:
         return
-    why = (span, f"{what} ({', '.join(sorted(e.value for e in killing))})")
-    reentry = bool(effects & REENTRY)
+    why = (span, f"{what} ({', '.join(sorted(killing))})")
+    reentry = bool(effects & REENTRY) or drains
     homes = {h.removesuffix("/dst") for h in st.homes}
     if reentry and not effects & HOME_KILLS:
         for n, ref in st.refs.items():
@@ -1558,9 +1571,9 @@ def apply_call(w: Walk, st: State, callee: Callee, exprs: tuple[Expr, ...],
         if ref is None or a in st.dead:
             continue
         if (ref.kind == RefKind.home and effects & HOME_KILLS) or (
-                ref.kind == RefKind.interior and effects & KILLS):
+                ref.kind == RefKind.interior and (effects & KILLS or c.drains)):
             killing = sorted(e.value for e in effects & (
-                HOME_KILLS if ref.kind == RefKind.home else KILLS))
+                HOME_KILLS if ref.kind == RefKind.home else KILLS | {Effect.releases}))
             w.report(span, Rule.borrow, f"{display(a)} ({ref.kind.value} by {ref.what} "
                      f"at {ref.span}) crosses {what} ({', '.join(killing)}), which can "
                      "invalidate it; pass an owner")
@@ -1587,7 +1600,8 @@ def apply_call(w: Walk, st: State, callee: Callee, exprs: tuple[Expr, ...],
                 if isinstance(item, Name):
                     spend(w, st, item.name, item.span, what)
     for d in sorted(c.effects, key=lambda x: x.effect.value):
-        use_effect(w, st, d.effect, span, what, frozenset(d.fields) if d.fields else None)
+        use_effect(w, st, d.effect, span, what, frozenset(d.fields) if d.fields else None,
+                   d.nodrain)
     if callee.name == MARK_DEPARTURE and st.marked is None:
         st.marked = (span, what)
     if effects - {Effect.reads}:
@@ -1599,7 +1613,7 @@ def apply_call(w: Walk, st: State, callee: Callee, exprs: tuple[Expr, ...],
            for p in callee.params):
         for acc in c.feedback:
             w.feedback.append((acc.mode, acc.field, span, what))
-    kill(w, st, effects, span, what, written_fields(c))
+    kill(w, st, effects, span, what, written_fields(c), c.drains)
 
 
 def spend(w: Walk, st: State, name: str, span: SrcSpan, what: str) -> None:
@@ -1919,14 +1933,17 @@ def do_publish(w: Walk, st: State, s: Publish) -> None:
         tmp = State(facts=set(st.facts), alias=st.alias)
         copy_facts(tmp, vid, target, heap=False)
         values[target] = {f for f in tmp.facts if f.subjects == (target,)}
-    kill(w, st, effects, s.span, what)
+    kill(w, st, effects, s.span, what, drains=bool(releases))
     for target in list(published) + vacated + [b.target for b in vectors]:
         dst = st.homes.get(target + "/dst")
         if dst is not None and dst.state == Home.defined:
             w.report(s.span, Rule.publish, f"{target} is published twice; first by "
                      f"{dst.what} at {dst.span}")
         st.facts = {f for f in st.facts if target not in f.subjects}
-        st.facts |= values.get(target, set())
+        if releases:
+            st.exit_facts |= values.get(target, set())
+        else:
+            st.facts |= values.get(target, set())
         st.homes[target + "/dst"] = HomeState(Home.defined, s.span, what)
     st.points = frozenset({s.point})
     st.published = frozenset(st.homes.items())
@@ -2131,6 +2148,8 @@ def check_no_reentry(w: Walk, s: Let) -> None:
     if callee is None:
         return
     bad = callee.contract.effect_set & REENTRY
+    if callee.contract.drains:
+        bad |= {Effect.releases}
     if bad:
         w.report(s.span, Rule.each, f"{op_label(s.value.callee)} in a cf.Each body: "
                  f"{', '.join(sorted(e.value for e in bad))}; a loop body does not "
@@ -2423,10 +2442,12 @@ def macro_exit(w: Walk, st: State, t: Exit, args: list[str | None]) -> None:
 
 def check_coverage(w: Walk) -> None:
     shown = ", ".join(effect_text(e) for e in w.contract.effects)
-    for e, fields, span, what in w.effects:
-        if not fields_covered(w.contract.effects, e, fields):
+    for e, fields, span, what, nodrain in w.effects:
+        if not fields_covered(w.contract.effects, e, fields, nodrain):
             on = f" {', '.join(sorted(fields))}" if fields else ""
-            w.report(span, Rule.effects, f"{what} may {e.value}{on}, which "
+            drain = (" (a release that may drain the finalizer queue)"
+                     if e is Effect.releases and not nodrain else "")
+            w.report(span, Rule.effects, f"{what} may {e.value}{on}{drain}, which "
                      f"effects({shown}) does not declare")
     accesses = [(a.mode, a.field) for a in w.contract.feedback]
     fshown = ", ".join(f"{a.mode.value}({a.field})" for a in w.contract.feedback)

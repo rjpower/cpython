@@ -1717,6 +1717,15 @@ _PyValueSlot_Fill(PyValue *slot, PyValue value)
     *slot = value;
 }
 
+/* StoreRelease: a store under the owner's lock into a slot that readers load
+   without it (a list's items on the free-threaded build), published with
+   release order, as upstream's FT_ATOMIC_STORE_PTR_RELEASE of the item. */
+static inline void
+_PyValueSlot_StoreRelease(PyValue *slot, PyValue value)
+{
+    FT_ATOMIC_STORE_UINTPTR_RELEASE(slot->bits, value.bits);
+}
+
 #ifdef __cplusplus
 }
 #endif

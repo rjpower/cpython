@@ -16,16 +16,16 @@ from typing import TypeVar
 
 import lexer
 from lexer import Token
-from rop_print import NO_RESULT_OPS, is_home
-from rop_catalog import (AccessMode, BuiltinType, DeallocKind, DebtKind, Effect, ExcRole, Fact,
+from rop_catalog import (AccessMode, BuiltinType, DeallocKind, DebtKind, Effect, ExcRole,
                          FrameRole, Keeps, LayoutRole, Mutability,
                          Handle, MonitoringEvent, PcRole, Region, RowKind, Scalar, Schema, Select,
-                         SchemaCtor, Wrap, FACT_TEST, TEST_FACT)
+                         SchemaCtor, Wrap)
 from rop_model import (GuardedKind, LOCALS, RESULT_CASE, Access, Arm, Over, Binding, Block, BoolLit, Branch, Call,
                        CallTerm, Cases, CaseDecl, CBinding, Contract, Debt, Decl,
                        Diagnostic, Each, EdgeFact, Edge, EffectDecl, EnumDecl, Freq,
-                       EnumType, EvidenceItem, Exit, Expr, Extern, FactUse, Family,
-                       Goto, Graph, Guard, HandleType, Let, Locked, Macro, Name, Nat, Null,
+                       EnumType, EvidenceItem, Exit, Operand, Extern, FactUse, Family,
+                       Goto, Graph, Guard, HandleType, Implication, Let, Locked, Macro, Name,
+                       Nat, Null,
                        Param, PairType, Point, Publish, Result, Returns, RopError,
                        ScalarType, SchemaType, SchemaVar, SourceFile, SpanLit,
                        SrcSpan, Stmt, Target, Term, Type, WrapType, BRANCH_FALSE,
@@ -60,6 +60,22 @@ FREQS = frozenset(f.value for f in Freq)
 
 X = TypeVar("X")
 E = TypeVar("E", bound=enum.Enum)
+
+
+# The concrete syntax that the parser reads and rop_print writes.
+# Operations written with no result type: they yield Unit
+NO_RESULT_OPS = frozenset(("obj.InitField", "own.Close", "own.TakeRange"))
+HOME_HANDLES = frozenset((Handle.Src, Handle.Dst, Handle.Local, Handle.Cell, Handle.Free,
+                          Handle.Part, Handle.Args, Handle.IterPair, Handle.SendWindow))
+
+
+def is_home(t: Type) -> bool:
+    """A home operand: written bare, where a value is `%name`"""
+    if isinstance(t, HandleType):
+        return t.handle in HOME_HANDLES
+    if isinstance(t, WrapType):
+        return t.wrap in (Wrap.InOut, Wrap.Out) or is_home(t.arg)
+    return False
 
 
 class Tok:
@@ -521,7 +537,7 @@ class Parser:
         view = None
         if self.accept("view"):
             self.expect("(")
-            view, _ = self.fact_word()
+            view = self.qname().text
             self.expect(")")
         if self.peek("dealloc"):
             dealloc = self.dealloc()
@@ -638,32 +654,34 @@ class Parser:
         raise self.error(f"'{word}' is not a field kind (a scalar, V, B, Head, Ptr<...>, "
                          "G, Own<Ptr<...>> or Inline<...>)", tok)
 
-    def fact_word(self) -> tuple[Fact, Tok]:
-        """A fact's name: the test that computes it (FACT_TEST), or a
-        context fact's own"""
-        tok = self.qname()
-        fact = TEST_FACT.get(tok.text)
-        if fact is not None:
-            return fact, tok
-        try:
-            fact = Fact(tok.text)
-        except ValueError:
-            known = ", ".join([*TEST_FACT, *(f.value for f in Fact if f not in FACT_TEST)])
-            raise self.error(f"'{tok.text}' is not a fact (one of: {known})", tok) from None
-        if fact in FACT_TEST:
-            raise self.error(f"fact {tok.text} is written {fact.spelling}(...)", tok)
-        return fact, tok
-
     def fact_decl(self) -> FactDecl:
         start = self.take()
-        fact, tok = self.fact_word()
+        tok = self.qname()
         self.where = f"fact {tok.text}"
         type_params: tuple[str, ...] = ()
         if self.accept("<"):
             type_params = self.nonempty(">", lambda: self.ident("a type parameter").text)
         params = self.params()
-        graph = self.graph()
-        return FactDecl(fact, type_params, params, graph, start.span)
+        implies: tuple[Implication, ...] = ()
+        if self.accept("implies"):
+            self.expect("(")
+            implies = self.nonempty(")", self.implication)
+        if self.accept(";"):
+            graph = None
+        else:
+            graph = self.graph()
+        return FactDecl(tok.text, type_params, params, graph, implies, start.span)
+
+    def implication(self) -> Implication:
+        """`F(subjects)`, or `F(subjects) unless inline(T)`"""
+        fact = self.fact()
+        if not self.accept("unless"):
+            return Implication(fact)
+        self.expect("inline")
+        self.expect("(")
+        param = self.ident("a type parameter").text
+        self.expect(")")
+        return Implication(fact, param)
 
     def extern(self) -> Extern:
         start = self.take()
@@ -847,23 +865,17 @@ class Parser:
         return Access(mode, field.text, tok.span)
 
     def fact(self) -> FactUse:
-        """`obj.IsExact(v, T)`, the type argument last; `thread_frame(f)`"""
-        fact, tok = self.fact_word()
+        """`obj.IsExact(v, T)`, a builtin type last as the type argument;
+        `thread_frame(f)`.  The declaration gives the fact's subjects and
+        type parameter (rop_check.check_fact)."""
+        tok = self.qname()
         self.expect("(")
         args = self.comma_list(")", lambda: self.qname())
         type_arg: BuiltinType | None = None
-        if fact.typed:
-            if not args:
-                raise self.error(f"{fact.spelling} names a builtin type last: "
-                                 f"{fact.spelling}(v, T)", tok)
-            name = args[-1]
-            if name.text not in BuiltinType.__members__:
-                known = ", ".join(BuiltinType.__members__)
-                raise self.error(f"'{name.text}' is not a builtin type (one of: "
-                                 f"{known})", name)
-            type_arg = BuiltinType[name.text]
+        if args and args[-1].text in BuiltinType.__members__:
+            type_arg = BuiltinType[args[-1].text]
             args = args[:-1]
-        return FactUse(fact, tuple(a.text for a in args), type_arg, tok.span)
+        return FactUse(tok.text, tuple(a.text for a in args), type_arg, tok.span)
 
     def edge_fact(self) -> EdgeFact:
         edge = self.ident("an exit or case")
@@ -960,15 +972,15 @@ class Parser:
             return False
         return True
 
-    def operands(self) -> tuple[Expr, ...]:
-        args: list[Expr] = []
+    def operands(self) -> tuple[Operand, ...]:
+        args: list[Operand] = []
         if self.at_operand():
             args.append(self.expr())
             while self.accept(","):
                 args.append(self.expr())
         return tuple(args)
 
-    def operation(self) -> tuple[Tok, str, tuple[Expr, ...]]:
+    def operation(self) -> tuple[Tok, str, tuple[Operand, ...]]:
         """`dialect.Op operands` or `call.Leaf @row(operands)`: the first
         token, the model's callee name and the operands"""
         tok = self.tok
@@ -982,18 +994,23 @@ class Parser:
             return tok, row.text, self.args()
         if dialect == "call":
             raise self.error("the only operation of dialect call is call.Leaf", name)
-        if name.text == "own.Take":
-            # `own.Take a[%j]`: element j of a span operand
-            span = self.expr()
-            if self.accept("["):
-                index = self.expr()
-                self.expect("]")
-                return tok, name.text, (span, index)
-            return tok, name.text, (span,)
+        if name.text == "own.TakeRange":
+            # `own.TakeRange %o, L.f[%d], a[%first], %n`
+            args = [self.expr()]
+            self.expect(",")
+            args.append(self.field_ref())
+            self.expect(",")
+            args.append(self.expr())
+            self.expect("[")
+            args.append(self.expr())
+            self.expect("]")
+            self.expect(",")
+            args.append(self.expr())
+            return tok, name.text, tuple(args)
         if name.text == "fb.MakeRecipe":
             # `fb.MakeRecipe {L.f = %v, ...}`: field and value pairs
             self.expect("{")
-            pairs: list[Expr] = []
+            pairs: list[Operand] = []
             while True:
                 pairs.append(self.field_ref())
                 self.expect("=")
@@ -1003,7 +1020,7 @@ class Parser:
             self.expect("}")
             return tok, name.text, tuple(pairs)
         if name.text in FIELD_OPS:
-            args: list[Expr] = [self.expr()]
+            args: list[Operand] = [self.expr()]
             self.expect(",")
             args.append(self.field_ref())
             while self.accept(","):
@@ -1016,7 +1033,7 @@ class Parser:
         layout = self.ident("a layout")
         self.expect(".")
         field = self.ident("a field")
-        index: Expr | None = None
+        index: Operand | None = None
         if self.accept("["):
             index = self.expr()
             self.expect("]")
@@ -1046,7 +1063,7 @@ class Parser:
         self.expect("->")
         return CallTerm(callee, args, self.successors(), tok.span)
 
-    def result_operation(self) -> tuple[Tok, str, tuple[Expr, ...]]:
+    def result_operation(self) -> tuple[Tok, str, tuple[Operand, ...]]:
         if self.at_op() and self.qname_ahead().startswith(CONTROL):
             raise self.error(f"{self.qname_ahead()} has no result")
         return self.operation()
@@ -1139,7 +1156,6 @@ class Parser:
         if self.peek("%"):
             return Binding(target.text, self.expr(), target.span, vector=True, owners=True)
         dup = self.tok.text == "own" and self.peek(".", 1)
-        call_tok = self.tok
         if dup:
             op = self.qname()
             if op.text != "own.Dup":
@@ -1147,10 +1163,8 @@ class Parser:
         source = self.qname()
         self.expect("[")
         self.expect("]")
-        value: Expr = Name(source.text, source.span)
-        if dup:
-            value = Call("own.Dup", (value,), call_tok.span)
-        return Binding(target.text, value, target.span, vector=True)
+        return Binding(target.text, Name(source.text, source.span), target.span, vector=True,
+                       dup=dup)
 
     def debt(self) -> Debt:
         kind, tok = self.enum_word(DebtKind, "a debt")
@@ -1191,11 +1205,11 @@ class Parser:
         label = self.ident("a block label")
         return Target(label.text, self.args() if self.peek("(") else (), label.span)
 
-    def args(self) -> tuple[Expr, ...]:
+    def args(self) -> tuple[Operand, ...]:
         self.expect("(")
         return self.comma_list(")", self.expr)
 
-    def expr(self) -> Expr:
+    def expr(self) -> Operand:
         tok = self.tok
         if tok.kind == NUM:
             return Nat(self.nat(), tok.span)

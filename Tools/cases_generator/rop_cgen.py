@@ -21,16 +21,17 @@ from rop_print import exit_label
 from rop_catalog import (CONVENTIONS, ENVIRONMENT_C, AccessMode, LayoutRole, CReturn, RowKind,
                          CSource, CTest, DebtKind, Effect, FieldKind, Handle, Scalar, Schema, SchemaCtor,
                          PcRole, Slot, Wrap)
-from rop_check import COLD_EXITS, FRAME_ALLOCATE, GraphInfo, Program, enum_c_name, enum_of_member, expand_debts, fixed_locals, expand_group, group_part_decls, group_parts, is_args
+from rop_check import COLD_EXITS, FRAME_ALLOCATE, TAKE_RANGE, GraphInfo, Program, enum_c_name, enum_of_member, expand_debts, fixed_locals, expand_group, group_part_decls, group_parts, is_args
 from rop_model import (GuardedKind, Arm, EnumType, BoolLit, Branch, Binding, Block, Call, CallTerm,
-                       Cases, Debt, Each, Edge, Exit, Expr, Extern, Goto, Guard,
+                       flat_stmts, reachable, successors,
+                       Cases, Debt, Each, Edge, Encoding, Exit, Family, Operand, Extern, Goto, Guard,
                        HandleType, Let, Name, Nat, Null, Placement, Publish,
                        ScalarType, SchemaType, SchemaVar, SpanLit, Target, Type,
                        Returns, WrapType, Freq, term_edges, FieldRef,
-                       InlineKind, LayoutRef, LayoutType, PtrKind, WordKind, Macro, Term,
+                       InlineKind, LayoutRef, LayoutType, PtrKind, WordKind, Macro,
                        DISCARD, RESULT_CASE)
-from rop_expand import (LOCK, UNLOCK, Facts, FlatGraph, Unsupported, arm_facts, edges_of, facts_at, flatten,
-                        successors, value_macro)
+import rop_facts
+from rop_expand import LOCK, UNLOCK, FlatGraph, Unsupported, flatten, value_macro
 import rop_layouts
 from rop_layouts import (AS, COMPARES, FB_LOAD, INIT_FIELD, INLINE_VALUES, LOAD_FIELD,
                          MAKE_RECIPE, STORE_FIELD, TYPE_OBJECT,
@@ -63,11 +64,6 @@ HANDLE_C = {
 
 # Linear tokens that the generated C does not carry as values
 TOKENS = frozenset({Handle.Err, Handle.Route})
-
-# Effects after which Python may have run: a stub reports ESCAPED.  A
-# release is not one: its finalizers wait in the queue (pyjit/design/jit.md
-# 2.5)
-ESCAPING = frozenset({Effect.runs_python, Effect.polls})
 
 
 # The statements that release owners inline.  Their closes drain the
@@ -122,21 +118,13 @@ def leaf_drain_exits(program: Program, blocks) -> LeafDrains | None:
         return x is not None and drains(x)
 
     def let_leaf(b) -> bool:
-        return any(isinstance(st, Let) and isinstance(st.value, Call)
-                   and is_leaf(st.value.callee) for st in b.stmts)
+        return any(isinstance(st, Let) and is_leaf(st.value.callee) for st in b.stmts)
 
     def term_leaf(b) -> bool:
         return isinstance(b.term, CallTerm) and is_leaf(b.term.callee)
 
     def reach(starts: list[str]) -> set[str]:
-        seen: set[str] = set()
-        todo = list(starts)
-        while todo:
-            label = todo.pop()
-            if label not in seen:
-                seen.add(label)
-                todo.extend(successors(blocks[label].term))
-        return seen
+        return reachable(starts, lambda label: successors(blocks[label].term))
 
     def reached_from(label: str) -> set[str]:
         b = blocks[label]
@@ -152,22 +140,22 @@ def leaf_drain_exits(program: Program, blocks) -> LeafDrains | None:
         if isinstance(t, CallTerm) and is_transfer(program, t.callee):
             return None
     # must: every path from the entry into the block passed a leaf
-    reachable = reach(["entry"])
+    live = reach(["entry"])
     preds: dict[str, list[str]] = {label: [] for label in blocks}
-    for label in reachable:
+    for label in live:
         for s_ in successors(blocks[label].term):
             preds[s_].append(label)
-    must = {label: label != "entry" for label in reachable}
+    must = {label: label != "entry" for label in live}
     changed = True
     while changed:
         changed = False
-        for label in reachable - {"entry"}:
+        for label in live - {"entry"}:
             m = all(must[p] or let_leaf(blocks[p]) or term_leaf(blocks[p])
                     for p in preds[label])
             if m != must[label]:
                 must[label], changed = m, True
     exits = frozenset(
-        label for label in after & reachable
+        label for label in after & live
         if isinstance(blocks[label].term, Exit)
         and blocks[label].term.kind in EXIT_DRAINS
         and (must[label] or let_leaf(blocks[label])))
@@ -354,7 +342,7 @@ def acquired_on_entry(program: Program, blocks) -> dict[str, frozenset[str]]:
     taken = {
         label: frozenset(
             s.value.args[0].name for s in block.stmts
-            if isinstance(s, Let) and isinstance(s.value, Call) and s.value.callee == "own.Take")
+            if isinstance(s, Let) and s.value.callee == "own.Take")
         for label, block in blocks.items()}
     entry = next(iter(blocks))
     result: dict[str, frozenset[str]] = {entry: frozenset()}
@@ -362,8 +350,7 @@ def acquired_on_entry(program: Program, blocks) -> dict[str, frozenset[str]]:
     while work:
         label = work.pop()
         out = result[label] | taken[label]
-        for target, _ in edges_of(program, blocks, blocks[label]):
-            key = target if isinstance(target, str) else target.label
+        for key in successors(blocks[label].term):
             known = result.get(key)
             if known is None:
                 result[key] = out
@@ -373,19 +360,11 @@ def acquired_on_entry(program: Program, blocks) -> dict[str, frozenset[str]]:
     return {label: result.get(label, frozenset()) for label in blocks}
 
 
-def expr_calls(program: Program, e) -> bool:
-    """Whether an expression calls a helper row (a C call, or an inline row
+def calls_helper(program: Program, callee: str) -> bool:
+    """Whether an operation calls a helper row (a C call, or an inline row
     that may make one); primitives and language forms do not"""
-    if isinstance(e, Call):
-        x = program.externs.get(e.callee)
-        if x is not None and x.kind is RowKind.helper:
-            return True
-        return any(expr_calls(program, a) for a in e.args)
-    if isinstance(e, (tuple, list)):
-        return any(expr_calls(program, a) for a in e)
-    if isinstance(e, SpanLit):
-        return expr_calls(program, e.items)
-    return False
+    x = program.externs.get(callee)
+    return x is not None and x.kind is RowKind.helper
 
 
 def block_calls(program: Program, block: Block) -> bool:
@@ -394,18 +373,12 @@ def block_calls(program: Program, block: Block) -> bool:
     for st in block.stmts:
         if isinstance(st, Publish):
             return True
-        if isinstance(st, Let) and expr_calls(program, st.value):
-            return True
-        if isinstance(st, Guard) and expr_calls(program, st.cond):
+        if isinstance(st, Let) and calls_helper(program, st.value.callee):
             return True
     t = block.term
     if isinstance(t, CallTerm):
         x = program.externs.get(t.callee)
-        return x is None or x.kind is RowKind.helper or expr_calls(program, t.args)
-    if isinstance(t, Branch):
-        return expr_calls(program, t.cond)
-    if isinstance(t, Exit):
-        return expr_calls(program, t.args)
+        return x is None or x.kind is RowKind.helper
     return False
 
 
@@ -513,26 +486,11 @@ def pending_blockers(program: Program, arm: Arm) -> list[str]:
 
     def walk(graph) -> None:
         for b in graph.blocks:
-            exprs: list[Expr] = []
-            for s in b.stmts:
-                exprs += [s.cond] if isinstance(s, Guard) else \
-                    [s.value] if isinstance(s, Let) else \
-                    [x.value for x in s.bindings] if isinstance(s, Publish) else []
-            t = b.term
-            if isinstance(t, CallTerm):
-                visit(t.callee)
-                exprs += list(t.args)
-            elif isinstance(t, Goto):
-                exprs += list(t.target.args)
-            elif isinstance(t, Branch):
-                exprs.append(t.cond)
-            elif isinstance(t, Exit):
-                exprs += list(t.args)
-            while exprs:
-                e = exprs.pop()
-                if isinstance(e, Call):
-                    visit(e.callee)
-                    exprs += list(e.args)
+            for s in flat_stmts(b.stmts):
+                if isinstance(s, Let):
+                    visit(s.value.callee)
+            if isinstance(b.term, CallTerm):
+                visit(b.term.callee)
 
     def visit(name: str) -> None:
         if name in seen:
@@ -550,19 +508,6 @@ def pending_blockers(program: Program, arm: Arm) -> list[str]:
 
     walk(arm.graph)
     return sorted(found)
-
-
-def home_views(flat: FlatGraph) -> dict[str, str]:
-    """The value each `let v = use(x)` binds, by home operand"""
-    views: dict[str, str] = {}
-    for b in flat.blocks.values():
-        for s in b.stmts:
-            if (isinstance(s, Let) and isinstance(s.value, Call)
-                    and s.value.callee == "frame.Use"):
-                (arg,) = s.value.args
-                assert isinstance(arg, Name)
-                views.setdefault(arg.name, s.name)
-    return views
 
 
 @dataclass
@@ -598,61 +543,8 @@ class ColdRegion:
     hot: bool = False
 
 
-@dataclass(frozen=True)
-class TakeRange:
-    """A cf.Each that moves operand a[k + first] of an argument descriptor
-    into element k + dest of a value-word array field of base"""
-    span: str
-    first: Expr | None
-    base: Expr
-    ref: FieldRef
-    dest: Expr | None
-
-
-def take_range(program: Program, s: Each) -> TakeRange | None:
-    """The move loop `%j = arith.Add %first, %k; %x = own.Take a[%j];
-    obj.InitField %c, L.f[%k + d], %x`, each Add optional, or None.  Such a
-    loop is the operands' range move, which reads each operand word once
-    instead of decoding operand j each time (loop idiom recognition)."""
-    inner = {b.name for b in s.body if isinstance(b, Let)}
-    offsets: dict[str, Expr | None] = {s.index: None}
-    take: tuple[str, str, Expr | None] | None = None   # x, a, first
-    for b in s.body:
-        if not isinstance(b, Let) or not isinstance(b.value, Call):
-            return None
-        c = b.value
-        if c.callee == "arith.Add" and len(c.args) == 2:
-            x, y = c.args
-            if isinstance(y, Name) and y.name == s.index:
-                x, y = y, x
-            if not (isinstance(x, Name) and x.name == s.index) or (
-                    isinstance(y, Name) and y.name in inner):
-                return None
-            offsets[b.name] = y
-        elif c.callee == "own.Take" and len(c.args) == 2 and take is None:
-            a, j = c.args
-            if not (isinstance(a, Name) and isinstance(j, Name) and j.name in offsets):
-                return None
-            take = (b.name, a.name, offsets[j.name])
-        elif c.callee == INIT_FIELD and take is not None and b is s.body[-1]:
-            base, ref, v = c.args
-            if not (isinstance(ref, FieldRef) and isinstance(ref.index, Name)
-                    and ref.index.name in offsets
-                    and isinstance(v, Name) and v.name == take[0]):
-                return None
-            f = program.layouts.field(ref.layout, ref.field)
-            assert f is not None
-            kind = rop_layouts.element_kind(f.kind, True)
-            if not (isinstance(kind, WordKind) and kind.owned):
-                return None
-            return TakeRange(take[1], take[2], base, ref, offsets[ref.index.name])
-        else:
-            return None
-    return None
-
-
 class ArmLowerer:
-    def __init__(self, program: Program, arm: Arm, numbers: Mapping[str, int],
+    def __init__(self, program: Program, arm: Arm | Macro, numbers: Mapping[str, int],
                  points: Mapping[str, int], generic: Mapping[str, str | None],
                  outline_cold: bool = True) -> None:
         self.program = program
@@ -665,18 +557,25 @@ class ArmLowerer:
         self.outline_cold_regions = outline_cold
         self.arm = arm
         self.info: FlatGraph = flatten(program, arm)
-        self.family = program.families[arm.family]
-        self.enc = program.encodings[arm.family]
-        self.placements: dict[str, Placement] = {
-            p.operand: p for p in self.enc.placements}
+        self.family: Family | None = None
+        self.enc: Encoding | None = None
+        self.placements: dict[str, Placement] = {}
         # A home group's projections: g.p is the home at g's field plus i
-        self.parts: dict[str, tuple[str, int]] = {
-            f"{p.name}.{q}": (p.name, i)
-            for p in self.family.params for i, q in enumerate(group_parts(p.type))}
+        self.parts: dict[str, tuple[str, int]] = {}
         # The projections whose declared type admits a tagged index
-        self.index_parts: set[str] = {
-            f"{p.name}.{q.name}" for p in self.family.params
-            for q in group_part_decls(p.type) if q.index}
+        self.index_parts: set[str] = set()
+        # A slot-class member arm (`over(locals: ...)`): each locals
+        # operand's class, a constant, True for a local
+        self.fixed_local: dict[str, bool] = {}
+        if isinstance(arm, Arm):
+            self.family = program.families[arm.family]
+            self.enc = program.encodings[arm.family]
+            self.placements = {p.operand: p for p in self.enc.placements}
+            self.parts = {f"{p.name}.{q}": (p.name, i) for p in self.family.params
+                          for i, q in enumerate(group_parts(p.type))}
+            self.index_parts = {f"{p.name}.{q.name}" for p in self.family.params
+                                for q in group_part_decls(p.type) if q.index}
+            self.fixed_local = fixed_locals(program, arm)
         self.points = points
         self.generic = generic
         self.prefix = "rop_" + arm.name.replace(".", "_")
@@ -686,13 +585,14 @@ class ArmLowerer:
         self.decl_list: list[Decl] = []
         self.declared: set[str] = set()
         self.homes: dict[str, str] = {}      # operand -> its home pointer
-        self.views: dict[str, str] = {}      # operand -> value bound by use()
         self.temp = 0
-        self.facts_in: dict[str, Facts] = {}
         self.targeted: set[str] = set()      # blocks reached by a goto
         self.next_label: str | None = None
         self.acquired: set[str] = set()      # operands whose owner acquire() took
         self.acquired_in: dict[str, frozenset[str]] = {}  # ... on every path into a block
+        # The point being lowered and the facts the verifier proved there
+        self.at: rop_facts.Point = ("", ())
+        self.current_facts = rop_facts.NO_FACTS
         # The closes emitted last, which a dispatching exit takes as its
         # tail closes (lower_tail_closes); any other line emits them first
         self.pending_closes: list[str] = []
@@ -700,9 +600,6 @@ class ArmLowerer:
         self.drain_marked = False
         self.tails = 0
         self.cold: list[ColdRegion] = []
-        # A slot-class member arm (`over(locals: ...)`): each locals
-        # operand's class, a constant, True for a local
-        self.fixed_local: dict[str, bool] = fixed_locals(program, arm)
         # Rule HT-R1: the block being lowered, the blocks with an escape
         # point, and whether the arm publishes its pc on entry instead
         self.cur_label: str | None = None
@@ -879,7 +776,7 @@ class ArmLowerer:
 
     # Expressions
 
-    def type_of(self, e: Expr) -> Type:
+    def type_of(self, e: Operand) -> Type:
         if isinstance(e, Name):
             # An enum member has no entry: it is the C constant of its name
             return self.info.types.get(e.name)
@@ -940,7 +837,7 @@ class ArmLowerer:
                 and not is_args(next(x for x in self.family.params
                                      if x.name == operand).type))
 
-    def is_span(self, e: Expr) -> bool:
+    def is_span(self, e: Operand) -> bool:
         return isinstance(e, Name) and self.is_span_operand(e.name)
 
     def span(self, operand: str) -> str:
@@ -993,7 +890,7 @@ class ArmLowerer:
                 out.append(self.expr(a, t))
         return out
 
-    def expr(self, e: Expr, want: Type | None = None) -> str:
+    def expr(self, e: Operand, want: Type | None = None) -> str:
         if isinstance(e, Call) and e.callee in rop_layouts.ARITH:
             return self.arith_expr(e, want)
         if (isinstance(e, Call) and e.callee == "own.Take" and len(e.args) == 1
@@ -1016,7 +913,7 @@ class ArmLowerer:
             return f"(({a}) {op} ({b}))"
         return f"(({ctype})({a}) {op} ({ctype})({b}))"
 
-    def expr_text(self, e: Expr) -> str:
+    def expr_text(self, e: Operand) -> str:
         if isinstance(e, Name):
             if e.name in self.parts:
                 return self.home(e.name)
@@ -1097,7 +994,7 @@ class ArmLowerer:
                  f"{64 - p.bits})")
         return f"(this_instr + 1 + {field})"
 
-    def field_lvalue(self, ref: FieldRef, base: Expr) -> str:
+    def field_lvalue(self, ref: FieldRef, base: Operand) -> str:
         index = None if ref.index is None else self.expr_text(ref.index)
         return rop_layouts.member_access(self.program.layouts, ref, self.expr_text(base),
                                          index)
@@ -1145,7 +1042,7 @@ class ArmLowerer:
             return SchemaType(SchemaCtor.Recipe, lays.by_name[ref.layout].schema)
         return None
 
-    def object_text(self, e: Expr) -> str:
+    def object_text(self, e: Operand) -> str:
         """The object pointer of a value that is an object: a layout view
         is one already"""
         text = self.expr_text(e)
@@ -1267,7 +1164,6 @@ class ArmLowerer:
     def lower_store_field(self, s: Let) -> None:
         """obj.StoreField: a member write; an owner word yields the owner it
         displaces"""
-        assert isinstance(s.value, Call)
         base, ref, v = s.value.args
         assert isinstance(ref, FieldRef)
         f = self.program.layouts.field(ref.layout, ref.field)
@@ -1322,7 +1218,6 @@ class ArmLowerer:
     def lower_init_field(self, s: Let) -> None:
         """obj.InitField: a plain member write into an allocation that no
         one else sees yet"""
-        assert isinstance(s.value, Call)
         base, ref, v = s.value.args
         assert isinstance(ref, FieldRef)
         f = self.program.layouts.field(ref.layout, ref.field)
@@ -1332,7 +1227,8 @@ class ArmLowerer:
         if isinstance(kind, PtrKind) and isinstance(v, Nat):
             value = "NULL"
         elif isinstance(kind, PtrKind):
-            if kind.own and isinstance(v, Name) and self.current_facts.is_object(v.name):
+            if kind.own and isinstance(v, Name) and self.current_facts.holds(
+                    rop_facts.IS_OBJECT, v.name):
                 # The owner's count moves into the pointer; an owner that is
                 # proven an object needs no test of its word
                 value = f"_PyValue_ObjectOwnerSteal({value})"
@@ -1346,7 +1242,7 @@ class ArmLowerer:
             # The store check of a home (Py_DEBUG only)
             self.emit(f"_PyValue_CheckHome({lvalue});")
 
-    def maybe_take(self, arg: Expr) -> str:
+    def maybe_take(self, arg: Operand) -> str:
         """own.Take x : Maybe<O>: the owner of a home that may be vacant; a
         local keeps its binding and counts it, if it has one"""
         assert isinstance(arg, Name)
@@ -1379,15 +1275,6 @@ class ArmLowerer:
             # A close drains the finalizers its zero path queued
             (arg,) = e.args
             return f"_PyValue_XCloseDraining({self.expr_text(arg)})"
-        if e.callee == "own.Take" and len(e.args) == 2:
-            # own.Take a[k]: operand k of an argument descriptor
-            span, index = e.args
-            assert isinstance(span, Name)
-            if not self.is_vector(span.name):
-                raise Unsupported(f"{self.arm.name}: own.Take of an element of "
-                                  f"{span.name}, which is not an Args operand")
-            return (f"_PyRop_TakeOperand(frame, {self.operand_value(span.name)}, "
-                    f"{self.expr_text(index)})")
         if e.callee == "own.Take":
             # The owner of a dying source: a local keeps its binding, so the
             # instruction takes a count of its own; a temporary gives its own
@@ -1439,8 +1326,6 @@ class ArmLowerer:
     # Statements
 
     def lower(self) -> Lowering:
-        self.facts_in = arm_facts(self.program, self.info)
-        self.views = home_views(self.info)
         # A transfer row's callee performs the exits of its edges' blocks
         self.transfer_blocks = {
             e.target.label for b in self.blocks.values()
@@ -1482,8 +1367,8 @@ class ArmLowerer:
         if self.cold_heads:
             self.lines = self.outline_cold(order, spans)
         else:
-            succs = {label: [t.label for t, _ in edges_of(self.program, self.blocks, b)
-                             if t.label not in self.transfer_blocks]
+            succs = {label: [t for t in successors(b.term)
+                             if t not in self.transfer_blocks]
                      for label, b in self.blocks.items()}
             self.lines = self.resolve_drains(self.lines, set(self.blocks), set(),
                                              None, succs)
@@ -1521,7 +1406,7 @@ class ArmLowerer:
         completion runs with the pc at its site already.  The marks become
         IR_PUBLISH_IP() or empty lines, which keeps the block spans of
         outline_cold."""
-        succs = {label: [t.label for t, _ in edges_of(self.program, self.blocks, b)]
+        succs = {label: successors(b.term)
                  for label, b in self.blocks.items()}
         preds: dict[str, list[str]] = {label: [] for label in self.blocks}
         for label, ss in succs.items():
@@ -1566,22 +1451,13 @@ class ArmLowerer:
         region that reaches another region's head tail-calls that one's
         function there, as the arm does.  The blocks after a transfer run
         in the arm's completions, not in the arm: no region holds them."""
-        succs = {label: [t.label for t, _ in edges_of(self.program, self.blocks, b)
-                         if t.label not in self.transfer_blocks]
+        succs = {label: [t for t in successors(b.term)
+                         if t not in self.transfer_blocks]
                  for label, b in self.blocks.items()}
         heads = self.cold_heads
 
         def reach(start: str, stop: set[str]) -> set[str]:
-            seen: set[str] = set()
-            todo = [start]
-            while todo:
-                label = todo.pop()
-                if label in seen:
-                    continue
-                seen.add(label)
-                if label not in stop:
-                    todo.extend(succs[label])
-            return seen
+            return reachable([start], succs.__getitem__, stop)
 
         def text(label: str) -> list[str]:
             start, end = spans[label]
@@ -1690,10 +1566,10 @@ class ArmLowerer:
         done: list[str] = []
         seen: set[str] = set()
 
-        def successors(label: str) -> list[str]:
+        def ways_out(label: str) -> list[str]:
             t = self.blocks[label].term
             if not isinstance(t, (Branch, CallTerm)):
-                return [x.label for x, _ in edges_of(self.program, self.blocks, self.blocks[label])]
+                return successors(t)
             ways = [e for e in term_edges(t) if e.target is not None]
             ways.sort(key=lambda e: (e.freq is not Freq.likely,
                                      is_cold_edge(e) or e.target.label in self.cold_blocks))
@@ -1703,7 +1579,7 @@ class ArmLowerer:
             while label not in seen:
                 seen.add(label)
                 done.append(label)
-                nxt = [s for s in successors(label) if s not in seen]
+                nxt = [s for s in ways_out(label) if s not in seen]
                 if not nxt:
                     return
                 label = nxt[0]
@@ -1719,8 +1595,8 @@ class ArmLowerer:
         # An acquire() takes the owner on its own path only
         self.acquired = set(self.acquired_in[label])
         for i, s in enumerate(block.stmts):
-            self.current_facts = facts_at(self.program, self.facts_in[label], block, i,
-                                          self.info)
+            self.at = (label, (i,))
+            self.current_facts = self.info.facts_at(self.at)
             self.lower_stmt(s)
         self.lower_term(block, label)
 
@@ -1729,7 +1605,7 @@ class ArmLowerer:
             self.lower_let(s)
         elif isinstance(s, Guard):
             # check_edges: a cold miss when the condition fails
-            self.emit(f"if (Py_UNLIKELY({negate(self.expr(s.cond), s.cond)})) {{")
+            self.emit(f"if (Py_UNLIKELY({negate(self.expr(s.cond))})) {{")
             self.emit(f"    {self.miss()}")
             self.emit("}")
         elif isinstance(s, Publish):
@@ -1743,81 +1619,64 @@ class ArmLowerer:
         """cf.Each: a C loop over the index; the bounds are values read
         before it (rop_verify.check_bound)"""
         lo, hi = self.expr(s.lo), self.expr(s.hi)
-        move = take_range(self.program, s)
-        if move is not None and self.is_vector(move.span):
-            self.lower_take_range(move, lo, hi)
-            return
-        if move is not None and self.is_span_operand(move.span):
-            self.lower_take_span(move, lo, hi)
-            return
         k = self.local(s.index)
         self.declare(k, "Py_ssize_t")
         self.emit(f"for ({k} = {lo}; {k} < (Py_ssize_t)({hi}); {k}++) {{")
-        for b in s.body:
-            if (isinstance(b, Let) and isinstance(b.value, Call)
-                    and value_macro(self.program, b.value) is not None):
+        label, path = self.at
+        for j, b in enumerate(s.body):
+            if isinstance(b, Let) and value_macro(self.program, b.value) is not None:
                 raise Unsupported(f"{self.arm.name}: the macro {b.value.callee} in a "
                                   "cf.Each body")
+            self.at = (label, path + (j,))
+            self.current_facts = self.info.facts_at(self.at)
             self.lower_stmt(b)
+        self.at = (label, path)
         self.emit("}")
 
-    def lower_take_range(self, move: "TakeRange", lo: str, hi: str) -> None:
-        """A loop that moves a[first + k] into consecutive elements of an
-        array field: the owners of the operands, read one operand word per
-        IR_OPERANDS_PER_WORD operands (_PyRop_TakeRange)"""
-        def plus(offset: Expr | None) -> str:
-            if offset is None:
-                return lo
-            text = self.expr(offset)
-            return text if lo == "0" else f"({text}) + ({lo})"
-        dest = self.field_lvalue(replace(move.ref, index=None), move.base)
-        count = f"(int)({hi})" if lo == "0" else f"(int)({hi}) - (int)({lo})"
-        self.emit(f"_PyRop_TakeRange(frame, {self.operand_value(move.span)}, "
-                  f"(int)({plus(move.first)}), {count}, "
-                  f"&{dest}[{plus(move.dest)}]);")
-
-    def lower_take_span(self, move: "TakeRange", lo: str, hi: str) -> None:
-        """The same move from a span operand: its homes, from element
-        first + lo, each taken as own.Take takes it (_PyEval_rop_take_items)"""
-        span = self.span(move.span)[1:]
-        offset = " + ".join(x for x in (
-            None if move.first is None else f"(int)({self.expr(move.first)})",
-            None if lo == "0" else f"(int)({lo})") if x)
-        if offset:
-            self.emit(f"{span}.first += {offset};")
-        count = f"(int)({hi})" if lo == "0" else f"(int)({hi}) - (int)({lo})"
-        self.emit(f"assert({count} <= {span}.count);")
-        self.emit(f"{span}.count = {count};")
-        dest = self.field_lvalue(replace(move.ref, index=None), move.base)
-        at = lo if move.dest is None else (
-            self.expr(move.dest) if lo == "0" else f"({self.expr(move.dest)}) + ({lo})")
-        self.emit(f"_PyEval_rop_take_items(&{span}, &{dest}[{at}]);")
+    def lower_take_range(self, s: Let) -> None:
+        """own.TakeRange: the owners of an Args operand's range, read one
+        operand word per IR_OPERANDS_PER_WORD operands (_PyRop_TakeRange),
+        or of a span's homes from its element first (_PyEval_rop_take_items)"""
+        base, ref, span, first, n = s.value.args
+        assert isinstance(ref, FieldRef) and isinstance(span, Name)
+        dest = f"&{self.field_lvalue(replace(ref, index=None), base)}[{self.expr(ref.index)}]"
+        count = f"(int)({self.expr(n)})"
+        if self.is_vector(span.name):
+            self.emit(f"_PyRop_TakeRange(frame, {self.operand_value(span.name)}, "
+                      f"(int)({self.expr(first)}), {count}, {dest});")
+            return
+        if not self.is_span_operand(span.name):
+            raise Unsupported(f"{self.arm.name}: {TAKE_RANGE} of {span.name}, which is "
+                              "neither an Args nor a span operand")
+        geometry = self.span(span.name)[1:]
+        if not (isinstance(first, Nat) and first.value == 0):
+            self.emit(f"{geometry}.first += (int)({self.expr(first)});")
+        self.emit(f"assert({count} <= {geometry}.count);")
+        self.emit(f"{geometry}.count = {count};")
+        self.emit(f"_PyEval_rop_take_items(&{geometry}, {dest});")
 
     def lower_let(self, s: Let) -> None:
-        if isinstance(s.value, Call) and s.value.callee == STORE_FIELD:
+        if s.value.callee == STORE_FIELD:
             self.lower_store_field(s)
             return
-        if isinstance(s.value, Call) and s.value.callee == INIT_FIELD:
+        if s.value.callee == INIT_FIELD:
             self.lower_init_field(s)
             return
+        if s.value.callee == TAKE_RANGE:
+            self.lower_take_range(s)
+            return
         t = c_type(s.type, self.program.layouts)
-        x = None
-        if isinstance(s.value, Call):
-            x = self.program.externs.get(s.value.callee)
-            if x is not None and x.contract.effect_set & ESCAPING:
-                self.emit("IR_STUB_ESCAPE();")
+        x = self.program.externs.get(s.value.callee)
         text = self.expr(s.value, s.type)
         if t is None:
             # A Unit or a token: the row runs for its effect
-            if not isinstance(s.value, Call):
-                raise Unsupported(f"{self.arm.name}: %{s.name} has no C type")
             self.emit(f"{text};")
             if x is not None and self.leaf_drains(x):
                 self.emit("ROP_LEAF_DRAIN();")
             return
         self.declare(self.local(s.name), t)
         self.emit(f"{s.name} = {text};")
-        if isinstance(s.value, Call) and x is not None and self.leaf_drains(x):
+        if x is not None and self.leaf_drains(x):
             self.emit("ROP_LEAF_DRAIN();")
 
     def leaf_drains(self, x: Extern) -> bool:
@@ -1850,8 +1709,7 @@ class ArmLowerer:
         todo = [start] if start is not None and start in self.drain_exits.after else []
         for label in region - stop:
             b = self.blocks[label]
-            if any(isinstance(st, Let) and isinstance(st.value, Call)
-                   and self.is_leaf(st.value.callee) for st in b.stmts):
+            if any(isinstance(st, Let) and self.is_leaf(st.value.callee) for st in b.stmts):
                 todo.append(label)
             elif isinstance(b.term, CallTerm) and self.is_leaf(b.term.callee):
                 todo.extend(succs[label])
@@ -1901,15 +1759,14 @@ class ArmLowerer:
         # discharges old(d) too; the debts after it close what it read from
         stored = {b.target: b.value.name for b in s.bindings if b.owners}
         vectors = [b for b in s.bindings if b.vector and not b.owners]
-        moved = {b.value.name for b in vectors if isinstance(b.value, Name)}
+        moved = {b.value.name for b in vectors if not b.dup}
         owners: dict[str, str | None] = {}
         for b in vectors:
             # A vector binding's runtime moves the pairs in order: the
             # lowering ordered them so that each destination is vacant
             # (_PyRop_MoveInOrder)
-            if isinstance(b.value, Call):
-                (source,) = b.value.args
-                self.emit(f"_PyRop_CopyHomes({self.span(b.target)}, {self.span(source.name)});")
+            if b.dup:
+                self.emit(f"_PyRop_CopyHomes({self.span(b.target)}, {self.span(b.value.name)});")
             else:
                 self.emit(f"_PyRop_MoveInOrder({self.span(b.target)}, "
                           f"{self.span(b.value.name)});")
@@ -1935,8 +1792,7 @@ class ArmLowerer:
                 owners[d.subject] = None
                 continue
             flag = self.local_flag(d.subject)
-            view = self.views.get(d.subject)
-            if view is not None and facts.uncounted(view):
+            if facts.uncounted(d.subject):
                 # A value that owns no count: clearing the home retires it
                 owners[d.subject] = None
                 self.emit_temporary(flag, self.home_write(d.subject, "PyValue_NULL"))
@@ -1954,9 +1810,7 @@ class ArmLowerer:
             self.declare("old_" + cname(d.subject), "PyValue")
             self.emit(f"old_{cname(d.subject)} = {self.home_load(d.subject)};")
         for target, value in stored.items():
-            # The closes may run finalizers, which a stub reports
             self.escape()
-            self.emit("IR_STUB_ESCAPE();")
             self.emit(f"_PyRop_PublishItems({self.span(target)}, &{value});")
         for b in s.bindings:
             if b.vector:
@@ -1976,9 +1830,7 @@ class ArmLowerer:
             elif d.kind is DebtKind.owned:
                 self.close(self.expr_text(Name(d.subject)))
             elif d.kind is DebtKind.spent and self.is_span_operand(d.subject):
-                # The closes may run finalizers, which a stub reports
                 self.escape()
-                self.emit("IR_STUB_ESCAPE();")
                 self.emit(f"_PyRop_CloseSpan({self.span(d.subject)});")
             elif d.kind is DebtKind.spent and self.is_vector(d.subject):
                 self.escape()
@@ -2022,10 +1874,10 @@ class ArmLowerer:
         cond = self.expr(t.cond)
         yes, no = t.if_true, t.if_false
         if is_cold_edge(yes) != is_cold_edge(no):
-            taken, test = (yes, cond) if is_cold_edge(yes) else (no, negate(cond, t.cond))
+            taken, test = (yes, cond) if is_cold_edge(yes) else (no, negate(cond))
             test = f"Py_UNLIKELY({test})"
         elif yes.freq is Freq.likely:
-            taken, test = no, negate(cond, t.cond)
+            taken, test = no, negate(cond)
         else:
             taken, test = yes, cond
         other = no if taken is yes else yes
@@ -2096,8 +1948,6 @@ class ArmLowerer:
         inline = (conv.returns is CReturn.bool and len(conv.outcomes) == 2
                   and not self.leaf_drains(x))
         ret = f"{self.row_symbol(x)}({', '.join(args)})"
-        if x.contract.effect_set & ESCAPING:
-            self.emit("IR_STUB_ESCAPE();")
         if conv.returns is CReturn.void:
             # The row's one outcome always holds (raised)
             self.emit(f"{ret};")
@@ -2145,8 +1995,6 @@ class ArmLowerer:
             args.append(f"&{out}")
         if row_reads_pc(x):
             self.escape(row_sets_pc(x))
-        if x.contract.effect_set & ESCAPING:
-            self.emit("IR_STUB_ESCAPE();")
         ret = self.new_temp("int", "ret")
         self.emit(f"{ret} = {self.row_symbol(x)}({', '.join(args)});")
         if self.leaf_drains(x):
@@ -2277,9 +2125,9 @@ TAIL_CLOSES = 8
 DELEGATING_FAMILIES = frozenset({"YieldFrom"})
 
 
-def negate(text: str, e: Expr) -> str:
-    """The C negation of a condition's text: a call's without parentheses"""
-    return f"!{text}" if isinstance(e, Call) else f"!({text})"
+def negate(text: str) -> str:
+    """The C negation of a condition's text"""
+    return f"!({text})"
 
 
 @dataclass
@@ -2361,29 +2209,10 @@ class MacroFunction(ArmLowerer):
     absent() returns whether it hit, with r in *out."""
 
     def __init__(self, program: Program, macro: Macro) -> None:
-        # The arm lowerer's expression methods, without a family's encoding
-        self.program = program
-        self.arm = macro
-        self.info = flatten(program, macro)
-        self.blocks = dict(self.info.blocks)
-        self.family = None
-        self.placements = {}
-        self.parts = {}
-        self.index_parts = set()
-        self.fixed_local = {}
-        self.homes = {}
-        self.views = {}
-        self.lines = []
-        self.decls = []
-        self.decl_list = []
-        self.declared = set()
-        self.temp = 0
-        self.pending_closes = []
-        self.drain_marked = False
-        self.cur_label = None
-        self.escaped = set()
-        self.sets_pc = set()
-        self.acquired = set()
+        super().__init__(program, macro, {}, {}, {}, outline_cold=False)
+        self.prefix = "L"
+        # The C type of the hit case's value, returned through *out
+        self.hit: str | None = None
 
     def function(self) -> list[str]:
         m = self.arm
@@ -2403,17 +2232,16 @@ class MacroFunction(ArmLowerer):
             params.append(f"{ctype}{'' if ctype.endswith('*') else ' '}{p.name}")
         if isinstance(m.result, Returns):
             ret = c_type(m.result.type, lays)
-            hit = None
         else:
             cases = {k.name: k.params for k in m.result.cases}
             if set(cases) != {"hit", "absent"} or len(cases["hit"]) != 1 or cases["absent"]:
                 raise Unsupported(f"{m.name}: a C function has the cases hit(%r) and "
                                   "absent()")
-            ret, hit = "bool", c_type(cases["hit"][0].type, lays)
-            params.append(f"{hit} *out")
+            ret, self.hit = "bool", c_type(cases["hit"][0].type, lays)
+            params.append(f"{self.hit} *out")
         for label in self.info.order:
             b = self.blocks[label]
-            self.lines.append(f"L_{label}:")
+            self.lines.append(f"{self.label(label)}:")
             for p in b.params:
                 ctype = c_type(p.type, lays)
                 if isinstance(p.type, LayoutType):
@@ -2430,29 +2258,23 @@ class MacroFunction(ArmLowerer):
                     ctype = f"const {ctype}"
                 self.declare(self.local(st.name), ctype)
                 self.emit(f"{st.name} = {self.expr(st.value, st.type)};")
-            self.lower_function_term(b.term, hit is not None)
+            self.lower_term(b, label)
         return ([f"static inline {ret}", f"{m.c_symbol}({', '.join(params)})", "{"]
                 + [f"    {d}" for d in self.decls]
                 + [f"    {line}" for line in self.drop_unused_labels(self.lines)] + ["}"])
 
-    def lower_function_term(self, t: Term, out: bool) -> None:
-        def goto(target: Target) -> str:
-            for p, a in zip(self.blocks[target.label].params, target.args):
-                self.emit(f"{p.name} = {self.expr(a, p.type)};")
-            return f"goto L_{target.label};"
-        if isinstance(t, Goto):
-            self.emit(goto(t.target))
-        elif isinstance(t, Branch):
-            self.emit(f"if ({self.expr(t.cond)}) {{")
-            self.emit("    " + goto(t.if_true.target))
-            self.emit("}")
-            self.emit(goto(t.if_false.target))
-        elif isinstance(t, Exit) and not out and t.kind == RESULT_CASE:
+    def lower_call(self, t: CallTerm) -> None:
+        raise Unsupported(f"{self.arm.name}: {t.callee} in a C function, which has no frame")
+
+    def lower_exit(self, t: Exit) -> None:
+        """A `-> T` macro returns its result; hit(%r) returns true with r in
+        *out, absent() returns false"""
+        if self.hit is None and t.kind == RESULT_CASE:
             self.emit(f"return {self.expr(t.args[0])};")
-        elif isinstance(t, Exit) and out and t.kind == "hit":
+        elif self.hit is not None and t.kind == "hit":
             self.emit(f"*out = {self.expr(t.args[0])};")
             self.emit("return true;")
-        elif isinstance(t, Exit) and out and t.kind == "absent":
+        elif self.hit is not None and t.kind == "absent":
             self.emit("return false;")
         else:
             raise Unsupported(f"{self.arm.name}: {t} in a C function")

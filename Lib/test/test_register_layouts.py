@@ -17,20 +17,20 @@ with test_tools.imports_under_tool("cases_generator"):
     import rop_check
     import rop_generator
     import rop_layouts
+    import rop_facts
     import rop_print
     import rop_syntax
     import rop_verify
 
 LAYOUTS_ROP = rop_check.ROP_DIR / "lib" / "layouts.rop"
 LAYOUTS = rop_syntax.parse_file(LAYOUTS_ROP)
-# The fact definitions and the rows and test macros they and the fixtures use
-FACT_LIB = [rop_syntax.parse_file(rop_check.ROP_DIR / "lib" / f"{name}.rop")
-            for name in ("facts", "val", "arith", "obj", "thread", "fb", "dict")]
+# The fact declarations, and the rows they use
+FACTS = [rop_syntax.parse_file(p) for p in rop_check.FACT_FILES]
 ROOT = Path(test_tools.basepath)
 
 
 def check(text: str) -> "rop_check.Program":
-    return rop_check.check([rop_syntax.parse(text, "t.rop"), LAYOUTS])
+    return rop_check.check([rop_syntax.parse(text, "t.rop"), LAYOUTS, *FACTS])
 
 
 def messages(text: str) -> list[str]:
@@ -94,7 +94,7 @@ class LayoutSyntaxTests(unittest.TestCase):
         self.assertEqual(rop_syntax.parse(text, str(LAYOUTS_ROP)), LAYOUTS)
 
     def test_the_declared_layouts_check(self):
-        program = rop_check.check([LAYOUTS])
+        program = rop_check.check([LAYOUTS, *FACTS])
         self.assertEqual(program.diagnostics, ())
         lays = program.layouts
         self.assertEqual(lays.field("Object", "type").member, "ob_type")
@@ -210,7 +210,7 @@ class FieldOperationTests(unittest.TestCase):
 
     def test_the_c_of_a_load_and_a_store(self):
         program = check(SIZE_ARM)
-        p = rop_generator.lower_all(program, rop_generator.number_arms(program))
+        p = rop_generator.lower_all(rop_verify.verified(program), rop_generator.number_arms(program))
         text = "\n".join(p.lowered["F.Size"].body)
         self.assertIn("l = ((PyListObject *)(PyValue_AsKnownObjectBorrow(v)));\n"
                       "n = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyListObject *)(l))->ob_base.ob_size);\n"
@@ -348,7 +348,7 @@ macro obj.TestShape(%o: Obj, %r: Recipe<Attr>)
 
 
 def view_c(text: str) -> str:
-    program = rop_check.check([rop_syntax.parse(text, "t.rop"), LAYOUTS, *FACT_LIB])
+    program = rop_check.check([rop_syntax.parse(text, "t.rop"), LAYOUTS, *FACTS])
     assert not program.diagnostics, [str(d) for d in program.diagnostics]
     return "\n".join(rop_cgen.macro_functions(program))
 
@@ -528,7 +528,7 @@ fact obj.SlotVacant(%o: Obj, %r: Recipe<Attr>) {
   cf.Exit true
 }
 """
-        program = rop_check.check([rop_syntax.parse(src, "t.rop"), LAYOUTS, *FACT_LIB])
+        program = rop_check.check([rop_syntax.parse(src, "t.rop"), LAYOUTS, *FACTS])
         self.assertTrue(any("obj.FillSlot in a fact definition" in d.message
                             for d in program.diagnostics),
                         [d.message for d in program.diagnostics])
@@ -655,7 +655,7 @@ class DictViewTests(unittest.TestCase):
         src = MANAGED_READ.replace("%named = arith.Eq %key, %n", "%named = arith.Eq %i, %n")
         self.assertIn("arith.Eq: U32 and Name are not two scalars of one type or two pointers",
                       [d.message for d in rop_check.check(
-                          [rop_syntax.parse(src, "t.rop"), LAYOUTS, *FACT_LIB]).diagnostics])
+                          [rop_syntax.parse(src, "t.rop"), LAYOUTS, *FACTS]).diagnostics])
 
     def test_c(self):
         text = view_c(ENTRY_READ)
@@ -886,7 +886,7 @@ extern primitive obj.ListInBounds(%v: B, %k: B)
 
 
 def verified(text: str) -> list[str]:
-    program = rop_check.check([rop_syntax.parse(text, "t.rop"), LAYOUTS, *FACT_LIB])
+    program = rop_check.check([rop_syntax.parse(text, "t.rop"), LAYOUTS, *FACTS])
     assert not program.diagnostics, [str(d) for d in program.diagnostics]
     return [d.message for d in rop_verify.verify(program)]
 
@@ -940,13 +940,13 @@ arm py.G.Claim shared
 
 
 def lib_program(text: str) -> "rop_check.Program":
-    program = rop_check.check([rop_syntax.parse(text, "t.rop"), LAYOUTS, *FACT_LIB])
+    program = rop_check.check([rop_syntax.parse(text, "t.rop"), LAYOUTS, *FACTS])
     assert not program.diagnostics, [str(d) for d in program.diagnostics]
     return program
 
 
 def lib_messages(text: str) -> list[str]:
-    program = rop_check.check([rop_syntax.parse(text, "t.rop"), LAYOUTS, *FACT_LIB])
+    program = rop_check.check([rop_syntax.parse(text, "t.rop"), LAYOUTS, *FACTS])
     return [d.message for d in program.diagnostics]
 
 
@@ -956,7 +956,7 @@ class NarrowScalarTests(unittest.TestCase):
 
     def test_c(self):
         program = lib_program(GEN)
-        p = rop_generator.lower_all(program, rop_generator.number_arms(program))
+        p = rop_generator.lower_all(rop_verify.verified(program), rop_generator.number_arms(program))
         text = "\n".join(p.lowered["G.Claim"].body)
         self.assertIn("state = FT_ATOMIC_LOAD_INT8_RELAXED(((PyGenObject *)(s))->gi_frame_state);",
                       text)
@@ -1018,7 +1018,7 @@ class AcquireCastViewTests(unittest.TestCase):
 
     def test_c(self):
         program = lib_program(HEAP)
-        p = rop_generator.lower_all(program, rop_generator.number_arms(program))
+        p = rop_generator.lower_all(rop_verify.verified(program), rop_generator.number_arms(program))
         text = "\n".join(p.lowered["H.Cached"].body)
         self.assertIn("heap = ((PyHeapTypeObject *)(type));", text)
         self.assertIn("iter = ((PyFunctionObject *)(FT_ATOMIC_LOAD_PTR_ACQUIRE("
@@ -1061,32 +1061,53 @@ class AcquireCastViewTests(unittest.TestCase):
 
 class HomeCheckTests(unittest.TestCase):
     def test_a_store_of_an_owner_word_is_checked(self):
-        program = rop_check.load(sorted((ROOT / "Python" / "register_ops").rglob("*.rop")))
-        program, _ = rop_verify.derive_alloc_points(program)
+        program = rop_verify.load(sorted((ROOT / "Python" / "register_ops").rglob("*.rop")))
         p = rop_generator.lower_all(program, rop_generator.number_arms(program))
-        text = "\n".join(p.lowered["CellStore.Set"].body)
-        self.assertRegex(text, r"->ob_ref = [^;]+;\n\s*_PyValue_CheckHome\(")
+        # frame.Deliver stores the result into the caller's slot
+        text = "\n".join(p.lowered["Return.Ordinary"].body)
+        self.assertRegex(text, r"->base\[\w+\] = [^;]+;\n\s*_PyValue_CheckHome\(")
 
 
 class FactTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.program = rop_check.check([LAYOUTS, *FACT_LIB])
+        cls.program = rop_check.check([LAYOUTS, *FACTS])
         assert not cls.program.diagnostics
 
-    def kills(self, fact: "rop_catalog.Fact") -> frozenset[str] | None:
+    def kills(self, fact: str) -> frozenset[str]:
         return rop_layouts.kill_fields(self.program.layouts, self.program.macros, fact)
 
     def test_kill_sets_are_the_fields_a_definition_reads(self):
-        Fact = rop_catalog.Fact
-        self.assertEqual(self.kills(Fact.in_bounds), {"List.size", "Tuple.size"})
-        self.assertEqual(self.kills(Fact.type_version), {"Object.type", "Type.version"})
+        self.assertEqual(self.kills("obj.InBounds"), {"List.size", "Tuple.size"})
+        self.assertEqual(self.kills("obj.TypeIs"), {"Object.type", "Type.version"})
         # Object.type compared with a static type object is kept (keeps(static))
-        self.assertEqual(self.kills(Fact.exact), frozenset())
+        self.assertEqual(self.kills("obj.IsExact"), frozenset())
         # The view obj.InlineValues stands for its object: the valid byte
-        self.assertEqual(self.kills(Fact.has_values), {"InlineValues.valid"})
-        self.assertEqual(self.kills(Fact.shape_is), {"InlineValues.shape"})
-        self.assertEqual(self.kills(Fact.values_recipe), frozenset())
+        self.assertEqual(self.kills("obj.HasValues"), {"InlineValues.valid"})
+        self.assertEqual(self.kills("obj.ShapeIs"), {"InlineValues.shape"})
+        self.assertEqual(self.kills("fb.ValuesRecipe"), frozenset())
+        # A test of the word and a fact of the execution context read no field
+        self.assertEqual(self.kills("val.IsObject"), frozenset())
+        self.assertEqual(self.kills("thread_frame"), frozenset())
+
+    def test_implications_are_declared(self):
+        decls = self.program.layouts.facts
+        int_, list_ = rop_catalog.BuiltinType.int, rop_catalog.BuiltinType.list
+
+        def implied(fact, type_arg=None, subjects=("v",)):
+            return {f.text() for f in rop_facts.implied(decls, rop_facts.FactT(
+                fact, type_arg, subjects))}
+        self.assertEqual(implied("val.IsInlineInt"), {
+            "val.IsInlineInt(v)", "obj.IsExact(v, int)", "val.Present(v)"})
+        # An exact int may be an inline word, an exact list is an object
+        self.assertEqual(implied("obj.IsExact", int_), {"obj.IsExact(v, int)", "val.Present(v)"})
+        self.assertEqual(implied("obj.IsExact", list_), {
+            "obj.IsExact(v, list)", "val.Present(v)", "val.IsObject(v)"})
+        self.assertEqual(implied("obj.ShapeIs", subjects=("o", "r")), {
+            "obj.ShapeIs(o, r)", "obj.HasValues(o)", "val.IsObject(o)", "val.Present(o)"})
+
+    def test_the_named_facts_are_declared(self):
+        self.assertLessEqual(rop_facts.NAMED, set(self.program.layouts.facts))
 
     def test_a_write_of_an_unrelated_field_keeps_the_fact(self):
         self.assertEqual(verified(ITEM), [])

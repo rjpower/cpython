@@ -127,7 +127,7 @@ macro frame.RecursionBudget(%t: Thread)
 // links, the function and the arguments, which the macro sets
 extern helper @frame_exec_init(%c: NewFrame, %ce: Obj<Callee>)
   -> Unit
-  effects(writes)
+  effects(writes(Frame.executable, Frame.globals, Frame.builtins))
   borrows(c)
   inits(Frame.executable, Frame.globals, Frame.builtins)
   c _PyRop_FrameExecInit as unit inline
@@ -143,7 +143,9 @@ extern helper @frame_exec_init(%c: NewFrame, %ce: Obj<Callee>)
 // queue.
 macro frame.PushExact(%t: Thread, %f: Frame, fn: Src, a: Args, %fb: Fb<Call>)
   -> NewFrame
-  effects(reads, writes)
+  effects(reads(Callee.nslots, Callee.first, Callee.operands),
+          writes(Thread.datastack_top, Thread.datastack_limit, Frame.slots, Frame.executable,
+                 Frame.globals, Frame.builtins))
   feedback(read(entry.callee))
   spends(fn, a)
   requires(obj.IsExact(fn, function), frame.Space(t, fb))
@@ -159,11 +161,7 @@ macro frame.PushExact(%t: Thread, %f: Frame, fn: Src, a: Args, %fb: Fb<Call>)
   obj.InitField %c, Frame.frame_obj, 0
   %first = obj.LoadField %ce, Callee.first : U8
   %count = obj.LoadField %ce, Callee.operands : U16
-  cf.Each %k = 0 to %count {
-    %j = arith.Add %first, %k : Size
-    %arg = own.Take a[%j] : O
-    obj.InitField %c, Frame.slots[%k], %arg
-  }
+  own.TakeRange %c, Frame.slots[0], a[%first], %count
   call.Leaf @frame_exec_init(%c, %ce) : Unit
   cf.Exit %c
 }
@@ -235,7 +233,10 @@ macro obj.NoWeakrefs(%fn: B)
 // its parts
 macro frame.PushBoundExact(%t: Thread, %f: Frame, fn: Src, a: Args, %fb: Fb<Call>)
   -> NewFrame
-  effects(reads, writes, releases(nodrain))
+  effects(reads(Callee.nslots, Callee.first, Callee.operands, Method.func, Method.self),
+          writes(Thread.datastack_top, Thread.datastack_limit, Frame.slots, Frame.executable,
+                 Frame.globals, Frame.builtins),
+          releases(nodrain))
   feedback(read(entry.callee))
   spends(fn, a)
   requires(obj.IsExact(fn, method), frame.Space(t, fb))
@@ -259,12 +260,7 @@ macro frame.PushBoundExact(%t: Thread, %f: Frame, fn: Src, a: Args, %fb: Fb<Call
   call.Leaf @release_callable(%f, fn, a) : Unit
   %first = obj.LoadField %ce, Callee.first : U8
   %count = obj.LoadField %ce, Callee.operands : U16
-  cf.Each %k = 0 to %count {
-    %j = arith.Add %first, %k : Size
-    %arg = own.Take a[%j] : O
-    %d = arith.Add %k, 1 : Size
-    obj.InitField %c, Frame.slots[%d], %arg
-  }
+  own.TakeRange %c, Frame.slots[1], a[%first], %count
   call.Leaf @frame_exec_init(%c, %ce) : Unit
   cf.Exit %c
 }
@@ -273,7 +269,7 @@ macro frame.PushBoundExact(%t: Thread, %f: Frame, fn: Src, a: Args, %fb: Fb<Call
 // closed, a local keeps its binding and its count
 extern helper @release_callable(%f: Frame, fn: Src, a: Args)
   -> Unit
-  effects(writes, releases(nodrain))
+  effects(writes(Frame.slots), releases(nodrain))
   spends(fn)
   c _PyRop_ReleaseCallable as unit inline
   evidence(

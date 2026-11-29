@@ -1,8 +1,8 @@
 """Print the data model back as `.rop` source.
 
-`parse(print_file(f))` equals `rop_ssa.inline_graph` of `f` for every parsed
-file `f` (spans and comments aside): the printer is the model's canonical
-concrete syntax.  Bodies are SSA: one operation per statement, named by its
+`parse(print_file(f))` equals `f` for every parsed file `f` (spans and
+comments aside): the printer is the model's canonical concrete syntax, and
+prints a body's statements as the model holds them.  Bodies are SSA: one operation per statement, named by its
 dialect (`%b = val.IsObject %v : Bool`), values `%name`, blocks `^Name`.
 """
 
@@ -10,23 +10,22 @@ import re
 from dataclasses import dataclass, field, replace
 from typing import Iterable
 
-from rop_catalog import ENVIRONMENT, Handle, RowKind, Scalar, Wrap, fact_text
+from rop_catalog import ENVIRONMENT, RowKind, Scalar
+from rop_facts import fact_text
 from rop_model import (RESULT_CASE, Arm, flat_stmts, Binding, BoolLit, Branch, Call, CallTerm,
                        Contract, Decl, Diagnostic, Each, Edge, EffectDecl, Freq, MISS, EnumDecl, EnumType,
-                       Exit, Expr, Extern, FactUse, Family, Goto, Graph, Guard, HandleType,
+                       Exit, Operand, Extern, FactUse, Family, Goto, Graph, Guard, HandleType,
+                       Implication,
                        Let, Macro, NOWHERE, Name, Nat, Null, PairType, Param, Point, Publish,
                        Result, Returns, RopError, ScalarType, SchemaType, SchemaVar,
                        SourceFile, SpanLit, Stmt, Target, Term, Type, WrapType, ArrayKind,
                        FactDecl, FieldRef, FieldType, InlineKind, Layout, LayoutField,
                        LayoutRef, LayoutType, PtrKind, WordKind, GuardedKind)
-from rop_ssa import temp_hint
+
+from rop_syntax import NO_RESULT_OPS, is_home
 
 WIDTH = 100
-# Operations written with no result type: they yield Unit
-NO_RESULT_OPS = frozenset(("obj.InitField", "own.Close"))
 PY = "py."
-HOME_HANDLES = frozenset((Handle.Src, Handle.Dst, Handle.Local, Handle.Cell, Handle.Free,
-                          Handle.Part, Handle.Args, Handle.IterPair, Handle.SendWindow))
 
 
 def type_text(t: Type) -> str:
@@ -45,15 +44,6 @@ def type_text(t: Type) -> str:
         return f"Obj<{t.layout}>"
     assert isinstance(t, EnumType)
     return f"Enum<{t.name}>"
-
-
-def is_home(t: Type) -> bool:
-    """A home operand: written bare, where a value is `%name`"""
-    if isinstance(t, HandleType):
-        return t.handle in HOME_HANDLES
-    if isinstance(t, WrapType):
-        return t.wrap in (Wrap.InOut, Wrap.Out) or is_home(t.arg)
-    return False
 
 
 @dataclass
@@ -103,7 +93,6 @@ class Scope:
     homes: set[str]
     types: dict[str, Type]
     values: set[str]
-    used: set[str]
 
     def sigil(self, name: str) -> str:
         if name in self.sigs.instrs:
@@ -112,16 +101,8 @@ class Scope:
             return name
         return "%" + name if name in self.values else name
 
-    def fresh(self, hint: str) -> str:
-        name, i = hint or "t", 0
-        while name in self.used:
-            i += 1
-            name = f"{hint}{i}"
-        self.used.add(name)
-        return name
 
-
-def operand_text(e: Expr, sc: Scope) -> str:
+def operand_text(e: Operand, sc: Scope) -> str:
     if isinstance(e, Name):
         return sc.sigil(e.name)
     if isinstance(e, Nat):
@@ -135,12 +116,11 @@ def operand_text(e: Expr, sc: Scope) -> str:
     if isinstance(e, FieldRef):
         index = "" if e.index is None else f"[{operand_text(e.index, sc)}]"
         return e.path + index
-    raise fail(sc.definition, f"a nested operation {e} is not an operand")
+    raise fail(sc.definition, f"{e} is not an operand")
 
 
-def expr_text(e: Expr) -> str:
-    """An expression as a diagnostic quotes it: operations nested, as the
-    model holds them"""
+def expr_text(e: Operand | Call) -> str:
+    """An operand or an operation as a diagnostic quotes it"""
     if isinstance(e, Name):
         return e.name
     if isinstance(e, Nat):
@@ -167,20 +147,6 @@ def exit_label(kind: str) -> str:
         kind, f"cf.Exit {kind}")
 
 
-def result_type(c: Call, sc: Scope) -> Type:
-    if c.callee in sc.sigs.results:
-        return sc.sigs.results[c.callee]
-    if c.callee == "frame.Use":
-        return HandleType(Handle.B)
-    if c.callee == "val.Count":
-        return ScalarType(Scalar.Size)
-    if c.callee == "val.Unwrap" and isinstance(c.args[0], Name):
-        t = sc.types.get(c.args[0].name)
-        if isinstance(t, WrapType):
-            return t.arg
-    raise fail(sc.definition, f"the result type of {c.callee} is unknown")
-
-
 def op_text(c: Call, sc: Scope) -> str:
     """`OP a, b` or `call.Leaf @row(a, b)`, every operand a name or literal"""
     args = [operand_text(a, sc) for a in c.args]
@@ -189,8 +155,9 @@ def op_text(c: Call, sc: Scope) -> str:
         args = [c.args[0].name]
     if "." not in c.callee:
         return f"call.Leaf @{c.callee}({', '.join(args)})"
-    if c.callee == "own.Take" and len(args) == 2:
-        return f"own.Take {args[0]}[{args[1]}]"
+    if c.callee == "own.TakeRange":
+        o, dest, a, first, n = args
+        return f"own.TakeRange {o}, {dest}, {a}[{first}], {n}"
     if c.callee == "fb.MakeRecipe":
         pairs = (f"{args[i]} = {args[i + 1]}" for i in range(0, len(args), 2))
         return f"fb.MakeRecipe {{{', '.join(pairs)}}}"
@@ -235,6 +202,11 @@ def _schemas(schemas: tuple[str, ...]) -> str:
 
 def _fact(f: FactUse) -> str:
     return fact_text(f.fact, f.type_arg, f.subjects)
+
+
+def _implication(i: Implication) -> str:
+    unless = f" unless inline({i.unless_inline})" if i.unless_inline else ""
+    return _fact(i.fact) + unless
 
 
 def _result(r: Result) -> str:
@@ -304,7 +276,7 @@ def _cases(head: str, cases: list[tuple[str, str]], indent: int) -> list[str]:
 
 
 class GraphPrinter:
-    """Prints one graph's blocks, naming every nested operation"""
+    """Prints one graph's blocks"""
 
     def __init__(self, sc: Scope, is_arm: bool) -> None:
         self.sc = sc
@@ -313,31 +285,9 @@ class GraphPrinter:
         # The indentation of statements: deeper inside a cf.Each body
         self.indent = 2
 
-    def operand(self, e: Expr) -> Expr:
-        sc = self.sc
-        if isinstance(e, Call):
-            c = replace(e, args=tuple(self.operand(a) for a in e.args))
-            name = sc.fresh(temp_hint(c))
-            t = result_type(c, sc)
-            sc.types[name] = t
-            sc.values.add(name)
-            self.emit_let(Let(name, t, c))
-            return Name(name)
-        if isinstance(e, SpanLit):
-            return replace(e, items=tuple(self.operand(a) for a in e.items))
-        return e
-
-    def target(self, t: Target) -> Target:
-        return replace(t, args=tuple(self.operand(a) for a in t.args))
-
-    def edge(self, e: Edge) -> Edge:
-        return e if e.target is None else replace(e, target=self.target(e.target))
-
     def emit_let(self, s: Let) -> None:
         sc = self.sc
-        if not isinstance(s.value, Call):
-            raise fail(sc.definition, f"let {s.name}: only an operation can be bound")
-        c = replace(s.value, args=tuple(self.operand(a) for a in s.value.args))
+        c = s.value
         head = "" if s.name == "_" else f"%{s.name} = "
         typed = "" if c.callee in NO_RESULT_OPS else f" : {type_text(s.type)}"
         self.lines.extend(_wrap(head, f"{op_text(c, sc)}{typed}", self.indent))
@@ -356,8 +306,7 @@ class GraphPrinter:
             self.indent -= 2
             self.lines.append(f"{pad}}}")
         elif isinstance(s, Guard):
-            cond = self.operand(s.cond)
-            self.lines.append(f"  cf.Check {operand_text(cond, self.sc)}")
+            self.lines.append(f"  cf.Check {operand_text(s.cond, self.sc)}")
         else:
             assert isinstance(s, Publish)
             self.publish(s)
@@ -367,9 +316,8 @@ class GraphPrinter:
             return f"{b.target} = {operand_text(b.value, self.sc)}"
         if b.owners:
             return f"{b.target}[] = {operand_text(b.value, self.sc)}"
-        if isinstance(b.value, Call):
-            (source,) = b.value.args
-            return f"{b.target}[] = own.Dup {source.name}[]"
+        if b.dup:
+            return f"{b.target}[] = own.Dup {b.value.name}[]"
         return f"{b.target}[] = {b.value.name}[]"
 
     def publish(self, s: Publish) -> None:
@@ -383,23 +331,22 @@ class GraphPrinter:
         sc = self.sc
         self.lines.extend(_comments(t.comments, 2))
         if isinstance(t, Goto):
-            self.lines.append(f"  cf.Goto {_target(self.target(t.target), sc)}")
+            self.lines.append(f"  cf.Goto {_target(t.target, sc)}")
         elif isinstance(t, Branch):
-            cond = self.operand(t.cond)
-            a, b = (_successor(self.edge(e), sc, Freq.normal) for e in (t.if_true, t.if_false))
-            head = f"  cf.Branch {operand_text(cond, sc)} ->"
+            a, b = (_successor(e, sc, Freq.normal) for e in (t.if_true, t.if_false))
+            head = f"  cf.Branch {operand_text(t.cond, sc)} ->"
             one = f"{head} {a}, {b}"
             self.lines.extend([one] if len(one) <= WIDTH else
                               [head, f"      {a},", f"      {b}"])
         elif isinstance(t, CallTerm):
-            c = Call(t.callee, tuple(self.operand(a) for a in t.args))
+            c = Call(t.callee, t.args)
             defaults = sc.sigs.freqs.get(t.callee, {})
             cases = []
             for e in t.edges:
                 default = defaults.get(e.case, Freq.normal)
                 word = "" if e.target is None else _freq_word(e.freq, default)
                 cases.append((word + e.case,
-                              _successor(replace(self.edge(e), freq=None), sc, default)))
+                              _successor(replace(e, freq=None), sc, default)))
             self.lines.extend(_cases(op_text(c, sc), cases, 2))
         else:
             assert isinstance(t, Exit)
@@ -407,7 +354,7 @@ class GraphPrinter:
 
     def exit(self, t: Exit) -> None:
         sc = self.sc
-        args = [operand_text(self.operand(a), sc) for a in t.args]
+        args = [operand_text(a, sc) for a in t.args]
         resume = "" if t.resume is None else f" resume {PY}{t.resume}"
         if t.complete is not None:
             resume += f" complete {PY}{t.complete}"
@@ -429,16 +376,13 @@ class GraphPrinter:
         sc = self.sc
         for b in g.blocks:
             for p in b.params:
-                sc.used.add(p.name)
                 sc.values.add(p.name)
                 sc.types[p.name] = p.type
             for s in flat_stmts(b.stmts):
                 if isinstance(s, Let):
-                    sc.used.add(s.name)
                     sc.values.add(s.name)
                     sc.types[s.name] = s.type
                 elif isinstance(s, Each):
-                    sc.used.add(s.index)
                     sc.values.add(s.index)
                     sc.types[s.index] = ScalarType(Scalar.Size)
         out = ["{"]
@@ -462,7 +406,7 @@ def _graph_lines(definition: str, sigs: Signatures, params: tuple[Param, ...], g
     types = {p.name: p.type for p in params}
     for n, h in ENVIRONMENT.items():
         types[n] = HandleType(h)
-    sc = Scope(definition, sigs, homes, types, values, set(types))
+    sc = Scope(definition, sigs, homes, types, values)
     return GraphPrinter(sc, is_arm).graph(g)
 
 
@@ -521,8 +465,13 @@ def _decl_body(d: Decl, sigs: Signatures) -> list[str]:
     if isinstance(d, Layout):
         return _layout(d)
     if isinstance(d, FactDecl):
-        return ([f"fact {d.fact.spelling}{_schemas(d.type_params)}{_params(d.params)}"]
-                + _graph_lines(d.name, sigs, d.params, d.graph, False))
+        lines = [f"fact {d.fact}{_schemas(d.type_params)}{_params(d.params)}"]
+        if d.implies:
+            lines.append(f"  implies({', '.join(_implication(i) for i in d.implies)})")
+        if d.graph is None:
+            lines[-1] += ";"
+            return lines
+        return lines + _graph_lines(d.name, sigs, d.params, d.graph, False)
     assert isinstance(d, Extern)
     if d.kind is RowKind.constant:
         assert d.c is not None and isinstance(d.result, Returns)
@@ -571,7 +520,7 @@ def _layout(d: Layout) -> list[str]:
     if d.exact is not None:
         head += f" exact({d.exact.name})"
     if d.view is not None:
-        head += f" view({d.view.spelling})"
+        head += f" view({d.view})"
     if d.role is not None:
         head += f" {d.role.value}({d.schema.value})"
     if d.dealloc is not None:

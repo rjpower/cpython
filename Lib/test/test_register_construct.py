@@ -23,6 +23,8 @@ with test_tools.imports_under_tool("cases_generator"):
     import rop_verify
 
 LAYOUTS = rop_syntax.parse_file(rop_check.ROP_DIR / "lib" / "layouts.rop")
+# The fact declarations, and the rows they use
+FACTS = [rop_syntax.parse_file(p) for p in rop_check.FACT_FILES]
 
 LOOP = """\
 family py.L(dst: Dst, x: Src, fb: Fb<Binary>)
@@ -60,7 +62,7 @@ arm py.L.Each shared
 
 
 def checked(src: str) -> rop_check.Program:
-    program = rop_check.check([rop_syntax.parse(src, "l.rop"), LAYOUTS])
+    program = rop_check.check([rop_syntax.parse(src, "l.rop"), LAYOUTS, *FACTS])
     assert not program.diagnostics, [str(d) for d in program.diagnostics]
     return program
 
@@ -71,7 +73,7 @@ def diagnostics(src: str) -> list[tuple[int, int, str]]:
 
 
 def lowered(program: rop_check.Program, arm: str) -> str:
-    p = rop_generator.lower_all(program, rop_generator.number_arms(program))
+    p = rop_generator.lower_all(rop_verify.verified(program), rop_generator.number_arms(program))
     low = p.lowered[arm]
     return "\n".join(low.body + [line for c in low.cold for line in c.body])
 
@@ -94,37 +96,6 @@ family py.C(dst: Dst, fn: Src, args: Args, fb: Fb<Call>)
 point py.C.Next(current, next_head, clear) keep(fn, args) spent() defs();
 
 point py.C.Done(current, next_head, clear) keep() spent(fn, args) defs();
-
-// The arena of t holds the frame of fb's callee
-fact frame.Space(%t: Thread, %fb: Fb<Call>)
-{
-^entry:
-  %top = obj.LoadField %t, Thread.datastack_top : Obj<Raw>
-  %limit = obj.LoadField %t, Thread.datastack_limit : Obj<Raw>
-  %ce = fb.Load %fb, callee : Obj<Callee>
-  %n = obj.LoadField %ce, Callee.nslots : U16
-  %room = arith.Sub %limit, %top : Size
-  %bytes = arith.Shl %n, 3 : Size
-  %fits = arith.LtU %bytes, %room : Bool
-  cf.Exit %fits
-}
-
-macro frame.Space(%t: Thread, %fb: Fb<Call>)
-  -> Bool
-  effects(reads)
-  feedback(read(entry.callee))
-  test(frame.Space(t, fb))
-{
-^entry:
-  %top = obj.LoadField %t, Thread.datastack_top : Obj<Raw>
-  %limit = obj.LoadField %t, Thread.datastack_limit : Obj<Raw>
-  %ce = fb.Load %fb, callee : Obj<Callee>
-  %n = obj.LoadField %ce, Callee.nslots : U16
-  %room = arith.Sub %limit, %top : Size
-  %bytes = arith.Shl %n, 3 : Size
-  %fits = arith.LtU %bytes, %room : Bool
-  cf.Exit %fits
-}
 
 extern helper @code_of(%v: O)
   -> O
@@ -159,10 +130,7 @@ macro frame.Push(%t: Thread, %f: Frame, fn: Src, a: Args, %fb: Fb<Call>)
   %code = call.Leaf @code_of(%func) : O
   obj.InitField %c, Frame.executable, %code
   obj.InitField %c, Frame.previous, %f
-  cf.Each %k = 0 to %n {
-    %arg = own.Take a[%k] : O
-    obj.InitField %c, Frame.slots[%k], %arg
-  }
+  own.TakeRange %c, Frame.slots[0], a[0], %n
   cf.Exit %c
 }
 
@@ -202,7 +170,7 @@ arm py.C.Push shared
 
 def alloc_program(src: str) -> rop_check.Program:
     layouts = rop_syntax.parse(FRAME_LAYOUTS, "layouts.rop")
-    program = rop_check.check([rop_syntax.parse(src, "a.rop"), layouts])
+    program = rop_check.check([rop_syntax.parse(src, "a.rop"), layouts, *FACTS])
     assert not program.diagnostics, [str(d) for d in program.diagnostics]
     return program
 
@@ -257,7 +225,7 @@ arm py.M.Bind shared
 
 def method_program(src: str) -> rop_check.Program:
     layouts = rop_syntax.parse(METHOD_LAYOUTS, "layouts.rop")
-    program = rop_check.check([rop_syntax.parse(src, "m.rop"), layouts])
+    program = rop_check.check([rop_syntax.parse(src, "m.rop"), layouts, *FACTS])
     assert not program.diagnostics, [str(d) for d in program.diagnostics]
     return program
 
@@ -318,9 +286,70 @@ class ObjectAllocateTests(unittest.TestCase):
     def test_a_layout_without_an_allocator(self):
         src = BIND.replace("obj.Allocate Method", "obj.Allocate Cell")
         layouts = rop_syntax.parse(METHOD_LAYOUTS, "layouts.rop")
-        program = rop_check.check([rop_syntax.parse(src, "m.rop"), layouts])
+        program = rop_check.check([rop_syntax.parse(src, "m.rop"), layouts, *FACTS])
         self.assertIn("obj.Allocate L[, %n]: L is a layout that names its allocator, "
                       "alloc(SYM)", [d.message for d in program.diagnostics])
+
+
+# An owner taken from a source into an Own<Ptr> field: the lowering steals
+# it without a test of its word where the verifier proves val.IsObject of
+# the source's value there (rop_cgen.lower_init_field)
+TAKE_INTO_FIELD = BIND.replace("exits(next, raise)", "exits(next, miss, raise)") + """
+point py.M.Taken(current, next_head, clear) keep(s) spent(f) defs(dst);
+
+extern helper @run_python()
+  -> Unit
+  effects(runs_python)
+  c RUN_PYTHON as unit
+  evidence(
+    review: "r",
+    contract: "c");
+
+arm py.M.Take shared
+  effects(allocates, writes, runs_python, releases on (dst))
+  feedback()
+  exits(next, miss)
+{
+^entry:
+  %fv = frame.Use f : B
+  %is_object = val.IsObject %fv : Bool
+  cf.Check %is_object
+  call.Leaf @run_python() : Unit
+  %m = obj.Allocate Method : O
+  %mv = obj.As %m, Method : Obj<Method>
+  %fo = own.Take f : O
+  obj.InitField %mv, Method.func, %fo
+  %sv = frame.Use s : B
+  %so = own.Dup %sv : O
+  obj.InitField %mv, Method.self, %so
+  obj.InitField %mv, Method.weakrefs, 0
+  frame.Publish {dst = %m} retire [spent f, old dst] at py.M.Taken
+  cf.Exit next
+}
+"""
+
+
+class FactsInTheLoweringTests(unittest.TestCase):
+    """The lowering reads the facts the verifier proved at each point, kills
+    included (rop_facts.PointFacts)"""
+
+    def lowered(self, src: str) -> str:
+        program = rop_verify.verified(method_program(src))
+        self.assertEqual(program.diagnostics, ())
+        return lowered(program, "M.Take")
+
+    def test_a_proven_object_is_stolen_untested(self):
+        src = TAKE_INTO_FIELD.replace("  call.Leaf @run_python() : Unit\n", "")
+        c = self.lowered(src)
+        self.assertIn("_PyValue_ObjectOwnerSteal(fo)", c)
+        self.assertNotIn("PyValue_AsKnownObjectSteal", c)
+
+    def test_python_between_the_test_and_the_take_kills_the_fact(self):
+        # Python may rewrite the source's home: the owner taken after it is
+        # another word, which the steal tests
+        c = self.lowered(TAKE_INTO_FIELD)
+        self.assertIn("PyValue_AsKnownObjectSteal(fo)", c)
+        self.assertNotIn("_PyValue_ObjectOwnerSteal", c)
 
 
 DROP = """
@@ -359,8 +388,8 @@ class AllocateTests(unittest.TestCase):
                             "  obj.InitField %c, Frame.executable, %code\n"
                             "  call.Leaf @init_header(%c, %f) : Unit\n")
         self.assertEqual(alloc_diagnostics(src), [
-            (71, 3, "allocation: call.Leaf @init_header: Frame.executable of c (made by "
-                    "frame.Allocate t, n at a.rop:68) is already set"),
+            (40, 3, "allocation: call.Leaf @init_header: Frame.executable of c (made by "
+                    "frame.Allocate t, n at a.rop:37) is already set"),
         ])
 
     def test_init_unset(self):
@@ -371,8 +400,8 @@ class AllocateTests(unittest.TestCase):
                           "  evidence(\n    review: \"r\",\n    contract: \"c\");\n\n"
                           "extern helper @code_of")
         self.assertIn(
-            (84, 3, "allocation: cf.Exit result: c (made by frame.Allocate t, n at "
-                    "a.rop:76) escapes with Frame.executable unset"),
+            (50, 3, "allocation: cf.Exit result: c (made by frame.Allocate t, n at "
+                    "a.rop:45) escapes with Frame.executable unset"),
             alloc_diagnostics(src))
 
     def test_init_from_a_leaf(self):
@@ -384,14 +413,14 @@ class AllocateTests(unittest.TestCase):
     def test_no_space(self):
         src = ALLOC.replace("  requires(frame.Space(t, fb))\n", "")
         self.assertEqual(alloc_diagnostics(src), [
-            (67, 3, "facts: frame.Allocate t, n requires frame.Space(t, fb), which no "
+            (36, 3, "facts: frame.Allocate t, n requires frame.Space(t, fb), which no "
                     "dominating fact proves"),
         ])
 
     def test_size_not_the_callee(self):
         src = ALLOC.replace("frame.Allocate %t, %n", "frame.Allocate %t, 4")
         self.assertEqual(alloc_diagnostics(src), [
-            (68, 3, "allocation: frame.Allocate t, 4: 4 is not the nslots of a call "
+            (37, 3, "allocation: frame.Allocate t, 4: 4 is not the nslots of a call "
                     "entry's callee (obj.LoadField of fb.Load %fb, callee)"),
         ])
 
@@ -405,9 +434,9 @@ class AllocateTests(unittest.TestCase):
                           "  evidence(\n    review: \"r\",\n    contract: \"c\");\n\n"
                           "extern helper @code_of")
         self.assertEqual(alloc_diagnostics(src), [
-            (81, 3, "allocation: obj.InitField c, Frame.previous, f: c is not an "
+            (50, 3, "allocation: obj.InitField c, Frame.previous, f: c is not an "
                     "unescaped allocation"),
-            (84, 5, "allocation: obj.InitField c, Frame.slots[k], arg: c is not an "
+            (51, 3, "allocation: own.TakeRange c, Frame.slots[0], a[...]: c is not an "
                     "unescaped allocation"),
         ])
 
@@ -416,7 +445,7 @@ class AllocateTests(unittest.TestCase):
                             "  %b = frame.Use fn : B\n  obj.InitField %c, Frame.slots[0], %b\n"
                             "  obj.InitField %c, Frame.executable, %code\n")
         program = rop_check.check([rop_syntax.parse(src, "a.rop"),
-                                   rop_syntax.parse(FRAME_LAYOUTS, "layouts.rop")])
+                                   rop_syntax.parse(FRAME_LAYOUTS, "layouts.rop"), *FACTS])
         self.assertEqual([d.message for d in program.diagnostics], ["b is B, expected O"])
 
 
@@ -457,7 +486,7 @@ class RecipeTests(unittest.TestCase):
 
     def test_not_an_init_field(self):
         src = READER.replace("GlobalRecipe.index = %at", "GlobalEntry.index = %at")
-        program = rop_check.check([rop_syntax.parse(src, "r.rop"), LAYOUTS])
+        program = rop_check.check([rop_syntax.parse(src, "r.rop"), LAYOUTS, *FACTS])
         self.assertEqual([d.message for d in program.diagnostics],
                          ["fb.MakeRecipe: GlobalEntry.index is not an init field of "
                           "GlobalRecipe"])
@@ -486,7 +515,7 @@ class EachTests(unittest.TestCase):
     def test_body_names_stay_in_the_loop(self):
         src = LOOP.replace("  frame.Publish {} retire []",
                            "  call.Leaf @touch(%j) : Unit\n  frame.Publish {} retire []")
-        program = rop_check.check([rop_syntax.parse(src, "l.rop"), LAYOUTS])
+        program = rop_check.check([rop_syntax.parse(src, "l.rop"), LAYOUTS, *FACTS])
         self.assertEqual([d.message for d in program.diagnostics],
                          ["j is used in block entry, outside the cf.Each that defines it"])
 
@@ -563,7 +592,7 @@ arm py.K.Flags shared
 
 
 def const_messages(src: str) -> list[str]:
-    program = rop_check.check([rop_syntax.parse(src, "k.rop"), LAYOUTS])
+    program = rop_check.check([rop_syntax.parse(src, "k.rop"), LAYOUTS, *FACTS])
     return [d.message for d in program.diagnostics]
 
 
@@ -618,37 +647,45 @@ class ConstantTests(unittest.TestCase):
 
 
 class TakeRangeTests(unittest.TestCase):
-    """A cf.Each that moves a[first + k] into an owner-word array field is
-    the operands' range move (rop_cgen.take_range)"""
+    """own.TakeRange: the declared range move of the exact pushes and the
+    tuple display, and the verifier's rule for it"""
 
     @classmethod
     def setUpClass(cls):
         cls.program = rop_verify.load(rop_check.source_files())
 
-    def loop(self, macro: str) -> rop_model.Each:
+    def moves(self, macro: str) -> list[rop_model.Call]:
         graph = self.program.macros[macro].graph
-        return next(s for b in graph.blocks for s in b.stmts
-                    if isinstance(s, rop_model.Each))
+        return [s.value for b in graph.blocks for s in b.stmts
+                if isinstance(s, rop_model.Let) and s.value.callee == "own.TakeRange"]
 
-    def test_exact_pushes(self):
-        for macro, dest in [("frame.PushExact", None), ("frame.PushBoundExact", 1)]:
+    def test_the_macros_say_the_move(self):
+        for macro, dest, span, first in [("frame.PushExact", 0, "a", "first"),
+                                         ("frame.PushBoundExact", 1, "a", "first"),
+                                         ("obj.BuildTuple", 0, "items", 0)]:
             with self.subTest(macro):
-                move = rop_cgen.take_range(self.program, self.loop(macro))
-                self.assertIsNotNone(move)
-                self.assertEqual((move.span, move.first.name, move.ref.path),
-                                 ("a", "first", "Frame.slots"))
-                self.assertEqual(getattr(move.dest, "value", None), dest)
+                (move,) = self.moves(macro)
+                _, ref, a, start, _ = move.args
+                self.assertEqual((ref.index.value, a.name), (dest, span))
+                self.assertEqual(getattr(start, "name", getattr(start, "value", None)), first)
 
-    def test_other_bodies_stay_loops(self):
-        loop = self.loop("frame.PushExact")
-        # A body that does more than the move, or moves into a scalar array
-        extra = rop_model.Let("x", loop.body[1].type, rop_model.Call(
-            "own.Dup", (rop_model.Name("arg"),)))
-        self.assertIsNone(rop_cgen.take_range(
-            self.program, rop_model.Each(loop.index, loop.lo, loop.hi,
-                                         loop.body[:2] + (extra,) + loop.body[2:])))
-        self.assertIsNone(rop_cgen.take_range(
-            self.program, rop_model.Each(loop.index, loop.lo, loop.hi, loop.body[:2])))
+    def test_round_trip(self):
+        text = "own.TakeRange %c, Frame.slots[1], a[%first], %count"
+        self.assertIn(text, rop_print.print_file(
+            rop_syntax.parse_file(rop_check.ROP_DIR / "calls.rop")))
+
+    def test_a_moved_source_is_refused(self):
+        line = "  own.TakeRange %tv, Tuple.items[0], items[0], %size\n"
+        found = edited_messages(("displays.rop", line, line + line))
+        self.assertTrue(any("own.TakeRange tv, Tuple.items[0], items[...]: items is spent "
+                            "by own.TakeRange" in m for m in found), found)
+
+    def test_only_a_spending_macro_moves(self):
+        found = edited_messages(("displays.rop",
+                                 "  feedback()\n  spends(items)\n  ensures(result.obj.IsExact",
+                                 "  feedback()\n  ensures(result.obj.IsExact"))
+        self.assertTrue(any("a range move is in a macro that declares spends(items)" in m
+                            for m in found), found)
 
 
 LOCKED = """\
@@ -698,8 +735,6 @@ arm py.X.Any shared
 }
 """
 
-LOCK_LIB = [rop_syntax.parse_file(rop_check.ROP_DIR / "lib" / f"{name}.rop")
-            for name in ("facts", "val", "arith", "obj", "thread", "fb")]
 
 RUN_ROW = """
 extern helper @test_run(%v: B)
@@ -725,7 +760,7 @@ macro obj.TestInner(%v: B)
 
 
 def locked_program(src: str) -> rop_check.Program:
-    return rop_check.check([rop_syntax.parse(src, "x.rop"), LAYOUTS, *LOCK_LIB])
+    return rop_check.check([rop_syntax.parse(src, "x.rop"), LAYOUTS, *FACTS])
 
 
 def locked_messages(src: str) -> list[str]:
@@ -853,10 +888,7 @@ def edited_messages(*edits: tuple[str, str, str]) -> list[str]:
 
 TUPLE_ALLOC = "alloc(_PyRop_TupleAlloc sets(size))"
 BUILD_LOOP = """  %size = obj.LoadField %tv, Tuple.size : Size
-  cf.Each %k = 0 to %size {
-    %x = own.Take items[%k] : O
-    obj.InitField %tv, Tuple.items[%k], %x
-  }
+  own.TakeRange %tv, Tuple.items[0], items[0], %size
 """
 
 
@@ -984,7 +1016,7 @@ class AllocatorSetsTests(unittest.TestCase):
 
     def test_set_again(self):
         found = edited_messages(("displays.rop", BUILD_LOOP, BUILD_LOOP.replace(
-            "  cf.Each", "  obj.InitField %tv, Tuple.size, %size\n  cf.Each")))
+            "  own.TakeRange", "  obj.InitField %tv, Tuple.size, %size\n  own.TakeRange")))
         self.assertTrue(any(m.endswith("is already set") and "Tuple.size" in m
                             for m in found), found)
 
@@ -995,14 +1027,14 @@ class AllocatorSetsTests(unittest.TestCase):
                                        "alloc(_PyRop_TupleAlloc sets(items))")))
 
     def test_spending_macro_allocates_first(self):
-        # A take before the allocation leaves the implicit failure with the
+        # A take before an allocation leaves the implicit failure with the
         # span spent, which the caller's failure point would keep
         found = edited_messages(("displays.rop",
                                  "  %t = obj.Allocate Tuple, %n : O\n",
-                                 "  cf.Each %j = 0 to 1 {\n"
-                                 "    %y = own.Take items[%j] : O\n"
-                                 "    own.Close %y\n"
-                                 "  }\n"
+                                 "  %early = obj.Allocate Tuple, %n : O\n"
+                                 "  %ev = obj.As %early, Tuple : Obj<Tuple>\n"
+                                 "  own.TakeRange %ev, Tuple.items[0], items[0], %n\n"
+                                 "  own.Close %early\n"
                                  "  %t = obj.Allocate Tuple, %n : O\n"))
         self.assertTrue(any("a macro that spends(items) allocates before it takes any "
                             "of it" in m for m in found), found)
@@ -1046,12 +1078,9 @@ arm py.V.Take shared
 """
 
 
-VAL = rop_syntax.parse_file(rop_check.ROP_DIR / "lib" / "val.rop")
-
-
 class VacantHomeTests(unittest.TestCase):
     def test_verified(self):
-        program = rop_check.check([rop_syntax.parse(VACANT_READ, "v.rop"), LAYOUTS, VAL])
+        program = rop_check.check([rop_syntax.parse(VACANT_READ, "v.rop"), LAYOUTS, *FACTS])
         self.assertEqual([str(d) for d in program.diagnostics], [])
         self.assertEqual([d.message for d in rop_verify.verify(program)], [])
         self.assertEqual(diagnostics(VACANT_TAKE), [])
@@ -1060,7 +1089,7 @@ class VacantHomeTests(unittest.TestCase):
         src = VACANT_READ.replace(
             "  %present = val.Present %m : Bool\n  cf.Exit %present\n",
             "  %v = own.Dup %m : O\n  cf.Exit true\n")
-        program = rop_check.check([rop_syntax.parse(src, "v.rop"), LAYOUTS, VAL])
+        program = rop_check.check([rop_syntax.parse(src, "v.rop"), LAYOUTS, *FACTS])
         self.assertIn("m is Maybe<B>, expected B", [d.message for d in program.diagnostics])
 
     def test_a_maybe_owner_is_published_or_retired(self):

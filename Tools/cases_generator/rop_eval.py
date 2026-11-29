@@ -31,9 +31,10 @@ from typing import Protocol
 import rop_cgen
 import rop_expand
 import rop_layouts
-from rop_catalog import CONVENTIONS, BuiltinType, DebtKind, Fact, RowKind, Scalar, SchemaCtor
+import rop_facts
+from rop_catalog import CONVENTIONS, BuiltinType, DebtKind, RowKind, Scalar, SchemaCtor
 from rop_check import Program, enum_of_member, fixed_locals
-from rop_model import (DISCARD, Branch, BoolLit, Call, CallTerm, Cases, Exit, Expr, Extern,
+from rop_model import (DISCARD, Branch, BoolLit, Call, CallTerm, Cases, Exit, Operand, Extern,
                        FieldRef, Goto, Guard, HandleType, InlineKind, Let, Name, Nat, Null, Publish,
                        PtrKind, ScalarType, SchemaType, SpanLit, WordKind)
 
@@ -239,25 +240,25 @@ def exact_type(symbol: str):
     return model
 
 
-def holds(cx, fact: Fact, w: int, type_arg=None) -> bool:
-    "Whether the one-word fact holds of a word; a fact of the execution context holds"
-    if fact is Fact.nonnull or fact is Fact.present:
+def holds(cx, fact: str, w: int, type_arg=None) -> bool:
+    "Whether the one-word fact holds of a word"
+    if fact == rop_facts.PRESENT:
         return w != 0
-    if fact is Fact.object:
+    if fact == rop_facts.IS_OBJECT:
         return w != 0 and is_pointer_space(cx, w)
-    if fact is Fact.inline_int:
+    if fact == rop_facts.IS_INLINE_INT:
         return is_inline_int(cx, w)
-    if fact is Fact.inline_float:
+    if fact == rop_facts.IS_INLINE_FLOAT:
         return is_inline_float(cx, w)
-    if fact is Fact.inline_number:
+    if fact == rop_facts.IS_INLINE_NUMBER:
         return is_inline_int(cx, w) or is_inline_float(cx, w)
-    if fact is Fact.tagged_index:
+    if fact == rop_facts.IS_TAGGED_INDEX:
         return is_tagged_index(cx, w)
-    if fact is Fact.outside_i51:
+    if fact == rop_facts.INT_OUTSIDE_INLINE:
         return not (-(1 << 50) <= s64(w) < (1 << 50))
-    if fact is Fact.exact:
+    if fact == rop_facts.IS_EXACT:
         return exact_type(type_arg.value)(cx, w)
-    raise NotModelled(f"the fact {fact.value}")
+    raise NotModelled(f"the fact {fact}")
 
 
 def requires_hold(cx, x: Extern, args: list) -> bool:
@@ -492,7 +493,7 @@ class Interpreter:
             raise NotModelled(f"{x.name}: a transfer row")
         if x.contract.requires and not requires_hold(self.cx, x, args):
             raise Precondition(f"{self.arm.name}: {x.name} requires "
-                               + ", ".join(f"{r.fact.value}({', '.join(r.subjects)})"
+                               + ", ".join(rop_facts.fact_text(r.fact, r.type_arg, r.subjects)
                                            for r in x.contract.requires))
         fn = MODELS.get(x.name)
         if fn is not None:
@@ -504,7 +505,7 @@ class Interpreter:
             raise NotModelled(f"{x.name}: pending, no C body")
         return self.leaves.call(x, args)
 
-    def eval(self, e: Expr):
+    def eval(self, e: Operand | Call):
         if isinstance(e, (Nat, BoolLit)):
             return e.value
         if isinstance(e, Null):

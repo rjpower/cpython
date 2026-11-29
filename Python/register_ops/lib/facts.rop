@@ -1,14 +1,105 @@
-// Facts as predicates over the fields of lib/layouts.rop (jit.md §3.2),
-// each named by the test that computes it.  A fact's kill set is the fields
-// its definitions read, less a keeps(static) field compared with a static
-// type object.  A `test` macro computes one definition; a leaf that
-// establishes a fact names it in its review evidence.  The tag facts
-// (val.IsObject, val.IsInlineInt, ...) are tests of the word, with no field.
+// Every fact the language names (jit.md §3.2), each named by the test that
+// computes it.  A fact is a predicate over the fields of lib/layouts.rop, a
+// test of the word's encoding, or a fact of the execution context.  Its
+// kill set is the fields its definitions read, less a keeps(static) field
+// compared with a static type object; a test of the word reads no field.  A
+// `test` macro computes one definition; a leaf that establishes a fact
+// defined over fields names it in its review evidence.  `implies(...)`
+// states the facts that hold wherever the fact does.
+
+// Tests of the word (pycore_value.h)
+
+// The word holds a value: a present Maybe, a bound local
+fact val.Present(%m: Maybe<B>) {
+^entry:
+  %present = val.Present %m : Bool
+  cf.Exit %present
+}
+
+// The word is an object reference
+fact val.IsObject(%v: B)
+  implies(val.Present(v)) {
+^entry:
+  %object = val.IsObject %v : Bool
+  cf.Exit %object
+}
+
+// The word is an inline int
+fact val.IsInlineInt(%v: B)
+  implies(obj.IsExact(v, int)) {
+^entry:
+  %inline = val.BothInlineInt %v, %v : Bool
+  cf.Exit %inline
+}
+
+// The word is an inline float
+fact val.IsInlineFloat(%v: B)
+  implies(obj.IsExact(v, float)) {
+^entry:
+  %inline = val.BothInlineFloat %v, %v : Bool
+  cf.Exit %inline
+}
+
+// The word is an inline int or an inline float: what
+// PyValue_FloatOperandsCheck admits
+fact val.IsInlineNumber(%v: B)
+  implies(val.Present(v)) {
+^entry:
+  %int = val.BothInlineInt %v, %v : Bool
+  cf.Branch %int -> ^Yes, ^Float
+^Float:
+  %float = val.BothInlineFloat %v, %v : Bool
+  cf.Exit %float
+^Yes:
+  cf.Exit true
+}
+
+// The integer v is outside the inline int range
+fact val.IntOutsideInline(%v: I64) {
+^entry:
+  %outside = val.IntOutsideInline %v : Bool
+  cf.Exit %outside
+}
+
+// The cursor c holds a tagged index
+fact val.IsTaggedIndex(%c: B)
+  implies(val.Present(c)) {
+^entry:
+  %index = val.IsTaggedIndex %c : Bool
+  cf.Exit %index
+}
+
+// Facts of the execution context, which an arm's select items state at its
+// entry (rop_facts.SELECT_FACTS) and rows require.  They read no field.
+
+// The code runs in a thread frame
+fact thread_frame(%f: Frame);
+
+// The code runs in a generator-owned frame
+fact generator_frame(%f: Frame);
+
+// The frame is the evaluator's entry frame
+fact entry_frame(%f: Frame);
+
+// Every temporary of the frame but the operand is vacant
+fact vacant_scratch(%f: Frame);
+
+// The site's backedge polls
+fact interruptible(%s: Site);
+
+// The baseline JIT is on, so a backedge warms the code
+fact jit_on(%t: Thread);
+
+// The observing evaluator runs the word: an `observes` arm's entry
+fact instrumented(%s: Site);
+
+// Predicates over fields
 
 // v is an object whose type is exactly T.  An inline int or float word is
 // also obj.IsExact(v, int) or obj.IsExact(v, float): its encoding test reads
 // no field.
-fact obj.IsExact<T>(%v: B) {
+fact obj.IsExact<T>(%v: B)
+  implies(val.Present(v), val.IsObject(v) unless inline(T)) {
 ^entry:
   %is_object = val.IsObject %v : Bool
   cf.Branch %is_object -> ^Object, ^No
@@ -23,7 +114,8 @@ fact obj.IsExact<T>(%v: B) {
 }
 
 // o's type has the version that recipe r names
-fact obj.TypeIs(%o: Obj, %r: Recipe<Attr>) {
+fact obj.TypeIs(%o: Obj, %r: Recipe<Attr>)
+  implies(val.IsObject(o)) {
 ^entry:
   %type = obj.LoadField %o, Object.type : Obj<Type>
   %version = obj.LoadField %type, Type.version : U32
@@ -49,7 +141,8 @@ fact fb.ManagedDictRecipe(%r: Recipe<Attr>) {
 }
 
 // The inline values of o are valid: no dictionary has taken them over
-fact obj.HasValues(%o: Obj) {
+fact obj.HasValues(%o: Obj)
+  implies(val.IsObject(o)) {
 ^entry:
   %iv = obj.InlineValues %o : Obj<InlineValues>
   %valid = obj.LoadField %iv, InlineValues.valid : U8
@@ -68,7 +161,8 @@ fact fb.ShapeRead(%r: Recipe<Attr>) {
 // o's inline values have r's shape.  An owner has a shape only while its
 // inline values are valid, so the fact implies obj.HasValues(o); with
 // fb.ShapeRead(r) it proves r's slot filled.
-fact obj.ShapeIs(%o: Obj, %r: Recipe<Attr>) {
+fact obj.ShapeIs(%o: Obj, %r: Recipe<Attr>)
+  implies(obj.HasValues(o)) {
 ^entry:
   %iv = obj.InlineValues %o : Obj<InlineValues>
   %shape = obj.LoadField %iv, InlineValues.shape : U8
@@ -165,7 +259,8 @@ fact obj.UnicodeKeys(%k: Obj<DictKeys>) {
 }
 
 // Keys k are unicode keys of a combined table, which hold their values
-fact obj.CombinedKeys(%k: Obj<DictKeys>) {
+fact obj.CombinedKeys(%k: Obj<DictKeys>)
+  implies(obj.UnicodeKeys(k)) {
 ^entry:
   %kind = obj.LoadField %k, DictKeys.kind : U8
   %combined_kind = obj.DictKeysUnicode : U8
@@ -177,7 +272,8 @@ fact obj.CombinedKeys(%k: Obj<DictKeys>) {
 // reused, and every version a recipe holds was recorded on unicode keys (the
 // classifiers' review evidence), so with a recipe's version the fact implies
 // obj.UnicodeKeys(k).
-fact obj.KeysAre(%k: Obj<DictKeys>, %v: U32) {
+fact obj.KeysAre(%k: Obj<DictKeys>, %v: U32)
+  implies(obj.UnicodeKeys(k)) {
 ^entry:
   %version = obj.LoadField %k, DictKeys.version : U32
   %same = arith.Eq %version, %v : Bool

@@ -1,13 +1,12 @@
 """The closed catalogs of the register instruction definition language.
 
 Types, schemas, effects, exits, operand roles, checkpoint roles, debts,
-facts, row kinds, C conventions and head layouts.  Each catalog is closed:
+row kinds, C conventions and head layouts.  Each catalog is closed:
 a new runtime concept is a reviewed change here, never a free word in a
 `.rop` file.  The language reference is the F0 report's `language.md`.
 """
 
 import enum
-from collections.abc import Iterable
 from dataclasses import dataclass
 
 
@@ -398,143 +397,6 @@ LINEAR_HANDLES = frozenset({Handle.O, Handle.Err, Handle.Claim, Handle.Pin,
 LINEAR_SCHEMA_CTORS = frozenset({SchemaCtor.Ticket})
 
 
-class Fact(enum.Enum):
-    """Fact names.  F1 owns their meaning; F0 resolves the name, its number
-    of subjects (FACT_ARITY) and its type argument (FACT_TYPED)."""
-    nonnull = "nonnull"
-    present = "present"
-    object = "object"
-    inline_int = "inline_int"
-    inline_float = "inline_float"
-    # An inline int or an inline float: what PyValue_FloatOperandsCheck admits
-    inline_number = "inline_number"
-    exact = "exact"
-    outside_i51 = "outside_i51"
-    incrementable = "incrementable"
-    in_bounds = "in_bounds"
-    type_version = "type_version"
-    has_values = "has_values"
-    # fb.ValuesRecipe(r): recipe r was recorded on a type with inline values
-    values_recipe = "values_recipe"
-    # fb.ShapeRead(r): r is a shape read, whose slot its shape names filled
-    shape_read = "shape_read"
-    # obj.ShapeIs(o, r): o's inline values have r's shape
-    shape_is = "shape_is"
-    # obj.IsHeapType(t): type t has the heap-type flag, so it is a
-    # PyHeapTypeObject (layout HeapType's view)
-    heap_type = "heap_type"
-    # obj.SlotFilled(o, r), obj.SlotVacant(o, r): the inline value at r's
-    # offset holds a value, or none (obj.StoreFilledSlot, obj.FillSlot)
-    slot_filled = "slot_filled"
-    slot_vacant = "slot_vacant"
-    # obj.IsType(o): o is a type, or an instance of a metaclass (layout
-    # Type's view)
-    is_type = "is_type"
-    # fb.ManagedDictRecipe(r): recipe r was recorded on a type with a managed
-    # dictionary
-    managed_dict_recipe = "managed_dict_recipe"
-    # obj.UnicodeKeys(k): keys k have unicode entries; obj.CombinedKeys(k):
-    # they are a combined table's; obj.KeysAre(k, v): their version is v;
-    # obj.EntryIn(k, i): entry i is in use (obj.UnicodeEntry)
-    unicode_keys = "unicode_keys"
-    combined_keys = "combined_keys"
-    keys_are = "keys_are"
-    entry_in = "entry_in"
-    tagged_index = "tagged_index"
-    # frame.Space(t, fb): thread t's arena holds the frame of call entry fb's
-    # callee (frame.Allocate)
-    has_space = "has_space"
-    # Facts of the execution context that select evidence states
-    # (SELECT_FACTS) and rows require
-    thread_frame = "thread_frame"
-    generator_frame = "generator_frame"
-    entry_frame = "entry_frame"
-    vacant_scratch = "vacant_scratch"
-    interruptible = "interruptible"
-    jit_on = "jit_on"
-    # The observing evaluator runs the word: an `observes` arm's entry
-    instrumented = "instrumented"
-
-    @property
-    def arity(self) -> int:
-        return FACT_ARITY.get(self, 1)
-
-    @property
-    def typed(self) -> bool:
-        return self in FACT_TYPED
-
-    @property
-    def spelling(self) -> str:
-        """The name a fact is written with: the test that computes it, or
-        the context fact's own name"""
-        return FACT_TEST.get(self, self.value)
-
-
-# obj.InBounds(i, o): index i is within o's length; obj.TypeIs(o, r): o's
-# type has the version recipe r names
-FACT_ARITY = {Fact.in_bounds: 2, Fact.type_version: 2, Fact.has_space: 2, Fact.shape_is: 2,
-              Fact.keys_are: 2, Fact.entry_in: 2, Fact.slot_filled: 2, Fact.slot_vacant: 2}
-# obj.IsExact(v, T): v's type is exactly the builtin type T
-FACT_TYPED = frozenset({Fact.exact})
-# The facts that tests compute, written as the test: `obj.IsExact(v, T)`
-# (the type argument last), `val.IsObject(v)`; a definition writes its
-# type parameters `fact obj.IsExact<T>(%v: B)`
-FACT_TEST = {
-    Fact.exact: "obj.IsExact",
-    Fact.type_version: "obj.TypeIs",
-    Fact.in_bounds: "obj.InBounds",
-    Fact.has_values: "obj.HasValues",
-    Fact.values_recipe: "fb.ValuesRecipe",
-    Fact.shape_read: "fb.ShapeRead",
-    Fact.shape_is: "obj.ShapeIs",
-    Fact.heap_type: "obj.IsHeapType",
-    Fact.is_type: "obj.IsType",
-    Fact.slot_filled: "obj.SlotFilled",
-    Fact.slot_vacant: "obj.SlotVacant",
-    Fact.managed_dict_recipe: "fb.ManagedDictRecipe",
-    Fact.unicode_keys: "obj.UnicodeKeys",
-    Fact.combined_keys: "obj.CombinedKeys",
-    Fact.keys_are: "obj.KeysAre",
-    Fact.entry_in: "obj.EntryIn",
-    Fact.object: "val.IsObject",
-    Fact.nonnull: "val.IsNonNull",
-    Fact.present: "val.Present",
-    Fact.inline_int: "val.IsInlineInt",
-    Fact.inline_float: "val.IsInlineFloat",
-    Fact.inline_number: "val.IsInlineNumber",
-    Fact.outside_i51: "val.IntOutsideInline",
-    Fact.tagged_index: "val.IsTaggedIndex",
-    Fact.has_space: "frame.Space",
-}
-TEST_FACT = {name: fact for fact, name in FACT_TEST.items()}
-
-
-def fact_text(fact: Fact, type_arg: "BuiltinType | None", subjects: Iterable[str]) -> str:
-    """A use of a fact as written: `obj.IsExact(v, int)`, `thread_frame(frame)`"""
-    args = list(subjects)
-    if fact in FACT_TEST:
-        return f"{fact.spelling}({', '.join(args + ([type_arg.name] if type_arg else []))})"
-    t = f"<{type_arg.name}>" if type_arg else ""
-    return f"{fact.value}{t}({', '.join(args)})"
-
-
-# The facts each select item states at the arm's entry, and their subjects:
-# an environment name, the family operand of that name, or OPTIONAL, which
-# stands for each of the family's Maybe<Src> operands.  The other items
-# choose a body and state no fact.
-OPTIONAL = "*optional"
-SELECT_FACTS: dict[Select, tuple[tuple[Fact, str], ...]] = {
-    Select.thread_frame: ((Fact.thread_frame, "frame"),),
-    Select.generator_frame: ((Fact.generator_frame, "frame"),),
-    Select.entry_frame: ((Fact.entry_frame, "frame"),),
-    Select.vacant_scratch: ((Fact.vacant_scratch, "frame"),),
-    Select.interruptible: ((Fact.interruptible, "site"),),
-    Select.jit_on: ((Fact.jit_on, "thread"),),
-    Select.bound: ((Fact.nonnull, "local"),),
-    Select.present: ((Fact.present, OPTIONAL),),
-}
-
-
 class BuiltinType(enum.Enum):
     """The builtin types a fact may name, and their C type objects (the
     names an `exact(...)` fact uses), so a check compares them directly."""
@@ -574,14 +436,16 @@ class BuiltinType(enum.Enum):
     super = "PySuper_Type"
     object = "PyBaseObject_Type"
 
+    @enum.property
+    def inline(self) -> bool:
+        """A value of the type may be an inline word rather than an object
+        (pycore_value.h): its encoding states its type, with no field"""
+        return self in INLINE_TYPES
 
-# A value with one of these facts owns no count: an inline word, or an
-# immortal object, whose references always carry Py_TAG_REFCNT
-# (pycore_value.h).  Retiring it closes nothing.
-UNCOUNTED_FACTS = frozenset({
-    (Fact.inline_int, None), (Fact.inline_float, None), (Fact.inline_number, None),
-    (Fact.exact, BuiltinType.bool), (Fact.exact, BuiltinType.NoneType),
-})
+
+INLINE_TYPES = frozenset({BuiltinType.int, BuiltinType.float})
+
+
 
 
 # Encoding.  A family's encoding is derived from its operand types (V8

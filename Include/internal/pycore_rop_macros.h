@@ -16,23 +16,25 @@
 static inline bool
 _PyAttr_AdmittedStoreShape(const _PyFbAttr *f, _PyAttrRecipe *out)
 {
+    bool shapes_built;
     uint32_t tv;
     bool live;
     uint32_t owner_shape;
     uint32_t slot;
     uint32_t next_shape;
     _PyAttrRecipe r;
-    if (_PyAttr_ShapesBuilt()) {
-        goto L_Version;
+    shapes_built = _PyAttr_ShapesBuilt();
+    if (Py_UNLIKELY(!(shapes_built))) {
+        goto L_Absent;
     }
-    goto L_Absent;
+    goto L_Version;
     L_Version:
     tv = (f)->type_version;
     live = (tv != 0);
-    if (live) {
-        goto L_Hit;
+    if (Py_UNLIKELY(!(live))) {
+        goto L_Absent;
     }
-    goto L_Absent;
+    goto L_Hit;
     L_Absent:
     return false;
     L_Hit:
@@ -48,7 +50,7 @@ static inline bool
 _PyAttr_HintStoreReady(PyObject *o, PyObject *n, _PyAttrRecipe r)
 {
     bool is_managed_dict_recipe4_managed;
-    bool is_managed_dict_recipe_r3;
+    bool is_managed_dict_recipe;
     const PyDictObject * d;
     bool has_dict;
     const PyDictKeysObject * hinted_slot1_k;
@@ -56,11 +58,11 @@ _PyAttr_HintStoreReady(PyObject *o, PyObject *n, _PyAttrRecipe r)
     size_t has_entry3_n;
     size_t has_entry3_index;
     bool has_entry3_in;
-    bool has_entry_r2;
+    bool hinted_slot1_has_entry;
     uint8_t is_unicode_keys2_kind;
     uint8_t is_unicode_keys2_general;
     bool is_unicode_keys2_unicode;
-    bool is_unicode_keys_r1;
+    bool hinted_slot1_is_unicode_keys;
     const PyDictUnicodeEntry * hinted_slot1_e;
     const PyObject * hinted_slot1_key;
     bool hinted_slot1_named;
@@ -71,18 +73,22 @@ _PyAttr_HintStoreReady(PyObject *o, PyObject *n, _PyAttrRecipe r)
     const PyDictValues * hinted_slot1_values;
     bool hinted_slot1_split;
     PyValueBorrow hinted_slot1_item;
+    bool hinted_slot1_present2;
     const PyDictUnicodeEntry * e;
     PyValueBorrow hinted_slot1_split_item;
+    bool hinted_slot1_present;
+    PyDictValues * arg1;
+    uint32_t arg2;
     const PyDictValues * values;
     uint32_t i;
     goto L_is_managed_dict_recipe4_entry;
     L_is_managed_dict_recipe4_entry:
     is_managed_dict_recipe4_managed = (r).managed_dict;
-    is_managed_dict_recipe_r3 = is_managed_dict_recipe4_managed;
+    is_managed_dict_recipe = is_managed_dict_recipe4_managed;
     goto L_is_managed_dict_recipe4_rest;
     L_is_managed_dict_recipe4_rest:
-    (void)is_managed_dict_recipe_r3;
-    if (is_managed_dict_recipe_r3) {
+    (void)is_managed_dict_recipe;
+    if (is_managed_dict_recipe) {
         goto L_Managed;
     }
     goto L_No;
@@ -103,11 +109,11 @@ _PyAttr_HintStoreReady(PyObject *o, PyObject *n, _PyAttrRecipe r)
     has_entry3_n = FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyDictKeysObject *)(hinted_slot1_k))->dk_nentries);
     has_entry3_index = ((size_t)(hinted_slot1_i) + (size_t)(0));
     has_entry3_in = ((uint64_t)(has_entry3_index) < (uint64_t)(has_entry3_n));
-    has_entry_r2 = has_entry3_in;
+    hinted_slot1_has_entry = has_entry3_in;
     goto L_has_entry3_rest;
     L_has_entry3_rest:
-    (void)has_entry_r2;
-    if (has_entry_r2) {
+    (void)hinted_slot1_has_entry;
+    if (hinted_slot1_has_entry) {
         goto L_hinted_slot1_In;
     }
     goto L_hinted_slot1_No;
@@ -117,11 +123,11 @@ _PyAttr_HintStoreReady(PyObject *o, PyObject *n, _PyAttrRecipe r)
     is_unicode_keys2_kind = ((PyDictKeysObject *)(hinted_slot1_k))->dk_kind;
     is_unicode_keys2_general = ((uint8_t)(DICT_KEYS_GENERAL));
     is_unicode_keys2_unicode = (is_unicode_keys2_kind != is_unicode_keys2_general);
-    is_unicode_keys_r1 = is_unicode_keys2_unicode;
+    hinted_slot1_is_unicode_keys = is_unicode_keys2_unicode;
     goto L_is_unicode_keys2_rest;
     L_is_unicode_keys2_rest:
-    (void)is_unicode_keys_r1;
-    if (is_unicode_keys_r1) {
+    (void)hinted_slot1_is_unicode_keys;
+    if (hinted_slot1_is_unicode_keys) {
         goto L_hinted_slot1_Unicode;
     }
     goto L_hinted_slot1_No;
@@ -151,7 +157,8 @@ _PyAttr_HintStoreReady(PyObject *o, PyObject *n, _PyAttrRecipe r)
     goto L_hinted_slot1_Combined;
     L_hinted_slot1_Combined:
     hinted_slot1_item = PyValue_Borrow(((PyDictUnicodeEntry *)(hinted_slot1_e))->me_value);
-    if (_PyValue_BorrowPresent(hinted_slot1_item)) {
+    hinted_slot1_present2 = _PyValue_BorrowPresent(hinted_slot1_item);
+    if (hinted_slot1_present2) {
         goto L_hinted_slot1_CombinedFilled;
     }
     goto L_hinted_slot1_No;
@@ -163,7 +170,8 @@ _PyAttr_HintStoreReady(PyObject *o, PyObject *n, _PyAttrRecipe r)
     return true;
     L_hinted_slot1_Split:
     hinted_slot1_split_item = PyValue_Borrow(((PyDictValues *)(hinted_slot1_values))->values[hinted_slot1_i]);
-    if (_PyValue_BorrowPresent(hinted_slot1_split_item)) {
+    hinted_slot1_present = _PyValue_BorrowPresent(hinted_slot1_split_item);
+    if (hinted_slot1_present) {
         goto L_hinted_slot1_SplitFilled;
     }
     goto L_hinted_slot1_No;
@@ -172,8 +180,10 @@ _PyAttr_HintStoreReady(PyObject *o, PyObject *n, _PyAttrRecipe r)
     L_No:
     return false;
     L_hinted_slot1_SplitFilled:
-    values = hinted_slot1_values;
-    i = hinted_slot1_i;
+    arg1 = hinted_slot1_values;
+    arg2 = hinted_slot1_i;
+    values = arg1;
+    i = arg2;
     goto L_Split;
     L_Split:
     (void)values;
@@ -194,6 +204,7 @@ _PyRop_RecursionBudget(PyThreadState *t)
 static inline bool
 _PyAttr_AdmittedShape(const _PyFbAttr *f, _PyAttrRecipe *out)
 {
+    bool shapes_built;
     uint32_t tv;
     bool live;
     uint32_t read;
@@ -201,24 +212,25 @@ _PyAttr_AdmittedShape(const _PyFbAttr *f, _PyAttrRecipe *out)
     uint32_t owner_shape;
     uint32_t slot;
     _PyAttrRecipe r;
-    if (_PyAttr_ShapesBuilt()) {
-        goto L_Version;
+    shapes_built = _PyAttr_ShapesBuilt();
+    if (Py_UNLIKELY(!(shapes_built))) {
+        goto L_Absent;
     }
-    goto L_Absent;
+    goto L_Version;
     L_Version:
     tv = (f)->type_version;
     live = (tv != 0);
-    if (live) {
-        goto L_Kind;
+    if (Py_UNLIKELY(!(live))) {
+        goto L_Absent;
     }
-    goto L_Absent;
+    goto L_Kind;
     L_Kind:
     read = (f)->read_kind;
     shape_read = (read == ROP_FBREAD_SHAPE);
-    if (shape_read) {
-        goto L_Hit;
+    if (Py_UNLIKELY(!(shape_read))) {
+        goto L_Absent;
     }
-    goto L_Absent;
+    goto L_Hit;
     L_Absent:
     return false;
     L_Hit:
@@ -244,10 +256,10 @@ _PyAttr_AdmittedRecipe(const _PyFbAttr *f, _PyAttrRecipe *out)
     cv = (f)->dict_version;
     versions = ((uint32_t)(tv) | (uint32_t)(cv));
     live = (versions != 0);
-    if (live) {
-        goto L_Hit;
+    if (Py_UNLIKELY(!(live))) {
+        goto L_Absent;
     }
-    goto L_Absent;
+    goto L_Hit;
     L_Absent:
     return false;
     L_Hit:
@@ -268,10 +280,10 @@ _PyAttr_AdmittedMethod(const _PyFbAttr *f, _PyAttrRecipe *out)
     _PyAttrRecipe r;
     tv = (f)->type_version;
     live = (tv != 0);
-    if (live) {
-        goto L_Hit;
+    if (Py_UNLIKELY(!(live))) {
+        goto L_Absent;
     }
-    goto L_Absent;
+    goto L_Hit;
     L_Absent:
     return false;
     L_Hit:
@@ -290,10 +302,10 @@ _PyAttr_AdmittedInstanceSlot(const _PyFbAttr *f, _PyAttrRecipe *out)
     _PyAttrRecipe r;
     tv = (f)->type_version;
     live = (tv != 0);
-    if (live) {
-        goto L_Hit;
+    if (Py_UNLIKELY(!(live))) {
+        goto L_Absent;
     }
-    goto L_Absent;
+    goto L_Hit;
     L_Absent:
     return false;
     L_Hit:
@@ -312,10 +324,10 @@ _PyGlobal_AdmittedModule(const _PyFbGlobal *f, _PyGlobalRecipe *out)
     _PyGlobalRecipe r;
     gv = (f)->globals_version;
     live = (gv != 0);
-    if (live) {
-        goto L_Hit;
+    if (Py_UNLIKELY(!(live))) {
+        goto L_Absent;
     }
-    goto L_Absent;
+    goto L_Hit;
     L_Absent:
     return false;
     L_Hit:
@@ -336,17 +348,17 @@ _PyGlobal_AdmittedBuiltin(const _PyFbGlobal *f, _PyGlobalRecipe *out)
     _PyGlobalRecipe r;
     gv = (f)->globals_version;
     live = (gv != 0);
-    if (live) {
-        goto L_Builtins;
+    if (Py_UNLIKELY(!(live))) {
+        goto L_Absent;
     }
-    goto L_Absent;
+    goto L_Builtins;
     L_Builtins:
     bv = (f)->builtins_version;
     both = (bv != 0);
-    if (both) {
-        goto L_Hit;
+    if (Py_UNLIKELY(!(both))) {
+        goto L_Absent;
     }
-    goto L_Absent;
+    goto L_Hit;
     L_Absent:
     return false;
     L_Hit:

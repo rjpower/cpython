@@ -394,22 +394,6 @@ call_take_fields(PyValue *slots, uint64_t fields, unsigned int locals,
 #undef CALL_TAKE
 }
 
-/* own.Take a[k] of an Args operand (rop_cgen): the owner of operand k of
- * the call at head; a temporary moves out of its home, a local is counted. */
-static inline Py_ALWAYS_INLINE PyValue
-_PyRop_TakeOperand(_PyInterpreterFrame *frame, const _PyIRWord *head, Py_ssize_t k)
-{
-    _PyIRWord ops = head[1 + k / IR_OPERANDS_PER_WORD];
-    int s = (int)(k % IR_OPERANDS_PER_WORD);
-    PyValue *home = &_PyFrame_Slots(frame)[(ops >> (16 + 12 * s)) & IR_FIELD_MAX];
-    PyValue value = *home;
-    if ((ops >> (9 + s)) & 1) {
-        return PyValue_DUP(value);
-    }
-    *home = PyValue_NULL;
-    return value;
-}
-
 Py_NO_INLINE void
 _PyEval_call_take_loop(PyValue *slots, const _PyIRWord *head, int first, int count,
                PyValue *dest);
@@ -427,9 +411,10 @@ call_take_operands(PyValue *slots, const _PyIRWord *head, int first, int count,
     _PyEval_call_take_loop(slots, head, first, count, dest);
 }
 
-/* A cf.Each that moves operands first .. first + count - 1 of the call at
- * head into dest (rop_cgen.take_range): the owners, as own.Take a[k] takes
- * each, read one operand word per IR_OPERANDS_PER_WORD operands. */
+/* own.TakeRange of an Args operand (rop_cgen): the owners of operands
+ * first .. first + count - 1 of the call at head move into dest, a
+ * temporary out of its home and a local counted, as own.Take takes each,
+ * read one operand word per IR_OPERANDS_PER_WORD operands. */
 static inline Py_ALWAYS_INLINE void
 _PyRop_TakeRange(_PyInterpreterFrame *frame, const _PyIRWord *head, int first, int count,
                  PyValue *dest)

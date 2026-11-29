@@ -36,19 +36,22 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from rop_catalog import (AccessMode, BuiltinType, DebtKind, Effect, ExcRole, Fact, fact_text,
+import rop_facts
+from rop_facts import FactT, GraphFacts, Point as FactPoint, PointFacts, fact_text, implied
+from rop_catalog import (AccessMode, BuiltinType, DebtKind, Effect, ExcRole,
                          FrameRole, Handle, Mutability, PcRole, Region, SchemaCtor, Wrap)
 from rop_check import (COLD_EXITS, CONVENTIONS, CANDIDATE, COUNT, FRAME_ALLOCATE, ROP_DIR,
+                       TAKE_RANGE,
                        UNWRAP, source_files, Program, feedback_schemas,
-                       is_linear, is_source, result_cases)
+                       is_source, result_cases)
 import rop_check
 from rop_model import (GuardedKind, RESULT_CASE, Arm, Binding, Block, BoolLit, Branch, Call,
                        EffectDecl,
-                       CallTerm, Cases, Contract, Diagnostic, Each, Exit, Expr, Extern,
-                       FactUse, Family, Goto, Guard, HandleType, Let, Macro, Name, Nat,
+                       CallTerm, Cases, Contract, Diagnostic, Each, Exit, Operand, Extern,
+                       FactUse, Family, Goto, Guard, HandleType, Let, Macro, NOWHERE, Name, Nat,
                        Null, Param, Point, Publish, Returns, SchemaType, SpanLit, SrcSpan,
                        Target, Type, WordKind, WrapType, DISCARD, ENTRY, Edge, EdgeLabel, Freq, Graph,
-                       Resume, Stmt, flat_stmts, term_edges, with_edges, ALLOC_FAILED, Debt)
+                       Resume, Stmt, flat_stmts, is_linear, term_edges, with_edges, ALLOC_FAILED, Debt)
 import rop_alloc
 from rop_alloc import ALLOC_PENDING
 from rop_print import effect_text, exit_label, expr_text, op_label, type_text
@@ -108,11 +111,6 @@ HOME_KILLS = frozenset({Effect.switches_frame})
 # The effects an adaptation row or macro may have before `again`
 ADAPTATION = frozenset({Effect.reads, Effect.writes, Effect.allocates})
 
-# Facts of mutable heap state: they die at every KILLS site.  The others
-# are properties of the value itself (a static type refuses __class__
-# assignment), and live as long as the value is held.
-HEAP_FACTS = frozenset({Fact.type_version, Fact.has_values, Fact.in_bounds, Fact.shape_is})
-
 # Types of borrowed references: a value that may be freed or replaced
 REFERENCE_HANDLES = frozenset({Handle.B, Handle.Obj, Handle.Fun, Handle.Gen,
                                Handle.Code})
@@ -124,45 +122,6 @@ CONTROL_HANDLES = frozenset({Handle.Head})
 # frame: compiled code may still be running in the frame's unit
 MARK_DEPARTURE = "mark_departure"
 DEPARTING_EXITS = frozenset({"return", "yield"})
-
-
-@dataclass(frozen=True, slots=True)
-class FactT:
-    """A fact of value identities (canonical names)."""
-    fact: Fact
-    type_arg: BuiltinType | None
-    subjects: tuple[str, ...]
-
-    def text(self) -> str:
-        return fact_text(self.fact, self.type_arg, self.subjects)
-
-
-def implied(f: FactT) -> set[FactT]:
-    """f and the facts it implies (regions89 design 1.1)."""
-    out = {f}
-    v = f.subjects[0]
-    one = (v,)
-    if f.fact == Fact.inline_int:
-        out |= {FactT(Fact.exact, BuiltinType.int, one), FactT(Fact.nonnull, None, one)}
-    elif f.fact == Fact.inline_float:
-        out |= {FactT(Fact.exact, BuiltinType.float, one),
-                FactT(Fact.nonnull, None, one)}
-    elif f.fact == Fact.exact:
-        out.add(FactT(Fact.nonnull, None, one))
-        if f.type_arg not in (BuiltinType.int, BuiltinType.float):
-            out.add(FactT(Fact.object, None, one))
-    elif f.fact in (Fact.type_version, Fact.has_values):
-        out |= {FactT(Fact.object, None, one), FactT(Fact.nonnull, None, one)}
-    elif f.fact == Fact.shape_is:
-        # An owner has a shape only while its inline values are valid
-        out |= implied(FactT(Fact.has_values, None, one))
-    elif f.fact in (Fact.combined_keys, Fact.keys_are):
-        # A combined table's keys are unicode keys; a keys version that a
-        # recipe holds was recorded on unicode keys (lib/facts.rop)
-        out.add(FactT(Fact.unicode_keys, None, one))
-    elif f.fact in (Fact.object, Fact.tagged_index, Fact.present, Fact.inline_number):
-        out.add(FactT(Fact.nonnull, None, one))
-    return out
 
 
 class RefKind(enum.Enum):
@@ -250,20 +209,21 @@ class State:
     # which the closes and their drain precede as its tail, and die at the
     # next statement (run_block)
     exit_facts: frozenset[FactT] = frozenset()
+    # The facts that each test value's truth proves (`%t = obj.TypeIs %o,
+    # %r`), as they stood when the test ran: cf.Check %t and cf.Branch %t
+    # grant them, and they die by the same kills as `facts`
+    tests: dict[str, frozenset[FactT]] = field(default_factory=dict)
 
     def copy(self) -> "State":
         return State(dict(self.live), dict(self.gone), dict(self.homes), set(self.facts),
                      dict(self.refs), dict(self.dead), dict(self.alias), self.action,
                      self.commit, self.points, self.published, self.marked, self.pending,
-                     dict(self.fresh), self.exit_facts)
+                     dict(self.fresh), self.exit_facts, dict(self.tests))
 
     def canonical(self, name: str) -> str:
         while name in self.alias:
             name = self.alias[name]
         return name
-
-    def add_fact(self, f: FactT) -> None:
-        self.facts |= implied(f)
 
     def has(self, f: FactT) -> bool:
         return f in self.facts or f in self.exit_facts
@@ -314,9 +274,8 @@ class Walk:
     # reach (label_edge, reach_point)
     labels: dict[EdgeKey, Resume] = field(default_factory=dict)
     reached: dict[EdgeKey, set[str | None]] = field(default_factory=dict)
-    # The kill set of each fact, derived from its definitions (None: a fact
-    # with no definition, which dies at every heap kill)
-    kill_sets: dict[Fact, frozenset[str] | None] = field(default_factory=dict)
+    # The kill set of each fact, derived from its definitions
+    kill_sets: dict[str, frozenset[str]] = field(default_factory=dict)
     # Every let of the graph, loop bodies included, and the loop indices: a
     # loop bound is traced through them (check_bound)
     lets: dict[str, Let] = field(default_factory=dict)
@@ -325,8 +284,12 @@ class Walk:
     loops: int = 0
     # The state entering each generated failure block (derive_alloc_points)
     failures: dict[str, State] = field(default_factory=dict)
+    # The facts before each statement and terminator, when the walk records
+    # them for the lowering (check_graph), and the point being walked
+    recorded: dict[FactPoint, PointFacts] | None = None
+    at: FactPoint = ("", ())
 
-    def kills_of(self, fact: Fact) -> frozenset[str] | None:
+    def kills_of(self, fact: str) -> frozenset[str]:
         if fact not in self.kill_sets:
             self.kill_sets[fact] = rop_layouts.kill_fields(
                 self.program.layouts, self.program.macros, fact)
@@ -437,21 +400,21 @@ EDGE_OF_EXIT = {"next": EDGE_NEXT, "enter": EDGE_NEXT, "yield": EDGE_NEXT,
 
 
 def verify(program: Program, exit_points: dict[str, frozenset[tuple[int, str | None]]]
-           | None = None, labelled: dict[str, Graph] | None = None
-           ) -> tuple[Diagnostic, ...]:
+           | None = None, labelled: dict[str, Graph] | None = None,
+           facts: dict[str, GraphFacts] | None = None) -> tuple[Diagnostic, ...]:
     """The checker's diagnostics for every arm and macro graph whose
     definition passed the structural checks; `exit_points` receives each
-    arm's (edge, point) pairs, and `labelled` each graph with its edges'
-    labels."""
+    arm's (edge, point) pairs, `labelled` each graph with its edges'
+    labels, and `facts` the facts at each point of each graph."""
     program, derived = derive_alloc_points(program)
     out: list[Diagnostic] = list(derived)
     broken = {d.definition for d in program.diagnostics} | {d.definition for d in out}
     for name, macro in program.macros.items():
         if macro.graph is not None and name not in broken and name in program.graphs:
-            out += check_graph(program, name, None, macro, labelled=labelled)
+            out += check_graph(program, name, None, macro, labelled=labelled, facts=facts)
     for name, arm in [*program.arms.items(), *program.completions.items()]:
         if name not in broken and name in program.graphs:
-            out += check_graph(program, name, arm, None, exit_points, labelled)
+            out += check_graph(program, name, arm, None, exit_points, labelled, facts)
     out += check_families(program, broken)
     out += check_tests(program, broken)
     return tuple(sorted(rop_check.without_member_repeats(out, program.locals_sets),
@@ -460,15 +423,32 @@ def verify(program: Program, exit_points: dict[str, frozenset[tuple[int, str | N
 
 def load(paths: Iterable[Path]) -> Program:
     """Parse, check structure, then verify."""
-    program, derived = derive_alloc_points(rop_check.load(paths))
+    program = verified(rop_check.load(paths))
+    return replace(program, diagnostics=tuple(sorted(
+        program.diagnostics + named_facts(program), key=rop_check.diagnostic_order)))
+
+
+def verified(program: Program) -> Program:
+    """A checked program verified: its derived points, its diagnostics, its
+    graphs with their edges' labels, and the exit points and the facts at
+    each point of each graph that the lowering reads"""
+    program, derived = derive_alloc_points(program)
     exit_points: dict[str, frozenset[tuple[int, str | None]]] = {}
     labelled: dict[str, Graph] = {}
+    facts: dict[str, GraphFacts] = {}
     # verify derives again only what the first derivation left: a macro's
     # failure blocks, whose findings it repeats
-    found = tuple(dict.fromkeys(derived + verify(program, exit_points, labelled)))
+    found = tuple(dict.fromkeys(derived + verify(program, exit_points, labelled, facts)))
     return replace(program, diagnostics=tuple(sorted(
         program.diagnostics + found, key=rop_check.diagnostic_order)),
-        exit_points=exit_points, **with_labels(program, labelled))
+        exit_points=exit_points, facts=facts, **with_labels(program, labelled))
+
+
+def named_facts(program: Program) -> tuple[Diagnostic, ...]:
+    """The facts the generator's rules name (rop_facts.NAMED) are declared"""
+    return tuple(Diagnostic(NOWHERE, "lib/facts.rop", f"{Rule.facts.value}: the generator "
+                            f"names fact {n}, which no `fact` declaration declares")
+                 for n in sorted(rop_facts.NAMED - set(program.layouts.facts)))
 
 
 def with_labels(program: Program, labelled: Mapping[str, Graph]) -> dict[str, dict]:
@@ -506,19 +486,19 @@ def check_tests(program: Program, broken: set[str]) -> list[Diagnostic]:
         if m.graph is None or m.name in broken:
             continue
         for f in m.test:
-            if f.fact in lays.facts and not rop_layouts.test_matches(
-                    lays, program.macros, m, f.fact, f.subjects, f.type_arg):
+            if not rop_layouts.test_matches(lays, program.macros, m, f.fact, f.subjects,
+                                            f.type_arg):
                 text = FactT(f.fact, f.type_arg, f.subjects).text()
                 out.append(Diagnostic(f.span, m.name, f"{Rule.facts.value}: the body of "
                                       f"{m.name} does not compute {text} as a fact "
-                                      f"{f.fact.spelling} definition states it"))
+                                      f"{f.fact} definition states it"))
     for x in program.externs.values():
         if x.c is None:
             continue
         review = " ".join(e.text for e in x.c.evidence if e.key == "review")
         for f in x.test:
             text = FactT(f.fact, f.type_arg, f.subjects).text()
-            if f.fact in lays.facts and text not in review:
+            if rop_layouts.kill_fields(lays, program.macros, f.fact) and text not in review:
                 out.append(Diagnostic(f.span, x.name, f"{Rule.facts.value}: {x.name} "
                                       f"establishes {text}, which is defined over fields: "
                                       "its review evidence names it"))
@@ -587,10 +567,15 @@ def new_walk(program: Program, name: str, arm: Arm | None, macro: Macro | None
 
 def check_graph(program: Program, name: str, arm: Arm | None, macro: Macro | None,
                 exit_points: dict[str, frozenset[tuple[int, str | None]]] | None = None,
-                labelled: dict[str, Graph] | None = None) -> list[Diagnostic]:
+                labelled: dict[str, Graph] | None = None,
+                facts: dict[str, GraphFacts] | None = None) -> list[Diagnostic]:
     w, graph, homes = new_walk(program, name, arm, macro)
     contract = w.contract
+    if facts is not None:
+        w.recorded = {}
     walk(w, entry_state(w, homes))
+    if w.recorded is not None:
+        facts[name] = GraphFacts(w.recorded)
     check_cold_edges(w)
     if arm is not None:
         check_alloc_raises(w, arm)
@@ -750,7 +735,7 @@ def entry_state(w: Walk, params: tuple[Param, ...]) -> State:
             st.homes[p.name] = HomeState(Home.intact)
     if w.family is None:
         for f in w.contract.requires:
-            st.add_fact(FactT(f.fact, f.type_arg, f.subjects))
+            add_fact(w, st, FactT(f.fact, f.type_arg, f.subjects))
         return st
     # The static evidence that selected the arm, and the instrumentation
     # that runs an observed wrapper, hold at its entry
@@ -758,9 +743,9 @@ def entry_state(w: Walk, params: tuple[Param, ...]) -> State:
     if arm.completion is not None:
         completion_state(w, st, arm)
     for fact, subject in rop_check.select_facts(w.family, arm):
-        st.add_fact(FactT(fact, None, (subject,)))
+        add_fact(w, st, FactT(fact, None, (subject,)))
     if arm.observes:
-        st.add_fact(FactT(Fact.instrumented, None, ("site",)))
+        add_fact(w, st, FactT(rop_facts.INSTRUMENTED, None, ("site",)))
     return st
 
 
@@ -818,9 +803,13 @@ def run_stmt(w: Walk, st: State, s: Stmt) -> None:
 
 def run_block(w: Walk, b: Block, st: State,
               incoming: dict[str, list[tuple[str, State]]]) -> None:
-    for s in b.stmts:
+    for i, s in enumerate(b.stmts):
         st.exit_facts = frozenset()
+        w.at = (b.label, (i,))
+        record(w, st)
         run_stmt(w, st, s)
+    w.at = (b.label, (len(b.stmts),))
+    record(w, st)
     t = b.term
     if isinstance(t, Goto):
         flow(w, st.copy(), t.target, [], incoming, b.label)
@@ -829,8 +818,8 @@ def run_block(w: Walk, b: Block, st: State,
         yes = st.copy()
         no = st.copy()
         for f in facts:
-            yes.add_fact(f)
-            tok = no.live.get(f.subjects[0]) if f.fact == Fact.present else None
+            add_fact(w, yes, f)
+            tok = no.live.get(f.subjects[0]) if f.fact == rop_facts.PRESENT else None
             if tok is not None:
                 no.live[f.subjects[0]] = replace(tok, absent=True)
         for i, (e, out) in enumerate(((t.if_true, yes), (t.if_false, no))):
@@ -841,6 +830,12 @@ def run_block(w: Walk, b: Block, st: State,
         do_status_call(w, st, t, b.label, incoming)
     else:
         do_exit(w, st, t, b.label in w.transfers)
+
+
+def record(w: Walk, st: State) -> None:
+    """The facts in force at the point being walked, for the lowering"""
+    if w.recorded is not None:
+        w.recorded[w.at] = PointFacts(frozenset(st.facts | st.exit_facts), dict(st.alias))
 
 
 def flow(w: Walk, st: State, target: Target, prefix: list[tuple[str, Type]],
@@ -951,6 +946,7 @@ def merge(w: Walk, b: Block, edges: list[tuple[str, State]]) -> State:
     for s in states[1:]:
         out.facts &= s.facts
         out.exit_facts &= s.exit_facts
+        out.tests = {k: v & s.tests[k] for k, v in out.tests.items() if k in s.tests}
         out.fresh = {k: v for k, v in out.fresh.items() if s.fresh.get(k) == v}
         out.live = {k: v for k, v in out.live.items() if k in s.live}
         out.gone.update(s.gone)
@@ -1024,9 +1020,10 @@ def check_not_out(w: Walk, name: str, span: SrcSpan) -> None:
                  f"{type_text(w.operands[group])}: the word defines it")
 
 
-def value(w: Walk, st: State, e: Expr, want: Type | None = None,
+def value(w: Walk, st: State, e: Operand | Call, want: Type | None = None,
           name: str | None = None) -> str | None:
-    """Evaluate e: its value identity, or None for a literal."""
+    """Evaluate an operand or a let's operation: its value identity, or None
+    for a literal."""
     if isinstance(e, Name):
         check_alive(w, st, e.name, e.span)
         check_not_out(w, e.name, e.span)
@@ -1050,33 +1047,37 @@ def value(w: Walk, st: State, e: Expr, want: Type | None = None,
     return call_value(w, st, e, name)
 
 
-INDEXED_TAKE = "own.Take "
-
-
-def indexed_take(w: Walk, st: State, e: Call, vid: str) -> None:
-    """`own.Take a[%j]`: in a cf.Each body of a macro that spends a, which
-    covers each element once by its reviewed contract.  The span is spent
-    by the first such take; each element's owner is a token of the body."""
-    span, index = e.args
-    value(w, st, index)
-    what = f"{INDEXED_TAKE}{expr_text(span)}[{expr_text(index)}]"
-    assert isinstance(span, Name)
+def take_range(w: Walk, st: State, e: Call) -> None:
+    """`own.TakeRange %o, L.f[%d], a[%first], %n`: in a macro that spends
+    a, whose reviewed contract covers the range; it spends a, so a later
+    take, use or move of a is refused.  The owners move into elements of an
+    unescaped allocation, which hold nothing yet; the count is a bound by
+    the cf.Each rule, as the trace lowering is a loop over it."""
+    base, ref, span, first, n = e.args
+    assert isinstance(span, Name) and isinstance(ref, FieldRef)
+    o = value(w, st, base)
+    for x in (ref.index, first, n):
+        value(w, st, x)
+    what = f"{TAKE_RANGE} {expr_text(base)}, {expr_text(ref)}, {span.name}[...]"
     if w.macro is None or span.name not in w.contract.spends:
-        w.report(e.span, Rule.ownership, f"{what}: an indexed take is in a macro that "
+        w.report(e.span, Rule.ownership, f"{what}: a range move is in a macro that "
                  f"declares spends({span.name})")
-    if w.loops == 0:
-        w.report(e.span, Rule.ownership, f"{what}: an indexed take is in a cf.Each body")
+    if o is None or st.canonical(o) not in st.fresh:
+        w.report(e.span, Rule.allocation, f"{what}: {expr_text(base)} is not an "
+                 "unescaped allocation")
+    unstable = unstable_bound(w, n, set())
+    if unstable is not None:
+        w.report(e.span, Rule.each, f"{what}: the count {expr_text(n)} is {unstable}")
     set_action(w, st, e.span, what, adaptation=False)
-    use_effect(w, st, Effect.writes, e.span, what)
+    use_effect(w, st, Effect.writes, e.span, what, HOME_SLOTS)
     h = st.homes.get(span.name)
-    if h is not None and not h.what.startswith(INDEXED_TAKE):
+    if h is not None:
         if h.state is not Home.intact:
             w.report(e.span, Rule.ownership, f"{what}: {span.name} is {h.text()}")
         st.homes[span.name] = HomeState(Home.spent, e.span, what)
-    st.live[vid] = Token(e.span, what, span.name)
 
 
-def require_present(w: Walk, st: State, e: Expr, span: SrcSpan, what: str) -> None:
+def require_present(w: Walk, st: State, e: Operand, span: SrcSpan, what: str) -> None:
     """An optional source operand (Maybe<Src>) is read, acquired or spent
     only where val.Present(x) holds: a select item or a test grants it"""
     if not isinstance(e, Name):
@@ -1084,7 +1085,7 @@ def require_present(w: Walk, st: State, e: Expr, span: SrcSpan, what: str) -> No
     t = w.operands.get(e.name)
     if not (isinstance(t, WrapType) and t.wrap == Wrap.Maybe and is_source(t)):
         return
-    if not st.has(FactT(Fact.present, None, (st.canonical(e.name),))):
+    if not st.has(FactT(rop_facts.PRESENT, None, (st.canonical(e.name),))):
         w.report(span, Rule.facts, f"{what} reads the optional operand {e.name}: it "
                  f"requires val.Present({e.name}), which no dominating fact proves")
 
@@ -1101,24 +1102,25 @@ def call_value(w: Walk, st: State, e: Call, name: str | None) -> str | None:
             st.refs[vid] = Ref(RefKind.home, e.span, f"use({src})")
             if w.operands.get(src) == HandleType(Handle.Cell):
                 # A cell home holds a cell object (MAKE_CELL or frame entry put it there)
-                st.add_fact(FactT(Fact.exact, BuiltinType.cell, (st.canonical(src),)))
+                add_fact(w, st, FactT(rop_facts.IS_EXACT, BuiltinType.cell,
+                                      (st.canonical(src),)))
         return vid
     if e.callee == "own.Dup":
         (arg,) = e.args
         src = value(w, st, arg)
         set_action(w, st, e.span, f"own.Dup {expr_text(arg)}", adaptation=False)
         st.live[vid] = Token(e.span, f"own.Dup {expr_text(arg)}")
-        copy_facts(st, src, vid)
+        copy_facts(w, st, src, vid)
         return vid
-    if e.callee == "own.Take" and len(e.args) == 2:
-        indexed_take(w, st, e, vid)
+    if e.callee == TAKE_RANGE:
+        take_range(w, st, e)
         return vid
     if e.callee == "own.Take":
         (arg,) = e.args
         src = value(w, st, arg)
         set_action(w, st, e.span, f"own.Take {expr_text(arg)}", adaptation=False)
         # A temporary's owner leaves its home
-        use_effect(w, st, Effect.writes, e.span, f"own.Take {expr_text(arg)}")
+        use_effect(w, st, Effect.writes, e.span, f"own.Take {expr_text(arg)}", HOME_SLOTS)
         if src is not None and src in st.homes:
             h = st.homes[src]
             if h.state == Home.acquired:
@@ -1127,6 +1129,8 @@ def call_value(w: Walk, st: State, e: Call, name: str | None) -> str | None:
             elif h.state == Home.intact:
                 st.homes[src] = HomeState(Home.acquired, e.span, f"own.Take {src}")
         st.live[vid] = Token(e.span, f"own.Take {expr_text(arg)}", src)
+        # The owner is the word the home held
+        copy_facts(w, st, src, vid)
         return vid
     if e.callee == "own.Close":
         (arg,) = e.args
@@ -1142,7 +1146,7 @@ def call_value(w: Walk, st: State, e: Call, name: str | None) -> str | None:
         (arg,) = e.args
         src = value(w, st, arg)
         set_action(w, st, e.span, f"move({expr_text(arg)})", adaptation=False)
-        use_effect(w, st, Effect.writes, e.span, f"move({expr_text(arg)})")
+        use_effect(w, st, Effect.writes, e.span, f"move({expr_text(arg)})", HOME_SLOTS)
         if src is not None and src in st.homes and st.homes[src].state == Home.full:
             st.homes[src] = HomeState(Home.vacant, e.span, f"move({src})")
         st.live[vid] = Token(e.span, f"move({expr_text(arg)})")
@@ -1157,7 +1161,7 @@ def call_value(w: Walk, st: State, e: Call, name: str | None) -> str | None:
         (arg,) = e.args
         src = value(w, st, arg)
         if src is not None:
-            need = FactT(Fact.present, None, (st.canonical(src),))
+            need = FactT(rop_facts.PRESENT, None, (st.canonical(src),))
             if not st.has(need):
                 w.report(e.span, Rule.facts, f"unwrap({expr_text(arg)}) requires "
                          f"val.Present({expr_text(arg)}), which no dominating fact proves")
@@ -1170,7 +1174,7 @@ def call_value(w: Walk, st: State, e: Call, name: str | None) -> str | None:
                 tok = take(w, st, src, e.span, f"unwrap({expr_text(arg)})")
                 if tok is not None:
                     st.live[vid] = tok
-        st.add_fact(FactT(Fact.nonnull, None, (vid,)))
+        add_fact(w, st, FactT(rop_facts.PRESENT, None, (vid,)))
         return vid
     if e.callee == CANDIDATE:
         recipes = [value(w, st, arg) for arg in e.args[1:]]
@@ -1244,7 +1248,7 @@ def field_op(w: Walk, st: State, e: Call, vid: str) -> None:
             if lay is not None and (lay.exact is not None or lay.view is not None):
                 # The exact type proves the layout, and so does its view
                 # fact, which also admits subtypes laid out as the struct
-                needs = ([FactT(Fact.exact, lay.exact, (st.canonical(src),))]
+                needs = ([FactT(rop_facts.IS_EXACT, lay.exact, (st.canonical(src),))]
                          if lay.exact is not None else [])
                 if lay.view is not None:
                     needs.append(FactT(lay.view, None, (st.canonical(src),)))
@@ -1271,7 +1275,7 @@ def field_op(w: Walk, st: State, e: Call, vid: str) -> None:
         # A pointer into the object: it dies at any heap kill
         st.refs[vid] = Ref(RefKind.interior, e.span, what)
         if args[0] is not None and recipe_of(st, st.canonical(args[0]),
-                                             Fact.values_recipe) is None:
+                                             rop_facts.VALUES_RECIPE) is None:
             w.report(e.span, Rule.facts, f"{what} requires obj.TypeIs({expr_text(e.args[0])}, "
                      "r) and fb.ValuesRecipe(r) of one recipe r, which no dominating fact "
                      "proves")
@@ -1304,10 +1308,10 @@ def field_op(w: Walk, st: State, e: Call, vid: str) -> None:
         if None not in args:
             k, i = (st.canonical(a) for a in args)
             shown = [expr_text(a) for a in e.args]
-            for need in (FactT(Fact.unicode_keys, None, (k,)),
-                         FactT(Fact.entry_in, None, (k, i))):
+            for need in (FactT(rop_facts.UNICODE_KEYS, None, (k,)),
+                         FactT(rop_facts.ENTRY_IN, None, (k, i))):
                 if not st.has(need):
-                    text = fact_text(need.fact, None, shown[:need.fact.arity])
+                    text = fact_text(need.fact, None, shown[:len(need.subjects)])
                     w.report(e.span, Rule.facts, f"{what} requires {text}, which no "
                              "dominating fact proves")
     elif e.callee == rop_layouts.MANAGED_DICT:
@@ -1318,7 +1322,8 @@ def field_op(w: Walk, st: State, e: Call, vid: str) -> None:
         # A type with inline values has a managed dictionary
         # (Py_TPFLAGS_INLINE_VALUES implies Py_TPFLAGS_MANAGED_DICT)
         if args[0] is not None and all(recipe_of(st, st.canonical(args[0]), f) is None
-                                       for f in (Fact.managed_dict_recipe, Fact.values_recipe)):
+                                       for f in (rop_facts.MANAGED_DICT_RECIPE,
+                                                 rop_facts.VALUES_RECIPE)):
             w.report(e.span, Rule.facts, f"{what} requires obj.TypeIs({expr_text(e.args[0])}, "
                      "r) and fb.ManagedDictRecipe(r) or fb.ValuesRecipe(r) of one recipe r, "
                      "which no dominating fact proves")
@@ -1358,12 +1363,12 @@ VIEW_READS = frozenset(("Object.type", "Type.basicsize"))
 ENTRY_READS = frozenset(("DictKeys.index_bytes",))
 
 
-def recipe_of(st: State, o: str, evidence: Fact) -> str | None:
+def recipe_of(st: State, o: str, evidence: str) -> str | None:
     """A recipe r with obj.TypeIs(o, r) and evidence(r): a type version of o
     recorded on a type that the evidence fact describes (fb.ValuesRecipe,
     fb.ManagedDictRecipe)"""
     for f in st.facts:
-        if (f.fact == Fact.type_version and f.subjects[0] == o
+        if (f.fact == rop_facts.TYPE_IS and f.subjects[0] == o
                 and st.has(FactT(evidence, None, (f.subjects[1],)))):
             return f.subjects[1]
     return None
@@ -1382,9 +1387,9 @@ def frame_allocate(w: Walk, st: State, e: Call, vid: str) -> None:
     if fb is None:
         w.report(e.span, Rule.allocation, f"{what}: {expr_text(e.args[1])} is not the "
                  "nslots of a call entry's callee (obj.LoadField of fb.Load %fb, callee)")
-    elif t is not None and not st.has(FactT(Fact.has_space, None,
+    elif t is not None and not st.has(FactT(rop_facts.HAS_SPACE, None,
                                              (st.canonical(t), st.canonical(fb)))):
-        shown = fact_text(Fact.has_space, None, (expr_text(e.args[0]), str(fb)))
+        shown = fact_text(rop_facts.HAS_SPACE, None, (expr_text(e.args[0]), str(fb)))
         w.report(e.span, Rule.facts, f"{what} requires {shown}, which no dominating fact "
                  "proves")
     written = ARENA_BOUNDS
@@ -1397,9 +1402,11 @@ def frame_allocate(w: Walk, st: State, e: Call, vid: str) -> None:
 
 CALLEE_SLOTS = "Callee.nslots"
 ARENA_BOUNDS = frozenset(("Thread.datastack_top", "Thread.datastack_limit"))
+# A frame's homes are its slots: a move out of a home writes them
+HOME_SLOTS = frozenset(("Frame.slots",))
 
 
-def callee_entry(w: Walk, e: Expr, seen: set[str]) -> str | None:
+def callee_entry(w: Walk, e: Operand | Call, seen: set[str]) -> str | None:
     """The call entry fb when e is `obj.LoadField (fb.Load %fb, callee),
     Callee.nslots`, followed through lets"""
     if isinstance(e, Name):
@@ -1467,13 +1474,19 @@ def escape(w: Walk, st: State, vid: str, span: SrcSpan, how: str) -> None:
                  f"{fr.span}) escapes with {', '.join(missing)} unset")
 
 
-def copy_facts(st: State, src: str | None, dst: str, heap: bool = True) -> None:
+def copy_facts(w: Walk, st: State, src: str | None, dst: str, heap: bool = True) -> None:
+    """The facts of src's value hold for dst; without `heap`, only those
+    that no write kills (they read no field)"""
     if src is None:
         return
     canon = st.canonical(src)
     for f in list(st.facts):
-        if f.subjects == (canon,) and (heap or f.fact not in HEAP_FACTS):
+        if f.subjects == (canon,) and (heap or survives(w, f, None)):
             st.facts.add(FactT(f.fact, f.type_arg, (dst,)))
+
+
+def add_fact(w: Walk, st: State, f: FactT) -> None:
+    st.facts |= implied(w.program.layouts.facts, f)
 
 
 def set_action(w: Walk, st: State, span: SrcSpan, what: str, adaptation: bool) -> None:
@@ -1491,12 +1504,9 @@ def use_effect(w: Walk, st: State, e: Effect, span: SrcSpan, what: str,
 
 def survives(w: Walk, f: FactT, written: frozenset[str] | None) -> bool:
     """Whether a fact survives a write of the alias classes `written`
-    (None: every field): a defined fact unless the write meets the fields
-    of its definitions, an undefined one unless it is a heap fact"""
-    fields = w.kills_of(f.fact)
-    if fields is None:
-        return f.fact not in HEAP_FACTS
-    return not rop_layouts.meets(written, fields)
+    (None: every field): unless the write meets the fields its definitions
+    read"""
+    return not rop_layouts.meets(written, w.kills_of(f.fact))
 
 
 def kill(w: Walk, st: State, effects: frozenset[Effect], span: SrcSpan, what: str,
@@ -1524,11 +1534,13 @@ def kill(w: Walk, st: State, effects: frozenset[Effect], span: SrcSpan, what: st
             canon = st.canonical(n)
             if canon in homes:
                 del st.alias[n]
-                copy_facts(st, canon, n, heap=False)
+                copy_facts(w, st, canon, n, heap=False)
     if reentry:
         written = None
-    st.facts = {f for f in st.facts if survives(w, f, written)
-                and not (reentry and any(s in homes for s in f.subjects))}
+    def alive(f: FactT) -> bool:
+        return survives(w, f, written) and not (reentry and any(s in homes for s in f.subjects))
+    st.facts = {f for f in st.facts if alive(f)}
+    st.tests = {t: frozenset(f for f in fs if alive(f)) for t, fs in st.tests.items()}
     for n, ref in st.refs.items():
         if n in st.dead:
             continue
@@ -1538,7 +1550,7 @@ def kill(w: Walk, st: State, effects: frozenset[Effect], span: SrcSpan, what: st
             st.dead[n] = why
 
 
-def apply_call(w: Walk, st: State, callee: Callee, exprs: tuple[Expr, ...],
+def apply_call(w: Walk, st: State, callee: Callee, exprs: tuple[Operand, ...],
                args: list[str | None], span: SrcSpan) -> None:
     """A call of a row or macro at its declaration: its requires, the
     borrows it crosses, its parameter modes, its effects, feedback and
@@ -1641,42 +1653,32 @@ def ensure(w: Walk, st: State, callee: Callee, case: str, args: list[str | None]
         subjects = tuple(names.get(s) for s in ef.fact.subjects)
         if any(s is None for s in subjects):
             continue
-        st.add_fact(FactT(ef.fact.fact, ef.fact.type_arg,
+        add_fact(w, st, FactT(ef.fact.fact, ef.fact.type_arg,
                           tuple(st.canonical(s) for s in subjects if s is not None)))
 
 
-def condition(w: Walk, st: State, e: Expr) -> tuple[str | None, list[FactT]]:
+def condition(w: Walk, st: State, e: Operand) -> tuple[str | None, list[FactT]]:
     """Evaluate a guard or branch condition: the facts its true edge gains,
-    exactly those of its row's test(...)."""
+    those that the test which computed it proves (State.tests)."""
     vid = value(w, st, e)
-    if not isinstance(e, Call):
+    if not isinstance(e, Name):
         return vid, []
+    return vid, sorted(st.tests.get(e.name, ()), key=FactT.text)
+
+
+def test_facts(w: Walk, st: State, e: Call) -> frozenset[FactT] | None:
+    """The facts a call of a `test` row or macro proves when it is true,
+    of the value identities of its arguments; None for any other call"""
     row = w.program.externs.get(e.callee) or w.program.macros.get(e.callee)
     if row is None or not row.test:
-        return vid, []
+        return None
     names = {p.name: arg for p, arg in zip(row.params, e.args)}
     facts = []
     for f in row.test:
-        subjects = []
-        for s in f.subjects:
-            arg = names.get(s)
-            sub = subject_of(st, arg)
-            if sub is None:
-                break
-            subjects.append(sub)
-        else:
-            facts.append(FactT(f.fact, f.type_arg, tuple(subjects)))
-    return vid, facts
-
-
-def subject_of(st: State, arg: Expr | None) -> str | None:
-    """The value identity a test argument names: a name, or use(x) of a
-    home, whose value is the home's."""
-    if isinstance(arg, Name):
-        return st.canonical(arg.name)
-    if isinstance(arg, Call) and arg.callee == "frame.Use" and isinstance(arg.args[0], Name):
-        return st.canonical(arg.args[0].name)
-    return None
+        args = [names.get(s) for s in f.subjects]
+        if all(isinstance(a, Name) for a in args):
+            facts.append(FactT(f.fact, f.type_arg, tuple(st.canonical(a.name) for a in args)))
+    return frozenset(facts)
 
 
 # Statements
@@ -1685,28 +1687,17 @@ def do_guard(w: Walk, st: State, s: Guard) -> None:
     _, facts = condition(w, st, s.cond)
     check_restart(w, st, s.span, f"cf.Check {expr_text(s.cond)}")
     for f in facts:
-        st.add_fact(f)
+        add_fact(w, st, f)
 
 
 def do_let(w: Walk, st: State, s: Let) -> None:
     if s.name == DISCARD:
         value(w, st, s.value, s.type)
         return
-    if isinstance(s.value, Name):
-        src = value(w, st, s.value)
-        if src is None:
-            return
-        if src in st.live or src in st.gone:
-            tok = take(w, st, src, s.span, f"%{s.name}")
-            if tok is not None:
-                st.live[s.name] = tok
-        st.alias[s.name] = src
-        if src in st.refs:
-            st.refs[s.name] = st.refs[src]
-        if src in st.dead:
-            st.dead[s.name] = st.dead[src]
-        return
     value(w, st, s.value, s.type, s.name)
+    facts = test_facts(w, st, s.value)
+    if facts is not None:
+        st.tests[s.name] = facts
 
 
 def restart_blocker(st: State) -> str | None:
@@ -1888,10 +1879,10 @@ def do_publish(w: Walk, st: State, s: Publish) -> None:
             take(w, st, vid, s.span, what)
     vector_sources: set[str] = set()
     for b in vectors:
-        source = b.value.args[0] if isinstance(b.value, Call) else b.value
+        source = b.value
         assert isinstance(source, Name)
         check_alive(w, st, source.name, source.span)
-        if not isinstance(b.value, Call):
+        if not b.dup:
             # The paired owners move: the sources leave their homes
             vector_sources.add(source.name)
             spend(w, st, source.name, b.span, what)
@@ -1931,7 +1922,7 @@ def do_publish(w: Walk, st: State, s: Publish) -> None:
     values = {}
     for target, vid in published.items():
         tmp = State(facts=set(st.facts), alias=st.alias)
-        copy_facts(tmp, vid, target, heap=False)
+        copy_facts(w, tmp, vid, target, heap=False)
         values[target] = {f for f in tmp.facts if f.subjects == (target,)}
     kill(w, st, effects, s.span, what, drains=bool(releases))
     for target in list(published) + vacated + [b.target for b in vectors]:
@@ -1965,7 +1956,7 @@ def check_old(w: Walk, st: State, subject: str, span: SrcSpan, what: str,
     if t == rop_check.PART:
         h = st.homes.get(subject)
         if (h is not None and h.state == Home.intact
-                and not st.has(FactT(Fact.tagged_index, None, (subject,)))):
+                and not st.has(FactT(rop_facts.IS_TAGGED_INDEX, None, (subject,)))):
             releases.append(f"old({subject})")
         return
     if t is not None and handle_of(t) == Handle.Local:
@@ -2054,10 +2045,14 @@ def do_each(w: Walk, st: State, s: Each) -> None:
     check_bound(w, s)
     body = st.copy()
     w.loops += 1
-    for b in s.body:
+    label, path = w.at
+    for j, b in enumerate(s.body):
         if isinstance(b, Let):
             check_no_reentry(w, b)
+        w.at = (label, path + (j,))
+        record(w, body)
         run_stmt(w, body, b)
+    w.at = (label, path)
     w.loops -= 1
     for n, tok in sorted(body.live.items()):
         if n not in st.live:
@@ -2068,7 +2063,7 @@ def do_each(w: Walk, st: State, s: Each) -> None:
             w.report(s.span, Rule.each, f"cf.Each %{s.index}: {display(n)}, made before "
                      f"the loop, is consumed by {where(body.gone[n])}, once per iteration")
     for h, hs in sorted(body.homes.items()):
-        if st.homes.get(h) != hs and not hs.what.startswith(INDEXED_TAKE):
+        if st.homes.get(h) != hs:
             w.report(s.span, Rule.each, f"cf.Each %{s.index}: home {h} is {hs.text()} "
                      "in the body, once per iteration")
     for n, fr in sorted(body.fresh.items()):
@@ -2099,7 +2094,7 @@ def check_bound(w: Walk, s: Each) -> None:
                  "a feedback field or an immediate")
 
 
-def unstable_bound(w: Walk, e: Expr, seen: set[str]) -> str | None:
+def unstable_bound(w: Walk, e: Operand | Call, seen: set[str]) -> str | None:
     """Why e may change while the loop runs, or None"""
     if isinstance(e, Nat):
         return None
@@ -2135,15 +2130,13 @@ def unstable_bound(w: Walk, e: Expr, seen: set[str]) -> str | None:
     return f"{expr_text(e)}"
 
 
-def from_feedback(w: Walk, e: Expr) -> bool:
+def from_feedback(w: Walk, e: Operand | Call) -> bool:
     while isinstance(e, Name) and e.name in w.lets:
         e = w.lets[e.name].value
     return isinstance(e, Call) and e.callee == FB_LOAD
 
 
 def check_no_reentry(w: Walk, s: Let) -> None:
-    if not isinstance(s.value, Call):
-        return
     callee = w.program.externs.get(s.value.callee) or w.program.macros.get(s.value.callee)
     if callee is None:
         return
@@ -2317,7 +2310,7 @@ def check_enter(w: Walk, st: State, t: Exit, frame: str | None) -> None:
     the family's completion, so the enter names it (`complete A`) exactly
     when generator_frame(c) holds."""
     if frame is not None:
-        generator = st.has(FactT(Fact.generator_frame, None, (st.canonical(frame),)))
+        generator = st.has(FactT(rop_facts.GENERATOR_FRAME, None, (st.canonical(frame),)))
         if generator and t.complete is None:
             w.report(t.span, Rule.control, f"exit enter({display(frame)}): the frame is "
                      "a generator's, which returns through a completion: name it "

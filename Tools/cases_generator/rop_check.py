@@ -22,35 +22,41 @@ from pathlib import Path
 from typing import Any
 
 from rop_catalog import (HEAD_FLAG_ENUMS, CONVENTIONS, ENVIRONMENT, Convention, EVIDENCE_KEYS,
-                         FEEDBACK_ROOTS, HOME_GROUP_PARTS, HOME_GROUPS, INDEX_BITS, HomePart, LINEAR_HANDLES,
+                         FEEDBACK_ROOTS, HOME_GROUP_PARTS, HOME_GROUPS, INDEX_BITS, HomePart,
                          TARGET_BITS, TRANSFER_EXITS, AccessMode,
-                         LINEAR_SCHEMA_CTORS, READ_ONLY_EFFECTS, BuiltinType, LayoutRole,
+                         READ_ONLY_EFFECTS, BuiltinType, LayoutRole,
                          Mutability,
-                         OPTIONAL, SELECT_DIMENSIONS, SELECT_FACTS, SLOT_ORDER,
+                         SELECT_DIMENSIONS, SLOT_ORDER,
                          WIDEST_IMMEDIATE, DebtKind,
-                         Effect, ExcRole, ExitKind, Fact, FieldKind, FrameRole, Handle, PcRole,
+                         Effect, ExcRole, ExitKind, FieldKind, FrameRole, Handle, PcRole,
                          Region, RowKind, Scalar, Schema, SchemaCtor, Select, Slot, Wrap)
 from rop_model import (GuardedKind, LOCALS, RESULT_CASE, Arm, flat_stmts, Binding, Block, BoolLit, Branch, Call,
                        CallTerm, Cases, Contract, Debt, Decl, Diagnostic, Each, Edge, Encoding,
                        EnumDecl, Placement,
-                       EnumType, Exit, Expr, Extern, FactUse, Family, Goto, Graph,
+                       EnumType, Exit, Operand, Extern, FactUse, Family, Goto, Graph,
                        Guard, HandleType, Let, Macro, Name, Nat, Null, PairType, Param,
                        Point, Publish, Result, Returns, RopError, ScalarType,
                        SchemaRef, SchemaType, SchemaVar, SourceFile, SpanLit, SrcSpan,
                        Stmt, Target, Term, Type, WordKind, WrapType, DISCARD, ENTRY, NOWHERE, Freq,
-                       retarget, term_edges, with_edges, FactDecl, FieldRef, Layout,
+                       rename_stmt, rename_term, successors, term_edges, with_edges, is_linear, FactDecl, FieldRef, Layout,
                        LayoutType, EffectDecl, InlineKind, LayoutRef, PtrKind, ALLOC_FAILED)
+import rop_facts
 import rop_layouts
+from rop_facts import OPTIONAL, SELECT_FACTS
 from rop_layouts import (AS, COMPARES, FB_LOAD, INIT_FIELD, LOAD_FIELD, MAKE_RECIPE,
                          STORE_FIELD, TYPE_OBJECT, INLINE_VALUES, FIELD_OPS, Layouts)
 from rop_print import exit_label, expr_text, op_label, type_text
-from rop_ssa import inline_files
 import rop_alloc
 from rop_alloc import ALLOC_PENDING, allocation_only
 import rop_syntax
 
 ROOT = Path(__file__).resolve().parents[2]
 ROP_DIR = ROOT / "Python" / "register_ops"
+# The files that declare the facts and the rows and enums the fact
+# definitions use: a program that names a fact, a test's included, is
+# checked with them (and lib/layouts.rop, which the definitions read)
+FACT_FILES = tuple(ROP_DIR / "lib" / f"{name}.rop"
+                   for name in ("facts", "val", "arith", "obj", "thread", "fb", "dict"))
 
 
 def source_files(root: Path = ROP_DIR) -> list[Path]:
@@ -160,26 +166,28 @@ def expand_debts(debts: Iterable[Debt], operands: Mapping[str, Type]) -> tuple[D
                            if d.kind == DebtKind.spent else (d.subject,)))
 
 
-# Language primitives (operation dictionary, P).  Actions may stand only as
-# the outermost expression of a `let`.
+# Language primitives (operation dictionary, P)
 @dataclass(frozen=True, slots=True)
 class Primitive:
     name: str
     params: tuple[Type, ...]
     result: Type
-    action: bool
 
 
 PRIMITIVES = {p.name: p for p in (
-    Primitive("frame.Use", (SRC,), B, False),
-    Primitive("own.Dup", (B,), O, True),
-    Primitive("own.Move", (WrapType(Wrap.InOut, O),), O, True),
-    Primitive("own.Take", (SRC,), O, True),
+    Primitive("frame.Use", (SRC,), B),
+    Primitive("own.Dup", (B,), O),
+    Primitive("own.Move", (WrapType(Wrap.InOut, O),), O),
+    Primitive("own.Take", (SRC,), O),
     # own.Close %v: the owner's decrement; at zero the deallocator, and a
     # drain of the finalizers it queued (jit.md §6.5)
-    Primitive("own.Close", (O,), UNIT, True),
+    Primitive("own.Close", (O,), UNIT),
 )}
 TAKE = "own.Take"
+# own.TakeRange %o, L.f[%d], a[%first], %n: the owners of a[first ..
+# first + n - 1] move into elements d .. d + n - 1 of the array field L.f of
+# an unescaped allocation (rop_verify.take_range)
+TAKE_RANGE = "own.TakeRange"
 # frame.Use x : Maybe<B> and own.Take x : Maybe<O> read or take a home that
 # may be vacant
 MAYBE_HOME_OPS = frozenset(("frame.Use", TAKE))
@@ -322,6 +330,9 @@ class Program:
     locals_sets: Mapping[str, "LocalsSet"] = field(default_factory=dict)
     # The declared layouts and fact definitions (lib/layouts.rop, lib/facts.rop)
     layouts: Layouts = field(default_factory=lambda: Layouts({}))
+    # The facts at each point of each arm's and macro's graph, as the
+    # verifier proved them (rop_verify.load fills it); the lowering reads them
+    facts: Mapping[str, rop_facts.GraphFacts] = field(default_factory=dict)
 
     @property
     def pending(self) -> tuple[str, ...]:
@@ -335,18 +346,6 @@ class Program:
 
 
 # Helpers
-
-def is_linear(t: Type) -> bool:
-    """Whether a value of type t carries an obligation: a linear handle or
-    ticket, or a Maybe, Span or Pair of one.  An InOut is a home, not an
-    owner: `move` takes the owner out of it."""
-    if isinstance(t, HandleType):
-        return t.handle in LINEAR_HANDLES
-    if isinstance(t, WrapType):
-        return t.wrap != Wrap.InOut and is_linear(t.arg)
-    if isinstance(t, PairType):
-        return is_linear(t.first) or is_linear(t.second)
-    return isinstance(t, SchemaType) and t.ctor in LINEAR_SCHEMA_CTORS
 
 
 def is_source(t: Type) -> bool:
@@ -364,7 +363,7 @@ def optional_sources(fam: Family) -> list[str]:
             and is_source(p.type)]
 
 
-def select_facts(fam: Family, a: Arm) -> list[tuple[Fact, str]]:
+def select_facts(fam: Family, a: Arm) -> list[tuple[str, str]]:
     """The facts an arm's select items state at its entry (SELECT_FACTS),
     with OPTIONAL expanded to each of the family's optional operands"""
     out = []
@@ -578,7 +577,7 @@ class Checker:
 
 
 def check(files: Iterable[SourceFile]) -> Program:
-    c = Checker(inline_files(files))
+    c = Checker(tuple(files))
     collect(c)
     add_allocators(c)
     for e in c.enums.values():
@@ -951,54 +950,12 @@ def over_enum(c: Checker, a: Arm) -> str | None:
     return enum.name
 
 
-def substitute_expr(e: Expr, operand: str, member: Name) -> Expr:
-    if isinstance(e, Name):
-        return member if e.name == operand else e
-    if isinstance(e, Call):
-        return replace(e, args=tuple(substitute_expr(a, operand, member) for a in e.args))
-    if isinstance(e, SpanLit):
-        return replace(e, items=tuple(substitute_expr(a, operand, member) for a in e.items))
-    return e
-
-
-def substitute_target(t: Target, operand: str, member: Name) -> Target:
-    return replace(t, args=tuple(substitute_expr(a, operand, member) for a in t.args))
-
-
-def substitute_stmt(st, operand: str, member: Name):
-    if isinstance(st, Guard):
-        return replace(st, cond=substitute_expr(st.cond, operand, member))
-    if isinstance(st, Let):
-        return replace(st, value=substitute_expr(st.value, operand, member))
-    if isinstance(st, Each):
-        return replace(st, lo=substitute_expr(st.lo, operand, member),
-                       hi=substitute_expr(st.hi, operand, member),
-                       body=tuple(substitute_stmt(b, operand, member) for b in st.body))
-    assert isinstance(st, Publish)
-    return replace(st, bindings=tuple(replace(b, value=substitute_expr(b.value, operand, member))
-                                      for b in st.bindings))
-
-
-def substitute_term(t: Term, operand: str, member: Name) -> Term:
-    if isinstance(t, Goto):
-        return replace(t, target=substitute_target(t.target, operand, member))
-    if isinstance(t, Branch):
-        return retarget(replace(t, cond=substitute_expr(t.cond, operand, member)),
-                        lambda x: substitute_target(x, operand, member))
-    if isinstance(t, CallTerm):
-        return retarget(replace(t, args=tuple(substitute_expr(a, operand, member)
-                                              for a in t.args)),
-                        lambda x: substitute_target(x, operand, member))
-    if isinstance(t, Exit):
-        return replace(t, args=tuple(substitute_expr(a, operand, member) for a in t.args))
-    return t
-
-
 def substitute_graph(g: Graph, operand: str, member: Name) -> Graph:
     """The graph with every use of the operand replaced by the member"""
+    names = {operand: member}
     return replace(g, blocks=tuple(
-        replace(b, stmts=tuple(substitute_stmt(st, operand, member) for st in b.stmts),
-                term=substitute_term(b.term, operand, member))
+        replace(b, stmts=tuple(rename_stmt(st, names) for st in b.stmts),
+                term=rename_term(b.term, names))
         for b in g.blocks))
 
 
@@ -1215,7 +1172,7 @@ def check_contract(c: Checker, contract: Contract, definition: str,
         check_fact(c, f, definition, names | set(ENVIRONMENT))
     for ef in contract.ensures:
         if ef.edge not in edges:
-            c.report(ef.span, definition, f"ensures {ef.edge}.{ef.fact.fact.spelling}: "
+            c.report(ef.span, definition, f"ensures {ef.edge}.{ef.fact.fact}: "
                      f"{ef.edge} is not an exit or case of {definition}")
             continue
         check_fact(c, ef.fact, definition, names | {p.name for p in edges[ef.edge]})
@@ -1242,12 +1199,13 @@ def check_alias_classes(c: Checker, e: EffectDecl, definition: str) -> None:
 
 
 def check_fact(c: Checker, f: FactUse, definition: str, names: set[str]) -> None:
-    if len(f.subjects) != f.fact.arity:
-        c.report(f.span, definition, f"fact {f.fact.spelling} takes {f.fact.arity} "
-                 f"subject{'s' if f.fact.arity > 1 else ''}, not {len(f.subjects)}")
+    """A use of a declared fact: its subjects and type argument as the
+    declaration states them, each subject an operand in scope"""
+    for _, why in rop_facts.check_uses(c.layouts.facts, (f,)):
+        c.report(f.span, definition, f"fact {why}")
     for s in f.subjects:
         if s not in names:
-            c.report(f.span, definition, f"fact {f.fact.spelling}({', '.join(f.subjects)}): "
+            c.report(f.span, definition, f"fact {f.fact}({', '.join(f.subjects)}): "
                      f"no operand {s}")
 
 
@@ -1352,7 +1310,7 @@ def check_extern(c: Checker, x: Extern) -> None:
 
 
 def check_declared_cases(c: Checker, definition: str, result: Result) -> None:
-    for case in getattr(result, "cases", ()):
+    for case in result.cases if isinstance(result, Cases) else ():
         if case.name == ALLOC_FAILED:
             c.report(case.span, definition, f"case {ALLOC_FAILED} is the generated "
                      "failure of an allocation-only row or macro; declare allocates")
@@ -1457,10 +1415,6 @@ def check_macro(c: Checker, m: Macro) -> None:
             c.report(m.span, m.name, "test(...) is the true result of a -> Bool macro")
         for f in m.test:
             check_fact(c, f, m.name, {p.name for p in m.params})
-            if f.fact not in c.layouts.facts:
-                c.report(f.span, m.name, f"test({f.fact.spelling}): a test macro "
-                         f"establishes a fact defined over fields, and no fact "
-                         f"{f.fact.spelling} is declared")
     if m.graph is not None:
         check_graph(c, m.name, m.graph, m.params, None, m)
         for b in m.graph.blocks:
@@ -1550,18 +1504,30 @@ def check_locked_call(c: Checker, m: Macro, callee: str, span: SrcSpan) -> None:
 
 
 def check_fact_decl(c: Checker, d: FactDecl) -> None:
-    """A fact definition: the fact's subjects as parameters, a type
-    parameter for a typed fact, a body that yields a Bool"""
+    """A fact declaration: its subjects as parameters, at most one type
+    parameter, the same subjects and type parameters as the fact's first
+    declaration, implications of declared facts, and a body, if any, that
+    reads and yields a Bool"""
     alternatives = c.layouts.facts[d.fact]
-    where = f"fact {d.fact.spelling}" + (
+    first = alternatives[0]
+    where = f"fact {d.fact}" + (
         f"#{alternatives.index(d) + 1}" if len(alternatives) > 1 else "")
     check_params(c, d.params, where)
-    if len(d.params) != d.fact.arity:
-        c.report(d.span, where, f"fact {d.fact.spelling} has {d.fact.arity} subject"
-                 f"{'s' if d.fact.arity > 1 else ''}, not {len(d.params)}")
-    if len(d.type_params) != (1 if d.fact.typed else 0):
-        c.report(d.span, where, f"fact {d.fact.spelling} takes "
-                 f"{'one type parameter' if d.fact.typed else 'no type parameter'}")
+    if len(d.type_params) > 1:
+        c.report(d.span, where, f"fact {d.fact} takes at most one type parameter")
+    if len(d.params) != len(first.params) or len(d.type_params) != len(first.type_params):
+        c.report(d.span, where, f"fact {d.fact} has the subjects and type parameters of "
+                 f"its first declaration at {first.span}")
+    if d.graph is None and len(alternatives) > 1:
+        c.report(d.span, where, f"fact {d.fact} has no body, so it has one declaration")
+    names = {p.name for p in d.params}
+    for i in d.implies:
+        check_fact(c, i.fact, where, names)
+        if i.unless_inline is not None and i.unless_inline not in d.type_params:
+            c.report(i.fact.span, where, f"unless inline({i.unless_inline}): "
+                     f"{i.unless_inline} is not a type parameter of {d.fact}")
+    if d.graph is None:
+        return
     m = Macro(where, (), d.params, Returns(BOOL, d.span),
               Contract((EffectDecl(Effect.reads),)), d.graph, d.span)
     check_graph(c, where, d.graph, d.params, None, m, frozenset(d.type_params))
@@ -1832,16 +1798,6 @@ COLD_EXITS = frozenset({"miss", "redirect", "again", "raise", "unwind"})
 OPERAND = -1        # the definition index of operands, environment and params
 
 
-def successors(b: Block) -> list[tuple[str, bool]]:
-    """(label, is_backedge) for each edge out of b."""
-    t = b.term
-    if isinstance(t, Goto):
-        return [(t.target.label, False)]
-    if isinstance(t, (Branch, CallTerm)):
-        return [(e.target.label, False) for e in term_edges(t) if e.target is not None]
-    return []
-
-
 def check_graph(c: Checker, definition: str, graph: Graph, operands: tuple[Param, ...],
                 family: Family | None, macro: Macro | None,
                 type_params: frozenset[str] = frozenset()) -> None:
@@ -1910,7 +1866,7 @@ def graph_shape(c: Checker, scope: Scope, graph: Graph
     and unreachable blocks; a loop is a cf.Each statement."""
     blocks = scope.blocks
     for b in graph.blocks:
-        for label, _ in successors(b):
+        for label in successors(b.term):
             if label not in blocks:
                 c.report(b.term.span, scope.definition, f"no block {label}")
     order: list[str] = []
@@ -1919,8 +1875,8 @@ def graph_shape(c: Checker, scope: Scope, graph: Graph
 
     def visit(label: str) -> None:
         state[label] = 1
-        for succ, back in successors(blocks[label]):
-            if succ not in blocks or back:
+        for succ in successors(blocks[label].term):
+            if succ not in blocks:
                 continue
             preds.setdefault(succ, []).append(label)
             if state.get(succ) == 1:
@@ -2022,7 +1978,7 @@ def check_block(c: Checker, scope: Scope, b: Block) -> None:
                 c.report(s.span, scope.definition, "cf.Check where miss is "
                          "not a declared exit")
             scope.used_exits.add("miss")
-            expect(c, scope, s.cond, BOOL, b.label, i, outer=False)
+            expect(c, scope, s.cond, BOOL, b.label, i)
         elif isinstance(s, Let):
             check_let(c, scope, s, b.label, i)
         elif isinstance(s, Each):
@@ -2036,7 +1992,7 @@ def check_let(c: Checker, scope: Scope, s: Let, block: str, i: int) -> None:
     if s.name == DISCARD and not (isinstance(s.type, ScalarType)):
         c.report(s.span, scope.definition, f"_ discards only Unit or a scalar, "
                  f"not {type_text(s.type)}")
-    expect(c, scope, s.value, s.type, block, i, outer=True)
+    expect(c, scope, s.value, s.type, block, i)
 
 
 def check_publish(c: Checker, scope: Scope, s: Publish, block: str, i: int) -> None:
@@ -2073,7 +2029,7 @@ def check_publish(c: Checker, scope: Scope, s: Publish, block: str, i: int) -> N
             continue
         # A destination takes an owner, or an optional owner whose absence
         # leaves the home vacant
-        have = type_of(c, scope, bind.value, O, block, i, False)
+        have = type_of(c, scope, bind.value, O, block, i)
         if have is not None and have not in (O, WrapType(Wrap.Maybe, O)):
             c.report(bind.value.span, scope.definition,
                      f"{expr_text(bind.value)} is {type_text(have)}, "
@@ -2096,7 +2052,7 @@ def check_publish(c: Checker, scope: Scope, s: Publish, block: str, i: int) -> N
                          "not a destination operand")
         else:
             # An owner, or an optional owner whose absence closes nothing
-            have = type_of(c, scope, Name(d.subject, d.span), O, block, i, False)
+            have = type_of(c, scope, Name(d.subject, d.span), O, block, i)
             if have is not None and have not in (O, WrapType(Wrap.Maybe, O)):
                 c.report(d.span, scope.definition, f"owned({d.subject}): {d.subject} "
                          f"is {type_text(have)}, expected {type_text(O)}")
@@ -2116,13 +2072,11 @@ def is_span_of(t: Type | None, element: Type) -> bool:
 
 
 def check_vector_binding(c: Checker, scope: Scope, bind: Binding, t: Type | None) -> None:
-    """`d[] = s[]` or `d[] = dup(s[])`: span operands, element by element"""
+    """`d[] = s[]` or `d[] = own.Dup s[]`: span operands, element by element"""
     if not is_span_of(t, DST):
         c.report(bind.span, scope.definition, f"frame.Publish {{{bind.target}[] = ...}}: "
                  f"{bind.target} is not a Span<Dst> operand")
     value = bind.value
-    if isinstance(value, Call):
-        value = value.args[0]
     assert isinstance(value, Name)
     if not is_span_of(operand_type(scope, value.name), SRC):
         c.report(value.span, scope.definition, f"frame.Publish {{{bind.target}[] = "
@@ -2141,7 +2095,7 @@ def check_owners_binding(c: Checker, scope: Scope, bind: Binding, t: Type | None
         c.report(value.span, scope.definition, f"frame.Publish {{{bind.target}[] = "
                  f"{value.name}}}: an operand span binds as {value.name}[]")
         return
-    have = type_of(c, scope, value, None, block, i, False)
+    have = type_of(c, scope, value, None, block, i)
     if have is not None and not is_span_of(have, O):
         c.report(value.span, scope.definition, f"frame.Publish {{{bind.target}[] = "
                  f"{value.name}}}: {value.name} is {type_text(have)}, expected Span<O>")
@@ -2157,7 +2111,7 @@ def operand_type(scope: Scope, name: str) -> Type | None:
 def check_point_ref(c: Checker, scope: Scope, name: str, span: SrcSpan, block: str,
                     i: int) -> None:
     if scope.family is None:
-        expect(c, scope, Name(name, span), T(Handle.Point), block, i, outer=False)
+        expect(c, scope, Name(name, span), T(Handle.Point), block, i)
         return
     p = c.points.get(name)
     if p is None:
@@ -2184,7 +2138,7 @@ def check_target(c: Checker, scope: Scope, t: Target, prefix: tuple[Type, ...],
                      f"is {type_text(have)}; parameter {target.params[k].name} is "
                      f"{type_text(need)}")
     for arg, need in zip(t.args, want[len(prefix):]):
-        expect(c, scope, arg, need, block, i, outer=False)
+        expect(c, scope, arg, need, block, i)
 
 
 def check_term(c: Checker, scope: Scope, b: Block, i: int) -> None:
@@ -2192,7 +2146,7 @@ def check_term(c: Checker, scope: Scope, b: Block, i: int) -> None:
     if isinstance(t, Goto):
         check_target(c, scope, t.target, (), b.label, i, "goto")
     elif isinstance(t, Branch):
-        expect(c, scope, t.cond, BOOL, b.label, i, outer=False)
+        expect(c, scope, t.cond, BOOL, b.label, i)
         for e in term_edges(t):
             if e.target is None:
                 check_miss_edge(c, scope, e)
@@ -2285,7 +2239,7 @@ def check_transfer_edge(c: Checker, scope: Scope, t: CallTerm, e: Edge,
         c.report(e.span, scope.definition, f"{where}: only an arm calls a transfer row")
         return
     entering = [b.label for b in scope.blocks.values()
-                for label, _ in successors(b) if label == target.label]
+                for label in successors(b.term) if label == target.label]
     names = [p.name for p in target.params]
     term = target.term
     args = list(term.args) if isinstance(term, Exit) else []
@@ -2322,7 +2276,7 @@ def check_each(c: Checker, scope: Scope, s: Each, block: str, i: int) -> None:
     """The bounds are Size values or immediates, read in the block; the
     body's statements are checked in the loop's own scope"""
     for bound in (s.lo, s.hi):
-        t = type_of(c, scope, bound, SIZE, block, i, outer=False)
+        t = type_of(c, scope, bound, SIZE, block, i)
         if t is not None and not (isinstance(t, ScalarType) and t.scalar in INTEGERS):
             c.report(bound.span, scope.definition, f"cf.Each %{s.index}: the bound "
                      f"{expr_text(bound)} is {type_text(t)}, not an integer")
@@ -2387,7 +2341,7 @@ def check_exit(c: Checker, scope: Scope, t: Exit, block: str, i: int,
             continue
         if need is None:
             continue
-        expect(c, scope, arg, need, block, i, outer=False)
+        expect(c, scope, arg, need, block, i)
 
 
 def check_resume(c: Checker, scope: Scope, t: Exit) -> None:
@@ -2430,16 +2384,16 @@ def check_complete(c: Checker, scope: Scope, t: Exit) -> None:
 
 # Expressions
 
-def is_optional_source(scope: Scope, e: Expr, want: Type, have: Type | None) -> bool:
+def is_optional_source(scope: Scope, e: Operand, want: Type, have: Type | None) -> bool:
     """An optional source operand (Maybe<Src>) stands for its source where
     the fact val.Present(x) holds, which rop_verify checks"""
     return (want == SRC and have == WrapType(Wrap.Maybe, SRC) and isinstance(e, Name)
             and operand_type(scope, e.name) is not None)
 
 
-def expect(c: Checker, scope: Scope, e: Expr, want: Type, block: str, i: int,
-           outer: bool) -> None:
-    have = type_of(c, scope, e, want, block, i, outer)
+def expect(c: Checker, scope: Scope, e: Operand | Call, want: Type, block: str, i: int
+           ) -> None:
+    have = (type_of_op if isinstance(e, Call) else type_of)(c, scope, e, want, block, i)
     if is_optional_source(scope, e, want, have):
         return
     if want == SRC and have == PART:
@@ -2487,8 +2441,7 @@ def resolve_name(c: Checker, scope: Scope, e: Name, block: str, i: int) -> Type 
     return None
 
 
-def type_of(c: Checker, scope: Scope, e: Expr, want: Type | None, block: str, i: int,
-            outer: bool) -> Type | None:
+def type_of(c: Checker, scope: Scope, e: Operand, want: Type | None, block: str, i: int) -> Type | None:
     if isinstance(e, Name):
         return resolve_name(c, scope, e, block, i)
     if isinstance(e, BoolLit):
@@ -2507,8 +2460,6 @@ def type_of(c: Checker, scope: Scope, e: Expr, want: Type | None, block: str, i:
             c.report(e.span, scope.definition, f"{e.value} does not fit "
                      f"{type_text(want)}")
         return want
-    if isinstance(e, Call) and e.callee in rop_layouts.ARITH:
-        return type_of_arith(c, scope, e, want, block, i)
     if isinstance(e, FieldRef):
         c.report(e.span, scope.definition, f"field {e.path} is an operand of "
                  "obj.LoadField, obj.StoreField and obj.InitField only")
@@ -2517,7 +2468,7 @@ def type_of(c: Checker, scope: Scope, e: Expr, want: Type | None, block: str, i:
         element = want.arg if isinstance(want, WrapType) and want.wrap == Wrap.Span else None
         items = e.items
         if element is None and want is None and items:
-            element = type_of(c, scope, items[0], None, block, i, outer=False)
+            element = type_of(c, scope, items[0], None, block, i)
             items = items[1:]
             if element is None:
                 return None
@@ -2525,9 +2476,17 @@ def type_of(c: Checker, scope: Scope, e: Expr, want: Type | None, block: str, i:
             c.report(e.span, scope.definition, "a [...] list needs a Span context")
             return None
         for item in items:
-            expect(c, scope, item, element, block, i, outer=False)
+            expect(c, scope, item, element, block, i)
         return WrapType(Wrap.Span, element)
-    return type_of_call(c, scope, e, block, i, outer, want)
+    raise AssertionError(e)
+
+
+def type_of_op(c: Checker, scope: Scope, e: Call, want: Type | None, block: str, i: int
+               ) -> Type | None:
+    """The type of a let's operation"""
+    if e.callee in rop_layouts.ARITH:
+        return type_of_arith(c, scope, e, want, block, i)
+    return type_of_call(c, scope, e, block, i, want)
 
 
 def type_of_make_recipe(c: Checker, scope: Scope, e: Call, block: str, i: int
@@ -2560,7 +2519,7 @@ def type_of_make_recipe(c: Checker, scope: Scope, e: Call, block: str, i: int
                 else LayoutType("ValueGuarded") if isinstance(f.kind, GuardedKind)
                 else rop_layouts.init_type(f.kind))
         if want is not None:
-            expect(c, scope, v, want, block, i, outer=False)
+            expect(c, scope, v, want, block, i)
     return SchemaType(SchemaCtor.Recipe, lay.schema)
 
 
@@ -2580,11 +2539,11 @@ def type_of_arith(c: Checker, scope: Scope, e: Call, want: Type | None, block: s
     if e.callee == "arith.Sub" and all(isinstance(a, Name) and isinstance(
             scope.types.get(a.name), LayoutType) for a in e.args):
         for a in e.args:
-            type_of(c, scope, a, None, block, i, outer=False)
+            type_of(c, scope, a, None, block, i)
         return want if isinstance(want, ScalarType) and want.scalar in INTEGERS else SIZE
     result = want if isinstance(want, ScalarType) and want.scalar in INTEGERS else None
     for a in e.args:
-        t = type_of(c, scope, a, result or SIZE, block, i, outer=False)
+        t = type_of(c, scope, a, result or SIZE, block, i)
         if t is not None and not (isinstance(t, ScalarType) and t.scalar in INTEGERS):
             c.report(a.span, scope.definition, f"{e.callee}: {expr_text(a)} is "
                      f"{type_text(t)}, not an integer")
@@ -2593,14 +2552,14 @@ def type_of_arith(c: Checker, scope: Scope, e: Call, want: Type | None, block: s
     return result or SIZE
 
 
-def type_of_call(c: Checker, scope: Scope, e: Call, block: str, i: int, outer: bool,
+def type_of_call(c: Checker, scope: Scope, e: Call, block: str, i: int,
                  want: Type | None = None
                  ) -> Type | None:
     if e.callee == UNWRAP:
         if len(e.args) != 1:
             c.report(e.span, scope.definition, "unwrap takes one argument")
             return None
-        t = type_of(c, scope, e.args[0], None, block, i, outer=False)
+        t = type_of(c, scope, e.args[0], None, block, i)
         if t is None:
             return None
         if not (isinstance(t, WrapType) and t.wrap == Wrap.Maybe):
@@ -2611,43 +2570,37 @@ def type_of_call(c: Checker, scope: Scope, e: Call, block: str, i: int, outer: b
     if e.callee == CANDIDATE:
         return type_of_candidate(c, scope, e, block, i)
     if e.callee in FIELD_OPS:
-        return type_of_field_op(c, scope, e, block, i, outer)
+        return type_of_field_op(c, scope, e, block, i)
     if e.callee == COUNT:
         if len(e.args) != 1:
             c.report(e.span, scope.definition, "count takes one argument")
             return None
-        t = type_of(c, scope, e.args[0], None, block, i, outer=False)
+        t = type_of(c, scope, e.args[0], None, block, i)
         if t is not None and not (isinstance(t, WrapType) and t.wrap == Wrap.Span):
             c.report(e.span, scope.definition, f"count({expr_text(e.args[0])}): "
                      f"{type_text(t)} is not a Span")
         return SIZE
-    if e.callee == TAKE and len(e.args) == 2:
-        return type_of_indexed_take(c, scope, e, block, i, outer)
+    if e.callee == TAKE_RANGE:
+        return type_of_take_range(c, scope, e, block, i)
     if e.callee == FRAME_ALLOCATE:
-        if not outer:
-            c.report(e.span, scope.definition, f"{e.callee} is an action: only the "
-                     "outermost expression of a let")
         if len(e.args) != 2:
             c.report(e.span, scope.definition, f"{e.callee} takes 2 operands, not "
                      f"{len(e.args)}")
             return T(Handle.NewFrame)
-        expect(c, scope, e.args[0], T(Handle.Thread), block, i, outer=False)
-        n = type_of(c, scope, e.args[1], SIZE, block, i, outer=False)
+        expect(c, scope, e.args[0], T(Handle.Thread), block, i)
+        n = type_of(c, scope, e.args[1], SIZE, block, i)
         if n is not None and not (isinstance(n, ScalarType) and n.scalar in INTEGERS):
             c.report(e.args[1].span, scope.definition, f"{e.callee}: "
                      f"{expr_text(e.args[1])} is {type_text(n)}, not an integer")
         return T(Handle.NewFrame)
     prim = PRIMITIVES.get(e.callee)
     if prim is not None:
-        if prim.action and not outer:
-            c.report(e.span, scope.definition, f"{e.callee}(...) is an action: only "
-                     "the outermost expression of a let")
         if len(e.args) != len(prim.params):
             c.report(e.span, scope.definition, f"{e.callee} takes {len(prim.params)} "
                      f"arguments, not {len(e.args)}")
             return prim.result
         for arg, need in zip(e.args, prim.params):
-            expect(c, scope, arg, need, block, i, outer=False)
+            expect(c, scope, arg, need, block, i)
         if e.callee in MAYBE_HOME_OPS and want == WrapType(Wrap.Maybe, prim.result):
             # A home that may be vacant: its word or owner, or nothing
             return want
@@ -2663,32 +2616,53 @@ def type_of_call(c: Checker, scope: Scope, e: Call, block: str, i: int, outer: b
                  f"({', '.join(k.name for k in callee.result.cases)}): use a call "
                  "terminator")
         return None
-    if not outer and not callee.contract.effect_set <= READ_ONLY_EFFECTS:
-        c.report(e.span, scope.definition, f"{e.callee}(...) is an action (effects "
-                 f"{', '.join(sorted(x.value for x in callee.contract.effect_set))}): "
-                 "only the outermost expression of a let")
     binding = check_args(c, scope, e.callee, callee.params, e.args, e.span, block, i)
     return substitute(callee.result.type, binding)
 
 
-def type_of_indexed_take(c: Checker, scope: Scope, e: Call, block: str, i: int, outer: bool
-                         ) -> Type | None:
-    """`own.Take a[%j]`: the owner of element j of a span operand, which the
-    macro spends (rop_verify checks where it may stand)"""
-    span, index = e.args
-    if not outer:
-        c.report(e.span, scope.definition, f"{TAKE} is an action: only the outermost "
-                 "expression of a let")
+def type_of_take_range(c: Checker, scope: Scope, e: Call, block: str, i: int
+                       ) -> Type | None:
+    """`own.TakeRange %o, L.f[%d], a[%first], %n`: o proves layout L, whose
+    field f is an array of value words; a is an Args or Span<Src> operand;
+    the start indices and the count are integers"""
+    d = scope.definition
+    if len(e.args) != 5:
+        c.report(e.span, d, f"{TAKE_RANGE} takes 5 operands, not {len(e.args)}")
+        return UNIT
+    base, ref, span, first, n = e.args
+    assert isinstance(ref, FieldRef)
+    have = type_of(c, scope, base, None, block, i)
+    f = c.layouts.field(ref.layout, ref.field)
+    if f is None:
+        c.report(ref.span, d, f"{TAKE_RANGE} {ref.path}: no field {ref.path}")
+    else:
+        if have is not None and not c.layouts.proves(have, ref.layout):
+            c.report(ref.span, d, f"{TAKE_RANGE} {expr_text(base)}, {ref.path}: "
+                     f"{expr_text(base)} is {type_text(have)}, which does not prove "
+                     f"layout {ref.layout}")
+        kind = rop_layouts.element_kind(f.kind, True)
+        if not (rop_layouts.access_type(f.kind, True) is not None
+                and isinstance(kind, WordKind) and kind.owned):
+            c.report(ref.span, d, f"{TAKE_RANGE} {ref.path}: not an array of value words")
     t = operand_type(scope, span.name) if isinstance(span, Name) else None
     if t is None or not (is_args(t) or is_span_of(t, SRC)):
-        c.report(e.span, scope.definition, f"{TAKE} {expr_text(span)}[...]: "
-                 f"{expr_text(span)} is not an Args or Span<Src> operand")
-    expect(c, scope, index, SIZE, block, i, outer=False)
-    return O
+        c.report(e.span, d, f"{TAKE_RANGE} {expr_text(span)}[...]: {expr_text(span)} "
+                 "is not an Args or Span<Src> operand")
+    for x in (ref.index, first, n):
+        if x is None:
+            c.report(ref.span, d, f"{TAKE_RANGE} {ref.path}: the first element is "
+                     f"{ref.path}[%d]")
+            continue
+        it = (expect(c, scope, x, SIZE, block, i) if isinstance(x, Nat)
+              else type_of(c, scope, x, None, block, i))
+        if it is not None and it not in INDEX_TYPES:
+            c.report(x.span, d, f"{expr_text(x)} is {type_text(it)}, expected Size or an "
+                     "unsigned scalar")
+    return UNIT
 
 
 def check_args(c: Checker, scope: Scope, callee: str, params: tuple[Param, ...],
-               args: tuple[Expr, ...], span: SrcSpan, block: str, i: int
+               args: tuple[Operand, ...], span: SrcSpan, block: str, i: int
                ) -> dict[str, Schema]:
     binding: dict[str, Schema] = {}
     if len(args) != len(params):
@@ -2697,7 +2671,7 @@ def check_args(c: Checker, scope: Scope, callee: str, params: tuple[Param, ...],
         return binding
     for arg, p in zip(args, params):
         want = substitute(p.type, binding)
-        have = type_of(c, scope, arg, want, block, i, outer=False)
+        have = type_of(c, scope, arg, want, block, i)
         if have is None:
             continue
         if is_optional_source(scope, arg, want, have):
@@ -2708,7 +2682,7 @@ def check_args(c: Checker, scope: Scope, callee: str, params: tuple[Param, ...],
     return binding
 
 
-def type_of_field_op(c: Checker, scope: Scope, e: Call, block: str, i: int, outer: bool
+def type_of_field_op(c: Checker, scope: Scope, e: Call, block: str, i: int
                      ) -> Type | None:
     """The field operations and compares (jit.md §3.2, §4.3)"""
     lays = c.layouts
@@ -2724,11 +2698,8 @@ def type_of_field_op(c: Checker, scope: Scope, e: Call, block: str, i: int, oute
         store = e.callee != LOAD_FIELD
         if not arity(3 if store else 2):
             return None
-        if store and not outer:
-            c.report(e.span, d, f"{e.callee} is an action: only the outermost "
-                     "expression of a let")
         base, ref = e.args[0], e.args[1]
-        have = type_of(c, scope, base, None, block, i, outer=False)
+        have = type_of(c, scope, base, None, block, i)
         assert isinstance(ref, FieldRef)
         f = lays.field(ref.layout, ref.field)
         if f is None:
@@ -2744,9 +2715,9 @@ def type_of_field_op(c: Checker, scope: Scope, e: Call, block: str, i: int, oute
         if indexed:
             # An index is a Size, or a narrower unsigned scalar that widens
             # to one (a U16 slot number)
-            it = (expect(c, scope, ref.index, SIZE, block, i, outer=False)
+            it = (expect(c, scope, ref.index, SIZE, block, i)
                   if isinstance(ref.index, Nat)
-                  else type_of(c, scope, ref.index, None, block, i, outer=False))
+                  else type_of(c, scope, ref.index, None, block, i))
             if it is not None and it not in INDEX_TYPES:
                 c.report(ref.index.span, d, f"{expr_text(ref.index)} is {type_text(it)}, "
                          "expected Size or an unsigned scalar")
@@ -2777,12 +2748,12 @@ def type_of_field_op(c: Checker, scope: Scope, e: Call, block: str, i: int, oute
                 return UNIT
             if isinstance(want, LayoutType):
                 # A pointer field takes any value that proves its layout
-                have = type_of(c, scope, e.args[2], None, block, i, outer=False)
+                have = type_of(c, scope, e.args[2], None, block, i)
                 if have is not None and not lays.proves(have, want.layout):
                     c.report(e.args[2].span, d, f"{expr_text(e.args[2])} is "
                              f"{type_text(have)}, which does not prove layout {want.layout}")
                 return UNIT
-            expect(c, scope, e.args[2], want, block, i, outer=False)
+            expect(c, scope, e.args[2], want, block, i)
             return UNIT
         kinds = rop_layouts.store_types(rop_layouts.element_kind(f.kind, indexed))
         if kinds is None:
@@ -2794,14 +2765,14 @@ def type_of_field_op(c: Checker, scope: Scope, e: Call, block: str, i: int, oute
                 and e.args[2].value == 0):
             # 0 empties an optional word (NULL)
             return kinds[1]
-        expect(c, scope, e.args[2], kinds[0], block, i, outer=False)
+        expect(c, scope, e.args[2], kinds[0], block, i)
         return kinds[1]
     if e.callee == MAKE_RECIPE:
         return type_of_make_recipe(c, scope, e, block, i)
     if e.callee == AS:
         if not arity(2):
             return None
-        have = type_of(c, scope, e.args[0], None, block, i, outer=False)
+        have = type_of(c, scope, e.args[0], None, block, i)
         target = e.args[1]
         lay = lays.by_name.get(target.name) if isinstance(target, Name) else None
         if lay is None:
@@ -2818,17 +2789,16 @@ def type_of_field_op(c: Checker, scope: Scope, e: Call, block: str, i: int, oute
     if e.callee in rop_layouts.SLOT_VIEWS:
         if not arity(2):
             return None
-        have = type_of(c, scope, e.args[0], None, block, i, outer=False)
+        have = type_of(c, scope, e.args[0], None, block, i)
         if have is not None and not lays.proves(have, rop_layouts.OBJECT):
             c.report(e.span, d, f"{e.callee}: {expr_text(e.args[0])} is {type_text(have)}, "
                      "not an object")
-        expect(c, scope, e.args[1], SchemaType(SchemaCtor.Recipe, Schema.Attr), block, i,
-               outer=False)
+        expect(c, scope, e.args[1], SchemaType(SchemaCtor.Recipe, Schema.Attr), block, i)
         return rop_layouts.SLOT_VIEWS[e.callee].result
     if e.callee in (INLINE_VALUES, rop_layouts.MANAGED_DICT):
         if not arity(1):
             return None
-        have = type_of(c, scope, e.args[0], None, block, i, outer=False)
+        have = type_of(c, scope, e.args[0], None, block, i)
         if have is not None and not lays.proves(have, rop_layouts.OBJECT):
             c.report(e.span, d, f"{e.callee}: {expr_text(e.args[0])} is {type_text(have)}, "
                      "not an object")
@@ -2836,24 +2806,23 @@ def type_of_field_op(c: Checker, scope: Scope, e: Call, block: str, i: int, oute
     if e.callee in rop_layouts.SLOT_STORES:
         if not arity(3):
             return None
-        have = type_of(c, scope, e.args[0], None, block, i, outer=False)
+        have = type_of(c, scope, e.args[0], None, block, i)
         if have is not None and not lays.proves(have, rop_layouts.OBJECT):
             c.report(e.span, d, f"{e.callee}: {expr_text(e.args[0])} is {type_text(have)}, "
                      "not an object")
-        expect(c, scope, e.args[1], SchemaType(SchemaCtor.Recipe, Schema.Attr), block, i,
-               outer=False)
-        expect(c, scope, e.args[2], O, block, i, outer=False)
+        expect(c, scope, e.args[1], SchemaType(SchemaCtor.Recipe, Schema.Attr), block, i)
+        expect(c, scope, e.args[2], O, block, i)
         return rop_layouts.SLOT_STORES[e.callee].result
     if e.callee == rop_layouts.UNICODE_ENTRY:
         if not arity(2):
             return None
-        expect(c, scope, e.args[0], LayoutType("DictKeys"), block, i, outer=False)
-        expect(c, scope, e.args[1], ScalarType(Scalar.U32), block, i, outer=False)
+        expect(c, scope, e.args[0], LayoutType("DictKeys"), block, i)
+        expect(c, scope, e.args[1], ScalarType(Scalar.U32), block, i)
         return LayoutType("UnicodeEntry")
     if e.callee == FB_LOAD:
         if not arity(2):
             return None
-        have = type_of(c, scope, e.args[0], None, block, i, outer=False)
+        have = type_of(c, scope, e.args[0], None, block, i)
         name = e.args[1]
         lay = lays.of_schema_type(have) if isinstance(have, SchemaType) else None
         if lay is None:
@@ -2882,15 +2851,15 @@ def type_of_field_op(c: Checker, scope: Scope, e: Call, block: str, i: int, oute
     if not arity(2):
         return None
     a, b = e.args
-    first = None if isinstance(a, Nat) else type_of(c, scope, a, None, block, i, outer=False)
+    first = None if isinstance(a, Nat) else type_of(c, scope, a, None, block, i)
     # A pointer against 0 is the NULL test (an empty optional member)
     if isinstance(first, LayoutType) and isinstance(b, Nat) and b.value == 0:
         if e.callee in rop_layouts.ORDERED:
             c.report(e.span, d, f"{e.callee} compares scalars")
         return BOOL
-    second = type_of(c, scope, b, first, block, i, outer=False)
+    second = type_of(c, scope, b, first, block, i)
     if first is None and isinstance(a, Nat):
-        first = type_of(c, scope, a, second, block, i, outer=False)
+        first = type_of(c, scope, a, second, block, i)
     # A name is its interned str object, which compares by identity
     pointers = all(t in (T(Handle.Obj), T(Handle.Name)) or isinstance(t, LayoutType)
                    for t in (first, second))
@@ -2927,8 +2896,7 @@ def type_of_candidate(c: Checker, scope: Scope, e: Call, block: str, i: int
     if len(e.args) > 2:
         c.report(e.span, scope.definition, "candidate takes an arm and at most a recipe")
     elif len(e.args) == 2:
-        expect(c, scope, e.args[1], SchemaType(SchemaCtor.Recipe, schema), block, i,
-               outer=False)
+        expect(c, scope, e.args[1], SchemaType(SchemaCtor.Recipe, schema), block, i)
     return SchemaType(SchemaCtor.Candidate, schema)
 
 

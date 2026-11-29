@@ -16,12 +16,14 @@ with test_tools.imports_under_tool("cases_generator"):
 # The declared layouts, which a fixture's feedback clauses and field
 # operations name
 LAYOUTS = rop_syntax.parse_file(rop_check.ROP_DIR / "lib" / "layouts.rop")
+# The fact declarations, and the rows they use
+FACTS = [rop_syntax.parse_file(p) for p in rop_check.FACT_FILES]
 
 ROP_DIR = Path(test_tools.basepath) / "Python" / "register_ops"
 
 
 def verify_source(src: str, filename: str = "base.rop") -> list[tuple[int, int, str, str]]:
-    program = rop_check.check([rop_syntax.parse(src, filename), LAYOUTS])
+    program = rop_check.check([rop_syntax.parse(src, filename), LAYOUTS, *FACTS])
     assert not program.diagnostics, [str(d) for d in program.diagnostics]
     return [(d.span.line, d.span.column, d.definition, d.message)
             for d in rop_verify.verify(program)]
@@ -120,11 +122,11 @@ extern primitive val.Slot(%o: Obj, %r: Recipe<Binary>)
   requires(obj.TypeIs(o, r), obj.HasValues(o))
   pending;
 
-extern primitive val.Present(%m: Maybe<B>)
-  -> Bool
-  effects()
-  test(val.Present(m))
-  pending;
+// The fixture is checked with the fact declarations and the rows they
+// use (rop_check.FACT_FILES): val.Present, the test of the word that
+// defines the fact val.Present, is lib/val.rop's, and a fixture row of
+// that name would declare it twice.
+//
 
 extern helper @scribble()
   -> Unit
@@ -437,7 +439,7 @@ VERIFY_CASES = [
      '  %present = val.Present %item : Bool\n  cf.Check %present\n  %unwrap = val.Unwrap %item : B\n  %z = own.Dup %unwrap : O\n',
      '  %unwrap = val.Unwrap %item : B\n  %z = own.Dup %unwrap : O\n  %present = val.Present %item : Bool\n  cf.Check %present\n', [
          (305, 3, 'F.Slot', 'facts: unwrap(item) requires val.Present(item), which no dominating fact proves'),
-         (308, 3, 'F.Slot', 'restart: cf.Check val.Present(item) follows own.Dup val.Unwrap(item) at base.rop:306: the word cannot restart'),
+         (308, 3, 'F.Slot', 'restart: cf.Check present follows own.Dup unwrap at base.rop:306: the word cannot restart'),
      ]),
     ('interior across runs_python',
      '  %l = frame.Use x : B\n  val.CallAt %l -> ok ^Result',
@@ -475,12 +477,13 @@ VERIFY_CASES = [
     ('guard after action',
      '  %present = val.Present %item : Bool\n',
      '  call.Leaf @alloc() : Unit\n  %present = val.Present %item : Bool\n', [
-         (307, 3, 'F.Slot', 'restart: cf.Check val.Present(item) follows call.Leaf @alloc at base.rop:305: the word cannot restart'),
+         (307, 3, 'F.Slot', 'restart: cf.Check present follows call.Leaf @alloc at base.rop:305: the word cannot restart'),
      ]),
     ('stale interior',
      '  cf.Check %present\n',
      '  cf.Check %present\n  call.Leaf @scribble() : Unit\n', [
          (308, 25, 'F.Slot', 'borrow: item (heap interior by val.Slot(...) at base.rop:304) is used after call.Leaf @scribble (writes) at base.rop:307, which can invalidate it'),
+         (309, 17, 'F.Slot', 'borrow: unwrap (heap interior by val.Slot(...) at base.rop:304) is used after call.Leaf @scribble (writes) at base.rop:307, which can invalidate it'),
      ]),
     ('unrelated recipes',
      '^Check(%r: Recipe<Binary>):\n  %version = val.Version %o, %r : Bool\n  cf.Check %version\n  %valid = val.Valid %o : Bool\n  cf.Check %valid\n  %item = val.Slot %o, %r : Maybe<B>',
@@ -501,7 +504,7 @@ VERIFY_CASES = [
     ('token unaccounted',
      '^Failed(%e: Err):\n  cf.Raise py.F.Kept, %e\n^Finish',
      '^Failed(%e: Err):\n  %x_v = frame.Use x : B\n  %extra = own.Dup %x_v : O\n  cf.Raise py.F.Kept, %e\n^Finish', [
-         (284, 3, 'F.Int', 'ownership: cf.Raise leaves extra (made by own.Dup frame.Use(x) at base.rop:283) unaccounted'),
+         (284, 3, 'F.Int', 'ownership: cf.Raise leaves extra (made by own.Dup x_v at base.rop:283) unaccounted'),
      ]),
     ('point keep',
      '  cf.Raise py.F.Kept, %e\n^Finish',
@@ -581,7 +584,7 @@ VERIFY_CASES = [
          (305, 3, 'F.Slot', 'facts: val.Slot requires obj.TypeIs(o, r), which no dominating fact proves'),
          (305, 3, 'F.Slot', 'facts: val.Slot requires obj.HasValues(o), which no dominating fact proves'),
          (305, 21, 'F.Slot', 'borrow: o (heap interior by val.AsObj(...) at base.rop:297) is used after call.Leaf @scribble (writes) at base.rop:304, which can invalidate it'),
-         (307, 3, 'F.Slot', 'restart: cf.Check val.Present(item) follows call.Leaf @scribble at base.rop:304: the word cannot restart'),
+         (307, 3, 'F.Slot', 'restart: cf.Check present follows call.Leaf @scribble at base.rop:304: the word cannot restart'),
      ]),
     ('join facts',
      'ensures(next.obj.IsExact(dst, int))',
@@ -591,19 +594,17 @@ VERIFY_CASES = [
     ('acquired at a point',
      '^entry:\n  call.Leaf @finish(%fb)',
      '^entry:\n  %k = own.Take x : O\n  call.Leaf @finish(%fb)', [
-         (351, 3, 'H.Cont', 'effects: own.Take x may writes, which effects(reads, raises, releases) does not declare'),
+         (351, 3, 'H.Cont', 'effects: own.Take x may writes Frame.slots, which effects(reads, raises, releases) does not declare'),
          (354, 3, 'H.Cont', 'points: cf.Exit branch: x is acquired by own.Take x at base.rop:351, but no publish names a point for it'),
          (354, 3, 'H.Cont', 'ownership: cf.Exit branch leaves k (made by own.Take x at base.rop:351) unaccounted'),
          (356, 3, 'H.Cont', 'points: raise at H.Kept: x is acquired by own.Take x at base.rop:351 with k outstanding; a point carries no owner, so discharge it first'),
          (356, 3, 'H.Cont', 'ownership: cf.Raise leaves k (made by own.Take x at base.rop:351) unaccounted'),
      ]),
-    ('loop token',
+    ('loop reentry',
      '    %j = arith.Add %i, 1 : Size',
-     '    %k = own.Take s[%i] : O', [
-         (255, 3, 'val.WalkAll', 'each: cf.Each %i: k (made by own.Take s[i] at base.rop:257) is live at the end of the iteration'),
-         (257, 5, 'val.WalkAll', 'effects: own.Take s[i] may writes, which effects() does not declare'),
-         (257, 5, 'val.WalkAll', 'ownership: own.Take s[i]: an indexed take is in a macro that declares spends(s)'),
-         (259, 3, 'val.WalkAll', 'ownership: cf.Exit done: s is spent by own.Take s[i] at base.rop:257, which spends() does not declare'),
+     '    call.Leaf @close_one() : Unit', [
+         (257, 5, 'val.WalkAll', 'each: call.Leaf @close_one in a cf.Each body: releases; a loop body does not reenter'),
+         (257, 5, 'val.WalkAll', 'effects: call.Leaf @close_one may releases (a release that may drain the finalizer queue), which effects() does not declare'),
      ]),
     ('spends undeclared',
      '  feedback()\n  spends(s)\n{\n^entry:\n  %r = val.RetireFailed',
@@ -616,7 +617,7 @@ VERIFY_CASES = [
      '  cf.Check %both\n  %a = val.Scale %l : Scaled51',
      '  cf.Check %both\n  call.Leaf @reenter() : Unit\n  %x_v = frame.Use x : B\n  %a = val.Scale %x_v : Scaled51', [
          (273, 3, 'F.Int', 'effects: call.Leaf @reenter may runs_python, which effects(writes, allocates, raises, releases on (dst)) does not declare'),
-         (275, 3, 'F.Int', 'facts: val.Scale requires val.IsInlineInt(frame.Use(x)), which no dominating fact proves'),
+         (275, 3, 'F.Int', 'facts: val.Scale requires val.IsInlineInt(x_v), which no dominating fact proves'),
      ]),
     ('publish releases',
      'arm py.Two.Both inline\n  effects(writes, releases on (p, q))',
@@ -633,8 +634,8 @@ VERIFY_CASES = [
      ]),
     ('arm requires',
      '  exits(next, miss, raise)\n  ensures(next.obj.IsExact(dst, int))',
-     '  exits(next, miss, raise)\n  requires(val.IsNonNull(fb))\n  ensures(next.obj.IsExact(dst, int))', [
-         (266, 12, 'F.Int', "facts: arm requires val.IsNonNull(fb), which nothing before the arm's dispatch establishes"),
+     '  exits(next, miss, raise)\n  requires(val.Present(fb))\n  ensures(next.obj.IsExact(dst, int))', [
+         (266, 12, 'F.Int', "facts: arm requires val.Present(fb), which nothing before the arm's dispatch establishes"),
      ]),
     ('entry undeclared',
      '^Chosen:\n  %c = fb.Candidate py.F.Int : Candidate<Binary>\n',
@@ -832,6 +833,30 @@ macro frame.QuietDeliver(%c: Frame, %v: O)
 """, [
         (9, 3, 'frame.QuietDeliver', 'effects: own.Close old may releases (a release that may drain the finalizer queue), which effects(reads(Frame.return_slot, Frame.return_pc), writes(Frame.slots), releases(nodrain)) does not declare'),
     ]),
+    # A move out of a home writes the frame's slots, and no other field
+    ('a move out of a home writes Frame.slots', """\
+macro val.TakeOne(x: Src)
+  -> O
+  effects(writes(Tuple.size))
+  feedback()
+{
+^entry:
+  %k = own.Take x : O
+  cf.Exit %k
+}
+
+macro val.TakeSlot(x: Src)
+  -> O
+  effects(writes(Frame.slots))
+  feedback()
+{
+^entry:
+  %k = own.Take x : O
+  cf.Exit %k
+}
+""", [
+        (7, 3, 'val.TakeOne', 'effects: own.Take x may writes Frame.slots, which effects(writes(Tuple.size)) does not declare'),
+    ]),
     ('releases(nodrain) beside runs_python', """\
 extern helper @call_and_drop(%o: O)
   -> Unit
@@ -1025,7 +1050,7 @@ arm py.F.Bad split
   cf.Exit exit(%z)
 }
 """, [
-        (10, 3, 'F.Bad', 'effects: own.Take x may writes, which effects() does not declare'),
+        (10, 3, 'F.Bad', 'effects: own.Take x may writes Frame.slots, which effects() does not declare'),
     ]),
     ('h10 feedback through a block parameter', """\
 extern helper @write(%f: Fb<Binary>)
@@ -1254,7 +1279,7 @@ arm py.G.Fast inline
 extern primitive val.Peek(%v: B)
   -> B
   effects()
-  requires(val.IsNonNull(v))
+  requires(val.Present(v))
   pending;
 
 family py.F(dst: Dst, local: Src)
@@ -1273,7 +1298,7 @@ arm py.F.Read inline
   cf.Exit next
 }
 """, [
-        (19, 3, 'F.Read', 'facts: val.Peek requires val.IsNonNull(v), which no dominating fact proves'),
+        (19, 3, 'F.Read', 'facts: val.Peek requires val.Present(v), which no dominating fact proves'),
     ]),
     ('optional operand', """\
 extern helper @eat(s: Src)
@@ -1423,7 +1448,7 @@ arm py.G.Vacant inline select(absent)
 
 
 def language_diagnostics(src: str) -> list[tuple[int, int, str, str]]:
-    program = rop_check.check([rop_syntax.parse(src, "t.rop"), LAYOUTS])
+    program = rop_check.check([rop_syntax.parse(src, "t.rop"), LAYOUTS, *FACTS])
     found = list(program.diagnostics)
     if not found:
         found = rop_verify.verify(program)
@@ -1785,7 +1810,7 @@ TRANSFER_CASES = [
 
 
 def transfer_diagnostics(src: str) -> list[tuple[int, int, str, str]]:
-    program = rop_check.check([rop_syntax.parse(src, "t.rop"), LAYOUTS])
+    program = rop_check.check([rop_syntax.parse(src, "t.rop"), LAYOUTS, *FACTS])
     found = program.diagnostics + rop_verify.verify(program)
     return [(d.span.line, d.span.column, d.definition, d.message) for d in found]
 
@@ -1823,7 +1848,7 @@ class VerifyTests(unittest.TestCase):
         ('heap facts and interior borrows',
          '  cf.Check %valid\n  %item',
          '  cf.Check %valid\n  call.Leaf @close_one() : Unit\n  %item',
-         [(307, 3, 'F.Slot', 'restart: cf.Check val.Present(item) follows call.Leaf @close_one at base.rop:304: the word cannot restart')]),
+         [(307, 3, 'F.Slot', 'restart: cf.Check present follows call.Leaf @close_one at base.rop:304: the word cannot restart')]),
     ]
 
     def test_release_is_not_reentry(self):
@@ -1841,7 +1866,7 @@ class VerifyTests(unittest.TestCase):
         ('home reads lose their facts',
          '  cf.Check %both\n  %a = val.Scale %l : Scaled51',
          '  cf.Check %both\n  call.Leaf @close_one() : Unit\n  %x_v = frame.Use x : B\n  %a = val.Scale %x_v : Scaled51',
-         [(275, 3, 'F.Int', 'facts: val.Scale requires val.IsInlineInt(frame.Use(x)), which no dominating fact proves')]),
+         [(275, 3, 'F.Int', 'facts: val.Scale requires val.IsInlineInt(x_v), which no dominating fact proves')]),
         ('control value',
          '^Done(%h: Head):\n  cf.Exit branch(%h)',
          '^Done(%h: Head):\n  call.Leaf @close_one() : Unit\n  cf.Exit branch(%h)',
@@ -1852,7 +1877,7 @@ class VerifyTests(unittest.TestCase):
          [(305, 3, 'F.Slot', 'facts: val.Slot requires obj.HasValues(o), which no dominating fact proves'),
           (305, 3, 'F.Slot', 'facts: val.Slot requires obj.TypeIs(o, r), which no dominating fact proves'),
           (305, 21, 'F.Slot', 'borrow: o (heap interior by val.AsObj(...) at base.rop:297) is used after call.Leaf @close_one (releases, which may drain) at base.rop:304, which can invalidate it'),
-          (307, 3, 'F.Slot', 'restart: cf.Check val.Present(item) follows call.Leaf @close_one at base.rop:304: the word cannot restart')]),
+          (307, 3, 'F.Slot', 'restart: cf.Check present follows call.Leaf @close_one at base.rop:304: the word cannot restart')]),
     ]
 
     def test_draining_release_is_reentry(self):
@@ -1883,7 +1908,7 @@ class VerifyTests(unittest.TestCase):
 
     def test_diagnostic_format(self):
         src = VERIFY_BASE.replace("  %b = own.Move k : O", "  %b = own.Move h : O", 1)
-        program = rop_check.check([rop_syntax.parse(src, "core.rop"), LAYOUTS])
+        program = rop_check.check([rop_syntax.parse(src, "core.rop"), LAYOUTS, *FACTS])
         self.assertEqual([str(d) for d in rop_verify.verify(program)], [
             "core.rop:210:17: val.TakeBoth: ownership: h is used after the move at "
             "core.rop:209 vacated it"])
@@ -2296,7 +2321,7 @@ class CompletionTests(unittest.TestCase):
                 self.assertEqual(sorted(found), sorted(expected))
 
     def test_completions_are_not_word_arms(self):
-        program = rop_check.check([rop_syntax.parse(COMPLETE, "t.rop"), LAYOUTS])
+        program = rop_check.check([rop_syntax.parse(COMPLETE, "t.rop"), LAYOUTS, *FACTS])
         self.assertEqual(set(program.completions), {"S.Complete"})
         self.assertNotIn("S.Complete", program.arms)
 
@@ -2526,8 +2551,8 @@ class PilotTests(unittest.TestCase):
              "  cf.Check %present\n",
              [f"{dup}:3: GetAttr.Instance: facts: unwrap(item) requires "
               "val.Present(item), which no dominating fact proves",
-              f"{guard_moved}:3: GetAttr.Instance: restart: cf.Check val.Present(item) "
-              f"follows own.Dup val.Unwrap(item) at {dup_moved}: the word cannot restart"]),
+              f"{guard_moved}:3: GetAttr.Instance: restart: cf.Check present "
+              f"follows own.Dup unwrap at {dup_moved}: the word cannot restart"]),
             ("call.rop", "  spends(s)\n", "",
              # Without its spends(s), the macro leaves the sources the point
              # declares spent

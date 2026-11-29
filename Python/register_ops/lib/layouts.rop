@@ -204,6 +204,11 @@ layout Interp c PyInterpreterState {
 layout Raw c void {
 }
 
+// The collector's links of a tracked object, before its header.  No fact
+// reads them; a leaf that tracks an object writes GcLinks.*
+layout GcLinks c PyGC_Head {
+}
+
 layout ValueGuarded c _PyValueGuarded {
 }
 

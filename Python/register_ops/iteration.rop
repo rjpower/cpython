@@ -212,15 +212,6 @@ extern primitive obj.ExactRangeIter(%v: B)
             "_PyObject_IsUniquelyReferenced. Establishes obj.IsExact(v, range_iterator).",
     contract: "Reads the type and the count: no memory, no failure.");
 
-// The cursor's kind: a tagged index or nothing
-extern primitive val.IsTaggedIndex(%c: B)
-  -> Bool
-  effects()
-  c _PyRop_CursorIsIndex as bool
-  evidence(
-    review: "FI. _FOR_ITER_VIRTUAL: PyValue_IsTaggedIndex(index).",
-    contract: "A comparison of the word: no memory, no failure.");
-
 extern primitive val.CursorIsVacant(%c: B)
   -> Bool
   effects()

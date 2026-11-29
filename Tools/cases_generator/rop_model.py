@@ -10,10 +10,11 @@ equality.  The model has no stack notion: operands have names and types.
 import enum
 from dataclasses import dataclass, field, replace
 from pathlib import PurePath
-from typing import Callable, Iterable, Iterator, Union
+from typing import Callable, Container, Iterable, Iterator, Mapping, Union
 
-from rop_catalog import (AccessMode, BuiltinType, DeallocKind, DebtKind, Effect, ExcRole, Fact,
-                         FieldKind, Keeps, LayoutRole, Mutability,
+from rop_catalog import (AccessMode, BuiltinType, DeallocKind, DebtKind, Effect, ExcRole,
+                         FieldKind, Keeps, LayoutRole, LINEAR_HANDLES, LINEAR_SCHEMA_CTORS,
+                         Mutability,
                          FrameRole, Handle, MonitoringEvent, PcRole, Region, RowKind, Scalar, Schema, Select,
                          SchemaCtor, Slot, Wrap)
 
@@ -113,7 +114,20 @@ class LayoutType:
 Type = Union[ScalarType, HandleType, WrapType, PairType, SchemaType, EnumType, LayoutType]
 
 
-# Expressions
+def is_linear(t: Type) -> bool:
+    """Whether a value of type t carries an obligation: a linear handle or
+    ticket, or a Maybe, Span or Pair of one.  An InOut is a home, not an
+    owner: `move` takes the owner out of it."""
+    if isinstance(t, HandleType):
+        return t.handle in LINEAR_HANDLES
+    if isinstance(t, WrapType):
+        return t.wrap != Wrap.InOut and is_linear(t.arg)
+    if isinstance(t, PairType):
+        return is_linear(t.first) or is_linear(t.second)
+    return isinstance(t, SchemaType) and t.ctor in LINEAR_SCHEMA_CTORS
+
+
+# Operands
 
 @dataclass(frozen=True, slots=True)
 class Name:
@@ -136,17 +150,9 @@ class BoolLit:
 
 
 @dataclass(frozen=True, slots=True)
-class Call:
-    """A call of a total row, macro or language primitive in an expression."""
-    callee: str
-    args: tuple["Expr", ...]
-    span: SrcSpan = _span()
-
-
-@dataclass(frozen=True, slots=True)
 class SpanLit:
-    """An ordered list of evaluated operands: a `Span<T>`."""
-    items: tuple["Expr", ...]
+    """An ordered list of operands: a `Span<T>`."""
+    items: tuple["Operand", ...]
     span: SrcSpan = _span()
 
 
@@ -162,7 +168,7 @@ class FieldRef:
     obj.LoadField and obj.StoreField"""
     layout: str
     field: str
-    index: "Expr | None" = None
+    index: "Operand | None" = None
     span: SrcSpan = _span()
 
     @property
@@ -170,7 +176,19 @@ class FieldRef:
         return f"{self.layout}.{self.field}"
 
 
-Expr = Union[Name, Nat, BoolLit, Call, SpanLit, Null, FieldRef]
+# An operand of an operation, a condition, a target or an exit: an atom.  A
+# body is flat: every operation is a statement of its own (Let), and its
+# result is a named value (pyjit/design/jit.md 3.10).
+Operand = Union[Name, Nat, BoolLit, SpanLit, Null, FieldRef]
+
+
+@dataclass(frozen=True, slots=True)
+class Call:
+    """One operation: a row, macro or language primitive, and its operands.
+    It is the value of a Let and never an operand."""
+    callee: str
+    args: tuple[Operand, ...]
+    span: SrcSpan = _span()
 
 
 # Declarations' parts
@@ -252,8 +270,9 @@ class Access:
 
 @dataclass(frozen=True, slots=True)
 class FactUse:
-    """`fact(subjects)`, or `fact<T>(subjects)` for a typed fact."""
-    fact: Fact
+    """`fact(subjects)`, or `fact(subjects, T)` for a typed fact: the name a
+    `fact` declaration gives (lib/facts.rop)"""
+    fact: str
     subjects: tuple[str, ...]
     type_arg: BuiltinType | None = None
     span: SrcSpan = _span()
@@ -301,7 +320,7 @@ class Contract:
 class Guard:
     """`cf.Check %t`: the named form of `cf.Branch %t -> ^next, miss`, whose
     `^next` is the rest of the block (check_edges)."""
-    cond: Expr
+    cond: Operand
     span: SrcSpan = _span()
     # `//` comment lines before the node, without their indentation; an empty
     # string is a blank line.  Comments do not take part in equality.
@@ -310,10 +329,11 @@ class Guard:
 
 @dataclass(frozen=True, slots=True)
 class Let:
-    """`let name:T = value;`; the name `_` discards a Unit or scalar."""
+    """`%name = op operands : T`: one operation and its result; the name `_`
+    discards a Unit or scalar (`op operands : T`, or an op with no result)."""
     name: str
     type: Type
-    value: Expr
+    value: Call
     span: SrcSpan = _span()
     # `//` comment lines before the node, without their indentation; an empty
     # string is a blank line.  Comments do not take part in equality.
@@ -328,14 +348,16 @@ class Binding:
     """`dst = value` in a publish: a destination operand and its owner, or
     `null`.  A vector binding `d[] = s[]` (or `d[] = dup(s[])`) gives
     element i of the span operand d the owner taken from (or a second owner
-    of) element i of the span operand s.  An owners binding `d[] = v` (owners)
-    gives element i of d item i of v, a let or case value of type Span<O>
-    with count(d) items; old(d) then retires the owners it displaces."""
+    of) element i of the span operand s; `dup` is the second form.  An owners
+    binding `d[] = v` (owners) gives element i of d item i of v, a let or
+    case value of type Span<O> with count(d) items; old(d) then retires the
+    owners it displaces."""
     target: str
-    value: Expr
+    value: Operand
     span: SrcSpan = _span()
     vector: bool = False
     owners: bool = False
+    dup: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -365,8 +387,8 @@ class Each:
     straight-line: lets and nested loops, no exits; its names, and k, are
     local to it."""
     index: str
-    lo: "Expr"
-    hi: "Expr"
+    lo: Operand
+    hi: Operand
     body: tuple["Stmt", ...]
     span: SrcSpan = _span()
     # `//` comment lines before the node, without their indentation; an empty
@@ -389,7 +411,7 @@ def flat_stmts(stmts: "Iterable[Stmt]") -> "Iterator[Stmt]":
 class Target:
     """A block and the arguments bound to its parameters."""
     label: str
-    args: tuple[Expr, ...]
+    args: tuple[Operand, ...]
     span: SrcSpan = _span()
 
 
@@ -445,7 +467,7 @@ MISS = "miss"
 
 @dataclass(frozen=True, slots=True)
 class Branch:
-    cond: Expr
+    cond: Operand
     if_true: Edge
     if_false: Edge
     span: SrcSpan = _span()
@@ -458,7 +480,7 @@ class Branch:
 class CallTerm:
     """A status call of a row or macro with one edge per declared case."""
     callee: str
-    args: tuple[Expr, ...]
+    args: tuple[Operand, ...]
     edges: tuple[Edge, ...]
     span: SrcSpan = _span()
     # `//` comment lines before the node, without their indentation; an empty
@@ -472,7 +494,7 @@ class Exit:
     continuation point of an `enter`: where and with what the caller goes on
     when the child returns."""
     kind: str
-    args: tuple[Expr, ...]
+    args: tuple[Operand, ...]
     span: SrcSpan = _span()
     resume: str | None = None
     # The family's completion arm that runs when a generator child returns
@@ -494,6 +516,30 @@ def term_edges(t: Term) -> tuple[Edge, ...]:
     if isinstance(t, CallTerm):
         return t.edges
     return ()
+
+
+def successors(t: Term) -> list[str]:
+    """The labels a terminator may go to: its goto's, or its edges' that
+    are not a miss"""
+    if isinstance(t, Goto):
+        return [t.target.label]
+    return [e.target.label for e in term_edges(t) if e.target is not None]
+
+
+def reachable(starts: Iterable[str], next_of: Callable[[str], Iterable[str]],
+              stop: Container[str] = frozenset()) -> set[str]:
+    """The labels reached from starts by next_of, not going on past a label
+    in stop"""
+    seen: set[str] = set()
+    todo = list(starts)
+    while todo:
+        label = todo.pop()
+        if label in seen:
+            continue
+        seen.add(label)
+        if label not in stop:
+            todo.extend(next_of(label))
+    return seen
 
 
 def with_edges(t: Term, edges: tuple[Edge, ...]) -> Term:
@@ -518,6 +564,63 @@ def check_edges(g: Guard, cont: Target) -> tuple[Edge, Edge]:
     where cont is the rest of the block"""
     return (Edge(BRANCH_TRUE, cont, g.span, Freq.normal),
             Edge(BRANCH_FALSE, None, g.span, Freq.cold))
+
+
+# The operations whose operands from this position on name a field of the
+# feedback entry or a builtin type, not values: a renaming leaves them
+FB_LOAD, TYPE_OBJECT = "fb.Load", "obj.TypeObject"
+NAME_OPERANDS = {FB_LOAD: 1, TYPE_OBJECT: 0}
+
+
+def rename_operand(e: Operand, names: Mapping[str, Operand]) -> Operand:
+    """e with each value name in `names` replaced by its operand"""
+    if isinstance(e, Name):
+        return names.get(e.name, e)
+    if isinstance(e, SpanLit):
+        return replace(e, items=tuple(rename_operand(a, names) for a in e.items))
+    if isinstance(e, FieldRef) and e.index is not None:
+        return replace(e, index=rename_operand(e.index, names))
+    return e
+
+
+def rename_call(c: Call, names: Mapping[str, Operand]) -> Call:
+    keep = NAME_OPERANDS.get(c.callee, len(c.args))
+    return replace(c, args=tuple(rename_operand(a, names) for a in c.args[:keep])
+                   + c.args[keep:])
+
+
+def rename_target(t: Target, names: Mapping[str, Operand]) -> Target:
+    return replace(t, args=tuple(rename_operand(a, names) for a in t.args))
+
+
+def rename_stmt(st: "Stmt", names: Mapping[str, Operand],
+                define: Callable[[str], str] = lambda n: n) -> "Stmt":
+    """st with its uses renamed by `names` and the names it defines (a let's,
+    a loop's index and its body's lets) by `define`"""
+    if isinstance(st, Guard):
+        return replace(st, cond=rename_operand(st.cond, names))
+    if isinstance(st, Let):
+        return replace(st, name=st.name if st.name == DISCARD else define(st.name),
+                       value=rename_call(st.value, names))
+    if isinstance(st, Each):
+        return replace(st, index=define(st.index), lo=rename_operand(st.lo, names),
+                       hi=rename_operand(st.hi, names),
+                       body=tuple(rename_stmt(b, names, define) for b in st.body))
+    return replace(st, bindings=tuple(replace(b, value=rename_operand(b.value, names))
+                                      for b in st.bindings))
+
+
+def rename_term(t: "Term", names: Mapping[str, Operand]) -> "Term":
+    """t with its operands and its targets' arguments renamed by `names`"""
+    if isinstance(t, Goto):
+        return replace(t, target=rename_target(t.target, names))
+    if isinstance(t, Branch):
+        return retarget(replace(t, cond=rename_operand(t.cond, names)),
+                        lambda x: rename_target(x, names))
+    if isinstance(t, CallTerm):
+        return retarget(replace(t, args=tuple(rename_operand(a, names) for a in t.args)),
+                        lambda x: rename_target(x, names))
+    return replace(t, args=tuple(rename_operand(a, names) for a in t.args))
 
 
 @dataclass(frozen=True, slots=True)
@@ -878,24 +981,36 @@ class Layout:
     alloc_sets: tuple[str, ...] = ()
     # `view(F)`: the fact F of a value of the parent layout proves this one
     # (obj.As), as `exact(T)` does with obj.IsExact
-    view: Fact | None = None
+    view: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Implication:
+    """A fact that a declared fact implies: `implies(val.IsObject(v))`, or
+    `implies(val.IsObject(v) unless inline(T))`, which does not hold when
+    the type argument T may be an inline word (BuiltinType.inline)"""
+    fact: FactUse
+    unless_inline: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class FactDecl:
-    """`fact name<T>(params) { body }`: one definition of a catalogue fact
-    as a predicate over fields, a body of pure operations that exits with a
-    Bool.  A fact may have several definitions (alternatives)."""
-    fact: Fact
+    """`fact name<T>(params) implies(...) { body }`: one definition of a
+    fact as a predicate over fields or a test of the word, a body of pure
+    operations that exits with a Bool.  A fact may have several definitions
+    (alternatives).  A fact of the execution context, which selection
+    evidence states, has no body: `fact thread_frame(%f: Frame);`"""
+    fact: str
     type_params: tuple[str, ...]
     params: tuple[Param, ...]
-    graph: Graph
+    graph: Graph | None
+    implies: tuple[Implication, ...] = ()
     span: SrcSpan = _span()
     comments: tuple[str, ...] = field(default=(), compare=False, repr=False)
 
     @property
     def name(self) -> str:
-        return self.fact.spelling
+        return self.fact
 
 
 Decl = Union[EnumDecl, Family, Point, Arm, Macro, Extern, Layout, FactDecl]

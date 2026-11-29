@@ -20,6 +20,8 @@ with test_tools.imports_under_tool("cases_generator"):
 
 # The declared layouts, which a fixture's feedback clauses name
 LAYOUTS = rop_syntax.parse_file(rop_check.ROP_DIR / "lib" / "layouts.rop")
+# The fact declarations, and the rows they use
+FACTS = [rop_syntax.parse_file(p) for p in rop_check.FACT_FILES]
 
 ALLOC = """\
 family py.A(dst: Dst, x: Src, y: Src)
@@ -104,7 +106,7 @@ arm py.A.Hash shared
 
 def load(src: str):
     """Check, derive the allocation points and verify, as rop_verify.load"""
-    program = rop_check.check([rop_syntax.parse(src, "alloc.rop"), LAYOUTS])
+    program = rop_check.check([rop_syntax.parse(src, "alloc.rop"), LAYOUTS, *FACTS])
     assert not program.diagnostics, [str(d) for d in program.diagnostics]
     program, derived = rop_verify.derive_alloc_points(program)
     labelled = {}
@@ -113,7 +115,7 @@ def load(src: str):
 
 
 def messages(src: str) -> list[str]:
-    program = rop_check.check([rop_syntax.parse(src, "alloc.rop"), LAYOUTS])
+    program = rop_check.check([rop_syntax.parse(src, "alloc.rop"), LAYOUTS, *FACTS])
     found = list(program.diagnostics)
     if not found:
         found = list(rop_verify.verify(program))
@@ -205,7 +207,7 @@ class AllocationTest(unittest.TestCase):
                       "post-action at A.AllocFailed implicit", lines)
 
     def test_c_lowering(self):
-        products = rop_generator.lower_all(self.program,
+        products = rop_generator.lower_all(rop_verify.verified(self.program),
                                            rop_generator.number_arms(self.program))
         low = products.lowered["A.Held"]
         text = "\n".join(low.body + [line for c in low.cold for line in c.body])

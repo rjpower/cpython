@@ -937,7 +937,7 @@ class InitShimTests(unittest.TestCase):
         self.assertEqual(sorted(observations), ['argument', 'shim'])
         self.assertEqual(len(redirects), 2)
         # A jump out of the half-built call is refused, not applied.
-        self.assertTrue(all('recipe' in error for error in redirects), redirects)
+        self.assertEqual(redirects, ["can't jump during a call"] * 2)
 
     def test_changed_init_code_uses_checked_child_geometry(self):
         class C:

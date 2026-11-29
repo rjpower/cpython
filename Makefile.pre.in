@@ -462,6 +462,8 @@ PYTHON_OBJS=	\
 		Python/borrow.o \
 		Python/brc.o \
 		Python/ceval.o \
+		Python/ceval_call.o \
+		Python/ceval_leaves.o \
 		Python/ceval_steps.o \
 		Python/ceval_normal.o \
 		Python/ceval_observing.o \
@@ -637,7 +639,7 @@ LINK_PYTHON_OBJS=@LINK_PYTHON_OBJS@
 # On some systems, object files that reference DTrace probes need to be modified
 # in-place by dtrace(1).
 DTRACE_DEPS = \
-	Python/ceval.o Python/ceval_steps.o Python/ceval_normal.o Python/ceval_observing.o Python/gc.o Python/import.o Python/sysmodule.o
+	Python/ceval.o Python/ceval_call.o Python/ceval_leaves.o Python/ceval_steps.o Python/ceval_normal.o Python/ceval_observing.o Python/gc.o Python/import.o Python/sysmodule.o
 
 ##########################################################################
 # pyexpat's expat library
@@ -2287,11 +2289,13 @@ Python/compile.o Python/codegen.o Python/assemble.o Python/ir_assemble.o Python/
                 $(srcdir)/Include/internal/pycore_opcode_utils.h \
                 $(srcdir)/Include/internal/pycore_regcfg.h
 
-Python/ceval.o Python/ceval_steps.o Python/ceval_normal.o Python/ceval_observing.o \
+Python/ceval.o Python/ceval_call.o Python/ceval_leaves.o Python/ceval_steps.o Python/ceval_normal.o Python/ceval_observing.o \
 		Python/jit_stencils.o: \
 		$(srcdir)/Include/internal/pycore_native_scope.h \
 		$(srcdir)/Python/ceval_evaluator.h \
 		$(srcdir)/Python/ceval_shared.h \
+		$(srcdir)/Python/ceval_call.h \
+		$(srcdir)/Python/ceval_leaves.h \
 		$(srcdir)/Python/ceval_generator.h \
 		$(srcdir)/Python/ceval_macros.h \
 		$(srcdir)/Python/ceval_routines.h \
@@ -2323,7 +2327,7 @@ Include/pydtrace_probes.h: $(srcdir)/Include/pydtrace.d
 	sed 's/PYTHON_/PyDTrace_/' $@ > $@.tmp
 	mv $@.tmp $@
 
-Python/ceval.o Python/ceval_steps.o Python/ceval_normal.o Python/ceval_observing.o \
+Python/ceval.o Python/ceval_call.o Python/ceval_leaves.o Python/ceval_steps.o Python/ceval_normal.o Python/ceval_observing.o \
 		Python/jit_stencils.o: $(srcdir)/Include/pydtrace.h
 Python/gc.o: $(srcdir)/Include/pydtrace.h
 Python/import.o: $(srcdir)/Include/pydtrace.h $(srcdir)/Include/internal/pycore_magic_number.h
@@ -3275,6 +3279,12 @@ Python/dtoa.o: Python/dtoa.c
 	$(CC) -c $(PY_CORE_CFLAGS) $(CFLAGS_ALIASING) -o $@ $<
 
 Python/ceval.o: Python/ceval.c
+	$(CC) -c $(PY_CORE_CFLAGS) $(CFLAGS_CEVAL) -o $@ $<
+
+Python/ceval_call.o: Python/ceval_call.c
+	$(CC) -c $(PY_CORE_CFLAGS) $(CFLAGS_CEVAL) -o $@ $<
+
+Python/ceval_leaves.o: Python/ceval_leaves.c
 	$(CC) -c $(PY_CORE_CFLAGS) $(CFLAGS_CEVAL) -o $@ $<
 
 Python/ceval_steps.o: Python/ceval_steps.c

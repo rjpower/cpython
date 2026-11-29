@@ -25,7 +25,8 @@ infers, extends or grants an effect, fact, exit or permission.
 `verify(program)` returns the diagnostics; `load(paths)` parses, runs the
 structural checks and then this checker over the definitions that passed
 them, records the point in force at each arm's normal edges
-(`Program.exit_points`) and returns the graphs with their edges' labels.  The rules and their fixtures are in R/f1/checker.md.
+(`Program.exit_points`) and returns the graphs with their edges' labels.
+The rules and their fixtures are in R/f1/checker.md.
 """
 
 import argparse
@@ -37,7 +38,7 @@ from pathlib import Path
 
 from rop_catalog import (AccessMode, BuiltinType, DebtKind, Effect, Fact,
                          FrameRole, Handle, Region, SchemaCtor, Wrap)
-from rop_check import (CONVENTIONS, CANDIDATE, COUNT, ROP_DIR, UNWRAP, source_files, Program, feedback_schemas,
+from rop_check import (COLD_EXITS, CONVENTIONS, CANDIDATE, COUNT, ROP_DIR, UNWRAP, source_files, Program, feedback_schemas,
                        is_linear, is_source, result_cases)
 import rop_check
 from rop_model import (RESULT_CASE, Advance, Arm, Binding, Block, BoolLit, Branch, Call,
@@ -45,7 +46,7 @@ from rop_model import (RESULT_CASE, Advance, Arm, Binding, Block, BoolLit, Branc
                        FactUse, Family, Goto, Guard, HandleType, Let, Macro, Name, Nat,
                        Null, Param, Point, Publish, Returns, SchemaType, SpanLit, SrcSpan,
                        Target, Type, WrapType, DISCARD, ENTRY, Edge, EdgeLabel, Freq, Graph,
-                       Resume, Term, term_edges, with_edges)
+                       Resume, term_edges, with_edges)
 from rop_print import effect_text, exit_label, expr_text, op_label, type_text
 
 
@@ -332,12 +333,6 @@ def feedback_covered(declared: Iterable[tuple[AccessMode, str]], mode: AccessMod
         if f == name or (f == "entry" and (name == "counter" or name.startswith("entry."))):
             return True
     return False
-
-
-# The exits that leave an arm by a tail call of a cold routine (the miss
-# adapter, process_error, the redirect and again dispatches): an edge whose
-# every path ends in one is cold (check_cold_edges)
-COLD_EXITS = frozenset({"miss", "redirect", "again", "raise", "unwind"})
 
 
 # Entry

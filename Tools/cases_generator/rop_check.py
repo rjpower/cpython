@@ -1483,6 +1483,11 @@ class Scope:
     callees: set[str] = field(default_factory=set)
 
 
+# The exits that leave an arm by a tail call of a cold routine (the miss
+# adapter, process_error, the redirect and again dispatches): an edge whose
+# every path ends in one is cold (rop_verify.check_cold_edges)
+COLD_EXITS = frozenset({"miss", "redirect", "again", "raise", "unwind"})
+
 OPERAND = -1        # the definition index of operands, environment and params
 
 
@@ -1931,8 +1936,9 @@ def check_likely(c: Checker, scope: Scope, t: Branch | CallTerm) -> None:
     """A terminator has at most one likely successor"""
     likely = [e.case for e in term_edges(t) if e.freq is Freq.likely]
     if len(likely) > 1:
-        c.report(t.span, scope.definition, f"{op_label(t.callee) if isinstance(t, CallTerm) else 'cf.Branch'} "
-                 f"at {t.span} has more than one likely edge ({', '.join(likely)})")
+        op = op_label(t.callee) if isinstance(t, CallTerm) else "cf.Branch"
+        c.report(t.span, scope.definition, f"{op} at {t.span} has more than one likely "
+                 f"edge ({', '.join(likely)})")
 
 
 def check_transfer_edge(c: Checker, scope: Scope, t: CallTerm, e: Edge,

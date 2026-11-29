@@ -21,7 +21,7 @@ from rop_print import exit_label
 from rop_catalog import (CONVENTIONS, ENVIRONMENT_C, FB_LAYOUT, RECIPE_LAYOUT, CReturn, RowKind,
                          CSource, CTest, DebtKind, Effect, Fact, FieldKind, Handle, Scalar, Schema, SchemaCtor,
                          PcRole, Slot, UNCOUNTED_FACTS, Wrap)
-from rop_check import GraphInfo, Program, enum_c_name, enum_of_member, expand_debts, fixed_locals, expand_group, group_part_decls, group_parts, is_args
+from rop_check import COLD_EXITS, GraphInfo, Program, enum_c_name, enum_of_member, expand_debts, fixed_locals, expand_group, group_part_decls, group_parts, is_args
 from rop_model import (Advance, Arm, EnumType, BoolLit, Branch, Binding, Block, Call, CallTerm,
                        Cases, DISCARD, Debt, Each, Edge, Exit, Expr, Extern, Goto, Guard,
                        HandleType, Let, Name, Nat, Null, Param, Placement, Publish,
@@ -491,11 +491,6 @@ def acquired_on_entry(program: Program, blocks) -> dict[str, frozenset[str]]:
             elif known != out:
                 raise Unsupported(f"own.Take on some paths into {key} only")
     return {label: result.get(label, frozenset()) for label in blocks}
-
-
-# The exits that leave an arm by a tail call of a cold routine (the miss
-# adapter, process_error, the redirect and again dispatches)
-COLD_EXITS = frozenset({"miss", "redirect", "again", "raise", "unwind"})
 
 
 def expr_calls(program: Program, e) -> bool:
@@ -1288,9 +1283,8 @@ class ArmLowerer:
                 self.lines[i] = "IR_PUBLISH_IP();" if keep else ""
 
     def outline_cold(self, order: list[str], spans: Mapping[str, tuple[int, int]]) -> list[str]:
-        """Each cold region (cold_heads), and each
-        declared one (`outline`), becomes a function of the evaluator's
-        type, which the arm tail-calls at the region's head
+        """Each cold region (cold_heads), and each declared one
+        (`outline`), becomes a function of the evaluator's type, which the arm tail-calls at the region's head
         (IR_OUTLINE_GOTO, IR_OUTLINE_HOT_GOTO): the arm's hot path keeps no
         copy of it, and a stencil of the baseline JIT reaches the one in the
         binary.  The function is the arm's own text from the head: the
@@ -1715,8 +1709,8 @@ class ArmLowerer:
             edge = edges[outcome.case or cases[i].name]
             payload = tuple(source_text(src, ret, out) for src in outcome.payload)
             ways.append((outcome, edge, payload))
-        # The way into the next block falls through, and a way that is not
-        # cold before one that is
+        # The way into the next block falls through; else the last way is
+        # one that is not cold, and the cold ways take the tests
         ways.sort(key=lambda w: (self.falls_through(w[1]), not is_cold_edge(w[1])))
         cold = self.cold_ways([e for _, e, _ in ways])
         for outcome, edge, payload in ways[:-1]:

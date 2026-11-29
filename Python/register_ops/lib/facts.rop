@@ -1,11 +1,13 @@
-// Facts as predicates over the fields of lib/layouts.rop (jit.md §3.2).  A
-// fact's kill set is the fields its definitions read, less a keeps(static)
-// field compared with a static type object.  A `test` macro computes one definition; a leaf that
+// Facts as predicates over the fields of lib/layouts.rop (jit.md §3.2),
+// each named by the test that computes it.  A fact's kill set is the fields
+// its definitions read, less a keeps(static) field compared with a static
+// type object.  A `test` macro computes one definition; a leaf that
 // establishes a fact names it in its review evidence.  The tag facts
-// (object, inline_int, ...) are tests of the word, with no field.
+// (val.IsObject, val.IsInlineInt, ...) are tests of the word, with no field.
 
 // v is an object whose type is exactly T.  An inline int or float word is
-// also exact<int> or exact<float>: its encoding test reads no field.
+// also obj.IsExact(v, int) or obj.IsExact(v, float): its encoding test reads
+// no field.
 fact obj.IsExact<T>(%v: B) {
 ^entry:
   %is_object = val.IsObject %v : Bool

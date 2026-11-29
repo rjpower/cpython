@@ -1268,7 +1268,21 @@ lower_call(compiler *c, _PyTraceRef k, const _PyTraceIns *ins, const _PyTraceRef
     call_abs(c, info->call);
     if (e >= 0) {
         alu_imm(c, 7, RAX, (int32_t)ins->imm);  // cmp rax, case
-        jcc(c, CC_NE, c->exits[e].label);
+        unsigned int others = info->owned & ~(1u << ins->imm);
+        if (others == 0) {
+            jcc(c, CC_NE, c->exits[e].label);
+        }
+        else {
+            /* Another case's payload may be an owner, which the exit drops */
+            int hit = new_label(c);
+            jcc(c, CC_E, hit);
+            mov_rr(c, RDI, RAX);
+            mov_rr(c, RSI, RDX);
+            mov_imm(c, RDX, others);
+            call_abs(c, (const void *)_PyTrace_DropPayload);
+            jmp(c, c->exits[e].label);
+            bind(c, hit);
+        }
     }
     if (!has_result(ins)) {
         return;

@@ -171,12 +171,14 @@ def field_id(layout: str, field: str) -> str:
 
 @dataclass(frozen=True)
 class RowCopy:
-    """A row's out-of-line copy: its operand reps and C types, and the
-    payload rep of each case (NONE for a case without a payload word)"""
+    """A row's out-of-line copy: its operand reps and C types, the payload
+    rep of each case (NONE for a case without a payload word), and the cases
+    whose payload is an owner (bit i: case i)"""
     x: Extern
     args: tuple[Rep, ...]
     ctypes: tuple[str, ...]
     cases: tuple[Rep, ...]
+    owned: int
 
 
 def wired_params(x: Extern):
@@ -195,6 +197,10 @@ def payload_words(payload: tuple[CSource, ...]) -> list[CSource]:
     return [s for s in payload if s not in (CSource.exception, CSource.token)]
 
 
+def is_owner(t: Type) -> bool:
+    return isinstance(t, HandleType) and t.handle is Handle.O
+
+
 def row_copy(x: Extern, program: Program) -> RowCopy:
     """The descriptor of row x's copy, or raises Unsupported"""
     if x.c is None:
@@ -206,11 +212,14 @@ def row_copy(x: Extern, program: Program) -> RowCopy:
     params = list(wired_params(x))
     args = tuple(type_rep(p.type, c) for p, c in zip(params, ctypes))
     cases: list[Rep] = []
+    owned = 0
     if isinstance(x.result, Cases):
         if conv.indexed:
-            for case in x.result.cases:
+            for i, case in enumerate(x.result.cases):
                 if len(case.params) > 1:
                     raise Unsupported("two payload words")
+                if case.params and is_owner(case.params[0].type):
+                    owned |= 1 << i
                 cases.append(type_rep(case.params[0].type, c_type(case.params[0].type,
                                                                   program.layouts))
                              if case.params else Rep.NONE)
@@ -223,15 +232,18 @@ def row_copy(x: Extern, program: Program) -> RowCopy:
                                   and p.type.ctor is SchemaCtor.Ticket)]
                 if len(words) > 1 or len(payload_words(o.payload)) > 1:
                     raise Unsupported("two payload words")
+                if words and is_owner(words[0].type):
+                    owned |= 1 << i
                 cases.append(type_rep(words[0].type, c_type(words[0].type, program.layouts))
                              if words else Rep.NONE)
     elif conv.returns is CReturn.void:
         cases.append(Rep.NONE)
     else:
         rt = x.result.type
+        owned = int(is_owner(rt))
         cases.append(Rep.NONE if isinstance(rt, ScalarType) and rt.scalar is Scalar.Unit
                      else type_rep(rt, result_c_type(x, ret, program)))
-    return RowCopy(x, args, tuple(ctypes[:len(params)]), tuple(cases))
+    return RowCopy(x, args, tuple(ctypes[:len(params)]), tuple(cases), owned)
 
 
 def payload_c(ctype: str, expr: str) -> str:
@@ -316,6 +328,7 @@ class Entry:
     lowering: Lowering
     test_only: bool = False
     copy: int | None = None     # the index of its out-of-line copy
+    owned: int = 0              # bit i: case i's payload is an owner
 
 
 def table(program: Program) -> tuple[list[Entry], list[RowCopy], list[str]]:
@@ -339,10 +352,11 @@ def table(program: Program) -> tuple[list[Entry], list[RowCopy], list[str]]:
             entries.append(Entry(name, (), (Rep.NONE,), effects, Lowering.NONE))
             continue
         if name in MACHINE:
-            entries.append(Entry(name, copy.args, copy.cases, effects, Lowering.MACHINE))
+            entries.append(Entry(name, copy.args, copy.cases, effects, Lowering.MACHINE,
+                                 owned=copy.owned))
             continue
         entries.append(Entry(name, copy.args, copy.cases, effects, Lowering.CALL,
-                             copy=len(copies)))
+                             copy=len(copies), owned=copy.owned))
         copies.append(copy)
     return entries, copies, refused
 
@@ -437,7 +451,8 @@ def write_table(out: TextIO, program: Program, sources: list[str]) -> None:
         call = f"(const void *)_PyTraceRow_{e.copy}" if e.copy is not None else "NULL"
         out.write(f'    [{op_id(e.name)}] = {{"{e.name}", _PyTRACE_LOWER_{e.lowering.name}, '
                   f'{int(e.test_only)}, {len(e.args)}, {len(e.cases)}, {reps_text(e.args)}, '
-                  f'{reps_text(e.cases)}, {effects_text(e.effects)}, {call}}},\n')
+                  f'{reps_text(e.cases)}, {e.owned:#x}, {effects_text(e.effects)}, '
+                  f'{call}}},\n')
     out.write("};\n\nconst _PyTraceFieldInfo _PyTrace_Fields[_PyTRACE_FIELD_COUNT] = {\n")
     for lay, f in fields(program):
         shape = field_shape(f.kind)

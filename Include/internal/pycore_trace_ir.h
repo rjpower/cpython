@@ -101,6 +101,7 @@ typedef struct {
     uint8_t ncases;         // 1: one result (rep cases[0]); more: an op with cases
     uint8_t args[_PyTRACE_MAX_ARGS];    // _PyTraceRep of each operand
     uint8_t cases[_PyTRACE_MAX_CASES];  // _PyTraceRep of each case's payload
+    uint8_t owned;          // bit i: case i's payload is an owner
     uint16_t effects;
     /* _PyTRACE_LOWER_CALL: the row's copy, a SysV function of the row's C
      * parameters returning _PyTraceRet */

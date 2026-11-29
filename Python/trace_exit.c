@@ -122,6 +122,8 @@ _PyTrace_Exit(PyThreadState *tstate, _PyInterpreterFrame *frame,
     for (uint32_t r = 0; r < info->nreleases; r++) {
         _PyValue_XCloseDraining((PyValue){read_loc(state, info->releases[r])});
     }
+    /* What a dropped payload queued (_PyTrace_DropPayload()) */
+    _PyFinalizerQueue_DrainPending(tstate);
     if (trace->stress_state != NULL) {
         /* exits: the next forced exit, 1 to 16 guards on (xorshift32);
          * deopt: this exit's guard is forced no more */
@@ -155,6 +157,14 @@ _PyTrace_Dealloc(PyObject *op)
 {
     _Py_Dealloc(op);
     return _PyFinalizerQueue_Pending(_PyThreadState_GET());
+}
+
+void
+_PyTrace_DropPayload(int64_t index, uint64_t payload, uint32_t owned)
+{
+    if (index >= 0 && index < 32 && (owned >> index & 1)) {
+        PyValue_XCLOSE((PyValue){payload});
+    }
 }
 
 void

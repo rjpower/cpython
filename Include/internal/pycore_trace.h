@@ -146,6 +146,11 @@ PyAPI_FUNC(const void *) _PyTrace_Exit(PyThreadState *tstate, _PyInterpreterFram
  * finalizer queue has entries, when the trace exits at the close's point
  * for the interpreter to drain (jit.md 6.5) */
 PyAPI_FUNC(int) _PyTrace_Dealloc(PyObject *op);
+/* A row called out of line took a case other than the one its trace
+ * follows: close payload if the case (index) is in owned, the cases whose
+ * payload is an owner.  The finalizers that the close queues run at the
+ * exit, after the homes are written. */
+PyAPI_FUNC(void) _PyTrace_DropPayload(int64_t index, uint64_t payload, uint32_t owned);
 /* own.Dup and own.Close in a build that counts references (Py_REF_DEBUG),
  * where their machine form would not keep the total */
 PyAPI_FUNC(void) _PyTrace_RefDup(uint64_t word);

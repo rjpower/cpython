@@ -581,6 +581,19 @@ class LoweringTests(unittest.TestCase):
                     checked.append(row)
         self.assertEqual(len(checked), 5, checked)
 
+    def test_unfollowed_owner_is_dropped(self):
+        """A row that takes a case the trace does not follow leaves through
+        the guard, and the exit closes that case's owner"""
+        ins = [I("trace.Arg", imm=0, rep="i64"),
+               I("leaf.box_i64", 0, imm=1, snap=0),
+               I("trace.Return")]
+        t = kernel(ins, [dict(word=0)])
+        run_kernel(t, 2**62)
+        blocks = sys.getallocatedblocks()
+        for _ in range(1000):
+            self.assertEqual(run_kernel(t, 2**62)[0], 1)
+        self.assertLess(abs(sys.getallocatedblocks() - blocks), 20)
+
     def binary(self, op, a, b, const):
         ins = [I("trace.Arg", imm=0, rep="i64")]
         if const:

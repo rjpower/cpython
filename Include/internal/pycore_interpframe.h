@@ -858,6 +858,20 @@ _PyStackChunk_EnsureFrameStorage(_PyStackChunk *chunk, PyObject **header,
     }
 }
 
+/* Set the frame stack's limit and the value stack's top.  The two fields are
+ * adjacent; written plainly, gcc's SLP vectorizer merges the pair into one
+ * 16-byte access whose load cannot be forwarded from the previous push's or
+ * pop's 8-byte stores and whose address computation moves through an XMM
+ * register.  Volatile stores keep each field a scalar word. */
+static inline Py_ALWAYS_INLINE void
+_PyThreadState_SetDataStack(PyThreadState *tstate, PyObject **limit,
+                            PyObject **top)
+{
+    *(PyObject **volatile *)&tstate->datastack_limit = limit;
+    *(PyObject **volatile *)&tstate->datastack_top = top;
+    assert(tstate->datastack_top < tstate->datastack_limit);
+}
+
 /* Push a frame header and nslots slots, the header onto the frame stack and
  * the slots onto the value stack.  Must be guarded by
  * _PyThreadState_HasStackSpace(), for nslots + FRAME_SPECIALS_SIZE. */
@@ -870,9 +884,7 @@ _PyThreadState_PushFrameUnchecked(PyThreadState *tstate, int nslots)
     _PyInterpreterFrame *frame =
         (_PyInterpreterFrame *)header;
     frame->base = _PyDataStack_Slots(tstate->datastack_top);
-    tstate->datastack_limit = (PyObject **)frame;
-    tstate->datastack_top = end;
-    assert(tstate->datastack_top < tstate->datastack_limit);
+    _PyThreadState_SetDataStack(tstate, (PyObject **)frame, end);
     return frame;
 }
 
@@ -909,9 +921,8 @@ _PyThreadState_PopFrame(PyThreadState *tstate, _PyInterpreterFrame *frame)
         _PyThreadState_PopChunk(tstate, frame);
         return;
     }
-    tstate->datastack_limit = (PyObject **)frame + FRAME_SPECIALS_SIZE;
-    tstate->datastack_top = _PyDataStack_Address(frame->base);
-    assert(tstate->datastack_top < tstate->datastack_limit);
+    _PyThreadState_SetDataStack(tstate, (PyObject **)frame + FRAME_SPECIALS_SIZE,
+                                _PyDataStack_Address(frame->base));
 }
 
 /* Pushes a frame without checking for space, at the top of the value stack:

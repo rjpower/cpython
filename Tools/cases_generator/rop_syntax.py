@@ -551,6 +551,8 @@ class Parser:
             return WordKind(word == "V")
         if word in Scalar.__members__:
             return ScalarType(Scalar[word])
+        if word == Handle.Head.value:
+            return HandleType(Handle.Head)
         if word == "Own":
             self.expect("<")
             inner = self.field_type()
@@ -572,7 +574,7 @@ class Parser:
                 to = LayoutRef(self.ident("a layout").text)
             self.expect(">")
             return PtrKind(to) if word == "Ptr" else InlineKind(to)
-        raise self.error(f"'{word}' is not a field kind (a scalar, V, B, Ptr<...>, "
+        raise self.error(f"'{word}' is not a field kind (a scalar, V, B, Head, Ptr<...>, "
                          "Own<Ptr<...>> or Inline<...>)", tok)
 
     def fact_word(self) -> tuple[Fact, Tok]:

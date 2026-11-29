@@ -85,16 +85,27 @@ extern helper @record_call_target(%fn: B, %f: Fb<Call>)
 // guard pins: classification checked co_argcount against the site's
 // operands, with the self operand present or not, and cached the frame's
 // size, the code's executing copy and whether it has free variables
-extern helper @exact_positional(%f: Frame, a: Args, %fb: Fb<Call>)
+// (_CHECK_FUNCTION_EXACT_ARGS): only the self's presence varies at run
+// time, and the entry says which presence classification counted
+macro frame.ExactPositional(%f: Frame, a: Args, %fb: Fb<Call>)
   -> Bool
   effects(reads)
   feedback(read(entry.callee))
-  c _PyRop_ExactPositional as bool inline
-  evidence(
-    review: "P4. ceval.c: co_argcount equals the arguments of the call, counting a self that is"
-            "present at run time (_CHECK_FUNCTION_EXACT_ARGS); CR: classification compared the"
-            "count, so only the self's presence is tested.",
-    contract: "Reads the self operand's home and the entry; no memory, no failure.");
+{
+^entry:
+  %has_self = frame.HasSelf a : Bool
+  cf.Branch %has_self -> ^Self, ^Fixed
+^Self:
+  %self = frame.SelfOperand %f, a : Maybe<B>
+  %present = val.Present %self : Bool
+  %ce = fb.Load %fb, callee : Obj<Callee>
+  %counted = obj.LoadField %ce, Callee.self_present : U8
+  %wanted = arith.Ne %counted, 0 : Bool
+  %same = arith.Eq %present, %wanted : Bool
+  cf.Exit %same
+^Fixed:
+  cf.Exit true
+}
 
 // More than one unit of the thread's budget is left
 // (_CHECK_RECURSION_REMAINING); the frame-claim tests in ceval_shared.h call
@@ -159,14 +170,22 @@ macro frame.PushExact(%t: Thread, %f: Frame, fn: Src, a: Args, %fb: Fb<Call>)
 
 // A bound method call: the method's function, with its receiver first
 
-extern helper @self_absent(%f: Frame, a: Args)
+// The call has no self operand, or its home is NULL at run time (the
+// CALL_SELF_PRESENT tests of _CHECK_CALL_BOUND_METHOD_EXACT_ARGS and
+// _CHECK_OBJECT)
+macro frame.SelfAbsent(%f: Frame, a: Args)
   -> Bool
   effects(reads)
-  c _PyRop_SelfAbsent as bool
-  evidence(
-    review: "P4. ceval.c: the call has no self operand, or its home is NULL at run time (the"
-            "CALL_SELF_PRESENT tests of _CHECK_CALL_BOUND_METHOD_EXACT_ARGS and _CHECK_OBJECT).",
-    contract: "Reads the self operand's home; no memory, no failure.");
+  feedback()
+{
+^entry:
+  %self_present = frame.SelfPresent %f, a : Bool
+  cf.Branch %self_present -> ^Present, ^Absent
+^Present:
+  cf.Exit false
+^Absent:
+  cf.Exit true
+}
 
 // fn is exactly a bound method whose function is exactly a function with
 // the site's version (_CHECK_METHOD_VERSION)
@@ -237,6 +256,7 @@ macro frame.PushBoundExact(%t: Thread, %f: Frame, fn: Src, a: Args, %fb: Fb<Call
   obj.InitField %c, Frame.locals, 0
   obj.InitField %c, Frame.frame_obj, 0
   obj.InitField %c, Frame.slots[0], %receiver
+  call.Leaf @release_callable(%f, fn, a) : Unit
   %first = obj.LoadField %ce, Callee.first : U8
   %count = obj.LoadField %ce, Callee.operands : U16
   cf.Each %k = 0 to %count {
@@ -246,19 +266,22 @@ macro frame.PushBoundExact(%t: Thread, %f: Frame, fn: Src, a: Args, %fb: Fb<Call
     obj.InitField %c, Frame.slots[%d], %arg
   }
   call.Leaf @frame_exec_init(%c, %ce) : Unit
-  %method = own.Take fn : O
-  call.Leaf @close_method(%method) : Unit
   cf.Exit %c
 }
 
-extern helper @close_method(%m: O)
+// The method operand, spent: a temporary's owner leaves its home and is
+// closed, a local keeps its binding and its count
+extern helper @release_callable(%f: Frame, fn: Src, a: Args)
   -> Unit
-  effects(releases)
-  c PyValue_CLOSE as unit
+  effects(writes, releases)
+  spends(fn)
+  c _PyRop_ReleaseCallable as unit inline
   evidence(
-    review: "P4. ceval.c call_release_callable: the bound-method operand's close.",
-    contract: "Takes the owner. The method has no weak references and the child counts its"
-              "function and receiver: no callback runs.");
+    review: "P4. ceval.c call_release_callable: the bound-method operand's release, by the"
+            "call word's local flag.",
+    contract: "Takes the home of a temporary and closes it. The method has no weak references"
+              "and the child counts its function and receiver: no callback runs, and nothing"
+              "drains.");
 
 // A class call that runs the class's cached __init__ in a frame
 
@@ -440,14 +463,23 @@ extern helper @classify_call(%at: Site, %f: Fb<Call>, %fn: B, a: Args)
 // CALL_METHOD_DESCRIPTOR_FAST): guards that read the callable and the call's
 // operands, and the calls that borrow the operands in their homes
 
-extern helper @self_present(%f: Frame, a: Args)
+// The call has a self operand whose home is not NULL at run time (the
+// CALL_SELF_PRESENT test of _GUARD_CALL_SELF_PRESENT)
+macro frame.SelfPresent(%f: Frame, a: Args)
   -> Bool
   effects(reads)
-  c _PyRop_SelfPresent as bool
-  evidence(
-    review: "Item 4. ceval.c: the call has a self operand whose home is not NULL at run time (the"
-            "CALL_SELF_PRESENT test of _GUARD_CALL_SELF_PRESENT).",
-    contract: "Reads the callable, the type and the operand homes; no memory, no failure.");
+  feedback()
+{
+^entry:
+  %has_self = frame.HasSelf a : Bool
+  cf.Branch %has_self -> ^Self, ^No
+^Self:
+  %self = frame.SelfOperand %f, a : Maybe<B>
+  %present = val.Present %self : Bool
+  cf.Exit %present
+^No:
+  cf.Exit false
+}
 
 extern helper @recursion_clear(%t: Thread)
   -> Bool
@@ -885,16 +917,22 @@ extern helper @retire_frame_empty(%t: Thread, %d: DeadFrame)
               "(_PyValue_XCloseDraining): the normal path pays nothing for it, and the drain"
               "comes before deliver.");
 
-// The value goes to the caller's return slot; the head where the caller
-// goes on
-extern helper @deliver(%c: Frame, %v: O)
+// The value goes to the caller's return slot (_PyFrame_SetReturnValue),
+// and the caller goes on at its return head.  The slot's old value is
+// closed after the write, as STORE_FAST does; a close that deallocates
+// drains the finalizer queue, before the caller goes on
+macro frame.Deliver(%c: Frame, %v: O)
   -> Head
-  effects(writes, releases)
-  c _PyRop_Deliver as pointer inline
-  evidence(
-    review: "P4. ceval.c: _PyFrame_SetReturnValue, then the caller's return_pc.",
-    contract: "The slot's old value is released after the write, as STORE_FAST does; no state"
-              "other than the slot changes.");
+  effects(reads(Frame.return_slot, Frame.return_pc), writes(Frame.slots), releases)
+  feedback()
+{
+^entry:
+  %head = obj.LoadField %c, Frame.return_pc : Head
+  %slot = obj.LoadField %c, Frame.return_slot : U16
+  %old = obj.StoreField %c, Frame.slots[%slot], %v : O
+  own.Close %old
+  cf.Exit %head
+}
 
 // A generator frame's return: the generator's consumer completes and goes
 // on at its head, or a redirect moved it, or the completion raised in the
@@ -949,7 +987,7 @@ arm py.Call.Exact split
   %fn_v = frame.Use fn : B
   %function_version = obj.FunctionVersion %fn_v, %fb : Bool
   cf.Check %function_version
-  %exact_positional = call.Leaf @exact_positional(%frame, args, %fb) : Bool
+  %exact_positional = frame.ExactPositional %frame, args, %fb : Bool
   cf.Check %exact_positional
   %space = frame.Space %thread, %fb : Bool
   cf.Check %space
@@ -965,7 +1003,7 @@ arm py.Call.BoundExact split
 ^entry outline:
   %default_eval_frame = frame.DefaultEvalFrame %thread : Bool
   cf.Check %default_eval_frame
-  %self_absent = call.Leaf @self_absent(%frame, args) : Bool
+  %self_absent = frame.SelfAbsent %frame, args : Bool
   cf.Check %self_absent
   %fn_v = frame.Use fn : B
   %method_version = obj.MethodVersion %fn_v, %fb : Bool
@@ -989,7 +1027,7 @@ arm py.Call.Init split
 ^entry:
   %default_eval_frame = frame.DefaultEvalFrame %thread : Bool
   cf.Check %default_eval_frame
-  %self_absent = call.Leaf @self_absent(%frame, args) : Bool
+  %self_absent = frame.SelfAbsent %frame, args : Bool
   cf.Check %self_absent
   %fn_v = frame.Use fn : B
   %class_version = call.Leaf @class_version(%fn_v, %fb) : Bool
@@ -1020,7 +1058,7 @@ arm py.Call.Generator split
   %fn_v = frame.Use fn : B
   %function_version = obj.FunctionVersion %fn_v, %fb : Bool
   cf.Check %function_version
-  %exact_positional = call.Leaf @exact_positional(%frame, args, %fb) : Bool
+  %exact_positional = frame.ExactPositional %frame, args, %fb : Bool
   cf.Check %exact_positional
   call.Leaf @new_generator(%thread, %frame, fn, args) -> ok ^Result, cold err ^Failed
 ^Result(%z: O):
@@ -1155,7 +1193,7 @@ arm py.Return.Ordinary split select(thread_frame, live_scratch)
   %dying = call.Leaf @depart(%thread, %frame) : DeadFrame
   call.Leaf @retire_frame(%thread, %dying) : Unit
   call.Leaf @drain_finalizers(%thread) : Unit
-  %h = call.Leaf @deliver(%caller, %r) : Head
+  %h = frame.Deliver %caller, %r : Head
   frame.Publish {} retire [] at py.Return.Delivered
   cf.Exit return(%caller, %h)
 }
@@ -1181,7 +1219,7 @@ arm py.Return.Empty split select(thread_frame, vacant_scratch)
   call.Leaf @drain_finalizers(%thread) : Unit
   cf.Goto ^Deliver
 ^Deliver:
-  %h = call.Leaf @deliver(%caller, %r) : Head
+  %h = frame.Deliver %caller, %r : Head
   frame.Publish {} retire [] at py.Return.Delivered
   cf.Exit return(%caller, %h)
 }
@@ -1265,7 +1303,7 @@ arm py.Return.Observed split observes
   %dying = call.Leaf @depart(%thread, %frame) : DeadFrame
   call.Leaf @retire_frame(%thread, %dying) : Unit
   call.Leaf @drain_finalizers(%thread) : Unit
-  %h = call.Leaf @deliver(%caller, %v) : Head
+  %h = frame.Deliver %caller, %v : Head
   frame.Publish {} retire [] at py.Return.Delivered
   cf.Exit return(%caller, %h)
 }
@@ -1666,7 +1704,7 @@ arm py.Call.BoundGeneral split
 ^entry:
   %default_eval_frame = frame.DefaultEvalFrame %thread : Bool
   cf.Check %default_eval_frame
-  %self_absent = call.Leaf @self_absent(%frame, args) : Bool
+  %self_absent = frame.SelfAbsent %frame, args : Bool
   cf.Check %self_absent
   %fn_v = frame.Use fn : B
   %method_version = obj.MethodVersion %fn_v, %fb : Bool
@@ -1698,7 +1736,7 @@ arm py.Call.Type1 split over(locals: LT; rest)
   exits(next, miss)
 {
 ^entry:
-  %self_absent = call.Leaf @self_absent(%frame, args) : Bool
+  %self_absent = frame.SelfAbsent %frame, args : Bool
   cf.Check %self_absent
   %fn_v = frame.Use fn : B
   %callee_is_type = call.Leaf @callee_is_type(%fn_v) : Bool
@@ -1714,7 +1752,7 @@ arm py.Call.Str1 split
   exits(next, raise, miss, redirect)
 {
 ^entry:
-  %self_absent = call.Leaf @self_absent(%frame, args) : Bool
+  %self_absent = frame.SelfAbsent %frame, args : Bool
   cf.Check %self_absent
   %fn_v = frame.Use fn : B
   %callee_is_str = call.Leaf @callee_is_str(%fn_v) : Bool
@@ -1746,7 +1784,7 @@ arm py.Call.Tuple1 split
   exits(next, raise, miss, redirect)
 {
 ^entry:
-  %self_absent = call.Leaf @self_absent(%frame, args) : Bool
+  %self_absent = frame.SelfAbsent %frame, args : Bool
   cf.Check %self_absent
   %fn_v = frame.Use fn : B
   %callee_is_tuple = call.Leaf @callee_is_tuple(%fn_v) : Bool
@@ -1906,7 +1944,7 @@ arm py.Call.Len split
   exits(next, raise, miss)
 {
 ^entry:
-  %self_absent = call.Leaf @self_absent(%frame, args) : Bool
+  %self_absent = frame.SelfAbsent %frame, args : Bool
   cf.Check %self_absent
   %fn_v = frame.Use fn : B
   %callee_is_len = call.Leaf @callee_is_len(%thread, %fn_v) : Bool
@@ -1926,7 +1964,7 @@ arm py.Call.Isinstance split over(locals: TT; rest)
   exits(next, raise, miss)
 {
 ^entry:
-  %self_absent = call.Leaf @self_absent(%frame, args) : Bool
+  %self_absent = frame.SelfAbsent %frame, args : Bool
   cf.Check %self_absent
   %fn_v = frame.Use fn : B
   %callee_is_isinstance = call.Leaf @callee_is_isinstance(%thread, %fn_v) : Bool
@@ -1946,7 +1984,7 @@ arm py.Call.ListAppend split
   exits(next, miss)
 {
 ^entry:
-  %self_present = call.Leaf @self_present(%frame, args) : Bool
+  %self_present = frame.SelfPresent %frame, args : Bool
   cf.Check %self_present
   %fn_v = frame.Use fn : B
   %callee_is_list_append = call.Leaf @callee_is_list_append(%thread, %fn_v) : Bool
@@ -2133,7 +2171,7 @@ arm py.CallKw.BoundMethod split
 ^entry:
   %default_eval_frame = frame.DefaultEvalFrame %thread : Bool
   cf.Check %default_eval_frame
-  %self_absent = call.Leaf @self_absent(%frame, args) : Bool
+  %self_absent = frame.SelfAbsent %frame, args : Bool
   cf.Check %self_absent
   %fn_v = frame.Use fn : B
   %method_version = obj.MethodVersion %fn_v, %fb : Bool

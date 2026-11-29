@@ -79,12 +79,16 @@ INLINE_RELEASES = ("_PyValue_XCloseDraining(", "_PyRop_SpendArgs(", "_PyRop_Clos
 # The statements that may stand in a run of such releases
 RELEASE_RUN = INLINE_RELEASES + ("ROP_TAIL_CLOSE(", "IR_STUB_ESCAPE();",
                                  "ROP_EXIT_DRAIN", "if (!(ir_word & ", "    ", "}")
+# A copy of one C local to another, which a macro's result makes on its way
+# to the exit, and the label of the macro's rest use nothing that a release
+# can invalidate: they may stand in a run too
+RELEASE_RUN_COPY = re.compile(r"\s*(\w+ = \w+;|\w+:)$")
 # The statements that may end a run of releases: the word's exit, or an
 # event or poll that runs Python itself.  The verifier lets borrows and facts
 # cross a release (rop_verify.REENTRY), which holds only while a drain
 # comes after the arm's last use of them: a run is the end of its arm.
 AFTER_RELEASE_RUN = re.compile(
-    r"(DISPATCH\(\);|IR_OUTLINE_DISPATCH\(\);|IR_REDIRECT\(\);|PROCESS_ERROR_AT\("
+    r"(DISPATCH\(\);|IR_OUTLINE_DISPATCH\(\);|IR_REDIRECT\(\);|ROP_RETURN\(|PROCESS_ERROR_AT\("
     r"|if \(_PyRop_Polls\(|\w+ = _PyRop_(EndPoll|BranchEvent|SendExitEvent)\()")
 
 
@@ -757,7 +761,8 @@ class ArmLowerer:
             self.released_inline = True
         self.lines += [f"_PyValue_XCloseDraining({v});" for v in self.pending_closes]
         self.pending_closes = []
-        if self.released_inline and not line.startswith(RELEASE_RUN):
+        if self.released_inline and not (line.startswith(RELEASE_RUN)
+                                         or RELEASE_RUN_COPY.match(line)):
             if not AFTER_RELEASE_RUN.match(line):
                 raise AssertionError(f"{self.arm.name}: an inline release, which "
                                      f"may drain, precedes {line!r}, not the word's exit")
@@ -894,6 +899,8 @@ class ArmLowerer:
                 return HandleType(Handle.B)
             if e.callee in ("own.Dup", "own.Take"):
                 return HandleType(Handle.O)
+            if e.callee == "own.Close":
+                return ScalarType(Scalar.Unit)
             if e.callee == "fb.Candidate":
                 return None
             if e.callee == "val.Count":
@@ -1270,6 +1277,10 @@ class ArmLowerer:
         if e.callee == "own.Dup":
             (arg,) = e.args
             return f"PyValue_DUP({self.expr_text(arg)})"
+        if e.callee == "own.Close":
+            # A close drains the finalizers its zero path queued
+            (arg,) = e.args
+            return f"_PyValue_XCloseDraining({self.expr_text(arg)})"
         if e.callee == "own.Take" and len(e.args) == 2:
             # own.Take a[k]: operand k of an argument descriptor
             span, index = e.args

@@ -1174,7 +1174,7 @@ _PyRop_SpendArgs(_PyInterpreterFrame *frame, const _PyIRWord *head,
         }
     }
     while (taken > 0) {
-        PyValue_XCLOSE(owners[--taken]);
+        _PyValue_XCloseDraining(owners[--taken]);
     }
 }
 
@@ -2294,7 +2294,7 @@ _PyRop_CloseSpan(const _PyRopSpan *s)
         taken[i] = _PyFrame_TakeHome(s->frame, &s->frame->base[slot]);
     }
     for (int i = 0; i < s->count; i++) {
-        PyValue_XCLOSE(taken[i]);
+        _PyValue_XCloseDraining(taken[i]);
     }
 }
 
@@ -2630,6 +2630,8 @@ _PyRop_PublishItemsRest(_PyInterpreterFrame *frame, const _PyIRWord *head,
         PyValue_XCLOSE(park[p]);
     }
     Py_XDECREF(hold);
+    /* The publish is done: the finalizers of what it displaced run */
+    _PyFinalizerQueue_DrainPending(_PyThreadState_GET());
 }
 
 /* All descriptors are local to this reached cold scope; no successful handler
@@ -2649,6 +2651,9 @@ _PyEval_ProcessError(PyThreadState *tstate, _PyInterpreterFrame *frame,
     for (;;) {
         assert(frame == tstate->current_frame);
         assert(frame->owner != FRAME_OWNED_BY_INTERPRETER);
+        /* A drain point (pycore_finalizer_queue.h): the raise, or the frame
+         * that the error unwound into; the drain keeps the exception */
+        _PyFinalizerQueue_DrainPending(tstate);
 
         /* Retain a source callback's immutable recovery triple across bridge
          * cleanup. Its visible source location survives until traceback and
@@ -2721,12 +2726,17 @@ _PyEval_ProcessError(PyThreadState *tstate, _PyInterpreterFrame *frame,
                 lltrace_resume_frame(frame);
             }
 #endif
+            /* The finalizers of the values that the handler's entry cleared */
+            _PyFinalizerQueue_DrainPending(tstate);
             return (_PyIRErrorResult){next, _PyIR_ERROR_HANDLED};
         }
         assert(_PyErr_Occurred(tstate));
         /* Even a direct evaluator exit owns its remaining scratch. Pass only
          * bindings to M2, rather than asking GEN retirement to scan old N. */
         error_clear_slots(frame, (int)_PyFrame_Exec(frame)->nfixed);
+        /* The finalizers of the cleared scratch, while the frame is on the
+         * stack */
+        _PyFinalizerQueue_DrainPending(tstate);
         if (!exiting) {
             monitor_unwind(tstate, frame, origin);
         }
@@ -2741,6 +2751,8 @@ _PyEval_ProcessError(PyThreadState *tstate, _PyInterpreterFrame *frame,
         clear_error_frame(tstate, dying);
         if (frame->owner == FRAME_OWNED_BY_INTERPRETER) {
             tstate->current_frame = frame->previous;
+            /* The finalizers of the cleared frame's values */
+            _PyFinalizerQueue_DrainPending(tstate);
             return (_PyIRErrorResult){NULL, _PyIR_ERROR_EXIT};
         }
         origin = frame->instr_ptr;

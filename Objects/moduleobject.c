@@ -4,6 +4,7 @@
 #include "pycore_call.h"          // _PyObject_CallNoArgs()
 #include "pycore_ceval.h"         // _PyEval_EnableGILTransient()
 #include "pycore_dict.h"          // _PyDict_EnablePerThreadRefcounting()
+#include "pycore_finalizer_queue.h" // _PyFinalizerQueue_DrainPending()
 #include "pycore_fileutils.h"     // _Py_wgetcwd
 #include "pycore_import.h"        // _PyImport_GetNextModuleIndex()
 #include "pycore_interp.h"        // PyInterpreterState.importlib
@@ -1108,6 +1109,10 @@ _PyModule_ClearDict(PyObject *d)
                     PyErr_FormatUnraisable("Exception ignored while "
                                            "clearing module dict");
                 }
+                /* Interpreter finalization drains the finalizer queue
+                   (pycore_finalizer_queue.h) after each binding it clears,
+                   where upstream ran the destructors */
+                _PyFinalizerQueue_DrainPending(_PyThreadState_GET());
             }
         }
         Py_DECREF(key);
@@ -1143,6 +1148,10 @@ _PyModule_ClearDict(PyObject *d)
                     PyErr_FormatUnraisable("Exception ignored while "
                                            "clearing module dict");
                 }
+                /* Interpreter finalization drains the finalizer queue
+                   (pycore_finalizer_queue.h) after each binding it clears,
+                   where upstream ran the destructors */
+                _PyFinalizerQueue_DrainPending(_PyThreadState_GET());
             }
         }
         Py_DECREF(key);

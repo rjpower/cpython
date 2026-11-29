@@ -107,6 +107,12 @@ See :ref:`__slots__ documentation <slots>` for details.
    Callbacks registered for each weak reference will be called from the most
    recently registered callback to the oldest registered callback.
 
+   .. impl-detail::
+      A callback does not run while the last reference to the referent is
+      released.  CPython clears the weak references at once and queues
+      their callbacks, which run in order at the next point where the
+      thread drains its queue of finalizers (see :meth:`object.__del__`).
+
    Exceptions raised by the callback will be noted on the standard error output,
    but cannot be propagated; they are handled in exactly the same way as exceptions
    raised from an object's :meth:`~object.__del__` method.

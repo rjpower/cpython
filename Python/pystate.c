@@ -11,6 +11,7 @@
 #include "pycore_critical_section.h" // _PyCriticalSection_Resume()
 #include "pycore_dict.h"          // PyDict_SetValue()
 #include "pycore_dtoa.h"          // _dtoa_state_INIT()
+#include "pycore_finalizer_queue.h" // _PyFinalizerQueue_Drain()
 #include "pycore_freelist.h"      // _PyObject_ClearFreeLists()
 #include "pycore_gc_trace.h"      // _PyGC_TRACE_CAPTURE_THREAD()
 #include "pycore_initconfig.h"    // _PyStatus_OK()
@@ -840,6 +841,9 @@ interpreter_clear(PyInterpreterState *interp, PyThreadState *tstate)
 
 
     if (tstate->interp == interp) {
+        // The finalizers of what the clears since PyThreadState_Clear()
+        // released, as upstream ran them inside those releases
+        _PyFinalizerQueue_Drain(tstate);
         // Finalizers run after PyThreadState_Clear() above may have parsed
         // outside any borrow scope.
         _PyBorrowStack_ReleaseAll(tstate);
@@ -1416,6 +1420,7 @@ free_threadstate(_PyThreadStateImpl *tstate)
     _PyStats_ThreadFini(tstate);
 #endif
     _PyBorrowStack_Fini(&tstate->base);
+    _PyFinalizerQueue_Free(&tstate->base);
     // The initial thread state of the interpreter is allocated
     // as part of the interpreter state so should not be freed.
     if (tstate == &interp->_initial_thread) {
@@ -1724,6 +1729,15 @@ PyThreadState_Clear(PyThreadState *tstate)
      */
     // XXX Deal with the possibility of problematic finalizers.
 
+    /* Drain the finalizer queue (pycore_finalizer_queue.h) on the thread that
+       clears: a thread state cleared by another thread hands its entries to
+       that thread. */
+    PyThreadState *current = current_fast_get();
+    if (tstate != current) {
+        _PyFinalizerQueue_Adopt(current, tstate);
+    }
+    _PyFinalizerQueue_Drain(current);
+
     /* Don't clear tstate->pyframe: it is a borrowed reference */
 
     // Release the base region while the thread state is still intact.
@@ -1767,6 +1781,9 @@ PyThreadState_Clear(PyThreadState *tstate)
     Py_CLEAR(tstate->async_gen_finalizer);
 
     Py_CLEAR(tstate->context);
+
+    // The finalizers of what the clears above released
+    _PyFinalizerQueue_Drain(current);
 
     // Finalizers above may resolve imports and create this set.
     Py_CLEAR(((_PyThreadStateImpl *)tstate)->lazy_imports);

@@ -49,6 +49,10 @@ IR_ROUTINE(gen_return)
     dying->previous = NULL;
     _PyFrame_ClearGenerator(gen, empty ? (int)_PyFrame_Exec(dying)->nfixed
                                        : _PyFrame_NumSlots(dying));
+    /* The finalizers of the generator's slots (pycore_finalizer_queue.h),
+     * with the consumer current; the checks below see what they changed.
+     * They may run generators, so the return kind is set after them. */
+    _PyFinalizerQueue_DrainPending(tstate);
     ((_PyThreadStateImpl *)tstate)->generator_return_kind = GENERATOR_RETURN;
     assert(frame == tstate->current_frame);
     if (frame->owner == FRAME_OWNED_BY_INTERPRETER) {

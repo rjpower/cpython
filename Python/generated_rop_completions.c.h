@@ -21,7 +21,6 @@ _PyRop_Complete_ForIter_Complete(
     PyValue v;
     v = ir_value;
     rcv = IR_HOME_TAKE(home_pair_receiver, B, 0);
-    IR_STUB_ESCAPE();
     _PyRop_CloseCompletedReceiver(rcv);
     own_pair_cursor = IR_HOME_TAKE(home_pair_cursor, B, 1);
     ROP_TAIL_CLOSE(own_pair_cursor, rop_ForIter_Complete_Tail0_0);
@@ -62,6 +61,7 @@ _PyRop_Complete_ForIter_CompleteObserved(
     a0 = PyValue_Borrow(IR_HOME_LOAD(home_pair_receiver, B, 0));
     IR_STUB_ESCAPE();
     ret1 = _PyRop_StopIterationEvent(tstate, frame, this_instr, a0, v);
+    ROP_LEAF_DRAIN();
     if (Py_UNLIKELY(ret1 > 0)) {
         goto rop_ForIter_CompleteObserved_StopMoved;
     }
@@ -70,10 +70,11 @@ _PyRop_Complete_ForIter_CompleteObserved(
     }
     own_pair_receiver = IR_HOME_TAKE(home_pair_receiver, B, 0);
     own_pair_cursor = IR_HOME_TAKE(home_pair_cursor, B, 1);
-    PyValue_XCLOSE(own_pair_receiver);
-    PyValue_XCLOSE(own_pair_cursor);
+    _PyValue_XCloseDraining(own_pair_receiver);
+    _PyValue_XCloseDraining(own_pair_cursor);
     IR_STUB_ESCAPE();
     ret2 = _PyRop_BranchEvent(tstate, frame, this_instr, true);
+    ROP_LEAF_DRAIN();
     if (Py_UNLIKELY(ret2 > 0)) {
         goto rop_ForIter_CompleteObserved_ExitMoved;
     }
@@ -82,11 +83,11 @@ _PyRop_Complete_ForIter_CompleteObserved(
     }
     IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
     rop_ForIter_CompleteObserved_StopFailed:
-    PROCESS_ERROR_AT(RAISE, 81, this_instr);
+    PROCESS_ERROR_AT(RAISE, 86, this_instr);
     rop_ForIter_CompleteObserved_StopMoved:
     IR_REDIRECT();
     rop_ForIter_CompleteObserved_ExitEventFailed:
-    PROCESS_ERROR_AT(RAISE, 84, this_instr);
+    PROCESS_ERROR_AT(RAISE, 89, this_instr);
     rop_ForIter_CompleteObserved_ExitMoved:
     IR_REDIRECT();
 }
@@ -162,6 +163,7 @@ _PyRop_Complete_Send_CompleteObserved(
     a0 = PyValue_Borrow(IR_HOME_LOAD(home_send_receiver, B, 0));
     IR_STUB_ESCAPE();
     ret1 = _PyRop_SendStopEvent(tstate, frame, this_instr, a0, v);
+    ROP_LEAF_DRAIN();
     if (Py_UNLIKELY(ret1.status > 0)) {
         goto rop_Send_CompleteObserved_Moved;
     }
@@ -174,11 +176,12 @@ _PyRop_Complete_Send_CompleteObserved(
     old_completed = IR_HOME_LOAD(home_completed, A, 0);
     IR_HOME_WRITE(home_completed, A, 0, w);
     _PyValue_CheckHome(*home_completed);
-    PyValue_XCLOSE(own_send_receiver);
-    PyValue_XCLOSE(own_send_cursor);
-    PyValue_XCLOSE(old_completed);
+    _PyValue_XCloseDraining(own_send_receiver);
+    _PyValue_XCloseDraining(own_send_cursor);
+    _PyValue_XCloseDraining(old_completed);
     IR_STUB_ESCAPE();
     ret2 = _PyRop_SendExitEvent(tstate, frame, this_instr);
+    ROP_LEAF_DRAIN();
     if (Py_UNLIKELY(ret2 > 0)) {
         goto rop_Send_CompleteObserved_ExitMoved;
     }
@@ -187,11 +190,11 @@ _PyRop_Complete_Send_CompleteObserved(
     }
     IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
     rop_Send_CompleteObserved_Failed:
-    PROCESS_ERROR_AT(RAISE, 163, this_instr);
+    PROCESS_ERROR_AT(RAISE, 168, this_instr);
     rop_Send_CompleteObserved_Moved:
     IR_REDIRECT();
     rop_Send_CompleteObserved_ExitFailed:
-    PROCESS_ERROR_AT(RAISE, 165, this_instr);
+    PROCESS_ERROR_AT(RAISE, 170, this_instr);
     rop_Send_CompleteObserved_ExitMoved:
     IR_REDIRECT();
 }

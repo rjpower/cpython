@@ -2128,7 +2128,7 @@ PyCursesWindow_dealloc(PyObject *self)
     if (wo->win != stdscr && wo->win != NULL) {
         if (delwin(wo->win) == ERR) {
             curses_window_set_error(wo, "delwin", "__del__");
-            PyErr_FormatUnraisable("Exception ignored in delwin()");
+            _PyErr_FormatUnraisableDeferred("Exception ignored in delwin()");
         }
     }
     if (wo->encoding != NULL) {

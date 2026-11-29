@@ -419,6 +419,11 @@ arm py.Two.Both inline
   frame.Publish {p = %o, q = %o2} retire [spent x, old p, old q] at py.Two.Done
   cf.Exit next
 }
+
+extern helper @reenter()
+  -> Unit
+  effects(runs_python)
+  pending;
 """
 
 VERIFY_CASES = [
@@ -446,8 +451,9 @@ VERIFY_CASES = [
      ]),
     ('completion target',
      '^Done(%h: Head):\n  cf.Exit branch(%h)',
-     '^Done(%h: Head):\n  call.Leaf @close_one() : Unit\n  cf.Exit branch(%h)', [
-         (354, 19, 'H.Cont', 'control: h (control value by case done of finish at base.rop:351) is used after call.Leaf @close_one (releases) at base.rop:353, which can invalidate it'),
+     '^Done(%h: Head):\n  call.Leaf @reenter() : Unit\n  cf.Exit branch(%h)', [
+         (353, 3, 'H.Cont', 'effects: call.Leaf @reenter may runs_python, which effects(reads, raises, releases) does not declare'),
+         (354, 19, 'H.Cont', 'control: h (control value by case done of finish at base.rop:351) is used after call.Leaf @reenter (runs_python) at base.rop:353, which can invalidate it'),
      ]),
     ('join extra owner',
      '^Fits(%s: Scaled51):\n  %unscale',
@@ -565,11 +571,11 @@ VERIFY_CASES = [
      ]),
     ('heap kill',
      '  cf.Check %valid\n  %item',
-     '  cf.Check %valid\n  call.Leaf @close_one() : Unit\n  %item', [
+     '  cf.Check %valid\n  call.Leaf @scribble() : Unit\n  %item', [
          (305, 3, 'F.Slot', 'facts: val.Slot requires type_version(o, r), which no dominating fact proves'),
          (305, 3, 'F.Slot', 'facts: val.Slot requires has_values(o), which no dominating fact proves'),
-         (305, 21, 'F.Slot', 'borrow: o (heap interior by val.AsObj(...) at base.rop:297) is used after call.Leaf @close_one (releases) at base.rop:304, which can invalidate it'),
-         (307, 3, 'F.Slot', 'restart: cf.Check val.Present(item) follows call.Leaf @close_one at base.rop:304: the word cannot restart'),
+         (305, 21, 'F.Slot', 'borrow: o (heap interior by val.AsObj(...) at base.rop:297) is used after call.Leaf @scribble (writes) at base.rop:304, which can invalidate it'),
+         (307, 3, 'F.Slot', 'restart: cf.Check val.Present(item) follows call.Leaf @scribble at base.rop:304: the word cannot restart'),
      ]),
     ('join facts',
      'ensures(next.exact<int>(dst))',
@@ -599,7 +605,8 @@ VERIFY_CASES = [
     # none of the facts of the read before (VERIFY_ACCEPTED)
     ('reentry identity',
      '  cf.Check %both\n  %a = val.Scale %l : Scaled51',
-     '  cf.Check %both\n  call.Leaf @close_one() : Unit\n  %x_v = frame.Use x : B\n  %a = val.Scale %x_v : Scaled51', [
+     '  cf.Check %both\n  call.Leaf @reenter() : Unit\n  %x_v = frame.Use x : B\n  %a = val.Scale %x_v : Scaled51', [
+         (273, 3, 'F.Int', 'effects: call.Leaf @reenter may runs_python, which effects(writes, allocates, raises, releases on (dst)) does not declare'),
          (275, 3, 'F.Int', 'facts: val.Scale requires inline_int(frame.Use(x)), which no dominating fact proves'),
      ]),
     ('publish releases',
@@ -1164,7 +1171,7 @@ arm py.F.Bad shared
     ('owners binding values', """\
 extern helper @split(%v: B)
   -> Span<O>
-  effects(allocates)
+  effects()
   pending;
 
 family py.F(dsts: Span<Dst>, srcs: Span<Src>, x: Src)
@@ -1208,7 +1215,7 @@ arm py.F.Bad inline
     ('owners binding retires', """\
 extern helper @split(%v: B)
   -> Span<O>
-  effects(allocates)
+  effects()
   pending;
 
 family py.F(dsts: Span<Dst>, x: Src)
@@ -1658,6 +1665,32 @@ class VerifyTests(unittest.TestCase):
     def test_base_is_clean(self):
         self.assertEqual(verify_source(VERIFY_BASE), [])
 
+    # A release is not reentry (rop_verify.REENTRY): a home read after it
+    # keeps the facts of the read before, and control values, heap facts and
+    # interior borrows cross it.  Only the restart rule still sees it as an
+    # action.
+    RELEASE_CASES = [
+        ('home reads keep their facts',
+         '  cf.Check %both\n  %a = val.Scale %l : Scaled51',
+         '  cf.Check %both\n  call.Leaf @close_one() : Unit\n  %x_v = frame.Use x : B\n  %a = val.Scale %x_v : Scaled51',
+         []),
+        ('control value',
+         '^Done(%h: Head):\n  cf.Exit branch(%h)',
+         '^Done(%h: Head):\n  call.Leaf @close_one() : Unit\n  cf.Exit branch(%h)',
+         []),
+        ('heap facts and interior borrows',
+         '  cf.Check %valid\n  %item',
+         '  cf.Check %valid\n  call.Leaf @close_one() : Unit\n  %item',
+         [(307, 3, 'F.Slot', 'restart: cf.Check val.Present(item) follows call.Leaf @close_one at base.rop:304: the word cannot restart')]),
+    ]
+
+    def test_release_is_not_reentry(self):
+        for name, old, new, expected in self.RELEASE_CASES:
+            with self.subTest(name):
+                self.assertIn(old, VERIFY_BASE)
+                found = verify_source(VERIFY_BASE.replace(old, new, 1))
+                self.assertEqual(sorted(found), sorted(expected))
+
     def test_negative_fixtures(self):
         for name, old, new, expected in VERIFY_CASES:
             with self.subTest(name):
@@ -1783,7 +1816,7 @@ extern helper @next_item(%r: B, %c: B)
 
 extern helper @next_index(%c: B)
   -> O
-  effects(allocates)
+  effects()
   c NEXT_INDEX as value
   evidence(
     review: "r",
@@ -2210,6 +2243,7 @@ class PilotTests(unittest.TestCase):
         # last block, Add.Generic's
         raise_ = at("add.rop", "cf.Raise py.Add.OpFailed, %saved", 3, last=True)
         retire = at("add.rop", "%saved = call.Leaf @retire_failed_call(", last=True)
+        retire_ext = at("add.rop", "%saved = call.Leaf @retire_failed_call(")
         raise_ext = at("add.rop", "cf.Raise py.Add.OpFailed, %saved", 3)
         cell_map = at("cells.rop", "cf.Raise py.CellMapRead.Failed, %saved", 3)
         # The mutation moves unwrap and dup up over the present test, which
@@ -2295,16 +2329,21 @@ class PilotTests(unittest.TestCase):
         branch_generic = at("truth.rop", "cf.Raise py.BranchTruth.Failed, %saved", 3, index=-2)
         branch_observed = at("truth.rop", "cf.Raise py.BranchTruth.Failed, %saved", 3, last=True)
         mutations = [
-            ("add.rop", "  effects(writes, allocates, raises, releases on (dst))\n",
-             "  effects(writes, raises, releases on (dst))\n",
+            # The call and its generated failure edge both allocate
+            ("add.rop", "  effects(writes, allocates, releases on (dst))\n",
+             "  effects(writes, releases on (dst))\n",
              [f"{box}: Add.Int: effects: call.Leaf @box_i64 may allocates, which "
-              "effects(writes, raises, releases on (dst)) does not declare"]),
-            ("add.rop", "  cf.Raise py.Add.OpFailed, %saved",
-             "  cf.Raise py.Add.BoxFailed, %saved",
-             [f"{raise_}: Add.Generic: points: raise at Add.BoxFailed: Add.BoxFailed "
-              f"lists x in keep, but x is spent by call.Leaf @retire_failed_call at {retire}",
-              f"{raise_}: Add.Generic: points: raise at Add.BoxFailed: Add.BoxFailed "
-              f"lists y in keep, but y is spent by call.Leaf @retire_failed_call at {retire}"]),
+              "effects(writes, releases on (dst)) does not declare",
+              f"{box}: Add.Int: effects: cf.Raise may allocates, which "
+              "effects(writes, releases on (dst)) does not declare"]),
+            ("add.rop", "point py.Add.OpFailed(current, site, pending) keep() spent(y, x) defs();",
+             "point py.Add.OpFailed(current, site, pending) keep(x, y) spent() defs();",
+             [f"{raise_ext}: Add.Extended: points: raise at Add.OpFailed: Add.OpFailed "
+              f"lists {name} in keep, but {name} is spent by call.Leaf "
+              f"@retire_failed_call at {retire_ext}" for name in ("x", "y")]
+             + [f"{raise_}: Add.Generic: points: raise at Add.OpFailed: Add.OpFailed "
+                f"lists {name} in keep, but {name} is spent by call.Leaf "
+                f"@retire_failed_call at {retire}" for name in ("x", "y")]),
             # The swap moves dup's line up to the guard's, and the guard's down
             ("getattr.rop", "  %present = val.Present %item : Bool\n"
              "  cf.Check %present\n"

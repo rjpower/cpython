@@ -122,15 +122,17 @@ class ClearTest(unittest.TestCase):
                 self.assertGreater(code.co_varnames.index('later'),
                                    code.co_varnames.index('trigger'))
                 frame.clear()
-                # Clearing visits each home once. A callback's write below
-                # the cursor is retired; one above it remains a heap binding.
+                # The finalizer runs from the queue once the clear is done
+                # (pyjit/design/jit.md 2.5): its writes are bindings of the
+                # cleared frame, which the next clear closes, from the top.
                 self.assertEqual(observed, [True])
-                self.assertEqual(closed, ['first'])
-                self.assertIsNone(references['first']())
+                self.assertEqual(closed, [])
+                self.assertIs(frame.f_locals['first'], references['first']())
                 self.assertIs(frame.f_locals['later'], references['later']())
                 self.assertIs(frame.f_code, code)
                 frame.clear()
-                self.assertEqual(closed, ['first', 'later'])
+                self.assertEqual(closed, ['later', 'first'])
+                self.assertIsNone(references['first']())
                 self.assertIsNone(references['later']())
                 frames.clear()
 
@@ -237,9 +239,12 @@ class ClearTest(unittest.TestCase):
 
 
 class DeallocTest(unittest.TestCase):
-    def test_code_and_remaining_owners_survive_finalizers(self):
-        # A frame object that dies closes its owners one at a time. A finalizer
-        # sees the code still alive, and each owner is released once.
+    def test_finalizers_run_in_order_after_release(self):
+        # A frame object that dies closes all its owners; the weakref
+        # callback and the finalizers that the closes queued run afterwards,
+        # in order (pyjit/design/jit.md 2.5).  The function and the code,
+        # which have none, are gone by then; an object whose finalizer waits
+        # lives until it runs, and each owner is released once.
         for nested in (False, True):
             with self.subTest(nested=nested):
                 observations = []
@@ -297,11 +302,11 @@ class DeallocTest(unittest.TestCase):
                 frame_ref = weakref.ref(frame, frame_gone)
                 del lower, trace, function, code
                 del frame
-                expected = [('weakref', True, True, True, True),
-                            ('home', True, True, True, True, True)]
+                expected = [('weakref', False, False, True, True),
+                            ('home', True, True, False, True, True)]
                 if nested:
-                    expected.append(('nested', True))
-                expected.extend([('lower', True), ('trace', True, True)])
+                    expected.append(('nested', False))
+                expected.extend([('lower', False), ('trace', False, True)])
                 self.assertEqual(observations, expected)
                 self.assertIsNone(code_ref())
                 self.assertIsNone(function_ref())

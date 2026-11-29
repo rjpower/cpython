@@ -14,10 +14,10 @@ point py.Build.Failed(current, site, pending) keep() spent(items) defs();
 point py.Build.Done(current, next_head, clear) keep() spent(items) defs(dst);
 
 extern helper @build_tuple(items: Span<Src>)
-  cases(ok(%z: O), err(%e: Err))
-  effects(writes, allocates, raises, releases, runs_python)
+  -> O
+  effects(writes, allocates, releases)
   spends(items)
-  ensures(ok.exact<tuple>(z))
+  ensures(result.exact<tuple>(result))
   c _PyRop_BuildTuple as value_or_null
   evidence(
     review: "ceval.c _PyRop_BuildTuple: each item's owner is taken out of its home (a local's gets"
@@ -27,25 +27,24 @@ extern helper @build_tuple(items: Span<Src>)
               "is closed (which may run a finalizer). NULL with an exception set on failure.");
 
 arm py.Build.Tuple shared select(tuple)
-  effects(writes, allocates, raises, releases on (dst), runs_python)
+  effects(writes, allocates, releases on (dst))
   feedback()
-  exits(next, raise)
+  exits(next)
   ensures(next.exact<tuple>(dst))
 {
 ^entry:
-  call.Leaf @build_tuple(items) -> ok ^Finish, cold err ^Failed
-^Failed(%e: Err):
-  cf.Raise py.Build.Failed, %e
+  %build_tuple = call.Leaf @build_tuple(items) : O
+  cf.Goto ^Finish(%build_tuple)
 ^Finish(%z: O):
   frame.Publish {dst = %z} retire [old dst] at py.Build.Done
   cf.Exit next
 }
 
 extern helper @build_list(items: Span<Src>)
-  cases(ok(%z: O), err(%e: Err))
-  effects(writes, allocates, raises, releases, runs_python)
+  -> O
+  effects(writes, allocates, releases)
   spends(items)
-  ensures(ok.exact<list>(z))
+  ensures(result.exact<list>(result))
   c _PyRop_BuildList as value_or_null
   evidence(
     review: "ceval.c _PyRop_BuildList: each item's owner is taken out of its home (a local's gets"
@@ -54,15 +53,14 @@ extern helper @build_list(items: Span<Src>)
               "is closed (which may run a finalizer). NULL with an exception set on failure.");
 
 arm py.Build.List shared select(list)
-  effects(writes, allocates, raises, releases on (dst), runs_python)
+  effects(writes, allocates, releases on (dst))
   feedback()
-  exits(next, raise)
+  exits(next)
   ensures(next.exact<list>(dst))
 {
 ^entry:
-  call.Leaf @build_list(items) -> ok ^Finish, cold err ^Failed
-^Failed(%e: Err):
-  cf.Raise py.Build.Failed, %e
+  %build_list = call.Leaf @build_list(items) : O
+  cf.Goto ^Finish(%build_list)
 ^Finish(%z: O):
   frame.Publish {dst = %z} retire [old dst] at py.Build.Done
   cf.Exit next
@@ -141,15 +139,14 @@ extern helper @set_add(set: Src, %item: O)
               "equality of the item can run Python.");
 
 arm py.AddElement.Append shared select(append) over(locals: TT; rest)
-  effects(writes, allocates, raises, releases, runs_python)
+  effects(writes, allocates, releases)
   feedback()
-  exits(next, raise)
+  exits(next)
 {
 ^entry:
   %v = own.Take item : O
-  call.Leaf @list_append(container, %v) -> ok ^Finish, cold err ^Failed
-^Failed(%e: Err):
-  cf.Raise py.AddElement.Failed, %e
+  call.Leaf @list_append(container, %v) : Unit
+  cf.Goto ^Finish
 ^Finish:
   frame.Publish {} retire [spent item] at py.AddElement.Done
   cf.Exit next
@@ -399,7 +396,7 @@ extern helper @classify_unpack(%v: B, %n: Size)
 
 macro fb.AdaptBeforeUseUnpack(%f: Fb<Unpack>, source: Src, %n: Size)
   cases(run(), cold changed(%t: Ticket<Unpack>))
-  effects(reads, writes, allocates)
+  effects(reads, writes)
   feedback(read(entry), write(entry), write(handler))
 {
 ^entry:

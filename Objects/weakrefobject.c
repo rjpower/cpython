@@ -1,5 +1,6 @@
 #include "Python.h"
 #include "pycore_critical_section.h"
+#include "pycore_finalizer_queue.h" // _PyFinalizerQueue_PushCallback()
 #include "pycore_lock.h"
 #include "pycore_modsupport.h"    // _PyArg_NoKwnames()
 #include "pycore_object.h"        // _PyObject_GET_WEAKREFS_LISTPTR()
@@ -1091,28 +1092,10 @@ PyWeakref_GetObject(PyObject *ref)
     return obj;  // borrowed reference
 }
 
-/* Note that there's an inlined copy-paste of handle_callback() in gcmodule.c's
- * handle_weakrefs().
- */
-static void
-handle_callback(PyWeakReference *ref, PyObject *callback)
-{
-    PyObject *cbresult = PyObject_CallOneArg(callback, (PyObject *)ref);
-
-    if (cbresult == NULL) {
-        PyErr_FormatUnraisable("Exception ignored while "
-                               "calling weakref callback %R", callback);
-    }
-    else {
-        Py_DECREF(cbresult);
-    }
-}
-
 /* This function is called by the tp_dealloc handler to clear weak references.
  *
- * This iterates through the weak references for 'object' and calls callbacks
- * for those references which have one.  It returns when all callbacks have
- * been attempted.
+ * This clears the weak references to 'object' and queues the callbacks of
+ * those that have one, which run at the thread's next drain point.
  */
 void
 PyObject_ClearWeakRefs(PyObject *object)
@@ -1148,65 +1131,32 @@ PyObject_ClearWeakRefs(PyObject *object)
         UNLOCK_WEAKREFS(object);
     }
 
-    /* Deal with non-canonical (subtypes or refs with callbacks) references. */
-    Py_ssize_t num_weakrefs = _PyWeakref_GetWeakrefCount(object);
-    if (num_weakrefs == 0) {
-        return;
-    }
-
-    PyObject *exc = PyErr_GetRaisedException();
-    PyObject *tuple = PyTuple_New(num_weakrefs * 2);
-    if (tuple == NULL) {
-        _PyWeakref_ClearWeakRefsNoCallbacks(object);
-        PyErr_FormatUnraisable("Exception ignored while "
-                               "clearing object weakrefs");
-        PyErr_SetRaisedException(exc);
-        return;
-    }
-
-    Py_ssize_t num_items = 0;
+    /* Deal with non-canonical (subtypes or refs with callbacks) references.
+       Every reference is cleared now; each callback is queued with its
+       reference (pycore_finalizer_queue.h), and runs at the next drain. */
+    PyThreadState *tstate = _PyThreadState_GET();
     for (int done = 0; !done;) {
         PyObject *callback = NULL;
+        PyObject *ref = NULL;
         LOCK_WEAKREFS(object);
         PyWeakReference *cur = *list;
         if (cur != NULL) {
             clear_weakref_lock_held(cur, &callback);
             if (_Py_TryIncref((PyObject *) cur)) {
-                assert(num_items / 2 < num_weakrefs);
-                PyTuple_SET_VALUE(tuple, num_items, PyValue_PrepareOwned((PyObject *) cur));
-                PyTuple_SET_VALUE(tuple, num_items + 1, PyValue_PrepareOwned(callback));
-                num_items += 2;
-                callback = NULL;
+                ref = (PyObject *)cur;
             }
         }
         done = (*list == NULL);
         UNLOCK_WEAKREFS(object);
 
-        Py_XDECREF(callback);
-    }
-
-    for (Py_ssize_t i = 0; i < num_items; i += 2) {
-        /* NULL means an empty slot (no callback): callbacks are callable, so
-           never stored inline, and no exception is set. */
-        PyValue callback_ref = PyTuple_GetValue(tuple, i + 1);
-        PyObject *callback = PyValue_IsNull(callback_ref) ? NULL
-            : _PyValue_AsObjectAt(callback_ref, BOX_SITE_TUPLE);
-        PyValue_XCLOSE(callback_ref);
-        if (callback != NULL) {
-            PyValue weakref_ref = PyTuple_GetValue(tuple, i);
-            PyObject *weakref = PyValue_IsNull(weakref_ref) ? NULL
-                : _PyValue_AsObjectAt(weakref_ref, BOX_SITE_TUPLE);
-            PyValue_XCLOSE(weakref_ref);
-            handle_callback((PyWeakReference *)weakref, callback);
-            Py_DECREF(weakref);
-            Py_DECREF(callback);
+        if (ref != NULL && callback != NULL) {
+            _PyFinalizerQueue_PushCallback(tstate, ref, callback);
+        }
+        else {
+            Py_XDECREF(ref);
+            Py_XDECREF(callback);
         }
     }
-
-    Py_DECREF(tuple);
-
-    assert(!PyErr_Occurred());
-    PyErr_SetRaisedException(exc);
 }
 
 void

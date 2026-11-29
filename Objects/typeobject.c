@@ -7614,10 +7614,13 @@ notify_type_destroy(PyTypeObject *type)
         if (bits & 1) {
             PyType_WatchCallback cb = interp->type_watchers[i];
             if (cb && (cb(type) < 0)) {
-                PyErr_FormatUnraisable(
+                /* The report is queued: Python never runs inside a
+                 * release (pycore_finalizer_queue.h).  The type is named
+                 * by tp_name, since a metaclass __repr__ is Python. */
+                _PyErr_FormatUnraisableDeferred(
                     "Exception ignored in type watcher callback #%d "
-                    "for %R",
-                    i, type);
+                    "for <class '%s'>",
+                    i, type->tp_name);
             }
         }
         i++;

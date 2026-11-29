@@ -3,8 +3,6 @@
 family py.Add(dst: Dst, x: Src, y: Src, fb: Fb<Binary>)
   exits(next, miss, again, raise, redirect) generic(Generic) hot;
 
-point py.Add.BoxFailed(current, site, pending) keep(x, y) spent() defs();
-
 point py.Add.OpFailed(current, site, pending) keep() spent(y, x) defs();
 
 point py.Add.Done(current, next_head, clear) keep() spent(y, x) defs(dst);
@@ -36,10 +34,10 @@ extern primitive arith.AddChecked(%a: Scaled51, %b: Scaled51)
               "sum of the two int51 values, which lies outside int51.");
 
 extern helper @box_i64(%v: I64)
-  cases(ok(%z: O), err(%e: Err))
-  effects(allocates, raises)
+  -> O
+  effects(allocates)
   requires(outside_i51(v))
-  ensures(ok.exact<int>(z))
+  ensures(result.exact<int>(result))
   c _PyValue_BoxInt64 as value_or_null
   evidence(
     review: "Reviewed G0c2. Python/pyvalue.c: PyLong_FromLongLong then _PyValue_PointerSteal.",
@@ -80,7 +78,7 @@ extern helper @run_extension(%f: Fb<Binary>, %a: B, %b: B)
 
 macro fb.AdaptBeforeUseAdd(%f: Fb<Binary>, x: Src, y: Src)
   cases(run(), cold changed(%t: Ticket<Binary>))
-  effects(reads, writes, allocates)
+  effects(reads, writes)
   feedback(read(entry), write(entry), write(handler))
 {
 ^entry:
@@ -126,9 +124,9 @@ macro fb.AdaptBeforeUseAdd(%f: Fb<Binary>, x: Src, y: Src)
 }
 
 arm py.Add.Int inline over(locals: TLL, TTL; rest)
-  effects(writes, allocates, raises, releases on (dst))
+  effects(writes, allocates, releases on (dst))
   feedback()
-  exits(next, miss, raise)
+  exits(next, miss)
   ensures(next.exact<int>(dst))
 {
 ^entry:
@@ -143,9 +141,8 @@ arm py.Add.Int inline over(locals: TLL, TTL; rest)
   %from_int_scaled = val.FromIntScaled %s : O
   cf.Goto ^Finish(%from_int_scaled)
 ^Overflow(%full: I64):
-  call.Leaf @box_i64(%full) -> ok ^Finish, cold err ^Failed
-^Failed(%e: Err):
-  cf.Raise py.Add.BoxFailed, %e
+  %box_i64 = call.Leaf @box_i64(%full) : O
+  cf.Goto ^Finish(%box_i64)
 ^Finish(%z: O):
   frame.Publish {dst = %z} retire [spent y, spent x, old dst] at py.Add.Done
   cf.Exit next
@@ -153,9 +150,9 @@ arm py.Add.Int inline over(locals: TLL, TTL; rest)
 
 // Two admitted float or inline numbers: the sum is a float
 arm py.Add.Float shared over(locals: TTT; rest)
-  effects(writes, allocates, raises, releases on (dst))
+  effects(writes, allocates, releases on (dst))
   feedback()
-  exits(next, miss, raise)
+  exits(next, miss)
   ensures(next.exact<float>(dst))
 {
 ^entry:
@@ -168,9 +165,8 @@ arm py.Add.Float shared over(locals: TTT; rest)
   %s = arith.AddDoubles %a, %b : F64
   val.FloatWord %s -> hit ^Finish, cold absent ^NaN
 ^NaN:
-  call.Leaf @box_float(%s) -> ok ^Finish, cold err ^Failed
-^Failed(%e: Err):
-  cf.Raise py.Add.BoxFailed, %e
+  %box_float = call.Leaf @box_float(%s) : O
+  cf.Goto ^Finish(%box_float)
 ^Finish(%z: O):
   frame.Publish {dst = %z} retire [spent y, spent x, old dst] at py.Add.Done
   cf.Exit next
@@ -178,9 +174,9 @@ arm py.Add.Float shared over(locals: TTT; rest)
 
 // Two exact strings
 arm py.Add.Text shared
-  effects(reads(Object.type), writes, allocates, raises, releases on (dst))
+  effects(reads(Object.type), writes, allocates, releases on (dst))
   feedback()
-  exits(next, miss, raise)
+  exits(next, miss)
   ensures(next.exact<str>(dst))
 {
 ^entry:
@@ -188,9 +184,8 @@ arm py.Add.Text shared
   %r = frame.Use y : B
   %both_exact_str = obj.BothExactStr %l, %r : Bool
   cf.Check %both_exact_str
-  call.Leaf @concat_text(%l, %r) -> ok ^Finish, cold err ^Failed
-^Failed(%e: Err):
-  cf.Raise py.Add.BoxFailed, %e
+  %concat_text = call.Leaf @concat_text(%l, %r) : O
+  cf.Goto ^Finish(%concat_text)
 ^Finish(%z: O):
   frame.Publish {dst = %z} retire [spent y, spent x, old dst] at py.Add.Done
   cf.Exit next

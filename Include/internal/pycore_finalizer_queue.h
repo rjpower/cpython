@@ -122,7 +122,24 @@ _PyValue_XCloseDraining(PyValue ref)
 #endif
 }
 
-/* The same for an object reference that may be NULL */
+/* The same for an object reference */
+static inline Py_ALWAYS_INLINE void
+_PyObject_DecRefDraining(PyObject *op)
+{
+#if defined(Py_GIL_DISABLED) || defined(Py_REF_DEBUG)
+    Py_DECREF(op);
+    _PyFinalizerQueue_DrainPending(_PyThreadState_GET());
+#else
+    if (!_Py_IsImmortal(op)) {
+        _Py_DECREF_STAT_INC();
+        if (Py_UNLIKELY(--op->ob_refcnt == 0)) {
+            _PyFinalizerQueue_DeallocDrain(op);
+        }
+    }
+#endif
+}
+
+/* ... that may be NULL */
 static inline Py_ALWAYS_INLINE void
 _PyObject_XDecRefDraining(PyObject *op)
 {

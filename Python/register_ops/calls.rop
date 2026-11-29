@@ -786,9 +786,10 @@ extern helper @retire_frame_empty(%t: Thread, %d: DeadFrame)
   evidence(
     review: "P4. ceval.c: _PyEval_RetireThreadFrameWithResult without a result.",
     contract: "As retire_frame, over the fixed slots only, which close in any order: nothing sees"
-              "the frame while they close.  An owner that would lose its last count sends the"
-              "rest out of line, which pops the frame and then drains the finalizer queue, as"
-              "close_dispatch does after tail closes: the normal path pays nothing for it.");
+              "the frame while they close.  A close that deallocates drains the finalizer queue"
+              "there, with the caller current, as an arm's inline close does"
+              "(_PyValue_XCloseDraining): the normal path pays nothing for it, and the drain"
+              "comes before deliver.");
 
 // The value goes to the caller's return slot; the head where the caller
 // goes on

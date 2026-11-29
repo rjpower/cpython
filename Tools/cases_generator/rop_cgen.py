@@ -101,40 +101,85 @@ EXIT_DRAINS = frozenset({"next", "branch", "jump", "redirect"})
 ERROR_EXITS = frozenset({"raise", "unwind"})
 
 
-def leaf_drain_exits(program: Program, blocks) -> set[str] | None:
-    """The blocks whose exit may follow a runs_python leaf.  The leaf's
-    drain moves to those exits, where it is a test and a tail call to
-    drain_dispatch (ROP_EXIT_DRAIN) on the way out, instead of a call in
-    the middle of the arm, after which the compiler merges the paths it
-    would keep apart.  Only C runs between the leaf and the exit: the
-    arm's outcome tests, closes and publication.  None if such a block
-    leaves by another exit or a transfer row: the arm then drains right
-    after each leaf (ROP_LEAF_DRAIN)."""
+@dataclass(frozen=True)
+class LeafDrains:
+    """Where an arm drains the finalizer queue for its runs_python leaves
+    (leaf_drain_exits)"""
+    after: frozenset[str]       # the blocks that a leaf may precede
+    exits: frozenset[str]       # ... that every path reaches after a leaf
+    immediate: frozenset[str]   # the blocks whose leaves drain where they return
+
+
+def leaf_drain_exits(program: Program, blocks) -> LeafDrains | None:
+    """A leaf's drain moves to the exits that follow it, where it is a test
+    and a tail call to drain_dispatch (ROP_EXIT_DRAIN) on the way out,
+    instead of a call in the middle of the arm, after which the compiler
+    merges the paths it would keep apart.  Only C runs between the leaf and
+    the exit: the arm's outcome tests, closes and publication.  An exit
+    drains only if every path to it passed a leaf, so that a path without
+    one pays nothing; a leaf that reaches an exit some path reaches without
+    one (a rare leaf that rejoins the hot path) drains where it returns
+    (ROP_LEAF_DRAIN).  None if a leaf reaches another kind of exit or a
+    transfer row: the arm then drains after each leaf."""
     def is_leaf(callee: str) -> bool:
         x = program.externs.get(callee)
         return x is not None and drains(x)
 
-    after: set[str] = set()
-    todo: list[str] = []
-    for label, b in blocks.items():
-        if any(isinstance(s, Let) and isinstance(s.value, Call)
-               and is_leaf(s.value.callee) for s in b.stmts):
-            after.add(label)
-            todo.extend(successors(b.term))
-        elif isinstance(b.term, CallTerm) and is_leaf(b.term.callee):
-            todo.extend(successors(b.term))
-    while todo:
-        label = todo.pop()
-        if label not in after:
-            after.add(label)
-            todo.extend(successors(blocks[label].term))
+    def let_leaf(b) -> bool:
+        return any(isinstance(st, Let) and isinstance(st.value, Call)
+                   and is_leaf(st.value.callee) for st in b.stmts)
+
+    def term_leaf(b) -> bool:
+        return isinstance(b.term, CallTerm) and is_leaf(b.term.callee)
+
+    def reach(starts: list[str]) -> set[str]:
+        seen: set[str] = set()
+        todo = list(starts)
+        while todo:
+            label = todo.pop()
+            if label not in seen:
+                seen.add(label)
+                todo.extend(successors(blocks[label].term))
+        return seen
+
+    def reached_from(label: str) -> set[str]:
+        b = blocks[label]
+        return reach([label] if let_leaf(b) else successors(b.term))
+
+    leaves = [label for label, b in blocks.items() if let_leaf(b) or term_leaf(b)]
+    after = reach([s for label in leaves for s in (
+        [label] if let_leaf(blocks[label]) else successors(blocks[label].term))])
     for label in after:
         t = blocks[label].term
         if isinstance(t, Exit) and t.kind not in EXIT_DRAINS | ERROR_EXITS:
             return None
         if isinstance(t, CallTerm) and is_transfer(program, t.callee):
             return None
-    return after
+    # must: every path from the entry into the block passed a leaf
+    reachable = reach(["entry"])
+    preds: dict[str, list[str]] = {label: [] for label in blocks}
+    for label in reachable:
+        for s_ in successors(blocks[label].term):
+            preds[s_].append(label)
+    must = {label: label != "entry" for label in reachable}
+    changed = True
+    while changed:
+        changed = False
+        for label in reachable - {"entry"}:
+            m = all(must[p] or let_leaf(blocks[p]) or term_leaf(blocks[p])
+                    for p in preds[label])
+            if m != must[label]:
+                must[label], changed = m, True
+    exits = frozenset(
+        label for label in after & reachable
+        if isinstance(blocks[label].term, Exit)
+        and blocks[label].term.kind in EXIT_DRAINS
+        and (must[label] or let_leaf(blocks[label])))
+    immediate = frozenset(
+        label for label in leaves
+        if any(isinstance(blocks[b].term, Exit) and blocks[b].term.kind in EXIT_DRAINS
+               and b not in exits for b in reached_from(label)))
+    return LeafDrains(frozenset(after), exits, immediate)
 
 # Rule HT-R1: the effects after which something may read the frame's pc
 # (a traceback, f_lineno, tracemalloc, a finalizer, the call protocol)
@@ -146,6 +191,9 @@ FRAME_HANDLES = frozenset({Handle.Frame, Handle.NewFrame, Handle.DeadFrame})
 PC_EXITS = frozenset({"raise", "unwind", "enter", "yield", "return", "exit", "redirect"})
 # A publication point of the pc, which ArmLowerer.resolve_publish keeps or drops
 PUBLISH_MARK = "IR_PUBLISH_IP(); // in "
+# An exit's drain (ArmLowerer.exit_drain), resolved for each copy of the
+# block's text: the arm's, or an outlined region's (resolve_drains)
+DRAIN_MARK = "ROP_EXIT_DRAIN(); // in "
 
 
 def row_sets_pc(x: Extern) -> bool:
@@ -802,7 +850,7 @@ class ArmLowerer:
         # An arm of the evaluator drains for its leaves at its exits; a
         # completion, whose exits return to gen_return, after each leaf
         self.drain_at_exits = outline_cold
-        self.drain_exits: set[str] | None = None
+        self.drain_exits: LeafDrains | None = None
         # An arm of the evaluator outlines its cold regions; a completion,
         # which returns to its caller, keeps them
         self.outline_cold_regions = outline_cold
@@ -1306,6 +1354,12 @@ class ArmLowerer:
         self.resolve_publish()
         if self.cold_heads:
             self.lines = self.outline_cold(order, spans)
+        else:
+            succs = {label: [t.label for t, _ in edges_of(self.program, self.blocks, b)
+                             if t.label not in self.transfer_blocks]
+                     for label, b in self.blocks.items()}
+            self.lines = self.resolve_drains(self.lines, set(self.blocks), set(),
+                                             None, succs)
         for c in self.cold:
             c.body = [line for line in c.body if line != ""]
         body = []
@@ -1429,7 +1483,7 @@ class ArmLowerer:
                     lines.append("}")
                 goto = "IR_OUTLINE_HOT_GOTO" if c.hot else "IR_OUTLINE_GOTO"
                 lines.append(f"{goto}({c.name});")
-            return lines
+            return self.resolve_drains(lines, region, stop, start, succs)
 
         def enter(label: str) -> None:
             if label in functions:
@@ -1561,14 +1615,57 @@ class ArmLowerer:
     def leaf_drains(self, x: Extern) -> bool:
         """Whether a call of row x drains the queue where it returns,
         not at the arm's exits (leaf_drain_exits)"""
-        return drains(x) and self.drain_exits is None
+        return drains(x) and (self.drain_exits is None
+                              or self.cur_label in self.drain_exits.immediate)
 
     def exit_drain(self, target: str | None = None) -> None:
-        """The drain at an exit that may follow a runs_python leaf"""
-        if self.drain_exits is None or self.cur_label not in self.drain_exits:
+        """The drain at an exit that may follow a runs_python leaf: a mark,
+        which resolve_drains makes the drain in each copy of the block that
+        a leaf may precede"""
+        if self.drain_exits is None or self.cur_label not in self.drain_exits.exits:
             return
-        self.emit("ROP_EXIT_DRAIN();" if target is None
-                  else f"ROP_EXIT_DRAIN_TO({target});")
+        self.lines.append(f"{DRAIN_MARK}{self.cur_label}\t{target or ''}")
+
+    def resolve_drains(self, lines: list[str], region: set[str], stop: set[str],
+                       start: str | None, succs: Mapping[str, list[str]]) -> list[str]:
+        """The drain marks of the copy of region that runs from start (the
+        arm's entry, None, or an outlined region's head), whose stop heads
+        it leaves for other copies: a block's exit drains if a leaf in the
+        copy may precede it, or one before start may, and every path to it
+        passes one (leaf_drain_exits).  So a leaf in an outlined region
+        costs the arm's hot path nothing."""
+        if self.drain_exits is None:
+            return lines
+        after: set[str] = set()
+        todo = [start] if start is not None and start in self.drain_exits.after else []
+        for label in region - stop:
+            b = self.blocks[label]
+            if any(isinstance(st, Let) and isinstance(st.value, Call)
+                   and self.is_leaf(st.value.callee) for st in b.stmts):
+                todo.append(label)
+            elif isinstance(b.term, CallTerm) and self.is_leaf(b.term.callee):
+                todo.extend(succs[label])
+        while todo:
+            label = todo.pop()
+            if label in after or label not in region:
+                continue
+            after.add(label)
+            if label not in stop:
+                todo.extend(succs[label])
+        out = []
+        for line in lines:
+            if line.startswith(DRAIN_MARK):
+                label, target = line[len(DRAIN_MARK):].split("\t")
+                if label not in after:
+                    continue
+                line = (f"ROP_EXIT_DRAIN_TO({target});" if target
+                        else "ROP_EXIT_DRAIN();")
+            out.append(line)
+        return out
+
+    def is_leaf(self, callee: str) -> bool:
+        x = self.program.externs.get(callee)
+        return x is not None and drains(x)
 
     def miss(self) -> str:
         generic = self.generic.get(self.arm.family)

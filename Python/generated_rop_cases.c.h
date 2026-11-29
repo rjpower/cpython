@@ -2720,7 +2720,6 @@ IR_OUTLINED_FN(Cold_Unpack_Generic_adapt_before_use_unpack1_Sample) {
     span2 = (_PyRopSpan){frame, this_instr, 0, IR_A(ir_word), 1, 0};
     _PyRop_PublishItems(&span2, &vals);
     ROP_TAIL_CLOSE(own_source, rop_Unpack_Generic_Tail0_0);
-    ROP_EXIT_DRAIN();
     IR_OUTLINE_DISPATCH();
     rop_Unpack_Generic_Tail0_0:
     ROP_TAIL_PARK_FIRST(own_source);
@@ -2766,6 +2765,7 @@ IR_OUTLINED_FN(Cold_Unpack_Generic_adapt_before_use_unpack1_Sample) {
     IR_PUBLISH_IP();
     IR_STUB_ESCAPE();
     ret9 = _PyRop_UnpackList(home_source, (Py_ssize_t)IR_A(ir_word), &out8);
+    ROP_LEAF_DRAIN();
     if (ret9 == 0) {
         vals = out8;
         goto rop_Unpack_Generic_Finish;
@@ -2817,7 +2817,6 @@ IR_OUTLINED_FN(Cold_Unpack_Generic_adapt_before_use_unpack1_NoArm) {
     span2 = (_PyRopSpan){frame, this_instr, 0, IR_A(ir_word), 1, 0};
     _PyRop_PublishItems(&span2, &vals);
     ROP_TAIL_CLOSE(own_source, rop_Unpack_Generic_Tail0_0);
-    ROP_EXIT_DRAIN();
     IR_OUTLINE_DISPATCH();
     rop_Unpack_Generic_Tail0_0:
     ROP_TAIL_PARK_FIRST(own_source);
@@ -2833,6 +2832,7 @@ IR_OUTLINED_FN(Cold_Unpack_Generic_adapt_before_use_unpack1_NoArm) {
     IR_PUBLISH_IP();
     IR_STUB_ESCAPE();
     ret9 = _PyRop_UnpackList(home_source, (Py_ssize_t)IR_A(ir_word), &out8);
+    ROP_LEAF_DRAIN();
     if (ret9 == 0) {
         vals = out8;
         goto rop_Unpack_Generic_Finish;
@@ -2875,7 +2875,6 @@ IR_OUTLINED_FN(Cold_Unpack_Generic_Iterable) {
     span2 = (_PyRopSpan){frame, this_instr, 0, IR_A(ir_word), 1, 0};
     _PyRop_PublishItems(&span2, &vals);
     ROP_TAIL_CLOSE(own_source, rop_Unpack_Generic_Tail0_0);
-    ROP_EXIT_DRAIN();
     IR_OUTLINE_DISPATCH();
     rop_Unpack_Generic_Tail0_0:
     ROP_TAIL_PARK_FIRST(own_source);
@@ -2884,6 +2883,7 @@ IR_OUTLINED_FN(Cold_Unpack_Generic_Iterable) {
     IR_PUBLISH_IP();
     IR_STUB_ESCAPE();
     ret7 = _PyRop_UnpackIterable(home_source, (Py_ssize_t)IR_A(ir_word), &out6);
+    ROP_LEAF_DRAIN();
     if (ret7 == 0) {
         vals = out6;
         goto rop_Unpack_Generic_Finish;
@@ -2938,7 +2938,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Unpack_Generic_Iterable)
             span2 = (_PyRopSpan){frame, this_instr, 0, IR_A(ir_word), 1, 0};
             _PyRop_PublishItems(&span2, &vals);
             ROP_TAIL_CLOSE(own_source, rop_Unpack_Generic_Tail0_0);
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_Unpack_Generic_Tail0_0:
             ROP_TAIL_PARK_FIRST(own_source);
@@ -2956,6 +2955,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Unpack_Generic_Iterable)
             IR_PUBLISH_IP();
             IR_STUB_ESCAPE();
             ret9 = _PyRop_UnpackList(home_source, (Py_ssize_t)IR_A(ir_word), &out8);
+            ROP_LEAF_DRAIN();
             if (ret9 == 0) {
                 vals = out8;
                 goto rop_Unpack_Generic_Finish;
@@ -22900,13 +22900,13 @@ IR_OUTLINED_FN(Cold_Resume_Poll_Pending) {
     rop_Resume_Poll_Pending:
     IR_STUB_ESCAPE();
     ret1 = _PyRop_Poll(tstate, frame, this_instr);
+    ROP_LEAF_DRAIN();
     if (ret1 > 0) {
         goto rop_Resume_Poll_Moved;
     }
     if (ret1 < 0) {
         goto rop_Resume_Poll_PollFailed;
     }
-    ROP_EXIT_DRAIN();
     IR_OUTLINE_DISPATCH();
     rop_Resume_Poll_Moved:
     ROP_EXIT_DRAIN_TO(frame->return_pc);
@@ -22943,11 +22943,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_Resume_Poll_Pending)
             }
             IR_OUTLINE_GOTO(Cold_Resume_Poll_Pending);
             rop_Resume_Poll_Done:
-            ROP_EXIT_DRAIN();
             DISPATCH();
             rop_Resume_Poll_Stale:
             IR_STUB_ESCAPE();
             ret2 = _PyRop_InstrumentIfStale(tstate, frame, this_instr);
+            ROP_LEAF_DRAIN();
             if (ret2 == 0) {
                 goto rop_Resume_Poll_Current;
             }
@@ -23719,10 +23719,10 @@ IR_OUTLINED_FN(Cold_Send_Observed_Moved) {
     own_send_receiver = IR_HOME_TAKE(home_send_receiver, B, 0);
     own_send_cursor = IR_HOME_TAKE(home_send_cursor, B, 1);
     own_send_value = IR_HOME_TAKE(home_send_value, B, 2);
+    ROP_EXIT_DRAIN_TO(frame->return_pc);
     _PyValue_XCloseDraining(own_send_receiver);
     _PyValue_XCloseDraining(own_send_cursor);
     _PyValue_XCloseDraining(own_send_value);
-    ROP_EXIT_DRAIN_TO(frame->return_pc);
     IR_REDIRECT();
 }
 IR_OUTLINED_JIT_ENTRY(Cold_Send_Observed_Moved)
@@ -28245,13 +28245,13 @@ IR_OUTLINED_FN(Cold_Jump_Poll_Poll) {
     IR_PUBLISH_IP();
     IR_STUB_ESCAPE();
     ret1 = _PyRop_Poll(tstate, frame, this_instr);
+    ROP_LEAF_DRAIN();
     if (ret1 > 0) {
         goto rop_Jump_Poll_PollSwitched;
     }
     if (ret1 < 0) {
         goto rop_Jump_Poll_Failed;
     }
-    ROP_EXIT_DRAIN_TO((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 24), 40)));
     IR_OUTLINE_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 24), 40)));
     rop_Jump_Poll_Failed:
     PROCESS_ERROR_AT(RAISE, 122, this_instr);
@@ -28277,7 +28277,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Jump_Poll_Poll)
             }
             IR_OUTLINE_GOTO(Cold_Jump_Poll_Poll);
             rop_Jump_Poll_Go:
-            ROP_EXIT_DRAIN_TO((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 24), 40)));
             IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 24), 40)));
         }
 

@@ -2801,21 +2801,28 @@ _PyRop_FrameUnobserved(PyThreadState *tstate, _PyInterpreterFrame *dying)
     return dying->frame_obj == NULL && tstate->last_profiled_frame != dying;
 }
 
-/* The rest of _PyRop_RetireFrameEmpty() once an owner would lose its last
- * count, which it kept: the general clear of what is left, the pop, then
- * a drain of what the deallocations queued, with the caller current
- * (pycore_finalizer_queue.h). */
-Py_NO_INLINE void
-_PyRop_RetireFrameEmptyRest(PyThreadState *tstate, _PyInterpreterFrame *dying);
+/* Close the owner in slot p, if any, and NULL the slot; a close that
+ * deallocates drains (_PyValue_XCloseDraining()) */
+static inline Py_ALWAYS_INLINE void
+_PyRop_CloseSlotDraining(PyValue *p)
+{
+    PyValue v = *p;
+    if (PyValue_IsNull(v)) {
+        return;
+    }
+    *p = PyValue_NULL;
+    _PyValue_XCloseDraining(v);
+}
 
 /* The same for an unobserved frame (_PyRop_FrameUnobserved) whose scratch
  * is vacant, so that only its locals can own values
- * (_PyEval_RetireThreadFrameWithResult).  Nothing sees the frame while its
- * owners close, so they close in any order, from the bottom.  The normal
- * path deallocates nothing: an owner that would lose its last count keeps
- * it, and the rest of the retirement and the drain run out of line, so the
- * drain costs nothing here. */
-static inline Py_ALWAYS_INLINE void
+ * (_PyEval_RetireThreadFrameWithResult).  The frame is unlinked and nothing
+ * sees it, so its owners close in any order, from the bottom, and a close
+ * that deallocates drains the queue there, with the caller current and
+ * before the result is delivered (_PyValue_XCloseDraining(),
+ * pycore_finalizer_queue.h): the normal path is the closes' decrements and
+ * tests, as with no queue. */
+static inline void
 _PyRop_RetireFrameEmpty(PyThreadState *tstate, _PyInterpreterFrame *dying)
 {
     assert(dying->owner == FRAME_OWNED_BY_THREAD);
@@ -2825,43 +2832,28 @@ _PyRop_RetireFrameEmpty(PyThreadState *tstate, _PyInterpreterFrame *dying)
     PyValue *locals = dying->base;
     const _PyCodeExec *exec = _PyFrame_Exec(dying);
     PyValue *consts = locals + exec->const_first;
-    PyValue *discard = consts + exec->nconst;
+    int nconst = exec->nconst;
+    PyValue *discard = consts + nconst;
+    // The cleanup shim of __init__ has no discard slot: its block is empty
+    assert(exec == &_PyIR_InitCleanupExec ||
+           discard + 1 == locals + exec->nfixed);
+    // The zeroing writes the discard slot for an odd count: close it first
+    _PyRop_CloseSlotDraining(discard);
+    if (nconst) {
+        _PyFrame_ZeroConstSlots(consts, nconst);
+    }
     for (PyValue *p = locals; p < consts; p++) {
-        if (Py_UNLIKELY(_PyValue_DropNoDealloc(*p))) {
-            _PyValue_RestoreLast(*p);
-            goto rest;
-        }
-        *p = PyValue_NULL;
+        _PyRop_CloseSlotDraining(p);
     }
-    if (Py_UNLIKELY(_PyValue_DropNoDealloc(*discard))) {
-        _PyValue_RestoreLast(*discard);
-        goto rest;
-    }
-    *discard = PyValue_NULL;
-    if (exec->nconst) {
-        _PyFrame_ZeroConstSlots(consts, exec->nconst);
-    }
-    if (Py_UNLIKELY(dying->f_locals != NULL)) {
-        goto rest;
+    PyObject *f_locals = dying->f_locals;
+    if (f_locals != NULL) {
+        dying->f_locals = NULL;
+        _PyObject_DecRefDraining(f_locals);
     }
     assert(dying->f_funcobj != NULL);
-    if (Py_UNLIKELY(_PyObject_DropNoDealloc((PyObject *)dying->f_funcobj))) {
-        _PyObject_RestoreLast((PyObject *)dying->f_funcobj);
-        goto rest;
-    }
-    dying->f_funcobj = NULL;
-    if (Py_UNLIKELY(_PyObject_DropNoDealloc((PyObject *)dying->f_executable))) {
-        _PyObject_RestoreLast((PyObject *)dying->f_executable);
-        goto rest;
-    }
+    _PyObject_DecRefDraining((PyObject *)dying->f_funcobj);
+    _PyObject_DecRefDraining((PyObject *)dying->f_executable);
     _PyThreadState_PopFrame(tstate, dying);
-#ifdef Py_GIL_DISABLED
-    /* The decrements above deallocated at once (_PyValue_DropNoDealloc()) */
-    _PyFinalizerQueue_DrainPending(tstate);
-#endif
-    return;
-rest:
-    _PyRop_RetireFrameEmptyRest(tstate, dying);
 }
 
 

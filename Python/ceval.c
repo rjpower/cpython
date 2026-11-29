@@ -2634,18 +2634,6 @@ _PyRop_PublishItemsRest(_PyInterpreterFrame *frame, const _PyIRWord *head,
     _PyFinalizerQueue_DrainPending(_PyThreadState_GET());
 }
 
-Py_NO_INLINE void
-_PyRop_RetireFrameEmptyRest(PyThreadState *tstate, _PyInterpreterFrame *dying)
-{
-    /* The slots already closed are NULL, and so is the function if it was
-     * closed */
-    _PyFrame_ClearFixedSlots(dying);
-    Py_XDECREF(dying->f_funcobj);
-    Py_DECREF(dying->f_executable);
-    _PyThreadState_PopFrame(tstate, dying);
-    _PyFinalizerQueue_DrainPending(tstate);
-}
-
 /* All descriptors are local to this reached cold scope; no successful handler
  * gains an owner record. */
 Py_NO_INLINE _PyIRErrorResult

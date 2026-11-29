@@ -6,7 +6,6 @@ both JITs share, the tiers, and the tracing JIT.  Section 8 lists the
 work that remains, in order.  Evidence and prior art are in the
 appendices.
 
-Source read: the rir90 tree at `1b22f7f63c7` (`pyjit/golden`).
 Statements about V8, LuaJIT and PyPy come from memory of their designs,
 not from their source; they are marked *(memory)* where a detail
 matters.
@@ -550,11 +549,26 @@ layout Frame c _PyInterpreterFrame dealloc custom(_PyFrame_Retire) {
   | `obj.HasValues(o)` | `InlineValues.valid` of `obj.InlineValues o` is nonzero (`obj.ShapeIs` implies it) |
   | `obj.InBounds(i, o)` | `i` is below `L.size` of `o`, for `L` in List, Tuple |
   | `obj.IsExact(v, T)` | `v` is an object and `Object.type` of it is `&T` |
-  | `val.IsInlineInt(v)` and the other tag tests | a test of the word's tag bits |
+  | `val.IsInlineInt(v)` and the other tag tests | a test of the word's tag bits; the body is that one primitive test (`val.BothInlineInt %v, %v`) |
+  | `thread_frame(f)`, `entry_frame(f)`, `interruptible(s)` and the other context facts | none: `fact thread_frame(%f: Frame);` has no body, and an arm's `select` items state it at the arm's entry |
 
   A macro declared `test` establishes its own fact on its true edge, and
   the checker matches its body against the definition.  A leaf's review
   evidence must name the fact.
+- **Implications are declared** on the fact: `implies(val.Present(v),
+  val.IsObject(v) unless inline(T))`.  The one conditional form is
+  `unless inline(T)`, which drops the implied fact where the type argument
+  `T` is an inline type (`int`, `float`; `BuiltinType.inline`, declared
+  once): `obj.IsExact(v, int)` holds of an inline word, which is not an
+  object.  The verifier closes each fact set under these implications.
+- **The verifier records the facts in force at each point.**  `rop_facts.py`
+  holds the declarations; the verifier's walk fills a `GraphFacts` for each
+  arm and macro, with one `PointFacts` before every statement and
+  terminator, kills included.  The C lowering asks `holds(...)` at its
+  current point, so it relies on the facts the verifier proved and there is
+  no second fact engine.  A macro's lowering sees only its own facts, its
+  `requires` and its body, never the caller's: the same body lowers the
+  same way at every use.
 - **A fact's kill set follows from its definition.**  `obj.TypeIs(o, r)`
   dies at writes of `Object.type` or `Type.version`, so a store to
   `List.items` does not kill it.  A field declared `keeps(static)` is
@@ -607,7 +621,28 @@ obj.InitField %t, Tuple.items[1], %b
 - The C lowering is a loop.  The tracing JIT unrolls it when the bound
   is a constant in the trace, up to 16 iterations, and otherwise calls an
   out-of-line copy.
-- Argument moves, polymorphic tables and spans of homes use it.
+- Range moves are `own.TakeRange`, not `cf.Each` bodies, so no arm uses
+  the loop; it is the form for the helpers that loop (§3.7) when they
+  become macros.
+
+**Range move.**  `own.TakeRange %o, L.f[%d], a[%first], %n` moves the
+owners of `a[first .. first + n - 1]` into elements `d .. d + n - 1` of the
+array field `L.f` of `%o`:
+- `a` is an `Args` or `Span<Src>` operand, `%o` proves layout `L`, and
+  `L.f` is an array of value words.  `%d`, `%first` and `%n` are integers.
+- The move spends `a`, so it appears only in a macro that declares
+  `spends(a)`, and a later take, use or move of `a` is refused.
+- `%o` is an unescaped allocation whose elements hold nothing yet, and `%n`
+  is bounded by the rule of `cf.Each`.  The move's declared effect is a
+  write of `Frame.slots` and no other field.
+- The C lowering depends on the source's type: for an `Args` operand,
+  `_PyRop_TakeRange`, which reads one operand word per four operands; for a
+  span, `_PyEval_rop_take_items`, from the span's element `first`.  The
+  trace lowering is a loop of `own.Take` and `obj.InitField`; it is part of
+  the tracing work (§8.3).
+- Its users are `frame.PushExact` and `frame.PushBoundExact` (the call
+  window into the callee's slots) and `obj.BuildTuple` (the items into the
+  tuple).
 
 ### 3.5 Speculation
 
@@ -670,13 +705,54 @@ reentry (§2.5, §2.8).
 
 ### 3.7 Visible helpers and opaque leaves
 
-A helper is a macro unless declared `leaf`.  A leaf keeps its C body,
-`c SYMBOL as CONVENTION` and its `evidence(review, contract)`, and every
-use is `call.Leaf @row(...)`.  It is opaque by default, or `pure` when it
-is foldable on constants (PyPy's `@elidable` *(memory)*).
+A helper is a macro unless declared `leaf @row(...)`.  A leaf keeps its C
+body, `c SYMBOL as CONVENTION` and its `evidence(review, contract)`, and
+every use is `call.Leaf @row(...)`.  It is opaque by default, or
+`pure leaf @row(...)` when it is foldable on constants (PyPy's `@elidable`
+*(memory)*).  `extern helper` is not a spelling.  `extern primitive` stays
+for a row whose C is an expression the generator prints inline.
 
-Of the 300 helper rows, 141 are visible macros (18 of them single loads
-that become `obj.LoadField`), and 159 are leaves:
+**The `pure` rule.**  A `pure leaf` declares no `runs_python`, `polls`,
+`switches_frame`, `releases`, `writes` or feedback writes.  It may declare
+`allocates`, and `reads` of `init` fields only: a bare `reads`, `reads(L.*)`
+and a read of any other field are refused (`check_pure_leaf`).  So a pure
+leaf is a function of its operands and of fields that never change after
+the object escapes.
+
+The tree has 157 macros, 289 leaves (16 of them pure) and 35 `extern
+primitive` rows.
+
+**The primitives.**  A primitive that binds an opaque C function is
+classified by what its C does.  Of 85:
+- 35 stay `extern primitive`: the `PyValue_*` tag and conversion rows,
+  `arith.AddChecked`, the rows the reference evaluator models, and the
+  frame-state tests `frame.HasSelf`, `frame.SelfOperand`,
+  `frame.Unobserved`, `frame.InstrumentationCurrent` and
+  `frame.ObservingCurrent`.  A leaf that takes a `Frame` would be a pc
+  escape, and the thread and code fields these rows read are not declared
+  in the layouts.
+- 7 are macros, over `obj.LoadField` or over `arith.Eq` of two members of
+  one enum: `obj.TupleItem`, `obj.TextBinaryApplies`, `arith.Polls`,
+  `arith.TestIsIdentity`, `arith.TestIsContains`, `arith.ResultIsTruth` and
+  `arith.EqualityRelation`.
+- 14 are pure leaves: `@int_binary_applies` (its `(a & b)` test
+  establishes both inline-int facts in one compare, which a macro would
+  split), `@float_binary_applies`, `@binary_inline_kind`,
+  `@int_op_admits`, `@float_op_admits`, `@float_value`, `@relation_of`,
+  `@branch_taken`, `@branch_keeps`, `@resume_polls`, `@compare_scaled`,
+  `@compare_floats`, `@goes_back` and `@shapes_built`.  With `@box_i64`
+  and `@int_binary` they are the 16.
+- 29 are plain leaves, among them `obj.ListItemRef` and
+  `obj.ListStepItem`, because a field operation cannot express their
+  try-incref protocol, the cell rows, and the string and type-slot rows.
+
+`obj.DictReadableUnlocked` reads the thread id and the shared bit, which no
+layout field names, and declares `effects()`; naming those fields waits for
+a free-threaded build.
+
+The survey of A.7 classifies the 300 helper rows it read as follows
+(141 macros, 18 of them single loads that become `obj.LoadField`; 159
+leaves):
 
 | Visible | Rows | Examples |
 |---|---|---|
@@ -689,12 +765,12 @@ that become `obj.LoadField`), and 159 are leaves:
 | iteration steps | 3 | `obj.ListStep`, `obj.TupleStep`, `obj.RangeStep` |
 | other | 22 | cell reads and writes, exception-state moves |
 
-The leaves are the generic object protocol, which runs Python (64), the
+The survey's leaves are the generic object protocol, which runs Python (64), the
 adaptation classifiers and monitoring callbacks (38), dict internals
 (18), exception machinery (13), generators (9), string building (8),
 allocator internals (6) and import (3).
 
-The visible rows touch these layouts (number of rows): Thread 34, Frame
+The survey's visible rows touch these layouts (number of rows): Thread 34, Frame
 34, feedback entries 27, Function 25, Type 23, Code 15, List 9.  18 need
 `cf.Each`, 6 need `obj.Allocate` besides frame pushes, and 30 call
 leaves.
@@ -718,7 +794,8 @@ leaves.
   points.  They are the shapes of the states in which a JIT can leave
   compiled code.
 - **Ownership** is written with `frame.Use` (borrow a home), `own.Take`
-  (move the owner out of a home), `own.Dup`, and
+  (move the owner out of a home), `own.TakeRange` (move a range of them into
+  an allocation, §3.4), `own.Dup`, and
   `frame.Publish {dst = %v} retire [spent x, old dst, ...] at P`, and
   with `borrows` and `spends` on rows.  `frame.Publish` writes homes,
   then closes the retired owners, so the frame is coherent when a close
@@ -733,7 +810,7 @@ leaves.
 | Area | Rule |
 |---|---|
 | Restart | No `miss` after an action, with an owner outstanding, or with a home changed. |
-| Ownership | Every owned value is published, spent or retired exactly once on every path.  An interior borrow is not used after a write to its field, or after a release that may drain (§2.5).  A home borrow may cross a release and a `runs_python` call, because writers park the old owner (§2.6). |
+| Ownership | Every owned value is published, spent or retired exactly once on every path.  `own.TakeRange` spends its source and appears only in a macro that declares `spends` of it.  An interior borrow is not used after a write to its field, or after a release that may drain (§2.5).  A home borrow may cross a release and a `runs_python` call, because writers park the old owner (§2.6). |
 | Layouts | Every field binds a C member, checked by static assert with its offset taken from C.  `init` fields are set only by `obj.InitField` before the object escapes, or by leaves whose contract names them.  `dealloc leaf` requires no `V` and no `Own` field; `owns(...)` lists exactly the owned fields.  A `Maybe` value is refused where a value is wanted until `val.Present` consumes it.  A `Head` or guarded word is never stored.  A cast needs a non-empty invariant, and `obj.As` to a view layout needs the view's fact. |
 | Field access | An `obj.LoadField` or `obj.StoreField` names a field of the layout that the operand's type proves. |
 | Facts | A `test` macro's body computes its fact's definition.  Kills are derived from the fields in the definition. |
@@ -763,6 +840,18 @@ The reasons:
   for the part reviewers must check.
 - **Executability belongs to the model**, through the evaluator, not to
   the front end.
+
+**One flat model.**  The parsed form is the only form every pass reads.
+- An operand is an atom: a name, a number, a boolean, a null, a span
+  literal or a field reference.  An operation (`rop_model.Call`) is only
+  the value of a `let`, `%x = op operands : T`, and never an operand, so a
+  nested operation is its own statement.
+- No pass folds a single-use temporary back into its consumer; the checker,
+  the facts, the lowering and the evaluator read the statements as written.
+- The printer prints the model as it is, and
+  `parse(print(parse(f))) == parse(f)`.  Comments round-trip with their
+  nodes and do not take part in equality.
+- The verifier grants a test's facts through the `let` that computes it.
 
 **Alternatives considered.**
 - *Restricted Python read with `ast`* (RPython, Numba and Triton style).
@@ -926,48 +1015,28 @@ arm py.ForIter.List inline
 ```
 
 ```
-macro frame.PushExact(%t: Thread, %f: Frame, fn: Src, a: Args, %fb: Fb<Call>) -> NewFrame
-  effects(reads(Thread.datastack_top), writes(Thread.datastack_top), allocates(Frame))
+macro frame.PushExact(%t: Thread, %f: Frame, fn: Src, a: Args, %fb: Fb<Call>)
+  -> NewFrame
+  effects(reads(Callee.nslots, Callee.first, Callee.operands),
+          writes(Thread.datastack_top, Thread.datastack_limit, Frame.slots,
+                 Frame.executable, Frame.globals, Frame.builtins))
   feedback(read(entry.callee))
   spends(fn, a)
-  requires(obj.IsExact(fn, function))
+  requires(obj.IsExact(fn, function), frame.Space(t, fb))
 {
 ^entry:
-  %ce = fb.Recipe %fb : Callee
+  %ce = fb.Load %fb, callee : Obj<Callee>
+  %n = obj.LoadField %ce, Callee.nslots : U16
   %func = own.Take fn : O
-  %fo = obj.As %func, Function : Obj<Function>
-  %nslots = fb.Load %ce, nslots : Size
-  %c = frame.Allocate %t, %nslots : NewFrame
-  %code = fb.Load %ce, code : Obj<Code>
-  %code1 = own.Dup %code : O
-  obj.InitField %c, Frame.executable, %code1
+  %c = frame.Allocate %t, %n : NewFrame
   obj.InitField %c, Frame.previous, %f
   obj.InitField %c, Frame.funcobj, %func
-  %g = obj.LoadField %fo, Function.globals : B
-  obj.InitField %c, Frame.globals, %g
-  ...                                   // builtins, locals, frame_obj, instr_ptr, ir_words,
-                                        // return_pc, return_slot, owner, flags: the same form
-  %first = fb.Load %ce, first : Size
-  %nops = fb.Load %ce, operands : Size
-  cf.Each %k = 0 to %nops {
-    %j = arith.Add %first, %k : Size
-    %arg = own.Take a[%j] : O
-    obj.InitField %c, Frame.slots[%k], %arg
-  }
-  %hascl = fb.Load %ce, closure : Bool
-  cf.Branch %hascl -> ^Free, ^Done
-^Free:
-  %cl = obj.LoadField %fo, Function.closure : Obj<Tuple>
-  %base = fb.Load %ce, free_base : Size
-  %nfree = fb.Load %ce, nfree : Size
-  cf.Each %k = 0 to %nfree {
-    %x = obj.LoadField %cl, Tuple.items[%k] : B
-    %y = own.Dup %x : O
-    %s = arith.Add %base, %k : Size
-    obj.InitField %c, Frame.slots[%s], %y
-  }
-  cf.Goto ^Done
-^Done:
+  obj.InitField %c, Frame.locals, 0
+  obj.InitField %c, Frame.frame_obj, 0
+  %first = obj.LoadField %ce, Callee.first : U8
+  %count = obj.LoadField %ce, Callee.operands : U16
+  own.TakeRange %c, Frame.slots[0], a[%first], %count
+  call.Leaf @frame_exec_init(%c, %ce) : Unit
   cf.Exit %c
 }
 
@@ -993,7 +1062,7 @@ arm py.Call.Exact split
 
 All 25 sites that enter a frame in place (`frame.Enter`) have
 `py.Call.Exact`'s form: checks, a `frame.Push*` macro over
-`frame.Allocate`, `obj.InitField` and `cf.Each`, then `frame.Enter`.
+`frame.Allocate`, `obj.InitField` and `own.TakeRange`, then `frame.Enter`.
 Keyword binding and star unpacking are `call.Leaf`s inside the macro.
 
 ## 4. The IR
@@ -1134,6 +1203,7 @@ opaque call is visible at its site.
 | `own.Dup %v : O` | `PyValue_Dup`: increment if counted | identity; a tag test and an increment, removed for uncounted kinds |
 | `own.Close %v` | a primitive statement that consumes the owner and declares `releases`: decrement, and at zero the deallocator, with the drain of the finalizer queue (`_PyValue_XCloseDraining`) | identity; decrement, and at zero a cold call to the C deallocator and the finalizer-queue test (§6.5) |
 | `own.Take %h : O` | nothing: it moves the owner out of a home | nothing; the slot map records the move |
+| `own.TakeRange %o, L.f[%d], a[%first], %n` | `_PyRop_TakeRange` for an `Args` operand, `_PyEval_rop_take_items` for a span (§3.4) | a loop of `own.Take` and `obj.InitField`, unrolled for a constant count |
 
 `frame`: homes, publishing, frames.
 
@@ -1786,8 +1856,9 @@ event gives function version 77):
 ```
 
 Collapsed, `frame.PushExact` is one line.  Its expansion is one
-`frame.Allocate`, ten `obj.InitField`s of the header, and two of the
-slots, `cf.Each` being unrolled for the constant argument count.
+`frame.Allocate`, the `obj.InitField`s of the header, and an `own.Take`
+and `obj.InitField` for each of the two slots, `own.TakeRange` being
+unrolled for the constant argument count.
 
 **`py.ForIter.List`.**  The log shows the item edge.  A macro with cases
 prints expanded, because each of its edges becomes a separate guard.

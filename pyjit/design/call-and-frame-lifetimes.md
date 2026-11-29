@@ -97,9 +97,10 @@ queue where the count reaches zero, and then reads `return_pc`, because a
 finalizer can change the caller's tracing and with it the return head.
 
 - **Operand moves.** An exact push moves operand `first + k` of the call
-  window into callee local `k + d` with a `cf.Each` that the C lowering
-  recognises and emits as `_PyRop_TakeRange`: one operand-word read per four
-  operands, the four takes unrolled.
+  window into callee local `k + d` with `own.TakeRange`
+  ([jit.md §3.4](jit.md#34-bounded-loops)). Its C lowering is
+  `_PyRop_TakeRange`: one operand-word read per four operands, the four
+  takes unrolled.
 - **Call-word tests.** `frame.SelfPresent`, `frame.SelfAbsent` and
   `frame.ExactPositional` are macros over `frame.HasSelf`, a test of the
   call word, and `frame.SelfOperand`, which gives `Maybe<B>`.

@@ -70,9 +70,9 @@ its dialect, and binds at most one typed result:
 ```
 
 - Values are `%name`, blocks `^Name(%param: Type)`, leaves `@name`. A
-  nested operand is its own statement. The printer, `rop_print.py`, and
-  the parser, `rop_syntax.py`, accept only this form; `rop_ssa.py` folds a
-  single-use temporary back into its consumer for the checker's model.
+  nested operand is its own statement. The parser, `rop_syntax.py`, and the
+  printer, `rop_print.py`, read and write the model as it is, and every pass
+  reads that model (jit.md §3.10).
 - Block arguments carry values across joins. Comments before a
   declaration, block or statement round-trip through the printer.
 - Every arm declares its effects, feedback, exits and points. The
@@ -296,11 +296,11 @@ rules:
   ([feedback](call-and-frame-lifetimes.md#generic-site-call-feedback)).
 - Specialized arms that miss run the generic arm on the same entry. A
   respecialization rewrites every field but `seen`.
-- A call arm moves its operands into the callee's frame with a `cf.Each`
-  over the argument descriptor whose body only moves `own.Take a[first + k]`
-  into the owner-word array of the new frame. The C lowering recognises
-  that shape and calls `_PyRop_TakeRange`, which reads one operand word per
-  four operands (jit.md §3.4).
+- A call arm moves its operands into the callee's frame with
+  `own.TakeRange %c, Frame.slots[0], a[%first], %count`, which spends the
+  argument operand. Its C lowering for an `Args` operand is
+  `_PyRop_TakeRange`, which reads one operand word per four operands
+  ([jit.md §3.4](jit.md#34-bounded-loops)).
 - `frame.Deliver` is a macro: it stores the result into the caller's return
   slot, closes the displaced owner with `own.Close`, and only then reads
   `Frame.return_pc`, because a finalizer the close drains can change the

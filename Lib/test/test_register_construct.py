@@ -210,6 +210,128 @@ def alloc_diagnostics(src: str) -> list[tuple[int, int, str]]:
             for d in rop_verify.verify(alloc_program(src))]
 
 
+# A method object made by its layout's allocator, its init fields set from
+# two borrows; the allocation comes before the macro holds an owner
+METHOD_LAYOUTS = (rop_check.ROP_DIR / "lib" / "layouts.rop").read_text().replace(
+    "exact(method) dealloc owns(func, self) {",
+    "exact(method) dealloc owns(func, self) alloc(MethodNew) {")
+
+BIND = """\
+family py.M(dst: Dst, f: Src, s: Src)
+  exits(next, raise) generic(Bind);
+
+point py.M.Done(current, next_head, clear) keep(f, s) spent() defs(dst);
+
+macro obj.Bind(%f: B, %s: B)
+  -> O
+  effects(allocates)
+  feedback()
+{
+^entry:
+  %m = obj.Allocate Method : O
+  %mv = obj.As %m, Method : Obj<Method>
+  %fo = own.Dup %f : O
+  obj.InitField %mv, Method.func, %fo
+  %so = own.Dup %s : O
+  obj.InitField %mv, Method.self, %so
+  obj.InitField %mv, Method.weakrefs, 0
+  cf.Exit %m
+}
+
+arm py.M.Bind shared
+  effects(allocates, writes, releases on (dst))
+  feedback()
+  exits(next)
+{
+^entry:
+  %fv = frame.Use f : B
+  %sv = frame.Use s : B
+  %m = obj.Bind %fv, %sv : O
+  frame.Publish {dst = %m} retire [old dst] at py.M.Done
+  cf.Exit next
+}
+"""
+
+
+def method_program(src: str) -> rop_check.Program:
+    layouts = rop_syntax.parse(METHOD_LAYOUTS, "layouts.rop")
+    program = rop_check.check([rop_syntax.parse(src, "m.rop"), layouts])
+    assert not program.diagnostics, [str(d) for d in program.diagnostics]
+    return program
+
+
+def method_diagnostics(src: str) -> list[str]:
+    program, derived = rop_verify.derive_alloc_points(method_program(src))
+    return [d.message for d in list(derived) + list(rop_verify.verify(program))]
+
+
+class ObjectAllocateTests(unittest.TestCase):
+    def test_round_trip(self):
+        self.assertEqual(rop_print.print_file(rop_syntax.parse(BIND, "m.rop")), BIND)
+        layouts = rop_syntax.parse(METHOD_LAYOUTS, "layouts.rop")
+        self.assertIn(" alloc(MethodNew) {", rop_print.print_file(layouts))
+
+    def test_verified(self):
+        self.assertEqual(method_diagnostics(BIND), [])
+
+    def test_the_failure_is_the_implicit_edge(self):
+        # The allocator row is allocation-only: the macro and its use get
+        # AF's generated failure edge, and the arm raises at a derived point
+        program = method_program(BIND)
+        row = program.externs["alloc_Method"]
+        self.assertEqual(row.c.symbol, "MethodNew")
+        self.assertEqual([c.name for c in program.macros["obj.Bind"].result.cases],
+                         ["result", "alloc_failed"])
+        self.assertIn("raise", rop_check.arm_exits(program.arms["M.Bind"]))
+
+    def test_c(self):
+        program, _ = rop_verify.derive_alloc_points(method_program(BIND))
+        c = lowered(program, "M.Bind")
+        self.assertIn("MethodNew(0)", c)
+        self.assertIn("->im_weakreflist = NULL;", c)
+
+    def test_init_unset(self):
+        src = BIND.replace("  obj.InitField %mv, Method.self, %so\n",
+                           "  call.Leaf @drop(%so) : Unit\n").replace(
+            "  effects(allocates)\n  feedback()\n{", "  effects(allocates, releases)\n"
+            "  feedback()\n{") + DROP
+        self.assertEqual(method_diagnostics(src), [
+            "allocation: cf.Exit result: m (made by obj.Allocate Method at m.rop:12) escapes "
+            "with Method.self unset"])
+
+    def test_an_owner_held_at_the_allocation(self):
+        # A macro's failure block cannot release: allocate first
+        src = BIND.replace("  %m = obj.Allocate Method : O\n", "").replace(
+            "  %fo = own.Dup %f : O\n",
+            "  %fo = own.Dup %f : O\n  %m = obj.Allocate Method : O\n")
+        src = src.replace("  %mv = obj.As %m, Method : Obj<Method>\n  %fo = own.Dup",
+                          "  %fo = own.Dup")
+        src = src.replace("  %m = obj.Allocate Method : O\n",
+                          "  %m = obj.Allocate Method : O\n"
+                          "  %mv = obj.As %m, Method : Obj<Method>\n")
+        found = method_diagnostics(src)
+        self.assertTrue(any("is held where an allocation can fail; a macro cannot "
+                            "release it there" in m for m in found), found)
+
+    def test_a_layout_without_an_allocator(self):
+        src = BIND.replace("obj.Allocate Method", "obj.Allocate Cell")
+        layouts = rop_syntax.parse(METHOD_LAYOUTS, "layouts.rop")
+        program = rop_check.check([rop_syntax.parse(src, "m.rop"), layouts])
+        self.assertIn("obj.Allocate L[, %n]: L is a layout that names its allocator, "
+                      "alloc(SYM)", [d.message for d in program.diagnostics])
+
+
+DROP = """
+extern helper @drop(%v: O)
+  -> Unit
+  effects(releases)
+  c DROP as unit
+  evidence(
+    review: "r",
+    contract: "c");
+"""
+
+
 class AllocateTests(unittest.TestCase):
     def test_round_trip(self):
         self.assertEqual(rop_print.print_file(rop_syntax.parse(ALLOC, "a.rop")), ALLOC)

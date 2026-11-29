@@ -862,6 +862,8 @@ def bind_param(w: Walk, st: State, name: str, vid: str | None, t: Type, span: Sr
         st.refs[name] = st.refs[vid]
     if vid in st.dead:
         st.dead[name] = st.dead[vid]
+    if vid in st.fresh:
+        st.fresh[name] = st.fresh.pop(vid)
 
 
 def dominates(w: Walk, a: str, b: str) -> bool:
@@ -1263,6 +1265,7 @@ def init_field(w: Walk, st: State, e: Call, args: list[str | None], what: str) -
     else sees, which holds nothing yet: no old value, no effect, no kill.
     An owner initialiser moves into the field; an unescaped one escapes."""
     o, v = args[0], args[2]
+    o = None if o is None else st.canonical(o)
     ref = e.args[1]
     assert isinstance(ref, FieldRef)
     if o is None or o not in st.fresh:
@@ -1293,8 +1296,8 @@ def set_inits(w: Walk, st: State, vid: str, paths: Iterable[str], span: SrcSpan,
 
 def escape(w: Walk, st: State, vid: str, span: SrcSpan, how: str) -> None:
     """An unescaped allocation leaves the definition's sight: every init
-    field it needs is set"""
-    fr = st.fresh.pop(vid, None)
+    field it needs is set; a typed view of it (obj.As) is it"""
+    fr = st.fresh.pop(st.canonical(vid), None)
     if fr is None:
         return
     lays = w.program.layouts
@@ -1850,9 +1853,22 @@ def do_status_call(w: Walk, st: State, t: CallTerm, label: str,
             w.origin[vid] = edge.case
             payload.append((vid, p.type))
         ensure(w, out, callee, edge.case, args, [v for v, _ in payload])
+        lay = allocated_layout(w.program, t.callee)
+        if lay is not None and edge.case == RESULT_CASE:
+            (vid, _), = payload
+            out.fresh[vid] = Fresh(lay, t.span, f"obj.Allocate {lay}")
         label_edge(w, out, (label, index), edge, op_label(t.callee))
         if edge.target is not None:
             flow(w, out, edge.target, payload, incoming, label)
+
+
+def allocated_layout(program: Program, callee: str) -> str | None:
+    """The layout whose allocator row callee is (rop_check.add_allocators)"""
+    lay = callee.removeprefix("alloc_")
+    if callee == lay or lay not in program.layouts.by_name:
+        return None
+    return lay if rop_check.allocator_name(lay) == callee and (
+        program.layouts.by_name[lay].alloc is not None) else None
 
 
 def do_each(w: Walk, st: State, s: Each) -> None:

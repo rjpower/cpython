@@ -37,7 +37,7 @@ from rop_model import (LOCALS, RESULT_CASE, Arm, flat_stmts, Binding, Block, Boo
                        Guard, HandleType, Let, Macro, Name, Nat, Null, PairType, Param,
                        Point, Publish, Result, Returns, RopError, ScalarType,
                        SchemaRef, SchemaType, SchemaVar, SourceFile, SpanLit, SrcSpan,
-                       Target, Term, Type, WrapType, DISCARD, ENTRY, NOWHERE, Freq,
+                       Stmt, Target, Term, Type, WrapType, DISCARD, ENTRY, NOWHERE, Freq,
                        retarget, term_edges, with_edges, FactDecl, FieldRef, Layout,
                        LayoutType, EffectDecl, InlineKind, LayoutRef, PtrKind, ALLOC_FAILED)
 import rop_layouts
@@ -572,6 +572,7 @@ class Checker:
 def check(files: Iterable[SourceFile]) -> Program:
     c = Checker(inline_files(files))
     collect(c)
+    add_allocators(c)
     for e in c.enums.values():
         check_enum(c, e)
     for fam in c.families.values():
@@ -714,6 +715,67 @@ def collect(c: Checker) -> None:
     c.layouts = rop_layouts.layouts_of(d for f in c.files for d in f.decls)
     rop_layouts.check_layouts(c.layouts, c.report)
     expand_member_sets(c)
+
+
+# `%o = obj.Allocate L[, %n] : O` (jit.md §3.3): a new object of layout L
+# from the allocator its `alloc(SYM)` names, n items for a variable-size one
+ALLOCATE = "obj.Allocate"
+
+
+def allocator_name(layout: str) -> str:
+    return f"alloc_{layout}"
+
+
+def allocator_row(lay: Layout) -> Extern:
+    """The row of a layout's allocator: allocation-only (its failure is
+    AF's implicit edge), a value of the layout's exact type"""
+    ensures = f"  ensures(result.exact<{lay.exact.name}>(result))\n" if lay.exact else ""
+    src = (f"extern helper @{allocator_name(lay.name)}(%n: Size)\n"
+           "  -> O\n"
+           "  effects(allocates)\n"
+           f"{ensures}"
+           f"  c {lay.alloc} as value_or_null\n"
+           "  evidence(\n"
+           f"    review: \"layouts.rop: layout {lay.name} alloc({lay.alloc}).\",\n"
+           f"    contract: \"A new {lay.name}, its init fields unset; PyValue_NULL with\"\n"
+           "              \"MemoryError when the allocation fails.\");\n")
+    (x,) = rop_syntax.parse(src, f"<{ALLOCATE} {lay.name}>").decls
+    assert isinstance(x, Extern)
+    return replace(x, span=lay.span)
+
+
+def add_allocators(c: Checker) -> None:
+    """Each layout's allocator row, and every `obj.Allocate L[, %n]` as a
+    use of it (n is 0 for a fixed-size layout)"""
+    for lay in c.layouts.by_name.values():
+        if lay.alloc is not None:
+            c.externs[allocator_name(lay.name)] = allocator_row(lay)
+
+    def stmt(s: Stmt, where: str) -> Stmt:
+        if isinstance(s, Each):
+            return replace(s, body=tuple(stmt(b, where) for b in s.body))
+        if not (isinstance(s, Let) and isinstance(s.value, Call)
+                and s.value.callee == ALLOCATE):
+            return s
+        e = s.value
+        target = e.args[0] if e.args else None
+        lay = c.layouts.by_name.get(target.name) if isinstance(target, Name) else None
+        if lay is None or lay.alloc is None or len(e.args) > 2:
+            c.report(e.span, where, f"{ALLOCATE} L[, %n]: L is a layout that names its "
+                     "allocator, alloc(SYM)")
+            return s
+        n = e.args[1] if len(e.args) == 2 else Nat(0, e.span)
+        return replace(s, value=Call(allocator_name(lay.name), (n,), e.span))
+
+    def graph(g: Graph | None, where: str) -> Graph | None:
+        if g is None:
+            return g
+        return replace(g, blocks=tuple(
+            replace(b, stmts=tuple(stmt(s, where) for s in b.stmts)) for b in g.blocks))
+
+    for table in (c.arms, c.completions, c.macros):
+        for name, d in table.items():
+            table[name] = replace(d, graph=graph(d.graph, name))
 
 
 def expand_member_sets(c: Checker) -> None:
@@ -2599,7 +2661,7 @@ def type_of_field_op(c: Checker, scope: Scope, e: Call, block: str, i: int, oute
         if lay.exact is None:
             c.report(target.span, d, f"{e.callee} {lay.name}: no exact type proves layout "
                      f"{lay.name} (exact(...))")
-        if have is not None and have not in (B, T(Handle.Obj)) and not isinstance(
+        if have is not None and have not in (B, O, T(Handle.Obj)) and not isinstance(
                 have, LayoutType):
             c.report(e.span, d, f"{e.callee}: {expr_text(e.args[0])} is "
                      f"{type_text(have)}, not a value or an object")

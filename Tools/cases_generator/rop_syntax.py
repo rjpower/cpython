@@ -494,6 +494,11 @@ class Parser:
             self.expect(")")
         if self.peek("dealloc"):
             dealloc = self.dealloc()
+        alloc = None
+        if self.accept("alloc"):
+            self.expect("(")
+            alloc = self.ident("a C allocator").text
+            self.expect(")")
         self.expect("{")
         fields: list[LayoutField] = []
         while not self.peek("}"):
@@ -501,7 +506,7 @@ class Parser:
             fields.append(replace(self.layout_field(), comments=cm))
         self.expect("}")
         return Layout(name.text, parent, ctype, tuple(fields), exact, schema, role, dealloc,
-                      start.span)
+                      start.span, alloc=alloc)
 
     def builtin_type(self) -> BuiltinType:
         name = self.ident("a builtin type")

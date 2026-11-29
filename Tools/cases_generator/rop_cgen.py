@@ -1110,7 +1110,7 @@ class ArmLowerer:
             assert isinstance(target, Name)
             ctype = lays.by_name[target.name].ctype
             text = self.expr_text(base)
-            if self.type_of(base) == HandleType(Handle.B):
+            if self.type_of(base) in (HandleType(Handle.B), HandleType(Handle.O)):
                 text = f"PyValue_AsKnownObjectBorrow({text})"
             return f"(({ctype} *)({text}))"
         if e.callee == FB_LOAD:

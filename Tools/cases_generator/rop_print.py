@@ -562,6 +562,8 @@ def _layout(d: Layout) -> list[str]:
         a = d.dealloc
         head += f" dealloc {a.kind.value}" + (_names(a.fields) if a.fields else "") + (
             f"({a.symbol})" if a.symbol else "")
+    if d.alloc is not None:
+        head += f" alloc({d.alloc})"
     lines = [head + " {"]
     for f in d.fields:
         lines.extend(_comments(f.comments, 2))

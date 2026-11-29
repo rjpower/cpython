@@ -819,7 +819,8 @@ class Dealloc:
 class Layout:
     """A declared layout: its parent, C struct, the builtin type whose
     exact fact proves it (`exact(T)`), the feedback schema it describes
-    (`entry(S)`, `recipe(S)`), its destructor class and its fields"""
+    (`entry(S)`, `recipe(S)`), its destructor class, its allocator and its
+    fields"""
     name: str
     parent: str | None
     ctype: str
@@ -830,6 +831,9 @@ class Layout:
     dealloc: Dealloc | None = None
     span: SrcSpan = _span()
     comments: tuple[str, ...] = field(default=(), compare=False, repr=False)
+    # `alloc(SYM)`: the C allocator of obj.Allocate, `PyValue SYM(Py_ssize_t)`,
+    # which returns PyValue_NULL with MemoryError set
+    alloc: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

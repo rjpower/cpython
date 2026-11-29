@@ -10930,9 +10930,6 @@ IR_OUTLINED_FN(Out_Call_Exact_entry) {
     _PyInterpreterFrame * push_exact4_c;
     uint8_t push_exact4_first;
     uint16_t push_exact4_count;
-    Py_ssize_t push_exact4_k;
-    size_t push_exact4_j;
-    PyValue push_exact4_arg;
     bool default_eval_frame_r1;
     bool function_version_r2;
     bool space_r3;
@@ -10993,16 +10990,12 @@ IR_OUTLINED_FN(Out_Call_Exact_entry) {
     push_exact4_func = ((ir_word & IR_F_LOCAL_B) ? PyValue_DUP(IR_HOME_LOAD(home_fn, B, 0)) : IR_HOME_TAKE(home_fn, B, 0));
     push_exact4_c = _PyThreadState_PushFrameUnchecked(tstate, (int)(push_exact4_n));
     ((_PyInterpreterFrame *)(push_exact4_c))->previous = (_PyInterpreterFrame *)(frame);
-    ((_PyInterpreterFrame *)(push_exact4_c))->f_funcobj = (PyFunctionObject *)(PyValue_AsKnownObjectSteal(push_exact4_func));
+    ((_PyInterpreterFrame *)(push_exact4_c))->f_funcobj = (PyFunctionObject *)(_PyValue_ObjectOwnerSteal(push_exact4_func));
     ((_PyInterpreterFrame *)(push_exact4_c))->f_locals = NULL;
     ((_PyInterpreterFrame *)(push_exact4_c))->frame_obj = NULL;
     push_exact4_first = ((_PyFbCallee *)(push_exact4_ce))->first;
     push_exact4_count = ((_PyFbCallee *)(push_exact4_ce))->operands;
-    for (push_exact4_k = 0; push_exact4_k < (Py_ssize_t)(push_exact4_count); push_exact4_k++) {
-    push_exact4_j = ((size_t)(push_exact4_first) + (size_t)(push_exact4_k));
-    push_exact4_arg = _PyRop_TakeOperand(frame, this_instr, push_exact4_j);
-    ((_PyInterpreterFrame *)(push_exact4_c))->base[push_exact4_k] = push_exact4_arg;
-    }
+    _PyRop_TakeRange(frame, this_instr, (int)(push_exact4_first), (int)(push_exact4_count), &((_PyInterpreterFrame *)(push_exact4_c))->base[0]);
     _PyRop_FrameExecInit(push_exact4_c, push_exact4_ce);
     c = push_exact4_c;
     ROP_ENTER(c, IR_A(ir_word));
@@ -11055,9 +11048,6 @@ IR_OUTLINED_HOT_JIT_ENTRY(Out_Call_Exact_entry)
             _PyInterpreterFrame * push_exact4_c;
             uint8_t push_exact4_first;
             uint16_t push_exact4_count;
-            Py_ssize_t push_exact4_k;
-            size_t push_exact4_j;
-            PyValue push_exact4_arg;
             bool default_eval_frame_r1;
             bool function_version_r2;
             bool space_r3;
@@ -11123,10 +11113,6 @@ IR_OUTLINED_FN(Out_Call_BoundExact_entry) {
     _PyInterpreterFrame * push_bound_exact5_c;
     uint8_t push_bound_exact5_first;
     uint16_t push_bound_exact5_count;
-    Py_ssize_t push_bound_exact5_k;
-    size_t push_bound_exact5_j;
-    PyValue push_bound_exact5_arg;
-    size_t push_bound_exact5_d;
     PyValue push_bound_exact5_method;
     bool default_eval_frame_r1;
     bool method_version_r2;
@@ -11221,12 +11207,7 @@ IR_OUTLINED_FN(Out_Call_BoundExact_entry) {
     ((_PyInterpreterFrame *)(push_bound_exact5_c))->base[0] = push_bound_exact5_receiver;
     push_bound_exact5_first = ((_PyFbCallee *)(push_bound_exact5_ce))->first;
     push_bound_exact5_count = ((_PyFbCallee *)(push_bound_exact5_ce))->operands;
-    for (push_bound_exact5_k = 0; push_bound_exact5_k < (Py_ssize_t)(push_bound_exact5_count); push_bound_exact5_k++) {
-    push_bound_exact5_j = ((size_t)(push_bound_exact5_first) + (size_t)(push_bound_exact5_k));
-    push_bound_exact5_arg = _PyRop_TakeOperand(frame, this_instr, push_bound_exact5_j);
-    push_bound_exact5_d = ((size_t)(push_bound_exact5_k) + (size_t)(1));
-    ((_PyInterpreterFrame *)(push_bound_exact5_c))->base[push_bound_exact5_d] = push_bound_exact5_arg;
-    }
+    _PyRop_TakeRange(frame, this_instr, (int)(push_bound_exact5_first), (int)(push_bound_exact5_count), &((_PyInterpreterFrame *)(push_bound_exact5_c))->base[1]);
     _PyRop_FrameExecInit(push_bound_exact5_c, push_bound_exact5_ce);
     push_bound_exact5_method = ((ir_word & IR_F_LOCAL_B) ? PyValue_DUP(IR_HOME_LOAD(home_fn, B, 0)) : IR_HOME_TAKE(home_fn, B, 0));
     PyValue_CLOSE(push_bound_exact5_method);
@@ -11296,10 +11277,6 @@ IR_OUTLINED_HOT_JIT_ENTRY(Out_Call_BoundExact_entry)
             _PyInterpreterFrame * push_bound_exact5_c;
             uint8_t push_bound_exact5_first;
             uint16_t push_bound_exact5_count;
-            Py_ssize_t push_bound_exact5_k;
-            size_t push_bound_exact5_j;
-            PyValue push_bound_exact5_arg;
-            size_t push_bound_exact5_d;
             PyValue push_bound_exact5_method;
             bool default_eval_frame_r1;
             bool method_version_r2;

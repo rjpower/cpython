@@ -759,6 +759,16 @@ call_take_operands(PyValue *slots, const _PyIRWord *head, int first, int count,
     _PyEval_call_take_loop(slots, head, first, count, dest);
 }
 
+/* A cf.Each that moves operands first .. first + count - 1 of the call at
+ * head into dest (rop_cgen.take_range): the owners, as own.Take a[k] takes
+ * each, read one operand word per IR_OPERANDS_PER_WORD operands. */
+static inline Py_ALWAYS_INLINE void
+_PyRop_TakeRange(_PyInterpreterFrame *frame, const _PyIRWord *head, int first, int count,
+                 PyValue *dest)
+{
+    call_take_operands(_PyFrame_Slots(frame), head, first, count, dest);
+}
+
 /* Release the callable operand of a call, a temporary that the call owns. */
 static inline void
 call_release_callable(_PyInterpreterFrame *frame, _PyIRWord word)

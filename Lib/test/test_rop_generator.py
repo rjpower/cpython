@@ -578,6 +578,24 @@ class ColdRegionTests(unittest.TestCase):
                          ["IR_OUTLINE_HOT_GOTO(Out_Call_Exact_entry);"])
         self.assertNotIn("_PyRop_FunctionVersion(", "\n".join(arm))
 
+    def test_exact_pushes_move_their_operands(self):
+        # The arg loops of the exact pushes are operand range moves, which
+        # read each operand word once; the function of an exact-function
+        # call, proven an object by obj.FunctionVersion, moves its count
+        # into the frame untested, while a bound method's function is not
+        # proven an object there
+        out = io.StringIO()
+        rop_generator.write_cases(out, self.p, [])
+        text = out.getvalue()
+        exact = text[text.index("IR_OUTLINED_FN(Out_Call_Exact_entry) {"):]
+        exact = exact[:exact.index("IR_OUTLINED_FN(", 1)]
+        self.assertIn("_PyRop_TakeRange(frame, this_instr, (int)(push_exact4_first), "
+                      "(int)(push_exact4_count), &((_PyInterpreterFrame *)"
+                      "(push_exact4_c))->base[0]);", exact)
+        self.assertIn("_PyValue_ObjectOwnerSteal(push_exact4_func)", exact)
+        self.assertNotIn("_PyRop_TakeOperand(", text)
+        self.assertIn("PyValue_AsKnownObjectSteal(push_bound_exact5_func)", text)
+
     def test_generator_transfers_are_outlined_entries(self):
         # The generator transfers, with their delegation-chain walks, run
         # whole in one function each, which the interpreter's arm and every

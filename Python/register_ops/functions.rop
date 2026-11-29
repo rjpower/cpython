@@ -44,7 +44,7 @@ arm py.Function.Make split
 {
 ^entry:
   %held = own.Take code : O
-  call.Leaf @function_make(%frame, %held, fields, %present) -> ok ^Made, err ^NewFailed
+  call.Leaf @function_make(%frame, %held, fields, %present) -> ok ^Made, cold err ^NewFailed
 ^Made(%fn: O):
   frame.Publish {dst = %fn} retire [old dst] at py.Function.Done
   cf.Exit next
@@ -138,7 +138,7 @@ arm py.Intrinsic.Unary split select(unary)
 {
 ^entry:
   %xo = own.Take x : O
-  call.Leaf @intrinsic_unary(%thread, %id, %xo) -> ok ^Done, err ^Failed
+  call.Leaf @intrinsic_unary(%thread, %id, %xo) -> ok ^Done, cold err ^Failed
 ^Done(%z: O):
   frame.Publish {dst = %z} retire [old dst] at py.Intrinsic.Done
   cf.Exit next
@@ -153,7 +153,7 @@ arm py.Intrinsic.ImportStar split select(import_star)
 {
 ^entry:
   %xo = own.Take x : O
-  call.Leaf @intrinsic_import_star(%thread, %xo) -> ok ^Done, err ^Failed
+  call.Leaf @intrinsic_import_star(%thread, %xo) -> ok ^Done, cold err ^Failed
 ^Done(%z: O):
   frame.Publish {dst = %z} retire [old dst] at py.Intrinsic.Done
   cf.Exit next
@@ -168,7 +168,7 @@ arm py.Intrinsic.StopIteration split select(stopiteration)
 {
 ^entry:
   %xo = own.Take x : O
-  call.Leaf @intrinsic_stopiteration(%thread, %xo) -> ok ^Done, err ^Failed
+  call.Leaf @intrinsic_stopiteration(%thread, %xo) -> ok ^Done, cold err ^Failed
 ^Done(%z: O):
   frame.Publish {dst = %z} retire [old dst] at py.Intrinsic.Done
   cf.Exit next
@@ -184,7 +184,7 @@ arm py.IntrinsicPair.Binary split select(binary)
 ^entry:
   %xo = own.Take x : O
   %yo = own.Take y : O
-  call.Leaf @intrinsic_binary(%thread, %id, %xo, %yo) -> ok ^Done, err ^Failed
+  call.Leaf @intrinsic_binary(%thread, %id, %xo, %yo) -> ok ^Done, cold err ^Failed
 ^Done(%z: O):
   frame.Publish {dst = %z} retire [old dst] at py.IntrinsicPair.Done
   cf.Exit next
@@ -200,7 +200,7 @@ arm py.IntrinsicPair.Attr split select(attr)
 ^entry:
   %xo = own.Take x : O
   %yo = own.Take y : O
-  call.Leaf @intrinsic_attr(%thread, %id, %xo, %yo) -> ok ^Done, err ^Failed
+  call.Leaf @intrinsic_attr(%thread, %id, %xo, %yo) -> ok ^Done, cold err ^Failed
 ^Done(%z: O):
   frame.Publish {dst = %z} retire [old dst] at py.IntrinsicPair.Done
   cf.Exit next

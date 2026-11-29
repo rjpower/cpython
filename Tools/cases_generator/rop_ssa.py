@@ -19,7 +19,8 @@ from collections.abc import Iterable
 from rop_catalog import Handle, LINEAR_HANDLES, LINEAR_SCHEMA_CTORS, READ_ONLY_EFFECTS
 from rop_model import (Advance, Arm, Extern, Macro, Returns, SourceFile, Binding, Block, Branch, Call, CallTerm, Each, Edge, Exit,
                        Expr, Goto, Graph, Guard, HandleType, Let, Name, PairType, Publish,
-                       SpanLit, Stmt, Target, Term, Type, WrapType, SchemaType)
+                       SpanLit, Stmt, Target, Term, Type, WrapType, SchemaType, retarget,
+                       FieldRef)
 
 O = HandleType(Handle.O)
 
@@ -44,6 +45,8 @@ def expr_names(e: Expr) -> list[str]:
         return [n for a in e.args for n in expr_names(a)]
     if isinstance(e, SpanLit):
         return [n for a in e.items for n in expr_names(a)]
+    if isinstance(e, FieldRef) and e.index is not None:
+        return expr_names(e.index)
     return []
 
 
@@ -54,11 +57,13 @@ def subst_expr(e: Expr, values: dict[str, Expr]) -> Expr:
         return replace(e, args=tuple(subst_expr(a, values) for a in e.args))
     if isinstance(e, SpanLit):
         return replace(e, items=tuple(subst_expr(a, values) for a in e.items))
+    if isinstance(e, FieldRef) and e.index is not None:
+        return replace(e, index=subst_expr(e.index, values))
     return e
 
 
-def _target_names(t: Target) -> list[str]:
-    return [n for a in t.args for n in expr_names(a)]
+def _target_names(t: Target | None) -> list[str]:
+    return [] if t is None else [n for a in t.args for n in expr_names(a)]
 
 
 def target_names(x: Stmt | Term) -> set[str]:
@@ -67,7 +72,7 @@ def target_names(x: Stmt | Term) -> set[str]:
     if isinstance(x, Goto):
         return set(_target_names(x.target))
     if isinstance(x, Branch):
-        return set(_target_names(x.if_true) + _target_names(x.if_false))
+        return set(_target_names(x.if_true.target) + _target_names(x.if_false.target))
     if isinstance(x, CallTerm):
         return {n for e in x.edges for n in _target_names(e.target)}
     if isinstance(x, Exit):
@@ -87,7 +92,8 @@ def node_names(x: Stmt | Term) -> list[str]:
     if isinstance(x, Goto):
         return _target_names(x.target)
     if isinstance(x, Branch):
-        return (expr_names(x.cond) + _target_names(x.if_true) + _target_names(x.if_false))
+        return (expr_names(x.cond) + _target_names(x.if_true.target)
+                + _target_names(x.if_false.target))
     if isinstance(x, CallTerm):
         return ([n for a in x.args for n in expr_names(a)]
                 + [n for e in x.edges for n in _target_names(e.target)])
@@ -110,13 +116,11 @@ def subst_node(x: Stmt | Term, values: dict[str, Expr]):
     if isinstance(x, Goto):
         return replace(x, target=_subst_target(x.target, values))
     if isinstance(x, Branch):
-        return replace(x, cond=subst_expr(x.cond, values),
-                       if_true=_subst_target(x.if_true, values),
-                       if_false=_subst_target(x.if_false, values))
+        return retarget(replace(x, cond=subst_expr(x.cond, values)),
+                        lambda t: _subst_target(t, values))
     if isinstance(x, CallTerm):
-        return replace(x, args=tuple(subst_expr(a, values) for a in x.args),
-                       edges=tuple(replace(e, target=_subst_target(e.target, values))
-                                   for e in x.edges))
+        return retarget(replace(x, args=tuple(subst_expr(a, values) for a in x.args)),
+                        lambda t: _subst_target(t, values))
     if isinstance(x, Each):
         return replace(x, over=subst_expr(x.over, values),
                        exhaust=_subst_target(x.exhaust, values))

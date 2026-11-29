@@ -206,7 +206,7 @@ arm py.ExceptMatch.Match shared
   exits(next, raise)
 {
 ^entry:
-  call.Leaf @check_except_type(%thread, pattern) -> ok ^Checked, err ^Invalid
+  call.Leaf @check_except_type(%thread, pattern) -> ok ^Checked, cold err ^Invalid
 ^Checked:
   %exc_v = frame.Use exc : B
   %pattern_v = frame.Use pattern : B
@@ -257,9 +257,9 @@ arm py.ExceptGroupMatch.Split split
   exits(next, raise)
 {
 ^entry:
-  call.Leaf @check_except_star_type(%thread, pattern) -> ok ^Checked, err ^Invalid
+  call.Leaf @check_except_star_type(%thread, pattern) -> ok ^Checked, cold err ^Invalid
 ^Checked:
-  call.Leaf @group_match(%thread, %frame, exc, pattern) -> ok ^Done, err ^Failed
+  call.Leaf @group_match(%thread, %frame, exc, pattern) -> ok ^Done, cold err ^Failed
 ^Done(%m: O, %r: O):
   frame.Publish {rest = %r, match = %m} retire [old rest, old match] at py.ExceptGroupMatch.Done
   cf.Exit next

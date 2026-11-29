@@ -198,7 +198,7 @@ extern primitive obj.ExactListIter(%v: B)
   c _PyRop_ExactListIter as bool
   evidence(
     review: "FI. _ITER_CHECK_LIST (6027eeaedf4): PyList_CheckExact, and under Py_GIL_DISABLED"
-            "_Py_IsOwnedByCurrentThread or _PyObject_GC_IS_SHARED.",
+            "_Py_IsOwnedByCurrentThread or _PyObject_GC_IS_SHARED. Establishes exact<list>(v).",
     contract: "Reads the type and the owner: no memory, no failure.");
 
 extern primitive obj.ExactRangeIter(%v: B)
@@ -326,7 +326,7 @@ extern helper @new_iter_generator(%t: Thread, %f: Frame, %s: B)
               "discarded.");
 
 macro fb.AdaptBeforeUseIter(%f: Fb<Iter>, v: Src)
-  cases(run(), changed(%tk: Ticket<Iter>))
+  cases(run(), cold changed(%tk: Ticket<Iter>))
   effects(reads, writes, allocates)
   feedback(read(entry), write(entry), write(handler))
 {
@@ -351,13 +351,13 @@ macro fb.AdaptBeforeUseIter(%f: Fb<Iter>, v: Src)
   call.Leaf @validate_gen_method(%v_v3) -> hit ^PickGenMethod, absent ^Backoff
 ^PickGenMethod:
   %c_gen = fb.Candidate py.IterOpen.GenMethod : Candidate<Iter>
-  call.Leaf @install(%site, %f, %c_gen) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %c_gen) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^PickIndexed:
   %c_indexed = fb.Candidate py.IterOpen.Indexed : Candidate<Iter>
-  call.Leaf @install(%site, %f, %c_indexed) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %c_indexed) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^PickSelf:
   %c_self = fb.Candidate py.IterOpen.Self : Candidate<Iter>
-  call.Leaf @install(%site, %f, %c_self) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %c_self) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^Backoff:
   call.Leaf @backoff(%f) : Unit
   cf.Exit run
@@ -368,7 +368,7 @@ macro fb.AdaptBeforeUseIter(%f: Fb<Iter>, v: Src)
 }
 
 macro fb.AdaptBeforeUseForIter(%f: Fb<Iter>, %r: B, %c: B)
-  cases(run(), changed(%tk: Ticket<Iter>))
+  cases(run(), cold changed(%tk: Ticket<Iter>))
   effects(reads, writes, allocates)
   feedback(read(entry), write(entry), write(handler))
 {
@@ -396,22 +396,22 @@ macro fb.AdaptBeforeUseForIter(%f: Fb<Iter>, %r: B, %c: B)
   cf.Branch %has_iternext_value -> ^PickSlot, ^Backoff
 ^PickList:
   %c_list = fb.Candidate py.ForIter.List : Candidate<Iter>
-  call.Leaf @install(%site, %f, %c_list) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %c_list) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^PickTuple:
   %c_tuple = fb.Candidate py.ForIter.Tuple : Candidate<Iter>
-  call.Leaf @install(%site, %f, %c_tuple) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %c_tuple) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^PickIndexed:
   %c_indexed = fb.Candidate py.ForIter.Indexed : Candidate<Iter>
-  call.Leaf @install(%site, %f, %c_indexed) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %c_indexed) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^PickRange:
   %c_range = fb.Candidate py.ForIter.Range : Candidate<Iter>
-  call.Leaf @install(%site, %f, %c_range) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %c_range) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^PickGen:
   %c_gen = fb.Candidate py.ForIter.Gen : Candidate<Iter>
-  call.Leaf @install(%site, %f, %c_gen) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %c_gen) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^PickSlot:
   %c_slot = fb.Candidate py.ForIter.Slot : Candidate<Iter>
-  call.Leaf @install(%site, %f, %c_slot) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %c_slot) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^Backoff:
   call.Leaf @backoff(%f) : Unit
   cf.Exit run
@@ -427,12 +427,12 @@ arm py.IterOpen.Generic shared
   exits(next, raise, again)
 {
 ^entry:
-  fb.AdaptBeforeUseIter %fb, source -> run ^Run, changed ^Retry
+  fb.AdaptBeforeUseIter %fb, source -> run ^Run, cold changed ^Retry
 ^Retry(%tk: Ticket<Iter>):
   cf.Exit again(%tk)
 ^Run:
   %a0 = frame.Use source : B
-  call.Leaf @open_iter(%frame, %a0, %mode) -> plain ^Plain, indexed ^Indexed, err ^Failed
+  call.Leaf @open_iter(%frame, %a0, %mode) -> plain ^Plain, indexed ^Indexed, cold err ^Failed
 ^Plain(%pr: O):
   frame.Publish {pair.receiver = %pr, pair.cursor = null} retire [spent source, old pair.receiver,
       old pair.cursor] at py.IterOpen.Done
@@ -455,7 +455,7 @@ arm py.ForIter.Generic split
 ^entry:
   %pair_receiver_v = frame.Use pair.receiver : B
   %pair_cursor_v = frame.Use pair.cursor : B
-  fb.AdaptBeforeUseForIter %fb, %pair_receiver_v, %pair_cursor_v -> run ^Run, changed ^Retry
+  fb.AdaptBeforeUseForIter %fb, %pair_receiver_v, %pair_cursor_v -> run ^Run, cold changed ^Retry
 ^Retry(%tk: Ticket<Iter>):
   cf.Exit again(%tk)
 ^Run:
@@ -469,7 +469,7 @@ arm py.ForIter.Generic split
 ^Step:
   %a0 = frame.Use pair.receiver : B
   %a1 = frame.Use pair.cursor : B
-  call.Leaf @generic_step(%thread, %frame, %a0, %a1) -> item ^Item, end ^Exhausted, err ^Failed
+  call.Leaf @generic_step(%thread, %frame, %a0, %a1) -> item ^Item, end ^Exhausted, cold err ^Failed
 ^Item(%iv: O, %nc: O):
   frame.Publish {item = %iv, pair.cursor = %nc} retire [old item,
       old pair.cursor] at py.ForIter.Stepped
@@ -531,7 +531,7 @@ arm py.IterOpen.GenMethod split
   cf.Check %default_eval_frame
   %iter_gen_method = call.Leaf @iter_gen_method(%v) : Bool
   cf.Check %iter_gen_method
-  call.Leaf @new_iter_generator(%thread, %frame, %v) -> ok ^Made, err ^Failed
+  call.Leaf @new_iter_generator(%thread, %frame, %v) -> ok ^Made, cold err ^Failed
 ^Made(%g: O):
   frame.Publish {pair.receiver = %g, pair.cursor = null} retire [spent source, old pair.receiver,
       old pair.cursor] at py.IterOpen.Done
@@ -594,7 +594,7 @@ arm py.ForIter.Range inline
   cf.Check %is_object
   %exact_range_iter = obj.ExactRangeIter %r : Bool
   cf.Check %exact_range_iter
-  call.Leaf @range_step(%r) -> item ^Item, end ^Exhausted, err ^Failed
+  call.Leaf @range_step(%r) -> item ^Item, end ^Exhausted, cold err ^Failed
 ^Item(%iv: O):
   frame.Publish {item = %iv} retire [old item] at py.ForIter.Advanced
   cf.Exit next
@@ -617,7 +617,7 @@ arm py.ForIter.Indexed split
   cf.Check %is_tagged_index
   %a0 = frame.Use pair.receiver : B
   %a1 = frame.Use pair.cursor : B
-  call.Leaf @indexed_step(%a0, %a1) -> item ^Item, end ^Exhausted, err ^Failed
+  call.Leaf @indexed_step(%a0, %a1) -> item ^Item, end ^Exhausted, cold err ^Failed
 ^Item(%iv: O, %nc: O):
   frame.Publish {item = %iv, pair.cursor = %nc} retire [old item,
       old pair.cursor] at py.ForIter.Stepped
@@ -646,7 +646,9 @@ arm py.ForIter.Gen split
   %claimable_for_generator = call.Leaf @claimable_for_generator(%thread, %pair_receiver_v) : Bool
   cf.Check %claimable_for_generator
   %pair_receiver_v1 = frame.Use pair.receiver : B
-  call.Leaf @enter_for_generator(%thread, %frame, %pair_receiver_v1) -> entered ^Enter, err ^Failed
+  call.Leaf @enter_for_generator(%thread, %frame, %pair_receiver_v1) ->
+      entered ^Enter,
+      cold err ^Failed
 ^Enter(%c: NewFrame):
   frame.Enter %c resume py.ForIter.Entered complete py.ForIter.Complete
 ^Failed(%e: Err):
@@ -700,7 +702,7 @@ arm py.ForIter.Slot split
   %has_iternext_value = obj.HasIternextValue %pair_receiver_v1 : Bool
   cf.Check %has_iternext_value
   %a0 = frame.Use pair.receiver : B
-  call.Leaf @slot_step(%thread, %frame, %a0) -> item ^Item, end ^Exhausted, err ^Failed
+  call.Leaf @slot_step(%thread, %frame, %a0) -> item ^Item, end ^Exhausted, cold err ^Failed
 ^Item(%iv: O):
   frame.Publish {item = %iv} retire [old item] at py.ForIter.Advanced
   cf.Exit next
@@ -722,14 +724,14 @@ arm py.ForIter.Observed split observes
 ^entry:
   %a0 = frame.Use pair.receiver : B
   %a1 = frame.Use pair.cursor : B
-  call.Leaf @generic_step(%thread, %frame, %a0, %a1) -> item ^Item, end ^Exhausted, err ^Failed
+  call.Leaf @generic_step(%thread, %frame, %a0, %a1) -> item ^Item, end ^Exhausted, cold err ^Failed
 ^Item(%iv: O, %nc: O):
   frame.Publish {item = %iv, pair.cursor = %nc} retire [old item,
       old pair.cursor] at py.ForIter.Stepped
   call.Leaf @branch_event(%thread, %frame, %site, false) ->
       ok ^Next,
-      moved ^Moved,
-      err ^StepEventFailed
+      cold moved ^Moved,
+      cold err ^StepEventFailed
 ^Next:
   cf.Exit next
 ^Moved(%mr: Route):
@@ -741,14 +743,14 @@ arm py.ForIter.Observed split observes
 ^Exhausted(%ev: O):
   call.Leaf @stop_iteration_event(%thread, %frame, %site, %a0, %ev) ->
       ok ^Retire,
-      moved ^StopMoved,
-      err ^StopFailed
+      cold moved ^StopMoved,
+      cold err ^StopFailed
 ^Retire:
   frame.Publish {} retire [spent pair] at py.ForIter.Exhausted
   call.Leaf @branch_event(%thread, %frame, %site, true) ->
       ok ^Exit,
-      moved ^ExitMoved,
-      err ^ExitEventFailed
+      cold moved ^ExitMoved,
+      cold err ^ExitEventFailed
 ^Exit:
   cf.Exit branch(%done)
 ^ExitMoved(%xr: Route):
@@ -781,7 +783,10 @@ arm py.IterClose.Observed split observes
 {
 ^entry:
   frame.Publish {} retire [spent pair] at py.IterClose.Done
-  call.Leaf @branch_event(%thread, %frame, %site, true) -> ok ^Next, moved ^Moved, err ^Failed
+  call.Leaf @branch_event(%thread, %frame, %site, true) ->
+      ok ^Next,
+      cold moved ^Moved,
+      cold err ^Failed
 ^Next:
   cf.Exit next
 ^Moved(%r: Route):
@@ -802,14 +807,14 @@ arm py.ForIter.CompleteObserved completion(py.ForIter.Entered) split observes
   %a0 = frame.Use pair.receiver : B
   call.Leaf @stop_iteration_event(%thread, %frame, %site, %a0, %v) ->
       ok ^Retire,
-      moved ^StopMoved,
-      err ^StopFailed
+      cold moved ^StopMoved,
+      cold err ^StopFailed
 ^Retire:
   frame.Publish {} retire [spent pair] at py.ForIter.Exhausted
   call.Leaf @branch_event(%thread, %frame, %site, true) ->
       ok ^Exit,
-      moved ^ExitMoved,
-      err ^ExitEventFailed
+      cold moved ^ExitMoved,
+      cold err ^ExitEventFailed
 ^Exit:
   cf.Exit branch(%done)
 ^ExitMoved(%xr: Route):

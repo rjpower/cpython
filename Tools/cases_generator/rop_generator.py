@@ -26,11 +26,13 @@ from typing import TextIO
 import ir_arms
 import rop_check
 import rop_verify
+import rop_layouts
+from rop_layouts import Layouts
 from generators_common import root_relative_path, write_header
 from handler_table import first_arm, handler_ids
 from rop_cgen import (ColdRegion, Lowering, Unsupported, inline_rows, lower_arm,
                       pending_blockers, row_signature)
-from rop_catalog import (FB_LAYOUT, RECIPE_LAYOUT, SELECT_DIMENSIONS, Effect, FieldKind,
+from rop_catalog import (SELECT_DIMENSIONS, Effect, FieldKind,
                          Handle, Select, Slot, Wrap)
 from rop_check import Program, enum_c_name, select_dimension, source_files
 from rop_model import Arm, Encoding, HandleType, Param, WrapType
@@ -288,28 +290,14 @@ MISS_MACRO = """\
 """
 
 
-def write_layout_checks(out: TextIO) -> None:
-    """Each schema and recipe field's C member has the type that
-    rop_catalog states: the structs stay hand-written, and the build fails
-    when one drifts from the table"""
-    out.write("/* The C layout of the feedback schemas and recipes "
-              "(rop_catalog.FB_LAYOUT,\n * RECIPE_LAYOUT) */\n")
-    for what, layouts in (("schema", FB_LAYOUT), ("recipe", RECIPE_LAYOUT)):
-        for schema, layout in layouts.items():
-            for name, f in layout.fields.items():
-                if f.member is None:
-                    continue
-                out.write(f"static_assert(_Generic((({layout.struct} *)0)->{f.member}, "
-                          f"{f.ctype}: 1, default: 0),\n"
-                          f"              \"{what} {schema.value}.{name}: "
-                          f"{layout.struct}.{f.member} is not {f.ctype}\");\n")
-            for u in layout.unions:
-                first = u.members[0]
-                for m in u.members[1:]:
-                    out.write(f"static_assert(offsetof({layout.struct}, {m}) == "
-                              f"offsetof({layout.struct}, {first}),\n"
-                              f"              \"{what} {schema.value}: {layout.struct}.{m} "
-                              f"does not share {first}'s storage\");\n")
+def write_layout_checks(out: TextIO, layouts: Layouts) -> None:
+    """Each declared layout field binds its C member (rop_layouts.
+    layout_checks): the structs stay hand-written, and the build fails when
+    one drifts from its declaration"""
+    out.write("/* The C binding of the declared layouts (Python/register_ops/lib/"
+              "layouts.rop) */\n")
+    for line in rop_layouts.layout_checks(layouts):
+        out.write(line + "\n")
 
 
 def write_inline_declarations(out: TextIO, p: Products, sources: list[str]) -> None:
@@ -322,7 +310,7 @@ def write_inline_declarations(out: TextIO, p: Products, sources: list[str]) -> N
     inlines the row."""
     write_header(__file__, sources, out)
     out.write("\n")
-    write_layout_checks(out)
+    write_layout_checks(out, p.program.layouts)
     out.write("\n/* Rows declared inline: always inlined into every arm that calls them.\n"
               " * Each definition carries Py_ALWAYS_INLINE: clang ignores the attribute\n"
               " * when it only follows the definition, which is an error here. */\n"
@@ -333,7 +321,7 @@ def write_inline_declarations(out: TextIO, p: Products, sources: list[str]) -> N
     for x in inline_rows(p.program):
         assert x.c is not None
         try:
-            ret, params = row_signature(x)
+            ret, params = row_signature(x, p.program.layouts)
         except Unsupported as e:
             raise GenerateError(str(e)) from e
         sep = "" if ret.endswith("*") else " "

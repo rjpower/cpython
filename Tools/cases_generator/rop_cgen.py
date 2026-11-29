@@ -18,15 +18,20 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 
 from rop_print import exit_label
-from rop_catalog import (CONVENTIONS, ENVIRONMENT_C, FB_LAYOUT, RECIPE_LAYOUT, CReturn, RowKind,
+from rop_catalog import (CONVENTIONS, ENVIRONMENT_C, AccessMode, LayoutRole, CReturn, RowKind,
                          CSource, CTest, DebtKind, Effect, Fact, FieldKind, Handle, Scalar, Schema, SchemaCtor,
                          PcRole, Slot, UNCOUNTED_FACTS, Wrap)
-from rop_check import GraphInfo, Program, enum_c_name, enum_of_member, expand_debts, fixed_locals, expand_group, group_part_decls, group_parts, is_args
-from rop_model import (Advance, Arm, EnumType, BoolLit, Branch, Binding, Block, Call, CallTerm,
+from rop_check import COLD_EXITS, GraphInfo, Program, enum_c_name, enum_of_member, expand_debts, fixed_locals, expand_group, group_part_decls, group_parts, is_args
+from rop_model import (Advance, Arm, Macro, EnumType, BoolLit, Branch, Binding, Block, Call, CallTerm,
                        Cases, DISCARD, Debt, Each, Edge, Exit, Expr, Extern, Goto, Guard,
                        HandleType, Let, Name, Nat, Null, Param, Placement, Publish,
                        ScalarType, SchemaType, SchemaVar, SpanLit, Target, Type,
-                       Returns, WrapType)
+                       Returns, WrapType, Freq, MISS, retarget, term_edges, FieldRef,
+                       InlineKind, LayoutRef, LayoutType, WordKind, RESULT_CASE)
+import rop_layouts
+from rop_layouts import (AS, COMPARES, FB_LOAD, LOAD_FIELD, STORE_FIELD, TYPE_OBJECT,
+                         Layouts)
+from rop_catalog import BuiltinType, Mutability
 
 
 class Unsupported(Exception):
@@ -263,21 +268,21 @@ def source_text(source: CSource, ret: str, out: str | None) -> str:
             return ""
 
 
-# The C entry type of each feedback schema whose arms are lowered
-SCHEMA_C = {schema: layout.struct for schema, layout in FB_LAYOUT.items()}
-
-
-def c_type(t: Type) -> str | None:
-    """The C type of a graph value, None for one that has no C variable"""
+def c_type(t: Type, layouts: Layouts | None = None) -> str | None:
+    """The C type of a graph value, None for one that has no C variable;
+    a recipe's and an `Obj<L>`'s come from their layouts"""
     if isinstance(t, SchemaType) and t.ctor is SchemaCtor.Recipe:
-        layout = RECIPE_LAYOUT.get(t.schema)
-        return layout.struct if layout is not None else None
+        layout = layouts.of_schema_type(t) if layouts is not None else None
+        return layout.ctype if layout is not None else None
+    if isinstance(t, LayoutType):
+        lay = layouts.by_name.get(t.layout) if layouts is not None else None
+        return f"{lay.ctype} *" if lay is not None else None
     if isinstance(t, ScalarType):
         return SCALAR_C.get(t.scalar)
     if isinstance(t, HandleType):
         return HANDLE_C.get(t.handle)
     if isinstance(t, WrapType) and t.wrap is Wrap.Maybe:
-        return c_type(t.arg)
+        return c_type(t.arg, layouts)
     if isinstance(t, SchemaType) and t.ctor is SchemaCtor.Candidate:
         return "int"
     if t == WrapType(Wrap.Span, HandleType(Handle.O)):
@@ -293,10 +298,21 @@ def inline_rows(program: Program) -> list[Extern]:
     return [x for x in program.externs.values() if x.c is not None and x.c.inline]
 
 
-def row_signature(x: Extern) -> tuple[str, list[str]]:
+def entry_struct(layouts: Layouts, schema: object) -> str | None:
+    """The C struct of a schema's feedback entry (`layout ... entry(S)`)"""
+    lay = layouts.role(schema, LayoutRole.entry) if isinstance(schema, Schema) else None
+    return lay.ctype if lay is not None else None
+
+
+def writes_feedback(x: Extern) -> bool:
+    return any(a.mode is AccessMode.write for a in x.contract.feedback)
+
+
+def row_signature(x: Extern, layouts: Layouts) -> tuple[str, list[str]]:
     """The C return type and parameter types of a row's entry point, from
     its declaration, the way a call passes them (c_args).  The C compiler
-    checks them against the body."""
+    checks them against the body.  A feedback entry is const unless the
+    row declares a feedback write."""
     assert x.c is not None
     conv = CONVENTIONS[x.c.convention]
     params = []
@@ -310,9 +326,12 @@ def row_signature(x: Extern) -> tuple[str, list[str]]:
                  WrapType(Wrap.Maybe, HandleType(Handle.Src))):
             params.append("PyValue *")
         elif isinstance(t, SchemaType) and t.ctor is SchemaCtor.Fb:
-            params.append(f"const {SCHEMA_C[t.schema]} *")
-        elif c_type(t) is not None:
-            params.append(c_type(t))
+            struct = entry_struct(layouts, t.schema)
+            if struct is None:
+                raise Unsupported(f"{x.name}: no entry layout for Fb<{t.schema}>")
+            params.append(f"{'' if writes_feedback(x) else 'const '}{struct} *")
+        elif c_type(t, layouts) is not None:
+            params.append(c_type(t, layouts))
         else:
             raise Unsupported(f"{x.name}: parameter {p.name} has no C type for an "
                               "inline row's out-of-line copy")
@@ -320,14 +339,14 @@ def row_signature(x: Extern) -> tuple[str, list[str]]:
     for i, o in enumerate(conv.outcomes):
         if CSource.out in o.payload:
             out_type = x.result.cases[i].params[o.payload.index(CSource.out)].type
-            params.append(f"{c_type(out_type)} *")
+            params.append(f"{c_type(out_type, layouts)} *")
             break
     if conv.returns is CReturn.void:
         ret = "void"
     elif conv.returns in (CReturn.pointer, CReturn.handle):
-        if not isinstance(x.result, Returns) or c_type(x.result.type) is None:
+        if not isinstance(x.result, Returns) or c_type(x.result.type, layouts) is None:
             raise Unsupported(f"{x.name}: no C result type for an inline row")
-        ret = c_type(x.result.type)
+        ret = c_type(x.result.type, layouts)
     else:
         ret = RETURN_C[conv.returns]
     return ret, params
@@ -368,6 +387,12 @@ class FlatGraph:
     blocks: Mapping[str, Block]
     types: Mapping[str, Type]
     order: tuple[str, ...]
+    # The blocks whose goto replaced a macro's exit through a cold edge of
+    # its use: the goto carries the edge's frequency (cold_blocks)
+    cold_gotos: frozenset[str] = frozenset()
+    # The result of each `-> T` test macro expanded in place, and the call
+    # that computed it: a guard on the result grants the macro's test facts
+    tests: Mapping[str, Call] = field(default_factory=dict)
 
 
 def c_name(op: str) -> str:
@@ -383,16 +408,79 @@ def rename_expr(e: Expr, names: Mapping[str, Expr]) -> Expr:
         return Call(e.callee, tuple(rename_expr(a, names) for a in e.args), e.span)
     if isinstance(e, SpanLit):
         return SpanLit(tuple(rename_expr(a, names) for a in e.items), e.span)
+    if isinstance(e, FieldRef) and e.index is not None:
+        return replace(e, index=rename_expr(e.index, names))
     return e
+
+
+def value_macro(program: Program, e: Expr) -> Macro | None:
+    """The `-> T` macro with a graph that a call expression calls"""
+    if not isinstance(e, Call):
+        return None
+    m = program.macros.get(e.callee)
+    if m is None or m.graph is None or not isinstance(m.result, Returns):
+        return None
+    return m
+
+
+class Hoister:
+    """Takes each call of a `-> T` macro out of the expression it is nested
+    in, into a let of its own before the node, in evaluation order (the
+    reverse of rop_ssa's fold), so that flatten expands it in place"""
+
+    def __init__(self, program: Program, types: dict[str, Type]) -> None:
+        self.program = program
+        self.types = types
+        self.count = 0
+        self.lets: list[Let] = []
+
+    def expr(self, e: Expr, outer: bool = False) -> Expr:
+        if isinstance(e, Call):
+            e = replace(e, args=tuple(self.expr(a) for a in e.args))
+            m = value_macro(self.program, e)
+            if m is None or outer:
+                return e
+            self.count += 1
+            name = f"{c_name(m.name)}_r{self.count}"
+            assert isinstance(m.result, Returns)
+            self.types[name] = m.result.type
+            self.lets.append(Let(name, m.result.type, e, e.span))
+            return Name(name, e.span)
+        if isinstance(e, SpanLit):
+            return replace(e, items=tuple(self.expr(a) for a in e.items))
+        return e
+
+    def target(self, t: Target) -> Target:
+        return replace(t, args=tuple(self.expr(a) for a in t.args))
+
+    def block(self, b: Block) -> Block:
+        stmts: list = []
+        for st in b.stmts:
+            self.lets = []
+            if isinstance(st, Let):
+                st = replace(st, value=self.expr(st.value, outer=True))
+            elif isinstance(st, Guard):
+                st = replace(st, cond=self.expr(st.cond))
+            stmts += self.lets + [st]
+        self.lets = []
+        t = b.term
+        if isinstance(t, Goto):
+            t = replace(t, target=self.target(t.target))
+        elif isinstance(t, Branch):
+            t = retarget(replace(t, cond=self.expr(t.cond)), self.target)
+        elif isinstance(t, CallTerm):
+            t = retarget(replace(t, args=tuple(self.expr(a) for a in t.args)), self.target)
+        elif isinstance(t, Exit):
+            t = replace(t, args=tuple(self.expr(a) for a in t.args))
+        stmts += self.lets
+        return replace(b, stmts=tuple(stmts), term=t)
 
 
 def successors(term) -> list[str]:
     if isinstance(term, Goto):
         return [term.target.label]
-    if isinstance(term, Branch):
-        return [term.if_true.label, term.if_false.label]
-    if isinstance(term, CallTerm):
-        return [e.target.label for e in term.edges]
+    if isinstance(term, (Branch, CallTerm)):
+        return [e.target.label for e in term_edges(term) if e.target is not None]
     if isinstance(term, Each):
         return [term.body, term.exhaust.label]
     return []
@@ -403,9 +491,19 @@ def flatten(program: Program, arm: Arm) -> FlatGraph:
     types: dict[str, Type] = dict(program.graphs[arm.name].types)
     work = list(blocks)
     instances = 0
+    cold_gotos: set[str] = set()
+    tests: dict[str, Call] = {}
+    hoister = Hoister(program, types)
     while work:
         label = work.pop()
-        block = blocks[label]
+        block = hoister.block(blocks[label])
+        blocks[label] = block
+        split = next((i for i, st in enumerate(block.stmts) if isinstance(st, Let)
+                      and value_macro(program, st.value) is not None), None)
+        if split is not None:
+            instances += 1
+            expand_value_macro(program, blocks, types, tests, work, label, split, instances)
+            continue
         term = block.term
         macro = program.macros.get(term.callee) if isinstance(term, CallTerm) else None
         if macro is None or macro.graph is None:
@@ -428,7 +526,7 @@ def flatten(program: Program, arm: Arm) -> FlatGraph:
                 types[prefix + p.name] = p.type
         for n in local:
             types[prefix + n] = info.types[n]
-        edges = {e.case: e.target for e in term.edges}
+        edges = {e.case: e for e in term.edges}
 
         def target(t: Target, extra: tuple[Expr, ...] = ()) -> Target:
             return Target(prefix + t.label,
@@ -449,16 +547,21 @@ def flatten(program: Program, arm: Arm) -> FlatGraph:
             if isinstance(t, Exit):
                 payload = tuple(rename_expr(a, names) for a in t.args)
                 out = edges[t.kind]
-                new = Goto(Target(out.label, payload + out.args))
+                if out.target is None:
+                    new = Exit(MISS, ())
+                else:
+                    new = Goto(Target(out.target.label, payload + out.target.args))
+                    if out.freq is Freq.cold:
+                        cold_gotos.add(prefix + mb.label)
             elif isinstance(t, Goto):
                 new = Goto(target(t.target))
             elif isinstance(t, Branch):
-                new = Branch(rename_expr(t.cond, names), target(t.if_true),
-                             target(t.if_false))
+                new = retarget(Branch(rename_expr(t.cond, names), t.if_true, t.if_false),
+                               target)
             elif isinstance(t, CallTerm):
-                new = CallTerm(t.callee,
-                               tuple(rename_expr(a, names) for a in t.args),
-                               tuple(Edge(e.case, target(e.target)) for e in t.edges))
+                new = retarget(CallTerm(t.callee,
+                                        tuple(rename_expr(a, names) for a in t.args),
+                                        t.edges), target)
             else:
                 raise Unsupported(f"{macro.name}: {type(t).__name__} in a macro")
             params = tuple(Param(prefix + p.name, p.type) for p in mb.params)
@@ -481,7 +584,74 @@ def flatten(program: Program, arm: Arm) -> FlatGraph:
         post.append(label)
 
     visit("entry")
-    return FlatGraph(blocks, types, tuple(reversed(post)))
+    return FlatGraph(blocks, types, tuple(reversed(post)), frozenset(cold_gotos), tests)
+
+
+def expand_value_macro(program: Program, blocks: dict[str, Block], types: dict[str, Type],
+                       tests: dict[str, Call], work: list[str], label: str, split: int,
+                       instance: int) -> None:
+    """Expand the `-> T` macro that statement `split` of a block lets: the
+    block ends with a goto to the macro's entry, and each `cf.Exit v` of the
+    macro goes to a block that receives v as the let's value and runs the
+    rest of the block"""
+    block = blocks[label]
+    let = block.stmts[split]
+    assert isinstance(let, Let) and isinstance(let.value, Call)
+    call = let.value
+    macro = value_macro(program, call)
+    assert macro is not None and macro.graph is not None
+    prefix = f"{c_name(macro.name)}{instance}_"
+    rest = prefix + "rest"
+    if macro.test:
+        tests[let.name] = call
+    info = program.graphs[macro.name]
+    local = {p.name for b in macro.graph.blocks for p in b.params}
+    local |= {st.name for b in macro.graph.blocks for st in b.stmts
+              if isinstance(st, Let) and st.name != DISCARD}
+    names: dict[str, Expr] = {n: Name(prefix + n) for n in local}
+    binds: list[Let] = []
+    for p, a in zip(macro.params, call.args):
+        if isinstance(a, (Name, SpanLit)):
+            names[p.name] = a
+        else:
+            names[p.name] = Name(prefix + p.name)
+            binds.append(Let(prefix + p.name, p.type, a))
+            types[prefix + p.name] = p.type
+    for n in local:
+        types[prefix + n] = info.types[n]
+
+    def target(t: Target) -> Target:
+        return Target(prefix + t.label, tuple(rename_expr(a, names) for a in t.args))
+
+    for mb in macro.graph.blocks:
+        stmts = []
+        for st in mb.stmts:
+            if not isinstance(st, Let):
+                raise Unsupported(f"{macro.name}: {type(st).__name__} in a -> T macro")
+            stmts.append(Let(st.name if st.name == DISCARD else prefix + st.name,
+                             st.type, rename_expr(st.value, names)))
+        t = mb.term
+        if isinstance(t, Exit) and t.kind == RESULT_CASE:
+            new = Goto(Target(rest, tuple(rename_expr(a, names) for a in t.args)))
+        elif isinstance(t, Goto):
+            new = Goto(target(t.target))
+        elif isinstance(t, Branch):
+            new = retarget(Branch(rename_expr(t.cond, names), t.if_true, t.if_false),
+                           target)
+        elif isinstance(t, CallTerm):
+            new = retarget(CallTerm(t.callee, tuple(rename_expr(a, names) for a in t.args),
+                                    t.edges), target)
+        else:
+            raise Unsupported(f"{macro.name}: {type(t).__name__} in a -> T macro")
+        first = binds if mb.label == "entry" else []
+        params = tuple(Param(prefix + p.name, p.type) for p in mb.params)
+        blocks[prefix + mb.label] = Block(prefix + mb.label, params, tuple(first + stmts), new)
+        work.append(prefix + mb.label)
+    blocks[rest] = Block(rest, (Param(let.name, let.type),), block.stmts[split + 1:],
+                         block.term)
+    work.append(rest)
+    blocks[label] = Block(label, block.params, block.stmts[:split],
+                          Goto(Target(prefix + "entry", ())), block.span, block.outline)
 
 
 # Facts known on entry to each block, by a forward pass over the blocks in
@@ -502,7 +672,7 @@ def arm_facts(program: Program, flat: FlatGraph) -> dict[str, Facts]:
         known = dict(known)
         for s in block.stmts:
             if isinstance(s, Guard):
-                add_test_facts(program, known, s.cond)
+                add_test_facts(program, known, s.cond, flat.tests)
         for target, extra in edges_of(program, blocks, block):
             params = blocks[target.label].params
             out = dict(known)
@@ -515,13 +685,14 @@ def arm_facts(program: Program, flat: FlatGraph) -> dict[str, Facts]:
     return facts_in
 
 
-def facts_at(program: Program, entry: Facts, block: Block, index: int) -> Facts:
+def facts_at(program: Program, entry: Facts, block: Block, index: int,
+             tests: Mapping[str, Call]) -> Facts:
     """The facts before statement `index` of a block: those on entry, and
     those that each earlier guard's test grants"""
     known = dict(entry.by_name)
     for s in block.stmts[:index]:
         if isinstance(s, Guard):
-            add_test_facts(program, known, s.cond)
+            add_test_facts(program, known, s.cond, tests)
     return Facts(known)
 
 
@@ -536,10 +707,13 @@ def arg_facts(program: Program, e: Expr, known: Mapping[str, frozenset]) -> froz
     return frozenset()
 
 
-def add_test_facts(program: Program, known: dict, cond: Expr) -> None:
+def add_test_facts(program: Program, known: dict, cond: Expr,
+                   tests: Mapping[str, Call]) -> None:
+    if isinstance(cond, Name) and cond.name in tests:
+        cond = tests[cond.name]
     if not isinstance(cond, Call):
         return
-    x = program.externs.get(cond.callee)
+    x = program.externs.get(cond.callee) or program.macros.get(cond.callee)
     if x is None:
         return
     for fu in x.test:
@@ -557,11 +731,14 @@ def edges_of(program: Program, blocks, block):
     if isinstance(t, Goto):
         yield t.target, {}
     elif isinstance(t, Branch):
-        yield t.if_true, {}
-        yield t.if_false, {}
+        for edge in term_edges(t):
+            if edge.target is not None:
+                yield edge.target, {}
     elif isinstance(t, CallTerm):
         x = program.externs.get(t.callee)
         for edge in t.edges:
+            if edge.target is None:
+                continue
             extra: dict[str, frozenset] = {}
             params = blocks[edge.target.label].params
             if x is not None and isinstance(x.result, Cases):
@@ -603,11 +780,6 @@ def acquired_on_entry(program: Program, blocks) -> dict[str, frozenset[str]]:
     return {label: result.get(label, frozenset()) for label in blocks}
 
 
-# The exits that leave an arm by a tail call of a cold routine (the miss
-# adapter, process_error, the redirect and again dispatches)
-COLD_EXITS = frozenset({"miss", "redirect", "again", "raise", "unwind"})
-
-
 def expr_calls(program: Program, e) -> bool:
     """Whether an expression calls a helper row (a C call, or an inline row
     that may make one); primitives and language forms do not"""
@@ -644,87 +816,78 @@ def block_calls(program: Program, block: Block) -> bool:
     return False
 
 
-def cold_region_heads(program: Program, blocks, skip: set[str]) -> set[str]:
-    """Rule J5-R1: the blocks where a cold region begins.  A block is cold
-    when every way out of it ends in a cold exit (COLD_EXITS).  A region
-    head is a cold block with a predecessor outside the region, other than
-    the entry, and counts only if the region makes a call: such a region is
-    outlined (ArmLowerer.outline_cold), and a region without one costs the
-    arm no more than its own cold tail call would."""
-    succs = {label: [t.label for t, _ in edges_of(program, blocks, b)]
-             for label, b in blocks.items()}
-    cold: set[str] = set()
+def is_cold_edge(e: Edge) -> bool:
+    return e.target is None or e.freq is Freq.cold
+
+
+def cold_blocks(flat: FlatGraph, skip: set[str]) -> set[str]:
+    """The blocks that run out of line, from the declared frequencies: a
+    block is cold when every way into it is a cold edge, a goto that
+    replaced a macro's exit through a cold edge, or comes from a cold block.
+    The entry and the blocks in skip are never cold."""
+    into: dict[str, list[tuple[str, bool]]] = {label: [] for label in flat.blocks}
+    for label, b in flat.blocks.items():
+        t = b.term
+        if isinstance(t, (Branch, CallTerm)):
+            for e in term_edges(t):
+                if e.target is not None:
+                    into[e.target.label].append((label, is_cold_edge(e)))
+        else:
+            for nxt in successors(t):
+                into[nxt].append((label, label in flat.cold_gotos))
+    # Start from every block and drop those with a hot way in
+    cold = {label for label, ways in into.items()
+            if ways and label != "entry" and label not in skip}
     changed = True
     while changed:
         changed = False
-        for label, b in blocks.items():
-            if label in cold or label in skip or label == "entry":
+        for label in list(cold):
+            if not all(c or p in cold for p, c in into[label]):
+                cold.discard(label)
+                changed = True
+    return cold
+
+
+def cold_exit_blocks(flat: FlatGraph) -> set[str]:
+    """The blocks from which every path ends in a cold exit"""
+    out: set[str] = set()
+    changed = True
+    while changed:
+        changed = False
+        for label, b in flat.blocks.items():
+            if label in out:
                 continue
             t = b.term
             if isinstance(t, Exit):
-                is_cold = t.kind in COLD_EXITS
+                cold = t.kind in COLD_EXITS
             elif isinstance(t, (Goto, Branch, CallTerm)):
-                x = program.externs.get(t.callee) if isinstance(t, CallTerm) else None
-                is_cold = (not (x is not None and x.c is not None
-                                and CONVENTIONS[x.c.convention].transfer)
-                           and bool(succs[label])
-                           and all(s in cold for s in succs[label]))
+                succ = successors(t)
+                cold = bool(succ) and all(s_ in out for s_ in succ)
             else:
-                is_cold = False
-            if is_cold:
-                cold.add(label)
+                cold = False
+            if cold:
+                out.add(label)
                 changed = True
-    preds: dict[str, set[str]] = {label: set() for label in blocks}
-    for label, ss in succs.items():
-        for s_ in ss:
-            preds[s_].add(label)
+    return out
+
+
+def cold_heads(program: Program, flat: FlatGraph, cold: set[str]) -> set[str]:
+    """The cold blocks entered from a block that is not cold, whose region
+    (every block they reach) makes a call: such a region is outlined
+    (ArmLowerer.outline_cold), and a region without one costs the arm no
+    more than its own cold branch would."""
     heads = set()
     for label in cold:
-        if not preds[label] <= cold:
-            region, todo = set(), [label]
-            while todo:
-                lb = todo.pop()
-                if lb in region:
-                    continue
-                region.add(lb)
-                todo.extend(s_ for s_ in succs[lb] if s_ in cold)
-            if any(block_calls(program, blocks[lb]) for lb in region):
-                heads.add(label)
-    return heads
-
-
-def cold_case_heads(program: Program, blocks, skip: set[str]) -> set[str]:
-    """Rule J5-R2: the blocks that only a row's `cold` case leads to.  The
-    arm runs such a block, and every block that it reaches, out of line
-    (ArmLowerer.outline_cold), as for a cold region: the rare path that
-    rejoins the arm, such as an overflow that boxes its result, leaves by
-    the outlined copy of the arm's rest, so the hot path keeps no frame or
-    register for it.  As for a cold region, a block counts only if its
-    region makes a call."""
-    into: dict[str, list[bool]] = {label: [] for label in blocks}
-    for b in blocks.values():
-        t = b.term
-        x = program.externs.get(t.callee) if isinstance(t, CallTerm) else None
-        if x is not None and isinstance(x.result, Cases):
-            cold_cases = {c.name for c in x.result.cases if c.cold}
-            for e in t.edges:
-                into[e.target.label].append(e.case in cold_cases)
-            continue
-        for target, _ in edges_of(program, blocks, b):
-            into[target.label].append(False)
-    succs = {label: [t.label for t, _ in edges_of(program, blocks, b)]
-             for label, b in blocks.items()}
-    heads = set()
-    for label, marks in into.items():
-        if label in skip or label == "entry" or not marks or not all(marks):
+        preds = [p for p, b in flat.blocks.items() if label in successors(b.term)]
+        if all(p in cold for p in preds):
             continue
         region, todo = set(), [label]
         while todo:
             lb = todo.pop()
             if lb not in region:
                 region.add(lb)
-                todo.extend(succs[lb])
-        if any(block_calls(program, blocks[lb]) for lb in region):
+                todo.extend(successors(flat.blocks[lb].term))
+        if any(block_calls(program, flat.blocks[lb]) for lb in region):
             heads.add(label)
     return heads
 
@@ -1083,6 +1246,8 @@ class ArmLowerer:
                 return None
             if e.callee == "val.Count":
                 return ScalarType(Scalar.Size)
+            if e.callee in rop_layouts.FIELD_OPS:
+                return self.field_op_type(e)
             x = self.program.externs.get(e.callee)
             if x is not None and not isinstance(x.result, Cases):
                 return x.result.type
@@ -1227,10 +1392,11 @@ class ArmLowerer:
             return f"_PyRop_NameAt(frame, {self.field(operand)})"
         if p.kind is FieldKind.feedback:
             param = next(x for x in self.family.params if x.name == operand)
-            schema = param.type.schema
-            if schema not in SCHEMA_C:
-                raise Unsupported(f"{self.arm.name}: no C entry type for feedback {schema}")
-            return f"(({SCHEMA_C[schema]} *)IR_FB({self.field(operand)}))"
+            struct = entry_struct(self.program.layouts, param.type.schema)
+            if struct is None:
+                raise Unsupported(f"{self.arm.name}: no C entry type for feedback "
+                                  f"{param.type.schema}")
+            return f"(({struct} *)IR_FB({self.field(operand)}))"
         if p.kind is FieldKind.imm:
             param = next(x for x in self.family.params if x.name == operand)
             if param.type == ScalarType(Scalar.Bool):
@@ -1257,7 +1423,115 @@ class ArmLowerer:
                  f"{64 - p.bits})")
         return f"(this_instr + 1 + {field})"
 
+    def field_lvalue(self, ref: FieldRef, base: Expr) -> str:
+        index = None if ref.index is None else self.expr_text(ref.index)
+        return rop_layouts.member_access(self.program.layouts, ref, self.expr_text(base),
+                                         index)
+
+    def field_op_type(self, e: Call) -> Type | None:
+        """The type rop_check gives a field operation (type_of_field_op)"""
+        lays = self.program.layouts
+        if e.callee == LOAD_FIELD:
+            ref = e.args[1]
+            assert isinstance(ref, FieldRef)
+            f = lays.field(ref.layout, ref.field)
+            assert f is not None
+            return rop_layouts.access_type(f.kind, ref.index is not None)
+        if e.callee == AS:
+            assert isinstance(e.args[1], Name)
+            return LayoutType(e.args[1].name)
+        if e.callee == FB_LOAD:
+            t = self.type_of(e.args[0])
+            lay = lays.of_schema_type(t)
+            assert lay is not None and isinstance(e.args[1], Name)
+            f = lays.field(lay.name, e.args[1].name)
+            assert f is not None
+            return rop_layouts.access_type(f.kind, False)
+        if e.callee == TYPE_OBJECT:
+            return LayoutType("Type")
+        if e.callee in COMPARES:
+            return ScalarType(Scalar.Bool)
+        return None
+
+    def field_op_expr(self, e: Call) -> str:
+        """A field load (a member read; a relaxed atomic one for an
+        `atomic` field), a typed view (a cast), a feedback load, a static type
+        object or a compare"""
+        lays = self.program.layouts
+        if e.callee == LOAD_FIELD:
+            base, ref = e.args
+            assert isinstance(ref, FieldRef)
+            f = lays.field(ref.layout, ref.field)
+            assert f is not None
+            lvalue = self.field_lvalue(ref, base)
+            kind = rop_layouts.element_kind(f.kind, ref.index is not None)
+            if isinstance(kind, InlineKind):
+                return f"(&{lvalue})"
+            if f.mutability is Mutability.atomic:
+                macro = rop_layouts.atomic_macro(kind, "LOAD")
+                if macro is None:
+                    raise Unsupported(f"{self.arm.name}: no relaxed load of {ref.path}")
+                lvalue = f"{macro}({lvalue})"
+            return f"PyValue_Borrow({lvalue})" if isinstance(kind, WordKind) else lvalue
+        if e.callee == AS:
+            base, target = e.args
+            assert isinstance(target, Name)
+            ctype = lays.by_name[target.name].ctype
+            text = self.expr_text(base)
+            if self.type_of(base) == HandleType(Handle.B):
+                text = f"PyValue_AsKnownObjectBorrow({text})"
+            return f"(({ctype} *)({text}))"
+        if e.callee == FB_LOAD:
+            base, name = e.args
+            assert isinstance(name, Name)
+            t = self.type_of(base)
+            assert isinstance(t, SchemaType)
+            lay = lays.of_schema_type(t)
+            assert lay is not None
+            f = lays.field(lay.name, name.name)
+            assert f is not None
+            arrow = "->" if t.ctor is SchemaCtor.Fb else "."
+            text = f"({self.expr_text(base)}){arrow}{f.member}"
+            return f"(&{text})" if isinstance(f.kind, InlineKind) else text
+        if e.callee == TYPE_OBJECT:
+            (arg,) = e.args
+            assert isinstance(arg, Name)
+            return f"(&{BuiltinType[arg.name].value})"
+        a, b = (self.expr_text(x) for x in e.args)
+        if e.callee in rop_layouts.ORDERED:
+            ctype = rop_layouts.ORDERED[e.callee]
+            return f"(({ctype})({a}) < ({ctype})({b}))"
+        return f"({a} {'==' if e.callee == 'arith.Eq' else '!='} {b})"
+
+    def lower_store_field(self, s: Let) -> None:
+        """obj.StoreField: a member write; an owner word yields the owner it
+        displaces"""
+        assert isinstance(s.value, Call)
+        base, ref, v = s.value.args
+        assert isinstance(ref, FieldRef)
+        f = self.program.layouts.field(ref.layout, ref.field)
+        assert f is not None
+        lvalue = self.field_lvalue(ref, base)
+        kind = rop_layouts.element_kind(f.kind, ref.index is not None)
+        value = self.expr(v)
+        if isinstance(kind, WordKind) and kind.owned:
+            if f.mutability is Mutability.atomic:
+                raise Unsupported(f"{self.arm.name}: an atomic owner word {ref.path}")
+            self.declare(self.local(s.name), "PyValue")
+            self.emit(f"{s.name} = {lvalue};")
+            self.emit(f"{lvalue} = {value};")
+            return
+        if f.mutability is Mutability.atomic:
+            macro = rop_layouts.atomic_macro(kind, "STORE")
+            if macro is None:
+                raise Unsupported(f"{self.arm.name}: no relaxed store of {ref.path}")
+            self.emit(f"{macro}({lvalue}, {value});")
+            return
+        self.emit(f"{lvalue} = {value};")
+
     def call_expr(self, e: Call) -> str:
+        if e.callee in rop_layouts.FIELD_OPS:
+            return self.field_op_expr(e)
         if e.callee == "frame.Use":
             (arg,) = e.args
             assert isinstance(arg, Name)
@@ -1323,14 +1597,15 @@ class ArmLowerer:
         self.acquired_in = acquired_on_entry(self.program, self.blocks)
         if self.drain_at_exits:
             self.drain_exits = leaf_drain_exits(self.program, self.blocks)
+        self.cold_blocks = cold_blocks(self.info, self.transfer_blocks)
+        self.check_cold_complete()
         order = [label for label in self.layout() if label not in self.transfer_blocks]
         # The declared regions (`outline`) and the cold ones
         self.outline_heads = (
             {label for label, b in self.blocks.items() if b.outline}
             if self.outline_cold_regions else set())
         self.cold_heads = self.outline_heads | (
-            cold_region_heads(self.program, self.blocks, self.transfer_blocks)
-            | cold_case_heads(self.program, self.blocks, self.transfer_blocks)
+            cold_heads(self.program, self.info, self.cold_blocks)
             if self.outline_cold_regions else set())
         spans: dict[str, tuple[int, int]] = {}
         if self.fixed_local:
@@ -1348,7 +1623,7 @@ class ArmLowerer:
         assert not self.pending_closes, self.arm.name
         for b in self.blocks.values():
             for p in b.params:
-                t = c_type(p.type)
+                t = c_type(p.type, self.program.layouts)
                 if t is not None:
                     self.declare(self.local(p.name), t)
         self.resolve_publish()
@@ -1371,6 +1646,18 @@ class ArmLowerer:
                         self.decls,
                         self.drop_unused_labels(body),
                         self.cold, self.publish_entry)
+
+    def check_cold_complete(self) -> None:
+        """A block of the arm's own graph from which every path ends in a
+        cold exit is cold by the declarations (rop_verify's speculation
+        rule), unless the arm's entry is such a block itself"""
+        exits = cold_exit_blocks(self.info)
+        if "entry" in exits:
+            return
+        own = {b.label for b in self.arm.graph.blocks}
+        missed = sorted((exits & own) - self.cold_blocks - self.transfer_blocks)
+        assert not missed, (f"{self.arm.name}: blocks {', '.join(missed)} lead only to "
+                            "cold exits but no declared cold edge enters them")
 
     def resolve_publish(self) -> None:
         """Rule HT-R1: the frame's pc (instr_ptr) is published at the arm's
@@ -1416,9 +1703,8 @@ class ArmLowerer:
                 self.lines[i] = "IR_PUBLISH_IP();" if keep else ""
 
     def outline_cold(self, order: list[str], spans: Mapping[str, tuple[int, int]]) -> list[str]:
-        """Rule J5-R1: each cold region (cold_region_heads), and each
-        declared one (`outline`), becomes a function of the evaluator's
-        type, which the arm tail-calls at the region's head
+        """Each cold region (cold_heads), and each declared one
+        (`outline`), becomes a function of the evaluator's type, which the arm tail-calls at the region's head
         (IR_OUTLINE_GOTO, IR_OUTLINE_HOT_GOTO): the arm's hot path keeps no
         copy of it, and a stencil of the baseline JIT reaches the one in the
         binary.  The function is the arm's own text from the head: the
@@ -1546,13 +1832,20 @@ class ArmLowerer:
         return f"{self.prefix}_{block}"
 
     def layout(self) -> list[str]:
-        """Hot blocks first: follow each terminator's first-declared way
-        out, then the rest in reverse postorder"""
+        """Hot blocks first: follow each terminator's likely way out, else
+        its first-declared way out that is not cold, then the rest in
+        reverse postorder"""
         done: list[str] = []
         seen: set[str] = set()
 
         def successors(label: str) -> list[str]:
-            return [t.label for t, _ in edges_of(self.program, self.blocks, self.blocks[label])]
+            t = self.blocks[label].term
+            if not isinstance(t, (Branch, CallTerm)):
+                return [x.label for x, _ in edges_of(self.program, self.blocks, self.blocks[label])]
+            ways = [e for e in term_edges(t) if e.target is not None]
+            ways.sort(key=lambda e: (e.freq is not Freq.likely,
+                                     is_cold_edge(e) or e.target.label in self.cold_blocks))
+            return [e.target.label for e in ways]
 
         def trace(label: str) -> None:
             while label not in seen:
@@ -1574,7 +1867,8 @@ class ArmLowerer:
         # An acquire() takes the owner on its own path only
         self.acquired = set(self.acquired_in[label])
         for i, s in enumerate(block.stmts):
-            self.current_facts = facts_at(self.program, self.facts_in[label], block, i)
+            self.current_facts = facts_at(self.program, self.facts_in[label], block, i,
+                                          self.info.tests)
             self.lower_stmt(s)
         self.lower_term(block, label)
 
@@ -1582,8 +1876,8 @@ class ArmLowerer:
         if isinstance(s, Let):
             self.lower_let(s)
         elif isinstance(s, Guard):
-            cond = self.expr(s.cond)
-            self.emit(f"if (!{cond}) {{" if isinstance(s.cond, Call) else f"if (!({cond})) {{")
+            # check_edges: a cold miss when the condition fails
+            self.emit(f"if (Py_UNLIKELY({negate(self.expr(s.cond), s.cond)})) {{")
             self.emit(f"    {self.miss()}")
             self.emit("}")
         elif isinstance(s, Publish):
@@ -1592,7 +1886,10 @@ class ArmLowerer:
             raise Unsupported(f"{self.arm.name}: statement {s}")
 
     def lower_let(self, s: Let) -> None:
-        t = c_type(s.type)
+        if isinstance(s.value, Call) and s.value.callee == STORE_FIELD:
+            self.lower_store_field(s)
+            return
+        t = c_type(s.type, self.program.layouts)
         x = None
         if isinstance(s.value, Call):
             x = self.program.externs.get(s.value.callee)
@@ -1799,10 +2096,7 @@ class ArmLowerer:
         if isinstance(t, Goto):
             self.jump(t.target)
         elif isinstance(t, Branch):
-            self.emit(f"if ({self.expr(t.cond)}) {{")
-            self.jump(t.if_true, indent="    ", force=True)
-            self.emit("}")
-            self.jump(t.if_false)
+            self.lower_branch(t)
         elif isinstance(t, CallTerm):
             self.lower_call(t)
         elif isinstance(t, Exit):
@@ -1810,15 +2104,42 @@ class ArmLowerer:
         elif isinstance(t, (Each, Advance)):
             raise Unsupported(f"{self.arm.name}: cf.Each and cf.Advance are not lowered yet")
 
+    def lower_branch(self, t: Branch) -> None:
+        """The edge in the `if` is a cold one, under Py_UNLIKELY, when the
+        other is not; else the edge that is not likely; the other edge
+        follows, and falls through when its block is next"""
+        cond = self.expr(t.cond)
+        yes, no = t.if_true, t.if_false
+        if is_cold_edge(yes) != is_cold_edge(no):
+            taken, test = (yes, cond) if is_cold_edge(yes) else (no, negate(cond, t.cond))
+            test = f"Py_UNLIKELY({test})"
+        elif yes.freq is Freq.likely:
+            taken, test = no, negate(cond, t.cond)
+        else:
+            taken, test = yes, cond
+        other = no if taken is yes else yes
+        self.emit(f"if ({test}) {{")
+        self.edge_jump(taken, indent="    ", force=True)
+        self.emit("}")
+        self.edge_jump(other)
+
+    def edge_jump(self, e: Edge, payload: tuple[str, ...] = (), indent: str = "",
+                  force: bool = False) -> None:
+        """Go along an edge: a jump to its block, or the miss"""
+        if e.target is None:
+            self.emit(f"{indent}{self.miss()}")
+            return
+        self.jump(e.target, payload, indent, force)
+
     def jump(self, target: Target, payload: tuple[str, ...] = (), indent: str = "",
              force: bool = False) -> None:
         params = self.blocks[target.label].params
         values = list(payload) + [self.expr(a) for a in target.args]
-        pairs = [(p, v) for p, v in zip(params, values) if c_type(p.type) is not None]
+        pairs = [(p, v) for p, v in zip(params, values) if c_type(p.type, self.program.layouts) is not None]
         if len(pairs) > 1:
             temps = []
             for p, v in pairs:
-                tmp = self.new_temp(c_type(p.type), "arg")
+                tmp = self.new_temp(c_type(p.type, self.program.layouts), "arg")
                 self.emit(f"{indent}{tmp} = {v};")
                 temps.append(tmp)
             pairs = [(p, tmp) for (p, _), tmp in zip(pairs, temps)]
@@ -1849,7 +2170,7 @@ class ArmLowerer:
         for i, o in enumerate(conv.outcomes):
             if CSource.out in o.payload:
                 out_type = cases[i].params[o.payload.index(CSource.out)].type
-                out = self.new_temp(c_type(out_type), "out")
+                out = self.new_temp(c_type(out_type, self.program.layouts), "out")
                 break
         if out is not None:
             args.append(f"&{out}")
@@ -1872,17 +2193,29 @@ class ArmLowerer:
             self.emit("ROP_LEAF_DRAIN();")
         ways = []
         for i, outcome in enumerate(conv.outcomes):
-            target = edges[outcome.case or cases[i].name].target
+            edge = edges[outcome.case or cases[i].name]
             payload = tuple(source_text(src, ret, out) for src in outcome.payload)
-            ways.append((outcome, target, payload))
-        # The way into the next block is the one that falls through
-        ways.sort(key=lambda w: w[1].label == self.next_label)
-        for outcome, target, payload in ways[:-1]:
-            self.emit(f"if ({test_text(outcome.test, conv.returns, ret)}) {{")
-            self.jump(target, payload, "    ", force=True)
+            ways.append((outcome, edge, payload))
+        # The way into the next block falls through; else the last way is
+        # one that is not cold, and the cold ways take the tests
+        ways.sort(key=lambda w: (self.falls_through(w[1]), not is_cold_edge(w[1])))
+        cold = self.cold_ways([e for _, e, _ in ways])
+        for outcome, edge, payload in ways[:-1]:
+            test = test_text(outcome.test, conv.returns, ret)
+            self.emit(f"if ({f'Py_UNLIKELY({test})' if edge in cold else test}) {{")
+            self.edge_jump(edge, payload, "    ", force=True)
             self.emit("}")
-        _, target, payload = ways[-1]
-        self.jump(target, payload)
+        _, edge, payload = ways[-1]
+        self.edge_jump(edge, payload)
+
+    def falls_through(self, e: Edge) -> bool:
+        return e.target is not None and e.target.label == self.next_label
+
+    def cold_ways(self, edges: list[Edge]) -> list[Edge]:
+        """The cold edges of a case test that has an edge that is not cold:
+        their tests are unlikely"""
+        cold = [e for e in edges if is_cold_edge(e)]
+        return cold if len(cold) < len(edges) else []
 
     def lower_indexed_call(self, t: CallTerm, x: Extern, args: list[str]) -> None:
         """A row whose C result is the position of its case; a payload value
@@ -1891,7 +2224,7 @@ class ArmLowerer:
         payload_case = next((c for c in cases if c.params), None)
         out = None
         if payload_case is not None:
-            out = self.new_temp(c_type(payload_case.params[0].type), "out")
+            out = self.new_temp(c_type(payload_case.params[0].type, self.program.layouts), "out")
             args.append(f"&{out}")
         if row_reads_pc(x):
             self.escape(row_sets_pc(x))
@@ -1901,15 +2234,17 @@ class ArmLowerer:
         self.emit(f"{ret} = {self.row_symbol(x)}({', '.join(args)});")
         if self.leaf_drains(x):
             self.emit("ROP_LEAF_DRAIN();")
-        edges = {e.case: e.target for e in t.edges}
+        edges = {e.case: e for e in t.edges}
         ways = [(i, edges[c.name], (out,) if c.params else ()) for i, c in enumerate(cases)]
-        ways.sort(key=lambda w: w[1].label == self.next_label)
-        for i, target, payload in ways[:-1]:
-            self.emit(f"if ({ret} == {i}) {{")
-            self.jump(target, payload, "    ", force=True)
+        ways.sort(key=lambda w: (self.falls_through(w[1]), not is_cold_edge(w[1])))
+        cold = self.cold_ways([e for _, e, _ in ways])
+        for i, edge, payload in ways[:-1]:
+            test = f"{ret} == {i}"
+            self.emit(f"if ({f'Py_UNLIKELY({test})' if edge in cold else test}) {{")
+            self.edge_jump(edge, payload, "    ", force=True)
             self.emit("}")
-        _, target, payload = ways[-1]
-        self.jump(target, payload)
+        _, edge, payload = ways[-1]
+        self.edge_jump(edge, payload)
 
     def lower_exit(self, t: Exit) -> None:
         if t.kind in PC_EXITS:
@@ -2023,6 +2358,11 @@ TAIL_CLOSES = 8
 
 # The families whose yield suspends in the delegating state
 DELEGATING_FAMILIES = frozenset({"YieldFrom"})
+
+
+def negate(text: str, e: Expr) -> str:
+    """The C negation of a condition's text: a call's without parentheses"""
+    return f"!{text}" if isinstance(e, Call) else f"!({text})"
 
 
 @dataclass

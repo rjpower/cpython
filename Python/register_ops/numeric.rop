@@ -115,7 +115,7 @@ extern primitive val.BinaryInlineKind(%op: Enum<Numeric>, %a: B, %b: B)
 
 // The word of a float result: the double itself, or a box for NaN
 macro obj.FloatResult(%v: F64)
-  cases(ok(%z: O), err(%e: Err))
+  cases(ok(%z: O), cold err(%e: Err))
   effects(allocates, raises)
   feedback()
   ensures(ok.exact<float>(z))
@@ -123,7 +123,7 @@ macro obj.FloatResult(%v: F64)
 ^entry:
   val.FloatWord %v -> hit ^Done, cold absent ^NaN
 ^NaN:
-  call.Leaf @box_float(%v) -> ok ^Done, err ^Failed
+  call.Leaf @box_float(%v) -> ok ^Done, cold err ^Failed
 ^Done(%z: O):
   cf.Exit ok(%z)
 ^Failed(%e: Err):
@@ -139,7 +139,7 @@ extern primitive obj.TextBinaryApplies(%op: Enum<Numeric>, %a: B, %b: B)
   c _PyRop_TextBinaryApplies as bool
   evidence(
     review: "Reviewed BN. pycore_rop_rows.h: the in-place add, and both words objects of exact"
-            "type str.",
+            "type str. Establishes exact<str>(a) and exact<str>(b).",
     contract: "Reads the type words and the operator: no memory, no failure, no callback.");
 
 // Records the operand types of the sampled pair as type versions, and clears
@@ -157,7 +157,7 @@ extern helper @record_operands(%f: Fb<Binary>, %a: B, %b: B)
 // Adaptation: the old specializer's order (ints, floats, text, a registered
 // extension), by the sampled operands.
 macro fb.AdaptBeforeUseBinary(%f: Fb<Binary>, x: Src, y: Src, %op: Enum<Numeric>)
-  cases(run(), changed(%t: Ticket<Binary>))
+  cases(run(), cold changed(%t: Ticket<Binary>))
   effects(reads, writes, allocates)
   feedback(read(entry), write(entry), write(handler))
 {
@@ -173,7 +173,7 @@ macro fb.AdaptBeforeUseBinary(%f: Fb<Binary>, x: Src, y: Src, %op: Enum<Numeric>
   cf.Branch %int_binary_applies -> ^Chosen, ^Other
 ^Chosen:
   %c = fb.Candidate py.Binary.Int : Candidate<Binary>
-  call.Leaf @install(%site, %f, %c) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %c) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^Other:
   %x_v2 = frame.Use x : B
   %y_v2 = frame.Use y : B
@@ -181,7 +181,7 @@ macro fb.AdaptBeforeUseBinary(%f: Fb<Binary>, x: Src, y: Src, %op: Enum<Numeric>
   cf.Branch %float_binary_applies -> ^ChosenFloat, ^TryText
 ^ChosenFloat:
   %cf = fb.Candidate py.Binary.Float : Candidate<Binary>
-  call.Leaf @install(%site, %f, %cf) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %cf) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^TryText:
   %x_v3 = frame.Use x : B
   %y_v3 = frame.Use y : B
@@ -189,14 +189,14 @@ macro fb.AdaptBeforeUseBinary(%f: Fb<Binary>, x: Src, y: Src, %op: Enum<Numeric>
   cf.Branch %text_binary_applies -> ^ChosenText, ^TryExtended
 ^ChosenText:
   %ct = fb.Candidate py.Binary.Text : Candidate<Binary>
-  call.Leaf @install(%site, %f, %ct) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %ct) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^TryExtended:
   %x_v4 = frame.Use x : B
   %y_v4 = frame.Use y : B
   call.Leaf @find_extension(%f, %op, %x_v4, %y_v4) -> hit ^ChosenExtended, absent ^NoArm
 ^ChosenExtended:
   %ce = fb.Candidate py.Binary.Extended : Candidate<Binary>
-  call.Leaf @install(%site, %f, %ce) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %ce) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^NoArm:
   call.Leaf @backoff(%f) : Unit
   cf.Exit run
@@ -224,7 +224,7 @@ arm py.Binary.Int shared over(op: NB_INPLACE_ADD, NB_SUBTRACT, NB_INPLACE_SUBTRA
   %b = val.IntScaled %r : Scaled51
   %int_op_admits = arith.IntOpAdmits %op, %b : Bool
   cf.Check %int_op_admits
-  call.Leaf @int_binary(%op, %a, %b) -> ok ^Finish, err ^Failed
+  call.Leaf @int_binary(%op, %a, %b) -> ok ^Finish, cold err ^Failed
 ^Failed(%e: Err):
   cf.Raise py.Binary.BoxFailed, %e
 ^Finish(%z: O):
@@ -250,7 +250,7 @@ arm py.Binary.Float shared over(op: NB_INPLACE_ADD, NB_SUBTRACT, NB_INPLACE_SUBT
   %v = arith.FloatValue %op, %a, %b : F64
   %float_op_admits = arith.FloatOpAdmits %op, %a, %b, %v : Bool
   cf.Check %float_op_admits
-  obj.FloatResult %v -> ok ^Finish, err ^Failed
+  obj.FloatResult %v -> ok ^Finish, cold err ^Failed
 ^Failed(%e: Err):
   cf.Raise py.Binary.BoxFailed, %e
 ^Finish(%z: O):
@@ -269,7 +269,7 @@ arm py.Binary.Text shared
   %r = frame.Use y : B
   %text_binary_applies = obj.TextBinaryApplies %op, %l, %r : Bool
   cf.Check %text_binary_applies
-  call.Leaf @concat_text(%l, %r) -> ok ^Finish, err ^Failed
+  call.Leaf @concat_text(%l, %r) -> ok ^Finish, cold err ^Failed
 ^Failed(%e: Err):
   cf.Raise py.Binary.BoxFailed, %e
 ^Finish(%z: O):
@@ -288,7 +288,7 @@ arm py.Binary.Extended shared
   %r = frame.Use y : B
   %extension_applies = call.Leaf @extension_applies(%fb, %l, %r) : Bool
   cf.Check %extension_applies
-  frame.ExtensionAtOrigin %fb, %l, %r -> ok ^Result, err ^Failed
+  frame.ExtensionAtOrigin %fb, %l, %r -> ok ^Result, cold err ^Failed
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [spent y, spent x, old dst] at py.Binary.Done
   cf.Exit next
@@ -305,7 +305,7 @@ arm py.Binary.Generic shared
   exits(next, again, raise)
 {
 ^entry:
-  fb.AdaptBeforeUseBinary %fb, x, y, %op -> run ^Run, changed ^Retry
+  fb.AdaptBeforeUseBinary %fb, x, y, %op -> run ^Run, cold changed ^Retry
 ^Retry(%t: Ticket<Binary>):
   cf.Exit again(%t)
 ^Run:
@@ -315,12 +315,12 @@ arm py.Binary.Generic shared
 ^Int:
   %int_scaled = val.IntScaled %l : Scaled51
   %int_scaled1 = val.IntScaled %r : Scaled51
-  call.Leaf @int_binary(%op, %int_scaled, %int_scaled1) -> ok ^Inline, err ^BoxFailed
+  call.Leaf @int_binary(%op, %int_scaled, %int_scaled1) -> ok ^Inline, cold err ^BoxFailed
 ^Float:
   %as_double = val.AsDouble %l : F64
   %as_double1 = val.AsDouble %r : F64
   %float_value = arith.FloatValue %op, %as_double, %as_double1 : F64
-  obj.FloatResult %float_value -> ok ^Inline, err ^BoxFailed
+  obj.FloatResult %float_value -> ok ^Inline, cold err ^BoxFailed
 ^BoxFailed(%box_error: Err):
   cf.Raise py.Binary.BoxFailed, %box_error
 ^Inline(%inline_result: O):
@@ -329,7 +329,7 @@ arm py.Binary.Generic shared
 ^Slots:
   %a0 = frame.Use x : B
   %a1 = frame.Use y : B
-  frame.BinaryAtOrigin %op, %a0, %a1 -> ok ^Result, err ^Failed
+  frame.BinaryAtOrigin %op, %a0, %a1 -> ok ^Result, cold err ^Failed
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [spent y, spent x, old dst] at py.Binary.Done
   cf.Exit next
@@ -357,7 +357,7 @@ arm py.Unary.Generic shared
 {
 ^entry:
   %xo = own.Take value : O
-  call.Leaf @unary_op(%op, %xo) -> ok ^Done, err ^Failed
+  call.Leaf @unary_op(%op, %xo) -> ok ^Done, cold err ^Failed
 ^Done(%z: O):
   frame.Publish {dst = %z} retire [old dst] at py.Unary.Done
   cf.Exit next
@@ -408,7 +408,7 @@ arm py.AppendText.Text shared
   %r = frame.Use y : B
   %both_exact_str = obj.BothExactStr %l, %r : Bool
   cf.Check %both_exact_str
-  call.Leaf @append_text(x, %r) -> ok ^Result, err ^Failed
+  call.Leaf @append_text(x, %r) -> ok ^Result, cold err ^Failed
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [spent y, old dst] at py.AppendText.Done
   cf.Exit next
@@ -424,13 +424,13 @@ arm py.AppendText.Generic shared
   exits(next, again, raise)
 {
 ^entry:
-  fb.AdaptBeforeUseAppend %fb, x, y, %op -> run ^Run, changed ^Retry
+  fb.AdaptBeforeUseAppend %fb, x, y, %op -> run ^Run, cold changed ^Retry
 ^Retry(%t: Ticket<Binary>):
   cf.Exit again(%t)
 ^Run:
   %a0 = frame.Use x : B
   %a1 = frame.Use y : B
-  frame.BinaryAtOrigin %op, %a0, %a1 -> ok ^Result, err ^Failed
+  frame.BinaryAtOrigin %op, %a0, %a1 -> ok ^Result, cold err ^Failed
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [spent y, spent x, old dst] at py.AppendText.Done
   cf.Exit next
@@ -442,7 +442,7 @@ arm py.AppendText.Generic shared
 // Binary's adaptation, with the in-place append for the text case: the
 // word's destination is the local its left operand reads.
 macro fb.AdaptBeforeUseAppend(%f: Fb<Binary>, x: Src, y: Src, %op: Enum<Numeric>)
-  cases(run(), changed(%t: Ticket<Binary>))
+  cases(run(), cold changed(%t: Ticket<Binary>))
   effects(reads, writes, allocates)
   feedback(read(entry), write(entry), write(handler))
 {
@@ -458,7 +458,7 @@ macro fb.AdaptBeforeUseAppend(%f: Fb<Binary>, x: Src, y: Src, %op: Enum<Numeric>
   cf.Branch %int_binary_applies -> ^Chosen, ^Other
 ^Chosen:
   %c = fb.Candidate py.Binary.Int : Candidate<Binary>
-  call.Leaf @install(%site, %f, %c) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %c) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^Other:
   %x_v2 = frame.Use x : B
   %y_v2 = frame.Use y : B
@@ -466,7 +466,7 @@ macro fb.AdaptBeforeUseAppend(%f: Fb<Binary>, x: Src, y: Src, %op: Enum<Numeric>
   cf.Branch %float_binary_applies -> ^ChosenFloat, ^TryText
 ^ChosenFloat:
   %cf = fb.Candidate py.Binary.Float : Candidate<Binary>
-  call.Leaf @install(%site, %f, %cf) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %cf) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^TryText:
   %x_v3 = frame.Use x : B
   %y_v3 = frame.Use y : B
@@ -474,14 +474,14 @@ macro fb.AdaptBeforeUseAppend(%f: Fb<Binary>, x: Src, y: Src, %op: Enum<Numeric>
   cf.Branch %text_binary_applies -> ^ChosenText, ^TryExtended
 ^ChosenText:
   %ct = fb.Candidate py.AppendText.Text : Candidate<Binary>
-  call.Leaf @install(%site, %f, %ct) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %ct) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^TryExtended:
   %x_v4 = frame.Use x : B
   %y_v4 = frame.Use y : B
   call.Leaf @find_extension(%f, %op, %x_v4, %y_v4) -> hit ^ChosenExtended, absent ^NoArm
 ^ChosenExtended:
   %ce = fb.Candidate py.Binary.Extended : Candidate<Binary>
-  call.Leaf @install(%site, %f, %ce) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %ce) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^NoArm:
   call.Leaf @backoff(%f) : Unit
   cf.Exit run

@@ -398,12 +398,6 @@ _PyRop_EventsPending(PyThreadState *tstate)
             & _PY_EVAL_EVENTS_MASK) != 0;
 }
 
-static inline void
-_PyRop_DiscardResult(PyValue z)
-{
-    PyValue_XCLOSE(z);
-}
-
 /* GlobalRead: the name in the frame's globals, then its builtins; an owned
  * value, or PyValue_NULL with an exception set */
 static inline PyValue
@@ -910,21 +904,9 @@ _PyRop_IntNonzero(PyValueBorrow v)
 }
 
 static inline bool
-_PyRop_ExactList(PyValueBorrow v)
-{
-    return _PyRop_IsObject(v) && PyList_CheckExact(PyValue_AsKnownObjectBorrow(v));
-}
-
-static inline bool
 _PyRop_ListNonempty(PyValueBorrow v)
 {
     return PyList_GET_SIZE(PyValue_AsKnownObjectBorrow(v)) != 0;
-}
-
-static inline bool
-_PyRop_ExactStr(PyValueBorrow v)
-{
-    return _PyRop_IsObject(v) && PyUnicode_CheckExact(PyValue_AsKnownObjectBorrow(v));
 }
 
 static inline bool

@@ -1172,8 +1172,8 @@ _PyRop_StartSkips(PyThreadState *tstate, _PyInterpreterFrame *frame,
 #define IR_DISPATCH_REDIRECTED() DISPATCH()
 
 /* An arm's cold region, outlined (Tools/cases_generator/rop_cgen.py,
- * outline_cold()): a region from which every way out is a cold exit (miss,
- * raise, unwind, redirect, again) and which makes a call is a function
+ * outline_cold()): a region that only declared cold edges enter (rop_cgen.py,
+ * cold_blocks()) and which makes a call is a function
  * Cold_<arm>_<head> of the evaluator's type, which the arm tail-calls at
  * the region's head with this_instr as next_instr, after it leaves the
  * values that the region reads in the activation (IR_OUTLINE_IN).  The

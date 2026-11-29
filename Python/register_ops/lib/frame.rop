@@ -1,11 +1,11 @@
-// Calls _PyEval_value_binary_op once on the operands as read before the call
+// Calls @binary_op_value once on the operands as read before the call
 macro frame.BinaryAtOrigin(%op: Enum<Numeric>, %a0: B, %a1: B)
-  cases(ok(%z: O), err(%e: Err))
+  cases(ok(%z: O), cold err(%e: Err))
   effects(runs_python, raises, releases)
   feedback()
 {
 ^entry:
-  call.Leaf @_PyEval_value_binary_op(%op, %a0, %a1) -> ok ^Check, err ^Failed
+  call.Leaf @binary_op_value(%op, %a0, %a1) -> ok ^Check, cold err ^Failed
 ^Check(%value: O):
   cf.Exit ok(%value)
 ^Failed(%e: Err):
@@ -15,12 +15,12 @@ macro frame.BinaryAtOrigin(%op: Enum<Numeric>, %a0: B, %a1: B)
 // Records the descriptor's action once on the operands, as
 // binary_at_origin does for the generic operation.
 macro frame.ExtensionAtOrigin(%f: Fb<Binary>, %a0: B, %a1: B)
-  cases(ok(%z: O), err(%e: Err))
+  cases(ok(%z: O), cold err(%e: Err))
   effects(runs_python, raises, releases)
   feedback(read(entry.descr))
 {
 ^entry:
-  call.Leaf @run_extension(%f, %a0, %a1) -> ok ^Check, err ^Failed
+  call.Leaf @run_extension(%f, %a0, %a1) -> ok ^Check, cold err ^Failed
 ^Check(%value: O):
   cf.Exit ok(%value)
 ^Failed(%e: Err):

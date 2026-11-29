@@ -46,7 +46,7 @@ extern helper @box_i64(%v: I64)
     contract: "NULL with MemoryError set only if the allocation fails. The argument is outside the"
               "inline range (asserted), so the result is a new boxed int. No finalizer, no Python.");
 
-extern helper @_PyEval_value_binary_op(%op: Enum<Numeric>, %a: B, %b: B)
+extern helper @binary_op_value(%op: Enum<Numeric>, %a: B, %b: B)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, raises)
   c _PyEval_value_binary_op as value_or_null
@@ -79,7 +79,7 @@ extern helper @run_extension(%f: Fb<Binary>, %a: B, %b: B)
               "finalizers.");
 
 macro fb.AdaptBeforeUseAdd(%f: Fb<Binary>, x: Src, y: Src)
-  cases(run(), changed(%t: Ticket<Binary>))
+  cases(run(), cold changed(%t: Ticket<Binary>))
   effects(reads, writes, allocates)
   feedback(read(entry), write(entry), write(handler))
 {
@@ -92,7 +92,7 @@ macro fb.AdaptBeforeUseAdd(%f: Fb<Binary>, x: Src, y: Src)
   cf.Branch %both_inline_int -> ^Chosen, ^Other
 ^Chosen:
   %c = fb.Candidate py.Add.Int : Candidate<Binary>
-  call.Leaf @install(%site, %f, %c) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %c) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^Other:
   %x_v1 = frame.Use x : B
   %y_v1 = frame.Use y : B
@@ -100,7 +100,7 @@ macro fb.AdaptBeforeUseAdd(%f: Fb<Binary>, x: Src, y: Src)
   cf.Branch %float_operands -> ^ChosenFloat, ^TryText
 ^ChosenFloat:
   %cf = fb.Candidate py.Add.Float : Candidate<Binary>
-  call.Leaf @install(%site, %f, %cf) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %cf) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^TryText:
   %x_v2 = frame.Use x : B
   %y_v2 = frame.Use y : B
@@ -108,14 +108,14 @@ macro fb.AdaptBeforeUseAdd(%f: Fb<Binary>, x: Src, y: Src)
   cf.Branch %both_exact_str -> ^ChosenText, ^TryExtended
 ^ChosenText:
   %ct = fb.Candidate py.Add.Text : Candidate<Binary>
-  call.Leaf @install(%site, %f, %ct) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %ct) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^TryExtended:
   %x_v3 = frame.Use x : B
   %y_v3 = frame.Use y : B
   call.Leaf @find_extension(%f, NB_ADD, %x_v3, %y_v3) -> hit ^ChosenExtended, absent ^NoArm
 ^ChosenExtended:
   %ce = fb.Candidate py.Add.Extended : Candidate<Binary>
-  call.Leaf @install(%site, %f, %ce) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %ce) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^NoArm:
   call.Leaf @backoff(%f) : Unit
   cf.Exit run
@@ -143,7 +143,7 @@ arm py.Add.Int inline over(locals: TLL, TTL; rest)
   %from_int_scaled = val.FromIntScaled %s : O
   cf.Goto ^Finish(%from_int_scaled)
 ^Overflow(%full: I64):
-  call.Leaf @box_i64(%full) -> ok ^Finish, err ^Failed
+  call.Leaf @box_i64(%full) -> ok ^Finish, cold err ^Failed
 ^Failed(%e: Err):
   cf.Raise py.Add.BoxFailed, %e
 ^Finish(%z: O):
@@ -168,7 +168,7 @@ arm py.Add.Float shared over(locals: TTT; rest)
   %s = arith.AddDoubles %a, %b : F64
   val.FloatWord %s -> hit ^Finish, cold absent ^NaN
 ^NaN:
-  call.Leaf @box_float(%s) -> ok ^Finish, err ^Failed
+  call.Leaf @box_float(%s) -> ok ^Finish, cold err ^Failed
 ^Failed(%e: Err):
   cf.Raise py.Add.BoxFailed, %e
 ^Finish(%z: O):
@@ -178,7 +178,7 @@ arm py.Add.Float shared over(locals: TTT; rest)
 
 // Two exact strings
 arm py.Add.Text shared
-  effects(writes, allocates, raises, releases on (dst))
+  effects(reads(Object.type), writes, allocates, raises, releases on (dst))
   feedback()
   exits(next, miss, raise)
   ensures(next.exact<str>(dst))
@@ -188,7 +188,7 @@ arm py.Add.Text shared
   %r = frame.Use y : B
   %both_exact_str = obj.BothExactStr %l, %r : Bool
   cf.Check %both_exact_str
-  call.Leaf @concat_text(%l, %r) -> ok ^Finish, err ^Failed
+  call.Leaf @concat_text(%l, %r) -> ok ^Finish, cold err ^Failed
 ^Failed(%e: Err):
   cf.Raise py.Add.BoxFailed, %e
 ^Finish(%z: O):
@@ -207,7 +207,7 @@ arm py.Add.Extended shared
   %r = frame.Use y : B
   %extension_applies = call.Leaf @extension_applies(%fb, %l, %r) : Bool
   cf.Check %extension_applies
-  frame.ExtensionAtOrigin %fb, %l, %r -> ok ^Result, err ^Failed
+  frame.ExtensionAtOrigin %fb, %l, %r -> ok ^Result, cold err ^Failed
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [spent y, spent x, old dst] at py.Add.Done
   cf.Exit next
@@ -222,13 +222,13 @@ arm py.Add.Generic shared
   exits(next, again, raise)
 {
 ^entry:
-  fb.AdaptBeforeUseAdd %fb, x, y -> run ^Run, changed ^Retry
+  fb.AdaptBeforeUseAdd %fb, x, y -> run ^Run, cold changed ^Retry
 ^Retry(%t: Ticket<Binary>):
   cf.Exit again(%t)
 ^Run:
   %a0 = frame.Use x : B
   %a1 = frame.Use y : B
-  frame.BinaryAtOrigin NB_ADD, %a0, %a1 -> ok ^Result, err ^Failed
+  frame.BinaryAtOrigin NB_ADD, %a0, %a1 -> ok ^Result, cold err ^Failed
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [spent y, spent x, old dst] at py.Add.Done
   cf.Exit next

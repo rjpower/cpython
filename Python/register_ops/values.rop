@@ -118,7 +118,7 @@ arm py.LocalRead.Checked shared select(checked)
 ^entry:
   %m = call.Leaf @local_view(local) : Maybe<B>
   %present = val.Present %m : Bool
-  cf.Branch %present -> ^Bound, ^Unbound
+  cf.Branch %present -> ^Bound, cold ^Unbound
 ^Bound:
   %unwrap = val.Unwrap %m : B
   %v = own.Dup %unwrap : O
@@ -229,7 +229,7 @@ arm py.LocalDelete.Checked shared
   exits(next, raise)
 {
 ^entry:
-  call.Leaf @delete_local(%frame, local) -> ok ^Done, err ^Failed
+  call.Leaf @delete_local(%frame, local) -> ok ^Done, cold err ^Failed
 ^Done(%old: O):
   frame.Publish {local = null} retire [old local, owned %old] at py.LocalDelete.Done
   cf.Exit next

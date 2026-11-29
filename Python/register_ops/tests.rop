@@ -232,12 +232,12 @@ extern helper @value_contains(%c: B, %item: B)
 // the call, and answers as the row does.
 
 macro frame.CompareTestAtOrigin(%relation: Enum<Relation>, %a0: B, %a1: B)
-  cases(yes(), no(), err(%e: Err))
+  cases(yes(), no(), cold err(%e: Err))
   effects(runs_python, raises)
   feedback()
 {
 ^entry:
-  call.Leaf @value_compare_truth(%relation, %a0, %a1) -> yes ^Yes, no ^No, err ^Failed
+  call.Leaf @value_compare_truth(%relation, %a0, %a1) -> yes ^Yes, no ^No, cold err ^Failed
 ^Yes:
   cf.Goto ^Said(true)
 ^No:
@@ -254,7 +254,7 @@ macro frame.CompareTestAtOrigin(%relation: Enum<Relation>, %a0: B, %a1: B)
 
 // The comparison's value: the rich result, or its bool
 macro frame.CompareAtOrigin(%relation: Enum<Relation>, %result: Enum<CompareResult>, %a0: B, %a1: B)
-  cases(ok(%z: O), err(%e: Err))
+  cases(ok(%z: O), cold err(%e: Err))
   effects(runs_python, raises, releases)
   feedback()
 {
@@ -262,11 +262,11 @@ macro frame.CompareAtOrigin(%relation: Enum<Relation>, %result: Enum<CompareResu
   %result_is_truth = arith.ResultIsTruth %result : Bool
   cf.Branch %result_is_truth -> ^Truth, ^Rich
 ^Rich:
-  call.Leaf @value_compare(%relation, %a0, %a1) -> ok ^Check, err ^Failed
+  call.Leaf @value_compare(%relation, %a0, %a1) -> ok ^Check, cold err ^Failed
 ^Check(%value: O):
   cf.Exit ok(%value)
 ^Truth:
-  frame.CompareTestAtOrigin %relation, %a0, %a1 -> yes ^Yes, no ^No, err ^Failed
+  frame.CompareTestAtOrigin %relation, %a0, %a1 -> yes ^Yes, no ^No, cold err ^Failed
 ^Yes:
   %truth_object = val.TruthObject true, false : O
   cf.Exit ok(%truth_object)
@@ -278,12 +278,12 @@ macro frame.CompareAtOrigin(%relation: Enum<Relation>, %result: Enum<CompareResu
 }
 
 macro frame.SetTestAtOrigin(%a0: B, %a1: B)
-  cases(yes(), no(), err(%e: Err))
+  cases(yes(), no(), cold err(%e: Err))
   effects(runs_python, raises)
   feedback()
 {
 ^entry:
-  call.Leaf @set_contains(%a1, %a0) -> yes ^Yes, no ^No, err ^Failed
+  call.Leaf @set_contains(%a1, %a0) -> yes ^Yes, no ^No, cold err ^Failed
 ^Yes:
   cf.Goto ^Said(true)
 ^No:
@@ -299,12 +299,12 @@ macro frame.SetTestAtOrigin(%a0: B, %a1: B)
 }
 
 macro frame.DictTestAtOrigin(%a0: B, %a1: B)
-  cases(yes(), no(), err(%e: Err))
+  cases(yes(), no(), cold err(%e: Err))
   effects(runs_python, raises)
   feedback()
 {
 ^entry:
-  call.Leaf @dict_contains(%a1, %a0) -> yes ^Yes, no ^No, err ^Failed
+  call.Leaf @dict_contains(%a1, %a0) -> yes ^Yes, no ^No, cold err ^Failed
 ^Yes:
   cf.Goto ^Said(true)
 ^No:
@@ -320,12 +320,12 @@ macro frame.DictTestAtOrigin(%a0: B, %a1: B)
 }
 
 macro frame.SequenceTestAtOrigin(%a0: B, %a1: B)
-  cases(yes(), no(), err(%e: Err))
+  cases(yes(), no(), cold err(%e: Err))
   effects(runs_python, raises)
   feedback()
 {
 ^entry:
-  call.Leaf @sequence_contains(%a1, %a0) -> yes ^Yes, no ^No, err ^Failed
+  call.Leaf @sequence_contains(%a1, %a0) -> yes ^Yes, no ^No, cold err ^Failed
 ^Yes:
   cf.Goto ^Said(true)
 ^No:
@@ -341,12 +341,12 @@ macro frame.SequenceTestAtOrigin(%a0: B, %a1: B)
 }
 
 macro frame.ContainsTestAtOrigin(%a0: B, %a1: B)
-  cases(yes(), no(), err(%e: Err))
+  cases(yes(), no(), cold err(%e: Err))
   effects(runs_python, raises)
   feedback()
 {
 ^entry:
-  call.Leaf @value_contains(%a1, %a0) -> yes ^Yes, no ^No, err ^Failed
+  call.Leaf @value_contains(%a1, %a0) -> yes ^Yes, no ^No, cold err ^Failed
 ^Yes:
   cf.Goto ^Said(true)
 ^No:
@@ -374,7 +374,7 @@ extern helper @classify_contains(%c: B)
     contract: "Reads the container's type. No memory, no Python, no failure.");
 
 macro fb.AdaptBeforeUseCompare(%f: Fb<Compare>, x: Src, y: Src, %relation: Enum<Relation>)
-  cases(run(), changed(%t: Ticket<Compare>))
+  cases(run(), cold changed(%t: Ticket<Compare>))
   effects(reads, writes, allocates)
   feedback(read(entry), write(entry), write(handler))
 {
@@ -387,7 +387,7 @@ macro fb.AdaptBeforeUseCompare(%f: Fb<Compare>, x: Src, y: Src, %relation: Enum<
   cf.Branch %both_inline_int -> ^ChosenInt, ^TryFloat
 ^ChosenInt:
   %ci = fb.Candidate py.Compare.Int : Candidate<Compare>
-  call.Leaf @install(%site, %f, %ci) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %ci) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^TryFloat:
   %x_v1 = frame.Use x : B
   %y_v1 = frame.Use y : B
@@ -395,7 +395,7 @@ macro fb.AdaptBeforeUseCompare(%f: Fb<Compare>, x: Src, y: Src, %relation: Enum<
   cf.Branch %both_inline_float -> ^ChosenFloat, ^TryStr
 ^ChosenFloat:
   %cf = fb.Candidate py.Compare.Float : Candidate<Compare>
-  call.Leaf @install(%site, %f, %cf) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %cf) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^TryStr:
   %x_v2 = frame.Use x : B
   %y_v2 = frame.Use y : B
@@ -406,7 +406,7 @@ macro fb.AdaptBeforeUseCompare(%f: Fb<Compare>, x: Src, y: Src, %relation: Enum<
   cf.Branch %equality_relation -> ^ChosenStr, ^NoArm
 ^ChosenStr:
   %cs = fb.Candidate py.Compare.Str : Candidate<Compare>
-  call.Leaf @install(%site, %f, %cs) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %cs) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^NoArm:
   call.Leaf @backoff(%f) : Unit
   cf.Exit run
@@ -417,7 +417,7 @@ macro fb.AdaptBeforeUseCompare(%f: Fb<Compare>, x: Src, y: Src, %relation: Enum<
 }
 
 macro fb.AdaptBeforeUseContains(%f: Fb<Contains>, item: Src, container: Src)
-  cases(run(), changed(%t: Ticket<Contains>))
+  cases(run(), cold changed(%t: Ticket<Contains>))
   effects(reads, writes, allocates)
   feedback(read(entry), write(entry), write(handler))
 {
@@ -432,10 +432,10 @@ macro fb.AdaptBeforeUseContains(%f: Fb<Contains>, item: Src, container: Src)
       none ^NoArm
 ^ChosenSet:
   %cs = fb.Candidate py.Contains.Set : Candidate<Contains>
-  call.Leaf @install(%site, %f, %cs) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %cs) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^ChosenDict:
   %cd = fb.Candidate py.Contains.Dict : Candidate<Contains>
-  call.Leaf @install(%site, %f, %cd) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %cd) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^NoArm:
   call.Leaf @backoff(%f) : Unit
   cf.Exit run
@@ -447,7 +447,7 @@ macro fb.AdaptBeforeUseContains(%f: Fb<Contains>, item: Src, container: Src)
 
 // A fused test chooses among the arms of either kind of test
 macro fb.AdaptBeforeUseTest(%f: Fb<Compare>, x: Src, y: Src, %test: Enum<BranchTest>)
-  cases(run(), changed(%t: Ticket<Compare>))
+  cases(run(), cold changed(%t: Ticket<Compare>))
   effects(reads, writes, allocates)
   feedback(read(entry), write(entry), write(handler))
 {
@@ -465,13 +465,13 @@ macro fb.AdaptBeforeUseTest(%f: Fb<Compare>, x: Src, y: Src, %test: Enum<BranchT
       none ^NoArm
 ^ChosenSet:
   %cs = fb.Candidate py.TestBranch.Set : Candidate<Compare>
-  call.Leaf @install(%site, %f, %cs) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %cs) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^ChosenDict:
   %cd = fb.Candidate py.TestBranch.Dict : Candidate<Compare>
-  call.Leaf @install(%site, %f, %cd) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %cd) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^ChosenSequence:
   %cq = fb.Candidate py.TestBranch.Sequence : Candidate<Compare>
-  call.Leaf @install(%site, %f, %cq) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %cq) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^Compared:
   %x_v = frame.Use x : B
   %y_v1 = frame.Use y : B
@@ -479,7 +479,7 @@ macro fb.AdaptBeforeUseTest(%f: Fb<Compare>, x: Src, y: Src, %test: Enum<BranchT
   cf.Branch %both_inline_int -> ^ChosenInt, ^TryFloat
 ^ChosenInt:
   %ci = fb.Candidate py.TestBranch.Int : Candidate<Compare>
-  call.Leaf @install(%site, %f, %ci) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %ci) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^TryFloat:
   %x_v1 = frame.Use x : B
   %y_v2 = frame.Use y : B
@@ -487,7 +487,7 @@ macro fb.AdaptBeforeUseTest(%f: Fb<Compare>, x: Src, y: Src, %test: Enum<BranchT
   cf.Branch %both_inline_float -> ^ChosenFloat, ^TryStr
 ^ChosenFloat:
   %cf = fb.Candidate py.TestBranch.Float : Candidate<Compare>
-  call.Leaf @install(%site, %f, %cf) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %cf) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^TryStr:
   %x_v2 = frame.Use x : B
   %y_v3 = frame.Use y : B
@@ -499,7 +499,7 @@ macro fb.AdaptBeforeUseTest(%f: Fb<Compare>, x: Src, y: Src, %test: Enum<BranchT
   cf.Branch %equality_relation -> ^ChosenStr, ^NoArm
 ^ChosenStr:
   %cs2 = fb.Candidate py.TestBranch.Str : Candidate<Compare>
-  call.Leaf @install(%site, %f, %cs2) -> changed ^Changed, same ^Run, blocked ^Run
+  call.Leaf @install(%site, %f, %cs2) -> cold changed ^Changed, same ^Run, blocked ^Run
 ^NoArm:
   call.Leaf @backoff(%f) : Unit
   cf.Exit run
@@ -578,13 +578,13 @@ arm py.Compare.Generic shared
   exits(next, again, raise)
 {
 ^entry:
-  fb.AdaptBeforeUseCompare %fb, x, y, %relation -> run ^Run, changed ^Retry
+  fb.AdaptBeforeUseCompare %fb, x, y, %relation -> run ^Run, cold changed ^Retry
 ^Retry(%tk: Ticket<Compare>):
   cf.Exit again(%tk)
 ^Run:
   %a0 = frame.Use x : B
   %a1 = frame.Use y : B
-  frame.CompareAtOrigin %relation, %result, %a0, %a1 -> ok ^Finish, err ^Failed
+  frame.CompareAtOrigin %relation, %result, %a0, %a1 -> ok ^Finish, cold err ^Failed
 ^Finish(%z: O):
   frame.Publish {dst = %z} retire [spent y, spent x, old dst] at py.Compare.Done
   cf.Exit next
@@ -624,7 +624,7 @@ arm py.Contains.Set shared
   cf.Check %exact_any_set
   %a0 = frame.Use item : B
   %a1 = frame.Use container : B
-  frame.SetTestAtOrigin %a0, %a1 -> yes ^Yes, no ^No, err ^Failed
+  frame.SetTestAtOrigin %a0, %a1 -> yes ^Yes, no ^No, cold err ^Failed
 ^Yes:
   %truth_object = val.TruthObject true, %sense : O
   cf.Goto ^Finish(%truth_object)
@@ -650,7 +650,7 @@ arm py.Contains.Dict shared
   cf.Check %exact_any_dict
   %a0 = frame.Use item : B
   %a1 = frame.Use container : B
-  frame.DictTestAtOrigin %a0, %a1 -> yes ^Yes, no ^No, err ^Failed
+  frame.DictTestAtOrigin %a0, %a1 -> yes ^Yes, no ^No, cold err ^Failed
 ^Yes:
   %truth_object = val.TruthObject true, %sense : O
   cf.Goto ^Finish(%truth_object)
@@ -671,13 +671,13 @@ arm py.Contains.Generic shared
   exits(next, again, raise)
 {
 ^entry:
-  fb.AdaptBeforeUseContains %fb, item, container -> run ^Run, changed ^Retry
+  fb.AdaptBeforeUseContains %fb, item, container -> run ^Run, cold changed ^Retry
 ^Retry(%tk: Ticket<Contains>):
   cf.Exit again(%tk)
 ^Run:
   %a0 = frame.Use item : B
   %a1 = frame.Use container : B
-  frame.ContainsTestAtOrigin %a0, %a1 -> yes ^Yes, no ^No, err ^Failed
+  frame.ContainsTestAtOrigin %a0, %a1 -> yes ^Yes, no ^No, cold err ^Failed
 ^Yes:
   %truth_object = val.TruthObject true, %sense : O
   cf.Goto ^Finish(%truth_object)
@@ -803,7 +803,7 @@ arm py.TestBranch.Set shared over(locals: TT; rest)
   cf.Check %exact_any_set
   %a0 = frame.Use x : B
   %a1 = frame.Use y : B
-  frame.SetTestAtOrigin %a0, %a1 -> yes ^Yes, no ^No, err ^Failed
+  frame.SetTestAtOrigin %a0, %a1 -> yes ^Yes, no ^No, cold err ^Failed
 ^Yes:
   cf.Goto ^Test(true)
 ^No:
@@ -833,7 +833,7 @@ arm py.TestBranch.Dict shared
   cf.Check %exact_any_dict
   %a0 = frame.Use x : B
   %a1 = frame.Use y : B
-  frame.DictTestAtOrigin %a0, %a1 -> yes ^Yes, no ^No, err ^Failed
+  frame.DictTestAtOrigin %a0, %a1 -> yes ^Yes, no ^No, cold err ^Failed
 ^Yes:
   cf.Goto ^Test(true)
 ^No:
@@ -863,7 +863,7 @@ arm py.TestBranch.Sequence shared
   cf.Check %exact_sequence
   %a0 = frame.Use x : B
   %a1 = frame.Use y : B
-  frame.SequenceTestAtOrigin %a0, %a1 -> yes ^Yes, no ^No, err ^Failed
+  frame.SequenceTestAtOrigin %a0, %a1 -> yes ^Yes, no ^No, cold err ^Failed
 ^Yes:
   cf.Goto ^Test(true)
 ^No:
@@ -905,7 +905,7 @@ arm py.TestBranch.Generic shared
   frame.Publish {} retire [spent y, spent x] at py.TestBranch.Fell
   cf.Exit next
 ^Adapt:
-  fb.AdaptBeforeUseTest %fb, x, y, %test -> run ^Run, changed ^Retry
+  fb.AdaptBeforeUseTest %fb, x, y, %test -> run ^Run, cold changed ^Retry
 ^Retry(%tk: Ticket<Compare>):
   cf.Exit again(%tk)
 // The test, its releases and both exits: one function, which every
@@ -917,9 +917,9 @@ arm py.TestBranch.Generic shared
   cf.Branch %test_is_contains -> ^RunContains, ^RunCompare
 ^RunCompare:
   %rel = arith.RelationOf %test : Enum<Relation>
-  frame.CompareTestAtOrigin %rel, %a0, %a1 -> yes ^Yes, no ^No, err ^Failed
+  frame.CompareTestAtOrigin %rel, %a0, %a1 -> yes ^Yes, no ^No, cold err ^Failed
 ^RunContains:
-  frame.ContainsTestAtOrigin %a0, %a1 -> yes ^Yes, no ^No, err ^Failed
+  frame.ContainsTestAtOrigin %a0, %a1 -> yes ^Yes, no ^No, cold err ^Failed
 ^Yes:
   cf.Goto ^Test(true)
 ^No:
@@ -961,16 +961,16 @@ arm py.TestBranch.Observed split observes
   frame.Publish {} retire [spent y, spent x] at py.TestBranch.Jumped
   call.Leaf @branch_event(%thread, %frame, %site, true) ->
       ok ^IdentityJump,
-      moved ^IdentityMoved,
-      err ^IdentityEventFailed
+      cold moved ^IdentityMoved,
+      cold err ^IdentityEventFailed
 ^IdentityJump:
   cf.Exit branch(%target)
 ^IdentityFall:
   frame.Publish {} retire [spent y, spent x] at py.TestBranch.Fell
   call.Leaf @branch_event(%thread, %frame, %site, false) ->
       ok ^IdentityNext,
-      moved ^IdentityMoved,
-      err ^IdentityEventFailed
+      cold moved ^IdentityMoved,
+      cold err ^IdentityEventFailed
 ^IdentityNext:
   cf.Exit next
 ^IdentityMoved(%ir: Route):
@@ -984,9 +984,9 @@ arm py.TestBranch.Observed split observes
   cf.Branch %test_is_contains -> ^RunContains, ^RunCompare
 ^RunCompare:
   %rel = arith.RelationOf %test : Enum<Relation>
-  frame.CompareTestAtOrigin %rel, %a0, %a1 -> yes ^Yes, no ^No, err ^Failed
+  frame.CompareTestAtOrigin %rel, %a0, %a1 -> yes ^Yes, no ^No, cold err ^Failed
 ^RunContains:
-  frame.ContainsTestAtOrigin %a0, %a1 -> yes ^Yes, no ^No, err ^Failed
+  frame.ContainsTestAtOrigin %a0, %a1 -> yes ^Yes, no ^No, cold err ^Failed
 ^Yes:
   cf.Goto ^Test(true)
 ^No:
@@ -996,12 +996,18 @@ arm py.TestBranch.Observed split observes
   cf.Branch %same_bool1 -> ^Taken, ^Fall
 ^Taken:
   frame.Publish {} retire [spent y, spent x] at py.TestBranch.Jumped
-  call.Leaf @branch_event(%thread, %frame, %site, true) -> ok ^Jump, moved ^Moved, err ^EventFailed
+  call.Leaf @branch_event(%thread, %frame, %site, true) ->
+      ok ^Jump,
+      cold moved ^Moved,
+      cold err ^EventFailed
 ^Jump:
   cf.Exit branch(%target)
 ^Fall:
   frame.Publish {} retire [spent y, spent x] at py.TestBranch.Fell
-  call.Leaf @branch_event(%thread, %frame, %site, false) -> ok ^Next, moved ^Moved, err ^EventFailed
+  call.Leaf @branch_event(%thread, %frame, %site, false) ->
+      ok ^Next,
+      cold moved ^Moved,
+      cold err ^EventFailed
 ^Next:
   cf.Exit next
 ^Moved(%r: Route):

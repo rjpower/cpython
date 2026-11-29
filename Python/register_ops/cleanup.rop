@@ -50,7 +50,7 @@ arm py.CleanupThrow.Generic split
 ^entry:
   %exc_v = frame.Use exc : B
   %m = call.Leaf @is_stop_iteration(%exc_v) : Bool
-  cf.Branch %m -> ^Stopped, ^Reraise
+  cf.Branch %m -> ^Stopped, cold ^Reraise
 ^Stopped:
   %exc_v1 = frame.Use exc : B
   %v = call.Leaf @stop_iteration_value(%exc_v1) : O
@@ -110,7 +110,7 @@ arm py.EndAsyncFor.Generic split
 ^entry:
   %exc_v = frame.Use exc : B
   %m = call.Leaf @is_stop_async_iteration(%exc_v) : Bool
-  cf.Branch %m -> ^Stopped, ^Reraise
+  cf.Branch %m -> ^Stopped, cold ^Reraise
 ^Stopped:
   frame.Publish {} retire [spent iter, spent exc] at py.EndAsyncFor.Done
   cf.Exit next
@@ -127,7 +127,10 @@ arm py.EndAsyncFor.Observed split observes
   exits(next, unwind, raise, redirect)
 {
 ^entry:
-  call.Leaf @end_async_for_event(%thread, %frame, %site) -> ok ^Go, moved ^Moved, err ^EventFailed
+  call.Leaf @end_async_for_event(%thread, %frame, %site) ->
+      ok ^Go,
+      cold moved ^Moved,
+      cold err ^EventFailed
 ^Moved(%r: Route):
   cf.Exit redirect(%r)
 ^EventFailed(%ee: Err):
@@ -135,7 +138,7 @@ arm py.EndAsyncFor.Observed split observes
 ^Go:
   %exc_v = frame.Use exc : B
   %m = call.Leaf @is_stop_async_iteration(%exc_v) : Bool
-  cf.Branch %m -> ^Stopped, ^Reraise
+  cf.Branch %m -> ^Stopped, cold ^Reraise
 ^Stopped:
   frame.Publish {} retire [spent iter, spent exc] at py.EndAsyncFor.Done
   cf.Exit next
@@ -190,7 +193,7 @@ arm py.WithExit.Generic shared
   %a0 = frame.Use exit_fn : B
   %a1 = frame.Use self : B
   %a2 = frame.Use exc : B
-  call.Leaf @with_exit_call(%a0, %a1, %a2) -> ok ^MethodDone, err ^MethodFailed
+  call.Leaf @with_exit_call(%a0, %a1, %a2) -> ok ^MethodDone, cold err ^MethodFailed
 ^MethodDone(%z: O):
   frame.Publish {dst = %z} retire [old dst] at py.WithExit.Done
   cf.Exit next
@@ -199,7 +202,7 @@ arm py.WithExit.Generic shared
 ^Bound:
   %b0 = frame.Use exit_fn : B
   %b1 = frame.Use exc : B
-  call.Leaf @with_exit_bound(%b0, %b1) -> ok ^BoundDone, err ^BoundFailed
+  call.Leaf @with_exit_bound(%b0, %b1) -> ok ^BoundDone, cold err ^BoundFailed
 ^BoundDone(%y: O):
   frame.Publish {dst = %y} retire [old dst] at py.WithExit.Done
   cf.Exit next

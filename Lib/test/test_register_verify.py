@@ -13,11 +13,15 @@ with test_tools.imports_under_tool("cases_generator"):
     import rop_syntax
     import rop_verify
 
+# The declared layouts, which a fixture's feedback clauses and field
+# operations name
+LAYOUTS = rop_syntax.parse_file(rop_check.ROP_DIR / "lib" / "layouts.rop")
+
 ROP_DIR = Path(test_tools.basepath) / "Python" / "register_ops"
 
 
 def verify_source(src: str, filename: str = "base.rop") -> list[tuple[int, int, str, str]]:
-    program = rop_check.check([rop_syntax.parse(src, filename)])
+    program = rop_check.check([rop_syntax.parse(src, filename), LAYOUTS])
     assert not program.diagnostics, [str(d) for d in program.diagnostics]
     return [(d.span.line, d.span.column, d.definition, d.message)
             for d in rop_verify.verify(program)]
@@ -89,7 +93,7 @@ extern primitive val.AsObj(%v: B)
 extern helper @slot_recipe(%f: Fb<Binary>)
   cases(hit(%r: Recipe<Binary>), absent())
   effects(reads)
-  feedback(read(entry.kind))
+  feedback(read(entry.descr))
   pending;
 
 extern primitive val.Version(%o: Obj, %r: Recipe<Binary>)
@@ -306,7 +310,7 @@ arm py.F.Int inline
   %unscale = val.Unscale %s : O
   cf.Goto ^Finish(%unscale)
 ^Over(%w: I64):
-  call.Leaf @box(%w) -> ok ^Finish, err ^Failed
+  call.Leaf @box(%w) -> ok ^Finish, cold err ^Failed
 ^Failed(%e: Err):
   cf.Raise py.F.Kept, %e
 ^Finish(%z: O):
@@ -316,7 +320,7 @@ arm py.F.Int inline
 
 arm py.F.Slot inline
   effects(reads, writes, allocates, releases on (dst))
-  feedback(read(entry.kind))
+  feedback(read(entry.descr))
   exits(next, miss)
 {
 ^entry:
@@ -324,7 +328,7 @@ arm py.F.Slot inline
   %is_obj = val.IsObj %v : Bool
   cf.Check %is_obj
   %o = val.AsObj %v : Obj
-  call.Leaf @slot_recipe(fb) -> hit ^Check, absent ^Miss
+  call.Leaf @slot_recipe(fb) -> hit ^Check, cold absent ^Miss
 ^Check(%r: Recipe<Binary>):
   %version = val.Version %o, %r : Bool
   cf.Check %version
@@ -347,12 +351,12 @@ arm py.F.Generic shared
   exits(next, again, raise, redirect)
 {
 ^entry:
-  val.Adapt fb, x, y -> run ^Run, changed ^Retry
+  val.Adapt fb, x, y -> run ^Run, cold changed ^Retry
 ^Retry(%t: Ticket<Binary>):
   cf.Exit again(%t)
 ^Run:
   %l = frame.Use x : B
-  val.CallAt %l -> ok ^Result, err ^Failed, redirected ^Moved
+  val.CallAt %l -> ok ^Result, cold err ^Failed, cold redirected ^Moved
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [spent y, spent x, old dst] at py.F.Done
   cf.Exit next
@@ -377,7 +381,7 @@ arm py.H.Cont split
   exits(branch, raise)
 {
 ^entry:
-  call.Leaf @finish(%fb) -> done ^Done, err ^Failed
+  call.Leaf @finish(%fb) -> done ^Done, cold err ^Failed
 ^Done(%h: Head):
   cf.Exit branch(%h)
 ^Failed(%e: Err):
@@ -390,7 +394,7 @@ arm py.H.Enter split
   exits(enter, raise)
 {
 ^entry:
-  call.Leaf @new_frame() -> ok ^Go, err ^Failed
+  call.Leaf @new_frame() -> ok ^Go, cold err ^Failed
 ^Failed(%e: Err):
   cf.Raise py.H.Kept, %e
 ^Go(%f: NewFrame):
@@ -474,7 +478,7 @@ VERIFY_CASES = [
      ]),
     ('unrelated recipes',
      '^Check(%r: Recipe<Binary>):\n  %version = val.Version %o, %r : Bool\n  cf.Check %version\n  %valid = val.Valid %o : Bool\n  cf.Check %valid\n  %item = val.Slot %o, %r : Maybe<B>',
-     '^Check(%r: Recipe<Binary>):\n  %version = val.Version %o, %r : Bool\n  cf.Check %version\n  call.Leaf @slot_recipe(fb) -> hit ^Other, absent ^Miss\n^Other(%r2: Recipe<Binary>):\n  %valid = val.Valid %o : Bool\n  cf.Check %valid\n  %item = val.Slot %o, %r2 : Maybe<B>', [
+     '^Check(%r: Recipe<Binary>):\n  %version = val.Version %o, %r : Bool\n  cf.Check %version\n  call.Leaf @slot_recipe(fb) -> hit ^Other, cold absent ^Miss\n^Other(%r2: Recipe<Binary>):\n  %valid = val.Valid %o : Bool\n  cf.Check %valid\n  %item = val.Slot %o, %r2 : Maybe<B>', [
          (306, 3, 'F.Slot', 'facts: val.Slot requires type_version(o, r2), which no dominating fact proves'),
      ]),
     ('duplicate move',
@@ -541,9 +545,9 @@ VERIFY_CASES = [
          (324, 3, 'F.Generic', 'again: exit again follows call.Leaf @scribble at base.rop:323: the ticket is not fresh'),
      ]),
     ('feedback undeclared',
-     '  feedback(read(entry.kind))\n  exits(next, miss)',
+     '  feedback(read(entry.descr))\n  exits(next, miss)',
      '  feedback()\n  exits(next, miss)', [
-         (298, 3, 'F.Slot', 'feedback: call.Leaf @slot_recipe may read entry.kind, which feedback() does not declare'),
+         (298, 3, 'F.Slot', 'feedback: call.Leaf @slot_recipe may read entry.descr, which feedback() does not declare'),
      ]),
     ('family exits',
      'exits(branch, raise, enter);',
@@ -632,6 +636,11 @@ VERIFY_CASES = [
      '  %r = val.RetireFailed s, %e : Err\n  cf.Exit %r',
      '  call.Leaf @close_one() : Unit\n  cf.Exit %e', [
          (246, 3, 'val.RetireAll', 'ownership: cf.Exit result: spends(s) is declared, but s is intact'),
+     ]),
+    ('undeclared cold edge',
+     '  call.Leaf @box(%w) -> ok ^Finish, cold err ^Failed',
+     '  call.Leaf @box(%w) -> ok ^Finish, err ^Failed', [
+         (280, 37, 'F.Int', 'speculation: edge err of call.Leaf @box leads only to cold exits (raise); declare it cold'),
      ]),
 ]
 
@@ -780,7 +789,7 @@ arm py.F.Bad split
 {
 ^entry:
   call.Leaf @eat(x) : Unit
-  call.Leaf @frame_moved(%frame) -> running ^Next, redirected ^Gone
+  call.Leaf @frame_moved(%frame) -> running ^Next, cold redirected ^Gone
 ^Next:
   cf.Exit next
 ^Gone(%r: Route):
@@ -995,7 +1004,7 @@ arm py.F.Bad split
   exits(next, raise)
 {
 ^entry:
-  call.Leaf @event(%site) -> ok ^Go, err ^Failed
+  call.Leaf @event(%site) -> ok ^Go, cold err ^Failed
 ^Go:
   cf.Exit next
 ^Failed(%e: Err):
@@ -1039,7 +1048,7 @@ arm py.F.Bad shared
   exits(next, raise)
 {
 ^entry:
-  call.Leaf @take(%frame, local) -> ok ^Done, err ^Failed
+  call.Leaf @take(%frame, local) -> ok ^Done, cold err ^Failed
 ^Failed(%e: Err):
   cf.Raise py.F.Unbound, %e
 ^Done(%old: O):
@@ -1272,7 +1281,7 @@ arm py.G.Vacant inline select(absent)
 
 
 def language_diagnostics(src: str) -> list[tuple[int, int, str, str]]:
-    program = rop_check.check([rop_syntax.parse(src, "t.rop")])
+    program = rop_check.check([rop_syntax.parse(src, "t.rop"), LAYOUTS])
     found = list(program.diagnostics)
     if not found:
         found = rop_verify.verify(program)
@@ -1410,7 +1419,7 @@ arm py.H.A inline
 {
 ^entry:
   %k = own.Take x : O
-  call.Leaf @check(%fb) -> ok ^Ok, err ^Failed
+  call.Leaf @check(%fb) -> ok ^Ok, cold err ^Failed
 ^Ok:
   frame.Publish {} retire [spent x, owned %k] at py.H.Done
   cf.Exit next
@@ -1634,7 +1643,7 @@ TRANSFER_CASES = [
 
 
 def transfer_diagnostics(src: str) -> list[tuple[int, int, str, str]]:
-    program = rop_check.check([rop_syntax.parse(src, "t.rop")])
+    program = rop_check.check([rop_syntax.parse(src, "t.rop"), LAYOUTS])
     found = program.diagnostics + rop_verify.verify(program)
     return [(d.span.line, d.span.column, d.definition, d.message) for d in found]
 
@@ -1703,7 +1712,7 @@ class VerifyTests(unittest.TestCase):
 
     def test_diagnostic_format(self):
         src = VERIFY_BASE.replace("  %b = own.Move k : O", "  %b = own.Move h : O", 1)
-        program = rop_check.check([rop_syntax.parse(src, "core.rop")])
+        program = rop_check.check([rop_syntax.parse(src, "core.rop"), LAYOUTS])
         self.assertEqual([str(d) for d in rop_verify.verify(program)], [
             "core.rop:210:17: val.TakeBoth: ownership: h is used after the move at "
             "core.rop:209 vacated it"])
@@ -2008,7 +2017,7 @@ arm py.S.Generator split
 ^entry:
   %g = frame.Use window.receiver : B
   %v = own.Take window.value : O
-  call.Leaf @enter_generator(%thread, %frame, %g, %v) -> entered ^Enter, err ^Failed
+  call.Leaf @enter_generator(%thread, %frame, %g, %v) -> entered ^Enter, cold err ^Failed
 ^Enter(%c: NewFrame):
   frame.Enter %c resume py.S.Yielded complete py.S.Complete
 ^Failed(%e: Err):
@@ -2116,7 +2125,7 @@ class CompletionTests(unittest.TestCase):
                 self.assertEqual(sorted(found), sorted(expected))
 
     def test_completions_are_not_word_arms(self):
-        program = rop_check.check([rop_syntax.parse(COMPLETE, "t.rop")])
+        program = rop_check.check([rop_syntax.parse(COMPLETE, "t.rop"), LAYOUTS])
         self.assertEqual(set(program.completions), {"S.Complete"})
         self.assertNotIn("S.Complete", program.arms)
 

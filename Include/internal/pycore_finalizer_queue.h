@@ -46,8 +46,10 @@ typedef void (*_PyFinalizerCall)(PyObject *a, PyObject *b);
  * whose type has tp_finalize: op is resurrected, and the entry holds the
  * count.  The caller returns from its deallocator at once, as after a
  * resurrection; the drain runs the finalizer and drops the count, and the
- * deallocator that runs then goes on without queueing again. */
-extern void _PyFinalizerQueue_PushDying(PyThreadState *tstate, PyObject *op);
+ * deallocator that runs then goes on without queueing again.  -1 if the
+ * queue cannot grow: op is unchanged, and the caller finalizes it the
+ * upstream way. */
+extern int _PyFinalizerQueue_PushDying(PyThreadState *tstate, PyObject *op);
 
 /* Queue a finalize entry for op, which is alive: the entry takes a new
  * reference.  The cyclic collector's path for unreachable objects. */
@@ -167,9 +169,10 @@ extern void _PyFinalizerQueue_Adopt(PyThreadState *tstate,
                                     PyThreadState *other);
 
 /* Free the queue's storage when tstate is freed.  PyThreadState_Clear()
- * and interpreter_clear() drained it last; an entry queued after that holds
- * its references for good, since a freed thread state cannot release
- * them. */
+ * and interpreter_clear() drained it last; an entry queued after that goes
+ * to the queue of the thread that frees tstate, or to the interpreter's
+ * pending calls.  A running entry, of a drain that tstate's thread stopped
+ * in, keeps its references. */
 extern void _PyFinalizerQueue_Free(PyThreadState *tstate);
 
 #ifdef __cplusplus

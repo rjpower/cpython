@@ -235,6 +235,42 @@ finalizer_queue_push(PyObject *self, PyObject *fn)
 }
 
 
+static int adopt_calls[2];
+
+static void
+finalizer_queue_count_call(PyObject *Py_UNUSED(a), PyObject *Py_UNUSED(b))
+{
+    adopt_calls[0]++;
+}
+
+static void
+finalizer_queue_count_running(PyObject *Py_UNUSED(a), PyObject *Py_UNUSED(b))
+{
+    adopt_calls[1]++;
+}
+
+/* Clear, from this thread, a new thread state whose queue has a waiting
+ * call(NULL, NULL) entry and an entry marked running, as in a drain that
+ * its thread stopped in.  Returns how often each ran: the clearing thread
+ * adopts and runs the waiting entry only. */
+static PyObject *
+finalizer_queue_adopt(PyObject *self, PyObject *Py_UNUSED(args))
+{
+    PyThreadState *other = PyThreadState_New(_PyInterpreterState_GET());
+    if (other == NULL) {
+        return PyErr_NoMemory();
+    }
+    adopt_calls[0] = adopt_calls[1] = 0;
+    _PyFinalizerQueue_PushCall(other, finalizer_queue_count_running,
+                               NULL, NULL);
+    _PyFinalizerQueue_PushCall(other, finalizer_queue_count_call, NULL, NULL);
+    _PyFinalizerQueue *q = &((_PyThreadStateImpl *)other)->finalizers;
+    q->items[0].state = _PyFinalizer_RUNNING;
+    PyThreadState_Clear(other);
+    PyThreadState_Delete(other);
+    return Py_BuildValue("ii", adopt_calls[0], adopt_calls[1]);
+}
+
 static PyObject*
 get_c_recursion_remaining(PyObject *self, PyObject *Py_UNUSED(args))
 {
@@ -5914,6 +5950,7 @@ static PyMethodDef module_functions[] = {
     {"get_recursion_depth", get_recursion_depth, METH_NOARGS},
     {"finalizer_queue_count", finalizer_queue_count, METH_NOARGS},
     {"finalizer_queue_push", finalizer_queue_push, METH_O},
+    {"finalizer_queue_adopt", finalizer_queue_adopt, METH_NOARGS},
     {"get_c_recursion_remaining", get_c_recursion_remaining, METH_NOARGS},
     {"get_stack_pointer", get_stack_pointer, METH_NOARGS},
     {"get_stack_margin", get_stack_margin, METH_NOARGS},

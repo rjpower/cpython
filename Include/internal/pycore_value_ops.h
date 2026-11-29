@@ -26,6 +26,33 @@ extern "C" {
    Py_INCREF() an item before PyObject_RichCompare(); the dispatchers take
    none. */
 
+#ifdef Py_GIL_DISABLED
+/* A count of v, the word just loaded from *src, unless another thread
+ * replaced it meanwhile: upstream's _Py_TryIncrefCompareStackRef
+ * (Include/internal/pycore_object.h) for value words.  A word that keeps no
+ * count on an object needs none. */
+static inline bool
+_Py_TryIncrefCompareValue(PyValue *src, PyValueBorrow v, PyValue *out)
+{
+    if (!PyValue_RefcountOnObject(v)) {
+        *out = PyValue_DUP(v);
+        return true;
+    }
+    PyObject *op = BITS_TO_PTR_MASKED(v);
+    if (!_Py_TryIncrefFast(op)) {
+        if (!_Py_TryIncRefShared(op)) {
+            return false;
+        }
+        if (_Py_atomic_load_uintptr(&src->bits) != v.bits) {
+            Py_DECREF(op);
+            return false;
+        }
+    }
+    *out = (PyValue){.bits = (uintptr_t)op};
+    return true;
+}
+#endif
+
 #define _PyValue_BINARY_DISPATCHERS(X) \
     X(Add) X(Subtract) X(Multiply) X(Remainder) X(Divmod) X(Lshift) \
     X(Rshift) X(And) X(Xor) X(Or) X(FloorDivide) X(TrueDivide) \

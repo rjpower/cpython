@@ -122,6 +122,9 @@ layout RangeIter : Object c _PyRangeIterObject exact(range_iterator) dealloc lea
   len: I64 mutable c len;
 }
 
+// Read and replaced through the cell protocol of pycore_cell.h (obj.CellGet,
+// obj.CellSwap, obj.CellEmpty), under the cell's critical section in the
+// free-threaded build
 layout Cell : Object c PyCellObject exact(cell) dealloc owns(ref) {
   ref: Maybe<V> mutable c ob_ref;
 }

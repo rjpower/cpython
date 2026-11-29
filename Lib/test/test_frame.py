@@ -1307,6 +1307,57 @@ class FrameLocalsProxyMappingTests(mapping_tests.TestHashMappingProtocol):
         pass
 
 
+class JumpRefusalTest(unittest.TestCase):
+
+    @threading_helper.requires_working_threading()
+    def test_jump_of_another_threads_frame_is_refused(self):
+        # The refusal comes before the setter reads the frame's resume
+        # point, which a monitoring change sent to the switch word of the
+        # other thread
+        code = textwrap.dedent("""
+            import sys, threading
+            started = threading.Event()
+            release = threading.Event()
+
+            def wait():
+                started.set()
+                release.wait()
+
+            def worker():
+                wait()
+
+            t = threading.Thread(target=worker)
+            t.start()
+            started.wait()
+            # A frame that waits on a Python callee
+            other = sys._current_frames()[t.ident]
+            while other.f_code is not worker.__code__:
+                other = other.f_back
+            errors = []
+
+            def target():
+                x = 1
+                x = 2
+
+            def tracer(frame, event, arg):
+                if event == "line" and frame.f_code is target.__code__:
+                    try:
+                        other.f_lineno = other.f_lineno
+                    except ValueError as exc:
+                        errors.append(str(exc))
+                return tracer
+
+            sys.settrace(tracer)
+            target()
+            sys.settrace(None)
+            release.set()
+            t.join()
+            print(errors[0])
+        """)
+        rc, out, err = assert_python_ok("-c", code)
+        self.assertEqual(out.strip(), b"can't jump during a call")
+
+
 class TestFrameCApi(unittest.TestCase):
     def test_basic(self):
         x = 1

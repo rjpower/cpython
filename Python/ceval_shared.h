@@ -861,11 +861,16 @@ _PyRop_RecordCallTarget(PyValueBorrow fn, _PyFbCall *entry)
     if (entry->h.kind != FB_CALL) {
         return;
     }
-    if (_PyValue_Word(fn) != seen->last && seen->key != _PyFbCallKey_MEGA) {
+    /* Threads that run the site race on the entry, a hint: relaxed
+     * accesses, as upstream's adaptive counters (specialize.c set_counter) */
+    if (_PyValue_Word(fn) != FT_ATOMIC_LOAD_UINTPTR_RELAXED(seen->last) &&
+        FT_ATOMIC_LOAD_UINT32_RELAXED(seen->key) != _PyFbCallKey_MEGA)
+    {
         _PyRop_RecordCallTargetChange(seen, fn);
         return;
     }
-    seen->count += seen->count != UINT32_MAX;
+    uint32_t count = FT_ATOMIC_LOAD_UINT32_RELAXED(seen->count);
+    FT_ATOMIC_STORE_UINT32_RELAXED(seen->count, count + (count != UINT32_MAX));
 }
 
 /* The call_state of the call at head: whether its self is present at run
@@ -2188,11 +2193,79 @@ _PyRop_ListIndex(PyObject *list, PyValueBorrow k)
     return _PyRop_FoldFromEnd(PyValue_InlineInt64(k), PyList_GET_SIZE(list));
 }
 
-static inline PyValueBorrow
-_PyRop_ListItem(PyValueBorrow v, PyValueBorrow k)
+#ifdef Py_GIL_DISABLED
+/* The item at index of a list that another thread may change: a count of
+ * it, or false if the index is out of bounds or the item was replaced
+ * meanwhile.  Upstream's _PyList_GetItemRefNoLock
+ * (Objects/listobject.c); this list keeps no capacity header, so the item
+ * array is read within the size just loaded. */
+static inline bool
+_PyRop_ListItemTry(PyObject *list, Py_ssize_t index, PyValue *out)
+{
+    if ((size_t)index >= (size_t)PyList_GET_SIZE(list)) {
+        return false;
+    }
+    PyValue *items = _Py_atomic_load_ptr(&_PyList_CAST(list)->ob_item);
+    if (items == NULL) {
+        return false;
+    }
+    PyValueBorrow item = {_Py_atomic_load_uintptr(&items[index].bits)};
+    return !PyValue_IsNull(item) &&
+           _Py_TryIncrefCompareValue(&items[index], item, out);
+}
+#endif
+
+/* obj.ListItemRef: the item at k, owned (BINARY_OP_SUBSCR_LIST_INT).  The
+ * guard proved the bounds; in the free-threaded build another thread may
+ * have changed the list since, and a lost race misses, as upstream's
+ * EXIT_IF on _PyList_GetItemRef does. */
+static inline Py_ALWAYS_INLINE bool
+_PyRop_ListItemRef(PyValueBorrow v, PyValueBorrow k, PyValue *out)
 {
     PyObject *list = PyValue_AsKnownObjectBorrow(v);
-    return PyValue_Borrow(_PyList_ITEMS(list)[_PyRop_ListIndex(list, k)]);
+#ifdef Py_GIL_DISABLED
+    return _PyRop_ListItemTry(list, _PyRop_ListIndex(list, k), out);
+#else
+    *out = PyValue_DUP(_PyList_ITEMS(list)[_PyRop_ListIndex(list, k)]);
+    return true;
+#endif
+}
+
+/* obj.ListStepItem: the item at i < size of the list being iterated, owned
+ * (_ITER_NEXT_LIST); false only when the free-threaded build lost a race
+ * (upstream's DEOPT_IF on a negative _PyList_GetItemRefNoLock) */
+static inline Py_ALWAYS_INLINE bool
+_PyRop_ListStepItem(PyValueBorrow v, Py_ssize_t i, PyValue *out)
+{
+    PyObject *list = PyValue_AsKnownObjectBorrow(v);
+#ifdef Py_GIL_DISABLED
+    return _PyRop_ListItemTry(list, i, out);
+#else
+    *out = PyValue_DUP(_PyList_ITEMS(list)[i]);
+    return true;
+#endif
+}
+
+/* obj.CellGet, obj.CellSwap, obj.CellEmpty: the cell protocol of
+ * pycore_cell.h, which matches upstream's free-threaded one */
+static inline Py_ALWAYS_INLINE bool
+_PyRop_CellGet(PyValueBorrow c, PyValue *out)
+{
+    *out = _PyCell_GetValue((PyCellObject *)PyValue_AsKnownObjectBorrow(c));
+    return !PyValue_IsNull(*out);
+}
+
+static inline Py_ALWAYS_INLINE PyValue
+_PyRop_CellSwap(PyValueBorrow c, PyValue v)
+{
+    return _PyCell_SwapValue((PyCellObject *)PyValue_AsKnownObjectBorrow(c), v);
+}
+
+static inline Py_ALWAYS_INLINE PyValue
+_PyRop_CellEmpty(PyValueBorrow c)
+{
+    return _PyCell_SwapValue((PyCellObject *)PyValue_AsKnownObjectBorrow(c),
+                             PyValue_NULL);
 }
 
 static inline PyValueBorrow

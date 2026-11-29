@@ -10155,10 +10155,10 @@ IR_OUTLINED_FN(Cold_AttrWrite_Instance_setattr_at_origin1_Failed) {
     _PyIRWord *const this_instr = next_instr;
     (void)this_instr;
     next_instr += 1;
-    uint32_t admitted_values_slot3_tv;
-    bool admitted_values_slot3_live;
-    uint32_t admitted_values_slot3_slot;
-    _PyAttrRecipe admitted_values_slot3_r;
+    uint32_t admitted_values_slot7_tv;
+    bool admitted_values_slot7_live;
+    uint32_t admitted_values_slot7_slot;
+    _PyAttrRecipe admitted_values_slot7_r;
     PyValue *const home_value = &IR_SLOT(IR_C(ir_word));
     PyValue *const home_obj = &IR_SLOT(IR_A(ir_word));
     PyValueBorrow v;
@@ -10167,10 +10167,19 @@ IR_OUTLINED_FN(Cold_AttrWrite_Instance_setattr_at_origin1_Failed) {
     uint32_t instance_version2_version;
     uint32_t instance_version2_want;
     bool instance_version2_same;
+    bool is_values_recipe6_values;
+    PyDictObject * store_values_ready3_d;
+    bool store_values_ready3_no_dict;
+    bool is_values_recipe5_values;
+    PyDictValues * valid_inline_values4_iv;
+    uint8_t valid_inline_values4_valid;
+    bool valid_inline_values4_nonzero;
+    PyValueBorrow store_values_ready3_item;
     PyValueBorrow w;
     PyValue out1;
     PyValue own_obj = PyValue_NULL;
     PyValue own_value = PyValue_NULL;
+    bool store_values_ready3_missing;
     PyValueBorrow a0;
     PyValueBorrow a1;
     int ret2;
@@ -10178,6 +10187,10 @@ IR_OUTLINED_FN(Cold_AttrWrite_Instance_setattr_at_origin1_Failed) {
     _PyAttrRecipe r;
     PyValue old;
     bool instance_version_r1;
+    bool store_values_ready_r2;
+    bool valid_inline_values_r3;
+    bool is_values_recipe_r4;
+    bool is_values_recipe_r5;
     goto rop_AttrWrite_Instance_setattr_at_origin1_Failed;
     rop_AttrWrite_Instance_setattr_at_origin1_Failed:
     srcs3 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_A), !!(ir_word & IR_F_LOCAL_C)}, {home_obj, home_value}};
@@ -10196,10 +10209,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
             IR_PUBLISH_IP_ENTRY();
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_AttrWrite_Instance);
-            uint32_t admitted_values_slot3_tv;
-            bool admitted_values_slot3_live;
-            uint32_t admitted_values_slot3_slot;
-            _PyAttrRecipe admitted_values_slot3_r;
+            uint32_t admitted_values_slot7_tv;
+            bool admitted_values_slot7_live;
+            uint32_t admitted_values_slot7_slot;
+            _PyAttrRecipe admitted_values_slot7_r;
             PyValue *const home_value = &IR_SLOT(IR_C(ir_word));
             PyValue *const home_obj = &IR_SLOT(IR_A(ir_word));
             PyValueBorrow v;
@@ -10208,10 +10221,19 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
             uint32_t instance_version2_version;
             uint32_t instance_version2_want;
             bool instance_version2_same;
+            bool is_values_recipe6_values;
+            PyDictObject * store_values_ready3_d;
+            bool store_values_ready3_no_dict;
+            bool is_values_recipe5_values;
+            PyDictValues * valid_inline_values4_iv;
+            uint8_t valid_inline_values4_valid;
+            bool valid_inline_values4_nonzero;
+            PyValueBorrow store_values_ready3_item;
             PyValueBorrow w;
             PyValue out1;
             PyValue own_obj = PyValue_NULL;
             PyValue own_value = PyValue_NULL;
+            bool store_values_ready3_missing;
             PyValueBorrow a0;
             PyValueBorrow a1;
             int ret2;
@@ -10219,14 +10241,18 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
             _PyAttrRecipe r;
             PyValue old;
             bool instance_version_r1;
-            admitted_values_slot3_tv = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->type_version;
-            admitted_values_slot3_live = (admitted_values_slot3_tv != 0);
-            if (Py_UNLIKELY(!(admitted_values_slot3_live))) {
-                goto rop_AttrWrite_Instance_admitted_values_slot3_Absent;
+            bool store_values_ready_r2;
+            bool valid_inline_values_r3;
+            bool is_values_recipe_r4;
+            bool is_values_recipe_r5;
+            admitted_values_slot7_tv = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->type_version;
+            admitted_values_slot7_live = (admitted_values_slot7_tv != 0);
+            if (Py_UNLIKELY(!(admitted_values_slot7_live))) {
+                goto rop_AttrWrite_Instance_admitted_values_slot7_Absent;
             }
-            admitted_values_slot3_slot = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->offset;
-            admitted_values_slot3_r = ((_PyAttrRecipe){.type_version = admitted_values_slot3_tv, .offset = admitted_values_slot3_slot, .values_layout = true});
-            r = admitted_values_slot3_r;
+            admitted_values_slot7_slot = (((_PyFbAttr *)IR_FB(IR_D(ir_word))))->offset;
+            admitted_values_slot7_r = ((_PyAttrRecipe){.type_version = admitted_values_slot7_tv, .offset = admitted_values_slot7_slot, .values_layout = true});
+            r = admitted_values_slot7_r;
             if (Py_UNLIKELY(!_PyRop_SrcPresent(home_value))) {
                 JUMP_TO_PREDICTED(AttrWrite_Generic);
             }
@@ -10243,7 +10269,51 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
             if (Py_UNLIKELY(!(instance_version_r1))) {
                 JUMP_TO_PREDICTED(AttrWrite_Generic);
             }
-            if (Py_UNLIKELY(!_PyAttr_StoreValuesReady(o, r))) {
+            is_values_recipe6_values = (r).values_layout;
+            is_values_recipe_r5 = is_values_recipe6_values;
+            if (is_values_recipe_r5) {
+                goto rop_AttrWrite_Instance_store_values_ready3_Values;
+            }
+            goto rop_AttrWrite_Instance_store_values_ready3_No;
+            rop_AttrWrite_Instance_store_values_ready3_Values:
+            store_values_ready3_d = _PyObject_GetManagedDict((PyObject *)(o));
+            store_values_ready3_no_dict = (store_values_ready3_d == 0);
+            if (store_values_ready3_no_dict) {
+                goto rop_AttrWrite_Instance_store_values_ready3_NoDict;
+            }
+            goto rop_AttrWrite_Instance_store_values_ready3_No;
+            rop_AttrWrite_Instance_store_values_ready3_NoDict:
+            is_values_recipe5_values = (r).values_layout;
+            is_values_recipe_r4 = is_values_recipe5_values;
+            if (is_values_recipe_r4) {
+                goto rop_AttrWrite_Instance_valid_inline_values4_Values;
+            }
+            goto rop_AttrWrite_Instance_valid_inline_values4_No;
+            rop_AttrWrite_Instance_valid_inline_values4_Values:
+            valid_inline_values4_iv = _PyObject_InlineValues((PyObject *)(o));
+            valid_inline_values4_valid = FT_ATOMIC_LOAD_UINT8_RELAXED(((PyDictValues *)(valid_inline_values4_iv))->valid);
+            valid_inline_values4_nonzero = (valid_inline_values4_valid != 0);
+            valid_inline_values_r3 = valid_inline_values4_nonzero;
+            rop_AttrWrite_Instance_valid_inline_values4_rest:
+            if (valid_inline_values_r3) {
+                goto rop_AttrWrite_Instance_store_values_ready3_Valid;
+            }
+            goto rop_AttrWrite_Instance_store_values_ready3_No;
+            rop_AttrWrite_Instance_store_values_ready3_Valid:
+            if (_PyAttr_ShapesBuilt()) {
+                goto rop_AttrWrite_Instance_store_values_ready3_Shapes;
+            }
+            goto rop_AttrWrite_Instance_store_values_ready3_Yes;
+            rop_AttrWrite_Instance_store_values_ready3_Shapes:
+            store_values_ready3_item = PyValue_Borrow(*_PyObject_ValueSlot((PyObject *)(o), (r).offset));
+            if (_PyValue_BorrowPresent(store_values_ready3_item)) {
+                goto rop_AttrWrite_Instance_store_values_ready3_Yes;
+            }
+            goto rop_AttrWrite_Instance_store_values_ready3_Vacant;
+            rop_AttrWrite_Instance_store_values_ready3_Yes:
+            store_values_ready_r2 = true;
+            rop_AttrWrite_Instance_store_values_ready3_rest:
+            if (Py_UNLIKELY(!(store_values_ready_r2))) {
                 JUMP_TO_PREDICTED(AttrWrite_Generic);
             }
             w = PyValue_Borrow(IR_HOME_LOAD(home_value, C, 0));
@@ -10272,8 +10342,20 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
             ROP_TAIL_PARK(own_value);
             rop_AttrWrite_Instance_Tail0_Rest2:
             ROP_TAIL_DISPATCH();
-            rop_AttrWrite_Instance_admitted_values_slot3_Absent:
+            rop_AttrWrite_Instance_admitted_values_slot7_Absent:
             JUMP_TO_PREDICTED(AttrWrite_Generic);
+            rop_AttrWrite_Instance_valid_inline_values4_No:
+            valid_inline_values_r3 = false;
+            goto rop_AttrWrite_Instance_valid_inline_values4_rest;
+            rop_AttrWrite_Instance_store_values_ready3_Vacant:
+            store_values_ready3_missing = _PyAttr_ShapeTransitionMissing(o, r);
+            if (store_values_ready3_missing) {
+                goto rop_AttrWrite_Instance_store_values_ready3_No;
+            }
+            goto rop_AttrWrite_Instance_store_values_ready3_Yes;
+            rop_AttrWrite_Instance_store_values_ready3_No:
+            store_values_ready_r2 = false;
+            goto rop_AttrWrite_Instance_store_values_ready3_rest;
             rop_AttrWrite_Instance_Slow:
             a0 = PyValue_Borrow(IR_HOME_LOAD(home_obj, A, 0));
             a1 = PyValue_Borrow(IR_HOME_LOAD(home_value, C, 0));

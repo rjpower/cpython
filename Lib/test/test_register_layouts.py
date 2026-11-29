@@ -635,7 +635,15 @@ class DictViewTests(unittest.TestCase):
             "cf.Branch %is_managed_dict_recipe -> ^No, ^Managed")
         found = verified(src)
         self.assertTrue(any("obj.ManagedDict o requires obj.TypeIs(o, r) and "
-                            "fb.ManagedDictRecipe(r) of one recipe r" in m for m in found), found)
+                            "fb.ManagedDictRecipe(r) or fb.ValuesRecipe(r) of one recipe r" in m
+                            for m in found), found)
+
+    def test_a_values_recipe_admits_the_managed_dict(self):
+        # A type with inline values has a managed dictionary
+        src = MANAGED_READ.replace("%is_managed_dict_recipe = fb.IsManagedDictRecipe %r",
+                                   "%is_values_recipe = fb.IsValuesRecipe %r")
+        src = src.replace("cf.Branch %is_managed_dict_recipe", "cf.Branch %is_values_recipe")
+        self.assertEqual(verified(src), [])
 
     def test_the_managed_dict_needs_the_type_version(self):
         src = MANAGED_READ.replace("  requires(obj.TypeIs(o, r))\n", "")

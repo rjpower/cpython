@@ -158,29 +158,21 @@ _PyAttr_InstanceVersion(PyObject *o, _PyAttrRecipe r)
    not taken or a check fails; the arm then runs the generic store.  With the
    GIL the lock is always taken and the checks cannot fail. */
 
-/* The owner has no dictionary, its inline values are valid and, under
-   shapes, a store that fills a vacant slot has its transition */
+/* Under shapes: filling the vacant slot at the recipe's offset needs a
+   transition that the owner's shape does not have yet (a store that must not
+   grow metadata leaves it to the generic one) */
 static inline bool
-_PyAttr_StoreValuesReady(PyObject *o, _PyAttrRecipe r)
+_PyAttr_ShapeTransitionMissing(PyObject *o, _PyAttrRecipe r)
 {
-    assert(Py_TYPE(o)->tp_flags & Py_TPFLAGS_INLINE_VALUES);
-    if (_PyObject_GetManagedDict(o) || !_PyAttr_ValidInlineValues(o)) {
-        return false;
-    }
 #ifdef Py_SHAPES
+    PyDictValues *values = _PyObject_InlineValues(o);
     PyValue *slot = _PyObject_ValueSlot(o, r.offset);
-    if (PyValue_IsNull(*slot)) {
-        PyDictValues *values = _PyObject_InlineValues(o);
-        if (_PyShape_TransitionMissing(Py_TYPE(o), values->shape,
-                                       slot - values->values))
-        {
-            return false;
-        }
-    }
+    return _PyShape_TransitionMissing(Py_TYPE(o), values->shape, slot - values->values);
 #else
+    (void)o;
     (void)r;
+    return false;
 #endif
-    return true;
 }
 
 /* The slot of the hinted entry: the guards of obj.HintStoreReady hold */

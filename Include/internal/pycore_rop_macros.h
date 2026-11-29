@@ -45,6 +45,88 @@ _PyAttr_AdmittedStoreShape(const _PyFbAttr *f, _PyAttrRecipe *out)
 }
 
 static inline bool
+_PyAttr_StoreValuesReady(PyObject *o, _PyAttrRecipe r)
+{
+    bool is_values_recipe3_values;
+    bool is_values_recipe_r3;
+    const PyDictObject * d;
+    bool no_dict;
+    bool is_values_recipe2_values;
+    bool is_values_recipe_r2;
+    const PyDictValues * valid_inline_values1_iv;
+    uint8_t valid_inline_values1_valid;
+    bool valid_inline_values1_nonzero;
+    bool valid_inline_values_r1;
+    PyValueBorrow item;
+    bool missing;
+    goto L_is_values_recipe3_entry;
+    L_is_values_recipe3_entry:
+    is_values_recipe3_values = (r).values_layout;
+    is_values_recipe_r3 = is_values_recipe3_values;
+    goto L_is_values_recipe3_rest;
+    L_is_values_recipe3_rest:
+    if (is_values_recipe_r3) {
+        goto L_Values;
+    }
+    goto L_No;
+    L_Values:
+    d = _PyObject_GetManagedDict((PyObject *)(o));
+    no_dict = (d == 0);
+    if (no_dict) {
+        goto L_NoDict;
+    }
+    goto L_No;
+    L_NoDict:
+    goto L_valid_inline_values1_entry;
+    L_valid_inline_values1_entry:
+    goto L_is_values_recipe2_entry;
+    L_is_values_recipe2_entry:
+    is_values_recipe2_values = (r).values_layout;
+    is_values_recipe_r2 = is_values_recipe2_values;
+    goto L_is_values_recipe2_rest;
+    L_is_values_recipe2_rest:
+    if (is_values_recipe_r2) {
+        goto L_valid_inline_values1_Values;
+    }
+    goto L_valid_inline_values1_No;
+    L_valid_inline_values1_No:
+    valid_inline_values_r1 = false;
+    goto L_valid_inline_values1_rest;
+    L_valid_inline_values1_Values:
+    valid_inline_values1_iv = _PyObject_InlineValues((PyObject *)(o));
+    valid_inline_values1_valid = FT_ATOMIC_LOAD_UINT8_RELAXED(((PyDictValues *)(valid_inline_values1_iv))->valid);
+    valid_inline_values1_nonzero = (valid_inline_values1_valid != 0);
+    valid_inline_values_r1 = valid_inline_values1_nonzero;
+    goto L_valid_inline_values1_rest;
+    L_valid_inline_values1_rest:
+    if (valid_inline_values_r1) {
+        goto L_Valid;
+    }
+    goto L_No;
+    L_Valid:
+    if (_PyAttr_ShapesBuilt()) {
+        goto L_Shapes;
+    }
+    goto L_Yes;
+    L_Shapes:
+    item = PyValue_Borrow(*_PyObject_ValueSlot((PyObject *)(o), (r).offset));
+    if (_PyValue_BorrowPresent(item)) {
+        goto L_Yes;
+    }
+    goto L_Vacant;
+    L_Vacant:
+    missing = _PyAttr_ShapeTransitionMissing(o, r);
+    if (missing) {
+        goto L_No;
+    }
+    goto L_Yes;
+    L_No:
+    return false;
+    L_Yes:
+    return true;
+}
+
+static inline bool
 _PyAttr_HintStoreReady(PyObject *o, PyObject *n, _PyAttrRecipe r)
 {
     bool is_managed_dict_recipe3_managed;

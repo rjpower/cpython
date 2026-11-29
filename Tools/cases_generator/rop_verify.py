@@ -1305,11 +1305,13 @@ def field_op(w: Walk, st: State, e: Call, vid: str) -> None:
                    frozenset((rop_layouts.SLOT_ALIAS, "Object.type")))
         # A borrow of the dictionary the pointer holds: it dies at any heap kill
         st.refs[vid] = Ref(RefKind.interior, e.span, what)
-        if args[0] is not None and recipe_of(st, st.canonical(args[0]),
-                                             Fact.managed_dict_recipe) is None:
+        # A type with inline values has a managed dictionary
+        # (Py_TPFLAGS_INLINE_VALUES implies Py_TPFLAGS_MANAGED_DICT)
+        if args[0] is not None and all(recipe_of(st, st.canonical(args[0]), f) is None
+                                       for f in (Fact.managed_dict_recipe, Fact.values_recipe)):
             w.report(e.span, Rule.facts, f"{what} requires obj.TypeIs({expr_text(e.args[0])}, "
-                     "r) and fb.ManagedDictRecipe(r) of one recipe r, which no dominating "
-                     "fact proves")
+                     "r) and fb.ManagedDictRecipe(r) or fb.ValuesRecipe(r) of one recipe r, "
+                     "which no dominating fact proves")
     elif e.callee == FB_LOAD:
         t = name_type(w, e.args[0].name) if isinstance(e.args[0], Name) else None
         lay = lays.of_schema_type(t) if isinstance(t, SchemaType) else None

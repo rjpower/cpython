@@ -190,19 +190,54 @@ macro fb.AdmittedStoreShape(%f: Fb<Attr>)
   cf.Exit absent
 }
 
-// The owner has no dictionary, its inline values are valid, and a store
-// that fills a vacant slot has the shape transition to follow
-extern primitive obj.StoreValuesReady(%o: Obj, %r: Recipe<Attr>)
+// Under shapes: filling the vacant slot needs a shape transition that does
+// not exist yet; the generic store adds it
+extern primitive obj.ShapeTransitionMissing(%o: Obj, %r: Recipe<Attr>)
   -> Bool
   effects(reads)
+  requires(obj.TypeIs(o, r), fb.ValuesRecipe(r))
+  c _PyAttr_ShapeTransitionMissing as bool
+  evidence(
+    review: "The transition check of the old _STORE_ATTR_INSTANCE_VALUE: _PyShape_TransitionMissing"
+            "of the owner's shape and the slot's index; false without Py_SHAPES.",
+    contract: "Reads the owner's shape and its type's shape tree; no memory write, no callee.");
+
+// The owner has no dictionary, its inline values are valid, and a store
+// that fills a vacant slot has the shape transition to follow.
+// @store_instance_locked checks it again under the owner's lock.
+macro obj.StoreValuesReady(%o: Obj, %r: Recipe<Attr>)
+  -> Bool
+  effects(reads)
+  feedback()
   requires(obj.TypeIs(o, r))
   test(obj.HasValues(o))
-  c _PyAttr_StoreValuesReady as bool
-  evidence(
-    review: "The old _GUARD_DORV_NO_DICT and the transition check of _STORE_ATTR_INSTANCE_VALUE:"
-            "no dictionary and obj.HasValues(o).",
-    contract: "Reads the owner's dictionary pointer, the valid byte and the shape tree; no memory"
-              "write, no callee.");
+  c _PyAttr_StoreValuesReady
+{
+^entry:
+  %is_values_recipe = fb.IsValuesRecipe %r : Bool
+  cf.Branch %is_values_recipe -> ^Values, ^No
+^Values:
+  %d = obj.ManagedDict %o : Obj<Dict>
+  %no_dict = arith.Eq %d, 0 : Bool
+  cf.Branch %no_dict -> ^NoDict, ^No
+^NoDict:
+  %valid_inline_values = obj.ValidInlineValues %o, %r : Bool
+  cf.Branch %valid_inline_values -> ^Valid, ^No
+^Valid:
+  %shapes_built = obj.ShapesBuilt : Bool
+  cf.Branch %shapes_built -> ^Shapes, ^Yes
+^Shapes:
+  %item = obj.ValueSlot %o, %r : Maybe<B>
+  %present = val.Present %item : Bool
+  cf.Branch %present -> ^Yes, ^Vacant
+^Vacant:
+  %missing = obj.ShapeTransitionMissing %o, %r : Bool
+  cf.Branch %missing -> ^No, ^Yes
+^Yes:
+  cf.Exit true
+^No:
+  cf.Exit false
+}
 
 // The owner's shape is the recipe's and the slot is filled (Shape) or
 // vacant (ShapeAdd)

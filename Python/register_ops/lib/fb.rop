@@ -1,0 +1,46 @@
+// Feedback: the entry kinds and the tests of the evidence that recipes carry
+// (jit.md §3.2).  A reader copies a recipe out of the site's entry; an arm
+// that only one kind of receiver type nominates says so in a recipe field,
+// as a constant, and these tests read it back (the C compiler folds them).
+
+// The read kinds of an attribute entry (_Py_FB_READ_*): 0 is a plain read
+enum FbRead(PLAIN, SHAPE);
+
+// The recipe was recorded on a type with inline values.  Its readers set the
+// flag as a constant, so the C compiler folds this test.
+macro fb.IsValuesRecipe(%r: Recipe<Attr>)
+  -> Bool
+  effects()
+  feedback()
+  test(fb.ValuesRecipe(r))
+{
+^entry:
+  %values = fb.Load %r, values_layout : Bool
+  cf.Exit %values
+}
+
+// The recipe is a shape read
+macro fb.IsShapeRead(%r: Recipe<Attr>)
+  -> Bool
+  effects()
+  feedback()
+  test(fb.ShapeRead(r))
+{
+^entry:
+  %read = fb.Load %r, read_kind : U32
+  %shape_read = arith.Eq %read, FbRead.SHAPE : Bool
+  cf.Exit %shape_read
+}
+
+// The recipe was recorded on a type with a managed dictionary, which the
+// hint readers set as a constant
+macro fb.IsManagedDictRecipe(%r: Recipe<Attr>)
+  -> Bool
+  effects()
+  feedback()
+  test(fb.ManagedDictRecipe(r))
+{
+^entry:
+  %managed = fb.Load %r, managed_dict : Bool
+  cf.Exit %managed
+}

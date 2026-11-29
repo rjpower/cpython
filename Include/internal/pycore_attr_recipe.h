@@ -36,6 +36,7 @@ typedef struct {
     uint32_t read_kind;         // _Py_FB_READ_*
     uint32_t shape_to;          // a store that adds the attribute: the shape after it
     bool values_layout;         // a method row whose receiver has inline values
+    bool managed_dict;          // a hint row: the receiver's type has a managed dict
     _PyValueGuarded class_value;    // the cached method or class value
 } _PyAttrRecipe;
 
@@ -111,7 +112,8 @@ _PyAttr_PolyShape(const _PyInterpreterFrame *frame, const _PyFbAttr *fb,
     out->aux = poly->aux[i];
     out->offset = poly->index[i];
     out->read_kind = _Py_FB_READ_SHAPE;
-    out->values_layout = false;
+    // A shape row is of a type with inline values (fb.ValuesRecipe)
+    out->values_layout = true;
     return true;
 #else
     (void)frame; (void)fb; (void)o; (void)out;
@@ -142,40 +144,9 @@ _PyAttr_PolyMethod(const _PyInterpreterFrame *frame, const _PyFbAttr *fb,
 }
 
 static inline bool
-_PyAttr_ShapeCurrent(PyObject *o, _PyAttrRecipe r)
-{
-#ifdef Py_SHAPES
-    return _PyObject_Shape(o) == r.aux;
-#else
-    (void)o; (void)r;
-    return false;
-#endif
-}
-
-static inline PyValueBorrow
-_PyAttr_BorrowMethod(_PyAttrRecipe r)
-{
-    return _PyValueGuarded_Load(r.class_value);
-}
-
-static inline bool
 _PyAttr_InstanceVersion(PyObject *o, _PyAttrRecipe r)
 {
     return FT_ATOMIC_LOAD_UINT_RELAXED(Py_TYPE(o)->tp_version_tag) == r.type_version;
-}
-
-static inline PyValueBorrow
-_PyAttr_BorrowValueSlotFilled(PyObject *o, _PyAttrRecipe r)
-{
-    PyValueBorrow found = PyValue_Borrow(*_PyObject_ValueSlot(o, r.offset));
-    assert(!PyValue_IsNull(found));
-    return found;
-}
-
-static inline PyValueBorrow
-_PyAttr_BorrowValueSlot(PyObject *o, _PyAttrRecipe r)
-{
-    return PyValue_Borrow(*_PyObject_ValueSlot(o, r.offset));
 }
 
 /* Stores.  The arms guard first, without the lock, so that a word that
@@ -187,80 +158,24 @@ _PyAttr_BorrowValueSlot(PyObject *o, _PyAttrRecipe r)
    not taken or a check fails; the arm then runs the generic store.  With the
    GIL the lock is always taken and the checks cannot fail. */
 
-/* The owner has no dictionary, its inline values are valid and, under
-   shapes, a store that fills a vacant slot has its transition */
+/* Under shapes: filling the vacant slot at the recipe's offset needs a
+   transition that the owner's shape does not have yet (a store that must not
+   grow metadata leaves it to the generic one) */
 static inline bool
-_PyAttr_StoreValuesReady(PyObject *o, _PyAttrRecipe r)
+_PyAttr_ShapeTransitionMissing(PyObject *o, _PyAttrRecipe r)
 {
-    assert(Py_TYPE(o)->tp_flags & Py_TPFLAGS_INLINE_VALUES);
-    if (_PyObject_GetManagedDict(o) || !_PyAttr_ValidInlineValues(o)) {
-        return false;
-    }
 #ifdef Py_SHAPES
+    PyDictValues *values = _PyObject_InlineValues(o);
     PyValue *slot = _PyObject_ValueSlot(o, r.offset);
-    if (PyValue_IsNull(*slot)) {
-        PyDictValues *values = _PyObject_InlineValues(o);
-        if (_PyShape_TransitionMissing(Py_TYPE(o), values->shape,
-                                       slot - values->values))
-        {
-            return false;
-        }
-    }
+    return _PyShape_TransitionMissing(Py_TYPE(o), values->shape, slot - values->values);
 #else
+    (void)o;
     (void)r;
+    return false;
 #endif
-    return true;
 }
 
-/* The owner's shape is the recipe's and the recipe's slot is filled (a
-   store replaces it) or vacant (a store adds it).  The shape proves this
-   for an entry written for this handler; the test of the slot keeps a
-   store from filling a filled slot when the entry was rewritten for
-   another nomination. */
-static inline bool
-_PyAttr_StoreShapeFilled(PyObject *o, _PyAttrRecipe r)
-{
-    return _PyAttr_ShapeCurrent(o, r)
-        && !PyValue_IsNull(*_PyObject_ValueSlot(o, r.offset));
-}
-
-static inline bool
-_PyAttr_StoreShapeVacant(PyObject *o, _PyAttrRecipe r)
-{
-    return _PyAttr_ShapeCurrent(o, r)
-        && PyValue_IsNull(*_PyObject_ValueSlot(o, r.offset));
-}
-
-/* The managed dict has an entry at the recipe's hint whose key is the name
-   and which holds a value, in split or combined keys, and the dict has no
-   watchers (their notification may run Python). */
-static inline bool
-_PyAttr_HintStoreReady(PyObject *o, PyObject *name, _PyAttrRecipe r)
-{
-    assert(Py_TYPE(o)->tp_flags & Py_TPFLAGS_MANAGED_DICT);
-    PyDictObject *dict = _PyObject_GetManagedDict(o);
-    if (dict == NULL) {
-        return false;
-    }
-    assert(PyDict_CheckExact((PyObject *)dict));
-    PyDictKeysObject *dk = dict->ma_keys;
-    if (r.offset >= (size_t)FT_ATOMIC_LOAD_SSIZE_RELAXED(dk->dk_nentries) ||
-        dk->dk_kind == DICT_KEYS_GENERAL)
-    {
-        return false;
-    }
-    PyDictUnicodeEntry *ep = DK_UNICODE_ENTRIES(dk) + r.offset;
-    if (FT_ATOMIC_LOAD_PTR_RELAXED(ep->me_key) != name) {
-        return false;
-    }
-    // A split table keeps its values, such as an object's inline values,
-    // apart from its keys.
-    PyValue *slot = dict->ma_values == NULL ?
-        &ep->me_value : &dict->ma_values->values[r.offset];
-    return !PyValue_IsNull(*slot) && !(dict->_ma_watcher_tag & DICT_WATCHER_MASK);
-}
-
-/* The slot of the hinted entry: the guards of _PyAttr_HintStoreReady hold */
+/* The slot of the hinted entry: the guards of obj.HintStoreReady hold */
 static inline PyValue *
 _PyAttr_HintedSlot(PyObject *o, _PyAttrRecipe r)
 {
@@ -269,45 +184,29 @@ _PyAttr_HintedSlot(PyObject *o, _PyAttrRecipe r)
     return dict->ma_values == NULL ? &ep->me_value : &dict->ma_values->values[r.offset];
 }
 
-/* true with the previous owner when the slot was filled; false when it was
-   vacant, which adds the attribute: insertion order and shape follow */
-static inline bool
-_PyAttr_StoreInstanceValue(PyValueBorrow owner, _PyAttrRecipe r, PyValue x,
-                           PyValue *old)
+/* After obj.StoreInstanceLocked filled a vacant slot: the slot joins the
+   insertion order, and under shapes the owner follows its transition */
+static inline void
+_PyAttr_AppendValuesSlot(PyValueBorrow owner, _PyAttrRecipe r)
 {
     PyObject *o = PyValue_AsKnownObjectBorrow(owner);
-    PyValue *slot = _PyObject_ValueSlot(o, r.offset);
-    PyValue previous = _PyValueSlot_Exchange(slot, x);
-    if (!PyValue_IsNull(previous)) {
-        *old = previous;
-        return true;
-    }
     PyDictValues *values = _PyObject_InlineValues(o);
-    Py_ssize_t index = slot - values->values;
+    Py_ssize_t index = _PyObject_ValueSlot(o, r.offset) - values->values;
     _PyDictValues_AddToInsertionOrder(values, index);
 #ifdef Py_SHAPES
     _PyDictValues_SetShape(values,
         _PyShape_FindTransition(Py_TYPE(o), values->shape, index));
 #endif
-    return false;
 }
 
-/* The shape proves the slot filled */
-static inline PyValue
-_PyAttr_StoreShapeSlot(PyValueBorrow owner, _PyAttrRecipe r, PyValue x)
-{
-    PyObject *o = PyValue_AsKnownObjectBorrow(owner);
-    return _PyValueSlot_ExchangeFilled(_PyObject_ValueSlot(o, r.offset), x);
-}
-
-/* The shape proves the slot vacant */
+/* The slot that obj.FillSlot filled joins the insertion order, and the owner
+   takes the recipe's shape */
 static inline void
-_PyAttr_StoreShapeAdd(PyValueBorrow owner, _PyAttrRecipe r, PyValue x)
+_PyAttr_AppendShapeSlot(PyValueBorrow owner, _PyAttrRecipe r)
 {
     PyObject *o = PyValue_AsKnownObjectBorrow(owner);
-    PyValue *slot = _PyObject_ValueSlot(o, r.offset);
-    _PyValueSlot_Fill(slot, x);
     PyDictValues *values = _PyObject_InlineValues(o);
+    PyValue *slot = _PyObject_ValueSlot(o, r.offset);
     _PyDictValues_AddToInsertionOrder(values, slot - values->values);
     _PyDictValues_SetShape(values, (uint8_t)r.shape_to);
 }
@@ -319,91 +218,17 @@ _PyAttr_StoreHinted(PyValueBorrow owner, _PyAttrRecipe r, PyValueBorrow x)
     return _PyValueSlot_ExchangeFilled(_PyAttr_HintedSlot(o, r), PyValue_DUP(x));
 }
 
-/* A member slot: true with the previous owner when it held one */
+/* Free-threaded: a dictionary that another thread owns is read without its
+   lock only once it is shared, as its keys are then freed through QSBR */
 static inline bool
-_PyAttr_StoreMemberSlot(PyValueBorrow owner, _PyAttrRecipe r, PyValue x,
-                        PyValue *old)
+_PyDict_ReadableUnlocked(PyDictObject *dict)
 {
-    PyObject *o = PyValue_AsKnownObjectBorrow(owner);
-    PyValue previous = _PyValueSlot_Exchange(_PyObject_ValueSlot(o, r.offset), x);
-    *old = previous;
-    return !PyValue_IsNull(previous);
-}
-
-/* The module's entry at the recipe's index while its keys have the recipe's
-   version; NULL (absent) otherwise */
-static inline PyValueBorrow
-_PyAttr_ModuleEntry(PyObject *o, _PyAttrRecipe r)
-{
-    PyDictObject *dict = (PyDictObject *)((PyModuleObject *)o)->md_dict;
-    assert(dict != NULL);
-    PyDictKeysObject *keys = FT_ATOMIC_LOAD_PTR_ACQUIRE(dict->ma_keys);
-    if (FT_ATOMIC_LOAD_UINT32_RELAXED(keys->dk_version) != r.aux) {
-        return PyValue_Borrow(PyValue_NULL);
-    }
-    assert(keys->dk_kind == DICT_KEYS_UNICODE);
-    if (r.offset >= (size_t)FT_ATOMIC_LOAD_SSIZE_RELAXED(keys->dk_nentries)) {
-        return PyValue_Borrow(PyValue_NULL);
-    }
-    return PyValue_Borrow(DK_UNICODE_ENTRIES(keys)[r.offset].me_value);
-}
-
-/* The managed dict's entry at the recipe's hint when its key is the name;
-   NULL (absent) otherwise */
-static inline PyValueBorrow
-_PyAttr_HintedEntry(PyObject *o, PyObject *name, _PyAttrRecipe r)
-{
-    PyValueBorrow none = PyValue_Borrow(PyValue_NULL);
-    assert(Py_TYPE(o)->tp_flags & Py_TPFLAGS_MANAGED_DICT);
-    PyDictObject *dict = _PyObject_GetManagedDict(o);
-    if (dict == NULL) {
-        return none;
-    }
-    PyDictKeysObject *dk = FT_ATOMIC_LOAD_PTR(dict->ma_keys);
-    assert(PyDict_CheckExact((PyObject *)dict));
 #ifdef Py_GIL_DISABLED
-    if (!_Py_IsOwnedByCurrentThread((PyObject *)dict) && !_PyObject_GC_IS_SHARED(dict)) {
-        return none;
-    }
+    return _Py_IsOwnedByCurrentThread((PyObject *)dict) || _PyObject_GC_IS_SHARED(dict);
+#else
+    (void)dict;
+    return true;
 #endif
-    if (r.offset >= (size_t)FT_ATOMIC_LOAD_SSIZE_RELAXED(dk->dk_nentries)
-        || dk->dk_kind != DICT_KEYS_UNICODE)
-    {
-        return none;
-    }
-    PyDictUnicodeEntry *ep = DK_UNICODE_ENTRIES(dk) + r.offset;
-    if (FT_ATOMIC_LOAD_PTR_RELAXED(ep->me_key) != name) {
-        return none;
-    }
-    return PyValue_Borrow(ep->me_value);
-}
-
-/* A _Py_T_OBJECT member or __class__: a PyObject * field of the owner; NULL
-   (absent) when the field is NULL */
-static inline PyValueBorrow
-_PyAttr_BorrowPointerSlot(PyObject *o, _PyAttrRecipe r)
-{
-    PyObject *field = *(PyObject **)((char *)o + r.offset);
-    if (field == NULL) {
-        return PyValue_Borrow(PyValue_NULL);
-    }
-    return PyValue_Borrow(PyValue_FromObjectBorrow(field));
-}
-
-/* The owner is a class with the recipe's own version, and a metaclass with
-   the recipe's version when the nomination required one */
-static inline bool
-_PyAttr_ClassCurrent(PyObject *o, _PyAttrRecipe r)
-{
-    if (!PyType_Check(o)) {
-        return false;
-    }
-    assert(r.aux != 0);
-    if (FT_ATOMIC_LOAD_UINT_RELAXED(((PyTypeObject *)o)->tp_version_tag) != r.aux) {
-        return false;
-    }
-    return r.type_version == 0
-        || FT_ATOMIC_LOAD_UINT_RELAXED(Py_TYPE(o)->tp_version_tag) == r.type_version;
 }
 
 /* Whether the build has the global interpreter lock (the constant
@@ -413,14 +238,6 @@ _PyAttr_ClassCurrent(PyObject *o, _PyAttrRecipe r)
 #else
 #  define _PyAttr_GIL_BUILT 1
 #endif
-
-/* The receiver has a dictionary slot that holds no dictionary yet */
-static inline bool
-_PyAttr_LazyDictAbsent(PyObject *o, _PyAttrRecipe r)
-{
-    char *ptr = (char *)o + MANAGED_DICT_OFFSET + r.offset;
-    return FT_ATOMIC_LOAD_PTR_ACQUIRE(*(PyObject **)ptr) == NULL;
-}
 
 /* The function that the recipe's classmethod wraps; NULL (absent) unless it
    is a Python function.  __init__ can replace the wrapped callable without

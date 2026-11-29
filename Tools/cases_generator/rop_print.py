@@ -18,7 +18,7 @@ from rop_model import (RESULT_CASE, Arm, flat_stmts, Binding, BoolLit, Branch, C
                        Result, Returns, RopError, ScalarType, SchemaType, SchemaVar,
                        SourceFile, SpanLit, Stmt, Target, Term, Type, WrapType, ArrayKind,
                        FactDecl, FieldRef, FieldType, InlineKind, Layout, LayoutField,
-                       LayoutRef, LayoutType, PtrKind, WordKind)
+                       LayoutRef, LayoutType, PtrKind, WordKind, GuardedKind)
 from rop_ssa import temp_hint
 
 WIDTH = 100
@@ -549,6 +549,8 @@ def field_type_text(k: FieldType | ArrayKind | LayoutRef) -> str:
         return k.scalar.value
     if isinstance(k, HandleType):
         return k.handle.value
+    if isinstance(k, GuardedKind):
+        return "G"
     if isinstance(k, WordKind):
         word = "V" if k.owned else "B"
         return f"Maybe<{word}>" if k.optional else word

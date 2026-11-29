@@ -927,18 +927,6 @@ _PyRop_FrameExecInit(_PyInterpreterFrame *child, _PyFbCallee *callee)
 }
 
 static inline bool
-_PyRop_ClassVersion(PyValueBorrow fn, const _PyFbCall *fb)
-{
-    if (!_PyRop_IsObject(fn) || fb->type_version == 0) {
-        return false;
-    }
-    PyObject *object = PyValue_AsKnownObjectBorrow(fn);
-    return PyType_Check(object) &&
-        FT_ATOMIC_LOAD_UINT32_RELAXED(((PyTypeObject *)object)->tp_version_tag) ==
-            fb->type_version;
-}
-
-static inline bool
 _PyRop_InitFrameReady(PyThreadState *tstate, PyValueBorrow fn)
 {
     PyHeapTypeObject *cls = (PyHeapTypeObject *)PyValue_AsKnownObjectBorrow(fn);
@@ -1983,12 +1971,6 @@ _PyRop_CloseCompletedReceiver(PyValue receiver)
     _PyValue_XCloseDraining(receiver);
 }
 
-static inline bool
-_PyRop_CursorPresent(PyValueBorrow cursor)
-{
-    return !PyValue_IsNull(cursor);
-}
-
 Py_NO_INLINE _PyStatusValue
 _PyRop_SendVirtual(PyValueBorrow receiver, PyValueBorrow cursor, PyValue *next);
 
@@ -2276,46 +2258,6 @@ _PyRop_DictFirstProbe(PyValueBorrow v, PyValueBorrow k, PyValue *out)
         return false;
     }
     *out = hit;
-    return true;
-}
-
-/* The old STORE_ATTR_INSTANCE_VALUE: lock the owner, check the type version
-   and the inline values again, store.  true with the previous owner, which
-   is NULL when the store added the attribute. */
-static inline bool
-_PyRop_StoreInstanceLocked(PyValueBorrow owner, _PyAttrRecipe r,
-                            PyValueBorrow x, PyValue *old)
-{
-    PyObject *o = PyValue_AsKnownObjectBorrow(owner);
-    if (!LOCK_OBJECT(o)) {
-        return false;
-    }
-    if (!_PyAttr_InstanceVersion(o, r) || !_PyAttr_StoreValuesReady(o, r)) {
-        UNLOCK_OBJECT(o);
-        return false;
-    }
-    *old = PyValue_NULL;
-    _PyAttr_StoreInstanceValue(owner, r, PyValue_DUP(x), old);
-    UNLOCK_OBJECT(o);
-    return true;
-}
-
-/* The old STORE_ATTR_SLOT: lock the owner, check the type version again,
-   store.  true with the previous owner, which is NULL for a vacant slot. */
-static inline bool
-_PyRop_StoreMemberLocked(PyValueBorrow owner, _PyAttrRecipe r,
-                          PyValueBorrow x, PyValue *old)
-{
-    PyObject *o = PyValue_AsKnownObjectBorrow(owner);
-    if (!LOCK_OBJECT(o)) {
-        return false;
-    }
-    if (!_PyAttr_InstanceVersion(o, r)) {
-        UNLOCK_OBJECT(o);
-        return false;
-    }
-    _PyAttr_StoreMemberSlot(owner, r, PyValue_DUP(x), old);
-    UNLOCK_OBJECT(o);
     return true;
 }
 

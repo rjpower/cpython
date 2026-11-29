@@ -285,15 +285,31 @@ extern helper @release_callable(%f: Frame, fn: Src, a: Args)
 
 // A class call that runs the class's cached __init__ in a frame
 
-extern helper @class_version(%fn: B, %f: Fb<Call>)
+// fn is a class whose version is the site's type version, which is not 0
+macro obj.ClassVersion(%fn: B, %f: Fb<Call>)
   -> Bool
-  effects(reads)
+  effects(reads(Object.type, Type.flags, Type.version))
   feedback(read(entry.type_version))
-  c _PyRop_ClassVersion as bool
-  evidence(
-    review: "P4. ceval.c: fn is a type whose tp_version_tag is the site's type_version, which is"
-            "not 0 (_CHECK_OBJECT).",
-    contract: "Reads the word and the type; no memory, no failure.");
+{
+^entry:
+  %is_object = val.IsObject %fn : Bool
+  cf.Branch %is_object -> ^Object, ^No
+^Object:
+  %want = fb.Load %f, type_version : U32
+  %live = arith.Ne %want, 0 : Bool
+  cf.Branch %live -> ^Live, ^No
+^Live:
+  %o = val.AsObject %fn : Obj
+  %is_type = obj.IsType %o : Bool
+  cf.Branch %is_type -> ^Type, ^No
+^Type:
+  %t = obj.As %o, Type : Obj<Type>
+  %version = obj.LoadField %t, Type.version : U32
+  %same = arith.Eq %version, %want : Bool
+  cf.Exit %same
+^No:
+  cf.Exit false
+}
 
 extern helper @init_frame_ready(%t: Thread, %fn: B)
   -> Bool
@@ -1030,7 +1046,7 @@ arm py.Call.Init split
   %self_absent = frame.SelfAbsent %frame, args : Bool
   cf.Check %self_absent
   %fn_v = frame.Use fn : B
-  %class_version = call.Leaf @class_version(%fn_v, %fb) : Bool
+  %class_version = obj.ClassVersion %fn_v, %fb : Bool
   cf.Check %class_version
   %fn_v1 = frame.Use fn : B
   %init_frame_ready = call.Leaf @init_frame_ready(%thread, %fn_v1) : Bool

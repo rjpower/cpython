@@ -183,59 +183,182 @@ macro fb.AdmittedStoreShape(%f: Fb<Attr>)
   %slot = fb.Load %f, offset : U32
   %next_shape = fb.Load %f, shape_to : U32
   %r = fb.MakeRecipe {AttrRecipe.type_version = %tv, AttrRecipe.aux = %owner_shape,
-      AttrRecipe.offset = %slot, AttrRecipe.shape_to = %next_shape} : Recipe<Attr>
+      AttrRecipe.offset = %slot, AttrRecipe.shape_to = %next_shape,
+      AttrRecipe.values_layout = true} : Recipe<Attr>
   cf.Exit hit(%r)
 ^Absent:
   cf.Exit absent
 }
 
-// The owner has no dictionary, its inline values are valid, and a store
-// that fills a vacant slot has the shape transition to follow
-extern primitive obj.StoreValuesReady(%o: Obj, %r: Recipe<Attr>)
+// Under shapes: filling the vacant slot needs a shape transition that does
+// not exist yet; the generic store adds it
+extern primitive obj.ShapeTransitionMissing(%o: Obj, %r: Recipe<Attr>)
   -> Bool
   effects(reads)
+  requires(obj.TypeIs(o, r), fb.ValuesRecipe(r))
+  c _PyAttr_ShapeTransitionMissing as bool
+  evidence(
+    review: "The transition check of the old _STORE_ATTR_INSTANCE_VALUE: _PyShape_TransitionMissing"
+            "of the owner's shape and the slot's index; false without Py_SHAPES.",
+    contract: "Reads the owner's shape and its type's shape tree; no memory write, no callee.");
+
+// The owner has no dictionary, its inline values are valid, and a store
+// that fills a vacant slot has the shape transition to follow.
+// obj.StoreInstanceLocked checks it again under the owner's lock.
+macro obj.StoreValuesReady(%o: Obj, %r: Recipe<Attr>)
+  -> Bool
+  effects(reads)
+  feedback()
   requires(obj.TypeIs(o, r))
   test(obj.HasValues(o))
-  c _PyAttr_StoreValuesReady as bool
-  evidence(
-    review: "The old _GUARD_DORV_NO_DICT and the transition check of _STORE_ATTR_INSTANCE_VALUE.",
-    contract: "Reads the owner's dictionary pointer, the valid byte and the shape tree; no memory"
-              "write, no callee.");
+{
+^entry:
+  %is_values_recipe = fb.IsValuesRecipe %r : Bool
+  cf.Branch %is_values_recipe -> ^Values, ^No
+^Values:
+  %d = obj.ManagedDict %o : Obj<Dict>
+  %no_dict = arith.Eq %d, 0 : Bool
+  cf.Branch %no_dict -> ^NoDict, ^No
+^NoDict:
+  %valid_inline_values = obj.ValidInlineValues %o, %r : Bool
+  cf.Branch %valid_inline_values -> ^Valid, ^No
+^Valid:
+  %shapes_built = obj.ShapesBuilt : Bool
+  cf.Branch %shapes_built -> ^Shapes, ^Yes
+^Shapes:
+  %item = obj.ValueSlot %o, %r : Maybe<B>
+  %present = val.Present %item : Bool
+  cf.Branch %present -> ^Yes, ^Vacant
+^Vacant:
+  %missing = obj.ShapeTransitionMissing %o, %r : Bool
+  cf.Branch %missing -> ^No, ^Yes
+^Yes:
+  cf.Exit true
+^No:
+  cf.Exit false
+}
 
 // The owner's shape is the recipe's and the slot is filled (Shape) or
 // vacant (ShapeAdd)
-extern primitive obj.StoreShapeFilled(%o: Obj, %r: Recipe<Attr>)
+// The shape proves this for an entry written for the arm; the test of the
+// slot keeps a store from filling a filled slot when the entry was rewritten
+// for another nomination.
+macro obj.StoreShapeFilled(%o: Obj, %r: Recipe<Attr>)
   -> Bool
-  effects(reads)
+  effects(reads(Object.type, Type.basicsize, InlineValues.shape, Slot.*))
+  feedback()
   requires(obj.TypeIs(o, r))
-  test(obj.HasValues(o))
-  c _PyAttr_StoreShapeFilled as bool
-  evidence(
-    review: "shape_current plus a test that the slot holds a value.",
-    contract: "Two loads; no memory write, no callee.");
+  test(obj.ShapeIs(o, r), obj.SlotFilled(o, r))
+{
+^entry:
+  %shape_current = obj.ShapeCurrent %o, %r : Bool
+  cf.Branch %shape_current -> ^Shape, ^No
+^Shape:
+  %item = obj.ValueSlot %o, %r : Maybe<B>
+  %present = val.Present %item : Bool
+  cf.Exit %present
+^No:
+  cf.Exit false
+}
 
-extern primitive obj.StoreShapeVacant(%o: Obj, %r: Recipe<Attr>)
+macro obj.StoreShapeVacant(%o: Obj, %r: Recipe<Attr>)
   -> Bool
-  effects(reads)
+  effects(reads(Object.type, Type.basicsize, InlineValues.shape, Slot.*))
+  feedback()
   requires(obj.TypeIs(o, r))
-  test(obj.HasValues(o))
-  c _PyAttr_StoreShapeVacant as bool
-  evidence(
-    review: "shape_current plus a test that the slot is NULL.",
-    contract: "Two loads; no memory write, no callee.");
+  test(obj.ShapeIs(o, r), obj.SlotVacant(o, r))
+{
+^entry:
+  %shape_current = obj.ShapeCurrent %o, %r : Bool
+  cf.Branch %shape_current -> ^Shape, ^No
+^Shape:
+  %item = obj.ValueSlot %o, %r : Maybe<B>
+  %present = val.Present %item : Bool
+  cf.Branch %present -> ^No, ^Yes
+^Yes:
+  cf.Exit true
+^No:
+  cf.Exit false
+}
 
-// The managed dictionary has an unwatched entry at the recipe's hint whose
-// key is the name.  A dictionary with watchers declines: its notification
-// may run Python, which Generic runs.
-extern primitive obj.HintStoreReady(%o: Obj, %n: Name, %r: Recipe<Attr>)
+// The slot of the entry of dictionary d at the recipe's hint, when its key is
+// the name and it holds a value, in split or combined keys, and d has no
+// watchers (their notification may run Python, which Generic runs): the
+// split table's values and the index, or the combined table's entry
+macro obj.HintedSlot(%d: Obj<Dict>, %n: Name, %r: Recipe<Attr>)
+  cases(split(%values: Obj<InlineValues>, %i: U32), combined(%e: Obj<UnicodeEntry>), absent())
+  effects(reads(Dict.keys, Dict.values, Dict.watcher_tag, DictKeys.nentries, DictKeys.kind,
+                DictKeys.index_bytes, UnicodeEntry.key, UnicodeEntry.value, InlineValues.values))
+  feedback()
+{
+^entry:
+  %k = obj.LoadField %d, Dict.keys : Obj<DictKeys>
+  %i = fb.Load %r, offset : U32
+  %has_entry = obj.HasEntry %k, %i : Bool
+  cf.Branch %has_entry -> ^In, ^No
+^In:
+  %is_unicode_keys = obj.IsUnicodeKeys %k : Bool
+  cf.Branch %is_unicode_keys -> ^Unicode, ^No
+^Unicode:
+  %e = obj.UnicodeEntry %k, %i : Obj<UnicodeEntry>
+  %key = obj.LoadField %e, UnicodeEntry.key : Obj<Object>
+  %named = arith.Eq %key, %n : Bool
+  cf.Branch %named -> ^Named, ^No
+^Named:
+  %tag = obj.LoadField %d, Dict.watcher_tag : U64
+  %mask = obj.DictWatcherMask : U64
+  %watched = arith.And %tag, %mask : U64
+  %unwatched = arith.Eq %watched, 0 : Bool
+  cf.Branch %unwatched -> ^Unwatched, ^No
+^Unwatched:
+  // A split table keeps its values, such as an object's inline values,
+  // apart from its keys
+  %values = obj.LoadField %d, Dict.values : Obj<InlineValues>
+  %split = arith.Ne %values, 0 : Bool
+  cf.Branch %split -> ^Split, ^Combined
+^Split:
+  %split_item = obj.LoadField %values, InlineValues.values[%i] : Maybe<B>
+  %present = val.Present %split_item : Bool
+  cf.Branch %present -> ^SplitFilled, ^No
+^SplitFilled:
+  cf.Exit split(%values, %i)
+^Combined:
+  %item = obj.LoadField %e, UnicodeEntry.value : Maybe<B>
+  %present2 = val.Present %item : Bool
+  cf.Branch %present2 -> ^CombinedFilled, ^No
+^CombinedFilled:
+  cf.Exit combined(%e)
+^No:
+  cf.Exit absent
+}
+
+// The managed dictionary has a hinted slot (obj.HintedSlot).
+// @store_hinted_locked checks it again under the dictionary's lock.
+macro obj.HintStoreReady(%o: Obj, %n: Name, %r: Recipe<Attr>)
   -> Bool
-  effects(reads)
+  effects(reads(Slot.*, Object.type, Dict.keys, Dict.values, Dict.watcher_tag,
+                DictKeys.nentries, DictKeys.kind, DictKeys.index_bytes, UnicodeEntry.key,
+                UnicodeEntry.value, InlineValues.values))
+  feedback()
   requires(obj.TypeIs(o, r))
-  c _PyAttr_HintStoreReady as bool
-  evidence(
-    review: "The guards of the old _STORE_ATTR_WITH_HINT: the dict, the hinted entry's key, a"
-            "value in the slot, no watcher.",
-    contract: "Reads the dictionary; no memory write, no callee.");
+  c _PyAttr_HintStoreReady
+{
+^entry:
+  %is_managed_dict_recipe = fb.IsManagedDictRecipe %r : Bool
+  cf.Branch %is_managed_dict_recipe -> ^Managed, ^No
+^Managed:
+  %d = obj.ManagedDict %o : Obj<Dict>
+  %has_dict = arith.Ne %d, 0 : Bool
+  cf.Branch %has_dict -> ^Dict, ^No
+^Dict:
+  obj.HintedSlot %d, %n, %r -> split ^Split, combined ^Combined, absent ^No
+^Split(%values: Obj<InlineValues>, %i: U32):
+  cf.Exit true
+^Combined(%e: Obj<UnicodeEntry>):
+  cf.Exit true
+^No:
+  cf.Exit false
+}
 
 // The stores that the old handlers made under a lock: the owner's for the
 // inline values and the member slot, the dictionary's for a hinted entry.
@@ -244,29 +367,70 @@ extern primitive obj.HintStoreReady(%o: Obj, %n: Name, %r: Recipe<Attr>)
 // failed under it; nothing changed and x was not counted, so the arm runs
 // the generic store.  The previous owner is absent when the store added the
 // attribute.
-extern helper @store_instance_locked(%v: B, %r: Recipe<Attr>, %x: B)
+macro obj.StoreInstanceLocked(%v: B, %r: Recipe<Attr>, %x: B)
   cases(hit(%old: Maybe<O>), absent())
   effects(reads, writes)
-  c _PyRop_StoreInstanceLocked as bool_out_hit
+  feedback()
+  requires(val.IsObject(v))
+  locked(v) else absent
+{
+^entry:
+  %o = val.AsObject %v : Obj
+  %instance_version = obj.InstanceVersion %o, %r : Bool
+  cf.Branch %instance_version -> ^Current, ^Out
+^Current:
+  %store_values_ready = obj.StoreValuesReady %o, %r : Bool
+  cf.Branch %store_values_ready -> ^Store, ^Out
+^Store:
+  %y = own.Dup %x : O
+  %old = obj.StoreValueSlot %o, %r, %y : Maybe<O>
+  %owner_present = val.OwnerPresent %old : Bool
+  cf.Branch %owner_present -> ^Replaced, ^Added
+^Replaced:
+  cf.Exit hit(%old)
+^Added:
+  call.Leaf @append_values_slot(%v, %r) : Unit
+  cf.Exit hit(%old)
+^Out:
+  cf.Exit absent
+}
+
+// A store that filled a vacant inline value: the slot joins the insertion
+// order, and under shapes the owner follows the transition that
+// obj.StoreValuesReady found
+extern helper @append_values_slot(%v: B, %r: Recipe<Attr>)
+  -> Unit
+  effects(reads, writes)
+  c _PyAttr_AppendValuesSlot as unit
   evidence(
-    review: "The old STORE_ATTR_INSTANCE_VALUE: LOCK_OBJECT, _GUARD_TYPE_VERSION_LOCKED and"
-            "_GUARD_DORV_NO_DICT under the lock, the swap of the slot, AddToInsertionOrder and the"
-            "shape transition of a vacant one, UNLOCK_OBJECT.",
-    contract: "The owner and x are borrowed; a hit counts x. Nothing runs: no Python, no failure."
-              "The previous owner is the caller's to close.");
+    review: "The old STORE_ATTR_INSTANCE_VALUE after the store of a vacant slot:"
+            "_PyDictValues_AddToInsertionOrder and the shape transition.",
+    contract: "Writes the owner's insertion order, its size and its shape. No memory, no"
+              "callback.");
 
 // A member slot of the owner
-extern helper @store_member_locked(%v: B, %r: Recipe<Attr>, %x: B)
+macro obj.StoreMemberLocked(%v: B, %r: Recipe<Attr>, %x: B)
   cases(hit(%old: Maybe<O>), absent())
   effects(reads, writes)
-  c _PyRop_StoreMemberLocked as bool_out_hit
-  evidence(
-    review: "The old STORE_ATTR_SLOT: LOCK_OBJECT of the owner, the swap of the member,"
-            "UNLOCK_OBJECT, with the type version checked again under the lock.",
-    contract: "The owner and x are borrowed; a hit counts x. Nothing runs: no Python, no failure."
-              "The previous owner is the caller's to close.");
+  feedback()
+  requires(val.IsObject(v))
+  locked(v) else absent
+{
+^entry:
+  %o = val.AsObject %v : Obj
+  %instance_version = obj.InstanceVersion %o, %r : Bool
+  cf.Branch %instance_version -> ^Store, ^Out
+^Store:
+  %y = own.Dup %x : O
+  %old = obj.StoreMemberSlot %o, %r, %y : Maybe<O>
+  cf.Exit hit(%old)
+^Out:
+  cf.Exit absent
+}
 
-// The hinted entry of the managed dictionary
+// The hinted entry of the managed dictionary.  The lock is the dictionary's,
+// which the owner holds: a borrow of it cannot cross the store's writes into
+// a locked macro, so the row stays C.
 extern helper @store_hinted_locked(%v: B, %n: Name, %r: Recipe<Attr>, %x: B)
   cases(hit(%old: O), absent())
   effects(reads, writes)
@@ -277,23 +441,19 @@ extern helper @store_hinted_locked(%v: B, %n: Name, %r: Recipe<Attr>, %x: B)
     contract: "The owner and x are borrowed; a hit counts x. Nothing runs: no Python, no failure."
               "The previous owner is never NULL and the caller's to close.");
 
-extern helper @store_shape_slot(%v: B, %r: Recipe<Attr>, %x: O)
-  -> O
-  effects(reads, writes)
-  c _PyAttr_StoreShapeSlot as value
-  evidence(
-    review: "The old _STORE_ATTR_SHAPE: _PyValueSlot_ExchangeFilled.",
-    contract: "Takes x. The shape proves the slot filled, so the old owner is never NULL. No"
-              "callback.");
-
-extern helper @store_shape_add(%v: B, %r: Recipe<Attr>, %x: O)
+// After obj.FillSlot: the slot joins the insertion order of the owner's
+// inline values, and the owner takes the recipe's shape (shape_to).  The slot
+// is filled before the shape names it, so a reader that sees the new shape
+// reads a filled slot.
+extern helper @append_shape_slot(%v: B, %r: Recipe<Attr>)
   -> Unit
   effects(reads, writes)
-  c _PyAttr_StoreShapeAdd as unit
+  c _PyAttr_AppendShapeSlot as unit
   evidence(
-    review: "The old _STORE_ATTR_SHAPE_ADD: fill the vacant slot, add it to the insertion order,"
-            "set the shape.",
-    contract: "Takes x. The shape proves the slot vacant. No callback.");
+    review: "The old _STORE_ATTR_SHAPE_ADD after the fill: _PyDictValues_AddToInsertionOrder,"
+            "then _PyDictValues_SetShape.",
+    contract: "Writes the owner's insertion order, its size and its shape. No memory, no"
+              "callback.");
 
 arm py.AttrWrite.Instance inline entry(instance)
   effects(runs_python, raises, reads, writes, releases)
@@ -301,7 +461,7 @@ arm py.AttrWrite.Instance inline entry(instance)
   exits(next, miss, raise)
 {
 ^entry:
-  fb.AdmittedInstanceSlot %fb -> hit ^Check, absent miss
+  fb.AdmittedValuesSlot %fb -> hit ^Check, absent miss
 ^Check(%r: Recipe<Attr>):
   %present_src = call.Leaf @present_src(value) : Bool
   cf.Check %present_src
@@ -314,7 +474,7 @@ arm py.AttrWrite.Instance inline entry(instance)
   %store_values_ready = obj.StoreValuesReady %o, %r : Bool
   cf.Check %store_values_ready
   %w = frame.Use value : B
-  call.Leaf @store_instance_locked(%v, %r, %w) -> hit ^Stored, absent ^Slow
+  obj.StoreInstanceLocked %v, %r, %w -> hit ^Stored, absent ^Slow
 ^Stored(%old: Maybe<O>):
   call.Leaf @discard_maybe_result(%old) : Unit
   frame.Publish {} retire [spent obj, spent value] at py.AttrWrite.Done
@@ -350,7 +510,7 @@ arm py.AttrWrite.Shape inline over(locals: TT, LL; rest) entry(shape)
   %store_shape_filled = obj.StoreShapeFilled %o, %r : Bool
   cf.Check %store_shape_filled
   %x = own.Take value : O
-  %old = call.Leaf @store_shape_slot(%v, %r, %x) : O
+  %old = obj.StoreFilledSlot %o, %r, %x : O
   frame.Publish {} retire [owned %old, spent obj, spent value] at py.AttrWrite.Done
   cf.Exit next
 }
@@ -374,7 +534,8 @@ arm py.AttrWrite.ShapeAdd inline over(locals: LL; rest) entry(shape_add)
   %store_shape_vacant = obj.StoreShapeVacant %o, %r : Bool
   cf.Check %store_shape_vacant
   %x = own.Take value : O
-  call.Leaf @store_shape_add(%v, %r, %x) : Unit
+  obj.FillSlot %o, %r, %x : Unit
+  call.Leaf @append_shape_slot(%v, %r) : Unit
   frame.Publish {} retire [spent obj, spent value] at py.AttrWrite.Done
   cf.Exit next
 }
@@ -385,7 +546,7 @@ arm py.AttrWrite.Hint inline entry(hint)
   exits(next, miss, raise)
 {
 ^entry:
-  fb.AdmittedInstanceSlot %fb -> hit ^Check, absent miss
+  fb.AdmittedHintSlot %fb -> hit ^Check, absent miss
 ^Check(%r: Recipe<Attr>):
   %present_src = call.Leaf @present_src(value) : Bool
   cf.Check %present_src
@@ -431,7 +592,7 @@ arm py.AttrWrite.Slot inline over(locals: LT, TT; rest) entry(slot)
   %instance_version = obj.InstanceVersion %o, %r : Bool
   cf.Check %instance_version
   %w = frame.Use value : B
-  call.Leaf @store_member_locked(%v, %r, %w) -> hit ^Stored, absent ^Slow
+  obj.StoreMemberLocked %v, %r, %w -> hit ^Stored, absent ^Slow
 ^Stored(%old: Maybe<O>):
   call.Leaf @discard_maybe_result(%old) : Unit
   frame.Publish {} retire [spent obj, spent value] at py.AttrWrite.Done

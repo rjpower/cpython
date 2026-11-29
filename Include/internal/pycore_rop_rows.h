@@ -696,27 +696,11 @@ _PyRop_TextBinaryApplies(uint32_t op, PyValueBorrow a, PyValueBorrow b)
 
 /* The rows of the constants and locals (Python/register_ops/values.rop).
  * A home operand is passed as the address of its home. */
-static inline PyValueBorrow
-_PyRop_LocalView(PyValue *home)
-{
-    return PyValue_Borrow(*home);
-}
-
 /* Whether an optional source operand's home holds a value */
 static inline bool
 _PyRop_SrcPresent(PyValue *home)
 {
     return !PyValue_IsNull(*home);
-}
-
-/* The saved binding in a temporary, absent or not, taken out of its home;
- * the arm publishes it into the local */
-static inline PyValue
-_PyRop_RestoreLocal(PyValue *value)
-{
-    PyValue saved = *value;
-    *value = PyValue_NULL;
-    return saved;
 }
 
 /* The local's binding, absent or not, taken out of its home; the arm

@@ -21,7 +21,7 @@ from rop_catalog import (AccessMode, BuiltinType, DeallocKind, DebtKind, Effect,
                          FrameRole, Keeps, LayoutRole, Mutability,
                          Handle, MonitoringEvent, PcRole, Region, RowKind, Scalar, Schema, Select,
                          SchemaCtor, Wrap, FACT_TEST, TEST_FACT)
-from rop_model import (LOCALS, RESULT_CASE, Access, Arm, Over, Binding, Block, BoolLit, Branch, Call,
+from rop_model import (GuardedKind, LOCALS, RESULT_CASE, Access, Arm, Over, Binding, Block, BoolLit, Branch, Call,
                        CallTerm, Cases, CaseDecl, CBinding, Contract, Debt, Decl,
                        Diagnostic, Each, EdgeFact, Edge, EffectDecl, EnumDecl, Freq,
                        EnumType, EvidenceItem, Exit, Expr, Extern, FactUse, Family,
@@ -612,6 +612,8 @@ class Parser:
             return WordKind(inner == "V", optional=True)
         if word == Handle.Head.value:
             return HandleType(Handle.Head)
+        if word == "G":
+            return GuardedKind()
         if word == "Own":
             self.expect("<")
             inner = self.field_type()
@@ -634,7 +636,7 @@ class Parser:
             self.expect(">")
             return PtrKind(to) if word == "Ptr" else InlineKind(to)
         raise self.error(f"'{word}' is not a field kind (a scalar, V, B, Head, Ptr<...>, "
-                         "Own<Ptr<...>> or Inline<...>)", tok)
+                         "G, Own<Ptr<...>> or Inline<...>)", tok)
 
     def fact_word(self) -> tuple[Fact, Tok]:
         """A fact's name: the test that computes it (FACT_TEST), or a

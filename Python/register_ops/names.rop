@@ -92,41 +92,65 @@ macro fb.AdmittedGlobalBuiltin(%f: Fb<Global>)
   cf.Exit absent
 }
 
-// Guards and slot reads of the inline arms.  The frame's globals are a
-// dict whenever a keys version matches; builtins can be any object.
-extern primitive frame.GlobalsCurrent(%fr: Frame, %r: Recipe<Global>)
+// Guards and slot reads of the inline arms.  The frame's globals are a dict
+// (Frame.globals); builtins can be any object.  The keys versions a recipe
+// holds were recorded on unicode keys (_PyGlobal_Classify).
+
+// The keys of the frame's globals have the recipe's version
+macro frame.GlobalsCurrent(%fr: Frame, %r: Recipe<Global>)
   -> Bool
-  effects(reads)
-  c _PyGlobal_GlobalsCurrent as bool
-  evidence(
-    review: "pycore_global_recipe.h: the keys version of the frame's globals is the recipe's.",
-    contract: "Two loads, no memory write, no callee.");
+  effects(reads(Frame.globals, Dict.keys, DictKeys.version))
+  feedback()
+{
+^entry:
+  %globals = obj.LoadField %fr, Frame.globals : Obj<Dict>
+  %k = obj.LoadField %globals, Dict.keys : Obj<DictKeys>
+  %v = fb.Load %r, globals_version : U32
+  %keys_current = obj.KeysCurrent %k, %v : Bool
+  cf.Exit %keys_current
+}
 
-extern primitive frame.BuiltinsCurrent(%fr: Frame, %r: Recipe<Global>)
-  -> Bool
-  effects(reads)
-  c _PyGlobal_BuiltinsCurrent as bool
-  evidence(
-    review: "pycore_global_recipe.h: the frame's builtins are an exact dict whose keys version is"
-            "the recipe's.",
-    contract: "A type test and two loads, no memory write, no callee.");
+// The value at the recipe's index of the globals, while their keys have the
+// recipe's version
+macro frame.GlobalSlot(%fr: Frame, %r: Recipe<Global>)
+  cases(hit(%value: B), cold absent())
+  effects(reads(Frame.globals, Dict.keys, DictKeys.version, DictKeys.nentries,
+                DictKeys.index_bytes, UnicodeEntry.value))
+  feedback()
+{
+^entry:
+  %globals = obj.LoadField %fr, Frame.globals : Obj<Dict>
+  %v = fb.Load %r, globals_version : U32
+  %i = fb.Load %r, index : U32
+  obj.VersionedValue %globals, %v, %i -> hit ^Found, cold absent ^Absent
+^Found(%value: B):
+  cf.Exit hit(%value)
+^Absent:
+  cf.Exit absent
+}
 
-// The value at the recipe's index; vacant, or past the entries, is absent
-extern primitive frame.GlobalSlot(%fr: Frame, %r: Recipe<Global>)
-  -> Maybe<B>
-  effects(reads)
-  c _PyGlobal_GlobalsSlot as borrow
-  evidence(
-    review: "pycore_global_recipe.h: the entry of the globals' keys at the recipe's index.",
-    contract: "Requires that globals_current held on this path. A read; NULL is absent.");
-
-extern primitive frame.BuiltinSlot(%fr: Frame, %r: Recipe<Global>)
-  -> Maybe<B>
-  effects(reads)
-  c _PyGlobal_BuiltinsSlot as borrow
-  evidence(
-    review: "pycore_global_recipe.h: the entry of the builtins' keys at the recipe's index.",
-    contract: "Requires that builtins_current held on this path. A read; NULL is absent.");
+// The value at the recipe's index of the builtins, while they are an exact
+// dict whose keys have the recipe's version
+macro frame.BuiltinSlot(%fr: Frame, %r: Recipe<Global>)
+  cases(hit(%value: B), cold absent())
+  effects(reads(Frame.builtins, Object.type, Dict.keys, DictKeys.version, DictKeys.nentries,
+                DictKeys.index_bytes, UnicodeEntry.value))
+  feedback()
+{
+^entry:
+  %builtins = obj.LoadField %fr, Frame.builtins : Obj<Object>
+  %exact_dict_object = obj.ExactDictObject %builtins : Bool
+  cf.Branch %exact_dict_object -> ^Dict, cold ^Absent
+^Dict:
+  %d = obj.As %builtins, Dict : Obj<Dict>
+  %v = fb.Load %r, builtins_version : U32
+  %i = fb.Load %r, index : U32
+  obj.VersionedValue %d, %v, %i -> hit ^Found, cold absent ^Absent
+^Found(%value: B):
+  cf.Exit hit(%value)
+^Absent:
+  cf.Exit absent
+}
 
 // Adaptation policy (addendum section 2): sample when the counter is due,
 // nominate by evidence.
@@ -183,13 +207,9 @@ arm py.GlobalRead.Module inline over(locals: T; rest) entry(module)
 ^entry:
   fb.AdmittedGlobalModule %fb -> hit ^Check, absent miss
 ^Check(%r: Recipe<Global>):
-  %globals_current = frame.GlobalsCurrent %frame, %r : Bool
-  cf.Check %globals_current
-  %item = frame.GlobalSlot %frame, %r : Maybe<B>
-  %present = val.Present %item : Bool
-  cf.Check %present
-  %unwrap = val.Unwrap %item : B
-  %result = own.Dup %unwrap : O
+  frame.GlobalSlot %frame, %r -> hit ^Found, absent miss
+^Found(%item: B):
+  %result = own.Dup %item : O
   frame.Publish {dst = %result} retire [old dst] at py.GlobalRead.Done
   cf.Exit next
 }
@@ -204,13 +224,9 @@ arm py.GlobalRead.Builtin inline over(locals: T; rest) entry(builtin)
 ^Check(%r: Recipe<Global>):
   %globals_current = frame.GlobalsCurrent %frame, %r : Bool
   cf.Check %globals_current
-  %builtins_current = frame.BuiltinsCurrent %frame, %r : Bool
-  cf.Check %builtins_current
-  %item = frame.BuiltinSlot %frame, %r : Maybe<B>
-  %present = val.Present %item : Bool
-  cf.Check %present
-  %unwrap = val.Unwrap %item : B
-  %result = own.Dup %unwrap : O
+  frame.BuiltinSlot %frame, %r -> hit ^Found, absent miss
+^Found(%item: B):
+  %result = own.Dup %item : O
   frame.Publish {dst = %result} retire [old dst] at py.GlobalRead.Done
   cf.Exit next
 }

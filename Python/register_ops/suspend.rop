@@ -377,13 +377,6 @@ extern helper @generator_receiver(%g: B)
     review: "ceval.c _PyRop_GeneratorReceiver: _Py_Specialize_Send's generator case.",
     contract: "Reads the receiver's type and whether specialization is enabled.");
 
-extern helper @cursor_present(%c: B)
-  -> Bool
-  effects()
-  c _PyRop_CursorPresent as bool
-  evidence(
-    review: "ceval.c _PyRop_CursorPresent: _GUARD_NOS_NOT_NULL.",
-    contract: "A comparison of the word.");
 
 // The step of an index-protocol receiver with a tagged cursor: the old
 // _SEND_VIRTUAL
@@ -547,9 +540,10 @@ arm py.Send.Virtual split
   %send_value_v = frame.Use send.value : B
   %is_none = call.Leaf @is_none(%send_value_v) : Bool
   cf.Check %is_none
-  %send_cursor_v = frame.Use send.cursor : B
-  %cursor_present = call.Leaf @cursor_present(%send_cursor_v) : Bool
-  cf.Check %cursor_present
+  // _GUARD_NOS_NOT_NULL: the cursor's home holds a value
+  %cursor = frame.Use send.cursor : Maybe<B>
+  %present = val.Present %cursor : Bool
+  cf.Check %present
   %a0 = frame.Use send.receiver : B
   %a1 = frame.Use send.cursor : B
   call.Leaf @send_virtual(%a0, %a1) -> yielded ^Yielded, done ^Done, cold err ^Failed

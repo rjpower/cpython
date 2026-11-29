@@ -30,7 +30,7 @@ from rop_catalog import (HEAD_FLAG_ENUMS, CONVENTIONS, ENVIRONMENT, Convention, 
                          WIDEST_IMMEDIATE, DebtKind,
                          Effect, ExcRole, ExitKind, Fact, FieldKind, FrameRole, Handle, PcRole,
                          Region, RowKind, Scalar, Schema, SchemaCtor, Select, Slot, Wrap)
-from rop_model import (LOCALS, RESULT_CASE, Arm, flat_stmts, Binding, Block, BoolLit, Branch, Call,
+from rop_model import (GuardedKind, LOCALS, RESULT_CASE, Arm, flat_stmts, Binding, Block, BoolLit, Branch, Call,
                        CallTerm, Cases, Contract, Debt, Decl, Diagnostic, Each, Edge, Encoding,
                        EnumDecl, Placement,
                        EnumType, Exit, Expr, Extern, FactUse, Family, Goto, Graph,
@@ -42,7 +42,7 @@ from rop_model import (LOCALS, RESULT_CASE, Arm, flat_stmts, Binding, Block, Boo
                        LayoutType, EffectDecl, InlineKind, LayoutRef, PtrKind, ALLOC_FAILED)
 import rop_layouts
 from rop_layouts import (AS, COMPARES, FB_LOAD, INIT_FIELD, LOAD_FIELD, MAKE_RECIPE,
-                         STORE_FIELD, TYPE_OBJECT, FIELD_OPS, Layouts)
+                         STORE_FIELD, TYPE_OBJECT, INLINE_VALUES, FIELD_OPS, Layouts)
 from rop_print import exit_label, expr_text, op_label, type_text
 from rop_ssa import inline_files
 import rop_alloc
@@ -180,6 +180,9 @@ PRIMITIVES = {p.name: p for p in (
     Primitive("own.Close", (O,), UNIT, True),
 )}
 TAKE = "own.Take"
+# frame.Use x : Maybe<B> and own.Take x : Maybe<O> read or take a home that
+# may be vacant
+MAYBE_HOME_OPS = frozenset(("frame.Use", TAKE))
 # unwrap(Maybe<T>) -> T, given `present` (F1); candidate(Family.Arm[, recipe]);
 # count(Span<T>) -> Size, the number of items, which neither reads nor
 # spends them
@@ -1564,7 +1567,7 @@ def check_pure(c: Checker, where: str, e: Call) -> None:
     """A fact definition reads: field loads, feedback loads, compares and
     the rows and macros that only read"""
     if e.callee in FIELD_OPS:
-        if e.callee in (STORE_FIELD, INIT_FIELD):
+        if e.callee in (STORE_FIELD, INIT_FIELD, *rop_layouts.SLOT_STORES):
             c.report(e.span, where, f"{e.callee} in a fact definition, which only reads")
         return
     callee = c.externs.get(e.callee) or c.macros.get(e.callee)
@@ -2508,7 +2511,7 @@ def type_of(c: Checker, scope: Scope, e: Expr, want: Type | None, block: str, i:
         for item in items:
             expect(c, scope, item, element, block, i, outer=False)
         return WrapType(Wrap.Span, element)
-    return type_of_call(c, scope, e, block, i, outer)
+    return type_of_call(c, scope, e, block, i, outer, want)
 
 
 def type_of_make_recipe(c: Checker, scope: Scope, e: Call, block: str, i: int
@@ -2535,8 +2538,11 @@ def type_of_make_recipe(c: Checker, scope: Scope, e: Call, block: str, i: int
         if f.name in seen:
             c.report(ref.span, d, f"{e.callee}: {ref.path} is set twice")
         seen.add(f.name)
+        # A guarded word is copied from the entry's, through its pointer
         want = (LayoutType(f.kind.of.name) if isinstance(f.kind, InlineKind)
-                and isinstance(f.kind.of, LayoutRef) else rop_layouts.init_type(f.kind))
+                and isinstance(f.kind.of, LayoutRef)
+                else LayoutType("ValueGuarded") if isinstance(f.kind, GuardedKind)
+                else rop_layouts.init_type(f.kind))
         if want is not None:
             expect(c, scope, v, want, block, i, outer=False)
     return SchemaType(SchemaCtor.Recipe, lay.schema)
@@ -2571,7 +2577,8 @@ def type_of_arith(c: Checker, scope: Scope, e: Call, want: Type | None, block: s
     return result or SIZE
 
 
-def type_of_call(c: Checker, scope: Scope, e: Call, block: str, i: int, outer: bool
+def type_of_call(c: Checker, scope: Scope, e: Call, block: str, i: int, outer: bool,
+                 want: Type | None = None
                  ) -> Type | None:
     if e.callee == UNWRAP:
         if len(e.args) != 1:
@@ -2625,6 +2632,9 @@ def type_of_call(c: Checker, scope: Scope, e: Call, block: str, i: int, outer: b
             return prim.result
         for arg, need in zip(e.args, prim.params):
             expect(c, scope, arg, need, block, i, outer=False)
+        if e.callee in MAYBE_HOME_OPS and want == WrapType(Wrap.Maybe, prim.result):
+            # A home that may be vacant: its word or owner, or nothing
+            return want
         return prim.result
     callee = c.externs.get(e.callee) or c.macros.get(e.callee)
     if callee is None:
@@ -2789,6 +2799,41 @@ def type_of_field_op(c: Checker, scope: Scope, e: Call, block: str, i: int, oute
             c.report(e.span, d, f"{e.callee}: {expr_text(e.args[0])} is "
                      f"{type_text(have)}, not a value or an object")
         return LayoutType(lay.name)
+    if e.callee in rop_layouts.SLOT_VIEWS:
+        if not arity(2):
+            return None
+        have = type_of(c, scope, e.args[0], None, block, i, outer=False)
+        if have is not None and not lays.proves(have, rop_layouts.OBJECT):
+            c.report(e.span, d, f"{e.callee}: {expr_text(e.args[0])} is {type_text(have)}, "
+                     "not an object")
+        expect(c, scope, e.args[1], SchemaType(SchemaCtor.Recipe, Schema.Attr), block, i,
+               outer=False)
+        return rop_layouts.SLOT_VIEWS[e.callee].result
+    if e.callee in (INLINE_VALUES, rop_layouts.MANAGED_DICT):
+        if not arity(1):
+            return None
+        have = type_of(c, scope, e.args[0], None, block, i, outer=False)
+        if have is not None and not lays.proves(have, rop_layouts.OBJECT):
+            c.report(e.span, d, f"{e.callee}: {expr_text(e.args[0])} is {type_text(have)}, "
+                     "not an object")
+        return LayoutType("InlineValues" if e.callee == INLINE_VALUES else "Dict")
+    if e.callee in rop_layouts.SLOT_STORES:
+        if not arity(3):
+            return None
+        have = type_of(c, scope, e.args[0], None, block, i, outer=False)
+        if have is not None and not lays.proves(have, rop_layouts.OBJECT):
+            c.report(e.span, d, f"{e.callee}: {expr_text(e.args[0])} is {type_text(have)}, "
+                     "not an object")
+        expect(c, scope, e.args[1], SchemaType(SchemaCtor.Recipe, Schema.Attr), block, i,
+               outer=False)
+        expect(c, scope, e.args[2], O, block, i, outer=False)
+        return rop_layouts.SLOT_STORES[e.callee].result
+    if e.callee == rop_layouts.UNICODE_ENTRY:
+        if not arity(2):
+            return None
+        expect(c, scope, e.args[0], LayoutType("DictKeys"), block, i, outer=False)
+        expect(c, scope, e.args[1], ScalarType(Scalar.U32), block, i, outer=False)
+        return LayoutType("UnicodeEntry")
     if e.callee == FB_LOAD:
         if not arity(2):
             return None
@@ -2830,7 +2875,9 @@ def type_of_field_op(c: Checker, scope: Scope, e: Call, block: str, i: int, oute
     second = type_of(c, scope, b, first, block, i, outer=False)
     if first is None and isinstance(a, Nat):
         first = type_of(c, scope, a, second, block, i, outer=False)
-    pointers = all(t == T(Handle.Obj) or isinstance(t, LayoutType) for t in (first, second))
+    # A name is its interned str object, which compares by identity
+    pointers = all(t in (T(Handle.Obj), T(Handle.Name)) or isinstance(t, LayoutType)
+                   for t in (first, second))
     # An enum member compares with an integer field as its C constant
     member = {type(first), type(second)} == {EnumType, ScalarType} and all(
         t.scalar in INTEGERS for t in (first, second) if isinstance(t, ScalarType))

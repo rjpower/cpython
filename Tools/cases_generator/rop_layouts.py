@@ -25,7 +25,7 @@ from rop_model import (RESULT_CASE, ArrayKind, BoolLit, Branch, Call, Exit,
                        Expr, FactDecl, FieldRef, FieldType, Goto, Graph, HandleType,
                        InlineKind, Layout, LayoutField, LayoutRef, LayoutType, Let, Macro,
                        Name, Nat, PtrKind, ScalarType, SchemaType, SrcSpan, Type, WordKind,
-                       WrapType)
+                       WrapType, GuardedKind)
 
 # The root layout: every object (plain `Obj`) proves it
 OBJECT = "Object"
@@ -43,6 +43,15 @@ MAKE_RECIPE = "fb.MakeRecipe"
 AS = "obj.As"
 FB_LOAD = "fb.Load"
 TYPE_OBJECT = "obj.TypeObject"
+# The inline values behind an object, at its type's basic size: a typed view
+# that a values recipe of the object's type admits
+INLINE_VALUES = "obj.InlineValues"
+# Entry i of unicode keys k, after the index table: `obj.UnicodeEntry %k, %i`,
+# which obj.UnicodeKeys(k) and obj.EntryIn(k, i) admit
+UNICODE_ENTRY = "obj.UnicodeEntry"
+# The dictionary in an object's managed dictionary pointer, 0 when it has
+# none: `obj.ManagedDict %o`, which a managed-dict recipe of o's type admits
+MANAGED_DICT = "obj.ManagedDict"
 # The ordered compares of two scalars, by the C type they compare as
 ORDERED = {"arith.Lt": "int64_t", "arith.LtU": "uint64_t"}
 COMPARES = frozenset(("arith.Eq", "arith.Ne", *ORDERED))
@@ -50,12 +59,79 @@ COMPARES = frozenset(("arith.Eq", "arith.Ne", *ORDERED))
 # the let's type, to which both operands convert
 ARITH = {"arith.Add": "+", "arith.Sub": "-", "arith.Mul": "*", "arith.And": "&",
          "arith.Or": "|", "arith.Shl": "<<", "arith.Shr": ">>"}
+
+
+@dataclass(frozen=True)
+class SlotView:
+    """A word of an instance at the byte offset that an attribute recipe
+    recorded for the instance's type: `op %o, %r`.  `admits` are the facts,
+    over the object `o` and the recipe `r`, that make the access legal;
+    `result` the type a load yields; `c` its C, of the object and the
+    recipe's offset."""
+    result: Type
+    admits: tuple[tuple[Fact, tuple[str, ...]], ...]
+    c: str
+
+
+SLOT_ALIAS = "Slot.*"
+_MAYBE_B = WrapType(Wrap.Maybe, HandleType(Handle.B))
+_TYPE_IS = (Fact.type_version, ("o", "r"))
+_WORD = "PyValue_Borrow(*_PyObject_ValueSlot((PyObject *)({o}), {off}))"
+_POINTER = "(*(PyObject **)((char *)({o}) + {off}))"
+SLOT_VIEWS = {
+    # An inline value: its slot is live while the values are valid
+    "obj.ValueSlot": SlotView(_MAYBE_B, (_TYPE_IS, (Fact.has_values, ("o",))), _WORD),
+    # An inline value that the shape of a shape read names filled
+    "obj.FilledSlot": SlotView(HandleType(Handle.B), (
+        _TYPE_IS, (Fact.shape_is, ("o", "r")), (Fact.shape_read, ("r",))), _WORD),
+    # A __slots__ member: a value word in the instance
+    "obj.MemberSlot": SlotView(_MAYBE_B, (_TYPE_IS,), _WORD),
+    # An object member (_Py_T_OBJECT): a PyObject * in the instance, 0 when empty
+    "obj.PointerSlot": SlotView(LayoutType(OBJECT), (_TYPE_IS,), _POINTER),
+    # The instance dictionary pointer, at the recipe's offset from the managed
+    # dictionary's: an acquire load, as the dictionary is published with a
+    # release store
+    "obj.DictPointer": SlotView(LayoutType(OBJECT), (_TYPE_IS,), (
+        "FT_ATOMIC_LOAD_PTR_ACQUIRE(*(PyObject **)((char *)({o}) + MANAGED_DICT_OFFSET "
+        "+ {off}))")),
+}
+
+
+@dataclass(frozen=True)
+class SlotStore:
+    """A store of x into the inline value at the recipe's offset:
+    `op %o, %r, %x`, which takes x.  `admits` and `result` are as for a
+    SlotView; `c` is of the object, the offset and x."""
+    result: Type
+    admits: tuple[tuple[Fact, tuple[str, ...]], ...]
+    c: str
+
+
+_SLOT = "_PyObject_ValueSlot((PyObject *)({o}), {off})"
+SLOT_STORES = {
+    # A filled inline value: the old owner comes back
+    "obj.StoreFilledSlot": SlotStore(HandleType(Handle.O), (
+        _TYPE_IS, (Fact.slot_filled, ("o", "r"))), f"_PyValueSlot_ExchangeFilled({_SLOT}, {{x}})"),
+    # A vacant inline value
+    "obj.FillSlot": SlotStore(ScalarType(Scalar.Unit), (
+        _TYPE_IS, (Fact.slot_vacant, ("o", "r"))), f"_PyValueSlot_Fill({_SLOT}, {{x}})"),
+    # An inline value, filled or not: the old owner, if any, comes back
+    "obj.StoreValueSlot": SlotStore(WrapType(Wrap.Maybe, HandleType(Handle.O)), (
+        _TYPE_IS, (Fact.has_values, ("o",))), f"_PyValueSlot_Exchange({_SLOT}, {{x}})"),
+    # A __slots__ member, filled or not
+    "obj.StoreMemberSlot": SlotStore(WrapType(Wrap.Maybe, HandleType(Handle.O)), (
+        _TYPE_IS,), f"_PyValueSlot_Exchange({_SLOT}, {{x}})"),
+}
+
 FIELD_OPS = (frozenset((LOAD_FIELD, STORE_FIELD, INIT_FIELD, MAKE_RECIPE, AS, FB_LOAD,
-                        TYPE_OBJECT))
+                        TYPE_OBJECT, INLINE_VALUES, UNICODE_ENTRY, MANAGED_DICT,
+                        *SLOT_VIEWS, *SLOT_STORES))
              | COMPARES | frozenset(ARITH))
 # The typed views: no operation, the value's own identity.  `val.AsObject`
-# is a row of lib/val.rop (the untyped view of a word as an object).
-VIEWS = frozenset((AS, "val.AsObject"))
+# is a row of lib/val.rop (the untyped view of a word as an object).  A fact
+# term names a field by its layout, so a computed view (obj.InlineValues)
+# also stands for its object there.
+VIEWS = frozenset((AS, "val.AsObject", INLINE_VALUES))
 
 
 @dataclass(frozen=True)
@@ -186,9 +262,9 @@ def check_layouts(layouts: Layouts, report: Callable[[SrcSpan, str, str], None])
             if OBJECT not in chain:
                 report(lay.span, name, f"layout {name} exact({lay.exact.name}): an exact "
                        f"type proves an object layout; {name} does not descend from Object")
-        if lay.view is not None and (lay.parent is None or lay.exact is not None):
+        if lay.view is not None and lay.parent is None:
             report(lay.span, name, f"layout {name} view({lay.view.spelling}): a view "
-                   "narrows a parent layout that no exact type proves")
+                   "narrows a parent layout")
         if lay.role is not None:
             assert lay.schema is not None
             key = (lay.schema, lay.role)
@@ -272,6 +348,8 @@ def access_type(kind: FieldType, indexed: bool) -> Type | None:
         return None
     if isinstance(kind, WordKind):
         return element_type(kind)
+    if isinstance(kind, GuardedKind):
+        return HandleType(Handle.B)
     return kind
 
 
@@ -351,6 +429,8 @@ def ctype_of(layouts: Layouts, kind: FieldType | ArrayKind | LayoutRef) -> str:
     if isinstance(kind, HandleType):
         assert kind.handle is Handle.Head
         return "_PyInstr *"
+    if isinstance(kind, GuardedKind):
+        return "_PyValueGuarded"
     if isinstance(kind, WordKind):
         return "PyValue"
     if isinstance(kind, LayoutRef):
@@ -617,6 +697,8 @@ def term_fields(layouts: Layouts, t: object) -> frozenset[str]:
     out: frozenset[str] = frozenset()
     if t[0] == "load":
         out = frozenset((t[2],))
+    elif t[0] == "prim" and t[1] in SLOT_VIEWS:
+        out = frozenset((SLOT_ALIAS,))
     for part in t[1:]:
         if isinstance(part, frozenset):
             for p in part:

@@ -22,7 +22,7 @@ from rop_catalog import (CONVENTIONS, ENVIRONMENT_C, AccessMode, LayoutRole, CRe
                          CSource, CTest, DebtKind, Effect, FieldKind, Handle, Scalar, Schema, SchemaCtor,
                          PcRole, Slot, Wrap)
 from rop_check import COLD_EXITS, FRAME_ALLOCATE, GraphInfo, Program, enum_c_name, enum_of_member, expand_debts, fixed_locals, expand_group, group_part_decls, group_parts, is_args
-from rop_model import (Arm, EnumType, BoolLit, Branch, Binding, Block, Call, CallTerm,
+from rop_model import (GuardedKind, Arm, EnumType, BoolLit, Branch, Binding, Block, Call, CallTerm,
                        Cases, Debt, Each, Edge, Exit, Expr, Extern, Goto, Guard,
                        HandleType, Let, Name, Nat, Null, Placement, Publish,
                        ScalarType, SchemaType, SchemaVar, SpanLit, Target, Type,
@@ -32,8 +32,8 @@ from rop_model import (Arm, EnumType, BoolLit, Branch, Binding, Block, Call, Cal
 from rop_expand import (LOCK, UNLOCK, Facts, FlatGraph, Unsupported, arm_facts, edges_of, facts_at, flatten,
                         successors, value_macro)
 import rop_layouts
-from rop_layouts import (AS, COMPARES, FB_LOAD, INIT_FIELD, LOAD_FIELD, MAKE_RECIPE, STORE_FIELD,
-                         TYPE_OBJECT,
+from rop_layouts import (AS, COMPARES, FB_LOAD, INIT_FIELD, INLINE_VALUES, LOAD_FIELD,
+                         MAKE_RECIPE, STORE_FIELD, TYPE_OBJECT,
                          Layouts)
 from rop_catalog import BuiltinType, Mutability
 
@@ -1006,6 +1006,9 @@ class ArmLowerer:
     def expr(self, e: Expr, want: Type | None = None) -> str:
         if isinstance(e, Call) and e.callee in rop_layouts.ARITH:
             return self.arith_expr(e, want)
+        if (isinstance(e, Call) and e.callee == "own.Take" and len(e.args) == 1
+                and want == WrapType(Wrap.Maybe, HandleType(Handle.O))):
+            return self.maybe_take(e.args[0])
         text = self.expr_text(e)
         if want is None:
             return text
@@ -1121,6 +1124,16 @@ class ArmLowerer:
         if e.callee == AS:
             assert isinstance(e.args[1], Name)
             return LayoutType(e.args[1].name)
+        if e.callee == INLINE_VALUES:
+            return LayoutType("InlineValues")
+        if e.callee in rop_layouts.SLOT_STORES:
+            return rop_layouts.SLOT_STORES[e.callee].result
+        if e.callee == rop_layouts.UNICODE_ENTRY:
+            return LayoutType("UnicodeEntry")
+        if e.callee == rop_layouts.MANAGED_DICT:
+            return LayoutType("Dict")
+        if e.callee in rop_layouts.SLOT_VIEWS:
+            return rop_layouts.SLOT_VIEWS[e.callee].result
         if e.callee == FB_LOAD:
             t = self.type_of(e.args[0])
             lay = lays.of_schema_type(t)
@@ -1196,6 +1209,32 @@ class ArmLowerer:
             assert isinstance(target, Name)
             ctype = lays.by_name[target.name].ctype
             return f"(({ctype} *)({self.object_text(base)}))"
+        if e.callee in rop_layouts.SLOT_VIEWS:
+            o, r = e.args
+            recipe = lays.of_schema_type(self.type_of(r))
+            assert recipe is not None
+            offset = lays.field(recipe.name, "offset")
+            assert offset is not None
+            return rop_layouts.SLOT_VIEWS[e.callee].c.format(
+                o=self.expr_text(o), off=f"({self.expr_text(r)}).{offset.member}")
+        if e.callee in rop_layouts.SLOT_STORES:
+            o, r, x = e.args
+            recipe = lays.of_schema_type(self.type_of(r))
+            assert recipe is not None
+            offset = lays.field(recipe.name, "offset")
+            assert offset is not None
+            return rop_layouts.SLOT_STORES[e.callee].c.format(
+                o=self.expr_text(o), off=f"({self.expr_text(r)}).{offset.member}",
+                x=self.expr_text(x))
+        if e.callee == INLINE_VALUES:
+            (base,) = e.args
+            return f"_PyObject_InlineValues((PyObject *)({self.expr_text(base)}))"
+        if e.callee == rop_layouts.UNICODE_ENTRY:
+            k, i = (self.expr_text(a) for a in e.args)
+            return f"(DK_UNICODE_ENTRIES((PyDictKeysObject *)({k})) + ({i}))"
+        if e.callee == rop_layouts.MANAGED_DICT:
+            (base,) = e.args
+            return f"_PyObject_GetManagedDict((PyObject *)({self.expr_text(base)}))"
         if e.callee == FB_LOAD:
             base, name = e.args
             assert isinstance(name, Name)
@@ -1207,6 +1246,8 @@ class ArmLowerer:
             assert f is not None
             arrow = "->" if t.ctor is SchemaCtor.Fb else "."
             text = f"({self.expr_text(base)}){arrow}{f.member}"
+            if isinstance(f.kind, GuardedKind):
+                return f"_PyValueGuarded_Load({text})"
             return f"(&{text})" if isinstance(f.kind, InlineKind) else text
         if e.callee == TYPE_OBJECT:
             (arg,) = e.args
@@ -1223,7 +1264,7 @@ class ArmLowerer:
                 assert f is not None
                 text = self.expr_text(v)
                 members.append(f".{f.member} = " + (f"*({text})" if isinstance(
-                    f.kind, InlineKind) else text))
+                    f.kind, (InlineKind, GuardedKind)) else text))
             return f"(({lays.by_name[ref.layout].ctype}){{{', '.join(members)}}})"
         if e.callee in rop_layouts.ARITH:
             return self.arith_expr(e, None)
@@ -1307,6 +1348,17 @@ class ArmLowerer:
         if isinstance(kind, WordKind) and kind.owned:
             # The store check of a home (Py_DEBUG only)
             self.emit(f"_PyValue_CheckHome({lvalue});")
+
+    def maybe_take(self, arg: Expr) -> str:
+        """own.Take x : Maybe<O>: the owner of a home that may be vacant; a
+        local keeps its binding and counts it, if it has one"""
+        assert isinstance(arg, Name)
+        load, take = self.home_load(arg.name), self.home_take(arg.name)
+        self.acquired.add(arg.name)
+        fixed = self.is_local(arg.name)
+        if fixed is not None:
+            return f"PyValue_XDUP({load})" if fixed else take
+        return f"({self.flag_test(arg.name)} ? PyValue_XDUP({load}) : {take})"
 
     def call_expr(self, e: Call) -> str:
         if e.callee in rop_layouts.FIELD_OPS:
@@ -2364,7 +2416,12 @@ class MacroFunction(ArmLowerer):
             b = self.blocks[label]
             self.lines.append(f"L_{label}:")
             for p in b.params:
-                self.declare(p.name, c_type(p.type, lays))
+                ctype = c_type(p.type, lays)
+                if isinstance(p.type, LayoutType):
+                    ctype = f"const {ctype}"
+                self.declare(p.name, ctype)
+                # A case's value that the block does not read
+                self.emit(f"(void){p.name};")
             for st in b.stmts:
                 if not isinstance(st, Let) or st.name == DISCARD:
                     raise Unsupported(f"{m.name}: {st} in a C function")

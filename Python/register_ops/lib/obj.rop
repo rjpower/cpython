@@ -2,6 +2,15 @@
 
 // Py_TPFLAGS_HEAPTYPE: Type.flags of a type that type_new made
 const obj.HeapTypeFlag: U64 c Py_TPFLAGS_HEAPTYPE = 512;
+// Py_TPFLAGS_TYPE_SUBCLASS: Type.flags of type and of every metaclass
+const obj.TypeSubclassFlag: U64 c Py_TPFLAGS_TYPE_SUBCLASS = 2147483648;
+
+// The kinds of a keys object (DictKeys.kind)
+const obj.DictKeysGeneral: U8 c DICT_KEYS_GENERAL = 0;
+const obj.DictKeysUnicode: U8 c DICT_KEYS_UNICODE = 1;
+// The watcher bits of Dict.watcher_tag: a watched dictionary notifies its
+// watchers of a store, which may run Python
+const obj.DictWatcherMask: U64 c DICT_WATCHER_MASK = 255;
 
 // The frame states of a generator (Gen.frame_state, PyFrameState)
 const obj.FrameCreated: I8 c FRAME_CREATED = 0;
@@ -43,6 +52,50 @@ macro obj.InstanceVersion(%o: Obj, %r: Recipe<Attr>)
   %want = fb.Load %r, type_version : U32
   %same = arith.Eq %version, %want : Bool
   cf.Exit %same
+}
+
+// guard_managed_inline_values_valid: o's inline values are valid, under a
+// values recipe of o's type
+macro obj.ValidInlineValues(%o: Obj, %r: Recipe<Attr>)
+  -> Bool
+  effects(reads(Object.type, Type.basicsize, InlineValues.valid))
+  feedback()
+  requires(obj.TypeIs(o, r))
+  test(obj.HasValues(o))
+{
+^entry:
+  %is_values_recipe = fb.IsValuesRecipe %r : Bool
+  cf.Branch %is_values_recipe -> ^Values, ^No
+^Values:
+  %iv = obj.InlineValues %o : Obj<InlineValues>
+  %valid = obj.LoadField %iv, InlineValues.valid : U8
+  %nonzero = arith.Ne %valid, 0 : Bool
+  cf.Exit %nonzero
+^No:
+  cf.Exit false
+}
+
+// The owner's shape is the recipe's.  An owner has a shape only while it has
+// valid inline values, and a shape names the slots that are filled.
+macro obj.ShapeCurrent(%o: Obj, %r: Recipe<Attr>)
+  -> Bool
+  effects(reads(Object.type, Type.basicsize, InlineValues.shape))
+  feedback()
+  requires(obj.TypeIs(o, r))
+  test(obj.ShapeIs(o, r))
+{
+^entry:
+  %is_values_recipe = fb.IsValuesRecipe %r : Bool
+  cf.Branch %is_values_recipe -> ^Values, ^No
+^Values:
+  %iv = obj.InlineValues %o : Obj<InlineValues>
+  %shape = obj.LoadField %iv, InlineValues.shape : U8
+  %current = arith.Add %shape, 0 : U32
+  %want = fb.Load %r, aux : U32
+  %same = arith.Eq %current, %want : Bool
+  cf.Exit %same
+^No:
+  cf.Exit false
 }
 
 macro obj.ExactTuple(%v: B)
@@ -131,6 +184,20 @@ macro obj.ExactFunctionObject(%o: Obj<Object>)
 ^entry:
   %type = obj.LoadField %o, Object.type : Obj<Type>
   %of = obj.TypeObject function : Obj<Type>
+  %exact = arith.Eq %type, %of : Bool
+  cf.Exit %exact
+}
+
+// An object that is exactly a dict (the frame's builtins)
+macro obj.ExactDictObject(%o: Obj<Object>)
+  -> Bool
+  effects(reads(Object.type))
+  feedback()
+  test(obj.IsExact(o, dict))
+{
+^entry:
+  %type = obj.LoadField %o, Object.type : Obj<Type>
+  %of = obj.TypeObject dict : Obj<Type>
   %exact = arith.Eq %type, %of : Bool
   cf.Exit %exact
 }
@@ -267,4 +334,19 @@ macro obj.IsHeapType(%t: Obj<Type>)
   %heap = arith.And %flags, %heap_type_flag : U64
   %is_heap = arith.Ne %heap, 0 : Bool
   cf.Exit %is_heap
+}
+
+macro obj.IsType(%o: Obj)
+  -> Bool
+  effects(reads(Object.type, Type.flags))
+  feedback()
+  test(obj.IsType(o))
+{
+^entry:
+  %type = obj.LoadField %o, Object.type : Obj<Type>
+  %flags = obj.LoadField %type, Type.flags : U64
+  %type_subclass_flag = obj.TypeSubclassFlag : U64
+  %subclass = arith.And %flags, %type_subclass_flag : U64
+  %is_type = arith.Ne %subclass, 0 : Bool
+  cf.Exit %is_type
 }

@@ -32,6 +32,72 @@ fact obj.TypeIs(%o: Obj, %r: Recipe<Attr>) {
   cf.Exit %same
 }
 
+// Recipe r was recorded on a type whose instances have inline values: the
+// reader of an arm that only such a type nominates sets the flag
+fact fb.ValuesRecipe(%r: Recipe<Attr>) {
+^entry:
+  %values = fb.Load %r, values_layout : Bool
+  cf.Exit %values
+}
+
+// Recipe r was recorded on a type whose instances have a managed dictionary
+// pointer (the hint arms)
+fact fb.ManagedDictRecipe(%r: Recipe<Attr>) {
+^entry:
+  %managed = fb.Load %r, managed_dict : Bool
+  cf.Exit %managed
+}
+
+// The inline values of o are valid: no dictionary has taken them over
+fact obj.HasValues(%o: Obj) {
+^entry:
+  %iv = obj.InlineValues %o : Obj<InlineValues>
+  %valid = obj.LoadField %iv, InlineValues.valid : U8
+  %nonzero = arith.Ne %valid, 0 : Bool
+  cf.Exit %nonzero
+}
+
+// Recipe r reads a slot that its shape names filled
+fact fb.ShapeRead(%r: Recipe<Attr>) {
+^entry:
+  %read = fb.Load %r, read_kind : U32
+  %shape_read = arith.Eq %read, FbRead.SHAPE : Bool
+  cf.Exit %shape_read
+}
+
+// o's inline values have r's shape.  An owner has a shape only while its
+// inline values are valid, so the fact implies obj.HasValues(o); with
+// fb.ShapeRead(r) it proves r's slot filled.
+fact obj.ShapeIs(%o: Obj, %r: Recipe<Attr>) {
+^entry:
+  %iv = obj.InlineValues %o : Obj<InlineValues>
+  %shape = obj.LoadField %iv, InlineValues.shape : U8
+  %current = arith.Add %shape, 0 : U32
+  %want = fb.Load %r, aux : U32
+  %same = arith.Eq %current, %want : Bool
+  cf.Exit %same
+}
+
+// The inline value at r's offset holds a value
+fact obj.SlotFilled(%o: Obj, %r: Recipe<Attr>) {
+^entry:
+  %item = obj.ValueSlot %o, %r : Maybe<B>
+  %present = val.Present %item : Bool
+  cf.Exit %present
+}
+
+// The inline value at r's offset is vacant
+fact obj.SlotVacant(%o: Obj, %r: Recipe<Attr>) {
+^entry:
+  %item = obj.ValueSlot %o, %r : Maybe<B>
+  %present = val.Present %item : Bool
+  cf.Branch %present -> ^No, ^Yes
+^Yes:
+  cf.Exit true
+^No:
+  cf.Exit false
+}
+
 // The inline int k indexes a tuple v, from the front
 fact obj.InBounds(%k: B, %v: B) {
 ^entry:
@@ -86,4 +152,54 @@ fact obj.IsHeapType(%t: Obj<Type>) {
   %heap = arith.And %flags, %heap_type_flag : U64
   %is_heap = arith.Ne %heap, 0 : Bool
   cf.Exit %is_heap
+}
+
+// Keys k hold unicode keys: their entries are PyDictUnicodeEntry
+// (DK_IS_UNICODE).  obj.CombinedKeys and obj.KeysAre imply it.
+fact obj.UnicodeKeys(%k: Obj<DictKeys>) {
+^entry:
+  %kind = obj.LoadField %k, DictKeys.kind : U8
+  %general = obj.DictKeysGeneral : U8
+  %unicode = arith.Ne %kind, %general : Bool
+  cf.Exit %unicode
+}
+
+// Keys k are unicode keys of a combined table, which hold their values
+fact obj.CombinedKeys(%k: Obj<DictKeys>) {
+^entry:
+  %kind = obj.LoadField %k, DictKeys.kind : U8
+  %combined_kind = obj.DictKeysUnicode : U8
+  %combined = arith.Eq %kind, %combined_kind : Bool
+  cf.Exit %combined
+}
+
+// Keys k have version v.  A keys version names one keys object and is never
+// reused, and every version a recipe holds was recorded on unicode keys (the
+// classifiers' review evidence), so with a recipe's version the fact implies
+// obj.UnicodeKeys(k).
+fact obj.KeysAre(%k: Obj<DictKeys>, %v: U32) {
+^entry:
+  %version = obj.LoadField %k, DictKeys.version : U32
+  %same = arith.Eq %version, %v : Bool
+  cf.Exit %same
+}
+
+// Entry i of keys k is in use: below the entry count
+fact obj.EntryIn(%k: Obj<DictKeys>, %i: U32) {
+^entry:
+  %n = obj.LoadField %k, DictKeys.nentries : Size
+  %index = arith.Add %i, 0 : Size
+  %in = arith.LtU %index, %n : Bool
+  cf.Exit %in
+}
+
+// o is a type: its type has the type-subclass flag (PyType_Check)
+fact obj.IsType(%o: Obj) {
+^entry:
+  %type = obj.LoadField %o, Object.type : Obj<Type>
+  %flags = obj.LoadField %type, Type.flags : U64
+  %type_subclass_flag = obj.TypeSubclassFlag : U64
+  %subclass = arith.And %flags, %type_subclass_flag : U64
+  %is_type = arith.Ne %subclass, 0 : Bool
+  cf.Exit %is_type
 }

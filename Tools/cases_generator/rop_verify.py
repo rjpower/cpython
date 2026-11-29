@@ -42,7 +42,7 @@ from rop_check import (COLD_EXITS, CONVENTIONS, CANDIDATE, COUNT, FRAME_ALLOCATE
                        UNWRAP, source_files, Program, feedback_schemas,
                        is_linear, is_source, result_cases)
 import rop_check
-from rop_model import (RESULT_CASE, Arm, Binding, Block, BoolLit, Branch, Call,
+from rop_model import (GuardedKind, RESULT_CASE, Arm, Binding, Block, BoolLit, Branch, Call,
                        EffectDecl,
                        CallTerm, Cases, Contract, Diagnostic, Each, Exit, Expr, Extern,
                        FactUse, Family, Goto, Guard, HandleType, Let, Macro, Name, Nat,
@@ -52,10 +52,10 @@ from rop_model import (RESULT_CASE, Arm, Binding, Block, BoolLit, Branch, Call,
 import rop_alloc
 from rop_alloc import ALLOC_PENDING
 from rop_print import effect_text, exit_label, expr_text, op_label, type_text
-from rop_model import FieldRef, LayoutType
+from rop_model import FieldRef, LayoutType, ScalarType
 import rop_layouts
-from rop_layouts import (AS, COMPARES, FB_LOAD, INIT_FIELD, LOAD_FIELD, STORE_FIELD,
-                         TYPE_OBJECT)
+from rop_layouts import (AS, COMPARES, FB_LOAD, INIT_FIELD, INLINE_VALUES, LOAD_FIELD,
+                         STORE_FIELD, TYPE_OBJECT)
 
 
 class Rule(enum.Enum):
@@ -110,7 +110,7 @@ ADAPTATION = frozenset({Effect.reads, Effect.writes, Effect.allocates})
 # Facts of mutable heap state: they die at every KILLS site.  The others
 # are properties of the value itself (a static type refuses __class__
 # assignment), and live as long as the value is held.
-HEAP_FACTS = frozenset({Fact.type_version, Fact.has_values, Fact.in_bounds})
+HEAP_FACTS = frozenset({Fact.type_version, Fact.has_values, Fact.in_bounds, Fact.shape_is})
 
 # Types of borrowed references: a value that may be freed or replaced
 REFERENCE_HANDLES = frozenset({Handle.B, Handle.Obj, Handle.Fun, Handle.Gen,
@@ -152,6 +152,13 @@ def implied(f: FactT) -> set[FactT]:
             out.add(FactT(Fact.object, None, one))
     elif f.fact in (Fact.type_version, Fact.has_values):
         out |= {FactT(Fact.object, None, one), FactT(Fact.nonnull, None, one)}
+    elif f.fact == Fact.shape_is:
+        # An owner has a shape only while its inline values are valid
+        out |= implied(FactT(Fact.has_values, None, one))
+    elif f.fact in (Fact.combined_keys, Fact.keys_are):
+        # A combined table's keys are unicode keys; a keys version that a
+        # recipe holds was recorded on unicode keys (lib/facts.rop)
+        out.add(FactT(Fact.unicode_keys, None, one))
     elif f.fact in (Fact.object, Fact.tagged_index, Fact.present, Fact.inline_number):
         out.add(FactT(Fact.nonnull, None, one))
     return out
@@ -1225,16 +1232,131 @@ def field_op(w: Walk, st: State, e: Call, vid: str) -> None:
             if src in st.dead:
                 st.dead[vid] = st.dead[src]
             if lay is not None and (lay.exact is not None or lay.view is not None):
-                fact, type_arg = ((Fact.exact, lay.exact) if lay.exact is not None
-                                  else (lay.view, None))
-                need = FactT(fact, type_arg, (st.canonical(src),))
-                if not st.has(need):
-                    shown = fact_text(fact, type_arg, (expr_text(e.args[0]),))
+                # The exact type proves the layout, and so does its view
+                # fact, which also admits subtypes laid out as the struct
+                needs = ([FactT(Fact.exact, lay.exact, (st.canonical(src),))]
+                         if lay.exact is not None else [])
+                if lay.view is not None:
+                    needs.append(FactT(lay.view, None, (st.canonical(src),)))
+                if not any(st.has(need) for need in needs):
+                    shown = " or ".join(fact_text(n.fact, n.type_arg, (expr_text(e.args[0]),))
+                                        for n in needs)
                     w.report(e.span, Rule.facts, f"{what} requires {shown}, which no "
                              "dominating fact proves")
+    elif e.callee in rop_layouts.SLOT_VIEWS:
+        view = rop_layouts.SLOT_VIEWS[e.callee]
+        use_effect(w, st, Effect.reads, e.span, what, frozenset((rop_layouts.SLOT_ALIAS,)))
+        # A borrow of the word in the slot: it dies at any heap kill
+        st.refs[vid] = Ref(RefKind.interior, e.span, what)
+        if None not in args:
+            roles = {"o": st.canonical(args[0]), "r": st.canonical(args[1])}
+            shown = {"o": expr_text(e.args[0]), "r": expr_text(e.args[1])}
+            for fact, subjects in view.admits:
+                if not st.has(FactT(fact, None, tuple(roles[s] for s in subjects))):
+                    text = fact_text(fact, None, (shown[s] for s in subjects))
+                    w.report(e.span, Rule.facts, f"{what} requires {text}, which no "
+                             "dominating fact proves")
+    elif e.callee == INLINE_VALUES:
+        use_effect(w, st, Effect.reads, e.span, what, VIEW_READS)
+        # A pointer into the object: it dies at any heap kill
+        st.refs[vid] = Ref(RefKind.interior, e.span, what)
+        if args[0] is not None and recipe_of(st, st.canonical(args[0]),
+                                             Fact.values_recipe) is None:
+            w.report(e.span, Rule.facts, f"{what} requires obj.TypeIs({expr_text(e.args[0])}, "
+                     "r) and fb.ValuesRecipe(r) of one recipe r, which no dominating fact "
+                     "proves")
+    elif e.callee in rop_layouts.SLOT_STORES:
+        store = rop_layouts.SLOT_STORES[e.callee]
+        written = frozenset((rop_layouts.SLOT_ALIAS,))
+        if None not in args[:2]:
+            roles = {"o": st.canonical(args[0]), "r": st.canonical(args[1])}
+            shown = {"o": expr_text(e.args[0]), "r": expr_text(e.args[1])}
+            for fact, subjects in store.admits:
+                if not st.has(FactT(fact, None, tuple(roles[s] for s in subjects))):
+                    text = fact_text(fact, None, (shown[s] for s in subjects))
+                    w.report(e.span, Rule.facts, f"{what} requires {text}, which no "
+                             "dominating fact proves")
+        if args[2] is not None:
+            escape(w, st, args[2], e.span, what)
+        set_action(w, st, e.span, what, adaptation=False)
+        use_effect(w, st, Effect.writes, e.span, what, written)
+        v = args[2]
+        if v is not None and (v in st.live or v in st.gone):
+            take(w, st, v, e.span, what)
+        if not isinstance(store.result, ScalarType):
+            # The slot's old owner, if any, comes back to the writer
+            st.live[vid] = Token(e.span, f"the old owner of the slot at {expr_text(e.args[1])}")
+        kill(w, st, frozenset({Effect.writes}), e.span, what, written)
+    elif e.callee == rop_layouts.UNICODE_ENTRY:
+        use_effect(w, st, Effect.reads, e.span, what, ENTRY_READS)
+        # A pointer into the keys: it dies at any heap kill
+        st.refs[vid] = Ref(RefKind.interior, e.span, what)
+        if None not in args:
+            k, i = (st.canonical(a) for a in args)
+            shown = [expr_text(a) for a in e.args]
+            for need in (FactT(Fact.unicode_keys, None, (k,)),
+                         FactT(Fact.entry_in, None, (k, i))):
+                if not st.has(need):
+                    text = fact_text(need.fact, None, shown[:need.fact.arity])
+                    w.report(e.span, Rule.facts, f"{what} requires {text}, which no "
+                             "dominating fact proves")
+    elif e.callee == rop_layouts.MANAGED_DICT:
+        use_effect(w, st, Effect.reads, e.span, what,
+                   frozenset((rop_layouts.SLOT_ALIAS, "Object.type")))
+        # A borrow of the dictionary the pointer holds: it dies at any heap kill
+        st.refs[vid] = Ref(RefKind.interior, e.span, what)
+        # A type with inline values has a managed dictionary
+        # (Py_TPFLAGS_INLINE_VALUES implies Py_TPFLAGS_MANAGED_DICT)
+        if args[0] is not None and all(recipe_of(st, st.canonical(args[0]), f) is None
+                                       for f in (Fact.managed_dict_recipe, Fact.values_recipe)):
+            w.report(e.span, Rule.facts, f"{what} requires obj.TypeIs({expr_text(e.args[0])}, "
+                     "r) and fb.ManagedDictRecipe(r) or fb.ValuesRecipe(r) of one recipe r, "
+                     "which no dominating fact proves")
     elif e.callee == FB_LOAD:
+        t = name_type(w, e.args[0].name) if isinstance(e.args[0], Name) else None
+        lay = lays.of_schema_type(t) if isinstance(t, SchemaType) else None
+        f = lays.field(lay.name, e.args[1].name) if lay and isinstance(e.args[1], Name) else None
+        if f is not None and isinstance(f.kind, GuardedKind):
+            # A guarded word: alive while the guards that admitted the recipe
+            # hold, which reentry may undo
+            st.refs[vid] = Ref(RefKind.control, e.span, what)
         if args[0] is not None and args[0] in w.fb and isinstance(e.args[1], Name):
             w.feedback.append((AccessMode.read, f"entry.{e.args[1].name}", e.span, what))
+
+
+def name_type(w: Walk, name: str) -> Type | None:
+    """The declared type of a value: a let's, a block parameter's or a
+    macro parameter's"""
+    if name in w.lets:
+        return w.lets[name].type
+    for b in w.blocks.values():
+        for p in b.params:
+            if p.name == name:
+                return p.type
+    if w.macro is not None:
+        for p in w.macro.params:
+            if p.name == name:
+                return p.type
+    return w.operands.get(name)
+
+
+# What obj.InlineValues reads: the object's type and its basic size
+VIEW_READS = frozenset(("Object.type", "Type.basicsize"))
+
+
+# What obj.UnicodeEntry reads: the size of the index table before the entries
+ENTRY_READS = frozenset(("DictKeys.index_bytes",))
+
+
+def recipe_of(st: State, o: str, evidence: Fact) -> str | None:
+    """A recipe r with obj.TypeIs(o, r) and evidence(r): a type version of o
+    recorded on a type that the evidence fact describes (fb.ValuesRecipe,
+    fb.ManagedDictRecipe)"""
+    for f in st.facts:
+        if (f.fact == Fact.type_version and f.subjects[0] == o
+                and st.has(FactT(evidence, None, (f.subjects[1],)))):
+            return f.subjects[1]
+    return None
 
 
 # Allocations (jit.md §3.3)

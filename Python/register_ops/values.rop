@@ -72,15 +72,6 @@ point py.LocalRead.Unbound(current, site, pending) keep(local) spent() defs();
 
 point py.LocalRead.Done(current, next_head, clear) keep(local) spent() defs(dst);
 
-// The local's binding, absent when it is unbound
-extern helper @local_view(x: Src)
-  -> Maybe<B>
-  effects(reads)
-  c _PyRop_LocalView as borrow
-  evidence(
-    review: "pycore_rop_rows.h: the word in the local's home.",
-    contract: "One load: no memory, no count, no failure.");
-
 extern helper @unbound_local(%fr: Frame, x: Src)
   cases(err(%e: Err))
   effects(allocates, raises)
@@ -108,7 +99,7 @@ arm py.LocalRead.Checked shared select(checked)
   exits(next, raise)
 {
 ^entry:
-  %m = call.Leaf @local_view(local) : Maybe<B>
+  %m = frame.Use local : Maybe<B>
   %present = val.Present %m : Bool
   cf.Branch %present -> ^Bound, cold ^Unbound
 ^Bound:
@@ -129,19 +120,6 @@ family py.LocalWrite(local: Local, value: Src)
 
 point py.LocalWrite.Done(current, next_head, clear) keep() spent(value, local) defs(local);
 
-// The saved binding in the value's home, absent or not, taken out of it:
-// the home is left vacant
-extern helper @restore_local(v: Src)
-  -> Maybe<O>
-  effects(reads, writes)
-  spends(v)
-  c _PyRop_RestoreLocal as value
-  evidence(
-    review: "pycore_rop_rows.h: LOAD_FAST_AND_CLEAR's restore takes the saved binding out of its"
-            "temporary.",
-    contract: "The value's home is a temporary. Its owner or absence moves out and the home is"
-              "left vacant. No count, no Python, no failure.");
-
 arm py.LocalWrite.Store inline select(store)
   effects(reads, writes, releases on (local), runs_python)
   feedback()
@@ -159,8 +137,9 @@ arm py.LocalWrite.Restore shared select(restore)
   exits(next)
 {
 ^entry:
-  %v = call.Leaf @restore_local(value) : Maybe<O>
-  frame.Publish {local = %v} retire [old local] at py.LocalWrite.Done
+  // The saved binding, absent or not, taken out of its temporary
+  %v = own.Take value : Maybe<O>
+  frame.Publish {local = %v} retire [spent value, old local] at py.LocalWrite.Done
   cf.Exit next
 }
 

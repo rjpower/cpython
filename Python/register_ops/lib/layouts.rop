@@ -11,11 +11,15 @@ layout Object c PyObject {
   type: Ptr<Type> mutable keeps(static) c ob_type;
 }
 
-layout Type : Object c PyTypeObject exact(type) dealloc custom(type_dealloc) {
+// A type: exactly type, or an instance of a metaclass, which obj.IsType
+// (the type-subclass flag of its type) proves
+layout Type : Object c PyTypeObject exact(type) view(obj.IsType) dealloc custom(type_dealloc) {
   // Written by PyType_Modified (a leaf), from any thread
   version: U32 atomic c tp_version_tag;
   // Py_TPFLAGS_*: set when the type is created or readied
   flags: U64 atomic c tp_flags;
+  // An instance's size before its inline values, if it has them
+  basicsize: Size init c tp_basicsize;
   // The type indexes its instances through it (a subtype inherits it with
   // tp_iter)
   iteritem: Ptr<Raw> mutable c _tp_iteritem;
@@ -34,13 +38,61 @@ layout HeapType : Type c PyHeapTypeObject view(obj.IsHeapType) dealloc custom(ty
   iter_version: U32 atomic c _spec_cache.iter_version;
 }
 
-layout InlineValues c _dictvalues {
+// The values of an object's managed dictionary while they live in the
+// object (obj.InlineValues), or a split dictionary's values (Dict.values).
+// The insertion order is a byte array after values[capacity].
+layout InlineValues c PyDictValues dealloc owns(values) {
+  capacity: U8 init c capacity;
+  // Appended to with a release store (_PyDictValues_AddToInsertionOrder)
+  size: U8 atomic c size;
+  // Cleared, from any thread, when a dictionary takes the values over
+  valid: U8 atomic c valid;
+  // An index into the type's shapes, or _Py_SHAPE_NONE: written by the
+  // owner's stores (a shapes build only)
+  shape: U8 mutable c shape;
+  values: Inline<Array<Maybe<V>>> mutable c values;
 }
 
+// The words of an instance at the byte offsets that its type's attribute
+// recipes record (inline values, __slots__ members, object members, the
+// dictionary pointer): the alias class of the slot views (obj.ValueSlot and
+// its kin), which C addresses from the object
+layout Slot c PyObject {
+}
+
+// A dictionary, or a subclass's: the fields are those of PyDictObject
 layout Dict : Object c PyDictObject exact(dict) dealloc custom(dict_dealloc) {
+  // Replaced with a release store when the dictionary resizes
+  keys: Ptr<DictKeys> acquire c ma_keys;
+  // A split table's values, apart from its keys; 0 for a combined table
+  values: Ptr<InlineValues> mutable c ma_values;
+  // The watcher bits (obj.DictWatcherMask) and the mutation counter
+  watcher_tag: U64 mutable c _ma_watcher_tag;
 }
 
 layout DictKeys c PyDictKeysObject dealloc custom(free_keys_object) {
+  // DICT_KEYS_GENERAL, _UNICODE or _SPLIT, fixed when the keys are made
+  kind: U8 init c dk_kind;
+  // The size of the index table before the entries (DK_UNICODE_ENTRIES)
+  index_bytes: U8 init c dk_log2_index_bytes;
+  // Assigned once, when first read, from any thread; never reused
+  version: U32 atomic c dk_version;
+  // The entries in use; grows under the dictionary's lock
+  nentries: Size atomic c dk_nentries;
+}
+
+// An entry of unicode keys (obj.UnicodeEntry): keys of kind UNICODE hold
+// their values here, SPLIT keys in the dictionary's values.  The keys'
+// destructor releases the entries.
+layout UnicodeEntry c PyDictUnicodeEntry dealloc custom(free_keys_object) {
+  key: Ptr<Object> atomic c me_key;
+  value: Maybe<V> mutable c me_value;
+}
+
+layout Module : Object c PyModuleObject exact(module) dealloc custom(module_dealloc) {
+  // Set when the module is made and never replaced
+  dict: Ptr<Dict> init c md_dict
+      cast(Object, "moduleobject.c: md_dict is a dict from the module's creation on");
 }
 
 // Resized and reallocated under the list's lock; readers without it load
@@ -112,7 +164,8 @@ layout Frame c _PyInterpreterFrame dealloc custom(_PyFrame_ClearExceptCode) {
   slots: Ptr<Array<V>> mutable c base;
   funcobj: Own<Ptr<Function>> init c f_funcobj;
   // Borrowed from the function, which the frame counts
-  globals: Ptr<Object> init c f_globals;
+  globals: Ptr<Dict> init c f_globals
+      cast(Object, "funcobject.c, ceval.c: globals are a dict or a subclass (PyDict_Check)");
   builtins: Ptr<Object> init c f_builtins;
   locals: Own<Ptr<Object>> mutable c f_locals;
   frame_obj: Ptr<Raw> mutable c frame_obj;
@@ -237,7 +290,10 @@ layout AttrRecipe c _PyAttrRecipe recipe(Attr) {
   read_kind: U32 init c read_kind;
   shape_to: U32 init c shape_to;
   values_layout: Bool init c values_layout;
-  class_value: Inline<ValueGuarded> init c class_value;
+  // Recorded on a type with a managed dictionary (fb.ManagedDictRecipe)
+  managed_dict: Bool init c managed_dict;
+  // The cached method or class value, alive while the recipe's guards hold
+  class_value: G init c class_value;
 }
 
 layout GlobalRecipe c _PyGlobalRecipe recipe(Global) {

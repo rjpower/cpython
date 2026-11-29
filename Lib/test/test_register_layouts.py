@@ -25,7 +25,7 @@ LAYOUTS_ROP = rop_check.ROP_DIR / "lib" / "layouts.rop"
 LAYOUTS = rop_syntax.parse_file(LAYOUTS_ROP)
 # The fact definitions and the rows and test macros they and the fixtures use
 FACT_LIB = [rop_syntax.parse_file(rop_check.ROP_DIR / "lib" / f"{name}.rop")
-            for name in ("facts", "val", "arith", "obj", "thread")]
+            for name in ("facts", "val", "arith", "obj", "thread", "fb", "dict")]
 ROOT = Path(test_tools.basepath)
 
 
@@ -297,6 +297,473 @@ class OptionalWordTests(unittest.TestCase):
             "Obj<Cell>", "Obj<Method>").replace("%h, Cell", "%h, Method")
         self.assertTrue(any("number 0" in m or "Method.func" in m for m in messages(bad)),
                         messages(bad))
+
+
+# A read of an inline value under the facts that admit the views: the type
+# version (requires), a values recipe and valid values (obj.ValidInlineValues)
+VALUE_READ = """\
+macro obj.TestRead(%o: Obj, %r: Recipe<Attr>)
+  -> Bool
+  effects(reads)
+  feedback()
+  requires(obj.TypeIs(o, r))
+  c _PyTest_Read
+{
+^entry:
+  %valid_inline_values = obj.ValidInlineValues %o, %r : Bool
+  cf.Branch %valid_inline_values -> ^Read, ^No
+^Read:
+  %item = obj.ValueSlot %o, %r : Maybe<B>
+  %present = val.Present %item : Bool
+  cf.Exit %present
+^No:
+  cf.Exit false
+}
+"""
+
+# A filled slot under a shape read, and the dictionary pointer of a recipe
+SHAPE_READ = """\
+macro obj.TestShape(%o: Obj, %r: Recipe<Attr>)
+  -> Bool
+  effects(reads)
+  feedback()
+  requires(obj.TypeIs(o, r))
+  c _PyTest_Shape
+{
+^entry:
+  %shape_current = obj.ShapeCurrent %o, %r : Bool
+  cf.Branch %shape_current -> ^Kind, ^No
+^Kind:
+  %is_shape_read = fb.IsShapeRead %r : Bool
+  cf.Branch %is_shape_read -> ^Read, ^No
+^Read:
+  %filled_slot = obj.FilledSlot %o, %r : B
+  %d = obj.DictPointer %o, %r : Obj<Object>
+  %absent = arith.Eq %d, 0 : Bool
+  cf.Exit %absent
+^No:
+  cf.Exit false
+}
+"""
+
+
+def view_c(text: str) -> str:
+    program = rop_check.check([rop_syntax.parse(text, "t.rop"), LAYOUTS, *FACT_LIB])
+    assert not program.diagnostics, [str(d) for d in program.diagnostics]
+    return "\n".join(rop_cgen.macro_functions(program))
+
+
+class ViewTests(unittest.TestCase):
+    """obj.InlineValues and the recipe slot views: the facts that admit
+    them and their C"""
+
+    def test_admitted_reads_verify(self):
+        self.assertEqual(verified(VALUE_READ), [])
+        self.assertEqual(verified(SHAPE_READ), [])
+
+    def test_the_view_needs_a_values_recipe(self):
+        src = VALUE_READ.replace(
+            "  %valid_inline_values = obj.ValidInlineValues %o, %r : Bool\n"
+            "  cf.Branch %valid_inline_values -> ^Read, ^No",
+            "  %iv = obj.InlineValues %o : Obj<InlineValues>\n"
+            "  %valid = obj.LoadField %iv, InlineValues.valid : U8\n"
+            "  %nonzero = arith.Ne %valid, 0 : Bool\n"
+            "  cf.Branch %nonzero -> ^Read, ^No")
+        found = verified(src)
+        self.assertTrue(any("fb.ValuesRecipe(r) of one recipe r" in m for m in found), found)
+
+    def test_an_inline_value_needs_valid_values(self):
+        src = VALUE_READ.replace("cf.Branch %valid_inline_values -> ^Read, ^No",
+                                 "cf.Branch %valid_inline_values -> ^No, ^Read")
+        found = verified(src)
+        self.assertIn("facts: obj.ValueSlot o, r requires obj.HasValues(o), which no dominating "
+                      "fact proves", found)
+
+    def test_a_slot_needs_the_type_version(self):
+        src = VALUE_READ.replace("  requires(obj.TypeIs(o, r))\n", "").replace(
+            "obj.ValidInlineValues %o, %r", "fb.IsShapeRead %r")
+        src = src.replace("%item = obj.ValueSlot", "%item = obj.MemberSlot")
+        found = verified(src)
+        self.assertIn("facts: obj.MemberSlot o, r requires obj.TypeIs(o, r), which no dominating "
+                      "fact proves", found)
+
+    def test_a_filled_slot_needs_a_shape_read(self):
+        src = SHAPE_READ.replace("cf.Branch %is_shape_read -> ^Read, ^No",
+                                 "cf.Branch %is_shape_read -> ^No, ^Read")
+        found = verified(src)
+        self.assertIn("facts: obj.FilledSlot o, r requires fb.ShapeRead(r), which no dominating "
+                      "fact proves", found)
+
+    def test_a_filled_slot_needs_the_shape(self):
+        src = SHAPE_READ.replace("cf.Branch %shape_current -> ^Kind, ^No",
+                                 "cf.Branch %shape_current -> ^No, ^Kind")
+        found = verified(src)
+        self.assertIn("facts: obj.FilledSlot o, r requires obj.ShapeIs(o, r), which no dominating "
+                      "fact proves", found)
+
+    def test_c(self):
+        text = view_c(VALUE_READ)
+        self.assertIn("(r).values_layout", text)
+        self.assertIn("_PyObject_InlineValues((PyObject *)(o))", text)
+        self.assertIn("FT_ATOMIC_LOAD_UINT8_RELAXED(", text)
+        self.assertIn("PyValue_Borrow(*_PyObject_ValueSlot((PyObject *)(o), (r).offset))", text)
+        text = view_c(SHAPE_READ)
+        self.assertIn("->shape", text)
+        self.assertIn("FT_ATOMIC_LOAD_PTR_ACQUIRE(*(PyObject **)((char *)(o) + "
+                      "MANAGED_DICT_OFFSET + (r).offset))", text)
+
+
+# Stores into an inline value: the exchange of a filled slot and the fill
+# of a vacant one, each under the test of its slot
+SLOT_STORE = """\
+macro obj.TestSlotFilled(%o: Obj, %r: Recipe<Attr>)
+  -> Bool
+  effects(reads(Object.type, Type.basicsize, InlineValues.valid, Slot.*))
+  feedback()
+  requires(obj.TypeIs(o, r))
+  test(obj.SlotFilled(o, r))
+{
+^entry:
+  %valid_inline_values = obj.ValidInlineValues %o, %r : Bool
+  cf.Branch %valid_inline_values -> ^Read, ^No
+^Read:
+  %item = obj.ValueSlot %o, %r : Maybe<B>
+  %present = val.Present %item : Bool
+  cf.Exit %present
+^No:
+  cf.Exit false
+}
+
+macro obj.TestSlotVacant(%o: Obj, %r: Recipe<Attr>)
+  -> Bool
+  effects(reads(Object.type, Type.basicsize, InlineValues.valid, Slot.*))
+  feedback()
+  requires(obj.TypeIs(o, r))
+  test(obj.SlotVacant(o, r))
+{
+^entry:
+  %valid_inline_values = obj.ValidInlineValues %o, %r : Bool
+  cf.Branch %valid_inline_values -> ^Read, ^No
+^Read:
+  %item = obj.ValueSlot %o, %r : Maybe<B>
+  %present = val.Present %item : Bool
+  cf.Branch %present -> ^No, ^Yes
+^Yes:
+  cf.Exit true
+^No:
+  cf.Exit false
+}
+
+macro obj.TestExchange(%o: Obj, %r: Recipe<Attr>, %x: O)
+  -> O
+  effects(reads, writes)
+  feedback()
+  requires(obj.TypeIs(o, r))
+  c _PyTest_Exchange
+{
+^entry:
+  %test_slot_filled = obj.TestSlotFilled %o, %r : Bool
+  cf.Branch %test_slot_filled -> ^Store, ^No
+^Store:
+  %old = obj.StoreFilledSlot %o, %r, %x : O
+  cf.Exit %old
+^No:
+  cf.Exit %x
+}
+
+macro obj.TestFill(%o: Obj, %r: Recipe<Attr>, %x: B)
+  -> Bool
+  effects(reads, writes)
+  feedback()
+  requires(obj.TypeIs(o, r))
+  c _PyTest_Fill
+{
+^entry:
+  %test_slot_vacant = obj.TestSlotVacant %o, %r : Bool
+  cf.Branch %test_slot_vacant -> ^Store, ^No
+^Store:
+  %y = own.Dup %x : O
+  obj.FillSlot %o, %r, %y : Unit
+  cf.Exit true
+^No:
+  cf.Exit false
+}
+"""
+
+
+class SlotStoreTests(unittest.TestCase):
+    """obj.StoreFilledSlot and obj.FillSlot: the slot facts that admit them,
+    the owners they move and their C"""
+
+    def test_verified(self):
+        self.assertEqual(verified(SLOT_STORE), [])
+
+    def test_an_exchange_needs_a_filled_slot(self):
+        src = SLOT_STORE.replace("cf.Branch %test_slot_filled -> ^Store, ^No",
+                                 "cf.Branch %test_slot_filled -> ^No, ^Store")
+        self.assertIn("facts: obj.StoreFilledSlot o, r, x requires obj.SlotFilled(o, r), which "
+                      "no dominating fact proves", verified(src))
+
+    def test_a_fill_needs_a_vacant_slot(self):
+        src = SLOT_STORE.replace("%test_slot_vacant = obj.TestSlotVacant",
+                                 "%test_slot_vacant = obj.TestSlotFilled")
+        self.assertIn("facts: obj.FillSlot o, r, y requires obj.SlotVacant(o, r), which no "
+                      "dominating fact proves", verified(src))
+
+    def test_the_old_owner_is_owed(self):
+        src = SLOT_STORE.replace("  %old = obj.StoreFilledSlot %o, %r, %x : O\n"
+                                 "  cf.Exit %old",
+                                 "  %old = obj.StoreFilledSlot %o, %r, %x : O\n"
+                                 "  %y = val.None : O\n"
+                                 "  cf.Exit %y")
+        found = verified(src)
+        self.assertTrue(any("the old owner of the slot at r" in m for m in found), found)
+
+    def test_a_fact_definition_does_not_store(self):
+        src = """\
+fact obj.SlotVacant(%o: Obj, %r: Recipe<Attr>) {
+^entry:
+  %x = val.None : O
+  obj.FillSlot %o, %r, %x : Unit
+  cf.Exit true
+}
+"""
+        program = rop_check.check([rop_syntax.parse(src, "t.rop"), LAYOUTS, *FACT_LIB])
+        self.assertTrue(any("obj.FillSlot in a fact definition" in d.message
+                            for d in program.diagnostics),
+                        [d.message for d in program.diagnostics])
+
+    def test_c(self):
+        # A C function has no Unit statement, so the fill is checked in the
+        # arm that uses it
+        text = view_c(SLOT_STORE[:SLOT_STORE.index("macro obj.TestFill")])
+        self.assertIn("_PyValueSlot_ExchangeFilled(_PyObject_ValueSlot((PyObject *)(o), "
+                      "(r).offset), x)", text)
+        arms = (ROOT / "Python" / "generated_rop_cases.c.h").read_text()
+        self.assertIn("_PyValueSlot_Fill(_PyObject_ValueSlot((PyObject *)(o), (r).offset), x);",
+                      arms)
+
+
+# An entry of a dictionary's keys under the recipe's keys version
+ENTRY_READ = """\
+macro obj.TestEntry(%d: Obj<Dict>, %v: U32, %i: U32)
+  -> Bool
+  effects(reads)
+  feedback()
+  c _PyTest_Entry
+{
+^entry:
+  %k = obj.LoadField %d, Dict.keys : Obj<DictKeys>
+  %keys_current = obj.KeysCurrent %k, %v : Bool
+  cf.Branch %keys_current -> ^Current, ^No
+^Current:
+  %has_entry = obj.HasEntry %k, %i : Bool
+  cf.Branch %has_entry -> ^Read, ^No
+^Read:
+  %e = obj.UnicodeEntry %k, %i : Obj<UnicodeEntry>
+  %item = obj.LoadField %e, UnicodeEntry.value : Maybe<B>
+  %present = val.Present %item : Bool
+  cf.Exit %present
+^No:
+  cf.Exit false
+}
+"""
+
+# The managed dictionary of a hint recipe, and its entry's key against a name
+MANAGED_READ = """\
+macro obj.TestManaged(%o: Obj, %n: Name, %r: Recipe<Attr>)
+  -> Bool
+  effects(reads)
+  feedback()
+  requires(obj.TypeIs(o, r))
+  c _PyTest_Managed
+{
+^entry:
+  %is_managed_dict_recipe = fb.IsManagedDictRecipe %r : Bool
+  cf.Branch %is_managed_dict_recipe -> ^Managed, ^No
+^Managed:
+  %d = obj.ManagedDict %o : Obj<Dict>
+  %has_dict = arith.Ne %d, 0 : Bool
+  cf.Branch %has_dict -> ^Dict, ^No
+^Dict:
+  %k = obj.LoadField %d, Dict.keys : Obj<DictKeys>
+  %is_combined_keys = obj.IsCombinedKeys %k : Bool
+  cf.Branch %is_combined_keys -> ^Unicode, ^No
+^Unicode:
+  %i = fb.Load %r, offset : U32
+  %has_entry = obj.HasEntry %k, %i : Bool
+  cf.Branch %has_entry -> ^In, ^No
+^In:
+  %e = obj.UnicodeEntry %k, %i : Obj<UnicodeEntry>
+  %key = obj.LoadField %e, UnicodeEntry.key : Obj<Object>
+  %named = arith.Eq %key, %n : Bool
+  cf.Exit %named
+^No:
+  cf.Exit false
+}
+"""
+
+
+class DictViewTests(unittest.TestCase):
+    """obj.UnicodeEntry and obj.ManagedDict: the facts that admit them and
+    their C"""
+
+    def test_admitted_reads_verify(self):
+        self.assertEqual(verified(ENTRY_READ), [])
+        self.assertEqual(verified(MANAGED_READ), [])
+        # The kind test admits the entry as the keys version does
+        src = ENTRY_READ.replace("%keys_current = obj.KeysCurrent %k, %v",
+                                 "%is_unicode_keys = obj.IsUnicodeKeys %k")
+        src = src.replace("cf.Branch %keys_current", "cf.Branch %is_unicode_keys")
+        self.assertEqual(verified(src), [])
+
+    def test_an_entry_needs_to_be_in_use(self):
+        src = ENTRY_READ.replace("cf.Branch %has_entry -> ^Read, ^No",
+                                 "cf.Branch %has_entry -> ^No, ^Read")
+        self.assertIn("facts: obj.UnicodeEntry k, i requires obj.EntryIn(k, i), which no "
+                      "dominating fact proves", verified(src))
+
+    def test_an_entry_needs_unicode_keys(self):
+        src = ENTRY_READ.replace("cf.Branch %keys_current -> ^Current, ^No",
+                                 "cf.Branch %keys_current -> ^No, ^Current")
+        self.assertIn("facts: obj.UnicodeEntry k, i requires obj.UnicodeKeys(k), which no "
+                      "dominating fact proves", verified(src))
+
+    def test_the_managed_dict_needs_a_managed_dict_recipe(self):
+        src = MANAGED_READ.replace(
+            "cf.Branch %is_managed_dict_recipe -> ^Managed, ^No",
+            "cf.Branch %is_managed_dict_recipe -> ^No, ^Managed")
+        found = verified(src)
+        self.assertTrue(any("obj.ManagedDict o requires obj.TypeIs(o, r) and "
+                            "fb.ManagedDictRecipe(r) or fb.ValuesRecipe(r) of one recipe r" in m
+                            for m in found), found)
+
+    def test_a_values_recipe_admits_the_managed_dict(self):
+        # A type with inline values has a managed dictionary
+        src = MANAGED_READ.replace("%is_managed_dict_recipe = fb.IsManagedDictRecipe %r",
+                                   "%is_values_recipe = fb.IsValuesRecipe %r")
+        src = src.replace("cf.Branch %is_managed_dict_recipe", "cf.Branch %is_values_recipe")
+        self.assertEqual(verified(src), [])
+
+    def test_the_managed_dict_needs_the_type_version(self):
+        src = MANAGED_READ.replace("  requires(obj.TypeIs(o, r))\n", "")
+        found = verified(src)
+        self.assertTrue(any("obj.ManagedDict o requires obj.TypeIs(o, r)" in m
+                            for m in found), found)
+
+    def test_a_name_compares_only_with_a_pointer(self):
+        src = MANAGED_READ.replace("%named = arith.Eq %key, %n", "%named = arith.Eq %i, %n")
+        self.assertIn("arith.Eq: U32 and Name are not two scalars of one type or two pointers",
+                      [d.message for d in rop_check.check(
+                          [rop_syntax.parse(src, "t.rop"), LAYOUTS, *FACT_LIB]).diagnostics])
+
+    def test_c(self):
+        text = view_c(ENTRY_READ)
+        self.assertIn("FT_ATOMIC_LOAD_PTR_ACQUIRE(((PyDictObject *)(d))->ma_keys)", text)
+        self.assertIn("FT_ATOMIC_LOAD_UINT32_RELAXED(", text)
+        self.assertIn("->dk_version", text)
+        self.assertIn("FT_ATOMIC_LOAD_SSIZE_RELAXED(((PyDictKeysObject *)(k))->dk_nentries)",
+                      text)
+        self.assertIn("(DK_UNICODE_ENTRIES((PyDictKeysObject *)(k)) + (i))", text)
+        self.assertIn("->me_value", text)
+        text = view_c(MANAGED_READ)
+        self.assertIn("(r).managed_dict", text)
+        self.assertIn("_PyObject_GetManagedDict((PyObject *)(o))", text)
+        self.assertIn("((uint8_t)(DICT_KEYS_UNICODE))", text)
+        self.assertIn("FT_ATOMIC_LOAD_PTR_RELAXED(((PyDictUnicodeEntry *)(e))->me_key)", text)
+        self.assertIn("(key == n)", text)
+
+
+# A class's own version: obj.IsType proves the Type layout for a metaclass
+# instance as well as for an exact type
+TYPE_READ = """\
+macro obj.TestClass(%o: Obj, %want: U32)
+  -> Bool
+  effects(reads)
+  feedback()
+  c _PyTest_Class
+{
+^entry:
+  %is_type = obj.IsType %o : Bool
+  cf.Branch %is_type -> ^Type, ^No
+^Type:
+  %t = obj.As %o, Type : Obj<Type>
+  %version = obj.LoadField %t, Type.version : U32
+  %same = arith.Eq %version, %want : Bool
+  cf.Exit %same
+^No:
+  cf.Exit false
+}
+"""
+
+
+class TypeViewTests(unittest.TestCase):
+    """Layout Type's view fact obj.IsType beside its exact type"""
+
+    def test_verified(self):
+        self.assertEqual(verified(TYPE_READ), [])
+
+    def test_as_needs_the_exact_type_or_the_view(self):
+        src = TYPE_READ.replace("cf.Branch %is_type -> ^Type, ^No",
+                                "cf.Branch %is_type -> ^No, ^Type")
+        self.assertIn("facts: obj.As o, Type requires obj.IsExact(o, type) or obj.IsType(o), "
+                      "which no dominating fact proves", verified(src))
+
+    def test_c(self):
+        text = view_c(TYPE_READ)
+        self.assertIn("((uint64_t)(Py_TPFLAGS_TYPE_SUBCLASS))", text)
+        self.assertIn("FT_ATOMIC_LOAD_UINT32_RELAXED(", text)
+        self.assertIn("->tp_version_tag", text)
+
+
+# The recipe's guarded word as a borrow, duplicated before anything can
+# reenter; @run stands for a row that runs Python
+GUARDED = """\
+extern helper @run()
+  -> Unit
+  effects(runs_python)
+  c RUN as unit
+  evidence(
+    review: "r",
+    contract: "c");
+
+macro obj.TestCached(%r: Recipe<Attr>)
+  -> O
+  effects(runs_python)
+  feedback()
+  c _PyTest_Cached
+{
+^entry:
+  %cached = fb.Load %r, class_value : B
+  %value = own.Dup %cached : O
+  call.Leaf @run() : Unit
+  cf.Exit %value
+}
+"""
+
+
+class GuardedWordTests(unittest.TestCase):
+    """The G kind: a recipe's guarded word loads as a borrow that dies at
+    reentry"""
+
+    def test_a_guarded_word_loads_as_a_borrow(self):
+        self.assertEqual(verified(GUARDED), [])
+
+    def test_the_borrow_dies_at_reentry(self):
+        src = GUARDED.replace(
+            "  %value = own.Dup %cached : O\n  call.Leaf @run() : Unit\n",
+            "  call.Leaf @run() : Unit\n  %value = own.Dup %cached : O\n")
+        found = verified(src)
+        self.assertTrue(any("cached" in m and "@run" in m for m in found), found)
+
+    def test_c(self):
+        src = GUARDED.replace("  call.Leaf @run() : Unit\n", "").replace(
+            "effects(runs_python)\n  feedback()", "effects()\n  feedback()")
+        self.assertIn("cached = _PyValueGuarded_Load((r).class_value);", view_c(src))
+
+    def test_the_member_is_a_guarded_word(self):
+        checks = "\n".join(rop_layouts.layout_checks(rop_check.check([LAYOUTS]).layouts))
+        self.assertIn("_Generic(((_PyAttrRecipe *)0)->class_value, _PyValueGuarded: 1", checks)
 
 
 class FeedbackEntryTests(unittest.TestCase):
@@ -616,7 +1083,10 @@ class FactTests(unittest.TestCase):
         self.assertEqual(self.kills(Fact.type_version), {"Object.type", "Type.version"})
         # Object.type compared with a static type object is kept (keeps(static))
         self.assertEqual(self.kills(Fact.exact), frozenset())
-        self.assertIsNone(self.kills(Fact.has_values))
+        # The view obj.InlineValues stands for its object: the valid byte
+        self.assertEqual(self.kills(Fact.has_values), {"InlineValues.valid"})
+        self.assertEqual(self.kills(Fact.shape_is), {"InlineValues.shape"})
+        self.assertEqual(self.kills(Fact.values_recipe), frozenset())
 
     def test_a_write_of_an_unrelated_field_keeps_the_fact(self):
         self.assertEqual(verified(ITEM), [])

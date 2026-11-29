@@ -2,9 +2,6 @@
 // this site's name and an admitted lookup path; the duplicate precedes any
 // release of the receiver.
 
-// The read kinds of an attribute entry (_Py_FB_READ_*): 0 is a plain read
-enum FbRead(PLAIN, SHAPE);
-
 family py.GetAttr(dst: Dst, obj: Src, name: Name, fb: Fb<Attr>)
   exits(next, miss, again, enter, raise, redirect) generic(Generic) hot;
 
@@ -15,33 +12,13 @@ point py.GetAttr.Done(current, next_head, clear) keep() spent(obj) defs(dst);
 // The getter, entered in place, has returned: its value takes the destination
 point py.GetAttr.Returned(caller, next_head, clear) keep() spent(obj) defs(dst);
 
-// guard_managed_inline_values_valid
-extern primitive obj.ValidInlineValues(%o: Obj)
-  -> Bool
-  effects(reads)
-  test(obj.HasValues(o))
-  c _PyAttr_ValidInlineValues as bool
-  evidence(
-    review: "pycore_attr_recipe.h: the valid byte of the inline values, an atomic load.",
-    contract: "Requires a type with inline values, which a version match proves.");
-
-// The slot the recipe names; vacant on a valid instance is NULL
-extern primitive obj.BorrowValueSlot(%o: Obj, %r: Recipe<Attr>)
-  -> Maybe<B>
-  effects(reads)
-  requires(obj.TypeIs(o, r), obj.HasValues(o))
-  c _PyAttr_BorrowValueSlot as borrow
-  evidence(
-    review: "pycore_attr_recipe.h: the word at the recipe's offset in the values, as a borrow.",
-    contract: "A read; NULL is a vacant slot, which is a legal value of the type.");
-
 arm py.GetAttr.Instance inline over(locals: TL; rest) entry(instance)
   effects(reads, writes, releases on (dst))
   feedback(read(entry.kind), read(entry.type_version), read(entry.offset))
   exits(next, miss)
 {
 ^entry:
-  fb.AdmittedInstanceSlot %fb -> hit ^Check, absent miss
+  fb.AdmittedValuesSlot %fb -> hit ^Check, absent miss
 ^Check(%r: Recipe<Attr>):
   %v = frame.Use obj : B
   %is_object = val.IsObject %v : Bool
@@ -49,9 +26,9 @@ arm py.GetAttr.Instance inline over(locals: TL; rest) entry(instance)
   %o = val.AsObject %v : Obj
   %instance_version = obj.InstanceVersion %o, %r : Bool
   cf.Check %instance_version
-  %valid_inline_values = obj.ValidInlineValues %o : Bool
+  %valid_inline_values = obj.ValidInlineValues %o, %r : Bool
   cf.Check %valid_inline_values
-  %item = obj.BorrowValueSlot %o, %r : Maybe<B>
+  %item = obj.ValueSlot %o, %r : Maybe<B>
   %present = val.Present %item : Bool
   cf.Check %present
   %unwrap = val.Unwrap %item : B
@@ -399,34 +376,12 @@ macro fb.AdmittedShape(%f: Fb<Attr>)
   %owner_shape = fb.Load %f, shape : U32
   %slot = fb.Load %f, offset : U32
   %r = fb.MakeRecipe {AttrRecipe.type_version = %tv, AttrRecipe.aux = %owner_shape,
-      AttrRecipe.offset = %slot, AttrRecipe.read_kind = %read} : Recipe<Attr>
+      AttrRecipe.offset = %slot, AttrRecipe.read_kind = %read,
+      AttrRecipe.values_layout = true} : Recipe<Attr>
   cf.Exit hit(%r)
 ^Absent:
   cf.Exit absent
 }
-
-// The owner's shape is the recipe's.  An owner has a shape only while it has
-// valid inline values, and a shape names the slots that are filled.
-extern primitive obj.ShapeCurrent(%o: Obj, %r: Recipe<Attr>)
-  -> Bool
-  effects(reads)
-  requires(obj.TypeIs(o, r))
-  test(obj.HasValues(o))
-  c _PyAttr_ShapeCurrent as bool
-  evidence(
-    review: "pycore_attr_recipe.h: the shape byte of the inline values equals the recipe's.",
-    contract: "One load. The shape is _Py_SHAPE_NONE for an owner with a dictionary or invalid"
-              "values.");
-
-// A slot that the type version and the shape prove filled
-extern primitive obj.BorrowShapeSlot(%o: Obj, %r: Recipe<Attr>)
-  -> B
-  effects(reads)
-  requires(obj.TypeIs(o, r), obj.HasValues(o))
-  c _PyAttr_BorrowValueSlotFilled as borrow
-  evidence(
-    review: "pycore_attr_recipe.h: the word at the recipe's offset; asserted not NULL.",
-    contract: "A read; the shape names the slot as filled, so the borrow is a value.");
 
 // The row of a poly table for the owner's type and shape: the whole
 // recipe of that observation.
@@ -434,7 +389,7 @@ extern helper @poly_shape(%fr: Frame, %f: Fb<Attr>, %o: Obj)
   cases(hit(%r: Recipe<Attr>), absent())
   effects(reads)
   feedback(read(entry.rows))
-  ensures(hit.obj.TypeIs(o, r), hit.obj.HasValues(o))
+  ensures(hit.obj.TypeIs(o, r), hit.obj.ShapeIs(o, r), hit.fb.ShapeRead(r), hit.fb.ValuesRecipe(r))
   c _PyAttr_PolyShape as bool_out_hit
   evidence(
     review: "pycore_attr_recipe.h: the row of the owner's version whose shape is the owner's.",
@@ -457,8 +412,10 @@ arm py.GetAttr.Shape inline over(locals: TL; rest) entry(shape)
   cf.Check %instance_version
   %shape_current = obj.ShapeCurrent %o, %r : Bool
   cf.Check %shape_current
-  %borrow_shape_slot = obj.BorrowShapeSlot %o, %r : B
-  %result = own.Dup %borrow_shape_slot : O
+  %is_shape_read = fb.IsShapeRead %r : Bool
+  cf.Check %is_shape_read
+  %filled_slot = obj.FilledSlot %o, %r : B
+  %result = own.Dup %filled_slot : O
   frame.Publish {dst = %result} retire [spent obj, old dst] at py.GetAttr.Done
   cf.Exit next
 }
@@ -476,8 +433,8 @@ arm py.GetAttr.PolyShape inline over(locals: TL; rest)
   %o = val.AsObject %v : Obj
   call.Leaf @poly_shape(%frame, %fb, %o) -> hit ^Read, absent miss
 ^Read(%r: Recipe<Attr>):
-  %borrow_shape_slot = obj.BorrowShapeSlot %o, %r : B
-  %result = own.Dup %borrow_shape_slot : O
+  %filled_slot = obj.FilledSlot %o, %r : B
+  %result = own.Dup %filled_slot : O
   frame.Publish {dst = %result} retire [spent obj, old dst] at py.GetAttr.Done
   cf.Exit next
 }
@@ -511,6 +468,31 @@ macro fb.AdmittedRecipe(%f: Fb<Attr>)
   cf.Exit absent
 }
 
+// The recipe of an arm that only a type with inline values nominates
+// (NonDescriptorValues): the recipe says so (fb.ValuesRecipe)
+macro fb.AdmittedValuesRecipe(%f: Fb<Attr>)
+  cases(hit(%r: Recipe<Attr>), cold absent())
+  effects()
+  feedback(read(entry.kind), read(entry.type_version), read(entry.keys_version), read(entry.offset), read(entry.class_value))
+{
+^entry:
+  %tv = fb.Load %f, type_version : U32
+  %cv = fb.Load %f, keys_version : U32
+  %versions = arith.Or %tv, %cv : U32
+  %live = arith.Ne %versions, 0 : Bool
+  cf.Branch %live -> ^Hit, cold ^Absent
+^Hit:
+  %slot = fb.Load %f, offset : U32
+  %read = fb.Load %f, kind : U32
+  %value = fb.Load %f, class_value : Obj<ValueGuarded>
+  %r = fb.MakeRecipe {AttrRecipe.type_version = %tv, AttrRecipe.aux = %cv,
+      AttrRecipe.offset = %slot, AttrRecipe.read_kind = %read,
+      AttrRecipe.class_value = %value, AttrRecipe.values_layout = true} : Recipe<Attr>
+  cf.Exit hit(%r)
+^Absent:
+  cf.Exit absent
+}
+
 macro obj.IsModule(%o: Obj)
   -> Bool
   effects(reads(Object.type))
@@ -524,53 +506,98 @@ macro obj.IsModule(%o: Obj)
   cf.Exit %exact
 }
 
-// The module dictionary's entry when its keys have the recipe's version
-extern primitive obj.ModuleEntry(%o: Obj, %r: Recipe<Attr>)
-  -> Maybe<B>
-  effects(reads)
+// The module dictionary's entry at the recipe's index, while its keys have
+// the recipe's version (aux)
+macro obj.ModuleEntry(%o: Obj, %r: Recipe<Attr>)
+  cases(hit(%value: B), cold absent())
+  effects(reads(Module.dict, Dict.keys, DictKeys.version, DictKeys.nentries,
+                DictKeys.index_bytes, UnicodeEntry.value))
+  feedback()
   requires(obj.IsExact(o, module))
-  c _PyAttr_ModuleEntry as borrow
-  evidence(
-    review: "pycore_attr_recipe.h: keys version, entry count and value of the module's dictionary.",
-    contract: "Reads the dictionary and its keys; NULL is absent.");
+{
+^entry:
+  %m = obj.As %o, Module : Obj<Module>
+  %d = obj.LoadField %m, Module.dict : Obj<Dict>
+  %v = fb.Load %r, aux : U32
+  %i = fb.Load %r, offset : U32
+  obj.VersionedValue %d, %v, %i -> hit ^Found, cold absent ^Absent
+^Found(%value: B):
+  cf.Exit hit(%value)
+^Absent:
+  cf.Exit absent
+}
 
-// The managed dictionary's entry at the recipe's hint when its key is the name
-extern primitive obj.HintedEntry(%o: Obj, %n: Name, %r: Recipe<Attr>)
-  -> Maybe<B>
-  effects(reads)
+// The managed dictionary's entry at the recipe's hint, when the keys are a
+// combined table's and the entry's key is the name
+macro obj.HintedEntry(%o: Obj, %n: Name, %r: Recipe<Attr>)
+  cases(hit(%value: B), cold absent())
+  effects(reads(Slot.*, Object.type, Dict.keys, DictKeys.nentries, DictKeys.kind,
+                DictKeys.index_bytes, UnicodeEntry.key, UnicodeEntry.value))
+  feedback()
   requires(obj.TypeIs(o, r))
-  c _PyAttr_HintedEntry as borrow
-  evidence(
-    review: "pycore_attr_recipe.h: the managed dict's combined keys at the hint, key identity.",
-    contract: "Reads the dictionary; NULL is absent.");
+{
+^entry:
+  %is_managed_dict_recipe = fb.IsManagedDictRecipe %r : Bool
+  cf.Branch %is_managed_dict_recipe -> ^Managed, cold ^Absent
+^Managed:
+  %d = obj.ManagedDict %o : Obj<Dict>
+  %has_dict = arith.Ne %d, 0 : Bool
+  cf.Branch %has_dict -> ^Dict, cold ^Absent
+^Dict:
+  %readable = obj.DictReadableUnlocked %d : Bool
+  cf.Branch %readable -> ^Readable, cold ^Absent
+^Readable:
+  %k = obj.LoadField %d, Dict.keys : Obj<DictKeys>
+  %i = fb.Load %r, offset : U32
+  %has_entry = obj.HasEntry %k, %i : Bool
+  cf.Branch %has_entry -> ^In, cold ^Absent
+^In:
+  %is_combined_keys = obj.IsCombinedKeys %k : Bool
+  cf.Branch %is_combined_keys -> ^Combined, cold ^Absent
+^Combined:
+  %e = obj.UnicodeEntry %k, %i : Obj<UnicodeEntry>
+  %key = obj.LoadField %e, UnicodeEntry.key : Obj<Object>
+  %named = arith.Eq %key, %n : Bool
+  cf.Branch %named -> ^Named, cold ^Absent
+^Named:
+  %item = obj.LoadField %e, UnicodeEntry.value : Maybe<B>
+  %present = val.Present %item : Bool
+  cf.Branch %present -> ^Found, cold ^Absent
+^Found:
+  %value = val.Unwrap %item : B
+  cf.Exit hit(%value)
+^Absent:
+  cf.Exit absent
+}
 
-// A member slot of the owner (a value slot): vacant is absent
-extern primitive obj.BorrowMemberSlot(%o: Obj, %r: Recipe<Attr>)
-  -> Maybe<B>
-  effects(reads)
-  requires(obj.TypeIs(o, r))
-  c _PyAttr_BorrowValueSlot as borrow
-  evidence(
-    review: "pycore_attr_recipe.h: the word at the recipe's offset in the owner.",
-    contract: "A read; NULL is a vacant slot.");
-
-extern primitive obj.BorrowPointerSlot(%o: Obj, %r: Recipe<Attr>)
-  -> Maybe<B>
-  effects(reads)
-  requires(obj.TypeIs(o, r))
-  c _PyAttr_BorrowPointerSlot as borrow
-  evidence(
-    review: "pycore_attr_recipe.h: a PyObject * field of the owner as an object word.",
-    contract: "A read; a NULL field is absent.");
-
-extern primitive obj.ClassCurrent(%o: Obj, %r: Recipe<Attr>)
+// The owner is a class of the recipe's own version (aux), whose metaclass
+// has the recipe's type version when the nomination recorded one
+macro obj.ClassCurrent(%o: Obj, %r: Recipe<Attr>)
   -> Bool
-  effects(reads)
-  c _PyAttr_ClassCurrent as bool
-  evidence(
-    review: "pycore_attr_recipe.h: the owner is a class of the recipe's version, under the"
-            "recipe's metaclass version when it has one.",
-    contract: "Loads of two version tags.");
+  effects(reads(Object.type, Type.flags, Type.version))
+  feedback()
+{
+^entry:
+  %is_type = obj.IsType %o : Bool
+  cf.Branch %is_type -> ^Type, ^No
+^Type:
+  %t = obj.As %o, Type : Obj<Type>
+  %version = obj.LoadField %t, Type.version : U32
+  %want = fb.Load %r, aux : U32
+  %same = arith.Eq %version, %want : Bool
+  cf.Branch %same -> ^Class, ^No
+^Class:
+  %meta = fb.Load %r, type_version : U32
+  %any = arith.Eq %meta, 0 : Bool
+  cf.Branch %any -> ^Yes, ^Metaclass
+^Metaclass:
+  %instance_version = obj.InstanceVersion %o, %r : Bool
+  cf.Exit %instance_version
+^Yes:
+  cf.Exit true
+^No:
+  cf.Exit false
+}
 
 // Whether the build has the global interpreter lock: the metaclass test is
 // not made without it
@@ -594,14 +621,18 @@ macro obj.BuiltinMetaclass(%o: Obj)
   cf.Exit false
 }
 
-extern primitive obj.LazyDictAbsent(%o: Obj, %r: Recipe<Attr>)
+// The receiver has a dictionary slot that holds no dictionary yet
+macro obj.LazyDictAbsent(%o: Obj, %r: Recipe<Attr>)
   -> Bool
-  effects(reads)
+  effects(reads(Slot.*))
+  feedback()
   requires(obj.TypeIs(o, r))
-  c _PyAttr_LazyDictAbsent as bool
-  evidence(
-    review: "pycore_attr_recipe.h: the dictionary slot at the recipe's offset holds NULL.",
-    contract: "One acquire load.");
+{
+^entry:
+  %d = obj.DictPointer %o, %r : Obj<Object>
+  %absent = arith.Eq %d, 0 : Bool
+  cf.Exit %absent
+}
 
 extern primitive obj.ClassmethodFunction(%r: Recipe<Attr>)
   -> Maybe<B>
@@ -625,11 +656,9 @@ arm py.GetAttr.Module inline entry(module)
   %o = val.AsObject %v : Obj
   %is_module = obj.IsModule %o : Bool
   cf.Check %is_module
-  %item = obj.ModuleEntry %o, %r : Maybe<B>
-  %present = val.Present %item : Bool
-  cf.Check %present
-  %unwrap = val.Unwrap %item : B
-  %result = own.Dup %unwrap : O
+  obj.ModuleEntry %o, %r -> hit ^Found, absent miss
+^Found(%item: B):
+  %result = own.Dup %item : O
   frame.Publish {dst = %result} retire [spent obj, old dst] at py.GetAttr.Done
   cf.Exit next
 }
@@ -640,7 +669,7 @@ arm py.GetAttr.Hint inline entry(hint)
   exits(next, miss)
 {
 ^entry:
-  fb.AdmittedRecipe %fb -> hit ^Check, absent miss
+  fb.AdmittedHintSlot %fb -> hit ^Check, absent miss
 ^Check(%r: Recipe<Attr>):
   %v = frame.Use obj : B
   %is_object = val.IsObject %v : Bool
@@ -648,11 +677,9 @@ arm py.GetAttr.Hint inline entry(hint)
   %o = val.AsObject %v : Obj
   %instance_version = obj.InstanceVersion %o, %r : Bool
   cf.Check %instance_version
-  %item = obj.HintedEntry %o, %name, %r : Maybe<B>
-  %present = val.Present %item : Bool
-  cf.Check %present
-  %unwrap = val.Unwrap %item : B
-  %result = own.Dup %unwrap : O
+  obj.HintedEntry %o, %name, %r -> hit ^Found, absent miss
+^Found(%item: B):
+  %result = own.Dup %item : O
   frame.Publish {dst = %result} retire [spent obj, old dst] at py.GetAttr.Done
   cf.Exit next
 }
@@ -671,7 +698,7 @@ arm py.GetAttr.ValueSlot inline over(locals: TL; rest) entry(value_slot)
   %o = val.AsObject %v : Obj
   %instance_version = obj.InstanceVersion %o, %r : Bool
   cf.Check %instance_version
-  %item = obj.BorrowMemberSlot %o, %r : Maybe<B>
+  %item = obj.MemberSlot %o, %r : Maybe<B>
   %present = val.Present %item : Bool
   cf.Check %present
   %unwrap = val.Unwrap %item : B
@@ -694,11 +721,11 @@ arm py.GetAttr.PointerSlot inline entry(pointer_slot)
   %o = val.AsObject %v : Obj
   %instance_version = obj.InstanceVersion %o, %r : Bool
   cf.Check %instance_version
-  %item = obj.BorrowPointerSlot %o, %r : Maybe<B>
-  %present = val.Present %item : Bool
+  %field = obj.PointerSlot %o, %r : Obj<Object>
+  %present = arith.Ne %field, 0 : Bool
   cf.Check %present
-  %unwrap = val.Unwrap %item : B
-  %result = own.Dup %unwrap : O
+  %item = val.FromObject %field : B
+  %result = own.Dup %item : O
   frame.Publish {dst = %result} retire [spent obj, old dst] at py.GetAttr.Done
   cf.Exit next
 }
@@ -717,8 +744,8 @@ arm py.GetAttr.Class inline over(locals: TT; rest) entry(class_)
   %o = val.AsObject %v : Obj
   %class_current = obj.ClassCurrent %o, %r : Bool
   cf.Check %class_current
-  %borrow_cached_value = obj.BorrowCachedValue %r : B
-  %result = own.Dup %borrow_cached_value : O
+  %cached = fb.Load %r, class_value : B
+  %result = own.Dup %cached : O
   frame.Publish {dst = %result} retire [spent obj, old dst] at py.GetAttr.Done
   cf.Exit next
 }
@@ -730,7 +757,7 @@ arm py.GetAttr.NonDescriptorValues inline entry(nondescriptor_values)
   exits(next, miss)
 {
 ^entry:
-  fb.AdmittedRecipe %fb -> hit ^Check, absent miss
+  fb.AdmittedValuesRecipe %fb -> hit ^Check, absent miss
 ^Check(%r: Recipe<Attr>):
   %v = frame.Use obj : B
   %is_object = val.IsObject %v : Bool
@@ -738,10 +765,10 @@ arm py.GetAttr.NonDescriptorValues inline entry(nondescriptor_values)
   %o = val.AsObject %v : Obj
   %instance_version = obj.InstanceVersion %o, %r : Bool
   cf.Check %instance_version
-  %valid_inline_values = obj.ValidInlineValues %o : Bool
+  %valid_inline_values = obj.ValidInlineValues %o, %r : Bool
   cf.Check %valid_inline_values
-  %borrow_cached_value = obj.BorrowCachedValue %r : B
-  %result = own.Dup %borrow_cached_value : O
+  %cached = fb.Load %r, class_value : B
+  %result = own.Dup %cached : O
   frame.Publish {dst = %result} retire [spent obj, old dst] at py.GetAttr.Done
   cf.Exit next
 }
@@ -760,8 +787,8 @@ arm py.GetAttr.NonDescriptorNoDict inline entry(nondescriptor_no_dict)
   %o = val.AsObject %v : Obj
   %instance_version = obj.InstanceVersion %o, %r : Bool
   cf.Check %instance_version
-  %borrow_cached_value = obj.BorrowCachedValue %r : B
-  %result = own.Dup %borrow_cached_value : O
+  %cached = fb.Load %r, class_value : B
+  %result = own.Dup %cached : O
   frame.Publish {dst = %result} retire [spent obj, old dst] at py.GetAttr.Done
   cf.Exit next
 }
@@ -804,12 +831,13 @@ macro obj.ReceiverValid(%o: Obj, %r: Recipe<Attr>)
   -> Bool
   effects(reads)
   feedback()
+  requires(obj.TypeIs(o, r))
 {
 ^entry:
   %values_layout = fb.Load %r, values_layout : Bool
   cf.Branch %values_layout -> ^Check, ^Yes
 ^Check:
-  %valid = obj.ValidInlineValues %o : Bool
+  %valid = obj.ValidInlineValues %o, %r : Bool
   cf.Exit %valid
 ^Yes:
   cf.Exit true
@@ -824,14 +852,6 @@ extern helper @poly_method(%fr: Frame, %f: Fb<Attr>, %o: Obj)
   evidence(
     review: "pycore_attr_recipe.h: the row of the owner's type version in the site's poly table.",
     contract: "Reads the poly table; no callee. The hit carries the version it matched.");
-
-extern primitive obj.BorrowCachedValue(%r: Recipe<Attr>)
-  -> B
-  effects(reads)
-  c _PyAttr_BorrowMethod as borrow
-  evidence(
-    review: "pycore_attr_recipe.h: _PyValueGuarded_Load of the entry's class value.",
-    contract: "A read of the recipe's own payload; an object with the method-descriptor flag.");
 
 // _PyValue_GetMethod on the receiver: the callable and
 // either the receiver (an unbound method) or an absent self
@@ -941,10 +961,10 @@ arm py.GetMethod.MethodValues inline over(locals: TTL; rest) entry(method_values
   %o = val.AsObject %v : Obj
   %instance_version = obj.InstanceVersion %o, %r : Bool
   cf.Check %instance_version
-  %valid_inline_values = obj.ValidInlineValues %o : Bool
+  %valid_inline_values = obj.ValidInlineValues %o, %r : Bool
   cf.Check %valid_inline_values
-  %borrow_cached_value = obj.BorrowCachedValue %r : B
-  %method = own.Dup %borrow_cached_value : O
+  %cached = fb.Load %r, class_value : B
+  %method = own.Dup %cached : O
   %receiver = own.Take obj : O
   frame.Publish {callable = %method, self_dst = %receiver} retire [spent obj, old callable,
       old self_dst] at py.GetMethod.Done
@@ -988,11 +1008,9 @@ arm py.GetMethod.Module inline entry(module)
   %o = val.AsObject %v : Obj
   %is_module = obj.IsModule %o : Bool
   cf.Check %is_module
-  %item = obj.ModuleEntry %o, %r : Maybe<B>
-  %present = val.Present %item : Bool
-  cf.Check %present
-  %unwrap = val.Unwrap %item : B
-  %method = own.Dup %unwrap : O
+  obj.ModuleEntry %o, %r -> hit ^Found, absent miss
+^Found(%item: B):
+  %method = own.Dup %item : O
   frame.Publish {callable = %method, self_dst = null} retire [spent obj, old callable,
       old self_dst] at py.GetMethod.Done
   cf.Exit next
@@ -1014,8 +1032,8 @@ arm py.GetMethod.PolyMethod inline over(locals: TTL; rest)
 ^Check(%r: Recipe<Attr>):
   %receiver_valid = obj.ReceiverValid %o, %r : Bool
   cf.Check %receiver_valid
-  %borrow_cached_value = obj.BorrowCachedValue %r : B
-  %method = own.Dup %borrow_cached_value : O
+  %cached = fb.Load %r, class_value : B
+  %method = own.Dup %cached : O
   %receiver = own.Take obj : O
   frame.Publish {callable = %method, self_dst = %receiver} retire [spent obj, old callable,
       old self_dst] at py.GetMethod.Done
@@ -1036,8 +1054,8 @@ arm py.GetMethod.NoDict inline over(locals: TTL; rest) entry(no_dict)
   %o = val.AsObject %v : Obj
   %instance_version = obj.InstanceVersion %o, %r : Bool
   cf.Check %instance_version
-  %borrow_cached_value = obj.BorrowCachedValue %r : B
-  %method = own.Dup %borrow_cached_value : O
+  %cached = fb.Load %r, class_value : B
+  %method = own.Dup %cached : O
   %receiver = own.Take obj : O
   frame.Publish {callable = %method, self_dst = %receiver} retire [spent obj, old callable,
       old self_dst] at py.GetMethod.Done
@@ -1061,8 +1079,8 @@ arm py.GetMethod.LazyDict inline entry(lazy_dict)
   cf.Check %instance_version
   %lazy_dict_absent = obj.LazyDictAbsent %o, %r : Bool
   cf.Check %lazy_dict_absent
-  %borrow_cached_value = obj.BorrowCachedValue %r : B
-  %method = own.Dup %borrow_cached_value : O
+  %cached = fb.Load %r, class_value : B
+  %method = own.Dup %cached : O
   %receiver = own.Take obj : O
   frame.Publish {callable = %method, self_dst = %receiver} retire [spent obj, old callable,
       old self_dst] at py.GetMethod.Done

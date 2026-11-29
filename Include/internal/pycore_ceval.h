@@ -227,9 +227,9 @@ _PyEval_EvalFrame(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwfl
    is; a frame run by a PEP 523 hook returns an object, which it steals back.
    _PyEval_EvalFrame() and _PyEval_EvalFrameDefault() are for callers that
    need an object: PyEval_EvalFrame(), the hook itself. */
-extern PyValue _PyEval_EvalFrameValue(PyThreadState *tstate,
-                                      _PyInterpreterFrame *frame,
-                                      int throwflag);
+PyAPI_FUNC(PyValue) _PyEval_EvalFrameValue(PyThreadState *tstate,
+                                           _PyInterpreterFrame *frame,
+                                           int throwflag);
 
 PyAPI_FUNC(PyObject *)
 _PyEval_Vector(PyThreadState *tstate,

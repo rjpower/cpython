@@ -25,8 +25,10 @@
 #include "pycore_value.h"
 #include "../../Python/ceval_shared.h"
 
+#include <signal.h>
 #include <stddef.h>
 #include <string.h>
+#include <unistd.h>
 
 static double
 rop_double(uint64_t bits)
@@ -127,6 +129,21 @@ rop_leaf_names(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(ignored))
     return list;
 }
 
+/* The exception that the last row raised, until rop_take_exception() */
+static PyObject *pending;
+
+/* rop_take_exception() -> the pending exception, or None */
+static PyObject *
+rop_take_exception(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(ignored))
+{
+    if (pending == NULL) {
+        Py_RETURN_NONE;
+    }
+    PyObject *exc = pending;
+    pending = NULL;
+    return exc;
+}
+
 /* rop_leaf(row, args) -> (case index, payload): the C function of the row
  * called with the words in args, which has as many as the row passes */
 static PyObject *
@@ -158,6 +175,10 @@ rop_leaf(PyObject *Py_UNUSED(module), PyObject *args)
             }
         }
         int c = rop_leaves[i].fn(in, out);
+        if (PyErr_Occurred()) {
+            /* The row raised: the evaluator's raise exit takes it from here */
+            Py_XSETREF(pending, PyErr_GetRaisedException());
+        }
         PyObject *payload = PyTuple_New(8);
         if (payload == NULL) {
             return NULL;
@@ -171,10 +192,176 @@ rop_leaf(PyObject *Py_UNUSED(module), PyObject *args)
     return NULL;
 }
 
+/* The arm harness.  rop_run() runs the interpreter's own arm on one word:
+ * it makes a private executing copy of a template code's words (the words
+ * given, with a feedback vector of its own), pushes a frame of the template
+ * with chosen homes and runs it by the normal evaluator.  The caller ends
+ * the words with words that return a marker, so the exit that the arm took
+ * is the marker that comes back.  No compiled code is entered: the copy is
+ * new, so it has no unit. */
+
+static void
+rop_die(int sig)
+{
+    _exit(128 + sig);
+}
+
+/* rop_die_quietly(): a fatal signal ends this process at once with the
+ * status 128 + signal, with no core file and no report.  The differential's
+ * children call it: a probe of a NULL home ends in SIGSEGV on purpose. */
+static PyObject *
+rop_die_quietly(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(ignored))
+{
+    struct sigaction sa;
+    memset(&sa, 0, sizeof sa);
+    sa.sa_handler = rop_die;
+    sigemptyset(&sa.sa_mask);
+    int sigs[] = {SIGSEGV, SIGBUS, SIGABRT, SIGFPE, SIGILL};
+    for (size_t i = 0; i < Py_ARRAY_LENGTH(sigs); i++) {
+        sigaction(sigs[i], &sa, NULL);
+    }
+    Py_RETURN_NONE;
+}
+
+/* rop_arms() -> {arm name: handler id} */
+static PyObject *
+rop_arms(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(ignored))
+{
+    PyObject *dict = PyDict_New();
+    for (int i = 0; dict != NULL && i < ROP_NUM_ARMS; i++) {
+        PyObject *id = PyLong_FromLong(_PyRop_Arms[i].handler);
+        if (id == NULL || PyDict_SetItemString(dict, _PyRop_Arms[i].name, id) < 0) {
+            Py_XDECREF(id);
+            Py_CLEAR(dict);
+            break;
+        }
+        Py_DECREF(id);
+    }
+    return dict;
+}
+
+/* rop_shape(func) -> (nlocalsplus, nfixed, nslots, const_first, nconst) */
+static PyObject *
+rop_shape(PyObject *Py_UNUSED(module), PyObject *func)
+{
+    if (!PyFunction_Check(func)) {
+        PyErr_SetString(PyExc_TypeError, "a function");
+        return NULL;
+    }
+    PyCodeObject *code = (PyCodeObject *)PyFunction_GET_CODE(func);
+    _PyCodeExec *exec = _PyCode_GetExec(code);
+    if (exec == NULL) {
+        return NULL;
+    }
+    const _PyCodeIR *ir = _PyCode_GetIR(code);
+    return Py_BuildValue("(iIIHH)", code->co_nlocalsplus, ir->nfixed, ir->nslots,
+                         exec->const_first, exec->nconst);
+}
+
+/* Item i of a list the caller holds, borrowed */
+static PyObject *
+list_item(PyObject *list, Py_ssize_t i)
+{
+    PyObject *item = PyList_GetItemRef(list, i);
+    Py_XDECREF(item);
+    return item;
+}
+
+#define ROP_FB_BYTES (((size_t)IR_FB_SHARED) << IR_FB_UNIT_SHIFT)
+
+/* rop_run(func, words, slots, fb) -> (0, word) when the frame returns, with
+ * the reference of an object word passed on, or (1, exception) when it
+ * raises.  words are the code, slots a list of (index, word) for the frame's
+ * homes and fb a list of (field, bytes) written at the feedback entries. */
+static PyObject *
+rop_run(PyObject *Py_UNUSED(module), PyObject *args)
+{
+    PyObject *func, *words, *slots, *fb;
+    if (!PyArg_ParseTuple(args, "O!O!O!O!", &PyFunction_Type, &func, &PyList_Type, &words,
+                          &PyList_Type, &slots, &PyList_Type, &fb)) {
+        return NULL;
+    }
+    PyThreadState *tstate = _PyThreadState_GET();
+    PyCodeObject *code = (PyCodeObject *)PyFunction_GET_CODE(func);
+    _PyCodeExec *orig = _PyCode_GetExec(code);
+    if (orig == NULL) {
+        return NULL;
+    }
+    Py_ssize_t nw = PyList_GET_SIZE(words);
+    size_t before = ROP_FB_BYTES + sizeof(_PyFbHeader) + sizeof(_PyFbBlock);
+    size_t total = before + sizeof(_PyCodeExec) + (size_t)(nw + 1) * sizeof(_PyIRWord);
+    char *mem = calloc(1, total);
+    if (mem == NULL) {
+        return PyErr_NoMemory();
+    }
+    _PyFbBlock *block = (_PyFbBlock *)(mem + ROP_FB_BYTES + sizeof(_PyFbHeader));
+    block->size = (uint32_t)(ROP_FB_BYTES + sizeof(_PyFbHeader) + sizeof(_PyFbBlock));
+    _PyCodeExec *copy = (_PyCodeExec *)(block + 1);
+    *copy = *orig;
+    copy->words = (_PyIRWord *)(copy + 1);
+    copy->nwords = (uint32_t)nw;
+    copy->observe = NULL;
+    copy->jit_unit = NULL;
+    copy->jit_entries = NULL;
+    copy->jit_heat = 0;
+    PyObject *result = NULL;
+    for (Py_ssize_t i = 0; i < nw; i++) {
+        copy->words[i] = PyLong_AsUnsignedLongLongMask(list_item(words, i));
+    }
+    for (Py_ssize_t i = 0; i < PyList_GET_SIZE(fb); i++) {
+        unsigned long field;
+        const char *data;
+        Py_ssize_t n;
+        if (!PyArg_ParseTuple(list_item(fb, i), "ky#", &field, &data, &n)) {
+            goto done;
+        }
+        if (field > IR_FB_SHARED || (field << IR_FB_UNIT_SHIFT) + n > ROP_FB_BYTES + sizeof(_PyFbHeader)) {
+            PyErr_SetString(PyExc_ValueError, "feedback entry out of range");
+            goto done;
+        }
+        memcpy((char *)_PyIR_FbEntry(copy->words, (uint32_t)field), data, n);
+    }
+    _PyInterpreterFrame *frame = _PyThreadState_PushFrame(tstate, code->co_framesize);
+    if (frame == NULL) {
+        PyErr_NoMemory();
+        goto done;
+    }
+    /* The frame and the handlers find the executing copy through the code */
+    code->_co_exec = copy;
+    _PyFrame_Initialize(tstate, frame, PyValue_DUP(PyValue_FromObjectBorrow(func)),
+                        NULL, code, frame->base, NULL);
+    for (Py_ssize_t i = 0; i < PyList_GET_SIZE(slots); i++) {
+        unsigned long index;
+        unsigned long long word;
+        if (!PyArg_ParseTuple(list_item(slots, i), "kK", &index, &word)) {
+            PyErr_Clear();
+            Py_FatalError("rop_run: bad slot");
+        }
+        frame->base[index].bits = word;
+    }
+    PyValue r = _PyEval_EvalFrameValue(tstate, frame, 0);
+    code->_co_exec = orig;
+    if (r.bits == 0) {
+        PyObject *exc = PyErr_GetRaisedException();
+        result = Py_BuildValue("(iN)", 1, exc);
+    }
+    else {
+        result = Py_BuildValue("(iK)", 0, (unsigned long long)r.bits);
+    }
+done:
+    free(mem);
+    return result;
+}
+
 static PyMethodDef test_methods[] = {
+    {"rop_arms", rop_arms, METH_NOARGS},
+    {"rop_die_quietly", rop_die_quietly, METH_NOARGS},
+    {"rop_shape", rop_shape, METH_O},
+    {"rop_run", rop_run, METH_VARARGS},
     {"rop_build", rop_build, METH_NOARGS},
     {"rop_leaf_names", rop_leaf_names, METH_NOARGS},
     {"rop_leaf", rop_leaf, METH_VARARGS},
+    {"rop_take_exception", rop_take_exception, METH_NOARGS},
     {NULL},
 };
 

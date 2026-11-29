@@ -1122,9 +1122,9 @@ _PyRop_ClassifyContains(PyValueBorrow c)
 
 /* Python/specialize.c: the adaptation rows */
 PyAPI_FUNC(bool) _PyRop_FindExtension(_PyFbBinary *fb, uint32_t op, PyValueBorrow a, PyValueBorrow b);
-void _PyRop_Backoff(_PyFbHeader *fb);
+PyAPI_FUNC(void) _PyRop_Backoff(_PyFbHeader *fb);
 PyAPI_FUNC(void) _PyRop_RecordOperands(_PyFbBinary *fb, PyValueBorrow a, PyValueBorrow b);
-int _PyRop_Install(_PyInstr *site, _PyFbHeader *fb, int handler);
+PyAPI_FUNC(int) _PyRop_Install(_PyInstr *site, _PyFbHeader *fb, int handler);
 PyAPI_FUNC(void) _PyRop_BeginTruth(_PyFbUnary *fb, PyValueBorrow v);
 PyAPI_FUNC(bool) _PyRop_ValidatePlain(_PyFbUnary *fb, PyValueBorrow v);
 PyAPI_FUNC(bool) _PyRop_ValidateGenMethod(PyValueBorrow v);

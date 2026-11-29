@@ -30,7 +30,7 @@ from typing import Protocol
 
 import rop_cgen
 import rop_layouts
-from rop_catalog import CONVENTIONS, DebtKind, RowKind, Scalar, SchemaCtor
+from rop_catalog import CONVENTIONS, BuiltinType, DebtKind, Fact, RowKind, Scalar, SchemaCtor
 from rop_check import Program, enum_of_member, fixed_locals
 from rop_model import (DISCARD, Branch, BoolLit, Call, CallTerm, Cases, Exit, Expr, Extern,
                        FieldRef, Goto, Guard, HandleType, InlineKind, Let, Name, Nat, Null, Publish,
@@ -232,6 +232,32 @@ def exact_type(symbol: str):
     return model
 
 
+def holds(cx, fact: Fact, w: int, type_arg=None) -> bool:
+    "Whether the one-word fact holds of a word; a fact of the execution context holds"
+    if fact is Fact.nonnull or fact is Fact.present:
+        return w != 0
+    if fact is Fact.object:
+        return w != 0 and is_pointer_space(cx, w)
+    if fact is Fact.inline_int:
+        return is_inline_int(cx, w)
+    if fact is Fact.inline_float:
+        return is_inline_float(cx, w)
+    if fact is Fact.inline_number:
+        return is_inline_int(cx, w) or is_inline_float(cx, w)
+    if fact is Fact.tagged_index:
+        return is_tagged_index(cx, w)
+    if fact is Fact.exact:
+        return exact_type(type_arg.value)(cx, w)
+    raise NotModelled(f"the fact {fact.value}")
+
+
+def requires_hold(cx, x: Extern, args: list) -> bool:
+    "Whether the arguments meet the row's `requires` (a precondition of its C body)"
+    names = [p.name for p in x.params]
+    return all(holds(cx, r.fact, args[names.index(r.subjects[0])], r.type_arg)
+               for r in x.contract.requires)
+
+
 # The models, by row name.  A single-result row returns its value; a row
 # with cases returns (case, payload).
 
@@ -386,7 +412,9 @@ class Outcome:
 
 class Interpreter:
     def __init__(self, program: Program, cx: Context, leaves: Leaves,
-                 dealloc: Callable[[int], None]) -> None:
+                 dealloc: Callable[[int], None],
+                 handlers: Mapping[str, int] | None = None) -> None:
+        self.handlers = handlers or {}
         self.program = program
         self.cx = cx
         self.leaves = leaves
@@ -511,6 +539,8 @@ class Interpreter:
             return w
         if c == "val.Unwrap":
             return self.eval(e.args[0])
+        if c == "fb.Candidate":
+            return self.candidate(e.args[0].name)
         if c in rop_layouts.FIELD_OPS:
             return self.field_op(e)
         x = self.program.externs.get(c)
@@ -518,6 +548,13 @@ class Interpreter:
             raise NotModelled(f"{self.arm.name}: the operation {c}")
         _, values = self.call_row(x, [self.eval(a) for a in e.args])
         return values[0] if values else None
+
+    def candidate(self, name: str) -> int:
+        "The handler id of the arm that a specialisation installs: the arm, or the word's member"
+        members = self.program.member_sets.get(name)
+        if members is None:
+            return self.handlers[name]
+        return self.handlers[members.arms[self.ws.imms[members.operand]]]
 
     def field_op(self, e: Call):
         cx = self.cx
@@ -545,7 +582,7 @@ class Interpreter:
         if c == rop_layouts.AS:
             return self.eval(e.args[0])
         if c == rop_layouts.TYPE_OBJECT:
-            return cx.addr(e.args[0].name)
+            return cx.addr(BuiltinType[e.args[0].name].value)
         if c == rop_layouts.FB_LOAD:
             raise NotModelled(f"{self.arm.name}: fb.Load")
         a, b = (self.eval(x) for x in e.args)

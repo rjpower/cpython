@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import TextIO
 
 from generators_common import write_header
-from rop_catalog import (CONVENTIONS, CReturn, CSource, CTest, Handle, SchemaCtor, Scalar)
+from rop_catalog import (CONVENTIONS, BuiltinType, CReturn, CSource, CTest, Handle, SchemaCtor, Scalar)
 from rop_cgen import TOKENS, Unsupported, c_type, row_signature
 from rop_check import Program, enum_c_name
 from rop_model import (Cases, Extern, HandleType, Param, ScalarType, SchemaType,
@@ -37,6 +37,8 @@ SYMBOLS = (
     "PyBool_Type", "PyList_Type", "PyTuple_Type", "PyDict_Type", "PyModule_Type",
     "PyFunction_Type", "PyUnicode_Type", "PyRangeIter_Type", "PyType_Type",
 )
+# Members that no layout declares and the models read: (name, C struct, member)
+EXTRA_MEMBERS = (("Object.refcnt", "PyObject", "ob_refcnt"),)
 # Where definitions of out-of-line rows are looked for
 SOURCE_DIRS = ("Python", "Objects")
 
@@ -185,7 +187,7 @@ def layout_members(program: Program) -> list[tuple[str, str, str]]:
     for lay in program.layouts.by_name.values():
         for f in lay.fields:
             out.append((f"{lay.name}.{f.name}", lay.ctype, f.member))
-    return out
+    return [*out, *EXTRA_MEMBERS]
 
 
 def write_eval_table(out: TextIO, program: Program, sources: list[str]) -> None:
@@ -202,7 +204,7 @@ def write_eval_table(out: TextIO, program: Program, sources: list[str]) -> None:
         for m in e.members:
             out.write(f'    {{"{e.name}.{m}", (int64_t){enum_c_name(e.name, m)}}},\n')
     out.write("};\n\nstatic const _RopNumber rop_symbols[] = {\n")
-    for s in SYMBOLS:
+    for s in dict.fromkeys((*SYMBOLS, *(b.value for b in BuiltinType))):
         out.write(f'    {{"{s}", (int64_t)(uintptr_t)&{s}}},\n')
     out.write("};\n\nstatic const _RopMember rop_members[] = {\n")
     for path, ctype, member in layout_members(program):

@@ -16427,12 +16427,11 @@ IR_OUTLINED_FN(Cold_CellRead_Get_cell_contents1_Empty) {
     next_instr += 1;
     PyValue *const home_cell = &IR_SLOT(IR_B(ir_word));
     PyValueBorrow cell_contents1_h;
-    PyCellObject * cell_contents1_cell;
-    PyValueBorrow cell_contents1_item;
-    PyValue cell_contents1_v;
+    PyValue out1;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
     PyValue v;
+    PyValue cell_contents1_v;
     goto rop_CellRead_Get_cell_contents1_Empty;
     rop_CellRead_Get_cell_contents1_Empty:
     IR_PUBLISH_IP();
@@ -16453,19 +16452,16 @@ IR_OUTLINED_JIT_ENTRY(Cold_CellRead_Get_cell_contents1_Empty)
             INSTRUCTION_STATS(ROP_HANDLER_CellRead_Get);
             PyValue *const home_cell = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow cell_contents1_h;
-            PyCellObject * cell_contents1_cell;
-            PyValueBorrow cell_contents1_item;
-            PyValue cell_contents1_v;
+            PyValue out1;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             PyValue v;
+            PyValue cell_contents1_v;
             cell_contents1_h = PyValue_Borrow(IR_HOME_LOAD(home_cell, B, 0));
-            cell_contents1_cell = ((PyCellObject *)(PyValue_AsKnownObjectBorrow(cell_contents1_h)));
-            cell_contents1_item = PyValue_Borrow(((PyCellObject *)(cell_contents1_cell))->ob_ref);
-            if (Py_UNLIKELY(!_PyValue_BorrowPresent(cell_contents1_item))) {
+            if (Py_UNLIKELY(!_PyRop_CellGet(cell_contents1_h, &out1))) {
                 goto rop_CellRead_Get_cell_contents1_Empty;
             }
-            cell_contents1_v = PyValue_DUP(cell_contents1_item);
+            cell_contents1_v = out1;
             v = cell_contents1_v;
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, v);
@@ -16504,11 +16500,10 @@ IR_OUTLINED_FN(Cold_CellMapRead_Lookup_cell_contents1_Empty) {
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
     PyValueBorrow cell_contents1_h;
-    PyCellObject * cell_contents1_cell;
-    PyValueBorrow cell_contents1_item;
-    PyValue cell_contents1_v;
-    _PyRopSrcs srcs2;
+    PyValue out2;
+    _PyRopSrcs srcs3;
     PyValue z;
+    PyValue cell_contents1_v;
     goto rop_CellMapRead_Lookup_cell_contents1_Empty;
     rop_CellMapRead_Lookup_cell_contents1_Empty:
     _PyRop_UnboundCell(frame, home_cell);
@@ -16533,15 +16528,14 @@ IR_OUTLINED_FN(Cold_CellMapRead_Lookup_Failed) {
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
     PyValueBorrow cell_contents1_h;
-    PyCellObject * cell_contents1_cell;
-    PyValueBorrow cell_contents1_item;
-    PyValue cell_contents1_v;
-    _PyRopSrcs srcs2;
+    PyValue out2;
+    _PyRopSrcs srcs3;
     PyValue z;
+    PyValue cell_contents1_v;
     goto rop_CellMapRead_Lookup_Failed;
     rop_CellMapRead_Lookup_Failed:
-    srcs2 = (_PyRopSrcs){frame, 1, {!!(ir_word & IR_F_LOCAL_B)}, {home_mapping}};
-    _PyRop_RetireFailedCall(&srcs2);
+    srcs3 = (_PyRopSrcs){frame, 1, {!!(ir_word & IR_F_LOCAL_B)}, {home_mapping}};
+    _PyRop_RetireFailedCall(&srcs3);
     PROCESS_ERROR_AT(RAISE, 61, this_instr);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_CellMapRead_Lookup_Failed)
@@ -16564,11 +16558,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_CellMapRead_Lookup_Failed)
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             PyValueBorrow cell_contents1_h;
-            PyCellObject * cell_contents1_cell;
-            PyValueBorrow cell_contents1_item;
-            PyValue cell_contents1_v;
-            _PyRopSrcs srcs2;
+            PyValue out2;
+            _PyRopSrcs srcs3;
             PyValue z;
+            PyValue cell_contents1_v;
             a0 = PyValue_Borrow(IR_HOME_LOAD(home_mapping, B, 0));
             IR_PUBLISH_IP();
             IR_STUB_ESCAPE();
@@ -16603,12 +16596,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_CellMapRead_Lookup_Failed)
             ROP_TAIL_DISPATCH();
             rop_CellMapRead_Lookup_Own:
             cell_contents1_h = PyValue_Borrow(IR_HOME_LOAD(home_cell, C, 0));
-            cell_contents1_cell = ((PyCellObject *)(PyValue_AsKnownObjectBorrow(cell_contents1_h)));
-            cell_contents1_item = PyValue_Borrow(((PyCellObject *)(cell_contents1_cell))->ob_ref);
-            if (Py_UNLIKELY(!_PyValue_BorrowPresent(cell_contents1_item))) {
+            if (Py_UNLIKELY(!_PyRop_CellGet(cell_contents1_h, &out2))) {
                 goto rop_CellMapRead_Lookup_cell_contents1_Empty;
             }
-            cell_contents1_v = PyValue_DUP(cell_contents1_item);
+            cell_contents1_v = out2;
             z = cell_contents1_v;
             goto rop_CellMapRead_Lookup_Done;
             rop_CellMapRead_Lookup_cell_contents1_Empty:
@@ -16630,16 +16621,12 @@ IR_OUTLINED_JIT_ENTRY(Cold_CellMapRead_Lookup_Failed)
             PyValue v;
             PyValue *const home_cell = &IR_SLOT(IR_A(ir_word));
             PyValueBorrow cell_exchange1_h;
-            PyCellObject * cell_exchange1_cell;
             PyValue cell_exchange1_old;
             PyValue cell_exchange1_previous;
             PyValue old;
             v = ((ir_word & IR_F_LOCAL_B) ? PyValue_DUP(IR_HOME_LOAD(home_value, B, 0)) : IR_HOME_TAKE(home_value, B, 0));
             cell_exchange1_h = PyValue_Borrow(IR_HOME_LOAD(home_cell, A, 0));
-            cell_exchange1_cell = ((PyCellObject *)(PyValue_AsKnownObjectBorrow(cell_exchange1_h)));
-            cell_exchange1_old = ((PyCellObject *)(cell_exchange1_cell))->ob_ref;
-            ((PyCellObject *)(cell_exchange1_cell))->ob_ref = v;
-            _PyValue_CheckHome(((PyCellObject *)(cell_exchange1_cell))->ob_ref);
+            cell_exchange1_old = _PyRop_CellSwap(cell_exchange1_h, v);
             if (_PyRop_OwnerPresent(cell_exchange1_old)) {
                 goto rop_CellStore_Set_cell_exchange1_Replaced;
             }
@@ -16671,7 +16658,6 @@ IR_OUTLINED_FN(Cold_CellDelete_Unbind_cell_take1_Empty) {
     next_instr += 1;
     PyValue *const home_cell = &IR_SLOT(IR_A(ir_word));
     PyValueBorrow cell_take1_h;
-    PyCellObject * cell_take1_cell;
     PyValue cell_take1_old;
     PyValue cell_take1_previous;
     PyValue old;
@@ -16695,15 +16681,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_CellDelete_Unbind_cell_take1_Empty)
             INSTRUCTION_STATS(ROP_HANDLER_CellDelete_Unbind);
             PyValue *const home_cell = &IR_SLOT(IR_A(ir_word));
             PyValueBorrow cell_take1_h;
-            PyCellObject * cell_take1_cell;
             PyValue cell_take1_old;
             PyValue cell_take1_previous;
             PyValue old;
             cell_take1_h = PyValue_Borrow(IR_HOME_LOAD(home_cell, A, 0));
-            cell_take1_cell = ((PyCellObject *)(PyValue_AsKnownObjectBorrow(cell_take1_h)));
-            cell_take1_old = ((PyCellObject *)(cell_take1_cell))->ob_ref;
-            ((PyCellObject *)(cell_take1_cell))->ob_ref = PyValue_NULL;
-            _PyValue_CheckHome(((PyCellObject *)(cell_take1_cell))->ob_ref);
+            cell_take1_old = _PyRop_CellEmpty(cell_take1_h);
             if (Py_UNLIKELY(!_PyRop_OwnerPresent(cell_take1_old))) {
                 goto rop_CellDelete_Unbind_cell_take1_Empty;
             }
@@ -21381,10 +21363,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed)
             size_t list_in_bounds2_index;
             size_t list_in_bounds2_folded;
             bool list_in_bounds2_negative;
-            PyValueBorrow item;
-            PyValue result;
+            PyValue out1;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             bool list_in_bounds2_in;
+            PyValue result;
             bool exact_list_r1;
             bool list_in_bounds_r2;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) == (IR_F_LOCAL_B | IR_F_LOCAL_C));
@@ -21422,8 +21404,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed)
             if (Py_UNLIKELY(!(list_in_bounds_r2))) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
-            item = _PyRop_ListItem(l, i);
-            result = PyValue_DUP(item);
+            if (Py_UNLIKELY(!_PyRop_ListItemRef(l, i, &out1))) {
+                goto rop_GetItem_ListIndex_TLL_Raced;
+            }
+            result = out1;
             assert(PyValue_IsNull(*home_dst));
             IR_HOME_WRITE(home_dst, A, 0, result);
             _PyValue_CheckHome(*home_dst);
@@ -21435,6 +21419,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed)
             list_in_bounds2_in = ((int64_t)(list_in_bounds2_folded) < (int64_t)(list_in_bounds2_size));
             list_in_bounds_r2 = list_in_bounds2_in;
             goto rop_GetItem_ListIndex_TLL_list_in_bounds2_rest;
+            rop_GetItem_ListIndex_TLL_Raced:
+            JUMP_TO_PREDICTED(GetItem_Generic);
         }
 
         TARGET(GetItem_ListIndex_LLL) {
@@ -21459,11 +21445,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed)
             size_t list_in_bounds2_index;
             size_t list_in_bounds2_folded;
             bool list_in_bounds2_negative;
-            PyValueBorrow item;
-            PyValue result;
+            PyValue out1;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             bool list_in_bounds2_in;
+            PyValue result;
             bool exact_list_r1;
             bool list_in_bounds_r2;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) == (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C));
@@ -21501,8 +21487,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed)
             if (Py_UNLIKELY(!(list_in_bounds_r2))) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
-            item = _PyRop_ListItem(l, i);
-            result = PyValue_DUP(item);
+            if (Py_UNLIKELY(!_PyRop_ListItemRef(l, i, &out1))) {
+                goto rop_GetItem_ListIndex_LLL_Raced;
+            }
+            result = out1;
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, result);
             _PyValue_CheckHome(*home_dst);
@@ -21519,6 +21507,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed)
             list_in_bounds2_in = ((int64_t)(list_in_bounds2_folded) < (int64_t)(list_in_bounds2_size));
             list_in_bounds_r2 = list_in_bounds2_in;
             goto rop_GetItem_ListIndex_LLL_list_in_bounds2_rest;
+            rop_GetItem_ListIndex_LLL_Raced:
+            JUMP_TO_PREDICTED(GetItem_Generic);
         }
 
         TARGET(GetItem_ListIndex) {
@@ -21543,12 +21533,12 @@ IR_OUTLINED_JIT_ENTRY(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed)
             size_t list_in_bounds2_index;
             size_t list_in_bounds2_folded;
             bool list_in_bounds2_negative;
-            PyValueBorrow item;
-            PyValue result;
+            PyValue out1;
             PyValue own_obj = PyValue_NULL;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             bool list_in_bounds2_in;
+            PyValue result;
             bool exact_list_r1;
             bool list_in_bounds_r2;
             l = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
@@ -21585,8 +21575,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed)
             if (Py_UNLIKELY(!(list_in_bounds_r2))) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
-            item = _PyRop_ListItem(l, i);
-            result = PyValue_DUP(item);
+            if (Py_UNLIKELY(!_PyRop_ListItemRef(l, i, &out1))) {
+                goto rop_GetItem_ListIndex_Raced;
+            }
+            result = out1;
             if (!(ir_word & IR_F_LOCAL_B)) {
                 own_obj = IR_HOME_TAKE(home_obj, B, 0);
             }
@@ -21618,6 +21610,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed)
             list_in_bounds2_in = ((int64_t)(list_in_bounds2_folded) < (int64_t)(list_in_bounds2_size));
             list_in_bounds_r2 = list_in_bounds2_in;
             goto rop_GetItem_ListIndex_list_in_bounds2_rest;
+            rop_GetItem_ListIndex_Raced:
+            JUMP_TO_PREDICTED(GetItem_Generic);
         }
 
         TARGET(GetItem_TupleIndex_TTL) {
@@ -23741,12 +23735,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_IterOpen_GenMethod_Failed)
             size_t list_step1_i;
             size_t list_step1_size;
             bool list_step1_in;
-            PyValueBorrow list_step1_e;
-            PyValue list_step1_v;
+            PyValue out1;
             size_t list_step1_j;
             PyValue list_step1_next;
-            PyValue arg1;
             PyValue arg2;
+            PyValue arg3;
             PyValue old_item;
             PyValue *const home_item = &IR_SLOT(IR_A(ir_word));
             PyValue old_pair_cursor;
@@ -23755,6 +23748,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_IterOpen_GenMethod_Failed)
             PyValue iv;
             PyValue nc;
             PyValue ev;
+            PyValue list_step1_v;
             r = PyValue_Borrow(IR_HOME_LOAD(home_pair_receiver, B, 0));
             if (Py_UNLIKELY(!_PyRop_ExactListIter(r))) {
                 JUMP_TO_PREDICTED(ForIter_Generic);
@@ -23769,14 +23763,16 @@ IR_OUTLINED_JIT_ENTRY(Cold_IterOpen_GenMethod_Failed)
             }
             goto rop_ForIter_List_list_step1_End;
             rop_ForIter_List_list_step1_Item:
-            list_step1_e = PyValue_Borrow(FT_ATOMIC_LOAD_PTR_RELAXED(((PyListObject *)(list_step1_l))->ob_item)[list_step1_i]);
-            list_step1_v = PyValue_DUP(list_step1_e);
+            if (Py_UNLIKELY(!_PyRop_ListStepItem(r, list_step1_i, &out1))) {
+                goto rop_ForIter_List_list_step1_Raced;
+            }
+            list_step1_v = out1;
             list_step1_j = ((size_t)(list_step1_i) + (size_t)(1));
             list_step1_next = PyValue_TagIndex(list_step1_j);
-            arg1 = list_step1_v;
-            arg2 = list_step1_next;
-            iv = arg1;
-            nc = arg2;
+            arg2 = list_step1_v;
+            arg3 = list_step1_next;
+            iv = arg2;
+            nc = arg3;
             old_item = IR_HOME_LOAD(home_item, A, 0);
             old_pair_cursor = IR_HOME_LOAD(home_pair_cursor, B, 1);
             IR_HOME_WRITE(home_item, A, 0, iv);
@@ -23824,6 +23820,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_IterOpen_GenMethod_Failed)
             ROP_TAIL_PARK(ev);
             rop_ForIter_List_Tail1_Rest3:
             ROP_TAIL_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
+            rop_ForIter_List_list_step1_Raced:
+            JUMP_TO_PREDICTED(ForIter_Generic);
         }
 
         TARGET(ForIter_Tuple) {

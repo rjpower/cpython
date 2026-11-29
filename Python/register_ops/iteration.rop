@@ -248,11 +248,27 @@ extern primitive obj.HasIternextValue(%v: B)
     review: "FI. specialize.c _Py_Specialize_ForIter: _PyType_VALUE_SLOT(tp, iternext) != NULL.",
     contract: "Reads the type's slot: no memory, no failure.");
 
-// The step of an exact list or tuple at its tagged cursor: the item and the
-// next cursor, or the end (None).  The receiver is borrowed and not changed;
-// an item within the length of a published list or tuple is never NULL.
+// The item at i, below the size just read, of a list being iterated, owned.
+// Free-threaded: a load and a count that no other thread's store raced,
+// else absent (upstream's _PyList_GetItemRefNoLock under _ITER_NEXT_LIST,
+// whose negative result deopts)
+extern primitive obj.ListStepItem(%it: B, %i: Size)
+  cases(hit(%v: O), cold absent())
+  effects(reads(List.size, List.items))
+  requires(obj.IsExact(it, list))
+  c _PyRop_ListStepItem as bool_out_hit
+  evidence(
+    review: "ceval_shared.h _PyRop_ListStepItem: the item word and its count; free-threaded,"
+            "_Py_TryIncrefCompareValue within the size.",
+    contract: "The list is borrowed. Hit: the item owned. Absent only in the free-threaded build,"
+              "for a lost race: nothing held. No memory, no callback.");
+
+// The step of an exact list at its tagged cursor: the item and the next
+// cursor, or the end (None), or a race lost to another thread (raced).  The
+// receiver is borrowed and not changed; an item within the length of a
+// published list is never NULL.
 macro obj.ListStep(%it: B, %c: B)
-  cases(item(%v: O, %next: O), end(%v: O))
+  cases(item(%v: O, %next: O), end(%v: O), cold raced())
   effects(reads(List.size, List.items))
   feedback()
   requires(obj.IsExact(it, list))
@@ -264,11 +280,13 @@ macro obj.ListStep(%it: B, %c: B)
   %in = arith.LtU %i, %size : Bool
   cf.Branch %in -> ^Item, ^End
 ^Item:
-  %e = obj.LoadField %l, List.items[%i] : B
-  %v = own.Dup %e : O
+  obj.ListStepItem %it, %i -> hit ^Got, cold absent ^Raced
+^Got(%v: O):
   %j = arith.Add %i, 1 : Size
   %next = val.TagIndex %j : O
   cf.Exit item(%v, %next)
+^Raced:
+  cf.Exit raced
 ^End:
   %none = val.None : O
   cf.Exit end(%none)
@@ -633,7 +651,9 @@ arm py.ForIter.List inline
   %exact_list_iter = obj.ExactListIter %r : Bool
   cf.Check %exact_list_iter
   %pair_cursor_v = frame.Use pair.cursor : B
-  obj.ListStep %r, %pair_cursor_v -> item ^Item, end ^Exhausted
+  obj.ListStep %r, %pair_cursor_v -> item ^Item, end ^Exhausted, cold raced ^Raced
+^Raced:
+  cf.Miss
 ^Item(%iv: O, %nc: O):
   frame.Publish {item = %iv, pair.cursor = %nc} retire [old item,
       old pair.cursor] at py.ForIter.Stepped

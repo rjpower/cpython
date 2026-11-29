@@ -52,6 +52,12 @@ PyAPI_FUNC(PyObject *) _PyTuple_PackValues(Py_ssize_t n,
                                            const PyValueBorrow *items);
 PyAPI_FUNC(PyObject *) _PyTuple_FromPairTakeValue(PyValue, PyValue);
 
+/* The Tuple layout's allocator and the tracking of a filled tuple
+ * (layouts.rop, Build.Tuple).  Declared here, where tupleobject.c sees
+ * the export, because the evaluator's leaf table calls them. */
+PyAPI_FUNC(PyValue) _PyRop_TupleAlloc(Py_ssize_t n);
+PyAPI_FUNC(void) _PyRop_TupleTrack(PyTupleObject *tuple);
+
 extern _PyValueIndexPair _PyTuple_IterValue(PyObject *, Py_ssize_t);
 
 /* A borrow rooted by the tuple. Retain it (PyValue_DUP()) before a callback

@@ -115,10 +115,6 @@ PyAPI_FUNC(void) _PyRop_RotateHomes(_PyInterpreterFrame *frame,
 PyAPI_FUNC(void) _PyRop_CloseSpan(const _PyRopSpan *s);
 PyAPI_FUNC(void) _PyRop_CopyHomes(const _PyRopSpan *d, const _PyRopSpan *s);
 
-/* The Tuple layout's allocator and the tracking of a filled tuple, in
- * tupleobject.c (Build.Tuple) */
-PyAPI_FUNC(PyValue) _PyRop_TupleAlloc(Py_ssize_t n);
-PyAPI_FUNC(void) _PyRop_TupleTrack(PyTupleObject *tuple);
 /* Build, AddElement, AddEntry, UpdateContainer and MergeKeywords, in ceval.c */
 PyAPI_FUNC(PyValue) _PyRop_BuildList(const _PyRopSpan *items);
 PyAPI_FUNC(PyValue) _PyRop_BuildSet(const _PyRopSpan *items);

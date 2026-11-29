@@ -10433,26 +10433,33 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
             UNLOCK_OBJECT(PyValue_AsKnownObjectBorrow(v));
             old = store_instance_locked4_old;
             rop_AttrWrite_Instance_Stored:
-            IR_PUBLISH_IP();
-            _PyRop_DiscardMaybe(old);
             if (!(ir_word & IR_F_LOCAL_A)) {
                 own_obj = IR_HOME_TAKE(home_obj, A, 0);
             }
             if (!(ir_word & IR_F_LOCAL_C)) {
                 own_value = IR_HOME_TAKE(home_value, C, 0);
             }
-            ROP_TAIL_CLOSE(own_obj, rop_AttrWrite_Instance_Tail0_0);
-            ROP_TAIL_CLOSE(own_value, rop_AttrWrite_Instance_Tail0_1);
+            ROP_TAIL_CLOSE(old, rop_AttrWrite_Instance_Tail0_0);
+            ROP_TAIL_CLOSE(own_obj, rop_AttrWrite_Instance_Tail0_1);
+            ROP_TAIL_CLOSE(own_value, rop_AttrWrite_Instance_Tail0_2);
             DISPATCH();
             rop_AttrWrite_Instance_Tail0_0:
-            ROP_TAIL_PARK_FIRST(own_obj);
+            IR_PUBLISH_IP();
+            ROP_TAIL_PARK_FIRST(old);
             goto rop_AttrWrite_Instance_Tail0_Rest1;
             rop_AttrWrite_Instance_Tail0_1:
-            ROP_TAIL_PARK_FIRST(own_value);
+            IR_PUBLISH_IP();
+            ROP_TAIL_PARK_FIRST(own_obj);
             goto rop_AttrWrite_Instance_Tail0_Rest2;
+            rop_AttrWrite_Instance_Tail0_2:
+            IR_PUBLISH_IP();
+            ROP_TAIL_PARK_FIRST(own_value);
+            goto rop_AttrWrite_Instance_Tail0_Rest3;
             rop_AttrWrite_Instance_Tail0_Rest1:
-            ROP_TAIL_PARK(own_value);
+            ROP_TAIL_PARK(own_obj);
             rop_AttrWrite_Instance_Tail0_Rest2:
+            ROP_TAIL_PARK(own_value);
+            rop_AttrWrite_Instance_Tail0_Rest3:
             ROP_TAIL_DISPATCH();
             rop_AttrWrite_Instance_admitted_values_slot13_Absent:
             JUMP_TO_PREDICTED(AttrWrite_Generic);
@@ -11553,13 +11560,21 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Slot_LT_setattr_at_origin1_Failed)
             store_member_locked3_old = _PyValueSlot_Exchange(_PyObject_ValueSlot((PyObject *)(store_member_locked3_o), (r).offset), store_member_locked3_y);
             UNLOCK_OBJECT(PyValue_AsKnownObjectBorrow(v));
             old = store_member_locked3_old;
-            IR_PUBLISH_IP();
-            _PyRop_DiscardMaybe(old);
             own_value = IR_HOME_TAKE(home_value, C, 0);
-            ROP_TAIL_CLOSE(own_value, rop_AttrWrite_Slot_LT_Tail0_0);
+            ROP_TAIL_CLOSE(old, rop_AttrWrite_Slot_LT_Tail0_0);
+            ROP_TAIL_CLOSE(own_value, rop_AttrWrite_Slot_LT_Tail0_1);
             DISPATCH();
             rop_AttrWrite_Slot_LT_Tail0_0:
+            IR_PUBLISH_IP();
+            ROP_TAIL_PARK_FIRST(old);
+            goto rop_AttrWrite_Slot_LT_Tail0_Rest1;
+            rop_AttrWrite_Slot_LT_Tail0_1:
+            IR_PUBLISH_IP();
             ROP_TAIL_PARK_FIRST(own_value);
+            goto rop_AttrWrite_Slot_LT_Tail0_Rest2;
+            rop_AttrWrite_Slot_LT_Tail0_Rest1:
+            ROP_TAIL_PARK(own_value);
+            rop_AttrWrite_Slot_LT_Tail0_Rest2:
             ROP_TAIL_DISPATCH();
             rop_AttrWrite_Slot_LT_admitted_instance_slot5_Absent:
             JUMP_TO_PREDICTED(AttrWrite_Generic);
@@ -11722,22 +11737,29 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Slot_TT_setattr_at_origin1_Failed)
             store_member_locked3_old = _PyValueSlot_Exchange(_PyObject_ValueSlot((PyObject *)(store_member_locked3_o), (r).offset), store_member_locked3_y);
             UNLOCK_OBJECT(PyValue_AsKnownObjectBorrow(v));
             old = store_member_locked3_old;
-            IR_PUBLISH_IP();
-            _PyRop_DiscardMaybe(old);
             own_obj = IR_HOME_TAKE(home_obj, A, 0);
             own_value = IR_HOME_TAKE(home_value, C, 0);
-            ROP_TAIL_CLOSE(own_obj, rop_AttrWrite_Slot_TT_Tail0_0);
-            ROP_TAIL_CLOSE(own_value, rop_AttrWrite_Slot_TT_Tail0_1);
+            ROP_TAIL_CLOSE(old, rop_AttrWrite_Slot_TT_Tail0_0);
+            ROP_TAIL_CLOSE(own_obj, rop_AttrWrite_Slot_TT_Tail0_1);
+            ROP_TAIL_CLOSE(own_value, rop_AttrWrite_Slot_TT_Tail0_2);
             DISPATCH();
             rop_AttrWrite_Slot_TT_Tail0_0:
-            ROP_TAIL_PARK_FIRST(own_obj);
+            IR_PUBLISH_IP();
+            ROP_TAIL_PARK_FIRST(old);
             goto rop_AttrWrite_Slot_TT_Tail0_Rest1;
             rop_AttrWrite_Slot_TT_Tail0_1:
-            ROP_TAIL_PARK_FIRST(own_value);
+            IR_PUBLISH_IP();
+            ROP_TAIL_PARK_FIRST(own_obj);
             goto rop_AttrWrite_Slot_TT_Tail0_Rest2;
+            rop_AttrWrite_Slot_TT_Tail0_2:
+            IR_PUBLISH_IP();
+            ROP_TAIL_PARK_FIRST(own_value);
+            goto rop_AttrWrite_Slot_TT_Tail0_Rest3;
             rop_AttrWrite_Slot_TT_Tail0_Rest1:
-            ROP_TAIL_PARK(own_value);
+            ROP_TAIL_PARK(own_obj);
             rop_AttrWrite_Slot_TT_Tail0_Rest2:
+            ROP_TAIL_PARK(own_value);
+            rop_AttrWrite_Slot_TT_Tail0_Rest3:
             ROP_TAIL_DISPATCH();
             rop_AttrWrite_Slot_TT_admitted_instance_slot5_Absent:
             JUMP_TO_PREDICTED(AttrWrite_Generic);
@@ -11856,26 +11878,33 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Slot_TT_setattr_at_origin1_Failed)
             store_member_locked3_old = _PyValueSlot_Exchange(_PyObject_ValueSlot((PyObject *)(store_member_locked3_o), (r).offset), store_member_locked3_y);
             UNLOCK_OBJECT(PyValue_AsKnownObjectBorrow(v));
             old = store_member_locked3_old;
-            IR_PUBLISH_IP();
-            _PyRop_DiscardMaybe(old);
             if (!(ir_word & IR_F_LOCAL_A)) {
                 own_obj = IR_HOME_TAKE(home_obj, A, 0);
             }
             if (!(ir_word & IR_F_LOCAL_C)) {
                 own_value = IR_HOME_TAKE(home_value, C, 0);
             }
-            ROP_TAIL_CLOSE(own_obj, rop_AttrWrite_Slot_Tail0_0);
-            ROP_TAIL_CLOSE(own_value, rop_AttrWrite_Slot_Tail0_1);
+            ROP_TAIL_CLOSE(old, rop_AttrWrite_Slot_Tail0_0);
+            ROP_TAIL_CLOSE(own_obj, rop_AttrWrite_Slot_Tail0_1);
+            ROP_TAIL_CLOSE(own_value, rop_AttrWrite_Slot_Tail0_2);
             DISPATCH();
             rop_AttrWrite_Slot_Tail0_0:
-            ROP_TAIL_PARK_FIRST(own_obj);
+            IR_PUBLISH_IP();
+            ROP_TAIL_PARK_FIRST(old);
             goto rop_AttrWrite_Slot_Tail0_Rest1;
             rop_AttrWrite_Slot_Tail0_1:
-            ROP_TAIL_PARK_FIRST(own_value);
+            IR_PUBLISH_IP();
+            ROP_TAIL_PARK_FIRST(own_obj);
             goto rop_AttrWrite_Slot_Tail0_Rest2;
+            rop_AttrWrite_Slot_Tail0_2:
+            IR_PUBLISH_IP();
+            ROP_TAIL_PARK_FIRST(own_value);
+            goto rop_AttrWrite_Slot_Tail0_Rest3;
             rop_AttrWrite_Slot_Tail0_Rest1:
-            ROP_TAIL_PARK(own_value);
+            ROP_TAIL_PARK(own_obj);
             rop_AttrWrite_Slot_Tail0_Rest2:
+            ROP_TAIL_PARK(own_value);
+            rop_AttrWrite_Slot_Tail0_Rest3:
             ROP_TAIL_DISPATCH();
             rop_AttrWrite_Slot_admitted_instance_slot5_Absent:
             JUMP_TO_PREDICTED(AttrWrite_Generic);
@@ -13298,9 +13327,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Observed_EventFailed)
             PyValue r;
             _PyInterpreterFrame * caller;
             _PyInterpreterFrame * dying;
-            _PyInstr * deliver1_head;
             uint16_t deliver1_slot;
             PyValue deliver1_old;
+            _PyInstr * deliver1_head;
             _PyInstr * h;
             IR_MARK_DEPARTURE();
             r = ((ir_word & IR_F_LOCAL_A) ? PyValue_DUP(IR_HOME_LOAD(home_value, A, 0)) : IR_HOME_TAKE(home_value, A, 0));
@@ -13310,12 +13339,12 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Observed_EventFailed)
             _PyRop_RetireFrame(tstate, dying);
             IR_STUB_ESCAPE();
             _PyFinalizerQueue_DrainPending(tstate);
-            deliver1_head = ((_PyInterpreterFrame *)(caller))->return_pc;
             deliver1_slot = ((_PyInterpreterFrame *)(caller))->return_slot;
             deliver1_old = ((_PyInterpreterFrame *)(caller))->base[deliver1_slot];
             ((_PyInterpreterFrame *)(caller))->base[deliver1_slot] = r;
             _PyValue_CheckHome(((_PyInterpreterFrame *)(caller))->base[deliver1_slot]);
             _PyValue_XCloseDraining(deliver1_old);
+            deliver1_head = ((_PyInterpreterFrame *)(caller))->return_pc;
             h = deliver1_head;
             ROP_RETURN(caller, h);
         }
@@ -13348,9 +13377,9 @@ IR_OUTLINED_FN(Out_Return_Empty_entry) {
     PyValue r;
     _PyInterpreterFrame * caller;
     _PyInterpreterFrame * dying;
-    _PyInstr * deliver1_head;
     uint16_t deliver1_slot;
     PyValue deliver1_old;
+    _PyInstr * deliver1_head;
     _PyInstr * h;
     IR_MARK_DEPARTURE();
     r = ((ir_word & IR_F_LOCAL_A) ? PyValue_DUP(IR_HOME_LOAD(home_value, A, 0)) : IR_HOME_TAKE(home_value, A, 0));
@@ -13361,12 +13390,12 @@ IR_OUTLINED_FN(Out_Return_Empty_entry) {
         goto rop_Return_Empty_Observed;
     }
     _PyRop_RetireFrameEmpty(tstate, dying);
-    deliver1_head = ((_PyInterpreterFrame *)(caller))->return_pc;
     deliver1_slot = ((_PyInterpreterFrame *)(caller))->return_slot;
     deliver1_old = ((_PyInterpreterFrame *)(caller))->base[deliver1_slot];
     ((_PyInterpreterFrame *)(caller))->base[deliver1_slot] = r;
     _PyValue_CheckHome(((_PyInterpreterFrame *)(caller))->base[deliver1_slot]);
     _PyValue_XCloseDraining(deliver1_old);
+    deliver1_head = ((_PyInterpreterFrame *)(caller))->return_pc;
     h = deliver1_head;
     ROP_RETURN(caller, h);
     rop_Return_Empty_Observed:
@@ -13394,9 +13423,9 @@ IR_OUTLINED_FN(Cold_Return_Empty_Observed) {
     PyValue r;
     _PyInterpreterFrame * caller;
     _PyInterpreterFrame * dying;
-    _PyInstr * deliver1_head;
     uint16_t deliver1_slot;
     PyValue deliver1_old;
+    _PyInstr * deliver1_head;
     _PyInstr * h;
     { const rop_in_Cold_Return_Empty_Observed *ir_in = IR_OUTLINE_IN(rop_in_Cold_Return_Empty_Observed);
       r = ir_in->r;
@@ -13405,12 +13434,12 @@ IR_OUTLINED_FN(Cold_Return_Empty_Observed) {
     }
     goto rop_Return_Empty_Observed;
     rop_Return_Empty_Deliver:
-    deliver1_head = ((_PyInterpreterFrame *)(caller))->return_pc;
     deliver1_slot = ((_PyInterpreterFrame *)(caller))->return_slot;
     deliver1_old = ((_PyInterpreterFrame *)(caller))->base[deliver1_slot];
     ((_PyInterpreterFrame *)(caller))->base[deliver1_slot] = r;
     _PyValue_CheckHome(((_PyInterpreterFrame *)(caller))->base[deliver1_slot]);
     _PyValue_XCloseDraining(deliver1_old);
+    deliver1_head = ((_PyInterpreterFrame *)(caller))->return_pc;
     h = deliver1_head;
     ROP_RETURN(caller, h);
     rop_Return_Empty_Observed:
@@ -13435,9 +13464,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_Observed)
             PyValue r;
             _PyInterpreterFrame * caller;
             _PyInterpreterFrame * dying;
-            _PyInstr * deliver1_head;
             uint16_t deliver1_slot;
             PyValue deliver1_old;
+            _PyInstr * deliver1_head;
             _PyInstr * h;
             IR_OUTLINE_HOT_GOTO(Out_Return_Empty_entry);
         }
@@ -13504,9 +13533,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_Observed)
             _PyInterpreterFrame * gdying;
             _PyInterpreterFrame * caller;
             _PyInterpreterFrame * dying;
-            _PyInstr * deliver1_head;
             uint16_t deliver1_slot;
             PyValue deliver1_old;
+            _PyInstr * deliver1_head;
             PyValue v;
             _PyInterpreterFrame * gf;
             _PyInstr * gh;
@@ -13537,12 +13566,12 @@ IR_OUTLINED_JIT_ENTRY(Cold_Return_Empty_Observed)
             _PyRop_RetireFrame(tstate, dying);
             IR_STUB_ESCAPE();
             _PyFinalizerQueue_DrainPending(tstate);
-            deliver1_head = ((_PyInterpreterFrame *)(caller))->return_pc;
             deliver1_slot = ((_PyInterpreterFrame *)(caller))->return_slot;
             deliver1_old = ((_PyInterpreterFrame *)(caller))->base[deliver1_slot];
             ((_PyInterpreterFrame *)(caller))->base[deliver1_slot] = v;
             _PyValue_CheckHome(((_PyInterpreterFrame *)(caller))->base[deliver1_slot]);
             _PyValue_XCloseDraining(deliver1_old);
+            deliver1_head = ((_PyInterpreterFrame *)(caller))->return_pc;
             h = deliver1_head;
             ROP_RETURN(caller, h);
         }
@@ -22863,7 +22892,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_SetItem_ListIndex_TLT_setitem_at_origin1_Failed)
             rop_SetItem_ListIndex_TLT_list_exchange_locked4_Store:
             list_exchange_locked4_new = PyValue_DUP(w);
             list_exchange_locked4_old = FT_ATOMIC_LOAD_PTR_RELAXED(((PyListObject *)(list_exchange_locked4_l))->ob_item)[list_exchange_locked4_folded];
-            FT_ATOMIC_LOAD_PTR_RELAXED(((PyListObject *)(list_exchange_locked4_l))->ob_item)[list_exchange_locked4_folded] = list_exchange_locked4_new;
+            _PyValueSlot_StoreRelease(&FT_ATOMIC_LOAD_PTR_RELAXED(((PyListObject *)(list_exchange_locked4_l))->ob_item)[list_exchange_locked4_folded], list_exchange_locked4_new);
             _PyValue_CheckHome(FT_ATOMIC_LOAD_PTR_RELAXED(((PyListObject *)(list_exchange_locked4_l))->ob_item)[list_exchange_locked4_folded]);
             UNLOCK_OBJECT(PyValue_AsKnownObjectBorrow(l));
             old = list_exchange_locked4_old;
@@ -23089,7 +23118,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_SetItem_ListIndex_TTT_setitem_at_origin1_Failed)
             rop_SetItem_ListIndex_TTT_list_exchange_locked4_Store:
             list_exchange_locked4_new = PyValue_DUP(w);
             list_exchange_locked4_old = FT_ATOMIC_LOAD_PTR_RELAXED(((PyListObject *)(list_exchange_locked4_l))->ob_item)[list_exchange_locked4_folded];
-            FT_ATOMIC_LOAD_PTR_RELAXED(((PyListObject *)(list_exchange_locked4_l))->ob_item)[list_exchange_locked4_folded] = list_exchange_locked4_new;
+            _PyValueSlot_StoreRelease(&FT_ATOMIC_LOAD_PTR_RELAXED(((PyListObject *)(list_exchange_locked4_l))->ob_item)[list_exchange_locked4_folded], list_exchange_locked4_new);
             _PyValue_CheckHome(FT_ATOMIC_LOAD_PTR_RELAXED(((PyListObject *)(list_exchange_locked4_l))->ob_item)[list_exchange_locked4_folded]);
             UNLOCK_OBJECT(PyValue_AsKnownObjectBorrow(l));
             old = list_exchange_locked4_old;
@@ -23321,7 +23350,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_SetItem_ListIndex_setitem_at_origin1_Failed)
             rop_SetItem_ListIndex_list_exchange_locked4_Store:
             list_exchange_locked4_new = PyValue_DUP(w);
             list_exchange_locked4_old = FT_ATOMIC_LOAD_PTR_RELAXED(((PyListObject *)(list_exchange_locked4_l))->ob_item)[list_exchange_locked4_folded];
-            FT_ATOMIC_LOAD_PTR_RELAXED(((PyListObject *)(list_exchange_locked4_l))->ob_item)[list_exchange_locked4_folded] = list_exchange_locked4_new;
+            _PyValueSlot_StoreRelease(&FT_ATOMIC_LOAD_PTR_RELAXED(((PyListObject *)(list_exchange_locked4_l))->ob_item)[list_exchange_locked4_folded], list_exchange_locked4_new);
             _PyValue_CheckHome(FT_ATOMIC_LOAD_PTR_RELAXED(((PyListObject *)(list_exchange_locked4_l))->ob_item)[list_exchange_locked4_folded]);
             UNLOCK_OBJECT(PyValue_AsKnownObjectBorrow(l));
             old = list_exchange_locked4_old;
@@ -29488,10 +29517,10 @@ IR_OUTLINED_FN(Cold_Send_Observed_Moved) {
     own_send_receiver = IR_HOME_TAKE(home_send_receiver, B, 0);
     own_send_cursor = IR_HOME_TAKE(home_send_cursor, B, 1);
     own_send_value = IR_HOME_TAKE(home_send_value, B, 2);
-    ROP_EXIT_DRAIN_TO(frame->return_pc);
     _PyValue_XCloseDraining(own_send_receiver);
     _PyValue_XCloseDraining(own_send_cursor);
     _PyValue_XCloseDraining(own_send_value);
+    ROP_EXIT_DRAIN_TO(frame->return_pc);
     IR_REDIRECT();
 }
 IR_OUTLINED_JIT_ENTRY(Cold_Send_Observed_Moved)

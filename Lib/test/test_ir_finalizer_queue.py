@@ -15,7 +15,7 @@ import threading
 import unittest
 import weakref
 from test import support
-from test.support import import_helper, script_helper, threading_helper
+from test.support import import_helper, ir_dis, script_helper, threading_helper
 
 _testinternalcapi = import_helper.import_module("_testinternalcapi")
 
@@ -519,6 +519,182 @@ class ReleaseTests(TestCase):
                     obj = cls()
                     del obj
                 self.assertEqual(sys.getrefcount(cls), before)
+
+
+class StoreDrainTests(TestCase):
+    """A specialized attribute store drains at its word: the finalizer of
+    the value it displaced has run before the next statement."""
+
+    WARM = 400
+
+    def check(self, arm, targets):
+        # Each case compiles its own store, whose word specializes once
+        log = []
+        namespace = {"log": log}
+        exec(textwrap.dedent("""
+            def store(o, v):
+                o.x = v
+                return list(log)
+        """), namespace)
+        store = namespace["store"]
+        for n in range(self.WARM):
+            store(targets[n % len(targets)], n)
+        self.assertIn(arm, set(ir_dis.executing_arms(store.__code__)))
+        store(targets[0], Logged(log, "old", self.token))
+        self.assertEqual(store(targets[0], None), ["old"])
+
+    def test_instance(self):
+        # One class, two shapes: the store goes through the instance's values
+        class Empty:
+            pass
+        targets = []
+        for i in range(8):
+            o = Empty()
+            if i % 2:
+                o.a = 1
+            o.x = None
+            targets.append(o)
+        self.check("AttrWrite.Instance", targets)
+
+    def test_slot(self):
+        class Slotted:
+            __slots__ = ("x",)
+        self.check("AttrWrite.Slot", [Slotted(), Slotted()])
+
+    def test_shape(self):
+        class Plain:
+            def __init__(self):
+                self.x = None
+        self.check("AttrWrite.Shape", [Plain(), Plain()])
+
+    def test_hint(self):
+        # An instance whose dict was materialized
+        class Plain:
+            def __init__(self):
+                self.x = None
+        targets = [Plain(), Plain()]
+        for o in targets:
+            o.__dict__
+        self.check("AttrWrite.Hint", targets)
+
+
+class ReturnDrainTests(unittest.TestCase):
+    """A return's store into the caller's slot closes the slot's old value,
+    and a finalizer run by that close can change the caller's tracing: the
+    caller goes on at the head it has after the close."""
+
+    def test_settrace_cleared_by_displaced_value(self):
+        code = textwrap.dedent("""
+            import sys
+
+            class D:
+                def __del__(self):
+                    sys.settrace(None)
+
+            def t(frame, event, arg):
+                return t
+
+            def g():
+                sys.settrace(t)
+                return 1
+
+            def f():
+                x = D()
+                x = g()
+                return x
+
+            assert f() == 1
+            assert sys.gettrace() is None
+        """)
+        script_helper.assert_python_ok("-c", code)
+
+    def test_monitoring_cleared_by_displaced_value(self):
+        code = textwrap.dedent("""
+            import sys
+            mon = sys.monitoring
+            TOOL = 3
+            mon.use_tool_id(TOOL, "test")
+            lines = []
+            mon.register_callback(TOOL, mon.events.LINE,
+                                  lambda code, line: lines.append(line))
+
+            class D:
+                def __del__(self):
+                    mon.set_events(TOOL, 0)
+
+            def g():
+                mon.set_events(TOOL, mon.events.LINE)
+                return 1
+
+            def f():
+                x = D()
+                x = g()
+                return x
+
+            assert f() == 1
+            assert mon.get_events(TOOL) == 0
+            n = len(lines)
+            f
+            assert len(lines) == n
+        """)
+        script_helper.assert_python_ok("-c", code)
+
+
+class ObservedSendTests(TestCase):
+    """An observed send of a receiver that is not entered (a PEP 523 hook
+    refuses the claim) runs the STOP_ITERATION event before the window is
+    retired; finalizers queued by the event's release wait for the word's
+    exit, and every operand of the window is released."""
+
+    def test_window_released_with_entries_queued(self):
+        mon = sys.monitoring
+        tool = 4
+        mon.use_tool_id(tool, "test")
+        self.addCleanup(mon.free_tool_id, tool)
+        log = []
+        refs = {}
+
+        class Value:
+            pass
+
+        def stop(code, offset, exc):
+            # The event's exception dies in C after the callback, with the
+            # only reference to a finalizable object
+            exc.payload = Logged(log, "payload", self.token)
+
+        def inner():
+            yield 1
+            return 2
+
+        def receiver():
+            g = inner()
+            refs["receiver"] = weakref.ref(g)
+            return g
+
+        def outer():
+            # Only the send window holds the receiver
+            return (yield from receiver())
+
+        mon.register_callback(tool, mon.events.STOP_ITERATION, stop)
+        self.addCleanup(mon.register_callback, tool, mon.events.STOP_ITERATION, None)
+        mon.set_events(tool, mon.events.STOP_ITERATION)
+        self.addCleanup(mon.set_events, tool, 0)
+        o = outer()
+        next(o)
+        v = Value()
+        refs["value"] = weakref.ref(v)
+        recorded = []
+        _testinternalcapi.set_eval_frame_record(recorded)
+        try:
+            with self.assertRaises(StopIteration) as cm:
+                o.send(v)
+        finally:
+            _testinternalcapi.set_eval_frame_default()
+        self.assertEqual(cm.exception.value, 2)
+        self.assertEqual(log, ["payload"])
+        del v, cm, o
+        self.assertIsNone(refs["receiver"]())
+        self.assertIsNone(refs["value"]())
 
 
 class FinalizationTests(unittest.TestCase):

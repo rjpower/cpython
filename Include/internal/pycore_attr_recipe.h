@@ -282,12 +282,6 @@ _PyAttr_GetMethod(PyValueBorrow obj, PyObject *name, PyValue *self)
     return r.value;
 }
 
-static inline void
-_PyRop_DiscardMaybe(PyValue z)
-{
-    PyValue_XCLOSE(z);
-}
-
 static inline PyValue
 _PyAttr_GetSetRead(_PyAttrRecipe r, PyValueBorrow owner)
 {

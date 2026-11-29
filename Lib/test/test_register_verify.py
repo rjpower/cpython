@@ -27,6 +27,12 @@ def verify_source(src: str, filename: str = "base.rop") -> list[tuple[int, int, 
             for d in rop_verify.verify(program)]
 
 
+# A release row of the fixture: one that may drain the finalizer queue
+CLOSE_ONE = """extern helper @close_one()
+  -> Unit
+  effects(releases)
+  pending;"""
+
 # Definitions that pass the checker and use every construct it reasons
 # about; each case below changes one piece and lists the diagnostics that
 # result (line, column, definition, rule: message)
@@ -615,7 +621,7 @@ VERIFY_CASES = [
     ('publish releases',
      'arm py.Two.Both inline\n  effects(writes, releases on (p, q))',
      'arm py.Two.Both inline\n  effects(writes)', [
-         (386, 3, 'Two.Both', 'effects: frame.Publish at py.Two.Done (spent(x)) may releases, which effects(writes) does not declare'),
+         (386, 3, 'Two.Both', 'effects: frame.Publish at py.Two.Done (spent(x)) may releases (a release that may drain the finalizer queue), which effects(writes) does not declare'),
          (386, 52, 'Two.Both', "effects: frame.Publish at py.Two.Done: old(p) releases the binding p displaces when it names a local's home, which may run Python: declare releases on (p)"),
          (386, 59, 'Two.Both', "effects: frame.Publish at py.Two.Done: old(q) releases the binding q displaces when it names a local's home, which may run Python: declare releases on (q)"),
      ]),
@@ -753,12 +759,12 @@ macro val.Bad(%m: Maybe<O>)
     ('h03 each consumes an owner made before it', """\
 extern helper @drop(%o: O)
   -> Unit
-  effects(releases)
+  effects(releases(nodrain))
   pending;
 
 macro val.Bad(%o: O)
   cases(done())
-  effects(releases)
+  effects(releases(nodrain))
   feedback()
 {
 ^entry:
@@ -769,6 +775,88 @@ macro val.Bad(%o: O)
 }
 """, [
         (12, 3, 'val.Bad', 'each: cf.Each %i: o, made before the loop, is consumed by call.Leaf @drop at t.rop:13, once per iteration'),
+    ]),
+    ('h03 each body drains', """\
+extern helper @drop(%o: O)
+  -> Unit
+  effects(releases)
+  pending;
+
+macro val.Bad(%v: B)
+  cases(done())
+  effects(releases)
+  feedback()
+{
+^entry:
+  cf.Each %i = 0 to 4 {
+    %d = own.Dup %v : O
+    call.Leaf @drop(%d) : Unit
+  }
+  cf.Exit done
+}
+""", [
+        (14, 5, 'val.Bad', 'each: call.Leaf @drop in a cf.Each body: releases; a loop body does not reenter'),
+    ]),
+    # Rule 1: a release that may drain the finalizer queue is a reentry for
+    # what follows it.  frame.Deliver's old order read the return head
+    # before the close of the slot's old value, whose finalizer may move it.
+    ('a head dies at a draining close', """\
+macro frame.StaleDeliver(%c: Frame, %v: O)
+  -> Head
+  effects(reads(Frame.return_slot, Frame.return_pc), writes(Frame.slots), releases)
+  feedback()
+{
+^entry:
+  %head = obj.LoadField %c, Frame.return_pc : Head
+  %slot = obj.LoadField %c, Frame.return_slot : U16
+  %old = obj.StoreField %c, Frame.slots[%slot], %v : O
+  own.Close %old
+  cf.Exit %head
+}
+""", [
+        (11, 12, 'frame.StaleDeliver', 'control: head (control value by obj.LoadField c, Frame.return_pc at t.rop:7) is used after own.Close old (releases, which may drain) at t.rop:10, which can invalidate it'),
+    ]),
+    ('a draining close is not releases(nodrain)', """\
+macro frame.QuietDeliver(%c: Frame, %v: O)
+  -> Head
+  effects(reads(Frame.return_slot, Frame.return_pc), writes(Frame.slots), releases(nodrain))
+  feedback()
+{
+^entry:
+  %slot = obj.LoadField %c, Frame.return_slot : U16
+  %old = obj.StoreField %c, Frame.slots[%slot], %v : O
+  own.Close %old
+  %head = obj.LoadField %c, Frame.return_pc : Head
+  cf.Exit %head
+}
+""", [
+        (9, 3, 'frame.QuietDeliver', 'effects: own.Close old may releases (a release that may drain the finalizer queue), which effects(reads(Frame.return_slot, Frame.return_pc), writes(Frame.slots), releases(nodrain)) does not declare'),
+    ]),
+    ('releases(nodrain) beside runs_python', """\
+extern helper @call_and_drop(%o: O)
+  -> Unit
+  effects(runs_python, releases(nodrain))
+  pending;
+""", [
+        (3, 24, 'call_and_drop', 'releases(nodrain) beside runs_python: a row that runs Python drains the finalizer queue'),
+    ]),
+    ('releases(nodrain) on a binding', """\
+family py.Q(dst: Dst)
+  exits(next);
+
+point py.Q.Done(current, next_head, clear) keep() spent() defs(dst);
+
+arm py.Q.Store inline
+  effects(writes, releases(nodrain) on (dst))
+  feedback()
+  exits(next)
+{
+^entry:
+  frame.Publish {dst = null} retire [old dst] at py.Q.Done
+  cf.Exit next
+}
+""", [
+        (7, 19, 'Q.Store', "releases(nodrain) on (dst): the release of a local's binding may drain"),
     ]),
     ('h03 each body owner left live', """\
 macro val.Bad(%v: B)
@@ -1719,10 +1807,10 @@ class VerifyTests(unittest.TestCase):
     def test_base_is_clean(self):
         self.assertEqual(verify_source(VERIFY_BASE), [])
 
-    # A release is not reentry (rop_verify.REENTRY): a home read after it
-    # keeps the facts of the read before, and control values, heap facts and
-    # interior borrows cross it.  Only the restart rule still sees it as an
-    # action.
+    # A release that drains nothing (`releases(nodrain)`) is not reentry
+    # (rop_verify.REENTRY): a home read after it keeps the facts of the read
+    # before, and control values, heap facts and interior borrows cross it.
+    # Only the restart rule still sees it as an action.
     RELEASE_CASES = [
         ('home reads keep their facts',
          '  cf.Check %both\n  %a = val.Scale %l : Scaled51',
@@ -1739,7 +1827,36 @@ class VerifyTests(unittest.TestCase):
     ]
 
     def test_release_is_not_reentry(self):
+        quiet = VERIFY_BASE.replace(CLOSE_ONE, CLOSE_ONE.replace(
+            "releases", "releases(nodrain)"), 1)
         for name, old, new, expected in self.RELEASE_CASES:
+            with self.subTest(name):
+                self.assertIn(old, quiet)
+                found = verify_source(quiet.replace(old, new, 1))
+                self.assertEqual(sorted(found), sorted(expected))
+
+    # A release that may drain the finalizer queue runs Python where it
+    # reaches zero: what follows it sees a reentry
+    DRAIN_CASES = [
+        ('home reads lose their facts',
+         '  cf.Check %both\n  %a = val.Scale %l : Scaled51',
+         '  cf.Check %both\n  call.Leaf @close_one() : Unit\n  %x_v = frame.Use x : B\n  %a = val.Scale %x_v : Scaled51',
+         [(275, 3, 'F.Int', 'facts: val.Scale requires val.IsInlineInt(frame.Use(x)), which no dominating fact proves')]),
+        ('control value',
+         '^Done(%h: Head):\n  cf.Exit branch(%h)',
+         '^Done(%h: Head):\n  call.Leaf @close_one() : Unit\n  cf.Exit branch(%h)',
+         [(354, 19, 'H.Cont', 'control: h (control value by case done of finish at base.rop:351) is used after call.Leaf @close_one (releases, which may drain) at base.rop:353, which can invalidate it')]),
+        ('heap facts and interior borrows',
+         '  cf.Check %valid\n  %item',
+         '  cf.Check %valid\n  call.Leaf @close_one() : Unit\n  %item',
+         [(305, 3, 'F.Slot', 'facts: val.Slot requires obj.HasValues(o), which no dominating fact proves'),
+          (305, 3, 'F.Slot', 'facts: val.Slot requires obj.TypeIs(o, r), which no dominating fact proves'),
+          (305, 21, 'F.Slot', 'borrow: o (heap interior by val.AsObj(...) at base.rop:297) is used after call.Leaf @close_one (releases, which may drain) at base.rop:304, which can invalidate it'),
+          (307, 3, 'F.Slot', 'restart: cf.Check val.Present(item) follows call.Leaf @close_one at base.rop:304: the word cannot restart')]),
+    ]
+
+    def test_draining_release_is_reentry(self):
+        for name, old, new, expected in self.DRAIN_CASES:
             with self.subTest(name):
                 self.assertIn(old, VERIFY_BASE)
                 found = verify_source(VERIFY_BASE.replace(old, new, 1))
@@ -1978,7 +2095,7 @@ GROUPS_CASES = [
     ('cursor release undeclared',
      'arm py.W.Drop shared\n  effects(writes, releases)',
      'arm py.W.Drop shared\n  effects(writes)', [
-         (53, 3, 'W.Drop', 'effects: frame.Publish at py.W.Done (spent(window.value), spent(window.cursor)) may releases, which effects(writes) does not declare'),
+         (53, 3, 'W.Drop', 'effects: frame.Publish at py.W.Done (spent(window.value), spent(window.cursor)) may releases (a release that may drain the finalizer queue), which effects(writes) does not declare'),
      ]),
     ('vacant names no operand',
      'vacant(pair.cursor)',

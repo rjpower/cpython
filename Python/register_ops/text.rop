@@ -24,7 +24,7 @@ point py.BuildText.Done(current, next_head, clear) keep() spent(parts) defs(dst)
 
 extern helper @join_text(parts: Span<Src>)
   -> O
-  effects(writes, allocates, releases)
+  effects(writes, allocates, releases(nodrain))
   spends(parts)
   ensures(result.obj.IsExact(result, str))
   c _PyRop_JoinText as value_or_null
@@ -32,8 +32,9 @@ extern helper @join_text(parts: Span<Src>)
     review: "ceval.c _PyRop_JoinText: each piece's owner is taken out of its home (a local's gets"
             "a count of its own), then _PyUnicode_JoinArray over the objects, as"
             "_Py_BuildString_ValueSteal did.",
-    contract: "Every piece is spent on every outcome and closed after the join, which may run a"
-              "finalizer. NULL with an exception set when a piece is not a str or memory runs out.");
+    contract: "Every piece is spent on every outcome and closed after the join, which may queue a"
+              "finalizer. NULL with an exception set when a piece is not a str or memory runs out."
+              "Drains nothing: its closes queue finalizers for a later drain point.");
 
 extern helper @build_interpolation(parts: Span<Src>, %flags: U8)
   cases(ok(%z: O), err(%e: Err))

@@ -20,14 +20,15 @@ point py.CellMake.Done(current, next_head, clear) keep() spent(local) defs(local
 // the home is vacant on both cases.
 extern helper @make_cell(%fr: Frame, x: Local)
   -> O
-  effects(reads, writes, allocates, releases)
+  effects(reads, writes, allocates, releases(nodrain))
   spends(x)
   c _PyRop_MakeCell as value_or_null
   evidence(
     review: "ceval.c _PyRop_MakeCell: MAKE_CELL: PyCell_NewValue of the binding, the home left"
             "vacant, the binding closed.",
     contract: "The cell owns its own count of the binding, so closing the binding never finalizes"
-              "it. NULL with MemoryError set after the binding is closed. No Python runs.");
+              "it. NULL with MemoryError set after the binding is closed. No Python runs."
+              "Drains nothing: its closes queue finalizers for a later drain point.");
 
 arm py.CellMake.Wrap shared
   effects(reads, writes, allocates, releases on (local), runs_python)

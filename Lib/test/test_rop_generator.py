@@ -571,15 +571,28 @@ class ColdRegionTests(unittest.TestCase):
         self.assertRegex(text, r"PyValue_AsKnownObjectSteal\(push_bound_exact\d+_func\)")
 
     def test_deliver_closes_the_old_value_before_the_return(self):
-        # frame.Deliver: the head is read first, the old value of the return
-        # slot is closed (a close that drains on its zero path), and only
-        # copies of locals stand between the close and the return
+        # frame.Deliver: the old value of the return slot is closed (a close
+        # that drains on its zero path, where a finalizer may change the
+        # caller's tracing), and the return head is read after it
         body = "\n".join(self.p.lowered["Return.Ordinary"].body)
-        self.assertRegex(body, r"(deliver\d+)_head = \(\(_PyInterpreterFrame \*\)\(caller\)\)"
-                               r"->return_pc;\n.*\1_slot = .*->return_slot;")
-        self.assertRegex(body, r"_PyValue_XCloseDraining\(deliver\d+_old\);\n\s*"
-                               r"h = deliver\d+_head;")
+        self.assertRegex(body, r"_PyValue_XCloseDraining\((deliver\d+)_old\);\n\s*"
+                               r"\1_head = \(\(_PyInterpreterFrame \*\)\(caller\)\)"
+                               r"->return_pc;\n\s*h = \1_head;")
         self.assertNotIn("_PyRop_Deliver(", body)
+
+    def test_exit_drain_follows_the_closes(self):
+        # Send.Observed's moved edge retires the send window and leaves by a
+        # redirect that drains: the closes come before the drain, whose tail
+        # call to drain_dispatch would skip them
+        body = "\n".join(self.region("Send.Observed", "Moved").body)
+        drain = body.index("ROP_EXIT_DRAIN_TO(frame->return_pc);")
+        for part in ("receiver", "cursor", "value"):
+            self.assertLess(body.index(f"_PyValue_XCloseDraining(own_send_{part});"), drain)
+        for lowered in self.p.lowered.values():
+            for lines in [lowered.body, *(c.body for c in lowered.cold)]:
+                for i, line in enumerate(lines):
+                    if line.lstrip().startswith("ROP_EXIT_DRAIN"):
+                        self.assertNotIn("Close", lines[i + 1])
 
     def test_generator_transfers_are_outlined_entries(self):
         # The generator transfers, with their delegation-chain walks, run

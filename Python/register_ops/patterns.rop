@@ -21,14 +21,13 @@ extern helper value_length(v:B)
     review: "ceval.c _PyRop_ValueLength: _PyValue_Size, then PyValue_FromInt64, as GET_LEN did.",
     contract: "v is borrowed on every path; the result is a new owner (a box above the inline range), or NULL with an exception set. A __len__ may run Python.");
 
-macro length_at_origin(a:Anchors)
+macro length_at_origin(a0:B)
   cases(ok(z:O), err(e:Err))
   effects(runs_python, raises, releases)
   feedback()
-  borrows(a)
 {
   entry():
-    call value_length(arg(a, 0)) {
+    call value_length(a0) {
       ok -> Check();
       err -> Failed();
     }
@@ -44,17 +43,16 @@ arm Length.Size shared
   exits(next, raise)
 {
   entry():
-    let a:Anchors = anchor_for_call([value]);
-    call length_at_origin(a) {
+    let a0:B = use(value);
+    call length_at_origin(a0) {
       ok -> Finish();
       err -> Failed();
     }
   Finish(z:O):
-    publish [dst = z] retire [roots(a), old(dst)] at Length.Done;
+    publish [dst = z] retire [old(dst)] at Length.Done;
     exit next();
   Failed(e:Err):
-    let saved:Err = retire_failed_call(a, [], e);
-    exit raise(Length.Failed, saved);
+    exit raise(Length.Failed, e);
 }
 
 // Pattern: whether the subject's type is a mapping or a sequence.  The
@@ -96,7 +94,8 @@ family PatternClass(dst:Dst, parts:Span<Src>, count:U16)
 point PatternClass.Failed(current, site, pending) keep() spent(parts) defs();
 point PatternClass.Done(current, next_head, clear) keep() spent(parts) defs(dst);
 
-extern helper match_class(count:U16, s:B, c:B, n:B)
+// The subject, the class and the attribute names, read in their homes
+extern helper match_class(count:U16, parts:Span<Src>)
   cases(ok(z:O), err(e:Err))
   effects(runs_python, allocates, raises)
   c _PyRop_MatchClass as value_or_null
@@ -115,40 +114,22 @@ extern helper retire_sources(s:Span<Src>) -> Unit
     review: "pycore_rop_rows.h: the closes of the sources that the bytecode popped.",
     contract: "Takes each temporary source out of its home and closes it; a local is left. A finalizer may run Python. It does not fail.");
 
-macro match_class_at_origin(count:U16, a:Anchors)
-  cases(ok(z:O), err(e:Err))
-  effects(runs_python, raises, releases)
-  feedback()
-  borrows(a)
-{
-  entry():
-    call match_class(count, arg(a, 0), arg(a, 1), arg(a, 2)) {
-      ok -> Check();
-      err -> Failed();
-    }
-  Check(value:O):
-    exit ok(value);
-  Failed(e:Err):
-    exit err(e);
-}
-
 arm PatternClass.Match shared
   effects(runs_python, writes, allocates, raises, releases on (dst))
   feedback()
   exits(next, raise)
 {
   entry():
-    let a:Anchors = anchor_for_call(parts);
-    call match_class_at_origin(count, a) {
+    call match_class(count, parts) {
       ok -> Finish();
       err -> Failed();
     }
   Finish(z:O):
     let _:Unit = retire_sources(parts);
-    publish [dst = z] retire [roots(a), old(dst)] at PatternClass.Done;
+    publish [dst = z] retire [old(dst)] at PatternClass.Done;
     exit next();
   Failed(e:Err):
-    let saved:Err = retire_failed_call(a, parts, e);
+    let saved:Err = retire_failed_call(parts, e);
     exit raise(PatternClass.Failed, saved);
 }
 
@@ -169,14 +150,13 @@ extern helper match_keys(s:B, k:B)
     review: "ceval.c _PyRop_MatchKeys: _PyEval_MatchKeys on the two objects, as MATCH_KEYS did.",
     contract: "Both are borrowed on every path and are objects (MATCH_MAPPING accepted the subject; the compiler built the keys); the result is a new owner, or NULL with an exception set. A mapping's get may run Python.");
 
-macro match_keys_at_origin(a:Anchors)
+macro match_keys_at_origin(a0:B, a1:B)
   cases(ok(z:O), err(e:Err))
   effects(runs_python, raises, releases)
   feedback()
-  borrows(a)
 {
   entry():
-    call match_keys(arg(a, 0), arg(a, 1)) {
+    call match_keys(a0, a1) {
       ok -> Check();
       err -> Failed();
     }
@@ -192,15 +172,15 @@ arm PatternKeys.Match shared
   exits(next, raise)
 {
   entry():
-    let a:Anchors = anchor_for_call([subject, keys]);
-    call match_keys_at_origin(a) {
+    let a0:B = use(subject);
+    let a1:B = use(keys);
+    call match_keys_at_origin(a0, a1) {
       ok -> Finish();
       err -> Failed();
     }
   Finish(z:O):
-    publish [dst = z] retire [roots(a), old(dst)] at PatternKeys.Done;
+    publish [dst = z] retire [old(dst)] at PatternKeys.Done;
     exit next();
   Failed(e:Err):
-    let saved:Err = retire_failed_call(a, [], e);
-    exit raise(PatternKeys.Failed, saved);
+    exit raise(PatternKeys.Failed, e);
 }

@@ -5,7 +5,7 @@ this module shows that each arm and each macro with a graph is correct by
 its own declarations.  It walks the typed blocks of F0's Program in reverse
 postorder with an abstract state:
 
-- linear owner tokens (owners, errors, anchors, routes, tickets, ...), kept
+- linear owner tokens (owners, errors, routes, tickets, ...), kept
   apart from value identities and from the state of the operand homes;
 - borrowed references and control values, with what invalidates them;
 - facts, closed under their implications, with heap kills;
@@ -46,7 +46,7 @@ class Rule(enum.Enum):
     """The rule a diagnostic enforces; its value prefixes the message."""
     ownership = "ownership"       # linear tokens, homes, moves
     publish = "publish"           # parallel publication and its debts
-    borrow = "borrow"             # borrowed references and anchors
+    borrow = "borrow"             # borrowed references
     control = "control"           # frame transfers and completion targets
     points = "points"             # checkpoint state at raise and publish
     restart = "restart"           # guard before action, miss
@@ -136,7 +136,6 @@ class RefKind(enum.Enum):
     home = "read from home"           # use(x): dies when the frame is left
     interior = "heap interior"        # a row's result: dies at any heap kill
     control = "control value"         # a computed head or frame: dies at reentry
-    anchored = "anchored borrow"      # arg(anchors, i): lives while the anchors do
 
 
 @dataclass(frozen=True, slots=True)
@@ -144,7 +143,6 @@ class Ref:
     kind: RefKind
     span: SrcSpan
     what: str
-    anchor: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -699,9 +697,6 @@ def take(w: Walk, st: State, vid: str, span: SrcSpan, by: str) -> Token | None:
         return None
     del st.live[vid]
     st.gone[vid] = (span, by)
-    for n, ref in st.refs.items():
-        if ref.anchor == vid:
-            st.dead[n] = (span, by)
     return token
 
 
@@ -844,13 +839,7 @@ def call_value(w: Walk, st: State, e: Call, name: str | None) -> str | None:
     if is_linear(t):
         st.live[vid] = Token(e.span, f"{e.callee}(...)")
     kind = ref_kind(t)
-    anchor = next((a for p, a in zip(callee.params, args)
-                   if p.name in callee.contract.borrows
-                   and handle_of(p.type) == Handle.Anchors), None)
-    if kind is not None and anchor is not None:
-        # A borrow projected from an anchor lives as long as the anchor token
-        st.refs[vid] = Ref(RefKind.anchored, e.span, f"{e.callee}(...)", anchor)
-    elif kind is not None:
+    if kind is not None:
         st.refs[vid] = Ref(kind, e.span, f"{e.callee}(...)")
     ensure(w, st, callee, RESULT_CASE, args, [vid])
     return vid
@@ -900,8 +889,6 @@ def kill(st: State, effects: frozenset[Effect], span: SrcSpan, what: str) -> Non
                 and not (reentry and any(s in homes for s in f.subjects))}
     for n, ref in st.refs.items():
         if n in st.dead:
-            continue
-        if ref.kind == RefKind.anchored:
             continue
         if (ref.kind == RefKind.interior
                 or (ref.kind == RefKind.home and effects & HOME_KILLS)
@@ -1174,7 +1161,7 @@ def do_publish(w: Walk, st: State, s: Publish) -> None:
                 # A Local's binding, read as a source, is the displaced owner
                 # old() releases: its source half is spent
                 spend(w, st, subject, span, what)
-        elif kind in (DebtKind.roots, DebtKind.owned):
+        elif kind == DebtKind.owned:
             check_alive(w, st, subject, span)
             take(w, st, subject, span, f"{kind.value}({subject}) in {what}")
             releases.append(f"{kind.value}({subject})")

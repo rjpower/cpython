@@ -74,17 +74,14 @@ extern helper _PyEval_value_binary_op(op:Enum<Numeric>, a:B, b:B)
     contract: "Both operands borrowed on every path; the result owned, or NULL with"
               "an exception set. Callbacks: arbitrary Python.");
 
-// Calls _PyEval_value_binary_op once on the anchored operands.  A redirect that
-// won while Python ran discharges the result that was not committed and
-// hands the route back.
-macro binary_at_origin(op:Enum<Numeric>, a:Anchors)
+// Calls _PyEval_value_binary_op once on the operands as read before the call
+macro binary_at_origin(op:Enum<Numeric>, a0:B, a1:B)
   cases(ok(z:O), err(e:Err))
   effects(runs_python, raises, releases)
   feedback()
-  borrows(a)
 {
   entry():
-    call _PyEval_value_binary_op(op, arg(a, 0), arg(a, 1)) {
+    call _PyEval_value_binary_op(op, a0, a1) {
       ok -> Check();
       err -> Failed();
     }
@@ -171,16 +168,15 @@ extern helper run_extension(f:Fb<Binary>, a:B, b:B)
               "with an exception set. The action is a concatenation: it may allocate"
               "and run a collector's finalizers.");
 
-// Records the descriptor's action once on the anchored operands, as
+// Records the descriptor's action once on the operands, as
 // binary_at_origin does for the generic operation.
-macro extension_at_origin(f:Fb<Binary>, a:Anchors)
+macro extension_at_origin(f:Fb<Binary>, a0:B, a1:B)
   cases(ok(z:O), err(e:Err))
   effects(runs_python, raises, releases)
   feedback(read(entry.descr))
-  borrows(a)
 {
   entry():
-    call run_extension(f, arg(a, 0), arg(a, 1)) {
+    call run_extension(f, a0, a1) {
       ok -> Check();
       err -> Failed();
     }
@@ -353,16 +349,15 @@ arm Add.Extended shared
     let l:B = use(x);
     let r:B = use(y);
     guard extension_applies(fb, l, r) else miss;
-    let a:Anchors = anchor_for_call([x, y]);
-    call extension_at_origin(fb, a) {
+    call extension_at_origin(fb, l, r) {
       ok -> Result();
       err -> Failed();
     }
   Result(z:O):
-    publish [dst = z] retire [roots(a), spent(y), spent(x), old(dst)] at Add.Done;
+    publish [dst = z] retire [spent(y), spent(x), old(dst)] at Add.Done;
     exit next();
   Failed(e:Err):
-    let saved:Err = retire_failed_call(a, [y, x], e);
+    let saved:Err = retire_failed_call([y, x], e);
     exit raise(Add.OpFailed, saved);
 }
 
@@ -379,15 +374,16 @@ arm Add.Generic shared
   Retry(t:Ticket<Binary>):
     exit again(t);
   Run():
-    let a:Anchors = anchor_for_call([x, y]);
-    call binary_at_origin(NB_ADD, a) {
+    let a0:B = use(x);
+    let a1:B = use(y);
+    call binary_at_origin(NB_ADD, a0, a1) {
       ok -> Result();
       err -> Failed();
     }
   Result(z:O):
-    publish [dst = z] retire [roots(a), spent(y), spent(x), old(dst)] at Add.Done;
+    publish [dst = z] retire [spent(y), spent(x), old(dst)] at Add.Done;
     exit next();
   Failed(e:Err):
-    let saved:Err = retire_failed_call(a, [y, x], e);
+    let saved:Err = retire_failed_call([y, x], e);
     exit raise(Add.OpFailed, saved);
 }

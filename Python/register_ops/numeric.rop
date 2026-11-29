@@ -327,16 +327,15 @@ arm Binary.Extended shared
     let l:B = use(x);
     let r:B = use(y);
     guard extension_applies(fb, l, r) else miss;
-    let a:Anchors = anchor_for_call([x, y]);
-    call extension_at_origin(fb, a) {
+    call extension_at_origin(fb, l, r) {
       ok -> Result();
       err -> Failed();
     }
   Result(z:O):
-    publish [dst = z] retire [roots(a), spent(y), spent(x), old(dst)] at Binary.Done;
+    publish [dst = z] retire [spent(y), spent(x), old(dst)] at Binary.Done;
     exit next();
   Failed(e:Err):
-    let saved:Err = retire_failed_call(a, [y, x], e);
+    let saved:Err = retire_failed_call([y, x], e);
     exit raise(Binary.OpFailed, saved);
 }
 
@@ -378,16 +377,17 @@ arm Binary.Generic shared
     publish [dst = inline_result] retire [spent(y), spent(x), old(dst)] at Binary.Done;
     exit next();
   Slots():
-    let a:Anchors = anchor_for_call([x, y]);
-    call binary_at_origin(op, a) {
+    let a0:B = use(x);
+    let a1:B = use(y);
+    call binary_at_origin(op, a0, a1) {
       ok -> Result();
       err -> Failed();
     }
   Result(z:O):
-    publish [dst = z] retire [roots(a), spent(y), spent(x), old(dst)] at Binary.Done;
+    publish [dst = z] retire [spent(y), spent(x), old(dst)] at Binary.Done;
     exit next();
   Failed(e:Err):
-    let saved:Err = retire_failed_call(a, [y, x], e);
+    let saved:Err = retire_failed_call([y, x], e);
     exit raise(Binary.OpFailed, saved);
 }
 
@@ -462,16 +462,15 @@ arm AppendText.Text shared
     let l:B = use(x);
     let r:B = use(y);
     guard both_exact_str(l, r) else miss;
-    let a:Anchors = anchor_for_call([y]);
-    call append_text(x, arg(a, 0)) {
+    call append_text(x, r) {
       ok -> Result();
       err -> Failed();
     }
   Result(z:O):
-    publish [dst = z] retire [roots(a), spent(y), old(dst)] at AppendText.Done;
+    publish [dst = z] retire [spent(y), old(dst)] at AppendText.Done;
     exit next();
   Failed(e:Err):
-    let saved:Err = retire_failed_call(a, [y], e);
+    let saved:Err = retire_failed_call([y], e);
     exit raise(AppendText.Failed, saved);
 }
 
@@ -489,16 +488,17 @@ arm AppendText.Generic shared
   Retry(t:Ticket<Binary>):
     exit again(t);
   Run():
-    let a:Anchors = anchor_for_call([x, y]);
-    call binary_at_origin(op, a) {
+    let a0:B = use(x);
+    let a1:B = use(y);
+    call binary_at_origin(op, a0, a1) {
       ok -> Result();
       err -> Failed();
     }
   Result(z:O):
-    publish [dst = z] retire [roots(a), spent(y), spent(x), old(dst)] at AppendText.Done;
+    publish [dst = z] retire [spent(y), spent(x), old(dst)] at AppendText.Done;
     exit next();
   Failed(e:Err):
-    let saved:Err = retire_failed_call(a, [y, x], e);
+    let saved:Err = retire_failed_call([y, x], e);
     exit raise(AppendText.OpFailed, saved);
 }
 

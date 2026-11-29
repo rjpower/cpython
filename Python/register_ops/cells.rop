@@ -115,8 +115,8 @@ arm CellMapRead.Lookup shared
   exits(next, raise)
 {
   entry():
-    let a:Anchors = anchor_for_call([mapping]);
-    call load_from_dict_cell(thread, frame, arg(a, 0), cell) {
+    let a0:B = use(mapping);
+    call load_from_dict_cell(thread, frame, a0, cell) {
       found -> Done();
       missing -> Own();
       err -> Failed();
@@ -131,10 +131,10 @@ arm CellMapRead.Lookup shared
       err -> Failed();
     }
   Done(z:O):
-    publish [dst = z] retire [roots(a), spent(mapping), old(dst)] at CellMapRead.Done;
+    publish [dst = z] retire [spent(mapping), old(dst)] at CellMapRead.Done;
     exit next();
   Failed(e:Err):
-    let saved:Err = retire_failed_call(a, [mapping], e);
+    let saved:Err = retire_failed_call([mapping], e);
     exit raise(CellMapRead.Failed, saved);
 }
 

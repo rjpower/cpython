@@ -213,17 +213,16 @@ extern helper value_contains(c:B, item:B)
     review: "Reviewed CP. bytecodes.c _CONTAINS_OP: _PyValue_Contains(right, left).",
     contract: "Both operands borrowed on every path. Callbacks: arbitrary Python.");
 
-// The test macros.  Each calls its row once on the anchored operands, checks
-// that no callback moved the frame, and answers as the row does.
+// The test macros.  Each calls its row once on the operands as read before
+// the call, and answers as the row does.
 
-macro compare_test_at_origin(relation:Enum<Relation>, a:Anchors)
+macro compare_test_at_origin(relation:Enum<Relation>, a0:B, a1:B)
   cases(yes(), no(), err(e:Err))
   effects(runs_python, raises)
   feedback()
-  borrows(a)
 {
   entry():
-    call value_compare_truth(relation, arg(a, 0), arg(a, 1)) {
+    call value_compare_truth(relation, a0, a1) {
       yes -> Yes();
       no -> No();
       err -> Failed();
@@ -244,23 +243,22 @@ macro compare_test_at_origin(relation:Enum<Relation>, a:Anchors)
 
 // The comparison's value: the rich result, or its bool
 macro compare_at_origin(relation:Enum<Relation>, result:Enum<CompareResult>,
-                        a:Anchors)
+                        a0:B, a1:B)
   cases(ok(z:O), err(e:Err))
   effects(runs_python, raises, releases)
   feedback()
-  borrows(a)
 {
   entry():
     branch result_is_truth(result) -> Truth(), Rich();
   Rich():
-    call value_compare(relation, arg(a, 0), arg(a, 1)) {
+    call value_compare(relation, a0, a1) {
       ok -> Check();
       err -> Failed();
     }
   Check(value:O):
     exit ok(value);
   Truth():
-    call compare_test_at_origin(relation, a) {
+    call compare_test_at_origin(relation, a0, a1) {
       yes -> Yes();
       no -> No();
       err -> Failed();
@@ -273,14 +271,13 @@ macro compare_at_origin(relation:Enum<Relation>, result:Enum<CompareResult>,
     exit err(e);
 }
 
-macro set_test_at_origin(a:Anchors)
+macro set_test_at_origin(a0:B, a1:B)
   cases(yes(), no(), err(e:Err))
   effects(runs_python, raises)
   feedback()
-  borrows(a)
 {
   entry():
-    call set_contains(arg(a, 1), arg(a, 0)) {
+    call set_contains(a1, a0) {
       yes -> Yes();
       no -> No();
       err -> Failed();
@@ -299,14 +296,13 @@ macro set_test_at_origin(a:Anchors)
     exit err(e);
 }
 
-macro dict_test_at_origin(a:Anchors)
+macro dict_test_at_origin(a0:B, a1:B)
   cases(yes(), no(), err(e:Err))
   effects(runs_python, raises)
   feedback()
-  borrows(a)
 {
   entry():
-    call dict_contains(arg(a, 1), arg(a, 0)) {
+    call dict_contains(a1, a0) {
       yes -> Yes();
       no -> No();
       err -> Failed();
@@ -325,14 +321,13 @@ macro dict_test_at_origin(a:Anchors)
     exit err(e);
 }
 
-macro sequence_test_at_origin(a:Anchors)
+macro sequence_test_at_origin(a0:B, a1:B)
   cases(yes(), no(), err(e:Err))
   effects(runs_python, raises)
   feedback()
-  borrows(a)
 {
   entry():
-    call sequence_contains(arg(a, 1), arg(a, 0)) {
+    call sequence_contains(a1, a0) {
       yes -> Yes();
       no -> No();
       err -> Failed();
@@ -351,14 +346,13 @@ macro sequence_test_at_origin(a:Anchors)
     exit err(e);
 }
 
-macro contains_test_at_origin(a:Anchors)
+macro contains_test_at_origin(a0:B, a1:B)
   cases(yes(), no(), err(e:Err))
   effects(runs_python, raises)
   feedback()
-  borrows(a)
 {
   entry():
-    call value_contains(arg(a, 1), arg(a, 0)) {
+    call value_contains(a1, a0) {
       yes -> Yes();
       no -> No();
       err -> Failed();
@@ -621,16 +615,17 @@ arm Compare.Generic shared
   Retry(tk:Ticket<Compare>):
     exit again(tk);
   Run():
-    let a:Anchors = anchor_for_call([x, y]);
-    call compare_at_origin(relation, result, a) {
+    let a0:B = use(x);
+    let a1:B = use(y);
+    call compare_at_origin(relation, result, a0, a1) {
       ok -> Finish();
       err -> Failed();
     }
   Finish(z:O):
-    publish [dst = z] retire [roots(a), spent(y), spent(x), old(dst)] at Compare.Done;
+    publish [dst = z] retire [spent(y), spent(x), old(dst)] at Compare.Done;
     exit next();
   Failed(e:Err):
-    let saved:Err = retire_failed_call(a, [y, x], e);
+    let saved:Err = retire_failed_call([y, x], e);
     exit raise(Compare.Failed, saved);
 }
 
@@ -659,8 +654,9 @@ arm Contains.Set shared
 {
   entry():
     guard exact_any_set(use(container)) else miss;
-    let a:Anchors = anchor_for_call([item, container]);
-    call set_test_at_origin(a) {
+    let a0:B = use(item);
+    let a1:B = use(container);
+    call set_test_at_origin(a0, a1) {
       yes -> Yes();
       no -> No();
       err -> Failed();
@@ -670,10 +666,10 @@ arm Contains.Set shared
   No():
     goto Finish(truth_object(false, sense));
   Finish(z:O):
-    publish [dst = z] retire [roots(a), spent(container), spent(item), old(dst)] at Contains.Done;
+    publish [dst = z] retire [spent(container), spent(item), old(dst)] at Contains.Done;
     exit next();
   Failed(e:Err):
-    let saved:Err = retire_failed_call(a, [container, item], e);
+    let saved:Err = retire_failed_call([container, item], e);
     exit raise(Contains.Failed, saved);
 }
 
@@ -684,8 +680,9 @@ arm Contains.Dict shared
 {
   entry():
     guard exact_any_dict(use(container)) else miss;
-    let a:Anchors = anchor_for_call([item, container]);
-    call dict_test_at_origin(a) {
+    let a0:B = use(item);
+    let a1:B = use(container);
+    call dict_test_at_origin(a0, a1) {
       yes -> Yes();
       no -> No();
       err -> Failed();
@@ -695,10 +692,10 @@ arm Contains.Dict shared
   No():
     goto Finish(truth_object(false, sense));
   Finish(z:O):
-    publish [dst = z] retire [roots(a), spent(container), spent(item), old(dst)] at Contains.Done;
+    publish [dst = z] retire [spent(container), spent(item), old(dst)] at Contains.Done;
     exit next();
   Failed(e:Err):
-    let saved:Err = retire_failed_call(a, [container, item], e);
+    let saved:Err = retire_failed_call([container, item], e);
     exit raise(Contains.Failed, saved);
 }
 
@@ -715,8 +712,9 @@ arm Contains.Generic shared
   Retry(tk:Ticket<Contains>):
     exit again(tk);
   Run():
-    let a:Anchors = anchor_for_call([item, container]);
-    call contains_test_at_origin(a) {
+    let a0:B = use(item);
+    let a1:B = use(container);
+    call contains_test_at_origin(a0, a1) {
       yes -> Yes();
       no -> No();
       err -> Failed();
@@ -726,10 +724,10 @@ arm Contains.Generic shared
   No():
     goto Finish(truth_object(false, sense));
   Finish(z:O):
-    publish [dst = z] retire [roots(a), spent(container), spent(item), old(dst)] at Contains.Done;
+    publish [dst = z] retire [spent(container), spent(item), old(dst)] at Contains.Done;
     exit next();
   Failed(e:Err):
-    let saved:Err = retire_failed_call(a, [container, item], e);
+    let saved:Err = retire_failed_call([container, item], e);
     exit raise(Contains.Failed, saved);
 }
 
@@ -827,8 +825,9 @@ arm TestBranch.Set shared over(locals: TT; rest)
 {
   entry():
     guard exact_any_set(use(y)) else miss;
-    let a:Anchors = anchor_for_call([x, y]);
-    call set_test_at_origin(a) {
+    let a0:B = use(x);
+    let a1:B = use(y);
+    call set_test_at_origin(a0, a1) {
       yes -> Yes();
       no -> No();
       err -> Failed();
@@ -840,13 +839,13 @@ arm TestBranch.Set shared over(locals: TT; rest)
   Test(hit:Bool):
     branch same_bool(sense, hit) -> Taken(), Fall();
   Taken():
-    publish [] retire [roots(a), spent(y), spent(x)] at TestBranch.Jumped;
+    publish [] retire [spent(y), spent(x)] at TestBranch.Jumped;
     exit branch(target);
   Fall():
-    publish [] retire [roots(a), spent(y), spent(x)] at TestBranch.Fell;
+    publish [] retire [spent(y), spent(x)] at TestBranch.Fell;
     exit next();
   Failed(e:Err):
-    let saved:Err = retire_failed_call(a, [y, x], e);
+    let saved:Err = retire_failed_call([y, x], e);
     exit raise(TestBranch.Failed, saved);
 }
 
@@ -857,8 +856,9 @@ arm TestBranch.Dict shared
 {
   entry():
     guard exact_any_dict(use(y)) else miss;
-    let a:Anchors = anchor_for_call([x, y]);
-    call dict_test_at_origin(a) {
+    let a0:B = use(x);
+    let a1:B = use(y);
+    call dict_test_at_origin(a0, a1) {
       yes -> Yes();
       no -> No();
       err -> Failed();
@@ -870,13 +870,13 @@ arm TestBranch.Dict shared
   Test(hit:Bool):
     branch same_bool(sense, hit) -> Taken(), Fall();
   Taken():
-    publish [] retire [roots(a), spent(y), spent(x)] at TestBranch.Jumped;
+    publish [] retire [spent(y), spent(x)] at TestBranch.Jumped;
     exit branch(target);
   Fall():
-    publish [] retire [roots(a), spent(y), spent(x)] at TestBranch.Fell;
+    publish [] retire [spent(y), spent(x)] at TestBranch.Fell;
     exit next();
   Failed(e:Err):
-    let saved:Err = retire_failed_call(a, [y, x], e);
+    let saved:Err = retire_failed_call([y, x], e);
     exit raise(TestBranch.Failed, saved);
 }
 
@@ -887,8 +887,9 @@ arm TestBranch.Sequence shared
 {
   entry():
     guard exact_sequence(use(y)) else miss;
-    let a:Anchors = anchor_for_call([x, y]);
-    call sequence_test_at_origin(a) {
+    let a0:B = use(x);
+    let a1:B = use(y);
+    call sequence_test_at_origin(a0, a1) {
       yes -> Yes();
       no -> No();
       err -> Failed();
@@ -900,13 +901,13 @@ arm TestBranch.Sequence shared
   Test(hit:Bool):
     branch same_bool(sense, hit) -> Taken(), Fall();
   Taken():
-    publish [] retire [roots(a), spent(y), spent(x)] at TestBranch.Jumped;
+    publish [] retire [spent(y), spent(x)] at TestBranch.Jumped;
     exit branch(target);
   Fall():
-    publish [] retire [roots(a), spent(y), spent(x)] at TestBranch.Fell;
+    publish [] retire [spent(y), spent(x)] at TestBranch.Fell;
     exit next();
   Failed(e:Err):
-    let saved:Err = retire_failed_call(a, [y, x], e);
+    let saved:Err = retire_failed_call([y, x], e);
     exit raise(TestBranch.Failed, saved);
 }
 
@@ -937,17 +938,18 @@ arm TestBranch.Generic shared
   // The test, its releases and both exits: one function, which every
   // compiled copy tail-calls and which rejoins the frame's unit
   Run() outline:
-    let a:Anchors = anchor_for_call([x, y]);
+    let a0:B = use(x);
+    let a1:B = use(y);
     branch test_is_contains(test) -> RunContains(), RunCompare();
   RunCompare():
     let rel:Enum<Relation> = relation_of(test);
-    call compare_test_at_origin(rel, a) {
+    call compare_test_at_origin(rel, a0, a1) {
       yes -> Yes();
       no -> No();
       err -> Failed();
     }
   RunContains():
-    call contains_test_at_origin(a) {
+    call contains_test_at_origin(a0, a1) {
       yes -> Yes();
       no -> No();
       err -> Failed();
@@ -959,13 +961,13 @@ arm TestBranch.Generic shared
   Test(hit:Bool):
     branch same_bool(sense, hit) -> Taken(), Fall();
   Taken():
-    publish [] retire [roots(a), spent(y), spent(x)] at TestBranch.Jumped;
+    publish [] retire [spent(y), spent(x)] at TestBranch.Jumped;
     exit branch(target);
   Fall():
-    publish [] retire [roots(a), spent(y), spent(x)] at TestBranch.Fell;
+    publish [] retire [spent(y), spent(x)] at TestBranch.Fell;
     exit next();
   Failed(e:Err):
-    let saved:Err = retire_failed_call(a, [y, x], e);
+    let saved:Err = retire_failed_call([y, x], e);
     exit raise(TestBranch.Failed, saved);
 }
 
@@ -1006,17 +1008,18 @@ arm TestBranch.Observed split observes
   IdentityEventFailed(ie:Err):
     exit raise(TestBranch.Event, ie);
   Anchor():
-    let a:Anchors = anchor_for_call([x, y]);
+    let a0:B = use(x);
+    let a1:B = use(y);
     branch test_is_contains(test) -> RunContains(), RunCompare();
   RunCompare():
     let rel:Enum<Relation> = relation_of(test);
-    call compare_test_at_origin(rel, a) {
+    call compare_test_at_origin(rel, a0, a1) {
       yes -> Yes();
       no -> No();
       err -> Failed();
     }
   RunContains():
-    call contains_test_at_origin(a) {
+    call contains_test_at_origin(a0, a1) {
       yes -> Yes();
       no -> No();
       err -> Failed();
@@ -1028,7 +1031,7 @@ arm TestBranch.Observed split observes
   Test(hit:Bool):
     branch same_bool(sense, hit) -> Taken(), Fall();
   Taken():
-    publish [] retire [roots(a), spent(y), spent(x)] at TestBranch.Jumped;
+    publish [] retire [spent(y), spent(x)] at TestBranch.Jumped;
     call branch_event(thread, frame, site, true) {
       ok -> Jump();
       moved -> Moved();
@@ -1037,7 +1040,7 @@ arm TestBranch.Observed split observes
   Jump():
     exit branch(target);
   Fall():
-    publish [] retire [roots(a), spent(y), spent(x)] at TestBranch.Fell;
+    publish [] retire [spent(y), spent(x)] at TestBranch.Fell;
     call branch_event(thread, frame, site, false) {
       ok -> Next();
       moved -> Moved();
@@ -1050,6 +1053,6 @@ arm TestBranch.Observed split observes
   EventFailed(ee:Err):
     exit raise(TestBranch.Event, ee);
   Failed(e:Err):
-    let saved:Err = retire_failed_call(a, [y, x], e);
+    let saved:Err = retire_failed_call([y, x], e);
     exit raise(TestBranch.Failed, saved);
 }

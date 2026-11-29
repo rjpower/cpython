@@ -185,27 +185,28 @@ arm WithExit.Generic shared
   entry():
     branch present_src(self) -> Method(), Bound();
   Method():
-    let a:Anchors = anchor_for_call([exit_fn, self, exc]);
-    call with_exit_call(arg(a, 0), arg(a, 1), arg(a, 2)) {
+    let a0:B = use(exit_fn);
+    let a1:B = use(self);
+    let a2:B = use(exc);
+    call with_exit_call(a0, a1, a2) {
       ok -> MethodDone();
       err -> MethodFailed();
     }
   MethodDone(z:O):
-    publish [dst = z] retire [roots(a), old(dst)] at WithExit.Done;
+    publish [dst = z] retire [old(dst)] at WithExit.Done;
     exit next();
   MethodFailed(e:Err):
-    let saved:Err = retire_failed_call(a, [], e);
-    exit raise(WithExit.Failed, saved);
+    exit raise(WithExit.Failed, e);
   Bound():
-    let b:Anchors = anchor_for_call([exit_fn, exc]);
-    call with_exit_bound(arg(b, 0), arg(b, 1)) {
+    let b0:B = use(exit_fn);
+    let b1:B = use(exc);
+    call with_exit_bound(b0, b1) {
       ok -> BoundDone();
       err -> BoundFailed();
     }
   BoundDone(y:O):
-    publish [dst = y] retire [roots(b), old(dst)] at WithExit.Done;
+    publish [dst = y] retire [old(dst)] at WithExit.Done;
     exit next();
   BoundFailed(f:Err):
-    let saved_bound:Err = retire_failed_call(b, [], f);
-    exit raise(WithExit.Failed, saved_bound);
+    exit raise(WithExit.Failed, f);
 }

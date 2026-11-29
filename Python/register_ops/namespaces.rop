@@ -91,8 +91,8 @@ arm NamespaceRead.BuildClass shared select(build_class_scope)
 }
 
 // NamespaceReadFrom: the name in a mapping (a class body's), then the globals,
-// then the builtins.  The mapping is anchored for the lookups and spent at
-// the end.  The family stays apart from NamespaceRead: its sources are
+// then the builtins.  The mapping is read for the lookups and spent at the
+// end.  The family stays apart from NamespaceRead: its sources are
 // always present, and an absent one would need a vacant register that no
 // translated operation provides.
 family NamespaceReadFrom(dst:Dst, mapping:Src, name:U16)
@@ -127,8 +127,8 @@ arm NamespaceReadFrom.Mapping shared
   exits(next, raise)
 {
   entry():
-    let a:Anchors = anchor_for_call([mapping]);
-    call load_from_dict(thread, frame, arg(a, 0), name) {
+    let a0:B = use(mapping);
+    call load_from_dict(thread, frame, a0, name) {
       found -> Done();
       missing -> Fallback();
       err -> Failed();
@@ -139,10 +139,10 @@ arm NamespaceReadFrom.Mapping shared
       err -> Failed();
     }
   Done(z:O):
-    publish [dst = z] retire [roots(a), spent(mapping), old(dst)] at NamespaceReadFrom.Done;
+    publish [dst = z] retire [spent(mapping), old(dst)] at NamespaceReadFrom.Done;
     exit next();
   Failed(e:Err):
-    let saved:Err = retire_failed_call(a, [mapping], e);
+    let saved:Err = retire_failed_call([mapping], e);
     exit raise(NamespaceReadFrom.Failed, saved);
 }
 

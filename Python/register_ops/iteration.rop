@@ -52,8 +52,8 @@ point IterClose.Done(current, next_head, clear) keep() spent(pair) defs();
 point IterClose.Event(current, site, pending) keep() spent(pair) defs();
 
 // GET_ITER's open: the iterator of the source, and whether it is indexed
-// (a tagged cursor) or not (no cursor).  The source is borrowed, from the
-// anchor of the call; the iterator is a new owner, which for a source that
+// (a tagged cursor) or not (no cursor).  The source is borrowed from its
+// home; the iterator is a new owner, which for a source that
 // is its own iterator, or is indexed, is a second owner of the source.
 extern helper open_iter(f:Frame, s:B, mode:Enum<IterMode>)
   cases(plain(r:O), indexed(r:O), err(e:Err))
@@ -444,21 +444,21 @@ arm IterOpen.Generic shared
   Retry(tk:Ticket<Iter>):
     exit again(tk);
   Run():
-    let a:Anchors = anchor_for_call([source]);
-    call open_iter(frame, arg(a, 0), mode) {
+    let a0:B = use(source);
+    call open_iter(frame, a0, mode) {
       plain -> Plain();
       indexed -> Indexed();
       err -> Failed();
     }
   Plain(pr:O):
-    publish [pair.receiver = pr, pair.cursor = null] retire [roots(a), spent(source), old(pair.receiver), old(pair.cursor)] at IterOpen.Done;
+    publish [pair.receiver = pr, pair.cursor = null] retire [spent(source), old(pair.receiver), old(pair.cursor)] at IterOpen.Done;
     exit next();
   Indexed(ir:O):
     let z:O = tagged_zero();
-    publish [pair.receiver = ir, pair.cursor = z] retire [roots(a), spent(source), old(pair.receiver), old(pair.cursor)] at IterOpen.Done;
+    publish [pair.receiver = ir, pair.cursor = z] retire [spent(source), old(pair.receiver), old(pair.cursor)] at IterOpen.Done;
     exit next();
   Failed(e:Err):
-    let saved:Err = retire_failed_call(a, [source], e);
+    let saved:Err = retire_failed_call([source], e);
     exit raise(IterOpen.Failed, saved);
 }
 
@@ -482,21 +482,21 @@ arm ForIter.Generic split
     let c:NewFrame = enter_for_claimed(thread, frame, g);
     exit enter(c) resume ForIter.Entered complete ForIter.Complete;
   Step():
-    let a:Anchors = anchor_for_call([pair.receiver, pair.cursor]);
-    call generic_step(thread, frame, arg(a, 0), arg(a, 1)) {
+    let a0:B = use(pair.receiver);
+    let a1:B = use(pair.cursor);
+    call generic_step(thread, frame, a0, a1) {
       item -> Item();
       end -> Exhausted();
       err -> Failed();
     }
   Item(iv:O, nc:O):
-    publish [item = iv, pair.cursor = nc] retire [roots(a), old(item), old(pair.cursor)] at ForIter.Stepped;
+    publish [item = iv, pair.cursor = nc] retire [old(item), old(pair.cursor)] at ForIter.Stepped;
     exit next();
   Exhausted(ev:O):
-    publish [] retire [roots(a), spent(pair), owned(ev)] at ForIter.Exhausted;
+    publish [] retire [spent(pair), owned(ev)] at ForIter.Exhausted;
     exit branch(done);
   Failed(e:Err):
-    let saved:Err = retire_failed_call(a, [], e);
-    exit raise(ForIter.Failed, saved);
+    exit raise(ForIter.Failed, e);
 }
 
 // The source is its own iterator, or iterates by index: the source is the
@@ -541,16 +541,15 @@ arm IterOpen.GenMethod split
     let v:B = use(source);
     guard default_eval_frame(thread) else miss;
     guard iter_gen_method(v) else miss;
-    let a:Anchors = anchor_for_call([source]);
-    call new_iter_generator(thread, frame, arg(a, 0)) {
+    call new_iter_generator(thread, frame, v) {
       ok -> Made();
       err -> Failed();
     }
   Made(g:O):
-    publish [pair.receiver = g, pair.cursor = null] retire [roots(a), spent(source), old(pair.receiver), old(pair.cursor)] at IterOpen.Done;
+    publish [pair.receiver = g, pair.cursor = null] retire [spent(source), old(pair.receiver), old(pair.cursor)] at IterOpen.Done;
     exit next();
   Failed(e:Err):
-    let saved:Err = retire_failed_call(a, [source], e);
+    let saved:Err = retire_failed_call([source], e);
     exit raise(IterOpen.Failed, saved);
 }
 
@@ -628,21 +627,21 @@ arm ForIter.Indexed split
 {
   entry():
     guard cursor_is_index(use(pair.cursor)) else miss;
-    let a:Anchors = anchor_for_call([pair.receiver, pair.cursor]);
-    call indexed_step(arg(a, 0), arg(a, 1)) {
+    let a0:B = use(pair.receiver);
+    let a1:B = use(pair.cursor);
+    call indexed_step(a0, a1) {
       item -> Item();
       end -> Exhausted();
       err -> Failed();
     }
   Item(iv:O, nc:O):
-    publish [item = iv, pair.cursor = nc] retire [roots(a), old(item), old(pair.cursor)] at ForIter.Stepped;
+    publish [item = iv, pair.cursor = nc] retire [old(item), old(pair.cursor)] at ForIter.Stepped;
     exit next();
   Exhausted(ev:O):
-    publish [] retire [roots(a), spent(pair), owned(ev)] at ForIter.Exhausted;
+    publish [] retire [spent(pair), owned(ev)] at ForIter.Exhausted;
     exit branch(done);
   Failed(e:Err):
-    let saved:Err = retire_failed_call(a, [], e);
-    exit raise(ForIter.Failed, saved);
+    exit raise(ForIter.Failed, e);
 }
 
 // FOR_ITER_GEN: a generator receiver, entered in place with None sent.  Its
@@ -703,21 +702,20 @@ arm ForIter.Slot split
     guard cursor_is_vacant(use(pair.cursor)) else miss;
     guard is_object(use(pair.receiver)) else miss;
     guard has_iternext_value(use(pair.receiver)) else miss;
-    let a:Anchors = anchor_for_call([pair.receiver]);
-    call slot_step(thread, frame, arg(a, 0)) {
+    let a0:B = use(pair.receiver);
+    call slot_step(thread, frame, a0) {
       item -> Item();
       end -> Exhausted();
       err -> Failed();
     }
   Item(iv:O):
-    publish [item = iv] retire [roots(a), old(item)] at ForIter.Advanced;
+    publish [item = iv] retire [old(item)] at ForIter.Advanced;
     exit next();
   Exhausted(ev:O):
-    publish [] retire [roots(a), spent(pair), owned(ev)] at ForIter.Exhausted;
+    publish [] retire [spent(pair), owned(ev)] at ForIter.Exhausted;
     exit branch(done);
   Failed(e:Err):
-    let saved:Err = retire_failed_call(a, [], e);
-    exit raise(ForIter.Failed, saved);
+    exit raise(ForIter.Failed, e);
 }
 
 // The observed wrapper of every ForIter arm: the step as Generic makes it,
@@ -729,14 +727,15 @@ arm ForIter.Observed split observes
   exits(next, branch, raise, redirect)
 {
   entry():
-    let a:Anchors = anchor_for_call([pair.receiver, pair.cursor]);
-    call generic_step(thread, frame, arg(a, 0), arg(a, 1)) {
+    let a0:B = use(pair.receiver);
+    let a1:B = use(pair.cursor);
+    call generic_step(thread, frame, a0, a1) {
       item -> Item();
       end -> Exhausted();
       err -> Failed();
     }
   Item(iv:O, nc:O):
-    publish [item = iv, pair.cursor = nc] retire [roots(a), old(item), old(pair.cursor)] at ForIter.Stepped;
+    publish [item = iv, pair.cursor = nc] retire [old(item), old(pair.cursor)] at ForIter.Stepped;
     call branch_event(thread, frame, site, false) {
       ok -> Next();
       moved -> Moved();
@@ -749,16 +748,15 @@ arm ForIter.Observed split observes
   StepEventFailed(se:Err):
     exit raise(ForIter.StepEvent, se);
   Failed(e:Err):
-    let saved:Err = retire_failed_call(a, [], e);
-    exit raise(ForIter.Failed, saved);
+    exit raise(ForIter.Failed, e);
   Exhausted(ev:O):
-    call stop_iteration_event(thread, frame, site, arg(a, 0), ev) {
+    call stop_iteration_event(thread, frame, site, a0, ev) {
       ok -> Retire();
       moved -> StopMoved();
       err -> StopFailed();
     }
   Retire():
-    publish [] retire [roots(a), spent(pair)] at ForIter.Exhausted;
+    publish [] retire [spent(pair)] at ForIter.Exhausted;
     call branch_event(thread, frame, site, true) {
       ok -> Exit();
       moved -> ExitMoved();
@@ -771,10 +769,10 @@ arm ForIter.Observed split observes
   ExitEventFailed(xe:Err):
     exit raise(ForIter.ExitEvent, xe);
   StopMoved(sr:Route):
-    publish [] retire [roots(a)] at ForIter.Closed;
+    publish [] retire [] at ForIter.Closed;
     exit redirect(sr);
   StopFailed(sf:Err):
-    publish [] retire [roots(a)] at ForIter.Closed;
+    publish [] retire [] at ForIter.Closed;
     exit raise(ForIter.Closed, sf);
 }
 
@@ -817,14 +815,14 @@ arm ForIter.CompleteObserved completion(ForIter.Entered) split observes
   exits(branch, raise, redirect)
 {
   entry(v:O):
-    let a:Anchors = anchor_for_call([pair.receiver]);
-    call stop_iteration_event(thread, frame, site, arg(a, 0), v) {
+    let a0:B = use(pair.receiver);
+    call stop_iteration_event(thread, frame, site, a0, v) {
       ok -> Retire();
       moved -> StopMoved();
       err -> StopFailed();
     }
   Retire():
-    publish [] retire [roots(a), spent(pair)] at ForIter.Exhausted;
+    publish [] retire [spent(pair)] at ForIter.Exhausted;
     call branch_event(thread, frame, site, true) {
       ok -> Exit();
       moved -> ExitMoved();
@@ -837,9 +835,9 @@ arm ForIter.CompleteObserved completion(ForIter.Entered) split observes
   ExitEventFailed(xe:Err):
     exit raise(ForIter.ExitEvent, xe);
   StopMoved(sr:Route):
-    publish [] retire [roots(a)] at ForIter.Closed;
+    publish [] retire [] at ForIter.Closed;
     exit redirect(sr);
   StopFailed(sf:Err):
-    publish [] retire [roots(a)] at ForIter.Closed;
+    publish [] retire [] at ForIter.Closed;
     exit raise(ForIter.Closed, sf);
 }

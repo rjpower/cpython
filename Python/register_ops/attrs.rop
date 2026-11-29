@@ -1,8 +1,8 @@
 // 1D: attribute writes, super and special-method resolution (batch AW).
 //
 // Every source of these families is read by a row that can run Python, so
-// each arm anchors its sources before the call and retires them after it,
-// as GetAttr.Generic does.
+// each arm reads its sources in their homes before the call and retires
+// them after it, as GetAttr.Generic does.
 
 enum Special(ENTER, EXIT, AENTER, AEXIT);
 
@@ -34,14 +34,13 @@ extern helper value_delattr(o:B, n:Name)
     review: "ceval.c _PyRop_DelAttr: _PyValue_SetAttr(owner, name, NULL), the deletion protocol.",
     contract: "The owner is borrowed. 0, or -1 with the exception set. Callbacks: arbitrary Python.");
 
-macro setattr_at_origin(n:Name, a:Anchors)
+macro setattr_at_origin(n:Name, a0:B, a1:B)
   cases(ok(), err(e:Err))
   effects(runs_python, raises, releases)
   feedback()
-  borrows(a)
 {
   entry():
-    call value_setattr(arg(a, 0), n, arg(a, 1)) {
+    call value_setattr(a0, n, a1) {
       ok -> Check();
       err -> Failed();
     }
@@ -51,14 +50,13 @@ macro setattr_at_origin(n:Name, a:Anchors)
     exit err(e);
 }
 
-macro delattr_at_origin(n:Name, a:Anchors)
+macro delattr_at_origin(n:Name, a0:B)
   cases(ok(), err(e:Err))
   effects(runs_python, raises, releases)
   feedback()
-  borrows(a)
 {
   entry():
-    call value_delattr(arg(a, 0), n) {
+    call value_delattr(a0, n) {
       ok -> Check();
       err -> Failed();
     }
@@ -161,28 +159,29 @@ arm AttrWrite.Generic shared
   // The store, its releases and its exits: one function, which every
   // compiled copy tail-calls and which rejoins the frame's unit
   Store() outline:
-    let a:Anchors = anchor_for_call([obj, value]);
-    call setattr_at_origin(name, a) {
+    let a0:B = use(obj);
+    let a1:B = use(value);
+    call setattr_at_origin(name, a0, a1) {
       ok -> Stored();
       err -> Failed();
     }
   Stored():
-    publish [] retire [roots(a), spent(obj), spent(value)] at AttrWrite.Done;
+    publish [] retire [spent(obj), spent(value)] at AttrWrite.Done;
     exit next();
   Failed(e:Err):
-    let saved:Err = retire_failed_call(a, [obj, value], e);
+    let saved:Err = retire_failed_call([obj, value], e);
     exit raise(AttrWrite.Failed, saved);
   Delete() outline:
-    let d:Anchors = anchor_for_call([obj]);
-    call delattr_at_origin(name, d) {
+    let d0:B = use(obj);
+    call delattr_at_origin(name, d0) {
       ok -> Deleted();
       err -> DeleteFailed();
     }
   Deleted():
-    publish [] retire [roots(d), spent(obj)] at AttrWrite.DeleteDone;
+    publish [] retire [spent(obj)] at AttrWrite.DeleteDone;
     exit next();
   DeleteFailed(de:Err):
-    let dsaved:Err = retire_failed_call(d, [obj], de);
+    let dsaved:Err = retire_failed_call([obj], de);
     exit raise(AttrWrite.DeleteFailed, dsaved);
 }
 
@@ -238,7 +237,7 @@ extern primitive store_shape_vacant(o:Obj, r:Recipe<Attr>) -> Bool
 
 // The managed dictionary has an unwatched entry at the recipe's hint whose
 // key is the name.  A dictionary with watchers declines: its notification
-// may run Python, which Generic anchors.
+// may run Python, which Generic runs.
 extern primitive hint_store_ready(o:Obj, n:Name, r:Recipe<Attr>) -> Bool
   effects(reads)
   requires(type_version(o, r))
@@ -323,16 +322,17 @@ arm AttrWrite.Instance inline entry(instance)
   Miss():
     exit miss();
   Slow():
-    let a:Anchors = anchor_for_call([obj, value]);
-    call setattr_at_origin(name, a) {
+    let a0:B = use(obj);
+    let a1:B = use(value);
+    call setattr_at_origin(name, a0, a1) {
       ok -> Slowed();
       err -> Failed();
     }
   Slowed():
-    publish [] retire [roots(a), spent(obj), spent(value)] at AttrWrite.Done;
+    publish [] retire [spent(obj), spent(value)] at AttrWrite.Done;
     exit next();
   Failed(e:Err):
-    let saved:Err = retire_failed_call(a, [obj, value], e);
+    let saved:Err = retire_failed_call([obj, value], e);
     exit raise(AttrWrite.Failed, saved);
 }
 
@@ -414,16 +414,17 @@ arm AttrWrite.Hint inline entry(hint)
   Miss():
     exit miss();
   Slow():
-    let a:Anchors = anchor_for_call([obj, value]);
-    call setattr_at_origin(name, a) {
+    let a0:B = use(obj);
+    let a1:B = use(value);
+    call setattr_at_origin(name, a0, a1) {
       ok -> Slowed();
       err -> Failed();
     }
   Slowed():
-    publish [] retire [roots(a), spent(obj), spent(value)] at AttrWrite.Done;
+    publish [] retire [spent(obj), spent(value)] at AttrWrite.Done;
     exit next();
   Failed(e:Err):
-    let saved:Err = retire_failed_call(a, [obj, value], e);
+    let saved:Err = retire_failed_call([obj, value], e);
     exit raise(AttrWrite.Failed, saved);
 }
 
@@ -455,16 +456,17 @@ arm AttrWrite.Slot inline over(locals: LT, TT; rest) entry(slot)
   Miss():
     exit miss();
   Slow():
-    let a:Anchors = anchor_for_call([obj, value]);
-    call setattr_at_origin(name, a) {
+    let a0:B = use(obj);
+    let a1:B = use(value);
+    call setattr_at_origin(name, a0, a1) {
       ok -> Slowed();
       err -> Failed();
     }
   Slowed():
-    publish [] retire [roots(a), spent(obj), spent(value)] at AttrWrite.Done;
+    publish [] retire [spent(obj), spent(value)] at AttrWrite.Done;
     exit next();
   Failed(e:Err):
-    let saved:Err = retire_failed_call(a, [obj, value], e);
+    let saved:Err = retire_failed_call([obj, value], e);
     exit raise(AttrWrite.Failed, saved);
 }
 
@@ -1003,14 +1005,13 @@ extern helper value_lookup_special(o:B, which:Enum<Special>)
     review: "ceval.c _PyRop_LookupSpecial: _PyObject_LookupSpecialMethod on a counted copy of the receiver, then the error of _LOAD_SPECIAL: _PyEval_SpecialMethodCanSuggest picks error_suggestion or error.",
     contract: "The receiver is borrowed; the method owned and the self owned or absent, or NULL with an exception set. Callbacks: a descriptor's __get__.");
 
-macro special_at_origin(which:Enum<Special>, a:Anchors)
+macro special_at_origin(which:Enum<Special>, a0:B)
   cases(ok(f:O, s:Maybe<O>), err(e:Err))
   effects(runs_python, raises, releases)
   feedback()
-  borrows(a)
 {
   entry():
-    call value_lookup_special(arg(a, 0), which) {
+    call value_lookup_special(a0, which) {
       ok -> Check();
       err -> Failed();
     }
@@ -1026,16 +1027,16 @@ arm SpecialLookup.Generic shared
   exits(next, raise)
 {
   entry():
-    let a:Anchors = anchor_for_call([obj]);
-    call special_at_origin(which, a) {
+    let a0:B = use(obj);
+    call special_at_origin(which, a0) {
       ok -> Result();
       err -> Failed();
     }
   Result(f:O, s:Maybe<O>):
     publish [fn = f, self_dst = s]
-      retire [roots(a), spent(obj), old(fn), old(self_dst)] at SpecialLookup.Done;
+      retire [spent(obj), old(fn), old(self_dst)] at SpecialLookup.Done;
     exit next();
   Failed(e:Err):
-    let saved:Err = retire_failed_call(a, [obj], e);
+    let saved:Err = retire_failed_call([obj], e);
     exit raise(SpecialLookup.Failed, saved);
 }

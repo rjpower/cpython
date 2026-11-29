@@ -76,7 +76,6 @@ class Handle(enum.Enum):
     # reads and writes, never a local's
     Part = "Part"
     Args = "Args"
-    Anchors = "Anchors"
     Err = "Err"
     Route = "Route"
     Claim = "Claim"
@@ -357,7 +356,6 @@ class DebtKind(enum.Enum):
     """The linear operands of `publish ... retire [...]`."""
     spent = "spent"
     old = "old"
-    roots = "roots"
     owned = "owned"
 
 
@@ -488,8 +486,7 @@ ENVIRONMENT_C = {
 # Types of which an owner, error or resource must be accounted for: `_`
 # cannot discard them (rule 2), and F1 tracks them as linear tokens.
 LINEAR_HANDLES = frozenset({Handle.O, Handle.Err, Handle.Claim, Handle.Pin,
-                            Handle.Anchors, Handle.NewFrame, Handle.DeadFrame,
-                            Handle.Route})
+                            Handle.NewFrame, Handle.DeadFrame, Handle.Route})
 LINEAR_SCHEMA_CTORS = frozenset({SchemaCtor.Ticket})
 
 
@@ -753,7 +750,7 @@ CONVENTIONS: dict[str, Convention] = {c.name: c for c in (
           single=True),
     _conv("borrow", CReturn.borrow, COutcome(CTest.always, _RES, (_RES,), False),
           single=True),
-    # The result is the C type of the logical handle (Anchors)
+    # The result is the C type of the logical handle (Err)
     _conv("handle", CReturn.handle, COutcome(CTest.always, _RES, (_RES,), False),
           single=True),
     _conv("pointer", CReturn.pointer, COutcome(CTest.always, _RES, (_RES,), False),

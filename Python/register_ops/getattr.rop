@@ -75,17 +75,14 @@ arm GetAttr.Instance inline over(locals: TL; rest) entry(instance)
     exit miss();
 }
 
-// Python lookup: _PyValue_GetAttr on the receiver the anchors hold, the
-// frame checked on return like binary_at_origin.  Body with the shared
-// call-boundary macros.
-macro getattr_at_origin(n:Name, a:Anchors)
+// Python lookup: _PyValue_GetAttr on the receiver, like binary_at_origin
+macro getattr_at_origin(n:Name, a0:B)
   cases(ok(z:O), err(e:Err))
   effects(runs_python, raises, releases)
   feedback()
-  borrows(a)
 {
   entry():
-    call value_getattr(arg(a, 0), n) {
+    call value_getattr(a0, n) {
       ok -> Check();
       err -> Failed();
     }
@@ -259,16 +256,15 @@ macro adapt_before_use_getattr(f:Fb<Attr>, o:Src, n:Name)
 }
 
 // A getset descriptor with a value getter, found under the owner's type
-// version.  The getter runs Python, so the call is anchored like Generic's;
-// a miss before it leaves the word to Generic.
-macro getset_at_origin(recipe:Recipe<Attr>, a:Anchors)
+// version.  The getter runs Python, as Generic's call does; a miss before it
+// leaves the word to Generic.
+macro getset_at_origin(recipe:Recipe<Attr>, a0:B)
   cases(ok(z:O), err(e:Err))
   effects(runs_python, raises, releases)
   feedback()
-  borrows(a)
 {
   entry():
-    call value_getset_read(recipe, arg(a, 0)) {
+    call value_getset_read(recipe, a0) {
       ok -> Check();
       err -> Failed();
     }
@@ -301,16 +297,15 @@ arm GetAttr.GetSet inline entry(getset)
     guard is_object(v) else miss;
     let o:Obj = as_object(v);
     guard instance_version(o, r) else miss;
-    let a:Anchors = anchor_for_call([obj]);
-    call getset_at_origin(r, a) {
+    call getset_at_origin(r, v) {
       ok -> Result();
       err -> Failed();
     }
   Result(z:O):
-    publish [dst = z] retire [roots(a), spent(obj), old(dst)] at GetAttr.Done;
+    publish [dst = z] retire [spent(obj), old(dst)] at GetAttr.Done;
     exit next();
   Failed(e:Err):
-    let saved:Err = retire_failed_call(a, [obj], e);
+    let saved:Err = retire_failed_call([obj], e);
     exit raise(GetAttr.Failed, saved);
   Miss():
     exit miss();
@@ -428,16 +423,16 @@ arm GetAttr.Generic split
     let c:NewFrame = push_attr_frame(thread, frame, site, obj, name);
     exit enter(c) resume GetAttr.Returned;
   Lookup():
-    let a:Anchors = anchor_for_call([obj]);
-    call getattr_at_origin(name, a) {
+    let a0:B = use(obj);
+    call getattr_at_origin(name, a0) {
       ok -> Result();
       err -> Failed();
     }
   Result(z:O):
-    publish [dst = z] retire [roots(a), spent(obj), old(dst)] at GetAttr.Done;
+    publish [dst = z] retire [spent(obj), old(dst)] at GetAttr.Done;
     exit next();
   Failed(e:Err):
-    let saved:Err = retire_failed_call(a, [obj], e);
+    let saved:Err = retire_failed_call([obj], e);
     exit raise(GetAttr.Failed, saved);
 }
 
@@ -822,16 +817,15 @@ extern primitive borrow_cached_value(r:Recipe<Attr>) -> B
     review: "pycore_attr_recipe.h: _PyValueGuarded_Load of the entry's class value.",
     contract: "A read of the recipe's own payload; an object with the method-descriptor flag.");
 
-// _PyValue_GetMethod on the receiver the anchors hold: the callable and
+// _PyValue_GetMethod on the receiver: the callable and
 // either the receiver (an unbound method) or an absent self
-macro getmethod_at_origin(n:Name, a:Anchors)
+macro getmethod_at_origin(n:Name, a0:B)
   cases(ok(f:O, s:Maybe<O>), err(e:Err))
   effects(runs_python, raises, releases)
   feedback()
-  borrows(a)
 {
   entry():
-    call value_getmethod(arg(a, 0), n) {
+    call value_getmethod(a0, n) {
       ok -> Check();
       err -> Failed();
     }
@@ -988,17 +982,17 @@ arm GetMethod.Generic shared
   Retry(t:Ticket<Attr>):
     exit again(t);
   Run():
-    let a:Anchors = anchor_for_call([obj]);
-    call getmethod_at_origin(name, a) {
+    let a0:B = use(obj);
+    call getmethod_at_origin(name, a0) {
       ok -> Result();
       err -> Failed();
     }
   Result(f:O, s:Maybe<O>):
     publish [callable = f, self_dst = s]
-      retire [roots(a), spent(obj), old(callable), old(self_dst)] at GetMethod.Done;
+      retire [spent(obj), old(callable), old(self_dst)] at GetMethod.Done;
     exit next();
   Failed(e:Err):
-    let saved:Err = retire_failed_call(a, [obj], e);
+    let saved:Err = retire_failed_call([obj], e);
     exit raise(GetMethod.Failed, saved);
 }
 

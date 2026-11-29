@@ -96,16 +96,14 @@ extern helper slice_from_parts(parts:Span<Src>)
     contract: "Two or three parts. The slice takes counts of its own; a finalizer may"
               "run when a temporary closes. The pending error is set aside while it does.");
 
-// Each macro runs its row once on the anchored operands.  A redirect that
-// won while Python ran discharges the result that was not committed.
-macro getitem_at_origin(a:Anchors)
+// Each macro runs its row once on the operands as read before the call
+macro getitem_at_origin(a0:B, a1:B)
   cases(ok(z:O), err(e:Err))
   effects(runs_python, raises, releases)
   feedback()
-  borrows(a)
 {
   entry():
-    call _PyEval_value_subscript(arg(a, 0), arg(a, 1)) {
+    call _PyEval_value_subscript(a0, a1) {
       ok -> Check();
       err -> Failed();
     }
@@ -115,14 +113,13 @@ macro getitem_at_origin(a:Anchors)
     exit err(e);
 }
 
-macro binary_slice_at_origin(a:Anchors)
+macro binary_slice_at_origin(a0:B, a1:B, a2:B)
   cases(ok(z:O), err(e:Err))
   effects(runs_python, raises, releases)
   feedback()
-  borrows(a)
 {
   entry():
-    call value_binary_slice(arg(a, 0), arg(a, 1), arg(a, 2)) {
+    call value_binary_slice(a0, a1, a2) {
       ok -> Check();
       err -> Failed();
     }
@@ -132,14 +129,13 @@ macro binary_slice_at_origin(a:Anchors)
     exit err(e);
 }
 
-macro setitem_at_origin(a:Anchors)
+macro setitem_at_origin(a0:B, a1:B, a2:B)
   cases(ok(), err(e:Err))
   effects(runs_python, raises)
   feedback()
-  borrows(a)
 {
   entry():
-    call value_set_item(arg(a, 0), arg(a, 1), arg(a, 2)) {
+    call value_set_item(a0, a1, a2) {
       ok -> Check();
       err -> Failed();
     }
@@ -149,14 +145,13 @@ macro setitem_at_origin(a:Anchors)
     exit err(e);
 }
 
-macro delitem_at_origin(a:Anchors)
+macro delitem_at_origin(a0:B, a1:B)
   cases(ok(), err(e:Err))
   effects(runs_python, raises)
   feedback()
-  borrows(a)
 {
   entry():
-    call value_del_item(arg(a, 0), arg(a, 1)) {
+    call value_del_item(a0, a1) {
       ok -> Check();
       err -> Failed();
     }
@@ -166,14 +161,13 @@ macro delitem_at_origin(a:Anchors)
     exit err(e);
 }
 
-macro store_slice_at_origin(a:Anchors)
+macro store_slice_at_origin(a0:B, a1:B, a2:B, a3:B)
   cases(ok(), err(e:Err))
   effects(runs_python, raises)
   feedback()
-  borrows(a)
 {
   entry():
-    call value_store_slice(arg(a, 0), arg(a, 1), arg(a, 2), arg(a, 3)) {
+    call value_store_slice(a0, a1, a2, a3) {
       ok -> Check();
       err -> Failed();
     }
@@ -240,16 +234,17 @@ arm GetItem.Generic split
     let c:NewFrame = push_getitem(thread, frame, site, obj, key);
     exit enter(c) resume GetItem.Returned;
   Lookup():
-    let a:Anchors = anchor_for_call([obj, key]);
-    call getitem_at_origin(a) {
+    let a0:B = use(obj);
+    let a1:B = use(key);
+    call getitem_at_origin(a0, a1) {
       ok -> Result();
       err -> Failed();
     }
   Result(z:O):
-    publish [dst = z] retire [roots(a), spent(key), spent(obj), old(dst)] at GetItem.Done;
+    publish [dst = z] retire [spent(key), spent(obj), old(dst)] at GetItem.Done;
     exit next();
   Failed(e:Err):
-    let saved:Err = retire_failed_call(a, [key, obj], e);
+    let saved:Err = retire_failed_call([key, obj], e);
     exit raise(GetItem.Failed, saved);
 }
 
@@ -266,16 +261,18 @@ arm SetItem.Generic shared
   Retry(t:Ticket<Item>):
     exit again(t);
   Run():
-    let a:Anchors = anchor_for_call([obj, key, value]);
-    call setitem_at_origin(a) {
+    let a0:B = use(obj);
+    let a1:B = use(key);
+    let a2:B = use(value);
+    call setitem_at_origin(a0, a1, a2) {
       ok -> Result();
       err -> Failed();
     }
   Result():
-    publish [] retire [roots(a), spent(key), spent(obj), spent(value)] at SetItem.Done;
+    publish [] retire [spent(key), spent(obj), spent(value)] at SetItem.Done;
     exit next();
   Failed(e:Err):
-    let saved:Err = retire_failed_call(a, [key, obj, value], e);
+    let saved:Err = retire_failed_call([key, obj, value], e);
     exit raise(SetItem.Failed, saved);
 }
 
@@ -285,16 +282,17 @@ arm DelItem.Generic shared
   exits(next, raise)
 {
   entry():
-    let a:Anchors = anchor_for_call([obj, key]);
-    call delitem_at_origin(a) {
+    let a0:B = use(obj);
+    let a1:B = use(key);
+    call delitem_at_origin(a0, a1) {
       ok -> Result();
       err -> Failed();
     }
   Result():
-    publish [] retire [roots(a), spent(key), spent(obj)] at DelItem.Done;
+    publish [] retire [spent(key), spent(obj)] at DelItem.Done;
     exit next();
   Failed(e:Err):
-    let saved:Err = retire_failed_call(a, [key, obj], e);
+    let saved:Err = retire_failed_call([key, obj], e);
     exit raise(DelItem.Failed, saved);
 }
 
@@ -304,16 +302,18 @@ arm SliceRead.Generic shared
   exits(next, raise)
 {
   entry():
-    let a:Anchors = anchor_for_call([obj, start, stop]);
-    call binary_slice_at_origin(a) {
+    let a0:B = use(obj);
+    let a1:B = use(start);
+    let a2:B = use(stop);
+    call binary_slice_at_origin(a0, a1, a2) {
       ok -> Result();
       err -> Failed();
     }
   Result(z:O):
-    publish [dst = z] retire [roots(a), spent(stop), spent(start), spent(obj), old(dst)] at SliceRead.Done;
+    publish [dst = z] retire [spent(stop), spent(start), spent(obj), old(dst)] at SliceRead.Done;
     exit next();
   Failed(e:Err):
-    let saved:Err = retire_failed_call(a, [stop, start, obj], e);
+    let saved:Err = retire_failed_call([stop, start, obj], e);
     exit raise(SliceRead.Failed, saved);
 }
 
@@ -323,16 +323,19 @@ arm SliceWrite.Generic shared
   exits(next, raise)
 {
   entry():
-    let a:Anchors = anchor_for_call([obj, start, stop, value]);
-    call store_slice_at_origin(a) {
+    let a0:B = use(obj);
+    let a1:B = use(start);
+    let a2:B = use(stop);
+    let a3:B = use(value);
+    call store_slice_at_origin(a0, a1, a2, a3) {
       ok -> Result();
       err -> Failed();
     }
   Result():
-    publish [] retire [roots(a), spent(stop), spent(start), spent(obj), spent(value)] at SliceWrite.Done;
+    publish [] retire [spent(stop), spent(start), spent(obj), spent(value)] at SliceWrite.Done;
     exit next();
   Failed(e:Err):
-    let saved:Err = retire_failed_call(a, [stop, start, obj, value], e);
+    let saved:Err = retire_failed_call([stop, start, obj, value], e);
     exit raise(SliceWrite.Failed, saved);
 }
 
@@ -498,7 +501,7 @@ extern helper list_slice(v:B, s:B)
     review: "Reviewed IT. listobject.c _PyList_SliceSubscript: the bounds may be"
             "objects with __index__.",
     contract: "Both operands borrowed, a list and a slice, which the arm's guards"
-              "prove before it anchors them. The result is owned, or NULL with an"
+              "prove before the call. The result is owned, or NULL with an"
               "exception set.");
 
 extern helper dict_store(v:B, k:B, x:B)
@@ -510,14 +513,13 @@ extern helper dict_store(v:B, k:B, x:B)
     contract: "The operands are borrowed; the dict takes a count of the value."
               "Callbacks: __hash__, __eq__ of keys.");
 
-macro list_slice_at_origin(a:Anchors)
+macro list_slice_at_origin(a0:B, a1:B)
   cases(ok(z:O), err(e:Err))
   effects(runs_python, raises, releases)
   feedback()
-  borrows(a)
 {
   entry():
-    call list_slice(arg(a, 0), arg(a, 1)) {
+    call list_slice(a0, a1) {
       ok -> Check();
       err -> Failed();
     }
@@ -527,14 +529,13 @@ macro list_slice_at_origin(a:Anchors)
     exit err(e);
 }
 
-macro dict_store_at_origin(a:Anchors)
+macro dict_store_at_origin(a0:B, a1:B, a2:B)
   cases(ok(), err(e:Err))
   effects(runs_python, raises)
   feedback()
-  borrows(a)
 {
   entry():
-    call dict_store(arg(a, 0), arg(a, 1), arg(a, 2)) {
+    call dict_store(a0, a1, a2) {
       ok -> Check();
       err -> Failed();
     }
@@ -766,16 +767,15 @@ arm GetItem.ListSlice shared over(locals: TTT; rest) entry(list_slice)
     let s:B = use(key);
     guard exact_list(l) else miss;
     guard exact_slice(s) else miss;
-    let a:Anchors = anchor_for_call([obj, key]);
-    call list_slice_at_origin(a) {
+    call list_slice_at_origin(l, s) {
       ok -> Result();
       err -> Failed();
     }
   Result(z:O):
-    publish [dst = z] retire [roots(a), spent(key), spent(obj), old(dst)] at GetItem.Done;
+    publish [dst = z] retire [spent(key), spent(obj), old(dst)] at GetItem.Done;
     exit next();
   Failed(e:Err):
-    let saved:Err = retire_failed_call(a, [key, obj], e);
+    let saved:Err = retire_failed_call([key, obj], e);
     exit raise(GetItem.Failed, saved);
 }
 
@@ -796,16 +796,17 @@ arm GetItem.Dict inline over(locals: TTL, TTT; rest) entry(dict)
     publish [dst = first] retire [spent(key), spent(obj), old(dst)] at GetItem.Done;
     exit next();
   Slow():
-    let a:Anchors = anchor_for_call([obj, key]);
-    call getitem_at_origin(a) {
+    let a0:B = use(obj);
+    let a1:B = use(key);
+    call getitem_at_origin(a0, a1) {
       ok -> Result();
       err -> Failed();
     }
   Result(z:O):
-    publish [dst = z] retire [roots(a), spent(key), spent(obj), old(dst)] at GetItem.Done;
+    publish [dst = z] retire [spent(key), spent(obj), old(dst)] at GetItem.Done;
     exit next();
   Failed(e:Err):
-    let saved:Err = retire_failed_call(a, [key, obj], e);
+    let saved:Err = retire_failed_call([key, obj], e);
     exit raise(GetItem.Failed, saved);
 }
 
@@ -829,16 +830,18 @@ arm SetItem.ListIndex inline over(locals: TLT, TTT; rest) entry(list_index)
     publish [] retire [owned(old), spent(key), spent(obj), spent(value)] at SetItem.Done;
     exit next();
   Slow():
-    let a:Anchors = anchor_for_call([obj, key, value]);
-    call setitem_at_origin(a) {
+    let a0:B = use(obj);
+    let a1:B = use(key);
+    let a2:B = use(value);
+    call setitem_at_origin(a0, a1, a2) {
       ok -> Slowed();
       err -> Failed();
     }
   Slowed():
-    publish [] retire [roots(a), spent(key), spent(obj), spent(value)] at SetItem.Done;
+    publish [] retire [spent(key), spent(obj), spent(value)] at SetItem.Done;
     exit next();
   Failed(e:Err):
-    let saved:Err = retire_failed_call(a, [key, obj, value], e);
+    let saved:Err = retire_failed_call([key, obj, value], e);
     exit raise(SetItem.Failed, saved);
 }
 
@@ -850,15 +853,16 @@ arm SetItem.Dict inline entry(dict)
   entry():
     let l:B = use(obj);
     guard dict_assign_slot(l) else miss;
-    let a:Anchors = anchor_for_call([obj, key, value]);
-    call dict_store_at_origin(a) {
+    let a1:B = use(key);
+    let a2:B = use(value);
+    call dict_store_at_origin(l, a1, a2) {
       ok -> Result();
       err -> Failed();
     }
   Result():
-    publish [] retire [roots(a), spent(key), spent(obj), spent(value)] at SetItem.Done;
+    publish [] retire [spent(key), spent(obj), spent(value)] at SetItem.Done;
     exit next();
   Failed(e:Err):
-    let saved:Err = retire_failed_call(a, [key, obj, value], e);
+    let saved:Err = retire_failed_call([key, obj, value], e);
     exit raise(SetItem.Failed, saved);
 }

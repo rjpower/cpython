@@ -254,26 +254,22 @@ class ArmLoweringTests(unittest.TestCase):
         self.assertEqual(order, sorted(order))
         self.assertNotIn("PyValue_XCLOSE", text)
 
-    def test_anchors_of_a_literal_span_are_scalars(self):
-        # Binary.Generic's slot path (outlined: its case is cold) anchors
-        # [x, y]: a view and an owner per source on its way to the
-        # dispatch; the aggregate exists only on the exits whose rows
-        # consume the whole anchor, and no aggregate is a compound literal
-        # taken by address
+    def test_a_call_reads_its_operands_in_their_homes(self):
+        # Binary.Generic's slot path (outlined: its case is cold) passes the
+        # call the words read from the homes, with no owner of its own: a
+        # write to a local while the call runs parks the old value on the
+        # frame object.  The temporaries are taken after the call.
         low = products().lowered["Binary.Generic"]
         slots, = [c for c in low.cold if c.name == "Cold_Binary_Generic_Slots"]
         text = "\n".join(slots.body)
-        for body in (text, "\n".join(low.body)):
-            self.assertNotIn("_PyRop_AnchorForCall(", body)
-            self.assertNotIn("_PyRop_AnchorArg(", body)
-            self.assertNotIn("&(_PyRop", body)
-        self.assertIn("a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));", text)
-        self.assertIn("a_owned1 = (ir_word & IR_F_LOCAL_C) ? PyValue_DUP(a_view1) "
-                      ": PyValue_NULL;", text)
+        self.assertIn("a0 = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));", text)
+        self.assertIn("a1 = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));", text)
+        call = text.index("_PyEval_value_binary_op(")
+        self.assertLess(call, text.index("own_x = IR_HOME_TAKE(home_x, B, 0);"))
+        self.assertNotIn("PyValue_DUP", text)
         hot = text[:text.index("DISPATCH();")]
-        self.assertNotIn("_PyRopAnchors", hot)
-        self.assertIn("ROP_TAIL_CLOSE(a_owned0, rop_Binary_Generic_Tail1_0);\n"
-                      "ROP_TAIL_CLOSE(a_owned1, rop_Binary_Generic_Tail1_1);", hot)
+        self.assertIn("ROP_TAIL_CLOSE(own_y, rop_Binary_Generic_Tail1_0);\n"
+                      "ROP_TAIL_CLOSE(own_x, rop_Binary_Generic_Tail1_1);", hot)
 
     def test_a_target_is_decoded_by_two_shifts(self):
         # Jump.Poll's signed 24-bit distance at bit 16: shifted up to the
@@ -427,15 +423,14 @@ class ColdRegionTests(unittest.TestCase):
         return c
 
     def test_a_raise_region_is_a_function_the_arm_tail_calls(self):
-        # Add.Generic's failed call retires its anchors, then raises: the
-        # arm passes the anchors and leaves by a tail call
+        # Add.Generic's failed call retires its temporary sources, then
+        # raises: the arm leaves by a tail call that needs no live value
         arm = "\n".join(self.p.lowered["Add.Generic"].body)
         c = self.region("Add.Generic", "binary_at_origin1_Failed")
         self.assertEqual(c.name, "Cold_Add_Generic_binary_at_origin1_Failed")
         self.assertNotIn("_PyRop_RetireFailedCall", arm)
         self.assertIn(f"IR_OUTLINE_GOTO({c.name});", arm)
-        self.assertEqual([n for _, n in c.live],
-                         ["a_view0", "a_owned0", "a_view1", "a_owned1"])
+        self.assertEqual(c.live, [])
         body = "\n".join(c.body)
         self.assertTrue(body.startswith(f"goto {c.head};"))
         self.assertIn("_PyRop_RetireFailedCall(", body)

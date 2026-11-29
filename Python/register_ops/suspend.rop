@@ -472,21 +472,22 @@ arm Send.Generic split
     let c:NewFrame = enter_claimed(thread, frame, g, sent);
     exit enter(c) resume Send.Yielded complete Send.Complete;
   Step():
-    let a:Anchors = anchor_for_call([send.receiver, send.cursor, send.value]);
-    call send_step(thread, frame, arg(a, 0), arg(a, 1), arg(a, 2)) {
+    let a0:B = use(send.receiver);
+    let a1:B = use(send.cursor);
+    let a2:B = use(send.value);
+    call send_step(thread, frame, a0, a1, a2) {
       yielded -> Yielded();
       done -> Done();
       err -> Failed();
     }
   Yielded(y:O, nc:O):
-    publish [send.cursor = nc, send.value = y] retire [roots(a), old(send.cursor), old(send.value)] at Send.Stepped;
+    publish [send.cursor = nc, send.value = y] retire [old(send.cursor), old(send.value)] at Send.Stepped;
     exit next();
   Done(rv:O):
-    publish [completed = rv] retire [roots(a), spent(send), old(completed)] at Send.Completed;
+    publish [completed = rv] retire [spent(send), old(completed)] at Send.Completed;
     exit branch(done);
   Failed(e:Err):
-    let saved:Err = retire_failed_call(a, [], e);
-    exit raise(Send.Failed, saved);
+    exit raise(Send.Failed, e);
 }
 
 // SEND_GEN: a generator or coroutine that is created or suspended, entered
@@ -520,21 +521,21 @@ arm Send.Virtual split
   entry():
     guard is_none(use(send.value)) else miss;
     guard cursor_present(use(send.cursor)) else miss;
-    let a:Anchors = anchor_for_call([send.receiver, send.cursor]);
-    call send_virtual(arg(a, 0), arg(a, 1)) {
+    let a0:B = use(send.receiver);
+    let a1:B = use(send.cursor);
+    call send_virtual(a0, a1) {
       yielded -> Yielded();
       done -> Done();
       err -> Failed();
     }
   Yielded(y:O, nc:O):
-    publish [send.cursor = nc, send.value = y] retire [roots(a), old(send.cursor), old(send.value)] at Send.Stepped;
+    publish [send.cursor = nc, send.value = y] retire [old(send.cursor), old(send.value)] at Send.Stepped;
     exit next();
   Done(rv:O):
-    publish [completed = rv] retire [roots(a), spent(send), old(completed)] at Send.Completed;
+    publish [completed = rv] retire [spent(send), old(completed)] at Send.Completed;
     exit branch(done);
   Failed(e:Err):
-    let saved:Err = retire_failed_call(a, [], e);
-    exit raise(Send.Failed, saved);
+    exit raise(Send.Failed, e);
 }
 
 // SEND_ASYNC_GEN: the awaitable of an asynchronous generator's asend
@@ -545,21 +546,22 @@ arm Send.AsyncGen split
 {
   entry():
     guard is_asend(use(send.receiver)) else miss;
-    let a:Anchors = anchor_for_call([send.receiver, send.cursor, send.value]);
-    call send_step(thread, frame, arg(a, 0), arg(a, 1), arg(a, 2)) {
+    let a0:B = use(send.receiver);
+    let a1:B = use(send.cursor);
+    let a2:B = use(send.value);
+    call send_step(thread, frame, a0, a1, a2) {
       yielded -> Yielded();
       done -> Done();
       err -> Failed();
     }
   Yielded(y:O, nc:O):
-    publish [send.cursor = nc, send.value = y] retire [roots(a), old(send.cursor), old(send.value)] at Send.Stepped;
+    publish [send.cursor = nc, send.value = y] retire [old(send.cursor), old(send.value)] at Send.Stepped;
     exit next();
   Done(rv:O):
-    publish [completed = rv] retire [roots(a), spent(send), old(completed)] at Send.Completed;
+    publish [completed = rv] retire [spent(send), old(completed)] at Send.Completed;
     exit branch(done);
   Failed(e:Err):
-    let saved:Err = retire_failed_call(a, [], e);
-    exit raise(Send.Failed, saved);
+    exit raise(Send.Failed, e);
 }
 
 // The completion of the generator that Send.Generic entered: its value is
@@ -588,32 +590,32 @@ arm Send.Observed split observes
     let c:NewFrame = enter_claimed(thread, frame, g, sent);
     exit enter(c) resume Send.Yielded complete Send.Complete;
   Step():
-    let a:Anchors = anchor_for_call([send.receiver, send.cursor, send.value]);
-    call send_step(thread, frame, arg(a, 0), arg(a, 1), arg(a, 2)) {
+    let a0:B = use(send.receiver);
+    let a1:B = use(send.cursor);
+    let a2:B = use(send.value);
+    call send_step(thread, frame, a0, a1, a2) {
       yielded -> Yielded();
       done -> Done();
       err -> Failed();
     }
   Yielded(y:O, nc:O):
-    publish [send.cursor = nc, send.value = y] retire [roots(a), old(send.cursor), old(send.value)] at Send.Stepped;
+    publish [send.cursor = nc, send.value = y] retire [old(send.cursor), old(send.value)] at Send.Stepped;
     exit next();
   Failed(e:Err):
-    let saved:Err = retire_failed_call(a, [], e);
-    exit raise(Send.Failed, saved);
+    exit raise(Send.Failed, e);
   Done(rv:O):
-    call send_stop_event(thread, frame, site, arg(a, 0), rv) {
+    call send_stop_event(thread, frame, site, a0, rv) {
       ok -> Commit();
       moved -> Moved();
       err -> StopFailed();
     }
   StopFailed(se:Err):
-    let sfail:Err = retire_failed_call(a, [], se);
-    exit raise(Send.Failed, sfail);
+    exit raise(Send.Failed, se);
   Moved(mr:Route):
-    publish [] retire [roots(a), spent(send)] at Send.Abandoned;
+    publish [] retire [spent(send)] at Send.Abandoned;
     exit redirect(mr);
   Commit(w:O):
-    publish [completed = w] retire [roots(a), spent(send), old(completed)] at Send.Completed;
+    publish [completed = w] retire [spent(send), old(completed)] at Send.Completed;
     call send_exit_event(thread, frame, site) {
       ok -> Exit();
       moved -> ExitMoved();
@@ -632,20 +634,19 @@ arm Send.CompleteObserved completion(Send.Yielded) split observes
   exits(branch, raise, redirect)
 {
   entry(v:O):
-    let a:Anchors = anchor_for_call([send.receiver]);
-    call send_stop_event(thread, frame, site, arg(a, 0), v) {
+    let a0:B = use(send.receiver);
+    call send_stop_event(thread, frame, site, a0, v) {
       ok -> Commit();
       moved -> Moved();
       err -> Failed();
     }
   Failed(e:Err):
-    let saved:Err = retire_failed_call(a, [], e);
-    exit raise(Send.Closed, saved);
+    exit raise(Send.Closed, e);
   Moved(mr:Route):
-    publish [] retire [roots(a)] at Send.Closed;
+    publish [] retire [] at Send.Closed;
     exit redirect(mr);
   Commit(w:O):
-    publish [completed = w] retire [roots(a), spent(send.receiver), spent(send.cursor), old(completed)] at Send.Completed;
+    publish [completed = w] retire [spent(send.receiver), spent(send.cursor), old(completed)] at Send.Completed;
     call send_exit_event(thread, frame, site) {
       ok -> Exit();
       moved -> ExitMoved();

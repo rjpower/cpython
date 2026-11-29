@@ -49,7 +49,7 @@ extern helper scribble() -> Unit effects(writes) pending;
 extern primitive peek(v:B) -> B effects(reads) pending;
 extern helper op3(a:B, b:B) cases(ok(z:O), err(e:Err), redirected(r:Route)) effects(runs_python, raises) pending;
 extern helper alloc() -> Unit effects(allocates) pending;
-extern helper drop_anchors(a:Anchors) -> Unit effects(releases) pending;
+extern helper unpin(a:Pin) -> Unit effects(releases) pending;
 extern helper close_one() -> Unit effects(releases) pending;
 extern helper tick<K>(f:Fb<K>) cases(quiet(), due()) effects(reads, writes) feedback(read(counter), write(counter)) pending;
 extern helper install<K>(f:Fb<K>, c:Candidate<K>) cases(changed(t:Ticket<K>), same()) effects(reads, writes, allocates) feedback(read(entry), write(entry), write(handler)) pending;
@@ -58,10 +58,10 @@ extern helper finish(f:Fb<Binary>) cases(done(h:Head), err(e:Err)) effects(reads
 extern helper fill(n:Size) cases(ok(s:Span<O>), err(e:Err, part:Span<O>)) effects(allocates, raises) pending;
 extern helper drop_all(s:Span<O>) -> Unit effects(releases) pending;
 extern helper new_frame() cases(ok(f:NewFrame), err(e:Err)) effects(allocates, raises) pending;
-macro anchor(s:Span<Src>) -> Anchors effects() feedback() pending;
-macro call_at(a:Anchors) cases(ok(z:O), err(e:Err), redirected(r:Route)) effects(runs_python, raises) feedback() borrows(a) pending;
-macro retire_failed(a:Anchors, s:Span<Src>, e:Err) -> Err effects(writes, releases) feedback() spends(s) pending;
-macro retire_gone(a:Anchors, r:Route) -> Route effects(releases) feedback() pending;
+macro pin(s:Span<Src>) -> Pin effects() feedback() pending;
+macro call_at(a:B, b:B) cases(ok(z:O), err(e:Err), redirected(r:Route)) effects(runs_python, raises) feedback() pending;
+macro retire_failed(s:Span<Src>, e:Err) -> Err effects(writes, releases) feedback() spends(s) pending;
+macro retire_gone(r:Route) -> Route effects(releases) feedback() pending;
 macro adapt(f:Fb<Binary>, x:Src, y:Src)
   cases(run(), changed(t:Ticket<Binary>))
   effects(reads, writes, allocates)
@@ -105,15 +105,15 @@ macro fill_or_raise(n:Size) cases(ok(s:Span<O>), err(e:Err)) effects(allocates, 
     let _:Unit = drop_all(part);
     exit err(e);
 }
-macro keep_anchor(a:Anchors) cases(done()) effects(releases) feedback() borrows(a)
+macro keep_pin(a:Pin) cases(done()) effects(releases) feedback() borrows(a)
 {
   entry():
     exit done();
 }
-macro retire_all(a:Anchors, s:Span<Src>, e:Err) -> Err effects(writes, releases) feedback() spends(s)
+macro retire_all(s:Span<Src>, e:Err) -> Err effects(writes, releases) feedback() spends(s)
 {
   entry():
-    let r:Err = retire_failed(a, s, e);
+    let r:Err = retire_failed(s, e);
     exit result(r);
 }
 macro walk_all(s:Span<Src>) cases(done()) effects() feedback()
@@ -191,20 +191,20 @@ arm F.Generic shared
   Retry(t:Ticket<Binary>):
     exit again(t);
   Run():
-    let a:Anchors = anchor([x, y]);
-    call call_at(a) {
+    let l:B = use(x);
+    call call_at(l, use(y)) {
       ok -> Result();
       err -> Failed();
       redirected -> Moved();
     }
   Result(z:O):
-    publish [dst = z] retire [roots(a), spent(y), spent(x), old(dst)] at F.Done;
+    publish [dst = z] retire [spent(y), spent(x), old(dst)] at F.Done;
     exit next();
   Failed(e:Err):
-    let saved:Err = retire_failed(a, [y, x], e);
+    let saved:Err = retire_failed([y, x], e);
     exit raise(F.Gone, saved);
   Moved(route:Route):
-    let now:Route = retire_gone(a, route);
+    let now:Route = retire_gone(route);
     exit redirect(now);
 }
 family H(x:Src, y:Src, fb:Fb<Binary>) exits(branch, raise, enter);
@@ -265,9 +265,9 @@ VERIFY_CASES = [
          (147, 5, 'F.Slot', 'restart: guard present(item) else miss follows dup(unwrap(item)) at base.rop:146: the word cannot restart'),
      ]),
     ('interior across runs_python',
-     '    call call_at(a) {',
+     '    let l:B = use(x);\n    call call_at(l, use(y)) {',
      '    let w:B = peek(use(x));\n    call op3(w, w) {', [
-         (168, 5, 'F.Generic', 'borrow: w (heap interior by peek(...) at base.rop:167) crosses call op3 (runs_python), which can invalidate it; pass an owner'),
+         (167, 5, 'F.Generic', 'borrow: w (heap interior by peek(...) at base.rop:166) crosses call op3 (runs_python), which can invalidate it; pass an owner'),
      ]),
     ('partial span',
      '    let _:Unit = drop_all(part);\n',
@@ -287,14 +287,14 @@ VERIFY_CASES = [
      ]),
     ('join extra owner',
      '  Fits(s:Scaled51):\n    goto Finish(unscale(s));',
-     '  Fits(s:Scaled51):\n    let k:Anchors = anchor([x, y]);\n    goto Finish(unscale(s));', [
-         (126, 3, 'F.Int', 'ownership: k (made by anchor(...) at base.rop:117) is live on the edge from Fits to Finish, which cannot see it: it is never discharged'),
+     '  Fits(s:Scaled51):\n    let k:Pin = pin([x, y]);\n    goto Finish(unscale(s));', [
+         (126, 3, 'F.Int', 'ownership: k (made by pin(...) at base.rop:117) is live on the edge from Fits to Finish, which cannot see it: it is never discharged'),
      ]),
     ('join owners',
      '    guard both(l, r) else miss;\n    let a:Scaled51 = scale(l);\n    let b:Scaled51 = scale(r);\n    call add(a, b) {\n      fits -> Fits();\n      over -> Over();\n    }\n  Fits(s:Scaled51):\n',
-     '    guard both(l, r) else miss;\n    let k:Anchors = anchor([x, y]);\n    let a:Scaled51 = scale(l);\n    let b:Scaled51 = scale(r);\n    call add(a, b) {\n      fits -> Fits();\n      over -> Over();\n    }\n  Fits(s:Scaled51):\n    let _:Unit = drop_anchors(k);\n', [
-         (126, 5, 'F.Int', 'ownership: exit raise leaves k (made by anchor(...) at base.rop:110) unaccounted'),
-         (127, 3, 'F.Int', 'join: at Finish, k is live from Over but consumed by call drop_anchors at base.rop:118 from Fits: incompatible owners'),
+     '    guard both(l, r) else miss;\n    let k:Pin = pin([x, y]);\n    let a:Scaled51 = scale(l);\n    let b:Scaled51 = scale(r);\n    call add(a, b) {\n      fits -> Fits();\n      over -> Over();\n    }\n  Fits(s:Scaled51):\n    let _:Unit = unpin(k);\n', [
+         (126, 5, 'F.Int', 'ownership: exit raise leaves k (made by pin(...) at base.rop:110) unaccounted'),
+         (127, 3, 'F.Int', 'join: at Finish, k is live from Over but consumed by call unpin at base.rop:118 from Fits: incompatible owners'),
      ]),
     ('guard after action',
      '    guard present(item) else miss;',
@@ -391,8 +391,8 @@ VERIFY_CASES = [
      ]),
     ('borrowed consumed',
      '  entry():\n    exit done();',
-     '  entry():\n    let _:Unit = drop_anchors(a);\n    exit done();', [
-         (83, 18, 'keep_anchor', 'ownership: call drop_anchors: a is borrowed from the caller (borrows); the macro cannot consume it'),
+     '  entry():\n    let _:Unit = unpin(a);\n    exit done();', [
+         (83, 18, 'keep_pin', 'ownership: call unpin: a is borrowed from the caller (borrows); the macro cannot consume it'),
      ]),
     ('macro ensures',
      'macro take_both(h:InOut<O>, k:InOut<O>) cases(ok(a:O, b:O)) effects(writes) feedback()',
@@ -463,8 +463,8 @@ VERIFY_CASES = [
          (55, 31, 'adapt', 'entry: candidate(F.Slot, r): F.Slot is installed with a recipe but declares no entry(...)'),
      ]),
     ('spends unmet',
-     '    let r:Err = retire_failed(a, s, e);\n    exit result(r);',
-     '    let _:Unit = drop_anchors(a);\n    exit result(e);', [
+     '    let r:Err = retire_failed(s, e);\n    exit result(r);',
+     '    let _:Unit = close_one();\n    exit result(e);', [
          (89, 5, 'retire_all', 'ownership: exit result: spends(s) is declared, but s is intact'),
      ]),
 
@@ -475,7 +475,7 @@ VERIFY_ACCEPTED = [
     # A write to a waiting frame's local parks the old owner, so a value
     # read from a home stays alive across reentry, with its facts
     ('home borrow across runs_python',
-     '    call call_at(a) {',
+     '    let l:B = use(x);\n    call call_at(l, use(y)) {',
      '    let w:B = use(x);\n    call op3(w, w) {'),
     ('reentry keeps the value read',
      '    guard both(l, r) else miss;\n    let a:Scaled51',
@@ -920,28 +920,6 @@ extern helper check(f:Fb<Binary>) cases(ok(), err(e:Err)) effects(raises) pendin
 """
 
 
-# A borrow projected from an anchor lives as long as the anchor token
-ANCHORED = VERIFY_BASE + """\
-extern helper arg(a:Anchors, i:Size) -> B effects(reads) feedback() borrows(a) pending;
-macro anchored_across(a:Anchors) cases(done()) effects(writes, reads) feedback() borrows(a)
-{
-  entry():
-    let w:B = arg(a, 0);
-    let _:Unit = scribble();
-    let v:B = peek(w);
-    exit done();
-}
-macro anchored_after_close(a:Anchors) cases(done()) effects(releases, reads) feedback()
-{
-  entry():
-    let w:B = arg(a, 0);
-    let _:Unit = drop_anchors(a);
-    let v:B = peek(w);
-    exit done();
-}
-"""
-
-
 # Frame transfers: a call that enters its child and resumes at a point, and
 # a return whose arms are selected statically by the kind of frame
 TRANSFERS = """\
@@ -1126,14 +1104,6 @@ class TransferTests(unittest.TestCase):
 
 
 class VerifyTests(unittest.TestCase):
-    def test_anchored_borrow(self):
-        found = verify_source(ANCHORED)
-        self.assertEqual(len(found), 1, found)
-        (line, column, definition, message) = found[0]
-        self.assertEqual(definition, "anchored_after_close")
-        self.assertTrue(message.startswith("borrow: w (anchored borrow by arg(...)"),
-                        message)
-
     def test_base_is_clean(self):
         self.assertEqual(verify_source(VERIFY_BASE), [])
 

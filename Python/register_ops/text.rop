@@ -2,8 +2,8 @@
 // interpolation and template objects; Convert applies a conversion flag;
 // Format applies format().  The arm is chosen by the lowering (`select`).
 // Nothing is adaptive: the old handlers had no inline cache and no
-// specialized form.  A family that runs Python anchors its sources and
-// checks the frame on return, as Add.Generic does.
+// specialized form.  A family that runs Python reads its sources in their
+// homes across the call, as Add.Generic does.
 
 // BuildText: the span is the pieces (Join), `value, str[, format]`
 // (Interpolation, whose count says whether a format is present) or
@@ -113,14 +113,13 @@ extern helper convert_value(kind:Enum<ConvertKind>, v:B)
     review: "ceval.c _PyRop_ConvertValue: _PyValue_Str, _PyValue_Repr or _PyValue_ASCII by kind, as CONVERT_VALUE did.",
     contract: "v is borrowed on every path; the result is a new owner, or NULL with an exception set. A __str__ or __repr__ may run Python.");
 
-macro convert_at_origin(kind:Enum<ConvertKind>, a:Anchors)
+macro convert_at_origin(kind:Enum<ConvertKind>, a0:B)
   cases(ok(z:O), err(e:Err))
   effects(runs_python, raises, releases)
   feedback()
-  borrows(a)
 {
   entry():
-    call convert_value(kind, arg(a, 0)) {
+    call convert_value(kind, a0) {
       ok -> Check();
       err -> Failed();
     }
@@ -136,16 +135,16 @@ arm Convert.Text shared
   exits(next, raise)
 {
   entry():
-    let a:Anchors = anchor_for_call([value]);
-    call convert_at_origin(kind, a) {
+    let a0:B = use(value);
+    call convert_at_origin(kind, a0) {
       ok -> Finish();
       err -> Failed();
     }
   Finish(z:O):
-    publish [dst = z] retire [roots(a), spent(value), old(dst)] at Convert.Done;
+    publish [dst = z] retire [spent(value), old(dst)] at Convert.Done;
     exit next();
   Failed(e:Err):
-    let saved:Err = retire_failed_call(a, [value], e);
+    let saved:Err = retire_failed_call([value], e);
     exit raise(Convert.Failed, saved);
 }
 
@@ -181,14 +180,13 @@ extern helper format_value(v:B, s:B)
     review: "ceval.c _PyRop_FormatValue: _PyValue_Format(v, s), as FORMAT_WITH_SPEC did.",
     contract: "Both are borrowed on every path; the result is a new owner, or NULL with an exception set. A __format__ may run Python.");
 
-macro format_plain_at_origin(a:Anchors)
+macro format_plain_at_origin(a0:B)
   cases(ok(z:O), err(e:Err))
   effects(runs_python, raises, releases)
   feedback()
-  borrows(a)
 {
   entry():
-    call format_plain(arg(a, 0)) {
+    call format_plain(a0) {
       ok -> Check();
       err -> Failed();
     }
@@ -198,14 +196,13 @@ macro format_plain_at_origin(a:Anchors)
     exit err(e);
 }
 
-macro format_value_at_origin(a:Anchors)
+macro format_value_at_origin(a0:B, a1:B)
   cases(ok(z:O), err(e:Err))
   effects(runs_python, raises, releases)
   feedback()
-  borrows(a)
 {
   entry():
-    call format_value(arg(a, 0), arg(a, 1)) {
+    call format_value(a0, a1) {
       ok -> Check();
       err -> Failed();
     }
@@ -221,16 +218,16 @@ arm Format.Simple shared
   exits(next, raise)
 {
   entry():
-    let a:Anchors = anchor_for_call([value]);
-    call format_plain_at_origin(a) {
+    let a0:B = use(value);
+    call format_plain_at_origin(a0) {
       ok -> Finish();
       err -> Failed();
     }
   Finish(z:O):
-    publish [dst = z] retire [roots(a), spent(value), old(dst)] at Format.Done;
+    publish [dst = z] retire [spent(value), old(dst)] at Format.Done;
     exit next();
   Failed(e:Err):
-    let saved:Err = retire_failed_call(a, [value], e);
+    let saved:Err = retire_failed_call([value], e);
     exit raise(Format.Failed, saved);
 }
 
@@ -240,15 +237,16 @@ arm FormatSpec.Value shared
   exits(next, raise)
 {
   entry():
-    let a:Anchors = anchor_for_call([value, spec]);
-    call format_value_at_origin(a) {
+    let a0:B = use(value);
+    let a1:B = use(spec);
+    call format_value_at_origin(a0, a1) {
       ok -> Finish();
       err -> Failed();
     }
   Finish(z:O):
-    publish [dst = z] retire [roots(a), spent(spec), spent(value), old(dst)] at FormatSpec.Done;
+    publish [dst = z] retire [spent(spec), spent(value), old(dst)] at FormatSpec.Done;
     exit next();
   Failed(e:Err):
-    let saved:Err = retire_failed_call(a, [spec, value], e);
+    let saved:Err = retire_failed_call([spec, value], e);
     exit raise(FormatSpec.Failed, saved);
 }

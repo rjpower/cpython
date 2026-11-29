@@ -707,7 +707,7 @@ class CheckTests(unittest.TestCase):
          []),
         # Parameter modes: borrows names a linear parameter, spends a source
         # one, and spending takes the source out of its home (writes)
-        ("extern helper h(a:Anchors, s:Span<Src>, e:Err) -> Err effects(writes, releases) "
+        ("extern helper h(a:Pin, s:Span<Src>, e:Err) -> Err effects(writes, releases) "
          "borrows(a) spends(s) pending;", []),
         ("extern helper h(v:B, s:Src) -> Unit effects(writes, releases) borrows(v) spends(v) "
          "pending;",

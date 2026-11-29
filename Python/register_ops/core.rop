@@ -84,22 +84,12 @@ extern helper install<K>(at:Site, f:Fb<K>, c:Candidate<K>)
               "had it. blocked: the entry is the shared header or instrumentation"
               "won the word; nothing was written.");
 
-// The call boundary (operation dictionary): anchors, retirement after a
-// failed or abandoned call.
+// The call boundary (operation dictionary): retirement after a failed call.
+// A call reads its operands in their homes: a write to a local while the
+// call runs parks the old value on the frame object, and a temporary cannot
+// change.
 
-// An anchor is the value read from each source, held by an owner of its own
-// when the source is a local that the call could reassign.  A temporary is
-// held by its home.
-extern helper anchor_for_call(s:Span<Src>) -> Anchors
-  effects(allocates)
-  feedback()
-  c _PyRop_AnchorForCall as handle
-  evidence(
-    review: "Reviewed P2. pycore_rop_rows.h: PyValue_DUP of each local source.",
-    contract: "At most 4 sources. Never fails: the owners are counted references of"
-              "values already held by homes. The sources are left in their homes.");
-
-extern helper retire_failed_call(a:Anchors, s:Span<Src>, e:Err) -> Err
+extern helper retire_failed_call(s:Span<Src>, e:Err) -> Err
   effects(writes, releases)
   feedback()
   spends(s)
@@ -107,21 +97,9 @@ extern helper retire_failed_call(a:Anchors, s:Span<Src>, e:Err) -> Err
   evidence(
     review: "Reviewed P2. pycore_rop_rows.h: the closes of the old BINARY_OP error"
             "path, with the pending exception set aside around them.",
-    contract: "Closes the anchors' owners, then takes each temporary source out of"
-              "its home in the order listed and closes it. The exception that was"
-              "pending is pending again on return. A finalizer may run Python.");
-
-// The values an anchor holds, in the order of the span it was made from.
-extern helper arg(a:Anchors, i:Size) -> B
-  effects(reads)
-  feedback()
-  borrows(a)
-  c _PyRop_AnchorArg as borrow
-  evidence(
-    review: "Reviewed P2. pycore_rop_rows.h: the view recorded by anchor_for_call.",
-    contract: "i is below the span's length. No memory, no Python, no failure. The"
-              "view stays valid while the anchor is live: a local is held by its"
-              "anchor's owner, a temporary by its home.");
+    contract: "Takes each temporary source out of its home in the order listed and"
+              "closes it. The exception that was pending is pending again on"
+              "return. A finalizer may run Python.");
 
 // Closes a result that was not committed
 extern helper discard_result(z:O) -> Unit

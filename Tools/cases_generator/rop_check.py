@@ -1724,8 +1724,7 @@ def check_publish(c: Checker, scope: Scope, s: Publish, block: str, i: int) -> N
                 c.report(d.span, scope.definition, f"old({d.subject}): {d.subject} is "
                          "not a destination operand")
         else:
-            want = T(Handle.Anchors) if d.kind == DebtKind.roots else O
-            expect(c, scope, Name(d.subject, d.span), want, block, i, outer=False)
+            expect(c, scope, Name(d.subject, d.span), O, block, i, outer=False)
     check_point_ref(c, scope, s.point, s.span, block, i)
 
 

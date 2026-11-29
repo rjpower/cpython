@@ -69,7 +69,7 @@ class DefinitionTests(unittest.TestCase):
         p = program()
         for family in SPECIALIZED:
             blockers = rop_generator.pending_blockers(p, p.arms[f"{family}.Generic"])
-            self.assertTrue(all(b.startswith(("adapt_before_use", "anchor_for_call",
+            self.assertTrue(all(b.startswith(("adapt_before_use",
                                               "retire_", "tick", "backoff", "install",
                                               "getattr_at_origin", "getmethod_at_origin"))
                                 for b in blockers), blockers)

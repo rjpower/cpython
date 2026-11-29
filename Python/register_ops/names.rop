@@ -40,7 +40,7 @@ extern helper @load_global(%f: Frame, %n: Name)
 // entry the classification wrote.
 extern helper @classify_global(%fr: Frame, %at: Site, %f: Fb<Global>, %n: Name)
   cases(module(%r: Recipe<Global>), builtin(%r: Recipe<Global>), none())
-  effects(reads, writes, allocates)
+  effects(reads, writes)
   feedback(read(entry), write(entry))
   c _PyGlobal_Classify as case_index
   evidence(
@@ -131,7 +131,7 @@ extern primitive frame.BuiltinSlot(%fr: Frame, %r: Recipe<Global>)
 // nominate by evidence.
 macro fb.AdaptBeforeUseGlobal(%f: Fb<Global>, %n: Name)
   cases(run(), cold changed(%t: Ticket<Global>))
-  effects(reads, writes, allocates)
+  effects(reads, writes)
   feedback(read(entry), write(entry), write(handler))
 {
 ^entry:

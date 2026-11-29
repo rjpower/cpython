@@ -300,8 +300,8 @@ macro obj.TupleStep(%it: B, %c: B)
 // the end.  start and len change before the int is made, as
 // _ITER_NEXT_RANGE did.
 macro obj.RangeStep(%it: B)
-  cases(item(%v: O), end(%v: O), cold err(%e: Err))
-  effects(reads(RangeIter.*), writes(RangeIter.start, RangeIter.len), allocates, raises)
+  cases(item(%v: O), end(%v: O))
+  effects(reads(RangeIter.*), writes(RangeIter.start, RangeIter.len), allocates)
   feedback()
   requires(exact<range_iterator>(it))
 {
@@ -323,11 +323,8 @@ macro obj.RangeStep(%it: B)
   %small = val.FromInlineInt %value : O
   cf.Exit item(%small)
 ^Box:
-  call.Leaf @box_i64(%value) -> ok ^Boxed, cold err ^Failed
-^Boxed(%z: O):
-  cf.Exit item(%z)
-^Failed(%e: Err):
-  cf.Exit err(%e)
+  %box_i64 = call.Leaf @box_i64(%value) : O
+  cf.Exit item(%box_i64)
 ^End:
   %none = val.None : O
   cf.Exit end(%none)
@@ -385,7 +382,7 @@ extern helper @new_iter_generator(%t: Thread, %f: Frame, %s: B)
 
 macro fb.AdaptBeforeUseIter(%f: Fb<Iter>, v: Src)
   cases(run(), cold changed(%tk: Ticket<Iter>))
-  effects(reads, writes, allocates)
+  effects(reads, writes)
   feedback(read(entry), write(entry), write(handler))
 {
 ^entry:
@@ -427,7 +424,7 @@ macro fb.AdaptBeforeUseIter(%f: Fb<Iter>, v: Src)
 
 macro fb.AdaptBeforeUseForIter(%f: Fb<Iter>, %r: B, %c: B)
   cases(run(), cold changed(%tk: Ticket<Iter>))
-  effects(reads, writes, allocates)
+  effects(reads, writes)
   feedback(read(entry), write(entry), write(handler))
 {
 ^entry:
@@ -642,23 +639,21 @@ arm py.ForIter.Tuple inline
 }
 
 arm py.ForIter.Range inline
-  effects(reads, writes, allocates, raises, releases on (item))
+  effects(reads, writes, allocates, releases on (item))
   feedback()
-  exits(next, branch, miss, raise)
+  exits(next, branch, miss)
 {
 ^entry:
   %r = frame.Use pair.receiver : B
   %exact_range_iter = obj.ExactRangeIter %r : Bool
   cf.Check %exact_range_iter
-  obj.RangeStep %r -> item ^Item, end ^Exhausted, cold err ^Failed
+  obj.RangeStep %r -> item ^Item, end ^Exhausted
 ^Item(%iv: O):
   frame.Publish {item = %iv} retire [old item] at py.ForIter.Advanced
   cf.Exit next
 ^Exhausted(%ev: O):
   frame.Publish {} retire [spent pair, owned %ev] at py.ForIter.Exhausted
   cf.Exit branch(%done)
-^Failed(%e: Err):
-  cf.Raise py.ForIter.Failed, %e
 }
 
 // An index-protocol receiver that is not a list or a tuple

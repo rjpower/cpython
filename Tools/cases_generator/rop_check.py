@@ -39,12 +39,14 @@ from rop_model import (LOCALS, RESULT_CASE, Arm, flat_stmts, Binding, Block, Boo
                        SchemaRef, SchemaType, SchemaVar, SourceFile, SpanLit, SrcSpan,
                        Target, Term, Type, WrapType, DISCARD, ENTRY, NOWHERE, Freq,
                        retarget, term_edges, with_edges, FactDecl, FieldRef, Layout,
-                       LayoutType, EffectDecl, InlineKind, LayoutRef, PtrKind)
+                       LayoutType, EffectDecl, InlineKind, LayoutRef, PtrKind, ALLOC_FAILED)
 import rop_layouts
 from rop_layouts import (AS, COMPARES, FB_LOAD, INIT_FIELD, LOAD_FIELD, MAKE_RECIPE,
                          STORE_FIELD, TYPE_OBJECT, FIELD_OPS, Layouts)
 from rop_print import exit_label, expr_text, op_label, type_text
 from rop_ssa import inline_files
+import rop_alloc
+from rop_alloc import ALLOC_PENDING, allocation_only
 import rop_syntax
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -579,6 +581,9 @@ def check(files: Iterable[SourceFile]) -> Program:
         check_point(c, p)
     for x in c.externs.values():
         check_extern(c, x)
+    for m in c.macros.values():
+        check_declared_cases(c, m.name, m.result)
+    add_alloc_edges(c)
     for m in c.macros.values():
         check_macro(c, m)
     for a in c.arms.values():
@@ -1184,6 +1189,10 @@ def check_extern(c: Checker, x: Extern) -> None:
     check_result(c, x.result, x.name, x.params)
     check_contract(c, x.contract, x.name, x.params, result_cases(x.result), False)
     check_no_dst(c, x.params, x.name)
+    check_declared_cases(c, x.name, x.result)
+    for why in rop_alloc.declaration_errors(x):
+        if not rop_alloc.allocation_only(x.contract):
+            c.report(x.span, x.name, f"{x.name} {why}")
     if isinstance(x.result, Returns) and Effect.raises in x.contract.effect_set:
         c.report(x.span, x.name, "a row with one outcome cannot raise: declare its "
                  "error as a case")
@@ -1198,6 +1207,9 @@ def check_extern(c: Checker, x: Extern) -> None:
     if conv is None:
         c.report(x.c.span, x.name, f"convention {x.c.convention} is not in the "
                  f"catalog (one of: {', '.join(CONVENTIONS)})")
+    elif rop_alloc.allocation_only(x.contract):
+        for why in rop_alloc.declaration_errors(x):
+            c.report(x.c.span, x.name, f"{x.name} {why}")
     elif conv.single != isinstance(x.result, Returns):
         shape = "-> T" if conv.single else "cases(...)"
         c.report(x.c.span, x.name, f"convention {conv.name} maps onto a {shape} row")
@@ -1236,6 +1248,56 @@ def check_extern(c: Checker, x: Extern) -> None:
     if missing:
         c.report(x.c.span, x.name, f"c {x.c.symbol} needs evidence: "
                  f"{', '.join(missing)}")
+
+
+def check_declared_cases(c: Checker, definition: str, result: Result) -> None:
+    for case in getattr(result, "cases", ()):
+        if case.name == ALLOC_FAILED:
+            c.report(case.span, definition, f"case {ALLOC_FAILED} is the generated "
+                     "failure of an allocation-only row or macro; declare allocates")
+
+
+def add_alloc_edges(c: Checker) -> None:
+    """The effective declarations of the allocation-only rows and macros,
+    and the edge to a generated failure block at every use (rop_alloc).  A
+    macro declared allocates allocates in its body; an arm's generated
+    raise is an exit of its family."""
+    for name, x in c.externs.items():
+        c.externs[name] = replace(x, result=rop_alloc.effective_result(x))
+    for name, m in c.macros.items():
+        c.macros[name] = replace(m, result=rop_alloc.effective_result(m))
+
+    def callee_of(name: str) -> Extern | Macro | None:
+        return c.externs.get(name) or c.macros.get(name)
+
+    for name, m in c.macros.items():
+        if m.graph is None:
+            continue
+        graph, errors = rop_alloc.desugar(m.graph, callee_of, in_macro=True)
+        for span, message in errors:
+            c.report(span, name, message)
+        c.macros[name] = replace(m, graph=graph)
+        if (allocation_only(m.contract)
+                and not rop_alloc.has_implicit_edge(graph)):
+            c.report(m.contract.span, name, f"{name} declares allocates, but nothing in "
+                     "its body can fail to allocate")
+    for table in (c.arms, c.completions):
+        for name, a in table.items():
+            graph, errors = rop_alloc.desugar(a.graph, callee_of, in_macro=False)
+            for span, message in errors:
+                c.report(span, name, message)
+            table[name] = replace(a, graph=graph)
+            fam = c.families.get(a.family)
+            if (rop_alloc.has_implicit_edge(graph) and fam is not None
+                    and "raise" not in fam.exits):
+                c.report(a.span, name, f"{name} can fail to allocate, but family "
+                         f"{fam.name} has no exit raise")
+
+
+def arm_exits(arm: Arm) -> frozenset[str]:
+    """An arm's declared exits, and raise if an allocation in it can fail"""
+    exits = frozenset(arm.contract.exits)
+    return exits | {"raise"} if rop_alloc.has_implicit_edge(arm.graph) else exits
 
 
 def inline_refusal(x: Extern, conv: Convention) -> str | None:
@@ -1955,7 +2017,7 @@ def check_term(c: Checker, scope: Scope, b: Block, i: int) -> None:
     elif isinstance(t, CallTerm):
         check_status_call(c, scope, t, b.label, i)
     else:
-        check_exit(c, scope, t, b.label, i)
+        check_exit(c, scope, t, b.label, i, b.implicit)
 
 
 def check_status_call(c: Checker, scope: Scope, t: CallTerm, block: str, i: int) -> None:
@@ -2088,7 +2150,13 @@ def check_each(c: Checker, scope: Scope, s: Each, block: str, i: int) -> None:
             check_each(c, scope, st, body, j)
 
 
-def check_exit(c: Checker, scope: Scope, t: Exit, block: str, i: int) -> None:
+def check_exit(c: Checker, scope: Scope, t: Exit, block: str, i: int,
+               implicit: bool = False) -> None:
+    if implicit and scope.family is not None and t.kind == ExitKind.raise_.value:
+        # The generated raise of an allocation failure, at the point that
+        # rop_verify derives
+        scope.used_exits.add(t.kind)
+        return
     if t.kind not in scope.exits:
         what = "exit" if scope.family else "case"
         c.report(t.span, scope.definition, f"{exit_label(t.kind)}: {t.kind} is not a declared "

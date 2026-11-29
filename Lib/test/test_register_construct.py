@@ -1,0 +1,388 @@
+"""Tests of the bounded loop, the allocation constructs and the recipes of
+the register instruction definitions (pyjit/design/jit.md §3.3, §3.4):
+`cf.Each` as a structured statement, its bound, reentry and balance rules
+(rop_verify) and its C loop (rop_cgen); `frame.Allocate` and
+`obj.InitField`, the init fields of an unescaped allocation and their C;
+`fb.MakeRecipe` and the C of a macro that runtime C calls."""
+
+import re
+import unittest
+
+from test import test_tools
+
+test_tools.skip_if_missing("cases_generator")
+with test_tools.imports_under_tool("cases_generator"):
+    import rop_cgen
+    import rop_check
+    import rop_generator
+    import rop_model
+    import rop_print
+    import rop_syntax
+    import rop_verify
+
+LAYOUTS = rop_syntax.parse_file(rop_check.ROP_DIR / "lib" / "layouts.rop")
+
+LOOP = """\
+family py.L(dst: Dst, x: Src, fb: Fb<Binary>)
+  exits(next) generic(Each);
+
+point py.L.Done(current, next_head, clear) keep(x) spent() defs();
+
+extern helper @touch(%i: Size)
+  -> Unit
+  effects(writes)
+  c TOUCH as unit
+  evidence(
+    review: "r",
+    contract: "c");
+
+arm py.L.Each shared
+  effects(reads(Type.version), writes)
+  feedback()
+  exits(next)
+{
+^entry:
+  %t = obj.TypeObject tuple : Obj<Type>
+  %n = obj.LoadField %t, Type.version : U32
+  cf.Each %k = 0 to 3 {
+    // a nested loop with a body of its own
+    cf.Each %m = %k to 3 {
+      %j = arith.Add %k, %m : Size
+      call.Leaf @touch(%j) : Unit
+    }
+  }
+  frame.Publish {} retire [] at py.L.Done
+  cf.Exit next
+}
+"""
+
+
+def checked(src: str) -> rop_check.Program:
+    program = rop_check.check([rop_syntax.parse(src, "l.rop"), LAYOUTS])
+    assert not program.diagnostics, [str(d) for d in program.diagnostics]
+    return program
+
+
+def diagnostics(src: str) -> list[tuple[int, int, str]]:
+    return [(d.span.line, d.span.column, d.message)
+            for d in rop_verify.verify(checked(src))]
+
+
+def lowered(program: rop_check.Program, arm: str) -> str:
+    p = rop_generator.lower_all(program, rop_generator.number_arms(program))
+    low = p.lowered[arm]
+    return "\n".join(low.body + [line for c in low.cold for line in c.body])
+
+
+# The fields the allocation fixture reads, added to the real layouts
+# The frame layout with three of its fields: the allocation tests set the
+# init field executable and none of the others
+FRAME_LAYOUTS = re.sub(
+    r"layout Frame c _PyInterpreterFrame .*?\n}",
+    "layout Frame c _PyInterpreterFrame dealloc custom(_PyFrame_ClearExceptCode) {\n"
+    "  slots: Ptr<Array<V>> mutable c base;\n"
+    "  executable: Own<Ptr<Code>> init c f_executable;\n"
+    "  previous: Ptr<Frame> mutable c previous;\n"
+    "}", (rop_check.ROP_DIR / "lib" / "layouts.rop").read_text(), count=1, flags=re.S)
+
+ALLOC = """\
+family py.C(dst: Dst, fn: Src, args: Args, fb: Fb<Call>)
+  exits(next, miss) generic(Gen);
+
+point py.C.Next(current, next_head, clear) keep(fn, args) spent() defs();
+
+point py.C.Done(current, next_head, clear) keep() spent(fn, args) defs();
+
+// The arena of t holds the frame of fb's callee
+fact has_space(%t: Thread, %fb: Fb<Call>)
+{
+^entry:
+  %top = obj.LoadField %t, Thread.datastack_top : Obj<Raw>
+  %limit = obj.LoadField %t, Thread.datastack_limit : Obj<Raw>
+  %ce = fb.Load %fb, callee : Obj<Callee>
+  %n = obj.LoadField %ce, Callee.nslots : U16
+  %room = arith.Sub %limit, %top : Size
+  %bytes = arith.Shl %n, 3 : Size
+  %fits = arith.LtU %bytes, %room : Bool
+  cf.Exit %fits
+}
+
+macro frame.Space(%t: Thread, %fb: Fb<Call>)
+  -> Bool
+  effects(reads)
+  feedback(read(entry.callee))
+  test(has_space(t, fb))
+{
+^entry:
+  %top = obj.LoadField %t, Thread.datastack_top : Obj<Raw>
+  %limit = obj.LoadField %t, Thread.datastack_limit : Obj<Raw>
+  %ce = fb.Load %fb, callee : Obj<Callee>
+  %n = obj.LoadField %ce, Callee.nslots : U16
+  %room = arith.Sub %limit, %top : Size
+  %bytes = arith.Shl %n, 3 : Size
+  %fits = arith.LtU %bytes, %room : Bool
+  cf.Exit %fits
+}
+
+extern helper @code_of(%v: O)
+  -> O
+  effects(reads)
+  c CODE_OF as value
+  evidence(
+    review: "r",
+    contract: "c");
+
+extern helper @init_header(%c: NewFrame, %f: Frame)
+  -> Unit
+  effects(writes)
+  borrows(c)
+  inits(Frame.executable)
+  c INIT_HEADER as unit
+  evidence(
+    review: "r",
+    contract: "c");
+
+macro frame.Push(%t: Thread, %f: Frame, fn: Src, a: Args, %fb: Fb<Call>)
+  -> NewFrame
+  effects(reads, writes)
+  feedback(read(entry.callee))
+  spends(fn, a)
+  requires(has_space(t, fb))
+{
+^entry:
+  %ce = fb.Load %fb, callee : Obj<Callee>
+  %n = obj.LoadField %ce, Callee.nslots : U16
+  %func = own.Take fn : O
+  %c = frame.Allocate %t, %n : NewFrame
+  %code = call.Leaf @code_of(%func) : O
+  obj.InitField %c, Frame.executable, %code
+  obj.InitField %c, Frame.previous, %f
+  cf.Each %k = 0 to %n {
+    %arg = own.Take a[%k] : O
+    obj.InitField %c, Frame.slots[%k], %arg
+  }
+  cf.Exit %c
+}
+
+extern helper @run_frame(%c: NewFrame)
+  -> Unit
+  effects(writes)
+  c RUN_FRAME as unit
+  evidence(
+    review: "r",
+    contract: "c");
+
+arm py.C.Gen shared
+  effects()
+  feedback()
+  exits(next)
+{
+^entry:
+  frame.Publish {} retire [] at py.C.Next
+  cf.Exit next
+}
+
+arm py.C.Push shared
+  effects(reads, writes)
+  feedback(read(entry.callee))
+  exits(next, miss)
+{
+^entry:
+  %space = frame.Space %thread, %fb : Bool
+  cf.Check %space
+  %c = frame.Push %thread, %frame, fn, args, %fb : NewFrame
+  call.Leaf @run_frame(%c) : Unit
+  frame.Publish {} retire [] at py.C.Done
+  cf.Exit next
+}
+"""
+
+
+def alloc_program(src: str) -> rop_check.Program:
+    layouts = rop_syntax.parse(FRAME_LAYOUTS, "layouts.rop")
+    program = rop_check.check([rop_syntax.parse(src, "a.rop"), layouts])
+    assert not program.diagnostics, [str(d) for d in program.diagnostics]
+    return program
+
+
+def alloc_diagnostics(src: str) -> list[tuple[int, int, str]]:
+    return [(d.span.line, d.span.column, d.message)
+            for d in rop_verify.verify(alloc_program(src))]
+
+
+class AllocateTests(unittest.TestCase):
+    def test_round_trip(self):
+        self.assertEqual(rop_print.print_file(rop_syntax.parse(ALLOC, "a.rop")), ALLOC)
+
+    def test_verified(self):
+        self.assertEqual(alloc_diagnostics(ALLOC), [])
+
+    def test_c(self):
+        c = lowered(alloc_program(ALLOC), "C.Push")
+        self.assertIn("_PyThreadState_PushFrameUnchecked(tstate, (int)(", c)
+        self.assertIn("->f_executable = ", c)
+        self.assertIn("->previous = (_PyInterpreterFrame *)(frame);", c)
+        self.assertIn("->base[", c)
+
+    def test_an_empty_pointer(self):
+        src = ALLOC.replace("obj.InitField %c, Frame.previous, %f",
+                            "obj.InitField %c, Frame.previous, 0")
+        self.assertEqual(alloc_diagnostics(src), [])
+        self.assertIn("->previous = NULL;", lowered(alloc_program(src), "C.Push"))
+
+    def test_init_twice(self):
+        src = ALLOC.replace("  obj.InitField %c, Frame.executable, %code\n",
+                            "  obj.InitField %c, Frame.executable, %code\n"
+                            "  call.Leaf @init_header(%c, %f) : Unit\n")
+        self.assertEqual(alloc_diagnostics(src), [
+            (71, 3, "allocation: call.Leaf @init_header: Frame.executable of c (made by "
+                    "frame.Allocate t, n at a.rop:68) is already set"),
+        ])
+
+    def test_init_unset(self):
+        src = ALLOC.replace("  obj.InitField %c, Frame.executable, %code\n",
+                            "  call.Leaf @drop(%code) : Unit\n")
+        src = src.replace("extern helper @code_of", "extern helper @drop(%v: O)\n"
+                          "  -> Unit\n  effects(releases)\n  c DROP as unit\n"
+                          "  evidence(\n    review: \"r\",\n    contract: \"c\");\n\n"
+                          "extern helper @code_of")
+        self.assertIn(
+            (84, 3, "allocation: cf.Exit result: c (made by frame.Allocate t, n at "
+                    "a.rop:76) escapes with Frame.executable unset"),
+            alloc_diagnostics(src))
+
+    def test_init_from_a_leaf(self):
+        src = ALLOC.replace("  obj.InitField %c, Frame.executable, %code\n",
+                            "  call.Leaf @init_header(%c, %f) : Unit\n"
+                            "  obj.InitField %c, Frame.slots[0], %code\n")
+        self.assertEqual(alloc_diagnostics(src), [])
+
+    def test_no_space(self):
+        src = ALLOC.replace("  requires(has_space(t, fb))\n", "")
+        self.assertEqual(alloc_diagnostics(src), [
+            (67, 3, "facts: frame.Allocate t, n requires has_space(t, fb), which no "
+                    "dominating fact proves"),
+        ])
+
+    def test_size_not_the_callee(self):
+        src = ALLOC.replace("frame.Allocate %t, %n", "frame.Allocate %t, 4")
+        self.assertEqual(alloc_diagnostics(src), [
+            (68, 3, "allocation: frame.Allocate t, 4: 4 is not the nslots of a call "
+                    "entry's callee (obj.LoadField of fb.Load %fb, callee)"),
+        ])
+
+    def test_init_after_escape(self):
+        src = ALLOC.replace("  obj.InitField %c, Frame.previous, %f\n",
+                            "  call.Leaf @publish_frame(%c) : Unit\n"
+                            "  obj.InitField %c, Frame.previous, %f\n")
+        src = src.replace("extern helper @code_of", "extern helper @publish_frame(%c: NewFrame)\n"
+                          "  -> Unit\n  effects(writes)\n  borrows(c)\n"
+                          "  c PUBLISH as unit\n"
+                          "  evidence(\n    review: \"r\",\n    contract: \"c\");\n\n"
+                          "extern helper @code_of")
+        self.assertEqual(alloc_diagnostics(src), [
+            (81, 3, "allocation: obj.InitField c, Frame.previous, f: c is not an "
+                    "unescaped allocation"),
+            (84, 5, "allocation: obj.InitField c, Frame.slots[k], arg: c is not an "
+                    "unescaped allocation"),
+        ])
+
+    def test_borrowed_initialiser(self):
+        src = ALLOC.replace("  obj.InitField %c, Frame.executable, %code\n",
+                            "  %b = frame.Use fn : B\n  obj.InitField %c, Frame.slots[0], %b\n"
+                            "  obj.InitField %c, Frame.executable, %code\n")
+        program = rop_check.check([rop_syntax.parse(src, "a.rop"),
+                                   rop_syntax.parse(FRAME_LAYOUTS, "layouts.rop")])
+        self.assertEqual([d.message for d in program.diagnostics], ["b is B, expected O"])
+
+
+READER = """\
+macro fb.Reader(%f: Fb<Global>)
+  cases(hit(%r: Recipe<Global>), cold absent())
+  effects()
+  feedback(read(entry.globals_version), read(entry.index))
+  c _PyTest_Reader
+{
+^entry:
+  %gv = fb.Load %f, globals_version : U32
+  %live = arith.Ne %gv, 0 : Bool
+  cf.Branch %live -> ^Hit, cold ^Absent
+^Hit:
+  %at = fb.Load %f, index : U32
+  %r = fb.MakeRecipe {GlobalRecipe.globals_version = %gv, GlobalRecipe.index = %at} : Recipe<Global>
+  cf.Exit hit(%r)
+^Absent:
+  cf.Exit absent
+}
+"""
+
+
+class RecipeTests(unittest.TestCase):
+    def test_round_trip(self):
+        self.assertEqual(rop_print.print_file(rop_syntax.parse(READER, "r.rop")), READER)
+
+    def test_verified(self):
+        self.assertEqual(diagnostics(READER), [])
+
+    def test_c_function(self):
+        text = "\n".join(rop_cgen.macro_functions(checked(READER)))
+        self.assertIn("static inline bool\n_PyTest_Reader(const _PyFbGlobal *f, "
+                      "_PyGlobalRecipe *out)", text)
+        self.assertIn("r = ((_PyGlobalRecipe){.globals_version = gv, .index = at});", text)
+        self.assertIn("*out = r;\n    return true;", text)
+
+    def test_not_an_init_field(self):
+        src = READER.replace("GlobalRecipe.index = %at", "GlobalEntry.index = %at")
+        program = rop_check.check([rop_syntax.parse(src, "r.rop"), LAYOUTS])
+        self.assertEqual([d.message for d in program.diagnostics],
+                         ["fb.MakeRecipe: GlobalEntry.index is not an init field of "
+                          "GlobalRecipe"])
+
+
+class EachTests(unittest.TestCase):
+    def test_round_trip(self):
+        parsed = rop_syntax.parse(LOOP, "l.rop")
+        self.assertEqual(rop_print.print_file(parsed), LOOP)
+        arm = next(d for d in parsed.decls if isinstance(d, rop_model.Arm))
+        loop = arm.graph.blocks[0].stmts[2]
+        self.assertIsInstance(loop, rop_model.Each)
+        self.assertEqual(loop.index, "k")
+        self.assertIsInstance(loop.body[0], rop_model.Each)
+
+    def test_verified(self):
+        self.assertEqual(diagnostics(LOOP), [])
+
+    def test_c_loop(self):
+        c = lowered(checked(LOOP), "L.Each")
+        self.assertIn("for (k = 0; k < (Py_ssize_t)(3); k++) {", c)
+        self.assertIn("for (m = k; m < (Py_ssize_t)(3); m++) {", c)
+        self.assertIn("j = ((size_t)(k) + (size_t)(m));", c)
+        self.assertIn("TOUCH(j);", c)
+
+    def test_body_names_stay_in_the_loop(self):
+        src = LOOP.replace("  frame.Publish {} retire []",
+                           "  call.Leaf @touch(%j) : Unit\n  frame.Publish {} retire []")
+        program = rop_check.check([rop_syntax.parse(src, "l.rop"), LAYOUTS])
+        self.assertEqual([d.message for d in program.diagnostics],
+                         ["j is used in block entry, outside the cf.Each that defines it"])
+
+    def test_mutable_bound(self):
+        # Type.version is atomic: it may change while the loop runs
+        src = LOOP.replace("cf.Each %k = 0 to 3 {", "cf.Each %k = 0 to %n {")
+        self.assertEqual(diagnostics(src), [
+            (22, 3, "each: cf.Each %k = 0 to n: the bound is Type.version, a atomic "
+                    "field; it is read from an init field, a feedback field or an "
+                    "immediate"),
+        ])
+
+    def test_no_exit_in_a_body(self):
+        src = LOOP.replace("      call.Leaf @touch(%j) : Unit",
+                           "      call.Leaf @touch(%j) : Unit\n      cf.Exit next")
+        with self.assertRaises(rop_model.RopError) as cm:
+            rop_syntax.parse(src, "l.rop")
+        self.assertEqual(cm.exception.diagnostic.message,
+                         "a cf.Each body holds lets and loops only: it has no exits")
+
+
+if __name__ == "__main__":
+    unittest.main()

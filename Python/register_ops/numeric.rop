@@ -16,8 +16,6 @@ family py.Binary(dst: Dst, x: Src, y: Src, op: Enum<Numeric>, fb: Fb<Binary>)
 family py.Unary(dst: Dst, value: Src, op: Enum<UnaryOp>)
   exits(next, raise);
 
-point py.Binary.BoxFailed(current, site, pending) keep(x, y) spent() defs();
-
 point py.Binary.OpFailed(current, site, pending) keep() spent(y, x) defs();
 
 point py.Binary.Done(current, next_head, clear) keep() spent(y, x) defs(dst);
@@ -50,9 +48,9 @@ extern primitive arith.IntOpAdmits(%op: Enum<Numeric>, %b: Scaled51)
     contract: "Reads the operator and the value: no memory, no failure.");
 
 extern helper @int_binary(%op: Enum<Numeric>, %a: Scaled51, %b: Scaled51)
-  cases(ok(%z: O), err(%e: Err))
-  effects(allocates, raises)
-  ensures(ok.exact<int>(z))
+  -> O
+  effects(allocates)
+  ensures(result.exact<int>(result))
   c _PyRop_IntBinary as value_or_null
   evidence(
     review: "Reviewed BN. pycore_rop_rows.h: the old _BINARY_OP_*_INT uops, on scaled values where"
@@ -115,19 +113,18 @@ extern primitive val.BinaryInlineKind(%op: Enum<Numeric>, %a: B, %b: B)
 
 // The word of a float result: the double itself, or a box for NaN
 macro obj.FloatResult(%v: F64)
-  cases(ok(%z: O), cold err(%e: Err))
-  effects(allocates, raises)
+  -> O
+  effects(allocates)
   feedback()
-  ensures(ok.exact<float>(z))
+  ensures(result.exact<float>(result))
 {
 ^entry:
   val.FloatWord %v -> hit ^Done, cold absent ^NaN
 ^NaN:
-  call.Leaf @box_float(%v) -> ok ^Done, cold err ^Failed
+  %box_float = call.Leaf @box_float(%v) : O
+  cf.Goto ^Done(%box_float)
 ^Done(%z: O):
-  cf.Exit ok(%z)
-^Failed(%e: Err):
-  cf.Exit err(%e)
+  cf.Exit %z
 }
 
 // Text rows: the in-place add of two exact strings
@@ -158,7 +155,7 @@ extern helper @record_operands(%f: Fb<Binary>, %a: B, %b: B)
 // extension), by the sampled operands.
 macro fb.AdaptBeforeUseBinary(%f: Fb<Binary>, x: Src, y: Src, %op: Enum<Numeric>)
   cases(run(), cold changed(%t: Ticket<Binary>))
-  effects(reads, writes, allocates)
+  effects(reads, writes)
   feedback(read(entry), write(entry), write(handler))
 {
 ^entry:
@@ -210,9 +207,9 @@ macro fb.AdaptBeforeUseBinary(%f: Fb<Binary>, x: Src, y: Src, %op: Enum<Numeric>
 // constant; the in-place floor divide, remainder, bitwise and shift forms are
 // rare, and share the rest arm, which reads the operator from the word
 arm py.Binary.Int shared over(op: NB_INPLACE_ADD, NB_SUBTRACT, NB_INPLACE_SUBTRACT, NB_MULTIPLY, NB_INPLACE_MULTIPLY, NB_FLOOR_DIVIDE, NB_REMAINDER, NB_AND, NB_OR, NB_XOR, NB_LSHIFT, NB_RSHIFT; rest) over(locals: NB_SUBTRACT.TLL, NB_INPLACE_ADD.LLL, NB_MULTIPLY.TTT, NB_INPLACE_SUBTRACT.TTL; rest)
-  effects(writes, allocates, raises, releases on (dst))
+  effects(writes, allocates, releases on (dst))
   feedback()
-  exits(next, miss, raise)
+  exits(next, miss)
   ensures(next.exact<int>(dst))
 {
 ^entry:
@@ -224,9 +221,8 @@ arm py.Binary.Int shared over(op: NB_INPLACE_ADD, NB_SUBTRACT, NB_INPLACE_SUBTRA
   %b = val.IntScaled %r : Scaled51
   %int_op_admits = arith.IntOpAdmits %op, %b : Bool
   cf.Check %int_op_admits
-  call.Leaf @int_binary(%op, %a, %b) -> ok ^Finish, cold err ^Failed
-^Failed(%e: Err):
-  cf.Raise py.Binary.BoxFailed, %e
+  %int_binary = call.Leaf @int_binary(%op, %a, %b) : O
+  cf.Goto ^Finish(%int_binary)
 ^Finish(%z: O):
   frame.Publish {dst = %z} retire [spent y, spent x, old dst] at py.Binary.Done
   cf.Exit next
@@ -235,9 +231,9 @@ arm py.Binary.Int shared over(op: NB_INPLACE_ADD, NB_SUBTRACT, NB_INPLACE_SUBTRA
 // One arm per operator the pair admits (`over(op: ...)`): the operator is
 // the arm's constant
 arm py.Binary.Float shared over(op: NB_INPLACE_ADD, NB_SUBTRACT, NB_INPLACE_SUBTRACT, NB_MULTIPLY, NB_INPLACE_MULTIPLY, NB_TRUE_DIVIDE, NB_INPLACE_TRUE_DIVIDE, NB_POWER, NB_INPLACE_POWER) over(locals: NB_MULTIPLY.TLL, NB_MULTIPLY.TTT, NB_MULTIPLY.TTL, NB_INPLACE_ADD.TTT, NB_INPLACE_ADD.LTT, NB_SUBTRACT.TTT, NB_SUBTRACT.LLL, NB_TRUE_DIVIDE.TLT; rest)
-  effects(writes, allocates, raises, releases on (dst))
+  effects(writes, allocates, releases on (dst))
   feedback()
-  exits(next, miss, raise)
+  exits(next, miss)
   ensures(next.exact<float>(dst))
 {
 ^entry:
@@ -250,18 +246,17 @@ arm py.Binary.Float shared over(op: NB_INPLACE_ADD, NB_SUBTRACT, NB_INPLACE_SUBT
   %v = arith.FloatValue %op, %a, %b : F64
   %float_op_admits = arith.FloatOpAdmits %op, %a, %b, %v : Bool
   cf.Check %float_op_admits
-  obj.FloatResult %v -> ok ^Finish, cold err ^Failed
-^Failed(%e: Err):
-  cf.Raise py.Binary.BoxFailed, %e
+  %float_result = obj.FloatResult %v : O
+  cf.Goto ^Finish(%float_result)
 ^Finish(%z: O):
   frame.Publish {dst = %z} retire [spent y, spent x, old dst] at py.Binary.Done
   cf.Exit next
 }
 
 arm py.Binary.Text shared
-  effects(writes, allocates, raises, releases on (dst))
+  effects(writes, allocates, releases on (dst))
   feedback()
-  exits(next, miss, raise)
+  exits(next, miss)
   ensures(next.exact<str>(dst))
 {
 ^entry:
@@ -269,9 +264,8 @@ arm py.Binary.Text shared
   %r = frame.Use y : B
   %text_binary_applies = obj.TextBinaryApplies %op, %l, %r : Bool
   cf.Check %text_binary_applies
-  call.Leaf @concat_text(%l, %r) -> ok ^Finish, cold err ^Failed
-^Failed(%e: Err):
-  cf.Raise py.Binary.BoxFailed, %e
+  %concat_text = call.Leaf @concat_text(%l, %r) : O
+  cf.Goto ^Finish(%concat_text)
 ^Finish(%z: O):
   frame.Publish {dst = %z} retire [spent y, spent x, old dst] at py.Binary.Done
   cf.Exit next
@@ -315,14 +309,14 @@ arm py.Binary.Generic shared
 ^Int:
   %int_scaled = val.IntScaled %l : Scaled51
   %int_scaled1 = val.IntScaled %r : Scaled51
-  call.Leaf @int_binary(%op, %int_scaled, %int_scaled1) -> ok ^Inline, cold err ^BoxFailed
+  %int_binary = call.Leaf @int_binary(%op, %int_scaled, %int_scaled1) : O
+  cf.Goto ^Inline(%int_binary)
 ^Float:
   %as_double = val.AsDouble %l : F64
   %as_double1 = val.AsDouble %r : F64
   %float_value = arith.FloatValue %op, %as_double, %as_double1 : F64
-  obj.FloatResult %float_value -> ok ^Inline, cold err ^BoxFailed
-^BoxFailed(%box_error: Err):
-  cf.Raise py.Binary.BoxFailed, %box_error
+  %float_result = obj.FloatResult %float_value : O
+  cf.Goto ^Inline(%float_result)
 ^Inline(%inline_result: O):
   frame.Publish {dst = %inline_result} retire [spent y, spent x, old dst] at py.Binary.Done
   cf.Exit next
@@ -443,7 +437,7 @@ arm py.AppendText.Generic shared
 // word's destination is the local its left operand reads.
 macro fb.AdaptBeforeUseAppend(%f: Fb<Binary>, x: Src, y: Src, %op: Enum<Numeric>)
   cases(run(), cold changed(%t: Ticket<Binary>))
-  effects(reads, writes, allocates)
+  effects(reads, writes)
   feedback(read(entry), write(entry), write(handler))
 {
 ^entry:

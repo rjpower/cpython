@@ -622,7 +622,7 @@ def arm_format(program: Program, arm: Arm) -> ir_arms.ArmFormat:
                    "_PyIR_LOC_BC" if both == ["B", "C"] else
                    "_PyIR_LOC_AB" if both == ["A", "B"] else LOC_NAMES.get(first, imm))
     branch_events = bool({"BRANCH_LEFT", "BRANCH_RIGHT", "JUMP"} & {e.value for e in fam.events})
-    exits = set(arm.contract.exits)
+    exits = set(rop_check.arm_exits(arm))
     effects = {"_PyIR_RAISES"} if exits & {"raise", "unwind"} else set()
     for e in arm.contract.effect_set:
         effects.update(EFFECT_FLAGS.get(e, ()))
@@ -1152,7 +1152,7 @@ def write_stencil_decls(out: TextIO, p: Products, sources: list[str]) -> None:
         arm = p.program.arms[name]
         generic = p.generic[arm.family]
         fields = " ".join(stencil_fields(p.program, arm))
-        exits = " ".join(sorted(arm.contract.exits))
+        exits = " ".join(sorted(rop_check.arm_exits(arm)))
         out.write(f'IR_JIT_DECL({c_name(name)}, {c_name(generic) if generic else "-"}, '
                   f'"{fields}", "{exits}")\n')
 

@@ -36,8 +36,8 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from rop_catalog import (AccessMode, BuiltinType, DebtKind, Effect, Fact,
-                         FrameRole, Handle, Mutability, Region, SchemaCtor, Wrap)
+from rop_catalog import (AccessMode, BuiltinType, DebtKind, Effect, ExcRole, Fact,
+                         FrameRole, Handle, Mutability, PcRole, Region, SchemaCtor, Wrap)
 from rop_check import (COLD_EXITS, CONVENTIONS, CANDIDATE, COUNT, FRAME_ALLOCATE, ROP_DIR,
                        UNWRAP, source_files, Program, feedback_schemas,
                        is_linear, is_source, result_cases)
@@ -48,7 +48,9 @@ from rop_model import (RESULT_CASE, Arm, Binding, Block, BoolLit, Branch, Call,
                        FactUse, Family, Goto, Guard, HandleType, Let, Macro, Name, Nat,
                        Null, Param, Point, Publish, Returns, SchemaType, SpanLit, SrcSpan,
                        Target, Type, WrapType, DISCARD, ENTRY, Edge, EdgeLabel, Freq, Graph,
-                       Resume, Stmt, flat_stmts, term_edges, with_edges)
+                       Resume, Stmt, flat_stmts, term_edges, with_edges, ALLOC_FAILED, Debt)
+import rop_alloc
+from rop_alloc import ALLOC_PENDING
 from rop_print import effect_text, exit_label, expr_text, op_label, type_text
 from rop_model import FieldRef, LayoutType
 import rop_layouts
@@ -306,6 +308,8 @@ class Walk:
     loop_index: frozenset[str] = frozenset()
     # The depth of cf.Each bodies the walk is in
     loops: int = 0
+    # The state entering each generated failure block (derive_alloc_points)
+    failures: dict[str, State] = field(default_factory=dict)
 
     def kills_of(self, fact: Fact) -> frozenset[str] | None:
         if fact not in self.kill_sets:
@@ -423,8 +427,9 @@ def verify(program: Program, exit_points: dict[str, frozenset[tuple[int, str | N
     definition passed the structural checks; `exit_points` receives each
     arm's (edge, point) pairs, and `labelled` each graph with its edges'
     labels."""
-    broken = {d.definition for d in program.diagnostics}
-    out: list[Diagnostic] = []
+    program, derived = derive_alloc_points(program)
+    out: list[Diagnostic] = list(derived)
+    broken = {d.definition for d in program.diagnostics} | {d.definition for d in out}
     for name, macro in program.macros.items():
         if macro.graph is not None and name not in broken and name in program.graphs:
             out += check_graph(program, name, None, macro, labelled=labelled)
@@ -439,10 +444,12 @@ def verify(program: Program, exit_points: dict[str, frozenset[tuple[int, str | N
 
 def load(paths: Iterable[Path]) -> Program:
     """Parse, check structure, then verify."""
-    program = rop_check.load(paths)
+    program, derived = derive_alloc_points(rop_check.load(paths))
     exit_points: dict[str, frozenset[tuple[int, str | None]]] = {}
     labelled: dict[str, Graph] = {}
-    found = verify(program, exit_points, labelled)
+    # verify derives again only what the first derivation left: a macro's
+    # failure blocks, whose findings it repeats
+    found = tuple(dict.fromkeys(derived + verify(program, exit_points, labelled)))
     return replace(program, diagnostics=tuple(sorted(
         program.diagnostics + found, key=rop_check.diagnostic_order)),
         exit_points=exit_points, **with_labels(program, labelled))
@@ -522,8 +529,8 @@ def check_families(program: Program, broken: set[str]) -> list[Diagnostic]:
         for arm in program.arms_of(fam.name):
             if arm is generic or arm.name in broken or arm.observes:
                 continue
-            extra = [e for e in arm.contract.exits
-                     if e != "miss" and e not in generic.contract.exits]
+            extra = sorted(e for e in rop_check.arm_exits(arm)
+                           if e != "miss" and e not in rop_check.arm_exits(generic))
             if extra:
                 out.append(Diagnostic(arm.contract.span, arm.name, f"family: exits "
                                       f"{', '.join(extra)} of {arm.name} are not exits "
@@ -531,9 +538,9 @@ def check_families(program: Program, broken: set[str]) -> list[Diagnostic]:
     return out
 
 
-def check_graph(program: Program, name: str, arm: Arm | None, macro: Macro | None,
-                exit_points: dict[str, frozenset[tuple[int, str | None]]] | None = None,
-                labelled: dict[str, Graph] | None = None) -> list[Diagnostic]:
+def new_walk(program: Program, name: str, arm: Arm | None, macro: Macro | None
+             ) -> tuple[Walk, Graph, tuple[Param, ...]]:
+    """The walk of one arm's or macro's graph, and the homes it starts with"""
     info = program.graphs[name]
     if arm is not None:
         family = program.families[arm.family]
@@ -559,8 +566,18 @@ def check_graph(program: Program, name: str, arm: Arm | None, macro: Macro | Non
     w.transfers = frozenset(e.target.label for b in graph.blocks
                             if isinstance(b.term, CallTerm) and is_transfer(program, b.term.callee)
                             for e in b.term.edges)
+    return w, graph, homes
+
+
+def check_graph(program: Program, name: str, arm: Arm | None, macro: Macro | None,
+                exit_points: dict[str, frozenset[tuple[int, str | None]]] | None = None,
+                labelled: dict[str, Graph] | None = None) -> list[Diagnostic]:
+    w, graph, homes = new_walk(program, name, arm, macro)
+    contract = w.contract
     walk(w, entry_state(w, homes))
     check_cold_edges(w)
+    if arm is not None:
+        check_alloc_raises(w, arm)
     if labelled is not None:
         labelled[name] = label_graph(w, graph)
     if arm is not None:
@@ -572,6 +589,125 @@ def check_graph(program: Program, name: str, arm: Arm | None, macro: Macro | Non
     if arm is not None and exit_points is not None:
         exit_points[name] = frozenset(w.exit_points)
     return list(w.diags.values())
+
+
+# Allocation failure (jit.md §2.4, rop_alloc)
+
+def check_alloc_raises(w: Walk, arm: Arm) -> None:
+    """Arms declare only semantic exceptions: raises, or the exit raise, on
+    an arm whose every raise is a generated allocation failure is refused"""
+    raises = [b for b in w.blocks.values()
+              if isinstance(b.term, Exit) and b.term.kind == "raise"]
+    if not raises or not all(b.implicit for b in raises):
+        return
+    declared = [text for text, on in (
+        ("raises", Effect.raises in arm.contract.effect_set),
+        ("exit raise", "raise" in arm.contract.exits)) if on]
+    if declared:
+        w.report(arm.contract.span, Rule.effects, f"{arm.name} declares "
+                 f"{' and '.join(declared)}, but it raises only when an allocation "
+                 "fails, which is implicit: arms declare only semantic exceptions")
+
+
+def alloc_point_name(family: str, spent: tuple[str, ...]) -> str:
+    """`F.AllocFailed`, or with the spent operands: `F.AllocFailedSpentItems`"""
+    if not spent:
+        return f"{family}.AllocFailed"
+    words = "".join(part[:1].upper() + part[1:] for n in spent for part in n.split("."))
+    return f"{family}.AllocFailedSpent{words}"
+
+
+def derive_alloc_points(program: Program) -> tuple[Program, tuple[Diagnostic, ...]]:
+    """Fill each generated failure block from the verifier's state at it
+    (jit.md §2.4): nothing is published; the sources still in their homes
+    are kept and the others spent; the owners the arm holds are released;
+    the pending error is the allocator's.  The point is generated, one per
+    shape and family.  A macro's failure block holds nothing: a macro cannot
+    publish to release an owner.  Returns the program with the generated
+    points and filled blocks, and the diagnostics of the derivation."""
+    broken = {d.definition for d in program.diagnostics}
+    points = dict(program.points)
+    diags: list[Diagnostic] = []
+    tables = {"arms": dict(program.arms), "completions": dict(program.completions),
+              "macros": dict(program.macros)}
+    for kind, table in tables.items():
+        for name, d in table.items():
+            if (d.graph is None or name in broken or name not in program.graphs
+                    or not any(pending_failure(b) for b in d.graph.blocks)):
+                continue
+            arm = d if kind != "macros" else None
+            macro = d if kind == "macros" else None
+            w, graph, homes = new_walk(program, name, arm, macro)
+            walk(w, entry_state(w, homes))
+            types = program.graphs[name].types
+            blocks = []
+            for b in graph.blocks:
+                st = w.failures.get(b.label)
+                if not pending_failure(b) or st is None:
+                    blocks.append(b)
+                    continue
+                err = b.params[0].name
+                owners = [n for n, tok in sorted(st.live.items())
+                          if n != err and not tok.borrowed]
+                for n in owners:
+                    if types.get(n) != rop_check.O or macro is not None:
+                        holder = "a macro" if macro is not None else "the arm"
+                        diags.append(Diagnostic(b.span, name, f"{Rule.ownership.value}: "
+                                     f"{display(n)} is held where an allocation can fail; "
+                                     f"{holder} cannot release it there"))
+                if macro is not None or arm is None:
+                    blocks.append(b)
+                    continue
+                point = alloc_point(program, arm, st, b, name, diags)
+                if point is None:
+                    blocks.append(b)
+                    continue
+                points.setdefault(point.name, point)
+                debts = tuple(Debt(DebtKind.owned, n, b.span) for n in owners)
+                stmts = (Publish((), debts, point.name, b.span),) if debts else ()
+                term = replace(b.term, args=(Name(point.name, b.span),) + b.term.args[1:])
+                blocks.append(replace(b, stmts=stmts, term=term))
+            table[name] = replace(d, graph=replace(graph, blocks=tuple(blocks)))
+    return replace(program, points=points, **tables), tuple(diags)
+
+
+def pending_failure(b: Block) -> bool:
+    """A generated failure block whose point is not derived yet; a macro's
+    has none, and is checked for the owners it holds"""
+    if not b.implicit or not isinstance(b.term, Exit):
+        return False
+    return b.term.kind == ALLOC_FAILED or (
+        isinstance(b.term.args[0], Name) and b.term.args[0].name == ALLOC_PENDING)
+
+
+def alloc_point(program: Program, arm: Arm, st: State, b: Block, name: str,
+                diags: list[Diagnostic]) -> Point | None:
+    fam = program.families[arm.family]
+    operands = {p.name: p.type for p in fam.params}
+    role: dict[str, str] = {}
+    for h, hs in st.homes.items():
+        if h.endswith("/dst"):
+            if hs.state == Home.defined:
+                diags.append(Diagnostic(b.span, name, f"{Rule.points.value}: an allocation "
+                             f"can fail after {h.removesuffix('/dst')} is published "
+                             f"({hs.text()}); nothing is published before an allocation"))
+                return None
+            continue
+        role[h] = "keep" if hs.state == Home.intact else "spent"
+    keep: list[str] = []
+    spent: list[str] = []
+    for p in fam.params:
+        parts = [h for h in rop_check.expand_group(p.name, operands) if h in role]
+        if not parts:
+            continue
+        kinds = {role[h] for h in parts}
+        if len(kinds) == 1 and len(parts) == len(rop_check.expand_group(p.name, operands)):
+            (keep if kinds == {"keep"} else spent).append(p.name)
+        else:
+            for h in parts:
+                (keep if role[h] == "keep" else spent).append(h)
+    return Point(alloc_point_name(fam.name, tuple(spent)), FrameRole.current, PcRole.site,
+                 ExcRole.pending, tuple(keep), tuple(spent), (), b.span, implicit=True)
 
 
 def is_transfer(program: Program, callee: str) -> bool:
@@ -648,6 +784,8 @@ def walk(w: Walk, start: State) -> None:
         if not edges:
             continue
         st = merge(w, block, edges)
+        if block.implicit:
+            w.failures[label] = st.copy()
         run_block(w, block, st, incoming)
 
 
@@ -1864,7 +2002,13 @@ def do_exit(w: Walk, st: State, t: Exit, transfer: bool = False) -> None:
         else:
             check_restart_homes(w, st, t.span, "exit again")
     elif kind in ("raise", "unwind"):
-        use_effect(w, st, Effect.raises, t.span, what)
+        implicit = w.program.points.get(point or "")
+        if implicit is not None and implicit.implicit:
+            # A failed allocation: the allocation's effect, not a raise of
+            # the arm's
+            use_effect(w, st, Effect.allocates, t.span, what)
+        else:
+            use_effect(w, st, Effect.raises, t.span, what)
         if args[1] is not None:
             take(w, st, args[1], t.span, what)
         point_name = t.args[0].name if isinstance(t.args[0], Name) else ""
@@ -2130,7 +2274,9 @@ def edge_lines(program: Program) -> list[str]:
                 target = "miss" if e.target is None else f"^{e.target.label}"
                 freq = e.freq.value if e.freq is not None else "unresolved"
                 label = e.label.text() if e.label is not None else "unreached"
-                lines.append(f"{name} {b.label}: {op} {e.case} -> {target} {freq} {label}")
+                implicit = " implicit" if e.case == ALLOC_FAILED else ""
+                lines.append(f"{name} {b.label}: {op} {e.case} -> {target} {freq} "
+                             f"{label}{implicit}")
     return lines
 
 

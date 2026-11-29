@@ -424,7 +424,7 @@ extern helper @generator_frame(%f: Frame)
 // mode fills the site's entry and answers with the arm the call stands for
 extern helper @classify_call(%at: Site, %f: Fb<Call>, %fn: B, a: Args)
   cases(exact(), bound_exact(), init(), generator(), plan(), plan_generator(), bound_general(), type_1(), str_1(), tuple_1(), builtin_class(), builtin_o(), builtin_fast(), builtin_fast_keywords(), len(), isinstance(), list_append(), descriptor_o(), descriptor_fast(), descriptor_fast_keywords(), descriptor_noargs(), other())
-  effects(reads, writes, allocates)
+  effects(reads, writes)
   feedback(read(entry), write(entry))
   c _PyRop_ClassifyCall as case_index
   evidence(
@@ -596,7 +596,7 @@ extern helper @list_receiver(%f: Frame, a: Args)
 
 extern helper @call_type_1(%f: Frame, a: Args)
   -> O
-  effects(allocates)
+  effects()
   c _PyRop_CallType1 as value
   evidence(
     review: "Item 4. ceval.c: _CALL_TYPE_1.",
@@ -637,8 +637,8 @@ extern helper @call_isinstance(%f: Frame, a: Args)
               "__instancecheck__, __class__.");
 
 extern helper @call_list_append(%f: Frame, a: Args)
-  cases(ok(%z: O), err(%e: Err))
-  effects(allocates, writes, raises)
+  -> O
+  effects(allocates, writes)
   c _PyRop_CallListAppend as value_or_null
   evidence(
     review: "Item 4. ceval.c: _CALL_LIST_APPEND.",
@@ -699,7 +699,7 @@ extern helper @call_descriptor_noargs(%t: Thread, %f: Frame, fn: Src, a: Args)
 
 macro fb.AdaptBeforeUseCall(%f: Fb<Call>, fn: Src, a: Args)
   cases(run(), cold changed(%t: Ticket<Call>))
-  effects(reads, writes, allocates)
+  effects(reads, writes)
   feedback(read(entry), write(entry), write(handler))
 {
 ^entry:
@@ -1317,8 +1317,6 @@ point py.CallEx.Failed(current, site, pending) keep() spent(fn, args) defs();
 
 point py.MaterializeKwargs.Done(current, next_head, clear) keep() spent(local) defs(local);
 
-point py.MaterializeKwargs.Failed(current, site, pending) keep(local) spent() defs();
-
 // The callable of a call that steps through Python before it runs (the CALL
 // event, the iteration of *args) is held by an owner that the later rows take:
 // evaluation order is the language's, and a callback may rebind the local that
@@ -1447,17 +1445,17 @@ extern helper @kwargs_pending(%f: Frame, x: Local)
 
 // The dict that the pending binding stands for; the pending state is cleared
 extern helper @new_kwargs(%f: Frame, x: Local)
-  cases(made(%z: O), err(%e: Err))
-  effects(allocates, writes, raises)
+  -> O
+  effects(allocates, writes)
   c _PyRop_NewKwargs as value_or_null
   evidence(
     review: "2A. frame.c: _PyFrame_MaterializeKwargs, without the store of the home.",
     contract: "PyDict_New runs no Python; the state is cleared only on success.");
 
 arm py.MaterializeKwargs.Pending split
-  effects(reads, writes, allocates, releases, raises, runs_python)
+  effects(reads, writes, allocates, releases, runs_python)
   feedback()
-  exits(next, raise)
+  exits(next)
 {
 ^entry:
   %kwargs_pending = call.Leaf @kwargs_pending(%frame, local) : Bool
@@ -1465,12 +1463,11 @@ arm py.MaterializeKwargs.Pending split
 ^Done:
   cf.Exit next
 ^Make:
-  call.Leaf @new_kwargs(%frame, local) -> made ^Store, cold err ^Failed
+  %new_kwargs = call.Leaf @new_kwargs(%frame, local) : O
+  cf.Goto ^Store(%new_kwargs)
 ^Store(%z: O):
   frame.Publish {local = %z} retire [old local] at py.MaterializeKwargs.Done
   cf.Exit next
-^Failed(%e: Err):
-  cf.Raise py.MaterializeKwargs.Failed, %e
 }
 
 // CallKw.Plan rows
@@ -1479,7 +1476,7 @@ arm py.MaterializeKwargs.Pending split
 // have a binding plan for the function, which this writes in the site's entry
 extern helper @classify_call_kw(%at: Site, %f: Fb<Call>, %fn: B, a: Args)
   cases(plan(), generator(), bound(), nonpy(), other())
-  effects(reads, writes, allocates)
+  effects(reads, writes)
   feedback(read(entry), write(entry))
   c _PyRop_ClassifyCallKw as case_index
   evidence(
@@ -1546,7 +1543,7 @@ extern helper @plan_generator(%t: Thread, %f: Frame, fn: Src, a: Args, %fb: Fb<C
 
 macro fb.AdaptBeforeUseCallKw(%f: Fb<Call>, fn: Src, a: Args)
   cases(run(), cold changed(%t: Ticket<Call>))
-  effects(reads, writes, allocates)
+  effects(reads, writes)
   feedback(read(entry), write(entry), write(handler))
 {
 ^entry:
@@ -1944,9 +1941,9 @@ arm py.Call.Isinstance split over(locals: TT; rest)
 }
 
 arm py.Call.ListAppend split
-  effects(reads, raises, allocates, writes, releases on (dst))
+  effects(reads, allocates, writes, releases on (dst))
   feedback()
-  exits(next, raise, miss)
+  exits(next, miss)
 {
 ^entry:
   %self_present = call.Leaf @self_present(%frame, args) : Bool
@@ -1956,13 +1953,11 @@ arm py.Call.ListAppend split
   cf.Check %callee_is_list_append
   %list_receiver = call.Leaf @list_receiver(%frame, args) : Bool
   cf.Check %list_receiver
-  call.Leaf @call_list_append(%frame, args) -> ok ^Result, cold err ^Failed
+  %call_list_append = call.Leaf @call_list_append(%frame, args) : O
+  cf.Goto ^Result(%call_list_append)
 ^Result(%z: O):
   frame.Publish {dst = %z} retire [spent args, spent fn, old dst] at py.Call.Done
   cf.Exit next
-^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_args(%frame, fn, args, %e) : Err
-  cf.Raise py.Call.Failed, %saved
 }
 
 arm py.Call.DescriptorO split
@@ -2285,7 +2280,7 @@ extern helper @not_py_callable_ex(%fn: B)
 // sees in the site's entry
 extern helper @classify_call_ex(%at: Site, %f: Fb<Call>, %fn: B, a: Args)
   cases(py(), nonpy(), other())
-  effects(reads, writes, allocates)
+  effects(reads, writes)
   feedback(read(entry), write(entry))
   c _PyRop_ClassifyCallEx as case_index
   evidence(
@@ -2296,7 +2291,7 @@ extern helper @classify_call_ex(%at: Site, %f: Fb<Call>, %fn: B, a: Args)
 
 macro fb.AdaptBeforeUseCallEx(%f: Fb<Call>, fn: Src, a: Args)
   cases(run(), cold changed(%t: Ticket<Call>))
-  effects(reads, writes, allocates)
+  effects(reads, writes)
   feedback(read(entry), write(entry), write(handler))
 {
 ^entry:

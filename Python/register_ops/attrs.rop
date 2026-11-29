@@ -71,7 +71,7 @@ macro frame.DelattrAtOrigin(%n: Name, %a0: B)
 // descriptor rules) and installed by the macro below.
 extern helper @classify_setattr(%v: B, %at: Site, %f: Fb<Attr>, %n: Name)
   cases(instance(%r: Recipe<Attr>), shape(%r: Recipe<Attr>), shape_add(%r: Recipe<Attr>), hint(%r: Recipe<Attr>), slot(%r: Recipe<Attr>), none())
-  effects(reads, writes, allocates)
+  effects(reads, writes)
   feedback(read(entry), write(entry))
   c _PyAttr_ClassifySetAttr as case_index
   evidence(
@@ -82,7 +82,7 @@ extern helper @classify_setattr(%v: B, %at: Site, %f: Fb<Attr>, %n: Name)
 
 macro fb.AdaptBeforeUseSetattr(%f: Fb<Attr>, o: Src, %n: Name)
   cases(run(), cold changed(%t: Ticket<Attr>))
-  effects(reads, writes, allocates)
+  effects(reads, writes)
   feedback(read(entry), write(entry), write(handler))
 {
 ^entry:
@@ -550,7 +550,7 @@ extern helper @classify_super(parts: Span<Src>, %at: Site, %f: Fb<Super>)
 
 macro fb.AdaptBeforeUseSuper(%f: Fb<Super>, p: Span<Src>)
   cases(run(), cold changed(%t: Ticket<Super>))
-  effects(reads, writes, allocates)
+  effects(reads, writes)
   feedback(read(entry), write(entry), write(handler))
 {
 ^entry:
@@ -571,7 +571,7 @@ macro fb.AdaptBeforeUseSuper(%f: Fb<Super>, p: Span<Src>)
 
 macro fb.AdaptBeforeUseSuperExplicit(%f: Fb<Super>, p: Span<Src>)
   cases(run(), cold changed(%t: Ticket<Super>))
-  effects(reads, writes, allocates)
+  effects(reads, writes)
   feedback(read(entry), write(entry), write(handler))
 {
 ^entry:
@@ -777,7 +777,7 @@ extern helper @super_lookup_builtin_method(parts: Span<Src>, %n: Name)
 
 macro fb.AdaptBeforeUseSuperMethod(%f: Fb<Super>, p: Span<Src>)
   cases(run(), cold changed(%t: Ticket<Super>))
-  effects(reads, writes, allocates)
+  effects(reads, writes)
   feedback(read(entry), write(entry), write(handler))
 {
 ^entry:
@@ -851,7 +851,7 @@ arm py.SuperMethod.Observed split observes
 
 macro fb.AdaptBeforeUseSuperMethodExplicit(%f: Fb<Super>, p: Span<Src>)
   cases(run(), cold changed(%t: Ticket<Super>))
-  effects(reads, writes, allocates)
+  effects(reads, writes)
   feedback(read(entry), write(entry), write(handler))
 {
 ^entry:

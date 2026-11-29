@@ -27,7 +27,7 @@ ROOT = Path(test_tools.basepath)
 
 
 def products() -> "rop_generator.Products":
-    program = rop_check.load(sorted((ROOT / "Python" / "register_ops").glob("*.rop")))
+    program = rop_check.load(sorted((ROOT / "Python" / "register_ops").rglob("*.rop")))
     assert not program.diagnostics
     numbers = rop_generator.number_arms(program)
     return rop_generator.lower_all(program, numbers)
@@ -59,29 +59,44 @@ class AddCheckedScaledTests(unittest.TestCase):
 
 
 SHARED = """\
-family F(dst:Dst, x:Src) exits(next, miss) generic(Any);
-point F.Done(current, next_head, clear) keep() spent(x) defs(dst);
-extern primitive is_int(v:B) -> Bool
+family py.F(dst: Dst, x: Src)
+  exits(next, miss) generic(Any);
+
+point py.F.Done(current, next_head, clear) keep() spent(x) defs(dst);
+
+extern primitive val.IsInt(%v: B)
+  -> Bool
   effects()
   test(inline_int(v))
   c PyValue_IsInlineInt as bool
-  evidence(review: "r", contract: "c");
-arm F.Copy shared effects(writes, releases) feedback() exits(next, miss)
+  evidence(
+    review: "r",
+    contract: "c");
+
+arm py.F.Copy shared
+  effects(writes, releases)
+  feedback()
+  exits(next, miss)
 {
-  entry():
-    let v:B = use(x);
-    guard is_int(v) else miss;
-    let z:O = dup(v);
-    publish [dst = z] retire [spent(x), old(dst)] at F.Done;
-    exit next();
+^entry:
+  %v = frame.Use x : B
+  %is_int = val.IsInt %v : Bool
+  cf.Check %is_int
+  %z = own.Dup %v : O
+  frame.Publish {dst = %z} retire [spent x, old dst] at py.F.Done
+  cf.Exit next
 }
-arm F.Any shared effects(writes, releases) feedback() exits(next)
+
+arm py.F.Any shared
+  effects(writes, releases)
+  feedback()
+  exits(next)
 {
-  entry():
-    let v:B = use(x);
-    let z:O = dup(v);
-    publish [dst = z] retire [spent(x), old(dst)] at F.Done;
-    exit next();
+^entry:
+  %v = frame.Use x : B
+  %z = own.Dup %v : O
+  frame.Publish {dst = %z} retire [spent x, old dst] at py.F.Done
+  cf.Exit next
 }
 """
 
@@ -96,20 +111,27 @@ COUNTED = SHARED.replace("test(inline_int(v))\n  c PyValue_IsInlineInt",
 # An arm rop_check accepts and rop_verify refuses: the owner it acquires
 # leaks and no publish names a point (RV's g01)
 UNVERIFIED = """\
-family Leak(x:Src) exits(next);
-arm Leak.Owner split effects(reads, writes) feedback() exits(next) {
-  entry():
-    let o:O = acquire(x);
-    exit next();
+family py.Leak(x: Src)
+  exits(next);
+
+arm py.Leak.Owner split
+  effects(reads, writes)
+  feedback()
+  exits(next)
+{
+^entry:
+  %o = own.Take x : O
+  cf.Exit next
 }
 """
 
 
 INLINE = SHARED.replace(
-    "extern primitive is_int(v:B) -> Bool\n  effects()\n  test(inline_int(v))\n"
+    "extern primitive val.IsInt(%v: B)\n  -> Bool\n  effects()\n  test(inline_int(v))\n"
     "  c PyValue_IsInlineInt as bool\n",
-    "extern helper is_int(v:B) -> Bool\n  effects()\n  test(inline_int(v))\n"
-    "  c PyValue_IsInlineInt as bool inline\n")
+    "extern helper @is_int(%v: B)\n  -> Bool\n  effects()\n  test(inline_int(v))\n"
+    "  c PyValue_IsInlineInt as bool inline\n").replace(
+    "%is_int = val.IsInt %v : Bool", "%is_int = call.Leaf @is_int(%v) : Bool")
 
 
 class LayoutOrderTests(unittest.TestCase):
@@ -126,7 +148,8 @@ class LayoutOrderTests(unittest.TestCase):
         program, p = self.lowered(hot)
         self.assertTrue(program.families["F"].hot)
         self.assertEqual(rop_generator.layout_order(p), ["F_Copy", "F_Any"])
-        self.assertIn(" hot;", "\n".join(rop_print.decl_lines(program.families["F"])))
+        parsed = rop_syntax.parse(hot, "t.rop")
+        self.assertIn(" hot;", printed(parsed, program.families["F"]))
 
     def test_without_hot_the_source_order_stays(self):
         program, p = self.lowered(SHARED)
@@ -342,74 +365,120 @@ class ArmLoweringTests(unittest.TestCase):
 
 
 UNWIND = """\
-family U(exc:Src) exits(unwind);
-point U.Raised(current, site, pending) keep(exc) spent() defs();
-extern helper restore(t:Thread, e:Src) cases(err(x:Err)) effects(runs_python, raises)
+family py.U(exc: Src)
+  exits(unwind);
+
+point py.U.Raised(current, site, pending) keep(exc) spent() defs();
+
+extern helper @restore(%t: Thread, e: Src)
+  cases(err(%x: Err))
+  effects(runs_python, raises)
   c RESTORE as raised
-  evidence(review: "r", contract: "c");
-arm U.Restore split effects(runs_python, raises) feedback() exits(unwind)
+  evidence(
+    review: "r",
+    contract: "c");
+
+arm py.U.Restore split
+  effects(runs_python, raises)
+  feedback()
+  exits(unwind)
 {
-  entry():
-    call restore(thread, exc) { err -> Failed(); }
-  Failed(e:Err):
-    exit unwind(U.Raised, e);
+^entry:
+  call.Leaf @restore(%thread, exc) -> err ^Failed
+^Failed(%e: Err):
+  cf.Exit unwind(py.U.Raised, %e)
 }
 """
 
 
 OWNERS = """\
-family F(dsts:Span<Dst>, x:Src) exits(next);
-point F.Done(current, next_head, clear) keep(x) spent() defs(dsts);
-extern helper split(v:B, n:Size) -> Span<O>
+family py.F(dsts: Span<Dst>, x: Src)
+  exits(next);
+
+point py.F.Done(current, next_head, clear) keep(x) spent() defs(dsts);
+
+extern helper @split(%v: B, %n: Size)
+  -> Span<O>
   effects(allocates)
   c _PyRop_Split as handle
-  evidence(review: "r", contract: "c");
-arm F.Split shared effects(allocates, writes, releases on (dsts), runs_python) feedback()
+  evidence(
+    review: "r",
+    contract: "c");
+
+arm py.F.Split shared
+  effects(allocates, writes, releases on (dsts), runs_python)
+  feedback()
   exits(next)
 {
-  entry():
-    let n:Size = count(dsts);
-    let v:Span<O> = split(use(x), n);
-    publish [dsts[] = v] retire [old(dsts)] at F.Done;
-    exit next();
+^entry:
+  %n = val.Count dsts : Size
+  %x_v = frame.Use x : B
+  %v = call.Leaf @split(%x_v, %n) : Span<O>
+  frame.Publish {dsts[] = %v} retire [old dsts] at py.F.Done
+  cf.Exit next
 }
 """
 
 
 WRAPPED = """\
-extern primitive is_int(v:B) -> Bool
+extern primitive val.IsInt(%v: B)
+  -> Bool
   effects()
   test(inline_int(v))
   c PyValue_IsInlineInt as bool
-  evidence(review: "r", contract: "c");
-family F(dst:Dst, x:Src, fb:Fb<Call>) exits(next, miss)
-  events(CALL, C_RETURN);
-family G(dst:Dst, x:Src) exits(next, miss);
-arm F.A shared effects() feedback() exits(next, miss)
+  evidence(
+    review: "r",
+    contract: "c");
+
+family py.F(dst: Dst, x: Src, fb: Fb<Call>)
+  exits(next, miss) events(CALL, C_RETURN);
+
+family py.G(dst: Dst, x: Src)
+  exits(next, miss);
+
+arm py.F.A shared
+  effects()
+  feedback()
+  exits(next, miss)
 {
-  entry():
-    let v:B = use(x);
-    guard is_int(v) else miss;
-    exit next();
+^entry:
+  %v = frame.Use x : B
+  %is_int = val.IsInt %v : Bool
+  cf.Check %is_int
+  cf.Exit next
 }
-arm G.A shared effects() feedback() exits(next, miss)
+
+arm py.G.A shared
+  effects()
+  feedback()
+  exits(next, miss)
 {
-  entry():
-    let v:B = use(x);
-    guard is_int(v) else miss;
-    exit next();
+^entry:
+  %v = frame.Use x : B
+  %is_int = val.IsInt %v : Bool
+  cf.Check %is_int
+  cf.Exit next
 }
-arm F.B shared effects() feedback() exits(next, miss)
+
+arm py.F.B shared
+  effects()
+  feedback()
+  exits(next, miss)
 {
-  entry():
-    let v:B = use(x);
-    guard is_int(v) else miss;
-    exit next();
+^entry:
+  %v = frame.Use x : B
+  %is_int = val.IsInt %v : Bool
+  cf.Check %is_int
+  cf.Exit next
 }
-arm F.Observed shared observes effects() feedback() exits(next)
+
+arm py.F.Observed shared observes
+  effects()
+  feedback()
+  exits(next)
 {
-  entry():
-    exit next();
+^entry:
+  cf.Exit next
 }
 """
 
@@ -557,20 +626,35 @@ class ColdRegionTests(unittest.TestCase):
                 self.assertNotIn("IR_OUTLINE_GOTO", "\n".join(low.body))
 
     def test_an_outline_block_prints_as_parsed(self):
-        source = ("family F() exits(next);\n"
-                  "arm F.A split effects() feedback() exits(next)\n"
-                  "{ entry(): goto Rest(); Rest() outline: exit next(); }\n")
-        arm = rop_syntax.parse(source, "o.rop").decls[1]
+        source = ("""family py.F()
+  exits(next);
+
+arm py.F.A split
+  effects()
+  feedback()
+  exits(next)
+{
+^entry:
+  cf.Goto ^Rest
+^Rest outline:
+  cf.Exit next
+}
+""")
+        parsed = rop_syntax.parse(source, "o.rop")
+        arm = parsed.decls[1]
         self.assertEqual([b.outline for b in arm.graph.blocks], [False, True])
-        self.assertIn("  Rest() outline:", "\n".join(rop_print.decl_lines(arm)))
+        self.assertIn("^Rest outline:", printed(parsed, arm))
 
     def test_a_cold_case_prints_as_parsed(self):
-        source = ("extern primitive split(a:I64) cases(fits(s:I64), cold big(w:I64))\n"
-                  "  effects()\n  c _PyRop_Split as bool_out;\n")
-        (x,) = rop_syntax.parse(source, "c.rop").decls
+        source = ("""extern primitive val.Split(%a: I64)
+  cases(fits(%s: I64), cold big(%w: I64))
+  effects()
+  c _PyRop_Split as bool_out;
+""")
+        parsed = rop_syntax.parse(source, "c.rop")
+        (x,) = parsed.decls
         self.assertEqual([c.cold for c in x.result.cases], [False, True])
-        self.assertIn("cases(fits(s:I64), cold big(w:I64))",
-                      "\n".join(rop_print.decl_lines(x)))
+        self.assertIn("cases(fits(%s: I64), cold big(%w: I64))", printed(parsed, x))
 
 
 class HomeStateTests(unittest.TestCase):
@@ -580,7 +664,7 @@ class HomeStateTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.program = rop_verify.load(
-            sorted((ROOT / "Python" / "register_ops").glob("*.rop")))
+            sorted((ROOT / "Python" / "register_ops").rglob("*.rop")))
         assert not cls.program.diagnostics
 
     def states(self, family):
@@ -766,18 +850,27 @@ class ArmRowTests(unittest.TestCase):
         self.assertEqual(handler_table.num_handlers(arms[:511]), 512)
 
 
+def printed(parsed: "rop_model.SourceFile", decl) -> str:
+    """The declaration's text in the printer's concrete syntax"""
+    sigs = rop_print.Signatures.of([parsed])
+    return "\n".join(rop_print.decl_lines(decl, sigs))
+
+
 MEMBERS = """\
 enum Op(A, B, C);
-family F(x:Src, op:Enum<Op>) exits(next, miss);
-extern primitive op_ok(op:Enum<Op>, v:B) -> Bool
+family py.F(x: Src, op: Enum<Op>) exits(next, miss);
+extern primitive val.OpOk(%op: Enum<Op>, %v: B)
+  -> Bool
   effects()
   c op_ok_c as bool
   evidence(review: "r", contract: "c");
-arm F.Fast shared OVER effects() feedback() exits(next, miss)
+arm py.F.Fast shared OVER effects() feedback() exits(next, miss)
 {
-  entry():
-    guard op_ok(op, use(x)) else miss;
-    exit next();
+^entry:
+  %v = frame.Use x : B
+  %ok = val.OpOk %op, %v : Bool
+  cf.Check %ok
+  cf.Exit next
 }
 """
 
@@ -787,8 +880,11 @@ def members_program(over: str) -> "rop_check.Program":
 
 
 def guard_args(arm: "rop_model.Arm") -> tuple:
-    (guard,) = arm.graph.blocks[0].stmts
-    return guard.cond.args
+    """The arguments of the row the arm's check tests"""
+    stmts = arm.graph.blocks[0].stmts
+    (guard,) = [s for s in stmts if isinstance(s, rop_model.Guard)]
+    (test,) = [s for s in stmts if isinstance(s, rop_model.Let) and s.name == guard.cond.name]
+    return test.value.args
 
 
 class MemberArmTests(unittest.TestCase):
@@ -827,9 +923,9 @@ class MemberArmTests(unittest.TestCase):
 
     def test_the_clause_prints_as_parsed(self):
         source = MEMBERS.replace("OVER", "over(op: A, B; rest)")
-        (arm,) = [d for d in rop_syntax.parse(source, "m.rop").decls
-                  if isinstance(d, rop_model.Arm)]
-        self.assertIn("over(op: A, B; rest)", "\n".join(rop_print.decl_lines(arm)))
+        parsed = rop_syntax.parse(source, "m.rop")
+        (arm,) = [d for d in parsed.decls if isinstance(d, rop_model.Arm)]
+        self.assertIn("over(op: A, B; rest)", printed(parsed, arm))
 
     def test_branch_truth_arms_take_their_mode_as_a_constant(self):
         p = products()
@@ -859,37 +955,54 @@ class MemberArmTests(unittest.TestCase):
 
 
 ENVIRONMENT = """\
-family F(dst:Dst, x:Src) exits(next, miss) generic(Any);
-extern helper probe(t:Thread, f:Frame, s:Site, h:Head) -> Bool
+family py.F(dst: Dst, x: Src)
+  exits(next, miss) generic(Any);
+
+extern helper @probe(%t: Thread, %f: Frame, %s: Site, %h: Head)
+  -> Bool
   effects(reads)
   c probe_c as bool
-  evidence(review: "r", contract: "c");
-arm F.Probe shared effects() feedback() exits(next, miss)
+  evidence(
+    review: "r",
+    contract: "c");
+
+arm py.F.Probe shared
+  effects()
+  feedback()
+  exits(next, miss)
 {
-  entry():
-    guard probe(thread, frame, site, next_head) else miss;
-    exit next();
+^entry:
+  %probe = call.Leaf @probe(%thread, %frame, %site, %next_head) : Bool
+  cf.Check %probe
+  cf.Exit next
 }
-arm F.Any shared effects() feedback() exits(next)
+
+arm py.F.Any shared
+  effects()
+  feedback()
+  exits(next)
 {
-  entry():
-    exit next();
+^entry:
+  cf.Exit next
 }
 """
 
 
 LOCALS = """\
 enum Op(A, B, C);
-family F(dst:Dst, x:Src, y:Src, op:Enum<Op>) exits(next, miss);
-extern primitive op_ok(op:Enum<Op>, v:B) -> Bool
+family py.F(dst: Dst, x: Src, y: Src, op: Enum<Op>) exits(next, miss);
+extern primitive val.OpOk(%op: Enum<Op>, %v: B)
+  -> Bool
   effects()
   c op_ok_c as bool
   evidence(review: "r", contract: "c");
-arm F.Fast shared OVERS effects() feedback() exits(next, miss)
+arm py.F.Fast shared OVERS effects() feedback() exits(next, miss)
 {
-  entry():
-    guard op_ok(op, use(x)) else miss;
-    exit next();
+^entry:
+  %v = frame.Use x : B
+  %ok = val.OpOk %op, %v : Bool
+  cf.Check %ok
+  cf.Exit next
 }
 """
 
@@ -952,10 +1065,9 @@ class LocalsArmTests(unittest.TestCase):
 
     def test_the_clause_prints_as_parsed(self):
         source = LOCALS.replace("OVERS", "over(op: A) over(locals: A.TLL; rest)")
-        (arm,) = [d for d in rop_syntax.parse(source, "m.rop").decls
-                  if isinstance(d, rop_model.Arm)]
-        self.assertIn("over(op: A) over(locals: A.TLL; rest)",
-                      "\n".join(rop_print.decl_lines(arm)))
+        parsed = rop_syntax.parse(source, "m.rop")
+        (arm,) = [d for d in parsed.decls if isinstance(d, rop_model.Arm)]
+        self.assertIn("over(op: A) over(locals: A.TLL; rest)", printed(parsed, arm))
 
     def test_a_member_arm_tests_no_flag_and_closes_no_vacant_destination(self):
         p = products()
@@ -1012,26 +1124,31 @@ class EnvironmentTests(unittest.TestCase):
 
 
 INDEXED = """\
-family F(dst:Dst, x:Src, fb:Fb<Attr>) exits(next, miss);
-extern helper classify(v:B, f:Fb<Attr>)
-  cases(first(r:Recipe<Attr>), second(), none())
+family py.F(dst: Dst, x: Src, fb: Fb<Attr>)
+  exits(next, miss);
+
+extern helper @classify(%v: B, %f: Fb<Attr>)
+  cases(first(%r: Recipe<Attr>), second(), none())
   effects(reads)
   c classify_c as case_index
-  evidence(review: "r", contract: "c");
-arm F.Sort shared effects() feedback() exits(next, miss)
+  evidence(
+    review: "r",
+    contract: "c");
+
+arm py.F.Sort shared
+  effects()
+  feedback()
+  exits(next, miss)
 {
-  entry():
-    call classify(use(x), fb) {
-      first -> A();
-      second -> B();
-      none -> C();
-    }
-  A(r:Recipe<Attr>):
-    exit next();
-  B():
-    exit next();
-  C():
-    exit miss();
+^entry:
+  %x_v = frame.Use x : B
+  call.Leaf @classify(%x_v, %fb) -> first ^A, second ^B, none ^C
+^A(%r: Recipe<Attr>):
+  cf.Exit next
+^B:
+  cf.Exit next
+^C:
+  cf.Miss
 }
 """
 
@@ -1158,8 +1275,7 @@ class GeneratedAddIntTests(unittest.TestCase):
                               rop_generator.write_stencil_decls)):
             import io
             out = io.StringIO()
-            sources = sorted(f"Python/register_ops/{p.name}"
-                             for p in (ROOT / "Python" / "register_ops").glob("*.rop"))
+            sources = sorted(str(p.relative_to(ROOT)) for p in rop_check.source_files())
             writer(out, self.products, sources)
             self.assertEqual((ROOT / name).read_text(), out.getvalue(), name)
 
@@ -1247,6 +1363,25 @@ class LayoutTests(unittest.TestCase):
                     self.assertIn(f"entry.{field}", declared, f"{x.c.symbol} reads {member}")
             checked += 1
         self.assertGreater(checked, 5)
+
+
+class SyntaxFormTests(unittest.TestCase):
+    OLD = "family F(x: Src) exits(next);\n"
+
+    def test_old_form_is_refused(self):
+        with self.assertRaises(rop_syntax.RopError):
+            rop_syntax.parse(self.OLD, "old.rop")
+
+    def test_comments_round_trip(self):
+        for path in sorted((ROOT / "Python" / "register_ops").rglob("*.rop")):
+            with self.subTest(path=path.name):
+                text = path.read_text()
+                parsed = rop_syntax.parse(text, path.name)
+                again = rop_print.print_file(parsed)
+                self.assertEqual(parsed, rop_syntax.parse(again, path.name))
+                comments = lambda s: [l.strip() for l in s.splitlines()
+                                      if l.strip().startswith("//")]
+                self.assertEqual(comments(text), comments(again))
 
 
 if __name__ == "__main__":

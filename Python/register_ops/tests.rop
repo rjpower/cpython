@@ -5,52 +5,60 @@
 // differ only in what they do with the answer.
 
 enum Relation(LT, LE, EQ, NE, GT, GE);
+
 enum CompareResult(RICH, TRUTH);
+
 // What a TestBranch tests: the identity of its operands, the membership of
 // the first in the second, or one relation between them
-enum BranchTest(IDENTITY, CONTAINS, TEST_LT, TEST_LE, TEST_EQ, TEST_NE, TEST_GT,
-                TEST_GE);
+enum BranchTest(IDENTITY, CONTAINS, TEST_LT, TEST_LE, TEST_EQ, TEST_NE, TEST_GT, TEST_GE);
 
-family Compare(dst:Dst, x:Src, y:Src, relation:Enum<Relation>,
-               result:Enum<CompareResult>, fb:Fb<Compare>)
+family py.Compare(dst: Dst, x: Src, y: Src, relation: Enum<Relation>, result: Enum<CompareResult>, fb: Fb<Compare>)
   exits(next, raise, miss, again, redirect) generic(Generic);
 
-family Identity(dst:Dst, x:Src, y:Src, sense:Bool)
+family py.Identity(dst: Dst, x: Src, y: Src, sense: Bool)
   exits(next);
 
 // The item is tested against the container; sense inverts (not in)
-family Contains(dst:Dst, item:Src, container:Src, sense:Bool, fb:Fb<Contains>)
+family py.Contains(dst: Dst, item: Src, container: Src, sense: Bool, fb: Fb<Contains>)
   exits(next, raise, miss, again, redirect) generic(Generic);
 
 // A test and the jump on its result.  The branch is taken when the test's
 // answer is `sense`: the translator folds the inversion of `is not` and
 // `not in` into it.  x is the left operand, or the item of a membership.
-family TestBranch(x:Src, y:Src, test:Enum<BranchTest>, sense:Bool,
-                  target:NearHead, fb:Fb<Compare>)
-  exits(next, branch, raise, miss, again, redirect) generic(Generic)
-  events(BRANCH_LEFT, BRANCH_RIGHT) hot;
+family py.TestBranch(x: Src, y: Src, test: Enum<BranchTest>, sense: Bool, target: NearHead, fb: Fb<Compare>)
+  exits(next, branch, raise, miss, again, redirect) generic(Generic) events(BRANCH_LEFT, BRANCH_RIGHT) hot;
 
-point Compare.Done(current, next_head, clear) keep() spent(y, x) defs(dst);
-point Compare.Failed(current, site, pending) keep() spent(y, x) defs();
-point Identity.Done(current, next_head, clear) keep() spent(y, x) defs(dst);
-point Contains.Done(current, next_head, clear) keep() spent(container, item) defs(dst);
-point Contains.Failed(current, site, pending) keep() spent(container, item) defs();
-point TestBranch.Jumped(current, target, clear) keep() spent(y, x) defs();
-point TestBranch.Fell(current, next_head, clear) keep() spent(y, x) defs();
-point TestBranch.Failed(current, site, pending) keep() spent(y, x) defs();
+point py.Compare.Done(current, next_head, clear) keep() spent(y, x) defs(dst);
+
+point py.Compare.Failed(current, site, pending) keep() spent(y, x) defs();
+
+point py.Identity.Done(current, next_head, clear) keep() spent(y, x) defs(dst);
+
+point py.Contains.Done(current, next_head, clear) keep() spent(container, item) defs(dst);
+
+point py.Contains.Failed(current, site, pending) keep() spent(container, item) defs();
+
+point py.TestBranch.Jumped(current, target, clear) keep() spent(y, x) defs();
+
+point py.TestBranch.Fell(current, next_head, clear) keep() spent(y, x) defs();
+
+point py.TestBranch.Failed(current, site, pending) keep() spent(y, x) defs();
+
 // A branch event's callback failed: the operands were retired before it
-point TestBranch.Event(current, site, pending) keep() spent(y, x) defs();
+point py.TestBranch.Event(current, site, pending) keep() spent(y, x) defs();
 
 // Tests of the word's own immediates: they fold into a template
 
-extern primitive test_is_identity(t:Enum<BranchTest>) -> Bool
+extern primitive arith.TestIsIdentity(%t: Enum<BranchTest>)
+  -> Bool
   effects()
   c _PyRop_TestIsIdentity as bool
   evidence(
     review: "Reviewed CP. The word's test is IDENTITY.",
     contract: "A function of the immediate: no memory, no failure.");
 
-extern primitive test_is_contains(t:Enum<BranchTest>) -> Bool
+extern primitive arith.TestIsContains(%t: Enum<BranchTest>)
+  -> Bool
   effects()
   c _PyRop_TestIsContains as bool
   evidence(
@@ -59,21 +67,24 @@ extern primitive test_is_contains(t:Enum<BranchTest>) -> Bool
 
 // The relation of a compare test; any other test gives LT, which no arm
 // that asks for a relation reads from such a word
-extern primitive relation_of(t:Enum<BranchTest>) -> Enum<Relation>
+extern primitive arith.RelationOf(%t: Enum<BranchTest>)
+  -> Enum<Relation>
   effects()
   c _PyRop_RelationOf as scalar
   evidence(
     review: "Reviewed CP. TEST_LT to TEST_GE are LT to GE.",
     contract: "A function of the immediate: no memory, no failure.");
 
-extern primitive result_is_truth(r:Enum<CompareResult>) -> Bool
+extern primitive arith.ResultIsTruth(%r: Enum<CompareResult>)
+  -> Bool
   effects()
   c _PyRop_ResultIsTruth as bool
   evidence(
     review: "Reviewed CP. COMPARE_OP's oparg bit 16 converts the result to a bool.",
     contract: "A function of the immediate: no memory, no failure.");
 
-extern primitive equality_relation(r:Enum<Relation>) -> Bool
+extern primitive arith.EqualityRelation(%r: Enum<Relation>)
+  -> Bool
   effects()
   c _PyRop_EqualityRelation as bool
   evidence(
@@ -82,131 +93,135 @@ extern primitive equality_relation(r:Enum<Relation>) -> Bool
 
 // Identity
 
-extern primitive same_value(a:B, b:B) -> Bool
+extern primitive val.Same(%a: B, %b: B)
+  -> Bool
   effects()
   c PyValue_Is as bool
   evidence(
-    review: "Reviewed CP. pycore_value.h: operands are canonical, so identity is a"
-            "comparison of their words.",
+    review: "Reviewed CP. pycore_value.h: operands are canonical, so identity is a comparison of"
+            "their words.",
     contract: "No memory, no failure, no callback.");
 
 // Compare: the relation of two admitted pairs
 
-extern primitive both_inline_float(a:B, b:B) -> Bool
+extern primitive val.BothInlineFloat(%a: B, %b: B)
+  -> Bool
   effects()
   test(inline_float(a), inline_float(b))
   c _PyRop_BothInlineFloat as bool
   evidence(
-    review: "Reviewed CP. bytecodes.c _GUARD_TOS_FLOAT and _GUARD_NOS_FLOAT: inline"
-            "floats; a boxed float is a NaN and takes the generic arm.",
+    review: "Reviewed CP. bytecodes.c _GUARD_TOS_FLOAT and _GUARD_NOS_FLOAT: inline floats; a"
+            "boxed float is a NaN and takes the generic arm.",
     contract: "A test of the two words: no memory, no failure.");
 
-extern primitive compare_scaled(r:Enum<Relation>, a:Scaled51, b:Scaled51) -> Bool
+extern primitive arith.CompareScaled(%r: Enum<Relation>, %a: Scaled51, %b: Scaled51)
+  -> Bool
   effects()
   c _PyRop_CompareScaled as bool
   evidence(
-    review: "Reviewed CP. bytecodes.c _COMPARE_OP_INT: scaled values compare as the"
-            "values do.",
+    review: "Reviewed CP. bytecodes.c _COMPARE_OP_INT: scaled values compare as the values do.",
     contract: "Pure arithmetic on two int64 values.");
 
-extern primitive compare_floats(r:Enum<Relation>, a:B, b:B) -> Bool
+extern primitive arith.CompareFloats(%r: Enum<Relation>, %a: B, %b: B)
+  -> Bool
   effects()
   requires(inline_float(a), inline_float(b))
   c _PyRop_CompareFloats as bool
   evidence(
-    review: "Reviewed CP. bytecodes.c _COMPARE_OP_FLOAT: IEEE, so every relation but"
-            "NE is false when either is NaN.",
+    review: "Reviewed CP. bytecodes.c _COMPARE_OP_FLOAT: IEEE, so every relation but NE is false"
+            "when either is NaN.",
     contract: "Reads two inline floats: no memory, no failure.");
 
-extern primitive equal_strings(r:Enum<Relation>, a:B, b:B) -> Bool
+extern primitive obj.EqualStrings(%r: Enum<Relation>, %a: B, %b: B)
+  -> Bool
   effects(reads)
   requires(exact<str>(a), exact<str>(b))
   c _PyRop_EqualStrings as bool
   evidence(
-    review: "Reviewed CP. bytecodes.c _COMPARE_OP_STR: _PyUnicode_Equal, inverted for"
-            "NE.",
-    contract: "The relation is EQ or NE (asserted). Reads two exact strs: no memory,"
-              "no failure, no callback.");
+    review: "Reviewed CP. bytecodes.c _COMPARE_OP_STR: _PyUnicode_Equal, inverted for NE.",
+    contract: "The relation is EQ or NE (asserted). Reads two exact strs: no memory, no failure,"
+              "no callback.");
 
 // The rich comparison of any two values: the object it returns
-extern helper value_compare(r:Enum<Relation>, a:B, b:B)
-  cases(ok(z:O), err(e:Err))
+extern helper @value_compare(%r: Enum<Relation>, %a: B, %b: B)
+  cases(ok(%z: O), err(%e: Err))
   effects(runs_python, raises)
   c _PyRop_RichCompare as value_or_null
   evidence(
     review: "Reviewed CP. bytecodes.c _COMPARE_OP: _PyValue_RichCompare.",
-    contract: "Both operands borrowed on every path; the result owned, or NULL with"
-              "an exception set. Callbacks: arbitrary Python.");
+    contract: "Both operands borrowed on every path; the result owned, or NULL with an exception"
+              "set. Callbacks: arbitrary Python.");
 
 // The rich comparison converted to a truth value; the object it returns is
 // closed inside, before its conversion's error is raised, as _COMPARE_OP did
-extern helper value_compare_truth(r:Enum<Relation>, a:B, b:B)
-  cases(yes(), no(), err(e:Err))
+extern helper @value_compare_truth(%r: Enum<Relation>, %a: B, %b: B)
+  cases(yes(), no(), err(%e: Err))
   effects(runs_python, raises)
   c _PyRop_CompareTruth as int_truth
   evidence(
-    review: "Reviewed CP. bytecodes.c _COMPARE_OP with oparg & 16: _PyValue_IsTrue,"
-            "then PyValue_CLOSE of the rich result.",
-    contract: "Both operands borrowed on every path. Callbacks: the comparison,"
-              "__bool__ and __len__, and the finalizer of the result.");
+    review: "Reviewed CP. bytecodes.c _COMPARE_OP with oparg & 16: _PyValue_IsTrue, then"
+            "PyValue_CLOSE of the rich result.",
+    contract: "Both operands borrowed on every path. Callbacks: the comparison, __bool__ and"
+              "__len__, and the finalizer of the result.");
 
 // Contains: the container's kind and its test
 
-extern primitive exact_any_set(c:B) -> Bool
+extern primitive obj.ExactAnySet(%c: B)
+  -> Bool
   effects(reads)
   c _PyRop_ExactAnySet as bool
   evidence(
     review: "Reviewed CP. bytecodes.c _GUARD_TOS_ANY_SET: PyAnySet_CheckExact.",
     contract: "Reads the word and the type: no memory, no failure.");
 
-extern primitive exact_any_dict(c:B) -> Bool
+extern primitive obj.ExactAnyDict(%c: B)
+  -> Bool
   effects(reads)
   c _PyRop_ExactAnyDict as bool
   evidence(
     review: "Reviewed CP. bytecodes.c _GUARD_TOS_ANY_DICT: PyAnyDict_CheckExact.",
     contract: "Reads the word and the type: no memory, no failure.");
 
-extern primitive exact_sequence(c:B) -> Bool
+extern primitive obj.ExactSequence(%c: B)
+  -> Bool
   effects(reads)
   c _PyRop_ExactSequence as bool
   evidence(
-    review: "Reviewed CP. bytecodes.c _GUARD_TOS_STR_TUPLE_LIST: an exact str, tuple or"
-            "list.",
+    review: "Reviewed CP. bytecodes.c _GUARD_TOS_STR_TUPLE_LIST: an exact str, tuple or list.",
     contract: "Reads the word and the type: no memory, no failure.");
 
 // The membership tests; each reports yes, no or the exception.  The
 // container is the first parameter, as in the C functions.
-extern helper set_contains(c:B, item:B)
-  cases(yes(), no(), err(e:Err))
+extern helper @set_contains(%c: B, %item: B)
+  cases(yes(), no(), err(%e: Err))
   effects(runs_python, raises)
   c _PyRop_SetContains as int_truth
   evidence(
-    review: "Reviewed CP. bytecodes.c _CONTAINS_OP_SET: _PySet_Contains, which hashes"
-            "the item.",
-    contract: "The container is an exact set or frozenset (asserted), both borrowed."
-              "Callbacks: the item's __hash__ and __eq__.");
+    review: "Reviewed CP. bytecodes.c _CONTAINS_OP_SET: _PySet_Contains, which hashes the item.",
+    contract: "The container is an exact set or frozenset (asserted), both borrowed. Callbacks:"
+              "the item's __hash__ and __eq__.");
 
-extern helper dict_contains(c:B, item:B)
-  cases(yes(), no(), err(e:Err))
+extern helper @dict_contains(%c: B, %item: B)
+  cases(yes(), no(), err(%e: Err))
   effects(runs_python, raises)
   c _PyRop_DictContains as int_truth
   evidence(
     review: "Reviewed CP. bytecodes.c _CONTAINS_OP_DICT: _PyDict_ContainsValue.",
-    contract: "The container is an exact dict (asserted), both borrowed. Callbacks:"
-              "the item's __hash__ and __eq__.");
+    contract: "The container is an exact dict (asserted), both borrowed. Callbacks: the item's"
+              "__hash__ and __eq__.");
 
-extern helper sequence_contains(c:B, item:B)
-  cases(yes(), no(), err(e:Err))
+extern helper @sequence_contains(%c: B, %item: B)
+  cases(yes(), no(), err(%e: Err))
   effects(runs_python, raises)
   c _PyRop_SequenceContains as int_truth
   evidence(
-    review: "Reviewed CP. bytecodes.c _CONTAINS_OP_SEQUENCE: the exact type's contains"
-            "slot, called by value.",
-    contract: "The container is an exact str, tuple or list (asserted), both borrowed."
-              "Callbacks: the items' __eq__.");
+    review: "Reviewed CP. bytecodes.c _CONTAINS_OP_SEQUENCE: the exact type's contains slot,"
+            "called by value.",
+    contract: "The container is an exact str, tuple or list (asserted), both borrowed. Callbacks:"
+              "the items' __eq__.");
 
-extern helper value_contains(c:B, item:B)
-  cases(yes(), no(), err(e:Err))
+extern helper @value_contains(%c: B, %item: B)
+  cases(yes(), no(), err(%e: Err))
   effects(runs_python, raises)
   c _PyRop_ValueContains as int_truth
   evidence(
@@ -216,840 +231,796 @@ extern helper value_contains(c:B, item:B)
 // The test macros.  Each calls its row once on the anchored operands, checks
 // that no callback moved the frame, and answers as the row does.
 
-macro compare_test_at_origin(relation:Enum<Relation>, a:Anchors)
-  cases(yes(), no(), err(e:Err))
+macro frame.CompareTestAtOrigin(%relation: Enum<Relation>, %a: Anchors)
+  cases(yes(), no(), err(%e: Err))
   effects(runs_python, raises)
   feedback()
   borrows(a)
 {
-  entry():
-    call value_compare_truth(relation, arg(a, 0), arg(a, 1)) {
-      yes -> Yes();
-      no -> No();
-      err -> Failed();
-    }
-  Yes():
-    goto Said(true);
-  No():
-    goto Said(false);
-  Said(hit:Bool):
-    branch hit -> Is(), Not();
-  Is():
-    exit yes();
-  Not():
-    exit no();
-  Failed(e:Err):
-    exit err(e);
+^entry:
+  %arg = call.Leaf @arg(%a, 0) : B
+  %arg1 = call.Leaf @arg(%a, 1) : B
+  call.Leaf @value_compare_truth(%relation, %arg, %arg1) -> yes ^Yes, no ^No, err ^Failed
+^Yes:
+  cf.Goto ^Said(true)
+^No:
+  cf.Goto ^Said(false)
+^Said(%hit: Bool):
+  cf.Branch %hit -> ^Is, ^Not
+^Is:
+  cf.Exit yes
+^Not:
+  cf.Exit no
+^Failed(%e: Err):
+  cf.Exit err(%e)
 }
 
 // The comparison's value: the rich result, or its bool
-macro compare_at_origin(relation:Enum<Relation>, result:Enum<CompareResult>,
-                        a:Anchors)
-  cases(ok(z:O), err(e:Err))
+macro frame.CompareAtOrigin(%relation: Enum<Relation>, %result: Enum<CompareResult>, %a: Anchors)
+  cases(ok(%z: O), err(%e: Err))
   effects(runs_python, raises, releases)
   feedback()
   borrows(a)
 {
-  entry():
-    branch result_is_truth(result) -> Truth(), Rich();
-  Rich():
-    call value_compare(relation, arg(a, 0), arg(a, 1)) {
-      ok -> Check();
-      err -> Failed();
-    }
-  Check(value:O):
-    exit ok(value);
-  Truth():
-    call compare_test_at_origin(relation, a) {
-      yes -> Yes();
-      no -> No();
-      err -> Failed();
-    }
-  Yes():
-    exit ok(truth_object(true, false));
-  No():
-    exit ok(truth_object(false, false));
-  Failed(e:Err):
-    exit err(e);
+^entry:
+  %result_is_truth = arith.ResultIsTruth %result : Bool
+  cf.Branch %result_is_truth -> ^Truth, ^Rich
+^Rich:
+  %arg = call.Leaf @arg(%a, 0) : B
+  %arg1 = call.Leaf @arg(%a, 1) : B
+  call.Leaf @value_compare(%relation, %arg, %arg1) -> ok ^Check, err ^Failed
+^Check(%value: O):
+  cf.Exit ok(%value)
+^Truth:
+  frame.CompareTestAtOrigin %relation, %a -> yes ^Yes, no ^No, err ^Failed
+^Yes:
+  %truth_object = val.TruthObject true, false : O
+  cf.Exit ok(%truth_object)
+^No:
+  %truth_object1 = val.TruthObject false, false : O
+  cf.Exit ok(%truth_object1)
+^Failed(%e: Err):
+  cf.Exit err(%e)
 }
 
-macro set_test_at_origin(a:Anchors)
-  cases(yes(), no(), err(e:Err))
+macro frame.SetTestAtOrigin(%a: Anchors)
+  cases(yes(), no(), err(%e: Err))
   effects(runs_python, raises)
   feedback()
   borrows(a)
 {
-  entry():
-    call set_contains(arg(a, 1), arg(a, 0)) {
-      yes -> Yes();
-      no -> No();
-      err -> Failed();
-    }
-  Yes():
-    goto Said(true);
-  No():
-    goto Said(false);
-  Said(hit:Bool):
-    branch hit -> Is(), Not();
-  Is():
-    exit yes();
-  Not():
-    exit no();
-  Failed(e:Err):
-    exit err(e);
+^entry:
+  %arg = call.Leaf @arg(%a, 1) : B
+  %arg1 = call.Leaf @arg(%a, 0) : B
+  call.Leaf @set_contains(%arg, %arg1) -> yes ^Yes, no ^No, err ^Failed
+^Yes:
+  cf.Goto ^Said(true)
+^No:
+  cf.Goto ^Said(false)
+^Said(%hit: Bool):
+  cf.Branch %hit -> ^Is, ^Not
+^Is:
+  cf.Exit yes
+^Not:
+  cf.Exit no
+^Failed(%e: Err):
+  cf.Exit err(%e)
 }
 
-macro dict_test_at_origin(a:Anchors)
-  cases(yes(), no(), err(e:Err))
+macro frame.DictTestAtOrigin(%a: Anchors)
+  cases(yes(), no(), err(%e: Err))
   effects(runs_python, raises)
   feedback()
   borrows(a)
 {
-  entry():
-    call dict_contains(arg(a, 1), arg(a, 0)) {
-      yes -> Yes();
-      no -> No();
-      err -> Failed();
-    }
-  Yes():
-    goto Said(true);
-  No():
-    goto Said(false);
-  Said(hit:Bool):
-    branch hit -> Is(), Not();
-  Is():
-    exit yes();
-  Not():
-    exit no();
-  Failed(e:Err):
-    exit err(e);
+^entry:
+  %arg = call.Leaf @arg(%a, 1) : B
+  %arg1 = call.Leaf @arg(%a, 0) : B
+  call.Leaf @dict_contains(%arg, %arg1) -> yes ^Yes, no ^No, err ^Failed
+^Yes:
+  cf.Goto ^Said(true)
+^No:
+  cf.Goto ^Said(false)
+^Said(%hit: Bool):
+  cf.Branch %hit -> ^Is, ^Not
+^Is:
+  cf.Exit yes
+^Not:
+  cf.Exit no
+^Failed(%e: Err):
+  cf.Exit err(%e)
 }
 
-macro sequence_test_at_origin(a:Anchors)
-  cases(yes(), no(), err(e:Err))
+macro frame.SequenceTestAtOrigin(%a: Anchors)
+  cases(yes(), no(), err(%e: Err))
   effects(runs_python, raises)
   feedback()
   borrows(a)
 {
-  entry():
-    call sequence_contains(arg(a, 1), arg(a, 0)) {
-      yes -> Yes();
-      no -> No();
-      err -> Failed();
-    }
-  Yes():
-    goto Said(true);
-  No():
-    goto Said(false);
-  Said(hit:Bool):
-    branch hit -> Is(), Not();
-  Is():
-    exit yes();
-  Not():
-    exit no();
-  Failed(e:Err):
-    exit err(e);
+^entry:
+  %arg = call.Leaf @arg(%a, 1) : B
+  %arg1 = call.Leaf @arg(%a, 0) : B
+  call.Leaf @sequence_contains(%arg, %arg1) -> yes ^Yes, no ^No, err ^Failed
+^Yes:
+  cf.Goto ^Said(true)
+^No:
+  cf.Goto ^Said(false)
+^Said(%hit: Bool):
+  cf.Branch %hit -> ^Is, ^Not
+^Is:
+  cf.Exit yes
+^Not:
+  cf.Exit no
+^Failed(%e: Err):
+  cf.Exit err(%e)
 }
 
-macro contains_test_at_origin(a:Anchors)
-  cases(yes(), no(), err(e:Err))
+macro frame.ContainsTestAtOrigin(%a: Anchors)
+  cases(yes(), no(), err(%e: Err))
   effects(runs_python, raises)
   feedback()
   borrows(a)
 {
-  entry():
-    call value_contains(arg(a, 1), arg(a, 0)) {
-      yes -> Yes();
-      no -> No();
-      err -> Failed();
-    }
-  Yes():
-    goto Said(true);
-  No():
-    goto Said(false);
-  Said(hit:Bool):
-    branch hit -> Is(), Not();
-  Is():
-    exit yes();
-  Not():
-    exit no();
-  Failed(e:Err):
-    exit err(e);
+^entry:
+  %arg = call.Leaf @arg(%a, 1) : B
+  %arg1 = call.Leaf @arg(%a, 0) : B
+  call.Leaf @value_contains(%arg, %arg1) -> yes ^Yes, no ^No, err ^Failed
+^Yes:
+  cf.Goto ^Said(true)
+^No:
+  cf.Goto ^Said(false)
+^Said(%hit: Bool):
+  cf.Branch %hit -> ^Is, ^Not
+^Is:
+  cf.Exit yes
+^Not:
+  cf.Exit no
+^Failed(%e: Err):
+  cf.Exit err(%e)
 }
 
 // Adaptation (addendum section 2)
 
 // The kind of a container, from its type alone
-extern helper classify_contains(c:B)
+extern helper @classify_contains(%c: B)
   cases(set(), dict(), sequence(), none())
   effects(reads)
   c _PyRop_ClassifyContains as case_index
   evidence(
-    review: "Reviewed CP. specialize.c _Py_Specialize_ContainsOp: an exact dict, set or"
-            "frozenset, or an exact str, tuple or list.",
+    review: "Reviewed CP. specialize.c _Py_Specialize_ContainsOp: an exact dict, set or frozenset,"
+            "or an exact str, tuple or list.",
     contract: "Reads the container's type. No memory, no Python, no failure.");
 
-macro adapt_before_use_compare(f:Fb<Compare>, x:Src, y:Src, relation:Enum<Relation>)
-  cases(run(), changed(t:Ticket<Compare>))
+macro fb.AdaptBeforeUseCompare(%f: Fb<Compare>, x: Src, y: Src, %relation: Enum<Relation>)
+  cases(run(), changed(%t: Ticket<Compare>))
   effects(reads, writes, allocates)
   feedback(read(entry), write(entry), write(handler))
 {
-  entry():
-    call tick(f) {
-      quiet -> Run();
-      due -> Sample();
-    }
-  Sample():
-    branch both_inline_int(use(x), use(y)) -> ChosenInt(), TryFloat();
-  ChosenInt():
-    let ci:Candidate<Compare> = candidate(Compare.Int);
-    call install(site, f, ci) {
-      changed -> Changed();
-      same -> Run();
-      blocked -> Run();
-    }
-  TryFloat():
-    branch both_inline_float(use(x), use(y)) -> ChosenFloat(), TryStr();
-  ChosenFloat():
-    let cf:Candidate<Compare> = candidate(Compare.Float);
-    call install(site, f, cf) {
-      changed -> Changed();
-      same -> Run();
-      blocked -> Run();
-    }
-  TryStr():
-    branch both_exact_str(use(x), use(y)) -> TryEquality(), NoArm();
-  TryEquality():
-    branch equality_relation(relation) -> ChosenStr(), NoArm();
-  ChosenStr():
-    let cs:Candidate<Compare> = candidate(Compare.Str);
-    call install(site, f, cs) {
-      changed -> Changed();
-      same -> Run();
-      blocked -> Run();
-    }
-  NoArm():
-    let _:Unit = backoff(f);
-    exit run();
-  Changed(t:Ticket<Compare>):
-    exit changed(t);
-  Run():
-    exit run();
+^entry:
+  call.Leaf @tick(%f) -> quiet ^Run, cold due ^Sample
+^Sample:
+  %x_v = frame.Use x : B
+  %y_v = frame.Use y : B
+  %both_inline_int = val.BothInlineInt %x_v, %y_v : Bool
+  cf.Branch %both_inline_int -> ^ChosenInt, ^TryFloat
+^ChosenInt:
+  %ci = fb.Candidate py.Compare.Int : Candidate<Compare>
+  call.Leaf @install(%site, %f, %ci) -> changed ^Changed, same ^Run, blocked ^Run
+^TryFloat:
+  %x_v1 = frame.Use x : B
+  %y_v1 = frame.Use y : B
+  %both_inline_float = val.BothInlineFloat %x_v1, %y_v1 : Bool
+  cf.Branch %both_inline_float -> ^ChosenFloat, ^TryStr
+^ChosenFloat:
+  %cf = fb.Candidate py.Compare.Float : Candidate<Compare>
+  call.Leaf @install(%site, %f, %cf) -> changed ^Changed, same ^Run, blocked ^Run
+^TryStr:
+  %x_v2 = frame.Use x : B
+  %y_v2 = frame.Use y : B
+  %both_exact_str = obj.BothExactStr %x_v2, %y_v2 : Bool
+  cf.Branch %both_exact_str -> ^TryEquality, ^NoArm
+^TryEquality:
+  %equality_relation = arith.EqualityRelation %relation : Bool
+  cf.Branch %equality_relation -> ^ChosenStr, ^NoArm
+^ChosenStr:
+  %cs = fb.Candidate py.Compare.Str : Candidate<Compare>
+  call.Leaf @install(%site, %f, %cs) -> changed ^Changed, same ^Run, blocked ^Run
+^NoArm:
+  call.Leaf @backoff(%f) : Unit
+  cf.Exit run
+^Changed(%t: Ticket<Compare>):
+  cf.Exit changed(%t)
+^Run:
+  cf.Exit run
 }
 
-macro adapt_before_use_contains(f:Fb<Contains>, item:Src, container:Src)
-  cases(run(), changed(t:Ticket<Contains>))
+macro fb.AdaptBeforeUseContains(%f: Fb<Contains>, item: Src, container: Src)
+  cases(run(), changed(%t: Ticket<Contains>))
   effects(reads, writes, allocates)
   feedback(read(entry), write(entry), write(handler))
 {
-  entry():
-    call tick(f) {
-      quiet -> Run();
-      due -> Sample();
-    }
-  Sample():
-    call classify_contains(use(container)) {
-      set -> ChosenSet();
-      dict -> ChosenDict();
-      sequence -> NoArm();
-      none -> NoArm();
-    }
-  ChosenSet():
-    let cs:Candidate<Contains> = candidate(Contains.Set);
-    call install(site, f, cs) {
-      changed -> Changed();
-      same -> Run();
-      blocked -> Run();
-    }
-  ChosenDict():
-    let cd:Candidate<Contains> = candidate(Contains.Dict);
-    call install(site, f, cd) {
-      changed -> Changed();
-      same -> Run();
-      blocked -> Run();
-    }
-  NoArm():
-    let _:Unit = backoff(f);
-    exit run();
-  Changed(t:Ticket<Contains>):
-    exit changed(t);
-  Run():
-    exit run();
+^entry:
+  call.Leaf @tick(%f) -> quiet ^Run, cold due ^Sample
+^Sample:
+  %container_v = frame.Use container : B
+  call.Leaf @classify_contains(%container_v) ->
+      set ^ChosenSet,
+      dict ^ChosenDict,
+      sequence ^NoArm,
+      none ^NoArm
+^ChosenSet:
+  %cs = fb.Candidate py.Contains.Set : Candidate<Contains>
+  call.Leaf @install(%site, %f, %cs) -> changed ^Changed, same ^Run, blocked ^Run
+^ChosenDict:
+  %cd = fb.Candidate py.Contains.Dict : Candidate<Contains>
+  call.Leaf @install(%site, %f, %cd) -> changed ^Changed, same ^Run, blocked ^Run
+^NoArm:
+  call.Leaf @backoff(%f) : Unit
+  cf.Exit run
+^Changed(%t: Ticket<Contains>):
+  cf.Exit changed(%t)
+^Run:
+  cf.Exit run
 }
 
 // A fused test chooses among the arms of either kind of test
-macro adapt_before_use_test(f:Fb<Compare>, x:Src, y:Src, test:Enum<BranchTest>)
-  cases(run(), changed(t:Ticket<Compare>))
+macro fb.AdaptBeforeUseTest(%f: Fb<Compare>, x: Src, y: Src, %test: Enum<BranchTest>)
+  cases(run(), changed(%t: Ticket<Compare>))
   effects(reads, writes, allocates)
   feedback(read(entry), write(entry), write(handler))
 {
-  entry():
-    call tick(f) {
-      quiet -> Run();
-      due -> Sample();
-    }
-  Sample():
-    branch test_is_contains(test) -> Contained(), Compared();
-  Contained():
-    call classify_contains(use(y)) {
-      set -> ChosenSet();
-      dict -> ChosenDict();
-      sequence -> ChosenSequence();
-      none -> NoArm();
-    }
-  ChosenSet():
-    let cs:Candidate<Compare> = candidate(TestBranch.Set);
-    call install(site, f, cs) {
-      changed -> Changed();
-      same -> Run();
-      blocked -> Run();
-    }
-  ChosenDict():
-    let cd:Candidate<Compare> = candidate(TestBranch.Dict);
-    call install(site, f, cd) {
-      changed -> Changed();
-      same -> Run();
-      blocked -> Run();
-    }
-  ChosenSequence():
-    let cq:Candidate<Compare> = candidate(TestBranch.Sequence);
-    call install(site, f, cq) {
-      changed -> Changed();
-      same -> Run();
-      blocked -> Run();
-    }
-  Compared():
-    branch both_inline_int(use(x), use(y)) -> ChosenInt(), TryFloat();
-  ChosenInt():
-    let ci:Candidate<Compare> = candidate(TestBranch.Int);
-    call install(site, f, ci) {
-      changed -> Changed();
-      same -> Run();
-      blocked -> Run();
-    }
-  TryFloat():
-    branch both_inline_float(use(x), use(y)) -> ChosenFloat(), TryStr();
-  ChosenFloat():
-    let cf:Candidate<Compare> = candidate(TestBranch.Float);
-    call install(site, f, cf) {
-      changed -> Changed();
-      same -> Run();
-      blocked -> Run();
-    }
-  TryStr():
-    branch both_exact_str(use(x), use(y)) -> TryEquality(), NoArm();
-  TryEquality():
-    branch equality_relation(relation_of(test)) -> ChosenStr(), NoArm();
-  ChosenStr():
-    let cs2:Candidate<Compare> = candidate(TestBranch.Str);
-    call install(site, f, cs2) {
-      changed -> Changed();
-      same -> Run();
-      blocked -> Run();
-    }
-  NoArm():
-    let _:Unit = backoff(f);
-    exit run();
-  Changed(t:Ticket<Compare>):
-    exit changed(t);
-  Run():
-    exit run();
+^entry:
+  call.Leaf @tick(%f) -> quiet ^Run, cold due ^Sample
+^Sample:
+  %test_is_contains = arith.TestIsContains %test : Bool
+  cf.Branch %test_is_contains -> ^Contained, ^Compared
+^Contained:
+  %y_v = frame.Use y : B
+  call.Leaf @classify_contains(%y_v) ->
+      set ^ChosenSet,
+      dict ^ChosenDict,
+      sequence ^ChosenSequence,
+      none ^NoArm
+^ChosenSet:
+  %cs = fb.Candidate py.TestBranch.Set : Candidate<Compare>
+  call.Leaf @install(%site, %f, %cs) -> changed ^Changed, same ^Run, blocked ^Run
+^ChosenDict:
+  %cd = fb.Candidate py.TestBranch.Dict : Candidate<Compare>
+  call.Leaf @install(%site, %f, %cd) -> changed ^Changed, same ^Run, blocked ^Run
+^ChosenSequence:
+  %cq = fb.Candidate py.TestBranch.Sequence : Candidate<Compare>
+  call.Leaf @install(%site, %f, %cq) -> changed ^Changed, same ^Run, blocked ^Run
+^Compared:
+  %x_v = frame.Use x : B
+  %y_v1 = frame.Use y : B
+  %both_inline_int = val.BothInlineInt %x_v, %y_v1 : Bool
+  cf.Branch %both_inline_int -> ^ChosenInt, ^TryFloat
+^ChosenInt:
+  %ci = fb.Candidate py.TestBranch.Int : Candidate<Compare>
+  call.Leaf @install(%site, %f, %ci) -> changed ^Changed, same ^Run, blocked ^Run
+^TryFloat:
+  %x_v1 = frame.Use x : B
+  %y_v2 = frame.Use y : B
+  %both_inline_float = val.BothInlineFloat %x_v1, %y_v2 : Bool
+  cf.Branch %both_inline_float -> ^ChosenFloat, ^TryStr
+^ChosenFloat:
+  %cf = fb.Candidate py.TestBranch.Float : Candidate<Compare>
+  call.Leaf @install(%site, %f, %cf) -> changed ^Changed, same ^Run, blocked ^Run
+^TryStr:
+  %x_v2 = frame.Use x : B
+  %y_v3 = frame.Use y : B
+  %both_exact_str = obj.BothExactStr %x_v2, %y_v3 : Bool
+  cf.Branch %both_exact_str -> ^TryEquality, ^NoArm
+^TryEquality:
+  %relation_of = arith.RelationOf %test : Enum<Relation>
+  %equality_relation = arith.EqualityRelation %relation_of : Bool
+  cf.Branch %equality_relation -> ^ChosenStr, ^NoArm
+^ChosenStr:
+  %cs2 = fb.Candidate py.TestBranch.Str : Candidate<Compare>
+  call.Leaf @install(%site, %f, %cs2) -> changed ^Changed, same ^Run, blocked ^Run
+^NoArm:
+  call.Leaf @backoff(%f) : Unit
+  cf.Exit run
+^Changed(%t: Ticket<Compare>):
+  cf.Exit changed(%t)
+^Run:
+  cf.Exit run
 }
 
 // Compare: an arm per relation (`over(relation: ...)`), the relation its
 // constant
 
-arm Compare.Int shared over(relation: LT, LE, EQ, NE, GT, GE)
+arm py.Compare.Int shared over(relation: LT, LE, EQ, NE, GT, GE)
   effects(writes, releases on (dst))
   feedback()
   exits(next, miss)
   ensures(next.exact<bool>(dst))
 {
-  entry():
-    let l:B = use(x);
-    let r:B = use(y);
-    guard both_inline_int(l, r) else miss;
-    goto Finish(truth_object(compare_scaled(relation, int_scaled(l), int_scaled(r)), false));
-  Finish(z:O):
-    publish [dst = z] retire [spent(y), spent(x), old(dst)] at Compare.Done;
-    exit next();
+^entry:
+  %l = frame.Use x : B
+  %r = frame.Use y : B
+  %both_inline_int = val.BothInlineInt %l, %r : Bool
+  cf.Check %both_inline_int
+  %int_scaled = val.IntScaled %l : Scaled51
+  %int_scaled1 = val.IntScaled %r : Scaled51
+  %compare_scaled = arith.CompareScaled %relation, %int_scaled, %int_scaled1 : Bool
+  %truth_object = val.TruthObject %compare_scaled, false : O
+  cf.Goto ^Finish(%truth_object)
+^Finish(%z: O):
+  frame.Publish {dst = %z} retire [spent y, spent x, old dst] at py.Compare.Done
+  cf.Exit next
 }
 
-arm Compare.Float shared over(relation: LT, LE, EQ, NE, GT, GE)
+arm py.Compare.Float shared over(relation: LT, LE, EQ, NE, GT, GE)
   effects(writes, releases on (dst))
   feedback()
   exits(next, miss)
   ensures(next.exact<bool>(dst))
 {
-  entry():
-    let l:B = use(x);
-    let r:B = use(y);
-    guard both_inline_float(l, r) else miss;
-    goto Finish(truth_object(compare_floats(relation, l, r), false));
-  Finish(z:O):
-    publish [dst = z] retire [spent(y), spent(x), old(dst)] at Compare.Done;
-    exit next();
+^entry:
+  %l = frame.Use x : B
+  %r = frame.Use y : B
+  %both_inline_float = val.BothInlineFloat %l, %r : Bool
+  cf.Check %both_inline_float
+  %compare_floats = arith.CompareFloats %relation, %l, %r : Bool
+  %truth_object = val.TruthObject %compare_floats, false : O
+  cf.Goto ^Finish(%truth_object)
+^Finish(%z: O):
+  frame.Publish {dst = %z} retire [spent y, spent x, old dst] at py.Compare.Done
+  cf.Exit next
 }
 
 // Only the equality relations: the order of strings is the generic arm's
-arm Compare.Str shared over(relation: EQ, NE)
+arm py.Compare.Str shared over(relation: EQ, NE)
   effects(reads, writes, releases on (dst))
   feedback()
   exits(next, miss)
   ensures(next.exact<bool>(dst))
 {
-  entry():
-    let l:B = use(x);
-    let r:B = use(y);
-    guard both_exact_str(l, r) else miss;
-    goto Finish(truth_object(equal_strings(relation, l, r), false));
-  Finish(z:O):
-    publish [dst = z] retire [spent(y), spent(x), old(dst)] at Compare.Done;
-    exit next();
+^entry:
+  %l = frame.Use x : B
+  %r = frame.Use y : B
+  %both_exact_str = obj.BothExactStr %l, %r : Bool
+  cf.Check %both_exact_str
+  %equal_strings = obj.EqualStrings %relation, %l, %r : Bool
+  %truth_object = val.TruthObject %equal_strings, false : O
+  cf.Goto ^Finish(%truth_object)
+^Finish(%z: O):
+  frame.Publish {dst = %z} retire [spent y, spent x, old dst] at py.Compare.Done
+  cf.Exit next
 }
 
-arm Compare.Generic shared
+arm py.Compare.Generic shared
   effects(reads, runs_python, writes, releases on (dst), raises)
   feedback(read(entry), write(entry), write(handler))
   exits(next, again, raise)
 {
-  entry():
-    call adapt_before_use_compare(fb, x, y, relation) {
-      run -> Run();
-      changed -> Retry();
-    }
-  Retry(tk:Ticket<Compare>):
-    exit again(tk);
-  Run():
-    let a:Anchors = anchor_for_call([x, y]);
-    call compare_at_origin(relation, result, a) {
-      ok -> Finish();
-      err -> Failed();
-    }
-  Finish(z:O):
-    publish [dst = z] retire [roots(a), spent(y), spent(x), old(dst)] at Compare.Done;
-    exit next();
-  Failed(e:Err):
-    let saved:Err = retire_failed_call(a, [y, x], e);
-    exit raise(Compare.Failed, saved);
+^entry:
+  fb.AdaptBeforeUseCompare %fb, x, y, %relation -> run ^Run, changed ^Retry
+^Retry(%tk: Ticket<Compare>):
+  cf.Exit again(%tk)
+^Run:
+  %a = call.Leaf @anchor_for_call([x, y]) : Anchors
+  frame.CompareAtOrigin %relation, %result, %a -> ok ^Finish, err ^Failed
+^Finish(%z: O):
+  frame.Publish {dst = %z} retire [roots %a, spent y, spent x, old dst] at py.Compare.Done
+  cf.Exit next
+^Failed(%e: Err):
+  %saved = call.Leaf @retire_failed_call(%a, [y, x], %e) : Err
+  cf.Raise py.Compare.Failed, %saved
 }
 
 // Identity
 
-arm Identity.Test inline
+arm py.Identity.Test inline
   effects(reads, writes, releases on (dst), runs_python)
   feedback()
   exits(next)
 {
-  entry():
-    let l:B = use(x);
-    let r:B = use(y);
-    goto Finish(truth_object(same_value(l, r), sense));
-  Finish(z:O):
-    publish [dst = z] retire [spent(y), spent(x), old(dst)] at Identity.Done;
-    exit next();
+^entry:
+  %l = frame.Use x : B
+  %r = frame.Use y : B
+  %same = val.Same %l, %r : Bool
+  %truth_object = val.TruthObject %same, %sense : O
+  cf.Goto ^Finish(%truth_object)
+^Finish(%z: O):
+  frame.Publish {dst = %z} retire [spent y, spent x, old dst] at py.Identity.Done
+  cf.Exit next
 }
 
 // Contains
 
-arm Contains.Set shared
+arm py.Contains.Set shared
   effects(reads, runs_python, writes, releases on (dst), raises)
   feedback()
   exits(next, miss, raise)
 {
-  entry():
-    guard exact_any_set(use(container)) else miss;
-    let a:Anchors = anchor_for_call([item, container]);
-    call set_test_at_origin(a) {
-      yes -> Yes();
-      no -> No();
-      err -> Failed();
-    }
-  Yes():
-    goto Finish(truth_object(true, sense));
-  No():
-    goto Finish(truth_object(false, sense));
-  Finish(z:O):
-    publish [dst = z] retire [roots(a), spent(container), spent(item), old(dst)] at Contains.Done;
-    exit next();
-  Failed(e:Err):
-    let saved:Err = retire_failed_call(a, [container, item], e);
-    exit raise(Contains.Failed, saved);
+^entry:
+  %container_v = frame.Use container : B
+  %exact_any_set = obj.ExactAnySet %container_v : Bool
+  cf.Check %exact_any_set
+  %a = call.Leaf @anchor_for_call([item, container]) : Anchors
+  frame.SetTestAtOrigin %a -> yes ^Yes, no ^No, err ^Failed
+^Yes:
+  %truth_object = val.TruthObject true, %sense : O
+  cf.Goto ^Finish(%truth_object)
+^No:
+  %truth_object1 = val.TruthObject false, %sense : O
+  cf.Goto ^Finish(%truth_object1)
+^Finish(%z: O):
+  frame.Publish {dst = %z} retire [roots %a, spent container, spent item,
+      old dst] at py.Contains.Done
+  cf.Exit next
+^Failed(%e: Err):
+  %saved = call.Leaf @retire_failed_call(%a, [container, item], %e) : Err
+  cf.Raise py.Contains.Failed, %saved
 }
 
-arm Contains.Dict shared
+arm py.Contains.Dict shared
   effects(reads, runs_python, writes, releases on (dst), raises)
   feedback()
   exits(next, miss, raise)
 {
-  entry():
-    guard exact_any_dict(use(container)) else miss;
-    let a:Anchors = anchor_for_call([item, container]);
-    call dict_test_at_origin(a) {
-      yes -> Yes();
-      no -> No();
-      err -> Failed();
-    }
-  Yes():
-    goto Finish(truth_object(true, sense));
-  No():
-    goto Finish(truth_object(false, sense));
-  Finish(z:O):
-    publish [dst = z] retire [roots(a), spent(container), spent(item), old(dst)] at Contains.Done;
-    exit next();
-  Failed(e:Err):
-    let saved:Err = retire_failed_call(a, [container, item], e);
-    exit raise(Contains.Failed, saved);
+^entry:
+  %container_v = frame.Use container : B
+  %exact_any_dict = obj.ExactAnyDict %container_v : Bool
+  cf.Check %exact_any_dict
+  %a = call.Leaf @anchor_for_call([item, container]) : Anchors
+  frame.DictTestAtOrigin %a -> yes ^Yes, no ^No, err ^Failed
+^Yes:
+  %truth_object = val.TruthObject true, %sense : O
+  cf.Goto ^Finish(%truth_object)
+^No:
+  %truth_object1 = val.TruthObject false, %sense : O
+  cf.Goto ^Finish(%truth_object1)
+^Finish(%z: O):
+  frame.Publish {dst = %z} retire [roots %a, spent container, spent item,
+      old dst] at py.Contains.Done
+  cf.Exit next
+^Failed(%e: Err):
+  %saved = call.Leaf @retire_failed_call(%a, [container, item], %e) : Err
+  cf.Raise py.Contains.Failed, %saved
 }
 
-arm Contains.Generic shared
+arm py.Contains.Generic shared
   effects(reads, runs_python, writes, releases on (dst), raises)
   feedback(read(entry), write(entry), write(handler))
   exits(next, again, raise)
 {
-  entry():
-    call adapt_before_use_contains(fb, item, container) {
-      run -> Run();
-      changed -> Retry();
-    }
-  Retry(tk:Ticket<Contains>):
-    exit again(tk);
-  Run():
-    let a:Anchors = anchor_for_call([item, container]);
-    call contains_test_at_origin(a) {
-      yes -> Yes();
-      no -> No();
-      err -> Failed();
-    }
-  Yes():
-    goto Finish(truth_object(true, sense));
-  No():
-    goto Finish(truth_object(false, sense));
-  Finish(z:O):
-    publish [dst = z] retire [roots(a), spent(container), spent(item), old(dst)] at Contains.Done;
-    exit next();
-  Failed(e:Err):
-    let saved:Err = retire_failed_call(a, [container, item], e);
-    exit raise(Contains.Failed, saved);
+^entry:
+  fb.AdaptBeforeUseContains %fb, item, container -> run ^Run, changed ^Retry
+^Retry(%tk: Ticket<Contains>):
+  cf.Exit again(%tk)
+^Run:
+  %a = call.Leaf @anchor_for_call([item, container]) : Anchors
+  frame.ContainsTestAtOrigin %a -> yes ^Yes, no ^No, err ^Failed
+^Yes:
+  %truth_object = val.TruthObject true, %sense : O
+  cf.Goto ^Finish(%truth_object)
+^No:
+  %truth_object1 = val.TruthObject false, %sense : O
+  cf.Goto ^Finish(%truth_object1)
+^Finish(%z: O):
+  frame.Publish {dst = %z} retire [roots %a, spent container, spent item,
+      old dst] at py.Contains.Done
+  cf.Exit next
+^Failed(%e: Err):
+  %saved = call.Leaf @retire_failed_call(%a, [container, item], %e) : Err
+  cf.Raise py.Contains.Failed, %saved
 }
 
 // TestBranch: the same tests, then the edge
 
-arm TestBranch.Identity inline over(locals: TT; rest)
+arm py.TestBranch.Identity inline over(locals: TT; rest)
   effects(reads, writes, releases, runs_python)
   feedback()
   exits(next, branch)
 {
-  entry():
-    let l:B = use(x);
-    let r:B = use(y);
-    goto Test(same_value(l, r));
-  Test(hit:Bool):
-    branch same_bool(sense, hit) -> Taken(), Fall();
-  Taken():
-    publish [] retire [spent(y), spent(x)] at TestBranch.Jumped;
-    exit branch(target);
-  Fall():
-    publish [] retire [spent(y), spent(x)] at TestBranch.Fell;
-    exit next();
+^entry:
+  %l = frame.Use x : B
+  %r = frame.Use y : B
+  %same = val.Same %l, %r : Bool
+  cf.Goto ^Test(%same)
+^Test(%hit: Bool):
+  %same_bool = arith.SameBool %sense, %hit : Bool
+  cf.Branch %same_bool -> ^Taken, ^Fall
+^Taken:
+  frame.Publish {} retire [spent y, spent x] at py.TestBranch.Jumped
+  cf.Exit branch(%target)
+^Fall:
+  frame.Publish {} retire [spent y, spent x] at py.TestBranch.Fell
+  cf.Exit next
 }
 
 // The compare tests: an arm per test (`over(test: ...)`), the test its
 // constant; the sense stays the word's
-arm TestBranch.Int shared over(test: TEST_LT, TEST_LE, TEST_EQ, TEST_NE, TEST_GT, TEST_GE)
-  over(locals: TEST_NE.LL, TEST_NE.TT, TEST_NE.TL, TEST_EQ.TT, TEST_GT.TL, TEST_GT.LL,
-               TEST_LE.LL; rest)
+arm py.TestBranch.Int shared over(test: TEST_LT, TEST_LE, TEST_EQ, TEST_NE, TEST_GT, TEST_GE) over(locals: TEST_NE.LL, TEST_NE.TT, TEST_NE.TL, TEST_EQ.TT, TEST_GT.TL, TEST_GT.LL, TEST_LE.LL; rest)
   effects(reads, writes, releases)
   feedback()
   exits(next, branch, miss)
 {
-  entry():
-    let l:B = use(x);
-    let r:B = use(y);
-    guard both_inline_int(l, r) else miss;
-    goto Test(compare_scaled(relation_of(test), int_scaled(l), int_scaled(r)));
-  Test(hit:Bool):
-    branch same_bool(sense, hit) -> Taken(), Fall();
-  Taken():
-    publish [] retire [spent(y), spent(x)] at TestBranch.Jumped;
-    exit branch(target);
-  Fall():
-    publish [] retire [spent(y), spent(x)] at TestBranch.Fell;
-    exit next();
+^entry:
+  %l = frame.Use x : B
+  %r = frame.Use y : B
+  %both_inline_int = val.BothInlineInt %l, %r : Bool
+  cf.Check %both_inline_int
+  %relation_of = arith.RelationOf %test : Enum<Relation>
+  %int_scaled = val.IntScaled %l : Scaled51
+  %int_scaled1 = val.IntScaled %r : Scaled51
+  %compare_scaled = arith.CompareScaled %relation_of, %int_scaled, %int_scaled1 : Bool
+  cf.Goto ^Test(%compare_scaled)
+^Test(%hit: Bool):
+  %same_bool = arith.SameBool %sense, %hit : Bool
+  cf.Branch %same_bool -> ^Taken, ^Fall
+^Taken:
+  frame.Publish {} retire [spent y, spent x] at py.TestBranch.Jumped
+  cf.Exit branch(%target)
+^Fall:
+  frame.Publish {} retire [spent y, spent x] at py.TestBranch.Fell
+  cf.Exit next
 }
 
-arm TestBranch.Float shared over(test: TEST_LT, TEST_LE, TEST_EQ, TEST_NE, TEST_GT,
-                                  TEST_GE)
+arm py.TestBranch.Float shared over(test: TEST_LT, TEST_LE, TEST_EQ, TEST_NE, TEST_GT, TEST_GE)
   effects(reads, writes, releases)
   feedback()
   exits(next, branch, miss)
 {
-  entry():
-    let l:B = use(x);
-    let r:B = use(y);
-    guard both_inline_float(l, r) else miss;
-    goto Test(compare_floats(relation_of(test), l, r));
-  Test(hit:Bool):
-    branch same_bool(sense, hit) -> Taken(), Fall();
-  Taken():
-    publish [] retire [spent(y), spent(x)] at TestBranch.Jumped;
-    exit branch(target);
-  Fall():
-    publish [] retire [spent(y), spent(x)] at TestBranch.Fell;
-    exit next();
+^entry:
+  %l = frame.Use x : B
+  %r = frame.Use y : B
+  %both_inline_float = val.BothInlineFloat %l, %r : Bool
+  cf.Check %both_inline_float
+  %relation_of = arith.RelationOf %test : Enum<Relation>
+  %compare_floats = arith.CompareFloats %relation_of, %l, %r : Bool
+  cf.Goto ^Test(%compare_floats)
+^Test(%hit: Bool):
+  %same_bool = arith.SameBool %sense, %hit : Bool
+  cf.Branch %same_bool -> ^Taken, ^Fall
+^Taken:
+  frame.Publish {} retire [spent y, spent x] at py.TestBranch.Jumped
+  cf.Exit branch(%target)
+^Fall:
+  frame.Publish {} retire [spent y, spent x] at py.TestBranch.Fell
+  cf.Exit next
 }
 
 // Only the equality tests: the order of strings is the generic arm's
-arm TestBranch.Str shared over(test: TEST_EQ, TEST_NE)
+arm py.TestBranch.Str shared over(test: TEST_EQ, TEST_NE)
   effects(reads, writes, releases)
   feedback()
   exits(next, branch, miss)
 {
-  entry():
-    let l:B = use(x);
-    let r:B = use(y);
-    guard both_exact_str(l, r) else miss;
-    goto Test(equal_strings(relation_of(test), l, r));
-  Test(hit:Bool):
-    branch same_bool(sense, hit) -> Taken(), Fall();
-  Taken():
-    publish [] retire [spent(y), spent(x)] at TestBranch.Jumped;
-    exit branch(target);
-  Fall():
-    publish [] retire [spent(y), spent(x)] at TestBranch.Fell;
-    exit next();
+^entry:
+  %l = frame.Use x : B
+  %r = frame.Use y : B
+  %both_exact_str = obj.BothExactStr %l, %r : Bool
+  cf.Check %both_exact_str
+  %relation_of = arith.RelationOf %test : Enum<Relation>
+  %equal_strings = obj.EqualStrings %relation_of, %l, %r : Bool
+  cf.Goto ^Test(%equal_strings)
+^Test(%hit: Bool):
+  %same_bool = arith.SameBool %sense, %hit : Bool
+  cf.Branch %same_bool -> ^Taken, ^Fall
+^Taken:
+  frame.Publish {} retire [spent y, spent x] at py.TestBranch.Jumped
+  cf.Exit branch(%target)
+^Fall:
+  frame.Publish {} retire [spent y, spent x] at py.TestBranch.Fell
+  cf.Exit next
 }
 
-arm TestBranch.Set shared over(locals: TT; rest)
+arm py.TestBranch.Set shared over(locals: TT; rest)
   effects(reads, runs_python, writes, releases, raises)
   feedback()
   exits(next, branch, miss, raise)
 {
-  entry():
-    guard exact_any_set(use(y)) else miss;
-    let a:Anchors = anchor_for_call([x, y]);
-    call set_test_at_origin(a) {
-      yes -> Yes();
-      no -> No();
-      err -> Failed();
-    }
-  Yes():
-    goto Test(true);
-  No():
-    goto Test(false);
-  Test(hit:Bool):
-    branch same_bool(sense, hit) -> Taken(), Fall();
-  Taken():
-    publish [] retire [roots(a), spent(y), spent(x)] at TestBranch.Jumped;
-    exit branch(target);
-  Fall():
-    publish [] retire [roots(a), spent(y), spent(x)] at TestBranch.Fell;
-    exit next();
-  Failed(e:Err):
-    let saved:Err = retire_failed_call(a, [y, x], e);
-    exit raise(TestBranch.Failed, saved);
+^entry:
+  %y_v = frame.Use y : B
+  %exact_any_set = obj.ExactAnySet %y_v : Bool
+  cf.Check %exact_any_set
+  %a = call.Leaf @anchor_for_call([x, y]) : Anchors
+  frame.SetTestAtOrigin %a -> yes ^Yes, no ^No, err ^Failed
+^Yes:
+  cf.Goto ^Test(true)
+^No:
+  cf.Goto ^Test(false)
+^Test(%hit: Bool):
+  %same_bool = arith.SameBool %sense, %hit : Bool
+  cf.Branch %same_bool -> ^Taken, ^Fall
+^Taken:
+  frame.Publish {} retire [roots %a, spent y, spent x] at py.TestBranch.Jumped
+  cf.Exit branch(%target)
+^Fall:
+  frame.Publish {} retire [roots %a, spent y, spent x] at py.TestBranch.Fell
+  cf.Exit next
+^Failed(%e: Err):
+  %saved = call.Leaf @retire_failed_call(%a, [y, x], %e) : Err
+  cf.Raise py.TestBranch.Failed, %saved
 }
 
-arm TestBranch.Dict shared
+arm py.TestBranch.Dict shared
   effects(reads, runs_python, writes, releases, raises)
   feedback()
   exits(next, branch, miss, raise)
 {
-  entry():
-    guard exact_any_dict(use(y)) else miss;
-    let a:Anchors = anchor_for_call([x, y]);
-    call dict_test_at_origin(a) {
-      yes -> Yes();
-      no -> No();
-      err -> Failed();
-    }
-  Yes():
-    goto Test(true);
-  No():
-    goto Test(false);
-  Test(hit:Bool):
-    branch same_bool(sense, hit) -> Taken(), Fall();
-  Taken():
-    publish [] retire [roots(a), spent(y), spent(x)] at TestBranch.Jumped;
-    exit branch(target);
-  Fall():
-    publish [] retire [roots(a), spent(y), spent(x)] at TestBranch.Fell;
-    exit next();
-  Failed(e:Err):
-    let saved:Err = retire_failed_call(a, [y, x], e);
-    exit raise(TestBranch.Failed, saved);
+^entry:
+  %y_v = frame.Use y : B
+  %exact_any_dict = obj.ExactAnyDict %y_v : Bool
+  cf.Check %exact_any_dict
+  %a = call.Leaf @anchor_for_call([x, y]) : Anchors
+  frame.DictTestAtOrigin %a -> yes ^Yes, no ^No, err ^Failed
+^Yes:
+  cf.Goto ^Test(true)
+^No:
+  cf.Goto ^Test(false)
+^Test(%hit: Bool):
+  %same_bool = arith.SameBool %sense, %hit : Bool
+  cf.Branch %same_bool -> ^Taken, ^Fall
+^Taken:
+  frame.Publish {} retire [roots %a, spent y, spent x] at py.TestBranch.Jumped
+  cf.Exit branch(%target)
+^Fall:
+  frame.Publish {} retire [roots %a, spent y, spent x] at py.TestBranch.Fell
+  cf.Exit next
+^Failed(%e: Err):
+  %saved = call.Leaf @retire_failed_call(%a, [y, x], %e) : Err
+  cf.Raise py.TestBranch.Failed, %saved
 }
 
-arm TestBranch.Sequence shared
+arm py.TestBranch.Sequence shared
   effects(reads, runs_python, writes, releases, raises)
   feedback()
   exits(next, branch, miss, raise)
 {
-  entry():
-    guard exact_sequence(use(y)) else miss;
-    let a:Anchors = anchor_for_call([x, y]);
-    call sequence_test_at_origin(a) {
-      yes -> Yes();
-      no -> No();
-      err -> Failed();
-    }
-  Yes():
-    goto Test(true);
-  No():
-    goto Test(false);
-  Test(hit:Bool):
-    branch same_bool(sense, hit) -> Taken(), Fall();
-  Taken():
-    publish [] retire [roots(a), spent(y), spent(x)] at TestBranch.Jumped;
-    exit branch(target);
-  Fall():
-    publish [] retire [roots(a), spent(y), spent(x)] at TestBranch.Fell;
-    exit next();
-  Failed(e:Err):
-    let saved:Err = retire_failed_call(a, [y, x], e);
-    exit raise(TestBranch.Failed, saved);
+^entry:
+  %y_v = frame.Use y : B
+  %exact_sequence = obj.ExactSequence %y_v : Bool
+  cf.Check %exact_sequence
+  %a = call.Leaf @anchor_for_call([x, y]) : Anchors
+  frame.SequenceTestAtOrigin %a -> yes ^Yes, no ^No, err ^Failed
+^Yes:
+  cf.Goto ^Test(true)
+^No:
+  cf.Goto ^Test(false)
+^Test(%hit: Bool):
+  %same_bool = arith.SameBool %sense, %hit : Bool
+  cf.Branch %same_bool -> ^Taken, ^Fall
+^Taken:
+  frame.Publish {} retire [roots %a, spent y, spent x] at py.TestBranch.Jumped
+  cf.Exit branch(%target)
+^Fall:
+  frame.Publish {} retire [roots %a, spent y, spent x] at py.TestBranch.Fell
+  cf.Exit next
+^Failed(%e: Err):
+  %saved = call.Leaf @retire_failed_call(%a, [y, x], %e) : Err
+  cf.Raise py.TestBranch.Failed, %saved
 }
 
-arm TestBranch.Generic shared
+arm py.TestBranch.Generic shared
   effects(reads, runs_python, writes, releases, raises)
   feedback(read(entry), write(entry), write(handler))
   exits(next, branch, again, raise)
 {
-  entry():
-    branch test_is_identity(test) -> Identical(), Adapt();
-  Identical():
-    goto IdentityTest(same_value(use(x), use(y)));
-  IdentityTest(same:Bool):
-    branch same_bool(sense, same) -> IdentityTaken(), IdentityFall();
-  IdentityTaken():
-    publish [] retire [spent(y), spent(x)] at TestBranch.Jumped;
-    exit branch(target);
-  IdentityFall():
-    publish [] retire [spent(y), spent(x)] at TestBranch.Fell;
-    exit next();
-  Adapt():
-    call adapt_before_use_test(fb, x, y, test) {
-      run -> Run();
-      changed -> Retry();
-    }
-  Retry(tk:Ticket<Compare>):
-    exit again(tk);
-  // The test, its releases and both exits: one function, which every
-  // compiled copy tail-calls and which rejoins the frame's unit
-  Run() outline:
-    let a:Anchors = anchor_for_call([x, y]);
-    branch test_is_contains(test) -> RunContains(), RunCompare();
-  RunCompare():
-    let rel:Enum<Relation> = relation_of(test);
-    call compare_test_at_origin(rel, a) {
-      yes -> Yes();
-      no -> No();
-      err -> Failed();
-    }
-  RunContains():
-    call contains_test_at_origin(a) {
-      yes -> Yes();
-      no -> No();
-      err -> Failed();
-    }
-  Yes():
-    goto Test(true);
-  No():
-    goto Test(false);
-  Test(hit:Bool):
-    branch same_bool(sense, hit) -> Taken(), Fall();
-  Taken():
-    publish [] retire [roots(a), spent(y), spent(x)] at TestBranch.Jumped;
-    exit branch(target);
-  Fall():
-    publish [] retire [roots(a), spent(y), spent(x)] at TestBranch.Fell;
-    exit next();
-  Failed(e:Err):
-    let saved:Err = retire_failed_call(a, [y, x], e);
-    exit raise(TestBranch.Failed, saved);
+^entry:
+  %test_is_identity = arith.TestIsIdentity %test : Bool
+  cf.Branch %test_is_identity -> ^Identical, ^Adapt
+^Identical:
+  %x_v = frame.Use x : B
+  %y_v = frame.Use y : B
+  %same1 = val.Same %x_v, %y_v : Bool
+  cf.Goto ^IdentityTest(%same1)
+^IdentityTest(%same: Bool):
+  %same_bool = arith.SameBool %sense, %same : Bool
+  cf.Branch %same_bool -> ^IdentityTaken, ^IdentityFall
+^IdentityTaken:
+  frame.Publish {} retire [spent y, spent x] at py.TestBranch.Jumped
+  cf.Exit branch(%target)
+^IdentityFall:
+  frame.Publish {} retire [spent y, spent x] at py.TestBranch.Fell
+  cf.Exit next
+^Adapt:
+  fb.AdaptBeforeUseTest %fb, x, y, %test -> run ^Run, changed ^Retry
+^Retry(%tk: Ticket<Compare>):
+  cf.Exit again(%tk)
+// The test, its releases and both exits: one function, which every
+// compiled copy tail-calls and which rejoins the frame's unit
+^Run outline:
+  %a = call.Leaf @anchor_for_call([x, y]) : Anchors
+  %test_is_contains = arith.TestIsContains %test : Bool
+  cf.Branch %test_is_contains -> ^RunContains, ^RunCompare
+^RunCompare:
+  %rel = arith.RelationOf %test : Enum<Relation>
+  frame.CompareTestAtOrigin %rel, %a -> yes ^Yes, no ^No, err ^Failed
+^RunContains:
+  frame.ContainsTestAtOrigin %a -> yes ^Yes, no ^No, err ^Failed
+^Yes:
+  cf.Goto ^Test(true)
+^No:
+  cf.Goto ^Test(false)
+^Test(%hit: Bool):
+  %same_bool1 = arith.SameBool %sense, %hit : Bool
+  cf.Branch %same_bool1 -> ^Taken, ^Fall
+^Taken:
+  frame.Publish {} retire [roots %a, spent y, spent x] at py.TestBranch.Jumped
+  cf.Exit branch(%target)
+^Fall:
+  frame.Publish {} retire [roots %a, spent y, spent x] at py.TestBranch.Fell
+  cf.Exit next
+^Failed(%e: Err):
+  %saved = call.Leaf @retire_failed_call(%a, [y, x], %e) : Err
+  cf.Raise py.TestBranch.Failed, %saved
 }
 
 // The observed wrapper: the generic test of any kind, the retirement of the
 // operands, then the branch event on the edge taken.  The event is the jump's:
 // the word's range covers it, and instrumentation reports its offset.
-arm TestBranch.Observed split observes
+arm py.TestBranch.Observed split observes
   effects(reads, runs_python, writes, releases, raises)
   feedback()
   exits(next, branch, raise, redirect)
 {
-  entry():
-    branch test_is_identity(test) -> Identical(), Anchor();
-  Identical():
-    goto IdentityTest(same_value(use(x), use(y)));
-  IdentityTest(same:Bool):
-    branch same_bool(sense, same) -> IdentityTaken(), IdentityFall();
-  IdentityTaken():
-    publish [] retire [spent(y), spent(x)] at TestBranch.Jumped;
-    call branch_event(thread, frame, site, true) {
-      ok -> IdentityJump();
-      moved -> IdentityMoved();
-      err -> IdentityEventFailed();
-    }
-  IdentityJump():
-    exit branch(target);
-  IdentityFall():
-    publish [] retire [spent(y), spent(x)] at TestBranch.Fell;
-    call branch_event(thread, frame, site, false) {
-      ok -> IdentityNext();
-      moved -> IdentityMoved();
-      err -> IdentityEventFailed();
-    }
-  IdentityNext():
-    exit next();
-  IdentityMoved(ir:Route):
-    exit redirect(ir);
-  IdentityEventFailed(ie:Err):
-    exit raise(TestBranch.Event, ie);
-  Anchor():
-    let a:Anchors = anchor_for_call([x, y]);
-    branch test_is_contains(test) -> RunContains(), RunCompare();
-  RunCompare():
-    let rel:Enum<Relation> = relation_of(test);
-    call compare_test_at_origin(rel, a) {
-      yes -> Yes();
-      no -> No();
-      err -> Failed();
-    }
-  RunContains():
-    call contains_test_at_origin(a) {
-      yes -> Yes();
-      no -> No();
-      err -> Failed();
-    }
-  Yes():
-    goto Test(true);
-  No():
-    goto Test(false);
-  Test(hit:Bool):
-    branch same_bool(sense, hit) -> Taken(), Fall();
-  Taken():
-    publish [] retire [roots(a), spent(y), spent(x)] at TestBranch.Jumped;
-    call branch_event(thread, frame, site, true) {
-      ok -> Jump();
-      moved -> Moved();
-      err -> EventFailed();
-    }
-  Jump():
-    exit branch(target);
-  Fall():
-    publish [] retire [roots(a), spent(y), spent(x)] at TestBranch.Fell;
-    call branch_event(thread, frame, site, false) {
-      ok -> Next();
-      moved -> Moved();
-      err -> EventFailed();
-    }
-  Next():
-    exit next();
-  Moved(r:Route):
-    exit redirect(r);
-  EventFailed(ee:Err):
-    exit raise(TestBranch.Event, ee);
-  Failed(e:Err):
-    let saved:Err = retire_failed_call(a, [y, x], e);
-    exit raise(TestBranch.Failed, saved);
+^entry:
+  %test_is_identity = arith.TestIsIdentity %test : Bool
+  cf.Branch %test_is_identity -> ^Identical, ^Anchor
+^Identical:
+  %x_v = frame.Use x : B
+  %y_v = frame.Use y : B
+  %same1 = val.Same %x_v, %y_v : Bool
+  cf.Goto ^IdentityTest(%same1)
+^IdentityTest(%same: Bool):
+  %same_bool = arith.SameBool %sense, %same : Bool
+  cf.Branch %same_bool -> ^IdentityTaken, ^IdentityFall
+^IdentityTaken:
+  frame.Publish {} retire [spent y, spent x] at py.TestBranch.Jumped
+  call.Leaf @branch_event(%thread, %frame, %site, true) ->
+      ok ^IdentityJump,
+      moved ^IdentityMoved,
+      err ^IdentityEventFailed
+^IdentityJump:
+  cf.Exit branch(%target)
+^IdentityFall:
+  frame.Publish {} retire [spent y, spent x] at py.TestBranch.Fell
+  call.Leaf @branch_event(%thread, %frame, %site, false) ->
+      ok ^IdentityNext,
+      moved ^IdentityMoved,
+      err ^IdentityEventFailed
+^IdentityNext:
+  cf.Exit next
+^IdentityMoved(%ir: Route):
+  cf.Exit redirect(%ir)
+^IdentityEventFailed(%ie: Err):
+  cf.Raise py.TestBranch.Event, %ie
+^Anchor:
+  %a = call.Leaf @anchor_for_call([x, y]) : Anchors
+  %test_is_contains = arith.TestIsContains %test : Bool
+  cf.Branch %test_is_contains -> ^RunContains, ^RunCompare
+^RunCompare:
+  %rel = arith.RelationOf %test : Enum<Relation>
+  frame.CompareTestAtOrigin %rel, %a -> yes ^Yes, no ^No, err ^Failed
+^RunContains:
+  frame.ContainsTestAtOrigin %a -> yes ^Yes, no ^No, err ^Failed
+^Yes:
+  cf.Goto ^Test(true)
+^No:
+  cf.Goto ^Test(false)
+^Test(%hit: Bool):
+  %same_bool1 = arith.SameBool %sense, %hit : Bool
+  cf.Branch %same_bool1 -> ^Taken, ^Fall
+^Taken:
+  frame.Publish {} retire [roots %a, spent y, spent x] at py.TestBranch.Jumped
+  call.Leaf @branch_event(%thread, %frame, %site, true) -> ok ^Jump, moved ^Moved, err ^EventFailed
+^Jump:
+  cf.Exit branch(%target)
+^Fall:
+  frame.Publish {} retire [roots %a, spent y, spent x] at py.TestBranch.Fell
+  call.Leaf @branch_event(%thread, %frame, %site, false) -> ok ^Next, moved ^Moved, err ^EventFailed
+^Next:
+  cf.Exit next
+^Moved(%r: Route):
+  cf.Exit redirect(%r)
+^EventFailed(%ee: Err):
+  cf.Raise py.TestBranch.Event, %ee
+^Failed(%e: Err):
+  %saved = call.Leaf @retire_failed_call(%a, [y, x], %e) : Err
+  cf.Raise py.TestBranch.Failed, %saved
 }

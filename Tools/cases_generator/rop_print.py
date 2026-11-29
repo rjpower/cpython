@@ -1,16 +1,28 @@
 """Print the data model back as `.rop` source.
 
-`parse(print_file(f))` equals `f` for every parsed file `f` (spans aside):
-the printer is the model's canonical concrete syntax.
+`parse(print_file(f))` equals `rop_ssa.inline_graph` of `f` for every parsed
+file `f` (spans and comments aside): the printer is the model's canonical
+concrete syntax.  Bodies are SSA: one operation per statement, named by its
+dialect (`%b = val.IsObject %v : Bool`), values `%name`, blocks `^Name`.
 """
 
-from rop_model import (Access, Advance, Arm, Binding, Block, BoolLit, Branch, Call, CallTerm,
-                       Cases, CaseDecl, Contract, Decl, Each, EdgeFact, EffectDecl,
-                       EnumDecl, EnumType, Exit, Expr, Extern, FactUse, Family, Goto,
-                       Graph, Guard, HandleType, Let, Macro, Name, Nat, Null, Param,
-                       PairType, Point, Publish, Result, Returns, ScalarType,
-                       SchemaType, SchemaVar, SourceFile, SpanLit, Stmt, Target, Term,
-                       Type, WrapType)
+import re
+from dataclasses import dataclass, field, replace
+from typing import Iterable
+
+from rop_catalog import ENVIRONMENT, Handle, Scalar, Wrap
+from rop_model import (RESULT_CASE, Advance, Arm, Binding, BoolLit, Branch, Call, CallTerm,
+                       Contract, Decl, Diagnostic, Each, EffectDecl, EnumDecl, EnumType,
+                       Exit, Expr, Extern, FactUse, Family, Goto, Graph, Guard, HandleType,
+                       Let, Macro, NOWHERE, Name, Nat, Null, PairType, Param, Point, Publish,
+                       Result, Returns, RopError, ScalarType, SchemaType, SchemaVar,
+                       SourceFile, SpanLit, Stmt, Target, Term, Type, WrapType)
+from rop_ssa import temp_hint
+
+WIDTH = 100
+PY = "py."
+HOME_HANDLES = frozenset((Handle.Src, Handle.Dst, Handle.Local, Handle.Cell, Handle.Free,
+                          Handle.Part, Handle.Args, Handle.IterPair, Handle.SendWindow))
 
 
 def type_text(t: Type) -> str:
@@ -29,7 +41,96 @@ def type_text(t: Type) -> str:
     return f"Enum<{t.name}>"
 
 
+def is_home(t: Type) -> bool:
+    """A home operand: written bare, where a value is `%name`"""
+    if isinstance(t, HandleType):
+        return t.handle in HOME_HANDLES
+    if isinstance(t, WrapType):
+        return t.wrap in (Wrap.InOut, Wrap.Out) or is_home(t.arg)
+    return False
+
+
+@dataclass
+class Signatures:
+    """What the printer needs of declarations that a file may not hold:
+    result types of rows, cold cases, instruction names, families."""
+    results: dict[str, Type] = field(default_factory=dict)
+    cold: dict[str, frozenset[str]] = field(default_factory=dict)
+    instrs: set[str] = field(default_factory=set)
+    families: dict[str, Family] = field(default_factory=dict)
+
+    def add(self, f: SourceFile) -> "Signatures":
+        for d in f.decls:
+            if isinstance(d, (Extern, Macro)):
+                if isinstance(d.result, Returns):
+                    self.results[d.name] = d.result.type
+                else:
+                    self.cold[d.name] = frozenset(c.name for c in d.result.cases if c.cold)
+            elif isinstance(d, (Arm, Point)):
+                self.instrs.add(d.name)
+            elif isinstance(d, Family):
+                self.families[d.name] = d
+        return self
+
+    @staticmethod
+    def of(files: Iterable[SourceFile]) -> "Signatures":
+        s = Signatures()
+        for f in files:
+            s.add(f)
+        return s
+
+
+class PrintError(RopError):
+    pass
+
+
+def fail(definition: str, message: str) -> PrintError:
+    return PrintError(Diagnostic(NOWHERE, definition, message))
+
+
+@dataclass
+class Scope:
+    """The names of one graph and how each is written"""
+    definition: str
+    sigs: Signatures
+    homes: set[str]
+    types: dict[str, Type]
+    values: set[str]
+    used: set[str]
+
+    def sigil(self, name: str) -> str:
+        if name in self.sigs.instrs:
+            return PY + name
+        if name in self.homes or name.split(".")[0] in self.homes:
+            return name
+        return "%" + name if name in self.values else name
+
+    def fresh(self, hint: str) -> str:
+        name, i = hint or "t", 0
+        while name in self.used:
+            i += 1
+            name = f"{hint}{i}"
+        self.used.add(name)
+        return name
+
+
+def operand_text(e: Expr, sc: Scope) -> str:
+    if isinstance(e, Name):
+        return sc.sigil(e.name)
+    if isinstance(e, Nat):
+        return str(e.value)
+    if isinstance(e, BoolLit):
+        return "true" if e.value else "false"
+    if isinstance(e, Null):
+        return "null"
+    if isinstance(e, SpanLit):
+        return "[" + ", ".join(operand_text(i, sc) for i in e.items) + "]"
+    raise fail(sc.definition, f"a nested operation {e} is not an operand")
+
+
 def expr_text(e: Expr) -> str:
+    """An expression as a diagnostic quotes it: operations nested, as the
+    model holds them"""
     if isinstance(e, Name):
         return e.name
     if isinstance(e, Nat):
@@ -39,17 +140,69 @@ def expr_text(e: Expr) -> str:
     if isinstance(e, Null):
         return "null"
     if isinstance(e, Call):
-        return f"{e.callee}({_join(e.args)})"
+        return f"{e.callee}({', '.join(expr_text(a) for a in e.args)})"
     assert isinstance(e, SpanLit)
-    return f"[{_join(e.items)}]"
+    return "[" + ", ".join(expr_text(a) for a in e.items) + "]"
 
 
-def _join(exprs: tuple[Expr, ...]) -> str:
-    return ", ".join(expr_text(e) for e in exprs)
+def op_label(callee: str) -> str:
+    """An operation as a diagnostic names it"""
+    return callee if "." in callee else f"call.Leaf @{callee}"
 
 
-def _params(params: tuple[Param, ...]) -> str:
-    return "(" + ", ".join(f"{p.name}:{type_text(p.type)}" for p in params) + ")"
+def exit_label(kind: str) -> str:
+    return {"miss": "cf.Miss", "raise": "cf.Raise", "enter": "frame.Enter"}.get(
+        kind, f"cf.Exit {kind}")
+
+
+def result_type(c: Call, sc: Scope) -> Type:
+    if c.callee in sc.sigs.results:
+        return sc.sigs.results[c.callee]
+    if c.callee == "frame.Use":
+        return HandleType(Handle.B)
+    if c.callee == "val.Count":
+        return ScalarType(Scalar.Size)
+    if c.callee == "val.Unwrap" and isinstance(c.args[0], Name):
+        t = sc.types.get(c.args[0].name)
+        if isinstance(t, WrapType):
+            return t.arg
+    raise fail(sc.definition, f"the result type of {c.callee} is unknown")
+
+
+def op_text(c: Call, sc: Scope) -> str:
+    """`OP a, b` or `call.Leaf @row(a, b)`, every operand a name or literal"""
+    args = [operand_text(a, sc) for a in c.args]
+    if "." not in c.callee:
+        return f"call.Leaf @{c.callee}({', '.join(args)})"
+    return c.callee + (" " + ", ".join(args) if args else "")
+
+
+def _wrap(prefix: str, text: str, indent: int) -> list[str]:
+    """`text` after `prefix`, broken after commas when a line is too long"""
+    line = " " * indent + prefix + text
+    if len(line) <= WIDTH:
+        return [line]
+    parts = re.split(r"(?<=,) ", line)
+    lines = [parts[0]]
+    for p in parts[1:]:
+        if len(lines[-1]) + 1 + len(p) <= WIDTH:
+            lines[-1] += " " + p
+        else:
+            lines.append(" " * (indent + 4) + p)
+    return lines
+
+
+def _comments(cs: tuple[str, ...], indent: int) -> list[str]:
+    return [(" " * indent + c) if c else "" for c in cs]
+
+
+# Declarations' parts
+
+def _params(params: tuple[Param, ...], sigil: bool = True) -> str:
+    def one(p: Param) -> str:
+        bare = not sigil or is_home(p.type)
+        return f"{'' if bare else '%'}{p.name}: {type_text(p.type)}"
+    return "(" + ", ".join(one(p) for p in params) + ")"
 
 
 def _names(names: tuple[str, ...]) -> str:
@@ -95,69 +248,177 @@ def _contract(c: Contract, feedback: bool, exits: bool) -> list[str]:
     return lines
 
 
-def _target(t: Target) -> str:
-    return f"{t.label}({_join(t.args)})"
+# Bodies
+
+def _target(t: Target, sc: Scope) -> str:
+    args = ", ".join(operand_text(a, sc) for a in t.args)
+    return f"^{t.label}" + (f"({args})" if args else "")
 
 
-def _binding(b: Binding) -> str:
-    if not b.vector:
-        return f"{b.target} = {expr_text(b.value)}"
-    if b.owners:
-        return f"{b.target}[] = {expr_text(b.value)}"
-    if isinstance(b.value, Call):
-        (source,) = b.value.args
-        return f"{b.target}[] = {b.value.callee}({expr_text(source)}[])"
-    return f"{b.target}[] = {expr_text(b.value)}[]"
+def _cases(head: str, cases: list[tuple[str, str]], indent: int) -> list[str]:
+    one = " " * indent + f"{head} -> " + ", ".join(f"{c} {t}" for c, t in cases)
+    if len(one) <= WIDTH:
+        return [one]
+    pad = " " * (indent + 4)
+    body = [f"{pad}{c} {t}," for c, t in cases]
+    body[-1] = body[-1][:-1]
+    return [" " * indent + head + " ->"] + body
 
 
-def _stmt(s: Stmt) -> str:
-    if isinstance(s, Guard):
-        return f"guard {expr_text(s.cond)} else miss;"
-    if isinstance(s, Let):
-        return f"let {s.name}:{type_text(s.type)} = {expr_text(s.value)};"
-    assert isinstance(s, Publish)
-    bindings = ", ".join(_binding(b) for b in s.bindings)
-    debts = ", ".join(f"{d.kind.value}({d.subject})" for d in s.debts)
-    return f"publish [{bindings}] retire [{debts}] at {s.point};"
+class GraphPrinter:
+    """Prints one graph's blocks, naming every nested operation"""
+
+    def __init__(self, sc: Scope, is_arm: bool) -> None:
+        self.sc = sc
+        self.is_arm = is_arm
+        self.lines: list[str] = []
+
+    def operand(self, e: Expr) -> Expr:
+        sc = self.sc
+        if isinstance(e, Call):
+            c = replace(e, args=tuple(self.operand(a) for a in e.args))
+            name = sc.fresh(temp_hint(c))
+            t = result_type(c, sc)
+            sc.types[name] = t
+            sc.values.add(name)
+            self.emit_let(Let(name, t, c))
+            return Name(name)
+        if isinstance(e, SpanLit):
+            return replace(e, items=tuple(self.operand(a) for a in e.items))
+        return e
+
+    def target(self, t: Target) -> Target:
+        return replace(t, args=tuple(self.operand(a) for a in t.args))
+
+    def emit_let(self, s: Let) -> None:
+        sc = self.sc
+        if not isinstance(s.value, Call):
+            raise fail(sc.definition, f"let {s.name}: only an operation can be bound")
+        c = replace(s.value, args=tuple(self.operand(a) for a in s.value.args))
+        head = "" if s.name == "_" else f"%{s.name} = "
+        self.lines.extend(_wrap(head, f"{op_text(c, sc)} : {type_text(s.type)}", 2))
+
+    def stmt(self, s: Stmt) -> None:
+        self.lines.extend(_comments(s.comments, 2))
+        if isinstance(s, Let):
+            self.emit_let(s)
+        elif isinstance(s, Guard):
+            cond = self.operand(s.cond)
+            self.lines.append(f"  cf.Check {operand_text(cond, self.sc)}")
+        else:
+            assert isinstance(s, Publish)
+            self.publish(s)
+
+    def binding(self, b: Binding) -> str:
+        if not b.vector:
+            return f"{b.target} = {operand_text(b.value, self.sc)}"
+        if b.owners:
+            return f"{b.target}[] = {operand_text(b.value, self.sc)}"
+        if isinstance(b.value, Call):
+            (source,) = b.value.args
+            return f"{b.target}[] = own.Dup {source.name}[]"
+        return f"{b.target}[] = {b.value.name}[]"
+
+    def publish(self, s: Publish) -> None:
+        sc = self.sc
+        bindings = ", ".join(self.binding(b) for b in s.bindings)
+        debts = ", ".join(f"{d.kind.value} {sc.sigil(d.subject)}" for d in s.debts)
+        self.lines.extend(_wrap("", f"frame.Publish {{{bindings}}} retire [{debts}] at "
+                                f"{PY}{s.point}", 2))
+
+    def term(self, t: Term) -> None:
+        sc = self.sc
+        self.lines.extend(_comments(t.comments, 2))
+        if isinstance(t, Goto):
+            self.lines.append(f"  cf.Goto {_target(self.target(t.target), sc)}")
+        elif isinstance(t, Branch):
+            cond = self.operand(t.cond)
+            a, b = self.target(t.if_true), self.target(t.if_false)
+            head = f"  cf.Branch {operand_text(cond, sc)} ->"
+            one = f"{head} {_target(a, sc)}, {_target(b, sc)}"
+            self.lines.extend([one] if len(one) <= WIDTH else
+                              [head, f"      {_target(a, sc)},", f"      {_target(b, sc)}"])
+        elif isinstance(t, CallTerm):
+            c = Call(t.callee, tuple(self.operand(a) for a in t.args))
+            cold = sc.sigs.cold.get(t.callee, frozenset())
+            cases = [(("cold " if e.case in cold else "") + e.case,
+                      _target(self.target(e.target), sc)) for e in t.edges]
+            self.lines.extend(_cases(op_text(c, sc), cases, 2))
+        elif isinstance(t, Each):
+            over = operand_text(self.operand(t.over), sc)
+            limit = "length" if t.limit is None else str(t.limit)
+            self.lines.append(f"  cf.Each {over} limit {limit} body ^{t.body} exhaust "
+                              f"{_target(self.target(t.exhaust), sc)}")
+        elif isinstance(t, Advance):
+            self.lines.append(f"  cf.Advance ^{t.body}")
+        else:
+            assert isinstance(t, Exit)
+            self.exit(t)
+
+    def exit(self, t: Exit) -> None:
+        sc = self.sc
+        args = [operand_text(self.operand(a), sc) for a in t.args]
+        resume = "" if t.resume is None else f" resume {PY}{t.resume}"
+        if t.complete is not None:
+            resume += f" complete {PY}{t.complete}"
+        if self.is_arm and t.kind == "miss" and not args:
+            line = "cf.Miss"
+        elif self.is_arm and t.kind == "raise":
+            line = "cf.Raise " + ", ".join(args)
+        elif self.is_arm and t.kind == "enter":
+            line = f"frame.Enter {', '.join(args)}{resume}"
+        elif t.kind == RESULT_CASE:
+            (a,) = args
+            line = f"cf.Exit {a}" if a[0] in "%0123456789[" or a in (
+                "true", "false", "null") else f"cf.Exit result({a})"
+        else:
+            line = f"cf.Exit {t.kind}" + (f"({', '.join(args)})" if args else "") + resume
+        self.lines.append("  " + line)
+
+    def graph(self, g: Graph) -> list[str]:
+        sc = self.sc
+        for b in g.blocks:
+            for p in b.params:
+                sc.used.add(p.name)
+                sc.values.add(p.name)
+                sc.types[p.name] = p.type
+            for s in b.stmts:
+                if isinstance(s, Let):
+                    sc.used.add(s.name)
+                    sc.values.add(s.name)
+                    sc.types[s.name] = s.type
+        out = ["{"]
+        for b in g.blocks:
+            self.lines = []
+            for s in b.stmts:
+                self.stmt(s)
+            self.term(b.term)
+            params = _params(b.params) if b.params else ""
+            out.extend(_comments(b.comments, 0))
+            out.append(f"^{b.label}{params}{' outline' if b.outline else ''}:")
+            out.extend(self.lines)
+        out.append("}")
+        return out
 
 
-def _term(t: Term) -> list[str]:
-    if isinstance(t, Goto):
-        return [f"goto {_target(t.target)};"]
-    if isinstance(t, Branch):
-        return [f"branch {expr_text(t.cond)} -> {_target(t.if_true)}, "
-                f"{_target(t.if_false)};"]
-    if isinstance(t, CallTerm):
-        return ([f"call {t.callee}({_join(t.args)}) {{"]
-                + [f"  {e.case} -> {_target(e.target)};" for e in t.edges] + ["}"])
-    if isinstance(t, Each):
-        limit = "length" if t.limit is None else str(t.limit)
-        return [f"each {expr_text(t.over)} limit {limit} body {t.body} "
-                f"exhaust {_target(t.exhaust)};"]
-    if isinstance(t, Advance):
-        return [f"advance {t.body};"]
-    assert isinstance(t, Exit)
-    resume = "" if t.resume is None else f" resume {t.resume}"
-    if t.complete is not None:
-        resume += f" complete {t.complete}"
-    return [f"exit {t.kind}({_join(t.args)}){resume};"]
+def _graph_lines(definition: str, sigs: Signatures, params: tuple[Param, ...], g: Graph,
+                 is_arm: bool) -> list[str]:
+    homes = {p.name for p in params if is_home(p.type)}
+    values = {p.name for p in params if not is_home(p.type)} | set(ENVIRONMENT)
+    types = {p.name: p.type for p in params}
+    for n, h in ENVIRONMENT.items():
+        types[n] = HandleType(h)
+    sc = Scope(definition, sigs, homes, types, values, set(types))
+    return GraphPrinter(sc, is_arm).graph(g)
 
 
-def _graph(g: Graph) -> list[str]:
-    lines = ["{"]
-    for b in g.blocks:
-        lines.append(f"  {b.label}{_params(b.params)}{' outline' if b.outline else ''}:")
-        lines.extend(f"    {_stmt(s)}" for s in b.stmts)
-        lines.extend(f"    {line}" for line in _term(b.term))
-    lines.append("}")
-    return lines
+# Declarations
+
+def decl_lines(d: Decl, sigs: Signatures) -> list[str]:
+    return _comments(d.comments, 0) + _decl_body(d, sigs)
 
 
-def _string(text: str) -> str:
-    return f'"{text}"'
-
-
-def decl_lines(d: Decl) -> list[str]:
+def _decl_body(d: Decl, sigs: Signatures) -> list[str]:
     if isinstance(d, EnumDecl):
         return [f"enum {d.name}{_names(d.members)};"]
     if isinstance(d, Family):
@@ -170,33 +431,36 @@ def decl_lines(d: Decl) -> list[str]:
             tail += f" vacant{_names(d.vacant)}"
         if d.hot:
             tail += " hot"
-        return [f"family {d.name}{_params(d.params)}", tail + ";"]
+        return [f"family {PY}{d.name}{_params(d.params, sigil=False)}", tail + ";"]
     if isinstance(d, Point):
-        return [f"point {d.name}({d.frame.value}, {d.pc.value}, {d.exc.value}) "
+        return [f"point {PY}{d.name}({d.frame.value}, {d.pc.value}, {d.exc.value}) "
                 f"keep{_names(d.keep)} spent{_names(d.spent)} defs{_names(d.defs)};"]
     if isinstance(d, Arm):
         select = ("" if not d.select else
                   f" select({', '.join(m.value for m in d.select)})")
-        if d.over is not None:
-            rest = "; rest" if d.over.rest else ""
-            select += f" over({d.over.operand}: {', '.join(d.over.members)}{rest})"
-        if d.locals_over is not None:
-            rest = "; rest" if d.locals_over.rest else ""
-            select += (f" over({d.locals_over.operand}: "
-                       f"{', '.join(d.locals_over.members)}{rest})")
+        for over in (d.over, d.locals_over):
+            if over is not None:
+                rest = "; rest" if over.rest else ""
+                select += f" over({over.operand}: {', '.join(over.members)}{rest})"
         entry = "" if d.entry is None else f" entry({d.entry})"
-        observes = (" observes" if d.observes else "") + (" trailing" if d.trailing else "") + (" gates" if d.gates else "") + (f" chain({d.chain})" if d.chain else "")
-        completion = "" if d.completion is None else f" completion({d.completion})"
-        return ([f"arm {d.name}{completion} {d.region.value}{select}{entry}{observes}"]
-                + _contract(d.contract, True, True) + _graph(d.graph))
+        observes = ((" observes" if d.observes else "") + (" trailing" if d.trailing else "")
+                    + (" gates" if d.gates else "")
+                    + (f" chain({d.chain})" if d.chain else ""))
+        completion = "" if d.completion is None else f" completion({PY}{d.completion})"
+        fam = sigs.families.get(d.family)
+        params = fam.params if fam is not None else ()
+        return ([f"arm {PY}{d.name}{completion} {d.region.value}{select}{entry}{observes}"]
+                + _contract(d.contract, True, True)
+                + _graph_lines(d.name, sigs, params, d.graph, True))
     if isinstance(d, Macro):
         head = [f"macro {d.name}{_schemas(d.schema_params)}{_params(d.params)}",
                 f"  {_result(d.result)}"] + _contract(d.contract, True, False)
         if d.graph is None:
             return head + ["  pending;"]
-        return head + _graph(d.graph)
+        return head + _graph_lines(d.name, sigs, d.params, d.graph, False)
     assert isinstance(d, Extern)
-    lines = [f"extern {d.kind.value} {d.name}{_schemas(d.schema_params)}"
+    name = d.name if "." in d.name else "@" + d.name
+    lines = [f"extern {d.kind.value} {name}{_schemas(d.schema_params)}"
              f"{_params(d.params)}", f"  {_result(d.result)}"]
     lines += _contract(d.contract, False, False)
     if d.test:
@@ -205,11 +469,35 @@ def decl_lines(d: Decl) -> list[str]:
         return lines + ["  pending;"]
     lines.append(f"  c {d.c.symbol} as {d.c.convention}" + (" inline" if d.c.inline else ""))
     if d.c.evidence:
-        items = [f"    {e.key}: {_string(e.text)}" for e in d.c.evidence]
-        lines += ["  evidence("] + [item + "," for item in items[:-1]] + [items[-1] + ")"]
+        items = [_evidence(e.key, e.text) for e in d.c.evidence]
+        items[-1][-1] = items[-1][-1][:-1] + ")"
+        lines += ["  evidence("] + [line for item in items for line in item]
     lines[-1] += ";"
     return lines
 
 
-def print_file(f: SourceFile) -> str:
-    return "\n\n".join("\n".join(decl_lines(d)) for d in f.decls) + "\n"
+def _evidence(key: str, text: str) -> list[str]:
+    """`key: "words" "more words",` with the strings broken at word boundaries"""
+    head = f"    {key}: "
+    pad = " " * len(head)
+    words = text.split(" ")
+    chunks: list[str] = []
+    cur = ""
+    for w in words:
+        if cur and len(pad) + len(cur) + 1 + len(w) + 3 > WIDTH:
+            chunks.append(cur)
+            cur = w
+        else:
+            cur = f"{cur} {w}" if cur else w
+    chunks.append(cur)
+    lines = [(head if i == 0 else pad) + f'"{c}"' for i, c in enumerate(chunks)]
+    lines[-1] += ","
+    return lines
+
+
+def print_file(f: SourceFile, sigs: Signatures | None = None) -> str:
+    sigs = sigs if sigs is not None else Signatures.of([f])
+    chunks = ["\n".join(decl_lines(d, sigs)) for d in f.decls]
+    if f.trailer:
+        chunks.append("\n".join(_comments(f.trailer, 0)))
+    return "\n\n".join(chunks) + "\n"

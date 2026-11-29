@@ -1,393 +1,238 @@
 // Add: ordinary addition (Appendix A, batch P2).
 
-family Add(dst:Dst, x:Src, y:Src, fb:Fb<Binary>)
+family py.Add(dst: Dst, x: Src, y: Src, fb: Fb<Binary>)
   exits(next, miss, again, raise, redirect) generic(Generic) hot;
 
-point Add.BoxFailed(current, site, pending) keep(x, y) spent() defs();
-point Add.OpFailed(current, site, pending) keep() spent(y, x) defs();
-point Add.Done(current, next_head, clear) keep() spent(y, x) defs(dst);
+point py.Add.BoxFailed(current, site, pending) keep(x, y) spent() defs();
 
-// Integer rows
+point py.Add.OpFailed(current, site, pending) keep() spent(y, x) defs();
 
-extern primitive both_inline_int(a:B, b:B) -> Bool
-  effects()
-  test(inline_int(a), inline_int(b))
-  c PyValue_BothInlineInt as bool
-  evidence(
-    review: "Reviewed G0c2. pycore_value.h: (a & b) >= Py_INT_BASE on the two words.",
-    contract: "No memory, no failure, no callback; true exactly when both words are"
-              "inline ints (the AND has the top Py_INT_SHIFT bits set only if both do).");
+point py.Add.Done(current, next_head, clear) keep() spent(y, x) defs(dst);
 
-extern primitive int_scaled(v:B) -> Scaled51
-  effects()
-  requires(inline_int(v))
-  c _PyValue_IntScaled as scalar
-  evidence(
-    review: "Reviewed G0c2. pycore_value.h: the word shifted left by Py_INT_SHIFT.",
-    contract: "Inline int required (asserted); pure bit arithmetic.");
-
-extern primitive from_int_scaled(s:Scaled51) -> O
+extern primitive val.FromIntScaled(%s: Scaled51)
+  -> O
   effects()
   ensures(result.inline_int(result))
   c _PyValue_FromIntScaled as value
   evidence(
     review: "Reviewed G0c2. pycore_value.h: ((uint64_t)s >> Py_INT_SHIFT) | Py_INT_BASE.",
-    contract: "s is a multiple of 2**Py_INT_SHIFT (asserted). Never NULL, owns no"
-              "count, no memory.");
+    contract: "s is a multiple of 2**Py_INT_SHIFT (asserted). Never NULL, owns no count, no"
+              "memory.");
 
 // The scaled sum: fits(s) when a + b does not overflow 64 bits; else
 // overflow(w) with w the unscaled sum of the two int51s, which fits in 64
 // bits and lies outside the int51 range.  The case carries the value its
 // fact is about, so the fact stays unary.  Overflow is cold: an arm boxes
 // the sum and goes on out of line.
-extern primitive add_checked_scaled(a:Scaled51, b:Scaled51)
-  cases(fits(s:Scaled51), cold overflow(w:I64))
+extern primitive arith.AddChecked(%a: Scaled51, %b: Scaled51)
+  cases(fits(%s: Scaled51), cold overflow(%w: I64))
   effects()
   ensures(overflow.outside_i51(w))
   c _PyValue_AddCheckedScaled as bool_out
   evidence(
-    review: "F2. pycore_value.h: __builtin_add_overflow on the scaled words; the"
-            "overflow case arithmetic-shifts each word back by Py_INT_SHIFT and adds.",
-    contract: "Pure: no memory, no failure. false: *out is the scaled sum. true: *out"
-              "is the exact sum of the two int51 values, which lies outside int51.");
+    review: "F2. pycore_value.h: __builtin_add_overflow on the scaled words; the overflow case"
+            "arithmetic-shifts each word back by Py_INT_SHIFT and adds.",
+    contract: "Pure: no memory, no failure. false: *out is the scaled sum. true: *out is the exact"
+              "sum of the two int51 values, which lies outside int51.");
 
-extern helper box_i64(v:I64)
-  cases(ok(z:O), err(e:Err))
+extern helper @box_i64(%v: I64)
+  cases(ok(%z: O), err(%e: Err))
   effects(allocates, raises)
   requires(outside_i51(v))
   ensures(ok.exact<int>(z))
   c _PyValue_BoxInt64 as value_or_null
   evidence(
-    review: "Reviewed G0c2. Python/pyvalue.c: PyLong_FromLongLong then"
-            "_PyValue_PointerSteal.",
-    contract: "NULL with MemoryError set only if the allocation fails. The argument"
-              "is outside the inline range (asserted), so the result is a new boxed"
-              "int. No finalizer, no Python.");
+    review: "Reviewed G0c2. Python/pyvalue.c: PyLong_FromLongLong then _PyValue_PointerSteal.",
+    contract: "NULL with MemoryError set only if the allocation fails. The argument is outside the"
+              "inline range (asserted), so the result is a new boxed int. No finalizer, no Python.");
 
-extern helper _PyEval_value_binary_op(op:Enum<Numeric>, a:B, b:B)
-  cases(ok(z:O), err(e:Err))
+extern helper @_PyEval_value_binary_op(%op: Enum<Numeric>, %a: B, %b: B)
+  cases(ok(%z: O), err(%e: Err))
   effects(runs_python, raises)
   c _PyEval_value_binary_op as value_or_null
   evidence(
-    review: "Reviewed G0c2 (Python/ceval.c): _PyValue_BinaryOps[op](lhs, rhs) ->"
-            "PyNumber_* -> an nb_* slot -> any __add__ or the __r*__ fallback.",
-    contract: "Both operands borrowed on every path; the result owned, or NULL with"
-              "an exception set. Callbacks: arbitrary Python.");
-
-// Calls _PyEval_value_binary_op once on the anchored operands.  A redirect that
-// won while Python ran discharges the result that was not committed and
-// hands the route back.
-macro binary_at_origin(op:Enum<Numeric>, a:Anchors)
-  cases(ok(z:O), err(e:Err))
-  effects(runs_python, raises, releases)
-  feedback()
-  borrows(a)
-{
-  entry():
-    call _PyEval_value_binary_op(op, arg(a, 0), arg(a, 1)) {
-      ok -> Check();
-      err -> Failed();
-    }
-  Check(value:O):
-    exit ok(value);
-  Failed(e:Err):
-    exit err(e);
-}
-
-// Float rows (the admitted pair is two inline floats, or an inline float and
-// an inline int)
-
-extern helper float_operands(a:B, b:B) -> Bool
-  effects()
-  test(inline_number(a), inline_number(b))
-  c _PyRop_FloatOperands as bool inline
-  evidence(
-    review: "Reviewed P2. pycore_value.h PyValue_FloatOperandsCheck.",
-    contract: "A comparison of the two words: no memory, no failure, no callback.");
-
-// An operand of an admitted pair, decoded once for the compute that follows
-extern primitive number_as_double(v:B) -> F64
-  effects()
-  requires(inline_number(v))
-  c PyValue_NumberAsDouble as scalar
-  evidence(
-    review: "TB. pycore_value.h: the inline float's double, or the inline int's"
-            "value converted to double.",
-    contract: "Reads the word: no memory, no failure, no callback.");
+    review: "Reviewed G0c2 (Python/ceval.c): _PyValue_BinaryOps[op](lhs, rhs) -> PyNumber_* -> an"
+            "nb_* slot -> any __add__ or the __r*__ fallback.",
+    contract: "Both operands borrowed on every path; the result owned, or NULL with an exception"
+              "set. Callbacks: arbitrary Python.");
 
 // The sum of an admitted pair's doubles, which float_word or, for NaN,
 // box_float makes a float
-extern primitive add_doubles(a:F64, b:F64) -> F64
+extern primitive arith.AddDoubles(%a: F64, %b: F64)
+  -> F64
   effects()
   c _PyRop_AddDoubles as scalar
   evidence(
-    review: "J5. pycore_rop_rows.h: C's + on the doubles, as floatobject.c's"
-            "float_add.",
+    review: "J5. pycore_rop_rows.h: C's + on the doubles, as floatobject.c's float_add.",
     contract: "Arithmetic on doubles: no memory, no failure.");
 
-// Text rows
-
-extern primitive both_exact_str(a:B, b:B) -> Bool
-  effects()
-  test(exact<str>(a), exact<str>(b))
-  c _PyRop_BothExactStr as bool
-  evidence(
-    review: "Reviewed P2. pycore_rop_rows.h: both words are objects of exact type str.",
-    contract: "Reads the two type words: no memory, no failure, no callback.");
-
-extern helper concat_text(a:B, b:B)
-  cases(ok(z:O), err(e:Err))
-  effects(allocates, raises)
-  requires(exact<str>(a), exact<str>(b))
-  ensures(ok.exact<str>(z))
-  c _PyRop_ConcatText as value_or_null
-  evidence(
-    review: "Reviewed P2. pycore_rop_rows.h: PyUnicode_Concat, then"
-            "PyValue_FromNonNumberSteal.",
-    contract: "Both operands exact str, borrowed. NULL with the exception set if the"
-              "allocation fails or the result is too long. No finalizer, no Python.");
-
-// Extended rows: a descriptor of two exact types and an action, in the entry
-
-extern helper extension_applies(f:Fb<Binary>, a:B, b:B) -> Bool
-  effects(reads)
-  feedback(read(entry.descr))
-  c _PyRop_ExtensionApplies as bool
-  evidence(
-    review: "Reviewed P2. pycore_rop_rows.h: the old _BINARY_OP_EXTEND guards.",
-    contract: "True when both operands are objects of the descriptor's two exact"
-              "types. Reads only. A descriptor is present on an entry that selected"
-              "this arm; none gives false.");
-
-extern helper run_extension(f:Fb<Binary>, a:B, b:B)
-  cases(ok(z:O), err(e:Err))
+extern helper @run_extension(%f: Fb<Binary>, %a: B, %b: B)
+  cases(ok(%z: O), err(%e: Err))
   effects(runs_python, raises)
   feedback(read(entry.descr))
   c _PyRop_RunExtension as value_or_null
   evidence(
-    review: "Reviewed P2. pycore_rop_rows.h: the descriptor's action on the two"
-            "operand objects, the result as a value.",
-    contract: "The operands are borrowed on every path; the result is owned, or NULL"
-              "with an exception set. The action is a concatenation: it may allocate"
-              "and run a collector's finalizers.");
+    review: "Reviewed P2. pycore_rop_rows.h: the descriptor's action on the two operand objects,"
+            "the result as a value.",
+    contract: "The operands are borrowed on every path; the result is owned, or NULL with an"
+              "exception set. The action is a concatenation: it may allocate and run a collector's"
+              "finalizers.");
 
-// Records the descriptor's action once on the anchored operands, as
-// binary_at_origin does for the generic operation.
-macro extension_at_origin(f:Fb<Binary>, a:Anchors)
-  cases(ok(z:O), err(e:Err))
-  effects(runs_python, raises, releases)
-  feedback(read(entry.descr))
-  borrows(a)
-{
-  entry():
-    call run_extension(f, arg(a, 0), arg(a, 1)) {
-      ok -> Check();
-      err -> Failed();
-    }
-  Check(value:O):
-    exit ok(value);
-  Failed(e:Err):
-    exit err(e);
-}
-
-// Adaptation policy (addendum section 2)
-// Finds the registered descriptor for two exact types and stores it in the
-// entry: hit when one matches.
-extern helper find_extension(f:Fb<Binary>, op:Enum<Numeric>, a:B, b:B)
-  cases(hit(), absent())
-  effects(reads, writes)
-  feedback(write(entry.descr))
-  c _PyRop_FindExtension as bool_cases
-  evidence(
-    review: "Reviewed P2 and BN. specialize.c binary_op_extended_specialization for the operator.",
-    contract: "No memory, no Python, no failure. Writes the entry's descriptor, or"
-              "clears it when none matches.");
-
-macro adapt_before_use_add(f:Fb<Binary>, x:Src, y:Src)
-  cases(run(), changed(t:Ticket<Binary>))
+macro fb.AdaptBeforeUseAdd(%f: Fb<Binary>, x: Src, y: Src)
+  cases(run(), changed(%t: Ticket<Binary>))
   effects(reads, writes, allocates)
   feedback(read(entry), write(entry), write(handler))
 {
-  entry():
-    call tick(f) {
-      quiet -> Run();
-      due -> Sample();
-    }
-  Sample():
-    branch both_inline_int(use(x), use(y)) -> Chosen(), Other();
-  Chosen():
-    let c:Candidate<Binary> = candidate(Add.Int);
-    call install(site, f, c) {
-      changed -> Changed();
-      same -> Run();
-      blocked -> Run();
-    }
-  Other():
-    branch float_operands(use(x), use(y)) -> ChosenFloat(), TryText();
-  ChosenFloat():
-    let cf:Candidate<Binary> = candidate(Add.Float);
-    call install(site, f, cf) {
-      changed -> Changed();
-      same -> Run();
-      blocked -> Run();
-    }
-  TryText():
-    branch both_exact_str(use(x), use(y)) -> ChosenText(), TryExtended();
-  ChosenText():
-    let ct:Candidate<Binary> = candidate(Add.Text);
-    call install(site, f, ct) {
-      changed -> Changed();
-      same -> Run();
-      blocked -> Run();
-    }
-  TryExtended():
-    call find_extension(f, NB_ADD, use(x), use(y)) {
-      hit -> ChosenExtended();
-      absent -> NoArm();
-    }
-  ChosenExtended():
-    let ce:Candidate<Binary> = candidate(Add.Extended);
-    call install(site, f, ce) {
-      changed -> Changed();
-      same -> Run();
-      blocked -> Run();
-    }
-  NoArm():
-    let _:Unit = backoff(f);
-    exit run();
-  Changed(t:Ticket<Binary>):
-    exit changed(t);
-  Run():
-    exit run();
+^entry:
+  call.Leaf @tick(%f) -> quiet ^Run, cold due ^Sample
+^Sample:
+  %x_v = frame.Use x : B
+  %y_v = frame.Use y : B
+  %both_inline_int = val.BothInlineInt %x_v, %y_v : Bool
+  cf.Branch %both_inline_int -> ^Chosen, ^Other
+^Chosen:
+  %c = fb.Candidate py.Add.Int : Candidate<Binary>
+  call.Leaf @install(%site, %f, %c) -> changed ^Changed, same ^Run, blocked ^Run
+^Other:
+  %x_v1 = frame.Use x : B
+  %y_v1 = frame.Use y : B
+  %float_operands = call.Leaf @float_operands(%x_v1, %y_v1) : Bool
+  cf.Branch %float_operands -> ^ChosenFloat, ^TryText
+^ChosenFloat:
+  %cf = fb.Candidate py.Add.Float : Candidate<Binary>
+  call.Leaf @install(%site, %f, %cf) -> changed ^Changed, same ^Run, blocked ^Run
+^TryText:
+  %x_v2 = frame.Use x : B
+  %y_v2 = frame.Use y : B
+  %both_exact_str = obj.BothExactStr %x_v2, %y_v2 : Bool
+  cf.Branch %both_exact_str -> ^ChosenText, ^TryExtended
+^ChosenText:
+  %ct = fb.Candidate py.Add.Text : Candidate<Binary>
+  call.Leaf @install(%site, %f, %ct) -> changed ^Changed, same ^Run, blocked ^Run
+^TryExtended:
+  %x_v3 = frame.Use x : B
+  %y_v3 = frame.Use y : B
+  call.Leaf @find_extension(%f, NB_ADD, %x_v3, %y_v3) -> hit ^ChosenExtended, absent ^NoArm
+^ChosenExtended:
+  %ce = fb.Candidate py.Add.Extended : Candidate<Binary>
+  call.Leaf @install(%site, %f, %ce) -> changed ^Changed, same ^Run, blocked ^Run
+^NoArm:
+  call.Leaf @backoff(%f) : Unit
+  cf.Exit run
+^Changed(%t: Ticket<Binary>):
+  cf.Exit changed(%t)
+^Run:
+  cf.Exit run
 }
 
-arm Add.Int inline over(locals: TLL, TTL; rest)
+arm py.Add.Int inline over(locals: TLL, TTL; rest)
   effects(writes, allocates, raises, releases on (dst))
   feedback()
   exits(next, miss, raise)
   ensures(next.exact<int>(dst))
 {
-  entry():
-    let l:B = use(x);
-    let r:B = use(y);
-    guard both_inline_int(l, r) else miss;
-    let a:Scaled51 = int_scaled(l);
-    let b:Scaled51 = int_scaled(r);
-    call add_checked_scaled(a, b) {
-      fits -> Fits();
-      overflow -> Overflow();
-    }
-  Fits(s:Scaled51):
-    goto Finish(from_int_scaled(s));
-  Overflow(full:I64):
-    call box_i64(full) {
-      ok -> Finish();
-      err -> Failed();
-    }
-  Failed(e:Err):
-    exit raise(Add.BoxFailed, e);
-  Finish(z:O):
-    publish [dst = z] retire [spent(y), spent(x), old(dst)] at Add.Done;
-    exit next();
+^entry:
+  %l = frame.Use x : B
+  %r = frame.Use y : B
+  %both_inline_int = val.BothInlineInt %l, %r : Bool
+  cf.Check %both_inline_int
+  %a = val.IntScaled %l : Scaled51
+  %b = val.IntScaled %r : Scaled51
+  arith.AddChecked %a, %b -> fits ^Fits, cold overflow ^Overflow
+^Fits(%s: Scaled51):
+  %from_int_scaled = val.FromIntScaled %s : O
+  cf.Goto ^Finish(%from_int_scaled)
+^Overflow(%full: I64):
+  call.Leaf @box_i64(%full) -> ok ^Finish, err ^Failed
+^Failed(%e: Err):
+  cf.Raise py.Add.BoxFailed, %e
+^Finish(%z: O):
+  frame.Publish {dst = %z} retire [spent y, spent x, old dst] at py.Add.Done
+  cf.Exit next
 }
 
 // Two admitted float or inline numbers: the sum is a float
-arm Add.Float shared over(locals: TTT; rest)
+arm py.Add.Float shared over(locals: TTT; rest)
   effects(writes, allocates, raises, releases on (dst))
   feedback()
   exits(next, miss, raise)
   ensures(next.exact<float>(dst))
 {
-  entry():
-    let l:B = use(x);
-    let r:B = use(y);
-    guard float_operands(l, r) else miss;
-    let a:F64 = number_as_double(l);
-    let b:F64 = number_as_double(r);
-    let s:F64 = add_doubles(a, b);
-    call float_word(s) {
-      hit -> Finish();
-      absent -> NaN();
-    }
-  NaN():
-    call box_float(s) {
-      ok -> Finish();
-      err -> Failed();
-    }
-  Failed(e:Err):
-    exit raise(Add.BoxFailed, e);
-  Finish(z:O):
-    publish [dst = z] retire [spent(y), spent(x), old(dst)] at Add.Done;
-    exit next();
+^entry:
+  %l = frame.Use x : B
+  %r = frame.Use y : B
+  %float_operands = call.Leaf @float_operands(%l, %r) : Bool
+  cf.Check %float_operands
+  %a = val.AsDouble %l : F64
+  %b = val.AsDouble %r : F64
+  %s = arith.AddDoubles %a, %b : F64
+  val.FloatWord %s -> hit ^Finish, cold absent ^NaN
+^NaN:
+  call.Leaf @box_float(%s) -> ok ^Finish, err ^Failed
+^Failed(%e: Err):
+  cf.Raise py.Add.BoxFailed, %e
+^Finish(%z: O):
+  frame.Publish {dst = %z} retire [spent y, spent x, old dst] at py.Add.Done
+  cf.Exit next
 }
 
 // Two exact strings
-arm Add.Text shared
+arm py.Add.Text shared
   effects(writes, allocates, raises, releases on (dst))
   feedback()
   exits(next, miss, raise)
   ensures(next.exact<str>(dst))
 {
-  entry():
-    let l:B = use(x);
-    let r:B = use(y);
-    guard both_exact_str(l, r) else miss;
-    call concat_text(l, r) {
-      ok -> Finish();
-      err -> Failed();
-    }
-  Failed(e:Err):
-    exit raise(Add.BoxFailed, e);
-  Finish(z:O):
-    publish [dst = z] retire [spent(y), spent(x), old(dst)] at Add.Done;
-    exit next();
+^entry:
+  %l = frame.Use x : B
+  %r = frame.Use y : B
+  %both_exact_str = obj.BothExactStr %l, %r : Bool
+  cf.Check %both_exact_str
+  call.Leaf @concat_text(%l, %r) -> ok ^Finish, err ^Failed
+^Failed(%e: Err):
+  cf.Raise py.Add.BoxFailed, %e
+^Finish(%z: O):
+  frame.Publish {dst = %z} retire [spent y, spent x, old dst] at py.Add.Done
+  cf.Exit next
 }
 
 // The operand types of the entry's registered descriptor
-arm Add.Extended shared
+arm py.Add.Extended shared
   effects(runs_python, writes, allocates, raises, releases on (dst))
   feedback(read(entry.descr))
   exits(next, miss, raise)
 {
-  entry():
-    let l:B = use(x);
-    let r:B = use(y);
-    guard extension_applies(fb, l, r) else miss;
-    let a:Anchors = anchor_for_call([x, y]);
-    call extension_at_origin(fb, a) {
-      ok -> Result();
-      err -> Failed();
-    }
-  Result(z:O):
-    publish [dst = z] retire [roots(a), spent(y), spent(x), old(dst)] at Add.Done;
-    exit next();
-  Failed(e:Err):
-    let saved:Err = retire_failed_call(a, [y, x], e);
-    exit raise(Add.OpFailed, saved);
+^entry:
+  %l = frame.Use x : B
+  %r = frame.Use y : B
+  %extension_applies = call.Leaf @extension_applies(%fb, %l, %r) : Bool
+  cf.Check %extension_applies
+  %a = call.Leaf @anchor_for_call([x, y]) : Anchors
+  frame.ExtensionAtOrigin %fb, %a -> ok ^Result, err ^Failed
+^Result(%z: O):
+  frame.Publish {dst = %z} retire [roots %a, spent y, spent x, old dst] at py.Add.Done
+  cf.Exit next
+^Failed(%e: Err):
+  %saved = call.Leaf @retire_failed_call(%a, [y, x], %e) : Err
+  cf.Raise py.Add.OpFailed, %saved
 }
 
-arm Add.Generic shared
+arm py.Add.Generic shared
   effects(runs_python, raises, releases on (dst))
   feedback(read(entry), write(entry), write(handler))
   exits(next, again, raise)
 {
-  entry():
-    call adapt_before_use_add(fb, x, y) {
-      run -> Run();
-      changed -> Retry();
-    }
-  Retry(t:Ticket<Binary>):
-    exit again(t);
-  Run():
-    let a:Anchors = anchor_for_call([x, y]);
-    call binary_at_origin(NB_ADD, a) {
-      ok -> Result();
-      err -> Failed();
-    }
-  Result(z:O):
-    publish [dst = z] retire [roots(a), spent(y), spent(x), old(dst)] at Add.Done;
-    exit next();
-  Failed(e:Err):
-    let saved:Err = retire_failed_call(a, [y, x], e);
-    exit raise(Add.OpFailed, saved);
+^entry:
+  fb.AdaptBeforeUseAdd %fb, x, y -> run ^Run, changed ^Retry
+^Retry(%t: Ticket<Binary>):
+  cf.Exit again(%t)
+^Run:
+  %a = call.Leaf @anchor_for_call([x, y]) : Anchors
+  frame.BinaryAtOrigin NB_ADD, %a -> ok ^Result, err ^Failed
+^Result(%z: O):
+  frame.Publish {dst = %z} retire [roots %a, spent y, spent x, old dst] at py.Add.Done
+  cf.Exit next
+^Failed(%e: Err):
+  %saved = call.Leaf @retire_failed_call(%a, [y, x], %e) : Err
+  cf.Raise py.Add.OpFailed, %saved
 }

@@ -9,6 +9,7 @@ from test import test_tools
 test_tools.skip_if_missing("cases_generator")
 with test_tools.imports_under_tool("cases_generator"):
     import rop_check
+    import rop_model
     import rop_syntax
     import rop_verify
 
@@ -27,453 +28,611 @@ def verify_source(src: str, filename: str = "base.rop") -> list[tuple[int, int, 
 # result (line, column, definition, rule: message)
 VERIFY_BASE = """\
 enum Op(PLUS, MINUS);
-family F(dst:Dst, x:Src, y:Src, fb:Fb<Binary>)
+
+family py.F(dst: Dst, x: Src, y: Src, fb: Fb<Binary>)
   exits(next, miss, again, raise, redirect);
-point F.Done(current, next_head, clear) keep() spent(y, x) defs(dst);
-point F.Kept(current, site, pending) keep(x, y) spent() defs();
-point F.Gone(current, site, pending) keep() spent(y, x) defs();
-extern primitive both(a:B, b:B) -> Bool effects() test(inline_int(a), inline_int(b)) pending;
-extern primitive scale(v:B) -> Scaled51 effects() requires(inline_int(v)) pending;
-extern primitive unscale(s:Scaled51) -> O effects() ensures(result.inline_int(result)) pending;
-extern primitive add(a:Scaled51, b:Scaled51) cases(fits(s:Scaled51), over(w:I64)) effects() ensures(over.outside_i51(w)) pending;
-extern helper box(v:I64) cases(ok(z:O), err(e:Err)) effects(allocates, raises) requires(outside_i51(v)) ensures(ok.exact<int>(z)) pending;
-extern helper op(a:B, b:B) cases(ok(z:O), err(e:Err)) effects(runs_python, raises) pending;
-extern primitive is_obj(v:B) -> Bool effects() test(object(v)) pending;
-extern primitive as_obj(v:B) -> Obj effects() requires(object(v)) pending;
-extern helper slot_recipe(f:Fb<Binary>) cases(hit(r:Recipe<Binary>), absent()) effects(reads) feedback(read(entry.kind)) pending;
-extern primitive version(o:Obj, r:Recipe<Binary>) -> Bool effects(reads) test(type_version(o, r)) pending;
-extern primitive valid(o:Obj) -> Bool effects(reads) test(has_values(o)) pending;
-extern primitive slot(o:Obj, r:Recipe<Binary>) -> Maybe<B> effects(reads) requires(type_version(o, r), has_values(o)) pending;
-extern primitive present(m:Maybe<B>) -> Bool effects() test(present(m)) pending;
-extern helper scribble() -> Unit effects(writes) pending;
-extern primitive peek(v:B) -> B effects(reads) pending;
-extern helper op3(a:B, b:B) cases(ok(z:O), err(e:Err), redirected(r:Route)) effects(runs_python, raises) pending;
-extern helper alloc() -> Unit effects(allocates) pending;
-extern helper drop_anchors(a:Anchors) -> Unit effects(releases) pending;
-extern helper close_one() -> Unit effects(releases) pending;
-extern helper tick<K>(f:Fb<K>) cases(quiet(), due()) effects(reads, writes) feedback(read(counter), write(counter)) pending;
-extern helper install<K>(f:Fb<K>, c:Candidate<K>) cases(changed(t:Ticket<K>), same()) effects(reads, writes, allocates) feedback(read(entry), write(entry), write(handler)) pending;
-extern helper commit<K>(t:Ticket<K>) -> Unit effects(writes) pending;
-extern helper finish(f:Fb<Binary>) cases(done(h:Head), err(e:Err)) effects(reads, raises) pending;
-extern helper fill(n:Size) cases(ok(s:Span<O>), err(e:Err, part:Span<O>)) effects(allocates, raises) pending;
-extern helper drop_all(s:Span<O>) -> Unit effects(releases) pending;
-extern helper new_frame() cases(ok(f:NewFrame), err(e:Err)) effects(allocates, raises) pending;
-macro anchor(s:Span<Src>) -> Anchors effects() feedback() pending;
-macro call_at(a:Anchors) cases(ok(z:O), err(e:Err), redirected(r:Route)) effects(runs_python, raises) feedback() borrows(a) pending;
-macro retire_failed(a:Anchors, s:Span<Src>, e:Err) -> Err effects(writes, releases) feedback() spends(s) pending;
-macro retire_gone(a:Anchors, r:Route) -> Route effects(releases) feedback() pending;
-macro adapt(f:Fb<Binary>, x:Src, y:Src)
-  cases(run(), changed(t:Ticket<Binary>))
+
+point py.F.Done(current, next_head, clear) keep() spent(y, x) defs(dst);
+
+point py.F.Kept(current, site, pending) keep(x, y) spent() defs();
+
+point py.F.Gone(current, site, pending) keep() spent(y, x) defs();
+
+extern primitive val.Both(%a: B, %b: B)
+  -> Bool
+  effects()
+  test(inline_int(a), inline_int(b))
+  pending;
+
+extern primitive val.Scale(%v: B)
+  -> Scaled51
+  effects()
+  requires(inline_int(v))
+  pending;
+
+extern primitive val.Unscale(%s: Scaled51)
+  -> O
+  effects()
+  ensures(result.inline_int(result))
+  pending;
+
+extern primitive val.Add(%a: Scaled51, %b: Scaled51)
+  cases(fits(%s: Scaled51), over(%w: I64))
+  effects()
+  ensures(over.outside_i51(w))
+  pending;
+
+extern helper @box(%v: I64)
+  cases(ok(%z: O), err(%e: Err))
+  effects(allocates, raises)
+  requires(outside_i51(v))
+  ensures(ok.exact<int>(z))
+  pending;
+
+extern helper @op(%a: B, %b: B)
+  cases(ok(%z: O), err(%e: Err))
+  effects(runs_python, raises)
+  pending;
+
+extern primitive val.IsObj(%v: B)
+  -> Bool
+  effects()
+  test(object(v))
+  pending;
+
+extern primitive val.AsObj(%v: B)
+  -> Obj
+  effects()
+  requires(object(v))
+  pending;
+
+extern helper @slot_recipe(%f: Fb<Binary>)
+  cases(hit(%r: Recipe<Binary>), absent())
+  effects(reads)
+  feedback(read(entry.kind))
+  pending;
+
+extern primitive val.Version(%o: Obj, %r: Recipe<Binary>)
+  -> Bool
+  effects(reads)
+  test(type_version(o, r))
+  pending;
+
+extern primitive val.Valid(%o: Obj)
+  -> Bool
+  effects(reads)
+  test(has_values(o))
+  pending;
+
+extern primitive val.Slot(%o: Obj, %r: Recipe<Binary>)
+  -> Maybe<B>
+  effects(reads)
+  requires(type_version(o, r), has_values(o))
+  pending;
+
+extern primitive val.Present(%m: Maybe<B>)
+  -> Bool
+  effects()
+  test(present(m))
+  pending;
+
+extern helper @scribble()
+  -> Unit
+  effects(writes)
+  pending;
+
+extern primitive val.Peek(%v: B)
+  -> B
+  effects(reads)
+  pending;
+
+extern helper @op3(%a: B, %b: B)
+  cases(ok(%z: O), err(%e: Err), redirected(%r: Route))
+  effects(runs_python, raises)
+  pending;
+
+extern helper @alloc()
+  -> Unit
+  effects(allocates)
+  pending;
+
+extern helper @drop_anchors(%a: Anchors)
+  -> Unit
+  effects(releases)
+  pending;
+
+extern helper @close_one()
+  -> Unit
+  effects(releases)
+  pending;
+
+extern helper @tick<K>(%f: Fb<K>)
+  cases(quiet(), due())
+  effects(reads, writes)
+  feedback(read(counter), write(counter))
+  pending;
+
+extern helper @install<K>(%f: Fb<K>, %c: Candidate<K>)
+  cases(changed(%t: Ticket<K>), same())
+  effects(reads, writes, allocates)
+  feedback(read(entry), write(entry), write(handler))
+  pending;
+
+extern helper @commit<K>(%t: Ticket<K>)
+  -> Unit
+  effects(writes)
+  pending;
+
+extern helper @finish(%f: Fb<Binary>)
+  cases(done(%h: Head), err(%e: Err))
+  effects(reads, raises)
+  pending;
+
+extern helper @fill(%n: Size)
+  cases(ok(%s: Span<O>), err(%e: Err, %part: Span<O>))
+  effects(allocates, raises)
+  pending;
+
+extern helper @drop_all(%s: Span<O>)
+  -> Unit
+  effects(releases)
+  pending;
+
+extern helper @new_frame()
+  cases(ok(%f: NewFrame), err(%e: Err))
+  effects(allocates, raises)
+  pending;
+
+macro val.Anchor(s: Span<Src>)
+  -> Anchors
+  effects()
+  feedback()
+  pending;
+
+macro val.CallAt(%a: Anchors)
+  cases(ok(%z: O), err(%e: Err), redirected(%r: Route))
+  effects(runs_python, raises)
+  feedback()
+  borrows(a)
+  pending;
+
+macro val.RetireFailed(%a: Anchors, s: Span<Src>, %e: Err)
+  -> Err
+  effects(writes, releases)
+  feedback()
+  spends(s)
+  pending;
+
+macro val.RetireGone(%a: Anchors, %r: Route)
+  -> Route
+  effects(releases)
+  feedback()
+  pending;
+
+macro val.Adapt(%f: Fb<Binary>, x: Src, y: Src)
+  cases(run(), changed(%t: Ticket<Binary>))
   effects(reads, writes, allocates)
   feedback(read(entry), write(entry), write(handler))
 {
-  entry():
-    call tick(f) {
-      quiet -> Run();
-      due -> Sample();
-    }
-  Sample():
-    branch both(use(x), use(y)) -> Chosen(), Run();
-  Chosen():
-    let c:Candidate<Binary> = candidate(F.Int);
-    call install(f, c) {
-      changed -> Changed();
-      same -> Run();
-    }
-  Changed(t:Ticket<Binary>):
-    exit changed(t);
-  Run():
-    exit run();
+^entry:
+  call.Leaf @tick(%f) -> quiet ^Run, due ^Sample
+^Sample:
+  %x_v = frame.Use x : B
+  %y_v = frame.Use y : B
+  %both = val.Both %x_v, %y_v : Bool
+  cf.Branch %both -> ^Chosen, ^Run
+^Chosen:
+  %c = fb.Candidate py.F.Int : Candidate<Binary>
+  call.Leaf @install(%f, %c) -> changed ^Changed, same ^Run
+^Changed(%t: Ticket<Binary>):
+  cf.Exit changed(%t)
+^Run:
+  cf.Exit run
 }
-macro take_both(h:InOut<O>, k:InOut<O>) cases(ok(a:O, b:O)) effects(writes) feedback()
+
+macro val.TakeBoth(h: InOut<O>, k: InOut<O>)
+  cases(ok(%a: O, %b: O))
+  effects(writes)
+  feedback()
 {
-  entry():
-    let a:O = move(h);
-    let b:O = move(k);
-    exit ok(a, b);
+^entry:
+  %a = own.Move h : O
+  %b = own.Move k : O
+  cf.Exit ok(%a, %b)
 }
-macro fill_or_raise(n:Size) cases(ok(s:Span<O>), err(e:Err)) effects(allocates, raises, releases) feedback()
+
+macro val.FillOrRaise(%n: Size)
+  cases(ok(%s: Span<O>), err(%e: Err))
+  effects(allocates, raises, releases)
+  feedback()
 {
-  entry():
-    call fill(n) {
-      ok -> Ok();
-      err -> Failed();
-    }
-  Ok(s:Span<O>):
-    exit ok(s);
-  Failed(e:Err, part:Span<O>):
-    let _:Unit = drop_all(part);
-    exit err(e);
+^entry:
+  call.Leaf @fill(%n) -> ok ^Ok, err ^Failed
+^Ok(%s: Span<O>):
+  cf.Exit ok(%s)
+^Failed(%e: Err, %part: Span<O>):
+  call.Leaf @drop_all(%part) : Unit
+  cf.Exit err(%e)
 }
-macro keep_anchor(a:Anchors) cases(done()) effects(releases) feedback() borrows(a)
+
+macro val.KeepAnchor(%a: Anchors)
+  cases(done())
+  effects(releases)
+  feedback()
+  borrows(a)
 {
-  entry():
-    exit done();
+^entry:
+  cf.Exit done
 }
-macro retire_all(a:Anchors, s:Span<Src>, e:Err) -> Err effects(writes, releases) feedback() spends(s)
+
+macro val.RetireAll(%a: Anchors, s: Span<Src>, %e: Err)
+  -> Err
+  effects(writes, releases)
+  feedback()
+  spends(s)
 {
-  entry():
-    let r:Err = retire_failed(a, s, e);
-    exit result(r);
+^entry:
+  %r = val.RetireFailed %a, s, %e : Err
+  cf.Exit %r
 }
-macro walk_all(s:Span<Src>) cases(done()) effects() feedback()
+
+macro val.WalkAll(s: Span<Src>)
+  cases(done())
+  effects()
+  feedback()
 {
-  entry():
-    each s limit length body Body exhaust Done();
-  Body(e:B, i:Size):
-    advance Body;
-  Done():
-    exit done();
+^entry:
+  cf.Each s limit length body ^Body exhaust ^Done
+^Body(%e: B, %i: Size):
+  cf.Advance ^Body
+^Done:
+  cf.Exit done
 }
-arm F.Int inline
+
+arm py.F.Int inline
   effects(writes, allocates, raises, releases on (dst))
   feedback()
   exits(next, miss, raise)
   ensures(next.exact<int>(dst))
 {
-  entry():
-    let l:B = use(x);
-    let r:B = use(y);
-    guard both(l, r) else miss;
-    let a:Scaled51 = scale(l);
-    let b:Scaled51 = scale(r);
-    call add(a, b) {
-      fits -> Fits();
-      over -> Over();
-    }
-  Fits(s:Scaled51):
-    goto Finish(unscale(s));
-  Over(w:I64):
-    call box(w) {
-      ok -> Finish();
-      err -> Failed();
-    }
-  Failed(e:Err):
-    exit raise(F.Kept, e);
-  Finish(z:O):
-    publish [dst = z] retire [spent(y), spent(x), old(dst)] at F.Done;
-    exit next();
+^entry:
+  %l = frame.Use x : B
+  %r = frame.Use y : B
+  %both = val.Both %l, %r : Bool
+  cf.Check %both
+  %a = val.Scale %l : Scaled51
+  %b = val.Scale %r : Scaled51
+  val.Add %a, %b -> fits ^Fits, over ^Over
+^Fits(%s: Scaled51):
+  %unscale = val.Unscale %s : O
+  cf.Goto ^Finish(%unscale)
+^Over(%w: I64):
+  call.Leaf @box(%w) -> ok ^Finish, err ^Failed
+^Failed(%e: Err):
+  cf.Raise py.F.Kept, %e
+^Finish(%z: O):
+  frame.Publish {dst = %z} retire [spent y, spent x, old dst] at py.F.Done
+  cf.Exit next
 }
-arm F.Slot inline
+
+arm py.F.Slot inline
   effects(reads, writes, allocates, releases on (dst))
   feedback(read(entry.kind))
   exits(next, miss)
 {
-  entry():
-    let v:B = use(x);
-    guard is_obj(v) else miss;
-    let o:Obj = as_obj(v);
-    call slot_recipe(fb) {
-      hit -> Check();
-      absent -> Miss();
-    }
-  Check(r:Recipe<Binary>):
-    guard version(o, r) else miss;
-    guard valid(o) else miss;
-    let item:Maybe<B> = slot(o, r);
-    guard present(item) else miss;
-    let z:O = dup(unwrap(item));
-    publish [dst = z] retire [spent(y), spent(x), old(dst)] at F.Done;
-    exit next();
-  Miss():
-    exit miss();
+^entry:
+  %v = frame.Use x : B
+  %is_obj = val.IsObj %v : Bool
+  cf.Check %is_obj
+  %o = val.AsObj %v : Obj
+  call.Leaf @slot_recipe(fb) -> hit ^Check, absent ^Miss
+^Check(%r: Recipe<Binary>):
+  %version = val.Version %o, %r : Bool
+  cf.Check %version
+  %valid = val.Valid %o : Bool
+  cf.Check %valid
+  %item = val.Slot %o, %r : Maybe<B>
+  %present = val.Present %item : Bool
+  cf.Check %present
+  %unwrap = val.Unwrap %item : B
+  %z = own.Dup %unwrap : O
+  frame.Publish {dst = %z} retire [spent y, spent x, old dst] at py.F.Done
+  cf.Exit next
+^Miss:
+  cf.Miss
 }
-arm F.Generic shared
+
+arm py.F.Generic shared
   effects(runs_python, raises, releases on (dst))
   feedback(read(entry), write(entry), write(handler))
   exits(next, again, raise, redirect)
 {
-  entry():
-    call adapt(fb, x, y) {
-      run -> Run();
-      changed -> Retry();
-    }
-  Retry(t:Ticket<Binary>):
-    exit again(t);
-  Run():
-    let a:Anchors = anchor([x, y]);
-    call call_at(a) {
-      ok -> Result();
-      err -> Failed();
-      redirected -> Moved();
-    }
-  Result(z:O):
-    publish [dst = z] retire [roots(a), spent(y), spent(x), old(dst)] at F.Done;
-    exit next();
-  Failed(e:Err):
-    let saved:Err = retire_failed(a, [y, x], e);
-    exit raise(F.Gone, saved);
-  Moved(route:Route):
-    let now:Route = retire_gone(a, route);
-    exit redirect(now);
+^entry:
+  val.Adapt fb, x, y -> run ^Run, changed ^Retry
+^Retry(%t: Ticket<Binary>):
+  cf.Exit again(%t)
+^Run:
+  %a = val.Anchor [x, y] : Anchors
+  val.CallAt %a -> ok ^Result, err ^Failed, redirected ^Moved
+^Result(%z: O):
+  frame.Publish {dst = %z} retire [roots %a, spent y, spent x, old dst] at py.F.Done
+  cf.Exit next
+^Failed(%e: Err):
+  %saved = val.RetireFailed %a, [y, x], %e : Err
+  cf.Raise py.F.Gone, %saved
+^Moved(%route: Route):
+  %now = val.RetireGone %a, %route : Route
+  cf.Exit redirect(%now)
 }
-family H(x:Src, y:Src, fb:Fb<Binary>) exits(branch, raise, enter);
-point H.Kept(current, site, pending) keep(x, y) spent() defs();
-point H.Back(caller, next_head, clear) keep() spent(y, x) defs();
-arm H.Cont split
+
+family py.H(x: Src, y: Src, fb: Fb<Binary>)
+  exits(branch, raise, enter);
+
+point py.H.Kept(current, site, pending) keep(x, y) spent() defs();
+
+point py.H.Back(caller, next_head, clear) keep() spent(y, x) defs();
+
+arm py.H.Cont split
   effects(reads, raises, releases)
   feedback()
   exits(branch, raise)
 {
-  entry():
-    call finish(fb) {
-      done -> Done();
-      err -> Failed();
-    }
-  Done(h:Head):
-    exit branch(h);
-  Failed(e:Err):
-    exit raise(H.Kept, e);
+^entry:
+  call.Leaf @finish(%fb) -> done ^Done, err ^Failed
+^Done(%h: Head):
+  cf.Exit branch(%h)
+^Failed(%e: Err):
+  cf.Raise py.H.Kept, %e
 }
-arm H.Enter split
+
+arm py.H.Enter split
   effects(runs_python, allocates, raises, writes, releases, switches_frame)
   feedback()
   exits(enter, raise)
 {
-  entry():
-    call new_frame() {
-      ok -> Go();
-      err -> Failed();
-    }
-  Failed(e:Err):
-    exit raise(H.Kept, e);
-  Go(f:NewFrame):
-    publish [] retire [spent(y), spent(x)] at H.Back;
-    exit enter(f) resume H.Back;
+^entry:
+  call.Leaf @new_frame() -> ok ^Go, err ^Failed
+^Failed(%e: Err):
+  cf.Raise py.H.Kept, %e
+^Go(%f: NewFrame):
+  frame.Publish {} retire [spent y, spent x] at py.H.Back
+  frame.Enter %f resume py.H.Back
 }
-family Two(p:Dst, q:Dst, x:Src) exits(next);
-point Two.Done(current, next_head, clear) keep() spent(x) defs(p, q);
-arm Two.Both inline
+
+family py.Two(p: Dst, q: Dst, x: Src)
+  exits(next);
+
+point py.Two.Done(current, next_head, clear) keep() spent(x) defs(p, q);
+
+arm py.Two.Both inline
   effects(writes, releases on (p, q))
   feedback()
   exits(next)
 {
-  entry():
-    let v:B = use(x);
-    let o:O = dup(v);
-    let o2:O = dup(v);
-    publish [p = o, q = o2] retire [spent(x), old(p), old(q)] at Two.Done;
-    exit next();
+^entry:
+  %v = frame.Use x : B
+  %o = own.Dup %v : O
+  %o2 = own.Dup %v : O
+  frame.Publish {p = %o, q = %o2} retire [spent x, old p, old q] at py.Two.Done
+  cf.Exit next
 }
 """
 
 VERIFY_CASES = [
     ('miss after dup',
-     '    guard present(item) else miss;\n    let z:O = dup(unwrap(item));\n',
-     '    let z:O = dup(unwrap(item));\n    guard present(item) else miss;\n', [
-         (146, 19, 'F.Slot', 'facts: unwrap(item) requires present(item), which no dominating fact proves'),
-         (147, 5, 'F.Slot', 'restart: guard present(item) else miss follows dup(unwrap(item)) at base.rop:146: the word cannot restart'),
+     '  %present = val.Present %item : Bool\n  cf.Check %present\n  %unwrap = val.Unwrap %item : B\n  %z = own.Dup %unwrap : O\n',
+     '  %unwrap = val.Unwrap %item : B\n  %z = own.Dup %unwrap : O\n  %present = val.Present %item : Bool\n  cf.Check %present\n', [
+         (306, 3, 'F.Slot', 'facts: unwrap(item) requires present(item), which no dominating fact proves'),
+         (309, 3, 'F.Slot', 'restart: cf.Check val.Present(item) follows own.Dup val.Unwrap(item) at base.rop:307: the word cannot restart'),
      ]),
     ('interior across runs_python',
-     '    call call_at(a) {',
-     '    let w:B = peek(use(x));\n    call op3(w, w) {', [
-         (168, 5, 'F.Generic', 'borrow: w (heap interior by peek(...) at base.rop:167) crosses call op3 (runs_python), which can invalidate it; pass an anchor the call cannot invalidate'),
+     '  val.CallAt %a -> ok ^Result',
+     '  %xv = frame.Use x : B\n  %w = val.Peek %xv : B\n  call.Leaf @op3(%w, %w) -> ok ^Result', [
+         (329, 3, 'F.Generic', 'borrow: w (heap interior by val.Peek(...) at base.rop:328) crosses call.Leaf @op3 (runs_python), which can invalidate it; pass an anchor the call cannot invalidate'),
      ]),
     ('home borrow across runs_python',
-     '    call call_at(a) {',
-     '    let w:B = use(x);\n    call op3(w, w) {', [
-         (168, 5, 'F.Generic', 'borrow: w (read from home by use(x) at base.rop:167) crosses call op3 (runs_python), which can invalidate it; pass an anchor the call cannot invalidate'),
+     '  val.CallAt %a -> ok ^Result',
+     '  %w = frame.Use x : B\n  call.Leaf @op3(%w, %w) -> ok ^Result', [
+         (328, 3, 'F.Generic', 'borrow: w (read from home by use(x) at base.rop:327) crosses call.Leaf @op3 (runs_python), which can invalidate it; pass an anchor the call cannot invalidate'),
      ]),
     ('partial span',
-     '    let _:Unit = drop_all(part);\n',
+     '  call.Leaf @drop_all(%part) : Unit\n',
      '', [
-         (77, 5, 'fill_or_raise', 'ownership: exit err leaves part (made by case err of fill at base.rop:72) unaccounted'),
+         (225, 3, 'val.FillOrRaise', 'ownership: cf.Exit err leaves part (made by case err of fill at base.rop:221) unaccounted'),
      ]),
     ('enter before spending',
-     '    publish [] retire [spent(y), spent(x)] at H.Back;\n    exit enter(f) resume H.Back;',
-     '    exit enter(f) resume H.Back;', [
-         (213, 5, 'H.Enter', 'points: exit enter resume H.Back: H.Back lists x in spent, but x is intact'),
-         (213, 5, 'H.Enter', 'points: exit enter resume H.Back: H.Back lists y in spent, but y is intact'),
+     '  frame.Publish {} retire [spent y, spent x] at py.H.Back\n  frame.Enter %f resume py.H.Back',
+     '  frame.Enter %f resume py.H.Back', [
+         (369, 3, 'H.Enter', 'points: exit enter resume H.Back: H.Back lists x in spent, but x is intact'),
+         (369, 3, 'H.Enter', 'points: exit enter resume H.Back: H.Back lists y in spent, but y is intact'),
      ]),
     ('completion target',
-     '  Done(h:Head):\n    exit branch(h);',
-     '  Done(h:Head):\n    let _:Unit = close_one();\n    exit branch(h);', [
-         (197, 17, 'H.Cont', 'control: h (control value by case done of finish at base.rop:192) is used after call close_one (releases) at base.rop:196, which can invalidate it'),
+     '^Done(%h: Head):\n  cf.Exit branch(%h)',
+     '^Done(%h: Head):\n  call.Leaf @close_one() : Unit\n  cf.Exit branch(%h)', [
+         (355, 19, 'H.Cont', 'control: h (control value by case done of finish at base.rop:352) is used after call.Leaf @close_one (releases) at base.rop:354, which can invalidate it'),
      ]),
     ('join extra owner',
-     '  Fits(s:Scaled51):\n    goto Finish(unscale(s));',
-     '  Fits(s:Scaled51):\n    let k:Anchors = anchor([x, y]);\n    goto Finish(unscale(s));', [
-         (126, 3, 'F.Int', 'ownership: k (made by anchor(...) at base.rop:117) is live on the edge from Fits to Finish, which cannot see it: it is never discharged'),
+     '^Fits(%s: Scaled51):\n  %unscale',
+     '^Fits(%s: Scaled51):\n  %k = val.Anchor [x, y] : Anchors\n  %unscale', [
+         (285, 2, 'F.Int', 'ownership: k (made by val.Anchor(...) at base.rop:278) is live on the edge from Fits to Finish, which cannot see it: it is never discharged'),
      ]),
     ('join owners',
-     '    guard both(l, r) else miss;\n    let a:Scaled51 = scale(l);\n    let b:Scaled51 = scale(r);\n    call add(a, b) {\n      fits -> Fits();\n      over -> Over();\n    }\n  Fits(s:Scaled51):\n',
-     '    guard both(l, r) else miss;\n    let k:Anchors = anchor([x, y]);\n    let a:Scaled51 = scale(l);\n    let b:Scaled51 = scale(r);\n    call add(a, b) {\n      fits -> Fits();\n      over -> Over();\n    }\n  Fits(s:Scaled51):\n    let _:Unit = drop_anchors(k);\n', [
-         (126, 5, 'F.Int', 'ownership: exit raise leaves k (made by anchor(...) at base.rop:110) unaccounted'),
-         (127, 3, 'F.Int', 'join: at Finish, k is live from Over but consumed by call drop_anchors at base.rop:118 from Fits: incompatible owners'),
+     '  cf.Check %both\n  %a = val.Scale %l : Scaled51\n  %b = val.Scale %r : Scaled51\n  val.Add %a, %b -> fits ^Fits, over ^Over\n^Fits(%s: Scaled51):\n',
+     '  cf.Check %both\n  %k = val.Anchor [x, y] : Anchors\n  %a = val.Scale %l : Scaled51\n  %b = val.Scale %r : Scaled51\n  val.Add %a, %b -> fits ^Fits, over ^Over\n^Fits(%s: Scaled51):\n  call.Leaf @drop_anchors(%k) : Unit\n', [
+         (285, 3, 'F.Int', 'ownership: cf.Raise leaves k (made by val.Anchor(...) at base.rop:274) unaccounted'),
+         (286, 2, 'F.Int', 'join: at Finish, k is live from Over but consumed by call.Leaf @drop_anchors at base.rop:279 from Fits: incompatible owners'),
      ]),
     ('guard after action',
-     '    guard present(item) else miss;',
-     '    let _:Unit = alloc();\n    guard present(item) else miss;', [
-         (147, 5, 'F.Slot', 'restart: guard present(item) else miss follows call alloc at base.rop:146: the word cannot restart'),
+     '  %present = val.Present %item : Bool\n',
+     '  call.Leaf @alloc() : Unit\n  %present = val.Present %item : Bool\n', [
+         (308, 3, 'F.Slot', 'restart: cf.Check val.Present(item) follows call.Leaf @alloc at base.rop:306: the word cannot restart'),
      ]),
     ('stale interior',
-     '    guard present(item) else miss;\n',
-     '    guard present(item) else miss;\n    let _:Unit = scribble();\n', [
-         (148, 26, 'F.Slot', 'borrow: item (heap interior by slot(...) at base.rop:145) is used after call scribble (writes) at base.rop:147, which can invalidate it'),
+     '  cf.Check %present\n',
+     '  cf.Check %present\n  call.Leaf @scribble() : Unit\n', [
+         (309, 25, 'F.Slot', 'borrow: item (heap interior by val.Slot(...) at base.rop:305) is used after call.Leaf @scribble (writes) at base.rop:308, which can invalidate it'),
      ]),
     ('unrelated recipes',
-     '  Check(r:Recipe<Binary>):\n    guard version(o, r) else miss;\n    guard valid(o) else miss;\n    let item:Maybe<B> = slot(o, r);',
-     '  Check(r:Recipe<Binary>):\n    guard version(o, r) else miss;\n    call slot_recipe(fb) {\n      hit -> Other();\n      absent -> Miss();\n    }\n  Other(r2:Recipe<Binary>):\n    guard valid(o) else miss;\n    let item:Maybe<B> = slot(o, r2);', [
-         (150, 25, 'F.Slot', 'facts: call slot requires type_version(o, r2), which no dominating fact proves'),
+     '^Check(%r: Recipe<Binary>):\n  %version = val.Version %o, %r : Bool\n  cf.Check %version\n  %valid = val.Valid %o : Bool\n  cf.Check %valid\n  %item = val.Slot %o, %r : Maybe<B>',
+     '^Check(%r: Recipe<Binary>):\n  %version = val.Version %o, %r : Bool\n  cf.Check %version\n  call.Leaf @slot_recipe(fb) -> hit ^Other, absent ^Miss\n^Other(%r2: Recipe<Binary>):\n  %valid = val.Valid %o : Bool\n  cf.Check %valid\n  %item = val.Slot %o, %r2 : Maybe<B>', [
+         (307, 3, 'F.Slot', 'facts: val.Slot requires type_version(o, r2), which no dominating fact proves'),
      ]),
     ('duplicate move',
-     '    let b:O = move(k);',
-     '    let b:O = move(h);', [
-         (64, 20, 'take_both', 'ownership: h is used after the move at base.rop:63 vacated it'),
+     '  %b = own.Move k : O',
+     '  %b = own.Move h : O', [
+         (211, 17, 'val.TakeBoth', 'ownership: h is used after the move at base.rop:210 vacated it'),
      ]),
     ('again without ticket',
-     '  Retry(t:Ticket<Binary>):\n    exit again(t);',
-     '  Retry(t:Ticket<Binary>):\n    let _:Unit = commit(t);\n    exit again(t);', [
-         (165, 5, 'F.Generic', 'again: exit again(t) has no fresh ticket: t was consumed by call commit at base.rop:164'),
-         (165, 5, 'F.Generic', 'again: exit again follows call commit at base.rop:164: the ticket is not fresh'),
+     '^Retry(%t: Ticket<Binary>):\n  cf.Exit again(%t)',
+     '^Retry(%t: Ticket<Binary>):\n  call.Leaf @commit(%t) : Unit\n  cf.Exit again(%t)', [
+         (325, 3, 'F.Generic', 'again: exit again(t) has no fresh ticket: t was consumed by call.Leaf @commit at base.rop:324'),
+         (325, 3, 'F.Generic', 'again: exit again follows call.Leaf @commit at base.rop:324: the ticket is not fresh'),
      ]),
     ('token unaccounted',
-     '  Failed(e:Err):\n    exit raise(F.Kept, e);',
-     '  Failed(e:Err):\n    let extra:O = dup(use(x));\n    exit raise(F.Kept, e);', [
-         (125, 5, 'F.Int', 'ownership: exit raise leaves extra (made by dup(use(x)) at base.rop:124) unaccounted'),
+     '^Failed(%e: Err):\n  cf.Raise py.F.Kept, %e\n^Finish',
+     '^Failed(%e: Err):\n  %x_v = frame.Use x : B\n  %extra = own.Dup %x_v : O\n  cf.Raise py.F.Kept, %e\n^Finish', [
+         (285, 3, 'F.Int', 'ownership: cf.Raise leaves extra (made by own.Dup frame.Use(x) at base.rop:284) unaccounted'),
      ]),
     ('point keep',
-     '    exit raise(F.Kept, e);\n  Finish',
-     '    exit raise(F.Gone, e);\n  Finish', [
-         (124, 5, 'F.Int', 'points: raise at F.Gone: F.Gone lists x in spent, but x is intact'),
-         (124, 5, 'F.Int', 'points: raise at F.Gone: F.Gone lists y in spent, but y is intact'),
+     '  cf.Raise py.F.Kept, %e\n^Finish',
+     '  cf.Raise py.F.Gone, %e\n^Finish', [
+         (283, 3, 'F.Int', 'points: raise at F.Gone: F.Gone lists x in spent, but x is intact'),
+         (283, 3, 'F.Int', 'points: raise at F.Gone: F.Gone lists y in spent, but y is intact'),
      ]),
     ('undeclared effect',
      '  effects(writes, allocates, raises, releases on (dst))\n  feedback()\n  exits(next, miss, raise)',
      '  effects(writes, raises, releases on (dst))\n  feedback()\n  exits(next, miss, raise)', [
-         (119, 5, 'F.Int', 'effects: call box may allocates, which effects(writes, raises, releases on (dst)) does not declare'),
+         (281, 3, 'F.Int', 'effects: call.Leaf @box may allocates, which effects(writes, raises, releases on (dst)) does not declare'),
      ]),
     ('requires unproven',
-     '    let l:B = use(x);\n    let r:B = use(y);\n    guard both(l, r) else miss;\n    let a:Scaled51 = scale(l);',
-     '    let l:B = use(x);\n    let r:B = use(y);\n    let a:Scaled51 = scale(l);\n    guard both(l, r) else miss;', [
-         (109, 22, 'F.Int', 'facts: call scale requires inline_int(l), which no dominating fact proves'),
+     '  %both = val.Both %l, %r : Bool\n  cf.Check %both\n  %a = val.Scale %l : Scaled51\n',
+     '  %a = val.Scale %l : Scaled51\n  %both = val.Both %l, %r : Bool\n  cf.Check %both\n', [
+         (272, 3, 'F.Int', 'facts: val.Scale requires inline_int(l), which no dominating fact proves'),
      ]),
     ('two outputs one owner',
-     '[p = o, q = o2]',
-     '[p = o, q = o]', [
-         (227, 21, 'Two.Both', 'publish: p and q both take o: two outputs need two owners'),
-         (228, 5, 'Two.Both', 'ownership: exit next leaves o2 (made by dup(v) at base.rop:226) unaccounted'),
+     '{p = %o, q = %o2}',
+     '{p = %o, q = %o}', [
+         (387, 26, 'Two.Both', 'publish: p and q both take o: two outputs need two owners'),
+         (388, 3, 'Two.Both', 'ownership: cf.Exit next leaves o2 (made by own.Dup v at base.rop:386) unaccounted'),
      ]),
     ('old missing',
-     'old(p), old(q)]',
-     'old(p)]', [
-         (227, 5, 'Two.Both', 'publish: q is bound but its displaced owner is not retired: add old(q)'),
+     'old p, old q]',
+     'old p]', [
+         (387, 3, 'Two.Both', 'publish: q is bound but its displaced owner is not retired: add old(q)'),
      ]),
     ('old twice',
-     'old(p), old(q)]',
-     'old(p), old(q), old(q)]', [
-         (227, 63, 'Two.Both', 'publish: old(q) is retired twice: one home has one displaced owner'),
+     'old p, old q]',
+     'old p, old q, old q]', [
+         (387, 66, 'Two.Both', 'publish: old(q) is retired twice: one home has one displaced owner'),
      ]),
     ('use after spent',
-     'at Two.Done;\n',
-     'at Two.Done;\n    let w:B = use(x);\n', [
-         (228, 19, 'Two.Both', 'ownership: x is used after it was spent by publish at Two.Done at base.rop:227'),
+     'at py.Two.Done\n',
+     'at py.Two.Done\n  %w = frame.Use x : B\n', [
+         (388, 18, 'Two.Both', 'ownership: x is used after it was spent by frame.Publish at py.Two.Done at base.rop:387'),
      ]),
     ('spent twice',
-     'retire [spent(x), old(p)',
-     'retire [spent(x), spent(x), old(p)', [
-         (227, 47, 'Two.Both', 'publish: spent(x) is retired twice: a repeated operand makes one claim on its temporary'),
+     'retire [spent x, old p',
+     'retire [spent x, spent x, old p', [
+         (387, 52, 'Two.Both', 'publish: spent(x) is retired twice: a repeated operand makes one claim on its temporary'),
      ]),
     ('again not fresh',
-     '  Retry(t:Ticket<Binary>):\n    exit again(t);',
-     '  Retry(t:Ticket<Binary>):\n    let _:Unit = scribble();\n    exit again(t);', [
-         (165, 5, 'F.Generic', 'again: exit again follows call scribble at base.rop:164: the ticket is not fresh'),
+     '^Retry(%t: Ticket<Binary>):\n  cf.Exit again(%t)',
+     '^Retry(%t: Ticket<Binary>):\n  call.Leaf @scribble() : Unit\n  cf.Exit again(%t)', [
+         (325, 3, 'F.Generic', 'again: exit again follows call.Leaf @scribble at base.rop:324: the ticket is not fresh'),
      ]),
     ('feedback undeclared',
      '  feedback(read(entry.kind))\n  exits(next, miss)',
      '  feedback()\n  exits(next, miss)', [
-         (138, 5, 'F.Slot', 'feedback: call slot_recipe may read entry.kind, which feedback() does not declare'),
+         (299, 3, 'F.Slot', 'feedback: call.Leaf @slot_recipe may read entry.kind, which feedback() does not declare'),
      ]),
     ('family exits',
      'exits(branch, raise, enter);',
      'exits(branch, raise, enter) generic(Cont);', [
-         (201, 3, 'H.Enter', 'family: exits enter of H.Enter are not exits of the generic arm H.Cont'),
+         (360, 3, 'H.Enter', 'family: exits enter of H.Enter are not exits of the generic arm H.Cont'),
      ]),
     ('acquire twice',
-     '    let o:O = dup(v);\n    let o2:O = dup(v);',
-     '    let o:O = acquire(x);\n    let o2:O = acquire(x);', [
-         (226, 16, 'Two.Both', 'ownership: acquire(x): x was already acquired at base.rop:225; a dying source has one owner'),
+     '  %o = own.Dup %v : O\n  %o2 = own.Dup %v : O',
+     '  %o = own.Take x : O\n  %o2 = own.Take x : O', [
+         (386, 3, 'Two.Both', 'ownership: own.Take x: x was already acquired at base.rop:385; a dying source has one owner'),
      ]),
     ('borrowed consumed',
-     '  entry():\n    exit done();',
-     '  entry():\n    let _:Unit = drop_anchors(a);\n    exit done();', [
-         (83, 18, 'keep_anchor', 'ownership: call drop_anchors: a is borrowed from the caller (borrows); the macro cannot consume it'),
+     '^entry:\n  cf.Exit done\n}',
+     '^entry:\n  call.Leaf @drop_anchors(%a) : Unit\n  cf.Exit done\n}', [
+         (236, 3, 'val.KeepAnchor', 'ownership: call.Leaf @drop_anchors: a is borrowed from the caller (borrows); the macro cannot consume it'),
      ]),
     ('macro ensures',
-     'macro take_both(h:InOut<O>, k:InOut<O>) cases(ok(a:O, b:O)) effects(writes) feedback()',
-     'macro take_both(h:InOut<O>, k:InOut<O>) cases(ok(a:O, b:O)) effects(writes) feedback() ensures(ok.inline_int(a))', [
-         (65, 5, 'take_both', 'facts: exit ok ensures inline_int(a), which no dominating fact proves'),
+     'macro val.TakeBoth(h: InOut<O>, k: InOut<O>)\n  cases(ok(%a: O, %b: O))\n  effects(writes)\n  feedback()\n',
+     'macro val.TakeBoth(h: InOut<O>, k: InOut<O>)\n  cases(ok(%a: O, %b: O))\n  effects(writes)\n  feedback()\n  ensures(ok.inline_int(a))\n', [
+         (213, 3, 'val.TakeBoth', 'facts: cf.Exit ok ensures inline_int(a), which no dominating fact proves'),
      ]),
     ('heap kill',
-     '    guard valid(o) else miss;\n    let item',
-     '    guard valid(o) else miss;\n    let _:Unit = close_one();\n    let item', [
-         (146, 25, 'F.Slot', 'facts: call slot requires type_version(o, r), which no dominating fact proves'),
-         (146, 25, 'F.Slot', 'facts: call slot requires has_values(o), which no dominating fact proves'),
-         (146, 30, 'F.Slot', 'borrow: o (heap interior by as_obj(...) at base.rop:137) is used after call close_one (releases) at base.rop:145, which can invalidate it'),
-         (147, 5, 'F.Slot', 'restart: guard present(item) else miss follows call close_one at base.rop:145: the word cannot restart'),
+     '  cf.Check %valid\n  %item',
+     '  cf.Check %valid\n  call.Leaf @close_one() : Unit\n  %item', [
+         (306, 3, 'F.Slot', 'facts: val.Slot requires type_version(o, r), which no dominating fact proves'),
+         (306, 3, 'F.Slot', 'facts: val.Slot requires has_values(o), which no dominating fact proves'),
+         (306, 21, 'F.Slot', 'borrow: o (heap interior by val.AsObj(...) at base.rop:298) is used after call.Leaf @close_one (releases) at base.rop:305, which can invalidate it'),
+         (308, 3, 'F.Slot', 'restart: cf.Check val.Present(item) follows call.Leaf @close_one at base.rop:305: the word cannot restart'),
      ]),
     ('join facts',
      'ensures(next.exact<int>(dst))',
      'ensures(next.inline_int(dst))', [
-         (127, 5, 'F.Int', 'facts: exit next ensures inline_int(dst), which no dominating fact proves'),
+         (286, 3, 'F.Int', 'facts: cf.Exit next ensures inline_int(dst), which no dominating fact proves'),
      ]),
     ('acquired at a point',
-     '  entry():\n    call finish(fb) {',
-     '  entry():\n    let k:O = acquire(x);\n    call finish(fb) {', [
-         (191, 15, 'H.Cont', 'effects: acquire(x) may writes, which effects(reads, raises, releases) does not declare'),
-         (197, 5, 'H.Cont', 'points: exit branch: x is acquired by acquire(x) at base.rop:191, but no publish names a point for it'),
-         (197, 5, 'H.Cont', 'ownership: exit branch leaves k (made by acquire(x) at base.rop:191) unaccounted'),
-         (199, 5, 'H.Cont', 'points: raise at H.Kept: x is acquired by acquire(x) at base.rop:191 with k outstanding; a point carries no owner, so discharge it first'),
-         (199, 5, 'H.Cont', 'ownership: exit raise leaves k (made by acquire(x) at base.rop:191) unaccounted'),
+     '^entry:\n  call.Leaf @finish(%fb)',
+     '^entry:\n  %k = own.Take x : O\n  call.Leaf @finish(%fb)', [
+         (352, 3, 'H.Cont', 'effects: own.Take x may writes, which effects(reads, raises, releases) does not declare'),
+         (355, 3, 'H.Cont', 'points: cf.Exit branch: x is acquired by own.Take x at base.rop:352, but no publish names a point for it'),
+         (355, 3, 'H.Cont', 'ownership: cf.Exit branch leaves k (made by own.Take x at base.rop:352) unaccounted'),
+         (357, 3, 'H.Cont', 'points: raise at H.Kept: x is acquired by own.Take x at base.rop:352 with k outstanding; a point carries no owner, so discharge it first'),
+         (357, 3, 'H.Cont', 'ownership: cf.Raise leaves k (made by own.Take x at base.rop:352) unaccounted'),
      ]),
     ('loop token',
-     '  Body(e:B, i:Size):\n    advance Body;',
-     '  Body(e:B, i:Size):\n    let k:O = dup(e);\n    advance Body;', [
-         (97, 5, 'walk_all', 'ownership: advance Body: k (made by dup(e) at base.rop:96) is live at the end of the iteration'),
+     '^Body(%e: B, %i: Size):\n  cf.Advance ^Body',
+     '^Body(%e: B, %i: Size):\n  %k = own.Dup %e : O\n  cf.Advance ^Body', [
+         (259, 3, 'val.WalkAll', 'ownership: cf.Advance ^Body: k (made by own.Dup e at base.rop:258) is live at the end of the iteration'),
      ]),
     ('spends undeclared',
-     '-> Err effects(writes, releases) feedback() spends(s)\n{',
-     '-> Err effects(writes, releases) feedback()\n{', [
-         (89, 5, 'retire_all', 'ownership: exit result: s is spent by call retire_failed at base.rop:88, which spends() does not declare'),
+     '  feedback()\n  spends(s)\n{\n^entry:\n  %r = val.RetireFailed',
+     '  feedback()\n{\n^entry:\n  %r = val.RetireFailed', [
+         (246, 3, 'val.RetireAll', 'ownership: cf.Exit result: s is spent by val.RetireFailed at base.rop:245, which spends() does not declare'),
      ]),
     ('reentry identity',
-     '    guard both(l, r) else miss;\n    let a:Scaled51',
-     '    guard both(l, r) else miss;\n    let _:Unit = close_one();\n    let a:Scaled51', [
-         (111, 22, 'F.Int', 'facts: call scale requires inline_int(l), which no dominating fact proves'),
-         (111, 28, 'F.Int', 'borrow: l (read from home by use(x) at base.rop:107) is used after call close_one (releases) at base.rop:110, which can invalidate it'),
-         (112, 22, 'F.Int', 'facts: call scale requires inline_int(r), which no dominating fact proves'),
-         (112, 28, 'F.Int', 'borrow: r (read from home by use(y) at base.rop:108) is used after call close_one (releases) at base.rop:110, which can invalidate it'),
+     '  cf.Check %both\n  %a = val.Scale %l : Scaled51',
+     '  cf.Check %both\n  call.Leaf @close_one() : Unit\n  %a = val.Scale %l : Scaled51', [
+         (275, 3, 'F.Int', 'facts: val.Scale requires inline_int(l), which no dominating fact proves'),
+         (275, 19, 'F.Int', 'borrow: l (read from home by use(x) at base.rop:270) is used after call.Leaf @close_one (releases) at base.rop:274, which can invalidate it'),
+         (276, 3, 'F.Int', 'facts: val.Scale requires inline_int(r), which no dominating fact proves'),
+         (276, 19, 'F.Int', 'borrow: r (read from home by use(y) at base.rop:271) is used after call.Leaf @close_one (releases) at base.rop:274, which can invalidate it'),
      ]),
     ('publish releases',
-     'arm Two.Both inline\n  effects(writes, releases on (p, q))',
-     'arm Two.Both inline\n  effects(writes)', [
-         (227, 5, 'Two.Both', 'effects: publish at Two.Done (spent(x)) may releases, which effects(writes) does not declare'),
-         (227, 47, 'Two.Both', "effects: publish at Two.Done: old(p) releases the binding p displaces when it names a local's home, which may run Python: declare releases on (p)"),
-         (227, 55, 'Two.Both', "effects: publish at Two.Done: old(q) releases the binding q displaces when it names a local's home, which may run Python: declare releases on (q)"),
+     'arm py.Two.Both inline\n  effects(writes, releases on (p, q))',
+     'arm py.Two.Both inline\n  effects(writes)', [
+         (387, 3, 'Two.Both', 'effects: frame.Publish at py.Two.Done (spent(x)) may releases, which effects(writes) does not declare'),
+         (387, 52, 'Two.Both', "effects: frame.Publish at py.Two.Done: old(p) releases the binding p displaces when it names a local's home, which may run Python: declare releases on (p)"),
+         (387, 59, 'Two.Both', "effects: frame.Publish at py.Two.Done: old(q) releases the binding q displaces when it names a local's home, which may run Python: declare releases on (q)"),
      ]),
     ('publish point',
-     'point Two.Done(current, next_head, clear) keep() spent(x) defs(p, q)',
-     'point Two.Done(current, next_head, clear) keep(x) spent() defs(p)', [
-         (227, 5, 'Two.Both', 'points: publish at Two.Done: Two.Done does not list q in defs, but q is defined by publish at Two.Done at base.rop:227'),
-         (227, 5, 'Two.Both', 'points: publish at Two.Done: Two.Done lists x in keep, but x is spent by publish at Two.Done at base.rop:227'),
+     'point py.Two.Done(current, next_head, clear) keep() spent(x) defs(p, q)',
+     'point py.Two.Done(current, next_head, clear) keep(x) spent() defs(p)', [
+         (387, 3, 'Two.Both', 'points: frame.Publish at py.Two.Done: Two.Done does not list q in defs, but q is defined by frame.Publish at py.Two.Done at base.rop:387'),
+         (387, 3, 'Two.Both', 'points: frame.Publish at py.Two.Done: Two.Done lists x in keep, but x is spent by frame.Publish at py.Two.Done at base.rop:387'),
      ]),
     ('arm requires',
      '  exits(next, miss, raise)\n  ensures(next.exact<int>(dst))',
      '  exits(next, miss, raise)\n  requires(nonnull(fb))\n  ensures(next.exact<int>(dst))', [
-         (104, 12, 'F.Int', "facts: arm requires nonnull(fb), which nothing before the arm's dispatch establishes"),
+         (267, 12, 'F.Int', "facts: arm requires nonnull(fb), which nothing before the arm's dispatch establishes"),
      ]),
     ('entry undeclared',
-     '  Chosen():\n    let c:Candidate<Binary> = candidate(F.Int);',
-     '  Chosen():\n    call slot_recipe(f) {\n      hit -> Hit();\n      absent -> Run();\n    }\n'
-     '  Hit(r:Recipe<Binary>):\n    let c:Candidate<Binary> = candidate(F.Slot, r);', [
-         (55, 31, 'adapt', 'entry: candidate(F.Slot, r): F.Slot is installed with a recipe but declares no entry(...)'),
+     '^Chosen:\n  %c = fb.Candidate py.F.Int : Candidate<Binary>\n',
+     '^Chosen:\n  call.Leaf @slot_recipe(%f) -> hit ^Hit, absent ^Run\n^Hit(%r: Recipe<Binary>):\n  %c = fb.Candidate py.F.Slot, %r : Candidate<Binary>\n', [
+         (198, 3, 'val.Adapt', 'entry: candidate(F.Slot, r): F.Slot is installed with a recipe but declares no entry(...)'),
      ]),
     ('spends unmet',
-     '    let r:Err = retire_failed(a, s, e);\n    exit result(r);',
-     '    let _:Unit = drop_anchors(a);\n    exit result(e);', [
-         (89, 5, 'retire_all', 'ownership: exit result: spends(s) is declared, but s is intact'),
+     '  %r = val.RetireFailed %a, s, %e : Err\n  cf.Exit %r',
+     '  call.Leaf @drop_anchors(%a) : Unit\n  cf.Exit %e', [
+         (247, 3, 'val.RetireAll', 'ownership: cf.Exit result: spends(s) is declared, but s is intact'),
      ]),
-
 ]
 
 
@@ -482,358 +641,620 @@ VERIFY_CASES = [
 # through rop_check, then rop_verify when rop_check accepts it.
 LANGUAGE_CASES = [
     ('h01 block parameter home', """\
-extern primitive test_int(v:B) -> Bool effects() test(inline_int(v)) pending;
-extern primitive scaled(v:B) -> Scaled51 effects() requires(inline_int(v)) pending;
-extern helper reenter() -> Unit effects(runs_python) pending;
-family F(x:Src) exits(next, miss);
-arm F.Bad split effects(runs_python) feedback() exits(next, miss) {
-  entry():
-    goto Body(x);
-  Body(h:Src):
-    guard test_int(use(h)) else miss;
-    let _:Unit = reenter();
-    let s:Scaled51 = scaled(use(h));
-    exit next();
+extern primitive val.TestInt(%v: B)
+  -> Bool
+  effects()
+  test(inline_int(v))
+  pending;
+
+extern primitive val.Scaled(%v: B)
+  -> Scaled51
+  effects()
+  requires(inline_int(v))
+  pending;
+
+extern helper @reenter()
+  -> Unit
+  effects(runs_python)
+  pending;
+
+family py.F(x: Src)
+  exits(next, miss);
+
+arm py.F.Bad split
+  effects(runs_python)
+  feedback()
+  exits(next, miss)
+{
+^entry:
+  cf.Goto ^Body(x)
+^Body(h: Src):
+  %h_v = frame.Use %h : B
+  %test_int = val.TestInt %h_v : Bool
+  cf.Check %test_int
+  call.Leaf @reenter() : Unit
+  %h_v1 = frame.Use %h : B
+  %s = val.Scaled %h_v1 : Scaled51
+  cf.Exit next
 }
 """, [
-        (8, 8, 'F.Bad', 'block parameter h: Src is a home; a block takes values'),
+        (28, 7, 'F.Bad', 'block parameter h: Src is a home; a block takes values'),
     ]),
     ('h02 unwrap moves the token', """\
-extern helper is_present(m:Maybe<O>) -> Bool effects() borrows(m) test(present(m)) pending;
-extern helper drop(o:O) -> Unit effects(releases) pending;
-extern helper drop_maybe(o:Maybe<O>) -> Unit effects(releases) pending;
-macro bad(m:Maybe<O>) cases(done()) effects(releases) feedback() {
-  entry():
-    branch is_present(m) -> Yes(), No();
-  Yes():
-    let o:O = unwrap(m);
-    let _:Unit = drop(o);
-    let _:Unit = drop_maybe(m);
-    exit done();
-  No():
-    let _:Unit = drop_maybe(m);
-    exit done();
+extern helper @is_present(%m: Maybe<O>)
+  -> Bool
+  effects()
+  borrows(m)
+  test(present(m))
+  pending;
+
+extern helper @drop(%o: O)
+  -> Unit
+  effects(releases)
+  pending;
+
+extern helper @drop_maybe(%o: Maybe<O>)
+  -> Unit
+  effects(releases)
+  pending;
+
+macro val.Bad(%m: Maybe<O>)
+  cases(done())
+  effects(releases)
+  feedback()
+{
+^entry:
+  %is_present = call.Leaf @is_present(%m) : Bool
+  cf.Branch %is_present -> ^Yes, ^No
+^Yes:
+  %o = val.Unwrap %m : O
+  call.Leaf @drop(%o) : Unit
+  call.Leaf @drop_maybe(%m) : Unit
+  cf.Exit done
+^No:
+  call.Leaf @drop_maybe(%m) : Unit
+  cf.Exit done
 }
 """, [
-        (10, 18, 'bad', 'ownership: call drop_maybe: m was already consumed by unwrap(m) at t.rop:8'),
+        (29, 3, 'val.Bad', 'ownership: call.Leaf @drop_maybe: m was already consumed by unwrap(m) at t.rop:27'),
     ]),
     ('h03 each over owners', """\
-extern helper drop(o:O) -> Unit effects(releases) pending;
-extern helper drop_all(s:Span<O>) -> Unit effects(releases) pending;
-macro bad(s:Span<O>) cases(done()) effects(releases) feedback() {
-  entry():
-    each s limit 4 body Body exhaust Done();
-  Body(o:O, i:Size):
-    let _:Unit = drop(o);
-    advance Body;
-  Done():
-    let _:Unit = drop_all(s);
-    exit done();
+extern helper @drop(%o: O)
+  -> Unit
+  effects(releases)
+  pending;
+
+extern helper @drop_all(%s: Span<O>)
+  -> Unit
+  effects(releases)
+  pending;
+
+macro val.Bad(%s: Span<O>)
+  cases(done())
+  effects(releases)
+  feedback()
+{
+^entry:
+  cf.Each %s limit 4 body ^Body exhaust ^Done
+^Body(%o: O, %i: Size):
+  call.Leaf @drop(%o) : Unit
+  cf.Advance ^Body
+^Done:
+  call.Leaf @drop_all(%s) : Unit
+  cf.Exit done
 }
 """, [
-        (5, 5, 'bad', 'each over s: its items (O) carry obligations; each walks values only'),
+        (17, 3, 'val.Bad', 'cf.Each s: its items (O) carry obligations; each walks values only'),
     ]),
     ('h04 completion at redirect', """\
-extern helper eat(s:Src) -> Unit effects(writes, releases) spends(s) pending;
-extern helper frame_moved(f:Frame) cases(running(), redirected(r:Route)) effects(reads) pending;
-family F(x:Src) exits(next, redirect);
-arm F.Bad split effects(reads, writes, releases) feedback() exits(next, redirect) {
-  entry():
-    let _:Unit = eat(x);
-    call frame_moved(frame) {
-      running -> Next();
-      redirected -> Gone();
-    }
-  Next():
-    exit next();
-  Gone(r:Route):
-    exit redirect(r);
+extern helper @eat(s: Src)
+  -> Unit
+  effects(writes, releases)
+  spends(s)
+  pending;
+
+extern helper @frame_moved(%f: Frame)
+  cases(running(), redirected(%r: Route))
+  effects(reads)
+  pending;
+
+family py.F(x: Src)
+  exits(next, redirect);
+
+arm py.F.Bad split
+  effects(reads, writes, releases)
+  feedback()
+  exits(next, redirect)
+{
+^entry:
+  call.Leaf @eat(x) : Unit
+  call.Leaf @frame_moved(%frame) -> running ^Next, redirected ^Gone
+^Next:
+  cf.Exit next
+^Gone(%r: Route):
+  cf.Exit redirect(%r)
 }
 """, [
-        (12, 5, 'F.Bad', 'points: exit next: x is spent by call eat at t.rop:6, but no publish names a point for it'),
-        (14, 5, 'F.Bad', 'points: exit redirect: x is spent by call eat at t.rop:6, but no publish names a point for it'),
+        (24, 3, 'F.Bad', 'points: cf.Exit next: x is spent by call.Leaf @eat at t.rop:21, but no publish names a point for it'),
+        (26, 3, 'F.Bad', 'points: cf.Exit redirect: x is spent by call.Leaf @eat at t.rop:21, but no publish names a point for it'),
     ]),
     ('h05 span of borrows', """\
-extern helper call_all(s:Span<B>) -> Unit effects(runs_python) pending;
-extern helper call_one(b:B) -> Unit effects(runs_python) pending;
-family F(x:Src) exits(next);
-arm F.Bad split effects(runs_python) feedback() exits(next) {
-  entry():
-    let v:B = use(x);
-    let _:Unit = call_all([v]);
-    exit next();
+extern helper @call_all(%s: Span<B>)
+  -> Unit
+  effects(runs_python)
+  pending;
+
+extern helper @call_one(%b: B)
+  -> Unit
+  effects(runs_python)
+  pending;
+
+family py.F(x: Src)
+  exits(next);
+
+arm py.F.Bad split
+  effects(runs_python)
+  feedback()
+  exits(next)
+{
+^entry:
+  %v = frame.Use x : B
+  call.Leaf @call_all([%v]) : Unit
+  cf.Exit next
 }
-arm F.Refused split effects(runs_python) feedback() exits(next) {
-  entry():
-    let v:B = use(x);
-    let _:Unit = call_one(v);
-    exit next();
+
+arm py.F.Refused split
+  effects(runs_python)
+  feedback()
+  exits(next)
+{
+^entry:
+  %v = frame.Use x : B
+  call.Leaf @call_one(%v) : Unit
+  cf.Exit next
 }
 """, [
-        (7, 18, 'F.Bad', 'borrow: v (read from home by use(x) at t.rop:6) crosses call call_all (runs_python), which can invalidate it; pass an anchor the call cannot invalidate'),
-        (13, 18, 'F.Refused', 'borrow: v (read from home by use(x) at t.rop:12) crosses call call_one (runs_python), which can invalidate it; pass an anchor the call cannot invalidate'),
+        (21, 3, 'F.Bad', 'borrow: v (read from home by use(x) at t.rop:20) crosses call.Leaf @call_all (runs_python), which can invalidate it; pass an anchor the call cannot invalidate'),
+        (32, 3, 'F.Refused', 'borrow: v (read from home by use(x) at t.rop:31) crosses call.Leaf @call_one (runs_python), which can invalidate it; pass an anchor the call cannot invalidate'),
     ]),
     ('h06 feedback write writes', """\
-extern helper note(f:Fb<Binary>) -> Unit effects(reads) feedback(write(entry)) pending;
-extern primitive test_int(v:B) -> Bool effects() test(inline_int(v)) pending;
-family F(x:Src, fb:Fb<Binary>) exits(next, miss);
-arm F.Bad split effects(reads) feedback(write(entry)) exits(next, miss) {
-  entry():
-    let _:Unit = note(fb);
-    guard test_int(use(x)) else miss;
-    exit next();
+extern helper @note(%f: Fb<Binary>)
+  -> Unit
+  effects(reads)
+  feedback(write(entry))
+  pending;
+
+extern primitive val.TestInt(%v: B)
+  -> Bool
+  effects()
+  test(inline_int(v))
+  pending;
+
+family py.F(x: Src, fb: Fb<Binary>)
+  exits(next, miss);
+
+arm py.F.Bad split
+  effects(reads)
+  feedback(write(entry))
+  exits(next, miss)
+{
+^entry:
+  call.Leaf @note(fb) : Unit
+  %x_v = frame.Use x : B
+  %test_int = val.TestInt %x_v : Bool
+  cf.Check %test_int
+  cf.Exit next
 }
 """, [
-        (1, 42, 'note', 'a feedback write writes memory: declare writes'),
-        (4, 17, 'F.Bad', 'a feedback write writes memory: declare writes'),
+        (3, 3, 'note', 'a feedback write writes memory: declare writes'),
+        (17, 3, 'F.Bad', 'a feedback write writes memory: declare writes'),
     ]),
     ('h08 acquire writes', """\
-family F(x:Src) exits(exit);
-arm F.Bad split effects() feedback() exits(exit) {
-  entry():
-    let z:O = acquire(x);
-    exit exit(z);
+family py.F(x: Src)
+  exits(exit);
+
+arm py.F.Bad split
+  effects()
+  feedback()
+  exits(exit)
+{
+^entry:
+  %z = own.Take x : O
+  cf.Exit exit(%z)
 }
 """, [
-        (4, 15, 'F.Bad', 'effects: acquire(x) may writes, which effects() does not declare'),
+        (10, 3, 'F.Bad', 'effects: own.Take x may writes, which effects() does not declare'),
     ]),
     ('h10 feedback through a block parameter', """\
-extern helper write(f:Fb<Binary>) -> Unit effects(writes) feedback(write(entry)) pending;
-family F(fb:Fb<Binary>) exits(next);
-arm F.Bad shared effects(writes) feedback() exits(next) {
-  entry():
-    goto Body(fb);
-  Body(f:Fb<Binary>):
-    let _:Unit = write(f);
-    exit next();
+extern helper @write(%f: Fb<Binary>)
+  -> Unit
+  effects(writes)
+  feedback(write(entry))
+  pending;
+
+family py.F(fb: Fb<Binary>)
+  exits(next);
+
+arm py.F.Bad shared
+  effects(writes)
+  feedback()
+  exits(next)
+{
+^entry:
+  cf.Goto ^Body(fb)
+^Body(%f: Fb<Binary>):
+  call.Leaf @write(%f) : Unit
+  cf.Exit next
 }
 """, [
-        (7, 18, 'F.Bad', 'feedback: call write may write entry, which feedback() does not declare'),
+        (18, 3, 'F.Bad', 'feedback: call.Leaf @write may write entry, which feedback() does not declare'),
     ]),
     ('lead1 one owner twice in a span', """\
-extern helper drop(s:Span<O>) -> Unit effects(releases) pending;
-macro bad(o:O) cases(done()) effects(releases) feedback() {
-  entry():
-    let _:Unit = drop([o, o]);
-    exit done();
+extern helper @drop(%s: Span<O>)
+  -> Unit
+  effects(releases)
+  pending;
+
+macro val.Bad(%o: O)
+  cases(done())
+  effects(releases)
+  feedback()
+{
+^entry:
+  call.Leaf @drop([%o, %o]) : Unit
+  cf.Exit done
 }
 """, [
-        (4, 27, 'bad', 'ownership: [...] at t.rop:4: o was already consumed by [...] at t.rop:4 at t.rop:4'),
+        (12, 25, 'val.Bad', 'ownership: [...] at t.rop:12: o was already consumed by [...] at t.rop:12 at t.rop:12'),
     ]),
-    ('lead2 feedback through a let', """\
-extern helper write(f:Fb<Binary>) -> Unit effects(writes) feedback(write(entry)) pending;
-family F(fb:Fb<Binary>) exits(next);
-arm F.Bad shared effects(writes) feedback() exits(next) {
-  entry():
-    let other:Fb<Binary> = fb;
-    let _:Unit = write(other);
-    exit next();
+    ('lead2 a let is bound to an operation',
+     """\
+extern helper @write(%f: Fb<Binary>)
+  -> Unit
+  effects(writes)
+  feedback(write(entry))
+  pending;
+
+family py.F(fb: Fb<Binary>)
+  exits(next);
+
+arm py.F.Bad shared
+  effects(writes)
+  feedback()
+  exits(next)
+{
+^entry:
+  %other = fb : Fb<Binary>
+  call.Leaf @write(%other) : Unit
+  cf.Exit next
 }
 """, [
-        (6, 18, 'F.Bad', 'feedback: call write may write entry, which feedback() does not declare'),
-    ]),
-    ('lead5 publish binding is a let name', """\
-extern primitive int_scaled(v:B) -> Scaled51 effects() pending;
-extern primitive from_int_scaled(s:Scaled51) -> O effects() pending;
-family F(dst:Dst, x:Src) exits(next);
-point F.Done(current, next_head, clear) keep() spent(x) defs(dst);
-arm F.Bad inline effects(writes, releases on (dst)) feedback() exits(next) {
-  entry():
-    publish [dst = from_int_scaled(int_scaled(use(x)))] retire [spent(x), old(dst)] at F.Done;
-    exit next();
-}
-""", [
-        (7, 20, 'F.Bad', "publish [dst = from_int_scaled(int_scaled(use(x)))]: a binding's value is a let name or null"),
+        (16, 3, 'F.Bad', 'no row, macro or primitive fb'),
     ]),
     ('join needs a fresh checkpoint', """\
-extern primitive test(v:B) -> Bool effects() pending;
-family F(dst:Dst, x:Src) exits(next);
-point F.A(current, next_head, clear) keep() spent(x) defs(dst);
-point F.B(current, next_head, clear) keep() spent(x) defs(dst);
-arm F.Bad inline effects(writes, releases on (dst)) feedback() exits(next) {
-  entry():
-    let v:B = use(x);
-    let o:O = dup(v);
-    branch test(v) -> Left(o), Right(o);
-  Left(a:O):
-    publish [dst = a] retire [spent(x), old(dst)] at F.A;
-    goto Out();
-  Right(b:O):
-    publish [dst = b] retire [spent(x), old(dst)] at F.B;
-    goto Out();
-  Out():
-    exit next();
+extern primitive val.Test(%v: B)
+  -> Bool
+  effects()
+  pending;
+
+family py.F(dst: Dst, x: Src)
+  exits(next);
+
+point py.F.A(current, next_head, clear) keep() spent(x) defs(dst);
+
+point py.F.B(current, next_head, clear) keep() spent(x) defs(dst);
+
+arm py.F.Bad inline
+  effects(writes, releases on (dst))
+  feedback()
+  exits(next)
+{
+^entry:
+  %v = frame.Use x : B
+  %o = own.Dup %v : O
+  %test = val.Test %v : Bool
+  cf.Branch %test -> ^Left(%o), ^Right(%o)
+^Left(%a: O):
+  frame.Publish {dst = %a} retire [spent x, old dst] at py.F.A
+  cf.Goto ^Out
+^Right(%b: O):
+  frame.Publish {dst = %b} retire [spent x, old dst] at py.F.B
+  cf.Goto ^Out
+^Out:
+  cf.Exit next
 }
 """, [
-        (17, 5, 'F.Bad', 'points: exit next: the paths into it published different points (F.A, F.B); a joined exit needs a fresh checkpoint on each path'),
+        (30, 3, 'F.Bad', 'points: cf.Exit next: the paths into it published different points (F.A, F.B); a joined exit needs a fresh checkpoint on each path'),
     ]),
     ('event row needs instrumented', """\
-extern helper event(at:Site) cases(ok(), err(e:Err)) effects(runs_python, raises) requires(instrumented(at)) pending;
-family F(x:Src) exits(next, raise);
-point F.Failed(current, site, pending) keep(x) spent() defs();
-arm F.Bad split effects(runs_python, raises) feedback() exits(next, raise) {
-  entry():
-    call event(site) {
-      ok -> Go();
-      err -> Failed();
-    }
-  Go():
-    exit next();
-  Failed(e:Err):
-    exit raise(F.Failed, e);
+extern helper @event(%at: Site)
+  cases(ok(), err(%e: Err))
+  effects(runs_python, raises)
+  requires(instrumented(at))
+  pending;
+
+family py.F(x: Src)
+  exits(next, raise);
+
+point py.F.Failed(current, site, pending) keep(x) spent() defs();
+
+arm py.F.Bad split
+  effects(runs_python, raises)
+  feedback()
+  exits(next, raise)
+{
+^entry:
+  call.Leaf @event(%site) -> ok ^Go, err ^Failed
+^Go:
+  cf.Exit next
+^Failed(%e: Err):
+  cf.Raise py.F.Failed, %e
 }
 """, [
-        (6, 5, 'F.Bad', 'facts: call event requires instrumented(site), which no dominating fact proves'),
+        (18, 3, 'F.Bad', 'facts: call.Leaf @event requires instrumented(site), which no dominating fact proves'),
     ]),
     ('row takes no destination', """\
-extern helper put(d:Dst, v:O) -> Unit effects(writes) pending;
-macro m(d:Span<Dst>) -> Unit effects() feedback() pending;
+extern helper @put(d: Dst, %v: O)
+  -> Unit
+  effects(writes)
+  pending;
+
+macro val.M(d: Span<Dst>)
+  -> Unit
+  effects()
+  feedback()
+  pending;
 """, [
-        (1, 19, 'put', 'parameter d:Dst: a row cannot write a home; return the value and publish it'),
-        (2, 9, 'm', 'parameter d:Span<Dst>: a row cannot write a home; return the value and publish it'),
+        (1, 20, 'put', 'parameter d:Dst: a row cannot write a home; return the value and publish it'),
+        (6, 13, 'val.M', 'parameter d:Span<Dst>: a row cannot write a home; return the value and publish it'),
     ]),
     ('old of a local runs python', """\
-extern helper take(fr:Frame, x:Local) cases(ok(old:O), err(e:Err)) effects(reads, writes, raises) spends(x) pending;
-family F(local:Local) exits(next, raise);
-point F.Unbound(current, site, pending) keep() spent(local) defs();
-point F.Done(current, next_head, clear) keep() spent(local) defs(local);
-arm F.Bad shared effects(reads, writes, raises, releases) feedback() exits(next, raise) {
-  entry():
-    call take(frame, local) {
-      ok -> Done();
-      err -> Failed();
-    }
-  Failed(e:Err):
-    exit raise(F.Unbound, e);
-  Done(old:O):
-    publish [local = null] retire [old(local), owned(old)] at F.Done;
-    exit next();
+extern helper @take(%fr: Frame, x: Local)
+  cases(ok(%old: O), err(%e: Err))
+  effects(reads, writes, raises)
+  spends(x)
+  pending;
+
+family py.F(local: Local)
+  exits(next, raise);
+
+point py.F.Unbound(current, site, pending) keep() spent(local) defs();
+
+point py.F.Done(current, next_head, clear) keep() spent(local) defs(local);
+
+arm py.F.Bad shared
+  effects(reads, writes, raises, releases)
+  feedback()
+  exits(next, raise)
+{
+^entry:
+  call.Leaf @take(%frame, local) -> ok ^Done, err ^Failed
+^Failed(%e: Err):
+  cf.Raise py.F.Unbound, %e
+^Done(%old: O):
+  frame.Publish {local = null} retire [old local, owned %old] at py.F.Done
+  cf.Exit next
 }
 """, [
-        (14, 36, 'F.Bad', "effects: publish at F.Done (old(local) closes a local's binding) may runs_python, which effects(reads, writes, raises, releases) does not declare"),
+        (24, 40, 'F.Bad', "effects: frame.Publish at py.F.Done (old(local) closes a local's binding) may runs_python, which effects(reads, writes, raises, releases) does not declare"),
     ]),
     ('vector binding operands', """\
-family F(dsts:Span<Dst>, srcs:Span<Src>, x:Src) exits(next);
-point F.Done(current, next_head, clear) keep() spent(srcs) defs(dsts);
-arm F.Bad shared effects(writes, releases) feedback() exits(next) {
-  entry():
-    publish [dsts[] = x[]] retire [old(dsts)] at F.Done;
-    exit next();
+family py.F(dsts: Span<Dst>, srcs: Span<Src>, x: Src)
+  exits(next);
+
+point py.F.Done(current, next_head, clear) keep() spent(srcs) defs(dsts);
+
+arm py.F.Bad shared
+  effects(writes, releases)
+  feedback()
+  exits(next)
+{
+^entry:
+  frame.Publish {dsts[] = x[]} retire [old dsts] at py.F.Done
+  cf.Exit next
 }
 """, [
-        (5, 23, 'F.Bad', 'publish [dsts[] = x[]]: x is not a Span<Src> operand'),
-        (5, 36, 'F.Bad', 'old(dsts): a vector binding writes vacant destinations; it displaces no owner'),
+        (12, 27, 'F.Bad', 'frame.Publish {dsts[] = x[]}: x is not a Span<Src> operand'),
+        (12, 40, 'F.Bad', 'old(dsts): a vector binding writes vacant destinations; it displaces no owner'),
     ]),
     ('generic clause', """\
-family F(x:Src) exits(next, miss) generic(Fast);
-family G(x:Src) exits(next, miss) generic(Absent);
-arm F.Fast inline effects() feedback() exits(next, miss) {
-  entry():
-    exit next();
+family py.F(x: Src)
+  exits(next, miss) generic(Fast);
+
+family py.G(x: Src)
+  exits(next, miss) generic(Absent);
+
+arm py.F.Fast inline
+  effects()
+  feedback()
+  exits(next, miss)
+{
+^entry:
+  cf.Exit next
 }
-arm G.Fast inline effects() feedback() exits(next, miss) {
-  entry():
-    exit next();
+
+arm py.G.Fast inline
+  effects()
+  feedback()
+  exits(next, miss)
+{
+^entry:
+  cf.Exit next
 }
 """, [
         (1, 1, 'F', 'generic(Fast): F.Fast is inline; the generic arm is shared, or split when it leaves the frame'),
         (1, 1, 'F', 'generic(Fast): F.Fast misses; the generic arm is where a miss restarts'),
-        (2, 1, 'G', 'generic(Absent): no arm G.Absent'),
-        (3, 19, 'F.Fast', 'declared exit miss is not reached'),
-        (7, 19, 'G.Fast', 'declared exit miss is not reached'),
+        (4, 1, 'G', 'generic(Absent): no arm G.Absent'),
+        (8, 3, 'F.Fast', 'declared exit miss is not reached'),
+        (17, 3, 'G.Fast', 'declared exit miss is not reached'),
     ]),
     ('select gives its fact', """\
-extern primitive peek(v:B) -> B effects() requires(nonnull(v)) pending;
-family F(dst:Dst, local:Src) exits(next);
-point F.Done(current, next_head, clear) keep() spent(local) defs(dst);
-arm F.Read inline effects() feedback() exits(next) {
-  entry():
-    let v:B = use(local);
-    let w:B = peek(v);
-    exit next();
+extern primitive val.Peek(%v: B)
+  -> B
+  effects()
+  requires(nonnull(v))
+  pending;
+
+family py.F(dst: Dst, local: Src)
+  exits(next);
+
+point py.F.Done(current, next_head, clear) keep() spent(local) defs(dst);
+
+arm py.F.Read inline
+  effects()
+  feedback()
+  exits(next)
+{
+^entry:
+  %v = frame.Use local : B
+  %w = val.Peek %v : B
+  cf.Exit next
 }
 """, [
-        (7, 15, 'F.Read', 'facts: call peek requires nonnull(v), which no dominating fact proves'),
+        (19, 3, 'F.Read', 'facts: val.Peek requires nonnull(v), which no dominating fact proves'),
     ]),
     ('optional operand', """\
-extern helper eat(s:Src) -> Unit effects(writes, releases) spends(s) pending;
-extern helper present_src(x:Maybe<Src>) -> Bool effects(reads) test(present(x)) pending;
-family F(x:Maybe<Src>) exits(next);
-point F.Done(current, next_head, clear) keep() spent(x) defs();
-arm F.Bad shared effects(writes, releases) feedback() exits(next) {
-  entry():
-    let v:B = use(x);
-    let o:O = acquire(x);
-    let _:Unit = eat(x);
-    publish [] retire [owned(o)] at F.Done;
-    exit next();
+extern helper @eat(s: Src)
+  -> Unit
+  effects(writes, releases)
+  spends(s)
+  pending;
+
+extern helper @present_src(x: Maybe<Src>)
+  -> Bool
+  effects(reads)
+  test(present(x))
+  pending;
+
+family py.F(x: Maybe<Src>)
+  exits(next);
+
+point py.F.Done(current, next_head, clear) keep() spent(x) defs();
+
+arm py.F.Bad shared
+  effects(writes, releases)
+  feedback()
+  exits(next)
+{
+^entry:
+  %v = frame.Use x : B
+  %o = own.Take x : O
+  call.Leaf @eat(x) : Unit
+  frame.Publish {} retire [owned %o] at py.F.Done
+  cf.Exit next
 }
 """, [
-        (7, 15, 'F.Bad', 'facts: use(x) reads the optional operand x: it requires present(x), which no dominating fact proves'),
-        (8, 15, 'F.Bad', 'facts: acquire(x) reads the optional operand x: it requires present(x), which no dominating fact proves'),
-        (9, 18, 'F.Bad', 'facts: call eat reads the optional operand x: it requires present(x), which no dominating fact proves'),
+        (24, 3, 'F.Bad', 'facts: frame.Use(x) reads the optional operand x: it requires present(x), which no dominating fact proves'),
+        (25, 3, 'F.Bad', 'facts: own.Take(x) reads the optional operand x: it requires present(x), which no dominating fact proves'),
+        (26, 3, 'F.Bad', 'facts: call.Leaf @eat reads the optional operand x: it requires present(x), which no dominating fact proves'),
     ]),
     ('owners binding values', """\
-extern helper split(v:B) -> Span<O> effects(allocates) pending;
-family F(dsts:Span<Dst>, srcs:Span<Src>, x:Src) exits(next);
-point F.Done(current, next_head, clear) keep(x) spent(srcs) defs(dsts);
-arm F.Bad shared effects(allocates, writes, releases) feedback() exits(next) {
-  entry():
-    let o:O = dup(use(x));
-    publish [dsts[] = srcs, dsts[] = o] retire [owned(o)] at F.Done;
-    exit next();
+extern helper @split(%v: B)
+  -> Span<O>
+  effects(allocates)
+  pending;
+
+family py.F(dsts: Span<Dst>, srcs: Span<Src>, x: Src)
+  exits(next);
+
+point py.F.Done(current, next_head, clear) keep(x) spent(srcs) defs(dsts);
+
+arm py.F.Bad shared
+  effects(allocates, writes, releases)
+  feedback()
+  exits(next)
+{
+^entry:
+  %x_v = frame.Use x : B
+  %o = own.Dup %x_v : O
+  frame.Publish {dsts[] = srcs[], dsts[] = %o} retire [owned %o] at py.F.Done
+  cf.Exit next
 }
 """, [
-        (7, 23, 'F.Bad', 'publish [dsts[] = srcs]: an operand span binds as srcs[]'),
-        (7, 29, 'F.Bad', 'publish binds dsts twice'),
-        (7, 38, 'F.Bad', 'publish [dsts[] = o]: o is O, expected Span<O>'),
+        (19, 35, 'F.Bad', 'frame.Publish binds dsts twice'),
+        (19, 45, 'F.Bad', 'frame.Publish {dsts[] = o}: o is O, expected Span<O>'),
     ]),
     ('count of a span', """\
-family F(dsts:Span<Dst>, x:Src) exits(next);
-arm F.Bad inline effects() feedback() exits(next) {
-  entry():
-    let n:Size = count(x);
-    let m:Size = count(dsts, x);
-    exit next();
+family py.F(dsts: Span<Dst>, x: Src)
+  exits(next);
+
+arm py.F.Bad inline
+  effects()
+  feedback()
+  exits(next)
+{
+^entry:
+  %n = val.Count x : Size
+  %m = val.Count dsts, x : Size
+  cf.Exit next
 }
 """, [
-        (4, 18, 'F.Bad', 'count(x): Src is not a Span'),
-        (5, 18, 'F.Bad', 'count takes one argument'),
+        (10, 3, 'F.Bad', 'count(x): Src is not a Span'),
+        (11, 3, 'F.Bad', 'count takes one argument'),
     ]),
     ('owners binding retires', """\
-extern helper split(v:B) -> Span<O> effects(allocates) pending;
-family F(dsts:Span<Dst>, x:Src) exits(next);
-point F.Done(current, next_head, clear) keep(x) spent() defs(dsts);
-arm F.Unretired shared effects(allocates, writes) feedback() exits(next) {
-  entry():
-    let v:Span<O> = split(use(x));
-    publish [dsts[] = v] retire [] at F.Done;
-    exit next();
+extern helper @split(%v: B)
+  -> Span<O>
+  effects(allocates)
+  pending;
+
+family py.F(dsts: Span<Dst>, x: Src)
+  exits(next);
+
+point py.F.Done(current, next_head, clear) keep(x) spent() defs(dsts);
+
+arm py.F.Unretired shared
+  effects(allocates, writes)
+  feedback()
+  exits(next)
+{
+^entry:
+  %x_v = frame.Use x : B
+  %v = call.Leaf @split(%x_v) : Span<O>
+  frame.Publish {dsts[] = %v} retire [] at py.F.Done
+  cf.Exit next
 }
-arm F.Undeclared shared effects(allocates, writes, releases) feedback() exits(next) {
-  entry():
-    let v:Span<O> = split(use(x));
-    let n:Size = count(dsts);
-    publish [dsts[] = v] retire [old(dsts)] at F.Done;
-    exit next();
+
+arm py.F.Undeclared shared
+  effects(allocates, writes, releases)
+  feedback()
+  exits(next)
+{
+^entry:
+  %x_v = frame.Use x : B
+  %v = call.Leaf @split(%x_v) : Span<O>
+  %n = val.Count dsts : Size
+  frame.Publish {dsts[] = %v} retire [old dsts] at py.F.Done
+  cf.Exit next
 }
 """, [
-        (7, 5, 'F.Unretired', 'publish: dsts is bound but its displaced owner is not retired: add old(dsts)'),
-        (14, 34, 'F.Undeclared', 'effects: publish at F.Done: old(dsts) releases the binding dsts displaces when it names a local\'s home, which may run Python: declare releases on (dsts)'),
+        (19, 3, 'F.Unretired', 'publish: dsts is bound but its displaced owner is not retired: add old(dsts)'),
+        (32, 39, 'F.Undeclared', "effects: frame.Publish at py.F.Done: old(dsts) releases the binding dsts displaces when it names a local's home, which may run Python: declare releases on (dsts)"),
     ]),
     ('presence of no optional operand', """\
-family G(x:Src) exits(next);
-arm G.Bad inline select(present) effects() feedback() exits(next) {
-  entry():
-    exit next();
+family py.G(x: Src)
+  exits(next);
+
+arm py.G.Bad inline select(present)
+  effects()
+  feedback()
+  exits(next)
+{
+^entry:
+  cf.Exit next
 }
-arm G.Vacant inline select(absent) effects() feedback() exits(next) {
-  entry():
-    exit next();
+
+arm py.G.Vacant inline select(absent)
+  effects()
+  feedback()
+  exits(next)
+{
+^entry:
+  cf.Exit next
 }
 """, [
-        (2, 1, 'G.Bad', "select names an optional operand's presence, but G has no Maybe<Src> operand"),
-        (6, 1, 'G.Vacant', "select names an optional operand's presence, but G has no Maybe<Src> operand"),
+        (4, 1, 'G.Bad', "select names an optional operand's presence, but G has no Maybe<Src> operand"),
+        (13, 1, 'G.Vacant', "select names an optional operand's presence, but G has no Maybe<Src> operand"),
     ]),
 
 ]
@@ -855,84 +1276,175 @@ class LanguageTests(unittest.TestCase):
                 self.assertEqual(sorted(language_diagnostics(src)), sorted(expected))
 
     def test_entry_matches_the_classifier_case(self):
-        src = VERIFY_BASE.replace("arm F.Slot inline\n", "arm F.Slot inline entry(hit)\n", 1)
-        src = src.replace('  Chosen():\n    let c:Candidate<Binary> = candidate(F.Int);', '  Chosen():\n    call slot_recipe(f) {\n      hit -> Hit();\n      absent -> Run();\n    }\n' '  Hit(r:Recipe<Binary>):\n    let c:Candidate<Binary> = candidate(F.Slot, r);', 1)
+        src = VERIFY_BASE.replace("arm py.F.Slot inline\n", "arm py.F.Slot inline entry(hit)\n", 1)
+        src = src.replace(
+            "^Chosen:\n  %c = fb.Candidate py.F.Int : Candidate<Binary>\n",
+            "^Chosen:\n  call.Leaf @slot_recipe(%f) -> hit ^Hit, absent ^Run\n"
+            "^Hit(%r: Recipe<Binary>):\n"
+            "  %c = fb.Candidate py.F.Slot, %r : Candidate<Binary>\n", 1)
         self.assertEqual(verify_source(src), [])
         src = src.replace("entry(hit)", "entry(absent)", 1)
         self.assertEqual(verify_source(src), [
-            (55, 31, 'adapt', 'entry: candidate(F.Slot, r): F.Slot reads entry(absent), '
+            (198, 3, 'val.Adapt', 'entry: candidate(F.Slot, r): F.Slot reads entry(absent), '
              'but the recipe is the payload of case hit')])
 
     def test_select_grants_its_fact(self):
         src = dict((n, s) for n, s, _ in LANGUAGE_CASES)["select gives its fact"]
-        src = src.replace("arm F.Read inline effects", "arm F.Read inline select(bound) effects")
-        src += ("arm F.Checked inline select(checked) effects() feedback() exits(next) {\n"
-                "  entry():\n    exit next();\n}\n")
+        src = src.replace("arm py.F.Read inline\n", "arm py.F.Read inline select(bound)\n")
+        src += ("""arm py.F.Checked inline select(checked)
+  effects()
+  feedback()
+  exits(next)
+{
+^entry:
+  cf.Exit next
+}
+""")
         self.assertEqual(language_diagnostics(src), [])
 
     def test_owners_binding(self):
         src = dict((n, s) for n, s, _ in LANGUAGE_CASES)["owners binding retires"]
-        src = src[:src.index("arm F.Unretired")] + src[src.index("arm F.Undeclared"):]
-        src = src.replace("shared effects(allocates, writes, releases)",
-                          "shared effects(allocates, writes, releases on (dsts), runs_python)")
+        src = src[:src.index("arm py.F.Unretired")] + src[src.index("arm py.F.Undeclared"):]
+        src = src.replace("  effects(allocates, writes, releases)",
+                          "  effects(allocates, writes, releases on (dsts), runs_python)")
         self.assertEqual(language_diagnostics(src), [])
 
     def test_present_grants_an_optional_operand(self):
         src = dict((n, s) for n, s, _ in LANGUAGE_CASES)["optional operand"]
-        selected = src.replace("arm F.Bad shared effects", "arm F.Bad shared select(present) effects")
-        selected += ("arm F.Absent inline select(absent) effects() feedback() exits(next) {\n"
-                     "  entry():\n    exit next();\n}\n")
+        selected = src.replace("arm py.F.Bad shared\n", "arm py.F.Bad shared select(present)\n")
+        selected += ("""arm py.F.Absent inline select(absent)
+  effects()
+  feedback()
+  exits(next)
+{
+^entry:
+  cf.Exit next
+}
+""")
         self.assertEqual(language_diagnostics(selected), [])
-        tested = src.replace("  entry():\n    let v:B",
-                             "  entry():\n    branch present_src(x) -> Yes(), No();\n"
-                             "  No():\n    exit next();\n  Yes():\n    let v:B", 1)
-        tested = tested.replace("shared effects(writes", "shared effects(reads, writes", 1)
+        tested = src.replace(
+            "^entry:\n  %v = frame.Use x : B",
+            "^entry:\n  %present_src = call.Leaf @present_src(x) : Bool\n"
+            "  cf.Branch %present_src -> ^Yes, ^No\n"
+            "^No:\n  cf.Exit next\n^Yes:\n  %v = frame.Use x : B", 1)
+        tested = tested.replace("shared\n  effects(writes", "shared\n  effects(reads, writes", 1)
         self.assertEqual(language_diagnostics(tested), [])
+
+    def test_binding_values_are_operands(self):
+        # The grammar has no spelling for a binding whose value is a nested
+        # operation, or for an operand span bound without [] (the old checker
+        # rejected both); the parser refuses them.
+        nested = LANGUAGE_BINDING.replace(
+            "{dst = %z}",
+            "{dst = val.FromIntScaled(val.IntScaled(frame.Use x))}")
+        with self.assertRaisesRegex(rop_model.RopError,
+                                    "operation val.FromIntScaled where an operand is expected"):
+            rop_syntax.parse(nested, "t.rop")
+        span = VERIFY_BASE.replace("{p = %o, q = %o2}", "{p[] = x}")
+        with self.assertRaisesRegex(rop_model.RopError, "expected '\\['"):
+            rop_syntax.parse(span, "t.rop")
+
+
+# A publish whose binding value is a plain value
+LANGUAGE_BINDING = """\
+extern primitive val.IntScaled(%v: B)
+  -> Scaled51
+  effects()
+  pending;
+
+extern primitive val.FromIntScaled(%s: Scaled51)
+  -> O
+  effects()
+  pending;
+
+family py.F(dst: Dst, x: Src)
+  exits(next);
+
+point py.F.Done(current, next_head, clear) keep() spent(x) defs(dst);
+
+arm py.F.Bad inline
+  effects(writes, releases on (dst))
+  feedback()
+  exits(next)
+{
+^entry:
+  %v = frame.Use x : B
+  %s = val.IntScaled %v : Scaled51
+  %z = val.FromIntScaled %s : O
+  frame.Publish {dst = %z} retire [spent x, old dst] at py.F.Done
+  cf.Exit next
+}
+"""
 
 
 # A source acquired from an operand, then a raise: a checkpoint carries no
 # owner, so the acquired owner must be discharged before the raise
 HELD = """\
-family H(x:Src, fb:Fb<Binary>) exits(next, raise);
-point H.Held(current, site, pending) keep() spent() defs();
-point H.Done(current, next_head, clear) keep() spent(x) defs();
-extern helper keep_o(o:O) cases(ok(), err(e:Err)) effects(raises, releases) pending;
-arm H.A inline effects(writes, releases, raises) feedback() exits(next, raise)
+family py.H(x: Src, fb: Fb<Binary>)
+  exits(next, raise);
+
+point py.H.Held(current, site, pending) keep() spent() defs();
+
+point py.H.Done(current, next_head, clear) keep() spent(x) defs();
+
+extern helper @keep_o(%o: O)
+  cases(ok(), err(%e: Err))
+  effects(raises, releases)
+  pending;
+
+arm py.H.A inline
+  effects(writes, releases, raises)
+  feedback()
+  exits(next, raise)
 {
-  entry():
-    let k:O = acquire(x);
-    call check(fb) {
-      ok -> Ok();
-      err -> Failed();
-    }
-  Ok():
-    publish [] retire [spent(x), owned(k)] at H.Done;
-    exit next();
-  Failed(e:Err):
-    exit raise(H.Held, e);
+^entry:
+  %k = own.Take x : O
+  call.Leaf @check(%fb) -> ok ^Ok, err ^Failed
+^Ok:
+  frame.Publish {} retire [spent x, owned %k] at py.H.Done
+  cf.Exit next
+^Failed(%e: Err):
+  cf.Raise py.H.Held, %e
 }
-extern helper check(f:Fb<Binary>) cases(ok(), err(e:Err)) effects(raises) pending;
+
+extern helper @check(%f: Fb<Binary>)
+  cases(ok(), err(%e: Err))
+  effects(raises)
+  pending;
 """
 
 
 # A borrow projected from an anchor lives as long as the anchor token
 ANCHORED = VERIFY_BASE + """\
-extern helper arg(a:Anchors, i:Size) -> B effects(reads) feedback() borrows(a) pending;
-macro anchored_across(a:Anchors) cases(done()) effects(writes, reads) feedback() borrows(a)
+extern helper @arg(%a: Anchors, %i: Size)
+  -> B
+  effects(reads)
+  borrows(a)
+  pending;
+
+macro val.AnchoredAcross(%a: Anchors)
+  cases(done())
+  effects(writes, reads)
+  feedback()
+  borrows(a)
 {
-  entry():
-    let w:B = arg(a, 0);
-    let _:Unit = scribble();
-    let v:B = peek(w);
-    exit done();
+^entry:
+  %w = call.Leaf @arg(%a, 0) : B
+  call.Leaf @scribble() : Unit
+  %v = val.Peek %w : B
+  cf.Exit done
 }
-macro anchored_after_close(a:Anchors) cases(done()) effects(releases, reads) feedback()
+
+macro val.AnchoredAfterClose(%a: Anchors)
+  cases(done())
+  effects(releases, reads)
+  feedback()
 {
-  entry():
-    let w:B = arg(a, 0);
-    let _:Unit = drop_anchors(a);
-    let v:B = peek(w);
-    exit done();
+^entry:
+  %w = call.Leaf @arg(%a, 0) : B
+  call.Leaf @drop_anchors(%a) : Unit
+  %v = val.Peek %w : B
+  cf.Exit done
 }
 """
 
@@ -940,163 +1452,206 @@ macro anchored_after_close(a:Anchors) cases(done()) effects(releases, reads) fee
 # Frame transfers: a call that enters its child and resumes at a point, and
 # a return whose arms are selected statically by the kind of frame
 TRANSFERS = """\
-family K(dst:Dst, fn:Src, a:Args, fb:Fb<Call>) exits(enter, miss);
-point K.Returned(caller, next_head, clear) keep() spent(fn, a) defs(dst);
-point K.Early(current, next_head, clear) keep(fn, a) spent() defs(dst);
-extern primitive admits(v:B) -> Bool effects() pending;
-extern helper push(t:Thread, fn:Src, a:Args) -> NewFrame effects(writes, releases) spends(fn, a) pending;
-arm K.Exact split
+family py.K(dst: Dst, fn: Src, a: Args, fb: Fb<Call>)
+  exits(enter, miss);
+
+point py.K.Returned(caller, next_head, clear) keep() spent(fn, a) defs(dst);
+
+point py.K.Early(current, next_head, clear) keep(fn, a) spent() defs(dst);
+
+extern primitive val.Admits(%v: B)
+  -> Bool
+  effects()
+  pending;
+
+extern helper @push(%t: Thread, fn: Src, a: Args)
+  -> NewFrame
+  effects(writes, releases)
+  spends(fn, a)
+  pending;
+
+arm py.K.Exact split
   effects(runs_python, writes, releases, switches_frame)
   feedback()
   exits(enter, miss)
 {
-  entry():
-    guard admits(use(fn)) else miss;
-    let c:NewFrame = push(thread, fn, a);
-    exit enter(c) resume K.Returned;
+^entry:
+  %fn_v = frame.Use fn : B
+  %admits = val.Admits %fn_v : Bool
+  cf.Check %admits
+  %c = call.Leaf @push(%thread, fn, a) : NewFrame
+  frame.Enter %c resume py.K.Returned
 }
-family R(value:Src) exits(return, exit, raise);
-point R.Delivered(caller, resume_head, clear) keep() spent(value) defs();
-point R.ConsumerFailed(consumer, saved_origin, pending) keep() spent(value) defs();
-extern helper mark_departure() -> Unit effects(writes) pending;
-extern primitive caller_of(f:Frame) -> Frame effects(reads) pending;
-extern helper unlink(t:Thread, f:Frame) -> DeadFrame effects(writes) pending;
-extern helper retire_frame(t:Thread, d:DeadFrame) -> Unit effects(releases) pending;
-extern helper deliver(c:Frame, v:O) -> Head effects(writes) pending;
-extern helper gen_return(t:Thread, v:O) cases(return(f:Frame, h:Head), raise(e:Err))
-  effects(runs_python, writes, releases, raises, switches_frame) c GEN_RETURN as transfer
-  evidence(review: "r", contract: "c");
-arm R.Ordinary split select(thread_frame)
+
+family py.R(value: Src)
+  exits(return, exit, raise);
+
+point py.R.Delivered(caller, resume_head, clear) keep() spent(value) defs();
+
+point py.R.ConsumerFailed(consumer, saved_origin, pending) keep() spent(value) defs();
+
+extern helper @mark_departure()
+  -> Unit
+  effects(writes)
+  pending;
+
+extern primitive val.CallerOf(%f: Frame)
+  -> Frame
+  effects(reads)
+  pending;
+
+extern helper @unlink(%t: Thread, %f: Frame)
+  -> DeadFrame
+  effects(writes)
+  pending;
+
+extern helper @retire_frame(%t: Thread, %d: DeadFrame)
+  -> Unit
+  effects(releases)
+  pending;
+
+extern helper @deliver(%c: Frame, %v: O)
+  -> Head
+  effects(writes)
+  pending;
+
+extern helper @gen_return(%t: Thread, %v: O)
+  cases(return(%f: Frame, %h: Head), raise(%e: Err))
+  effects(runs_python, writes, releases, raises, switches_frame)
+  c GEN_RETURN as transfer
+  evidence(
+    review: "r",
+    contract: "c");
+
+arm py.R.Ordinary split select(thread_frame)
   effects(runs_python, reads, writes, releases, switches_frame)
   feedback()
   exits(return)
 {
-  entry():
-    let _:Unit = mark_departure();
-    let v:O = acquire(value);
-    let caller:Frame = caller_of(frame);
-    let d:DeadFrame = unlink(thread, frame);
-    let _:Unit = retire_frame(thread, d);
-    let h:Head = deliver(caller, v);
-    publish [] retire [] at R.Delivered;
-    exit return(caller, h);
+^entry:
+  call.Leaf @mark_departure() : Unit
+  %v = own.Take value : O
+  %caller = val.CallerOf %frame : Frame
+  %d = call.Leaf @unlink(%thread, %frame) : DeadFrame
+  call.Leaf @retire_frame(%thread, %d) : Unit
+  %h = call.Leaf @deliver(%caller, %v) : Head
+  frame.Publish {} retire [] at py.R.Delivered
+  cf.Exit return(%caller, %h)
 }
-arm R.Generator split select(generator_frame)
+
+arm py.R.Generator split select(generator_frame)
   effects(runs_python, writes, releases, raises, switches_frame)
   feedback()
   exits(return, raise)
 {
-  entry():
-    let _:Unit = mark_departure();
-    let v:O = acquire(value);
-    call gen_return(thread, v) {
-      return -> Returned();
-      raise -> Failed();
-    }
-  Returned(f:Frame, h:Head):
-    exit return(f, h);
-  Failed(e:Err):
-    exit raise(R.ConsumerFailed, e);
+^entry:
+  call.Leaf @mark_departure() : Unit
+  %v = own.Take value : O
+  call.Leaf @gen_return(%thread, %v) -> return ^Returned, raise ^Failed
+^Returned(%f: Frame, %h: Head):
+  cf.Exit return(%f, %h)
+^Failed(%e: Err):
+  cf.Raise py.R.ConsumerFailed, %e
 }
-arm R.External split select(entry_frame)
+
+arm py.R.External split select(entry_frame)
   effects(writes)
   feedback()
   exits(exit)
 {
-  entry():
-    let v:O = acquire(value);
-    exit exit(v);
+^entry:
+  %v = own.Take value : O
+  cf.Exit exit(%v)
 }
 """
 
 TRANSFER_CASES = [
     ('resume point role',
-     'point K.Returned(caller, next_head,', 'point K.Returned(current, next_head,', [
-         (14, 5, 'K.Exact', 'resume K.Returned: the point is (current, next_head); a resume point is (caller, next_head)'),
+     'point py.K.Returned(caller, next_head,',
+     'point py.K.Returned(current, next_head,', [
+         (29, 3, 'K.Exact', 'resume K.Returned: the point is (current, next_head); a resume point is (caller, next_head)'),
      ]),
     ('resume two definitions',
-     'family K(dst:Dst, fn:Src, a:Args, fb:Fb<Call>) exits(enter, miss);\n'
-     'point K.Returned(caller, next_head, clear) keep() spent(fn, a) defs(dst)',
-     'family K(dst:Dst, other:Dst, fn:Src, a:Args, fb:Fb<Call>) exits(enter, miss);\n'
-     'point K.Returned(caller, next_head, clear) keep() spent(fn, a) defs(dst, other)', [
-         (14, 5, 'K.Exact', "resume K.Returned: the child's value is one definition, not 2"),
+     'family py.K(dst: Dst, fn: Src, a: Args, fb: Fb<Call>)\n  exits(enter, miss);\n\npoint py.K.Returned(caller, next_head, clear) keep() spent(fn, a) defs(dst)',
+     'family py.K(dst: Dst, other: Dst, fn: Src, a: Args, fb: Fb<Call>)\n  exits(enter, miss);\n\npoint py.K.Returned(caller, next_head, clear) keep() spent(fn, a) defs(dst, other)', [
+         (29, 3, 'K.Exact', "resume K.Returned: the child's value is one definition, not 2"),
      ]),
     ('enter without resume',
-     '    exit enter(c) resume K.Returned;', '    exit enter(c);', [
-         (14, 5, 'K.Exact', "an arm's exit enter or yield names its resume point (exit enter(c) resume P, exit yield(v) resume P), and no other exit does"),
+     '  frame.Enter %c resume py.K.Returned',
+     '  frame.Enter %c', [
+         (29, 3, 'K.Exact', "an arm's exit enter or yield names its resume point (exit enter(c) resume P, exit yield(v) resume P), and no other exit does"),
      ]),
     ('resume on another exit',
-     '    exit exit(v);', '    exit exit(v) resume K.Returned;', [
-         (66, 5, 'R.External', "an arm's exit enter or yield names its resume point (exit enter(c) resume P, exit yield(v) resume P), and no other exit does"),
-         (66, 5, 'R.External', 'point K.Returned is not a point of R'),
+     '  cf.Exit exit(%v)',
+     '  cf.Exit exit(%v) resume py.K.Returned', [
+         (110, 3, 'R.External', "an arm's exit enter or yield names its resume point (exit enter(c) resume P, exit yield(v) resume P), and no other exit does"),
+         (110, 3, 'R.External', 'point K.Returned is not a point of R'),
      ]),
     ('select twice in a dimension',
-     'arm R.External split select(entry_frame)',
-     'arm R.External split select(entry_frame, thread_frame)', [
-         (16, 1, 'R', 'selection (entry_frame) is admitted by 0 arms; exactly one admits it'),
-         (59, 1, 'R.External', 'select names two members of dimension frame; one holds'),
+     'arm py.R.External split select(entry_frame)',
+     'arm py.R.External split select(entry_frame, thread_frame)', [
+         (32, 1, 'R', 'selection (entry_frame) is admitted by 0 arms; exactly one admits it'),
+         (103, 1, 'R.External', 'select names two members of dimension frame; one holds'),
      ]),
     ('select gap',
-     'arm R.External split select(entry_frame)',
-     'arm R.External split select(generator_frame)', [
-         (16, 1, 'R', 'selection (entry_frame) is admitted by 0 arms; exactly one admits it'),
-         (16, 1, 'R', 'selection (generator_frame) is admitted by 2 arms (R.Generator, R.External); exactly one admits it'),
+     'arm py.R.External split select(entry_frame)',
+     'arm py.R.External split select(generator_frame)', [
+         (32, 1, 'R', 'selection (generator_frame) is admitted by 2 arms (R.Generator, R.External); exactly one admits it'),
+         (32, 1, 'R', 'selection (entry_frame) is admitted by 0 arms; exactly one admits it'),
      ]),
     ('transfer case that is no exit',
-     'cases(return(f:Frame, h:Head), raise(e:Err))',
-     'cases(back(f:Frame, h:Head), raise(e:Err))', [
-         (24, 47, 'gen_return', 'case back of a transfer row names the exit its callee performs (one of: jump, branch, return, redirect, exit, raise)'),
-         (50, 5, 'R.Generator', 'call gen_return at t.rop:50 has no edge for back'),
-         (51, 7, 'R.Generator', 'call gen_return at t.rop:50: gen_return has no case return (cases: back, raise)'),
+     'cases(return(%f: Frame, %h: Head), raise(%e: Err))',
+     'cases(back(%f: Frame, %h: Head), raise(%e: Err))', [
+         (65, 9, 'gen_return', 'case back of a transfer row names the exit its callee performs (one of: jump, branch, return, redirect, exit, raise)'),
+         (96, 3, 'R.Generator', 'call.Leaf @gen_return at t.rop:96 has no edge for back'),
+         (96, 41, 'R.Generator', 'call.Leaf @gen_return at t.rop:96: gen_return has no case return (cases: back, raise)'),
      ]),
     ('transfer case payload',
-     'cases(return(f:Frame, h:Head), raise(e:Err))',
-     'cases(return(f:Frame), raise(e:Err))', [
-         (24, 47, 'gen_return', 'case return: exit return carries (Frame, Head)'),
-         (51, 17, 'R.Generator', 'edge return -> Returned takes 2 arguments, not 1 (payload 1 + 0 given)'),
+     'cases(return(%f: Frame, %h: Head), raise(%e: Err))',
+     'cases(return(%f: Frame), raise(%e: Err))', [
+         (65, 9, 'gen_return', 'case return: cf.Exit return carries (Frame, Head)'),
+         (96, 49, 'R.Generator', 'edge return -> Returned takes 2 arguments, not 1 (payload 1 + 0 given)'),
      ]),
     ('transfer edge with a statement',
-     '  Returned(f:Frame, h:Head):\n    exit return(f, h);',
-     '  Returned(f:Frame, h:Head):\n    let _:Unit = mark_departure();\n    exit return(f, h);', [
-         (51, 7, 'R.Generator', "call gen_return at t.rop:50: edge return: the callee performs exit return, so Returned is entered by this edge only and is exactly `exit return(...)` of the case's payload"),
+     '^Returned(%f: Frame, %h: Head):\n  cf.Exit return(%f, %h)',
+     '^Returned(%f: Frame, %h: Head):\n  call.Leaf @mark_departure() : Unit\n  cf.Exit return(%f, %h)', [
+         (96, 41, 'R.Generator', "call.Leaf @gen_return at t.rop:96: edge return: the callee performs exit return, so Returned is entered by this edge only and is exactly `cf.Exit return(...)` of the case's payload"),
      ]),
     ('transfer edge to another exit',
-     '      raise -> Failed();\n    }\n  Returned',
-     '      raise -> Returned();\n    }\n  Returned', [
-         (43, 3, 'R.Generator', 'declared exit raise is not reached'),
-         (51, 7, 'R.Generator', "call gen_return at t.rop:50: edge return: the callee performs exit return, so Returned is entered by this edge only and is exactly `exit return(...)` of the case's payload"),
-         (52, 7, 'R.Generator', "call gen_return at t.rop:50: edge raise: the callee performs exit raise, so Returned is entered by this edge only and is exactly `exit raise(...)` of the case's payload"),
-         (52, 16, 'R.Generator', 'edge raise -> Returned takes 2 arguments, not 1 (payload 1 + 0 given)'),
-         (56, 3, 'R.Generator', 'block Failed is unreachable'),
+     ', raise ^Failed\n^Returned(',
+     ', raise ^Returned\n^Returned(', [
+         (89, 3, 'R.Generator', 'declared exit raise is not reached'),
+         (96, 41, 'R.Generator', "call.Leaf @gen_return at t.rop:96: edge return: the callee performs exit return, so Returned is entered by this edge only and is exactly `cf.Exit return(...)` of the case's payload"),
+         (96, 59, 'R.Generator', "call.Leaf @gen_return at t.rop:96: edge raise: the callee performs exit raise, so Returned is entered by this edge only and is exactly `cf.Exit raise(...)` of the case's payload"),
+         (96, 66, 'R.Generator', 'edge raise -> Returned takes 2 arguments, not 1 (payload 1 + 0 given)'),
+         (99, 2, 'R.Generator', 'block Failed is unreachable'),
      ]),
     ('defined before the child returns',
-     '    let c:NewFrame = push(thread, fn, a);\n',
-     '    let o:O = dup(use(fn));\n'
-     '    publish [dst = o] retire [old(dst)] at K.Early;\n'
-     '    let c:NewFrame = push(thread, fn, a);\n', [
-         (14, 31, 'K.Exact', "effects: publish at K.Early: old(dst) releases the binding dst displaces when it names a local's home, which may run Python: declare releases on (dst)"),
-         (16, 5, 'K.Exact', 'points: exit enter resume K.Returned: dst is defined by publish at K.Early at t.rop:14 before the frame resumes there; the resumption defines it'),
+     '  %c = call.Leaf @push(%thread, fn, a) : NewFrame\n',
+     '  %fn_v2 = frame.Use fn : B\n  %o = own.Dup %fn_v2 : O\n  frame.Publish {dst = %o} retire [old dst] at py.K.Early\n  %c = call.Leaf @push(%thread, fn, a) : NewFrame\n', [
+         (30, 36, 'K.Exact', "effects: frame.Publish at py.K.Early: old(dst) releases the binding dst displaces when it names a local's home, which may run Python: declare releases on (dst)"),
+         (32, 3, 'K.Exact', 'points: exit enter resume K.Returned: dst is defined by frame.Publish at py.K.Early at t.rop:30 before the frame resumes there; the resumption defines it'),
      ]),
     ('spent source missing',
-     ') -> NewFrame effects(writes, releases) spends(fn, a) pending;',
-     ') -> NewFrame effects(writes, releases) spends(fn) pending;', [
-         (14, 5, 'K.Exact', 'points: exit enter resume K.Returned: K.Returned lists a in spent, but a is intact'),
+     '  -> NewFrame\n  effects(writes, releases)\n  spends(fn, a)',
+     '  -> NewFrame\n  effects(writes, releases)\n  spends(fn)', [
+         (29, 3, 'K.Exact', 'points: exit enter resume K.Returned: K.Returned lists a in spent, but a is intact'),
      ]),
     ('return unpinned',
-     '    let _:Unit = mark_departure();\n    let v:O = acquire(value);\n    let caller',
-     '    let v:O = acquire(value);\n    let caller', [
-         (39, 5, 'R.Ordinary', 'control: exit return releases the departing frame, whose departure is not marked on this path: call mark_departure() first'),
+     '  call.Leaf @mark_departure() : Unit\n  %v = own.Take value : O\n  %caller',
+     '  %v = own.Take value : O\n  %caller', [
+         (84, 3, 'R.Ordinary', 'control: cf.Exit return releases the departing frame, whose departure is not marked on this path: call mark_departure() first'),
      ]),
     ('transfer unpinned',
-     '    let _:Unit = mark_departure();\n    let v:O = acquire(value);\n    call gen_return',
-     '    let v:O = acquire(value);\n    call gen_return', [
-         (54, 5, 'R.Generator', 'control: exit return releases the departing frame, whose departure is not marked on this path: call mark_departure() first'),
+     '  call.Leaf @mark_departure() : Unit\n  %v = own.Take value : O\n  call.Leaf @gen_return',
+     '  %v = own.Take value : O\n  call.Leaf @gen_return', [
+         (97, 3, 'R.Generator', 'control: cf.Exit return releases the departing frame, whose departure is not marked on this path: call mark_departure() first'),
      ]),
     ('transfer leaves an owner',
-     '    call gen_return(thread, v) {',
-     '    let w:O = dup(use(value));\n    call gen_return(thread, v) {', [
-         (56, 5, 'R.Generator', 'ownership: exit return leaves w (made by dup(use(value)) at t.rop:50) unaccounted'),
-         (58, 5, 'R.Generator', 'ownership: exit raise leaves w (made by dup(use(value)) at t.rop:50) unaccounted'),
+     '  call.Leaf @gen_return(%thread, %v) -> return',
+     '  %fv = frame.Use value : B\n  %w = own.Dup %fv : O\n  call.Leaf @gen_return(%thread, %v) -> return', [
+         (100, 3, 'R.Generator', 'ownership: cf.Exit return leaves w (made by own.Dup fv at t.rop:97) unaccounted'),
+         (102, 3, 'R.Generator', 'ownership: cf.Raise leaves w (made by own.Dup fv at t.rop:97) unaccounted'),
      ]),
 ]
 
@@ -1125,7 +1680,7 @@ class VerifyTests(unittest.TestCase):
         found = verify_source(ANCHORED)
         self.assertEqual(len(found), 1, found)
         (line, column, definition, message) = found[0]
-        self.assertEqual(definition, "anchored_after_close")
+        self.assertEqual(definition, "val.AnchoredAfterClose")
         self.assertTrue(message.startswith("borrow: w (anchored borrow by arg(...)"),
                         message)
 
@@ -1146,19 +1701,19 @@ class VerifyTests(unittest.TestCase):
         self.assertEqual(rules, {r.value for r in rop_verify.Rule})
 
     def test_diagnostic_format(self):
-        src = VERIFY_BASE.replace("    let b:O = move(k);", "    let b:O = move(h);", 1)
+        src = VERIFY_BASE.replace("  %b = own.Move k : O", "  %b = own.Move h : O", 1)
         program = rop_check.check([rop_syntax.parse(src, "core.rop")])
         self.assertEqual([str(d) for d in rop_verify.verify(program)], [
-            "core.rop:64:20: take_both: ownership: h is used after the move at "
-            "core.rop:63 vacated it"])
+            "core.rop:211:17: val.TakeBoth: ownership: h is used after the move at "
+            "core.rop:210 vacated it"])
 
     def test_a_point_carries_no_owner(self):
         self.assertEqual(verify_source(HELD), [
-            (17, 5, "H.A", "points: raise at H.Held: x is acquired by acquire(x) at "
-             "base.rop:8 with k outstanding; a point carries no owner, so discharge "
+            (25, 3, "H.A", "points: raise at H.Held: x is acquired by own.Take x at "
+             "base.rop:19 with k outstanding; a point carries no owner, so discharge "
              "it first"),
-            (17, 5, "H.A", "ownership: exit raise leaves k (made by acquire(x) at "
-             "base.rop:8) unaccounted"),
+            (25, 3, "H.A", "ownership: cf.Raise leaves k (made by own.Take x at "
+             "base.rop:19) unaccounted"),
         ])
 
 
@@ -1166,46 +1721,56 @@ class VerifyTests(unittest.TestCase):
 # W2's transfers (WR): an exit that unwinds an exception the word already
 # reported
 UNWIND = """\
-family U(exc:Src) exits(unwind, raise);
-point U.Raised(current, site, pending) keep(exc) spent() defs();
-extern helper restore(t:Thread, e:Src) cases(err(x:Err)) effects(runs_python, raises)
-  c RESTORE as raised evidence(review: "r", contract: "c");
-arm U.Restore split
+family py.U(exc: Src)
+  exits(unwind, raise);
+
+point py.U.Raised(current, site, pending) keep(exc) spent() defs();
+
+extern helper @restore(%t: Thread, e: Src)
+  cases(err(%x: Err))
+  effects(runs_python, raises)
+  c RESTORE as raised
+  evidence(
+    review: "r",
+    contract: "c");
+
+arm py.U.Restore split
   effects(runs_python, raises)
   feedback()
   exits(unwind)
 {
-  entry():
-    call restore(thread, exc) {
-      err -> Failed();
-    }
-  Failed(e:Err):
-    exit unwind(U.Raised, e);
+^entry:
+  call.Leaf @restore(%thread, exc) -> err ^Failed
+^Failed(%e: Err):
+  cf.Exit unwind(py.U.Raised, %e)
 }
 """
 
 UNWIND_CASES = [
     ('unwind to a point that is not pending',
-     'point U.Raised(current, site, pending)', 'point U.Raised(current, site, clear)', [
-         (15, 5, 'U.Restore', "exit unwind(U.Raised, ...): the exception is pending as the frame unwinds, but U.Raised's exception role is clear"),
+     'point py.U.Raised(current, site, pending)',
+     'point py.U.Raised(current, site, clear)', [
+         (22, 3, 'U.Restore', "exit unwind(U.Raised, ...): the exception is pending as the frame unwinds, but U.Raised's exception role is clear"),
      ]),
     ('unwind not declared',
-     '  exits(unwind)\n', '  exits(raise)\n', [
-         (6, 3, 'U.Restore', 'declared exit raise is not reached'),
-         (15, 5, 'U.Restore', 'exit unwind: unwind is not a declared exit of U.Restore (raise)'),
+     '  exits(unwind)\n',
+     '  exits(raise)\n', [
+         (15, 3, 'U.Restore', 'declared exit raise is not reached'),
+         (22, 3, 'U.Restore', 'cf.Exit unwind: unwind is not a declared exit of U.Restore (raise)'),
      ]),
     ('unwind without raises',
-     '  effects(runs_python, raises)\n  feedback()', '  effects(writes)\n  feedback()', [
-         (11, 5, 'U.Restore', 'effects: call restore may raises, which effects(writes) does not declare'),
-         (11, 5, 'U.Restore', 'effects: call restore may runs_python, which effects(writes) does not declare'),
-         (15, 5, 'U.Restore', 'effects: exit unwind may raises, which effects(writes) does not declare'),
+     '  effects(runs_python, raises)\n  feedback()',
+     '  effects(writes)\n  feedback()', [
+         (20, 3, 'U.Restore', 'effects: call.Leaf @restore may raises, which effects(writes) does not declare'),
+         (20, 3, 'U.Restore', 'effects: call.Leaf @restore may runs_python, which effects(writes) does not declare'),
+         (22, 3, 'U.Restore', 'effects: cf.Exit unwind may raises, which effects(writes) does not declare'),
      ]),
     ('unwind in a transfer row',
-     'cases(err(x:Err)) effects(runs_python, raises)\n  c RESTORE as raised',
-     'cases(unwind(x:Err)) effects(runs_python, raises)\n  c RESTORE as transfer', [
-         (3, 46, 'restore', 'case unwind of a transfer row names the exit its callee performs (one of: jump, branch, return, redirect, exit, raise)'),
-         (11, 5, 'U.Restore', 'call restore at t.rop:11 has no edge for unwind'),
-         (12, 7, 'U.Restore', 'call restore at t.rop:11: restore has no case err (cases: unwind)'),
+     '  cases(err(%x: Err))\n  effects(runs_python, raises)\n  c RESTORE as raised',
+     '  cases(unwind(%x: Err))\n  effects(runs_python, raises)\n  c RESTORE as transfer', [
+         (7, 9, 'restore', 'case unwind of a transfer row names the exit its callee performs (one of: jump, branch, return, redirect, exit, raise)'),
+         (20, 3, 'U.Restore', 'call.Leaf @restore at t.rop:20 has no edge for unwind'),
+         (20, 39, 'U.Restore', 'call.Leaf @restore at t.rop:20: restore has no case err (cases: unwind)'),
      ]),
 ]
 
@@ -1224,141 +1789,177 @@ class UnwindTests(unittest.TestCase):
 
 
 GROUPS = """\
-family G(item:Dst, pair:IterPair, done:NearHead) exits(next, branch)
-  vacant(pair.cursor);
-point G.Stepped(current, next_head, clear) keep(pair.receiver) spent(pair.cursor) defs(item, pair.cursor);
-point G.Done(current, next_head, clear) keep() spent(pair) defs();
-extern helper next_item(r:B, c:B) cases(hit(v:O), absent()) effects(reads)
+family py.G(item: Dst, pair: IterPair, done: NearHead)
+  exits(next, branch) vacant(pair.cursor);
+
+point py.G.Stepped(current, next_head, clear) keep(pair.receiver) spent(pair.cursor) defs(item, pair.cursor);
+
+point py.G.Done(current, next_head, clear) keep() spent(pair) defs();
+
+extern helper @next_item(%r: B, %c: B)
+  cases(hit(%v: O), absent())
+  effects(reads)
   c NEXT_ITEM as bool_out_hit
-  evidence(review: "r", contract: "c");
-extern helper next_index(c:B) -> O effects(allocates)
+  evidence(
+    review: "r",
+    contract: "c");
+
+extern helper @next_index(%c: B)
+  -> O
+  effects(allocates)
   c NEXT_INDEX as value
-  evidence(review: "r", contract: "c");
-arm G.Step split effects(reads, allocates, writes, releases on (item)) feedback() exits(next, branch)
+  evidence(
+    review: "r",
+    contract: "c");
+
+arm py.G.Step split
+  effects(reads, allocates, writes, releases on (item))
+  feedback()
+  exits(next, branch)
 {
-  entry():
-    let r:B = use(pair.receiver);
-    let c:B = use(pair.cursor);
-    call next_item(r, c) { hit -> Hit(); absent -> Exhausted(); }
-  Hit(v:O):
-    let n:O = next_index(c);
-    publish [item = v, pair.cursor = n] retire [old(item), old(pair.cursor)] at G.Stepped;
-    exit next();
-  Exhausted():
-    publish [] retire [spent(pair)] at G.Done;
-    exit branch(done);
+^entry:
+  %r = frame.Use pair.receiver : B
+  %c = frame.Use pair.cursor : B
+  call.Leaf @next_item(%r, %c) -> hit ^Hit, absent ^Exhausted
+^Hit(%v: O):
+  %n = call.Leaf @next_index(%c) : O
+  frame.Publish {item = %v, pair.cursor = %n} retire [old item, old pair.cursor] at py.G.Stepped
+  cf.Exit next
+^Exhausted:
+  frame.Publish {} retire [spent pair] at py.G.Done
+  cf.Exit branch(%done)
 }
-family W(window:SendWindow) exits(next);
-point W.Done(current, next_head, clear) keep(window.receiver) spent(window.cursor, window.value) defs();
-arm W.Drop shared effects(writes, releases) feedback() exits(next)
+
+family py.W(window: SendWindow)
+  exits(next);
+
+point py.W.Done(current, next_head, clear) keep(window.receiver) spent(window.cursor, window.value) defs();
+
+arm py.W.Drop shared
+  effects(writes, releases)
+  feedback()
+  exits(next)
 {
-  entry():
-    publish [] retire [spent(window.value), spent(window.cursor)] at W.Done;
-    exit next();
+^entry:
+  frame.Publish {} retire [spent window.value, spent window.cursor] at py.W.Done
+  cf.Exit next
 }
-family O(pair:Out<IterPair>, source:Src) exits(next, raise);
-point O.Done(current, next_head, clear) keep() spent(source, pair) defs(pair);
-point O.Failed(current, site, pending) keep(pair, source) spent() defs();
-arm O.Open shared effects(reads, writes, releases) feedback() exits(next)
+
+family py.O(pair: Out<IterPair>, source: Src)
+  exits(next, raise);
+
+point py.O.Done(current, next_head, clear) keep() spent(source, pair) defs(pair);
+
+point py.O.Failed(current, site, pending) keep(pair, source) spent() defs();
+
+arm py.O.Open shared
+  effects(reads, writes, releases)
+  feedback()
+  exits(next)
 {
-  entry():
-    let s:O = acquire(source);
-    publish [pair.receiver = s, pair.cursor = null] retire [spent(source), old(pair.receiver), old(pair.cursor)] at O.Done;
-    exit next();
+^entry:
+  %s = own.Take source : O
+  frame.Publish {pair.receiver = %s, pair.cursor = null} retire [spent source, old pair.receiver,
+      old pair.cursor] at py.O.Done
+  cf.Exit next
 }
 """
 
 
 GROUPS_CASES = [
     ('publish without old',
-     'retire [old(item), old(pair.cursor)]',
-     'retire [old(item)]', [
-         (19, 5, 'G.Step', 'publish: pair.cursor is bound but its displaced owner is not retired: add old(pair.cursor)'),
-         (19, 5, 'G.Step', 'points: publish at G.Stepped: G.Stepped lists pair.cursor in spent, but pair.cursor is intact'),
+     'retire [old item, old pair.cursor]',
+     'retire [old item]', [
+         (35, 3, 'G.Step', 'publish: pair.cursor is bound but its displaced owner is not retired: add old(pair.cursor)'),
+         (35, 3, 'G.Step', 'points: frame.Publish at py.G.Stepped: G.Stepped lists pair.cursor in spent, but pair.cursor is intact'),
      ]),
     ('old of a group',
-     'old(pair.cursor)]',
-     'old(pair)]', [
-         (19, 60, 'G.Step', 'old(pair): pair is not a destination operand'),
+     'old pair.cursor] at py.G.Stepped',
+     'old pair] at py.G.Stepped', [
+         (35, 65, 'G.Step', 'old(pair): pair is not a destination operand'),
      ]),
     ('use of a whole group',
-     'let c:B = use(pair.cursor);',
-     'let c:B = use(pair);', [
-         (15, 19, 'G.Step', 'pair is IterPair, expected Src'),
+     '%c = frame.Use pair.cursor : B',
+     '%c = frame.Use pair : B', [
+         (31, 18, 'G.Step', 'pair is IterPair, expected Src'),
      ]),
     ('unknown projection',
-     'let c:B = use(pair.cursor);',
-     'let c:B = use(pair.value);', [
-         (15, 19, 'G.Step', 'unknown name pair.value'),
+     '%c = frame.Use pair.cursor : B',
+     '%c = frame.Use pair.value : B', [
+         (31, 18, 'G.Step', 'unknown name pair.value'),
      ]),
     ('point keeps the republished cursor',
      'keep(pair.receiver) spent(pair.cursor) defs(item, pair.cursor)',
      'keep(pair) spent() defs(item, pair.cursor)', [
-         (19, 5, 'G.Step', 'points: publish at G.Stepped: G.Stepped lists pair.cursor in keep, but pair.cursor is spent by publish at G.Stepped at t.rop:19'),
+         (35, 3, 'G.Step', 'points: frame.Publish at py.G.Stepped: G.Stepped lists pair.cursor in keep, but pair.cursor is spent by frame.Publish at py.G.Stepped at t.rop:35'),
      ]),
     ('point names an unknown projection',
      'spent(window.cursor, window.value)',
      'spent(window.cursor, window.sent)', [
-         (26, 1, 'W.Done', 'spent(window.sent): W has no operand window.sent'),
-         (30, 5, 'W.Drop', 'points: publish at W.Done: W.Done does not list window.value, but window.value is spent by publish at W.Done at t.rop:30'),
+         (45, 1, 'W.Done', 'spent(window.sent): W has no operand window.sent'),
+         (53, 3, 'W.Drop', 'points: frame.Publish at py.W.Done: W.Done does not list window.value, but window.value is spent by frame.Publish at py.W.Done at t.rop:53'),
      ]),
     ('row takes a group',
-     'extern helper next_index(c:B)',
-     'extern helper next_index(c:B, w:SendWindow)', [
-         (8, 31, 'next_index', 'parameter w:SendWindow: a row takes one home of a group, a projection g.p, as a Src'),
-         (18, 15, 'G.Step', 'next_index takes 2 arguments, not 1'),
+     'extern helper @next_index(%c: B)',
+     'extern helper @next_index(%c: B, w: SendWindow)', [
+         (16, 34, 'next_index', 'parameter w:SendWindow: a row takes one home of a group, a projection g.p, as a Src'),
+         (34, 3, 'G.Step', 'next_index takes 2 arguments, not 1'),
      ]),
     ('spent twice by group',
-     'retire [spent(window.value), spent(window.cursor)]',
-     'retire [spent(window), spent(window.cursor)]', [
-         (30, 5, 'W.Drop', 'points: publish at W.Done: W.Done lists window.receiver in keep, but window.receiver is spent by publish at W.Done at t.rop:30'),
-         (30, 39, 'W.Drop', 'publish: spent(window.cursor) is retired twice: a repeated operand makes one claim on its temporary'),
+     'retire [spent window.value, spent window.cursor]',
+     'retire [spent window, spent window.cursor]', [
+         (53, 3, 'W.Drop', 'points: frame.Publish at py.W.Done: W.Done lists window.receiver in keep, but window.receiver is spent by frame.Publish at py.W.Done at t.rop:53'),
+         (53, 42, 'W.Drop', 'publish: spent(window.cursor) is retired twice: a repeated operand makes one claim on its temporary'),
      ]),
     ('cursor release undeclared',
-     'arm W.Drop shared effects(writes, releases)',
-     'arm W.Drop shared effects(writes)', [
-         (30, 5, 'W.Drop', 'effects: publish at W.Done (spent(window.value), spent(window.cursor)) may releases, which effects(writes) does not declare'),
+     'arm py.W.Drop shared\n  effects(writes, releases)',
+     'arm py.W.Drop shared\n  effects(writes)', [
+         (53, 3, 'W.Drop', 'effects: frame.Publish at py.W.Done (spent(window.value), spent(window.cursor)) may releases, which effects(writes) does not declare'),
      ]),
     ('vacant names no operand',
-     'vacant(pair.cursor)', 'vacant(pair.index)', [
+     'vacant(pair.cursor)',
+     'vacant(pair.index)', [
          (1, 1, 'G', 'vacant(pair.index): G has no operand pair.index'),
      ]),
     ('vacant names a destination',
-     'vacant(pair.cursor)', 'vacant(pair.cursor, item)', [
+     'vacant(pair.cursor)',
+     'vacant(pair.cursor, item)', [
          (1, 1, 'G', 'vacant(item): operand item is Dst, not a source home'),
      ]),
     ('vacant twice',
-     'vacant(pair.cursor)', 'vacant(pair.cursor, pair.cursor)', [
+     'vacant(pair.cursor)',
+     'vacant(pair.cursor, pair.cursor)', [
          (1, 1, 'G', 'a vacant home is listed twice'),
      ]),
     ('vacant part of an Out group',
-     'source:Src) exits(next, raise);',
-     'source:Src) exits(next, raise) vacant(pair.cursor);', [
-         (33, 1, 'O', 'vacant(pair.cursor): pair is defined, not read'),
+     'source: Src)\n  exits(next, raise);',
+     'source: Src)\n  exits(next, raise) vacant(pair.cursor);', [
+         (57, 1, 'O', 'vacant(pair.cursor): pair is defined, not read'),
      ]),
     ('two home groups',
-     'family W(window:SendWindow)', 'family W(window:SendWindow, extra:IterPair)', [
-         (25, 1, 'W', 'a family has at most one home group: window, extra'),
-         (30, 5, 'W.Drop', 'points: publish at W.Done: W.Done does not list extra.cursor, but extra.cursor is intact'),
-         (30, 5, 'W.Drop', 'points: publish at W.Done: W.Done does not list extra.receiver, but extra.receiver is intact'),
+     'family py.W(window: SendWindow)',
+     'family py.W(window: SendWindow, extra: IterPair)', [
+         (42, 1, 'W', 'a family has at most one home group: window, extra'),
+         (53, 3, 'W.Drop', 'points: frame.Publish at py.W.Done: W.Done does not list extra.cursor, but extra.cursor is intact'),
+         (53, 3, 'W.Drop', 'points: frame.Publish at py.W.Done: W.Done does not list extra.receiver, but extra.receiver is intact'),
      ]),
     ('Out of a home that is no group',
-     'source:Src) exits(next, raise)', 'source:Out<Src>) exits(next, raise)', [
-         (33, 30, 'O', 'operand source:Out<Src>: Out wraps a home group'),
-         (33, 30, 'O', 'operand source:Out<Src> has no field kind'),
-         (39, 23, 'O.Open', 'source is Out<Src>, expected Src'),
-         (40, 61, 'O.Open', 'spent(source): source is not a source operand'),
+     'source: Src)\n  exits(next, raise)',
+     'source: Out<Src>)\n  exits(next, raise)', [
+         (57, 34, 'O', 'operand source:Out<Src>: Out wraps a home group'),
+         (57, 34, 'O', 'operand source:Out<Src> has no field kind'),
+         (70, 17, 'O.Open', 'source is Out<Src>, expected Src'),
+         (71, 66, 'O.Open', 'spent(source): source is not a source operand'),
      ]),
     ('Out group read',
-     '    let s:O = acquire(source);\n',
-     '    let s:O = acquire(source);\n    let r:B = use(pair.receiver);\n', [
-         (40, 19, 'O.Open', 'ownership: pair.receiver is read, but pair is Out<IterPair>: the word defines it'),
+     '  %s = own.Take source : O\n',
+     '  %s = own.Take source : O\n  %r = frame.Use pair.receiver : B\n', [
+         (71, 18, 'O.Open', 'ownership: pair.receiver is read, but pair is Out<IterPair>: the word defines it'),
      ]),
     ('Out group left undefined',
-     '    let s:O = acquire(source);\n    publish [pair.receiver = s, pair.cursor = null] '
-     'retire [spent(source), old(pair.receiver), old(pair.cursor)] at O.Done;\n',
+     '  %s = own.Take source : O\n  frame.Publish {pair.receiver = %s, pair.cursor = null} retire [spent source, old pair.receiver,\n      old pair.cursor] at py.O.Done\n',
      '', [
-         (39, 5, 'O.Open', 'points: exit next: pair is Out, but no publish leaves pair.receiver, pair.cursor undefined'),
+         (70, 3, 'O.Open', 'points: cf.Exit next: pair is Out, but no publish leaves pair.receiver, pair.cursor undefined'),
      ]),
 ]
 
@@ -1380,101 +1981,121 @@ class GroupTests(unittest.TestCase):
 
 
 COMPLETE = """\
-family S(completed:Dst, window:SendWindow, done:NearHead) exits(branch, enter, raise);
-point S.Yielded(caller, next_head, clear) keep(window.receiver, window.cursor) spent(window.value) defs(window.value);
-point S.Completed(current, next_head, clear) keep() spent(window) defs(completed);
-point S.Failed(current, site, pending) keep(window.receiver, window.cursor) spent(window.value) defs();
-extern helper enter_generator(t:Thread, f:Frame, g:B, v:O)
-  cases(entered(c:NewFrame), err(e:Err))
+family py.S(completed: Dst, window: SendWindow, done: NearHead)
+  exits(branch, enter, raise);
+
+point py.S.Yielded(caller, next_head, clear) keep(window.receiver, window.cursor) spent(window.value) defs(window.value);
+
+point py.S.Completed(current, next_head, clear) keep() spent(window) defs(completed);
+
+point py.S.Failed(current, site, pending) keep(window.receiver, window.cursor) spent(window.value) defs();
+
+extern helper @enter_generator(%t: Thread, %f: Frame, %g: B, %v: O)
+  cases(entered(%c: NewFrame), err(%e: Err))
   effects(reads, writes, raises)
   ensures(entered.generator_frame(c))
   c ENTER_GENERATOR as pointer_or_raised
-  evidence(review: "r", contract: "c");
-arm S.Generator split effects(runs_python, reads, writes, raises, switches_frame) feedback() exits(enter, raise)
+  evidence(
+    review: "r",
+    contract: "c");
+
+arm py.S.Generator split
+  effects(runs_python, reads, writes, raises, switches_frame)
+  feedback()
+  exits(enter, raise)
 {
-  entry():
-    let g:B = use(window.receiver);
-    let v:O = acquire(window.value);
-    call enter_generator(thread, frame, g, v) { entered -> Enter(); err -> Failed(); }
-  Enter(c:NewFrame):
-    exit enter(c) resume S.Yielded complete S.Complete;
-  Failed(e:Err):
-    exit raise(S.Failed, e);
+^entry:
+  %g = frame.Use window.receiver : B
+  %v = own.Take window.value : O
+  call.Leaf @enter_generator(%thread, %frame, %g, %v) -> entered ^Enter, err ^Failed
+^Enter(%c: NewFrame):
+  frame.Enter %c resume py.S.Yielded complete py.S.Complete
+^Failed(%e: Err):
+  cf.Raise py.S.Failed, %e
 }
-arm S.Complete completion(S.Yielded) split effects(writes, releases on (completed)) feedback() exits(branch)
+
+arm py.S.Complete completion(py.S.Yielded) split
+  effects(writes, releases on (completed))
+  feedback()
+  exits(branch)
 {
-  entry(v:O):
-    publish [completed = v] retire [spent(window.receiver), spent(window.cursor), old(completed)] at S.Completed;
-    exit branch(done);
+^entry(%v: O):
+  frame.Publish {completed = %v} retire [spent window.receiver, spent window.cursor,
+      old completed] at py.S.Completed
+  cf.Exit branch(%done)
 }
 """
 
 
 COMPLETE_SECOND = """\
-arm S.Twice completion(S.Yielded) split effects(writes, releases on (completed)) feedback() exits(branch)
+arm py.S.Twice completion(py.S.Yielded) split
+  effects(writes, releases on (completed))
+  feedback()
+  exits(branch)
 {
-  entry(v:O):
-    publish [completed = v] retire [spent(window.receiver), spent(window.cursor), old(completed)] at S.Completed;
-    exit branch(done);
+^entry(%v: O):
+  frame.Publish {completed = %v} retire [spent window.receiver, spent window.cursor,
+      old completed] at py.S.Completed
+  cf.Exit branch(%done)
 }
 """
 
 
 COMPLETE_CASES = [
     ('a completion that leaves the frame',
-     'feedback() exits(branch)\n{\n  entry(v:O)',
-     'feedback() exits(branch, enter)\n{\n  entry(v:O)', [
-         (22, 44, 'S.Complete', 'a completion runs after its child returned; it cannot leave the frame or restart the word (enter)'),
-         (22, 44, 'S.Complete', 'declared exit enter is not reached'),
+     '  exits(branch)\n{\n^entry(%v: O):',
+     '  exits(branch, enter)\n{\n^entry(%v: O):', [
+         (35, 3, 'S.Complete', 'a completion runs after its child returned; it cannot leave the frame or restart the word (enter)'),
+         (35, 3, 'S.Complete', 'declared exit enter is not reached'),
      ]),
     ('an entry with two parameters',
-     'entry(v:O):',
-     'entry(v:O, w:O):', [
-         (24, 3, 'S.Complete', "a completion's first block is entry(v:O), the child's final value"),
+     '^entry(%v: O):',
+     '^entry(%v: O, %w: O):', [
+         (39, 2, 'S.Complete', "a completion's first block is entry(v:O), the child's final value"),
      ]),
     ('an entry with no parameter',
-     'entry(v:O):',
-     'entry():', [
-         (24, 3, 'S.Complete', "a completion's first block is entry(v:O), the child's final value"),
-         (25, 26, 'S.Complete', 'unknown name v'),
+     '^entry(%v: O):',
+     '^entry:', [
+         (39, 2, 'S.Complete', "a completion's first block is entry(v:O), the child's final value"),
+         (40, 31, 'S.Complete', 'unknown name v'),
      ]),
     ('complete names a word arm',
-     'complete S.Complete;',
-     'complete S.Generator;', [
-         (18, 5, 'S.Generator', 'complete S.Generator: not a plain completion arm of S'),
+     'complete py.S.Complete',
+     'complete py.S.Generator', [
+         (29, 3, 'S.Generator', 'complete S.Generator: not a plain completion arm of S'),
      ]),
     ('complete at another point',
-     'arm S.Complete completion(S.Yielded)',
-     'point S.Again(caller, next_head, clear) keep(window.receiver, window.cursor) spent(window.value) defs(window.value);\narm S.Complete completion(S.Again)', [
-         (18, 5, 'S.Generator', 'complete S.Complete: it completes S.Again, but the enter resumes at S.Yielded'),
+     'arm py.S.Complete completion(py.S.Yielded)',
+     'point py.S.Again(caller, next_head, clear) keep(window.receiver, window.cursor) spent(window.value) defs(window.value);\n\narm py.S.Complete completion(py.S.Again)', [
+         (29, 3, 'S.Generator', 'complete S.Complete: it completes S.Again, but the enter resumes at S.Yielded'),
      ]),
     ('a completion point that is not a resume point',
-     'arm S.Complete completion(S.Yielded)',
-     'arm S.Complete completion(S.Completed)', [
-         (18, 5, 'S.Generator', 'complete S.Complete: it completes S.Completed, but the enter resumes at S.Yielded'),
-         (22, 1, 'S.Complete', 'completion(S.Completed): the point is (current, next_head) with 1 definitions; a resume point is (caller, next_head) with at most one'),
+     'arm py.S.Complete completion(py.S.Yielded)',
+     'arm py.S.Complete completion(py.S.Completed)', [
+         (29, 3, 'S.Generator', 'complete S.Complete: it completes S.Completed, but the enter resumes at S.Yielded'),
+         (34, 1, 'S.Complete', 'completion(S.Completed): the point is (current, next_head) with 1 definitions; a resume point is (caller, next_head) with at most one'),
      ]),
     ('two plain completions',
-     '    exit branch(done);\n}\n',
-     '    exit branch(done);\n}\n' + COMPLETE_SECOND, [
-         (28, 1, 'S.Twice', 'S has two plain completions (S.Complete, S.Twice)'),
+     '  cf.Exit branch(%done)\n}\n',
+     '  cf.Exit branch(%done)\n}\n\narm py.S.Twice completion(py.S.Yielded) split\n  effects(writes, releases on (completed))\n  feedback()\n  exits(branch)\n{\n^entry(%v: O):\n  frame.Publish {completed = %v} retire [spent window.receiver, spent window.cursor,\n      old completed] at py.S.Completed\n  cf.Exit branch(%done)\n}\n', [
+         (45, 1, 'S.Twice', 'S has two plain completions (S.Complete, S.Twice)'),
      ]),
     ('a generator entered without complete',
-     ' complete S.Complete;',
-     ';', [
-         (18, 5, 'S.Generator', "control: exit enter(c): the frame is a generator's, which returns through a completion: name it (resume P complete A)"),
+     ' complete py.S.Complete\n',
+     '\n', [
+         (29, 3, 'S.Generator', "control: exit enter(c): the frame is a generator's, which returns through a completion: name it (resume P complete A)"),
      ]),
     ("complete on a frame not proved a generator's",
      '  ensures(entered.generator_frame(c))\n',
      '', [
-         (17, 5, 'S.Generator', 'control: exit enter(c) complete S.Complete: no fact proves generator_frame(c)'),
+         (28, 3, 'S.Generator', 'control: exit enter(c) complete S.Complete: no fact proves generator_frame(c)'),
      ]),
     ('an observed completion without a plain one',
-     'arm S.Complete completion(S.Yielded) split',
-     'arm S.Complete completion(S.Yielded) split observes', [
-         (18, 5, 'S.Generator', 'complete S.Complete: not a plain completion arm of S'),
-         (22, 1, 'S.Complete', "an observed completion needs its family's events: S declares no events(...)"),
-         (22, 1, 'S.Complete', 'an observed completion needs a plain one: S has none'),
+     'arm py.S.Complete completion(py.S.Yielded) split',
+     'arm py.S.Complete completion(py.S.Yielded) split observes', [
+         (29, 3, 'S.Generator', 'complete S.Complete: not a plain completion arm of S'),
+         (34, 1, 'S.Complete', "an observed completion needs its family's events: S declares no events(...)"),
+         (34, 1, 'S.Complete', 'an observed completion needs a plain one: S has none'),
      ]),
 ]
 
@@ -1501,55 +2122,65 @@ class CompletionTests(unittest.TestCase):
 
 
 YIELD = """\
-family Y(value:Src, resume:Dst) exits(yield);
-point Y.Resumed(current, next_head, clear) keep() spent(value) defs(resume);
-extern helper mark_departure() -> Unit
+family py.Y(value: Src, resume: Dst)
+  exits(yield);
+
+point py.Y.Resumed(current, next_head, clear) keep() spent(value) defs(resume);
+
+extern helper @mark_departure()
+  -> Unit
   effects()
   c PIN as unit
-  evidence(review: "r", contract: "c");
-arm Y.Value split effects(runs_python, writes, switches_frame) feedback() exits(yield)
+  evidence(
+    review: "r",
+    contract: "c");
+
+arm py.Y.Value split
+  effects(runs_python, writes, switches_frame)
+  feedback()
+  exits(yield)
 {
-  entry():
-    let v:O = acquire(value);
-    let _:Unit = mark_departure();
-    exit yield(v) resume Y.Resumed;
+^entry:
+  %v = own.Take value : O
+  call.Leaf @mark_departure() : Unit
+  cf.Exit yield(%v) resume py.Y.Resumed
 }
 """
 
 
 YIELD_CASES = [
     ('a yield without resume',
-     ' resume Y.Resumed;',
-     ';', [
-         (12, 5, 'Y.Value', "an arm's exit enter or yield names its resume point (exit enter(c) resume P, exit yield(v) resume P), and no other exit does"),
+     ' resume py.Y.Resumed\n',
+     '\n', [
+         (22, 3, 'Y.Value', "an arm's exit enter or yield names its resume point (exit enter(c) resume P, exit yield(v) resume P), and no other exit does"),
      ]),
     ('a resume point of the caller',
-     'point Y.Resumed(current,',
-     'point Y.Resumed(caller,', [
-         (12, 5, 'Y.Value', 'yield resume Y.Resumed: the point is (caller, next_head) with 1 definitions; a generator resumes at (current, next_head) with one, the sent value'),
+     'point py.Y.Resumed(current,',
+     'point py.Y.Resumed(caller,', [
+         (22, 3, 'Y.Value', 'yield resume Y.Resumed: the point is (caller, next_head) with 1 definitions; a generator resumes at (current, next_head) with one, the sent value'),
      ]),
     ('a resume point whose definition is published before',
-     '    let v:O = acquire(value);\n',
-     '    let w:O = dup(use(value));\n    publish [resume = w] retire [old(resume)] at Y.Resumed;\n    let v:O = acquire(value);\n', [
-         (11, 5, 'Y.Value', 'points: publish at Y.Resumed: Y.Resumed lists value in spent, but value is intact'),
-         (11, 34, 'Y.Value', "effects: publish at Y.Resumed: old(resume) releases the binding resume displaces when it names a local's home, which may run Python: declare releases on (resume)"),
-         (14, 5, 'Y.Value', 'points: exit yield resume Y.Resumed: resume is defined by publish at Y.Resumed at t.rop:11 before the frame resumes there; the resumption defines it'),
+     '  %v = own.Take value : O\n',
+     '  %w0 = frame.Use value : B\n  %w = own.Dup %w0 : O\n  frame.Publish {resume = %w} retire [old resume] at py.Y.Resumed\n  %v = own.Take value : O\n', [
+         (22, 3, 'Y.Value', 'points: frame.Publish at py.Y.Resumed: Y.Resumed lists value in spent, but value is intact'),
+         (22, 39, 'Y.Value', "effects: frame.Publish at py.Y.Resumed: old(resume) releases the binding resume displaces when it names a local's home, which may run Python: declare releases on (resume)"),
+         (25, 3, 'Y.Value', 'points: exit yield resume Y.Resumed: resume is defined by frame.Publish at py.Y.Resumed at t.rop:22 before the frame resumes there; the resumption defines it'),
      ]),
     ('a yield of a borrowed value',
-     'let v:O = acquire(value);',
-     'let v:B = use(value);', [
-         (12, 16, 'Y.Value', 'v is B, expected O'),
+     '%v = own.Take value : O',
+     '%v = frame.Use value : B', [
+         (22, 18, 'Y.Value', 'v is B, expected O'),
      ]),
     ('a yield on a path without mark_departure',
-     '    let _:Unit = mark_departure();\n',
+     '  call.Leaf @mark_departure() : Unit\n',
      '', [
-         (11, 5, 'Y.Value', 'control: exit yield releases the departing frame, whose departure is not marked on this path: call mark_departure() first'),
+         (21, 3, 'Y.Value', 'control: cf.Exit yield releases the departing frame, whose departure is not marked on this path: call mark_departure() first'),
      ]),
     ('a yield that names a completion',
-     ' resume Y.Resumed;',
-     ' resume Y.Resumed complete Y.Value;', [
-         (12, 5, 'Y.Value', 'only an enter names a completion'),
-         (12, 5, 'Y.Value', 'complete Y.Value: not a plain completion arm of Y'),
+     ' resume py.Y.Resumed\n',
+     ' resume py.Y.Resumed complete py.Y.Value\n', [
+         (22, 3, 'Y.Value', 'only an enter names a completion'),
+         (22, 3, 'Y.Value', 'complete Y.Value: not a plain completion arm of Y'),
      ]),
 ]
 
@@ -1570,7 +2201,7 @@ class YieldTests(unittest.TestCase):
 
 
 def rop_files() -> list[Path]:
-    return sorted(ROP_DIR.glob("*.rop"))
+    return sorted(ROP_DIR.rglob("*.rop"))
 
 
 def at(filename: str, text: str, column: int | None = None, nth: int = 0,
@@ -1597,19 +2228,23 @@ class PilotTests(unittest.TestCase):
         # Changes to the pilot that the checker refuses.  Diagnostics name
         # the lines of the checked-in files, found by their text, so that
         # edits elsewhere in the pilot leave the expectations intact.
-        box = at("add.rop", "call box_i64(full)", 5)
+        box = at("add.rop", "@box_i64(%full)", 3)
         # Add.Extended and Add.Generic end alike; the mutations edit the
         # last block, Add.Generic's
-        raise_ = at("add.rop", "exit raise(Add.OpFailed, saved);", 5, last=True)
-        retire = at("add.rop", "let saved:Err = retire_failed_call(", last=True)
-        raise_ext = at("add.rop", "exit raise(Add.OpFailed, saved);", 5)
-        cell_map = at("cells.rop", "exit raise(CellMapRead.Failed, saved);", 5)
-        dup = at("getattr.rop", "let result:O = dup(unwrap(item));")
-        guard = at("getattr.rop", "guard present(item) else miss;")
+        raise_ = at("add.rop", "cf.Raise py.Add.OpFailed, %saved", 3, last=True)
+        retire = at("add.rop", "%saved = call.Leaf @retire_failed_call(", last=True)
+        raise_ext = at("add.rop", "cf.Raise py.Add.OpFailed, %saved", 3)
+        cell_map = at("cells.rop", "cf.Raise py.CellMapRead.Failed, %saved", 3)
+        # The mutation moves unwrap and dup up over the present test, which
+        # ends at the line where the test now sits, two below the check's own
+        dup = at("getattr.rop", "%present = val.Present %item : Bool")
+        guard = at("getattr.rop", "cf.Check %present")
+        guard_moved = f"getattr.rop:{int(guard.split(':')[1]) + 2}"
+        dup_moved = f"getattr.rop:{int(dup.split(':')[1]) + 1}"
         # The GetSet arm raises first; Generic's is the second
-        raise_getset = at("getattr.rop", "exit raise(GetAttr.Failed, saved);", 5)
-        raise_attr = at("getattr.rop", "exit raise(GetAttr.Failed, saved);", 5, nth=1)
-        raise_method = at("getattr.rop", "exit raise(GetMethod.Failed, saved);", 5)
+        raise_getset = at("getattr.rop", "cf.Raise py.GetAttr.Failed, %saved", 3)
+        raise_attr = at("getattr.rop", "cf.Raise py.GetAttr.Failed, %saved", 3, nth=1)
+        raise_method = at("getattr.rop", "cf.Raise py.GetMethod.Failed, %saved", 3)
         # Every arm of items.rop that raises: its family's sources, each of
         # which the arm's raise exit lists in spent
         item_spent = {"GetItem": ("key", "obj"), "SetItem": ("key", "obj", "value"),
@@ -1620,15 +2255,15 @@ class PilotTests(unittest.TestCase):
         for number, source in enumerate(
                 (ROP_DIR / "items.rop").read_text().splitlines(), 1):
             if source.startswith("arm "):
-                arm = source.split()[1]
-            elif source.lstrip().startswith("exit raise(") and arm.split(".")[0] in item_spent:
+                arm = source.split()[1].removeprefix("py.")
+            elif source.lstrip().startswith("cf.Raise ") and arm.split(".")[0] in item_spent:
                 family = arm.split(".")[0]
                 item_diagnostics.extend(
-                    f"items.rop:{number}:5: {arm}: points: raise at {family}.Failed: "
+                    f"items.rop:{number}:3: {arm}: points: raise at {family}.Failed: "
                     f"{family}.Failed lists {name} in spent, but {name} is intact"
                     for name in item_spent[family])
-        iter_open = at("iteration.rop", "exit raise(IterOpen.Failed, saved);", 5)
-        iter_gen_method = at("iteration.rop", "exit raise(IterOpen.Failed, saved);", 5, last=True)
+        iter_open = at("iteration.rop", "cf.Raise py.IterOpen.Failed, %saved", 3)
+        iter_gen_method = at("iteration.rop", "cf.Raise py.IterOpen.Failed, %saved", 3, last=True)
         # Every arm of attrs.rop that raises through retire_failed_call: the
         # generic store and delete, the stores that fall back to the generic
         # store, the special lookup; the super arms spend their parts in the
@@ -1641,27 +2276,27 @@ class PilotTests(unittest.TestCase):
         for number, source in enumerate(
                 (ROP_DIR / "attrs.rop").read_text().splitlines(), 1):
             if source.startswith("arm "):
-                arm = source.split()[1]
-            elif source.lstrip().startswith("exit raise(") and \
-                    source.split("raise(")[1].split(",")[0] in attr_spent:
-                point = source.split("raise(")[1].split(",")[0]
+                arm = source.split()[1].removeprefix("py.")
+            elif source.lstrip().startswith("cf.Raise ") and \
+                    source.split("cf.Raise py.")[1].split(",")[0] in attr_spent:
+                point = source.split("cf.Raise py.")[1].split(",")[0]
                 attr_diagnostics.extend(
-                    f"attrs.rop:{number}:5: {arm}: points: raise at {point}: "
+                    f"attrs.rop:{number}:3: {arm}: points: raise at {point}: "
                     f"{point} lists {name} in spent, but {name} is intact"
                     for name in attr_spent[point])
-        mapped = at("namespaces.rop", "exit raise(NamespaceReadFrom.Failed, saved);", 5)
-        pattern_class = at("patterns.rop", "exit raise(PatternClass.Failed, saved);", 5)
-        convert = at("text.rop", "exit raise(Convert.Failed, saved);", 5)
-        format_ = at("text.rop", "exit raise(Format.Failed, saved);", 5)
-        format_spec = at("text.rop", "exit raise(FormatSpec.Failed, saved);", 5)
-        binary_extended = at("numeric.rop", "exit raise(Binary.OpFailed, saved);", 5)
-        binary_raise = at("numeric.rop", "exit raise(Binary.OpFailed, saved);", 5, last=True)
-        append_text = at("numeric.rop", "exit raise(AppendText.Failed, saved);", 5)
-        append_raise = at("numeric.rop", "exit raise(AppendText.OpFailed, saved);", 5)
+        mapped = at("namespaces.rop", "cf.Raise py.NamespaceReadFrom.Failed, %saved", 3)
+        pattern_class = at("patterns.rop", "cf.Raise py.PatternClass.Failed, %saved", 3)
+        convert = at("text.rop", "cf.Raise py.Convert.Failed, %saved", 3)
+        format_ = at("text.rop", "cf.Raise py.Format.Failed, %saved", 3)
+        format_spec = at("text.rop", "cf.Raise py.FormatSpec.Failed, %saved", 3)
+        binary_extended = at("numeric.rop", "cf.Raise py.Binary.OpFailed, %saved", 3)
+        binary_raise = at("numeric.rop", "cf.Raise py.Binary.OpFailed, %saved", 3, last=True)
+        append_text = at("numeric.rop", "cf.Raise py.AppendText.Failed, %saved", 3)
+        append_raise = at("numeric.rop", "cf.Raise py.AppendText.OpFailed, %saved", 3)
         # The arms of tests.rop that raise, in order of line: the family, the
         # arm and the operands that its point lists in spent
         tests_raises = [
-            f"{at('tests.rop', f'exit raise({family}.Failed, saved);', 5, nth=nth)}: "
+            f"{at('tests.rop', f'cf.Raise py.{family}.Failed, %saved', 3, nth=nth)}: "
             f"{arm}: points: raise at {family}.Failed: {family}.Failed lists "
             f"{operand} in spent, but {operand} is intact"
             for family, nth, arm, operands in [
@@ -1675,34 +2310,38 @@ class PilotTests(unittest.TestCase):
                 ("TestBranch", 3, "TestBranch.Generic", ("x", "y")),
                 ("TestBranch", 4, "TestBranch.Observed", ("x", "y"))]
             for operand in operands]
-        truth_slot = at("truth.rop", "exit raise(Truth.Failed, saved);", 5)
-        truth_generic = at("truth.rop", "exit raise(Truth.Failed, saved);", 5, last=True)
-        branch_slot = at("truth.rop", "exit raise(BranchTruth.Failed, saved);", 5)
+        truth_slot = at("truth.rop", "cf.Raise py.Truth.Failed, %saved", 3)
+        truth_generic = at("truth.rop", "cf.Raise py.Truth.Failed, %saved", 3, last=True)
+        branch_slot = at("truth.rop", "cf.Raise py.BranchTruth.Failed, %saved", 3)
         # The last is the observed wrapper's, which has no arm of its own to
         # adapt: the generic arm's is the one before it
-        branch_generic = at("truth.rop", "exit raise(BranchTruth.Failed, saved);", 5, index=-2)
-        branch_observed = at("truth.rop", "exit raise(BranchTruth.Failed, saved);", 5, last=True)
+        branch_generic = at("truth.rop", "cf.Raise py.BranchTruth.Failed, %saved", 3, index=-2)
+        branch_observed = at("truth.rop", "cf.Raise py.BranchTruth.Failed, %saved", 3, last=True)
         mutations = [
             ("add.rop", "  effects(writes, allocates, raises, releases on (dst))\n",
              "  effects(writes, raises, releases on (dst))\n",
-             [f"{box}: Add.Int: effects: call box_i64 may allocates, which "
+             [f"{box}: Add.Int: effects: call.Leaf @box_i64 may allocates, which "
               "effects(writes, raises, releases on (dst)) does not declare"]),
-            ("add.rop", "    exit raise(Add.OpFailed, saved);",
-             "    exit raise(Add.BoxFailed, saved);",
+            ("add.rop", "  cf.Raise py.Add.OpFailed, %saved",
+             "  cf.Raise py.Add.BoxFailed, %saved",
              [f"{raise_}: Add.Generic: points: raise at Add.BoxFailed: Add.BoxFailed "
-              f"lists x in keep, but x is spent by call retire_failed_call at {retire}",
+              f"lists x in keep, but x is spent by call.Leaf @retire_failed_call at {retire}",
               f"{raise_}: Add.Generic: points: raise at Add.BoxFailed: Add.BoxFailed "
-              f"lists y in keep, but y is spent by call retire_failed_call at {retire}"]),
+              f"lists y in keep, but y is spent by call.Leaf @retire_failed_call at {retire}"]),
             # The swap moves dup's line up to the guard's, and the guard's down
-            ("getattr.rop", "    guard present(item) else miss;\n"
-             "    let result:O = dup(unwrap(item));\n",
-             "    let result:O = dup(unwrap(item));\n"
-             "    guard present(item) else miss;\n",
-             [f"{guard}:24: GetAttr.Instance: facts: unwrap(item) requires "
+            ("getattr.rop", "  %present = val.Present %item : Bool\n"
+             "  cf.Check %present\n"
+             "  %unwrap = val.Unwrap %item : B\n"
+             "  %result = own.Dup %unwrap : O\n",
+             "  %unwrap = val.Unwrap %item : B\n"
+             "  %result = own.Dup %unwrap : O\n"
+             "  %present = val.Present %item : Bool\n"
+             "  cf.Check %present\n",
+             [f"{dup}:3: GetAttr.Instance: facts: unwrap(item) requires "
               "present(item), which no dominating fact proves",
-              f"{dup}:5: GetAttr.Instance: restart: guard present(item) else miss "
-              f"follows dup(unwrap(item)) at {guard}: the word cannot restart"]),
-            ("core.rop", "  spends(s)\n", "",
+              f"{guard_moved}:3: GetAttr.Instance: restart: cf.Check val.Present(item) "
+              f"follows own.Dup val.Unwrap(item) at {dup_moved}: the word cannot restart"]),
+            ("call.rop", "  spends(s)\n", "",
              # Without its spends(s), the macro leaves the sources the point
              # declares spent
              [f"{raise_ext}: Add.Extended: points: raise at Add.OpFailed: Add.OpFailed "
@@ -1781,7 +2420,7 @@ class PilotTests(unittest.TestCase):
                         self.assertIn(old, text)
                         # The last occurrence: Add.Generic's block
                         head, _, tail = text.rpartition(old)
-                        text = head + new + tail if "exit raise" in old else text.replace(old, new, 1)
+                        text = head + new + tail if "cf.Raise" in old else text.replace(old, new, 1)
                     files.append(rop_syntax.parse(text, path.name))
                 program = rop_check.check(files)
                 found = [str(d) for d in program.diagnostics + rop_verify.verify(program)]

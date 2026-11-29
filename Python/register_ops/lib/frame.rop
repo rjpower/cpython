@@ -1,0 +1,36 @@
+// Calls _PyEval_value_binary_op once on the anchored operands.  A redirect that
+// won while Python ran discharges the result that was not committed and
+// hands the route back.
+macro frame.BinaryAtOrigin(%op: Enum<Numeric>, %a: Anchors)
+  cases(ok(%z: O), err(%e: Err))
+  effects(runs_python, raises, releases)
+  feedback()
+  borrows(a)
+{
+^entry:
+  %arg = call.Leaf @arg(%a, 0) : B
+  %arg1 = call.Leaf @arg(%a, 1) : B
+  call.Leaf @_PyEval_value_binary_op(%op, %arg, %arg1) -> ok ^Check, err ^Failed
+^Check(%value: O):
+  cf.Exit ok(%value)
+^Failed(%e: Err):
+  cf.Exit err(%e)
+}
+
+// Records the descriptor's action once on the anchored operands, as
+// binary_at_origin does for the generic operation.
+macro frame.ExtensionAtOrigin(%f: Fb<Binary>, %a: Anchors)
+  cases(ok(%z: O), err(%e: Err))
+  effects(runs_python, raises, releases)
+  feedback(read(entry.descr))
+  borrows(a)
+{
+^entry:
+  %arg = call.Leaf @arg(%a, 0) : B
+  %arg1 = call.Leaf @arg(%a, 1) : B
+  call.Leaf @run_extension(%f, %arg, %arg1) -> ok ^Check, err ^Failed
+^Check(%value: O):
+  cf.Exit ok(%value)
+^Failed(%e: Err):
+  cf.Exit err(%e)
+}

@@ -22,7 +22,7 @@ ARMS = ["Generic", "Module", "Builtin"]
 
 
 def program():
-    return rop_verify.load(sorted((ROOT / "Python" / "register_ops").glob("*.rop")))
+    return rop_verify.load(sorted((ROOT / "Python" / "register_ops").rglob("*.rop")))
 
 
 def names(fn):

@@ -68,7 +68,7 @@ class ArmNameTests(unittest.TestCase):
         test_tools.skip_if_missing("cases_generator")
         with test_tools.imports_under_tool("cases_generator"):
             import rop_check
-        program = rop_check.load(sorted(rop_check.ROP_DIR.glob("*.rop")))
+        program = rop_check.load(sorted(rop_check.ROP_DIR.rglob("*.rop")))
         declared = set()
         for e in program.enums.values():
             declared |= {e.name, *e.members}

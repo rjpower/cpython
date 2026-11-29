@@ -10,6 +10,7 @@ transport are allowed by file."""
 
 from dataclasses import dataclass
 from pathlib import Path
+import fnmatch
 import re
 import unittest
 
@@ -26,7 +27,7 @@ ROOT = Path(test_tools.basepath)
 SCANNED = (
     "Python/*.c", "Python/*.h", "Objects/*.c", "Objects/*.h",
     "Include/internal/*.h", "Python/generated_rop_*.c.h",
-    "Python/register_ops/*.rop", "Lib/test/support/ir_dis.py",
+    "Python/register_ops/**/*.rop", "Lib/test/support/ir_dis.py",
 )
 
 EXCLUDED = {
@@ -153,7 +154,7 @@ def hits() -> list[tuple[str, str, int, str]]:
 
 def allowed_by(rel: str, function: str, line: str) -> list[Allowed]:
     return [a for a in ALLOWED
-            if (ROOT / rel).match(str(ROOT / a.files))
+            if fnmatch.fnmatchcase(rel, a.files)
             and (a.functions is None or function in a.functions)
             and re.search(a.pattern, line)]
 

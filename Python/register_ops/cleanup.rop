@@ -187,26 +187,22 @@ arm py.WithExit.Generic shared
   %present_src = call.Leaf @present_src(self) : Bool
   cf.Branch %present_src -> ^Method, ^Bound
 ^Method:
-  %a = call.Leaf @anchor_for_call([exit_fn, self, exc]) : Anchors
-  %arg = call.Leaf @arg(%a, 0) : B
-  %arg1 = call.Leaf @arg(%a, 1) : B
-  %arg2 = call.Leaf @arg(%a, 2) : B
-  call.Leaf @with_exit_call(%arg, %arg1, %arg2) -> ok ^MethodDone, err ^MethodFailed
+  %a0 = frame.Use exit_fn : B
+  %a1 = frame.Use self : B
+  %a2 = frame.Use exc : B
+  call.Leaf @with_exit_call(%a0, %a1, %a2) -> ok ^MethodDone, err ^MethodFailed
 ^MethodDone(%z: O):
-  frame.Publish {dst = %z} retire [roots %a, old dst] at py.WithExit.Done
+  frame.Publish {dst = %z} retire [old dst] at py.WithExit.Done
   cf.Exit next
 ^MethodFailed(%e: Err):
-  %saved = call.Leaf @retire_failed_call(%a, [], %e) : Err
-  cf.Raise py.WithExit.Failed, %saved
+  cf.Raise py.WithExit.Failed, %e
 ^Bound:
-  %b = call.Leaf @anchor_for_call([exit_fn, exc]) : Anchors
-  %arg3 = call.Leaf @arg(%b, 0) : B
-  %arg4 = call.Leaf @arg(%b, 1) : B
-  call.Leaf @with_exit_bound(%arg3, %arg4) -> ok ^BoundDone, err ^BoundFailed
+  %b0 = frame.Use exit_fn : B
+  %b1 = frame.Use exc : B
+  call.Leaf @with_exit_bound(%b0, %b1) -> ok ^BoundDone, err ^BoundFailed
 ^BoundDone(%y: O):
-  frame.Publish {dst = %y} retire [roots %b, old dst] at py.WithExit.Done
+  frame.Publish {dst = %y} retire [old dst] at py.WithExit.Done
   cf.Exit next
 ^BoundFailed(%f: Err):
-  %saved_bound = call.Leaf @retire_failed_call(%b, [], %f) : Err
-  cf.Raise py.WithExit.Failed, %saved_bound
+  cf.Raise py.WithExit.Failed, %f
 }

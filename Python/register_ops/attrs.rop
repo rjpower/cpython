@@ -1,8 +1,8 @@
 // 1D: attribute writes, super and special-method resolution (batch AW).
 //
 // Every source of these families is read by a row that can run Python, so
-// each arm anchors its sources before the call and retires them after it,
-// as GetAttr.Generic does.
+// each arm reads its sources in their homes before the call and retires
+// them after it, as GetAttr.Generic does.
 
 enum Special(ENTER, EXIT, AENTER, AEXIT);
 
@@ -40,31 +40,26 @@ extern helper @value_delattr(%o: B, %n: Name)
     contract: "The owner is borrowed. 0, or -1 with the exception set. Callbacks: arbitrary"
               "Python.");
 
-macro frame.SetattrAtOrigin(%n: Name, %a: Anchors)
+macro frame.SetattrAtOrigin(%n: Name, %a0: B, %a1: B)
   cases(ok(), err(%e: Err))
   effects(runs_python, raises, releases)
   feedback()
-  borrows(a)
 {
 ^entry:
-  %arg = call.Leaf @arg(%a, 0) : B
-  %arg1 = call.Leaf @arg(%a, 1) : B
-  call.Leaf @value_setattr(%arg, %n, %arg1) -> ok ^Check, err ^Failed
+  call.Leaf @value_setattr(%a0, %n, %a1) -> ok ^Check, err ^Failed
 ^Check:
   cf.Exit ok
 ^Failed(%e: Err):
   cf.Exit err(%e)
 }
 
-macro frame.DelattrAtOrigin(%n: Name, %a: Anchors)
+macro frame.DelattrAtOrigin(%n: Name, %a0: B)
   cases(ok(), err(%e: Err))
   effects(runs_python, raises, releases)
   feedback()
-  borrows(a)
 {
 ^entry:
-  %arg = call.Leaf @arg(%a, 0) : B
-  call.Leaf @value_delattr(%arg, %n) -> ok ^Check, err ^Failed
+  call.Leaf @value_delattr(%a0, %n) -> ok ^Check, err ^Failed
 ^Check:
   cf.Exit ok
 ^Failed(%e: Err):
@@ -140,22 +135,23 @@ arm py.AttrWrite.Generic shared
 // The store, its releases and its exits: one function, which every
 // compiled copy tail-calls and which rejoins the frame's unit
 ^Store outline:
-  %a = call.Leaf @anchor_for_call([obj, value]) : Anchors
-  frame.SetattrAtOrigin %name, %a -> ok ^Stored, err ^Failed
+  %a0 = frame.Use obj : B
+  %a1 = frame.Use value : B
+  frame.SetattrAtOrigin %name, %a0, %a1 -> ok ^Stored, err ^Failed
 ^Stored:
-  frame.Publish {} retire [roots %a, spent obj, spent value] at py.AttrWrite.Done
+  frame.Publish {} retire [spent obj, spent value] at py.AttrWrite.Done
   cf.Exit next
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call(%a, [obj, value], %e) : Err
+  %saved = call.Leaf @retire_failed_call([obj, value], %e) : Err
   cf.Raise py.AttrWrite.Failed, %saved
 ^Delete outline:
-  %d = call.Leaf @anchor_for_call([obj]) : Anchors
-  frame.DelattrAtOrigin %name, %d -> ok ^Deleted, err ^DeleteFailed
+  %d0 = frame.Use obj : B
+  frame.DelattrAtOrigin %name, %d0 -> ok ^Deleted, err ^DeleteFailed
 ^Deleted:
-  frame.Publish {} retire [roots %d, spent obj] at py.AttrWrite.DeleteDone
+  frame.Publish {} retire [spent obj] at py.AttrWrite.DeleteDone
   cf.Exit next
 ^DeleteFailed(%de: Err):
-  %dsaved = call.Leaf @retire_failed_call(%d, [obj], %de) : Err
+  %dsaved = call.Leaf @retire_failed_call([obj], %de) : Err
   cf.Raise py.AttrWrite.DeleteFailed, %dsaved
 }
 
@@ -216,7 +212,7 @@ extern primitive obj.StoreShapeVacant(%o: Obj, %r: Recipe<Attr>)
 
 // The managed dictionary has an unwatched entry at the recipe's hint whose
 // key is the name.  A dictionary with watchers declines: its notification
-// may run Python, which Generic anchors.
+// may run Python, which Generic runs.
 extern primitive obj.HintStoreReady(%o: Obj, %n: Name, %r: Recipe<Attr>)
   -> Bool
   effects(reads)
@@ -312,13 +308,14 @@ arm py.AttrWrite.Instance inline entry(instance)
 ^Miss:
   cf.Miss
 ^Slow:
-  %a = call.Leaf @anchor_for_call([obj, value]) : Anchors
-  frame.SetattrAtOrigin %name, %a -> ok ^Slowed, err ^Failed
+  %a0 = frame.Use obj : B
+  %a1 = frame.Use value : B
+  frame.SetattrAtOrigin %name, %a0, %a1 -> ok ^Slowed, err ^Failed
 ^Slowed:
-  frame.Publish {} retire [roots %a, spent obj, spent value] at py.AttrWrite.Done
+  frame.Publish {} retire [spent obj, spent value] at py.AttrWrite.Done
   cf.Exit next
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call(%a, [obj, value], %e) : Err
+  %saved = call.Leaf @retire_failed_call([obj, value], %e) : Err
   cf.Raise py.AttrWrite.Failed, %saved
 }
 
@@ -400,13 +397,14 @@ arm py.AttrWrite.Hint inline entry(hint)
 ^Miss:
   cf.Miss
 ^Slow:
-  %a = call.Leaf @anchor_for_call([obj, value]) : Anchors
-  frame.SetattrAtOrigin %name, %a -> ok ^Slowed, err ^Failed
+  %a0 = frame.Use obj : B
+  %a1 = frame.Use value : B
+  frame.SetattrAtOrigin %name, %a0, %a1 -> ok ^Slowed, err ^Failed
 ^Slowed:
-  frame.Publish {} retire [roots %a, spent obj, spent value] at py.AttrWrite.Done
+  frame.Publish {} retire [spent obj, spent value] at py.AttrWrite.Done
   cf.Exit next
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call(%a, [obj, value], %e) : Err
+  %saved = call.Leaf @retire_failed_call([obj, value], %e) : Err
   cf.Raise py.AttrWrite.Failed, %saved
 }
 
@@ -435,13 +433,14 @@ arm py.AttrWrite.Slot inline over(locals: LT, TT; rest) entry(slot)
 ^Miss:
   cf.Miss
 ^Slow:
-  %a = call.Leaf @anchor_for_call([obj, value]) : Anchors
-  frame.SetattrAtOrigin %name, %a -> ok ^Slowed, err ^Failed
+  %a0 = frame.Use obj : B
+  %a1 = frame.Use value : B
+  frame.SetattrAtOrigin %name, %a0, %a1 -> ok ^Slowed, err ^Failed
 ^Slowed:
-  frame.Publish {} retire [roots %a, spent obj, spent value] at py.AttrWrite.Done
+  frame.Publish {} retire [spent obj, spent value] at py.AttrWrite.Done
   cf.Exit next
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call(%a, [obj, value], %e) : Err
+  %saved = call.Leaf @retire_failed_call([obj, value], %e) : Err
   cf.Raise py.AttrWrite.Failed, %saved
 }
 
@@ -938,15 +937,13 @@ extern helper @value_lookup_special(%o: B, %which: Enum<Special>)
     contract: "The receiver is borrowed; the method owned and the self owned or absent, or NULL"
               "with an exception set. Callbacks: a descriptor's __get__.");
 
-macro frame.SpecialAtOrigin(%which: Enum<Special>, %a: Anchors)
+macro frame.SpecialAtOrigin(%which: Enum<Special>, %a0: B)
   cases(ok(%f: O, %s: Maybe<O>), err(%e: Err))
   effects(runs_python, raises, releases)
   feedback()
-  borrows(a)
 {
 ^entry:
-  %arg = call.Leaf @arg(%a, 0) : B
-  call.Leaf @value_lookup_special(%arg, %which) -> ok ^Check, err ^Failed
+  call.Leaf @value_lookup_special(%a0, %which) -> ok ^Check, err ^Failed
 ^Check(%callable: O, %receiver: Maybe<O>):
   cf.Exit ok(%callable, %receiver)
 ^Failed(%e: Err):
@@ -959,13 +956,13 @@ arm py.SpecialLookup.Generic shared
   exits(next, raise)
 {
 ^entry:
-  %a = call.Leaf @anchor_for_call([obj]) : Anchors
-  frame.SpecialAtOrigin %which, %a -> ok ^Result, err ^Failed
+  %a0 = frame.Use obj : B
+  frame.SpecialAtOrigin %which, %a0 -> ok ^Result, err ^Failed
 ^Result(%f: O, %s: Maybe<O>):
-  frame.Publish {fn = %f, self_dst = %s} retire [roots %a, spent obj, old fn,
+  frame.Publish {fn = %f, self_dst = %s} retire [spent obj, old fn,
       old self_dst] at py.SpecialLookup.Done
   cf.Exit next
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call(%a, [obj], %e) : Err
+  %saved = call.Leaf @retire_failed_call([obj], %e) : Err
   cf.Raise py.SpecialLookup.Failed, %saved
 }

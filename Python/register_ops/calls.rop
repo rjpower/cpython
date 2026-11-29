@@ -55,6 +55,22 @@ extern helper @function_version(%fn: B, %f: Fb<Call>)
             "(_CHECK_FUNCTION_VERSION).",
     contract: "Reads the word, the type and func_version; no memory, no failure.");
 
+// What a generic call site calls (`entry.target`, `entry.count`): the key of
+// the target (a function version, so closures of one code are one target,
+// else object or megamorphic) with a saturating count.  A repeat of the last
+// callable only counts; the key is worked out of line.  The entry holds no
+// reference; the last callable's address is compared, never dereferenced.
+extern helper @record_call_target(%fn: B, %f: Fb<Call>)
+  -> Unit
+  effects(writes)
+  feedback(write(entry.target), write(entry.count))
+  c _PyRop_RecordCallTarget as unit inline
+  evidence(
+    review: "Item 11. A function's identity is its version, so closures of one code are one"
+            "target; a shared entry is skipped.",
+    contract: "Reads the callable's value bits, writes the two fields; the key is worked out"
+              "of line. No memory, no Python, no failure, no reference kept.");
+
 // The callee's facts (`entry.callee`) follow from the code that the version
 // guard pins: classification checked co_argcount against the site's
 // operands, with the self operand present or not, and cached the frame's
@@ -925,6 +941,8 @@ arm py.Call.Generic split
   exits(next, enter, raise, again, redirect)
 {
 ^entry:
+  %fn_v = frame.Use fn : B
+  call.Leaf @record_call_target(%fn_v, %fb) : Unit
   fb.AdaptBeforeUseCall %fb, fn, args -> run ^Run, changed ^Retry
 ^Retry(%t: Ticket<Call>):
   cf.Exit again(%t)
@@ -2030,6 +2048,8 @@ arm py.CallKw.Generic split
   exits(next, enter, raise, again, redirect)
 {
 ^entry:
+  %fn_v = frame.Use fn : B
+  call.Leaf @record_call_target(%fn_v, %fb) : Unit
   fb.AdaptBeforeUseCallKw %fb, fn, args -> run ^Run, changed ^Retry
 ^Retry(%t: Ticket<Call>):
   cf.Exit again(%t)

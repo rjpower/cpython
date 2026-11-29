@@ -380,48 +380,15 @@ _PyRop_PublishItems(const _PyRopSpan *d, _PyRopItems *v)
     v->hold = NULL;
 }
 
-/* The values a call reads.  A local source is held by an owner of its own,
- * because the call can reassign the local; a temporary is held by its
- * home. */
-typedef struct {
-    uint8_t n;
-    PyValueBorrow view[_PY_ROP_MAX_SRCS];
-    PyValue owned[_PY_ROP_MAX_SRCS];
-} _PyRopAnchors;
-
 /* The sources of a span operand (at most four), for a call that reads them */
 PyAPI_FUNC(_PyRopSrcs) _PyRop_SrcsOfSpan(const _PyRopSpan *span);
 
-static inline Py_ALWAYS_INLINE _PyRopAnchors
-_PyRop_AnchorForSrcs(const _PyRopSrcs *s)
-{
-    assert(s->n <= _PY_ROP_MAX_SRCS);
-    _PyRopAnchors a = {.n = s->n};
-    for (int i = 0; i < s->n; i++) {
-        a.view[i] = PyValue_Borrow(*s->home[i]);
-        a.owned[i] = s->local[i] ? PyValue_DUP(a.view[i]) : PyValue_NULL;
-    }
-    return a;
-}
-
-/* Closes the owners an anchor holds (the `roots` debt) */
+/* The failure of a call: each temporary source, in the order listed, is
+ * taken out of its home and closed with the pending exception set aside. */
 static inline void
-_PyRop_CloseAnchors(_PyRopAnchors *a)
-{
-    for (int i = 0; i < a->n; i++) {
-        PyValue owner = a->owned[i];
-        a->owned[i] = PyValue_NULL;
-        _PyValue_XCloseDraining(owner);
-    }
-}
-
-/* The failure of a call: the anchors' owners, then each temporary source
- * in the order listed, are closed with the pending exception set aside. */
-static inline void
-_PyRop_RetireFailedSrcs(_PyRopAnchors *a, const _PyRopSrcs *s)
+_PyRop_RetireFailedSrcs(const _PyRopSrcs *s)
 {
     PyObject *exc = PyErr_GetRaisedException();
-    _PyRop_CloseAnchors(a);
     for (int i = 0; i < s->n; i++) {
         if (!s->local[i]) {
             PyValue_XCLOSE(_PyFrame_TakeHome(s->frame, s->home[i]));
@@ -442,38 +409,19 @@ _PyRop_RetireSources(const _PyRopSpan *span)
     }
 }
 
-/* The sources of a call are the listed operands or a span */
-#define _PyRop_AnchorForCall(...) \
-    _Generic((__VA_ARGS__), \
-        const _PyRopSpan *: _PyRop_AnchorForSpan, \
-        _PyRopSpan *: _PyRop_AnchorForSpan, \
-        default: _PyRop_AnchorForSrcs)(__VA_ARGS__)
-#define _PyRop_RetireFailedCall(A, ...) \
-    _Generic((__VA_ARGS__), \
+static inline void
+_PyRop_RetireFailedSpan(const _PyRopSpan *span)
+{
+    _PyRopSrcs s = _PyRop_SrcsOfSpan(span);
+    _PyRop_RetireFailedSrcs(&s);
+}
+
+/* The sources of a failed call are the listed operands or a span */
+#define _PyRop_RetireFailedCall(S) \
+    _Generic((S), \
         const _PyRopSpan *: _PyRop_RetireFailedSpan, \
         _PyRopSpan *: _PyRop_RetireFailedSpan, \
-        default: _PyRop_RetireFailedSrcs)(A, __VA_ARGS__)
-
-static inline _PyRopAnchors
-_PyRop_AnchorForSpan(const _PyRopSpan *span)
-{
-    _PyRopSrcs s = _PyRop_SrcsOfSpan(span);
-    return _PyRop_AnchorForSrcs(&s);
-}
-
-static inline void
-_PyRop_RetireFailedSpan(_PyRopAnchors *a, const _PyRopSpan *span)
-{
-    _PyRopSrcs s = _PyRop_SrcsOfSpan(span);
-    _PyRop_RetireFailedSrcs(a, &s);
-}
-
-static inline PyValueBorrow
-_PyRop_AnchorArg(const _PyRopAnchors *a, size_t i)
-{
-    assert(i < a->n);
-    return a->view[i];
-}
+        default: _PyRop_RetireFailedSrcs)(S)
 
 /* The poll's fast path (truth.rop, events_pending): an event is pending for
  * _Py_HandlePending(), by the one relaxed load and test of the eval breaker

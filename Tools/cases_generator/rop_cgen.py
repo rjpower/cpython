@@ -46,7 +46,6 @@ HANDLE_C = {
     Handle.B: "PyValueBorrow",
     Handle.O: "PyValue",
     Handle.Obj: "PyObject *",
-    Handle.Anchors: "_PyRopAnchors",
     Handle.Thread: "PyThreadState *",
     Handle.Frame: "_PyInterpreterFrame *",
     Handle.NewFrame: "_PyInterpreterFrame *",
@@ -71,7 +70,7 @@ ESCAPING = frozenset({Effect.runs_python, Effect.polls})
 # pycore_finalizer_queue.h), as close_dispatch does after tail closes: the
 # normal path pays nothing (pyjit/design/jit.md 2.5)
 INLINE_RELEASES = ("_PyValue_XCloseDraining(", "_PyRop_SpendArgs(", "_PyRop_CloseSpan(",
-                   "_PyRop_CloseAnchors(", "_PyRop_PublishItems(")
+                   "_PyRop_PublishItems(")
 # The statements that may stand in a run of such releases
 RELEASE_RUN = INLINE_RELEASES + ("ROP_TAIL_CLOSE(", "IR_STUB_ESCAPE();",
                                  "ROP_EXIT_DRAIN", "if (!(ir_word & ", "    ", "}")
@@ -837,8 +836,6 @@ class ArmLowerer:
         self.next_label: str | None = None
         self.acquired: set[str] = set()      # operands whose owner acquire() took
         self.acquired_in: dict[str, frozenset[str]] = {}  # ... on every path into a block
-        # Anchors made from a literal span, as scalars: name -> source count
-        self.anchors: dict[str, int] = {}
         # The closes emitted last, which a dispatching exit takes as its
         # tail closes (lower_tail_closes); any other line emits them first
         self.pending_closes: list[str] = []
@@ -1062,37 +1059,6 @@ class ArmLowerer:
         return ", ".join(t if (t := self.flag_test(n)) in ("0", "1") else f"!!{t}"
                          for n in names)
 
-    def anchor_scalars(self, name: str, span: SpanLit) -> None:
-        """anchor_for_call over a literal span, as a view and an owner per
-        source (_PyRop_AnchorForSrcs): a local's view is held by an owner of
-        its own, a temporary's by its home"""
-        for i, item in enumerate(span.items):
-            if not isinstance(item, Name) or not self.is_home(item.name):
-                raise Unsupported(f"{self.arm.name}: a span item {item} is not an operand")
-            view, owned = f"{name}_view{i}", f"{name}_owned{i}"
-            self.declare(view, "PyValueBorrow")
-            self.declare(owned, "PyValue")
-            self.emit(f"{view} = PyValue_Borrow({self.home_load(item.name)});")
-            fixed = self.is_local(item.name)
-            if fixed is not None:
-                self.emit(f"{owned} = {f'PyValue_DUP({view})' if fixed else 'PyValue_NULL'};")
-            else:
-                self.emit(f"{owned} = {self.flag_test(item.name)} ? PyValue_DUP({view}) "
-                          ": PyValue_NULL;")
-
-    def anchor_aggregate(self, name: str) -> str:
-        """A scalar anchor as the aggregate a row that consumes it takes"""
-        n = self.anchors[name]
-        whole = self.new_temp("_PyRopAnchors", f"{name}_all")
-        views = ", ".join(f"{name}_view{i}" for i in range(n))
-        owned = ", ".join(f"{name}_owned{i}" for i in range(n))
-        self.emit(f"{whole} = (_PyRopAnchors){{{n}, {{{views}}}, {{{owned}}}}};")
-        return f"&{whole}"
-
-    def close_anchors(self, name: str) -> None:
-        for i in range(self.anchors[name]):
-            self.close(f"{name}_owned{i}")
-
     def is_span_operand(self, operand: str) -> bool:
         """A vector operand other than an argument descriptor (Args), whose
         homes follow in the payload words"""
@@ -1127,8 +1093,8 @@ class ArmLowerer:
         return x.c.symbol
 
     def c_args(self, args, params) -> list[str]:
-        """The C arguments of a row call: a token has no value, an anchor
-        and a span of sources are passed by address"""
+        """The C arguments of a row call: a token has no value, a span of
+        sources is passed by address"""
         out = []
         for a, p in zip(args, params):
             t = p.type
@@ -1140,11 +1106,6 @@ class ArmLowerer:
                 out.append(self.srcs(a))
             elif self.is_span(a):
                 out.append(self.span(a.name))
-            elif (isinstance(t, HandleType) and t.handle is Handle.Anchors
-                  and isinstance(a, Name) and a.name in self.anchors):
-                out.append(self.anchor_aggregate(a.name))
-            elif isinstance(t, HandleType) and t.handle is Handle.Anchors:
-                out.append("&" + self.expr_text(a))
             elif (t in (HandleType(Handle.Src), HandleType(Handle.Local),
                         HandleType(Handle.Cell),
                         WrapType(Wrap.Maybe, HandleType(Handle.Src)))
@@ -1294,13 +1255,6 @@ class ArmLowerer:
         x = self.program.externs.get(e.callee)
         if x is None or x.c is None:
             raise Unsupported(f"{self.arm.name}: {e.callee} has no C body (pending)")
-        if (e.callee == "arg" and isinstance(e.args[0], Name)
-                and e.args[0].name in self.anchors):
-            # The view the scalar anchor recorded
-            index = e.args[1]
-            if not isinstance(index, Nat):
-                raise Unsupported(f"{self.arm.name}: arg() of a computed index")
-            return f"{e.args[0].name}_view{index.value}"
         conv = CONVENTIONS[x.c.convention]
         if not conv.single:
             raise Unsupported(f"{self.arm.name}: {e.callee} has cases; use a call")
@@ -1321,9 +1275,6 @@ class ArmLowerer:
         self.acquired_in = acquired_on_entry(self.program, self.blocks)
         if self.drain_at_exits:
             self.drain_exits = leaf_drain_exits(self.program, self.blocks)
-        self.anchors = {
-            st.name: len(st.value.args[0].items)
-            for b in self.blocks.values() for st in b.stmts if is_span_anchor(st)}
         order = [label for label in self.layout() if label not in self.transfer_blocks]
         # The declared regions (`outline`) and the cold ones
         self.outline_heads = (
@@ -1587,9 +1538,6 @@ class ArmLowerer:
             raise Unsupported(f"{self.arm.name}: statement {s}")
 
     def lower_let(self, s: Let) -> None:
-        if is_span_anchor(s):
-            self.anchor_scalars(self.local(s.name), s.value.args[0])
-            return
         t = c_type(s.type)
         x = None
         if isinstance(s.value, Call):
@@ -1736,11 +1684,6 @@ class ArmLowerer:
                 pass
             elif d.kind is DebtKind.old:
                 self.close(f"old_{cname(d.subject)}")
-            elif d.kind is DebtKind.roots and d.subject in self.anchors:
-                self.close_anchors(d.subject)
-            elif d.kind is DebtKind.roots:
-                self.escape()
-                self.emit(f"_PyRop_CloseAnchors(&{d.subject});")
 
     def emit_temporary(self, flag: str | None, line: str) -> None:
         """A statement for a home that is a temporary: a projection always
@@ -1773,8 +1716,6 @@ class ArmLowerer:
     def jump(self, target: Target, payload: tuple[str, ...] = (), indent: str = "",
              force: bool = False) -> None:
         params = self.blocks[target.label].params
-        if any(isinstance(a, Name) and a.name in self.anchors for a in target.args):
-            raise Unsupported(f"{self.arm.name}: a scalar anchor passed to a block")
         values = list(payload) + [self.expr(a) for a in target.args]
         pairs = [(p, v) for p, v in zip(params, values) if c_type(p.type) is not None]
         if len(pairs) > 1:
@@ -1985,14 +1926,6 @@ TAIL_CLOSES = 8
 
 # The families whose yield suspends in the delegating state
 DELEGATING_FAMILIES = frozenset({"YieldFrom"})
-
-
-def is_span_anchor(s) -> bool:
-    """A let of anchors made from a literal span of sources, which lowers
-    to scalars (ArmLowerer.anchor_scalars)"""
-    return (isinstance(s, Let) and s.type == HandleType(Handle.Anchors)
-            and isinstance(s.value, Call) and len(s.value.args) == 1
-            and isinstance(s.value.args[0], SpanLit))
 
 
 @dataclass

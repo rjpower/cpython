@@ -16,13 +16,6 @@
 IR_OUTLINED_FN(Cold_Add_Generic_adapt_before_use_add2_Sample);
 #endif
 
-typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
-} rop_in_Cold_Add_Generic_binary_at_origin1_Failed;
-static_assert(sizeof(rop_in_Cold_Add_Generic_binary_at_origin1_Failed) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 #ifndef IR_JIT_STENCILS
 IR_OUTLINED_FN(Cold_Add_Generic_binary_at_origin1_Failed);
 #endif
@@ -35,12 +28,10 @@ IR_OUTLINED_FN(Cold_Add_Generic_adapt_before_use_add2_Sample) {
     _PyIRWord *const this_instr = next_instr;
     (void)this_instr;
     next_instr += 1;
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
     PyValue *const home_x = &IR_SLOT(IR_B(ir_word));
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
+    PyValueBorrow a0;
     PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
+    PyValueBorrow a1;
     PyValue ret1;
     PyValue own_x = PyValue_NULL;
     PyValue own_y = PyValue_NULL;
@@ -54,20 +45,17 @@ IR_OUTLINED_FN(Cold_Add_Generic_adapt_before_use_add2_Sample) {
     int ret4;
     int adapt_before_use_add2_ce;
     int ret5;
-    _PyRopAnchors a_all6;
-    _PyRopSrcs srcs7;
+    _PyRopSrcs srcs6;
     PyValue z;
     PyValue binary_at_origin1_value;
     goto rop_Add_Generic_adapt_before_use_add2_Sample;
     rop_Add_Generic_adapt_before_use_add2_Run:
     rop_Add_Generic_Run:
-    a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
-    a_owned0 = (ir_word & IR_F_LOCAL_B) ? PyValue_DUP(a_view0) : PyValue_NULL;
-    a_view1 = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-    a_owned1 = (ir_word & IR_F_LOCAL_C) ? PyValue_DUP(a_view1) : PyValue_NULL;
+    a0 = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
+    a1 = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
     IR_PUBLISH_IP();
     IR_STUB_ESCAPE();
-    ret1 = _PyEval_value_binary_op(ROP_NUMERIC_NB_ADD, a_view0, a_view1);
+    ret1 = _PyEval_value_binary_op(ROP_NUMERIC_NB_ADD, a0, a1);
     if (PyValue_IsNull(ret1)) {
         goto rop_Add_Generic_binary_at_origin1_Failed;
     }
@@ -82,37 +70,25 @@ IR_OUTLINED_FN(Cold_Add_Generic_adapt_before_use_add2_Sample) {
     old_dst = IR_HOME_LOAD(home_dst, A, 0);
     IR_HOME_WRITE(home_dst, A, 0, z);
     _PyValue_CheckHome(*home_dst);
-    ROP_TAIL_CLOSE(a_owned0, rop_Add_Generic_Tail0_0);
-    ROP_TAIL_CLOSE(a_owned1, rop_Add_Generic_Tail0_1);
-    ROP_TAIL_CLOSE(own_y, rop_Add_Generic_Tail0_2);
-    ROP_TAIL_CLOSE(own_x, rop_Add_Generic_Tail0_3);
-    ROP_TAIL_CLOSE(old_dst, rop_Add_Generic_Tail0_4);
+    ROP_TAIL_CLOSE(own_y, rop_Add_Generic_Tail0_0);
+    ROP_TAIL_CLOSE(own_x, rop_Add_Generic_Tail0_1);
+    ROP_TAIL_CLOSE(old_dst, rop_Add_Generic_Tail0_2);
     ROP_EXIT_DRAIN();
     IR_OUTLINE_DISPATCH();
     rop_Add_Generic_Tail0_0:
-    ROP_TAIL_PARK_FIRST(a_owned0);
+    ROP_TAIL_PARK_FIRST(own_y);
     goto rop_Add_Generic_Tail0_Rest1;
     rop_Add_Generic_Tail0_1:
-    ROP_TAIL_PARK_FIRST(a_owned1);
+    ROP_TAIL_PARK_FIRST(own_x);
     goto rop_Add_Generic_Tail0_Rest2;
     rop_Add_Generic_Tail0_2:
-    ROP_TAIL_PARK_FIRST(own_y);
-    goto rop_Add_Generic_Tail0_Rest3;
-    rop_Add_Generic_Tail0_3:
-    ROP_TAIL_PARK_FIRST(own_x);
-    goto rop_Add_Generic_Tail0_Rest4;
-    rop_Add_Generic_Tail0_4:
     ROP_TAIL_PARK_FIRST(old_dst);
-    goto rop_Add_Generic_Tail0_Rest5;
+    goto rop_Add_Generic_Tail0_Rest3;
     rop_Add_Generic_Tail0_Rest1:
-    ROP_TAIL_PARK(a_owned1);
-    rop_Add_Generic_Tail0_Rest2:
-    ROP_TAIL_PARK(own_y);
-    rop_Add_Generic_Tail0_Rest3:
     ROP_TAIL_PARK(own_x);
-    rop_Add_Generic_Tail0_Rest4:
+    rop_Add_Generic_Tail0_Rest2:
     ROP_TAIL_PARK(old_dst);
-    rop_Add_Generic_Tail0_Rest5:
+    rop_Add_Generic_Tail0_Rest3:
     ROP_TAIL_DISPATCH();
     rop_Add_Generic_adapt_before_use_add2_Sample:
     if (PyValue_BothInlineInt(PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0)), PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0)))) {
@@ -182,12 +158,6 @@ IR_OUTLINED_FN(Cold_Add_Generic_adapt_before_use_add2_Sample) {
     _PyRop_Backoff(&((_PyFbBinary *)IR_FB(IR_D(ir_word)))->h);
     goto rop_Add_Generic_Run;
     rop_Add_Generic_binary_at_origin1_Failed:
-    { rop_in_Cold_Add_Generic_binary_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_Add_Generic_binary_at_origin1_Failed);
-      ir_in->a_view0 = a_view0;
-      ir_in->a_owned0 = a_owned0;
-      ir_in->a_view1 = a_view1;
-      ir_in->a_owned1 = a_owned1;
-    }
     IR_OUTLINE_GOTO(Cold_Add_Generic_binary_at_origin1_Failed);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_Add_Generic_adapt_before_use_add2_Sample)
@@ -201,12 +171,10 @@ IR_OUTLINED_FN(Cold_Add_Generic_binary_at_origin1_Failed) {
     _PyIRWord *const this_instr = next_instr;
     (void)this_instr;
     next_instr += 1;
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
     PyValue *const home_x = &IR_SLOT(IR_B(ir_word));
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
+    PyValueBorrow a0;
     PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
+    PyValueBorrow a1;
     PyValue ret1;
     PyValue own_x = PyValue_NULL;
     PyValue own_y = PyValue_NULL;
@@ -220,21 +188,13 @@ IR_OUTLINED_FN(Cold_Add_Generic_binary_at_origin1_Failed) {
     int ret4;
     int adapt_before_use_add2_ce;
     int ret5;
-    _PyRopAnchors a_all6;
-    _PyRopSrcs srcs7;
+    _PyRopSrcs srcs6;
     PyValue z;
     PyValue binary_at_origin1_value;
-    { const rop_in_Cold_Add_Generic_binary_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_Add_Generic_binary_at_origin1_Failed);
-      a_view0 = ir_in->a_view0;
-      a_owned0 = ir_in->a_owned0;
-      a_view1 = ir_in->a_view1;
-      a_owned1 = ir_in->a_owned1;
-    }
     goto rop_Add_Generic_binary_at_origin1_Failed;
     rop_Add_Generic_binary_at_origin1_Failed:
-    a_all6 = (_PyRopAnchors){2, {a_view0, a_view1}, {a_owned0, a_owned1}};
-    srcs7 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_C), !!(ir_word & IR_F_LOCAL_B)}, {home_y, home_x}};
-    _PyRop_RetireFailedCall(&a_all6, &srcs7);
+    srcs6 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_C), !!(ir_word & IR_F_LOCAL_B)}, {home_y, home_x}};
+    _PyRop_RetireFailedCall(&srcs6);
     PROCESS_ERROR_AT(RAISE, 3, this_instr);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_Add_Generic_binary_at_origin1_Failed)
@@ -249,12 +209,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_Add_Generic_binary_at_origin1_Failed)
             IR_PUBLISH_IP_ENTRY();
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_Add_Generic);
-            PyValueBorrow a_view0;
-            PyValue a_owned0;
             PyValue *const home_x = &IR_SLOT(IR_B(ir_word));
-            PyValueBorrow a_view1;
-            PyValue a_owned1;
+            PyValueBorrow a0;
             PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
+            PyValueBorrow a1;
             PyValue ret1;
             PyValue own_x = PyValue_NULL;
             PyValue own_y = PyValue_NULL;
@@ -268,20 +226,17 @@ IR_OUTLINED_JIT_ENTRY(Cold_Add_Generic_binary_at_origin1_Failed)
             int ret4;
             int adapt_before_use_add2_ce;
             int ret5;
-            _PyRopAnchors a_all6;
-            _PyRopSrcs srcs7;
+            _PyRopSrcs srcs6;
             PyValue z;
             PyValue binary_at_origin1_value;
             if (!_PyFb_TickQuiet(&((_PyFbBinary *)IR_FB(IR_D(ir_word)))->h)) {
                 goto rop_Add_Generic_adapt_before_use_add2_Sample;
             }
-            a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
-            a_owned0 = (ir_word & IR_F_LOCAL_B) ? PyValue_DUP(a_view0) : PyValue_NULL;
-            a_view1 = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-            a_owned1 = (ir_word & IR_F_LOCAL_C) ? PyValue_DUP(a_view1) : PyValue_NULL;
+            a0 = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
+            a1 = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
             IR_PUBLISH_IP();
             IR_STUB_ESCAPE();
-            ret1 = _PyEval_value_binary_op(ROP_NUMERIC_NB_ADD, a_view0, a_view1);
+            ret1 = _PyEval_value_binary_op(ROP_NUMERIC_NB_ADD, a0, a1);
             if (PyValue_IsNull(ret1)) {
                 goto rop_Add_Generic_binary_at_origin1_Failed;
             }
@@ -296,47 +251,29 @@ IR_OUTLINED_JIT_ENTRY(Cold_Add_Generic_binary_at_origin1_Failed)
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
-            ROP_TAIL_CLOSE(a_owned0, rop_Add_Generic_Tail0_0);
-            ROP_TAIL_CLOSE(a_owned1, rop_Add_Generic_Tail0_1);
-            ROP_TAIL_CLOSE(own_y, rop_Add_Generic_Tail0_2);
-            ROP_TAIL_CLOSE(own_x, rop_Add_Generic_Tail0_3);
-            ROP_TAIL_CLOSE(old_dst, rop_Add_Generic_Tail0_4);
+            ROP_TAIL_CLOSE(own_y, rop_Add_Generic_Tail0_0);
+            ROP_TAIL_CLOSE(own_x, rop_Add_Generic_Tail0_1);
+            ROP_TAIL_CLOSE(old_dst, rop_Add_Generic_Tail0_2);
             ROP_EXIT_DRAIN();
             DISPATCH();
             rop_Add_Generic_Tail0_0:
-            ROP_TAIL_PARK_FIRST(a_owned0);
+            ROP_TAIL_PARK_FIRST(own_y);
             goto rop_Add_Generic_Tail0_Rest1;
             rop_Add_Generic_Tail0_1:
-            ROP_TAIL_PARK_FIRST(a_owned1);
+            ROP_TAIL_PARK_FIRST(own_x);
             goto rop_Add_Generic_Tail0_Rest2;
             rop_Add_Generic_Tail0_2:
-            ROP_TAIL_PARK_FIRST(own_y);
-            goto rop_Add_Generic_Tail0_Rest3;
-            rop_Add_Generic_Tail0_3:
-            ROP_TAIL_PARK_FIRST(own_x);
-            goto rop_Add_Generic_Tail0_Rest4;
-            rop_Add_Generic_Tail0_4:
             ROP_TAIL_PARK_FIRST(old_dst);
-            goto rop_Add_Generic_Tail0_Rest5;
+            goto rop_Add_Generic_Tail0_Rest3;
             rop_Add_Generic_Tail0_Rest1:
-            ROP_TAIL_PARK(a_owned1);
-            rop_Add_Generic_Tail0_Rest2:
-            ROP_TAIL_PARK(own_y);
-            rop_Add_Generic_Tail0_Rest3:
             ROP_TAIL_PARK(own_x);
-            rop_Add_Generic_Tail0_Rest4:
+            rop_Add_Generic_Tail0_Rest2:
             ROP_TAIL_PARK(old_dst);
-            rop_Add_Generic_Tail0_Rest5:
+            rop_Add_Generic_Tail0_Rest3:
             ROP_TAIL_DISPATCH();
             rop_Add_Generic_adapt_before_use_add2_Sample:
             IR_OUTLINE_GOTO(Cold_Add_Generic_adapt_before_use_add2_Sample);
             rop_Add_Generic_binary_at_origin1_Failed:
-            { rop_in_Cold_Add_Generic_binary_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_Add_Generic_binary_at_origin1_Failed);
-              ir_in->a_view0 = a_view0;
-              ir_in->a_owned0 = a_owned0;
-              ir_in->a_view1 = a_view1;
-              ir_in->a_owned1 = a_owned1;
-            }
             IR_OUTLINE_GOTO(Cold_Add_Generic_binary_at_origin1_Failed);
         }
 
@@ -356,11 +293,6 @@ static_assert(sizeof(rop_in_Out_AttrWrite_Generic_Delete) <= IR_OUTLINE_IN_SIZE,
 IR_OUTLINED_FN(Out_AttrWrite_Generic_Delete);
 #endif
 
-typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow d_view0;
-    PyValue d_owned0;
-} rop_in_Cold_AttrWrite_Generic_delattr_at_origin1_Failed;
-static_assert(sizeof(rop_in_Cold_AttrWrite_Generic_delattr_at_origin1_Failed) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 #ifndef IR_JIT_STENCILS
 IR_OUTLINED_FN(Cold_AttrWrite_Generic_delattr_at_origin1_Failed);
 #endif
@@ -373,13 +305,6 @@ static_assert(sizeof(rop_in_Cold_AttrWrite_Generic_adapt_before_use_setattr3_Sam
 IR_OUTLINED_FN(Cold_AttrWrite_Generic_adapt_before_use_setattr3_Sample);
 #endif
 
-typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
-} rop_in_Cold_AttrWrite_Generic_setattr_at_origin2_Failed;
-static_assert(sizeof(rop_in_Cold_AttrWrite_Generic_setattr_at_origin2_Failed) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 #ifndef IR_JIT_STENCILS
 IR_OUTLINED_FN(Cold_AttrWrite_Generic_setattr_at_origin2_Failed);
 #endif
@@ -395,33 +320,28 @@ IR_OUTLINED_FN(Out_AttrWrite_Generic_Store) {
     (void)this_instr;
     next_instr += 1;
     PyValue *const home_value = &IR_SLOT(IR_C(ir_word));
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
     PyValue *const home_obj = &IR_SLOT(IR_A(ir_word));
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
+    PyValueBorrow a0;
+    PyValueBorrow a1;
     int ret1;
     PyValue own_obj = PyValue_NULL;
     PyValue own_value = PyValue_NULL;
-    PyValueBorrow d_view0;
-    PyValue d_owned0;
+    PyValueBorrow d0;
     int ret2;
-    _PyRopAnchors d_all3;
-    _PyRopSrcs srcs4;
-    _PyAttrRecipe out5;
-    int ret6;
+    _PyRopSrcs srcs3;
+    _PyAttrRecipe out4;
+    int ret5;
     int adapt_before_use_setattr3_cInstance;
-    int ret7;
+    int ret6;
     int adapt_before_use_setattr3_cSlot;
-    int ret8;
+    int ret7;
     int adapt_before_use_setattr3_cHint;
-    int ret9;
+    int ret8;
     int adapt_before_use_setattr3_cShapeAdd;
-    int ret10;
+    int ret9;
     int adapt_before_use_setattr3_cShape;
-    int ret11;
-    _PyRopAnchors a_all12;
-    _PyRopSrcs srcs13;
+    int ret10;
+    _PyRopSrcs srcs11;
     _PyAttrRecipe adapt_before_use_setattr3_rInstance;
     _PyAttrRecipe adapt_before_use_setattr3_rShape;
     _PyAttrRecipe adapt_before_use_setattr3_rShapeAdd;
@@ -432,13 +352,11 @@ IR_OUTLINED_FN(Out_AttrWrite_Generic_Store) {
     }
     goto rop_AttrWrite_Generic_Store;
     rop_AttrWrite_Generic_Store:
-    a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_obj, A, 0));
-    a_owned0 = (ir_word & IR_F_LOCAL_A) ? PyValue_DUP(a_view0) : PyValue_NULL;
-    a_view1 = PyValue_Borrow(IR_HOME_LOAD(home_value, C, 0));
-    a_owned1 = (ir_word & IR_F_LOCAL_C) ? PyValue_DUP(a_view1) : PyValue_NULL;
+    a0 = PyValue_Borrow(IR_HOME_LOAD(home_obj, A, 0));
+    a1 = PyValue_Borrow(IR_HOME_LOAD(home_value, C, 0));
     IR_PUBLISH_IP();
     IR_STUB_ESCAPE();
-    ret1 = _PyRop_SetAttr(a_view0, _PyRop_NameAt(frame, IR_B(ir_word)), a_view1);
+    ret1 = _PyRop_SetAttr(a0, _PyRop_NameAt(frame, IR_B(ir_word)), a1);
     if (ret1 < 0) {
         goto rop_AttrWrite_Generic_setattr_at_origin2_Failed;
     }
@@ -448,39 +366,21 @@ IR_OUTLINED_FN(Out_AttrWrite_Generic_Store) {
     if (!(ir_word & IR_F_LOCAL_C)) {
         own_value = IR_HOME_TAKE(home_value, C, 0);
     }
-    ROP_TAIL_CLOSE(a_owned0, rop_AttrWrite_Generic_Tail0_0);
-    ROP_TAIL_CLOSE(a_owned1, rop_AttrWrite_Generic_Tail0_1);
-    ROP_TAIL_CLOSE(own_obj, rop_AttrWrite_Generic_Tail0_2);
-    ROP_TAIL_CLOSE(own_value, rop_AttrWrite_Generic_Tail0_3);
+    ROP_TAIL_CLOSE(own_obj, rop_AttrWrite_Generic_Tail0_0);
+    ROP_TAIL_CLOSE(own_value, rop_AttrWrite_Generic_Tail0_1);
     ROP_EXIT_DRAIN();
     IR_OUTLINE_DISPATCH();
     rop_AttrWrite_Generic_Tail0_0:
-    ROP_TAIL_PARK_FIRST(a_owned0);
+    ROP_TAIL_PARK_FIRST(own_obj);
     goto rop_AttrWrite_Generic_Tail0_Rest1;
     rop_AttrWrite_Generic_Tail0_1:
-    ROP_TAIL_PARK_FIRST(a_owned1);
-    goto rop_AttrWrite_Generic_Tail0_Rest2;
-    rop_AttrWrite_Generic_Tail0_2:
-    ROP_TAIL_PARK_FIRST(own_obj);
-    goto rop_AttrWrite_Generic_Tail0_Rest3;
-    rop_AttrWrite_Generic_Tail0_3:
     ROP_TAIL_PARK_FIRST(own_value);
-    goto rop_AttrWrite_Generic_Tail0_Rest4;
+    goto rop_AttrWrite_Generic_Tail0_Rest2;
     rop_AttrWrite_Generic_Tail0_Rest1:
-    ROP_TAIL_PARK(a_owned1);
-    rop_AttrWrite_Generic_Tail0_Rest2:
-    ROP_TAIL_PARK(own_obj);
-    rop_AttrWrite_Generic_Tail0_Rest3:
     ROP_TAIL_PARK(own_value);
-    rop_AttrWrite_Generic_Tail0_Rest4:
+    rop_AttrWrite_Generic_Tail0_Rest2:
     ROP_TAIL_DISPATCH();
     rop_AttrWrite_Generic_setattr_at_origin2_Failed:
-    { rop_in_Cold_AttrWrite_Generic_setattr_at_origin2_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_AttrWrite_Generic_setattr_at_origin2_Failed);
-      ir_in->a_view0 = a_view0;
-      ir_in->a_owned0 = a_owned0;
-      ir_in->a_view1 = a_view1;
-      ir_in->a_owned1 = a_owned1;
-    }
     IR_OUTLINE_GOTO(Cold_AttrWrite_Generic_setattr_at_origin2_Failed);
 }
 #undef IR_SHARED_REGION
@@ -499,33 +399,28 @@ IR_OUTLINED_FN(Out_AttrWrite_Generic_Delete) {
     (void)this_instr;
     next_instr += 1;
     PyValue *const home_value = &IR_SLOT(IR_C(ir_word));
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
     PyValue *const home_obj = &IR_SLOT(IR_A(ir_word));
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
+    PyValueBorrow a0;
+    PyValueBorrow a1;
     int ret1;
     PyValue own_obj = PyValue_NULL;
     PyValue own_value = PyValue_NULL;
-    PyValueBorrow d_view0;
-    PyValue d_owned0;
+    PyValueBorrow d0;
     int ret2;
-    _PyRopAnchors d_all3;
-    _PyRopSrcs srcs4;
-    _PyAttrRecipe out5;
-    int ret6;
+    _PyRopSrcs srcs3;
+    _PyAttrRecipe out4;
+    int ret5;
     int adapt_before_use_setattr3_cInstance;
-    int ret7;
+    int ret6;
     int adapt_before_use_setattr3_cSlot;
-    int ret8;
+    int ret7;
     int adapt_before_use_setattr3_cHint;
-    int ret9;
+    int ret8;
     int adapt_before_use_setattr3_cShapeAdd;
-    int ret10;
+    int ret9;
     int adapt_before_use_setattr3_cShape;
-    int ret11;
-    _PyRopAnchors a_all12;
-    _PyRopSrcs srcs13;
+    int ret10;
+    _PyRopSrcs srcs11;
     _PyAttrRecipe adapt_before_use_setattr3_rInstance;
     _PyAttrRecipe adapt_before_use_setattr3_rShape;
     _PyAttrRecipe adapt_before_use_setattr3_rShapeAdd;
@@ -536,36 +431,23 @@ IR_OUTLINED_FN(Out_AttrWrite_Generic_Delete) {
     }
     goto rop_AttrWrite_Generic_Delete;
     rop_AttrWrite_Generic_Delete:
-    d_view0 = PyValue_Borrow(IR_HOME_LOAD(home_obj, A, 0));
-    d_owned0 = (ir_word & IR_F_LOCAL_A) ? PyValue_DUP(d_view0) : PyValue_NULL;
+    d0 = PyValue_Borrow(IR_HOME_LOAD(home_obj, A, 0));
     IR_PUBLISH_IP();
     IR_STUB_ESCAPE();
-    ret2 = _PyRop_DelAttr(d_view0, _PyRop_NameAt(frame, IR_B(ir_word)));
+    ret2 = _PyRop_DelAttr(d0, _PyRop_NameAt(frame, IR_B(ir_word)));
     if (ret2 < 0) {
         goto rop_AttrWrite_Generic_delattr_at_origin1_Failed;
     }
     if (!(ir_word & IR_F_LOCAL_A)) {
         own_obj = IR_HOME_TAKE(home_obj, A, 0);
     }
-    ROP_TAIL_CLOSE(d_owned0, rop_AttrWrite_Generic_Tail1_0);
-    ROP_TAIL_CLOSE(own_obj, rop_AttrWrite_Generic_Tail1_1);
+    ROP_TAIL_CLOSE(own_obj, rop_AttrWrite_Generic_Tail1_0);
     ROP_EXIT_DRAIN();
     IR_OUTLINE_DISPATCH();
     rop_AttrWrite_Generic_Tail1_0:
-    ROP_TAIL_PARK_FIRST(d_owned0);
-    goto rop_AttrWrite_Generic_Tail1_Rest1;
-    rop_AttrWrite_Generic_Tail1_1:
     ROP_TAIL_PARK_FIRST(own_obj);
-    goto rop_AttrWrite_Generic_Tail1_Rest2;
-    rop_AttrWrite_Generic_Tail1_Rest1:
-    ROP_TAIL_PARK(own_obj);
-    rop_AttrWrite_Generic_Tail1_Rest2:
     ROP_TAIL_DISPATCH();
     rop_AttrWrite_Generic_delattr_at_origin1_Failed:
-    { rop_in_Cold_AttrWrite_Generic_delattr_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_AttrWrite_Generic_delattr_at_origin1_Failed);
-      ir_in->d_view0 = d_view0;
-      ir_in->d_owned0 = d_owned0;
-    }
     IR_OUTLINE_GOTO(Cold_AttrWrite_Generic_delattr_at_origin1_Failed);
 }
 #undef IR_SHARED_REGION
@@ -582,47 +464,37 @@ IR_OUTLINED_FN(Cold_AttrWrite_Generic_delattr_at_origin1_Failed) {
     (void)this_instr;
     next_instr += 1;
     PyValue *const home_value = &IR_SLOT(IR_C(ir_word));
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
     PyValue *const home_obj = &IR_SLOT(IR_A(ir_word));
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
+    PyValueBorrow a0;
+    PyValueBorrow a1;
     int ret1;
     PyValue own_obj = PyValue_NULL;
     PyValue own_value = PyValue_NULL;
-    PyValueBorrow d_view0;
-    PyValue d_owned0;
+    PyValueBorrow d0;
     int ret2;
-    _PyRopAnchors d_all3;
-    _PyRopSrcs srcs4;
-    _PyAttrRecipe out5;
-    int ret6;
+    _PyRopSrcs srcs3;
+    _PyAttrRecipe out4;
+    int ret5;
     int adapt_before_use_setattr3_cInstance;
-    int ret7;
+    int ret6;
     int adapt_before_use_setattr3_cSlot;
-    int ret8;
+    int ret7;
     int adapt_before_use_setattr3_cHint;
-    int ret9;
+    int ret8;
     int adapt_before_use_setattr3_cShapeAdd;
-    int ret10;
+    int ret9;
     int adapt_before_use_setattr3_cShape;
-    int ret11;
-    _PyRopAnchors a_all12;
-    _PyRopSrcs srcs13;
+    int ret10;
+    _PyRopSrcs srcs11;
     _PyAttrRecipe adapt_before_use_setattr3_rInstance;
     _PyAttrRecipe adapt_before_use_setattr3_rShape;
     _PyAttrRecipe adapt_before_use_setattr3_rShapeAdd;
     _PyAttrRecipe adapt_before_use_setattr3_rHint;
     _PyAttrRecipe adapt_before_use_setattr3_rSlot;
-    { const rop_in_Cold_AttrWrite_Generic_delattr_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_AttrWrite_Generic_delattr_at_origin1_Failed);
-      d_view0 = ir_in->d_view0;
-      d_owned0 = ir_in->d_owned0;
-    }
     goto rop_AttrWrite_Generic_delattr_at_origin1_Failed;
     rop_AttrWrite_Generic_delattr_at_origin1_Failed:
-    d_all3 = (_PyRopAnchors){1, {d_view0}, {d_owned0}};
-    srcs4 = (_PyRopSrcs){frame, 1, {!!(ir_word & IR_F_LOCAL_A)}, {home_obj}};
-    _PyRop_RetireFailedCall(&d_all3, &srcs4);
+    srcs3 = (_PyRopSrcs){frame, 1, {!!(ir_word & IR_F_LOCAL_A)}, {home_obj}};
+    _PyRop_RetireFailedCall(&srcs3);
     PROCESS_ERROR_AT(RAISE, 16, this_instr);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Generic_delattr_at_origin1_Failed)
@@ -637,33 +509,28 @@ IR_OUTLINED_FN(Cold_AttrWrite_Generic_adapt_before_use_setattr3_Sample) {
     (void)this_instr;
     next_instr += 1;
     PyValue *const home_value = &IR_SLOT(IR_C(ir_word));
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
     PyValue *const home_obj = &IR_SLOT(IR_A(ir_word));
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
+    PyValueBorrow a0;
+    PyValueBorrow a1;
     int ret1;
     PyValue own_obj = PyValue_NULL;
     PyValue own_value = PyValue_NULL;
-    PyValueBorrow d_view0;
-    PyValue d_owned0;
+    PyValueBorrow d0;
     int ret2;
-    _PyRopAnchors d_all3;
-    _PyRopSrcs srcs4;
-    _PyAttrRecipe out5;
-    int ret6;
+    _PyRopSrcs srcs3;
+    _PyAttrRecipe out4;
+    int ret5;
     int adapt_before_use_setattr3_cInstance;
-    int ret7;
+    int ret6;
     int adapt_before_use_setattr3_cSlot;
-    int ret8;
+    int ret7;
     int adapt_before_use_setattr3_cHint;
-    int ret9;
+    int ret8;
     int adapt_before_use_setattr3_cShapeAdd;
-    int ret10;
+    int ret9;
     int adapt_before_use_setattr3_cShape;
-    int ret11;
-    _PyRopAnchors a_all12;
-    _PyRopSrcs srcs13;
+    int ret10;
+    _PyRopSrcs srcs11;
     _PyAttrRecipe adapt_before_use_setattr3_rInstance;
     _PyAttrRecipe adapt_before_use_setattr3_rShape;
     _PyAttrRecipe adapt_before_use_setattr3_rShapeAdd;
@@ -681,33 +548,33 @@ IR_OUTLINED_FN(Cold_AttrWrite_Generic_adapt_before_use_setattr3_Sample) {
     IR_OUTLINE_HOT_GOTO(Out_AttrWrite_Generic_Store);
     rop_AttrWrite_Generic_adapt_before_use_setattr3_Sample:
     IR_PUBLISH_IP();
-    ret6 = _PyAttr_ClassifySetAttr(PyValue_Borrow(IR_HOME_LOAD(home_obj, A, 0)), this_instr, ((_PyFbAttr *)IR_FB(IR_D(ir_word))), _PyRop_NameAt(frame, IR_B(ir_word)), &out5);
-    if (ret6 == 1) {
-        adapt_before_use_setattr3_rShape = out5;
+    ret5 = _PyAttr_ClassifySetAttr(PyValue_Borrow(IR_HOME_LOAD(home_obj, A, 0)), this_instr, ((_PyFbAttr *)IR_FB(IR_D(ir_word))), _PyRop_NameAt(frame, IR_B(ir_word)), &out4);
+    if (ret5 == 1) {
+        adapt_before_use_setattr3_rShape = out4;
         goto rop_AttrWrite_Generic_adapt_before_use_setattr3_LShape;
     }
-    if (ret6 == 2) {
-        adapt_before_use_setattr3_rShapeAdd = out5;
+    if (ret5 == 2) {
+        adapt_before_use_setattr3_rShapeAdd = out4;
         goto rop_AttrWrite_Generic_adapt_before_use_setattr3_LShapeAdd;
     }
-    if (ret6 == 3) {
-        adapt_before_use_setattr3_rHint = out5;
+    if (ret5 == 3) {
+        adapt_before_use_setattr3_rHint = out4;
         goto rop_AttrWrite_Generic_adapt_before_use_setattr3_LHint;
     }
-    if (ret6 == 4) {
-        adapt_before_use_setattr3_rSlot = out5;
+    if (ret5 == 4) {
+        adapt_before_use_setattr3_rSlot = out4;
         goto rop_AttrWrite_Generic_adapt_before_use_setattr3_LSlot;
     }
-    if (ret6 == 5) {
+    if (ret5 == 5) {
         goto rop_AttrWrite_Generic_adapt_before_use_setattr3_Other;
     }
-    adapt_before_use_setattr3_rInstance = out5;
+    adapt_before_use_setattr3_rInstance = out4;
     adapt_before_use_setattr3_cInstance = ROP_HANDLER_AttrWrite_Instance;
-    ret7 = _PyRop_Install(this_instr, &((_PyFbAttr *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_setattr3_cInstance);
-    if (ret7 == 0) {
+    ret6 = _PyRop_Install(this_instr, &((_PyFbAttr *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_setattr3_cInstance);
+    if (ret6 == 0) {
         goto rop_AttrWrite_Generic_adapt_before_use_setattr3_Run;
     }
-    if (ret7 < 0) {
+    if (ret6 < 0) {
         goto rop_AttrWrite_Generic_adapt_before_use_setattr3_Run;
     }
     rop_AttrWrite_Generic_adapt_before_use_setattr3_Changed:
@@ -718,7 +585,17 @@ IR_OUTLINED_FN(Cold_AttrWrite_Generic_adapt_before_use_setattr3_Sample) {
     goto rop_AttrWrite_Generic_Store;
     rop_AttrWrite_Generic_adapt_before_use_setattr3_LSlot:
     adapt_before_use_setattr3_cSlot = ROP_HANDLER_AttrWrite_Slot;
-    ret8 = _PyRop_Install(this_instr, &((_PyFbAttr *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_setattr3_cSlot);
+    ret7 = _PyRop_Install(this_instr, &((_PyFbAttr *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_setattr3_cSlot);
+    if (ret7 > 0) {
+        goto rop_AttrWrite_Generic_adapt_before_use_setattr3_Changed;
+    }
+    if (ret7 == 0) {
+        goto rop_AttrWrite_Generic_adapt_before_use_setattr3_Run;
+    }
+    goto rop_AttrWrite_Generic_adapt_before_use_setattr3_Run;
+    rop_AttrWrite_Generic_adapt_before_use_setattr3_LHint:
+    adapt_before_use_setattr3_cHint = ROP_HANDLER_AttrWrite_Hint;
+    ret8 = _PyRop_Install(this_instr, &((_PyFbAttr *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_setattr3_cHint);
     if (ret8 > 0) {
         goto rop_AttrWrite_Generic_adapt_before_use_setattr3_Changed;
     }
@@ -726,9 +603,9 @@ IR_OUTLINED_FN(Cold_AttrWrite_Generic_adapt_before_use_setattr3_Sample) {
         goto rop_AttrWrite_Generic_adapt_before_use_setattr3_Run;
     }
     goto rop_AttrWrite_Generic_adapt_before_use_setattr3_Run;
-    rop_AttrWrite_Generic_adapt_before_use_setattr3_LHint:
-    adapt_before_use_setattr3_cHint = ROP_HANDLER_AttrWrite_Hint;
-    ret9 = _PyRop_Install(this_instr, &((_PyFbAttr *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_setattr3_cHint);
+    rop_AttrWrite_Generic_adapt_before_use_setattr3_LShapeAdd:
+    adapt_before_use_setattr3_cShapeAdd = ROP_HANDLER_AttrWrite_ShapeAdd;
+    ret9 = _PyRop_Install(this_instr, &((_PyFbAttr *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_setattr3_cShapeAdd);
     if (ret9 > 0) {
         goto rop_AttrWrite_Generic_adapt_before_use_setattr3_Changed;
     }
@@ -736,23 +613,13 @@ IR_OUTLINED_FN(Cold_AttrWrite_Generic_adapt_before_use_setattr3_Sample) {
         goto rop_AttrWrite_Generic_adapt_before_use_setattr3_Run;
     }
     goto rop_AttrWrite_Generic_adapt_before_use_setattr3_Run;
-    rop_AttrWrite_Generic_adapt_before_use_setattr3_LShapeAdd:
-    adapt_before_use_setattr3_cShapeAdd = ROP_HANDLER_AttrWrite_ShapeAdd;
-    ret10 = _PyRop_Install(this_instr, &((_PyFbAttr *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_setattr3_cShapeAdd);
+    rop_AttrWrite_Generic_adapt_before_use_setattr3_LShape:
+    adapt_before_use_setattr3_cShape = ROP_HANDLER_AttrWrite_Shape;
+    ret10 = _PyRop_Install(this_instr, &((_PyFbAttr *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_setattr3_cShape);
     if (ret10 > 0) {
         goto rop_AttrWrite_Generic_adapt_before_use_setattr3_Changed;
     }
     if (ret10 == 0) {
-        goto rop_AttrWrite_Generic_adapt_before_use_setattr3_Run;
-    }
-    goto rop_AttrWrite_Generic_adapt_before_use_setattr3_Run;
-    rop_AttrWrite_Generic_adapt_before_use_setattr3_LShape:
-    adapt_before_use_setattr3_cShape = ROP_HANDLER_AttrWrite_Shape;
-    ret11 = _PyRop_Install(this_instr, &((_PyFbAttr *)IR_FB(IR_D(ir_word)))->h, adapt_before_use_setattr3_cShape);
-    if (ret11 > 0) {
-        goto rop_AttrWrite_Generic_adapt_before_use_setattr3_Changed;
-    }
-    if (ret11 == 0) {
         goto rop_AttrWrite_Generic_adapt_before_use_setattr3_Run;
     }
     goto rop_AttrWrite_Generic_adapt_before_use_setattr3_Run;
@@ -769,49 +636,37 @@ IR_OUTLINED_FN(Cold_AttrWrite_Generic_setattr_at_origin2_Failed) {
     (void)this_instr;
     next_instr += 1;
     PyValue *const home_value = &IR_SLOT(IR_C(ir_word));
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
     PyValue *const home_obj = &IR_SLOT(IR_A(ir_word));
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
+    PyValueBorrow a0;
+    PyValueBorrow a1;
     int ret1;
     PyValue own_obj = PyValue_NULL;
     PyValue own_value = PyValue_NULL;
-    PyValueBorrow d_view0;
-    PyValue d_owned0;
+    PyValueBorrow d0;
     int ret2;
-    _PyRopAnchors d_all3;
-    _PyRopSrcs srcs4;
-    _PyAttrRecipe out5;
-    int ret6;
+    _PyRopSrcs srcs3;
+    _PyAttrRecipe out4;
+    int ret5;
     int adapt_before_use_setattr3_cInstance;
-    int ret7;
+    int ret6;
     int adapt_before_use_setattr3_cSlot;
-    int ret8;
+    int ret7;
     int adapt_before_use_setattr3_cHint;
-    int ret9;
+    int ret8;
     int adapt_before_use_setattr3_cShapeAdd;
-    int ret10;
+    int ret9;
     int adapt_before_use_setattr3_cShape;
-    int ret11;
-    _PyRopAnchors a_all12;
-    _PyRopSrcs srcs13;
+    int ret10;
+    _PyRopSrcs srcs11;
     _PyAttrRecipe adapt_before_use_setattr3_rInstance;
     _PyAttrRecipe adapt_before_use_setattr3_rShape;
     _PyAttrRecipe adapt_before_use_setattr3_rShapeAdd;
     _PyAttrRecipe adapt_before_use_setattr3_rHint;
     _PyAttrRecipe adapt_before_use_setattr3_rSlot;
-    { const rop_in_Cold_AttrWrite_Generic_setattr_at_origin2_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_AttrWrite_Generic_setattr_at_origin2_Failed);
-      a_view0 = ir_in->a_view0;
-      a_owned0 = ir_in->a_owned0;
-      a_view1 = ir_in->a_view1;
-      a_owned1 = ir_in->a_owned1;
-    }
     goto rop_AttrWrite_Generic_setattr_at_origin2_Failed;
     rop_AttrWrite_Generic_setattr_at_origin2_Failed:
-    a_all12 = (_PyRopAnchors){2, {a_view0, a_view1}, {a_owned0, a_owned1}};
-    srcs13 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_A), !!(ir_word & IR_F_LOCAL_C)}, {home_obj, home_value}};
-    _PyRop_RetireFailedCall(&a_all12, &srcs13);
+    srcs11 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_A), !!(ir_word & IR_F_LOCAL_C)}, {home_obj, home_value}};
+    _PyRop_RetireFailedCall(&srcs11);
     PROCESS_ERROR_AT(RAISE, 18, this_instr);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Generic_setattr_at_origin2_Failed)
@@ -827,33 +682,28 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Generic_setattr_at_origin2_Failed)
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_AttrWrite_Generic);
             PyValue *const home_value = &IR_SLOT(IR_C(ir_word));
-            PyValueBorrow a_view0;
-            PyValue a_owned0;
             PyValue *const home_obj = &IR_SLOT(IR_A(ir_word));
-            PyValueBorrow a_view1;
-            PyValue a_owned1;
+            PyValueBorrow a0;
+            PyValueBorrow a1;
             int ret1;
             PyValue own_obj = PyValue_NULL;
             PyValue own_value = PyValue_NULL;
-            PyValueBorrow d_view0;
-            PyValue d_owned0;
+            PyValueBorrow d0;
             int ret2;
-            _PyRopAnchors d_all3;
-            _PyRopSrcs srcs4;
-            _PyAttrRecipe out5;
-            int ret6;
+            _PyRopSrcs srcs3;
+            _PyAttrRecipe out4;
+            int ret5;
             int adapt_before_use_setattr3_cInstance;
-            int ret7;
+            int ret6;
             int adapt_before_use_setattr3_cSlot;
-            int ret8;
+            int ret7;
             int adapt_before_use_setattr3_cHint;
-            int ret9;
+            int ret8;
             int adapt_before_use_setattr3_cShapeAdd;
-            int ret10;
+            int ret9;
             int adapt_before_use_setattr3_cShape;
-            int ret11;
-            _PyRopAnchors a_all12;
-            _PyRopSrcs srcs13;
+            int ret10;
+            _PyRopSrcs srcs11;
             _PyAttrRecipe adapt_before_use_setattr3_rInstance;
             _PyAttrRecipe adapt_before_use_setattr3_rShape;
             _PyAttrRecipe adapt_before_use_setattr3_rShapeAdd;
@@ -2019,6 +1869,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Call_Generic_NativeFailed)
             int ret25;
             _PyInterpreterFrame * c;
             PyValue z;
+            _PyRop_RecordCallTarget(PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0)), ((_PyFbCall *)IR_FB(IR_D(ir_word))));
             if (!_PyFb_TickQuiet(&((_PyFbCall *)IR_FB(IR_D(ir_word)))->h)) {
                 goto rop_Call_Generic_adapt_before_use_call1_Sample;
             }
@@ -2321,6 +2172,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_CallKw_Generic_NativeFailed)
             int ret8;
             _PyInterpreterFrame * c;
             PyValue z;
+            _PyRop_RecordCallTarget(PyValue_Borrow(IR_HOME_LOAD(home_fn, B, 0)), ((_PyFbCall *)IR_FB(IR_D(ir_word))));
             if (!_PyFb_TickQuiet(&((_PyFbCall *)IR_FB(IR_D(ir_word)))->h)) {
                 goto rop_CallKw_Generic_adapt_before_use_call_kw1_Sample;
             }
@@ -3119,11 +2971,6 @@ IR_OUTLINED_FN(Out_GetAttr_Generic_Framed);
 IR_OUTLINED_FN(Cold_GetAttr_Generic_adapt_before_use_getattr2_Sample);
 #endif
 
-typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-} rop_in_Cold_GetAttr_Generic_getattr_at_origin1_Failed;
-static_assert(sizeof(rop_in_Cold_GetAttr_Generic_getattr_at_origin1_Failed) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 #ifndef IR_JIT_STENCILS
 IR_OUTLINED_FN(Cold_GetAttr_Generic_getattr_at_origin1_Failed);
 #endif
@@ -3168,14 +3015,12 @@ IR_OUTLINED_FN(Out_GetAttr_Generic_Framed) {
     int ret14;
     int adapt_before_use_getattr2_cm;
     int ret15;
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
+    PyValueBorrow a0;
     PyValue ret16;
     PyValue own_obj = PyValue_NULL;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-    _PyRopAnchors a_all17;
-    _PyRopSrcs srcs18;
+    _PyRopSrcs srcs17;
     PyValue z;
     PyValue getattr_at_origin1_value;
     _PyAttrRecipe adapt_before_use_getattr2_ri;
@@ -3240,14 +3085,12 @@ IR_OUTLINED_FN(Cold_GetAttr_Generic_adapt_before_use_getattr2_Sample) {
     int ret14;
     int adapt_before_use_getattr2_cm;
     int ret15;
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
+    PyValueBorrow a0;
     PyValue ret16;
     PyValue own_obj = PyValue_NULL;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-    _PyRopAnchors a_all17;
-    _PyRopSrcs srcs18;
+    _PyRopSrcs srcs17;
     PyValue z;
     PyValue getattr_at_origin1_value;
     _PyAttrRecipe adapt_before_use_getattr2_ri;
@@ -3464,11 +3307,10 @@ IR_OUTLINED_FN(Cold_GetAttr_Generic_adapt_before_use_getattr2_Sample) {
     }
     goto rop_GetAttr_Generic_adapt_before_use_getattr2_Run;
     rop_GetAttr_Generic_Lookup:
-    a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
-    a_owned0 = (ir_word & IR_F_LOCAL_B) ? PyValue_DUP(a_view0) : PyValue_NULL;
+    a0 = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
     IR_PUBLISH_IP();
     IR_STUB_ESCAPE();
-    ret16 = _PyValue_GetAttr(a_view0, _PyRop_NameAt(frame, IR_C(ir_word)));
+    ret16 = _PyValue_GetAttr(a0, _PyRop_NameAt(frame, IR_C(ir_word)));
     if (PyValue_IsNull(ret16)) {
         goto rop_GetAttr_Generic_getattr_at_origin1_Failed;
     }
@@ -3480,31 +3322,21 @@ IR_OUTLINED_FN(Cold_GetAttr_Generic_adapt_before_use_getattr2_Sample) {
     old_dst = IR_HOME_LOAD(home_dst, A, 0);
     IR_HOME_WRITE(home_dst, A, 0, z);
     _PyValue_CheckHome(*home_dst);
-    ROP_TAIL_CLOSE(a_owned0, rop_GetAttr_Generic_Tail0_0);
-    ROP_TAIL_CLOSE(own_obj, rop_GetAttr_Generic_Tail0_1);
-    ROP_TAIL_CLOSE(old_dst, rop_GetAttr_Generic_Tail0_2);
+    ROP_TAIL_CLOSE(own_obj, rop_GetAttr_Generic_Tail0_0);
+    ROP_TAIL_CLOSE(old_dst, rop_GetAttr_Generic_Tail0_1);
     ROP_EXIT_DRAIN();
     IR_OUTLINE_DISPATCH();
     rop_GetAttr_Generic_Tail0_0:
-    ROP_TAIL_PARK_FIRST(a_owned0);
+    ROP_TAIL_PARK_FIRST(own_obj);
     goto rop_GetAttr_Generic_Tail0_Rest1;
     rop_GetAttr_Generic_Tail0_1:
-    ROP_TAIL_PARK_FIRST(own_obj);
-    goto rop_GetAttr_Generic_Tail0_Rest2;
-    rop_GetAttr_Generic_Tail0_2:
     ROP_TAIL_PARK_FIRST(old_dst);
-    goto rop_GetAttr_Generic_Tail0_Rest3;
+    goto rop_GetAttr_Generic_Tail0_Rest2;
     rop_GetAttr_Generic_Tail0_Rest1:
-    ROP_TAIL_PARK(own_obj);
-    rop_GetAttr_Generic_Tail0_Rest2:
     ROP_TAIL_PARK(old_dst);
-    rop_GetAttr_Generic_Tail0_Rest3:
+    rop_GetAttr_Generic_Tail0_Rest2:
     ROP_TAIL_DISPATCH();
     rop_GetAttr_Generic_getattr_at_origin1_Failed:
-    { rop_in_Cold_GetAttr_Generic_getattr_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_GetAttr_Generic_getattr_at_origin1_Failed);
-      ir_in->a_view0 = a_view0;
-      ir_in->a_owned0 = a_owned0;
-    }
     IR_OUTLINE_GOTO(Cold_GetAttr_Generic_getattr_at_origin1_Failed);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_Generic_adapt_before_use_getattr2_Sample)
@@ -3548,14 +3380,12 @@ IR_OUTLINED_FN(Cold_GetAttr_Generic_getattr_at_origin1_Failed) {
     int ret14;
     int adapt_before_use_getattr2_cm;
     int ret15;
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
+    PyValueBorrow a0;
     PyValue ret16;
     PyValue own_obj = PyValue_NULL;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-    _PyRopAnchors a_all17;
-    _PyRopSrcs srcs18;
+    _PyRopSrcs srcs17;
     PyValue z;
     PyValue getattr_at_origin1_value;
     _PyAttrRecipe adapt_before_use_getattr2_ri;
@@ -3571,15 +3401,10 @@ IR_OUTLINED_FN(Cold_GetAttr_Generic_getattr_at_origin1_Failed) {
     _PyAttrRecipe adapt_before_use_getattr2_rGetSet;
     _PyAttrRecipe adapt_before_use_getattr2_rProperty;
     _PyAttrRecipe adapt_before_use_getattr2_rGetattribute;
-    { const rop_in_Cold_GetAttr_Generic_getattr_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_GetAttr_Generic_getattr_at_origin1_Failed);
-      a_view0 = ir_in->a_view0;
-      a_owned0 = ir_in->a_owned0;
-    }
     goto rop_GetAttr_Generic_getattr_at_origin1_Failed;
     rop_GetAttr_Generic_getattr_at_origin1_Failed:
-    a_all17 = (_PyRopAnchors){1, {a_view0}, {a_owned0}};
-    srcs18 = (_PyRopSrcs){frame, 1, {!!(ir_word & IR_F_LOCAL_B)}, {home_obj}};
-    _PyRop_RetireFailedCall(&a_all17, &srcs18);
+    srcs17 = (_PyRopSrcs){frame, 1, {!!(ir_word & IR_F_LOCAL_B)}, {home_obj}};
+    _PyRop_RetireFailedCall(&srcs17);
     PROCESS_ERROR_AT(RAISE, 95, this_instr);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_Generic_getattr_at_origin1_Failed)
@@ -3624,14 +3449,12 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_Generic_getattr_at_origin1_Failed)
             int ret14;
             int adapt_before_use_getattr2_cm;
             int ret15;
-            PyValueBorrow a_view0;
-            PyValue a_owned0;
+            PyValueBorrow a0;
             PyValue ret16;
             PyValue own_obj = PyValue_NULL;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-            _PyRopAnchors a_all17;
-            _PyRopSrcs srcs18;
+            _PyRopSrcs srcs17;
             PyValue z;
             PyValue getattr_at_origin1_value;
             _PyAttrRecipe adapt_before_use_getattr2_ri;
@@ -3659,11 +3482,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_Generic_getattr_at_origin1_Failed)
             rop_GetAttr_Generic_adapt_before_use_getattr2_Sample:
             IR_OUTLINE_GOTO(Cold_GetAttr_Generic_adapt_before_use_getattr2_Sample);
             rop_GetAttr_Generic_Lookup:
-            a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
-            a_owned0 = (ir_word & IR_F_LOCAL_B) ? PyValue_DUP(a_view0) : PyValue_NULL;
+            a0 = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
             IR_PUBLISH_IP();
             IR_STUB_ESCAPE();
-            ret16 = _PyValue_GetAttr(a_view0, _PyRop_NameAt(frame, IR_C(ir_word)));
+            ret16 = _PyValue_GetAttr(a0, _PyRop_NameAt(frame, IR_C(ir_word)));
             if (PyValue_IsNull(ret16)) {
                 goto rop_GetAttr_Generic_getattr_at_origin1_Failed;
             }
@@ -3675,31 +3497,21 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_Generic_getattr_at_origin1_Failed)
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
-            ROP_TAIL_CLOSE(a_owned0, rop_GetAttr_Generic_Tail0_0);
-            ROP_TAIL_CLOSE(own_obj, rop_GetAttr_Generic_Tail0_1);
-            ROP_TAIL_CLOSE(old_dst, rop_GetAttr_Generic_Tail0_2);
+            ROP_TAIL_CLOSE(own_obj, rop_GetAttr_Generic_Tail0_0);
+            ROP_TAIL_CLOSE(old_dst, rop_GetAttr_Generic_Tail0_1);
             ROP_EXIT_DRAIN();
             DISPATCH();
             rop_GetAttr_Generic_Tail0_0:
-            ROP_TAIL_PARK_FIRST(a_owned0);
+            ROP_TAIL_PARK_FIRST(own_obj);
             goto rop_GetAttr_Generic_Tail0_Rest1;
             rop_GetAttr_Generic_Tail0_1:
-            ROP_TAIL_PARK_FIRST(own_obj);
-            goto rop_GetAttr_Generic_Tail0_Rest2;
-            rop_GetAttr_Generic_Tail0_2:
             ROP_TAIL_PARK_FIRST(old_dst);
-            goto rop_GetAttr_Generic_Tail0_Rest3;
+            goto rop_GetAttr_Generic_Tail0_Rest2;
             rop_GetAttr_Generic_Tail0_Rest1:
-            ROP_TAIL_PARK(own_obj);
-            rop_GetAttr_Generic_Tail0_Rest2:
             ROP_TAIL_PARK(old_dst);
-            rop_GetAttr_Generic_Tail0_Rest3:
+            rop_GetAttr_Generic_Tail0_Rest2:
             ROP_TAIL_DISPATCH();
             rop_GetAttr_Generic_getattr_at_origin1_Failed:
-            { rop_in_Cold_GetAttr_Generic_getattr_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_GetAttr_Generic_getattr_at_origin1_Failed);
-              ir_in->a_view0 = a_view0;
-              ir_in->a_owned0 = a_owned0;
-            }
             IR_OUTLINE_GOTO(Cold_GetAttr_Generic_getattr_at_origin1_Failed);
         }
 
@@ -3707,11 +3519,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_Generic_getattr_at_origin1_Failed)
 IR_OUTLINED_FN(Cold_GetMethod_Generic_adapt_before_use_getmethod2_Sample);
 #endif
 
-typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-} rop_in_Cold_GetMethod_Generic_getmethod_at_origin1_Failed;
-static_assert(sizeof(rop_in_Cold_GetMethod_Generic_getmethod_at_origin1_Failed) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 #ifndef IR_JIT_STENCILS
 IR_OUTLINED_FN(Cold_GetMethod_Generic_getmethod_at_origin1_Failed);
 #endif
@@ -3724,9 +3531,8 @@ IR_OUTLINED_FN(Cold_GetMethod_Generic_adapt_before_use_getmethod2_Sample) {
     _PyIRWord *const this_instr = next_instr;
     (void)this_instr;
     next_instr += 2;
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
     PyValue *const home_obj = &IR_SLOT(IR_C(ir_word));
+    PyValueBorrow a0;
     PyValue out1;
     PyValue ret2;
     PyValue arg3;
@@ -3752,8 +3558,7 @@ IR_OUTLINED_FN(Cold_GetMethod_Generic_adapt_before_use_getmethod2_Sample) {
     int ret13;
     int adapt_before_use_getmethod2_cm;
     int ret14;
-    _PyRopAnchors a_all15;
-    _PyRopSrcs srcs16;
+    _PyRopSrcs srcs15;
     PyValue f;
     PyValue s;
     PyValue getmethod_at_origin1_callable;
@@ -3768,11 +3573,10 @@ IR_OUTLINED_FN(Cold_GetMethod_Generic_adapt_before_use_getmethod2_Sample) {
     goto rop_GetMethod_Generic_adapt_before_use_getmethod2_Sample;
     rop_GetMethod_Generic_adapt_before_use_getmethod2_Run:
     rop_GetMethod_Generic_Run:
-    a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_obj, C, 0));
-    a_owned0 = (ir_word & IR_F_LOCAL_C) ? PyValue_DUP(a_view0) : PyValue_NULL;
+    a0 = PyValue_Borrow(IR_HOME_LOAD(home_obj, C, 0));
     IR_PUBLISH_IP();
     IR_STUB_ESCAPE();
-    ret2 = _PyAttr_GetMethod(a_view0, _PyRop_NameAt(frame, IR_D(ir_word)), &out1);
+    ret2 = _PyAttr_GetMethod(a0, _PyRop_NameAt(frame, IR_D(ir_word)), &out1);
     if (PyValue_IsNull(ret2)) {
         goto rop_GetMethod_Generic_getmethod_at_origin1_Failed;
     }
@@ -3793,31 +3597,25 @@ IR_OUTLINED_FN(Cold_GetMethod_Generic_adapt_before_use_getmethod2_Sample) {
     _PyValue_CheckHome(*home_callable);
     IR_HOME_WRITE(home_self_dst, B, 0, s);
     _PyValue_CheckHome(*home_self_dst);
-    ROP_TAIL_CLOSE(a_owned0, rop_GetMethod_Generic_Tail0_0);
-    ROP_TAIL_CLOSE(own_obj, rop_GetMethod_Generic_Tail0_1);
-    ROP_TAIL_CLOSE(old_callable, rop_GetMethod_Generic_Tail0_2);
-    ROP_TAIL_CLOSE(old_self_dst, rop_GetMethod_Generic_Tail0_3);
+    ROP_TAIL_CLOSE(own_obj, rop_GetMethod_Generic_Tail0_0);
+    ROP_TAIL_CLOSE(old_callable, rop_GetMethod_Generic_Tail0_1);
+    ROP_TAIL_CLOSE(old_self_dst, rop_GetMethod_Generic_Tail0_2);
     ROP_EXIT_DRAIN();
     IR_OUTLINE_DISPATCH();
     rop_GetMethod_Generic_Tail0_0:
-    ROP_TAIL_PARK_FIRST(a_owned0);
+    ROP_TAIL_PARK_FIRST(own_obj);
     goto rop_GetMethod_Generic_Tail0_Rest1;
     rop_GetMethod_Generic_Tail0_1:
-    ROP_TAIL_PARK_FIRST(own_obj);
+    ROP_TAIL_PARK_FIRST(old_callable);
     goto rop_GetMethod_Generic_Tail0_Rest2;
     rop_GetMethod_Generic_Tail0_2:
-    ROP_TAIL_PARK_FIRST(old_callable);
-    goto rop_GetMethod_Generic_Tail0_Rest3;
-    rop_GetMethod_Generic_Tail0_3:
     ROP_TAIL_PARK_FIRST(old_self_dst);
-    goto rop_GetMethod_Generic_Tail0_Rest4;
+    goto rop_GetMethod_Generic_Tail0_Rest3;
     rop_GetMethod_Generic_Tail0_Rest1:
-    ROP_TAIL_PARK(own_obj);
-    rop_GetMethod_Generic_Tail0_Rest2:
     ROP_TAIL_PARK(old_callable);
-    rop_GetMethod_Generic_Tail0_Rest3:
+    rop_GetMethod_Generic_Tail0_Rest2:
     ROP_TAIL_PARK(old_self_dst);
-    rop_GetMethod_Generic_Tail0_Rest4:
+    rop_GetMethod_Generic_Tail0_Rest3:
     ROP_TAIL_DISPATCH();
     rop_GetMethod_Generic_adapt_before_use_getmethod2_Sample:
     IR_PUBLISH_IP();
@@ -3917,10 +3715,6 @@ IR_OUTLINED_FN(Cold_GetMethod_Generic_adapt_before_use_getmethod2_Sample) {
     }
     goto rop_GetMethod_Generic_adapt_before_use_getmethod2_Run;
     rop_GetMethod_Generic_getmethod_at_origin1_Failed:
-    { rop_in_Cold_GetMethod_Generic_getmethod_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_GetMethod_Generic_getmethod_at_origin1_Failed);
-      ir_in->a_view0 = a_view0;
-      ir_in->a_owned0 = a_owned0;
-    }
     IR_OUTLINE_GOTO(Cold_GetMethod_Generic_getmethod_at_origin1_Failed);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_GetMethod_Generic_adapt_before_use_getmethod2_Sample)
@@ -3934,9 +3728,8 @@ IR_OUTLINED_FN(Cold_GetMethod_Generic_getmethod_at_origin1_Failed) {
     _PyIRWord *const this_instr = next_instr;
     (void)this_instr;
     next_instr += 2;
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
     PyValue *const home_obj = &IR_SLOT(IR_C(ir_word));
+    PyValueBorrow a0;
     PyValue out1;
     PyValue ret2;
     PyValue arg3;
@@ -3962,8 +3755,7 @@ IR_OUTLINED_FN(Cold_GetMethod_Generic_getmethod_at_origin1_Failed) {
     int ret13;
     int adapt_before_use_getmethod2_cm;
     int ret14;
-    _PyRopAnchors a_all15;
-    _PyRopSrcs srcs16;
+    _PyRopSrcs srcs15;
     PyValue f;
     PyValue s;
     PyValue getmethod_at_origin1_callable;
@@ -3975,15 +3767,10 @@ IR_OUTLINED_FN(Cold_GetMethod_Generic_getmethod_at_origin1_Failed) {
     _PyAttrRecipe adapt_before_use_getmethod2_rLazyDict;
     _PyAttrRecipe adapt_before_use_getmethod2_rClassMethod;
     _PyAttrRecipe adapt_before_use_getmethod2_rModule;
-    { const rop_in_Cold_GetMethod_Generic_getmethod_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_GetMethod_Generic_getmethod_at_origin1_Failed);
-      a_view0 = ir_in->a_view0;
-      a_owned0 = ir_in->a_owned0;
-    }
     goto rop_GetMethod_Generic_getmethod_at_origin1_Failed;
     rop_GetMethod_Generic_getmethod_at_origin1_Failed:
-    a_all15 = (_PyRopAnchors){1, {a_view0}, {a_owned0}};
-    srcs16 = (_PyRopSrcs){frame, 1, {!!(ir_word & IR_F_LOCAL_C)}, {home_obj}};
-    _PyRop_RetireFailedCall(&a_all15, &srcs16);
+    srcs15 = (_PyRopSrcs){frame, 1, {!!(ir_word & IR_F_LOCAL_C)}, {home_obj}};
+    _PyRop_RetireFailedCall(&srcs15);
     PROCESS_ERROR_AT(RAISE, 101, this_instr);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_GetMethod_Generic_getmethod_at_origin1_Failed)
@@ -3998,9 +3785,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetMethod_Generic_getmethod_at_origin1_Failed)
             IR_PUBLISH_IP_ENTRY();
             next_instr += 2;
             INSTRUCTION_STATS(ROP_HANDLER_GetMethod_Generic);
-            PyValueBorrow a_view0;
-            PyValue a_owned0;
             PyValue *const home_obj = &IR_SLOT(IR_C(ir_word));
+            PyValueBorrow a0;
             PyValue out1;
             PyValue ret2;
             PyValue arg3;
@@ -4026,8 +3812,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetMethod_Generic_getmethod_at_origin1_Failed)
             int ret13;
             int adapt_before_use_getmethod2_cm;
             int ret14;
-            _PyRopAnchors a_all15;
-            _PyRopSrcs srcs16;
+            _PyRopSrcs srcs15;
             PyValue f;
             PyValue s;
             PyValue getmethod_at_origin1_callable;
@@ -4042,11 +3827,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetMethod_Generic_getmethod_at_origin1_Failed)
             if (!_PyFb_TickQuiet(&((_PyFbAttr *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff)))->h)) {
                 goto rop_GetMethod_Generic_adapt_before_use_getmethod2_Sample;
             }
-            a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_obj, C, 0));
-            a_owned0 = (ir_word & IR_F_LOCAL_C) ? PyValue_DUP(a_view0) : PyValue_NULL;
+            a0 = PyValue_Borrow(IR_HOME_LOAD(home_obj, C, 0));
             IR_PUBLISH_IP();
             IR_STUB_ESCAPE();
-            ret2 = _PyAttr_GetMethod(a_view0, _PyRop_NameAt(frame, IR_D(ir_word)), &out1);
+            ret2 = _PyAttr_GetMethod(a0, _PyRop_NameAt(frame, IR_D(ir_word)), &out1);
             if (PyValue_IsNull(ret2)) {
                 goto rop_GetMethod_Generic_getmethod_at_origin1_Failed;
             }
@@ -4067,39 +3851,29 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetMethod_Generic_getmethod_at_origin1_Failed)
             _PyValue_CheckHome(*home_callable);
             IR_HOME_WRITE(home_self_dst, B, 0, s);
             _PyValue_CheckHome(*home_self_dst);
-            ROP_TAIL_CLOSE(a_owned0, rop_GetMethod_Generic_Tail0_0);
-            ROP_TAIL_CLOSE(own_obj, rop_GetMethod_Generic_Tail0_1);
-            ROP_TAIL_CLOSE(old_callable, rop_GetMethod_Generic_Tail0_2);
-            ROP_TAIL_CLOSE(old_self_dst, rop_GetMethod_Generic_Tail0_3);
+            ROP_TAIL_CLOSE(own_obj, rop_GetMethod_Generic_Tail0_0);
+            ROP_TAIL_CLOSE(old_callable, rop_GetMethod_Generic_Tail0_1);
+            ROP_TAIL_CLOSE(old_self_dst, rop_GetMethod_Generic_Tail0_2);
             ROP_EXIT_DRAIN();
             DISPATCH();
             rop_GetMethod_Generic_Tail0_0:
-            ROP_TAIL_PARK_FIRST(a_owned0);
+            ROP_TAIL_PARK_FIRST(own_obj);
             goto rop_GetMethod_Generic_Tail0_Rest1;
             rop_GetMethod_Generic_Tail0_1:
-            ROP_TAIL_PARK_FIRST(own_obj);
+            ROP_TAIL_PARK_FIRST(old_callable);
             goto rop_GetMethod_Generic_Tail0_Rest2;
             rop_GetMethod_Generic_Tail0_2:
-            ROP_TAIL_PARK_FIRST(old_callable);
-            goto rop_GetMethod_Generic_Tail0_Rest3;
-            rop_GetMethod_Generic_Tail0_3:
             ROP_TAIL_PARK_FIRST(old_self_dst);
-            goto rop_GetMethod_Generic_Tail0_Rest4;
+            goto rop_GetMethod_Generic_Tail0_Rest3;
             rop_GetMethod_Generic_Tail0_Rest1:
-            ROP_TAIL_PARK(own_obj);
-            rop_GetMethod_Generic_Tail0_Rest2:
             ROP_TAIL_PARK(old_callable);
-            rop_GetMethod_Generic_Tail0_Rest3:
+            rop_GetMethod_Generic_Tail0_Rest2:
             ROP_TAIL_PARK(old_self_dst);
-            rop_GetMethod_Generic_Tail0_Rest4:
+            rop_GetMethod_Generic_Tail0_Rest3:
             ROP_TAIL_DISPATCH();
             rop_GetMethod_Generic_adapt_before_use_getmethod2_Sample:
             IR_OUTLINE_GOTO(Cold_GetMethod_Generic_adapt_before_use_getmethod2_Sample);
             rop_GetMethod_Generic_getmethod_at_origin1_Failed:
-            { rop_in_Cold_GetMethod_Generic_getmethod_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_GetMethod_Generic_getmethod_at_origin1_Failed);
-              ir_in->a_view0 = a_view0;
-              ir_in->a_owned0 = a_owned0;
-            }
             IR_OUTLINE_GOTO(Cold_GetMethod_Generic_getmethod_at_origin1_Failed);
         }
 
@@ -4111,13 +3885,6 @@ IR_OUTLINED_FN(Out_GetItem_Generic_Framed);
 IR_OUTLINED_FN(Cold_GetItem_Generic_adapt_before_use_getitem2_Sample);
 #endif
 
-typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
-} rop_in_Cold_GetItem_Generic_getitem_at_origin1_Failed;
-static_assert(sizeof(rop_in_Cold_GetItem_Generic_getitem_at_origin1_Failed) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 #ifndef IR_JIT_STENCILS
 IR_OUTLINED_FN(Cold_GetItem_Generic_getitem_at_origin1_Failed);
 #endif
@@ -4150,17 +3917,14 @@ IR_OUTLINED_FN(Out_GetItem_Generic_Framed) {
     int ret7;
     int adapt_before_use_getitem2_c2;
     int ret8;
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
+    PyValueBorrow a0;
+    PyValueBorrow a1;
     PyValue ret9;
     PyValue own_obj = PyValue_NULL;
     PyValue own_key = PyValue_NULL;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-    _PyRopAnchors a_all10;
-    _PyRopSrcs srcs11;
+    _PyRopSrcs srcs10;
     PyValue z;
     PyValue getitem_at_origin1_value;
     goto rop_GetItem_Generic_Framed;
@@ -4200,17 +3964,14 @@ IR_OUTLINED_FN(Cold_GetItem_Generic_adapt_before_use_getitem2_Sample) {
     int ret7;
     int adapt_before_use_getitem2_c2;
     int ret8;
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
+    PyValueBorrow a0;
+    PyValueBorrow a1;
     PyValue ret9;
     PyValue own_obj = PyValue_NULL;
     PyValue own_key = PyValue_NULL;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-    _PyRopAnchors a_all10;
-    _PyRopSrcs srcs11;
+    _PyRopSrcs srcs10;
     PyValue z;
     PyValue getitem_at_origin1_value;
     goto rop_GetItem_Generic_adapt_before_use_getitem2_Sample;
@@ -4321,13 +4082,11 @@ IR_OUTLINED_FN(Cold_GetItem_Generic_adapt_before_use_getitem2_Sample) {
     }
     goto rop_GetItem_Generic_adapt_before_use_getitem2_Run;
     rop_GetItem_Generic_Lookup:
-    a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
-    a_owned0 = (ir_word & IR_F_LOCAL_B) ? PyValue_DUP(a_view0) : PyValue_NULL;
-    a_view1 = PyValue_Borrow(IR_HOME_LOAD(home_key, C, 0));
-    a_owned1 = (ir_word & IR_F_LOCAL_C) ? PyValue_DUP(a_view1) : PyValue_NULL;
+    a0 = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
+    a1 = PyValue_Borrow(IR_HOME_LOAD(home_key, C, 0));
     IR_PUBLISH_IP();
     IR_STUB_ESCAPE();
-    ret9 = _PyRop_Subscript(a_view0, a_view1);
+    ret9 = _PyRop_Subscript(a0, a1);
     if (PyValue_IsNull(ret9)) {
         goto rop_GetItem_Generic_getitem_at_origin1_Failed;
     }
@@ -4342,45 +4101,27 @@ IR_OUTLINED_FN(Cold_GetItem_Generic_adapt_before_use_getitem2_Sample) {
     old_dst = IR_HOME_LOAD(home_dst, A, 0);
     IR_HOME_WRITE(home_dst, A, 0, z);
     _PyValue_CheckHome(*home_dst);
-    ROP_TAIL_CLOSE(a_owned0, rop_GetItem_Generic_Tail0_0);
-    ROP_TAIL_CLOSE(a_owned1, rop_GetItem_Generic_Tail0_1);
-    ROP_TAIL_CLOSE(own_key, rop_GetItem_Generic_Tail0_2);
-    ROP_TAIL_CLOSE(own_obj, rop_GetItem_Generic_Tail0_3);
-    ROP_TAIL_CLOSE(old_dst, rop_GetItem_Generic_Tail0_4);
+    ROP_TAIL_CLOSE(own_key, rop_GetItem_Generic_Tail0_0);
+    ROP_TAIL_CLOSE(own_obj, rop_GetItem_Generic_Tail0_1);
+    ROP_TAIL_CLOSE(old_dst, rop_GetItem_Generic_Tail0_2);
     ROP_EXIT_DRAIN();
     IR_OUTLINE_DISPATCH();
     rop_GetItem_Generic_Tail0_0:
-    ROP_TAIL_PARK_FIRST(a_owned0);
+    ROP_TAIL_PARK_FIRST(own_key);
     goto rop_GetItem_Generic_Tail0_Rest1;
     rop_GetItem_Generic_Tail0_1:
-    ROP_TAIL_PARK_FIRST(a_owned1);
+    ROP_TAIL_PARK_FIRST(own_obj);
     goto rop_GetItem_Generic_Tail0_Rest2;
     rop_GetItem_Generic_Tail0_2:
-    ROP_TAIL_PARK_FIRST(own_key);
-    goto rop_GetItem_Generic_Tail0_Rest3;
-    rop_GetItem_Generic_Tail0_3:
-    ROP_TAIL_PARK_FIRST(own_obj);
-    goto rop_GetItem_Generic_Tail0_Rest4;
-    rop_GetItem_Generic_Tail0_4:
     ROP_TAIL_PARK_FIRST(old_dst);
-    goto rop_GetItem_Generic_Tail0_Rest5;
+    goto rop_GetItem_Generic_Tail0_Rest3;
     rop_GetItem_Generic_Tail0_Rest1:
-    ROP_TAIL_PARK(a_owned1);
-    rop_GetItem_Generic_Tail0_Rest2:
-    ROP_TAIL_PARK(own_key);
-    rop_GetItem_Generic_Tail0_Rest3:
     ROP_TAIL_PARK(own_obj);
-    rop_GetItem_Generic_Tail0_Rest4:
+    rop_GetItem_Generic_Tail0_Rest2:
     ROP_TAIL_PARK(old_dst);
-    rop_GetItem_Generic_Tail0_Rest5:
+    rop_GetItem_Generic_Tail0_Rest3:
     ROP_TAIL_DISPATCH();
     rop_GetItem_Generic_getitem_at_origin1_Failed:
-    { rop_in_Cold_GetItem_Generic_getitem_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_GetItem_Generic_getitem_at_origin1_Failed);
-      ir_in->a_view0 = a_view0;
-      ir_in->a_owned0 = a_owned0;
-      ir_in->a_view1 = a_view1;
-      ir_in->a_owned1 = a_owned1;
-    }
     IR_OUTLINE_GOTO(Cold_GetItem_Generic_getitem_at_origin1_Failed);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_GetItem_Generic_adapt_before_use_getitem2_Sample)
@@ -4412,30 +4153,20 @@ IR_OUTLINED_FN(Cold_GetItem_Generic_getitem_at_origin1_Failed) {
     int ret7;
     int adapt_before_use_getitem2_c2;
     int ret8;
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
+    PyValueBorrow a0;
+    PyValueBorrow a1;
     PyValue ret9;
     PyValue own_obj = PyValue_NULL;
     PyValue own_key = PyValue_NULL;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-    _PyRopAnchors a_all10;
-    _PyRopSrcs srcs11;
+    _PyRopSrcs srcs10;
     PyValue z;
     PyValue getitem_at_origin1_value;
-    { const rop_in_Cold_GetItem_Generic_getitem_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_GetItem_Generic_getitem_at_origin1_Failed);
-      a_view0 = ir_in->a_view0;
-      a_owned0 = ir_in->a_owned0;
-      a_view1 = ir_in->a_view1;
-      a_owned1 = ir_in->a_owned1;
-    }
     goto rop_GetItem_Generic_getitem_at_origin1_Failed;
     rop_GetItem_Generic_getitem_at_origin1_Failed:
-    a_all10 = (_PyRopAnchors){2, {a_view0, a_view1}, {a_owned0, a_owned1}};
-    srcs11 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_C), !!(ir_word & IR_F_LOCAL_B)}, {home_key, home_obj}};
-    _PyRop_RetireFailedCall(&a_all10, &srcs11);
+    srcs10 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_C), !!(ir_word & IR_F_LOCAL_B)}, {home_key, home_obj}};
+    _PyRop_RetireFailedCall(&srcs10);
     PROCESS_ERROR_AT(RAISE, 98, this_instr);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_GetItem_Generic_getitem_at_origin1_Failed)
@@ -4468,17 +4199,14 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetItem_Generic_getitem_at_origin1_Failed)
             int ret7;
             int adapt_before_use_getitem2_c2;
             int ret8;
-            PyValueBorrow a_view0;
-            PyValue a_owned0;
-            PyValueBorrow a_view1;
-            PyValue a_owned1;
+            PyValueBorrow a0;
+            PyValueBorrow a1;
             PyValue ret9;
             PyValue own_obj = PyValue_NULL;
             PyValue own_key = PyValue_NULL;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-            _PyRopAnchors a_all10;
-            _PyRopSrcs srcs11;
+            _PyRopSrcs srcs10;
             PyValue z;
             PyValue getitem_at_origin1_value;
             if (!_PyFb_TickQuiet(&((_PyFbBinary *)IR_FB(IR_D(ir_word)))->h)) {
@@ -4493,13 +4221,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetItem_Generic_getitem_at_origin1_Failed)
             rop_GetItem_Generic_adapt_before_use_getitem2_Sample:
             IR_OUTLINE_GOTO(Cold_GetItem_Generic_adapt_before_use_getitem2_Sample);
             rop_GetItem_Generic_Lookup:
-            a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
-            a_owned0 = (ir_word & IR_F_LOCAL_B) ? PyValue_DUP(a_view0) : PyValue_NULL;
-            a_view1 = PyValue_Borrow(IR_HOME_LOAD(home_key, C, 0));
-            a_owned1 = (ir_word & IR_F_LOCAL_C) ? PyValue_DUP(a_view1) : PyValue_NULL;
+            a0 = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
+            a1 = PyValue_Borrow(IR_HOME_LOAD(home_key, C, 0));
             IR_PUBLISH_IP();
             IR_STUB_ESCAPE();
-            ret9 = _PyRop_Subscript(a_view0, a_view1);
+            ret9 = _PyRop_Subscript(a0, a1);
             if (PyValue_IsNull(ret9)) {
                 goto rop_GetItem_Generic_getitem_at_origin1_Failed;
             }
@@ -4514,45 +4240,27 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetItem_Generic_getitem_at_origin1_Failed)
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
-            ROP_TAIL_CLOSE(a_owned0, rop_GetItem_Generic_Tail0_0);
-            ROP_TAIL_CLOSE(a_owned1, rop_GetItem_Generic_Tail0_1);
-            ROP_TAIL_CLOSE(own_key, rop_GetItem_Generic_Tail0_2);
-            ROP_TAIL_CLOSE(own_obj, rop_GetItem_Generic_Tail0_3);
-            ROP_TAIL_CLOSE(old_dst, rop_GetItem_Generic_Tail0_4);
+            ROP_TAIL_CLOSE(own_key, rop_GetItem_Generic_Tail0_0);
+            ROP_TAIL_CLOSE(own_obj, rop_GetItem_Generic_Tail0_1);
+            ROP_TAIL_CLOSE(old_dst, rop_GetItem_Generic_Tail0_2);
             ROP_EXIT_DRAIN();
             DISPATCH();
             rop_GetItem_Generic_Tail0_0:
-            ROP_TAIL_PARK_FIRST(a_owned0);
+            ROP_TAIL_PARK_FIRST(own_key);
             goto rop_GetItem_Generic_Tail0_Rest1;
             rop_GetItem_Generic_Tail0_1:
-            ROP_TAIL_PARK_FIRST(a_owned1);
+            ROP_TAIL_PARK_FIRST(own_obj);
             goto rop_GetItem_Generic_Tail0_Rest2;
             rop_GetItem_Generic_Tail0_2:
-            ROP_TAIL_PARK_FIRST(own_key);
-            goto rop_GetItem_Generic_Tail0_Rest3;
-            rop_GetItem_Generic_Tail0_3:
-            ROP_TAIL_PARK_FIRST(own_obj);
-            goto rop_GetItem_Generic_Tail0_Rest4;
-            rop_GetItem_Generic_Tail0_4:
             ROP_TAIL_PARK_FIRST(old_dst);
-            goto rop_GetItem_Generic_Tail0_Rest5;
+            goto rop_GetItem_Generic_Tail0_Rest3;
             rop_GetItem_Generic_Tail0_Rest1:
-            ROP_TAIL_PARK(a_owned1);
-            rop_GetItem_Generic_Tail0_Rest2:
-            ROP_TAIL_PARK(own_key);
-            rop_GetItem_Generic_Tail0_Rest3:
             ROP_TAIL_PARK(own_obj);
-            rop_GetItem_Generic_Tail0_Rest4:
+            rop_GetItem_Generic_Tail0_Rest2:
             ROP_TAIL_PARK(old_dst);
-            rop_GetItem_Generic_Tail0_Rest5:
+            rop_GetItem_Generic_Tail0_Rest3:
             ROP_TAIL_DISPATCH();
             rop_GetItem_Generic_getitem_at_origin1_Failed:
-            { rop_in_Cold_GetItem_Generic_getitem_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_GetItem_Generic_getitem_at_origin1_Failed);
-              ir_in->a_view0 = a_view0;
-              ir_in->a_owned0 = a_owned0;
-              ir_in->a_view1 = a_view1;
-              ir_in->a_owned1 = a_owned1;
-            }
             IR_OUTLINE_GOTO(Cold_GetItem_Generic_getitem_at_origin1_Failed);
         }
 
@@ -4560,15 +4268,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetItem_Generic_getitem_at_origin1_Failed)
 IR_OUTLINED_FN(Cold_SetItem_Generic_adapt_before_use_setitem2_Sample);
 #endif
 
-typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
-    PyValueBorrow a_view2;
-    PyValue a_owned2;
-} rop_in_Cold_SetItem_Generic_setitem_at_origin1_Failed;
-static_assert(sizeof(rop_in_Cold_SetItem_Generic_setitem_at_origin1_Failed) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 #ifndef IR_JIT_STENCILS
 IR_OUTLINED_FN(Cold_SetItem_Generic_setitem_at_origin1_Failed);
 #endif
@@ -4581,15 +4280,12 @@ IR_OUTLINED_FN(Cold_SetItem_Generic_adapt_before_use_setitem2_Sample) {
     _PyIRWord *const this_instr = next_instr;
     (void)this_instr;
     next_instr += 1;
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
     PyValue *const home_obj = &IR_SLOT(IR_A(ir_word));
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
+    PyValueBorrow a0;
     PyValue *const home_key = &IR_SLOT(IR_B(ir_word));
-    PyValueBorrow a_view2;
-    PyValue a_owned2;
+    PyValueBorrow a1;
     PyValue *const home_value = &IR_SLOT(IR_C(ir_word));
+    PyValueBorrow a2;
     int ret1;
     PyValue own_obj = PyValue_NULL;
     PyValue own_key = PyValue_NULL;
@@ -4599,20 +4295,16 @@ IR_OUTLINED_FN(Cold_SetItem_Generic_adapt_before_use_setitem2_Sample) {
     int ret3;
     int adapt_before_use_setitem2_c2;
     int ret4;
-    _PyRopAnchors a_all5;
-    _PyRopSrcs srcs6;
+    _PyRopSrcs srcs5;
     goto rop_SetItem_Generic_adapt_before_use_setitem2_Sample;
     rop_SetItem_Generic_adapt_before_use_setitem2_Run:
     rop_SetItem_Generic_Run:
-    a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_obj, A, 0));
-    a_owned0 = (ir_word & IR_F_LOCAL_A) ? PyValue_DUP(a_view0) : PyValue_NULL;
-    a_view1 = PyValue_Borrow(IR_HOME_LOAD(home_key, B, 0));
-    a_owned1 = (ir_word & IR_F_LOCAL_B) ? PyValue_DUP(a_view1) : PyValue_NULL;
-    a_view2 = PyValue_Borrow(IR_HOME_LOAD(home_value, C, 0));
-    a_owned2 = (ir_word & IR_F_LOCAL_C) ? PyValue_DUP(a_view2) : PyValue_NULL;
+    a0 = PyValue_Borrow(IR_HOME_LOAD(home_obj, A, 0));
+    a1 = PyValue_Borrow(IR_HOME_LOAD(home_key, B, 0));
+    a2 = PyValue_Borrow(IR_HOME_LOAD(home_value, C, 0));
     IR_PUBLISH_IP();
     IR_STUB_ESCAPE();
-    ret1 = _PyRop_SetItem(a_view0, a_view1, a_view2);
+    ret1 = _PyRop_SetItem(a0, a1, a2);
     if (ret1 < 0) {
         goto rop_SetItem_Generic_setitem_at_origin1_Failed;
     }
@@ -4625,43 +4317,25 @@ IR_OUTLINED_FN(Cold_SetItem_Generic_adapt_before_use_setitem2_Sample) {
     if (!(ir_word & IR_F_LOCAL_C)) {
         own_value = IR_HOME_TAKE(home_value, C, 0);
     }
-    ROP_TAIL_CLOSE(a_owned0, rop_SetItem_Generic_Tail0_0);
-    ROP_TAIL_CLOSE(a_owned1, rop_SetItem_Generic_Tail0_1);
-    ROP_TAIL_CLOSE(a_owned2, rop_SetItem_Generic_Tail0_2);
-    ROP_TAIL_CLOSE(own_key, rop_SetItem_Generic_Tail0_3);
-    ROP_TAIL_CLOSE(own_obj, rop_SetItem_Generic_Tail0_4);
-    ROP_TAIL_CLOSE(own_value, rop_SetItem_Generic_Tail0_5);
+    ROP_TAIL_CLOSE(own_key, rop_SetItem_Generic_Tail0_0);
+    ROP_TAIL_CLOSE(own_obj, rop_SetItem_Generic_Tail0_1);
+    ROP_TAIL_CLOSE(own_value, rop_SetItem_Generic_Tail0_2);
     ROP_EXIT_DRAIN();
     IR_OUTLINE_DISPATCH();
     rop_SetItem_Generic_Tail0_0:
-    ROP_TAIL_PARK_FIRST(a_owned0);
+    ROP_TAIL_PARK_FIRST(own_key);
     goto rop_SetItem_Generic_Tail0_Rest1;
     rop_SetItem_Generic_Tail0_1:
-    ROP_TAIL_PARK_FIRST(a_owned1);
+    ROP_TAIL_PARK_FIRST(own_obj);
     goto rop_SetItem_Generic_Tail0_Rest2;
     rop_SetItem_Generic_Tail0_2:
-    ROP_TAIL_PARK_FIRST(a_owned2);
-    goto rop_SetItem_Generic_Tail0_Rest3;
-    rop_SetItem_Generic_Tail0_3:
-    ROP_TAIL_PARK_FIRST(own_key);
-    goto rop_SetItem_Generic_Tail0_Rest4;
-    rop_SetItem_Generic_Tail0_4:
-    ROP_TAIL_PARK_FIRST(own_obj);
-    goto rop_SetItem_Generic_Tail0_Rest5;
-    rop_SetItem_Generic_Tail0_5:
     ROP_TAIL_PARK_FIRST(own_value);
-    goto rop_SetItem_Generic_Tail0_Rest6;
+    goto rop_SetItem_Generic_Tail0_Rest3;
     rop_SetItem_Generic_Tail0_Rest1:
-    ROP_TAIL_PARK(a_owned1);
-    rop_SetItem_Generic_Tail0_Rest2:
-    ROP_TAIL_PARK(a_owned2);
-    rop_SetItem_Generic_Tail0_Rest3:
-    ROP_TAIL_PARK(own_key);
-    rop_SetItem_Generic_Tail0_Rest4:
     ROP_TAIL_PARK(own_obj);
-    rop_SetItem_Generic_Tail0_Rest5:
+    rop_SetItem_Generic_Tail0_Rest2:
     ROP_TAIL_PARK(own_value);
-    rop_SetItem_Generic_Tail0_Rest6:
+    rop_SetItem_Generic_Tail0_Rest3:
     ROP_TAIL_DISPATCH();
     rop_SetItem_Generic_adapt_before_use_setitem2_Sample:
     IR_PUBLISH_IP();
@@ -4697,14 +4371,6 @@ IR_OUTLINED_FN(Cold_SetItem_Generic_adapt_before_use_setitem2_Sample) {
     }
     goto rop_SetItem_Generic_adapt_before_use_setitem2_Run;
     rop_SetItem_Generic_setitem_at_origin1_Failed:
-    { rop_in_Cold_SetItem_Generic_setitem_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_SetItem_Generic_setitem_at_origin1_Failed);
-      ir_in->a_view0 = a_view0;
-      ir_in->a_owned0 = a_owned0;
-      ir_in->a_view1 = a_view1;
-      ir_in->a_owned1 = a_owned1;
-      ir_in->a_view2 = a_view2;
-      ir_in->a_owned2 = a_owned2;
-    }
     IR_OUTLINE_GOTO(Cold_SetItem_Generic_setitem_at_origin1_Failed);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_SetItem_Generic_adapt_before_use_setitem2_Sample)
@@ -4718,15 +4384,12 @@ IR_OUTLINED_FN(Cold_SetItem_Generic_setitem_at_origin1_Failed) {
     _PyIRWord *const this_instr = next_instr;
     (void)this_instr;
     next_instr += 1;
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
     PyValue *const home_obj = &IR_SLOT(IR_A(ir_word));
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
+    PyValueBorrow a0;
     PyValue *const home_key = &IR_SLOT(IR_B(ir_word));
-    PyValueBorrow a_view2;
-    PyValue a_owned2;
+    PyValueBorrow a1;
     PyValue *const home_value = &IR_SLOT(IR_C(ir_word));
+    PyValueBorrow a2;
     int ret1;
     PyValue own_obj = PyValue_NULL;
     PyValue own_key = PyValue_NULL;
@@ -4736,21 +4399,11 @@ IR_OUTLINED_FN(Cold_SetItem_Generic_setitem_at_origin1_Failed) {
     int ret3;
     int adapt_before_use_setitem2_c2;
     int ret4;
-    _PyRopAnchors a_all5;
-    _PyRopSrcs srcs6;
-    { const rop_in_Cold_SetItem_Generic_setitem_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_SetItem_Generic_setitem_at_origin1_Failed);
-      a_view0 = ir_in->a_view0;
-      a_owned0 = ir_in->a_owned0;
-      a_view1 = ir_in->a_view1;
-      a_owned1 = ir_in->a_owned1;
-      a_view2 = ir_in->a_view2;
-      a_owned2 = ir_in->a_owned2;
-    }
+    _PyRopSrcs srcs5;
     goto rop_SetItem_Generic_setitem_at_origin1_Failed;
     rop_SetItem_Generic_setitem_at_origin1_Failed:
-    a_all5 = (_PyRopAnchors){3, {a_view0, a_view1, a_view2}, {a_owned0, a_owned1, a_owned2}};
-    srcs6 = (_PyRopSrcs){frame, 3, {!!(ir_word & IR_F_LOCAL_B), !!(ir_word & IR_F_LOCAL_A), !!(ir_word & IR_F_LOCAL_C)}, {home_key, home_obj, home_value}};
-    _PyRop_RetireFailedCall(&a_all5, &srcs6);
+    srcs5 = (_PyRopSrcs){frame, 3, {!!(ir_word & IR_F_LOCAL_B), !!(ir_word & IR_F_LOCAL_A), !!(ir_word & IR_F_LOCAL_C)}, {home_key, home_obj, home_value}};
+    _PyRop_RetireFailedCall(&srcs5);
     PROCESS_ERROR_AT(RAISE, 170, this_instr);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_SetItem_Generic_setitem_at_origin1_Failed)
@@ -4765,15 +4418,12 @@ IR_OUTLINED_JIT_ENTRY(Cold_SetItem_Generic_setitem_at_origin1_Failed)
             IR_PUBLISH_IP_ENTRY();
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_SetItem_Generic);
-            PyValueBorrow a_view0;
-            PyValue a_owned0;
             PyValue *const home_obj = &IR_SLOT(IR_A(ir_word));
-            PyValueBorrow a_view1;
-            PyValue a_owned1;
+            PyValueBorrow a0;
             PyValue *const home_key = &IR_SLOT(IR_B(ir_word));
-            PyValueBorrow a_view2;
-            PyValue a_owned2;
+            PyValueBorrow a1;
             PyValue *const home_value = &IR_SLOT(IR_C(ir_word));
+            PyValueBorrow a2;
             int ret1;
             PyValue own_obj = PyValue_NULL;
             PyValue own_key = PyValue_NULL;
@@ -4783,20 +4433,16 @@ IR_OUTLINED_JIT_ENTRY(Cold_SetItem_Generic_setitem_at_origin1_Failed)
             int ret3;
             int adapt_before_use_setitem2_c2;
             int ret4;
-            _PyRopAnchors a_all5;
-            _PyRopSrcs srcs6;
+            _PyRopSrcs srcs5;
             if (!_PyFb_TickQuiet(&((_PyFbBinary *)IR_FB(IR_D(ir_word)))->h)) {
                 goto rop_SetItem_Generic_adapt_before_use_setitem2_Sample;
             }
-            a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_obj, A, 0));
-            a_owned0 = (ir_word & IR_F_LOCAL_A) ? PyValue_DUP(a_view0) : PyValue_NULL;
-            a_view1 = PyValue_Borrow(IR_HOME_LOAD(home_key, B, 0));
-            a_owned1 = (ir_word & IR_F_LOCAL_B) ? PyValue_DUP(a_view1) : PyValue_NULL;
-            a_view2 = PyValue_Borrow(IR_HOME_LOAD(home_value, C, 0));
-            a_owned2 = (ir_word & IR_F_LOCAL_C) ? PyValue_DUP(a_view2) : PyValue_NULL;
+            a0 = PyValue_Borrow(IR_HOME_LOAD(home_obj, A, 0));
+            a1 = PyValue_Borrow(IR_HOME_LOAD(home_key, B, 0));
+            a2 = PyValue_Borrow(IR_HOME_LOAD(home_value, C, 0));
             IR_PUBLISH_IP();
             IR_STUB_ESCAPE();
-            ret1 = _PyRop_SetItem(a_view0, a_view1, a_view2);
+            ret1 = _PyRop_SetItem(a0, a1, a2);
             if (ret1 < 0) {
                 goto rop_SetItem_Generic_setitem_at_origin1_Failed;
             }
@@ -4809,55 +4455,29 @@ IR_OUTLINED_JIT_ENTRY(Cold_SetItem_Generic_setitem_at_origin1_Failed)
             if (!(ir_word & IR_F_LOCAL_C)) {
                 own_value = IR_HOME_TAKE(home_value, C, 0);
             }
-            ROP_TAIL_CLOSE(a_owned0, rop_SetItem_Generic_Tail0_0);
-            ROP_TAIL_CLOSE(a_owned1, rop_SetItem_Generic_Tail0_1);
-            ROP_TAIL_CLOSE(a_owned2, rop_SetItem_Generic_Tail0_2);
-            ROP_TAIL_CLOSE(own_key, rop_SetItem_Generic_Tail0_3);
-            ROP_TAIL_CLOSE(own_obj, rop_SetItem_Generic_Tail0_4);
-            ROP_TAIL_CLOSE(own_value, rop_SetItem_Generic_Tail0_5);
+            ROP_TAIL_CLOSE(own_key, rop_SetItem_Generic_Tail0_0);
+            ROP_TAIL_CLOSE(own_obj, rop_SetItem_Generic_Tail0_1);
+            ROP_TAIL_CLOSE(own_value, rop_SetItem_Generic_Tail0_2);
             ROP_EXIT_DRAIN();
             DISPATCH();
             rop_SetItem_Generic_Tail0_0:
-            ROP_TAIL_PARK_FIRST(a_owned0);
+            ROP_TAIL_PARK_FIRST(own_key);
             goto rop_SetItem_Generic_Tail0_Rest1;
             rop_SetItem_Generic_Tail0_1:
-            ROP_TAIL_PARK_FIRST(a_owned1);
+            ROP_TAIL_PARK_FIRST(own_obj);
             goto rop_SetItem_Generic_Tail0_Rest2;
             rop_SetItem_Generic_Tail0_2:
-            ROP_TAIL_PARK_FIRST(a_owned2);
-            goto rop_SetItem_Generic_Tail0_Rest3;
-            rop_SetItem_Generic_Tail0_3:
-            ROP_TAIL_PARK_FIRST(own_key);
-            goto rop_SetItem_Generic_Tail0_Rest4;
-            rop_SetItem_Generic_Tail0_4:
-            ROP_TAIL_PARK_FIRST(own_obj);
-            goto rop_SetItem_Generic_Tail0_Rest5;
-            rop_SetItem_Generic_Tail0_5:
             ROP_TAIL_PARK_FIRST(own_value);
-            goto rop_SetItem_Generic_Tail0_Rest6;
+            goto rop_SetItem_Generic_Tail0_Rest3;
             rop_SetItem_Generic_Tail0_Rest1:
-            ROP_TAIL_PARK(a_owned1);
-            rop_SetItem_Generic_Tail0_Rest2:
-            ROP_TAIL_PARK(a_owned2);
-            rop_SetItem_Generic_Tail0_Rest3:
-            ROP_TAIL_PARK(own_key);
-            rop_SetItem_Generic_Tail0_Rest4:
             ROP_TAIL_PARK(own_obj);
-            rop_SetItem_Generic_Tail0_Rest5:
+            rop_SetItem_Generic_Tail0_Rest2:
             ROP_TAIL_PARK(own_value);
-            rop_SetItem_Generic_Tail0_Rest6:
+            rop_SetItem_Generic_Tail0_Rest3:
             ROP_TAIL_DISPATCH();
             rop_SetItem_Generic_adapt_before_use_setitem2_Sample:
             IR_OUTLINE_GOTO(Cold_SetItem_Generic_adapt_before_use_setitem2_Sample);
             rop_SetItem_Generic_setitem_at_origin1_Failed:
-            { rop_in_Cold_SetItem_Generic_setitem_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_SetItem_Generic_setitem_at_origin1_Failed);
-              ir_in->a_view0 = a_view0;
-              ir_in->a_owned0 = a_owned0;
-              ir_in->a_view1 = a_view1;
-              ir_in->a_owned1 = a_owned1;
-              ir_in->a_view2 = a_view2;
-              ir_in->a_owned2 = a_owned2;
-            }
             IR_OUTLINE_GOTO(Cold_SetItem_Generic_setitem_at_origin1_Failed);
         }
 
@@ -4865,11 +4485,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_SetItem_Generic_setitem_at_origin1_Failed)
 IR_OUTLINED_FN(Cold_IterOpen_Generic_adapt_before_use_iter1_Sample);
 #endif
 
-typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-} rop_in_Cold_IterOpen_Generic_Failed;
-static_assert(sizeof(rop_in_Cold_IterOpen_Generic_Failed) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 #ifndef IR_JIT_STENCILS
 IR_OUTLINED_FN(Cold_IterOpen_Generic_Failed);
 #endif
@@ -4882,9 +4497,8 @@ IR_OUTLINED_FN(Cold_IterOpen_Generic_adapt_before_use_iter1_Sample) {
     _PyIRWord *const this_instr = next_instr;
     (void)this_instr;
     next_instr += 1;
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
     PyValue *const home_source = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow a0;
     _PyStatusValue ret1;
     PyValue own_source = PyValue_NULL;
     PyValue old_pair_receiver;
@@ -4897,19 +4511,17 @@ IR_OUTLINED_FN(Cold_IterOpen_Generic_adapt_before_use_iter1_Sample) {
     int ret3;
     int adapt_before_use_iter1_c_gen;
     int ret4;
-    _PyRopAnchors a_all5;
-    _PyRopSrcs srcs6;
+    _PyRopSrcs srcs5;
     PyValue z;
     PyValue pr;
     PyValue ir;
     goto rop_IterOpen_Generic_adapt_before_use_iter1_Sample;
     rop_IterOpen_Generic_adapt_before_use_iter1_Run:
     rop_IterOpen_Generic_Run:
-    a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_source, B, 0));
-    a_owned0 = (ir_word & IR_F_LOCAL_B) ? PyValue_DUP(a_view0) : PyValue_NULL;
+    a0 = PyValue_Borrow(IR_HOME_LOAD(home_source, B, 0));
     IR_PUBLISH_IP();
     IR_STUB_ESCAPE();
-    ret1 = _PyRop_OpenIter(frame, a_view0, (uint32_t)IR_D(ir_word));
+    ret1 = _PyRop_OpenIter(frame, a0, (uint32_t)IR_D(ir_word));
     if (ret1.status > 0) {
         ir = ret1.value;
         goto rop_IterOpen_Generic_Indexed;
@@ -4926,31 +4538,25 @@ IR_OUTLINED_FN(Cold_IterOpen_Generic_adapt_before_use_iter1_Sample) {
     IR_HOME_WRITE(home_pair_receiver, A, 0, pr);
     _PyValue_CheckHome(*home_pair_receiver);
     IR_HOME_WRITE(home_pair_cursor, A, 1, PyValue_NULL);
-    ROP_TAIL_CLOSE(a_owned0, rop_IterOpen_Generic_Tail0_0);
-    ROP_TAIL_CLOSE(own_source, rop_IterOpen_Generic_Tail0_1);
-    ROP_TAIL_CLOSE(old_pair_receiver, rop_IterOpen_Generic_Tail0_2);
-    ROP_TAIL_CLOSE(old_pair_cursor, rop_IterOpen_Generic_Tail0_3);
+    ROP_TAIL_CLOSE(own_source, rop_IterOpen_Generic_Tail0_0);
+    ROP_TAIL_CLOSE(old_pair_receiver, rop_IterOpen_Generic_Tail0_1);
+    ROP_TAIL_CLOSE(old_pair_cursor, rop_IterOpen_Generic_Tail0_2);
     ROP_EXIT_DRAIN();
     IR_OUTLINE_DISPATCH();
     rop_IterOpen_Generic_Tail0_0:
-    ROP_TAIL_PARK_FIRST(a_owned0);
+    ROP_TAIL_PARK_FIRST(own_source);
     goto rop_IterOpen_Generic_Tail0_Rest1;
     rop_IterOpen_Generic_Tail0_1:
-    ROP_TAIL_PARK_FIRST(own_source);
+    ROP_TAIL_PARK_FIRST(old_pair_receiver);
     goto rop_IterOpen_Generic_Tail0_Rest2;
     rop_IterOpen_Generic_Tail0_2:
-    ROP_TAIL_PARK_FIRST(old_pair_receiver);
-    goto rop_IterOpen_Generic_Tail0_Rest3;
-    rop_IterOpen_Generic_Tail0_3:
     ROP_TAIL_PARK_FIRST(old_pair_cursor);
-    goto rop_IterOpen_Generic_Tail0_Rest4;
+    goto rop_IterOpen_Generic_Tail0_Rest3;
     rop_IterOpen_Generic_Tail0_Rest1:
-    ROP_TAIL_PARK(own_source);
-    rop_IterOpen_Generic_Tail0_Rest2:
     ROP_TAIL_PARK(old_pair_receiver);
-    rop_IterOpen_Generic_Tail0_Rest3:
+    rop_IterOpen_Generic_Tail0_Rest2:
     ROP_TAIL_PARK(old_pair_cursor);
-    rop_IterOpen_Generic_Tail0_Rest4:
+    rop_IterOpen_Generic_Tail0_Rest3:
     ROP_TAIL_DISPATCH();
     rop_IterOpen_Generic_adapt_before_use_iter1_Sample:
     if (PyValue_IsPointerSpace(PyValue_Borrow(IR_HOME_LOAD(home_source, B, 0)))) {
@@ -5009,10 +4615,6 @@ IR_OUTLINED_FN(Cold_IterOpen_Generic_adapt_before_use_iter1_Sample) {
     _PyRop_Backoff(&((_PyFbUnary *)IR_FB(IR_C(ir_word)))->h);
     goto rop_IterOpen_Generic_Run;
     rop_IterOpen_Generic_Failed:
-    { rop_in_Cold_IterOpen_Generic_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_IterOpen_Generic_Failed);
-      ir_in->a_view0 = a_view0;
-      ir_in->a_owned0 = a_owned0;
-    }
     IR_OUTLINE_GOTO(Cold_IterOpen_Generic_Failed);
     rop_IterOpen_Generic_Indexed:
     z = _PyRop_TaggedZero();
@@ -5025,31 +4627,25 @@ IR_OUTLINED_FN(Cold_IterOpen_Generic_adapt_before_use_iter1_Sample) {
     _PyValue_CheckHome(*home_pair_receiver);
     IR_HOME_WRITE(home_pair_cursor, A, 1, z);
     _PyValue_CheckTemp(*home_pair_cursor);
-    ROP_TAIL_CLOSE(a_owned0, rop_IterOpen_Generic_Tail1_0);
-    ROP_TAIL_CLOSE(own_source, rop_IterOpen_Generic_Tail1_1);
-    ROP_TAIL_CLOSE(old_pair_receiver, rop_IterOpen_Generic_Tail1_2);
-    ROP_TAIL_CLOSE(old_pair_cursor, rop_IterOpen_Generic_Tail1_3);
+    ROP_TAIL_CLOSE(own_source, rop_IterOpen_Generic_Tail1_0);
+    ROP_TAIL_CLOSE(old_pair_receiver, rop_IterOpen_Generic_Tail1_1);
+    ROP_TAIL_CLOSE(old_pair_cursor, rop_IterOpen_Generic_Tail1_2);
     ROP_EXIT_DRAIN();
     IR_OUTLINE_DISPATCH();
     rop_IterOpen_Generic_Tail1_0:
-    ROP_TAIL_PARK_FIRST(a_owned0);
+    ROP_TAIL_PARK_FIRST(own_source);
     goto rop_IterOpen_Generic_Tail1_Rest1;
     rop_IterOpen_Generic_Tail1_1:
-    ROP_TAIL_PARK_FIRST(own_source);
+    ROP_TAIL_PARK_FIRST(old_pair_receiver);
     goto rop_IterOpen_Generic_Tail1_Rest2;
     rop_IterOpen_Generic_Tail1_2:
-    ROP_TAIL_PARK_FIRST(old_pair_receiver);
-    goto rop_IterOpen_Generic_Tail1_Rest3;
-    rop_IterOpen_Generic_Tail1_3:
     ROP_TAIL_PARK_FIRST(old_pair_cursor);
-    goto rop_IterOpen_Generic_Tail1_Rest4;
+    goto rop_IterOpen_Generic_Tail1_Rest3;
     rop_IterOpen_Generic_Tail1_Rest1:
-    ROP_TAIL_PARK(own_source);
-    rop_IterOpen_Generic_Tail1_Rest2:
     ROP_TAIL_PARK(old_pair_receiver);
-    rop_IterOpen_Generic_Tail1_Rest3:
+    rop_IterOpen_Generic_Tail1_Rest2:
     ROP_TAIL_PARK(old_pair_cursor);
-    rop_IterOpen_Generic_Tail1_Rest4:
+    rop_IterOpen_Generic_Tail1_Rest3:
     ROP_TAIL_DISPATCH();
 }
 IR_OUTLINED_JIT_ENTRY(Cold_IterOpen_Generic_adapt_before_use_iter1_Sample)
@@ -5063,9 +4659,8 @@ IR_OUTLINED_FN(Cold_IterOpen_Generic_Failed) {
     _PyIRWord *const this_instr = next_instr;
     (void)this_instr;
     next_instr += 1;
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
     PyValue *const home_source = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow a0;
     _PyStatusValue ret1;
     PyValue own_source = PyValue_NULL;
     PyValue old_pair_receiver;
@@ -5078,20 +4673,14 @@ IR_OUTLINED_FN(Cold_IterOpen_Generic_Failed) {
     int ret3;
     int adapt_before_use_iter1_c_gen;
     int ret4;
-    _PyRopAnchors a_all5;
-    _PyRopSrcs srcs6;
+    _PyRopSrcs srcs5;
     PyValue z;
     PyValue pr;
     PyValue ir;
-    { const rop_in_Cold_IterOpen_Generic_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_IterOpen_Generic_Failed);
-      a_view0 = ir_in->a_view0;
-      a_owned0 = ir_in->a_owned0;
-    }
     goto rop_IterOpen_Generic_Failed;
     rop_IterOpen_Generic_Failed:
-    a_all5 = (_PyRopAnchors){1, {a_view0}, {a_owned0}};
-    srcs6 = (_PyRopSrcs){frame, 1, {!!(ir_word & IR_F_LOCAL_B)}, {home_source}};
-    _PyRop_RetireFailedCall(&a_all5, &srcs6);
+    srcs5 = (_PyRopSrcs){frame, 1, {!!(ir_word & IR_F_LOCAL_B)}, {home_source}};
+    _PyRop_RetireFailedCall(&srcs5);
     PROCESS_ERROR_AT(RAISE, 120, this_instr);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_IterOpen_Generic_Failed)
@@ -5106,9 +4695,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_IterOpen_Generic_Failed)
             IR_PUBLISH_IP_ENTRY();
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_IterOpen_Generic);
-            PyValueBorrow a_view0;
-            PyValue a_owned0;
             PyValue *const home_source = &IR_SLOT(IR_B(ir_word));
+            PyValueBorrow a0;
             _PyStatusValue ret1;
             PyValue own_source = PyValue_NULL;
             PyValue old_pair_receiver;
@@ -5121,19 +4709,17 @@ IR_OUTLINED_JIT_ENTRY(Cold_IterOpen_Generic_Failed)
             int ret3;
             int adapt_before_use_iter1_c_gen;
             int ret4;
-            _PyRopAnchors a_all5;
-            _PyRopSrcs srcs6;
+            _PyRopSrcs srcs5;
             PyValue z;
             PyValue pr;
             PyValue ir;
             if (!_PyFb_TickQuiet(&((_PyFbUnary *)IR_FB(IR_C(ir_word)))->h)) {
                 goto rop_IterOpen_Generic_adapt_before_use_iter1_Sample;
             }
-            a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_source, B, 0));
-            a_owned0 = (ir_word & IR_F_LOCAL_B) ? PyValue_DUP(a_view0) : PyValue_NULL;
+            a0 = PyValue_Borrow(IR_HOME_LOAD(home_source, B, 0));
             IR_PUBLISH_IP();
             IR_STUB_ESCAPE();
-            ret1 = _PyRop_OpenIter(frame, a_view0, (uint32_t)IR_D(ir_word));
+            ret1 = _PyRop_OpenIter(frame, a0, (uint32_t)IR_D(ir_word));
             if (ret1.status > 0) {
                 ir = ret1.value;
                 goto rop_IterOpen_Generic_Indexed;
@@ -5150,39 +4736,29 @@ IR_OUTLINED_JIT_ENTRY(Cold_IterOpen_Generic_Failed)
             IR_HOME_WRITE(home_pair_receiver, A, 0, pr);
             _PyValue_CheckHome(*home_pair_receiver);
             IR_HOME_WRITE(home_pair_cursor, A, 1, PyValue_NULL);
-            ROP_TAIL_CLOSE(a_owned0, rop_IterOpen_Generic_Tail0_0);
-            ROP_TAIL_CLOSE(own_source, rop_IterOpen_Generic_Tail0_1);
-            ROP_TAIL_CLOSE(old_pair_receiver, rop_IterOpen_Generic_Tail0_2);
-            ROP_TAIL_CLOSE(old_pair_cursor, rop_IterOpen_Generic_Tail0_3);
+            ROP_TAIL_CLOSE(own_source, rop_IterOpen_Generic_Tail0_0);
+            ROP_TAIL_CLOSE(old_pair_receiver, rop_IterOpen_Generic_Tail0_1);
+            ROP_TAIL_CLOSE(old_pair_cursor, rop_IterOpen_Generic_Tail0_2);
             ROP_EXIT_DRAIN();
             DISPATCH();
             rop_IterOpen_Generic_Tail0_0:
-            ROP_TAIL_PARK_FIRST(a_owned0);
+            ROP_TAIL_PARK_FIRST(own_source);
             goto rop_IterOpen_Generic_Tail0_Rest1;
             rop_IterOpen_Generic_Tail0_1:
-            ROP_TAIL_PARK_FIRST(own_source);
+            ROP_TAIL_PARK_FIRST(old_pair_receiver);
             goto rop_IterOpen_Generic_Tail0_Rest2;
             rop_IterOpen_Generic_Tail0_2:
-            ROP_TAIL_PARK_FIRST(old_pair_receiver);
-            goto rop_IterOpen_Generic_Tail0_Rest3;
-            rop_IterOpen_Generic_Tail0_3:
             ROP_TAIL_PARK_FIRST(old_pair_cursor);
-            goto rop_IterOpen_Generic_Tail0_Rest4;
+            goto rop_IterOpen_Generic_Tail0_Rest3;
             rop_IterOpen_Generic_Tail0_Rest1:
-            ROP_TAIL_PARK(own_source);
-            rop_IterOpen_Generic_Tail0_Rest2:
             ROP_TAIL_PARK(old_pair_receiver);
-            rop_IterOpen_Generic_Tail0_Rest3:
+            rop_IterOpen_Generic_Tail0_Rest2:
             ROP_TAIL_PARK(old_pair_cursor);
-            rop_IterOpen_Generic_Tail0_Rest4:
+            rop_IterOpen_Generic_Tail0_Rest3:
             ROP_TAIL_DISPATCH();
             rop_IterOpen_Generic_adapt_before_use_iter1_Sample:
             IR_OUTLINE_GOTO(Cold_IterOpen_Generic_adapt_before_use_iter1_Sample);
             rop_IterOpen_Generic_Failed:
-            { rop_in_Cold_IterOpen_Generic_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_IterOpen_Generic_Failed);
-              ir_in->a_view0 = a_view0;
-              ir_in->a_owned0 = a_owned0;
-            }
             IR_OUTLINE_GOTO(Cold_IterOpen_Generic_Failed);
             rop_IterOpen_Generic_Indexed:
             z = _PyRop_TaggedZero();
@@ -5195,31 +4771,25 @@ IR_OUTLINED_JIT_ENTRY(Cold_IterOpen_Generic_Failed)
             _PyValue_CheckHome(*home_pair_receiver);
             IR_HOME_WRITE(home_pair_cursor, A, 1, z);
             _PyValue_CheckTemp(*home_pair_cursor);
-            ROP_TAIL_CLOSE(a_owned0, rop_IterOpen_Generic_Tail1_0);
-            ROP_TAIL_CLOSE(own_source, rop_IterOpen_Generic_Tail1_1);
-            ROP_TAIL_CLOSE(old_pair_receiver, rop_IterOpen_Generic_Tail1_2);
-            ROP_TAIL_CLOSE(old_pair_cursor, rop_IterOpen_Generic_Tail1_3);
+            ROP_TAIL_CLOSE(own_source, rop_IterOpen_Generic_Tail1_0);
+            ROP_TAIL_CLOSE(old_pair_receiver, rop_IterOpen_Generic_Tail1_1);
+            ROP_TAIL_CLOSE(old_pair_cursor, rop_IterOpen_Generic_Tail1_2);
             ROP_EXIT_DRAIN();
             DISPATCH();
             rop_IterOpen_Generic_Tail1_0:
-            ROP_TAIL_PARK_FIRST(a_owned0);
+            ROP_TAIL_PARK_FIRST(own_source);
             goto rop_IterOpen_Generic_Tail1_Rest1;
             rop_IterOpen_Generic_Tail1_1:
-            ROP_TAIL_PARK_FIRST(own_source);
+            ROP_TAIL_PARK_FIRST(old_pair_receiver);
             goto rop_IterOpen_Generic_Tail1_Rest2;
             rop_IterOpen_Generic_Tail1_2:
-            ROP_TAIL_PARK_FIRST(old_pair_receiver);
-            goto rop_IterOpen_Generic_Tail1_Rest3;
-            rop_IterOpen_Generic_Tail1_3:
             ROP_TAIL_PARK_FIRST(old_pair_cursor);
-            goto rop_IterOpen_Generic_Tail1_Rest4;
+            goto rop_IterOpen_Generic_Tail1_Rest3;
             rop_IterOpen_Generic_Tail1_Rest1:
-            ROP_TAIL_PARK(own_source);
-            rop_IterOpen_Generic_Tail1_Rest2:
             ROP_TAIL_PARK(old_pair_receiver);
-            rop_IterOpen_Generic_Tail1_Rest3:
+            rop_IterOpen_Generic_Tail1_Rest2:
             ROP_TAIL_PARK(old_pair_cursor);
-            rop_IterOpen_Generic_Tail1_Rest4:
+            rop_IterOpen_Generic_Tail1_Rest3:
             ROP_TAIL_DISPATCH();
         }
 
@@ -5230,17 +4800,6 @@ typedef struct __attribute__((__may_alias__)) {
 static_assert(sizeof(rop_in_Cold_ForIter_Generic_adapt_before_use_for_iter1_Sample) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 #ifndef IR_JIT_STENCILS
 IR_OUTLINED_FN(Cold_ForIter_Generic_adapt_before_use_for_iter1_Sample);
-#endif
-
-typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
-} rop_in_Cold_ForIter_Generic_Failed;
-static_assert(sizeof(rop_in_Cold_ForIter_Generic_Failed) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
-#ifndef IR_JIT_STENCILS
-IR_OUTLINED_FN(Cold_ForIter_Generic_Failed);
 #endif
 
 #ifndef IR_JIT_STENCILS
@@ -5270,10 +4829,8 @@ IR_OUTLINED_FN(Cold_ForIter_Generic_adapt_before_use_for_iter1_Sample) {
     int ret5;
     int adapt_before_use_for_iter1_c_indexed;
     int ret6;
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
+    PyValueBorrow a0;
+    PyValueBorrow a1;
     PyValue out7;
     _PyStatusValue ret8;
     PyValue arg9;
@@ -5281,8 +4838,6 @@ IR_OUTLINED_FN(Cold_ForIter_Generic_adapt_before_use_for_iter1_Sample) {
     PyValue old_item;
     PyValue *const home_item = &IR_SLOT(IR_A(ir_word));
     PyValue old_pair_cursor;
-    _PyRopAnchors a_all11;
-    _PyRopSrcs srcs12;
     PyValue own_pair_receiver = PyValue_NULL;
     PyValue own_pair_cursor = PyValue_NULL;
     PyValue iv;
@@ -5407,13 +4962,11 @@ IR_OUTLINED_FN(Cold_ForIter_Generic_adapt_before_use_for_iter1_Sample) {
     }
     goto rop_ForIter_Generic_adapt_before_use_for_iter1_Run;
     rop_ForIter_Generic_Step:
-    a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_pair_receiver, B, 0));
-    a_owned0 = PyValue_NULL;
-    a_view1 = PyValue_Borrow(IR_HOME_LOAD(home_pair_cursor, B, 1));
-    a_owned1 = PyValue_NULL;
+    a0 = PyValue_Borrow(IR_HOME_LOAD(home_pair_receiver, B, 0));
+    a1 = PyValue_Borrow(IR_HOME_LOAD(home_pair_cursor, B, 1));
     IR_PUBLISH_IP();
     IR_STUB_ESCAPE();
-    ret8 = _PyRop_ForIterStep(tstate, frame, a_view0, a_view1, &out7);
+    ret8 = _PyRop_ForIterStep(tstate, frame, a0, a1, &out7);
     if (ret8.status == 0) {
         ev = ret8.value;
         goto rop_ForIter_Generic_Exhausted;
@@ -5431,138 +4984,47 @@ IR_OUTLINED_FN(Cold_ForIter_Generic_adapt_before_use_for_iter1_Sample) {
     _PyValue_CheckHome(*home_item);
     IR_HOME_WRITE(home_pair_cursor, B, 1, nc);
     _PyValue_CheckTemp(*home_pair_cursor);
-    ROP_TAIL_CLOSE(a_owned0, rop_ForIter_Generic_Tail0_0);
-    ROP_TAIL_CLOSE(a_owned1, rop_ForIter_Generic_Tail0_1);
-    ROP_TAIL_CLOSE(old_item, rop_ForIter_Generic_Tail0_2);
-    ROP_TAIL_CLOSE(old_pair_cursor, rop_ForIter_Generic_Tail0_3);
+    ROP_TAIL_CLOSE(old_item, rop_ForIter_Generic_Tail0_0);
+    ROP_TAIL_CLOSE(old_pair_cursor, rop_ForIter_Generic_Tail0_1);
     ROP_EXIT_DRAIN();
     IR_OUTLINE_DISPATCH();
     rop_ForIter_Generic_Tail0_0:
-    ROP_TAIL_PARK_FIRST(a_owned0);
+    ROP_TAIL_PARK_FIRST(old_item);
     goto rop_ForIter_Generic_Tail0_Rest1;
     rop_ForIter_Generic_Tail0_1:
-    ROP_TAIL_PARK_FIRST(a_owned1);
-    goto rop_ForIter_Generic_Tail0_Rest2;
-    rop_ForIter_Generic_Tail0_2:
-    ROP_TAIL_PARK_FIRST(old_item);
-    goto rop_ForIter_Generic_Tail0_Rest3;
-    rop_ForIter_Generic_Tail0_3:
     ROP_TAIL_PARK_FIRST(old_pair_cursor);
-    goto rop_ForIter_Generic_Tail0_Rest4;
+    goto rop_ForIter_Generic_Tail0_Rest2;
     rop_ForIter_Generic_Tail0_Rest1:
-    ROP_TAIL_PARK(a_owned1);
-    rop_ForIter_Generic_Tail0_Rest2:
-    ROP_TAIL_PARK(old_item);
-    rop_ForIter_Generic_Tail0_Rest3:
     ROP_TAIL_PARK(old_pair_cursor);
-    rop_ForIter_Generic_Tail0_Rest4:
+    rop_ForIter_Generic_Tail0_Rest2:
     ROP_TAIL_DISPATCH();
     rop_ForIter_Generic_Failed:
-    { rop_in_Cold_ForIter_Generic_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_ForIter_Generic_Failed);
-      ir_in->a_view0 = a_view0;
-      ir_in->a_owned0 = a_owned0;
-      ir_in->a_view1 = a_view1;
-      ir_in->a_owned1 = a_owned1;
-    }
-    IR_OUTLINE_GOTO(Cold_ForIter_Generic_Failed);
+    PROCESS_ERROR_AT(RAISE, 85, this_instr);
     rop_ForIter_Generic_Exhausted:
     own_pair_receiver = IR_HOME_TAKE(home_pair_receiver, B, 0);
     own_pair_cursor = IR_HOME_TAKE(home_pair_cursor, B, 1);
-    ROP_TAIL_CLOSE(a_owned0, rop_ForIter_Generic_Tail1_0);
-    ROP_TAIL_CLOSE(a_owned1, rop_ForIter_Generic_Tail1_1);
-    ROP_TAIL_CLOSE(own_pair_receiver, rop_ForIter_Generic_Tail1_2);
-    ROP_TAIL_CLOSE(own_pair_cursor, rop_ForIter_Generic_Tail1_3);
-    ROP_TAIL_CLOSE(ev, rop_ForIter_Generic_Tail1_4);
+    ROP_TAIL_CLOSE(own_pair_receiver, rop_ForIter_Generic_Tail1_0);
+    ROP_TAIL_CLOSE(own_pair_cursor, rop_ForIter_Generic_Tail1_1);
+    ROP_TAIL_CLOSE(ev, rop_ForIter_Generic_Tail1_2);
     ROP_EXIT_DRAIN_TO((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
     IR_OUTLINE_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
     rop_ForIter_Generic_Tail1_0:
-    ROP_TAIL_PARK_FIRST(a_owned0);
+    ROP_TAIL_PARK_FIRST(own_pair_receiver);
     goto rop_ForIter_Generic_Tail1_Rest1;
     rop_ForIter_Generic_Tail1_1:
-    ROP_TAIL_PARK_FIRST(a_owned1);
+    ROP_TAIL_PARK_FIRST(own_pair_cursor);
     goto rop_ForIter_Generic_Tail1_Rest2;
     rop_ForIter_Generic_Tail1_2:
-    ROP_TAIL_PARK_FIRST(own_pair_receiver);
-    goto rop_ForIter_Generic_Tail1_Rest3;
-    rop_ForIter_Generic_Tail1_3:
-    ROP_TAIL_PARK_FIRST(own_pair_cursor);
-    goto rop_ForIter_Generic_Tail1_Rest4;
-    rop_ForIter_Generic_Tail1_4:
     ROP_TAIL_PARK_FIRST(ev);
-    goto rop_ForIter_Generic_Tail1_Rest5;
+    goto rop_ForIter_Generic_Tail1_Rest3;
     rop_ForIter_Generic_Tail1_Rest1:
-    ROP_TAIL_PARK(a_owned1);
-    rop_ForIter_Generic_Tail1_Rest2:
-    ROP_TAIL_PARK(own_pair_receiver);
-    rop_ForIter_Generic_Tail1_Rest3:
     ROP_TAIL_PARK(own_pair_cursor);
-    rop_ForIter_Generic_Tail1_Rest4:
+    rop_ForIter_Generic_Tail1_Rest2:
     ROP_TAIL_PARK(ev);
-    rop_ForIter_Generic_Tail1_Rest5:
+    rop_ForIter_Generic_Tail1_Rest3:
     ROP_TAIL_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
 }
 IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Generic_adapt_before_use_for_iter1_Sample)
-#endif
-
-#ifndef IR_JIT_STENCILS
-IR_OUTLINED_FN(Cold_ForIter_Generic_Failed) {
-    // ForIter.Generic: the cold region from rop_ForIter_Generic_Failed
-    int opcode = ROP_HANDLER_ForIter_Generic;
-    (void)opcode;
-    _PyIRWord *const this_instr = next_instr;
-    (void)this_instr;
-    next_instr += 1;
-    PyValue *const home_pair_receiver = &IR_SLOT(IR_B(ir_word));
-    PyValueBorrow adapt_before_use_for_iter1_r;
-    PyValue *const home_pair_cursor = &IR_SLOT((IR_B(ir_word) + 1));
-    PyValueBorrow adapt_before_use_for_iter1_c;
-    bool won;
-    PyValueBorrow g;
-    _PyInterpreterFrame * c;
-    int adapt_before_use_for_iter1_c_list;
-    int ret1;
-    int adapt_before_use_for_iter1_c_range;
-    int ret2;
-    int adapt_before_use_for_iter1_c_gen;
-    int ret3;
-    int adapt_before_use_for_iter1_c_slot;
-    int ret4;
-    int adapt_before_use_for_iter1_c_tuple;
-    int ret5;
-    int adapt_before_use_for_iter1_c_indexed;
-    int ret6;
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
-    PyValue out7;
-    _PyStatusValue ret8;
-    PyValue arg9;
-    PyValue arg10;
-    PyValue old_item;
-    PyValue *const home_item = &IR_SLOT(IR_A(ir_word));
-    PyValue old_pair_cursor;
-    _PyRopAnchors a_all11;
-    _PyRopSrcs srcs12;
-    PyValue own_pair_receiver = PyValue_NULL;
-    PyValue own_pair_cursor = PyValue_NULL;
-    PyValue iv;
-    PyValue nc;
-    PyValue ev;
-    { const rop_in_Cold_ForIter_Generic_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_ForIter_Generic_Failed);
-      a_view0 = ir_in->a_view0;
-      a_owned0 = ir_in->a_owned0;
-      a_view1 = ir_in->a_view1;
-      a_owned1 = ir_in->a_owned1;
-    }
-    goto rop_ForIter_Generic_Failed;
-    rop_ForIter_Generic_Failed:
-    a_all11 = (_PyRopAnchors){2, {a_view0, a_view1}, {a_owned0, a_owned1}};
-    srcs12 = (_PyRopSrcs){frame, 0, {}, {}};
-    _PyRop_RetireFailedCall(&a_all11, &srcs12);
-    PROCESS_ERROR_AT(RAISE, 85, this_instr);
-}
-IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Generic_Failed)
 #endif
 
         TARGET(ForIter_Generic) {
@@ -5593,10 +5055,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Generic_Failed)
             int ret5;
             int adapt_before_use_for_iter1_c_indexed;
             int ret6;
-            PyValueBorrow a_view0;
-            PyValue a_owned0;
-            PyValueBorrow a_view1;
-            PyValue a_owned1;
+            PyValueBorrow a0;
+            PyValueBorrow a1;
             PyValue out7;
             _PyStatusValue ret8;
             PyValue arg9;
@@ -5604,8 +5064,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Generic_Failed)
             PyValue old_item;
             PyValue *const home_item = &IR_SLOT(IR_A(ir_word));
             PyValue old_pair_cursor;
-            _PyRopAnchors a_all11;
-            _PyRopSrcs srcs12;
             PyValue own_pair_receiver = PyValue_NULL;
             PyValue own_pair_cursor = PyValue_NULL;
             PyValue iv;
@@ -5633,13 +5091,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Generic_Failed)
             }
             IR_OUTLINE_GOTO(Cold_ForIter_Generic_adapt_before_use_for_iter1_Sample);
             rop_ForIter_Generic_Step:
-            a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_pair_receiver, B, 0));
-            a_owned0 = PyValue_NULL;
-            a_view1 = PyValue_Borrow(IR_HOME_LOAD(home_pair_cursor, B, 1));
-            a_owned1 = PyValue_NULL;
+            a0 = PyValue_Borrow(IR_HOME_LOAD(home_pair_receiver, B, 0));
+            a1 = PyValue_Borrow(IR_HOME_LOAD(home_pair_cursor, B, 1));
             IR_PUBLISH_IP();
             IR_STUB_ESCAPE();
-            ret8 = _PyRop_ForIterStep(tstate, frame, a_view0, a_view1, &out7);
+            ret8 = _PyRop_ForIterStep(tstate, frame, a0, a1, &out7);
             if (ret8.status == 0) {
                 ev = ret8.value;
                 goto rop_ForIter_Generic_Exhausted;
@@ -5657,74 +5113,44 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Generic_Failed)
             _PyValue_CheckHome(*home_item);
             IR_HOME_WRITE(home_pair_cursor, B, 1, nc);
             _PyValue_CheckTemp(*home_pair_cursor);
-            ROP_TAIL_CLOSE(a_owned0, rop_ForIter_Generic_Tail0_0);
-            ROP_TAIL_CLOSE(a_owned1, rop_ForIter_Generic_Tail0_1);
-            ROP_TAIL_CLOSE(old_item, rop_ForIter_Generic_Tail0_2);
-            ROP_TAIL_CLOSE(old_pair_cursor, rop_ForIter_Generic_Tail0_3);
+            ROP_TAIL_CLOSE(old_item, rop_ForIter_Generic_Tail0_0);
+            ROP_TAIL_CLOSE(old_pair_cursor, rop_ForIter_Generic_Tail0_1);
             ROP_EXIT_DRAIN();
             DISPATCH();
             rop_ForIter_Generic_Tail0_0:
-            ROP_TAIL_PARK_FIRST(a_owned0);
+            ROP_TAIL_PARK_FIRST(old_item);
             goto rop_ForIter_Generic_Tail0_Rest1;
             rop_ForIter_Generic_Tail0_1:
-            ROP_TAIL_PARK_FIRST(a_owned1);
-            goto rop_ForIter_Generic_Tail0_Rest2;
-            rop_ForIter_Generic_Tail0_2:
-            ROP_TAIL_PARK_FIRST(old_item);
-            goto rop_ForIter_Generic_Tail0_Rest3;
-            rop_ForIter_Generic_Tail0_3:
             ROP_TAIL_PARK_FIRST(old_pair_cursor);
-            goto rop_ForIter_Generic_Tail0_Rest4;
+            goto rop_ForIter_Generic_Tail0_Rest2;
             rop_ForIter_Generic_Tail0_Rest1:
-            ROP_TAIL_PARK(a_owned1);
-            rop_ForIter_Generic_Tail0_Rest2:
-            ROP_TAIL_PARK(old_item);
-            rop_ForIter_Generic_Tail0_Rest3:
             ROP_TAIL_PARK(old_pair_cursor);
-            rop_ForIter_Generic_Tail0_Rest4:
+            rop_ForIter_Generic_Tail0_Rest2:
             ROP_TAIL_DISPATCH();
             rop_ForIter_Generic_Failed:
-            { rop_in_Cold_ForIter_Generic_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_ForIter_Generic_Failed);
-              ir_in->a_view0 = a_view0;
-              ir_in->a_owned0 = a_owned0;
-              ir_in->a_view1 = a_view1;
-              ir_in->a_owned1 = a_owned1;
-            }
-            IR_OUTLINE_GOTO(Cold_ForIter_Generic_Failed);
+            PROCESS_ERROR_AT(RAISE, 85, this_instr);
             rop_ForIter_Generic_Exhausted:
             own_pair_receiver = IR_HOME_TAKE(home_pair_receiver, B, 0);
             own_pair_cursor = IR_HOME_TAKE(home_pair_cursor, B, 1);
-            ROP_TAIL_CLOSE(a_owned0, rop_ForIter_Generic_Tail1_0);
-            ROP_TAIL_CLOSE(a_owned1, rop_ForIter_Generic_Tail1_1);
-            ROP_TAIL_CLOSE(own_pair_receiver, rop_ForIter_Generic_Tail1_2);
-            ROP_TAIL_CLOSE(own_pair_cursor, rop_ForIter_Generic_Tail1_3);
-            ROP_TAIL_CLOSE(ev, rop_ForIter_Generic_Tail1_4);
+            ROP_TAIL_CLOSE(own_pair_receiver, rop_ForIter_Generic_Tail1_0);
+            ROP_TAIL_CLOSE(own_pair_cursor, rop_ForIter_Generic_Tail1_1);
+            ROP_TAIL_CLOSE(ev, rop_ForIter_Generic_Tail1_2);
             ROP_EXIT_DRAIN_TO((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             rop_ForIter_Generic_Tail1_0:
-            ROP_TAIL_PARK_FIRST(a_owned0);
+            ROP_TAIL_PARK_FIRST(own_pair_receiver);
             goto rop_ForIter_Generic_Tail1_Rest1;
             rop_ForIter_Generic_Tail1_1:
-            ROP_TAIL_PARK_FIRST(a_owned1);
+            ROP_TAIL_PARK_FIRST(own_pair_cursor);
             goto rop_ForIter_Generic_Tail1_Rest2;
             rop_ForIter_Generic_Tail1_2:
-            ROP_TAIL_PARK_FIRST(own_pair_receiver);
-            goto rop_ForIter_Generic_Tail1_Rest3;
-            rop_ForIter_Generic_Tail1_3:
-            ROP_TAIL_PARK_FIRST(own_pair_cursor);
-            goto rop_ForIter_Generic_Tail1_Rest4;
-            rop_ForIter_Generic_Tail1_4:
             ROP_TAIL_PARK_FIRST(ev);
-            goto rop_ForIter_Generic_Tail1_Rest5;
+            goto rop_ForIter_Generic_Tail1_Rest3;
             rop_ForIter_Generic_Tail1_Rest1:
-            ROP_TAIL_PARK(a_owned1);
-            rop_ForIter_Generic_Tail1_Rest2:
-            ROP_TAIL_PARK(own_pair_receiver);
-            rop_ForIter_Generic_Tail1_Rest3:
             ROP_TAIL_PARK(own_pair_cursor);
-            rop_ForIter_Generic_Tail1_Rest4:
+            rop_ForIter_Generic_Tail1_Rest2:
             ROP_TAIL_PARK(ev);
-            rop_ForIter_Generic_Tail1_Rest5:
+            rop_ForIter_Generic_Tail1_Rest3:
             ROP_TAIL_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
         }
 
@@ -5872,13 +5298,6 @@ static_assert(sizeof(rop_in_Cold_Binary_Generic_Slots) <= IR_OUTLINE_IN_SIZE, "t
 IR_OUTLINED_FN(Cold_Binary_Generic_Slots);
 #endif
 
-typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
-} rop_in_Cold_Binary_Generic_binary_at_origin1_Failed;
-static_assert(sizeof(rop_in_Cold_Binary_Generic_binary_at_origin1_Failed) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 #ifndef IR_JIT_STENCILS
 IR_OUTLINED_FN(Cold_Binary_Generic_binary_at_origin1_Failed);
 #endif
@@ -5919,16 +5338,13 @@ IR_OUTLINED_FN(Cold_Binary_Generic_adapt_before_use_binary3_Sample) {
     int ret5;
     int adapt_before_use_binary3_ce;
     int ret6;
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
+    PyValueBorrow a0;
+    PyValueBorrow a1;
     PyValue ret7;
-    _PyRopAnchors a_all8;
-    _PyRopSrcs srcs9;
+    _PyRopSrcs srcs8;
     double float_result2_v;
-    PyValue out10;
-    PyValue ret11;
+    PyValue out9;
+    PyValue ret10;
     PyValue inline_result;
     PyValue z;
     PyValue binary_at_origin1_value;
@@ -6059,10 +5475,10 @@ IR_OUTLINED_FN(Cold_Binary_Generic_adapt_before_use_binary3_Sample) {
     IR_OUTLINE_GOTO(Cold_Binary_Generic_Slots);
     rop_Binary_Generic_Float:
     float_result2_v = _PyRop_FloatValue((uint32_t)IR_D(ir_word), PyValue_NumberAsDouble(l), PyValue_NumberAsDouble(r));
-    if (!_PyValue_FloatWord(float_result2_v, &out10)) {
+    if (!_PyValue_FloatWord(float_result2_v, &out9)) {
         goto rop_Binary_Generic_float_result2_NaN;
     }
-    float_result2_z = out10;
+    float_result2_z = out9;
     inline_result = float_result2_z;
     goto rop_Binary_Generic_Inline;
     rop_Binary_Generic_float_result2_NaN:
@@ -6104,16 +5520,13 @@ IR_OUTLINED_FN(Cold_Binary_Generic_Slots) {
     int ret5;
     int adapt_before_use_binary3_ce;
     int ret6;
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
+    PyValueBorrow a0;
+    PyValueBorrow a1;
     PyValue ret7;
-    _PyRopAnchors a_all8;
-    _PyRopSrcs srcs9;
+    _PyRopSrcs srcs8;
     double float_result2_v;
-    PyValue out10;
-    PyValue ret11;
+    PyValue out9;
+    PyValue ret10;
     PyValue inline_result;
     PyValue z;
     PyValue binary_at_origin1_value;
@@ -6124,13 +5537,11 @@ IR_OUTLINED_FN(Cold_Binary_Generic_Slots) {
     }
     goto rop_Binary_Generic_Slots;
     rop_Binary_Generic_Slots:
-    a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
-    a_owned0 = (ir_word & IR_F_LOCAL_B) ? PyValue_DUP(a_view0) : PyValue_NULL;
-    a_view1 = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-    a_owned1 = (ir_word & IR_F_LOCAL_C) ? PyValue_DUP(a_view1) : PyValue_NULL;
+    a0 = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
+    a1 = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
     IR_PUBLISH_IP();
     IR_STUB_ESCAPE();
-    ret7 = _PyEval_value_binary_op((uint32_t)IR_D(ir_word), a_view0, a_view1);
+    ret7 = _PyEval_value_binary_op((uint32_t)IR_D(ir_word), a0, a1);
     if (PyValue_IsNull(ret7)) {
         goto rop_Binary_Generic_binary_at_origin1_Failed;
     }
@@ -6145,45 +5556,27 @@ IR_OUTLINED_FN(Cold_Binary_Generic_Slots) {
     old_dst = IR_HOME_LOAD(home_dst, A, 0);
     IR_HOME_WRITE(home_dst, A, 0, z);
     _PyValue_CheckHome(*home_dst);
-    ROP_TAIL_CLOSE(a_owned0, rop_Binary_Generic_Tail1_0);
-    ROP_TAIL_CLOSE(a_owned1, rop_Binary_Generic_Tail1_1);
-    ROP_TAIL_CLOSE(own_y, rop_Binary_Generic_Tail1_2);
-    ROP_TAIL_CLOSE(own_x, rop_Binary_Generic_Tail1_3);
-    ROP_TAIL_CLOSE(old_dst, rop_Binary_Generic_Tail1_4);
+    ROP_TAIL_CLOSE(own_y, rop_Binary_Generic_Tail1_0);
+    ROP_TAIL_CLOSE(own_x, rop_Binary_Generic_Tail1_1);
+    ROP_TAIL_CLOSE(old_dst, rop_Binary_Generic_Tail1_2);
     ROP_EXIT_DRAIN();
     IR_OUTLINE_DISPATCH();
     rop_Binary_Generic_Tail1_0:
-    ROP_TAIL_PARK_FIRST(a_owned0);
+    ROP_TAIL_PARK_FIRST(own_y);
     goto rop_Binary_Generic_Tail1_Rest1;
     rop_Binary_Generic_Tail1_1:
-    ROP_TAIL_PARK_FIRST(a_owned1);
+    ROP_TAIL_PARK_FIRST(own_x);
     goto rop_Binary_Generic_Tail1_Rest2;
     rop_Binary_Generic_Tail1_2:
-    ROP_TAIL_PARK_FIRST(own_y);
-    goto rop_Binary_Generic_Tail1_Rest3;
-    rop_Binary_Generic_Tail1_3:
-    ROP_TAIL_PARK_FIRST(own_x);
-    goto rop_Binary_Generic_Tail1_Rest4;
-    rop_Binary_Generic_Tail1_4:
     ROP_TAIL_PARK_FIRST(old_dst);
-    goto rop_Binary_Generic_Tail1_Rest5;
+    goto rop_Binary_Generic_Tail1_Rest3;
     rop_Binary_Generic_Tail1_Rest1:
-    ROP_TAIL_PARK(a_owned1);
-    rop_Binary_Generic_Tail1_Rest2:
-    ROP_TAIL_PARK(own_y);
-    rop_Binary_Generic_Tail1_Rest3:
     ROP_TAIL_PARK(own_x);
-    rop_Binary_Generic_Tail1_Rest4:
+    rop_Binary_Generic_Tail1_Rest2:
     ROP_TAIL_PARK(old_dst);
-    rop_Binary_Generic_Tail1_Rest5:
+    rop_Binary_Generic_Tail1_Rest3:
     ROP_TAIL_DISPATCH();
     rop_Binary_Generic_binary_at_origin1_Failed:
-    { rop_in_Cold_Binary_Generic_binary_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_Binary_Generic_binary_at_origin1_Failed);
-      ir_in->a_view0 = a_view0;
-      ir_in->a_owned0 = a_owned0;
-      ir_in->a_view1 = a_view1;
-      ir_in->a_owned1 = a_owned1;
-    }
     IR_OUTLINE_GOTO(Cold_Binary_Generic_binary_at_origin1_Failed);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_Binary_Generic_Slots)
@@ -6215,31 +5608,21 @@ IR_OUTLINED_FN(Cold_Binary_Generic_binary_at_origin1_Failed) {
     int ret5;
     int adapt_before_use_binary3_ce;
     int ret6;
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
+    PyValueBorrow a0;
+    PyValueBorrow a1;
     PyValue ret7;
-    _PyRopAnchors a_all8;
-    _PyRopSrcs srcs9;
+    _PyRopSrcs srcs8;
     double float_result2_v;
-    PyValue out10;
-    PyValue ret11;
+    PyValue out9;
+    PyValue ret10;
     PyValue inline_result;
     PyValue z;
     PyValue binary_at_origin1_value;
     PyValue float_result2_z;
-    { const rop_in_Cold_Binary_Generic_binary_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_Binary_Generic_binary_at_origin1_Failed);
-      a_view0 = ir_in->a_view0;
-      a_owned0 = ir_in->a_owned0;
-      a_view1 = ir_in->a_view1;
-      a_owned1 = ir_in->a_owned1;
-    }
     goto rop_Binary_Generic_binary_at_origin1_Failed;
     rop_Binary_Generic_binary_at_origin1_Failed:
-    a_all8 = (_PyRopAnchors){2, {a_view0, a_view1}, {a_owned0, a_owned1}};
-    srcs9 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_C), !!(ir_word & IR_F_LOCAL_B)}, {home_y, home_x}};
-    _PyRop_RetireFailedCall(&a_all8, &srcs9);
+    srcs8 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_C), !!(ir_word & IR_F_LOCAL_B)}, {home_y, home_x}};
+    _PyRop_RetireFailedCall(&srcs8);
     PROCESS_ERROR_AT(RAISE, 23, this_instr);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_Binary_Generic_binary_at_origin1_Failed)
@@ -6271,16 +5654,13 @@ IR_OUTLINED_FN(Cold_Binary_Generic_float_result2_NaN) {
     int ret5;
     int adapt_before_use_binary3_ce;
     int ret6;
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
+    PyValueBorrow a0;
+    PyValueBorrow a1;
     PyValue ret7;
-    _PyRopAnchors a_all8;
-    _PyRopSrcs srcs9;
+    _PyRopSrcs srcs8;
     double float_result2_v;
-    PyValue out10;
-    PyValue ret11;
+    PyValue out9;
+    PyValue ret10;
     PyValue inline_result;
     PyValue z;
     PyValue binary_at_origin1_value;
@@ -6328,9 +5708,9 @@ IR_OUTLINED_FN(Cold_Binary_Generic_float_result2_NaN) {
     goto rop_Binary_Generic_Inline;
     rop_Binary_Generic_float_result2_NaN:
     IR_PUBLISH_IP();
-    ret11 = PyValue_FromDouble(float_result2_v);
-    if (!PyValue_IsNull(ret11)) {
-        float_result2_z = ret11;
+    ret10 = PyValue_FromDouble(float_result2_v);
+    if (!PyValue_IsNull(ret10)) {
+        float_result2_z = ret10;
         goto rop_Binary_Generic_float_result2_Done;
     }
     PROCESS_ERROR_AT(RAISE, 21, this_instr);
@@ -6365,16 +5745,13 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Generic_float_result2_NaN)
             int ret5;
             int adapt_before_use_binary3_ce;
             int ret6;
-            PyValueBorrow a_view0;
-            PyValue a_owned0;
-            PyValueBorrow a_view1;
-            PyValue a_owned1;
+            PyValueBorrow a0;
+            PyValueBorrow a1;
             PyValue ret7;
-            _PyRopAnchors a_all8;
-            _PyRopSrcs srcs9;
+            _PyRopSrcs srcs8;
             double float_result2_v;
-            PyValue out10;
-            PyValue ret11;
+            PyValue out9;
+            PyValue ret10;
             PyValue inline_result;
             PyValue z;
             PyValue binary_at_origin1_value;
@@ -6439,10 +5816,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Generic_float_result2_NaN)
             IR_OUTLINE_GOTO(Cold_Binary_Generic_Slots);
             rop_Binary_Generic_Float:
             float_result2_v = _PyRop_FloatValue((uint32_t)IR_D(ir_word), PyValue_NumberAsDouble(l), PyValue_NumberAsDouble(r));
-            if (!_PyValue_FloatWord(float_result2_v, &out10)) {
+            if (!_PyValue_FloatWord(float_result2_v, &out9)) {
                 goto rop_Binary_Generic_float_result2_NaN;
             }
-            float_result2_z = out10;
+            float_result2_z = out9;
             inline_result = float_result2_z;
             goto rop_Binary_Generic_Inline;
             rop_Binary_Generic_float_result2_NaN:
@@ -6460,13 +5837,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Generic_float_result2_NaN)
 IR_OUTLINED_FN(Cold_AppendText_Generic_adapt_before_use_append2_Sample);
 #endif
 
-typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
-} rop_in_Cold_AppendText_Generic_binary_at_origin1_Failed;
-static_assert(sizeof(rop_in_Cold_AppendText_Generic_binary_at_origin1_Failed) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 #ifndef IR_JIT_STENCILS
 IR_OUTLINED_FN(Cold_AppendText_Generic_binary_at_origin1_Failed);
 #endif
@@ -6479,12 +5849,10 @@ IR_OUTLINED_FN(Cold_AppendText_Generic_adapt_before_use_append2_Sample) {
     _PyIRWord *const this_instr = next_instr;
     (void)this_instr;
     next_instr += 2;
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
     PyValue *const home_x = &IR_SLOT(IR_B(ir_word));
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
+    PyValueBorrow a0;
     PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
+    PyValueBorrow a1;
     PyValue ret1;
     PyValue own_x = PyValue_NULL;
     PyValue own_y = PyValue_NULL;
@@ -6498,20 +5866,17 @@ IR_OUTLINED_FN(Cold_AppendText_Generic_adapt_before_use_append2_Sample) {
     int ret4;
     int adapt_before_use_append2_ce;
     int ret5;
-    _PyRopAnchors a_all6;
-    _PyRopSrcs srcs7;
+    _PyRopSrcs srcs6;
     PyValue z;
     PyValue binary_at_origin1_value;
     goto rop_AppendText_Generic_adapt_before_use_append2_Sample;
     rop_AppendText_Generic_adapt_before_use_append2_Run:
     rop_AppendText_Generic_Run:
-    a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
-    a_owned0 = (ir_word & IR_F_LOCAL_B) ? PyValue_DUP(a_view0) : PyValue_NULL;
-    a_view1 = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-    a_owned1 = (ir_word & IR_F_LOCAL_C) ? PyValue_DUP(a_view1) : PyValue_NULL;
+    a0 = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
+    a1 = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
     IR_PUBLISH_IP();
     IR_STUB_ESCAPE();
-    ret1 = _PyEval_value_binary_op((uint32_t)IR_D(ir_word), a_view0, a_view1);
+    ret1 = _PyEval_value_binary_op((uint32_t)IR_D(ir_word), a0, a1);
     if (PyValue_IsNull(ret1)) {
         goto rop_AppendText_Generic_binary_at_origin1_Failed;
     }
@@ -6526,37 +5891,25 @@ IR_OUTLINED_FN(Cold_AppendText_Generic_adapt_before_use_append2_Sample) {
     old_dst = IR_HOME_LOAD(home_dst, A, 0);
     IR_HOME_WRITE(home_dst, A, 0, z);
     _PyValue_CheckHome(*home_dst);
-    ROP_TAIL_CLOSE(a_owned0, rop_AppendText_Generic_Tail0_0);
-    ROP_TAIL_CLOSE(a_owned1, rop_AppendText_Generic_Tail0_1);
-    ROP_TAIL_CLOSE(own_y, rop_AppendText_Generic_Tail0_2);
-    ROP_TAIL_CLOSE(own_x, rop_AppendText_Generic_Tail0_3);
-    ROP_TAIL_CLOSE(old_dst, rop_AppendText_Generic_Tail0_4);
+    ROP_TAIL_CLOSE(own_y, rop_AppendText_Generic_Tail0_0);
+    ROP_TAIL_CLOSE(own_x, rop_AppendText_Generic_Tail0_1);
+    ROP_TAIL_CLOSE(old_dst, rop_AppendText_Generic_Tail0_2);
     ROP_EXIT_DRAIN();
     IR_OUTLINE_DISPATCH();
     rop_AppendText_Generic_Tail0_0:
-    ROP_TAIL_PARK_FIRST(a_owned0);
+    ROP_TAIL_PARK_FIRST(own_y);
     goto rop_AppendText_Generic_Tail0_Rest1;
     rop_AppendText_Generic_Tail0_1:
-    ROP_TAIL_PARK_FIRST(a_owned1);
+    ROP_TAIL_PARK_FIRST(own_x);
     goto rop_AppendText_Generic_Tail0_Rest2;
     rop_AppendText_Generic_Tail0_2:
-    ROP_TAIL_PARK_FIRST(own_y);
-    goto rop_AppendText_Generic_Tail0_Rest3;
-    rop_AppendText_Generic_Tail0_3:
-    ROP_TAIL_PARK_FIRST(own_x);
-    goto rop_AppendText_Generic_Tail0_Rest4;
-    rop_AppendText_Generic_Tail0_4:
     ROP_TAIL_PARK_FIRST(old_dst);
-    goto rop_AppendText_Generic_Tail0_Rest5;
+    goto rop_AppendText_Generic_Tail0_Rest3;
     rop_AppendText_Generic_Tail0_Rest1:
-    ROP_TAIL_PARK(a_owned1);
-    rop_AppendText_Generic_Tail0_Rest2:
-    ROP_TAIL_PARK(own_y);
-    rop_AppendText_Generic_Tail0_Rest3:
     ROP_TAIL_PARK(own_x);
-    rop_AppendText_Generic_Tail0_Rest4:
+    rop_AppendText_Generic_Tail0_Rest2:
     ROP_TAIL_PARK(old_dst);
-    rop_AppendText_Generic_Tail0_Rest5:
+    rop_AppendText_Generic_Tail0_Rest3:
     ROP_TAIL_DISPATCH();
     rop_AppendText_Generic_adapt_before_use_append2_Sample:
     _PyRop_RecordOperands(((_PyFbBinary *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff))), PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0)), PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0)));
@@ -6627,12 +5980,6 @@ IR_OUTLINED_FN(Cold_AppendText_Generic_adapt_before_use_append2_Sample) {
     _PyRop_Backoff(&((_PyFbBinary *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff)))->h);
     goto rop_AppendText_Generic_Run;
     rop_AppendText_Generic_binary_at_origin1_Failed:
-    { rop_in_Cold_AppendText_Generic_binary_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_AppendText_Generic_binary_at_origin1_Failed);
-      ir_in->a_view0 = a_view0;
-      ir_in->a_owned0 = a_owned0;
-      ir_in->a_view1 = a_view1;
-      ir_in->a_owned1 = a_owned1;
-    }
     IR_OUTLINE_GOTO(Cold_AppendText_Generic_binary_at_origin1_Failed);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_AppendText_Generic_adapt_before_use_append2_Sample)
@@ -6646,12 +5993,10 @@ IR_OUTLINED_FN(Cold_AppendText_Generic_binary_at_origin1_Failed) {
     _PyIRWord *const this_instr = next_instr;
     (void)this_instr;
     next_instr += 2;
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
     PyValue *const home_x = &IR_SLOT(IR_B(ir_word));
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
+    PyValueBorrow a0;
     PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
+    PyValueBorrow a1;
     PyValue ret1;
     PyValue own_x = PyValue_NULL;
     PyValue own_y = PyValue_NULL;
@@ -6665,21 +6010,13 @@ IR_OUTLINED_FN(Cold_AppendText_Generic_binary_at_origin1_Failed) {
     int ret4;
     int adapt_before_use_append2_ce;
     int ret5;
-    _PyRopAnchors a_all6;
-    _PyRopSrcs srcs7;
+    _PyRopSrcs srcs6;
     PyValue z;
     PyValue binary_at_origin1_value;
-    { const rop_in_Cold_AppendText_Generic_binary_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_AppendText_Generic_binary_at_origin1_Failed);
-      a_view0 = ir_in->a_view0;
-      a_owned0 = ir_in->a_owned0;
-      a_view1 = ir_in->a_view1;
-      a_owned1 = ir_in->a_owned1;
-    }
     goto rop_AppendText_Generic_binary_at_origin1_Failed;
     rop_AppendText_Generic_binary_at_origin1_Failed:
-    a_all6 = (_PyRopAnchors){2, {a_view0, a_view1}, {a_owned0, a_owned1}};
-    srcs7 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_C), !!(ir_word & IR_F_LOCAL_B)}, {home_y, home_x}};
-    _PyRop_RetireFailedCall(&a_all6, &srcs7);
+    srcs6 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_C), !!(ir_word & IR_F_LOCAL_B)}, {home_y, home_x}};
+    _PyRop_RetireFailedCall(&srcs6);
     PROCESS_ERROR_AT(RAISE, 10, this_instr);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_AppendText_Generic_binary_at_origin1_Failed)
@@ -6694,12 +6031,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_AppendText_Generic_binary_at_origin1_Failed)
             IR_PUBLISH_IP_ENTRY();
             next_instr += 2;
             INSTRUCTION_STATS(ROP_HANDLER_AppendText_Generic);
-            PyValueBorrow a_view0;
-            PyValue a_owned0;
             PyValue *const home_x = &IR_SLOT(IR_B(ir_word));
-            PyValueBorrow a_view1;
-            PyValue a_owned1;
+            PyValueBorrow a0;
             PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
+            PyValueBorrow a1;
             PyValue ret1;
             PyValue own_x = PyValue_NULL;
             PyValue own_y = PyValue_NULL;
@@ -6713,20 +6048,17 @@ IR_OUTLINED_JIT_ENTRY(Cold_AppendText_Generic_binary_at_origin1_Failed)
             int ret4;
             int adapt_before_use_append2_ce;
             int ret5;
-            _PyRopAnchors a_all6;
-            _PyRopSrcs srcs7;
+            _PyRopSrcs srcs6;
             PyValue z;
             PyValue binary_at_origin1_value;
             if (!_PyFb_TickQuiet(&((_PyFbBinary *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff)))->h)) {
                 goto rop_AppendText_Generic_adapt_before_use_append2_Sample;
             }
-            a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
-            a_owned0 = (ir_word & IR_F_LOCAL_B) ? PyValue_DUP(a_view0) : PyValue_NULL;
-            a_view1 = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-            a_owned1 = (ir_word & IR_F_LOCAL_C) ? PyValue_DUP(a_view1) : PyValue_NULL;
+            a0 = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
+            a1 = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
             IR_PUBLISH_IP();
             IR_STUB_ESCAPE();
-            ret1 = _PyEval_value_binary_op((uint32_t)IR_D(ir_word), a_view0, a_view1);
+            ret1 = _PyEval_value_binary_op((uint32_t)IR_D(ir_word), a0, a1);
             if (PyValue_IsNull(ret1)) {
                 goto rop_AppendText_Generic_binary_at_origin1_Failed;
             }
@@ -6741,47 +6073,29 @@ IR_OUTLINED_JIT_ENTRY(Cold_AppendText_Generic_binary_at_origin1_Failed)
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
-            ROP_TAIL_CLOSE(a_owned0, rop_AppendText_Generic_Tail0_0);
-            ROP_TAIL_CLOSE(a_owned1, rop_AppendText_Generic_Tail0_1);
-            ROP_TAIL_CLOSE(own_y, rop_AppendText_Generic_Tail0_2);
-            ROP_TAIL_CLOSE(own_x, rop_AppendText_Generic_Tail0_3);
-            ROP_TAIL_CLOSE(old_dst, rop_AppendText_Generic_Tail0_4);
+            ROP_TAIL_CLOSE(own_y, rop_AppendText_Generic_Tail0_0);
+            ROP_TAIL_CLOSE(own_x, rop_AppendText_Generic_Tail0_1);
+            ROP_TAIL_CLOSE(old_dst, rop_AppendText_Generic_Tail0_2);
             ROP_EXIT_DRAIN();
             DISPATCH();
             rop_AppendText_Generic_Tail0_0:
-            ROP_TAIL_PARK_FIRST(a_owned0);
+            ROP_TAIL_PARK_FIRST(own_y);
             goto rop_AppendText_Generic_Tail0_Rest1;
             rop_AppendText_Generic_Tail0_1:
-            ROP_TAIL_PARK_FIRST(a_owned1);
+            ROP_TAIL_PARK_FIRST(own_x);
             goto rop_AppendText_Generic_Tail0_Rest2;
             rop_AppendText_Generic_Tail0_2:
-            ROP_TAIL_PARK_FIRST(own_y);
-            goto rop_AppendText_Generic_Tail0_Rest3;
-            rop_AppendText_Generic_Tail0_3:
-            ROP_TAIL_PARK_FIRST(own_x);
-            goto rop_AppendText_Generic_Tail0_Rest4;
-            rop_AppendText_Generic_Tail0_4:
             ROP_TAIL_PARK_FIRST(old_dst);
-            goto rop_AppendText_Generic_Tail0_Rest5;
+            goto rop_AppendText_Generic_Tail0_Rest3;
             rop_AppendText_Generic_Tail0_Rest1:
-            ROP_TAIL_PARK(a_owned1);
-            rop_AppendText_Generic_Tail0_Rest2:
-            ROP_TAIL_PARK(own_y);
-            rop_AppendText_Generic_Tail0_Rest3:
             ROP_TAIL_PARK(own_x);
-            rop_AppendText_Generic_Tail0_Rest4:
+            rop_AppendText_Generic_Tail0_Rest2:
             ROP_TAIL_PARK(old_dst);
-            rop_AppendText_Generic_Tail0_Rest5:
+            rop_AppendText_Generic_Tail0_Rest3:
             ROP_TAIL_DISPATCH();
             rop_AppendText_Generic_adapt_before_use_append2_Sample:
             IR_OUTLINE_GOTO(Cold_AppendText_Generic_adapt_before_use_append2_Sample);
             rop_AppendText_Generic_binary_at_origin1_Failed:
-            { rop_in_Cold_AppendText_Generic_binary_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_AppendText_Generic_binary_at_origin1_Failed);
-              ir_in->a_view0 = a_view0;
-              ir_in->a_owned0 = a_owned0;
-              ir_in->a_view1 = a_view1;
-              ir_in->a_owned1 = a_owned1;
-            }
             IR_OUTLINE_GOTO(Cold_AppendText_Generic_binary_at_origin1_Failed);
         }
 
@@ -6791,19 +6105,6 @@ typedef struct __attribute__((__may_alias__)) {
 static_assert(sizeof(rop_in_Cold_Send_Generic_adapt_before_use_send1_Sample) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 #ifndef IR_JIT_STENCILS
 IR_OUTLINED_FN(Cold_Send_Generic_adapt_before_use_send1_Sample);
-#endif
-
-typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
-    PyValueBorrow a_view2;
-    PyValue a_owned2;
-} rop_in_Cold_Send_Generic_Failed;
-static_assert(sizeof(rop_in_Cold_Send_Generic_Failed) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
-#ifndef IR_JIT_STENCILS
-IR_OUTLINED_FN(Cold_Send_Generic_Failed);
 #endif
 
 #ifndef IR_JIT_STENCILS
@@ -6830,20 +6131,15 @@ IR_OUTLINED_FN(Cold_Send_Generic_adapt_before_use_send1_Sample) {
     int ret2;
     int adapt_before_use_send1_c_async;
     int ret3;
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
-    PyValueBorrow a_view2;
-    PyValue a_owned2;
+    PyValueBorrow a0;
+    PyValueBorrow a1;
+    PyValueBorrow a2;
     PyValue out4;
     _PyStatusValue ret5;
     PyValue arg6;
     PyValue arg7;
     PyValue old_send_cursor;
     PyValue old_send_value;
-    _PyRopAnchors a_all8;
-    _PyRopSrcs srcs9;
     PyValue own_send_receiver = PyValue_NULL;
     PyValue own_send_cursor = PyValue_NULL;
     PyValue own_send_value = PyValue_NULL;
@@ -6923,15 +6219,12 @@ IR_OUTLINED_FN(Cold_Send_Generic_adapt_before_use_send1_Sample) {
     _PyRop_Backoff(&((_PyFbUnary *)IR_FB(IR_C(ir_word)))->h);
     goto rop_Send_Generic_Run;
     rop_Send_Generic_Step:
-    a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_send_receiver, B, 0));
-    a_owned0 = PyValue_NULL;
-    a_view1 = PyValue_Borrow(IR_HOME_LOAD(home_send_cursor, B, 1));
-    a_owned1 = PyValue_NULL;
-    a_view2 = PyValue_Borrow(IR_HOME_LOAD(home_send_value, B, 2));
-    a_owned2 = PyValue_NULL;
+    a0 = PyValue_Borrow(IR_HOME_LOAD(home_send_receiver, B, 0));
+    a1 = PyValue_Borrow(IR_HOME_LOAD(home_send_cursor, B, 1));
+    a2 = PyValue_Borrow(IR_HOME_LOAD(home_send_value, B, 2));
     IR_PUBLISH_IP();
     IR_STUB_ESCAPE();
-    ret5 = _PyRop_SendStep(tstate, frame, a_view0, a_view1, a_view2, &out4);
+    ret5 = _PyRop_SendStep(tstate, frame, a0, a1, a2, &out4);
     if (ret5.status == 0) {
         rv = ret5.value;
         goto rop_Send_Generic_Done;
@@ -6949,48 +6242,22 @@ IR_OUTLINED_FN(Cold_Send_Generic_adapt_before_use_send1_Sample) {
     _PyValue_CheckTemp(*home_send_cursor);
     IR_HOME_WRITE(home_send_value, B, 2, y);
     _PyValue_CheckHome(*home_send_value);
-    ROP_TAIL_CLOSE(a_owned0, rop_Send_Generic_Tail0_0);
-    ROP_TAIL_CLOSE(a_owned1, rop_Send_Generic_Tail0_1);
-    ROP_TAIL_CLOSE(a_owned2, rop_Send_Generic_Tail0_2);
-    ROP_TAIL_CLOSE(old_send_cursor, rop_Send_Generic_Tail0_3);
-    ROP_TAIL_CLOSE(old_send_value, rop_Send_Generic_Tail0_4);
+    ROP_TAIL_CLOSE(old_send_cursor, rop_Send_Generic_Tail0_0);
+    ROP_TAIL_CLOSE(old_send_value, rop_Send_Generic_Tail0_1);
     ROP_EXIT_DRAIN();
     IR_OUTLINE_DISPATCH();
     rop_Send_Generic_Tail0_0:
-    ROP_TAIL_PARK_FIRST(a_owned0);
+    ROP_TAIL_PARK_FIRST(old_send_cursor);
     goto rop_Send_Generic_Tail0_Rest1;
     rop_Send_Generic_Tail0_1:
-    ROP_TAIL_PARK_FIRST(a_owned1);
-    goto rop_Send_Generic_Tail0_Rest2;
-    rop_Send_Generic_Tail0_2:
-    ROP_TAIL_PARK_FIRST(a_owned2);
-    goto rop_Send_Generic_Tail0_Rest3;
-    rop_Send_Generic_Tail0_3:
-    ROP_TAIL_PARK_FIRST(old_send_cursor);
-    goto rop_Send_Generic_Tail0_Rest4;
-    rop_Send_Generic_Tail0_4:
     ROP_TAIL_PARK_FIRST(old_send_value);
-    goto rop_Send_Generic_Tail0_Rest5;
+    goto rop_Send_Generic_Tail0_Rest2;
     rop_Send_Generic_Tail0_Rest1:
-    ROP_TAIL_PARK(a_owned1);
-    rop_Send_Generic_Tail0_Rest2:
-    ROP_TAIL_PARK(a_owned2);
-    rop_Send_Generic_Tail0_Rest3:
-    ROP_TAIL_PARK(old_send_cursor);
-    rop_Send_Generic_Tail0_Rest4:
     ROP_TAIL_PARK(old_send_value);
-    rop_Send_Generic_Tail0_Rest5:
+    rop_Send_Generic_Tail0_Rest2:
     ROP_TAIL_DISPATCH();
     rop_Send_Generic_Failed:
-    { rop_in_Cold_Send_Generic_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_Send_Generic_Failed);
-      ir_in->a_view0 = a_view0;
-      ir_in->a_owned0 = a_owned0;
-      ir_in->a_view1 = a_view1;
-      ir_in->a_owned1 = a_owned1;
-      ir_in->a_view2 = a_view2;
-      ir_in->a_owned2 = a_owned2;
-    }
-    IR_OUTLINE_GOTO(Cold_Send_Generic_Failed);
+    PROCESS_ERROR_AT(RAISE, 166, this_instr);
     rop_Send_Generic_Done:
     own_send_receiver = IR_HOME_TAKE(home_send_receiver, B, 0);
     own_send_cursor = IR_HOME_TAKE(home_send_cursor, B, 1);
@@ -6998,116 +6265,34 @@ IR_OUTLINED_FN(Cold_Send_Generic_adapt_before_use_send1_Sample) {
     old_completed = IR_HOME_LOAD(home_completed, A, 0);
     IR_HOME_WRITE(home_completed, A, 0, rv);
     _PyValue_CheckHome(*home_completed);
-    ROP_TAIL_CLOSE(a_owned0, rop_Send_Generic_Tail1_0);
-    ROP_TAIL_CLOSE(a_owned1, rop_Send_Generic_Tail1_1);
-    ROP_TAIL_CLOSE(a_owned2, rop_Send_Generic_Tail1_2);
-    ROP_TAIL_CLOSE(own_send_receiver, rop_Send_Generic_Tail1_3);
-    ROP_TAIL_CLOSE(own_send_cursor, rop_Send_Generic_Tail1_4);
-    ROP_TAIL_CLOSE(own_send_value, rop_Send_Generic_Tail1_5);
-    ROP_TAIL_CLOSE(old_completed, rop_Send_Generic_Tail1_6);
+    ROP_TAIL_CLOSE(own_send_receiver, rop_Send_Generic_Tail1_0);
+    ROP_TAIL_CLOSE(own_send_cursor, rop_Send_Generic_Tail1_1);
+    ROP_TAIL_CLOSE(own_send_value, rop_Send_Generic_Tail1_2);
+    ROP_TAIL_CLOSE(old_completed, rop_Send_Generic_Tail1_3);
     ROP_EXIT_DRAIN_TO((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
     IR_OUTLINE_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
     rop_Send_Generic_Tail1_0:
-    ROP_TAIL_PARK_FIRST(a_owned0);
+    ROP_TAIL_PARK_FIRST(own_send_receiver);
     goto rop_Send_Generic_Tail1_Rest1;
     rop_Send_Generic_Tail1_1:
-    ROP_TAIL_PARK_FIRST(a_owned1);
+    ROP_TAIL_PARK_FIRST(own_send_cursor);
     goto rop_Send_Generic_Tail1_Rest2;
     rop_Send_Generic_Tail1_2:
-    ROP_TAIL_PARK_FIRST(a_owned2);
+    ROP_TAIL_PARK_FIRST(own_send_value);
     goto rop_Send_Generic_Tail1_Rest3;
     rop_Send_Generic_Tail1_3:
-    ROP_TAIL_PARK_FIRST(own_send_receiver);
-    goto rop_Send_Generic_Tail1_Rest4;
-    rop_Send_Generic_Tail1_4:
-    ROP_TAIL_PARK_FIRST(own_send_cursor);
-    goto rop_Send_Generic_Tail1_Rest5;
-    rop_Send_Generic_Tail1_5:
-    ROP_TAIL_PARK_FIRST(own_send_value);
-    goto rop_Send_Generic_Tail1_Rest6;
-    rop_Send_Generic_Tail1_6:
     ROP_TAIL_PARK_FIRST(old_completed);
-    goto rop_Send_Generic_Tail1_Rest7;
+    goto rop_Send_Generic_Tail1_Rest4;
     rop_Send_Generic_Tail1_Rest1:
-    ROP_TAIL_PARK(a_owned1);
-    rop_Send_Generic_Tail1_Rest2:
-    ROP_TAIL_PARK(a_owned2);
-    rop_Send_Generic_Tail1_Rest3:
-    ROP_TAIL_PARK(own_send_receiver);
-    rop_Send_Generic_Tail1_Rest4:
     ROP_TAIL_PARK(own_send_cursor);
-    rop_Send_Generic_Tail1_Rest5:
+    rop_Send_Generic_Tail1_Rest2:
     ROP_TAIL_PARK(own_send_value);
-    rop_Send_Generic_Tail1_Rest6:
+    rop_Send_Generic_Tail1_Rest3:
     ROP_TAIL_PARK(old_completed);
-    rop_Send_Generic_Tail1_Rest7:
+    rop_Send_Generic_Tail1_Rest4:
     ROP_TAIL_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
 }
 IR_OUTLINED_JIT_ENTRY(Cold_Send_Generic_adapt_before_use_send1_Sample)
-#endif
-
-#ifndef IR_JIT_STENCILS
-IR_OUTLINED_FN(Cold_Send_Generic_Failed) {
-    // Send.Generic: the cold region from rop_Send_Generic_Failed
-    int opcode = ROP_HANDLER_Send_Generic;
-    (void)opcode;
-    _PyIRWord *const this_instr = next_instr;
-    (void)this_instr;
-    next_instr += 1;
-    PyValue *const home_send_receiver = &IR_SLOT(IR_B(ir_word));
-    PyValueBorrow adapt_before_use_send1_g;
-    PyValue *const home_send_value = &IR_SLOT((IR_B(ir_word) + 2));
-    PyValueBorrow adapt_before_use_send1_v;
-    PyValue *const home_send_cursor = &IR_SLOT((IR_B(ir_word) + 1));
-    PyValueBorrow adapt_before_use_send1_c;
-    bool won;
-    PyValueBorrow g;
-    PyValue sent;
-    _PyInterpreterFrame * c;
-    int adapt_before_use_send1_c_gen;
-    int ret1;
-    int adapt_before_use_send1_c_virtual;
-    int ret2;
-    int adapt_before_use_send1_c_async;
-    int ret3;
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
-    PyValueBorrow a_view2;
-    PyValue a_owned2;
-    PyValue out4;
-    _PyStatusValue ret5;
-    PyValue arg6;
-    PyValue arg7;
-    PyValue old_send_cursor;
-    PyValue old_send_value;
-    _PyRopAnchors a_all8;
-    _PyRopSrcs srcs9;
-    PyValue own_send_receiver = PyValue_NULL;
-    PyValue own_send_cursor = PyValue_NULL;
-    PyValue own_send_value = PyValue_NULL;
-    PyValue old_completed;
-    PyValue *const home_completed = &IR_SLOT(IR_A(ir_word));
-    PyValue y;
-    PyValue nc;
-    PyValue rv;
-    { const rop_in_Cold_Send_Generic_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_Send_Generic_Failed);
-      a_view0 = ir_in->a_view0;
-      a_owned0 = ir_in->a_owned0;
-      a_view1 = ir_in->a_view1;
-      a_owned1 = ir_in->a_owned1;
-      a_view2 = ir_in->a_view2;
-      a_owned2 = ir_in->a_owned2;
-    }
-    goto rop_Send_Generic_Failed;
-    rop_Send_Generic_Failed:
-    a_all8 = (_PyRopAnchors){3, {a_view0, a_view1, a_view2}, {a_owned0, a_owned1, a_owned2}};
-    srcs9 = (_PyRopSrcs){frame, 0, {}, {}};
-    _PyRop_RetireFailedCall(&a_all8, &srcs9);
-    PROCESS_ERROR_AT(RAISE, 166, this_instr);
-}
-IR_OUTLINED_JIT_ENTRY(Cold_Send_Generic_Failed)
 #endif
 
         TARGET(Send_Generic) {
@@ -7135,20 +6320,15 @@ IR_OUTLINED_JIT_ENTRY(Cold_Send_Generic_Failed)
             int ret2;
             int adapt_before_use_send1_c_async;
             int ret3;
-            PyValueBorrow a_view0;
-            PyValue a_owned0;
-            PyValueBorrow a_view1;
-            PyValue a_owned1;
-            PyValueBorrow a_view2;
-            PyValue a_owned2;
+            PyValueBorrow a0;
+            PyValueBorrow a1;
+            PyValueBorrow a2;
             PyValue out4;
             _PyStatusValue ret5;
             PyValue arg6;
             PyValue arg7;
             PyValue old_send_cursor;
             PyValue old_send_value;
-            _PyRopAnchors a_all8;
-            _PyRopSrcs srcs9;
             PyValue own_send_receiver = PyValue_NULL;
             PyValue own_send_cursor = PyValue_NULL;
             PyValue own_send_value = PyValue_NULL;
@@ -7180,15 +6360,12 @@ IR_OUTLINED_JIT_ENTRY(Cold_Send_Generic_Failed)
             }
             IR_OUTLINE_GOTO(Cold_Send_Generic_adapt_before_use_send1_Sample);
             rop_Send_Generic_Step:
-            a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_send_receiver, B, 0));
-            a_owned0 = PyValue_NULL;
-            a_view1 = PyValue_Borrow(IR_HOME_LOAD(home_send_cursor, B, 1));
-            a_owned1 = PyValue_NULL;
-            a_view2 = PyValue_Borrow(IR_HOME_LOAD(home_send_value, B, 2));
-            a_owned2 = PyValue_NULL;
+            a0 = PyValue_Borrow(IR_HOME_LOAD(home_send_receiver, B, 0));
+            a1 = PyValue_Borrow(IR_HOME_LOAD(home_send_cursor, B, 1));
+            a2 = PyValue_Borrow(IR_HOME_LOAD(home_send_value, B, 2));
             IR_PUBLISH_IP();
             IR_STUB_ESCAPE();
-            ret5 = _PyRop_SendStep(tstate, frame, a_view0, a_view1, a_view2, &out4);
+            ret5 = _PyRop_SendStep(tstate, frame, a0, a1, a2, &out4);
             if (ret5.status == 0) {
                 rv = ret5.value;
                 goto rop_Send_Generic_Done;
@@ -7206,48 +6383,22 @@ IR_OUTLINED_JIT_ENTRY(Cold_Send_Generic_Failed)
             _PyValue_CheckTemp(*home_send_cursor);
             IR_HOME_WRITE(home_send_value, B, 2, y);
             _PyValue_CheckHome(*home_send_value);
-            ROP_TAIL_CLOSE(a_owned0, rop_Send_Generic_Tail0_0);
-            ROP_TAIL_CLOSE(a_owned1, rop_Send_Generic_Tail0_1);
-            ROP_TAIL_CLOSE(a_owned2, rop_Send_Generic_Tail0_2);
-            ROP_TAIL_CLOSE(old_send_cursor, rop_Send_Generic_Tail0_3);
-            ROP_TAIL_CLOSE(old_send_value, rop_Send_Generic_Tail0_4);
+            ROP_TAIL_CLOSE(old_send_cursor, rop_Send_Generic_Tail0_0);
+            ROP_TAIL_CLOSE(old_send_value, rop_Send_Generic_Tail0_1);
             ROP_EXIT_DRAIN();
             DISPATCH();
             rop_Send_Generic_Tail0_0:
-            ROP_TAIL_PARK_FIRST(a_owned0);
+            ROP_TAIL_PARK_FIRST(old_send_cursor);
             goto rop_Send_Generic_Tail0_Rest1;
             rop_Send_Generic_Tail0_1:
-            ROP_TAIL_PARK_FIRST(a_owned1);
-            goto rop_Send_Generic_Tail0_Rest2;
-            rop_Send_Generic_Tail0_2:
-            ROP_TAIL_PARK_FIRST(a_owned2);
-            goto rop_Send_Generic_Tail0_Rest3;
-            rop_Send_Generic_Tail0_3:
-            ROP_TAIL_PARK_FIRST(old_send_cursor);
-            goto rop_Send_Generic_Tail0_Rest4;
-            rop_Send_Generic_Tail0_4:
             ROP_TAIL_PARK_FIRST(old_send_value);
-            goto rop_Send_Generic_Tail0_Rest5;
+            goto rop_Send_Generic_Tail0_Rest2;
             rop_Send_Generic_Tail0_Rest1:
-            ROP_TAIL_PARK(a_owned1);
-            rop_Send_Generic_Tail0_Rest2:
-            ROP_TAIL_PARK(a_owned2);
-            rop_Send_Generic_Tail0_Rest3:
-            ROP_TAIL_PARK(old_send_cursor);
-            rop_Send_Generic_Tail0_Rest4:
             ROP_TAIL_PARK(old_send_value);
-            rop_Send_Generic_Tail0_Rest5:
+            rop_Send_Generic_Tail0_Rest2:
             ROP_TAIL_DISPATCH();
             rop_Send_Generic_Failed:
-            { rop_in_Cold_Send_Generic_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_Send_Generic_Failed);
-              ir_in->a_view0 = a_view0;
-              ir_in->a_owned0 = a_owned0;
-              ir_in->a_view1 = a_view1;
-              ir_in->a_owned1 = a_owned1;
-              ir_in->a_view2 = a_view2;
-              ir_in->a_owned2 = a_owned2;
-            }
-            IR_OUTLINE_GOTO(Cold_Send_Generic_Failed);
+            PROCESS_ERROR_AT(RAISE, 166, this_instr);
             rop_Send_Generic_Done:
             own_send_receiver = IR_HOME_TAKE(home_send_receiver, B, 0);
             own_send_cursor = IR_HOME_TAKE(home_send_cursor, B, 1);
@@ -7255,49 +6406,31 @@ IR_OUTLINED_JIT_ENTRY(Cold_Send_Generic_Failed)
             old_completed = IR_HOME_LOAD(home_completed, A, 0);
             IR_HOME_WRITE(home_completed, A, 0, rv);
             _PyValue_CheckHome(*home_completed);
-            ROP_TAIL_CLOSE(a_owned0, rop_Send_Generic_Tail1_0);
-            ROP_TAIL_CLOSE(a_owned1, rop_Send_Generic_Tail1_1);
-            ROP_TAIL_CLOSE(a_owned2, rop_Send_Generic_Tail1_2);
-            ROP_TAIL_CLOSE(own_send_receiver, rop_Send_Generic_Tail1_3);
-            ROP_TAIL_CLOSE(own_send_cursor, rop_Send_Generic_Tail1_4);
-            ROP_TAIL_CLOSE(own_send_value, rop_Send_Generic_Tail1_5);
-            ROP_TAIL_CLOSE(old_completed, rop_Send_Generic_Tail1_6);
+            ROP_TAIL_CLOSE(own_send_receiver, rop_Send_Generic_Tail1_0);
+            ROP_TAIL_CLOSE(own_send_cursor, rop_Send_Generic_Tail1_1);
+            ROP_TAIL_CLOSE(own_send_value, rop_Send_Generic_Tail1_2);
+            ROP_TAIL_CLOSE(old_completed, rop_Send_Generic_Tail1_3);
             ROP_EXIT_DRAIN_TO((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             rop_Send_Generic_Tail1_0:
-            ROP_TAIL_PARK_FIRST(a_owned0);
+            ROP_TAIL_PARK_FIRST(own_send_receiver);
             goto rop_Send_Generic_Tail1_Rest1;
             rop_Send_Generic_Tail1_1:
-            ROP_TAIL_PARK_FIRST(a_owned1);
+            ROP_TAIL_PARK_FIRST(own_send_cursor);
             goto rop_Send_Generic_Tail1_Rest2;
             rop_Send_Generic_Tail1_2:
-            ROP_TAIL_PARK_FIRST(a_owned2);
+            ROP_TAIL_PARK_FIRST(own_send_value);
             goto rop_Send_Generic_Tail1_Rest3;
             rop_Send_Generic_Tail1_3:
-            ROP_TAIL_PARK_FIRST(own_send_receiver);
-            goto rop_Send_Generic_Tail1_Rest4;
-            rop_Send_Generic_Tail1_4:
-            ROP_TAIL_PARK_FIRST(own_send_cursor);
-            goto rop_Send_Generic_Tail1_Rest5;
-            rop_Send_Generic_Tail1_5:
-            ROP_TAIL_PARK_FIRST(own_send_value);
-            goto rop_Send_Generic_Tail1_Rest6;
-            rop_Send_Generic_Tail1_6:
             ROP_TAIL_PARK_FIRST(old_completed);
-            goto rop_Send_Generic_Tail1_Rest7;
+            goto rop_Send_Generic_Tail1_Rest4;
             rop_Send_Generic_Tail1_Rest1:
-            ROP_TAIL_PARK(a_owned1);
-            rop_Send_Generic_Tail1_Rest2:
-            ROP_TAIL_PARK(a_owned2);
-            rop_Send_Generic_Tail1_Rest3:
-            ROP_TAIL_PARK(own_send_receiver);
-            rop_Send_Generic_Tail1_Rest4:
             ROP_TAIL_PARK(own_send_cursor);
-            rop_Send_Generic_Tail1_Rest5:
+            rop_Send_Generic_Tail1_Rest2:
             ROP_TAIL_PARK(own_send_value);
-            rop_Send_Generic_Tail1_Rest6:
+            rop_Send_Generic_Tail1_Rest3:
             ROP_TAIL_PARK(old_completed);
-            rop_Send_Generic_Tail1_Rest7:
+            rop_Send_Generic_Tail1_Rest4:
             ROP_TAIL_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
         }
 
@@ -7305,24 +6438,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_Send_Generic_Failed)
 IR_OUTLINED_FN(Cold_Compare_Generic_adapt_before_use_compare3_Sample);
 #endif
 
-typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
-} rop_in_Cold_Compare_Generic_compare_test_at_origin2_Failed;
-static_assert(sizeof(rop_in_Cold_Compare_Generic_compare_test_at_origin2_Failed) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 #ifndef IR_JIT_STENCILS
 IR_OUTLINED_FN(Cold_Compare_Generic_compare_test_at_origin2_Failed);
 #endif
 
-typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
-} rop_in_Cold_Compare_Generic_compare_at_origin1_Failed;
-static_assert(sizeof(rop_in_Cold_Compare_Generic_compare_at_origin1_Failed) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 #ifndef IR_JIT_STENCILS
 IR_OUTLINED_FN(Cold_Compare_Generic_compare_at_origin1_Failed);
 #endif
@@ -7335,12 +6454,10 @@ IR_OUTLINED_FN(Cold_Compare_Generic_adapt_before_use_compare3_Sample) {
     _PyIRWord *const this_instr = next_instr;
     (void)this_instr;
     next_instr += 2;
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
     PyValue *const home_x = &IR_SLOT(IR_B(ir_word));
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
+    PyValueBorrow a0;
     PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
+    PyValueBorrow a1;
     int ret1;
     PyValue own_x = PyValue_NULL;
     PyValue own_y = PyValue_NULL;
@@ -7353,18 +6470,15 @@ IR_OUTLINED_FN(Cold_Compare_Generic_adapt_before_use_compare3_Sample) {
     int adapt_before_use_compare3_cs;
     int ret4;
     PyValue ret5;
-    _PyRopAnchors a_all6;
-    _PyRopSrcs srcs7;
+    _PyRopSrcs srcs6;
     PyValue z;
     PyValue compare_at_origin1_value;
     bool compare_test_at_origin2_hit;
     goto rop_Compare_Generic_adapt_before_use_compare3_Sample;
     rop_Compare_Generic_adapt_before_use_compare3_Run:
     rop_Compare_Generic_Run:
-    a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
-    a_owned0 = (ir_word & IR_F_LOCAL_B) ? PyValue_DUP(a_view0) : PyValue_NULL;
-    a_view1 = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-    a_owned1 = (ir_word & IR_F_LOCAL_C) ? PyValue_DUP(a_view1) : PyValue_NULL;
+    a0 = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
+    a1 = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
     if (_PyRop_ResultIsTruth((((uint32_t)IR_D(ir_word) >> 3) & 0x1))) {
         goto rop_Compare_Generic_compare_at_origin1_Truth;
     }
@@ -7372,7 +6486,7 @@ IR_OUTLINED_FN(Cold_Compare_Generic_adapt_before_use_compare3_Sample) {
     rop_Compare_Generic_compare_at_origin1_Truth:
     IR_PUBLISH_IP();
     IR_STUB_ESCAPE();
-    ret1 = _PyRop_CompareTruth((((uint32_t)IR_D(ir_word) >> 0) & 0x7), a_view0, a_view1);
+    ret1 = _PyRop_CompareTruth((((uint32_t)IR_D(ir_word) >> 0) & 0x7), a0, a1);
     if (ret1 == 0) {
         goto rop_Compare_Generic_compare_test_at_origin2_No;
     }
@@ -7397,37 +6511,25 @@ IR_OUTLINED_FN(Cold_Compare_Generic_adapt_before_use_compare3_Sample) {
     old_dst = IR_HOME_LOAD(home_dst, A, 0);
     IR_HOME_WRITE(home_dst, A, 0, z);
     _PyValue_CheckHome(*home_dst);
-    ROP_TAIL_CLOSE(a_owned0, rop_Compare_Generic_Tail0_0);
-    ROP_TAIL_CLOSE(a_owned1, rop_Compare_Generic_Tail0_1);
-    ROP_TAIL_CLOSE(own_y, rop_Compare_Generic_Tail0_2);
-    ROP_TAIL_CLOSE(own_x, rop_Compare_Generic_Tail0_3);
-    ROP_TAIL_CLOSE(old_dst, rop_Compare_Generic_Tail0_4);
+    ROP_TAIL_CLOSE(own_y, rop_Compare_Generic_Tail0_0);
+    ROP_TAIL_CLOSE(own_x, rop_Compare_Generic_Tail0_1);
+    ROP_TAIL_CLOSE(old_dst, rop_Compare_Generic_Tail0_2);
     ROP_EXIT_DRAIN();
     IR_OUTLINE_DISPATCH();
     rop_Compare_Generic_Tail0_0:
-    ROP_TAIL_PARK_FIRST(a_owned0);
+    ROP_TAIL_PARK_FIRST(own_y);
     goto rop_Compare_Generic_Tail0_Rest1;
     rop_Compare_Generic_Tail0_1:
-    ROP_TAIL_PARK_FIRST(a_owned1);
+    ROP_TAIL_PARK_FIRST(own_x);
     goto rop_Compare_Generic_Tail0_Rest2;
     rop_Compare_Generic_Tail0_2:
-    ROP_TAIL_PARK_FIRST(own_y);
-    goto rop_Compare_Generic_Tail0_Rest3;
-    rop_Compare_Generic_Tail0_3:
-    ROP_TAIL_PARK_FIRST(own_x);
-    goto rop_Compare_Generic_Tail0_Rest4;
-    rop_Compare_Generic_Tail0_4:
     ROP_TAIL_PARK_FIRST(old_dst);
-    goto rop_Compare_Generic_Tail0_Rest5;
+    goto rop_Compare_Generic_Tail0_Rest3;
     rop_Compare_Generic_Tail0_Rest1:
-    ROP_TAIL_PARK(a_owned1);
-    rop_Compare_Generic_Tail0_Rest2:
-    ROP_TAIL_PARK(own_y);
-    rop_Compare_Generic_Tail0_Rest3:
     ROP_TAIL_PARK(own_x);
-    rop_Compare_Generic_Tail0_Rest4:
+    rop_Compare_Generic_Tail0_Rest2:
     ROP_TAIL_PARK(old_dst);
-    rop_Compare_Generic_Tail0_Rest5:
+    rop_Compare_Generic_Tail0_Rest3:
     ROP_TAIL_DISPATCH();
     rop_Compare_Generic_adapt_before_use_compare3_Sample:
     if (PyValue_BothInlineInt(PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0)), PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0)))) {
@@ -7490,7 +6592,7 @@ IR_OUTLINED_FN(Cold_Compare_Generic_adapt_before_use_compare3_Sample) {
     rop_Compare_Generic_compare_at_origin1_Rich:
     IR_PUBLISH_IP();
     IR_STUB_ESCAPE();
-    ret5 = _PyRop_RichCompare((((uint32_t)IR_D(ir_word) >> 0) & 0x7), a_view0, a_view1);
+    ret5 = _PyRop_RichCompare((((uint32_t)IR_D(ir_word) >> 0) & 0x7), a0, a1);
     if (PyValue_IsNull(ret5)) {
         goto rop_Compare_Generic_compare_at_origin1_Failed;
     }
@@ -7498,20 +6600,8 @@ IR_OUTLINED_FN(Cold_Compare_Generic_adapt_before_use_compare3_Sample) {
     z = compare_at_origin1_value;
     goto rop_Compare_Generic_Finish;
     rop_Compare_Generic_compare_test_at_origin2_Failed:
-    { rop_in_Cold_Compare_Generic_compare_test_at_origin2_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_Compare_Generic_compare_test_at_origin2_Failed);
-      ir_in->a_view0 = a_view0;
-      ir_in->a_owned0 = a_owned0;
-      ir_in->a_view1 = a_view1;
-      ir_in->a_owned1 = a_owned1;
-    }
     IR_OUTLINE_GOTO(Cold_Compare_Generic_compare_test_at_origin2_Failed);
     rop_Compare_Generic_compare_at_origin1_Failed:
-    { rop_in_Cold_Compare_Generic_compare_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_Compare_Generic_compare_at_origin1_Failed);
-      ir_in->a_view0 = a_view0;
-      ir_in->a_owned0 = a_owned0;
-      ir_in->a_view1 = a_view1;
-      ir_in->a_owned1 = a_owned1;
-    }
     IR_OUTLINE_GOTO(Cold_Compare_Generic_compare_at_origin1_Failed);
     rop_Compare_Generic_compare_test_at_origin2_No:
     compare_test_at_origin2_hit = false;
@@ -7531,12 +6621,10 @@ IR_OUTLINED_FN(Cold_Compare_Generic_compare_test_at_origin2_Failed) {
     _PyIRWord *const this_instr = next_instr;
     (void)this_instr;
     next_instr += 2;
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
     PyValue *const home_x = &IR_SLOT(IR_B(ir_word));
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
+    PyValueBorrow a0;
     PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
+    PyValueBorrow a1;
     int ret1;
     PyValue own_x = PyValue_NULL;
     PyValue own_y = PyValue_NULL;
@@ -7549,25 +6637,12 @@ IR_OUTLINED_FN(Cold_Compare_Generic_compare_test_at_origin2_Failed) {
     int adapt_before_use_compare3_cs;
     int ret4;
     PyValue ret5;
-    _PyRopAnchors a_all6;
-    _PyRopSrcs srcs7;
+    _PyRopSrcs srcs6;
     PyValue z;
     PyValue compare_at_origin1_value;
     bool compare_test_at_origin2_hit;
-    { const rop_in_Cold_Compare_Generic_compare_test_at_origin2_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_Compare_Generic_compare_test_at_origin2_Failed);
-      a_view0 = ir_in->a_view0;
-      a_owned0 = ir_in->a_owned0;
-      a_view1 = ir_in->a_view1;
-      a_owned1 = ir_in->a_owned1;
-    }
     goto rop_Compare_Generic_compare_test_at_origin2_Failed;
     rop_Compare_Generic_compare_test_at_origin2_Failed:
-    { rop_in_Cold_Compare_Generic_compare_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_Compare_Generic_compare_at_origin1_Failed);
-      ir_in->a_view0 = a_view0;
-      ir_in->a_owned0 = a_owned0;
-      ir_in->a_view1 = a_view1;
-      ir_in->a_owned1 = a_owned1;
-    }
     IR_OUTLINE_GOTO(Cold_Compare_Generic_compare_at_origin1_Failed);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_Compare_Generic_compare_test_at_origin2_Failed)
@@ -7581,12 +6656,10 @@ IR_OUTLINED_FN(Cold_Compare_Generic_compare_at_origin1_Failed) {
     _PyIRWord *const this_instr = next_instr;
     (void)this_instr;
     next_instr += 2;
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
     PyValue *const home_x = &IR_SLOT(IR_B(ir_word));
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
+    PyValueBorrow a0;
     PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
+    PyValueBorrow a1;
     int ret1;
     PyValue own_x = PyValue_NULL;
     PyValue own_y = PyValue_NULL;
@@ -7599,22 +6672,14 @@ IR_OUTLINED_FN(Cold_Compare_Generic_compare_at_origin1_Failed) {
     int adapt_before_use_compare3_cs;
     int ret4;
     PyValue ret5;
-    _PyRopAnchors a_all6;
-    _PyRopSrcs srcs7;
+    _PyRopSrcs srcs6;
     PyValue z;
     PyValue compare_at_origin1_value;
     bool compare_test_at_origin2_hit;
-    { const rop_in_Cold_Compare_Generic_compare_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_Compare_Generic_compare_at_origin1_Failed);
-      a_view0 = ir_in->a_view0;
-      a_owned0 = ir_in->a_owned0;
-      a_view1 = ir_in->a_view1;
-      a_owned1 = ir_in->a_owned1;
-    }
     goto rop_Compare_Generic_compare_at_origin1_Failed;
     rop_Compare_Generic_compare_at_origin1_Failed:
-    a_all6 = (_PyRopAnchors){2, {a_view0, a_view1}, {a_owned0, a_owned1}};
-    srcs7 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_C), !!(ir_word & IR_F_LOCAL_B)}, {home_y, home_x}};
-    _PyRop_RetireFailedCall(&a_all6, &srcs7);
+    srcs6 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_C), !!(ir_word & IR_F_LOCAL_B)}, {home_y, home_x}};
+    _PyRop_RetireFailedCall(&srcs6);
     PROCESS_ERROR_AT(RAISE, 63, this_instr);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_Compare_Generic_compare_at_origin1_Failed)
@@ -7629,12 +6694,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_Compare_Generic_compare_at_origin1_Failed)
             IR_PUBLISH_IP_ENTRY();
             next_instr += 2;
             INSTRUCTION_STATS(ROP_HANDLER_Compare_Generic);
-            PyValueBorrow a_view0;
-            PyValue a_owned0;
             PyValue *const home_x = &IR_SLOT(IR_B(ir_word));
-            PyValueBorrow a_view1;
-            PyValue a_owned1;
+            PyValueBorrow a0;
             PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
+            PyValueBorrow a1;
             int ret1;
             PyValue own_x = PyValue_NULL;
             PyValue own_y = PyValue_NULL;
@@ -7647,18 +6710,15 @@ IR_OUTLINED_JIT_ENTRY(Cold_Compare_Generic_compare_at_origin1_Failed)
             int adapt_before_use_compare3_cs;
             int ret4;
             PyValue ret5;
-            _PyRopAnchors a_all6;
-            _PyRopSrcs srcs7;
+            _PyRopSrcs srcs6;
             PyValue z;
             PyValue compare_at_origin1_value;
             bool compare_test_at_origin2_hit;
             if (!_PyFb_TickQuiet(&((_PyFbCompare *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff)))->h)) {
                 goto rop_Compare_Generic_adapt_before_use_compare3_Sample;
             }
-            a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
-            a_owned0 = (ir_word & IR_F_LOCAL_B) ? PyValue_DUP(a_view0) : PyValue_NULL;
-            a_view1 = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-            a_owned1 = (ir_word & IR_F_LOCAL_C) ? PyValue_DUP(a_view1) : PyValue_NULL;
+            a0 = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
+            a1 = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
             if (_PyRop_ResultIsTruth((((uint32_t)IR_D(ir_word) >> 3) & 0x1))) {
                 goto rop_Compare_Generic_compare_at_origin1_Truth;
             }
@@ -7666,7 +6726,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_Compare_Generic_compare_at_origin1_Failed)
             rop_Compare_Generic_compare_at_origin1_Truth:
             IR_PUBLISH_IP();
             IR_STUB_ESCAPE();
-            ret1 = _PyRop_CompareTruth((((uint32_t)IR_D(ir_word) >> 0) & 0x7), a_view0, a_view1);
+            ret1 = _PyRop_CompareTruth((((uint32_t)IR_D(ir_word) >> 0) & 0x7), a0, a1);
             if (ret1 == 0) {
                 goto rop_Compare_Generic_compare_test_at_origin2_No;
             }
@@ -7691,44 +6751,32 @@ IR_OUTLINED_JIT_ENTRY(Cold_Compare_Generic_compare_at_origin1_Failed)
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
-            ROP_TAIL_CLOSE(a_owned0, rop_Compare_Generic_Tail0_0);
-            ROP_TAIL_CLOSE(a_owned1, rop_Compare_Generic_Tail0_1);
-            ROP_TAIL_CLOSE(own_y, rop_Compare_Generic_Tail0_2);
-            ROP_TAIL_CLOSE(own_x, rop_Compare_Generic_Tail0_3);
-            ROP_TAIL_CLOSE(old_dst, rop_Compare_Generic_Tail0_4);
+            ROP_TAIL_CLOSE(own_y, rop_Compare_Generic_Tail0_0);
+            ROP_TAIL_CLOSE(own_x, rop_Compare_Generic_Tail0_1);
+            ROP_TAIL_CLOSE(old_dst, rop_Compare_Generic_Tail0_2);
             ROP_EXIT_DRAIN();
             DISPATCH();
             rop_Compare_Generic_Tail0_0:
-            ROP_TAIL_PARK_FIRST(a_owned0);
+            ROP_TAIL_PARK_FIRST(own_y);
             goto rop_Compare_Generic_Tail0_Rest1;
             rop_Compare_Generic_Tail0_1:
-            ROP_TAIL_PARK_FIRST(a_owned1);
+            ROP_TAIL_PARK_FIRST(own_x);
             goto rop_Compare_Generic_Tail0_Rest2;
             rop_Compare_Generic_Tail0_2:
-            ROP_TAIL_PARK_FIRST(own_y);
-            goto rop_Compare_Generic_Tail0_Rest3;
-            rop_Compare_Generic_Tail0_3:
-            ROP_TAIL_PARK_FIRST(own_x);
-            goto rop_Compare_Generic_Tail0_Rest4;
-            rop_Compare_Generic_Tail0_4:
             ROP_TAIL_PARK_FIRST(old_dst);
-            goto rop_Compare_Generic_Tail0_Rest5;
+            goto rop_Compare_Generic_Tail0_Rest3;
             rop_Compare_Generic_Tail0_Rest1:
-            ROP_TAIL_PARK(a_owned1);
-            rop_Compare_Generic_Tail0_Rest2:
-            ROP_TAIL_PARK(own_y);
-            rop_Compare_Generic_Tail0_Rest3:
             ROP_TAIL_PARK(own_x);
-            rop_Compare_Generic_Tail0_Rest4:
+            rop_Compare_Generic_Tail0_Rest2:
             ROP_TAIL_PARK(old_dst);
-            rop_Compare_Generic_Tail0_Rest5:
+            rop_Compare_Generic_Tail0_Rest3:
             ROP_TAIL_DISPATCH();
             rop_Compare_Generic_adapt_before_use_compare3_Sample:
             IR_OUTLINE_GOTO(Cold_Compare_Generic_adapt_before_use_compare3_Sample);
             rop_Compare_Generic_compare_at_origin1_Rich:
             IR_PUBLISH_IP();
             IR_STUB_ESCAPE();
-            ret5 = _PyRop_RichCompare((((uint32_t)IR_D(ir_word) >> 0) & 0x7), a_view0, a_view1);
+            ret5 = _PyRop_RichCompare((((uint32_t)IR_D(ir_word) >> 0) & 0x7), a0, a1);
             if (PyValue_IsNull(ret5)) {
                 goto rop_Compare_Generic_compare_at_origin1_Failed;
             }
@@ -7736,20 +6784,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Compare_Generic_compare_at_origin1_Failed)
             z = compare_at_origin1_value;
             goto rop_Compare_Generic_Finish;
             rop_Compare_Generic_compare_test_at_origin2_Failed:
-            { rop_in_Cold_Compare_Generic_compare_test_at_origin2_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_Compare_Generic_compare_test_at_origin2_Failed);
-              ir_in->a_view0 = a_view0;
-              ir_in->a_owned0 = a_owned0;
-              ir_in->a_view1 = a_view1;
-              ir_in->a_owned1 = a_owned1;
-            }
             IR_OUTLINE_GOTO(Cold_Compare_Generic_compare_test_at_origin2_Failed);
             rop_Compare_Generic_compare_at_origin1_Failed:
-            { rop_in_Cold_Compare_Generic_compare_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_Compare_Generic_compare_at_origin1_Failed);
-              ir_in->a_view0 = a_view0;
-              ir_in->a_owned0 = a_owned0;
-              ir_in->a_view1 = a_view1;
-              ir_in->a_owned1 = a_owned1;
-            }
             IR_OUTLINE_GOTO(Cold_Compare_Generic_compare_at_origin1_Failed);
             rop_Compare_Generic_compare_test_at_origin2_No:
             compare_test_at_origin2_hit = false;
@@ -7763,13 +6799,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Compare_Generic_compare_at_origin1_Failed)
 IR_OUTLINED_FN(Cold_Contains_Generic_adapt_before_use_contains2_Sample);
 #endif
 
-typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
-} rop_in_Cold_Contains_Generic_contains_test_at_origin1_Failed;
-static_assert(sizeof(rop_in_Cold_Contains_Generic_contains_test_at_origin1_Failed) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 #ifndef IR_JIT_STENCILS
 IR_OUTLINED_FN(Cold_Contains_Generic_contains_test_at_origin1_Failed);
 #endif
@@ -7782,12 +6811,10 @@ IR_OUTLINED_FN(Cold_Contains_Generic_adapt_before_use_contains2_Sample) {
     _PyIRWord *const this_instr = next_instr;
     (void)this_instr;
     next_instr += 2;
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
     PyValue *const home_item = &IR_SLOT(IR_B(ir_word));
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
+    PyValueBorrow a0;
     PyValue *const home_container = &IR_SLOT(IR_C(ir_word));
+    PyValueBorrow a1;
     int ret1;
     PyValue own_item = PyValue_NULL;
     PyValue own_container = PyValue_NULL;
@@ -7798,20 +6825,17 @@ IR_OUTLINED_FN(Cold_Contains_Generic_adapt_before_use_contains2_Sample) {
     int ret3;
     int adapt_before_use_contains2_cd;
     int ret4;
-    _PyRopAnchors a_all5;
-    _PyRopSrcs srcs6;
+    _PyRopSrcs srcs5;
     PyValue z;
     bool contains_test_at_origin1_hit;
     goto rop_Contains_Generic_adapt_before_use_contains2_Sample;
     rop_Contains_Generic_adapt_before_use_contains2_Run:
     rop_Contains_Generic_Run:
-    a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_item, B, 0));
-    a_owned0 = (ir_word & IR_F_LOCAL_B) ? PyValue_DUP(a_view0) : PyValue_NULL;
-    a_view1 = PyValue_Borrow(IR_HOME_LOAD(home_container, C, 0));
-    a_owned1 = (ir_word & IR_F_LOCAL_C) ? PyValue_DUP(a_view1) : PyValue_NULL;
+    a0 = PyValue_Borrow(IR_HOME_LOAD(home_item, B, 0));
+    a1 = PyValue_Borrow(IR_HOME_LOAD(home_container, C, 0));
     IR_PUBLISH_IP();
     IR_STUB_ESCAPE();
-    ret1 = _PyRop_ValueContains(a_view1, a_view0);
+    ret1 = _PyRop_ValueContains(a1, a0);
     if (ret1 == 0) {
         goto rop_Contains_Generic_contains_test_at_origin1_No;
     }
@@ -7836,37 +6860,25 @@ IR_OUTLINED_FN(Cold_Contains_Generic_adapt_before_use_contains2_Sample) {
     old_dst = IR_HOME_LOAD(home_dst, A, 0);
     IR_HOME_WRITE(home_dst, A, 0, z);
     _PyValue_CheckHome(*home_dst);
-    ROP_TAIL_CLOSE(a_owned0, rop_Contains_Generic_Tail0_0);
-    ROP_TAIL_CLOSE(a_owned1, rop_Contains_Generic_Tail0_1);
-    ROP_TAIL_CLOSE(own_container, rop_Contains_Generic_Tail0_2);
-    ROP_TAIL_CLOSE(own_item, rop_Contains_Generic_Tail0_3);
-    ROP_TAIL_CLOSE(old_dst, rop_Contains_Generic_Tail0_4);
+    ROP_TAIL_CLOSE(own_container, rop_Contains_Generic_Tail0_0);
+    ROP_TAIL_CLOSE(own_item, rop_Contains_Generic_Tail0_1);
+    ROP_TAIL_CLOSE(old_dst, rop_Contains_Generic_Tail0_2);
     ROP_EXIT_DRAIN();
     IR_OUTLINE_DISPATCH();
     rop_Contains_Generic_Tail0_0:
-    ROP_TAIL_PARK_FIRST(a_owned0);
+    ROP_TAIL_PARK_FIRST(own_container);
     goto rop_Contains_Generic_Tail0_Rest1;
     rop_Contains_Generic_Tail0_1:
-    ROP_TAIL_PARK_FIRST(a_owned1);
+    ROP_TAIL_PARK_FIRST(own_item);
     goto rop_Contains_Generic_Tail0_Rest2;
     rop_Contains_Generic_Tail0_2:
-    ROP_TAIL_PARK_FIRST(own_container);
-    goto rop_Contains_Generic_Tail0_Rest3;
-    rop_Contains_Generic_Tail0_3:
-    ROP_TAIL_PARK_FIRST(own_item);
-    goto rop_Contains_Generic_Tail0_Rest4;
-    rop_Contains_Generic_Tail0_4:
     ROP_TAIL_PARK_FIRST(old_dst);
-    goto rop_Contains_Generic_Tail0_Rest5;
+    goto rop_Contains_Generic_Tail0_Rest3;
     rop_Contains_Generic_Tail0_Rest1:
-    ROP_TAIL_PARK(a_owned1);
-    rop_Contains_Generic_Tail0_Rest2:
-    ROP_TAIL_PARK(own_container);
-    rop_Contains_Generic_Tail0_Rest3:
     ROP_TAIL_PARK(own_item);
-    rop_Contains_Generic_Tail0_Rest4:
+    rop_Contains_Generic_Tail0_Rest2:
     ROP_TAIL_PARK(old_dst);
-    rop_Contains_Generic_Tail0_Rest5:
+    rop_Contains_Generic_Tail0_Rest3:
     ROP_TAIL_DISPATCH();
     rop_Contains_Generic_adapt_before_use_contains2_Sample:
     ret2 = _PyRop_ClassifyContains(PyValue_Borrow(IR_HOME_LOAD(home_container, C, 0)));
@@ -7906,12 +6918,6 @@ IR_OUTLINED_FN(Cold_Contains_Generic_adapt_before_use_contains2_Sample) {
     }
     goto rop_Contains_Generic_adapt_before_use_contains2_Run;
     rop_Contains_Generic_contains_test_at_origin1_Failed:
-    { rop_in_Cold_Contains_Generic_contains_test_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_Contains_Generic_contains_test_at_origin1_Failed);
-      ir_in->a_view0 = a_view0;
-      ir_in->a_owned0 = a_owned0;
-      ir_in->a_view1 = a_view1;
-      ir_in->a_owned1 = a_owned1;
-    }
     IR_OUTLINE_GOTO(Cold_Contains_Generic_contains_test_at_origin1_Failed);
     rop_Contains_Generic_contains_test_at_origin1_No:
     contains_test_at_origin1_hit = false;
@@ -7931,12 +6937,10 @@ IR_OUTLINED_FN(Cold_Contains_Generic_contains_test_at_origin1_Failed) {
     _PyIRWord *const this_instr = next_instr;
     (void)this_instr;
     next_instr += 2;
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
     PyValue *const home_item = &IR_SLOT(IR_B(ir_word));
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
+    PyValueBorrow a0;
     PyValue *const home_container = &IR_SLOT(IR_C(ir_word));
+    PyValueBorrow a1;
     int ret1;
     PyValue own_item = PyValue_NULL;
     PyValue own_container = PyValue_NULL;
@@ -7947,21 +6951,13 @@ IR_OUTLINED_FN(Cold_Contains_Generic_contains_test_at_origin1_Failed) {
     int ret3;
     int adapt_before_use_contains2_cd;
     int ret4;
-    _PyRopAnchors a_all5;
-    _PyRopSrcs srcs6;
+    _PyRopSrcs srcs5;
     PyValue z;
     bool contains_test_at_origin1_hit;
-    { const rop_in_Cold_Contains_Generic_contains_test_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_Contains_Generic_contains_test_at_origin1_Failed);
-      a_view0 = ir_in->a_view0;
-      a_owned0 = ir_in->a_owned0;
-      a_view1 = ir_in->a_view1;
-      a_owned1 = ir_in->a_owned1;
-    }
     goto rop_Contains_Generic_contains_test_at_origin1_Failed;
     rop_Contains_Generic_contains_test_at_origin1_Failed:
-    a_all5 = (_PyRopAnchors){2, {a_view0, a_view1}, {a_owned0, a_owned1}};
-    srcs6 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_C), !!(ir_word & IR_F_LOCAL_B)}, {home_container, home_item}};
-    _PyRop_RetireFailedCall(&a_all5, &srcs6);
+    srcs5 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_C), !!(ir_word & IR_F_LOCAL_B)}, {home_container, home_item}};
+    _PyRop_RetireFailedCall(&srcs5);
     PROCESS_ERROR_AT(RAISE, 66, this_instr);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_Contains_Generic_contains_test_at_origin1_Failed)
@@ -7976,12 +6972,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_Contains_Generic_contains_test_at_origin1_Failed)
             IR_PUBLISH_IP_ENTRY();
             next_instr += 2;
             INSTRUCTION_STATS(ROP_HANDLER_Contains_Generic);
-            PyValueBorrow a_view0;
-            PyValue a_owned0;
             PyValue *const home_item = &IR_SLOT(IR_B(ir_word));
-            PyValueBorrow a_view1;
-            PyValue a_owned1;
+            PyValueBorrow a0;
             PyValue *const home_container = &IR_SLOT(IR_C(ir_word));
+            PyValueBorrow a1;
             int ret1;
             PyValue own_item = PyValue_NULL;
             PyValue own_container = PyValue_NULL;
@@ -7992,20 +6986,17 @@ IR_OUTLINED_JIT_ENTRY(Cold_Contains_Generic_contains_test_at_origin1_Failed)
             int ret3;
             int adapt_before_use_contains2_cd;
             int ret4;
-            _PyRopAnchors a_all5;
-            _PyRopSrcs srcs6;
+            _PyRopSrcs srcs5;
             PyValue z;
             bool contains_test_at_origin1_hit;
             if (!_PyFb_TickQuiet(&((_PyFbContains *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff)))->h)) {
                 goto rop_Contains_Generic_adapt_before_use_contains2_Sample;
             }
-            a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_item, B, 0));
-            a_owned0 = (ir_word & IR_F_LOCAL_B) ? PyValue_DUP(a_view0) : PyValue_NULL;
-            a_view1 = PyValue_Borrow(IR_HOME_LOAD(home_container, C, 0));
-            a_owned1 = (ir_word & IR_F_LOCAL_C) ? PyValue_DUP(a_view1) : PyValue_NULL;
+            a0 = PyValue_Borrow(IR_HOME_LOAD(home_item, B, 0));
+            a1 = PyValue_Borrow(IR_HOME_LOAD(home_container, C, 0));
             IR_PUBLISH_IP();
             IR_STUB_ESCAPE();
-            ret1 = _PyRop_ValueContains(a_view1, a_view0);
+            ret1 = _PyRop_ValueContains(a1, a0);
             if (ret1 == 0) {
                 goto rop_Contains_Generic_contains_test_at_origin1_No;
             }
@@ -8030,47 +7021,29 @@ IR_OUTLINED_JIT_ENTRY(Cold_Contains_Generic_contains_test_at_origin1_Failed)
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
-            ROP_TAIL_CLOSE(a_owned0, rop_Contains_Generic_Tail0_0);
-            ROP_TAIL_CLOSE(a_owned1, rop_Contains_Generic_Tail0_1);
-            ROP_TAIL_CLOSE(own_container, rop_Contains_Generic_Tail0_2);
-            ROP_TAIL_CLOSE(own_item, rop_Contains_Generic_Tail0_3);
-            ROP_TAIL_CLOSE(old_dst, rop_Contains_Generic_Tail0_4);
+            ROP_TAIL_CLOSE(own_container, rop_Contains_Generic_Tail0_0);
+            ROP_TAIL_CLOSE(own_item, rop_Contains_Generic_Tail0_1);
+            ROP_TAIL_CLOSE(old_dst, rop_Contains_Generic_Tail0_2);
             ROP_EXIT_DRAIN();
             DISPATCH();
             rop_Contains_Generic_Tail0_0:
-            ROP_TAIL_PARK_FIRST(a_owned0);
+            ROP_TAIL_PARK_FIRST(own_container);
             goto rop_Contains_Generic_Tail0_Rest1;
             rop_Contains_Generic_Tail0_1:
-            ROP_TAIL_PARK_FIRST(a_owned1);
+            ROP_TAIL_PARK_FIRST(own_item);
             goto rop_Contains_Generic_Tail0_Rest2;
             rop_Contains_Generic_Tail0_2:
-            ROP_TAIL_PARK_FIRST(own_container);
-            goto rop_Contains_Generic_Tail0_Rest3;
-            rop_Contains_Generic_Tail0_3:
-            ROP_TAIL_PARK_FIRST(own_item);
-            goto rop_Contains_Generic_Tail0_Rest4;
-            rop_Contains_Generic_Tail0_4:
             ROP_TAIL_PARK_FIRST(old_dst);
-            goto rop_Contains_Generic_Tail0_Rest5;
+            goto rop_Contains_Generic_Tail0_Rest3;
             rop_Contains_Generic_Tail0_Rest1:
-            ROP_TAIL_PARK(a_owned1);
-            rop_Contains_Generic_Tail0_Rest2:
-            ROP_TAIL_PARK(own_container);
-            rop_Contains_Generic_Tail0_Rest3:
             ROP_TAIL_PARK(own_item);
-            rop_Contains_Generic_Tail0_Rest4:
+            rop_Contains_Generic_Tail0_Rest2:
             ROP_TAIL_PARK(old_dst);
-            rop_Contains_Generic_Tail0_Rest5:
+            rop_Contains_Generic_Tail0_Rest3:
             ROP_TAIL_DISPATCH();
             rop_Contains_Generic_adapt_before_use_contains2_Sample:
             IR_OUTLINE_GOTO(Cold_Contains_Generic_adapt_before_use_contains2_Sample);
             rop_Contains_Generic_contains_test_at_origin1_Failed:
-            { rop_in_Cold_Contains_Generic_contains_test_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_Contains_Generic_contains_test_at_origin1_Failed);
-              ir_in->a_view0 = a_view0;
-              ir_in->a_owned0 = a_owned0;
-              ir_in->a_view1 = a_view1;
-              ir_in->a_owned1 = a_owned1;
-            }
             IR_OUTLINE_GOTO(Cold_Contains_Generic_contains_test_at_origin1_Failed);
             rop_Contains_Generic_contains_test_at_origin1_No:
             contains_test_at_origin1_hit = false;
@@ -8098,24 +7071,10 @@ static_assert(sizeof(rop_in_Cold_TestBranch_Generic_adapt_before_use_test3_Sampl
 IR_OUTLINED_FN(Cold_TestBranch_Generic_adapt_before_use_test3_Sample);
 #endif
 
-typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
-} rop_in_Cold_TestBranch_Generic_compare_test_at_origin2_Failed;
-static_assert(sizeof(rop_in_Cold_TestBranch_Generic_compare_test_at_origin2_Failed) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 #ifndef IR_JIT_STENCILS
 IR_OUTLINED_FN(Cold_TestBranch_Generic_compare_test_at_origin2_Failed);
 #endif
 
-typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
-} rop_in_Cold_TestBranch_Generic_contains_test_at_origin1_Failed;
-static_assert(sizeof(rop_in_Cold_TestBranch_Generic_contains_test_at_origin1_Failed) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 #ifndef IR_JIT_STENCILS
 IR_OUTLINED_FN(Cold_TestBranch_Generic_contains_test_at_origin1_Failed);
 #endif
@@ -8134,10 +7093,8 @@ IR_OUTLINED_FN(Out_TestBranch_Generic_Run) {
     PyValue *const home_y = &IR_SLOT(IR_B(ir_word));
     PyValue own_x = PyValue_NULL;
     PyValue own_y = PyValue_NULL;
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
+    PyValueBorrow a0;
+    PyValueBorrow a1;
     int ret1;
     int ret2;
     int adapt_before_use_test3_cs;
@@ -8154,8 +7111,7 @@ IR_OUTLINED_FN(Out_TestBranch_Generic_Run) {
     int ret8;
     uint32_t rel;
     int ret9;
-    _PyRopAnchors a_all10;
-    _PyRopSrcs srcs11;
+    _PyRopSrcs srcs10;
     bool same;
     bool hit;
     bool contains_test_at_origin1_hit;
@@ -8166,10 +7122,8 @@ IR_OUTLINED_FN(Out_TestBranch_Generic_Run) {
     }
     goto rop_TestBranch_Generic_Run;
     rop_TestBranch_Generic_Run:
-    a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_x, A, 0));
-    a_owned0 = (ir_word & IR_F_LOCAL_A) ? PyValue_DUP(a_view0) : PyValue_NULL;
-    a_view1 = PyValue_Borrow(IR_HOME_LOAD(home_y, B, 0));
-    a_owned1 = (ir_word & IR_F_LOCAL_B) ? PyValue_DUP(a_view1) : PyValue_NULL;
+    a0 = PyValue_Borrow(IR_HOME_LOAD(home_x, A, 0));
+    a1 = PyValue_Borrow(IR_HOME_LOAD(home_y, B, 0));
     if (_PyRop_TestIsContains((((uint32_t)IR_C(ir_word) >> 0) & 0x7))) {
         goto rop_TestBranch_Generic_RunContains;
     }
@@ -8177,7 +7131,7 @@ IR_OUTLINED_FN(Out_TestBranch_Generic_Run) {
     rop_TestBranch_Generic_RunContains:
     IR_PUBLISH_IP();
     IR_STUB_ESCAPE();
-    ret1 = _PyRop_ValueContains(a_view1, a_view0);
+    ret1 = _PyRop_ValueContains(a1, a0);
     if (ret1 == 0) {
         goto rop_TestBranch_Generic_contains_test_at_origin1_No;
     }
@@ -8205,37 +7159,25 @@ IR_OUTLINED_FN(Out_TestBranch_Generic_Run) {
     if (!(ir_word & IR_F_LOCAL_B)) {
         own_y = IR_HOME_TAKE(home_y, B, 0);
     }
-    ROP_TAIL_CLOSE(a_owned0, rop_TestBranch_Generic_Tail1_0);
-    ROP_TAIL_CLOSE(a_owned1, rop_TestBranch_Generic_Tail1_1);
-    ROP_TAIL_CLOSE(own_y, rop_TestBranch_Generic_Tail1_2);
-    ROP_TAIL_CLOSE(own_x, rop_TestBranch_Generic_Tail1_3);
+    ROP_TAIL_CLOSE(own_y, rop_TestBranch_Generic_Tail1_0);
+    ROP_TAIL_CLOSE(own_x, rop_TestBranch_Generic_Tail1_1);
     ROP_EXIT_DRAIN_TO((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
     IR_OUTLINE_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
     rop_TestBranch_Generic_Tail1_0:
-    ROP_TAIL_PARK_FIRST(a_owned0);
+    ROP_TAIL_PARK_FIRST(own_y);
     goto rop_TestBranch_Generic_Tail1_Rest1;
     rop_TestBranch_Generic_Tail1_1:
-    ROP_TAIL_PARK_FIRST(a_owned1);
-    goto rop_TestBranch_Generic_Tail1_Rest2;
-    rop_TestBranch_Generic_Tail1_2:
-    ROP_TAIL_PARK_FIRST(own_y);
-    goto rop_TestBranch_Generic_Tail1_Rest3;
-    rop_TestBranch_Generic_Tail1_3:
     ROP_TAIL_PARK_FIRST(own_x);
-    goto rop_TestBranch_Generic_Tail1_Rest4;
+    goto rop_TestBranch_Generic_Tail1_Rest2;
     rop_TestBranch_Generic_Tail1_Rest1:
-    ROP_TAIL_PARK(a_owned1);
-    rop_TestBranch_Generic_Tail1_Rest2:
-    ROP_TAIL_PARK(own_y);
-    rop_TestBranch_Generic_Tail1_Rest3:
     ROP_TAIL_PARK(own_x);
-    rop_TestBranch_Generic_Tail1_Rest4:
+    rop_TestBranch_Generic_Tail1_Rest2:
     ROP_TAIL_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
     rop_TestBranch_Generic_RunCompare:
     rel = _PyRop_RelationOf((((uint32_t)IR_C(ir_word) >> 0) & 0x7));
     IR_PUBLISH_IP();
     IR_STUB_ESCAPE();
-    ret9 = _PyRop_CompareTruth(rel, a_view0, a_view1);
+    ret9 = _PyRop_CompareTruth(rel, a0, a1);
     if (ret9 == 0) {
         goto rop_TestBranch_Generic_compare_test_at_origin2_No;
     }
@@ -8251,12 +7193,6 @@ IR_OUTLINED_FN(Out_TestBranch_Generic_Run) {
     rop_TestBranch_Generic_compare_test_at_origin2_Is:
     goto rop_TestBranch_Generic_Yes;
     rop_TestBranch_Generic_compare_test_at_origin2_Failed:
-    { rop_in_Cold_TestBranch_Generic_compare_test_at_origin2_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_TestBranch_Generic_compare_test_at_origin2_Failed);
-      ir_in->a_view0 = a_view0;
-      ir_in->a_owned0 = a_owned0;
-      ir_in->a_view1 = a_view1;
-      ir_in->a_owned1 = a_owned1;
-    }
     IR_OUTLINE_GOTO(Cold_TestBranch_Generic_compare_test_at_origin2_Failed);
     rop_TestBranch_Generic_compare_test_at_origin2_No:
     compare_test_at_origin2_hit = false;
@@ -8266,12 +7202,6 @@ IR_OUTLINED_FN(Out_TestBranch_Generic_Run) {
     hit = false;
     goto rop_TestBranch_Generic_Test;
     rop_TestBranch_Generic_contains_test_at_origin1_Failed:
-    { rop_in_Cold_TestBranch_Generic_contains_test_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_TestBranch_Generic_contains_test_at_origin1_Failed);
-      ir_in->a_view0 = a_view0;
-      ir_in->a_owned0 = a_owned0;
-      ir_in->a_view1 = a_view1;
-      ir_in->a_owned1 = a_owned1;
-    }
     IR_OUTLINE_GOTO(Cold_TestBranch_Generic_contains_test_at_origin1_Failed);
     rop_TestBranch_Generic_contains_test_at_origin1_No:
     contains_test_at_origin1_hit = false;
@@ -8285,31 +7215,19 @@ IR_OUTLINED_FN(Out_TestBranch_Generic_Run) {
     if (!(ir_word & IR_F_LOCAL_B)) {
         own_y = IR_HOME_TAKE(home_y, B, 0);
     }
-    ROP_TAIL_CLOSE(a_owned0, rop_TestBranch_Generic_Tail2_0);
-    ROP_TAIL_CLOSE(a_owned1, rop_TestBranch_Generic_Tail2_1);
-    ROP_TAIL_CLOSE(own_y, rop_TestBranch_Generic_Tail2_2);
-    ROP_TAIL_CLOSE(own_x, rop_TestBranch_Generic_Tail2_3);
+    ROP_TAIL_CLOSE(own_y, rop_TestBranch_Generic_Tail2_0);
+    ROP_TAIL_CLOSE(own_x, rop_TestBranch_Generic_Tail2_1);
     ROP_EXIT_DRAIN();
     IR_OUTLINE_DISPATCH();
     rop_TestBranch_Generic_Tail2_0:
-    ROP_TAIL_PARK_FIRST(a_owned0);
+    ROP_TAIL_PARK_FIRST(own_y);
     goto rop_TestBranch_Generic_Tail2_Rest1;
     rop_TestBranch_Generic_Tail2_1:
-    ROP_TAIL_PARK_FIRST(a_owned1);
-    goto rop_TestBranch_Generic_Tail2_Rest2;
-    rop_TestBranch_Generic_Tail2_2:
-    ROP_TAIL_PARK_FIRST(own_y);
-    goto rop_TestBranch_Generic_Tail2_Rest3;
-    rop_TestBranch_Generic_Tail2_3:
     ROP_TAIL_PARK_FIRST(own_x);
-    goto rop_TestBranch_Generic_Tail2_Rest4;
+    goto rop_TestBranch_Generic_Tail2_Rest2;
     rop_TestBranch_Generic_Tail2_Rest1:
-    ROP_TAIL_PARK(a_owned1);
-    rop_TestBranch_Generic_Tail2_Rest2:
-    ROP_TAIL_PARK(own_y);
-    rop_TestBranch_Generic_Tail2_Rest3:
     ROP_TAIL_PARK(own_x);
-    rop_TestBranch_Generic_Tail2_Rest4:
+    rop_TestBranch_Generic_Tail2_Rest2:
     ROP_TAIL_DISPATCH();
 }
 #undef IR_SHARED_REGION
@@ -8329,10 +7247,8 @@ IR_OUTLINED_FN(Cold_TestBranch_Generic_adapt_before_use_test3_Sample) {
     PyValue *const home_y = &IR_SLOT(IR_B(ir_word));
     PyValue own_x = PyValue_NULL;
     PyValue own_y = PyValue_NULL;
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
+    PyValueBorrow a0;
+    PyValueBorrow a1;
     int ret1;
     int ret2;
     int adapt_before_use_test3_cs;
@@ -8349,8 +7265,7 @@ IR_OUTLINED_FN(Cold_TestBranch_Generic_adapt_before_use_test3_Sample) {
     int ret8;
     uint32_t rel;
     int ret9;
-    _PyRopAnchors a_all10;
-    _PyRopSrcs srcs11;
+    _PyRopSrcs srcs10;
     bool same;
     bool hit;
     bool contains_test_at_origin1_hit;
@@ -8489,10 +7404,8 @@ IR_OUTLINED_FN(Cold_TestBranch_Generic_compare_test_at_origin2_Failed) {
     PyValue *const home_y = &IR_SLOT(IR_B(ir_word));
     PyValue own_x = PyValue_NULL;
     PyValue own_y = PyValue_NULL;
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
+    PyValueBorrow a0;
+    PyValueBorrow a1;
     int ret1;
     int ret2;
     int adapt_before_use_test3_cs;
@@ -8509,23 +7422,15 @@ IR_OUTLINED_FN(Cold_TestBranch_Generic_compare_test_at_origin2_Failed) {
     int ret8;
     uint32_t rel;
     int ret9;
-    _PyRopAnchors a_all10;
-    _PyRopSrcs srcs11;
+    _PyRopSrcs srcs10;
     bool same;
     bool hit;
     bool contains_test_at_origin1_hit;
     bool compare_test_at_origin2_hit;
-    { const rop_in_Cold_TestBranch_Generic_compare_test_at_origin2_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_TestBranch_Generic_compare_test_at_origin2_Failed);
-      a_view0 = ir_in->a_view0;
-      a_owned0 = ir_in->a_owned0;
-      a_view1 = ir_in->a_view1;
-      a_owned1 = ir_in->a_owned1;
-    }
     goto rop_TestBranch_Generic_compare_test_at_origin2_Failed;
     rop_TestBranch_Generic_compare_test_at_origin2_Failed:
-    a_all10 = (_PyRopAnchors){2, {a_view0, a_view1}, {a_owned0, a_owned1}};
-    srcs11 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_B), !!(ir_word & IR_F_LOCAL_A)}, {home_y, home_x}};
-    _PyRop_RetireFailedCall(&a_all10, &srcs11);
+    srcs10 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_B), !!(ir_word & IR_F_LOCAL_A)}, {home_y, home_x}};
+    _PyRop_RetireFailedCall(&srcs10);
     PROCESS_ERROR_AT(RAISE, 188, this_instr);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Generic_compare_test_at_origin2_Failed)
@@ -8543,10 +7448,8 @@ IR_OUTLINED_FN(Cold_TestBranch_Generic_contains_test_at_origin1_Failed) {
     PyValue *const home_y = &IR_SLOT(IR_B(ir_word));
     PyValue own_x = PyValue_NULL;
     PyValue own_y = PyValue_NULL;
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
+    PyValueBorrow a0;
+    PyValueBorrow a1;
     int ret1;
     int ret2;
     int adapt_before_use_test3_cs;
@@ -8563,23 +7466,15 @@ IR_OUTLINED_FN(Cold_TestBranch_Generic_contains_test_at_origin1_Failed) {
     int ret8;
     uint32_t rel;
     int ret9;
-    _PyRopAnchors a_all10;
-    _PyRopSrcs srcs11;
+    _PyRopSrcs srcs10;
     bool same;
     bool hit;
     bool contains_test_at_origin1_hit;
     bool compare_test_at_origin2_hit;
-    { const rop_in_Cold_TestBranch_Generic_contains_test_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_TestBranch_Generic_contains_test_at_origin1_Failed);
-      a_view0 = ir_in->a_view0;
-      a_owned0 = ir_in->a_owned0;
-      a_view1 = ir_in->a_view1;
-      a_owned1 = ir_in->a_owned1;
-    }
     goto rop_TestBranch_Generic_contains_test_at_origin1_Failed;
     rop_TestBranch_Generic_Failed:
-    a_all10 = (_PyRopAnchors){2, {a_view0, a_view1}, {a_owned0, a_owned1}};
-    srcs11 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_B), !!(ir_word & IR_F_LOCAL_A)}, {home_y, home_x}};
-    _PyRop_RetireFailedCall(&a_all10, &srcs11);
+    srcs10 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_B), !!(ir_word & IR_F_LOCAL_A)}, {home_y, home_x}};
+    _PyRop_RetireFailedCall(&srcs10);
     PROCESS_ERROR_AT(RAISE, 188, this_instr);
     rop_TestBranch_Generic_contains_test_at_origin1_Failed:
     goto rop_TestBranch_Generic_Failed;
@@ -8600,10 +7495,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Generic_contains_test_at_origin1_Failed)
             PyValue *const home_y = &IR_SLOT(IR_B(ir_word));
             PyValue own_x = PyValue_NULL;
             PyValue own_y = PyValue_NULL;
-            PyValueBorrow a_view0;
-            PyValue a_owned0;
-            PyValueBorrow a_view1;
-            PyValue a_owned1;
+            PyValueBorrow a0;
+            PyValueBorrow a1;
             int ret1;
             int ret2;
             int adapt_before_use_test3_cs;
@@ -8620,8 +7513,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Generic_contains_test_at_origin1_Failed)
             int ret8;
             uint32_t rel;
             int ret9;
-            _PyRopAnchors a_all10;
-            _PyRopSrcs srcs11;
+            _PyRopSrcs srcs10;
             bool same;
             bool hit;
             bool contains_test_at_origin1_hit;
@@ -8701,11 +7593,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Generic_contains_test_at_origin1_Failed)
 IR_OUTLINED_FN(Cold_Truth_Generic_adapt_before_use_truth2_Sample);
 #endif
 
-typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-} rop_in_Cold_Truth_Generic_truth_at_origin1_Failed;
-static_assert(sizeof(rop_in_Cold_Truth_Generic_truth_at_origin1_Failed) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 #ifndef IR_JIT_STENCILS
 IR_OUTLINED_FN(Cold_Truth_Generic_truth_at_origin1_Failed);
 #endif
@@ -8718,9 +7605,8 @@ IR_OUTLINED_FN(Cold_Truth_Generic_adapt_before_use_truth2_Sample) {
     _PyIRWord *const this_instr = next_instr;
     (void)this_instr;
     next_instr += 1;
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
     PyValue *const home_value = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow a0;
     int ret1;
     PyValue own_value = PyValue_NULL;
     PyValue old_dst;
@@ -8739,18 +7625,16 @@ IR_OUTLINED_FN(Cold_Truth_Generic_adapt_before_use_truth2_Sample) {
     int ret7;
     int adapt_before_use_truth2_c_slot;
     int ret8;
-    _PyRopAnchors a_all9;
-    _PyRopSrcs srcs10;
+    _PyRopSrcs srcs9;
     PyValue z;
     bool truth_at_origin1_hit;
     goto rop_Truth_Generic_adapt_before_use_truth2_Sample;
     rop_Truth_Generic_adapt_before_use_truth2_Run:
     rop_Truth_Generic_Run:
-    a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_value, B, 0));
-    a_owned0 = (ir_word & IR_F_LOCAL_B) ? PyValue_DUP(a_view0) : PyValue_NULL;
+    a0 = PyValue_Borrow(IR_HOME_LOAD(home_value, B, 0));
     IR_PUBLISH_IP();
     IR_STUB_ESCAPE();
-    ret1 = _PyRop_ValueTruth(a_view0);
+    ret1 = _PyRop_ValueTruth(a0);
     if (ret1 == 0) {
         goto rop_Truth_Generic_truth_at_origin1_No;
     }
@@ -8772,25 +7656,19 @@ IR_OUTLINED_FN(Cold_Truth_Generic_adapt_before_use_truth2_Sample) {
     old_dst = IR_HOME_LOAD(home_dst, A, 0);
     IR_HOME_WRITE(home_dst, A, 0, z);
     _PyValue_CheckHome(*home_dst);
-    ROP_TAIL_CLOSE(a_owned0, rop_Truth_Generic_Tail0_0);
-    ROP_TAIL_CLOSE(own_value, rop_Truth_Generic_Tail0_1);
-    ROP_TAIL_CLOSE(old_dst, rop_Truth_Generic_Tail0_2);
+    ROP_TAIL_CLOSE(own_value, rop_Truth_Generic_Tail0_0);
+    ROP_TAIL_CLOSE(old_dst, rop_Truth_Generic_Tail0_1);
     ROP_EXIT_DRAIN();
     IR_OUTLINE_DISPATCH();
     rop_Truth_Generic_Tail0_0:
-    ROP_TAIL_PARK_FIRST(a_owned0);
+    ROP_TAIL_PARK_FIRST(own_value);
     goto rop_Truth_Generic_Tail0_Rest1;
     rop_Truth_Generic_Tail0_1:
-    ROP_TAIL_PARK_FIRST(own_value);
-    goto rop_Truth_Generic_Tail0_Rest2;
-    rop_Truth_Generic_Tail0_2:
     ROP_TAIL_PARK_FIRST(old_dst);
-    goto rop_Truth_Generic_Tail0_Rest3;
+    goto rop_Truth_Generic_Tail0_Rest2;
     rop_Truth_Generic_Tail0_Rest1:
-    ROP_TAIL_PARK(own_value);
-    rop_Truth_Generic_Tail0_Rest2:
     ROP_TAIL_PARK(old_dst);
-    rop_Truth_Generic_Tail0_Rest3:
+    rop_Truth_Generic_Tail0_Rest2:
     ROP_TAIL_DISPATCH();
     rop_Truth_Generic_adapt_before_use_truth2_Sample:
     _PyRop_BeginTruth(((_PyFbUnary *)IR_FB(IR_D(ir_word))), PyValue_Borrow(IR_HOME_LOAD(home_value, B, 0)));
@@ -8912,10 +7790,6 @@ IR_OUTLINED_FN(Cold_Truth_Generic_adapt_before_use_truth2_Sample) {
     _PyRop_Backoff(&((_PyFbUnary *)IR_FB(IR_D(ir_word)))->h);
     goto rop_Truth_Generic_Run;
     rop_Truth_Generic_truth_at_origin1_Failed:
-    { rop_in_Cold_Truth_Generic_truth_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_Truth_Generic_truth_at_origin1_Failed);
-      ir_in->a_view0 = a_view0;
-      ir_in->a_owned0 = a_owned0;
-    }
     IR_OUTLINE_GOTO(Cold_Truth_Generic_truth_at_origin1_Failed);
     rop_Truth_Generic_truth_at_origin1_No:
     truth_at_origin1_hit = false;
@@ -8935,9 +7809,8 @@ IR_OUTLINED_FN(Cold_Truth_Generic_truth_at_origin1_Failed) {
     _PyIRWord *const this_instr = next_instr;
     (void)this_instr;
     next_instr += 1;
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
     PyValue *const home_value = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow a0;
     int ret1;
     PyValue own_value = PyValue_NULL;
     PyValue old_dst;
@@ -8956,19 +7829,13 @@ IR_OUTLINED_FN(Cold_Truth_Generic_truth_at_origin1_Failed) {
     int ret7;
     int adapt_before_use_truth2_c_slot;
     int ret8;
-    _PyRopAnchors a_all9;
-    _PyRopSrcs srcs10;
+    _PyRopSrcs srcs9;
     PyValue z;
     bool truth_at_origin1_hit;
-    { const rop_in_Cold_Truth_Generic_truth_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_Truth_Generic_truth_at_origin1_Failed);
-      a_view0 = ir_in->a_view0;
-      a_owned0 = ir_in->a_owned0;
-    }
     goto rop_Truth_Generic_truth_at_origin1_Failed;
     rop_Truth_Generic_truth_at_origin1_Failed:
-    a_all9 = (_PyRopAnchors){1, {a_view0}, {a_owned0}};
-    srcs10 = (_PyRopSrcs){frame, 1, {!!(ir_word & IR_F_LOCAL_B)}, {home_value}};
-    _PyRop_RetireFailedCall(&a_all9, &srcs10);
+    srcs9 = (_PyRopSrcs){frame, 1, {!!(ir_word & IR_F_LOCAL_B)}, {home_value}};
+    _PyRop_RetireFailedCall(&srcs9);
     PROCESS_ERROR_AT(RAISE, 192, this_instr);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_Truth_Generic_truth_at_origin1_Failed)
@@ -8983,9 +7850,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Truth_Generic_truth_at_origin1_Failed)
             IR_PUBLISH_IP_ENTRY();
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_Truth_Generic);
-            PyValueBorrow a_view0;
-            PyValue a_owned0;
             PyValue *const home_value = &IR_SLOT(IR_B(ir_word));
+            PyValueBorrow a0;
             int ret1;
             PyValue own_value = PyValue_NULL;
             PyValue old_dst;
@@ -9004,18 +7870,16 @@ IR_OUTLINED_JIT_ENTRY(Cold_Truth_Generic_truth_at_origin1_Failed)
             int ret7;
             int adapt_before_use_truth2_c_slot;
             int ret8;
-            _PyRopAnchors a_all9;
-            _PyRopSrcs srcs10;
+            _PyRopSrcs srcs9;
             PyValue z;
             bool truth_at_origin1_hit;
             if (!_PyFb_TickQuiet(&((_PyFbUnary *)IR_FB(IR_D(ir_word)))->h)) {
                 goto rop_Truth_Generic_adapt_before_use_truth2_Sample;
             }
-            a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_value, B, 0));
-            a_owned0 = (ir_word & IR_F_LOCAL_B) ? PyValue_DUP(a_view0) : PyValue_NULL;
+            a0 = PyValue_Borrow(IR_HOME_LOAD(home_value, B, 0));
             IR_PUBLISH_IP();
             IR_STUB_ESCAPE();
-            ret1 = _PyRop_ValueTruth(a_view0);
+            ret1 = _PyRop_ValueTruth(a0);
             if (ret1 == 0) {
                 goto rop_Truth_Generic_truth_at_origin1_No;
             }
@@ -9037,33 +7901,23 @@ IR_OUTLINED_JIT_ENTRY(Cold_Truth_Generic_truth_at_origin1_Failed)
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
-            ROP_TAIL_CLOSE(a_owned0, rop_Truth_Generic_Tail0_0);
-            ROP_TAIL_CLOSE(own_value, rop_Truth_Generic_Tail0_1);
-            ROP_TAIL_CLOSE(old_dst, rop_Truth_Generic_Tail0_2);
+            ROP_TAIL_CLOSE(own_value, rop_Truth_Generic_Tail0_0);
+            ROP_TAIL_CLOSE(old_dst, rop_Truth_Generic_Tail0_1);
             ROP_EXIT_DRAIN();
             DISPATCH();
             rop_Truth_Generic_Tail0_0:
-            ROP_TAIL_PARK_FIRST(a_owned0);
+            ROP_TAIL_PARK_FIRST(own_value);
             goto rop_Truth_Generic_Tail0_Rest1;
             rop_Truth_Generic_Tail0_1:
-            ROP_TAIL_PARK_FIRST(own_value);
-            goto rop_Truth_Generic_Tail0_Rest2;
-            rop_Truth_Generic_Tail0_2:
             ROP_TAIL_PARK_FIRST(old_dst);
-            goto rop_Truth_Generic_Tail0_Rest3;
+            goto rop_Truth_Generic_Tail0_Rest2;
             rop_Truth_Generic_Tail0_Rest1:
-            ROP_TAIL_PARK(own_value);
-            rop_Truth_Generic_Tail0_Rest2:
             ROP_TAIL_PARK(old_dst);
-            rop_Truth_Generic_Tail0_Rest3:
+            rop_Truth_Generic_Tail0_Rest2:
             ROP_TAIL_DISPATCH();
             rop_Truth_Generic_adapt_before_use_truth2_Sample:
             IR_OUTLINE_GOTO(Cold_Truth_Generic_adapt_before_use_truth2_Sample);
             rop_Truth_Generic_truth_at_origin1_Failed:
-            { rop_in_Cold_Truth_Generic_truth_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_Truth_Generic_truth_at_origin1_Failed);
-              ir_in->a_view0 = a_view0;
-              ir_in->a_owned0 = a_owned0;
-            }
             IR_OUTLINE_GOTO(Cold_Truth_Generic_truth_at_origin1_Failed);
             rop_Truth_Generic_truth_at_origin1_No:
             truth_at_origin1_hit = false;
@@ -9077,11 +7931,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Truth_Generic_truth_at_origin1_Failed)
 IR_OUTLINED_FN(Cold_BranchTruth_Generic_adapt_before_use_branch_truth2_Sample);
 #endif
 
-typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-} rop_in_Cold_BranchTruth_Generic_truth_at_origin1_Failed;
-static_assert(sizeof(rop_in_Cold_BranchTruth_Generic_truth_at_origin1_Failed) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 #ifndef IR_JIT_STENCILS
 IR_OUTLINED_FN(Cold_BranchTruth_Generic_truth_at_origin1_Failed);
 #endif
@@ -9094,9 +7943,8 @@ IR_OUTLINED_FN(Cold_BranchTruth_Generic_adapt_before_use_branch_truth2_Sample) {
     _PyIRWord *const this_instr = next_instr;
     (void)this_instr;
     next_instr += 1;
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
     PyValue *const home_value = &IR_SLOT(IR_A(ir_word));
+    PyValueBorrow a0;
     int ret1;
     int adapt_before_use_branch_truth2_c_bool;
     int ret2;
@@ -9112,19 +7960,17 @@ IR_OUTLINED_FN(Cold_BranchTruth_Generic_adapt_before_use_branch_truth2_Sample) {
     int ret7;
     int adapt_before_use_branch_truth2_c_slot;
     int ret8;
-    _PyRopAnchors a_all9;
-    _PyRopSrcs srcs10;
+    _PyRopSrcs srcs9;
     PyValue own_value = PyValue_NULL;
     bool hit;
     bool truth_at_origin1_hit;
     goto rop_BranchTruth_Generic_adapt_before_use_branch_truth2_Sample;
     rop_BranchTruth_Generic_adapt_before_use_branch_truth2_Run:
     rop_BranchTruth_Generic_Run:
-    a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_value, A, 0));
-    a_owned0 = (ir_word & IR_F_LOCAL_A) ? PyValue_DUP(a_view0) : PyValue_NULL;
+    a0 = PyValue_Borrow(IR_HOME_LOAD(home_value, A, 0));
     IR_PUBLISH_IP();
     IR_STUB_ESCAPE();
-    ret1 = _PyRop_ValueTruth(a_view0);
+    ret1 = _PyRop_ValueTruth(a0);
     if (ret1 == 0) {
         goto rop_BranchTruth_Generic_truth_at_origin1_No;
     }
@@ -9150,12 +7996,8 @@ IR_OUTLINED_FN(Cold_BranchTruth_Generic_adapt_before_use_branch_truth2_Sample) {
     }
     goto rop_BranchTruth_Generic_Dropped;
     rop_BranchTruth_Generic_Kept:
-    ROP_TAIL_CLOSE(a_owned0, rop_BranchTruth_Generic_Tail0_0);
     ROP_EXIT_DRAIN_TO((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
     IR_OUTLINE_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
-    rop_BranchTruth_Generic_Tail0_0:
-    ROP_TAIL_PARK_FIRST(a_owned0);
-    ROP_TAIL_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
     rop_BranchTruth_Generic_adapt_before_use_branch_truth2_Sample:
     _PyRop_BeginTruth(((_PyFbUnary *)IR_FB(IR_B(ir_word))), PyValue_Borrow(IR_HOME_LOAD(home_value, A, 0)));
     if (PyValue_BoolCheck(PyValue_Borrow(IR_HOME_LOAD(home_value, A, 0)))) {
@@ -9276,10 +8118,6 @@ IR_OUTLINED_FN(Cold_BranchTruth_Generic_adapt_before_use_branch_truth2_Sample) {
     _PyRop_Backoff(&((_PyFbUnary *)IR_FB(IR_B(ir_word)))->h);
     goto rop_BranchTruth_Generic_Run;
     rop_BranchTruth_Generic_truth_at_origin1_Failed:
-    { rop_in_Cold_BranchTruth_Generic_truth_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_BranchTruth_Generic_truth_at_origin1_Failed);
-      ir_in->a_view0 = a_view0;
-      ir_in->a_owned0 = a_owned0;
-    }
     IR_OUTLINE_GOTO(Cold_BranchTruth_Generic_truth_at_origin1_Failed);
     rop_BranchTruth_Generic_truth_at_origin1_No:
     truth_at_origin1_hit = false;
@@ -9291,37 +8129,21 @@ IR_OUTLINED_FN(Cold_BranchTruth_Generic_adapt_before_use_branch_truth2_Sample) {
     if (!(ir_word & IR_F_LOCAL_A)) {
         own_value = IR_HOME_TAKE(home_value, A, 0);
     }
-    ROP_TAIL_CLOSE(a_owned0, rop_BranchTruth_Generic_Tail1_0);
-    ROP_TAIL_CLOSE(own_value, rop_BranchTruth_Generic_Tail1_1);
+    ROP_TAIL_CLOSE(own_value, rop_BranchTruth_Generic_Tail0_0);
     ROP_EXIT_DRAIN();
     IR_OUTLINE_DISPATCH();
-    rop_BranchTruth_Generic_Tail1_0:
-    ROP_TAIL_PARK_FIRST(a_owned0);
-    goto rop_BranchTruth_Generic_Tail1_Rest1;
-    rop_BranchTruth_Generic_Tail1_1:
+    rop_BranchTruth_Generic_Tail0_0:
     ROP_TAIL_PARK_FIRST(own_value);
-    goto rop_BranchTruth_Generic_Tail1_Rest2;
-    rop_BranchTruth_Generic_Tail1_Rest1:
-    ROP_TAIL_PARK(own_value);
-    rop_BranchTruth_Generic_Tail1_Rest2:
     ROP_TAIL_DISPATCH();
     rop_BranchTruth_Generic_Dropped:
     if (!(ir_word & IR_F_LOCAL_A)) {
         own_value = IR_HOME_TAKE(home_value, A, 0);
     }
-    ROP_TAIL_CLOSE(a_owned0, rop_BranchTruth_Generic_Tail2_0);
-    ROP_TAIL_CLOSE(own_value, rop_BranchTruth_Generic_Tail2_1);
+    ROP_TAIL_CLOSE(own_value, rop_BranchTruth_Generic_Tail1_0);
     ROP_EXIT_DRAIN_TO((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
     IR_OUTLINE_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
-    rop_BranchTruth_Generic_Tail2_0:
-    ROP_TAIL_PARK_FIRST(a_owned0);
-    goto rop_BranchTruth_Generic_Tail2_Rest1;
-    rop_BranchTruth_Generic_Tail2_1:
+    rop_BranchTruth_Generic_Tail1_0:
     ROP_TAIL_PARK_FIRST(own_value);
-    goto rop_BranchTruth_Generic_Tail2_Rest2;
-    rop_BranchTruth_Generic_Tail2_Rest1:
-    ROP_TAIL_PARK(own_value);
-    rop_BranchTruth_Generic_Tail2_Rest2:
     ROP_TAIL_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
 }
 IR_OUTLINED_JIT_ENTRY(Cold_BranchTruth_Generic_adapt_before_use_branch_truth2_Sample)
@@ -9335,9 +8157,8 @@ IR_OUTLINED_FN(Cold_BranchTruth_Generic_truth_at_origin1_Failed) {
     _PyIRWord *const this_instr = next_instr;
     (void)this_instr;
     next_instr += 1;
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
     PyValue *const home_value = &IR_SLOT(IR_A(ir_word));
+    PyValueBorrow a0;
     int ret1;
     int adapt_before_use_branch_truth2_c_bool;
     int ret2;
@@ -9353,20 +8174,14 @@ IR_OUTLINED_FN(Cold_BranchTruth_Generic_truth_at_origin1_Failed) {
     int ret7;
     int adapt_before_use_branch_truth2_c_slot;
     int ret8;
-    _PyRopAnchors a_all9;
-    _PyRopSrcs srcs10;
+    _PyRopSrcs srcs9;
     PyValue own_value = PyValue_NULL;
     bool hit;
     bool truth_at_origin1_hit;
-    { const rop_in_Cold_BranchTruth_Generic_truth_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_BranchTruth_Generic_truth_at_origin1_Failed);
-      a_view0 = ir_in->a_view0;
-      a_owned0 = ir_in->a_owned0;
-    }
     goto rop_BranchTruth_Generic_truth_at_origin1_Failed;
     rop_BranchTruth_Generic_truth_at_origin1_Failed:
-    a_all9 = (_PyRopAnchors){1, {a_view0}, {a_owned0}};
-    srcs10 = (_PyRopSrcs){frame, 1, {!!(ir_word & IR_F_LOCAL_A)}, {home_value}};
-    _PyRop_RetireFailedCall(&a_all9, &srcs10);
+    srcs9 = (_PyRopSrcs){frame, 1, {!!(ir_word & IR_F_LOCAL_A)}, {home_value}};
+    _PyRop_RetireFailedCall(&srcs9);
     PROCESS_ERROR_AT(RAISE, 28, this_instr);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_BranchTruth_Generic_truth_at_origin1_Failed)
@@ -9381,9 +8196,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_BranchTruth_Generic_truth_at_origin1_Failed)
             IR_PUBLISH_IP_ENTRY();
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_BranchTruth_Generic);
-            PyValueBorrow a_view0;
-            PyValue a_owned0;
             PyValue *const home_value = &IR_SLOT(IR_A(ir_word));
+            PyValueBorrow a0;
             int ret1;
             int adapt_before_use_branch_truth2_c_bool;
             int ret2;
@@ -9399,8 +8213,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_BranchTruth_Generic_truth_at_origin1_Failed)
             int ret7;
             int adapt_before_use_branch_truth2_c_slot;
             int ret8;
-            _PyRopAnchors a_all9;
-            _PyRopSrcs srcs10;
+            _PyRopSrcs srcs9;
             PyValue own_value = PyValue_NULL;
             bool hit;
             bool truth_at_origin1_hit;
@@ -9409,11 +8222,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_BranchTruth_Generic_truth_at_origin1_Failed)
             }
             goto rop_BranchTruth_Generic_adapt_before_use_branch_truth2_Tick;
             rop_BranchTruth_Generic_adapt_before_use_branch_truth2_Run:
-            a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_value, A, 0));
-            a_owned0 = (ir_word & IR_F_LOCAL_A) ? PyValue_DUP(a_view0) : PyValue_NULL;
+            a0 = PyValue_Borrow(IR_HOME_LOAD(home_value, A, 0));
             IR_PUBLISH_IP();
             IR_STUB_ESCAPE();
-            ret1 = _PyRop_ValueTruth(a_view0);
+            ret1 = _PyRop_ValueTruth(a0);
             if (ret1 == 0) {
                 goto rop_BranchTruth_Generic_truth_at_origin1_No;
             }
@@ -9439,22 +8251,14 @@ IR_OUTLINED_JIT_ENTRY(Cold_BranchTruth_Generic_truth_at_origin1_Failed)
             }
             goto rop_BranchTruth_Generic_Dropped;
             rop_BranchTruth_Generic_Kept:
-            ROP_TAIL_CLOSE(a_owned0, rop_BranchTruth_Generic_Tail0_0);
             ROP_EXIT_DRAIN_TO((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
-            rop_BranchTruth_Generic_Tail0_0:
-            ROP_TAIL_PARK_FIRST(a_owned0);
-            ROP_TAIL_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             rop_BranchTruth_Generic_adapt_before_use_branch_truth2_Tick:
             if (_PyFb_TickQuiet(&((_PyFbUnary *)IR_FB(IR_B(ir_word)))->h)) {
                 goto rop_BranchTruth_Generic_adapt_before_use_branch_truth2_Run;
             }
             IR_OUTLINE_GOTO(Cold_BranchTruth_Generic_adapt_before_use_branch_truth2_Sample);
             rop_BranchTruth_Generic_truth_at_origin1_Failed:
-            { rop_in_Cold_BranchTruth_Generic_truth_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_BranchTruth_Generic_truth_at_origin1_Failed);
-              ir_in->a_view0 = a_view0;
-              ir_in->a_owned0 = a_owned0;
-            }
             IR_OUTLINE_GOTO(Cold_BranchTruth_Generic_truth_at_origin1_Failed);
             rop_BranchTruth_Generic_truth_at_origin1_No:
             truth_at_origin1_hit = false;
@@ -9466,37 +8270,21 @@ IR_OUTLINED_JIT_ENTRY(Cold_BranchTruth_Generic_truth_at_origin1_Failed)
             if (!(ir_word & IR_F_LOCAL_A)) {
                 own_value = IR_HOME_TAKE(home_value, A, 0);
             }
-            ROP_TAIL_CLOSE(a_owned0, rop_BranchTruth_Generic_Tail1_0);
-            ROP_TAIL_CLOSE(own_value, rop_BranchTruth_Generic_Tail1_1);
+            ROP_TAIL_CLOSE(own_value, rop_BranchTruth_Generic_Tail0_0);
             ROP_EXIT_DRAIN();
             DISPATCH();
-            rop_BranchTruth_Generic_Tail1_0:
-            ROP_TAIL_PARK_FIRST(a_owned0);
-            goto rop_BranchTruth_Generic_Tail1_Rest1;
-            rop_BranchTruth_Generic_Tail1_1:
+            rop_BranchTruth_Generic_Tail0_0:
             ROP_TAIL_PARK_FIRST(own_value);
-            goto rop_BranchTruth_Generic_Tail1_Rest2;
-            rop_BranchTruth_Generic_Tail1_Rest1:
-            ROP_TAIL_PARK(own_value);
-            rop_BranchTruth_Generic_Tail1_Rest2:
             ROP_TAIL_DISPATCH();
             rop_BranchTruth_Generic_Dropped:
             if (!(ir_word & IR_F_LOCAL_A)) {
                 own_value = IR_HOME_TAKE(home_value, A, 0);
             }
-            ROP_TAIL_CLOSE(a_owned0, rop_BranchTruth_Generic_Tail2_0);
-            ROP_TAIL_CLOSE(own_value, rop_BranchTruth_Generic_Tail2_1);
+            ROP_TAIL_CLOSE(own_value, rop_BranchTruth_Generic_Tail1_0);
             ROP_EXIT_DRAIN_TO((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
-            rop_BranchTruth_Generic_Tail2_0:
-            ROP_TAIL_PARK_FIRST(a_owned0);
-            goto rop_BranchTruth_Generic_Tail2_Rest1;
-            rop_BranchTruth_Generic_Tail2_1:
+            rop_BranchTruth_Generic_Tail1_0:
             ROP_TAIL_PARK_FIRST(own_value);
-            goto rop_BranchTruth_Generic_Tail2_Rest2;
-            rop_BranchTruth_Generic_Tail2_Rest1:
-            ROP_TAIL_PARK(own_value);
-            rop_BranchTruth_Generic_Tail2_Rest2:
             ROP_TAIL_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
         }
 
@@ -10083,13 +8871,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Add_Float_NaN)
             PROCESS_ERROR_AT(RAISE, 1, this_instr);
         }
 
-typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
-} rop_in_Cold_Add_Extended_extension_at_origin1_Failed;
-static_assert(sizeof(rop_in_Cold_Add_Extended_extension_at_origin1_Failed) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 #ifndef IR_JIT_STENCILS
 IR_OUTLINED_FN(Cold_Add_Extended_extension_at_origin1_Failed);
 #endif
@@ -10106,30 +8887,18 @@ IR_OUTLINED_FN(Cold_Add_Extended_extension_at_origin1_Failed) {
     PyValueBorrow l;
     PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
     PyValueBorrow r;
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
     PyValue ret1;
     PyValue own_x = PyValue_NULL;
     PyValue own_y = PyValue_NULL;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-    _PyRopAnchors a_all2;
-    _PyRopSrcs srcs3;
+    _PyRopSrcs srcs2;
     PyValue z;
     PyValue extension_at_origin1_value;
-    { const rop_in_Cold_Add_Extended_extension_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_Add_Extended_extension_at_origin1_Failed);
-      a_view0 = ir_in->a_view0;
-      a_owned0 = ir_in->a_owned0;
-      a_view1 = ir_in->a_view1;
-      a_owned1 = ir_in->a_owned1;
-    }
     goto rop_Add_Extended_extension_at_origin1_Failed;
     rop_Add_Extended_extension_at_origin1_Failed:
-    a_all2 = (_PyRopAnchors){2, {a_view0, a_view1}, {a_owned0, a_owned1}};
-    srcs3 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_C), !!(ir_word & IR_F_LOCAL_B)}, {home_y, home_x}};
-    _PyRop_RetireFailedCall(&a_all2, &srcs3);
+    srcs2 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_C), !!(ir_word & IR_F_LOCAL_B)}, {home_y, home_x}};
+    _PyRop_RetireFailedCall(&srcs2);
     PROCESS_ERROR_AT(RAISE, 3, this_instr);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_Add_Extended_extension_at_origin1_Failed)
@@ -10148,17 +8917,12 @@ IR_OUTLINED_JIT_ENTRY(Cold_Add_Extended_extension_at_origin1_Failed)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow r;
-            PyValueBorrow a_view0;
-            PyValue a_owned0;
-            PyValueBorrow a_view1;
-            PyValue a_owned1;
             PyValue ret1;
             PyValue own_x = PyValue_NULL;
             PyValue own_y = PyValue_NULL;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-            _PyRopAnchors a_all2;
-            _PyRopSrcs srcs3;
+            _PyRopSrcs srcs2;
             PyValue z;
             PyValue extension_at_origin1_value;
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
@@ -10166,13 +8930,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_Add_Extended_extension_at_origin1_Failed)
             if (!_PyRop_ExtensionApplies(((_PyFbBinary *)IR_FB(IR_D(ir_word))), l, r)) {
                 JUMP_TO_PREDICTED(Add_Generic);
             }
-            a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
-            a_owned0 = (ir_word & IR_F_LOCAL_B) ? PyValue_DUP(a_view0) : PyValue_NULL;
-            a_view1 = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-            a_owned1 = (ir_word & IR_F_LOCAL_C) ? PyValue_DUP(a_view1) : PyValue_NULL;
             IR_PUBLISH_IP();
             IR_STUB_ESCAPE();
-            ret1 = _PyRop_RunExtension(((_PyFbBinary *)IR_FB(IR_D(ir_word))), a_view0, a_view1);
+            ret1 = _PyRop_RunExtension(((_PyFbBinary *)IR_FB(IR_D(ir_word))), l, r);
             if (PyValue_IsNull(ret1)) {
                 goto rop_Add_Extended_extension_at_origin1_Failed;
             }
@@ -10187,55 +8947,30 @@ IR_OUTLINED_JIT_ENTRY(Cold_Add_Extended_extension_at_origin1_Failed)
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
-            ROP_TAIL_CLOSE(a_owned0, rop_Add_Extended_Tail0_0);
-            ROP_TAIL_CLOSE(a_owned1, rop_Add_Extended_Tail0_1);
-            ROP_TAIL_CLOSE(own_y, rop_Add_Extended_Tail0_2);
-            ROP_TAIL_CLOSE(own_x, rop_Add_Extended_Tail0_3);
-            ROP_TAIL_CLOSE(old_dst, rop_Add_Extended_Tail0_4);
+            ROP_TAIL_CLOSE(own_y, rop_Add_Extended_Tail0_0);
+            ROP_TAIL_CLOSE(own_x, rop_Add_Extended_Tail0_1);
+            ROP_TAIL_CLOSE(old_dst, rop_Add_Extended_Tail0_2);
             ROP_EXIT_DRAIN();
             DISPATCH();
             rop_Add_Extended_Tail0_0:
-            ROP_TAIL_PARK_FIRST(a_owned0);
+            ROP_TAIL_PARK_FIRST(own_y);
             goto rop_Add_Extended_Tail0_Rest1;
             rop_Add_Extended_Tail0_1:
-            ROP_TAIL_PARK_FIRST(a_owned1);
+            ROP_TAIL_PARK_FIRST(own_x);
             goto rop_Add_Extended_Tail0_Rest2;
             rop_Add_Extended_Tail0_2:
-            ROP_TAIL_PARK_FIRST(own_y);
-            goto rop_Add_Extended_Tail0_Rest3;
-            rop_Add_Extended_Tail0_3:
-            ROP_TAIL_PARK_FIRST(own_x);
-            goto rop_Add_Extended_Tail0_Rest4;
-            rop_Add_Extended_Tail0_4:
             ROP_TAIL_PARK_FIRST(old_dst);
-            goto rop_Add_Extended_Tail0_Rest5;
+            goto rop_Add_Extended_Tail0_Rest3;
             rop_Add_Extended_Tail0_Rest1:
-            ROP_TAIL_PARK(a_owned1);
-            rop_Add_Extended_Tail0_Rest2:
-            ROP_TAIL_PARK(own_y);
-            rop_Add_Extended_Tail0_Rest3:
             ROP_TAIL_PARK(own_x);
-            rop_Add_Extended_Tail0_Rest4:
+            rop_Add_Extended_Tail0_Rest2:
             ROP_TAIL_PARK(old_dst);
-            rop_Add_Extended_Tail0_Rest5:
+            rop_Add_Extended_Tail0_Rest3:
             ROP_TAIL_DISPATCH();
             rop_Add_Extended_extension_at_origin1_Failed:
-            { rop_in_Cold_Add_Extended_extension_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_Add_Extended_extension_at_origin1_Failed);
-              ir_in->a_view0 = a_view0;
-              ir_in->a_owned0 = a_owned0;
-              ir_in->a_view1 = a_view1;
-              ir_in->a_owned1 = a_owned1;
-            }
             IR_OUTLINE_GOTO(Cold_Add_Extended_extension_at_origin1_Failed);
         }
 
-typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
-} rop_in_Cold_AttrWrite_Instance_setattr_at_origin1_Failed;
-static_assert(sizeof(rop_in_Cold_AttrWrite_Instance_setattr_at_origin1_Failed) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 #ifndef IR_JIT_STENCILS
 IR_OUTLINED_FN(Cold_AttrWrite_Instance_setattr_at_origin1_Failed);
 #endif
@@ -10257,26 +8992,16 @@ IR_OUTLINED_FN(Cold_AttrWrite_Instance_setattr_at_origin1_Failed) {
     PyValue out2;
     PyValue own_obj = PyValue_NULL;
     PyValue own_value = PyValue_NULL;
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
+    PyValueBorrow a0;
+    PyValueBorrow a1;
     int ret3;
-    _PyRopAnchors a_all4;
-    _PyRopSrcs srcs5;
+    _PyRopSrcs srcs4;
     _PyAttrRecipe r;
     PyValue old;
-    { const rop_in_Cold_AttrWrite_Instance_setattr_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_AttrWrite_Instance_setattr_at_origin1_Failed);
-      a_view0 = ir_in->a_view0;
-      a_owned0 = ir_in->a_owned0;
-      a_view1 = ir_in->a_view1;
-      a_owned1 = ir_in->a_owned1;
-    }
     goto rop_AttrWrite_Instance_setattr_at_origin1_Failed;
     rop_AttrWrite_Instance_setattr_at_origin1_Failed:
-    a_all4 = (_PyRopAnchors){2, {a_view0, a_view1}, {a_owned0, a_owned1}};
-    srcs5 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_A), !!(ir_word & IR_F_LOCAL_C)}, {home_obj, home_value}};
-    _PyRop_RetireFailedCall(&a_all4, &srcs5);
+    srcs4 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_A), !!(ir_word & IR_F_LOCAL_C)}, {home_obj, home_value}};
+    _PyRop_RetireFailedCall(&srcs4);
     PROCESS_ERROR_AT(RAISE, 18, this_instr);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
@@ -10300,13 +9025,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
             PyValue out2;
             PyValue own_obj = PyValue_NULL;
             PyValue own_value = PyValue_NULL;
-            PyValueBorrow a_view0;
-            PyValue a_owned0;
-            PyValueBorrow a_view1;
-            PyValue a_owned1;
+            PyValueBorrow a0;
+            PyValueBorrow a1;
             int ret3;
-            _PyRopAnchors a_all4;
-            _PyRopSrcs srcs5;
+            _PyRopSrcs srcs4;
             _PyAttrRecipe r;
             PyValue old;
             if (!_PyAttr_AdmittedInstanceSlot(((_PyFbAttr *)IR_FB(IR_D(ir_word))), _PyRop_NameAt(frame, IR_B(ir_word)), &out1)) {
@@ -10356,13 +9078,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
             rop_AttrWrite_Instance_Miss:
             JUMP_TO_PREDICTED(AttrWrite_Generic);
             rop_AttrWrite_Instance_Slow:
-            a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_obj, A, 0));
-            a_owned0 = (ir_word & IR_F_LOCAL_A) ? PyValue_DUP(a_view0) : PyValue_NULL;
-            a_view1 = PyValue_Borrow(IR_HOME_LOAD(home_value, C, 0));
-            a_owned1 = (ir_word & IR_F_LOCAL_C) ? PyValue_DUP(a_view1) : PyValue_NULL;
+            a0 = PyValue_Borrow(IR_HOME_LOAD(home_obj, A, 0));
+            a1 = PyValue_Borrow(IR_HOME_LOAD(home_value, C, 0));
             IR_PUBLISH_IP();
             IR_STUB_ESCAPE();
-            ret3 = _PyRop_SetAttr(a_view0, _PyRop_NameAt(frame, IR_B(ir_word)), a_view1);
+            ret3 = _PyRop_SetAttr(a0, _PyRop_NameAt(frame, IR_B(ir_word)), a1);
             if (ret3 < 0) {
                 goto rop_AttrWrite_Instance_setattr_at_origin1_Failed;
             }
@@ -10372,39 +9092,21 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
             if (!(ir_word & IR_F_LOCAL_C)) {
                 own_value = IR_HOME_TAKE(home_value, C, 0);
             }
-            ROP_TAIL_CLOSE(a_owned0, rop_AttrWrite_Instance_Tail1_0);
-            ROP_TAIL_CLOSE(a_owned1, rop_AttrWrite_Instance_Tail1_1);
-            ROP_TAIL_CLOSE(own_obj, rop_AttrWrite_Instance_Tail1_2);
-            ROP_TAIL_CLOSE(own_value, rop_AttrWrite_Instance_Tail1_3);
+            ROP_TAIL_CLOSE(own_obj, rop_AttrWrite_Instance_Tail1_0);
+            ROP_TAIL_CLOSE(own_value, rop_AttrWrite_Instance_Tail1_1);
             ROP_EXIT_DRAIN();
             DISPATCH();
             rop_AttrWrite_Instance_Tail1_0:
-            ROP_TAIL_PARK_FIRST(a_owned0);
+            ROP_TAIL_PARK_FIRST(own_obj);
             goto rop_AttrWrite_Instance_Tail1_Rest1;
             rop_AttrWrite_Instance_Tail1_1:
-            ROP_TAIL_PARK_FIRST(a_owned1);
-            goto rop_AttrWrite_Instance_Tail1_Rest2;
-            rop_AttrWrite_Instance_Tail1_2:
-            ROP_TAIL_PARK_FIRST(own_obj);
-            goto rop_AttrWrite_Instance_Tail1_Rest3;
-            rop_AttrWrite_Instance_Tail1_3:
             ROP_TAIL_PARK_FIRST(own_value);
-            goto rop_AttrWrite_Instance_Tail1_Rest4;
+            goto rop_AttrWrite_Instance_Tail1_Rest2;
             rop_AttrWrite_Instance_Tail1_Rest1:
-            ROP_TAIL_PARK(a_owned1);
-            rop_AttrWrite_Instance_Tail1_Rest2:
-            ROP_TAIL_PARK(own_obj);
-            rop_AttrWrite_Instance_Tail1_Rest3:
             ROP_TAIL_PARK(own_value);
-            rop_AttrWrite_Instance_Tail1_Rest4:
+            rop_AttrWrite_Instance_Tail1_Rest2:
             ROP_TAIL_DISPATCH();
             rop_AttrWrite_Instance_setattr_at_origin1_Failed:
-            { rop_in_Cold_AttrWrite_Instance_setattr_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_AttrWrite_Instance_setattr_at_origin1_Failed);
-              ir_in->a_view0 = a_view0;
-              ir_in->a_owned0 = a_owned0;
-              ir_in->a_view1 = a_view1;
-              ir_in->a_owned1 = a_owned1;
-            }
             IR_OUTLINE_GOTO(Cold_AttrWrite_Instance_setattr_at_origin1_Failed);
         }
 
@@ -10685,13 +9387,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
             PyValue out2;
             PyValue own_obj = PyValue_NULL;
             PyValue own_value = PyValue_NULL;
-            PyValueBorrow a_view0;
-            PyValue a_owned0;
-            PyValueBorrow a_view1;
-            PyValue a_owned1;
+            PyValueBorrow a0;
+            PyValueBorrow a1;
             int ret3;
-            _PyRopAnchors a_all4;
-            _PyRopSrcs srcs5;
+            _PyRopSrcs srcs4;
             _PyAttrRecipe r;
             PyValue old;
             if (!_PyAttr_AdmittedInstanceSlot(((_PyFbAttr *)IR_FB(IR_D(ir_word))), _PyRop_NameAt(frame, IR_B(ir_word)), &out1)) {
@@ -10748,13 +9447,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
             rop_AttrWrite_Hint_Miss:
             JUMP_TO_PREDICTED(AttrWrite_Generic);
             rop_AttrWrite_Hint_Slow:
-            a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_obj, A, 0));
-            a_owned0 = (ir_word & IR_F_LOCAL_A) ? PyValue_DUP(a_view0) : PyValue_NULL;
-            a_view1 = PyValue_Borrow(IR_HOME_LOAD(home_value, C, 0));
-            a_owned1 = (ir_word & IR_F_LOCAL_C) ? PyValue_DUP(a_view1) : PyValue_NULL;
+            a0 = PyValue_Borrow(IR_HOME_LOAD(home_obj, A, 0));
+            a1 = PyValue_Borrow(IR_HOME_LOAD(home_value, C, 0));
             IR_PUBLISH_IP();
             IR_STUB_ESCAPE();
-            ret3 = _PyRop_SetAttr(a_view0, _PyRop_NameAt(frame, IR_B(ir_word)), a_view1);
+            ret3 = _PyRop_SetAttr(a0, _PyRop_NameAt(frame, IR_B(ir_word)), a1);
             if (ret3 < 0) {
                 goto rop_AttrWrite_Hint_setattr_at_origin1_Failed;
             }
@@ -10764,49 +9461,24 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
             if (!(ir_word & IR_F_LOCAL_C)) {
                 own_value = IR_HOME_TAKE(home_value, C, 0);
             }
-            ROP_TAIL_CLOSE(a_owned0, rop_AttrWrite_Hint_Tail1_0);
-            ROP_TAIL_CLOSE(a_owned1, rop_AttrWrite_Hint_Tail1_1);
-            ROP_TAIL_CLOSE(own_obj, rop_AttrWrite_Hint_Tail1_2);
-            ROP_TAIL_CLOSE(own_value, rop_AttrWrite_Hint_Tail1_3);
+            ROP_TAIL_CLOSE(own_obj, rop_AttrWrite_Hint_Tail1_0);
+            ROP_TAIL_CLOSE(own_value, rop_AttrWrite_Hint_Tail1_1);
             ROP_EXIT_DRAIN();
             DISPATCH();
             rop_AttrWrite_Hint_Tail1_0:
-            ROP_TAIL_PARK_FIRST(a_owned0);
+            ROP_TAIL_PARK_FIRST(own_obj);
             goto rop_AttrWrite_Hint_Tail1_Rest1;
             rop_AttrWrite_Hint_Tail1_1:
-            ROP_TAIL_PARK_FIRST(a_owned1);
-            goto rop_AttrWrite_Hint_Tail1_Rest2;
-            rop_AttrWrite_Hint_Tail1_2:
-            ROP_TAIL_PARK_FIRST(own_obj);
-            goto rop_AttrWrite_Hint_Tail1_Rest3;
-            rop_AttrWrite_Hint_Tail1_3:
             ROP_TAIL_PARK_FIRST(own_value);
-            goto rop_AttrWrite_Hint_Tail1_Rest4;
+            goto rop_AttrWrite_Hint_Tail1_Rest2;
             rop_AttrWrite_Hint_Tail1_Rest1:
-            ROP_TAIL_PARK(a_owned1);
-            rop_AttrWrite_Hint_Tail1_Rest2:
-            ROP_TAIL_PARK(own_obj);
-            rop_AttrWrite_Hint_Tail1_Rest3:
             ROP_TAIL_PARK(own_value);
-            rop_AttrWrite_Hint_Tail1_Rest4:
+            rop_AttrWrite_Hint_Tail1_Rest2:
             ROP_TAIL_DISPATCH();
             rop_AttrWrite_Hint_setattr_at_origin1_Failed:
-            { rop_in_Cold_AttrWrite_Instance_setattr_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_AttrWrite_Instance_setattr_at_origin1_Failed);
-              ir_in->a_view0 = a_view0;
-              ir_in->a_owned0 = a_owned0;
-              ir_in->a_view1 = a_view1;
-              ir_in->a_owned1 = a_owned1;
-            }
             IR_OUTLINE_GOTO(Cold_AttrWrite_Instance_setattr_at_origin1_Failed);
         }
 
-typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
-} rop_in_Cold_AttrWrite_Slot_LT_setattr_at_origin1_Failed;
-static_assert(sizeof(rop_in_Cold_AttrWrite_Slot_LT_setattr_at_origin1_Failed) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 #ifndef IR_JIT_STENCILS
 IR_OUTLINED_FN(Cold_AttrWrite_Slot_LT_setattr_at_origin1_Failed);
 #endif
@@ -10827,26 +9499,16 @@ IR_OUTLINED_FN(Cold_AttrWrite_Slot_LT_setattr_at_origin1_Failed) {
     PyValueBorrow w;
     PyValue out2;
     PyValue own_value = PyValue_NULL;
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
+    PyValueBorrow a0;
+    PyValueBorrow a1;
     int ret3;
-    _PyRopAnchors a_all4;
-    _PyRopSrcs srcs5;
+    _PyRopSrcs srcs4;
     _PyAttrRecipe r;
     PyValue old;
-    { const rop_in_Cold_AttrWrite_Slot_LT_setattr_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_AttrWrite_Slot_LT_setattr_at_origin1_Failed);
-      a_view0 = ir_in->a_view0;
-      a_owned0 = ir_in->a_owned0;
-      a_view1 = ir_in->a_view1;
-      a_owned1 = ir_in->a_owned1;
-    }
     goto rop_AttrWrite_Slot_LT_setattr_at_origin1_Failed;
     rop_AttrWrite_Slot_LT_setattr_at_origin1_Failed:
-    a_all4 = (_PyRopAnchors){2, {a_view0, a_view1}, {a_owned0, a_owned1}};
-    srcs5 = (_PyRopSrcs){frame, 2, {1, 0}, {home_obj, home_value}};
-    _PyRop_RetireFailedCall(&a_all4, &srcs5);
+    srcs4 = (_PyRopSrcs){frame, 2, {1, 0}, {home_obj, home_value}};
+    _PyRop_RetireFailedCall(&srcs4);
     PROCESS_ERROR_AT(RAISE, 18, this_instr);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Slot_LT_setattr_at_origin1_Failed)
@@ -10869,13 +9531,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Slot_LT_setattr_at_origin1_Failed)
             PyValueBorrow w;
             PyValue out2;
             PyValue own_value = PyValue_NULL;
-            PyValueBorrow a_view0;
-            PyValue a_owned0;
-            PyValueBorrow a_view1;
-            PyValue a_owned1;
+            PyValueBorrow a0;
+            PyValueBorrow a1;
             int ret3;
-            _PyRopAnchors a_all4;
-            _PyRopSrcs srcs5;
+            _PyRopSrcs srcs4;
             _PyAttrRecipe r;
             PyValue old;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_C)) == (IR_F_LOCAL_A));
@@ -10910,54 +9569,25 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Slot_LT_setattr_at_origin1_Failed)
             rop_AttrWrite_Slot_LT_Miss:
             JUMP_TO_PREDICTED(AttrWrite_Generic);
             rop_AttrWrite_Slot_LT_Slow:
-            a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_obj, A, 0));
-            a_owned0 = PyValue_DUP(a_view0);
-            a_view1 = PyValue_Borrow(IR_HOME_LOAD(home_value, C, 0));
-            a_owned1 = PyValue_NULL;
+            a0 = PyValue_Borrow(IR_HOME_LOAD(home_obj, A, 0));
+            a1 = PyValue_Borrow(IR_HOME_LOAD(home_value, C, 0));
             IR_PUBLISH_IP();
             IR_STUB_ESCAPE();
-            ret3 = _PyRop_SetAttr(a_view0, _PyRop_NameAt(frame, IR_B(ir_word)), a_view1);
+            ret3 = _PyRop_SetAttr(a0, _PyRop_NameAt(frame, IR_B(ir_word)), a1);
             if (ret3 < 0) {
                 goto rop_AttrWrite_Slot_LT_setattr_at_origin1_Failed;
             }
             own_value = IR_HOME_TAKE(home_value, C, 0);
-            ROP_TAIL_CLOSE(a_owned0, rop_AttrWrite_Slot_LT_Tail1_0);
-            ROP_TAIL_CLOSE(a_owned1, rop_AttrWrite_Slot_LT_Tail1_1);
-            ROP_TAIL_CLOSE(own_value, rop_AttrWrite_Slot_LT_Tail1_2);
+            ROP_TAIL_CLOSE(own_value, rop_AttrWrite_Slot_LT_Tail1_0);
             ROP_EXIT_DRAIN();
             DISPATCH();
             rop_AttrWrite_Slot_LT_Tail1_0:
-            ROP_TAIL_PARK_FIRST(a_owned0);
-            goto rop_AttrWrite_Slot_LT_Tail1_Rest1;
-            rop_AttrWrite_Slot_LT_Tail1_1:
-            ROP_TAIL_PARK_FIRST(a_owned1);
-            goto rop_AttrWrite_Slot_LT_Tail1_Rest2;
-            rop_AttrWrite_Slot_LT_Tail1_2:
             ROP_TAIL_PARK_FIRST(own_value);
-            goto rop_AttrWrite_Slot_LT_Tail1_Rest3;
-            rop_AttrWrite_Slot_LT_Tail1_Rest1:
-            ROP_TAIL_PARK(a_owned1);
-            rop_AttrWrite_Slot_LT_Tail1_Rest2:
-            ROP_TAIL_PARK(own_value);
-            rop_AttrWrite_Slot_LT_Tail1_Rest3:
             ROP_TAIL_DISPATCH();
             rop_AttrWrite_Slot_LT_setattr_at_origin1_Failed:
-            { rop_in_Cold_AttrWrite_Slot_LT_setattr_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_AttrWrite_Slot_LT_setattr_at_origin1_Failed);
-              ir_in->a_view0 = a_view0;
-              ir_in->a_owned0 = a_owned0;
-              ir_in->a_view1 = a_view1;
-              ir_in->a_owned1 = a_owned1;
-            }
             IR_OUTLINE_GOTO(Cold_AttrWrite_Slot_LT_setattr_at_origin1_Failed);
         }
 
-typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
-} rop_in_Cold_AttrWrite_Slot_TT_setattr_at_origin1_Failed;
-static_assert(sizeof(rop_in_Cold_AttrWrite_Slot_TT_setattr_at_origin1_Failed) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 #ifndef IR_JIT_STENCILS
 IR_OUTLINED_FN(Cold_AttrWrite_Slot_TT_setattr_at_origin1_Failed);
 #endif
@@ -10979,26 +9609,16 @@ IR_OUTLINED_FN(Cold_AttrWrite_Slot_TT_setattr_at_origin1_Failed) {
     PyValue out2;
     PyValue own_obj = PyValue_NULL;
     PyValue own_value = PyValue_NULL;
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
+    PyValueBorrow a0;
+    PyValueBorrow a1;
     int ret3;
-    _PyRopAnchors a_all4;
-    _PyRopSrcs srcs5;
+    _PyRopSrcs srcs4;
     _PyAttrRecipe r;
     PyValue old;
-    { const rop_in_Cold_AttrWrite_Slot_TT_setattr_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_AttrWrite_Slot_TT_setattr_at_origin1_Failed);
-      a_view0 = ir_in->a_view0;
-      a_owned0 = ir_in->a_owned0;
-      a_view1 = ir_in->a_view1;
-      a_owned1 = ir_in->a_owned1;
-    }
     goto rop_AttrWrite_Slot_TT_setattr_at_origin1_Failed;
     rop_AttrWrite_Slot_TT_setattr_at_origin1_Failed:
-    a_all4 = (_PyRopAnchors){2, {a_view0, a_view1}, {a_owned0, a_owned1}};
-    srcs5 = (_PyRopSrcs){frame, 2, {0, 0}, {home_obj, home_value}};
-    _PyRop_RetireFailedCall(&a_all4, &srcs5);
+    srcs4 = (_PyRopSrcs){frame, 2, {0, 0}, {home_obj, home_value}};
+    _PyRop_RetireFailedCall(&srcs4);
     PROCESS_ERROR_AT(RAISE, 18, this_instr);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Slot_TT_setattr_at_origin1_Failed)
@@ -11022,13 +9642,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Slot_TT_setattr_at_origin1_Failed)
             PyValue out2;
             PyValue own_obj = PyValue_NULL;
             PyValue own_value = PyValue_NULL;
-            PyValueBorrow a_view0;
-            PyValue a_owned0;
-            PyValueBorrow a_view1;
-            PyValue a_owned1;
+            PyValueBorrow a0;
+            PyValueBorrow a1;
             int ret3;
-            _PyRopAnchors a_all4;
-            _PyRopSrcs srcs5;
+            _PyRopSrcs srcs4;
             _PyAttrRecipe r;
             PyValue old;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_C)) == (0));
@@ -11072,51 +9689,31 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Slot_TT_setattr_at_origin1_Failed)
             rop_AttrWrite_Slot_TT_Miss:
             JUMP_TO_PREDICTED(AttrWrite_Generic);
             rop_AttrWrite_Slot_TT_Slow:
-            a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_obj, A, 0));
-            a_owned0 = PyValue_NULL;
-            a_view1 = PyValue_Borrow(IR_HOME_LOAD(home_value, C, 0));
-            a_owned1 = PyValue_NULL;
+            a0 = PyValue_Borrow(IR_HOME_LOAD(home_obj, A, 0));
+            a1 = PyValue_Borrow(IR_HOME_LOAD(home_value, C, 0));
             IR_PUBLISH_IP();
             IR_STUB_ESCAPE();
-            ret3 = _PyRop_SetAttr(a_view0, _PyRop_NameAt(frame, IR_B(ir_word)), a_view1);
+            ret3 = _PyRop_SetAttr(a0, _PyRop_NameAt(frame, IR_B(ir_word)), a1);
             if (ret3 < 0) {
                 goto rop_AttrWrite_Slot_TT_setattr_at_origin1_Failed;
             }
             own_obj = IR_HOME_TAKE(home_obj, A, 0);
             own_value = IR_HOME_TAKE(home_value, C, 0);
-            ROP_TAIL_CLOSE(a_owned0, rop_AttrWrite_Slot_TT_Tail1_0);
-            ROP_TAIL_CLOSE(a_owned1, rop_AttrWrite_Slot_TT_Tail1_1);
-            ROP_TAIL_CLOSE(own_obj, rop_AttrWrite_Slot_TT_Tail1_2);
-            ROP_TAIL_CLOSE(own_value, rop_AttrWrite_Slot_TT_Tail1_3);
+            ROP_TAIL_CLOSE(own_obj, rop_AttrWrite_Slot_TT_Tail1_0);
+            ROP_TAIL_CLOSE(own_value, rop_AttrWrite_Slot_TT_Tail1_1);
             ROP_EXIT_DRAIN();
             DISPATCH();
             rop_AttrWrite_Slot_TT_Tail1_0:
-            ROP_TAIL_PARK_FIRST(a_owned0);
+            ROP_TAIL_PARK_FIRST(own_obj);
             goto rop_AttrWrite_Slot_TT_Tail1_Rest1;
             rop_AttrWrite_Slot_TT_Tail1_1:
-            ROP_TAIL_PARK_FIRST(a_owned1);
-            goto rop_AttrWrite_Slot_TT_Tail1_Rest2;
-            rop_AttrWrite_Slot_TT_Tail1_2:
-            ROP_TAIL_PARK_FIRST(own_obj);
-            goto rop_AttrWrite_Slot_TT_Tail1_Rest3;
-            rop_AttrWrite_Slot_TT_Tail1_3:
             ROP_TAIL_PARK_FIRST(own_value);
-            goto rop_AttrWrite_Slot_TT_Tail1_Rest4;
+            goto rop_AttrWrite_Slot_TT_Tail1_Rest2;
             rop_AttrWrite_Slot_TT_Tail1_Rest1:
-            ROP_TAIL_PARK(a_owned1);
-            rop_AttrWrite_Slot_TT_Tail1_Rest2:
-            ROP_TAIL_PARK(own_obj);
-            rop_AttrWrite_Slot_TT_Tail1_Rest3:
             ROP_TAIL_PARK(own_value);
-            rop_AttrWrite_Slot_TT_Tail1_Rest4:
+            rop_AttrWrite_Slot_TT_Tail1_Rest2:
             ROP_TAIL_DISPATCH();
             rop_AttrWrite_Slot_TT_setattr_at_origin1_Failed:
-            { rop_in_Cold_AttrWrite_Slot_TT_setattr_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_AttrWrite_Slot_TT_setattr_at_origin1_Failed);
-              ir_in->a_view0 = a_view0;
-              ir_in->a_owned0 = a_owned0;
-              ir_in->a_view1 = a_view1;
-              ir_in->a_owned1 = a_owned1;
-            }
             IR_OUTLINE_GOTO(Cold_AttrWrite_Slot_TT_setattr_at_origin1_Failed);
         }
 
@@ -11138,13 +9735,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Slot_TT_setattr_at_origin1_Failed)
             PyValue out2;
             PyValue own_obj = PyValue_NULL;
             PyValue own_value = PyValue_NULL;
-            PyValueBorrow a_view0;
-            PyValue a_owned0;
-            PyValueBorrow a_view1;
-            PyValue a_owned1;
+            PyValueBorrow a0;
+            PyValueBorrow a1;
             int ret3;
-            _PyRopAnchors a_all4;
-            _PyRopSrcs srcs5;
+            _PyRopSrcs srcs4;
             _PyAttrRecipe r;
             PyValue old;
             if (!_PyAttr_AdmittedInstanceSlot(((_PyFbAttr *)IR_FB(IR_D(ir_word))), _PyRop_NameAt(frame, IR_B(ir_word)), &out1)) {
@@ -11191,13 +9785,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Slot_TT_setattr_at_origin1_Failed)
             rop_AttrWrite_Slot_Miss:
             JUMP_TO_PREDICTED(AttrWrite_Generic);
             rop_AttrWrite_Slot_Slow:
-            a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_obj, A, 0));
-            a_owned0 = (ir_word & IR_F_LOCAL_A) ? PyValue_DUP(a_view0) : PyValue_NULL;
-            a_view1 = PyValue_Borrow(IR_HOME_LOAD(home_value, C, 0));
-            a_owned1 = (ir_word & IR_F_LOCAL_C) ? PyValue_DUP(a_view1) : PyValue_NULL;
+            a0 = PyValue_Borrow(IR_HOME_LOAD(home_obj, A, 0));
+            a1 = PyValue_Borrow(IR_HOME_LOAD(home_value, C, 0));
             IR_PUBLISH_IP();
             IR_STUB_ESCAPE();
-            ret3 = _PyRop_SetAttr(a_view0, _PyRop_NameAt(frame, IR_B(ir_word)), a_view1);
+            ret3 = _PyRop_SetAttr(a0, _PyRop_NameAt(frame, IR_B(ir_word)), a1);
             if (ret3 < 0) {
                 goto rop_AttrWrite_Slot_setattr_at_origin1_Failed;
             }
@@ -11207,39 +9799,21 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Slot_TT_setattr_at_origin1_Failed)
             if (!(ir_word & IR_F_LOCAL_C)) {
                 own_value = IR_HOME_TAKE(home_value, C, 0);
             }
-            ROP_TAIL_CLOSE(a_owned0, rop_AttrWrite_Slot_Tail1_0);
-            ROP_TAIL_CLOSE(a_owned1, rop_AttrWrite_Slot_Tail1_1);
-            ROP_TAIL_CLOSE(own_obj, rop_AttrWrite_Slot_Tail1_2);
-            ROP_TAIL_CLOSE(own_value, rop_AttrWrite_Slot_Tail1_3);
+            ROP_TAIL_CLOSE(own_obj, rop_AttrWrite_Slot_Tail1_0);
+            ROP_TAIL_CLOSE(own_value, rop_AttrWrite_Slot_Tail1_1);
             ROP_EXIT_DRAIN();
             DISPATCH();
             rop_AttrWrite_Slot_Tail1_0:
-            ROP_TAIL_PARK_FIRST(a_owned0);
+            ROP_TAIL_PARK_FIRST(own_obj);
             goto rop_AttrWrite_Slot_Tail1_Rest1;
             rop_AttrWrite_Slot_Tail1_1:
-            ROP_TAIL_PARK_FIRST(a_owned1);
-            goto rop_AttrWrite_Slot_Tail1_Rest2;
-            rop_AttrWrite_Slot_Tail1_2:
-            ROP_TAIL_PARK_FIRST(own_obj);
-            goto rop_AttrWrite_Slot_Tail1_Rest3;
-            rop_AttrWrite_Slot_Tail1_3:
             ROP_TAIL_PARK_FIRST(own_value);
-            goto rop_AttrWrite_Slot_Tail1_Rest4;
+            goto rop_AttrWrite_Slot_Tail1_Rest2;
             rop_AttrWrite_Slot_Tail1_Rest1:
-            ROP_TAIL_PARK(a_owned1);
-            rop_AttrWrite_Slot_Tail1_Rest2:
-            ROP_TAIL_PARK(own_obj);
-            rop_AttrWrite_Slot_Tail1_Rest3:
             ROP_TAIL_PARK(own_value);
-            rop_AttrWrite_Slot_Tail1_Rest4:
+            rop_AttrWrite_Slot_Tail1_Rest2:
             ROP_TAIL_DISPATCH();
             rop_AttrWrite_Slot_setattr_at_origin1_Failed:
-            { rop_in_Cold_AttrWrite_Instance_setattr_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_AttrWrite_Instance_setattr_at_origin1_Failed);
-              ir_in->a_view0 = a_view0;
-              ir_in->a_owned0 = a_owned0;
-              ir_in->a_view1 = a_view1;
-              ir_in->a_owned1 = a_owned1;
-            }
             IR_OUTLINE_GOTO(Cold_AttrWrite_Instance_setattr_at_origin1_Failed);
         }
 
@@ -11623,11 +10197,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Slot_TT_setattr_at_origin1_Failed)
             PROCESS_ERROR_AT(RAISE, 186, this_instr);
         }
 
-typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-} rop_in_Cold_SpecialLookup_Generic_special_at_origin1_Failed;
-static_assert(sizeof(rop_in_Cold_SpecialLookup_Generic_special_at_origin1_Failed) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 #ifndef IR_JIT_STENCILS
 IR_OUTLINED_FN(Cold_SpecialLookup_Generic_special_at_origin1_Failed);
 #endif
@@ -11640,9 +10209,8 @@ IR_OUTLINED_FN(Cold_SpecialLookup_Generic_special_at_origin1_Failed) {
     _PyIRWord *const this_instr = next_instr;
     (void)this_instr;
     next_instr += 1;
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
     PyValue *const home_obj = &IR_SLOT(IR_C(ir_word));
+    PyValueBorrow a0;
     PyValue out1;
     PyValue ret2;
     PyValue arg3;
@@ -11654,21 +10222,15 @@ IR_OUTLINED_FN(Cold_SpecialLookup_Generic_special_at_origin1_Failed) {
     PyValue *const home_fn = &IR_SLOT(IR_A(ir_word));
     PyValue old_self_dst;
     PyValue *const home_self_dst = &IR_SLOT(IR_B(ir_word));
-    _PyRopAnchors a_all7;
-    _PyRopSrcs srcs8;
+    _PyRopSrcs srcs7;
     PyValue f;
     PyValue s;
     PyValue special_at_origin1_callable;
     PyValue special_at_origin1_receiver;
-    { const rop_in_Cold_SpecialLookup_Generic_special_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_SpecialLookup_Generic_special_at_origin1_Failed);
-      a_view0 = ir_in->a_view0;
-      a_owned0 = ir_in->a_owned0;
-    }
     goto rop_SpecialLookup_Generic_special_at_origin1_Failed;
     rop_SpecialLookup_Generic_special_at_origin1_Failed:
-    a_all7 = (_PyRopAnchors){1, {a_view0}, {a_owned0}};
-    srcs8 = (_PyRopSrcs){frame, 1, {!!(ir_word & IR_F_LOCAL_C)}, {home_obj}};
-    _PyRop_RetireFailedCall(&a_all7, &srcs8);
+    srcs7 = (_PyRopSrcs){frame, 1, {!!(ir_word & IR_F_LOCAL_C)}, {home_obj}};
+    _PyRop_RetireFailedCall(&srcs7);
     PROCESS_ERROR_AT(RAISE, 178, this_instr);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_SpecialLookup_Generic_special_at_origin1_Failed)
@@ -11683,9 +10245,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_SpecialLookup_Generic_special_at_origin1_Failed)
             IR_PUBLISH_IP_ENTRY();
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_SpecialLookup_Generic);
-            PyValueBorrow a_view0;
-            PyValue a_owned0;
             PyValue *const home_obj = &IR_SLOT(IR_C(ir_word));
+            PyValueBorrow a0;
             PyValue out1;
             PyValue ret2;
             PyValue arg3;
@@ -11697,17 +10258,15 @@ IR_OUTLINED_JIT_ENTRY(Cold_SpecialLookup_Generic_special_at_origin1_Failed)
             PyValue *const home_fn = &IR_SLOT(IR_A(ir_word));
             PyValue old_self_dst;
             PyValue *const home_self_dst = &IR_SLOT(IR_B(ir_word));
-            _PyRopAnchors a_all7;
-            _PyRopSrcs srcs8;
+            _PyRopSrcs srcs7;
             PyValue f;
             PyValue s;
             PyValue special_at_origin1_callable;
             PyValue special_at_origin1_receiver;
-            a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_obj, C, 0));
-            a_owned0 = (ir_word & IR_F_LOCAL_C) ? PyValue_DUP(a_view0) : PyValue_NULL;
+            a0 = PyValue_Borrow(IR_HOME_LOAD(home_obj, C, 0));
             IR_PUBLISH_IP();
             IR_STUB_ESCAPE();
-            ret2 = _PyRop_LookupSpecial(a_view0, (uint32_t)IR_D(ir_word), &out1);
+            ret2 = _PyRop_LookupSpecial(a0, (uint32_t)IR_D(ir_word), &out1);
             if (PyValue_IsNull(ret2)) {
                 goto rop_SpecialLookup_Generic_special_at_origin1_Failed;
             }
@@ -11728,37 +10287,27 @@ IR_OUTLINED_JIT_ENTRY(Cold_SpecialLookup_Generic_special_at_origin1_Failed)
             _PyValue_CheckHome(*home_fn);
             IR_HOME_WRITE(home_self_dst, B, 0, s);
             _PyValue_CheckHome(*home_self_dst);
-            ROP_TAIL_CLOSE(a_owned0, rop_SpecialLookup_Generic_Tail0_0);
-            ROP_TAIL_CLOSE(own_obj, rop_SpecialLookup_Generic_Tail0_1);
-            ROP_TAIL_CLOSE(old_fn, rop_SpecialLookup_Generic_Tail0_2);
-            ROP_TAIL_CLOSE(old_self_dst, rop_SpecialLookup_Generic_Tail0_3);
+            ROP_TAIL_CLOSE(own_obj, rop_SpecialLookup_Generic_Tail0_0);
+            ROP_TAIL_CLOSE(old_fn, rop_SpecialLookup_Generic_Tail0_1);
+            ROP_TAIL_CLOSE(old_self_dst, rop_SpecialLookup_Generic_Tail0_2);
             ROP_EXIT_DRAIN();
             DISPATCH();
             rop_SpecialLookup_Generic_Tail0_0:
-            ROP_TAIL_PARK_FIRST(a_owned0);
+            ROP_TAIL_PARK_FIRST(own_obj);
             goto rop_SpecialLookup_Generic_Tail0_Rest1;
             rop_SpecialLookup_Generic_Tail0_1:
-            ROP_TAIL_PARK_FIRST(own_obj);
+            ROP_TAIL_PARK_FIRST(old_fn);
             goto rop_SpecialLookup_Generic_Tail0_Rest2;
             rop_SpecialLookup_Generic_Tail0_2:
-            ROP_TAIL_PARK_FIRST(old_fn);
-            goto rop_SpecialLookup_Generic_Tail0_Rest3;
-            rop_SpecialLookup_Generic_Tail0_3:
             ROP_TAIL_PARK_FIRST(old_self_dst);
-            goto rop_SpecialLookup_Generic_Tail0_Rest4;
+            goto rop_SpecialLookup_Generic_Tail0_Rest3;
             rop_SpecialLookup_Generic_Tail0_Rest1:
-            ROP_TAIL_PARK(own_obj);
-            rop_SpecialLookup_Generic_Tail0_Rest2:
             ROP_TAIL_PARK(old_fn);
-            rop_SpecialLookup_Generic_Tail0_Rest3:
+            rop_SpecialLookup_Generic_Tail0_Rest2:
             ROP_TAIL_PARK(old_self_dst);
-            rop_SpecialLookup_Generic_Tail0_Rest4:
+            rop_SpecialLookup_Generic_Tail0_Rest3:
             ROP_TAIL_DISPATCH();
             rop_SpecialLookup_Generic_special_at_origin1_Failed:
-            { rop_in_Cold_SpecialLookup_Generic_special_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_SpecialLookup_Generic_special_at_origin1_Failed);
-              ir_in->a_view0 = a_view0;
-              ir_in->a_owned0 = a_owned0;
-            }
             IR_OUTLINE_GOTO(Cold_SpecialLookup_Generic_special_at_origin1_Failed);
         }
 
@@ -15217,20 +13766,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_CellRead_Get_Empty)
             IR_OUTLINE_GOTO(Cold_CellRead_Get_Empty);
         }
 
-typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-} rop_in_Cold_CellMapRead_Lookup_Empty;
-static_assert(sizeof(rop_in_Cold_CellMapRead_Lookup_Empty) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 #ifndef IR_JIT_STENCILS
 IR_OUTLINED_FN(Cold_CellMapRead_Lookup_Empty);
 #endif
 
-typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-} rop_in_Cold_CellMapRead_Lookup_Failed;
-static_assert(sizeof(rop_in_Cold_CellMapRead_Lookup_Failed) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 #ifndef IR_JIT_STENCILS
 IR_OUTLINED_FN(Cold_CellMapRead_Lookup_Failed);
 #endif
@@ -15243,29 +13782,19 @@ IR_OUTLINED_FN(Cold_CellMapRead_Lookup_Empty) {
     _PyIRWord *const this_instr = next_instr;
     (void)this_instr;
     next_instr += 1;
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
     PyValue *const home_mapping = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow a0;
     PyValue *const home_cell = &IR_SLOT(IR_C(ir_word));
     _PyStatusValue ret1;
     PyValue own_mapping = PyValue_NULL;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
     PyValue out2;
-    _PyRopAnchors a_all3;
-    _PyRopSrcs srcs4;
+    _PyRopSrcs srcs3;
     PyValue z;
-    { const rop_in_Cold_CellMapRead_Lookup_Empty *ir_in = IR_OUTLINE_IN(rop_in_Cold_CellMapRead_Lookup_Empty);
-      a_view0 = ir_in->a_view0;
-      a_owned0 = ir_in->a_owned0;
-    }
     goto rop_CellMapRead_Lookup_Empty;
     rop_CellMapRead_Lookup_Empty:
     _PyRop_UnboundCell(frame, home_cell);
-    { rop_in_Cold_CellMapRead_Lookup_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_CellMapRead_Lookup_Failed);
-      ir_in->a_view0 = a_view0;
-      ir_in->a_owned0 = a_owned0;
-    }
     IR_OUTLINE_GOTO(Cold_CellMapRead_Lookup_Failed);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_CellMapRead_Lookup_Empty)
@@ -15279,27 +13808,20 @@ IR_OUTLINED_FN(Cold_CellMapRead_Lookup_Failed) {
     _PyIRWord *const this_instr = next_instr;
     (void)this_instr;
     next_instr += 1;
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
     PyValue *const home_mapping = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow a0;
     PyValue *const home_cell = &IR_SLOT(IR_C(ir_word));
     _PyStatusValue ret1;
     PyValue own_mapping = PyValue_NULL;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
     PyValue out2;
-    _PyRopAnchors a_all3;
-    _PyRopSrcs srcs4;
+    _PyRopSrcs srcs3;
     PyValue z;
-    { const rop_in_Cold_CellMapRead_Lookup_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_CellMapRead_Lookup_Failed);
-      a_view0 = ir_in->a_view0;
-      a_owned0 = ir_in->a_owned0;
-    }
     goto rop_CellMapRead_Lookup_Failed;
     rop_CellMapRead_Lookup_Failed:
-    a_all3 = (_PyRopAnchors){1, {a_view0}, {a_owned0}};
-    srcs4 = (_PyRopSrcs){frame, 1, {!!(ir_word & IR_F_LOCAL_B)}, {home_mapping}};
-    _PyRop_RetireFailedCall(&a_all3, &srcs4);
+    srcs3 = (_PyRopSrcs){frame, 1, {!!(ir_word & IR_F_LOCAL_B)}, {home_mapping}};
+    _PyRop_RetireFailedCall(&srcs3);
     PROCESS_ERROR_AT(RAISE, 56, this_instr);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_CellMapRead_Lookup_Failed)
@@ -15314,23 +13836,20 @@ IR_OUTLINED_JIT_ENTRY(Cold_CellMapRead_Lookup_Failed)
             IR_PUBLISH_IP_ENTRY();
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_CellMapRead_Lookup);
-            PyValueBorrow a_view0;
-            PyValue a_owned0;
             PyValue *const home_mapping = &IR_SLOT(IR_B(ir_word));
+            PyValueBorrow a0;
             PyValue *const home_cell = &IR_SLOT(IR_C(ir_word));
             _PyStatusValue ret1;
             PyValue own_mapping = PyValue_NULL;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             PyValue out2;
-            _PyRopAnchors a_all3;
-            _PyRopSrcs srcs4;
+            _PyRopSrcs srcs3;
             PyValue z;
-            a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_mapping, B, 0));
-            a_owned0 = (ir_word & IR_F_LOCAL_B) ? PyValue_DUP(a_view0) : PyValue_NULL;
+            a0 = PyValue_Borrow(IR_HOME_LOAD(home_mapping, B, 0));
             IR_PUBLISH_IP();
             IR_STUB_ESCAPE();
-            ret1 = _PyRop_LoadFromDictCell(tstate, frame, a_view0, home_cell);
+            ret1 = _PyRop_LoadFromDictCell(tstate, frame, a0, home_cell);
             if (ret1.status == 0) {
                 goto rop_CellMapRead_Lookup_Own;
             }
@@ -15345,41 +13864,27 @@ IR_OUTLINED_JIT_ENTRY(Cold_CellMapRead_Lookup_Failed)
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
-            ROP_TAIL_CLOSE(a_owned0, rop_CellMapRead_Lookup_Tail0_0);
-            ROP_TAIL_CLOSE(own_mapping, rop_CellMapRead_Lookup_Tail0_1);
-            ROP_TAIL_CLOSE(old_dst, rop_CellMapRead_Lookup_Tail0_2);
+            ROP_TAIL_CLOSE(own_mapping, rop_CellMapRead_Lookup_Tail0_0);
+            ROP_TAIL_CLOSE(old_dst, rop_CellMapRead_Lookup_Tail0_1);
             ROP_EXIT_DRAIN();
             DISPATCH();
             rop_CellMapRead_Lookup_Tail0_0:
-            ROP_TAIL_PARK_FIRST(a_owned0);
+            ROP_TAIL_PARK_FIRST(own_mapping);
             goto rop_CellMapRead_Lookup_Tail0_Rest1;
             rop_CellMapRead_Lookup_Tail0_1:
-            ROP_TAIL_PARK_FIRST(own_mapping);
-            goto rop_CellMapRead_Lookup_Tail0_Rest2;
-            rop_CellMapRead_Lookup_Tail0_2:
             ROP_TAIL_PARK_FIRST(old_dst);
-            goto rop_CellMapRead_Lookup_Tail0_Rest3;
+            goto rop_CellMapRead_Lookup_Tail0_Rest2;
             rop_CellMapRead_Lookup_Tail0_Rest1:
-            ROP_TAIL_PARK(own_mapping);
-            rop_CellMapRead_Lookup_Tail0_Rest2:
             ROP_TAIL_PARK(old_dst);
-            rop_CellMapRead_Lookup_Tail0_Rest3:
+            rop_CellMapRead_Lookup_Tail0_Rest2:
             ROP_TAIL_DISPATCH();
             rop_CellMapRead_Lookup_Own:
             if (_PyRop_CellContents(home_cell, &out2)) {
                 z = out2;
                 goto rop_CellMapRead_Lookup_Done;
             }
-            { rop_in_Cold_CellMapRead_Lookup_Empty *ir_in = IR_OUTLINE_IN(rop_in_Cold_CellMapRead_Lookup_Empty);
-              ir_in->a_view0 = a_view0;
-              ir_in->a_owned0 = a_owned0;
-            }
             IR_OUTLINE_GOTO(Cold_CellMapRead_Lookup_Empty);
             rop_CellMapRead_Lookup_Failed:
-            { rop_in_Cold_CellMapRead_Lookup_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_CellMapRead_Lookup_Failed);
-              ir_in->a_view0 = a_view0;
-              ir_in->a_owned0 = a_owned0;
-            }
             IR_OUTLINE_GOTO(Cold_CellMapRead_Lookup_Failed);
         }
 
@@ -15727,126 +14232,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_EndAsyncFor_Observed_Reraise)
             IR_OUTLINE_GOTO(Cold_EndAsyncFor_Observed_Reraise);
         }
 
-typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow b_view0;
-    PyValue b_owned0;
-    PyValueBorrow b_view1;
-    PyValue b_owned1;
-} rop_in_Cold_WithExit_Generic_BoundFailed;
-static_assert(sizeof(rop_in_Cold_WithExit_Generic_BoundFailed) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
-#ifndef IR_JIT_STENCILS
-IR_OUTLINED_FN(Cold_WithExit_Generic_BoundFailed);
-#endif
-
-typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
-    PyValueBorrow a_view2;
-    PyValue a_owned2;
-} rop_in_Cold_WithExit_Generic_MethodFailed;
-static_assert(sizeof(rop_in_Cold_WithExit_Generic_MethodFailed) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
-#ifndef IR_JIT_STENCILS
-IR_OUTLINED_FN(Cold_WithExit_Generic_MethodFailed);
-#endif
-
-#ifndef IR_JIT_STENCILS
-IR_OUTLINED_FN(Cold_WithExit_Generic_BoundFailed) {
-    // WithExit.Generic: the cold region from rop_WithExit_Generic_BoundFailed
-    int opcode = ROP_HANDLER_WithExit_Generic;
-    (void)opcode;
-    _PyIRWord *const this_instr = next_instr;
-    (void)this_instr;
-    next_instr += 1;
-    PyValue *const home_self = &IR_SLOT(IR_C(ir_word));
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValue *const home_exit_fn = &IR_SLOT(IR_B(ir_word));
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
-    PyValueBorrow a_view2;
-    PyValue a_owned2;
-    PyValue *const home_exc = &IR_SLOT(IR_D(ir_word));
-    PyValue ret1;
-    PyValue old_dst;
-    PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-    PyValueBorrow b_view0;
-    PyValue b_owned0;
-    PyValueBorrow b_view1;
-    PyValue b_owned1;
-    PyValue ret2;
-    _PyRopAnchors b_all3;
-    _PyRopSrcs srcs4;
-    _PyRopAnchors a_all5;
-    _PyRopSrcs srcs6;
-    PyValue z;
-    PyValue y;
-    { const rop_in_Cold_WithExit_Generic_BoundFailed *ir_in = IR_OUTLINE_IN(rop_in_Cold_WithExit_Generic_BoundFailed);
-      b_view0 = ir_in->b_view0;
-      b_owned0 = ir_in->b_owned0;
-      b_view1 = ir_in->b_view1;
-      b_owned1 = ir_in->b_owned1;
-    }
-    goto rop_WithExit_Generic_BoundFailed;
-    rop_WithExit_Generic_BoundFailed:
-    b_all3 = (_PyRopAnchors){2, {b_view0, b_view1}, {b_owned0, b_owned1}};
-    srcs4 = (_PyRopSrcs){frame, 0, {}, {}};
-    _PyRop_RetireFailedCall(&b_all3, &srcs4);
-    PROCESS_ERROR_AT(RAISE, 202, this_instr);
-}
-IR_OUTLINED_JIT_ENTRY(Cold_WithExit_Generic_BoundFailed)
-#endif
-
-#ifndef IR_JIT_STENCILS
-IR_OUTLINED_FN(Cold_WithExit_Generic_MethodFailed) {
-    // WithExit.Generic: the cold region from rop_WithExit_Generic_MethodFailed
-    int opcode = ROP_HANDLER_WithExit_Generic;
-    (void)opcode;
-    _PyIRWord *const this_instr = next_instr;
-    (void)this_instr;
-    next_instr += 1;
-    PyValue *const home_self = &IR_SLOT(IR_C(ir_word));
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValue *const home_exit_fn = &IR_SLOT(IR_B(ir_word));
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
-    PyValueBorrow a_view2;
-    PyValue a_owned2;
-    PyValue *const home_exc = &IR_SLOT(IR_D(ir_word));
-    PyValue ret1;
-    PyValue old_dst;
-    PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-    PyValueBorrow b_view0;
-    PyValue b_owned0;
-    PyValueBorrow b_view1;
-    PyValue b_owned1;
-    PyValue ret2;
-    _PyRopAnchors b_all3;
-    _PyRopSrcs srcs4;
-    _PyRopAnchors a_all5;
-    _PyRopSrcs srcs6;
-    PyValue z;
-    PyValue y;
-    { const rop_in_Cold_WithExit_Generic_MethodFailed *ir_in = IR_OUTLINE_IN(rop_in_Cold_WithExit_Generic_MethodFailed);
-      a_view0 = ir_in->a_view0;
-      a_owned0 = ir_in->a_owned0;
-      a_view1 = ir_in->a_view1;
-      a_owned1 = ir_in->a_owned1;
-      a_view2 = ir_in->a_view2;
-      a_owned2 = ir_in->a_owned2;
-    }
-    goto rop_WithExit_Generic_MethodFailed;
-    rop_WithExit_Generic_MethodFailed:
-    a_all5 = (_PyRopAnchors){3, {a_view0, a_view1, a_view2}, {a_owned0, a_owned1, a_owned2}};
-    srcs6 = (_PyRopSrcs){frame, 0, {}, {}};
-    _PyRop_RetireFailedCall(&a_all5, &srcs6);
-    PROCESS_ERROR_AT(RAISE, 202, this_instr);
-}
-IR_OUTLINED_JIT_ENTRY(Cold_WithExit_Generic_MethodFailed)
-#endif
-
         TARGET(WithExit_Generic) {
             // WithExit.Generic (shared)
             int opcode = ROP_HANDLER_WithExit_Generic;
@@ -15857,26 +14242,17 @@ IR_OUTLINED_JIT_ENTRY(Cold_WithExit_Generic_MethodFailed)
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_WithExit_Generic);
             PyValue *const home_self = &IR_SLOT(IR_C(ir_word));
-            PyValueBorrow a_view0;
-            PyValue a_owned0;
             PyValue *const home_exit_fn = &IR_SLOT(IR_B(ir_word));
-            PyValueBorrow a_view1;
-            PyValue a_owned1;
-            PyValueBorrow a_view2;
-            PyValue a_owned2;
+            PyValueBorrow a0;
+            PyValueBorrow a1;
             PyValue *const home_exc = &IR_SLOT(IR_D(ir_word));
+            PyValueBorrow a2;
             PyValue ret1;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-            PyValueBorrow b_view0;
-            PyValue b_owned0;
-            PyValueBorrow b_view1;
-            PyValue b_owned1;
+            PyValueBorrow b0;
+            PyValueBorrow b1;
             PyValue ret2;
-            _PyRopAnchors b_all3;
-            _PyRopSrcs srcs4;
-            _PyRopAnchors a_all5;
-            _PyRopSrcs srcs6;
             PyValue z;
             PyValue y;
             if (_PyRop_SrcPresent(home_self)) {
@@ -15884,15 +14260,12 @@ IR_OUTLINED_JIT_ENTRY(Cold_WithExit_Generic_MethodFailed)
             }
             goto rop_WithExit_Generic_Bound;
             rop_WithExit_Generic_Method:
-            a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_exit_fn, B, 0));
-            a_owned0 = (ir_word & IR_F_LOCAL_B) ? PyValue_DUP(a_view0) : PyValue_NULL;
-            a_view1 = PyValue_Borrow(IR_HOME_LOAD(home_self, C, 0));
-            a_owned1 = (ir_word & IR_F_LOCAL_C) ? PyValue_DUP(a_view1) : PyValue_NULL;
-            a_view2 = PyValue_Borrow(IR_HOME_LOAD(home_exc, D, 0));
-            a_owned2 = (ir_word & IR_F_LOCAL_D) ? PyValue_DUP(a_view2) : PyValue_NULL;
+            a0 = PyValue_Borrow(IR_HOME_LOAD(home_exit_fn, B, 0));
+            a1 = PyValue_Borrow(IR_HOME_LOAD(home_self, C, 0));
+            a2 = PyValue_Borrow(IR_HOME_LOAD(home_exc, D, 0));
             IR_PUBLISH_IP();
             IR_STUB_ESCAPE();
-            ret1 = _PyRop_WithExitCall(a_view0, a_view1, a_view2);
+            ret1 = _PyRop_WithExitCall(a0, a1, a2);
             if (PyValue_IsNull(ret1)) {
                 goto rop_WithExit_Generic_MethodFailed;
             }
@@ -15900,40 +14273,18 @@ IR_OUTLINED_JIT_ENTRY(Cold_WithExit_Generic_MethodFailed)
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
-            ROP_TAIL_CLOSE(a_owned0, rop_WithExit_Generic_Tail0_0);
-            ROP_TAIL_CLOSE(a_owned1, rop_WithExit_Generic_Tail0_1);
-            ROP_TAIL_CLOSE(a_owned2, rop_WithExit_Generic_Tail0_2);
-            ROP_TAIL_CLOSE(old_dst, rop_WithExit_Generic_Tail0_3);
+            ROP_TAIL_CLOSE(old_dst, rop_WithExit_Generic_Tail0_0);
             ROP_EXIT_DRAIN();
             DISPATCH();
             rop_WithExit_Generic_Tail0_0:
-            ROP_TAIL_PARK_FIRST(a_owned0);
-            goto rop_WithExit_Generic_Tail0_Rest1;
-            rop_WithExit_Generic_Tail0_1:
-            ROP_TAIL_PARK_FIRST(a_owned1);
-            goto rop_WithExit_Generic_Tail0_Rest2;
-            rop_WithExit_Generic_Tail0_2:
-            ROP_TAIL_PARK_FIRST(a_owned2);
-            goto rop_WithExit_Generic_Tail0_Rest3;
-            rop_WithExit_Generic_Tail0_3:
             ROP_TAIL_PARK_FIRST(old_dst);
-            goto rop_WithExit_Generic_Tail0_Rest4;
-            rop_WithExit_Generic_Tail0_Rest1:
-            ROP_TAIL_PARK(a_owned1);
-            rop_WithExit_Generic_Tail0_Rest2:
-            ROP_TAIL_PARK(a_owned2);
-            rop_WithExit_Generic_Tail0_Rest3:
-            ROP_TAIL_PARK(old_dst);
-            rop_WithExit_Generic_Tail0_Rest4:
             ROP_TAIL_DISPATCH();
             rop_WithExit_Generic_Bound:
-            b_view0 = PyValue_Borrow(IR_HOME_LOAD(home_exit_fn, B, 0));
-            b_owned0 = (ir_word & IR_F_LOCAL_B) ? PyValue_DUP(b_view0) : PyValue_NULL;
-            b_view1 = PyValue_Borrow(IR_HOME_LOAD(home_exc, D, 0));
-            b_owned1 = (ir_word & IR_F_LOCAL_D) ? PyValue_DUP(b_view1) : PyValue_NULL;
+            b0 = PyValue_Borrow(IR_HOME_LOAD(home_exit_fn, B, 0));
+            b1 = PyValue_Borrow(IR_HOME_LOAD(home_exc, D, 0));
             IR_PUBLISH_IP();
             IR_STUB_ESCAPE();
-            ret2 = _PyRop_WithExitBound(b_view0, b_view1);
+            ret2 = _PyRop_WithExitBound(b0, b1);
             if (PyValue_IsNull(ret2)) {
                 goto rop_WithExit_Generic_BoundFailed;
             }
@@ -15941,44 +14292,16 @@ IR_OUTLINED_JIT_ENTRY(Cold_WithExit_Generic_MethodFailed)
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, y);
             _PyValue_CheckHome(*home_dst);
-            ROP_TAIL_CLOSE(b_owned0, rop_WithExit_Generic_Tail1_0);
-            ROP_TAIL_CLOSE(b_owned1, rop_WithExit_Generic_Tail1_1);
-            ROP_TAIL_CLOSE(old_dst, rop_WithExit_Generic_Tail1_2);
+            ROP_TAIL_CLOSE(old_dst, rop_WithExit_Generic_Tail1_0);
             ROP_EXIT_DRAIN();
             DISPATCH();
             rop_WithExit_Generic_Tail1_0:
-            ROP_TAIL_PARK_FIRST(b_owned0);
-            goto rop_WithExit_Generic_Tail1_Rest1;
-            rop_WithExit_Generic_Tail1_1:
-            ROP_TAIL_PARK_FIRST(b_owned1);
-            goto rop_WithExit_Generic_Tail1_Rest2;
-            rop_WithExit_Generic_Tail1_2:
             ROP_TAIL_PARK_FIRST(old_dst);
-            goto rop_WithExit_Generic_Tail1_Rest3;
-            rop_WithExit_Generic_Tail1_Rest1:
-            ROP_TAIL_PARK(b_owned1);
-            rop_WithExit_Generic_Tail1_Rest2:
-            ROP_TAIL_PARK(old_dst);
-            rop_WithExit_Generic_Tail1_Rest3:
             ROP_TAIL_DISPATCH();
             rop_WithExit_Generic_BoundFailed:
-            { rop_in_Cold_WithExit_Generic_BoundFailed *ir_in = IR_OUTLINE_IN(rop_in_Cold_WithExit_Generic_BoundFailed);
-              ir_in->b_view0 = b_view0;
-              ir_in->b_owned0 = b_owned0;
-              ir_in->b_view1 = b_view1;
-              ir_in->b_owned1 = b_owned1;
-            }
-            IR_OUTLINE_GOTO(Cold_WithExit_Generic_BoundFailed);
+            PROCESS_ERROR_AT(RAISE, 202, this_instr);
             rop_WithExit_Generic_MethodFailed:
-            { rop_in_Cold_WithExit_Generic_MethodFailed *ir_in = IR_OUTLINE_IN(rop_in_Cold_WithExit_Generic_MethodFailed);
-              ir_in->a_view0 = a_view0;
-              ir_in->a_owned0 = a_owned0;
-              ir_in->a_view1 = a_view1;
-              ir_in->a_owned1 = a_owned1;
-              ir_in->a_view2 = a_view2;
-              ir_in->a_owned2 = a_owned2;
-            }
-            IR_OUTLINE_GOTO(Cold_WithExit_Generic_MethodFailed);
+            PROCESS_ERROR_AT(RAISE, 202, this_instr);
         }
 
         TARGET(Build_Tuple) {
@@ -17160,11 +15483,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_ExceptGroupMatch_Split_Invalid)
             JUMP_TO_PREDICTED(GetAttr_Generic);
         }
 
-typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-} rop_in_Cold_GetAttr_GetSet_getset_at_origin1_Failed;
-static_assert(sizeof(rop_in_Cold_GetAttr_GetSet_getset_at_origin1_Failed) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 #ifndef IR_JIT_STENCILS
 IR_OUTLINED_FN(Cold_GetAttr_GetSet_getset_at_origin1_Failed);
 #endif
@@ -17181,26 +15499,18 @@ IR_OUTLINED_FN(Cold_GetAttr_GetSet_getset_at_origin1_Failed) {
     PyValue *const home_obj = &IR_SLOT(IR_B(ir_word));
     PyValueBorrow v;
     PyObject * o;
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
     PyValue ret2;
     PyValue own_obj = PyValue_NULL;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-    _PyRopAnchors a_all3;
-    _PyRopSrcs srcs4;
+    _PyRopSrcs srcs3;
     _PyAttrRecipe r;
     PyValue z;
     PyValue getset_at_origin1_value;
-    { const rop_in_Cold_GetAttr_GetSet_getset_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_GetAttr_GetSet_getset_at_origin1_Failed);
-      a_view0 = ir_in->a_view0;
-      a_owned0 = ir_in->a_owned0;
-    }
     goto rop_GetAttr_GetSet_getset_at_origin1_Failed;
     rop_GetAttr_GetSet_getset_at_origin1_Failed:
-    a_all3 = (_PyRopAnchors){1, {a_view0}, {a_owned0}};
-    srcs4 = (_PyRopSrcs){frame, 1, {!!(ir_word & IR_F_LOCAL_B)}, {home_obj}};
-    _PyRop_RetireFailedCall(&a_all3, &srcs4);
+    srcs3 = (_PyRopSrcs){frame, 1, {!!(ir_word & IR_F_LOCAL_B)}, {home_obj}};
+    _PyRop_RetireFailedCall(&srcs3);
     PROCESS_ERROR_AT(RAISE, 95, this_instr);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin1_Failed)
@@ -17219,14 +15529,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin1_Failed)
             PyValue *const home_obj = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow v;
             PyObject * o;
-            PyValueBorrow a_view0;
-            PyValue a_owned0;
             PyValue ret2;
             PyValue own_obj = PyValue_NULL;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-            _PyRopAnchors a_all3;
-            _PyRopSrcs srcs4;
+            _PyRopSrcs srcs3;
             _PyAttrRecipe r;
             PyValue z;
             PyValue getset_at_origin1_value;
@@ -17242,11 +15549,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin1_Failed)
             if (!_PyAttr_InstanceVersion(o, r)) {
                 JUMP_TO_PREDICTED(GetAttr_Generic);
             }
-            a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
-            a_owned0 = (ir_word & IR_F_LOCAL_B) ? PyValue_DUP(a_view0) : PyValue_NULL;
             IR_PUBLISH_IP();
             IR_STUB_ESCAPE();
-            ret2 = _PyAttr_GetSetRead(r, a_view0);
+            ret2 = _PyAttr_GetSetRead(r, v);
             if (PyValue_IsNull(ret2)) {
                 goto rop_GetAttr_GetSet_getset_at_origin1_Failed;
             }
@@ -17258,33 +15563,23 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin1_Failed)
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
-            ROP_TAIL_CLOSE(a_owned0, rop_GetAttr_GetSet_Tail0_0);
-            ROP_TAIL_CLOSE(own_obj, rop_GetAttr_GetSet_Tail0_1);
-            ROP_TAIL_CLOSE(old_dst, rop_GetAttr_GetSet_Tail0_2);
+            ROP_TAIL_CLOSE(own_obj, rop_GetAttr_GetSet_Tail0_0);
+            ROP_TAIL_CLOSE(old_dst, rop_GetAttr_GetSet_Tail0_1);
             ROP_EXIT_DRAIN();
             DISPATCH();
             rop_GetAttr_GetSet_Tail0_0:
-            ROP_TAIL_PARK_FIRST(a_owned0);
+            ROP_TAIL_PARK_FIRST(own_obj);
             goto rop_GetAttr_GetSet_Tail0_Rest1;
             rop_GetAttr_GetSet_Tail0_1:
-            ROP_TAIL_PARK_FIRST(own_obj);
-            goto rop_GetAttr_GetSet_Tail0_Rest2;
-            rop_GetAttr_GetSet_Tail0_2:
             ROP_TAIL_PARK_FIRST(old_dst);
-            goto rop_GetAttr_GetSet_Tail0_Rest3;
+            goto rop_GetAttr_GetSet_Tail0_Rest2;
             rop_GetAttr_GetSet_Tail0_Rest1:
-            ROP_TAIL_PARK(own_obj);
-            rop_GetAttr_GetSet_Tail0_Rest2:
             ROP_TAIL_PARK(old_dst);
-            rop_GetAttr_GetSet_Tail0_Rest3:
+            rop_GetAttr_GetSet_Tail0_Rest2:
             ROP_TAIL_DISPATCH();
             rop_GetAttr_GetSet_Miss:
             JUMP_TO_PREDICTED(GetAttr_Generic);
             rop_GetAttr_GetSet_getset_at_origin1_Failed:
-            { rop_in_Cold_GetAttr_GetSet_getset_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_GetAttr_GetSet_getset_at_origin1_Failed);
-              ir_in->a_view0 = a_view0;
-              ir_in->a_owned0 = a_owned0;
-            }
             IR_OUTLINE_GOTO(Cold_GetAttr_GetSet_getset_at_origin1_Failed);
         }
 
@@ -18598,13 +16893,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin1_Failed)
             ROP_ENTER(c, IR_A(ir_word));
         }
 
-typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
-} rop_in_Cold_DelItem_Generic_delitem_at_origin1_Failed;
-static_assert(sizeof(rop_in_Cold_DelItem_Generic_delitem_at_origin1_Failed) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 #ifndef IR_JIT_STENCILS
 IR_OUTLINED_FN(Cold_DelItem_Generic_delitem_at_origin1_Failed);
 #endif
@@ -18617,28 +16905,18 @@ IR_OUTLINED_FN(Cold_DelItem_Generic_delitem_at_origin1_Failed) {
     _PyIRWord *const this_instr = next_instr;
     (void)this_instr;
     next_instr += 1;
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
     PyValue *const home_obj = &IR_SLOT(IR_A(ir_word));
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
+    PyValueBorrow a0;
     PyValue *const home_key = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow a1;
     int ret1;
     PyValue own_obj = PyValue_NULL;
     PyValue own_key = PyValue_NULL;
-    _PyRopAnchors a_all2;
-    _PyRopSrcs srcs3;
-    { const rop_in_Cold_DelItem_Generic_delitem_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_DelItem_Generic_delitem_at_origin1_Failed);
-      a_view0 = ir_in->a_view0;
-      a_owned0 = ir_in->a_owned0;
-      a_view1 = ir_in->a_view1;
-      a_owned1 = ir_in->a_owned1;
-    }
+    _PyRopSrcs srcs2;
     goto rop_DelItem_Generic_delitem_at_origin1_Failed;
     rop_DelItem_Generic_delitem_at_origin1_Failed:
-    a_all2 = (_PyRopAnchors){2, {a_view0, a_view1}, {a_owned0, a_owned1}};
-    srcs3 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_B), !!(ir_word & IR_F_LOCAL_A)}, {home_key, home_obj}};
-    _PyRop_RetireFailedCall(&a_all2, &srcs3);
+    srcs2 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_B), !!(ir_word & IR_F_LOCAL_A)}, {home_key, home_obj}};
+    _PyRop_RetireFailedCall(&srcs2);
     PROCESS_ERROR_AT(RAISE, 70, this_instr);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_DelItem_Generic_delitem_at_origin1_Failed)
@@ -18653,24 +16931,19 @@ IR_OUTLINED_JIT_ENTRY(Cold_DelItem_Generic_delitem_at_origin1_Failed)
             IR_PUBLISH_IP_ENTRY();
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_DelItem_Generic);
-            PyValueBorrow a_view0;
-            PyValue a_owned0;
             PyValue *const home_obj = &IR_SLOT(IR_A(ir_word));
-            PyValueBorrow a_view1;
-            PyValue a_owned1;
+            PyValueBorrow a0;
             PyValue *const home_key = &IR_SLOT(IR_B(ir_word));
+            PyValueBorrow a1;
             int ret1;
             PyValue own_obj = PyValue_NULL;
             PyValue own_key = PyValue_NULL;
-            _PyRopAnchors a_all2;
-            _PyRopSrcs srcs3;
-            a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_obj, A, 0));
-            a_owned0 = (ir_word & IR_F_LOCAL_A) ? PyValue_DUP(a_view0) : PyValue_NULL;
-            a_view1 = PyValue_Borrow(IR_HOME_LOAD(home_key, B, 0));
-            a_owned1 = (ir_word & IR_F_LOCAL_B) ? PyValue_DUP(a_view1) : PyValue_NULL;
+            _PyRopSrcs srcs2;
+            a0 = PyValue_Borrow(IR_HOME_LOAD(home_obj, A, 0));
+            a1 = PyValue_Borrow(IR_HOME_LOAD(home_key, B, 0));
             IR_PUBLISH_IP();
             IR_STUB_ESCAPE();
-            ret1 = _PyRop_DelItem(a_view0, a_view1);
+            ret1 = _PyRop_DelItem(a0, a1);
             if (ret1 < 0) {
                 goto rop_DelItem_Generic_delitem_at_origin1_Failed;
             }
@@ -18680,51 +16953,24 @@ IR_OUTLINED_JIT_ENTRY(Cold_DelItem_Generic_delitem_at_origin1_Failed)
             if (!(ir_word & IR_F_LOCAL_B)) {
                 own_key = IR_HOME_TAKE(home_key, B, 0);
             }
-            ROP_TAIL_CLOSE(a_owned0, rop_DelItem_Generic_Tail0_0);
-            ROP_TAIL_CLOSE(a_owned1, rop_DelItem_Generic_Tail0_1);
-            ROP_TAIL_CLOSE(own_key, rop_DelItem_Generic_Tail0_2);
-            ROP_TAIL_CLOSE(own_obj, rop_DelItem_Generic_Tail0_3);
+            ROP_TAIL_CLOSE(own_key, rop_DelItem_Generic_Tail0_0);
+            ROP_TAIL_CLOSE(own_obj, rop_DelItem_Generic_Tail0_1);
             ROP_EXIT_DRAIN();
             DISPATCH();
             rop_DelItem_Generic_Tail0_0:
-            ROP_TAIL_PARK_FIRST(a_owned0);
+            ROP_TAIL_PARK_FIRST(own_key);
             goto rop_DelItem_Generic_Tail0_Rest1;
             rop_DelItem_Generic_Tail0_1:
-            ROP_TAIL_PARK_FIRST(a_owned1);
-            goto rop_DelItem_Generic_Tail0_Rest2;
-            rop_DelItem_Generic_Tail0_2:
-            ROP_TAIL_PARK_FIRST(own_key);
-            goto rop_DelItem_Generic_Tail0_Rest3;
-            rop_DelItem_Generic_Tail0_3:
             ROP_TAIL_PARK_FIRST(own_obj);
-            goto rop_DelItem_Generic_Tail0_Rest4;
+            goto rop_DelItem_Generic_Tail0_Rest2;
             rop_DelItem_Generic_Tail0_Rest1:
-            ROP_TAIL_PARK(a_owned1);
-            rop_DelItem_Generic_Tail0_Rest2:
-            ROP_TAIL_PARK(own_key);
-            rop_DelItem_Generic_Tail0_Rest3:
             ROP_TAIL_PARK(own_obj);
-            rop_DelItem_Generic_Tail0_Rest4:
+            rop_DelItem_Generic_Tail0_Rest2:
             ROP_TAIL_DISPATCH();
             rop_DelItem_Generic_delitem_at_origin1_Failed:
-            { rop_in_Cold_DelItem_Generic_delitem_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_DelItem_Generic_delitem_at_origin1_Failed);
-              ir_in->a_view0 = a_view0;
-              ir_in->a_owned0 = a_owned0;
-              ir_in->a_view1 = a_view1;
-              ir_in->a_owned1 = a_owned1;
-            }
             IR_OUTLINE_GOTO(Cold_DelItem_Generic_delitem_at_origin1_Failed);
         }
 
-typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
-    PyValueBorrow a_view2;
-    PyValue a_owned2;
-} rop_in_Cold_SliceRead_Generic_binary_slice_at_origin1_Failed;
-static_assert(sizeof(rop_in_Cold_SliceRead_Generic_binary_slice_at_origin1_Failed) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 #ifndef IR_JIT_STENCILS
 IR_OUTLINED_FN(Cold_SliceRead_Generic_binary_slice_at_origin1_Failed);
 #endif
@@ -18737,38 +16983,25 @@ IR_OUTLINED_FN(Cold_SliceRead_Generic_binary_slice_at_origin1_Failed) {
     _PyIRWord *const this_instr = next_instr;
     (void)this_instr;
     next_instr += 1;
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
     PyValue *const home_obj = &IR_SLOT(IR_B(ir_word));
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
+    PyValueBorrow a0;
     PyValue *const home_start = &IR_SLOT(IR_C(ir_word));
-    PyValueBorrow a_view2;
-    PyValue a_owned2;
+    PyValueBorrow a1;
     PyValue *const home_stop = &IR_SLOT(IR_D(ir_word));
+    PyValueBorrow a2;
     PyValue ret1;
     PyValue own_obj = PyValue_NULL;
     PyValue own_start = PyValue_NULL;
     PyValue own_stop = PyValue_NULL;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-    _PyRopAnchors a_all2;
-    _PyRopSrcs srcs3;
+    _PyRopSrcs srcs2;
     PyValue z;
     PyValue binary_slice_at_origin1_value;
-    { const rop_in_Cold_SliceRead_Generic_binary_slice_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_SliceRead_Generic_binary_slice_at_origin1_Failed);
-      a_view0 = ir_in->a_view0;
-      a_owned0 = ir_in->a_owned0;
-      a_view1 = ir_in->a_view1;
-      a_owned1 = ir_in->a_owned1;
-      a_view2 = ir_in->a_view2;
-      a_owned2 = ir_in->a_owned2;
-    }
     goto rop_SliceRead_Generic_binary_slice_at_origin1_Failed;
     rop_SliceRead_Generic_binary_slice_at_origin1_Failed:
-    a_all2 = (_PyRopAnchors){3, {a_view0, a_view1, a_view2}, {a_owned0, a_owned1, a_owned2}};
-    srcs3 = (_PyRopSrcs){frame, 3, {!!(ir_word & IR_F_LOCAL_D), !!(ir_word & IR_F_LOCAL_C), !!(ir_word & IR_F_LOCAL_B)}, {home_stop, home_start, home_obj}};
-    _PyRop_RetireFailedCall(&a_all2, &srcs3);
+    srcs2 = (_PyRopSrcs){frame, 3, {!!(ir_word & IR_F_LOCAL_D), !!(ir_word & IR_F_LOCAL_C), !!(ir_word & IR_F_LOCAL_B)}, {home_stop, home_start, home_obj}};
+    _PyRop_RetireFailedCall(&srcs2);
     PROCESS_ERROR_AT(RAISE, 174, this_instr);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_SliceRead_Generic_binary_slice_at_origin1_Failed)
@@ -18783,34 +17016,27 @@ IR_OUTLINED_JIT_ENTRY(Cold_SliceRead_Generic_binary_slice_at_origin1_Failed)
             IR_PUBLISH_IP_ENTRY();
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_SliceRead_Generic);
-            PyValueBorrow a_view0;
-            PyValue a_owned0;
             PyValue *const home_obj = &IR_SLOT(IR_B(ir_word));
-            PyValueBorrow a_view1;
-            PyValue a_owned1;
+            PyValueBorrow a0;
             PyValue *const home_start = &IR_SLOT(IR_C(ir_word));
-            PyValueBorrow a_view2;
-            PyValue a_owned2;
+            PyValueBorrow a1;
             PyValue *const home_stop = &IR_SLOT(IR_D(ir_word));
+            PyValueBorrow a2;
             PyValue ret1;
             PyValue own_obj = PyValue_NULL;
             PyValue own_start = PyValue_NULL;
             PyValue own_stop = PyValue_NULL;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-            _PyRopAnchors a_all2;
-            _PyRopSrcs srcs3;
+            _PyRopSrcs srcs2;
             PyValue z;
             PyValue binary_slice_at_origin1_value;
-            a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
-            a_owned0 = (ir_word & IR_F_LOCAL_B) ? PyValue_DUP(a_view0) : PyValue_NULL;
-            a_view1 = PyValue_Borrow(IR_HOME_LOAD(home_start, C, 0));
-            a_owned1 = (ir_word & IR_F_LOCAL_C) ? PyValue_DUP(a_view1) : PyValue_NULL;
-            a_view2 = PyValue_Borrow(IR_HOME_LOAD(home_stop, D, 0));
-            a_owned2 = (ir_word & IR_F_LOCAL_D) ? PyValue_DUP(a_view2) : PyValue_NULL;
+            a0 = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
+            a1 = PyValue_Borrow(IR_HOME_LOAD(home_start, C, 0));
+            a2 = PyValue_Borrow(IR_HOME_LOAD(home_stop, D, 0));
             IR_PUBLISH_IP();
             IR_STUB_ESCAPE();
-            ret1 = _PyRop_BinarySlice(a_view0, a_view1, a_view2);
+            ret1 = _PyRop_BinarySlice(a0, a1, a2);
             if (PyValue_IsNull(ret1)) {
                 goto rop_SliceRead_Generic_binary_slice_at_origin1_Failed;
             }
@@ -18828,73 +17054,36 @@ IR_OUTLINED_JIT_ENTRY(Cold_SliceRead_Generic_binary_slice_at_origin1_Failed)
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
-            ROP_TAIL_CLOSE(a_owned0, rop_SliceRead_Generic_Tail0_0);
-            ROP_TAIL_CLOSE(a_owned1, rop_SliceRead_Generic_Tail0_1);
-            ROP_TAIL_CLOSE(a_owned2, rop_SliceRead_Generic_Tail0_2);
-            ROP_TAIL_CLOSE(own_stop, rop_SliceRead_Generic_Tail0_3);
-            ROP_TAIL_CLOSE(own_start, rop_SliceRead_Generic_Tail0_4);
-            ROP_TAIL_CLOSE(own_obj, rop_SliceRead_Generic_Tail0_5);
-            ROP_TAIL_CLOSE(old_dst, rop_SliceRead_Generic_Tail0_6);
+            ROP_TAIL_CLOSE(own_stop, rop_SliceRead_Generic_Tail0_0);
+            ROP_TAIL_CLOSE(own_start, rop_SliceRead_Generic_Tail0_1);
+            ROP_TAIL_CLOSE(own_obj, rop_SliceRead_Generic_Tail0_2);
+            ROP_TAIL_CLOSE(old_dst, rop_SliceRead_Generic_Tail0_3);
             ROP_EXIT_DRAIN();
             DISPATCH();
             rop_SliceRead_Generic_Tail0_0:
-            ROP_TAIL_PARK_FIRST(a_owned0);
+            ROP_TAIL_PARK_FIRST(own_stop);
             goto rop_SliceRead_Generic_Tail0_Rest1;
             rop_SliceRead_Generic_Tail0_1:
-            ROP_TAIL_PARK_FIRST(a_owned1);
+            ROP_TAIL_PARK_FIRST(own_start);
             goto rop_SliceRead_Generic_Tail0_Rest2;
             rop_SliceRead_Generic_Tail0_2:
-            ROP_TAIL_PARK_FIRST(a_owned2);
+            ROP_TAIL_PARK_FIRST(own_obj);
             goto rop_SliceRead_Generic_Tail0_Rest3;
             rop_SliceRead_Generic_Tail0_3:
-            ROP_TAIL_PARK_FIRST(own_stop);
-            goto rop_SliceRead_Generic_Tail0_Rest4;
-            rop_SliceRead_Generic_Tail0_4:
-            ROP_TAIL_PARK_FIRST(own_start);
-            goto rop_SliceRead_Generic_Tail0_Rest5;
-            rop_SliceRead_Generic_Tail0_5:
-            ROP_TAIL_PARK_FIRST(own_obj);
-            goto rop_SliceRead_Generic_Tail0_Rest6;
-            rop_SliceRead_Generic_Tail0_6:
             ROP_TAIL_PARK_FIRST(old_dst);
-            goto rop_SliceRead_Generic_Tail0_Rest7;
+            goto rop_SliceRead_Generic_Tail0_Rest4;
             rop_SliceRead_Generic_Tail0_Rest1:
-            ROP_TAIL_PARK(a_owned1);
-            rop_SliceRead_Generic_Tail0_Rest2:
-            ROP_TAIL_PARK(a_owned2);
-            rop_SliceRead_Generic_Tail0_Rest3:
-            ROP_TAIL_PARK(own_stop);
-            rop_SliceRead_Generic_Tail0_Rest4:
             ROP_TAIL_PARK(own_start);
-            rop_SliceRead_Generic_Tail0_Rest5:
+            rop_SliceRead_Generic_Tail0_Rest2:
             ROP_TAIL_PARK(own_obj);
-            rop_SliceRead_Generic_Tail0_Rest6:
+            rop_SliceRead_Generic_Tail0_Rest3:
             ROP_TAIL_PARK(old_dst);
-            rop_SliceRead_Generic_Tail0_Rest7:
+            rop_SliceRead_Generic_Tail0_Rest4:
             ROP_TAIL_DISPATCH();
             rop_SliceRead_Generic_binary_slice_at_origin1_Failed:
-            { rop_in_Cold_SliceRead_Generic_binary_slice_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_SliceRead_Generic_binary_slice_at_origin1_Failed);
-              ir_in->a_view0 = a_view0;
-              ir_in->a_owned0 = a_owned0;
-              ir_in->a_view1 = a_view1;
-              ir_in->a_owned1 = a_owned1;
-              ir_in->a_view2 = a_view2;
-              ir_in->a_owned2 = a_owned2;
-            }
             IR_OUTLINE_GOTO(Cold_SliceRead_Generic_binary_slice_at_origin1_Failed);
         }
 
-typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
-    PyValueBorrow a_view2;
-    PyValue a_owned2;
-    PyValueBorrow a_view3;
-    PyValue a_owned3;
-} rop_in_Cold_SliceWrite_Generic_store_slice_at_origin1_Failed;
-static_assert(sizeof(rop_in_Cold_SliceWrite_Generic_store_slice_at_origin1_Failed) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 #ifndef IR_JIT_STENCILS
 IR_OUTLINED_FN(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed);
 #endif
@@ -18907,40 +17096,24 @@ IR_OUTLINED_FN(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed) {
     _PyIRWord *const this_instr = next_instr;
     (void)this_instr;
     next_instr += 1;
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
     PyValue *const home_obj = &IR_SLOT(IR_A(ir_word));
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
+    PyValueBorrow a0;
     PyValue *const home_start = &IR_SLOT(IR_B(ir_word));
-    PyValueBorrow a_view2;
-    PyValue a_owned2;
+    PyValueBorrow a1;
     PyValue *const home_stop = &IR_SLOT(IR_C(ir_word));
-    PyValueBorrow a_view3;
-    PyValue a_owned3;
+    PyValueBorrow a2;
     PyValue *const home_value = &IR_SLOT(IR_D(ir_word));
+    PyValueBorrow a3;
     int ret1;
     PyValue own_obj = PyValue_NULL;
     PyValue own_start = PyValue_NULL;
     PyValue own_stop = PyValue_NULL;
     PyValue own_value = PyValue_NULL;
-    _PyRopAnchors a_all2;
-    _PyRopSrcs srcs3;
-    { const rop_in_Cold_SliceWrite_Generic_store_slice_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_SliceWrite_Generic_store_slice_at_origin1_Failed);
-      a_view0 = ir_in->a_view0;
-      a_owned0 = ir_in->a_owned0;
-      a_view1 = ir_in->a_view1;
-      a_owned1 = ir_in->a_owned1;
-      a_view2 = ir_in->a_view2;
-      a_owned2 = ir_in->a_owned2;
-      a_view3 = ir_in->a_view3;
-      a_owned3 = ir_in->a_owned3;
-    }
+    _PyRopSrcs srcs2;
     goto rop_SliceWrite_Generic_store_slice_at_origin1_Failed;
     rop_SliceWrite_Generic_store_slice_at_origin1_Failed:
-    a_all2 = (_PyRopAnchors){4, {a_view0, a_view1, a_view2, a_view3}, {a_owned0, a_owned1, a_owned2, a_owned3}};
-    srcs3 = (_PyRopSrcs){frame, 4, {!!(ir_word & IR_F_LOCAL_C), !!(ir_word & IR_F_LOCAL_B), !!(ir_word & IR_F_LOCAL_A), !!(ir_word & IR_F_LOCAL_D)}, {home_stop, home_start, home_obj, home_value}};
-    _PyRop_RetireFailedCall(&a_all2, &srcs3);
+    srcs2 = (_PyRopSrcs){frame, 4, {!!(ir_word & IR_F_LOCAL_C), !!(ir_word & IR_F_LOCAL_B), !!(ir_word & IR_F_LOCAL_A), !!(ir_word & IR_F_LOCAL_D)}, {home_stop, home_start, home_obj, home_value}};
+    _PyRop_RetireFailedCall(&srcs2);
     PROCESS_ERROR_AT(RAISE, 176, this_instr);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed)
@@ -18955,36 +17128,27 @@ IR_OUTLINED_JIT_ENTRY(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed)
             IR_PUBLISH_IP_ENTRY();
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_SliceWrite_Generic);
-            PyValueBorrow a_view0;
-            PyValue a_owned0;
             PyValue *const home_obj = &IR_SLOT(IR_A(ir_word));
-            PyValueBorrow a_view1;
-            PyValue a_owned1;
+            PyValueBorrow a0;
             PyValue *const home_start = &IR_SLOT(IR_B(ir_word));
-            PyValueBorrow a_view2;
-            PyValue a_owned2;
+            PyValueBorrow a1;
             PyValue *const home_stop = &IR_SLOT(IR_C(ir_word));
-            PyValueBorrow a_view3;
-            PyValue a_owned3;
+            PyValueBorrow a2;
             PyValue *const home_value = &IR_SLOT(IR_D(ir_word));
+            PyValueBorrow a3;
             int ret1;
             PyValue own_obj = PyValue_NULL;
             PyValue own_start = PyValue_NULL;
             PyValue own_stop = PyValue_NULL;
             PyValue own_value = PyValue_NULL;
-            _PyRopAnchors a_all2;
-            _PyRopSrcs srcs3;
-            a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_obj, A, 0));
-            a_owned0 = (ir_word & IR_F_LOCAL_A) ? PyValue_DUP(a_view0) : PyValue_NULL;
-            a_view1 = PyValue_Borrow(IR_HOME_LOAD(home_start, B, 0));
-            a_owned1 = (ir_word & IR_F_LOCAL_B) ? PyValue_DUP(a_view1) : PyValue_NULL;
-            a_view2 = PyValue_Borrow(IR_HOME_LOAD(home_stop, C, 0));
-            a_owned2 = (ir_word & IR_F_LOCAL_C) ? PyValue_DUP(a_view2) : PyValue_NULL;
-            a_view3 = PyValue_Borrow(IR_HOME_LOAD(home_value, D, 0));
-            a_owned3 = (ir_word & IR_F_LOCAL_D) ? PyValue_DUP(a_view3) : PyValue_NULL;
+            _PyRopSrcs srcs2;
+            a0 = PyValue_Borrow(IR_HOME_LOAD(home_obj, A, 0));
+            a1 = PyValue_Borrow(IR_HOME_LOAD(home_start, B, 0));
+            a2 = PyValue_Borrow(IR_HOME_LOAD(home_stop, C, 0));
+            a3 = PyValue_Borrow(IR_HOME_LOAD(home_value, D, 0));
             IR_PUBLISH_IP();
             IR_STUB_ESCAPE();
-            ret1 = _PyRop_StoreSlice(a_view0, a_view1, a_view2, a_view3);
+            ret1 = _PyRop_StoreSlice(a0, a1, a2, a3);
             if (ret1 < 0) {
                 goto rop_SliceWrite_Generic_store_slice_at_origin1_Failed;
             }
@@ -19000,67 +17164,33 @@ IR_OUTLINED_JIT_ENTRY(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed)
             if (!(ir_word & IR_F_LOCAL_D)) {
                 own_value = IR_HOME_TAKE(home_value, D, 0);
             }
-            ROP_TAIL_CLOSE(a_owned0, rop_SliceWrite_Generic_Tail0_0);
-            ROP_TAIL_CLOSE(a_owned1, rop_SliceWrite_Generic_Tail0_1);
-            ROP_TAIL_CLOSE(a_owned2, rop_SliceWrite_Generic_Tail0_2);
-            ROP_TAIL_CLOSE(a_owned3, rop_SliceWrite_Generic_Tail0_3);
-            ROP_TAIL_CLOSE(own_stop, rop_SliceWrite_Generic_Tail0_4);
-            ROP_TAIL_CLOSE(own_start, rop_SliceWrite_Generic_Tail0_5);
-            ROP_TAIL_CLOSE(own_obj, rop_SliceWrite_Generic_Tail0_6);
-            ROP_TAIL_CLOSE(own_value, rop_SliceWrite_Generic_Tail0_7);
+            ROP_TAIL_CLOSE(own_stop, rop_SliceWrite_Generic_Tail0_0);
+            ROP_TAIL_CLOSE(own_start, rop_SliceWrite_Generic_Tail0_1);
+            ROP_TAIL_CLOSE(own_obj, rop_SliceWrite_Generic_Tail0_2);
+            ROP_TAIL_CLOSE(own_value, rop_SliceWrite_Generic_Tail0_3);
             ROP_EXIT_DRAIN();
             DISPATCH();
             rop_SliceWrite_Generic_Tail0_0:
-            ROP_TAIL_PARK_FIRST(a_owned0);
+            ROP_TAIL_PARK_FIRST(own_stop);
             goto rop_SliceWrite_Generic_Tail0_Rest1;
             rop_SliceWrite_Generic_Tail0_1:
-            ROP_TAIL_PARK_FIRST(a_owned1);
+            ROP_TAIL_PARK_FIRST(own_start);
             goto rop_SliceWrite_Generic_Tail0_Rest2;
             rop_SliceWrite_Generic_Tail0_2:
-            ROP_TAIL_PARK_FIRST(a_owned2);
+            ROP_TAIL_PARK_FIRST(own_obj);
             goto rop_SliceWrite_Generic_Tail0_Rest3;
             rop_SliceWrite_Generic_Tail0_3:
-            ROP_TAIL_PARK_FIRST(a_owned3);
-            goto rop_SliceWrite_Generic_Tail0_Rest4;
-            rop_SliceWrite_Generic_Tail0_4:
-            ROP_TAIL_PARK_FIRST(own_stop);
-            goto rop_SliceWrite_Generic_Tail0_Rest5;
-            rop_SliceWrite_Generic_Tail0_5:
-            ROP_TAIL_PARK_FIRST(own_start);
-            goto rop_SliceWrite_Generic_Tail0_Rest6;
-            rop_SliceWrite_Generic_Tail0_6:
-            ROP_TAIL_PARK_FIRST(own_obj);
-            goto rop_SliceWrite_Generic_Tail0_Rest7;
-            rop_SliceWrite_Generic_Tail0_7:
             ROP_TAIL_PARK_FIRST(own_value);
-            goto rop_SliceWrite_Generic_Tail0_Rest8;
+            goto rop_SliceWrite_Generic_Tail0_Rest4;
             rop_SliceWrite_Generic_Tail0_Rest1:
-            ROP_TAIL_PARK(a_owned1);
-            rop_SliceWrite_Generic_Tail0_Rest2:
-            ROP_TAIL_PARK(a_owned2);
-            rop_SliceWrite_Generic_Tail0_Rest3:
-            ROP_TAIL_PARK(a_owned3);
-            rop_SliceWrite_Generic_Tail0_Rest4:
-            ROP_TAIL_PARK(own_stop);
-            rop_SliceWrite_Generic_Tail0_Rest5:
             ROP_TAIL_PARK(own_start);
-            rop_SliceWrite_Generic_Tail0_Rest6:
+            rop_SliceWrite_Generic_Tail0_Rest2:
             ROP_TAIL_PARK(own_obj);
-            rop_SliceWrite_Generic_Tail0_Rest7:
+            rop_SliceWrite_Generic_Tail0_Rest3:
             ROP_TAIL_PARK(own_value);
-            rop_SliceWrite_Generic_Tail0_Rest8:
+            rop_SliceWrite_Generic_Tail0_Rest4:
             ROP_TAIL_DISPATCH();
             rop_SliceWrite_Generic_store_slice_at_origin1_Failed:
-            { rop_in_Cold_SliceWrite_Generic_store_slice_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_SliceWrite_Generic_store_slice_at_origin1_Failed);
-              ir_in->a_view0 = a_view0;
-              ir_in->a_owned0 = a_owned0;
-              ir_in->a_view1 = a_view1;
-              ir_in->a_owned1 = a_owned1;
-              ir_in->a_view2 = a_view2;
-              ir_in->a_owned2 = a_owned2;
-              ir_in->a_view3 = a_view3;
-              ir_in->a_owned3 = a_owned3;
-            }
             IR_OUTLINE_GOTO(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed);
         }
 
@@ -19487,13 +17617,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_SliceWrite_Generic_store_slice_at_origin1_Failed)
             ROP_TAIL_DISPATCH();
         }
 
-typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
-} rop_in_Cold_GetItem_ListSlice_TTT_list_slice_at_origin1_Failed;
-static_assert(sizeof(rop_in_Cold_GetItem_ListSlice_TTT_list_slice_at_origin1_Failed) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 #ifndef IR_JIT_STENCILS
 IR_OUTLINED_FN(Cold_GetItem_ListSlice_TTT_list_slice_at_origin1_Failed);
 #endif
@@ -19510,29 +17633,17 @@ IR_OUTLINED_FN(Cold_GetItem_ListSlice_TTT_list_slice_at_origin1_Failed) {
     PyValueBorrow l;
     PyValue *const home_key = &IR_SLOT(IR_C(ir_word));
     PyValueBorrow s;
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
     PyValue ret1;
     PyValue own_obj = PyValue_NULL;
     PyValue own_key = PyValue_NULL;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-    _PyRopAnchors a_all2;
-    _PyRopSrcs srcs3;
+    _PyRopSrcs srcs2;
     PyValue z;
     PyValue list_slice_at_origin1_value;
-    { const rop_in_Cold_GetItem_ListSlice_TTT_list_slice_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_GetItem_ListSlice_TTT_list_slice_at_origin1_Failed);
-      a_view0 = ir_in->a_view0;
-      a_owned0 = ir_in->a_owned0;
-      a_view1 = ir_in->a_view1;
-      a_owned1 = ir_in->a_owned1;
-    }
     goto rop_GetItem_ListSlice_TTT_list_slice_at_origin1_Failed;
     rop_GetItem_ListSlice_TTT_list_slice_at_origin1_Failed:
-    a_all2 = (_PyRopAnchors){2, {a_view0, a_view1}, {a_owned0, a_owned1}};
-    srcs3 = (_PyRopSrcs){frame, 2, {0, 0}, {home_key, home_obj}};
-    _PyRop_RetireFailedCall(&a_all2, &srcs3);
+    srcs2 = (_PyRopSrcs){frame, 2, {0, 0}, {home_key, home_obj}};
+    _PyRop_RetireFailedCall(&srcs2);
     PROCESS_ERROR_AT(RAISE, 98, this_instr);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_GetItem_ListSlice_TTT_list_slice_at_origin1_Failed)
@@ -19551,16 +17662,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetItem_ListSlice_TTT_list_slice_at_origin1_Failed)
             PyValueBorrow l;
             PyValue *const home_key = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow s;
-            PyValueBorrow a_view0;
-            PyValue a_owned0;
-            PyValueBorrow a_view1;
-            PyValue a_owned1;
             PyValue ret1;
             PyValue own_obj = PyValue_NULL;
             PyValue own_key = PyValue_NULL;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-            _PyRopAnchors a_all2;
-            _PyRopSrcs srcs3;
+            _PyRopSrcs srcs2;
             PyValue z;
             PyValue list_slice_at_origin1_value;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) == (0));
@@ -19572,13 +17678,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetItem_ListSlice_TTT_list_slice_at_origin1_Failed)
             if (!_PyRop_ExactSlice(s)) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
-            a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
-            a_owned0 = PyValue_NULL;
-            a_view1 = PyValue_Borrow(IR_HOME_LOAD(home_key, C, 0));
-            a_owned1 = PyValue_NULL;
             IR_PUBLISH_IP();
             IR_STUB_ESCAPE();
-            ret1 = _PyRop_ListSlice(a_view0, a_view1);
+            ret1 = _PyRop_ListSlice(l, s);
             if (PyValue_IsNull(ret1)) {
                 goto rop_GetItem_ListSlice_TTT_list_slice_at_origin1_Failed;
             }
@@ -19589,49 +17691,24 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetItem_ListSlice_TTT_list_slice_at_origin1_Failed)
             assert(PyValue_IsNull(*home_dst));
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
-            ROP_TAIL_CLOSE(a_owned0, rop_GetItem_ListSlice_TTT_Tail0_0);
-            ROP_TAIL_CLOSE(a_owned1, rop_GetItem_ListSlice_TTT_Tail0_1);
-            ROP_TAIL_CLOSE(own_key, rop_GetItem_ListSlice_TTT_Tail0_2);
-            ROP_TAIL_CLOSE(own_obj, rop_GetItem_ListSlice_TTT_Tail0_3);
+            ROP_TAIL_CLOSE(own_key, rop_GetItem_ListSlice_TTT_Tail0_0);
+            ROP_TAIL_CLOSE(own_obj, rop_GetItem_ListSlice_TTT_Tail0_1);
             ROP_EXIT_DRAIN();
             DISPATCH();
             rop_GetItem_ListSlice_TTT_Tail0_0:
-            ROP_TAIL_PARK_FIRST(a_owned0);
+            ROP_TAIL_PARK_FIRST(own_key);
             goto rop_GetItem_ListSlice_TTT_Tail0_Rest1;
             rop_GetItem_ListSlice_TTT_Tail0_1:
-            ROP_TAIL_PARK_FIRST(a_owned1);
-            goto rop_GetItem_ListSlice_TTT_Tail0_Rest2;
-            rop_GetItem_ListSlice_TTT_Tail0_2:
-            ROP_TAIL_PARK_FIRST(own_key);
-            goto rop_GetItem_ListSlice_TTT_Tail0_Rest3;
-            rop_GetItem_ListSlice_TTT_Tail0_3:
             ROP_TAIL_PARK_FIRST(own_obj);
-            goto rop_GetItem_ListSlice_TTT_Tail0_Rest4;
+            goto rop_GetItem_ListSlice_TTT_Tail0_Rest2;
             rop_GetItem_ListSlice_TTT_Tail0_Rest1:
-            ROP_TAIL_PARK(a_owned1);
-            rop_GetItem_ListSlice_TTT_Tail0_Rest2:
-            ROP_TAIL_PARK(own_key);
-            rop_GetItem_ListSlice_TTT_Tail0_Rest3:
             ROP_TAIL_PARK(own_obj);
-            rop_GetItem_ListSlice_TTT_Tail0_Rest4:
+            rop_GetItem_ListSlice_TTT_Tail0_Rest2:
             ROP_TAIL_DISPATCH();
             rop_GetItem_ListSlice_TTT_list_slice_at_origin1_Failed:
-            { rop_in_Cold_GetItem_ListSlice_TTT_list_slice_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_GetItem_ListSlice_TTT_list_slice_at_origin1_Failed);
-              ir_in->a_view0 = a_view0;
-              ir_in->a_owned0 = a_owned0;
-              ir_in->a_view1 = a_view1;
-              ir_in->a_owned1 = a_owned1;
-            }
             IR_OUTLINE_GOTO(Cold_GetItem_ListSlice_TTT_list_slice_at_origin1_Failed);
         }
 
-typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
-} rop_in_Cold_GetItem_ListSlice_list_slice_at_origin1_Failed;
-static_assert(sizeof(rop_in_Cold_GetItem_ListSlice_list_slice_at_origin1_Failed) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 #ifndef IR_JIT_STENCILS
 IR_OUTLINED_FN(Cold_GetItem_ListSlice_list_slice_at_origin1_Failed);
 #endif
@@ -19648,30 +17725,18 @@ IR_OUTLINED_FN(Cold_GetItem_ListSlice_list_slice_at_origin1_Failed) {
     PyValueBorrow l;
     PyValue *const home_key = &IR_SLOT(IR_C(ir_word));
     PyValueBorrow s;
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
     PyValue ret1;
     PyValue own_obj = PyValue_NULL;
     PyValue own_key = PyValue_NULL;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-    _PyRopAnchors a_all2;
-    _PyRopSrcs srcs3;
+    _PyRopSrcs srcs2;
     PyValue z;
     PyValue list_slice_at_origin1_value;
-    { const rop_in_Cold_GetItem_ListSlice_list_slice_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_GetItem_ListSlice_list_slice_at_origin1_Failed);
-      a_view0 = ir_in->a_view0;
-      a_owned0 = ir_in->a_owned0;
-      a_view1 = ir_in->a_view1;
-      a_owned1 = ir_in->a_owned1;
-    }
     goto rop_GetItem_ListSlice_list_slice_at_origin1_Failed;
     rop_GetItem_ListSlice_list_slice_at_origin1_Failed:
-    a_all2 = (_PyRopAnchors){2, {a_view0, a_view1}, {a_owned0, a_owned1}};
-    srcs3 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_C), !!(ir_word & IR_F_LOCAL_B)}, {home_key, home_obj}};
-    _PyRop_RetireFailedCall(&a_all2, &srcs3);
+    srcs2 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_C), !!(ir_word & IR_F_LOCAL_B)}, {home_key, home_obj}};
+    _PyRop_RetireFailedCall(&srcs2);
     PROCESS_ERROR_AT(RAISE, 98, this_instr);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_GetItem_ListSlice_list_slice_at_origin1_Failed)
@@ -19690,17 +17755,12 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetItem_ListSlice_list_slice_at_origin1_Failed)
             PyValueBorrow l;
             PyValue *const home_key = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow s;
-            PyValueBorrow a_view0;
-            PyValue a_owned0;
-            PyValueBorrow a_view1;
-            PyValue a_owned1;
             PyValue ret1;
             PyValue own_obj = PyValue_NULL;
             PyValue own_key = PyValue_NULL;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-            _PyRopAnchors a_all2;
-            _PyRopSrcs srcs3;
+            _PyRopSrcs srcs2;
             PyValue z;
             PyValue list_slice_at_origin1_value;
             l = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
@@ -19711,13 +17771,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetItem_ListSlice_list_slice_at_origin1_Failed)
             if (!_PyRop_ExactSlice(s)) {
                 JUMP_TO_PREDICTED(GetItem_Generic);
             }
-            a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
-            a_owned0 = (ir_word & IR_F_LOCAL_B) ? PyValue_DUP(a_view0) : PyValue_NULL;
-            a_view1 = PyValue_Borrow(IR_HOME_LOAD(home_key, C, 0));
-            a_owned1 = (ir_word & IR_F_LOCAL_C) ? PyValue_DUP(a_view1) : PyValue_NULL;
             IR_PUBLISH_IP();
             IR_STUB_ESCAPE();
-            ret1 = _PyRop_ListSlice(a_view0, a_view1);
+            ret1 = _PyRop_ListSlice(l, s);
             if (PyValue_IsNull(ret1)) {
                 goto rop_GetItem_ListSlice_list_slice_at_origin1_Failed;
             }
@@ -19732,55 +17788,30 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetItem_ListSlice_list_slice_at_origin1_Failed)
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
-            ROP_TAIL_CLOSE(a_owned0, rop_GetItem_ListSlice_Tail0_0);
-            ROP_TAIL_CLOSE(a_owned1, rop_GetItem_ListSlice_Tail0_1);
-            ROP_TAIL_CLOSE(own_key, rop_GetItem_ListSlice_Tail0_2);
-            ROP_TAIL_CLOSE(own_obj, rop_GetItem_ListSlice_Tail0_3);
-            ROP_TAIL_CLOSE(old_dst, rop_GetItem_ListSlice_Tail0_4);
+            ROP_TAIL_CLOSE(own_key, rop_GetItem_ListSlice_Tail0_0);
+            ROP_TAIL_CLOSE(own_obj, rop_GetItem_ListSlice_Tail0_1);
+            ROP_TAIL_CLOSE(old_dst, rop_GetItem_ListSlice_Tail0_2);
             ROP_EXIT_DRAIN();
             DISPATCH();
             rop_GetItem_ListSlice_Tail0_0:
-            ROP_TAIL_PARK_FIRST(a_owned0);
+            ROP_TAIL_PARK_FIRST(own_key);
             goto rop_GetItem_ListSlice_Tail0_Rest1;
             rop_GetItem_ListSlice_Tail0_1:
-            ROP_TAIL_PARK_FIRST(a_owned1);
+            ROP_TAIL_PARK_FIRST(own_obj);
             goto rop_GetItem_ListSlice_Tail0_Rest2;
             rop_GetItem_ListSlice_Tail0_2:
-            ROP_TAIL_PARK_FIRST(own_key);
-            goto rop_GetItem_ListSlice_Tail0_Rest3;
-            rop_GetItem_ListSlice_Tail0_3:
-            ROP_TAIL_PARK_FIRST(own_obj);
-            goto rop_GetItem_ListSlice_Tail0_Rest4;
-            rop_GetItem_ListSlice_Tail0_4:
             ROP_TAIL_PARK_FIRST(old_dst);
-            goto rop_GetItem_ListSlice_Tail0_Rest5;
+            goto rop_GetItem_ListSlice_Tail0_Rest3;
             rop_GetItem_ListSlice_Tail0_Rest1:
-            ROP_TAIL_PARK(a_owned1);
-            rop_GetItem_ListSlice_Tail0_Rest2:
-            ROP_TAIL_PARK(own_key);
-            rop_GetItem_ListSlice_Tail0_Rest3:
             ROP_TAIL_PARK(own_obj);
-            rop_GetItem_ListSlice_Tail0_Rest4:
+            rop_GetItem_ListSlice_Tail0_Rest2:
             ROP_TAIL_PARK(old_dst);
-            rop_GetItem_ListSlice_Tail0_Rest5:
+            rop_GetItem_ListSlice_Tail0_Rest3:
             ROP_TAIL_DISPATCH();
             rop_GetItem_ListSlice_list_slice_at_origin1_Failed:
-            { rop_in_Cold_GetItem_ListSlice_list_slice_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_GetItem_ListSlice_list_slice_at_origin1_Failed);
-              ir_in->a_view0 = a_view0;
-              ir_in->a_owned0 = a_owned0;
-              ir_in->a_view1 = a_view1;
-              ir_in->a_owned1 = a_owned1;
-            }
             IR_OUTLINE_GOTO(Cold_GetItem_ListSlice_list_slice_at_origin1_Failed);
         }
 
-typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
-} rop_in_Cold_GetItem_Dict_TTL_getitem_at_origin1_Failed;
-static_assert(sizeof(rop_in_Cold_GetItem_Dict_TTL_getitem_at_origin1_Failed) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 #ifndef IR_JIT_STENCILS
 IR_OUTLINED_FN(Cold_GetItem_Dict_TTL_getitem_at_origin1_Failed);
 #endif
@@ -19800,27 +17831,17 @@ IR_OUTLINED_FN(Cold_GetItem_Dict_TTL_getitem_at_origin1_Failed) {
     PyValue out1;
     PyValue own_obj = PyValue_NULL;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
+    PyValueBorrow a0;
+    PyValueBorrow a1;
     PyValue ret2;
-    _PyRopAnchors a_all3;
-    _PyRopSrcs srcs4;
+    _PyRopSrcs srcs3;
     PyValue first;
     PyValue z;
     PyValue getitem_at_origin1_value;
-    { const rop_in_Cold_GetItem_Dict_TTL_getitem_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_GetItem_Dict_TTL_getitem_at_origin1_Failed);
-      a_view0 = ir_in->a_view0;
-      a_owned0 = ir_in->a_owned0;
-      a_view1 = ir_in->a_view1;
-      a_owned1 = ir_in->a_owned1;
-    }
     goto rop_GetItem_Dict_TTL_getitem_at_origin1_Failed;
     rop_GetItem_Dict_TTL_getitem_at_origin1_Failed:
-    a_all3 = (_PyRopAnchors){2, {a_view0, a_view1}, {a_owned0, a_owned1}};
-    srcs4 = (_PyRopSrcs){frame, 2, {1, 0}, {home_key, home_obj}};
-    _PyRop_RetireFailedCall(&a_all3, &srcs4);
+    srcs3 = (_PyRopSrcs){frame, 2, {1, 0}, {home_key, home_obj}};
+    _PyRop_RetireFailedCall(&srcs3);
     PROCESS_ERROR_AT(RAISE, 98, this_instr);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_GetItem_Dict_TTL_getitem_at_origin1_Failed)
@@ -19842,13 +17863,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetItem_Dict_TTL_getitem_at_origin1_Failed)
             PyValue out1;
             PyValue own_obj = PyValue_NULL;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-            PyValueBorrow a_view0;
-            PyValue a_owned0;
-            PyValueBorrow a_view1;
-            PyValue a_owned1;
+            PyValueBorrow a0;
+            PyValueBorrow a1;
             PyValue ret2;
-            _PyRopAnchors a_all3;
-            _PyRopSrcs srcs4;
+            _PyRopSrcs srcs3;
             PyValue first;
             PyValue z;
             PyValue getitem_at_origin1_value;
@@ -19873,13 +17891,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetItem_Dict_TTL_getitem_at_origin1_Failed)
             ROP_TAIL_PARK_FIRST(own_obj);
             ROP_TAIL_DISPATCH();
             rop_GetItem_Dict_TTL_Slow:
-            a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
-            a_owned0 = PyValue_NULL;
-            a_view1 = PyValue_Borrow(IR_HOME_LOAD(home_key, C, 0));
-            a_owned1 = PyValue_DUP(a_view1);
+            a0 = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
+            a1 = PyValue_Borrow(IR_HOME_LOAD(home_key, C, 0));
             IR_PUBLISH_IP();
             IR_STUB_ESCAPE();
-            ret2 = _PyRop_Subscript(a_view0, a_view1);
+            ret2 = _PyRop_Subscript(a0, a1);
             if (PyValue_IsNull(ret2)) {
                 goto rop_GetItem_Dict_TTL_getitem_at_origin1_Failed;
             }
@@ -19889,43 +17905,16 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetItem_Dict_TTL_getitem_at_origin1_Failed)
             assert(PyValue_IsNull(*home_dst));
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
-            ROP_TAIL_CLOSE(a_owned0, rop_GetItem_Dict_TTL_Tail1_0);
-            ROP_TAIL_CLOSE(a_owned1, rop_GetItem_Dict_TTL_Tail1_1);
-            ROP_TAIL_CLOSE(own_obj, rop_GetItem_Dict_TTL_Tail1_2);
+            ROP_TAIL_CLOSE(own_obj, rop_GetItem_Dict_TTL_Tail1_0);
             ROP_EXIT_DRAIN();
             DISPATCH();
             rop_GetItem_Dict_TTL_Tail1_0:
-            ROP_TAIL_PARK_FIRST(a_owned0);
-            goto rop_GetItem_Dict_TTL_Tail1_Rest1;
-            rop_GetItem_Dict_TTL_Tail1_1:
-            ROP_TAIL_PARK_FIRST(a_owned1);
-            goto rop_GetItem_Dict_TTL_Tail1_Rest2;
-            rop_GetItem_Dict_TTL_Tail1_2:
             ROP_TAIL_PARK_FIRST(own_obj);
-            goto rop_GetItem_Dict_TTL_Tail1_Rest3;
-            rop_GetItem_Dict_TTL_Tail1_Rest1:
-            ROP_TAIL_PARK(a_owned1);
-            rop_GetItem_Dict_TTL_Tail1_Rest2:
-            ROP_TAIL_PARK(own_obj);
-            rop_GetItem_Dict_TTL_Tail1_Rest3:
             ROP_TAIL_DISPATCH();
             rop_GetItem_Dict_TTL_getitem_at_origin1_Failed:
-            { rop_in_Cold_GetItem_Dict_TTL_getitem_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_GetItem_Dict_TTL_getitem_at_origin1_Failed);
-              ir_in->a_view0 = a_view0;
-              ir_in->a_owned0 = a_owned0;
-              ir_in->a_view1 = a_view1;
-              ir_in->a_owned1 = a_owned1;
-            }
             IR_OUTLINE_GOTO(Cold_GetItem_Dict_TTL_getitem_at_origin1_Failed);
         }
 
-typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
-} rop_in_Cold_GetItem_Dict_TTT_getitem_at_origin1_Failed;
-static_assert(sizeof(rop_in_Cold_GetItem_Dict_TTT_getitem_at_origin1_Failed) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 #ifndef IR_JIT_STENCILS
 IR_OUTLINED_FN(Cold_GetItem_Dict_TTT_getitem_at_origin1_Failed);
 #endif
@@ -19946,27 +17935,17 @@ IR_OUTLINED_FN(Cold_GetItem_Dict_TTT_getitem_at_origin1_Failed) {
     PyValue own_obj = PyValue_NULL;
     PyValue own_key = PyValue_NULL;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
+    PyValueBorrow a0;
+    PyValueBorrow a1;
     PyValue ret2;
-    _PyRopAnchors a_all3;
-    _PyRopSrcs srcs4;
+    _PyRopSrcs srcs3;
     PyValue first;
     PyValue z;
     PyValue getitem_at_origin1_value;
-    { const rop_in_Cold_GetItem_Dict_TTT_getitem_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_GetItem_Dict_TTT_getitem_at_origin1_Failed);
-      a_view0 = ir_in->a_view0;
-      a_owned0 = ir_in->a_owned0;
-      a_view1 = ir_in->a_view1;
-      a_owned1 = ir_in->a_owned1;
-    }
     goto rop_GetItem_Dict_TTT_getitem_at_origin1_Failed;
     rop_GetItem_Dict_TTT_getitem_at_origin1_Failed:
-    a_all3 = (_PyRopAnchors){2, {a_view0, a_view1}, {a_owned0, a_owned1}};
-    srcs4 = (_PyRopSrcs){frame, 2, {0, 0}, {home_key, home_obj}};
-    _PyRop_RetireFailedCall(&a_all3, &srcs4);
+    srcs3 = (_PyRopSrcs){frame, 2, {0, 0}, {home_key, home_obj}};
+    _PyRop_RetireFailedCall(&srcs3);
     PROCESS_ERROR_AT(RAISE, 98, this_instr);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_GetItem_Dict_TTT_getitem_at_origin1_Failed)
@@ -19989,13 +17968,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetItem_Dict_TTT_getitem_at_origin1_Failed)
             PyValue own_obj = PyValue_NULL;
             PyValue own_key = PyValue_NULL;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-            PyValueBorrow a_view0;
-            PyValue a_owned0;
-            PyValueBorrow a_view1;
-            PyValue a_owned1;
+            PyValueBorrow a0;
+            PyValueBorrow a1;
             PyValue ret2;
-            _PyRopAnchors a_all3;
-            _PyRopSrcs srcs4;
+            _PyRopSrcs srcs3;
             PyValue first;
             PyValue z;
             PyValue getitem_at_origin1_value;
@@ -20030,13 +18006,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetItem_Dict_TTT_getitem_at_origin1_Failed)
             rop_GetItem_Dict_TTT_Tail0_Rest2:
             ROP_TAIL_DISPATCH();
             rop_GetItem_Dict_TTT_Slow:
-            a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
-            a_owned0 = PyValue_NULL;
-            a_view1 = PyValue_Borrow(IR_HOME_LOAD(home_key, C, 0));
-            a_owned1 = PyValue_NULL;
+            a0 = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
+            a1 = PyValue_Borrow(IR_HOME_LOAD(home_key, C, 0));
             IR_PUBLISH_IP();
             IR_STUB_ESCAPE();
-            ret2 = _PyRop_Subscript(a_view0, a_view1);
+            ret2 = _PyRop_Subscript(a0, a1);
             if (PyValue_IsNull(ret2)) {
                 goto rop_GetItem_Dict_TTT_getitem_at_origin1_Failed;
             }
@@ -20047,49 +18021,24 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetItem_Dict_TTT_getitem_at_origin1_Failed)
             assert(PyValue_IsNull(*home_dst));
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
-            ROP_TAIL_CLOSE(a_owned0, rop_GetItem_Dict_TTT_Tail1_0);
-            ROP_TAIL_CLOSE(a_owned1, rop_GetItem_Dict_TTT_Tail1_1);
-            ROP_TAIL_CLOSE(own_key, rop_GetItem_Dict_TTT_Tail1_2);
-            ROP_TAIL_CLOSE(own_obj, rop_GetItem_Dict_TTT_Tail1_3);
+            ROP_TAIL_CLOSE(own_key, rop_GetItem_Dict_TTT_Tail1_0);
+            ROP_TAIL_CLOSE(own_obj, rop_GetItem_Dict_TTT_Tail1_1);
             ROP_EXIT_DRAIN();
             DISPATCH();
             rop_GetItem_Dict_TTT_Tail1_0:
-            ROP_TAIL_PARK_FIRST(a_owned0);
+            ROP_TAIL_PARK_FIRST(own_key);
             goto rop_GetItem_Dict_TTT_Tail1_Rest1;
             rop_GetItem_Dict_TTT_Tail1_1:
-            ROP_TAIL_PARK_FIRST(a_owned1);
-            goto rop_GetItem_Dict_TTT_Tail1_Rest2;
-            rop_GetItem_Dict_TTT_Tail1_2:
-            ROP_TAIL_PARK_FIRST(own_key);
-            goto rop_GetItem_Dict_TTT_Tail1_Rest3;
-            rop_GetItem_Dict_TTT_Tail1_3:
             ROP_TAIL_PARK_FIRST(own_obj);
-            goto rop_GetItem_Dict_TTT_Tail1_Rest4;
+            goto rop_GetItem_Dict_TTT_Tail1_Rest2;
             rop_GetItem_Dict_TTT_Tail1_Rest1:
-            ROP_TAIL_PARK(a_owned1);
-            rop_GetItem_Dict_TTT_Tail1_Rest2:
-            ROP_TAIL_PARK(own_key);
-            rop_GetItem_Dict_TTT_Tail1_Rest3:
             ROP_TAIL_PARK(own_obj);
-            rop_GetItem_Dict_TTT_Tail1_Rest4:
+            rop_GetItem_Dict_TTT_Tail1_Rest2:
             ROP_TAIL_DISPATCH();
             rop_GetItem_Dict_TTT_getitem_at_origin1_Failed:
-            { rop_in_Cold_GetItem_Dict_TTT_getitem_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_GetItem_Dict_TTT_getitem_at_origin1_Failed);
-              ir_in->a_view0 = a_view0;
-              ir_in->a_owned0 = a_owned0;
-              ir_in->a_view1 = a_view1;
-              ir_in->a_owned1 = a_owned1;
-            }
             IR_OUTLINE_GOTO(Cold_GetItem_Dict_TTT_getitem_at_origin1_Failed);
         }
 
-typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
-} rop_in_Cold_GetItem_Dict_getitem_at_origin1_Failed;
-static_assert(sizeof(rop_in_Cold_GetItem_Dict_getitem_at_origin1_Failed) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 #ifndef IR_JIT_STENCILS
 IR_OUTLINED_FN(Cold_GetItem_Dict_getitem_at_origin1_Failed);
 #endif
@@ -20111,27 +18060,17 @@ IR_OUTLINED_FN(Cold_GetItem_Dict_getitem_at_origin1_Failed) {
     PyValue own_key = PyValue_NULL;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
+    PyValueBorrow a0;
+    PyValueBorrow a1;
     PyValue ret2;
-    _PyRopAnchors a_all3;
-    _PyRopSrcs srcs4;
+    _PyRopSrcs srcs3;
     PyValue first;
     PyValue z;
     PyValue getitem_at_origin1_value;
-    { const rop_in_Cold_GetItem_Dict_getitem_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_GetItem_Dict_getitem_at_origin1_Failed);
-      a_view0 = ir_in->a_view0;
-      a_owned0 = ir_in->a_owned0;
-      a_view1 = ir_in->a_view1;
-      a_owned1 = ir_in->a_owned1;
-    }
     goto rop_GetItem_Dict_getitem_at_origin1_Failed;
     rop_GetItem_Dict_getitem_at_origin1_Failed:
-    a_all3 = (_PyRopAnchors){2, {a_view0, a_view1}, {a_owned0, a_owned1}};
-    srcs4 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_C), !!(ir_word & IR_F_LOCAL_B)}, {home_key, home_obj}};
-    _PyRop_RetireFailedCall(&a_all3, &srcs4);
+    srcs3 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_C), !!(ir_word & IR_F_LOCAL_B)}, {home_key, home_obj}};
+    _PyRop_RetireFailedCall(&srcs3);
     PROCESS_ERROR_AT(RAISE, 98, this_instr);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_GetItem_Dict_getitem_at_origin1_Failed)
@@ -20155,13 +18094,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetItem_Dict_getitem_at_origin1_Failed)
             PyValue own_key = PyValue_NULL;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-            PyValueBorrow a_view0;
-            PyValue a_owned0;
-            PyValueBorrow a_view1;
-            PyValue a_owned1;
+            PyValueBorrow a0;
+            PyValueBorrow a1;
             PyValue ret2;
-            _PyRopAnchors a_all3;
-            _PyRopSrcs srcs4;
+            _PyRopSrcs srcs3;
             PyValue first;
             PyValue z;
             PyValue getitem_at_origin1_value;
@@ -20206,13 +18142,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetItem_Dict_getitem_at_origin1_Failed)
             rop_GetItem_Dict_Tail0_Rest3:
             ROP_TAIL_DISPATCH();
             rop_GetItem_Dict_Slow:
-            a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
-            a_owned0 = (ir_word & IR_F_LOCAL_B) ? PyValue_DUP(a_view0) : PyValue_NULL;
-            a_view1 = PyValue_Borrow(IR_HOME_LOAD(home_key, C, 0));
-            a_owned1 = (ir_word & IR_F_LOCAL_C) ? PyValue_DUP(a_view1) : PyValue_NULL;
+            a0 = PyValue_Borrow(IR_HOME_LOAD(home_obj, B, 0));
+            a1 = PyValue_Borrow(IR_HOME_LOAD(home_key, C, 0));
             IR_PUBLISH_IP();
             IR_STUB_ESCAPE();
-            ret2 = _PyRop_Subscript(a_view0, a_view1);
+            ret2 = _PyRop_Subscript(a0, a1);
             if (PyValue_IsNull(ret2)) {
                 goto rop_GetItem_Dict_getitem_at_origin1_Failed;
             }
@@ -20227,57 +18161,30 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetItem_Dict_getitem_at_origin1_Failed)
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
-            ROP_TAIL_CLOSE(a_owned0, rop_GetItem_Dict_Tail1_0);
-            ROP_TAIL_CLOSE(a_owned1, rop_GetItem_Dict_Tail1_1);
-            ROP_TAIL_CLOSE(own_key, rop_GetItem_Dict_Tail1_2);
-            ROP_TAIL_CLOSE(own_obj, rop_GetItem_Dict_Tail1_3);
-            ROP_TAIL_CLOSE(old_dst, rop_GetItem_Dict_Tail1_4);
+            ROP_TAIL_CLOSE(own_key, rop_GetItem_Dict_Tail1_0);
+            ROP_TAIL_CLOSE(own_obj, rop_GetItem_Dict_Tail1_1);
+            ROP_TAIL_CLOSE(old_dst, rop_GetItem_Dict_Tail1_2);
             ROP_EXIT_DRAIN();
             DISPATCH();
             rop_GetItem_Dict_Tail1_0:
-            ROP_TAIL_PARK_FIRST(a_owned0);
+            ROP_TAIL_PARK_FIRST(own_key);
             goto rop_GetItem_Dict_Tail1_Rest1;
             rop_GetItem_Dict_Tail1_1:
-            ROP_TAIL_PARK_FIRST(a_owned1);
+            ROP_TAIL_PARK_FIRST(own_obj);
             goto rop_GetItem_Dict_Tail1_Rest2;
             rop_GetItem_Dict_Tail1_2:
-            ROP_TAIL_PARK_FIRST(own_key);
-            goto rop_GetItem_Dict_Tail1_Rest3;
-            rop_GetItem_Dict_Tail1_3:
-            ROP_TAIL_PARK_FIRST(own_obj);
-            goto rop_GetItem_Dict_Tail1_Rest4;
-            rop_GetItem_Dict_Tail1_4:
             ROP_TAIL_PARK_FIRST(old_dst);
-            goto rop_GetItem_Dict_Tail1_Rest5;
+            goto rop_GetItem_Dict_Tail1_Rest3;
             rop_GetItem_Dict_Tail1_Rest1:
-            ROP_TAIL_PARK(a_owned1);
-            rop_GetItem_Dict_Tail1_Rest2:
-            ROP_TAIL_PARK(own_key);
-            rop_GetItem_Dict_Tail1_Rest3:
             ROP_TAIL_PARK(own_obj);
-            rop_GetItem_Dict_Tail1_Rest4:
+            rop_GetItem_Dict_Tail1_Rest2:
             ROP_TAIL_PARK(old_dst);
-            rop_GetItem_Dict_Tail1_Rest5:
+            rop_GetItem_Dict_Tail1_Rest3:
             ROP_TAIL_DISPATCH();
             rop_GetItem_Dict_getitem_at_origin1_Failed:
-            { rop_in_Cold_GetItem_Dict_getitem_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_GetItem_Dict_getitem_at_origin1_Failed);
-              ir_in->a_view0 = a_view0;
-              ir_in->a_owned0 = a_owned0;
-              ir_in->a_view1 = a_view1;
-              ir_in->a_owned1 = a_owned1;
-            }
             IR_OUTLINE_GOTO(Cold_GetItem_Dict_getitem_at_origin1_Failed);
         }
 
-typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
-    PyValueBorrow a_view2;
-    PyValue a_owned2;
-} rop_in_Cold_SetItem_ListIndex_TLT_setitem_at_origin1_Failed;
-static_assert(sizeof(rop_in_Cold_SetItem_ListIndex_TLT_setitem_at_origin1_Failed) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 #ifndef IR_JIT_STENCILS
 IR_OUTLINED_FN(Cold_SetItem_ListIndex_TLT_setitem_at_origin1_Failed);
 #endif
@@ -20299,29 +18206,16 @@ IR_OUTLINED_FN(Cold_SetItem_ListIndex_TLT_setitem_at_origin1_Failed) {
     PyValue out1;
     PyValue own_obj = PyValue_NULL;
     PyValue own_value = PyValue_NULL;
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
-    PyValueBorrow a_view2;
-    PyValue a_owned2;
+    PyValueBorrow a0;
+    PyValueBorrow a1;
+    PyValueBorrow a2;
     int ret2;
-    _PyRopAnchors a_all3;
-    _PyRopSrcs srcs4;
+    _PyRopSrcs srcs3;
     PyValue old;
-    { const rop_in_Cold_SetItem_ListIndex_TLT_setitem_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_SetItem_ListIndex_TLT_setitem_at_origin1_Failed);
-      a_view0 = ir_in->a_view0;
-      a_owned0 = ir_in->a_owned0;
-      a_view1 = ir_in->a_view1;
-      a_owned1 = ir_in->a_owned1;
-      a_view2 = ir_in->a_view2;
-      a_owned2 = ir_in->a_owned2;
-    }
     goto rop_SetItem_ListIndex_TLT_setitem_at_origin1_Failed;
     rop_SetItem_ListIndex_TLT_setitem_at_origin1_Failed:
-    a_all3 = (_PyRopAnchors){3, {a_view0, a_view1, a_view2}, {a_owned0, a_owned1, a_owned2}};
-    srcs4 = (_PyRopSrcs){frame, 3, {1, 0, 0}, {home_key, home_obj, home_value}};
-    _PyRop_RetireFailedCall(&a_all3, &srcs4);
+    srcs3 = (_PyRopSrcs){frame, 3, {1, 0, 0}, {home_key, home_obj, home_value}};
+    _PyRop_RetireFailedCall(&srcs3);
     PROCESS_ERROR_AT(RAISE, 170, this_instr);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_SetItem_ListIndex_TLT_setitem_at_origin1_Failed)
@@ -20345,15 +18239,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_SetItem_ListIndex_TLT_setitem_at_origin1_Failed)
             PyValue out1;
             PyValue own_obj = PyValue_NULL;
             PyValue own_value = PyValue_NULL;
-            PyValueBorrow a_view0;
-            PyValue a_owned0;
-            PyValueBorrow a_view1;
-            PyValue a_owned1;
-            PyValueBorrow a_view2;
-            PyValue a_owned2;
+            PyValueBorrow a0;
+            PyValueBorrow a1;
+            PyValueBorrow a2;
             int ret2;
-            _PyRopAnchors a_all3;
-            _PyRopSrcs srcs4;
+            _PyRopSrcs srcs3;
             PyValue old;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) == (IR_F_LOCAL_B));
             l = PyValue_Borrow(IR_HOME_LOAD(home_obj, A, 0));
@@ -20397,73 +18287,35 @@ IR_OUTLINED_JIT_ENTRY(Cold_SetItem_ListIndex_TLT_setitem_at_origin1_Failed)
             rop_SetItem_ListIndex_TLT_Tail0_Rest3:
             ROP_TAIL_DISPATCH();
             rop_SetItem_ListIndex_TLT_Slow:
-            a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_obj, A, 0));
-            a_owned0 = PyValue_NULL;
-            a_view1 = PyValue_Borrow(IR_HOME_LOAD(home_key, B, 0));
-            a_owned1 = PyValue_DUP(a_view1);
-            a_view2 = PyValue_Borrow(IR_HOME_LOAD(home_value, C, 0));
-            a_owned2 = PyValue_NULL;
+            a0 = PyValue_Borrow(IR_HOME_LOAD(home_obj, A, 0));
+            a1 = PyValue_Borrow(IR_HOME_LOAD(home_key, B, 0));
+            a2 = PyValue_Borrow(IR_HOME_LOAD(home_value, C, 0));
             IR_PUBLISH_IP();
             IR_STUB_ESCAPE();
-            ret2 = _PyRop_SetItem(a_view0, a_view1, a_view2);
+            ret2 = _PyRop_SetItem(a0, a1, a2);
             if (ret2 < 0) {
                 goto rop_SetItem_ListIndex_TLT_setitem_at_origin1_Failed;
             }
             own_obj = IR_HOME_TAKE(home_obj, A, 0);
             own_value = IR_HOME_TAKE(home_value, C, 0);
-            ROP_TAIL_CLOSE(a_owned0, rop_SetItem_ListIndex_TLT_Tail1_0);
-            ROP_TAIL_CLOSE(a_owned1, rop_SetItem_ListIndex_TLT_Tail1_1);
-            ROP_TAIL_CLOSE(a_owned2, rop_SetItem_ListIndex_TLT_Tail1_2);
-            ROP_TAIL_CLOSE(own_obj, rop_SetItem_ListIndex_TLT_Tail1_3);
-            ROP_TAIL_CLOSE(own_value, rop_SetItem_ListIndex_TLT_Tail1_4);
+            ROP_TAIL_CLOSE(own_obj, rop_SetItem_ListIndex_TLT_Tail1_0);
+            ROP_TAIL_CLOSE(own_value, rop_SetItem_ListIndex_TLT_Tail1_1);
             ROP_EXIT_DRAIN();
             DISPATCH();
             rop_SetItem_ListIndex_TLT_Tail1_0:
-            ROP_TAIL_PARK_FIRST(a_owned0);
+            ROP_TAIL_PARK_FIRST(own_obj);
             goto rop_SetItem_ListIndex_TLT_Tail1_Rest1;
             rop_SetItem_ListIndex_TLT_Tail1_1:
-            ROP_TAIL_PARK_FIRST(a_owned1);
-            goto rop_SetItem_ListIndex_TLT_Tail1_Rest2;
-            rop_SetItem_ListIndex_TLT_Tail1_2:
-            ROP_TAIL_PARK_FIRST(a_owned2);
-            goto rop_SetItem_ListIndex_TLT_Tail1_Rest3;
-            rop_SetItem_ListIndex_TLT_Tail1_3:
-            ROP_TAIL_PARK_FIRST(own_obj);
-            goto rop_SetItem_ListIndex_TLT_Tail1_Rest4;
-            rop_SetItem_ListIndex_TLT_Tail1_4:
             ROP_TAIL_PARK_FIRST(own_value);
-            goto rop_SetItem_ListIndex_TLT_Tail1_Rest5;
+            goto rop_SetItem_ListIndex_TLT_Tail1_Rest2;
             rop_SetItem_ListIndex_TLT_Tail1_Rest1:
-            ROP_TAIL_PARK(a_owned1);
-            rop_SetItem_ListIndex_TLT_Tail1_Rest2:
-            ROP_TAIL_PARK(a_owned2);
-            rop_SetItem_ListIndex_TLT_Tail1_Rest3:
-            ROP_TAIL_PARK(own_obj);
-            rop_SetItem_ListIndex_TLT_Tail1_Rest4:
             ROP_TAIL_PARK(own_value);
-            rop_SetItem_ListIndex_TLT_Tail1_Rest5:
+            rop_SetItem_ListIndex_TLT_Tail1_Rest2:
             ROP_TAIL_DISPATCH();
             rop_SetItem_ListIndex_TLT_setitem_at_origin1_Failed:
-            { rop_in_Cold_SetItem_ListIndex_TLT_setitem_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_SetItem_ListIndex_TLT_setitem_at_origin1_Failed);
-              ir_in->a_view0 = a_view0;
-              ir_in->a_owned0 = a_owned0;
-              ir_in->a_view1 = a_view1;
-              ir_in->a_owned1 = a_owned1;
-              ir_in->a_view2 = a_view2;
-              ir_in->a_owned2 = a_owned2;
-            }
             IR_OUTLINE_GOTO(Cold_SetItem_ListIndex_TLT_setitem_at_origin1_Failed);
         }
 
-typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
-    PyValueBorrow a_view2;
-    PyValue a_owned2;
-} rop_in_Cold_SetItem_ListIndex_TTT_setitem_at_origin1_Failed;
-static_assert(sizeof(rop_in_Cold_SetItem_ListIndex_TTT_setitem_at_origin1_Failed) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 #ifndef IR_JIT_STENCILS
 IR_OUTLINED_FN(Cold_SetItem_ListIndex_TTT_setitem_at_origin1_Failed);
 #endif
@@ -20485,29 +18337,16 @@ IR_OUTLINED_FN(Cold_SetItem_ListIndex_TTT_setitem_at_origin1_Failed) {
     PyValue out1;
     PyValue own_obj = PyValue_NULL;
     PyValue own_value = PyValue_NULL;
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
-    PyValueBorrow a_view2;
-    PyValue a_owned2;
+    PyValueBorrow a0;
+    PyValueBorrow a1;
+    PyValueBorrow a2;
     int ret2;
-    _PyRopAnchors a_all3;
-    _PyRopSrcs srcs4;
+    _PyRopSrcs srcs3;
     PyValue old;
-    { const rop_in_Cold_SetItem_ListIndex_TTT_setitem_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_SetItem_ListIndex_TTT_setitem_at_origin1_Failed);
-      a_view0 = ir_in->a_view0;
-      a_owned0 = ir_in->a_owned0;
-      a_view1 = ir_in->a_view1;
-      a_owned1 = ir_in->a_owned1;
-      a_view2 = ir_in->a_view2;
-      a_owned2 = ir_in->a_owned2;
-    }
     goto rop_SetItem_ListIndex_TTT_setitem_at_origin1_Failed;
     rop_SetItem_ListIndex_TTT_setitem_at_origin1_Failed:
-    a_all3 = (_PyRopAnchors){3, {a_view0, a_view1, a_view2}, {a_owned0, a_owned1, a_owned2}};
-    srcs4 = (_PyRopSrcs){frame, 3, {0, 0, 0}, {home_key, home_obj, home_value}};
-    _PyRop_RetireFailedCall(&a_all3, &srcs4);
+    srcs3 = (_PyRopSrcs){frame, 3, {0, 0, 0}, {home_key, home_obj, home_value}};
+    _PyRop_RetireFailedCall(&srcs3);
     PROCESS_ERROR_AT(RAISE, 170, this_instr);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_SetItem_ListIndex_TTT_setitem_at_origin1_Failed)
@@ -20531,15 +18370,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_SetItem_ListIndex_TTT_setitem_at_origin1_Failed)
             PyValue out1;
             PyValue own_obj = PyValue_NULL;
             PyValue own_value = PyValue_NULL;
-            PyValueBorrow a_view0;
-            PyValue a_owned0;
-            PyValueBorrow a_view1;
-            PyValue a_owned1;
-            PyValueBorrow a_view2;
-            PyValue a_owned2;
+            PyValueBorrow a0;
+            PyValueBorrow a1;
+            PyValueBorrow a2;
             int ret2;
-            _PyRopAnchors a_all3;
-            _PyRopSrcs srcs4;
+            _PyRopSrcs srcs3;
             PyValue old;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B | IR_F_LOCAL_C)) == (0));
             l = PyValue_Borrow(IR_HOME_LOAD(home_obj, A, 0));
@@ -20584,74 +18419,36 @@ IR_OUTLINED_JIT_ENTRY(Cold_SetItem_ListIndex_TTT_setitem_at_origin1_Failed)
             rop_SetItem_ListIndex_TTT_Tail0_Rest3:
             ROP_TAIL_DISPATCH();
             rop_SetItem_ListIndex_TTT_Slow:
-            a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_obj, A, 0));
-            a_owned0 = PyValue_NULL;
-            a_view1 = PyValue_Borrow(IR_HOME_LOAD(home_key, B, 0));
-            a_owned1 = PyValue_NULL;
-            a_view2 = PyValue_Borrow(IR_HOME_LOAD(home_value, C, 0));
-            a_owned2 = PyValue_NULL;
+            a0 = PyValue_Borrow(IR_HOME_LOAD(home_obj, A, 0));
+            a1 = PyValue_Borrow(IR_HOME_LOAD(home_key, B, 0));
+            a2 = PyValue_Borrow(IR_HOME_LOAD(home_value, C, 0));
             IR_PUBLISH_IP();
             IR_STUB_ESCAPE();
-            ret2 = _PyRop_SetItem(a_view0, a_view1, a_view2);
+            ret2 = _PyRop_SetItem(a0, a1, a2);
             if (ret2 < 0) {
                 goto rop_SetItem_ListIndex_TTT_setitem_at_origin1_Failed;
             }
             own_obj = IR_HOME_TAKE(home_obj, A, 0);
             IR_HOME_WRITE(home_key, B, 0, PyValue_NULL);
             own_value = IR_HOME_TAKE(home_value, C, 0);
-            ROP_TAIL_CLOSE(a_owned0, rop_SetItem_ListIndex_TTT_Tail1_0);
-            ROP_TAIL_CLOSE(a_owned1, rop_SetItem_ListIndex_TTT_Tail1_1);
-            ROP_TAIL_CLOSE(a_owned2, rop_SetItem_ListIndex_TTT_Tail1_2);
-            ROP_TAIL_CLOSE(own_obj, rop_SetItem_ListIndex_TTT_Tail1_3);
-            ROP_TAIL_CLOSE(own_value, rop_SetItem_ListIndex_TTT_Tail1_4);
+            ROP_TAIL_CLOSE(own_obj, rop_SetItem_ListIndex_TTT_Tail1_0);
+            ROP_TAIL_CLOSE(own_value, rop_SetItem_ListIndex_TTT_Tail1_1);
             ROP_EXIT_DRAIN();
             DISPATCH();
             rop_SetItem_ListIndex_TTT_Tail1_0:
-            ROP_TAIL_PARK_FIRST(a_owned0);
+            ROP_TAIL_PARK_FIRST(own_obj);
             goto rop_SetItem_ListIndex_TTT_Tail1_Rest1;
             rop_SetItem_ListIndex_TTT_Tail1_1:
-            ROP_TAIL_PARK_FIRST(a_owned1);
-            goto rop_SetItem_ListIndex_TTT_Tail1_Rest2;
-            rop_SetItem_ListIndex_TTT_Tail1_2:
-            ROP_TAIL_PARK_FIRST(a_owned2);
-            goto rop_SetItem_ListIndex_TTT_Tail1_Rest3;
-            rop_SetItem_ListIndex_TTT_Tail1_3:
-            ROP_TAIL_PARK_FIRST(own_obj);
-            goto rop_SetItem_ListIndex_TTT_Tail1_Rest4;
-            rop_SetItem_ListIndex_TTT_Tail1_4:
             ROP_TAIL_PARK_FIRST(own_value);
-            goto rop_SetItem_ListIndex_TTT_Tail1_Rest5;
+            goto rop_SetItem_ListIndex_TTT_Tail1_Rest2;
             rop_SetItem_ListIndex_TTT_Tail1_Rest1:
-            ROP_TAIL_PARK(a_owned1);
-            rop_SetItem_ListIndex_TTT_Tail1_Rest2:
-            ROP_TAIL_PARK(a_owned2);
-            rop_SetItem_ListIndex_TTT_Tail1_Rest3:
-            ROP_TAIL_PARK(own_obj);
-            rop_SetItem_ListIndex_TTT_Tail1_Rest4:
             ROP_TAIL_PARK(own_value);
-            rop_SetItem_ListIndex_TTT_Tail1_Rest5:
+            rop_SetItem_ListIndex_TTT_Tail1_Rest2:
             ROP_TAIL_DISPATCH();
             rop_SetItem_ListIndex_TTT_setitem_at_origin1_Failed:
-            { rop_in_Cold_SetItem_ListIndex_TTT_setitem_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_SetItem_ListIndex_TTT_setitem_at_origin1_Failed);
-              ir_in->a_view0 = a_view0;
-              ir_in->a_owned0 = a_owned0;
-              ir_in->a_view1 = a_view1;
-              ir_in->a_owned1 = a_owned1;
-              ir_in->a_view2 = a_view2;
-              ir_in->a_owned2 = a_owned2;
-            }
             IR_OUTLINE_GOTO(Cold_SetItem_ListIndex_TTT_setitem_at_origin1_Failed);
         }
 
-typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
-    PyValueBorrow a_view2;
-    PyValue a_owned2;
-} rop_in_Cold_SetItem_ListIndex_setitem_at_origin1_Failed;
-static_assert(sizeof(rop_in_Cold_SetItem_ListIndex_setitem_at_origin1_Failed) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 #ifndef IR_JIT_STENCILS
 IR_OUTLINED_FN(Cold_SetItem_ListIndex_setitem_at_origin1_Failed);
 #endif
@@ -20673,29 +18470,16 @@ IR_OUTLINED_FN(Cold_SetItem_ListIndex_setitem_at_origin1_Failed) {
     PyValue out1;
     PyValue own_obj = PyValue_NULL;
     PyValue own_value = PyValue_NULL;
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
-    PyValueBorrow a_view2;
-    PyValue a_owned2;
+    PyValueBorrow a0;
+    PyValueBorrow a1;
+    PyValueBorrow a2;
     int ret2;
-    _PyRopAnchors a_all3;
-    _PyRopSrcs srcs4;
+    _PyRopSrcs srcs3;
     PyValue old;
-    { const rop_in_Cold_SetItem_ListIndex_setitem_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_SetItem_ListIndex_setitem_at_origin1_Failed);
-      a_view0 = ir_in->a_view0;
-      a_owned0 = ir_in->a_owned0;
-      a_view1 = ir_in->a_view1;
-      a_owned1 = ir_in->a_owned1;
-      a_view2 = ir_in->a_view2;
-      a_owned2 = ir_in->a_owned2;
-    }
     goto rop_SetItem_ListIndex_setitem_at_origin1_Failed;
     rop_SetItem_ListIndex_setitem_at_origin1_Failed:
-    a_all3 = (_PyRopAnchors){3, {a_view0, a_view1, a_view2}, {a_owned0, a_owned1, a_owned2}};
-    srcs4 = (_PyRopSrcs){frame, 3, {!!(ir_word & IR_F_LOCAL_B), !!(ir_word & IR_F_LOCAL_A), !!(ir_word & IR_F_LOCAL_C)}, {home_key, home_obj, home_value}};
-    _PyRop_RetireFailedCall(&a_all3, &srcs4);
+    srcs3 = (_PyRopSrcs){frame, 3, {!!(ir_word & IR_F_LOCAL_B), !!(ir_word & IR_F_LOCAL_A), !!(ir_word & IR_F_LOCAL_C)}, {home_key, home_obj, home_value}};
+    _PyRop_RetireFailedCall(&srcs3);
     PROCESS_ERROR_AT(RAISE, 170, this_instr);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_SetItem_ListIndex_setitem_at_origin1_Failed)
@@ -20719,15 +18503,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_SetItem_ListIndex_setitem_at_origin1_Failed)
             PyValue out1;
             PyValue own_obj = PyValue_NULL;
             PyValue own_value = PyValue_NULL;
-            PyValueBorrow a_view0;
-            PyValue a_owned0;
-            PyValueBorrow a_view1;
-            PyValue a_owned1;
-            PyValueBorrow a_view2;
-            PyValue a_owned2;
+            PyValueBorrow a0;
+            PyValueBorrow a1;
+            PyValueBorrow a2;
             int ret2;
-            _PyRopAnchors a_all3;
-            _PyRopSrcs srcs4;
+            _PyRopSrcs srcs3;
             PyValue old;
             l = PyValue_Borrow(IR_HOME_LOAD(home_obj, A, 0));
             i = PyValue_Borrow(IR_HOME_LOAD(home_key, B, 0));
@@ -20777,15 +18557,12 @@ IR_OUTLINED_JIT_ENTRY(Cold_SetItem_ListIndex_setitem_at_origin1_Failed)
             rop_SetItem_ListIndex_Tail0_Rest3:
             ROP_TAIL_DISPATCH();
             rop_SetItem_ListIndex_Slow:
-            a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_obj, A, 0));
-            a_owned0 = (ir_word & IR_F_LOCAL_A) ? PyValue_DUP(a_view0) : PyValue_NULL;
-            a_view1 = PyValue_Borrow(IR_HOME_LOAD(home_key, B, 0));
-            a_owned1 = (ir_word & IR_F_LOCAL_B) ? PyValue_DUP(a_view1) : PyValue_NULL;
-            a_view2 = PyValue_Borrow(IR_HOME_LOAD(home_value, C, 0));
-            a_owned2 = (ir_word & IR_F_LOCAL_C) ? PyValue_DUP(a_view2) : PyValue_NULL;
+            a0 = PyValue_Borrow(IR_HOME_LOAD(home_obj, A, 0));
+            a1 = PyValue_Borrow(IR_HOME_LOAD(home_key, B, 0));
+            a2 = PyValue_Borrow(IR_HOME_LOAD(home_value, C, 0));
             IR_PUBLISH_IP();
             IR_STUB_ESCAPE();
-            ret2 = _PyRop_SetItem(a_view0, a_view1, a_view2);
+            ret2 = _PyRop_SetItem(a0, a1, a2);
             if (ret2 < 0) {
                 goto rop_SetItem_ListIndex_setitem_at_origin1_Failed;
             }
@@ -20798,59 +18575,24 @@ IR_OUTLINED_JIT_ENTRY(Cold_SetItem_ListIndex_setitem_at_origin1_Failed)
             if (!(ir_word & IR_F_LOCAL_C)) {
                 own_value = IR_HOME_TAKE(home_value, C, 0);
             }
-            ROP_TAIL_CLOSE(a_owned0, rop_SetItem_ListIndex_Tail1_0);
-            ROP_TAIL_CLOSE(a_owned1, rop_SetItem_ListIndex_Tail1_1);
-            ROP_TAIL_CLOSE(a_owned2, rop_SetItem_ListIndex_Tail1_2);
-            ROP_TAIL_CLOSE(own_obj, rop_SetItem_ListIndex_Tail1_3);
-            ROP_TAIL_CLOSE(own_value, rop_SetItem_ListIndex_Tail1_4);
+            ROP_TAIL_CLOSE(own_obj, rop_SetItem_ListIndex_Tail1_0);
+            ROP_TAIL_CLOSE(own_value, rop_SetItem_ListIndex_Tail1_1);
             ROP_EXIT_DRAIN();
             DISPATCH();
             rop_SetItem_ListIndex_Tail1_0:
-            ROP_TAIL_PARK_FIRST(a_owned0);
+            ROP_TAIL_PARK_FIRST(own_obj);
             goto rop_SetItem_ListIndex_Tail1_Rest1;
             rop_SetItem_ListIndex_Tail1_1:
-            ROP_TAIL_PARK_FIRST(a_owned1);
-            goto rop_SetItem_ListIndex_Tail1_Rest2;
-            rop_SetItem_ListIndex_Tail1_2:
-            ROP_TAIL_PARK_FIRST(a_owned2);
-            goto rop_SetItem_ListIndex_Tail1_Rest3;
-            rop_SetItem_ListIndex_Tail1_3:
-            ROP_TAIL_PARK_FIRST(own_obj);
-            goto rop_SetItem_ListIndex_Tail1_Rest4;
-            rop_SetItem_ListIndex_Tail1_4:
             ROP_TAIL_PARK_FIRST(own_value);
-            goto rop_SetItem_ListIndex_Tail1_Rest5;
+            goto rop_SetItem_ListIndex_Tail1_Rest2;
             rop_SetItem_ListIndex_Tail1_Rest1:
-            ROP_TAIL_PARK(a_owned1);
-            rop_SetItem_ListIndex_Tail1_Rest2:
-            ROP_TAIL_PARK(a_owned2);
-            rop_SetItem_ListIndex_Tail1_Rest3:
-            ROP_TAIL_PARK(own_obj);
-            rop_SetItem_ListIndex_Tail1_Rest4:
             ROP_TAIL_PARK(own_value);
-            rop_SetItem_ListIndex_Tail1_Rest5:
+            rop_SetItem_ListIndex_Tail1_Rest2:
             ROP_TAIL_DISPATCH();
             rop_SetItem_ListIndex_setitem_at_origin1_Failed:
-            { rop_in_Cold_SetItem_ListIndex_setitem_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_SetItem_ListIndex_setitem_at_origin1_Failed);
-              ir_in->a_view0 = a_view0;
-              ir_in->a_owned0 = a_owned0;
-              ir_in->a_view1 = a_view1;
-              ir_in->a_owned1 = a_owned1;
-              ir_in->a_view2 = a_view2;
-              ir_in->a_owned2 = a_owned2;
-            }
             IR_OUTLINE_GOTO(Cold_SetItem_ListIndex_setitem_at_origin1_Failed);
         }
 
-typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
-    PyValueBorrow a_view2;
-    PyValue a_owned2;
-} rop_in_Cold_SetItem_Dict_dict_store_at_origin1_Failed;
-static_assert(sizeof(rop_in_Cold_SetItem_Dict_dict_store_at_origin1_Failed) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 #ifndef IR_JIT_STENCILS
 IR_OUTLINED_FN(Cold_SetItem_Dict_dict_store_at_origin1_Failed);
 #endif
@@ -20865,33 +18607,19 @@ IR_OUTLINED_FN(Cold_SetItem_Dict_dict_store_at_origin1_Failed) {
     next_instr += 1;
     PyValue *const home_obj = &IR_SLOT(IR_A(ir_word));
     PyValueBorrow l;
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
     PyValue *const home_key = &IR_SLOT(IR_B(ir_word));
-    PyValueBorrow a_view2;
-    PyValue a_owned2;
+    PyValueBorrow a1;
     PyValue *const home_value = &IR_SLOT(IR_C(ir_word));
+    PyValueBorrow a2;
     int ret1;
     PyValue own_obj = PyValue_NULL;
     PyValue own_key = PyValue_NULL;
     PyValue own_value = PyValue_NULL;
-    _PyRopAnchors a_all2;
-    _PyRopSrcs srcs3;
-    { const rop_in_Cold_SetItem_Dict_dict_store_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_SetItem_Dict_dict_store_at_origin1_Failed);
-      a_view0 = ir_in->a_view0;
-      a_owned0 = ir_in->a_owned0;
-      a_view1 = ir_in->a_view1;
-      a_owned1 = ir_in->a_owned1;
-      a_view2 = ir_in->a_view2;
-      a_owned2 = ir_in->a_owned2;
-    }
+    _PyRopSrcs srcs2;
     goto rop_SetItem_Dict_dict_store_at_origin1_Failed;
     rop_SetItem_Dict_dict_store_at_origin1_Failed:
-    a_all2 = (_PyRopAnchors){3, {a_view0, a_view1, a_view2}, {a_owned0, a_owned1, a_owned2}};
-    srcs3 = (_PyRopSrcs){frame, 3, {!!(ir_word & IR_F_LOCAL_B), !!(ir_word & IR_F_LOCAL_A), !!(ir_word & IR_F_LOCAL_C)}, {home_key, home_obj, home_value}};
-    _PyRop_RetireFailedCall(&a_all2, &srcs3);
+    srcs2 = (_PyRopSrcs){frame, 3, {!!(ir_word & IR_F_LOCAL_B), !!(ir_word & IR_F_LOCAL_A), !!(ir_word & IR_F_LOCAL_C)}, {home_key, home_obj, home_value}};
+    _PyRop_RetireFailedCall(&srcs2);
     PROCESS_ERROR_AT(RAISE, 170, this_instr);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_SetItem_Dict_dict_store_at_origin1_Failed)
@@ -20908,33 +18636,24 @@ IR_OUTLINED_JIT_ENTRY(Cold_SetItem_Dict_dict_store_at_origin1_Failed)
             INSTRUCTION_STATS(ROP_HANDLER_SetItem_Dict);
             PyValue *const home_obj = &IR_SLOT(IR_A(ir_word));
             PyValueBorrow l;
-            PyValueBorrow a_view0;
-            PyValue a_owned0;
-            PyValueBorrow a_view1;
-            PyValue a_owned1;
             PyValue *const home_key = &IR_SLOT(IR_B(ir_word));
-            PyValueBorrow a_view2;
-            PyValue a_owned2;
+            PyValueBorrow a1;
             PyValue *const home_value = &IR_SLOT(IR_C(ir_word));
+            PyValueBorrow a2;
             int ret1;
             PyValue own_obj = PyValue_NULL;
             PyValue own_key = PyValue_NULL;
             PyValue own_value = PyValue_NULL;
-            _PyRopAnchors a_all2;
-            _PyRopSrcs srcs3;
+            _PyRopSrcs srcs2;
             l = PyValue_Borrow(IR_HOME_LOAD(home_obj, A, 0));
             if (!_PyRop_DictAssignSlot(l)) {
                 JUMP_TO_PREDICTED(SetItem_Generic);
             }
-            a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_obj, A, 0));
-            a_owned0 = (ir_word & IR_F_LOCAL_A) ? PyValue_DUP(a_view0) : PyValue_NULL;
-            a_view1 = PyValue_Borrow(IR_HOME_LOAD(home_key, B, 0));
-            a_owned1 = (ir_word & IR_F_LOCAL_B) ? PyValue_DUP(a_view1) : PyValue_NULL;
-            a_view2 = PyValue_Borrow(IR_HOME_LOAD(home_value, C, 0));
-            a_owned2 = (ir_word & IR_F_LOCAL_C) ? PyValue_DUP(a_view2) : PyValue_NULL;
+            a1 = PyValue_Borrow(IR_HOME_LOAD(home_key, B, 0));
+            a2 = PyValue_Borrow(IR_HOME_LOAD(home_value, C, 0));
             IR_PUBLISH_IP();
             IR_STUB_ESCAPE();
-            ret1 = _PyRop_DictStore(a_view0, a_view1, a_view2);
+            ret1 = _PyRop_DictStore(l, a1, a2);
             if (ret1 < 0) {
                 goto rop_SetItem_Dict_dict_store_at_origin1_Failed;
             }
@@ -20947,53 +18666,27 @@ IR_OUTLINED_JIT_ENTRY(Cold_SetItem_Dict_dict_store_at_origin1_Failed)
             if (!(ir_word & IR_F_LOCAL_C)) {
                 own_value = IR_HOME_TAKE(home_value, C, 0);
             }
-            ROP_TAIL_CLOSE(a_owned0, rop_SetItem_Dict_Tail0_0);
-            ROP_TAIL_CLOSE(a_owned1, rop_SetItem_Dict_Tail0_1);
-            ROP_TAIL_CLOSE(a_owned2, rop_SetItem_Dict_Tail0_2);
-            ROP_TAIL_CLOSE(own_key, rop_SetItem_Dict_Tail0_3);
-            ROP_TAIL_CLOSE(own_obj, rop_SetItem_Dict_Tail0_4);
-            ROP_TAIL_CLOSE(own_value, rop_SetItem_Dict_Tail0_5);
+            ROP_TAIL_CLOSE(own_key, rop_SetItem_Dict_Tail0_0);
+            ROP_TAIL_CLOSE(own_obj, rop_SetItem_Dict_Tail0_1);
+            ROP_TAIL_CLOSE(own_value, rop_SetItem_Dict_Tail0_2);
             ROP_EXIT_DRAIN();
             DISPATCH();
             rop_SetItem_Dict_Tail0_0:
-            ROP_TAIL_PARK_FIRST(a_owned0);
+            ROP_TAIL_PARK_FIRST(own_key);
             goto rop_SetItem_Dict_Tail0_Rest1;
             rop_SetItem_Dict_Tail0_1:
-            ROP_TAIL_PARK_FIRST(a_owned1);
+            ROP_TAIL_PARK_FIRST(own_obj);
             goto rop_SetItem_Dict_Tail0_Rest2;
             rop_SetItem_Dict_Tail0_2:
-            ROP_TAIL_PARK_FIRST(a_owned2);
-            goto rop_SetItem_Dict_Tail0_Rest3;
-            rop_SetItem_Dict_Tail0_3:
-            ROP_TAIL_PARK_FIRST(own_key);
-            goto rop_SetItem_Dict_Tail0_Rest4;
-            rop_SetItem_Dict_Tail0_4:
-            ROP_TAIL_PARK_FIRST(own_obj);
-            goto rop_SetItem_Dict_Tail0_Rest5;
-            rop_SetItem_Dict_Tail0_5:
             ROP_TAIL_PARK_FIRST(own_value);
-            goto rop_SetItem_Dict_Tail0_Rest6;
+            goto rop_SetItem_Dict_Tail0_Rest3;
             rop_SetItem_Dict_Tail0_Rest1:
-            ROP_TAIL_PARK(a_owned1);
-            rop_SetItem_Dict_Tail0_Rest2:
-            ROP_TAIL_PARK(a_owned2);
-            rop_SetItem_Dict_Tail0_Rest3:
-            ROP_TAIL_PARK(own_key);
-            rop_SetItem_Dict_Tail0_Rest4:
             ROP_TAIL_PARK(own_obj);
-            rop_SetItem_Dict_Tail0_Rest5:
+            rop_SetItem_Dict_Tail0_Rest2:
             ROP_TAIL_PARK(own_value);
-            rop_SetItem_Dict_Tail0_Rest6:
+            rop_SetItem_Dict_Tail0_Rest3:
             ROP_TAIL_DISPATCH();
             rop_SetItem_Dict_dict_store_at_origin1_Failed:
-            { rop_in_Cold_SetItem_Dict_dict_store_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_SetItem_Dict_dict_store_at_origin1_Failed);
-              ir_in->a_view0 = a_view0;
-              ir_in->a_owned0 = a_owned0;
-              ir_in->a_view1 = a_view1;
-              ir_in->a_owned1 = a_owned1;
-              ir_in->a_view2 = a_view2;
-              ir_in->a_owned2 = a_owned2;
-            }
             IR_OUTLINE_GOTO(Cold_SetItem_Dict_dict_store_at_origin1_Failed);
         }
 
@@ -21092,11 +18785,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_SetItem_Dict_dict_store_at_origin1_Failed)
             ROP_TAIL_DISPATCH();
         }
 
-typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-} rop_in_Cold_IterOpen_GenMethod_Failed;
-static_assert(sizeof(rop_in_Cold_IterOpen_GenMethod_Failed) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 #ifndef IR_JIT_STENCILS
 IR_OUTLINED_FN(Cold_IterOpen_GenMethod_Failed);
 #endif
@@ -21111,26 +18799,18 @@ IR_OUTLINED_FN(Cold_IterOpen_GenMethod_Failed) {
     next_instr += 1;
     PyValue *const home_source = &IR_SLOT(IR_B(ir_word));
     PyValueBorrow v;
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
     PyValue ret1;
     PyValue own_source = PyValue_NULL;
     PyValue old_pair_receiver;
     PyValue *const home_pair_receiver = &IR_SLOT(IR_A(ir_word));
     PyValue old_pair_cursor;
     PyValue *const home_pair_cursor = &IR_SLOT((IR_A(ir_word) + 1));
-    _PyRopAnchors a_all2;
-    _PyRopSrcs srcs3;
+    _PyRopSrcs srcs2;
     PyValue g;
-    { const rop_in_Cold_IterOpen_GenMethod_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_IterOpen_GenMethod_Failed);
-      a_view0 = ir_in->a_view0;
-      a_owned0 = ir_in->a_owned0;
-    }
     goto rop_IterOpen_GenMethod_Failed;
     rop_IterOpen_GenMethod_Failed:
-    a_all2 = (_PyRopAnchors){1, {a_view0}, {a_owned0}};
-    srcs3 = (_PyRopSrcs){frame, 1, {!!(ir_word & IR_F_LOCAL_B)}, {home_source}};
-    _PyRop_RetireFailedCall(&a_all2, &srcs3);
+    srcs2 = (_PyRopSrcs){frame, 1, {!!(ir_word & IR_F_LOCAL_B)}, {home_source}};
+    _PyRop_RetireFailedCall(&srcs2);
     PROCESS_ERROR_AT(RAISE, 120, this_instr);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_IterOpen_GenMethod_Failed)
@@ -21147,16 +18827,13 @@ IR_OUTLINED_JIT_ENTRY(Cold_IterOpen_GenMethod_Failed)
             INSTRUCTION_STATS(ROP_HANDLER_IterOpen_GenMethod);
             PyValue *const home_source = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow v;
-            PyValueBorrow a_view0;
-            PyValue a_owned0;
             PyValue ret1;
             PyValue own_source = PyValue_NULL;
             PyValue old_pair_receiver;
             PyValue *const home_pair_receiver = &IR_SLOT(IR_A(ir_word));
             PyValue old_pair_cursor;
             PyValue *const home_pair_cursor = &IR_SLOT((IR_A(ir_word) + 1));
-            _PyRopAnchors a_all2;
-            _PyRopSrcs srcs3;
+            _PyRopSrcs srcs2;
             PyValue g;
             v = PyValue_Borrow(IR_HOME_LOAD(home_source, B, 0));
             if (!_PyRop_DefaultEvalFrame(tstate)) {
@@ -21165,11 +18842,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_IterOpen_GenMethod_Failed)
             if (!_PyRop_IterGenMethod(v)) {
                 JUMP_TO_PREDICTED(IterOpen_Generic);
             }
-            a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_source, B, 0));
-            a_owned0 = (ir_word & IR_F_LOCAL_B) ? PyValue_DUP(a_view0) : PyValue_NULL;
             IR_PUBLISH_IP();
             IR_STUB_ESCAPE();
-            ret1 = _PyRop_NewIterGenerator(tstate, frame, a_view0);
+            ret1 = _PyRop_NewIterGenerator(tstate, frame, v);
             if (PyValue_IsNull(ret1)) {
                 goto rop_IterOpen_GenMethod_Failed;
             }
@@ -21182,37 +18857,27 @@ IR_OUTLINED_JIT_ENTRY(Cold_IterOpen_GenMethod_Failed)
             IR_HOME_WRITE(home_pair_receiver, A, 0, g);
             _PyValue_CheckHome(*home_pair_receiver);
             IR_HOME_WRITE(home_pair_cursor, A, 1, PyValue_NULL);
-            ROP_TAIL_CLOSE(a_owned0, rop_IterOpen_GenMethod_Tail0_0);
-            ROP_TAIL_CLOSE(own_source, rop_IterOpen_GenMethod_Tail0_1);
-            ROP_TAIL_CLOSE(old_pair_receiver, rop_IterOpen_GenMethod_Tail0_2);
-            ROP_TAIL_CLOSE(old_pair_cursor, rop_IterOpen_GenMethod_Tail0_3);
+            ROP_TAIL_CLOSE(own_source, rop_IterOpen_GenMethod_Tail0_0);
+            ROP_TAIL_CLOSE(old_pair_receiver, rop_IterOpen_GenMethod_Tail0_1);
+            ROP_TAIL_CLOSE(old_pair_cursor, rop_IterOpen_GenMethod_Tail0_2);
             ROP_EXIT_DRAIN();
             DISPATCH();
             rop_IterOpen_GenMethod_Tail0_0:
-            ROP_TAIL_PARK_FIRST(a_owned0);
+            ROP_TAIL_PARK_FIRST(own_source);
             goto rop_IterOpen_GenMethod_Tail0_Rest1;
             rop_IterOpen_GenMethod_Tail0_1:
-            ROP_TAIL_PARK_FIRST(own_source);
+            ROP_TAIL_PARK_FIRST(old_pair_receiver);
             goto rop_IterOpen_GenMethod_Tail0_Rest2;
             rop_IterOpen_GenMethod_Tail0_2:
-            ROP_TAIL_PARK_FIRST(old_pair_receiver);
-            goto rop_IterOpen_GenMethod_Tail0_Rest3;
-            rop_IterOpen_GenMethod_Tail0_3:
             ROP_TAIL_PARK_FIRST(old_pair_cursor);
-            goto rop_IterOpen_GenMethod_Tail0_Rest4;
+            goto rop_IterOpen_GenMethod_Tail0_Rest3;
             rop_IterOpen_GenMethod_Tail0_Rest1:
-            ROP_TAIL_PARK(own_source);
-            rop_IterOpen_GenMethod_Tail0_Rest2:
             ROP_TAIL_PARK(old_pair_receiver);
-            rop_IterOpen_GenMethod_Tail0_Rest3:
+            rop_IterOpen_GenMethod_Tail0_Rest2:
             ROP_TAIL_PARK(old_pair_cursor);
-            rop_IterOpen_GenMethod_Tail0_Rest4:
+            rop_IterOpen_GenMethod_Tail0_Rest3:
             ROP_TAIL_DISPATCH();
             rop_IterOpen_GenMethod_Failed:
-            { rop_in_Cold_IterOpen_GenMethod_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_IterOpen_GenMethod_Failed);
-              ir_in->a_view0 = a_view0;
-              ir_in->a_owned0 = a_owned0;
-            }
             IR_OUTLINE_GOTO(Cold_IterOpen_GenMethod_Failed);
         }
 
@@ -21448,61 +19113,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_IterOpen_GenMethod_Failed)
             ROP_TAIL_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
         }
 
-typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
-} rop_in_Cold_ForIter_Indexed_Failed;
-static_assert(sizeof(rop_in_Cold_ForIter_Indexed_Failed) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
-#ifndef IR_JIT_STENCILS
-IR_OUTLINED_FN(Cold_ForIter_Indexed_Failed);
-#endif
-
-#ifndef IR_JIT_STENCILS
-IR_OUTLINED_FN(Cold_ForIter_Indexed_Failed) {
-    // ForIter.Indexed: the cold region from rop_ForIter_Indexed_Failed
-    int opcode = ROP_HANDLER_ForIter_Indexed;
-    (void)opcode;
-    _PyIRWord *const this_instr = next_instr;
-    (void)this_instr;
-    next_instr += 1;
-    PyValue *const home_pair_cursor = &IR_SLOT((IR_B(ir_word) + 1));
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValue *const home_pair_receiver = &IR_SLOT(IR_B(ir_word));
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
-    PyValue out1;
-    _PyStatusValue ret2;
-    PyValue arg3;
-    PyValue arg4;
-    PyValue old_item;
-    PyValue *const home_item = &IR_SLOT(IR_A(ir_word));
-    PyValue old_pair_cursor;
-    _PyRopAnchors a_all5;
-    _PyRopSrcs srcs6;
-    PyValue own_pair_receiver = PyValue_NULL;
-    PyValue own_pair_cursor = PyValue_NULL;
-    PyValue iv;
-    PyValue nc;
-    PyValue ev;
-    { const rop_in_Cold_ForIter_Indexed_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_ForIter_Indexed_Failed);
-      a_view0 = ir_in->a_view0;
-      a_owned0 = ir_in->a_owned0;
-      a_view1 = ir_in->a_view1;
-      a_owned1 = ir_in->a_owned1;
-    }
-    goto rop_ForIter_Indexed_Failed;
-    rop_ForIter_Indexed_Failed:
-    a_all5 = (_PyRopAnchors){2, {a_view0, a_view1}, {a_owned0, a_owned1}};
-    srcs6 = (_PyRopSrcs){frame, 0, {}, {}};
-    _PyRop_RetireFailedCall(&a_all5, &srcs6);
-    PROCESS_ERROR_AT(RAISE, 85, this_instr);
-}
-IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Indexed_Failed)
-#endif
-
         TARGET(ForIter_Indexed) {
             // ForIter.Indexed (split)
             int opcode = ROP_HANDLER_ForIter_Indexed;
@@ -21513,11 +19123,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Indexed_Failed)
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_ForIter_Indexed);
             PyValue *const home_pair_cursor = &IR_SLOT((IR_B(ir_word) + 1));
-            PyValueBorrow a_view0;
-            PyValue a_owned0;
             PyValue *const home_pair_receiver = &IR_SLOT(IR_B(ir_word));
-            PyValueBorrow a_view1;
-            PyValue a_owned1;
+            PyValueBorrow a0;
+            PyValueBorrow a1;
             PyValue out1;
             _PyStatusValue ret2;
             PyValue arg3;
@@ -21525,8 +19133,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Indexed_Failed)
             PyValue old_item;
             PyValue *const home_item = &IR_SLOT(IR_A(ir_word));
             PyValue old_pair_cursor;
-            _PyRopAnchors a_all5;
-            _PyRopSrcs srcs6;
             PyValue own_pair_receiver = PyValue_NULL;
             PyValue own_pair_cursor = PyValue_NULL;
             PyValue iv;
@@ -21535,13 +19141,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Indexed_Failed)
             if (!_PyRop_CursorIsIndex(PyValue_Borrow(IR_HOME_LOAD(home_pair_cursor, B, 1)))) {
                 JUMP_TO_PREDICTED(ForIter_Generic);
             }
-            a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_pair_receiver, B, 0));
-            a_owned0 = PyValue_NULL;
-            a_view1 = PyValue_Borrow(IR_HOME_LOAD(home_pair_cursor, B, 1));
-            a_owned1 = PyValue_NULL;
+            a0 = PyValue_Borrow(IR_HOME_LOAD(home_pair_receiver, B, 0));
+            a1 = PyValue_Borrow(IR_HOME_LOAD(home_pair_cursor, B, 1));
             IR_PUBLISH_IP();
             IR_STUB_ESCAPE();
-            ret2 = _PyRop_IndexedStep(a_view0, a_view1, &out1);
+            ret2 = _PyRop_IndexedStep(a0, a1, &out1);
             if (ret2.status == 0) {
                 ev = ret2.value;
                 goto rop_ForIter_Indexed_Exhausted;
@@ -21559,74 +19163,44 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Indexed_Failed)
             _PyValue_CheckHome(*home_item);
             IR_HOME_WRITE(home_pair_cursor, B, 1, nc);
             _PyValue_CheckTemp(*home_pair_cursor);
-            ROP_TAIL_CLOSE(a_owned0, rop_ForIter_Indexed_Tail0_0);
-            ROP_TAIL_CLOSE(a_owned1, rop_ForIter_Indexed_Tail0_1);
-            ROP_TAIL_CLOSE(old_item, rop_ForIter_Indexed_Tail0_2);
-            ROP_TAIL_CLOSE(old_pair_cursor, rop_ForIter_Indexed_Tail0_3);
+            ROP_TAIL_CLOSE(old_item, rop_ForIter_Indexed_Tail0_0);
+            ROP_TAIL_CLOSE(old_pair_cursor, rop_ForIter_Indexed_Tail0_1);
             ROP_EXIT_DRAIN();
             DISPATCH();
             rop_ForIter_Indexed_Tail0_0:
-            ROP_TAIL_PARK_FIRST(a_owned0);
+            ROP_TAIL_PARK_FIRST(old_item);
             goto rop_ForIter_Indexed_Tail0_Rest1;
             rop_ForIter_Indexed_Tail0_1:
-            ROP_TAIL_PARK_FIRST(a_owned1);
-            goto rop_ForIter_Indexed_Tail0_Rest2;
-            rop_ForIter_Indexed_Tail0_2:
-            ROP_TAIL_PARK_FIRST(old_item);
-            goto rop_ForIter_Indexed_Tail0_Rest3;
-            rop_ForIter_Indexed_Tail0_3:
             ROP_TAIL_PARK_FIRST(old_pair_cursor);
-            goto rop_ForIter_Indexed_Tail0_Rest4;
+            goto rop_ForIter_Indexed_Tail0_Rest2;
             rop_ForIter_Indexed_Tail0_Rest1:
-            ROP_TAIL_PARK(a_owned1);
-            rop_ForIter_Indexed_Tail0_Rest2:
-            ROP_TAIL_PARK(old_item);
-            rop_ForIter_Indexed_Tail0_Rest3:
             ROP_TAIL_PARK(old_pair_cursor);
-            rop_ForIter_Indexed_Tail0_Rest4:
+            rop_ForIter_Indexed_Tail0_Rest2:
             ROP_TAIL_DISPATCH();
             rop_ForIter_Indexed_Failed:
-            { rop_in_Cold_ForIter_Indexed_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_ForIter_Indexed_Failed);
-              ir_in->a_view0 = a_view0;
-              ir_in->a_owned0 = a_owned0;
-              ir_in->a_view1 = a_view1;
-              ir_in->a_owned1 = a_owned1;
-            }
-            IR_OUTLINE_GOTO(Cold_ForIter_Indexed_Failed);
+            PROCESS_ERROR_AT(RAISE, 85, this_instr);
             rop_ForIter_Indexed_Exhausted:
             own_pair_receiver = IR_HOME_TAKE(home_pair_receiver, B, 0);
             own_pair_cursor = IR_HOME_TAKE(home_pair_cursor, B, 1);
-            ROP_TAIL_CLOSE(a_owned0, rop_ForIter_Indexed_Tail1_0);
-            ROP_TAIL_CLOSE(a_owned1, rop_ForIter_Indexed_Tail1_1);
-            ROP_TAIL_CLOSE(own_pair_receiver, rop_ForIter_Indexed_Tail1_2);
-            ROP_TAIL_CLOSE(own_pair_cursor, rop_ForIter_Indexed_Tail1_3);
-            ROP_TAIL_CLOSE(ev, rop_ForIter_Indexed_Tail1_4);
+            ROP_TAIL_CLOSE(own_pair_receiver, rop_ForIter_Indexed_Tail1_0);
+            ROP_TAIL_CLOSE(own_pair_cursor, rop_ForIter_Indexed_Tail1_1);
+            ROP_TAIL_CLOSE(ev, rop_ForIter_Indexed_Tail1_2);
             ROP_EXIT_DRAIN_TO((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             rop_ForIter_Indexed_Tail1_0:
-            ROP_TAIL_PARK_FIRST(a_owned0);
+            ROP_TAIL_PARK_FIRST(own_pair_receiver);
             goto rop_ForIter_Indexed_Tail1_Rest1;
             rop_ForIter_Indexed_Tail1_1:
-            ROP_TAIL_PARK_FIRST(a_owned1);
+            ROP_TAIL_PARK_FIRST(own_pair_cursor);
             goto rop_ForIter_Indexed_Tail1_Rest2;
             rop_ForIter_Indexed_Tail1_2:
-            ROP_TAIL_PARK_FIRST(own_pair_receiver);
-            goto rop_ForIter_Indexed_Tail1_Rest3;
-            rop_ForIter_Indexed_Tail1_3:
-            ROP_TAIL_PARK_FIRST(own_pair_cursor);
-            goto rop_ForIter_Indexed_Tail1_Rest4;
-            rop_ForIter_Indexed_Tail1_4:
             ROP_TAIL_PARK_FIRST(ev);
-            goto rop_ForIter_Indexed_Tail1_Rest5;
+            goto rop_ForIter_Indexed_Tail1_Rest3;
             rop_ForIter_Indexed_Tail1_Rest1:
-            ROP_TAIL_PARK(a_owned1);
-            rop_ForIter_Indexed_Tail1_Rest2:
-            ROP_TAIL_PARK(own_pair_receiver);
-            rop_ForIter_Indexed_Tail1_Rest3:
             ROP_TAIL_PARK(own_pair_cursor);
-            rop_ForIter_Indexed_Tail1_Rest4:
+            rop_ForIter_Indexed_Tail1_Rest2:
             ROP_TAIL_PARK(ev);
-            rop_ForIter_Indexed_Tail1_Rest5:
+            rop_ForIter_Indexed_Tail1_Rest3:
             ROP_TAIL_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
         }
 
@@ -21685,50 +19259,6 @@ IR_OUTLINED_HOT_JIT_ENTRY(Out_ForIter_Gen_entry)
             IR_OUTLINE_HOT_GOTO(Out_ForIter_Gen_entry);
         }
 
-typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-} rop_in_Cold_ForIter_Slot_Failed;
-static_assert(sizeof(rop_in_Cold_ForIter_Slot_Failed) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
-#ifndef IR_JIT_STENCILS
-IR_OUTLINED_FN(Cold_ForIter_Slot_Failed);
-#endif
-
-#ifndef IR_JIT_STENCILS
-IR_OUTLINED_FN(Cold_ForIter_Slot_Failed) {
-    // ForIter.Slot: the cold region from rop_ForIter_Slot_Failed
-    int opcode = ROP_HANDLER_ForIter_Slot;
-    (void)opcode;
-    _PyIRWord *const this_instr = next_instr;
-    (void)this_instr;
-    next_instr += 1;
-    PyValue *const home_pair_cursor = &IR_SLOT((IR_B(ir_word) + 1));
-    PyValue *const home_pair_receiver = &IR_SLOT(IR_B(ir_word));
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    _PyStatusValue ret1;
-    PyValue old_item;
-    PyValue *const home_item = &IR_SLOT(IR_A(ir_word));
-    _PyRopAnchors a_all2;
-    _PyRopSrcs srcs3;
-    PyValue own_pair_receiver = PyValue_NULL;
-    PyValue own_pair_cursor = PyValue_NULL;
-    PyValue iv;
-    PyValue ev;
-    { const rop_in_Cold_ForIter_Slot_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_ForIter_Slot_Failed);
-      a_view0 = ir_in->a_view0;
-      a_owned0 = ir_in->a_owned0;
-    }
-    goto rop_ForIter_Slot_Failed;
-    rop_ForIter_Slot_Failed:
-    a_all2 = (_PyRopAnchors){1, {a_view0}, {a_owned0}};
-    srcs3 = (_PyRopSrcs){frame, 0, {}, {}};
-    _PyRop_RetireFailedCall(&a_all2, &srcs3);
-    PROCESS_ERROR_AT(RAISE, 85, this_instr);
-}
-IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Slot_Failed)
-#endif
-
         TARGET(ForIter_Slot) {
             // ForIter.Slot (split)
             int opcode = ROP_HANDLER_ForIter_Slot;
@@ -21740,13 +19270,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Slot_Failed)
             INSTRUCTION_STATS(ROP_HANDLER_ForIter_Slot);
             PyValue *const home_pair_cursor = &IR_SLOT((IR_B(ir_word) + 1));
             PyValue *const home_pair_receiver = &IR_SLOT(IR_B(ir_word));
-            PyValueBorrow a_view0;
-            PyValue a_owned0;
+            PyValueBorrow a0;
             _PyStatusValue ret1;
             PyValue old_item;
             PyValue *const home_item = &IR_SLOT(IR_A(ir_word));
-            _PyRopAnchors a_all2;
-            _PyRopSrcs srcs3;
             PyValue own_pair_receiver = PyValue_NULL;
             PyValue own_pair_cursor = PyValue_NULL;
             PyValue iv;
@@ -21760,11 +19287,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Slot_Failed)
             if (!_PyRop_HasIternextValue(PyValue_Borrow(IR_HOME_LOAD(home_pair_receiver, B, 0)))) {
                 JUMP_TO_PREDICTED(ForIter_Generic);
             }
-            a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_pair_receiver, B, 0));
-            a_owned0 = PyValue_NULL;
+            a0 = PyValue_Borrow(IR_HOME_LOAD(home_pair_receiver, B, 0));
             IR_PUBLISH_IP();
             IR_STUB_ESCAPE();
-            ret1 = _PyRop_SlotStep(tstate, frame, a_view0);
+            ret1 = _PyRop_SlotStep(tstate, frame, a0);
             if (ret1.status > 0) {
                 ev = ret1.value;
                 goto rop_ForIter_Slot_Exhausted;
@@ -21776,131 +19302,45 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Slot_Failed)
             old_item = IR_HOME_LOAD(home_item, A, 0);
             IR_HOME_WRITE(home_item, A, 0, iv);
             _PyValue_CheckHome(*home_item);
-            ROP_TAIL_CLOSE(a_owned0, rop_ForIter_Slot_Tail0_0);
-            ROP_TAIL_CLOSE(old_item, rop_ForIter_Slot_Tail0_1);
+            ROP_TAIL_CLOSE(old_item, rop_ForIter_Slot_Tail0_0);
             ROP_EXIT_DRAIN();
             DISPATCH();
             rop_ForIter_Slot_Tail0_0:
-            ROP_TAIL_PARK_FIRST(a_owned0);
-            goto rop_ForIter_Slot_Tail0_Rest1;
-            rop_ForIter_Slot_Tail0_1:
             ROP_TAIL_PARK_FIRST(old_item);
-            goto rop_ForIter_Slot_Tail0_Rest2;
-            rop_ForIter_Slot_Tail0_Rest1:
-            ROP_TAIL_PARK(old_item);
-            rop_ForIter_Slot_Tail0_Rest2:
             ROP_TAIL_DISPATCH();
             rop_ForIter_Slot_Failed:
-            { rop_in_Cold_ForIter_Slot_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_ForIter_Slot_Failed);
-              ir_in->a_view0 = a_view0;
-              ir_in->a_owned0 = a_owned0;
-            }
-            IR_OUTLINE_GOTO(Cold_ForIter_Slot_Failed);
+            PROCESS_ERROR_AT(RAISE, 85, this_instr);
             rop_ForIter_Slot_Exhausted:
             own_pair_receiver = IR_HOME_TAKE(home_pair_receiver, B, 0);
             own_pair_cursor = IR_HOME_TAKE(home_pair_cursor, B, 1);
-            ROP_TAIL_CLOSE(a_owned0, rop_ForIter_Slot_Tail1_0);
-            ROP_TAIL_CLOSE(own_pair_receiver, rop_ForIter_Slot_Tail1_1);
-            ROP_TAIL_CLOSE(own_pair_cursor, rop_ForIter_Slot_Tail1_2);
-            ROP_TAIL_CLOSE(ev, rop_ForIter_Slot_Tail1_3);
+            ROP_TAIL_CLOSE(own_pair_receiver, rop_ForIter_Slot_Tail1_0);
+            ROP_TAIL_CLOSE(own_pair_cursor, rop_ForIter_Slot_Tail1_1);
+            ROP_TAIL_CLOSE(ev, rop_ForIter_Slot_Tail1_2);
             ROP_EXIT_DRAIN_TO((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             rop_ForIter_Slot_Tail1_0:
-            ROP_TAIL_PARK_FIRST(a_owned0);
+            ROP_TAIL_PARK_FIRST(own_pair_receiver);
             goto rop_ForIter_Slot_Tail1_Rest1;
             rop_ForIter_Slot_Tail1_1:
-            ROP_TAIL_PARK_FIRST(own_pair_receiver);
+            ROP_TAIL_PARK_FIRST(own_pair_cursor);
             goto rop_ForIter_Slot_Tail1_Rest2;
             rop_ForIter_Slot_Tail1_2:
-            ROP_TAIL_PARK_FIRST(own_pair_cursor);
-            goto rop_ForIter_Slot_Tail1_Rest3;
-            rop_ForIter_Slot_Tail1_3:
             ROP_TAIL_PARK_FIRST(ev);
-            goto rop_ForIter_Slot_Tail1_Rest4;
+            goto rop_ForIter_Slot_Tail1_Rest3;
             rop_ForIter_Slot_Tail1_Rest1:
-            ROP_TAIL_PARK(own_pair_receiver);
-            rop_ForIter_Slot_Tail1_Rest2:
             ROP_TAIL_PARK(own_pair_cursor);
-            rop_ForIter_Slot_Tail1_Rest3:
+            rop_ForIter_Slot_Tail1_Rest2:
             ROP_TAIL_PARK(ev);
-            rop_ForIter_Slot_Tail1_Rest4:
+            rop_ForIter_Slot_Tail1_Rest3:
             ROP_TAIL_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
         }
 
-typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
-} rop_in_Cold_ForIter_Observed_Failed;
-static_assert(sizeof(rop_in_Cold_ForIter_Observed_Failed) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
-#ifndef IR_JIT_STENCILS
-IR_OUTLINED_FN(Cold_ForIter_Observed_Failed);
-#endif
-
-typedef struct __attribute__((__may_alias__)) {
-    PyValue a_owned0;
-    PyValue a_owned1;
-} rop_in_Cold_ForIter_Observed_StopFailed;
-static_assert(sizeof(rop_in_Cold_ForIter_Observed_StopFailed) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 #ifndef IR_JIT_STENCILS
 IR_OUTLINED_FN(Cold_ForIter_Observed_StopFailed);
 #endif
 
-typedef struct __attribute__((__may_alias__)) {
-    PyValue a_owned0;
-    PyValue a_owned1;
-} rop_in_Cold_ForIter_Observed_StopMoved;
-static_assert(sizeof(rop_in_Cold_ForIter_Observed_StopMoved) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 #ifndef IR_JIT_STENCILS
 IR_OUTLINED_FN(Cold_ForIter_Observed_StopMoved);
-#endif
-
-#ifndef IR_JIT_STENCILS
-IR_OUTLINED_FN(Cold_ForIter_Observed_Failed) {
-    // ForIter.Observed: the cold region from rop_ForIter_Observed_Failed
-    int opcode = ROP_HANDLER_ForIter_Observed;
-    (void)opcode;
-    _PyIRWord *const this_instr = next_instr;
-    (void)this_instr;
-    next_instr += 1;
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValue *const home_pair_receiver = &IR_SLOT(IR_B(ir_word));
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
-    PyValue *const home_pair_cursor = &IR_SLOT((IR_B(ir_word) + 1));
-    PyValue out1;
-    _PyStatusValue ret2;
-    PyValue arg3;
-    PyValue arg4;
-    PyValue old_item;
-    PyValue *const home_item = &IR_SLOT(IR_A(ir_word));
-    PyValue old_pair_cursor;
-    int ret5;
-    _PyRopAnchors a_all6;
-    _PyRopSrcs srcs7;
-    int ret8;
-    PyValue own_pair_receiver = PyValue_NULL;
-    PyValue own_pair_cursor = PyValue_NULL;
-    int ret9;
-    PyValue iv;
-    PyValue nc;
-    PyValue ev;
-    { const rop_in_Cold_ForIter_Observed_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_ForIter_Observed_Failed);
-      a_view0 = ir_in->a_view0;
-      a_owned0 = ir_in->a_owned0;
-      a_view1 = ir_in->a_view1;
-      a_owned1 = ir_in->a_owned1;
-    }
-    goto rop_ForIter_Observed_Failed;
-    rop_ForIter_Observed_Failed:
-    a_all6 = (_PyRopAnchors){2, {a_view0, a_view1}, {a_owned0, a_owned1}};
-    srcs7 = (_PyRopSrcs){frame, 0, {}, {}};
-    _PyRop_RetireFailedCall(&a_all6, &srcs7);
-    PROCESS_ERROR_AT(RAISE, 85, this_instr);
-}
-IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Observed_Failed)
 #endif
 
 #ifndef IR_JIT_STENCILS
@@ -21911,12 +19351,10 @@ IR_OUTLINED_FN(Cold_ForIter_Observed_StopFailed) {
     _PyIRWord *const this_instr = next_instr;
     (void)this_instr;
     next_instr += 1;
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
     PyValue *const home_pair_receiver = &IR_SLOT(IR_B(ir_word));
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
+    PyValueBorrow a0;
     PyValue *const home_pair_cursor = &IR_SLOT((IR_B(ir_word) + 1));
+    PyValueBorrow a1;
     PyValue out1;
     _PyStatusValue ret2;
     PyValue arg3;
@@ -21925,23 +19363,15 @@ IR_OUTLINED_FN(Cold_ForIter_Observed_StopFailed) {
     PyValue *const home_item = &IR_SLOT(IR_A(ir_word));
     PyValue old_pair_cursor;
     int ret5;
-    _PyRopAnchors a_all6;
-    _PyRopSrcs srcs7;
-    int ret8;
+    int ret6;
     PyValue own_pair_receiver = PyValue_NULL;
     PyValue own_pair_cursor = PyValue_NULL;
-    int ret9;
+    int ret7;
     PyValue iv;
     PyValue nc;
     PyValue ev;
-    { const rop_in_Cold_ForIter_Observed_StopFailed *ir_in = IR_OUTLINE_IN(rop_in_Cold_ForIter_Observed_StopFailed);
-      a_owned0 = ir_in->a_owned0;
-      a_owned1 = ir_in->a_owned1;
-    }
     goto rop_ForIter_Observed_StopFailed;
     rop_ForIter_Observed_StopFailed:
-    _PyValue_XCloseDraining(a_owned0);
-    _PyValue_XCloseDraining(a_owned1);
     PROCESS_ERROR_AT(RAISE, 81, this_instr);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Observed_StopFailed)
@@ -21955,12 +19385,10 @@ IR_OUTLINED_FN(Cold_ForIter_Observed_StopMoved) {
     _PyIRWord *const this_instr = next_instr;
     (void)this_instr;
     next_instr += 1;
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
     PyValue *const home_pair_receiver = &IR_SLOT(IR_B(ir_word));
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
+    PyValueBorrow a0;
     PyValue *const home_pair_cursor = &IR_SLOT((IR_B(ir_word) + 1));
+    PyValueBorrow a1;
     PyValue out1;
     _PyStatusValue ret2;
     PyValue arg3;
@@ -21969,23 +19397,15 @@ IR_OUTLINED_FN(Cold_ForIter_Observed_StopMoved) {
     PyValue *const home_item = &IR_SLOT(IR_A(ir_word));
     PyValue old_pair_cursor;
     int ret5;
-    _PyRopAnchors a_all6;
-    _PyRopSrcs srcs7;
-    int ret8;
+    int ret6;
     PyValue own_pair_receiver = PyValue_NULL;
     PyValue own_pair_cursor = PyValue_NULL;
-    int ret9;
+    int ret7;
     PyValue iv;
     PyValue nc;
     PyValue ev;
-    { const rop_in_Cold_ForIter_Observed_StopMoved *ir_in = IR_OUTLINE_IN(rop_in_Cold_ForIter_Observed_StopMoved);
-      a_owned0 = ir_in->a_owned0;
-      a_owned1 = ir_in->a_owned1;
-    }
     goto rop_ForIter_Observed_StopMoved;
     rop_ForIter_Observed_StopMoved:
-    _PyValue_XCloseDraining(a_owned0);
-    _PyValue_XCloseDraining(a_owned1);
     ROP_EXIT_DRAIN_TO(frame->return_pc);
     IR_REDIRECT();
 }
@@ -22001,12 +19421,10 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Observed_StopMoved)
             IR_PUBLISH_IP_ENTRY();
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_ForIter_Observed);
-            PyValueBorrow a_view0;
-            PyValue a_owned0;
             PyValue *const home_pair_receiver = &IR_SLOT(IR_B(ir_word));
-            PyValueBorrow a_view1;
-            PyValue a_owned1;
+            PyValueBorrow a0;
             PyValue *const home_pair_cursor = &IR_SLOT((IR_B(ir_word) + 1));
+            PyValueBorrow a1;
             PyValue out1;
             _PyStatusValue ret2;
             PyValue arg3;
@@ -22015,22 +19433,18 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Observed_StopMoved)
             PyValue *const home_item = &IR_SLOT(IR_A(ir_word));
             PyValue old_pair_cursor;
             int ret5;
-            _PyRopAnchors a_all6;
-            _PyRopSrcs srcs7;
-            int ret8;
+            int ret6;
             PyValue own_pair_receiver = PyValue_NULL;
             PyValue own_pair_cursor = PyValue_NULL;
-            int ret9;
+            int ret7;
             PyValue iv;
             PyValue nc;
             PyValue ev;
-            a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_pair_receiver, B, 0));
-            a_owned0 = PyValue_NULL;
-            a_view1 = PyValue_Borrow(IR_HOME_LOAD(home_pair_cursor, B, 1));
-            a_owned1 = PyValue_NULL;
+            a0 = PyValue_Borrow(IR_HOME_LOAD(home_pair_receiver, B, 0));
+            a1 = PyValue_Borrow(IR_HOME_LOAD(home_pair_cursor, B, 1));
             IR_PUBLISH_IP();
             IR_STUB_ESCAPE();
-            ret2 = _PyRop_ForIterStep(tstate, frame, a_view0, a_view1, &out1);
+            ret2 = _PyRop_ForIterStep(tstate, frame, a0, a1, &out1);
             if (ret2.status == 0) {
                 ev = ret2.value;
                 goto rop_ForIter_Observed_Exhausted;
@@ -22048,8 +19462,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Observed_StopMoved)
             _PyValue_CheckHome(*home_item);
             IR_HOME_WRITE(home_pair_cursor, B, 1, nc);
             _PyValue_CheckTemp(*home_pair_cursor);
-            _PyValue_XCloseDraining(a_owned0);
-            _PyValue_XCloseDraining(a_owned1);
             _PyValue_XCloseDraining(old_item);
             _PyValue_XCloseDraining(old_pair_cursor);
             IR_STUB_ESCAPE();
@@ -22063,49 +19475,33 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Observed_StopMoved)
             ROP_EXIT_DRAIN();
             DISPATCH();
             rop_ForIter_Observed_Failed:
-            { rop_in_Cold_ForIter_Observed_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_ForIter_Observed_Failed);
-              ir_in->a_view0 = a_view0;
-              ir_in->a_owned0 = a_owned0;
-              ir_in->a_view1 = a_view1;
-              ir_in->a_owned1 = a_owned1;
-            }
-            IR_OUTLINE_GOTO(Cold_ForIter_Observed_Failed);
+            PROCESS_ERROR_AT(RAISE, 85, this_instr);
             rop_ForIter_Observed_Exhausted:
             IR_STUB_ESCAPE();
-            ret8 = _PyRop_StopIterationEvent(tstate, frame, this_instr, a_view0, ev);
-            if (ret8 > 0) {
+            ret6 = _PyRop_StopIterationEvent(tstate, frame, this_instr, a0, ev);
+            if (ret6 > 0) {
                 goto rop_ForIter_Observed_StopMoved;
             }
-            if (ret8 < 0) {
+            if (ret6 < 0) {
                 goto rop_ForIter_Observed_StopFailed;
             }
             own_pair_receiver = IR_HOME_TAKE(home_pair_receiver, B, 0);
             own_pair_cursor = IR_HOME_TAKE(home_pair_cursor, B, 1);
-            _PyValue_XCloseDraining(a_owned0);
-            _PyValue_XCloseDraining(a_owned1);
             _PyValue_XCloseDraining(own_pair_receiver);
             _PyValue_XCloseDraining(own_pair_cursor);
             IR_STUB_ESCAPE();
-            ret9 = _PyRop_BranchEvent(tstate, frame, this_instr, true);
-            if (ret9 > 0) {
+            ret7 = _PyRop_BranchEvent(tstate, frame, this_instr, true);
+            if (ret7 > 0) {
                 goto rop_ForIter_Observed_ExitMoved;
             }
-            if (ret9 < 0) {
+            if (ret7 < 0) {
                 goto rop_ForIter_Observed_ExitEventFailed;
             }
             ROP_EXIT_DRAIN_TO((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             rop_ForIter_Observed_StopFailed:
-            { rop_in_Cold_ForIter_Observed_StopFailed *ir_in = IR_OUTLINE_IN(rop_in_Cold_ForIter_Observed_StopFailed);
-              ir_in->a_owned0 = a_owned0;
-              ir_in->a_owned1 = a_owned1;
-            }
             IR_OUTLINE_GOTO(Cold_ForIter_Observed_StopFailed);
             rop_ForIter_Observed_StopMoved:
-            { rop_in_Cold_ForIter_Observed_StopMoved *ir_in = IR_OUTLINE_IN(rop_in_Cold_ForIter_Observed_StopMoved);
-              ir_in->a_owned0 = a_owned0;
-              ir_in->a_owned1 = a_owned1;
-            }
             IR_OUTLINE_GOTO(Cold_ForIter_Observed_StopMoved);
             rop_ForIter_Observed_ExitEventFailed:
             PROCESS_ERROR_AT(RAISE, 84, this_instr);
@@ -22440,11 +19836,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_ForIter_Observed_StopMoved)
             PROCESS_ERROR_AT(RAISE, 137, this_instr);
         }
 
-typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-} rop_in_Cold_NamespaceReadFrom_Mapping_Failed;
-static_assert(sizeof(rop_in_Cold_NamespaceReadFrom_Mapping_Failed) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 #ifndef IR_JIT_STENCILS
 IR_OUTLINED_FN(Cold_NamespaceReadFrom_Mapping_Failed);
 #endif
@@ -22457,26 +19848,19 @@ IR_OUTLINED_FN(Cold_NamespaceReadFrom_Mapping_Failed) {
     _PyIRWord *const this_instr = next_instr;
     (void)this_instr;
     next_instr += 1;
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
     PyValue *const home_mapping = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow a0;
     _PyStatusValue ret1;
     PyValue own_mapping = PyValue_NULL;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
     PyValue ret2;
-    _PyRopAnchors a_all3;
-    _PyRopSrcs srcs4;
+    _PyRopSrcs srcs3;
     PyValue z;
-    { const rop_in_Cold_NamespaceReadFrom_Mapping_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_NamespaceReadFrom_Mapping_Failed);
-      a_view0 = ir_in->a_view0;
-      a_owned0 = ir_in->a_owned0;
-    }
     goto rop_NamespaceReadFrom_Mapping_Failed;
     rop_NamespaceReadFrom_Mapping_Failed:
-    a_all3 = (_PyRopAnchors){1, {a_view0}, {a_owned0}};
-    srcs4 = (_PyRopSrcs){frame, 1, {!!(ir_word & IR_F_LOCAL_B)}, {home_mapping}};
-    _PyRop_RetireFailedCall(&a_all3, &srcs4);
+    srcs3 = (_PyRopSrcs){frame, 1, {!!(ir_word & IR_F_LOCAL_B)}, {home_mapping}};
+    _PyRop_RetireFailedCall(&srcs3);
     PROCESS_ERROR_AT(RAISE, 139, this_instr);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_NamespaceReadFrom_Mapping_Failed)
@@ -22491,22 +19875,19 @@ IR_OUTLINED_JIT_ENTRY(Cold_NamespaceReadFrom_Mapping_Failed)
             IR_PUBLISH_IP_ENTRY();
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_NamespaceReadFrom_Mapping);
-            PyValueBorrow a_view0;
-            PyValue a_owned0;
             PyValue *const home_mapping = &IR_SLOT(IR_B(ir_word));
+            PyValueBorrow a0;
             _PyStatusValue ret1;
             PyValue own_mapping = PyValue_NULL;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             PyValue ret2;
-            _PyRopAnchors a_all3;
-            _PyRopSrcs srcs4;
+            _PyRopSrcs srcs3;
             PyValue z;
-            a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_mapping, B, 0));
-            a_owned0 = (ir_word & IR_F_LOCAL_B) ? PyValue_DUP(a_view0) : PyValue_NULL;
+            a0 = PyValue_Borrow(IR_HOME_LOAD(home_mapping, B, 0));
             IR_PUBLISH_IP();
             IR_STUB_ESCAPE();
-            ret1 = _PyRop_LoadFromDict(tstate, frame, a_view0, ((uint32_t)IR_C(ir_word) | ((uint32_t)IR_D(ir_word) << 12)));
+            ret1 = _PyRop_LoadFromDict(tstate, frame, a0, ((uint32_t)IR_C(ir_word) | ((uint32_t)IR_D(ir_word) << 12)));
             if (ret1.status == 0) {
                 goto rop_NamespaceReadFrom_Mapping_Fallback;
             }
@@ -22521,25 +19902,19 @@ IR_OUTLINED_JIT_ENTRY(Cold_NamespaceReadFrom_Mapping_Failed)
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
-            ROP_TAIL_CLOSE(a_owned0, rop_NamespaceReadFrom_Mapping_Tail0_0);
-            ROP_TAIL_CLOSE(own_mapping, rop_NamespaceReadFrom_Mapping_Tail0_1);
-            ROP_TAIL_CLOSE(old_dst, rop_NamespaceReadFrom_Mapping_Tail0_2);
+            ROP_TAIL_CLOSE(own_mapping, rop_NamespaceReadFrom_Mapping_Tail0_0);
+            ROP_TAIL_CLOSE(old_dst, rop_NamespaceReadFrom_Mapping_Tail0_1);
             ROP_EXIT_DRAIN();
             DISPATCH();
             rop_NamespaceReadFrom_Mapping_Tail0_0:
-            ROP_TAIL_PARK_FIRST(a_owned0);
+            ROP_TAIL_PARK_FIRST(own_mapping);
             goto rop_NamespaceReadFrom_Mapping_Tail0_Rest1;
             rop_NamespaceReadFrom_Mapping_Tail0_1:
-            ROP_TAIL_PARK_FIRST(own_mapping);
-            goto rop_NamespaceReadFrom_Mapping_Tail0_Rest2;
-            rop_NamespaceReadFrom_Mapping_Tail0_2:
             ROP_TAIL_PARK_FIRST(old_dst);
-            goto rop_NamespaceReadFrom_Mapping_Tail0_Rest3;
+            goto rop_NamespaceReadFrom_Mapping_Tail0_Rest2;
             rop_NamespaceReadFrom_Mapping_Tail0_Rest1:
-            ROP_TAIL_PARK(own_mapping);
-            rop_NamespaceReadFrom_Mapping_Tail0_Rest2:
             ROP_TAIL_PARK(old_dst);
-            rop_NamespaceReadFrom_Mapping_Tail0_Rest3:
+            rop_NamespaceReadFrom_Mapping_Tail0_Rest2:
             ROP_TAIL_DISPATCH();
             rop_NamespaceReadFrom_Mapping_Fallback:
             IR_STUB_ESCAPE();
@@ -22549,10 +19924,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_NamespaceReadFrom_Mapping_Failed)
                 goto rop_NamespaceReadFrom_Mapping_Done;
             }
             rop_NamespaceReadFrom_Mapping_Failed:
-            { rop_in_Cold_NamespaceReadFrom_Mapping_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_NamespaceReadFrom_Mapping_Failed);
-              ir_in->a_view0 = a_view0;
-              ir_in->a_owned0 = a_owned0;
-            }
             IR_OUTLINE_GOTO(Cold_NamespaceReadFrom_Mapping_Failed);
         }
 
@@ -25116,13 +22487,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Float_NB_TRUE_DIVIDE_TLT_float_result1_NaN)
             PROCESS_ERROR_AT(RAISE, 21, this_instr);
         }
 
-typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
-} rop_in_Cold_Binary_Extended_extension_at_origin1_Failed;
-static_assert(sizeof(rop_in_Cold_Binary_Extended_extension_at_origin1_Failed) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 #ifndef IR_JIT_STENCILS
 IR_OUTLINED_FN(Cold_Binary_Extended_extension_at_origin1_Failed);
 #endif
@@ -25139,30 +22503,18 @@ IR_OUTLINED_FN(Cold_Binary_Extended_extension_at_origin1_Failed) {
     PyValueBorrow l;
     PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
     PyValueBorrow r;
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
     PyValue ret1;
     PyValue own_x = PyValue_NULL;
     PyValue own_y = PyValue_NULL;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-    _PyRopAnchors a_all2;
-    _PyRopSrcs srcs3;
+    _PyRopSrcs srcs2;
     PyValue z;
     PyValue extension_at_origin1_value;
-    { const rop_in_Cold_Binary_Extended_extension_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_Binary_Extended_extension_at_origin1_Failed);
-      a_view0 = ir_in->a_view0;
-      a_owned0 = ir_in->a_owned0;
-      a_view1 = ir_in->a_view1;
-      a_owned1 = ir_in->a_owned1;
-    }
     goto rop_Binary_Extended_extension_at_origin1_Failed;
     rop_Binary_Extended_extension_at_origin1_Failed:
-    a_all2 = (_PyRopAnchors){2, {a_view0, a_view1}, {a_owned0, a_owned1}};
-    srcs3 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_C), !!(ir_word & IR_F_LOCAL_B)}, {home_y, home_x}};
-    _PyRop_RetireFailedCall(&a_all2, &srcs3);
+    srcs2 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_C), !!(ir_word & IR_F_LOCAL_B)}, {home_y, home_x}};
+    _PyRop_RetireFailedCall(&srcs2);
     PROCESS_ERROR_AT(RAISE, 23, this_instr);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_Binary_Extended_extension_at_origin1_Failed)
@@ -25181,17 +22533,12 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Extended_extension_at_origin1_Failed)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow r;
-            PyValueBorrow a_view0;
-            PyValue a_owned0;
-            PyValueBorrow a_view1;
-            PyValue a_owned1;
             PyValue ret1;
             PyValue own_x = PyValue_NULL;
             PyValue own_y = PyValue_NULL;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-            _PyRopAnchors a_all2;
-            _PyRopSrcs srcs3;
+            _PyRopSrcs srcs2;
             PyValue z;
             PyValue extension_at_origin1_value;
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
@@ -25199,13 +22546,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Extended_extension_at_origin1_Failed)
             if (!_PyRop_ExtensionApplies(((_PyFbBinary *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff))), l, r)) {
                 JUMP_TO_PREDICTED(Binary_Generic);
             }
-            a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
-            a_owned0 = (ir_word & IR_F_LOCAL_B) ? PyValue_DUP(a_view0) : PyValue_NULL;
-            a_view1 = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-            a_owned1 = (ir_word & IR_F_LOCAL_C) ? PyValue_DUP(a_view1) : PyValue_NULL;
             IR_PUBLISH_IP();
             IR_STUB_ESCAPE();
-            ret1 = _PyRop_RunExtension(((_PyFbBinary *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff))), a_view0, a_view1);
+            ret1 = _PyRop_RunExtension(((_PyFbBinary *)IR_FB(((uint32_t)(this_instr[1] >> 0) & 0xffff))), l, r);
             if (PyValue_IsNull(ret1)) {
                 goto rop_Binary_Extended_extension_at_origin1_Failed;
             }
@@ -25220,45 +22563,27 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Extended_extension_at_origin1_Failed)
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
-            ROP_TAIL_CLOSE(a_owned0, rop_Binary_Extended_Tail0_0);
-            ROP_TAIL_CLOSE(a_owned1, rop_Binary_Extended_Tail0_1);
-            ROP_TAIL_CLOSE(own_y, rop_Binary_Extended_Tail0_2);
-            ROP_TAIL_CLOSE(own_x, rop_Binary_Extended_Tail0_3);
-            ROP_TAIL_CLOSE(old_dst, rop_Binary_Extended_Tail0_4);
+            ROP_TAIL_CLOSE(own_y, rop_Binary_Extended_Tail0_0);
+            ROP_TAIL_CLOSE(own_x, rop_Binary_Extended_Tail0_1);
+            ROP_TAIL_CLOSE(old_dst, rop_Binary_Extended_Tail0_2);
             ROP_EXIT_DRAIN();
             DISPATCH();
             rop_Binary_Extended_Tail0_0:
-            ROP_TAIL_PARK_FIRST(a_owned0);
+            ROP_TAIL_PARK_FIRST(own_y);
             goto rop_Binary_Extended_Tail0_Rest1;
             rop_Binary_Extended_Tail0_1:
-            ROP_TAIL_PARK_FIRST(a_owned1);
+            ROP_TAIL_PARK_FIRST(own_x);
             goto rop_Binary_Extended_Tail0_Rest2;
             rop_Binary_Extended_Tail0_2:
-            ROP_TAIL_PARK_FIRST(own_y);
-            goto rop_Binary_Extended_Tail0_Rest3;
-            rop_Binary_Extended_Tail0_3:
-            ROP_TAIL_PARK_FIRST(own_x);
-            goto rop_Binary_Extended_Tail0_Rest4;
-            rop_Binary_Extended_Tail0_4:
             ROP_TAIL_PARK_FIRST(old_dst);
-            goto rop_Binary_Extended_Tail0_Rest5;
+            goto rop_Binary_Extended_Tail0_Rest3;
             rop_Binary_Extended_Tail0_Rest1:
-            ROP_TAIL_PARK(a_owned1);
-            rop_Binary_Extended_Tail0_Rest2:
-            ROP_TAIL_PARK(own_y);
-            rop_Binary_Extended_Tail0_Rest3:
             ROP_TAIL_PARK(own_x);
-            rop_Binary_Extended_Tail0_Rest4:
+            rop_Binary_Extended_Tail0_Rest2:
             ROP_TAIL_PARK(old_dst);
-            rop_Binary_Extended_Tail0_Rest5:
+            rop_Binary_Extended_Tail0_Rest3:
             ROP_TAIL_DISPATCH();
             rop_Binary_Extended_extension_at_origin1_Failed:
-            { rop_in_Cold_Binary_Extended_extension_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_Binary_Extended_extension_at_origin1_Failed);
-              ir_in->a_view0 = a_view0;
-              ir_in->a_owned0 = a_owned0;
-              ir_in->a_view1 = a_view1;
-              ir_in->a_owned1 = a_owned1;
-            }
             IR_OUTLINE_GOTO(Cold_Binary_Extended_extension_at_origin1_Failed);
         }
 
@@ -25298,11 +22623,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Binary_Extended_extension_at_origin1_Failed)
             PROCESS_ERROR_AT(RAISE, 194, this_instr);
         }
 
-typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-} rop_in_Cold_AppendText_Text_Failed;
-static_assert(sizeof(rop_in_Cold_AppendText_Text_Failed) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 #ifndef IR_JIT_STENCILS
 IR_OUTLINED_FN(Cold_AppendText_Text_Failed);
 #endif
@@ -25319,24 +22639,16 @@ IR_OUTLINED_FN(Cold_AppendText_Text_Failed) {
     PyValueBorrow l;
     PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
     PyValueBorrow r;
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
     PyValue ret1;
     PyValue own_y = PyValue_NULL;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-    _PyRopAnchors a_all2;
-    _PyRopSrcs srcs3;
+    _PyRopSrcs srcs2;
     PyValue z;
-    { const rop_in_Cold_AppendText_Text_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_AppendText_Text_Failed);
-      a_view0 = ir_in->a_view0;
-      a_owned0 = ir_in->a_owned0;
-    }
     goto rop_AppendText_Text_Failed;
     rop_AppendText_Text_Failed:
-    a_all2 = (_PyRopAnchors){1, {a_view0}, {a_owned0}};
-    srcs3 = (_PyRopSrcs){frame, 1, {!!(ir_word & IR_F_LOCAL_C)}, {home_y}};
-    _PyRop_RetireFailedCall(&a_all2, &srcs3);
+    srcs2 = (_PyRopSrcs){frame, 1, {!!(ir_word & IR_F_LOCAL_C)}, {home_y}};
+    _PyRop_RetireFailedCall(&srcs2);
     PROCESS_ERROR_AT(RAISE, 9, this_instr);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_AppendText_Text_Failed)
@@ -25355,25 +22667,20 @@ IR_OUTLINED_JIT_ENTRY(Cold_AppendText_Text_Failed)
             PyValueBorrow l;
             PyValue *const home_y = &IR_SLOT(IR_C(ir_word));
             PyValueBorrow r;
-            PyValueBorrow a_view0;
-            PyValue a_owned0;
             PyValue ret1;
             PyValue own_y = PyValue_NULL;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-            _PyRopAnchors a_all2;
-            _PyRopSrcs srcs3;
+            _PyRopSrcs srcs2;
             PyValue z;
             l = PyValue_Borrow(IR_HOME_LOAD(home_x, B, 0));
             r = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
             if (!_PyRop_BothExactStr(l, r)) {
                 JUMP_TO_PREDICTED(AppendText_Generic);
             }
-            a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_y, C, 0));
-            a_owned0 = (ir_word & IR_F_LOCAL_C) ? PyValue_DUP(a_view0) : PyValue_NULL;
             IR_PUBLISH_IP();
             IR_STUB_ESCAPE();
-            ret1 = _PyRop_AppendText(home_x, a_view0);
+            ret1 = _PyRop_AppendText(home_x, r);
             if (PyValue_IsNull(ret1)) {
                 goto rop_AppendText_Text_Failed;
             }
@@ -25384,74 +22691,23 @@ IR_OUTLINED_JIT_ENTRY(Cold_AppendText_Text_Failed)
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
-            ROP_TAIL_CLOSE(a_owned0, rop_AppendText_Text_Tail0_0);
-            ROP_TAIL_CLOSE(own_y, rop_AppendText_Text_Tail0_1);
-            ROP_TAIL_CLOSE(old_dst, rop_AppendText_Text_Tail0_2);
+            ROP_TAIL_CLOSE(own_y, rop_AppendText_Text_Tail0_0);
+            ROP_TAIL_CLOSE(old_dst, rop_AppendText_Text_Tail0_1);
             ROP_EXIT_DRAIN();
             DISPATCH();
             rop_AppendText_Text_Tail0_0:
-            ROP_TAIL_PARK_FIRST(a_owned0);
+            ROP_TAIL_PARK_FIRST(own_y);
             goto rop_AppendText_Text_Tail0_Rest1;
             rop_AppendText_Text_Tail0_1:
-            ROP_TAIL_PARK_FIRST(own_y);
-            goto rop_AppendText_Text_Tail0_Rest2;
-            rop_AppendText_Text_Tail0_2:
             ROP_TAIL_PARK_FIRST(old_dst);
-            goto rop_AppendText_Text_Tail0_Rest3;
+            goto rop_AppendText_Text_Tail0_Rest2;
             rop_AppendText_Text_Tail0_Rest1:
-            ROP_TAIL_PARK(own_y);
-            rop_AppendText_Text_Tail0_Rest2:
             ROP_TAIL_PARK(old_dst);
-            rop_AppendText_Text_Tail0_Rest3:
+            rop_AppendText_Text_Tail0_Rest2:
             ROP_TAIL_DISPATCH();
             rop_AppendText_Text_Failed:
-            { rop_in_Cold_AppendText_Text_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_AppendText_Text_Failed);
-              ir_in->a_view0 = a_view0;
-              ir_in->a_owned0 = a_owned0;
-            }
             IR_OUTLINE_GOTO(Cold_AppendText_Text_Failed);
         }
-
-typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-} rop_in_Cold_Length_Size_length_at_origin1_Failed;
-static_assert(sizeof(rop_in_Cold_Length_Size_length_at_origin1_Failed) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
-#ifndef IR_JIT_STENCILS
-IR_OUTLINED_FN(Cold_Length_Size_length_at_origin1_Failed);
-#endif
-
-#ifndef IR_JIT_STENCILS
-IR_OUTLINED_FN(Cold_Length_Size_length_at_origin1_Failed) {
-    // Length.Size: the cold region from rop_Length_Size_length_at_origin1_Failed
-    int opcode = ROP_HANDLER_Length_Size;
-    (void)opcode;
-    _PyIRWord *const this_instr = next_instr;
-    (void)this_instr;
-    next_instr += 1;
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValue *const home_value = &IR_SLOT(IR_B(ir_word));
-    PyValue ret1;
-    PyValue old_dst;
-    PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-    _PyRopAnchors a_all2;
-    _PyRopSrcs srcs3;
-    PyValue z;
-    PyValue length_at_origin1_value;
-    { const rop_in_Cold_Length_Size_length_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_Length_Size_length_at_origin1_Failed);
-      a_view0 = ir_in->a_view0;
-      a_owned0 = ir_in->a_owned0;
-    }
-    goto rop_Length_Size_length_at_origin1_Failed;
-    rop_Length_Size_length_at_origin1_Failed:
-    a_all2 = (_PyRopAnchors){1, {a_view0}, {a_owned0}};
-    srcs3 = (_PyRopSrcs){frame, 0, {}, {}};
-    _PyRop_RetireFailedCall(&a_all2, &srcs3);
-    PROCESS_ERROR_AT(RAISE, 124, this_instr);
-}
-IR_OUTLINED_JIT_ENTRY(Cold_Length_Size_length_at_origin1_Failed)
-#endif
 
         TARGET(Length_Size) {
             // Length.Size (shared)
@@ -25462,21 +22718,17 @@ IR_OUTLINED_JIT_ENTRY(Cold_Length_Size_length_at_origin1_Failed)
             IR_PUBLISH_IP_ENTRY();
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_Length_Size);
-            PyValueBorrow a_view0;
-            PyValue a_owned0;
             PyValue *const home_value = &IR_SLOT(IR_B(ir_word));
+            PyValueBorrow a0;
             PyValue ret1;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-            _PyRopAnchors a_all2;
-            _PyRopSrcs srcs3;
             PyValue z;
             PyValue length_at_origin1_value;
-            a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_value, B, 0));
-            a_owned0 = (ir_word & IR_F_LOCAL_B) ? PyValue_DUP(a_view0) : PyValue_NULL;
+            a0 = PyValue_Borrow(IR_HOME_LOAD(home_value, B, 0));
             IR_PUBLISH_IP();
             IR_STUB_ESCAPE();
-            ret1 = _PyRop_ValueLength(a_view0);
+            ret1 = _PyRop_ValueLength(a0);
             if (PyValue_IsNull(ret1)) {
                 goto rop_Length_Size_length_at_origin1_Failed;
             }
@@ -25485,26 +22737,14 @@ IR_OUTLINED_JIT_ENTRY(Cold_Length_Size_length_at_origin1_Failed)
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
-            ROP_TAIL_CLOSE(a_owned0, rop_Length_Size_Tail0_0);
-            ROP_TAIL_CLOSE(old_dst, rop_Length_Size_Tail0_1);
+            ROP_TAIL_CLOSE(old_dst, rop_Length_Size_Tail0_0);
             ROP_EXIT_DRAIN();
             DISPATCH();
             rop_Length_Size_Tail0_0:
-            ROP_TAIL_PARK_FIRST(a_owned0);
-            goto rop_Length_Size_Tail0_Rest1;
-            rop_Length_Size_Tail0_1:
             ROP_TAIL_PARK_FIRST(old_dst);
-            goto rop_Length_Size_Tail0_Rest2;
-            rop_Length_Size_Tail0_Rest1:
-            ROP_TAIL_PARK(old_dst);
-            rop_Length_Size_Tail0_Rest2:
             ROP_TAIL_DISPATCH();
             rop_Length_Size_length_at_origin1_Failed:
-            { rop_in_Cold_Length_Size_length_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_Length_Size_length_at_origin1_Failed);
-              ir_in->a_view0 = a_view0;
-              ir_in->a_owned0 = a_owned0;
-            }
-            IR_OUTLINE_GOTO(Cold_Length_Size_length_at_origin1_Failed);
+            PROCESS_ERROR_AT(RAISE, 124, this_instr);
         }
 
         TARGET(Pattern_Flag) {
@@ -25534,41 +22774,32 @@ IR_OUTLINED_JIT_ENTRY(Cold_Length_Size_length_at_origin1_Failed)
             ROP_TAIL_DISPATCH();
         }
 
-typedef struct __attribute__((__may_alias__)) {
-    _PyRopAnchors a;
-} rop_in_Cold_PatternClass_Match_match_class_at_origin1_Failed;
-static_assert(sizeof(rop_in_Cold_PatternClass_Match_match_class_at_origin1_Failed) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 #ifndef IR_JIT_STENCILS
-IR_OUTLINED_FN(Cold_PatternClass_Match_match_class_at_origin1_Failed);
+IR_OUTLINED_FN(Cold_PatternClass_Match_Failed);
 #endif
 
 #ifndef IR_JIT_STENCILS
-IR_OUTLINED_FN(Cold_PatternClass_Match_match_class_at_origin1_Failed) {
-    // PatternClass.Match: the cold region from rop_PatternClass_Match_match_class_at_origin1_Failed
+IR_OUTLINED_FN(Cold_PatternClass_Match_Failed) {
+    // PatternClass.Match: the cold region from rop_PatternClass_Match_Failed
     int opcode = ROP_HANDLER_PatternClass_Match;
     (void)opcode;
     _PyIRWord *const this_instr = next_instr;
     (void)this_instr;
     next_instr += 1 + (IR_B(ir_word) + 3) / IR_OPERANDS_PER_WORD;
     _PyRopSpan span1;
-    _PyRopAnchors a;
     PyValue ret2;
     _PyRopSpan span3;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
     _PyRopSpan span4;
     PyValue z;
-    PyValue match_class_at_origin1_value;
-    { const rop_in_Cold_PatternClass_Match_match_class_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_PatternClass_Match_match_class_at_origin1_Failed);
-      a = ir_in->a;
-    }
-    goto rop_PatternClass_Match_match_class_at_origin1_Failed;
-    rop_PatternClass_Match_match_class_at_origin1_Failed:
+    goto rop_PatternClass_Match_Failed;
+    rop_PatternClass_Match_Failed:
     span4 = (_PyRopSpan){frame, this_instr, 0, IR_B(ir_word), 0, 0};
-    _PyRop_RetireFailedCall(&a, &span4);
+    _PyRop_RetireFailedCall(&span4);
     PROCESS_ERROR_AT(RAISE, 146, this_instr);
 }
-IR_OUTLINED_JIT_ENTRY(Cold_PatternClass_Match_match_class_at_origin1_Failed)
+IR_OUTLINED_JIT_ENTRY(Cold_PatternClass_Match_Failed)
 #endif
 
         TARGET(PatternClass_Match) {
@@ -25581,90 +22812,34 @@ IR_OUTLINED_JIT_ENTRY(Cold_PatternClass_Match_match_class_at_origin1_Failed)
             next_instr += 1 + (IR_B(ir_word) + 3) / IR_OPERANDS_PER_WORD;
             INSTRUCTION_STATS(ROP_HANDLER_PatternClass_Match);
             _PyRopSpan span1;
-            _PyRopAnchors a;
             PyValue ret2;
             _PyRopSpan span3;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
             _PyRopSpan span4;
             PyValue z;
-            PyValue match_class_at_origin1_value;
-            IR_PUBLISH_IP();
             span1 = (_PyRopSpan){frame, this_instr, 0, IR_B(ir_word), 0, 0};
-            a = _PyRop_AnchorForCall(&span1);
+            IR_PUBLISH_IP();
             IR_STUB_ESCAPE();
-            ret2 = _PyRop_MatchClass(((uint32_t)IR_C(ir_word) | ((uint32_t)IR_D(ir_word) << 12)), _PyRop_AnchorArg(&a, 0), _PyRop_AnchorArg(&a, 1), _PyRop_AnchorArg(&a, 2));
+            ret2 = _PyRop_MatchClass(((uint32_t)IR_C(ir_word) | ((uint32_t)IR_D(ir_word) << 12)), &span1);
             if (PyValue_IsNull(ret2)) {
-                goto rop_PatternClass_Match_match_class_at_origin1_Failed;
+                goto rop_PatternClass_Match_Failed;
             }
-            match_class_at_origin1_value = ret2;
-            z = match_class_at_origin1_value;
+            z = ret2;
             span3 = (_PyRopSpan){frame, this_instr, 0, IR_B(ir_word), 0, 0};
             _PyRop_RetireSources(&span3);
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
-            _PyRop_CloseAnchors(&a);
             ROP_TAIL_CLOSE(old_dst, rop_PatternClass_Match_Tail0_0);
             ROP_EXIT_DRAIN();
             DISPATCH();
             rop_PatternClass_Match_Tail0_0:
             ROP_TAIL_PARK_FIRST(old_dst);
             ROP_TAIL_DISPATCH();
-            rop_PatternClass_Match_match_class_at_origin1_Failed:
-            { rop_in_Cold_PatternClass_Match_match_class_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_PatternClass_Match_match_class_at_origin1_Failed);
-              ir_in->a = a;
-            }
-            IR_OUTLINE_GOTO(Cold_PatternClass_Match_match_class_at_origin1_Failed);
+            rop_PatternClass_Match_Failed:
+            IR_OUTLINE_GOTO(Cold_PatternClass_Match_Failed);
         }
-
-typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
-} rop_in_Cold_PatternKeys_Match_match_keys_at_origin1_Failed;
-static_assert(sizeof(rop_in_Cold_PatternKeys_Match_match_keys_at_origin1_Failed) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
-#ifndef IR_JIT_STENCILS
-IR_OUTLINED_FN(Cold_PatternKeys_Match_match_keys_at_origin1_Failed);
-#endif
-
-#ifndef IR_JIT_STENCILS
-IR_OUTLINED_FN(Cold_PatternKeys_Match_match_keys_at_origin1_Failed) {
-    // PatternKeys.Match: the cold region from rop_PatternKeys_Match_match_keys_at_origin1_Failed
-    int opcode = ROP_HANDLER_PatternKeys_Match;
-    (void)opcode;
-    _PyIRWord *const this_instr = next_instr;
-    (void)this_instr;
-    next_instr += 1;
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValue *const home_subject = &IR_SLOT(IR_B(ir_word));
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
-    PyValue *const home_keys = &IR_SLOT(IR_C(ir_word));
-    PyValue ret1;
-    PyValue old_dst;
-    PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-    _PyRopAnchors a_all2;
-    _PyRopSrcs srcs3;
-    PyValue z;
-    PyValue match_keys_at_origin1_value;
-    { const rop_in_Cold_PatternKeys_Match_match_keys_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_PatternKeys_Match_match_keys_at_origin1_Failed);
-      a_view0 = ir_in->a_view0;
-      a_owned0 = ir_in->a_owned0;
-      a_view1 = ir_in->a_view1;
-      a_owned1 = ir_in->a_owned1;
-    }
-    goto rop_PatternKeys_Match_match_keys_at_origin1_Failed;
-    rop_PatternKeys_Match_match_keys_at_origin1_Failed:
-    a_all2 = (_PyRopAnchors){2, {a_view0, a_view1}, {a_owned0, a_owned1}};
-    srcs3 = (_PyRopSrcs){frame, 0, {}, {}};
-    _PyRop_RetireFailedCall(&a_all2, &srcs3);
-    PROCESS_ERROR_AT(RAISE, 148, this_instr);
-}
-IR_OUTLINED_JIT_ENTRY(Cold_PatternKeys_Match_match_keys_at_origin1_Failed)
-#endif
 
         TARGET(PatternKeys_Match) {
             // PatternKeys.Match (shared)
@@ -25675,26 +22850,20 @@ IR_OUTLINED_JIT_ENTRY(Cold_PatternKeys_Match_match_keys_at_origin1_Failed)
             IR_PUBLISH_IP_ENTRY();
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_PatternKeys_Match);
-            PyValueBorrow a_view0;
-            PyValue a_owned0;
             PyValue *const home_subject = &IR_SLOT(IR_B(ir_word));
-            PyValueBorrow a_view1;
-            PyValue a_owned1;
+            PyValueBorrow a0;
             PyValue *const home_keys = &IR_SLOT(IR_C(ir_word));
+            PyValueBorrow a1;
             PyValue ret1;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-            _PyRopAnchors a_all2;
-            _PyRopSrcs srcs3;
             PyValue z;
             PyValue match_keys_at_origin1_value;
-            a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_subject, B, 0));
-            a_owned0 = (ir_word & IR_F_LOCAL_B) ? PyValue_DUP(a_view0) : PyValue_NULL;
-            a_view1 = PyValue_Borrow(IR_HOME_LOAD(home_keys, C, 0));
-            a_owned1 = (ir_word & IR_F_LOCAL_C) ? PyValue_DUP(a_view1) : PyValue_NULL;
+            a0 = PyValue_Borrow(IR_HOME_LOAD(home_subject, B, 0));
+            a1 = PyValue_Borrow(IR_HOME_LOAD(home_keys, C, 0));
             IR_PUBLISH_IP();
             IR_STUB_ESCAPE();
-            ret1 = _PyRop_MatchKeys(a_view0, a_view1);
+            ret1 = _PyRop_MatchKeys(a0, a1);
             if (PyValue_IsNull(ret1)) {
                 goto rop_PatternKeys_Match_match_keys_at_origin1_Failed;
             }
@@ -25703,34 +22872,14 @@ IR_OUTLINED_JIT_ENTRY(Cold_PatternKeys_Match_match_keys_at_origin1_Failed)
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
-            ROP_TAIL_CLOSE(a_owned0, rop_PatternKeys_Match_Tail0_0);
-            ROP_TAIL_CLOSE(a_owned1, rop_PatternKeys_Match_Tail0_1);
-            ROP_TAIL_CLOSE(old_dst, rop_PatternKeys_Match_Tail0_2);
+            ROP_TAIL_CLOSE(old_dst, rop_PatternKeys_Match_Tail0_0);
             ROP_EXIT_DRAIN();
             DISPATCH();
             rop_PatternKeys_Match_Tail0_0:
-            ROP_TAIL_PARK_FIRST(a_owned0);
-            goto rop_PatternKeys_Match_Tail0_Rest1;
-            rop_PatternKeys_Match_Tail0_1:
-            ROP_TAIL_PARK_FIRST(a_owned1);
-            goto rop_PatternKeys_Match_Tail0_Rest2;
-            rop_PatternKeys_Match_Tail0_2:
             ROP_TAIL_PARK_FIRST(old_dst);
-            goto rop_PatternKeys_Match_Tail0_Rest3;
-            rop_PatternKeys_Match_Tail0_Rest1:
-            ROP_TAIL_PARK(a_owned1);
-            rop_PatternKeys_Match_Tail0_Rest2:
-            ROP_TAIL_PARK(old_dst);
-            rop_PatternKeys_Match_Tail0_Rest3:
             ROP_TAIL_DISPATCH();
             rop_PatternKeys_Match_match_keys_at_origin1_Failed:
-            { rop_in_Cold_PatternKeys_Match_match_keys_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_PatternKeys_Match_match_keys_at_origin1_Failed);
-              ir_in->a_view0 = a_view0;
-              ir_in->a_owned0 = a_owned0;
-              ir_in->a_view1 = a_view1;
-              ir_in->a_owned1 = a_owned1;
-            }
-            IR_OUTLINE_GOTO(Cold_PatternKeys_Match_match_keys_at_origin1_Failed);
+            PROCESS_ERROR_AT(RAISE, 148, this_instr);
         }
 
 #ifndef IR_JIT_STENCILS
@@ -26313,64 +23462,6 @@ IR_OUTLINED_HOT_JIT_ENTRY(Out_Send_Gen_entry)
             IR_OUTLINE_HOT_GOTO(Out_Send_Gen_entry);
         }
 
-typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
-} rop_in_Cold_Send_Virtual_Failed;
-static_assert(sizeof(rop_in_Cold_Send_Virtual_Failed) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
-#ifndef IR_JIT_STENCILS
-IR_OUTLINED_FN(Cold_Send_Virtual_Failed);
-#endif
-
-#ifndef IR_JIT_STENCILS
-IR_OUTLINED_FN(Cold_Send_Virtual_Failed) {
-    // Send.Virtual: the cold region from rop_Send_Virtual_Failed
-    int opcode = ROP_HANDLER_Send_Virtual;
-    (void)opcode;
-    _PyIRWord *const this_instr = next_instr;
-    (void)this_instr;
-    next_instr += 1;
-    PyValue *const home_send_value = &IR_SLOT((IR_B(ir_word) + 2));
-    PyValue *const home_send_cursor = &IR_SLOT((IR_B(ir_word) + 1));
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValue *const home_send_receiver = &IR_SLOT(IR_B(ir_word));
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
-    PyValue out1;
-    _PyStatusValue ret2;
-    PyValue arg3;
-    PyValue arg4;
-    PyValue old_send_cursor;
-    PyValue old_send_value;
-    _PyRopAnchors a_all5;
-    _PyRopSrcs srcs6;
-    PyValue own_send_receiver = PyValue_NULL;
-    PyValue own_send_cursor = PyValue_NULL;
-    PyValue own_send_value = PyValue_NULL;
-    PyValue old_completed;
-    PyValue *const home_completed = &IR_SLOT(IR_A(ir_word));
-    PyValue y;
-    PyValue nc;
-    PyValue rv;
-    { const rop_in_Cold_Send_Virtual_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_Send_Virtual_Failed);
-      a_view0 = ir_in->a_view0;
-      a_owned0 = ir_in->a_owned0;
-      a_view1 = ir_in->a_view1;
-      a_owned1 = ir_in->a_owned1;
-    }
-    goto rop_Send_Virtual_Failed;
-    rop_Send_Virtual_Failed:
-    a_all5 = (_PyRopAnchors){2, {a_view0, a_view1}, {a_owned0, a_owned1}};
-    srcs6 = (_PyRopSrcs){frame, 0, {}, {}};
-    _PyRop_RetireFailedCall(&a_all5, &srcs6);
-    PROCESS_ERROR_AT(RAISE, 166, this_instr);
-}
-IR_OUTLINED_JIT_ENTRY(Cold_Send_Virtual_Failed)
-#endif
-
         TARGET(Send_Virtual) {
             // Send.Virtual (split)
             int opcode = ROP_HANDLER_Send_Virtual;
@@ -26382,19 +23473,15 @@ IR_OUTLINED_JIT_ENTRY(Cold_Send_Virtual_Failed)
             INSTRUCTION_STATS(ROP_HANDLER_Send_Virtual);
             PyValue *const home_send_value = &IR_SLOT((IR_B(ir_word) + 2));
             PyValue *const home_send_cursor = &IR_SLOT((IR_B(ir_word) + 1));
-            PyValueBorrow a_view0;
-            PyValue a_owned0;
             PyValue *const home_send_receiver = &IR_SLOT(IR_B(ir_word));
-            PyValueBorrow a_view1;
-            PyValue a_owned1;
+            PyValueBorrow a0;
+            PyValueBorrow a1;
             PyValue out1;
             _PyStatusValue ret2;
             PyValue arg3;
             PyValue arg4;
             PyValue old_send_cursor;
             PyValue old_send_value;
-            _PyRopAnchors a_all5;
-            _PyRopSrcs srcs6;
             PyValue own_send_receiver = PyValue_NULL;
             PyValue own_send_cursor = PyValue_NULL;
             PyValue own_send_value = PyValue_NULL;
@@ -26409,13 +23496,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_Send_Virtual_Failed)
             if (!_PyRop_CursorPresent(PyValue_Borrow(IR_HOME_LOAD(home_send_cursor, B, 1)))) {
                 JUMP_TO_PREDICTED(Send_Generic);
             }
-            a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_send_receiver, B, 0));
-            a_owned0 = PyValue_NULL;
-            a_view1 = PyValue_Borrow(IR_HOME_LOAD(home_send_cursor, B, 1));
-            a_owned1 = PyValue_NULL;
+            a0 = PyValue_Borrow(IR_HOME_LOAD(home_send_receiver, B, 0));
+            a1 = PyValue_Borrow(IR_HOME_LOAD(home_send_cursor, B, 1));
             IR_PUBLISH_IP();
             IR_STUB_ESCAPE();
-            ret2 = _PyRop_SendVirtual(a_view0, a_view1, &out1);
+            ret2 = _PyRop_SendVirtual(a0, a1, &out1);
             if (ret2.status == 0) {
                 rv = ret2.value;
                 goto rop_Send_Virtual_Done;
@@ -26433,40 +23518,22 @@ IR_OUTLINED_JIT_ENTRY(Cold_Send_Virtual_Failed)
             _PyValue_CheckTemp(*home_send_cursor);
             IR_HOME_WRITE(home_send_value, B, 2, y);
             _PyValue_CheckHome(*home_send_value);
-            ROP_TAIL_CLOSE(a_owned0, rop_Send_Virtual_Tail0_0);
-            ROP_TAIL_CLOSE(a_owned1, rop_Send_Virtual_Tail0_1);
-            ROP_TAIL_CLOSE(old_send_cursor, rop_Send_Virtual_Tail0_2);
-            ROP_TAIL_CLOSE(old_send_value, rop_Send_Virtual_Tail0_3);
+            ROP_TAIL_CLOSE(old_send_cursor, rop_Send_Virtual_Tail0_0);
+            ROP_TAIL_CLOSE(old_send_value, rop_Send_Virtual_Tail0_1);
             ROP_EXIT_DRAIN();
             DISPATCH();
             rop_Send_Virtual_Tail0_0:
-            ROP_TAIL_PARK_FIRST(a_owned0);
+            ROP_TAIL_PARK_FIRST(old_send_cursor);
             goto rop_Send_Virtual_Tail0_Rest1;
             rop_Send_Virtual_Tail0_1:
-            ROP_TAIL_PARK_FIRST(a_owned1);
-            goto rop_Send_Virtual_Tail0_Rest2;
-            rop_Send_Virtual_Tail0_2:
-            ROP_TAIL_PARK_FIRST(old_send_cursor);
-            goto rop_Send_Virtual_Tail0_Rest3;
-            rop_Send_Virtual_Tail0_3:
             ROP_TAIL_PARK_FIRST(old_send_value);
-            goto rop_Send_Virtual_Tail0_Rest4;
+            goto rop_Send_Virtual_Tail0_Rest2;
             rop_Send_Virtual_Tail0_Rest1:
-            ROP_TAIL_PARK(a_owned1);
-            rop_Send_Virtual_Tail0_Rest2:
-            ROP_TAIL_PARK(old_send_cursor);
-            rop_Send_Virtual_Tail0_Rest3:
             ROP_TAIL_PARK(old_send_value);
-            rop_Send_Virtual_Tail0_Rest4:
+            rop_Send_Virtual_Tail0_Rest2:
             ROP_TAIL_DISPATCH();
             rop_Send_Virtual_Failed:
-            { rop_in_Cold_Send_Virtual_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_Send_Virtual_Failed);
-              ir_in->a_view0 = a_view0;
-              ir_in->a_owned0 = a_owned0;
-              ir_in->a_view1 = a_view1;
-              ir_in->a_owned1 = a_owned1;
-            }
-            IR_OUTLINE_GOTO(Cold_Send_Virtual_Failed);
+            PROCESS_ERROR_AT(RAISE, 166, this_instr);
             rop_Send_Virtual_Done:
             own_send_receiver = IR_HOME_TAKE(home_send_receiver, B, 0);
             own_send_cursor = IR_HOME_TAKE(home_send_cursor, B, 1);
@@ -26474,109 +23541,33 @@ IR_OUTLINED_JIT_ENTRY(Cold_Send_Virtual_Failed)
             old_completed = IR_HOME_LOAD(home_completed, A, 0);
             IR_HOME_WRITE(home_completed, A, 0, rv);
             _PyValue_CheckHome(*home_completed);
-            ROP_TAIL_CLOSE(a_owned0, rop_Send_Virtual_Tail1_0);
-            ROP_TAIL_CLOSE(a_owned1, rop_Send_Virtual_Tail1_1);
-            ROP_TAIL_CLOSE(own_send_receiver, rop_Send_Virtual_Tail1_2);
-            ROP_TAIL_CLOSE(own_send_cursor, rop_Send_Virtual_Tail1_3);
-            ROP_TAIL_CLOSE(own_send_value, rop_Send_Virtual_Tail1_4);
-            ROP_TAIL_CLOSE(old_completed, rop_Send_Virtual_Tail1_5);
+            ROP_TAIL_CLOSE(own_send_receiver, rop_Send_Virtual_Tail1_0);
+            ROP_TAIL_CLOSE(own_send_cursor, rop_Send_Virtual_Tail1_1);
+            ROP_TAIL_CLOSE(own_send_value, rop_Send_Virtual_Tail1_2);
+            ROP_TAIL_CLOSE(old_completed, rop_Send_Virtual_Tail1_3);
             ROP_EXIT_DRAIN_TO((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             rop_Send_Virtual_Tail1_0:
-            ROP_TAIL_PARK_FIRST(a_owned0);
+            ROP_TAIL_PARK_FIRST(own_send_receiver);
             goto rop_Send_Virtual_Tail1_Rest1;
             rop_Send_Virtual_Tail1_1:
-            ROP_TAIL_PARK_FIRST(a_owned1);
+            ROP_TAIL_PARK_FIRST(own_send_cursor);
             goto rop_Send_Virtual_Tail1_Rest2;
             rop_Send_Virtual_Tail1_2:
-            ROP_TAIL_PARK_FIRST(own_send_receiver);
+            ROP_TAIL_PARK_FIRST(own_send_value);
             goto rop_Send_Virtual_Tail1_Rest3;
             rop_Send_Virtual_Tail1_3:
-            ROP_TAIL_PARK_FIRST(own_send_cursor);
-            goto rop_Send_Virtual_Tail1_Rest4;
-            rop_Send_Virtual_Tail1_4:
-            ROP_TAIL_PARK_FIRST(own_send_value);
-            goto rop_Send_Virtual_Tail1_Rest5;
-            rop_Send_Virtual_Tail1_5:
             ROP_TAIL_PARK_FIRST(old_completed);
-            goto rop_Send_Virtual_Tail1_Rest6;
+            goto rop_Send_Virtual_Tail1_Rest4;
             rop_Send_Virtual_Tail1_Rest1:
-            ROP_TAIL_PARK(a_owned1);
-            rop_Send_Virtual_Tail1_Rest2:
-            ROP_TAIL_PARK(own_send_receiver);
-            rop_Send_Virtual_Tail1_Rest3:
             ROP_TAIL_PARK(own_send_cursor);
-            rop_Send_Virtual_Tail1_Rest4:
+            rop_Send_Virtual_Tail1_Rest2:
             ROP_TAIL_PARK(own_send_value);
-            rop_Send_Virtual_Tail1_Rest5:
+            rop_Send_Virtual_Tail1_Rest3:
             ROP_TAIL_PARK(old_completed);
-            rop_Send_Virtual_Tail1_Rest6:
+            rop_Send_Virtual_Tail1_Rest4:
             ROP_TAIL_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
         }
-
-typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
-    PyValueBorrow a_view2;
-    PyValue a_owned2;
-} rop_in_Cold_Send_AsyncGen_Failed;
-static_assert(sizeof(rop_in_Cold_Send_AsyncGen_Failed) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
-#ifndef IR_JIT_STENCILS
-IR_OUTLINED_FN(Cold_Send_AsyncGen_Failed);
-#endif
-
-#ifndef IR_JIT_STENCILS
-IR_OUTLINED_FN(Cold_Send_AsyncGen_Failed) {
-    // Send.AsyncGen: the cold region from rop_Send_AsyncGen_Failed
-    int opcode = ROP_HANDLER_Send_AsyncGen;
-    (void)opcode;
-    _PyIRWord *const this_instr = next_instr;
-    (void)this_instr;
-    next_instr += 1;
-    PyValue *const home_send_receiver = &IR_SLOT(IR_B(ir_word));
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
-    PyValue *const home_send_cursor = &IR_SLOT((IR_B(ir_word) + 1));
-    PyValueBorrow a_view2;
-    PyValue a_owned2;
-    PyValue *const home_send_value = &IR_SLOT((IR_B(ir_word) + 2));
-    PyValue out1;
-    _PyStatusValue ret2;
-    PyValue arg3;
-    PyValue arg4;
-    PyValue old_send_cursor;
-    PyValue old_send_value;
-    _PyRopAnchors a_all5;
-    _PyRopSrcs srcs6;
-    PyValue own_send_receiver = PyValue_NULL;
-    PyValue own_send_cursor = PyValue_NULL;
-    PyValue own_send_value = PyValue_NULL;
-    PyValue old_completed;
-    PyValue *const home_completed = &IR_SLOT(IR_A(ir_word));
-    PyValue y;
-    PyValue nc;
-    PyValue rv;
-    { const rop_in_Cold_Send_AsyncGen_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_Send_AsyncGen_Failed);
-      a_view0 = ir_in->a_view0;
-      a_owned0 = ir_in->a_owned0;
-      a_view1 = ir_in->a_view1;
-      a_owned1 = ir_in->a_owned1;
-      a_view2 = ir_in->a_view2;
-      a_owned2 = ir_in->a_owned2;
-    }
-    goto rop_Send_AsyncGen_Failed;
-    rop_Send_AsyncGen_Failed:
-    a_all5 = (_PyRopAnchors){3, {a_view0, a_view1, a_view2}, {a_owned0, a_owned1, a_owned2}};
-    srcs6 = (_PyRopSrcs){frame, 0, {}, {}};
-    _PyRop_RetireFailedCall(&a_all5, &srcs6);
-    PROCESS_ERROR_AT(RAISE, 166, this_instr);
-}
-IR_OUTLINED_JIT_ENTRY(Cold_Send_AsyncGen_Failed)
-#endif
 
         TARGET(Send_AsyncGen) {
             // Send.AsyncGen (split)
@@ -26588,22 +23579,17 @@ IR_OUTLINED_JIT_ENTRY(Cold_Send_AsyncGen_Failed)
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_Send_AsyncGen);
             PyValue *const home_send_receiver = &IR_SLOT(IR_B(ir_word));
-            PyValueBorrow a_view0;
-            PyValue a_owned0;
-            PyValueBorrow a_view1;
-            PyValue a_owned1;
+            PyValueBorrow a0;
             PyValue *const home_send_cursor = &IR_SLOT((IR_B(ir_word) + 1));
-            PyValueBorrow a_view2;
-            PyValue a_owned2;
+            PyValueBorrow a1;
             PyValue *const home_send_value = &IR_SLOT((IR_B(ir_word) + 2));
+            PyValueBorrow a2;
             PyValue out1;
             _PyStatusValue ret2;
             PyValue arg3;
             PyValue arg4;
             PyValue old_send_cursor;
             PyValue old_send_value;
-            _PyRopAnchors a_all5;
-            _PyRopSrcs srcs6;
             PyValue own_send_receiver = PyValue_NULL;
             PyValue own_send_cursor = PyValue_NULL;
             PyValue own_send_value = PyValue_NULL;
@@ -26615,15 +23601,12 @@ IR_OUTLINED_JIT_ENTRY(Cold_Send_AsyncGen_Failed)
             if (!_PyRop_IsAsyncGenASend(PyValue_Borrow(IR_HOME_LOAD(home_send_receiver, B, 0)))) {
                 JUMP_TO_PREDICTED(Send_Generic);
             }
-            a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_send_receiver, B, 0));
-            a_owned0 = PyValue_NULL;
-            a_view1 = PyValue_Borrow(IR_HOME_LOAD(home_send_cursor, B, 1));
-            a_owned1 = PyValue_NULL;
-            a_view2 = PyValue_Borrow(IR_HOME_LOAD(home_send_value, B, 2));
-            a_owned2 = PyValue_NULL;
+            a0 = PyValue_Borrow(IR_HOME_LOAD(home_send_receiver, B, 0));
+            a1 = PyValue_Borrow(IR_HOME_LOAD(home_send_cursor, B, 1));
+            a2 = PyValue_Borrow(IR_HOME_LOAD(home_send_value, B, 2));
             IR_PUBLISH_IP();
             IR_STUB_ESCAPE();
-            ret2 = _PyRop_SendStep(tstate, frame, a_view0, a_view1, a_view2, &out1);
+            ret2 = _PyRop_SendStep(tstate, frame, a0, a1, a2, &out1);
             if (ret2.status == 0) {
                 rv = ret2.value;
                 goto rop_Send_AsyncGen_Done;
@@ -26641,48 +23624,22 @@ IR_OUTLINED_JIT_ENTRY(Cold_Send_AsyncGen_Failed)
             _PyValue_CheckTemp(*home_send_cursor);
             IR_HOME_WRITE(home_send_value, B, 2, y);
             _PyValue_CheckHome(*home_send_value);
-            ROP_TAIL_CLOSE(a_owned0, rop_Send_AsyncGen_Tail0_0);
-            ROP_TAIL_CLOSE(a_owned1, rop_Send_AsyncGen_Tail0_1);
-            ROP_TAIL_CLOSE(a_owned2, rop_Send_AsyncGen_Tail0_2);
-            ROP_TAIL_CLOSE(old_send_cursor, rop_Send_AsyncGen_Tail0_3);
-            ROP_TAIL_CLOSE(old_send_value, rop_Send_AsyncGen_Tail0_4);
+            ROP_TAIL_CLOSE(old_send_cursor, rop_Send_AsyncGen_Tail0_0);
+            ROP_TAIL_CLOSE(old_send_value, rop_Send_AsyncGen_Tail0_1);
             ROP_EXIT_DRAIN();
             DISPATCH();
             rop_Send_AsyncGen_Tail0_0:
-            ROP_TAIL_PARK_FIRST(a_owned0);
+            ROP_TAIL_PARK_FIRST(old_send_cursor);
             goto rop_Send_AsyncGen_Tail0_Rest1;
             rop_Send_AsyncGen_Tail0_1:
-            ROP_TAIL_PARK_FIRST(a_owned1);
-            goto rop_Send_AsyncGen_Tail0_Rest2;
-            rop_Send_AsyncGen_Tail0_2:
-            ROP_TAIL_PARK_FIRST(a_owned2);
-            goto rop_Send_AsyncGen_Tail0_Rest3;
-            rop_Send_AsyncGen_Tail0_3:
-            ROP_TAIL_PARK_FIRST(old_send_cursor);
-            goto rop_Send_AsyncGen_Tail0_Rest4;
-            rop_Send_AsyncGen_Tail0_4:
             ROP_TAIL_PARK_FIRST(old_send_value);
-            goto rop_Send_AsyncGen_Tail0_Rest5;
+            goto rop_Send_AsyncGen_Tail0_Rest2;
             rop_Send_AsyncGen_Tail0_Rest1:
-            ROP_TAIL_PARK(a_owned1);
-            rop_Send_AsyncGen_Tail0_Rest2:
-            ROP_TAIL_PARK(a_owned2);
-            rop_Send_AsyncGen_Tail0_Rest3:
-            ROP_TAIL_PARK(old_send_cursor);
-            rop_Send_AsyncGen_Tail0_Rest4:
             ROP_TAIL_PARK(old_send_value);
-            rop_Send_AsyncGen_Tail0_Rest5:
+            rop_Send_AsyncGen_Tail0_Rest2:
             ROP_TAIL_DISPATCH();
             rop_Send_AsyncGen_Failed:
-            { rop_in_Cold_Send_AsyncGen_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_Send_AsyncGen_Failed);
-              ir_in->a_view0 = a_view0;
-              ir_in->a_owned0 = a_owned0;
-              ir_in->a_view1 = a_view1;
-              ir_in->a_owned1 = a_owned1;
-              ir_in->a_view2 = a_view2;
-              ir_in->a_owned2 = a_owned2;
-            }
-            IR_OUTLINE_GOTO(Cold_Send_AsyncGen_Failed);
+            PROCESS_ERROR_AT(RAISE, 166, this_instr);
             rop_Send_AsyncGen_Done:
             own_send_receiver = IR_HOME_TAKE(home_send_receiver, B, 0);
             own_send_cursor = IR_HOME_TAKE(home_send_cursor, B, 1);
@@ -26690,206 +23647,36 @@ IR_OUTLINED_JIT_ENTRY(Cold_Send_AsyncGen_Failed)
             old_completed = IR_HOME_LOAD(home_completed, A, 0);
             IR_HOME_WRITE(home_completed, A, 0, rv);
             _PyValue_CheckHome(*home_completed);
-            ROP_TAIL_CLOSE(a_owned0, rop_Send_AsyncGen_Tail1_0);
-            ROP_TAIL_CLOSE(a_owned1, rop_Send_AsyncGen_Tail1_1);
-            ROP_TAIL_CLOSE(a_owned2, rop_Send_AsyncGen_Tail1_2);
-            ROP_TAIL_CLOSE(own_send_receiver, rop_Send_AsyncGen_Tail1_3);
-            ROP_TAIL_CLOSE(own_send_cursor, rop_Send_AsyncGen_Tail1_4);
-            ROP_TAIL_CLOSE(own_send_value, rop_Send_AsyncGen_Tail1_5);
-            ROP_TAIL_CLOSE(old_completed, rop_Send_AsyncGen_Tail1_6);
+            ROP_TAIL_CLOSE(own_send_receiver, rop_Send_AsyncGen_Tail1_0);
+            ROP_TAIL_CLOSE(own_send_cursor, rop_Send_AsyncGen_Tail1_1);
+            ROP_TAIL_CLOSE(own_send_value, rop_Send_AsyncGen_Tail1_2);
+            ROP_TAIL_CLOSE(old_completed, rop_Send_AsyncGen_Tail1_3);
             ROP_EXIT_DRAIN_TO((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             rop_Send_AsyncGen_Tail1_0:
-            ROP_TAIL_PARK_FIRST(a_owned0);
+            ROP_TAIL_PARK_FIRST(own_send_receiver);
             goto rop_Send_AsyncGen_Tail1_Rest1;
             rop_Send_AsyncGen_Tail1_1:
-            ROP_TAIL_PARK_FIRST(a_owned1);
+            ROP_TAIL_PARK_FIRST(own_send_cursor);
             goto rop_Send_AsyncGen_Tail1_Rest2;
             rop_Send_AsyncGen_Tail1_2:
-            ROP_TAIL_PARK_FIRST(a_owned2);
+            ROP_TAIL_PARK_FIRST(own_send_value);
             goto rop_Send_AsyncGen_Tail1_Rest3;
             rop_Send_AsyncGen_Tail1_3:
-            ROP_TAIL_PARK_FIRST(own_send_receiver);
-            goto rop_Send_AsyncGen_Tail1_Rest4;
-            rop_Send_AsyncGen_Tail1_4:
-            ROP_TAIL_PARK_FIRST(own_send_cursor);
-            goto rop_Send_AsyncGen_Tail1_Rest5;
-            rop_Send_AsyncGen_Tail1_5:
-            ROP_TAIL_PARK_FIRST(own_send_value);
-            goto rop_Send_AsyncGen_Tail1_Rest6;
-            rop_Send_AsyncGen_Tail1_6:
             ROP_TAIL_PARK_FIRST(old_completed);
-            goto rop_Send_AsyncGen_Tail1_Rest7;
+            goto rop_Send_AsyncGen_Tail1_Rest4;
             rop_Send_AsyncGen_Tail1_Rest1:
-            ROP_TAIL_PARK(a_owned1);
-            rop_Send_AsyncGen_Tail1_Rest2:
-            ROP_TAIL_PARK(a_owned2);
-            rop_Send_AsyncGen_Tail1_Rest3:
-            ROP_TAIL_PARK(own_send_receiver);
-            rop_Send_AsyncGen_Tail1_Rest4:
             ROP_TAIL_PARK(own_send_cursor);
-            rop_Send_AsyncGen_Tail1_Rest5:
+            rop_Send_AsyncGen_Tail1_Rest2:
             ROP_TAIL_PARK(own_send_value);
-            rop_Send_AsyncGen_Tail1_Rest6:
+            rop_Send_AsyncGen_Tail1_Rest3:
             ROP_TAIL_PARK(old_completed);
-            rop_Send_AsyncGen_Tail1_Rest7:
+            rop_Send_AsyncGen_Tail1_Rest4:
             ROP_TAIL_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
         }
 
-typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
-    PyValueBorrow a_view2;
-    PyValue a_owned2;
-} rop_in_Cold_Send_Observed_Failed;
-static_assert(sizeof(rop_in_Cold_Send_Observed_Failed) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
-#ifndef IR_JIT_STENCILS
-IR_OUTLINED_FN(Cold_Send_Observed_Failed);
-#endif
-
-typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
-    PyValueBorrow a_view2;
-    PyValue a_owned2;
-} rop_in_Cold_Send_Observed_StopFailed;
-static_assert(sizeof(rop_in_Cold_Send_Observed_StopFailed) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
-#ifndef IR_JIT_STENCILS
-IR_OUTLINED_FN(Cold_Send_Observed_StopFailed);
-#endif
-
-typedef struct __attribute__((__may_alias__)) {
-    PyValue a_owned0;
-    PyValue a_owned1;
-    PyValue a_owned2;
-} rop_in_Cold_Send_Observed_Moved;
-static_assert(sizeof(rop_in_Cold_Send_Observed_Moved) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 #ifndef IR_JIT_STENCILS
 IR_OUTLINED_FN(Cold_Send_Observed_Moved);
-#endif
-
-#ifndef IR_JIT_STENCILS
-IR_OUTLINED_FN(Cold_Send_Observed_Failed) {
-    // Send.Observed: the cold region from rop_Send_Observed_Failed
-    int opcode = ROP_HANDLER_Send_Observed;
-    (void)opcode;
-    _PyIRWord *const this_instr = next_instr;
-    (void)this_instr;
-    next_instr += 1;
-    PyValue *const home_send_receiver = &IR_SLOT(IR_B(ir_word));
-    PyValue *const home_send_value = &IR_SLOT((IR_B(ir_word) + 2));
-    bool won;
-    PyValueBorrow g;
-    PyValue sent;
-    _PyInterpreterFrame * c;
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
-    PyValue *const home_send_cursor = &IR_SLOT((IR_B(ir_word) + 1));
-    PyValueBorrow a_view2;
-    PyValue a_owned2;
-    PyValue out1;
-    _PyStatusValue ret2;
-    PyValue arg3;
-    PyValue arg4;
-    PyValue old_send_cursor;
-    PyValue old_send_value;
-    _PyRopAnchors a_all5;
-    _PyRopSrcs srcs6;
-    _PyStatusValue ret7;
-    PyValue own_send_receiver = PyValue_NULL;
-    PyValue own_send_cursor = PyValue_NULL;
-    PyValue own_send_value = PyValue_NULL;
-    PyValue old_completed;
-    PyValue *const home_completed = &IR_SLOT(IR_A(ir_word));
-    int ret8;
-    _PyRopAnchors a_all9;
-    _PyRopSrcs srcs10;
-    PyValue y;
-    PyValue nc;
-    PyValue rv;
-    PyValue w;
-    { const rop_in_Cold_Send_Observed_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_Send_Observed_Failed);
-      a_view0 = ir_in->a_view0;
-      a_owned0 = ir_in->a_owned0;
-      a_view1 = ir_in->a_view1;
-      a_owned1 = ir_in->a_owned1;
-      a_view2 = ir_in->a_view2;
-      a_owned2 = ir_in->a_owned2;
-    }
-    goto rop_Send_Observed_Failed;
-    rop_Send_Observed_Failed:
-    a_all5 = (_PyRopAnchors){3, {a_view0, a_view1, a_view2}, {a_owned0, a_owned1, a_owned2}};
-    srcs6 = (_PyRopSrcs){frame, 0, {}, {}};
-    _PyRop_RetireFailedCall(&a_all5, &srcs6);
-    PROCESS_ERROR_AT(RAISE, 166, this_instr);
-}
-IR_OUTLINED_JIT_ENTRY(Cold_Send_Observed_Failed)
-#endif
-
-#ifndef IR_JIT_STENCILS
-IR_OUTLINED_FN(Cold_Send_Observed_StopFailed) {
-    // Send.Observed: the cold region from rop_Send_Observed_StopFailed
-    int opcode = ROP_HANDLER_Send_Observed;
-    (void)opcode;
-    _PyIRWord *const this_instr = next_instr;
-    (void)this_instr;
-    next_instr += 1;
-    PyValue *const home_send_receiver = &IR_SLOT(IR_B(ir_word));
-    PyValue *const home_send_value = &IR_SLOT((IR_B(ir_word) + 2));
-    bool won;
-    PyValueBorrow g;
-    PyValue sent;
-    _PyInterpreterFrame * c;
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
-    PyValue *const home_send_cursor = &IR_SLOT((IR_B(ir_word) + 1));
-    PyValueBorrow a_view2;
-    PyValue a_owned2;
-    PyValue out1;
-    _PyStatusValue ret2;
-    PyValue arg3;
-    PyValue arg4;
-    PyValue old_send_cursor;
-    PyValue old_send_value;
-    _PyRopAnchors a_all5;
-    _PyRopSrcs srcs6;
-    _PyStatusValue ret7;
-    PyValue own_send_receiver = PyValue_NULL;
-    PyValue own_send_cursor = PyValue_NULL;
-    PyValue own_send_value = PyValue_NULL;
-    PyValue old_completed;
-    PyValue *const home_completed = &IR_SLOT(IR_A(ir_word));
-    int ret8;
-    _PyRopAnchors a_all9;
-    _PyRopSrcs srcs10;
-    PyValue y;
-    PyValue nc;
-    PyValue rv;
-    PyValue w;
-    { const rop_in_Cold_Send_Observed_StopFailed *ir_in = IR_OUTLINE_IN(rop_in_Cold_Send_Observed_StopFailed);
-      a_view0 = ir_in->a_view0;
-      a_owned0 = ir_in->a_owned0;
-      a_view1 = ir_in->a_view1;
-      a_owned1 = ir_in->a_owned1;
-      a_view2 = ir_in->a_view2;
-      a_owned2 = ir_in->a_owned2;
-    }
-    goto rop_Send_Observed_StopFailed;
-    rop_Send_Observed_StopFailed:
-    a_all9 = (_PyRopAnchors){3, {a_view0, a_view1, a_view2}, {a_owned0, a_owned1, a_owned2}};
-    srcs10 = (_PyRopSrcs){frame, 0, {}, {}};
-    _PyRop_RetireFailedCall(&a_all9, &srcs10);
-    PROCESS_ERROR_AT(RAISE, 166, this_instr);
-}
-IR_OUTLINED_JIT_ENTRY(Cold_Send_Observed_StopFailed)
 #endif
 
 #ifndef IR_JIT_STENCILS
@@ -26906,47 +23693,32 @@ IR_OUTLINED_FN(Cold_Send_Observed_Moved) {
     PyValueBorrow g;
     PyValue sent;
     _PyInterpreterFrame * c;
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
+    PyValueBorrow a0;
     PyValue *const home_send_cursor = &IR_SLOT((IR_B(ir_word) + 1));
-    PyValueBorrow a_view2;
-    PyValue a_owned2;
+    PyValueBorrow a1;
+    PyValueBorrow a2;
     PyValue out1;
     _PyStatusValue ret2;
     PyValue arg3;
     PyValue arg4;
     PyValue old_send_cursor;
     PyValue old_send_value;
-    _PyRopAnchors a_all5;
-    _PyRopSrcs srcs6;
-    _PyStatusValue ret7;
+    _PyStatusValue ret5;
     PyValue own_send_receiver = PyValue_NULL;
     PyValue own_send_cursor = PyValue_NULL;
     PyValue own_send_value = PyValue_NULL;
     PyValue old_completed;
     PyValue *const home_completed = &IR_SLOT(IR_A(ir_word));
-    int ret8;
-    _PyRopAnchors a_all9;
-    _PyRopSrcs srcs10;
+    int ret6;
     PyValue y;
     PyValue nc;
     PyValue rv;
     PyValue w;
-    { const rop_in_Cold_Send_Observed_Moved *ir_in = IR_OUTLINE_IN(rop_in_Cold_Send_Observed_Moved);
-      a_owned0 = ir_in->a_owned0;
-      a_owned1 = ir_in->a_owned1;
-      a_owned2 = ir_in->a_owned2;
-    }
     goto rop_Send_Observed_Moved;
     rop_Send_Observed_Moved:
     own_send_receiver = IR_HOME_TAKE(home_send_receiver, B, 0);
     own_send_cursor = IR_HOME_TAKE(home_send_cursor, B, 1);
     own_send_value = IR_HOME_TAKE(home_send_value, B, 2);
-    _PyValue_XCloseDraining(a_owned0);
-    _PyValue_XCloseDraining(a_owned1);
-    _PyValue_XCloseDraining(a_owned2);
     _PyValue_XCloseDraining(own_send_receiver);
     _PyValue_XCloseDraining(own_send_cursor);
     _PyValue_XCloseDraining(own_send_value);
@@ -26971,30 +23743,23 @@ IR_OUTLINED_JIT_ENTRY(Cold_Send_Observed_Moved)
             PyValueBorrow g;
             PyValue sent;
             _PyInterpreterFrame * c;
-            PyValueBorrow a_view0;
-            PyValue a_owned0;
-            PyValueBorrow a_view1;
-            PyValue a_owned1;
+            PyValueBorrow a0;
             PyValue *const home_send_cursor = &IR_SLOT((IR_B(ir_word) + 1));
-            PyValueBorrow a_view2;
-            PyValue a_owned2;
+            PyValueBorrow a1;
+            PyValueBorrow a2;
             PyValue out1;
             _PyStatusValue ret2;
             PyValue arg3;
             PyValue arg4;
             PyValue old_send_cursor;
             PyValue old_send_value;
-            _PyRopAnchors a_all5;
-            _PyRopSrcs srcs6;
-            _PyStatusValue ret7;
+            _PyStatusValue ret5;
             PyValue own_send_receiver = PyValue_NULL;
             PyValue own_send_cursor = PyValue_NULL;
             PyValue own_send_value = PyValue_NULL;
             PyValue old_completed;
             PyValue *const home_completed = &IR_SLOT(IR_A(ir_word));
-            int ret8;
-            _PyRopAnchors a_all9;
-            _PyRopSrcs srcs10;
+            int ret6;
             PyValue y;
             PyValue nc;
             PyValue rv;
@@ -27011,15 +23776,12 @@ IR_OUTLINED_JIT_ENTRY(Cold_Send_Observed_Moved)
             c = _PyRop_EnterClaimed(tstate, frame, g, sent);
             ROP_ENTER(c, (IR_B(ir_word) + 2));
             rop_Send_Observed_Step:
-            a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_send_receiver, B, 0));
-            a_owned0 = PyValue_NULL;
-            a_view1 = PyValue_Borrow(IR_HOME_LOAD(home_send_cursor, B, 1));
-            a_owned1 = PyValue_NULL;
-            a_view2 = PyValue_Borrow(IR_HOME_LOAD(home_send_value, B, 2));
-            a_owned2 = PyValue_NULL;
+            a0 = PyValue_Borrow(IR_HOME_LOAD(home_send_receiver, B, 0));
+            a1 = PyValue_Borrow(IR_HOME_LOAD(home_send_cursor, B, 1));
+            a2 = PyValue_Borrow(IR_HOME_LOAD(home_send_value, B, 2));
             IR_PUBLISH_IP();
             IR_STUB_ESCAPE();
-            ret2 = _PyRop_SendStep(tstate, frame, a_view0, a_view1, a_view2, &out1);
+            ret2 = _PyRop_SendStep(tstate, frame, a0, a1, a2, &out1);
             if (ret2.status == 0) {
                 rv = ret2.value;
                 goto rop_Send_Observed_Done;
@@ -27037,97 +23799,55 @@ IR_OUTLINED_JIT_ENTRY(Cold_Send_Observed_Moved)
             _PyValue_CheckTemp(*home_send_cursor);
             IR_HOME_WRITE(home_send_value, B, 2, y);
             _PyValue_CheckHome(*home_send_value);
-            ROP_TAIL_CLOSE(a_owned0, rop_Send_Observed_Tail0_0);
-            ROP_TAIL_CLOSE(a_owned1, rop_Send_Observed_Tail0_1);
-            ROP_TAIL_CLOSE(a_owned2, rop_Send_Observed_Tail0_2);
-            ROP_TAIL_CLOSE(old_send_cursor, rop_Send_Observed_Tail0_3);
-            ROP_TAIL_CLOSE(old_send_value, rop_Send_Observed_Tail0_4);
+            ROP_TAIL_CLOSE(old_send_cursor, rop_Send_Observed_Tail0_0);
+            ROP_TAIL_CLOSE(old_send_value, rop_Send_Observed_Tail0_1);
             ROP_EXIT_DRAIN();
             DISPATCH();
             rop_Send_Observed_Tail0_0:
-            ROP_TAIL_PARK_FIRST(a_owned0);
+            ROP_TAIL_PARK_FIRST(old_send_cursor);
             goto rop_Send_Observed_Tail0_Rest1;
             rop_Send_Observed_Tail0_1:
-            ROP_TAIL_PARK_FIRST(a_owned1);
-            goto rop_Send_Observed_Tail0_Rest2;
-            rop_Send_Observed_Tail0_2:
-            ROP_TAIL_PARK_FIRST(a_owned2);
-            goto rop_Send_Observed_Tail0_Rest3;
-            rop_Send_Observed_Tail0_3:
-            ROP_TAIL_PARK_FIRST(old_send_cursor);
-            goto rop_Send_Observed_Tail0_Rest4;
-            rop_Send_Observed_Tail0_4:
             ROP_TAIL_PARK_FIRST(old_send_value);
-            goto rop_Send_Observed_Tail0_Rest5;
+            goto rop_Send_Observed_Tail0_Rest2;
             rop_Send_Observed_Tail0_Rest1:
-            ROP_TAIL_PARK(a_owned1);
-            rop_Send_Observed_Tail0_Rest2:
-            ROP_TAIL_PARK(a_owned2);
-            rop_Send_Observed_Tail0_Rest3:
-            ROP_TAIL_PARK(old_send_cursor);
-            rop_Send_Observed_Tail0_Rest4:
             ROP_TAIL_PARK(old_send_value);
-            rop_Send_Observed_Tail0_Rest5:
+            rop_Send_Observed_Tail0_Rest2:
             ROP_TAIL_DISPATCH();
             rop_Send_Observed_Failed:
-            { rop_in_Cold_Send_Observed_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_Send_Observed_Failed);
-              ir_in->a_view0 = a_view0;
-              ir_in->a_owned0 = a_owned0;
-              ir_in->a_view1 = a_view1;
-              ir_in->a_owned1 = a_owned1;
-              ir_in->a_view2 = a_view2;
-              ir_in->a_owned2 = a_owned2;
-            }
-            IR_OUTLINE_GOTO(Cold_Send_Observed_Failed);
+            PROCESS_ERROR_AT(RAISE, 166, this_instr);
             rop_Send_Observed_Done:
             IR_STUB_ESCAPE();
-            ret7 = _PyRop_SendStopEvent(tstate, frame, this_instr, a_view0, rv);
-            if (ret7.status > 0) {
+            ret5 = _PyRop_SendStopEvent(tstate, frame, this_instr, a0, rv);
+            if (ret5.status > 0) {
                 goto rop_Send_Observed_Moved;
             }
-            if (ret7.status < 0) {
+            if (ret5.status < 0) {
                 goto rop_Send_Observed_StopFailed;
             }
-            w = ret7.value;
+            w = ret5.value;
             own_send_receiver = IR_HOME_TAKE(home_send_receiver, B, 0);
             own_send_cursor = IR_HOME_TAKE(home_send_cursor, B, 1);
             own_send_value = IR_HOME_TAKE(home_send_value, B, 2);
             old_completed = IR_HOME_LOAD(home_completed, A, 0);
             IR_HOME_WRITE(home_completed, A, 0, w);
             _PyValue_CheckHome(*home_completed);
-            _PyValue_XCloseDraining(a_owned0);
-            _PyValue_XCloseDraining(a_owned1);
-            _PyValue_XCloseDraining(a_owned2);
             _PyValue_XCloseDraining(own_send_receiver);
             _PyValue_XCloseDraining(own_send_cursor);
             _PyValue_XCloseDraining(own_send_value);
             _PyValue_XCloseDraining(old_completed);
             IR_STUB_ESCAPE();
-            ret8 = _PyRop_SendExitEvent(tstate, frame, this_instr);
-            if (ret8 > 0) {
+            ret6 = _PyRop_SendExitEvent(tstate, frame, this_instr);
+            if (ret6 > 0) {
                 goto rop_Send_Observed_ExitMoved;
             }
-            if (ret8 < 0) {
+            if (ret6 < 0) {
                 goto rop_Send_Observed_ExitFailed;
             }
             ROP_EXIT_DRAIN_TO((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             rop_Send_Observed_StopFailed:
-            { rop_in_Cold_Send_Observed_StopFailed *ir_in = IR_OUTLINE_IN(rop_in_Cold_Send_Observed_StopFailed);
-              ir_in->a_view0 = a_view0;
-              ir_in->a_owned0 = a_owned0;
-              ir_in->a_view1 = a_view1;
-              ir_in->a_owned1 = a_owned1;
-              ir_in->a_view2 = a_view2;
-              ir_in->a_owned2 = a_owned2;
-            }
-            IR_OUTLINE_GOTO(Cold_Send_Observed_StopFailed);
+            PROCESS_ERROR_AT(RAISE, 166, this_instr);
             rop_Send_Observed_Moved:
-            { rop_in_Cold_Send_Observed_Moved *ir_in = IR_OUTLINE_IN(rop_in_Cold_Send_Observed_Moved);
-              ir_in->a_owned0 = a_owned0;
-              ir_in->a_owned1 = a_owned1;
-              ir_in->a_owned2 = a_owned2;
-            }
             IR_OUTLINE_GOTO(Cold_Send_Observed_Moved);
             rop_Send_Observed_ExitFailed:
             PROCESS_ERROR_AT(RAISE, 165, this_instr);
@@ -27772,13 +24492,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Send_Observed_Moved)
             ROP_TAIL_DISPATCH();
         }
 
-typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
-} rop_in_Cold_Contains_Set_set_test_at_origin1_Failed;
-static_assert(sizeof(rop_in_Cold_Contains_Set_set_test_at_origin1_Failed) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 #ifndef IR_JIT_STENCILS
 IR_OUTLINED_FN(Cold_Contains_Set_set_test_at_origin1_Failed);
 #endif
@@ -27792,31 +24505,21 @@ IR_OUTLINED_FN(Cold_Contains_Set_set_test_at_origin1_Failed) {
     (void)this_instr;
     next_instr += 2;
     PyValue *const home_container = &IR_SLOT(IR_C(ir_word));
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
     PyValue *const home_item = &IR_SLOT(IR_B(ir_word));
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
+    PyValueBorrow a0;
+    PyValueBorrow a1;
     int ret1;
     PyValue own_item = PyValue_NULL;
     PyValue own_container = PyValue_NULL;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-    _PyRopAnchors a_all2;
-    _PyRopSrcs srcs3;
+    _PyRopSrcs srcs2;
     PyValue z;
     bool set_test_at_origin1_hit;
-    { const rop_in_Cold_Contains_Set_set_test_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_Contains_Set_set_test_at_origin1_Failed);
-      a_view0 = ir_in->a_view0;
-      a_owned0 = ir_in->a_owned0;
-      a_view1 = ir_in->a_view1;
-      a_owned1 = ir_in->a_owned1;
-    }
     goto rop_Contains_Set_set_test_at_origin1_Failed;
     rop_Contains_Set_set_test_at_origin1_Failed:
-    a_all2 = (_PyRopAnchors){2, {a_view0, a_view1}, {a_owned0, a_owned1}};
-    srcs3 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_C), !!(ir_word & IR_F_LOCAL_B)}, {home_container, home_item}};
-    _PyRop_RetireFailedCall(&a_all2, &srcs3);
+    srcs2 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_C), !!(ir_word & IR_F_LOCAL_B)}, {home_container, home_item}};
+    _PyRop_RetireFailedCall(&srcs2);
     PROCESS_ERROR_AT(RAISE, 66, this_instr);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_Contains_Set_set_test_at_origin1_Failed)
@@ -27832,30 +24535,25 @@ IR_OUTLINED_JIT_ENTRY(Cold_Contains_Set_set_test_at_origin1_Failed)
             next_instr += 2;
             INSTRUCTION_STATS(ROP_HANDLER_Contains_Set);
             PyValue *const home_container = &IR_SLOT(IR_C(ir_word));
-            PyValueBorrow a_view0;
-            PyValue a_owned0;
             PyValue *const home_item = &IR_SLOT(IR_B(ir_word));
-            PyValueBorrow a_view1;
-            PyValue a_owned1;
+            PyValueBorrow a0;
+            PyValueBorrow a1;
             int ret1;
             PyValue own_item = PyValue_NULL;
             PyValue own_container = PyValue_NULL;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-            _PyRopAnchors a_all2;
-            _PyRopSrcs srcs3;
+            _PyRopSrcs srcs2;
             PyValue z;
             bool set_test_at_origin1_hit;
             if (!_PyRop_ExactAnySet(PyValue_Borrow(IR_HOME_LOAD(home_container, C, 0)))) {
                 JUMP_TO_PREDICTED(Contains_Generic);
             }
-            a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_item, B, 0));
-            a_owned0 = (ir_word & IR_F_LOCAL_B) ? PyValue_DUP(a_view0) : PyValue_NULL;
-            a_view1 = PyValue_Borrow(IR_HOME_LOAD(home_container, C, 0));
-            a_owned1 = (ir_word & IR_F_LOCAL_C) ? PyValue_DUP(a_view1) : PyValue_NULL;
+            a0 = PyValue_Borrow(IR_HOME_LOAD(home_item, B, 0));
+            a1 = PyValue_Borrow(IR_HOME_LOAD(home_container, C, 0));
             IR_PUBLISH_IP();
             IR_STUB_ESCAPE();
-            ret1 = _PyRop_SetContains(a_view1, a_view0);
+            ret1 = _PyRop_SetContains(a1, a0);
             if (ret1 == 0) {
                 goto rop_Contains_Set_set_test_at_origin1_No;
             }
@@ -27880,45 +24578,27 @@ IR_OUTLINED_JIT_ENTRY(Cold_Contains_Set_set_test_at_origin1_Failed)
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
-            ROP_TAIL_CLOSE(a_owned0, rop_Contains_Set_Tail0_0);
-            ROP_TAIL_CLOSE(a_owned1, rop_Contains_Set_Tail0_1);
-            ROP_TAIL_CLOSE(own_container, rop_Contains_Set_Tail0_2);
-            ROP_TAIL_CLOSE(own_item, rop_Contains_Set_Tail0_3);
-            ROP_TAIL_CLOSE(old_dst, rop_Contains_Set_Tail0_4);
+            ROP_TAIL_CLOSE(own_container, rop_Contains_Set_Tail0_0);
+            ROP_TAIL_CLOSE(own_item, rop_Contains_Set_Tail0_1);
+            ROP_TAIL_CLOSE(old_dst, rop_Contains_Set_Tail0_2);
             ROP_EXIT_DRAIN();
             DISPATCH();
             rop_Contains_Set_Tail0_0:
-            ROP_TAIL_PARK_FIRST(a_owned0);
+            ROP_TAIL_PARK_FIRST(own_container);
             goto rop_Contains_Set_Tail0_Rest1;
             rop_Contains_Set_Tail0_1:
-            ROP_TAIL_PARK_FIRST(a_owned1);
+            ROP_TAIL_PARK_FIRST(own_item);
             goto rop_Contains_Set_Tail0_Rest2;
             rop_Contains_Set_Tail0_2:
-            ROP_TAIL_PARK_FIRST(own_container);
-            goto rop_Contains_Set_Tail0_Rest3;
-            rop_Contains_Set_Tail0_3:
-            ROP_TAIL_PARK_FIRST(own_item);
-            goto rop_Contains_Set_Tail0_Rest4;
-            rop_Contains_Set_Tail0_4:
             ROP_TAIL_PARK_FIRST(old_dst);
-            goto rop_Contains_Set_Tail0_Rest5;
+            goto rop_Contains_Set_Tail0_Rest3;
             rop_Contains_Set_Tail0_Rest1:
-            ROP_TAIL_PARK(a_owned1);
-            rop_Contains_Set_Tail0_Rest2:
-            ROP_TAIL_PARK(own_container);
-            rop_Contains_Set_Tail0_Rest3:
             ROP_TAIL_PARK(own_item);
-            rop_Contains_Set_Tail0_Rest4:
+            rop_Contains_Set_Tail0_Rest2:
             ROP_TAIL_PARK(old_dst);
-            rop_Contains_Set_Tail0_Rest5:
+            rop_Contains_Set_Tail0_Rest3:
             ROP_TAIL_DISPATCH();
             rop_Contains_Set_set_test_at_origin1_Failed:
-            { rop_in_Cold_Contains_Set_set_test_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_Contains_Set_set_test_at_origin1_Failed);
-              ir_in->a_view0 = a_view0;
-              ir_in->a_owned0 = a_owned0;
-              ir_in->a_view1 = a_view1;
-              ir_in->a_owned1 = a_owned1;
-            }
             IR_OUTLINE_GOTO(Cold_Contains_Set_set_test_at_origin1_Failed);
             rop_Contains_Set_set_test_at_origin1_No:
             set_test_at_origin1_hit = false;
@@ -27928,13 +24608,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Contains_Set_set_test_at_origin1_Failed)
             goto rop_Contains_Set_Finish;
         }
 
-typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
-} rop_in_Cold_Contains_Dict_dict_test_at_origin1_Failed;
-static_assert(sizeof(rop_in_Cold_Contains_Dict_dict_test_at_origin1_Failed) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 #ifndef IR_JIT_STENCILS
 IR_OUTLINED_FN(Cold_Contains_Dict_dict_test_at_origin1_Failed);
 #endif
@@ -27948,31 +24621,21 @@ IR_OUTLINED_FN(Cold_Contains_Dict_dict_test_at_origin1_Failed) {
     (void)this_instr;
     next_instr += 2;
     PyValue *const home_container = &IR_SLOT(IR_C(ir_word));
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
     PyValue *const home_item = &IR_SLOT(IR_B(ir_word));
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
+    PyValueBorrow a0;
+    PyValueBorrow a1;
     int ret1;
     PyValue own_item = PyValue_NULL;
     PyValue own_container = PyValue_NULL;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-    _PyRopAnchors a_all2;
-    _PyRopSrcs srcs3;
+    _PyRopSrcs srcs2;
     PyValue z;
     bool dict_test_at_origin1_hit;
-    { const rop_in_Cold_Contains_Dict_dict_test_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_Contains_Dict_dict_test_at_origin1_Failed);
-      a_view0 = ir_in->a_view0;
-      a_owned0 = ir_in->a_owned0;
-      a_view1 = ir_in->a_view1;
-      a_owned1 = ir_in->a_owned1;
-    }
     goto rop_Contains_Dict_dict_test_at_origin1_Failed;
     rop_Contains_Dict_dict_test_at_origin1_Failed:
-    a_all2 = (_PyRopAnchors){2, {a_view0, a_view1}, {a_owned0, a_owned1}};
-    srcs3 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_C), !!(ir_word & IR_F_LOCAL_B)}, {home_container, home_item}};
-    _PyRop_RetireFailedCall(&a_all2, &srcs3);
+    srcs2 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_C), !!(ir_word & IR_F_LOCAL_B)}, {home_container, home_item}};
+    _PyRop_RetireFailedCall(&srcs2);
     PROCESS_ERROR_AT(RAISE, 66, this_instr);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_Contains_Dict_dict_test_at_origin1_Failed)
@@ -27988,30 +24651,25 @@ IR_OUTLINED_JIT_ENTRY(Cold_Contains_Dict_dict_test_at_origin1_Failed)
             next_instr += 2;
             INSTRUCTION_STATS(ROP_HANDLER_Contains_Dict);
             PyValue *const home_container = &IR_SLOT(IR_C(ir_word));
-            PyValueBorrow a_view0;
-            PyValue a_owned0;
             PyValue *const home_item = &IR_SLOT(IR_B(ir_word));
-            PyValueBorrow a_view1;
-            PyValue a_owned1;
+            PyValueBorrow a0;
+            PyValueBorrow a1;
             int ret1;
             PyValue own_item = PyValue_NULL;
             PyValue own_container = PyValue_NULL;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-            _PyRopAnchors a_all2;
-            _PyRopSrcs srcs3;
+            _PyRopSrcs srcs2;
             PyValue z;
             bool dict_test_at_origin1_hit;
             if (!_PyRop_ExactAnyDict(PyValue_Borrow(IR_HOME_LOAD(home_container, C, 0)))) {
                 JUMP_TO_PREDICTED(Contains_Generic);
             }
-            a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_item, B, 0));
-            a_owned0 = (ir_word & IR_F_LOCAL_B) ? PyValue_DUP(a_view0) : PyValue_NULL;
-            a_view1 = PyValue_Borrow(IR_HOME_LOAD(home_container, C, 0));
-            a_owned1 = (ir_word & IR_F_LOCAL_C) ? PyValue_DUP(a_view1) : PyValue_NULL;
+            a0 = PyValue_Borrow(IR_HOME_LOAD(home_item, B, 0));
+            a1 = PyValue_Borrow(IR_HOME_LOAD(home_container, C, 0));
             IR_PUBLISH_IP();
             IR_STUB_ESCAPE();
-            ret1 = _PyRop_DictContains(a_view1, a_view0);
+            ret1 = _PyRop_DictContains(a1, a0);
             if (ret1 == 0) {
                 goto rop_Contains_Dict_dict_test_at_origin1_No;
             }
@@ -28036,45 +24694,27 @@ IR_OUTLINED_JIT_ENTRY(Cold_Contains_Dict_dict_test_at_origin1_Failed)
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
-            ROP_TAIL_CLOSE(a_owned0, rop_Contains_Dict_Tail0_0);
-            ROP_TAIL_CLOSE(a_owned1, rop_Contains_Dict_Tail0_1);
-            ROP_TAIL_CLOSE(own_container, rop_Contains_Dict_Tail0_2);
-            ROP_TAIL_CLOSE(own_item, rop_Contains_Dict_Tail0_3);
-            ROP_TAIL_CLOSE(old_dst, rop_Contains_Dict_Tail0_4);
+            ROP_TAIL_CLOSE(own_container, rop_Contains_Dict_Tail0_0);
+            ROP_TAIL_CLOSE(own_item, rop_Contains_Dict_Tail0_1);
+            ROP_TAIL_CLOSE(old_dst, rop_Contains_Dict_Tail0_2);
             ROP_EXIT_DRAIN();
             DISPATCH();
             rop_Contains_Dict_Tail0_0:
-            ROP_TAIL_PARK_FIRST(a_owned0);
+            ROP_TAIL_PARK_FIRST(own_container);
             goto rop_Contains_Dict_Tail0_Rest1;
             rop_Contains_Dict_Tail0_1:
-            ROP_TAIL_PARK_FIRST(a_owned1);
+            ROP_TAIL_PARK_FIRST(own_item);
             goto rop_Contains_Dict_Tail0_Rest2;
             rop_Contains_Dict_Tail0_2:
-            ROP_TAIL_PARK_FIRST(own_container);
-            goto rop_Contains_Dict_Tail0_Rest3;
-            rop_Contains_Dict_Tail0_3:
-            ROP_TAIL_PARK_FIRST(own_item);
-            goto rop_Contains_Dict_Tail0_Rest4;
-            rop_Contains_Dict_Tail0_4:
             ROP_TAIL_PARK_FIRST(old_dst);
-            goto rop_Contains_Dict_Tail0_Rest5;
+            goto rop_Contains_Dict_Tail0_Rest3;
             rop_Contains_Dict_Tail0_Rest1:
-            ROP_TAIL_PARK(a_owned1);
-            rop_Contains_Dict_Tail0_Rest2:
-            ROP_TAIL_PARK(own_container);
-            rop_Contains_Dict_Tail0_Rest3:
             ROP_TAIL_PARK(own_item);
-            rop_Contains_Dict_Tail0_Rest4:
+            rop_Contains_Dict_Tail0_Rest2:
             ROP_TAIL_PARK(old_dst);
-            rop_Contains_Dict_Tail0_Rest5:
+            rop_Contains_Dict_Tail0_Rest3:
             ROP_TAIL_DISPATCH();
             rop_Contains_Dict_dict_test_at_origin1_Failed:
-            { rop_in_Cold_Contains_Dict_dict_test_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_Contains_Dict_dict_test_at_origin1_Failed);
-              ir_in->a_view0 = a_view0;
-              ir_in->a_owned0 = a_owned0;
-              ir_in->a_view1 = a_view1;
-              ir_in->a_owned1 = a_owned1;
-            }
             IR_OUTLINE_GOTO(Cold_Contains_Dict_dict_test_at_origin1_Failed);
             rop_Contains_Dict_dict_test_at_origin1_No:
             dict_test_at_origin1_hit = false;
@@ -29092,13 +25732,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Contains_Dict_dict_test_at_origin1_Failed)
             ROP_TAIL_DISPATCH();
         }
 
-typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
-} rop_in_Cold_TestBranch_Set_TT_set_test_at_origin1_Failed;
-static_assert(sizeof(rop_in_Cold_TestBranch_Set_TT_set_test_at_origin1_Failed) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 #ifndef IR_JIT_STENCILS
 IR_OUTLINED_FN(Cold_TestBranch_Set_TT_set_test_at_origin1_Failed);
 #endif
@@ -29112,29 +25745,19 @@ IR_OUTLINED_FN(Cold_TestBranch_Set_TT_set_test_at_origin1_Failed) {
     (void)this_instr;
     next_instr += 2;
     PyValue *const home_y = &IR_SLOT(IR_B(ir_word));
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
     PyValue *const home_x = &IR_SLOT(IR_A(ir_word));
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
+    PyValueBorrow a0;
+    PyValueBorrow a1;
     int ret1;
     PyValue own_x = PyValue_NULL;
     PyValue own_y = PyValue_NULL;
-    _PyRopAnchors a_all2;
-    _PyRopSrcs srcs3;
+    _PyRopSrcs srcs2;
     bool hit;
     bool set_test_at_origin1_hit;
-    { const rop_in_Cold_TestBranch_Set_TT_set_test_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_TestBranch_Set_TT_set_test_at_origin1_Failed);
-      a_view0 = ir_in->a_view0;
-      a_owned0 = ir_in->a_owned0;
-      a_view1 = ir_in->a_view1;
-      a_owned1 = ir_in->a_owned1;
-    }
     goto rop_TestBranch_Set_TT_set_test_at_origin1_Failed;
     rop_TestBranch_Set_TT_set_test_at_origin1_Failed:
-    a_all2 = (_PyRopAnchors){2, {a_view0, a_view1}, {a_owned0, a_owned1}};
-    srcs3 = (_PyRopSrcs){frame, 2, {0, 0}, {home_y, home_x}};
-    _PyRop_RetireFailedCall(&a_all2, &srcs3);
+    srcs2 = (_PyRopSrcs){frame, 2, {0, 0}, {home_y, home_x}};
+    _PyRop_RetireFailedCall(&srcs2);
     PROCESS_ERROR_AT(RAISE, 188, this_instr);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Set_TT_set_test_at_origin1_Failed)
@@ -29150,29 +25773,24 @@ IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Set_TT_set_test_at_origin1_Failed)
             next_instr += 2;
             INSTRUCTION_STATS(ROP_HANDLER_TestBranch_Set_TT);
             PyValue *const home_y = &IR_SLOT(IR_B(ir_word));
-            PyValueBorrow a_view0;
-            PyValue a_owned0;
             PyValue *const home_x = &IR_SLOT(IR_A(ir_word));
-            PyValueBorrow a_view1;
-            PyValue a_owned1;
+            PyValueBorrow a0;
+            PyValueBorrow a1;
             int ret1;
             PyValue own_x = PyValue_NULL;
             PyValue own_y = PyValue_NULL;
-            _PyRopAnchors a_all2;
-            _PyRopSrcs srcs3;
+            _PyRopSrcs srcs2;
             bool hit;
             bool set_test_at_origin1_hit;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B)) == (0));
             if (!_PyRop_ExactAnySet(PyValue_Borrow(IR_HOME_LOAD(home_y, B, 0)))) {
                 JUMP_TO_PREDICTED(TestBranch_Generic);
             }
-            a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_x, A, 0));
-            a_owned0 = PyValue_NULL;
-            a_view1 = PyValue_Borrow(IR_HOME_LOAD(home_y, B, 0));
-            a_owned1 = PyValue_NULL;
+            a0 = PyValue_Borrow(IR_HOME_LOAD(home_x, A, 0));
+            a1 = PyValue_Borrow(IR_HOME_LOAD(home_y, B, 0));
             IR_PUBLISH_IP();
             IR_STUB_ESCAPE();
-            ret1 = _PyRop_SetContains(a_view1, a_view0);
+            ret1 = _PyRop_SetContains(a1, a0);
             if (ret1 == 0) {
                 goto rop_TestBranch_Set_TT_set_test_at_origin1_No;
             }
@@ -29195,39 +25813,21 @@ IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Set_TT_set_test_at_origin1_Failed)
             rop_TestBranch_Set_TT_Taken:
             own_x = IR_HOME_TAKE(home_x, A, 0);
             own_y = IR_HOME_TAKE(home_y, B, 0);
-            ROP_TAIL_CLOSE(a_owned0, rop_TestBranch_Set_TT_Tail0_0);
-            ROP_TAIL_CLOSE(a_owned1, rop_TestBranch_Set_TT_Tail0_1);
-            ROP_TAIL_CLOSE(own_y, rop_TestBranch_Set_TT_Tail0_2);
-            ROP_TAIL_CLOSE(own_x, rop_TestBranch_Set_TT_Tail0_3);
+            ROP_TAIL_CLOSE(own_y, rop_TestBranch_Set_TT_Tail0_0);
+            ROP_TAIL_CLOSE(own_x, rop_TestBranch_Set_TT_Tail0_1);
             ROP_EXIT_DRAIN_TO((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             rop_TestBranch_Set_TT_Tail0_0:
-            ROP_TAIL_PARK_FIRST(a_owned0);
+            ROP_TAIL_PARK_FIRST(own_y);
             goto rop_TestBranch_Set_TT_Tail0_Rest1;
             rop_TestBranch_Set_TT_Tail0_1:
-            ROP_TAIL_PARK_FIRST(a_owned1);
-            goto rop_TestBranch_Set_TT_Tail0_Rest2;
-            rop_TestBranch_Set_TT_Tail0_2:
-            ROP_TAIL_PARK_FIRST(own_y);
-            goto rop_TestBranch_Set_TT_Tail0_Rest3;
-            rop_TestBranch_Set_TT_Tail0_3:
             ROP_TAIL_PARK_FIRST(own_x);
-            goto rop_TestBranch_Set_TT_Tail0_Rest4;
+            goto rop_TestBranch_Set_TT_Tail0_Rest2;
             rop_TestBranch_Set_TT_Tail0_Rest1:
-            ROP_TAIL_PARK(a_owned1);
-            rop_TestBranch_Set_TT_Tail0_Rest2:
-            ROP_TAIL_PARK(own_y);
-            rop_TestBranch_Set_TT_Tail0_Rest3:
             ROP_TAIL_PARK(own_x);
-            rop_TestBranch_Set_TT_Tail0_Rest4:
+            rop_TestBranch_Set_TT_Tail0_Rest2:
             ROP_TAIL_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             rop_TestBranch_Set_TT_set_test_at_origin1_Failed:
-            { rop_in_Cold_TestBranch_Set_TT_set_test_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_TestBranch_Set_TT_set_test_at_origin1_Failed);
-              ir_in->a_view0 = a_view0;
-              ir_in->a_owned0 = a_owned0;
-              ir_in->a_view1 = a_view1;
-              ir_in->a_owned1 = a_owned1;
-            }
             IR_OUTLINE_GOTO(Cold_TestBranch_Set_TT_set_test_at_origin1_Failed);
             rop_TestBranch_Set_TT_set_test_at_origin1_No:
             set_test_at_origin1_hit = false;
@@ -29238,41 +25838,22 @@ IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Set_TT_set_test_at_origin1_Failed)
             rop_TestBranch_Set_TT_Fall:
             own_x = IR_HOME_TAKE(home_x, A, 0);
             own_y = IR_HOME_TAKE(home_y, B, 0);
-            ROP_TAIL_CLOSE(a_owned0, rop_TestBranch_Set_TT_Tail1_0);
-            ROP_TAIL_CLOSE(a_owned1, rop_TestBranch_Set_TT_Tail1_1);
-            ROP_TAIL_CLOSE(own_y, rop_TestBranch_Set_TT_Tail1_2);
-            ROP_TAIL_CLOSE(own_x, rop_TestBranch_Set_TT_Tail1_3);
+            ROP_TAIL_CLOSE(own_y, rop_TestBranch_Set_TT_Tail1_0);
+            ROP_TAIL_CLOSE(own_x, rop_TestBranch_Set_TT_Tail1_1);
             ROP_EXIT_DRAIN();
             DISPATCH();
             rop_TestBranch_Set_TT_Tail1_0:
-            ROP_TAIL_PARK_FIRST(a_owned0);
+            ROP_TAIL_PARK_FIRST(own_y);
             goto rop_TestBranch_Set_TT_Tail1_Rest1;
             rop_TestBranch_Set_TT_Tail1_1:
-            ROP_TAIL_PARK_FIRST(a_owned1);
-            goto rop_TestBranch_Set_TT_Tail1_Rest2;
-            rop_TestBranch_Set_TT_Tail1_2:
-            ROP_TAIL_PARK_FIRST(own_y);
-            goto rop_TestBranch_Set_TT_Tail1_Rest3;
-            rop_TestBranch_Set_TT_Tail1_3:
             ROP_TAIL_PARK_FIRST(own_x);
-            goto rop_TestBranch_Set_TT_Tail1_Rest4;
+            goto rop_TestBranch_Set_TT_Tail1_Rest2;
             rop_TestBranch_Set_TT_Tail1_Rest1:
-            ROP_TAIL_PARK(a_owned1);
-            rop_TestBranch_Set_TT_Tail1_Rest2:
-            ROP_TAIL_PARK(own_y);
-            rop_TestBranch_Set_TT_Tail1_Rest3:
             ROP_TAIL_PARK(own_x);
-            rop_TestBranch_Set_TT_Tail1_Rest4:
+            rop_TestBranch_Set_TT_Tail1_Rest2:
             ROP_TAIL_DISPATCH();
         }
 
-typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
-} rop_in_Cold_TestBranch_Set_set_test_at_origin1_Failed;
-static_assert(sizeof(rop_in_Cold_TestBranch_Set_set_test_at_origin1_Failed) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 #ifndef IR_JIT_STENCILS
 IR_OUTLINED_FN(Cold_TestBranch_Set_set_test_at_origin1_Failed);
 #endif
@@ -29286,29 +25867,19 @@ IR_OUTLINED_FN(Cold_TestBranch_Set_set_test_at_origin1_Failed) {
     (void)this_instr;
     next_instr += 2;
     PyValue *const home_y = &IR_SLOT(IR_B(ir_word));
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
     PyValue *const home_x = &IR_SLOT(IR_A(ir_word));
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
+    PyValueBorrow a0;
+    PyValueBorrow a1;
     int ret1;
     PyValue own_x = PyValue_NULL;
     PyValue own_y = PyValue_NULL;
-    _PyRopAnchors a_all2;
-    _PyRopSrcs srcs3;
+    _PyRopSrcs srcs2;
     bool hit;
     bool set_test_at_origin1_hit;
-    { const rop_in_Cold_TestBranch_Set_set_test_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_TestBranch_Set_set_test_at_origin1_Failed);
-      a_view0 = ir_in->a_view0;
-      a_owned0 = ir_in->a_owned0;
-      a_view1 = ir_in->a_view1;
-      a_owned1 = ir_in->a_owned1;
-    }
     goto rop_TestBranch_Set_set_test_at_origin1_Failed;
     rop_TestBranch_Set_set_test_at_origin1_Failed:
-    a_all2 = (_PyRopAnchors){2, {a_view0, a_view1}, {a_owned0, a_owned1}};
-    srcs3 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_B), !!(ir_word & IR_F_LOCAL_A)}, {home_y, home_x}};
-    _PyRop_RetireFailedCall(&a_all2, &srcs3);
+    srcs2 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_B), !!(ir_word & IR_F_LOCAL_A)}, {home_y, home_x}};
+    _PyRop_RetireFailedCall(&srcs2);
     PROCESS_ERROR_AT(RAISE, 188, this_instr);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Set_set_test_at_origin1_Failed)
@@ -29324,28 +25895,23 @@ IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Set_set_test_at_origin1_Failed)
             next_instr += 2;
             INSTRUCTION_STATS(ROP_HANDLER_TestBranch_Set);
             PyValue *const home_y = &IR_SLOT(IR_B(ir_word));
-            PyValueBorrow a_view0;
-            PyValue a_owned0;
             PyValue *const home_x = &IR_SLOT(IR_A(ir_word));
-            PyValueBorrow a_view1;
-            PyValue a_owned1;
+            PyValueBorrow a0;
+            PyValueBorrow a1;
             int ret1;
             PyValue own_x = PyValue_NULL;
             PyValue own_y = PyValue_NULL;
-            _PyRopAnchors a_all2;
-            _PyRopSrcs srcs3;
+            _PyRopSrcs srcs2;
             bool hit;
             bool set_test_at_origin1_hit;
             if (!_PyRop_ExactAnySet(PyValue_Borrow(IR_HOME_LOAD(home_y, B, 0)))) {
                 JUMP_TO_PREDICTED(TestBranch_Generic);
             }
-            a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_x, A, 0));
-            a_owned0 = (ir_word & IR_F_LOCAL_A) ? PyValue_DUP(a_view0) : PyValue_NULL;
-            a_view1 = PyValue_Borrow(IR_HOME_LOAD(home_y, B, 0));
-            a_owned1 = (ir_word & IR_F_LOCAL_B) ? PyValue_DUP(a_view1) : PyValue_NULL;
+            a0 = PyValue_Borrow(IR_HOME_LOAD(home_x, A, 0));
+            a1 = PyValue_Borrow(IR_HOME_LOAD(home_y, B, 0));
             IR_PUBLISH_IP();
             IR_STUB_ESCAPE();
-            ret1 = _PyRop_SetContains(a_view1, a_view0);
+            ret1 = _PyRop_SetContains(a1, a0);
             if (ret1 == 0) {
                 goto rop_TestBranch_Set_set_test_at_origin1_No;
             }
@@ -29372,39 +25938,21 @@ IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Set_set_test_at_origin1_Failed)
             if (!(ir_word & IR_F_LOCAL_B)) {
                 own_y = IR_HOME_TAKE(home_y, B, 0);
             }
-            ROP_TAIL_CLOSE(a_owned0, rop_TestBranch_Set_Tail0_0);
-            ROP_TAIL_CLOSE(a_owned1, rop_TestBranch_Set_Tail0_1);
-            ROP_TAIL_CLOSE(own_y, rop_TestBranch_Set_Tail0_2);
-            ROP_TAIL_CLOSE(own_x, rop_TestBranch_Set_Tail0_3);
+            ROP_TAIL_CLOSE(own_y, rop_TestBranch_Set_Tail0_0);
+            ROP_TAIL_CLOSE(own_x, rop_TestBranch_Set_Tail0_1);
             ROP_EXIT_DRAIN_TO((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             rop_TestBranch_Set_Tail0_0:
-            ROP_TAIL_PARK_FIRST(a_owned0);
+            ROP_TAIL_PARK_FIRST(own_y);
             goto rop_TestBranch_Set_Tail0_Rest1;
             rop_TestBranch_Set_Tail0_1:
-            ROP_TAIL_PARK_FIRST(a_owned1);
-            goto rop_TestBranch_Set_Tail0_Rest2;
-            rop_TestBranch_Set_Tail0_2:
-            ROP_TAIL_PARK_FIRST(own_y);
-            goto rop_TestBranch_Set_Tail0_Rest3;
-            rop_TestBranch_Set_Tail0_3:
             ROP_TAIL_PARK_FIRST(own_x);
-            goto rop_TestBranch_Set_Tail0_Rest4;
+            goto rop_TestBranch_Set_Tail0_Rest2;
             rop_TestBranch_Set_Tail0_Rest1:
-            ROP_TAIL_PARK(a_owned1);
-            rop_TestBranch_Set_Tail0_Rest2:
-            ROP_TAIL_PARK(own_y);
-            rop_TestBranch_Set_Tail0_Rest3:
             ROP_TAIL_PARK(own_x);
-            rop_TestBranch_Set_Tail0_Rest4:
+            rop_TestBranch_Set_Tail0_Rest2:
             ROP_TAIL_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             rop_TestBranch_Set_set_test_at_origin1_Failed:
-            { rop_in_Cold_TestBranch_Set_set_test_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_TestBranch_Set_set_test_at_origin1_Failed);
-              ir_in->a_view0 = a_view0;
-              ir_in->a_owned0 = a_owned0;
-              ir_in->a_view1 = a_view1;
-              ir_in->a_owned1 = a_owned1;
-            }
             IR_OUTLINE_GOTO(Cold_TestBranch_Set_set_test_at_origin1_Failed);
             rop_TestBranch_Set_set_test_at_origin1_No:
             set_test_at_origin1_hit = false;
@@ -29419,41 +25967,22 @@ IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Set_set_test_at_origin1_Failed)
             if (!(ir_word & IR_F_LOCAL_B)) {
                 own_y = IR_HOME_TAKE(home_y, B, 0);
             }
-            ROP_TAIL_CLOSE(a_owned0, rop_TestBranch_Set_Tail1_0);
-            ROP_TAIL_CLOSE(a_owned1, rop_TestBranch_Set_Tail1_1);
-            ROP_TAIL_CLOSE(own_y, rop_TestBranch_Set_Tail1_2);
-            ROP_TAIL_CLOSE(own_x, rop_TestBranch_Set_Tail1_3);
+            ROP_TAIL_CLOSE(own_y, rop_TestBranch_Set_Tail1_0);
+            ROP_TAIL_CLOSE(own_x, rop_TestBranch_Set_Tail1_1);
             ROP_EXIT_DRAIN();
             DISPATCH();
             rop_TestBranch_Set_Tail1_0:
-            ROP_TAIL_PARK_FIRST(a_owned0);
+            ROP_TAIL_PARK_FIRST(own_y);
             goto rop_TestBranch_Set_Tail1_Rest1;
             rop_TestBranch_Set_Tail1_1:
-            ROP_TAIL_PARK_FIRST(a_owned1);
-            goto rop_TestBranch_Set_Tail1_Rest2;
-            rop_TestBranch_Set_Tail1_2:
-            ROP_TAIL_PARK_FIRST(own_y);
-            goto rop_TestBranch_Set_Tail1_Rest3;
-            rop_TestBranch_Set_Tail1_3:
             ROP_TAIL_PARK_FIRST(own_x);
-            goto rop_TestBranch_Set_Tail1_Rest4;
+            goto rop_TestBranch_Set_Tail1_Rest2;
             rop_TestBranch_Set_Tail1_Rest1:
-            ROP_TAIL_PARK(a_owned1);
-            rop_TestBranch_Set_Tail1_Rest2:
-            ROP_TAIL_PARK(own_y);
-            rop_TestBranch_Set_Tail1_Rest3:
             ROP_TAIL_PARK(own_x);
-            rop_TestBranch_Set_Tail1_Rest4:
+            rop_TestBranch_Set_Tail1_Rest2:
             ROP_TAIL_DISPATCH();
         }
 
-typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
-} rop_in_Cold_TestBranch_Dict_dict_test_at_origin1_Failed;
-static_assert(sizeof(rop_in_Cold_TestBranch_Dict_dict_test_at_origin1_Failed) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 #ifndef IR_JIT_STENCILS
 IR_OUTLINED_FN(Cold_TestBranch_Dict_dict_test_at_origin1_Failed);
 #endif
@@ -29467,29 +25996,19 @@ IR_OUTLINED_FN(Cold_TestBranch_Dict_dict_test_at_origin1_Failed) {
     (void)this_instr;
     next_instr += 2;
     PyValue *const home_y = &IR_SLOT(IR_B(ir_word));
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
     PyValue *const home_x = &IR_SLOT(IR_A(ir_word));
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
+    PyValueBorrow a0;
+    PyValueBorrow a1;
     int ret1;
     PyValue own_x = PyValue_NULL;
     PyValue own_y = PyValue_NULL;
-    _PyRopAnchors a_all2;
-    _PyRopSrcs srcs3;
+    _PyRopSrcs srcs2;
     bool hit;
     bool dict_test_at_origin1_hit;
-    { const rop_in_Cold_TestBranch_Dict_dict_test_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_TestBranch_Dict_dict_test_at_origin1_Failed);
-      a_view0 = ir_in->a_view0;
-      a_owned0 = ir_in->a_owned0;
-      a_view1 = ir_in->a_view1;
-      a_owned1 = ir_in->a_owned1;
-    }
     goto rop_TestBranch_Dict_dict_test_at_origin1_Failed;
     rop_TestBranch_Dict_dict_test_at_origin1_Failed:
-    a_all2 = (_PyRopAnchors){2, {a_view0, a_view1}, {a_owned0, a_owned1}};
-    srcs3 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_B), !!(ir_word & IR_F_LOCAL_A)}, {home_y, home_x}};
-    _PyRop_RetireFailedCall(&a_all2, &srcs3);
+    srcs2 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_B), !!(ir_word & IR_F_LOCAL_A)}, {home_y, home_x}};
+    _PyRop_RetireFailedCall(&srcs2);
     PROCESS_ERROR_AT(RAISE, 188, this_instr);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Dict_dict_test_at_origin1_Failed)
@@ -29505,28 +26024,23 @@ IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Dict_dict_test_at_origin1_Failed)
             next_instr += 2;
             INSTRUCTION_STATS(ROP_HANDLER_TestBranch_Dict);
             PyValue *const home_y = &IR_SLOT(IR_B(ir_word));
-            PyValueBorrow a_view0;
-            PyValue a_owned0;
             PyValue *const home_x = &IR_SLOT(IR_A(ir_word));
-            PyValueBorrow a_view1;
-            PyValue a_owned1;
+            PyValueBorrow a0;
+            PyValueBorrow a1;
             int ret1;
             PyValue own_x = PyValue_NULL;
             PyValue own_y = PyValue_NULL;
-            _PyRopAnchors a_all2;
-            _PyRopSrcs srcs3;
+            _PyRopSrcs srcs2;
             bool hit;
             bool dict_test_at_origin1_hit;
             if (!_PyRop_ExactAnyDict(PyValue_Borrow(IR_HOME_LOAD(home_y, B, 0)))) {
                 JUMP_TO_PREDICTED(TestBranch_Generic);
             }
-            a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_x, A, 0));
-            a_owned0 = (ir_word & IR_F_LOCAL_A) ? PyValue_DUP(a_view0) : PyValue_NULL;
-            a_view1 = PyValue_Borrow(IR_HOME_LOAD(home_y, B, 0));
-            a_owned1 = (ir_word & IR_F_LOCAL_B) ? PyValue_DUP(a_view1) : PyValue_NULL;
+            a0 = PyValue_Borrow(IR_HOME_LOAD(home_x, A, 0));
+            a1 = PyValue_Borrow(IR_HOME_LOAD(home_y, B, 0));
             IR_PUBLISH_IP();
             IR_STUB_ESCAPE();
-            ret1 = _PyRop_DictContains(a_view1, a_view0);
+            ret1 = _PyRop_DictContains(a1, a0);
             if (ret1 == 0) {
                 goto rop_TestBranch_Dict_dict_test_at_origin1_No;
             }
@@ -29553,39 +26067,21 @@ IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Dict_dict_test_at_origin1_Failed)
             if (!(ir_word & IR_F_LOCAL_B)) {
                 own_y = IR_HOME_TAKE(home_y, B, 0);
             }
-            ROP_TAIL_CLOSE(a_owned0, rop_TestBranch_Dict_Tail0_0);
-            ROP_TAIL_CLOSE(a_owned1, rop_TestBranch_Dict_Tail0_1);
-            ROP_TAIL_CLOSE(own_y, rop_TestBranch_Dict_Tail0_2);
-            ROP_TAIL_CLOSE(own_x, rop_TestBranch_Dict_Tail0_3);
+            ROP_TAIL_CLOSE(own_y, rop_TestBranch_Dict_Tail0_0);
+            ROP_TAIL_CLOSE(own_x, rop_TestBranch_Dict_Tail0_1);
             ROP_EXIT_DRAIN_TO((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             rop_TestBranch_Dict_Tail0_0:
-            ROP_TAIL_PARK_FIRST(a_owned0);
+            ROP_TAIL_PARK_FIRST(own_y);
             goto rop_TestBranch_Dict_Tail0_Rest1;
             rop_TestBranch_Dict_Tail0_1:
-            ROP_TAIL_PARK_FIRST(a_owned1);
-            goto rop_TestBranch_Dict_Tail0_Rest2;
-            rop_TestBranch_Dict_Tail0_2:
-            ROP_TAIL_PARK_FIRST(own_y);
-            goto rop_TestBranch_Dict_Tail0_Rest3;
-            rop_TestBranch_Dict_Tail0_3:
             ROP_TAIL_PARK_FIRST(own_x);
-            goto rop_TestBranch_Dict_Tail0_Rest4;
+            goto rop_TestBranch_Dict_Tail0_Rest2;
             rop_TestBranch_Dict_Tail0_Rest1:
-            ROP_TAIL_PARK(a_owned1);
-            rop_TestBranch_Dict_Tail0_Rest2:
-            ROP_TAIL_PARK(own_y);
-            rop_TestBranch_Dict_Tail0_Rest3:
             ROP_TAIL_PARK(own_x);
-            rop_TestBranch_Dict_Tail0_Rest4:
+            rop_TestBranch_Dict_Tail0_Rest2:
             ROP_TAIL_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             rop_TestBranch_Dict_dict_test_at_origin1_Failed:
-            { rop_in_Cold_TestBranch_Dict_dict_test_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_TestBranch_Dict_dict_test_at_origin1_Failed);
-              ir_in->a_view0 = a_view0;
-              ir_in->a_owned0 = a_owned0;
-              ir_in->a_view1 = a_view1;
-              ir_in->a_owned1 = a_owned1;
-            }
             IR_OUTLINE_GOTO(Cold_TestBranch_Dict_dict_test_at_origin1_Failed);
             rop_TestBranch_Dict_dict_test_at_origin1_No:
             dict_test_at_origin1_hit = false;
@@ -29600,41 +26096,22 @@ IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Dict_dict_test_at_origin1_Failed)
             if (!(ir_word & IR_F_LOCAL_B)) {
                 own_y = IR_HOME_TAKE(home_y, B, 0);
             }
-            ROP_TAIL_CLOSE(a_owned0, rop_TestBranch_Dict_Tail1_0);
-            ROP_TAIL_CLOSE(a_owned1, rop_TestBranch_Dict_Tail1_1);
-            ROP_TAIL_CLOSE(own_y, rop_TestBranch_Dict_Tail1_2);
-            ROP_TAIL_CLOSE(own_x, rop_TestBranch_Dict_Tail1_3);
+            ROP_TAIL_CLOSE(own_y, rop_TestBranch_Dict_Tail1_0);
+            ROP_TAIL_CLOSE(own_x, rop_TestBranch_Dict_Tail1_1);
             ROP_EXIT_DRAIN();
             DISPATCH();
             rop_TestBranch_Dict_Tail1_0:
-            ROP_TAIL_PARK_FIRST(a_owned0);
+            ROP_TAIL_PARK_FIRST(own_y);
             goto rop_TestBranch_Dict_Tail1_Rest1;
             rop_TestBranch_Dict_Tail1_1:
-            ROP_TAIL_PARK_FIRST(a_owned1);
-            goto rop_TestBranch_Dict_Tail1_Rest2;
-            rop_TestBranch_Dict_Tail1_2:
-            ROP_TAIL_PARK_FIRST(own_y);
-            goto rop_TestBranch_Dict_Tail1_Rest3;
-            rop_TestBranch_Dict_Tail1_3:
             ROP_TAIL_PARK_FIRST(own_x);
-            goto rop_TestBranch_Dict_Tail1_Rest4;
+            goto rop_TestBranch_Dict_Tail1_Rest2;
             rop_TestBranch_Dict_Tail1_Rest1:
-            ROP_TAIL_PARK(a_owned1);
-            rop_TestBranch_Dict_Tail1_Rest2:
-            ROP_TAIL_PARK(own_y);
-            rop_TestBranch_Dict_Tail1_Rest3:
             ROP_TAIL_PARK(own_x);
-            rop_TestBranch_Dict_Tail1_Rest4:
+            rop_TestBranch_Dict_Tail1_Rest2:
             ROP_TAIL_DISPATCH();
         }
 
-typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
-} rop_in_Cold_TestBranch_Sequence_sequence_test_at_origin1_Failed;
-static_assert(sizeof(rop_in_Cold_TestBranch_Sequence_sequence_test_at_origin1_Failed) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 #ifndef IR_JIT_STENCILS
 IR_OUTLINED_FN(Cold_TestBranch_Sequence_sequence_test_at_origin1_Failed);
 #endif
@@ -29648,29 +26125,19 @@ IR_OUTLINED_FN(Cold_TestBranch_Sequence_sequence_test_at_origin1_Failed) {
     (void)this_instr;
     next_instr += 2;
     PyValue *const home_y = &IR_SLOT(IR_B(ir_word));
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
     PyValue *const home_x = &IR_SLOT(IR_A(ir_word));
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
+    PyValueBorrow a0;
+    PyValueBorrow a1;
     int ret1;
     PyValue own_x = PyValue_NULL;
     PyValue own_y = PyValue_NULL;
-    _PyRopAnchors a_all2;
-    _PyRopSrcs srcs3;
+    _PyRopSrcs srcs2;
     bool hit;
     bool sequence_test_at_origin1_hit;
-    { const rop_in_Cold_TestBranch_Sequence_sequence_test_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_TestBranch_Sequence_sequence_test_at_origin1_Failed);
-      a_view0 = ir_in->a_view0;
-      a_owned0 = ir_in->a_owned0;
-      a_view1 = ir_in->a_view1;
-      a_owned1 = ir_in->a_owned1;
-    }
     goto rop_TestBranch_Sequence_sequence_test_at_origin1_Failed;
     rop_TestBranch_Sequence_sequence_test_at_origin1_Failed:
-    a_all2 = (_PyRopAnchors){2, {a_view0, a_view1}, {a_owned0, a_owned1}};
-    srcs3 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_B), !!(ir_word & IR_F_LOCAL_A)}, {home_y, home_x}};
-    _PyRop_RetireFailedCall(&a_all2, &srcs3);
+    srcs2 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_B), !!(ir_word & IR_F_LOCAL_A)}, {home_y, home_x}};
+    _PyRop_RetireFailedCall(&srcs2);
     PROCESS_ERROR_AT(RAISE, 188, this_instr);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Sequence_sequence_test_at_origin1_Failed)
@@ -29686,28 +26153,23 @@ IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Sequence_sequence_test_at_origin1_Failed)
             next_instr += 2;
             INSTRUCTION_STATS(ROP_HANDLER_TestBranch_Sequence);
             PyValue *const home_y = &IR_SLOT(IR_B(ir_word));
-            PyValueBorrow a_view0;
-            PyValue a_owned0;
             PyValue *const home_x = &IR_SLOT(IR_A(ir_word));
-            PyValueBorrow a_view1;
-            PyValue a_owned1;
+            PyValueBorrow a0;
+            PyValueBorrow a1;
             int ret1;
             PyValue own_x = PyValue_NULL;
             PyValue own_y = PyValue_NULL;
-            _PyRopAnchors a_all2;
-            _PyRopSrcs srcs3;
+            _PyRopSrcs srcs2;
             bool hit;
             bool sequence_test_at_origin1_hit;
             if (!_PyRop_ExactSequence(PyValue_Borrow(IR_HOME_LOAD(home_y, B, 0)))) {
                 JUMP_TO_PREDICTED(TestBranch_Generic);
             }
-            a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_x, A, 0));
-            a_owned0 = (ir_word & IR_F_LOCAL_A) ? PyValue_DUP(a_view0) : PyValue_NULL;
-            a_view1 = PyValue_Borrow(IR_HOME_LOAD(home_y, B, 0));
-            a_owned1 = (ir_word & IR_F_LOCAL_B) ? PyValue_DUP(a_view1) : PyValue_NULL;
+            a0 = PyValue_Borrow(IR_HOME_LOAD(home_x, A, 0));
+            a1 = PyValue_Borrow(IR_HOME_LOAD(home_y, B, 0));
             IR_PUBLISH_IP();
             IR_STUB_ESCAPE();
-            ret1 = _PyRop_SequenceContains(a_view1, a_view0);
+            ret1 = _PyRop_SequenceContains(a1, a0);
             if (ret1 == 0) {
                 goto rop_TestBranch_Sequence_sequence_test_at_origin1_No;
             }
@@ -29734,39 +26196,21 @@ IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Sequence_sequence_test_at_origin1_Failed)
             if (!(ir_word & IR_F_LOCAL_B)) {
                 own_y = IR_HOME_TAKE(home_y, B, 0);
             }
-            ROP_TAIL_CLOSE(a_owned0, rop_TestBranch_Sequence_Tail0_0);
-            ROP_TAIL_CLOSE(a_owned1, rop_TestBranch_Sequence_Tail0_1);
-            ROP_TAIL_CLOSE(own_y, rop_TestBranch_Sequence_Tail0_2);
-            ROP_TAIL_CLOSE(own_x, rop_TestBranch_Sequence_Tail0_3);
+            ROP_TAIL_CLOSE(own_y, rop_TestBranch_Sequence_Tail0_0);
+            ROP_TAIL_CLOSE(own_x, rop_TestBranch_Sequence_Tail0_1);
             ROP_EXIT_DRAIN_TO((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             rop_TestBranch_Sequence_Tail0_0:
-            ROP_TAIL_PARK_FIRST(a_owned0);
+            ROP_TAIL_PARK_FIRST(own_y);
             goto rop_TestBranch_Sequence_Tail0_Rest1;
             rop_TestBranch_Sequence_Tail0_1:
-            ROP_TAIL_PARK_FIRST(a_owned1);
-            goto rop_TestBranch_Sequence_Tail0_Rest2;
-            rop_TestBranch_Sequence_Tail0_2:
-            ROP_TAIL_PARK_FIRST(own_y);
-            goto rop_TestBranch_Sequence_Tail0_Rest3;
-            rop_TestBranch_Sequence_Tail0_3:
             ROP_TAIL_PARK_FIRST(own_x);
-            goto rop_TestBranch_Sequence_Tail0_Rest4;
+            goto rop_TestBranch_Sequence_Tail0_Rest2;
             rop_TestBranch_Sequence_Tail0_Rest1:
-            ROP_TAIL_PARK(a_owned1);
-            rop_TestBranch_Sequence_Tail0_Rest2:
-            ROP_TAIL_PARK(own_y);
-            rop_TestBranch_Sequence_Tail0_Rest3:
             ROP_TAIL_PARK(own_x);
-            rop_TestBranch_Sequence_Tail0_Rest4:
+            rop_TestBranch_Sequence_Tail0_Rest2:
             ROP_TAIL_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             rop_TestBranch_Sequence_sequence_test_at_origin1_Failed:
-            { rop_in_Cold_TestBranch_Sequence_sequence_test_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_TestBranch_Sequence_sequence_test_at_origin1_Failed);
-              ir_in->a_view0 = a_view0;
-              ir_in->a_owned0 = a_owned0;
-              ir_in->a_view1 = a_view1;
-              ir_in->a_owned1 = a_owned1;
-            }
             IR_OUTLINE_GOTO(Cold_TestBranch_Sequence_sequence_test_at_origin1_Failed);
             rop_TestBranch_Sequence_sequence_test_at_origin1_No:
             sequence_test_at_origin1_hit = false;
@@ -29781,52 +26225,26 @@ IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Sequence_sequence_test_at_origin1_Failed)
             if (!(ir_word & IR_F_LOCAL_B)) {
                 own_y = IR_HOME_TAKE(home_y, B, 0);
             }
-            ROP_TAIL_CLOSE(a_owned0, rop_TestBranch_Sequence_Tail1_0);
-            ROP_TAIL_CLOSE(a_owned1, rop_TestBranch_Sequence_Tail1_1);
-            ROP_TAIL_CLOSE(own_y, rop_TestBranch_Sequence_Tail1_2);
-            ROP_TAIL_CLOSE(own_x, rop_TestBranch_Sequence_Tail1_3);
+            ROP_TAIL_CLOSE(own_y, rop_TestBranch_Sequence_Tail1_0);
+            ROP_TAIL_CLOSE(own_x, rop_TestBranch_Sequence_Tail1_1);
             ROP_EXIT_DRAIN();
             DISPATCH();
             rop_TestBranch_Sequence_Tail1_0:
-            ROP_TAIL_PARK_FIRST(a_owned0);
+            ROP_TAIL_PARK_FIRST(own_y);
             goto rop_TestBranch_Sequence_Tail1_Rest1;
             rop_TestBranch_Sequence_Tail1_1:
-            ROP_TAIL_PARK_FIRST(a_owned1);
-            goto rop_TestBranch_Sequence_Tail1_Rest2;
-            rop_TestBranch_Sequence_Tail1_2:
-            ROP_TAIL_PARK_FIRST(own_y);
-            goto rop_TestBranch_Sequence_Tail1_Rest3;
-            rop_TestBranch_Sequence_Tail1_3:
             ROP_TAIL_PARK_FIRST(own_x);
-            goto rop_TestBranch_Sequence_Tail1_Rest4;
+            goto rop_TestBranch_Sequence_Tail1_Rest2;
             rop_TestBranch_Sequence_Tail1_Rest1:
-            ROP_TAIL_PARK(a_owned1);
-            rop_TestBranch_Sequence_Tail1_Rest2:
-            ROP_TAIL_PARK(own_y);
-            rop_TestBranch_Sequence_Tail1_Rest3:
             ROP_TAIL_PARK(own_x);
-            rop_TestBranch_Sequence_Tail1_Rest4:
+            rop_TestBranch_Sequence_Tail1_Rest2:
             ROP_TAIL_DISPATCH();
         }
 
-typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
-} rop_in_Cold_TestBranch_Observed_compare_test_at_origin2_Failed;
-static_assert(sizeof(rop_in_Cold_TestBranch_Observed_compare_test_at_origin2_Failed) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 #ifndef IR_JIT_STENCILS
 IR_OUTLINED_FN(Cold_TestBranch_Observed_compare_test_at_origin2_Failed);
 #endif
 
-typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
-} rop_in_Cold_TestBranch_Observed_contains_test_at_origin1_Failed;
-static_assert(sizeof(rop_in_Cold_TestBranch_Observed_contains_test_at_origin1_Failed) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 #ifndef IR_JIT_STENCILS
 IR_OUTLINED_FN(Cold_TestBranch_Observed_contains_test_at_origin1_Failed);
 #endif
@@ -29844,33 +26262,23 @@ IR_OUTLINED_FN(Cold_TestBranch_Observed_compare_test_at_origin2_Failed) {
     PyValue own_x = PyValue_NULL;
     PyValue own_y = PyValue_NULL;
     int ret1;
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
+    PyValueBorrow a0;
+    PyValueBorrow a1;
     int ret2;
     int ret3;
     uint32_t rel;
     int ret4;
-    _PyRopAnchors a_all5;
-    _PyRopSrcs srcs6;
+    _PyRopSrcs srcs5;
+    int ret6;
     int ret7;
-    int ret8;
     bool same;
     bool hit;
     bool contains_test_at_origin1_hit;
     bool compare_test_at_origin2_hit;
-    { const rop_in_Cold_TestBranch_Observed_compare_test_at_origin2_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_TestBranch_Observed_compare_test_at_origin2_Failed);
-      a_view0 = ir_in->a_view0;
-      a_owned0 = ir_in->a_owned0;
-      a_view1 = ir_in->a_view1;
-      a_owned1 = ir_in->a_owned1;
-    }
     goto rop_TestBranch_Observed_compare_test_at_origin2_Failed;
     rop_TestBranch_Observed_compare_test_at_origin2_Failed:
-    a_all5 = (_PyRopAnchors){2, {a_view0, a_view1}, {a_owned0, a_owned1}};
-    srcs6 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_B), !!(ir_word & IR_F_LOCAL_A)}, {home_y, home_x}};
-    _PyRop_RetireFailedCall(&a_all5, &srcs6);
+    srcs5 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_B), !!(ir_word & IR_F_LOCAL_A)}, {home_y, home_x}};
+    _PyRop_RetireFailedCall(&srcs5);
     PROCESS_ERROR_AT(RAISE, 188, this_instr);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Observed_compare_test_at_origin2_Failed)
@@ -29889,33 +26297,23 @@ IR_OUTLINED_FN(Cold_TestBranch_Observed_contains_test_at_origin1_Failed) {
     PyValue own_x = PyValue_NULL;
     PyValue own_y = PyValue_NULL;
     int ret1;
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
+    PyValueBorrow a0;
+    PyValueBorrow a1;
     int ret2;
     int ret3;
     uint32_t rel;
     int ret4;
-    _PyRopAnchors a_all5;
-    _PyRopSrcs srcs6;
+    _PyRopSrcs srcs5;
+    int ret6;
     int ret7;
-    int ret8;
     bool same;
     bool hit;
     bool contains_test_at_origin1_hit;
     bool compare_test_at_origin2_hit;
-    { const rop_in_Cold_TestBranch_Observed_contains_test_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_TestBranch_Observed_contains_test_at_origin1_Failed);
-      a_view0 = ir_in->a_view0;
-      a_owned0 = ir_in->a_owned0;
-      a_view1 = ir_in->a_view1;
-      a_owned1 = ir_in->a_owned1;
-    }
     goto rop_TestBranch_Observed_contains_test_at_origin1_Failed;
     rop_TestBranch_Observed_Failed:
-    a_all5 = (_PyRopAnchors){2, {a_view0, a_view1}, {a_owned0, a_owned1}};
-    srcs6 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_B), !!(ir_word & IR_F_LOCAL_A)}, {home_y, home_x}};
-    _PyRop_RetireFailedCall(&a_all5, &srcs6);
+    srcs5 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_B), !!(ir_word & IR_F_LOCAL_A)}, {home_y, home_x}};
+    _PyRop_RetireFailedCall(&srcs5);
     PROCESS_ERROR_AT(RAISE, 188, this_instr);
     rop_TestBranch_Observed_contains_test_at_origin1_Failed:
     goto rop_TestBranch_Observed_Failed;
@@ -29937,18 +26335,15 @@ IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Observed_contains_test_at_origin1_Failed)
             PyValue own_x = PyValue_NULL;
             PyValue own_y = PyValue_NULL;
             int ret1;
-            PyValueBorrow a_view0;
-            PyValue a_owned0;
-            PyValueBorrow a_view1;
-            PyValue a_owned1;
+            PyValueBorrow a0;
+            PyValueBorrow a1;
             int ret2;
             int ret3;
             uint32_t rel;
             int ret4;
-            _PyRopAnchors a_all5;
-            _PyRopSrcs srcs6;
+            _PyRopSrcs srcs5;
+            int ret6;
             int ret7;
-            int ret8;
             bool same;
             bool hit;
             bool contains_test_at_origin1_hit;
@@ -29984,10 +26379,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Observed_contains_test_at_origin1_Failed)
             ROP_EXIT_DRAIN_TO((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             rop_TestBranch_Observed_Anchor:
-            a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_x, A, 0));
-            a_owned0 = (ir_word & IR_F_LOCAL_A) ? PyValue_DUP(a_view0) : PyValue_NULL;
-            a_view1 = PyValue_Borrow(IR_HOME_LOAD(home_y, B, 0));
-            a_owned1 = (ir_word & IR_F_LOCAL_B) ? PyValue_DUP(a_view1) : PyValue_NULL;
+            a0 = PyValue_Borrow(IR_HOME_LOAD(home_x, A, 0));
+            a1 = PyValue_Borrow(IR_HOME_LOAD(home_y, B, 0));
             if (_PyRop_TestIsContains((((uint32_t)IR_C(ir_word) >> 0) & 0x7))) {
                 goto rop_TestBranch_Observed_RunContains;
             }
@@ -29995,7 +26388,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Observed_contains_test_at_origin1_Failed)
             rop_TestBranch_Observed_RunContains:
             IR_PUBLISH_IP();
             IR_STUB_ESCAPE();
-            ret2 = _PyRop_ValueContains(a_view1, a_view0);
+            ret2 = _PyRop_ValueContains(a1, a0);
             if (ret2 == 0) {
                 goto rop_TestBranch_Observed_contains_test_at_origin1_No;
             }
@@ -30023,8 +26416,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Observed_contains_test_at_origin1_Failed)
             if (!(ir_word & IR_F_LOCAL_B)) {
                 own_y = IR_HOME_TAKE(home_y, B, 0);
             }
-            _PyValue_XCloseDraining(a_owned0);
-            _PyValue_XCloseDraining(a_owned1);
             _PyValue_XCloseDraining(own_y);
             _PyValue_XCloseDraining(own_x);
             IR_STUB_ESCAPE();
@@ -30041,7 +26432,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Observed_contains_test_at_origin1_Failed)
             rel = _PyRop_RelationOf((((uint32_t)IR_C(ir_word) >> 0) & 0x7));
             IR_PUBLISH_IP();
             IR_STUB_ESCAPE();
-            ret4 = _PyRop_CompareTruth(rel, a_view0, a_view1);
+            ret4 = _PyRop_CompareTruth(rel, a0, a1);
             if (ret4 == 0) {
                 goto rop_TestBranch_Observed_compare_test_at_origin2_No;
             }
@@ -30057,12 +26448,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Observed_contains_test_at_origin1_Failed)
             rop_TestBranch_Observed_compare_test_at_origin2_Is:
             goto rop_TestBranch_Observed_Yes;
             rop_TestBranch_Observed_compare_test_at_origin2_Failed:
-            { rop_in_Cold_TestBranch_Observed_compare_test_at_origin2_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_TestBranch_Observed_compare_test_at_origin2_Failed);
-              ir_in->a_view0 = a_view0;
-              ir_in->a_owned0 = a_owned0;
-              ir_in->a_view1 = a_view1;
-              ir_in->a_owned1 = a_owned1;
-            }
             IR_OUTLINE_GOTO(Cold_TestBranch_Observed_compare_test_at_origin2_Failed);
             rop_TestBranch_Observed_compare_test_at_origin2_No:
             compare_test_at_origin2_hit = false;
@@ -30072,12 +26457,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Observed_contains_test_at_origin1_Failed)
             hit = false;
             goto rop_TestBranch_Observed_Test;
             rop_TestBranch_Observed_contains_test_at_origin1_Failed:
-            { rop_in_Cold_TestBranch_Observed_contains_test_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_TestBranch_Observed_contains_test_at_origin1_Failed);
-              ir_in->a_view0 = a_view0;
-              ir_in->a_owned0 = a_owned0;
-              ir_in->a_view1 = a_view1;
-              ir_in->a_owned1 = a_owned1;
-            }
             IR_OUTLINE_GOTO(Cold_TestBranch_Observed_contains_test_at_origin1_Failed);
             rop_TestBranch_Observed_contains_test_at_origin1_No:
             contains_test_at_origin1_hit = false;
@@ -30091,16 +26470,14 @@ IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Observed_contains_test_at_origin1_Failed)
             if (!(ir_word & IR_F_LOCAL_B)) {
                 own_y = IR_HOME_TAKE(home_y, B, 0);
             }
-            _PyValue_XCloseDraining(a_owned0);
-            _PyValue_XCloseDraining(a_owned1);
             _PyValue_XCloseDraining(own_y);
             _PyValue_XCloseDraining(own_x);
             IR_STUB_ESCAPE();
-            ret7 = _PyRop_BranchEvent(tstate, frame, this_instr, false);
-            if (ret7 > 0) {
+            ret6 = _PyRop_BranchEvent(tstate, frame, this_instr, false);
+            if (ret6 > 0) {
                 goto rop_TestBranch_Observed_Moved;
             }
-            if (ret7 < 0) {
+            if (ret6 < 0) {
                 goto rop_TestBranch_Observed_EventFailed;
             }
             ROP_EXIT_DRAIN();
@@ -30121,11 +26498,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Observed_contains_test_at_origin1_Failed)
             _PyValue_XCloseDraining(own_y);
             _PyValue_XCloseDraining(own_x);
             IR_STUB_ESCAPE();
-            ret8 = _PyRop_BranchEvent(tstate, frame, this_instr, false);
-            if (ret8 > 0) {
+            ret7 = _PyRop_BranchEvent(tstate, frame, this_instr, false);
+            if (ret7 > 0) {
                 goto rop_TestBranch_Observed_IdentityMoved;
             }
-            if (ret8 < 0) {
+            if (ret7 < 0) {
                 goto rop_TestBranch_Observed_IdentityEventFailed;
             }
             ROP_EXIT_DRAIN();
@@ -30242,11 +26619,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_TestBranch_Observed_contains_test_at_origin1_Failed)
             PROCESS_ERROR_AT(RAISE, 38, this_instr);
         }
 
-typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-} rop_in_Cold_Convert_Text_convert_at_origin1_Failed;
-static_assert(sizeof(rop_in_Cold_Convert_Text_convert_at_origin1_Failed) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 #ifndef IR_JIT_STENCILS
 IR_OUTLINED_FN(Cold_Convert_Text_convert_at_origin1_Failed);
 #endif
@@ -30259,26 +26631,19 @@ IR_OUTLINED_FN(Cold_Convert_Text_convert_at_origin1_Failed) {
     _PyIRWord *const this_instr = next_instr;
     (void)this_instr;
     next_instr += 1;
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
     PyValue *const home_value = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow a0;
     PyValue ret1;
     PyValue own_value = PyValue_NULL;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-    _PyRopAnchors a_all2;
-    _PyRopSrcs srcs3;
+    _PyRopSrcs srcs2;
     PyValue z;
     PyValue convert_at_origin1_value;
-    { const rop_in_Cold_Convert_Text_convert_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_Convert_Text_convert_at_origin1_Failed);
-      a_view0 = ir_in->a_view0;
-      a_owned0 = ir_in->a_owned0;
-    }
     goto rop_Convert_Text_convert_at_origin1_Failed;
     rop_Convert_Text_convert_at_origin1_Failed:
-    a_all2 = (_PyRopAnchors){1, {a_view0}, {a_owned0}};
-    srcs3 = (_PyRopSrcs){frame, 1, {!!(ir_word & IR_F_LOCAL_B)}, {home_value}};
-    _PyRop_RetireFailedCall(&a_all2, &srcs3);
+    srcs2 = (_PyRopSrcs){frame, 1, {!!(ir_word & IR_F_LOCAL_B)}, {home_value}};
+    _PyRop_RetireFailedCall(&srcs2);
     PROCESS_ERROR_AT(RAISE, 68, this_instr);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_Convert_Text_convert_at_origin1_Failed)
@@ -30293,22 +26658,19 @@ IR_OUTLINED_JIT_ENTRY(Cold_Convert_Text_convert_at_origin1_Failed)
             IR_PUBLISH_IP_ENTRY();
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_Convert_Text);
-            PyValueBorrow a_view0;
-            PyValue a_owned0;
             PyValue *const home_value = &IR_SLOT(IR_B(ir_word));
+            PyValueBorrow a0;
             PyValue ret1;
             PyValue own_value = PyValue_NULL;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-            _PyRopAnchors a_all2;
-            _PyRopSrcs srcs3;
+            _PyRopSrcs srcs2;
             PyValue z;
             PyValue convert_at_origin1_value;
-            a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_value, B, 0));
-            a_owned0 = (ir_word & IR_F_LOCAL_B) ? PyValue_DUP(a_view0) : PyValue_NULL;
+            a0 = PyValue_Borrow(IR_HOME_LOAD(home_value, B, 0));
             IR_PUBLISH_IP();
             IR_STUB_ESCAPE();
-            ret1 = _PyRop_ConvertValue((uint32_t)IR_C(ir_word), a_view0);
+            ret1 = _PyRop_ConvertValue((uint32_t)IR_C(ir_word), a0);
             if (PyValue_IsNull(ret1)) {
                 goto rop_Convert_Text_convert_at_origin1_Failed;
             }
@@ -30320,39 +26682,24 @@ IR_OUTLINED_JIT_ENTRY(Cold_Convert_Text_convert_at_origin1_Failed)
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
-            ROP_TAIL_CLOSE(a_owned0, rop_Convert_Text_Tail0_0);
-            ROP_TAIL_CLOSE(own_value, rop_Convert_Text_Tail0_1);
-            ROP_TAIL_CLOSE(old_dst, rop_Convert_Text_Tail0_2);
+            ROP_TAIL_CLOSE(own_value, rop_Convert_Text_Tail0_0);
+            ROP_TAIL_CLOSE(old_dst, rop_Convert_Text_Tail0_1);
             ROP_EXIT_DRAIN();
             DISPATCH();
             rop_Convert_Text_Tail0_0:
-            ROP_TAIL_PARK_FIRST(a_owned0);
+            ROP_TAIL_PARK_FIRST(own_value);
             goto rop_Convert_Text_Tail0_Rest1;
             rop_Convert_Text_Tail0_1:
-            ROP_TAIL_PARK_FIRST(own_value);
-            goto rop_Convert_Text_Tail0_Rest2;
-            rop_Convert_Text_Tail0_2:
             ROP_TAIL_PARK_FIRST(old_dst);
-            goto rop_Convert_Text_Tail0_Rest3;
+            goto rop_Convert_Text_Tail0_Rest2;
             rop_Convert_Text_Tail0_Rest1:
-            ROP_TAIL_PARK(own_value);
-            rop_Convert_Text_Tail0_Rest2:
             ROP_TAIL_PARK(old_dst);
-            rop_Convert_Text_Tail0_Rest3:
+            rop_Convert_Text_Tail0_Rest2:
             ROP_TAIL_DISPATCH();
             rop_Convert_Text_convert_at_origin1_Failed:
-            { rop_in_Cold_Convert_Text_convert_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_Convert_Text_convert_at_origin1_Failed);
-              ir_in->a_view0 = a_view0;
-              ir_in->a_owned0 = a_owned0;
-            }
             IR_OUTLINE_GOTO(Cold_Convert_Text_convert_at_origin1_Failed);
         }
 
-typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-} rop_in_Cold_Format_Simple_format_plain_at_origin1_Failed;
-static_assert(sizeof(rop_in_Cold_Format_Simple_format_plain_at_origin1_Failed) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 #ifndef IR_JIT_STENCILS
 IR_OUTLINED_FN(Cold_Format_Simple_format_plain_at_origin1_Failed);
 #endif
@@ -30365,26 +26712,19 @@ IR_OUTLINED_FN(Cold_Format_Simple_format_plain_at_origin1_Failed) {
     _PyIRWord *const this_instr = next_instr;
     (void)this_instr;
     next_instr += 1;
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
     PyValue *const home_value = &IR_SLOT(IR_B(ir_word));
+    PyValueBorrow a0;
     PyValue ret1;
     PyValue own_value = PyValue_NULL;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-    _PyRopAnchors a_all2;
-    _PyRopSrcs srcs3;
+    _PyRopSrcs srcs2;
     PyValue z;
     PyValue format_plain_at_origin1_value;
-    { const rop_in_Cold_Format_Simple_format_plain_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_Format_Simple_format_plain_at_origin1_Failed);
-      a_view0 = ir_in->a_view0;
-      a_owned0 = ir_in->a_owned0;
-    }
     goto rop_Format_Simple_format_plain_at_origin1_Failed;
     rop_Format_Simple_format_plain_at_origin1_Failed:
-    a_all2 = (_PyRopAnchors){1, {a_view0}, {a_owned0}};
-    srcs3 = (_PyRopSrcs){frame, 1, {!!(ir_word & IR_F_LOCAL_B)}, {home_value}};
-    _PyRop_RetireFailedCall(&a_all2, &srcs3);
+    srcs2 = (_PyRopSrcs){frame, 1, {!!(ir_word & IR_F_LOCAL_B)}, {home_value}};
+    _PyRop_RetireFailedCall(&srcs2);
     PROCESS_ERROR_AT(RAISE, 89, this_instr);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_Format_Simple_format_plain_at_origin1_Failed)
@@ -30399,22 +26739,19 @@ IR_OUTLINED_JIT_ENTRY(Cold_Format_Simple_format_plain_at_origin1_Failed)
             IR_PUBLISH_IP_ENTRY();
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_Format_Simple);
-            PyValueBorrow a_view0;
-            PyValue a_owned0;
             PyValue *const home_value = &IR_SLOT(IR_B(ir_word));
+            PyValueBorrow a0;
             PyValue ret1;
             PyValue own_value = PyValue_NULL;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-            _PyRopAnchors a_all2;
-            _PyRopSrcs srcs3;
+            _PyRopSrcs srcs2;
             PyValue z;
             PyValue format_plain_at_origin1_value;
-            a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_value, B, 0));
-            a_owned0 = (ir_word & IR_F_LOCAL_B) ? PyValue_DUP(a_view0) : PyValue_NULL;
+            a0 = PyValue_Borrow(IR_HOME_LOAD(home_value, B, 0));
             IR_PUBLISH_IP();
             IR_STUB_ESCAPE();
-            ret1 = _PyRop_FormatPlain(a_view0);
+            ret1 = _PyRop_FormatPlain(a0);
             if (PyValue_IsNull(ret1)) {
                 goto rop_Format_Simple_format_plain_at_origin1_Failed;
             }
@@ -30426,41 +26763,24 @@ IR_OUTLINED_JIT_ENTRY(Cold_Format_Simple_format_plain_at_origin1_Failed)
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
-            ROP_TAIL_CLOSE(a_owned0, rop_Format_Simple_Tail0_0);
-            ROP_TAIL_CLOSE(own_value, rop_Format_Simple_Tail0_1);
-            ROP_TAIL_CLOSE(old_dst, rop_Format_Simple_Tail0_2);
+            ROP_TAIL_CLOSE(own_value, rop_Format_Simple_Tail0_0);
+            ROP_TAIL_CLOSE(old_dst, rop_Format_Simple_Tail0_1);
             ROP_EXIT_DRAIN();
             DISPATCH();
             rop_Format_Simple_Tail0_0:
-            ROP_TAIL_PARK_FIRST(a_owned0);
+            ROP_TAIL_PARK_FIRST(own_value);
             goto rop_Format_Simple_Tail0_Rest1;
             rop_Format_Simple_Tail0_1:
-            ROP_TAIL_PARK_FIRST(own_value);
-            goto rop_Format_Simple_Tail0_Rest2;
-            rop_Format_Simple_Tail0_2:
             ROP_TAIL_PARK_FIRST(old_dst);
-            goto rop_Format_Simple_Tail0_Rest3;
+            goto rop_Format_Simple_Tail0_Rest2;
             rop_Format_Simple_Tail0_Rest1:
-            ROP_TAIL_PARK(own_value);
-            rop_Format_Simple_Tail0_Rest2:
             ROP_TAIL_PARK(old_dst);
-            rop_Format_Simple_Tail0_Rest3:
+            rop_Format_Simple_Tail0_Rest2:
             ROP_TAIL_DISPATCH();
             rop_Format_Simple_format_plain_at_origin1_Failed:
-            { rop_in_Cold_Format_Simple_format_plain_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_Format_Simple_format_plain_at_origin1_Failed);
-              ir_in->a_view0 = a_view0;
-              ir_in->a_owned0 = a_owned0;
-            }
             IR_OUTLINE_GOTO(Cold_Format_Simple_format_plain_at_origin1_Failed);
         }
 
-typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
-} rop_in_Cold_FormatSpec_Value_format_value_at_origin1_Failed;
-static_assert(sizeof(rop_in_Cold_FormatSpec_Value_format_value_at_origin1_Failed) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 #ifndef IR_JIT_STENCILS
 IR_OUTLINED_FN(Cold_FormatSpec_Value_format_value_at_origin1_Failed);
 #endif
@@ -30473,32 +26793,22 @@ IR_OUTLINED_FN(Cold_FormatSpec_Value_format_value_at_origin1_Failed) {
     _PyIRWord *const this_instr = next_instr;
     (void)this_instr;
     next_instr += 1;
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
     PyValue *const home_value = &IR_SLOT(IR_B(ir_word));
-    PyValueBorrow a_view1;
-    PyValue a_owned1;
+    PyValueBorrow a0;
     PyValue *const home_spec = &IR_SLOT(IR_C(ir_word));
+    PyValueBorrow a1;
     PyValue ret1;
     PyValue own_value = PyValue_NULL;
     PyValue own_spec = PyValue_NULL;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-    _PyRopAnchors a_all2;
-    _PyRopSrcs srcs3;
+    _PyRopSrcs srcs2;
     PyValue z;
     PyValue format_value_at_origin1_value;
-    { const rop_in_Cold_FormatSpec_Value_format_value_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_FormatSpec_Value_format_value_at_origin1_Failed);
-      a_view0 = ir_in->a_view0;
-      a_owned0 = ir_in->a_owned0;
-      a_view1 = ir_in->a_view1;
-      a_owned1 = ir_in->a_owned1;
-    }
     goto rop_FormatSpec_Value_format_value_at_origin1_Failed;
     rop_FormatSpec_Value_format_value_at_origin1_Failed:
-    a_all2 = (_PyRopAnchors){2, {a_view0, a_view1}, {a_owned0, a_owned1}};
-    srcs3 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_C), !!(ir_word & IR_F_LOCAL_B)}, {home_spec, home_value}};
-    _PyRop_RetireFailedCall(&a_all2, &srcs3);
+    srcs2 = (_PyRopSrcs){frame, 2, {!!(ir_word & IR_F_LOCAL_C), !!(ir_word & IR_F_LOCAL_B)}, {home_spec, home_value}};
+    _PyRop_RetireFailedCall(&srcs2);
     PROCESS_ERROR_AT(RAISE, 91, this_instr);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_FormatSpec_Value_format_value_at_origin1_Failed)
@@ -30513,28 +26823,23 @@ IR_OUTLINED_JIT_ENTRY(Cold_FormatSpec_Value_format_value_at_origin1_Failed)
             IR_PUBLISH_IP_ENTRY();
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_FormatSpec_Value);
-            PyValueBorrow a_view0;
-            PyValue a_owned0;
             PyValue *const home_value = &IR_SLOT(IR_B(ir_word));
-            PyValueBorrow a_view1;
-            PyValue a_owned1;
+            PyValueBorrow a0;
             PyValue *const home_spec = &IR_SLOT(IR_C(ir_word));
+            PyValueBorrow a1;
             PyValue ret1;
             PyValue own_value = PyValue_NULL;
             PyValue own_spec = PyValue_NULL;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-            _PyRopAnchors a_all2;
-            _PyRopSrcs srcs3;
+            _PyRopSrcs srcs2;
             PyValue z;
             PyValue format_value_at_origin1_value;
-            a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_value, B, 0));
-            a_owned0 = (ir_word & IR_F_LOCAL_B) ? PyValue_DUP(a_view0) : PyValue_NULL;
-            a_view1 = PyValue_Borrow(IR_HOME_LOAD(home_spec, C, 0));
-            a_owned1 = (ir_word & IR_F_LOCAL_C) ? PyValue_DUP(a_view1) : PyValue_NULL;
+            a0 = PyValue_Borrow(IR_HOME_LOAD(home_value, B, 0));
+            a1 = PyValue_Borrow(IR_HOME_LOAD(home_spec, C, 0));
             IR_PUBLISH_IP();
             IR_STUB_ESCAPE();
-            ret1 = _PyRop_FormatValue(a_view0, a_view1);
+            ret1 = _PyRop_FormatValue(a0, a1);
             if (PyValue_IsNull(ret1)) {
                 goto rop_FormatSpec_Value_format_value_at_origin1_Failed;
             }
@@ -30549,45 +26854,27 @@ IR_OUTLINED_JIT_ENTRY(Cold_FormatSpec_Value_format_value_at_origin1_Failed)
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
-            ROP_TAIL_CLOSE(a_owned0, rop_FormatSpec_Value_Tail0_0);
-            ROP_TAIL_CLOSE(a_owned1, rop_FormatSpec_Value_Tail0_1);
-            ROP_TAIL_CLOSE(own_spec, rop_FormatSpec_Value_Tail0_2);
-            ROP_TAIL_CLOSE(own_value, rop_FormatSpec_Value_Tail0_3);
-            ROP_TAIL_CLOSE(old_dst, rop_FormatSpec_Value_Tail0_4);
+            ROP_TAIL_CLOSE(own_spec, rop_FormatSpec_Value_Tail0_0);
+            ROP_TAIL_CLOSE(own_value, rop_FormatSpec_Value_Tail0_1);
+            ROP_TAIL_CLOSE(old_dst, rop_FormatSpec_Value_Tail0_2);
             ROP_EXIT_DRAIN();
             DISPATCH();
             rop_FormatSpec_Value_Tail0_0:
-            ROP_TAIL_PARK_FIRST(a_owned0);
+            ROP_TAIL_PARK_FIRST(own_spec);
             goto rop_FormatSpec_Value_Tail0_Rest1;
             rop_FormatSpec_Value_Tail0_1:
-            ROP_TAIL_PARK_FIRST(a_owned1);
+            ROP_TAIL_PARK_FIRST(own_value);
             goto rop_FormatSpec_Value_Tail0_Rest2;
             rop_FormatSpec_Value_Tail0_2:
-            ROP_TAIL_PARK_FIRST(own_spec);
-            goto rop_FormatSpec_Value_Tail0_Rest3;
-            rop_FormatSpec_Value_Tail0_3:
-            ROP_TAIL_PARK_FIRST(own_value);
-            goto rop_FormatSpec_Value_Tail0_Rest4;
-            rop_FormatSpec_Value_Tail0_4:
             ROP_TAIL_PARK_FIRST(old_dst);
-            goto rop_FormatSpec_Value_Tail0_Rest5;
+            goto rop_FormatSpec_Value_Tail0_Rest3;
             rop_FormatSpec_Value_Tail0_Rest1:
-            ROP_TAIL_PARK(a_owned1);
-            rop_FormatSpec_Value_Tail0_Rest2:
-            ROP_TAIL_PARK(own_spec);
-            rop_FormatSpec_Value_Tail0_Rest3:
             ROP_TAIL_PARK(own_value);
-            rop_FormatSpec_Value_Tail0_Rest4:
+            rop_FormatSpec_Value_Tail0_Rest2:
             ROP_TAIL_PARK(old_dst);
-            rop_FormatSpec_Value_Tail0_Rest5:
+            rop_FormatSpec_Value_Tail0_Rest3:
             ROP_TAIL_DISPATCH();
             rop_FormatSpec_Value_format_value_at_origin1_Failed:
-            { rop_in_Cold_FormatSpec_Value_format_value_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_FormatSpec_Value_format_value_at_origin1_Failed);
-              ir_in->a_view0 = a_view0;
-              ir_in->a_owned0 = a_owned0;
-              ir_in->a_view1 = a_view1;
-              ir_in->a_owned1 = a_owned1;
-            }
             IR_OUTLINE_GOTO(Cold_FormatSpec_Value_format_value_at_origin1_Failed);
         }
 
@@ -30829,11 +27116,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_FormatSpec_Value_format_value_at_origin1_Failed)
             ROP_TAIL_DISPATCH();
         }
 
-typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-} rop_in_Cold_Truth_Slot_slot_truth_at_origin1_Failed;
-static_assert(sizeof(rop_in_Cold_Truth_Slot_slot_truth_at_origin1_Failed) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 #ifndef IR_JIT_STENCILS
 IR_OUTLINED_FN(Cold_Truth_Slot_slot_truth_at_origin1_Failed);
 #endif
@@ -30848,25 +27130,17 @@ IR_OUTLINED_FN(Cold_Truth_Slot_slot_truth_at_origin1_Failed) {
     next_instr += 1;
     PyValue *const home_value = &IR_SLOT(IR_B(ir_word));
     PyValueBorrow v;
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
     int ret1;
     PyValue own_value = PyValue_NULL;
     PyValue old_dst;
     PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-    _PyRopAnchors a_all2;
-    _PyRopSrcs srcs3;
+    _PyRopSrcs srcs2;
     PyValue z;
     bool slot_truth_at_origin1_hit;
-    { const rop_in_Cold_Truth_Slot_slot_truth_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_Truth_Slot_slot_truth_at_origin1_Failed);
-      a_view0 = ir_in->a_view0;
-      a_owned0 = ir_in->a_owned0;
-    }
     goto rop_Truth_Slot_slot_truth_at_origin1_Failed;
     rop_Truth_Slot_slot_truth_at_origin1_Failed:
-    a_all2 = (_PyRopAnchors){1, {a_view0}, {a_owned0}};
-    srcs3 = (_PyRopSrcs){frame, 1, {!!(ir_word & IR_F_LOCAL_B)}, {home_value}};
-    _PyRop_RetireFailedCall(&a_all2, &srcs3);
+    srcs2 = (_PyRopSrcs){frame, 1, {!!(ir_word & IR_F_LOCAL_B)}, {home_value}};
+    _PyRop_RetireFailedCall(&srcs2);
     PROCESS_ERROR_AT(RAISE, 192, this_instr);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_Truth_Slot_slot_truth_at_origin1_Failed)
@@ -30883,14 +27157,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_Truth_Slot_slot_truth_at_origin1_Failed)
             INSTRUCTION_STATS(ROP_HANDLER_Truth_Slot);
             PyValue *const home_value = &IR_SLOT(IR_B(ir_word));
             PyValueBorrow v;
-            PyValueBorrow a_view0;
-            PyValue a_owned0;
             int ret1;
             PyValue own_value = PyValue_NULL;
             PyValue old_dst;
             PyValue *const home_dst = &IR_SLOT(IR_A(ir_word));
-            _PyRopAnchors a_all2;
-            _PyRopSrcs srcs3;
+            _PyRopSrcs srcs2;
             PyValue z;
             bool slot_truth_at_origin1_hit;
             v = PyValue_Borrow(IR_HOME_LOAD(home_value, B, 0));
@@ -30900,11 +27171,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_Truth_Slot_slot_truth_at_origin1_Failed)
             if (!_PyRop_SlotApplies(((_PyFbUnary *)IR_FB(IR_D(ir_word))), v)) {
                 JUMP_TO_PREDICTED(Truth_Generic);
             }
-            a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_value, B, 0));
-            a_owned0 = (ir_word & IR_F_LOCAL_B) ? PyValue_DUP(a_view0) : PyValue_NULL;
             IR_PUBLISH_IP();
             IR_STUB_ESCAPE();
-            ret1 = _PyRop_SlotTruth(a_view0);
+            ret1 = _PyRop_SlotTruth(v);
             if (ret1 == 0) {
                 goto rop_Truth_Slot_slot_truth_at_origin1_No;
             }
@@ -30926,31 +27195,21 @@ IR_OUTLINED_JIT_ENTRY(Cold_Truth_Slot_slot_truth_at_origin1_Failed)
             old_dst = IR_HOME_LOAD(home_dst, A, 0);
             IR_HOME_WRITE(home_dst, A, 0, z);
             _PyValue_CheckHome(*home_dst);
-            ROP_TAIL_CLOSE(a_owned0, rop_Truth_Slot_Tail0_0);
-            ROP_TAIL_CLOSE(own_value, rop_Truth_Slot_Tail0_1);
-            ROP_TAIL_CLOSE(old_dst, rop_Truth_Slot_Tail0_2);
+            ROP_TAIL_CLOSE(own_value, rop_Truth_Slot_Tail0_0);
+            ROP_TAIL_CLOSE(old_dst, rop_Truth_Slot_Tail0_1);
             ROP_EXIT_DRAIN();
             DISPATCH();
             rop_Truth_Slot_Tail0_0:
-            ROP_TAIL_PARK_FIRST(a_owned0);
+            ROP_TAIL_PARK_FIRST(own_value);
             goto rop_Truth_Slot_Tail0_Rest1;
             rop_Truth_Slot_Tail0_1:
-            ROP_TAIL_PARK_FIRST(own_value);
-            goto rop_Truth_Slot_Tail0_Rest2;
-            rop_Truth_Slot_Tail0_2:
             ROP_TAIL_PARK_FIRST(old_dst);
-            goto rop_Truth_Slot_Tail0_Rest3;
+            goto rop_Truth_Slot_Tail0_Rest2;
             rop_Truth_Slot_Tail0_Rest1:
-            ROP_TAIL_PARK(own_value);
-            rop_Truth_Slot_Tail0_Rest2:
             ROP_TAIL_PARK(old_dst);
-            rop_Truth_Slot_Tail0_Rest3:
+            rop_Truth_Slot_Tail0_Rest2:
             ROP_TAIL_DISPATCH();
             rop_Truth_Slot_slot_truth_at_origin1_Failed:
-            { rop_in_Cold_Truth_Slot_slot_truth_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_Truth_Slot_slot_truth_at_origin1_Failed);
-              ir_in->a_view0 = a_view0;
-              ir_in->a_owned0 = a_owned0;
-            }
             IR_OUTLINE_GOTO(Cold_Truth_Slot_slot_truth_at_origin1_Failed);
             rop_Truth_Slot_slot_truth_at_origin1_No:
             slot_truth_at_origin1_hit = false;
@@ -31502,11 +27761,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_Truth_Slot_slot_truth_at_origin1_Failed)
             ROP_TAIL_DISPATCH();
         }
 
-typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-} rop_in_Cold_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin1_Failed;
-static_assert(sizeof(rop_in_Cold_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin1_Failed) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 #ifndef IR_JIT_STENCILS
 IR_OUTLINED_FN(Cold_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin1_Failed);
 #endif
@@ -31521,23 +27775,15 @@ IR_OUTLINED_FN(Cold_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin1_Faile
     next_instr += 1;
     PyValue *const home_value = &IR_SLOT(IR_A(ir_word));
     PyValueBorrow v;
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
     int ret1;
     PyValue own_value = PyValue_NULL;
-    _PyRopAnchors a_all2;
-    _PyRopSrcs srcs3;
+    _PyRopSrcs srcs2;
     bool hit;
     bool slot_truth_at_origin1_hit;
-    { const rop_in_Cold_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin1_Failed);
-      a_view0 = ir_in->a_view0;
-      a_owned0 = ir_in->a_owned0;
-    }
     goto rop_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin1_Failed;
     rop_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin1_Failed:
-    a_all2 = (_PyRopAnchors){1, {a_view0}, {a_owned0}};
-    srcs3 = (_PyRopSrcs){frame, 1, {!!(ir_word & IR_F_LOCAL_A)}, {home_value}};
-    _PyRop_RetireFailedCall(&a_all2, &srcs3);
+    srcs2 = (_PyRopSrcs){frame, 1, {!!(ir_word & IR_F_LOCAL_A)}, {home_value}};
+    _PyRop_RetireFailedCall(&srcs2);
     PROCESS_ERROR_AT(RAISE, 28, this_instr);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin1_Failed)
@@ -31554,12 +27800,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin
             INSTRUCTION_STATS(ROP_HANDLER_BranchTruth_Slot_BRANCH_IF_FALSE);
             PyValue *const home_value = &IR_SLOT(IR_A(ir_word));
             PyValueBorrow v;
-            PyValueBorrow a_view0;
-            PyValue a_owned0;
             int ret1;
             PyValue own_value = PyValue_NULL;
-            _PyRopAnchors a_all2;
-            _PyRopSrcs srcs3;
+            _PyRopSrcs srcs2;
             bool hit;
             bool slot_truth_at_origin1_hit;
             v = PyValue_Borrow(IR_HOME_LOAD(home_value, A, 0));
@@ -31569,11 +27812,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin
             if (!_PyRop_SlotApplies(((_PyFbUnary *)IR_FB(IR_B(ir_word))), v)) {
                 JUMP_TO_PREDICTED(BranchTruth_Generic);
             }
-            a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_value, A, 0));
-            a_owned0 = (ir_word & IR_F_LOCAL_A) ? PyValue_DUP(a_view0) : PyValue_NULL;
             IR_PUBLISH_IP();
             IR_STUB_ESCAPE();
-            ret1 = _PyRop_SlotTruth(a_view0);
+            ret1 = _PyRop_SlotTruth(v);
             if (ret1 == 0) {
                 goto rop_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin1_No;
             }
@@ -31597,25 +27838,13 @@ IR_OUTLINED_JIT_ENTRY(Cold_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin
             if (!(ir_word & IR_F_LOCAL_A)) {
                 own_value = IR_HOME_TAKE(home_value, A, 0);
             }
-            ROP_TAIL_CLOSE(a_owned0, rop_BranchTruth_Slot_BRANCH_IF_FALSE_Tail0_0);
-            ROP_TAIL_CLOSE(own_value, rop_BranchTruth_Slot_BRANCH_IF_FALSE_Tail0_1);
+            ROP_TAIL_CLOSE(own_value, rop_BranchTruth_Slot_BRANCH_IF_FALSE_Tail0_0);
             ROP_EXIT_DRAIN_TO((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             rop_BranchTruth_Slot_BRANCH_IF_FALSE_Tail0_0:
-            ROP_TAIL_PARK_FIRST(a_owned0);
-            goto rop_BranchTruth_Slot_BRANCH_IF_FALSE_Tail0_Rest1;
-            rop_BranchTruth_Slot_BRANCH_IF_FALSE_Tail0_1:
             ROP_TAIL_PARK_FIRST(own_value);
-            goto rop_BranchTruth_Slot_BRANCH_IF_FALSE_Tail0_Rest2;
-            rop_BranchTruth_Slot_BRANCH_IF_FALSE_Tail0_Rest1:
-            ROP_TAIL_PARK(own_value);
-            rop_BranchTruth_Slot_BRANCH_IF_FALSE_Tail0_Rest2:
             ROP_TAIL_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             rop_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin1_Failed:
-            { rop_in_Cold_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin1_Failed);
-              ir_in->a_view0 = a_view0;
-              ir_in->a_owned0 = a_owned0;
-            }
             IR_OUTLINE_GOTO(Cold_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin1_Failed);
             rop_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin1_No:
             slot_truth_at_origin1_hit = false;
@@ -31627,19 +27856,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin
             if (!(ir_word & IR_F_LOCAL_A)) {
                 own_value = IR_HOME_TAKE(home_value, A, 0);
             }
-            ROP_TAIL_CLOSE(a_owned0, rop_BranchTruth_Slot_BRANCH_IF_FALSE_Tail1_0);
-            ROP_TAIL_CLOSE(own_value, rop_BranchTruth_Slot_BRANCH_IF_FALSE_Tail1_1);
+            ROP_TAIL_CLOSE(own_value, rop_BranchTruth_Slot_BRANCH_IF_FALSE_Tail1_0);
             ROP_EXIT_DRAIN();
             DISPATCH();
             rop_BranchTruth_Slot_BRANCH_IF_FALSE_Tail1_0:
-            ROP_TAIL_PARK_FIRST(a_owned0);
-            goto rop_BranchTruth_Slot_BRANCH_IF_FALSE_Tail1_Rest1;
-            rop_BranchTruth_Slot_BRANCH_IF_FALSE_Tail1_1:
             ROP_TAIL_PARK_FIRST(own_value);
-            goto rop_BranchTruth_Slot_BRANCH_IF_FALSE_Tail1_Rest2;
-            rop_BranchTruth_Slot_BRANCH_IF_FALSE_Tail1_Rest1:
-            ROP_TAIL_PARK(own_value);
-            rop_BranchTruth_Slot_BRANCH_IF_FALSE_Tail1_Rest2:
             ROP_TAIL_DISPATCH();
         }
 
@@ -31654,12 +27875,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin
             INSTRUCTION_STATS(ROP_HANDLER_BranchTruth_Slot_BRANCH_IF_TRUE);
             PyValue *const home_value = &IR_SLOT(IR_A(ir_word));
             PyValueBorrow v;
-            PyValueBorrow a_view0;
-            PyValue a_owned0;
             int ret1;
             PyValue own_value = PyValue_NULL;
-            _PyRopAnchors a_all2;
-            _PyRopSrcs srcs3;
+            _PyRopSrcs srcs2;
             bool hit;
             bool slot_truth_at_origin1_hit;
             v = PyValue_Borrow(IR_HOME_LOAD(home_value, A, 0));
@@ -31669,11 +27887,9 @@ IR_OUTLINED_JIT_ENTRY(Cold_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin
             if (!_PyRop_SlotApplies(((_PyFbUnary *)IR_FB(IR_B(ir_word))), v)) {
                 JUMP_TO_PREDICTED(BranchTruth_Generic);
             }
-            a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_value, A, 0));
-            a_owned0 = (ir_word & IR_F_LOCAL_A) ? PyValue_DUP(a_view0) : PyValue_NULL;
             IR_PUBLISH_IP();
             IR_STUB_ESCAPE();
-            ret1 = _PyRop_SlotTruth(a_view0);
+            ret1 = _PyRop_SlotTruth(v);
             if (ret1 == 0) {
                 goto rop_BranchTruth_Slot_BRANCH_IF_TRUE_slot_truth_at_origin1_No;
             }
@@ -31697,25 +27913,13 @@ IR_OUTLINED_JIT_ENTRY(Cold_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin
             if (!(ir_word & IR_F_LOCAL_A)) {
                 own_value = IR_HOME_TAKE(home_value, A, 0);
             }
-            ROP_TAIL_CLOSE(a_owned0, rop_BranchTruth_Slot_BRANCH_IF_TRUE_Tail0_0);
-            ROP_TAIL_CLOSE(own_value, rop_BranchTruth_Slot_BRANCH_IF_TRUE_Tail0_1);
+            ROP_TAIL_CLOSE(own_value, rop_BranchTruth_Slot_BRANCH_IF_TRUE_Tail0_0);
             ROP_EXIT_DRAIN_TO((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             rop_BranchTruth_Slot_BRANCH_IF_TRUE_Tail0_0:
-            ROP_TAIL_PARK_FIRST(a_owned0);
-            goto rop_BranchTruth_Slot_BRANCH_IF_TRUE_Tail0_Rest1;
-            rop_BranchTruth_Slot_BRANCH_IF_TRUE_Tail0_1:
             ROP_TAIL_PARK_FIRST(own_value);
-            goto rop_BranchTruth_Slot_BRANCH_IF_TRUE_Tail0_Rest2;
-            rop_BranchTruth_Slot_BRANCH_IF_TRUE_Tail0_Rest1:
-            ROP_TAIL_PARK(own_value);
-            rop_BranchTruth_Slot_BRANCH_IF_TRUE_Tail0_Rest2:
             ROP_TAIL_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             rop_BranchTruth_Slot_BRANCH_IF_TRUE_slot_truth_at_origin1_Failed:
-            { rop_in_Cold_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin1_Failed);
-              ir_in->a_view0 = a_view0;
-              ir_in->a_owned0 = a_owned0;
-            }
             IR_OUTLINE_GOTO(Cold_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin1_Failed);
             rop_BranchTruth_Slot_BRANCH_IF_TRUE_slot_truth_at_origin1_No:
             slot_truth_at_origin1_hit = false;
@@ -31727,19 +27931,11 @@ IR_OUTLINED_JIT_ENTRY(Cold_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin
             if (!(ir_word & IR_F_LOCAL_A)) {
                 own_value = IR_HOME_TAKE(home_value, A, 0);
             }
-            ROP_TAIL_CLOSE(a_owned0, rop_BranchTruth_Slot_BRANCH_IF_TRUE_Tail1_0);
-            ROP_TAIL_CLOSE(own_value, rop_BranchTruth_Slot_BRANCH_IF_TRUE_Tail1_1);
+            ROP_TAIL_CLOSE(own_value, rop_BranchTruth_Slot_BRANCH_IF_TRUE_Tail1_0);
             ROP_EXIT_DRAIN();
             DISPATCH();
             rop_BranchTruth_Slot_BRANCH_IF_TRUE_Tail1_0:
-            ROP_TAIL_PARK_FIRST(a_owned0);
-            goto rop_BranchTruth_Slot_BRANCH_IF_TRUE_Tail1_Rest1;
-            rop_BranchTruth_Slot_BRANCH_IF_TRUE_Tail1_1:
             ROP_TAIL_PARK_FIRST(own_value);
-            goto rop_BranchTruth_Slot_BRANCH_IF_TRUE_Tail1_Rest2;
-            rop_BranchTruth_Slot_BRANCH_IF_TRUE_Tail1_Rest1:
-            ROP_TAIL_PARK(own_value);
-            rop_BranchTruth_Slot_BRANCH_IF_TRUE_Tail1_Rest2:
             ROP_TAIL_DISPATCH();
         }
 
@@ -31809,11 +28005,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_BranchTruth_Slot_BRANCH_IF_FALSE_slot_truth_at_origin
             ROP_TAIL_DISPATCH();
         }
 
-typedef struct __attribute__((__may_alias__)) {
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
-} rop_in_Cold_BranchTruth_Observed_truth_at_origin1_Failed;
-static_assert(sizeof(rop_in_Cold_BranchTruth_Observed_truth_at_origin1_Failed) <= IR_OUTLINE_IN_SIZE, "the activation holds a region's inputs");
 #ifndef IR_JIT_STENCILS
 IR_OUTLINED_FN(Cold_BranchTruth_Observed_truth_at_origin1_Failed);
 #endif
@@ -31826,27 +28017,20 @@ IR_OUTLINED_FN(Cold_BranchTruth_Observed_truth_at_origin1_Failed) {
     _PyIRWord *const this_instr = next_instr;
     (void)this_instr;
     next_instr += 1;
-    PyValueBorrow a_view0;
-    PyValue a_owned0;
     PyValue *const home_value = &IR_SLOT(IR_A(ir_word));
+    PyValueBorrow a0;
     int ret1;
     int ret2;
-    _PyRopAnchors a_all3;
-    _PyRopSrcs srcs4;
+    _PyRopSrcs srcs3;
     PyValue own_value = PyValue_NULL;
+    int ret4;
     int ret5;
-    int ret6;
     bool hit;
     bool truth_at_origin1_hit;
-    { const rop_in_Cold_BranchTruth_Observed_truth_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_BranchTruth_Observed_truth_at_origin1_Failed);
-      a_view0 = ir_in->a_view0;
-      a_owned0 = ir_in->a_owned0;
-    }
     goto rop_BranchTruth_Observed_truth_at_origin1_Failed;
     rop_BranchTruth_Observed_truth_at_origin1_Failed:
-    a_all3 = (_PyRopAnchors){1, {a_view0}, {a_owned0}};
-    srcs4 = (_PyRopSrcs){frame, 1, {!!(ir_word & IR_F_LOCAL_A)}, {home_value}};
-    _PyRop_RetireFailedCall(&a_all3, &srcs4);
+    srcs3 = (_PyRopSrcs){frame, 1, {!!(ir_word & IR_F_LOCAL_A)}, {home_value}};
+    _PyRop_RetireFailedCall(&srcs3);
     PROCESS_ERROR_AT(RAISE, 28, this_instr);
 }
 IR_OUTLINED_JIT_ENTRY(Cold_BranchTruth_Observed_truth_at_origin1_Failed)
@@ -31861,23 +28045,20 @@ IR_OUTLINED_JIT_ENTRY(Cold_BranchTruth_Observed_truth_at_origin1_Failed)
             IR_PUBLISH_IP_ENTRY();
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_BranchTruth_Observed);
-            PyValueBorrow a_view0;
-            PyValue a_owned0;
             PyValue *const home_value = &IR_SLOT(IR_A(ir_word));
+            PyValueBorrow a0;
             int ret1;
             int ret2;
-            _PyRopAnchors a_all3;
-            _PyRopSrcs srcs4;
+            _PyRopSrcs srcs3;
             PyValue own_value = PyValue_NULL;
+            int ret4;
             int ret5;
-            int ret6;
             bool hit;
             bool truth_at_origin1_hit;
-            a_view0 = PyValue_Borrow(IR_HOME_LOAD(home_value, A, 0));
-            a_owned0 = (ir_word & IR_F_LOCAL_A) ? PyValue_DUP(a_view0) : PyValue_NULL;
+            a0 = PyValue_Borrow(IR_HOME_LOAD(home_value, A, 0));
             IR_PUBLISH_IP();
             IR_STUB_ESCAPE();
-            ret1 = _PyRop_ValueTruth(a_view0);
+            ret1 = _PyRop_ValueTruth(a0);
             if (ret1 == 0) {
                 goto rop_BranchTruth_Observed_truth_at_origin1_No;
             }
@@ -31903,7 +28084,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_BranchTruth_Observed_truth_at_origin1_Failed)
             }
             goto rop_BranchTruth_Observed_Dropped;
             rop_BranchTruth_Observed_Kept:
-            _PyValue_XCloseDraining(a_owned0);
             IR_STUB_ESCAPE();
             ret2 = _PyRop_BranchEvent(tstate, frame, this_instr, true);
             if (ret2 > 0) {
@@ -31915,10 +28095,6 @@ IR_OUTLINED_JIT_ENTRY(Cold_BranchTruth_Observed_truth_at_origin1_Failed)
             ROP_EXIT_DRAIN_TO((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             IR_BRANCH((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));
             rop_BranchTruth_Observed_truth_at_origin1_Failed:
-            { rop_in_Cold_BranchTruth_Observed_truth_at_origin1_Failed *ir_in = IR_OUTLINE_IN(rop_in_Cold_BranchTruth_Observed_truth_at_origin1_Failed);
-              ir_in->a_view0 = a_view0;
-              ir_in->a_owned0 = a_owned0;
-            }
             IR_OUTLINE_GOTO(Cold_BranchTruth_Observed_truth_at_origin1_Failed);
             rop_BranchTruth_Observed_truth_at_origin1_No:
             truth_at_origin1_hit = false;
@@ -31930,14 +28106,13 @@ IR_OUTLINED_JIT_ENTRY(Cold_BranchTruth_Observed_truth_at_origin1_Failed)
             if (!(ir_word & IR_F_LOCAL_A)) {
                 own_value = IR_HOME_TAKE(home_value, A, 0);
             }
-            _PyValue_XCloseDraining(a_owned0);
             _PyValue_XCloseDraining(own_value);
             IR_STUB_ESCAPE();
-            ret5 = _PyRop_BranchEvent(tstate, frame, this_instr, false);
-            if (ret5 > 0) {
+            ret4 = _PyRop_BranchEvent(tstate, frame, this_instr, false);
+            if (ret4 > 0) {
                 goto rop_BranchTruth_Observed_Moved;
             }
-            if (ret5 < 0) {
+            if (ret4 < 0) {
                 goto rop_BranchTruth_Observed_EventFailed;
             }
             ROP_EXIT_DRAIN();
@@ -31946,14 +28121,13 @@ IR_OUTLINED_JIT_ENTRY(Cold_BranchTruth_Observed_truth_at_origin1_Failed)
             if (!(ir_word & IR_F_LOCAL_A)) {
                 own_value = IR_HOME_TAKE(home_value, A, 0);
             }
-            _PyValue_XCloseDraining(a_owned0);
             _PyValue_XCloseDraining(own_value);
             IR_STUB_ESCAPE();
-            ret6 = _PyRop_BranchEvent(tstate, frame, this_instr, true);
-            if (ret6 > 0) {
+            ret5 = _PyRop_BranchEvent(tstate, frame, this_instr, true);
+            if (ret5 > 0) {
                 goto rop_BranchTruth_Observed_Moved;
             }
-            if (ret6 < 0) {
+            if (ret5 < 0) {
                 goto rop_BranchTruth_Observed_EventFailed;
             }
             ROP_EXIT_DRAIN_TO((this_instr + 1 + Py_ARITHMETIC_RIGHT_SHIFT(int64_t, (int64_t)(ir_word << 0), 52)));

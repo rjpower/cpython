@@ -1879,6 +1879,47 @@ get_feedback(PyObject *self, PyObject *args)
                          fields[0], fields[1], rows);
 }
 
+/* What the generic call arms recorded at the call word at word index I of
+ * CODE (_PyFbCallTarget), as (target, count): target is 0 (nothing seen),
+ * "mega", ("version", n) for a function version, or ("object", address of the last call). */
+static PyObject *
+get_call_target(PyObject *self, PyObject *args)
+{
+    PyCodeObject *code;
+    int i;
+    if (!PyArg_ParseTuple(args, "O!i", &PyCode_Type, &code, &i)) {
+        return NULL;
+    }
+    _PyCodeExec *exec = _PyCode_GetExec(code);
+    if (exec == NULL) {
+        return NULL;
+    }
+    if (i < 0 || i >= (int)exec->nwords) {
+        PyErr_SetString(PyExc_ValueError, "index out of range");
+        return NULL;
+    }
+    int fb = _PyCode_InstrFbIndex(code, i);
+    if (fb < 0 || fb == IR_FB_SHARED) {
+        Py_RETURN_NONE;
+    }
+    _PyFbHeader *h = _PyIR_InstrFeedback(code, exec, &exec->words[i]);
+    if (h->kind != FB_CALL) {
+        Py_RETURN_NONE;
+    }
+    _PyFbCallTarget *seen = &((_PyFbCall *)h)->seen;
+    if (seen->key == _PyFbCallKey_NONE) {
+        return Py_BuildValue("(OI)", Py_None, seen->count);
+    }
+    if (seen->key == _PyFbCallKey_MEGA) {
+        return Py_BuildValue("(sI)", "mega", seen->count);
+    }
+    if (seen->key == _PyFbCallKey_OBJECT) {
+        return Py_BuildValue("((sK)I)", "object",
+                             (unsigned long long)seen->last, seen->count);
+    }
+    return Py_BuildValue("((sI)I)", "version", seen->key, seen->count);
+}
+
 /* The register IR of CODE, lowered if the code has not run, as a tuple: the
  * words (bytes), the feedback initialisers (bytes), nfixed, nconst, nslots,
  * the constant values, the exceptions in word units (bytes), the recovery
@@ -5913,6 +5954,7 @@ static PyMethodDef module_functions[] = {
     {"get_co_framesize", get_co_framesize, METH_O, NULL},
     {"get_co_localskinds", get_co_localskinds, METH_O, NULL},
     {"get_feedback", get_feedback, METH_VARARGS, NULL},
+    {"get_call_target", get_call_target, METH_VARARGS, NULL},
     {"get_ir", get_ir, METH_VARARGS, NULL},
     {"code_is_observed", code_is_observed, METH_O, NULL},
     {"eval_switch_count", eval_switch_count, METH_NOARGS, NULL},

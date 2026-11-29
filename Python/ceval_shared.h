@@ -19,7 +19,7 @@
 #include "pycore_long_value.h"    // _PyValue_AsInt()
 #include "pycore_native_scope.h"
 #include "pycore_rop_metadata.h"  // ROP_HANDLER_*
-#include "pycore_rop_rows.h"      // _PyRop_AnchorForCall()
+#include "pycore_rop_rows.h"      // _PyRop_RetireFailedCall()
 #include "pycore_setobject.h"     // PySet_AddValue()
 #include "pycore_tuple.h"         // _PyTuple_PackValues()
 #include "pycore_template.h"      // _PyTemplate_Build()
@@ -153,8 +153,7 @@ int
 _PyRop_TypeHasFlag(int kind, PyValueBorrow v);
 
 PyValue
-_PyRop_MatchClass(int count, PyValueBorrow subject, PyValueBorrow type,
-                  PyValueBorrow names);
+_PyRop_MatchClass(int count, const _PyRopSpan *parts);
 
 PyValue
 _PyRop_MatchKeys(PyValueBorrow subject, PyValueBorrow keys);
@@ -870,6 +869,25 @@ _PyRop_FunctionVersion(PyValueBorrow fn, const _PyFbCall *fb)
     PyObject *object = PyValue_AsKnownObjectBorrow(fn);
     return PyFunction_Check(object) &&
         ((PyFunctionObject *)object)->func_version == fb->func_version;
+}
+
+/* The generic call arms record what they call: a repeat of the last
+ * callable only counts, a megamorphic site only counts, and everything
+ * else is out of line.  The shared entry has no fields of its own to
+ * write. */
+static inline void
+_PyRop_RecordCallTarget(PyValueBorrow fn, const _PyFbCall *entry)
+{
+    // The generated signature takes every entry as const; this one writes
+    _PyFbCallTarget *seen = &((_PyFbCall *)entry)->seen;
+    if (entry->h.kind != FB_CALL) {
+        return;
+    }
+    if (_PyValue_Word(fn) != seen->last && seen->key != _PyFbCallKey_MEGA) {
+        _PyRop_RecordCallTargetChange(seen, fn);
+        return;
+    }
+    seen->count += seen->count != UINT32_MAX;
 }
 
 /* The call_state of the call at head: whether its self is present at run

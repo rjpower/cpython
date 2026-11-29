@@ -7,8 +7,8 @@ enum ConvertKind(STR, REPR, ASCII);
 // interpolation and template objects; Convert applies a conversion flag;
 // Format applies format().  The arm is chosen by the lowering (`select`).
 // Nothing is adaptive: the old handlers had no inline cache and no
-// specialized form.  A family that runs Python anchors its sources and
-// checks the frame on return, as Add.Generic does.
+// specialized form.  A family that runs Python reads its sources in their
+// homes across the call, as Add.Generic does.
 
 // BuildText: the span is the pieces (Join), `value, str[, format]`
 // (Interpolation, whose count says whether a format is present) or
@@ -121,15 +121,13 @@ extern helper @convert_value(%kind: Enum<ConvertKind>, %v: B)
     contract: "v is borrowed on every path; the result is a new owner, or NULL with an exception"
               "set. A __str__ or __repr__ may run Python.");
 
-macro frame.ConvertAtOrigin(%kind: Enum<ConvertKind>, %a: Anchors)
+macro frame.ConvertAtOrigin(%kind: Enum<ConvertKind>, %a0: B)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, raises, releases)
   feedback()
-  borrows(a)
 {
 ^entry:
-  %arg = call.Leaf @arg(%a, 0) : B
-  call.Leaf @convert_value(%kind, %arg) -> ok ^Check, err ^Failed
+  call.Leaf @convert_value(%kind, %a0) -> ok ^Check, err ^Failed
 ^Check(%value: O):
   cf.Exit ok(%value)
 ^Failed(%e: Err):
@@ -142,13 +140,13 @@ arm py.Convert.Text shared
   exits(next, raise)
 {
 ^entry:
-  %a = call.Leaf @anchor_for_call([value]) : Anchors
-  frame.ConvertAtOrigin %kind, %a -> ok ^Finish, err ^Failed
+  %a0 = frame.Use value : B
+  frame.ConvertAtOrigin %kind, %a0 -> ok ^Finish, err ^Failed
 ^Finish(%z: O):
-  frame.Publish {dst = %z} retire [roots %a, spent value, old dst] at py.Convert.Done
+  frame.Publish {dst = %z} retire [spent value, old dst] at py.Convert.Done
   cf.Exit next
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call(%a, [value], %e) : Err
+  %saved = call.Leaf @retire_failed_call([value], %e) : Err
   cf.Raise py.Convert.Failed, %saved
 }
 
@@ -190,31 +188,26 @@ extern helper @format_value(%v: B, %s: B)
     contract: "Both are borrowed on every path; the result is a new owner, or NULL with an"
               "exception set. A __format__ may run Python.");
 
-macro frame.FormatPlainAtOrigin(%a: Anchors)
+macro frame.FormatPlainAtOrigin(%a0: B)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, raises, releases)
   feedback()
-  borrows(a)
 {
 ^entry:
-  %arg = call.Leaf @arg(%a, 0) : B
-  call.Leaf @format_plain(%arg) -> ok ^Check, err ^Failed
+  call.Leaf @format_plain(%a0) -> ok ^Check, err ^Failed
 ^Check(%value: O):
   cf.Exit ok(%value)
 ^Failed(%e: Err):
   cf.Exit err(%e)
 }
 
-macro frame.FormatValueAtOrigin(%a: Anchors)
+macro frame.FormatValueAtOrigin(%a0: B, %a1: B)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, raises, releases)
   feedback()
-  borrows(a)
 {
 ^entry:
-  %arg = call.Leaf @arg(%a, 0) : B
-  %arg1 = call.Leaf @arg(%a, 1) : B
-  call.Leaf @format_value(%arg, %arg1) -> ok ^Check, err ^Failed
+  call.Leaf @format_value(%a0, %a1) -> ok ^Check, err ^Failed
 ^Check(%value: O):
   cf.Exit ok(%value)
 ^Failed(%e: Err):
@@ -227,13 +220,13 @@ arm py.Format.Simple shared
   exits(next, raise)
 {
 ^entry:
-  %a = call.Leaf @anchor_for_call([value]) : Anchors
-  frame.FormatPlainAtOrigin %a -> ok ^Finish, err ^Failed
+  %a0 = frame.Use value : B
+  frame.FormatPlainAtOrigin %a0 -> ok ^Finish, err ^Failed
 ^Finish(%z: O):
-  frame.Publish {dst = %z} retire [roots %a, spent value, old dst] at py.Format.Done
+  frame.Publish {dst = %z} retire [spent value, old dst] at py.Format.Done
   cf.Exit next
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call(%a, [value], %e) : Err
+  %saved = call.Leaf @retire_failed_call([value], %e) : Err
   cf.Raise py.Format.Failed, %saved
 }
 
@@ -243,12 +236,13 @@ arm py.FormatSpec.Value shared
   exits(next, raise)
 {
 ^entry:
-  %a = call.Leaf @anchor_for_call([value, spec]) : Anchors
-  frame.FormatValueAtOrigin %a -> ok ^Finish, err ^Failed
+  %a0 = frame.Use value : B
+  %a1 = frame.Use spec : B
+  frame.FormatValueAtOrigin %a0, %a1 -> ok ^Finish, err ^Failed
 ^Finish(%z: O):
-  frame.Publish {dst = %z} retire [roots %a, spent spec, spent value, old dst] at py.FormatSpec.Done
+  frame.Publish {dst = %z} retire [spent spec, spent value, old dst] at py.FormatSpec.Done
   cf.Exit next
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call(%a, [spec, value], %e) : Err
+  %saved = call.Leaf @retire_failed_call([spec, value], %e) : Err
   cf.Raise py.FormatSpec.Failed, %saved
 }

@@ -207,13 +207,12 @@ arm py.Add.Extended shared
   %r = frame.Use y : B
   %extension_applies = call.Leaf @extension_applies(%fb, %l, %r) : Bool
   cf.Check %extension_applies
-  %a = call.Leaf @anchor_for_call([x, y]) : Anchors
-  frame.ExtensionAtOrigin %fb, %a -> ok ^Result, err ^Failed
+  frame.ExtensionAtOrigin %fb, %l, %r -> ok ^Result, err ^Failed
 ^Result(%z: O):
-  frame.Publish {dst = %z} retire [roots %a, spent y, spent x, old dst] at py.Add.Done
+  frame.Publish {dst = %z} retire [spent y, spent x, old dst] at py.Add.Done
   cf.Exit next
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call(%a, [y, x], %e) : Err
+  %saved = call.Leaf @retire_failed_call([y, x], %e) : Err
   cf.Raise py.Add.OpFailed, %saved
 }
 
@@ -227,12 +226,13 @@ arm py.Add.Generic shared
 ^Retry(%t: Ticket<Binary>):
   cf.Exit again(%t)
 ^Run:
-  %a = call.Leaf @anchor_for_call([x, y]) : Anchors
-  frame.BinaryAtOrigin NB_ADD, %a -> ok ^Result, err ^Failed
+  %a0 = frame.Use x : B
+  %a1 = frame.Use y : B
+  frame.BinaryAtOrigin NB_ADD, %a0, %a1 -> ok ^Result, err ^Failed
 ^Result(%z: O):
-  frame.Publish {dst = %z} retire [roots %a, spent y, spent x, old dst] at py.Add.Done
+  frame.Publish {dst = %z} retire [spent y, spent x, old dst] at py.Add.Done
   cf.Exit next
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call(%a, [y, x], %e) : Err
+  %saved = call.Leaf @retire_failed_call([y, x], %e) : Err
   cf.Raise py.Add.OpFailed, %saved
 }

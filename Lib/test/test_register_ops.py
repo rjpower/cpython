@@ -932,7 +932,7 @@ arm py.F.A inline
          []),
         # Parameter modes: borrows names a linear parameter, spends a source
         # one, and spending takes the source out of its home (writes)
-        ("""extern helper @h(%a: Anchors, s: Span<Src>, %e: Err)
+        ("""extern helper @h(%a: Pin, s: Span<Src>, %e: Err)
   -> Err
   effects(writes, releases)
   borrows(a)

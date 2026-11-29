@@ -117,9 +117,8 @@ arm py.CellMapRead.Lookup shared
   exits(next, raise)
 {
 ^entry:
-  %a = call.Leaf @anchor_for_call([mapping]) : Anchors
-  %arg = call.Leaf @arg(%a, 0) : B
-  call.Leaf @load_from_dict_cell(%thread, %frame, %arg, cell) ->
+  %a0 = frame.Use mapping : B
+  call.Leaf @load_from_dict_cell(%thread, %frame, %a0, cell) ->
       found ^Done,
       missing ^Own,
       err ^Failed
@@ -128,10 +127,10 @@ arm py.CellMapRead.Lookup shared
 ^Empty:
   call.Leaf @unbound_cell(%frame, cell) -> err ^Failed
 ^Done(%z: O):
-  frame.Publish {dst = %z} retire [roots %a, spent mapping, old dst] at py.CellMapRead.Done
+  frame.Publish {dst = %z} retire [spent mapping, old dst] at py.CellMapRead.Done
   cf.Exit next
 ^Failed(%e: Err):
-  %saved = call.Leaf @retire_failed_call(%a, [mapping], %e) : Err
+  %saved = call.Leaf @retire_failed_call([mapping], %e) : Err
   cf.Raise py.CellMapRead.Failed, %saved
 }
 

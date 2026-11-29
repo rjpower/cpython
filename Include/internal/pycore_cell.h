@@ -2,9 +2,7 @@
 #define Py_INTERNAL_CELL_H
 
 #include "pycore_critical_section.h" // Py_BEGIN_CRITICAL_SECTION()
-#include "pycore_pyatomic_ft_wrappers.h" // FT_ATOMIC_STORE_UINTPTR_RELEASE()
 #include "pycore_value.h"
-#include "pycore_value_ops.h"     // _Py_TryIncrefCompareValue()
 
 #ifdef __cplusplus
 extern "C" {
@@ -33,7 +31,7 @@ _PyCell_SwapValue(PyCellObject *cell, PyValue value)
     PyValue previous;
     Py_BEGIN_CRITICAL_SECTION(cell);
     previous = cell->ob_ref;  // a move: replaced below
-    FT_ATOMIC_STORE_UINTPTR_RELEASE(cell->ob_ref.bits, value.bits);
+    _PyValueSlot_StoreRelease(&cell->ob_ref, value);
     Py_END_CRITICAL_SECTION();
     _PyValue_CheckHome(value);
     return previous;
@@ -63,7 +61,7 @@ static inline PyValue
 _PyCell_GetValue(PyCellObject *cell)
 {
 #ifdef Py_GIL_DISABLED
-    PyValueBorrow value = {_Py_atomic_load_uintptr(&cell->ob_ref.bits)};
+    PyValueBorrow value = _PyValueSlot_LoadAtomic(&cell->ob_ref);
     if (PyValue_IsNull(value)) {
         return PyValue_NULL;
     }

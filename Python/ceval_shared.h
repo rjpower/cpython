@@ -2209,7 +2209,7 @@ _PyRop_ListItemTry(PyObject *list, Py_ssize_t index, PyValue *out)
     if (items == NULL) {
         return false;
     }
-    PyValueBorrow item = {_Py_atomic_load_uintptr(&items[index].bits)};
+    PyValueBorrow item = _PyValueSlot_LoadAtomic(&items[index]);
     return !PyValue_IsNull(item) &&
            _Py_TryIncrefCompareValue(&items[index], item, out);
 }

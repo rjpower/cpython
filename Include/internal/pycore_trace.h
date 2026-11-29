@@ -104,8 +104,8 @@ typedef enum {
     _PyTrace_STATUS_COUNT,
 } _PyTraceStatus;
 
-/* A code of the log: borrowed while recording (every code on the
- * recorded stack is alive), strong once the log has ended */
+/* A code of the log, held by a strong reference from its first entry
+ * until the next recording starts or the thread state is cleared */
 typedef struct {
     PyCodeObject *code;
     uint32_t func_version;      /* the function's version when entered, or 0 */

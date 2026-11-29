@@ -34,7 +34,7 @@ from dataclasses import dataclass, field
 import rop_eval
 from rop_catalog import FieldKind, Handle, Slot, Wrap
 from rop_check import Program, fixed_locals, locals_operands
-from rop_eval import (CLeaves, Context, Interpreter, NotModelled, Outcome, WordState, bits_f64,
+from rop_eval import (CLeaves, Context, Interpreter, NotModelled, Precondition, Outcome, WordState, bits_f64,
                       f64_bits, s64, u64)
 from rop_model import EnumType, HandleType, ScalarType, WrapType
 
@@ -526,6 +526,7 @@ class ArmReport:
     unverified: int = 0
     invalid: int = 0
     hits: int = 0
+    asserted: int = 0
     reasons: dict[str, int] = field(default_factory=dict)
     mismatches: list[str] = field(default_factory=list)
 
@@ -550,6 +551,9 @@ def sweep_arm(h: Harness, arm: str, count: int = 8) -> ArmReport:
             ok, want = in_child(lambda: h.run_eval(case), h.capi)
         except NotModelled as e:
             return ArmReport(arm, "uncovered", str(e))
+        except Precondition:
+            report.invalid += 1
+            continue
         if ok and want.missed:
             if misses >= max_misses:
                 continue
@@ -564,6 +568,10 @@ def sweep_arm(h: Harness, arm: str, count: int = 8) -> ArmReport:
             continue
         got = h.run_build(case)
         crashed = got.exit.startswith("crash")
+        if ok and crashed and got.exit.endswith("SIGABRT"):
+            # An assertion of the build that no row's `requires` states
+            report.asserted += 1
+            continue
         if not ok:
             if crashed:
                 report.invalid += 1

@@ -1,7 +1,7 @@
 """The reference evaluator: runs `rop_model` graphs on a modelled state.
 
 The evaluator runs an arm's graph, with the macros expanded as the C
-lowering expands them (rop_cgen.flatten), over a `WordState`: the word's
+lowering expands them (rop_expand.flatten), over a `WordState`: the word's
 operands, its homes and its feedback entry.  It has three parts.
 
 - Models: `MODELS` maps a `.rop` row name to the Python statement of what
@@ -29,6 +29,7 @@ from dataclasses import dataclass, field
 from typing import Protocol
 
 import rop_cgen
+import rop_expand
 import rop_layouts
 from rop_catalog import CONVENTIONS, BuiltinType, DebtKind, Fact, RowKind, Scalar, SchemaCtor
 from rop_check import Program, enum_of_member, fixed_locals
@@ -54,6 +55,12 @@ def f64_bits(d: float) -> int:
 
 def bits_f64(w: int) -> float:
     return struct.unpack("<d", struct.pack("<Q", u64(w)))[0]
+
+
+class Precondition(Exception):
+    """A row was called with arguments outside its `requires`: the build's C
+    asserts it (an assertion build aborts), so the input is not one that the
+    arm admits"""
 
 
 class NotModelled(Exception):
@@ -427,7 +434,7 @@ class Interpreter:
         return self.ws.local[operand]
 
     def run(self, arm, ws: WordState) -> Outcome:
-        flat = rop_cgen.flatten(self.program, arm)
+        flat = rop_expand.flatten(self.program, arm)
         self.arm, self.ws = arm, ws
         self.env: dict[str, object] = {}
         self.acquired: set[str] = set()
@@ -481,6 +488,10 @@ class Interpreter:
     def call_row(self, x: Extern, args: list) -> tuple[str, tuple]:
         if x.c is not None and CONVENTIONS[x.c.convention].transfer:
             raise NotModelled(f"{x.name}: a transfer row")
+        if x.contract.requires and not requires_hold(self.cx, x, args):
+            raise Precondition(f"{self.arm.name}: {x.name} requires "
+                               + ", ".join(f"{r.fact.value}({', '.join(r.subjects)})"
+                                           for r in x.contract.requires))
         fn = MODELS.get(x.name)
         if fn is not None:
             result = fn(self.cx, *args)
@@ -585,6 +596,8 @@ class Interpreter:
             return cx.addr(BuiltinType[e.args[0].name].value)
         if c == rop_layouts.FB_LOAD:
             raise NotModelled(f"{self.arm.name}: fb.Load")
+        if c in (rop_layouts.INIT_FIELD, rop_layouts.MAKE_RECIPE):
+            raise NotModelled(f"{self.arm.name}: {c}")
         a, b = (self.eval(x) for x in e.args)
         if c == "arith.Eq":
             return a == b
@@ -592,7 +605,15 @@ class Interpreter:
             return a != b
         if c == "arith.Lt":
             return s64(a) < s64(b)
-        return u64(a) < u64(b)
+        if c == "arith.LtU":
+            return u64(a) < u64(b)
+        ops = {"arith.Add": lambda: a + b, "arith.Sub": lambda: a - b,
+               "arith.Mul": lambda: a * b, "arith.And": lambda: a & b,
+               "arith.Or": lambda: a | b, "arith.Shl": lambda: a << b,
+               "arith.Shr": lambda: s64(a) >> b}
+        if c in ops:
+            return s64(ops[c]())
+        raise NotModelled(f"{self.arm.name}: the operation {c}")
 
     def publish(self, s: Publish) -> None:
         "rop_cgen.ArmLowerer.lower_publish: clear and read, write, then close in order"

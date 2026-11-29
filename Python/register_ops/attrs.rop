@@ -172,7 +172,7 @@ macro fb.AdmittedStoreShape(%f: Fb<Attr>)
   c _PyAttr_AdmittedStoreShape
 {
 ^entry:
-  %shapes_built = obj.ShapesBuilt : Bool
+  %shapes_built = call.Leaf @shapes_built() : Bool
   cf.Branch %shapes_built -> ^Version, cold ^Absent
 ^Version:
   %tv = fb.Load %f, type_version : U32
@@ -192,7 +192,7 @@ macro fb.AdmittedStoreShape(%f: Fb<Attr>)
 
 // Under shapes: filling the vacant slot needs a shape transition that does
 // not exist yet; the generic store adds it
-extern primitive obj.ShapeTransitionMissing(%o: Obj, %r: Recipe<Attr>)
+leaf @shape_transition_missing(%o: Obj, %r: Recipe<Attr>)
   -> Bool
   effects(reads)
   requires(obj.TypeIs(o, r), fb.ValuesRecipe(r))
@@ -223,14 +223,14 @@ macro obj.StoreValuesReady(%o: Obj, %r: Recipe<Attr>)
   %valid_inline_values = obj.ValidInlineValues %o, %r : Bool
   cf.Branch %valid_inline_values -> ^Valid, ^No
 ^Valid:
-  %shapes_built = obj.ShapesBuilt : Bool
+  %shapes_built = call.Leaf @shapes_built() : Bool
   cf.Branch %shapes_built -> ^Shapes, ^Yes
 ^Shapes:
   %item = obj.ValueSlot %o, %r : Maybe<B>
   %present = val.Present %item : Bool
   cf.Branch %present -> ^Yes, ^Vacant
 ^Vacant:
-  %missing = obj.ShapeTransitionMissing %o, %r : Bool
+  %missing = call.Leaf @shape_transition_missing(%o, %r) : Bool
   cf.Branch %missing -> ^No, ^Yes
 ^Yes:
   cf.Exit true
@@ -677,7 +677,7 @@ leaf @super_lookup_explicit_observed(%t: Thread, %f: Frame, %at: Site, parts: Sp
 
 // The site's `super` is the builtin and its class a type: the lookup then
 // needs no super object (the old LOAD_SUPER_ATTR_ATTR)
-extern primitive obj.SuperBuiltinReady(parts: Span<Src>)
+leaf @super_builtin_ready(parts: Span<Src>)
   -> Bool
   effects(reads)
   c _PyRop_SuperBuiltinReady as bool
@@ -773,7 +773,7 @@ arm py.SuperAttr.Builtin inline entry(builtin)
   exits(next, miss, raise)
 {
 ^entry:
-  %super_builtin_ready = obj.SuperBuiltinReady parts : Bool
+  %super_builtin_ready = call.Leaf @super_builtin_ready(parts) : Bool
   cf.Check %super_builtin_ready
   call.Leaf @super_lookup_builtin(parts, %name) -> ok ^Result, cold err ^Failed
 ^Result(%z: O):
@@ -825,7 +825,7 @@ arm py.SuperAttrExplicit.Builtin inline entry(builtin)
   exits(next, miss, raise)
 {
 ^entry:
-  %super_builtin_ready = obj.SuperBuiltinReady parts : Bool
+  %super_builtin_ready = call.Leaf @super_builtin_ready(parts) : Bool
   cf.Check %super_builtin_ready
   call.Leaf @super_lookup_builtin(parts, %name) -> ok ^Result, cold err ^Failed
 ^Result(%z: O):
@@ -980,7 +980,7 @@ arm py.SuperMethod.Builtin inline entry(builtin)
   exits(next, miss, raise)
 {
 ^entry:
-  %super_builtin_ready = obj.SuperBuiltinReady parts : Bool
+  %super_builtin_ready = call.Leaf @super_builtin_ready(parts) : Bool
   cf.Check %super_builtin_ready
   call.Leaf @super_lookup_builtin_method(parts, %name) -> ok ^Result, cold err ^Failed
 ^Result(%f: O, %s: Maybe<O>):
@@ -1056,7 +1056,7 @@ arm py.SuperMethodExplicit.Builtin inline entry(builtin)
   exits(next, miss, raise)
 {
 ^entry:
-  %super_builtin_ready = obj.SuperBuiltinReady parts : Bool
+  %super_builtin_ready = call.Leaf @super_builtin_ready(parts) : Bool
   cf.Check %super_builtin_ready
   call.Leaf @super_lookup_builtin_method(parts, %name) -> ok ^Result, cold err ^Failed
 ^Result(%f: O, %s: Maybe<O>):

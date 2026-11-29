@@ -413,7 +413,7 @@ macro obj.ExactSlice(%v: B)
 
 // An exact str that is compact ASCII (claims the type; the row that reads it
 // relies on the layout)
-extern primitive obj.CompactAsciiStr(%v: B)
+leaf @compact_ascii_str(%v: B)
   -> Bool
   effects(reads)
   test(obj.IsExact(v, str))
@@ -465,7 +465,7 @@ macro obj.TupleInBounds(%v: B, %k: B)
   cf.Exit false
 }
 
-extern primitive obj.StrInBounds(%v: B, %k: B)
+leaf @str_in_bounds(%v: B, %k: B)
   -> Bool
   effects(reads)
   requires(obj.IsExact(v, str), val.IsInlineInt(k))
@@ -479,7 +479,7 @@ extern primitive obj.StrInBounds(%v: B, %k: B)
 // The item at k, owned.  Free-threaded: a load and a count that no other
 // thread's store raced, else absent (upstream's _PyList_GetItemRef under
 // BINARY_OP_SUBSCR_LIST_INT, whose NULL exits)
-extern primitive obj.ListItemRef(%v: B, %k: B)
+leaf @list_item_ref(%v: B, %k: B)
   cases(hit(%z: O), cold absent())
   effects(reads)
   requires(obj.IsExact(v, list), obj.InBounds(k, v))
@@ -504,7 +504,7 @@ macro obj.TupleItem(%v: B, %k: B)
 }
 
 // The cached one-character string of an ASCII character
-extern primitive obj.AsciiChar(%v: B, %k: B)
+leaf @ascii_char(%v: B, %k: B)
   -> B
   effects(reads)
   requires(obj.IsExact(v, str), obj.InBounds(k, v))
@@ -514,7 +514,7 @@ extern primitive obj.AsciiChar(%v: B, %k: B)
             "compact ASCII guard proved below 128.",
     contract: "An immortal singleton, a borrow with no count.");
 
-extern primitive obj.UnicodeAsciiChar(%v: B, %k: B)
+leaf @unicode_ascii_char(%v: B, %k: B)
   -> Maybe<B>
   effects(reads)
   requires(obj.IsExact(v, str), obj.InBounds(k, v))
@@ -524,7 +524,7 @@ extern primitive obj.UnicodeAsciiChar(%v: B, %k: B)
             "ASCII.",
     contract: "An immortal singleton or NULL: no memory, no failure.");
 
-extern primitive obj.DictSubscriptSlot(%v: B)
+leaf @dict_subscript_slot(%v: B)
   -> Bool
   effects(reads)
   c _PyRop_DictSubscriptSlot as bool
@@ -532,7 +532,7 @@ extern primitive obj.DictSubscriptSlot(%v: B)
     review: "Reviewed IT. The old _GUARD_NOS_DICT_SUBSCRIPT: mp_subscript is dict's.",
     contract: "Reads the type's slots: no memory, no failure.");
 
-extern primitive obj.DictAssignSlot(%v: B)
+leaf @dict_assign_slot(%v: B)
   -> Bool
   effects(reads)
   c _PyRop_DictAssignSlot as bool
@@ -737,7 +737,7 @@ arm py.GetItem.ListIndex inline over(locals: TLL, LLL; rest) entry(list_index)
   cf.Check %inline_int_key
   %list_in_bounds = obj.ListInBounds %l, %i : Bool
   cf.Check %list_in_bounds
-  obj.ListItemRef %l, %i -> hit ^Item, cold absent ^Raced
+  call.Leaf @list_item_ref(%l, %i) -> hit ^Item, cold absent ^Raced
 ^Item(%result: O):
   frame.Publish {dst = %result} retire [spent key, spent obj, old dst] at py.GetItem.Done
   cf.Exit next
@@ -773,13 +773,13 @@ arm py.GetItem.Ascii inline entry(ascii)
 ^entry:
   %l = frame.Use obj : B
   %i = frame.Use key : B
-  %compact_ascii_str = obj.CompactAsciiStr %l : Bool
+  %compact_ascii_str = call.Leaf @compact_ascii_str(%l) : Bool
   cf.Check %compact_ascii_str
   %inline_int_key = val.InlineIntKey %i : Bool
   cf.Check %inline_int_key
-  %str_in_bounds = obj.StrInBounds %l, %i : Bool
+  %str_in_bounds = call.Leaf @str_in_bounds(%l, %i) : Bool
   cf.Check %str_in_bounds
-  %item = obj.AsciiChar %l, %i : B
+  %item = call.Leaf @ascii_char(%l, %i) : B
   %result = own.Dup %item : O
   frame.Publish {dst = %result} retire [spent key, spent obj, old dst] at py.GetItem.Done
   cf.Exit next
@@ -797,9 +797,9 @@ arm py.GetItem.UnicodeAsciiChar inline entry(unicode_char)
   cf.Check %exact_str
   %inline_int_key = val.InlineIntKey %i : Bool
   cf.Check %inline_int_key
-  %str_in_bounds = obj.StrInBounds %l, %i : Bool
+  %str_in_bounds = call.Leaf @str_in_bounds(%l, %i) : Bool
   cf.Check %str_in_bounds
-  %item = obj.UnicodeAsciiChar %l, %i : Maybe<B>
+  %item = call.Leaf @unicode_ascii_char(%l, %i) : Maybe<B>
   %present = val.Present %item : Bool
   cf.Check %present
   %unwrap = val.Unwrap %item : B
@@ -837,7 +837,7 @@ arm py.GetItem.Dict inline over(locals: TTL, TTT; rest) entry(dict)
 ^entry:
   %l = frame.Use obj : B
   %i = frame.Use key : B
-  %dict_subscript_slot = obj.DictSubscriptSlot %l : Bool
+  %dict_subscript_slot = call.Leaf @dict_subscript_slot(%l) : Bool
   cf.Check %dict_subscript_slot
   call.Leaf @dict_first_probe(%l, %i) -> hit ^Hit, absent ^Slow
 ^Hit(%first: O):
@@ -894,7 +894,7 @@ arm py.SetItem.Dict inline entry(dict)
 {
 ^entry:
   %l = frame.Use obj : B
-  %dict_assign_slot = obj.DictAssignSlot %l : Bool
+  %dict_assign_slot = call.Leaf @dict_assign_slot(%l) : Bool
   cf.Check %dict_assign_slot
   %a1 = frame.Use key : B
   %a2 = frame.Use value : B

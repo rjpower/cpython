@@ -38,7 +38,7 @@ pure leaf @int_binary_applies(%op: Enum<Numeric>, %a: B, %b: B)
     contract: "Reads the two words and the operator: no memory, no failure, no callback.");
 
 // The operator admits the decoded divisor or shift count (scaled)
-extern primitive arith.IntOpAdmits(%op: Enum<Numeric>, %b: Scaled51)
+pure leaf @int_op_admits(%op: Enum<Numeric>, %b: Scaled51)
   -> Bool
   effects()
   c _PyRop_IntOpAdmits as bool
@@ -60,7 +60,7 @@ pure leaf @int_binary(%op: Enum<Numeric>, %a: Scaled51, %b: Scaled51)
 
 // Float rows: two inline floats, or an inline float and an inline int
 
-extern primitive val.FloatBinaryApplies(%op: Enum<Numeric>, %a: B, %b: B)
+pure leaf @float_binary_applies(%op: Enum<Numeric>, %a: B, %b: B)
   -> Bool
   effects()
   test(val.IsInlineNumber(a), val.IsInlineNumber(b))
@@ -72,7 +72,7 @@ extern primitive val.FloatBinaryApplies(%op: Enum<Numeric>, %a: B, %b: B)
 
 // The operator's double result of two decoded operands: C's +, -, *, / or
 // pow.  The operator admits it or not (float_op_admits).
-extern primitive arith.FloatValue(%op: Enum<Numeric>, %a: F64, %b: F64)
+pure leaf @float_value(%op: Enum<Numeric>, %a: F64, %b: F64)
   -> F64
   effects()
   c _PyRop_FloatValue as scalar
@@ -88,7 +88,7 @@ extern primitive arith.FloatValue(%op: Enum<Numeric>, %a: F64, %b: F64)
 // result zero or a normal float, where float_pow returns pow(a, b) with no
 // error and no special case.  Anything else is the generic arm's, which
 // raises or makes a complex.
-extern primitive arith.FloatOpAdmits(%op: Enum<Numeric>, %a: F64, %b: F64, %z: F64)
+pure leaf @float_op_admits(%op: Enum<Numeric>, %a: F64, %b: F64, %z: F64)
   -> Bool
   effects()
   c _PyRop_FloatOpAdmits as bool
@@ -101,7 +101,7 @@ extern primitive arith.FloatOpAdmits(%op: Enum<Numeric>, %a: F64, %b: F64, %z: F
 // Binary.Float do: two inline ints the operator admits; a float pair whose
 // operator admits it before the result (all but power); any other pair is
 // the generic arm's cold path
-extern primitive val.BinaryInlineKind(%op: Enum<Numeric>, %a: B, %b: B)
+pure leaf @binary_inline_kind(%op: Enum<Numeric>, %a: B, %b: B)
   cases(int(), float(), cold other())
   effects()
   ensures(int.val.IsInlineInt(a), int.val.IsInlineInt(b), float.val.IsInlineNumber(a),
@@ -181,7 +181,7 @@ macro fb.AdaptBeforeUseBinary(%f: Fb<Binary>, x: Src, y: Src, %op: Enum<Numeric>
 ^Other:
   %x_v2 = frame.Use x : B
   %y_v2 = frame.Use y : B
-  %float_binary_applies = val.FloatBinaryApplies %op, %x_v2, %y_v2 : Bool
+  %float_binary_applies = call.Leaf @float_binary_applies(%op, %x_v2, %y_v2) : Bool
   cf.Branch %float_binary_applies -> ^ChosenFloat, ^TryText
 ^ChosenFloat:
   %cf = fb.Candidate py.Binary.Float : Candidate<Binary>
@@ -226,7 +226,7 @@ arm py.Binary.Int shared over(op: NB_INPLACE_ADD, NB_SUBTRACT, NB_INPLACE_SUBTRA
   cf.Check %both_inline_int
   %a = val.IntScaled %l : Scaled51
   %b = val.IntScaled %r : Scaled51
-  %int_op_admits = arith.IntOpAdmits %op, %b : Bool
+  %int_op_admits = call.Leaf @int_op_admits(%op, %b) : Bool
   cf.Check %int_op_admits
   %int_binary = call.Leaf @int_binary(%op, %a, %b) : O
   cf.Goto ^Finish(%int_binary)
@@ -250,8 +250,8 @@ arm py.Binary.Float shared over(op: NB_INPLACE_ADD, NB_SUBTRACT, NB_INPLACE_SUBT
   cf.Check %float_operands
   %a = val.AsDouble %l : F64
   %b = val.AsDouble %r : F64
-  %v = arith.FloatValue %op, %a, %b : F64
-  %float_op_admits = arith.FloatOpAdmits %op, %a, %b, %v : Bool
+  %v = call.Leaf @float_value(%op, %a, %b) : F64
+  %float_op_admits = call.Leaf @float_op_admits(%op, %a, %b, %v) : Bool
   cf.Check %float_op_admits
   %float_result = obj.FloatResult %v : O
   cf.Goto ^Finish(%float_result)
@@ -312,7 +312,7 @@ arm py.Binary.Generic shared
 ^Run:
   %l = frame.Use x : B
   %r = frame.Use y : B
-  val.BinaryInlineKind %op, %l, %r -> int ^Int, float ^Float, cold other ^Slots
+  call.Leaf @binary_inline_kind(%op, %l, %r) -> int ^Int, float ^Float, cold other ^Slots
 ^Int:
   %int_scaled = val.IntScaled %l : Scaled51
   %int_scaled1 = val.IntScaled %r : Scaled51
@@ -321,7 +321,7 @@ arm py.Binary.Generic shared
 ^Float:
   %as_double = val.AsDouble %l : F64
   %as_double1 = val.AsDouble %r : F64
-  %float_value = arith.FloatValue %op, %as_double, %as_double1 : F64
+  %float_value = call.Leaf @float_value(%op, %as_double, %as_double1) : F64
   %float_result = obj.FloatResult %float_value : O
   cf.Goto ^Inline(%float_result)
 ^Inline(%inline_result: O):
@@ -463,7 +463,7 @@ macro fb.AdaptBeforeUseAppend(%f: Fb<Binary>, x: Src, y: Src, %op: Enum<Numeric>
 ^Other:
   %x_v2 = frame.Use x : B
   %y_v2 = frame.Use y : B
-  %float_binary_applies = val.FloatBinaryApplies %op, %x_v2, %y_v2 : Bool
+  %float_binary_applies = call.Leaf @float_binary_applies(%op, %x_v2, %y_v2) : Bool
   cf.Branch %float_binary_applies -> ^ChosenFloat, ^TryText
 ^ChosenFloat:
   %cf = fb.Candidate py.Binary.Float : Candidate<Binary>

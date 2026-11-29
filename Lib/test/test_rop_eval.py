@@ -55,11 +55,10 @@ class ModelTests(unittest.TestCase):
 
     def test_every_unmodelled_primitive_has_a_wrapper(self):
         """A primitive without a model is called in the build, through the
-        generated table.  These take a code position or a span of homes of
-        the word, which the table cannot pass."""
+        generated table."""
         missing = [n for n in rop_eval.unmodelled_primitives(PROGRAM)
                    if n not in HARNESS.leaves.names]
-        self.assertEqual(missing, ["frame.GoesBack", "obj.SuperBuiltinReady"])
+        self.assertEqual(missing, [])
 
     def test_the_build_names_every_member(self):
         build = HARNESS.build

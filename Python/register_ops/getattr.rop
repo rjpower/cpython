@@ -362,7 +362,7 @@ macro fb.AdmittedShape(%f: Fb<Attr>)
   c _PyAttr_AdmittedShape
 {
 ^entry:
-  %shapes_built = obj.ShapesBuilt : Bool
+  %shapes_built = call.Leaf @shapes_built() : Bool
   cf.Branch %shapes_built -> ^Version, cold ^Absent
 ^Version:
   %tv = fb.Load %f, type_version : U32
@@ -544,7 +544,7 @@ macro obj.HintedEntry(%o: Obj, %n: Name, %r: Recipe<Attr>)
   %has_dict = arith.Ne %d, 0 : Bool
   cf.Branch %has_dict -> ^Dict, cold ^Absent
 ^Dict:
-  %readable = obj.DictReadableUnlocked %d : Bool
+  %readable = call.Leaf @dict_readable_unlocked(%d) : Bool
   cf.Branch %readable -> ^Readable, cold ^Absent
 ^Readable:
   %k = obj.LoadField %d, Dict.keys : Obj<DictKeys>
@@ -634,7 +634,7 @@ macro obj.LazyDictAbsent(%o: Obj, %r: Recipe<Attr>)
   cf.Exit %absent
 }
 
-extern primitive obj.ClassmethodFunction(%r: Recipe<Attr>)
+leaf @classmethod_function(%r: Recipe<Attr>)
   -> Maybe<B>
   effects(reads)
   c _PyAttr_ClassMethodFunction as borrow
@@ -1104,7 +1104,7 @@ arm py.GetMethod.ClassMethod inline entry(classmethod)
   cf.Check %builtin_metaclass
   %class_current = obj.ClassCurrent %o, %r : Bool
   cf.Check %class_current
-  %target = obj.ClassmethodFunction %r : Maybe<B>
+  %target = call.Leaf @classmethod_function(%r) : Maybe<B>
   %present = val.Present %target : Bool
   cf.Check %present
   %unwrap = val.Unwrap %target : B

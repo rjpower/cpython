@@ -61,7 +61,7 @@ family py.Pattern(dst: Dst, subject: Src, kind: Enum<PatternKind>)
 
 point py.Pattern.Done(current, next_head, clear) keep(subject) spent() defs(dst);
 
-extern primitive obj.TypeHasFlag(%kind: Enum<PatternKind>, %v: B)
+leaf @type_has_flag(%kind: Enum<PatternKind>, %v: B)
   -> Bool
   effects(reads)
   c _PyRop_TypeHasFlag as bool
@@ -78,7 +78,7 @@ arm py.Pattern.Flag inline
 {
 ^entry:
   %v = frame.Use subject : B
-  %type_has_flag = obj.TypeHasFlag %kind, %v : Bool
+  %type_has_flag = call.Leaf @type_has_flag(%kind, %v) : Bool
   %truth_object = val.TruthObject %type_has_flag, false : O
   cf.Goto ^Finish(%truth_object)
 ^Finish(%z: O):

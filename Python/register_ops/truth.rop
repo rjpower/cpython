@@ -72,9 +72,9 @@ extern primitive val.NotNone(%v: B)
     review: "Reviewed P5. bytecodes.c _TRUTH_NONE_OR_PLAIN: None is false.",
     contract: "A comparison of the word with None: no memory, no failure.");
 
-extern primitive obj.ExactInt(%v: B)
+leaf @exact_int(%v: B)
   -> Bool
-  effects()
+  effects(reads(Object.type))
   test(obj.IsExact(v, int))
   c _PyRop_ExactInt as bool
   evidence(
@@ -82,9 +82,9 @@ extern primitive obj.ExactInt(%v: B)
             "type int. Establishes obj.IsExact(v, int), of an inline int by its encoding.",
     contract: "Reads the word and, for an object, its type: no memory, no failure.");
 
-extern primitive val.IntNonzero(%v: B)
+leaf @int_nonzero(%v: B)
   -> Bool
-  effects()
+  effects(reads)
   requires(obj.IsExact(v, int))
   c _PyRop_IntNonzero as bool
   evidence(
@@ -105,9 +105,9 @@ macro obj.ListNonempty(%v: B)
   cf.Exit %nonempty
 }
 
-extern primitive obj.StrNonempty(%v: B)
+leaf @str_nonempty(%v: B)
   -> Bool
-  effects()
+  effects(reads)
   requires(obj.IsExact(v, str))
   c _PyRop_StrNonempty as bool
   evidence(
@@ -212,7 +212,7 @@ leaf @slot_truth(%v: B)
 
 // A branch: whether the test sends control to the target, and whether the
 // jump edge leaves the owner in its home
-extern primitive arith.BranchTaken(%mode: Enum<BranchMode>, %t: Bool)
+pure leaf @branch_taken(%mode: Enum<BranchMode>, %t: Bool)
   -> Bool
   effects()
   c _PyRop_BranchTaken as bool
@@ -220,7 +220,7 @@ extern primitive arith.BranchTaken(%mode: Enum<BranchMode>, %t: Bool)
     review: "Reviewed P5. POP_JUMP_IF_x jumps when the test is x.",
     contract: "A function of the immediate and the test: no memory, no failure.");
 
-extern primitive arith.BranchKeeps(%mode: Enum<BranchMode>)
+pure leaf @branch_keeps(%mode: Enum<BranchMode>)
   -> Bool
   effects()
   c _PyRop_BranchKeeps as bool
@@ -326,7 +326,7 @@ macro fb.AdaptBeforeUseTruth(%f: Fb<Truth>, v: Src)
   cf.Branch %exact_bool -> ^PickBool, ^TryInt
 ^TryInt:
   %v_v2 = frame.Use v : B
-  %exact_int = obj.ExactInt %v_v2 : Bool
+  %exact_int = call.Leaf @exact_int(%v_v2) : Bool
   cf.Branch %exact_int -> ^PickInt, ^TryList
 ^TryList:
   %v_v3 = frame.Use v : B
@@ -386,7 +386,7 @@ macro fb.AdaptBeforeUseBranchTruth(%f: Fb<Truth>, v: Src, %mode: Enum<BranchMode
   feedback(read(entry), write(entry), write(handler))
 {
 ^entry:
-  %branch_keeps = arith.BranchKeeps %mode : Bool
+  %branch_keeps = call.Leaf @branch_keeps(%mode) : Bool
   cf.Branch %branch_keeps -> ^Run, ^Tick
 ^Tick:
   call.Leaf @tick(%f) -> quiet ^Run, cold due ^Sample
@@ -400,7 +400,7 @@ macro fb.AdaptBeforeUseBranchTruth(%f: Fb<Truth>, v: Src, %mode: Enum<BranchMode
   cf.Branch %exact_bool -> ^PickBool, ^TryInt
 ^TryInt:
   %v_v2 = frame.Use v : B
-  %exact_int = obj.ExactInt %v_v2 : Bool
+  %exact_int = call.Leaf @exact_int(%v_v2) : Bool
   cf.Branch %exact_int -> ^PickInt, ^TryList
 ^TryList:
   %v_v3 = frame.Use v : B
@@ -480,9 +480,9 @@ arm py.Truth.Int inline
 {
 ^entry:
   %v = frame.Use value : B
-  %exact_int = obj.ExactInt %v : Bool
+  %exact_int = call.Leaf @exact_int(%v) : Bool
   cf.Check %exact_int
-  %int_nonzero = val.IntNonzero %v : Bool
+  %int_nonzero = call.Leaf @int_nonzero(%v) : Bool
   %truth_object = val.TruthObject %int_nonzero, %invert : O
   cf.Goto ^Finish(%truth_object)
 ^Finish(%z: O):
@@ -535,7 +535,7 @@ arm py.Truth.Str inline
   %v = frame.Use value : B
   %exact_str = obj.ExactStr %v : Bool
   cf.Check %exact_str
-  %str_nonempty = obj.StrNonempty %v : Bool
+  %str_nonempty = call.Leaf @str_nonempty(%v) : Bool
   %truth_object = val.TruthObject %str_nonempty, %invert : O
   cf.Goto ^Finish(%truth_object)
 ^Finish(%z: O):
@@ -626,7 +626,7 @@ arm py.BranchTruth.Bool inline over(mode: BRANCH_IF_FALSE, BRANCH_IF_TRUE) over(
   %bool_is_true = val.BoolIsTrue %v : Bool
   cf.Goto ^Test(%bool_is_true)
 ^Test(%hit: Bool):
-  %branch_taken = arith.BranchTaken %mode, %hit : Bool
+  %branch_taken = call.Leaf @branch_taken(%mode, %hit) : Bool
   cf.Branch %branch_taken -> ^Taken, ^Fall
 ^Taken:
   frame.Publish {} retire [spent value] at py.BranchTruth.Jumped
@@ -643,12 +643,12 @@ arm py.BranchTruth.Int inline over(mode: BRANCH_IF_FALSE, BRANCH_IF_TRUE) over(l
 {
 ^entry:
   %v = frame.Use value : B
-  %exact_int = obj.ExactInt %v : Bool
+  %exact_int = call.Leaf @exact_int(%v) : Bool
   cf.Check %exact_int
-  %int_nonzero = val.IntNonzero %v : Bool
+  %int_nonzero = call.Leaf @int_nonzero(%v) : Bool
   cf.Goto ^Test(%int_nonzero)
 ^Test(%hit: Bool):
-  %branch_taken = arith.BranchTaken %mode, %hit : Bool
+  %branch_taken = call.Leaf @branch_taken(%mode, %hit) : Bool
   cf.Branch %branch_taken -> ^Taken, ^Fall
 ^Taken:
   frame.Publish {} retire [spent value] at py.BranchTruth.Jumped
@@ -670,7 +670,7 @@ arm py.BranchTruth.List inline over(mode: BRANCH_IF_FALSE, BRANCH_IF_TRUE)
   %list_nonempty = obj.ListNonempty %v : Bool
   cf.Goto ^Test(%list_nonempty)
 ^Test(%hit: Bool):
-  %branch_taken = arith.BranchTaken %mode, %hit : Bool
+  %branch_taken = call.Leaf @branch_taken(%mode, %hit) : Bool
   cf.Branch %branch_taken -> ^Taken, ^Fall
 ^Taken:
   frame.Publish {} retire [spent value] at py.BranchTruth.Jumped
@@ -691,7 +691,7 @@ arm py.BranchTruth.None inline over(mode: BRANCH_IF_FALSE, BRANCH_IF_TRUE)
   cf.Check %exact_none
   cf.Goto ^Test(false)
 ^Test(%hit: Bool):
-  %branch_taken = arith.BranchTaken %mode, %hit : Bool
+  %branch_taken = call.Leaf @branch_taken(%mode, %hit) : Bool
   cf.Branch %branch_taken -> ^Taken, ^Fall
 ^Taken:
   frame.Publish {} retire [spent value] at py.BranchTruth.Jumped
@@ -710,10 +710,10 @@ arm py.BranchTruth.Str inline over(mode: BRANCH_IF_FALSE, BRANCH_IF_TRUE)
   %v = frame.Use value : B
   %exact_str = obj.ExactStr %v : Bool
   cf.Check %exact_str
-  %str_nonempty = obj.StrNonempty %v : Bool
+  %str_nonempty = call.Leaf @str_nonempty(%v) : Bool
   cf.Goto ^Test(%str_nonempty)
 ^Test(%hit: Bool):
-  %branch_taken = arith.BranchTaken %mode, %hit : Bool
+  %branch_taken = call.Leaf @branch_taken(%mode, %hit) : Bool
   cf.Branch %branch_taken -> ^Taken, ^Fall
 ^Taken:
   frame.Publish {} retire [spent value] at py.BranchTruth.Jumped
@@ -735,7 +735,7 @@ arm py.BranchTruth.Plain inline over(mode: BRANCH_IF_FALSE, BRANCH_IF_TRUE)
   %not_none = val.NotNone %v : Bool
   cf.Goto ^Test(%not_none)
 ^Test(%hit: Bool):
-  %branch_taken = arith.BranchTaken %mode, %hit : Bool
+  %branch_taken = call.Leaf @branch_taken(%mode, %hit) : Bool
   cf.Branch %branch_taken -> ^Taken, ^Fall
 ^Taken:
   frame.Publish {} retire [spent value] at py.BranchTruth.Jumped
@@ -762,7 +762,7 @@ arm py.BranchTruth.Slot shared over(mode: BRANCH_IF_FALSE, BRANCH_IF_TRUE)
 ^No:
   cf.Goto ^Test(false)
 ^Test(%hit: Bool):
-  %branch_taken = arith.BranchTaken %mode, %hit : Bool
+  %branch_taken = call.Leaf @branch_taken(%mode, %hit) : Bool
   cf.Branch %branch_taken -> ^Taken, ^Fall
 ^Taken:
   frame.Publish {} retire [spent value] at py.BranchTruth.Jumped
@@ -792,10 +792,10 @@ arm py.BranchTruth.Generic shared
 ^No:
   cf.Goto ^Test(false)
 ^Test(%hit: Bool):
-  %branch_taken = arith.BranchTaken %mode, %hit : Bool
+  %branch_taken = call.Leaf @branch_taken(%mode, %hit) : Bool
   cf.Branch %branch_taken -> ^Taken, ^Fall
 ^Taken:
-  %branch_keeps = arith.BranchKeeps %mode : Bool
+  %branch_keeps = call.Leaf @branch_keeps(%mode) : Bool
   cf.Branch %branch_keeps -> ^Kept, ^Dropped
 ^Kept:
   frame.Publish {} retire [] at py.BranchTruth.Kept
@@ -849,10 +849,10 @@ arm py.BranchTruth.Observed split observes
 ^No:
   cf.Goto ^Test(false)
 ^Test(%hit: Bool):
-  %branch_taken = arith.BranchTaken %mode, %hit : Bool
+  %branch_taken = call.Leaf @branch_taken(%mode, %hit) : Bool
   cf.Branch %branch_taken -> ^Taken, ^Fall
 ^Taken:
-  %branch_keeps = arith.BranchKeeps %mode : Bool
+  %branch_keeps = call.Leaf @branch_keeps(%mode) : Bool
   cf.Branch %branch_keeps -> ^Kept, ^Dropped
 ^Kept:
   frame.Publish {} retire [] at py.BranchTruth.Kept
@@ -947,9 +947,9 @@ leaf @jump_event(%t: Thread, %f: Frame, %at: Site)
               "run.");
 
 // Whether the jump goes back: only a backedge polls before its event
-extern primitive frame.GoesBack(%at: Site, %to: Head)
+pure leaf @goes_back(%at: Site, %to: Head)
   -> Bool
-  effects(reads)
+  effects()
   c _PyRop_GoesBack as bool
   evidence(
     review: "Reviewed P5. The target word precedes the jump's.",
@@ -1023,7 +1023,7 @@ arm py.Jump.Observed split observes
   exits(jump, raise, redirect)
 {
 ^entry:
-  %goes_back = frame.GoesBack %site, %target : Bool
+  %goes_back = call.Leaf @goes_back(%site, %target) : Bool
   cf.Branch %goes_back -> ^Back, ^Event
 ^Back:
   frame.EventsPending %thread -> cold pending ^Poll, quiet ^Event

@@ -169,7 +169,7 @@ leaf @stop_iteration_event(%t: Thread, %f: Frame, %at: Site, %receiver: B, %v: O
 // type and the cursor's kind decide the arm.
 
 // Whether the type of an object iterates by index (a tagged cursor)
-extern primitive obj.IterByIndex(%v: B)
+leaf @iter_by_index(%v: B)
   -> Bool
   effects(reads)
   requires(val.IsObject(v))
@@ -180,7 +180,7 @@ extern primitive obj.IterByIndex(%v: B)
     contract: "Reads the type's slots: no memory, no failure.");
 
 // Whether the type is its own iterator
-extern primitive obj.IterSelf(%v: B)
+leaf @iter_self(%v: B)
   -> Bool
   effects(reads)
   requires(val.IsObject(v))
@@ -191,7 +191,7 @@ extern primitive obj.IterSelf(%v: B)
 
 // An exact list that this thread may step: with free threading, one that it
 // owns or that is shared (_ITER_CHECK_LIST); otherwise any exact list
-extern primitive obj.ExactListIter(%v: B)
+leaf @exact_list_iter(%v: B)
   -> Bool
   effects(reads)
   test(obj.IsExact(v, list))
@@ -202,7 +202,7 @@ extern primitive obj.ExactListIter(%v: B)
             "obj.IsExact(v, list).",
     contract: "Reads the type and the owner: no memory, no failure.");
 
-extern primitive obj.ExactRangeIter(%v: B)
+leaf @exact_range_iter(%v: B)
   -> Bool
   effects(reads)
   test(obj.IsExact(v, range_iterator))
@@ -221,7 +221,7 @@ extern primitive val.CursorIsVacant(%c: B)
     contract: "A comparison of the word: no memory, no failure.");
 
 // Whether the receiver is exactly a generator, while specialization is enabled
-extern primitive obj.ExactGeneratorIter(%v: B)
+leaf @exact_generator_iter(%v: B)
   -> Bool
   effects(reads)
   c _PyRop_ExactGeneratorIter as bool
@@ -231,7 +231,7 @@ extern primitive obj.ExactGeneratorIter(%v: B)
     contract: "Reads the type: no memory, no failure.");
 
 // Whether the type has the iternext value slot
-extern primitive obj.HasIternextValue(%v: B)
+leaf @has_iternext_value(%v: B)
   -> Bool
   effects(reads)
   c _PyRop_HasIternextValue as bool
@@ -243,7 +243,7 @@ extern primitive obj.HasIternextValue(%v: B)
 // Free-threaded: a load and a count that no other thread's store raced,
 // else absent (upstream's _PyList_GetItemRefNoLock under _ITER_NEXT_LIST,
 // whose negative result deopts)
-extern primitive obj.ListStepItem(%it: B, %i: Size)
+leaf @list_step_item(%it: B, %i: Size)
   cases(hit(%v: O), cold absent())
   effects(reads(List.size, List.items))
   requires(obj.IsExact(it, list))
@@ -271,7 +271,7 @@ macro obj.ListStep(%it: B, %c: B)
   %in = arith.LtU %i, %size : Bool
   cf.Branch %in -> ^Item, ^End
 ^Item:
-  obj.ListStepItem %it, %i -> hit ^Got, cold absent ^Raced
+  call.Leaf @list_step_item(%it, %i) -> hit ^Got, cold absent ^Raced
 ^Got(%v: O):
   %j = arith.Add %i, 1 : Size
   %next = val.TagIndex %j : O
@@ -427,11 +427,11 @@ macro fb.AdaptBeforeUseIter(%f: Fb<Iter>, v: Src)
   cf.Branch %is_object -> ^TryIndexed, ^Backoff
 ^TryIndexed:
   %v_v1 = frame.Use v : B
-  %iter_by_index = obj.IterByIndex %v_v1 : Bool
+  %iter_by_index = call.Leaf @iter_by_index(%v_v1) : Bool
   cf.Branch %iter_by_index -> ^PickIndexed, ^TrySelf
 ^TrySelf:
   %v_v2 = frame.Use v : B
-  %iter_self = obj.IterSelf %v_v2 : Bool
+  %iter_self = call.Leaf @iter_self(%v_v2) : Bool
   cf.Branch %iter_self -> ^PickSelf, ^TryGenMethod
 ^TryGenMethod:
   %v_v3 = frame.Use v : B
@@ -467,19 +467,19 @@ macro fb.AdaptBeforeUseForIter(%f: Fb<Iter>, %r: B, %c: B)
   %is_tagged_index = val.IsTaggedIndex %c : Bool
   cf.Branch %is_tagged_index -> ^TryList, ^TryRange
 ^TryList:
-  %exact_list_iter = obj.ExactListIter %r : Bool
+  %exact_list_iter = call.Leaf @exact_list_iter(%r) : Bool
   cf.Branch %exact_list_iter -> ^PickList, ^TryTuple
 ^TryTuple:
   %exact_tuple = obj.ExactTuple %r : Bool
   cf.Branch %exact_tuple -> ^PickTuple, ^PickIndexed
 ^TryRange:
-  %exact_range_iter = obj.ExactRangeIter %r : Bool
+  %exact_range_iter = call.Leaf @exact_range_iter(%r) : Bool
   cf.Branch %exact_range_iter -> ^PickRange, ^TryGen
 ^TryGen:
-  %exact_generator_iter = obj.ExactGeneratorIter %r : Bool
+  %exact_generator_iter = call.Leaf @exact_generator_iter(%r) : Bool
   cf.Branch %exact_generator_iter -> ^PickGen, ^TrySlot
 ^TrySlot:
-  %has_iternext_value = obj.HasIternextValue %r : Bool
+  %has_iternext_value = call.Leaf @has_iternext_value(%r) : Bool
   cf.Branch %has_iternext_value -> ^PickSlot, ^Backoff
 ^PickList:
   %c_list = fb.Candidate py.ForIter.List : Candidate<Iter>
@@ -580,7 +580,7 @@ arm py.IterOpen.Self inline
   %v = frame.Use source : B
   %is_object = val.IsObject %v : Bool
   cf.Check %is_object
-  %iter_self = obj.IterSelf %v : Bool
+  %iter_self = call.Leaf @iter_self(%v) : Bool
   cf.Check %iter_self
   %moved = own.Take source : O
   frame.Publish {pair.receiver = %moved, pair.cursor = null} retire [spent source,
@@ -597,7 +597,7 @@ arm py.IterOpen.Indexed inline
   %v = frame.Use source : B
   %is_object = val.IsObject %v : Bool
   cf.Check %is_object
-  %iter_by_index = obj.IterByIndex %v : Bool
+  %iter_by_index = call.Leaf @iter_by_index(%v) : Bool
   cf.Check %iter_by_index
   // The cursor of a receiver that iterates by index starts at the first item
   %z = val.TagIndex 0 : O
@@ -639,7 +639,7 @@ arm py.ForIter.List inline
 {
 ^entry:
   %r = frame.Use pair.receiver : B
-  %exact_list_iter = obj.ExactListIter %r : Bool
+  %exact_list_iter = call.Leaf @exact_list_iter(%r) : Bool
   cf.Check %exact_list_iter
   %pair_cursor_v = frame.Use pair.cursor : B
   obj.ListStep %r, %pair_cursor_v -> item ^Item, end ^Exhausted, cold raced ^Raced
@@ -681,7 +681,7 @@ arm py.ForIter.Range inline
 {
 ^entry:
   %r = frame.Use pair.receiver : B
-  %exact_range_iter = obj.ExactRangeIter %r : Bool
+  %exact_range_iter = call.Leaf @exact_range_iter(%r) : Bool
   cf.Check %exact_range_iter
   obj.RangeStep %r -> item ^Item, end ^Exhausted
 ^Item(%iv: O):
@@ -786,7 +786,7 @@ arm py.ForIter.Slot split
   %is_object = val.IsObject %pair_receiver_v : Bool
   cf.Check %is_object
   %pair_receiver_v1 = frame.Use pair.receiver : B
-  %has_iternext_value = obj.HasIternextValue %pair_receiver_v1 : Bool
+  %has_iternext_value = call.Leaf @has_iternext_value(%pair_receiver_v1) : Bool
   cf.Check %has_iternext_value
   %a0 = frame.Use pair.receiver : B
   call.Leaf @slot_step(%thread, %frame, %a0) -> item ^Item, end ^Exhausted, cold err ^Failed

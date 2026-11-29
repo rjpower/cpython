@@ -42,7 +42,7 @@ extern primitive frame.ObservingCurrent(%t: Thread, %f: Frame)
 
 // Whether the kind of resume point polls: not the delegation loops or a
 // generator expression's start
-extern primitive arith.ResumePolls(%kind: Enum<ResumeKind>)
+pure leaf @resume_polls(%kind: Enum<ResumeKind>)
   -> Bool
   effects()
   c _PyRop_ResumePolls as bool
@@ -104,7 +104,7 @@ arm py.Resume.Poll shared select(jit_off)
       cold moved ^Moved,
       cold err ^InstrumentFailed
 ^Current:
-  %resume_polls = arith.ResumePolls %kind : Bool
+  %resume_polls = call.Leaf @resume_polls(%kind) : Bool
   cf.Branch %resume_polls -> ^Due, ^Done
 ^Due:
   frame.EventsPending %thread -> cold pending ^Pending, quiet ^Done
@@ -135,7 +135,7 @@ arm py.Resume.Warm split select(jit_on)
       cold moved ^Moved,
       cold err ^InstrumentFailed
 ^Current:
-  %resume_polls = arith.ResumePolls %kind : Bool
+  %resume_polls = call.Leaf @resume_polls(%kind) : Bool
   cf.Branch %resume_polls -> ^Due, ^Warm
 ^Due:
   frame.EventsPending %thread -> cold pending ^Pending, quiet ^Warm
@@ -171,7 +171,7 @@ arm py.Resume.Observed split observes gates
       cold moved ^Moved,
       cold err ^InstrumentFailed
 ^Current:
-  %resume_polls = arith.ResumePolls %kind : Bool
+  %resume_polls = call.Leaf @resume_polls(%kind) : Bool
   cf.Branch %resume_polls -> ^Due, ^Event
 ^Due:
   frame.EventsPending %thread -> cold pending ^Pending, quiet ^Event

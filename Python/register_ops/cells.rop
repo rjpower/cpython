@@ -46,7 +46,7 @@ arm py.CellMake.Wrap shared
 // The cell protocol of pycore_cell.h, upstream's: the contents are read
 // with a count that no store raced, else under the cell's critical section;
 // they are replaced under it with a release store
-extern primitive obj.CellGet(%h: B)
+leaf @cell_get(%h: B)
   cases(hit(%v: O), cold absent())
   effects(reads(Cell.ref))
   requires(obj.IsExact(h, cell))
@@ -56,7 +56,7 @@ extern primitive obj.CellGet(%h: B)
     contract: "The cell is borrowed. Hit: the contents owned; absent: the cell is empty. No"
               "exception, no memory, no callback.");
 
-extern primitive obj.CellSwap(%h: B, %v: O)
+leaf @cell_swap(%h: B, %v: O)
   -> Maybe<O>
   effects(reads(Cell.ref), writes(Cell.ref))
   requires(obj.IsExact(h, cell))
@@ -66,7 +66,7 @@ extern primitive obj.CellSwap(%h: B, %v: O)
     contract: "The cell is borrowed; v moves into it. The previous contents owned, or NULL; no"
               "exception, no memory, no callback.");
 
-extern primitive obj.CellEmpty(%h: B)
+leaf @cell_empty(%h: B)
   -> Maybe<O>
   effects(reads(Cell.ref), writes(Cell.ref))
   requires(obj.IsExact(h, cell))
@@ -85,7 +85,7 @@ macro obj.CellContents(c: Cell)
 {
 ^entry:
   %h = frame.Use c : B
-  obj.CellGet %h -> hit ^Full, cold absent ^Empty
+  call.Leaf @cell_get(%h) -> hit ^Full, cold absent ^Empty
 ^Full(%v: O):
   cf.Exit hit(%v)
 ^Empty:
@@ -185,7 +185,7 @@ macro obj.CellExchange(c: Cell, %v: O)
 {
 ^entry:
   %h = frame.Use c : B
-  %old = obj.CellSwap %h, %v : Maybe<O>
+  %old = call.Leaf @cell_swap(%h, %v) : Maybe<O>
   %owner_present = val.OwnerPresent %old : Bool
   cf.Branch %owner_present -> ^Replaced, ^Filled
 ^Replaced:
@@ -227,7 +227,7 @@ macro obj.CellTake(c: Cell)
 {
 ^entry:
   %h = frame.Use c : B
-  %old = obj.CellEmpty %h : Maybe<O>
+  %old = call.Leaf @cell_empty(%h) : Maybe<O>
   %owner_present = val.OwnerPresent %old : Bool
   cf.Branch %owner_present -> ^Taken, cold ^Empty
 ^Taken:

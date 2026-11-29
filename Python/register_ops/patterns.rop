@@ -1,3 +1,5 @@
+enum PatternKind(Mapping, Sequence);
+
 // Length and pattern matching (batch 1H).  GET_LEN and MATCH_KEYS leave
 // their sources where they are; MATCH_CLASS spends its three.  A match op
 // puts its result in a register as before: a bool for the two type tests,
@@ -6,201 +8,206 @@
 
 // Length: len(value), which stays
 
-family Length(dst:Dst, value:Src)
+family py.Length(dst: Dst, value: Src)
   exits(next, raise, redirect);
 
-point Length.Failed(current, site, pending) keep(value) spent() defs();
-point Length.Done(current, next_head, clear) keep(value) spent() defs(dst);
+point py.Length.Failed(current, site, pending) keep(value) spent() defs();
 
-extern helper value_length(v:B)
-  cases(ok(z:O), err(e:Err))
+point py.Length.Done(current, next_head, clear) keep(value) spent() defs(dst);
+
+extern helper @value_length(%v: B)
+  cases(ok(%z: O), err(%e: Err))
   effects(runs_python, allocates, raises)
   ensures(ok.exact<int>(z))
   c _PyRop_ValueLength as value_or_null
   evidence(
     review: "ceval.c _PyRop_ValueLength: _PyValue_Size, then PyValue_FromInt64, as GET_LEN did.",
-    contract: "v is borrowed on every path; the result is a new owner (a box above the inline range), or NULL with an exception set. A __len__ may run Python.");
+    contract: "v is borrowed on every path; the result is a new owner (a box above the inline"
+              "range), or NULL with an exception set. A __len__ may run Python.");
 
-macro length_at_origin(a:Anchors)
-  cases(ok(z:O), err(e:Err))
+macro frame.LengthAtOrigin(%a: Anchors)
+  cases(ok(%z: O), err(%e: Err))
   effects(runs_python, raises, releases)
   feedback()
   borrows(a)
 {
-  entry():
-    call value_length(arg(a, 0)) {
-      ok -> Check();
-      err -> Failed();
-    }
-  Check(value:O):
-    exit ok(value);
-  Failed(e:Err):
-    exit err(e);
+^entry:
+  %arg = call.Leaf @arg(%a, 0) : B
+  call.Leaf @value_length(%arg) -> ok ^Check, err ^Failed
+^Check(%value: O):
+  cf.Exit ok(%value)
+^Failed(%e: Err):
+  cf.Exit err(%e)
 }
 
-arm Length.Size shared
+arm py.Length.Size shared
   effects(runs_python, writes, allocates, raises, releases on (dst))
   feedback()
   exits(next, raise)
 {
-  entry():
-    let a:Anchors = anchor_for_call([value]);
-    call length_at_origin(a) {
-      ok -> Finish();
-      err -> Failed();
-    }
-  Finish(z:O):
-    publish [dst = z] retire [roots(a), old(dst)] at Length.Done;
-    exit next();
-  Failed(e:Err):
-    let saved:Err = retire_failed_call(a, [], e);
-    exit raise(Length.Failed, saved);
+^entry:
+  %a = call.Leaf @anchor_for_call([value]) : Anchors
+  frame.LengthAtOrigin %a -> ok ^Finish, err ^Failed
+^Finish(%z: O):
+  frame.Publish {dst = %z} retire [roots %a, old dst] at py.Length.Done
+  cf.Exit next
+^Failed(%e: Err):
+  %saved = call.Leaf @retire_failed_call(%a, [], %e) : Err
+  cf.Raise py.Length.Failed, %saved
 }
 
 // Pattern: whether the subject's type is a mapping or a sequence.  The
 // subject stays.
 
-family Pattern(dst:Dst, subject:Src, kind:Enum<PatternKind>)
+family py.Pattern(dst: Dst, subject: Src, kind: Enum<PatternKind>)
   exits(next);
 
-point Pattern.Done(current, next_head, clear) keep(subject) spent() defs(dst);
+point py.Pattern.Done(current, next_head, clear) keep(subject) spent() defs(dst);
 
-extern primitive type_has_flag(kind:Enum<PatternKind>, v:B) -> Bool
+extern primitive obj.TypeHasFlag(%kind: Enum<PatternKind>, %v: B)
+  -> Bool
   effects(reads)
   c _PyRop_TypeHasFlag as bool
   evidence(
-    review: "ceval.c _PyRop_TypeHasFlag: the type's Py_TPFLAGS_MAPPING or Py_TPFLAGS_SEQUENCE, as MATCH_MAPPING and MATCH_SEQUENCE tested.",
+    review: "ceval.c _PyRop_TypeHasFlag: the type's Py_TPFLAGS_MAPPING or Py_TPFLAGS_SEQUENCE, as"
+            "MATCH_MAPPING and MATCH_SEQUENCE tested.",
     contract: "A read of the type of the word: no memory, no failure.");
 
-arm Pattern.Flag inline
+arm py.Pattern.Flag inline
   effects(reads, writes, releases on (dst))
   feedback()
   exits(next)
   ensures(next.exact<bool>(dst))
 {
-  entry():
-    let v:B = use(subject);
-    goto Finish(truth_object(type_has_flag(kind, v), false));
-  Finish(z:O):
-    publish [dst = z] retire [old(dst)] at Pattern.Done;
-    exit next();
+^entry:
+  %v = frame.Use subject : B
+  %type_has_flag = obj.TypeHasFlag %kind, %v : Bool
+  %truth_object = val.TruthObject %type_has_flag, false : O
+  cf.Goto ^Finish(%truth_object)
+^Finish(%z: O):
+  frame.Publish {dst = %z} retire [old dst] at py.Pattern.Done
+  cf.Exit next
 }
 
 // PatternClass: the attributes of a class pattern as a tuple, or None.  The
 // subject, the class and the names are spent.
 
 // The sources are a span of three: the subject, the class and the names
-family PatternClass(dst:Dst, parts:Span<Src>, count:U16)
+family py.PatternClass(dst: Dst, parts: Span<Src>, count: U16)
   exits(next, raise, redirect);
 
-point PatternClass.Failed(current, site, pending) keep() spent(parts) defs();
-point PatternClass.Done(current, next_head, clear) keep() spent(parts) defs(dst);
+point py.PatternClass.Failed(current, site, pending) keep() spent(parts) defs();
 
-extern helper match_class(count:U16, s:B, c:B, n:B)
-  cases(ok(z:O), err(e:Err))
+point py.PatternClass.Done(current, next_head, clear) keep() spent(parts) defs(dst);
+
+extern helper @match_class(%count: U16, %s: B, %c: B, %n: B)
+  cases(ok(%z: O), err(%e: Err))
   effects(runs_python, allocates, raises)
   c _PyRop_MatchClass as value_or_null
   evidence(
-    review: "ceval.c _PyRop_MatchClass: _PyEval_MatchClass; the tuple of attributes, or None when it is NULL without an exception, as MATCH_CLASS did.",
-    contract: "All three are borrowed on every path; the result is a new owner, or NULL with an exception set. A type check or a property may run Python.");
+    review: "ceval.c _PyRop_MatchClass: _PyEval_MatchClass; the tuple of attributes, or None when"
+            "it is NULL without an exception, as MATCH_CLASS did.",
+    contract: "All three are borrowed on every path; the result is a new owner, or NULL with an"
+              "exception set. A type check or a property may run Python.");
 
 // The sources of a span, retired where the call is over: each temporary is
 // taken out of its home and closed, in the order listed
-extern helper retire_sources(s:Span<Src>) -> Unit
+extern helper @retire_sources(s: Span<Src>)
+  -> Unit
   effects(writes, releases)
-  feedback()
   spends(s)
   c _PyRop_RetireSources as unit
   evidence(
     review: "pycore_rop_rows.h: the closes of the sources that the bytecode popped.",
-    contract: "Takes each temporary source out of its home and closes it; a local is left. A finalizer may run Python. It does not fail.");
+    contract: "Takes each temporary source out of its home and closes it; a local is left. A"
+              "finalizer may run Python. It does not fail.");
 
-macro match_class_at_origin(count:U16, a:Anchors)
-  cases(ok(z:O), err(e:Err))
+macro frame.MatchClassAtOrigin(%count: U16, %a: Anchors)
+  cases(ok(%z: O), err(%e: Err))
   effects(runs_python, raises, releases)
   feedback()
   borrows(a)
 {
-  entry():
-    call match_class(count, arg(a, 0), arg(a, 1), arg(a, 2)) {
-      ok -> Check();
-      err -> Failed();
-    }
-  Check(value:O):
-    exit ok(value);
-  Failed(e:Err):
-    exit err(e);
+^entry:
+  %arg = call.Leaf @arg(%a, 0) : B
+  %arg1 = call.Leaf @arg(%a, 1) : B
+  %arg2 = call.Leaf @arg(%a, 2) : B
+  call.Leaf @match_class(%count, %arg, %arg1, %arg2) -> ok ^Check, err ^Failed
+^Check(%value: O):
+  cf.Exit ok(%value)
+^Failed(%e: Err):
+  cf.Exit err(%e)
 }
 
-arm PatternClass.Match shared
+arm py.PatternClass.Match shared
   effects(runs_python, writes, allocates, raises, releases on (dst))
   feedback()
   exits(next, raise)
 {
-  entry():
-    let a:Anchors = anchor_for_call(parts);
-    call match_class_at_origin(count, a) {
-      ok -> Finish();
-      err -> Failed();
-    }
-  Finish(z:O):
-    let _:Unit = retire_sources(parts);
-    publish [dst = z] retire [roots(a), old(dst)] at PatternClass.Done;
-    exit next();
-  Failed(e:Err):
-    let saved:Err = retire_failed_call(a, parts, e);
-    exit raise(PatternClass.Failed, saved);
+^entry:
+  %a = call.Leaf @anchor_for_call(parts) : Anchors
+  frame.MatchClassAtOrigin %count, %a -> ok ^Finish, err ^Failed
+^Finish(%z: O):
+  call.Leaf @retire_sources(parts) : Unit
+  frame.Publish {dst = %z} retire [roots %a, old dst] at py.PatternClass.Done
+  cf.Exit next
+^Failed(%e: Err):
+  %saved = call.Leaf @retire_failed_call(%a, parts, %e) : Err
+  cf.Raise py.PatternClass.Failed, %saved
 }
 
 // PatternKeys: the values of a mapping pattern's keys as a tuple, or None.
 // The subject and the keys stay.
 
-family PatternKeys(dst:Dst, subject:Src, keys:Src)
+family py.PatternKeys(dst: Dst, subject: Src, keys: Src)
   exits(next, raise, redirect);
 
-point PatternKeys.Failed(current, site, pending) keep(subject, keys) spent() defs();
-point PatternKeys.Done(current, next_head, clear) keep(subject, keys) spent() defs(dst);
+point py.PatternKeys.Failed(current, site, pending) keep(subject, keys) spent() defs();
 
-extern helper match_keys(s:B, k:B)
-  cases(ok(z:O), err(e:Err))
+point py.PatternKeys.Done(current, next_head, clear) keep(subject, keys) spent() defs(dst);
+
+extern helper @match_keys(%s: B, %k: B)
+  cases(ok(%z: O), err(%e: Err))
   effects(runs_python, allocates, raises)
   c _PyRop_MatchKeys as value_or_null
   evidence(
     review: "ceval.c _PyRop_MatchKeys: _PyEval_MatchKeys on the two objects, as MATCH_KEYS did.",
-    contract: "Both are borrowed on every path and are objects (MATCH_MAPPING accepted the subject; the compiler built the keys); the result is a new owner, or NULL with an exception set. A mapping's get may run Python.");
+    contract: "Both are borrowed on every path and are objects (MATCH_MAPPING accepted the"
+              "subject; the compiler built the keys); the result is a new owner, or NULL with an"
+              "exception set. A mapping's get may run Python.");
 
-macro match_keys_at_origin(a:Anchors)
-  cases(ok(z:O), err(e:Err))
+macro frame.MatchKeysAtOrigin(%a: Anchors)
+  cases(ok(%z: O), err(%e: Err))
   effects(runs_python, raises, releases)
   feedback()
   borrows(a)
 {
-  entry():
-    call match_keys(arg(a, 0), arg(a, 1)) {
-      ok -> Check();
-      err -> Failed();
-    }
-  Check(value:O):
-    exit ok(value);
-  Failed(e:Err):
-    exit err(e);
+^entry:
+  %arg = call.Leaf @arg(%a, 0) : B
+  %arg1 = call.Leaf @arg(%a, 1) : B
+  call.Leaf @match_keys(%arg, %arg1) -> ok ^Check, err ^Failed
+^Check(%value: O):
+  cf.Exit ok(%value)
+^Failed(%e: Err):
+  cf.Exit err(%e)
 }
 
-arm PatternKeys.Match shared
+arm py.PatternKeys.Match shared
   effects(runs_python, writes, allocates, raises, releases on (dst))
   feedback()
   exits(next, raise)
 {
-  entry():
-    let a:Anchors = anchor_for_call([subject, keys]);
-    call match_keys_at_origin(a) {
-      ok -> Finish();
-      err -> Failed();
-    }
-  Finish(z:O):
-    publish [dst = z] retire [roots(a), old(dst)] at PatternKeys.Done;
-    exit next();
-  Failed(e:Err):
-    let saved:Err = retire_failed_call(a, [], e);
-    exit raise(PatternKeys.Failed, saved);
+^entry:
+  %a = call.Leaf @anchor_for_call([subject, keys]) : Anchors
+  frame.MatchKeysAtOrigin %a -> ok ^Finish, err ^Failed
+^Finish(%z: O):
+  frame.Publish {dst = %z} retire [roots %a, old dst] at py.PatternKeys.Done
+  cf.Exit next
+^Failed(%e: Err):
+  %saved = call.Leaf @retire_failed_call(%a, [], %e) : Err
+  cf.Raise py.PatternKeys.Failed, %saved
 }
+
+// 1E: displays, updates, comprehension insertion, keyword merge, unpack
+
+// 1F: namespaces, cells, globals, annotations, import

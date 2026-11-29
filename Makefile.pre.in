@@ -577,6 +577,7 @@ OBJECT_OBJS=	\
 		Objects/genobject.o \
 		Objects/fileobject.o \
 		Objects/floatobject.o \
+		Objects/frame_jump.o \
 		Objects/frameobject.o \
 		Objects/funcobject.o \
 		Objects/interpolationobject.o \
@@ -1422,6 +1423,7 @@ PYTHON_HEADERS= \
 		$(srcdir)/Include/internal/pycore_flowgraph.h \
 		$(srcdir)/Include/internal/pycore_format.h \
 		$(srcdir)/Include/internal/pycore_frame.h \
+		$(srcdir)/Include/internal/pycore_frame_jump.h \
 		$(srcdir)/Include/internal/pycore_freelist.h \
 		$(srcdir)/Include/internal/pycore_freelist_state.h \
 		$(srcdir)/Include/internal/pycore_function.h \

@@ -32,7 +32,7 @@ from rop_cgen import (ColdRegion, Lowering, Unsupported, inline_rows, lower_arm,
                       pending_blockers, row_signature)
 from rop_catalog import (FB_LAYOUT, RECIPE_LAYOUT, SELECT_DIMENSIONS, Effect, FieldKind,
                          Handle, Select, Slot, Wrap)
-from rop_check import Program, enum_c_name, select_dimension
+from rop_check import Program, enum_c_name, select_dimension, source_files
 from rop_model import Arm, Encoding, HandleType, Param, WrapType
 from rop_print import type_text
 
@@ -846,7 +846,7 @@ def arm_entries(p: Products) -> list[ir_arms.ArmEntry]:
 
 
 def load_arm_entries(paths: list[Path] | None = None) -> list[ir_arms.ArmEntry]:
-    program = rop_verify.load(paths or sorted(ROP_DIR.glob("*.rop")))
+    program = rop_verify.load(paths or source_files())
     if program.diagnostics:
         raise GenerateError("\n".join(str(d) for d in program.diagnostics))
     return arm_entries(lower_all(program, number_arms(program)))
@@ -1140,7 +1140,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--stencil-decls", help="the declarations of the JIT's stencils")
     parser.add_argument("sources", nargs="*", type=Path)
     args = parser.parse_args(argv)
-    paths = args.sources or sorted(ROP_DIR.glob("*.rop"))
+    paths = args.sources or source_files()
     # The products of a definition the checker refuses are never written
     program = rop_verify.load(paths)
     if program.diagnostics:

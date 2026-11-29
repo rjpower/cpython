@@ -10,17 +10,19 @@ enum ResumeKind(FUNC_START, AFTER_YIELD, AFTER_YIELD_FROM, AFTER_AWAIT, GEN_EXPR
 
 // The kind and the exception-depth flag are the oparg of RESUME: the kind
 // in bits 0-2 and the depth flag in bit 3
-family Resume(kind:Enum<ResumeKind>, depth1:Bool)
-  exits(next, jump, raise, redirect)
-  events(PY_START, PY_RESUME);
+family py.Resume(kind: Enum<ResumeKind>, depth1: Bool)
+  exits(next, jump, raise, redirect) events(PY_START, PY_RESUME);
 
-point Resume.PollFailed(current, site, pending) keep() spent() defs();
-point Resume.InstrumentFailed(current, site, pending) keep() spent() defs();
-point Resume.EventFailed(current, site, pending) keep() spent() defs();
+point py.Resume.PollFailed(current, site, pending) keep() spent() defs();
+
+point py.Resume.InstrumentFailed(current, site, pending) keep() spent() defs();
+
+point py.Resume.EventFailed(current, site, pending) keep() spent() defs();
 
 // Whether the code's instrumentation is current and no event is pending:
 // the eval breaker equals the code's instrumentation version
-extern primitive instrumentation_current(t:Thread, f:Frame) -> Bool
+extern primitive frame.InstrumentationCurrent(%t: Thread, %f: Frame)
+  -> Bool
   effects(reads)
   c _PyRop_InstrumentationCurrent as bool
   evidence(
@@ -30,17 +32,18 @@ extern primitive instrumentation_current(t:Thread, f:Frame) -> Bool
 
 // The same for the observing evaluator: the code also carries the observed
 // mark (_PyCode_OBSERVED_MARK), which the eval breaker never holds
-extern primitive observing_current(t:Thread, f:Frame) -> Bool
+extern primitive frame.ObservingCurrent(%t: Thread, %f: Frame)
+  -> Bool
   effects(reads)
   c _PyRop_ObservingCurrent as bool
   evidence(
-    review: "OB. instrumentation_current with the observed mark of the code's"
-            "version.",
+    review: "OB. instrumentation_current with the observed mark of the code's version.",
     contract: "Two relaxed or acquire loads, an or and a compare: no failure, no callback.");
 
 // Whether the kind of resume point polls: not the delegation loops or a
 // generator expression's start
-extern primitive resume_polls(kind:Enum<ResumeKind>) -> Bool
+extern primitive arith.ResumePolls(%kind: Enum<ResumeKind>)
+  -> Bool
   effects()
   c _PyRop_ResumePolls as bool
   evidence(
@@ -53,164 +56,137 @@ extern primitive resume_polls(kind:Enum<ResumeKind>) -> Bool
 // instruments here.  If the code is observed, the frame goes on in the
 // observing evaluator, where the word runs again: the redirect names the
 // switch word (Python/ceval_evaluator.h).
-extern helper instrument_if_stale(t:Thread, f:Frame, at:Site)
-  cases(ok(), moved(r:Route), err(e:Err))
+extern helper @instrument_if_stale(%t: Thread, %f: Frame, %at: Site)
+  cases(ok(), moved(%r: Route), err(%e: Err))
   effects(runs_python, raises, writes)
   c _PyRop_InstrumentIfStale as int_redirect
   evidence(
-    review: "RS. bytecodes.c _MAYBE_INSTRUMENT: _Py_Instrument, then"
-            "next_instr = this_instr; DISPATCH_SAME_OPARG().",
-    contract: "_Py_Instrument rewrites the code's words, which may run Python"
-              "(it takes the world's attention); an error is -1 with an"
-              "exception set. A positive status names the switch word in return_pc.");
+    review: "RS. bytecodes.c _MAYBE_INSTRUMENT: _Py_Instrument, then next_instr = this_instr;"
+            "DISPATCH_SAME_OPARG().",
+    contract: "_Py_Instrument rewrites the code's words, which may run Python (it takes the"
+              "world's attention); an error is -1 with an exception set. A positive status names"
+              "the switch word in return_pc.");
 
 // The same for the observing evaluator, which a code object without the
 // observed mark leaves
-extern helper observe_if_stale(t:Thread, f:Frame, at:Site)
-  cases(ok(), moved(r:Route), err(e:Err))
+extern helper @observe_if_stale(%t: Thread, %f: Frame, %at: Site)
+  cases(ok(), moved(%r: Route), err(%e: Err))
   effects(runs_python, raises, writes)
   c _PyRop_ObserveIfStale as int_redirect
   evidence(
     review: "OB. instrument_if_stale for the observing evaluator.",
-    contract: "As instrument_if_stale. A positive status names the switch word"
-              "in return_pc.");
+    contract: "As instrument_if_stale. A positive status names the switch word in return_pc.");
 
 // The PY_START event of a frame's start, the PY_RESUME of any other resume
-extern helper resume_event(t:Thread, f:Frame, at:Site, kind:Enum<ResumeKind>)
-  cases(ok(), moved(r:Route), err(e:Err))
+extern helper @resume_event(%t: Thread, %f: Frame, %at: Site, %kind: Enum<ResumeKind>)
+  cases(ok(), moved(%r: Route), err(%e: Err))
   effects(runs_python, raises)
   requires(instrumented(at))
   c _PyRop_ResumeEvent as int_redirect
   evidence(
-    review: "RS. bytecodes.c _MONITOR_RESUME: _Py_call_instrumentation with"
-            "PY_START for oparg 0, PY_RESUME otherwise; a callback that moves"
-            "instr_ptr redirects.",
-    contract: "The callback may raise, or move the frame, whose return_pc then"
-              "names the word to run.");
+    review: "RS. bytecodes.c _MONITOR_RESUME: _Py_call_instrumentation with PY_START for oparg 0,"
+            "PY_RESUME otherwise; a callback that moves instr_ptr redirects.",
+    contract: "The callback may raise, or move the frame, whose return_pc then names the word to"
+              "run.");
 
 // The generic arm: the interpreter's, with the baseline JIT off
-arm Resume.Poll shared select(jit_off)
+arm py.Resume.Poll shared select(jit_off)
   effects(runs_python, polls, raises)
   feedback()
   exits(next, raise, redirect)
 {
-  entry():
-    branch instrumentation_current(thread, frame) -> Current(), Stale();
-  Stale():
-    call instrument_if_stale(thread, frame, site) {
-      ok -> Current();
-      moved -> Moved();
-      err -> InstrumentFailed();
-    }
-  Current():
-    branch resume_polls(kind) -> Due(), Done();
-  Due():
-    call events_pending(thread) {
-      pending -> Pending();
-      quiet -> Done();
-    }
-  Pending():
-    call poll(thread, frame, site) {
-      ok -> Done();
-      moved -> Moved();
-      err -> PollFailed();
-    }
-  Done():
-    exit next();
-  Moved(r:Route):
-    exit redirect(r);
-  InstrumentFailed(ie:Err):
-    exit raise(Resume.InstrumentFailed, ie);
-  PollFailed(pe:Err):
-    exit raise(Resume.PollFailed, pe);
+^entry:
+  %instrumentation_current = frame.InstrumentationCurrent %thread, %frame : Bool
+  cf.Branch %instrumentation_current -> ^Current, ^Stale
+^Stale:
+  call.Leaf @instrument_if_stale(%thread, %frame, %site) ->
+      ok ^Current,
+      moved ^Moved,
+      err ^InstrumentFailed
+^Current:
+  %resume_polls = arith.ResumePolls %kind : Bool
+  cf.Branch %resume_polls -> ^Due, ^Done
+^Due:
+  call.Leaf @events_pending(%thread) -> cold pending ^Pending, quiet ^Done
+^Pending:
+  call.Leaf @poll(%thread, %frame, %site) -> ok ^Done, moved ^Moved, err ^PollFailed
+^Done:
+  cf.Exit next
+^Moved(%r: Route):
+  cf.Exit redirect(%r)
+^InstrumentFailed(%ie: Err):
+  cf.Raise py.Resume.InstrumentFailed, %ie
+^PollFailed(%pe: Err):
+  cf.Raise py.Resume.PollFailed, %pe
 }
 
 // With the baseline JIT on, the gate is also the code's warm-up event
-arm Resume.Warm split select(jit_on)
+arm py.Resume.Warm split select(jit_on)
   effects(runs_python, polls, raises)
   feedback()
   exits(jump, raise, redirect)
 {
-  entry():
-    branch instrumentation_current(thread, frame) -> Current(), Stale();
-  Stale():
-    call instrument_if_stale(thread, frame, site) {
-      ok -> Current();
-      moved -> Moved();
-      err -> InstrumentFailed();
-    }
-  Current():
-    branch resume_polls(kind) -> Due(), Warm();
-  Due():
-    call events_pending(thread) {
-      pending -> Pending();
-      quiet -> Warm();
-    }
-  Pending():
-    call poll(thread, frame, site) {
-      ok -> Warm();
-      moved -> Moved();
-      err -> PollFailed();
-    }
-  Warm():
-    call jit_warm(next_head) {
-      jump -> Warmed();
-      redirect -> Ran();
-    }
-  Warmed(h:Head):
-    exit jump(h);
-  Ran(r:Route):
-    exit redirect(r);
-  Moved(mr:Route):
-    exit redirect(mr);
-  InstrumentFailed(ie:Err):
-    exit raise(Resume.InstrumentFailed, ie);
-  PollFailed(pe:Err):
-    exit raise(Resume.PollFailed, pe);
+^entry:
+  %instrumentation_current = frame.InstrumentationCurrent %thread, %frame : Bool
+  cf.Branch %instrumentation_current -> ^Current, ^Stale
+^Stale:
+  call.Leaf @instrument_if_stale(%thread, %frame, %site) ->
+      ok ^Current,
+      moved ^Moved,
+      err ^InstrumentFailed
+^Current:
+  %resume_polls = arith.ResumePolls %kind : Bool
+  cf.Branch %resume_polls -> ^Due, ^Warm
+^Due:
+  call.Leaf @events_pending(%thread) -> cold pending ^Pending, quiet ^Warm
+^Pending:
+  call.Leaf @poll(%thread, %frame, %site) -> ok ^Warm, moved ^Moved, err ^PollFailed
+^Warm:
+  call.Leaf @jit_warm(%next_head) -> jump ^Warmed, redirect ^Ran
+^Warmed(%h: Head):
+  cf.Exit jump(%h)
+^Ran(%r: Route):
+  cf.Exit redirect(%r)
+^Moved(%mr: Route):
+  cf.Exit redirect(%mr)
+^InstrumentFailed(%ie: Err):
+  cf.Raise py.Resume.InstrumentFailed, %ie
+^PollFailed(%pe: Err):
+  cf.Raise py.Resume.PollFailed, %pe
 }
 
 // The observer of the Resume arms, which the observing evaluator runs for every
 // Resume word (gates): it keeps the frame in the evaluator its code asks for
-arm Resume.Observed split observes gates
+arm py.Resume.Observed split observes gates
   effects(runs_python, polls, raises)
   feedback()
   exits(next, raise, redirect)
 {
-  entry():
-    branch observing_current(thread, frame) -> Current(), Stale();
-  Stale():
-    call observe_if_stale(thread, frame, site) {
-      ok -> Current();
-      moved -> Moved();
-      err -> InstrumentFailed();
-    }
-  Current():
-    branch resume_polls(kind) -> Due(), Event();
-  Due():
-    call events_pending(thread) {
-      pending -> Pending();
-      quiet -> Event();
-    }
-  Pending():
-    call poll(thread, frame, site) {
-      ok -> Event();
-      moved -> Moved();
-      err -> PollFailed();
-    }
-  Event():
-    call resume_event(thread, frame, site, kind) {
-      ok -> Done();
-      moved -> Moved();
-      err -> EventFailed();
-    }
-  Done():
-    exit next();
-  Moved(r:Route):
-    exit redirect(r);
-  InstrumentFailed(ie:Err):
-    exit raise(Resume.InstrumentFailed, ie);
-  PollFailed(pe:Err):
-    exit raise(Resume.PollFailed, pe);
-  EventFailed(ee:Err):
-    exit raise(Resume.EventFailed, ee);
+^entry:
+  %observing_current = frame.ObservingCurrent %thread, %frame : Bool
+  cf.Branch %observing_current -> ^Current, ^Stale
+^Stale:
+  call.Leaf @observe_if_stale(%thread, %frame, %site) ->
+      ok ^Current,
+      moved ^Moved,
+      err ^InstrumentFailed
+^Current:
+  %resume_polls = arith.ResumePolls %kind : Bool
+  cf.Branch %resume_polls -> ^Due, ^Event
+^Due:
+  call.Leaf @events_pending(%thread) -> cold pending ^Pending, quiet ^Event
+^Pending:
+  call.Leaf @poll(%thread, %frame, %site) -> ok ^Event, moved ^Moved, err ^PollFailed
+^Event:
+  call.Leaf @resume_event(%thread, %frame, %site, %kind) -> ok ^Done, moved ^Moved, err ^EventFailed
+^Done:
+  cf.Exit next
+^Moved(%r: Route):
+  cf.Exit redirect(%r)
+^InstrumentFailed(%ie: Err):
+  cf.Raise py.Resume.InstrumentFailed, %ie
+^PollFailed(%pe: Err):
+  cf.Raise py.Resume.PollFailed, %pe
+^EventFailed(%ee: Err):
+  cf.Raise py.Resume.EventFailed, %ee
 }

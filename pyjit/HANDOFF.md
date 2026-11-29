@@ -5,11 +5,11 @@ not build it.** Start with [GOAL](GOAL.md), the
 [active plan](issues/interpreter-performance56/plan.md), [STATUS](STATUS.md),
 [architecture](design/runtime-architecture.md) and [process](PROCESS.md).
 The selected runtime is `pyjit/golden`, the one running golden branch, at
-`1b22f7f63c7` (tag `pyjit-golden-20261128-methodjit90`), selected on
-2026-11-28.  Golden87 (`684a98eb30e`) is the timing control.  Earlier
+`32c618f03d7` (tag `pyjit-golden-20261129-jitprep91`), selected on
+2026-11-29.  Golden87 (`684a98eb30e`) is the timing control.  Earlier
 goldens are tags (`pyjit-golden-*`).
 
-## Current worktrees and builds (2026-11-28)
+## Current worktrees and builds (2026-11-29)
 
 A cleanup on 2026-11-28 removed every inactive worktree, build and branch.
 Unmerged branches survive as `archive/<branch>` tags, local and remote.  The
@@ -18,22 +18,25 @@ retained worktrees and builds below are under `BASE`
 
 | Tree | Branch | Responsibility |
 |---|---|---|
-| `worktrees/ir91` | `pyjit/ir91` | Integration of round ir91 (the JIT design's preparation); builds `ir91-{release,assert}`; unit worktrees `worktrees/ir91-<unit>` with builds `ir91<unit>-*` |
-| `worktrees/rir90` | `pyjit/rir90` | The golden `1b22f7f63c7`; builds `rir90-{release,assert,debug}` and `rir90-clang` are frozen timing controls and the template `ir91/mkbuild.sh` copies builds from |
+| `worktrees/tj92` | `pyjit/tj92` | Integration of round tj92 (the tracing JIT); builds `tj92-{release,assert}`; unit worktrees `worktrees/tj92-<unit>` with builds `tj92<unit>-*` |
+| `worktrees/ir91` | `pyjit/ir91` | The golden `32c618f03d7`; builds `ir91-{release,assert,clang}` are frozen timing controls and the template `tj92/mkbuild.sh` copies builds from.  Never check out or build in it |
+| `worktrees/rir90` | `pyjit/rir90` | The previous golden `1b22f7f63c7`; builds `rir90-{release,assert,debug}` and `rir90-clang` are frozen (the debug role of `tj92/mkbuild.sh` copies `rir90-debug`) |
 | `worktrees/contract87` | detached at golden87 | Source of the frozen `golden87-{release,assert,debug}` builds; never rebuild them |
 | `worktrees/regions89` | `pyjit/regions89` | Template that `mkbuild.sh` copies builds from |
 | `worktrees/rir90-guard` | | `guard-check.sh` (shifted handler ids) with the `rir90guard-assert` build |
 
-Round ir91 lives in `E59/ir91` (`E59` is
+Round tj92 lives in `E59/tj92` (`E59` is
 `BASE/pyjit-link-wave1/register-semantics59`): `plan.md` (units, order,
-landing rules, the checkpoint condition), `common.md` (every unit's
-rules), `brief-<unit>.md`, `int/agents.tsv` (the unit table, with agent
-ids), `coordinator.md` (the log), `mkbuild.sh` (only root runs it), and
-one directory per unit with `progress.md` and `report.md`.
-`int/watch-root.sh` waits for a unit's `ROOT REVIEW/MERGE/REQUEST` line.
-Merge checks and timing reuse rir90's tools in `E59/rir90/int` (smoke,
-`lower_all.py`, `bench-run.sh`, the CPU-15 campaigns) with ir91 paths.
-Evidence for rir90 stays under `E59/rir90`; its log is
+landing rules), `common.md` (every unit's rules), `brief-<unit>.md`,
+`int/agents.tsv` (the unit table, with agent ids), `coordinator.md` (the
+log), `mkbuild.sh` (only root runs it), and one directory per unit with
+`progress.md` and `report.md`.  `int/` holds `merge-check.sh`,
+`run-full.sh`, `cpu15-tj92.sh`, `timing-table.py` and `watch-root.sh`
+(waits for a unit's `ROOT REVIEW/MERGE/REQUEST` line); smoke and
+`lower_all.py` stay in `E59/rir90`, and `bench-run.sh` in
+`issues/deltablue-call-model-20261110`.  Round ir91's plan, reports,
+checkpoint evidence and log stay in `E59/ir91` (`readout.md` is its
+summary).  Evidence for rir90 stays under `E59/rir90`; its log is
 `E59/regions89/coordinator.md`.  The sections below are the
 history of earlier checkpoints; most of the worktrees they name are gone.
 

@@ -2,23 +2,28 @@
 
 ## Live state
 
-**Selected: `pyjit/golden` at `1b22f7f63c7`, 2026-11-28** (tag
-`pyjit-golden-20261128-methodjit90`).  This is rir90 with the method JIT's
-cleanup round merged (CL, MS and GF, below).  `pyjit/golden` is the one
-running golden branch; earlier goldens are tags.  The previous golden,
-`fdec1631680` (tag `pyjit-golden-20261128-basics90`), was promoted earlier
-the same day.  Timing against golden87 with its JIT off (all-29):
-- the JIT in its default warm-up mode runs 0.982 of golden87's time (cold
-  0.989), and 0.969 of its own interpreter's;
-- the interpreter alone runs 1.013 of golden87.
+**Selected: `pyjit/golden` at `32c618f03d7`, 2026-11-29** (tag
+`pyjit-golden-20261129-jitprep91`).  This is round ir91, the JIT design's
+preparation (below).  `pyjit/golden` is the one running golden branch;
+earlier goldens are tags, the last `1b22f7f63c7`
+(`pyjit-golden-20261128-methodjit90`).  Timing (all-29, four rounds, CPU
+15, at `d800a041b9f`; the last merge after it folds one constant and
+changes no other hot code):
+- against golden87 with its JIT off: the interpreter runs 0.985, and the
+  default warm-up mode 0.962 warm and 1.006 cold;
+- against the previous golden timed in the same session: 0.968, 0.977 and
+  1.018.
 
-The full suites pass on release and assert, with the JIT `on`, `always` and
-off, and on clang-21 under `on` (175,885 tests each).  The one exception
-is release off, where one test failed: a race between parallel workers on
-the fixed shared-memory name `/a:b` in
-`test_that_shared_memory_name_with_colons_has_no_resource_tracker_errors`.
-It passes alone.  The build is gcc 15; clang-21 builds and passes but runs
-1.049.
+The full suites pass on release, assert and clang-21 with the JIT `on`,
+`always` and off.  Two tests failed once under load and pass alone:
+`test_asyncio`'s `test_create_connection_local_addr_skip_different_family`
+(clang `on`) and `test_external_inspection` (clang off, early suites).
+`lower_all` under the verifier lowers 109,645 code objects with no errors.
+Two outliers run the same instructions in more cycles: spectral_norm
+(1.097 with the JIT off), where gcc vectorizes the frame push's
+`datastack_top`/`datastack_limit` pair and a 16-byte load misses store
+forwarding (unit SV of tj92 fixes it), and comprehensions (1.057), with
+30% more icache misses (`E59/ir91/perf/join-outliers-d800a04.md`).
 
 **Timing control: golden87, 2026-11-23.** `684a98eb30e` (`pyjit/round87-golden`,
 tag `pyjit-golden-20261123-contract87`, pushed) is
@@ -42,7 +47,18 @@ shared native-call site. Startup is 79.0M instructions for `-I -S -c pass`
 (golden86 37.5M): the cost of first-call lowering, which the user accepts.
 The full suites show known failures only.
 
-**Active: ir91, the JIT design's preparation work, 2026-11-28.** The user
+**Active: tj92, the first tracing JIT, 2026-11-29.**  Round tj92 builds
+the [JIT design](design/jit.md)'s §8.3 on the new golden: recording into a
+path log in the observing evaluator (TR) and the trace backend (BK)
+first, on Opus with design notes; the backedge counter and trace manager
+(TM), reference-evaluator coverage (RX) and the frame push's scalar stack
+pair (SV) alongside, on Sonnet.  Then log replay, templates and
+compilation from the log, the optimizer with snapshots, side traces and
+calls.  `PYTHON_TRACE` stays `off` by default until a join's full suites
+pass with it on.  Plan, rules and briefs: `E59/tj92`.
+
+**Closed: ir91, the JIT design's preparation work, 2026-11-28 to
+2026-11-29.** The user
 approved the [JIT design](design/jit.md) and asked for all of its
 preparation (§8.1, the DSL on JIT-visible primitives; §8.2, the runtime
 model) before any tracing work, then a golden checkpoint if the
@@ -54,7 +70,7 @@ designs the source layout first, so new code does not grow god files.
   (worktree `BASE/worktrees/ir91`, builds `BASE/ir91-*`); evidence, plan,
   unit rules and unit table in `E59/ir91` (`plan.md`, `common.md`,
   `int/agents.tsv`, `coordinator.md`).
-- Landed in `pyjit/ir91` (`c01c4786291`, pushed):
+- Landed in `pyjit/ir91` (`32c618f03d7`, pushed; promoted as the golden):
   - the source layout (FL's design);
   - debuggers refuse to jump a caller with a call in flight, and the
     redirect machinery is gone (RJ);
@@ -122,7 +138,18 @@ designs the source layout first, so new code does not grow god files.
     moves are a declared operation, `own.TakeRange`; the generator shrinks
     by 547 lines (FM);
   - the design and contract documents describe these landings (DC, second
-    pass).
+    pass);
+  - `leaf` and `pure leaf` declarations replace `extern helper` (289
+    leaves, 16 pure, checked by the verifier), and the primitives that
+    bind opaque C are classified as leaves, field operations or macros
+    (LR);
+  - the reference evaluator models critical sections and the build's
+    shared feedback header, so all 129 swept arms agree with the build on
+    release and assert, where 67 had aborted on harness faults;
+    `ShapesBuilt` is a named constant; the getattr frame leaves declare
+    `releases(nodrain)` (RF);
+  - the documents describe the flat model, the declared facts,
+    `own.TakeRange` and the leaf declarations (DC, third pass).
 - Early full suites at `c5e913978e1` pass on release `always`, assert
   `off` and clang `on`.
 - A whole-round review (one Opus unit; codex was at its usage limit) is in
@@ -137,11 +164,8 @@ designs the source layout first, so new code does not grow god files.
   0.983 warm (1.016 cold).  spectral_norm (1.28 with the JIT off) and
   coroutines (1.10) run the same instructions with more back-end stalls in
   three reshaped arms; the join re-measures them with four rounds.
-- Running: LR (the `leaf` and `pure leaf` declarations; primitives that
-  bind opaque C become leaves, field operations or macros).  Then the last
-  documentation pass and a small reference-evaluator follow-up, and the
-  checkpoint: full suites and timing against the golden.
-- Tracing units (§8.3) wait for the checkpoint.
+- The checkpoint: full suites and timing as above; the round's summary is
+  `E59/ir91/readout.md`.
 
 **Closed: rir90, 2026-11-24 to 2026-11-28**
 ([plan](design/proposals/rir90.md)). The user decided that semantics move

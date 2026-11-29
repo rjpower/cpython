@@ -1,14 +1,8 @@
 // The thread's frame arena and its event bits
 
-// The words of a frame's header (FRAME_SPECIALS_SIZE), which the arena
-// holds below its limit
-extern primitive frame.HeaderWords()
-  -> Size
-  effects()
-  c _PyRop_FrameHeaderWords as scalar
-  evidence(
-    review: "pycore_interpframe.h: FRAME_SPECIALS_SIZE, sizeof(_PyInterpreterFrame) in words.",
-    contract: "A constant: no memory, no failure.");
+// The words of a frame's header, sizeof(_PyInterpreterFrame) in words,
+// which the arena holds below its limit: the free-threaded header is larger
+const frame.HeaderWords: Size c FRAME_SPECIALS_SIZE;
 
 // The arena holds a frame of the site's callee (_CHECK_STACK_SPACE, the
 // size cached in the entry): frame.Allocate needs no failure edge

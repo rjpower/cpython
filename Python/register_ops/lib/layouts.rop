@@ -21,7 +21,17 @@ layout Type : Object c PyTypeObject exact(type) dealloc custom(type_dealloc) {
   iteritem: Ptr<Raw> mutable c _tp_iteritem;
 }
 
-layout HeapType : Type c PyHeapTypeObject dealloc custom(type_dealloc) {
+// A type that type_new made: obj.IsHeapType, the heap-type flag, proves it
+layout HeapType : Type c PyHeapTypeObject view(obj.IsHeapType) dealloc custom(type_dealloc) {
+  // The specializer's cache (_spec_cache), cleared by PyType_Modified: a
+  // cached function is published with a release store, and is current while
+  // its version equals the one cached beside it
+  getitem: Ptr<Function> acquire c _spec_cache.getitem
+      cast(Object, "object.h _specialization_cache: getitem, when set, is a Python function");
+  getitem_version: U32 atomic c _spec_cache.getitem_version;
+  iter: Ptr<Function> acquire c _spec_cache.iter
+      cast(Object, "object.h _specialization_cache: iter, when set, is a Python function");
+  iter_version: U32 atomic c _spec_cache.iter_version;
 }
 
 layout InlineValues c _dictvalues {
@@ -66,6 +76,9 @@ layout Cell : Object c PyCellObject exact(cell) dealloc owns(ref) {
 
 layout Function : Object c PyFunctionObject exact(function) dealloc custom(func_dealloc) {
   version: U32 mutable c func_version;
+  // __code__ assignment sets it and changes the version
+  code: Ptr<Code> mutable c func_code
+      cast(Object, "funcobject.c: func_code is always a code object (func_set_code checks)");
 }
 
 layout Method : Object c PyMethodObject exact(method) dealloc owns(func, self) {
@@ -74,7 +87,22 @@ layout Method : Object c PyMethodObject exact(method) dealloc owns(func, self) {
   weakrefs: Ptr<Object> mutable c im_weakreflist;
 }
 
+// A generator, and through the header that they share (_PyGenObject_HEAD)
+// a coroutine
+layout Gen : Object c PyGenObject exact(generator) dealloc custom(gen_dealloc) {
+  // A FRAME_* state; another thread may claim the generator by an atomic
+  // update of it (gen_try_set_executing, a leaf)
+  frame_state: I8 atomic c gi_frame_state;
+}
+
+layout Coro : Gen c PyCoroObject exact(coroutine) dealloc custom(gen_dealloc) {
+}
+
 layout Code : Object c PyCodeObject exact(code) dealloc custom(code_dealloc) {
+  // The words of a frame of the code
+  framesize: I32 init c co_framesize;
+  consts: Ptr<Tuple> init c co_consts
+      cast(Object, "codeobject.c: co_consts is always a tuple (_PyCode_Validate)");
 }
 
 layout Frame c _PyInterpreterFrame dealloc custom(_PyFrame_ClearExceptCode) {

@@ -406,16 +406,13 @@ _PyAttr_ClassCurrent(PyObject *o, _PyAttrRecipe r)
         || FT_ATOMIC_LOAD_UINT_RELAXED(Py_TYPE(o)->tp_version_tag) == r.type_version;
 }
 
-/* Whether the build has the global interpreter lock (obj.GilBuilt) */
-static inline bool
-_PyAttr_GilBuilt(void)
-{
+/* Whether the build has the global interpreter lock (the constant
+ * obj.GilBuilt) */
 #ifdef Py_GIL_DISABLED
-    return false;
+#  define _PyAttr_GIL_BUILT 0
 #else
-    return true;
+#  define _PyAttr_GIL_BUILT 1
 #endif
-}
 
 /* The receiver has a dictionary slot that holds no dictionary yet */
 static inline bool

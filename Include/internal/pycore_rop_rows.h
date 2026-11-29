@@ -388,13 +388,6 @@ _PyRop_RetireFailedSpan(const _PyRopSpan *span)
         _PyRopSpan *: _PyRop_RetireFailedSpan, \
         default: _PyRop_RetireFailedSrcs)(S)
 
-/* The words of a frame's header (frame.HeaderWords) */
-static inline Py_ssize_t
-_PyRop_FrameHeaderWords(void)
-{
-    return FRAME_SPECIALS_SIZE;
-}
-
 /* GlobalRead: the name in the frame's globals, then its builtins; an owned
  * value, or PyValue_NULL with an exception set */
 static inline PyValue
@@ -704,15 +697,6 @@ _PyRop_TextBinaryApplies(uint32_t op, PyValueBorrow a, PyValueBorrow b)
 
 /* The rows of the constants and locals (Python/register_ops/values.rop).
  * A home operand is passed as the address of its home. */
-static inline PyValue
-_PyRop_CodeConstant(_PyInterpreterFrame *frame, uint32_t i)
-{
-    PyValueBorrow c = _PyValue_CodeConstant(
-        PyTuple_GET_VALUE(_PyFrame_GetCode(frame)->co_consts, i));
-    assert(!PyValue_IsNull(c));
-    return PyValue_DUP(c);
-}
-
 static inline PyValueBorrow
 _PyRop_LocalView(PyValue *home)
 {
@@ -859,10 +843,6 @@ _PyRop_StrNonempty(PyValueBorrow v)
 {
     return PyUnicode_GET_LENGTH(PyValue_AsKnownObjectBorrow(v)) != 0;
 }
-
-/* fb.NoneOrPlain (Python/register_ops/truth.rop) tests the heap-type flag by
- * its value */
-static_assert(Py_TPFLAGS_HEAPTYPE == 512, "fb.NoneOrPlain tests bit 9 of tp_flags");
 
 /* The truth of any value, and of an object whose type's slots decide */
 static inline int

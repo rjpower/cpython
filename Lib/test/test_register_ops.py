@@ -230,7 +230,7 @@ arm py.F.A shared
          "  cf.Each %k = 0 to 2 {\n    cf.Exit next\n  }\n  cf.Exit next\n}", 3, 5,
          "a cf.Each body holds lets and loops only: it has no exits"),
         ("frobnicate", 1, 1, "expected a declaration (enum, family, point, arm, macro, "
-         "extern, layout, fact), found 'frobnicate'"),
+         "extern, layout, fact, const), found 'frobnicate'"),
     ]
 
     def test_syntax_errors(self):

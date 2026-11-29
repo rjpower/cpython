@@ -160,7 +160,8 @@ macro fb.NoneOrPlain(%f: Fb<Truth>, %v: B)
 ^Flags:
   %type = obj.LoadField %o, Object.type : Obj<Type>
   %flags = obj.LoadField %type, Type.flags : U64
-  %heap = arith.And %flags, 512 : U64
+  %heap_type_flag = obj.HeapTypeFlag : U64
+  %heap = arith.And %flags, %heap_type_flag : U64
   %is_heap = arith.Ne %heap, 0 : Bool
   cf.Exit %is_heap
 ^No:

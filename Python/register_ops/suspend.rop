@@ -13,14 +13,30 @@ point py.Awaitable.Failed(current, site, pending) keep() spent(source) defs();
 
 // An exact coroutine that nobody awaits is its own awaitable: the source's
 // owner moves to dst
-extern helper @awaitable_transfers(%v: B)
+// (the callback-free identity arm of _PyEval_GetAwaitable)
+macro obj.AwaitableTransfers(%v: B)
   -> Bool
-  effects(reads)
-  c coro_awaitable_can_transfer as bool
-  evidence(
-    review: "ceval_macros.h coro_awaitable_can_transfer: the callback-free identity arm of"
-            "_PyEval_GetAwaitable.",
-    contract: "Reads the value and the coroutine's frame state; no memory, no failure.");
+  effects(reads(Object.type, Gen.frame_state))
+  feedback()
+{
+^entry:
+  %exact_coroutine = obj.ExactCoroutine %v : Bool
+  cf.Branch %exact_coroutine -> ^Coroutine, ^No
+^Coroutine:
+  %coro = obj.As %v, Coro : Obj<Coro>
+  %state = obj.LoadField %coro, Gen.frame_state : I8
+  %yield_from = obj.FrameSuspendedYieldFrom : I8
+  %delegating = arith.Eq %state, %yield_from : Bool
+  cf.Branch %delegating -> ^No, ^Unlocked
+^Unlocked:
+  %yield_from_locked = obj.FrameSuspendedYieldFromLocked : I8
+  %delegating_locked = arith.Eq %state, %yield_from_locked : Bool
+  cf.Branch %delegating_locked -> ^No, ^Yes
+^Yes:
+  cf.Exit true
+^No:
+  cf.Exit false
+}
 
 // The iterator of an object that is not such a coroutine, by __await__
 extern helper @get_awaitable(%x: O, %origin: Enum<AwaitOrigin>)
@@ -39,7 +55,7 @@ arm py.Awaitable.Await shared
 {
 ^entry:
   %source_v = frame.Use source : B
-  %awaitable_transfers = call.Leaf @awaitable_transfers(%source_v) : Bool
+  %awaitable_transfers = obj.AwaitableTransfers %source_v : Bool
   cf.Branch %awaitable_transfers -> ^Transfer, ^Protocol
 ^Transfer:
   %v = own.Take source : O
@@ -265,15 +281,40 @@ point py.Send.ExitEvent(current, site, pending) keep() spent(send) defs(complete
 // enter in place: no PEP 523 hook, an exact type, a created generator that
 // accepts only None given None, and one that is created or suspended (a read
 // of its state; gen_claim claims it)
-extern helper @claimable_generator(%t: Thread, %g: B, %v: B)
+macro obj.ClaimableGenerator(%t: Thread, %g: B, %v: B)
   -> Bool
-  effects(reads)
-  c _PyRop_ClaimableGenerator as bool
-  evidence(
-    review: "ceval.c _PyRop_ClaimableGenerator: the guards of bytecodes.c _SEND, with"
-            "gen_may_claim and its relaxed load of the frame state.",
-    contract: "Reads the receiver's type and frame state and the sent value; no memory, no"
-              "failure. The answer can be stale: gen_claim decides.");
+  effects(reads(Thread.interp, Interp.eval_frame, Object.type, Gen.frame_state))
+  feedback()
+{
+^entry:
+  %default_eval_frame = frame.DefaultEvalFrame %t : Bool
+  cf.Branch %default_eval_frame -> ^Receiver, ^No
+^Receiver:
+  %exact_generator = obj.ExactGenerator %g : Bool
+  cf.Branch %exact_generator -> ^Generator, ^Other
+^Generator:
+  %gen = obj.As %g, Gen : Obj<Gen>
+  cf.Goto ^State(%gen)
+^Other:
+  %exact_coroutine = obj.ExactCoroutine %g : Bool
+  cf.Branch %exact_coroutine -> ^Coroutine, ^No
+^Coroutine:
+  %coro = obj.As %g, Coro : Obj<Coro>
+  cf.Goto ^State(%coro)
+^State(%s: Obj<Gen>):
+  %state = obj.LoadField %s, Gen.frame_state : I8
+  %created = obj.FrameCreated : I8
+  %is_created = arith.Eq %state, %created : Bool
+  cf.Branch %is_created -> ^Created, ^Claim
+^Created:
+  %none = val.ExactNone %v : Bool
+  cf.Branch %none -> ^Claim, ^No
+^Claim:
+  %may_claim = obj.GenMayClaim %s : Bool
+  cf.Exit %may_claim
+^No:
+  cf.Exit false
+}
 
 // Claim the generator and link its frame under this one, with the value sent
 // as the value it resumes with.  Free-threaded, another thread can claim it
@@ -485,8 +526,7 @@ arm py.Send.Gen split chain(send)
 ^entry outline:
   %send_receiver_v = frame.Use send.receiver : B
   %send_value_v = frame.Use send.value : B
-  %claimable_generator = call.Leaf @claimable_generator(%thread, %send_receiver_v,
-      %send_value_v) : Bool
+  %claimable_generator = obj.ClaimableGenerator %thread, %send_receiver_v, %send_value_v : Bool
   cf.Check %claimable_generator
   %g = frame.Use send.receiver : B
   %sent = own.Take send.value : O

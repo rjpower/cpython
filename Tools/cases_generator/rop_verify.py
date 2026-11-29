@@ -1224,10 +1224,12 @@ def field_op(w: Walk, st: State, e: Call, vid: str) -> None:
                 st.refs[vid] = st.refs[src]
             if src in st.dead:
                 st.dead[vid] = st.dead[src]
-            if lay is not None and lay.exact is not None:
-                need = FactT(Fact.exact, lay.exact, (st.canonical(src),))
+            if lay is not None and (lay.exact is not None or lay.view is not None):
+                fact, type_arg = ((Fact.exact, lay.exact) if lay.exact is not None
+                                  else (lay.view, None))
+                need = FactT(fact, type_arg, (st.canonical(src),))
                 if not st.has(need):
-                    shown = fact_text(Fact.exact, lay.exact, (expr_text(e.args[0]),))
+                    shown = fact_text(fact, type_arg, (expr_text(e.args[0]),))
                     w.report(e.span, Rule.facts, f"{what} requires {shown}, which no "
                              "dominating fact proves")
     elif e.callee == FB_LOAD:

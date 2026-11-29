@@ -337,8 +337,26 @@ class Parser:
             return self.layout()
         if word == "fact":
             return self.fact_decl()
+        if word == "const":
+            return self.constant()
         raise self.error(f"expected a declaration (enum, family, point, arm, macro, "
-                         f"extern, layout, fact), found '{word or 'end of file'}'")
+                         f"extern, layout, fact, const), found '{word or 'end of file'}'")
+
+    def constant(self) -> Extern:
+        """`const dialect.Name: T c SYM [= N];`: a named C constant
+        expression, a nullary operation of type T"""
+        start = self.take()
+        name = self.op_name("a constant name")
+        self.where = name.text
+        self.expect(":")
+        ty = self.type(())
+        c = self.expect("c")
+        symbol = self.ident("a C constant")
+        value = self.nat() if self.accept("=") else None
+        self.expect(";")
+        binding = CBinding(symbol.text, "constant", (), c.span, value=value)
+        return Extern(RowKind.constant, name.text, (), (), Returns(ty, start.span),
+                      Contract(), (), binding, start.span)
 
     def enum_decl(self) -> EnumDecl:
         start = self.take()
@@ -492,6 +510,11 @@ class Parser:
             self.expect("(")
             schema, _ = self.enum_word(Schema, "a schema")
             self.expect(")")
+        view = None
+        if self.accept("view"):
+            self.expect("(")
+            view, _ = self.fact_word()
+            self.expect(")")
         if self.peek("dealloc"):
             dealloc = self.dealloc()
         alloc = None
@@ -506,7 +529,7 @@ class Parser:
             fields.append(replace(self.layout_field(), comments=cm))
         self.expect("}")
         return Layout(name.text, parent, ctype, tuple(fields), exact, schema, role, dealloc,
-                      start.span, alloc=alloc)
+                      start.span, alloc=alloc, view=view)
 
     def builtin_type(self) -> BuiltinType:
         name = self.ident("a builtin type")
@@ -541,8 +564,22 @@ class Parser:
         aliases: tuple[str, ...] = ()
         if self.accept("alias"):
             aliases = self.names()
+        cast, invariant = None, ""
+        if self.accept("cast"):
+            # `cast(L, "invariant")`: the member is a pointer to L's struct
+            self.expect("(")
+            cast = self.ident("a layout").text
+            self.expect(",")
+            if self.tok.kind != STR:
+                raise self.error("expected the invariant that the cast relies on, a string")
+            parts = []
+            while self.tok.kind == STR:
+                parts.append(self.take().text)
+            invariant = " ".join(parts)
+            self.expect(")")
         self.expect(";")
-        return LayoutField(name.text, kind, mutability, member, aliases, keeps, name.span)
+        return LayoutField(name.text, kind, mutability, member, aliases, keeps, name.span,
+                           cast=cast, invariant=invariant)
 
     def field_type(self) -> FieldType:
         tok = self.ident("a field kind")
@@ -613,7 +650,13 @@ class Parser:
 
     def extern(self) -> Extern:
         start = self.take()
-        kind, _ = self.enum_word(RowKind, "a row kind")
+        tok = self.ident("a row kind")
+        if tok.text == RowKind.constant.value:
+            raise self.error("a constant is declared `const name: T c SYMBOL`", tok)
+        if tok.text not in (RowKind.primitive.value, RowKind.helper.value):
+            raise self.error(f"'{tok.text}' is not a row kind (one of: primitive, helper)",
+                             tok)
+        kind = RowKind(tok.text)
         name = self.op_name("a row name") if kind is RowKind.primitive else self.leaf_name()
         self.where = name.text
         schemas = self.schema_params()

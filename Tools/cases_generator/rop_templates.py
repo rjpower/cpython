@@ -172,7 +172,7 @@ class Operand:
     bits: int
     part: int = 0                # a group projection's place after the slot
     local: int = 0               # HOME: 1 a local, 2 a temporary, 0 the word's flag says
-    flag: int = 0                # HOME with local 0: the IR_F_LOCAL_* bit's number
+    flag: int = 0                # HOME in a head field: its IR_F_LOCAL_* bit's number
 
 
 @dataclass
@@ -184,6 +184,11 @@ class Template:
     backedge: bool = False       # a backward jump that polls (select(interruptible))
     size: int = 0                # the words of the instruction, 0 if it has a payload
     calls: bool = False          # it calls a row that runs Python or switches frames
+    # A member arm of an `over(op: ...)` set: the operand (an index into
+    # operands) and the pool constant of its member, which a generic word
+    # must hold for the arm to stand in for it
+    member: int = 0xFF
+    member_value: int = 0
     blocks: list[TplBlock] = field(default_factory=list)
     edges: list[TplEdge] = field(default_factory=list)
     reps: list[str] = field(default_factory=list)
@@ -235,18 +240,6 @@ def result_kinds(x) -> dict[str, int]:
     return out
 
 
-def is_adaptation(macro: Macro | None) -> str | None:
-    """The case an adaptation macro leaves by when it changes nothing: a
-    macro that writes the word's feedback, with one case that is not cold
-    and has no payload.  Adaptation is never compiled (jit.md §6.3)."""
-    if macro is None or not isinstance(macro.result, Cases):
-        return None
-    if not any(a.mode is AccessMode.write for a in macro.contract.feedback):
-        return None
-    quiet = [c for c in macro.result.cases if c.freq is not Freq.cold and not c.params]
-    return quiet[0].name if len(quiet) == 1 else None
-
-
 def adaptation_gotos(program: Program, fg: FlatGraph) -> dict[str, Target]:
     """For each flat block that enters an adaptation macro's expansion, the
     target that the macro's quiet case leads to"""
@@ -261,7 +254,7 @@ def adaptation_gotos(program: Program, fg: FlatGraph) -> dict[str, Target]:
         if mine is not None and mine.chain == o.chain:
             continue
         name, prefix = o.chain[-1]
-        case = is_adaptation(program.macros.get(name))
+        case = rop_record.is_adaptation(program.macros.get(name))
         if case is None or to != prefix + "entry":
             continue
         macro = program.macros[name]
@@ -355,8 +348,11 @@ class Builder:
             fixed = self.low.is_local(name)
             if fixed is not None:
                 local = 1 if fixed else 2
-            else:
-                flag = {"A": 9, "B": 10, "C": 11, "D": 12}[self.low.slot(group).name]
+            # The word's IR_F_LOCAL_* bit of the head field: it decides a
+            # home's class, or must agree with a member arm's fixed class
+            slot = self.low.slot(group)
+            if part == 0 and slot.word == 0:
+                flag = {"A": 9, "B": 10, "C": 11, "D": 12}.get(slot.name, 0)
         self.operand_index[key] = len(self.tpl.operands)
         self.tpl.operands.append(Operand(kind, position, offset, bits, part, local, flag))
         return self.operand_index[key]
@@ -732,8 +728,25 @@ class Builder:
 
     # The template
 
+    def member_condition(self) -> None:
+        arm = self.arm
+        if arm.member is None:
+            return
+        for ms in self.program.member_sets.values():
+            if ms.arms.get(arm.member) is not None and (
+                    arm.name == ms.arms[arm.member]
+                    or arm.name.startswith(ms.arms[arm.member] + "_")):
+                self.tpl.member = self.operand(ms.operand)
+                self.tpl.member_value = self.pool.const(
+                    f"(int64_t)({rop_check.enum_c_name(ms.enum, arm.member)})")
+                return
+
     def build(self) -> Template:
         tpl = self.tpl
+        try:
+            self.member_condition()
+        except (Untraceable, Unsupported):
+            pass
         labels = self.reachable()
         for i, label in enumerate(labels):
             self.block_index[label] = i
@@ -1029,39 +1042,6 @@ def kind_guards(program: Program, table) -> dict[str, tuple[str, int]]:
     return out
 
 
-def candidates(program: Program, arm: Arm) -> list[str]:
-    """The arms a generic arm's adaptation admits, in its order
-    (`fb.Candidate` in block order of the adaptation macro's body)"""
-    fam = program.families[arm.family]
-    if fam.generic is None or arm.name != f"{arm.family}.{fam.generic}":
-        return []
-    out: list[str] = []
-    for b in arm.graph.blocks:
-        t = b.term
-        macro = program.macros.get(t.callee) if isinstance(t, CallTerm) else None
-        if macro is None or is_adaptation(macro) is None:
-            continue
-        for mb in macro.graph.blocks:
-            for st in mb.stmts:
-                if (isinstance(st, Let) and st.value.callee == rop_check.CANDIDATE
-                        and isinstance(st.value.args[0], Name)):
-                    name = st.value.args[0].name.removeprefix("py.")
-                    if name not in out:
-                        out.append(name)
-    return out
-
-
-def candidate_arms(program: Program, generic: Arm, lowered) -> list[str]:
-    """The member arms of each candidate for a generic word: every arm that
-    the candidate's name stands for (its `over` members and slot classes)"""
-    out = []
-    for c in candidates(program, generic):
-        for name, arm in program.arms.items():
-            if name in lowered and (name == c or name.startswith(c + "_")):
-                out.append(name)
-    return out
-
-
 def build_all(products) -> tuple[list[Template], Pool, dict]:
     program: Program = products.program
     entries, _, _ = rop_trace_ops.table(program)
@@ -1091,7 +1071,7 @@ def build_all(products) -> tuple[list[Template], Pool, dict]:
             tpl.reason = why or ""
         tpl.traceable = not tpl.reason
         tpl.candidates = [f"ROP_HANDLER_{c.replace('.', '_')}"
-                          for c in candidate_arms(program, arm, products.lowered)]
+                          for c in rop_record.candidate_arms(program, arm, products.lowered)]
         out.append(tpl)
     info = {"tests": tests, "pure": pure, "kind_guards": kind_guards(program, table)}
     return out, pool, info
@@ -1150,7 +1130,7 @@ typedef struct {
     uint8_t bits;
     uint8_t part;           // a group projection's slot after the field's
     uint8_t local;          // a home: 1 a local, 2 a temporary, 0 the word's flag says
-    uint8_t flag;           // the IR_F_LOCAL_* bit's number when local is 0
+    uint8_t flag;           // a head field's home: its IR_F_LOCAL_* bit's number, else 0
 } _PyTraceTplOperand;
 
 /* A value of a template (tpl_values): its _PyTraceRep, whether it is an
@@ -1169,6 +1149,8 @@ typedef struct {
     uint8_t traceable;
     uint8_t backedge;
     uint8_t calls;          // it calls a row that runs Python or switches frames
+    uint8_t member;         // a member arm: the operand its member fixes, else 0xFF
+    uint16_t member_value;  // the constant of that member
     uint16_t reason;        // the string saying why it is not traceable
     uint16_t size;          // words of the instruction, 0 if variable
     uint16_t nblocks, nvalues, noperands, ncands;
@@ -1258,6 +1240,7 @@ def write_templates(out: TextIO, products, sources: list[str]) -> None:
     # need headers that the compiler does not include
     used = {a[1] for a in args if a[0] is Arg.CONST}
     used |= {pool.consts[ty] for facts in tests.values() for _, _, ty in facts if ty}
+    used |= {t.member_value for t in tpls if t.traceable and t.member != 0xFF}
     out.write("static void\ntpl_init_consts(int64_t *c)\n{\n")
     for expr, k in pool.consts.items():
         if k in used:
@@ -1287,7 +1270,8 @@ def write_templates(out: TextIO, products, sources: list[str]) -> None:
     for t, h in heads:
         walked = t.traceable and not t.backedge
         out.write(f"    [{t.handler} - ROP_FIRST_HANDLER] = {{\"{t.arm}\", {int(t.traceable)}, "
-                  f"{int(t.backedge)}, {int(t.calls)}, {pool.string(t.reason)}, {t.size}, "
+                  f"{int(t.backedge)}, {int(t.calls)}, {t.member if walked else 0xFF}, "
+                  f"{t.member_value}, {pool.string(t.reason)}, {t.size}, "
                   f"{len(t.blocks) if walked else 0}, {len(t.reps) if walked else 0}, "
                   f"{len(t.operands) if walked else 0}, {len(t.candidates)}, "
                   f"{h['ops']}, {h['args']}, {h['edges']}, {h['blocks']}, {h['params']}, "

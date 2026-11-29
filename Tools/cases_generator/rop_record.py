@@ -6,7 +6,9 @@ of an entry come from the arm's declarations, read here:
 - the logged operands: the family operands that the arm reads and whose
   facts the verifier proves from the arm's tests (Program.facts), past those
   in force at entry.  The recorder logs each one's tag class, and for an
-  object its type and version, and its shape where `obj.ShapeIs` holds;
+  object its type and version, and its shape where `obj.ShapeIs` holds.  A
+  generic arm logs those of the candidates its adaptation admits, from which
+  the compiler picks the candidate to expand (§6.3);
 - the case trail: a call of a leaf that does not adapt the word, with two
   or more cases that are neither cold nor raises, two of which reach a
   common arm exit, so that the edge to the next word does not tell them
@@ -20,7 +22,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 from rop_catalog import AccessMode, FieldKind, Handle, RowKind, Wrap
-from rop_check import Program
+from rop_check import CANDIDATE, Program
 from rop_expand import flatten
 from rop_facts import SHAPE_IS
 from rop_model import (Arm, Block, CallTerm, Cases, Edge, Exit, Freq, HandleType, Let,
@@ -57,8 +59,76 @@ def read_operand(param_type: object) -> bool:
     return isinstance(param_type, HandleType) and param_type.handle is not Handle.Dst
 
 
+def is_adaptation(macro) -> str | None:
+    """The case an adaptation macro leaves by when it changes nothing: a
+    macro that writes the word's feedback, with one case that is not cold
+    and has no payload.  Adaptation is never compiled (jit.md §6.3)."""
+    if macro is None or not isinstance(macro.result, Cases):
+        return None
+    if not any(a.mode is AccessMode.write for a in macro.contract.feedback):
+        return None
+    quiet = [c for c in macro.result.cases if c.freq is not Freq.cold and not c.params]
+    return quiet[0].name if len(quiet) == 1 else None
+
+
+def candidates(program: Program, arm: Arm) -> list[str]:
+    """The arms a generic arm's adaptation admits, in its order
+    (`fb.Candidate` in block order of the adaptation macro's body)"""
+    fam = program.families[arm.family]
+    if fam.generic is None or arm.name != f"{arm.family}.{fam.generic}":
+        return []
+    out: list[str] = []
+    for b in arm.graph.blocks:
+        t = b.term
+        macro = program.macros.get(t.callee) if isinstance(t, CallTerm) else None
+        if macro is None or is_adaptation(macro) is None:
+            continue
+        for mb in macro.graph.blocks:
+            for st in mb.stmts:
+                if (isinstance(st, Let) and st.value.callee == CANDIDATE
+                        and isinstance(st.value.args[0], Name)):
+                    name = st.value.args[0].name.removeprefix("py.")
+                    if name not in out:
+                        out.append(name)
+    return out
+
+
+def candidate_arms(program: Program, generic: Arm, names=None) -> list[str]:
+    """The member arms of each candidate for a generic word: every arm that
+    the candidate's name stands for (its `over` members and slot classes),
+    of names if given"""
+    out = []
+    for c in candidates(program, generic):
+        for name in program.arms:
+            if names is not None and name not in names:
+                continue
+            # A candidate of another family (a shared adaptation) is not one
+            if program.arms[name].family == generic.family and (
+                    name == c or name.startswith(c + "_")):
+                out.append(name)
+    return out
+
+
 def logged_operands(program: Program, arm: Arm) -> tuple[LoggedOperand, ...]:
     """The operands whose facts the recorder logs for arm, in operand order"""
+    members = candidate_arms(program, arm)
+    if members:
+        union: dict[int, LoggedOperand] = {}
+        for name in members:
+            for o in tested_operands(program, program.arms[name]):
+                old = union.get(o.position)
+                union[o.position] = o if old is None or o.shape else old
+        out = tuple(union[k] for k in sorted(union))
+    else:
+        out = tested_operands(program, arm)
+    if len(out) > LOG_OPERANDS:
+        raise RecordError(f"{arm.name} logs {len(out)} operands; an entry holds "
+                          f"{LOG_OPERANDS} (_PyTrace_FACTS)")
+    return out
+
+
+def tested_operands(program: Program, arm: Arm) -> tuple[LoggedOperand, ...]:
+    """The operands of arm that its tests prove facts of"""
     placements = program.encodings[arm.family].placements
     homes = {pl.operand: (i, pl) for i, pl in enumerate(placements)
              if pl.kind is FieldKind.home and pl.slots}
@@ -96,9 +166,6 @@ def logged_operands(program: Program, arm: Arm) -> tuple[LoggedOperand, ...]:
         i, pl = homes[op]
         out.append(LoggedOperand(op, i, pl.slots[0].offset + pl.shift, pl.bits,
                                  SHAPE_IS in tested[op]))
-    if len(out) > LOG_OPERANDS:
-        raise RecordError(f"{arm.name} logs {len(out)} operands; an entry holds "
-                          f"{LOG_OPERANDS} (_PyTrace_FACTS)")
     return tuple(out)
 
 

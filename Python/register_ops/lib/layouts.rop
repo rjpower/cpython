@@ -14,6 +14,9 @@ layout Object c PyObject {
 layout Type : Object c PyTypeObject exact(type) dealloc custom(type_dealloc) {
   // Written by PyType_Modified (a leaf), from any thread
   version: U32 atomic c tp_version_tag;
+  // The type indexes its instances through it (a subtype inherits it with
+  // tp_iter)
+  iteritem: Ptr<Raw> mutable c _tp_iteritem;
 }
 
 layout HeapType : Type c PyHeapTypeObject dealloc custom(type_dealloc) {

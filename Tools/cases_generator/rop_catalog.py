@@ -520,6 +520,7 @@ class BuiltinType(enum.Enum):
     generator = "PyGen_Type"
     coroutine = "PyCoro_Type"
     async_generator = "PyAsyncGen_Type"
+    async_generator_asend = "_PyAsyncGenASend_Type"
     type = "PyType_Type"
     module = "PyModule_Type"
     super = "PySuper_Type"

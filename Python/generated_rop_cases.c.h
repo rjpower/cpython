@@ -6098,8 +6098,16 @@ IR_OUTLINED_FN(Cold_Send_Generic_adapt_before_use_send1_Sample) {
     _PyInterpreterFrame * c;
     int adapt_before_use_send1_c_gen;
     int ret1;
+    PyObject * has_iter_item3_o;
+    PyTypeObject * has_iter_item3_type;
+    void * has_iter_item3_slot;
+    bool has_iter_item3_has;
     int adapt_before_use_send1_c_virtual;
     int ret2;
+    PyObject * exact_async_gen_a_send2_o;
+    PyTypeObject * exact_async_gen_a_send2_type;
+    PyTypeObject * exact_async_gen_a_send2_of;
+    bool exact_async_gen_a_send2_exact;
     int adapt_before_use_send1_c_async;
     int ret3;
     PyValueBorrow a0;
@@ -6119,6 +6127,8 @@ IR_OUTLINED_FN(Cold_Send_Generic_adapt_before_use_send1_Sample) {
     PyValue y;
     PyValue nc;
     PyValue rv;
+    bool adapt_before_use_send1_is_asend;
+    bool adapt_before_use_send1_has_iteritem;
     { const rop_in_Cold_Send_Generic_adapt_before_use_send1_Sample *ir_in = IR_OUTLINE_IN(rop_in_Cold_Send_Generic_adapt_before_use_send1_Sample);
       adapt_before_use_send1_g = ir_in->adapt_before_use_send1_g;
     }
@@ -6154,7 +6164,18 @@ IR_OUTLINED_FN(Cold_Send_Generic_adapt_before_use_send1_Sample) {
     next_instr = this_instr;
     DISPATCH_SAME_OPARG();
     rop_Send_Generic_adapt_before_use_send1_TryVirtual:
-    if (_PyRop_HasIterItem(adapt_before_use_send1_g)) {
+    if (PyValue_IsPointerSpace(adapt_before_use_send1_g)) {
+        goto rop_Send_Generic_has_iter_item3_Object;
+    }
+    goto rop_Send_Generic_has_iter_item3_No;
+    rop_Send_Generic_has_iter_item3_Object:
+    has_iter_item3_o = PyValue_AsKnownObjectBorrow(adapt_before_use_send1_g);
+    has_iter_item3_type = ((PyObject *)(has_iter_item3_o))->ob_type;
+    has_iter_item3_slot = ((PyTypeObject *)(has_iter_item3_type))->_tp_iteritem;
+    has_iter_item3_has = (has_iter_item3_slot != 0);
+    adapt_before_use_send1_has_iteritem = has_iter_item3_has;
+    rop_Send_Generic_has_iter_item3_rest:
+    if (adapt_before_use_send1_has_iteritem) {
         goto rop_Send_Generic_adapt_before_use_send1_PickVirtual;
     }
     goto rop_Send_Generic_adapt_before_use_send1_TryAsync;
@@ -6168,8 +6189,22 @@ IR_OUTLINED_FN(Cold_Send_Generic_adapt_before_use_send1_Sample) {
         goto rop_Send_Generic_adapt_before_use_send1_Run;
     }
     goto rop_Send_Generic_adapt_before_use_send1_Run;
+    rop_Send_Generic_has_iter_item3_No:
+    adapt_before_use_send1_has_iteritem = false;
+    goto rop_Send_Generic_has_iter_item3_rest;
     rop_Send_Generic_adapt_before_use_send1_TryAsync:
-    if (_PyRop_IsAsyncGenASend(adapt_before_use_send1_g)) {
+    if (PyValue_IsPointerSpace(adapt_before_use_send1_g)) {
+        goto rop_Send_Generic_exact_async_gen_a_send2_Object;
+    }
+    goto rop_Send_Generic_exact_async_gen_a_send2_No;
+    rop_Send_Generic_exact_async_gen_a_send2_Object:
+    exact_async_gen_a_send2_o = PyValue_AsKnownObjectBorrow(adapt_before_use_send1_g);
+    exact_async_gen_a_send2_type = ((PyObject *)(exact_async_gen_a_send2_o))->ob_type;
+    exact_async_gen_a_send2_of = (&_PyAsyncGenASend_Type);
+    exact_async_gen_a_send2_exact = (exact_async_gen_a_send2_type == exact_async_gen_a_send2_of);
+    adapt_before_use_send1_is_asend = exact_async_gen_a_send2_exact;
+    rop_Send_Generic_exact_async_gen_a_send2_rest:
+    if (adapt_before_use_send1_is_asend) {
         goto rop_Send_Generic_adapt_before_use_send1_PickAsync;
     }
     goto rop_Send_Generic_adapt_before_use_send1_Backoff;
@@ -6183,6 +6218,9 @@ IR_OUTLINED_FN(Cold_Send_Generic_adapt_before_use_send1_Sample) {
         goto rop_Send_Generic_adapt_before_use_send1_Run;
     }
     goto rop_Send_Generic_adapt_before_use_send1_Run;
+    rop_Send_Generic_exact_async_gen_a_send2_No:
+    adapt_before_use_send1_is_asend = false;
+    goto rop_Send_Generic_exact_async_gen_a_send2_rest;
     rop_Send_Generic_adapt_before_use_send1_Backoff:
     _PyRop_Backoff(&((_PyFbUnary *)IR_FB(IR_C(ir_word)))->h);
     goto rop_Send_Generic_Run;
@@ -6284,8 +6322,16 @@ IR_OUTLINED_JIT_ENTRY(Cold_Send_Generic_adapt_before_use_send1_Sample)
             _PyInterpreterFrame * c;
             int adapt_before_use_send1_c_gen;
             int ret1;
+            PyObject * has_iter_item3_o;
+            PyTypeObject * has_iter_item3_type;
+            void * has_iter_item3_slot;
+            bool has_iter_item3_has;
             int adapt_before_use_send1_c_virtual;
             int ret2;
+            PyObject * exact_async_gen_a_send2_o;
+            PyTypeObject * exact_async_gen_a_send2_type;
+            PyTypeObject * exact_async_gen_a_send2_of;
+            bool exact_async_gen_a_send2_exact;
             int adapt_before_use_send1_c_async;
             int ret3;
             PyValueBorrow a0;
@@ -6305,6 +6351,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_Send_Generic_adapt_before_use_send1_Sample)
             PyValue y;
             PyValue nc;
             PyValue rv;
+            bool adapt_before_use_send1_is_asend;
+            bool adapt_before_use_send1_has_iteritem;
             adapt_before_use_send1_g = PyValue_Borrow(IR_HOME_LOAD(home_send_receiver, B, 0));
             adapt_before_use_send1_v = PyValue_Borrow(IR_HOME_LOAD(home_send_value, B, 2));
             adapt_before_use_send1_c = PyValue_Borrow(IR_HOME_LOAD(home_send_cursor, B, 1));
@@ -25789,6 +25837,11 @@ IR_OUTLINED_HOT_JIT_ENTRY(Out_Send_Gen_entry)
             next_instr += 1;
             INSTRUCTION_STATS(ROP_HANDLER_Send_AsyncGen);
             PyValue *const home_send_receiver = &IR_SLOT(IR_B(ir_word));
+            PyValueBorrow exact_async_gen_a_send1_v;
+            PyObject * exact_async_gen_a_send1_o;
+            PyTypeObject * exact_async_gen_a_send1_type;
+            PyTypeObject * exact_async_gen_a_send1_of;
+            bool exact_async_gen_a_send1_exact;
             PyValueBorrow a0;
             PyValue *const home_send_cursor = &IR_SLOT((IR_B(ir_word) + 1));
             PyValueBorrow a1;
@@ -25808,7 +25861,20 @@ IR_OUTLINED_HOT_JIT_ENTRY(Out_Send_Gen_entry)
             PyValue y;
             PyValue nc;
             PyValue rv;
-            if (Py_UNLIKELY(!_PyRop_IsAsyncGenASend(PyValue_Borrow(IR_HOME_LOAD(home_send_receiver, B, 0))))) {
+            bool is_asend;
+            exact_async_gen_a_send1_v = PyValue_Borrow(IR_HOME_LOAD(home_send_receiver, B, 0));
+            if (PyValue_IsPointerSpace(exact_async_gen_a_send1_v)) {
+                goto rop_Send_AsyncGen_exact_async_gen_a_send1_Object;
+            }
+            goto rop_Send_AsyncGen_exact_async_gen_a_send1_No;
+            rop_Send_AsyncGen_exact_async_gen_a_send1_Object:
+            exact_async_gen_a_send1_o = PyValue_AsKnownObjectBorrow(exact_async_gen_a_send1_v);
+            exact_async_gen_a_send1_type = ((PyObject *)(exact_async_gen_a_send1_o))->ob_type;
+            exact_async_gen_a_send1_of = (&_PyAsyncGenASend_Type);
+            exact_async_gen_a_send1_exact = (exact_async_gen_a_send1_type == exact_async_gen_a_send1_of);
+            is_asend = exact_async_gen_a_send1_exact;
+            rop_Send_AsyncGen_exact_async_gen_a_send1_rest:
+            if (Py_UNLIKELY(!(is_asend))) {
                 JUMP_TO_PREDICTED(Send_Generic);
             }
             a0 = PyValue_Borrow(IR_HOME_LOAD(home_send_receiver, B, 0));
@@ -25848,6 +25914,9 @@ IR_OUTLINED_HOT_JIT_ENTRY(Out_Send_Gen_entry)
             ROP_TAIL_PARK(old_send_value);
             rop_Send_AsyncGen_Tail0_Rest2:
             ROP_TAIL_DISPATCH();
+            rop_Send_AsyncGen_exact_async_gen_a_send1_No:
+            is_asend = false;
+            goto rop_Send_AsyncGen_exact_async_gen_a_send1_rest;
             rop_Send_AsyncGen_Failed:
             PROCESS_ERROR_AT(RAISE, 171, this_instr);
             rop_Send_AsyncGen_Done:

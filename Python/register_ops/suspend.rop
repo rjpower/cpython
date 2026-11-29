@@ -336,22 +336,6 @@ extern helper @generator_receiver(%g: B)
     review: "ceval.c _PyRop_GeneratorReceiver: _Py_Specialize_Send's generator case.",
     contract: "Reads the receiver's type and whether specialization is enabled.");
 
-extern helper @has_iteritem(%g: B)
-  -> Bool
-  effects(reads)
-  c _PyRop_HasIterItem as bool
-  evidence(
-    review: "ceval.c _PyRop_HasIterItem: _Py_Specialize_Send's _tp_iteritem case.",
-    contract: "Reads the receiver's type.");
-
-extern helper @is_asend(%g: B)
-  -> Bool
-  effects(reads)
-  c _PyRop_IsAsyncGenASend as bool
-  evidence(
-    review: "ceval.c _PyRop_IsAsyncGenASend: _Py_Specialize_Send's asend case.",
-    contract: "Reads the receiver's type.");
-
 extern helper @cursor_present(%c: B)
   -> Bool
   effects()
@@ -424,10 +408,10 @@ macro fb.AdaptBeforeUseSend(%f: Fb<Iter>, %g: B, %v: B, %c: B)
   %generator_receiver = call.Leaf @generator_receiver(%g) : Bool
   cf.Branch %generator_receiver -> ^PickGen, ^TryVirtual
 ^TryVirtual:
-  %has_iteritem = call.Leaf @has_iteritem(%g) : Bool
+  %has_iteritem = obj.HasIterItem %g : Bool
   cf.Branch %has_iteritem -> ^PickVirtual, ^TryAsync
 ^TryAsync:
-  %is_asend = call.Leaf @is_asend(%g) : Bool
+  %is_asend = obj.ExactAsyncGenASend %g : Bool
   cf.Branch %is_asend -> ^PickAsync, ^Backoff
 ^PickGen:
   %c_gen = fb.Candidate py.Send.Gen : Candidate<Iter>
@@ -548,7 +532,7 @@ arm py.Send.AsyncGen split
 {
 ^entry:
   %send_receiver_v = frame.Use send.receiver : B
-  %is_asend = call.Leaf @is_asend(%send_receiver_v) : Bool
+  %is_asend = obj.ExactAsyncGenASend %send_receiver_v : Bool
   cf.Check %is_asend
   %a0 = frame.Use send.receiver : B
   %a1 = frame.Use send.cursor : B

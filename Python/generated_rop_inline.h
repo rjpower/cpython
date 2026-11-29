@@ -12,6 +12,8 @@ static_assert(sizeof(((PyTypeObject *)0)->tp_version_tag) == sizeof(uint32_t),
               "layout Type.version: PyTypeObject.tp_version_tag is not the size of uint32_t");
 static_assert(_Generic(((PyTypeObject *)0)->tp_version_tag, uint32_t: 1, default: 0),
               "layout Type.version: PyTypeObject.tp_version_tag is not uint32_t");
+static_assert(sizeof(((PyTypeObject *)0)->_tp_iteritem) == sizeof(void *),
+              "layout Type.iteritem: PyTypeObject._tp_iteritem is a pointer");
 static_assert(sizeof(((PyListObject *)0)->ob_base.ob_size) == sizeof(Py_ssize_t),
               "layout List.size: PyListObject.ob_base.ob_size is not the size of Py_ssize_t");
 static_assert(_Generic(((PyListObject *)0)->ob_base.ob_size, Py_ssize_t: 1, default: 0),

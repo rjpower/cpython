@@ -23,12 +23,13 @@ from rop_catalog import (AccessMode, BuiltinType, DebtKind, Effect, ExcRole, Fac
                          SchemaCtor, Wrap)
 from rop_model import (LOCALS, RESULT_CASE, Access, Advance, Arm, Over, Binding, Block, BoolLit, Branch, Call,
                        CallTerm, Cases, CaseDecl, CBinding, Contract, Debt, Decl,
-                       Diagnostic, Each, EdgeFact, Edge, EffectDecl, EnumDecl,
+                       Diagnostic, Each, EdgeFact, Edge, EffectDecl, EnumDecl, Freq,
                        EnumType, EvidenceItem, Exit, Expr, Extern, FactUse, Family,
                        Goto, Graph, Guard, HandleType, Let, Macro, Name, Nat, Null,
                        Param, PairType, Point, Publish, Result, Returns, RopError,
                        ScalarType, SchemaType, SchemaVar, SourceFile, SpanLit,
-                       SrcSpan, Stmt, Target, Term, Type, WrapType)
+                       SrcSpan, Stmt, Target, Term, Type, WrapType, BRANCH_FALSE,
+                       BRANCH_TRUE, MISS)
 
 ID = "ID"
 NUM = "NUM"
@@ -51,6 +52,7 @@ SPLIT = frozenset((lexer.RSHIFT, lexer.GE, lexer.RSHIFTEQUAL))
 WORD_KINDS = frozenset((lexer.IDENTIFIER, lexer.ANNOTATION, *lexer.keywords.values()))
 DECIMAL = re.compile(r"0|[1-9][0-9]*")
 TRIVIA = frozenset(" \t\n")
+FREQS = frozenset(f.value for f in Freq)
 
 X = TypeVar("X")
 E = TypeVar("E", bound=enum.Enum)
@@ -541,11 +543,21 @@ class Parser:
             return Cases(self.nonempty(")", lambda: self.case_decl(schemas)), tok.span)
         raise self.error("expected '-> type' or 'cases(...)'")
 
+    def freq(self, target: bool = False) -> Freq | None:
+        """A frequency word before a case name, or before a target if
+        `target`: a case may itself be named `cold`"""
+        tok, nxt = self.tok, self.toks[min(self.pos + 1, len(self.toks) - 1)]
+        follows = (nxt.text == "^" or nxt.text == MISS) if target else nxt.kind == ID
+        if tok.kind == ID and tok.text in FREQS and follows:
+            self.take()
+            return Freq(tok.text)
+        return None
+
     def case_decl(self, schemas: tuple[str, ...]) -> CaseDecl:
-        # `cold name(...)`; a case may itself be named cold
-        cold = self.peek("cold") and not self.peek("(", 1) and self.accept("cold") is not None
+        # `cold name(...)`: the frequency of the case's edges by default
+        freq = self.freq()
         name = self.ident("a case name")
-        return CaseDecl(name.text, self.params(schemas), name.span, cold)
+        return CaseDecl(name.text, self.params(schemas), name.span, freq or Freq.normal)
 
     def contract(self, exits: bool | None, schemas: tuple[str, ...] = ()) -> Contract:
         """`exits` True: an arm's contract, effects, feedback and exits
@@ -771,9 +783,9 @@ class Parser:
         if word == "cf.Branch":
             cond = self.expr()
             self.expect("->")
-            if_true = self.target()
+            if_true = self.successor(BRANCH_TRUE)
             self.expect(",")
-            return Branch(cond, if_true, self.target(), tok.span)
+            return Branch(cond, if_true, self.successor(BRANCH_FALSE), tok.span)
         if word == "cf.Each":
             over = self.expr()
             self.expect("limit")
@@ -862,9 +874,26 @@ class Parser:
         return tuple(edges)
 
     def edge(self) -> Edge:
-        self.accept("cold") if not self.peek("^", 1) else None
+        """`[freq] case ^Target(args)` or `[freq] case miss`"""
+        freq = self.freq()
         case = self.ident("a case name")
-        return Edge(case.text, self.target(), case.span)
+        return self.successor(case.text, freq, case.span)
+
+    def successor(self, case: str, freq: Freq | None = None,
+                  span: SrcSpan | None = None) -> Edge:
+        """The rest of an edge: `[freq] ^Target(args)`, or `miss`, which is
+        cold and takes no frequency word"""
+        if freq is None:
+            freq = self.freq(target=True)
+        tok = self.tok
+        if tok.kind == ID and tok.text == MISS:
+            self.take()
+            if freq is not None:
+                raise self.error(f"a miss edge is cold: it takes no frequency word "
+                                 f"('{freq.value}')", tok)
+            return Edge(case, None, span or tok.span)
+        target = self.target()
+        return Edge(case, target, span or target.span, freq)
 
     def target(self) -> Target:
         self.expect("^")

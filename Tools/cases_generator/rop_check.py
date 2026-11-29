@@ -36,7 +36,8 @@ from rop_model import (LOCALS, RESULT_CASE, Advance, Arm, Binding, Block, BoolLi
                        Guard, HandleType, Let, Macro, Name, Nat, Null, PairType, Param,
                        Point, Publish, Result, Returns, RopError, ScalarType,
                        SchemaRef, SchemaType, SchemaVar, SourceFile, SpanLit, SrcSpan,
-                       Target, Term, Type, WrapType, DISCARD, ENTRY, NOWHERE)
+                       Target, Term, Type, WrapType, DISCARD, ENTRY, NOWHERE, Freq,
+                       retarget, term_edges, with_edges)
 from rop_print import exit_label, expr_text, op_label, type_text
 from rop_ssa import inline_files
 import rop_syntax
@@ -576,6 +577,7 @@ def check(files: Iterable[SourceFile]) -> Program:
     for fam in c.families.values():
         check_selection(c, fam)
     check_macro_recursion(c)
+    resolve_frequencies(c)
     return Program(c.files, dict(c.enums), dict(c.families), dict(c.points),
                    dict(c.arms), dict(c.macros), dict(c.externs), dict(c.graphs),
                    dict(c.encodings),
@@ -583,6 +585,35 @@ def check(files: Iterable[SourceFile]) -> Program:
                                 key=diagnostic_order)),
                    dict(c.completions), member_sets=dict(c.member_sets),
                    locals_sets=dict(c.locals_sets))
+
+
+def resolve_frequencies(c: Checker) -> None:
+    """Give every edge its frequency: as written, else the case's declared
+    default (normal for cf.Branch); a miss edge is cold"""
+    def edge_freq(t: Term, e: Edge) -> Freq:
+        if e.target is None:
+            return Freq.cold
+        if e.freq is not None:
+            return e.freq
+        callee = (c.externs.get(t.callee) or c.macros.get(t.callee)
+                  if isinstance(t, CallTerm) else None)
+        if callee is not None and isinstance(callee.result, Cases):
+            return next((d.freq for d in callee.result.cases if d.name == e.case),
+                        Freq.normal)
+        return Freq.normal
+
+    def graph(g: Graph) -> Graph:
+        return replace(g, blocks=tuple(
+            replace(b, term=with_edges(b.term, tuple(replace(e, freq=edge_freq(b.term, e))
+                                                     for e in term_edges(b.term))))
+            for b in g.blocks))
+
+    for table in (c.arms, c.completions):
+        for name, a in table.items():
+            table[name] = replace(a, graph=graph(a.graph))
+    for name, m in c.macros.items():
+        if m.graph is not None:
+            c.macros[name] = replace(m, graph=graph(m.graph))
 
 
 def without_member_repeats(diagnostics: Iterable[Diagnostic],
@@ -844,13 +875,12 @@ def substitute_term(t: Term, operand: str, member: Name) -> Term:
     if isinstance(t, Goto):
         return replace(t, target=substitute_target(t.target, operand, member))
     if isinstance(t, Branch):
-        return replace(t, cond=substitute_expr(t.cond, operand, member),
-                       if_true=substitute_target(t.if_true, operand, member),
-                       if_false=substitute_target(t.if_false, operand, member))
+        return retarget(replace(t, cond=substitute_expr(t.cond, operand, member)),
+                        lambda x: substitute_target(x, operand, member))
     if isinstance(t, CallTerm):
-        return replace(t, args=tuple(substitute_expr(a, operand, member) for a in t.args),
-                       edges=tuple(replace(e, target=substitute_target(e.target, operand, member))
-                                   for e in t.edges))
+        return retarget(replace(t, args=tuple(substitute_expr(a, operand, member)
+                                              for a in t.args)),
+                        lambda x: substitute_target(x, operand, member))
     if isinstance(t, Each):
         return replace(t, over=substitute_expr(t.over, operand, member),
                        exhaust=substitute_target(t.exhaust, operand, member))
@@ -1461,10 +1491,8 @@ def successors(b: Block) -> list[tuple[str, bool]]:
     t = b.term
     if isinstance(t, Goto):
         return [(t.target.label, False)]
-    if isinstance(t, Branch):
-        return [(t.if_true.label, False), (t.if_false.label, False)]
-    if isinstance(t, CallTerm):
-        return [(e.target.label, False) for e in t.edges]
+    if isinstance(t, (Branch, CallTerm)):
+        return [(e.target.label, False) for e in term_edges(t) if e.target is not None]
     if isinstance(t, Each):
         return [(t.body, False), (t.exhaust.label, False)]
     if isinstance(t, Advance):
@@ -1825,8 +1853,10 @@ def check_term(c: Checker, scope: Scope, b: Block, i: int) -> None:
         check_target(c, scope, t.target, (), b.label, i, "goto")
     elif isinstance(t, Branch):
         expect(c, scope, t.cond, BOOL, b.label, i, outer=False)
-        check_target(c, scope, t.if_true, (), b.label, i, "branch to")
-        check_target(c, scope, t.if_false, (), b.label, i, "branch to")
+        for e in term_edges(t):
+            if e.target is not None:
+                check_target(c, scope, e.target, (), b.label, i, "branch to")
+        check_likely(c, scope, t)
     elif isinstance(t, CallTerm):
         check_status_call(c, scope, t, b.label, i)
     elif isinstance(t, Each):
@@ -1867,14 +1897,29 @@ def check_status_call(c: Checker, scope: Scope, t: CallTerm, block: str, i: int)
             c.report(e.span, scope.definition, f"{where} has two edges for {e.case}")
         seen.add(e.case)
         payload = tuple(substitute(p.type, binding) for p in case.params)
+        transfer = (isinstance(callee, Extern) and callee.c is not None
+                    and CONVENTIONS.get(callee.c.convention, None) is not None
+                    and CONVENTIONS[callee.c.convention].transfer)
+        if e.target is None:
+            if transfer:
+                c.report(e.span, scope.definition, f"{where}: edge {e.case} of a "
+                         "transfer row goes to the exit block of its case, not to miss")
+            continue
         check_target(c, scope, e.target, payload, block, i, f"edge {e.case} ->")
-        if isinstance(callee, Extern) and callee.c is not None and \
-                CONVENTIONS.get(callee.c.convention, None) is not None and \
-                CONVENTIONS[callee.c.convention].transfer:
+        if transfer:
             check_transfer_edge(c, scope, t, e, block)
     for name in cases:
         if name not in seen:
             c.report(t.span, scope.definition, f"{where} has no edge for {name}")
+    check_likely(c, scope, t)
+
+
+def check_likely(c: Checker, scope: Scope, t: Branch | CallTerm) -> None:
+    """A terminator has at most one likely successor"""
+    likely = [e.case for e in term_edges(t) if e.freq is Freq.likely]
+    if len(likely) > 1:
+        c.report(t.span, scope.definition, f"{op_label(t.callee) if isinstance(t, CallTerm) else 'cf.Branch'} "
+                 f"at {t.span} has more than one likely edge ({', '.join(likely)})")
 
 
 def check_transfer_edge(c: Checker, scope: Scope, t: CallTerm, e: Edge,

@@ -12,8 +12,8 @@ from dataclasses import dataclass, field, replace
 from pathlib import PurePath
 from typing import Callable, Union
 
-from rop_catalog import (AccessMode, BuiltinType, DebtKind, Effect, ExcRole, Fact,
-                         FieldKind,
+from rop_catalog import (AccessMode, BuiltinType, DeallocKind, DebtKind, Effect, ExcRole, Fact,
+                         FieldKind, Keeps, LayoutRole, Mutability,
                          FrameRole, Handle, MonitoringEvent, PcRole, Region, RowKind, Scalar, Schema, Select,
                          SchemaCtor, Slot, Wrap)
 
@@ -103,7 +103,14 @@ class EnumType:
     name: str
 
 
-Type = Union[ScalarType, HandleType, WrapType, PairType, SchemaType, EnumType]
+@dataclass(frozen=True, slots=True)
+class LayoutType:
+    """`Obj<L>`: a borrowed pointer to a struct of the declared layout L,
+    which proves L and its ancestors (rop_layouts.proves)"""
+    layout: str
+
+
+Type = Union[ScalarType, HandleType, WrapType, PairType, SchemaType, EnumType, LayoutType]
 
 
 # Expressions
@@ -149,7 +156,21 @@ class Null:
     span: SrcSpan = _span()
 
 
-Expr = Union[Name, Nat, BoolLit, Call, SpanLit, Null]
+@dataclass(frozen=True, slots=True)
+class FieldRef:
+    """`L.f` or `L.f[%i]`: a field of the declared layout L, the operand of
+    obj.LoadField and obj.StoreField"""
+    layout: str
+    field: str
+    index: "Expr | None" = None
+    span: SrcSpan = _span()
+
+    @property
+    def path(self) -> str:
+        return f"{self.layout}.{self.field}"
+
+
+Expr = Union[Name, Nat, BoolLit, Call, SpanLit, Null, FieldRef]
 
 
 # Declarations' parts
@@ -200,9 +221,12 @@ RESULT_CASE = "result"
 
 @dataclass(frozen=True, slots=True)
 class EffectDecl:
+    """An effect; `fields` are the alias classes of `reads(...)` and
+    `writes(...)`, each `L.f` or `L.*`, and none means every field"""
     effect: Effect
     on: tuple[str, ...] = ()
     span: SrcSpan = _span()
+    fields: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -671,6 +695,9 @@ class Macro:
     # `//` comment lines before the node, without their indentation; an empty
     # string is a blank line.  Comments do not take part in equality.
     comments: tuple[str, ...] = field(default=(), compare=False, repr=False)
+    # A `-> Bool` macro declared `test(...)`: the facts its true result
+    # establishes, whose definitions its body must compute (rop_layouts)
+    test: tuple["FactUse", ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -710,7 +737,100 @@ class Extern:
     comments: tuple[str, ...] = field(default=(), compare=False, repr=False)
 
 
-Decl = Union[EnumDecl, Family, Point, Arm, Macro, Extern]
+# Layouts (jit.md §3.1)
+
+@dataclass(frozen=True, slots=True)
+class WordKind:
+    """A value word: `V` holds an owner, `B` a borrow"""
+    owned: bool
+
+
+@dataclass(frozen=True, slots=True)
+class LayoutRef:
+    name: str
+
+
+@dataclass(frozen=True, slots=True)
+class ArrayKind:
+    """`Array<K>`: consecutive elements, only behind `Ptr` or `Inline`"""
+    element: "ScalarType | WordKind"
+
+
+@dataclass(frozen=True, slots=True)
+class PtrKind:
+    """`Ptr<L>`, `Own<Ptr<L>>` (the struct owns the pointee) or
+    `Ptr<Array<K>>`"""
+    to: LayoutRef | ArrayKind
+    own: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class InlineKind:
+    """`Inline<Array<K>>` (a variable-length tail) or `Inline<L>` (a struct
+    held by value)"""
+    of: LayoutRef | ArrayKind
+
+
+FieldType = Union[ScalarType, WordKind, PtrKind, InlineKind]
+
+
+@dataclass(frozen=True, slots=True)
+class LayoutField:
+    """`name: Kind mutability [keeps(...)] c member [alias(m, ...)]`"""
+    name: str
+    kind: FieldType
+    mutability: Mutability
+    member: str
+    aliases: tuple[str, ...] = ()
+    keeps: tuple[Keeps, ...] = ()
+    span: SrcSpan = _span()
+    comments: tuple[str, ...] = field(default=(), compare=False, repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class Dealloc:
+    """`dealloc leaf`, `dealloc owns(f, ...)` or `dealloc custom(SYM)`"""
+    kind: DeallocKind
+    fields: tuple[str, ...] = ()
+    symbol: str | None = None
+    span: SrcSpan = _span()
+
+
+@dataclass(frozen=True, slots=True)
+class Layout:
+    """A declared layout: its parent, C struct, the builtin type whose
+    exact fact proves it (`exact(T)`), the feedback schema it describes
+    (`entry(S)`, `recipe(S)`), its destructor class and its fields"""
+    name: str
+    parent: str | None
+    ctype: str
+    fields: tuple[LayoutField, ...]
+    exact: BuiltinType | None = None
+    schema: Schema | None = None
+    role: LayoutRole | None = None
+    dealloc: Dealloc | None = None
+    span: SrcSpan = _span()
+    comments: tuple[str, ...] = field(default=(), compare=False, repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class FactDecl:
+    """`fact name<T>(params) { body }`: one definition of a catalogue fact
+    as a predicate over fields, a body of pure operations that exits with a
+    Bool.  A fact may have several definitions (alternatives)."""
+    fact: Fact
+    type_params: tuple[str, ...]
+    params: tuple[Param, ...]
+    graph: Graph
+    span: SrcSpan = _span()
+    comments: tuple[str, ...] = field(default=(), compare=False, repr=False)
+
+    @property
+    def name(self) -> str:
+        return self.fact.value
+
+
+Decl = Union[EnumDecl, Family, Point, Arm, Macro, Extern, Layout, FactDecl]
 
 
 @dataclass(frozen=True, slots=True)

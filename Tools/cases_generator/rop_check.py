@@ -24,7 +24,8 @@ from typing import Any
 from rop_catalog import (HEAD_FLAG_ENUMS, CONVENTIONS, ENVIRONMENT, Convention, EVIDENCE_KEYS,
                          FEEDBACK_ROOTS, HOME_GROUP_PARTS, HOME_GROUPS, INDEX_BITS, HomePart, LINEAR_HANDLES,
                          TARGET_BITS, TRANSFER_EXITS, AccessMode,
-                         LINEAR_SCHEMA_CTORS, READ_ONLY_EFFECTS, SCHEMA_FIELDS,
+                         LINEAR_SCHEMA_CTORS, READ_ONLY_EFFECTS, BuiltinType, LayoutRole,
+                         Mutability,
                          OPTIONAL, SELECT_DIMENSIONS, SELECT_FACTS, SLOT_ORDER,
                          WIDEST_IMMEDIATE, DebtKind,
                          Effect, ExcRole, ExitKind, Fact, FieldKind, FrameRole, Handle, PcRole,
@@ -37,7 +38,11 @@ from rop_model import (LOCALS, RESULT_CASE, Advance, Arm, Binding, Block, BoolLi
                        Point, Publish, Result, Returns, RopError, ScalarType,
                        SchemaRef, SchemaType, SchemaVar, SourceFile, SpanLit, SrcSpan,
                        Target, Term, Type, WrapType, DISCARD, ENTRY, NOWHERE, Freq,
-                       retarget, term_edges, with_edges)
+                       retarget, term_edges, with_edges, FactDecl, FieldRef, Layout,
+                       LayoutType, EffectDecl)
+import rop_layouts
+from rop_layouts import (AS, COMPARES, FB_LOAD, LOAD_FIELD, STORE_FIELD, TYPE_OBJECT,
+                         FIELD_OPS, Layouts)
 from rop_print import exit_label, expr_text, op_label, type_text
 from rop_ssa import inline_files
 import rop_syntax
@@ -301,6 +306,8 @@ class Program:
     # The slot-class member sets (`over(locals: ...)`), by the arm they are
     # of (a declared arm or a member arm of `over(...)`)
     locals_sets: Mapping[str, "LocalsSet"] = field(default_factory=dict)
+    # The declared layouts and fact definitions (lib/layouts.rop)
+    layouts: Layouts = field(default_factory=lambda: Layouts({}))
 
     @property
     def pending(self) -> tuple[str, ...]:
@@ -546,6 +553,7 @@ class Checker:
     completions: dict[str, Arm] = field(default_factory=dict)
     member_sets: dict[str, MemberSet] = field(default_factory=dict)
     locals_sets: dict[str, LocalsSet] = field(default_factory=dict)
+    layouts: Layouts = field(default_factory=lambda: Layouts({}))
 
     def arm(self, name: str) -> Arm:
         """A word arm or a completion arm"""
@@ -577,6 +585,9 @@ def check(files: Iterable[SourceFile]) -> Program:
     for fam in c.families.values():
         check_selection(c, fam)
     check_macro_recursion(c)
+    for decls in c.layouts.facts.values():
+        for d in decls:
+            check_fact_decl(c, d)
     resolve_frequencies(c)
     return Program(c.files, dict(c.enums), dict(c.families), dict(c.points),
                    dict(c.arms), dict(c.macros), dict(c.externs), dict(c.graphs),
@@ -584,7 +595,7 @@ def check(files: Iterable[SourceFile]) -> Program:
                    tuple(sorted(without_member_repeats(c.diagnostics, c.locals_sets),
                                 key=diagnostic_order)),
                    dict(c.completions), member_sets=dict(c.member_sets),
-                   locals_sets=dict(c.locals_sets))
+                   locals_sets=dict(c.locals_sets), layouts=c.layouts)
 
 
 def resolve_frequencies(c: Checker) -> None:
@@ -646,8 +657,17 @@ def load(paths: Iterable[Path]) -> Program:
 
 def collect(c: Checker) -> None:
     callables: dict[str, Decl] = {}
+    layouts: dict[str, Layout] = {}
     for f in c.files:
         for d in f.decls:
+            if isinstance(d, Layout):
+                if d.name in layouts:
+                    c.report(d.span, d.name, f"layout {d.name} is declared twice; first "
+                             f"at {layouts[d.name].span}")
+                layouts.setdefault(d.name, d)
+                continue
+            if isinstance(d, FactDecl):
+                continue
             if isinstance(d, EnumDecl):
                 table: dict[str, Any] = c.enums
             elif isinstance(d, Family):
@@ -682,6 +702,8 @@ def collect(c: Checker) -> None:
     for e in c.enums.values():
         for m in e.members:
             c.members.setdefault(m, []).append(e.name)
+    c.layouts = rop_layouts.layouts_of(d for f in c.files for d in f.decls)
+    rop_layouts.check_layouts(c.layouts, c.report)
     expand_member_sets(c)
 
 
@@ -905,6 +927,8 @@ def check_enum(c: Checker, e: EnumDecl) -> None:
 def check_type(c: Checker, t: Type, span: SrcSpan, definition: str) -> None:
     if isinstance(t, EnumType) and t.name not in c.enums:
         c.report(span, definition, f"Enum<{t.name}>: no enum {t.name} is declared")
+    elif isinstance(t, LayoutType) and t.layout not in c.layouts.by_name:
+        c.report(span, definition, f"Obj<{t.layout}>: no layout {t.layout} is declared")
     elif isinstance(t, WrapType):
         check_type(c, t.arg, span, definition)
     elif isinstance(t, PairType):
@@ -1056,6 +1080,7 @@ def check_contract(c: Checker, contract: Contract, definition: str,
         for n in e.on:
             if n not in names:
                 c.report(e.span, definition, f"{e.effect.value} on ({n}): no operand {n}")
+        check_alias_classes(c, e, definition)
     schemas = feedback_schemas(params)
     for a in contract.feedback:
         root, _, rest = a.field.partition(".")
@@ -1065,10 +1090,8 @@ def check_contract(c: Checker, contract: Contract, definition: str,
         elif root not in FEEDBACK_ROOTS or (rest and root != "entry"):
             c.report(a.span, definition, f"{a.mode.value}({a.field}): not counter, "
                      "entry, handler or entry.<field>")
-        elif rest and not any(isinstance(s, Schema) and rest in SCHEMA_FIELDS[s]
-                              for s in schemas):
-            known = sorted({f for s in schemas if isinstance(s, Schema)
-                            for f in SCHEMA_FIELDS[s]})
+        elif rest and not any(rest in entry_fields(c, s) for s in schemas):
+            known = sorted({f for s in schemas for f in entry_fields(c, s)})
             c.report(a.span, definition, f"{a.mode.value}({a.field}): the schema has no "
                      f"field {rest} (fields: {', '.join(known)})")
     for n in contract.borrows:
@@ -1101,6 +1124,26 @@ def check_contract(c: Checker, contract: Contract, definition: str,
                      f"{ef.edge} is not an exit or case of {definition}")
             continue
         check_fact(c, ef.fact, definition, names | {p.name for p in edges[ef.edge]})
+
+
+def entry_fields(c: Checker, s: SchemaRef) -> tuple[str, ...]:
+    """The fields of a schema's entry layout (`layout ... entry(S)`)"""
+    lay = c.layouts.role(s, LayoutRole.entry) if isinstance(s, Schema) else None
+    return tuple(f.name for f in lay.fields) if lay is not None else ()
+
+
+def check_alias_classes(c: Checker, e: EffectDecl, definition: str) -> None:
+    """`reads(L.f, L.*)`, `writes(...)`: declared fields and layouts"""
+    if e.fields and e.effect not in (Effect.reads, Effect.writes):
+        c.report(e.span, definition, f"{e.effect.value}(...): only reads and writes "
+                 "name fields")
+    for path in e.fields:
+        layout, _, name = path.partition(".")
+        if layout not in c.layouts.by_name:
+            c.report(e.span, definition, f"{e.effect.value}({path}): no layout {layout}")
+        elif name != "*" and c.layouts.field(layout, name) is None:
+            c.report(e.span, definition, f"{e.effect.value}({path}): layout {layout} "
+                     f"declares no field {name}")
 
 
 def check_fact(c: Checker, f: FactUse, definition: str, names: set[str]) -> None:
@@ -1241,12 +1284,60 @@ def check_macro(c: Checker, m: Macro) -> None:
     check_no_dst(c, m.params, m.name)
     check_result(c, m.result, m.name, m.params)
     check_contract(c, m.contract, m.name, m.params, result_cases(m.result), False)
+    if m.test:
+        if not (isinstance(m.result, Returns) and m.result.type == BOOL):
+            c.report(m.span, m.name, "test(...) is the true result of a -> Bool macro")
+        for f in m.test:
+            check_fact(c, f, m.name, {p.name for p in m.params})
+            if f.fact not in c.layouts.facts:
+                c.report(f.span, m.name, f"test({f.fact.value}): a test macro "
+                         f"establishes a fact defined over fields, and no fact "
+                         f"{f.fact.value} is declared")
     if m.graph is not None:
         check_graph(c, m.name, m.graph, m.params, None, m)
         for b in m.graph.blocks:
             if b.outline:
                 c.report(b.span, m.name, f"{b.label} outline: a macro's blocks are "
                          "its consumers'; outline the consumer's block")
+
+
+def check_fact_decl(c: Checker, d: FactDecl) -> None:
+    """A fact definition: the fact's subjects as parameters, a type
+    parameter for a typed fact, a body that yields a Bool"""
+    alternatives = c.layouts.facts[d.fact]
+    where = f"fact {d.fact.value}" + (
+        f"#{alternatives.index(d) + 1}" if len(alternatives) > 1 else "")
+    check_params(c, d.params, where)
+    if len(d.params) != d.fact.arity:
+        c.report(d.span, where, f"fact {d.fact.value} has {d.fact.arity} subject"
+                 f"{'s' if d.fact.arity > 1 else ''}, not {len(d.params)}")
+    if len(d.type_params) != (1 if d.fact.typed else 0):
+        c.report(d.span, where, f"fact {d.fact.value} takes "
+                 f"{'one type parameter' if d.fact.typed else 'no type parameter'}")
+    m = Macro(where, (), d.params, Returns(BOOL, d.span),
+              Contract((EffectDecl(Effect.reads),)), d.graph, d.span)
+    check_graph(c, where, d.graph, d.params, None, m, frozenset(d.type_params))
+    for b in d.graph.blocks:
+        for s in b.stmts:
+            if isinstance(s, Let) and isinstance(s.value, Call):
+                check_pure(c, where, s.value)
+        if isinstance(b.term, (Branch, Goto)) or (isinstance(b.term, Exit)
+                                                   and b.term.kind == RESULT_CASE):
+            continue
+        c.report(b.term.span, where, "a fact definition branches and exits with a Bool")
+
+
+def check_pure(c: Checker, where: str, e: Call) -> None:
+    """A fact definition reads: field loads, feedback loads, compares and
+    the rows and macros that only read"""
+    if e.callee in FIELD_OPS:
+        if e.callee == STORE_FIELD:
+            c.report(e.span, where, f"{e.callee} in a fact definition, which only reads")
+        return
+    callee = c.externs.get(e.callee) or c.macros.get(e.callee)
+    if callee is not None and not callee.contract.effect_set <= READ_ONLY_EFFECTS:
+        c.report(e.span, where, f"{op_label(e.callee)} in a fact definition, which only "
+                 "reads")
 
 
 # The roles of a delegation chain (`chain(...)`, rop_model.Arm.chain) and the
@@ -1481,6 +1572,8 @@ class Scope:
     used_exits: set[str] = field(default_factory=set)
     idom: dict[str, str | None] = field(default_factory=dict)
     callees: set[str] = field(default_factory=set)
+    # A fact definition's type parameters (`fact exact<T>`): obj.TypeObject T
+    type_params: frozenset[str] = frozenset()
 
 
 # The exits that leave an arm by a tail call of a cold routine (the miss
@@ -1506,7 +1599,8 @@ def successors(b: Block) -> list[tuple[str, bool]]:
 
 
 def check_graph(c: Checker, definition: str, graph: Graph, operands: tuple[Param, ...],
-                family: Family | None, macro: Macro | None) -> None:
+                family: Family | None, macro: Macro | None,
+                type_params: frozenset[str] = frozenset()) -> None:
     if family is not None:
         arm = c.arm(definition)
         exits = frozenset(arm.contract.exits)
@@ -1536,7 +1630,8 @@ def check_graph(c: Checker, definition: str, graph: Graph, operands: tuple[Param
     for p in operands + home_params(operands):
         types[p.name] = operand_value_type(p.type)
         defs[p.name] = ("", OPERAND)
-    scope = Scope(definition, family, macro, exits, types, defs, blocks)
+    scope = Scope(definition, family, macro, exits, types, defs, blocks,
+                  type_params=type_params)
     order, preds = graph_shape(c, scope, graph)
     scope.idom = dominators(order, preds)
     for b in graph.blocks:
@@ -2167,6 +2262,10 @@ def type_of(c: Checker, scope: Scope, e: Expr, want: Type | None, block: str, i:
             c.report(e.span, scope.definition, f"{e.value} does not fit "
                      f"{type_text(want)}")
         return want
+    if isinstance(e, FieldRef):
+        c.report(e.span, scope.definition, f"field {e.path} is an operand of "
+                 "obj.LoadField and obj.StoreField only")
+        return None
     if isinstance(e, SpanLit):
         element = want.arg if isinstance(want, WrapType) and want.wrap == Wrap.Span else None
         items = e.items
@@ -2200,6 +2299,8 @@ def type_of_call(c: Checker, scope: Scope, e: Call, block: str, i: int, outer: b
         return t.arg
     if e.callee == CANDIDATE:
         return type_of_candidate(c, scope, e, block, i)
+    if e.callee in FIELD_OPS:
+        return type_of_field_op(c, scope, e, block, i, outer)
     if e.callee == COUNT:
         if len(e.args) != 1:
             c.report(e.span, scope.definition, "count takes one argument")
@@ -2259,6 +2360,124 @@ def check_args(c: Checker, scope: Scope, callee: str, params: tuple[Param, ...],
             c.report(arg.span, scope.definition, f"{callee}: argument {p.name} is "
                      f"{type_text(want)}; {expr_text(arg)} is {type_text(have)}")
     return binding
+
+
+def type_of_field_op(c: Checker, scope: Scope, e: Call, block: str, i: int, outer: bool
+                     ) -> Type | None:
+    """The field operations and compares (jit.md §3.2, §4.3)"""
+    lays = c.layouts
+    d = scope.definition
+
+    def arity(n: int) -> bool:
+        if len(e.args) != n:
+            c.report(e.span, d, f"{e.callee} takes {n} operands, not {len(e.args)}")
+            return False
+        return True
+
+    if e.callee in (LOAD_FIELD, STORE_FIELD):
+        store = e.callee == STORE_FIELD
+        if not arity(3 if store else 2):
+            return None
+        if store and not outer:
+            c.report(e.span, d, f"{e.callee} is an action: only the outermost "
+                     "expression of a let")
+        base, ref = e.args[0], e.args[1]
+        have = type_of(c, scope, base, None, block, i, outer=False)
+        assert isinstance(ref, FieldRef)
+        f = lays.field(ref.layout, ref.field)
+        if f is None:
+            what = (f"layout {ref.layout} declares no field {ref.field}"
+                    if ref.layout in lays.by_name else f"no layout {ref.layout}")
+            c.report(ref.span, d, f"{e.callee} {ref.path}: {what}")
+            return None
+        if have is not None and not lays.proves(have, ref.layout):
+            c.report(ref.span, d, f"{e.callee} {expr_text(base)}, {ref.path}: "
+                     f"{expr_text(base)} is {type_text(have)}, which does not prove "
+                     f"layout {ref.layout}")
+        indexed = ref.index is not None
+        if indexed:
+            expect(c, scope, ref.index, SIZE, block, i, outer=False)
+        if not store:
+            t = rop_layouts.access_type(f.kind, indexed)
+            if t is None:
+                c.report(ref.span, d, f"{e.callee} {expr_text(ref)}: "
+                         + ("an array field is read by element, L.f[%i]" if not indexed
+                            else f"{ref.path} is not an array"))
+            return t
+        if f.mutability is Mutability.init:
+            c.report(ref.span, d, f"{e.callee} {ref.path}: an init field is set only "
+                     "before the object escapes")
+        if indexed and rop_layouts.access_type(f.kind, True) is None:
+            c.report(ref.span, d, f"{e.callee} {expr_text(ref)}: {ref.path} is not an array")
+            return None
+        kinds = rop_layouts.store_types(rop_layouts.element_kind(f.kind, indexed))
+        if kinds is None:
+            c.report(ref.span, d, f"{e.callee} {ref.path}: only a value word or a "
+                     "scalar is stored")
+            return None
+        expect(c, scope, e.args[2], kinds[0], block, i, outer=False)
+        return kinds[1]
+    if e.callee == AS:
+        if not arity(2):
+            return None
+        have = type_of(c, scope, e.args[0], None, block, i, outer=False)
+        target = e.args[1]
+        lay = lays.by_name.get(target.name) if isinstance(target, Name) else None
+        if lay is None:
+            c.report(target.span, d, f"{e.callee}: {expr_text(target)} is not a layout")
+            return None
+        if lay.exact is None:
+            c.report(target.span, d, f"{e.callee} {lay.name}: no exact type proves layout "
+                     f"{lay.name} (exact(...))")
+        if have is not None and have not in (B, T(Handle.Obj)) and not isinstance(
+                have, LayoutType):
+            c.report(e.span, d, f"{e.callee}: {expr_text(e.args[0])} is "
+                     f"{type_text(have)}, not a value or an object")
+        return LayoutType(lay.name)
+    if e.callee == FB_LOAD:
+        if not arity(2):
+            return None
+        have = type_of(c, scope, e.args[0], None, block, i, outer=False)
+        name = e.args[1]
+        lay = lays.of_schema_type(have) if isinstance(have, SchemaType) else None
+        if lay is None:
+            if have is not None:
+                c.report(e.span, d, f"{e.callee}: {expr_text(e.args[0])} is "
+                         f"{type_text(have)}, not an entry or recipe with a layout")
+            return None
+        f = lays.field(lay.name, name.name) if isinstance(name, Name) else None
+        if f is None:
+            c.report(name.span, d, f"{e.callee}: layout {lay.name} declares no field "
+                     f"{expr_text(name)}")
+            return None
+        t = rop_layouts.access_type(f.kind, False)
+        if t is None:
+            c.report(name.span, d, f"{e.callee}: {lay.name}.{f.name} is an array")
+        return t
+    if e.callee == TYPE_OBJECT:
+        if not arity(1):
+            return None
+        a = e.args[0]
+        if not (isinstance(a, Name) and (a.name in BuiltinType.__members__
+                                         or a.name in scope.type_params)):
+            c.report(a.span, d, f"{e.callee}: {expr_text(a)} is not a builtin type")
+        return LayoutType("Type")
+    assert e.callee in COMPARES
+    if not arity(2):
+        return None
+    a, b = e.args
+    first = None if isinstance(a, Nat) else type_of(c, scope, a, None, block, i, outer=False)
+    second = type_of(c, scope, b, first, block, i, outer=False)
+    if first is None and isinstance(a, Nat):
+        first = type_of(c, scope, a, second, block, i, outer=False)
+    pointers = all(t == T(Handle.Obj) or isinstance(t, LayoutType) for t in (first, second))
+    if first is not None and second is not None and not pointers and (
+            first != second or not isinstance(first, ScalarType)):
+        c.report(e.span, d, f"{e.callee}: {type_text(first)} and {type_text(second)} "
+                 "are not two scalars of one type or two pointers")
+    if pointers and e.callee == "arith.LtU":
+        c.report(e.span, d, f"{e.callee} compares scalars")
+    return BOOL
 
 
 def type_of_candidate(c: Checker, scope: Scope, e: Call, block: str, i: int

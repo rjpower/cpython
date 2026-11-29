@@ -1,0 +1,534 @@
+"""Layouts, their C binding, and facts as predicates over their fields.
+
+A `layout` declaration (lib/layouts.rop) names a C struct and the fields
+that bodies read and write, each bound to a C member (jit.md §3.1).  This
+module resolves the declarations into a `Layouts` table and checks them
+(parents, field kinds, destructor classes, feedback roles); it says which
+layout a value's type proves and what type a field operation yields; it
+prints the C of a member access and the static asserts that bind each
+field to its member.
+
+A `fact` declaration defines a catalogue fact as a predicate over fields:
+a body of pure operations that exits with a Bool.  `fact_term` evaluates
+such a body, or a `test` macro's, to a normalised term, so the verifier
+can check that a test computes its fact; `kill_fields` derives from a
+definition the fields whose writes kill the fact (jit.md §3.2).
+"""
+
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass, field
+from typing import Union
+
+from rop_catalog import (BuiltinType, DeallocKind, Fact, Handle, Keeps, LayoutRole,
+                         Mutability, Scalar, Schema, SchemaCtor)
+from rop_model import (RESULT_CASE, ArrayKind, BoolLit, Branch, Call, Exit,
+                       Expr, FactDecl, FieldRef, FieldType, Goto, Graph, HandleType,
+                       InlineKind, Layout, LayoutField, LayoutRef, LayoutType, Let, Macro,
+                       Name, Nat, PtrKind, ScalarType, SchemaType, SrcSpan, Type, WordKind)
+
+# The root layout: every object (plain `Obj`) proves it
+OBJECT = "Object"
+
+# The built-in field operations (jit.md §4.3)
+LOAD_FIELD = "obj.LoadField"
+STORE_FIELD = "obj.StoreField"
+AS = "obj.As"
+FB_LOAD = "fb.Load"
+TYPE_OBJECT = "obj.TypeObject"
+COMPARES = frozenset(("arith.Eq", "arith.Ne", "arith.LtU"))
+FIELD_OPS = frozenset((LOAD_FIELD, STORE_FIELD, AS, FB_LOAD, TYPE_OBJECT)) | COMPARES
+# The typed views: no operation, the value's own identity.  `val.AsObject`
+# is a row of lib/val.rop (the untyped view of a word as an object).
+VIEWS = frozenset((AS, "val.AsObject"))
+
+
+@dataclass(frozen=True)
+class Layouts:
+    """The declared layouts by name, and the fact definitions by fact"""
+    by_name: Mapping[str, Layout]
+    facts: Mapping[Fact, tuple[FactDecl, ...]] = field(default_factory=dict)
+
+    def ancestors(self, name: str) -> list[str]:
+        """name, its parent, its parent's parent, ...; stops at a cycle or an
+        unknown parent"""
+        out: list[str] = []
+        cur: str | None = name
+        while cur is not None and cur in self.by_name and cur not in out:
+            out.append(cur)
+            cur = self.by_name[cur].parent
+        return out
+
+    def field(self, layout: str, name: str) -> LayoutField | None:
+        """The field `name` that layout itself declares"""
+        lay = self.by_name.get(layout)
+        if lay is None:
+            return None
+        return next((f for f in lay.fields if f.name == name), None)
+
+    def field_of(self, path: str) -> LayoutField | None:
+        layout, _, name = path.partition(".")
+        return self.field(layout, name)
+
+    def proves(self, t: Type | None, layout: str) -> bool:
+        """Whether a value of type t is a pointer to a struct of layout"""
+        if t == HandleType(Handle.Obj):
+            return layout == OBJECT
+        return isinstance(t, LayoutType) and layout in self.ancestors(t.layout)
+
+    def role(self, schema: Schema, role: LayoutRole) -> Layout | None:
+        return next((x for x in self.by_name.values()
+                     if x.schema is schema and x.role is role), None)
+
+    def of_schema_type(self, t: SchemaType) -> Layout | None:
+        """The layout an `fb.Load` of a Fb<S> or Recipe<S> value reads"""
+        if not isinstance(t.schema, Schema):
+            return None
+        if t.ctor is SchemaCtor.Fb:
+            return self.role(t.schema, LayoutRole.entry)
+        if t.ctor is SchemaCtor.Recipe:
+            return self.role(t.schema, LayoutRole.recipe)
+        return None
+
+    def of_exact(self, t: BuiltinType) -> Layout | None:
+        return next((x for x in self.by_name.values() if x.exact is t), None)
+
+
+def layouts_of(decls: Iterable[object]) -> Layouts:
+    by_name: dict[str, Layout] = {}
+    facts: dict[Fact, list[FactDecl]] = {}
+    for d in decls:
+        if isinstance(d, Layout):
+            by_name.setdefault(d.name, d)
+        elif isinstance(d, FactDecl):
+            facts.setdefault(d.fact, []).append(d)
+    return Layouts(by_name, {k: tuple(v) for k, v in facts.items()})
+
+
+# Checks of the declarations
+
+def owned(kind: FieldType) -> bool:
+    """A field the struct owns: an owner word, an owning pointer, or an
+    array of owner words (which the struct also frees)"""
+    if isinstance(kind, WordKind):
+        return kind.owned
+    if isinstance(kind, PtrKind):
+        return kind.own or (isinstance(kind.to, ArrayKind) and owned(kind.to.element))
+    if isinstance(kind, InlineKind):
+        return isinstance(kind.of, ArrayKind) and owned(kind.of.element)
+    return False
+
+
+def kind_layouts(kind: FieldType) -> list[str]:
+    if isinstance(kind, PtrKind) and isinstance(kind.to, LayoutRef):
+        return [kind.to.name]
+    if isinstance(kind, InlineKind) and isinstance(kind.of, LayoutRef):
+        return [kind.of.name]
+    return []
+
+
+def check_layouts(layouts: Layouts, report: Callable[[SrcSpan, str, str], None]) -> None:
+    exacts: dict[BuiltinType, str] = {}
+    roles: dict[tuple[Schema, LayoutRole], str] = {}
+    for lay in layouts.by_name.values():
+        name = lay.name
+        if lay.parent is not None and lay.parent not in layouts.by_name:
+            report(lay.span, name, f"layout {name} : {lay.parent}: no layout {lay.parent}")
+        chain = layouts.ancestors(name)
+        last = layouts.by_name[chain[-1]].parent
+        if last is not None and last in chain:
+            report(lay.span, name, f"layout {name}: its parents form a cycle")
+        inherited = {f.name: a for a in chain[1:] for f in layouts.by_name[a].fields}
+        seen: set[str] = set()
+        for f in lay.fields:
+            if f.name in seen:
+                report(f.span, name, f"field {name}.{f.name} is declared twice")
+            elif f.name in inherited:
+                report(f.span, name, f"field {name}.{f.name}: {inherited[f.name]} declares "
+                       f"{f.name}")
+            seen.add(f.name)
+            for ref in kind_layouts(f.kind):
+                if ref not in layouts.by_name:
+                    report(f.span, name, f"field {name}.{f.name}: no layout {ref}")
+            if f.keeps and f.mutability is Mutability.init:
+                report(f.span, name, f"field {name}.{f.name}: an init field is never "
+                       "written after publication; keeps(...) says nothing")
+            if Keeps.static in f.keeps and not (isinstance(f.kind, PtrKind)
+                                                and f.kind.to == LayoutRef("Type")):
+                report(f.span, name, f"field {name}.{f.name}: keeps(static) is of a "
+                       "Ptr<Type> field")
+        if lay.exact is not None:
+            if lay.exact in exacts:
+                report(lay.span, name, f"exact({lay.exact.name}) is {exacts[lay.exact]}'s")
+            exacts.setdefault(lay.exact, name)
+            if OBJECT not in chain:
+                report(lay.span, name, f"layout {name} exact({lay.exact.name}): an exact "
+                       f"type proves an object layout; {name} does not descend from Object")
+        if lay.role is not None:
+            assert lay.schema is not None
+            key = (lay.schema, lay.role)
+            if key in roles:
+                report(lay.span, name, f"{lay.role.value}({lay.schema.value}) is "
+                       f"{roles[key]}'s")
+            roles.setdefault(key, name)
+            if lay.parent is not None or lay.dealloc is not None:
+                report(lay.span, name, f"feedback layout {name} has no parent and no "
+                       "destructor")
+        check_dealloc(lay, report)
+
+
+def check_dealloc(lay: Layout, report: Callable[[SrcSpan, str, str], None]) -> None:
+    """jit.md §3.9: `leaf` has no owned field; `owns(...)` lists exactly the
+    owned fields"""
+    d = lay.dealloc
+    own = [f.name for f in lay.fields if owned(f.kind)]
+    if d is None:
+        if own:
+            report(lay.span, lay.name, f"layout {lay.name} owns {', '.join(own)}: "
+                   "declare its destructor (dealloc owns(...) or custom(...))")
+        return
+    if d.kind is DeallocKind.leaf and own:
+        report(d.span, lay.name, f"dealloc leaf: {lay.name} owns {', '.join(own)}")
+    if d.kind is DeallocKind.owns:
+        names = {f.name for f in lay.fields}
+        for n in d.fields:
+            if n not in names:
+                report(d.span, lay.name, f"dealloc owns({n}): {lay.name} has no field {n}")
+            elif n not in own:
+                report(d.span, lay.name, f"dealloc owns({n}): {lay.name}.{n} is not owned")
+        missing = [n for n in own if n not in d.fields]
+        if missing:
+            report(d.span, lay.name, f"dealloc owns({', '.join(d.fields)}): it does not "
+                   f"list the owned {', '.join(missing)}")
+
+
+# Field operations
+
+def access_type(kind: FieldType, indexed: bool) -> Type | None:
+    """The type an obj.LoadField of a field of this kind yields, or None if
+    the kind cannot be read that way (an array without an index)"""
+    if isinstance(kind, (PtrKind, InlineKind)):
+        to = kind.to if isinstance(kind, PtrKind) else kind.of
+        if isinstance(to, ArrayKind):
+            return element_type(to.element) if indexed else None
+        return None if indexed else LayoutType(to.name)
+    if indexed:
+        return None
+    if isinstance(kind, WordKind):
+        return HandleType(Handle.B)
+    return kind
+
+
+def element_type(e: ScalarType | WordKind) -> Type:
+    return HandleType(Handle.B) if isinstance(e, WordKind) else e
+
+
+def element_kind(kind: FieldType, indexed: bool) -> FieldType:
+    """The kind of what an access reads or writes: the element of an
+    indexed array field, else the field itself"""
+    if indexed:
+        to = kind.to if isinstance(kind, PtrKind) else kind.of
+        assert isinstance(to, ArrayKind)
+        return to.element
+    return kind
+
+
+def store_types(kind: FieldType) -> tuple[Type, Type] | None:
+    """(the value an obj.StoreField takes, what it yields) for a stored
+    element of this kind: an owner word takes an owner and yields the old
+    one; a borrow or scalar yields nothing"""
+    if isinstance(kind, WordKind):
+        return ((HandleType(Handle.O), HandleType(Handle.O)) if kind.owned
+                else (HandleType(Handle.B), ScalarType(Scalar.Unit)))
+    if isinstance(kind, ScalarType):
+        return kind, ScalarType(Scalar.Unit)
+    return None
+
+
+# C binding
+
+SCALAR_CTYPE = {
+    Scalar.Bool: "bool", Scalar.U8: "uint8_t", Scalar.U16: "uint16_t",
+    Scalar.U32: "uint32_t", Scalar.U64: "uint64_t", Scalar.I32: "int32_t",
+    Scalar.I64: "int64_t", Scalar.F64: "double", Scalar.Size: "Py_ssize_t",
+}
+
+# The relaxed atomic access of an `atomic` field, by the C width of its kind
+# (pycore_pyatomic_ft_wrappers.h): plain accesses in the GIL build
+ATOMIC_WIDTH = {
+    Scalar.U8: "UINT8", Scalar.U16: "UINT16", Scalar.U32: "UINT32",
+    Scalar.U64: "UINT64", Scalar.Size: "SSIZE", Scalar.I64: "INT64",
+}
+
+
+def ctype_of(layouts: Layouts, kind: FieldType | ArrayKind | LayoutRef) -> str:
+    """The C type a member of this kind has"""
+    if isinstance(kind, ScalarType):
+        return SCALAR_CTYPE[kind.scalar]
+    if isinstance(kind, WordKind):
+        return "PyValue"
+    if isinstance(kind, LayoutRef):
+        return layouts.by_name[kind.name].ctype
+    if isinstance(kind, PtrKind):
+        to = kind.to.element if isinstance(kind.to, ArrayKind) else kind.to
+        return ctype_of(layouts, to) + " *"
+    assert isinstance(kind, InlineKind) and isinstance(kind.of, LayoutRef)
+    return ctype_of(layouts, kind.of)
+
+
+def member_access(layouts: Layouts, ref: FieldRef, base: str, index: str | None) -> str:
+    """The C lvalue of a field: a member access through the C struct of the
+    layout that declares it"""
+    lay = layouts.by_name[ref.layout]
+    f = layouts.field(ref.layout, ref.field)
+    assert f is not None
+    text = f"(({lay.ctype} *)({base}))->{f.member}"
+    return text if index is None else f"{text}[{index}]"
+
+
+def atomic_macro(kind: FieldType, op: str) -> str | None:
+    """`FT_ATOMIC_LOAD_UINT32_RELAXED` and its kind, or None for a kind
+    with no relaxed access of its width"""
+    if isinstance(kind, PtrKind):
+        return f"FT_ATOMIC_{op}_PTR_RELAXED"
+    if isinstance(kind, ScalarType) and kind.scalar in ATOMIC_WIDTH:
+        return f"FT_ATOMIC_{op}_{ATOMIC_WIDTH[kind.scalar]}_RELAXED"
+    return None
+
+
+def layout_checks(layouts: Layouts) -> list[str]:
+    """The static asserts that bind each field to its C member: its size
+    and its C type (an untyped pointer only by size, an array by its
+    element), and one offset for aliased members.  The offset of a
+    member is C's: a member that does not exist does not compile."""
+    out = []
+    for lay in layouts.by_name.values():
+        for f in lay.fields:
+            where = f"layout {lay.name}.{f.name}: {lay.ctype}.{f.member}"
+            member = f"(({lay.ctype} *)0)->{f.member}"
+            if isinstance(f.kind, InlineKind) and isinstance(f.kind.of, ArrayKind):
+                ctype = ctype_of(layouts, f.kind.of.element)
+                out.append(f"static_assert(sizeof({member}[0]) == sizeof({ctype}),\n"
+                           f"              \"{where} holds {ctype} elements\");")
+                continue
+            ctype = ctype_of(layouts, f.kind)
+            if ctype.startswith("void"):
+                out.append(f"static_assert(sizeof({member}) == sizeof(void *),\n"
+                           f"              \"{where} is a pointer\");")
+                continue
+            out.append(f"static_assert(sizeof({member}) == sizeof({ctype}),\n"
+                       f"              \"{where} is not the size of {ctype}\");")
+            if not isinstance(f.kind, InlineKind) or isinstance(f.kind.of, LayoutRef):
+                types = f"{ctype}: 1"
+                if isinstance(f.kind, PtrKind):
+                    types += f", const {ctype}: 1"
+                out.append(f"static_assert(_Generic({member}, {types}, default: 0),\n"
+                           f"              \"{where} is not {ctype}\");")
+            for m in f.aliases:
+                out.append(f"static_assert(offsetof({lay.ctype}, {m}) == "
+                           f"offsetof({lay.ctype}, {f.member}),\n"
+                           f"              \"{where} does not share its storage with "
+                           f"{m}\");")
+    return out
+
+
+# Field alias classes (jit.md §3.6)
+
+def field_covered(declared: Iterable[str], path: str) -> bool:
+    """A field `L.f` is in a declared alias class list (`L.f` or `L.*`)"""
+    layout = path.partition(".")[0]
+    return any(d == path or d == f"{layout}.*" for d in declared)
+
+
+def meets(written: frozenset[str] | None, fields: frozenset[str]) -> bool:
+    """Whether a write of the alias classes `written` (None: every field)
+    may write one of `fields`"""
+    if not fields:
+        return False
+    if written is None:
+        return True
+    return any(field_covered(written, f) for f in fields)
+
+
+# Facts as predicates over fields
+
+# A term: a normalised value of a fact definition or test body.  Tuples:
+# ("arg", name) a parameter, ("type", T) a static type object, ("const", v),
+# ("load", base, "L.f", index), ("fb", base, field), ("prim", row, args...),
+# ("cmp", op, a, b), ("and", frozenset of conjuncts), ("opaque", text).
+Term = tuple
+
+
+def conjuncts(t: Term) -> frozenset:
+    if t == ("const", True):
+        return frozenset()
+    if t[0] == "and":
+        return t[1]
+    return frozenset((t,))
+
+
+def _and(a: Term, b: Term) -> Term:
+    return ("and", conjuncts(a) | conjuncts(b))
+
+
+@dataclass
+class Evaluator:
+    """Evaluates a body of pure operations to a term.  `macros` expands a
+    `-> T` macro called inside; any other call is a pure row (a primitive
+    test), whose term is its name and arguments."""
+    macros: Mapping[str, Macro]
+    # The type parameters of a definition (`fact exact<T>`): the builtin
+    # type, or None when the definition is read for its fields
+    types: Mapping[str, BuiltinType | None] = field(default_factory=dict)
+
+    def expr(self, e: Expr, env: Mapping[str, Term]) -> Term:
+        if isinstance(e, Name):
+            if e.name in env:
+                return env[e.name]
+            if e.name in self.types:
+                return ("type", self.types[e.name])
+            if e.name in BuiltinType.__members__:
+                return ("type", BuiltinType[e.name])
+            return ("arg", e.name)
+        if isinstance(e, (Nat, BoolLit)):
+            return ("const", e.value)
+        if isinstance(e, Call):
+            return self.call(e, env)
+        if isinstance(e, FieldRef):
+            return ("field", e.path)
+        return ("opaque", repr(e))
+
+    def call(self, e: Call, env: Mapping[str, Term]) -> Term:
+        args = [self.expr(a, env) for a in e.args]
+        if e.callee in VIEWS:
+            return args[0]
+        if e.callee == LOAD_FIELD:
+            ref = e.args[1]
+            assert isinstance(ref, FieldRef)
+            index = None if ref.index is None else self.expr(ref.index, env)
+            return ("load", args[0], ref.path, index)
+        if e.callee == FB_LOAD:
+            assert isinstance(e.args[1], Name)
+            return ("fb", args[0], e.args[1].name)
+        if e.callee == TYPE_OBJECT:
+            return args[0]
+        if e.callee in COMPARES:
+            a, b = args
+            if e.callee != "arith.LtU":
+                a, b = sorted((a, b), key=repr)
+            return ("cmp", e.callee, a, b)
+        m = self.macros.get(e.callee)
+        if m is not None and m.graph is not None:
+            return self.graph(m.graph, {p.name: a for p, a in zip(m.params, args)})
+        return ("prim", e.callee, *args)
+
+    def graph(self, g: Graph, env: Mapping[str, Term]) -> Term:
+        blocks = {b.label: b for b in g.blocks}
+
+        def block(label: str, env: dict[str, Term], depth: int) -> Term:
+            if depth > len(blocks):
+                return ("opaque", "a loop")
+            b = blocks[label]
+            env = dict(env)
+            for s in b.stmts:
+                if isinstance(s, Let):
+                    env[s.name] = self.expr(s.value, env)
+                else:
+                    return ("opaque", type(s).__name__)
+            t = b.term
+            if isinstance(t, Exit) and t.kind == RESULT_CASE and len(t.args) == 1:
+                return self.expr(t.args[0], env)
+            if isinstance(t, Goto):
+                tb = blocks[t.target.label]
+                for p, a in zip(tb.params, t.target.args):
+                    env[p.name] = self.expr(a, env)
+                return block(t.target.label, env, depth + 1)
+            if isinstance(t, Branch):
+                c = self.expr(t.cond, env)
+                yes = edge(t.if_true, env, depth)
+                no = edge(t.if_false, env, depth)
+                if no == ("const", False):
+                    return _and(c, yes)
+                if yes == ("const", False):
+                    return _and(("not", c), no)
+                return ("select", c, yes, no)
+            return ("opaque", type(t).__name__)
+
+        def edge(e, env: dict[str, Term], depth: int) -> Term:
+            if e.target is None:
+                return ("opaque", "miss")
+            env = dict(env)
+            tb = blocks[e.target.label]
+            for p, a in zip(tb.params, e.target.args):
+                env[p.name] = self.expr(a, env)
+            return block(e.target.label, env, depth + 1)
+
+        return block(g.blocks[0].label, dict(env), 0)
+
+
+def definition_terms(layouts: Layouts, macros: Mapping[str, Macro], fact: Fact,
+                     subjects: tuple[str, ...], type_arg: BuiltinType | None
+                     ) -> list[tuple[FactDecl, frozenset]]:
+    """The conjuncts of each definition of a fact, of the subjects named"""
+    out = []
+    for d in layouts.facts.get(fact, ()):
+        types = {n: type_arg for n in d.type_params}
+        env = {p.name: ("arg", s) for p, s in zip(d.params, subjects)}
+        out.append((d, conjuncts(Evaluator(macros, types).graph(d.graph, env))))
+    return out
+
+
+def body_conjuncts(macros: Mapping[str, Macro], m: Macro) -> frozenset:
+    assert m.graph is not None
+    env = {p.name: ("arg", p.name) for p in m.params}
+    return conjuncts(Evaluator(macros).graph(m.graph, env))
+
+
+def term_fields(layouts: Layouts, t: object) -> frozenset[str]:
+    """The fields whose writes may change a term: every field it loads,
+    except one declared keeps(static) that it compares with a static type
+    object (a write never moves it to or from a static type)"""
+    if not isinstance(t, tuple) or not t:
+        return frozenset()
+    if t[0] == "cmp" and t[1] in ("arith.Eq", "arith.Ne"):
+        a, b = t[2], t[3]
+        for x, y in ((a, b), (b, a)):
+            if isinstance(x, tuple) and x[:1] == ("load",) and y[:1] == ("type",):
+                f = layouts.field_of(x[2])
+                if f is not None and Keeps.static in f.keeps:
+                    return term_fields(layouts, x[1]) | term_fields(layouts, x[3])
+    out: frozenset[str] = frozenset()
+    if t[0] == "load":
+        out = frozenset((t[2],))
+    for part in t[1:]:
+        if isinstance(part, frozenset):
+            for p in part:
+                out |= term_fields(layouts, p)
+        else:
+            out |= term_fields(layouts, part)
+    return out
+
+
+def kill_fields(layouts: Layouts, macros: Mapping[str, Macro], fact: Fact
+                ) -> frozenset[str] | None:
+    """The fields a defined fact reads, over every definition; None for a
+    fact with no definition"""
+    if fact not in layouts.facts:
+        return None
+    out: frozenset[str] = frozenset()
+    for d in layouts.facts[fact]:
+        params = tuple(p.name for p in d.params)
+        for _, cs in definition_terms(layouts, macros, fact, params, None):
+            for c in cs:
+                out |= term_fields(layouts, c)
+    return out
+
+
+def test_matches(layouts: Layouts, macros: Mapping[str, Macro], m: Macro, fact: Fact,
+                 subjects: tuple[str, ...], type_arg: BuiltinType | None) -> bool:
+    """Whether a test macro's body computes one of the fact's definitions:
+    the definition's conjuncts are among the body's (the body may test
+    more)"""
+    body = body_conjuncts(macros, m)
+    return any(cs <= body for _, cs in
+               definition_terms(layouts, macros, fact, subjects, type_arg))
+

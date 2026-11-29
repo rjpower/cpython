@@ -16,7 +16,9 @@ from rop_model import (RESULT_CASE, Advance, Arm, Binding, BoolLit, Branch, Call
                        Exit, Expr, Extern, FactUse, Family, Goto, Graph, Guard, HandleType,
                        Let, Macro, NOWHERE, Name, Nat, Null, PairType, Param, Point, Publish,
                        Result, Returns, RopError, ScalarType, SchemaType, SchemaVar,
-                       SourceFile, SpanLit, Stmt, Target, Term, Type, WrapType)
+                       SourceFile, SpanLit, Stmt, Target, Term, Type, WrapType, ArrayKind,
+                       FactDecl, FieldRef, FieldType, InlineKind, Layout, LayoutField,
+                       LayoutRef, LayoutType, PtrKind, WordKind)
 from rop_ssa import temp_hint
 
 WIDTH = 100
@@ -37,6 +39,8 @@ def type_text(t: Type) -> str:
     if isinstance(t, SchemaType):
         schema = t.schema.name if isinstance(t.schema, SchemaVar) else t.schema.value
         return f"{t.ctor.value}<{schema}>"
+    if isinstance(t, LayoutType):
+        return f"Obj<{t.layout}>"
     assert isinstance(t, EnumType)
     return f"Enum<{t.name}>"
 
@@ -126,6 +130,9 @@ def operand_text(e: Expr, sc: Scope) -> str:
         return "null"
     if isinstance(e, SpanLit):
         return "[" + ", ".join(operand_text(i, sc) for i in e.items) + "]"
+    if isinstance(e, FieldRef):
+        index = "" if e.index is None else f"[{operand_text(e.index, sc)}]"
+        return e.path + index
     raise fail(sc.definition, f"a nested operation {e} is not an operand")
 
 
@@ -142,6 +149,8 @@ def expr_text(e: Expr) -> str:
         return "null"
     if isinstance(e, Call):
         return f"{e.callee}({', '.join(expr_text(a) for a in e.args)})"
+    if isinstance(e, FieldRef):
+        return e.path + ("" if e.index is None else f"[{expr_text(e.index)}]")
     assert isinstance(e, SpanLit)
     return "[" + ", ".join(expr_text(a) for a in e.items) + "]"
 
@@ -235,7 +244,8 @@ def _freq_word(f: Freq | None, default: Freq) -> str:
 
 
 def effect_text(e: EffectDecl) -> str:
-    return e.effect.value + (f" on {_names(e.on)}" if e.on else "")
+    return (e.effect.value + (_names(e.fields) if e.fields else "")
+            + (f" on {_names(e.on)}" if e.on else ""))
 
 
 def _contract(c: Contract, feedback: bool, exits: bool) -> list[str]:
@@ -478,9 +488,16 @@ def _decl_body(d: Decl, sigs: Signatures) -> list[str]:
     if isinstance(d, Macro):
         head = [f"macro {d.name}{_schemas(d.schema_params)}{_params(d.params)}",
                 f"  {_result(d.result)}"] + _contract(d.contract, True, False)
+        if d.test:
+            head.append(f"  test({', '.join(_fact(f) for f in d.test)})")
         if d.graph is None:
             return head + ["  pending;"]
         return head + _graph_lines(d.name, sigs, d.params, d.graph, False)
+    if isinstance(d, Layout):
+        return _layout(d)
+    if isinstance(d, FactDecl):
+        return ([f"fact {d.fact.value}{_schemas(d.type_params)}{_params(d.params)}"]
+                + _graph_lines(d.name, sigs, d.params, d.graph, False))
     assert isinstance(d, Extern)
     name = d.name if "." in d.name else "@" + d.name
     lines = [f"extern {d.kind.value} {name}{_schemas(d.schema_params)}"
@@ -497,6 +514,42 @@ def _decl_body(d: Decl, sigs: Signatures) -> list[str]:
         lines += ["  evidence("] + [line for item in items for line in item]
     lines[-1] += ";"
     return lines
+
+
+def field_type_text(k: FieldType | ArrayKind | LayoutRef) -> str:
+    if isinstance(k, ScalarType):
+        return k.scalar.value
+    if isinstance(k, WordKind):
+        return "V" if k.owned else "B"
+    if isinstance(k, LayoutRef):
+        return k.name
+    if isinstance(k, ArrayKind):
+        return f"Array<{field_type_text(k.element)}>"
+    if isinstance(k, PtrKind):
+        ptr = f"Ptr<{field_type_text(k.to)}>"
+        return f"Own<{ptr}>" if k.own else ptr
+    assert isinstance(k, InlineKind)
+    return f"Inline<{field_type_text(k.of)}>"
+
+
+def _layout(d: Layout) -> list[str]:
+    head = f"layout {d.name}" + (f" : {d.parent}" if d.parent else "") + f" c {d.ctype}"
+    if d.exact is not None:
+        head += f" exact({d.exact.name})"
+    if d.role is not None:
+        head += f" {d.role.value}({d.schema.value})"
+    if d.dealloc is not None:
+        a = d.dealloc
+        head += f" dealloc {a.kind.value}" + (_names(a.fields) if a.fields else "") + (
+            f"({a.symbol})" if a.symbol else "")
+    lines = [head + " {"]
+    for f in d.fields:
+        lines.extend(_comments(f.comments, 2))
+        keeps = f" keeps{_names(tuple(k.value for k in f.keeps))}" if f.keeps else ""
+        alias = f" alias{_names(f.aliases)}" if f.aliases else ""
+        lines.append(f"  {f.name}: {field_type_text(f.kind)} {f.mutability.value}{keeps} "
+                     f"c {f.member}{alias};")
+    return lines + ["}"]
 
 
 def _evidence(key: str, text: str) -> list[str]:

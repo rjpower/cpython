@@ -23,6 +23,10 @@ with test_tools.imports_under_tool("cases_generator"):
     import rop_syntax
     import rop_verify
 
+# The declared layouts, which a fixture's feedback clauses and field
+# operations name
+LAYOUTS = rop_syntax.parse_file(rop_check.ROP_DIR / "lib" / "layouts.rop")
+
 ROOT = Path(test_tools.basepath)
 
 
@@ -139,7 +143,7 @@ class LayoutOrderTests(unittest.TestCase):
     evaluator's layout (IR_TARGET_LAYOUT), the others after"""
 
     def lowered(self, text):
-        program = rop_check.check([rop_syntax.parse(text, "t.rop")])
+        program = rop_check.check([rop_syntax.parse(text, "t.rop"), LAYOUTS])
         self.assertEqual(program.diagnostics, ())
         return program, rop_generator.lower_all(program, rop_generator.number_arms(program))
 
@@ -163,7 +167,7 @@ class InlineRowTests(unittest.TestCase):
 
     def generated(self, text=INLINE):
         import io
-        program = rop_check.check([rop_syntax.parse(text, "t.rop")])
+        program = rop_check.check([rop_syntax.parse(text, "t.rop"), LAYOUTS])
         self.assertEqual(program.diagnostics, ())
         p = rop_generator.lower_all(program, rop_generator.number_arms(program))
         out = {}
@@ -187,7 +191,7 @@ class InlineRowTests(unittest.TestCase):
     def test_a_primitive_row_cannot_be_inline(self):
         bad = SHARED.replace("c PyValue_IsInlineInt as bool\n",
                              "c PyValue_IsInlineInt as bool inline\n")
-        program = rop_check.check([rop_syntax.parse(bad, "t.rop")])
+        program = rop_check.check([rop_syntax.parse(bad, "t.rop"), LAYOUTS])
         self.assertTrue(any("cannot be inline" in d.message
                             for d in program.diagnostics), program.diagnostics)
 
@@ -196,7 +200,7 @@ class FailClosedTests(unittest.TestCase):
     def test_the_generator_writes_nothing_for_an_arm_the_checker_refuses(self):
         import contextlib
         import io
-        program = rop_check.check([rop_syntax.parse(UNVERIFIED, "leak.rop")])
+        program = rop_check.check([rop_syntax.parse(UNVERIFIED, "leak.rop"), LAYOUTS])
         self.assertEqual(program.diagnostics, ())
         with os_helper.temp_dir() as tmp:
             src = Path(tmp) / "leak.rop"
@@ -215,7 +219,7 @@ class ArmLoweringTests(unittest.TestCase):
         # A publish home may be a spent input's home (dst and x name the same
         # slot): the home is emptied first, so the old value read after it is
         # empty and the input is released once, after the output is written
-        program = rop_check.check([rop_syntax.parse(COUNTED, "t.rop")])
+        program = rop_check.check([rop_syntax.parse(COUNTED, "t.rop"), LAYOUTS])
         self.assertEqual(program.diagnostics, ())
         p = rop_generator.lower_all(program, rop_generator.number_arms(program))
         text = "\n".join(p.lowered["F.Copy"].body)
@@ -230,7 +234,7 @@ class ArmLoweringTests(unittest.TestCase):
         # Each close drops its count inline; close k's cold block parks its
         # value, then the later closes' values in parking mode, and leaves
         # through close_dispatch (lower_tail_closes)
-        program = rop_check.check([rop_syntax.parse(COUNTED, "t.rop")])
+        program = rop_check.check([rop_syntax.parse(COUNTED, "t.rop"), LAYOUTS])
         self.assertEqual(program.diagnostics, ())
         p = rop_generator.lower_all(program, rop_generator.number_arms(program))
         text = "\n".join(p.lowered["F.Copy"].body)
@@ -251,7 +255,7 @@ class ArmLoweringTests(unittest.TestCase):
     def test_a_guarded_uncounted_input_is_cleared_and_not_closed(self):
         # The guard in the publish's own block proves x an inline int, which
         # owns no count: a temporary's home is cleared, nothing is closed
-        program = rop_check.check([rop_syntax.parse(SHARED, "t.rop")])
+        program = rop_check.check([rop_syntax.parse(SHARED, "t.rop"), LAYOUTS])
         self.assertEqual(program.diagnostics, ())
         p = rop_generator.lower_all(program, rop_generator.number_arms(program))
         text = "\n".join(p.lowered["F.Copy"].body)
@@ -263,7 +267,7 @@ class ArmLoweringTests(unittest.TestCase):
         # d[] = v writes every item into its home before any displaced value
         # is closed (_PyRop_PublishItems), which discharges old(d); the span
         # carries the layout's constant geometry
-        program = rop_check.check([rop_syntax.parse(OWNERS, "t.rop")])
+        program = rop_check.check([rop_syntax.parse(OWNERS, "t.rop"), LAYOUTS])
         self.assertEqual(program.diagnostics, ())
         p = rop_generator.lower_all(program, rop_generator.number_arms(program))
         self.assertIn("_PyRopItems v;", p.lowered["F.Split"].decls)
@@ -302,7 +306,7 @@ class ArmLoweringTests(unittest.TestCase):
                       "(int64_t)(ir_word << 24), 40)", text)
 
     def test_unwind_enters_the_unwinder_without_a_raise_event(self):
-        program = rop_check.check([rop_syntax.parse(UNWIND, "t.rop")])
+        program = rop_check.check([rop_syntax.parse(UNWIND, "t.rop"), LAYOUTS])
         self.assertEqual(program.diagnostics, ())
         p = rop_generator.lower_all(program, rop_generator.number_arms(program))
         self.assertEqual(p.left_out, {})
@@ -312,7 +316,7 @@ class ArmLoweringTests(unittest.TestCase):
 
     def test_a_projection_is_its_groups_home_plus_its_index(self):
         from test.test_register_verify import GROUPS
-        program = rop_check.check([rop_syntax.parse(GROUPS, "t.rop")])
+        program = rop_check.check([rop_syntax.parse(GROUPS, "t.rop"), LAYOUTS])
         self.assertEqual(program.diagnostics, ())
         p = rop_generator.lower_all(program, rop_generator.number_arms(program))
         self.assertEqual(p.left_out, {})
@@ -333,7 +337,7 @@ class ArmLoweringTests(unittest.TestCase):
     def test_a_completion_is_a_function_every_handler_of_its_family_finds(self):
         import io
         from test.test_register_verify import COMPLETE
-        program = rop_check.check([rop_syntax.parse(COMPLETE, "t.rop")])
+        program = rop_check.check([rop_syntax.parse(COMPLETE, "t.rop"), LAYOUTS])
         self.assertEqual(program.diagnostics, ())
         numbers = rop_generator.number_arms(program)
         self.assertNotIn("S.Complete", numbers)
@@ -353,7 +357,7 @@ class ArmLoweringTests(unittest.TestCase):
 
     def test_a_yield_names_the_home_the_sent_value_resumes_into(self):
         from test.test_register_verify import YIELD
-        program = rop_check.check([rop_syntax.parse(YIELD, "t.rop")])
+        program = rop_check.check([rop_syntax.parse(YIELD, "t.rop"), LAYOUTS])
         self.assertEqual(program.diagnostics, ())
         p = rop_generator.lower_all(program, rop_generator.number_arms(program))
         self.assertEqual(p.left_out, {})
@@ -747,7 +751,7 @@ class HomeStateTests(unittest.TestCase):
 
 
 def wrapped_entries():
-    program = rop_check.check([rop_syntax.parse(WRAPPED, "t.rop")])
+    program = rop_check.check([rop_syntax.parse(WRAPPED, "t.rop"), LAYOUTS])
     assert program.diagnostics == (), program.diagnostics
     p = rop_generator.Products(program, rop_generator.number_arms(program), {}, {}, {}, {})
     return rop_generator.arm_entries(p)
@@ -771,7 +775,7 @@ class ArmRowTests(unittest.TestCase):
 
     def test_the_handler_ids_are_the_arms(self):
         import io
-        program = rop_check.check([rop_syntax.parse(WRAPPED, "t.rop")])
+        program = rop_check.check([rop_syntax.parse(WRAPPED, "t.rop"), LAYOUTS])
         p = rop_generator.Products(program, rop_generator.number_arms(program), {}, {}, {}, {})
         out = io.StringIO()
         rop_generator.write_metadata(out, p, [])
@@ -872,7 +876,7 @@ arm py.F.Fast shared OVER effects() feedback() exits(next, miss)
 
 
 def members_program(over: str) -> "rop_check.Program":
-    return rop_check.check([rop_syntax.parse(MEMBERS.replace("OVER", over), "m.rop")])
+    return rop_check.check([rop_syntax.parse(MEMBERS.replace("OVER", over), "m.rop"), LAYOUTS])
 
 
 def guard_args(arm: "rop_model.Arm") -> tuple:
@@ -1004,7 +1008,7 @@ arm py.F.Fast shared OVERS effects() feedback() exits(next, miss)
 
 
 def locals_program(overs: str) -> "rop_check.Program":
-    return rop_check.check([rop_syntax.parse(LOCALS.replace("OVERS", overs), "m.rop")])
+    return rop_check.check([rop_syntax.parse(LOCALS.replace("OVERS", overs), "m.rop"), LAYOUTS])
 
 
 class LocalsArmTests(unittest.TestCase):
@@ -1110,7 +1114,7 @@ class EnvironmentTests(unittest.TestCase):
 
     def test_each_name_has_its_c_expression_in_the_cases(self):
         import io
-        program = rop_check.check([rop_syntax.parse(ENVIRONMENT, "t.rop")])
+        program = rop_check.check([rop_syntax.parse(ENVIRONMENT, "t.rop"), LAYOUTS])
         self.assertEqual(program.diagnostics, ())
         p = rop_generator.lower_all(program, rop_generator.number_arms(program))
         self.assertEqual(p.left_out, {})
@@ -1151,7 +1155,7 @@ arm py.F.Sort shared
 
 class IndexedConventionTests(unittest.TestCase):
     def test_case_index_row_switches_on_the_result(self):
-        program = rop_check.check([rop_syntax.parse(INDEXED, "t.rop")])
+        program = rop_check.check([rop_syntax.parse(INDEXED, "t.rop"), LAYOUTS])
         self.assertEqual(program.diagnostics, ())
         p = rop_generator.lower_all(program, rop_generator.number_arms(program))
         self.assertEqual(p.left_out, {})
@@ -1288,41 +1292,13 @@ def c_function(text: str, symbol: str) -> tuple[str, str] | None:
     return m.group(1), text[m.end():i]
 
 
-class LayoutTests(unittest.TestCase):
-    """The arms read feedback entries through rop_catalog.FB_LAYOUT, the
-    one statement of each field's C member and type"""
+class FeedbackLayoutTests(unittest.TestCase):
+    """The rows read feedback entries through the entry layouts of
+    lib/layouts.rop, the one statement of each field's C member"""
 
     @classmethod
     def setUpClass(cls):
         cls.products = products()
-
-    def test_the_layout_states_every_schema_field(self):
-        for schema, layout in rop_catalog.FB_LAYOUT.items():
-            with self.subTest(schema):
-                self.assertEqual(set(layout.fields), set(rop_catalog.SCHEMA_FIELDS[schema]))
-                for f in layout.fields.values():
-                    self.assertEqual(f.member is None, not f.ctype)
-
-    def test_every_member_gets_a_static_check(self):
-        out = io.StringIO()
-        rop_generator.write_layout_checks(out)
-        text = out.getvalue()
-        for layouts in (rop_catalog.FB_LAYOUT, rop_catalog.RECIPE_LAYOUT):
-            for layout in layouts.values():
-                for f in layout.fields.values():
-                    if f.member is not None:
-                        self.assertIn(f"(({layout.struct} *)0)->{f.member}, "
-                                      f"{f.ctype}: 1", text)
-
-    def test_union_members_share_their_storage(self):
-        out = io.StringIO()
-        rop_generator.write_layout_checks(out)
-        text = out.getvalue()
-        for layout in rop_catalog.FB_LAYOUT.values():
-            for u in layout.unions:
-                for m in u.members[1:]:
-                    self.assertIn(f"offsetof({layout.struct}, {m}) == "
-                                  f"offsetof({layout.struct}, {u.members[0]})", text)
 
     def test_rows_declare_the_entry_fields_their_c_reads(self):
         # Scans each row's C body for reads through its entry pointer: the
@@ -1344,7 +1320,7 @@ class LayoutTests(unittest.TestCase):
             pointer = re.search(r"\b_PyFb\w+\s*\*\s*(\w+)", params)
             if pointer is None:
                 continue
-            layout = rop_catalog.FB_LAYOUT.get(fbs[0].type.schema)
+            layout = program.layouts.of_schema_type(fbs[0].type)
             declared = {a.field for a in x.contract.feedback
                         if a.mode is rop_catalog.AccessMode.read}
             if layout is None or "entry" in declared:
@@ -1352,9 +1328,9 @@ class LayoutTests(unittest.TestCase):
             # A plain store is a write, not a read
             reads = re.findall(rf"\b{pointer.group(1)}->([\w.]+)\b(?!\s*=[^=])", body)
             for member in reads:
-                field = layout.field_of_member(member) or next(
-                    (f for f, c in layout.fields.items()
-                     if c.member and c.member.startswith(member + ".")), None)
+                field = next((f.name for f in layout.fields if member == f.member), None) or next(
+                    (f.name for f in layout.fields
+                     if member in f.aliases or f.member.startswith(member + ".")), None)
                 with self.subTest(row=name, member=member):
                     self.assertIn(f"entry.{field}", declared, f"{x.c.symbol} reads {member}")
             checked += 1

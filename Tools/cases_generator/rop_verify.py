@@ -42,12 +42,16 @@ from rop_check import (COLD_EXITS, CONVENTIONS, CANDIDATE, COUNT, ROP_DIR, UNWRA
                        is_linear, is_source, result_cases)
 import rop_check
 from rop_model import (RESULT_CASE, Advance, Arm, Binding, Block, BoolLit, Branch, Call,
+                       EffectDecl,
                        CallTerm, Cases, Contract, Diagnostic, Each, Exit, Expr, Extern,
                        FactUse, Family, Goto, Guard, HandleType, Let, Macro, Name, Nat,
                        Null, Param, Point, Publish, Returns, SchemaType, SpanLit, SrcSpan,
                        Target, Type, WrapType, DISCARD, ENTRY, Edge, EdgeLabel, Freq, Graph,
                        Resume, term_edges, with_edges)
 from rop_print import effect_text, exit_label, expr_text, op_label, type_text
+from rop_model import FieldRef, LayoutType
+import rop_layouts
+from rop_layouts import AS, COMPARES, FB_LOAD, LOAD_FIELD, STORE_FIELD, TYPE_OBJECT
 
 
 class Rule(enum.Enum):
@@ -254,7 +258,9 @@ class Walk:
     operands: dict[str, Type]
     defblock: dict[str, str]
     diags: dict[tuple[SrcSpan, str], Diagnostic] = field(default_factory=dict)
-    effects: list[tuple[Effect, SrcSpan, str]] = field(default_factory=list)
+    # (effect, the alias classes it touches or None for every field, where, what)
+    effects: list[tuple[Effect, frozenset[str] | None, SrcSpan, str]] = field(
+        default_factory=list)
     feedback: list[tuple[AccessMode, str, SrcSpan, str]] = field(default_factory=list)
     fresh: int = 0
     # The case of the status call that made each payload value
@@ -268,6 +274,15 @@ class Walk:
     # reach (label_edge, reach_point)
     labels: dict[EdgeKey, Resume] = field(default_factory=dict)
     reached: dict[EdgeKey, set[str | None]] = field(default_factory=dict)
+    # The kill set of each fact, derived from its definitions (None: a fact
+    # with no definition, which dies at every heap kill)
+    kill_sets: dict[Fact, frozenset[str] | None] = field(default_factory=dict)
+
+    def kills_of(self, fact: Fact) -> frozenset[str] | None:
+        if fact not in self.kill_sets:
+            self.kill_sets[fact] = rop_layouts.kill_fields(
+                self.program.layouts, self.program.macros, fact)
+        return self.kill_sets[fact]
 
     def report(self, span: SrcSpan, rule: Rule, message: str) -> None:
         key = (span, f"{span.line}:{span.column}:{rule.value}: {message}")
@@ -325,6 +340,34 @@ def covered(declared: frozenset[Effect], e: Effect) -> bool:
     return e in declared or any(e in COVERS.get(d, ()) for d in declared)
 
 
+def fields_covered(declared: tuple[EffectDecl, ...], e: Effect,
+                   fields: frozenset[str] | None) -> bool:
+    """Whether an effect on the alias classes `fields` (None: every field)
+    is declared: by a bare effect, an effect that covers it, or the same
+    effect naming those fields or their layouts"""
+    if any((d.effect == e and not d.fields) or e in COVERS.get(d.effect, ())
+           for d in declared):
+        return True
+    if fields is None:
+        return False
+    named = [f for d in declared if d.effect == e for f in d.fields]
+    return all(rop_layouts.field_covered(named, f) for f in fields)
+
+
+def written_fields(c: Contract) -> frozenset[str] | None:
+    """The alias classes a callee's declared writes touch; None for every
+    field (a bare `writes`, or an effect that covers writes)"""
+    out: set[str] = set()
+    for d in c.effects:
+        if d.effect == Effect.writes and not d.fields:
+            return None
+        if Effect.writes in COVERS.get(d.effect, ()):
+            return None
+        if d.effect == Effect.writes:
+            out |= set(d.fields)
+    return frozenset(out)
+
+
 def feedback_covered(declared: Iterable[tuple[AccessMode, str]], mode: AccessMode,
                      name: str) -> bool:
     for m, f in declared:
@@ -360,6 +403,7 @@ def verify(program: Program, exit_points: dict[str, frozenset[tuple[int, str | N
         if name not in broken and name in program.graphs:
             out += check_graph(program, name, arm, None, exit_points, labelled)
     out += check_families(program, broken)
+    out += check_tests(program, broken)
     return tuple(sorted(rop_check.without_member_repeats(out, program.locals_sets),
                         key=rop_check.diagnostic_order))
 
@@ -398,6 +442,35 @@ def missing_generic(program: Program) -> tuple[str, ...]:
     return tuple(sorted({a.family for a in program.arms.values()
                          if "miss" in a.contract.exits
                          and not generic_arms(program, a.family)}))
+
+
+def check_tests(program: Program, broken: set[str]) -> list[Diagnostic]:
+    """A test macro's body computes the definition of each fact it
+    establishes; a row that establishes a fact defined over fields names
+    it in its review evidence (jit.md §3.2)"""
+    out = []
+    lays = program.layouts
+    for m in program.macros.values():
+        if m.graph is None or m.name in broken:
+            continue
+        for f in m.test:
+            if f.fact in lays.facts and not rop_layouts.test_matches(
+                    lays, program.macros, m, f.fact, f.subjects, f.type_arg):
+                text = FactT(f.fact, f.type_arg, f.subjects).text()
+                out.append(Diagnostic(f.span, m.name, f"{Rule.facts.value}: the body of "
+                                      f"{m.name} does not compute {text} as a fact "
+                                      f"{f.fact.value} definition states it"))
+    for x in program.externs.values():
+        if x.c is None:
+            continue
+        review = " ".join(e.text for e in x.c.evidence if e.key == "review")
+        for f in x.test:
+            text = FactT(f.fact, f.type_arg, f.subjects).text()
+            if f.fact in lays.facts and text not in review:
+                out.append(Diagnostic(f.span, x.name, f"{Rule.facts.value}: {x.name} "
+                                      f"establishes {text}, which is defined over fields: "
+                                      "its review evidence names it"))
+    return out
 
 
 def check_families(program: Program, broken: set[str]) -> list[Diagnostic]:
@@ -782,6 +855,10 @@ def value(w: Walk, st: State, e: Expr, want: Type | None = None,
         return e.name
     if isinstance(e, (Nat, BoolLit)):
         return None
+    if isinstance(e, FieldRef):
+        if e.index is not None:
+            value(w, st, e.index)
+        return None
     if isinstance(e, SpanLit):
         vid = name or w.temp(e.span, "span")
         for item in e.items:
@@ -874,6 +951,9 @@ def call_value(w: Walk, st: State, e: Call, name: str | None) -> str | None:
         recipes = [value(w, st, arg) for arg in e.args[1:]]
         check_entry(w, st, e, recipes)
         return vid
+    if e.callee in rop_layouts.FIELD_OPS:
+        field_op(w, st, e, vid)
+        return vid
     callee = w.program.externs.get(e.callee) or w.program.macros.get(e.callee)
     assert callee is not None and isinstance(callee.result, Returns)
     args = [value(w, st, a) for a in e.args]
@@ -886,6 +966,54 @@ def call_value(w: Walk, st: State, e: Call, name: str | None) -> str | None:
         st.refs[vid] = Ref(kind, e.span, f"{e.callee}(...)")
     ensure(w, st, callee, RESULT_CASE, args, [vid])
     return vid
+
+
+def field_op(w: Walk, st: State, e: Call, vid: str) -> None:
+    """A field load or store, a typed view, a feedback load, a static type
+    object or a compare (jit.md §3.2)"""
+    lays = w.program.layouts
+    args = [value(w, st, a) for a in e.args]
+    what = f"{e.callee} {', '.join(expr_text(a) for a in e.args)}"
+    if e.callee == LOAD_FIELD:
+        ref = e.args[1]
+        assert isinstance(ref, FieldRef)
+        use_effect(w, st, Effect.reads, e.span, what, frozenset((ref.path,)))
+        f = lays.field(ref.layout, ref.field)
+        t = rop_layouts.access_type(f.kind, ref.index is not None) if f else None
+        if t is not None and ref_kind(t) is not None or isinstance(t, LayoutType):
+            # A borrow of what the field holds: it dies when the field is written
+            st.refs[vid] = Ref(RefKind.interior, e.span, what)
+    elif e.callee == STORE_FIELD:
+        ref = e.args[1]
+        assert isinstance(ref, FieldRef)
+        written = frozenset((ref.path,))
+        set_action(w, st, e.span, what, adaptation=False)
+        use_effect(w, st, Effect.writes, e.span, what, written)
+        v = args[2]
+        if v is not None and (v in st.live or v in st.gone):
+            take(w, st, v, e.span, what)
+            # An owner word's old owner comes back to the writer
+            st.live[vid] = Token(e.span, f"the old owner of {ref.path}")
+        kill(w, st, frozenset({Effect.writes}), e.span, what, written)
+    elif e.callee == AS:
+        src = args[0]
+        target = e.args[1]
+        assert isinstance(target, Name)
+        lay = lays.by_name.get(target.name)
+        if src is not None:
+            st.alias[vid] = src
+            if src in st.refs:
+                st.refs[vid] = st.refs[src]
+            if src in st.dead:
+                st.dead[vid] = st.dead[src]
+            if lay is not None and lay.exact is not None:
+                need = FactT(Fact.exact, lay.exact, (st.canonical(src),))
+                if not st.has(need):
+                    w.report(e.span, Rule.facts, f"{what} requires exact<{lay.exact.name}>"
+                             f"({expr_text(e.args[0])}), which no dominating fact proves")
+    elif e.callee == FB_LOAD:
+        if args[0] is not None and args[0] in w.fb and isinstance(e.args[1], Name):
+            w.feedback.append((AccessMode.read, f"entry.{e.args[1].name}", e.span, what))
 
 
 def copy_facts(st: State, src: str | None, dst: str, heap: bool = True) -> None:
@@ -905,16 +1033,30 @@ def set_action(w: Walk, st: State, span: SrcSpan, what: str, adaptation: bool) -
         st.commit = (span, what)
 
 
-def use_effect(w: Walk, st: State, e: Effect, span: SrcSpan, what: str) -> None:
-    w.effects.append((e, span, what))
+def use_effect(w: Walk, st: State, e: Effect, span: SrcSpan, what: str,
+               fields: frozenset[str] | None = None) -> None:
+    w.effects.append((e, fields, span, what))
 
 
-def kill(st: State, effects: frozenset[Effect], span: SrcSpan, what: str) -> None:
-    """Heap facts and interior borrows die at a heap kill; computed control
-    values and the facts of values left in homes die at reentry; borrows of
-    a home die when the frame is left.  A borrow of a home that survives
-    reentry keeps the value facts of what it read, apart from the home,
-    which may now hold another value."""
+def survives(w: Walk, f: FactT, written: frozenset[str] | None) -> bool:
+    """Whether a fact survives a write of the alias classes `written`
+    (None: every field): a defined fact unless the write meets the fields
+    of its definitions, an undefined one unless it is a heap fact"""
+    fields = w.kills_of(f.fact)
+    if fields is None:
+        return f.fact not in HEAP_FACTS
+    return not rop_layouts.meets(written, fields)
+
+
+def kill(w: Walk, st: State, effects: frozenset[Effect], span: SrcSpan, what: str,
+         written: frozenset[str] | None = None) -> None:
+    """Interior borrows die at a heap kill, and facts at a write of the
+    fields they are defined over (`written`: the alias classes of a
+    `writes`, None for every field; reentry writes every field); computed
+    control values and the facts of values left in homes die at reentry;
+    borrows of a home die when the frame is left.  A borrow of a home that
+    survives reentry keeps the value facts of what it read, apart from the
+    home, which may now hold another value."""
     killing = effects & KILLS
     if not killing:
         return
@@ -929,7 +1071,9 @@ def kill(st: State, effects: frozenset[Effect], span: SrcSpan, what: str) -> Non
             if canon in homes:
                 del st.alias[n]
                 copy_facts(st, canon, n, heap=False)
-    st.facts = {f for f in st.facts if f.fact not in HEAP_FACTS
+    if reentry:
+        written = None
+    st.facts = {f for f in st.facts if survives(w, f, written)
                 and not (reentry and any(s in homes for s in f.subjects))}
     for n, ref in st.refs.items():
         if n in st.dead:
@@ -995,8 +1139,8 @@ def apply_call(w: Walk, st: State, callee: Callee, exprs: tuple[Expr, ...],
             for item in items:
                 if isinstance(item, Name):
                     spend(w, st, item.name, item.span, what)
-    for e in sorted(effects, key=lambda x: x.value):
-        use_effect(w, st, e, span, what)
+    for d in sorted(c.effects, key=lambda x: x.effect.value):
+        use_effect(w, st, d.effect, span, what, frozenset(d.fields) if d.fields else None)
     if callee.name == MARK_DEPARTURE and st.marked is None:
         st.marked = (span, what)
     if effects - {Effect.reads}:
@@ -1008,7 +1152,7 @@ def apply_call(w: Walk, st: State, callee: Callee, exprs: tuple[Expr, ...],
            for p in callee.params):
         for acc in c.feedback:
             w.feedback.append((acc.mode, acc.field, span, what))
-    kill(st, effects, span, what)
+    kill(w, st, effects, span, what, written_fields(c))
 
 
 def spend(w: Walk, st: State, name: str, span: SrcSpan, what: str) -> None:
@@ -1046,7 +1190,7 @@ def condition(w: Walk, st: State, e: Expr) -> tuple[str | None, list[FactT]]:
     vid = value(w, st, e)
     if not isinstance(e, Call):
         return vid, []
-    row = w.program.externs.get(e.callee)
+    row = w.program.externs.get(e.callee) or w.program.macros.get(e.callee)
     if row is None or not row.test:
         return vid, []
     names = {p.name: arg for p, arg in zip(row.params, e.args)}
@@ -1327,7 +1471,7 @@ def do_publish(w: Walk, st: State, s: Publish) -> None:
         tmp = State(facts=set(st.facts), alias=st.alias)
         copy_facts(tmp, vid, target, heap=False)
         values[target] = {f for f in tmp.facts if f.subjects == (target,)}
-    kill(st, effects, s.span, what)
+    kill(w, st, effects, s.span, what)
     for target in list(published) + vacated + [b.target for b in vectors]:
         dst = st.homes.get(target + "/dst")
         if dst is not None and dst.state == Home.defined:
@@ -1708,12 +1852,12 @@ def macro_exit(w: Walk, st: State, t: Exit, args: list[str | None]) -> None:
 # Coverage
 
 def check_coverage(w: Walk) -> None:
-    declared = w.contract.effect_set
     shown = ", ".join(effect_text(e) for e in w.contract.effects)
-    for e, span, what in w.effects:
-        if not covered(declared, e):
-            w.report(span, Rule.effects, f"{what} may {e.value}, which effects({shown}) "
-                     "does not declare")
+    for e, fields, span, what in w.effects:
+        if not fields_covered(w.contract.effects, e, fields):
+            on = f" {', '.join(sorted(fields))}" if fields else ""
+            w.report(span, Rule.effects, f"{what} may {e.value}{on}, which "
+                     f"effects({shown}) does not declare")
     accesses = [(a.mode, a.field) for a in w.contract.feedback]
     fshown = ", ".join(f"{a.mode.value}({a.field})" for a in w.contract.feedback)
     for mode, name, span, what in w.feedback:

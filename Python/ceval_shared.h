@@ -875,10 +875,9 @@ _PyRop_FunctionVersion(PyValueBorrow fn, const _PyFbCall *fb)
  * else is out of line.  The shared entry has no fields of its own to
  * write. */
 static inline void
-_PyRop_RecordCallTarget(PyValueBorrow fn, const _PyFbCall *entry)
+_PyRop_RecordCallTarget(PyValueBorrow fn, _PyFbCall *entry)
 {
-    // The generated signature takes every entry as const; this one writes
-    _PyFbCallTarget *seen = &((_PyFbCall *)entry)->seen;
+    _PyFbCallTarget *seen = &entry->seen;
     if (entry->h.kind != FB_CALL) {
         return;
     }

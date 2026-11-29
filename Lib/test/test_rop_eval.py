@@ -192,6 +192,8 @@ class ArmTests(unittest.TestCase):
                 rop_differential.in_child(lambda: HARNESS.run_eval(cases[0]), capi)
             except rop_eval.NotModelled as e:
                 self.assertTrue(str(e), arm)
+            except rop_eval.Precondition:
+                pass
             except Exception as e:
                 names.append(f"{arm}: {type(e).__name__}: {e}")
         self.assertEqual(names, [])

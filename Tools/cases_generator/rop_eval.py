@@ -253,6 +253,8 @@ def holds(cx, fact: Fact, w: int, type_arg=None) -> bool:
         return is_inline_int(cx, w) or is_inline_float(cx, w)
     if fact is Fact.tagged_index:
         return is_tagged_index(cx, w)
+    if fact is Fact.outside_i51:
+        return not (-(1 << 50) <= s64(w) < (1 << 50))
     if fact is Fact.exact:
         return exact_type(type_arg.value)(cx, w)
     raise NotModelled(f"the fact {fact.value}")

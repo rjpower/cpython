@@ -159,6 +159,7 @@ class Kind(enum.Enum):
     FIELD_D = "_JIT_D"
     CONTINUE = "_JIT_CONTINUE"
     TARGET = "_JIT_TARGET"
+    COUNTER = "_JIT_COUNTER"    # a backedge's counter slot (Python/trace_manager.c)
     SWITCH = "_JIT_SWITCH"
     REDIRECT = "_JIT_REDIRECT"
     AGAIN = "_JIT_AGAIN"
@@ -208,6 +209,11 @@ EXIT_HOLES: dict[str, frozenset[Kind]] = {
     "yield": frozenset({Kind.SWITCH}),
     "exit": frozenset(),
 }
+
+# The arms whose stencil counts backedges for the trace manager
+# (ROP_JIT_WARM, Python/jit_stencils.c), which no declaration states: the
+# emitter binds the hole only for a Jump_Warm copy
+COUNTER_ARMS = frozenset({"Jump_Warm", "Resume_Warm"})
 
 # The holes that any arm may have, whatever it declares
 FREE_HOLES = frozenset({Kind.EXTERN, Kind.TPOFF, Kind.PART, Kind.SUPPORT})
@@ -369,9 +375,11 @@ def declarations(elf: Elf) -> dict[str, tuple[str | None, frozenset[str], frozen
     return decls
 
 
-def allowed(decl: tuple[str | None, frozenset[str], frozenset[str]]) -> frozenset[Kind]:
+def allowed(name: str, decl: tuple[str | None, frozenset[str], frozenset[str]]) -> frozenset[Kind]:
     generic, fields, exits = decl
     kinds = set(FREE_HOLES)
+    if name in COUNTER_ARMS:
+        kinds.add(Kind.COUNTER)
     kinds |= {k for k, f in FIELDS.items() if f in fields}
     for e in exits:
         kinds |= EXIT_HOLES[e]
@@ -632,7 +640,7 @@ class Reader:
                         continue
                     holes.append(Hole(2, table_at[(sec, start)] + r.offset - start, Kind.PART,
                                       Patch.REL32, self.offset_in(r), target=target))
-        ok = allowed(decl)
+        ok = allowed(name, decl)
         for h in holes:
             if h.kind not in ok:
                 self.refuse(name, f"hole {h.kind.name} at {PARTS[h.part]}+{h.offset:#x} "
@@ -683,6 +691,11 @@ class Reader:
                     self.refuse(where, f"field hole {sym.name} outside a lea disp32(%rip)")
                     return None
                 return Hole(part, r.offset, kind, Patch.VALUE32, r.addend)
+            if kind is Kind.COUNTER:
+                if t != Reloc.R_X86_64_PC32 or is_call_or_branch(code, r.offset):
+                    self.refuse(where, f"counter hole {sym.name} is not a rip-relative operand")
+                    return None
+                return Hole(part, r.offset, kind, Patch.REL32, r.addend)
             if not is_branch(code, r.offset):
                 self.refuse(where, f"exit hole {sym.name} outside a jmp or jcc rel32")
                 return None

@@ -714,7 +714,7 @@ class FrameTraceTests(unittest.TestCase):
             with self.subTest(n=n):
                 result, t = self.run_h([], n=n)
                 self.assertEqual(result, (n, None))
-                self.assertEqual(sum(capi.trace_info(t)["exits"]), 1)
+                self.assertEqual(sum(capi.trace_code_info(t)["exits"]), 1)
 
     def test_inline_int_home(self):
         result, _ = self.run_h([I("trace.Const", imm=-7 * S, rep="scaled")])
@@ -759,7 +759,7 @@ class FrameTraceTests(unittest.TestCase):
         ])
         # A stress mode may take the call's exit (exit 0), before the int
         # exists
-        boxed = capi.trace_info(t)["exits"][0] == 0
+        boxed = capi.trace_code_info(t)["exits"][0] == 0
         self.assertEqual(result, (10, 2**62 if boxed else None))
 
     def test_release_closed(self):
@@ -807,7 +807,7 @@ class FrameTraceTests(unittest.TestCase):
         self.assertEqual(entered, 1)
         self.assertEqual(result[:2], ("caught", 42))
         self.assertIn("BaseException", result[2])
-        self.assertEqual(capi.trace_info(t)["exits"], [1, 0])
+        self.assertEqual(capi.trace_code_info(t)["exits"], [1, 0])
 
 
 class PerfMapTests(unittest.TestCase):
@@ -884,7 +884,7 @@ class ModeTests(unittest.TestCase):
                 ins, snaps, head, jump = m.loop_trace([])
                 t = c.trace_compile(ins, snaps, m.h.__code__, head)
                 assert c.trace_run(t, m.h, jump, (n, None, 1.0))[0] == (n, None)
-                exits = c.trace_info(t)["exits"]
+                exits = c.trace_code_info(t)["exits"]
                 seen.update(k for k, v in enumerate(exits) if v)
             print(c.trace_stress_mode(), sorted(seen))
         """)

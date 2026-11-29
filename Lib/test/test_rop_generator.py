@@ -16,9 +16,11 @@ with test_tools.imports_under_tool("cases_generator"):
     import handler_table
     import rop_catalog
     import rop_check
+    import rop_expand
     import rop_generator
     import rop_model
     import rop_print
+    import rop_record
     import rop_syntax
     import rop_verify
 
@@ -675,6 +677,66 @@ arm py.F.A split
         self.assertEqual([c.freq for c in x.result.cases],
                          [rop_model.Freq.normal, rop_model.Freq.cold])
         self.assertIn("cases(fits(%s: I64), cold big(%w: I64))", printed(parsed, x))
+
+
+class PathLogTests(unittest.TestCase):
+    """What the path log records of each arm (rop_record): the operands its
+    guards test, and the leaf cases that write a case trail"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.program = rop_verify.load(
+            sorted((ROOT / "Python" / "register_ops").rglob("*.rop")))
+        assert not cls.program.diagnostics
+
+    def logged(self, arm):
+        return [(o.operand, o.shape)
+                for o in rop_record.logged_operands(self.program, self.program.arms[arm])]
+
+    def trails(self, arm):
+        return rop_record.arm_trail_edges(self.program, self.program.arms[arm])
+
+    def test_logged_operands(self):
+        cases = {
+            "Add.Int": [("x", False), ("y", False)],
+            "GetAttr.Shape": [("obj", True)],
+            "ForIter.Range": [("pair", False)],
+            # A jump tests nothing; a destination is never logged
+            "Jump.Poll": [],
+        }
+        for arm, expected in cases.items():
+            with self.subTest(arm=arm):
+                self.assertEqual(self.logged(arm), expected)
+
+    def test_every_arm_fits_an_entry(self):
+        for arm in self.program.arms.values():
+            ops = rop_record.logged_operands(self.program, arm)
+            self.assertLessEqual(len(ops), rop_record.LOG_OPERANDS, arm.name)
+
+    def test_case_trails(self):
+        # Both cases of the first probe go on to the next word
+        self.assertEqual(sorted(case for _, case in self.trails("GetItem.Dict")),
+                         ["absent", "hit"])
+        self.assertEqual(sorted(self.trails("GetItem.Dict").values()), [0, 1])
+        # Distinguished by tags and the edge alone
+        self.assertEqual(self.trails("Add.Int"), {})
+        self.assertEqual(self.trails("Jump.Warm"), {})
+        # Adaptation (a leaf that writes feedback) is never compiled
+        trailed = set()
+        for arm in self.program.arms.values():
+            blocks = rop_expand.flatten(self.program, arm).blocks
+            trailed |= {blocks[label].term.callee for label, _ in self.trails(arm.name)}
+        self.assertNotIn("install", trailed)
+        self.assertIn("dict_first_probe", trailed)
+
+    def test_generated_trail_writes(self):
+        out = io.StringIO()
+        rop_generator.write_cases(out, products(), [])
+        text = out.getvalue()
+        body = text[text.index("TARGET(GetItem_Dict)"):]
+        body = body[:body.index("TARGET(", 10)]
+        self.assertIn("IR_LOG_CASE(0);", body)
+        self.assertIn("IR_LOG_CASE(1);", body)
 
 
 class HomeStateTests(unittest.TestCase):

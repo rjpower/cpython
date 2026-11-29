@@ -34,6 +34,7 @@
 #include "pycore_rop_metadata.h"  // _PyRop_Arms
 #include "pycore_interpframe.h"   // _PyFrame_GetFunction()
 #include "pycore_jit.h"           // _PyJitUnit
+#include "pycore_trace.h"         // _PyTraceManager
 #include "pycore_rop_metadata.h"  // _PyRop_Arms
 #include "pycore_rop_rows.h"      // _PyFrame_ApplyRecipe()
 #include "pycore_lock.h"          // PyEvent_WaitTimed()
@@ -5902,7 +5903,292 @@ jit_compile(PyObject *self, PyObject *code_object)
 #endif
 }
 
+#ifdef _PY_JIT_SUPPORTED
+
+/* The trace manager's test hooks (Python/trace_manager.c): a recorder that
+ * accepts or declines, and a null trace, until the recorder and the backend
+ * land. */
+static int trace_recorder_accepts;
+static Py_ssize_t null_trace_freed;
+
+static int
+test_start_recording(PyThreadState *tstate, _PyInterpreterFrame *frame,
+                     _PyInstr *target, _PyTraceEntry *entry)
+{
+    return trace_recorder_accepts;
+}
+
+typedef struct {
+    _PyTrace base;
+    const _PyIRWord *words[8];
+} NullTrace;
+
+static void
+free_null_trace(_PyTrace *trace)
+{
+    null_trace_freed++;
+    PyMem_RawFree(trace);
+}
+
+static _PyTraceEntry *
+trace_entry_of(PyObject *code, PyObject *word)
+{
+    if (!PyCode_Check(code)) {
+        PyErr_SetString(PyExc_TypeError, "expected a code object");
+        return NULL;
+    }
+    unsigned long w = PyLong_AsUnsignedLong(word);
+    if (w == (unsigned long)-1 && PyErr_Occurred()) {
+        return NULL;
+    }
+    _PyCodeExec *exec = _PyCode_GetExec((PyCodeObject *)code);
+    if (exec == NULL) {
+        return NULL;
+    }
+    _PyTraceEntry *entry = _PyTrace_Lookup(_PyInterpreterState_GET(), exec, (uint32_t)w);
+    if (entry == NULL) {
+        PyErr_SetString(PyExc_LookupError, "no trace table entry for the word");
+    }
+    return entry;
+}
+
+/* trace_info() -> (mode, t_loop, dead traces, freed null traces) */
+static PyObject *
+trace_info(PyObject *self, PyObject *Py_UNUSED(ignored))
+{
+    _PyTraceManager *mgr = _PyInterpreterState_GET()->ceval.trace;
+    Py_ssize_t dead = 0;
+    for (_PyTrace *t = mgr->dead; t != NULL; t = t->older) {
+        dead++;
+    }
+    return Py_BuildValue("(iiin)", mgr->mode, (int)mgr->t_loop, (int)dead, null_trace_freed);
+}
+
+/* trace_configure(t_loop, recorder): t_loop is the threshold of entries
+ * made from now on; recorder is "none", "accept" or "decline" */
+static PyObject *
+trace_configure(PyObject *self, PyObject *args)
+{
+    int t_loop;
+    const char *recorder;
+    if (!PyArg_ParseTuple(args, "is", &t_loop, &recorder)) {
+        return NULL;
+    }
+    _PyTraceManager *mgr = _PyInterpreterState_GET()->ceval.trace;
+    mgr->t_loop = t_loop;
+    if (strcmp(recorder, "none") == 0) {
+        mgr->start = NULL;
+    }
+    else if (strcmp(recorder, "accept") == 0 || strcmp(recorder, "decline") == 0) {
+        mgr->start = test_start_recording;
+        trace_recorder_accepts = recorder[0] == 'a';
+    }
+    else {
+        PyErr_SetString(PyExc_ValueError, "recorder: none, accept or decline");
+        return NULL;
+    }
+    Py_RETURN_NONE;
+}
+
+/* trace_entries(code) -> [(word, state, aborts, threshold, linked, has_trace, count)] */
+static PyObject *
+trace_entries(PyObject *self, PyObject *code)
+{
+    if (!PyCode_Check(code)) {
+        PyErr_SetString(PyExc_TypeError, "expected a code object");
+        return NULL;
+    }
+    _PyCodeExec *exec = _PyCode_GetExec((PyCodeObject *)code);
+    if (exec == NULL) {
+        return NULL;
+    }
+    _PyTraceManager *mgr = _PyInterpreterState_GET()->ceval.trace;
+    PyObject *list = PyList_New(0);
+    for (Py_ssize_t i = 0; list != NULL && i < mgr->nbuckets; i++) {
+        for (_PyTraceEntry *e = mgr->buckets[i]; e != NULL; e = e->next) {
+            if (e->exec != exec) {
+                continue;
+            }
+            PyObject *item = Py_BuildValue(
+                "(IiiiiOi)", e->word, (int)e->state, (int)e->aborts, (int)e->threshold,
+                (int)e->linked, e->trace != NULL ? Py_True : Py_False,
+                e->site.slot != NULL ? (int)e->site.slot->count : -1);
+            if (item == NULL || PyList_Append(list, item) < 0) {
+                Py_XDECREF(item);
+                Py_CLEAR(list);
+                break;
+            }
+            Py_DECREF(item);
+        }
+    }
+    if (list != NULL && PyList_Sort(list) < 0) {
+        Py_CLEAR(list);
+    }
+    return list;
+}
+
+static PyObject *
+trace_abort(PyObject *self, PyObject *args)
+{
+    PyObject *code, *word, *residual = Py_None;
+    if (!PyArg_ParseTuple(args, "OO|O", &code, &word, &residual)) {
+        return NULL;
+    }
+    _PyTraceEntry *entry = trace_entry_of(code, word);
+    if (entry == NULL) {
+        return NULL;
+    }
+    _PyCodeExec *res = NULL;
+    if (residual != Py_None) {
+        res = _PyCode_GetExec((PyCodeObject *)residual);
+        if (res == NULL) {
+            return NULL;
+        }
+    }
+    _PyTrace_Abort(_PyInterpreterState_GET(), entry, _PyTRACE_ABORT_RECORDING, res);
+    Py_RETURN_NONE;
+}
+
+/* trace_install_null(code, word, inlined=()): link a null trace, which
+ * counts its entries and goes on at the target, for the root and the
+ * inlined codes */
+static PyObject *
+trace_install_null(PyObject *self, PyObject *args)
+{
+    PyObject *code, *word, *inlined = NULL;
+    if (!PyArg_ParseTuple(args, "OO|O", &code, &word, &inlined)) {
+        return NULL;
+    }
+    _PyTraceEntry *entry = trace_entry_of(code, word);
+    if (entry == NULL) {
+        return NULL;
+    }
+    NullTrace *trace = PyMem_RawCalloc(1, sizeof(*trace));
+    if (trace == NULL) {
+        return PyErr_NoMemory();
+    }
+    trace->base.entry = _PyTrace_NullEntryFn();
+    trace->base.free = free_null_trace;
+    trace->base.words = trace->words;
+    trace->words[trace->base.nwords++] = entry->exec->words;
+    if (inlined != NULL) {
+        Py_ssize_t n = PySequence_Size(inlined);
+        for (Py_ssize_t i = 0; i < n && trace->base.nwords < 8; i++) {
+            PyObject *c = PySequence_GetItem(inlined, i);
+            _PyCodeExec *e = c != NULL && PyCode_Check(c)
+                ? _PyCode_GetExec((PyCodeObject *)c) : NULL;
+            Py_XDECREF(c);
+            if (e == NULL) {
+                PyMem_RawFree(trace);
+                if (!PyErr_Occurred()) {
+                    PyErr_SetString(PyExc_TypeError, "inlined: expected code objects");
+                }
+                return NULL;
+            }
+            trace->words[trace->base.nwords++] = e->words;
+        }
+    }
+    _PyTrace_Install(_PyInterpreterState_GET(), entry, &trace->base);
+    Py_RETURN_NONE;
+}
+
+/* trace_start(code, word): act as the recorder started at the entry */
+static PyObject *
+trace_start(PyObject *self, PyObject *args)
+{
+    PyObject *code, *word;
+    if (!PyArg_ParseTuple(args, "OO", &code, &word)) {
+        return NULL;
+    }
+    _PyTraceEntry *entry = trace_entry_of(code, word);
+    if (entry == NULL) {
+        return NULL;
+    }
+    entry->state = _PyTRACE_RECORDING;
+    Py_RETURN_NONE;
+}
+
+static PyObject *
+trace_unlink(PyObject *self, PyObject *args)
+{
+    PyObject *code, *word;
+    int cause;
+    if (!PyArg_ParseTuple(args, "OOi", &code, &word, &cause)) {
+        return NULL;
+    }
+    _PyTraceEntry *entry = trace_entry_of(code, word);
+    if (entry == NULL) {
+        return NULL;
+    }
+    _PyTrace_Unlink(_PyInterpreterState_GET(), entry, (_PyTraceUnlink)cause);
+    Py_RETURN_NONE;
+}
+
+/* trace_arm(code, word, threshold): the entry counts from threshold */
+static PyObject *
+trace_arm(PyObject *self, PyObject *args)
+{
+    PyObject *code, *word;
+    int threshold;
+    if (!PyArg_ParseTuple(args, "OOi", &code, &word, &threshold)) {
+        return NULL;
+    }
+    _PyTraceEntry *entry = trace_entry_of(code, word);
+    if (entry == NULL) {
+        return NULL;
+    }
+    entry->threshold = threshold;
+    if (entry->site.slot != NULL && entry->state == _PyTRACE_COUNTING) {
+        entry->site.slot->count = threshold;
+    }
+    Py_RETURN_NONE;
+}
+
+static PyObject *
+trace_null_entries(PyObject *self, PyObject *Py_UNUSED(ignored))
+{
+    return PyLong_FromUnsignedLongLong(_PyTrace_NullEntries());
+}
+
+static PyObject *
+trace_reclaim(PyObject *self, PyObject *Py_UNUSED(ignored))
+{
+    _PyJit_Reclaim(_PyInterpreterState_GET());
+    Py_RETURN_NONE;
+}
+
+static PyObject *
+trace_residual(PyObject *self, PyObject *code)
+{
+    if (!PyCode_Check(code)) {
+        PyErr_SetString(PyExc_TypeError, "expected a code object");
+        return NULL;
+    }
+    _PyCodeExec *exec = _PyCode_GetExec((PyCodeObject *)code);
+    if (exec == NULL) {
+        return NULL;
+    }
+    return PyBool_FromLong(exec->trace_flags & _PyTRACE_F_RESIDUAL);
+}
+
+#define TRACE_TEST_METHODS \
+    {"trace_info", trace_info, METH_NOARGS}, \
+    {"trace_configure", trace_configure, METH_VARARGS}, \
+    {"trace_entries", trace_entries, METH_O}, \
+    {"trace_abort", trace_abort, METH_VARARGS}, \
+    {"trace_install_null", trace_install_null, METH_VARARGS}, \
+    {"trace_start", trace_start, METH_VARARGS}, \
+    {"trace_arm", trace_arm, METH_VARARGS}, \
+    {"trace_unlink", trace_unlink, METH_VARARGS}, \
+    {"trace_null_entries", trace_null_entries, METH_NOARGS}, \
+    {"trace_reclaim", trace_reclaim, METH_NOARGS}, \
+    {"trace_residual", trace_residual, METH_O},
+#else
+#define TRACE_TEST_METHODS
+#endif
+
 static PyMethodDef module_functions[] = {
+    TRACE_TEST_METHODS
     {"jit_unit", jit_unit, METH_O},
     {"jit_compile", jit_compile, METH_O},
     {"jit_stats", jit_stats, METH_NOARGS},
@@ -6155,6 +6441,9 @@ module_exec(PyObject *module)
         return 1;
     }
     if (_PyTestInternalCapi_Init_TraceBackend(module) < 0) {
+        return 1;
+    }
+    if (_PyTestInternalCapi_Init_TraceRecord(module) < 0) {
         return 1;
     }
 

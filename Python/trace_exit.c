@@ -18,6 +18,7 @@
 #include "Python.h"
 #include "pycore_ceval.h"           // _PyEvalActivation
 #include "pycore_finalizer_queue.h" // _PyValue_XCloseDraining()
+#include "pycore_initconfig.h"      // _Py_get_xoption(), _Py_GetEnv()
 #include "pycore_interpframe.h"     // _PyFrame_JitEntries()
 #include "pycore_jit.h"
 #include "pycore_pystate.h"         // _PyThreadState_GET()
@@ -25,25 +26,38 @@
 #include "pycore_tstate.h"          // _PyThreadStateImpl
 #include "pycore_value.h"
 
-#include <stdlib.h>                 // getenv()
+#include <wchar.h>                  // wcscmp()
 
-_PyTraceMode
+/* -X trace, else PYTHON_TRACE, as the trace manager reads them
+ * (Python/trace_manager.c) */
+_PyTraceStress
 _PyTrace_StressMode(void)
 {
     static int mode = -1;
-    if (mode < 0) {
-        const char *value = getenv("PYTHON_TRACE");
-        if (value != NULL && strcmp(value, "exits") == 0) {
-            mode = _PyTRACE_MODE_EXITS;
-        }
-        else if (value != NULL && strcmp(value, "deopt") == 0) {
-            mode = _PyTRACE_MODE_DEOPT;
-        }
-        else {
-            mode = _PyTRACE_MODE_OFF;
-        }
+    if (mode >= 0) {
+        return (_PyTraceStress)mode;
     }
-    return (_PyTraceMode)mode;
+    mode = _PyTRACE_STRESS_OFF;
+    const PyConfig *config = &_PyInterpreterState_GET()->config;
+    const wchar_t *option = _Py_get_xoption(&config->xoptions, L"trace");
+    if (option != NULL) {
+        const wchar_t *sep = wcschr(option, L'=');
+        if (sep != NULL && wcscmp(sep + 1, L"exits") == 0) {
+            mode = _PyTRACE_STRESS_EXITS;
+        }
+        else if (sep != NULL && wcscmp(sep + 1, L"deopt") == 0) {
+            mode = _PyTRACE_STRESS_DEOPT;
+        }
+        return (_PyTraceStress)mode;
+    }
+    const char *value = _Py_GetEnv(config->use_environment, "PYTHON_TRACE");
+    if (value != NULL && strcmp(value, "exits") == 0) {
+        mode = _PyTRACE_STRESS_EXITS;
+    }
+    else if (value != NULL && strcmp(value, "deopt") == 0) {
+        mode = _PyTRACE_STRESS_DEOPT;
+    }
+    return (_PyTraceStress)mode;
 }
 
 #ifdef _PY_JIT_SUPPORTED
@@ -107,7 +121,7 @@ home_word(const _PyTraceExitHome *home, uint64_t bits)
 
 const void *
 _PyTrace_Exit(PyThreadState *tstate, _PyInterpreterFrame *frame,
-              _PyTraceCode *trace, uint32_t exit, _PyTraceExitState *state)
+              _PyCompiledTrace *trace, uint32_t exit, _PyTraceExitState *state)
 {
     assert(exit < trace->nexits);
     _PyTraceExitInfo *info = &trace->exits[exit];
@@ -187,7 +201,7 @@ _PyTrace_RefClose(uint64_t word)
 #define JMP_SIZE 5
 
 static struct {
-    _PyTraceCode *trace;
+    _PyCompiledTrace *trace;
     uint8_t *at;                    // the patched bytes of the copy
     uint8_t saved[JMP_SIZE];
     int entered;
@@ -206,12 +220,12 @@ _PyTrace_TestEnter(Py_IR_TAIL_PARAMS)
         /* JIT off: the exits go to the evaluator */
         _PyJit_Retire((_PyCodeExec *)frame->ir_words - 1);
     }
-    _PyIRTailFn entry = (_PyIRTailFn)armed.trace->entry;
+    _PyIRTailFn entry = (_PyIRTailFn)armed.trace->base.entry;
     Py_MUSTTAIL return entry(tstate, frame, next_instr, ir_word);
 }
 
 int
-_PyTrace_TestArm(_PyTraceCode *trace, _PyJitUnit *unit, uint32_t jump)
+_PyTrace_TestArm(_PyCompiledTrace *trace, _PyJitUnit *unit, uint32_t jump)
 {
     if (armed.at != NULL || jump >= unit->nwords || unit->entries[jump] == NULL) {
         return -1;

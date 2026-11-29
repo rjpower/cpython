@@ -16,6 +16,7 @@
 #include "pycore_jit_unwind.h"
 #include "pycore_pystate.h"         // _PyInterpreterState_GET()
 #include "pycore_rop_metadata.h"    // ROP_HANDLER_Resume_Warm
+#include "pycore_trace.h"           // _PyTrace_UnitPublished()
 
 #include <ctype.h>                  // isdigit()
 #include <errno.h>
@@ -119,7 +120,7 @@ static_assert(_PyJIT_EXIT_KINDS <= Py_ARRAY_LENGTH(((struct _ceval_state *)0)->j
 static void
 never_again(_PyCodeExec *exec)
 {
-    exec->jit_compiles = UINT16_MAX;
+    exec->jit_compiles = UINT8_MAX;
 }
 
 /* The code of exec may compile again: its compiles are under the cap, which
@@ -192,6 +193,9 @@ typedef struct {
      * (word_has_missed()), or none */
     placement miss;
     uint8_t stub;
+    /* The copy's backedge counter (Jump.Warm), taken from the trace
+     * manager's slab, or NULL */
+    _PyTraceSlot *slot;
 } word_copy;
 
 /* The hot part of stencil ends in jmp _JIT_CONTINUE: a copy that the next
@@ -268,6 +272,9 @@ bind_hole(const _PyJitCompiler *c, uint32_t i, const placement *pl,
             uintptr_t target = copy_of(c, static_target(c->words, i));
             return target ? target : dispatch;
         }
+        case _PyJit_HOLE_COUNTER:
+            assert(wc->slot != NULL);
+            return (uintptr_t)wc->slot;
         case _PyJit_HOLE_SWITCH: return dispatch;
         case _PyJit_HOLE_REDIRECT:
         case _PyJit_HOLE_AGAIN: return (uintptr_t)_PyEval_JitInterpret;
@@ -598,6 +605,93 @@ _PyJit_MarkWordChanged(_PyCodeExec *exec, const _PyInstr *instr, int forward)
     mark_stale(unit);
 }
 
+/* The hole of kind in a part of st, or NULL */
+static const _PyJitHole *
+find_hole(const _PyJitStencil *st, _PyJitHoleKind kind, int part)
+{
+    for (uint16_t k = 0; k < st->nholes; k++) {
+        if (st->holes[k].kind == kind && st->holes[k].part == part) {
+            return &st->holes[k];
+        }
+    }
+    return NULL;
+}
+
+/* Whether the copy counts its executions for the trace manager: only a
+ * Jump.Warm copy does, though the stencil of Resume.Warm shares the binding
+ * (a code's Resume.Warm heads compile as Resume.Poll) */
+static int
+counts_backedges(const _PyJitStencil *st)
+{
+    return find_hole(st, _PyJit_HOLE_COUNTER, _PyJit_PART_HOT) != NULL ||
+           find_hole(st, _PyJit_HOLE_COUNTER, _PyJit_PART_COLD) != NULL;
+}
+
+/* Take a slot for each counting copy, and make the unit's sites from them:
+ * the rel32 of the copy's jump is set once the copies are written */
+static int
+take_slots(_PyJitCompiler *c, _PyJitUnit *unit, PyInterpreterState *interp)
+{
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < c->nwords; i += _PyIR_WordLength(c->words[i])) {
+        const _PyJitStencil *st = c->copies[i].copy.stencil;
+        n += st != NULL && counts_backedges(st);
+    }
+    if (n == 0) {
+        return 0;
+    }
+    unit->sites = PyMem_RawCalloc(n, sizeof(unit->sites[0]));
+    if (unit->sites == NULL) {
+        return -1;
+    }
+    for (uint32_t i = 0; i < c->nwords; i += _PyIR_WordLength(c->words[i])) {
+        const _PyJitStencil *st = c->copies[i].copy.stencil;
+        if (st == NULL || !counts_backedges(st)) {
+            continue;
+        }
+        _PyTraceSlot *slot = _PyTrace_SlotAlloc(interp);
+        if (slot == NULL) {
+            return -1;
+        }
+        slot->count = INT32_MAX;
+        slot->word = i;
+        c->copies[i].slot = slot;
+        unit->sites[unit->nsites++].slot = slot;
+    }
+    return 0;
+}
+
+/* Give the unit's slots back and drop its sites */
+static void
+release_sites(PyInterpreterState *interp, _PyJitUnit *unit)
+{
+    for (uint32_t k = 0; k < unit->nsites; k++) {
+        _PyTrace_SlotFree(interp, unit->sites[k].slot);
+    }
+    PyMem_RawFree(unit->sites);
+    unit->sites = NULL;
+    unit->nsites = 0;
+}
+
+/* The jump of each site's copy: the rel32 of its one TARGET hole, which the
+ * trace manager rewrites to enter a trace */
+static int
+locate_jumps(_PyJitCompiler *c, _PyJitUnit *unit)
+{
+    for (uint32_t k = 0; k < unit->nsites; k++) {
+        const word_copy *wc = &c->copies[unit->sites[k].slot->word];
+        const _PyJitHole *h = find_hole(wc->copy.stencil, _PyJit_HOLE_TARGET,
+                                        _PyJit_PART_HOT);
+        if (h == NULL || h->offset < 1 ||
+            c->base[wc->copy.hot + h->offset - 1] != 0xE9)
+        {
+            return -1;
+        }
+        unit->sites[k].jump = c->base + wc->copy.hot + h->offset;
+    }
+    return 0;
+}
+
 /* The unit's code: each head word's copy, in word order (hot parts, then
  * cold parts), the generic copies that misses go to (hot parts, then cold
  * parts), the jump tables, the entry table, then the unwind info.  Fills
@@ -683,6 +777,10 @@ emit_unit(_PyJitCompiler *c, _PyJitUnit *unit)
     if (code_size > UINT32_MAX) {
         return 0;
     }
+    /* On failure the caller gives the slots back (compile()) */
+    if (take_slots(c, unit, _PyInterpreterState_GET()) < 0) {
+        return 0;
+    }
 
     /* The unwind info: every part's own rows, at its place, in the order of
      * the layout */
@@ -755,6 +853,10 @@ emit_unit(_PyJitCompiler *c, _PyJitUnit *unit)
     }
     memcpy(c->base + frame_offset, frame, frame_size);
     PyMem_RawFree(frame);
+    if (locate_jumps(c, unit) < 0) {
+        _PyJitMemory_Free(&unit->code);
+        return 0;
+    }
     if (_PyJitMemory_Seal(&unit->code) < 0) {
         _PyJitMemory_Free(&unit->code);
         return 0;
@@ -767,11 +869,18 @@ emit_unit(_PyJitCompiler *c, _PyJitUnit *unit)
 }
 
 static void
-free_unit(_PyJitUnit *unit)
+free_unit(PyInterpreterState *interp, _PyJitUnit *unit)
 {
     /* The unwinder reads the frame to forget it: deregister before freeing */
     _PyJitUnwind_Deregister(&unit->unwind);
     _PyJitMemory_Free(&unit->code);
+    if (interp != NULL) {
+        release_sites(interp, unit);
+    }
+    else {
+        /* The slab goes with the interpreter's manager */
+        PyMem_RawFree(unit->sites);
+    }
     PyMem_RawFree(unit->arms);
     PyMem_RawFree(unit);
 }
@@ -873,6 +982,7 @@ compile(PyCodeObject *code, _PyCodeExec *exec, _PyInterpreterFrame *evaluating)
         if (live != NULL) {
             publish(exec, live);
         }
+        release_sites(interp, unit);
         PyMem_RawFree(unit->arms);
         PyMem_RawFree(unit);
         return NULL;
@@ -883,6 +993,15 @@ compile(PyCodeObject *code, _PyCodeExec *exec, _PyInterpreterFrame *evaluating)
     _PyJitUnit *old = exec->jit_unit;
     exec->jit_unit = unit;
     publish(exec, unit);
+    /* The trace manager binds the new copies, and a trace linked at the
+     * old unit's copy moves to the new unit's */
+    if (old != NULL) {
+        _PyTrace_UnitSuperseded(interp, exec);
+    }
+    _PyTrace_UnitPublished(interp, exec, unit->sites, unit->nsites);
+    if (old != NULL) {
+        _PyTrace_UnitBound(interp, exec);
+    }
     /* The unit's name for gdb and for the perf map */
     char name[512] = "py::jit";
     PyObject *exc = PyErr_GetRaisedException();
@@ -1010,11 +1129,11 @@ _PyJit_Retire(_PyCodeExec *exec)
 }
 
 static void
-free_chain(_PyJitUnit *unit)
+free_chain(PyInterpreterState *interp, _PyJitUnit *unit)
 {
     while (unit != NULL) {
         _PyJitUnit *older = unit->older;
-        free_unit(unit);
+        free_unit(interp, unit);
         unit = older;
     }
 }
@@ -1114,7 +1233,7 @@ supersede(PyInterpreterState *interp, _PyJitUnit *unit,
     assert(unit->older == NULL);
     unit->superseded = 1;
     if (!may_run(interp, unit, evaluating)) {
-        free_unit(unit);
+        free_unit(interp, unit);
         return;
     }
     divert_all(unit);
@@ -1133,7 +1252,7 @@ reclaim(PyInterpreterState *interp, _PyInterpreterFrame *evaluating)
             continue;
         }
         *link = unit->older;
-        free_unit(unit);
+        free_unit(interp, unit);
     }
 }
 
@@ -1141,6 +1260,22 @@ void
 _PyJit_Reclaim(PyInterpreterState *interp)
 {
     reclaim(interp, NULL);
+    _PyTrace_Reclaim(interp);
+}
+
+int
+_PyJit_ThreadsMayRun(PyInterpreterState *interp, const _PyIRWord *const *words,
+                     Py_ssize_t nwords)
+{
+    if (in_departure_window(interp)) {
+        return 1;
+    }
+    for (Py_ssize_t i = 0; i < nwords; i++) {
+        if (frame_running(interp, words[i], NULL)) {
+            return 1;
+        }
+    }
+    return 0;
 }
 
 void
@@ -1156,9 +1291,10 @@ _PyJit_FreeUnits(_PyCodeExec *exec)
     PyThreadState *tstate = _PyThreadState_GET();
     if (tstate == NULL) {
         /* No thread runs Python */
-        free_chain(unit);
+        free_chain(NULL, unit);
         return;
     }
+    _PyTrace_CodeDied(tstate->interp, exec);
     /* A thread in a departure window may still run it: it waits on the
      * dead list (_PyJit_Reclaim()) */
     assert(unit->older == NULL);
@@ -1170,7 +1306,7 @@ _PyJit_FreeUnits(_PyCodeExec *exec)
 void
 _PyJit_FiniInterpreter(PyInterpreterState *interp)
 {
-    free_chain(interp->ceval.jit_dead);
+    free_chain(interp, interp->ceval.jit_dead);
     interp->ceval.jit_dead = NULL;
 }
 

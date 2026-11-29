@@ -317,8 +317,19 @@
         JUMP_TO_LABEL(process_error); \
     } while (0)
 /* The activation ends with the value V (INTERPRETER_EXIT, or an error that no
- * handler catches) */
-#define IR_EXIT(V) return (V)
+ * handler catches).  In the observing evaluator, the end of the recording
+ * activation ends its recording (Python/trace_record.c). */
+#if IR_OBSERVING && _Py_TRACE_RECORDING
+#  define IR_EXIT(V) \
+    do { \
+        if (((_PyThreadStateImpl *)tstate)->trace_recording) { \
+            _PyTrace_RecordExit(tstate); \
+        } \
+        return (V); \
+    } while (0)
+#else
+#  define IR_EXIT(V) return (V)
+#endif
 #define JUMP_TO_LABEL(name) IR_TAIL_GOTO(name)
 /* A specialisation deoptimises to its family head, which runs the word
  * again from its start. */
@@ -370,10 +381,23 @@ do { \
 
 
 /* Dispatch the word at next_instr.  The observing evaluator first tests
- * what monitoring observes at the word (observe_word,
- * Python/ceval_evaluator.h); the normal one never reads it.  The switch
- * word is no word of the code, and nothing observes it. */
-#if IR_OBSERVING
+ * what monitoring observes at the word and the thread's recording bit
+ * (observe_word, Python/ceval_evaluator.h): one load and one OR more than
+ * the observed test.  The normal one reads neither.  The switch word is no
+ * word of the code, and nothing observes or records it. */
+#if IR_OBSERVING && _Py_TRACE_RECORDING
+#define DISPATCH() \
+    { \
+        NEXTOPARG(); \
+        PRE_DISPATCH_GOTO(); \
+        if (opcode != IR_H_SWITCH && \
+            (_PyFrame_Observed(frame, next_instr) | \
+             ((_PyThreadStateImpl *)tstate)->trace_recording)) { \
+            JUMP_TO_LABEL(observe_word); \
+        } \
+        DISPATCH_GOTO(); \
+    }
+#elif IR_OBSERVING
 #define DISPATCH() \
     { \
         NEXTOPARG(); \
@@ -390,6 +414,21 @@ do { \
         PRE_DISPATCH_GOTO(); \
         DISPATCH_GOTO(); \
     }
+#endif
+
+/* A leaf's case edge whose outcome leaves no mark on the next word or the
+ * logged facts (Tools/cases_generator/rop_record.py): the observing
+ * evaluator appends K to the word's case trail while the thread records
+ * (Python/trace_record.c); every other compilation expands it to nothing. */
+#if IR_OBSERVING && _Py_TRACE_RECORDING
+#  define IR_LOG_CASE(K) \
+    do { \
+        if (Py_UNLIKELY(((_PyThreadStateImpl *)tstate)->trace_recording)) { \
+            _PyTrace_LogCase(tstate, (K)); \
+        } \
+    } while (0)
+#else
+#  define IR_LOG_CASE(K) ((void)0)
 #endif
 
 /* A monitoring callback redirected the frame (a debugger's f_lineno jump):

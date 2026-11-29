@@ -134,7 +134,7 @@ typedef struct {
     /* A compare whose flags the next instruction's guard reads */
     _PyTraceRef fused_value;
     int fused_cc;
-    _PyTraceCode *trace;
+    _PyCompiledTrace *trace;
 } compiler;
 
 #define SPILL_OFF 32
@@ -879,11 +879,11 @@ new_exit(compiler *c, uint16_t snap)
 static void
 stress_check(compiler *c, int e)
 {
-    if (c->stress == _PyTRACE_MODE_OFF ||
+    if (c->stress == _PyTRACE_STRESS_OFF ||
         c->ir->snaps[c->exits[e].snap].kind == _PyTRACE_SNAP_RAISE) {
         return;
     }
-    if (c->stress == _PyTRACE_MODE_EXITS) {
+    if (c->stress == _PyTRACE_STRESS_EXITS) {
         mov_imm(c, R11, (int64_t)(uintptr_t)&c->trace->stress_state->countdown);
         /* dec dword [r11] */
         rex(c, 0, 0, 0, R11, 0);
@@ -916,7 +916,7 @@ static void
 test_done(compiler *c, _PyTraceRef k, int cc)
 {
     const _PyTraceIR *ir = c->ir;
-    if (c->stress == _PyTRACE_MODE_OFF && c->uses[k] == 1 && (uint32_t)k + 1 < ir->nins &&
+    if (c->stress == _PyTRACE_STRESS_OFF && c->uses[k] == 1 && (uint32_t)k + 1 < ir->nins &&
         ir->ins[k + 1].op == _PyTRACE_OP_trace_Guard &&
         _PyTraceIR_Args(ir, &ir->ins[k + 1])[0] == k)
     {
@@ -1894,7 +1894,7 @@ exit_infos(compiler *c)
 }
 
 void
-_PyTraceCode_Free(_PyTraceCode *trace)
+_PyCompiledTrace_Free(_PyCompiledTrace *trace)
 {
     if (trace == NULL) {
         return;
@@ -1913,12 +1913,18 @@ _PyTraceCode_Free(_PyTraceCode *trace)
         Py_DECREF(trace->inlined[i]);
     }
     PyMem_RawFree(trace->inlined);
-    PyMem_RawFree(trace->words);
+    PyMem_RawFree((void *)trace->base.words);
     if (trace->stress_state != NULL) {
         PyMem_RawFree(trace->stress_state->taken);
         PyMem_RawFree(trace->stress_state);
     }
     PyMem_RawFree(trace);
+}
+
+static void
+free_base(_PyTrace *base)
+{
+    _PyCompiledTrace_Free((_PyCompiledTrace *)base);
 }
 
 /* The trace's name for gdb and the perf map */
@@ -1957,7 +1963,7 @@ free_compiler(compiler *c)
 static int
 place(compiler *c)
 {
-    _PyTraceCode *t = c->trace;
+    _PyCompiledTrace *t = c->trace;
     size_t frame_offset = _Py_SIZE_ROUND_UP(c->len, 8);
     size_t bound = 128 + (size_t)c->ncfi * 16;
     uint8_t *frame = PyMem_RawMalloc(bound);
@@ -1994,7 +2000,7 @@ place(compiler *c)
         compile_error(c, "the trace's code memory cannot be sealed");
         return -1;
     }
-    t->entry = base;
+    t->base.entry = base;
     _PyJitUnwind_Register(&t->unwind, &t->code, frame_offset, t->name);
     PyInterpreterState *interp = _PyInterpreterState_GET();
     if (interp->config.perf_profiling == 1) {
@@ -2003,7 +2009,7 @@ place(compiler *c)
     return 0;
 }
 
-_PyTraceCode *
+_PyCompiledTrace *
 _PyTrace_Compile(const _PyTraceIR *ir, PyCodeObject *root, uint32_t anchor)
 {
     char msg[256] = "";
@@ -2018,25 +2024,27 @@ _PyTrace_Compile(const _PyTraceIR *ir, PyCodeObject *root, uint32_t anchor)
     char name[512];
     trace_name(name, sizeof(name), root, anchor);
     size_t name_size = strlen(name) + 1;
-    _PyTraceCode *t = PyMem_RawCalloc(1, sizeof(_PyTraceCode) + name_size);
+    _PyCompiledTrace *t = PyMem_RawCalloc(1, sizeof(_PyCompiledTrace) + name_size);
     if (t == NULL) {
         PyErr_NoMemory();
         return NULL;
     }
     memcpy(t->name, name, name_size);
+    t->base.free = free_base;
     t->root = root;
     t->kernel = (uint8_t)ir->kernel;
-    t->stress = ir->kernel ? _PyTRACE_MODE_OFF : (uint8_t)_PyTrace_StressMode();
+    t->stress = ir->kernel ? _PyTRACE_STRESS_OFF : (uint8_t)_PyTrace_StressMode();
     if (root != NULL) {
-        t->words = PyMem_RawMalloc(sizeof(const _PyInstr *));
-        if (t->words == NULL) {
-            _PyTraceCode_Free(t);
+        const _PyIRWord **words = PyMem_RawMalloc(sizeof(const _PyIRWord *));
+        if (words == NULL) {
+            _PyCompiledTrace_Free(t);
             PyErr_NoMemory();
             return NULL;
         }
         _PyCodeExec *exec = _PyCode_GetExec(root);
-        t->words[0] = exec != NULL ? exec->words : NULL;
-        t->nwords = 1;
+        words[0] = exec != NULL ? exec->words : NULL;
+        t->base.words = words;
+        t->base.nwords = 1;
     }
     compiler c = {.ir = ir, .kernel = ir->kernel, .stress = t->stress, .msg = msg,
                   .msg_size = sizeof(msg), .loop = UINT32_MAX,
@@ -2060,7 +2068,7 @@ _PyTrace_Compile(const _PyTraceIR *ir, PyCodeObject *root, uint32_t anchor)
     if (!c.failed) {
         /* Exits are counted as they are emitted; the stress state's bytes
          * are one per guard, which bounds them */
-        if (t->stress != _PyTRACE_MODE_OFF) {
+        if (t->stress != _PyTRACE_STRESS_OFF) {
             t->stress_state = PyMem_RawCalloc(1, sizeof(*t->stress_state));
             if (t->stress_state != NULL) {
                 t->stress_state->taken = PyMem_RawCalloc(n + 1, 1);
@@ -2114,7 +2122,7 @@ _PyTrace_Compile(const _PyTraceIR *ir, PyCodeObject *root, uint32_t anchor)
     }
     free_compiler(&c);
     if (c.failed) {
-        _PyTraceCode_Free(t);
+        _PyCompiledTrace_Free(t);
         PyErr_Format(PyExc_ValueError, "trace does not compile: %s", msg);
         return NULL;
     }

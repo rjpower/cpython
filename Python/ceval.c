@@ -1484,6 +1484,8 @@ _PyEval_EvalFrameLoop(PyThreadState *tstate, _PyInterpreterFrame *frame, int thr
     /* The handler that returned, Return.External or exit_unwind_notrace,
      * left the entry frame */
     assert(tstate_impl->eval_activation == &activation);
+    /* The recorder ended any recording of this activation at its exit */
+    assert(tstate_impl->trace_activation != &activation);
     tstate_impl->eval_activation = activation.previous;
     goto leave;
 
@@ -1506,7 +1508,11 @@ leave:
      * thread's outermost activation is a point where the units of dead
      * codes may go (Python/jit.c, _PyJit_Reclaim()). */
     tstate_impl->jit_departing = activation.jit_departing;
-    if (activation.previous == NULL && tstate->interp->ceval.jit_dead != NULL) {
+    if (activation.previous == NULL &&
+        (tstate->interp->ceval.jit_dead != NULL ||
+         (tstate->interp->ceval.trace != NULL &&
+          tstate->interp->ceval.trace->dead != NULL)))
+    {
         _PyJit_Reclaim(tstate->interp);
     }
     assert(borrow->eval_floor == floor);

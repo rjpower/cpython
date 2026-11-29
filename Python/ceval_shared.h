@@ -13,6 +13,7 @@
 #include "pycore_finalizer_queue.h" // _PyFinalizerQueue_DrainPending()
 #include "pycore_function.h"      // FUNC_VERSION_FIRST_VALID
 #include "pycore_jit.h"           // _PyJitUnit
+#include "pycore_trace.h"         // _PyTraceManager, _PyTrace_RecordWord()
 #include "pycore_interpolation.h" // _PyInterpolation_BuildValue()
 #include "pycore_list.h"          // PyList_AppendValue()
 #include "pycore_long.h"
@@ -329,10 +330,12 @@ value_operation_refresh(PyThreadState *tstate, _PyInterpreterFrame *frame,
  * interpreter's functions (Python/ceval_tail.h). */
 
 /* Whether frame, which runs in the evaluator that observing names, goes on
- * in the other one: the one that its code's observed mark asks for.  A
- * generator frame does not leave the observing evaluator, since its return
- * goes on in its consumer through a completion (gen_return) in the evaluator
- * that it ran in, and the consumer may be observed. */
+ * in the other one: the one that its code's observed mark asks for, or the
+ * observing one for a frame of the activation that records a trace
+ * (pycore_trace.h).  A generator frame does not leave the observing
+ * evaluator, since its return goes on in its consumer through a completion
+ * (gen_return) in the evaluator that it ran in, and the consumer may be
+ * observed. */
 static inline bool
 _PyEval_SwitchesLoop(_PyInterpreterFrame *frame, int observing)
 {
@@ -348,6 +351,12 @@ _PyEval_SwitchesLoop(_PyInterpreterFrame *frame, int observing)
     if (_PyCode_IsObserved(_PyFrame_GetCode(frame))) {
         return !observing;
     }
+#if _Py_TRACE_RECORDING
+    _PyThreadStateImpl *impl = (_PyThreadStateImpl *)_PyThreadState_GET();
+    if (impl->trace_recording && impl->eval_activation == impl->trace_activation) {
+        return !observing;
+    }
+#endif
     return observing && frame->owner != FRAME_OWNED_BY_GENERATOR;
 }
 

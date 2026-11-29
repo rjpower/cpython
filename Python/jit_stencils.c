@@ -57,6 +57,10 @@ IR_JIT_FIELD_HOLE(HOME_B);
 IR_JIT_FIELD_HOLE(HOME_C);
 IR_JIT_FIELD_HOLE(HOME_D);
 
+/* A backedge's counter slot, in the interpreter's slab (Python/trace_manager.c);
+ * the emitter binds it to the slot that the unit took for the copy */
+extern _PyTraceSlot _JIT_COUNTER __attribute__((visibility("hidden")));
+
 #define IR_JIT_EXIT(NAME) \
     extern Py_IR_TAIL_CC __attribute__((visibility("hidden"))) \
     PyValue NAME(Py_IR_TAIL_PARAMS)
@@ -250,6 +254,23 @@ extern _Py_COLD_FUNCTION void _PyEval_CloseParked(PyThreadState *tstate);
  * is gone.  The exits into the evaluator close it. */
 #undef IR_MARK_DEPARTURE
 #define IR_MARK_DEPARTURE() (((_PyThreadStateImpl *)tstate)->jit_departing = 1)
+/* A backward jump's copy (Jump.Warm) counts its executions for the trace
+ * manager: the slot counts down, and at zero the manager decides what the
+ * loop does next (_PyEval_JitTraceHot(), Python/ceval_evaluator.h).  Under
+ * PYTHON_TRACE=off the slot is armed at its largest count. */
+extern Py_IR_TAIL_CC __attribute__((cold)) PyValue
+_PyEval_JitTraceHot(PyThreadState *, _PyInterpreterFrame *, _PyInstr *, _PyIRWord);
+#undef ROP_JIT_WARM
+#define ROP_JIT_WARM(TARGET) \
+    do { \
+        _PyInstr *rop_target = (TARGET); \
+        if (__builtin_expect(--_JIT_COUNTER.count == 0, 0)) { \
+            Py_MUSTTAIL return _PyEval_JitTraceHot(tstate, frame, rop_target, \
+                                                   (_PyIRWord)(uintptr_t)&_JIT_COUNTER); \
+        } \
+        IR_BRANCH(rop_target); \
+    } while (0)
+
 /* Compiled code is the unit: no warm-up event, no switch into it */
 #undef IR_JIT_EVENT_AT
 #define IR_JIT_EVENT_AT(NEXT) ((void)(NEXT))

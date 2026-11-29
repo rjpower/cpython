@@ -16,6 +16,7 @@
 #include "pycore_gc_verify.h"      // _PyGC_TRACE_CAPTURE_THREAD()
 #include "pycore_initconfig.h"    // _PyStatus_OK()
 #include "pycore_jit.h"           // _PyJit_FiniInterpreter()
+#include "pycore_trace.h"         // _PyTrace_FiniInterpreter(), _PyTrace_ClearThread()
 #include "pycore_long_value.h"    // _PyValue_AsLongLong()
 #include "pycore_pystats.h"       // _PyStats_InterpFini()
 #include "pycore_interpframe.h"   // _PyThreadState_HasStackSpace()
@@ -876,6 +877,7 @@ interpreter_clear(PyInterpreterState *interp, PyThreadState *tstate)
     interp->active_context_watchers = 0;
     /* The codes are gone, and no thread runs in a unit */
     _PyJit_FiniInterpreter(interp);
+    _PyTrace_FiniInterpreter(interp);
     // XXX Once we have one allocator per interpreter (i.e.
     // per-interpreter GC) we must ensure that all of the interpreter's
     // objects have been cleaned up at the point.
@@ -1756,6 +1758,9 @@ PyThreadState_Clear(PyThreadState *tstate)
 
     CLEAR_AND_DRAIN(((_PyThreadStateImpl *)tstate)->asyncio_running_loop);
     CLEAR_AND_DRAIN(((_PyThreadStateImpl *)tstate)->asyncio_running_task);
+#if _Py_TRACE_RECORDING
+    _PyTrace_ClearThread(tstate);
+#endif
 
 
     CLEAR_AND_DRAIN(tstate->dict);

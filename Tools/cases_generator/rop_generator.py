@@ -28,6 +28,7 @@ import ir_arms
 import rop_check
 import rop_eval_table
 import rop_trace_ops
+import rop_record
 import rop_verify
 import rop_layouts
 from rop_layouts import Layouts
@@ -1066,6 +1067,7 @@ typedef struct {
         out.write(f'    {{"{name}", {handler(name)}, ROP_FAMILY_{arm.family}, '
                   f'{int(name in p.lowered)}}},\n')
     out.write("};\n\n")
+    write_arm_log(out, p)
     out.write(f"static const _PyRopPoint _PyRop_Points[{len(p.points)}] = {{\n")
     for name, k in p.points.items():
         pt = prog.points[name]
@@ -1079,6 +1081,39 @@ typedef struct {
     write_selectors(out, prog)
     write_chain_roles(out, prog)
     out.write("#endif\n")
+
+
+def write_arm_log(out: TextIO, p: Products) -> None:
+    """The path log's table (rop_record): per arm, the operands whose facts
+    an entry logs and the number of its case-trail edges"""
+    out.write(f"""/* What the path log records of each arm's word (Python/trace_record.c,
+ * Tools/cases_generator/rop_record.py): the operands that its guards test,
+ * each by its position in the family and its field (bit offset and width
+ * in the image of the head and operand words), whether the arm guards its
+ * shape, and how many case-trail edges (IR_LOG_CASE) the arm has */
+#define ROP_LOG_OPERANDS {rop_record.LOG_OPERANDS}
+typedef struct {{
+    uint8_t position, offset, bits, shape;
+}} _PyRopLogOperand;
+
+typedef struct {{
+    uint8_t noperands;
+    uint8_t ncases;
+    _PyRopLogOperand operands[ROP_LOG_OPERANDS];
+}} _PyRopArmLog;
+
+static const _PyRopArmLog _PyRop_ArmLog[ROP_NUM_ARMS] = {{
+""")
+    for name, arm in p.program.arms.items():
+        ops = rop_record.logged_operands(p.program, arm)
+        ncases = (len(rop_record.arm_trail_edges(p.program, arm))
+                  if name in p.lowered and not arm.observes else 0)
+        items = "".join(f", {{{o.position}, {o.offset}, {o.bits}, {int(o.shape)}}}"
+                        for o in ops)
+        operands = f", {{{items[2:]}}}" if ops else ""
+        out.write(f"    [{handler(name)} - ROP_FIRST_HANDLER] = "
+                  f"{{{len(ops)}, {ncases}{operands}}},  /* {name} */\n")
+    out.write("};\n\n")
 
 
 def member_table(name: str) -> str:

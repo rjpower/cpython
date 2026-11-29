@@ -312,12 +312,12 @@ trace_verify(PyObject *module, PyObject *args)
     return PyUnicode_FromString(msg);
 }
 
-#define CAPSULE "_PyTraceCode"
+#define CAPSULE "_PyCompiledTrace"
 
 static void
 free_capsule(PyObject *capsule)
 {
-    _PyTraceCode_Free(PyCapsule_GetPointer(capsule, CAPSULE));
+    _PyCompiledTrace_Free(PyCapsule_GetPointer(capsule, CAPSULE));
 }
 
 /* trace_compile(instructions, snapshots, code=None, anchor=0) -> trace: a
@@ -341,7 +341,7 @@ trace_compile(PyObject *module, PyObject *args)
     if (ir == NULL) {
         return NULL;
     }
-    _PyTraceCode *trace = _PyTrace_Compile(
+    _PyCompiledTrace *trace = _PyTrace_Compile(
         ir, code == Py_None ? NULL : (PyCodeObject *)code, anchor);
     _PyTraceIR_Free(ir);
     if (trace == NULL) {
@@ -349,12 +349,12 @@ trace_compile(PyObject *module, PyObject *args)
     }
     PyObject *capsule = PyCapsule_New(trace, CAPSULE, free_capsule);
     if (capsule == NULL) {
-        _PyTraceCode_Free(trace);
+        _PyCompiledTrace_Free(trace);
     }
     return capsule;
 }
 
-static _PyTraceCode *
+static _PyCompiledTrace *
 trace_of(PyObject *capsule)
 {
     return PyCapsule_GetPointer(capsule, CAPSULE);
@@ -370,7 +370,7 @@ trace_kernel_run(PyObject *module, PyObject *args)
     if (!PyArg_ParseTuple(args, "OO", &capsule, &inputs)) {
         return NULL;
     }
-    _PyTraceCode *trace = trace_of(capsule);
+    _PyCompiledTrace *trace = trace_of(capsule);
     if (trace == NULL) {
         return NULL;
     }
@@ -401,7 +401,7 @@ trace_kernel_run(PyObject *module, PyObject *args)
         return NULL;
     }
     int (*fn)(const uint64_t *, uint64_t *) =
-        (int (*)(const uint64_t *, uint64_t *))trace->entry;
+        (int (*)(const uint64_t *, uint64_t *))trace->base.entry;
     int status = fn(in, out);
     /* A row that raised: its exception is the caller's to see */
     PyObject *exc = PyErr_GetRaisedException();
@@ -430,7 +430,7 @@ trace_run(PyObject *module, PyObject *args)
     if (!PyArg_ParseTuple(args, "OOIO!", &capsule, &func, &jump, &PyTuple_Type, &call_args)) {
         return NULL;
     }
-    _PyTraceCode *trace = trace_of(capsule);
+    _PyCompiledTrace *trace = trace_of(capsule);
     if (trace == NULL) {
         return NULL;
     }
@@ -460,11 +460,11 @@ trace_run(PyObject *module, PyObject *args)
     return Py_BuildValue("(Ni)", result, entered);
 }
 
-/* trace_info(trace) -> dict of the compiled trace */
+/* trace_code_info(trace) -> dict of the compiled trace */
 static PyObject *
-trace_info(PyObject *module, PyObject *capsule)
+trace_code_info(PyObject *module, PyObject *capsule)
 {
-    _PyTraceCode *trace = trace_of(capsule);
+    _PyCompiledTrace *trace = trace_of(capsule);
     if (trace == NULL) {
         return NULL;
     }
@@ -478,7 +478,7 @@ trace_info(PyObject *module, PyObject *capsule)
     return Py_BuildValue(
         "{s:s,s:K,s:K,s:I,s:N,s:i,s:i}",
         "name", trace->name,
-        "entry", (unsigned long long)(uintptr_t)trace->entry,
+        "entry", (unsigned long long)(uintptr_t)trace->base.entry,
         "size", (unsigned long long)trace->code.size,
         "frame_size", trace->frame_size,
         "exits", counts,
@@ -556,7 +556,7 @@ trace_take_word(PyObject *module, PyObject *arg)
 static PyObject *
 trace_stress_mode(PyObject *module, PyObject *Py_UNUSED(ignored))
 {
-    static const char *const MODES[] = {"off", "on", "always", "exits", "deopt"};
+    static const char *const MODES[] = {"off", "exits", "deopt"};
     return PyUnicode_FromString(MODES[_PyTrace_StressMode()]);
 }
 
@@ -565,7 +565,7 @@ static PyMethodDef test_methods[] = {
     {"trace_compile", trace_compile, METH_VARARGS},
     {"trace_kernel_run", trace_kernel_run, METH_VARARGS},
     {"trace_run", trace_run, METH_VARARGS},
-    {"trace_info", trace_info, METH_O},
+    {"trace_code_info", trace_code_info, METH_O},
     {"trace_op", trace_op, METH_O},
     {"trace_field", trace_field, METH_O},
     {"trace_take_word", trace_take_word, METH_O},

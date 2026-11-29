@@ -148,6 +148,9 @@ extern Py_IR_TAIL_CC PyValue _PyEval_JitProcessError(Py_IR_TAIL_PARAMS);
 extern Py_IR_TAIL_CC PyValue _PyEval_JitCloseDispatch(Py_IR_TAIL_PARAMS);
 extern Py_IR_TAIL_CC PyValue _PyEval_JitGenReturn(Py_IR_TAIL_PARAMS);
 extern Py_IR_TAIL_CC PyValue _PyEval_JitBadEntry(Py_IR_TAIL_PARAMS);
+/* A backedge copy's counter reached zero (ROP_JIT_WARM in
+ * Python/jit_stencils.c): ir_word is the address of its slot */
+extern Py_IR_TAIL_CC PyValue _PyEval_JitTraceHot(Py_IR_TAIL_PARAMS);
 #endif
 #if IR_OBSERVING
 #  define IR_THIS_EVALUATOR _PyEval_EnterObserving

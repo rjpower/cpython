@@ -31,7 +31,7 @@ from pathlib import Path
 
 from rop_catalog import (AccessMode, BuiltinType, DebtKind, Effect, Fact,
                          FrameRole, Handle, Region, SchemaCtor, Wrap)
-from rop_check import (CONVENTIONS, CANDIDATE, COUNT, ROP_DIR, UNWRAP, Program, feedback_schemas,
+from rop_check import (CONVENTIONS, CANDIDATE, COUNT, ROP_DIR, UNWRAP, source_files, Program, feedback_schemas,
                        is_linear, is_source, result_cases)
 import rop_check
 from rop_model import (RESULT_CASE, Advance, Arm, Binding, Block, BoolLit, Branch, Call,
@@ -39,7 +39,7 @@ from rop_model import (RESULT_CASE, Advance, Arm, Binding, Block, BoolLit, Branc
                        FactUse, Family, Goto, Guard, HandleType, Let, Macro, Name, Nat,
                        Null, Param, Point, Publish, Returns, SchemaType, SpanLit, SrcSpan,
                        Target, Type, WrapType, DISCARD, ENTRY)
-from rop_print import effect_text, expr_text, type_text
+from rop_print import effect_text, exit_label, expr_text, op_label, type_text
 
 
 class Rule(enum.Enum):
@@ -673,7 +673,7 @@ def check_loop_tokens(w: Walk, st: State, t: Advance) -> None:
     for n, tok in st.live.items():
         d = w.defblock.get(n)
         if d is not None and dominates(w, t.body, d):
-            w.report(t.span, Rule.ownership, f"advance {t.body}: {n} (made by "
+            w.report(t.span, Rule.ownership, f"cf.Advance ^{t.body}: {n} (made by "
                      f"{tok.what} at {tok.span}) is live at the end of the iteration")
 
 
@@ -765,38 +765,38 @@ def require_present(w: Walk, st: State, e: Expr, span: SrcSpan, what: str) -> No
 
 def call_value(w: Walk, st: State, e: Call, name: str | None) -> str | None:
     vid = name or w.temp(e.span, e.callee)
-    if e.callee in ("use", "acquire"):
+    if e.callee in ("frame.Use", "own.Take"):
         require_present(w, st, e.args[0], e.span, f"{e.callee}({expr_text(e.args[0])})")
-    if e.callee == "use":
+    if e.callee == "frame.Use":
         (arg,) = e.args
         src = value(w, st, arg)
         if src is not None:
             st.alias[vid] = src
             st.refs[vid] = Ref(RefKind.home, e.span, f"use({src})")
         return vid
-    if e.callee == "dup":
+    if e.callee == "own.Dup":
         (arg,) = e.args
         src = value(w, st, arg)
-        set_action(st, e.span, f"dup({expr_text(arg)})", adaptation=False)
-        st.live[vid] = Token(e.span, f"dup({expr_text(arg)})")
+        set_action(st, e.span, f"own.Dup {expr_text(arg)}", adaptation=False)
+        st.live[vid] = Token(e.span, f"own.Dup {expr_text(arg)}")
         copy_facts(st, src, vid)
         return vid
-    if e.callee == "acquire":
+    if e.callee == "own.Take":
         (arg,) = e.args
         src = value(w, st, arg)
-        set_action(st, e.span, f"acquire({expr_text(arg)})", adaptation=False)
+        set_action(st, e.span, f"own.Take {expr_text(arg)}", adaptation=False)
         # A temporary's owner leaves its home
-        use_effect(w, st, Effect.writes, e.span, f"acquire({expr_text(arg)})")
+        use_effect(w, st, Effect.writes, e.span, f"own.Take {expr_text(arg)}")
         if src is not None and src in st.homes:
             h = st.homes[src]
             if h.state == Home.acquired:
-                w.report(e.span, Rule.ownership, f"acquire({src}): {src} was already "
+                w.report(e.span, Rule.ownership, f"own.Take {src}: {src} was already "
                          f"acquired at {h.span}; a dying source has one owner")
             elif h.state == Home.intact:
-                st.homes[src] = HomeState(Home.acquired, e.span, f"acquire({src})")
-        st.live[vid] = Token(e.span, f"acquire({expr_text(arg)})", src)
+                st.homes[src] = HomeState(Home.acquired, e.span, f"own.Take {src}")
+        st.live[vid] = Token(e.span, f"own.Take {expr_text(arg)}", src)
         return vid
-    if e.callee == "move":
+    if e.callee == "own.Move":
         (arg,) = e.args
         src = value(w, st, arg)
         set_action(st, e.span, f"move({expr_text(arg)})", adaptation=False)
@@ -902,7 +902,7 @@ def apply_call(w: Walk, st: State, callee: Callee, exprs: tuple[Expr, ...],
     borrows it crosses, its parameter modes, its effects, feedback and
     kills."""
     c = callee.contract
-    what = f"call {callee.name}"
+    what = op_label(callee.name)
     params = {p.name: (p, a) for p, a in zip(callee.params, args)}
     for p, e in zip(callee.params, exprs):
         if p.type == HandleType(Handle.Src):
@@ -1025,7 +1025,7 @@ def subject_of(st: State, arg: Expr | None) -> str | None:
     home, whose value is the home's."""
     if isinstance(arg, Name):
         return st.canonical(arg.name)
-    if isinstance(arg, Call) and arg.callee == "use" and isinstance(arg.args[0], Name):
+    if isinstance(arg, Call) and arg.callee == "frame.Use" and isinstance(arg.args[0], Name):
         return st.canonical(arg.args[0].name)
     return None
 
@@ -1034,7 +1034,7 @@ def subject_of(st: State, arg: Expr | None) -> str | None:
 
 def do_guard(w: Walk, st: State, s: Guard) -> None:
     _, facts = condition(w, st, s.cond)
-    check_restart(w, st, s.span, f"guard {expr_text(s.cond)} else miss")
+    check_restart(w, st, s.span, f"cf.Check {expr_text(s.cond)}")
     for f in facts:
         st.add_fact(f)
 
@@ -1048,7 +1048,7 @@ def do_let(w: Walk, st: State, s: Let) -> None:
         if src is None:
             return
         if src in st.live or src in st.gone:
-            tok = take(w, st, src, s.span, f"let {s.name}")
+            tok = take(w, st, src, s.span, f"%{s.name}")
             if tok is not None:
                 st.live[s.name] = tok
         st.alias[s.name] = src
@@ -1083,7 +1083,7 @@ def do_publish(w: Walk, st: State, s: Publish) -> None:
     """Evaluate every input, save displaced owners once per home, clear
     spent temporaries, install all results, then discharge the debts in
     order; the point describes the state after."""
-    what = f"publish at {s.point}"
+    what = f"frame.Publish at py.{s.point}"
     s = replace(s, debts=rop_check.expand_debts(s.debts, w.operands))
     bound: dict[str, str] = {}
     owners: dict[str, str] = {}
@@ -1276,7 +1276,7 @@ def do_each(w: Walk, st: State, t: Each, label: str,
         for vid, typ in payload:
             kind = ref_kind(typ)
             if kind is not None:
-                into.refs[vid] = Ref(kind, t.span, f"each over {expr_text(t.over)}")
+                into.refs[vid] = Ref(kind, t.span, f"cf.Each {expr_text(t.over)}")
         flow(w, into, Target(t.body, (), t.span), payload, incoming, label)
     # The exhaust edge follows the last iteration as well as an empty span
     out = st.copy()
@@ -1299,7 +1299,7 @@ def do_exit(w: Walk, st: State, t: Exit, transfer: bool = False) -> None:
         return
     assert w.family is not None
     kind = t.kind
-    what = f"exit {kind}"
+    what = exit_label(kind)
     accounted: set[str] = set()
     if kind == "miss":
         check_restart(w, st, t.span, "exit miss")
@@ -1385,7 +1385,7 @@ def record_edge(w: Walk, st: State, t: Exit) -> None:
                        if h not in defs]
             if missing:
                 at = f"point {name}" if name else "no publish"
-                w.report(t.span, Rule.points, f"exit {t.kind}: {group} is Out, but "
+                w.report(t.span, Rule.points, f"{exit_label(t.kind)}: {group} is Out, but "
                          f"{at} leaves {', '.join(missing)} undefined")
 
 
@@ -1414,7 +1414,7 @@ def check_completion(w: Walk, st: State, t: Exit, what: str,
         for name in sorted(st.points):
             point = w.program.points.get(name)
             if point is not None:
-                check_point(w, st, point, t.span, f"{what} after publish at {name}")
+                check_point(w, st, point, t.span, f"{what} after frame.Publish at py.{name}")
         return
     for h, hs in st.homes.items():
         if h in leaving:
@@ -1457,12 +1457,12 @@ def check_transfer(w: Walk, st: State, t: Exit, kind: str) -> None:
     role = FrameRole.caller
     points = [w.program.points.get(p) for p in sorted(st.points)]
     if not points or any(p is None or p.frame != role for p in points):
-        w.report(t.span, Rule.control, f"exit {kind}: no publish names the owner map "
+        w.report(t.span, Rule.control, f"{exit_label(kind)}: no frame.Publish names the owner map "
                  f"at the transfer (a point of frame role {role.value})")
         return
     for p in points:
         assert p is not None
-        check_point(w, st, p, t.span, f"exit {kind} after publish at {p.name}")
+        check_point(w, st, p, t.span, f"{exit_label(kind)} after frame.Publish at py.{p.name}")
 
 
 def check_point(w: Walk, st: State, p: Point, span: SrcSpan, what: str,
@@ -1524,7 +1524,7 @@ def check_fact(w: Walk, st: State, f: FactUse, names: Mapping[str, str | None],
 def macro_exit(w: Walk, st: State, t: Exit, args: list[str | None]) -> None:
     assert w.macro is not None
     case = result_cases(w.macro.result).get(t.kind, ())
-    what = f"exit {t.kind}"
+    what = exit_label(t.kind)
     for p, a in zip(case, args):
         if a is not None and is_linear(p.type):
             take(w, st, a, t.span, what)
@@ -1572,7 +1572,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("files", nargs="*", type=Path)
     args = parser.parse_args(argv)
-    files = args.files or sorted(ROP_DIR.glob("*.rop"))
+    files = args.files or source_files()
     program = load(files)
     for d in program.diagnostics:
         print(d, file=sys.stderr)

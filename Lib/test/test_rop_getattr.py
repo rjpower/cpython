@@ -26,7 +26,7 @@ SPECIALIZED = {
 
 
 def program():
-    return rop_verify.load(sorted((ROOT / "Python" / "register_ops").glob("*.rop")))
+    return rop_verify.load(sorted((ROOT / "Python" / "register_ops").rglob("*.rop")))
 
 
 def cases_text(p) -> str:

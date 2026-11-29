@@ -175,6 +175,9 @@
     <ClCompile Include="..\Python\frame.c">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="..\Objects\frame_jump.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="..\Objects\frameobject.c">
       <Filter>Source Files</Filter>
     </ClCompile>

@@ -525,7 +525,7 @@ _PyFb_AdvanceCounter(_PyFbHeader *fb)
     fb->counter = advance_backoff_counter(fb->counter);
 }
 
-/* The `tick` row (Python/register_ops/core.rop): quiet when the counter has
+/* The `tick` row (Python/register_ops/lib/call.rop): quiet when the counter has
  * not triggered, which advances it. */
 static inline bool
 _PyFb_TickQuiet(_PyFbHeader *fb)

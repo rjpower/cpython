@@ -1,0 +1,265 @@
+// Float rows (the admitted pair is two inline floats, or an inline float and
+// an inline int)
+
+extern helper @float_operands(%a: B, %b: B)
+  -> Bool
+  effects()
+  test(inline_number(a), inline_number(b))
+  c _PyRop_FloatOperands as bool inline
+  evidence(
+    review: "Reviewed P2. pycore_value.h PyValue_FloatOperandsCheck.",
+    contract: "A comparison of the two words: no memory, no failure, no callback.");
+
+extern helper @concat_text(%a: B, %b: B)
+  cases(ok(%z: O), err(%e: Err))
+  effects(allocates, raises)
+  requires(exact<str>(a), exact<str>(b))
+  ensures(ok.exact<str>(z))
+  c _PyRop_ConcatText as value_or_null
+  evidence(
+    review: "Reviewed P2. pycore_rop_rows.h: PyUnicode_Concat, then PyValue_FromNonNumberSteal.",
+    contract: "Both operands exact str, borrowed. NULL with the exception set if the allocation"
+              "fails or the result is too long. No finalizer, no Python.");
+
+// Extended rows: a descriptor of two exact types and an action, in the entry
+
+extern helper @extension_applies(%f: Fb<Binary>, %a: B, %b: B)
+  -> Bool
+  effects(reads)
+  feedback(read(entry.descr))
+  c _PyRop_ExtensionApplies as bool
+  evidence(
+    review: "Reviewed P2. pycore_rop_rows.h: the old _BINARY_OP_EXTEND guards.",
+    contract: "True when both operands are objects of the descriptor's two exact types. Reads"
+              "only. A descriptor is present on an entry that selected this arm; none gives false.");
+
+// Adaptation policy (addendum section 2)
+// Finds the registered descriptor for two exact types and stores it in the
+// entry: hit when one matches.
+extern helper @find_extension(%f: Fb<Binary>, %op: Enum<Numeric>, %a: B, %b: B)
+  cases(hit(), absent())
+  effects(reads, writes)
+  feedback(write(entry.descr))
+  c _PyRop_FindExtension as bool_cases
+  evidence(
+    review: "Reviewed P2 and BN. specialize.c binary_op_extended_specialization for the operator.",
+    contract: "No memory, no Python, no failure. Writes the entry's descriptor, or clears it when"
+              "none matches.");
+
+// Admission of a call that enters its callee's frame
+
+extern helper @default_eval_frame(%t: Thread)
+  -> Bool
+  effects(reads)
+  c _PyRop_DefaultEvalFrame as bool
+  evidence(
+    review: "P4. ceval.c: !IS_PEP523_HOOKED(tstate), the guard of _CHECK_PEP_523.",
+    contract: "Reads the interpreter's eval_frame hook; no memory, no failure.");
+
+// InitResult
+
+extern helper @is_none(%v: B)
+  -> Bool
+  effects()
+  c PyValue_IsNone as bool
+  evidence(
+    review: "P4. pycore_value.h: the word is None's.",
+    contract: "A comparison of the word; no memory, no failure.");
+
+// Return
+
+// Compiled code may still run in the departing frame's unit after the frame
+// drops its code: the mark keeps the unit until the thread's next frame
+// switch (Python/jit.c, _PyJit_Reclaim())
+extern helper @mark_departure()
+  -> Unit
+  effects(writes)
+  c IR_MARK_DEPARTURE as unit
+  evidence(
+    review: "J1. ceval_macros.h: nothing in the evaluator, which runs in no unit; the thread's"
+            "jit_departing flag in the forms.",
+    contract: "Sets the thread's departure flag: releases nothing, runs no Python.");
+
+// Adaptation (addendum section 2): rows around the adaptive counter and
+// the coherent recipe store.  No C code picks a handler number.
+
+// True (quiet) when the counter has not triggered, and then advances it; a
+// shared or absent entry never triggers and is not written.  The sample
+// runs once per backoff interval: its path is cold, out of the arm's copies.
+extern helper @tick<K>(%f: Fb<K>)
+  cases(quiet(), cold due())
+  effects(reads, writes)
+  feedback(read(counter), write(counter))
+  c _PyFb_TickQuiet as bool_cases
+  evidence(
+    review: "Reviewed P2. ceval_macros.h: the old _SPECIALIZE_* ops' test and advance of the"
+            "counter (_PyFb_CounterTriggers, _PyFb_AdvanceCounter).",
+    contract: "No memory, no Python, no failure. Quiet: the counter was advanced. Due: the counter"
+              "was left as it was; the shared header's counter is unreachable, so it is always"
+              "quiet and never written.");
+
+extern helper @backoff<K>(%f: Fb<K>)
+  -> Unit
+  effects(writes)
+  feedback(write(counter))
+  c _PyRop_Backoff as unit
+  evidence(
+    review: "Reviewed P2. specialize.c unspecialize(): the counter takes"
+            "adaptive_counter_backoff(counter), the existing constants.",
+    contract: "One store to the entry's counter. No memory, no Python, no failure.");
+
+// Publishes the candidate arm's handler in the word at `at` and records
+// it in the entry; `changed` carries the proof that the word now selects a
+// different arm.  A shared entry, a lost race with instrumentation and a
+// word that already selects the arm give blocked or same.
+extern helper @install<K>(%at: Site, %f: Fb<K>, %c: Candidate<K>)
+  cases(changed(%t: Ticket<K>), same(), blocked())
+  effects(reads, writes, allocates)
+  feedback(read(entry), write(entry), write(handler))
+  c _PyRop_Install as ticket_status
+  evidence(
+    review: "Reviewed P2. specialize.c specialize_handler(): set_opcode, the cooldown counter and"
+            "fb_record, in the old order.",
+    contract: "Never raises, runs no Python. changed: the word's handler is the candidate and the"
+              "counter has the cooldown. same: the word already had it. blocked: the entry is the"
+              "shared header or instrumentation won the word; nothing was written.");
+
+// The call boundary (operation dictionary): retirement after a failed call.
+// A call reads its operands in their homes: a write to a local while the
+// call runs parks the old value on the frame object, and a temporary cannot
+// change.
+
+extern helper @retire_failed_call(s: Span<Src>, %e: Err)
+  -> Err
+  effects(writes, releases)
+  spends(s)
+  c _PyRop_RetireFailedCall as handle
+  evidence(
+    review: "Reviewed P2. pycore_rop_rows.h: the closes of the old BINARY_OP error path, with the"
+            "pending exception set aside around them.",
+    contract: "Takes each temporary source out of its home in the order listed and closes it. The"
+              "exception that was pending is pending again on return. A finalizer may run Python.");
+
+// Closes a result that was not committed
+extern helper @discard_result(%z: O)
+  -> Unit
+  effects(releases)
+  c _PyRop_DiscardResult as unit
+  evidence(
+    review: "Reviewed P2. pycore_rop_rows.h: PyValue_XCLOSE of the owner.",
+    contract: "Takes the owner. A finalizer may run Python. It does not fail.");
+
+extern helper @list_append(list: Src, %item: O)
+  cases(ok(), err(%e: Err))
+  effects(writes, allocates, raises, releases, runs_python)
+  c _PyRop_ListAppend as int_zero_ok
+  evidence(
+    review: "ceval.c _PyRop_ListAppend: _PyList_AppendTakeValueInline: the store is in line while"
+            "the list has room. The container is the word's home.",
+    contract: "The item is taken on every outcome. The container is read and kept. Growth may"
+              "allocate; a finalizer may run when a failed append closes the item.");
+
+// The pending exception becomes a new reference to the exception in its home,
+// then the RERAISE event fires; always leaves the word with it pending.  The
+// owner of the home stays with the arm.
+extern helper @restore_exception(%t: Thread, %f: Frame, %at: Site, e: Src)
+  cases(err(%x: Err))
+  effects(runs_python, raises)
+  c _PyRop_RestoreException as raised
+  evidence(
+    review: "the former RERAISE: _PyErr_SetRaisedException, then monitor_reraise.",
+    contract: "Reads the home; a new reference becomes the pending exception, the displaced"
+              "pending exception is released (a finalizer may run).");
+
+// Instance-slot evidence: a recipe for this name on the observed type, read
+// coherently from the site's entry.  Declared ahead of its C body (F2).
+extern helper @admitted_instance_slot(%f: Fb<Attr>, %n: Name)
+  cases(hit(%r: Recipe<Attr>), absent())
+  effects(reads)
+  feedback(read(entry.kind), read(entry.type_version), read(entry.offset))
+  c _PyAttr_AdmittedInstanceSlot as bool_out_hit
+  evidence(
+    review: "pycore_attr_recipe.h: the entry is the recipe when it holds a live type version.",
+    contract: "Reads the entry only; no callee, no failure. The name is the site's own, so the"
+              "entry cannot belong to another name.");
+
+extern helper @discard_maybe_result(%z: Maybe<O>)
+  -> Unit
+  effects(releases)
+  c _PyRop_DiscardMaybe as unit
+  evidence(
+    review: "pycore_attr_recipe.h: PyValue_XCLOSE of an optional owner.",
+    contract: "Takes the owner if there is one. A finalizer may run Python. It does not fail.");
+
+// The float of an admitted result, boxed only when it is NaN
+extern helper @box_float(%z: F64)
+  cases(ok(%v: O), err(%e: Err))
+  effects(allocates, raises)
+  ensures(ok.exact<float>(v))
+  c PyValue_FromDouble as value_or_null inline
+  evidence(
+    review: "AR. pycore_value.h PyValue_FromDouble, which allocates only for NaN.",
+    contract: "NULL with MemoryError only if the NaN box fails. No finalizer, no Python.");
+
+// The branch event of an observed word: BRANCH_RIGHT where the jump is
+// taken, BRANCH_LEFT where it falls through.  The callbacks run Python,
+// may fail, and may move the frame.
+extern helper @branch_event(%t: Thread, %f: Frame, %at: Site, %taken: Bool)
+  cases(ok(), moved(%r: Route), err(%e: Err))
+  effects(runs_python, raises)
+  requires(instrumented(at))
+  c _PyRop_BranchEvent as int_redirect
+  evidence(
+    review: "Reviewed P5. bytecodes.c _INSTRUMENTED_POP_JUMP_IF_x: IR_OBSERVE_COMMITTED_BRANCH,"
+            "ceval.c _PyEval_ir_event_edge.",
+    contract: "The operand is retired before the call. A callback may raise, or move the frame,"
+              "whose return_pc then names the word to run.");
+
+// The flag test of _CHECK_PERIODIC: an arm polls only when it holds.  An
+// event is rare beside the words that test for one: the poll is cold, out
+// of the arm and its copies, and the hot path makes no call (rule HT-R3)
+extern helper @events_pending(%t: Thread)
+  cases(cold pending(), quiet())
+  effects(reads)
+  c _PyRop_EventsPending as bool_cases
+  evidence(
+    review: "TB. ceval_macros.h check_periodics: _Py_EvalBreakerHasEvents, the relaxed load of the"
+            "eval breaker and its _PY_EVAL_EVENTS_MASK test.",
+    contract: "One load of the thread's eval breaker: no memory, no failure, no callback. False"
+              "means check_periodics would do nothing.");
+
+// _CHECK_PERIODIC: signals, the GC and other pending events.  After a
+// monitoring change the frame may move to the other evaluator: the word runs
+// again there (the route is the switch word).
+extern helper @poll(%t: Thread, %f: Frame, %at: Site)
+  cases(ok(), moved(%r: Route), err(%e: Err))
+  effects(runs_python, raises, polls)
+  c _PyRop_Poll as int_redirect
+  evidence(
+    review: "Reviewed P5. bytecodes.c _CHECK_PERIODIC: check_periodics.",
+    contract: "A signal handler or a finalizer may run Python and raise.");
+
+// IR_JIT_EVENT(): the code's warm-up event.  With a unit it runs the frame
+// natively and the frame goes on where the unit stopped (redirect);
+// otherwise the jump goes on at its target.  The forms and stubs run no
+// event.  A transfer row: the callee performs the exit.
+extern helper @jit_warm(%target: Head)
+  cases(jump(%h: Head), redirect(%r: Route))
+  effects(runs_python)
+  requires(jit_on(thread))
+  c ROP_JIT_WARM as transfer
+  evidence(
+    review: "Reviewed P5. bytecodes.c _JIT_EVENT after JUMP_BACKWARD_NO_INTERRUPT: IR_JIT_EVENT"
+            "with the target as next_instr, ceval_macros.h.",
+    contract: "jit_run drives the unit and returns the frame and word to run.");
+
+// Whether an optional source operand holds a value: its true edge grants
+// present(x), which use, acquire and spends of x require
+extern helper @present_src(x: Maybe<Src>)
+  -> Bool
+  effects(reads)
+  test(present(x))
+  c _PyRop_SrcPresent as bool
+  evidence(
+    review: "pycore_rop_rows.h: the word in the operand's home is not NULL.",
+    contract: "One load and a comparison: no count, no failure.");

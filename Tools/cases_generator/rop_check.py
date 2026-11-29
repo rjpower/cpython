@@ -37,11 +37,17 @@ from rop_model import (LOCALS, RESULT_CASE, Advance, Arm, Binding, Block, BoolLi
                        Point, Publish, Result, Returns, RopError, ScalarType,
                        SchemaRef, SchemaType, SchemaVar, SourceFile, SpanLit, SrcSpan,
                        Target, Term, Type, WrapType, DISCARD, ENTRY, NOWHERE)
-from rop_print import expr_text, type_text
+from rop_print import exit_label, expr_text, op_label, type_text
+from rop_ssa import inline_files
 import rop_syntax
 
 ROOT = Path(__file__).resolve().parents[2]
 ROP_DIR = ROOT / "Python" / "register_ops"
+
+
+def source_files(root: Path = ROP_DIR) -> list[Path]:
+    """Every `.rop` file under `root`, sorted: the families' files and lib/"""
+    return sorted(root.rglob("*.rop"))
 
 
 def T(h: Handle) -> HandleType:
@@ -155,17 +161,17 @@ class Primitive:
 
 
 PRIMITIVES = {p.name: p for p in (
-    Primitive("use", (SRC,), B, False),
-    Primitive("dup", (B,), O, True),
-    Primitive("move", (WrapType(Wrap.InOut, O),), O, True),
-    Primitive("acquire", (SRC,), O, True),
+    Primitive("frame.Use", (SRC,), B, False),
+    Primitive("own.Dup", (B,), O, True),
+    Primitive("own.Move", (WrapType(Wrap.InOut, O),), O, True),
+    Primitive("own.Take", (SRC,), O, True),
 )}
 # unwrap(Maybe<T>) -> T, given `present` (F1); candidate(Family.Arm[, recipe]);
 # count(Span<T>) -> Size, the number of items, which neither reads nor
 # spends them
-UNWRAP = "unwrap"
-CANDIDATE = "candidate"
-COUNT = "count"
+UNWRAP = "val.Unwrap"
+CANDIDATE = "fb.Candidate"
+COUNT = "val.Count"
 SPECIAL_PRIMITIVES = frozenset((UNWRAP, CANDIDATE, COUNT))
 
 
@@ -549,7 +555,7 @@ class Checker:
 
 
 def check(files: Iterable[SourceFile]) -> Program:
-    c = Checker(tuple(files))
+    c = Checker(inline_files(files))
     collect(c)
     for e in c.enums.values():
         check_enum(c, e)
@@ -1196,7 +1202,7 @@ def check_transfer_row(c: Checker, x: Extern) -> None:
         want = tuple(w for w in EXIT_PAYLOAD[EXIT_NAMES[kind]] if w != T(Handle.Point))
         have = tuple(p.type for p in case.params)
         if have != want:
-            c.report(case.span, x.name, f"case {case.name}: exit {kind} carries "
+            c.report(case.span, x.name, f"case {case.name}: {exit_label(kind)} carries "
                      f"({', '.join(type_text(w) for w in want if w is not None)})")
 
 
@@ -1548,7 +1554,7 @@ def graph_shape(c: Checker, scope: Scope, graph: Graph
                          f"the each at {bodies[label].span}; only each and advance "
                          "enter it")
         if isinstance(b.term, Advance) and b.term.body not in bodies:
-            c.report(b.term.span, scope.definition, f"advance {b.term.body}: "
+            c.report(b.term.span, scope.definition, f"cf.Advance ^{b.term.body}: "
                      f"{b.term.body} is not the body of an each")
     order: list[str] = []
     preds: dict[str, list[str]] = {}
@@ -1651,10 +1657,10 @@ def check_block(c: Checker, scope: Scope, b: Block) -> None:
     for i, s in enumerate(b.stmts):
         if isinstance(s, Guard):
             if scope.family is None:
-                c.report(s.span, scope.definition, "guard ... else miss in a macro, "
+                c.report(s.span, scope.definition, "cf.Check in a macro, "
                          "whose exits are its cases")
             elif "miss" not in scope.exits:
-                c.report(s.span, scope.definition, "guard ... else miss where miss is "
+                c.report(s.span, scope.definition, "cf.Check where miss is "
                          "not a declared exit")
             scope.used_exits.add("miss")
             expect(c, scope, s.cond, BOOL, b.label, i, outer=False)
@@ -1679,7 +1685,7 @@ def check_publish(c: Checker, scope: Scope, s: Publish, block: str, i: int) -> N
     for bind in s.bindings:
         t = operand_type(scope, bind.target)
         if bind.target in seen:
-            c.report(bind.span, scope.definition, f"publish binds {bind.target} twice")
+            c.report(bind.span, scope.definition, f"frame.Publish binds {bind.target} twice")
         seen.add(bind.target)
         if bind.owners:
             check_owners_binding(c, scope, bind, t, block, i)
@@ -1689,7 +1695,7 @@ def check_publish(c: Checker, scope: Scope, s: Publish, block: str, i: int) -> N
             check_vector_binding(c, scope, bind, t)
             continue
         if t is None or not is_dst(t):
-            c.report(bind.span, scope.definition, f"publish [{bind.target} = ...]: "
+            c.report(bind.span, scope.definition, f"frame.Publish {{{bind.target} = ...}}: "
                      f"{bind.target} is not a destination operand")
         if isinstance(bind.value, Null):
             continue
@@ -1697,7 +1703,7 @@ def check_publish(c: Checker, scope: Scope, s: Publish, block: str, i: int) -> N
         # is a value already made: a let name, never an expression
         if not isinstance(bind.value, Name) or operand_type(scope, bind.value.name):
             c.report(bind.value.span, scope.definition,
-                     f"publish [{bind.target} = {expr_text(bind.value)}]: a binding's "
+                     f"frame.Publish {{{bind.target} = {expr_text(bind.value)}}}: a binding's "
                      "value is a let name or null")
             continue
         # A destination takes an owner, or an optional owner whose absence
@@ -1743,33 +1749,33 @@ def is_span_of(t: Type | None, element: Type) -> bool:
 def check_vector_binding(c: Checker, scope: Scope, bind: Binding, t: Type | None) -> None:
     """`d[] = s[]` or `d[] = dup(s[])`: span operands, element by element"""
     if not is_span_of(t, DST):
-        c.report(bind.span, scope.definition, f"publish [{bind.target}[] = ...]: "
+        c.report(bind.span, scope.definition, f"frame.Publish {{{bind.target}[] = ...}}: "
                  f"{bind.target} is not a Span<Dst> operand")
     value = bind.value
     if isinstance(value, Call):
         value = value.args[0]
     assert isinstance(value, Name)
     if not is_span_of(operand_type(scope, value.name), SRC):
-        c.report(value.span, scope.definition, f"publish [{bind.target}[] = "
-                 f"{value.name}[]]: {value.name} is not a Span<Src> operand")
+        c.report(value.span, scope.definition, f"frame.Publish {{{bind.target}[] = "
+                 f"{value.name}[]}}: {value.name} is not a Span<Src> operand")
 
 
 def check_owners_binding(c: Checker, scope: Scope, bind: Binding, t: Type | None,
                          block: str, i: int) -> None:
     """`d[] = v`: v is a value the arm made, a Span<O> of count(d) owners"""
     if not is_span_of(t, DST):
-        c.report(bind.span, scope.definition, f"publish [{bind.target}[] = ...]: "
+        c.report(bind.span, scope.definition, f"frame.Publish {{{bind.target}[] = ...}}: "
                  f"{bind.target} is not a Span<Dst> operand")
     value = bind.value
     assert isinstance(value, Name)
     if operand_type(scope, value.name) is not None:
-        c.report(value.span, scope.definition, f"publish [{bind.target}[] = "
-                 f"{value.name}]: an operand span binds as {value.name}[]")
+        c.report(value.span, scope.definition, f"frame.Publish {{{bind.target}[] = "
+                 f"{value.name}}}: an operand span binds as {value.name}[]")
         return
     have = type_of(c, scope, value, None, block, i, False)
     if have is not None and not is_span_of(have, O):
-        c.report(value.span, scope.definition, f"publish [{bind.target}[] = "
-                 f"{value.name}]: {value.name} is {type_text(have)}, expected Span<O>")
+        c.report(value.span, scope.definition, f"frame.Publish {{{bind.target}[] = "
+                 f"{value.name}}}: {value.name} is {type_text(have)}, expected Span<O>")
 
 
 def operand_type(scope: Scope, name: str) -> Type | None:
@@ -1826,14 +1832,14 @@ def check_term(c: Checker, scope: Scope, b: Block, i: int) -> None:
         check_each(c, scope, t, b.label, i)
     elif isinstance(t, Advance):
         if t.body in scope.blocks and not dominates(scope.idom, t.body, b.label):
-            c.report(t.span, scope.definition, f"advance {t.body} from block {b.label}, "
+            c.report(t.span, scope.definition, f"cf.Advance ^{t.body} from block {b.label}, "
                      f"which is outside the body of {t.body}")
     else:
         check_exit(c, scope, t, b.label, i)
 
 
 def check_status_call(c: Checker, scope: Scope, t: CallTerm, block: str, i: int) -> None:
-    where = f"call {t.callee} at {t.span}"
+    where = f"{op_label(t.callee)} at {t.span}"
     callee = c.externs.get(t.callee) or c.macros.get(t.callee)
     if callee is None:
         known = t.callee in PRIMITIVES or t.callee in SPECIAL_PRIMITIVES
@@ -1875,7 +1881,7 @@ def check_transfer_edge(c: Checker, scope: Scope, t: CallTerm, e: Edge,
     """The callee of a transfer row performs the exit its case names, so the
     edge's block is entered by that edge only and is exactly that exit, of
     the case's payload in order."""
-    where = f"call {t.callee} at {t.span}: edge {e.case}"
+    where = f"{op_label(t.callee)} at {t.span}: edge {e.case}"
     kind = TRANSFER_EXITS.get(e.case)
     target = scope.blocks.get(e.target.label)
     if kind is None or target is None:
@@ -1895,7 +1901,7 @@ def check_transfer_edge(c: Checker, scope: Scope, t: CallTerm, e: Edge,
             or [a.name if isinstance(a, Name) else None for a in args] != names):
         c.report(e.span, scope.definition, f"{where}: the callee performs exit {kind}, "
                  f"so {target.label} is entered by this edge only and is exactly "
-                 f"`exit {kind}(...)` of the case's payload")
+                 f"`cf.Exit {kind}(...)` of the case's payload")
 
 
 def element_type(t: Type) -> Type | None:
@@ -1910,7 +1916,7 @@ def check_each(c: Checker, scope: Scope, t: Each, block: str, i: int) -> None:
     over = type_of(c, scope, t.over, None, block, i, outer=False)
     element = None if over is None else element_type(over)
     if over is not None and element is None:
-        c.report(t.span, scope.definition, f"each over {expr_text(t.over)}: "
+        c.report(t.span, scope.definition, f"cf.Each {expr_text(t.over)}: "
                  f"{type_text(over)} is not a Span or Rows")
     if element is not None and field_kind(element) is FieldKind.home:
         if is_source(element):
@@ -1918,14 +1924,14 @@ def check_each(c: Checker, scope: Scope, t: Each, block: str, i: int) -> None:
             # values, never homes
             element = B
         else:
-            c.report(t.span, scope.definition, f"each over {expr_text(t.over)}: "
+            c.report(t.span, scope.definition, f"cf.Each {expr_text(t.over)}: "
                      f"its items are {type_text(element)} homes; only publish "
                      "writes homes")
             element = None
     if element is not None and is_linear(element):
         # The body would take each item's obligation while the span keeps
         # them all; no declaration says which discharges it
-        c.report(t.span, scope.definition, f"each over {expr_text(t.over)}: its items "
+        c.report(t.span, scope.definition, f"cf.Each {expr_text(t.over)}: its items "
                  f"({type_text(element)}) carry obligations; each walks values only")
     if t.limit is not None and t.limit < 1:
         c.report(t.span, scope.definition, "each limit is at least 1")
@@ -1943,7 +1949,7 @@ def check_each(c: Checker, scope: Scope, t: Each, block: str, i: int) -> None:
 def check_exit(c: Checker, scope: Scope, t: Exit, block: str, i: int) -> None:
     if t.kind not in scope.exits:
         what = "exit" if scope.family else "case"
-        c.report(t.span, scope.definition, f"exit {t.kind}: {t.kind} is not a declared "
+        c.report(t.span, scope.definition, f"{exit_label(t.kind)}: {t.kind} is not a declared "
                  f"{what} of {scope.definition} ({', '.join(sorted(scope.exits))})")
         return
     scope.used_exits.add(t.kind)
@@ -1967,7 +1973,7 @@ def check_exit(c: Checker, scope: Scope, t: Exit, block: str, i: int) -> None:
         want = tuple(family_ticket if w is None else w
                      for w in EXIT_PAYLOAD[EXIT_NAMES[t.kind]])
     if len(t.args) != len(want):
-        c.report(t.span, scope.definition, f"exit {t.kind} takes {len(want)} "
+        c.report(t.span, scope.definition, f"{exit_label(t.kind)} takes {len(want)} "
                  f"arguments, not {len(t.args)}")
         return
     for k, (arg, need) in enumerate(zip(t.args, want)):
@@ -1981,7 +1987,7 @@ def check_exit(c: Checker, scope: Scope, t: Exit, block: str, i: int) -> None:
                              f"the exception is pending as the frame unwinds, but "
                              f"{arg.name}'s exception role is {p.exc.value}")
             else:
-                c.report(t.span, scope.definition, f"exit {t.kind}: argument {k} names "
+                c.report(t.span, scope.definition, f"{exit_label(t.kind)}: argument {k} names "
                          "a point")
             continue
         if need is None:
@@ -2240,7 +2246,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("files", nargs="*", type=Path)
     args = parser.parse_args(argv)
-    files = args.files or sorted(ROP_DIR.glob("*.rop"))
+    files = args.files or source_files()
     program = load(files)
     for d in program.diagnostics:
         print(d, file=sys.stderr)

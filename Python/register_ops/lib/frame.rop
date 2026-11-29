@@ -1,0 +1,28 @@
+// Calls _PyEval_value_binary_op once on the operands as read before the call
+macro frame.BinaryAtOrigin(%op: Enum<Numeric>, %a0: B, %a1: B)
+  cases(ok(%z: O), err(%e: Err))
+  effects(runs_python, raises, releases)
+  feedback()
+{
+^entry:
+  call.Leaf @_PyEval_value_binary_op(%op, %a0, %a1) -> ok ^Check, err ^Failed
+^Check(%value: O):
+  cf.Exit ok(%value)
+^Failed(%e: Err):
+  cf.Exit err(%e)
+}
+
+// Records the descriptor's action once on the operands, as
+// binary_at_origin does for the generic operation.
+macro frame.ExtensionAtOrigin(%f: Fb<Binary>, %a0: B, %a1: B)
+  cases(ok(%z: O), err(%e: Err))
+  effects(runs_python, raises, releases)
+  feedback(read(entry.descr))
+{
+^entry:
+  call.Leaf @run_extension(%f, %a0, %a1) -> ok ^Check, err ^Failed
+^Check(%value: O):
+  cf.Exit ok(%value)
+^Failed(%e: Err):
+  cf.Exit err(%e)
+}

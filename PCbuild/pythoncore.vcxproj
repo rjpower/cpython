@@ -248,6 +248,7 @@
     <ClInclude Include="..\Include\internal\pycore_floatobject.h" />
     <ClInclude Include="..\Include\internal\pycore_format.h" />
     <ClInclude Include="..\Include\internal\pycore_frame.h" />
+    <ClInclude Include="..\Include\internal\pycore_frame_jump.h" />
     <ClInclude Include="..\Include\internal\pycore_freelist.h" />
     <ClInclude Include="..\Include\internal\pycore_freelist_state.h" />
     <ClInclude Include="..\Include\internal\pycore_function.h" />
@@ -551,6 +552,7 @@
     <ClCompile Include="..\Objects\exceptions.c" />
     <ClCompile Include="..\Objects\fileobject.c" />
     <ClCompile Include="..\Objects\floatobject.c" />
+    <ClCompile Include="..\Objects\frame_jump.c" />
     <ClCompile Include="..\Objects\frameobject.c" />
     <ClCompile Include="..\Objects\funcobject.c" />
     <ClCompile Include="..\Objects\genericaliasobject.c" />

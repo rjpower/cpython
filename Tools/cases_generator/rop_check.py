@@ -22,9 +22,9 @@ from pathlib import Path
 from typing import Any
 
 from rop_catalog import (HEAD_FLAG_ENUMS, CONVENTIONS, ENVIRONMENT, Convention, EVIDENCE_KEYS,
-                         FEEDBACK_ROOTS, HOME_GROUP_PARTS, HOME_GROUPS, INDEX_BITS, HomePart, LINEAR_HANDLES,
+                         FEEDBACK_ROOTS, HOME_GROUP_PARTS, HOME_GROUPS, INDEX_BITS, HomePart,
                          TARGET_BITS, TRANSFER_EXITS, AccessMode,
-                         LINEAR_SCHEMA_CTORS, READ_ONLY_EFFECTS, BuiltinType, LayoutRole,
+                         READ_ONLY_EFFECTS, BuiltinType, LayoutRole,
                          Mutability,
                          SELECT_DIMENSIONS, SLOT_ORDER,
                          WIDEST_IMMEDIATE, DebtKind,
@@ -38,7 +38,7 @@ from rop_model import (GuardedKind, LOCALS, RESULT_CASE, Arm, flat_stmts, Bindin
                        Point, Publish, Result, Returns, RopError, ScalarType,
                        SchemaRef, SchemaType, SchemaVar, SourceFile, SpanLit, SrcSpan,
                        Stmt, Target, Term, Type, WordKind, WrapType, DISCARD, ENTRY, NOWHERE, Freq,
-                       retarget, rename_stmt, rename_term, successors, term_edges, with_edges, is_linear, FactDecl, FieldRef, Layout,
+                       rename_stmt, rename_term, successors, term_edges, with_edges, is_linear, FactDecl, FieldRef, Layout,
                        LayoutType, EffectDecl, InlineKind, LayoutRef, PtrKind, ALLOC_FAILED)
 import rop_facts
 import rop_layouts

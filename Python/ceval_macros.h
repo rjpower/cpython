@@ -214,8 +214,6 @@
  * deoptimisations or frame entries stays one C frame deep. */
 #define Py_MUSTTAIL __attribute__((musttail))
 
-/* A uop that may reenter Python: nothing to record */
-#define IR_STUB_ESCAPE() ((void)0)
 /* The frame's pc (instr_ptr), rule HT-R1: the generator publishes it before
  * the first escape point of an arm's path (a call that may allocate, raise,
  * release, poll, run Python or switch frames, a row that takes the frame, a

@@ -253,7 +253,7 @@ class ArmLoweringTests(unittest.TestCase):
         self.assertRegex(text, r"span\d+ = \(_PyRopSpan\)\{frame, this_instr, 0, "
                                r"IR_\w+\(ir_word\), \d, \d\};")
         order = [text.index(mark) for mark in (
-            "IR_STUB_ESCAPE();", "_PyRop_PublishItems(&span")]
+            "IR_PUBLISH_IP();", "_PyRop_PublishItems(&span")]
         self.assertEqual(order, sorted(order))
         self.assertNotIn("PyValue_XCLOSE", text)
 
@@ -1245,7 +1245,7 @@ class GeneratedAddIntTests(unittest.TestCase):
         (region,) = low.cold
         body = [line.strip() for line in region.body]
         self.assertEqual(body.count("IR_PUBLISH_IP();"), 1)
-        self.assertEqual(body[body.index("IR_PUBLISH_IP();") + 2][:25],
+        self.assertEqual(body[body.index("IR_PUBLISH_IP();") + 1][:25],
                          "ret1 = _PyRop_Poll(tstate")
         # A block reached both after a row that may set the pc and without
         # an escape point: the arm publishes on entry, as before

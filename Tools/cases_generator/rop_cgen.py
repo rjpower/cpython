@@ -28,7 +28,7 @@ from rop_model import (GuardedKind, Arm, EnumType, BoolLit, Branch, Binding, Blo
                        HandleType, Let, Name, Nat, Null, Placement, Publish,
                        ScalarType, SchemaType, SchemaVar, SpanLit, Target, Type,
                        Returns, WrapType, Freq, term_edges, FieldRef,
-                       InlineKind, LayoutRef, LayoutType, PtrKind, WordKind, Macro, Term,
+                       InlineKind, LayoutRef, LayoutType, PtrKind, WordKind, Macro,
                        DISCARD, RESULT_CASE)
 import rop_facts
 from rop_expand import LOCK, UNLOCK, FlatGraph, Unsupported, flatten, value_macro
@@ -64,11 +64,6 @@ HANDLE_C = {
 
 # Linear tokens that the generated C does not carry as values
 TOKENS = frozenset({Handle.Err, Handle.Route})
-
-# Effects after which Python may have run: a stub reports ESCAPED.  A
-# release is not one: its finalizers wait in the queue (pyjit/design/jit.md
-# 2.5)
-ESCAPING = frozenset({Effect.runs_python, Effect.polls})
 
 
 # The statements that release owners inline.  Their closes drain the
@@ -1672,8 +1667,6 @@ class ArmLowerer:
             return
         t = c_type(s.type, self.program.layouts)
         x = self.program.externs.get(s.value.callee)
-        if x is not None and x.contract.effect_set & ESCAPING:
-            self.emit("IR_STUB_ESCAPE();")
         text = self.expr(s.value, s.type)
         if t is None:
             # A Unit or a token: the row runs for its effect
@@ -1817,9 +1810,7 @@ class ArmLowerer:
             self.declare("old_" + cname(d.subject), "PyValue")
             self.emit(f"old_{cname(d.subject)} = {self.home_load(d.subject)};")
         for target, value in stored.items():
-            # The closes may run finalizers, which a stub reports
             self.escape()
-            self.emit("IR_STUB_ESCAPE();")
             self.emit(f"_PyRop_PublishItems({self.span(target)}, &{value});")
         for b in s.bindings:
             if b.vector:
@@ -1839,9 +1830,7 @@ class ArmLowerer:
             elif d.kind is DebtKind.owned:
                 self.close(self.expr_text(Name(d.subject)))
             elif d.kind is DebtKind.spent and self.is_span_operand(d.subject):
-                # The closes may run finalizers, which a stub reports
                 self.escape()
-                self.emit("IR_STUB_ESCAPE();")
                 self.emit(f"_PyRop_CloseSpan({self.span(d.subject)});")
             elif d.kind is DebtKind.spent and self.is_vector(d.subject):
                 self.escape()
@@ -1959,8 +1948,6 @@ class ArmLowerer:
         inline = (conv.returns is CReturn.bool and len(conv.outcomes) == 2
                   and not self.leaf_drains(x))
         ret = f"{self.row_symbol(x)}({', '.join(args)})"
-        if x.contract.effect_set & ESCAPING:
-            self.emit("IR_STUB_ESCAPE();")
         if conv.returns is CReturn.void:
             # The row's one outcome always holds (raised)
             self.emit(f"{ret};")
@@ -2008,8 +1995,6 @@ class ArmLowerer:
             args.append(f"&{out}")
         if row_reads_pc(x):
             self.escape(row_sets_pc(x))
-        if x.contract.effect_set & ESCAPING:
-            self.emit("IR_STUB_ESCAPE();")
         ret = self.new_temp("int", "ret")
         self.emit(f"{ret} = {self.row_symbol(x)}({', '.join(args)});")
         if self.leaf_drains(x):

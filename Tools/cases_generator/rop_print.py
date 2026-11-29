@@ -10,7 +10,7 @@ import re
 from dataclasses import dataclass, field, replace
 from typing import Iterable
 
-from rop_catalog import ENVIRONMENT, Handle, RowKind, Scalar, Wrap
+from rop_catalog import ENVIRONMENT, RowKind, Scalar
 from rop_facts import fact_text
 from rop_model import (RESULT_CASE, Arm, flat_stmts, Binding, BoolLit, Branch, Call, CallTerm,
                        Contract, Decl, Diagnostic, Each, Edge, EffectDecl, Freq, MISS, EnumDecl, EnumType,

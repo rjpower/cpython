@@ -10,7 +10,7 @@ point py.Add.Done(current, next_head, clear) keep() spent(y, x) defs(dst);
 extern primitive val.FromIntScaled(%s: Scaled51)
   -> O
   effects()
-  ensures(result.inline_int(result))
+  ensures(result.val.IsInlineInt(result))
   c _PyValue_FromIntScaled as value
   evidence(
     review: "Reviewed G0c2. pycore_value.h: ((uint64_t)s >> Py_INT_SHIFT) | Py_INT_BASE.",
@@ -25,7 +25,7 @@ extern primitive val.FromIntScaled(%s: Scaled51)
 extern primitive arith.AddChecked(%a: Scaled51, %b: Scaled51)
   cases(fits(%s: Scaled51), cold overflow(%w: I64))
   effects()
-  ensures(overflow.outside_i51(w))
+  ensures(overflow.val.IntOutsideInline(w))
   c _PyValue_AddCheckedScaled as bool_out
   evidence(
     review: "F2. pycore_value.h: __builtin_add_overflow on the scaled words; the overflow case"
@@ -36,8 +36,8 @@ extern primitive arith.AddChecked(%a: Scaled51, %b: Scaled51)
 extern helper @box_i64(%v: I64)
   -> O
   effects(allocates)
-  requires(outside_i51(v))
-  ensures(result.exact<int>(result))
+  requires(val.IntOutsideInline(v))
+  ensures(result.obj.IsExact(result, int))
   c _PyValue_BoxInt64 as value_or_null
   evidence(
     review: "Reviewed G0c2. Python/pyvalue.c: PyLong_FromLongLong then _PyValue_PointerSteal.",
@@ -127,7 +127,7 @@ arm py.Add.Int inline over(locals: TLL, TTL; rest)
   effects(writes, allocates, releases on (dst))
   feedback()
   exits(next, miss)
-  ensures(next.exact<int>(dst))
+  ensures(next.obj.IsExact(dst, int))
 {
 ^entry:
   %l = frame.Use x : B
@@ -153,7 +153,7 @@ arm py.Add.Float shared over(locals: TTT; rest)
   effects(writes, allocates, releases on (dst))
   feedback()
   exits(next, miss)
-  ensures(next.exact<float>(dst))
+  ensures(next.obj.IsExact(dst, float))
 {
 ^entry:
   %l = frame.Use x : B
@@ -177,7 +177,7 @@ arm py.Add.Text shared
   effects(reads(Object.type), writes, allocates, releases on (dst))
   feedback()
   exits(next, miss)
-  ensures(next.exact<str>(dst))
+  ensures(next.obj.IsExact(dst, str))
 {
 ^entry:
   %l = frame.Use x : B

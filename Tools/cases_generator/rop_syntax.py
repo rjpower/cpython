@@ -20,7 +20,7 @@ from rop_print import NO_RESULT_OPS, is_home
 from rop_catalog import (AccessMode, BuiltinType, DeallocKind, DebtKind, Effect, ExcRole, Fact,
                          FrameRole, Keeps, LayoutRole, Mutability,
                          Handle, MonitoringEvent, PcRole, Region, RowKind, Scalar, Schema, Select,
-                         SchemaCtor, Wrap)
+                         SchemaCtor, Wrap, FACT_TEST, TEST_FACT)
 from rop_model import (LOCALS, RESULT_CASE, Access, Arm, Over, Binding, Block, BoolLit, Branch, Call,
                        CallTerm, Cases, CaseDecl, CBinding, Contract, Debt, Decl,
                        Diagnostic, Each, EdgeFact, Edge, EffectDecl, EnumDecl, Freq,
@@ -575,9 +575,25 @@ class Parser:
         raise self.error(f"'{word}' is not a field kind (a scalar, V, B, Ptr<...>, "
                          "Own<Ptr<...>> or Inline<...>)", tok)
 
+    def fact_word(self) -> tuple[Fact, Tok]:
+        """A fact's name: the test that computes it (FACT_TEST), or a
+        context fact's own"""
+        tok = self.qname()
+        fact = TEST_FACT.get(tok.text)
+        if fact is not None:
+            return fact, tok
+        try:
+            fact = Fact(tok.text)
+        except ValueError:
+            known = ", ".join([*TEST_FACT, *(f.value for f in Fact if f not in FACT_TEST)])
+            raise self.error(f"'{tok.text}' is not a fact (one of: {known})", tok) from None
+        if fact in FACT_TEST:
+            raise self.error(f"fact {tok.text} is written {fact.spelling}(...)", tok)
+        return fact, tok
+
     def fact_decl(self) -> FactDecl:
         start = self.take()
-        fact, tok = self.enum_word(Fact, "a fact")
+        fact, tok = self.fact_word()
         self.where = f"fact {tok.text}"
         type_params: tuple[str, ...] = ()
         if self.accept("<"):
@@ -757,19 +773,23 @@ class Parser:
         return Access(mode, field.text, tok.span)
 
     def fact(self) -> FactUse:
-        fact, tok = self.enum_word(Fact, "a fact")
+        """`obj.IsExact(v, T)`, the type argument last; `thread_frame(f)`"""
+        fact, tok = self.fact_word()
+        self.expect("(")
+        args = self.comma_list(")", lambda: self.qname())
         type_arg: BuiltinType | None = None
-        if self.accept("<"):
-            name = self.ident("a builtin type")
+        if fact.typed:
+            if not args:
+                raise self.error(f"{fact.spelling} names a builtin type last: "
+                                 f"{fact.spelling}(v, T)", tok)
+            name = args[-1]
             if name.text not in BuiltinType.__members__:
                 known = ", ".join(BuiltinType.__members__)
                 raise self.error(f"'{name.text}' is not a builtin type (one of: "
                                  f"{known})", name)
             type_arg = BuiltinType[name.text]
-            self.expect(">")
-        self.expect("(")
-        subjects = self.comma_list(")", lambda: self.qname().text)
-        return FactUse(fact, subjects, type_arg, tok.span)
+            args = args[:-1]
+        return FactUse(fact, tuple(a.text for a in args), type_arg, tok.span)
 
     def edge_fact(self) -> EdgeFact:
         edge = self.ident("an exit or case")

@@ -94,7 +94,7 @@ point py.C.Next(current, next_head, clear) keep(fn, args) spent() defs();
 point py.C.Done(current, next_head, clear) keep() spent(fn, args) defs();
 
 // The arena of t holds the frame of fb's callee
-fact has_space(%t: Thread, %fb: Fb<Call>)
+fact frame.Space(%t: Thread, %fb: Fb<Call>)
 {
 ^entry:
   %top = obj.LoadField %t, Thread.datastack_top : Obj<Raw>
@@ -111,7 +111,7 @@ macro frame.Space(%t: Thread, %fb: Fb<Call>)
   -> Bool
   effects(reads)
   feedback(read(entry.callee))
-  test(has_space(t, fb))
+  test(frame.Space(t, fb))
 {
 ^entry:
   %top = obj.LoadField %t, Thread.datastack_top : Obj<Raw>
@@ -147,7 +147,7 @@ macro frame.Push(%t: Thread, %f: Frame, fn: Src, a: Args, %fb: Fb<Call>)
   effects(reads, writes)
   feedback(read(entry.callee))
   spends(fn, a)
-  requires(has_space(t, fb))
+  requires(frame.Space(t, fb))
 {
 ^entry:
   %ce = fb.Load %fb, callee : Obj<Callee>
@@ -380,9 +380,9 @@ class AllocateTests(unittest.TestCase):
         self.assertEqual(alloc_diagnostics(src), [])
 
     def test_no_space(self):
-        src = ALLOC.replace("  requires(has_space(t, fb))\n", "")
+        src = ALLOC.replace("  requires(frame.Space(t, fb))\n", "")
         self.assertEqual(alloc_diagnostics(src), [
-            (67, 3, "facts: frame.Allocate t, n requires has_space(t, fb), which no "
+            (67, 3, "facts: frame.Allocate t, n requires frame.Space(t, fb), which no "
                     "dominating fact proves"),
         ])
 

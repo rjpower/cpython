@@ -255,7 +255,7 @@ class FactUse:
 
 @dataclass(frozen=True, slots=True)
 class EdgeFact:
-    """A fact established on one exit or case: `next.exact<int>(dst)`."""
+    """A fact established on one exit or case: `next.obj.IsExact(dst, int)`."""
     edge: str
     fact: FactUse
     span: SrcSpan = _span()
@@ -850,7 +850,7 @@ class FactDecl:
 
     @property
     def name(self) -> str:
-        return self.fact.value
+        return self.fact.spelling
 
 
 Decl = Union[EnumDecl, Family, Point, Arm, Macro, Extern, Layout, FactDecl]

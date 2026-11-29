@@ -7,6 +7,7 @@ a new runtime concept is a reviewed change here, never a free word in a
 """
 
 import enum
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 
@@ -406,7 +407,7 @@ class Fact(enum.Enum):
     type_version = "type_version"
     has_values = "has_values"
     tagged_index = "tagged_index"
-    # has_space(t, fb): thread t's arena holds the frame of call entry fb's
+    # frame.Space(t, fb): thread t's arena holds the frame of call entry fb's
     # callee (frame.Allocate)
     has_space = "has_space"
     # Facts of the execution context that select evidence states
@@ -428,12 +429,46 @@ class Fact(enum.Enum):
     def typed(self) -> bool:
         return self in FACT_TYPED
 
+    @property
+    def spelling(self) -> str:
+        """The name a fact is written with: the test that computes it, or
+        the context fact's own name"""
+        return FACT_TEST.get(self, self.value)
 
-# in_bounds(i, o): index i is within o's length; type_version(o, r): o's
+
+# obj.InBounds(i, o): index i is within o's length; obj.TypeIs(o, r): o's
 # type has the version recipe r names
 FACT_ARITY = {Fact.in_bounds: 2, Fact.type_version: 2, Fact.has_space: 2}
-# exact<T>(v): v's type is exactly the builtin type T
+# obj.IsExact(v, T): v's type is exactly the builtin type T
 FACT_TYPED = frozenset({Fact.exact})
+# The facts that tests compute, written as the test: `obj.IsExact(v, T)`
+# (the type argument last), `val.IsObject(v)`; a definition writes its
+# type parameters `fact obj.IsExact<T>(%v: B)`
+FACT_TEST = {
+    Fact.exact: "obj.IsExact",
+    Fact.type_version: "obj.TypeIs",
+    Fact.in_bounds: "obj.InBounds",
+    Fact.has_values: "obj.HasValues",
+    Fact.object: "val.IsObject",
+    Fact.nonnull: "val.IsNonNull",
+    Fact.present: "val.Present",
+    Fact.inline_int: "val.IsInlineInt",
+    Fact.inline_float: "val.IsInlineFloat",
+    Fact.inline_number: "val.IsInlineNumber",
+    Fact.outside_i51: "val.IntOutsideInline",
+    Fact.tagged_index: "val.IsTaggedIndex",
+    Fact.has_space: "frame.Space",
+}
+TEST_FACT = {name: fact for fact, name in FACT_TEST.items()}
+
+
+def fact_text(fact: Fact, type_arg: "BuiltinType | None", subjects: Iterable[str]) -> str:
+    """A use of a fact as written: `obj.IsExact(v, int)`, `thread_frame(frame)`"""
+    args = list(subjects)
+    if fact in FACT_TEST:
+        return f"{fact.spelling}({', '.join(args + ([type_arg.name] if type_arg else []))})"
+    t = f"<{type_arg.name}>" if type_arg else ""
+    return f"{fact.value}{t}({', '.join(args)})"
 
 
 # The facts each select item states at the arm's entry, and their subjects:

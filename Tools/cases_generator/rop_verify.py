@@ -36,7 +36,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from rop_catalog import (AccessMode, BuiltinType, DebtKind, Effect, ExcRole, Fact,
+from rop_catalog import (AccessMode, BuiltinType, DebtKind, Effect, ExcRole, Fact, fact_text,
                          FrameRole, Handle, Mutability, PcRole, Region, SchemaCtor, Wrap)
 from rop_check import (COLD_EXITS, CONVENTIONS, CANDIDATE, COUNT, FRAME_ALLOCATE, ROP_DIR,
                        UNWRAP, source_files, Program, feedback_schemas,
@@ -133,8 +133,7 @@ class FactT:
     subjects: tuple[str, ...]
 
     def text(self) -> str:
-        t = f"<{self.type_arg.name}>" if self.type_arg else ""
-        return f"{self.fact.value}{t}({', '.join(self.subjects)})"
+        return fact_text(self.fact, self.type_arg, self.subjects)
 
 
 def implied(f: FactT) -> set[FactT]:
@@ -495,7 +494,7 @@ def check_tests(program: Program, broken: set[str]) -> list[Diagnostic]:
                 text = FactT(f.fact, f.type_arg, f.subjects).text()
                 out.append(Diagnostic(f.span, m.name, f"{Rule.facts.value}: the body of "
                                       f"{m.name} does not compute {text} as a fact "
-                                      f"{f.fact.value} definition states it"))
+                                      f"{f.fact.spelling} definition states it"))
     for x in program.externs.values():
         if x.c is None:
             continue
@@ -1056,7 +1055,7 @@ def indexed_take(w: Walk, st: State, e: Call, vid: str) -> None:
 
 def require_present(w: Walk, st: State, e: Expr, span: SrcSpan, what: str) -> None:
     """An optional source operand (Maybe<Src>) is read, acquired or spent
-    only where present(x) holds: a select item or a test grants it"""
+    only where val.Present(x) holds: a select item or a test grants it"""
     if not isinstance(e, Name):
         return
     t = w.operands.get(e.name)
@@ -1064,7 +1063,7 @@ def require_present(w: Walk, st: State, e: Expr, span: SrcSpan, what: str) -> No
         return
     if not st.has(FactT(Fact.present, None, (st.canonical(e.name),))):
         w.report(span, Rule.facts, f"{what} reads the optional operand {e.name}: it "
-                 f"requires present({e.name}), which no dominating fact proves")
+                 f"requires val.Present({e.name}), which no dominating fact proves")
 
 
 def call_value(w: Walk, st: State, e: Call, name: str | None) -> str | None:
@@ -1125,7 +1124,7 @@ def call_value(w: Walk, st: State, e: Call, name: str | None) -> str | None:
             need = FactT(Fact.present, None, (st.canonical(src),))
             if not st.has(need):
                 w.report(e.span, Rule.facts, f"unwrap({expr_text(arg)}) requires "
-                         f"present({expr_text(arg)}), which no dominating fact proves")
+                         f"val.Present({expr_text(arg)}), which no dominating fact proves")
             if src in st.refs:
                 st.refs[vid] = st.refs[src]
             if src in st.dead:
@@ -1203,8 +1202,9 @@ def field_op(w: Walk, st: State, e: Call, vid: str) -> None:
             if lay is not None and lay.exact is not None:
                 need = FactT(Fact.exact, lay.exact, (st.canonical(src),))
                 if not st.has(need):
-                    w.report(e.span, Rule.facts, f"{what} requires exact<{lay.exact.name}>"
-                             f"({expr_text(e.args[0])}), which no dominating fact proves")
+                    shown = fact_text(Fact.exact, lay.exact, (expr_text(e.args[0]),))
+                    w.report(e.span, Rule.facts, f"{what} requires {shown}, which no "
+                             "dominating fact proves")
     elif e.callee == FB_LOAD:
         if args[0] is not None and args[0] in w.fb and isinstance(e.args[1], Name):
             w.feedback.append((AccessMode.read, f"entry.{e.args[1].name}", e.span, what))
@@ -1214,7 +1214,7 @@ def field_op(w: Walk, st: State, e: Call, vid: str) -> None:
 
 def frame_allocate(w: Walk, st: State, e: Call, vid: str) -> None:
     """`frame.Allocate %t, %n`: the frame of the callee whose slot count n
-    is, on the arena of t, where a dominating has_space(t, fb) proved the
+    is, on the arena of t, where a dominating frame.Space(t, fb) proved the
     room for that callee's frame; no failure edge.  It writes the arena's
     bounds and leaves an unescaped frame."""
     t, _ = (value(w, st, a) for a in e.args)
@@ -1225,8 +1225,9 @@ def frame_allocate(w: Walk, st: State, e: Call, vid: str) -> None:
                  "nslots of a call entry's callee (obj.LoadField of fb.Load %fb, callee)")
     elif t is not None and not st.has(FactT(Fact.has_space, None,
                                              (st.canonical(t), st.canonical(fb)))):
-        w.report(e.span, Rule.facts, f"{what} requires has_space({expr_text(e.args[0])}, "
-                 f"{fb}), which no dominating fact proves")
+        shown = fact_text(Fact.has_space, None, (expr_text(e.args[0]), str(fb)))
+        w.report(e.span, Rule.facts, f"{what} requires {shown}, which no dominating fact "
+                 "proves")
     written = ARENA_BOUNDS
     set_action(w, st, e.span, what, adaptation=False)
     use_effect(w, st, Effect.writes, e.span, what, written)
@@ -1390,10 +1391,10 @@ def apply_call(w: Walk, st: State, callee: Callee, exprs: tuple[Expr, ...],
         subjects = tuple(st.canonical(params[s][1] or "?") if s in params else s
                          for s in f.subjects)
         if not st.has(FactT(f.fact, f.type_arg, subjects)):
-            text = f"{f.fact.value}{'<' + f.type_arg.name + '>' if f.type_arg else ''}"
-            shown = ", ".join(expr_text(exprs[list(params).index(s)]) if s in params
-                              else s for s in f.subjects)
-            w.report(span, Rule.facts, f"{what} requires {text}({shown}), which no "
+            shown = fact_text(f.fact, f.type_arg, (
+                expr_text(exprs[list(params).index(s)]) if s in params else s
+                for s in f.subjects))
+            w.report(span, Rule.facts, f"{what} requires {shown}, which no "
                      "dominating fact proves")
     effects = c.effect_set
     crossing = []

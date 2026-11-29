@@ -17,7 +17,7 @@ extern helper @build_tuple(items: Span<Src>)
   -> O
   effects(writes, allocates, releases)
   spends(items)
-  ensures(result.exact<tuple>(result))
+  ensures(result.obj.IsExact(result, tuple))
   c _PyRop_BuildTuple as value_or_null
   evidence(
     review: "ceval.c _PyRop_BuildTuple: each item's owner is taken out of its home (a local's gets"
@@ -30,7 +30,7 @@ arm py.Build.Tuple shared select(tuple)
   effects(writes, allocates, releases on (dst))
   feedback()
   exits(next)
-  ensures(next.exact<tuple>(dst))
+  ensures(next.obj.IsExact(dst, tuple))
 {
 ^entry:
   %build_tuple = call.Leaf @build_tuple(items) : O
@@ -44,7 +44,7 @@ extern helper @build_list(items: Span<Src>)
   -> O
   effects(writes, allocates, releases)
   spends(items)
-  ensures(result.exact<list>(result))
+  ensures(result.obj.IsExact(result, list))
   c _PyRop_BuildList as value_or_null
   evidence(
     review: "ceval.c _PyRop_BuildList: each item's owner is taken out of its home (a local's gets"
@@ -56,7 +56,7 @@ arm py.Build.List shared select(list)
   effects(writes, allocates, releases on (dst))
   feedback()
   exits(next)
-  ensures(next.exact<list>(dst))
+  ensures(next.obj.IsExact(dst, list))
 {
 ^entry:
   %build_list = call.Leaf @build_list(items) : O
@@ -70,7 +70,7 @@ extern helper @build_set(items: Span<Src>)
   cases(ok(%z: O), err(%e: Err))
   effects(writes, allocates, raises, releases, runs_python)
   spends(items)
-  ensures(ok.exact<set>(z))
+  ensures(ok.obj.IsExact(z, set))
   c _PyRop_BuildSet as value_or_null
   evidence(
     review: "ceval.c _PyRop_BuildSet: each item's owner is taken out of its home (a local's gets a"
@@ -83,7 +83,7 @@ arm py.Build.Set shared select(set)
   effects(writes, allocates, raises, releases on (dst), runs_python)
   feedback()
   exits(next, raise)
-  ensures(next.exact<set>(dst))
+  ensures(next.obj.IsExact(dst, set))
 {
 ^entry:
   call.Leaf @build_set(items) -> ok ^Finish, cold err ^Failed
@@ -98,7 +98,7 @@ extern helper @build_map(items: Span<Src>)
   cases(ok(%z: O), err(%e: Err))
   effects(writes, allocates, raises, releases, runs_python)
   spends(items)
-  ensures(ok.exact<dict>(z))
+  ensures(ok.obj.IsExact(z, dict))
   c _PyRop_BuildMap as value_or_null
   evidence(
     review: "ceval.c _PyRop_BuildMap: each item's owner is taken out of its home (a local's gets a"
@@ -111,7 +111,7 @@ arm py.Build.Map shared select(map)
   effects(writes, allocates, raises, releases on (dst), runs_python)
   feedback()
   exits(next, raise)
-  ensures(next.exact<dict>(dst))
+  ensures(next.obj.IsExact(dst, dict))
 {
 ^entry:
   call.Leaf @build_map(items) -> ok ^Finish, cold err ^Failed

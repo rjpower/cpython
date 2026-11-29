@@ -62,7 +62,8 @@ macro fb.AdmittedGlobalModule(%f: Fb<Global>)
   cf.Branch %live -> ^Hit, cold ^Absent
 ^Hit:
   %entry_index = fb.Load %f, index : U32
-  %r = fb.MakeRecipe {GlobalRecipe.globals_version = %gv, GlobalRecipe.index = %entry_index} : Recipe<Global>
+  %r = fb.MakeRecipe {GlobalRecipe.globals_version = %gv,
+      GlobalRecipe.index = %entry_index} : Recipe<Global>
   cf.Exit hit(%r)
 ^Absent:
   cf.Exit absent

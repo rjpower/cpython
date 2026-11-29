@@ -35,7 +35,7 @@ point py.S.Failed(current, site, pending) keep(x) spent() defs();
 extern primitive val.IsObject(%v: B)
   -> Bool
   effects()
-  test(object(v))
+  test(val.IsObject(v))
   c IS_OBJECT as bool
   evidence(
     review: "r",

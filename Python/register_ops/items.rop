@@ -342,7 +342,7 @@ arm py.BuildSlice.Generic shared
 extern primitive val.InlineIntKey(%k: B)
   -> Bool
   effects()
-  test(inline_int(k))
+  test(val.IsInlineInt(k))
   c PyValue_IsInlineInt as bool
   evidence(
     review: "Reviewed IT. pycore_value.h: the word is an inline int.",
@@ -353,7 +353,7 @@ macro obj.ExactSlice(%v: B)
   -> Bool
   effects(reads(Object.type))
   feedback()
-  test(exact<slice>(v))
+  test(obj.IsExact(v, slice))
 {
 ^entry:
   %is_object = val.IsObject %v : Bool
@@ -373,20 +373,20 @@ macro obj.ExactSlice(%v: B)
 extern primitive obj.CompactAsciiStr(%v: B)
   -> Bool
   effects(reads)
-  test(exact<str>(v))
+  test(obj.IsExact(v, str))
   c _PyRop_CompactAsciiStr as bool
   evidence(
-    review: "Reviewed IT. The old _GUARD_NOS_COMPACT_ASCII. Establishes exact<str>(v).",
+    review: "Reviewed IT. The old _GUARD_NOS_COMPACT_ASCII. Establishes obj.IsExact(v, str).",
     contract: "Reads the type and the string's state: no memory, no failure.");
 
-// Index tests: the fact is in_bounds(k, v).  A list index folds from the
+// Index tests: the fact is obj.InBounds(k, v).  A list index folds from the
 // end; a tuple's and a str's must be nonnegative.
 macro obj.ListInBounds(%v: B, %k: B)
   -> Bool
   effects(reads(List.size))
   feedback()
-  requires(exact<list>(v), inline_int(k))
-  test(in_bounds(k, v))
+  requires(obj.IsExact(v, list), val.IsInlineInt(k))
+  test(obj.InBounds(k, v))
 {
 ^entry:
   %l = obj.As %v, List : Obj<List>
@@ -406,8 +406,8 @@ macro obj.TupleInBounds(%v: B, %k: B)
   -> Bool
   effects(reads(Tuple.size))
   feedback()
-  requires(exact<tuple>(v), inline_int(k))
-  test(in_bounds(k, v))
+  requires(obj.IsExact(v, tuple), val.IsInlineInt(k))
+  test(obj.InBounds(k, v))
 {
 ^entry:
   %t = obj.As %v, Tuple : Obj<Tuple>
@@ -425,18 +425,18 @@ macro obj.TupleInBounds(%v: B, %k: B)
 extern primitive obj.StrInBounds(%v: B, %k: B)
   -> Bool
   effects(reads)
-  requires(exact<str>(v), inline_int(k))
-  test(in_bounds(k, v))
+  requires(obj.IsExact(v, str), val.IsInlineInt(k))
+  test(obj.InBounds(k, v))
   c _PyRop_StrInBounds as bool
   evidence(
-    review: "Reviewed IT. The old _BINARY_OP_SUBSCR_STR_INT bounds test. Establishes in_bounds(k,"
-            "v) over the length, which no layout field holds.",
+    review: "Reviewed IT. The old _BINARY_OP_SUBSCR_STR_INT bounds test. Establishes"
+            "obj.InBounds(k, v) over the length, which no layout field holds.",
     contract: "Reads the string's length: no memory, no failure, no callback.");
 
 extern primitive obj.ListItem(%v: B, %k: B)
   -> B
   effects(reads)
-  requires(exact<list>(v), in_bounds(k, v))
+  requires(obj.IsExact(v, list), obj.InBounds(k, v))
   c _PyRop_ListItem as borrow
   evidence(
     review: "Reviewed IT. The old IR_DUP_CANONICAL_ELEMENT, without the count.",
@@ -445,7 +445,7 @@ extern primitive obj.ListItem(%v: B, %k: B)
 extern primitive obj.TupleItem(%v: B, %k: B)
   -> B
   effects(reads)
-  requires(exact<tuple>(v), in_bounds(k, v))
+  requires(obj.IsExact(v, tuple), obj.InBounds(k, v))
   c _PyRop_TupleItem as borrow
   evidence(
     review: "Reviewed IT. The old IR_DUP_CANONICAL_ELEMENT, without the count.",
@@ -455,7 +455,7 @@ extern primitive obj.TupleItem(%v: B, %k: B)
 extern primitive obj.AsciiChar(%v: B, %k: B)
   -> B
   effects(reads)
-  requires(exact<str>(v), in_bounds(k, v))
+  requires(obj.IsExact(v, str), obj.InBounds(k, v))
   c _PyRop_AsciiChar as borrow
   evidence(
     review: "Reviewed IT. The old _BINARY_OP_SUBSCR_STR_INT: the singleton for the byte, which the"
@@ -465,7 +465,7 @@ extern primitive obj.AsciiChar(%v: B, %k: B)
 extern primitive obj.UnicodeAsciiChar(%v: B, %k: B)
   -> Maybe<B>
   effects(reads)
-  requires(exact<str>(v), in_bounds(k, v))
+  requires(obj.IsExact(v, str), obj.InBounds(k, v))
   c _PyRop_UnicodeAsciiChar as borrow
   evidence(
     review: "Reviewed IT. The old _BINARY_OP_SUBSCR_USTR_INT: absent for a character that is not"
@@ -505,7 +505,7 @@ extern helper @dict_first_probe(%v: B, %k: B)
 extern helper @list_exchange_locked(%v: B, %k: B, %x: B)
   cases(hit(%old: O), absent())
   effects(reads, writes)
-  requires(exact<list>(v), inline_int(k))
+  requires(obj.IsExact(v, list), val.IsInlineInt(k))
   c _PyRop_ListExchangeLocked as bool_out_hit
   evidence(
     review: "The old _STORE_SUBSCR_LIST_INT: LOCK_OBJECT, the swap of the slot, UNLOCK_OBJECT"

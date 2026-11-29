@@ -194,8 +194,8 @@ macro fb.AdmittedStoreShape(%f: Fb<Attr>)
 extern primitive obj.StoreValuesReady(%o: Obj, %r: Recipe<Attr>)
   -> Bool
   effects(reads)
-  requires(type_version(o, r))
-  test(has_values(o))
+  requires(obj.TypeIs(o, r))
+  test(obj.HasValues(o))
   c _PyAttr_StoreValuesReady as bool
   evidence(
     review: "The old _GUARD_DORV_NO_DICT and the transition check of _STORE_ATTR_INSTANCE_VALUE.",
@@ -207,8 +207,8 @@ extern primitive obj.StoreValuesReady(%o: Obj, %r: Recipe<Attr>)
 extern primitive obj.StoreShapeFilled(%o: Obj, %r: Recipe<Attr>)
   -> Bool
   effects(reads)
-  requires(type_version(o, r))
-  test(has_values(o))
+  requires(obj.TypeIs(o, r))
+  test(obj.HasValues(o))
   c _PyAttr_StoreShapeFilled as bool
   evidence(
     review: "shape_current plus a test that the slot holds a value.",
@@ -217,8 +217,8 @@ extern primitive obj.StoreShapeFilled(%o: Obj, %r: Recipe<Attr>)
 extern primitive obj.StoreShapeVacant(%o: Obj, %r: Recipe<Attr>)
   -> Bool
   effects(reads)
-  requires(type_version(o, r))
-  test(has_values(o))
+  requires(obj.TypeIs(o, r))
+  test(obj.HasValues(o))
   c _PyAttr_StoreShapeVacant as bool
   evidence(
     review: "shape_current plus a test that the slot is NULL.",
@@ -230,7 +230,7 @@ extern primitive obj.StoreShapeVacant(%o: Obj, %r: Recipe<Attr>)
 extern primitive obj.HintStoreReady(%o: Obj, %n: Name, %r: Recipe<Attr>)
   -> Bool
   effects(reads)
-  requires(type_version(o, r))
+  requires(obj.TypeIs(o, r))
   c _PyAttr_HintStoreReady as bool
   evidence(
     review: "The guards of the old _STORE_ATTR_WITH_HINT: the dict, the hinted entry's key, a"

@@ -172,7 +172,7 @@ extern helper @stop_iteration_event(%t: Thread, %f: Frame, %at: Site, %receiver:
 extern primitive obj.IterByIndex(%v: B)
   -> Bool
   effects(reads)
-  requires(object(v))
+  requires(val.IsObject(v))
   c _PyRop_IterByIndex as bool
   evidence(
     review: "FI. specialize.c _Py_Specialize_GetIter and _GUARD_ITER_VIRTUAL:"
@@ -183,7 +183,7 @@ extern primitive obj.IterByIndex(%v: B)
 extern primitive obj.IterSelf(%v: B)
   -> Bool
   effects(reads)
-  requires(object(v))
+  requires(val.IsObject(v))
   c _PyRop_IterSelf as bool
   evidence(
     review: "FI. _GUARD_ITERATOR: tp_iter == PyObject_SelfIter.",
@@ -194,21 +194,22 @@ extern primitive obj.IterSelf(%v: B)
 extern primitive obj.ExactListIter(%v: B)
   -> Bool
   effects(reads)
-  test(exact<list>(v))
+  test(obj.IsExact(v, list))
   c _PyRop_ExactListIter as bool
   evidence(
     review: "FI. _ITER_CHECK_LIST (6027eeaedf4): PyList_CheckExact, and under Py_GIL_DISABLED"
-            "_Py_IsOwnedByCurrentThread or _PyObject_GC_IS_SHARED. Establishes exact<list>(v).",
+            "_Py_IsOwnedByCurrentThread or _PyObject_GC_IS_SHARED. Establishes"
+            "obj.IsExact(v, list).",
     contract: "Reads the type and the owner: no memory, no failure.");
 
 extern primitive obj.ExactRangeIter(%v: B)
   -> Bool
   effects(reads)
-  test(exact<range_iterator>(v))
+  test(obj.IsExact(v, range_iterator))
   c _PyRop_ExactRangeIter as bool
   evidence(
     review: "FI. _ITER_CHECK_RANGE: the type is range_iterator, and under Py_GIL_DISABLED"
-            "_PyObject_IsUniquelyReferenced. Establishes exact<range_iterator>(v).",
+            "_PyObject_IsUniquelyReferenced. Establishes obj.IsExact(v, range_iterator).",
     contract: "Reads the type and the count: no memory, no failure.");
 
 // The cursor's kind: a tagged index or nothing
@@ -254,7 +255,7 @@ macro obj.ListStep(%it: B, %c: B)
   cases(item(%v: O, %next: O), end(%v: O))
   effects(reads(List.size, List.items))
   feedback()
-  requires(exact<list>(it))
+  requires(obj.IsExact(it, list))
 {
 ^entry:
   %l = obj.As %it, List : Obj<List>
@@ -277,7 +278,7 @@ macro obj.TupleStep(%it: B, %c: B)
   cases(item(%v: O, %next: O), end(%v: O))
   effects(reads(Tuple.size, Tuple.items))
   feedback()
-  requires(exact<tuple>(it))
+  requires(obj.IsExact(it, tuple))
 {
 ^entry:
   %t = obj.As %it, Tuple : Obj<Tuple>
@@ -303,7 +304,7 @@ macro obj.RangeStep(%it: B)
   cases(item(%v: O), end(%v: O))
   effects(reads(RangeIter.*), writes(RangeIter.start, RangeIter.len), allocates)
   feedback()
-  requires(exact<range_iterator>(it))
+  requires(obj.IsExact(it, range_iterator))
 {
 ^entry:
   %r = obj.As %it, RangeIter : Obj<RangeIter>

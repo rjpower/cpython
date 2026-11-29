@@ -4,7 +4,7 @@ macro obj.BothExactStr(%a: B, %b: B)
   -> Bool
   effects(reads(Object.type))
   feedback()
-  test(exact<str>(a), exact<str>(b))
+  test(obj.IsExact(a, str), obj.IsExact(b, str))
 {
 ^entry:
   %a_str = obj.ExactStr %a : Bool
@@ -22,7 +22,7 @@ macro obj.InstanceVersion(%o: Obj, %r: Recipe<Attr>)
   -> Bool
   effects(reads(Object.type, Type.version))
   feedback()
-  test(type_version(o, r))
+  test(obj.TypeIs(o, r))
 {
 ^entry:
   %type = obj.LoadField %o, Object.type : Obj<Type>
@@ -36,7 +36,7 @@ macro obj.ExactTuple(%v: B)
   -> Bool
   effects(reads(Object.type))
   feedback()
-  test(exact<tuple>(v))
+  test(obj.IsExact(v, tuple))
 {
 ^entry:
   %is_object = val.IsObject %v : Bool
@@ -55,7 +55,7 @@ macro obj.ExactList(%v: B)
   -> Bool
   effects(reads(Object.type))
   feedback()
-  test(exact<list>(v))
+  test(obj.IsExact(v, list))
 {
 ^entry:
   %is_object = val.IsObject %v : Bool
@@ -74,7 +74,7 @@ macro obj.ExactStr(%v: B)
   -> Bool
   effects(reads(Object.type))
   feedback()
-  test(exact<str>(v))
+  test(obj.IsExact(v, str))
 {
 ^entry:
   %is_object = val.IsObject %v : Bool
@@ -93,7 +93,7 @@ macro obj.ExactFunction(%v: B)
   -> Bool
   effects(reads(Object.type))
   feedback()
-  test(exact<function>(v))
+  test(obj.IsExact(v, function))
 {
 ^entry:
   %is_object = val.IsObject %v : Bool
@@ -113,7 +113,7 @@ macro obj.ExactFunctionObject(%o: Obj<Object>)
   -> Bool
   effects(reads(Object.type))
   feedback()
-  test(exact<function>(o))
+  test(obj.IsExact(o, function))
 {
 ^entry:
   %type = obj.LoadField %o, Object.type : Obj<Type>
@@ -126,7 +126,7 @@ macro obj.ExactMethod(%v: B)
   -> Bool
   effects(reads(Object.type))
   feedback()
-  test(exact<method>(v))
+  test(obj.IsExact(v, method))
 {
 ^entry:
   %is_object = val.IsObject %v : Bool

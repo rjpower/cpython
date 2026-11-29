@@ -74,7 +74,7 @@ point py.F.Done(current, next_head, clear) keep() spent(x) defs(dst);
 extern primitive val.IsInt(%v: B)
   -> Bool
   effects()
-  test(inline_int(v))
+  test(val.IsInlineInt(v))
   c PyValue_IsInlineInt as bool
   evidence(
     review: "r",
@@ -111,8 +111,8 @@ arm py.F.Any shared
 
 
 # SHARED with a guard whose fact leaves the value counted
-COUNTED = SHARED.replace("test(inline_int(v))\n  c PyValue_IsInlineInt",
-                         "test(object(v))\n  c PyValue_IsObject")
+COUNTED = SHARED.replace("test(val.IsInlineInt(v))\n  c PyValue_IsInlineInt",
+                         "test(val.IsObject(v))\n  c PyValue_IsObject")
 
 
 # An arm rop_check accepts and rop_verify refuses: the owner it acquires
@@ -134,9 +134,9 @@ arm py.Leak.Owner split
 
 
 INLINE = SHARED.replace(
-    "extern primitive val.IsInt(%v: B)\n  -> Bool\n  effects()\n  test(inline_int(v))\n"
+    "extern primitive val.IsInt(%v: B)\n  -> Bool\n  effects()\n  test(val.IsInlineInt(v))\n"
     "  c PyValue_IsInlineInt as bool\n",
-    "extern helper @is_int(%v: B)\n  -> Bool\n  effects()\n  test(inline_int(v))\n"
+    "extern helper @is_int(%v: B)\n  -> Bool\n  effects()\n  test(val.IsInlineInt(v))\n"
     "  c PyValue_IsInlineInt as bool inline\n").replace(
     "%is_int = val.IsInt %v : Bool", "%is_int = call.Leaf @is_int(%v) : Bool")
 
@@ -427,7 +427,7 @@ WRAPPED = """\
 extern primitive val.IsInt(%v: B)
   -> Bool
   effects()
-  test(inline_int(v))
+  test(val.IsInlineInt(v))
   c PyValue_IsInlineInt as bool
   evidence(
     review: "r",

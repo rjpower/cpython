@@ -107,7 +107,7 @@ extern primitive val.Same(%a: B, %b: B)
 extern primitive val.BothInlineFloat(%a: B, %b: B)
   -> Bool
   effects()
-  test(inline_float(a), inline_float(b))
+  test(val.IsInlineFloat(a), val.IsInlineFloat(b))
   c _PyRop_BothInlineFloat as bool
   evidence(
     review: "Reviewed CP. bytecodes.c _GUARD_TOS_FLOAT and _GUARD_NOS_FLOAT: inline floats; a"
@@ -125,7 +125,7 @@ extern primitive arith.CompareScaled(%r: Enum<Relation>, %a: Scaled51, %b: Scale
 extern primitive arith.CompareFloats(%r: Enum<Relation>, %a: B, %b: B)
   -> Bool
   effects()
-  requires(inline_float(a), inline_float(b))
+  requires(val.IsInlineFloat(a), val.IsInlineFloat(b))
   c _PyRop_CompareFloats as bool
   evidence(
     review: "Reviewed CP. bytecodes.c _COMPARE_OP_FLOAT: IEEE, so every relation but NE is false"
@@ -135,7 +135,7 @@ extern primitive arith.CompareFloats(%r: Enum<Relation>, %a: B, %b: B)
 extern primitive obj.EqualStrings(%r: Enum<Relation>, %a: B, %b: B)
   -> Bool
   effects(reads)
-  requires(exact<str>(a), exact<str>(b))
+  requires(obj.IsExact(a, str), obj.IsExact(b, str))
   c _PyRop_EqualStrings as bool
   evidence(
     review: "Reviewed CP. bytecodes.c _COMPARE_OP_STR: _PyUnicode_Equal, inverted for NE.",
@@ -516,7 +516,7 @@ arm py.Compare.Int shared over(relation: LT, LE, EQ, NE, GT, GE)
   effects(writes, releases on (dst))
   feedback()
   exits(next, miss)
-  ensures(next.exact<bool>(dst))
+  ensures(next.obj.IsExact(dst, bool))
 {
 ^entry:
   %l = frame.Use x : B
@@ -537,7 +537,7 @@ arm py.Compare.Float shared over(relation: LT, LE, EQ, NE, GT, GE)
   effects(writes, releases on (dst))
   feedback()
   exits(next, miss)
-  ensures(next.exact<bool>(dst))
+  ensures(next.obj.IsExact(dst, bool))
 {
 ^entry:
   %l = frame.Use x : B
@@ -557,7 +557,7 @@ arm py.Compare.Str shared over(relation: EQ, NE)
   effects(reads, writes, releases on (dst))
   feedback()
   exits(next, miss)
-  ensures(next.exact<bool>(dst))
+  ensures(next.obj.IsExact(dst, bool))
 {
 ^entry:
   %l = frame.Use x : B

@@ -10,7 +10,7 @@ import re
 from dataclasses import dataclass, field, replace
 from typing import Iterable
 
-from rop_catalog import ENVIRONMENT, Handle, Scalar, Wrap
+from rop_catalog import ENVIRONMENT, Handle, Scalar, Wrap, fact_text
 from rop_model import (RESULT_CASE, Arm, flat_stmts, Binding, BoolLit, Branch, Call, CallTerm,
                        Contract, Decl, Diagnostic, Each, Edge, EffectDecl, Freq, MISS, EnumDecl, EnumType,
                        Exit, Expr, Extern, FactUse, Family, Goto, Graph, Guard, HandleType,
@@ -231,8 +231,7 @@ def _schemas(schemas: tuple[str, ...]) -> str:
 
 
 def _fact(f: FactUse) -> str:
-    type_arg = f"<{f.type_arg.name}>" if f.type_arg else ""
-    return f"{f.fact.value}{type_arg}({', '.join(f.subjects)})"
+    return fact_text(f.fact, f.type_arg, f.subjects)
 
 
 def _result(r: Result) -> str:
@@ -516,7 +515,7 @@ def _decl_body(d: Decl, sigs: Signatures) -> list[str]:
     if isinstance(d, Layout):
         return _layout(d)
     if isinstance(d, FactDecl):
-        return ([f"fact {d.fact.value}{_schemas(d.type_params)}{_params(d.params)}"]
+        return ([f"fact {d.fact.spelling}{_schemas(d.type_params)}{_params(d.params)}"]
                 + _graph_lines(d.name, sigs, d.params, d.graph, False))
     assert isinstance(d, Extern)
     name = d.name if "." in d.name else "@" + d.name

@@ -19,7 +19,7 @@ point py.GetAttr.Returned(caller, next_head, clear) keep() spent(obj) defs(dst);
 extern primitive obj.ValidInlineValues(%o: Obj)
   -> Bool
   effects(reads)
-  test(has_values(o))
+  test(obj.HasValues(o))
   c _PyAttr_ValidInlineValues as bool
   evidence(
     review: "pycore_attr_recipe.h: the valid byte of the inline values, an atomic load.",
@@ -29,7 +29,7 @@ extern primitive obj.ValidInlineValues(%o: Obj)
 extern primitive obj.BorrowValueSlot(%o: Obj, %r: Recipe<Attr>)
   -> Maybe<B>
   effects(reads)
-  requires(type_version(o, r), has_values(o))
+  requires(obj.TypeIs(o, r), obj.HasValues(o))
   c _PyAttr_BorrowValueSlot as borrow
   evidence(
     review: "pycore_attr_recipe.h: the word at the recipe's offset in the values, as a borrow.",
@@ -410,8 +410,8 @@ macro fb.AdmittedShape(%f: Fb<Attr>)
 extern primitive obj.ShapeCurrent(%o: Obj, %r: Recipe<Attr>)
   -> Bool
   effects(reads)
-  requires(type_version(o, r))
-  test(has_values(o))
+  requires(obj.TypeIs(o, r))
+  test(obj.HasValues(o))
   c _PyAttr_ShapeCurrent as bool
   evidence(
     review: "pycore_attr_recipe.h: the shape byte of the inline values equals the recipe's.",
@@ -422,7 +422,7 @@ extern primitive obj.ShapeCurrent(%o: Obj, %r: Recipe<Attr>)
 extern primitive obj.BorrowShapeSlot(%o: Obj, %r: Recipe<Attr>)
   -> B
   effects(reads)
-  requires(type_version(o, r), has_values(o))
+  requires(obj.TypeIs(o, r), obj.HasValues(o))
   c _PyAttr_BorrowValueSlotFilled as borrow
   evidence(
     review: "pycore_attr_recipe.h: the word at the recipe's offset; asserted not NULL.",
@@ -434,7 +434,7 @@ extern helper @poly_shape(%fr: Frame, %f: Fb<Attr>, %o: Obj)
   cases(hit(%r: Recipe<Attr>), absent())
   effects(reads)
   feedback(read(entry.rows))
-  ensures(hit.type_version(o, r), hit.has_values(o))
+  ensures(hit.obj.TypeIs(o, r), hit.obj.HasValues(o))
   c _PyAttr_PolyShape as bool_out_hit
   evidence(
     review: "pycore_attr_recipe.h: the row of the owner's version whose shape is the owner's.",
@@ -515,7 +515,7 @@ macro obj.IsModule(%o: Obj)
   -> Bool
   effects(reads(Object.type))
   feedback()
-  test(exact<module>(o))
+  test(obj.IsExact(o, module))
 {
 ^entry:
   %type = obj.LoadField %o, Object.type : Obj<Type>
@@ -528,7 +528,7 @@ macro obj.IsModule(%o: Obj)
 extern primitive obj.ModuleEntry(%o: Obj, %r: Recipe<Attr>)
   -> Maybe<B>
   effects(reads)
-  requires(exact<module>(o))
+  requires(obj.IsExact(o, module))
   c _PyAttr_ModuleEntry as borrow
   evidence(
     review: "pycore_attr_recipe.h: keys version, entry count and value of the module's dictionary.",
@@ -538,7 +538,7 @@ extern primitive obj.ModuleEntry(%o: Obj, %r: Recipe<Attr>)
 extern primitive obj.HintedEntry(%o: Obj, %n: Name, %r: Recipe<Attr>)
   -> Maybe<B>
   effects(reads)
-  requires(type_version(o, r))
+  requires(obj.TypeIs(o, r))
   c _PyAttr_HintedEntry as borrow
   evidence(
     review: "pycore_attr_recipe.h: the managed dict's combined keys at the hint, key identity.",
@@ -548,7 +548,7 @@ extern primitive obj.HintedEntry(%o: Obj, %n: Name, %r: Recipe<Attr>)
 extern primitive obj.BorrowMemberSlot(%o: Obj, %r: Recipe<Attr>)
   -> Maybe<B>
   effects(reads)
-  requires(type_version(o, r))
+  requires(obj.TypeIs(o, r))
   c _PyAttr_BorrowValueSlot as borrow
   evidence(
     review: "pycore_attr_recipe.h: the word at the recipe's offset in the owner.",
@@ -557,7 +557,7 @@ extern primitive obj.BorrowMemberSlot(%o: Obj, %r: Recipe<Attr>)
 extern primitive obj.BorrowPointerSlot(%o: Obj, %r: Recipe<Attr>)
   -> Maybe<B>
   effects(reads)
-  requires(type_version(o, r))
+  requires(obj.TypeIs(o, r))
   c _PyAttr_BorrowPointerSlot as borrow
   evidence(
     review: "pycore_attr_recipe.h: a PyObject * field of the owner as an object word.",
@@ -584,7 +584,7 @@ extern primitive obj.BuiltinMetaclass(%o: Obj)
 extern primitive obj.LazyDictAbsent(%o: Obj, %r: Recipe<Attr>)
   -> Bool
   effects(reads)
-  requires(type_version(o, r))
+  requires(obj.TypeIs(o, r))
   c _PyAttr_LazyDictAbsent as bool
   evidence(
     review: "pycore_attr_recipe.h: the dictionary slot at the recipe's offset holds NULL.",
@@ -797,7 +797,7 @@ extern helper @poly_method(%fr: Frame, %f: Fb<Attr>, %o: Obj)
   cases(hit(%r: Recipe<Attr>), absent())
   effects(reads)
   feedback(read(entry.rows))
-  ensures(hit.type_version(o, r))
+  ensures(hit.obj.TypeIs(o, r))
   c _PyAttr_PolyMethod as bool_out_hit
   evidence(
     review: "pycore_attr_recipe.h: the row of the owner's type version in the site's poly table.",

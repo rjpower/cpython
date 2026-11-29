@@ -38,17 +38,17 @@ point py.BranchNone.Fell(current, next_head, clear) keep() spent(value) defs();
 extern primitive val.ExactBool(%v: B)
   -> Bool
   effects(reads)
-  test(exact<bool>(v))
+  test(obj.IsExact(v, bool))
   c PyValue_BoolCheck as bool
   evidence(
     review: "Reviewed P5. bytecodes.c _GUARD_TOS_BOOL: PyValue_BoolCheck. Establishes"
-            "exact<bool>(v).",
+            "obj.IsExact(v, bool).",
     contract: "A comparison of the word and the type: no memory, no failure.");
 
 extern primitive val.BoolIsTrue(%v: B)
   -> Bool
   effects()
-  requires(exact<bool>(v))
+  requires(obj.IsExact(v, bool))
   c PyValue_IsTrue as bool
   evidence(
     review: "Reviewed P5. bytecodes.c _POP_JUMP_IF_TRUE: PyValue_IsTrue of a bool.",
@@ -57,11 +57,11 @@ extern primitive val.BoolIsTrue(%v: B)
 extern primitive val.ExactNone(%v: B)
   -> Bool
   effects()
-  test(exact<NoneType>(v))
+  test(obj.IsExact(v, NoneType))
   c PyValue_IsNone as bool
   evidence(
     review: "Reviewed P5. bytecodes.c _TO_BOOL_NONE and _IS_NONE: PyValue_IsNone. Establishes"
-            "exact<NoneType>(v).",
+            "obj.IsExact(v, NoneType).",
     contract: "A comparison of the word with None: no memory, no failure.");
 
 extern primitive val.NotNone(%v: B)
@@ -75,17 +75,17 @@ extern primitive val.NotNone(%v: B)
 extern primitive obj.ExactInt(%v: B)
   -> Bool
   effects()
-  test(exact<int>(v))
+  test(obj.IsExact(v, int))
   c _PyRop_ExactInt as bool
   evidence(
     review: "Reviewed P5. bytecodes.c _GUARD_TOS_EXACT_INT: an inline int, or an object of exact"
-            "type int. Establishes exact<int>(v), of an inline int by its encoding.",
+            "type int. Establishes obj.IsExact(v, int), of an inline int by its encoding.",
     contract: "Reads the word and, for an object, its type: no memory, no failure.");
 
 extern primitive val.IntNonzero(%v: B)
   -> Bool
   effects()
-  requires(exact<int>(v))
+  requires(obj.IsExact(v, int))
   c _PyRop_IntNonzero as bool
   evidence(
     review: "Reviewed P5. bytecodes.c _TO_BOOL_INT: inline int != 0, or _PyLong_IsZero.",
@@ -96,7 +96,7 @@ macro obj.ListNonempty(%v: B)
   -> Bool
   effects(reads(List.size))
   feedback()
-  requires(exact<list>(v))
+  requires(obj.IsExact(v, list))
 {
 ^entry:
   %l = obj.As %v, List : Obj<List>
@@ -108,7 +108,7 @@ macro obj.ListNonempty(%v: B)
 extern primitive obj.StrNonempty(%v: B)
   -> Bool
   effects()
-  requires(exact<str>(v))
+  requires(obj.IsExact(v, str))
   c _PyRop_StrNonempty as bool
   evidence(
     review: "Reviewed P5. bytecodes.c _TO_BOOL_STR: the empty string is the one object of length"
@@ -190,7 +190,7 @@ extern helper @validate_plain(%f: Fb<Truth>, %v: B)
   cases(hit(), absent())
   effects(reads, writes)
   feedback(write(entry.type_version))
-  requires(object(v))
+  requires(val.IsObject(v))
   c _PyRop_ValidatePlain as bool_cases
   evidence(
     review: "Reviewed P5. specialize.c specialize_truth: a heap type that check_type_always_true"
@@ -201,7 +201,7 @@ extern helper @validate_slot(%f: Fb<Truth>, %v: B)
   cases(hit(), absent())
   effects(reads, writes)
   feedback(write(entry.type_version))
-  requires(object(v))
+  requires(val.IsObject(v))
   c _PyRop_ValidateSlot as bool_cases
   evidence(
     review: "Reviewed P5. specialize.c specialize_truth: type_valid through _PyType_Validate, the"
@@ -402,7 +402,7 @@ arm py.Truth.Bool inline
   effects(reads, writes, releases on (dst))
   feedback()
   exits(next, miss)
-  ensures(next.exact<bool>(dst))
+  ensures(next.obj.IsExact(dst, bool))
 {
 ^entry:
   %v = frame.Use value : B
@@ -420,7 +420,7 @@ arm py.Truth.Int inline
   effects(reads, writes, releases on (dst))
   feedback()
   exits(next, miss)
-  ensures(next.exact<bool>(dst))
+  ensures(next.obj.IsExact(dst, bool))
 {
 ^entry:
   %v = frame.Use value : B
@@ -438,7 +438,7 @@ arm py.Truth.List inline
   effects(reads, writes, releases on (dst))
   feedback()
   exits(next, miss)
-  ensures(next.exact<bool>(dst))
+  ensures(next.obj.IsExact(dst, bool))
 {
 ^entry:
   %v = frame.Use value : B
@@ -456,7 +456,7 @@ arm py.Truth.None inline
   effects(reads, writes, releases on (dst))
   feedback()
   exits(next, miss)
-  ensures(next.exact<bool>(dst))
+  ensures(next.obj.IsExact(dst, bool))
 {
 ^entry:
   %v = frame.Use value : B
@@ -473,7 +473,7 @@ arm py.Truth.Str inline
   effects(reads, writes, releases on (dst))
   feedback()
   exits(next, miss)
-  ensures(next.exact<bool>(dst))
+  ensures(next.obj.IsExact(dst, bool))
 {
 ^entry:
   %v = frame.Use value : B
@@ -491,7 +491,7 @@ arm py.Truth.Plain inline
   effects(reads, writes, releases on (dst))
   feedback(read(entry.type_version))
   exits(next, miss)
-  ensures(next.exact<bool>(dst))
+  ensures(next.obj.IsExact(dst, bool))
 {
 ^entry:
   %v = frame.Use value : B
@@ -509,7 +509,7 @@ arm py.Truth.Slot shared
   effects(reads, runs_python, writes, releases on (dst), raises)
   feedback(read(entry.type_version))
   exits(next, miss, raise)
-  ensures(next.exact<bool>(dst))
+  ensures(next.obj.IsExact(dst, bool))
 {
 ^entry:
   %v = frame.Use value : B

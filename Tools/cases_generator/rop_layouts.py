@@ -423,7 +423,7 @@ class Evaluator:
     `-> T` macro called inside; any other call is a pure row (a primitive
     test), whose term is its name and arguments."""
     macros: Mapping[str, Macro]
-    # The type parameters of a definition (`fact exact<T>`): the builtin
+    # The type parameters of a definition (`fact obj.IsExact<T>`): the builtin
     # type, or None when the definition is read for its fields
     types: Mapping[str, BuiltinType | None] = field(default_factory=dict)
 

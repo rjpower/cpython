@@ -26,7 +26,7 @@ extern helper @join_text(parts: Span<Src>)
   -> O
   effects(writes, allocates, releases)
   spends(parts)
-  ensures(result.exact<str>(result))
+  ensures(result.obj.IsExact(result, str))
   c _PyRop_JoinText as value_or_null
   evidence(
     review: "ceval.c _PyRop_JoinText: each piece's owner is taken out of its home (a local's gets"
@@ -62,7 +62,7 @@ arm py.BuildText.Join shared select(join)
   effects(writes, allocates, releases on (dst))
   feedback()
   exits(next)
-  ensures(next.exact<str>(dst))
+  ensures(next.obj.IsExact(dst, str))
 {
 ^entry:
   %join_text = call.Leaf @join_text(parts) : O
@@ -112,7 +112,7 @@ point py.Convert.Done(current, next_head, clear) keep() spent(value) defs(dst);
 extern helper @convert_value(%kind: Enum<ConvertKind>, %v: B)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, allocates, raises)
-  ensures(ok.exact<str>(z))
+  ensures(ok.obj.IsExact(z, str))
   c _PyRop_ConvertValue as value_or_null
   evidence(
     review: "ceval.c _PyRop_ConvertValue: _PyValue_Str, _PyValue_Repr or _PyValue_ASCII by kind,"
@@ -169,7 +169,7 @@ point py.FormatSpec.Done(current, next_head, clear) keep() spent(value, spec) de
 extern helper @format_plain(%v: B)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, allocates, raises)
-  ensures(ok.exact<str>(z))
+  ensures(ok.obj.IsExact(z, str))
   c _PyRop_FormatPlain as value_or_null
   evidence(
     review: "ceval.c _PyRop_FormatPlain: _PyValue_Str for a value that is not an object,"
@@ -180,7 +180,7 @@ extern helper @format_plain(%v: B)
 extern helper @format_value(%v: B, %s: B)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, allocates, raises)
-  ensures(ok.exact<str>(z))
+  ensures(ok.obj.IsExact(z, str))
   c _PyRop_FormatValue as value_or_null
   evidence(
     review: "ceval.c _PyRop_FormatValue: _PyValue_Format(v, s), as FORMAT_WITH_SPEC did.",

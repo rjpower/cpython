@@ -729,7 +729,7 @@ def allocator_name(layout: str) -> str:
 def allocator_row(lay: Layout) -> Extern:
     """The row of a layout's allocator: allocation-only (its failure is
     AF's implicit edge), a value of the layout's exact type"""
-    ensures = f"  ensures(result.exact<{lay.exact.name}>(result))\n" if lay.exact else ""
+    ensures = f"  ensures(result.obj.IsExact(result, {lay.exact.name}))\n" if lay.exact else ""
     src = (f"extern helper @{allocator_name(lay.name)}(%n: Size)\n"
            "  -> O\n"
            "  effects(allocates)\n"
@@ -1192,7 +1192,7 @@ def check_contract(c: Checker, contract: Contract, definition: str,
         check_fact(c, f, definition, names | set(ENVIRONMENT))
     for ef in contract.ensures:
         if ef.edge not in edges:
-            c.report(ef.span, definition, f"ensures {ef.edge}.{ef.fact.fact.value}: "
+            c.report(ef.span, definition, f"ensures {ef.edge}.{ef.fact.fact.spelling}: "
                      f"{ef.edge} is not an exit or case of {definition}")
             continue
         check_fact(c, ef.fact, definition, names | {p.name for p in edges[ef.edge]})
@@ -1219,17 +1219,12 @@ def check_alias_classes(c: Checker, e: EffectDecl, definition: str) -> None:
 
 
 def check_fact(c: Checker, f: FactUse, definition: str, names: set[str]) -> None:
-    if f.fact.typed and f.type_arg is None:
-        c.report(f.span, definition, f"fact {f.fact.value} names a builtin type: "
-                 f"{f.fact.value}<T>(...)")
-    elif not f.fact.typed and f.type_arg is not None:
-        c.report(f.span, definition, f"fact {f.fact.value} takes no type argument")
     if len(f.subjects) != f.fact.arity:
-        c.report(f.span, definition, f"fact {f.fact.value} takes {f.fact.arity} "
+        c.report(f.span, definition, f"fact {f.fact.spelling} takes {f.fact.arity} "
                  f"subject{'s' if f.fact.arity > 1 else ''}, not {len(f.subjects)}")
     for s in f.subjects:
         if s not in names:
-            c.report(f.span, definition, f"fact {f.fact.value}({', '.join(f.subjects)}): "
+            c.report(f.span, definition, f"fact {f.fact.spelling}({', '.join(f.subjects)}): "
                      f"no operand {s}")
 
 
@@ -1419,9 +1414,9 @@ def check_macro(c: Checker, m: Macro) -> None:
         for f in m.test:
             check_fact(c, f, m.name, {p.name for p in m.params})
             if f.fact not in c.layouts.facts:
-                c.report(f.span, m.name, f"test({f.fact.value}): a test macro "
+                c.report(f.span, m.name, f"test({f.fact.spelling}): a test macro "
                          f"establishes a fact defined over fields, and no fact "
-                         f"{f.fact.value} is declared")
+                         f"{f.fact.spelling} is declared")
     if m.graph is not None:
         check_graph(c, m.name, m.graph, m.params, None, m)
         for b in m.graph.blocks:
@@ -1434,14 +1429,14 @@ def check_fact_decl(c: Checker, d: FactDecl) -> None:
     """A fact definition: the fact's subjects as parameters, a type
     parameter for a typed fact, a body that yields a Bool"""
     alternatives = c.layouts.facts[d.fact]
-    where = f"fact {d.fact.value}" + (
+    where = f"fact {d.fact.spelling}" + (
         f"#{alternatives.index(d) + 1}" if len(alternatives) > 1 else "")
     check_params(c, d.params, where)
     if len(d.params) != d.fact.arity:
-        c.report(d.span, where, f"fact {d.fact.value} has {d.fact.arity} subject"
+        c.report(d.span, where, f"fact {d.fact.spelling} has {d.fact.arity} subject"
                  f"{'s' if d.fact.arity > 1 else ''}, not {len(d.params)}")
     if len(d.type_params) != (1 if d.fact.typed else 0):
-        c.report(d.span, where, f"fact {d.fact.value} takes "
+        c.report(d.span, where, f"fact {d.fact.spelling} takes "
                  f"{'one type parameter' if d.fact.typed else 'no type parameter'}")
     m = Macro(where, (), d.params, Returns(BOOL, d.span),
               Contract((EffectDecl(Effect.reads),)), d.graph, d.span)
@@ -1701,7 +1696,7 @@ class Scope:
     used_exits: set[str] = field(default_factory=set)
     idom: dict[str, str | None] = field(default_factory=dict)
     callees: set[str] = field(default_factory=set)
-    # A fact definition's type parameters (`fact exact<T>`): obj.TypeObject T
+    # A fact definition's type parameters (`fact obj.IsExact<T>`): obj.TypeObject T
     type_params: frozenset[str] = frozenset()
 
 
@@ -2309,7 +2304,7 @@ def check_complete(c: Checker, scope: Scope, t: Exit) -> None:
 
 def is_optional_source(scope: Scope, e: Expr, want: Type, have: Type | None) -> bool:
     """An optional source operand (Maybe<Src>) stands for its source where
-    the fact present(x) holds, which rop_verify checks"""
+    the fact val.Present(x) holds, which rop_verify checks"""
     return (want == SRC and have == WrapType(Wrap.Maybe, SRC) and isinstance(e, Name)
             and operand_type(scope, e.name) is not None)
 

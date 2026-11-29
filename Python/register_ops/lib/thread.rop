@@ -16,7 +16,7 @@ macro frame.Space(%t: Thread, %fb: Fb<Call>)
   -> Bool
   effects(reads(Thread.datastack_top, Thread.datastack_limit, Callee.nslots))
   feedback(read(entry.callee))
-  test(has_space(t, fb))
+  test(frame.Space(t, fb))
 {
 ^entry:
   %top = obj.LoadField %t, Thread.datastack_top : Obj<Raw>

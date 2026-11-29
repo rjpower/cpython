@@ -211,13 +211,20 @@ arm py.F.A shared
          "saved_origin, left)"),
         ("extern helper @h() -> Unit effects() c h as value evidence();", 1, 60,
          "expected at least one item"),
-        ("arm py.F.A inline effects() feedback() exits() requires(exact<long>(x)) "
-         "{ ^entry: cf.Exit next }", 1, 63,
+        ("arm py.F.A inline effects() feedback() exits() requires(obj.IsExact(x, long)) "
+         "{ ^entry: cf.Exit next }", 1, 72,
          "'long' is not a builtin type (one of: int, float, complex, bool, NoneType, "
          "str, bytes, bytearray, list, tuple, dict, set, frozenset, range, "
          "range_iterator, list_iterator, tuple_iterator, slice, function, method, "
          "builtin_function, method_descriptor, classmethod, property, cell, code, "
          "generator, coroutine, async_generator, type, module, super, object)"),
+        ("arm py.F.A inline effects() feedback() exits() requires(obj.IsExact()) "
+         "{ ^entry: cf.Exit next }", 1, 57,
+         "obj.IsExact names a builtin type last: obj.IsExact(v, T)"),
+        # A fact is written as the test that computes it
+        ("arm py.F.A inline effects() feedback() exits() requires(exact<int>(x)) "
+         "{ ^entry: cf.Exit next }", 1, 57,
+         "fact exact is written obj.IsExact(...)"),
         # A loop body is straight-line: it has no exits
         ("arm py.F.A inline effects() feedback() exits(next) { ^entry:\n"
          "  cf.Each %k = 0 to 2 {\n    cf.Exit next\n  }\n  cf.Exit next\n}", 3, 5,
@@ -249,7 +256,7 @@ point py.F.Failed(current, site, pending) keep(x, y) spent() defs();
 extern primitive val.Test2(%a: B, %b: B)
   -> Bool
   effects()
-  test(inline_int(a), inline_int(b))
+  test(val.IsInlineInt(a), val.IsInlineInt(b))
   pending;
 
 extern primitive val.Scale(%v: B)
@@ -383,9 +390,9 @@ CHECK_CASES = [
      'defs(x);\n\npoint py.F.Failed', [
          (6, 1, 'defs(x): operand x is Src, not a defs role'),
      ]),
-    ('arity', 'test(inline_int(a), inline_int(b))',
-     'test(inline_int(a, b))', [
-         (13, 8, 'fact inline_int takes 1 subject, not 2'),
+    ('arity', 'test(val.IsInlineInt(a), val.IsInlineInt(b))',
+     'test(val.IsInlineInt(a, b))', [
+         (13, 8, 'fact val.IsInlineInt takes 1 subject, not 2'),
      ]),
     ('twice', '%r = frame.Use y : B',
      '%l = frame.Use y : B', [
@@ -547,7 +554,7 @@ CHECK_CASES = [
          (19, 54, 'evidence why is not one of: review, contract'),
      ]),
     ('testbool', 'val.Scale(%v: B)\n  -> Scaled51\n  effects()\n  pending',
-     'val.Scale(%v: B)\n  -> Scaled51\n  effects()\n  test(inline_int(v))\n  pending', [
+     'val.Scale(%v: B)\n  -> Scaled51\n  effects()\n  test(val.IsInlineInt(v))\n  pending', [
          (16, 1, 'test(...) is the true edge of a -> Bool row'),
      ]),
     ('action_prim', '%scale = val.Scale %l : Scaled51',
@@ -861,21 +868,15 @@ arm py.F.A inline
         ("""extern helper @h(%v: B)
   -> O
   effects()
-  ensures(result.exact(result))
+  ensures(result.val.IsObject(result, int))
   pending;
 """,
-         [(4, 18, "fact exact names a builtin type: exact<T>(...)")]),
+         [(4, 18, "fact val.IsObject takes 1 subject, not 2"),
+          (4, 18, "fact val.IsObject(result, int): no operand int")]),
         ("""extern helper @h(%v: B)
   -> O
   effects()
-  ensures(result.object<int>(result))
-  pending;
-""",
-         [(4, 18, "fact object takes no type argument")]),
-        ("""extern helper @h(%v: B)
-  -> O
-  effects()
-  ensures(result.exact<frozenset>(result))
+  ensures(result.obj.IsExact(result, frozenset))
   pending;
 """, []),
         # An optional owner may bind any destination: its absence leaves the

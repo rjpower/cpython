@@ -50,7 +50,7 @@ macro obj.FunctionVersion(%fn: B, %f: Fb<Call>)
   -> Bool
   effects(reads(Object.type, Function.version))
   feedback(read(entry.func_version))
-  test(exact<function>(fn))
+  test(obj.IsExact(fn, function))
 {
 ^entry:
   %exact_function = obj.ExactFunction %fn : Bool
@@ -135,7 +135,7 @@ macro frame.PushExact(%t: Thread, %f: Frame, fn: Src, a: Args, %fb: Fb<Call>)
   effects(reads, writes)
   feedback(read(entry.callee))
   spends(fn, a)
-  requires(exact<function>(fn), has_space(t, fb))
+  requires(obj.IsExact(fn, function), frame.Space(t, fb))
 {
 ^entry:
   %ce = fb.Load %fb, callee : Obj<Callee>
@@ -174,7 +174,7 @@ macro obj.MethodVersion(%fn: B, %f: Fb<Call>)
   -> Bool
   effects(reads(Object.type, Method.func, Function.version))
   feedback(read(entry.func_version))
-  test(exact<method>(fn))
+  test(obj.IsExact(fn, method))
 {
 ^entry:
   %exact_method = obj.ExactMethod %fn : Bool
@@ -200,7 +200,7 @@ macro obj.NoWeakrefs(%fn: B)
   -> Bool
   effects(reads(Method.weakrefs))
   feedback()
-  requires(exact<method>(fn))
+  requires(obj.IsExact(fn, method))
 {
 ^entry:
   %m = obj.As %fn, Method : Obj<Method>
@@ -219,7 +219,7 @@ macro frame.PushBoundExact(%t: Thread, %f: Frame, fn: Src, a: Args, %fb: Fb<Call
   effects(reads, writes, releases)
   feedback(read(entry.callee))
   spends(fn, a)
-  requires(exact<method>(fn), has_space(t, fb))
+  requires(obj.IsExact(fn, method), frame.Space(t, fb))
 {
 ^entry:
   %ce = fb.Load %fb, callee : Obj<Callee>
@@ -306,7 +306,7 @@ extern helper @new_generator(%t: Thread, %f: Frame, fn: Src, a: Args)
   cases(ok(%z: O), err(%e: Err))
   effects(runs_python, writes, allocates, releases, raises)
   spends(fn, a)
-  requires(exact<function>(fn))
+  requires(obj.IsExact(fn, function))
   c _PyRop_NewGenerator as value_or_null
   evidence(
     review: "P4. ceval.c: call_new_generator, the old CALL_PY_GENERATOR's _CALL_PY_GENERATOR; the"
@@ -1494,7 +1494,7 @@ extern helper @plan_fits(%t: Thread, %f: Frame, %fn: B, a: Args, %fb: Fb<Call>)
   -> Bool
   effects(reads)
   feedback(read(entry.plan))
-  requires(exact<function>(fn))
+  requires(obj.IsExact(fn, function))
   c _PyRop_PlanFits as bool inline
   evidence(
     review: "2A. ceval.c: the tests of call_bind_core before its first change.",
@@ -1508,7 +1508,7 @@ extern helper @push_plan(%t: Thread, %f: Frame, fn: Src, a: Args, %fb: Fb<Call>)
   effects(reads, writes, allocates, raises)
   feedback(read(entry.plan))
   spends(fn, a)
-  requires(exact<function>(fn))
+  requires(obj.IsExact(fn, function))
   c _PyRop_PushPlan as pointer_or_raised
   evidence(
     review: "2A. ceval.c: _PyEval_call_bind_positional with the site's plan; on its decline, which"
@@ -1533,7 +1533,7 @@ extern helper @plan_generator(%t: Thread, %f: Frame, fn: Src, a: Args, %fb: Fb<C
   effects(reads, writes, allocates, releases, raises, runs_python)
   feedback(read(entry.plan))
   spends(fn, a)
-  requires(exact<function>(fn))
+  requires(obj.IsExact(fn, function))
   c _PyRop_PlanGenerator as value_or_null
   evidence(
     review: "2A. ceval.c: call_bind_core's generator branch (_PyGen_NewCall, the binding,"

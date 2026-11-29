@@ -54,24 +54,33 @@ designs the source layout first, so new code does not grow god files.
   (worktree `BASE/worktrees/ir91`, builds `BASE/ir91-*`); evidence, plan,
   unit rules and unit table in `E59/ir91` (`plan.md`, `common.md`,
   `int/agents.tsv`, `coordinator.md`).
-- Landed in `pyjit/ir91` (`f75830cd380`, pushed):
+- Landed in `pyjit/ir91` (`5a6b9cb1937`, pushed):
   - the source layout (FL's design);
   - debuggers refuse to jump a caller with a call in flight, and the
     redirect machinery is gone (RJ);
-  - frame-locals writes park the old owner and set a `disturbed` bit (PK);
+  - frame-locals writes park the old owner and set a `disturbed` byte (PK);
   - the f_lineno jump analysis moves to `Objects/frame_jump.c` (MV);
   - `.rop` bodies are written in namespaced SSA, and shared rows move to
     `register_ops/lib` (SS);
   - generic call sites record their callable and a count (CF);
   - the call anchors are gone, and home borrows cross `runs_python`, polls
     and releases (PK): interpreter arms shrink by about 9,800 instructions;
-    dynamic instructions per loop fall 0.4-0.8%, with deltablue up 0.2%.
-- Running: FQ (finalizer queue; its drain is being reduced to one load and
-  branch on the normal path) and SC (speculation construct). Then AF
-  (implicit allocation failure), LF (layouts and field operations), AE
-  (allocation, bounded loops, hot visible helpers), VH (remaining visible
-  helpers), RE (reference evaluator), DC (documentation), a cleanup unit
-  and the last layout moves.
+    dynamic instructions per loop fall 0.4-0.8%, with deltablue up 0.2%;
+  - every speculation edge carries a frequency and a resume label, and cold
+    placement comes from declared frequencies (SC);
+  - layouts with C binding checks, field operations, feedback entries as
+    layouts, and facts defined in `lib/facts.rop` with kills derived from
+    their fields (LF);
+  - allocation failure is implicit: generated cold edges and raise points
+    replace 19 error edges, 6 points and the `raises` of 16 arms (AF);
+  - the finalizer queue: Python never runs inside a release, and finalizers
+    drain at defined points; hot arms pay one compare and branch at drained
+    exits; dynamic instructions per run within +0.3% (FQ); full suites
+    green on release `on` and assert `off` and `always`.
+- Running: AE (allocation, bounded loops, hot visible helpers), RE
+  (reference evaluator), DC (documentation, first pass). Then VH (remaining
+  visible helpers), the last layout moves, the second documentation pass,
+  and the checkpoint: full suites and timing against the golden.
 - Tracing units (§8.3) wait for the checkpoint.
 
 **Closed: rir90, 2026-11-24 to 2026-11-28**

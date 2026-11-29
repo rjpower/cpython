@@ -230,9 +230,9 @@ static_assert(sizeof(_PyFbCallee) == sizeof(_PyBindPlan),
  * site, kept apart from the fields above: a specialised arm that misses runs
  * the generic arm on the same entry and still needs them.
  *
- * last is the callable that the site called most recently, as its masked
- * value bits.  The arms test only that, and count a repeat: the target is
- * unchanged.  key names the target and is worked out of line when last
+ * last is the callable that the site called most recently, as its word
+ * (_PyValue_Word: each value has one encoding).  The arms test only that,
+ * and count a repeat: the target is unchanged.  key names the target and is worked out of line when last
  * differs: _PyFbCallKey_NONE (nothing seen), the function version of a Python
  * function that has one (so two closures of one code are one target),
  * _PyFbCallKey_OBJECT (any other callable, which last then identifies), or

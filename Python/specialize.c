@@ -3030,7 +3030,7 @@ _PyRop_RecordCallTargetChange(_PyFbCallTarget *seen, PyValueBorrow fn)
     else if (seen->key != key || key == _PyFbCallKey_OBJECT) {
         seen->key = _PyFbCallKey_MEGA;
     }
-    seen->last = fn.bits & ~Py_TAG_REFCNT;
+    seen->last = _PyValue_Word(fn);
     seen->count += seen->count != UINT32_MAX;
 }
 

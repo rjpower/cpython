@@ -24,7 +24,7 @@
 #include "pycore_frame.h"         // _PyInterpreterFrame
 #include "pycore_function.h"      // _PyFunction_GET_BUILTINS
 #include "pycore_gc.h"            // PyGC_Head
-#include "pycore_gc_trace.h"      // _PyGC_TraceVerify()
+#include "pycore_gc_verify.h"      // _PyGC_TraceVerify()
 #include "pycore_hashtable.h"     // _Py_hashtable_new()
 #include "pycore_import.h"        // _PyImport_ClearExtension()
 #include "pycore_initconfig.h"    // _Py_GetConfigsAsDict()
@@ -4936,7 +4936,7 @@ static PyTypeObject SelfInterruptingContextManager_Type = {
 };
 
 
-/* The tracing verifier (Python/gc_trace.c) */
+/* The tracing verifier (Python/gc_verify.c) */
 
 static PyObject *
 verify_and_get_holes(void)

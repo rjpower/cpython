@@ -5359,7 +5359,7 @@ dict_traverse(PyObject *op, visitproc visit, void *arg)
 }
 
 /* Visit the keys that dict_traverse() leaves out, for the tracing verifier
-   (Python/gc_trace.c), which must see every reference an object owns.  A
+   (Python/gc_verify.c), which must see every reference an object owns.  A
    split table's keys are shared and owned by the keys object; visiting them
    from each dict is harmless. */
 int

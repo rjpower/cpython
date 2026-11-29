@@ -192,7 +192,7 @@ typedef struct _PyThreadStateImpl {
 #ifndef Py_GIL_DISABLED
     // The callee-saved registers and stack pointer of the thread when it
     // last released the GIL, for the tracing verifier's scan of its C stack
-    // (Python/gc_trace.c).  "valid" is cleared when the thread attaches.
+    // (Python/gc_verify.c).  "valid" is cleared when the thread attaches.
     struct {
         uintptr_t regs[24];
         uintptr_t sp;

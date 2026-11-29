@@ -337,7 +337,7 @@ extern void _Py_RunGC(PyThreadState *tstate);
 PyAPI_FUNC(int) _PyGC_VisitFrameStack(_PyInterpreterFrame *frame, visitproc visit, void *arg);
 
 /* Visit a reference that cannot be part of a cycle, such as a string, and
-   that only the tracing collector (Python/gc_trace.c) needs.  Immortal
+   that only the tracing collector (Python/gc_verify.c) needs.  Immortal
    objects are skipped: they are roots of the tracing mark, and visiting
    them would only slow the cycle collector. */
 #define _Py_VISIT_ATOMIC(op)                                        \

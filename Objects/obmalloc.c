@@ -355,7 +355,7 @@ _PyMem_MiUnheapedAllocs(void)
 
 // In the default build the object domain allocates from the current thread
 // state's object heaps, as the free-threaded build does, so that the tracing
-// verifier (Python/gc_trace.c) can enumerate the objects and find where each
+// verifier (Python/gc_verify.c) can enumerate the objects and find where each
 // one starts in its block.  There is no such heap when no thread state is
 // attached, before the thread state is bound, or when a thread state bound
 // to one OS thread is attached in another (mimalloc heaps are thread-local);

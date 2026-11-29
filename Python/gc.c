@@ -13,7 +13,7 @@
 #include "pycore_interpframe.h"   // _PyFrame_GetLocalsArray()
 #include "pycore_list.h"          // PyList_AppendValue()
 #include "pycore_object.h"
-#include "pycore_gc_trace.h"       // _PyGC_TraceAfterCollect()
+#include "pycore_gc_verify.h"       // _PyGC_TraceAfterCollect()
 #include "pycore_object_alloc.h"  // _PyObject_MallocWithType()
 #include "pycore_pyerrors.h"
 #include "pycore_pystate.h"       // _PyThreadState_GET()
@@ -1660,7 +1660,7 @@ gc_collect_main(PyThreadState *tstate, int generation, _PyGC_Reason reason)
 
     if (reason != _Py_GC_REASON_SHUTDOWN) {
         // Check that a tracing collector would reach everything that
-        // survived (Python/gc_trace.c).
+        // survived (Python/gc_verify.c).
         _PyGC_TraceAfterCollect(tstate, generation,
                                 reason == _Py_GC_REASON_MANUAL);
         invoke_gc_callback(tstate, "stop", generation, &stats);

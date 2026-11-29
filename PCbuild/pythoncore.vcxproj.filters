@@ -696,7 +696,7 @@
     <ClInclude Include="..\Include\internal\pycore_gc.h">
       <Filter>Include\internal</Filter>
     </ClInclude>
-    <ClInclude Include="..\Include\internal\pycore_gc_trace.h">
+    <ClInclude Include="..\Include\internal\pycore_gc_verify.h">
       <Filter>Include\internal</Filter>
     </ClInclude>
     <ClInclude Include="..\Include\internal\pycore_genobject.h">
@@ -1439,6 +1439,12 @@
     <ClCompile Include="..\Python\ceval.c">
       <Filter>Python</Filter>
     </ClCompile>
+    <ClCompile Include="..\Python\ceval_call.c">
+      <Filter>Python</Filter>
+    </ClCompile>
+    <ClCompile Include="..\Python\ceval_leaves.c">
+      <Filter>Python</Filter>
+    </ClCompile>
     <ClCompile Include="..\Python\ceval_steps.c">
       <Filter>Python</Filter>
     </ClCompile>
@@ -1496,7 +1502,7 @@
     <ClCompile Include="..\Python\gc_gil.c">
       <Filter>Python</Filter>
     </ClCompile>
-    <ClCompile Include="..\Python\gc_trace.c">
+    <ClCompile Include="..\Python\gc_verify.c">
       <Filter>Python</Filter>
     </ClCompile>
     <ClCompile Include="..\Python\getargs.c">

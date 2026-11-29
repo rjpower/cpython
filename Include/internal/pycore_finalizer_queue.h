@@ -159,7 +159,7 @@ _PyObject_XDecRefDraining(PyObject *op)
 }
 
 /* Visit the references of tstate's entries, including the one that runs:
- * roots of the tracing verifier (Python/gc_trace.c) */
+ * roots of the tracing verifier (Python/gc_verify.c) */
 extern int _PyFinalizerQueue_Visit(PyThreadState *tstate, visitproc visit,
                                    void *arg);
 

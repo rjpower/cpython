@@ -68,8 +68,10 @@ struct _PyInterpreterFrame {
      * the frame waits on an operation (its old owner is parked on the frame
      * object).  The interpreter never reads it; compiled code that keeps
      * homes in registers across a call tests it after the call, and clears
-     * it when it rereads the homes. */
-    uint8_t disturbed:1;
+     * it when it rereads the homes.  Another thread sets it, so it has a
+     * byte of its own and is accessed atomically once the frame is
+     * visible to others. */
+    uint8_t disturbed;
 #ifdef Py_DEBUG
     uint8_t lltrace:5;
 #endif

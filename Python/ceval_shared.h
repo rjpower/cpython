@@ -835,38 +835,6 @@ call_fill_exact(PyValue *slots, const _PyIRWord *head, _PyIRWord word,
     call_take_operands(slots, head, skip, (int)IR_C(word) - skip, arguments);
 }
 
-/* Push the frame of the Python function callable for the call at head, whose
- * operands fill its first arguments; with expanded, of the function of the
- * bound method callable, with its receiver first, counted, and the method
- * operand released.  The guards checked the stack space and that the callee
- * takes exactly these arguments.  callee holds the facts of the function's
- * code and of the site: the operands to take, from the first, which follows
- * a self slot that is NULL (a class attribute that is not a method, or the
- * bound-method operand); a temporary moves and a local is counted. */
-static inline Py_ALWAYS_INLINE _PyInterpreterFrame *
-call_push_exact(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                const _PyIRWord *head, _PyIRWord word, PyValue callable,
-                int expanded, const _PyFbCallee *callee)
-{
-    PyValue *slots = _PyFrame_Slots(frame);
-    PyValue function = call_exact_function(slots, word, callable, expanded);
-    _PyInterpreterFrame *pushed = _PyFrame_PushKnownUnchecked(
-        tstate, function, frame, callee->nslots, callee->exec, callee->closure);
-    PyValue *arguments = pushed->base;
-    if (expanded) {
-        PyMethodObject *method =
-            (PyMethodObject *)PyValue_AsKnownObjectBorrow(callable);
-        *arguments++ = PyValue_DUP(method->im_self);
-    }
-    if (callee->operands) {
-        call_take_operands(slots, head, callee->first, callee->operands, arguments);
-    }
-    if (expanded) {
-        call_release_callable(frame, word);
-    }
-    return pushed;
-}
-
 /* The C rows of the Call and Return families (Python/register_ops/calls.rop).
  * An Args operand is the instruction's head, whose word and operand words
  * give the count, the self role and the homes; a Src operand is its home. */
@@ -927,35 +895,29 @@ _PyRop_ExactPositional(_PyInterpreterFrame *frame, const _PyIRWord *head,
     return (rop_call_self_state(frame, head) != 0) == fb->callee.self_present;
 }
 
-static inline bool
-_PyRop_FrameSpace(PyThreadState *tstate, const _PyFbCall *fb)
+/* The header fields of a new frame that follow from its function, which
+ * frame.PushExact set, and from its code, whose facts the site's entry holds
+ * (_PyFbCallee): the constant image and the free variables too */
+static inline Py_ALWAYS_INLINE void
+_PyRop_FrameExecInit(_PyInterpreterFrame *child, _PyFbCallee *callee)
 {
-    return _PyThreadState_HasStackSpace(tstate,
-                                        fb->callee.nslots + FRAME_SPECIALS_SIZE);
-}
-
-static inline Py_ALWAYS_INLINE _PyInterpreterFrame *
-_PyRop_PushExact(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                 PyValue *fn, const _PyIRWord *head, const _PyFbCall *fb)
-{
-    _PyIRWord word = head[0];
-    assert(fn == &_PyFrame_Slots(frame)[IR_B(word)]);
-    return call_push_exact(tstate, frame, head, word, *fn, 0, &fb->callee);
+    CALL_STAT_INC(frames_pushed);
+    PyFunctionObject *func = child->f_funcobj;
+    PyCodeObject *code = (PyCodeObject *)func->func_code;
+    assert(callee->nslots == _PyFrame_NumSlotsForCodeObject(code));
+    assert(callee->closure == (code->co_nfreevars != 0));
+    child->f_builtins = func->func_builtins;
+    child->f_globals = func->func_globals;
+    _PyFrame_InitializeExecFields(child, code, callee->exec);
+    if (callee->closure) {
+        _PyFrame_CopyFreeVars(child, code);
+    }
 }
 
 static inline bool
 _PyRop_SelfAbsent(_PyInterpreterFrame *frame, const _PyIRWord *head)
 {
     return rop_call_self_state(frame, head) == 0;
-}
-
-static inline Py_ALWAYS_INLINE _PyInterpreterFrame *
-_PyRop_PushBoundExact(PyThreadState *tstate, _PyInterpreterFrame *frame,
-                      PyValue *fn, const _PyIRWord *head, const _PyFbCall *fb)
-{
-    _PyIRWord word = head[0];
-    assert(fn == &_PyFrame_Slots(frame)[IR_B(word)]);
-    return call_push_exact(tstate, frame, head, word, *fn, 1, &fb->callee);
 }
 
 static inline bool

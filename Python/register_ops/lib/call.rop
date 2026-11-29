@@ -221,19 +221,6 @@ extern helper @branch_event(%t: Thread, %f: Frame, %at: Site, %taken: Bool)
     contract: "The operand is retired before the call. A callback may raise, or move the frame,"
               "whose return_pc then names the word to run.");
 
-// The flag test of _CHECK_PERIODIC: an arm polls only when it holds.  An
-// event is rare beside the words that test for one: the poll is cold, out
-// of the arm and its copies, and the hot path makes no call (rule HT-R3)
-extern helper @events_pending(%t: Thread)
-  cases(cold pending(), quiet())
-  effects(reads)
-  c _PyRop_EventsPending as bool_cases
-  evidence(
-    review: "TB. ceval_macros.h check_periodics: _Py_EvalBreakerHasEvents, the relaxed load of the"
-            "eval breaker and its _PY_EVAL_EVENTS_MASK test.",
-    contract: "One load of the thread's eval breaker: no memory, no failure, no callback. False"
-              "means check_periodics would do nothing.");
-
 // _CHECK_PERIODIC: signals, the GC and other pending events.  After a
 // monitoring change the frame may move to the other evaluator: the word runs
 // again there (the route is the switch word).

@@ -4,6 +4,7 @@ structured statement, its bound, reentry and balance rules (rop_verify)
 and its C loop (rop_cgen); `frame.Allocate` and `obj.InitField`, the
 init fields of an unescaped allocation and their C."""
 
+import re
 import unittest
 
 from test import test_tools
@@ -73,21 +74,15 @@ def lowered(program: rop_check.Program, arm: str) -> str:
 
 
 # The fields the allocation fixture reads, added to the real layouts
-FRAME_LAYOUTS = (rop_check.ROP_DIR / "lib" / "layouts.rop").read_text().replace(
-    "layout Frame c _PyInterpreterFrame dealloc custom(_PyFrame_ClearExceptCode) {\n}",
+# The frame layout with three of its fields: the allocation tests set the
+# init field executable and none of the others
+FRAME_LAYOUTS = re.sub(
+    r"layout Frame c _PyInterpreterFrame .*?\n}",
     "layout Frame c _PyInterpreterFrame dealloc custom(_PyFrame_ClearExceptCode) {\n"
     "  slots: Ptr<Array<V>> mutable c base;\n"
     "  executable: Own<Ptr<Code>> init c f_executable;\n"
     "  previous: Ptr<Frame> mutable c previous;\n"
-    "}").replace(
-    "layout Thread c PyThreadState {\n",
-    "layout Thread c PyThreadState {\n"
-    "  datastack_top: Ptr<Raw> mutable c datastack_top;\n"
-    "  datastack_limit: Ptr<Raw> mutable c datastack_limit;\n").replace(
-    "layout Callee c _PyFbCallee {\n}",
-    "layout Callee c _PyFbCallee {\n"
-    "  nslots: U16 mutable c nslots;\n"
-    "}")
+    "}", (rop_check.ROP_DIR / "lib" / "layouts.rop").read_text(), count=1, flags=re.S)
 
 ALLOC = """\
 family py.C(dst: Dst, fn: Src, args: Args, fb: Fb<Call>)
@@ -227,6 +222,12 @@ class AllocateTests(unittest.TestCase):
         self.assertIn("->f_executable = ", c)
         self.assertIn("->previous = (_PyInterpreterFrame *)(frame);", c)
         self.assertIn("->base[", c)
+
+    def test_an_empty_pointer(self):
+        src = ALLOC.replace("obj.InitField %c, Frame.previous, %f",
+                            "obj.InitField %c, Frame.previous, 0")
+        self.assertEqual(alloc_diagnostics(src), [])
+        self.assertIn("->previous = NULL;", lowered(alloc_program(src), "C.Push"))
 
     def test_init_twice(self):
         src = ALLOC.replace("  obj.InitField %c, Frame.executable, %code\n",

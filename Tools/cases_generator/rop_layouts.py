@@ -322,6 +322,16 @@ def member_access(layouts: Layouts, ref: FieldRef, base: str, index: str | None)
     return text if index is None else f"{text}[{index}]"
 
 
+def shared_access(kind: FieldType, op: str) -> str | None:
+    """`_Py_atomic_load_uint64_relaxed` for a `shared` field of this kind,
+    or None for a kind with no relaxed access of its width"""
+    if isinstance(kind, PtrKind):
+        return f"_Py_atomic_{op.lower()}_ptr_relaxed"
+    if isinstance(kind, ScalarType) and kind.scalar in ATOMIC_WIDTH:
+        return f"_Py_atomic_{op.lower()}_{ATOMIC_WIDTH[kind.scalar].lower()}_relaxed"
+    return None
+
+
 def atomic_macro(kind: FieldType, op: str) -> str | None:
     """`FT_ATOMIC_LOAD_UINT32_RELAXED` and its kind, or None for a kind
     with no relaxed access of its width"""

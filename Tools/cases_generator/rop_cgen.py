@@ -1075,7 +1075,7 @@ class ArmLowerer:
 
     def field_op_expr(self, e: Call) -> str:
         """A field load (a member read; a relaxed atomic one for an
-        `atomic` field), a typed view (a cast), a feedback load, a static type
+        `atomic` or `shared` field), a typed view (a cast), a feedback load, a static type
         object or a compare"""
         lays = self.program.layouts
         if e.callee == LOAD_FIELD:
@@ -1099,6 +1099,11 @@ class ArmLowerer:
                 if macro is None:
                     raise Unsupported(f"{self.arm.name}: no relaxed load of {ref.path}")
                 lvalue = f"{macro}({lvalue})"
+            elif f.mutability is Mutability.shared:
+                access = rop_layouts.shared_access(kind, "LOAD")
+                if access is None or ref.index is not None:
+                    raise Unsupported(f"{self.arm.name}: no relaxed load of {ref.path}")
+                lvalue = f"{access}(&{lvalue})"
             return f"PyValue_Borrow({lvalue})" if isinstance(kind, WordKind) else lvalue
         if e.callee == AS:
             base, target = e.args
@@ -1157,7 +1162,7 @@ class ArmLowerer:
         kind = rop_layouts.element_kind(f.kind, ref.index is not None)
         value = self.expr(v)
         if isinstance(kind, WordKind) and kind.owned:
-            if f.mutability is Mutability.atomic:
+            if f.mutability in (Mutability.atomic, Mutability.shared):
                 raise Unsupported(f"{self.arm.name}: an atomic owner word {ref.path}")
             self.declare(self.local(s.name), "PyValue")
             self.emit(f"{s.name} = {lvalue};")
@@ -1168,6 +1173,12 @@ class ArmLowerer:
             if macro is None:
                 raise Unsupported(f"{self.arm.name}: no relaxed store of {ref.path}")
             self.emit(f"{macro}({lvalue}, {value});")
+            return
+        if f.mutability is Mutability.shared:
+            access = rop_layouts.shared_access(kind, "STORE")
+            if access is None or ref.index is not None:
+                raise Unsupported(f"{self.arm.name}: no relaxed store of {ref.path}")
+            self.emit(f"{access}(&{lvalue}, {value});")
             return
         self.emit(f"{lvalue} = {value};")
 
@@ -1181,7 +1192,9 @@ class ArmLowerer:
         assert f is not None
         kind = rop_layouts.element_kind(f.kind, ref.index is not None)
         value = self.expr(v)
-        if isinstance(kind, PtrKind):
+        if isinstance(kind, PtrKind) and isinstance(v, Nat):
+            value = "NULL"
+        elif isinstance(kind, PtrKind):
             if kind.own:
                 # The owner's count moves into the pointer
                 value = f"PyValue_AsKnownObjectSteal({value})"

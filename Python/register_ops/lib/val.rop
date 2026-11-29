@@ -63,6 +63,15 @@ extern primitive val.AsObject(%v: B)
     review: "pycore_value.h: the object pointer of a word that holds an object.",
     contract: "Bit arithmetic on the word, no heap access, no count, no failure.");
 
+// The word of an object pointer, borrowed: the view val.AsObject undoes
+extern primitive val.FromObject(%o: Obj<Object>)
+  -> B
+  effects()
+  c PyValue_FromObjectBorrow as borrow
+  evidence(
+    review: "pycore_value.h: PyValue_FromObjectBorrow, the word of a pointer.",
+    contract: "Bit arithmetic, no heap access, no count, no failure.");
+
 extern primitive val.Present(%m: Maybe<B>)
   -> Bool
   effects()

@@ -39,7 +39,7 @@ from rop_model import (LOCALS, RESULT_CASE, Arm, flat_stmts, Binding, Block, Boo
                        SchemaRef, SchemaType, SchemaVar, SourceFile, SpanLit, SrcSpan,
                        Target, Term, Type, WrapType, DISCARD, ENTRY, NOWHERE, Freq,
                        retarget, term_edges, with_edges, FactDecl, FieldRef, Layout,
-                       LayoutType, EffectDecl, InlineKind, LayoutRef)
+                       LayoutType, EffectDecl, InlineKind, LayoutRef, PtrKind)
 import rop_layouts
 from rop_layouts import (AS, COMPARES, FB_LOAD, INIT_FIELD, LOAD_FIELD, MAKE_RECIPE,
                          STORE_FIELD, TYPE_OBJECT, FIELD_OPS, Layouts)
@@ -2498,6 +2498,9 @@ def type_of_field_op(c: Checker, scope: Scope, e: Call, block: str, i: int, oute
                             if rop_layouts.access_type(f.kind, False) is None
                             else "only a value word, a pointer or a scalar is set"))
                 return None
+            if isinstance(kind, PtrKind) and isinstance(e.args[2], Nat) and e.args[2].value == 0:
+                # 0 leaves a pointer field empty (NULL)
+                return UNIT
             if isinstance(want, LayoutType):
                 # A pointer field takes any value that proves its layout
                 have = type_of(c, scope, e.args[2], None, block, i, outer=False)

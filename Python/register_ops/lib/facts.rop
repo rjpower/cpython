@@ -60,3 +60,18 @@ fact in_bounds(%k: B, %v: B) {
 ^Out:
   cf.Exit false
 }
+
+// The arena of t holds a frame of fb's callee: its slots and the header
+fact has_space(%t: Thread, %fb: Fb<Call>) {
+^entry:
+  %top = obj.LoadField %t, Thread.datastack_top : Obj<Raw>
+  %limit = obj.LoadField %t, Thread.datastack_limit : Obj<Raw>
+  %ce = fb.Load %fb, callee : Obj<Callee>
+  %n = obj.LoadField %ce, Callee.nslots : U16
+  %header = frame.HeaderWords : Size
+  %words = arith.Add %n, %header : Size
+  %bytes = arith.Shl %words, 3 : Size
+  %room = arith.Sub %limit, %top : Size
+  %fits = arith.LtU %bytes, %room : Bool
+  cf.Exit %fits
+}

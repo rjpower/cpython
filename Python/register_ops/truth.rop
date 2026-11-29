@@ -927,7 +927,7 @@ arm py.Jump.Poll inline select(interruptible, jit_off)
   exits(jump, raise, redirect)
 {
 ^entry:
-  call.Leaf @events_pending(%thread) -> cold pending ^Poll, quiet ^Go
+  frame.EventsPending %thread -> cold pending ^Poll, quiet ^Go
 ^Poll:
   call.Leaf @poll(%thread, %frame, %site) -> ok ^Go, cold moved ^PollSwitched, cold err ^Failed
 ^Go:
@@ -944,7 +944,7 @@ arm py.Jump.Warm split select(interruptible, jit_on)
   exits(jump, raise, redirect)
 {
 ^entry:
-  call.Leaf @events_pending(%thread) -> cold pending ^Poll, quiet ^Go
+  frame.EventsPending %thread -> cold pending ^Poll, quiet ^Go
 ^Poll:
   call.Leaf @poll(%thread, %frame, %site) -> ok ^Go, cold moved ^PollSwitched, cold err ^Failed
 ^Go:
@@ -968,7 +968,7 @@ arm py.Jump.Observed split observes
   %goes_back = frame.GoesBack %site, %target : Bool
   cf.Branch %goes_back -> ^Back, ^Event
 ^Back:
-  call.Leaf @events_pending(%thread) -> cold pending ^Poll, quiet ^Event
+  frame.EventsPending %thread -> cold pending ^Poll, quiet ^Event
 ^Poll:
   call.Leaf @poll(%thread, %frame, %site) ->
       ok ^Event,

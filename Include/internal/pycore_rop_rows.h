@@ -29,6 +29,8 @@ extern "C" {
 /* Binary's op operand is BINARY_OP's oparg, so the declared Numeric enum
  * numbers its members as Include/opcode.h numbers NB_*. */
 static_assert(ROP_FBREAD_SHAPE == _Py_FB_READ_SHAPE, "FbRead SHAPE");
+/* frame.EventsPending tests the event bits of the eval breaker */
+static_assert(_PY_EVAL_EVENTS_MASK == 1023, "frame.EventsPending's mask");
 static_assert(ROP_NUMERIC_NB_ADD == NB_ADD, "Numeric NB_ADD");
 static_assert(ROP_NUMERIC_NB_AND == NB_AND, "Numeric NB_AND");
 static_assert(ROP_NUMERIC_NB_FLOOR_DIVIDE == NB_FLOOR_DIVIDE, "Numeric NB_FLOOR_DIVIDE");
@@ -389,14 +391,11 @@ _PyRop_RetireFailedSpan(const _PyRopSpan *span)
         _PyRopSpan *: _PyRop_RetireFailedSpan, \
         default: _PyRop_RetireFailedSrcs)(S)
 
-/* The poll's fast path (truth.rop, events_pending): an event is pending for
- * _Py_HandlePending(), by the one relaxed load and test of the eval breaker
- * that check_periodics() makes first */
-static inline bool
-_PyRop_EventsPending(PyThreadState *tstate)
+/* The words of a frame's header (frame.HeaderWords) */
+static inline Py_ssize_t
+_PyRop_FrameHeaderWords(void)
 {
-    return (_Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker)
-            & _PY_EVAL_EVENTS_MASK) != 0;
+    return FRAME_SPECIALS_SIZE;
 }
 
 /* GlobalRead: the name in the frame's globals, then its builtins; an owned

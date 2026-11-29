@@ -96,16 +96,6 @@ extern helper @exact_positional(%f: Frame, a: Args, %fb: Fb<Call>)
             "count, so only the self's presence is tested.",
     contract: "Reads the self operand's home and the entry; no memory, no failure.");
 
-extern helper @frame_space(%t: Thread, %fb: Fb<Call>)
-  -> Bool
-  effects(reads)
-  feedback(read(entry.callee))
-  c _PyRop_FrameSpace as bool
-  evidence(
-    review: "P4. ceval.c: _PyThreadState_HasStackSpace for co_framesize (_CHECK_STACK_SPACE),"
-            "cached in the entry.",
-    contract: "Reads the arena bounds; no memory, no failure.");
-
 // More than one unit of the thread's budget is left
 // (_CHECK_RECURSION_REMAINING); the frame-claim tests in ceval_shared.h call
 // it too
@@ -121,22 +111,51 @@ macro frame.RecursionBudget(%t: Thread)
   cf.Exit %enough
 }
 
-// The child frame of an exact call: the function and the arguments move
-// to it (a temporary moves, a local is counted), at the arena top, whose
-// space frame_space checked
-extern helper @push_exact(%t: Thread, %f: Frame, fn: Src, a: Args, %fb: Fb<Call>)
+// The header fields of a frame that follow from its function and code,
+// with the constant image and the free variables: everything but the
+// links, the function and the arguments, which the macro sets
+extern helper @frame_exec_init(%c: NewFrame, %ce: Obj<Callee>)
+  -> Unit
+  effects(writes)
+  borrows(c)
+  inits(Frame.executable, Frame.globals, Frame.builtins)
+  c _PyRop_FrameExecInit as unit inline
+  evidence(
+    review: "P4. pycore_interpframe.h _PyFrame_InitializeExec and _PyFrame_CopyFreeVars, as"
+            "_PyFrame_PushKnownUnchecked ran them; the entry's exec is the code's.",
+    contract: "Writes the new frame only; counts the code. No memory, no failure.");
+
+// The child frame of an exact call (_INIT_CALL_PY_EXACT_ARGS): the
+// function and the arguments move to it (a temporary moves, a local is
+// counted), at the arena top, whose room frame.Space proved.  The spend of
+// the operands releases nothing that runs Python: finalizers wait in the
+// queue.
+macro frame.PushExact(%t: Thread, %f: Frame, fn: Src, a: Args, %fb: Fb<Call>)
   -> NewFrame
   effects(reads, writes)
   feedback(read(entry.callee))
   spends(fn, a)
-  requires(exact<function>(fn))
-  c _PyRop_PushExact as pointer inline
-  evidence(
-    review: "P4. ceval.c: call_push_exact without expansion; the operand homes of temporaries are"
-            "cleared.",
-    contract: "Infallible: the guards checked the space and the argument count. No callback: moves"
-              "and counts only; the spend of the operands releases nothing that runs Python, since"
-              "finalizers wait in the queue.");
+  requires(exact<function>(fn), has_space(t, fb))
+{
+^entry:
+  %ce = fb.Load %fb, callee : Obj<Callee>
+  %n = obj.LoadField %ce, Callee.nslots : U16
+  %func = own.Take fn : O
+  %c = frame.Allocate %t, %n : NewFrame
+  obj.InitField %c, Frame.previous, %f
+  obj.InitField %c, Frame.funcobj, %func
+  obj.InitField %c, Frame.locals, 0
+  obj.InitField %c, Frame.frame_obj, 0
+  %first = obj.LoadField %ce, Callee.first : U8
+  %count = obj.LoadField %ce, Callee.operands : U16
+  cf.Each %k = 0 to %count {
+    %j = arith.Add %first, %k : Size
+    %arg = own.Take a[%j] : O
+    obj.InitField %c, Frame.slots[%k], %arg
+  }
+  call.Leaf @frame_exec_init(%c, %ce) : Unit
+  cf.Exit %c
+}
 
 // A bound method call: the method's function, with its receiver first
 
@@ -190,21 +209,56 @@ macro obj.NoWeakrefs(%fn: B)
   cf.Exit %none
 }
 
-// The child takes the receiver and the function, counted, and the arguments
-// (a temporary moves, a local is counted); the method is released, which
-// runs no callback (no_weakrefs) and no finalizer: the child counts both
-// of its parts
-extern helper @push_bound_exact(%t: Thread, %f: Frame, fn: Src, a: Args, %fb: Fb<Call>)
+// The child of a bound method's call (_INIT_CALL_BOUND_METHOD_EXACT_ARGS):
+// it takes the function and the receiver, counted, and the arguments (a
+// temporary moves, a local is counted); the method is released, which runs
+// no callback (obj.NoWeakrefs) and no finalizer: the child counts both of
+// its parts
+macro frame.PushBoundExact(%t: Thread, %f: Frame, fn: Src, a: Args, %fb: Fb<Call>)
   -> NewFrame
-  effects(reads, writes)
+  effects(reads, writes, releases)
   feedback(read(entry.callee))
   spends(fn, a)
-  requires(exact<method>(fn))
-  c _PyRop_PushBoundExact as pointer inline
+  requires(exact<method>(fn), has_space(t, fb))
+{
+^entry:
+  %ce = fb.Load %fb, callee : Obj<Callee>
+  %n = obj.LoadField %ce, Callee.nslots : U16
+  %fv = frame.Use fn : B
+  %m = obj.As %fv, Method : Obj<Method>
+  %im_func = obj.LoadField %m, Method.func : Obj<Object>
+  %func_word = val.FromObject %im_func : B
+  %func = own.Dup %func_word : O
+  %im_self = obj.LoadField %m, Method.self : B
+  %receiver = own.Dup %im_self : O
+  %c = frame.Allocate %t, %n : NewFrame
+  obj.InitField %c, Frame.previous, %f
+  obj.InitField %c, Frame.funcobj, %func
+  obj.InitField %c, Frame.locals, 0
+  obj.InitField %c, Frame.frame_obj, 0
+  obj.InitField %c, Frame.slots[0], %receiver
+  %first = obj.LoadField %ce, Callee.first : U8
+  %count = obj.LoadField %ce, Callee.operands : U16
+  cf.Each %k = 0 to %count {
+    %j = arith.Add %first, %k : Size
+    %arg = own.Take a[%j] : O
+    %d = arith.Add %k, 1 : Size
+    obj.InitField %c, Frame.slots[%d], %arg
+  }
+  call.Leaf @frame_exec_init(%c, %ce) : Unit
+  %method = own.Take fn : O
+  call.Leaf @close_method(%method) : Unit
+  cf.Exit %c
+}
+
+extern helper @close_method(%m: O)
+  -> Unit
+  effects(releases)
+  c PyValue_CLOSE as unit
   evidence(
-    review: "P4. ceval.c: call_push_exact with CALL_EXPANDED, as"
-            "_INIT_CALL_BOUND_METHOD_EXACT_ARGS and _INIT_CALL_PY_EXACT_ARGS.",
-    contract: "Infallible: the guards checked the space and the argument count.");
+    review: "P4. ceval.c call_release_callable: the bound-method operand's close.",
+    contract: "Takes the owner. The method has no weak references and the child counts its"
+              "function and receiver: no callback runs.");
 
 // A class call that runs the class's cached __init__ in a frame
 
@@ -897,9 +951,9 @@ arm py.Call.Exact split
   cf.Check %function_version
   %exact_positional = call.Leaf @exact_positional(%frame, args, %fb) : Bool
   cf.Check %exact_positional
-  %frame_space = call.Leaf @frame_space(%thread, %fb) : Bool
-  cf.Check %frame_space
-  %c = call.Leaf @push_exact(%thread, %frame, fn, args, %fb) : NewFrame
+  %space = frame.Space %thread, %fb : Bool
+  cf.Check %space
+  %c = frame.PushExact %thread, %frame, fn, args, %fb : NewFrame
   frame.Enter %c resume py.Call.Returned
 }
 
@@ -921,9 +975,9 @@ arm py.Call.BoundExact split
   cf.Check %no_weakrefs
   // Classification admitted the receiver and these arguments, with the
   // self operand absent, which self_absent tests: the count holds
-  %frame_space = call.Leaf @frame_space(%thread, %fb) : Bool
-  cf.Check %frame_space
-  %c = call.Leaf @push_bound_exact(%thread, %frame, fn, args, %fb) : NewFrame
+  %space = frame.Space %thread, %fb : Bool
+  cf.Check %space
+  %c = frame.PushBoundExact %thread, %frame, fn, args, %fb : NewFrame
   frame.Enter %c resume py.Call.Returned
 }
 

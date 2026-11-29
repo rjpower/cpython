@@ -25,7 +25,7 @@ LAYOUTS_ROP = rop_check.ROP_DIR / "lib" / "layouts.rop"
 LAYOUTS = rop_syntax.parse_file(LAYOUTS_ROP)
 # The fact definitions and the rows and test macros they and the fixtures use
 FACT_LIB = [rop_syntax.parse_file(rop_check.ROP_DIR / "lib" / f"{name}.rop")
-            for name in ("facts", "val", "arith", "obj")]
+            for name in ("facts", "val", "arith", "obj", "thread")]
 ROOT = Path(test_tools.basepath)
 
 
@@ -223,6 +223,19 @@ class FieldOperationTests(unittest.TestCase):
         self.assertEqual(rop_verify.verify(program), ())
         text = "\n".join(rop_cgen.macro_functions(program))
         self.assertIn("unhooked = (hook == 0);", text)
+
+    def test_a_shared_field_is_read_atomically_in_every_build(self):
+        src = UNHOOKED.replace("frame.Unhooked", "frame.Breaker").replace(
+            "Thread.interp, Interp.eval_frame", "Thread.eval_breaker").replace(
+            "_PyTest_Unhooked", "_PyTest_Breaker")
+        src = src[:src.index("^entry:")] + (
+            "^entry:\n"
+            "  %b = obj.LoadField %t, Thread.eval_breaker : U64\n"
+            "  %set = arith.Ne %b, 0 : Bool\n"
+            "  cf.Exit %set\n}\n")
+        text = "\n".join(rop_cgen.macro_functions(check(src)))
+        self.assertIn("b = _Py_atomic_load_uint64_relaxed(&((PyThreadState *)(t))->eval_breaker);",
+                      text)
 
     def test_a_pointer_is_not_ordered_against_0(self):
         self.assertEqual(messages(UNHOOKED.replace("arith.Eq", "arith.Lt")),

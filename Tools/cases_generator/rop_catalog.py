@@ -145,10 +145,13 @@ FEEDBACK_ROOTS = ("counter", "entry", "handler")
 class Mutability(enum.Enum):
     """Who writes a layout field: `init` only while the object is
     unpublished, `mutable` its owner, `atomic` other threads too (relaxed
-    atomic loads and stores in the free-threaded build)"""
+    atomic loads and stores in the free-threaded build), `shared` other
+    threads and signal handlers in every build (relaxed atomic access in
+    every build)"""
     init = "init"
     mutable = "mutable"
     atomic = "atomic"
+    shared = "shared"
 
 
 class Keeps(enum.Enum):

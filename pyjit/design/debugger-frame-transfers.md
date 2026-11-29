@@ -1,5 +1,11 @@
 # Debugger entry and frame transfers
 
+> **Historical.** This page describes mechanisms the runtime no longer
+> has (pending redirects, call anchors, redirected transfers).  The current
+> contracts are in [call and frame lifetimes](call-and-frame-lifetimes.md)
+> and [jit.md](jit.md) §2.6-2.7.  Kept as evidence for the documents that
+> link here.
+
 This describes the contract integrated at `4d666e1b482`. Full diagnostics report
 the remaining transfer capabilities and tooling limits. See [status](../STATUS.md), the
 [frame ABI](call-and-frame-lifetimes.md), [observer contract](handler-and-observer-contract.md)

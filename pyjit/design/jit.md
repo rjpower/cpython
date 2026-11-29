@@ -107,8 +107,9 @@ an allocation (§2.4).
   the baseline copies and traces read and write the same slots, and
   `instr_ptr` and `return_pc` are the same fields in every tier.
 - **The arena.**  Thread frames live in the thread's arena.  An exact
-  call overlaps the caller's argument temporaries with the callee's first
-  locals, so a callee's slots are higher slots of the same arena, as
+  call pushes the callee's frame above the caller's and moves the operands
+  into the callee's first locals; a frame never shares its caller's
+  slots.  A callee's slots are higher slots of the same arena, as
   LuaJIT's callee `BASE` sits above its caller's *(memory)*.
 - **Frames are allocations.**  A frame is a `frame.Allocate`
   (§3.3), and the dominating `frame.Space` guard makes it infallible.

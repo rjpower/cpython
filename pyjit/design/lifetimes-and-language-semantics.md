@@ -1,75 +1,92 @@
 # Language requirements and runtime lifetime policy
 
-Python does not require immediate destruction of an unreachable object or
-CPython's usual last-reference finalizer timing. The
-[language data model](https://docs.python.org/3/reference/datamodel.html#objects-values-and-types)
+This page separates what Python requires of object lifetime from what this
+runtime chooses. [jit.md](jit.md) §1 states the rule that follows: language
+behaviour is fixed, incidental behaviour is free. §2.5-§2.7 give the
+design; [call and frame lifetimes](call-and-frame-lifetimes.md) states the
+contracts.
+
+## What Python requires
+
+The [data model](https://docs.python.org/3/reference/datamodel.html#objects-values-and-types)
 permits delayed or omitted garbage collection, forbids collecting reachable
-objects, and warns against depending on immediate finalization. It explicitly
-labels prompt reference-counted collection as a CPython implementation detail.
+objects, and calls prompt reference-counted destruction a CPython
+implementation detail. `with`, `try`/`finally` and `weakref.finalize` are
+the language's tools for timely cleanup.
 
-This distinction matters when designing register ownership and call completion.
-Our selected runtime uses reference counting with cyclic collection, but that
-selection does not turn each existing decref location into a language rule.
-The earlier golden review treated exact destruction order too broadly as an
-admission constraint. Its source description remains accurate; its implication
-that Python requires that timing is corrected here.
-
-## Separate the constraints
-
-| Constraint | What a design must explain |
+| Constraint | What a design must show |
 | --- | --- |
-| Python language and supported APIs | Preserve live values, required execution order, explicit cleanup such as `with`/`finally`, exceptions and supported observation behavior |
-| Chosen CPython compatibility | Identify any intentionally retained implementation-specific finalizer, weakref, refcount or debugger detail and explain its benefit and cost |
-| Ownership and GC safety | Every counted edge and borrowed view has a valid lifetime; no use-after-free, double release, missing owner or incorrect cyclic-GC accounting |
-| Memory/resource quality | Bound retention through loops, recursion, suspension, frame escape and exceptional exits; measure relevant costs rather than presenting them as language mandates |
-| Current implementation assumptions | Inventory consumers before changing valid/NULL homes, transfer rules or cleanup; these assumptions may be replaced by a reviewed design |
+| Language and supported APIs | live values stay live; execution order, exceptions and explicit cleanup hold; supported observation (`sys.settrace`, `sys.monitoring`, `f_locals`) behaves as documented |
+| Ownership and GC safety | every counted edge and borrowed view has a valid lifetime: no use after free, double release, missing owner or wrong GC accounting |
+| Resource quality | retention is bounded through loops, recursion, suspension, frame escape and exceptional exits |
+| Chosen compatibility | each retained implementation detail (finalizer order, refcount values) is named with its benefit and cost |
 
-An observable difference in finalizer timing is not automatically a Python
-language violation. It can still break an explicitly selected compatibility
-policy or reveal an ownership bug. Tests and review findings must say which
-constraint they exercise. Do not weaken tests merely to hide failures; document
-intended implementation-specific changes and independently review their scope.
+A difference in finalizer timing is not by itself a language violation. It
+can still be an ownership bug, so a test or finding says which constraint
+it exercises. A test that reads incidental timing is rewritten to check
+the queue's order, not weakened to hide a failure.
+
+## What this runtime chooses
+
+| Topic | Choice | Contract |
+| --- | --- | --- |
+| Release | Python never runs inside a release. A deallocation is decrement, cascade and free | [finalizer queue](call-and-frame-lifetimes.md#finalizer-queue-and-drain-points) |
+| `__del__`, weakref callbacks, `tp_finalize` | queued in FIFO order; run at the next drain point of the thread that released the object | same |
+| Finalizer count | at most once per object; a resurrecting finalizer keeps the object and its weak references | same |
+| Cyclic collection | runs at polls and `gc.collect()`; its finalizers and callbacks drain in the same pass | same |
+| Writes to a waiting frame's locals | the in-flight operation keeps its operand; the old owner is parked until the frame retires | [frame locals](call-and-frame-lifetimes.md#frame-locals) |
+| Debugger jump of a caller | refused with "can't jump during a call" | [refused jumps](call-and-frame-lifetimes.md#refused-caller-jumps) |
+| Allocation failure | `MemoryError` from whatever allocation fails next, at a generated point | [register IR](register-ir.md#implicit-allocation-failure) |
+
+The drain point at a word keeps the timing that tests read: `del x` then an
+assertion on the next statement, frame-depth checks inside `__del__`, and
+the lifetime of an argument. A finalizer that runs inside a C call (for
+example from a `list.sort` key) runs when the call returns, not within it.
+
+The language reference states the user-visible differences in
+`Doc/reference/datamodel.rst` (`object.__del__`, frame objects),
+`Doc/library/weakref.rst`, `gc.rst` and `sys.rst`.
 
 ## Frame ownership and value retirement
 
-Caller/callee frame ownership answers where references are stored and who
-eventually releases them. It need not require a separately dispatched release
-instruction for each dead value. Candidate mechanisms include:
+A frame owns its homes. A value is released when its owner is overwritten,
+consumed or retired, and a dead value need not have its own instruction.
 
-- Give call completion a discard destination, so an unused result never needs
-  a caller register home.
-- Keep values owned by a frame or region and release them during overwrite,
-  region cleanup or exit, with an explicit map of occupied owners.
-- Fuse required releases with an existing operation or transition when that
-  removes slot traffic and dispatch without adding equivalent bookkeeping.
+- A call result with no consumer has the destination `IR_NO_DST`, so it
+  needs no home.
+- A fused operation retires its inputs in its publication
+  (`frame.Publish ... retire [...]`).
+- Delayed cleanup is allowed but not free. A reused home accounts for its
+  previous owner, a loop must not accumulate owners, and a fixed home can
+  keep a large object alive for as long as the frame runs. Disposing of an
+  unused result at once can cost less than moving it into a home to release
+  it later.
 
-Delayed cleanup is language-permitted. It is not automatically faster or
-memory-efficient. A reused slot must account for its previous owner; accumulating
-a new owner on every loop iteration needs bounded storage or reclamation.
-Even fixed-slot retention can keep a large object alive for a long-running
-frame. Conversely, direct disposal of an unused returned value may be cheaper
-than transferring it into a frame merely to release it later.
+`POP_TOP` names a register home and releases its owner. It is not an
+operand-stack pop and the IR does not need it; removing one requires an
+owner destination and cleanup protocol, not just its deletion.
 
-The current IR's `POP_TOP` names an explicit register slot and releases its
-owner. Its name comes from the stack frontend; it is not an operand-stack pop
-and is not required by register IR. Removing it requires a coherent owner
-destination/cleanup protocol, not preservation of the inherited instruction.
+## Observation and re-entry
 
-## Observation and re-entry are separate questions
+Line and instruction monitoring and debugger positioning share words with
+value operations. Removing a release word must still keep the supported
+observation contract, which is a different requirement from keeping a
+finalizer at that word.
 
-Line/instruction monitoring and debugger positioning currently share physical
-words with value operations. Eliminating a release word must still explain
-the supported observation contract. That requirement is distinct from requiring
-a finalizer at the old word. A design may separate the logical boundary from
-the value's chosen release point.
+When the runtime releases an owner, the release runs no Python, so the
+frame needs no coherent state for it. Python runs at a drain point, a
+poll, or a call, and the frame, `instr_ptr`, homes and exception state
+are coherent there. The return path holds its result in C across the
+callee's retirement and then publishes or discards it; that protocol is
+this runtime's, not a language rule. A change to it defines its own safe
+transition and the behaviour that differs.
 
-When the runtime does release an owner, its finalizer can execute Python.
-State and ownership must be valid at that chosen point. Changing release timing
-does not justify exposing half-committed frames or invalid homes to callbacks.
-The golden return path holds a result across child retirement and then publishes
-or discards it. That is an as-built protocol, not an immutable language rule.
-An alternative must define its own safe transition and its intended differences.
+Observation is a mode of execution, not an instruction property: monitored
+code runs in a second evaluator, and the normal path pays no test (jit.md
+§1, [observer contract](handler-and-observer-contract.md)).
 
-This page governs new proposals. The golden tag and sealed historical reviews
-remain unchanged. See the [current experiment](../issues/execution-boundaries-20261108/plan.md),
-[interpreter](interpreter.md) and [frame contracts](call-and-frame-lifetimes.md).
+## Scope of this page
+
+This page governs new proposals. The golden tags and sealed historical
+reviews stay unchanged. See [interpreter](interpreter.md) for the
+evaluator.

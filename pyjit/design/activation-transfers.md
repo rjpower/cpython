@@ -1,5 +1,11 @@
 # Activation transfers
 
+> **Historical.** This page describes mechanisms the runtime no longer
+> has (pending redirects, call anchors, redirected transfers).  The current
+> contracts are in [call and frame lifetimes](call-and-frame-lifetimes.md)
+> and [jit.md](jit.md) §2.6-2.7.  Kept as evidence for the documents that
+> link here.
+
 This document describes the selected call, construction and resume boundaries;
 [status](../STATUS.md) records the selected identity and qualification. The
 [frame ABI](call-and-frame-lifetimes.md), [register IR](register-ir.md) and

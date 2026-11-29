@@ -1,470 +1,268 @@
-# Calls, frame homes and observation
+# Calls, frame homes and lifetimes
 
-This page defines frame ownership, call completion and observation in the
-selected runtime. [Status](../STATUS.md) records qualification and limits.
-The [active performance plan](../issues/interpreter-performance56/plan.md)
-records implemented value, ownership and call improvements plus remaining work.
+This page states the contracts of frame ownership, calls, finalization
+and frame-locals writes on `pyjit/ir91`. [jit.md](jit.md) gives the design
+and its reasons (§2.2, §2.5-§2.7); each section below states a contract
+once and links there. [Register IR](register-ir.md) owns words and body
+form, [lifetimes and language semantics](lifetimes-and-language-semantics.md)
+separates what Python requires from what this runtime chooses, and the
+[observer contract](handler-and-observer-contract.md) owns observation.
+[Status](../STATUS.md) owns qualification.
 
-Frame ownership defines retention and cleanup responsibility. It does not
-require a separate register-release instruction or make immediate finalization
-a Python language rule. The selected RC runtime still needs bounded owning
-storage and valid reentry phases. See [language/lifetime policy](lifetimes-and-language-semantics.md),
-[register IR](register-ir.md) and the [observer contract](handler-and-observer-contract.md).
+## One owning frame
 
-The [combined performance proposal](proposals/interpreter-performance56.md)
-and [critical audit](../issues/interpreter-performance56/review.md) describe
-the architecture and its review. The baseline contracts below are extended by
-[selected execution-boundary73](proposals/execution-boundary73.md): complete
-generator transfers, explicit completion consumers, guarded callback-free receiver
-retirement and private generator-return routing. Its as-built design is authoritative
-for those paths. Ordinary CALL specialization and frame geometry remain unchanged;
-remaining storage and borrowing proposals are identified in status.
+A frame (`_PyInterpreterFrame`, `Include/internal/pycore_interpframe_structs.h`)
+is a fixed header and a run of homes. Every home holds a canonical `PyValue`
+or NULL, and NULL is the only mark of an empty home: no bitmap shadows it.
 
-## One owning-frame ABI
-
-A frame owns its executing code and function separately, plus bindings and
-transfer temporaries in canonical PyValue homes. Code is a distinct lifetime
-anchor because function.__code__ is mutable. Globals/builtins views, caller link,
-base, storage checkpoint and real executable continuation complete the frame.
-A borrowed mortal C view requires an owner; no ordinary borrowed frame-home bank
-has been introduced.
-
-### Fixed header and variable storage
-
-The measured GIL header is 112 bytes, excluding owning homes. It is a record
-on the thread arena's downward-growing header stack, not a separate allocation
-for each ordinary call. Its fields serve these roles:
-
-| State | Fixed representation and reason |
+| State | Fields |
 | --- | --- |
-| Lifetime authority | Independent owning executing-code and function values; function.__code__ is mutable |
-| Storage authority | Previous frame, home base, saved value-stack top and storage owner; overlap means base alone cannot restore the old top |
-| Execution authority | Current semantic instruction, executing word base, result continuation and recipient; current and future PCs have different meanings |
-| Hot derived caches | Globals, builtins and feedback bases; reconstructing these on use adds dependent loads |
-| Dynamic bindings | Nullable owning locals mapping and pending-empty-kwargs index; NULL alone cannot distinguish a virtual binding from an unbound local |
-| Observation | Nullable owning frame object and redirect/debug metadata; observer publication shares the same semantic frame |
+| Lifetime | `f_executable` (code) and `f_funcobj` are separate owners, because `function.__code__` is mutable |
+| Storage | `previous`, `base` (the homes), `owner` |
+| Execution | `instr_ptr`, `ir_words`, `return_pc`, `return_slot` |
+| Derived caches | `f_globals`, `f_builtins`, borrowed |
+| Dynamic bindings | `f_locals` (owner, may be NULL), `pending_kwargs` (a local index or `IR_NO_DST`) |
+| Observation | `frame_obj` (owner, may be NULL), `visited`, `external`, `disturbed` |
 
-Owning homes have variable capacity determined by code locals and scratch.
-Thread headers and homes occupy opposing stacks in a shared chunk. Heap
-generators/coroutines and escaped frame objects instead embed the header and a
-variable home tail. Frame objects are optional for ordinary optimized calls;
-class/module/exec locals mappings can be required by execution itself.
-The 16-bit phase publication fits existing header padding. An escaped frame
-object separately stores a `_PyIRHomeView` (16 bytes in this measured profile)
-and its authority tag. This cold capture state is not part of the 112-byte
-interpreter-frame header.
+The header is 96 bytes in the GIL build; a static assert in the header
+keeps it. Thread frames keep their homes on the thread's value stack and
+their headers on a header stack that grows down from the other end of the
+same chunk. A generator and an escaped frame object embed the header and
+their homes (`owned_slots`). A frame object is optional for ordinary calls.
 
-Round54 measured removing the feedback cache, the two environment caches and
-the direct mapping owner, separately and together. The composed header really
-shrinks to 80 bytes, but extra loads, mapping-record allocation and retirement
-work lose elapsed performance. Those removals are rejected, not an alternate
-selected ABI. See the [field census](../issues/frame-state54/field-inventory.md)
-and [experiment report](../issues/frame-state54/report.md). A future header
-change must account for the frequency of all readers, not just its setup size.
+Homes are the slots of jit.md §2.2: locals, cells, free variables, constant
+homes, then temporaries. A local stays observable after its last read, and
+a dead temporary owns its value until an operation consumes it. So owner
+occupancy, not future-read liveness, decides when a home may be reused or
+cleared. GC traversal and frame copies read the frame's actual homes.
 
-| Fact | Meaning | Representation |
+| Fact | Meaning |
+| --- | --- |
+| Initialized | the bits are a canonical `PyValue` or NULL |
+| Owning | a counted edge must stay or be retired; NULL owns nothing |
+| Logically absent | no value remains logically; physical NULL proves it, but absence alone grants no readability |
+| Pending empty kwargs | no dict has been exposed; one local index records it |
+
+### Storage frontier
+
+A thread chunk has one initialized frontier. Below it, unused value cells
+are NULL and live homes are canonical. A push truncates the frontier
+before it writes a header over value storage, initializes only a newly
+exposed suffix (`_PyStackChunk_EnsureFrameStorage`; the cold
+`_PyStackChunk_ExtendInitialized`), and then commits the stack pointers.
+The commit calls no one: it allocates nothing, releases nothing and runs
+no Python.
+
+A departing frame stays reserved through every close, even after it is
+unlinked, and leaves NULL cells before the stack pops. A finalizer can move
+the frontier, so a pop keeps the newest frontier and never restores a saved
+one. A fresh chunk starts at its data and assumes no zeroed memory.
+
+## Calls
+
+The caller owns its call window until the callee frame is committed.
+Operands move into the callee's first locals; the callee owns them from
+then on. Ownership transfers once, at the commit, and nothing is replayed
+after it.
+
+| Arm | Admission |
+| --- | --- |
+| `py.Call.Exact`, `BoundExact`, `Init` | function or class version, exact positional shape, frame space, recursion budget |
+| `py.Call.PyGeneral`, `py.CallKw.Plan` | function version and the site's `_PyBindPlan`: defaults, `*args`, `**kwargs`, one to three keywords |
+| `py.Call.Generic`, `py.CallKw.Generic`, `py.CallEx.*` | anything: the generic provider |
+| `py.Call.Observed` and the other observed arms | monitored code (observer contract) |
+
+Each guard of a specialized arm is a `cf.Check` and misses before any
+effect with the window intact. The miss is a tail call to the family's
+generic arm on the same entry. A plan binds only what it fully fits:
+
+- supplied count, executable and capacity are checked, defaults come from
+  the function's current defaults tuple, and an empty `*args` is the
+  immortal empty tuple;
+- a plan that does not fit declines at bind time and the call takes the
+  generic provider;
+- keyword plans compare each name by identity with the guarded code's
+  name; an equal but non-identical name takes the generic provider.
+
+A frame push and the switch into the callee are one function that the arm
+and every compiled copy tail-call (`frame.Enter %c resume P`). The caller's
+`return_slot` and `return_pc` give the result's recipient and a real
+continuation word. A return takes the result's owner out of its home
+(`own.Take`), retires the frame, drains finalizers, then delivers the
+result to the caller's recipient (`py.Return.*`).
+
+| Resource | Before the commit | After it |
 | --- | --- | --- |
-| Initialized | Bits can be safely inspected | Canonical PyValue or NULL throughout physical value storage |
-| Owning | A counted edge must remain or be retired | Home contents and tag; NULL owns nothing |
-| Future-read live | A later operation needs the current value | Compiler dataflow, distinct from owner occupancy |
-| Logically absent | No logical value remains in this home, including an inline or index value | `NO_HOME`; physical NULL also proves absence, but absence alone grants no initialization or readability |
-| Pending empty kwargs | No Python object has been exposed yet | One compiler-proven local index, otherwise IR_NO_DST |
+| Callable | caller window owner | callee's function owner |
+| Positional arguments, receiver | caller window owners | the same owners as the callee's locals |
+| Fixed keywords | caller window owners | callee locals, moved through at most three C-local owners |
+| Missing defaults | the defaults tuple | callee-owned duplicates |
+| Empty kwargs | prepared dict or virtual binding | an owning local or the pending index |
 
-Locals remain observable even after their last program read. Dead-but-owned
-temporaries can also survive until semantic consumption. The compiler's owner
-occupancy constrains compaction and overlapping windows; future-read liveness
-alone does not authorize dropping a GC edge or reading uninitialized memory.
-GC traversal and frame copies use their actual protected home view. Unwind
-retires the appropriate suffix and preserves handler-required anchors.
-Certified `RETURN_VALUE_EMPTY` takes the local-only thread cleanup path;
-general `RETURN_VALUE` uses outlined full-extent cleanup for retained scratch.
-Both preserve result/code ownership and the actual cleanup extent through
-callbacks and frame-object takeover. Generator/exposed paths retain their
-corresponding complete ownership handling.
+### Home borrows cross calls
 
-NULL remains the empty-home authority. There is no parallel occupancy bitmap.
-A bitmap replacing NULL would have to govern every physical-home read, move,
-overlap, local mutation, callback, traversal, unwind, copy and suspension.
-Static root maps at admitted GC stops do not establish RC ownership between
-stops. A proved instruction refinement may omit an intermediate store within a
-non-reentrant commit, but does not authorize persistent stale homes. Round54's
-validated overwrite experiment demonstrates that proof boundary; it is not
-selected after its performance evaluation.
+No call is anchored. An arm reads its operands in place across a call with
+no duplicate and no close around it.
 
-## Initialized storage frontier
+- A borrow of a home survives `runs_python`, `polls` and releases. It ends
+  only at `switches_frame`, which leaves the frame. At re-entry the borrow
+  detaches from its home and keeps the value's facts; the home's facts end.
+  The verifier states this once, as `HOME_KILLS`.
+- It is sound because Python reaches a waiting frame's homes only through
+  `f_locals`, whose writes park the old owner (below). A call that reads
+  `x` and a callee that rebinds `x` through a proxy leave the call with its
+  original `x`.
+- A failed call retires its operands where they stand
+  (`@retire_failed_args`).
 
-Thread chunks contain opposing value/header stacks. Each chunk has one
-initialized frontier: below it, inactive value cells are NULL; live frame homes
-have canonical values. The common reservation helper establishes capacity and
-valid cells before a header is written. It truncates the frontier before a new
-header overwrites value-capable storage, initializes only a newly exposed suffix,
-then constructs the header and commits stack pointers without callbacks. Exact
-calls select the final base and saved top, reserve once, and initialize one
-header. Cold helpers fill an uncertain frontier suffix and transfer arguments
-from a non-thread caller; neither allocates, releases owners or calls Python.
+### Generic-site call feedback
 
-```mermaid
-flowchart TD
-    reserve[Reserve value range and header capacity] --> truncate[Truncate initialized frontier before header]
-    truncate --> fill[Fill only uncertain value suffix with NULL]
-    fill --> header[Construct frame header and transfer arguments]
-    header --> active[Publish complete child]
-    active --> retire[Keep storage reserved while owners retire]
-    retire --> pop[Pop stack pointers; keep newest frontier]
-    pop --> reserve
-```
+`py.Call.Generic` and `py.CallKw.Generic` record their target in
+`_PyFbCall.seen` (`pycore_feedback.h`, jit.md §4.2):
 
-Fresh chunks start with frontier=data and do not assume a zeroing allocator.
-Cached chunks retain their proved frontier. A nested finalizer can change it;
-outer pop never restores an obsolete saved frontier. A departing frame remains
-reserved through all decrefs, even after unlinking, and leaves reusable cells
-NULL before pop. This covers ordinary/exceptional entry, overlap, recursion
-failure and generator construction, through a common storage reservation
-contract. Heap frames initialize at actual construction. Ownership copies read
-only the selected protected view, clear each moved source, and initialize every
-destination gap to NULL. Retirement takeover clips the view to the remaining
-cursor and stores that view and authority in the escaped frame. The finite
-delegated-receiver role survives only if its actual home was included in the
-copy; a phase bit alone does not authorize a home read.
+| Field | Meaning |
+| --- | --- |
+| `last` | the callable's word, compared and never dereferenced |
+| `key` | `NONE`, a function version, `OBJECT`, or `MEGA` after a second target |
+| `count` | saturating count of calls |
 
-## Known Python binding and generic providers
-
-The caller owns argument evaluation and its contiguous call window until
-non-reentrant commit. Exact Python calls transfer those owners directly.
-A versioned `_PyFbCall` binding plan lets CALL_PY_GENERAL use the inline
-`call_bind_known_python` primitive for supported positional shapes. Function
-version/provider guards establish the plan; it checks supplied count, executable
-and capacity, fills missing defaults, and installs empty variadic bindings.
-Overlong defaults that cannot fit plan scalars decline the plan rather than
-truncate. Defaults are duplicated from canonical tuple homes.
-When positional defaults are needed, the hit also checks the current tuple's
-count and required-argument coverage and confirms that its computed offset
-matches the cached `default_start` before effects. A function created from the
-same code can share its version while carrying a different default count;
-that shape change must miss before the cached offset is used. Calls supplying
-every positional parameter need no defaults-offset check. This guard is
-implemented and its new native regression passes on release and debug.
-
-CALL_KW_PY uses the same primitive for one to three fixed keywords, independently
-of function arity. A union reuses the positional plan's six-byte payload for
-three `uint16_t` parameter destinations; flags record keyword count and self
-presence. The cache stores no names, tuple owners or argument values. Supported
-shapes include positional prefixes, permutations, positional default holes and
-keyword-only parameters when all are explicitly supplied. Variadics, omitted
-keyword-only defaults, bound-method wrappers and unsupported frame/provider
-shapes retain the generic path.
-
-Release builds keep `_PyFrame_PushOverlapping` and `_PyFrame_Initialize`
-visible to their optimized callers using the existing `Py_ALWAYS_INLINE`
-policy. This preserves one reservation/initialization implementation as binding
-plans grow. The compiler may still outline conditional constant-slot filling;
-the policy does not promise an entirely call-free constructor. Compiled stack,
-code-size and application effects must be reviewed with source changes.
-
-Before effects, the keyword hit checks function/code version, standard provider,
-executable and capacity, cached self/count shape, an exact keyword tuple and exact
-Unicode entries. Each current name must be identical to the guarded code's name
-at its cached destination. Destination bounds, positional-only exclusion,
-positional-prefix exclusion and distinctness are checked before transfer. Equal
-but nonidentical names use the generic provider's language equality handling.
-Functions created from the same code can share a version while carrying different
-defaults, so the binder also checks current default count and required-slot
-coverage. Missing positional homes receive duplicates from those current
-defaults. Explicitly supplied keyword-only values need no kwdefaults lookup or
-dictionary-mutation guard.
-
-The keyword transfer first moves its bounded suffix into at most three C-local
-owners and NULLs their source homes and the detached names home. The unchanged
-positional prefix then becomes the overlapping child's prefix. Saved owners
-move into their cached destinations, missing defaults fill their homes, and the
-parent's return recipient and continuation are published before the child
-becomes current. Only then is the detached exact-string tuple closed. No
-callback, fallible step or miss is allowed inside this transfer. It uses the
-existing owning-frame ABI and cleanup rules without a per-frame binding flag.
-
-| Resource | Before overlap commit | After commit |
-| --- | --- | --- |
-| Callable | Caller window owner | Child function owner; old cell NULL |
-| Receiver and positional arguments | Caller window owners | Same physical cells owned as child bindings |
-| Fixed keywords | Caller window owners | Child locals, moved through bounded C-local owners |
-| Missing defaults | Defaults tuple owns sources | Child owns canonical duplicates |
-| Empty varargs | Immortal singleton | Child's argument local |
-| Empty kwargs | Prepared dict or virtual binding | Owning local or pending local index |
-| Executable code | Function and explicit pin/guard | Child has its own code owner |
-
-The child is fully clearable/current before any remaining callback-capable
-retirement. Caller argument homes must not be blanket-cleared after overlap:
-they have become child bindings. Other owners stay outside that transferred
-window under the compiler's physical occupancy proof.
-
-A pre-effect known-plan miss enters the existing out-of-line transaction of
-the same call kind. Unsupported keyword shapes, EX, nonstandard providers,
-instrumentation and unsupported owner/storage
-shapes retain their complete handling. Generic preparation pins resources while
-caller homes remain owning, performs monitoring once, and refreshes after
-callbacks or fallible preparation. Its consuming binder can use copies when
-required by that provider's ownership contract. No callback is replayed after
-a miss, and no fallback begins after child commit. Errors retire the published
-owner state. This is one ABI with guarded fast binding, not two frame models.
+The inline path tests a shared entry, then `last`, then counts. A change
+of target goes out of line (`_PyRop_RecordCallTargetChange`), where the
+key is derived; two closures of one code are one target. The entry holds no
+reference, so a freed callable's address can recur: the entry is a hint,
+and a consumer guards at its site, as every specialized arm does. A
+respecialization keeps `seen`. A site of Python functions specializes after
+about two calls, so the generic arms see only those calls.
 
 ## Generator entry
 
-Generator and coroutine creation moves the frame into its owning object.
-`ALL_CREATED_EMPTY` permits moving only header/bindings and NULL-initializing
-destination scratch. Without that whole-image certificate, the protected copy
-view retains required scratch: generator-expression GET_ITER can run before
-RETURN_GENERATOR. The code owner and transferred values remain valid through
-the move. See [activation transfers](activation-transfers.md#generative-construction).
+Creating a generator or coroutine moves the frame into its object. A
+whole-image certificate lets the move copy the header and bindings and set
+the new scratch to NULL; otherwise the copy keeps the scratch that
+`GET_ITER` of a generator expression can leave. The code owner and the
+moved values stay valid through the move.
 
 ## Deferred empty kwargs
 
-For a statically eligible immutable kwargs binding, a frame records a pending
-empty dict local while that physical cell remains NULL. It is not an unbound
-Python variable. The compiler inserts MATERIALIZE_KWARGS before its first read,
-including reads that register folding would otherwise absorb. Initial eligibility
-excludes rebinding, clearing, deletion and capture hazards. Structural code
-replacement must retain or re-establish the barrier proof; a public flag alone
-cannot authorize reading a pending NULL home.
+A statically eligible immutable `**kwargs` binding is recorded as
+`pending_kwargs` while its physical home is NULL; it is not an unbound
+local. The compiler inserts `py.MaterializeKwargs` before the first read,
+including reads that register folding would absorb. Frame-object
+publication materializes the binding before locals or the debugger read
+it. Allocation failure follows the allocation rule in
+[register IR](register-ir.md#implicit-allocation-failure).
 
-Frame-object publication materializes the binding before locals/debugger access,
-including observation of an ancestor from child callbacks. The materializer
-creates a fresh dictionary and commits it to the canonical local; allocation
-failure follows the existing error protocol. Generic/unsupported binding is
-eager. Unrelated local reads and stores acquire no per-home pending-class test.
+## Frame locals
 
-## Result destinations and canonical transfer
+Writes through `frame.f_locals` come from C code, so their target frame is
+waiting on a call, suspended or finished (jit.md §2.6).
 
-A caller records a plain return_slot (local, temporary or IR_NO_DST) and a native
-return_pc pointing at a real executable continuation. The frame's code owner pins
-that pointer. Hidden entry and the two-operation init shim use real continuations
-as well, beginning at their real word-zero continuation.
+| Frame state | A write to a home |
+| --- | --- |
+| waiting on a call (thread-owned, or an executing generator) | stores the new value, appends the old owner to the frame object's `f_parked` list (made on the first park), and sets `disturbed` |
+| suspended, not started or finished | stores the new value and closes the old owner at once; no `disturbed` |
 
-RETURN_VALUE takes a canonical owner from a real home, holds it in C across
-child unlink/retirement, then gives it to the caller's recipient. The generator
-checks its unchanged provenance chain and fails closed to ordinary publication
-if that chain changes. Ordinary CALL completion stays inline; generator return
-uses the cold semantic completion adapter. Discard closes the held owner instead
-of writing an unused register. Local replacement retires the current displaced
-owner, including observer mutations. The saved recipient and continuation fully
-describe normal return.
+- `frame_write_home` in `Objects/frameobject.c` is the one writer. Every
+  `FrameLocalsProxy` write (setitem, update, `|=`, `exec` into `f_locals`,
+  setdefault, delete, pop), from the frame's own C calls or from another
+  thread, takes it.
+- `_PyFrame_ClearExceptCode` detaches the list and closes it last, after
+  the frame's own homes. A frame with a frame object takes that out-of-line
+  retire already, so the normal path pays nothing.
+- The in-flight operation keeps the operand it read; the next read sees the
+  new value.
+- `disturbed` is a byte of its own, set with a relaxed atomic store and
+  read and cleared by `_PyFrame_TakeDisturbed` (a relaxed load, then an
+  exchange only if set). The interpreter never reads it; compiled code
+  that keeps homes in registers tests it after each call that can run
+  Python and clears it when it rereads the homes.
+- `frame.f_lineno = n` writes homes directly with no call in flight; it
+  releases at once and does not set `disturbed`.
 
-Window-to-local moves likewise transfer already canonical home bits instead of
-repeating exact-number publication checks. Tuple/list unpack has a separately
-proved canonical source path; generic value-slot/native providers retain
-publication unless their producer contract proves it. These bounded producer
-chains do not authorize blanket removal of normalization from raw results.
+## Refused caller jumps
 
-Exact list/tuple indexing acquires an independent owner through a callback-free
-checked element read and XDUP. Its canonical representation follows the live
-result token into temporary and final stores; neither input may retire before
-the owning acquisition. Callback, mutation and control boundaries expire any
-unconsumed bounds/anchor fact. The list interval relies on the GIL.
-`PyList_GET_VALUE` remains out of line; `PyTuple_GET_VALUE` is static inline.
-Both borrow from their container; neither adds lifetime or FT synchronization.
+The `f_lineno` setter (`Objects/frameobject.c`, `frame_jump.c`) refuses a
+frame that is not the innermost observed frame: it raises `ValueError`
+"can't jump during a call". A frame with a call in flight has a callee
+that is running or has not yet returned to it. The setter still jumps the
+observed frame with callers above it, and it still jumps a suspended
+generator.
 
-GET_AWAITABLE's exact-coroutine identity arm uses TAKE instead of acquiring and
-closing a redundant reference. A scratch input moves; a folded local still
-duplicates. General awaitables and rejected coroutine states keep the original
-helper/error path. A terminal output-owner fact meets both normal arms and is
-consumed at first publication. It does not erase value aliasing, create a
-shared result identity, or authorize static frame reads.
+A waiting caller's continuation changes only through the monitoring walk,
+which rewrites its `return_pc` to the switch word when monitoring changes.
+There is no pending-redirect state, no post-call redirect check and no
+redirect exit on a generic arm. `IR_REDIRECT` stays: a callback may
+redirect the frame that it observes.
 
-Pure local duplication uses the same canonical final store. The generator
-requires the exact local-index read and owned duplicate, with no input owner,
-callback, result mutation or named cache. This applies to LOAD_FAST and
-LOAD_FAST_BORROW by source proof, independently of their names. It removes
-redundant publication checks while retaining the duplicate owner and the shared
-local/temporary/discard destination protocol.
+## Finalizer queue and drain points
 
-Four float arithmetic producers also transfer their final constructor result
-without normalizing it again. The generator checks the direct canonical
-constructor assignment, its exact error path and the full non-reentrant input
-retirement chain. Named cache bindings, preprocessing, changed result identity
-or unsupported suffixes prevent the optimization. Local, temporary and discard
-destinations share one final-store implementation; only the value expression
-differs. This proof does not move publication across callbacks. A separate
-bounded proof covers guarded integer ADD and SUB: it validates both inline
-input guards, the scaled overflow test, the boxed overflow result and error
-path, and unchanged input retirement. Both success arms produce canonical
-owners. This does not whitelist boxing as canonical at arbitrary call sites or
-cover other arithmetic producers.
+Python never runs inside a release (jit.md §2.5). A deallocation is C
+only. A type with `tp_finalize`, a weakref callback and a C deallocator
+that calls Python push an entry onto the current thread's queue
+(`pycore_finalizer_queue.h`, `Python/finalizer_queue.c`):
+
+| Entry | Pushed by | Runs |
+| --- | --- | --- |
+| finalize(object) | `PyObject_CallFinalizerFromDealloc` (the object is resurrected, count held by the entry); the collector | `tp_finalize`, at most once |
+| callback(ref, fn) | `PyObject_ClearWeakRefs`; the collector | `fn(ref)` |
+| call(fn, a, b) | deallocators of `unicode`, curses, sqlite and `_tkinter`; type, code, function and dict watchers that run Python | `fn(a, b)` |
+
+Entries run in FIFO order, and an object's finalize entry precedes its
+callbacks. A drain runs until the queue is empty, saves and restores the
+thread's pending exception, and sends an exception from an entry to the
+unraisable hook.
+
+| Drain point | Where |
+| --- | --- |
+| zero path of a close | `close_dispatch`; `_PyValue_XCloseDraining`; `frame.Deliver` and `frame.RetireEmpty` on their own zero paths |
+| error | `process_error` |
+| exit after a `runs_python` leaf | `ROP_EXIT_DRAIN`: one compare and branch on the next, branch, jump and redirect exits that every path reaches through a leaf; it tail-calls `drain_dispatch`, which drains and dispatches |
+| a leaf that rejoins the hot path, and arms that enter, return, yield or transfer | where the leaf returns |
+| poll | a push sets `_PY_FINALIZERS_PENDING_BIT`; the next backedge or function start drains |
+| explicit | `gc.collect()`, `PyThreadState_Clear`, interpreter finalization |
+| collector | `finalize_garbage` and the weakref pass drain in the pass, before the resurrection check |
+
+The verifier treats a release as outside reentry, and the drain comes
+after the arm's last use of any borrow. `Return.Ordinary` drains before it
+delivers its result, so a finalizer sees a coherent caller frame. The
+free-threaded build gives each thread its own queue, drained by the thread
+whose decrement reached zero.
 
 ## Semantic iteration, delegation and input resume
 
 | Outcome | Retained homes | Defined recipient | Retired homes |
 | --- | --- | --- | --- |
-| FOR_ITER body | Iterator B and updated cursor B+1 | Item A, unless discarded | Previous scratch item ownership as consumed by its operation |
-| FOR_ITER exhaustion | Last named loop item remains | No item definition | B/B+1 |
-| SEND yield | Receiver B and cursor B+1 | Yielded value B+2 | Sent input owner |
-| SEND completion | Outer retained anchors | Completed value A, unless discarded | B/B+1/B+2 |
-| CLEANUP_THROW completion | Outer retained anchors | Shared delegation result A | Its four-input window |
+| `FOR_ITER` body | iterator B, cursor B+1 | item A, unless discarded | consumed scratch |
+| `FOR_ITER` exhaustion | the last loop item | none | B and B+1 |
+| `SEND` yield | receiver B, cursor B+1 | yielded value B+2 | the sent input |
+| `SEND` completion | outer anchors of the frame | value A, unless discarded | B, B+1, B+2 |
+| `CLEANUP_THROW` completion | outer anchors | shared delegation result A | its four-input window |
 
-Frontend END_FOR/END_SEND stack shapes can remain compiler input, but covered
-semantic operations encode their actual successor and recipient directly.
-Standalone shared-owner/branch cleanup remains an unfinished separate category;
-no claim is made that all POP_TOP/POP_ITER execution has disappeared.
-
-The shared owning helper has explicit PRE/POST failure status. PRE observes
-original receiver/window state; POST observes the committed outcome. Windows
-are detached before their owners close, outputs and the real continuation are
-published, and later supported redirects are preserved. Required outer exception
-anchors survive. The encoded constructor proof checks actual handler reads,
-nullable roles, fresh physical definitions and exceptional source callbacks;
-implicit semantically unread RERAISE anchors can be NULL without discarding
-saved locals that an enclosing handler restores.
-
-Declared terminal branch observers publish their actual outputs before a
-callback. FOR body publication writes the item at B+2 or moves it to a folded
-local; an OR_POP drop writes an explicit NULL. Consumed inputs and displaced
-local owners stay in C until the callback decision, then retire with the
-callback exception preserved. The generated edge fact and constructor check
-physical outputs separately from unavailable old input owners.
-
-A yielded outgoing owner and the next incoming send recipient are different
-roles. For IR_NO_DST input, VM SEND first detaches its source transfer cell,
-commits the resumed child's frame/exception/recursion links, then closes the
-held input owner. A last-owner finalizer therefore sees a valid running frame.
-Native entry duplicates/transfers according to its provider contract and reaches
-the same recipient protocol. Delegated suspension keeps the real receiver/home
-relationship needed by yield-from inspection.
-
-The generator-entry recipient recipe is checked from the actual terminal
-`IR_ENTER_GENERATOR`, fixed IO and unchanged guard prefix. FOR installs A as
-the child's recipient, while SEND keeps B+2. Literal native completions call
-`_PyEval_CompleteForIter`, `_PyEval_CompleteSend` or
-`_PyEval_CompleteSendThrow`; all share the same detach/publish/close/refresh
-body. Generator return retains its immutable-word decode and canonical-input
-path. No descriptor, extra kind store or ordinary CALL completion hop is added.
-
-## Reentry, debugger redirects and observers
-
-All callback phases publish a coherent current frame, compact PC, code owner,
-valid homes and exception state. A C-local held result remains an explicit owner
-while detached windows are NULL. A decline preserves its inputs; a committed
-operation cannot replay a provider after effects.
-
-The cold debugger recipe validates incoming owners/NULL requirements before
-changing state. Bounded PRE and certified owner-neutral committed JUMP
-transfers share a stopped-state view and restore saved named-local bindings
-from surviving per-local LOAD_FAST_AND_CLEAR token chains, including a genuinely
-unbound NULL. The committed view borrows the actual site's unchanged rows only
-after checking the generated positive zero-IO contract, selected successor,
-scoped generation and committed return PC. New committed cancellation needs
-inherited handled context and an empty target scratch requirement; other
-targets retain their prior strict proof. A target that reads such a local before
-a guaranteed binding definition needs an actual unbound check or is refused.
-An admitted ignored-result caller redirect while its VM child is active records
-a pending target without touching the overlapping child-owned
-window. Completion clears the flag, publishes the selected continuation and
-retires surplus caller scratch only after child retirement. Exceptional child
-retirement cancels the request, including one requested during cleanup. Broader
-protected/suspended recipes remain work under review. A bounded backward replay
-within a FOR body preserves its current iterator/cursor pair only after proving
-all-path body-phase availability, target dominance and a cut-free path to the
-current site. A matching static producer or non-NULL pair alone does not prove
-dynamic identity. Nullable operands require a separate current-NULL proof; every
-aliased read of the physical home must accept NULL.
-
-The setter detaches all surplus owners before committing the target and closing
-the detached values. Closing callbacks may redirect again; the outer setter
-makes no later frame writes. Successful commits increment a cold frame-object
-generation, including when the selected physical PC is unchanged. Observer
-transactions use that generation alongside the PC before restoring cursors,
-cached continuations or an old source-error recipe. Public line getters and
-lazy frame-object creation do not express redirect intent. Warning reproof
-captures scoped authority again before validating the Plan; it cannot upgrade
-a deliberately unauthorized source-only target.
-
-Other positively certified committed edges bind a request-owned copy of the
-exact site's context, save-column and origin rows. The selected normal transfer
-and shared old-owner cuts establish the stopped state; a replacement value or
-NULL cannot revive a consumed origin. This path excludes token creation and
-requires inherited context, empty stopped and target save columns, and no
-incoming target scratch owner. It neither restores saved locals nor borrows a
-PRE survivor proof or source-only target fallback. Warning reproof recaptures
-the scope and rebuilds the view. PRE and neutral-JUMP support remain unchanged.
-
-Source-only events use immutable edge metadata and a frame-object display cursor.
-Scoped observer records bind a callback to its frame, site, edge, phase and
-redirect generation. They prevent an unsupported hook from borrowing another
-callback's authority. The setter uses bounded PRE plans, exact real LINE
-identity and certified committed edge views. A Python tracing LINE can be a
-legacy monitoring-JUMP callback; its public name does not select a PRE phase.
-SOURCE_POST and yield-ready setter authority remain unimplemented.
-Pending source errors belong to the evaluator activation, so nested finalizer
-entry cannot replace the outer handler recipe even when no frame object could
-be allocated. Cold LINE handoff has its own landing/previous-line/epoch fields;
-public f_lineno remains display/cache state. Reconfiguration, redirects, error
-selection and frame clearing invalidate that continuation state before callbacks.
-
-## Canonical source and reader publication
-
-Direct instance/module producers can use
-`attr = IR_CANONICAL_HOME_DUP(found)` under the existing narrow publication
-contract. Its simple-identifier, direct-assignment and retirement checks do
-not prove arbitrary C pointer provenance; the writer audit and fatal canonical
-home assertion establish that premise.
-
-The SHAPE reader instead uses a checked current-owner guard followed by the
-callback-free read and owner acquisition
-`attr = IR_DUP_SHAPE_READ(owner, offset)`. The guard binds the receiver identity
-and current type/shape metadata; the read consumes that binding and acquires the
-canonical owner without exposing a borrow across another source statement.
-Monomorphic and checked polymorphic rows use this same read/publication body.
-Control, cache/owner mutation or an intervening statement revokes the binding.
-This remains an explicit typed interface, not a general C alias verifier.
-It adds no free-threaded synchronization.
-
-The internal `_PyObject_StoreInstanceValue` boundary now states and asserts
-that its borrowed input is a canonical home value or NULL. In-tree object and
-generic setter adapters canonicalize object inputs; specialized shape stores
-transfer canonical frame-home owners. This writer chain is a manual source
-proof supported by the fatal assertion, not a static pointer-provenance
-checker. Rebuilt external callers of the internal API must satisfy the
-explicit precondition.
-
-Only the checked result's first temporary flush uses a direct canonical
-store. It preserves the temporary NULL/same-value assertion and debug home
-check. Folded locals still use `_PyValue_Publish` on final publication after
-receiver retirement, so callbacks can mutate the local and success replaces
-the current home. Error exits, result cleanup, refresh, companion outputs,
-and other producers retain their previous paths. Native JIT recovery remains
-future work.
+A completion helper detaches its windows before their owners close,
+publishes outputs and the continuation, and then closes. A last-owner
+finalizer queued by that close runs at the next drain point, with a valid
+running frame. For `IR_NO_DST` input, `SEND` detaches its source transfer
+cell and commits the resumed child's frame, exception and recursion links
+before it closes the held input. Delegated suspension keeps the real
+receiver relationship that `yield from` inspection needs.
 
 ## First-output publication phase
 
-`IR_RETIRE_PUBLISHED_RESULT(attr, receiver)` declares one success-path fact
-for the five specialized attribute producers. The generated
-`_PyIRFormat.result_phase` is either
-`_PyIR_RESULT_PHASE_NONE` or
-`_PyIR_RESULT_PHASE_DST_TEMP_CANONICAL_BEFORE_RETIRE`. The latter describes
-only the first output and only its temporary-home case: publication occurs
-before the receiver is released. It is not a general root map, failure
-protocol, effect summary, or proof that the full handler cannot run Python.
+`frame.Publish {dst = %v} retire [spent x, old dst, ...] at P` writes the
+destination homes and then closes the retired owners in order. A close
+that reaches zero queues what runs Python and does not run it, so the frame
+is coherent when the close happens, and P names the state a snapshot after
+the word restores. The result is published before its inputs retire.
 
-For a folded local, the old home remains owning until receiver retirement
-begins; the new result remains owned by C and is installed only after
-successful refresh. A finalizer or callback may mutate public locals during
-retirement. If retirement/refresh fails, the handler does not install its new
-result and preserves callback mutations; the helper closes the C-owned result.
-On successful completion, the final store replaces the current home and retires
-its actual displaced owner. For a temporary destination, the published home
-owns the result; the unwinder handles it after an error. The final-store
-omission applies only to the already-published temporary output.
+For a folded local, the old home stays owning until retirement begins, and
+the new result stays owned in C until the retirement succeeds; the final
+store then replaces the home and closes the displaced owner. A failure
+closes the C-owned result and keeps what callbacks wrote. For a temporary
+destination, the published home owns the result and the unwinder handles
+it after an error.
 
-Generic `IR_COMPLETE_ATTR_READER` has the same first-output phase through the
-checked completion helper. `value_reader_complete()` and
-`value_attribute_complete()` publish/store that result before closing the
-receiver and refreshing state. Generic lookup may call Python before entering
-that helper, so the phase does not claim publication before lookup or whole-
-handler purity. The method form also publishes a second result, which this
-phase intentionally does not describe. The checker accepts only its validated
-producer sequence and effect-free, disjoint suffix; it rejects conditional or
-ambiguous result assignments, reassignment, result escape, suffix overlap,
-frame access, and releases before any later uop.
+## Boundary of the tracing JIT
 
-## Native JIT boundary
-
-Machine registers, typed SSA, OSR and native deoptimization snapshots belong to
-the future method/tracing tiers. They must recover this interpreter's owning
-frame state rather than introduce a competing baseline ownership convention.
+Machine registers, deoptimization snapshots and OSR belong to the tracing
+JIT (jit.md §6.5, §6.6). They recover the frame described here, and test
+`disturbed` after each call that can run Python.

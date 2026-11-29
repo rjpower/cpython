@@ -2095,9 +2095,6 @@ _PyEval_rop_take_items(const _PyRopSpan *span, PyValue *vals);
 
 
 PyValue
-_PyRop_BuildTuple(const _PyRopSpan *items);
-
-PyValue
 _PyRop_BuildList(const _PyRopSpan *items);
 
 PyValue
@@ -2372,30 +2369,6 @@ _PyRop_StoreHintedLocked(PyValueBorrow owner, PyObject *name,
     }
     *old = _PyAttr_StoreHinted(owner, r, x);
     UNLOCK_OBJECT(dict);
-    return true;
-}
-
-/* The old _STORE_SUBSCR_LIST_INT: lock the list, check the bounds again,
- * exchange the item, unlock.  true with the displaced owner, which is never
- * NULL; false, having changed nothing and not counted x, when the lock is not
- * taken or the index is out of bounds under it.  The guard before the row
- * only keeps a word that cannot hit from taking the lock. */
-static inline bool
-_PyRop_ListExchangeLocked(PyValueBorrow v, PyValueBorrow k, PyValueBorrow x,
-                          PyValue *old)
-{
-    PyObject *list = PyValue_AsKnownObjectBorrow(v);
-    if (!LOCK_OBJECT(list)) {
-        return false;
-    }
-    Py_ssize_t index = _PyRop_ListIndex(list, k);
-    if (index < 0 || index >= PyList_GET_SIZE(list)) {
-        UNLOCK_OBJECT(list);
-        return false;
-    }
-    *old = _PyValueSlot_ExchangeFilled(_PyList_ITEMS(list) + index,
-                                       PyValue_DUP(x));
-    UNLOCK_OBJECT(list);
     return true;
 }
 

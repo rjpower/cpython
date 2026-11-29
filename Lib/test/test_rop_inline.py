@@ -42,7 +42,7 @@ TAIL_CLOSE_ONLY = [
 ]
 
 # Clang does not prove the locked bounds check of SetItem.ListIndex
-# (_PyRop_ListExchangeLocked) redundant after the arm's guard, so the arm
+# (obj.ListExchangeLocked) redundant after the arm's guard, so the arm
 # keeps its slow path: the call of _PyValue_SetItem() and a frame
 CLANG = "clang" in (sysconfig.get_config_var("CC") or "")
 CLANG_KEEPS_SLOW_PATH = ["SetItem_ListIndex"]

@@ -25,7 +25,7 @@ from rop_model import (LOCALS, RESULT_CASE, Access, Arm, Over, Binding, Block, B
                        CallTerm, Cases, CaseDecl, CBinding, Contract, Debt, Decl,
                        Diagnostic, Each, EdgeFact, Edge, EffectDecl, EnumDecl, Freq,
                        EnumType, EvidenceItem, Exit, Expr, Extern, FactUse, Family,
-                       Goto, Graph, Guard, HandleType, Let, Macro, Name, Nat, Null,
+                       Goto, Graph, Guard, HandleType, Let, Locked, Macro, Name, Nat, Null,
                        Param, PairType, Point, Publish, Result, Returns, RopError,
                        ScalarType, SchemaType, SchemaVar, SourceFile, SpanLit,
                        SrcSpan, Stmt, Target, Term, Type, WrapType, BRANCH_FALSE,
@@ -476,6 +476,14 @@ class Parser:
         result = self.result(schemas)
         contract = self.contract(exits=False, schemas=schemas)
         test = self.test_clause()
+        locked = None
+        if self.peek("locked"):
+            tok = self.take()
+            self.expect("(")
+            param = self.ident("a parameter").text
+            self.expect(")")
+            self.expect("else")
+            locked = Locked(param, self.ident("a case").text, tok.span)
         c_symbol = self.ident("a C function name").text if self.accept("c") else None
         if self.accept("pending"):
             self.expect(";")
@@ -483,7 +491,7 @@ class Parser:
         else:
             graph = self.graph(schemas)
         return Macro(name.text, schemas, params, result, contract, graph, start.span,
-                     test=test, c_symbol=c_symbol)
+                     test=test, c_symbol=c_symbol, locked=locked)
 
     def test_clause(self) -> tuple[FactUse, ...]:
         if not self.accept("test"):
@@ -518,9 +526,16 @@ class Parser:
         if self.peek("dealloc"):
             dealloc = self.dealloc()
         alloc = None
+        alloc_sets: list[str] = []
         if self.accept("alloc"):
             self.expect("(")
             alloc = self.ident("a C allocator").text
+            if self.accept("sets"):
+                self.expect("(")
+                alloc_sets.append(self.ident("a field").text)
+                while self.accept(","):
+                    alloc_sets.append(self.ident("a field").text)
+                self.expect(")")
             self.expect(")")
         self.expect("{")
         fields: list[LayoutField] = []
@@ -529,7 +544,7 @@ class Parser:
             fields.append(replace(self.layout_field(), comments=cm))
         self.expect("}")
         return Layout(name.text, parent, ctype, tuple(fields), exact, schema, role, dealloc,
-                      start.span, alloc=alloc, view=view)
+                      start.span, alloc=alloc, view=view, alloc_sets=tuple(alloc_sets))
 
     def builtin_type(self) -> BuiltinType:
         name = self.ident("a builtin type")

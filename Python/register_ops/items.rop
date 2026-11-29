@@ -540,19 +540,34 @@ extern helper @dict_first_probe(%v: B, %k: B)
               "hash or equality callback.");
 
 // Stores a value into a list slot under the list's lock, as the old
-// _STORE_SUBSCR_LIST_INT did: lock, check the bounds again, swap the item, unlock.
-// absent: the lock was not taken or the index is out of bounds under it;
-// nothing changed and x was not counted, so the arm runs the generic store.
-extern helper @list_exchange_locked(%v: B, %k: B, %x: B)
+// _STORE_SUBSCR_LIST_INT did: check the bounds again under the lock and swap
+// the item.  absent: the lock was not taken or the index is out of bounds
+// under it; nothing changed and x was not counted, so the arm runs the
+// generic store.
+macro obj.ListExchangeLocked(%v: B, %k: B, %x: B)
   cases(hit(%old: O), absent())
-  effects(reads, writes)
+  effects(reads(List.size, List.items), writes(List.items))
+  feedback()
   requires(obj.IsExact(v, list), val.IsInlineInt(k))
-  c _PyRop_ListExchangeLocked as bool_out_hit
-  evidence(
-    review: "The old _STORE_SUBSCR_LIST_INT: LOCK_OBJECT, the swap of the slot, UNLOCK_OBJECT"
-            "before the close; the bounds are checked again under the lock.",
-    contract: "The list, the index and x are borrowed; a hit counts x and returns the old item,"
-              "which is never NULL. No callback.");
+  locked(v) else absent
+{
+^entry:
+  %l = obj.As %v, List : Obj<List>
+  %size = obj.LoadField %l, List.size : Size
+  %index = val.IntIndex %k : Size
+  %folded = arith.FoldFromEnd %index, %size : Size
+  %negative = arith.Lt %folded, 0 : Bool
+  cf.Branch %negative -> ^Out, ^Front
+^Front:
+  %in = arith.Lt %folded, %size : Bool
+  cf.Branch %in -> ^Store, ^Out
+^Store:
+  %new = own.Dup %x : O
+  %old = obj.StoreField %l, List.items[%folded], %new : O
+  cf.Exit hit(%old)
+^Out:
+  cf.Exit absent
+}
 
 extern helper @list_slice(%v: B, %s: B)
   cases(ok(%z: O), err(%e: Err))
@@ -842,7 +857,7 @@ arm py.SetItem.ListIndex inline over(locals: TLT, TTT; rest) entry(list_index)
   %list_in_bounds = obj.ListInBounds %l, %i : Bool
   cf.Check %list_in_bounds
   %w = frame.Use value : B
-  call.Leaf @list_exchange_locked(%l, %i, %w) -> hit ^Stored, absent ^Slow
+  obj.ListExchangeLocked %l, %i, %w -> hit ^Stored, absent ^Slow
 ^Stored(%old: O):
   frame.Publish {} retire [owned %old, spent key, spent obj, spent value] at py.SetItem.Done
   cf.Exit next

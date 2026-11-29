@@ -1063,8 +1063,9 @@ class HomeCheckTests(unittest.TestCase):
     def test_a_store_of_an_owner_word_is_checked(self):
         program = rop_verify.load(sorted((ROOT / "Python" / "register_ops").rglob("*.rop")))
         p = rop_generator.lower_all(program, rop_generator.number_arms(program))
-        text = "\n".join(p.lowered["CellStore.Set"].body)
-        self.assertRegex(text, r"->ob_ref = [^;]+;\n\s*_PyValue_CheckHome\(")
+        # frame.Deliver stores the result into the caller's slot
+        text = "\n".join(p.lowered["Return.Ordinary"].body)
+        self.assertRegex(text, r"->base\[\w+\] = [^;]+;\n\s*_PyValue_CheckHome\(")
 
 
 class FactTests(unittest.TestCase):

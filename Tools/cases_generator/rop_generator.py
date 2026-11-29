@@ -16,6 +16,7 @@ unknown, so the assembler cannot select it.
 
 import argparse
 import enum
+import re
 import sys
 from collections.abc import Mapping
 import dataclasses
@@ -183,7 +184,8 @@ def cold_region_inputs(c: ColdRegion) -> list[str]:
     return out
 
 
-def cold_region_text(arm: Arm, low: Lowering, c: ColdRegion) -> list[str]:
+def cold_region_text(arm: Arm, low: Lowering, c: ColdRegion,
+                     decls: list[str] | None = None) -> list[str]:
     """An outlined region of an arm (rop_cgen.ArmLowerer.outline_cold): the
     arm tail-calls it with this_instr as next_instr.  The evaluators compile
     the function (IR_OUTLINED_FN), and the normal one an entry for the
@@ -199,7 +201,7 @@ def cold_region_text(arm: Arm, low: Lowering, c: ColdRegion) -> list[str]:
     body = [f"// {arm.name}: the {'' if c.hot else 'cold '}region from {c.head}"]
     body += PROLOGUE.format(handler=handler(arm.name), advance=advance_text(arm, low),
                             save_ip="").splitlines()[:-1]
-    body += low.decls
+    body += low.decls if decls is None else decls
     if c.live:
         body.append(f"{{ const rop_in_{c.name} *ir_in = IR_OUTLINE_IN(rop_in_{c.name});")
         body += [f"  {n} = ir_in->{n};" for _, n in c.live]
@@ -215,6 +217,21 @@ def cold_region_text(arm: Arm, low: Lowering, c: ColdRegion) -> list[str]:
     return out
 
 
+DECLARED = re.compile(r"(\w+)(?: = [^;]*)?;$")
+
+
+def region_decls(decls: list[str], c: ColdRegion) -> list[str]:
+    """The arm's declarations that a region uses: the others do not change
+    what the region does, so arms that differ only there share it"""
+    words = set(re.findall(r"\w+", "\n".join(c.body))) | {n for _, n in c.live}
+    out = []
+    for line in decls:
+        m = DECLARED.search(line)
+        if m is None or m.group(1) in words:
+            out.append(line)
+    return out
+
+
 def share_cold_regions(program: Program, lowered: Mapping[str, Lowering]) -> None:
     """Arms whose outlined regions are the same text, but for the arm's
     labels and handler id (which nothing in a region reads before it sets
@@ -225,7 +242,8 @@ def share_cold_regions(program: Program, lowered: Mapping[str, Lowering]) -> Non
         own = f"rop_{c_name(name)}_"
         kept, renames = [], {}
         for c in low.cold:
-            text = cold_region_inputs(c) + cold_region_text(arm, low, c)[:-2]
+            text = cold_region_inputs(c) + cold_region_text(
+                arm, low, c, region_decls(low.decls, c))[:-2]
             key = "\n".join(line.replace(c.name, "NAME").replace(own, "rop_ARM_")
                             for line in text if "int opcode = " not in line
                             and "// " not in line)

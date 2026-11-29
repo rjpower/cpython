@@ -48,13 +48,19 @@ extern helper @find_extension(%f: Fb<Binary>, %op: Enum<Numeric>, %a: B, %b: B)
 
 // Admission of a call that enters its callee's frame
 
-extern helper @default_eval_frame(%t: Thread)
+// The interpreter runs frames in this evaluator: no PEP 523 hook
+// (_CHECK_PEP_523)
+macro frame.DefaultEvalFrame(%t: Thread)
   -> Bool
-  effects(reads)
-  c _PyRop_DefaultEvalFrame as bool
-  evidence(
-    review: "P4. ceval.c: !IS_PEP523_HOOKED(tstate), the guard of _CHECK_PEP_523.",
-    contract: "Reads the interpreter's eval_frame hook; no memory, no failure.");
+  effects(reads(Thread.interp, Interp.eval_frame))
+  feedback()
+{
+^entry:
+  %interp = obj.LoadField %t, Thread.interp : Obj<Interp>
+  %hook = obj.LoadField %interp, Interp.eval_frame : Obj<Raw>
+  %unhooked = arith.Eq %hook, 0 : Bool
+  cf.Exit %unhooked
+}
 
 // InitResult
 

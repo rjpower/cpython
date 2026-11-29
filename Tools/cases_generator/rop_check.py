@@ -2566,6 +2566,11 @@ def type_of_field_op(c: Checker, scope: Scope, e: Call, block: str, i: int, oute
         return None
     a, b = e.args
     first = None if isinstance(a, Nat) else type_of(c, scope, a, None, block, i, outer=False)
+    # A pointer against 0 is the NULL test (an empty optional member)
+    if isinstance(first, LayoutType) and isinstance(b, Nat) and b.value == 0:
+        if e.callee in rop_layouts.ORDERED:
+            c.report(e.span, d, f"{e.callee} compares scalars")
+        return BOOL
     second = type_of(c, scope, b, first, block, i, outer=False)
     if first is None and isinstance(a, Nat):
         first = type_of(c, scope, a, second, block, i, outer=False)

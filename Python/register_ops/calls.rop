@@ -44,16 +44,26 @@ point py.InitResult.Done(current, next_head, clear) keep() spent(value) defs();
 
 point py.InitResult.Wrong(current, site, pending) keep(value) spent() defs();
 
-extern helper @function_version(%fn: B, %f: Fb<Call>)
+// fn is exactly a function whose version is the site's
+// (_CHECK_FUNCTION_VERSION)
+macro obj.FunctionVersion(%fn: B, %f: Fb<Call>)
   -> Bool
-  effects(reads)
+  effects(reads(Object.type, Function.version))
   feedback(read(entry.func_version))
   test(exact<function>(fn))
-  c _PyRop_FunctionVersion as bool
-  evidence(
-    review: "P4. ceval.c: fn is an object, exactly a function, whose func_version is the site's"
-            "(_CHECK_FUNCTION_VERSION). Establishes exact<function>(fn).",
-    contract: "Reads the word, the type and func_version; no memory, no failure.");
+{
+^entry:
+  %exact_function = obj.ExactFunction %fn : Bool
+  cf.Branch %exact_function -> ^Function, ^No
+^Function:
+  %func = obj.As %fn, Function : Obj<Function>
+  %version = obj.LoadField %func, Function.version : U32
+  %want = fb.Load %f, func_version : U32
+  %same = arith.Eq %version, %want : Bool
+  cf.Exit %same
+^No:
+  cf.Exit false
+}
 
 // What a generic call site calls (`entry.target`, `entry.count`): the key of
 // the target (a function version, so closures of one code are one target,
@@ -96,13 +106,20 @@ extern helper @frame_space(%t: Thread, %fb: Fb<Call>)
             "cached in the entry.",
     contract: "Reads the arena bounds; no memory, no failure.");
 
-extern helper @recursion_budget(%t: Thread)
+// More than one unit of the thread's budget is left
+// (_CHECK_RECURSION_REMAINING); the frame-claim tests in ceval_shared.h call
+// it too
+macro frame.RecursionBudget(%t: Thread)
   -> Bool
-  effects(reads)
-  c _PyRop_RecursionBudget as bool
-  evidence(
-    review: "P4. ceval.c: py_recursion_remaining > 1 (_CHECK_RECURSION_REMAINING).",
-    contract: "Reads the thread's budget; no memory, no failure.");
+  effects(reads(Thread.recursion_remaining))
+  feedback()
+  c _PyRop_RecursionBudget
+{
+^entry:
+  %left = obj.LoadField %t, Thread.recursion_remaining : I32
+  %enough = arith.Lt 1, %left : Bool
+  cf.Exit %enough
+}
 
 // The child frame of an exact call: the function and the arguments move
 // to it (a temporary moves, a local is counted), at the arena top, whose
@@ -132,26 +149,46 @@ extern helper @self_absent(%f: Frame, a: Args)
             "CALL_SELF_PRESENT tests of _CHECK_CALL_BOUND_METHOD_EXACT_ARGS and _CHECK_OBJECT).",
     contract: "Reads the self operand's home; no memory, no failure.");
 
-extern helper @method_version(%fn: B, %f: Fb<Call>)
+// fn is exactly a bound method whose function is exactly a function with
+// the site's version (_CHECK_METHOD_VERSION)
+macro obj.MethodVersion(%fn: B, %f: Fb<Call>)
   -> Bool
-  effects(reads)
+  effects(reads(Object.type, Method.func, Function.version))
   feedback(read(entry.func_version))
   test(exact<method>(fn))
-  c _PyRop_MethodVersion as bool
-  evidence(
-    review: "P4. ceval.c: fn is exactly a bound method whose im_func is a function with the site's"
-            "func_version (_CHECK_METHOD_VERSION). Establishes exact<method>(fn).",
-    contract: "Reads the word, the method and its function; no memory, no failure.");
+{
+^entry:
+  %exact_method = obj.ExactMethod %fn : Bool
+  cf.Branch %exact_method -> ^Method, ^No
+^Method:
+  %m = obj.As %fn, Method : Obj<Method>
+  %callee = obj.LoadField %m, Method.func : Obj<Object>
+  %exact_function_object = obj.ExactFunctionObject %callee : Bool
+  cf.Branch %exact_function_object -> ^Function, ^No
+^Function:
+  %func = obj.As %callee, Function : Obj<Function>
+  %version = obj.LoadField %func, Function.version : U32
+  %want = fb.Load %f, func_version : U32
+  %same = arith.Eq %version, %want : Bool
+  cf.Exit %same
+^No:
+  cf.Exit false
+}
 
-extern helper @no_weakrefs(%fn: B)
+// The method has no weak references (_CHECK_CALL_BOUND_METHOD_EXACT_ARGS):
+// releasing it then runs no callback before the frame is filled
+macro obj.NoWeakrefs(%fn: B)
   -> Bool
-  effects(reads)
+  effects(reads(Method.weakrefs))
+  feedback()
   requires(exact<method>(fn))
-  c _PyRop_NoWeakrefs as bool
-  evidence(
-    review: "P4. ceval.c: im_weakreflist is NULL (_CHECK_CALL_BOUND_METHOD_EXACT_ARGS): releasing"
-            "the method then runs no callback before the frame is filled.",
-    contract: "One read; no memory, no failure.");
+{
+^entry:
+  %m = obj.As %fn, Method : Obj<Method>
+  %refs = obj.LoadField %m, Method.weakrefs : Obj<Object>
+  %none = arith.Eq %refs, 0 : Bool
+  cf.Exit %none
+}
 
 // The child takes the receiver and the function, counted, and the arguments
 // (a temporary moves, a local is counted); the method is released, which
@@ -853,10 +890,10 @@ arm py.Call.Exact split
 // tail-call.  A miss there goes to the generic arm in the evaluator, as
 // a copy's does.
 ^entry outline:
-  %default_eval_frame = call.Leaf @default_eval_frame(%thread) : Bool
+  %default_eval_frame = frame.DefaultEvalFrame %thread : Bool
   cf.Check %default_eval_frame
   %fn_v = frame.Use fn : B
-  %function_version = call.Leaf @function_version(%fn_v, %fb) : Bool
+  %function_version = obj.FunctionVersion %fn_v, %fb : Bool
   cf.Check %function_version
   %exact_positional = call.Leaf @exact_positional(%frame, args, %fb) : Bool
   cf.Check %exact_positional
@@ -872,15 +909,15 @@ arm py.Call.BoundExact split
   exits(enter, miss)
 {
 ^entry outline:
-  %default_eval_frame = call.Leaf @default_eval_frame(%thread) : Bool
+  %default_eval_frame = frame.DefaultEvalFrame %thread : Bool
   cf.Check %default_eval_frame
   %self_absent = call.Leaf @self_absent(%frame, args) : Bool
   cf.Check %self_absent
   %fn_v = frame.Use fn : B
-  %method_version = call.Leaf @method_version(%fn_v, %fb) : Bool
+  %method_version = obj.MethodVersion %fn_v, %fb : Bool
   cf.Check %method_version
   %fn_v1 = frame.Use fn : B
-  %no_weakrefs = call.Leaf @no_weakrefs(%fn_v1) : Bool
+  %no_weakrefs = obj.NoWeakrefs %fn_v1 : Bool
   cf.Check %no_weakrefs
   // Classification admitted the receiver and these arguments, with the
   // self operand absent, which self_absent tests: the count holds
@@ -896,7 +933,7 @@ arm py.Call.Init split
   exits(enter, raise, miss)
 {
 ^entry:
-  %default_eval_frame = call.Leaf @default_eval_frame(%thread) : Bool
+  %default_eval_frame = frame.DefaultEvalFrame %thread : Bool
   cf.Check %default_eval_frame
   %self_absent = call.Leaf @self_absent(%frame, args) : Bool
   cf.Check %self_absent
@@ -909,7 +946,7 @@ arm py.Call.Init split
   // The cleanup frame takes a unit of the budget before the __init__
   // frame's start takes its own: at the last unit the call deopts, so the
   // limit falls where the generic call puts it
-  %recursion_budget = call.Leaf @recursion_budget(%thread) : Bool
+  %recursion_budget = frame.RecursionBudget %thread : Bool
   cf.Check %recursion_budget
   call.Leaf @push_init(%thread, %frame, fn, args) -> entered ^Enter, cold err ^Failed
 ^Enter(%c: NewFrame):
@@ -924,10 +961,10 @@ arm py.Call.Generator split
   exits(next, raise, miss)
 {
 ^entry:
-  %default_eval_frame = call.Leaf @default_eval_frame(%thread) : Bool
+  %default_eval_frame = frame.DefaultEvalFrame %thread : Bool
   cf.Check %default_eval_frame
   %fn_v = frame.Use fn : B
-  %function_version = call.Leaf @function_version(%fn_v, %fb) : Bool
+  %function_version = obj.FunctionVersion %fn_v, %fb : Bool
   cf.Check %function_version
   %exact_positional = call.Leaf @exact_positional(%frame, args, %fb) : Bool
   cf.Check %exact_positional
@@ -1497,10 +1534,10 @@ arm py.CallKw.Plan split
   exits(enter, raise, miss)
 {
 ^entry:
-  %default_eval_frame = call.Leaf @default_eval_frame(%thread) : Bool
+  %default_eval_frame = frame.DefaultEvalFrame %thread : Bool
   cf.Check %default_eval_frame
   %fn_v = frame.Use fn : B
-  %function_version = call.Leaf @function_version(%fn_v, %fb) : Bool
+  %function_version = obj.FunctionVersion %fn_v, %fb : Bool
   cf.Check %function_version
   call.Leaf @push_plan(%thread, %frame, fn, args, %fb) -> entered ^Enter, cold err ^Failed
 ^Enter(%c: NewFrame):
@@ -1518,10 +1555,10 @@ arm py.Call.PyGeneral split
   exits(enter, raise, miss)
 {
 ^entry:
-  %default_eval_frame = call.Leaf @default_eval_frame(%thread) : Bool
+  %default_eval_frame = frame.DefaultEvalFrame %thread : Bool
   cf.Check %default_eval_frame
   %fn_v = frame.Use fn : B
-  %function_version = call.Leaf @function_version(%fn_v, %fb) : Bool
+  %function_version = obj.FunctionVersion %fn_v, %fb : Bool
   cf.Check %function_version
   call.Leaf @push_plan(%thread, %frame, fn, args, %fb) -> entered ^Enter, cold err ^Failed
 ^Enter(%c: NewFrame):
@@ -1539,12 +1576,12 @@ arm py.Call.PlanGenerator split
   exits(next, raise, miss)
 {
 ^entry:
-  %default_eval_frame = call.Leaf @default_eval_frame(%thread) : Bool
+  %default_eval_frame = frame.DefaultEvalFrame %thread : Bool
   cf.Check %default_eval_frame
   %fn_v = frame.Use fn : B
-  %function_version = call.Leaf @function_version(%fn_v, %fb) : Bool
+  %function_version = obj.FunctionVersion %fn_v, %fb : Bool
   cf.Check %function_version
-  %recursion_budget = call.Leaf @recursion_budget(%thread) : Bool
+  %recursion_budget = frame.RecursionBudget %thread : Bool
   cf.Check %recursion_budget
   %fn_v1 = frame.Use fn : B
   %plan_fits = call.Leaf @plan_fits(%thread, %frame, %fn_v1, args, %fb) : Bool
@@ -1576,12 +1613,12 @@ arm py.Call.BoundGeneral split
   exits(next, enter, raise, miss)
 {
 ^entry:
-  %default_eval_frame = call.Leaf @default_eval_frame(%thread) : Bool
+  %default_eval_frame = frame.DefaultEvalFrame %thread : Bool
   cf.Check %default_eval_frame
   %self_absent = call.Leaf @self_absent(%frame, args) : Bool
   cf.Check %self_absent
   %fn_v = frame.Use fn : B
-  %method_version = call.Leaf @method_version(%fn_v, %fb) : Bool
+  %method_version = obj.MethodVersion %fn_v, %fb : Bool
   cf.Check %method_version
   %python_target = call.Leaf @python_target(%thread, %frame, fn, args) : Bool
   cf.Branch %python_target -> ^Python, ^Created
@@ -2010,12 +2047,12 @@ arm py.CallKw.Generator split
   exits(next, raise, miss)
 {
 ^entry:
-  %default_eval_frame = call.Leaf @default_eval_frame(%thread) : Bool
+  %default_eval_frame = frame.DefaultEvalFrame %thread : Bool
   cf.Check %default_eval_frame
   %fn_v = frame.Use fn : B
-  %function_version = call.Leaf @function_version(%fn_v, %fb) : Bool
+  %function_version = obj.FunctionVersion %fn_v, %fb : Bool
   cf.Check %function_version
-  %recursion_budget = call.Leaf @recursion_budget(%thread) : Bool
+  %recursion_budget = frame.RecursionBudget %thread : Bool
   cf.Check %recursion_budget
   %fn_v1 = frame.Use fn : B
   %plan_fits = call.Leaf @plan_fits(%thread, %frame, %fn_v1, args, %fb) : Bool
@@ -2045,12 +2082,12 @@ arm py.CallKw.BoundMethod split
   exits(enter, raise, miss)
 {
 ^entry:
-  %default_eval_frame = call.Leaf @default_eval_frame(%thread) : Bool
+  %default_eval_frame = frame.DefaultEvalFrame %thread : Bool
   cf.Check %default_eval_frame
   %self_absent = call.Leaf @self_absent(%frame, args) : Bool
   cf.Check %self_absent
   %fn_v = frame.Use fn : B
-  %method_version = call.Leaf @method_version(%fn_v, %fb) : Bool
+  %method_version = obj.MethodVersion %fn_v, %fb : Bool
   cf.Check %method_version
   call.Leaf @push_python(%thread, %frame, fn, args) -> entered ^Enter, cold err ^Failed
 ^Enter(%c: NewFrame):
@@ -2286,7 +2323,7 @@ arm py.CallEx.Py split
   exits(next, enter, raise, miss, redirect)
 {
 ^entry:
-  %default_eval_frame = call.Leaf @default_eval_frame(%thread) : Bool
+  %default_eval_frame = frame.DefaultEvalFrame %thread : Bool
   cf.Check %default_eval_frame
   %fn_v = frame.Use fn : B
   %py_callable_ex = call.Leaf @py_callable_ex(%fn_v) : Bool

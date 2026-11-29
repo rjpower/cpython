@@ -80,11 +80,10 @@ FRAME_LAYOUTS = (rop_check.ROP_DIR / "lib" / "layouts.rop").read_text().replace(
     "  executable: Own<Ptr<Code>> init c f_executable;\n"
     "  previous: Ptr<Frame> mutable c previous;\n"
     "}").replace(
-    "layout Thread c PyThreadState {\n}",
+    "layout Thread c PyThreadState {\n",
     "layout Thread c PyThreadState {\n"
     "  datastack_top: Ptr<Raw> mutable c datastack_top;\n"
-    "  datastack_limit: Ptr<Raw> mutable c datastack_limit;\n"
-    "}").replace(
+    "  datastack_limit: Ptr<Raw> mutable c datastack_limit;\n").replace(
     "layout Callee c _PyFbCallee {\n}",
     "layout Callee c _PyFbCallee {\n"
     "  nslots: U16 mutable c nslots;\n"

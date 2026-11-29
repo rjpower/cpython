@@ -617,6 +617,9 @@ class ColdRegionTests(unittest.TestCase):
         sub = "\n".join(self.p.lowered["Binary.Float_NB_SUBTRACT_TTT"].body)
         self.assertEqual(self.p.lowered["Binary.Float_NB_SUBTRACT_TTT"].cold, [])
         self.assertIn("IR_OUTLINE_GOTO(Cold_Binary_Float_NB_INPLACE_ADD_TTT_float_result1_NaN);", sub)
+        # CallEx.Py declares locals of its guards that CallEx.NonPy has not;
+        # the regions use none of them, so the two arms share them
+        self.assertEqual(self.p.lowered["CallEx.NonPy"].cold, [])
 
     def test_a_completion_keeps_its_cold_regions(self):
         for name, low in self.p.completions.items():

@@ -217,6 +217,34 @@ class FieldOperationTests(unittest.TestCase):
                       "FT_ATOMIC_STORE_SSIZE_RELAXED(((PyListObject *)(l))->ob_base.ob_size, n);\n",
                       text)
 
+    def test_a_pointer_against_0_is_the_null_test(self):
+        program = check(UNHOOKED)
+        self.assertEqual(program.diagnostics, ())
+        self.assertEqual(rop_verify.verify(program), ())
+        text = "\n".join(rop_cgen.macro_functions(program))
+        self.assertIn("unhooked = (hook == 0);", text)
+
+    def test_a_pointer_is_not_ordered_against_0(self):
+        self.assertEqual(messages(UNHOOKED.replace("arith.Eq", "arith.Lt")),
+                         ["arith.Lt compares scalars"])
+
+
+# A pointer member tested for NULL
+UNHOOKED = """\
+macro frame.Unhooked(%t: Thread)
+  -> Bool
+  effects(reads(Thread.interp, Interp.eval_frame))
+  feedback()
+  c _PyTest_Unhooked
+{
+^entry:
+  %interp = obj.LoadField %t, Thread.interp : Obj<Interp>
+  %hook = obj.LoadField %interp, Interp.eval_frame : Obj<Raw>
+  %unhooked = arith.Eq %hook, 0 : Bool
+  cf.Exit %unhooked
+}
+"""
+
 
 class FeedbackEntryTests(unittest.TestCase):
     @classmethod

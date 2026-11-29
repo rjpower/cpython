@@ -89,14 +89,19 @@ extern primitive val.IntNonzero(%v: B)
     review: "Reviewed P5. bytecodes.c _TO_BOOL_INT: inline int != 0, or _PyLong_IsZero.",
     contract: "Reads the word or the object's size tag: no memory, no failure.");
 
-extern primitive obj.ListNonempty(%v: B)
+// _TO_BOOL_LIST: the list's current length is not 0
+macro obj.ListNonempty(%v: B)
   -> Bool
-  effects(reads)
+  effects(reads(List.size))
+  feedback()
   requires(exact<list>(v))
-  c _PyRop_ListNonempty as bool
-  evidence(
-    review: "Reviewed P5. bytecodes.c _TO_BOOL_LIST: PyList_GET_SIZE(value) != 0.",
-    contract: "Reads the list's current length: no memory, no failure.");
+{
+^entry:
+  %l = obj.As %v, List : Obj<List>
+  %size = obj.LoadField %l, List.size : Size
+  %nonempty = arith.Ne %size, 0 : Bool
+  cf.Exit %nonempty
+}
 
 extern primitive obj.StrNonempty(%v: B)
   -> Bool

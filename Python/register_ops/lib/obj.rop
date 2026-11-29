@@ -89,6 +89,58 @@ macro obj.ExactStr(%v: B)
   cf.Exit false
 }
 
+macro obj.ExactFunction(%v: B)
+  -> Bool
+  effects(reads(Object.type))
+  feedback()
+  test(exact<function>(v))
+{
+^entry:
+  %is_object = val.IsObject %v : Bool
+  cf.Branch %is_object -> ^Object, ^No
+^Object:
+  %o = val.AsObject %v : Obj
+  %type = obj.LoadField %o, Object.type : Obj<Type>
+  %of = obj.TypeObject function : Obj<Type>
+  %exact = arith.Eq %type, %of : Bool
+  cf.Exit %exact
+^No:
+  cf.Exit false
+}
+
+// An object that is exactly a function (a method's im_func)
+macro obj.ExactFunctionObject(%o: Obj<Object>)
+  -> Bool
+  effects(reads(Object.type))
+  feedback()
+  test(exact<function>(o))
+{
+^entry:
+  %type = obj.LoadField %o, Object.type : Obj<Type>
+  %of = obj.TypeObject function : Obj<Type>
+  %exact = arith.Eq %type, %of : Bool
+  cf.Exit %exact
+}
+
+macro obj.ExactMethod(%v: B)
+  -> Bool
+  effects(reads(Object.type))
+  feedback()
+  test(exact<method>(v))
+{
+^entry:
+  %is_object = val.IsObject %v : Bool
+  cf.Branch %is_object -> ^Object, ^No
+^Object:
+  %o = val.AsObject %v : Obj
+  %type = obj.LoadField %o, Object.type : Obj<Type>
+  %of = obj.TypeObject method : Obj<Type>
+  %exact = arith.Eq %type, %of : Bool
+  cf.Exit %exact
+^No:
+  cf.Exit false
+}
+
 // Whether the build guards instance attributes on shapes (--with-shapes):
 // without it no entry holds a shape recipe
 extern primitive obj.ShapesBuilt()

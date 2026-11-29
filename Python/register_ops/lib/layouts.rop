@@ -66,6 +66,7 @@ layout Function : Object c PyFunctionObject exact(function) dealloc custom(func_
 layout Method : Object c PyMethodObject exact(method) dealloc owns(func, self) {
   func: Own<Ptr<Object>> init c im_func;
   self: V init c im_self;
+  weakrefs: Ptr<Object> mutable c im_weakreflist;
 }
 
 layout Code : Object c PyCodeObject exact(code) dealloc custom(code_dealloc) {
@@ -75,6 +76,14 @@ layout Frame c _PyInterpreterFrame dealloc custom(_PyFrame_ClearExceptCode) {
 }
 
 layout Thread c PyThreadState {
+  interp: Ptr<Interp> init c interp;
+  // Python calls take a unit on frame start and return it on frame exit
+  recursion_remaining: I32 mutable c py_recursion_remaining;
+}
+
+layout Interp c PyInterpreterState {
+  // The PEP 523 hook: NULL runs frames in this evaluator
+  eval_frame: Ptr<Raw> mutable c eval_frame;
 }
 
 // Feedback entries (Fb<S>) and recipes (Recipe<S>): an arm reads them with

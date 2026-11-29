@@ -62,6 +62,20 @@ static_assert(sizeof(((PyMethodObject *)0)->im_self) == sizeof(PyValue),
               "layout Method.self: PyMethodObject.im_self is not the size of PyValue");
 static_assert(_Generic(((PyMethodObject *)0)->im_self, PyValue: 1, default: 0),
               "layout Method.self: PyMethodObject.im_self is not PyValue");
+static_assert(sizeof(((PyMethodObject *)0)->im_weakreflist) == sizeof(PyObject *),
+              "layout Method.weakrefs: PyMethodObject.im_weakreflist is not the size of PyObject *");
+static_assert(_Generic(((PyMethodObject *)0)->im_weakreflist, PyObject *: 1, const PyObject *: 1, default: 0),
+              "layout Method.weakrefs: PyMethodObject.im_weakreflist is not PyObject *");
+static_assert(sizeof(((PyThreadState *)0)->interp) == sizeof(PyInterpreterState *),
+              "layout Thread.interp: PyThreadState.interp is not the size of PyInterpreterState *");
+static_assert(_Generic(((PyThreadState *)0)->interp, PyInterpreterState *: 1, const PyInterpreterState *: 1, default: 0),
+              "layout Thread.interp: PyThreadState.interp is not PyInterpreterState *");
+static_assert(sizeof(((PyThreadState *)0)->py_recursion_remaining) == sizeof(int32_t),
+              "layout Thread.recursion_remaining: PyThreadState.py_recursion_remaining is not the size of int32_t");
+static_assert(_Generic(((PyThreadState *)0)->py_recursion_remaining, int32_t: 1, default: 0),
+              "layout Thread.recursion_remaining: PyThreadState.py_recursion_remaining is not int32_t");
+static_assert(sizeof(((PyInterpreterState *)0)->eval_frame) == sizeof(void *),
+              "layout Interp.eval_frame: PyInterpreterState.eval_frame is a pointer");
 static_assert(sizeof(((_PyFbBinary *)0)->descr) == sizeof(void *),
               "layout BinaryEntry.descr: _PyFbBinary.descr is a pointer");
 static_assert(sizeof(((_PyFbAttr *)0)->read_kind) == sizeof(uint32_t),

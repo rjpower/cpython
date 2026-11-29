@@ -45,6 +45,16 @@ _PyAttr_AdmittedStoreShape(const _PyFbAttr *f, _PyAttrRecipe *out)
 }
 
 static inline bool
+_PyRop_RecursionBudget(PyThreadState *t)
+{
+    int32_t left;
+    bool enough;
+    left = ((PyThreadState *)(t))->py_recursion_remaining;
+    enough = ((int64_t)(1) < (int64_t)(left));
+    return enough;
+}
+
+static inline bool
 _PyAttr_AdmittedShape(const _PyFbAttr *f, _PyAttrRecipe *out)
 {
     uint32_t tv;

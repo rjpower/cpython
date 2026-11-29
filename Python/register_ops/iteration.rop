@@ -585,7 +585,7 @@ arm py.IterOpen.GenMethod split
 {
 ^entry:
   %v = frame.Use source : B
-  %default_eval_frame = call.Leaf @default_eval_frame(%thread) : Bool
+  %default_eval_frame = frame.DefaultEvalFrame %thread : Bool
   cf.Check %default_eval_frame
   %iter_gen_method = call.Leaf @iter_gen_method(%v) : Bool
   cf.Check %iter_gen_method

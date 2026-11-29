@@ -18,6 +18,7 @@
 #include "pycore_long.h"
 #include "pycore_long_value.h"    // _PyValue_AsInt()
 #include "pycore_native_scope.h"
+#include "pycore_rop_macros.h"    // _PyRop_RecursionBudget()
 #include "pycore_rop_metadata.h"  // ROP_HANDLER_*
 #include "pycore_rop_rows.h"      // _PyRop_RetireFailedCall()
 #include "pycore_setobject.h"     // PySet_AddValue()
@@ -870,23 +871,6 @@ call_push_exact(PyThreadState *tstate, _PyInterpreterFrame *frame,
  * An Args operand is the instruction's head, whose word and operand words
  * give the count, the self role and the homes; a Src operand is its home. */
 
-static inline bool
-_PyRop_DefaultEvalFrame(PyThreadState *tstate)
-{
-    return !IS_PEP523_HOOKED(tstate);
-}
-
-static inline bool
-_PyRop_FunctionVersion(PyValueBorrow fn, const _PyFbCall *fb)
-{
-    if (!_PyRop_IsObject(fn)) {
-        return false;
-    }
-    PyObject *object = PyValue_AsKnownObjectBorrow(fn);
-    return PyFunction_Check(object) &&
-        ((PyFunctionObject *)object)->func_version == fb->func_version;
-}
-
 /* The generic call arms record what they call: a repeat of the last
  * callable only counts, a megamorphic site only counts, and everything
  * else is out of line.  The shared entry has no fields of its own to
@@ -950,12 +934,6 @@ _PyRop_FrameSpace(PyThreadState *tstate, const _PyFbCall *fb)
                                         fb->callee.nslots + FRAME_SPECIALS_SIZE);
 }
 
-static inline bool
-_PyRop_RecursionBudget(PyThreadState *tstate)
-{
-    return tstate->py_recursion_remaining > 1;
-}
-
 static inline Py_ALWAYS_INLINE _PyInterpreterFrame *
 _PyRop_PushExact(PyThreadState *tstate, _PyInterpreterFrame *frame,
                  PyValue *fn, const _PyIRWord *head, const _PyFbCall *fb)
@@ -969,27 +947,6 @@ static inline bool
 _PyRop_SelfAbsent(_PyInterpreterFrame *frame, const _PyIRWord *head)
 {
     return rop_call_self_state(frame, head) == 0;
-}
-
-static inline bool
-_PyRop_MethodVersion(PyValueBorrow fn, const _PyFbCall *fb)
-{
-    if (!_PyRop_IsObject(fn)) {
-        return false;
-    }
-    PyObject *object = PyValue_AsKnownObjectBorrow(fn);
-    if (Py_TYPE(object) != &PyMethod_Type) {
-        return false;
-    }
-    PyObject *func = ((PyMethodObject *)object)->im_func;
-    return PyFunction_Check(func) &&
-        ((PyFunctionObject *)func)->func_version == fb->func_version;
-}
-
-static inline bool
-_PyRop_NoWeakrefs(PyValueBorrow fn)
-{
-    return ((PyMethodObject *)PyValue_AsKnownObjectBorrow(fn))->im_weakreflist == NULL;
 }
 
 static inline Py_ALWAYS_INLINE _PyInterpreterFrame *

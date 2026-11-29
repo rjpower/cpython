@@ -905,12 +905,6 @@ _PyRop_IntNonzero(PyValueBorrow v)
 }
 
 static inline bool
-_PyRop_ListNonempty(PyValueBorrow v)
-{
-    return PyList_GET_SIZE(PyValue_AsKnownObjectBorrow(v)) != 0;
-}
-
-static inline bool
 _PyRop_StrNonempty(PyValueBorrow v)
 {
     return PyUnicode_GET_LENGTH(PyValue_AsKnownObjectBorrow(v)) != 0;

@@ -211,7 +211,7 @@ arm py.GetItem.Getitem split
   exits(enter, miss)
 {
 ^entry:
-  %default_eval_frame = call.Leaf @default_eval_frame(%thread) : Bool
+  %default_eval_frame = frame.DefaultEvalFrame %thread : Bool
   cf.Check %default_eval_frame
   %obj_v = frame.Use obj : B
   %getitem_frame_ready = call.Leaf @getitem_frame_ready(%thread, %obj_v) : Bool

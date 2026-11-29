@@ -116,8 +116,9 @@ class Case:
     arm: str
     homes: tuple[tuple[str, Home], ...]
     imms: tuple[tuple[str, object], ...] = ()
-    # The bytes of the feedback entry that the family's fb operand names
-    fb: bytes = bytes(8)
+    # The bytes of the feedback entry that the family's fb operand names; None
+    # is the shared header (Harness.header)
+    fb: bytes | None = None
 
     def home(self, operand: str) -> Home:
         return dict(self.homes)[operand]
@@ -152,6 +153,12 @@ class Harness:
         (self.nlocalsplus, self.nfixed, self.nslots, _, _) = capi.rop_shape(self.template)
         assert self.nlocalsplus == LOCALS and self.nslots - self.nfixed >= STATE_TEMPS
         self.tag = self.cx.k("Py_TAG_REFCNT")
+        # The header that sites without an entry of their own share: its
+        # counter is unreachable and never triggers (_PyIR_FbOfHandler asserts it)
+        header = bytearray(8)
+        at = self.cx.off("FbHeader.counter")
+        header[at:at + 2] = self.cx.k("UNREACHABLE_BACKOFF").to_bytes(2, "little")
+        self.header = bytes(header)
 
     # Words
 
@@ -267,7 +274,7 @@ class Harness:
             slots += [(m, self.int_word(i + 1)) for i, m in enumerate(marker_slots)]
             names = {id(o): n for n, o in objs.items()}
             r = self.capi.rop_run(self.template, words + sentinels, slots,
-                                  [(FB_FIELD, case.fb)])
+                                  [(FB_FIELD, case.fb or self.header)])
             return objs, names, r
 
         def marker_run() -> Result:
@@ -322,7 +329,8 @@ class Harness:
         homes = {o: h.slot for o, h in case.homes}
         local = {o: h.local for o, h in case.homes}
         imms = dict(case.imms)
-        entry = ctypes.create_string_buffer(case.fb, len(case.fb))
+        fb = case.fb or self.header
+        entry = ctypes.create_string_buffer(fb, len(fb))
         ws = WordState(slots, homes, local, imms, ctypes.addressof(entry))
         interp = Interpreter(program, self.cx, self.leaves, dealloc, self.handlers)
         self.capi.rop_take_exception()

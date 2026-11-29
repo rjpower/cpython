@@ -11330,7 +11330,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
             }
             goto rop_AttrWrite_Instance_store_values_ready3_No;
             rop_AttrWrite_Instance_store_values_ready3_Valid:
-            store_values_ready3_shapes_built = _PyAttr_ShapesBuilt();
+            store_values_ready3_shapes_built = ((bool)(_PyAttr_SHAPES_BUILT));
             if (store_values_ready3_shapes_built) {
                 goto rop_AttrWrite_Instance_store_values_ready3_Shapes;
             }
@@ -11395,7 +11395,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
             }
             goto rop_AttrWrite_Instance_store_values_ready5_No;
             rop_AttrWrite_Instance_store_values_ready5_Valid:
-            store_values_ready5_shapes_built = _PyAttr_ShapesBuilt();
+            store_values_ready5_shapes_built = ((bool)(_PyAttr_SHAPES_BUILT));
             if (store_values_ready5_shapes_built) {
                 goto rop_AttrWrite_Instance_store_values_ready5_Shapes;
             }
@@ -11562,7 +11562,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
             bool store_shape_filled2_shape_current;
             bool shape_current3_is_values_recipe;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_C)) == (0));
-            admitted_store_shape5_shapes_built = _PyAttr_ShapesBuilt();
+            admitted_store_shape5_shapes_built = ((bool)(_PyAttr_SHAPES_BUILT));
             if (Py_UNLIKELY(!(admitted_store_shape5_shapes_built))) {
                 goto rop_AttrWrite_Shape_TT_admitted_store_shape5_Absent;
             }
@@ -11690,7 +11690,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
             bool store_shape_filled2_shape_current;
             bool shape_current3_is_values_recipe;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_C)) == (IR_F_LOCAL_A | IR_F_LOCAL_C));
-            admitted_store_shape5_shapes_built = _PyAttr_ShapesBuilt();
+            admitted_store_shape5_shapes_built = ((bool)(_PyAttr_SHAPES_BUILT));
             if (Py_UNLIKELY(!(admitted_store_shape5_shapes_built))) {
                 goto rop_AttrWrite_Shape_LL_admitted_store_shape5_Absent;
             }
@@ -11808,7 +11808,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
             bool store_shape_filled;
             bool store_shape_filled2_shape_current;
             bool shape_current3_is_values_recipe;
-            admitted_store_shape5_shapes_built = _PyAttr_ShapesBuilt();
+            admitted_store_shape5_shapes_built = ((bool)(_PyAttr_SHAPES_BUILT));
             if (Py_UNLIKELY(!(admitted_store_shape5_shapes_built))) {
                 goto rop_AttrWrite_Shape_admitted_store_shape5_Absent;
             }
@@ -11937,7 +11937,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
             bool store_shape_vacant2_shape_current;
             bool shape_current3_is_values_recipe;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_C)) == (IR_F_LOCAL_A | IR_F_LOCAL_C));
-            admitted_store_shape5_shapes_built = _PyAttr_ShapesBuilt();
+            admitted_store_shape5_shapes_built = ((bool)(_PyAttr_SHAPES_BUILT));
             if (Py_UNLIKELY(!(admitted_store_shape5_shapes_built))) {
                 goto rop_AttrWrite_ShapeAdd_LL_admitted_store_shape5_Absent;
             }
@@ -12055,7 +12055,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
             bool store_shape_vacant;
             bool store_shape_vacant2_shape_current;
             bool shape_current3_is_values_recipe;
-            admitted_store_shape5_shapes_built = _PyAttr_ShapesBuilt();
+            admitted_store_shape5_shapes_built = ((bool)(_PyAttr_SHAPES_BUILT));
             if (Py_UNLIKELY(!(admitted_store_shape5_shapes_built))) {
                 goto rop_AttrWrite_ShapeAdd_admitted_store_shape5_Absent;
             }
@@ -20005,7 +20005,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             bool is_shape_read;
             bool shape_current2_is_values_recipe;
             assert((ir_word & (IR_F_LOCAL_A | IR_F_LOCAL_B)) == (IR_F_LOCAL_B));
-            admitted_shape5_shapes_built = _PyAttr_ShapesBuilt();
+            admitted_shape5_shapes_built = ((bool)(_PyAttr_SHAPES_BUILT));
             if (Py_UNLIKELY(!(admitted_shape5_shapes_built))) {
                 goto rop_GetAttr_Shape_TL_admitted_shape5_Absent;
             }
@@ -20116,7 +20116,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_GetAttr_GetSet_getset_at_origin2_Failed)
             bool shape_current;
             bool is_shape_read;
             bool shape_current2_is_values_recipe;
-            admitted_shape5_shapes_built = _PyAttr_ShapesBuilt();
+            admitted_shape5_shapes_built = ((bool)(_PyAttr_SHAPES_BUILT));
             if (Py_UNLIKELY(!(admitted_shape5_shapes_built))) {
                 goto rop_GetAttr_Shape_admitted_shape5_Absent;
             }

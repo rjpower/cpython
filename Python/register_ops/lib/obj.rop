@@ -20,6 +20,10 @@ const obj.FrameSuspendedYieldFromLocked: I8 c FRAME_SUSPENDED_YIELD_FROM_LOCKED 
 // free-threaded, not locked by a reader of the delegation (gen_may_claim)
 const obj.GenClaimBound: I8 c _PyGen_CLAIM_BOUND;
 
+// Whether the build guards instance attributes on shapes (--with-shapes):
+// without it no entry holds a shape recipe
+const obj.ShapesBuilt: Bool c _PyAttr_SHAPES_BUILT;
+
 // Text rows
 
 macro obj.BothExactStr(%a: B, %b: B)
@@ -220,16 +224,6 @@ macro obj.ExactMethod(%v: B)
 ^No:
   cf.Exit false
 }
-
-// Whether the build guards instance attributes on shapes (--with-shapes):
-// without it no entry holds a shape recipe
-pure leaf @shapes_built()
-  -> Bool
-  effects()
-  c _PyAttr_ShapesBuilt as bool
-  evidence(
-    review: "pycore_attr_recipe.h: Py_SHAPES, a constant of the build.",
-    contract: "A constant: no memory, no failure.");
 
 // An exact asynchronous generator's asend awaitable
 macro obj.ExactAsyncGenASend(%v: B)

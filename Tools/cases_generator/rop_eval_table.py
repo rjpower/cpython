@@ -30,7 +30,7 @@ ROOT = Path(__file__).resolve().parents[2]
 # The numbers the evaluator's models name
 CONSTANTS = (
     "Py_PTR_LIMIT", "Py_INDEX_BASE", "Py_DOUBLE_OFFSET", "Py_INT_SHIFT", "Py_INT_BASE",
-    "Py_INT_MIN", "Py_INT_MAX", "Py_OWNED_MASK", "Py_TAG_REFCNT", "_PY_EVAL_EVENTS_MASK",
+    "Py_INT_MIN", "Py_INT_MAX", "Py_OWNED_MASK", "Py_TAG_REFCNT", "_PY_EVAL_EVENTS_MASK", "UNREACHABLE_BACKOFF",
 )
 # Static objects whose addresses the models compare words with
 SYMBOLS = (
@@ -39,7 +39,8 @@ SYMBOLS = (
     "PyFunction_Type", "PyUnicode_Type", "PyRangeIter_Type", "PyType_Type",
 )
 # Members that no layout declares and the models read: (name, C struct, member)
-EXTRA_MEMBERS = (("Object.refcnt", "PyObject", "ob_refcnt"),)
+EXTRA_MEMBERS = (("Object.refcnt", "PyObject", "ob_refcnt"),
+                 ("FbHeader.counter", "_PyFbHeader", "counter"))
 # Where definitions of out-of-line rows are looked for
 SOURCE_DIRS = ("Python", "Objects")
 

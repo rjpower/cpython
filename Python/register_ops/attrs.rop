@@ -172,7 +172,7 @@ macro fb.AdmittedStoreShape(%f: Fb<Attr>)
   c _PyAttr_AdmittedStoreShape
 {
 ^entry:
-  %shapes_built = call.Leaf @shapes_built() : Bool
+  %shapes_built = obj.ShapesBuilt : Bool
   cf.Branch %shapes_built -> ^Version, cold ^Absent
 ^Version:
   %tv = fb.Load %f, type_version : U32
@@ -223,7 +223,7 @@ macro obj.StoreValuesReady(%o: Obj, %r: Recipe<Attr>)
   %valid_inline_values = obj.ValidInlineValues %o, %r : Bool
   cf.Branch %valid_inline_values -> ^Valid, ^No
 ^Valid:
-  %shapes_built = call.Leaf @shapes_built() : Bool
+  %shapes_built = obj.ShapesBuilt : Bool
   cf.Branch %shapes_built -> ^Shapes, ^Yes
 ^Shapes:
   %item = obj.ValueSlot %o, %r : Maybe<B>

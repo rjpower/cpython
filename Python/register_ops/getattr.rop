@@ -235,25 +235,29 @@ leaf @attr_frame_ready(%t: Thread, %r: Recipe<Attr>)
 
 leaf @push_property(%t: Thread, %f: Frame, %at: Site, o: Src, %r: Recipe<Attr>)
   -> NewFrame
-  effects(reads, writes, releases)
+  effects(reads, writes, releases(nodrain))
   spends(o)
   c _PyAttr_PushProperty as pointer
   evidence(
     review: "bytecodes.c _LOAD_ATTR_PROPERTY_FRAME: the getter's frame, with the owner moved into"
             "its first slot.",
     contract: "Infallible: the guards checked the version and the frame space. A local owner is"
-              "counted.");
+              "counted."
+              "No deallocation: the owner moves or is counted, and the new frame takes the"
+              "function's count; no finalizer or weakref callback is reachable.");
 
 leaf @push_getattribute(%t: Thread, %f: Frame, %at: Site, o: Src, %n: Name, %r: Recipe<Attr>)
   -> NewFrame
-  effects(reads, writes, releases)
+  effects(reads, writes, releases(nodrain))
   spends(o)
   c _PyAttr_PushGetattribute as pointer
   evidence(
     review: "bytecodes.c _LOAD_ATTR_GETATTRIBUTE_OVERRIDDEN_FRAME: the frame of __getattribute__,"
             "with the owner and the name as its arguments.",
     contract: "Infallible: the guards checked the version and the frame space. A local owner is"
-              "counted.");
+              "counted."
+              "No deallocation: the owner moves or is counted, and the new frame takes the"
+              "function's count; no finalizer or weakref callback is reachable.");
 
 arm py.GetAttr.Property split entry(property)
   effects(runs_python, reads, writes, releases, switches_frame)
@@ -316,14 +320,16 @@ leaf @attr_frame_claimable(%t: Thread, %o: B, %n: Name)
 
 leaf @push_attr_frame(%t: Thread, %f: Frame, %at: Site, o: Src, %n: Name)
   -> NewFrame
-  effects(reads, writes, releases)
+  effects(reads, writes, releases(nodrain))
   spends(o)
   c _PyAttr_PushFrame as pointer
   evidence(
     review: "specialize.c: the function of attr_frame_claimable, entered as the two arms above"
             "enter theirs.",
     contract: "Infallible after attr_frame_claimable with no Python run between. A local owner is"
-              "counted.");
+              "counted."
+              "No deallocation: the owner moves or is counted, and the new frame takes the"
+              "function's count; no finalizer or weakref callback is reachable.");
 
 arm py.GetAttr.Generic split
   effects(runs_python, reads, writes, raises, releases on (dst), switches_frame)
@@ -362,7 +368,7 @@ macro fb.AdmittedShape(%f: Fb<Attr>)
   c _PyAttr_AdmittedShape
 {
 ^entry:
-  %shapes_built = call.Leaf @shapes_built() : Bool
+  %shapes_built = obj.ShapesBuilt : Bool
   cf.Branch %shapes_built -> ^Version, cold ^Absent
 ^Version:
   %tv = fb.Load %f, type_version : U32

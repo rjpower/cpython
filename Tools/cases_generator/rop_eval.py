@@ -553,6 +553,11 @@ class Interpreter:
             return w
         if c == "val.Unwrap":
             return self.eval(e.args[0])
+        if c == rop_expand.LOCK:
+            # The GIL build's critical section always succeeds
+            return True
+        if c == rop_expand.UNLOCK:
+            return None
         if c == "fb.Candidate":
             return self.candidate(e.args[0].name)
         if c in rop_layouts.FIELD_OPS:

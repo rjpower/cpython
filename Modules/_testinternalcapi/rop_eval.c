@@ -340,9 +340,16 @@ rop_run(PyObject *Py_UNUSED(module), PyObject *args)
         frame->base[index].bits = word;
     }
     PyValue r = _PyEval_EvalFrameValue(tstate, frame, 0);
-    code->_co_exec = orig;
+    PyObject *exc = NULL;
     if (r.bits == 0) {
-        PyObject *exc = PyErr_GetRaisedException();
+        exc = PyErr_GetRaisedException();
+        /* The traceback's frame objects own frames whose words are the
+         * private copy: drop them while the code still points at it, as
+         * clearing a frame reads it. */
+        PyException_SetTraceback(exc, Py_None);
+    }
+    code->_co_exec = orig;
+    if (exc != NULL) {
         result = Py_BuildValue("(iN)", 1, exc);
     }
     else {

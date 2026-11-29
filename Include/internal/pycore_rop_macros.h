@@ -23,7 +23,7 @@ _PyAttr_AdmittedStoreShape(const _PyFbAttr *f, _PyAttrRecipe *out)
     uint32_t slot;
     uint32_t next_shape;
     _PyAttrRecipe r;
-    shapes_built = _PyAttr_ShapesBuilt();
+    shapes_built = ((bool)(_PyAttr_SHAPES_BUILT));
     if (Py_UNLIKELY(!(shapes_built))) {
         goto L_Absent;
     }
@@ -212,7 +212,7 @@ _PyAttr_AdmittedShape(const _PyFbAttr *f, _PyAttrRecipe *out)
     uint32_t owner_shape;
     uint32_t slot;
     _PyAttrRecipe r;
-    shapes_built = _PyAttr_ShapesBuilt();
+    shapes_built = ((bool)(_PyAttr_SHAPES_BUILT));
     if (Py_UNLIKELY(!(shapes_built))) {
         goto L_Absent;
     }

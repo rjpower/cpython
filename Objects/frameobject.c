@@ -1512,7 +1512,7 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
      * thread has a call in flight, or runs on another thread: its callee is
      * running or has not yet returned to it.  As upstream, the jump is
      * refused; a waiting caller's continuation changes only through the
-     * monitoring walk.  Every refusal comes before the switch is resolved
+     * monitoring walk.  This refusal comes before the switch is resolved
      * below. */
     if (!is_suspended && observed != self->f_frame) {
         PyErr_SetString(PyExc_ValueError, "can't jump during a call");
@@ -1606,9 +1606,12 @@ frame_lineno_set_impl(PyFrameObject *self, PyObject *value)
         return -1;
     }
 
-    /* The refusals are done.  The jump reads and writes the frame's resume
-     * point, which a monitoring change may have sent to the switch word of
-     * this thread. */
+    /* The thread-and-frame refusals come before this point; later refusals
+     * may still follow.  The jump reads and writes the frame's resume point,
+     * which a monitoring change may have sent to the switch word of this
+     * thread, so it is resolved first.  A later refusal leaves it resolved,
+     * which is harmless: resolving sets the loop-switch bit, so the frame
+     * switches at its next poll. */
     if (!is_suspended) {
         _PyEval_SwitchResolve((PyThreadState *)line_tstate, self->f_frame);
     }

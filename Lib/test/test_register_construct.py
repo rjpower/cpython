@@ -3,7 +3,8 @@ the register instruction definitions (pyjit/design/jit.md §3.3, §3.4):
 `cf.Each` as a structured statement, its bound, reentry and balance rules
 (rop_verify) and its C loop (rop_cgen); `frame.Allocate` and
 `obj.InitField`, the init fields of an unescaped allocation and their C;
-`fb.MakeRecipe` and the C of a macro that runtime C calls."""
+`fb.MakeRecipe` and the C of a macro that runtime C calls; named C
+constants, locked macros and allocator-set fields."""
 
 import io
 import re
@@ -828,6 +829,85 @@ macro obj.TestValue(%v: B)
                                      "  obj.TestInner %v -> done ^Inner, busy ^Out\n"
                                      "^Inner:\n  cf.Branch %empty -> ^Out, ^Store")
         self.check_refused(src, "obj.TestInner in a locked macro: one lock at a time")
+
+
+def edited_messages(*edits: tuple[str, str, str]) -> list[str]:
+    """The checker's and verifier's messages for the real sources, each
+    edit (file name, old text, new text) applied"""
+    files = []
+    for path in rop_check.source_files():
+        text = path.read_text()
+        for name, old, new in edits:
+            if path.name == name:
+                assert old in text, (name, old)
+                text = text.replace(old, new)
+        files.append(rop_syntax.parse(text, str(path)))
+    program = rop_check.check(files)
+    if program.diagnostics:
+        return [d.message for d in program.diagnostics]
+    program, derived = rop_verify.derive_alloc_points(program)
+    return [d.message for d in derived + tuple(rop_verify.verify(program))]
+
+
+TUPLE_ALLOC = "alloc(_PyRop_TupleAlloc sets(size))"
+BUILD_LOOP = """  %size = obj.LoadField %tv, Tuple.size : Size
+  cf.Each %k = 0 to %size {
+    %x = own.Take items[%k] : O
+    obj.InitField %tv, Tuple.items[%k], %x
+  }
+"""
+
+
+class AllocatorSetsTests(unittest.TestCase):
+    """`alloc(SYM sets(f))`: the allocator sets init field f from its size;
+    Build.Tuple allocates a Tuple and moves its items in (a span operand's
+    take range)"""
+
+    def test_round_trip(self):
+        layouts = (rop_check.ROP_DIR / "lib" / "layouts.rop").read_text()
+        self.assertIn(f" {TUPLE_ALLOC} {{", rop_print.print_file(
+            rop_syntax.parse(layouts, "layouts.rop")))
+
+    def test_c(self):
+        program, _ = rop_verify.derive_alloc_points(
+            rop_check.load(rop_check.source_files()))
+        c = lowered(program, "Build.Tuple")
+        self.assertIn("_PyRop_TupleAlloc(build_tuple1_n)", c)
+        # The items move straight into the tuple, from the span's homes
+        self.assertRegex(c, r"_PyEval_rop_take_items\(&span\d+, "
+                            r"&\(\(PyTupleObject \*\)\(build_tuple1_tv\)\)->ob_item\[0\]\);")
+        self.assertIn("_PyRop_TupleTrack(build_tuple1_tv);", c)
+        self.assertNotIn("for (", c)
+
+    def test_size_unset_without_sets(self):
+        found = edited_messages(("layouts.rop", TUPLE_ALLOC, "alloc(_PyRop_TupleAlloc)"))
+        self.assertTrue(any(m.endswith("escapes with Tuple.size unset") for m in found),
+                        found)
+
+    def test_set_again(self):
+        found = edited_messages(("displays.rop", BUILD_LOOP, BUILD_LOOP.replace(
+            "  cf.Each", "  obj.InitField %tv, Tuple.size, %size\n  cf.Each")))
+        self.assertTrue(any(m.endswith("is already set") and "Tuple.size" in m
+                            for m in found), found)
+
+    def test_not_an_init_scalar(self):
+        self.assertIn("layout Tuple alloc(... sets(items)): the allocator sets a scalar "
+                      "init field of Tuple or an ancestor from its size",
+                      edited_messages(("layouts.rop", TUPLE_ALLOC,
+                                       "alloc(_PyRop_TupleAlloc sets(items))")))
+
+    def test_spending_macro_allocates_first(self):
+        # A take before the allocation leaves the implicit failure with the
+        # span spent, which the caller's failure point would keep
+        found = edited_messages(("displays.rop",
+                                 "  %t = obj.Allocate Tuple, %n : O\n",
+                                 "  cf.Each %j = 0 to 1 {\n"
+                                 "    %y = own.Take items[%j] : O\n"
+                                 "    own.Close %y\n"
+                                 "  }\n"
+                                 "  %t = obj.Allocate Tuple, %n : O\n"))
+        self.assertTrue(any("a macro that spends(items) allocates before it takes any "
+                            "of it" in m for m in found), found)
 
 
 if __name__ == "__main__":

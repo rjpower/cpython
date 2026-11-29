@@ -200,6 +200,21 @@ def check_layouts(layouts: Layouts, report: Callable[[SrcSpan, str, str], None])
                 report(lay.span, name, f"feedback layout {name} has no parent and no "
                        "destructor")
         check_dealloc(lay, report)
+        for f in lay.alloc_sets:
+            got = next(((a, g) for a in layouts.ancestors(name)
+                        for g in layouts.by_name[a].fields if g.name == f), None)
+            if got is None or got[1].mutability is not Mutability.init or not (
+                    isinstance(got[1].kind, ScalarType)):
+                report(lay.span, name, f"layout {name} alloc(... sets({f})): the allocator "
+                       f"sets a scalar init field of {name} or an ancestor from its size")
+
+
+def allocator_sets(layouts: Layouts, layout: str) -> frozenset[str]:
+    """The init fields (`L.f`) an allocation of layout starts with set:
+    those its `alloc(SYM sets(...))` names, by the layout that declares each"""
+    return frozenset(f"{a}.{f}" for f in layouts.by_name[layout].alloc_sets
+                     for a in layouts.ancestors(layout)
+                     if any(g.name == f for g in layouts.by_name[a].fields))
 
 
 def check_cast(layouts: Layouts, name: str, f: LayoutField,

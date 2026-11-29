@@ -1695,6 +1695,9 @@ class ArmLowerer:
         if move is not None and self.is_vector(move.span):
             self.lower_take_range(move, lo, hi)
             return
+        if move is not None and self.is_span_operand(move.span):
+            self.lower_take_span(move, lo, hi)
+            return
         k = self.local(s.index)
         self.declare(k, "Py_ssize_t")
         self.emit(f"for ({k} = {lo}; {k} < (Py_ssize_t)({hi}); {k}++) {{")
@@ -1720,6 +1723,23 @@ class ArmLowerer:
         self.emit(f"_PyRop_TakeRange(frame, {self.operand_value(move.span)}, "
                   f"(int)({plus(move.first)}), {count}, "
                   f"&{dest}[{plus(move.dest)}]);")
+
+    def lower_take_span(self, move: "TakeRange", lo: str, hi: str) -> None:
+        """The same move from a span operand: its homes, from element
+        first + lo, each taken as own.Take takes it (_PyEval_rop_take_items)"""
+        span = self.span(move.span)[1:]
+        offset = " + ".join(x for x in (
+            None if move.first is None else f"(int)({self.expr(move.first)})",
+            None if lo == "0" else f"(int)({lo})") if x)
+        if offset:
+            self.emit(f"{span}.first += {offset};")
+        count = f"(int)({hi})" if lo == "0" else f"(int)({hi}) - (int)({lo})"
+        self.emit(f"assert({count} <= {span}.count);")
+        self.emit(f"{span}.count = {count};")
+        dest = self.field_lvalue(replace(move.ref, index=None), move.base)
+        at = lo if move.dest is None else (
+            self.expr(move.dest) if lo == "0" else f"({self.expr(move.dest)}) + ({lo})")
+        self.emit(f"_PyEval_rop_take_items(&{span}, &{dest}[{at}]);")
 
     def lower_let(self, s: Let) -> None:
         if isinstance(s.value, Call) and s.value.callee == STORE_FIELD:

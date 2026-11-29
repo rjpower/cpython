@@ -2095,9 +2095,6 @@ _PyEval_rop_take_items(const _PyRopSpan *span, PyValue *vals);
 
 
 PyValue
-_PyRop_BuildTuple(const _PyRopSpan *items);
-
-PyValue
 _PyRop_BuildList(const _PyRopSpan *items);
 
 PyValue

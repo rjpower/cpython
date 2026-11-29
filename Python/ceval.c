@@ -2341,20 +2341,6 @@ rop_close_items(PyValue *vals, int n)
  * that inlined one would allocate on its C frame and could not tail-call
  * (Python/ceval_tail.h), so none is inlined. */
 Py_NO_INLINE PyValue
-_PyRop_BuildTuple(const _PyRopSpan *items)
-{
-    int n = items->count;
-    PyValue vals[n + 1];
-    _PyEval_rop_take_items(items, vals);
-    PyObject *tup = _PyTuple_FromValueStealOnSuccess(vals, n);
-    if (tup == NULL) {
-        rop_close_items(vals, n);
-        return PyValue_NULL;
-    }
-    return PyValue_FromObjectSteal(tup);
-}
-
-Py_NO_INLINE PyValue
 _PyRop_BuildList(const _PyRopSpan *items)
 {
     int n = items->count;

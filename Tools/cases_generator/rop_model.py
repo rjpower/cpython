@@ -855,6 +855,9 @@ class Layout:
     # `alloc(SYM)`: the C allocator of obj.Allocate, `PyValue SYM(Py_ssize_t)`,
     # which returns PyValue_NULL with MemoryError set
     alloc: str | None = None
+    # `alloc(SYM sets(f, ...))`: the init fields that the allocator sets
+    # from its size argument (the size of a variable-size object)
+    alloc_sets: tuple[str, ...] = ()
     # `view(F)`: the fact F of a value of the parent layout proves this one
     # (obj.As), as `exact(T)` does with obj.IsExact
     view: Fact | None = None

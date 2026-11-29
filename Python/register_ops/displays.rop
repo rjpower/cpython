@@ -13,27 +13,48 @@ point py.Build.Failed(current, site, pending) keep() spent(items) defs();
 
 point py.Build.Done(current, next_head, clear) keep() spent(items) defs(dst);
 
-extern helper @build_tuple(items: Span<Src>)
+// A tuple that obj.Allocate Tuple made, with its items set, is tracked
+// by the collector when an item may be, as _PyTuple_FromValueStealOnSuccess
+// decides
+extern helper @tuple_track(%t: Obj<Tuple>)
+  -> Unit
+  effects(writes)
+  c _PyRop_TupleTrack as unit
+  evidence(
+    review: "tupleobject.c _PyRop_TupleTrack: maybe_tracked over the items, then"
+            "_PyObject_GC_TRACK, as _PyTuple_FromValueStealOnSuccess.",
+    contract: "Writes the collector's links of the tuple only. No memory, no failure.");
+
+// A new tuple of the items, each moved into it (a local's binding gives a
+// count of its own)
+macro obj.BuildTuple(items: Span<Src>)
   -> O
-  effects(writes, allocates, releases)
+  effects(reads(Tuple.size), writes, allocates)
+  feedback()
   spends(items)
   ensures(result.obj.IsExact(result, tuple))
-  c _PyRop_BuildTuple as value_or_null
-  evidence(
-    review: "ceval.c _PyRop_BuildTuple: each item's owner is taken out of its home (a local's gets"
-            "a count of its own), then Ceval.c _PyEval_rop_take_items,"
-            "_PyTuple_FromValueStealOnSuccess.",
-    contract: "Every item is spent on every outcome: it moves into the new object or, on failure,"
-              "is closed (which may run a finalizer). NULL with an exception set on failure.");
+{
+^entry:
+  %n = val.Count items : Size
+  %t = obj.Allocate Tuple, %n : O
+  %tv = obj.As %t, Tuple : Obj<Tuple>
+  %size = obj.LoadField %tv, Tuple.size : Size
+  cf.Each %k = 0 to %size {
+    %x = own.Take items[%k] : O
+    obj.InitField %tv, Tuple.items[%k], %x
+  }
+  call.Leaf @tuple_track(%tv) : Unit
+  cf.Exit %t
+}
 
 arm py.Build.Tuple shared select(tuple)
-  effects(writes, allocates, releases on (dst))
+  effects(reads(Tuple.size), writes, allocates, releases on (dst))
   feedback()
   exits(next)
   ensures(next.obj.IsExact(dst, tuple))
 {
 ^entry:
-  %build_tuple = call.Leaf @build_tuple(items) : O
+  %build_tuple = obj.BuildTuple items : O
   cf.Goto ^Finish(%build_tuple)
 ^Finish(%z: O):
   frame.Publish {dst = %z} retire [old dst] at py.Build.Done

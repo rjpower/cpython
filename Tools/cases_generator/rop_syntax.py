@@ -526,9 +526,16 @@ class Parser:
         if self.peek("dealloc"):
             dealloc = self.dealloc()
         alloc = None
+        alloc_sets: list[str] = []
         if self.accept("alloc"):
             self.expect("(")
             alloc = self.ident("a C allocator").text
+            if self.accept("sets"):
+                self.expect("(")
+                alloc_sets.append(self.ident("a field").text)
+                while self.accept(","):
+                    alloc_sets.append(self.ident("a field").text)
+                self.expect(")")
             self.expect(")")
         self.expect("{")
         fields: list[LayoutField] = []
@@ -537,7 +544,7 @@ class Parser:
             fields.append(replace(self.layout_field(), comments=cm))
         self.expect("}")
         return Layout(name.text, parent, ctype, tuple(fields), exact, schema, role, dealloc,
-                      start.span, alloc=alloc, view=view)
+                      start.span, alloc=alloc, view=view, alloc_sets=tuple(alloc_sets))
 
     def builtin_type(self) -> BuiltinType:
         name = self.ident("a builtin type")

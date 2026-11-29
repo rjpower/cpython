@@ -594,7 +594,7 @@ VERIFY_CASES = [
     ('acquired at a point',
      '^entry:\n  call.Leaf @finish(%fb)',
      '^entry:\n  %k = own.Take x : O\n  call.Leaf @finish(%fb)', [
-         (351, 3, 'H.Cont', 'effects: own.Take x may writes, which effects(reads, raises, releases) does not declare'),
+         (351, 3, 'H.Cont', 'effects: own.Take x may writes Frame.slots, which effects(reads, raises, releases) does not declare'),
          (354, 3, 'H.Cont', 'points: cf.Exit branch: x is acquired by own.Take x at base.rop:351, but no publish names a point for it'),
          (354, 3, 'H.Cont', 'ownership: cf.Exit branch leaves k (made by own.Take x at base.rop:351) unaccounted'),
          (356, 3, 'H.Cont', 'points: raise at H.Kept: x is acquired by own.Take x at base.rop:351 with k outstanding; a point carries no owner, so discharge it first'),
@@ -833,6 +833,30 @@ macro frame.QuietDeliver(%c: Frame, %v: O)
 """, [
         (9, 3, 'frame.QuietDeliver', 'effects: own.Close old may releases (a release that may drain the finalizer queue), which effects(reads(Frame.return_slot, Frame.return_pc), writes(Frame.slots), releases(nodrain)) does not declare'),
     ]),
+    # A move out of a home writes the frame's slots, and no other field
+    ('a move out of a home writes Frame.slots', """\
+macro val.TakeOne(x: Src)
+  -> O
+  effects(writes(Tuple.size))
+  feedback()
+{
+^entry:
+  %k = own.Take x : O
+  cf.Exit %k
+}
+
+macro val.TakeSlot(x: Src)
+  -> O
+  effects(writes(Frame.slots))
+  feedback()
+{
+^entry:
+  %k = own.Take x : O
+  cf.Exit %k
+}
+""", [
+        (7, 3, 'val.TakeOne', 'effects: own.Take x may writes Frame.slots, which effects(writes(Tuple.size)) does not declare'),
+    ]),
     ('releases(nodrain) beside runs_python', """\
 extern helper @call_and_drop(%o: O)
   -> Unit
@@ -1026,7 +1050,7 @@ arm py.F.Bad split
   cf.Exit exit(%z)
 }
 """, [
-        (10, 3, 'F.Bad', 'effects: own.Take x may writes, which effects() does not declare'),
+        (10, 3, 'F.Bad', 'effects: own.Take x may writes Frame.slots, which effects() does not declare'),
     ]),
     ('h10 feedback through a block parameter', """\
 extern helper @write(%f: Fb<Binary>)

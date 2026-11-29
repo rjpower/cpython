@@ -18,7 +18,7 @@ point py.Build.Done(current, next_head, clear) keep() spent(items) defs(dst);
 // decides
 extern helper @tuple_track(%t: Obj<Tuple>)
   -> Unit
-  effects(writes)
+  effects(writes(GcLinks.*))
   c _PyRop_TupleTrack as unit
   evidence(
     review: "tupleobject.c _PyRop_TupleTrack: maybe_tracked over the items, then"
@@ -29,7 +29,7 @@ extern helper @tuple_track(%t: Obj<Tuple>)
 // count of its own)
 macro obj.BuildTuple(items: Span<Src>)
   -> O
-  effects(reads(Tuple.size), writes, allocates)
+  effects(reads(Tuple.size), writes(Frame.slots, GcLinks.*), allocates)
   feedback()
   spends(items)
   ensures(result.obj.IsExact(result, tuple))

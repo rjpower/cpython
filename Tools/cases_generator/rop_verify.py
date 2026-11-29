@@ -1069,7 +1069,7 @@ def take_range(w: Walk, st: State, e: Call) -> None:
     if unstable is not None:
         w.report(e.span, Rule.each, f"{what}: the count {expr_text(n)} is {unstable}")
     set_action(w, st, e.span, what, adaptation=False)
-    use_effect(w, st, Effect.writes, e.span, what)
+    use_effect(w, st, Effect.writes, e.span, what, HOME_SLOTS)
     h = st.homes.get(span.name)
     if h is not None:
         if h.state is not Home.intact:
@@ -1120,7 +1120,7 @@ def call_value(w: Walk, st: State, e: Call, name: str | None) -> str | None:
         src = value(w, st, arg)
         set_action(w, st, e.span, f"own.Take {expr_text(arg)}", adaptation=False)
         # A temporary's owner leaves its home
-        use_effect(w, st, Effect.writes, e.span, f"own.Take {expr_text(arg)}")
+        use_effect(w, st, Effect.writes, e.span, f"own.Take {expr_text(arg)}", HOME_SLOTS)
         if src is not None and src in st.homes:
             h = st.homes[src]
             if h.state == Home.acquired:
@@ -1146,7 +1146,7 @@ def call_value(w: Walk, st: State, e: Call, name: str | None) -> str | None:
         (arg,) = e.args
         src = value(w, st, arg)
         set_action(w, st, e.span, f"move({expr_text(arg)})", adaptation=False)
-        use_effect(w, st, Effect.writes, e.span, f"move({expr_text(arg)})")
+        use_effect(w, st, Effect.writes, e.span, f"move({expr_text(arg)})", HOME_SLOTS)
         if src is not None and src in st.homes and st.homes[src].state == Home.full:
             st.homes[src] = HomeState(Home.vacant, e.span, f"move({src})")
         st.live[vid] = Token(e.span, f"move({expr_text(arg)})")
@@ -1402,6 +1402,8 @@ def frame_allocate(w: Walk, st: State, e: Call, vid: str) -> None:
 
 CALLEE_SLOTS = "Callee.nslots"
 ARENA_BOUNDS = frozenset(("Thread.datastack_top", "Thread.datastack_limit"))
+# A frame's homes are its slots: a move out of a home writes them
+HOME_SLOTS = frozenset(("Frame.slots",))
 
 
 def callee_entry(w: Walk, e: Operand | Call, seen: set[str]) -> str | None:

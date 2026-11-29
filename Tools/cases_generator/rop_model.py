@@ -701,6 +701,9 @@ class Macro:
     # A `-> Bool` macro declared `test(...)`: the facts its true result
     # establishes, whose definitions its body must compute (rop_layouts)
     test: tuple["FactUse", ...] = ()
+    # `c SYMBOL`: runtime C calls the macro too, as the C function SYMBOL
+    # that the generator emits (pycore_rop_macros.h); arms still expand it
+    c_symbol: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

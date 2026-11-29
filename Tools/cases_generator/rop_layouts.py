@@ -37,6 +37,8 @@ LOAD_FIELD = "obj.LoadField"
 STORE_FIELD = "obj.StoreField"
 # The store into a field of an unescaped allocation, which holds nothing yet
 INIT_FIELD = "obj.InitField"
+# A recipe value from its fields: `fb.MakeRecipe {L.f = %v, ...}`
+MAKE_RECIPE = "fb.MakeRecipe"
 AS = "obj.As"
 FB_LOAD = "fb.Load"
 TYPE_OBJECT = "obj.TypeObject"
@@ -47,7 +49,8 @@ COMPARES = frozenset(("arith.Eq", "arith.Ne", *ORDERED))
 # the let's type, to which both operands convert
 ARITH = {"arith.Add": "+", "arith.Sub": "-", "arith.Mul": "*", "arith.And": "&",
          "arith.Or": "|", "arith.Shl": "<<", "arith.Shr": ">>"}
-FIELD_OPS = (frozenset((LOAD_FIELD, STORE_FIELD, INIT_FIELD, AS, FB_LOAD, TYPE_OBJECT))
+FIELD_OPS = (frozenset((LOAD_FIELD, STORE_FIELD, INIT_FIELD, MAKE_RECIPE, AS, FB_LOAD,
+                        TYPE_OBJECT))
              | COMPARES | frozenset(ARITH))
 # The typed views: no operation, the value's own identity.  `val.AsObject`
 # is a row of lib/val.rop (the untyped view of a word as an object).

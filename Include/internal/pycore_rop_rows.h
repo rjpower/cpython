@@ -28,6 +28,7 @@ extern "C" {
 
 /* Binary's op operand is BINARY_OP's oparg, so the declared Numeric enum
  * numbers its members as Include/opcode.h numbers NB_*. */
+static_assert(ROP_FBREAD_SHAPE == _Py_FB_READ_SHAPE, "FbRead SHAPE");
 static_assert(ROP_NUMERIC_NB_ADD == NB_ADD, "Numeric NB_ADD");
 static_assert(ROP_NUMERIC_NB_AND == NB_AND, "Numeric NB_AND");
 static_assert(ROP_NUMERIC_NB_FLOOR_DIVIDE == NB_FLOOR_DIVIDE, "Numeric NB_FLOOR_DIVIDE");

@@ -27,11 +27,13 @@ from rop_model import (Arm, EnumType, BoolLit, Branch, Binding, Block, Call, Cal
                        HandleType, Let, Name, Nat, Null, Placement, Publish,
                        ScalarType, SchemaType, SchemaVar, SpanLit, Target, Type,
                        Returns, WrapType, Freq, term_edges, FieldRef,
-                       InlineKind, LayoutRef, LayoutType, PtrKind, WordKind)
+                       InlineKind, LayoutRef, LayoutType, PtrKind, WordKind, Macro, Term,
+                       DISCARD, RESULT_CASE)
 from rop_expand import (Facts, FlatGraph, Unsupported, arm_facts, edges_of, facts_at, flatten,
                         successors, value_macro)
 import rop_layouts
-from rop_layouts import (AS, COMPARES, FB_LOAD, INIT_FIELD, LOAD_FIELD, STORE_FIELD, TYPE_OBJECT,
+from rop_layouts import (AS, COMPARES, FB_LOAD, INIT_FIELD, LOAD_FIELD, MAKE_RECIPE, STORE_FIELD,
+                         TYPE_OBJECT,
                          Layouts)
 from rop_catalog import BuiltinType, Mutability
 
@@ -1065,6 +1067,10 @@ class ArmLowerer:
             return ScalarType(Scalar.Size)
         if e.callee == INIT_FIELD:
             return ScalarType(Scalar.Unit)
+        if e.callee == MAKE_RECIPE:
+            ref = e.args[0]
+            assert isinstance(ref, FieldRef)
+            return SchemaType(SchemaCtor.Recipe, lays.by_name[ref.layout].schema)
         return None
 
     def field_op_expr(self, e: Call) -> str:
@@ -1118,6 +1124,19 @@ class ArmLowerer:
             (arg,) = e.args
             assert isinstance(arg, Name)
             return f"(&{BuiltinType[arg.name].value})"
+        if e.callee == MAKE_RECIPE:
+            # A compound literal: the fields it does not name are zero
+            ref = e.args[0]
+            assert isinstance(ref, FieldRef)
+            members = []
+            for r, v in zip(e.args[0::2], e.args[1::2]):
+                assert isinstance(r, FieldRef)
+                f = lays.field(r.layout, r.field)
+                assert f is not None
+                text = self.expr_text(v)
+                members.append(f".{f.member} = " + (f"*({text})" if isinstance(
+                    f.kind, InlineKind) else text))
+            return f"(({lays.by_name[ref.layout].ctype}){{{', '.join(members)}}})"
         if e.callee in rop_layouts.ARITH:
             return self.arith_expr(e, None)
         a, b = (self.expr_text(x) for x in e.args)
@@ -2104,6 +2123,116 @@ def live_in(head: str, region: set[str], succs: Mapping[str, list[str]],
 def cname(operand: str) -> str:
     """A C identifier part for an operand or a projection g.p"""
     return operand.replace(".", "_")
+
+
+class MacroFunction(ArmLowerer):
+    """A macro declared `c SYMBOL` as the C function that runtime C calls
+    (the classifiers of Python/specialize.c): field, feedback and compare
+    operations, branches and exits, with no operand homes or frame.  A
+    `-> T` macro returns its result; a macro with cases hit(%r: T) and
+    absent() returns whether it hit, with r in *out."""
+
+    def __init__(self, program: Program, macro: Macro) -> None:
+        # The arm lowerer's expression methods, without a family's encoding
+        self.program = program
+        self.arm = macro
+        self.info = flatten(program, macro)
+        self.blocks = dict(self.info.blocks)
+        self.family = None
+        self.placements = {}
+        self.parts = {}
+        self.index_parts = set()
+        self.fixed_local = {}
+        self.homes = {}
+        self.views = {}
+        self.lines = []
+        self.decls = []
+        self.decl_list = []
+        self.declared = set()
+        self.temp = 0
+        self.pending_closes = []
+        self.released_inline = False
+        self.cur_label = None
+        self.escaped = set()
+        self.sets_pc = set()
+        self.acquired = set()
+
+    def function(self) -> list[str]:
+        m = self.arm
+        assert isinstance(m, Macro) and m.c_symbol is not None
+        lays = self.program.layouts
+        params = []
+        for p in m.params:
+            t = p.type
+            if isinstance(t, SchemaType) and t.ctor is SchemaCtor.Fb:
+                ctype = f"const {entry_struct(lays, t.schema)} *"
+            elif t == HandleType(Handle.Name):
+                ctype = "PyObject *"
+            else:
+                ctype = c_type(t, lays)
+            if ctype is None:
+                raise Unsupported(f"{m.name}: parameter {p.name} has no C type")
+            params.append(f"{ctype}{'' if ctype.endswith('*') else ' '}{p.name}")
+        if isinstance(m.result, Returns):
+            ret = c_type(m.result.type, lays)
+            hit = None
+        else:
+            cases = {k.name: k.params for k in m.result.cases}
+            if set(cases) != {"hit", "absent"} or len(cases["hit"]) != 1 or cases["absent"]:
+                raise Unsupported(f"{m.name}: a C function has the cases hit(%r) and "
+                                  "absent()")
+            ret, hit = "bool", c_type(cases["hit"][0].type, lays)
+            params.append(f"{hit} *out")
+        for label in self.info.order:
+            b = self.blocks[label]
+            self.lines.append(f"L_{label}:")
+            for p in b.params:
+                self.declare(p.name, c_type(p.type, lays))
+            for st in b.stmts:
+                if not isinstance(st, Let) or st.name == DISCARD:
+                    raise Unsupported(f"{m.name}: {st} in a C function")
+                ctype = c_type(st.type, lays)
+                if isinstance(st.type, LayoutType):
+                    # A pointer into the const entry: the function only reads
+                    ctype = f"const {ctype}"
+                self.declare(self.local(st.name), ctype)
+                self.emit(f"{st.name} = {self.expr(st.value, st.type)};")
+            self.lower_function_term(b.term, hit is not None)
+        return ([f"static inline {ret}", f"{m.c_symbol}({', '.join(params)})", "{"]
+                + [f"    {d}" for d in self.decls]
+                + [f"    {line}" for line in self.drop_unused_labels(self.lines)] + ["}"])
+
+    def lower_function_term(self, t: Term, out: bool) -> None:
+        def goto(target: Target) -> str:
+            for p, a in zip(self.blocks[target.label].params, target.args):
+                self.emit(f"{p.name} = {self.expr(a, p.type)};")
+            return f"goto L_{target.label};"
+        if isinstance(t, Goto):
+            self.emit(goto(t.target))
+        elif isinstance(t, Branch):
+            self.emit(f"if ({self.expr(t.cond)}) {{")
+            self.emit("    " + goto(t.if_true.target))
+            self.emit("}")
+            self.emit(goto(t.if_false.target))
+        elif isinstance(t, Exit) and not out and t.kind == RESULT_CASE:
+            self.emit(f"return {self.expr(t.args[0])};")
+        elif isinstance(t, Exit) and out and t.kind == "hit":
+            self.emit(f"*out = {self.expr(t.args[0])};")
+            self.emit("return true;")
+        elif isinstance(t, Exit) and out and t.kind == "absent":
+            self.emit("return false;")
+        else:
+            raise Unsupported(f"{self.arm.name}: {t} in a C function")
+
+
+def macro_functions(program: Program) -> list[str]:
+    """The C function of each macro declared `c SYMBOL`, in declaration
+    order"""
+    out: list[str] = []
+    for m in program.macros.values():
+        if m.c_symbol is not None:
+            out += MacroFunction(program, m).function() + [""]
+    return out
 
 
 def lower_arm(program: Program, arm: Arm, numbers: Mapping[str, int],

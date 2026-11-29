@@ -188,6 +188,9 @@ def op_text(c: Call, sc: Scope) -> str:
         return f"call.Leaf @{c.callee}({', '.join(args)})"
     if c.callee == "own.Take" and len(args) == 2:
         return f"own.Take {args[0]}[{args[1]}]"
+    if c.callee == "fb.MakeRecipe":
+        pairs = (f"{args[i]} = {args[i + 1]}" for i in range(0, len(args), 2))
+        return f"fb.MakeRecipe {{{', '.join(pairs)}}}"
     return c.callee + (" " + ", ".join(args) if args else "")
 
 
@@ -505,6 +508,8 @@ def _decl_body(d: Decl, sigs: Signatures) -> list[str]:
                 f"  {_result(d.result)}"] + _contract(d.contract, True, False)
         if d.test:
             head.append(f"  test({', '.join(_fact(f) for f in d.test)})")
+        if d.c_symbol is not None:
+            head.append(f"  c {d.c_symbol}")
         if d.graph is None:
             return head + ["  pending;"]
         return head + _graph_lines(d.name, sigs, d.params, d.graph, False)

@@ -458,13 +458,14 @@ class Parser:
         result = self.result(schemas)
         contract = self.contract(exits=False, schemas=schemas)
         test = self.test_clause()
+        c_symbol = self.ident("a C function name").text if self.accept("c") else None
         if self.accept("pending"):
             self.expect(";")
             graph = None
         else:
             graph = self.graph(schemas)
         return Macro(name.text, schemas, params, result, contract, graph, start.span,
-                     test=test)
+                     test=test, c_symbol=c_symbol)
 
     def test_clause(self) -> tuple[FactUse, ...]:
         if not self.accept("test"):
@@ -890,6 +891,18 @@ class Parser:
                 self.expect("]")
                 return tok, name.text, (span, index)
             return tok, name.text, (span,)
+        if name.text == "fb.MakeRecipe":
+            # `fb.MakeRecipe {L.f = %v, ...}`: field and value pairs
+            self.expect("{")
+            pairs: list[Expr] = []
+            while True:
+                pairs.append(self.field_ref())
+                self.expect("=")
+                pairs.append(self.expr())
+                if not self.accept(","):
+                    break
+            self.expect("}")
+            return tok, name.text, tuple(pairs)
         if name.text in FIELD_OPS:
             args: list[Expr] = [self.expr()]
             self.expect(",")

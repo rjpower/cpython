@@ -22,6 +22,7 @@
 #include "pycore_object.h"
 #include "pycore_opcode_utils.h"  // RESUME_AT_FUNC_START
 #include "pycore_pylifecycle.h"   // _PyOS_URandomNonblock()
+#include "pycore_rop_macros.h"    // _PyAttr_AdmittedRecipe()
 #include "pycore_rop_rows.h"      // _PyRop_Install()
 #include "pycore_runtime.h"       // _Py_ID()
 #include "pycore_unicodeobject.h" // _PyUnicodeASCIIIter_Type
@@ -1831,25 +1832,25 @@ attr_classify(PyValueBorrow owner, _PyInstr *site, const _PyFbAttr *fb,
     bool admitted;
     switch (chosen->arm) {
         case ROP_HANDLER_GetAttr_Instance:
-            admitted = _PyAttr_AdmittedInstanceSlot(fb, name, recipe);
+            admitted = _PyAttr_AdmittedInstanceSlot(fb, recipe);
             break;
         case ROP_HANDLER_GetAttr_Shape:
-            admitted = _PyAttr_AdmittedShape(fb, name, recipe);
+            admitted = _PyAttr_AdmittedShape(fb, recipe);
             break;
         case ROP_HANDLER_AttrWrite_Instance:
         case ROP_HANDLER_AttrWrite_Hint:
         case ROP_HANDLER_AttrWrite_Slot:
-            admitted = _PyAttr_AdmittedInstanceSlot(fb, name, recipe);
+            admitted = _PyAttr_AdmittedInstanceSlot(fb, recipe);
             break;
         case ROP_HANDLER_AttrWrite_Shape:
         case ROP_HANDLER_AttrWrite_ShapeAdd:
-            admitted = _PyAttr_AdmittedStoreShape(fb, name, recipe);
+            admitted = _PyAttr_AdmittedStoreShape(fb, recipe);
             break;
         case ROP_HANDLER_GetMethod_MethodValues:
-            admitted = _PyAttr_AdmittedMethod(fb, name, recipe);
+            admitted = _PyAttr_AdmittedMethod(fb, recipe);
             break;
         default:
-            admitted = _PyAttr_AdmittedRecipe(fb, name, recipe);
+            admitted = _PyAttr_AdmittedRecipe(fb, recipe);
             break;
     }
     if (!admitted) {

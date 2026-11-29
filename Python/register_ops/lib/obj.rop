@@ -88,3 +88,13 @@ macro obj.ExactStr(%v: B)
 ^No:
   cf.Exit false
 }
+
+// Whether the build guards instance attributes on shapes (--with-shapes):
+// without it no entry holds a shape recipe
+extern primitive obj.ShapesBuilt()
+  -> Bool
+  effects()
+  c _PyAttr_ShapesBuilt as bool
+  evidence(
+    review: "pycore_attr_recipe.h: Py_SHAPES, a constant of the build.",
+    contract: "A constant: no memory, no failure.");

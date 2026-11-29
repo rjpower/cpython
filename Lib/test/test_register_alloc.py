@@ -10,6 +10,7 @@ from test import test_tools
 
 test_tools.skip_if_missing("cases_generator")
 with test_tools.imports_under_tool("cases_generator"):
+    import rop_cgen
     import rop_check
     import rop_generator
     import rop_model
@@ -292,6 +293,49 @@ class AllocateTests(unittest.TestCase):
         program = rop_check.check([rop_syntax.parse(src, "a.rop"),
                                    rop_syntax.parse(FRAME_LAYOUTS, "layouts.rop")])
         self.assertEqual([d.message for d in program.diagnostics], ["b is B, expected O"])
+
+
+READER = """\
+macro fb.Reader(%f: Fb<Global>)
+  cases(hit(%r: Recipe<Global>), cold absent())
+  effects()
+  feedback(read(entry.globals_version), read(entry.index))
+  c _PyTest_Reader
+{
+^entry:
+  %gv = fb.Load %f, globals_version : U32
+  %live = arith.Ne %gv, 0 : Bool
+  cf.Branch %live -> ^Hit, cold ^Absent
+^Hit:
+  %at = fb.Load %f, index : U32
+  %r = fb.MakeRecipe {GlobalRecipe.globals_version = %gv, GlobalRecipe.index = %at} : Recipe<Global>
+  cf.Exit hit(%r)
+^Absent:
+  cf.Exit absent
+}
+"""
+
+
+class RecipeTests(unittest.TestCase):
+    def test_round_trip(self):
+        self.assertEqual(rop_print.print_file(rop_syntax.parse(READER, "r.rop")), READER)
+
+    def test_verified(self):
+        self.assertEqual(diagnostics(READER), [])
+
+    def test_c_function(self):
+        text = "\n".join(rop_cgen.macro_functions(checked(READER)))
+        self.assertIn("static inline bool\n_PyTest_Reader(const _PyFbGlobal *f, "
+                      "_PyGlobalRecipe *out)", text)
+        self.assertIn("r = ((_PyGlobalRecipe){.globals_version = gv, .index = at});", text)
+        self.assertIn("*out = r;\n    return true;", text)
+
+    def test_not_an_init_field(self):
+        src = READER.replace("GlobalRecipe.index = %at", "GlobalEntry.index = %at")
+        program = rop_check.check([rop_syntax.parse(src, "r.rop"), LAYOUTS])
+        self.assertEqual([d.message for d in program.diagnostics],
+                         ["fb.MakeRecipe: GlobalEntry.index is not an init field of "
+                          "GlobalRecipe"])
 
 
 class EachTests(unittest.TestCase):

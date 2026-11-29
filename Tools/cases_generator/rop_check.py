@@ -39,10 +39,10 @@ from rop_model import (LOCALS, RESULT_CASE, Arm, flat_stmts, Binding, Block, Boo
                        SchemaRef, SchemaType, SchemaVar, SourceFile, SpanLit, SrcSpan,
                        Target, Term, Type, WrapType, DISCARD, ENTRY, NOWHERE, Freq,
                        retarget, term_edges, with_edges, FactDecl, FieldRef, Layout,
-                       LayoutType, EffectDecl)
+                       LayoutType, EffectDecl, InlineKind, LayoutRef)
 import rop_layouts
-from rop_layouts import (AS, COMPARES, FB_LOAD, INIT_FIELD, LOAD_FIELD, STORE_FIELD,
-                         TYPE_OBJECT, FIELD_OPS, Layouts)
+from rop_layouts import (AS, COMPARES, FB_LOAD, INIT_FIELD, LOAD_FIELD, MAKE_RECIPE,
+                         STORE_FIELD, TYPE_OBJECT, FIELD_OPS, Layouts)
 from rop_print import exit_label, expr_text, op_label, type_text
 from rop_ssa import inline_files
 import rop_syntax
@@ -2271,6 +2271,37 @@ def type_of(c: Checker, scope: Scope, e: Expr, want: Type | None, block: str, i:
     return type_of_call(c, scope, e, block, i, outer)
 
 
+def type_of_make_recipe(c: Checker, scope: Scope, e: Call, block: str, i: int
+                        ) -> Type | None:
+    """`fb.MakeRecipe {L.f = %v, ...}`: a Recipe<S> from the init fields of
+    S's recipe layout L, each named once; the others are zero.  An inline
+    struct member is copied from the pointer it is given."""
+    d = scope.definition
+    lays = c.layouts
+    refs = e.args[0::2]
+    lay = lays.by_name.get(refs[0].layout) if isinstance(refs[0], FieldRef) else None
+    if lay is None or lay.role is not LayoutRole.recipe:
+        c.report(e.span, d, f"{e.callee}: {expr_text(refs[0])} is not a field of a recipe "
+                 "layout")
+        return None
+    seen: set[str] = set()
+    for ref, v in zip(refs, e.args[1::2]):
+        assert isinstance(ref, FieldRef)
+        f = lays.field(ref.layout, ref.field) if ref.layout == lay.name else None
+        if f is None or ref.index is not None or f.mutability is not Mutability.init:
+            c.report(ref.span, d, f"{e.callee}: {expr_text(ref)} is not an init field of "
+                     f"{lay.name}")
+            continue
+        if f.name in seen:
+            c.report(ref.span, d, f"{e.callee}: {ref.path} is set twice")
+        seen.add(f.name)
+        want = (LayoutType(f.kind.of.name) if isinstance(f.kind, InlineKind)
+                and isinstance(f.kind.of, LayoutRef) else rop_layouts.init_type(f.kind))
+        if want is not None:
+            expect(c, scope, v, want, block, i, outer=False)
+    return SchemaType(SchemaCtor.Recipe, lay.schema)
+
+
 INTEGERS = frozenset((Scalar.U8, Scalar.U16, Scalar.U32, Scalar.U64, Scalar.I32, Scalar.I64,
                       Scalar.Size))
 
@@ -2483,6 +2514,8 @@ def type_of_field_op(c: Checker, scope: Scope, e: Call, block: str, i: int, oute
             return None
         expect(c, scope, e.args[2], kinds[0], block, i, outer=False)
         return kinds[1]
+    if e.callee == MAKE_RECIPE:
+        return type_of_make_recipe(c, scope, e, block, i)
     if e.callee == AS:
         if not arity(2):
             return None
@@ -2537,7 +2570,10 @@ def type_of_field_op(c: Checker, scope: Scope, e: Call, block: str, i: int, oute
     if first is None and isinstance(a, Nat):
         first = type_of(c, scope, a, second, block, i, outer=False)
     pointers = all(t == T(Handle.Obj) or isinstance(t, LayoutType) for t in (first, second))
-    if first is not None and second is not None and not pointers and (
+    # An enum member compares with an integer field as its C constant
+    member = {type(first), type(second)} == {EnumType, ScalarType} and all(
+        t.scalar in INTEGERS for t in (first, second) if isinstance(t, ScalarType))
+    if first is not None and second is not None and not pointers and not member and (
             first != second or not isinstance(first, ScalarType)):
         c.report(e.span, d, f"{e.callee}: {type_text(first)} and {type_text(second)} "
                  "are not two scalars of one type or two pointers")

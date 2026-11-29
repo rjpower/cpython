@@ -31,7 +31,7 @@ from rop_layouts import Layouts
 from generators_common import root_relative_path, write_header
 from handler_table import first_arm, handler_ids
 from rop_cgen import (ColdRegion, Lowering, Unsupported, inline_rows, lower_arm,
-                      pending_blockers, row_signature)
+                      macro_functions, pending_blockers, row_signature)
 from rop_catalog import (SELECT_DIMENSIONS, Effect, FieldKind,
                          Handle, Select, Slot, Wrap)
 from rop_check import Program, enum_c_name, select_dimension, source_files
@@ -327,6 +327,29 @@ def write_inline_declarations(out: TextIO, p: Products, sources: list[str]) -> N
         sep = "" if ret.endswith("*") else " "
         out.write(f"static Py_ALWAYS_INLINE {ret}{sep}{x.c.symbol}({', '.join(params)});\n")
     out.write("#ifdef __clang__\n#pragma clang diagnostic pop\n#endif\n")
+
+
+# The headers that declare the C types of the macros runtime C calls
+MACRO_INCLUDES = ("pycore_attr_recipe.h", "pycore_global_recipe.h")
+
+
+def write_macros(out: TextIO, p: Products, sources: list[str]) -> None:
+    """The macros declared `c SYMBOL` as C functions, for the runtime C that
+    calls them (the classifiers); the arms expand the macros themselves"""
+    write_header(__file__, sources, out)
+    out.write("\n#ifndef Py_INTERNAL_ROP_MACROS_H\n#define Py_INTERNAL_ROP_MACROS_H\n\n"
+              "#ifndef Py_BUILD_CORE\n#  error \"this header requires Py_BUILD_CORE "
+              "define\"\n#endif\n\n")
+    for h in MACRO_INCLUDES:
+        out.write(f'#include "{h}"\n')
+    out.write("\n")
+    try:
+        lines = macro_functions(p.program)
+    except Unsupported as e:
+        raise GenerateError(str(e)) from e
+    for line in lines:
+        out.write(line + "\n")
+    out.write("#endif /* !Py_INTERNAL_ROP_MACROS_H */\n")
 
 
 def emitted_arm_ids(p: Products) -> dict[int, ir_arms.ArmEntry]:
@@ -1126,6 +1149,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--targets", help="the dispatch table of the evaluator")
     parser.add_argument("--metadata", help="the metadata header")
     parser.add_argument("--stencil-decls", help="the declarations of the JIT's stencils")
+    parser.add_argument("--macros", help="the macros that runtime C calls")
     parser.add_argument("sources", nargs="*", type=Path)
     args = parser.parse_args(argv)
     paths = args.sources or source_files()
@@ -1142,7 +1166,8 @@ def main(argv: list[str] | None = None) -> int:
                            ("inline", write_inline_declarations),
                            ("targets", write_targets),
                            ("metadata", write_metadata),
-                           ("stencil_decls", write_stencil_decls)):
+                           ("stencil_decls", write_stencil_decls),
+                           ("macros", write_macros)):
         target = getattr(args, option)
         if target:
             with open(target, "w") as out:

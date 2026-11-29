@@ -162,17 +162,26 @@ extern helper @restore_exception(%t: Thread, %f: Frame, %at: Site, e: Src)
     contract: "Reads the home; a new reference becomes the pending exception, the displaced"
               "pending exception is released (a finalizer may run).");
 
-// Instance-slot evidence: a recipe for this name on the observed type, read
-// coherently from the site's entry.  Declared ahead of its C body (F2).
-extern helper @admitted_instance_slot(%f: Fb<Attr>, %n: Name)
-  cases(hit(%r: Recipe<Attr>), absent())
-  effects(reads)
-  feedback(read(entry.kind), read(entry.type_version), read(entry.offset))
-  c _PyAttr_AdmittedInstanceSlot as bool_out_hit
-  evidence(
-    review: "pycore_attr_recipe.h: the entry is the recipe when it holds a live type version.",
-    contract: "Reads the entry only; no callee, no failure. The name is the site's own, so the"
-              "entry cannot belong to another name.");
+// Instance-slot evidence: the site's recipe when its entry holds a live type
+// version.  The recipe is copied from the entry, one observation (the
+// classifiers call the same function, c _PyAttr_AdmittedInstanceSlot).
+macro fb.AdmittedInstanceSlot(%f: Fb<Attr>)
+  cases(hit(%r: Recipe<Attr>), cold absent())
+  effects()
+  feedback(read(entry.type_version), read(entry.offset))
+  c _PyAttr_AdmittedInstanceSlot
+{
+^entry:
+  %tv = fb.Load %f, type_version : U32
+  %live = arith.Ne %tv, 0 : Bool
+  cf.Branch %live -> ^Hit, cold ^Absent
+^Hit:
+  %slot = fb.Load %f, offset : U32
+  %r = fb.MakeRecipe {AttrRecipe.type_version = %tv, AttrRecipe.offset = %slot} : Recipe<Attr>
+  cf.Exit hit(%r)
+^Absent:
+  cf.Exit absent
+}
 
 extern helper @discard_maybe_result(%z: Maybe<O>)
   -> Unit

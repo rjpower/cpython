@@ -2061,9 +2061,13 @@ finalize_modules(PyThreadState *tstate)
     // clear PyModuleDef.m_base.m_copy (of extensions not using the multi-phase
     // initialization API)
     _PyImport_ClearModulesByIndex(interp);
+    _PyFinalizerQueue_Drain(tstate);
 
     // Clear the dict of lazily loaded module nname to submodule names
     _PyImport_ClearLazyModules(interp);
+    // Its finalizers run while the modules directory still exists, as
+    // they did inside the clear (test_lazy_import)
+    _PyFinalizerQueue_Drain(tstate);
 
     // Clear and delete the modules directory.  Actual modules will
     // still be there only if imported during the execution of some

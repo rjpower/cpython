@@ -2134,15 +2134,18 @@ _PyRop_EnterForGenerator(PyThreadState *tstate, _PyInterpreterFrame *frame,
 }
 
 /* ForIter.Complete's receiver, whose generator the return cleared:
- * golden87's gen_try_close_completed, else a close */
+ * golden87's gen_try_close_completed, else a close.  Either drains what a
+ * deallocation queued (its weakref callbacks), so that they run at the
+ * loop's exit (pycore_finalizer_queue.h). */
 static inline void
 _PyRop_CloseCompletedReceiver(PyValue receiver)
 {
     if (PyValue_RefcountOnObject(PyValue_Borrow(receiver)) &&
         _PyGen_TryCloseClearedNoReentry(PyValue_AsKnownObjectBorrow(receiver))) {
+        _PyFinalizerQueue_DrainPending(_PyThreadState_GET());
         return;
     }
-    PyValue_XCLOSE(receiver);
+    _PyValue_XCloseDraining(receiver);
 }
 
 static inline bool

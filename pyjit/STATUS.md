@@ -54,7 +54,7 @@ designs the source layout first, so new code does not grow god files.
   (worktree `BASE/worktrees/ir91`, builds `BASE/ir91-*`); evidence, plan,
   unit rules and unit table in `E59/ir91` (`plan.md`, `common.md`,
   `int/agents.tsv`, `coordinator.md`).
-- Landed in `pyjit/ir91` (`8ddfec25959`, pushed):
+- Landed in `pyjit/ir91` (`c01c4786291`, pushed):
   - the source layout (FL's design);
   - debuggers refuse to jump a caller with a call in flight, and the
     redirect machinery is gone (RJ);
@@ -105,7 +105,24 @@ designs the source layout first, so new code does not grow god files.
     evidence; this fixes a return that read its head before a draining
     close (a fatal error when a finalizer turned tracing off), exit drains
     that preceded pending closes, and specialized attribute stores that
-    never drained (FX).
+    never drained (FX);
+  - parked frame-locals owners live in a private array that Python cannot
+    reach and close at the frame's next poll; thread-state clear drains in
+    upstream's order and hands waiting entries on; the jump setter refuses
+    another thread's frame first; queue entries carry a state; legacy
+    `tp_del` and Python-running watchers go through the queue; list items
+    and cells follow upstream's free-threaded protocols, not yet compiled in
+    a free-threaded build (FR);
+  - the call protocol and the leaf bodies move out of `ceval.c` and
+    `ceval_shared.h` into `ceval_call.{h,c}` and `ceval_leaves.{h,c}`;
+    `gc_trace` becomes `gc_verify` (MVL);
+  - one flat SSA model for every generator pass; the C lowering reads the
+    verifier's facts at each point, so a fact killed by Python is not used;
+    facts, their arities and implications are declared once; operand range
+    moves are a declared operation, `own.TakeRange`; the generator shrinks
+    by 547 lines (FM);
+  - the design and contract documents describe these landings (DC, second
+    pass).
 - Early full suites at `c5e913978e1` pass on release `always`, assert
   `off` and clang `on`.
 - A whole-round review (one Opus unit; codex was at its usage limit) is in
@@ -115,16 +132,15 @@ designs the source layout first, so new code does not grow god files.
   nested model under the SSA text, a second fact engine without kills, a
   recognised loop idiom, facts declared twice, and 76 primitives that bind
   opaque C.  Each is assigned to a fix unit before the checkpoint.
-- Early timing at `ad1c1f08d79` (all-29, two rounds, CPU 15): the
-  interpreter runs 0.989 of the golden's time and the default `on` mode
-  0.991 warm (1.023 cold). json_loads is 10% slower with equal
-  instructions (layout); the join re-measures it.
-- Running: FR (runtime fixes: frame parking, thread-state clear, the jump
-  setter, the queue's out-of-memory path, free-threaded protocols) and FM
-  (one flat model, the verifier's facts in the lowering, facts from one
-  source, a declared range move).  Then the layout moves, the `leaf`
-  declaration, the second documentation pass, and the checkpoint: full
-  suites and timing against the golden.
+- Interim timing at `8ddfec25959` (all-29, two rounds, CPU 15): the
+  interpreter runs 0.982 of the golden's time and the default `on` mode
+  0.983 warm (1.016 cold).  spectral_norm (1.28 with the JIT off) and
+  coroutines (1.10) run the same instructions with more back-end stalls in
+  three reshaped arms; the join re-measures them with four rounds.
+- Running: LR (the `leaf` and `pure leaf` declarations; primitives that
+  bind opaque C become leaves, field operations or macros).  Then the last
+  documentation pass and a small reference-evaluator follow-up, and the
+  checkpoint: full suites and timing against the golden.
 - Tracing units (§8.3) wait for the checkpoint.
 
 **Closed: rir90, 2026-11-24 to 2026-11-28**

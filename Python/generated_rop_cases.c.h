@@ -10401,7 +10401,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
                 JUMP_TO_PREDICTED(AttrWrite_Generic);
             }
             x = IR_HOME_TAKE(home_value, C, 0);
-            old = _PyAttr_StoreShapeSlot(v, r, x);
+            old = _PyValueSlot_ExchangeFilled(_PyObject_ValueSlot((PyObject *)(o), (r).offset), x);
             own_obj = IR_HOME_TAKE(home_obj, A, 0);
             ROP_TAIL_CLOSE(old, rop_AttrWrite_Shape_TT_Tail0_0);
             ROP_TAIL_CLOSE(own_obj, rop_AttrWrite_Shape_TT_Tail0_1);
@@ -10521,7 +10521,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
                 JUMP_TO_PREDICTED(AttrWrite_Generic);
             }
             x = PyValue_DUP(IR_HOME_LOAD(home_value, C, 0));
-            old = _PyAttr_StoreShapeSlot(v, r, x);
+            old = _PyValueSlot_ExchangeFilled(_PyObject_ValueSlot((PyObject *)(o), (r).offset), x);
             ROP_TAIL_CLOSE(old, rop_AttrWrite_Shape_LL_Tail0_0);
             DISPATCH();
             rop_AttrWrite_Shape_LL_Tail0_0:
@@ -10631,7 +10631,7 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
                 JUMP_TO_PREDICTED(AttrWrite_Generic);
             }
             x = ((ir_word & IR_F_LOCAL_C) ? PyValue_DUP(IR_HOME_LOAD(home_value, C, 0)) : IR_HOME_TAKE(home_value, C, 0));
-            old = _PyAttr_StoreShapeSlot(v, r, x);
+            old = _PyValueSlot_ExchangeFilled(_PyObject_ValueSlot((PyObject *)(o), (r).offset), x);
             if (!(ir_word & IR_F_LOCAL_A)) {
                 own_obj = IR_HOME_TAKE(home_obj, A, 0);
             }
@@ -10757,7 +10757,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
                 JUMP_TO_PREDICTED(AttrWrite_Generic);
             }
             x = PyValue_DUP(IR_HOME_LOAD(home_value, C, 0));
-            _PyAttr_StoreShapeAdd(v, r, x);
+            _PyValueSlot_Fill(_PyObject_ValueSlot((PyObject *)(o), (r).offset), x);
+            _PyAttr_AppendShapeSlot(v, r);
             DISPATCH();
             rop_AttrWrite_ShapeAdd_LL_admitted_store_shape5_Absent:
             JUMP_TO_PREDICTED(AttrWrite_Generic);
@@ -10866,7 +10867,8 @@ IR_OUTLINED_JIT_ENTRY(Cold_AttrWrite_Instance_setattr_at_origin1_Failed)
                 JUMP_TO_PREDICTED(AttrWrite_Generic);
             }
             x = ((ir_word & IR_F_LOCAL_C) ? PyValue_DUP(IR_HOME_LOAD(home_value, C, 0)) : IR_HOME_TAKE(home_value, C, 0));
-            _PyAttr_StoreShapeAdd(v, r, x);
+            _PyValueSlot_Fill(_PyObject_ValueSlot((PyObject *)(o), (r).offset), x);
+            _PyAttr_AppendShapeSlot(v, r);
             if (!(ir_word & IR_F_LOCAL_A)) {
                 own_obj = IR_HOME_TAKE(home_obj, A, 0);
             }

@@ -1121,6 +1121,8 @@ class ArmLowerer:
             return LayoutType(e.args[1].name)
         if e.callee == INLINE_VALUES:
             return LayoutType("InlineValues")
+        if e.callee in rop_layouts.SLOT_STORES:
+            return rop_layouts.SLOT_STORES[e.callee].result
         if e.callee == rop_layouts.UNICODE_ENTRY:
             return LayoutType("UnicodeEntry")
         if e.callee == rop_layouts.MANAGED_DICT:
@@ -1205,6 +1207,15 @@ class ArmLowerer:
             assert offset is not None
             return rop_layouts.SLOT_VIEWS[e.callee].c.format(
                 o=self.expr_text(o), off=f"({self.expr_text(r)}).{offset.member}")
+        if e.callee in rop_layouts.SLOT_STORES:
+            o, r, x = e.args
+            recipe = lays.of_schema_type(self.type_of(r))
+            assert recipe is not None
+            offset = lays.field(recipe.name, "offset")
+            assert offset is not None
+            return rop_layouts.SLOT_STORES[e.callee].c.format(
+                o=self.expr_text(o), off=f"({self.expr_text(r)}).{offset.member}",
+                x=self.expr_text(x))
         if e.callee == INLINE_VALUES:
             (base,) = e.args
             return f"_PyObject_InlineValues((PyObject *)({self.expr_text(base)}))"

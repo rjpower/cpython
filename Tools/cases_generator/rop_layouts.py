@@ -96,9 +96,30 @@ SLOT_VIEWS = {
         "+ {off}))")),
 }
 
+
+@dataclass(frozen=True)
+class SlotStore:
+    """A store of x into the inline value at the recipe's offset:
+    `op %o, %r, %x`, which takes x.  `admits` and `result` are as for a
+    SlotView; `c` is of the object, the offset and x."""
+    result: Type
+    admits: tuple[tuple[Fact, tuple[str, ...]], ...]
+    c: str
+
+
+_SLOT = "_PyObject_ValueSlot((PyObject *)({o}), {off})"
+SLOT_STORES = {
+    # A filled inline value: the old owner comes back
+    "obj.StoreFilledSlot": SlotStore(HandleType(Handle.O), (
+        _TYPE_IS, (Fact.slot_filled, ("o", "r"))), f"_PyValueSlot_ExchangeFilled({_SLOT}, {{x}})"),
+    # A vacant inline value
+    "obj.FillSlot": SlotStore(ScalarType(Scalar.Unit), (
+        _TYPE_IS, (Fact.slot_vacant, ("o", "r"))), f"_PyValueSlot_Fill({_SLOT}, {{x}})"),
+}
+
 FIELD_OPS = (frozenset((LOAD_FIELD, STORE_FIELD, INIT_FIELD, MAKE_RECIPE, AS, FB_LOAD,
                         TYPE_OBJECT, INLINE_VALUES, UNICODE_ENTRY, MANAGED_DICT,
-                        *SLOT_VIEWS))
+                        *SLOT_VIEWS, *SLOT_STORES))
              | COMPARES | frozenset(ARITH))
 # The typed views: no operation, the value's own identity.  `val.AsObject`
 # is a row of lib/val.rop (the untyped view of a word as an object).  A fact
@@ -655,6 +676,8 @@ def term_fields(layouts: Layouts, t: object) -> frozenset[str]:
     out: frozenset[str] = frozenset()
     if t[0] == "load":
         out = frozenset((t[2],))
+    elif t[0] == "prim" and t[1] in SLOT_VIEWS:
+        out = frozenset((SLOT_ALIAS,))
     for part in t[1:]:
         if isinstance(part, frozenset):
             for p in part:

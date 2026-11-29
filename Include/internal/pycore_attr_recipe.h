@@ -215,22 +215,14 @@ _PyAttr_StoreInstanceValue(PyValueBorrow owner, _PyAttrRecipe r, PyValue x,
     return false;
 }
 
-/* The shape proves the slot filled */
-static inline PyValue
-_PyAttr_StoreShapeSlot(PyValueBorrow owner, _PyAttrRecipe r, PyValue x)
-{
-    PyObject *o = PyValue_AsKnownObjectBorrow(owner);
-    return _PyValueSlot_ExchangeFilled(_PyObject_ValueSlot(o, r.offset), x);
-}
-
-/* The shape proves the slot vacant */
+/* The slot that obj.FillSlot filled joins the insertion order, and the owner
+   takes the recipe's shape */
 static inline void
-_PyAttr_StoreShapeAdd(PyValueBorrow owner, _PyAttrRecipe r, PyValue x)
+_PyAttr_AppendShapeSlot(PyValueBorrow owner, _PyAttrRecipe r)
 {
     PyObject *o = PyValue_AsKnownObjectBorrow(owner);
-    PyValue *slot = _PyObject_ValueSlot(o, r.offset);
-    _PyValueSlot_Fill(slot, x);
     PyDictValues *values = _PyObject_InlineValues(o);
+    PyValue *slot = _PyObject_ValueSlot(o, r.offset);
     _PyDictValues_AddToInsertionOrder(values, slot - values->values);
     _PyDictValues_SetShape(values, (uint8_t)r.shape_to);
 }

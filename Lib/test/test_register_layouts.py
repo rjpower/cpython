@@ -413,6 +413,137 @@ class ViewTests(unittest.TestCase):
                       "MANAGED_DICT_OFFSET + (r).offset))", text)
 
 
+# Stores into an inline value: the exchange of a filled slot and the fill
+# of a vacant one, each under the test of its slot
+SLOT_STORE = """\
+macro obj.TestSlotFilled(%o: Obj, %r: Recipe<Attr>)
+  -> Bool
+  effects(reads(Object.type, Type.basicsize, InlineValues.valid, Slot.*))
+  feedback()
+  requires(obj.TypeIs(o, r))
+  test(obj.SlotFilled(o, r))
+{
+^entry:
+  %valid_inline_values = obj.ValidInlineValues %o, %r : Bool
+  cf.Branch %valid_inline_values -> ^Read, ^No
+^Read:
+  %item = obj.ValueSlot %o, %r : Maybe<B>
+  %present = val.Present %item : Bool
+  cf.Exit %present
+^No:
+  cf.Exit false
+}
+
+macro obj.TestSlotVacant(%o: Obj, %r: Recipe<Attr>)
+  -> Bool
+  effects(reads(Object.type, Type.basicsize, InlineValues.valid, Slot.*))
+  feedback()
+  requires(obj.TypeIs(o, r))
+  test(obj.SlotVacant(o, r))
+{
+^entry:
+  %valid_inline_values = obj.ValidInlineValues %o, %r : Bool
+  cf.Branch %valid_inline_values -> ^Read, ^No
+^Read:
+  %item = obj.ValueSlot %o, %r : Maybe<B>
+  %present = val.Present %item : Bool
+  cf.Branch %present -> ^No, ^Yes
+^Yes:
+  cf.Exit true
+^No:
+  cf.Exit false
+}
+
+macro obj.TestExchange(%o: Obj, %r: Recipe<Attr>, %x: O)
+  -> O
+  effects(reads, writes)
+  feedback()
+  requires(obj.TypeIs(o, r))
+  c _PyTest_Exchange
+{
+^entry:
+  %test_slot_filled = obj.TestSlotFilled %o, %r : Bool
+  cf.Branch %test_slot_filled -> ^Store, ^No
+^Store:
+  %old = obj.StoreFilledSlot %o, %r, %x : O
+  cf.Exit %old
+^No:
+  cf.Exit %x
+}
+
+macro obj.TestFill(%o: Obj, %r: Recipe<Attr>, %x: B)
+  -> Bool
+  effects(reads, writes)
+  feedback()
+  requires(obj.TypeIs(o, r))
+  c _PyTest_Fill
+{
+^entry:
+  %test_slot_vacant = obj.TestSlotVacant %o, %r : Bool
+  cf.Branch %test_slot_vacant -> ^Store, ^No
+^Store:
+  %y = own.Dup %x : O
+  obj.FillSlot %o, %r, %y : Unit
+  cf.Exit true
+^No:
+  cf.Exit false
+}
+"""
+
+
+class SlotStoreTests(unittest.TestCase):
+    """obj.StoreFilledSlot and obj.FillSlot: the slot facts that admit them,
+    the owners they move and their C"""
+
+    def test_verified(self):
+        self.assertEqual(verified(SLOT_STORE), [])
+
+    def test_an_exchange_needs_a_filled_slot(self):
+        src = SLOT_STORE.replace("cf.Branch %test_slot_filled -> ^Store, ^No",
+                                 "cf.Branch %test_slot_filled -> ^No, ^Store")
+        self.assertIn("facts: obj.StoreFilledSlot o, r, x requires obj.SlotFilled(o, r), which "
+                      "no dominating fact proves", verified(src))
+
+    def test_a_fill_needs_a_vacant_slot(self):
+        src = SLOT_STORE.replace("%test_slot_vacant = obj.TestSlotVacant",
+                                 "%test_slot_vacant = obj.TestSlotFilled")
+        self.assertIn("facts: obj.FillSlot o, r, y requires obj.SlotVacant(o, r), which no "
+                      "dominating fact proves", verified(src))
+
+    def test_the_old_owner_is_owed(self):
+        src = SLOT_STORE.replace("  %old = obj.StoreFilledSlot %o, %r, %x : O\n"
+                                 "  cf.Exit %old",
+                                 "  %old = obj.StoreFilledSlot %o, %r, %x : O\n"
+                                 "  %y = val.None : O\n"
+                                 "  cf.Exit %y")
+        found = verified(src)
+        self.assertTrue(any("the old owner of the slot at r" in m for m in found), found)
+
+    def test_a_fact_definition_does_not_store(self):
+        src = """\
+fact obj.SlotVacant(%o: Obj, %r: Recipe<Attr>) {
+^entry:
+  %x = val.None : O
+  obj.FillSlot %o, %r, %x : Unit
+  cf.Exit true
+}
+"""
+        program = rop_check.check([rop_syntax.parse(src, "t.rop"), LAYOUTS, *FACT_LIB])
+        self.assertTrue(any("obj.FillSlot in a fact definition" in d.message
+                            for d in program.diagnostics),
+                        [d.message for d in program.diagnostics])
+
+    def test_c(self):
+        # A C function has no Unit statement, so the fill is checked in the
+        # arm that uses it
+        text = view_c(SLOT_STORE[:SLOT_STORE.index("macro obj.TestFill")])
+        self.assertIn("_PyValueSlot_ExchangeFilled(_PyObject_ValueSlot((PyObject *)(o), "
+                      "(r).offset), x)", text)
+        arms = (ROOT / "Python" / "generated_rop_cases.c.h").read_text()
+        self.assertIn("_PyValueSlot_Fill(_PyObject_ValueSlot((PyObject *)(o), (r).offset), x);",
+                      arms)
+
+
 # An entry of a dictionary's keys under the recipe's keys version
 ENTRY_READ = """\
 macro obj.TestEntry(%d: Obj<Dict>, %v: U32, %i: U32)

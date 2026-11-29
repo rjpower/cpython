@@ -1484,7 +1484,7 @@ def check_pure(c: Checker, where: str, e: Call) -> None:
     """A fact definition reads: field loads, feedback loads, compares and
     the rows and macros that only read"""
     if e.callee in FIELD_OPS:
-        if e.callee in (STORE_FIELD, INIT_FIELD):
+        if e.callee in (STORE_FIELD, INIT_FIELD, *rop_layouts.SLOT_STORES):
             c.report(e.span, where, f"{e.callee} in a fact definition, which only reads")
         return
     callee = c.externs.get(e.callee) or c.macros.get(e.callee)
@@ -2734,6 +2734,17 @@ def type_of_field_op(c: Checker, scope: Scope, e: Call, block: str, i: int, oute
             c.report(e.span, d, f"{e.callee}: {expr_text(e.args[0])} is {type_text(have)}, "
                      "not an object")
         return LayoutType("InlineValues" if e.callee == INLINE_VALUES else "Dict")
+    if e.callee in rop_layouts.SLOT_STORES:
+        if not arity(3):
+            return None
+        have = type_of(c, scope, e.args[0], None, block, i, outer=False)
+        if have is not None and not lays.proves(have, rop_layouts.OBJECT):
+            c.report(e.span, d, f"{e.callee}: {expr_text(e.args[0])} is {type_text(have)}, "
+                     "not an object")
+        expect(c, scope, e.args[1], SchemaType(SchemaCtor.Recipe, Schema.Attr), block, i,
+               outer=False)
+        expect(c, scope, e.args[2], O, block, i, outer=False)
+        return rop_layouts.SLOT_STORES[e.callee].result
     if e.callee == rop_layouts.UNICODE_ENTRY:
         if not arity(2):
             return None

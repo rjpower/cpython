@@ -423,6 +423,10 @@ class Fact(enum.Enum):
     # obj.IsHeapType(t): type t has the heap-type flag, so it is a
     # PyHeapTypeObject (layout HeapType's view)
     heap_type = "heap_type"
+    # obj.SlotFilled(o, r), obj.SlotVacant(o, r): the inline value at r's
+    # offset holds a value, or none (obj.StoreFilledSlot, obj.FillSlot)
+    slot_filled = "slot_filled"
+    slot_vacant = "slot_vacant"
     # obj.IsType(o): o is a type, or an instance of a metaclass (layout
     # Type's view)
     is_type = "is_type"
@@ -469,7 +473,7 @@ class Fact(enum.Enum):
 # obj.InBounds(i, o): index i is within o's length; obj.TypeIs(o, r): o's
 # type has the version recipe r names
 FACT_ARITY = {Fact.in_bounds: 2, Fact.type_version: 2, Fact.has_space: 2, Fact.shape_is: 2,
-              Fact.keys_are: 2, Fact.entry_in: 2}
+              Fact.keys_are: 2, Fact.entry_in: 2, Fact.slot_filled: 2, Fact.slot_vacant: 2}
 # obj.IsExact(v, T): v's type is exactly the builtin type T
 FACT_TYPED = frozenset({Fact.exact})
 # The facts that tests compute, written as the test: `obj.IsExact(v, T)`
@@ -485,6 +489,8 @@ FACT_TEST = {
     Fact.shape_is: "obj.ShapeIs",
     Fact.heap_type: "obj.IsHeapType",
     Fact.is_type: "obj.IsType",
+    Fact.slot_filled: "obj.SlotFilled",
+    Fact.slot_vacant: "obj.SlotVacant",
     Fact.managed_dict_recipe: "fb.ManagedDictRecipe",
     Fact.unicode_keys: "obj.UnicodeKeys",
     Fact.combined_keys: "obj.CombinedKeys",

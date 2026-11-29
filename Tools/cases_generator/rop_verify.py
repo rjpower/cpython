@@ -1265,6 +1265,28 @@ def field_op(w: Walk, st: State, e: Call, vid: str) -> None:
             w.report(e.span, Rule.facts, f"{what} requires obj.TypeIs({expr_text(e.args[0])}, "
                      "r) and fb.ValuesRecipe(r) of one recipe r, which no dominating fact "
                      "proves")
+    elif e.callee in rop_layouts.SLOT_STORES:
+        store = rop_layouts.SLOT_STORES[e.callee]
+        written = frozenset((rop_layouts.SLOT_ALIAS,))
+        if None not in args[:2]:
+            roles = {"o": st.canonical(args[0]), "r": st.canonical(args[1])}
+            shown = {"o": expr_text(e.args[0]), "r": expr_text(e.args[1])}
+            for fact, subjects in store.admits:
+                if not st.has(FactT(fact, None, tuple(roles[s] for s in subjects))):
+                    text = fact_text(fact, None, (shown[s] for s in subjects))
+                    w.report(e.span, Rule.facts, f"{what} requires {text}, which no "
+                             "dominating fact proves")
+        if args[2] is not None:
+            escape(w, st, args[2], e.span, what)
+        set_action(w, st, e.span, what, adaptation=False)
+        use_effect(w, st, Effect.writes, e.span, what, written)
+        v = args[2]
+        if v is not None and (v in st.live or v in st.gone):
+            take(w, st, v, e.span, what)
+        if store.result == HandleType(Handle.O):
+            # The filled slot's old owner comes back to the writer
+            st.live[vid] = Token(e.span, f"the old owner of the slot at {expr_text(e.args[1])}")
+        kill(w, st, frozenset({Effect.writes}), e.span, what, written)
     elif e.callee == rop_layouts.UNICODE_ENTRY:
         use_effect(w, st, Effect.reads, e.span, what, ENTRY_READS)
         # A pointer into the keys: it dies at any heap kill

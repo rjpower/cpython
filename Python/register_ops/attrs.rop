@@ -214,7 +214,7 @@ macro obj.StoreShapeFilled(%o: Obj, %r: Recipe<Attr>)
   effects(reads(Object.type, Type.basicsize, InlineValues.shape, Slot.*))
   feedback()
   requires(obj.TypeIs(o, r))
-  test(obj.ShapeIs(o, r))
+  test(obj.ShapeIs(o, r), obj.SlotFilled(o, r))
 {
 ^entry:
   %shape_current = obj.ShapeCurrent %o, %r : Bool
@@ -232,7 +232,7 @@ macro obj.StoreShapeVacant(%o: Obj, %r: Recipe<Attr>)
   effects(reads(Object.type, Type.basicsize, InlineValues.shape, Slot.*))
   feedback()
   requires(obj.TypeIs(o, r))
-  test(obj.ShapeIs(o, r))
+  test(obj.ShapeIs(o, r), obj.SlotVacant(o, r))
 {
 ^entry:
   %shape_current = obj.ShapeCurrent %o, %r : Bool
@@ -344,23 +344,19 @@ extern helper @store_hinted_locked(%v: B, %n: Name, %r: Recipe<Attr>, %x: B)
     contract: "The owner and x are borrowed; a hit counts x. Nothing runs: no Python, no failure."
               "The previous owner is never NULL and the caller's to close.");
 
-extern helper @store_shape_slot(%v: B, %r: Recipe<Attr>, %x: O)
-  -> O
-  effects(reads, writes)
-  c _PyAttr_StoreShapeSlot as value
-  evidence(
-    review: "The old _STORE_ATTR_SHAPE: _PyValueSlot_ExchangeFilled.",
-    contract: "Takes x. The shape proves the slot filled, so the old owner is never NULL. No"
-              "callback.");
-
-extern helper @store_shape_add(%v: B, %r: Recipe<Attr>, %x: O)
+// After obj.FillSlot: the slot joins the insertion order of the owner's
+// inline values, and the owner takes the recipe's shape (shape_to).  The slot
+// is filled before the shape names it, so a reader that sees the new shape
+// reads a filled slot.
+extern helper @append_shape_slot(%v: B, %r: Recipe<Attr>)
   -> Unit
   effects(reads, writes)
-  c _PyAttr_StoreShapeAdd as unit
+  c _PyAttr_AppendShapeSlot as unit
   evidence(
-    review: "The old _STORE_ATTR_SHAPE_ADD: fill the vacant slot, add it to the insertion order,"
-            "set the shape.",
-    contract: "Takes x. The shape proves the slot vacant. No callback.");
+    review: "The old _STORE_ATTR_SHAPE_ADD after the fill: _PyDictValues_AddToInsertionOrder,"
+            "then _PyDictValues_SetShape.",
+    contract: "Writes the owner's insertion order, its size and its shape. No memory, no"
+              "callback.");
 
 arm py.AttrWrite.Instance inline entry(instance)
   effects(runs_python, raises, reads, writes, releases)
@@ -417,7 +413,7 @@ arm py.AttrWrite.Shape inline over(locals: TT, LL; rest) entry(shape)
   %store_shape_filled = obj.StoreShapeFilled %o, %r : Bool
   cf.Check %store_shape_filled
   %x = own.Take value : O
-  %old = call.Leaf @store_shape_slot(%v, %r, %x) : O
+  %old = obj.StoreFilledSlot %o, %r, %x : O
   frame.Publish {} retire [owned %old, spent obj, spent value] at py.AttrWrite.Done
   cf.Exit next
 }
@@ -441,7 +437,8 @@ arm py.AttrWrite.ShapeAdd inline over(locals: LL; rest) entry(shape_add)
   %store_shape_vacant = obj.StoreShapeVacant %o, %r : Bool
   cf.Check %store_shape_vacant
   %x = own.Take value : O
-  call.Leaf @store_shape_add(%v, %r, %x) : Unit
+  obj.FillSlot %o, %r, %x : Unit
+  call.Leaf @append_shape_slot(%v, %r) : Unit
   frame.Publish {} retire [spent obj, spent value] at py.AttrWrite.Done
   cf.Exit next
 }

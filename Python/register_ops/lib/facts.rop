@@ -78,6 +78,26 @@ fact obj.ShapeIs(%o: Obj, %r: Recipe<Attr>) {
   cf.Exit %same
 }
 
+// The inline value at r's offset holds a value
+fact obj.SlotFilled(%o: Obj, %r: Recipe<Attr>) {
+^entry:
+  %item = obj.ValueSlot %o, %r : Maybe<B>
+  %present = val.Present %item : Bool
+  cf.Exit %present
+}
+
+// The inline value at r's offset is vacant
+fact obj.SlotVacant(%o: Obj, %r: Recipe<Attr>) {
+^entry:
+  %item = obj.ValueSlot %o, %r : Maybe<B>
+  %present = val.Present %item : Bool
+  cf.Branch %present -> ^No, ^Yes
+^Yes:
+  cf.Exit true
+^No:
+  cf.Exit false
+}
+
 // The inline int k indexes a tuple v, from the front
 fact obj.InBounds(%k: B, %v: B) {
 ^entry:

@@ -285,9 +285,9 @@ gen_dealloc(PyObject *self)
 
     _PyObject_GC_UNTRACK(gen);
 
-    FT_CLEAR_WEAKREFS(self, gen->gi_weakreflist);
-
-    // A finished generator has nothing to finalize
+    // A finished generator has nothing to finalize.  The finalizer is
+    // queued (pycore_finalizer_queue.h) before the weak references are
+    // cleared, so that it precedes their callbacks.
     if (!FRAME_STATE_FINISHED(gen->gi_frame_state)) {
         _PyObject_GC_TRACK(self);
 
@@ -296,6 +296,8 @@ gen_dealloc(PyObject *self)
 
         _PyObject_GC_UNTRACK(self);
     }
+
+    FT_CLEAR_WEAKREFS(self, gen->gi_weakreflist);
     if (PyAsyncGen_CheckExact(gen)) {
         /* We have to handle this case for asynchronous generators
            right here, because this code has to be between UNTRACK

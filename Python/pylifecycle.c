@@ -10,6 +10,7 @@
 #include "pycore_dict.h"          // _PyDict_Fini()
 #include "pycore_exceptions.h"    // _PyExc_InitTypes()
 #include "pycore_fileutils.h"     // _Py_ResetForceASCII()
+#include "pycore_finalizer_queue.h" // _PyFinalizerQueue_Drain()
 #include "pycore_floatobject.h"   // _PyFloat_InitTypes()
 #include "pycore_freelist.h"      // _PyObject_ClearFreeLists()
 #include "pycore_gc_trace.h"      // diagnostic verifier lifetime
@@ -1955,6 +1956,7 @@ finalize_modules_clear_weaklist(PyInterpreterState *interp,
         Py_DECREF(mod);
         Py_DECREF(name);
         Py_DECREF(tup);
+        _PyFinalizerQueue_Drain(_PyThreadState_GET());
     }
 }
 
@@ -2003,6 +2005,7 @@ finalize_modules(PyThreadState *tstate)
     //
     // XXX Perhaps these precautions are obsolete. Who knows?
     finalize_modules_delete_special(tstate, verbose);
+    _PyFinalizerQueue_Drain(tstate);
 
     // Remove all modules from sys.modules, hoping that garbage collection
     // can reclaim most of them: set all sys.modules values to None.
@@ -2015,10 +2018,12 @@ finalize_modules(PyThreadState *tstate)
 
     // Clear the modules dict
     finalize_clear_modules_dict(modules);
+    _PyFinalizerQueue_Drain(tstate);
 
     // Restore the original builtins dict, to ensure that any
     // user data gets cleared.
     finalize_restore_builtins(tstate);
+    _PyFinalizerQueue_Drain(tstate);
 
     // Collect garbage
     _PyGC_CollectNoFail(tstate);
@@ -2049,20 +2054,26 @@ finalize_modules(PyThreadState *tstate)
 
     // Clear sys and builtins modules dict
     finalize_clear_sys_builtins_dict(interp, verbose);
+    _PyFinalizerQueue_Drain(tstate);
 
     // Clear module dict copies stored in the interpreter state:
     // clear PyInterpreterState.modules_by_index and
     // clear PyModuleDef.m_base.m_copy (of extensions not using the multi-phase
     // initialization API)
     _PyImport_ClearModulesByIndex(interp);
+    _PyFinalizerQueue_Drain(tstate);
 
     // Clear the dict of lazily loaded module nname to submodule names
     _PyImport_ClearLazyModules(interp);
+    // Its finalizers run while the modules directory still exists, as
+    // they did inside the clear (test_lazy_import)
+    _PyFinalizerQueue_Drain(tstate);
 
     // Clear and delete the modules directory.  Actual modules will
     // still be there only if imported during the execution of some
     // destructor.
     _PyImport_ClearModules(interp);
+    _PyFinalizerQueue_Drain(tstate);
 
     // Collect garbage once more
     _PyGC_CollectNoFail(tstate);

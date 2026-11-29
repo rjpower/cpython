@@ -734,10 +734,14 @@ _PyFrame_ClearSlots(_PyInterpreterFrame *frame, int n)
     Py_CLEAR(frame->f_locals);
 }
 
-/* _PyFrame_ClearSlots() over the fixed slots (nfixed), for a frame whose
- * scratch is vacant.  The discard slot is the last fixed slot, so no slot
- * above it can own a value: the clear takes the layout from the code's
- * constant block and tests no upper range. */
+/* Release the fixed slots (nfixed) of an unlinked frame whose scratch is
+ * vacant and which no frame object sees.  The discard slot is the last fixed
+ * slot, so no slot above it can own a value: the clear takes the layout from
+ * the code's constant block and tests no upper range.  Unlike
+ * _PyFrame_ClearSlots(), nothing can look at the frame while its owners
+ * close, since a release runs no Python (the finalizer queue,
+ * pycore_finalizer_queue.h): they close in any order, here from the bottom,
+ * and each slot is NULLed after its close, for the arena's next frame. */
 static inline void
 _PyFrame_ClearFixedSlots(_PyInterpreterFrame *frame)
 {
@@ -752,12 +756,15 @@ _PyFrame_ClearFixedSlots(_PyInterpreterFrame *frame)
     // The cleanup shim of __init__ has no discard slot: its block is empty
     assert(exec == &_PyIR_InitCleanupExec ||
            discard + 1 == locals + exec->nfixed);
-    // The zeroing writes the discard slot for an odd count: close it first
-    _PyFrame_ClearSlot(discard);
+    for (PyValue *p = locals; p < consts; p++) {
+        PyValue_XCLOSE(*p);
+        *p = PyValue_NULL;
+    }
+    PyValue_XCLOSE(*discard);
+    *discard = PyValue_NULL;
     if (nconst) {
         _PyFrame_ZeroConstSlots(consts, nconst);
     }
-    _PyFrame_ClearRange(locals, consts);
     Py_CLEAR(frame->f_locals);
 }
 

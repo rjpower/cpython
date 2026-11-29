@@ -1702,9 +1702,12 @@ unicode_dealloc(PyObject *unicode)
             int r = _PyDict_PopValue((PyDictObject *)interned, _PyValue_FromObjectKnown(unicode),
                                     &popped);
             if (r == -1) {
-                PyErr_FormatUnraisable("Exception ignored while "
-                                       "removing an interned string %R",
-                                       unicode);
+                /* The report runs sys.unraisablehook: it is queued
+                   (pycore_finalizer_queue.h).  The repr of a str runs no
+                   Python. */
+                _PyErr_FormatUnraisableDeferred(
+                    "Exception ignored while removing an interned string %R",
+                    unicode);
                 // We don't know what happened to the string. It's probably
                 // best to leak it:
                 // - if it was popped, there are no more references to it

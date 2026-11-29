@@ -63,6 +63,36 @@ typedef struct {
 } _PyBorrowStack;
 
 
+// The finalizer queue (Python/finalizer_queue.c, pycore_finalizer_queue.h):
+// the entries that deallocations queued instead of running Python, the
+// first length of an array of size.  The types live here because
+// _PyThreadStateImpl embeds the queue.
+typedef enum {
+    _PyFinalizer_FINALIZE,      // a: the object
+    _PyFinalizer_CALLBACK,      // a: the weak reference, b: the callback
+    _PyFinalizer_CALL,          // fn(a, b)
+} _PyFinalizerKind;
+
+typedef struct {
+    _PyFinalizerKind kind;
+    void (*fn)(PyObject *, PyObject *);
+    PyObject *a;
+    PyObject *b;
+} _PyFinalizerEntry;
+
+typedef struct {
+    // The entries above floor, which a drain point runs; the drain points
+    // test it
+    Py_ssize_t count;
+    // Below floor: the entries of the drains in progress, run or waiting
+    Py_ssize_t floor;
+    Py_ssize_t length;
+    Py_ssize_t size;
+    _PyFinalizerEntry *items;
+    // The object whose finalize entry the drain is releasing
+    PyObject *releasing;
+} _PyFinalizerQueue;
+
 // Every PyThreadState is actually allocated as a _PyThreadStateImpl. The
 // PyThreadState fields are exposed as part of the C API, although most fields
 // are intended to be private. The _PyThreadStateImpl fields not exposed.
@@ -99,6 +129,8 @@ typedef struct _PyThreadStateImpl {
     // _PyEvalActivation), or NULL.  Stack-switching code saves and restores
     // it with current_frame.
     struct _PyEvalActivation *eval_activation;
+    // The finalizer queue, which the drain points test
+    _PyFinalizerQueue finalizers;
     /* Set while this thread is in a baseline JIT unit's departure window:
        a departing word of compiled code cleared its frame, which may have
        dropped its code's last reference, and the unit runs on until its

@@ -76,16 +76,23 @@ class Rule(enum.Enum):
 
 # The effect lattice: what a declared effect covers, the
 # effects at whose sites heap facts die, and the reentry effects, after
-# which a home may hold another value (a finalizer or Python code can
-# write the frame's locals).
+# which a home may hold another value (Python code can write the frame's
+# locals).  A release is not reentry: it runs no Python, since finalizers
+# and weakref callbacks wait in the thread's finalizer queue
+# (pyjit/design/jit.md 2.5), and a deallocator writes only unreachable
+# objects and weak references, whose fields no fact names.  So interior
+# borrows and computed control values cross a release, and heap facts
+# survive one (borrows of homes: HOME_KILLS).  The drain of what the arm
+# queued comes after its last use of them: on a close's zero path
+# (_PyValue_XCloseDraining(), close_dispatch) and at the arm's exit
+# (drain_dispatch).
 ALL_EFFECTS = frozenset(Effect)
 COVERS = {
     Effect.runs_python: ALL_EFFECTS - {Effect.polls, Effect.switches_frame},
     Effect.polls: ALL_EFFECTS - {Effect.switches_frame},
     Effect.switches_frame: ALL_EFFECTS - {Effect.polls},
 }
-REENTRY = frozenset({Effect.releases, Effect.runs_python, Effect.polls,
-                     Effect.switches_frame})
+REENTRY = frozenset({Effect.runs_python, Effect.polls, Effect.switches_frame})
 KILLS = REENTRY | {Effect.writes}
 # The effects after which a borrow read from a home is no longer valid.
 # Reentry alone does not end it: Python reaches a waiting frame's homes only

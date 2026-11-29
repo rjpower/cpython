@@ -515,6 +515,10 @@ _PyEval_SpecialMethodCanSuggest(PyTypeObject *type, int oparg);
  * other compilation of the evaluator (_PyRop_HandlePoll()) */
 #define _PY_EVAL_LOOP_SWITCH_BIT (1U << 8)
 
+/* Entries on the thread's finalizer queue (pycore_finalizer_queue.h): the
+ * next poll drains them */
+#define _PY_FINALIZERS_PENDING_BIT (1U << 9)
+
 /* Send the frames on every thread's stack to the switch word, after a
  * monitoring change with the world stopped (Python/ceval.c) */
 extern int _PyEval_RedirectFrames(PyInterpreterState *interp);
@@ -526,7 +530,7 @@ extern void _PyEval_SwitchResolve(PyThreadState *tstate,
                                   struct _PyInterpreterFrame *frame);
 
 /* Reserve a few bits for future use */
-#define _PY_EVAL_EVENTS_BITS 9
+#define _PY_EVAL_EVENTS_BITS 10
 #define _PY_EVAL_EVENTS_MASK ((1 << _PY_EVAL_EVENTS_BITS)-1)
 
 static inline void

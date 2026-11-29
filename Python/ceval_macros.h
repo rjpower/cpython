@@ -144,8 +144,8 @@
  * ROP_ENTER: `exit enter(NEW) resume P`.  The caller goes on at next_instr
  * with the child's value in SLOT, P's definition, when NEW returns.
  * ROP_RETURN: `exit return(CALLER, HEAD)`.  The value is in the caller's
- * slot already; the caller goes on at HEAD, in its code's unit if it has
- * live entries (IR_JIT_SWITCH()).
+ * slot already, and the caller goes on at HEAD, in its code's unit if it
+ * has live entries (IR_JIT_SWITCH()).
  * ROP_GEN_RETURN: `tail generator_return(CALLER, V, DYING)`;
  * ROP_GEN_RETURN_EMPTY: generator_return_empty's, for a frame whose scratch
  * is vacant, whose retirement clears only its fixed slots. */
@@ -280,6 +280,27 @@
             ir_tail->tail_close[ir_tail->tail_closes++] = ir_parked; \
         } \
     } while (0)
+/* The drain point of a runs_python leaf (pycore_finalizer_queue.h), at
+ * the exit of its arm (rop_cgen's leaf_drain_exits): one load and one
+ * branch, not taken on the normal path, to the VM routine drain_dispatch
+ * (Python/ceval_evaluator.h), which drains and dispatches next_instr.
+ * ROP_EXIT_DRAIN_TO(T) is the exit to the word's target T. */
+#define ROP_EXIT_DRAIN() \
+    do { \
+        if (Py_UNLIKELY(_PyFinalizerQueue_Pending(tstate))) { \
+            JUMP_TO_LABEL(drain_dispatch); \
+        } \
+    } while (0)
+#define ROP_EXIT_DRAIN_TO(T) \
+    do { \
+        if (Py_UNLIKELY(_PyFinalizerQueue_Pending(tstate))) { \
+            next_instr = (T); \
+            JUMP_TO_LABEL(drain_dispatch); \
+        } \
+    } while (0)
+/* The same right after the leaf, in an arm with another exit after it, and
+ * in a completion */
+#define ROP_LEAF_DRAIN() _PyFinalizerQueue_DrainPending(tstate)
 #define ROP_TAIL_DISPATCH() JUMP_TO_LABEL(close_dispatch)
 #define ROP_TAIL_BRANCH(T) \
     do { \

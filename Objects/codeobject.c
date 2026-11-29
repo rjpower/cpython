@@ -60,9 +60,19 @@ notify_code_watchers(PyCodeEvent event, PyCodeObject *co)
             // callback must be non-null if the watcher bit is set
             assert(cb != NULL);
             if (cb(event, co) < 0) {
-                PyErr_FormatUnraisable(
-                    "Exception ignored in %s watcher callback for %R",
-                    code_event_name(event), co);
+                /* A destroyed code's report is queued: Python never runs
+                 * inside a release (pycore_finalizer_queue.h).  The repr
+                 * of a code object runs no Python. */
+                if (event == PY_CODE_EVENT_DESTROY) {
+                    _PyErr_FormatUnraisableDeferred(
+                        "Exception ignored in %s watcher callback for %R",
+                        code_event_name(event), co);
+                }
+                else {
+                    PyErr_FormatUnraisable(
+                        "Exception ignored in %s watcher callback for %R",
+                        code_event_name(event), co);
+                }
             }
         }
         i++;

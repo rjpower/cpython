@@ -216,6 +216,12 @@ extern _Py_COLD_FUNCTION void _PyEval_CloseParked(PyThreadState *tstate);
         _PyEval_CloseParked(tstate); \
         IR_BRANCH(rop_close_target); \
     } while (0)
+/* The drain at an arm's exit after a runs_python leaf drains by a call,
+ * and the copy goes on to its next word's or its target's copy */
+#undef ROP_EXIT_DRAIN
+#define ROP_EXIT_DRAIN() _PyFinalizerQueue_DrainPending(tstate)
+#undef ROP_EXIT_DRAIN_TO
+#define ROP_EXIT_DRAIN_TO(T) _PyFinalizerQueue_DrainPending(tstate)
 /* An outlined cold region runs in the normal evaluator, from its entry for
  * compiled code (IR_OUTLINED_JIT_ENTRY, Python/ceval_evaluator.h): a symbol
  * of libpython, which the reader takes as an EXTERN hole */

@@ -5,6 +5,7 @@
 #include "Python.h"
 #include "pycore_ceval.h"         // _Py_set_eval_breaker_bit()
 #include "pycore_dict.h"          // _PyInlineValuesSize()
+#include "pycore_finalizer_queue.h" // _PyFinalizerQueue_Drain()
 #include "pycore_genobject.h"     // _PyGen_FinalizerIsNoop()
 #include "pycore_initconfig.h"    // _PyStatus_OK()
 #include "pycore_context.h"
@@ -903,53 +904,39 @@ handle_weakref_callbacks(PyGC_Head *unreachable, PyGC_Head *old,
         }
     }
 
-    /* Invoke the callbacks we decided to honor.  It's safe to invoke them
-     * because they can't reference unreachable objects.
+    /* Queue the callbacks we decided to honor and drain the queue
+     * (pycore_finalizer_queue.h).  It's safe to invoke them because they
+     * can't reference unreachable objects.  Each entry takes the reference
+     * we created in the first pass.
      */
     if (!*needs_resurrection_check) {
         *needs_resurrection_check = !gc_list_is_empty(&wrcb_to_call);
     }
-    while (! gc_list_is_empty(&wrcb_to_call)) {
-        PyObject *temp;
-        PyObject *callback;
-
-        gc = (PyGC_Head*)wrcb_to_call._gc_next;
+    PyThreadState *tstate = _PyThreadState_GET();
+    int num_queued = 0;
+    for (gc = GC_NEXT(&wrcb_to_call); gc != &wrcb_to_call; gc = next) {
+        next = GC_NEXT(gc);
         PyObject *op = FROM_GC(gc);
         _PyObject_ASSERT(op, PyWeakref_Check(op));
         PyWeakReference *wr = (PyWeakReference *)op;
-        callback = wr->wr_callback;
-        _PyObject_ASSERT(op, callback != NULL);
-
-        /* copy-paste of weakrefobject.c's handle_callback() */
-        temp = PyObject_CallOneArg(callback, (PyObject *)wr);
-        if (temp == NULL) {
-            PyErr_FormatUnraisable("Exception ignored on "
-                                   "calling weakref callback %R", callback);
-        }
-        else {
-            Py_DECREF(temp);
-        }
-
-        /* Give up the reference we created in the first pass.  When
-         * op's refcount hits 0 (which it may or may not do right now),
-         * op's tp_dealloc will decref op->wr_callback too.  Note
-         * that the refcount probably will hit 0 now, and because this
-         * weakref was reachable to begin with, gc didn't already
-         * add it to its count of freed objects.  Example:  a reachable
-         * weak value dict maps some key to this reachable weakref.
-         * The callback removes this key->weakref mapping from the
-         * dict, leaving no other references to the weakref (excepting
-         * ours).
-         */
-        Py_DECREF(op);
-        if (wrcb_to_call._gc_next == (uintptr_t)gc) {
-            /* object is still alive -- move it */
-            gc_list_move(gc, old);
-        }
-        else {
-            ++num_freed;
-        }
+        _PyObject_ASSERT(op, wr->wr_callback != NULL);
+        _PyFinalizerQueue_PushCallback(tstate, op, Py_NewRef(wr->wr_callback));
+        num_queued++;
     }
+    _PyFinalizerQueue_Drain(tstate);
+
+    /* The weakrefs still in wrcb_to_call outlived their callbacks; the
+     * others were freed when their entries dropped the last reference.
+     * Example: a reachable weak value dict maps some key to this reachable
+     * weakref, and the callback removes this key->weakref mapping from the
+     * dict, leaving no other references to the weakref (excepting ours).
+     */
+    int num_alive = 0;
+    while (!gc_list_is_empty(&wrcb_to_call)) {
+        gc_list_move(GC_NEXT(&wrcb_to_call), old);
+        num_alive++;
+    }
+    num_freed = num_queued - num_alive;
 
     return num_freed;
 }
@@ -1049,16 +1036,14 @@ static void
 finalize_garbage(PyThreadState *tstate, PyGC_Head *collectable,
                  bool *needs_resurrection_check)
 {
-    destructor finalize;
     PyGC_Head seen;
 
-    /* While we're going through the loop, `finalize(op)` may cause op, or
-     * other objects, to be reclaimed via refcounts falling to zero.  So
-     * there's little we can rely on about the structure of the input
-     * `collectable` list across iterations.  For safety, we always take the
-     * first object in that list and move it to a temporary `seen` list.
-     * If objects vanish from the `collectable` and `seen` lists we don't
-     * care.
+    /* The finalizers run from the queue (pycore_finalizer_queue.h), which
+     * this drains.  While they run, they may cause objects to be reclaimed
+     * via refcounts falling to 0, so we move each object to a temporary
+     * `seen` list as we queue it.  If objects vanish from the `collectable`
+     * and `seen` lists we don't care.  A no-op generator finalizer is only
+     * marked done.
      */
     gc_list_init(&seen);
 
@@ -1066,19 +1051,17 @@ finalize_garbage(PyThreadState *tstate, PyGC_Head *collectable,
         PyGC_Head *gc = GC_NEXT(collectable);
         PyObject *op = FROM_GC(gc);
         gc_list_move(gc, &seen);
-        if (!_PyGC_FINALIZED(op) &&
-            (finalize = Py_TYPE(op)->tp_finalize) != NULL)
-        {
-            if (!_PyGen_FinalizerIsNoop(op)) {
-                *needs_resurrection_check = true;
+        if (!_PyGC_FINALIZED(op) && Py_TYPE(op)->tp_finalize != NULL) {
+            if (_PyGen_FinalizerIsNoop(op)) {
+                _PyGC_SET_FINALIZED(op);
+                continue;
             }
-            _PyGC_SET_FINALIZED(op);
-            Py_INCREF(op);
-            finalize(op);
-            assert(!_PyErr_Occurred(tstate));
-            Py_DECREF(op);
+            *needs_resurrection_check = true;
+            _PyFinalizerQueue_PushFinalize(tstate, op);
         }
     }
+    _PyFinalizerQueue_Drain(tstate);
+    assert(!_PyErr_Occurred(tstate));
     gc_list_merge(&seen, collectable);
 }
 
@@ -1613,6 +1596,8 @@ gc_collect_main(PyThreadState *tstate, int generation, _PyGC_Reason reason)
     */
     stats.collected += gc_list_size(&final_unreachable);
     delete_garbage(tstate, gcstate, &final_unreachable, old);
+    /* The finalizers and callbacks of objects that the clears released */
+    _PyFinalizerQueue_Drain(tstate);
 
     /* Collect statistics on uncollectable objects found and print
      * debugging information. */

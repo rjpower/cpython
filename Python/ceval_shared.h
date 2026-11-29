@@ -10,6 +10,7 @@
 #include "pycore_global_recipe.h" // _PyGlobalRecipe
 #include "pycore_descrobject.h"   // _PyGetSet_ValueRead()
 #include "pycore_dict.h"          // PyDict_GetValue()
+#include "pycore_finalizer_queue.h" // _PyFinalizerQueue_DrainPending()
 #include "pycore_function.h"      // FUNC_VERSION_FIRST_VALID
 #include "pycore_jit.h"           // _PyJitUnit
 #include "pycore_interpolation.h" // _PyInterpolation_BuildValue()
@@ -1667,11 +1668,19 @@ static inline void _PyRop_RetireFrame(PyThreadState *tstate,
 static inline void _PyRop_RetireFrameEmpty(PyThreadState *tstate,
                                            _PyInterpreterFrame *dying);
 
+/* The value goes to the caller's return slot (_PyFrame_SetReturnValue());
+ * the close of what the slot held drains on its zero path, so that its
+ * finalizers run before the caller goes on */
 static inline Py_ALWAYS_INLINE _PyInstr *
 _PyRop_Deliver(_PyInterpreterFrame *caller, PyValue v)
 {
     assert(_PyValue_IsHome(v));
-    _PyFrame_SetReturnValue(caller, v);
+    assert(caller->owner == FRAME_OWNED_BY_INTERPRETER ||
+           caller->return_slot < _PyFrame_NumSlots(caller));
+    PyValue old = caller->base[caller->return_slot];
+    caller->base[caller->return_slot] = v;
+    _PyValue_CheckHome(v);
+    _PyValue_XCloseDraining(old);
     return caller->return_pc;
 }
 
@@ -2124,15 +2133,18 @@ _PyRop_EnterForGenerator(PyThreadState *tstate, _PyInterpreterFrame *frame,
 }
 
 /* ForIter.Complete's receiver, whose generator the return cleared:
- * golden87's gen_try_close_completed, else a close */
+ * golden87's gen_try_close_completed, else a close.  Either drains what a
+ * deallocation queued (its weakref callbacks), so that they run at the
+ * loop's exit (pycore_finalizer_queue.h). */
 static inline void
 _PyRop_CloseCompletedReceiver(PyValue receiver)
 {
     if (PyValue_RefcountOnObject(PyValue_Borrow(receiver)) &&
         _PyGen_TryCloseClearedNoReentry(PyValue_AsKnownObjectBorrow(receiver))) {
+        _PyFinalizerQueue_DrainPending(_PyThreadState_GET());
         return;
     }
-    PyValue_XCLOSE(receiver);
+    _PyValue_XCloseDraining(receiver);
 }
 
 static inline bool
@@ -2752,7 +2764,9 @@ _PyEval_frame_clear_and_pop(PyThreadState *tstate, _PyInterpreterFrame *frame,
                     PyValue result);
 
 /* Retire the unlinked frame of a return; the caller holds the result
- * (_PyEval_FrameClearAndPopGeneralWithResult) */
+ * (_PyEval_FrameClearAndPopGeneralWithResult).  A release only: the
+ * finalizers of the frame's owners wait in the queue, which the Return arms
+ * drain next (drain_finalizers in Python/register_ops/calls.rop). */
 static inline Py_ALWAYS_INLINE void
 _PyRop_RetireFrame(PyThreadState *tstate, _PyInterpreterFrame *dying)
 {
@@ -2773,20 +2787,58 @@ _PyRop_FrameUnobserved(PyThreadState *tstate, _PyInterpreterFrame *dying)
     return dying->frame_obj == NULL && tstate->last_profiled_frame != dying;
 }
 
+/* Close the owner in slot p, if any, and NULL the slot; a close that
+ * deallocates drains (_PyValue_XCloseDraining()) */
+static inline Py_ALWAYS_INLINE void
+_PyRop_CloseSlotDraining(PyValue *p)
+{
+    PyValue v = *p;
+    if (PyValue_IsNull(v)) {
+        return;
+    }
+    *p = PyValue_NULL;
+    _PyValue_XCloseDraining(v);
+}
+
 /* The same for an unobserved frame (_PyRop_FrameUnobserved) whose scratch
  * is vacant, so that only its locals can own values
- * (_PyEval_RetireThreadFrameWithResult) */
-static inline Py_ALWAYS_INLINE void
+ * (_PyEval_RetireThreadFrameWithResult).  The frame is unlinked and nothing
+ * sees it, so its owners close in any order, from the bottom, and a close
+ * that deallocates drains the queue there, with the caller current and
+ * before the result is delivered (_PyValue_XCloseDraining(),
+ * pycore_finalizer_queue.h): the normal path is the closes' decrements and
+ * tests, as with no queue. */
+static inline void
 _PyRop_RetireFrameEmpty(PyThreadState *tstate, _PyInterpreterFrame *dying)
 {
     assert(dying->owner == FRAME_OWNED_BY_THREAD);
     assert(tstate->current_frame != dying);
     assert((PyObject **)dying == tstate->datastack_limit);
     assert(_PyRop_FrameUnobserved(tstate, dying));
-    _PyFrame_ClearFixedSlots(dying);
+    PyValue *locals = dying->base;
+    const _PyCodeExec *exec = _PyFrame_Exec(dying);
+    PyValue *consts = locals + exec->const_first;
+    int nconst = exec->nconst;
+    PyValue *discard = consts + nconst;
+    // The cleanup shim of __init__ has no discard slot: its block is empty
+    assert(exec == &_PyIR_InitCleanupExec ||
+           discard + 1 == locals + exec->nfixed);
+    // The zeroing writes the discard slot for an odd count: close it first
+    _PyRop_CloseSlotDraining(discard);
+    if (nconst) {
+        _PyFrame_ZeroConstSlots(consts, nconst);
+    }
+    for (PyValue *p = locals; p < consts; p++) {
+        _PyRop_CloseSlotDraining(p);
+    }
+    PyObject *f_locals = dying->f_locals;
+    if (f_locals != NULL) {
+        dying->f_locals = NULL;
+        _PyObject_DecRefDraining(f_locals);
+    }
     assert(dying->f_funcobj != NULL);
-    Py_DECREF(dying->f_funcobj);
-    Py_DECREF(dying->f_executable);
+    _PyObject_DecRefDraining((PyObject *)dying->f_funcobj);
+    _PyObject_DecRefDraining((PyObject *)dying->f_executable);
     _PyThreadState_PopFrame(tstate, dying);
 }
 

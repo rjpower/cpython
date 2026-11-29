@@ -419,6 +419,11 @@ arm py.Two.Both inline
   frame.Publish {p = %o, q = %o2} retire [spent x, old p, old q] at py.Two.Done
   cf.Exit next
 }
+
+extern helper @reenter()
+  -> Unit
+  effects(runs_python)
+  pending;
 """
 
 VERIFY_CASES = [
@@ -446,8 +451,9 @@ VERIFY_CASES = [
      ]),
     ('completion target',
      '^Done(%h: Head):\n  cf.Exit branch(%h)',
-     '^Done(%h: Head):\n  call.Leaf @close_one() : Unit\n  cf.Exit branch(%h)', [
-         (354, 19, 'H.Cont', 'control: h (control value by case done of finish at base.rop:351) is used after call.Leaf @close_one (releases) at base.rop:353, which can invalidate it'),
+     '^Done(%h: Head):\n  call.Leaf @reenter() : Unit\n  cf.Exit branch(%h)', [
+         (353, 3, 'H.Cont', 'effects: call.Leaf @reenter may runs_python, which effects(reads, raises, releases) does not declare'),
+         (354, 19, 'H.Cont', 'control: h (control value by case done of finish at base.rop:351) is used after call.Leaf @reenter (runs_python) at base.rop:353, which can invalidate it'),
      ]),
     ('join extra owner',
      '^Fits(%s: Scaled51):\n  %unscale',
@@ -565,11 +571,11 @@ VERIFY_CASES = [
      ]),
     ('heap kill',
      '  cf.Check %valid\n  %item',
-     '  cf.Check %valid\n  call.Leaf @close_one() : Unit\n  %item', [
+     '  cf.Check %valid\n  call.Leaf @scribble() : Unit\n  %item', [
          (305, 3, 'F.Slot', 'facts: val.Slot requires type_version(o, r), which no dominating fact proves'),
          (305, 3, 'F.Slot', 'facts: val.Slot requires has_values(o), which no dominating fact proves'),
-         (305, 21, 'F.Slot', 'borrow: o (heap interior by val.AsObj(...) at base.rop:297) is used after call.Leaf @close_one (releases) at base.rop:304, which can invalidate it'),
-         (307, 3, 'F.Slot', 'restart: cf.Check val.Present(item) follows call.Leaf @close_one at base.rop:304: the word cannot restart'),
+         (305, 21, 'F.Slot', 'borrow: o (heap interior by val.AsObj(...) at base.rop:297) is used after call.Leaf @scribble (writes) at base.rop:304, which can invalidate it'),
+         (307, 3, 'F.Slot', 'restart: cf.Check val.Present(item) follows call.Leaf @scribble at base.rop:304: the word cannot restart'),
      ]),
     ('join facts',
      'ensures(next.exact<int>(dst))',
@@ -599,7 +605,8 @@ VERIFY_CASES = [
     # none of the facts of the read before (VERIFY_ACCEPTED)
     ('reentry identity',
      '  cf.Check %both\n  %a = val.Scale %l : Scaled51',
-     '  cf.Check %both\n  call.Leaf @close_one() : Unit\n  %x_v = frame.Use x : B\n  %a = val.Scale %x_v : Scaled51', [
+     '  cf.Check %both\n  call.Leaf @reenter() : Unit\n  %x_v = frame.Use x : B\n  %a = val.Scale %x_v : Scaled51', [
+         (273, 3, 'F.Int', 'effects: call.Leaf @reenter may runs_python, which effects(writes, allocates, raises, releases on (dst)) does not declare'),
          (275, 3, 'F.Int', 'facts: val.Scale requires inline_int(frame.Use(x)), which no dominating fact proves'),
      ]),
     ('publish releases',
@@ -1657,6 +1664,32 @@ class TransferTests(unittest.TestCase):
 class VerifyTests(unittest.TestCase):
     def test_base_is_clean(self):
         self.assertEqual(verify_source(VERIFY_BASE), [])
+
+    # A release is not reentry (rop_verify.REENTRY): a home read after it
+    # keeps the facts of the read before, and control values, heap facts and
+    # interior borrows cross it.  Only the restart rule still sees it as an
+    # action.
+    RELEASE_CASES = [
+        ('home reads keep their facts',
+         '  cf.Check %both\n  %a = val.Scale %l : Scaled51',
+         '  cf.Check %both\n  call.Leaf @close_one() : Unit\n  %x_v = frame.Use x : B\n  %a = val.Scale %x_v : Scaled51',
+         []),
+        ('control value',
+         '^Done(%h: Head):\n  cf.Exit branch(%h)',
+         '^Done(%h: Head):\n  call.Leaf @close_one() : Unit\n  cf.Exit branch(%h)',
+         []),
+        ('heap facts and interior borrows',
+         '  cf.Check %valid\n  %item',
+         '  cf.Check %valid\n  call.Leaf @close_one() : Unit\n  %item',
+         [(307, 3, 'F.Slot', 'restart: cf.Check val.Present(item) follows call.Leaf @close_one at base.rop:304: the word cannot restart')]),
+    ]
+
+    def test_release_is_not_reentry(self):
+        for name, old, new, expected in self.RELEASE_CASES:
+            with self.subTest(name):
+                self.assertIn(old, VERIFY_BASE)
+                found = verify_source(VERIFY_BASE.replace(old, new, 1))
+                self.assertEqual(sorted(found), sorted(expected))
 
     def test_negative_fixtures(self):
         for name, old, new, expected in VERIFY_CASES:

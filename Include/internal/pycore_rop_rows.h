@@ -12,6 +12,7 @@ extern "C" {
 #include "pycore_ceval.h"         // _PyEval_LoadGlobalValue()
 #include "pycore_code.h"          // _PyBinaryOp_ExtendDescr()
 #include "pycore_feedback.h"      // _PyFbBinary
+#include "pycore_finalizer_queue.h" // _PyValue_XCloseDraining()
 #include "pycore_interpframe.h"   // _PyFrame_TakeHome()
 #include "pycore_list.h"          // _PyList_ITEMS()
 #include "pycore_value.h"         // PyValue
@@ -340,7 +341,7 @@ _PyRop_PublishItems(const _PyRopSpan *d, _PyRopItems *v)
             return;
         }
     }
-    Py_XDECREF(v->hold);
+    _PyObject_XDecRefDraining(v->hold);
     v->hold = NULL;
 }
 
